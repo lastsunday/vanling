@@ -2,8 +2,8 @@
 title = "UI Widgets"
 weight = 80
 [extra]
-source_file_hash = "bf8a59e5753ee09c85173a016b886860253f48fc"
-translated_at = "2026-11-27T15:11:06Z"
+source_file_hash = "95b90c5b3a540ab5fc4929ee32a958ad07ec0b5b"
+translated_at = "2026-11-28T02:46:08Z"
 +++
 
 # UI Widgets
@@ -254,10 +254,10 @@ Navigation, composed, planning, records, feedback, input, data and overlay, all 
 
 | Widget | Shape | Notes |
 | --- | --- | --- |
-| `Wheel` | C | One generic vertical wheel: `Labels::Fixed` for any run of copy or `Labels::Numbers { min, max, step, pad }`; drag follows the finger, a lift projects `v²/2a`, then snaps, rebounds at the ends and optionally wraps; the selection band (two lines) stays on the centre row while the wheel scrolls; 3~7 visible rows at 28~44 px, all derived from `rect` |
+| `Wheel` | C | One generic vertical wheel: `Labels::Fixed` for any run of copy or `Labels::Numbers { min, max, step, pad }`; drag follows the finger, a lift projects `v²/2a`, then snaps, rebounds at the ends and optionally wraps; the selection band (two lines) stays on the centre row while the wheel scrolls; 3~7 visible rows at 28~44 px, all derived from `rect`; `Grab` holds the press, each sample and the lift (over `scroll::Drag`), and `Columns` lets one wheel and a column set share the same drag |
 | `MonthGrid` (`calendar`) | C | A 7×6 month grid whose cell width and height come from `rect`, capped at 48; `fits` tells the parent whether it has room, and `day_at` shares `Metrics` with the paint; previous/next month are the parent's own tags |
-| `DatePicker` | C | A date dialog: a month grid with prev/next when the body is tall enough, otherwise year/month/day wheels; the year runs 1970–2100 without wrapping, month and day wrap, and a shorter month pulls the day back |
-| `TimePicker` | C | Two or three wheel columns for hour/minute/second with `:` between them; `column_at` shares the column geometry with the paint, and the seconds column is optional |
+| `DatePicker` | C | A date dialog: a month grid with prev/next when the body is tall enough, otherwise year/month/day wheels; the year runs 1970–2100 without wrapping, month and day wrap, and a shorter month pulls the day back; the three columns implement `Columns` and their state lives in `picker::Dialog` |
+| `TimePicker` | C | Two or three wheel columns for hour/minute/second with `:` between them; `column_at` shares the column geometry with the paint, and the seconds column is optional; the columns implement `Columns` too |
 | `Rating` | C | Five 44×44 slots with whole-star input from 0 to 5; a fraction is read-only fill, and the star is 12 horizontal spans |
 | `ColorPicker` | C | A 132×132 saturation/value square (12×12 blocks), a 16 px hue strip and a 44 px swatch; tap and drag share `point_at`, and hue goes through `iot_core::light::hsv_to_rgb` |
 
@@ -310,7 +310,7 @@ A page does not name repaint rectangles: after layout the framework derives the 
 | `Dialog` | C | Opaque scrim and a centred card; `action_at` splits OK from cancel |
 | `PopupMenu` | C | Opaque scrim and a three-row menu hung under its trigger; `item_at` splits rows, the selected one filled |
 | `Sheet` | C | Opaque scrim and an edge drawer (`Edge::Bottom` / `Edge::Left`); `row_at` splits rows, the demo uses the bottom edge |
-| `Picker` (dialog) | C | A scrim, a centred card, a title, a body and Cancel/OK; the card is `min(rect − 2×8, 360×480)` and the action band 32~44; `action_at` splits OK, cancel and a scrim tap; the scrim covers only the bands around the card and its four corners, so repainting the card's body costs no blend |
+| `Picker` (dialog) | C | A scrim, a centred card, a title, a body and Cancel/OK; the card is `min(rect − 2×8, 360×480)` and the action band 32~44; `action_at` splits OK, cancel and a scrim tap; the scrim covers only the bands around the card and its four corners, so repainting the card's body costs no blend. `Dialog` also holds the open kind, the year/month/day wheels, the month grid and hour/minute/second; `hit` splits OK / cancel / prev-next month / day cells, `column_at` / `step` / `end` own the wheel gesture, and the page passes only the overlay rect and three runs of copy |
 
 Every tappable control reports a tag: widgets through `Style::tag`, canvas slots (Dialog, Keypad, Table, Chart, Gauge, SwipeAction) on the slot itself. A gallery's `bind` returns only `Gallery { wire, intent }`, where `wire` is the route code, so `shared::intent` does not depend on `shared::route`. A canvas slot's hit test uses the rectangle from `Layout::slot`, the same geometry as the paint, and Table rows, Chart bars and Keypad cells come out of `mark_at` as `(tag, value)` — the slot's variant plus the row, bar or cell index — so a page no longer subtracts a base tag. Overlay items (three menu rows, two sheet rows) are not declared nodes; `bind` picks the matching `Action` with `item_at` / `row_at`.
 
@@ -433,11 +433,12 @@ for (band, index) in list_window(top, rows, total).enumerate() {
 
 A page caches no geometry: once `Ui` has laid out a frame, the framework collects every tagged node into `ui::layout::Layout` — one `Hit { tag, slide, rect }` per hit — along with every custom slot's rectangle, and hands it to the page with the input. `bind(op, state, layout)` reads `layout.hit(x, y)` for the whole hit (`at` for the tag alone, `slides` for the sideways-drag capability), `layout.slot(slot)` for the rectangle the page itself painted, and `layout.scroll(area)` for a scroll box; the rectangles already have the scroll offset applied, so a hit test adds none. A hit is the **topmost** box: later declarations cover earlier ones, so `hit`, `at` and `rect` search back to front, matching draw order. Whatever a scroll box clips away takes no part in a hit: `hit` asks not only the box's rectangle but the part of it inside the region that clips it, so a control scrolled under the header or off the panel never catches a finger, while `rect` still reports the whole box, which is what a slider or a menu anchor needs. `Layout` carries a page stamp: when it does not match `state.page()` the framework supplies `Layout::EMPTY`, so the previous page's rectangles never answer this page's tap. `PAINTS = 8` is the slots per page and `MAX_TAGS = 24` the tags one frame can report (the menu's twenty-one buttons and chips are the widest), and `every_page_reports_all_its_tags` pins that nothing is dropped silently.
 
-Tags come from `shared::ui::tag::Tag`: one fieldless `#[repr(u16)] enum Action` per page, `tag()` is its discriminant, and `ALL` lists every variant the page can report — the boxes drawn plus the family bases the slot arithmetic returns — so the default `from_tag` scans `ALL` and every reported tag decodes. Sub-cells (a calendar day, a star, a dialog month cell, a table row, a chart column, a heatmap cell, a list row) no longer synthesise a tag: they share the family's base variant and carry the index in `GalleryIntent::Tap { tag, value }`, settled by a single `match` per page. Drawing tests keep their own explicit list, so a family base is not mistaken for a box and `every_control_is_drawn_once` still pairs up. A component owns its size, tag and fingerprint: `ui.add(calendar::Calendar::new(tag, state).width(w))`, `wheel::HourWheel`, `rating::Stars` and `color_picker::Swatch` each hold their `PAINT_SLOT`, and the page supplies only data and tags.
+Tags come from `shared::ui::tag::Tag`: one fieldless `#[repr(u16)] enum Action` per page, `tag()` is its discriminant, and `ALL` lists every variant the page can report — the boxes drawn plus the family bases the slot arithmetic returns — so the default `from_tag` scans `ALL` and every reported tag decodes. Sub-cells (a calendar day, a star, a dialog month cell, a table row, a chart column, a heatmap cell, a list row) no longer synthesise a tag: they share the family's base variant and carry the index in `GalleryIntent::Tap { tag, value }`, settled by a single `match` per page. Drawing tests keep their own explicit list, so a family base is not mistaken for a box and `every_control_is_drawn_once` still pairs up. A component owns its size, tag and fingerprint: `ui.add(calendar::Calendar::new(tag, state).width(w))`, `wheel::HourWheel`, `rating::Stars` and `color_picker::Swatch` each hold their `PAINT_SLOT`, and the page supplies only data and tags; `widgets/mod.rs` asserts the four leaves and the dialog's slot (4) stay in order and that its four columns fit `PAINTS`.
 
 ## Hit testing and events
 
 - Widgets: a tappable component carries `Style::tag` (plus `Style::slide()` when it takes a sideways drag), the framework publishes the geometry as a `Layout`, and `layout.hit(x, y)` yields the intent id and its capability while `layout.at(x, y)` yields the id alone.
+- Wheels: `GalleryIntent::Wheel { id, column, y, at_ms }` carries no wheel-set code; `bind` routes by whether the dialog is open and which `Grab` holds the finger, and `apply` hands the intent to `picker::Dialog` or the page's inline `WheelState`.
 - Cells: the page's `shape` constants compute rectangles shared with drawing.
 - A `NodeId` is valid only within one declaration and never crosses frames; use `tag` for a stable id.
 - An overlay is an `absolute` child; flex, wrap and scroll boxes all place their out-of-flow children, and an `absolute` child on the root measures correctly. Toasts still live in a `stack`, with the page deciding visibility.

@@ -1,10 +1,13 @@
-//! The frame every modal picker shares: scrim, centred card, title, body, two answers.
+//! The modal picker: a scrim, a centred card, two answers, and the date/time body under them.
 //!
-//! The card is capped rather than stretched, so a large screen keeps a readable dialog and a
-//! small one keeps a usable body. Drawing and hit testing share [`frame`].
+//! The dialog owns its wheels, geometry and hit tests; the page only opens, commits or cancels it.
 
-use iot_core::ui::{Canvas, Color, Rect};
+use iot_core::ui::{Canvas, Color, Rect, Style, Ui, hash_of};
 
+use super::calendar;
+use super::date_picker::{self, DateWheels, Kind, MonthView};
+use super::time_picker::{self, TimeState, TimeView};
+use super::wheel::{Columns, Grab, WheelView};
 use crate::shared::ui::theme::Theme;
 
 pub const MARGIN: i32 = 8;
@@ -14,6 +17,10 @@ pub const TITLE_H: i32 = 24;
 pub const MIN_ACTION_H: i32 = 32;
 pub const MAX_ACTION_H: i32 = 44;
 pub const PAD: i32 = 6;
+
+/// The card's slot, and the first of the four body columns under it.
+pub const SLOT: u8 = 4;
+pub const COLUMN: u8 = 5;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Frame {
@@ -120,7 +127,7 @@ pub fn draw(
     canvas.set_color(None);
 }
 
-fn label(canvas: &mut Canvas<'_>, rect: Rect, run: &[u8], color: iot_core::ui::Color) {
+fn label(canvas: &mut Canvas<'_>, rect: Rect, run: &[u8], color: Color) {
     let width = canvas.measure(run) as i32;
     canvas.push_clip(rect);
     canvas.set_color(Some(color));
@@ -130,6 +137,300 @@ fn label(canvas: &mut Canvas<'_>, rect: Rect, run: &[u8], color: iot_core::ui::C
         (rect.y + (rect.h - 12) / 2).max(0) as usize,
     );
     canvas.pop_clip();
+}
+
+/// Which picker dialog is up; `None` keeps the page alone.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PickerOpen {
+    #[default]
+    None,
+    Date,
+    Month,
+    Time,
+}
+
+/// A picker dialog's drawn state: its kind, the wheels it shows, and whether it still moves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PickerView {
+    pub open: PickerOpen,
+    pub date: [WheelView; 3],
+    pub month: MonthView,
+    pub time: TimeView,
+    pub moving: bool,
+}
+
+/// What OK writes back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Commit {
+    Date(u16, u8, u8),
+    Time(u8, u8, u8),
+}
+
+/// What one tap on the dialog asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    Ok,
+    Cancel,
+    PrevMonth,
+    NextMonth,
+    Day(u8),
+}
+
+/// The date/time dialog: its card, the wheels or month grid in the body, and the finger on them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Dialog {
+    overlay: Rect,
+    open: PickerOpen,
+    date: DateWheels,
+    month: MonthView,
+    time: TimeState,
+    grab: Option<Grab>,
+}
+
+impl Dialog {
+    pub fn new(
+        overlay: Rect,
+        year: u16,
+        month: u8,
+        day: u8,
+        hour: u8,
+        minute: u8,
+        second: u8,
+    ) -> Self {
+        Self {
+            overlay,
+            open: PickerOpen::None,
+            date: DateWheels::new(year, month, day),
+            month: MonthView { year, month, day },
+            time: TimeState::new(hour, minute, second, 3),
+            grab: None,
+        }
+    }
+
+    pub fn open(&self) -> PickerOpen {
+        self.open
+    }
+
+    pub fn date(&self) -> (u16, u8, u8) {
+        self.date.date()
+    }
+
+    pub fn time(&self) -> (u8, u8, u8) {
+        self.time.value()
+    }
+
+    pub fn view(&self) -> PickerView {
+        PickerView {
+            open: self.open,
+            date: self.date.views(),
+            month: self.month,
+            time: self.time.view(),
+            moving: self.date.moving() || self.time.moving(),
+        }
+    }
+
+    fn body(&self) -> Rect {
+        frame(self.overlay).body
+    }
+
+    pub fn open_date(&mut self, year: u16, month: u8, day: u8) {
+        self.grab = None;
+        self.date = DateWheels::new(year, month, day);
+        self.month = MonthView { year, month, day };
+        self.open = match date_picker::kind(self.overlay) {
+            Kind::Month => PickerOpen::Month,
+            Kind::Wheels => PickerOpen::Date,
+        };
+    }
+
+    pub fn open_time(&mut self, hour: u8, minute: u8, second: u8) {
+        self.grab = None;
+        self.time = TimeState::new(hour, minute, second, 3);
+        self.open = PickerOpen::Time;
+    }
+
+    pub fn cancel(&mut self) {
+        self.grab = None;
+        self.open = PickerOpen::None;
+    }
+
+    /// Closes the dialog and answers what OK writes back.
+    pub fn commit(&mut self) -> Option<Commit> {
+        let answer = match self.open {
+            PickerOpen::Date => {
+                let (year, month, day) = self.date.date();
+                Some(Commit::Date(year, month, day))
+            }
+            PickerOpen::Month => Some(Commit::Date(
+                self.month.year,
+                self.month.month,
+                self.month.day,
+            )),
+            PickerOpen::Time => {
+                let (hour, minute, second) = self.time.value();
+                Some(Commit::Time(hour, minute, second))
+            }
+            PickerOpen::None => None,
+        };
+        self.cancel();
+        answer
+    }
+
+    pub fn turn(&mut self, delta: i32) {
+        if self.open == PickerOpen::Month {
+            date_picker::shift_month(&mut self.month, delta);
+        }
+    }
+
+    pub fn pick_day(&mut self, day: u8) {
+        if self.open == PickerOpen::Month {
+            let days = calendar::days_in_month(self.month.year, self.month.month).max(1);
+            if day <= days {
+                self.month.day = day;
+            }
+        }
+    }
+
+    /// What one tap at `(x, y)` asks for.
+    pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
+        let body = self.body();
+        if self.open == PickerOpen::Month {
+            if let Some(day) = date_picker::day_at(body, self.month, x, y) {
+                return Some(Hit::Day(day));
+            }
+            if let Some(direction) = date_picker::nav_at(body, x, y) {
+                return Some(if direction < 0 {
+                    Hit::PrevMonth
+                } else {
+                    Hit::NextMonth
+                });
+            }
+        }
+        match action_at(self.overlay, x, y) {
+            Some(true) => Some(Hit::Ok),
+            Some(false) => Some(Hit::Cancel),
+            None => None,
+        }
+    }
+
+    /// The wheel column under `(x, y)`, when the dialog shows wheels.
+    pub fn column_at(&self, x: i32, y: i32) -> Option<u8> {
+        let body = self.body();
+        match self.open {
+            PickerOpen::Date => date_picker::column_at(body, x, y),
+            PickerOpen::Time => time_picker::column_at(body, self.time.columns(), x, y),
+            PickerOpen::None | PickerOpen::Month => None,
+        }
+    }
+
+    /// The column this finger holds, when it holds one.
+    pub fn held(&self, id: u8) -> Option<u8> {
+        self.grab
+            .filter(|grab| grab.id == id)
+            .map(|grab| grab.column)
+    }
+
+    pub fn step(&mut self, id: u8, column: u8, y: i16, at_ms: u32) {
+        let body = self.body();
+        let wheels: &mut dyn Columns = match self.open {
+            PickerOpen::Date => &mut self.date,
+            PickerOpen::Time => &mut self.time,
+            PickerOpen::None | PickerOpen::Month => return,
+        };
+        match self.grab.filter(|grab| grab.id == id) {
+            Some(mut grab) => {
+                grab.step(wheels, body, y, at_ms);
+                self.grab = Some(grab);
+            }
+            None => self.grab = Some(Grab::press(wheels, id, column, y, at_ms)),
+        }
+    }
+
+    /// Takes the finger's lift; answers whether this dialog held it.
+    pub fn end(&mut self, id: u8, y: i16, at_ms: u32) -> bool {
+        let Some(grab) = self.grab.take_if(|grab| grab.id == id) else {
+            return false;
+        };
+        let body = self.body();
+        match self.open {
+            PickerOpen::Date => grab.end(&mut self.date, body, y, at_ms),
+            PickerOpen::Time => grab.end(&mut self.time, body, y, at_ms),
+            PickerOpen::None | PickerOpen::Month => {}
+        }
+        true
+    }
+
+    pub fn tick(&mut self, step_ms: u16) {
+        self.date.tick(step_ms);
+        self.time.tick(step_ms);
+    }
+}
+
+impl PickerView {
+    fn body(self, overlay: Rect) -> Rect {
+        frame(overlay).body
+    }
+
+    /// Declares the card and one slot per body column; `salt` separates the card's copy.
+    pub fn declare(self, ui: &mut Ui<'_, '_>, overlay: Rect, salt: u32) {
+        ui.custom_state(
+            Style::new().at(overlay),
+            SLOT,
+            (self.open as u32) | (salt << 8),
+        );
+        let body = self.body(overlay);
+        match self.open {
+            PickerOpen::Time => {
+                let columns = self.time.columns;
+                for column in 0..columns {
+                    let rect = time_picker::column_rect(body, columns, column);
+                    ui.custom_state(
+                        Style::new().at(rect).cover(),
+                        COLUMN + column,
+                        self.time.wheels[usize::from(column)].state(),
+                    );
+                }
+            }
+            PickerOpen::Date => {
+                for column in 0..date_picker::COLUMNS {
+                    let rect = date_picker::column_rect(body, column);
+                    ui.custom_state(
+                        Style::new().at(rect).cover(),
+                        COLUMN + column,
+                        self.date[usize::from(column)].state(),
+                    );
+                }
+            }
+            PickerOpen::Month => {
+                ui.custom_state(Style::new().at(body).cover(), COLUMN, hash_of(&self.month));
+            }
+            PickerOpen::None => {}
+        }
+    }
+
+    /// One body column, card surface first: a frame that repaints only this column starts from
+    /// the ground, and the column owns every pixel it covers.
+    pub fn draw(
+        self,
+        canvas: &mut Canvas<'_>,
+        overlay: Rect,
+        rect: Rect,
+        column: u8,
+        theme: &Theme,
+    ) {
+        let body = self.body(overlay);
+        canvas.push_clip(rect);
+        canvas.set_color(Some(theme.surface));
+        canvas.fill_rect(rect);
+        match self.open {
+            PickerOpen::Time => time_picker::draw_column(canvas, body, self.time, column, theme),
+            PickerOpen::Date => date_picker::draw_column(canvas, body, self.date, column, theme),
+            PickerOpen::Month => date_picker::draw_month(canvas, body, self.month, theme),
+            PickerOpen::None => {}
+        }
+        canvas.set_color(None);
+        canvas.pop_clip();
+    }
 }
 
 #[cfg(test)]

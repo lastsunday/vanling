@@ -2,6 +2,7 @@
 
 use super::constraints::{DP, PX, REM, Subpx};
 use super::scroll::ScrollId;
+use crate::ui::Rect;
 use crate::ui::color::ColorId;
 use crate::ui::font::Metrics;
 use crate::ui::typeset;
@@ -582,6 +583,15 @@ impl Style {
 
     pub const fn is_absolute(self) -> bool {
         self.flags & bits::ABSOLUTE != 0
+    }
+
+    /// Pins the box to `rect` in panel pixels.
+    pub const fn at(self, rect: Rect) -> Self {
+        self.absolute()
+            .left(rect.x as i16)
+            .top(rect.y as i16)
+            .width(rect.w as i16)
+            .height(rect.h as i16)
     }
 
     pub const fn left(mut self, value: i16) -> Self {

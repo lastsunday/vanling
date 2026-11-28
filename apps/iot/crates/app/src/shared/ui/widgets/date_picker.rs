@@ -5,7 +5,7 @@
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Canvas, Rect};
 
-use super::wheel::{self, Labels, WheelState, WheelView};
+use super::wheel::{self, Columns, Labels, WheelState, WheelView};
 use super::{calendar, picker};
 use crate::shared::ui::theme::Theme;
 
@@ -104,25 +104,6 @@ impl DateWheels {
         self.sync();
     }
 
-    pub fn press(&mut self, column: u8) {
-        self.wheel_mut(column).press();
-    }
-
-    pub fn drag(&mut self, column: u8, dy: i16, row_h: i16) {
-        self.wheel_mut(column).drag(dy, row_h);
-        self.sync();
-    }
-
-    pub fn release(&mut self, column: u8, speed: i16, row_h: i16) {
-        self.wheel_mut(column).release(speed, row_h);
-        self.sync();
-    }
-
-    pub fn tap_row(&mut self, column: u8, offset: i32) {
-        self.wheel_mut(column).tap_row(offset);
-        self.sync();
-    }
-
     /// A shorter month pulls the day back into it.
     pub fn sync(&mut self) {
         let (year, month, _) = self.date();
@@ -136,6 +117,31 @@ impl DateWheels {
             1 => &mut self.month,
             _ => &mut self.day,
         }
+    }
+}
+
+impl Columns for DateWheels {
+    fn view(&self, column: u8) -> Option<WheelView> {
+        self.views().get(usize::from(column)).copied()
+    }
+
+    fn press(&mut self, column: u8) {
+        self.wheel_mut(column).press();
+    }
+
+    fn drag(&mut self, column: u8, dy: i16, row_h: i16) {
+        self.wheel_mut(column).drag(dy, row_h);
+        self.sync();
+    }
+
+    fn release(&mut self, column: u8, speed: i16, row_h: i16) {
+        self.wheel_mut(column).release(speed, row_h);
+        self.sync();
+    }
+
+    fn tap_row(&mut self, column: u8, offset: i32) {
+        self.wheel_mut(column).tap_row(offset);
+        self.sync();
     }
 }
 

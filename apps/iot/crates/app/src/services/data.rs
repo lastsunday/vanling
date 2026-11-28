@@ -2,14 +2,13 @@
 //! and the overlay family.
 
 use iot_core::drivers::input::{GestureEvent, InputEvent};
-use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Canvas, Layout, Rect, Screen, ScrollId, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
-use crate::shared::page::{self, CONTENT_W};
+use crate::shared::page::{self, CONTENT_W, OVERLAY};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::{DataSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::surface::{finish, headless};
@@ -25,8 +24,6 @@ use super::gallery::{REPAINT_MS, Scroller};
 use super::{Descriptor, Repaint};
 
 const AREA: ScrollId = ScrollId::new(1);
-/// The full-panel rect all three overlay slots declare; the hit tests read the same constant.
-const OVERLAY: Rect = Rect::new(0, 0, PANEL_COLUMNS as i32, CONTENT_BOTTOM as i32);
 
 const TABLE_SLOT: u8 = 0;
 const CHART_SLOT: u8 = 1;
@@ -462,15 +459,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         });
     });
     for slot in [MENU_SLOT, SHEET_SLOT, DIALOG_SLOT] {
-        ui.custom(
-            Style::new()
-                .absolute()
-                .left(OVERLAY.x as i16)
-                .top(OVERLAY.y as i16)
-                .width(OVERLAY.w as i16)
-                .height(OVERLAY.h as i16),
-            slot,
-        );
+        ui.custom(Style::new().at(OVERLAY), slot);
     }
 }
 
@@ -557,7 +546,7 @@ mod tests {
     use crate::shared::i18n::Lang;
     use crate::shared::ui::scroll::LINE_PX as SCROLL_LINE;
     use alloc::vec::Vec;
-    use iot_core::ui::panel::CONTENT_BOTTOM;
+    use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
     use iot_core::ui::{Layout, PX};
 
     fn layout(page: &DataPage) -> Layout {

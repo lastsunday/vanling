@@ -1,7 +1,7 @@
 //! The page's furniture: margins, line rhythm, title, scrolling body, and the reading row.
 
 use iot_core::ui::panel;
-use iot_core::ui::{Length, NodeId, ScrollId, Style, Ui};
+use iot_core::ui::{Length, NodeId, Rect, ScrollId, Style, Ui};
 
 use crate::shared::snapshot::ScrollAreaView;
 use crate::shared::ui::scroll::{BAR, MIN_THUMB, thumb};
@@ -17,6 +17,14 @@ pub const TOUCH: i16 = panel::TOUCH_MIN as i16;
 pub const CONTENT_W: i16 = panel::PANEL_COLUMNS as i16 - MARGIN - 2 * BAR;
 
 const _: () = assert!(CONTENT_W + 2 * BAR + MARGIN == panel::PANEL_COLUMNS as i16);
+
+/// The full panel a modal layer covers.
+pub const OVERLAY: Rect = Rect::new(
+    0,
+    0,
+    panel::PANEL_COLUMNS as i32,
+    panel::CONTENT_BOTTOM as i32,
+);
 
 /// The label slot of a reading line, in pixels and in ASCII cells.
 pub const LABEL: i16 = 24;

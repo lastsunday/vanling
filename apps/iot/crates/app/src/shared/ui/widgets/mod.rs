@@ -53,6 +53,18 @@ pub mod spinner;
 pub mod toggle;
 pub mod tooltip;
 
+use iot_core::ui::PAINTS;
+
+/// The leaves a planner-sized page paints each own a distinct slot, and the dialog's four
+/// columns follow them.
+const _: () = assert!(
+    calendar::PAINT_SLOT < wheel::PAINT_SLOT
+        && wheel::PAINT_SLOT < rating::PAINT_SLOT
+        && rating::PAINT_SLOT < color_picker::PAINT_SLOT
+        && color_picker::PAINT_SLOT < picker::SLOT
+        && picker::COLUMN as usize + 3 <= PAINTS
+);
+
 pub use self::accordion::Accordion;
 pub use self::app_bar::AppBar;
 pub use self::avatar::Avatar;

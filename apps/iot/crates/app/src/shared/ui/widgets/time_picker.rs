@@ -5,7 +5,7 @@
 
 use iot_core::ui::{Canvas, Rect};
 
-use super::wheel::{self, Labels, WheelState, WheelView};
+use super::wheel::{self, Columns, Labels, WheelState, WheelView};
 use crate::shared::ui::theme::Theme;
 
 pub const MAX_COLUMNS: u8 = 3;
@@ -94,28 +94,37 @@ impl TimeState {
         self.second.tick(step_ms);
     }
 
-    pub fn press(&mut self, column: u8) {
-        self.wheel_mut(column).press();
-    }
-
-    pub fn drag(&mut self, column: u8, dy: i16, row_h: i16) {
-        self.wheel_mut(column).drag(dy, row_h);
-    }
-
-    pub fn release(&mut self, column: u8, speed: i16, row_h: i16) {
-        self.wheel_mut(column).release(speed, row_h);
-    }
-
-    pub fn tap_row(&mut self, column: u8, offset: i32) {
-        self.wheel_mut(column).tap_row(offset);
-    }
-
     fn wheel_mut(&mut self, column: u8) -> &mut WheelState {
         match column {
             0 => &mut self.hour,
             1 => &mut self.minute,
             _ => &mut self.second,
         }
+    }
+}
+
+impl Columns for TimeState {
+    fn view(&self, column: u8) -> Option<WheelView> {
+        TimeState::view(*self)
+            .wheels
+            .get(usize::from(column))
+            .copied()
+    }
+
+    fn press(&mut self, column: u8) {
+        self.wheel_mut(column).press();
+    }
+
+    fn drag(&mut self, column: u8, dy: i16, row_h: i16) {
+        self.wheel_mut(column).drag(dy, row_h);
+    }
+
+    fn release(&mut self, column: u8, speed: i16, row_h: i16) {
+        self.wheel_mut(column).release(speed, row_h);
+    }
+
+    fn tap_row(&mut self, column: u8, offset: i32) {
+        self.wheel_mut(column).tap_row(offset);
     }
 }
 

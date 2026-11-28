@@ -9,8 +9,6 @@ use crate::shared::model::{
 use crate::shared::route::PageId;
 use crate::shared::ui::feed::{More, Refresh};
 use crate::shared::ui::keyboard::{FIELD_BYTES, Text};
-use crate::shared::ui::widgets::date_picker::MonthView;
-use crate::shared::ui::widgets::time_picker::TimeView;
 use crate::shared::ui::widgets::wheel::WheelView;
 use iot_core::demand::EffectiveDemand;
 use iot_core::drivers::input::{FingerLast, MAX_TRACKED_POINTS};
@@ -300,24 +298,7 @@ impl Default for PlannerSnapshot {
 }
 
 /// Which picker dialog is up; `None` keeps the page alone.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PickerOpen {
-    #[default]
-    None,
-    Date,
-    Month,
-    Time,
-}
-
-/// A picker dialog's drawn state: its kind, the wheels it shows, and whether it still moves.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PickerView {
-    pub open: PickerOpen,
-    pub date: [WheelView; 3],
-    pub month: MonthView,
-    pub time: TimeView,
-    pub moving: bool,
-}
+pub use crate::shared::ui::widgets::picker::{PickerOpen, PickerView};
 
 /// What the Records page publishes: the tree row, the timeline entry and the heatmap cell the
 /// finger picked, plus the reorder list's order and its lifted row.

@@ -251,10 +251,10 @@ pub enum Slot<'a> {
 
 | 组件 | 形态 | 说明 |
 | --- | --- | --- |
-| `Wheel` | C | 通用单列滚轮：`Labels::Fixed` 任意文案或 `Labels::Numbers { min, max, step, pad }`；拖动跟手、松手动量（投影 `v²/2a`）、吸附、端点回弹、可选循环；选中带（上下两条线）固定在中间行，不随滚动移动；可见行 3~7、行高 28~44，全从 `rect` 推 |
+| `Wheel` | C | 通用单列滚轮：`Labels::Fixed` 任意文案或 `Labels::Numbers { min, max, step, pad }`；拖动跟手、松手动量（投影 `v²/2a`）、吸附、端点回弹、可选循环；选中带（上下两条线）固定在中间行，不随滚动移动；可见行 3~7、行高 28~44，全从 `rect` 推；`Grab` 收按下 / 逐样本 / 抬手（复用 `scroll::Drag`），`Columns` 让单轮与多列轮共用一套按列拖动 |
 | `MonthGrid`（`calendar`） | C | 7×6 月格，格宽/格高从 `rect` 推、上限 48；`fits` 判断父层是否够大，`day_at` 与绘制共用 `Metrics`；上一月 / 下一月是父层自己的 tag |
-| `DatePicker` | C | 日期弹窗：body 够大时月格 + 上/下月，否则年/月/日三滚轮；年 1970–2100 不循环，月/日循环，月长变化把日夹回当月 |
-| `TimePicker` | C | 2~3 列时/分/秒滚轮，列间画 `:`；`column_at` 与绘制共用列几何，秒列可选 |
+| `DatePicker` | C | 日期弹窗：body 够大时月格 + 上/下月，否则年/月/日三滚轮；年 1970–2100 不循环，月/日循环，月长变化把日夹回当月；三列实现 `Columns`，状态归 `picker::Dialog` |
+| `TimePicker` | C | 2~3 列时/分/秒滚轮，列间画 `:`；`column_at` 与绘制共用列几何，秒列可选；三列同样实现 `Columns` |
 | `Rating` | C | 五个 44×44 槽，整星输入 0–5；半星只做只读填充，星形用 12 行横向 span 表画 |
 | `ColorPicker` | C | 132×132 饱和/明度方（12×12 块）+ 16 px 色相条 + 44 px 色块；点与拖共用 `point_at`，色相走 `iot_core::light::hsv_to_rgb` |
 
@@ -303,7 +303,7 @@ pub enum Slot<'a> {
 | `Dialog` | C | 不透明遮罩 + 居中卡片，`action_at` 分确定/取消 |
 | `PopupMenu` | C | 不透明遮罩 + 挂在触发按钮下的三行菜单，`item_at` 分行，选中行高亮 |
 | `Sheet` | C | 不透明遮罩 + 贴边抽屉（`Edge::Bottom` / `Edge::Left`），`row_at` 分行，演示用底部 |
-| `Picker`（弹窗框） | C | scrim + 居中卡片 + 标题 + body + Cancel/OK；卡片 `min(rect − 2×8, 360×480)`，动作带 32~44，`action_at` 分确定 / 取消 / 点遮罩；scrim 只铺卡片四周的条带与四个角，卡片 body 重绘不产生混合 |
+| `Picker`（弹窗框） | C | scrim + 居中卡片 + 标题 + body + Cancel/OK；卡片 `min(rect − 2×8, 360×480)`，动作带 32~44，`action_at` 分确定 / 取消 / 点遮罩；scrim 只铺卡片四周的条带与四个角，卡片 body 重绘不产生混合。`Dialog` 还持有 open、年/月/日滚轮、月格与时/分/秒，`hit` 分 OK / Cancel / 上/下月 / 日格，`column_at` / `step` / `end` 自己管滚轮手势，页面只传 overlay 矩形与三行文案 |
 
 所有可点控件都报 tag：Widget 用 `Style::tag`，Canvas 槽（Dialog、Keypad、Table、Chart、Gauge、SwipeAction）在声明时给槽本身带 tag；画廊的 `bind` 只回 `Gallery { wire, intent }`，`wire` 是路由码，`shared::intent` 不因此引用 `shared::route`。Canvas 槽的命中用 `Layout::slot` 给出的矩形，和绘制同一份几何；Table 行、Chart 柱、Keypad 格在 `mark_at` 里用同一套等分算出 `(tag, value)`，tag 是槽的变体、value 是行/柱/格号，页面不再做 `tag - 基数` 的反解。浮层项（菜单三行、抽屉两行）不是声明节点，`bind` 用 `item_at` / `row_at` 取出对应的 `Action`。
 
@@ -430,12 +430,13 @@ for (band, index) in list_window(top, rows, total).enumerate() {
 
 页面不缓存几何：`Ui` 布局完一帧后，框架把每个带 tag 的节点收进 `ui::layout::Layout`，一条 `Hit { tag, slide, rect }` 就是一次命中，每个 custom 槽的矩形也一并收进去，随输入一起交给页面。`bind(op, state, layout)` 用 `layout.hit(x, y)` 取整条命中（`at` 只要 tag、`slides` 只要横向拖动能力）、`layout.slot(slot)` 取自己画的那块、`layout.scroll(area)` 取滚动框；矩形里的滚动偏移已经应用，命中不再自己加 offset。命中取**最上层**：同一坐标上后声明的盒子盖住先声明的，`hit` / `at` / `rect` 都从后往前找，和绘制顺序一致。被滚动框裁掉的那部分不参与命中：`hit` 不只问盒子的矩形，还问它落在所属滚动框里的那一段，滚到标题底下或屏外的控件不会接住手指；`rect` 仍报完整盒子，滑杆与菜单锚点要的是整块几何。`Layout` 带页戳：与 `state.page()` 不符时框架给 `Layout::EMPTY`，上一页的矩形不会落到这一页的点击上。`PAINTS = 8` 是每页槽数，`MAX_TAGS = 24` 是每帧能报的 tag 数（菜单的 21 个按钮与 chip 最宽），`every_page_reports_all_its_tags` 钉住不静默截断。
 
-tag 编号由 `shared::ui::tag::Tag` 统一：每页一个 fieldless `#[repr(u16)] enum Action`，`tag()` 是判别值，`ALL` 列出本页能报出的每个变体——画出来的盒子，加上画布与浮层算术返回的族基础——默认 `from_tag` 线性扫 `ALL`，所以报出去的 tag 都能解回来。子格（日历的一天、一颗星、弹窗月格的日、表格的行、图表的柱、热力图的格、列表行）不再合成 tag：它们共用族基础变体，下标走 `GalleryIntent::Tap { tag, value }` 的 `value`，页面一次 `match` 就分完。绘制测试各留一份显式清单，族基础不算盒子，所以 `every_control_is_drawn_once` 仍逐个对得上。组件自己声明尺寸、tag 与指纹：`ui.add(calendar::Calendar::new(tag, state).width(w))`、`wheel::HourWheel`、`rating::Stars`、`color_picker::Swatch` 各自持有 `PAINT_SLOT`，页面只给数据和 tag。
+tag 编号由 `shared::ui::tag::Tag` 统一：每页一个 fieldless `#[repr(u16)] enum Action`，`tag()` 是判别值，`ALL` 列出本页能报出的每个变体——画出来的盒子，加上画布与浮层算术返回的族基础——默认 `from_tag` 线性扫 `ALL`，所以报出去的 tag 都能解回来。子格（日历的一天、一颗星、弹窗月格的日、表格的行、图表的柱、热力图的格、列表行）不再合成 tag：它们共用族基础变体，下标走 `GalleryIntent::Tap { tag, value }` 的 `value`，页面一次 `match` 就分完。绘制测试各留一份显式清单，族基础不算盒子，所以 `every_control_is_drawn_once` 仍逐个对得上。组件自己声明尺寸、tag 与指纹：`ui.add(calendar::Calendar::new(tag, state).width(w))`、`wheel::HourWheel`、`rating::Stars`、`color_picker::Swatch` 各自持有 `PAINT_SLOT`，页面只给数据和 tag；`widgets/mod.rs` 用 const assert 钉住这四片叶子与弹窗槽（4）的先后，以及弹窗四列不超过 `PAINTS`。
 
 ## 命中与事件
 
 - Widget：可点的组件带 `Style::tag`（横向拖动能力再加 `Style::slide()`），几何由框架的 `Layout` 发布，`layout.hit(x, y)` 得意图编号与能力、`layout.at(x, y)` 只要编号。
 - 画廊：`GalleryIntent` 带上路由码而不是 `PageId`，`shared::intent` 保持不依赖 `shared::route`；`Services::apply` 用 `PageId::from_code` 把它换回页面。
+- 滚轮：`GalleryIntent::Wheel { id, column, y, at_ms }` 不带轮组编号；`bind` 按弹窗开合与当前 `Grab` 的归属路由，`apply` 直接交给 `picker::Dialog` 或页面的 inline `WheelState`。
 - Cell：页面 `shape` 常量算矩形，和绘制共用。
 - `NodeId` 只在一次声明内有效，不跨帧保存；要稳定标识用 `tag`。
 - 浮层用 `absolute` 子节点声明；flex / wrap / scroll 的盒子都会摆它的出流子节点，根节点上只挂一个 `absolute` 也能量到尺寸。Toast 之类仍放在 `stack` 里，可见性由页面决定。

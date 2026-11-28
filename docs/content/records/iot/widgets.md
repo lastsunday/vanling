@@ -1,6 +1,6 @@
 +++
 title = "高级组件与 Feed"
-description = "25 个高级组件、一条 Feed 与四个画廊已落地：host 676 条测试、32 行黄金图，S3 主栈 94,168 B（余 36,824 B），镜像 1,940,448 / 1,734,064 B 并已烧进两块板。"
+description = "25 个高级组件、一条 Feed 与四个画廊已落地：host 676 条测试、32 行黄金图，S3 主栈 94,136 B（余 36,792 B），镜像 1,940,528 / 1,735,184 B 并已烧进两块板。"
 weight = 70
 sort_by = "weight"
 +++
@@ -202,3 +202,29 @@ custom 槽用量：`Extended` 6 个（键盘/键格、表格、图表、仪表�
 | 镜像 | S3 **1,940,448 / 6,291,456 B**（30.84%）；C6 **1,734,064 / 6,291,456 B**（27.56%） |
 | S3 主栈 | `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2738 = 94,168 B`，扣掉 57,344 B 底座余 **36,824 B**；串口 `main stack 94168 B`，峰值 15,144 B |
 | 烧录 | S3 与 C6 各烧一次，两边串口都印 `this boot is healthy` |
+
+## 弹窗归组件
+
+`Planner` 之前把弹窗的一切摊在页面里：`Wheels` 枚举区分 inline 轮、日期轮与时间轮，`DIALOG_RECT`、`WheelDrag`、`picker_drag`、日期 / 月格 / 时间三份状态，以及每个手势该动哪组轮子，全由页面自己判。页面于是同时是组合者、几何所有者和手势仲裁者，`GalleryIntent::Wheel` 还得带 `area`，让 `apply` 知道该找谁。
+
+这一轮按「谁画谁持有」拆开：
+
+- `wheel::Grab` 收下一次按住的全部生命周期：按下停轮、逐样本跟手、抬手吸附或点行，内部复用 `shared::ui::scroll::Drag`；`wheel::Columns` 让单轮（`WheelState`）与三列轮（`DateWheels`、`TimeState`）共用同一套按列拖动，`DateWheels` 的月长夹取仍留在自己的 `drag` / `release` / `tap_row` 里。
+- `picker::Dialog` 持有 overlay 矩形、打开的种类、日期三列、月格、时间三列与当前 `Grab`；`hit` 给出 OK / 取消 / 上下一月 / 日格，`column_at`、`step`、`end` 自己管滚轮手势，`declare` / `draw` 自己声明卡片与四列槽并画它们。页面只传 overlay 与三行文案（标题、取消、确定），不再有 `DIALOG_RECT`。
+- `GalleryIntent::Wheel` 去掉 `area`，`WheelEnd` 连 `column` 一起去掉：`bind` 按「弹窗开着没有 + 哪个 `Grab` 持有这根手指」路由，`apply` 把意图交给 `Dialog` 或页面的 inline `WheelState`。原先「未知轮组编号直接忽略」的防御随枚举消失——线上不再有编号可伪造。
+- 槽位顺序断言从 `planner.rs` 挪到 `widgets/mod.rs`：`calendar < wheel < rating < color_picker < picker::SLOT`，且 `picker::COLUMN + 3 <= PAINTS`；`Style::at(rect)` 收掉每页重复的 `absolute + left/top/width/height`，`page::OVERLAY` 收掉两份 overlay 常量。
+- `PickerOpen` / `PickerView` 跟着 `Dialog` 搬进 `picker.rs`，`snapshot.rs` 只做 re-export；`MonthView` / `TimeView` 的导入随之收紧。
+
+黄金指纹未变：声明顺序、槽位、样式与指纹盐都保持原样（卡片即使关闭也占 `SLOT`，状态仍是 `open | lang << 8`，四列只在打开时声明）。
+
+### 实测
+
+| 项 | 结果 |
+| --- | --- |
+| host 测试 | `moon run iot:test`：core **594** + app **676**，0 failed |
+| 格式 / lint | `cargo fmt --all -- --check` 无输出；`cargo clippy -p iot-core --all-targets -- -D warnings`、`cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` 均通过 |
+| 目标检查 | `moon run iot:check-host` / `check-c6` / `check-s3` 全部通过 |
+| 黄金图 | 未重录：32 行像素与两条 `Planner` 指纹不变 |
+| 镜像 | S3 **1,940,528 / 6,291,456 B**（30.84%）；C6 **1,735,184 / 6,291,456 B**（27.58%） |
+| S3 主栈 | `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2758 = 94,136 B`，扣掉 57,344 B 底座余 **36,792 B**；串口 `main stack 94136 B`，峰值 15,176 B |
+| 烧录 | S3 `/dev/cu.usbmodem1442301`、C6 `/dev/cu.usbmodem14201` 各烧一次，两边串口都印 `this boot is healthy` |

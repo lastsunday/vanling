@@ -522,4 +522,4 @@ Ambient 仍剩每帧 224 次 `wrap`、7 次不同约束的测量：那是 `grow`
 
 ## 面板尺寸是编译期常量（`[测试]`，2026-11-26）
 
-`[测试]` 组件的几何都从传入的 `Rect` 推：`Wheel`、`MonthGrid`、`Picker`、`DatePicker`/`TimePicker` 各有 320×228、480×320、800×600、240×180 四组尺寸测试，不读面板常量。但页面与渲染层仍把面板当常量：`ui::panel::{PANEL_COLUMNS, CONTENT_BOTTOM}` 被 `CONTENT_W`、`DIALOG_RECT`、`ScrollAreaView` 与 painter 直接引用，全仓 111 处 `PANEL_*`（27 个文件）。让同一固件适配不同面板要 `PanelMetrics` 贯穿声明、布局与 painter，并把每页的 `CONTENT_W` 从它推——没做，因为现在只有一块产品靶（320×240）；新板接入时先改这里，别在页面里再抄一份常量。
+`[测试]` 组件的几何都从传入的 `Rect` 推：`Wheel`、`MonthGrid`、`Picker`、`DatePicker`/`TimePicker` 各有 320×228、480×320、800×600、240×180 四组尺寸测试，不读面板常量。但页面与渲染层仍把面板当常量：`ui::panel::{PANEL_COLUMNS, CONTENT_BOTTOM}` 被 `CONTENT_W`、`page::OVERLAY`、`ScrollAreaView` 与 painter 直接引用，全仓 111 处 `PANEL_*`（27 个文件）。让同一固件适配不同面板要 `PanelMetrics` 贯穿声明、布局与 painter，并把每页的 `CONTENT_W` 从它推——没做，因为现在只有一块产品靶（320×240）；新板接入时先改这里，别在页面里再抄一份常量。

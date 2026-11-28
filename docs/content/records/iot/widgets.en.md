@@ -1,12 +1,12 @@
 +++
 title = "Advanced widgets and Feed"
-description = "25 advanced widgets, one Feed and four galleries are in place: 676 host tests, 32 golden rows, an S3 main stack of 94,168 B, images of 1,940,448 / 1,734,064 B, both flashed and booting."
+description = "25 advanced widgets, one Feed and four galleries are in place: 676 host tests, 32 golden rows, an S3 main stack of 94,136 B, images of 1,940,528 / 1,735,184 B, both flashed and booting."
 weight = 70
 sort_by = "weight"
 
 [extra]
-source_file_hash = "633b6b50e97b610067c82bf2ecda413e512959de"
-translated_at = "2026-11-27T15:37:50Z"
+source_file_hash = "428ca58cb4fe7edb0bc4d7d270372e8a18f13044"
+translated_at = "2026-11-28T02:46:08Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -202,3 +202,29 @@ Each gallery page used to carry its own plumbing: a `TagTable` with `SubTag<FIRS
 | Images | S3 **1,940,448 / 6,291,456 B** (30.84%); C6 **1,734,064 / 6,291,456 B** (27.56%) |
 | S3 main stack | `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2738 = 94,168 B`, **36,824 B** left above the 57,344 B floor; serial `main stack 94168 B`, peak 15,144 B |
 | Flashing | One write each to S3 and C6; both serial logs print `this boot is healthy` |
+
+## The dialog moves into the widget
+
+`Planner` used to spread the whole dialog across the page: a `Wheels` enum naming the inline wheel, the date wheels and the time wheels; `DIALOG_RECT`, `WheelDrag`, `picker_drag`; three separate states for the date wheels, the month grid and the time wheels; and a per-gesture decision about which set to move. The page was compositor, geometry owner and gesture arbiter at once, and `GalleryIntent::Wheel` carried an `area` so `apply` could find the right set.
+
+This round split it by "whoever draws it owns it":
+
+- `wheel::Grab` holds one press end to end — the press stops the glide, each sample follows the finger, the lift snaps or picks the row — over `shared::ui::scroll::Drag`. `wheel::Columns` lets one wheel (`WheelState`) and a column set (`DateWheels`, `TimeState`) share the same per-column drag; the month-length clamp stays in `DateWheels`' own `drag` / `release` / `tap_row`.
+- `picker::Dialog` owns the overlay rect, the open kind, the date wheels, the month grid, the time wheels and the current `Grab`. `hit` answers OK / cancel / prev-next month / day cells, `column_at`, `step` and `end` own the wheel gesture, and `declare` / `draw` declare the card and its four column slots and paint them. The page passes only the overlay and three runs of copy (title, cancel, ok); `DIALOG_RECT` is gone.
+- `GalleryIntent::Wheel` loses `area` and `WheelEnd` loses `column`: `bind` routes by whether the dialog is open and which `Grab` holds the finger, and `apply` hands the intent to `Dialog` or the page's inline `WheelState`. The old "an unknown wheel code moves nothing" guard disappears with the enum — there is no code left on the wire to forge.
+- The slot-order assert moved from `planner.rs` to `widgets/mod.rs`: `calendar < wheel < rating < color_picker < picker::SLOT`, and `picker::COLUMN + 3 <= PAINTS`. `Style::at(rect)` replaces every page's `absolute + left/top/width/height`, and `page::OVERLAY` replaces two overlay constants.
+- `PickerOpen` / `PickerView` moved into `picker.rs` with `Dialog`; `snapshot.rs` only re-exports them, and the `MonthView` / `TimeView` imports shrank.
+
+The golden fingerprints are unchanged: declaration order, slots, styles and the fingerprint salt all stayed the same (the card holds `SLOT` even while closed with state `open | lang << 8`, and the four columns are declared only when open).
+
+### Measured
+
+| Item | Result |
+| --- | --- |
+| Host tests | `moon run iot:test`: core **594** + app **676**, 0 failed |
+| Format / lint | `cargo fmt --all -- --check` clean; `cargo clippy -p iot-core --all-targets -- -D warnings` and `cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` pass |
+| Target checks | `moon run iot:check-host` / `check-c6` / `check-s3` all pass |
+| Golden | Not re-recorded: the 32 rows' pixels and both `Planner` fingerprints are unchanged |
+| Images | S3 **1,940,528 / 6,291,456 B** (30.84%); C6 **1,735,184 / 6,291,456 B** (27.58%) |
+| S3 main stack | `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2758 = 94,136 B`, **36,792 B** left above the 57,344 B floor; serial `main stack 94136 B`, peak 15,176 B |
+| Flashing | One write each to S3 `/dev/cu.usbmodem1442301` and C6 `/dev/cu.usbmodem14201`; both serial logs print `this boot is healthy` |

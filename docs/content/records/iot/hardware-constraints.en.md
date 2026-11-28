@@ -3,8 +3,8 @@ title = "Hardware Constraint Record"
 weight = 20
 sort_by = "weight"
 [extra]
-source_file_hash = "9f02217320c2611aa676f735a4f58ee6745accd6"
-translated_at = "2026-11-27T04:30:00Z"
+source_file_hash = "640856007bfecb7385ab5ad63332bff66831b8ef"
+translated_at = "2026-11-28T02:46:08Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -689,4 +689,4 @@ can go below it.
 
 ## The panel size is a compile-time constant (`[test]`, 2026-11-26)
 
-`[test]` Component geometry is derived from the `Rect` it is handed: `Wheel`, `MonthGrid`, `Picker` and `DatePicker`/`TimePicker` each have four size tests (320×228, 480×320, 800×600, 240×180) and read no panel constant. The pages and the renderer still treat the panel as a constant, though: `ui::panel::{PANEL_COLUMNS, CONTENT_BOTTOM}` is referenced directly by `CONTENT_W`, `DIALOG_RECT`, `ScrollAreaView` and the painter — 111 `PANEL_*` sites across 27 files. Fitting one firmware to a different panel needs `PanelMetrics` threaded through declaration, layout and painter, with each page's `CONTENT_W` derived from it. Not done, because there is one product target (320×240) today; a new board should change this first instead of copying another constant into a page.
+`[test]` Component geometry is derived from the `Rect` it is handed: `Wheel`, `MonthGrid`, `Picker` and `DatePicker`/`TimePicker` each have four size tests (320×228, 480×320, 800×600, 240×180) and read no panel constant. The pages and the renderer still treat the panel as a constant, though: `ui::panel::{PANEL_COLUMNS, CONTENT_BOTTOM}` is referenced directly by `CONTENT_W`, `page::OVERLAY`, `ScrollAreaView` and the painter — 111 `PANEL_*` sites across 27 files. Fitting one firmware to a different panel needs `PanelMetrics` threaded through declaration, layout and painter, with each page's `CONTENT_W` derived from it. Not done, because there is one product target (320×240) today; a new board should change this first instead of copying another constant into a page.

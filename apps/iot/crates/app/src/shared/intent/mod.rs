@@ -388,10 +388,9 @@ pub enum GalleryIntent {
         x: u16,
         y: u16,
     },
-    /// A vertical drag on one wheel column; `area` names the wheel set, `y` is panel space.
+    /// A vertical drag on one wheel column; `y` is panel space.
     Wheel {
         id: u8,
-        area: u8,
         column: u8,
         y: i16,
         at_ms: u32,
@@ -399,8 +398,6 @@ pub enum GalleryIntent {
     /// The wheel's lift: a tap on a row when nothing moved, otherwise the fling.
     WheelEnd {
         id: u8,
-        area: u8,
-        column: u8,
         y: i16,
         at_ms: u32,
     },

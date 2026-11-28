@@ -8,6 +8,7 @@ use core::hash::Hash;
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::ui::scroll::Drag;
 use crate::shared::ui::theme::Theme;
 
 /// The paint slot the page reserves for its inline hour wheel.
@@ -306,6 +307,87 @@ impl WheelState {
         let span = i32::from(self.count) * UNIT;
         self.position = self.position.rem_euclid(span);
         self.target = self.target.rem_euclid(span);
+    }
+}
+
+/// A group of wheel columns one finger can turn; a single wheel is a group of one.
+pub trait Columns {
+    fn view(&self, column: u8) -> Option<WheelView>;
+    fn press(&mut self, column: u8);
+    fn drag(&mut self, column: u8, dy: i16, row_h: i16);
+    fn release(&mut self, column: u8, speed: i16, row_h: i16);
+    fn tap_row(&mut self, column: u8, offset: i32);
+}
+
+impl Columns for WheelState {
+    fn view(&self, column: u8) -> Option<WheelView> {
+        (column == 0).then(|| WheelState::view(*self))
+    }
+
+    fn press(&mut self, column: u8) {
+        if column == 0 {
+            WheelState::press(self);
+        }
+    }
+
+    fn drag(&mut self, column: u8, dy: i16, row_h: i16) {
+        if column == 0 {
+            WheelState::drag(self, dy, row_h);
+        }
+    }
+
+    fn release(&mut self, column: u8, speed: i16, row_h: i16) {
+        if column == 0 {
+            WheelState::release(self, speed, row_h);
+        }
+    }
+
+    fn tap_row(&mut self, column: u8, offset: i32) {
+        if column == 0 {
+            WheelState::tap_row(self, offset);
+        }
+    }
+}
+
+/// One finger on one column: the press stops the glide, each sample moves it, the lift flings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Grab {
+    pub id: u8,
+    pub column: u8,
+    drag: Drag,
+}
+
+impl Grab {
+    /// Starts a grab on the press; the wheel stops under the finger.
+    pub fn press(wheels: &mut dyn Columns, id: u8, column: u8, y: i16, at_ms: u32) -> Self {
+        wheels.press(column);
+        Self {
+            id,
+            column,
+            drag: Drag::new(id, 0, y, at_ms),
+        }
+    }
+
+    /// One sample: moves the column by the pixels crossed since the last.
+    pub fn step(&mut self, wheels: &mut dyn Columns, rect: Rect, y: i16, at_ms: u32) {
+        let dy = self.drag.step(y, at_ms);
+        wheels.drag(self.column, dy, metrics(rect).row_h);
+    }
+
+    /// The lift: a drag hands its fling over, a tap picks the row under the finger.
+    pub fn end(mut self, wheels: &mut dyn Columns, rect: Rect, y: i16, at_ms: u32) {
+        let row_h = metrics(rect).row_h;
+        if !self.drag.moved {
+            if let Some(view) = wheels.view(self.column)
+                && let Some(offset) = row_at(rect, view, rect.x + rect.w / 2, i32::from(y))
+            {
+                wheels.tap_row(self.column, offset);
+            }
+            return;
+        }
+        let dy = self.drag.step(y, at_ms);
+        wheels.drag(self.column, dy, row_h);
+        wheels.release(self.column, self.drag.release(Some(at_ms)), row_h);
     }
 }
 
