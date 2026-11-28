@@ -4,6 +4,7 @@
 
 use crate::shared::intent::{BusinessIntent, InputIntent, TextIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
+use crate::shared::scroll::REPAINT_MS;
 use crate::shared::snapshot::{
     FrameSnapshot, PageSnapshot, ScrollAreaView, TEXT_AREAS, TEXT_LINES, TEXT_ROWS, TextLine,
     TextSnapshot,
@@ -39,11 +40,6 @@ const SCROLL: ScrollConfig = ScrollConfig {
 const HEADER_PX: i32 = 13;
 /// The gutter beside a box: the air and the thumb.
 const GUTTER_PX: i32 = 2 * BAR as i32;
-
-/// This page's repaint step. A scroll frame blits the pixels already in the buffer and ships
-/// only the exposed strips, so it fits the frame loop's 20 ms cadence; the shared 40 ms floor
-/// made a drag update once every two frames, which read as a stutter.
-const REPAINT_MS: u64 = 20;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextPage {
@@ -1270,8 +1266,8 @@ mod tests {
 
     #[test]
     fn a_pure_scroll_shifts_by_the_offset_delta() {
-        let shift = crate::services::gallery::shift(&scroll_frame(10), &scroll_frame(16))
-            .expect("a scroll");
+        let shift =
+            crate::shared::scroll::shift(&scroll_frame(10), &scroll_frame(16)).expect("a scroll");
         assert_eq!(shift.shifts(), [6, 6]);
     }
 
@@ -1280,10 +1276,10 @@ mod tests {
         let before = scroll_frame(10);
         let mut after = scroll_frame(16);
         after.pages.text.line_count = 3;
-        assert_eq!(crate::services::gallery::shift(&before, &after), None);
+        assert_eq!(crate::shared::scroll::shift(&before, &after), None);
         let mut after = scroll_frame(16);
         after.page = PageId::Network;
-        assert_eq!(crate::services::gallery::shift(&before, &after), None);
+        assert_eq!(crate::shared::scroll::shift(&before, &after), None);
     }
 
     #[test]
@@ -1292,7 +1288,7 @@ mod tests {
         let mut after = scroll_frame(10);
         after.pages.text.moving = false;
         let shift =
-            crate::services::gallery::shift(&before, &after).expect("the frame that ends a fling");
+            crate::shared::scroll::shift(&before, &after).expect("the frame that ends a fling");
         assert_eq!(shift.shifts(), [0, 0]);
     }
 

@@ -2,8 +2,8 @@
 title = "UI Widgets"
 weight = 80
 [extra]
-source_file_hash = "fe5774783b81f9335d4769a00210ce67a81db577"
-translated_at = "2026-11-28T03:24:49Z"
+source_file_hash = "af5f34050fae36021630c0d88a3145efdab2a186"
+translated_at = "2026-11-28T00:00:00Z"
 +++
 
 # UI Widgets
@@ -331,7 +331,7 @@ The `Data` dialog, popup menu and sheet all sit on root nodes after `page::body`
 | `Extended` | Search field, three chips, the form, the number stepper, twelve keys | — |
 | `Data` | Four table rows, six bars, the dial, the sliding row, the empty state, two dialog answers, the menu/sheet triggers and the rows they open | The chart baseline |
 
-The test is whether there is an action: decorative widgets carry no tag and do nothing when tapped, while a tagged control's root node is the hit area, so the page never guesses at inner layout. Press and drag are arbitrated by `Scroller` in `services/gallery.rs`: it records the press point and tag, a move within `DRAG_SLOP` is a Tap, a longer vertical move claims the scroll region, and a horizontal move on a control marked with `Style::slide()` becomes `Slide`. The capability is published with the tag — `layout.slides(x, y)` — so a page no longer hands `Scroller` a predicate; the first claimer owns the gesture. Canvas leaves (table, chart, dial, keypad) must carry a tag too — untagged, the press point resolves to tag 0, the scroller claims the gesture as a drag, and the lift's Tap is eaten as a `Release`, so the rows, bars, dial and cells inside the leaf stop answering. The lift after a drag still arrives on the wire as a `Tap`, so a page's tap branch asks `Scroller::dragging()` first: the `Advanced` cards, the `Extended` keypad and the `Data` rows and bars select nothing when a drag lifts, and the next drag scrolls as usual.
+The test is whether there is an action: decorative widgets carry no tag and do nothing when tapped, while a tagged control's root node is the hit area, so the page never guesses at inner layout. Press and drag are arbitrated by `Scroller` in `shared/scroll.rs`: it records the press point and tag, a move within `DRAG_SLOP` is a Tap, a longer vertical move claims the scroll region, and a horizontal move on a control marked with `Style::slide()` becomes `Slide`. The capability is published with the tag — `layout.slides(x, y)` — so a page no longer hands `Scroller` a predicate; the first claimer owns the gesture. Canvas leaves (table, chart, dial, keypad) must carry a tag too — untagged, the press point resolves to tag 0, the scroller claims the gesture as a drag, and the lift's Tap is eaten as a `Release`, so the rows, bars, dial and cells inside the leaf stop answering. The lift after a drag still arrives on the wire as a `Tap`, so a page's tap branch asks `Scroller::dragging()` first: the `Advanced` cards, the `Extended` keypad and the `Data` rows and bars select nothing when a drag lifts, and the next drag scrolls as usual.
 
 ### Adaptive sizing
 

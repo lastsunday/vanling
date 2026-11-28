@@ -2,36 +2,27 @@
 //! and the keypad that shows what a pad cell reports.
 
 use iot_core::drivers::input::{GestureEvent, InputEvent};
-use iot_core::ui::{Layout, ScrollId, Style, Ui};
+use iot_core::ui::{Layout, Style, Ui};
 
-use super::gallery::{REPAINT_MS, Scroller};
 use super::{Descriptor, Repaint};
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent, Key};
 use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::route::PageId;
+use crate::shared::scroll::{REPAINT_MS, Scroller};
 use crate::shared::snapshot::{ExtendedSnapshot, FrameSnapshot, PageSnapshot};
-use crate::shared::surface::{finish, headless};
 use crate::shared::ui::keyboard;
-use crate::shared::ui::scroll::ScrollConfig;
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::keypad;
 use crate::shared::ui::widgets::{FilterChips, FormField, Keypad, NumberField, SearchField};
 
-const AREA: ScrollId = ScrollId::new(1);
 /// The keyboard's tag: outside the control enum, since a focused page hits nothing else.
 const KEYBOARD_TAG: u16 = 900;
 /// Four pad rows, each a full touch target.
 const KEYPAD_H: i16 = page::TOUCH * 4;
-
-const SCROLL: ScrollConfig = ScrollConfig {
-    bounce: true,
-    bar: true,
-    pull: 0,
-};
 
 /// One control on the page. The discriminant is the tag the declaration draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,13 +64,8 @@ pub struct ExtendedPage {
 
 impl Default for ExtendedPage {
     fn default() -> Self {
-        let mut ui = headless();
-        declare(&FrameSnapshot::default(), &mut ui);
-        finish(&mut ui);
-        let mut scroll = Scroller::default();
-        scroll.measure(&ui, AREA, SCROLL);
         Self {
-            scroll,
+            scroll: Scroller::measured(declare),
             values: ExtendedSnapshot {
                 chips: 1,
                 number: 3,
@@ -199,13 +185,12 @@ impl super::LocalPage for ExtendedPage {
             .with_scroll()
     }
 
-    fn tick(&mut self, step_ms: u16) {
-        self.scroll.tick(step_ms);
+    fn on_hide(&mut self) {
+        self.values.focus = false;
     }
 
-    fn on_hide(&mut self) {
-        self.scroll.reset();
-        self.values.focus = false;
+    fn scroller_mut(&mut self) -> Option<&mut Scroller> {
+        Some(&mut self.scroll)
     }
 }
 
@@ -232,7 +217,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
             );
             return;
         }
-        page::scroller(ui, AREA, w.area, |ui| {
+        page::scroller(ui, w.area, |ui| {
             page::caption(ui, Msg::CapSearch.bytes(lang), &theme);
             ui.add(
                 SearchField::new(w.text.as_bytes(), Msg::Search.bytes(lang))
@@ -299,6 +284,7 @@ mod tests {
     use super::*;
     use crate::services::{LocalPage, Service};
     use crate::shared::i18n::Lang;
+    use crate::shared::surface::{finish, headless};
     use crate::shared::ui::scroll::LINE_PX as SCROLL_LINE;
     use alloc::vec::Vec;
     use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
@@ -557,7 +543,7 @@ mod tests {
             ..FrameSnapshot::default()
         };
         assert!(after.pages.extended.area.offset > 0);
-        let shift = crate::services::gallery::shift(&before, &after).expect("a pure scroll");
+        let shift = crate::shared::scroll::shift(&before, &after).expect("a pure scroll");
         assert_eq!(shift.shifts()[0], after.pages.extended.area.offset);
     }
 }

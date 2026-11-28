@@ -1,5 +1,5 @@
-//! The scroll host every demo gallery shares: one finger, one region, and the arena that
-//! decides whether that finger tapped a control, scrolled the box, or dragged a slide.
+//! The page's scroll host: one finger, one region, and the arena that decides whether that
+//! finger tapped a control, scrolled the box, or dragged a slide.
 //!
 //! A press over a control is remembered rather than claimed. The first sample past
 //! [`DRAG_SLOP`] decides the axis: mostly vertical claims the region under the press and
@@ -8,15 +8,19 @@
 //! control lost its first few pixels and a drag could not tell a tap from a slide.
 
 use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
-use iot_core::ui::{MAX_SCROLL_AREAS, Rect, ScrollId, ScrollInfo, Ui};
+use iot_core::ui::{Layout, MAX_SCROLL_AREAS, Rect, ScrollId, ScrollInfo, Ui};
 
 use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent};
-use crate::shared::snapshot::{ScrollAreaView, ScrollShift};
+use crate::shared::page;
+use crate::shared::snapshot::{FrameSnapshot, ScrollAreaView, ScrollShift};
+use crate::shared::surface::{View, finish, headless};
 use crate::shared::ui::scroll::{
     BAR, DRAG_SLOP, Drag, Press, STEP_LINES, ScrollConfig, ScrollState, fling_speed, lift,
 };
 
-/// A scroll frame blits the pixels already in the buffer, so it fits the loop's 20 ms cadence.
+/// A scroll frame blits the pixels already in the buffer and ships only the exposed strips,
+/// so it fits the frame loop's 20 ms cadence; the shared 40 ms floor made a drag update once
+/// every two frames, which read as a stutter.
 pub const REPAINT_MS: u64 = 20;
 
 /// One finger dragging a control sideways. The page owns the preview; the arena only keeps the
@@ -37,12 +41,48 @@ pub struct Scroller {
 }
 
 impl Scroller {
+    /// A scroller measured from the page's default declaration, so the first frame already
+    /// knows its box.
+    pub fn measured(view: View) -> Self {
+        let mut ui = headless();
+        view(&FrameSnapshot::default(), &mut ui);
+        finish(&mut ui);
+        let mut scroller = Self::default();
+        scroller.measure(&ui, page::AREA, ScrollConfig::default());
+        scroller
+    }
+
     pub fn measure(&mut self, ui: &Ui<'_, '_>, id: ScrollId, config: ScrollConfig) {
         self.scroll.measure(ui, [id], config);
     }
 
+    /// Refreshes the box from the layout the painter just produced, keeping the offset.
+    pub fn remeasure(&mut self, layout: &Layout) {
+        self.scroll.remeasure_box(layout.scroll(page::AREA));
+    }
+
     pub fn area(&self) -> ScrollInfo {
         self.scroll.areas()[0]
+    }
+
+    pub fn areas(&self) -> &[ScrollInfo; 1] {
+        self.scroll.areas()
+    }
+
+    pub fn config(&self) -> ScrollConfig {
+        self.scroll.config()
+    }
+
+    pub fn drag(&mut self, area: u8, delta: i16) {
+        self.scroll.drag(area, delta);
+    }
+
+    pub fn fling(&mut self, area: u8, speed: i16) {
+        self.scroll.fling(area, speed);
+    }
+
+    pub fn scroll(&mut self, area: u8, lines: i8, speed: u16) {
+        self.scroll.scroll(area, lines, speed);
     }
 
     pub fn moving(&self) -> bool {

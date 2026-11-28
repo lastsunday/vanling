@@ -12,7 +12,6 @@ use crate::shared::model::{
 };
 use crate::shared::page;
 use crate::shared::snapshot::{FrameSnapshot, LightingView, PageSnapshot};
-use crate::shared::surface::{finish, headless};
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::theme::Theme;
@@ -40,9 +39,6 @@ pub struct LightingPage {
 
 impl Default for LightingPage {
     fn default() -> Self {
-        let mut ui = headless();
-        declare(&FrameSnapshot::default(), &mut ui);
-        finish(&mut ui);
         Self {
             breath: GlassBreath::CALM,
             grab: None,

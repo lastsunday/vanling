@@ -1,7 +1,7 @@
 //! The feedback-widget page: a standing notice, a toast it raises, placeholder bars, and a busy
 //! overlay the finger can take down.
 
-use iot_core::ui::{Layout, ScrollId, Style, Ui};
+use iot_core::ui::{Layout, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent};
@@ -9,21 +9,12 @@ use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::{FeedbackSnapshot, FrameSnapshot, PageSnapshot};
-use crate::shared::surface::{finish, headless};
-use crate::shared::ui::scroll::ScrollConfig;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{Banner, Button, LoadingOverlay, Skeleton, Toast};
 
-use super::gallery::{REPAINT_MS, Scroller};
 use super::{Descriptor, Repaint};
-
-const AREA: ScrollId = ScrollId::new(1);
-const SCROLL: ScrollConfig = ScrollConfig {
-    bounce: true,
-    bar: true,
-    pull: 0,
-};
+use crate::shared::scroll::{REPAINT_MS, Scroller};
 
 /// One control on the page. The discriminant is the tag the declaration draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,13 +42,8 @@ pub struct FeedbackPage {
 
 impl Default for FeedbackPage {
     fn default() -> Self {
-        let mut ui = headless();
-        declare(&FrameSnapshot::default(), &mut ui);
-        finish(&mut ui);
-        let mut scroll = Scroller::default();
-        scroll.measure(&ui, AREA, SCROLL);
         Self {
-            scroll,
+            scroll: Scroller::measured(declare),
             values: FeedbackSnapshot {
                 skeleton: true,
                 ..FeedbackSnapshot::default()
@@ -135,12 +121,8 @@ impl super::LocalPage for FeedbackPage {
             .with_scroll()
     }
 
-    fn tick(&mut self, step_ms: u16) {
-        self.scroll.tick(step_ms);
-    }
-
-    fn on_hide(&mut self) {
-        self.scroll.reset();
+    fn scroller_mut(&mut self) -> Option<&mut Scroller> {
+        Some(&mut self.scroll)
     }
 }
 
@@ -152,7 +134,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         let fg = ui.color(theme.foreground);
         let muted = ui.color(theme.muted);
         page::title(ui, Msg::FeedbackTitle.bytes(lang));
-        page::scroller(ui, AREA, w.area, |ui| {
+        page::scroller(ui, w.area, |ui| {
             page::caption(ui, Msg::CapBanner.bytes(lang), &theme);
             ui.add(
                 Banner::new(
@@ -220,6 +202,7 @@ mod tests {
     use super::*;
     use crate::services::{LocalPage, Service};
     use crate::shared::i18n::Lang;
+    use crate::shared::surface::{finish, headless};
     use alloc::vec::Vec;
     use iot_core::drivers::input::{GestureEvent, InputEvent};
     use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
@@ -369,7 +352,7 @@ mod tests {
             ..FrameSnapshot::default()
         };
         assert!(after.pages.feedback.area.offset > 0);
-        let shift = crate::services::gallery::shift(&before, &after).expect("a pure scroll");
+        let shift = crate::shared::scroll::shift(&before, &after).expect("a pure scroll");
         assert_eq!(shift.shifts()[0], after.pages.feedback.area.offset);
     }
 }

@@ -2,19 +2,16 @@
 //! scroll box. Controls that can hold a value keep it in this page, not in the device state.
 
 use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
-use iot_core::ui::{Layout, NodeId, Rect, ScrollId, Style, Ui};
+use iot_core::ui::{Layout, NodeId, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, InputIntent, Key, WidgetsAction, WidgetsIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page::{self, CONTENT_W};
-use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, ScrollAreaView, WidgetsSnapshot};
-use crate::shared::surface::{finish, headless};
+use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, WidgetsSnapshot};
 use crate::shared::ui::keyboard;
 use crate::shared::ui::keyboard::FIELD_BYTES;
-use crate::shared::ui::scroll::{
-    BAR, DRAG_SLOP, Drag, Press, STEP_LINES, ScrollConfig, ScrollState, fling_speed, lift,
-};
+use crate::shared::ui::scroll::{DRAG_SLOP, Drag, Press, STEP_LINES, fling_speed, lift};
 use crate::shared::ui::slot::Slot;
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
@@ -25,8 +22,7 @@ use crate::shared::ui::widgets::{
 };
 
 use super::{Descriptor, Repaint};
-
-const AREA: ScrollId = ScrollId::new(1);
+use crate::shared::scroll::{REPAINT_MS, Scroller};
 
 /// The gallery's column is the page's own; these are the gaps between its tiles.
 const GAP: i16 = 6;
@@ -44,19 +40,11 @@ const SEL_BARE: u8 = 1 << 2;
 const SEL_CHIP_A: u8 = 1 << 3;
 const SEL_CHIP_B: u8 = 1 << 4;
 
-const SCROLL: ScrollConfig = ScrollConfig {
-    bounce: true,
-    bar: true,
-    pull: 0,
-};
-
-/// A scroll frame blits the pixels already in the buffer, so it fits the loop's 20 ms cadence.
-const REPAINT_MS: u64 = 20;
 const SPIN_MS: u16 = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WidgetsPage {
-    scroll: ScrollState<1>,
+    scroll: Scroller,
     drag: Option<Drag>,
     press: Option<Press>,
     values: WidgetsSnapshot,
@@ -65,13 +53,8 @@ pub struct WidgetsPage {
 
 impl Default for WidgetsPage {
     fn default() -> Self {
-        let mut ui = headless();
-        declare(&FrameSnapshot::default(), &mut ui);
-        finish(&mut ui);
-        let mut scroll = ScrollState::default();
-        scroll.measure(&ui, [AREA], SCROLL);
         Self {
-            scroll,
+            scroll: Scroller::measured(<Self as super::LocalPage>::view),
             drag: None,
             press: None,
             values: WidgetsSnapshot {
@@ -94,22 +77,8 @@ impl WidgetsPage {
     }
 
     fn snapshot(&self) -> WidgetsSnapshot {
-        let area = self.scroll.areas()[0];
-        let max = area.max();
         let mut view = self.values;
-        view.area = ScrollAreaView {
-            rect: area.rect,
-            header: Rect::default(),
-            gutter: Rect::new(
-                area.rect.right() + i32::from(BAR),
-                area.rect.y,
-                i32::from(BAR),
-                area.rect.h,
-            ),
-            offset: area.offset,
-            max,
-            bar: self.scroll.config().bar && max > 0,
-        };
+        view.area = self.scroll.view();
         view.moving = self.scroll.moving();
         view
     }
@@ -376,7 +345,6 @@ impl super::LocalPage for WidgetsPage {
     }
 
     fn tick(&mut self, step_ms: u16) {
-        self.scroll.tick(step_ms);
         if self.values.spinning {
             self.spin_ms = self.spin_ms.saturating_add(step_ms);
             while self.spin_ms >= SPIN_MS {
@@ -389,11 +357,14 @@ impl super::LocalPage for WidgetsPage {
     }
 
     fn on_hide(&mut self) {
-        self.scroll.reset();
         self.drag = None;
         self.press = None;
         self.values.pressed = 0;
         self.values.focus = false;
+    }
+
+    fn scroller_mut(&mut self) -> Option<&mut Scroller> {
+        Some(&mut self.scroll)
     }
 }
 
@@ -423,7 +394,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
             );
             return;
         }
-        page::scroller(ui, AREA, w.area, |ui| {
+        page::scroller(ui, w.area, |ui| {
             section(ui, Msg::SectionActions.bytes(lang), &theme);
             ui.row(Style::new().gap(GAP).middle(), |ui| {
                 ui.add(
@@ -578,8 +549,10 @@ const _: () = assert!(3 * BUTTON + 2 * GAP == CONTENT_W);
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::Services;
     use crate::services::{LocalPage, Service};
     use crate::shared::route::PageId;
+    use crate::shared::surface::{finish, headless};
     use alloc::vec::Vec;
     use iot_core::drivers::input::{RawPoint, TouchContinuity, TouchGestures};
     use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
@@ -1045,7 +1018,7 @@ mod tests {
             ..FrameSnapshot::default()
         };
         assert!(after.pages.widgets.area.offset > 0);
-        let shift = crate::services::gallery::shift(&before, &after).expect("a pure scroll");
+        let shift = crate::shared::scroll::shift(&before, &after).expect("a pure scroll");
         assert_eq!(shift.shifts()[0], after.pages.widgets.area.offset);
     }
 
@@ -1071,18 +1044,26 @@ mod tests {
 
     #[test]
     fn a_hidden_page_drops_the_finger_and_the_glide() {
-        let mut page = WidgetsPage::default();
-        apply(
-            &mut page,
-            BusinessIntent::Widgets(WidgetsIntent::Scroll {
-                area: 0,
-                lines: 3,
-                speed: 1_600,
-            }),
-        );
-        page.on_hide();
-        assert_eq!(page.snapshot().area.offset, 0);
-        assert!(page.drag.is_none());
-        assert_eq!(page.values.pressed, 0);
+        let mut services = Services::default();
+        let mut state = DeviceState::default();
+        let press = BusinessIntent::Widgets(WidgetsIntent::Press {
+            action: WidgetsAction::Filled,
+            id: 1,
+            x: 10,
+            y: 10,
+        });
+        services.apply(&press, &mut state, &Layout::EMPTY);
+        let scroll = BusinessIntent::Widgets(WidgetsIntent::Scroll {
+            area: 0,
+            lines: 3,
+            speed: 1_600,
+        });
+        services.apply(&scroll, &mut state, &Layout::EMPTY);
+        services.tick(PageId::Widgets, 20);
+        services.leave(PageId::Widgets);
+        let mut pages = PageSnapshot::default();
+        services.get(PageId::Widgets).publish(&mut pages);
+        assert_eq!(pages.widgets.area.offset, 0);
+        assert_eq!(pages.widgets.pressed, 0);
     }
 }

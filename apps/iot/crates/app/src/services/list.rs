@@ -16,8 +16,8 @@ use crate::shared::ui::scroll::{BAR, Drag, STEP_LINES, ScrollConfig, fling_speed
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::REVEAL_MAX;
 
-use super::gallery::REPAINT_MS;
 use super::{Descriptor, Repaint};
+use crate::shared::scroll::REPAINT_MS;
 
 const FEED_TAG: u16 = 1;
 const TOTAL: u16 = 34;

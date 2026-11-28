@@ -100,6 +100,12 @@ impl DeviceManager {
         self.services.tick(self.state.page(), step_ms);
     }
 
+    /// Reads the scroll box back from the frame the painter just laid out, so the next
+    /// declaration measures the content the page actually has.
+    pub fn remeasure(&mut self, layout: &iot_core::ui::Layout) {
+        self.services.remeasure(self.state.page(), layout);
+    }
+
     /// What the device is committed to: the page's proposal with the build override applied.
     pub fn demand(&self) -> &EffectiveDemand {
         self.demand.current()

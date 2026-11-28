@@ -324,7 +324,7 @@ pub enum Slot<'a> {
 | `Extended` | 搜索框、三枚 chip、表单、数值加减、12 个键格 | — |
 | `Data` | 四行表格、六根柱、表盘、滑动行、空态、对话框两项、菜单/抽屉的触发按钮与打开后的项 | 图表底轴 |
 
-判据是“有没有动作”：装饰组件不带 tag，点了不动；带 tag 的控件根节点本身就是热区，页面不需要再猜内部布局。按下与拖动由 `services/gallery.rs` 的 `Scroller` 仲裁：先记按下点与 tag，位移不超过 `DRAG_SLOP` 就是 Tap，超过就由纵向拖动认领滚动区，横向拖动在 `Style::slide()` 标过的控件上转成 `Slide`。这个能力随 tag 一起由 `Layout` 发布（`layout.slides(x, y)`），页面不再给 `Scroller` 传判断闭包；首个认领者独占本次手势。Canvas 叶子（表格、图表、表盘、键格）也必须带 tag——不带时按下点的 tag 为 0，滚动区直接把这次手势认领成拖动，抬手的 Tap 被当成 `Release` 吃掉，叶子里的行、柱、盘、格就全点不动。拖动后的抬手在线上仍是一枚 `Tap`，所以页面的 Tap 分支要先问 `Scroller::dragging()`：`Advanced` 的卡片、`Extended` 的键格、`Data` 的行与柱都在拖动抬手时什么都不选，下一次拖动照常滚。
+判据是“有没有动作”：装饰组件不带 tag，点了不动；带 tag 的控件根节点本身就是热区，页面不需要再猜内部布局。按下与拖动由 `shared/scroll.rs` 的 `Scroller` 仲裁：先记按下点与 tag，位移不超过 `DRAG_SLOP` 就是 Tap，超过就由纵向拖动认领滚动区，横向拖动在 `Style::slide()` 标过的控件上转成 `Slide`。这个能力随 tag 一起由 `Layout` 发布（`layout.slides(x, y)`），页面不再给 `Scroller` 传判断闭包；首个认领者独占本次手势。Canvas 叶子（表格、图表、表盘、键格）也必须带 tag——不带时按下点的 tag 为 0，滚动区直接把这次手势认领成拖动，抬手的 Tap 被当成 `Release` 吃掉，叶子里的行、柱、盘、格就全点不动。拖动后的抬手在线上仍是一枚 `Tap`，所以页面的 Tap 分支要先问 `Scroller::dragging()`：`Advanced` 的卡片、`Extended` 的键格、`Data` 的行与柱都在拖动抬手时什么都不选，下一次拖动照常滚。
 
 ### 尺寸自适应
 

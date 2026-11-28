@@ -3,7 +3,7 @@
 
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::text::format_u16;
-use iot_core::ui::{Layout, Rect, ScrollId, Style, Ui};
+use iot_core::ui::{Layout, Rect, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent};
@@ -11,8 +11,6 @@ use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page::{self, CONTENT_W, OVERLAY};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::{DataSnapshot, FrameSnapshot, PageSnapshot};
-use crate::shared::surface::{finish, headless};
-use crate::shared::ui::scroll::ScrollConfig;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::theme::{ButtonKind, Theme};
 use crate::shared::ui::widgets::{
@@ -20,20 +18,12 @@ use crate::shared::ui::widgets::{
     chart, dialog, gauge, popup_menu, sheet, table,
 };
 
-use super::gallery::{REPAINT_MS, Scroller};
 use super::{Descriptor, Repaint};
-
-const AREA: ScrollId = ScrollId::new(1);
+use crate::shared::scroll::{REPAINT_MS, Scroller};
 
 const TABLE_H: i16 = table::HEADER_H + 4 * table::ROW_H;
 const CHART_H: i16 = page::TOUCH * 2;
 const GAUGE_H: i16 = page::TOUCH * 2;
-
-const SCROLL: ScrollConfig = ScrollConfig {
-    bounce: true,
-    bar: true,
-    pull: 0,
-};
 
 /// One control; the discriminant is the tag it reports.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,8 +75,8 @@ impl Tag for Action {
 }
 
 impl Action {
-    /// The controls the tree draws; the menu items and sheet rows are hit-tested inside their
-    /// overlay slots instead of declared.
+    /// The controls the page declares; the menu items and sheet rows are hit-tested from
+    /// their overlay geometry instead.
     #[cfg(test)]
     const DECLARED: &'static [Self] = &[
         Self::Table,
@@ -133,13 +123,8 @@ pub struct DataPage {
 
 impl Default for DataPage {
     fn default() -> Self {
-        let mut ui = headless();
-        declare(&FrameSnapshot::default(), &mut ui);
-        finish(&mut ui);
-        let mut scroll = Scroller::default();
-        scroll.measure(&ui, AREA, SCROLL);
         Self {
-            scroll,
+            scroll: Scroller::measured(declare),
             anchor: 0,
             values: DataSnapshot {
                 gauge: BARS[0],
@@ -362,13 +347,12 @@ impl super::LocalPage for DataPage {
             .with_scroll()
     }
 
-    fn tick(&mut self, step_ms: u16) {
-        self.scroll.tick(step_ms);
+    fn on_hide(&mut self) {
+        self.close_overlays();
     }
 
-    fn on_hide(&mut self) {
-        self.scroll.reset();
-        self.close_overlays();
+    fn scroller_mut(&mut self) -> Option<&mut Scroller> {
+        Some(&mut self.scroll)
     }
 }
 
@@ -378,7 +362,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let theme = *Theme::of(snapshot.theme);
     page::body(ui, |ui| {
         page::title(ui, Msg::DataTitle.bytes(lang));
-        page::scroller(ui, AREA, w.area, |ui| {
+        page::scroller(ui, w.area, |ui| {
             page::caption(ui, Msg::CapTable.bytes(lang), &theme);
             ui.custom(
                 Style::new()
@@ -541,6 +525,7 @@ mod tests {
     use super::*;
     use crate::services::{LocalPage, Service};
     use crate::shared::i18n::Lang;
+    use crate::shared::surface::{finish, headless};
     use crate::shared::ui::scroll::LINE_PX as SCROLL_LINE;
     use alloc::vec::Vec;
     use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
@@ -962,7 +947,7 @@ mod tests {
             ..FrameSnapshot::default()
         };
         assert!(after.pages.data.area.offset > 0);
-        let shift = crate::services::gallery::shift(&before, &after).expect("a pure scroll");
+        let shift = crate::shared::scroll::shift(&before, &after).expect("a pure scroll");
         assert_eq!(shift.shifts()[0], after.pages.data.area.offset);
     }
 }

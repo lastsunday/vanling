@@ -2,7 +2,7 @@
 //! pager whose index its dots share.
 
 use iot_core::drivers::input::{GestureEvent, InputEvent};
-use iot_core::ui::{Layout, ScrollId, Style, Ui};
+use iot_core::ui::{Layout, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent};
@@ -10,8 +10,6 @@ use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::{AdvancedSnapshot, FrameSnapshot, PageSnapshot};
-use crate::shared::surface::{finish, headless};
-use crate::shared::ui::scroll::ScrollConfig;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{
@@ -19,10 +17,9 @@ use crate::shared::ui::widgets::{
     carousel, dots, pager,
 };
 
-use super::gallery::{REPAINT_MS, Scroller};
 use super::{Descriptor, Repaint};
+use crate::shared::scroll::{REPAINT_MS, Scroller};
 
-const AREA: ScrollId = ScrollId::new(1);
 const PAGER_COUNT: u8 = 3;
 /// A card tall enough for a title, a mark and a detail line, with air around it.
 const PAGER_H: i16 = 2 * page::TOUCH;
@@ -30,12 +27,6 @@ const PAGER_H: i16 = 2 * page::TOUCH;
 const CAROUSEL_H: i16 = PAGER_H + carousel::PROGRESS_H;
 /// How long one card dwells before the carousel turns itself.
 const DWELL_MS: u16 = 2_000;
-
-const SCROLL: ScrollConfig = ScrollConfig {
-    bounce: true,
-    bar: true,
-    pull: 0,
-};
 
 /// One control on the page. The discriminant is the tag the declaration draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,13 +93,8 @@ pub struct AdvancedPage {
 
 impl Default for AdvancedPage {
     fn default() -> Self {
-        let mut ui = headless();
-        declare(&FrameSnapshot::default(), &mut ui);
-        finish(&mut ui);
-        let mut scroll = Scroller::default();
-        scroll.measure(&ui, AREA, SCROLL);
         Self {
-            scroll,
+            scroll: Scroller::measured(declare),
             dwell: 0,
             values: AdvancedSnapshot {
                 tab: 1,
@@ -287,7 +273,6 @@ impl super::LocalPage for AdvancedPage {
     }
 
     fn tick(&mut self, step_ms: u16) {
-        self.scroll.tick(step_ms);
         if !self.values.autoplay {
             return;
         }
@@ -300,11 +285,14 @@ impl super::LocalPage for AdvancedPage {
     }
 
     fn on_hide(&mut self) {
-        self.scroll.reset();
         self.values.drag = 0;
         self.values.carousel_drag = 0;
         self.dwell = 0;
         self.values.progress = 0;
+    }
+
+    fn scroller_mut(&mut self) -> Option<&mut Scroller> {
+        Some(&mut self.scroll)
     }
 }
 
@@ -316,7 +304,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let carousel_cards = cards(lang);
     page::body(ui, |ui| {
         page::title(ui, Msg::AdvancedTitle.bytes(lang));
-        page::scroller(ui, AREA, w.area, |ui| {
+        page::scroller(ui, w.area, |ui| {
             page::caption(ui, Msg::CapAppBar.bytes(lang), &theme);
             ui.add(
                 AppBar::new(
@@ -457,6 +445,7 @@ fn cards(lang: Lang) -> [PagerCard<'static>; PAGER_COUNT as usize] {
 mod tests {
     use super::*;
     use crate::services::{LocalPage, Service};
+    use crate::shared::surface::{finish, headless};
     use alloc::vec::Vec;
     use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
     use iot_core::ui::{Layout, PX};
@@ -918,7 +907,7 @@ mod tests {
             ..FrameSnapshot::default()
         };
         assert!(after.pages.advanced.area.offset > 0);
-        let shift = crate::services::gallery::shift(&before, &after).expect("a pure scroll");
+        let shift = crate::shared::scroll::shift(&before, &after).expect("a pure scroll");
         assert_eq!(shift.shifts()[0], after.pages.advanced.area.offset);
     }
 }

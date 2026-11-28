@@ -2,7 +2,7 @@
 //! their handle. Each mark is one canvas slot whose draw and hit test share one geometry.
 
 use iot_core::drivers::input::{GestureEvent, InputEvent};
-use iot_core::ui::{Layout, ScrollId, Style, Ui};
+use iot_core::ui::{Layout, Style, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent};
@@ -10,8 +10,6 @@ use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, RecordsSnapshot};
-use crate::shared::surface::{finish, headless};
-use crate::shared::ui::scroll::ScrollConfig;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{
@@ -19,10 +17,9 @@ use crate::shared::ui::widgets::{
     reorderable_list, timeline, tree_view,
 };
 
-use super::gallery::{REPAINT_MS, Scroller};
 use super::{Descriptor, Repaint};
+use crate::shared::scroll::{REPAINT_MS, Scroller};
 
-const AREA: ScrollId = ScrollId::new(1);
 /// The page's four marks; the row or cell inside one travels in the intent's `value`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
@@ -69,12 +66,6 @@ const LIST_DETAIL: [Msg; LIST_ROWS] = [
     Msg::Detail,
 ];
 
-const SCROLL: ScrollConfig = ScrollConfig {
-    bounce: true,
-    bar: true,
-    pull: 0,
-};
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordsPage {
     scroll: Scroller,
@@ -85,13 +76,8 @@ pub struct RecordsPage {
 
 impl Default for RecordsPage {
     fn default() -> Self {
-        let mut ui = headless();
-        declare(&FrameSnapshot::default(), &mut ui);
-        finish(&mut ui);
-        let mut scroll = Scroller::default();
-        scroll.measure(&ui, AREA, SCROLL);
         Self {
-            scroll,
+            scroll: Scroller::measured(declare),
             drag: None,
             values: RecordsSnapshot::default(),
         }
@@ -286,15 +272,14 @@ impl super::LocalPage for RecordsPage {
             .with_scroll()
     }
 
-    fn tick(&mut self, step_ms: u16) {
-        self.scroll.tick(step_ms);
-    }
-
     fn on_hide(&mut self) {
-        self.scroll.reset();
         self.drag = None;
         self.values.lifted = None;
         self.values.target = None;
+    }
+
+    fn scroller_mut(&mut self) -> Option<&mut Scroller> {
+        Some(&mut self.scroll)
     }
 }
 
@@ -304,7 +289,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let theme = *Theme::of(snapshot.theme);
     page::body(ui, |ui| {
         page::title(ui, Msg::RecordsTitle.bytes(lang));
-        page::scroller(ui, AREA, w.area, |ui| {
+        page::scroller(ui, w.area, |ui| {
             page::caption(ui, Msg::CapTree.bytes(lang), &theme);
             ui.custom(
                 Style::new()
@@ -393,6 +378,7 @@ mod tests {
     use super::*;
     use crate::services::{LocalPage, Service};
     use crate::shared::i18n::Lang;
+    use crate::shared::surface::{finish, headless};
     use alloc::vec::Vec;
     use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
     use iot_core::ui::{Layout, PX};
@@ -602,7 +588,7 @@ mod tests {
             ..FrameSnapshot::default()
         };
         assert!(after.pages.records.area.offset > 0);
-        let shift = crate::services::gallery::shift(&before, &after).expect("a pure scroll");
+        let shift = crate::shared::scroll::shift(&before, &after).expect("a pure scroll");
         assert_eq!(shift.shifts()[0], after.pages.records.area.offset);
     }
 }

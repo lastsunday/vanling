@@ -9,7 +9,6 @@ pub mod data;
 pub mod env;
 pub mod extended;
 pub mod feedback;
-pub mod gallery;
 pub mod headless;
 pub mod input;
 pub mod light;
@@ -29,6 +28,7 @@ pub mod widgets;
 use crate::shared::intent::{BusinessIntent, InputIntent, MenuIntent, NavigationIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::route::PageId;
+use crate::shared::scroll::Scroller;
 use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::snapshot::PageSnapshot;
 use crate::shared::snapshot::ScrollShift;
@@ -110,6 +110,12 @@ pub trait LocalPage: Service {
 
     /// One frame of the page's own clock, for motion the snapshot cannot carry by itself.
     fn tick(&mut self, _step_ms: u16) {}
+
+    /// The page's scroll host, when it has one. The framework measures it after each layout,
+    /// advances it, and resets it when the page leaves.
+    fn scroller_mut(&mut self) -> Option<&mut Scroller> {
+        None
+    }
 }
 
 /// Every service this build has: one instance each, the pages plus the device's own two.
@@ -326,12 +332,30 @@ impl Services {
     }
 
     pub fn leave(&mut self, page: PageId) {
-        self.get_mut(page).on_hide();
+        let page = self.get_mut(page);
+        page.on_hide();
+        if let Some(scroller) = page.scroller_mut() {
+            scroller.reset();
+        }
     }
 
     /// One frame of the current page's own clock. Only the page on screen spends a frame.
     pub fn tick(&mut self, page: PageId, step_ms: u16) {
-        self.get_mut(page).tick(step_ms);
+        let page = self.get_mut(page);
+        page.tick(step_ms);
+        if let Some(scroller) = page.scroller_mut() {
+            scroller.tick(step_ms);
+        }
+    }
+
+    /// Refreshes the current page's scroll box from the frame the painter just laid out.
+    pub fn remeasure(&mut self, page: PageId, layout: &iot_core::ui::Layout) {
+        if layout.page() != page.code() {
+            return;
+        }
+        if let Some(scroller) = self.get_mut(page).scroller_mut() {
+            scroller.remeasure(layout);
+        }
     }
 
     fn get_mut(&mut self, page: PageId) -> &mut dyn LocalPage {
@@ -477,7 +501,7 @@ impl Descriptor {
     /// The shift when `next` is `prev` moved inside its scroll boxes and nothing else.
     pub fn scroll_shift(self, prev: &FrameSnapshot, next: &FrameSnapshot) -> Option<ScrollShift> {
         if self.scroll {
-            gallery::shift(prev, next)
+            crate::shared::scroll::shift(prev, next)
         } else {
             None
         }

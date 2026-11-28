@@ -2,26 +2,23 @@
 
 use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
 use iot_core::ui::panel::TOUCH_MIN;
-use iot_core::ui::{Layout, Length, Rect, ScrollId, Style, ThemeId, Ui};
+use iot_core::ui::{Layout, Length, Style, ThemeId, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, InputIntent, MenuIntent, SettingsIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page;
 use crate::shared::route::PageId;
-use crate::shared::snapshot::{FrameSnapshot, MenuSnapshot, PageSnapshot, ScrollAreaView};
-use crate::shared::surface::{finish, headless};
-use crate::shared::ui::scroll::{
-    BAR, DRAG_SLOP, Drag, Press, STEP_LINES, ScrollConfig, ScrollState, fling_speed, lift,
-};
+use crate::shared::snapshot::{FrameSnapshot, MenuSnapshot, PageSnapshot};
+use crate::shared::ui::scroll::{DRAG_SLOP, Drag, Press, STEP_LINES, fling_speed, lift};
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{Button, Chip};
 
 use super::{Descriptor, Repaint};
+use crate::shared::scroll::{REPAINT_MS, Scroller};
 
-const AREA: ScrollId = ScrollId::new(1);
 const COLUMNS: usize = 3;
 const BUTTON_W: i16 = 98;
 const GAP: i16 = 6;
@@ -103,31 +100,17 @@ impl Tag for Action {
     }
 }
 
-const SCROLL: ScrollConfig = ScrollConfig {
-    bounce: true,
-    bar: true,
-    pull: 0,
-};
-
-/// A scroll frame blits the pixels already in the buffer, so it fits the loop's 20 ms cadence.
-const REPAINT_MS: u64 = 20;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuPage {
-    scroll: ScrollState<1>,
+    scroll: Scroller,
     drag: Option<Drag>,
     press: Option<Press>,
 }
 
 impl Default for MenuPage {
     fn default() -> Self {
-        let mut ui = headless();
-        declare(&FrameSnapshot::default(), &mut ui);
-        finish(&mut ui);
-        let mut scroll = ScrollState::default();
-        scroll.measure(&ui, [AREA], SCROLL);
         Self {
-            scroll,
+            scroll: Scroller::measured(declare),
             drag: None,
             press: None,
         }
@@ -155,22 +138,8 @@ impl MenuPage {
     }
 
     fn snapshot(&self) -> MenuSnapshot {
-        let area = self.scroll.areas()[0];
-        let max = area.max();
         MenuSnapshot {
-            area: ScrollAreaView {
-                rect: area.rect,
-                header: Rect::default(),
-                gutter: Rect::new(
-                    area.rect.right() + i32::from(BAR),
-                    area.rect.y,
-                    i32::from(BAR),
-                    area.rect.h,
-                ),
-                offset: area.offset,
-                max,
-                bar: self.scroll.config().bar && max > 0,
-            },
+            area: self.scroll.view(),
             moving: self.scroll.moving(),
         }
     }
@@ -355,14 +324,13 @@ impl super::LocalPage for MenuPage {
             .with_scroll()
     }
 
-    fn tick(&mut self, step_ms: u16) {
-        self.scroll.tick(step_ms);
-    }
-
     fn on_hide(&mut self) {
-        self.scroll.reset();
         self.drag = None;
         self.press = None;
+    }
+
+    fn scroller_mut(&mut self) -> Option<&mut Scroller> {
+        Some(&mut self.scroll)
     }
 }
 
@@ -411,7 +379,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 );
             },
         );
-        page::scroller(ui, AREA, snapshot.pages.menu.area, |ui| {
+        page::scroller(ui, snapshot.pages.menu.area, |ui| {
             let theme = *Theme::of(snapshot.theme);
             for section in &SECTIONS {
                 page::section(ui, section.name.bytes(lang), &theme);
@@ -475,6 +443,7 @@ fn entries() -> impl Iterator<Item = PageId> {
 mod tests {
     use super::*;
     use crate::services::{LocalPage, Service};
+    use crate::shared::surface::{finish, headless};
     use iot_core::drivers::board::Backed;
     use iot_core::drivers::motion::MotionCapabilities;
     use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};

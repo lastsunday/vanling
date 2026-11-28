@@ -1,9 +1,8 @@
 //! The planner-widget page: a month grid, a draggable hour wheel, a star row, an HSV picker,
-//! and the date/time picker dialog. Every mark is one canvas slot whose draw and hit test
-//! share one geometry.
+//! and the date/time picker dialog.
 
 use iot_core::drivers::input::{GestureEvent, InputEvent};
-use iot_core::ui::{Layout, ScrollId, Style, Ui};
+use iot_core::ui::{Layout, Style, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent};
@@ -11,9 +10,7 @@ use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page::{self, CONTENT_W, OVERLAY};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, PlannerSnapshot};
-use crate::shared::surface::{finish, headless};
 use crate::shared::ui::fmt;
-use crate::shared::ui::scroll::ScrollConfig;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::picker::{self, Hit, PickerOpen};
@@ -21,10 +18,8 @@ use crate::shared::ui::widgets::{
     Button, Picker, calendar, color_picker, date_picker, rating, time_picker, wheel,
 };
 
-use super::gallery::{REPAINT_MS, Scroller};
 use super::{Descriptor, Repaint};
-
-const AREA: ScrollId = ScrollId::new(1);
+use crate::shared::scroll::{REPAINT_MS, Scroller};
 
 /// The page's own controls, plus the families whose index travels in the intent's `value`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,12 +62,6 @@ impl Tag for Action {
     }
 }
 
-const SCROLL: ScrollConfig = ScrollConfig {
-    bounce: true,
-    bar: true,
-    pull: 0,
-};
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannerPage {
     scroll: Scroller,
@@ -85,14 +74,9 @@ pub struct PlannerPage {
 
 impl Default for PlannerPage {
     fn default() -> Self {
-        let mut ui = headless();
-        declare(&FrameSnapshot::default(), &mut ui);
-        finish(&mut ui);
-        let mut scroll = Scroller::default();
-        scroll.measure(&ui, AREA, SCROLL);
         let values = PlannerSnapshot::default();
         Self {
-            scroll,
+            scroll: Scroller::measured(declare),
             picker_drag: None,
             inline: wheel::Wheel::new(u16::from(values.hour), 24, true),
             dialog: picker::Dialog::new(
@@ -437,16 +421,18 @@ impl super::LocalPage for PlannerPage {
     }
 
     fn tick(&mut self, step_ms: u16) {
-        self.scroll.tick(step_ms);
         self.inline.tick(step_ms);
         self.dialog.tick(step_ms);
     }
 
     fn on_hide(&mut self) {
-        self.scroll.reset();
         self.picker_drag = None;
         self.inline.cancel();
         self.dialog.cancel();
+    }
+
+    fn scroller_mut(&mut self) -> Option<&mut Scroller> {
+        Some(&mut self.scroll)
     }
 }
 
@@ -458,7 +444,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let mut time = [0u8; 10];
     page::body(ui, |ui| {
         page::title(ui, Msg::PlannerTitle.bytes(lang));
-        page::scroller(ui, AREA, w.area, |ui| {
+        page::scroller(ui, w.area, |ui| {
             page::caption(ui, Msg::CapCalendar.bytes(lang), &theme);
             ui.row(Style::new().gap(theme.gap), |ui| {
                 ui.add(
@@ -526,6 +512,7 @@ mod tests {
     use super::*;
     use crate::services::{LocalPage, Service};
     use crate::shared::i18n::Lang;
+    use crate::shared::surface::{finish, headless};
     use crate::shared::ui::widgets::WheelView;
     use alloc::vec::Vec;
     use iot_core::drivers::surface::{DamageRect, FrameDamage};
@@ -999,7 +986,7 @@ mod tests {
             ..FrameSnapshot::default()
         };
         assert!(after.pages.planner.area.offset > 0);
-        let shift = crate::services::gallery::shift(&before, &after).expect("a pure scroll");
+        let shift = crate::shared::scroll::shift(&before, &after).expect("a pure scroll");
         assert_eq!(shift.shifts()[0], after.pages.planner.area.offset);
     }
 }

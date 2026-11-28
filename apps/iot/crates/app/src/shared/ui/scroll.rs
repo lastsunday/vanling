@@ -98,6 +98,20 @@ impl<const N: usize> ScrollState<N> {
         self.config = config;
     }
 
+    /// Refreshes the first region's box and travel from a fresh layout, keeping its offset and
+    /// any glide: the framework remeasures the page it just laid out.
+    pub fn remeasure_box(&mut self, area: Option<ScrollInfo>) {
+        let Some(area) = area else {
+            return;
+        };
+        if let Some(slot) = self.areas.first_mut() {
+            slot.id = area.id;
+            slot.rect = area.rect;
+            slot.content = area.content;
+            slot.viewport = area.viewport;
+        }
+    }
+
     pub fn areas(&self) -> &[ScrollInfo; N] {
         &self.areas
     }

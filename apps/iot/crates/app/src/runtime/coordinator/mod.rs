@@ -36,6 +36,7 @@ pub async fn run_loop(
     loop {
         let wall_ms = Instant::now().as_millis() as u32;
         let layout = renderers.layout();
+        manager.remeasure(&layout);
         schedule.process_intents(bus, manager, &layout);
         schedule.tick(manager, wall_ms);
         let active = renderers.tick(

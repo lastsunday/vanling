@@ -59,13 +59,12 @@ pub fn title(ui: &mut Ui<'_, '_>, run: &[u8]) {
     ui.text(run, Style::new().nowrap().font_size(Length::Px(24)));
 }
 
+/// The one scroll region a page declares. The framework measures it by this name; pages never
+/// spell it.
+pub const AREA: ScrollId = ScrollId::new(1);
+
 /// A scrolling body beside its thumb: the box grows into the rows the page left it.
-pub fn scroller(
-    ui: &mut Ui<'_, '_>,
-    id: ScrollId,
-    view: ScrollAreaView,
-    body: impl FnOnce(&mut Ui<'_, '_>),
-) {
+pub fn scroller(ui: &mut Ui<'_, '_>, view: ScrollAreaView, body: impl FnOnce(&mut Ui<'_, '_>)) {
     ui.row(Style::new().grow(1).basis(0).stretch().gap(BAR), |ui| {
         ui.scroll(
             Style::new()
@@ -73,7 +72,7 @@ pub fn scroller(
                 .basis(0)
                 .gap(2)
                 .stretch()
-                .scroll_area(id)
+                .scroll_area(AREA)
                 .scroll_offset(view.offset),
             body,
         );
