@@ -99,10 +99,7 @@ mod tests {
         ui.column(Style::new().pad(4), |ui| {
             ui.add(Badge::new(b"ON").tone(tone).variant(variant));
         });
-        ui.paint(
-            BoxConstraints::tight(W as i32 * PX, H as i32 * PX),
-            &mut |_, _, _| {},
-        );
+        ui.paint(BoxConstraints::tight(W as i32 * PX, H as i32 * PX));
         let rect = ui.rects().last().expect("the badge is the last box");
         let frame = ui.into_canvas().expect("a canvas was handed in").frame();
         (frame.to_vec(), rect)

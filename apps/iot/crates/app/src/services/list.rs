@@ -3,7 +3,7 @@
 
 use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
 use iot_core::ui::panel::PANEL_COLUMNS;
-use iot_core::ui::{Canvas, Rect, Screen, Style, Ui};
+use iot_core::ui::{Rect, Style, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, InputIntent, ListIntent};
@@ -19,7 +19,7 @@ use crate::shared::ui::widgets::REVEAL_MAX;
 use super::gallery::REPAINT_MS;
 use super::{Descriptor, Repaint};
 
-const FEED_SLOT: u8 = 0;
+const FEED_TAG: u16 = 1;
 const TOTAL: u16 = 34;
 const PAGE: u16 = 8;
 /// Just over half a second of fake work per edge, so the indicator has time to be seen.
@@ -137,7 +137,7 @@ impl Default for ListPage {
         let mut ui = headless();
         declare(&FrameSnapshot::default(), &mut ui);
         finish(&mut ui);
-        let rect = ui.paint_rect(FEED_SLOT).unwrap_or_default();
+        let rect = ui.geometry().rect(FEED_TAG).unwrap_or_default();
         let demo = Demo::default();
         let mut feed = Feed::default();
         feed.measure(rect, SCROLL);
@@ -419,7 +419,6 @@ impl super::LocalPage for ListPage {
 
     fn descriptor() -> Descriptor {
         Descriptor::new(Self::view)
-            .with_custom(custom)
             .with_repaint_ms(REPAINT_MS)
             .with_repaints(Repaint::PageOrOverlay)
             .with_scroll()
@@ -441,6 +440,7 @@ impl super::LocalPage for ListPage {
 
 fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let lang = snapshot.lang;
+    let w = snapshot.pages.list;
     page::body(ui, |ui| {
         page::title(ui, Msg::ListTitle.bytes(lang));
         ui.custom(
@@ -448,39 +448,33 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 .grow(1)
                 .basis(0)
                 .stretch()
-                .width(PANEL_COLUMNS as i16 - page::MARGIN),
-            FEED_SLOT,
+                .width(PANEL_COLUMNS as i16 - page::MARGIN)
+                .tag(FEED_TAG),
+            move |canvas, rect, screen| {
+                let view = feed::FeedView {
+                    rows: &Demo {
+                        loaded: w.loaded,
+                        removed: w.removed,
+                    },
+                    offset: w.area.offset,
+                    pull: w.pull,
+                    refresh: w.refresh,
+                    more: w.more,
+                    selected: w.selected,
+                    reveal: w.reveal,
+                    words: feed::Words {
+                        refresh: Msg::Refresh.bytes(lang),
+                        load: Msg::Loading.bytes(lang),
+                        end: Msg::Ended.bytes(lang),
+                        failed: Msg::Failed.bytes(lang),
+                        empty: Msg::Empty.bytes(lang),
+                        delete: Msg::Delete.bytes(lang),
+                    },
+                };
+                feed::draw(&view, canvas, rect, Theme::of(screen.theme));
+            },
         );
     });
-}
-
-fn custom(snapshot: &FrameSnapshot, screen: Screen, slot: u8, canvas: &mut Canvas<'_>, rect: Rect) {
-    if slot != FEED_SLOT {
-        return;
-    }
-    let lang = snapshot.lang;
-    let w = snapshot.pages.list;
-    let view = feed::FeedView {
-        rows: &Demo {
-            loaded: w.loaded,
-            removed: w.removed,
-        },
-        offset: w.area.offset,
-        pull: w.pull,
-        refresh: w.refresh,
-        more: w.more,
-        selected: w.selected,
-        reveal: w.reveal,
-        words: feed::Words {
-            refresh: Msg::Refresh.bytes(lang),
-            load: Msg::Loading.bytes(lang),
-            end: Msg::Ended.bytes(lang),
-            failed: Msg::Failed.bytes(lang),
-            empty: Msg::Empty.bytes(lang),
-            delete: Msg::Delete.bytes(lang),
-        },
-    };
-    feed::draw(&view, canvas, rect, Theme::of(screen.theme));
 }
 
 #[cfg(test)]

@@ -1,11 +1,11 @@
 +++
 title = "Advanced widgets and Feed"
-description = "25 advanced widgets, one Feed and four galleries are in place: 677 host tests, 32 golden rows, an S3 main stack of 94,136 B, images of 1,940,640 / 1,735,040 B, both flashed and booting."
+description = "25 advanced widgets, one Feed and four galleries are in place: 677 host tests, 32 golden rows, an S3 main stack of 94,232 B (peak 15,016 B), images of 1,980,992 / 1,763,328 B, both flashed and booting."
 weight = 70
 sort_by = "weight"
 
 [extra]
-source_file_hash = "e0f7d777484f64bc5b3849e42d3e86e32d057dc0"
+source_file_hash = "be97f7d7dbf0a7af6008a8800911476d87d816d1"
 translated_at = "2026-11-28T03:24:49Z"
 +++
 
@@ -249,4 +249,26 @@ The `GalleryIntent` wire shape is unchanged and `area` did not come back; `bind`
 | Golden | Not re-recorded: the 32 rows' pixels and both `Planner` fingerprints are unchanged |
 | Images | S3 **1,940,640 / 6,291,456 B** (30.85%); C6 **1,735,040 / 6,291,456 B** (27.58%) |
 | S3 main stack | `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2758 = 94,136 B`, **36,792 B** left above the 57,344 B floor; serial `main stack 94136 B`, peak 15,176 B |
+| Flashing | One write each to S3 `/dev/cu.usbmodem1442301` and C6 `/dev/cu.usbmodem14201`; both serial logs print `this boot is healthy` |
+
+
+## Paint ownership: the leaf brings its painter (2026-11-28)
+
+- **Problem**: `Descriptor::with_custom` let a page build its tree in `view`, then paint every self-drawn leaf itself by matching on a slot. A new self-drawn component meant editing the page, renumbering `PAINT_SLOT`s and possibly hitting `PAINTS = 8`; `Widget` only had `build`, and a node kept just `slot + state`.
+- **Fix**: `Widget::build` hands `Ui::custom_state(style, state, painter)` a closure at the declaration site. `Ui` keeps a fixed eight-cell `[Option<Box<dyn Paint + 's>>; PAINTS]` side table in declaration order, and `draw_all` calls it by the node's `slot`. `NodeKind::Paint`'s `slot` is now only a damage fingerprint and side-table index, never supplied by the page.
+- **API**: `Custom` / `no_custom` / `Descriptor::custom` / `with_custom` / `Ui::paint_rect` / `Layout::slot` / `Tree::paint_rect` are gone; `Ui::paint` and `paint_measured` take no callback. Geometry comes only from `Layout::rect(tag)` and `Hit`.
+- **Components**: `Calendar::new(tag, year, month, day)`, `HourWheel::new(tag, view, labels)`, `Stars::new(tag, count, whole)` and `Swatch::new(tag, picker)` paint themselves; `PickerView::declare(ui, overlay, lang)` declares the card and its 0..3 columns; `PAINT_SLOT` / `SLOT` / `COLUMN` and the `widgets/mod.rs` order assertion are deleted.
+- **Pages**: `planner` / `advanced` / `data` / `list` / `records` / `widgets` / `extended` / `attitude` / `audio` / `network` drop `custom` and `with_custom`; the `list` feed, the `widgets` / `extended` keyboards and the `attitude` dial gain a tag (the keyboard uses 900, outside the dense control enum).
+- **Cost**: at most eight small `Box` allocations per frame; the S3 image grows by 40,464 B and C6 by 28,144 B, the main-stack budget is 94,232 B with a 15,016 B peak, leaving 36,888 B. Pixels and both `Planner` fingerprints are unchanged.
+
+### Measurements (2026-11-28)
+
+| Item | Result |
+| --- | --- |
+| Host tests | `moon run iot:test`: core **594** + app **677**, 0 failed |
+| Format / lint | `cargo fmt --all -- --check` clean; `cargo clippy -p iot-core --all-targets -- -D warnings` and `cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` pass |
+| Target checks | `moon run iot:check-host` / `check-s3` / `check-c6` all pass |
+| Golden | Not re-recorded: the 32 rows' pixels and both `Planner` fingerprints are unchanged |
+| Images | S3 **1,980,992 / 6,291,456 B** (31.49%); C6 **1,763,328 / 6,291,456 B** (28.03%) |
+| S3 main stack | `nm`: `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd26f8 = 94,232 B`; serial `[DISPLAY] stack peak 15016 B of 94232 B` |
 | Flashing | One write each to S3 `/dev/cu.usbmodem1442301` and C6 `/dev/cu.usbmodem14201`; both serial logs print `this boot is healthy` |

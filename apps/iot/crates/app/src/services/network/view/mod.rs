@@ -55,12 +55,6 @@ pub(super) fn draw_marked(canvas: &mut Canvas<'_>, text: &[u8], left: usize, top
     canvas.draw_text(text, left, top);
 }
 
-/// The custom slots the page's declaration leaves, in the order it declares them.
-pub(super) const HEADER: u8 = 0;
-pub(super) const CONTENT: u8 = 1;
-pub(super) const STRIP: u8 = 2;
-pub(super) const OVERLAY: u8 = 3;
-
 pub(super) fn draw_strip(canvas: &mut Canvas<'_>, draft: NetworkView, link: LinkStatus) {
     let strip = page_controls::strip(draft, link);
     if strip.is_split() {

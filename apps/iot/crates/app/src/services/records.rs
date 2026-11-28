@@ -2,7 +2,7 @@
 //! their handle. Each mark is one canvas slot whose draw and hit test share one geometry.
 
 use iot_core::drivers::input::{GestureEvent, InputEvent};
-use iot_core::ui::{Canvas, Layout, Rect, Screen, ScrollId, Style, Ui};
+use iot_core::ui::{Layout, ScrollId, Style, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent};
@@ -23,11 +23,6 @@ use super::gallery::{REPAINT_MS, Scroller};
 use super::{Descriptor, Repaint};
 
 const AREA: ScrollId = ScrollId::new(1);
-const TREE_SLOT: u8 = 0;
-const TIMELINE_SLOT: u8 = 1;
-const HEATMAP_SLOT: u8 = 2;
-const LIST_SLOT: u8 = 3;
-
 /// The page's four marks; the row or cell inside one travels in the intent's `value`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
@@ -116,11 +111,11 @@ impl RecordsPage {
         if !area.rect.contains(x, y) {
             return None;
         }
-        reorderable_list::handle_at(layout.slot(LIST_SLOT)?, LIST_ROWS, x, y)
+        reorderable_list::handle_at(layout.rect(Action::List.tag())?, LIST_ROWS, x, y)
     }
 
     fn target_at(&self, y: u16, layout: &Layout) -> u8 {
-        let Some(list) = layout.slot(LIST_SLOT) else {
+        let Some(list) = layout.rect(Action::List.tag()) else {
             return 0;
         };
         let row = (i32::from(y) - list.y) / i32::from(reorderable_list::ROW_H);
@@ -247,7 +242,7 @@ impl super::LocalPage for RecordsPage {
             let area = self.scroll.area();
             let (x, y) = (i32::from(x), i32::from(y));
             if area.rect.contains(x, y) {
-                if let Some(tree) = layout.slot(TREE_SLOT)
+                if let Some(tree) = layout.rect(Action::Tree.tag())
                     && let Some(row) = tree_view::row_at(tree, TREE_ROWS, x, y)
                 {
                     return gallery(GalleryIntent::Tap {
@@ -255,7 +250,7 @@ impl super::LocalPage for RecordsPage {
                         value: u16::from(row),
                     });
                 }
-                if let Some(timeline) = layout.slot(TIMELINE_SLOT)
+                if let Some(timeline) = layout.rect(Action::Timeline.tag())
                     && let Some(row) = timeline::row_at(timeline, ENTRY_ROWS, x, y)
                 {
                     return gallery(GalleryIntent::Tap {
@@ -263,7 +258,7 @@ impl super::LocalPage for RecordsPage {
                         value: u16::from(row),
                     });
                 }
-                if let Some(heatmap) = layout.slot(HEATMAP_SLOT)
+                if let Some(heatmap) = layout.rect(Action::Heatmap.tag())
                     && let Some(cell) = heatmap::cell_at(heatmap, x, y)
                 {
                     return gallery(GalleryIntent::Tap {
@@ -286,7 +281,6 @@ impl super::LocalPage for RecordsPage {
 
     fn descriptor() -> Descriptor {
         Descriptor::new(Self::view)
-            .with_custom(custom)
             .with_repaint_ms(REPAINT_MS)
             .with_repaints(Repaint::PageOrOverlay)
             .with_scroll()
@@ -317,7 +311,19 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                     .width(CONTENT_W)
                     .height(tree_view::height(TREE_ROWS))
                     .tag(Action::Tree.tag()),
-                TREE_SLOT,
+                move |canvas, rect, screen| {
+                    let rows: [TreeRow<'_>; TREE_ROWS] = core::array::from_fn(|index| TreeRow {
+                        depth: TREE_DEPTH[index],
+                        label: TREE_LABEL[index].bytes(lang),
+                        open: TREE_OPEN[index],
+                        leaf: TREE_LEAF[index],
+                    });
+                    TreeView {
+                        rows: &rows,
+                        selected: w.tree,
+                    }
+                    .draw(canvas, rect, Theme::of(screen.theme));
+                },
             );
             page::caption(ui, Msg::CapTimeline.bytes(lang), &theme);
             ui.custom(
@@ -325,7 +331,15 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                     .width(CONTENT_W)
                     .height(timeline::height(ENTRY_ROWS))
                     .tag(Action::Timeline.tag()),
-                TIMELINE_SLOT,
+                move |canvas, rect, screen| {
+                    let entries: [TimelineEntry<'_>; ENTRY_ROWS] =
+                        core::array::from_fn(|index| TimelineEntry {
+                            time: TIMES[index],
+                            text: ENTRY_LABEL[index].bytes(lang),
+                            lit: w.entry == Some(index as u8),
+                        });
+                    Timeline { entries: &entries }.draw(canvas, rect, Theme::of(screen.theme));
+                },
             );
             page::caption(ui, Msg::CapHeatmap.bytes(lang), &theme);
             ui.custom(
@@ -333,7 +347,19 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                     .width(heatmap::WIDTH)
                     .height(heatmap::HEIGHT)
                     .tag(Action::Heatmap.tag()),
-                HEATMAP_SLOT,
+                move |canvas, rect, screen| {
+                    heatmap::draw(
+                        canvas,
+                        rect,
+                        Heatmap {
+                            seed: w.seed,
+                            picked: w.cell,
+                            less: Msg::Less.bytes(lang),
+                            more: Msg::More.bytes(lang),
+                        },
+                        Theme::of(screen.theme),
+                    );
+                },
             );
             page::caption(ui, Msg::CapReorder.bytes(lang), &theme);
             ui.custom(
@@ -341,67 +367,25 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                     .width(CONTENT_W)
                     .height(reorderable_list::height(LIST_ROWS))
                     .tag(Action::List.tag()),
-                LIST_SLOT,
+                move |canvas, rect, screen| {
+                    let rows: [reorderable_list::Row<'_>; LIST_ROWS] =
+                        core::array::from_fn(|index| {
+                            let original = usize::from(w.order[index]).min(LIST_ROWS - 1);
+                            reorderable_list::Row {
+                                label: LIST_LABEL[original].bytes(lang),
+                                detail: LIST_DETAIL[original].bytes(lang),
+                            }
+                        });
+                    ReorderableList {
+                        rows: &rows,
+                        lifted: w.lifted,
+                        target: w.target,
+                    }
+                    .draw(canvas, rect, Theme::of(screen.theme));
+                },
             );
         });
     });
-}
-
-fn custom(snapshot: &FrameSnapshot, screen: Screen, slot: u8, canvas: &mut Canvas<'_>, rect: Rect) {
-    let theme = *Theme::of(screen.theme);
-    let lang = snapshot.lang;
-    let w = snapshot.pages.records;
-    match slot {
-        TREE_SLOT => {
-            let rows: [TreeRow<'_>; TREE_ROWS] = core::array::from_fn(|index| TreeRow {
-                depth: TREE_DEPTH[index],
-                label: TREE_LABEL[index].bytes(lang),
-                open: TREE_OPEN[index],
-                leaf: TREE_LEAF[index],
-            });
-            TreeView {
-                rows: &rows,
-                selected: w.tree,
-            }
-            .draw(canvas, rect, &theme);
-        }
-        TIMELINE_SLOT => {
-            let entries: [TimelineEntry<'_>; ENTRY_ROWS] =
-                core::array::from_fn(|index| TimelineEntry {
-                    time: TIMES[index],
-                    text: ENTRY_LABEL[index].bytes(lang),
-                    lit: w.entry == Some(index as u8),
-                });
-            Timeline { entries: &entries }.draw(canvas, rect, &theme);
-        }
-        HEATMAP_SLOT => heatmap::draw(
-            canvas,
-            rect,
-            Heatmap {
-                seed: w.seed,
-                picked: w.cell,
-                less: Msg::Less.bytes(lang),
-                more: Msg::More.bytes(lang),
-            },
-            &theme,
-        ),
-        LIST_SLOT => {
-            let rows: [reorderable_list::Row<'_>; LIST_ROWS] = core::array::from_fn(|index| {
-                let original = usize::from(w.order[index]).min(LIST_ROWS - 1);
-                reorderable_list::Row {
-                    label: LIST_LABEL[original].bytes(lang),
-                    detail: LIST_DETAIL[original].bytes(lang),
-                }
-            });
-            ReorderableList {
-                rows: &rows,
-                lifted: w.lifted,
-                target: w.target,
-            }
-            .draw(canvas, rect, &theme);
-        }
-        _ => {}
-    }
 }
 
 #[cfg(test)]
@@ -502,10 +486,10 @@ mod tests {
     fn a_handle_drag_moves_a_row_both_ways() {
         let mut page = RecordsPage::default();
         let area = page.scroll.area();
-        let list = layout(&page).slot(LIST_SLOT).expect("a list");
+        let list = layout(&page).rect(Action::List.tag()).expect("a list");
         let target = list.y + list.h / 2 - (area.rect.y + area.rect.h / 2);
         page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
-        let list = layout(&page).slot(LIST_SLOT).expect("a list");
+        let list = layout(&page).rect(Action::List.tag()).expect("a list");
         let handle_x = u16::try_from(list.right() - 4).unwrap();
         let row_y = |row: i32| {
             u16::try_from(list.y + row * i32::from(reorderable_list::ROW_H) + 4).unwrap()
@@ -576,7 +560,8 @@ mod tests {
     fn a_drag_off_the_handle_still_scrolls() {
         let mut page = RecordsPage::default();
         let area = page.scroll.area();
-        let x = u16::try_from(layout(&page).slot(LIST_SLOT).expect("a list").x + 8).unwrap();
+        let x =
+            u16::try_from(layout(&page).rect(Action::List.tag()).expect("a list").x + 8).unwrap();
         let from = u16::try_from(area.rect.y + area.rect.h - 6).unwrap();
         send(&mut page, GestureEvent::Press { id: 0, x, y: from });
         send(

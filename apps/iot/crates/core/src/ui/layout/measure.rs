@@ -2,7 +2,7 @@
 //! after the frame that produced them is gone.
 
 use super::MAX_SCROLL_AREAS;
-use super::node::{NodeId, NodeKind};
+use super::node::NodeId;
 use super::scroll::{ScrollId, ScrollInfo};
 use crate::ui::Rect;
 
@@ -36,7 +36,6 @@ impl Hit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layout {
     page: u8,
-    slots: [Option<Rect>; PAINTS],
     hits: [Hit; MAX_TAGS],
     hit_count: u8,
     scrolls: [ScrollInfo; MAX_SCROLL_AREAS],
@@ -52,7 +51,6 @@ impl Layout {
     /// No page carries this code, so geometry from before the first paint never matches.
     pub const EMPTY: Self = Self {
         page: u8::MAX,
-        slots: [None; PAINTS],
         hits: [Hit::NONE; MAX_TAGS],
         hit_count: 0,
         scrolls: [ScrollInfo {
@@ -71,11 +69,6 @@ impl Layout {
 
     pub fn set_page(&mut self, page: u8) {
         self.page = page;
-    }
-
-    /// Where the leaf painted by `slot` sits, if this frame declared one.
-    pub fn slot(&self, slot: u8) -> Option<Rect> {
-        self.slots.get(usize::from(slot)).copied().flatten()
     }
 
     /// Where the node tagged `tag` sits; the last declaration wins, the one drawn on top.
@@ -156,11 +149,6 @@ impl super::Tree {
                     },
                 };
                 layout.hit_count += 1;
-            }
-            if let NodeKind::Paint { slot, .. } = info.kind
-                && let Some(cell) = layout.slots.get_mut(usize::from(slot))
-            {
-                *cell = Some(info.rect);
             }
         }
         for (index, slot) in self.scrolls.iter().enumerate() {

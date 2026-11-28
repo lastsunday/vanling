@@ -8,7 +8,7 @@ use core::any::Any;
 use crate::services::camera::CameraPage;
 use crate::services::descriptor;
 use crate::shared::snapshot::{FrameSnapshot, ScrollShift};
-use crate::shared::surface::{Panel, footer_damage, no_custom};
+use crate::shared::surface::{Panel, footer_damage};
 use iot_core::drivers::camera::CameraSnapshot;
 use iot_core::drivers::surface::{
     DamageRect, FrameDamage, ScreenContext, ScreenPainter, ScreenTarget,
@@ -103,13 +103,8 @@ impl ScreenPainter for AppPainter {
         };
         let mut next = FramePrint::new();
         let mut panel = self.panel(target, context, frame.theme);
-        let (damage, layout) = panel.view_measured(
-            frame,
-            descriptor(frame.page).view(),
-            descriptor(frame.page).custom(),
-            &mut next,
-            source,
-        );
+        let (damage, layout) =
+            panel.view_measured(frame, descriptor(frame.page).view(), &mut next, source);
         self.layout = layout;
         self.damage = ship.unwrap_or(damage);
         self.print = Some(next);
@@ -133,7 +128,7 @@ impl ScreenPainter for AppPainter {
             return;
         };
         let mut panel = self.panel(target, context, frame.theme);
-        panel.declare(frame, no_custom, |snapshot, ui| {
+        panel.declare(frame, |snapshot, ui| {
             CameraPage::view_frame(snapshot, ui, readout)
         });
         self.layout = Layout::EMPTY;

@@ -4,7 +4,7 @@ description = "A PSRAM staging copy raised the panel from 24 to 28 fps but doubl
 weight = 25
 sort_by = "weight"
 [extra]
-source_file_hash = "8a06037cdcfd740d7649d10edda772e5afe77f6f"
+source_file_hash = "abc71e8c1e07ced1786ee85baec10bc651460da1"
 translated_at = "2026-11-27T02:00:00Z"
 +++
 
@@ -62,7 +62,7 @@ Striped double buffering (LVGL's partial-buffer semantics) is the only theoretic
 
 ## Partial repaint: the framework derives the damage
 
-`[measured]` A page no longer names its repaint rectangles. After layout the framework fingerprints every node twice: `structure` (node count plus each node's kind, rectangle and clip) and `content` (a field-by-field hash of `Style`, the text bytes, and a custom slot's `state`). The previous frame keeps only `FramePrint { structure, content: [u32; 64], len }` (about 262 B, on the stack); a different structure is a whole frame, otherwise only the nodes whose content moved are repainted inside their own rectangles (intersected with their clips). `Ui::custom_state(style, slot, state)` lets a page answer "is this the same picture?" with one `u32`; `Ui::custom` says the page does not describe its pixels, so the slot is repainted whenever the snapshot moves.
+`[measured]` A page no longer names its repaint rectangles. After layout the framework fingerprints every node twice: `structure` (node count plus each node's kind, rectangle and clip) and `content` (a field-by-field hash of `Style`, the text bytes, and a self-painted leaf's `state`). The previous frame keeps only `FramePrint { structure, content: [u32; 64], len }` (about 262 B, on the stack); a different structure is a whole frame, otherwise only the nodes whose content moved are repainted inside their own rectangles (intersected with their clips). `Ui::custom_state(style, state, painter)` lets a page answer "is this the same picture?" with one `u32`; `Ui::custom(style, painter)` says the page does not describe its pixels, so the leaf is repainted whenever the snapshot moves.
 
 `[measured]` A partial frame first lays the ground back down inside the damage (page text is drawn by turning the ground over, so painting the same block twice would toggle it), then redraws every node that intersects the damage in tree order, so a card or scrim drawn later covers it again. Each dialog column declares `Style::cover()` (it paints its whole rectangle), which lets the framework skip the nodes it hides; without it the page text behind the card is re-typeset every frame and the dialog wheel drops to ≈35 fps, and with it the wheel is back at 50 fps. The `Picker` scrim is still the four bands around the card, so a body repaint touches no blend.
 

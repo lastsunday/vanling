@@ -16,9 +16,11 @@ Flutter 的组件树每行一个 Widget，这里不行：`Ui` 在栈上，一帧
 | 形态 | 是什么 | 适合 | 节点成本 |
 | --- | --- | --- | --- |
 | **Widget** | `Ui` 声明节点，布局与绘制走同一棵树 | 页头、表单、对话框、少量行 | 1~5 |
-| **Cell** | `Canvas` 直接画，占一个 custom 槽 | 长列表、键格、图表、仪表盘、滚动条 | 0 |
+| **Cell** | `Canvas` 直接画，叶子自持 painter | 长列表、键格、图表、仪表盘、滚动条 | 0 |
 
 判据是“行数是否随数据增长”。固定几行用 Widget；一到 N 行用 Cell。Cell 的 API 仍照 Flutter 的槽位设计（`ListTile` 的 `leading`/`title`/`subtitle`/`trailing`），只是落墨在 `Canvas`。
+
+绘制归属在叶子：`Widget::build` 用 `Ui::custom_state(style, state, painter)` 把 painter 随声明存进 `Ui` 的侧表，布局后框架按树序调用。页面不 `match slot`，也不导出 `PAINT_SLOT` / `SLOT` / `COLUMN`；`PAINTS = 8` 是每页自绘叶子的上限，编号由框架内部递增，与几何无关。
 
 ## 硬约束
 
@@ -28,7 +30,7 @@ Flutter 的组件树每行一个 Widget，这里不行：`Ui` 在栈上，一帧
 | 节点 | `MAX_NODES = 64` | `ui::layout` |
 | 文本 | `TEXT_BYTES = 2048` | `ui::declare` |
 | 颜色 | `MAX_COLORS = 16` / 声明 | `ui::color` |
-| custom 槽 | `PAINTS = 8` | `ui::layout` |
+| 自绘叶子 | `PAINTS = 8` | `ui::layout` |
 | 每帧 tag | `MAX_TAGS = 24` | `ui::layout` |
 | 滚动区 | `MAX_SCROLL_AREAS = 4` | `ui::layout` |
 | 触控下限 | `TOUCH_MIN = 44` | `ui::panel` |
@@ -178,7 +180,7 @@ Flutter 到这里的映射：
 | `Avatar` | W | 1 | 首字母或短标记，圆形底 |
 | `ListTile` | C | 0 | 列表行，四段文字 + 选中底 |
 | `Scrollbar` | C | 0 | 已有 `ui::scroll` |
-| `Image` | C | 0 | 相机帧、RGB565 资源，走 custom 槽 |
+| `Image` | C | 0 | 相机帧、RGB565 资源，走自绘叶子 |
 
 `Text` / `RichText` 不需要包装：`ui.text` 与 `ui.span` 就是词汇本身。
 
@@ -303,11 +305,11 @@ pub enum Slot<'a> {
 | `Dialog` | C | 不透明遮罩 + 居中卡片，`action_at` 分确定/取消 |
 | `PopupMenu` | C | 不透明遮罩 + 挂在触发按钮下的三行菜单，`item_at` 分行，选中行高亮 |
 | `Sheet` | C | 不透明遮罩 + 贴边抽屉（`Edge::Bottom` / `Edge::Left`），`row_at` 分行，演示用底部 |
-| `Picker`（弹窗框） | C | scrim + 居中卡片 + 标题 + body + Cancel/OK；卡片 `min(rect − 2×8, 360×480)`，动作带 32~44，`action_at` 分确定 / 取消 / 点遮罩；scrim 只铺卡片四周的条带与四个角，卡片 body 重绘不产生混合。`Dialog` 还持有 open、年/月/日滚轮、月格与时/分/秒，`hit` 分 OK / Cancel / 上/下月 / 日格，`column_at` / `step` / `end` 自己管滚轮手势，页面只传 overlay 矩形与三行文案 |
+| `Picker`（弹窗框） | C | scrim + 居中卡片 + 标题 + body + Cancel/OK；卡片 `min(rect − 2×8, 360×480)`，动作带 32~44，`action_at` 分确定 / 取消 / 点遮罩；scrim 只铺卡片四周的条带与四个角，卡片 body 重绘不产生混合。`Dialog` 还持有 open、年/月/日滚轮、月格与时/分/秒，`hit` 分 OK / Cancel / 上/下月 / 日格，`column_at` / `step` / `end` 自己管滚轮手势，页面只传 overlay 矩形与语言 |
 
-所有可点控件都报 tag：Widget 用 `Style::tag`，Canvas 槽（Dialog、Keypad、Table、Chart、Gauge、SwipeAction）在声明时给槽本身带 tag；画廊的 `bind` 只回 `Gallery { wire, intent }`，`wire` 是路由码，`shared::intent` 不因此引用 `shared::route`。Canvas 槽的命中用 `Layout::slot` 给出的矩形，和绘制同一份几何；Table 行、Chart 柱、Keypad 格在 `mark_at` 里用同一套等分算出 `(tag, value)`，tag 是槽的变体、value 是行/柱/格号，页面不再做 `tag - 基数` 的反解。浮层项（菜单三行、抽屉两行）不是声明节点，`bind` 用 `item_at` / `row_at` 取出对应的 `Action`。
+所有可点控件都报 tag：Widget 用 `Style::tag`，Canvas 叶子（Dialog、Keypad、Table、Chart、Gauge、SwipeAction）在声明时给节点本身带 tag；画廊的 `bind` 只回 `Gallery { wire, intent }`，`wire` 是路由码，`shared::intent` 不因此引用 `shared::route`。Canvas 叶子的命中用 `Layout::rect(tag)` 给出的矩形，和绘制同一份几何；Table 行、Chart 柱、Keypad 格在 `mark_at` 里用同一套等分算出 `(tag, value)`，tag 是叶子的变体、value 是行/柱/格号，页面不再做 `tag - 基数` 的反解。浮层项（菜单三行、抽屉两行）不是声明节点，`bind` 用 `item_at` / `row_at` 取出对应的 `Action`。
 
-`Data` 的 Dialog、PopupMenu、Sheet 都是声明在 `page::body` 之后的根节点：`absolute`、`320 × 228`，各占一个槽、常驻声明、按开合绘制，盖住标题与整页内容，所以既不随列表滚走，也不靠半透明遮罩透出底下的控件。菜单锚在触发按钮下边缘（快照里发布 `menu_anchor`，绘制时夹在内容区内），抽屉从内容区底边升起；浮层打开时 `bind` 先收 Tap，点项选中并关闭，点遮罩或外部关闭。
+`Data` 的 Dialog、PopupMenu、Sheet 都是声明在 `page::body` 之后的根节点：`absolute`、`320 × 228`，各占一个自绘叶子、常驻声明、按开合绘制，盖住标题与整页内容，所以既不随列表滚走，也不靠半透明遮罩透出底下的控件。菜单锚在触发按钮下边缘（快照里发布 `menu_anchor`，绘制时夹在内容区内），抽屉从内容区底边升起；浮层打开时 `bind` 先收 Tap，点项选中并关闭，点遮罩或外部关闭。
 
 `Pager` 与 `PageIndicator` 在 `Advanced` 里共用同一个索引：卡片能拖、能点，圆点能点，三种输入都落到同一张卡片上。卡宽与步距从滚动条带宽度推导，不写死像素。
 
@@ -322,20 +324,20 @@ pub enum Slot<'a> {
 | `Extended` | 搜索框、三枚 chip、表单、数值加减、12 个键格 | — |
 | `Data` | 四行表格、六根柱、表盘、滑动行、空态、对话框两项、菜单/抽屉的触发按钮与打开后的项 | 图表底轴 |
 
-判据是“有没有动作”：装饰组件不带 tag，点了不动；带 tag 的控件根节点本身就是热区，页面不需要再猜内部布局。按下与拖动由 `services/gallery.rs` 的 `Scroller` 仲裁：先记按下点与 tag，位移不超过 `DRAG_SLOP` 就是 Tap，超过就由纵向拖动认领滚动区，横向拖动在 `Style::slide()` 标过的控件上转成 `Slide`。这个能力随 tag 一起由 `Layout` 发布（`layout.slides(x, y)`），页面不再给 `Scroller` 传判断闭包；首个认领者独占本次手势。Canvas 槽（表格、图表、表盘、键格）也必须带 tag——不带时按下点的 tag 为 0，滚动区直接把这次手势认领成拖动，抬手的 Tap 被当成 `Release` 吃掉，槽里的行、柱、盘、格就全点不动。拖动后的抬手在线上仍是一枚 `Tap`，所以页面的 Tap 分支要先问 `Scroller::dragging()`：`Advanced` 的卡片、`Extended` 的键格、`Data` 的行与柱都在拖动抬手时什么都不选，下一次拖动照常滚。
+判据是“有没有动作”：装饰组件不带 tag，点了不动；带 tag 的控件根节点本身就是热区，页面不需要再猜内部布局。按下与拖动由 `services/gallery.rs` 的 `Scroller` 仲裁：先记按下点与 tag，位移不超过 `DRAG_SLOP` 就是 Tap，超过就由纵向拖动认领滚动区，横向拖动在 `Style::slide()` 标过的控件上转成 `Slide`。这个能力随 tag 一起由 `Layout` 发布（`layout.slides(x, y)`），页面不再给 `Scroller` 传判断闭包；首个认领者独占本次手势。Canvas 叶子（表格、图表、表盘、键格）也必须带 tag——不带时按下点的 tag 为 0，滚动区直接把这次手势认领成拖动，抬手的 Tap 被当成 `Release` 吃掉，叶子里的行、柱、盘、格就全点不动。拖动后的抬手在线上仍是一枚 `Tap`，所以页面的 Tap 分支要先问 `Scroller::dragging()`：`Advanced` 的卡片、`Extended` 的键格、`Data` 的行与柱都在拖动抬手时什么都不选，下一次拖动照常滚。
 
 ### 尺寸自适应
 
 - 可点元素的下限是 `TOUCH_MIN = 44`：`Tabs` / `Segmented` / `Stepper` / `NavigationBar` 行高、`Accordion` 头、`Banner` 动作、`NumberField` 加减、`Keypad` 单格都按它取。
 - `page::scroller` 的滚动体是 `stretch` 的：一行拿到内容宽，所以 `grow(1) + basis(0)` 的分格能真分到宽度；不拉伸时这类行只按子节点的自然宽度算，`basis(0)` 让整行塌成 0。
 - Canvas 组件从 `rect` 与文字度量推尺寸：`Table` 表头 `LINE + 4`、行高 `LINE × 2 + 4 = 28`（`TABLE_H = 128`）；`Dialog` 动作带 `TOUCH_MIN`，卡片高由动作带、标题/正文行与 `MARGIN` 相加；`Chart` / `Gauge` / `Keypad` 随 `rect` 缩放；`SwipeAction` 的露出宽度仍以 `REVEAL_MAX` 封顶。
-- 页面 custom 槽高度用 `page::TOUCH` 的整数倍，例如表盘/图表两行、键格四行，不写示例魔法数。
+- 页面自绘叶子的高度用 `page::TOUCH` 的整数倍，例如表盘/图表两行、键格四行，不写示例魔法数。
 - 日期/时间组件不读面板常量，也不写死 306 / 42 / 32：`Wheel` 的可见行由 `rect.h / 28` 取 3~7 的奇数、行高 `rect.h / 可见行` 封顶 44；`MonthGrid` 的格宽 `(rect.w − 6×1) / 7`、格高 `(rect.h − 12) / 6`，都封顶 48；`Picker` 卡片 `min(rect − 2×8, 360×480)` 居中。320×228、480×320、800×600、240×180 四组尺寸各有一条测试。
 - 父层按 `fits` 选形态：`MonthGrid::fits` 要求 28 px 格，320×228 的弹窗 body 只有 140 px，所以 `DatePicker::kind` 自动选三滚轮；480×320 以上才出月格。小屏不把月格压到 21 px。
 
 ### 重绘范围
 
-页面不指定重绘矩形：布局后框架按节点指纹（`Style` + 文本 + custom 槽的 `state`）自己推导 damage，结构变了才整帧。custom 槽用 `Ui::custom_state(style, slot, state)` 声明一个覆盖其绘制的 `u32`；`Ui::custom` 表示不描述像素（快照一动就重画）。这个 `u32` 由视图自己的 `Hash` 决定：视图 `#[derive(Hash)]`，会动但不出现在画面上的字段（如滚轮的 `moving`）手写 `impl` 排除，再用 `ui::hash_of(&view)` 取值——框架与页面共用同一份 FNV-1a（`ui::layout::hash`），不再各算一套。槽的整块矩形都由自己上色时加 `Style::cover()`，框架才会跳过被它盖住的节点。partial 帧先把 damage 铺回底色，再按树序重画相交节点，后画的卡片和 scrim 会盖回去。实测与数字见 `records/iot/panel-buffering.md`。
+页面不指定重绘矩形：布局后框架按节点指纹（`Style` + 文本 + 自绘叶子的 `state`）自己推导 damage，结构变了才整帧。自绘叶子用 `Ui::custom_state(style, state, painter)` 声明一个覆盖其绘制的 `u32`；`Ui::custom(style, painter)` 表示不描述像素（快照一动就重画）。这个 `u32` 由视图自己的 `Hash` 决定：视图 `#[derive(Hash)]`，会动但不出现在画面上的字段（如滚轮的 `moving`）手写 `impl` 排除，再用 `ui::hash_of(&view)` 取值——框架与页面共用同一份 FNV-1a（`ui::layout::hash`），不再各算一套。叶子的整块矩形都由自己上色时加 `Style::cover()`，框架才会跳过被它盖住的节点。partial 帧先把 damage 铺回底色，再按树序重画相交节点，后画的卡片和 scrim 会盖回去。实测与数字见 `records/iot/panel-buffering.md`。
 
 ## Feed
 
@@ -424,13 +426,13 @@ for (band, index) in list_window(top, rows, total).enumerate() {
 }
 ```
 
-`Chart`、`Gauge`、`Keypad`、`Scrollbar` 与 `Feed` 同样走 `Ui::custom(slot)`，一个带一个槽；`PAINTS = 8` 是整页上限。`Feed` 只排可见行，行数不换成节点。绘制与命中共用同一份几何：页面的 `shape` 模块仍是唯一来源。
+`Chart`、`Gauge`、`Keypad`、`Scrollbar` 与 `Feed` 同样走 `Ui::custom(painter)`，每片叶子一个 painter；`PAINTS = 8` 是整页上限。`Feed` 只排可见行，行数不换成节点。绘制与命中共用同一份几何：页面的 `shape` 模块仍是唯一来源。
 
 ## 几何发布
 
-页面不缓存几何：`Ui` 布局完一帧后，框架把每个带 tag 的节点收进 `ui::layout::Layout`，一条 `Hit { tag, slide, rect }` 就是一次命中，每个 custom 槽的矩形也一并收进去，随输入一起交给页面。`bind(op, state, layout)` 用 `layout.hit(x, y)` 取整条命中（`at` 只要 tag、`slides` 只要横向拖动能力）、`layout.slot(slot)` 取自己画的那块、`layout.scroll(area)` 取滚动框；矩形里的滚动偏移已经应用，命中不再自己加 offset。命中取**最上层**：同一坐标上后声明的盒子盖住先声明的，`hit` / `at` / `rect` 都从后往前找，和绘制顺序一致。被滚动框裁掉的那部分不参与命中：`hit` 不只问盒子的矩形，还问它落在所属滚动框里的那一段，滚到标题底下或屏外的控件不会接住手指；`rect` 仍报完整盒子，滑杆与菜单锚点要的是整块几何。`Layout` 带页戳：与 `state.page()` 不符时框架给 `Layout::EMPTY`，上一页的矩形不会落到这一页的点击上。Planner 的日历、星、色方与小时轮也直接比 `hit.tag`，不再先取槽矩形再自己判滚动框。`PAINTS = 8` 是每页槽数，`MAX_TAGS = 24` 是每帧能报的 tag 数（菜单的 21 个按钮与 chip 最宽），`every_page_reports_all_its_tags` 钉住不静默截断。
+页面不缓存几何：`Ui` 布局完一帧后，框架把每个带 tag 的节点收进 `ui::layout::Layout`，一条 `Hit { tag, slide, rect }` 就是一次命中，随输入一起交给页面。`bind(op, state, layout)` 用 `layout.hit(x, y)` 取整条命中（`at` 只要 tag、`slides` 只要横向拖动能力）、`layout.rect(tag)` 取自己画的那块、`layout.scroll(area)` 取滚动框；矩形里的滚动偏移已经应用，命中不再自己加 offset。命中取**最上层**：同一坐标上后声明的盒子盖住先声明的，`hit` / `at` / `rect` 都从后往前找，和绘制顺序一致。被滚动框裁掉的那部分不参与命中：`hit` 不只问盒子的矩形，还问它落在所属滚动框里的那一段，滚到标题底下或屏外的控件不会接住手指；`rect` 仍报完整盒子，滑杆与菜单锚点要的是整块几何。`Layout` 带页戳：与 `state.page()` 不符时框架给 `Layout::EMPTY`，上一页的矩形不会落到这一页的点击上。Planner 的日历、星、色方与小时轮也直接比 `hit.tag`，不再先取槽矩形再自己判滚动框。`PAINTS = 8` 是每页自绘叶子上限，`MAX_TAGS = 24` 是每帧能报的 tag 数（菜单的 21 个按钮与 chip 最宽），`every_page_reports_all_its_tags` 钉住不静默截断。
 
-tag 编号由 `shared::ui::tag::Tag` 统一：每页一个 fieldless `#[repr(u16)] enum Action`，`tag()` 是判别值，`ALL` 列出本页能报出的每个变体——画出来的盒子，加上画布与浮层算术返回的族基础——默认 `from_tag` 线性扫 `ALL`，所以报出去的 tag 都能解回来。子格（日历的一天、一颗星、弹窗月格的日、表格的行、图表的柱、热力图的格、列表行）不再合成 tag：它们共用族基础变体，下标走 `GalleryIntent::Tap { tag, value }` 的 `value`，页面一次 `match` 就分完。绘制测试各留一份显式清单，族基础不算盒子，所以 `every_control_is_drawn_once` 仍逐个对得上。组件自己声明尺寸、tag 与指纹：`ui.add(calendar::Calendar::new(tag, state).width(w))`、`wheel::HourWheel`、`rating::Stars`、`color_picker::Swatch` 各自持有 `PAINT_SLOT`，页面只给数据和 tag；`widgets/mod.rs` 用 const assert 钉住这四片叶子与弹窗槽（4）的先后，以及弹窗四列不超过 `PAINTS`。
+tag 编号由 `shared::ui::tag::Tag` 统一：每页一个 fieldless `#[repr(u16)] enum Action`，`tag()` 是判别值，`ALL` 列出本页能报出的每个变体——画出来的盒子，加上画布与浮层算术返回的族基础——默认 `from_tag` 线性扫 `ALL`，所以报出去的 tag 都能解回来。子格（日历的一天、一颗星、弹窗月格的日、表格的行、图表的柱、热力图的格、列表行）不再合成 tag：它们共用族基础变体，下标走 `GalleryIntent::Tap { tag, value }` 的 `value`，页面一次 `match` 就分完。绘制测试各留一份显式清单，族基础不算盒子，所以 `every_control_is_drawn_once` 仍逐个对得上。组件自己声明尺寸、tag 与指纹：`ui.add(calendar::Calendar::new(tag, year, month, day).width(w))`、`wheel::HourWheel::new(tag, view, labels)`、`rating::Stars::new(tag, count, whole)`、`color_picker::Swatch::new(tag, picker)` 各自把 painter 交给 `Ui`，页面只给数据和 tag；`PickerView::declare(ui, overlay, lang)` 自己声明卡片与 0..3 列，页面不再分配槽位。
 
 ## 命中与事件
 

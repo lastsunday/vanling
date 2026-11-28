@@ -8,7 +8,7 @@ mod tests;
 use iot_core::drivers::audio::{dbfs, spl};
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::text::{format_dba, format_i32, format_u16};
-use iot_core::ui::{Canvas, Rect, Screen, Style, Ui};
+use iot_core::ui::{Style, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{AudioIntent, BusinessIntent, InputIntent};
@@ -108,7 +108,21 @@ impl super::LocalPage for AudioPage {
                 ui.text(Msg::TapToRec.bytes(lang), Style::new().nowrap());
                 return;
             }
-            ui.custom(Style::new().grow(1).stretch(), 0);
+            let audio = snapshot.audio;
+            ui.custom(
+                Style::new().grow(1).stretch(),
+                move |canvas, rect, screen| {
+                    let envelope = &audio.envelope;
+                    sweep::draw(
+                        canvas,
+                        rect,
+                        &envelope.weighted_released_peaks(),
+                        &envelope.weighted_rms_columns(),
+                        envelope.clipped_age(),
+                        screen.probe,
+                    );
+                },
+            );
         });
     }
 
@@ -117,30 +131,8 @@ impl super::LocalPage for AudioPage {
         // sweep would hold the executor 40% of the wall time on the S3.
         super::Descriptor::new(Self::view)
             .with_repaint_ms(super::REPAINT_FLOOR_MS * 2)
-            .with_custom(custom)
             .with_repaints(super::Repaint::When(audio_moved))
     }
-}
-
-/// The sweep is the page's only custom leaf: slot 0.
-fn custom(
-    snapshot: &FrameSnapshot,
-    screen: Screen,
-    _slot: u8,
-    canvas: &mut Canvas<'_>,
-    rect: Rect,
-) {
-    let envelope = &snapshot.audio.envelope;
-    let peaks = envelope.weighted_released_peaks();
-    let levels = envelope.weighted_rms_columns();
-    sweep::draw(
-        canvas,
-        rect,
-        &peaks,
-        &levels,
-        envelope.clipped_age(),
-        screen.probe,
-    );
 }
 
 fn audio_moved(prev: &FrameSnapshot, next: &FrameSnapshot) -> bool {

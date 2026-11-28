@@ -2,7 +2,7 @@
 //! scroll box. Controls that can hold a value keep it in this page, not in the device state.
 
 use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
-use iot_core::ui::{Canvas, Layout, NodeId, Rect, Screen, ScrollId, Style, Ui};
+use iot_core::ui::{Layout, NodeId, Rect, ScrollId, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, InputIntent, Key, WidgetsAction, WidgetsIntent};
@@ -35,9 +35,8 @@ const BUTTON: i16 = (CONTENT_W - 2 * GAP) / 3;
 const CHIP: i16 = 76;
 const TILE_H: i16 = 2 * iot_core::ui::panel::ROW_PITCH as i16;
 
-/// The two custom cells: the list tile, and the keyboard the field raises.
-const TILE_SLOT: u8 = 0;
-const KEY_SLOT: u8 = 1;
+/// The keyboard's tag: outside the control enum, since a focused page hits nothing else.
+const KEYBOARD_TAG: u16 = 900;
 
 const SEL_FILLED: u8 = 1 << 0;
 const SEL_OUTLINED: u8 = 1 << 1;
@@ -248,7 +247,7 @@ impl super::LocalPage for WidgetsPage {
                 return None;
             };
             let key = keyboard::key_at(
-                layout.slot(KEY_SLOT)?,
+                layout.rect(KEYBOARD_TAG)?,
                 i32::from(x),
                 i32::from(y),
                 self.values.text.layer(),
@@ -371,7 +370,6 @@ impl super::LocalPage for WidgetsPage {
 
     fn descriptor() -> Descriptor {
         Descriptor::new(Self::view)
-            .with_custom(custom)
             .with_repaint_ms(REPAINT_MS)
             .with_repaints(Repaint::PageOrOverlay)
             .with_scroll()
@@ -412,7 +410,17 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
                     .width(CONTENT_W)
                     .focused(true),
             );
-            keyboard = Some(ui.custom(Style::new().width(CONTENT_W).height(keyboard::H), KEY_SLOT));
+            keyboard = Some(
+                ui.custom(
+                    Style::new()
+                        .width(CONTENT_W)
+                        .height(keyboard::H)
+                        .tag(KEYBOARD_TAG),
+                    move |canvas, rect, screen| {
+                        keyboard::draw(canvas, rect, w.text, Theme::of(screen.theme));
+                    },
+                ),
+            );
             return;
         }
         page::scroller(ui, AREA, w.area, |ui| {
@@ -514,7 +522,19 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
                     .width(CONTENT_W)
                     .height(TILE_H)
                     .tag(WidgetsAction::Tile.tag()),
-                TILE_SLOT,
+                move |canvas, rect, screen| {
+                    let trailing = if w.tile {
+                        Msg::On.bytes(lang)
+                    } else {
+                        Msg::Off.bytes(lang)
+                    };
+                    ListTile::new(Msg::Row.bytes(lang))
+                        .subtitle(Msg::Detail.bytes(lang))
+                        .leading(Slot::Glyph('#'))
+                        .trailing(Slot::Badge(trailing))
+                        .state(State::NONE.then(State::SELECTED, w.tile))
+                        .draw(canvas, rect, Theme::of(screen.theme));
+                },
             );
         });
     });
@@ -549,28 +569,6 @@ fn choice(lang: Lang, index: u8) -> &'static [u8] {
         0 => Msg::Choose.bytes(lang),
         1 => Msg::On.bytes(lang),
         _ => Msg::Off.bytes(lang),
-    }
-}
-
-fn custom(snapshot: &FrameSnapshot, screen: Screen, slot: u8, canvas: &mut Canvas<'_>, rect: Rect) {
-    let w = snapshot.pages.widgets;
-    let lang = snapshot.lang;
-    match slot {
-        TILE_SLOT => {
-            let trailing = if w.tile {
-                Msg::On.bytes(lang)
-            } else {
-                Msg::Off.bytes(lang)
-            };
-            ListTile::new(Msg::Row.bytes(lang))
-                .subtitle(Msg::Detail.bytes(lang))
-                .leading(Slot::Glyph('#'))
-                .trailing(Slot::Badge(trailing))
-                .state(State::NONE.then(State::SELECTED, w.tile))
-                .draw(canvas, rect, Theme::of(screen.theme));
-        }
-        KEY_SLOT => keyboard::draw(canvas, rect, w.text, Theme::of(screen.theme)),
-        _ => {}
     }
 }
 
@@ -619,7 +617,7 @@ mod tests {
     }
 
     fn key_intent(page: &WidgetsPage, cell: usize) -> BusinessIntent {
-        let keys = layout(page).slot(KEY_SLOT).expect("a keyboard");
+        let keys = layout(page).rect(KEYBOARD_TAG).expect("a keyboard");
         let (x, y) = keyboard::key_centre(keys, cell);
         hit(&page, &tap(x, y)).expect("the key is inside the keyboard")
     }
@@ -808,7 +806,7 @@ mod tests {
         let id = declare(&focused, &mut ui).expect("a focused field raises the keyboard");
         finish(&mut ui);
         assert_eq!(ui.rect(id).h, i32::from(keyboard::H));
-        assert_eq!(ui.tags().count(), 0, "the gallery is gone while typing");
+        assert_eq!(ui.tags().count(), 1, "only the keyboard is up while typing");
     }
 
     #[test]

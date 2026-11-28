@@ -8,6 +8,7 @@ use super::calendar;
 use super::date_picker::{self, DateWheels, Kind, MonthView};
 use super::time_picker::{self, TimeState, TimeView};
 use super::wheel::{Columns, Grab, WheelView};
+use crate::shared::i18n::{Lang, Msg};
 use crate::shared::ui::theme::Theme;
 
 pub const MARGIN: i32 = 8;
@@ -17,10 +18,6 @@ pub const TITLE_H: i32 = 24;
 pub const MIN_ACTION_H: i32 = 32;
 pub const MAX_ACTION_H: i32 = 44;
 pub const PAD: i32 = 6;
-
-/// The card's slot, and the first of the four body columns under it.
-pub const SLOT: u8 = 4;
-pub const COLUMN: u8 = 5;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Frame {
@@ -371,12 +368,29 @@ impl PickerView {
         frame(overlay).body
     }
 
-    /// Declares the card and one slot per body column; `salt` separates the card's copy.
-    pub fn declare(self, ui: &mut Ui<'_, '_>, overlay: Rect, salt: u32) {
+    /// Declares the card and one leaf per body column; the card's copy is per language.
+    pub fn declare(self, ui: &mut Ui<'_, '_>, overlay: Rect, lang: Lang) {
         ui.custom_state(
             Style::new().at(overlay),
-            SLOT,
-            (self.open as u32) | (salt << 8),
+            (self.open as u32) | ((lang as u32) << 8),
+            move |canvas, rect, screen| {
+                if self.open == PickerOpen::None {
+                    return;
+                }
+                let title = match self.open {
+                    PickerOpen::Date | PickerOpen::Month => Msg::PickerDate.bytes(lang),
+                    PickerOpen::Time => Msg::PickerTime.bytes(lang),
+                    PickerOpen::None => return,
+                };
+                draw(
+                    canvas,
+                    rect,
+                    title,
+                    Msg::Cancel.bytes(lang),
+                    Msg::Ok.bytes(lang),
+                    Theme::of(screen.theme),
+                );
+            },
         );
         let body = self.body(overlay);
         match self.open {
@@ -386,8 +400,10 @@ impl PickerView {
                     let rect = time_picker::column_rect(body, columns, column);
                     ui.custom_state(
                         Style::new().at(rect).cover(),
-                        COLUMN + column,
                         self.time.wheels[usize::from(column)].state(),
+                        move |canvas, rect, screen| {
+                            self.draw(canvas, overlay, rect, column, Theme::of(screen.theme));
+                        },
                     );
                 }
             }
@@ -396,13 +412,21 @@ impl PickerView {
                     let rect = date_picker::column_rect(body, column);
                     ui.custom_state(
                         Style::new().at(rect).cover(),
-                        COLUMN + column,
                         self.date[usize::from(column)].state(),
+                        move |canvas, rect, screen| {
+                            self.draw(canvas, overlay, rect, column, Theme::of(screen.theme));
+                        },
                     );
                 }
             }
             PickerOpen::Month => {
-                ui.custom_state(Style::new().at(body).cover(), COLUMN, hash_of(&self.month));
+                ui.custom_state(
+                    Style::new().at(body).cover(),
+                    hash_of(&self.month),
+                    move |canvas, rect, screen| {
+                        self.draw(canvas, overlay, rect, 0, Theme::of(screen.theme));
+                    },
+                );
             }
             PickerOpen::None => {}
         }

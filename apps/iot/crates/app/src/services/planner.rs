@@ -3,7 +3,7 @@
 //! share one geometry.
 
 use iot_core::drivers::input::{GestureEvent, InputEvent};
-use iot_core::ui::{Canvas, Layout, Rect, Screen, ScrollId, Style, Ui, hash_of};
+use iot_core::ui::{Layout, ScrollId, Style, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent};
@@ -127,7 +127,7 @@ impl PlannerPage {
     }
 
     fn sample_picker(&mut self, layout: &Layout, x: u16, y: u16) {
-        let Some(picker) = layout.slot(color_picker::PAINT_SLOT) else {
+        let Some(picker) = layout.rect(Action::Picker.tag()) else {
             return;
         };
         match color_picker::point_at(picker, i32::from(x), i32::from(y)) {
@@ -260,7 +260,7 @@ impl super::Service for PlannerPage {
                 at_ms,
             } => {
                 if self.dialog.open() == PickerOpen::None {
-                    let rect = layout.slot(wheel::PAINT_SLOT).unwrap_or_default();
+                    let rect = layout.rect(Action::Wheel.tag()).unwrap_or_default();
                     self.inline.step(id, column, rect, y, at_ms);
                 } else {
                     self.dialog.step(id, column, y, at_ms);
@@ -268,7 +268,7 @@ impl super::Service for PlannerPage {
             }
             GalleryIntent::WheelEnd { id, y, at_ms } => {
                 if !self.dialog.end(id, y, at_ms) {
-                    let rect = layout.slot(wheel::PAINT_SLOT).unwrap_or_default();
+                    let rect = layout.rect(Action::Wheel.tag()).unwrap_or_default();
                     self.inline.end(id, rect, y, at_ms);
                 }
             }
@@ -431,7 +431,6 @@ impl super::LocalPage for PlannerPage {
 
     fn descriptor() -> Descriptor {
         Descriptor::new(Self::view)
-            .with_custom(custom)
             .with_repaint_ms(REPAINT_MS)
             .with_repaints(Repaint::PageOrOverlay)
             .with_scroll()
@@ -474,18 +473,15 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 );
             });
             ui.add(
-                calendar::Calendar::new(
-                    Action::Calendar.tag(),
-                    hash_of(&date_picker::MonthView {
-                        year: w.year,
-                        month: w.month,
-                        day: w.day,
-                    }),
-                )
-                .width(CONTENT_W),
+                calendar::Calendar::new(Action::Calendar.tag(), w.year, w.month, w.day)
+                    .width(CONTENT_W),
             );
             page::caption(ui, Msg::CapTimePicker.bytes(lang), &theme);
-            ui.add(wheel::HourWheel::new(Action::Wheel.tag(), w.inline.state()));
+            ui.add(wheel::HourWheel::new(
+                Action::Wheel.tag(),
+                w.inline,
+                time_picker::HOUR_LABELS,
+            ));
             page::caption(ui, Msg::CapDatetime.bytes(lang), &theme);
             ui.row(Style::new().gap(theme.gap), |ui| {
                 ui.add(
@@ -510,59 +506,21 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 fmt::time(w.hour, w.minute, w.second, &mut time),
             );
             page::caption(ui, Msg::CapRating.bytes(lang), &theme);
-            ui.add(rating::Stars::new(
-                Action::Rating.tag(),
-                5,
-                u32::from(w.rating),
-            ));
+            ui.add(rating::Stars::new(Action::Rating.tag(), 5, w.rating));
             page::caption(ui, Msg::CapColorPicker.bytes(lang), &theme);
             ui.add(color_picker::Swatch::new(
                 Action::Picker.tag(),
-                (u32::from(w.hue) << 16) | (u32::from(w.sat) << 8) | u32::from(w.val),
+                Picker {
+                    hue: w.hue,
+                    sat: w.sat,
+                    val: w.val,
+                },
             ));
         });
     });
-    w.dialog.declare(ui, OVERLAY, snapshot.lang as u32);
+    w.dialog.declare(ui, OVERLAY, snapshot.lang);
 }
 
-fn custom(snapshot: &FrameSnapshot, screen: Screen, slot: u8, canvas: &mut Canvas<'_>, rect: Rect) {
-    let theme = *Theme::of(screen.theme);
-    let w = snapshot.pages.planner;
-    let lang = snapshot.lang;
-    match slot {
-        calendar::PAINT_SLOT => calendar::draw(canvas, rect, w.year, w.month, Some(w.day), &theme),
-        wheel::PAINT_SLOT => wheel::draw(canvas, rect, w.inline, time_picker::HOUR_LABELS, &theme),
-        rating::PAINT_SLOT => rating::draw(canvas, rect, 5, w.rating, 0, &theme),
-        color_picker::PAINT_SLOT => color_picker::draw(
-            canvas,
-            rect,
-            Picker {
-                hue: w.hue,
-                sat: w.sat,
-                val: w.val,
-            },
-            &theme,
-        ),
-        picker::SLOT => {
-            let title = match w.dialog.open {
-                PickerOpen::None => return,
-                PickerOpen::Date | PickerOpen::Month => Msg::PickerDate.bytes(lang),
-                PickerOpen::Time => Msg::PickerTime.bytes(lang),
-            };
-            picker::draw(
-                canvas,
-                rect,
-                title,
-                Msg::Cancel.bytes(lang),
-                Msg::Ok.bytes(lang),
-                &theme,
-            );
-        }
-        picker::COLUMN.. => w
-            .dialog
-            .draw(canvas, OVERLAY, rect, slot - picker::COLUMN, &theme),
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -725,10 +683,10 @@ mod tests {
     fn a_tap_on_the_grid_picks_the_day_it_covers() {
         let mut page = PlannerPage::default();
         let area = page.scroll.area();
-        let calendar = layout(&page).slot(calendar::PAINT_SLOT).expect("a grid");
+        let calendar = layout(&page).rect(Action::Calendar.tag()).expect("a grid");
         let target = calendar.y + calendar.h / 2 - (area.rect.y + area.rect.h / 2);
         page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
-        let calendar = layout(&page).slot(calendar::PAINT_SLOT).expect("a grid");
+        let calendar = layout(&page).rect(Action::Calendar.tag()).expect("a grid");
         let index = u8::try_from(
             i32::from(calendar::first_weekday(page.values.year, page.values.month)) + 14,
         )
@@ -746,10 +704,10 @@ mod tests {
     fn a_tap_on_the_inline_wheel_picks_its_row() {
         let mut page = PlannerPage::default();
         let area = page.scroll.area();
-        let wheel = layout(&page).slot(wheel::PAINT_SLOT).expect("a wheel");
+        let wheel = layout(&page).rect(Action::Wheel.tag()).expect("a wheel");
         let target = wheel.y + wheel.h / 2 - (area.rect.y + area.rect.h / 2);
         page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
-        let wheel = layout(&page).slot(wheel::PAINT_SLOT).expect("a wheel");
+        let wheel = layout(&page).rect(Action::Wheel.tag()).expect("a wheel");
         let m = wheel::metrics(wheel);
         let x = u16::try_from(wheel.x + wheel.w / 2).unwrap();
         let y = u16::try_from(m.centre + i32::from(m.row_h)).unwrap();
@@ -761,10 +719,10 @@ mod tests {
     fn a_swipe_on_the_inline_wheel_keeps_the_rows_it_crossed() {
         let mut page = PlannerPage::default();
         let area = page.scroll.area();
-        let wheel = layout(&page).slot(wheel::PAINT_SLOT).expect("a wheel");
+        let wheel = layout(&page).rect(Action::Wheel.tag()).expect("a wheel");
         let target = wheel.y + wheel.h / 2 - (area.rect.y + area.rect.h / 2);
         page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
-        let wheel = layout(&page).slot(wheel::PAINT_SLOT).expect("a wheel");
+        let wheel = layout(&page).rect(Action::Wheel.tag()).expect("a wheel");
         let m = wheel::metrics(wheel);
         let x = u16::try_from(wheel.x + wheel.w / 2).unwrap();
         let start = u16::try_from(m.centre).unwrap();
@@ -782,27 +740,13 @@ mod tests {
         {
             let mut ui = headless();
             declare(before, &mut ui);
-            let mut ignore = |_: u8, _: &mut Canvas<'_>, _: Rect| {};
-            ui.paint_measured(
-                tight,
-                &mut first,
-                Source::Full,
-                FrameDamage::NONE,
-                &mut ignore,
-            );
+            ui.paint_measured(tight, &mut first, Source::Full, FrameDamage::NONE);
         }
         let mut next = FramePrint::new();
         let mut ui = headless();
         declare(after, &mut ui);
-        let mut ignore = |_: u8, _: &mut Canvas<'_>, _: Rect| {};
         let mut probe = next;
-        ui.paint_measured(
-            tight,
-            &mut probe,
-            Source::Full,
-            FrameDamage::NONE,
-            &mut ignore,
-        );
+        ui.paint_measured(tight, &mut probe, Source::Full, FrameDamage::NONE);
         assert!(
             format!("{first:?}") != format!("{probe:?}"),
             "no fingerprint moved"
@@ -817,7 +761,6 @@ mod tests {
                 moved: true,
             },
             FrameDamage::NONE,
-            &mut ignore,
         )
     }
 
@@ -1002,16 +945,11 @@ mod tests {
     fn a_picker_press_paints_and_its_drag_does_not_scroll() {
         let mut page = PlannerPage::default();
         let area = page.scroll.area();
-        let picker = layout(&page)
-            .slot(color_picker::PAINT_SLOT)
-            .expect("a picker");
+        let picker = layout(&page).rect(Action::Picker.tag()).expect("a picker");
         let target = picker.y + picker.h / 2 - (area.rect.y + area.rect.h / 2);
         page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
-        let square = color_picker::square(
-            layout(&page)
-                .slot(color_picker::PAINT_SLOT)
-                .expect("a picker"),
-        );
+        let square =
+            color_picker::square(layout(&page).rect(Action::Picker.tag()).expect("a picker"));
         let (x, y) = (
             u16::try_from(square.right() - 1).unwrap(),
             u16::try_from(square.bottom() - 1).unwrap(),

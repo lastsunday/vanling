@@ -129,10 +129,10 @@ mod tests {
             let mut canvas = Canvas::new(frame, WIDTH, HEIGHT, None);
             let mut ui = Ui::new_with_height(&mut canvas, Screen::default(), CONTENT_BOTTOM);
             CameraPage::view_frame(snapshot, &mut ui, readout);
-            ui.paint(
-                BoxConstraints::tight(PANEL_COLUMNS as i32 * PX, CONTENT_BOTTOM as i32 * PX),
-                &mut |_, _, _| {},
-            );
+            ui.paint(BoxConstraints::tight(
+                PANEL_COLUMNS as i32 * PX,
+                CONTENT_BOTTOM as i32 * PX,
+            ));
         }
         frame.to_vec()
     }

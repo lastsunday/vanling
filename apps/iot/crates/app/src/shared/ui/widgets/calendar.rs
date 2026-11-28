@@ -21,22 +21,23 @@ pub const HEIGHT: i16 = 204;
 
 const WEEKDAYS: [u8; COLUMNS] = *b"MTWTFSS";
 
-/// The paint slot the page reserves for the grid.
-pub const PAINT_SLOT: u8 = 0;
-
-/// The grid as the page declares it; `state` fingerprints the month drawn.
+/// The grid as the page declares it: the month it shows and the day it marks.
 pub struct Calendar {
     tag: u16,
     width: i16,
-    state: u32,
+    year: u16,
+    month: u8,
+    day: u8,
 }
 
 impl Calendar {
-    pub const fn new(tag: u16, state: u32) -> Self {
+    pub const fn new(tag: u16, year: u16, month: u8, day: u8) -> Self {
         Self {
             tag,
             width: MIN_WIDTH,
-            state,
+            year,
+            month,
+            day,
         }
     }
 
@@ -49,10 +50,21 @@ impl Calendar {
 
 impl Widget for Calendar {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let state =
+            (u32::from(self.year) << 16) | (u32::from(self.month) << 8) | u32::from(self.day);
         ui.custom_state(
             Style::new().width(self.width).height(HEIGHT).tag(self.tag),
-            PAINT_SLOT,
-            self.state,
+            state,
+            move |canvas, rect, screen| {
+                draw(
+                    canvas,
+                    rect,
+                    self.year,
+                    self.month,
+                    Some(self.day),
+                    Theme::of(screen.theme),
+                );
+            },
         )
     }
 }

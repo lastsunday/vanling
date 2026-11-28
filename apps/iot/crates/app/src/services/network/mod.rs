@@ -10,7 +10,7 @@ mod tests;
 
 use iot_core::light::Rgb;
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
-use iot_core::ui::{Canvas, Rect, Screen, Style, Ui};
+use iot_core::ui::{Style, Ui};
 
 use crate::shared::intent::{BusinessIntent, InputIntent, LinkIntent};
 use crate::shared::model::{Command, DeviceState, Effects, NetworkView};
@@ -67,6 +67,9 @@ impl super::LocalPage for NetworkPage {
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         let link = snapshot.link;
         let draft = snapshot.pages.network;
+        let aps = snapshot.aps;
+        let mac = snapshot.mac;
+        let lang = snapshot.lang;
 
         ui.stack(
             Style::new().size(PANEL_COLUMNS as i16, CONTENT_BOTTOM as i16),
@@ -77,7 +80,15 @@ impl super::LocalPage for NetworkPage {
                         .left(0)
                         .top(0)
                         .size(PANEL_COLUMNS as i16, shape::LIST_TOP as i16),
-                    view::HEADER,
+                    move |canvas, _, _| {
+                        let shown_ap = if draft.keyboard {
+                            draft.selected
+                        } else {
+                            link.ap.or(draft.selected)
+                        };
+                        let list_len = aps.filter(|list| !list.is_empty()).map(|list| list.len());
+                        view::header::draw(canvas, lang, draft, link, shown_ap, mac, list_len);
+                    },
                 );
 
                 if shape::Band::Content.showing(draft, link) {
@@ -92,7 +103,7 @@ impl super::LocalPage for NetworkPage {
                             .left(0)
                             .top(shape::LIST_TOP as i16)
                             .size(PANEL_COLUMNS as i16, (bottom - shape::LIST_TOP) as i16),
-                        view::CONTENT,
+                        move |canvas, _, _| view::content::draw(canvas, draft, link, aps),
                     );
                 }
 
@@ -103,7 +114,7 @@ impl super::LocalPage for NetworkPage {
                             .left(0)
                             .top(shape::TOOLBAR_TOP as i16)
                             .size(PANEL_COLUMNS as i16, shape::TOOLBAR_H as i16),
-                        view::STRIP,
+                        move |canvas, _, _| view::draw_strip(canvas, draft, link),
                     );
                 }
 
@@ -114,7 +125,14 @@ impl super::LocalPage for NetworkPage {
                             .left(0)
                             .top(0)
                             .size(PANEL_COLUMNS as i16, CONTENT_BOTTOM as i16),
-                        view::OVERLAY,
+                        move |canvas, _, _| {
+                            let shown_ap = if draft.keyboard {
+                                draft.selected
+                            } else {
+                                link.ap.or(draft.selected)
+                            };
+                            view::overlay::draw(canvas, draft, link, shown_ap, mac);
+                        },
                     );
                 }
             },
@@ -128,36 +146,7 @@ impl super::LocalPage for NetworkPage {
     fn descriptor() -> super::Descriptor {
         super::Descriptor::new(Self::view)
             .with_ground(Some(Rgb(0, 0, 0)))
-            .with_custom(custom)
             .with_repaints(super::Repaint::When(network_moved))
-    }
-}
-
-/// The four bands, each a custom leaf of its own.
-fn custom(
-    snapshot: &FrameSnapshot,
-    _screen: Screen,
-    slot: u8,
-    canvas: &mut Canvas<'_>,
-    _rect: Rect,
-) {
-    let link = snapshot.link;
-    let aps = snapshot.aps;
-    let draft = snapshot.pages.network;
-    let mac = snapshot.mac;
-    let shown_ap = if draft.keyboard {
-        draft.selected
-    } else {
-        link.ap.or(draft.selected)
-    };
-    match slot {
-        view::HEADER => {
-            let list_len = aps.filter(|list| !list.is_empty()).map(|list| list.len());
-            view::header::draw(canvas, snapshot.lang, draft, link, shown_ap, mac, list_len);
-        }
-        view::CONTENT => view::content::draw(canvas, draft, link, aps),
-        view::STRIP => view::draw_strip(canvas, draft, link),
-        _ => view::overlay::draw(canvas, draft, link, shown_ap, mac),
     }
 }
 

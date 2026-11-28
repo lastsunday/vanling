@@ -1,6 +1,6 @@
 +++
 title = "高级组件与 Feed"
-description = "25 个高级组件、一条 Feed 与四个画廊已落地：host 677 条测试、32 行黄金图，S3 主栈 94,136 B（余 36,792 B），镜像 1,940,640 / 1,735,040 B 并已烧进两块板。"
+description = "25 个高级组件、一条 Feed 与四个画廊已落地：host 677 条测试、32 行黄金图，S3 主栈 94,232 B（峰值 15,016 B），镜像 1,980,992 / 1,763,328 B 并已烧进两块板。"
 weight = 70
 sort_by = "weight"
 +++
@@ -249,4 +249,26 @@ custom 槽用量：`Extended` 6 个（键盘/键格、表格、图表、仪表�
 | 黄金图 | 未重录：32 行像素与两条 `Planner` 指纹不变 |
 | 镜像 | S3 **1,940,640 / 6,291,456 B**（30.85%）；C6 **1,735,040 / 6,291,456 B**（27.58%） |
 | S3 主栈 | `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2758 = 94,136 B`，扣掉 57,344 B 底座余 **36,792 B**；串口 `main stack 94136 B`，峰值 15,176 B |
+| 烧录 | S3 `/dev/cu.usbmodem1442301`、C6 `/dev/cu.usbmodem14201` 各烧一次，两边串口都印 `this boot is healthy` |
+
+
+## 绘制归属：叶子自己带 painter（2026-11-28）
+
+- **问题**：`Descriptor::with_custom` 让页面 `view` 建完树后，再由页面 `match slot` 画所有自绘叶子。新增一个自绘组件要改页面、改 `PAINT_SLOT` 顺序，还可能撞上 `PAINTS = 8`；`Widget` 只有 `build`，节点只存 `slot + state`。
+- **改法**：`Widget::build` 在声明处用 `Ui::custom_state(style, state, painter)` 交出闭包；`Ui` 用固定 8 格的 `[Option<Box<dyn Paint + 's>>; PAINTS]` 侧表按声明顺序存，`draw_all` 按节点 `slot` 调用。`NodeKind::Paint` 的 `slot` 只作 damage 指纹与侧表下标，不再由页面给。
+- **API**：删 `Custom` / `no_custom` / `Descriptor::custom` / `with_custom` / `Ui::paint_rect` / `Layout::slot` / `Tree::paint_rect`；`Ui::paint` 与 `paint_measured` 不再收回调。几何只走 `Layout::rect(tag)` 与 `Hit`。
+- **组件**：`Calendar::new(tag, year, month, day)`、`HourWheel::new(tag, view, labels)`、`Stars::new(tag, count, whole)`、`Swatch::new(tag, picker)` 自己画；`PickerView::declare(ui, overlay, lang)` 声明卡片与 0..3 列；删 `PAINT_SLOT` / `SLOT` / `COLUMN` 与 `widgets/mod.rs` 的顺序断言。
+- **页面**：`planner` / `advanced` / `data` / `list` / `records` / `widgets` / `extended` / `attitude` / `audio` / `network` 删 `custom` 与 `with_custom`；`list` 的 feed、`widgets` / `extended` 的键盘、`attitude` 的表盘各补一个 tag（键盘用 900，避开控件枚举的密集编号）。
+- **代价**：每帧最多 8 次小 `Box`；S3 镜像 +40,464 B、C6 +28,144 B，主栈总预算 94,232 B、峰值 15,016 B，余 36,888 B。像素与两条 `Planner` 指纹未变。
+
+### 实测（2026-11-28）
+
+| 项 | 结果 |
+| --- | --- |
+| host 测试 | `moon run iot:test`：core **594** + app **677**，0 failed |
+| 格式 / lint | `cargo fmt --all -- --check` 无输出；`cargo clippy -p iot-core --all-targets -- -D warnings`、`cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` 均通过 |
+| 目标检查 | `moon run iot:check-host` / `check-s3` / `check-c6` 全部通过 |
+| 黄金图 | 未重录：32 行像素与两条 `Planner` 指纹不变 |
+| 镜像 | S3 **1,980,992 / 6,291,456 B**（31.49%）；C6 **1,763,328 / 6,291,456 B**（28.03%） |
+| S3 主栈 | `nm`：`_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd26f8 = 94,232 B`；串口 `[DISPLAY] stack peak 15016 B of 94232 B` |
 | 烧录 | S3 `/dev/cu.usbmodem1442301`、C6 `/dev/cu.usbmodem14201` 各烧一次，两边串口都印 `this boot is healthy` |

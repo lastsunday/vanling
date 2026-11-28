@@ -3,7 +3,7 @@
 use iot_core::drivers::motion::{MotionCapabilities, MotionSample};
 use iot_core::horizon::{SCALE, horizon};
 use iot_core::ui::text::{format_i32, format_tenths, format_u16};
-use iot_core::ui::{Canvas, Rect, Screen, Style, Ui};
+use iot_core::ui::{Canvas, Rect, Style, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::i18n::words::NOT_AVAILABLE;
@@ -14,6 +14,7 @@ use crate::shared::snapshot::FrameSnapshot;
 
 /// The dial's box in the page's bottom-right corner.
 const DIAL: i16 = 96;
+const DIAL_TAG: u16 = 1;
 
 /// The attitude dial reads the motion sample and nothing else.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -58,30 +59,20 @@ impl super::LocalPage for AttitudePage {
                         .absolute()
                         .right(page::MARGIN)
                         .bottom(0)
-                        .size(DIAL, DIAL),
-                    0,
+                        .size(DIAL, DIAL)
+                        .tag(DIAL_TAG),
+                    move |canvas, rect, _| {
+                        if sample.valid {
+                            draw_horizon(canvas, rect, &sample);
+                        }
+                    },
                 );
             });
         });
     }
 
     fn descriptor() -> super::Descriptor {
-        super::Descriptor::new(Self::view)
-            .with_custom(custom)
-            .with_repaints(super::Repaint::Always)
-    }
-}
-
-/// The dial is the page's only custom leaf: slot 0.
-fn custom(
-    snapshot: &FrameSnapshot,
-    _screen: Screen,
-    _slot: u8,
-    canvas: &mut Canvas<'_>,
-    rect: Rect,
-) {
-    if let Some(sample) = snapshot.motion.filter(|sample| sample.valid) {
-        draw_horizon(canvas, rect, &sample);
+        super::Descriptor::new(Self::view).with_repaints(super::Repaint::Always)
     }
 }
 
@@ -313,7 +304,10 @@ mod tests {
     #[test]
     fn the_dial_owns_the_bottom_right_corner() {
         let ui = page(sample(400));
-        let dial = ui.paint_rect(0).expect("the page declares its dial");
+        let dial = ui
+            .geometry()
+            .rect(DIAL_TAG)
+            .expect("the page declares its dial");
         assert_eq!(dial.right(), PANEL_COLUMNS as i32 - EDGE as i32);
         assert_eq!(dial.bottom(), CONTENT_BOTTOM as i32);
         for rect in ui.text_rects() {

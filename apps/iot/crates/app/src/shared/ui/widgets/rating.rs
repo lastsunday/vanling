@@ -28,19 +28,16 @@ pub const fn width(count: u8) -> i16 {
     SLOT * count as i16
 }
 
-/// The paint slot the page reserves for the star row.
-pub const PAINT_SLOT: u8 = 2;
-
-/// The star row as the page declares it; `state` fingerprints the stars lit.
+/// The star row as the page declares it: how many stars, and how many are lit.
 pub struct Stars {
     tag: u16,
     count: u8,
-    state: u32,
+    whole: u8,
 }
 
 impl Stars {
-    pub const fn new(tag: u16, count: u8, state: u32) -> Self {
-        Self { tag, count, state }
+    pub const fn new(tag: u16, count: u8, whole: u8) -> Self {
+        Self { tag, count, whole }
     }
 }
 
@@ -51,8 +48,17 @@ impl Widget for Stars {
                 .width(width(self.count))
                 .height(HEIGHT)
                 .tag(self.tag),
-            PAINT_SLOT,
-            self.state,
+            u32::from(self.whole),
+            move |canvas, rect, screen| {
+                draw(
+                    canvas,
+                    rect,
+                    self.count,
+                    self.whole,
+                    0,
+                    Theme::of(screen.theme),
+                );
+            },
         )
     }
 }

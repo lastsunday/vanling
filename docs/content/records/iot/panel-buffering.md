@@ -59,7 +59,7 @@ Menu demo 页（构建期未设 `IOT_BOOT_PAGE`），`[DISPLAY]` 稳态三窗：
 
 ## 局部重绘：框架自己算 damage
 
-`[实测]` 页面不再指定重绘矩形。布局后框架给每个节点算两份指纹：`structure`（节点数 + 每个节点的 kind、矩形、裁剪）和 `content`（`Style` 逐字段哈希、文本字节、custom 槽的 `state`）。上一帧只留 `FramePrint { structure, content: [u32; 64], len }`（约 262 B，放栈上）；结构变了就整帧，否则只重绘 content 变了的节点矩形（与裁剪求交）。`Ui::custom_state(style, slot, state)` 让页面用一个 `u32` 说明「这个槽这次画的是不是同一张图」；`Ui::custom` 表示页面不描述像素，快照一动就重画该槽。
+`[实测]` 页面不再指定重绘矩形。布局后框架给每个节点算两份指纹：`structure`（节点数 + 每个节点的 kind、矩形、裁剪）和 `content`（`Style` 逐字段哈希、文本字节、自绘叶子的 `state`）。上一帧只留 `FramePrint { structure, content: [u32; 64], len }`（约 262 B，放栈上）；结构变了就整帧，否则只重绘 content 变了的节点矩形（与裁剪求交）。`Ui::custom_state(style, state, painter)` 让页面用一个 `u32` 说明「这片叶子这次画的是不是同一张图」；`Ui::custom` 表示页面不描述像素，快照一动就重画该叶子。
 
 `[实测]` partial 帧先把 damage 铺回底色（页面文字靠反色地面绘制，同一块画两遍会翻转），再按树序重画与 damage 相交的节点，所以后画的卡片和 scrim 会自动盖回去。弹窗的每列声明 `Style::cover()`（整块矩形都由自己上色），框架据此跳过被它完全盖住的节点；不声明时卡片后面的页面文字每帧都要重新排版，弹窗滚轮只有 ≈35 fps，声明后回到 50 fps。`Picker` 的 scrim 仍是卡片四周条带，卡片 body 重绘不碰混合。
 

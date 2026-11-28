@@ -14,27 +14,29 @@ pub const BLOCKS: i16 = 12;
 pub const WIDTH: i16 = SQUARE + GAP + STRIP + GAP + SWATCH;
 pub const HEIGHT: i16 = SQUARE;
 
-/// The paint slot the page reserves for the picker.
-pub const PAINT_SLOT: u8 = 3;
-
-/// The picker as the page declares it; `state` fingerprints the colour shown.
+/// The picker as the page declares it: the colour it shows.
 pub struct Swatch {
     tag: u16,
-    state: u32,
+    picker: Picker,
 }
 
 impl Swatch {
-    pub const fn new(tag: u16, state: u32) -> Self {
-        Self { tag, state }
+    pub const fn new(tag: u16, picker: Picker) -> Self {
+        Self { tag, picker }
     }
 }
 
 impl Widget for Swatch {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let state = (u32::from(self.picker.hue) << 16)
+            | (u32::from(self.picker.sat) << 8)
+            | u32::from(self.picker.val);
         ui.custom_state(
             Style::new().width(WIDTH).height(HEIGHT).tag(self.tag),
-            PAINT_SLOT,
-            self.state,
+            state,
+            move |canvas, rect, screen| {
+                draw(canvas, rect, self.picker, Theme::of(screen.theme));
+            },
         )
     }
 }

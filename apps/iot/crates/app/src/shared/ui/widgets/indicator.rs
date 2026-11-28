@@ -83,7 +83,7 @@ mod tests {
         ui.row(Style::new(), |ui| {
             holder = ui.add(Indicator::new(Avatar::new(b"V")).label(b"123"));
         });
-        ui.paint(BoxConstraints::tight(60 * PX, 40 * PX), &mut |_, _, _| {});
+        ui.paint(BoxConstraints::tight(60 * PX, 40 * PX));
         let child = ui.rect(holder);
         let pill = ui.rects().last().expect("the mark is the last box");
         let dot = 8;
@@ -106,7 +106,7 @@ mod tests {
         ui.row(Style::new(), |ui| {
             holder = ui.add(Indicator::new(Avatar::new(b"V")));
         });
-        ui.paint(BoxConstraints::tight(60 * PX, 40 * PX), &mut |_, _, _| {});
+        ui.paint(BoxConstraints::tight(60 * PX, 40 * PX));
         let child = ui.rect(holder);
         let dot = ui.rects().last().expect("the dot is the last box");
         assert_eq!((child.w, child.h), (24, 24));

@@ -32,7 +32,7 @@ use crate::shared::route::PageId;
 use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::snapshot::PageSnapshot;
 use crate::shared::snapshot::ScrollShift;
-use crate::shared::surface::{Custom, Panel, View, no_custom};
+use crate::shared::surface::{Panel, View};
 use iot_core::drivers::input::{ButtonEvent, InputEvent};
 use iot_core::light::Rgb;
 use iot_core::ui::Ui;
@@ -413,7 +413,6 @@ impl Repaint {
 #[derive(Debug, Clone, Copy)]
 pub struct Descriptor {
     view: View,
-    custom: Custom,
     ground: Option<Rgb>,
     camera_frames: bool,
     repaint_ms: u64,
@@ -425,7 +424,6 @@ impl Descriptor {
     pub(super) fn new(view: View) -> Self {
         Self {
             view,
-            custom: no_custom,
             ground: None,
             camera_frames: false,
             repaint_ms: REPAINT_FLOOR_MS,
@@ -436,12 +434,6 @@ impl Descriptor {
 
     pub(super) fn with_ground(mut self, ground: Option<Rgb>) -> Self {
         self.ground = ground;
-        self
-    }
-
-    /// The page's own drawing for the custom slots its declaration leaves.
-    pub(super) fn with_custom(mut self, custom: Custom) -> Self {
-        self.custom = custom;
         self
     }
 
@@ -495,11 +487,6 @@ impl Descriptor {
     pub fn view(self) -> View {
         self.view
     }
-
-    /// The page's own drawing for a custom slot.
-    pub fn custom(self) -> Custom {
-        self.custom
-    }
 }
 
 /// The page's descriptor. One exhaustive match: a variant with no descriptor does not compile.
@@ -532,7 +519,7 @@ pub fn descriptor(page: PageId) -> Descriptor {
 /// through here; a camera frame arrives outside this dispatch and draws its own.
 pub fn paint(page: PageId, snapshot: &FrameSnapshot, panel: &mut Panel<'_>) {
     let descriptor = descriptor(page);
-    panel.view(snapshot, descriptor.view, descriptor.custom);
+    panel.view(snapshot, descriptor.view);
 }
 
 #[cfg(test)]

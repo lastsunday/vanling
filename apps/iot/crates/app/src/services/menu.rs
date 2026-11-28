@@ -780,7 +780,7 @@ mod tests {
                     backed,
                     ..FrameSnapshot::default()
                 };
-                panel.view(&snapshot, MenuPage::view, crate::shared::surface::no_custom);
+                panel.view(&snapshot, MenuPage::view);
             }
             frame
         };

@@ -11,9 +11,6 @@ use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
 use crate::shared::ui::scroll::Drag;
 use crate::shared::ui::theme::Theme;
 
-/// The paint slot the page reserves for its inline hour wheel.
-pub const PAINT_SLOT: u8 = 1;
-
 /// The inline wheel's own size: one column wide, three rows at the 44 px cap.
 pub const WIDTH: i16 = 56;
 pub const HEIGHT: i16 = 132;
@@ -38,15 +35,16 @@ const EASE_MS: i32 = 120;
 /// Row units per row: a Q8.8 fixed point so sub-row travel survives without floats.
 const UNIT: i32 = 256;
 
-/// The inline hour wheel as the page declares it; `state` fingerprints the row shown.
+/// The inline hour wheel as the page declares it: the rows it shows and their labels.
 pub struct HourWheel {
     tag: u16,
-    state: u32,
+    view: WheelView,
+    labels: Labels<'static>,
 }
 
 impl HourWheel {
-    pub const fn new(tag: u16, state: u32) -> Self {
-        Self { tag, state }
+    pub const fn new(tag: u16, view: WheelView, labels: Labels<'static>) -> Self {
+        Self { tag, view, labels }
     }
 }
 
@@ -54,8 +52,16 @@ impl Widget for HourWheel {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
         ui.custom_state(
             Style::new().width(WIDTH).height(HEIGHT).tag(self.tag),
-            PAINT_SLOT,
-            self.state,
+            self.view.state(),
+            move |canvas, rect, screen| {
+                draw(
+                    canvas,
+                    rect,
+                    self.view,
+                    self.labels,
+                    Theme::of(screen.theme),
+                );
+            },
         )
     }
 }

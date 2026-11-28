@@ -3,7 +3,7 @@
 
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::text::format_u16;
-use iot_core::ui::{Canvas, Layout, Rect, Screen, ScrollId, Style, Ui};
+use iot_core::ui::{Layout, Rect, ScrollId, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent};
@@ -24,14 +24,6 @@ use super::gallery::{REPAINT_MS, Scroller};
 use super::{Descriptor, Repaint};
 
 const AREA: ScrollId = ScrollId::new(1);
-
-const TABLE_SLOT: u8 = 0;
-const CHART_SLOT: u8 = 1;
-const GAUGE_SLOT: u8 = 2;
-const SWIPE_SLOT: u8 = 3;
-const DIALOG_SLOT: u8 = 4;
-const MENU_SLOT: u8 = 5;
-const SHEET_SLOT: u8 = 6;
 
 const TABLE_H: i16 = table::HEADER_H + 4 * table::ROW_H;
 const CHART_H: i16 = page::TOUCH * 2;
@@ -180,12 +172,12 @@ impl DataPage {
             u8::try_from((y - rect.y - header) / i32::from(table::ROW_H)).ok()
         };
         if let Some(row) = layout
-            .slot(TABLE_SLOT)
+            .rect(Action::Table.tag())
             .and_then(|rect| row(rect, i32::from(table::HEADER_H)))
         {
             return Some((Action::Table.tag(), u16::from(row)));
         }
-        if let Some(chart) = layout.slot(CHART_SLOT)
+        if let Some(chart) = layout.rect(Action::Chart.tag())
             && chart.contains(x, y)
         {
             let count = i32::try_from(BARS.len()).unwrap_or(1).max(1);
@@ -194,7 +186,7 @@ impl DataPage {
             return Some((Action::Chart.tag(), column));
         }
         if layout
-            .slot(GAUGE_SLOT)
+            .rect(Action::Gauge.tag())
             .is_some_and(|gauge| gauge.contains(x, y))
         {
             return Some((Action::Gauge.tag(), 0));
@@ -365,7 +357,6 @@ impl super::LocalPage for DataPage {
 
     fn descriptor() -> Descriptor {
         Descriptor::new(Self::view)
-            .with_custom(custom)
             .with_repaint_ms(REPAINT_MS)
             .with_repaints(Repaint::PageOrOverlay)
             .with_scroll()
@@ -394,7 +385,21 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                     .width(CONTENT_W)
                     .height(TABLE_H)
                     .tag(Action::Table.tag()),
-                TABLE_SLOT,
+                move |canvas, rect, screen| {
+                    let theme = *Theme::of(screen.theme);
+                    if let Some(row) = w.table {
+                        let top = rect.y
+                            + i32::from(table::HEADER_H)
+                            + i32::from(row) * i32::from(table::ROW_H);
+                        canvas.set_color(Some(theme.selection));
+                        canvas.fill_rect(Rect::new(rect.x, top, rect.w, i32::from(table::ROW_H)));
+                    }
+                    Table {
+                        headers: CELLS,
+                        rows: ROWS,
+                    }
+                    .draw(canvas, rect, &theme);
+                },
             );
             page::caption(ui, Msg::CapChart.bytes(lang), &theme);
             ui.custom(
@@ -402,7 +407,22 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                     .width(CONTENT_W)
                     .height(CHART_H)
                     .tag(Action::Chart.tag()),
-                CHART_SLOT,
+                move |canvas, rect, screen| {
+                    let theme = *Theme::of(screen.theme);
+                    chart::draw(canvas, rect, &BARS, &theme);
+                    if let Some(column) = w.bar {
+                        let count = i32::try_from(BARS.len()).unwrap_or(1).max(1);
+                        let slot_w = rect.w / count;
+                        let left = rect.x + i32::from(column) * slot_w;
+                        canvas.set_color(Some(theme.foreground));
+                        canvas.draw_line(
+                            left as isize,
+                            (rect.bottom() - 1) as isize,
+                            (left + slot_w) as isize,
+                            (rect.bottom() - 1) as isize,
+                        );
+                    }
+                },
             );
             page::caption(ui, Msg::CapGauge.bytes(lang), &theme);
             ui.custom(
@@ -410,7 +430,19 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                     .width(CONTENT_W)
                     .height(GAUGE_H)
                     .tag(Action::Gauge.tag()),
-                GAUGE_SLOT,
+                move |canvas, rect, screen| {
+                    let theme = *Theme::of(screen.theme);
+                    gauge::draw(canvas, rect, w.gauge, &theme);
+                    let mut buf = [0u8; 6];
+                    let text = format_u16(u16::from(w.gauge), &mut buf);
+                    let width = canvas.measure(text) as i32;
+                    canvas.set_color(Some(theme.foreground));
+                    canvas.draw_text(
+                        text,
+                        (rect.x + (rect.w - width) / 2).max(0) as usize,
+                        rect.y.max(0) as usize,
+                    );
+                },
             );
             page::caption(ui, Msg::CapSwipe.bytes(lang), &theme);
             ui.custom(
@@ -419,7 +451,21 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                     .height(page::TOUCH)
                     .tag(Action::Swipe.tag())
                     .slide(),
-                SWIPE_SLOT,
+                move |canvas, rect, screen| {
+                    SwipeAction {
+                        title: Msg::Row.bytes(lang),
+                        detail: Msg::Detail.bytes(lang),
+                        mark: '#',
+                        selected: w.reveal > 0,
+                    }
+                    .draw(
+                        canvas,
+                        rect,
+                        w.reveal,
+                        Msg::Delete.bytes(lang),
+                        Theme::of(screen.theme),
+                    );
+                },
             );
             page::caption(ui, Msg::CapEmpty.bytes(lang), &theme);
             ui.add(
@@ -458,85 +504,36 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
             page::reading(ui, Msg::SortBy.bytes(lang), sheet_row(w.sheet, lang));
         });
     });
-    for slot in [MENU_SLOT, SHEET_SLOT, DIALOG_SLOT] {
-        ui.custom(Style::new().at(OVERLAY), slot);
-    }
-}
-
-fn custom(snapshot: &FrameSnapshot, screen: Screen, slot: u8, canvas: &mut Canvas<'_>, rect: Rect) {
-    let theme = *Theme::of(screen.theme);
-    let w = snapshot.pages.data;
-    let lang = snapshot.lang;
-    match slot {
-        TABLE_SLOT => {
-            if let Some(row) = w.table {
-                let top =
-                    rect.y + i32::from(table::HEADER_H) + i32::from(row) * i32::from(table::ROW_H);
-                canvas.set_color(Some(theme.selection));
-                canvas.fill_rect(Rect::new(rect.x, top, rect.w, i32::from(table::ROW_H)));
+    ui.custom(Style::new().at(OVERLAY), move |canvas, rect, screen| {
+        if w.menu_open {
+            PopupMenu {
+                items: MENU_ITEMS.map(|item| item.bytes(lang)),
+                selected: w.menu,
             }
-            Table {
-                headers: CELLS,
-                rows: ROWS,
+            .draw(canvas, rect, w.menu_anchor, Theme::of(screen.theme));
+        }
+    });
+    ui.custom(Style::new().at(OVERLAY), move |canvas, rect, screen| {
+        if w.sheet_open {
+            Sheet {
+                title: Msg::SortBy.bytes(lang),
+                rows: SHEET_ROWS.map(|row| row.bytes(lang)),
+                selected: w.sheet,
             }
-            .draw(canvas, rect, &theme);
+            .draw(canvas, rect, SheetEdge::Bottom, Theme::of(screen.theme));
         }
-        CHART_SLOT => {
-            chart::draw(canvas, rect, &BARS, &theme);
-            if let Some(column) = w.bar {
-                let count = i32::try_from(BARS.len()).unwrap_or(1).max(1);
-                let slot_w = rect.w / count;
-                let left = rect.x + i32::from(column) * slot_w;
-                canvas.set_color(Some(theme.foreground));
-                canvas.draw_line(
-                    left as isize,
-                    (rect.bottom() - 1) as isize,
-                    (left + slot_w) as isize,
-                    (rect.bottom() - 1) as isize,
-                );
-            }
-        }
-        GAUGE_SLOT => {
-            gauge::draw(canvas, rect, w.gauge, &theme);
-            let mut buf = [0u8; 6];
-            let text = format_u16(u16::from(w.gauge), &mut buf);
-            let width = canvas.measure(text) as i32;
-            canvas.set_color(Some(theme.foreground));
-            canvas.draw_text(
-                text,
-                (rect.x + (rect.w - width) / 2).max(0) as usize,
-                rect.y.max(0) as usize,
-            );
-        }
-        SWIPE_SLOT => SwipeAction {
-            title: Msg::Row.bytes(lang),
-            detail: Msg::Detail.bytes(lang),
-            mark: '#',
-            selected: w.reveal > 0,
-        }
-        .draw(canvas, rect, w.reveal, Msg::Delete.bytes(lang), &theme),
-        DIALOG_SLOT if w.dialog => {
+    });
+    ui.custom(Style::new().at(OVERLAY), move |canvas, rect, screen| {
+        if w.dialog {
             dialog::Dialog {
                 title: Msg::Confirm.bytes(lang),
                 body: Msg::DialogBody.bytes(lang),
                 ok: Msg::Ok.bytes(lang),
                 cancel: Msg::Cancel.bytes(lang),
             }
-            .draw(canvas, rect, &theme);
+            .draw(canvas, rect, Theme::of(screen.theme));
         }
-        MENU_SLOT if w.menu_open => PopupMenu {
-            items: MENU_ITEMS.map(|item| item.bytes(lang)),
-            selected: w.menu,
-        }
-        .draw(canvas, rect, w.menu_anchor, &theme),
-        SHEET_SLOT if w.sheet_open => Sheet {
-            title: Msg::SortBy.bytes(lang),
-            rows: SHEET_ROWS.map(|row| row.bytes(lang)),
-            selected: w.sheet,
-        }
-        .draw(canvas, rect, SheetEdge::Bottom, &theme),
-        _ => {}
-    }
+    });
 }
 
 #[cfg(test)]
@@ -615,14 +612,14 @@ mod tests {
     #[test]
     fn every_canvas_mark_carries_its_own_tag() {
         let mut page = DataPage::default();
-        for (tag, slot) in [
-            (Action::Table.tag(), TABLE_SLOT),
-            (Action::Chart.tag(), CHART_SLOT),
-            (Action::Gauge.tag(), GAUGE_SLOT),
+        for tag in [
+            Action::Table.tag(),
+            Action::Chart.tag(),
+            Action::Gauge.tag(),
         ] {
-            scroll_to(&mut page, slot);
+            scroll_to(&mut page, tag);
             let layout = layout(&page);
-            let rect = layout.slot(slot).expect("a mark");
+            let rect = layout.rect(tag).expect("a mark");
             let visible = rect.intersect(page.scroll.area().rect);
             assert_eq!(
                 layout.at(visible.x + 2, visible.y + 2),
@@ -633,8 +630,8 @@ mod tests {
     }
 
     /// Brings a mark to the middle of the gallery, the way a drag would.
-    fn scroll_to(page: &mut DataPage, slot: u8) {
-        let rect = layout(page).slot(slot).expect("a mark");
+    fn scroll_to(page: &mut DataPage, tag: u16) {
+        let rect = layout(page).rect(tag).expect("a mark");
         let area = page.scroll.area();
         let rows = rect.y + rect.h / 2 - (area.rect.y + area.rect.h / 2);
         let lines = i8::try_from((rows / i32::from(SCROLL_LINE)).clamp(-127, 127)).unwrap_or(0);
@@ -665,19 +662,19 @@ mod tests {
     #[test]
     fn a_press_then_a_tap_reaches_the_table_the_chart_and_the_dial() {
         let mut page = DataPage::default();
-        let table = layout(&page).slot(TABLE_SLOT).expect("a table");
+        let table = layout(&page).rect(Action::Table.tag()).expect("a table");
         let x = table.x + 4;
         let row = table.y + i32::from(table::HEADER_H) + i32::from(table::ROW_H) + 4;
         tap_at(&mut page, x, row);
         assert_eq!(page.values.table, Some(1));
 
-        for slot in [CHART_SLOT, GAUGE_SLOT] {
+        for tag in [Action::Chart.tag(), Action::Gauge.tag()] {
             let area = page.scroll.area();
-            let mark = layout(&page).slot(slot).expect("a mark");
+            let mark = layout(&page).rect(tag).expect("a mark");
             let content = mark.y + mark.h / 2 + i32::from(area.offset);
             let target = content - (area.rect.y + area.rect.h / 2);
             page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
-            let mark = layout(&page).slot(slot).expect("a mark");
+            let mark = layout(&page).rect(tag).expect("a mark");
             tap_at(&mut page, mark.x + mark.w / 2, mark.y + mark.h / 2);
         }
         assert_eq!(page.values.bar, Some(3), "the chart picked its middle bar");
@@ -738,20 +735,23 @@ mod tests {
     }
 
     #[test]
-    fn every_overlay_slot_covers_the_whole_panel() {
+    fn every_overlay_covers_the_whole_panel() {
         let mut ui = headless();
         declare(&FrameSnapshot::default(), &mut ui);
         finish(&mut ui);
-        for slot in [MENU_SLOT, SHEET_SLOT, DIALOG_SLOT] {
-            assert_eq!(ui.paint_rect(slot), Some(OVERLAY), "slot {slot}");
-        }
+        let rects: Vec<Rect> = ui.rects().collect();
+        assert_eq!(
+            &rects[rects.len() - 3..],
+            &[OVERLAY; 3],
+            "menu, sheet and dialog each cover the panel"
+        );
     }
 
     #[test]
     fn a_row_a_bar_and_the_dial_each_pick_their_own() {
         let mut page = DataPage::default();
-        let table = layout(&page).slot(TABLE_SLOT).expect("a table");
-        let chart = layout(&page).slot(CHART_SLOT).expect("a chart");
+        let table = layout(&page).rect(Action::Table.tag()).expect("a table");
+        let chart = layout(&page).rect(Action::Chart.tag()).expect("a chart");
         let row = table.y + i32::from(table::HEADER_H) + i32::from(table::ROW_H) * 2 + 4;
         let mark = page.mark_at(&layout(&page), table.x + 4, row);
         assert_eq!(mark, Some((Action::Table.tag(), 2)));
@@ -866,7 +866,7 @@ mod tests {
     fn a_dragged_lift_picks_no_mark_and_the_next_drag_still_scrolls() {
         let mut page = DataPage::default();
         page.scroll.park(60);
-        let chart = layout(&page).slot(CHART_SLOT).expect("a chart");
+        let chart = layout(&page).rect(Action::Chart.tag()).expect("a chart");
         let x = chart.x + chart.w / 2;
         let area = page.scroll.area();
         let from = chart.y + chart.h / 2;

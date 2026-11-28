@@ -195,13 +195,6 @@ impl Tree {
             .map(|node| (node.style.tag, node.rect))
     }
 
-    pub(crate) fn paint_rect(&self, slot: u8) -> Option<Rect> {
-        self.nodes[..usize::from(self.len)]
-            .iter()
-            .find(|node| matches!(node.kind, NodeKind::Paint { slot: found, .. } if found == slot))
-            .map(|node| node.rect)
-    }
-
     /// The last layout of the scroll box named `area`, if the declaration made one.
     pub(crate) fn scroll_info(&self, area: ScrollId) -> Option<ScrollInfo> {
         if area.is_none() {

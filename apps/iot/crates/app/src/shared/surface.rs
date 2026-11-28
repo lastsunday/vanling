@@ -4,20 +4,13 @@
 use crate::shared::snapshot::FrameSnapshot;
 use iot_core::drivers::surface::{DamageRect, FrameDamage};
 use iot_core::ui::panel::{CONTENT_BOTTOM, FOOTER_ROWS, PANEL_COLUMNS, RIGHT};
-use iot_core::ui::{BoxConstraints, Canvas, FramePrint, Layout, PX, Rect, Screen, Source, Ui};
+use iot_core::ui::{BoxConstraints, Canvas, FramePrint, Layout, PX, Screen, Source, Ui};
 
 /// What a page declares: its picture, as the boxes and runs it wants at the screen's size.
 pub type View = for<'a, 's> fn(&FrameSnapshot, &mut Ui<'a, 's>);
 
-/// A page's own drawing for the custom slots its declaration leaves: the screen it is drawn for,
-/// the slot, and the rectangle layout gave it.
-pub type Custom = fn(&FrameSnapshot, Screen, u8, &mut Canvas<'_>, Rect);
-
-/// A page with nothing to paint itself.
-pub const fn no_custom(_: &FrameSnapshot, _: Screen, _: u8, _: &mut Canvas<'_>, _: Rect) {}
-
 /// A page's declaration with no canvas, for the one measurement a page does at construction.
-pub fn headless() -> Ui<'static, 'static> {
+pub fn headless<'s>() -> Ui<'static, 's> {
     Ui::headless(PANEL_COLUMNS, CONTENT_BOTTOM, Screen::default())
 }
 
@@ -64,8 +57,8 @@ impl<'a> Panel<'a> {
     }
 
     /// Lays a page's declaration out in the content rows and draws it, then the footer.
-    pub fn view(&mut self, snapshot: &FrameSnapshot, view: View, custom: Custom) {
-        self.declare(snapshot, custom, view);
+    pub fn view(&mut self, snapshot: &FrameSnapshot, view: View) {
+        self.declare(snapshot, view);
     }
 
     /// The same, for a page whose declaration needs more than the snapshot: a camera frame
@@ -73,20 +66,16 @@ impl<'a> Panel<'a> {
     pub fn declare(
         &mut self,
         snapshot: &FrameSnapshot,
-        custom: Custom,
         body: impl FnOnce(&FrameSnapshot, &mut Ui<'_, '_>),
     ) {
         let screen = self.screen;
         {
             let mut ui = Ui::boxed_with_height(&mut self.canvas, screen, CONTENT_BOTTOM);
             body(snapshot, &mut ui);
-            let mut paint = |slot: u8, canvas: &mut Canvas<'_>, rect: Rect| {
-                custom(snapshot, screen, slot, canvas, rect)
-            };
-            ui.paint(
-                BoxConstraints::tight(PANEL_COLUMNS as i32 * PX, CONTENT_BOTTOM as i32 * PX),
-                &mut paint,
-            );
+            ui.paint(BoxConstraints::tight(
+                PANEL_COLUMNS as i32 * PX,
+                CONTENT_BOTTOM as i32 * PX,
+            ));
         }
         if screen.debug {
             self.draw_fps();
@@ -99,7 +88,6 @@ impl<'a> Panel<'a> {
         &mut self,
         snapshot: &FrameSnapshot,
         view: View,
-        custom: Custom,
         next: &mut FramePrint,
         source: Source<'_>,
     ) -> (FrameDamage, Layout) {
@@ -111,15 +99,11 @@ impl<'a> Panel<'a> {
         let (damage, layout) = {
             let mut ui = Ui::boxed_with_height(&mut self.canvas, screen, CONTENT_BOTTOM);
             view(snapshot, &mut ui);
-            let mut paint = |slot: u8, canvas: &mut Canvas<'_>, rect: Rect| {
-                custom(snapshot, screen, slot, canvas, rect)
-            };
             let damage = ui.paint_measured(
                 BoxConstraints::tight(PANEL_COLUMNS as i32 * PX, CONTENT_BOTTOM as i32 * PX),
                 next,
                 source,
                 extra,
-                &mut paint,
             );
             let mut layout = ui.geometry();
             layout.set_page(snapshot.page.code());

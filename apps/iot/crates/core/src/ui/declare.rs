@@ -1,4 +1,4 @@
-//! A page under construction: the tree, the runs it points into, and the slots it paints.
+//! A page under construction: the tree, the runs it points into, and the leaves it paints.
 
 use core::hash::{Hash, Hasher};
 
@@ -8,9 +8,9 @@ use super::geometry::Rect;
 use super::layout::Span;
 use super::layout::{
     BoxConstraints, Fnv, FramePrint, Layout, NodeId, NodeInfo, NodeKind, PAINTS, RunStyle,
-    ScrollId, ScrollInfo, Source, Style, Tree,
+    ScrollId, ScrollInfo, Source, Style, Tree, UNKNOWN_PAINT,
 };
-use super::paint;
+use super::paint::{self, Paint};
 use super::screen::Screen;
 use crate::drivers::surface::{DamageRect, FrameDamage};
 
@@ -25,6 +25,8 @@ pub struct Ui<'a, 's> {
     canvas: Option<&'s mut Canvas<'a>>,
     screen: Screen,
     tree: Tree,
+    painters: [Option<alloc::boxed::Box<dyn Paint + 's>>; PAINTS],
+    paint_count: u8,
     text: [u8; TEXT_BYTES],
     used: usize,
     spans: [Span; SPANS],
@@ -32,6 +34,18 @@ pub struct Ui<'a, 's> {
     current: NodeId,
     width: usize,
     height: usize,
+}
+
+/// A closure as a [`Paint`]: the page hands its drawing in where it declares the leaf.
+struct FnPaint<F>(F);
+
+impl<F> Paint for FnPaint<F>
+where
+    F: for<'c> Fn(&mut Canvas<'c>, Rect, Screen),
+{
+    fn paint(&self, canvas: &mut Canvas<'_>, rect: Rect, screen: Screen) {
+        (self.0)(canvas, rect, screen);
+    }
 }
 
 impl<'a, 's> Ui<'a, 's> {
@@ -65,6 +79,8 @@ impl<'a, 's> Ui<'a, 's> {
             addr_of_mut!((*ui).canvas).write(Some(canvas));
             addr_of_mut!((*ui).screen).write(screen);
             Tree::init_in_place(addr_of_mut!((*ui).tree));
+            addr_of_mut!((*ui).painters).write(core::array::from_fn(|_| None));
+            addr_of_mut!((*ui).paint_count).write(0);
             addr_of_mut!((*ui).text).write([0; TEXT_BYTES]);
             addr_of_mut!((*ui).used).write(0);
             addr_of_mut!((*ui).spans).write([Span::default(); SPANS]);
@@ -82,8 +98,8 @@ impl<'a, 's> Ui<'a, 's> {
     }
 
     /// A page laid out but not drawn: the hit test's half of the same declaration.
-    pub fn headless(width: usize, height: usize, screen: Screen) -> Self {
-        Self::with_size(None, screen, width, height)
+    pub fn headless(width: usize, height: usize, screen: Screen) -> Ui<'static, 's> {
+        Ui::<'static, 's>::with_size(None, screen, width, height)
     }
 
     fn with_size(
@@ -102,6 +118,8 @@ impl<'a, 's> Ui<'a, 's> {
             canvas,
             screen,
             tree,
+            painters: core::array::from_fn(|_| None),
+            paint_count: 0,
             text: [0; TEXT_BYTES],
             used: 0,
             spans: [Span::default(); SPANS],
@@ -218,22 +236,28 @@ impl<'a, 's> Ui<'a, 's> {
         )
     }
 
-    /// Declares a leaf the page paints itself: a sweep, a dial, a band. The `slot` is what the
-    /// page's painter switches on. Without a state it is repainted whenever the snapshot moved.
-    pub fn custom(&mut self, style: Style, slot: u8) -> NodeId {
-        self.custom_state(style, slot, super::layout::UNKNOWN_PAINT)
+    /// Declares a leaf the page paints itself: a sweep, a dial, a band. The closure is the
+    /// leaf's own pixels; without a state it is repainted whenever the snapshot moved.
+    pub fn custom<F>(&mut self, style: Style, paint: F) -> NodeId
+    where
+        F: for<'c> Fn(&mut Canvas<'c>, Rect, Screen) + 's,
+    {
+        self.custom_state(style, UNKNOWN_PAINT, paint)
     }
 
     /// [`Self::custom`] with a fingerprint of what the leaf draws: an unchanged state and style
-    /// leave its pixels alone, so `state` must cover every input of the drawing for `slot`.
-    pub fn custom_state(&mut self, style: Style, slot: u8, state: u32) -> NodeId {
+    /// leave its pixels alone, so `state` must cover every input of the drawing.
+    pub fn custom_state<F>(&mut self, style: Style, state: u32, paint: F) -> NodeId
+    where
+        F: for<'c> Fn(&mut Canvas<'c>, Rect, Screen) + 's,
+    {
+        let slot = self.paint_count;
         if usize::from(slot) >= PAINTS {
-            debug_assert!(
-                false,
-                "the page wants a custom slot the panel does not hold"
-            );
+            debug_assert!(false, "the page wants a painter the panel does not hold");
             return self.node(style);
         }
+        self.paint_count += 1;
+        self.painters[usize::from(slot)] = Some(alloc::boxed::Box::new(FnPaint(paint)));
         self.tree
             .push(style, NodeKind::Paint { slot, state }, self.current)
     }
@@ -291,11 +315,6 @@ impl<'a, 's> Ui<'a, 's> {
         self.tree.text_rects()
     }
 
-    /// The rectangle of the paint leaf declared for `slot`.
-    pub fn paint_rect(&self, slot: u8) -> Option<Rect> {
-        self.tree.paint_rect(slot)
-    }
-
     /// The frame's rectangles, kept for the hit test that runs before the next one.
     pub fn geometry(&self) -> Layout {
         self.tree.geometry()
@@ -317,15 +336,10 @@ impl<'a, 's> Ui<'a, 's> {
         self.geometry().at(x, y)
     }
 
-    /// Lays the declaration out and draws it, when there is a canvas to draw into. `paint`
-    /// is the page's own drawing for the custom slots it declared.
-    pub fn paint(
-        &mut self,
-        constraints: BoxConstraints,
-        paint: &mut dyn FnMut(u8, &mut Canvas<'_>, Rect),
-    ) {
+    /// Lays the declaration out and draws it, when there is a canvas to draw into.
+    pub fn paint(&mut self, constraints: BoxConstraints) {
         self.layout(constraints);
-        self.draw_all(paint);
+        self.draw_all();
     }
 
     /// Lays the declaration out, records its fingerprints in `next`, and draws only what
@@ -338,7 +352,6 @@ impl<'a, 's> Ui<'a, 's> {
         next: &mut FramePrint,
         source: Source<'_>,
         extra: FrameDamage,
-        paint: &mut dyn FnMut(u8, &mut Canvas<'_>, Rect),
     ) -> FrameDamage {
         self.layout(constraints);
         self.record(next);
@@ -364,11 +377,11 @@ impl<'a, 's> Ui<'a, 's> {
             canvas.clear(damage);
             canvas.set_damage(damage);
         }
-        self.draw_all(paint);
+        self.draw_all();
         damage
     }
 
-    fn draw_all(&mut self, paint: &mut dyn FnMut(u8, &mut Canvas<'_>, Rect)) {
+    fn draw_all(&mut self) {
         if self.canvas.is_none() {
             return;
         }
@@ -395,7 +408,7 @@ impl<'a, 's> Ui<'a, 's> {
             if self.covered(index, info.rect, damage, covers) {
                 continue;
             }
-            self.draw(info, paint);
+            self.draw(info);
         }
     }
 
@@ -529,16 +542,14 @@ impl<'a, 's> Ui<'a, 's> {
         self.tree.layout(constraints, &self.text[..self.used]);
     }
 
-    fn draw(
-        &mut self,
-        info: super::layout::NodeInfo,
-        paint: &mut dyn FnMut(u8, &mut Canvas<'_>, Rect),
-    ) {
+    fn draw(&mut self, info: super::layout::NodeInfo) {
         let Self {
             canvas,
             text,
             used,
             tree,
+            painters,
+            screen,
             spans,
             span_count,
             ..
@@ -547,13 +558,18 @@ impl<'a, 's> Ui<'a, 's> {
             return;
         };
         let palette = tree.palette();
+        let mut call = |slot: u8, canvas: &mut Canvas<'_>, rect: Rect| {
+            if let Some(painter) = painters[usize::from(slot)].as_ref() {
+                painter.paint(canvas, rect, *screen);
+            }
+        };
         paint::node(
             canvas,
             info,
             &text[..*used],
             &palette,
             &spans[..usize::from(*span_count)],
-            paint,
+            &mut call,
         );
     }
 }
@@ -591,7 +607,7 @@ mod tests {
                 ui.text(b"WWWWWWWW", Style::new().nowrap());
             }
         });
-        ui.paint(BoxConstraints::tight(100 * PX, 100 * PX), &mut |_, _, _| {});
+        ui.paint(BoxConstraints::tight(100 * PX, 100 * PX));
         let canvas = ui.into_canvas().expect("a canvas was handed in");
         let frame = canvas.frame();
         let drawn = |x: usize, y: usize| {
@@ -616,7 +632,7 @@ mod tests {
             ui.column(Style::new().width(30), |ui| {
                 ui.text(b"WWWWWWWW", Style::new().nowrap().overflow(overflow));
             });
-            ui.paint(BoxConstraints::tight(80 * PX, 20 * PX), &mut |_, _, _| {});
+            ui.paint(BoxConstraints::tight(80 * PX, 20 * PX));
             let frame = ui.into_canvas().expect("a canvas was handed in").frame();
             (0..W * H)
                 .filter(|at| frame[at * 2] != 0 || frame[at * 2 + 1] != 0)
@@ -644,7 +660,7 @@ mod tests {
                     Style::new().nowrap().ellipsis().text_align(align),
                 );
             });
-            ui.paint(BoxConstraints::tight(40 * PX, 12 * PX), &mut |_, _, _| {});
+            ui.paint(BoxConstraints::tight(40 * PX, 12 * PX));
             let frame = ui.into_canvas().expect("a canvas was handed in").frame();
             (0..W)
                 .find(|x| {
@@ -678,7 +694,7 @@ mod tests {
                 .background(paper)
                 .text_align(TextAlign::Center),
         );
-        ui.paint(BoxConstraints::tight(40 * PX, 20 * PX), &mut |_, _, _| {});
+        ui.paint(BoxConstraints::tight(40 * PX, 20 * PX));
         let frame = ui.into_canvas().expect("a canvas was handed in").frame();
         let pixel = |x: usize, y: usize| {
             u16::from_be_bytes([frame[(y * W + x) * 2], frame[(y * W + x) * 2 + 1]])
@@ -703,7 +719,7 @@ mod tests {
                 b"V",
                 Style::new().width(24).height(24).nowrap().text_align(align),
             );
-            ui.paint(BoxConstraints::tight(40 * PX, 24 * PX), &mut |_, _, _| {});
+            ui.paint(BoxConstraints::tight(40 * PX, 24 * PX));
             let frame = ui.into_canvas().expect("a canvas was handed in").frame();
             (0..W)
                 .find(|&x| {
@@ -727,7 +743,7 @@ mod tests {
         let mut canvas = Canvas::new(&mut frame, W, H, None);
         let mut ui = Ui::new(&mut canvas, Screen::default());
         ui.text(b"WWWWWWWWWW", Style::new().width(30).nowrap());
-        ui.paint(BoxConstraints::tight(100 * PX, 24 * PX), &mut |_, _, _| {});
+        ui.paint(BoxConstraints::tight(100 * PX, 24 * PX));
         let canvas = ui.into_canvas().expect("a canvas was handed in");
         let frame = canvas.frame();
         let drawn = |x: usize, y: usize| {
@@ -756,7 +772,7 @@ mod tests {
             b"g",
             Style::new().nowrap().height(24).font_size(Length::Px(24)),
         );
-        ui.paint(BoxConstraints::tight(64 * PX, 60 * PX), &mut |_, _, _| {});
+        ui.paint(BoxConstraints::tight(64 * PX, 60 * PX));
         let canvas = ui.into_canvas().expect("a canvas was handed in");
         let frame = canvas.frame();
         let drawn = |x: usize, y: usize| {
@@ -778,7 +794,7 @@ mod tests {
         let mut ui = Ui::new(&mut canvas, Screen::default());
         let red = ui.color(Color::rgb(0xFF, 0, 0));
         ui.text(b"X", Style::new().nowrap().color(red));
-        ui.paint(BoxConstraints::tight(40 * PX, 24 * PX), &mut |_, _, _| {});
+        ui.paint(BoxConstraints::tight(40 * PX, 24 * PX));
         let canvas = ui.into_canvas().expect("a canvas was handed in");
         let frame = canvas.frame();
         let red = crate::light::rgb565(crate::light::Rgb(0xFF, 0, 0)).to_be_bytes();
@@ -806,7 +822,7 @@ mod tests {
                 };
                 ui.span(id, *start, *len, span);
             }
-            ui.paint(BoxConstraints::tight(48 * PX, 24 * PX), &mut |_, _, _| {});
+            ui.paint(BoxConstraints::tight(48 * PX, 24 * PX));
         }
         frame
     }
@@ -880,19 +896,17 @@ mod tests {
         let mut print = FramePrint::new();
         let mut ui = Ui::headless(40, 30, Screen::default());
         build(&mut ui);
-        let mut ignore = |_: u8, _: &mut Canvas<'_>, _: Rect| {};
         let damage = ui.paint_measured(
             BoxConstraints::tight(40 * PX, 30 * PX),
             &mut print,
             Source::Diff { prev, moved },
             FrameDamage::NONE,
-            &mut ignore,
         );
         (print, damage)
     }
 
     fn leaf(ui: &mut Ui<'_, '_>) {
-        ui.custom(Style::new().width(10).height(10), 0);
+        ui.custom(Style::new().width(10).height(10), |_, _, _| {});
     }
 
     #[test]
@@ -913,7 +927,7 @@ mod tests {
     #[test]
     fn a_stated_custom_slot_repaints_only_when_its_state_moves() {
         let state = |ui: &mut Ui<'_, '_>, state: u32| {
-            ui.custom_state(Style::new().width(10).height(10), 0, state);
+            ui.custom_state(Style::new().width(10).height(10), state, |_, _, _| {});
         };
         let (first, _) = damage_of(None, false, |ui| state(ui, 1));
         let (_, same) = damage_of(Some(&first), true, |ui| state(ui, 1));
@@ -927,7 +941,7 @@ mod tests {
         let (first, _) = damage_of(None, false, leaf);
         let (_, grown) = damage_of(Some(&first), false, |ui| {
             leaf(ui);
-            ui.custom(Style::new().width(5).height(5), 1);
+            ui.custom(Style::new().width(5).height(5), |_, _, _| {});
         });
         assert!(grown.is_full(), "one more node moves the pixels under it");
     }
@@ -945,7 +959,7 @@ mod tests {
     #[test]
     fn a_leaf_that_moves_the_layout_is_a_whole_frame() {
         let styled = |ui: &mut Ui<'_, '_>, width: i16| {
-            ui.custom(Style::new().width(width).height(10), 0);
+            ui.custom(Style::new().width(width).height(10), |_, _, _| {});
         };
         let (first, _) = damage_of(None, false, |ui| styled(ui, 10));
         let (_, resized) = damage_of(Some(&first), false, |ui| styled(ui, 12));
