@@ -391,6 +391,72 @@ impl Grab {
     }
 }
 
+/// A wheel and the finger on it: the state a page draws plus its live grab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wheel {
+    state: WheelState,
+    grab: Option<Grab>,
+}
+
+impl Wheel {
+    pub fn new(index: u16, count: u16, wrap: bool) -> Self {
+        Self {
+            state: WheelState::new(index, count, wrap),
+            grab: None,
+        }
+    }
+
+    pub fn index(&self) -> u16 {
+        self.state.index()
+    }
+
+    pub fn view(&self) -> WheelView {
+        self.state.view()
+    }
+
+    pub fn set_index(&mut self, index: u16) {
+        self.state.set_index(index);
+    }
+
+    pub fn tick(&mut self, step_ms: u16) {
+        self.state.tick(step_ms);
+    }
+
+    pub fn grab(&self) -> Option<Grab> {
+        self.grab
+    }
+
+    pub fn held(&self, id: u8) -> Option<u8> {
+        self.grab
+            .filter(|grab| grab.id == id)
+            .map(|grab| grab.column)
+    }
+
+    /// Starts a grab on the first sample, then follows it.
+    pub fn step(&mut self, id: u8, column: u8, rect: Rect, y: i16, at_ms: u32) {
+        match self.grab.filter(|grab| grab.id == id) {
+            Some(mut grab) => {
+                grab.step(&mut self.state, rect, y, at_ms);
+                self.grab = Some(grab);
+            }
+            None => self.grab = Some(Grab::press(&mut self.state, id, column, y, at_ms)),
+        }
+    }
+
+    /// Ends the grab this finger holds; answers whether it held one.
+    pub fn end(&mut self, id: u8, rect: Rect, y: i16, at_ms: u32) -> bool {
+        let Some(grab) = self.grab.take_if(|grab| grab.id == id) else {
+            return false;
+        };
+        grab.end(&mut self.state, rect, y, at_ms);
+        true
+    }
+
+    pub fn cancel(&mut self) {
+        self.grab = None;
+    }
+}
+
 fn round_div(value: i32, unit: i32) -> i32 {
     if value >= 0 {
         (value + unit / 2) / unit

@@ -1,6 +1,6 @@
 +++
 title = "高级组件与 Feed"
-description = "25 个高级组件、一条 Feed 与四个画廊已落地：host 676 条测试、32 行黄金图，S3 主栈 94,136 B（余 36,792 B），镜像 1,940,528 / 1,735,184 B 并已烧进两块板。"
+description = "25 个高级组件、一条 Feed 与四个画廊已落地：host 677 条测试、32 行黄金图，S3 主栈 94,136 B（余 36,792 B），镜像 1,940,640 / 1,735,040 B 并已烧进两块板。"
 weight = 70
 sort_by = "weight"
 +++
@@ -226,5 +226,27 @@ custom 槽用量：`Extended` 6 个（键盘/键格、表格、图表、仪表�
 | 目标检查 | `moon run iot:check-host` / `check-c6` / `check-s3` 全部通过 |
 | 黄金图 | 未重录：32 行像素与两条 `Planner` 指纹不变 |
 | 镜像 | S3 **1,940,528 / 6,291,456 B**（30.84%）；C6 **1,735,184 / 6,291,456 B**（27.58%） |
+| S3 主栈 | `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2758 = 94,136 B`，扣掉 57,344 B 底座余 **36,792 B**；串口 `main stack 94136 B`，峰值 15,176 B |
+| 烧录 | S3 `/dev/cu.usbmodem1442301`、C6 `/dev/cu.usbmodem14201` 各烧一次，两边串口都印 `this boot is healthy` |
+
+## 命中与归属
+
+弹窗搬走后还剩两处页面自己重算：命中与 inline 轮的 latch。
+
+- **命中**：press 与 tap 原先先问 `scroll.area().rect`，再用 `layout.slot` 取日历 / 星 / 色方 / 小时轮的矩形。这四个叶子都是一个 `custom_state` 同时带 tag 与槽，`layout.hit(x, y)` 给的 `Hit { tag, rect }` 就是同一块几何，还顺带处理了滚动框裁剪。页面现在只比 `hit.tag`，删掉 `picker_at`、`inline_point` 与 tap 里的三次 `slot` 查询。
+- **归属**：inline 轮原先由页面持有 `WheelState` + `inline_grab`，`apply` / `bind` / `on_hide` 各写一遍 `filter` / `take_if`。新的 `wheel::Wheel` 把状态与当前 `Grab` 收成一个值，页面只调 `step` / `end` / `held` / `cancel`，与 `picker::Dialog` 同形。
+- **测试**：`picker::Dialog` 的月格分支此前没有测试走到（320×228 的 body 只够三滚轮）。补一条 480×320：`open_date` 进 `Month`、点日格得 `Hit::Day`、点上月得 `Hit::NextMonth`、`pick_day` / `turn` / `commit` 返回日期，跨月把 31 号夹到 28。
+
+`GalleryIntent` 的 wire 形状不变，`area` 没有加回来；`bind` 仍按 `dialog.open()` 重判一次目标，这与 `bind` / `apply` 成对执行的事件模型一致，生态里对应的是 pointer capture。
+
+### 实测
+
+| 项 | 结果 |
+| --- | --- |
+| host 测试 | `moon run iot:test`：core **594** + app **677**，0 failed（新增月格 1 条） |
+| 格式 / lint | `cargo fmt --all -- --check` 无输出；`cargo clippy -p iot-core --all-targets -- -D warnings`、`cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` 均通过 |
+| 目标检查 | `moon run iot:check-host` / `check-s3` / `check-c6` 全部通过 |
+| 黄金图 | 未重录：32 行像素与两条 `Planner` 指纹不变 |
+| 镜像 | S3 **1,940,640 / 6,291,456 B**（30.85%）；C6 **1,735,040 / 6,291,456 B**（27.58%） |
 | S3 主栈 | `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2758 = 94,136 B`，扣掉 57,344 B 底座余 **36,792 B**；串口 `main stack 94136 B`，峰值 15,176 B |
 | 烧录 | S3 `/dev/cu.usbmodem1442301`、C6 `/dev/cu.usbmodem14201` 各烧一次，两边串口都印 `this boot is healthy` |

@@ -1,12 +1,12 @@
 +++
 title = "Advanced widgets and Feed"
-description = "25 advanced widgets, one Feed and four galleries are in place: 676 host tests, 32 golden rows, an S3 main stack of 94,136 B, images of 1,940,528 / 1,735,184 B, both flashed and booting."
+description = "25 advanced widgets, one Feed and four galleries are in place: 677 host tests, 32 golden rows, an S3 main stack of 94,136 B, images of 1,940,640 / 1,735,040 B, both flashed and booting."
 weight = 70
 sort_by = "weight"
 
 [extra]
-source_file_hash = "428ca58cb4fe7edb0bc4d7d270372e8a18f13044"
-translated_at = "2026-11-28T02:46:08Z"
+source_file_hash = "e0f7d777484f64bc5b3849e42d3e86e32d057dc0"
+translated_at = "2026-11-28T03:24:49Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -226,5 +226,27 @@ The golden fingerprints are unchanged: declaration order, slots, styles and the 
 | Target checks | `moon run iot:check-host` / `check-c6` / `check-s3` all pass |
 | Golden | Not re-recorded: the 32 rows' pixels and both `Planner` fingerprints are unchanged |
 | Images | S3 **1,940,528 / 6,291,456 B** (30.84%); C6 **1,735,184 / 6,291,456 B** (27.58%) |
+| S3 main stack | `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2758 = 94,136 B`, **36,792 B** left above the 57,344 B floor; serial `main stack 94136 B`, peak 15,176 B |
+| Flashing | One write each to S3 `/dev/cu.usbmodem1442301` and C6 `/dev/cu.usbmodem14201`; both serial logs print `this boot is healthy` |
+
+## Hit testing and ownership
+
+After the dialog moved out, two things still had the page recompute them: hit testing and the inline wheel's latch.
+
+- **Hit testing**: press and tap first asked `scroll.area().rect`, then read the calendar / stars / swatch / hour wheel rectangle through `layout.slot`. All four leaves declare one `custom_state` carrying both tag and slot, so `layout.hit(x, y)` returns the same geometry as `Hit { tag, rect }` and also applies the scroll box's clipping. The page now compares `hit.tag` alone; `picker_at`, `inline_point` and the three `slot` lookups in tap are gone.
+- **Ownership**: the inline wheel used to keep a `WheelState` plus an `inline_grab` on the page, and `apply` / `bind` / `on_hide` each wrote their own `filter` / `take_if`. The new `wheel::Wheel` bundles the state with its live `Grab`; the page calls `step` / `end` / `held` / `cancel`, the same shape as `picker::Dialog`.
+- **Tests**: no test reached `picker::Dialog`'s month branch (a 320×228 body only fits three wheels). A new 480×320 case opens `Month`, taps a day for `Hit::Day`, taps the next-month arrow for `Hit::NextMonth`, then runs `pick_day` / `turn` / `commit` and checks that crossing a month clamps day 31 to 28.
+
+The `GalleryIntent` wire shape is unchanged and `area` did not come back; `bind` still re-decides the target from `dialog.open()`, matching the event model where `bind` and `apply` run as a pair — the ecosystem equivalent is pointer capture.
+
+### Measurements
+
+| Item | Result |
+| --- | --- |
+| Host tests | `moon run iot:test`: core **594** + app **677**, 0 failed (one new month-grid case) |
+| Format / lint | `cargo fmt --all -- --check` clean; `cargo clippy -p iot-core --all-targets -- -D warnings` and `cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` pass |
+| Target checks | `moon run iot:check-host` / `check-s3` / `check-c6` all pass |
+| Golden | Not re-recorded: the 32 rows' pixels and both `Planner` fingerprints are unchanged |
+| Images | S3 **1,940,640 / 6,291,456 B** (30.85%); C6 **1,735,040 / 6,291,456 B** (27.58%) |
 | S3 main stack | `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2758 = 94,136 B`, **36,792 B** left above the 57,344 B floor; serial `main stack 94136 B`, peak 15,176 B |
 | Flashing | One write each to S3 `/dev/cu.usbmodem1442301` and C6 `/dev/cu.usbmodem14201`; both serial logs print `this boot is healthy` |

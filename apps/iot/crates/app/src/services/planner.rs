@@ -18,7 +18,7 @@ use crate::shared::ui::tag::Tag;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::picker::{self, Hit, PickerOpen};
 use crate::shared::ui::widgets::{
-    Button, Picker, WheelState, calendar, color_picker, date_picker, rating, time_picker, wheel,
+    Button, Picker, calendar, color_picker, date_picker, rating, time_picker, wheel,
 };
 
 use super::gallery::{REPAINT_MS, Scroller};
@@ -78,8 +78,7 @@ pub struct PlannerPage {
     scroll: Scroller,
     /// The finger that is painting the picker, so its drags do not scroll the page.
     picker_drag: Option<u8>,
-    inline_grab: Option<wheel::Grab>,
-    inline: WheelState,
+    inline: wheel::Wheel,
     dialog: picker::Dialog,
     values: PlannerSnapshot,
 }
@@ -95,8 +94,7 @@ impl Default for PlannerPage {
         Self {
             scroll,
             picker_drag: None,
-            inline_grab: None,
-            inline: WheelState::new(u16::from(values.hour), 24, true),
+            inline: wheel::Wheel::new(u16::from(values.hour), 24, true),
             dialog: picker::Dialog::new(
                 OVERLAY,
                 values.year,
@@ -128,14 +126,6 @@ impl PlannerPage {
         view
     }
 
-    fn picker_at(&self, layout: &Layout, x: i32, y: i32) -> bool {
-        let area = self.scroll.area();
-        area.rect.contains(x, y)
-            && layout
-                .slot(color_picker::PAINT_SLOT)
-                .is_some_and(|picker| picker.contains(x, y))
-    }
-
     fn sample_picker(&mut self, layout: &Layout, x: u16, y: u16) {
         let Some(picker) = layout.slot(color_picker::PAINT_SLOT) else {
             return;
@@ -162,12 +152,12 @@ impl PlannerPage {
             Some(Action::Prev) => self.shift_month(-1),
             Some(Action::Next) => self.shift_month(1),
             Some(Action::DateOpen) => {
-                self.inline_grab = None;
+                self.inline.cancel();
                 self.dialog
                     .open_date(self.values.year, self.values.month, self.values.day);
             }
             Some(Action::TimeOpen) => {
-                self.inline_grab = None;
+                self.inline.cancel();
                 self.dialog.open_time(
                     self.inline.index() as u8,
                     self.values.minute,
@@ -227,22 +217,8 @@ impl PlannerPage {
         })
     }
 
-    fn inline_point(&self, layout: &Layout, x: u16, y: u16) -> Option<(u8, i16)> {
-        let area = self.scroll.area();
-        let (x, y) = (i32::from(x), i32::from(y));
-        if !area.rect.contains(x, y) {
-            return None;
-        }
-        let column = wheel::column_at(layout.slot(wheel::PAINT_SLOT)?, 1, x, y)?;
-        Some((
-            column,
-            y.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
-        ))
-    }
-
     fn wheel_end_tag(&self, id: u8, y: u16, at_ms: u32) -> Option<GalleryIntent> {
-        let held =
-            self.inline_grab.is_some_and(|grab| grab.id == id) || self.dialog.held(id).is_some();
+        let held = self.inline.held(id).is_some() || self.dialog.held(id).is_some();
         held.then_some(GalleryIntent::WheelEnd {
             id,
             y: i16::try_from(y).unwrap_or(i16::MAX),
@@ -285,16 +261,7 @@ impl super::Service for PlannerPage {
             } => {
                 if self.dialog.open() == PickerOpen::None {
                     let rect = layout.slot(wheel::PAINT_SLOT).unwrap_or_default();
-                    match self.inline_grab.filter(|grab| grab.id == id) {
-                        Some(mut grab) => {
-                            grab.step(&mut self.inline, rect, y, at_ms);
-                            self.inline_grab = Some(grab);
-                        }
-                        None => {
-                            self.inline_grab =
-                                Some(wheel::Grab::press(&mut self.inline, id, column, y, at_ms));
-                        }
-                    }
+                    self.inline.step(id, column, rect, y, at_ms);
                 } else {
                     self.dialog.step(id, column, y, at_ms);
                 }
@@ -302,9 +269,7 @@ impl super::Service for PlannerPage {
             GalleryIntent::WheelEnd { id, y, at_ms } => {
                 if !self.dialog.end(id, y, at_ms) {
                     let rect = layout.slot(wheel::PAINT_SLOT).unwrap_or_default();
-                    if let Some(grab) = self.inline_grab.take_if(|grab| grab.id == id) {
-                        grab.end(&mut self.inline, rect, y, at_ms);
-                    }
+                    self.inline.end(id, rect, y, at_ms);
                 }
             }
             _ => self.picker_drag = None,
@@ -364,7 +329,7 @@ impl super::LocalPage for PlannerPage {
                 _ => {}
             }
         }
-        if let Some(grab) = self.inline_grab {
+        if let Some(grab) = self.inline.grab() {
             match op.event {
                 InputEvent::Gesture(GestureEvent::Drag { id, y, at_ms, .. }) if grab.id == id => {
                     return gallery(wheel(id, grab.column, y, at_ms));
@@ -382,21 +347,24 @@ impl super::LocalPage for PlannerPage {
         }
         match op.event {
             InputEvent::Gesture(GestureEvent::Press { id, x, y }) => {
-                if let Some((column, content)) = self.inline_point(layout, x, y) {
-                    return gallery(GalleryIntent::Wheel {
-                        id,
-                        column,
-                        y: content,
-                        at_ms: 0,
-                    });
-                }
-                if self.picker_at(layout, i32::from(x), i32::from(y)) {
-                    return gallery(GalleryIntent::Point {
-                        id,
-                        tag: Action::Picker.tag(),
-                        x,
-                        y,
-                    });
+                if let Some(hit) = layout.hit(i32::from(x), i32::from(y)) {
+                    if hit.tag == Action::Wheel.tag() {
+                        let column = wheel::column_at(hit.rect, 1, i32::from(x), i32::from(y))?;
+                        return gallery(GalleryIntent::Wheel {
+                            id,
+                            column,
+                            y: i16::try_from(y).unwrap_or(i16::MAX),
+                            at_ms: 0,
+                        });
+                    }
+                    if hit.tag == Action::Picker.tag() {
+                        return gallery(GalleryIntent::Point {
+                            id,
+                            tag: Action::Picker.tag(),
+                            x,
+                            y,
+                        });
+                    }
                 }
             }
             InputEvent::Gesture(GestureEvent::Drag { id, x, y, .. }) => {
@@ -423,36 +391,31 @@ impl super::LocalPage for PlannerPage {
         }
         if let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event
             && !self.scroll.dragging()
+            && let Some(hit) = layout.hit(i32::from(x), i32::from(y))
         {
-            let area = self.scroll.area();
             let (x, y) = (i32::from(x), i32::from(y));
-            if area.rect.contains(x, y) {
-                if let Some(calendar) = layout.slot(calendar::PAINT_SLOT)
-                    && let Some(day) =
-                        calendar::day_at(calendar, self.values.year, self.values.month, x, y)
-                {
-                    return gallery(GalleryIntent::Tap {
-                        tag: Action::Calendar.tag(),
-                        value: u16::from(day),
-                    });
-                }
-                if let Some(stars) = layout.slot(rating::PAINT_SLOT)
-                    && let Some(star) = rating::star_at(stars, 5, x, y)
-                {
-                    return gallery(GalleryIntent::Tap {
-                        tag: Action::Rating.tag(),
-                        value: u16::from(star),
-                    });
-                }
-                if layout
-                    .slot(color_picker::PAINT_SLOT)
-                    .is_some_and(|picker| color_picker::point_at(picker, x, y).is_some())
-                {
-                    return gallery(GalleryIntent::Tap {
-                        tag: Action::Picker.tag(),
-                        value: 0,
-                    });
-                }
+            if hit.tag == Action::Calendar.tag()
+                && let Some(day) =
+                    calendar::day_at(hit.rect, self.values.year, self.values.month, x, y)
+            {
+                return gallery(GalleryIntent::Tap {
+                    tag: hit.tag,
+                    value: u16::from(day),
+                });
+            }
+            if hit.tag == Action::Rating.tag()
+                && let Some(star) = rating::star_at(hit.rect, 5, x, y)
+            {
+                return gallery(GalleryIntent::Tap {
+                    tag: hit.tag,
+                    value: u16::from(star),
+                });
+            }
+            if hit.tag == Action::Picker.tag() && color_picker::point_at(hit.rect, x, y).is_some() {
+                return gallery(GalleryIntent::Tap {
+                    tag: hit.tag,
+                    value: 0,
+                });
             }
         }
         self.scroll.bind(op, PageId::Planner.code(), layout)
@@ -483,7 +446,7 @@ impl super::LocalPage for PlannerPage {
     fn on_hide(&mut self) {
         self.scroll.reset();
         self.picker_drag = None;
-        self.inline_grab = None;
+        self.inline.cancel();
         self.dialog.cancel();
     }
 }

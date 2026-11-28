@@ -465,6 +465,48 @@ mod tests {
     }
 
     #[test]
+    fn a_tall_overlay_opens_the_month_grid_and_commits_the_day() {
+        let overlay = Rect::new(0, 0, 480, 320);
+        let mut dialog = Dialog::new(overlay, 2026, 1, 31, 0, 0, 0);
+        dialog.open_date(2026, 1, 31);
+        assert_eq!(dialog.open(), PickerOpen::Month);
+
+        let body = frame(overlay).body;
+        let grid = date_picker::month_layout(body).grid;
+        let (x, y) = (0..42u8)
+            .find_map(|index| {
+                let cell = calendar::cell_rect(grid, index);
+                let (x, y) = (cell.x + cell.w / 2, cell.y + cell.h / 2);
+                (date_picker::day_at(body, dialog.month, x, y) == Some(15)).then_some((x, y))
+            })
+            .expect("day 15 sits on the grid");
+        assert_eq!(dialog.hit(x, y), Some(Hit::Day(15)));
+
+        let header = date_picker::month_layout(body);
+        assert_eq!(
+            dialog.hit(
+                header.next.x + header.next.w / 2,
+                header.next.y + header.next.h / 2
+            ),
+            Some(Hit::NextMonth)
+        );
+
+        dialog.pick_day(15);
+        dialog.turn(1);
+        assert_eq!(dialog.commit(), Some(Commit::Date(2026, 2, 15)));
+        assert_eq!(dialog.open(), PickerOpen::None);
+
+        dialog.open_date(2026, 1, 31);
+        dialog.turn(1);
+        dialog.pick_day(31);
+        assert_eq!(
+            dialog.commit(),
+            Some(Commit::Date(2026, 2, 28)),
+            "a day past the month's end stays where the month turns it"
+        );
+    }
+
+    #[test]
     fn every_answer_point_reaches_its_own_action() {
         for rect in SIZES {
             let f = frame(rect);
