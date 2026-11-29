@@ -78,13 +78,13 @@ pub enum BusinessIntent {
     Text(TextIntent),
     /// What a finger asks of the Menu's button grid.
     Menu(MenuIntent),
-    /// What a finger asks of the Widgets page: a control, its slider, or the gallery's scroll.
+    /// What a finger asks of the Widgets page: a control, its slider, or its own scroll.
     Widgets(WidgetsIntent),
-    /// What a finger asks of a demo gallery: the tag it touched, or the scroll under it. The
-    /// gallery is named by its route wire code, the way `NavigationIntent::Go` names a page.
-    Gallery {
+    /// What a finger asks of a page's own picture: the tag it touched, or the scroll under it.
+    /// The page is named by its route wire code, the way `NavigationIntent::Go` names a page.
+    Gesture {
         wire: u8,
-        intent: GalleryIntent,
+        intent: GestureIntent,
     },
     /// What a finger asks of the feed: its rows, its two edges, and the band a swipe uncovers.
     List(ListIntent),
@@ -360,9 +360,9 @@ pub enum LightingIntent {
     LetGo,
 }
 
-/// What a finger asks of a demo gallery: the control it touched, or the scroll under it.
+/// A gesture the page has already resolved against its own tags and scroll box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GalleryIntent {
+pub enum GestureIntent {
     /// A contact landed; `tag` is the control under it, zero for bare canvas, and `value` is
     /// the cell inside a family, as on [`Self::Tap`].
     Press {
@@ -419,7 +419,7 @@ pub enum GalleryIntent {
         y: i16,
         at_ms: u32,
     },
-    /// A finger landed in the gallery's box rather than on a control.
+    /// A finger landed in the page's box rather than on a control.
     Grab {
         id: u8,
         area: u8,

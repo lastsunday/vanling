@@ -4,8 +4,9 @@
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, Rect, Style, Ui};
 
+use crate::shared::gesture::{self, GestureLayers};
 use crate::shared::i18n::{Lang, Msg};
-use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent};
+use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{AdvancedSnapshot, FrameSnapshot, PageSnapshot};
@@ -147,26 +148,29 @@ impl AdvancedPage {
 }
 
 impl super::Service for AdvancedPage {
-    fn gallery(
+    fn apply(
         &mut self,
-        gallery: GalleryIntent,
+        intent: &BusinessIntent,
         _state: &mut DeviceState,
     ) -> (Option<Command>, Effects) {
-        match gallery {
-            GalleryIntent::Tap { tag, value } => self.tap_tag(tag, value),
-            GalleryIntent::Slide { tag, dx, .. } if tag == pager::TAG => {
+        let BusinessIntent::Gesture { intent, .. } = intent else {
+            return (None, Effects::default());
+        };
+        match *intent {
+            GestureIntent::Tap { tag, value } => self.tap_tag(tag, value),
+            GestureIntent::Slide { tag, dx, .. } if tag == pager::TAG => {
                 self.values.drag = dx;
             }
-            GalleryIntent::SlideEnd { tag, dx, .. } if tag == pager::TAG => {
+            GestureIntent::SlideEnd { tag, dx, .. } if tag == pager::TAG => {
                 if let Some(pager) = self.pager_box {
                     self.values.pager = pager::turn(self.values.pager, PAGER_COUNT, pager, dx);
                 }
                 self.values.drag = 0;
             }
-            GalleryIntent::Slide { tag, dx, .. } if tag == carousel::TAG => {
+            GestureIntent::Slide { tag, dx, .. } if tag == carousel::TAG => {
                 self.values.carousel_drag = dx;
             }
-            GalleryIntent::SlideEnd { tag, dx, .. } if tag == carousel::TAG => {
+            GestureIntent::SlideEnd { tag, dx, .. } if tag == carousel::TAG => {
                 if let Some(carousel) = self.carousel_box {
                     self.values.carousel =
                         pager::turn(self.values.carousel, PAGER_COUNT, carousel, dx);
@@ -176,22 +180,13 @@ impl super::Service for AdvancedPage {
             }
             _ => {}
         }
-        self.scroll.apply(gallery);
+        self.scroll.apply(*intent);
         (None, Effects::default())
     }
 }
 
-impl super::LocalPage for AdvancedPage {
-    fn bind(
-        &self,
-        op: &InputIntent,
-        state: &DeviceState,
-        layout: &Layout,
-    ) -> Option<BusinessIntent> {
-        self.route(op, state, &Target::new(layout, &op.event))
-    }
-
-    fn fresh_bind(&self, op: &InputIntent, target: &Target) -> Option<GalleryIntent> {
+impl GestureLayers for AdvancedPage {
+    fn fresh_bind(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
         let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
             return None;
         };
@@ -213,18 +208,32 @@ impl super::LocalPage for AdvancedPage {
                 y,
             )
             .map(|index| (carousel::CARD, u16::from(index)))?,
-            _ => return Self::action_tap::<Action>(target),
+            _ => return gesture::action_tap::<Action>(target),
         };
-        Some(GalleryIntent::Tap { tag, value })
+        Some(GestureIntent::Tap { tag, value })
+    }
+}
+
+impl super::LocalPage for AdvancedPage {
+    fn bind(
+        &self,
+        op: &InputIntent,
+        state: &DeviceState,
+        layout: &Layout,
+    ) -> Option<BusinessIntent> {
+        GestureLayers::route(
+            self,
+            op,
+            &Target::new(layout, &op.event),
+            state.page().code(),
+            Some(&self.scroll),
+        )
     }
 
     fn remeasure(&mut self, layout: &Layout) {
+        self.scroll.remeasure(layout);
         self.pager_box = layout.rect(pager::TAG);
         self.carousel_box = layout.rect(carousel::TAG);
-    }
-
-    fn scroller(&self) -> Option<&Scroller> {
-        Some(&self.scroll)
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -243,6 +252,7 @@ impl super::LocalPage for AdvancedPage {
     }
 
     fn tick(&mut self, step_ms: u16) {
+        self.scroll.tick(step_ms);
         if !self.values.autoplay {
             return;
         }
@@ -255,14 +265,11 @@ impl super::LocalPage for AdvancedPage {
     }
 
     fn on_hide(&mut self) {
+        self.scroll.reset();
         self.values.drag = 0;
         self.values.carousel_drag = 0;
         self.dwell = 0;
         self.values.progress = 0;
-    }
-
-    fn scroller_mut(&mut self) -> Option<&mut Scroller> {
-        Some(&mut self.scroll)
     }
 }
 
@@ -435,16 +442,16 @@ mod tests {
 
     fn tap_value(page: &mut AdvancedPage, tag: u16, value: u16) {
         let mut state = DeviceState::default();
-        let intent = BusinessIntent::Gallery {
+        let intent = BusinessIntent::Gesture {
             wire: PageId::Advanced.code(),
-            intent: GalleryIntent::Tap { tag, value },
+            intent: GestureIntent::Tap { tag, value },
         };
         page.remeasure(&layout(page));
         page.apply(&intent, &mut state);
     }
 
     #[test]
-    fn the_whole_gallery_fits_one_declaration() {
+    fn the_whole_page_fits_one_declaration() {
         for lang in Lang::ALL {
             let mut ui = headless();
             AdvancedPage::view(
@@ -538,12 +545,12 @@ mod tests {
         let mut state = DeviceState::default();
         let layout = layout(page);
         if let Some(bound) = page.bind(&op, &state, &layout) {
-            let BusinessIntent::Gallery { intent, .. } = bound else {
-                panic!("not a gallery intent")
+            let BusinessIntent::Gesture { intent, .. } = bound else {
+                panic!("not a gesture intent")
             };
             page.remeasure(&layout);
             page.apply(
-                &BusinessIntent::Gallery {
+                &BusinessIntent::Gesture {
                     wire: PageId::Advanced.code(),
                     intent,
                 },
@@ -651,19 +658,19 @@ mod tests {
         let mut state = DeviceState::default();
         let layout = layout(&page);
         for intent in [
-            GalleryIntent::Press {
+            GestureIntent::Press {
                 id: 0,
                 tag: pager::TAG,
                 value: 0,
                 x: 100,
                 y: 100,
             },
-            GalleryIntent::Slide {
+            GestureIntent::Slide {
                 id: 0,
                 tag: pager::TAG,
                 dx: -80,
             },
-            GalleryIntent::SlideEnd {
+            GestureIntent::SlideEnd {
                 id: 0,
                 tag: pager::TAG,
                 dx: -80,
@@ -671,7 +678,7 @@ mod tests {
         ] {
             page.remeasure(&layout);
             page.apply(
-                &BusinessIntent::Gallery {
+                &BusinessIntent::Gesture {
                     wire: PageId::Advanced.code(),
                     intent,
                 },
@@ -745,19 +752,19 @@ mod tests {
         let mut state = DeviceState::default();
         let layout = layout(&page);
         for intent in [
-            GalleryIntent::Press {
+            GestureIntent::Press {
                 id: 0,
                 tag: carousel::TAG,
                 value: 0,
                 x: 100,
                 y: 100,
             },
-            GalleryIntent::Slide {
+            GestureIntent::Slide {
                 id: 0,
                 tag: carousel::TAG,
                 dx: -80,
             },
-            GalleryIntent::SlideEnd {
+            GestureIntent::SlideEnd {
                 id: 0,
                 tag: carousel::TAG,
                 dx: -80,
@@ -765,7 +772,7 @@ mod tests {
         ] {
             page.remeasure(&layout);
             page.apply(
-                &BusinessIntent::Gallery {
+                &BusinessIntent::Gesture {
                     wire: PageId::Advanced.code(),
                     intent,
                 },
@@ -849,7 +856,7 @@ mod tests {
     }
 
     #[test]
-    fn a_scroll_frame_moves_only_the_gallery() {
+    fn a_scroll_frame_moves_only_the_page() {
         let mut page = AdvancedPage::default();
         let before = FrameSnapshot {
             page: PageId::Advanced,
@@ -859,7 +866,7 @@ mod tests {
             },
             ..FrameSnapshot::default()
         };
-        page.scroll.apply(GalleryIntent::Scroll {
+        page.scroll.apply(GestureIntent::Scroll {
             area: 0,
             lines: 3,
             speed: 0,

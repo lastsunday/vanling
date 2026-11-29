@@ -25,18 +25,13 @@ pub mod splash;
 pub mod text;
 pub mod widgets;
 
-use crate::shared::intent::{
-    BusinessIntent, GalleryIntent, InputIntent, MenuIntent, NavigationIntent,
-};
+use crate::shared::intent::{BusinessIntent, InputIntent, MenuIntent, NavigationIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::route::PageId;
-use crate::shared::scroll::Scroller;
 use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::snapshot::PageSnapshot;
 use crate::shared::snapshot::ScrollShift;
 use crate::shared::surface::{Panel, View};
-use crate::shared::ui::tag::Tag;
-use crate::shared::ui::target::Target;
 use iot_core::drivers::input::{ButtonEvent, InputEvent};
 use iot_core::light::Rgb;
 use iot_core::ui::Ui;
@@ -72,21 +67,7 @@ pub trait Service {
     /// in the intent, and a box the page holds was measured in [`LocalPage::remeasure`].
     fn apply(
         &mut self,
-        intent: &BusinessIntent,
-        state: &mut DeviceState,
-    ) -> (Option<Command>, Effects) {
-        match intent {
-            // The gallery group is one page's own vocabulary; the page answers it in `gallery`.
-            BusinessIntent::Gallery { intent, .. } => self.gallery(*intent, state),
-            _ => (None, Effects::default()),
-        }
-    }
-
-    /// One local gesture, already selected for this page by the message's wire code, so no page
-    /// compares a code with its own.
-    fn gallery(
-        &mut self,
-        _intent: GalleryIntent,
+        _intent: &BusinessIntent,
         _state: &mut DeviceState,
     ) -> (Option<Command>, Effects) {
         (None, Effects::default())
@@ -131,82 +112,6 @@ pub trait LocalPage: Service {
 
     /// One frame of the page's own clock, for motion the snapshot cannot carry by itself.
     fn tick(&mut self, _step_ms: u16) {}
-
-    /// The page's scroll host, when it has one. The framework measures it after each layout,
-    /// advances it, and resets it when the page leaves.
-    fn scroller_mut(&mut self) -> Option<&mut Scroller> {
-        None
-    }
-
-    /// The same host, for the gesture that has to read it while the page is only borrowed.
-    fn scroller(&self) -> Option<&Scroller> {
-        None
-    }
-
-    /// A modal layer owns the whole panel.
-    fn modal(&self) -> bool {
-        false
-    }
-
-    /// A control already has this finger.
-    fn held(&self, _id: u8) -> bool {
-        false
-    }
-
-    fn modal_bind(&self, _op: &InputIntent, _target: &Target) -> Option<GalleryIntent> {
-        None
-    }
-
-    fn held_bind(&self, _op: &InputIntent, _target: &Target) -> Option<GalleryIntent> {
-        None
-    }
-
-    /// A fresh finger: the page's own controls, and nothing else. The scroll box below it
-    /// answers only what this returns `None` for.
-    fn fresh_bind(&self, _op: &InputIntent, _target: &Target) -> Option<GalleryIntent> {
-        None
-    }
-
-    /// The page's own action tag under a tap: the message `apply` answers by tag alone.
-    fn action_tap<A: Tag>(target: &Target) -> Option<GalleryIntent>
-    where
-        Self: Sized,
-    {
-        let tag = target.tag()?;
-        A::from_tag(tag)?;
-        Some(GalleryIntent::Tap { tag, value: 0 })
-    }
-
-    /// The order every gallery page reads a gesture in: a modal layer, the control holding the
-    /// finger, a fresh hit, then the scroll box. Written once, so a page cannot reorder it.
-    fn route(
-        &self,
-        op: &InputIntent,
-        state: &DeviceState,
-        target: &Target,
-    ) -> Option<BusinessIntent> {
-        let wire = state.page().code();
-        let claimed = match (self.modal(), op.id()) {
-            (true, _) => self.modal_bind(op, target),
-            (false, Some(id)) if self.held(id) => self.held_bind(op, target),
-            _ => match self.fresh_bind(op, target) {
-                Some(intent) => Some(intent),
-                None => return self.scroll_bind(op, state, target),
-            },
-        };
-        claimed.map(|intent| BusinessIntent::Gallery { wire, intent })
-    }
-
-    /// The scroll host's share of a gesture nobody claimed.
-    fn scroll_bind(
-        &self,
-        op: &InputIntent,
-        state: &DeviceState,
-        target: &Target,
-    ) -> Option<BusinessIntent> {
-        self.scroller()?
-            .bind(op, state.page().code(), target.layout())
-    }
 }
 
 /// Every service this build has: one instance each, the pages plus the device's own two.
@@ -358,12 +263,10 @@ impl Services {
             BusinessIntent::Widgets(_) => self
                 .service_mut(ServiceId::Page(PageId::Widgets))
                 .apply(intent, state),
-            // The gallery group is one page's own vocabulary: the table selects the page, and
-            // the page answers it without ever comparing a wire code with its own.
-            BusinessIntent::Gallery { wire, intent } => match PageId::from_code(*wire) {
-                Some(page) => self
-                    .service_mut(ServiceId::Page(page))
-                    .gallery(*intent, state),
+            // The gesture group names its page by wire code, so the page never compares a code
+            // with its own.
+            BusinessIntent::Gesture { wire, .. } => match PageId::from_code(*wire) {
+                Some(page) => self.service_mut(ServiceId::Page(page)).apply(intent, state),
                 None => (None, Effects::default()),
             },
             BusinessIntent::List(_) => self
@@ -421,33 +324,20 @@ impl Services {
     }
 
     pub fn leave(&mut self, page: PageId) {
-        let page = self.get_mut(page);
-        page.on_hide();
-        if let Some(scroller) = page.scroller_mut() {
-            scroller.reset();
-        }
+        self.get_mut(page).on_hide();
     }
 
     /// One frame of the current page's own clock. Only the page on screen spends a frame.
     pub fn tick(&mut self, page: PageId, step_ms: u16) {
-        let page = self.get_mut(page);
-        page.tick(step_ms);
-        if let Some(scroller) = page.scroller_mut() {
-            scroller.tick(step_ms);
-        }
+        self.get_mut(page).tick(step_ms);
     }
 
-    /// Refreshes the current page's boxes from the frame the painter just laid out: the scroll
-    /// host, and whatever the page itself holds for `apply`.
+    /// Refreshes the current page's boxes from the frame the painter just laid out.
     pub fn remeasure(&mut self, page: PageId, layout: &iot_core::ui::Layout) {
         if layout.page() != page.code() {
             return;
         }
-        let page = self.get_mut(page);
-        page.remeasure(layout);
-        if let Some(scroller) = page.scroller_mut() {
-            scroller.remeasure(layout);
-        }
+        self.get_mut(page).remeasure(layout);
     }
 
     fn get_mut(&mut self, page: PageId) -> &mut dyn LocalPage {

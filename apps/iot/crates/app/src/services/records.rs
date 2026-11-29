@@ -4,8 +4,9 @@
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, Rect, Style, Ui};
 
+use crate::shared::gesture::GestureLayers;
 use crate::shared::i18n::Msg;
-use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent};
+use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, RecordsSnapshot};
@@ -114,55 +115,49 @@ impl RecordsPage {
 }
 
 impl super::Service for RecordsPage {
-    fn gallery(
+    fn apply(
         &mut self,
-        gallery: GalleryIntent,
+        intent: &BusinessIntent,
         _state: &mut DeviceState,
     ) -> (Option<Command>, Effects) {
-        match gallery {
-            GalleryIntent::Tap { tag, value } => {
+        let BusinessIntent::Gesture { intent, .. } = intent else {
+            return (None, Effects::default());
+        };
+        match *intent {
+            GestureIntent::Tap { tag, value } => {
                 if self.drag.is_some() {
                     self.finish_reorder();
                 } else {
                     self.tap_tag(tag, value);
                 }
             }
-            GalleryIntent::Press { id, tag, value, .. } if tag == reorderable_list::TAG => {
+            GestureIntent::Press { id, tag, value, .. } if tag == reorderable_list::TAG => {
                 let row = u8::try_from(value).unwrap_or(0).min(LIST_ROWS as u8 - 1);
                 self.drag = Some(id);
                 self.values.lifted = Some(row);
                 self.values.target = Some(row);
             }
-            GalleryIntent::Drag { id, y, .. } if self.drag == Some(id) => {
+            GestureIntent::Drag { id, y, .. } if self.drag == Some(id) => {
                 self.values.target = Some(self.target_at(y));
             }
             _ => {}
         }
-        self.scroll.apply(gallery);
+        self.scroll.apply(*intent);
         (None, Effects::default())
     }
 }
 
-impl super::LocalPage for RecordsPage {
-    fn bind(
-        &self,
-        op: &InputIntent,
-        state: &DeviceState,
-        layout: &Layout,
-    ) -> Option<BusinessIntent> {
-        self.route(op, state, &Target::new(layout, &op.event))
-    }
-
-    fn held(&self, id: u8) -> bool {
+impl GestureLayers for RecordsPage {
+    fn captured(&self, id: u8) -> bool {
         self.drag == Some(id)
     }
 
-    fn held_bind(&self, op: &InputIntent, _target: &Target) -> Option<GalleryIntent> {
+    fn held_bind(&self, op: &InputIntent, _target: &Target) -> Option<GestureIntent> {
         match op.event {
             InputEvent::Gesture(GestureEvent::Drag { id, x, y, at_ms })
                 if self.drag == Some(id) =>
             {
-                Some(GalleryIntent::Drag {
+                Some(GestureIntent::Drag {
                     id,
                     tag: reorderable_list::TAG,
                     x,
@@ -174,7 +169,7 @@ impl super::LocalPage for RecordsPage {
                 GestureEvent::Tap { id, .. }
                 | GestureEvent::Swipe { id, .. }
                 | GestureEvent::LongPress { id, .. },
-            ) if self.drag == Some(id) => Some(GalleryIntent::Tap {
+            ) if self.drag == Some(id) => Some(GestureIntent::Tap {
                 tag: reorderable_list::TAG,
                 value: 0,
             }),
@@ -182,13 +177,13 @@ impl super::LocalPage for RecordsPage {
         }
     }
 
-    fn fresh_bind(&self, op: &InputIntent, target: &Target) -> Option<GalleryIntent> {
+    fn fresh_bind(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
         match op.event {
             InputEvent::Gesture(GestureEvent::Press { id, x, y }) => {
                 let hit = target.control(reorderable_list::TAG)?;
                 let row =
                     reorderable_list::handle_at(hit.rect, LIST_ROWS, i32::from(x), i32::from(y))?;
-                Some(GalleryIntent::Press {
+                Some(GestureIntent::Press {
                     id,
                     tag: reorderable_list::TAG,
                     value: u16::from(row),
@@ -208,18 +203,36 @@ impl super::LocalPage for RecordsPage {
                     heatmap::TAG => heatmap::cell_at(hit.rect, x, y).map(|cell| (tag, cell))?,
                     _ => return None,
                 };
-                Some(GalleryIntent::Tap { tag, value })
+                Some(GestureIntent::Tap { tag, value })
             }
             _ => None,
         }
     }
+}
+
+impl super::LocalPage for RecordsPage {
+    fn bind(
+        &self,
+        op: &InputIntent,
+        state: &DeviceState,
+        layout: &Layout,
+    ) -> Option<BusinessIntent> {
+        GestureLayers::route(
+            self,
+            op,
+            &Target::new(layout, &op.event),
+            state.page().code(),
+            Some(&self.scroll),
+        )
+    }
 
     fn remeasure(&mut self, layout: &Layout) {
+        self.scroll.remeasure(layout);
         self.list = layout.rect(reorderable_list::TAG);
     }
 
-    fn scroller(&self) -> Option<&Scroller> {
-        Some(&self.scroll)
+    fn tick(&mut self, step_ms: u16) {
+        self.scroll.tick(step_ms);
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -238,13 +251,10 @@ impl super::LocalPage for RecordsPage {
     }
 
     fn on_hide(&mut self) {
+        self.scroll.reset();
         self.drag = None;
         self.values.lifted = None;
         self.values.target = None;
-    }
-
-    fn scroller_mut(&mut self) -> Option<&mut Scroller> {
-        Some(&mut self.scroll)
     }
 }
 
@@ -355,9 +365,9 @@ mod tests {
 
     fn tap(page: &mut RecordsPage, tag: u16, value: u16) {
         let mut state = DeviceState::default();
-        let intent = BusinessIntent::Gallery {
+        let intent = BusinessIntent::Gesture {
             wire: PageId::Records.code(),
-            intent: GalleryIntent::Tap { tag, value },
+            intent: GestureIntent::Tap { tag, value },
         };
         page.remeasure(&layout(page));
         page.apply(&intent, &mut state);
@@ -377,7 +387,7 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_gallery_fits_one_declaration() {
+    fn the_whole_page_fits_one_declaration() {
         for lang in Lang::ALL {
             let mut ui = headless();
             RecordsPage::view(
@@ -532,7 +542,7 @@ mod tests {
     }
 
     #[test]
-    fn a_scroll_frame_moves_only_the_gallery() {
+    fn a_scroll_frame_moves_only_the_page() {
         let mut page = RecordsPage::default();
         let before = FrameSnapshot {
             page: PageId::Records,
@@ -542,7 +552,7 @@ mod tests {
             },
             ..FrameSnapshot::default()
         };
-        page.scroll.apply(GalleryIntent::Scroll {
+        page.scroll.apply(GestureIntent::Scroll {
             area: 0,
             lines: 3,
             speed: 0,

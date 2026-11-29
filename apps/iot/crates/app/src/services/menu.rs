@@ -319,13 +319,18 @@ impl super::LocalPage for MenuPage {
             .with_scroll()
     }
 
-    fn on_hide(&mut self) {
-        self.drag = None;
-        self.press = None;
+    fn remeasure(&mut self, layout: &Layout) {
+        self.scroll.remeasure(layout);
     }
 
-    fn scroller_mut(&mut self) -> Option<&mut Scroller> {
-        Some(&mut self.scroll)
+    fn tick(&mut self, step_ms: u16) {
+        self.scroll.tick(step_ms);
+    }
+
+    fn on_hide(&mut self) {
+        self.scroll.reset();
+        self.drag = None;
+        self.press = None;
     }
 }
 

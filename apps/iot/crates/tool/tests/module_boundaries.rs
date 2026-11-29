@@ -462,6 +462,50 @@ fn every_service_module_is_a_page_or_a_service() {
     }
 }
 
+/// The page's face is its lifecycle and its picture. Gesture layers belong to the pages that
+/// have them, and the dispatch never reaches a scroll host.
+#[test]
+fn local_page_keeps_the_lifecycle_and_nothing_else() {
+    let text = std::fs::read_to_string(app_src().join("services/mod.rs"))
+        .expect("the dispatch is readable");
+    let text = without_comments(&without_tests(&text));
+    assert!(
+        !text.contains("Scroller"),
+        "services/mod.rs names a scroll host; each page drives its own"
+    );
+    let start = text
+        .find("pub trait LocalPage")
+        .expect("LocalPage is the page's face");
+    let end = item_end(&text[start..]).expect("a trait has a body");
+    let body = &text[start..start + end];
+    for needle in ["GestureIntent", "Target", "fn modal", "fn held"] {
+        assert!(
+            !body.contains(needle),
+            "LocalPage names {needle}; gesture layers belong to GestureLayers"
+        );
+    }
+}
+
+/// A page opts into gesture layers by implementing the trait; the list is closed on purpose.
+#[test]
+fn the_gesture_pages_are_the_six_demos() {
+    let mut found: Vec<String> = service_sources()
+        .into_iter()
+        .filter(|(_, _, text)| {
+            without_comments(&without_tests(text)).contains("impl GestureLayers for")
+        })
+        .map(|(_, name, _)| name)
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "advanced", "data", "extended", "feedback", "planner", "records"
+        ],
+        "a page joined the gesture family; say why it is not its own vocabulary"
+    );
+}
+
 /// `apply` answers one intent with values the message already carried. A box read there would
 /// be geometry the page was never measured for, which is what `remeasure` is.
 #[test]
@@ -854,7 +898,7 @@ fn shared_never_reaches_up() {
 
 /// A new bucket is a decision this test asks a reader to make on purpose.
 #[test]
-fn the_shared_buckets_are_the_nine_the_taxonomy_names() {
+fn the_shared_buckets_are_the_ten_the_taxonomy_names() {
     let shared = app_src().join("shared");
     let mut found: Vec<String> = std::fs::read_dir(&shared)
         .expect("the shared directory is readable")
@@ -874,7 +918,8 @@ fn the_shared_buckets_are_the_nine_the_taxonomy_names() {
     assert_eq!(
         found,
         [
-            "i18n", "intent", "model", "page", "route", "scroll", "snapshot", "surface", "ui"
+            "gesture", "i18n", "intent", "model", "page", "route", "scroll", "snapshot", "surface",
+            "ui"
         ],
         "shared/ is one bucket per change reason; a new one must say why it is not a page's"
     );
@@ -892,7 +937,8 @@ fn every_shared_bucket_has_two_product_readers() {
         })
         .collect();
     for bucket in [
-        "i18n", "intent", "model", "page", "route", "scroll", "snapshot", "surface", "ui",
+        "gesture", "i18n", "intent", "model", "page", "route", "scroll", "snapshot", "surface",
+        "ui",
     ] {
         let dir = shared.join(bucket);
         let file = shared.join(format!("{bucket}.rs"));

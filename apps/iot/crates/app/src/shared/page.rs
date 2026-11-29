@@ -13,7 +13,7 @@ pub const LINE: i16 = panel::LINE as i16;
 pub const PITCH: i16 = panel::ROW_PITCH as i16;
 pub const TOUCH: i16 = panel::TOUCH_MIN as i16;
 
-/// The width a gallery sample gets: the panel less the left margin and the thumb gutter.
+/// The width a sample gets: the panel less the left margin and the thumb gutter.
 pub const CONTENT_W: i16 = panel::PANEL_COLUMNS as i16 - MARGIN - 2 * BAR;
 
 const _: () = assert!(CONTENT_W + 2 * BAR + MARGIN == panel::PANEL_COLUMNS as i16);
@@ -93,7 +93,7 @@ pub fn scroller(ui: &mut Ui<'_, '_>, view: ScrollAreaView, body: impl FnOnce(&mu
     });
 }
 
-/// One gallery sample's name and, when it has one, its gesture: a muted line above the sample.
+/// One sample's name and, when it has one, its gesture: a muted line above the sample.
 pub fn caption(ui: &mut Ui<'_, '_>, run: &[u8], theme: &Theme) {
     let fg = ui.color(theme.muted);
     ui.text(run, Style::new().nowrap().color(fg));

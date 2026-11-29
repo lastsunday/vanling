@@ -5,8 +5,9 @@ use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, Style, Ui};
 
 use super::{Descriptor, Repaint};
+use crate::shared::gesture::{self, GestureLayers};
 use crate::shared::i18n::Msg;
-use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent, Key};
+use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent, Key};
 use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::scroll::{REPAINT_MS, Scroller};
@@ -92,29 +93,65 @@ impl ExtendedPage {
 }
 
 impl super::Service for ExtendedPage {
-    fn gallery(
+    fn apply(
         &mut self,
-        gallery: GalleryIntent,
+        intent: &BusinessIntent,
         _state: &mut DeviceState,
     ) -> (Option<Command>, Effects) {
-        match gallery {
-            GalleryIntent::Tap { tag, .. } => {
+        let BusinessIntent::Gesture { intent, .. } = intent else {
+            return (None, Effects::default());
+        };
+        match *intent {
+            GestureIntent::Tap { tag, .. } => {
                 if let Some(action) = Action::from_tag(tag) {
                     self.tap(action);
                 }
             }
-            GalleryIntent::Key { key, at_ms } => {
+            GestureIntent::Key { key, at_ms } => {
                 if key == Key::Cancel {
                     self.values.focus = false;
                 } else {
                     self.values.text.edit(key, at_ms);
                 }
             }
-            GalleryIntent::Pad { cell } => self.values.key = Some(cell),
+            GestureIntent::Pad { cell } => self.values.key = Some(cell),
             _ => {}
         }
-        self.scroll.apply(gallery);
+        self.scroll.apply(*intent);
         (None, Effects::default())
+    }
+}
+
+impl GestureLayers for ExtendedPage {
+    fn overlay(&self) -> bool {
+        self.values.focus
+    }
+
+    fn modal_bind(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        let InputEvent::Gesture(GestureEvent::Tap { x, y, at_ms, .. }) = op.event else {
+            return None;
+        };
+        let key = keyboard::key_at(
+            target.rect(keyboard::TAG)?,
+            i32::from(x),
+            i32::from(y),
+            self.values.text.layer(),
+        )?;
+        Some(GestureIntent::Key { key, at_ms })
+    }
+
+    fn fresh_bind(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
+            return None;
+        };
+        if self.scroll.dragging() {
+            return None;
+        }
+        if let Some(hit) = target.control(keypad::TAG) {
+            let cell = Keypad::key_at(hit.rect, i32::from(x), i32::from(y))?;
+            return Some(GestureIntent::Pad { cell });
+        }
+        gesture::action_tap::<Action>(target)
     }
 }
 
@@ -125,42 +162,13 @@ impl super::LocalPage for ExtendedPage {
         state: &DeviceState,
         layout: &Layout,
     ) -> Option<BusinessIntent> {
-        self.route(op, state, &Target::new(layout, &op.event))
-    }
-
-    fn modal(&self) -> bool {
-        self.values.focus
-    }
-
-    fn modal_bind(&self, op: &InputIntent, target: &Target) -> Option<GalleryIntent> {
-        let InputEvent::Gesture(GestureEvent::Tap { x, y, at_ms, .. }) = op.event else {
-            return None;
-        };
-        let key = keyboard::key_at(
-            target.rect(keyboard::TAG)?,
-            i32::from(x),
-            i32::from(y),
-            self.values.text.layer(),
-        )?;
-        Some(GalleryIntent::Key { key, at_ms })
-    }
-
-    fn fresh_bind(&self, op: &InputIntent, target: &Target) -> Option<GalleryIntent> {
-        let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
-            return None;
-        };
-        if self.scroll.dragging() {
-            return None;
-        }
-        if let Some(hit) = target.control(keypad::TAG) {
-            let cell = Keypad::key_at(hit.rect, i32::from(x), i32::from(y))?;
-            return Some(GalleryIntent::Pad { cell });
-        }
-        Self::action_tap::<Action>(target)
-    }
-
-    fn scroller(&self) -> Option<&Scroller> {
-        Some(&self.scroll)
+        GestureLayers::route(
+            self,
+            op,
+            &Target::new(layout, &op.event),
+            state.page().code(),
+            Some(&self.scroll),
+        )
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -178,12 +186,17 @@ impl super::LocalPage for ExtendedPage {
             .with_scroll()
     }
 
-    fn on_hide(&mut self) {
-        self.values.focus = false;
+    fn remeasure(&mut self, layout: &Layout) {
+        self.scroll.remeasure(layout);
     }
 
-    fn scroller_mut(&mut self) -> Option<&mut Scroller> {
-        Some(&mut self.scroll)
+    fn tick(&mut self, step_ms: u16) {
+        self.scroll.tick(step_ms);
+    }
+
+    fn on_hide(&mut self) {
+        self.scroll.reset();
+        self.values.focus = false;
     }
 }
 
@@ -290,16 +303,16 @@ mod tests {
 
     fn tap(page: &mut ExtendedPage, tag: u16) {
         let mut state = DeviceState::default();
-        let intent = BusinessIntent::Gallery {
+        let intent = BusinessIntent::Gesture {
             wire: PageId::Extended.code(),
-            intent: GalleryIntent::Tap { tag, value: 0 },
+            intent: GestureIntent::Tap { tag, value: 0 },
         };
         page.remeasure(&layout(page));
         page.apply(&intent, &mut state);
     }
 
     #[test]
-    fn the_whole_gallery_fits_one_declaration() {
+    fn the_whole_page_fits_one_declaration() {
         for lang in Lang::ALL {
             let mut ui = headless();
             ExtendedPage::view(
@@ -404,7 +417,7 @@ mod tests {
         let area = page.scroll.area();
         let rows = rect.y + rect.h / 2 - (area.rect.y + area.rect.h / 2);
         let lines = i8::try_from((rows / i32::from(SCROLL_LINE)).clamp(-127, 127)).unwrap_or(0);
-        page.scroll.apply(GalleryIntent::Scroll {
+        page.scroll.apply(GestureIntent::Scroll {
             area: 0,
             lines,
             speed: 0,
@@ -426,12 +439,12 @@ mod tests {
         let mut state = DeviceState::default();
         let layout = layout(page);
         if let Some(bound) = page.bind(&op, &state, &layout) {
-            let BusinessIntent::Gallery { intent, .. } = bound else {
-                panic!("not a gallery intent")
+            let BusinessIntent::Gesture { intent, .. } = bound else {
+                panic!("not a gesture intent")
             };
             page.remeasure(&layout);
             page.apply(
-                &BusinessIntent::Gallery {
+                &BusinessIntent::Gesture {
                     wire: PageId::Extended.code(),
                     intent,
                 },
@@ -511,7 +524,7 @@ mod tests {
     }
 
     #[test]
-    fn a_scroll_frame_moves_only_the_gallery() {
+    fn a_scroll_frame_moves_only_the_page() {
         let mut page = ExtendedPage::default();
         let before = FrameSnapshot {
             page: PageId::Extended,
@@ -521,7 +534,7 @@ mod tests {
             },
             ..FrameSnapshot::default()
         };
-        page.scroll.apply(GalleryIntent::Scroll {
+        page.scroll.apply(GestureIntent::Scroll {
             area: 0,
             lines: 3,
             speed: 0,

@@ -4,8 +4,9 @@
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, Style, Ui};
 
+use crate::shared::gesture::GestureLayers;
 use crate::shared::i18n::{Lang, Msg};
-use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent};
+use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{FeedbackSnapshot, FrameSnapshot, PageSnapshot};
@@ -75,18 +76,35 @@ impl FeedbackPage {
 }
 
 impl super::Service for FeedbackPage {
-    fn gallery(
+    fn apply(
         &mut self,
-        intent: GalleryIntent,
+        intent: &BusinessIntent,
         _state: &mut DeviceState,
     ) -> (Option<Command>, Effects) {
-        if let GalleryIntent::Tap { tag, .. } = intent
+        let BusinessIntent::Gesture { intent, .. } = intent else {
+            return (None, Effects::default());
+        };
+        if let GestureIntent::Tap { tag, .. } = *intent
             && let Some(action) = Action::from_tag(tag)
         {
             self.tap(action);
         }
-        self.scroll.apply(intent);
+        self.scroll.apply(*intent);
         (None, Effects::default())
+    }
+}
+
+impl GestureLayers for FeedbackPage {
+    fn fresh_bind(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        let InputEvent::Gesture(GestureEvent::Tap { .. }) = op.event else {
+            return None;
+        };
+        if self.scroll.dragging() {
+            return None;
+        }
+        let tag = target.tag()?;
+        Action::from_tag(tag)?;
+        Some(GestureIntent::Tap { tag, value: 0 })
     }
 }
 
@@ -97,23 +115,13 @@ impl super::LocalPage for FeedbackPage {
         state: &DeviceState,
         layout: &Layout,
     ) -> Option<BusinessIntent> {
-        self.route(op, state, &Target::new(layout, &op.event))
-    }
-
-    fn fresh_bind(&self, op: &InputIntent, target: &Target) -> Option<GalleryIntent> {
-        let InputEvent::Gesture(GestureEvent::Tap { .. }) = op.event else {
-            return None;
-        };
-        if self.scroll.dragging() {
-            return None;
-        }
-        let tag = target.tag()?;
-        Action::from_tag(tag)?;
-        Some(GalleryIntent::Tap { tag, value: 0 })
-    }
-
-    fn scroller(&self) -> Option<&Scroller> {
-        Some(&self.scroll)
+        GestureLayers::route(
+            self,
+            op,
+            &Target::new(layout, &op.event),
+            state.page().code(),
+            Some(&self.scroll),
+        )
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -131,8 +139,16 @@ impl super::LocalPage for FeedbackPage {
             .with_scroll()
     }
 
-    fn scroller_mut(&mut self) -> Option<&mut Scroller> {
-        Some(&mut self.scroll)
+    fn remeasure(&mut self, layout: &Layout) {
+        self.scroll.remeasure(layout);
+    }
+
+    fn tick(&mut self, step_ms: u16) {
+        self.scroll.tick(step_ms);
+    }
+
+    fn on_hide(&mut self) {
+        self.scroll.reset();
     }
 }
 
@@ -225,9 +241,9 @@ mod tests {
 
     fn tap(page: &mut FeedbackPage, action: Action) {
         let mut state = DeviceState::default();
-        let intent = BusinessIntent::Gallery {
+        let intent = BusinessIntent::Gesture {
             wire: PageId::Feedback.code(),
-            intent: GalleryIntent::Tap {
+            intent: GestureIntent::Tap {
                 tag: action.tag(),
                 value: 0,
             },
@@ -237,7 +253,7 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_gallery_fits_one_declaration() {
+    fn the_whole_page_fits_one_declaration() {
         for lang in Lang::ALL {
             let mut ui = headless();
             FeedbackPage::view(
@@ -341,7 +357,7 @@ mod tests {
     }
 
     #[test]
-    fn a_scroll_frame_moves_only_the_gallery() {
+    fn a_scroll_frame_moves_only_the_page() {
         let mut page = FeedbackPage::default();
         let before = FrameSnapshot {
             page: PageId::Feedback,
@@ -351,7 +367,7 @@ mod tests {
             },
             ..FrameSnapshot::default()
         };
-        page.scroll.apply(GalleryIntent::Scroll {
+        page.scroll.apply(GestureIntent::Scroll {
             area: 0,
             lines: 3,
             speed: 0,

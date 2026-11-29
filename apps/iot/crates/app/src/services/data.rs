@@ -5,8 +5,9 @@ use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Layout, Rect, Style, Ui};
 
+use crate::shared::gesture::{self, GestureLayers};
 use crate::shared::i18n::{Lang, Msg};
-use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent};
+use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page::{self, CONTENT_W, OVERLAY};
 use crate::shared::snapshot::{DataSnapshot, FrameSnapshot, PageSnapshot};
@@ -190,13 +191,16 @@ impl DataPage {
 }
 
 impl super::Service for DataPage {
-    fn gallery(
+    fn apply(
         &mut self,
-        gallery: GalleryIntent,
+        intent: &BusinessIntent,
         _state: &mut DeviceState,
     ) -> (Option<Command>, Effects) {
-        match gallery {
-            GalleryIntent::Tap { tag, value } => {
+        let BusinessIntent::Gesture { intent, .. } = intent else {
+            return (None, Effects::default());
+        };
+        match *intent {
+            GestureIntent::Tap { tag, value } => {
                 if tag == Action::MenuOpen.tag() {
                     self.anchor = self
                         .trigger
@@ -204,32 +208,23 @@ impl super::Service for DataPage {
                 }
                 self.tap(tag, value);
             }
-            GalleryIntent::Slide { dx, .. } => self.values.reveal = (-dx).clamp(0, REVEAL_MAX),
-            GalleryIntent::SlideEnd { dx, .. } => {
+            GestureIntent::Slide { dx, .. } => self.values.reveal = (-dx).clamp(0, REVEAL_MAX),
+            GestureIntent::SlideEnd { dx, .. } => {
                 self.values.reveal = if dx <= -REVEAL_MAX / 2 { REVEAL_MAX } else { 0 };
             }
             _ => {}
         }
-        self.scroll.apply(gallery);
+        self.scroll.apply(*intent);
         (None, Effects::default())
     }
 }
 
-impl super::LocalPage for DataPage {
-    fn bind(
-        &self,
-        op: &InputIntent,
-        state: &DeviceState,
-        layout: &Layout,
-    ) -> Option<BusinessIntent> {
-        self.route(op, state, &Target::new(layout, &op.event))
-    }
-
-    fn modal(&self) -> bool {
+impl GestureLayers for DataPage {
+    fn overlay(&self) -> bool {
         self.overlay().is_some()
     }
 
-    fn modal_bind(&self, op: &InputIntent, _target: &Target) -> Option<GalleryIntent> {
+    fn modal_bind(&self, op: &InputIntent, _target: &Target) -> Option<GestureIntent> {
         let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
             return None;
         };
@@ -241,10 +236,10 @@ impl super::LocalPage for DataPage {
             Overlay::Sheet => sheet::tap(sheet::card(OVERLAY, SheetEdge::Bottom), x, y)
                 .unwrap_or((Action::Dismiss.tag(), 0)),
         };
-        Some(GalleryIntent::Tap { tag, value })
+        Some(GestureIntent::Tap { tag, value })
     }
 
-    fn fresh_bind(&self, op: &InputIntent, target: &Target) -> Option<GalleryIntent> {
+    fn fresh_bind(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
         let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
             return None;
         };
@@ -260,17 +255,35 @@ impl super::LocalPage for DataPage {
                 u16::from(chart::column_at(hit.rect, BARS.len(), x, y)?),
             ),
             gauge::TAG => (gauge::TAG, 0),
-            _ => return Self::action_tap::<Action>(target),
+            _ => return gesture::action_tap::<Action>(target),
         };
-        Some(GalleryIntent::Tap { tag, value })
+        Some(GestureIntent::Tap { tag, value })
+    }
+}
+
+impl super::LocalPage for DataPage {
+    fn bind(
+        &self,
+        op: &InputIntent,
+        state: &DeviceState,
+        layout: &Layout,
+    ) -> Option<BusinessIntent> {
+        GestureLayers::route(
+            self,
+            op,
+            &Target::new(layout, &op.event),
+            state.page().code(),
+            Some(&self.scroll),
+        )
     }
 
     fn remeasure(&mut self, layout: &Layout) {
+        self.scroll.remeasure(layout);
         self.trigger = layout.rect(Action::MenuOpen.tag());
     }
 
-    fn scroller(&self) -> Option<&Scroller> {
-        Some(&self.scroll)
+    fn tick(&mut self, step_ms: u16) {
+        self.scroll.tick(step_ms);
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -289,11 +302,8 @@ impl super::LocalPage for DataPage {
     }
 
     fn on_hide(&mut self) {
+        self.scroll.reset();
         self.close_overlays();
-    }
-
-    fn scroller_mut(&mut self) -> Option<&mut Scroller> {
-        Some(&mut self.scroll)
     }
 }
 
@@ -483,16 +493,16 @@ mod tests {
 
     fn tap_value(page: &mut DataPage, tag: u16, value: u16) {
         let mut state = DeviceState::default();
-        let intent = BusinessIntent::Gallery {
+        let intent = BusinessIntent::Gesture {
             wire: PageId::Data.code(),
-            intent: GalleryIntent::Tap { tag, value },
+            intent: GestureIntent::Tap { tag, value },
         };
         page.remeasure(&layout(page));
         page.apply(&intent, &mut state);
     }
 
     #[test]
-    fn the_whole_gallery_fits_one_declaration() {
+    fn the_whole_page_fits_one_declaration() {
         for lang in Lang::ALL {
             let mut ui = headless();
             DataPage::view(
@@ -559,13 +569,13 @@ mod tests {
         }
     }
 
-    /// Brings a mark to the middle of the gallery, the way a drag would.
+    /// Brings a mark to the middle of the box, the way a drag would.
     fn scroll_to(page: &mut DataPage, tag: u16) {
         let rect = layout(page).rect(tag).expect("a mark");
         let area = page.scroll.area();
         let rows = rect.y + rect.h / 2 - (area.rect.y + area.rect.h / 2);
         let lines = i8::try_from((rows / i32::from(SCROLL_LINE)).clamp(-127, 127)).unwrap_or(0);
-        page.scroll.apply(GalleryIntent::Scroll {
+        page.scroll.apply(GestureIntent::Scroll {
             area: 0,
             lines,
             speed: 0,
@@ -708,11 +718,11 @@ mod tests {
         assert_eq!(page.values.gauge, 0);
     }
 
-    fn apply(page: &mut DataPage, intent: GalleryIntent) {
+    fn apply(page: &mut DataPage, intent: GestureIntent) {
         let mut state = DeviceState::default();
         page.remeasure(&layout(page));
         page.apply(
-            &BusinessIntent::Gallery {
+            &BusinessIntent::Gesture {
                 wire: PageId::Data.code(),
                 intent,
             },
@@ -725,7 +735,7 @@ mod tests {
         let mut page = DataPage::default();
         apply(
             &mut page,
-            GalleryIntent::Slide {
+            GestureIntent::Slide {
                 id: 0,
                 tag: Action::Swipe.tag(),
                 dx: -50,
@@ -734,7 +744,7 @@ mod tests {
         assert_eq!(page.values.reveal, 50);
         apply(
             &mut page,
-            GalleryIntent::SlideEnd {
+            GestureIntent::SlideEnd {
                 id: 0,
                 tag: Action::Swipe.tag(),
                 dx: -50,
@@ -743,7 +753,7 @@ mod tests {
         assert_eq!(page.values.reveal, REVEAL_MAX);
         apply(
             &mut page,
-            GalleryIntent::SlideEnd {
+            GestureIntent::SlideEnd {
                 id: 0,
                 tag: Action::Swipe.tag(),
                 dx: -10,
@@ -853,12 +863,12 @@ mod tests {
         let mut state = DeviceState::default();
         let layout = layout(page);
         if let Some(bound) = page.bind(&op, &state, &layout) {
-            let BusinessIntent::Gallery { intent, .. } = bound else {
-                panic!("not a gallery intent")
+            let BusinessIntent::Gesture { intent, .. } = bound else {
+                panic!("not a gesture intent")
             };
             page.remeasure(&layout);
             page.apply(
-                &BusinessIntent::Gallery {
+                &BusinessIntent::Gesture {
                     wire: PageId::Data.code(),
                     intent,
                 },
@@ -868,7 +878,7 @@ mod tests {
     }
 
     #[test]
-    fn a_scroll_frame_moves_only_the_gallery() {
+    fn a_scroll_frame_moves_only_the_page() {
         let mut page = DataPage::default();
         let before = FrameSnapshot {
             page: PageId::Data,
@@ -878,7 +888,7 @@ mod tests {
             },
             ..FrameSnapshot::default()
         };
-        page.scroll.apply(GalleryIntent::Scroll {
+        page.scroll.apply(GestureIntent::Scroll {
             area: 0,
             lines: 3,
             speed: 0,

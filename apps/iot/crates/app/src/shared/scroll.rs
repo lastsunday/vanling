@@ -10,7 +10,7 @@
 use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
 use iot_core::ui::{Layout, MAX_SCROLL_AREAS, Rect, ScrollId, ScrollInfo, Ui};
 
-use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent};
+use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::page;
 use crate::shared::snapshot::{FrameSnapshot, ScrollAreaView, ScrollShift};
 use crate::shared::surface::{View, finish, headless};
@@ -146,13 +146,13 @@ impl Scroller {
         true
     }
 
-    /// Runs one gallery intent; answers the release speed when the intent was a lift.
-    pub fn apply(&mut self, intent: GalleryIntent) -> Option<i16> {
+    /// Runs one gesture intent; answers the release speed when the intent was a lift.
+    pub fn apply(&mut self, intent: GestureIntent) -> Option<i16> {
         match intent {
-            GalleryIntent::Tap { .. } | GalleryIntent::Key { .. } | GalleryIntent::Pad { .. } => {
+            GestureIntent::Tap { .. } | GestureIntent::Key { .. } | GestureIntent::Pad { .. } => {
                 self.press = None;
             }
-            GalleryIntent::Slide { id, tag, .. } => {
+            GestureIntent::Slide { id, tag, .. } => {
                 if self.slide.is_none()
                     && let Some(x0) = self
                         .press
@@ -163,15 +163,15 @@ impl Scroller {
                     self.slide = Some(Slide { id, tag, x0 });
                 }
             }
-            GalleryIntent::SlideEnd { id, .. } => {
+            GestureIntent::SlideEnd { id, .. } => {
                 if self.slide.is_some_and(|slide| slide.id == id) {
                     self.slide = None;
                 }
                 self.press = None;
             }
-            GalleryIntent::Point { .. } => self.press = None,
-            GalleryIntent::Wheel { .. } | GalleryIntent::WheelEnd { .. } => {}
-            GalleryIntent::Press { id, tag, x, y, .. } => {
+            GestureIntent::Point { .. } => self.press = None,
+            GestureIntent::Wheel { .. } | GestureIntent::WheelEnd { .. } => {}
+            GestureIntent::Press { id, tag, x, y, .. } => {
                 let x = i16::try_from(x).unwrap_or(i16::MAX);
                 let y = i16::try_from(y).unwrap_or(i16::MAX);
                 self.press = Some(Press { id, tag, x, y });
@@ -182,11 +182,11 @@ impl Scroller {
                     self.press = None;
                 }
             }
-            GalleryIntent::Grab { id, area, y } => {
+            GestureIntent::Grab { id, area, y } => {
                 self.press = None;
                 self.claim(id, area, y, 0);
             }
-            GalleryIntent::Drag {
+            GestureIntent::Drag {
                 id,
                 tag: 0,
                 x,
@@ -210,8 +210,8 @@ impl Scroller {
                 }
             }
             // A page that tagged the drag is moving its own control.
-            GalleryIntent::Drag { .. } => {}
-            GalleryIntent::Release {
+            GestureIntent::Drag { .. } => {}
+            GestureIntent::Release {
                 id,
                 area,
                 lines,
@@ -232,14 +232,14 @@ impl Scroller {
                     .scroll(area, lines, if lines == 0 { 0 } else { speed });
                 return released;
             }
-            GalleryIntent::Scroll { area, lines, speed } => {
+            GestureIntent::Scroll { area, lines, speed } => {
                 self.scroll.scroll(area, lines, speed);
             }
         }
         None
     }
 
-    /// What one gesture asks of the gallery. `layout` says which control was hit and whether it
+    /// What one gesture asks of the page. `layout` says which control was hit and whether it
     /// takes a horizontal drag of its own; the arena remembers the rest.
     pub fn bind(
         &self,
@@ -247,7 +247,7 @@ impl Scroller {
         wire: u8,
         layout: &iot_core::ui::Layout,
     ) -> Option<BusinessIntent> {
-        let gallery = |intent| Some(BusinessIntent::Gallery { wire, intent });
+        let gesture = |intent| Some(BusinessIntent::Gesture { wire, intent });
         let tracked = self.drag.as_ref().map(|drag| drag.area);
         let area = |x: u16, y: u16| self.area_at(i32::from(x), i32::from(y));
         let hit = |x: i32, y: i32| layout.at(x, y).unwrap_or(0);
@@ -257,14 +257,14 @@ impl Scroller {
                 id, x, y, at_ms, ..
             }) => {
                 if self.slide.is_some_and(|slide| slide.id == id) {
-                    return gallery(GalleryIntent::SlideEnd {
+                    return gesture(GestureIntent::SlideEnd {
                         id,
                         tag: self.slide.map_or(0, |slide| slide.tag),
                         dx: 0,
                     });
                 }
                 if let Some(area) = tracked {
-                    return gallery(GalleryIntent::Release {
+                    return gesture(GestureIntent::Release {
                         id,
                         area,
                         lines: 0,
@@ -281,7 +281,7 @@ impl Scroller {
                 if tag == 0 && area(x, y).is_none() {
                     return None;
                 }
-                gallery(GalleryIntent::Press {
+                gesture(GestureIntent::Press {
                     id,
                     tag,
                     value: 0,
@@ -291,7 +291,7 @@ impl Scroller {
             }
             InputEvent::Gesture(GestureEvent::Drag { id, x, y, at_ms }) => {
                 if self.drag.as_ref().is_some_and(|drag| drag.id == id) {
-                    return gallery(GalleryIntent::Drag {
+                    return gesture(GestureIntent::Drag {
                         id,
                         tag: 0,
                         x,
@@ -301,7 +301,7 @@ impl Scroller {
                 }
                 if let Some(open) = self.slide.filter(|slide| slide.id == id) {
                     let dx = i32::from(x) - i32::from(open.x0);
-                    return gallery(GalleryIntent::Slide {
+                    return gesture(GestureIntent::Slide {
                         id,
                         tag: open.tag,
                         dx: clamp(dx),
@@ -315,13 +315,13 @@ impl Scroller {
                     }
                     let slides = slide(i32::from(press.x), i32::from(press.y));
                     if press.tag != 0 && slides && dx.abs() > dy.abs() {
-                        return gallery(GalleryIntent::Slide {
+                        return gesture(GestureIntent::Slide {
                             id,
                             tag: press.tag,
                             dx: clamp(dx),
                         });
                     }
-                    return gallery(GalleryIntent::Drag {
+                    return gesture(GestureIntent::Drag {
                         id,
                         tag: 0,
                         x,
@@ -330,13 +330,13 @@ impl Scroller {
                     });
                 }
                 if let Some(area) = area(x, y) {
-                    return gallery(GalleryIntent::Grab {
+                    return gesture(GestureIntent::Grab {
                         id,
                         area,
                         y: i16::try_from(y).unwrap_or(i16::MAX),
                     });
                 }
-                gallery(GalleryIntent::Drag {
+                gesture(GestureIntent::Drag {
                     id,
                     tag: 0,
                     x,
@@ -356,7 +356,7 @@ impl Scroller {
                 at_ms,
             }) => {
                 if let Some(open) = self.slide.filter(|slide| slide.id == id) {
-                    return gallery(GalleryIntent::SlideEnd {
+                    return gesture(GestureIntent::SlideEnd {
                         id,
                         tag: open.tag,
                         dx: clamp(i32::from(end_x) - i32::from(open.x0)),
@@ -365,7 +365,7 @@ impl Scroller {
                 if matches!(direction, SwipeDirection::Left | SwipeDirection::Right) {
                     let tag = hit(i32::from(x), i32::from(y));
                     if tag != 0 && slide(i32::from(x), i32::from(y)) {
-                        return gallery(GalleryIntent::SlideEnd {
+                        return gesture(GestureIntent::SlideEnd {
                             id,
                             tag,
                             dx: clamp(i32::from(end_x) - i32::from(x)),
@@ -380,7 +380,7 @@ impl Scroller {
                 let area = tracked
                     .or_else(|| area(end_x, end_y))
                     .or_else(|| area(x, y))?;
-                gallery(GalleryIntent::Release {
+                gesture(GestureIntent::Release {
                     id,
                     area,
                     lines,
@@ -392,14 +392,14 @@ impl Scroller {
             }
             InputEvent::Gesture(GestureEvent::LongPress { id, x, y, .. }) => {
                 if let Some(open) = self.slide.filter(|slide| slide.id == id) {
-                    return gallery(GalleryIntent::SlideEnd {
+                    return gesture(GestureIntent::SlideEnd {
                         id,
                         tag: open.tag,
                         dx: 0,
                     });
                 }
                 let area = tracked.or_else(|| area(x, y))?;
-                gallery(GalleryIntent::Release {
+                gesture(GestureIntent::Release {
                     id,
                     area,
                     lines: 0,
@@ -455,7 +455,7 @@ mod tests {
     const AREA: ScrollId = ScrollId::new(1);
     const TAG: u16 = 7;
 
-    /// A gallery 100 px tall over 400 px of run, with a control covering its whole box.
+    /// A box 100 px tall over 400 px of run, with a control covering its whole box.
     fn rig(slide: bool) -> (Scroller, iot_core::ui::Layout) {
         let mut ui = headless();
         ui.scroll(
@@ -503,10 +503,10 @@ mod tests {
         }
     }
 
-    fn intent(bound: BusinessIntent) -> GalleryIntent {
+    fn intent(bound: BusinessIntent) -> GestureIntent {
         match bound {
-            BusinessIntent::Gallery { intent, .. } => intent,
-            other => panic!("not a gallery intent: {other:?}"),
+            BusinessIntent::Gesture { intent, .. } => intent,
+            other => panic!("not a gesture intent: {other:?}"),
         }
     }
 
@@ -514,7 +514,7 @@ mod tests {
         page: &mut Scroller,
         op: &InputIntent,
         layout: &iot_core::ui::Layout,
-    ) -> Option<GalleryIntent> {
+    ) -> Option<GestureIntent> {
         let bound = page.bind(op, WIRE, layout)?;
         let intent = intent(bound);
         page.apply(intent);
@@ -529,7 +529,7 @@ mod tests {
         let from = u16::try_from(rect.bottom() - 10).unwrap();
         assert_eq!(
             send(&mut page, &at(x, from), &layout),
-            Some(GalleryIntent::Press {
+            Some(GestureIntent::Press {
                 id: 0,
                 tag: TAG,
                 value: 0,
@@ -539,7 +539,7 @@ mod tests {
         );
         assert_eq!(
             send(&mut page, &drag(x, from - 20), &layout),
-            Some(GalleryIntent::Drag {
+            Some(GestureIntent::Drag {
                 id: 0,
                 tag: 0,
                 x,
@@ -566,7 +566,7 @@ mod tests {
             None,
             "the scroller answers drags; the tap names a tag only the page knows"
         );
-        assert_eq!(page.area().offset, 0, "a tap does not move the gallery");
+        assert_eq!(page.area().offset, 0, "a tap does not move the box");
     }
 
     #[test]
@@ -590,7 +590,7 @@ mod tests {
         send(&mut page, &at(x, y), &layout);
         assert_eq!(
             send(&mut page, &drag(x + 30, y + 2), &layout),
-            Some(GalleryIntent::Slide {
+            Some(GestureIntent::Slide {
                 id: 0,
                 tag: TAG,
                 dx: 30
@@ -599,7 +599,7 @@ mod tests {
         assert_eq!(page.area().offset, 0, "a slide does not scroll the box");
         assert_eq!(
             send(&mut page, &drag(x - 30, y + 2), &layout),
-            Some(GalleryIntent::Slide {
+            Some(GestureIntent::Slide {
                 id: 0,
                 tag: TAG,
                 dx: -30
@@ -607,7 +607,7 @@ mod tests {
         );
         assert_eq!(
             send(&mut page, &tap(x - 30, y + 2), &layout),
-            Some(GalleryIntent::SlideEnd {
+            Some(GestureIntent::SlideEnd {
                 id: 0,
                 tag: TAG,
                 dx: 0
@@ -624,7 +624,7 @@ mod tests {
         send(&mut page, &at(x, y), &layout);
         assert!(matches!(
             send(&mut page, &drag(x + 2, y - 20), &layout),
-            Some(GalleryIntent::Drag { .. })
+            Some(GestureIntent::Drag { .. })
         ));
         assert_eq!(page.area().offset, 20);
     }
@@ -651,7 +651,7 @@ mod tests {
         };
         assert_eq!(
             send(&mut page, &swipe, &layout),
-            Some(GalleryIntent::SlideEnd {
+            Some(GestureIntent::SlideEnd {
                 id: 0,
                 tag: TAG,
                 dx: -80

@@ -1,4 +1,4 @@
-//! The gallery's controls, numbered once: the tag a page draws is the verb it reports, so the
+//! The page's controls, numbered once: the tag a page draws is the verb it reports, so the
 //! view, the hit test and the handler cannot drift apart.
 
 use crate::shared::ui::tag::Tag;

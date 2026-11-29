@@ -330,6 +330,10 @@ impl super::LocalPage for WidgetsPage {
             .with_scroll()
     }
 
+    fn remeasure(&mut self, layout: &Layout) {
+        self.scroll.remeasure(layout);
+    }
+
     fn tick(&mut self, step_ms: u16) {
         if self.values.spinning {
             self.spin_ms = self.spin_ms.saturating_add(step_ms);
@@ -340,17 +344,15 @@ impl super::LocalPage for WidgetsPage {
         } else {
             self.spin_ms = 0;
         }
+        self.scroll.tick(step_ms);
     }
 
     fn on_hide(&mut self) {
+        self.scroll.reset();
         self.drag = None;
         self.press = None;
         self.values.pressed = 0;
         self.values.focus = false;
-    }
-
-    fn scroller_mut(&mut self) -> Option<&mut Scroller> {
-        Some(&mut self.scroll)
     }
 }
 
@@ -681,7 +683,7 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_gallery_fits_one_declaration() {
+    fn the_whole_page_fits_one_declaration() {
         for lang in Lang::ALL {
             let mut ui = headless();
             WidgetsPage::view(
@@ -978,7 +980,7 @@ mod tests {
     }
 
     #[test]
-    fn a_scroll_frame_moves_only_the_gallery() {
+    fn a_scroll_frame_moves_only_the_page() {
         let mut page = WidgetsPage::default();
         let before = FrameSnapshot {
             page: PageId::Widgets,

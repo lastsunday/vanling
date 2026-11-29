@@ -4,8 +4,9 @@
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, Rect, Style, Ui};
 
+use crate::shared::gesture::GestureLayers;
 use crate::shared::i18n::Msg;
-use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent};
+use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page::{self, CONTENT_W, OVERLAY};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, PlannerSnapshot};
@@ -177,12 +178,12 @@ impl PlannerPage {
     }
 
     /// The open dialog owns the panel: its wheels, then its buttons.
-    fn dialog_gesture(&self, op: &InputIntent) -> Option<GalleryIntent> {
+    fn dialog_gesture(&self, op: &InputIntent) -> Option<GestureIntent> {
         let at = |y: u16| i16::try_from(y).unwrap_or(i16::MAX);
         match op.event {
             InputEvent::Gesture(GestureEvent::Press { id, x, y, .. }) => {
                 let column = self.dialog.column_at(i32::from(x), i32::from(y))?;
-                Some(GalleryIntent::Wheel {
+                Some(GestureIntent::Wheel {
                     id,
                     column,
                     y: at(y),
@@ -190,7 +191,7 @@ impl PlannerPage {
                 })
             }
             InputEvent::Gesture(GestureEvent::Drag { id, y, at_ms, .. }) => {
-                Some(GalleryIntent::Wheel {
+                Some(GestureIntent::Wheel {
                     id,
                     column: self.dialog.held(id)?,
                     y: at(y),
@@ -200,19 +201,19 @@ impl PlannerPage {
             InputEvent::Gesture(GestureEvent::Tap {
                 id, x, y, at_ms, ..
             }) => match self.dialog.held(id) {
-                Some(_) => Some(GalleryIntent::WheelEnd {
+                Some(_) => Some(GestureIntent::WheelEnd {
                     id,
                     y: at(y),
                     at_ms,
                 }),
                 None => {
                     let (tag, value) = self.dialog.tap(i32::from(x), i32::from(y))?;
-                    Some(GalleryIntent::Tap { tag, value })
+                    Some(GestureIntent::Tap { tag, value })
                 }
             },
             InputEvent::Gesture(GestureEvent::Swipe {
                 id, end_y, at_ms, ..
-            }) => self.dialog.held(id).map(|_| GalleryIntent::WheelEnd {
+            }) => self.dialog.held(id).map(|_| GestureIntent::WheelEnd {
                 id,
                 y: at(end_y),
                 at_ms,
@@ -222,13 +223,13 @@ impl PlannerPage {
     }
 
     /// A fresh finger on the inline wheel: the press picks its column.
-    fn wheel_press(&self, op: &InputIntent, target: &Target) -> Option<GalleryIntent> {
+    fn wheel_press(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
         let InputEvent::Gesture(GestureEvent::Press { id, x, y, .. }) = op.event else {
             return None;
         };
         let rect = target.control(wheel::TAG)?.rect;
         let column = wheel::column_at(rect, 1, i32::from(x), i32::from(y))?;
-        Some(GalleryIntent::Wheel {
+        Some(GestureIntent::Wheel {
             id,
             column,
             y: i16::try_from(y).unwrap_or(i16::MAX),
@@ -237,11 +238,11 @@ impl PlannerPage {
     }
 
     /// The wheel's own finger: it moves the column, and its lift settles it.
-    fn wheel_hold(&self, op: &InputIntent) -> Option<GalleryIntent> {
+    fn wheel_hold(&self, op: &InputIntent) -> Option<GestureIntent> {
         let at = |y: u16| i16::try_from(y).unwrap_or(i16::MAX);
         match op.event {
             InputEvent::Gesture(GestureEvent::Drag { id, y, at_ms, .. }) => {
-                Some(GalleryIntent::Wheel {
+                Some(GestureIntent::Wheel {
                     id,
                     column: self.inline.held(id)?,
                     y: at(y),
@@ -250,7 +251,7 @@ impl PlannerPage {
             }
             InputEvent::Gesture(GestureEvent::Tap { id, y, at_ms, .. }) => {
                 self.inline.held(id)?;
-                Some(GalleryIntent::WheelEnd {
+                Some(GestureIntent::WheelEnd {
                     id,
                     y: at(y),
                     at_ms,
@@ -260,7 +261,7 @@ impl PlannerPage {
                 id, end_y, at_ms, ..
             }) => {
                 self.inline.held(id)?;
-                Some(GalleryIntent::WheelEnd {
+                Some(GestureIntent::WheelEnd {
                     id,
                     y: at(end_y),
                     at_ms,
@@ -271,11 +272,11 @@ impl PlannerPage {
     }
 
     /// The picker owns this finger until it lifts, so its drags never scroll the page.
-    fn picker_gesture(&self, op: &InputIntent) -> Option<GalleryIntent> {
+    fn picker_gesture(&self, op: &InputIntent) -> Option<GestureIntent> {
         let grab = self.picker?;
         match op.event {
             InputEvent::Gesture(GestureEvent::Drag { id, x, y, .. }) if grab.held(id) => {
-                Some(GalleryIntent::Point {
+                Some(GestureIntent::Point {
                     id,
                     tag: color_picker::TAG,
                     x,
@@ -286,7 +287,7 @@ impl PlannerPage {
                 GestureEvent::Tap { id, .. }
                 | GestureEvent::Swipe { id, .. }
                 | GestureEvent::LongPress { id, .. },
-            ) if grab.held(id) => Some(GalleryIntent::Tap {
+            ) if grab.held(id) => Some(GestureIntent::Tap {
                 tag: color_picker::TAG,
                 value: 0,
             }),
@@ -295,11 +296,11 @@ impl PlannerPage {
     }
 
     /// The page's own controls under a fresh finger.
-    fn control_gesture(&self, op: &InputIntent, target: &Target) -> Option<GalleryIntent> {
+    fn control_gesture(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
         match op.event {
             InputEvent::Gesture(GestureEvent::Press { id, x, y, .. }) => {
                 target.control(color_picker::TAG)?;
-                Some(GalleryIntent::Point {
+                Some(GestureIntent::Point {
                     id,
                     tag: color_picker::TAG,
                     x,
@@ -324,7 +325,7 @@ impl PlannerPage {
                     }
                     _ => return None,
                 };
-                Some(GalleryIntent::Tap {
+                Some(GestureIntent::Tap {
                     tag: hit.tag,
                     value,
                 })
@@ -335,25 +336,28 @@ impl PlannerPage {
 }
 
 impl super::Service for PlannerPage {
-    fn gallery(
+    fn apply(
         &mut self,
-        gallery: GalleryIntent,
+        intent: &BusinessIntent,
         _state: &mut DeviceState,
     ) -> (Option<Command>, Effects) {
-        match gallery {
-            GalleryIntent::Tap { tag, value } => {
+        let BusinessIntent::Gesture { intent, .. } = intent else {
+            return (None, Effects::default());
+        };
+        match *intent {
+            GestureIntent::Tap { tag, value } => {
                 self.picker = None;
                 if !self.tap_dialog(tag, value) {
                     self.tap_tag(tag, value);
                 }
             }
-            GalleryIntent::Point { id, tag, x, y } if tag == color_picker::TAG => {
+            GestureIntent::Point { id, tag, x, y } if tag == color_picker::TAG => {
                 if let Some(rect) = self.picker_box {
                     self.picker = Some(color_picker::Grab::press(rect, id));
                     self.sample_picker(rect, x, y);
                 }
             }
-            GalleryIntent::Wheel {
+            GestureIntent::Wheel {
                 id,
                 column,
                 y,
@@ -365,7 +369,7 @@ impl super::Service for PlannerPage {
                 }
                 _ => self.dialog.step(id, column, y, at_ms),
             },
-            GalleryIntent::WheelEnd { id, y, at_ms } => {
+            GestureIntent::WheelEnd { id, y, at_ms } => {
                 if !self.dialog.end(id, y, at_ms) {
                     let rect = self.wheel_box.unwrap_or_default();
                     self.inline.end(id, rect, y, at_ms);
@@ -373,8 +377,31 @@ impl super::Service for PlannerPage {
             }
             _ => self.picker = None,
         }
-        self.scroll.apply(gallery);
+        self.scroll.apply(*intent);
         (None, Effects::default())
+    }
+}
+
+impl GestureLayers for PlannerPage {
+    fn overlay(&self) -> bool {
+        self.dialog.open() != PickerOpen::None
+    }
+
+    fn captured(&self, id: u8) -> bool {
+        self.inline.held(id).is_some() || self.picker.is_some_and(|grab| grab.held(id))
+    }
+
+    fn modal_bind(&self, op: &InputIntent, _target: &Target) -> Option<GestureIntent> {
+        self.dialog_gesture(op)
+    }
+
+    fn held_bind(&self, op: &InputIntent, _target: &Target) -> Option<GestureIntent> {
+        self.wheel_hold(op).or_else(|| self.picker_gesture(op))
+    }
+
+    fn fresh_bind(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        self.wheel_press(op, target)
+            .or_else(|| self.control_gesture(op, target))
     }
 }
 
@@ -385,37 +412,19 @@ impl super::LocalPage for PlannerPage {
         state: &DeviceState,
         layout: &Layout,
     ) -> Option<BusinessIntent> {
-        self.route(op, state, &Target::new(layout, &op.event))
-    }
-
-    fn modal(&self) -> bool {
-        self.dialog.open() != PickerOpen::None
-    }
-
-    fn held(&self, id: u8) -> bool {
-        self.inline.held(id).is_some() || self.picker.is_some_and(|grab| grab.held(id))
-    }
-
-    fn modal_bind(&self, op: &InputIntent, _target: &Target) -> Option<GalleryIntent> {
-        self.dialog_gesture(op)
-    }
-
-    fn held_bind(&self, op: &InputIntent, _target: &Target) -> Option<GalleryIntent> {
-        self.wheel_hold(op).or_else(|| self.picker_gesture(op))
-    }
-
-    fn fresh_bind(&self, op: &InputIntent, target: &Target) -> Option<GalleryIntent> {
-        self.wheel_press(op, target)
-            .or_else(|| self.control_gesture(op, target))
+        GestureLayers::route(
+            self,
+            op,
+            &Target::new(layout, &op.event),
+            state.page().code(),
+            Some(&self.scroll),
+        )
     }
 
     fn remeasure(&mut self, layout: &Layout) {
+        self.scroll.remeasure(layout);
         self.wheel_box = layout.rect(wheel::TAG);
         self.picker_box = layout.rect(color_picker::TAG);
-    }
-
-    fn scroller(&self) -> Option<&Scroller> {
-        Some(&self.scroll)
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -500,18 +509,16 @@ impl super::LocalPage for PlannerPage {
     }
 
     fn tick(&mut self, step_ms: u16) {
+        self.scroll.tick(step_ms);
         self.inline.tick(step_ms);
         self.dialog.tick(step_ms);
     }
 
     fn on_hide(&mut self) {
+        self.scroll.reset();
         self.picker = None;
         self.inline.cancel();
         self.dialog.cancel();
-    }
-
-    fn scroller_mut(&mut self) -> Option<&mut Scroller> {
-        Some(&mut self.scroll)
     }
 }
 
@@ -538,9 +545,9 @@ mod tests {
 
     fn tap_at(page: &mut PlannerPage, tag: u16, value: u16) {
         let mut state = DeviceState::default();
-        let intent = BusinessIntent::Gallery {
+        let intent = BusinessIntent::Gesture {
             wire: PageId::Planner.code(),
-            intent: GalleryIntent::Tap { tag, value },
+            intent: GestureIntent::Tap { tag, value },
         };
         page.remeasure(&layout(page));
         page.apply(&intent, &mut state);
@@ -612,7 +619,7 @@ mod tests {
     }
 
     #[test]
-    fn the_whole_gallery_fits_one_declaration() {
+    fn the_whole_page_fits_one_declaration() {
         for lang in Lang::ALL {
             let mut ui = headless();
             PlannerPage::view(
@@ -972,7 +979,7 @@ mod tests {
     }
 
     #[test]
-    fn a_scroll_frame_moves_only_the_gallery() {
+    fn a_scroll_frame_moves_only_the_page() {
         let mut page = PlannerPage::default();
         let before = FrameSnapshot {
             page: PageId::Planner,
@@ -982,7 +989,7 @@ mod tests {
             },
             ..FrameSnapshot::default()
         };
-        page.scroll.apply(GalleryIntent::Scroll {
+        page.scroll.apply(GestureIntent::Scroll {
             area: 0,
             lines: 3,
             speed: 0,

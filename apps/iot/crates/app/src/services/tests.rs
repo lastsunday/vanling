@@ -356,7 +356,7 @@ fn a_text_scroll_moves_one_region_and_its_thumb() {
 /// Writes every page as a 24-bit BMP under `PAGE_DUMP_DIR`: the golden table proves a picture
 /// is unchanged, not that it is right.
 #[test]
-fn a_widgets_scroll_moves_the_gallery_and_only_that() {
+fn a_widgets_scroll_moves_the_page_and_only_that() {
     let mut services = Services::default();
     let mut state = DeviceState::default();
     let before = services.snapshot();
@@ -369,7 +369,7 @@ fn a_widgets_scroll_moves_the_gallery_and_only_that() {
         &mut state,
     );
     let after = services.snapshot();
-    assert!(after.widgets.area.offset > 0, "the gallery moved");
+    assert!(after.widgets.area.offset > 0, "the page moved");
 
     let frame = |pages| {
         render_snapshot(
