@@ -14,6 +14,9 @@ pub const BLOCKS: i16 = 12;
 pub const WIDTH: i16 = SQUARE + GAP + STRIP + GAP + SWATCH;
 pub const HEIGHT: i16 = SQUARE;
 
+/// The picker's slot in the laid-out declaration.
+pub const TAG: u16 = 180;
+
 /// The picker as the page declares it: the colour it shows.
 pub struct Swatch {
     tag: u16,

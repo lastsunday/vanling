@@ -10,33 +10,16 @@ use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, RecordsSnapshot};
-use crate::shared::ui::tag::Tag;
+use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{
     Heatmap, ReorderableList, Timeline, TimelineEntry, TreeRow, TreeView, heatmap,
     reorderable_list, timeline, tree_view,
 };
 
+use super::gallery::{GalleryPage, GesturePage};
 use super::{Descriptor, Repaint};
 use crate::shared::scroll::{REPAINT_MS, Scroller};
-
-/// The page's four marks; the row or cell inside one travels in the intent's `value`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u16)]
-enum Action {
-    Tree = 100,
-    Timeline = 110,
-    Heatmap = 200,
-    List = 600,
-}
-
-impl Tag for Action {
-    const ALL: &'static [Self] = &[Self::Tree, Self::Timeline, Self::Heatmap, Self::List];
-
-    fn tag(self) -> u16 {
-        self as u16
-    }
-}
 
 const TREE_ROWS: usize = 6;
 const ENTRY_ROWS: usize = 4;
@@ -77,7 +60,7 @@ pub struct RecordsPage {
 impl Default for RecordsPage {
     fn default() -> Self {
         Self {
-            scroll: Scroller::measured(declare),
+            scroll: Scroller::measured(<Self as super::LocalPage>::view),
             drag: None,
             values: RecordsSnapshot::default(),
         }
@@ -92,16 +75,8 @@ impl RecordsPage {
         view
     }
 
-    fn list_at(&self, layout: &Layout, x: i32, y: i32) -> Option<u8> {
-        let area = self.scroll.area();
-        if !area.rect.contains(x, y) {
-            return None;
-        }
-        reorderable_list::handle_at(layout.rect(Action::List.tag())?, LIST_ROWS, x, y)
-    }
-
     fn target_at(&self, y: u16, layout: &Layout) -> u8 {
-        let Some(list) = layout.rect(Action::List.tag()) else {
+        let Some(list) = layout.rect(reorderable_list::TAG) else {
             return 0;
         };
         let row = (i32::from(y) - list.y) / i32::from(reorderable_list::ROW_H);
@@ -109,14 +84,14 @@ impl RecordsPage {
     }
 
     fn tap_tag(&mut self, tag: u16, value: u16) {
-        match Action::from_tag(tag) {
-            Some(Action::Tree) if usize::from(value) < TREE_ROWS => {
+        match tag {
+            tree_view::TAG if usize::from(value) < TREE_ROWS => {
                 self.values.tree = Some(value as u8);
             }
-            Some(Action::Timeline) if usize::from(value) < ENTRY_ROWS => {
+            timeline::TAG if usize::from(value) < ENTRY_ROWS => {
                 self.values.entry = Some(value as u8);
             }
-            Some(Action::Heatmap) if value < heatmap::CELLS => self.values.cell = Some(value),
+            heatmap::TAG if value < heatmap::CELLS => self.values.cell = Some(value),
             _ => {}
         }
     }
@@ -144,14 +119,11 @@ impl super::Service for RecordsPage {
         _state: &mut DeviceState,
         layout: &iot_core::ui::Layout,
     ) -> (Option<Command>, Effects) {
-        let BusinessIntent::Gallery { wire, intent } = intent else {
+        let Some(gallery) = Self::gallery_intent(intent) else {
             return (None, Effects::default());
         };
-        if *wire != PageId::Records.code() {
-            return (None, Effects::default());
-        }
         let mut handled = false;
-        match *intent {
+        match gallery {
             GalleryIntent::Tap { tag, value } => {
                 if self.drag.is_some() {
                     self.finish_reorder();
@@ -160,7 +132,7 @@ impl super::Service for RecordsPage {
                     self.tap_tag(tag, value);
                 }
             }
-            GalleryIntent::Press { id, tag, value, .. } if tag == Action::List.tag() => {
+            GalleryIntent::Press { id, tag, value, .. } if tag == reorderable_list::TAG => {
                 let row = u8::try_from(value).unwrap_or(0).min(LIST_ROWS as u8 - 1);
                 self.drag = Some(id);
                 self.values.lifted = Some(row);
@@ -174,9 +146,74 @@ impl super::Service for RecordsPage {
             _ => {}
         }
         if !handled {
-            self.scroll.apply(*intent);
+            self.scroll.apply(gallery);
         }
         (None, Effects::default())
+    }
+}
+
+impl GalleryPage for RecordsPage {
+    const PAGE: PageId = PageId::Records;
+
+    fn scroll(&self) -> &Scroller {
+        &self.scroll
+    }
+}
+
+impl GesturePage for RecordsPage {
+    fn held(&self, id: u8) -> bool {
+        self.drag == Some(id)
+    }
+
+    fn held_bind(&self, op: &InputIntent, _target: &Target) -> Option<GalleryIntent> {
+        match op.event {
+            InputEvent::Gesture(GestureEvent::Drag { id, x, y, at_ms })
+                if self.drag == Some(id) =>
+            {
+                Some(GalleryIntent::Drag { id, x, y, at_ms })
+            }
+            InputEvent::Gesture(
+                GestureEvent::Tap { id, .. }
+                | GestureEvent::Swipe { id, .. }
+                | GestureEvent::LongPress { id, .. },
+            ) if self.drag == Some(id) => Some(GalleryIntent::Tap {
+                tag: reorderable_list::TAG,
+                value: 0,
+            }),
+            _ => None,
+        }
+    }
+
+    fn fresh_bind(&self, op: &InputIntent, target: &Target) -> Option<GalleryIntent> {
+        match op.event {
+            InputEvent::Gesture(GestureEvent::Press { id, x, y }) => {
+                let hit = target.control(reorderable_list::TAG)?;
+                let row =
+                    reorderable_list::handle_at(hit.rect, LIST_ROWS, i32::from(x), i32::from(y))?;
+                Some(GalleryIntent::Press {
+                    id,
+                    tag: reorderable_list::TAG,
+                    value: u16::from(row),
+                    x,
+                    y,
+                })
+            }
+            InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) if !self.scroll.dragging() => {
+                let (x, y) = (i32::from(x), i32::from(y));
+                let hit = target.hit()?;
+                let tag = hit.tag;
+                let (tag, value) = match tag {
+                    tree_view::TAG => tree_view::row_at(hit.rect, TREE_ROWS, x, y)
+                        .map(|row| (tag, u16::from(row)))?,
+                    timeline::TAG => timeline::row_at(hit.rect, ENTRY_ROWS, x, y)
+                        .map(|row| (tag, u16::from(row)))?,
+                    heatmap::TAG => heatmap::cell_at(hit.rect, x, y).map(|cell| (tag, cell))?,
+                    _ => return None,
+                };
+                Some(GalleryIntent::Tap { tag, value })
+            }
+            _ => None,
+        }
     }
 }
 
@@ -187,74 +224,7 @@ impl super::LocalPage for RecordsPage {
         _state: &DeviceState,
         layout: &Layout,
     ) -> Option<BusinessIntent> {
-        let gallery = |intent| {
-            Some(BusinessIntent::Gallery {
-                wire: PageId::Records.code(),
-                intent,
-            })
-        };
-        match op.event {
-            InputEvent::Gesture(GestureEvent::Press { id, x, y }) => {
-                if let Some(row) = self.list_at(layout, i32::from(x), i32::from(y)) {
-                    return gallery(GalleryIntent::Press {
-                        id,
-                        tag: Action::List.tag(),
-                        value: u16::from(row),
-                        x,
-                        y,
-                    });
-                }
-            }
-            InputEvent::Gesture(GestureEvent::Drag { id, x, y, at_ms }) => {
-                if self.drag == Some(id) {
-                    return gallery(GalleryIntent::Drag { id, x, y, at_ms });
-                }
-            }
-            InputEvent::Gesture(GestureEvent::Tap { id, .. })
-            | InputEvent::Gesture(GestureEvent::Swipe { id, .. })
-            | InputEvent::Gesture(GestureEvent::LongPress { id, .. })
-                if self.drag == Some(id) =>
-            {
-                return gallery(GalleryIntent::Tap {
-                    tag: Action::List.tag(),
-                    value: 0,
-                });
-            }
-            _ => {}
-        }
-        if let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event
-            && !self.scroll.dragging()
-        {
-            let area = self.scroll.area();
-            let (x, y) = (i32::from(x), i32::from(y));
-            if area.rect.contains(x, y) {
-                if let Some(tree) = layout.rect(Action::Tree.tag())
-                    && let Some(row) = tree_view::row_at(tree, TREE_ROWS, x, y)
-                {
-                    return gallery(GalleryIntent::Tap {
-                        tag: Action::Tree.tag(),
-                        value: u16::from(row),
-                    });
-                }
-                if let Some(timeline) = layout.rect(Action::Timeline.tag())
-                    && let Some(row) = timeline::row_at(timeline, ENTRY_ROWS, x, y)
-                {
-                    return gallery(GalleryIntent::Tap {
-                        tag: Action::Timeline.tag(),
-                        value: u16::from(row),
-                    });
-                }
-                if let Some(heatmap) = layout.rect(Action::Heatmap.tag())
-                    && let Some(cell) = heatmap::cell_at(heatmap, x, y)
-                {
-                    return gallery(GalleryIntent::Tap {
-                        tag: Action::Heatmap.tag(),
-                        value: cell,
-                    });
-                }
-            }
-        }
-        self.scroll.bind(op, PageId::Records.code(), layout)
+        self.route(op, &Target::new(layout, &op.event))
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -295,7 +265,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 Style::new()
                     .width(CONTENT_W)
                     .height(tree_view::height(TREE_ROWS))
-                    .tag(Action::Tree.tag()),
+                    .tag(tree_view::TAG),
                 move |canvas, rect, screen| {
                     let rows: [TreeRow<'_>; TREE_ROWS] = core::array::from_fn(|index| TreeRow {
                         depth: TREE_DEPTH[index],
@@ -315,7 +285,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 Style::new()
                     .width(CONTENT_W)
                     .height(timeline::height(ENTRY_ROWS))
-                    .tag(Action::Timeline.tag()),
+                    .tag(timeline::TAG),
                 move |canvas, rect, screen| {
                     let entries: [TimelineEntry<'_>; ENTRY_ROWS] =
                         core::array::from_fn(|index| TimelineEntry {
@@ -331,7 +301,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 Style::new()
                     .width(heatmap::WIDTH)
                     .height(heatmap::HEIGHT)
-                    .tag(Action::Heatmap.tag()),
+                    .tag(heatmap::TAG),
                 move |canvas, rect, screen| {
                     heatmap::draw(
                         canvas,
@@ -351,7 +321,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 Style::new()
                     .width(CONTENT_W)
                     .height(reorderable_list::height(LIST_ROWS))
-                    .tag(Action::List.tag()),
+                    .tag(reorderable_list::TAG),
                 move |canvas, rect, screen| {
                     let rows: [reorderable_list::Row<'_>; LIST_ROWS] =
                         core::array::from_fn(|index| {
@@ -449,10 +419,10 @@ mod tests {
         assert_eq!(
             drawn,
             [
-                Action::Tree.tag(),
-                Action::Timeline.tag(),
-                Action::Heatmap.tag(),
-                Action::List.tag(),
+                tree_view::TAG,
+                timeline::TAG,
+                heatmap::TAG,
+                reorderable_list::TAG,
             ]
         );
     }
@@ -460,11 +430,11 @@ mod tests {
     #[test]
     fn a_tap_picks_the_tree_row_the_entry_and_the_cell() {
         let mut page = RecordsPage::default();
-        tap(&mut page, Action::Tree.tag(), 3);
+        tap(&mut page, tree_view::TAG, 3);
         assert_eq!(page.values.tree, Some(3));
-        tap(&mut page, Action::Timeline.tag(), 2);
+        tap(&mut page, timeline::TAG, 2);
         assert_eq!(page.values.entry, Some(2));
-        tap(&mut page, Action::Heatmap.tag(), 41);
+        tap(&mut page, heatmap::TAG, 41);
         assert_eq!(page.values.cell, Some(41));
     }
 
@@ -472,10 +442,10 @@ mod tests {
     fn a_handle_drag_moves_a_row_both_ways() {
         let mut page = RecordsPage::default();
         let area = page.scroll.area();
-        let list = layout(&page).rect(Action::List.tag()).expect("a list");
+        let list = layout(&page).rect(reorderable_list::TAG).expect("a list");
         let target = list.y + list.h / 2 - (area.rect.y + area.rect.h / 2);
         page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
-        let list = layout(&page).rect(Action::List.tag()).expect("a list");
+        let list = layout(&page).rect(reorderable_list::TAG).expect("a list");
         let handle_x = u16::try_from(list.right() - 4).unwrap();
         let row_y = |row: i32| {
             u16::try_from(list.y + row * i32::from(reorderable_list::ROW_H) + 4).unwrap()
@@ -546,8 +516,8 @@ mod tests {
     fn a_drag_off_the_handle_still_scrolls() {
         let mut page = RecordsPage::default();
         let area = page.scroll.area();
-        let x =
-            u16::try_from(layout(&page).rect(Action::List.tag()).expect("a list").x + 8).unwrap();
+        let x = u16::try_from(layout(&page).rect(reorderable_list::TAG).expect("a list").x + 8)
+            .unwrap();
         let from = u16::try_from(area.rect.y + area.rect.h - 6).unwrap();
         send(&mut page, GestureEvent::Press { id: 0, x, y: from });
         send(

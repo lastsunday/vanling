@@ -10,6 +10,9 @@ const ROW_H: i32 = TOUCH_MIN as i32;
 const PAD: i32 = 3;
 const ROWS: usize = 3;
 
+/// A picked item, as the intent's `tag`; the row travels in `value`.
+pub const ITEM: u16 = 120;
+
 #[derive(Clone, Copy, Debug)]
 pub struct PopupMenu<'a> {
     pub items: [&'a [u8]; ROWS],
@@ -38,6 +41,11 @@ pub fn item_at(card: Rect, x: i32, y: i32) -> Option<u8> {
     u8::try_from((y - inner.y) / ROW_H)
         .ok()
         .filter(|row| usize::from(*row) < ROWS)
+}
+
+/// The item a tap asks for, as the intent's `(tag, value)`.
+pub fn tap(card: Rect, x: i32, y: i32) -> Option<(u16, u16)> {
+    item_at(card, x, y).map(|row| (ITEM, u16::from(row)))
 }
 
 impl PopupMenu<'_> {

@@ -4,6 +4,19 @@ use iot_core::ui::{Canvas, Rect};
 
 use crate::shared::ui::theme::Theme;
 
+/// The chart's slot in the laid-out declaration.
+pub const TAG: u16 = 70;
+
+/// The bar a point picks, from its x alone.
+pub fn column_at(rect: Rect, count: usize, x: i32, y: i32) -> Option<u8> {
+    if count == 0 || !rect.contains(x, y) {
+        return None;
+    }
+    let count = i32::try_from(count).unwrap_or(i32::MAX);
+    let column = (x - rect.x) * count / rect.w.max(1);
+    u8::try_from(column.clamp(0, count - 1)).ok()
+}
+
 pub fn draw(canvas: &mut Canvas<'_>, rect: Rect, values: &[u8], theme: &Theme) {
     if values.is_empty() || rect.w <= 0 || rect.h <= 0 {
         return;

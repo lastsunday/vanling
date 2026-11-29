@@ -10,6 +10,17 @@ pub const HEADER_H: i16 = LINE as i16 + 4;
 /// A data row: two lines tall, dense enough that four of them leave the page room.
 pub const ROW_H: i16 = LINE as i16 * 2 + 4;
 
+/// The table's slot in the laid-out declaration.
+pub const TAG: u16 = 60;
+
+/// The data row a point picks, below the header.
+pub fn row_at(rect: Rect, x: i32, y: i32) -> Option<u8> {
+    if !rect.contains(x, y) || y < rect.y + i32::from(HEADER_H) {
+        return None;
+    }
+    u8::try_from((y - rect.y - i32::from(HEADER_H)) / i32::from(ROW_H)).ok()
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Table<'a> {
     pub headers: [&'a [u8]; 3],

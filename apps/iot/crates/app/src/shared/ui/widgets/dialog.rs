@@ -13,6 +13,10 @@ const TITLE_TOP: i32 = LINE as i32;
 const BODY_TOP: i32 = TITLE_TOP + LINE as i32 + MARGIN as i32;
 const CARD_H: i32 = ACTION_H + BODY_TOP + LINE as i32 + MARGIN as i32;
 
+/// The dialog's answers, as the intent's `tag`.
+pub const OK: u16 = 90;
+pub const CANCEL: u16 = 91;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Dialog<'a> {
     pub title: &'a [u8],
@@ -104,4 +108,14 @@ pub fn action_at(rect: Rect, x: i32, y: i32) -> Option<bool> {
         return None;
     }
     Some(x >= card.x + card.w / 2)
+}
+
+/// The answer a tap asks for, as the intent's `(tag, value)`; the scrim cancels.
+pub fn tap(rect: Rect, x: i32, y: i32) -> (u16, u16) {
+    let tag = if action_at(rect, x, y) == Some(true) {
+        OK
+    } else {
+        CANCEL
+    };
+    (tag, 0)
 }

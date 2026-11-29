@@ -19,6 +19,9 @@ pub const KEYS: usize = COLUMNS * ROWS;
 pub const KEY_H: i32 = 38;
 pub const H: i16 = (KEY_H * ROWS as i32) as i16;
 
+/// The keyboard's slot in the laid-out declaration.
+pub const TAG: u16 = 900;
+
 /// A text field's contents and the state the keys type with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Text<const N: usize> {

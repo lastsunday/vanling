@@ -16,6 +16,9 @@ pub const MAX_CELL: i16 = 48;
 pub const MIN_WIDTH: i16 = COLUMNS as i16 * MIN_CELL + (COLUMNS as i16 - 1) * GAP;
 pub const MIN_HEIGHT: i16 = HEADER_H + ROWS as i16 * MIN_CELL;
 
+/// The grid's slot in the laid-out declaration.
+pub const TAG: u16 = 100;
+
 /// A height that fills a 306 px content column at the panel's 42 px cell.
 pub const HEIGHT: i16 = 204;
 

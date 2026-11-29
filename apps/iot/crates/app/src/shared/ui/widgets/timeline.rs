@@ -9,6 +9,9 @@ pub const RAIL: i16 = 5;
 pub const DOT: isize = 3;
 pub const TEXT: i16 = 18;
 
+/// The timeline's slot in the laid-out declaration.
+pub const TAG: u16 = 110;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Entry<'a> {
     pub time: &'a [u8],
@@ -32,6 +35,11 @@ pub fn row_at(rect: Rect, count: usize, x: i32, y: i32) -> Option<u8> {
     }
     let row = (y - rect.y) / i32::from(ROW_H);
     (row < count as i32).then_some(row as u8)
+}
+
+/// The entry a tap asks for, as the intent's `(tag, value)`.
+pub fn tap(rect: Rect, count: usize, x: i32, y: i32) -> Option<(u16, u16)> {
+    row_at(rect, count, x, y).map(|row| (TAG, u16::from(row)))
 }
 
 impl Timeline<'_> {

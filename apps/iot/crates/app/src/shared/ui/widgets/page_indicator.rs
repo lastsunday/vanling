@@ -11,6 +11,9 @@ pub const DOT: isize = 3;
 pub const GAP: i32 = 4;
 pub const PITCH: i32 = 2 * DOT as i32 + GAP;
 
+/// The strip's slot in the laid-out declaration.
+pub const TAG: u16 = 44;
+
 /// How many dots a strip holds at most, so a finger's cell stays as wide as [`TOUCH_MIN`].
 pub fn fit(rect: Rect) -> u8 {
     u8::try_from((rect.w / TOUCH_MIN as i32).max(1)).unwrap_or(u8::MAX)

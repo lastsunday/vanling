@@ -10,6 +10,9 @@ pub const INDENT: i16 = 10;
 pub const MARK: i16 = 12;
 pub const PAD: i16 = 4;
 
+/// The tree's slot in the laid-out declaration.
+pub const TAG: u16 = 100;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Row<'a> {
     pub depth: u8,
@@ -34,6 +37,11 @@ pub fn row_at(rect: Rect, count: usize, x: i32, y: i32) -> Option<u8> {
     }
     let row = (y - rect.y) / i32::from(ROW_H);
     (row < count as i32).then_some(row as u8)
+}
+
+/// The row a tap asks for, as the intent's `(tag, value)`.
+pub fn tap(rect: Rect, count: usize, x: i32, y: i32) -> Option<(u16, u16)> {
+    row_at(rect, count, x, y).map(|row| (TAG, u16::from(row)))
 }
 
 impl TreeView<'_> {

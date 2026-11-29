@@ -10,9 +10,11 @@ use crate::shared::page::{self, CONTENT_W};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::{FeedbackSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::tag::Tag;
+use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{Banner, Button, LoadingOverlay, Skeleton, Toast};
 
+use super::gallery::{GalleryPage, GesturePage};
 use super::{Descriptor, Repaint};
 use crate::shared::scroll::{REPAINT_MS, Scroller};
 
@@ -43,7 +45,7 @@ pub struct FeedbackPage {
 impl Default for FeedbackPage {
     fn default() -> Self {
         Self {
-            scroll: Scroller::measured(declare),
+            scroll: Scroller::measured(<Self as super::LocalPage>::view),
             values: FeedbackSnapshot {
                 skeleton: true,
                 ..FeedbackSnapshot::default()
@@ -80,21 +82,28 @@ impl super::Service for FeedbackPage {
         _state: &mut DeviceState,
         _layout: &iot_core::ui::Layout,
     ) -> (Option<Command>, Effects) {
-        let BusinessIntent::Gallery { wire, intent } = intent else {
+        let Some(gallery) = Self::gallery_intent(intent) else {
             return (None, Effects::default());
         };
-        if *wire != PageId::Feedback.code() {
-            return (None, Effects::default());
-        }
-        if let GalleryIntent::Tap { tag, .. } = *intent
+        if let GalleryIntent::Tap { tag, .. } = gallery
             && let Some(action) = Action::from_tag(tag)
         {
             self.tap(action);
         }
-        self.scroll.apply(*intent);
+        self.scroll.apply(gallery);
         (None, Effects::default())
     }
 }
+
+impl GalleryPage for FeedbackPage {
+    const PAGE: PageId = PageId::Feedback;
+
+    fn scroll(&self) -> &Scroller {
+        &self.scroll
+    }
+}
+
+impl GesturePage for FeedbackPage {}
 
 impl super::LocalPage for FeedbackPage {
     fn bind(
@@ -103,7 +112,7 @@ impl super::LocalPage for FeedbackPage {
         _state: &DeviceState,
         layout: &Layout,
     ) -> Option<BusinessIntent> {
-        self.scroll.bind(op, PageId::Feedback.code(), layout)
+        self.route(op, &Target::new(layout, &op.event))
     }
 
     fn publish(&self, out: &mut PageSnapshot) {

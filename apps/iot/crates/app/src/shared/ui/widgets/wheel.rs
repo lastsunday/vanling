@@ -15,6 +15,9 @@ use crate::shared::ui::theme::Theme;
 pub const WIDTH: i16 = 56;
 pub const HEIGHT: i16 = 132;
 
+/// The inline wheel's slot in the laid-out declaration.
+pub const TAG: u16 = 140;
+
 pub const MIN_ROW_H: i16 = 28;
 pub const MAX_ROW_H: i16 = 44;
 pub const MIN_VISIBLE: i32 = 3;

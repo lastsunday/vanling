@@ -10,6 +10,9 @@ pub const SLOT: i16 = 44;
 pub const GLYPH: i16 = 24;
 pub const HEIGHT: i16 = SLOT;
 
+/// The row's slot in the laid-out declaration.
+pub const TAG: u16 = 170;
+
 /// The five-point star, outer radius 500 and inner 190, in thousandths of the glyph box.
 const STAR: [(i32, i32); 10] = [
     (500, 0),

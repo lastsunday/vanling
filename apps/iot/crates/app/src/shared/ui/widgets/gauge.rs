@@ -6,6 +6,9 @@ use iot_core::ui::{Canvas, Rect};
 
 use crate::shared::ui::theme::Theme;
 
+/// The dial's slot in the laid-out declaration.
+pub const TAG: u16 = 80;
+
 /// Unit semicircle, 180° to 0° in 22.5° steps, scaled by 1000.
 const ARC: [(i32, i32); 9] = [
     (-1000, 0),

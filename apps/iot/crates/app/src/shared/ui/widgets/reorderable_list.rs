@@ -10,6 +10,9 @@ pub const HANDLE: i16 = 44;
 pub const GLYPH: i16 = 12;
 pub const PAD: i16 = 6;
 
+/// The list's slot in the laid-out declaration.
+pub const TAG: u16 = 600;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Row<'a> {
     pub label: &'a [u8],

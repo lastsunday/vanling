@@ -11,12 +11,14 @@ use crate::shared::page::{self, CONTENT_W};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::{AdvancedSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::tag::Tag;
+use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{
     Accordion, AppBar, Carousel, NavigationBar, Pager, PagerCard, Segmented, Stepper, Switch, Tabs,
     carousel, dots, pager,
 };
 
+use super::gallery::{GalleryPage, GesturePage};
 use super::{Descriptor, Repaint};
 use crate::shared::scroll::{REPAINT_MS, Scroller};
 
@@ -39,20 +41,12 @@ enum Action {
     Tab0,
     Tab1,
     Tab2,
-    Pager,
     Accordion,
     Seg0,
     Seg1,
     Seg2,
     Step,
-    Carousel,
     Auto,
-    /// The pager's cards and dots: the index travels in the intent's `value`.
-    PagerCard = 60,
-    /// The carousel's cards: the index travels in the intent's `value`.
-    CarouselCard = 70,
-    /// The pager's dot strip: geometry only, taps go to the pager.
-    Dots = 80,
 }
 
 impl Tag for Action {
@@ -64,18 +58,12 @@ impl Tag for Action {
         Self::Tab0,
         Self::Tab1,
         Self::Tab2,
-        Self::Pager,
-        Self::Dots,
-        Self::Auto,
-        Self::Carousel,
         Self::Accordion,
         Self::Seg0,
         Self::Seg1,
         Self::Seg2,
         Self::Step,
-        // Bases the slot arithmetic reports; they are never boxes of their own.
-        Self::PagerCard,
-        Self::CarouselCard,
+        Self::Auto,
     ];
 
     fn tag(self) -> u16 {
@@ -94,7 +82,7 @@ pub struct AdvancedPage {
 impl Default for AdvancedPage {
     fn default() -> Self {
         Self {
-            scroll: Scroller::measured(declare),
+            scroll: Scroller::measured(<Self as super::LocalPage>::view),
             dwell: 0,
             values: AdvancedSnapshot {
                 tab: 1,
@@ -129,10 +117,6 @@ impl AdvancedPage {
             Action::Seg1 => self.values.segment = 1,
             Action::Seg2 => self.values.segment = 2,
             Action::Step => self.values.step = (self.values.step + 1) % 3,
-            Action::Pager => self.values.pager = (self.values.pager + 1) % PAGER_COUNT,
-            Action::Carousel => {}
-            // Family bases are matched in `tap_tag`; they are never a drawn control.
-            Action::PagerCard | Action::CarouselCard | Action::Dots => {}
             Action::Auto => {
                 self.values.autoplay = !self.values.autoplay;
                 self.dwell = 0;
@@ -143,22 +127,18 @@ impl AdvancedPage {
 
     fn tap_tag(&mut self, tag: u16, value: u16) {
         let card = u8::try_from(value).unwrap_or(u8::MAX);
-        if tag == Action::PagerCard.tag() {
-            if card < PAGER_COUNT {
-                self.values.pager = card;
-            }
-            return;
-        }
-        if tag == Action::CarouselCard.tag() {
-            if card < PAGER_COUNT {
+        match tag {
+            pager::CARD if card < PAGER_COUNT => self.values.pager = card,
+            carousel::CARD if card < PAGER_COUNT => {
                 self.values.carousel = card;
                 self.dwell = 0;
                 self.values.progress = 0;
             }
-            return;
-        }
-        if let Some(action) = Action::from_tag(tag) {
-            self.tap(action);
+            _ => {
+                if let Some(action) = Action::from_tag(tag) {
+                    self.tap(action);
+                }
+            }
         }
     }
 }
@@ -170,28 +150,25 @@ impl super::Service for AdvancedPage {
         _state: &mut DeviceState,
         layout: &iot_core::ui::Layout,
     ) -> (Option<Command>, Effects) {
-        let BusinessIntent::Gallery { wire, intent } = intent else {
+        let Some(gallery) = Self::gallery_intent(intent) else {
             return (None, Effects::default());
         };
-        if *wire != PageId::Advanced.code() {
-            return (None, Effects::default());
-        }
-        match *intent {
+        match gallery {
             GalleryIntent::Tap { tag, value } => self.tap_tag(tag, value),
-            GalleryIntent::Slide { tag, dx, .. } if tag == Action::Pager.tag() => {
+            GalleryIntent::Slide { tag, dx, .. } if tag == pager::TAG => {
                 self.values.drag = dx;
             }
-            GalleryIntent::SlideEnd { tag, dx, .. } if tag == Action::Pager.tag() => {
-                if let Some(pager) = layout.rect(Action::Pager.tag()) {
+            GalleryIntent::SlideEnd { tag, dx, .. } if tag == pager::TAG => {
+                if let Some(pager) = layout.rect(pager::TAG) {
                     self.values.pager = pager::turn(self.values.pager, PAGER_COUNT, pager, dx);
                 }
                 self.values.drag = 0;
             }
-            GalleryIntent::Slide { tag, dx, .. } if tag == Action::Carousel.tag() => {
+            GalleryIntent::Slide { tag, dx, .. } if tag == carousel::TAG => {
                 self.values.carousel_drag = dx;
             }
-            GalleryIntent::SlideEnd { tag, dx, .. } if tag == Action::Carousel.tag() => {
-                if let Some(carousel) = layout.rect(Action::Carousel.tag()) {
+            GalleryIntent::SlideEnd { tag, dx, .. } if tag == carousel::TAG => {
+                if let Some(carousel) = layout.rect(carousel::TAG) {
                     self.values.carousel =
                         pager::turn(self.values.carousel, PAGER_COUNT, carousel, dx);
                 }
@@ -200,8 +177,45 @@ impl super::Service for AdvancedPage {
             }
             _ => {}
         }
-        self.scroll.apply(*intent);
+        self.scroll.apply(gallery);
         (None, Effects::default())
+    }
+}
+
+impl GalleryPage for AdvancedPage {
+    const PAGE: PageId = PageId::Advanced;
+
+    fn scroll(&self) -> &Scroller {
+        &self.scroll
+    }
+}
+
+impl GesturePage for AdvancedPage {
+    fn fresh_bind(&self, op: &InputIntent, target: &Target) -> Option<GalleryIntent> {
+        let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
+            return None;
+        };
+        if self.scroll.dragging() {
+            return None;
+        }
+        let (x, y) = (i32::from(x), i32::from(y));
+        let hit = target.hit()?;
+        let (tag, value) = match hit.tag {
+            dots::TAG => dots::dot_at(hit.rect, PAGER_COUNT, x, y)
+                .map(|index| (pager::CARD, u16::from(index)))?,
+            pager::TAG => pager::page_at(hit.rect, self.values.pager, PAGER_COUNT, x, y)
+                .map(|index| (pager::CARD, u16::from(index)))?,
+            carousel::TAG => pager::page_at(
+                carousel::body(hit.rect),
+                self.values.carousel,
+                PAGER_COUNT,
+                x,
+                y,
+            )
+            .map(|index| (carousel::CARD, u16::from(index)))?,
+            _ => return None,
+        };
+        Some(GalleryIntent::Tap { tag, value })
     }
 }
 
@@ -212,49 +226,7 @@ impl super::LocalPage for AdvancedPage {
         _state: &DeviceState,
         layout: &Layout,
     ) -> Option<BusinessIntent> {
-        let gallery = |intent| {
-            Some(BusinessIntent::Gallery {
-                wire: PageId::Advanced.code(),
-                intent,
-            })
-        };
-        if let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event
-            && !self.scroll.dragging()
-        {
-            let area = self.scroll.area();
-            let (x, y) = (i32::from(x), i32::from(y));
-            if area.rect.contains(x, y) {
-                if let Some(index) = layout
-                    .rect(Action::Dots.tag())
-                    .and_then(|dots| dots::dot_at(dots, PAGER_COUNT, x, y))
-                    .or_else(|| {
-                        layout.rect(Action::Pager.tag()).and_then(|pager| {
-                            pager::page_at(pager, self.values.pager, PAGER_COUNT, x, y)
-                        })
-                    })
-                {
-                    return gallery(GalleryIntent::Tap {
-                        tag: Action::PagerCard.tag(),
-                        value: u16::from(index),
-                    });
-                }
-                if let Some(carousel) = layout.rect(Action::Carousel.tag())
-                    && let Some(index) = pager::page_at(
-                        carousel::body(carousel),
-                        self.values.carousel,
-                        PAGER_COUNT,
-                        x,
-                        y,
-                    )
-                {
-                    return gallery(GalleryIntent::Tap {
-                        tag: Action::CarouselCard.tag(),
-                        value: u16::from(index),
-                    });
-                }
-            }
-        }
-        self.scroll.bind(op, PageId::Advanced.code(), layout)
+        self.route(op, &Target::new(layout, &op.event))
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -338,7 +310,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 Style::new()
                     .width(CONTENT_W)
                     .height(PAGER_H)
-                    .tag(Action::Pager.tag())
+                    .tag(pager::TAG)
                     .slide(),
                 move |canvas, rect, screen| {
                     Pager {
@@ -353,7 +325,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 Style::new()
                     .width(CONTENT_W)
                     .height(page::TOUCH)
-                    .tag(Action::Dots.tag()),
+                    .tag(dots::TAG),
                 move |canvas, rect, screen| {
                     dots::draw(canvas, rect, PAGER_COUNT, w.pager, Theme::of(screen.theme));
                 },
@@ -368,7 +340,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 Style::new()
                     .width(CONTENT_W)
                     .height(CAROUSEL_H)
-                    .tag(Action::Carousel.tag())
+                    .tag(carousel::TAG)
                     .slide(),
                 move |canvas, rect, screen| {
                     Carousel {
@@ -510,26 +482,24 @@ mod tests {
         let page = AdvancedPage::default();
         let drawn: Vec<u16> = layout(&page).tags().map(|(tag, _)| tag).collect();
         let expected: Vec<u16> = [
-            Action::App,
-            Action::Nav0,
-            Action::Nav1,
-            Action::Nav2,
-            Action::Tab0,
-            Action::Tab1,
-            Action::Tab2,
-            Action::Pager,
-            Action::Dots,
-            Action::Auto,
-            Action::Carousel,
-            Action::Accordion,
-            Action::Seg0,
-            Action::Seg1,
-            Action::Seg2,
-            Action::Step,
+            Action::App.tag(),
+            Action::Nav0.tag(),
+            Action::Nav1.tag(),
+            Action::Nav2.tag(),
+            Action::Tab0.tag(),
+            Action::Tab1.tag(),
+            Action::Tab2.tag(),
+            pager::TAG,
+            dots::TAG,
+            Action::Auto.tag(),
+            carousel::TAG,
+            Action::Accordion.tag(),
+            Action::Seg0.tag(),
+            Action::Seg1.tag(),
+            Action::Seg2.tag(),
+            Action::Step.tag(),
         ]
-        .iter()
-        .map(|action| action.tag())
-        .collect();
+        .to_vec();
         assert_eq!(drawn, expected);
     }
 
@@ -554,10 +524,10 @@ mod tests {
     fn the_dots_and_the_pager_share_one_index() {
         let mut page = AdvancedPage::default();
         assert_eq!(page.values.pager, 1);
-        tap_value(&mut page, Action::PagerCard.tag(), 2);
+        tap_value(&mut page, pager::CARD, 2);
         assert_eq!(page.values.pager, 2);
-        tap(&mut page, Action::Pager);
-        assert_eq!(page.values.pager, 0, "a card tap advances and wraps");
+        tap_value(&mut page, pager::CARD, 0);
+        assert_eq!(page.values.pager, 0, "the left peek picks card 0");
     }
 
     fn send(page: &mut AdvancedPage, event: GestureEvent) {
@@ -587,10 +557,10 @@ mod tests {
     fn a_dragged_lift_turns_no_card_and_the_next_drag_still_scrolls() {
         let mut page = AdvancedPage::default();
         let area = page.scroll.area();
-        let pager = layout(&page).rect(Action::Pager.tag()).expect("a pager");
+        let pager = layout(&page).rect(pager::TAG).expect("a pager");
         let target = pager.y + pager.h / 2 - (area.rect.y + area.rect.h / 2);
         page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
-        let pager = layout(&page).rect(Action::Pager.tag()).expect("a pager");
+        let pager = layout(&page).rect(pager::TAG).expect("a pager");
         let card = pager::card_width(pager);
         let x = pager.x + (pager.w - card) / 2 + card / 2;
         let y = pager.y + pager.h / 2;
@@ -643,10 +613,10 @@ mod tests {
     fn a_tap_on_a_peeking_card_picks_that_card() {
         let mut page = AdvancedPage::default();
         let area = page.scroll.area();
-        let pager = layout(&page).rect(Action::Pager.tag()).expect("a pager");
+        let pager = layout(&page).rect(pager::TAG).expect("a pager");
         let target = pager.y + pager.h / 2 - (area.rect.y + area.rect.h / 2);
         page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
-        let pager = layout(&page).rect(Action::Pager.tag()).expect("a pager");
+        let pager = layout(&page).rect(pager::TAG).expect("a pager");
         let card = pager::card_width(pager);
         let step = pager::pitch(pager);
         let origin = pager.x + (pager.w - card) / 2;
@@ -682,19 +652,19 @@ mod tests {
         for intent in [
             GalleryIntent::Press {
                 id: 0,
-                tag: Action::Pager.tag(),
+                tag: pager::TAG,
                 value: 0,
                 x: 100,
                 y: 100,
             },
             GalleryIntent::Slide {
                 id: 0,
-                tag: Action::Pager.tag(),
+                tag: pager::TAG,
                 dx: -80,
             },
             GalleryIntent::SlideEnd {
                 id: 0,
-                tag: Action::Pager.tag(),
+                tag: pager::TAG,
                 dx: -80,
             },
         ] {
@@ -714,12 +684,12 @@ mod tests {
     #[test]
     fn every_dot_is_touch_wide_and_picks_its_own_card() {
         let mut page = AdvancedPage::default();
-        let strip = layout(&page).rect(Action::Dots.tag()).expect("a dot strip");
+        let strip = layout(&page).rect(dots::TAG).expect("a dot strip");
         assert!(dots::fit(strip) >= PAGER_COUNT, "the strip holds every dot");
         let area = page.scroll.area();
         let target = strip.y + strip.h / 2 - (area.rect.y + area.rect.h / 2);
         page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
-        let strip = layout(&page).rect(Action::Dots.tag()).expect("a dot strip");
+        let strip = layout(&page).rect(dots::TAG).expect("a dot strip");
         let span = i32::from(PAGER_COUNT - 1) * dots::PITCH;
         let left = strip.x + (strip.w - span) / 2;
         let x = u16::try_from(left).unwrap();
@@ -775,19 +745,19 @@ mod tests {
         for intent in [
             GalleryIntent::Press {
                 id: 0,
-                tag: Action::Carousel.tag(),
+                tag: carousel::TAG,
                 value: 0,
                 x: 100,
                 y: 100,
             },
             GalleryIntent::Slide {
                 id: 0,
-                tag: Action::Carousel.tag(),
+                tag: carousel::TAG,
                 dx: -80,
             },
             GalleryIntent::SlideEnd {
                 id: 0,
-                tag: Action::Carousel.tag(),
+                tag: carousel::TAG,
                 dx: -80,
             },
         ] {
@@ -809,14 +779,10 @@ mod tests {
     fn a_tap_on_a_carousel_card_picks_it_without_moving_the_pager() {
         let mut page = AdvancedPage::default();
         let area = page.scroll.area();
-        let carousel = layout(&page)
-            .rect(Action::Carousel.tag())
-            .expect("a carousel");
+        let carousel = layout(&page).rect(carousel::TAG).expect("a carousel");
         let target = carousel.y + carousel.h / 2 - (area.rect.y + area.rect.h / 2);
         page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
-        let carousel = layout(&page)
-            .rect(Action::Carousel.tag())
-            .expect("a carousel");
+        let carousel = layout(&page).rect(carousel::TAG).expect("a carousel");
         let card = pager::card_width(carousel);
         let step = pager::pitch(carousel);
         let origin = carousel.x + (carousel.w - card) / 2;
@@ -849,14 +815,10 @@ mod tests {
     fn the_dwell_bar_is_not_a_card() {
         let mut page = AdvancedPage::default();
         let area = page.scroll.area();
-        let carousel = layout(&page)
-            .rect(Action::Carousel.tag())
-            .expect("a carousel");
+        let carousel = layout(&page).rect(carousel::TAG).expect("a carousel");
         let target = carousel.y + carousel.h / 2 - (area.rect.y + area.rect.h / 2);
         page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
-        let carousel = layout(&page)
-            .rect(Action::Carousel.tag())
-            .expect("a carousel");
+        let carousel = layout(&page).rect(carousel::TAG).expect("a carousel");
         let card = pager::card_width(carousel);
         let step = pager::pitch(carousel);
         let origin = carousel.x + (carousel.w - card) / 2;

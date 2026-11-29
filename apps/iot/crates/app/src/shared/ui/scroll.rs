@@ -2,6 +2,7 @@
 //! edge bounce, and the travel a thumb needs. A page measures its regions once, then drives them
 //! with [`ScrollState::scroll`] and advances them with [`ScrollState::tick`].
 
+use iot_core::drivers::input::SwipeDirection;
 use iot_core::ui::{Rect, ScrollId, ScrollInfo, Ui};
 
 /// The least release speed that starts a fling, in px/s.
@@ -426,6 +427,17 @@ pub fn fling_speed(distance_px: u16, held_ms: u16) -> u16 {
     }
     let speed = u32::from(distance_px) * 1000 / u32::from(held_ms);
     u16::try_from(speed.min(u32::from(FLING_MAX_PX_S))).unwrap_or(FLING_MAX_PX_S)
+}
+
+/// The lines and release speed a vertical swipe asks of a scroll box; a sideways swipe is not
+/// the box's.
+pub fn swipe_lines(direction: SwipeDirection, distance_px: u16, held_ms: u16) -> (i8, u16) {
+    let speed = fling_speed(distance_px, held_ms);
+    match direction {
+        SwipeDirection::Up => (STEP_LINES, speed),
+        SwipeDirection::Down => (-STEP_LINES, speed),
+        _ => (0, 0),
+    }
 }
 
 #[cfg(test)]

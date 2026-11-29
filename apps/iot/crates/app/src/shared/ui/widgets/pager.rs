@@ -6,6 +6,10 @@ use iot_core::ui::{Canvas, Rect};
 
 use crate::shared::ui::theme::Theme;
 
+/// The pager's slot in the laid-out declaration, and the card a tap picks.
+pub const TAG: u16 = 40;
+pub const CARD: u16 = 41;
+
 /// One card's words and its one-character mark.
 #[derive(Clone, Copy, Debug)]
 pub struct Card<'a> {
@@ -114,6 +118,11 @@ pub fn page_at(rect: Rect, index: u8, count: u8, x: i32, y: i32) -> Option<u8> {
         let left = origin + (i32::from(*card) - i32::from(index)) * step;
         (left..left + card_w).contains(&x)
     })
+}
+
+/// The card a tap asks for, as the intent's `(tag, value)`.
+pub fn tap(rect: Rect, index: u8, count: u8, x: i32, y: i32) -> Option<(u16, u16)> {
+    page_at(rect, index, count, x, y).map(|card| (CARD, u16::from(card)))
 }
 
 /// The card a released drag picks: a quarter of the strip is a deliberate page turn.

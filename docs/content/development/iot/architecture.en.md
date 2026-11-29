@@ -2,8 +2,8 @@
 title = "Architecture"
 weight = 10
 [extra]
-source_file_hash = "1a14ef4d6086340cac666b7189cf3eacb5d88d41"
-translated_at = "2026-11-28T00:00:00Z"
+source_file_hash = "5c0762b6a1771fd1e37f9664717b8f76db57f782"
+translated_at = "2026-11-29T00:00:00Z"
 +++
 
 # Architecture
@@ -89,6 +89,7 @@ A page is where the device is, not a picture on a screen: `Route.needs` asks onl
 | `services/settings.rs` | the device's own record: the panel language `DeviceState.lang` and palette `DeviceState.theme`, written only when a page reports a `SettingsIntent` |
 | `services/audio/{mod,tests}.rs`, `services/speaker/{mod,tests}.rs` | translation and drawing both in `mod.rs`; records more than one consumer reads, such as `AudioState`/`PlaybackState`, stay in `shared/model` |
 | `services/network/` | gestures and controls in `controller/`: `mod.rs` is the gesture translation, the strip and the hit tests; `shape.rs` is the one geometry the list, key grid, strip and confirmation box share (drawing and hit tests both read it); `view/` is split by band (`header` / `content` / `overlay`, with the words in `text.rs`) and `shape::Band` decides the order they stack in; `NetworkView` lives in `shared/model/network_view/` because the snapshot has to name it |
+| `services/gallery.rs` | the input scaffolding the six gallery pages share: `GalleryPage` (`PAGE`, `scroll()`, `gallery()` / `gallery_intent()`, `scroll_bind()`) and `GesturePage::route` (`Modal` → `Held` → `Fresh` → scroll box, the order written once); a page's `bind` is just `self.route(op, &Target::new(layout, &op.event))`, and each tag and hit function belongs to its component module |
 | `shared/` | cross-page truth and vocabulary: only what more than one page reads, and the leaf of the module graph |
 | `shared/model/` | records the workers write and the render loop reads, one file per domain; `device.rs` is the aggregate `DeviceState`, `shared/snapshot.rs` holds the `FrameSnapshot` and the `PageSnapshot` the pages publish, and `network_view/` is the Network page's view (owned by the page, copied by the snapshot, never read by the link) |
 | `shared/route/{mod,nav}.rs` | the route table and `Navigator`: `PageId` is the destination, `route()` is the exhaustive match, `ALL` is the only order (the button walks it too) |
@@ -96,7 +97,7 @@ A page is where the device is, not a picture on a screen: `Route.needs` asks onl
 | `shared/model/light.rs` | the light record: mode, time-based effect table and palette; `LightState::apply` lands a `LightAction` on the next mode, and `can` says whether the mode accepts that verb; `Effect` (`Steady` / `Breath` / `Cycle` / `Aurora` / `Candle` / `Pulse` / `Heartbeat` / `Lightning` / `Sparkle` / `Strobe` / `Police` / `Sos`) is drawn by one sampler in `iot-core::light`; `GlowScope` says which pages a breath may reach, and `Backlight` is the panel backlight's only source |
 | `shared/snapshot.rs` | the product snapshot: one image fusing every subsystem's state, including the audio and playback snapshots and the `PageSnapshot` the pages publish |
 | `shared/i18n/` | panel copy: `Lang`, `Msg` and the fixed words no language moves; a leaf that reads `core` only |
-| `shared/ui/` | widget vocabulary: `State`/`Theme`/`Slot`, scroll state, keyboard, hit table and `widgets/`; reads no snapshot |
+| `shared/ui/` | widget vocabulary: `State`/`Theme`/`Slot`, scroll state, keyboard, hit table and `widgets/`; `target.rs` hits the `Layout` once at the input boundary (`Press`/`Tap` carry a point), so a page receives a `Target` instead of calling `layout.hit` again; reads no snapshot |
 | `shared/page.rs` | page furniture: margins, line rhythm, `body`/`title`/`scroller` and the reading row |
 | `shared/surface.rs` | the paint surface `Panel`: declaration → layout → draw; it reads a snapshot and no page |
 | `state/manager/mod.rs` | the read side: ownership and construction of `DeviceState` (`Boot`, `DeviceManager::boot`), the owned `Services`, the per-page `DemandPolicy`, and the getters the coordinator and the render loop read |

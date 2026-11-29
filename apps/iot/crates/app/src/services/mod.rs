@@ -9,6 +9,7 @@ pub mod data;
 pub mod env;
 pub mod extended;
 pub mod feedback;
+pub mod gallery;
 pub mod headless;
 pub mod input;
 pub mod light;

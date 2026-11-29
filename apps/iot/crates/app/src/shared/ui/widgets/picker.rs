@@ -173,6 +173,13 @@ pub enum Hit {
     Day(u8),
 }
 
+/// The dialog's controls, as the intent's `tag`.
+pub const OK: u16 = 200;
+pub const CANCEL: u16 = 201;
+pub const PREV: u16 = 202;
+pub const NEXT: u16 = 203;
+pub const DAY: u16 = 210;
+
 /// The date/time dialog: its card, the wheels or month grid in the body, and the finger on them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Dialog {
@@ -286,6 +293,17 @@ impl Dialog {
                 self.month.day = day;
             }
         }
+    }
+
+    /// What one tap at `(x, y)` asks for, as the intent's `(tag, value)`.
+    pub fn tap(&self, x: i32, y: i32) -> Option<(u16, u16)> {
+        Some(match self.hit(x, y)? {
+            Hit::Ok => (OK, 0),
+            Hit::Cancel => (CANCEL, 0),
+            Hit::PrevMonth => (PREV, 0),
+            Hit::NextMonth => (NEXT, 0),
+            Hit::Day(day) => (DAY, u16::from(day)),
+        })
     }
 
     /// What one tap at `(x, y)` asks for.

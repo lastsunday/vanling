@@ -12,16 +12,18 @@ use crate::shared::route::PageId;
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, PlannerSnapshot};
 use crate::shared::ui::fmt;
 use crate::shared::ui::tag::Tag;
+use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
-use crate::shared::ui::widgets::picker::{self, Hit, PickerOpen};
+use crate::shared::ui::widgets::picker::{self, PickerOpen};
 use crate::shared::ui::widgets::{
     Button, Picker, calendar, color_picker, date_picker, rating, time_picker, wheel,
 };
 
+use super::gallery::{GalleryPage, GesturePage};
 use super::{Descriptor, Repaint};
 use crate::shared::scroll::{REPAINT_MS, Scroller};
 
-/// The page's own controls, plus the families whose index travels in the intent's `value`.
+/// The page's own buttons; every family below names its own slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
 enum Action {
@@ -29,33 +31,10 @@ enum Action {
     Next,
     DateOpen,
     TimeOpen,
-    Calendar = 100,
-    Wheel = 140,
-    Rating = 170,
-    Picker = 180,
-    DialogOk = 200,
-    DialogCancel,
-    DialogPrev,
-    DialogNext,
-    MonthDay = 210,
 }
 
 impl Tag for Action {
-    const ALL: &'static [Self] = &[
-        Self::Prev,
-        Self::Next,
-        Self::DateOpen,
-        Self::TimeOpen,
-        Self::Calendar,
-        Self::Wheel,
-        Self::Rating,
-        Self::Picker,
-        Self::DialogOk,
-        Self::DialogCancel,
-        Self::DialogPrev,
-        Self::DialogNext,
-        Self::MonthDay,
-    ];
+    const ALL: &'static [Self] = &[Self::Prev, Self::Next, Self::DateOpen, Self::TimeOpen];
 
     fn tag(self) -> u16 {
         self as u16
@@ -76,7 +55,7 @@ impl Default for PlannerPage {
     fn default() -> Self {
         let values = PlannerSnapshot::default();
         Self {
-            scroll: Scroller::measured(declare),
+            scroll: Scroller::measured(<Self as super::LocalPage>::view),
             picker_drag: None,
             inline: wheel::Wheel::new(u16::from(values.hour), 24, true),
             dialog: picker::Dialog::new(
@@ -111,7 +90,7 @@ impl PlannerPage {
     }
 
     fn sample_picker(&mut self, layout: &Layout, x: u16, y: u16) {
-        let Some(picker) = layout.rect(Action::Picker.tag()) else {
+        let Some(picker) = layout.rect(color_picker::TAG) else {
             return;
         };
         match color_picker::point_at(picker, i32::from(x), i32::from(y)) {
@@ -125,14 +104,18 @@ impl PlannerPage {
     }
 
     fn tap_tag(&mut self, tag: u16, value: u16) {
-        match Action::from_tag(tag) {
-            Some(Action::Calendar) => {
-                let days = calendar::days_in_month(self.values.year, self.values.month);
-                if value > 0 && value <= u16::from(days) {
-                    self.values.day = value as u8;
-                }
+        if tag == calendar::TAG {
+            let days = calendar::days_in_month(self.values.year, self.values.month);
+            if value > 0 && value <= u16::from(days) {
+                self.values.day = value as u8;
             }
-            Some(Action::Rating) => self.values.rating = value as u8 + 1,
+            return;
+        }
+        if tag == rating::TAG {
+            self.values.rating = value as u8 + 1;
+            return;
+        }
+        match Action::from_tag(tag) {
             Some(Action::Prev) => self.shift_month(-1),
             Some(Action::Next) => self.shift_month(1),
             Some(Action::DateOpen) => {
@@ -148,7 +131,7 @@ impl PlannerPage {
                     self.values.second,
                 );
             }
-            _ => {}
+            None => {}
         }
     }
 
@@ -181,33 +164,167 @@ impl PlannerPage {
     }
 
     fn tap_dialog(&mut self, tag: u16, value: u16) {
-        match Action::from_tag(tag) {
-            Some(Action::DialogOk) => self.commit(),
-            Some(Action::DialogCancel) => self.dialog.cancel(),
-            Some(Action::DialogPrev) => self.dialog.turn(-1),
-            Some(Action::DialogNext) => self.dialog.turn(1),
-            Some(Action::MonthDay) => self.dialog.pick_day(value as u8),
+        match tag {
+            picker::OK => self.commit(),
+            picker::CANCEL => self.dialog.cancel(),
+            picker::PREV => self.dialog.turn(-1),
+            picker::NEXT => self.dialog.turn(1),
+            picker::DAY => self.dialog.pick_day(value as u8),
             _ => {}
         }
     }
 
-    fn dialog_tag(&self, x: i32, y: i32) -> Option<(u16, u16)> {
-        Some(match self.dialog.hit(x, y)? {
-            Hit::Ok => (Action::DialogOk.tag(), 0),
-            Hit::Cancel => (Action::DialogCancel.tag(), 0),
-            Hit::PrevMonth => (Action::DialogPrev.tag(), 0),
-            Hit::NextMonth => (Action::DialogNext.tag(), 0),
-            Hit::Day(day) => (Action::MonthDay.tag(), u16::from(day)),
-        })
+    /// The open dialog owns the panel: its wheels, then its buttons.
+    fn dialog_gesture(&self, op: &InputIntent) -> Option<GalleryIntent> {
+        let at = |y: u16| i16::try_from(y).unwrap_or(i16::MAX);
+        match op.event {
+            InputEvent::Gesture(GestureEvent::Press { id, x, y, .. }) => {
+                let column = self.dialog.column_at(i32::from(x), i32::from(y))?;
+                Some(GalleryIntent::Wheel {
+                    id,
+                    column,
+                    y: at(y),
+                    at_ms: 0,
+                })
+            }
+            InputEvent::Gesture(GestureEvent::Drag { id, y, at_ms, .. }) => {
+                Some(GalleryIntent::Wheel {
+                    id,
+                    column: self.dialog.held(id)?,
+                    y: at(y),
+                    at_ms,
+                })
+            }
+            InputEvent::Gesture(GestureEvent::Tap {
+                id, x, y, at_ms, ..
+            }) => match self.dialog.held(id) {
+                Some(_) => Some(GalleryIntent::WheelEnd {
+                    id,
+                    y: at(y),
+                    at_ms,
+                }),
+                None => {
+                    let (tag, value) = self.dialog.tap(i32::from(x), i32::from(y))?;
+                    Some(GalleryIntent::Tap { tag, value })
+                }
+            },
+            InputEvent::Gesture(GestureEvent::Swipe {
+                id, end_y, at_ms, ..
+            }) => self.dialog.held(id).map(|_| GalleryIntent::WheelEnd {
+                id,
+                y: at(end_y),
+                at_ms,
+            }),
+            _ => None,
+        }
     }
 
-    fn wheel_end_tag(&self, id: u8, y: u16, at_ms: u32) -> Option<GalleryIntent> {
-        let held = self.inline.held(id).is_some() || self.dialog.held(id).is_some();
-        held.then_some(GalleryIntent::WheelEnd {
-            id,
-            y: i16::try_from(y).unwrap_or(i16::MAX),
-            at_ms,
-        })
+    /// The inline wheel: a press picks a column, a held finger moves it, the lift settles it.
+    fn wheel_gesture(&self, op: &InputIntent, target: &Target) -> Option<GalleryIntent> {
+        let at = |y: u16| i16::try_from(y).unwrap_or(i16::MAX);
+        match op.event {
+            InputEvent::Gesture(GestureEvent::Press { id, x, y, .. }) => {
+                let rect = target.control(wheel::TAG)?.rect;
+                let column = wheel::column_at(rect, 1, i32::from(x), i32::from(y))?;
+                Some(GalleryIntent::Wheel {
+                    id,
+                    column,
+                    y: at(y),
+                    at_ms: 0,
+                })
+            }
+            InputEvent::Gesture(GestureEvent::Drag { id, y, at_ms, .. }) => {
+                Some(GalleryIntent::Wheel {
+                    id,
+                    column: self.inline.held(id)?,
+                    y: at(y),
+                    at_ms,
+                })
+            }
+            InputEvent::Gesture(GestureEvent::Tap { id, y, at_ms, .. }) => {
+                self.inline.held(id)?;
+                Some(GalleryIntent::WheelEnd {
+                    id,
+                    y: at(y),
+                    at_ms,
+                })
+            }
+            InputEvent::Gesture(GestureEvent::Swipe {
+                id, end_y, at_ms, ..
+            }) => {
+                self.inline.held(id)?;
+                Some(GalleryIntent::WheelEnd {
+                    id,
+                    y: at(end_y),
+                    at_ms,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// The picker owns this finger until it lifts, so its drags never scroll the page.
+    fn picker_gesture(&self, op: &InputIntent) -> Option<GalleryIntent> {
+        match op.event {
+            InputEvent::Gesture(GestureEvent::Drag { id, x, y, .. })
+                if self.picker_drag == Some(id) =>
+            {
+                Some(GalleryIntent::Point {
+                    id,
+                    tag: color_picker::TAG,
+                    x,
+                    y,
+                })
+            }
+            InputEvent::Gesture(
+                GestureEvent::Tap { id, .. }
+                | GestureEvent::Swipe { id, .. }
+                | GestureEvent::LongPress { id, .. },
+            ) if self.picker_drag == Some(id) => Some(GalleryIntent::Tap {
+                tag: color_picker::TAG,
+                value: 0,
+            }),
+            _ => None,
+        }
+    }
+
+    /// The page's own controls under a fresh finger.
+    fn control_gesture(&self, op: &InputIntent, target: &Target) -> Option<GalleryIntent> {
+        match op.event {
+            InputEvent::Gesture(GestureEvent::Press { id, x, y, .. }) => {
+                target.control(color_picker::TAG)?;
+                Some(GalleryIntent::Point {
+                    id,
+                    tag: color_picker::TAG,
+                    x,
+                    y,
+                })
+            }
+            InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) if !self.scroll.dragging() => {
+                let (x, y) = (i32::from(x), i32::from(y));
+                let hit = target.hit()?;
+                let value = match hit.tag {
+                    calendar::TAG => u16::from(calendar::day_at(
+                        hit.rect,
+                        self.values.year,
+                        self.values.month,
+                        x,
+                        y,
+                    )?),
+                    rating::TAG => u16::from(rating::star_at(hit.rect, 5, x, y)?),
+                    color_picker::TAG => {
+                        color_picker::point_at(hit.rect, x, y)?;
+                        0
+                    }
+                    _ => return None,
+                };
+                Some(GalleryIntent::Tap {
+                    tag: hit.tag,
+                    value,
+                })
+            }
+            _ => None,
+        }
     }
 }
 
@@ -218,13 +335,10 @@ impl super::Service for PlannerPage {
         _state: &mut DeviceState,
         layout: &iot_core::ui::Layout,
     ) -> (Option<Command>, Effects) {
-        let BusinessIntent::Gallery { wire, intent } = intent else {
+        let Some(gallery) = Self::gallery_intent(intent) else {
             return (None, Effects::default());
         };
-        if *wire != PageId::Planner.code() {
-            return (None, Effects::default());
-        }
-        match *intent {
+        match gallery {
             GalleryIntent::Tap { tag, value } => {
                 self.picker_drag = None;
                 if self.dialog.open() == PickerOpen::None {
@@ -233,7 +347,7 @@ impl super::Service for PlannerPage {
                     self.tap_dialog(tag, value);
                 }
             }
-            GalleryIntent::Point { id, tag, x, y } if tag == Action::Picker.tag() => {
+            GalleryIntent::Point { id, tag, x, y } if tag == color_picker::TAG => {
                 self.picker_drag = Some(id);
                 self.sample_picker(layout, x, y);
             }
@@ -242,24 +356,55 @@ impl super::Service for PlannerPage {
                 column,
                 y,
                 at_ms,
-            } => {
-                if self.dialog.open() == PickerOpen::None {
-                    let rect = layout.rect(Action::Wheel.tag()).unwrap_or_default();
+            } => match self.dialog.open() {
+                PickerOpen::None => {
+                    let rect = layout.rect(wheel::TAG).unwrap_or_default();
                     self.inline.step(id, column, rect, y, at_ms);
-                } else {
-                    self.dialog.step(id, column, y, at_ms);
                 }
-            }
+                _ => self.dialog.step(id, column, y, at_ms),
+            },
             GalleryIntent::WheelEnd { id, y, at_ms } => {
                 if !self.dialog.end(id, y, at_ms) {
-                    let rect = layout.rect(Action::Wheel.tag()).unwrap_or_default();
+                    let rect = layout.rect(wheel::TAG).unwrap_or_default();
                     self.inline.end(id, rect, y, at_ms);
                 }
             }
             _ => self.picker_drag = None,
         }
-        self.scroll.apply(*intent);
+        self.scroll.apply(gallery);
         (None, Effects::default())
+    }
+}
+
+impl GalleryPage for PlannerPage {
+    const PAGE: PageId = PageId::Planner;
+
+    fn scroll(&self) -> &Scroller {
+        &self.scroll
+    }
+}
+
+impl GesturePage for PlannerPage {
+    fn modal(&self) -> bool {
+        self.dialog.open() != PickerOpen::None
+    }
+
+    fn held(&self, id: u8) -> bool {
+        self.inline.held(id).is_some() || self.picker_drag == Some(id)
+    }
+
+    fn modal_bind(&self, op: &InputIntent, _target: &Target) -> Option<GalleryIntent> {
+        self.dialog_gesture(op)
+    }
+
+    fn held_bind(&self, op: &InputIntent, target: &Target) -> Option<GalleryIntent> {
+        self.wheel_gesture(op, target)
+            .or_else(|| self.picker_gesture(op))
+    }
+
+    fn fresh_bind(&self, op: &InputIntent, target: &Target) -> Option<GalleryIntent> {
+        self.wheel_gesture(op, target)
+            .or_else(|| self.control_gesture(op, target))
     }
 }
 
@@ -270,139 +415,7 @@ impl super::LocalPage for PlannerPage {
         _state: &DeviceState,
         layout: &Layout,
     ) -> Option<BusinessIntent> {
-        let gallery = |intent| {
-            Some(BusinessIntent::Gallery {
-                wire: PageId::Planner.code(),
-                intent,
-            })
-        };
-        let wheel = |id: u8, column: u8, y: u16, at_ms: u32| GalleryIntent::Wheel {
-            id,
-            column,
-            y: i16::try_from(y).unwrap_or(i16::MAX),
-            at_ms,
-        };
-        if self.dialog.open() != PickerOpen::None {
-            match op.event {
-                InputEvent::Gesture(GestureEvent::Press { id, x, y }) => {
-                    let column = self.dialog.column_at(i32::from(x), i32::from(y))?;
-                    return gallery(wheel(id, column, y, 0));
-                }
-                InputEvent::Gesture(GestureEvent::Drag { id, y, at_ms, .. }) => {
-                    let column = self.dialog.held(id)?;
-                    return gallery(wheel(id, column, y, at_ms));
-                }
-                InputEvent::Gesture(GestureEvent::Tap {
-                    id, x, y, at_ms, ..
-                }) => {
-                    if self.dialog.held(id).is_some() {
-                        return self.wheel_end_tag(id, y, at_ms).and_then(gallery);
-                    }
-                    return self
-                        .dialog_tag(i32::from(x), i32::from(y))
-                        .and_then(|(tag, value)| gallery(GalleryIntent::Tap { tag, value }));
-                }
-                InputEvent::Gesture(GestureEvent::Swipe {
-                    id, end_y, at_ms, ..
-                }) => {
-                    if self.dialog.held(id).is_some() {
-                        return self.wheel_end_tag(id, end_y, at_ms).and_then(gallery);
-                    }
-                    return None;
-                }
-                _ => {}
-            }
-        }
-        if let Some(grab) = self.inline.grab() {
-            match op.event {
-                InputEvent::Gesture(GestureEvent::Drag { id, y, at_ms, .. }) if grab.id == id => {
-                    return gallery(wheel(id, grab.column, y, at_ms));
-                }
-                InputEvent::Gesture(GestureEvent::Tap { id, y, at_ms, .. }) if grab.id == id => {
-                    return self.wheel_end_tag(id, y, at_ms).and_then(gallery);
-                }
-                InputEvent::Gesture(GestureEvent::Swipe {
-                    id, end_y, at_ms, ..
-                }) if grab.id == id => {
-                    return self.wheel_end_tag(id, end_y, at_ms).and_then(gallery);
-                }
-                _ => {}
-            }
-        }
-        match op.event {
-            InputEvent::Gesture(GestureEvent::Press { id, x, y }) => {
-                if let Some(hit) = layout.hit(i32::from(x), i32::from(y)) {
-                    if hit.tag == Action::Wheel.tag() {
-                        let column = wheel::column_at(hit.rect, 1, i32::from(x), i32::from(y))?;
-                        return gallery(GalleryIntent::Wheel {
-                            id,
-                            column,
-                            y: i16::try_from(y).unwrap_or(i16::MAX),
-                            at_ms: 0,
-                        });
-                    }
-                    if hit.tag == Action::Picker.tag() {
-                        return gallery(GalleryIntent::Point {
-                            id,
-                            tag: Action::Picker.tag(),
-                            x,
-                            y,
-                        });
-                    }
-                }
-            }
-            InputEvent::Gesture(GestureEvent::Drag { id, x, y, .. }) => {
-                if self.picker_drag == Some(id) {
-                    return gallery(GalleryIntent::Point {
-                        id,
-                        tag: Action::Picker.tag(),
-                        x,
-                        y,
-                    });
-                }
-            }
-            InputEvent::Gesture(GestureEvent::Tap { id, .. })
-            | InputEvent::Gesture(GestureEvent::Swipe { id, .. })
-            | InputEvent::Gesture(GestureEvent::LongPress { id, .. })
-                if self.picker_drag == Some(id) =>
-            {
-                return gallery(GalleryIntent::Tap {
-                    tag: Action::Picker.tag(),
-                    value: 0,
-                });
-            }
-            _ => {}
-        }
-        if let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event
-            && !self.scroll.dragging()
-            && let Some(hit) = layout.hit(i32::from(x), i32::from(y))
-        {
-            let (x, y) = (i32::from(x), i32::from(y));
-            if hit.tag == Action::Calendar.tag()
-                && let Some(day) =
-                    calendar::day_at(hit.rect, self.values.year, self.values.month, x, y)
-            {
-                return gallery(GalleryIntent::Tap {
-                    tag: hit.tag,
-                    value: u16::from(day),
-                });
-            }
-            if hit.tag == Action::Rating.tag()
-                && let Some(star) = rating::star_at(hit.rect, 5, x, y)
-            {
-                return gallery(GalleryIntent::Tap {
-                    tag: hit.tag,
-                    value: u16::from(star),
-                });
-            }
-            if hit.tag == Action::Picker.tag() && color_picker::point_at(hit.rect, x, y).is_some() {
-                return gallery(GalleryIntent::Tap {
-                    tag: hit.tag,
-                    value: 0,
-                });
-            }
-        }
-        self.scroll.bind(op, PageId::Planner.code(), layout)
+        self.route(op, &Target::new(layout, &op.event))
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -410,7 +423,73 @@ impl super::LocalPage for PlannerPage {
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-        declare(snapshot, ui);
+        let lang = snapshot.lang;
+        let w = snapshot.pages.planner;
+        let theme = *Theme::of(snapshot.theme);
+        let mut date = [0u8; 12];
+        let mut time = [0u8; 10];
+        page::body(ui, |ui| {
+            page::title(ui, Msg::PlannerTitle.bytes(lang));
+            page::scroller(ui, w.area, |ui| {
+                page::caption(ui, Msg::CapCalendar.bytes(lang), &theme);
+                ui.row(Style::new().gap(theme.gap), |ui| {
+                    ui.add(
+                        Button::new(Msg::PrevMonth.bytes(lang))
+                            .width((CONTENT_W - theme.gap) / 2)
+                            .tag(Action::Prev.tag()),
+                    );
+                    ui.add(
+                        Button::new(Msg::NextMonth.bytes(lang))
+                            .width((CONTENT_W - theme.gap) / 2)
+                            .tag(Action::Next.tag()),
+                    );
+                });
+                ui.add(
+                    calendar::Calendar::new(calendar::TAG, w.year, w.month, w.day).width(CONTENT_W),
+                );
+                page::caption(ui, Msg::CapTimePicker.bytes(lang), &theme);
+                ui.add(wheel::HourWheel::new(
+                    wheel::TAG,
+                    w.inline,
+                    time_picker::HOUR_LABELS,
+                ));
+                page::caption(ui, Msg::CapDatetime.bytes(lang), &theme);
+                ui.row(Style::new().gap(theme.gap), |ui| {
+                    ui.add(
+                        Button::new(Msg::Date.bytes(lang))
+                            .width((CONTENT_W - theme.gap) / 2)
+                            .tag(Action::DateOpen.tag()),
+                    );
+                    ui.add(
+                        Button::new(Msg::Time.bytes(lang))
+                            .width((CONTENT_W - theme.gap) / 2)
+                            .tag(Action::TimeOpen.tag()),
+                    );
+                });
+                page::reading(
+                    ui,
+                    Msg::Date.bytes(lang),
+                    fmt::date(w.year, w.month, w.day, &mut date),
+                );
+                page::reading(
+                    ui,
+                    Msg::Time.bytes(lang),
+                    fmt::time(w.hour, w.minute, w.second, &mut time),
+                );
+                page::caption(ui, Msg::CapRating.bytes(lang), &theme);
+                ui.add(rating::Stars::new(rating::TAG, 5, w.rating));
+                page::caption(ui, Msg::CapColorPicker.bytes(lang), &theme);
+                ui.add(color_picker::Swatch::new(
+                    color_picker::TAG,
+                    Picker {
+                        hue: w.hue,
+                        sat: w.sat,
+                        val: w.val,
+                    },
+                ));
+            });
+        });
+        w.dialog.declare(ui, OVERLAY, snapshot.lang);
     }
 
     fn descriptor() -> Descriptor {
@@ -434,77 +513,6 @@ impl super::LocalPage for PlannerPage {
     fn scroller_mut(&mut self) -> Option<&mut Scroller> {
         Some(&mut self.scroll)
     }
-}
-
-fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-    let lang = snapshot.lang;
-    let w = snapshot.pages.planner;
-    let theme = *Theme::of(snapshot.theme);
-    let mut date = [0u8; 12];
-    let mut time = [0u8; 10];
-    page::body(ui, |ui| {
-        page::title(ui, Msg::PlannerTitle.bytes(lang));
-        page::scroller(ui, w.area, |ui| {
-            page::caption(ui, Msg::CapCalendar.bytes(lang), &theme);
-            ui.row(Style::new().gap(theme.gap), |ui| {
-                ui.add(
-                    Button::new(Msg::PrevMonth.bytes(lang))
-                        .width((CONTENT_W - theme.gap) / 2)
-                        .tag(Action::Prev.tag()),
-                );
-                ui.add(
-                    Button::new(Msg::NextMonth.bytes(lang))
-                        .width((CONTENT_W - theme.gap) / 2)
-                        .tag(Action::Next.tag()),
-                );
-            });
-            ui.add(
-                calendar::Calendar::new(Action::Calendar.tag(), w.year, w.month, w.day)
-                    .width(CONTENT_W),
-            );
-            page::caption(ui, Msg::CapTimePicker.bytes(lang), &theme);
-            ui.add(wheel::HourWheel::new(
-                Action::Wheel.tag(),
-                w.inline,
-                time_picker::HOUR_LABELS,
-            ));
-            page::caption(ui, Msg::CapDatetime.bytes(lang), &theme);
-            ui.row(Style::new().gap(theme.gap), |ui| {
-                ui.add(
-                    Button::new(Msg::Date.bytes(lang))
-                        .width((CONTENT_W - theme.gap) / 2)
-                        .tag(Action::DateOpen.tag()),
-                );
-                ui.add(
-                    Button::new(Msg::Time.bytes(lang))
-                        .width((CONTENT_W - theme.gap) / 2)
-                        .tag(Action::TimeOpen.tag()),
-                );
-            });
-            page::reading(
-                ui,
-                Msg::Date.bytes(lang),
-                fmt::date(w.year, w.month, w.day, &mut date),
-            );
-            page::reading(
-                ui,
-                Msg::Time.bytes(lang),
-                fmt::time(w.hour, w.minute, w.second, &mut time),
-            );
-            page::caption(ui, Msg::CapRating.bytes(lang), &theme);
-            ui.add(rating::Stars::new(Action::Rating.tag(), 5, w.rating));
-            page::caption(ui, Msg::CapColorPicker.bytes(lang), &theme);
-            ui.add(color_picker::Swatch::new(
-                Action::Picker.tag(),
-                Picker {
-                    hue: w.hue,
-                    sat: w.sat,
-                    val: w.val,
-                },
-            ));
-        });
-    });
-    w.dialog.declare(ui, OVERLAY, snapshot.lang);
 }
 
 #[cfg(test)]
@@ -641,12 +649,12 @@ mod tests {
         let expected: Vec<u16> = [
             Action::Prev.tag(),
             Action::Next.tag(),
-            Action::Calendar.tag(),
-            Action::Wheel.tag(),
+            calendar::TAG,
+            wheel::TAG,
             Action::DateOpen.tag(),
             Action::TimeOpen.tag(),
-            Action::Rating.tag(),
-            Action::Picker.tag(),
+            rating::TAG,
+            color_picker::TAG,
         ]
         .to_vec();
         assert_eq!(drawn, expected);
@@ -670,10 +678,10 @@ mod tests {
     fn a_tap_on_the_grid_picks_the_day_it_covers() {
         let mut page = PlannerPage::default();
         let area = page.scroll.area();
-        let calendar = layout(&page).rect(Action::Calendar.tag()).expect("a grid");
+        let calendar = layout(&page).rect(calendar::TAG).expect("a grid");
         let target = calendar.y + calendar.h / 2 - (area.rect.y + area.rect.h / 2);
         page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
-        let calendar = layout(&page).rect(Action::Calendar.tag()).expect("a grid");
+        let calendar = layout(&page).rect(calendar::TAG).expect("a grid");
         let index = u8::try_from(
             i32::from(calendar::first_weekday(page.values.year, page.values.month)) + 14,
         )
@@ -691,10 +699,10 @@ mod tests {
     fn a_tap_on_the_inline_wheel_picks_its_row() {
         let mut page = PlannerPage::default();
         let area = page.scroll.area();
-        let wheel = layout(&page).rect(Action::Wheel.tag()).expect("a wheel");
+        let wheel = layout(&page).rect(wheel::TAG).expect("a wheel");
         let target = wheel.y + wheel.h / 2 - (area.rect.y + area.rect.h / 2);
         page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
-        let wheel = layout(&page).rect(Action::Wheel.tag()).expect("a wheel");
+        let wheel = layout(&page).rect(wheel::TAG).expect("a wheel");
         let m = wheel::metrics(wheel);
         let x = u16::try_from(wheel.x + wheel.w / 2).unwrap();
         let y = u16::try_from(m.centre + i32::from(m.row_h)).unwrap();
@@ -706,10 +714,10 @@ mod tests {
     fn a_swipe_on_the_inline_wheel_keeps_the_rows_it_crossed() {
         let mut page = PlannerPage::default();
         let area = page.scroll.area();
-        let wheel = layout(&page).rect(Action::Wheel.tag()).expect("a wheel");
+        let wheel = layout(&page).rect(wheel::TAG).expect("a wheel");
         let target = wheel.y + wheel.h / 2 - (area.rect.y + area.rect.h / 2);
         page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
-        let wheel = layout(&page).rect(Action::Wheel.tag()).expect("a wheel");
+        let wheel = layout(&page).rect(wheel::TAG).expect("a wheel");
         let m = wheel::metrics(wheel);
         let x = u16::try_from(wheel.x + wheel.w / 2).unwrap();
         let start = u16::try_from(m.centre).unwrap();
@@ -726,12 +734,12 @@ mod tests {
         let mut first = FramePrint::new();
         {
             let mut ui = headless();
-            declare(before, &mut ui);
+            PlannerPage::view(before, &mut ui);
             ui.paint_measured(tight, &mut first, Source::Full, FrameDamage::NONE);
         }
         let mut next = FramePrint::new();
         let mut ui = headless();
-        declare(after, &mut ui);
+        PlannerPage::view(after, &mut ui);
         let mut probe = next;
         ui.paint_measured(tight, &mut probe, Source::Full, FrameDamage::NONE);
         assert!(
@@ -739,7 +747,7 @@ mod tests {
             "no fingerprint moved"
         );
         let mut ui = headless();
-        declare(after, &mut ui);
+        PlannerPage::view(after, &mut ui);
         ui.paint_measured(
             tight,
             &mut next,
@@ -859,7 +867,7 @@ mod tests {
         let end = u16::try_from(m.centre).unwrap();
         press_drag_swipe(&mut page, x, start, end);
         assert_eq!(page.dialog.date().1, 12, "one row up from November");
-        tap(&mut page, Action::DialogOk.tag());
+        tap(&mut page, picker::OK);
         assert_eq!(page.values.month, 12, "OK commits the date");
     }
 
@@ -876,16 +884,16 @@ mod tests {
         press_drag_swipe(&mut page, x, start, end);
         assert_eq!(page.dialog.time().1, 6, "one row up from five");
         assert_eq!(page.snapshot().dialog.time.wheels[1].index(), 6);
-        tap(&mut page, Action::DialogOk.tag());
+        tap(&mut page, picker::OK);
         assert_eq!(page.values.minute, 6, "OK commits the wheel");
     }
 
     #[test]
     fn the_stars_and_the_month_buttons_change_their_values() {
         let mut page = PlannerPage::default();
-        tap_at(&mut page, Action::Rating.tag(), 2);
+        tap_at(&mut page, rating::TAG, 2);
         assert_eq!(page.values.rating, 3);
-        tap_at(&mut page, Action::Rating.tag(), 4);
+        tap_at(&mut page, rating::TAG, 4);
         assert_eq!(page.values.rating, 5);
     }
 
@@ -905,7 +913,7 @@ mod tests {
         let y = u16::try_from(m.centre + i32::from(m.row_h)).unwrap();
         press_and_tap(&mut page, x, y);
         assert_eq!(page.dialog.date().1, 12, "the month wheel turned once");
-        tap(&mut page, Action::DialogOk.tag());
+        tap(&mut page, picker::OK);
         assert_eq!(page.dialog.open(), PickerOpen::None);
         assert_eq!(page.values.month, 12);
     }
@@ -923,7 +931,7 @@ mod tests {
         let y = u16::try_from(m.centre + i32::from(m.row_h)).unwrap();
         press_and_tap(&mut page, x, y);
         assert_eq!(page.dialog.time().1, 6);
-        tap(&mut page, Action::DialogCancel.tag());
+        tap(&mut page, picker::CANCEL);
         assert_eq!(page.dialog.open(), PickerOpen::None);
         assert_eq!((page.values.minute, page.values.second), before);
     }
@@ -932,11 +940,10 @@ mod tests {
     fn a_picker_press_paints_and_its_drag_does_not_scroll() {
         let mut page = PlannerPage::default();
         let area = page.scroll.area();
-        let picker = layout(&page).rect(Action::Picker.tag()).expect("a picker");
+        let picker = layout(&page).rect(color_picker::TAG).expect("a picker");
         let target = picker.y + picker.h / 2 - (area.rect.y + area.rect.h / 2);
         page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
-        let square =
-            color_picker::square(layout(&page).rect(Action::Picker.tag()).expect("a picker"));
+        let square = color_picker::square(layout(&page).rect(color_picker::TAG).expect("a picker"));
         let (x, y) = (
             u16::try_from(square.right() - 1).unwrap(),
             u16::try_from(square.bottom() - 1).unwrap(),

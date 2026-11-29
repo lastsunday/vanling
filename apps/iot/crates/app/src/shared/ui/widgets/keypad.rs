@@ -7,6 +7,9 @@ use crate::shared::ui::theme::Theme;
 
 pub const KEYS: [&[u8; 3]; 4] = [b"123", b"456", b"789", b"*0#"];
 
+/// The pad's slot in the laid-out declaration.
+pub const TAG: u16 = 95;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Keypad {
     pub pressed: Option<u8>,

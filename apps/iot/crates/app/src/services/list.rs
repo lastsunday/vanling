@@ -1,7 +1,7 @@
 //! The feed demo: one list that pulls to refresh, reaches its end to load more, and slides a
 //! row left to delete it. The data is a stub: the component under test owns the edges.
 
-use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
+use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::panel::PANEL_COLUMNS;
 use iot_core::ui::{Rect, Style, Ui};
 
@@ -12,7 +12,7 @@ use crate::shared::page;
 use crate::shared::snapshot::{FrameSnapshot, ListSnapshot, PageSnapshot, ScrollAreaView};
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::feed::{self, Edge, Feed, Row, Source};
-use crate::shared::ui::scroll::{BAR, Drag, STEP_LINES, ScrollConfig, fling_speed};
+use crate::shared::ui::scroll::{BAR, Drag, ScrollConfig, swipe_lines};
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::REVEAL_MAX;
 
@@ -381,11 +381,7 @@ impl super::LocalPage for ListPage {
                 at_ms,
                 ..
             }) => {
-                let (lines, speed) = match direction {
-                    SwipeDirection::Up => (STEP_LINES, fling_speed(distance_px, held_ms)),
-                    SwipeDirection::Down => (-STEP_LINES, fling_speed(distance_px, held_ms)),
-                    _ => (0, 0),
-                };
+                let (lines, speed) = swipe_lines(direction, distance_px, held_ms);
                 list(ListIntent::Release {
                     id,
                     x,
@@ -481,6 +477,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
 mod tests {
     use super::*;
     use crate::shared::ui::feed::{More, Refresh};
+    use crate::shared::ui::scroll::STEP_LINES;
 
     #[test]
     fn the_feed_starts_with_one_page() {

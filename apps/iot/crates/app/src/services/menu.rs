@@ -1,6 +1,6 @@
 //! The Menu page: every page the board can back, grouped by what it demonstrates, three to a row.
 
-use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
+use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::panel::TOUCH_MIN;
 use iot_core::ui::{Layout, Length, Style, ThemeId, Ui};
 
@@ -10,7 +10,7 @@ use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page;
 use crate::shared::route::PageId;
 use crate::shared::snapshot::{FrameSnapshot, MenuSnapshot, PageSnapshot};
-use crate::shared::ui::scroll::{DRAG_SLOP, Drag, Press, STEP_LINES, fling_speed, lift};
+use crate::shared::ui::scroll::{DRAG_SLOP, Drag, Press, lift, swipe_lines};
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::theme::Theme;
@@ -110,7 +110,7 @@ pub struct MenuPage {
 impl Default for MenuPage {
     fn default() -> Self {
         Self {
-            scroll: Scroller::measured(declare),
+            scroll: Scroller::measured(<Self as super::LocalPage>::view),
             drag: None,
             press: None,
         }
@@ -281,11 +281,7 @@ impl super::LocalPage for MenuPage {
                 at_ms,
                 ..
             }) => {
-                let (lines, speed) = match direction {
-                    SwipeDirection::Up => (STEP_LINES, fling_speed(distance_px, held_ms)),
-                    SwipeDirection::Down => (-STEP_LINES, fling_speed(distance_px, held_ms)),
-                    _ => (0, 0),
-                };
+                let (lines, speed) = swipe_lines(direction, distance_px, held_ms);
                 let area = tracked.or_else(|| area(x, y))?;
                 Some(BusinessIntent::Menu(MenuIntent::Release {
                     id,

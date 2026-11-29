@@ -9,7 +9,7 @@ pub use self::keyboard::{CHARS, Cycling, Key, Layer, MAX_CANDIDATES, MULTITAP_WI
 
 use crate::shared::i18n::Lang;
 use crate::shared::ui::tag::Tag;
-use iot_core::drivers::input::{ClickPattern, InputEvent, SwipeDirection};
+use iot_core::drivers::input::{ClickPattern, GestureEvent, InputEvent, SwipeDirection};
 use iot_core::drivers::network::{AccessPoint, LinkStatus, Ssid};
 use iot_core::ui::ThemeId;
 
@@ -44,6 +44,20 @@ impl InputIntent {
         match self.event {
             InputEvent::Button(_) => self.source,
             _ => 0,
+        }
+    }
+
+    /// The finger this event carries, when it carries one.
+    pub const fn id(&self) -> Option<u8> {
+        match self.event {
+            InputEvent::Gesture(
+                GestureEvent::Press { id, .. }
+                | GestureEvent::Drag { id, .. }
+                | GestureEvent::Tap { id, .. }
+                | GestureEvent::Swipe { id, .. }
+                | GestureEvent::LongPress { id, .. },
+            ) => Some(id),
+            _ => None,
         }
     }
 }

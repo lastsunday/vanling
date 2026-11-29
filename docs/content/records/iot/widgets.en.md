@@ -1,12 +1,12 @@
 +++
 title = "Advanced widgets and Feed"
-description = "25 advanced widgets, one Feed and four galleries are in place: 677 host tests, 32 golden rows, an S3 main stack of 94,232 B (peak 15,016 B), images of 1,980,992 / 1,763,328 B, both flashed and booting."
+description = "25 advanced widgets, one Feed and six galleries are in place: 677 host tests, 32 golden rows, an S3 main stack of 94,232 B (peak 40,488 B), images of 1,950,608 / 1,745,376 B, both flashed and booting."
 weight = 70
 sort_by = "weight"
 
 [extra]
-source_file_hash = "be97f7d7dbf0a7af6008a8800911476d87d816d1"
-translated_at = "2026-11-28T03:24:49Z"
+source_file_hash = "f8184fd87b8d44bcbb22d17e0ad1464cc04468dd"
+translated_at = "2026-11-29T00:00:00Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -272,3 +272,26 @@ The `GalleryIntent` wire shape is unchanged and `area` did not come back; `bind`
 | Images | S3 **1,980,992 / 6,291,456 B** (31.49%); C6 **1,763,328 / 6,291,456 B** (28.03%) |
 | S3 main stack | `nm`: `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd26f8 = 94,232 B`; serial `[DISPLAY] stack peak 15016 B of 94232 B` |
 | Flashing | One write each to S3 `/dev/cu.usbmodem1442301` and C6 `/dev/cu.usbmodem14201`; both serial logs print `this boot is healthy` |
+
+## Input ownership: component tags, `Target` and one dispatch (2026-11-29)
+
+- **Problem**: the six gallery pages each wrote the same order — an overlay takes the tap first, a finger already owned by a control goes next, and only an unclaimed event asks the scroll box — so a page's `bind` spelled the order again and a change meant editing six files. A widget family's tag also lived in the page: each family took one `Action` variant, the page turned a point into `(tag, value)`, and the component only knew its rectangle.
+- **Order**: `GesturePage::route` in `services/gallery.rs` dispatches on `Stage`: `Modal` (an overlay owns the panel) → `Held` (a finger already belongs to a control) → `Fresh` (ask `fresh_bind`, fall to `Scroller::bind` only on a miss). `Held` never falls through to the scroll box, so a drag's lift is not also read as a scroll; a `Fresh` page guards with `!scroll.dragging()` so the lift after a drag picks nothing. A page's `bind` is just `self.route(op, &Target::new(layout, &op.event))`.
+- **Pre-hit**: `shared/ui/target.rs` hits the `Layout` once at the input boundary. `Press` / `Tap` carry a point, so they are hit before the page sees them and the result travels down; `Drag` / `Swipe` carry only a finger, because the hit already belongs to the owner. `Target::control(tag)` yields a `Hit` only when that control is the one under the point, so a page no longer reads a rectangle and checks containment itself.
+- **Tags belong to components**: `table` / `chart` / `gauge` / `heatmap` / `pager` / `carousel` / `dots` / `reorderable_list` / `keypad` / `keyboard` / `picker` / `dialog` / `popup_menu` / `sheet` / `tree_view` / `timeline` each export `TAG` (plus `CARD` / `ROW` / `ITEM` / `OK` / `CANCEL` / `PREV` / `NEXT` / `DAY`) and the function that turns a point into `(tag, value)`. A page's `Action` therefore holds only the buttons it draws itself: `planner` 4, `data` 6, `advanced` 13, `extended` 7, `feedback` 4, and `records` none at all.
+- **Not done**: a `Control` table / retained component registry. It needs stateful components and the page to hand out `&mut` slices, while components today are stateless declarations over page-owned records; a registry would rework the `Ui` lifetime, the `&mut` split and the eight-cell painter side table to save one `match` per page. The safety net is each page's explicit `tags()` list test: a repeat within a page fails `assert_eq!(drawn, expected)`, and a repeat across pages is separated by the `Layout`'s page stamp.
+- **Unchanged**: the `GalleryIntent` wire shape, the `area` field, `text`'s two regions plus width pass, `list` / `Feed` virtual rows, the 32 golden rows and both `Planner` fingerprints.
+
+### Measurements (2026-11-29)
+
+| Item | Result |
+| --- | --- |
+| Host tests | `moon run iot:test`: core **594** + `aec_erle` **10** + app **677**, 0 failed |
+| Format / lint | `cargo fmt --all -- --check` clean; `cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` passes (the four existing `--all-targets` warnings remain in untouched `i18n/lang.rs`, `render/engine/test_support.rs`, `render/screen/painter.rs` and `services/tests.rs`) |
+| Target checks | `moon run iot:check-host` / `check-s3` / `check-c6` all pass |
+| Golden | Not re-recorded: the 32 rows' pixels and both `Planner` fingerprints are unchanged |
+| Images | S3 **1,950,608 / 6,291,456 B** (31.00%); C6 **1,745,376 / 6,291,456 B** (27.74%) |
+| S3 main stack | `nm`: `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd26f8 = 94,232 B`, **36,888 B** left above the 57,344 B floor; serial `main stack 94232 B`, this boot's peak **40,488 B** |
+| Flashing | One write each to S3 `/dev/cu.usbmodem1442301` and C6 `/dev/cu.usbmodem14201`; both serial logs print `this boot is healthy` |
+
+The peak is higher than the previous record's 15,016 B: `Scroller::measured` runs one headless layout per page at construction (a `Ui` of about 13 KB plus the page's `view` locals), and the peak is the maximum over the whole boot. A/B measurement: a separate tree at HEAD (`356b74ed`, which has `measured` but not this round) flashed to the same S3 also peaks at **40,488 B**, so this round does not change it; 40,488 B is still below the 57,344 B main-stack floor, with 53,744 B to spare.

@@ -1,7 +1,7 @@
 //! The basic-widgets page: every UI component grouped under headings, the whole gallery in one
 //! scroll box. Controls that can hold a value keep it in this page, not in the device state.
 
-use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
+use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, NodeId, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
@@ -11,7 +11,7 @@ use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, WidgetsSnapshot};
 use crate::shared::ui::keyboard;
 use crate::shared::ui::keyboard::FIELD_BYTES;
-use crate::shared::ui::scroll::{DRAG_SLOP, Drag, Press, STEP_LINES, fling_speed, lift};
+use crate::shared::ui::scroll::{DRAG_SLOP, Drag, Press, lift, swipe_lines};
 use crate::shared::ui::slot::Slot;
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
@@ -300,11 +300,7 @@ impl super::LocalPage for WidgetsPage {
                 at_ms,
                 ..
             }) => {
-                let (lines, speed) = match direction {
-                    SwipeDirection::Up => (STEP_LINES, fling_speed(distance_px, held_ms)),
-                    SwipeDirection::Down => (-STEP_LINES, fling_speed(distance_px, held_ms)),
-                    _ => (0, 0),
-                };
+                let (lines, speed) = swipe_lines(direction, distance_px, held_ms);
                 let area = tracked.or_else(|| area(x, y))?;
                 Some(BusinessIntent::Widgets(WidgetsIntent::Release {
                     id,
@@ -554,7 +550,7 @@ mod tests {
     use crate::shared::route::PageId;
     use crate::shared::surface::{finish, headless};
     use alloc::vec::Vec;
-    use iot_core::drivers::input::{RawPoint, TouchContinuity, TouchGestures};
+    use iot_core::drivers::input::{RawPoint, SwipeDirection, TouchContinuity, TouchGestures};
     use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
     use iot_core::ui::{Layout, PX};
 

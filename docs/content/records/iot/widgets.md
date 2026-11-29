@@ -1,6 +1,6 @@
 +++
 title = "高级组件与 Feed"
-description = "25 个高级组件、一条 Feed 与四个画廊已落地：host 677 条测试、32 行黄金图，S3 主栈 94,232 B（峰值 15,016 B），镜像 1,980,992 / 1,763,328 B 并已烧进两块板。"
+description = "25 个高级组件、一条 Feed 与六个画廊已落地：host 677 条测试、32 行黄金图，S3 主栈 94,232 B（峰值 40,488 B），镜像 1,950,608 / 1,745,376 B 并已烧进两块板。"
 weight = 70
 sort_by = "weight"
 +++
@@ -272,3 +272,26 @@ custom 槽用量：`Extended` 6 个（键盘/键格、表格、图表、仪表�
 | 镜像 | S3 **1,980,992 / 6,291,456 B**（31.49%）；C6 **1,763,328 / 6,291,456 B**（28.03%） |
 | S3 主栈 | `nm`：`_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd26f8 = 94,232 B`；串口 `[DISPLAY] stack peak 15016 B of 94232 B` |
 | 烧录 | S3 `/dev/cu.usbmodem1442301`、C6 `/dev/cu.usbmodem14201` 各烧一次，两边串口都印 `this boot is healthy` |
+
+## 输入归属：组件自己的 tag、`Target` 与一次分派（2026-11-29）
+
+- **问题**：六个画廊页各写一遍同一套顺序——浮层先收 Tap、被按住的手势先归控件、没认领才问滚动框——每页的 `bind` 都重排一次，改一处顺序要动六份。控件族的 tag 也留在页面：每个族在 `Action` 里占一个变体，页面的 `match` 把坐标翻成 `(tag, value)`，组件自己只知道矩形。
+- **顺序**：`services/gallery.rs` 的 `GesturePage::route` 按 `Stage` 分派：`Modal`（浮层占满面板）→ `Held`（某根手指已归某个控件）→ `Fresh`（先问 `fresh_bind`，没认领才落到 `Scroller::bind`）。`Held` 不落到滚动，拖动中的抬手不会同时被读成滚动；`Fresh` 的页用 `!scroll.dragging()` 挡住拖动后的抬手。页面 `bind` 只剩 `self.route(op, &Target::new(layout, &op.event))`。
+- **预命中**：`shared/ui/target.rs` 的 `Target` 在输入边界把 `Layout` 命中一次。`Press` / `Tap` 带点，所以进页面前就 `layout.hit` 并随事件下传；`Drag` / `Swipe` 只带手指，命中已归认领者。`Target::control(tag)` 只在自己那格命中时给出 `Hit`，页面不再先取矩形再判包含。
+- **tag 归组件**：`table` / `chart` / `gauge` / `heatmap` / `pager` / `carousel` / `dots` / `reorderable_list` / `keypad` / `keyboard` / `picker` / `dialog` / `popup_menu` / `sheet` / `tree_view` / `timeline` 各自导出 `TAG`（以及 `CARD` / `ROW` / `ITEM` / `OK` / `CANCEL` / `PREV` / `NEXT` / `DAY`）与把坐标翻成 `(tag, value)` 的函数。页面的 `Action` 因此只剩它自己画的按钮：`planner` 4 项、`data` 6 项、`advanced` 13 项、`extended` 7 项、`feedback` 4 项，`records` 一项都不剩。
+- **没做**：`Control` 表 / 常驻组件注册表。它要求组件持状态、页面交出 `&mut` 分片，而现在的组件都是无状态声明 + 页面持有记录；改成注册表会把 `Ui` 的生命周期、`&mut` 拆分和 8 格 painter 侧表一起翻新，收益只是省掉每页一个 `match`。安全网是每页一份显式的 `tags()` 清单测试：同页重号会让 `assert_eq!(drawn, expected)` 失败，跨页重号由 `Layout` 的页戳隔开。
+- **不变**：`GalleryIntent` 的 wire 形状、`area` 字段、`text` 的两区 + 宽度一遍、`list` / `Feed` 的虚拟行、32 行黄金图与两条 `Planner` 指纹。
+
+### 实测（2026-11-29）
+
+| 项 | 结果 |
+| --- | --- |
+| host 测试 | `moon run iot:test`：core **594** + `aec_erle` **10** + app **677**，0 failed |
+| 格式 / lint | `cargo fmt --all -- --check` 无输出；`cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` 通过（`--all-targets` 的 4 条既有告警仍在未改动的 `i18n/lang.rs`、`render/engine/test_support.rs`、`render/screen/painter.rs`、`services/tests.rs`） |
+| 目标检查 | `moon run iot:check-host` / `check-s3` / `check-c6` 全部通过 |
+| 黄金图 | 未重录：32 行像素与两条 `Planner` 指纹不变 |
+| 镜像 | S3 **1,950,608 / 6,291,456 B**（31.00%）；C6 **1,745,376 / 6,291,456 B**（27.74%） |
+| S3 主栈 | `nm`：`_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd26f8 = 94,232 B`，扣掉 57,344 B 底座余 **36,888 B**；串口 `main stack 94232 B`，本次启动峰值 **40,488 B** |
+| 烧录 | S3 `/dev/cu.usbmodem1442301`、C6 `/dev/cu.usbmodem14201` 各烧一次，两边串口都印 `this boot is healthy` |
+
+峰值比上一条记录的 15,016 B 高：`Scroller::measured` 在每页构造时跑一次 headless 布局（`Ui` 约 13 KB 加页面的 `view` 局部），峰值取整个启动过程的最大值。A/B 实测：把 HEAD（`356b74ed`，已含 `measured`、不含本轮改动）单独建树烧进同一块 S3，峰值同样是 **40,488 B**，本轮没有改变它；40,488 B 仍低于 57,344 B 的主栈下限，余量 53,744 B。

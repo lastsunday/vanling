@@ -8,6 +8,10 @@ use crate::shared::ui::theme::Theme;
 
 pub const PROGRESS_H: i16 = 3;
 
+/// The carousel's slot in the laid-out declaration, and the card a tap picks.
+pub const TAG: u16 = 42;
+pub const CARD: u16 = 43;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Carousel<'a> {
     pub cards: &'a [Card<'a>],
@@ -26,6 +30,11 @@ pub fn body(rect: Rect) -> Rect {
         rect.w,
         (rect.h - i32::from(PROGRESS_H)).max(1),
     )
+}
+
+/// The card a tap asks for, as the intent's `(tag, value)`.
+pub fn tap(rect: Rect, index: u8, count: u8, x: i32, y: i32) -> Option<(u16, u16)> {
+    super::pager::page_at(body(rect), index, count, x, y).map(|card| (CARD, u16::from(card)))
 }
 
 impl Carousel<'_> {

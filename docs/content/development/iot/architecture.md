@@ -85,6 +85,7 @@ weight = 10
 | `services/settings.rs` | 设备自己的记录：面板语言 `DeviceState.lang` 与调色板 `DeviceState.theme`，只有页面报 `SettingsIntent` 能写 |
 | `services/audio/{mod,tests}.rs`、`services/speaker/{mod,tests}.rs` | 翻译与绘制都在 `mod.rs`；`AudioState`/`PlaybackState` 这类被多个消费者读的记录留在 `shared/model` |
 | `services/network/` | 手势与控件都在 `controller/`：`mod.rs` 是手势翻译、动作条与命中；`shape.rs` 是列表、键格、动作条与对话框共用的唯一几何（绘制与命中同读它）；`view/` 按带拆（`header` / `content` / `overlay`，词在 `text.rs`），带之间的层序由 `shape::Band` 决定；`NetworkView` 在 `shared/model/network_view/`（快照要能命名它） |
+| `services/gallery.rs` | 六个画廊页共用的输入骨架：`GalleryPage`（`PAGE`、`scroll()`、`gallery()` / `gallery_intent()`、`scroll_bind()`）与 `GesturePage::route`（`Modal` → `Held` → `Fresh` → 滚动框，顺序只写这一遍）；页面的 `bind` 只剩 `self.route(op, &Target::new(layout, &op.event))`，tag 与命中函数归各组件模块 |
 | `shared/` | 跨页真相与词汇：只放一个以上页面会读的东西，是模块图里的叶子 |
 | `shared/model/` | 工作者写入、渲染循环读取的记录，一域一文件；`device.rs` 是聚合体 `DeviceState`，`shared/snapshot.rs` 持有 `FrameSnapshot` 与页面发布的 `PageSnapshot`，`network_view/` 是 Network 页的视图（页面拥有、快照复制、链路不读） |
 | `shared/route/{mod,nav}.rs` | 路由表与 `Navigator`：`PageId` 是目的地，`route()` 是穷尽 `match`，`ALL` 是唯一次序（按钮也照它走） |
@@ -92,7 +93,7 @@ weight = 10
 | `shared/model/light.rs` | 灯光记录：模式、时间类效果表与调色板；`LightState::apply` 把 `LightAction` 落到新模式，`can` 说明该模式认不认这个动词；`Effect`（`Steady` / `Breath` / `Cycle` / `Aurora` / `Candle` / `Pulse` / `Heartbeat` / `Lightning` / `Sparkle` / `Strobe` / `Police` / `Sos`）由 `iot-core::light` 的同一个采样器画，`GlowScope` 定呼吸能铺到哪些页，`Backlight` 是屏幕背光的唯一来源 |
 | `shared/snapshot.rs` | 产品快照：一张图融合每个子系统的状态，含音频/播放快照与页面发布的 `PageSnapshot` |
 | `shared/i18n/` | 面板文案：`Lang`、`Msg` 与不翻译的固定词；叶子，只依赖 `core` |
-| `shared/ui/` | 组件与交互词汇：`State`/`Theme`/`Slot`、滚动状态、键盘、命中表与 `widgets/`；不读快照 |
+| `shared/ui/` | 组件与交互词汇：`State`/`Theme`/`Slot`、滚动状态、键盘、命中表与 `widgets/`；`target.rs` 在输入边界把 `Layout` 预命中一次（`Press`/`Tap` 带点），页面拿到 `Target` 而不是再自己 `layout.hit`；不读快照 |
 | `shared/page.rs` | 页面版式：页边距、行距、`body`/`title`/`scroller` 与读数行 |
 | `shared/surface.rs` | 落墨面 `Panel`：声明 → 布局 → 绘制的调度；只认快照 |
 | `state/manager/mod.rs` | 读侧：`DeviceState` 的所有权与构造（`Boot`、`DeviceManager::boot`）、持有 `Services`、按页派生的 `DemandPolicy`，以及协调者与渲染循环读的口 |

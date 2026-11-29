@@ -11,6 +11,9 @@ pub const ROW_H: i32 = TOUCH_MIN as i32;
 const PAD: i32 = 4;
 const ROWS: usize = 2;
 
+/// A picked row, as the intent's `tag`; the row travels in `value`.
+pub const ROW: u16 = 130;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Edge {
     #[default]
@@ -53,6 +56,11 @@ pub fn row_at(card: Rect, x: i32, y: i32) -> Option<u8> {
     u8::try_from((y - inner.y) / ROW_H)
         .ok()
         .filter(|row| usize::from(*row) < ROWS)
+}
+
+/// The row a tap asks for, as the intent's `(tag, value)`.
+pub fn tap(card: Rect, x: i32, y: i32) -> Option<(u16, u16)> {
+    row_at(card, x, y).map(|row| (ROW, u16::from(row)))
 }
 
 impl Sheet<'_> {

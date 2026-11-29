@@ -15,12 +15,13 @@ use crate::shared::snapshot::{ExtendedSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::keyboard;
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
+use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::keypad;
 use crate::shared::ui::widgets::{FilterChips, FormField, Keypad, NumberField, SearchField};
 
-/// The keyboard's tag: outside the control enum, since a focused page hits nothing else.
-const KEYBOARD_TAG: u16 = 900;
+use super::gallery::{GalleryPage, GesturePage};
+
 /// Four pad rows, each a full touch target.
 const KEYPAD_H: i16 = page::TOUCH * 4;
 
@@ -35,8 +36,6 @@ enum Action {
     Form,
     Dec,
     Inc,
-    /// The pad's own tag: the arena remembers a press on it instead of claiming the scroll.
-    Keypad = 90,
 }
 
 impl Tag for Action {
@@ -48,7 +47,6 @@ impl Tag for Action {
         Self::Form,
         Self::Dec,
         Self::Inc,
-        Self::Keypad,
     ];
 
     fn tag(self) -> u16 {
@@ -65,7 +63,7 @@ pub struct ExtendedPage {
 impl Default for ExtendedPage {
     fn default() -> Self {
         Self {
-            scroll: Scroller::measured(declare),
+            scroll: Scroller::measured(<Self as super::LocalPage>::view),
             values: ExtendedSnapshot {
                 chips: 1,
                 number: 3,
@@ -92,7 +90,6 @@ impl ExtendedPage {
             Action::Form => self.values.form_error = !self.values.form_error,
             Action::Dec => self.values.number = self.values.number.saturating_sub(1),
             Action::Inc => self.values.number = self.values.number.saturating_add(1),
-            Action::Keypad => {}
         }
     }
 }
@@ -104,13 +101,10 @@ impl super::Service for ExtendedPage {
         _state: &mut DeviceState,
         _layout: &iot_core::ui::Layout,
     ) -> (Option<Command>, Effects) {
-        let BusinessIntent::Gallery { wire, intent } = intent else {
+        let Some(gallery) = Self::gallery_intent(intent) else {
             return (None, Effects::default());
         };
-        if *wire != PageId::Extended.code() {
-            return (None, Effects::default());
-        }
-        match *intent {
+        match gallery {
             GalleryIntent::Tap { tag, .. } => {
                 if let Some(action) = Action::from_tag(tag) {
                     self.tap(action);
@@ -126,8 +120,47 @@ impl super::Service for ExtendedPage {
             GalleryIntent::Pad { cell } => self.values.key = Some(cell),
             _ => {}
         }
-        self.scroll.apply(*intent);
+        self.scroll.apply(gallery);
         (None, Effects::default())
+    }
+}
+
+impl GalleryPage for ExtendedPage {
+    const PAGE: PageId = PageId::Extended;
+
+    fn scroll(&self) -> &Scroller {
+        &self.scroll
+    }
+}
+
+impl GesturePage for ExtendedPage {
+    fn modal(&self) -> bool {
+        self.values.focus
+    }
+
+    fn modal_bind(&self, op: &InputIntent, target: &Target) -> Option<GalleryIntent> {
+        let InputEvent::Gesture(GestureEvent::Tap { x, y, at_ms, .. }) = op.event else {
+            return None;
+        };
+        let key = keyboard::key_at(
+            target.rect(keyboard::TAG)?,
+            i32::from(x),
+            i32::from(y),
+            self.values.text.layer(),
+        )?;
+        Some(GalleryIntent::Key { key, at_ms })
+    }
+
+    fn fresh_bind(&self, op: &InputIntent, target: &Target) -> Option<GalleryIntent> {
+        let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
+            return None;
+        };
+        if self.scroll.dragging() {
+            return None;
+        }
+        let hit = target.control(keypad::TAG)?;
+        let cell = Keypad::key_at(hit.rect, i32::from(x), i32::from(y))?;
+        Some(GalleryIntent::Pad { cell })
     }
 }
 
@@ -138,36 +171,7 @@ impl super::LocalPage for ExtendedPage {
         _state: &DeviceState,
         layout: &Layout,
     ) -> Option<BusinessIntent> {
-        let tap = |intent| {
-            Some(BusinessIntent::Gallery {
-                wire: PageId::Extended.code(),
-                intent,
-            })
-        };
-        if self.values.focus {
-            let InputEvent::Gesture(GestureEvent::Tap { x, y, at_ms, .. }) = op.event else {
-                return None;
-            };
-            let key = keyboard::key_at(
-                layout.rect(KEYBOARD_TAG)?,
-                i32::from(x),
-                i32::from(y),
-                self.values.text.layer(),
-            )?;
-            return tap(GalleryIntent::Key { key, at_ms });
-        }
-        if let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event
-            && !self.scroll.dragging()
-        {
-            let area = self.scroll.area();
-            if area.rect.contains(i32::from(x), i32::from(y))
-                && let Some(keypad) = layout.rect(Action::Keypad.tag())
-                && let Some(cell) = Keypad::key_at(keypad, i32::from(x), i32::from(y))
-            {
-                return tap(GalleryIntent::Pad { cell });
-            }
-        }
-        self.scroll.bind(op, PageId::Extended.code(), layout)
+        self.route(op, &Target::new(layout, &op.event))
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -210,7 +214,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 Style::new()
                     .width(CONTENT_W)
                     .height(keyboard::H)
-                    .tag(KEYBOARD_TAG),
+                    .tag(keyboard::TAG),
                 move |canvas, rect, screen| {
                     keyboard::draw(canvas, rect, w.text, Theme::of(screen.theme));
                 },
@@ -262,7 +266,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 Style::new()
                     .width(CONTENT_W)
                     .height(KEYPAD_H)
-                    .tag(Action::Keypad.tag()),
+                    .tag(keypad::TAG),
                 move |canvas, rect, screen| {
                     Keypad { pressed: w.key }.draw(canvas, rect, Theme::of(screen.theme));
                 },
@@ -345,18 +349,15 @@ mod tests {
         ExtendedPage::view(&focused, &mut ui);
         finish(&mut ui);
         assert_eq!(ui.tags().count(), 1, "only the keyboard is up while typing");
-        assert!(ui.geometry().rect(KEYBOARD_TAG).is_some());
+        assert!(ui.geometry().rect(keyboard::TAG).is_some());
     }
 
     #[test]
     fn every_control_is_drawn_once() {
         let page = ExtendedPage::default();
-        let drawn: Vec<u16> = layout(&page)
-            .tags()
-            .map(|(tag, _)| tag)
-            .filter(|tag| Action::from_tag(*tag).is_some())
-            .collect();
-        let expected: Vec<u16> = Action::ALL.iter().map(|action| action.tag()).collect();
+        let drawn: Vec<u16> = layout(&page).tags().map(|(tag, _)| tag).collect();
+        let mut expected: Vec<u16> = Action::ALL.iter().map(|action| action.tag()).collect();
+        expected.push(keypad::TAG);
         assert_eq!(drawn, expected);
     }
 
@@ -380,10 +381,10 @@ mod tests {
     fn a_press_then_a_tap_reports_the_cell_under_the_finger() {
         let mut page = ExtendedPage::default();
         let area = page.scroll.area();
-        let rect = layout(&page).rect(Action::Keypad.tag()).expect("a pad");
+        let rect = layout(&page).rect(keypad::TAG).expect("a pad");
         let target = rect.y + rect.h / 2 - (area.rect.y + area.rect.h / 2);
         page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
-        let rect = layout(&page).rect(Action::Keypad.tag()).expect("a pad");
+        let rect = layout(&page).rect(keypad::TAG).expect("a pad");
         let x = u16::try_from(rect.x + rect.w / 2).unwrap_or(0);
         let y = u16::try_from(rect.y + rect.h / 2).unwrap_or(0);
         assert!(
@@ -408,7 +409,7 @@ mod tests {
     #[test]
     fn the_keypad_carries_its_own_tag() {
         let mut page = ExtendedPage::default();
-        let rect = layout(&page).rect(Action::Keypad.tag()).expect("a pad");
+        let rect = layout(&page).rect(keypad::TAG).expect("a pad");
         let area = page.scroll.area();
         let rows = rect.y + rect.h / 2 - (area.rect.y + area.rect.h / 2);
         let lines = i8::try_from((rows / i32::from(SCROLL_LINE)).clamp(-127, 127)).unwrap_or(0);
@@ -418,10 +419,10 @@ mod tests {
             speed: 0,
         });
         let layout = layout(&page);
-        let keypad = layout.rect(Action::Keypad.tag()).expect("a pad");
+        let keypad = layout.rect(keypad::TAG).expect("a pad");
         assert_eq!(
             layout.at(keypad.x + 2, keypad.y + 2),
-            Some(Action::Keypad.tag()),
+            Some(keypad::TAG),
             "the arena claims the scroll unless the pad is tagged"
         );
     }
@@ -453,10 +454,10 @@ mod tests {
     fn a_dragged_lift_presses_no_key_and_the_next_drag_still_scrolls() {
         let mut page = ExtendedPage::default();
         let area = page.scroll.area();
-        let keypad = layout(&page).rect(Action::Keypad.tag()).expect("a pad");
+        let keypad = layout(&page).rect(keypad::TAG).expect("a pad");
         let target = keypad.y + keypad.h / 2 - (area.rect.y + area.rect.h / 2);
         page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
-        let keypad = layout(&page).rect(Action::Keypad.tag()).expect("a pad");
+        let keypad = layout(&page).rect(keypad::TAG).expect("a pad");
         let x = keypad.x + keypad.w / 2;
         let y = keypad.y + keypad.h / 8;
         let (x, y) = (u16::try_from(x).unwrap(), u16::try_from(y).unwrap());
@@ -506,7 +507,7 @@ mod tests {
     #[test]
     fn the_pad_is_four_rows_of_full_touch_targets() {
         let page = ExtendedPage::default();
-        let keypad = layout(&page).rect(Action::Keypad.tag()).expect("a pad");
+        let keypad = layout(&page).rect(keypad::TAG).expect("a pad");
         assert_eq!(keypad.h % 4, 0);
         assert!(keypad.h / 4 >= i32::from(page::TOUCH));
         for cell in 0..12u8 {

@@ -12,12 +12,14 @@ use crate::shared::page::{self, CONTENT_W, OVERLAY};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::{DataSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::tag::Tag;
+use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::{ButtonKind, Theme};
 use crate::shared::ui::widgets::{
     Button, EmptyState, EmptyTone, PopupMenu, REVEAL_MAX, Sheet, SheetEdge, SwipeAction, Table,
     chart, dialog, gauge, popup_menu, sheet, table,
 };
 
+use super::gallery::{GalleryPage, GesturePage};
 use super::{Descriptor, Repaint};
 use crate::shared::scroll::{REPAINT_MS, Scroller};
 
@@ -25,7 +27,7 @@ const TABLE_H: i16 = table::HEADER_H + 4 * table::ROW_H;
 const CHART_H: i16 = page::TOUCH * 2;
 const GAUGE_H: i16 = page::TOUCH * 2;
 
-/// One control; the discriminant is the tag it reports.
+/// The page's own controls; the marks and overlay rows name their own slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
 enum Action {
@@ -33,19 +35,7 @@ enum Action {
     Empty,
     DialogOpen,
     MenuOpen,
-    Menu0,
-    Menu1,
-    Menu2,
     SheetOpen,
-    Sheet0,
-    Sheet1,
-    /// A table row: the row travels in the intent's `value`.
-    Table = 60,
-    /// A chart column: the column travels in the intent's `value`.
-    Chart = 70,
-    Gauge = 80,
-    DialogOk = 90,
-    DialogCancel,
     Dismiss,
 }
 
@@ -55,17 +45,7 @@ impl Tag for Action {
         Self::Empty,
         Self::DialogOpen,
         Self::MenuOpen,
-        Self::Menu0,
-        Self::Menu1,
-        Self::Menu2,
         Self::SheetOpen,
-        Self::Sheet0,
-        Self::Sheet1,
-        Self::Table,
-        Self::Chart,
-        Self::Gauge,
-        Self::DialogOk,
-        Self::DialogCancel,
         Self::Dismiss,
     ];
 
@@ -74,25 +54,15 @@ impl Tag for Action {
     }
 }
 
-impl Action {
-    /// The controls the page declares; the menu items and sheet rows are hit-tested from
-    /// their overlay geometry instead.
-    #[cfg(test)]
-    const DECLARED: &'static [Self] = &[
-        Self::Table,
-        Self::Chart,
-        Self::Gauge,
-        Self::Swipe,
-        Self::Empty,
-        Self::DialogOpen,
-        Self::MenuOpen,
-        Self::SheetOpen,
-    ];
+/// The layer over the page, if one is up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Overlay {
+    Dialog,
+    Menu,
+    Sheet,
 }
 
 const MENU_ITEMS: [Msg; 3] = [Msg::Name, Msg::Mail, Msg::Save];
-const MENU_ITEMS_ACTION: [Action; 3] = [Action::Menu0, Action::Menu1, Action::Menu2];
-const SHEET_ACTIONS: [Action; 2] = [Action::Sheet0, Action::Sheet1];
 const SHEET_ROWS: [Msg; 2] = [Msg::Name, Msg::Mail];
 
 fn menu_item(index: u8, lang: Lang) -> &'static [u8] {
@@ -124,7 +94,7 @@ pub struct DataPage {
 impl Default for DataPage {
     fn default() -> Self {
         Self {
-            scroll: Scroller::measured(declare),
+            scroll: Scroller::measured(<Self as super::LocalPage>::view),
             anchor: 0,
             values: DataSnapshot {
                 gauge: BARS[0],
@@ -148,56 +118,49 @@ impl DataPage {
         view
     }
 
-    /// The cell of a custom mark a panel point picks.
-    fn mark_at(&self, layout: &Layout, x: i32, y: i32) -> Option<(u16, u16)> {
-        let row = |rect: Rect, header: i32| -> Option<u8> {
-            if !rect.contains(x, y) || y < rect.y + header {
-                return None;
-            }
-            u8::try_from((y - rect.y - header) / i32::from(table::ROW_H)).ok()
-        };
-        if let Some(row) = layout
-            .rect(Action::Table.tag())
-            .and_then(|rect| row(rect, i32::from(table::HEADER_H)))
-        {
-            return Some((Action::Table.tag(), u16::from(row)));
+    fn overlay(&self) -> Option<Overlay> {
+        if self.values.dialog {
+            Some(Overlay::Dialog)
+        } else if self.values.menu_open {
+            Some(Overlay::Menu)
+        } else if self.values.sheet_open {
+            Some(Overlay::Sheet)
+        } else {
+            None
         }
-        if let Some(chart) = layout.rect(Action::Chart.tag())
-            && chart.contains(x, y)
-        {
-            let count = i32::try_from(BARS.len()).unwrap_or(1).max(1);
-            let column = (x - chart.x) * count / chart.w.max(1);
-            let column = u16::try_from(column.clamp(0, count - 1)).unwrap_or(0);
-            return Some((Action::Chart.tag(), column));
-        }
-        if layout
-            .rect(Action::Gauge.tag())
-            .is_some_and(|gauge| gauge.contains(x, y))
-        {
-            return Some((Action::Gauge.tag(), 0));
-        }
-        None
     }
 
     fn tap(&mut self, tag: u16, value: u16) {
-        match Action::from_tag(tag) {
-            Some(Action::Gauge) => {
+        match tag {
+            table::TAG if usize::from(value) < ROWS.len() => {
+                self.values.table = Some(u8::try_from(value).unwrap_or(0));
+            }
+            chart::TAG if usize::from(value) < BARS.len() => {
+                let column = u8::try_from(value).unwrap_or(0);
+                self.values.bar = Some(column);
+                self.values.gauge = BARS[usize::from(column)];
+            }
+            gauge::TAG => {
                 self.values.gauge = if self.values.gauge >= 100 {
                     0
                 } else {
                     (self.values.gauge + 25).min(100)
                 };
             }
-            Some(Action::Table) if usize::from(value) < ROWS.len() => {
-                self.values.table = Some(u8::try_from(value).unwrap_or(0));
+            popup_menu::ITEM => {
+                self.values.menu = u8::try_from(value).unwrap_or(0);
+                self.values.menu_open = false;
             }
-            Some(Action::Chart) if usize::from(value) < BARS.len() => {
-                let column = u8::try_from(value).unwrap_or(0);
-                self.values.bar = Some(column);
-                self.values.gauge = BARS[usize::from(column)];
+            sheet::ROW => {
+                self.values.sheet = u8::try_from(value).unwrap_or(0);
+                self.values.sheet_open = false;
             }
-            Some(action) => self.tap_action(action),
-            None => {}
+            dialog::OK | dialog::CANCEL => self.close_overlays(),
+            _ => {
+                if let Some(action) = Action::from_tag(tag) {
+                    self.tap_action(action);
+                }
+            }
         }
     }
 
@@ -213,29 +176,8 @@ impl DataPage {
             Action::Empty => self.values.empty_error = !self.values.empty_error,
             Action::DialogOpen => self.values.dialog = true,
             Action::MenuOpen => self.values.menu_open = true,
-            Action::Menu0 => {
-                self.values.menu = 0;
-                self.values.menu_open = false;
-            }
-            Action::Menu1 => {
-                self.values.menu = 1;
-                self.values.menu_open = false;
-            }
-            Action::Menu2 => {
-                self.values.menu = 2;
-                self.values.menu_open = false;
-            }
             Action::SheetOpen => self.values.sheet_open = true,
-            Action::Sheet0 => {
-                self.values.sheet = 0;
-                self.values.sheet_open = false;
-            }
-            Action::Sheet1 => {
-                self.values.sheet = 1;
-                self.values.sheet_open = false;
-            }
-            Action::Table | Action::Chart | Action::Gauge => {}
-            Action::DialogOk | Action::DialogCancel | Action::Dismiss => self.close_overlays(),
+            Action::Dismiss => self.close_overlays(),
         }
     }
 
@@ -253,13 +195,10 @@ impl super::Service for DataPage {
         _state: &mut DeviceState,
         layout: &iot_core::ui::Layout,
     ) -> (Option<Command>, Effects) {
-        let BusinessIntent::Gallery { wire, intent } = intent else {
+        let Some(gallery) = Self::gallery_intent(intent) else {
             return (None, Effects::default());
         };
-        if *wire != PageId::Data.code() {
-            return (None, Effects::default());
-        }
-        match *intent {
+        match gallery {
             GalleryIntent::Tap { tag, value } => {
                 if tag == Action::MenuOpen.tag() {
                     self.anchor = layout
@@ -274,8 +213,58 @@ impl super::Service for DataPage {
             }
             _ => {}
         }
-        self.scroll.apply(*intent);
+        self.scroll.apply(gallery);
         (None, Effects::default())
+    }
+}
+
+impl GalleryPage for DataPage {
+    const PAGE: PageId = PageId::Data;
+
+    fn scroll(&self) -> &Scroller {
+        &self.scroll
+    }
+}
+
+impl GesturePage for DataPage {
+    fn modal(&self) -> bool {
+        self.overlay().is_some()
+    }
+
+    fn modal_bind(&self, op: &InputIntent, _target: &Target) -> Option<GalleryIntent> {
+        let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
+            return None;
+        };
+        let (x, y) = (i32::from(x), i32::from(y));
+        let (tag, value) = match self.overlay()? {
+            Overlay::Dialog => dialog::tap(OVERLAY, x, y),
+            Overlay::Menu => popup_menu::tap(popup_menu::card(OVERLAY, self.menu_anchor()), x, y)
+                .unwrap_or((Action::Dismiss.tag(), 0)),
+            Overlay::Sheet => sheet::tap(sheet::card(OVERLAY, SheetEdge::Bottom), x, y)
+                .unwrap_or((Action::Dismiss.tag(), 0)),
+        };
+        Some(GalleryIntent::Tap { tag, value })
+    }
+
+    fn fresh_bind(&self, op: &InputIntent, target: &Target) -> Option<GalleryIntent> {
+        let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
+            return None;
+        };
+        if self.scroll.dragging() {
+            return None;
+        }
+        let (x, y) = (i32::from(x), i32::from(y));
+        let hit = target.hit()?;
+        let (tag, value) = match hit.tag {
+            table::TAG => (table::TAG, u16::from(table::row_at(hit.rect, x, y)?)),
+            chart::TAG => (
+                chart::TAG,
+                u16::from(chart::column_at(hit.rect, BARS.len(), x, y)?),
+            ),
+            gauge::TAG => (gauge::TAG, 0),
+            _ => return None,
+        };
+        Some(GalleryIntent::Tap { tag, value })
     }
 }
 
@@ -286,50 +275,7 @@ impl super::LocalPage for DataPage {
         _state: &DeviceState,
         layout: &Layout,
     ) -> Option<BusinessIntent> {
-        let tap = |intent| {
-            Some(BusinessIntent::Gallery {
-                wire: PageId::Data.code(),
-                intent,
-            })
-        };
-        if self.values.dialog {
-            let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
-                return None;
-            };
-            let tag = match dialog::action_at(OVERLAY, i32::from(x), i32::from(y)) {
-                Some(true) => Action::DialogOk.tag(),
-                Some(false) | None => Action::DialogCancel.tag(),
-            };
-            return tap(GalleryIntent::Tap { tag, value: 0 });
-        }
-        if self.values.menu_open || self.values.sheet_open {
-            let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
-                return None;
-            };
-            let (x, y) = (i32::from(x), i32::from(y));
-            let tag = if self.values.menu_open {
-                popup_menu::item_at(popup_menu::card(OVERLAY, self.menu_anchor()), x, y)
-                    .and_then(|row| MENU_ITEMS_ACTION.get(usize::from(row)).copied())
-            } else {
-                sheet::row_at(sheet::card(OVERLAY, SheetEdge::Bottom), x, y)
-                    .and_then(|row| SHEET_ACTIONS.get(usize::from(row)).copied())
-            };
-            return tap(GalleryIntent::Tap {
-                tag: tag.unwrap_or(Action::Dismiss).tag(),
-                value: 0,
-            });
-        }
-        if let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event
-            && !self.scroll.dragging()
-        {
-            let area = self.scroll.area();
-            if area.rect.contains(i32::from(x), i32::from(y))
-                && let Some((tag, value)) = self.mark_at(layout, i32::from(x), i32::from(y))
-            {
-                return tap(GalleryIntent::Tap { tag, value });
-            }
-        }
-        self.scroll.bind(op, PageId::Data.code(), layout)
+        self.route(op, &Target::new(layout, &op.event))
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -368,7 +314,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 Style::new()
                     .width(CONTENT_W)
                     .height(TABLE_H)
-                    .tag(Action::Table.tag()),
+                    .tag(table::TAG),
                 move |canvas, rect, screen| {
                     let theme = *Theme::of(screen.theme);
                     if let Some(row) = w.table {
@@ -390,7 +336,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 Style::new()
                     .width(CONTENT_W)
                     .height(CHART_H)
-                    .tag(Action::Chart.tag()),
+                    .tag(chart::TAG),
                 move |canvas, rect, screen| {
                     let theme = *Theme::of(screen.theme);
                     chart::draw(canvas, rect, &BARS, &theme);
@@ -413,7 +359,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 Style::new()
                     .width(CONTENT_W)
                     .height(GAUGE_H)
-                    .tag(Action::Gauge.tag()),
+                    .tag(gauge::TAG),
                 move |canvas, rect, screen| {
                     let theme = *Theme::of(screen.theme);
                     gauge::draw(canvas, rect, w.gauge, &theme);
@@ -585,23 +531,25 @@ mod tests {
     #[test]
     fn every_declared_control_is_drawn_once() {
         let page = DataPage::default();
-        let drawn: Vec<u16> = layout(&page)
-            .tags()
-            .map(|(tag, _)| tag)
-            .filter(|tag| Action::from_tag(*tag).is_some())
-            .collect();
-        let expected: Vec<u16> = Action::DECLARED.iter().map(|action| action.tag()).collect();
+        let drawn: Vec<u16> = layout(&page).tags().map(|(tag, _)| tag).collect();
+        let expected: Vec<u16> = [
+            table::TAG,
+            chart::TAG,
+            gauge::TAG,
+            Action::Swipe.tag(),
+            Action::Empty.tag(),
+            Action::DialogOpen.tag(),
+            Action::MenuOpen.tag(),
+            Action::SheetOpen.tag(),
+        ]
+        .to_vec();
         assert_eq!(drawn, expected);
     }
 
     #[test]
     fn every_canvas_mark_carries_its_own_tag() {
         let mut page = DataPage::default();
-        for tag in [
-            Action::Table.tag(),
-            Action::Chart.tag(),
-            Action::Gauge.tag(),
-        ] {
+        for tag in [table::TAG, chart::TAG, gauge::TAG] {
             scroll_to(&mut page, tag);
             let layout = layout(&page);
             let rect = layout.rect(tag).expect("a mark");
@@ -647,13 +595,13 @@ mod tests {
     #[test]
     fn a_press_then_a_tap_reaches_the_table_the_chart_and_the_dial() {
         let mut page = DataPage::default();
-        let table = layout(&page).rect(Action::Table.tag()).expect("a table");
+        let table = layout(&page).rect(table::TAG).expect("a table");
         let x = table.x + 4;
         let row = table.y + i32::from(table::HEADER_H) + i32::from(table::ROW_H) + 4;
         tap_at(&mut page, x, row);
         assert_eq!(page.values.table, Some(1));
 
-        for tag in [Action::Chart.tag(), Action::Gauge.tag()] {
+        for tag in [chart::TAG, gauge::TAG] {
             let area = page.scroll.area();
             let mark = layout(&page).rect(tag).expect("a mark");
             let content = mark.y + mark.h / 2 + i32::from(area.offset);
@@ -735,22 +683,23 @@ mod tests {
     #[test]
     fn a_row_a_bar_and_the_dial_each_pick_their_own() {
         let mut page = DataPage::default();
-        let table = layout(&page).rect(Action::Table.tag()).expect("a table");
-        let chart = layout(&page).rect(Action::Chart.tag()).expect("a chart");
+        let table = layout(&page).rect(table::TAG).expect("a table");
+        let chart = layout(&page).rect(chart::TAG).expect("a chart");
         let row = table.y + i32::from(table::HEADER_H) + i32::from(table::ROW_H) * 2 + 4;
-        let mark = page.mark_at(&layout(&page), table.x + 4, row);
-        assert_eq!(mark, Some((Action::Table.tag(), 2)));
-        tap_value(&mut page, Action::Table.tag(), 2);
+        assert_eq!(table::row_at(table, table.x + 4, row), Some(2));
+        tap_value(&mut page, table::TAG, 2);
         assert_eq!(page.values.table, Some(2));
 
-        let mark = page.mark_at(&layout(&page), chart.x + 4, chart.y + 4);
-        assert_eq!(mark, Some((Action::Chart.tag(), 0)));
-        tap_value(&mut page, Action::Chart.tag(), 0);
+        assert_eq!(
+            chart::column_at(chart, BARS.len(), chart.x + 4, chart.y + 4),
+            Some(0)
+        );
+        tap_value(&mut page, chart::TAG, 0);
         assert_eq!(page.values.bar, Some(0));
         assert_eq!(page.values.gauge, BARS[0]);
 
         let before = page.values.gauge;
-        tap(&mut page, Action::Gauge.tag());
+        tap(&mut page, gauge::TAG);
         assert_eq!(page.values.gauge, (before + 25).min(100));
     }
 
@@ -758,7 +707,7 @@ mod tests {
     fn the_dial_cycles_back_to_zero_after_a_full_sweep() {
         let mut page = DataPage::default();
         page.values.gauge = 100;
-        tap(&mut page, Action::Gauge.tag());
+        tap(&mut page, gauge::TAG);
         assert_eq!(page.values.gauge, 0);
     }
 
@@ -810,15 +759,15 @@ mod tests {
     #[test]
     fn the_finger_and_the_declared_controls_agree() {
         let mut page = DataPage::default();
-        tap(&mut page, Action::Menu1.tag());
+        tap_value(&mut page, popup_menu::ITEM, 1);
         assert_eq!(page.values.menu, 1);
-        tap(&mut page, Action::Sheet0.tag());
+        tap_value(&mut page, sheet::ROW, 0);
         assert_eq!(page.values.sheet, 0);
         tap(&mut page, Action::Empty.tag());
         assert!(page.values.empty_error);
         tap(&mut page, Action::DialogOpen.tag());
         assert!(page.values.dialog);
-        tap(&mut page, Action::DialogCancel.tag());
+        tap(&mut page, dialog::CANCEL);
         assert!(!page.values.dialog);
     }
 
@@ -851,7 +800,7 @@ mod tests {
     fn a_dragged_lift_picks_no_mark_and_the_next_drag_still_scrolls() {
         let mut page = DataPage::default();
         page.scroll.park(60);
-        let chart = layout(&page).rect(Action::Chart.tag()).expect("a chart");
+        let chart = layout(&page).rect(chart::TAG).expect("a chart");
         let x = chart.x + chart.w / 2;
         let area = page.scroll.area();
         let from = chart.y + chart.h / 2;

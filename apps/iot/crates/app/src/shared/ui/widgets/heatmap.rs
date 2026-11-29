@@ -16,6 +16,9 @@ pub const LABEL_H: i16 = 12;
 pub const LEGEND_H: i16 = 12;
 pub const HEIGHT: i16 = LABEL_H + GRID_H + LEGEND_H;
 
+/// The heatmap's slot in the laid-out declaration.
+pub const TAG: u16 = 200;
+
 /// The month marks the panel has room for, one every nine weeks.
 const MONTHS: [u8; 6] = *b"JFMAMJ";
 
@@ -70,6 +73,11 @@ pub fn cell_at(rect: Rect, x: i32, y: i32) -> Option<u16> {
         return None;
     }
     Some((week * DAYS as i32 + day) as u16)
+}
+
+/// The cell a tap asks for, as the intent's `(tag, value)`.
+pub fn tap(rect: Rect, x: i32, y: i32) -> Option<(u16, u16)> {
+    cell_at(rect, x, y).map(|cell| (TAG, cell))
 }
 
 pub fn draw(canvas: &mut Canvas<'_>, rect: Rect, map: Heatmap<'_>, theme: &Theme) {

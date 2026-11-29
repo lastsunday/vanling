@@ -11,9 +11,9 @@ use crate::shared::snapshot::{
 };
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::scroll::{
-    BAR, Drag, STEP_LINES, ScrollConfig, ScrollState, fling_speed, lift, thumb as scroll_thumb,
+    BAR, Drag, ScrollConfig, ScrollState, lift, swipe_lines, thumb as scroll_thumb,
 };
-use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
+use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::font::{Face, Metrics as FontMetrics};
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Color, FontWeight, Length, Rect, RunStyle, ScrollId, Style, Ui};
@@ -179,11 +179,7 @@ impl super::LocalPage for TextPage {
                 at_ms,
                 ..
             }) => {
-                let (lines, speed) = match direction {
-                    SwipeDirection::Up => (STEP_LINES, fling_speed(distance_px, held_ms)),
-                    SwipeDirection::Down => (-STEP_LINES, fling_speed(distance_px, held_ms)),
-                    _ => (0, 0),
-                };
+                let (lines, speed) = swipe_lines(direction, distance_px, held_ms);
                 let area = tracked(id).or_else(|| area(x, y))?;
                 Some(BusinessIntent::Text(TextIntent::Release {
                     id,
@@ -471,7 +467,8 @@ mod tests {
     use super::*;
     use crate::services::{LocalPage, Service};
     use crate::shared::route::PageId;
-    use crate::shared::ui::scroll::LINE_PX;
+    use crate::shared::ui::scroll::{LINE_PX, STEP_LINES};
+    use iot_core::drivers::input::SwipeDirection;
     use iot_core::ui::{Layout, MAX_NODES, TEXT_BYTES};
 
     fn sample(points: &[(iot_core::drivers::input::TouchStatus, u8, u16, u16)]) -> InputEvent {
