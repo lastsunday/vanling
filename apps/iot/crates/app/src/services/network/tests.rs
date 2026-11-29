@@ -30,8 +30,8 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn ask(&self, event: InputEvent) -> Option<BusinessIntent> {
-        translate(&op(event), &self.state, &self.services)
+    fn ask(&mut self, event: InputEvent) -> Option<BusinessIntent> {
+        translate(&op(event), &self.state, &mut self.services)
     }
 }
 
@@ -149,7 +149,7 @@ fn a_tap_on_a_band_is_that_band_of_the_list() {
 
 #[test]
 fn a_slide_moves_the_list_and_only_while_the_keyboard_is_down() {
-    let fixture = on_network();
+    let mut fixture = on_network();
     assert_eq!(
         fixture.ask(swipe(SwipeDirection::Up)),
         Some(BusinessIntent::Network(NetworkIntent::Scroll { rows: 1 })),
@@ -273,7 +273,7 @@ fn a_hold_on_a_band_is_that_band_asked_about() {
 
 #[test]
 fn a_question_is_answered_by_where_a_finger_lands_and_by_nothing_else() {
-    let fixture = asking();
+    let mut fixture = asking();
     let act = shape::dialog_answer_box(shape::DialogChoice::Act);
     let keep = shape::dialog_answer_box(shape::DialogChoice::Keep);
     assert_eq!(
@@ -337,7 +337,7 @@ fn a_tap_off_the_page_s_own_content_is_nothing() {
 
 #[test]
 fn a_tap_while_the_keyboard_is_up_types_the_key_under_it() {
-    let fixture = typing();
+    let mut fixture = typing();
     assert_eq!(
         fixture.ask(key_tap(1)),
         Some(BusinessIntent::Network(NetworkIntent::Key {

@@ -16,7 +16,7 @@ impl super::Service for HeadlessPage {}
 
 impl super::LocalPage for HeadlessPage {
     fn bind(
-        &self,
+        &mut self,
         op: &InputIntent,
         state: &DeviceState,
         _layout: &iot_core::ui::Layout,

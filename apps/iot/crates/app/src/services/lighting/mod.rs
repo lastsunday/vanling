@@ -119,7 +119,7 @@ impl super::Service for LightingPage {
 
 impl super::LocalPage for LightingPage {
     fn bind(
-        &self,
+        &mut self,
         op: &InputIntent,
         _state: &DeviceState,
         layout: &Layout,

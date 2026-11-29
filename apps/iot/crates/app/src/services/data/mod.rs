@@ -269,7 +269,7 @@ impl GestureLayers for DataPage {}
 
 impl super::LocalPage for DataPage {
     fn bind(
-        &self,
+        &mut self,
         op: &InputIntent,
         state: &DeviceState,
         layout: &Layout,

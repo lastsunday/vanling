@@ -559,13 +559,13 @@ fn every_page_answers_every_render_question() {
 
 #[test]
 fn a_button_hold_goes_home_from_every_page_that_keeps_it() {
-    let services = Services::default();
+    let mut services = Services::default();
     for page in cycled() {
         assert_eq!(
             translate(
                 &op(InputEvent::Button(ButtonEvent::LongPress)),
                 &state_on(page, BREATH),
-                &services
+                &mut services
             ),
             Some(BusinessIntent::Navigation(NavigationIntent::Go(
                 PageId::Menu.code()
@@ -577,22 +577,22 @@ fn a_button_hold_goes_home_from_every_page_that_keeps_it() {
 
 #[test]
 fn a_button_click_turns_every_page_that_has_one() {
-    let services = Services::default();
+    let mut services = Services::default();
     let click = op(InputEvent::Button(ButtonEvent::Click));
     for page in cycled() {
         assert_eq!(
-            translate(&click, &state_on(page, BREATH), &services),
+            translate(&click, &state_on(page, BREATH), &mut services),
             Some(BusinessIntent::Navigation(NavigationIntent::NextPage)),
             "{page:?} kept the click"
         );
     }
     assert_eq!(
-        translate(&click, &state_on(PageId::Splash, BREATH), &services),
+        translate(&click, &state_on(PageId::Splash, BREATH), &mut services),
         None,
         "a transient page owns the panel"
     );
     assert_eq!(
-        translate(&click, &state_on(PageId::Headless, BREATH), &services),
+        translate(&click, &state_on(PageId::Headless, BREATH), &mut services),
         Some(BusinessIntent::Light {
             instance: 0,
             action: LightAction::NextEffect,

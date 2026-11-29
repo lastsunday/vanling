@@ -194,7 +194,7 @@ impl super::Service for WidgetsPage {
 
 impl super::LocalPage for WidgetsPage {
     fn bind(
-        &self,
+        &mut self,
         op: &InputIntent,
         _state: &DeviceState,
         layout: &Layout,

@@ -144,7 +144,7 @@ impl super::Service for TextPage {
 
 impl super::LocalPage for TextPage {
     fn bind(
-        &self,
+        &mut self,
         op: &InputIntent,
         _state: &DeviceState,
         _layout: &iot_core::ui::Layout,

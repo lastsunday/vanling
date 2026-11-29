@@ -27,7 +27,7 @@ impl super::Service for AttitudePage {}
 
 impl super::LocalPage for AttitudePage {
     fn bind(
-        &self,
+        &mut self,
         _op: &InputIntent,
         _state: &DeviceState,
         _layout: &iot_core::ui::Layout,

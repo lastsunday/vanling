@@ -204,7 +204,7 @@ impl super::Service for MenuPage {
 
 impl super::LocalPage for MenuPage {
     fn bind(
-        &self,
+        &mut self,
         op: &InputIntent,
         state: &DeviceState,
         layout: &Layout,

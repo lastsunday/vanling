@@ -79,15 +79,6 @@ pub fn star_at(rect: Rect, count: u8, x: i32, y: i32) -> Option<u8> {
     (index < i32::from(count)).then_some(index as u8)
 }
 
-/// Takes a tap on the row; answers whether the tag was the row's.
-pub fn apply(rating: &mut u8, tag: u16, value: u16) -> bool {
-    if tag != TAG {
-        return false;
-    }
-    *rating = (value as u8).saturating_add(1).min(STARS);
-    true
-}
-
 /// Draws `count` stars, the first `whole` filled whole and the next filled `part` tenths.
 pub fn draw(canvas: &mut Canvas<'_>, rect: Rect, count: u8, whole: u8, part: u8, theme: &Theme) {
     for index in 0..count {

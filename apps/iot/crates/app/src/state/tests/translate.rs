@@ -26,7 +26,7 @@ fn in_setup(state: DeviceState) -> DeviceState {
 fn the_splash_page_is_where_the_button_asks_for_setup_mode() {
     let booting = state_on(PageId::Splash, LightState::Off);
     assert_eq!(
-        translate(&op(long_press_event()), &booting, &Services::default()),
+        translate(&op(long_press_event()), &booting, &mut Services::default()),
         Some(BusinessIntent::Navigation(NavigationIntent::RequestSetup))
     );
 }
@@ -48,7 +48,7 @@ fn the_splash_page_answers_nothing_but_the_hold() {
         }),
     ] {
         assert_eq!(
-            translate(&op(event), &booting, &Services::default()),
+            translate(&op(event), &booting, &mut Services::default()),
             None,
             "{event:?} on the splash"
         );
@@ -57,7 +57,7 @@ fn the_splash_page_answers_nothing_but_the_hold() {
         translate(
             &op(long_press_event()),
             &connected(booting),
-            &Services::default()
+            &mut Services::default()
         ),
         Some(BusinessIntent::Navigation(NavigationIntent::RequestSetup))
     );
@@ -69,7 +69,7 @@ fn a_long_press_once_the_splash_is_over_is_the_headless_pages_verb() {
         translate(
             &op(long_press_event()),
             &connected(state_on(PageId::Headless, LightState::Off)),
-            &Services::default()
+            &mut Services::default()
         ),
         Some(BusinessIntent::Light {
             instance: 0,
@@ -81,7 +81,7 @@ fn a_long_press_once_the_splash_is_over_is_the_headless_pages_verb() {
         translate(
             &op(long_press_event()),
             &connected(state_on(PageId::Headless, BREATH)),
-            &Services::default()
+            &mut Services::default()
         ),
         Some(BusinessIntent::Light {
             instance: 0,
@@ -96,7 +96,7 @@ fn a_long_press_goes_home_even_while_setup_offers_a_host_switch() {
         translate(
             &op(long_press_event()),
             &in_setup(state_on(PageId::Input, LightState::Off)),
-            &Services::default()
+            &mut Services::default()
         ),
         Some(BusinessIntent::Navigation(NavigationIntent::Go(
             PageId::Menu.code()

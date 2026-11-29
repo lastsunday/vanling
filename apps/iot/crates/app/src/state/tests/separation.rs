@@ -41,7 +41,7 @@ fn off_tap_full_path_records_the_frame_and_keeps_off() {
     manager.apply_to(0, LightState::Off);
     let op = tap();
     manager.apply_input(op);
-    let business = translate(&op, &manager.state(), manager.services());
+    let business = manager.translate(&op);
     if let Some(business) = business {
         manager.apply_business(business);
     }
@@ -57,7 +57,7 @@ fn off_swipe_full_path_records_the_frame_and_keeps_off() {
     manager.apply_to(0, LightState::Off);
     let op = swipe();
     manager.apply_input(op);
-    let business = translate(&op, &manager.state(), manager.services());
+    let business = manager.translate(&op);
     if let Some(business) = business {
         manager.apply_business(business);
     }

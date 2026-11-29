@@ -239,15 +239,11 @@ impl Scroller {
         None
     }
 
-    /// What one gesture asks of the page. `layout` says which control was hit and whether it
-    /// takes a horizontal drag of its own; the arena remembers the rest.
-    pub fn bind(
-        &self,
-        op: &InputIntent,
-        wire: u8,
-        layout: &iot_core::ui::Layout,
-    ) -> Option<BusinessIntent> {
-        let gesture = |intent| Some(BusinessIntent::Gesture { wire, intent });
+    /// The sample the scroll box claims: drags only, never a `Tap` for the page. `layout` says
+    /// which control was hit and whether it takes a horizontal drag of its own; the arena
+    /// remembers the rest.
+    pub fn sample(&self, op: &InputIntent, layout: &iot_core::ui::Layout) -> Option<GestureIntent> {
+        let gesture = Some;
         let tracked = self.drag.as_ref().map(|drag| drag.area);
         let area = |x: u16, y: u16| self.area_at(i32::from(x), i32::from(y));
         let hit = |x: i32, y: i32| layout.at(x, y).unwrap_or(0);
@@ -411,6 +407,17 @@ impl Scroller {
             }
             _ => None,
         }
+    }
+
+    /// [`Self::sample`] as a business intent, for the pages that answer it in `apply`.
+    pub fn bind(
+        &self,
+        op: &InputIntent,
+        wire: u8,
+        layout: &iot_core::ui::Layout,
+    ) -> Option<BusinessIntent> {
+        self.sample(op, layout)
+            .map(|intent| BusinessIntent::Gesture { wire, intent })
     }
 }
 

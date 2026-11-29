@@ -31,7 +31,7 @@ impl super::Service for SpeakerPage {
 
 impl super::LocalPage for SpeakerPage {
     fn bind(
-        &self,
+        &mut self,
         op: &InputIntent,
         state: &DeviceState,
         _layout: &iot_core::ui::Layout,

@@ -86,6 +86,8 @@ pub enum BusinessIntent {
         wire: u8,
         intent: GestureIntent,
     },
+    /// What a finger settled on the planner page: a record, never the control that moved it.
+    Planner(PlannerIntent),
     /// What a finger asks of the feed: its rows, its two edges, and the band a swipe uncovers.
     List(ListIntent),
     /// What a finger asks of the device's own record rather than of a page.
@@ -452,6 +454,26 @@ pub enum GestureIntent {
         area: u8,
         lines: i8,
         speed: u16,
+    },
+}
+
+/// What a finger settled on the planner page. The controls move themselves in the page's
+/// input stage; only what the record still owes reaches this layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlannerIntent {
+    TurnMonth(i8),
+    PickDay(u8),
+    /// The stars left lit, `1..=5`.
+    Rate(u8),
+    SetDate {
+        year: u16,
+        month: u8,
+        day: u8,
+    },
+    SetTime {
+        hour: u8,
+        minute: u8,
+        second: u8,
     },
 }
 

@@ -222,7 +222,7 @@ impl GestureLayers for AdvancedPage {}
 
 impl super::LocalPage for AdvancedPage {
     fn bind(
-        &self,
+        &mut self,
         op: &InputIntent,
         state: &DeviceState,
         layout: &Layout,

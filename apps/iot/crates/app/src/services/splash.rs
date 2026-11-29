@@ -16,7 +16,7 @@ impl super::Service for SplashPage {}
 
 impl super::LocalPage for SplashPage {
     fn bind(
-        &self,
+        &mut self,
         op: &InputIntent,
         _state: &DeviceState,
         _layout: &iot_core::ui::Layout,

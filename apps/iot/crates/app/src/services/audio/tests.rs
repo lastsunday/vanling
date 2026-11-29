@@ -9,7 +9,7 @@ fn a_button_click_only_turns_the_page() {
         translate(
             &op(InputEvent::Button(ButtonEvent::Click)),
             &state_on(PageId::Audio, BREATH),
-            &Services::default()
+            &mut Services::default()
         ),
         Some(BusinessIntent::Navigation(NavigationIntent::NextPage)),
         "the button is the page cycle, not the record control"
@@ -23,13 +23,13 @@ fn a_tap_records_on_the_audio_page_and_does_nothing_elsewhere() {
         translate(
             &op(tap),
             &state_on(PageId::Audio, BREATH),
-            &Services::default()
+            &mut Services::default()
         ),
         Some(BusinessIntent::Audio(AudioIntent::Start)),
         "on the audio page the tap is the record control"
     );
     assert_eq!(
-        translate(&op(tap), &state(LightState::Off), &Services::default()),
+        translate(&op(tap), &state(LightState::Off), &mut Services::default()),
         None
     );
     assert_eq!(

@@ -325,3 +325,30 @@ custom 槽用量：`Extended` 6 个（键盘/键格、表格、图表、仪表�
 | 镜像 | S3 **1,956,432 / 6,291,456 B**（31.10%）；C6 **1,752,224 / 6,291,456 B**（27.85%） |
 | S3 主栈 | `nm`：`_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd26f8 = 94,232 B`，扣掉 57,344 B 底座余 **36,888 B**；串口 `main stack 94232 B`，本次启动峰值 **40,568 B** |
 | 烧录 | S3 与 C6 各烧一次（`IOT_PORT` 显式指定），两边串口都印 `this boot is healthy` |
+
+## 输入阶段进 `bind`：planner 只发落定值（2026-11-29）
+
+- **问题**：上一轮把 `apply` 的 `&Layout` 拿掉，但 planner 的 `bind` 仍只做 `GestureLayers::route`，把 `BusinessIntent::Gesture { tag, value }` 原样丢给 `apply`。于是控件状态机（picker 的按下/取消、`Dialog` 的滚轮仲裁、inline 的时间轮）和 tag 解码都留在业务面：`apply` 里既有 `settle`/`action`，又要比较 `calendar::TAG`、`rating::TAG`，`BusinessIntent` 成了通用 UI 信封。
+- **规则**：`apply` 只接落定的业务值（「选中 15 号」），中间过程归 `bind`。页面的输入阶段可以推进自己的控件，`BusinessIntent` 不携带 tag、`rect`、`value` 这类几何/控件词汇。
+- **落地**：
+  - `GestureLayers::sample` 给出采样（`GestureIntent`），`route` 再包成 `BusinessIntent::Gesture`；五个纯逻辑页仍用 `route`，只把 `fn bind(&self)` 改成 `&mut self`，逻辑未动。
+  - `LocalPage::bind(&mut self)`；`Services::bind(&mut self)` 用 `get_mut(here)`。`write.rs` 在同一 `apply_intent` 里先 `bind` 后 `apply_business`，中间没有一帧，时序与之前逐位相同。
+  - planner 的 `bind` 只有 `sample` → `deliver`：`deliver` 把采样交给 `scroll`、`picker`、`dialog`/`inline`，`tap` 解 tag 后返回 `Option<PlannerIntent>`。`apply` 只 `match BusinessIntent::Planner` 的五个臂：`TurnMonth(i8)`、`PickDay(u8)`、`Rate(u8)`、`SetDate{year,month,day}`、`SetTime{hour,minute,second}`；`settle` 与 `action` 删除。
+  - `picker::Dialog::apply(tag, value) -> Option<Answer>`（`Handled` / `Commit`）保留为控件内部 API；`date_picker::MonthDay::pick` 更名 `set_day`（它就是写值）；`rating::apply` 删除（页面直接写 `rating`）。
+  - `Scroller::bind` 拆成 `sample` + 一层 `bind` 包装，滚动自己的测试仍以 `BusinessIntent` 说话。
+  - 测试侧：`support::translate` 收 `&mut Services`；`DeviceManager::translate(&mut self, op)` 作为 `#[cfg(test)]` 的输入入口，8 处 `manager.services()` 的翻译调用改用它；planner 的夹具改成 `tap(tag, value)` 直接走页面的 `tap`，再 `apply` 返回的 `Some`。
+- **边界测试**：`the_planner_settles_records_without_reading_the_gesture` 断言 planner 的 `impl Service` 体内不出现 `GestureIntent`/`tag`/`rect`/`value`（去注释、去测试后按 `item_end` 截取）。
+- **不变**：`GestureIntent` 仍是页面内采样词汇（tag/`rect` 留在这一层）；`GalleryIntent` 的 wire 形状；32 行黄金图与两条 `Planner` 指纹（`0x60b8ab8a`/`0x3371ef3a`）。
+
+### 实测（2026-11-29）
+
+| 项 | 结果 |
+| --- | --- |
+| host 测试 | `moon run iot:test` 全绿：core **594** + app **681**，0 failed |
+| 工具测试 | `cargo test -p iot-tool`：**50 passed**（`module_boundaries` **36**，本轮 +1） |
+| 格式 / lint | `cargo fmt --all -- --check` 无输出；`cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` 通过 |
+| 目标检查 | `moon run iot:check-host` / `check-s3` / `check-c6` 全部通过 |
+| 黄金图 | 未重录：32 行像素与两条 `Planner` 指纹不变 |
+| 镜像 | S3 **1,952,224 / 6,291,456 B**（31.03%）；C6 **1,747,072 / 6,291,456 B**（27.77%） |
+| S3 主栈 | 串口 `main stack 94232 B`，本次启动峰值 **40,488 B**（与上一轮 A/B 基线同值，本轮未改变） |
+| 烧录 | S3（`/dev/cu.usbmodem1442301`）与 C6（`/dev/cu.usbmodem14201`）各烧一次，两边串口都印 `this boot is healthy`；C6 启动页 `Headless`，S3 `Menu` |

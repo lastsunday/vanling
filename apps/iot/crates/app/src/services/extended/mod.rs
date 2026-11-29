@@ -163,7 +163,7 @@ impl GestureLayers for ExtendedPage {}
 
 impl super::LocalPage for ExtendedPage {
     fn bind(
-        &self,
+        &mut self,
         op: &InputIntent,
         state: &DeviceState,
         layout: &Layout,

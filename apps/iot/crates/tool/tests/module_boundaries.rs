@@ -506,6 +506,26 @@ fn the_gesture_pages_are_the_six_demos() {
     );
 }
 
+/// A page that advances its own controls in `bind` settles records in `apply`, nothing else.
+#[test]
+fn the_planner_settles_records_without_reading_the_gesture() {
+    let (_, _, text) = service_sources()
+        .into_iter()
+        .find(|(_, name, _)| name == "planner")
+        .expect("the planner page is a service");
+    let text = without_comments(&without_tests(&text));
+    let start = text
+        .find("impl super::Service for PlannerPage")
+        .expect("the planner answers its own group");
+    let body = &text[start..start + item_end(&text[start..]).expect("an impl has a body")];
+    for needle in ["GestureIntent", "tag", "rect", "value"] {
+        assert!(
+            !body.contains(needle),
+            "the planner's apply names {needle}; its input stage belongs in bind"
+        );
+    }
+}
+
 /// `apply` answers one intent with values the message already carried. A box read there would
 /// be geometry the page was never measured for, which is what `remeasure` is.
 #[test]

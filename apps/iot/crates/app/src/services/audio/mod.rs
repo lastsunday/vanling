@@ -34,7 +34,7 @@ impl super::Service for AudioPage {
 
 impl super::LocalPage for AudioPage {
     fn bind(
-        &self,
+        &mut self,
         op: &InputIntent,
         state: &DeviceState,
         _layout: &iot_core::ui::Layout,

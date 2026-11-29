@@ -116,7 +116,7 @@ impl GestureLayers for FeedbackPage {}
 
 impl super::LocalPage for FeedbackPage {
     fn bind(
-        &self,
+        &mut self,
         op: &InputIntent,
         state: &DeviceState,
         layout: &Layout,

@@ -75,7 +75,7 @@ fn tap_on_at(manager: &mut DeviceManager, x: u16, y: u16, at_ms: u32) -> Option<
         at_ms,
     }));
     manager.apply_input(operation);
-    let business = translate(&operation, &manager.state(), manager.services());
+    let business = manager.translate(&operation);
     business.and_then(|intent| manager.apply_business(intent))
 }
 
@@ -150,7 +150,7 @@ fn slide_list(manager: &mut DeviceManager) -> Option<Command> {
         at_ms: 0,
     }));
     manager.apply_input(operation);
-    let business = translate(&operation, &manager.state(), manager.services());
+    let business = manager.translate(&operation);
     business.and_then(|intent| manager.apply_business(intent))
 }
 
@@ -179,7 +179,7 @@ fn hold_band(manager: &mut DeviceManager, band: usize) -> Option<Command> {
         held_ms: u16::from(FINGER_LONG_PRESS) + 20,
     }));
     manager.apply_input(operation);
-    let business = translate(&operation, &manager.state(), manager.services());
+    let business = manager.translate(&operation);
     business.and_then(|intent| manager.apply_business(intent))
 }
 
@@ -208,7 +208,7 @@ fn link_at(manager: &mut DeviceManager, phase: LinkPhase, ssid: &[u8]) {
 fn long_press_the_button(manager: &mut DeviceManager) -> Option<Command> {
     let operation = op(InputEvent::Button(ButtonEvent::LongPress));
     manager.apply_input(operation);
-    let business = translate(&operation, &manager.state(), manager.services());
+    let business = manager.translate(&operation);
     business.and_then(|intent| manager.apply_business(intent))
 }
 

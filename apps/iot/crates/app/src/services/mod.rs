@@ -76,10 +76,11 @@ pub trait Service {
 
 /// The page as the local panel and buttons see it.
 pub trait LocalPage: Service {
-    /// What one gesture means on this page. `None` when it means nothing. `layout` is the
-    /// geometry of the frame the finger touched, in panel pixels.
+    /// The page's input stage: it may advance its own controls, then answers with what the
+    /// page's record still owes. `None` when it owes nothing. `layout` is the geometry of the
+    /// frame the finger touched, in panel pixels.
     fn bind(
-        &self,
+        &mut self,
         op: &InputIntent,
         state: &DeviceState,
         layout: &iot_core::ui::Layout,
@@ -200,13 +201,13 @@ impl Services {
     /// click turns the page and a hold goes home, and no page may claim either. A board with no
     /// panel has no page to turn, so its click stays with the page.
     pub fn bind(
-        &self,
+        &mut self,
         op: &InputIntent,
         state: &DeviceState,
         layout: &iot_core::ui::Layout,
     ) -> Option<BusinessIntent> {
         let here = state.page();
-        let page = self.get(here);
+        let page = self.get_mut(here);
         // A layout from another page is as good as none: the finger touched the old picture.
         let layout = if layout.page() == here.code() {
             layout
@@ -269,6 +270,9 @@ impl Services {
                 Some(page) => self.service_mut(ServiceId::Page(page)).apply(intent, state),
                 None => (None, Effects::default()),
             },
+            BusinessIntent::Planner(_) => self
+                .service_mut(ServiceId::Page(PageId::Planner))
+                .apply(intent, state),
             BusinessIntent::List(_) => self
                 .service_mut(ServiceId::Page(PageId::List))
                 .apply(intent, state),

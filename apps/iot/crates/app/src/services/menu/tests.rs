@@ -105,7 +105,7 @@ fn every_section_name_fits_the_grid() {
 
 #[test]
 fn a_language_chip_asks_for_its_language() {
-    let page = MenuPage::default();
+    let mut page = MenuPage::default();
     let layout = layout(&page);
     for (tag, lang) in [
         (Action::LangEn.tag(), Lang::En),
@@ -125,7 +125,7 @@ fn a_language_chip_asks_for_its_language() {
 
 #[test]
 fn a_theme_chip_asks_for_its_theme() {
-    let page = MenuPage::default();
+    let mut page = MenuPage::default();
     let layout = layout(&page);
     for (tag, theme) in [
         (Action::ThemeDark.tag(), ThemeId::Dark),
@@ -248,16 +248,13 @@ fn a_press_that_never_moves_still_reaches_its_button() {
     let (x, y) = page
         .button_centre(&layout(&page), PageId::Env)
         .expect("`Env` is listed");
+    let layout = layout(&page);
     let press = page
-        .bind(
-            &op(GestureEvent::Press { id: 0, x, y }),
-            &wired,
-            &layout(&page),
-        )
+        .bind(&op(GestureEvent::Press { id: 0, x, y }), &wired, &layout)
         .expect("the press lands");
     apply(&mut page, press);
     assert_eq!(
-        page.bind(&tap(x, y), &wired, &layout(&page)),
+        page.bind(&tap(x, y), &wired, &layout),
         Some(BusinessIntent::Menu(MenuIntent::Choose {
             page: PageId::Env.code()
         })),
@@ -267,7 +264,7 @@ fn a_press_that_never_moves_still_reaches_its_button() {
 
 #[test]
 fn a_page_the_board_cannot_back_is_listed_but_does_not_navigate() {
-    let page = MenuPage::default();
+    let mut page = MenuPage::default();
     let layout = layout(&page);
     let (x, y) = page
         .button_centre(&layout, PageId::Camera)

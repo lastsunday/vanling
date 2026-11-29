@@ -33,7 +33,7 @@ fn drive(
     use iot_core::drivers::input::EventAggregator;
     let mut next = agg.feed(event, now_ms);
     while let Some(event) = next {
-        if let Some(intent) = hit(&page, &InputIntent { source: 0, event }) {
+        if let Some(intent) = hit(page, &InputIntent { source: 0, event }) {
             apply(page, expect_text(intent));
         }
         next = agg.tick(now_ms);
@@ -100,7 +100,7 @@ fn center(area: &iot_core::ui::ScrollInfo) -> (u16, u16) {
     )
 }
 
-fn hit(page: &TextPage, intent: &InputIntent) -> Option<BusinessIntent> {
+fn hit(page: &mut TextPage, intent: &InputIntent) -> Option<BusinessIntent> {
     page.bind(intent, &DeviceState::default(), &Layout::EMPTY)
 }
 
@@ -200,10 +200,10 @@ fn the_regions_scroll_independently() {
 
 #[test]
 fn a_swipe_inside_a_region_asks_that_region_to_release() {
-    let page = TextPage::default();
+    let mut page = TextPage::default();
     let (x, y) = center(&page.scroll.areas()[1]);
     assert_eq!(
-        hit(&page, &swipe(SwipeDirection::Up, x, y)),
+        hit(&mut page, &swipe(SwipeDirection::Up, x, y)),
         Some(BusinessIntent::Text(TextIntent::Release {
             id: 0,
             area: 1,
@@ -216,10 +216,10 @@ fn a_swipe_inside_a_region_asks_that_region_to_release() {
 
 #[test]
 fn a_horizontal_swipe_releases_without_stepping_and_an_outside_one_is_ignored() {
-    let page = TextPage::default();
+    let mut page = TextPage::default();
     let (x, y) = center(&page.scroll.areas()[0]);
     assert_eq!(
-        hit(&page, &swipe(SwipeDirection::Left, x, y)),
+        hit(&mut page, &swipe(SwipeDirection::Left, x, y)),
         Some(BusinessIntent::Text(TextIntent::Release {
             id: 0,
             area: 0,
@@ -228,18 +228,18 @@ fn a_horizontal_swipe_releases_without_stepping_and_an_outside_one_is_ignored() 
             at_ms: Some(500),
         }))
     );
-    assert_eq!(hit(&page, &swipe(SwipeDirection::Up, 0, 0)), None);
+    assert_eq!(hit(&mut page, &swipe(SwipeDirection::Up, 0, 0)), None);
 }
 
 #[test]
 fn a_drag_moves_the_region_with_the_finger() {
     let mut page = TextPage::default();
     let (x, y) = center(&page.scroll.areas()[1]);
-    let press = hit(&page, &gesture(GestureEvent::Press { id: 0, x, y }))
+    let press = hit(&mut page, &gesture(GestureEvent::Press { id: 0, x, y }))
         .expect("a press inside the region");
     apply(&mut page, expect_text(press));
     let drag = hit(
-        &page,
+        &mut page,
         &gesture(GestureEvent::Drag {
             id: 0,
             x,
@@ -585,7 +585,7 @@ fn a_drag_without_a_press_claims_its_region_where_it_lands() {
     let mut page = TextPage::default();
     let (x, y) = center(&page.scroll.areas()[1]);
     let first = hit(
-        &page,
+        &mut page,
         &gesture(GestureEvent::Drag {
             id: 7,
             x,
@@ -606,7 +606,7 @@ fn a_drag_without_a_press_claims_its_region_where_it_lands() {
         "claiming sets the baseline at the current point, not the lost press"
     );
     let second = hit(
-        &page,
+        &mut page,
         &gesture(GestureEvent::Drag {
             id: 7,
             x,

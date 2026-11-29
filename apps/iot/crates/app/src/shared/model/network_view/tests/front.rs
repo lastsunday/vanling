@@ -70,7 +70,7 @@ fn an_offline_page_keeps_its_ap_cell_but_a_hold_does_not_raise_one() {
     );
 
     let operation = op(InputEvent::Button(ButtonEvent::LongPress));
-    let business = translate(&operation, &manager.state(), manager.services());
+    let business = manager.translate(&operation);
     assert_ne!(
         business,
         Some(BusinessIntent::Network(NetworkIntent::SwitchHost)),

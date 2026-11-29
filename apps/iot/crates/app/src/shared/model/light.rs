@@ -1469,7 +1469,7 @@ mod lamp {
             event: InputEvent::Button(ButtonEvent::LongPress),
         };
         assert_eq!(
-            translate(&hold, &manager.state(), &Services::default()),
+            translate(&hold, &manager.state(), &mut Services::default()),
             Some(BusinessIntent::Navigation(NavigationIntent::RequestSetup))
         );
         manager.apply_intent(Intent::Input(hold), &iot_core::ui::Layout::EMPTY);

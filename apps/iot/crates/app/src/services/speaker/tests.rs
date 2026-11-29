@@ -20,14 +20,14 @@ fn long_press_gesture() -> InputEvent {
 #[test]
 fn a_tap_plays_and_the_button_only_navigates() {
     assert_eq!(
-        translate(&op(tap_gesture(0)), &on_speaker(), &Services::default()),
+        translate(&op(tap_gesture(0)), &on_speaker(), &mut Services::default()),
         Some(BusinessIntent::Playback(PlaybackAction::Next))
     );
     assert_eq!(
         translate(
             &op(long_press_gesture()),
             &on_speaker(),
-            &Services::default()
+            &mut Services::default()
         ),
         Some(BusinessIntent::Playback(PlaybackAction::SetMuted(true)))
     );
@@ -35,13 +35,17 @@ fn a_tap_plays_and_the_button_only_navigates() {
         translate(
             &op(InputEvent::Button(ButtonEvent::Click)),
             &on_speaker(),
-            &Services::default()
+            &mut Services::default()
         ),
         Some(BusinessIntent::Navigation(NavigationIntent::NextPage)),
         "the button is the page cycle, not the next sound"
     );
     assert_eq!(
-        translate(&op(long_press_event()), &on_speaker(), &Services::default()),
+        translate(
+            &op(long_press_event()),
+            &on_speaker(),
+            &mut Services::default()
+        ),
         Some(BusinessIntent::Navigation(NavigationIntent::Go(
             PageId::Menu.code()
         ))),
@@ -72,7 +76,7 @@ fn the_page_never_moves_a_light() {
         translate(
             &op(InputEvent::Button(ButtonEvent::TripleClick)),
             &on_speaker(),
-            &Services::default()
+            &mut Services::default()
         ),
         None,
         "three clicks no longer turn the page"
@@ -93,7 +97,7 @@ fn a_finished_play_is_never_recognized_from_an_event() {
         long_press_gesture(),
     ] {
         assert_ne!(
-            translate(&op(event), &on_speaker(), &Services::default()),
+            translate(&op(event), &on_speaker(), &mut Services::default()),
             Some(BusinessIntent::Playback(PlaybackAction::Finished)),
             "{event:?} must not fake a driver report"
         );

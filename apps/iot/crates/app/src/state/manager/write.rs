@@ -36,6 +36,12 @@ impl DeviceManager {
         self.apply_business(business)
     }
 
+    /// The input boundary from a test's seat: the call `apply_intent` makes, without the bus.
+    #[cfg(test)]
+    pub(crate) fn translate(&mut self, op: &InputIntent) -> Option<BusinessIntent> {
+        self.services.bind(op, &self.state, &self.layout)
+    }
+
     /// Route one input event to the record that owns it: motion to the part's tallies,
     /// everything the panel reports to the touch record.
     pub(crate) fn apply_input(&mut self, op: InputIntent) {

@@ -18,7 +18,7 @@ fn two_lights() -> DeviceState {
 }
 
 fn lamp_intent(event: InputEvent, current: &DeviceState) -> Option<BusinessIntent> {
-    translate(&recognize(event, 0), current, &Services::default())
+    translate(&recognize(event, 0), current, &mut Services::default())
 }
 
 #[test]
@@ -64,7 +64,7 @@ fn a_touch_asks_the_panel_surface() {
         })
     );
     assert_eq!(
-        translate(&long_press(), &lamp, &Services::default()),
+        translate(&long_press(), &lamp, &mut Services::default()),
         Some(BusinessIntent::Light {
             instance: 0,
             action: LightAction::Brightness { up: true },
@@ -147,7 +147,7 @@ fn off_answers_only_the_effects_that_can_light_it() {
         );
     }
     assert_eq!(
-        translate(&long_press(), &off, &Services::default()),
+        translate(&long_press(), &off, &mut Services::default()),
         Some(BusinessIntent::Light {
             instance: 0,
             action: LightAction::Brightness { up: true },
@@ -162,7 +162,7 @@ fn a_button_drives_its_own_surface_and_clamps() {
         translate(
             &recognize(InputEvent::Button(ButtonEvent::Click), 1),
             &two_lights(),
-            &Services::default()
+            &mut Services::default()
         ),
         Some(BusinessIntent::Light {
             instance: 1,
@@ -174,7 +174,7 @@ fn a_button_drives_its_own_surface_and_clamps() {
         translate(
             &recognize(InputEvent::Button(ButtonEvent::DoubleClick), 7),
             &two_lights(),
-            &Services::default()
+            &mut Services::default()
         ),
         Some(BusinessIntent::Light {
             instance: 1,
@@ -187,7 +187,7 @@ fn a_button_drives_its_own_surface_and_clamps() {
 #[test]
 fn a_tap_only_touches_the_first_surface() {
     assert_eq!(
-        translate(&tap(), &two_lights(), &Services::default()),
+        translate(&tap(), &two_lights(), &mut Services::default()),
         Some(BusinessIntent::Light {
             instance: 0,
             action: LightAction::NextEffect,

@@ -218,7 +218,7 @@ impl GestureLayers for RecordsPage {}
 
 impl super::LocalPage for RecordsPage {
     fn bind(
-        &self,
+        &mut self,
         op: &InputIntent,
         state: &DeviceState,
         layout: &Layout,

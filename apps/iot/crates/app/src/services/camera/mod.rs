@@ -23,7 +23,7 @@ impl super::Service for CameraPage {}
 
 impl super::LocalPage for CameraPage {
     fn bind(
-        &self,
+        &mut self,
         _op: &InputIntent,
         _state: &DeviceState,
         _layout: &iot_core::ui::Layout,

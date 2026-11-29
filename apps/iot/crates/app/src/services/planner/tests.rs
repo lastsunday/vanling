@@ -19,12 +19,9 @@ fn tap(page: &mut PlannerPage, tag: u16) {
 
 fn tap_at(page: &mut PlannerPage, tag: u16, value: u16) {
     let mut state = DeviceState::default();
-    let intent = BusinessIntent::Gesture {
-        wire: PageId::Planner.code(),
-        intent: GestureIntent::Tap { tag, value },
-    };
-    page.remeasure(&layout(page));
-    page.apply(&intent, &mut state);
+    if let Some(intent) = page.tap(tag, value).map(BusinessIntent::Planner) {
+        page.apply(&intent, &mut state);
+    }
 }
 
 fn send(page: &mut PlannerPage, event: GestureEvent) {

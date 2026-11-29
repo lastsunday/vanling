@@ -19,7 +19,7 @@ fn one_input_intent_is_the_two_steps_it_replaces() {
     let command = direct.apply_intent(Intent::Input(operation), &iot_core::ui::Layout::EMPTY);
 
     manual.apply_input(operation);
-    let action = translate(&operation, manual.state_ref(), manual.services());
+    let action = manual.translate(&operation);
     let expected = action.and_then(|intent| manual.apply_business(intent));
 
     assert_eq!(

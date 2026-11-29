@@ -14,7 +14,7 @@ impl super::Service for EnvPage {}
 
 impl super::LocalPage for EnvPage {
     fn bind(
-        &self,
+        &mut self,
         _op: &InputIntent,
         _state: &DeviceState,
         _layout: &iot_core::ui::Layout,

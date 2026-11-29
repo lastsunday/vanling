@@ -16,7 +16,7 @@ pub(crate) fn cycled() -> impl Iterator<Item = PageId> {
 pub(crate) fn translate(
     op: &InputIntent,
     state: &DeviceState,
-    services: &Services,
+    services: &mut Services,
 ) -> Option<BusinessIntent> {
     services.bind(op, state, &iot_core::ui::Layout::EMPTY)
 }
@@ -224,7 +224,7 @@ pub(crate) fn target(event: InputEvent, current: LightState) -> Option<LightActi
 }
 
 pub(crate) fn target_in(event: InputEvent, current: &DeviceState) -> Option<LightAction> {
-    match translate(&op(event), current, &Services::default()) {
+    match translate(&op(event), current, &mut Services::default()) {
         Some(BusinessIntent::Light { action, .. }) => Some(action),
         _ => None,
     }

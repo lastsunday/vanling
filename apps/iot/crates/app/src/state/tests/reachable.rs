@@ -162,7 +162,7 @@ fn band_y(band: usize) -> u16 {
 fn applied(manager: &mut DeviceManager, event: InputEvent) -> Option<Command> {
     let operation = op(event);
     manager.apply_input(operation);
-    let business = translate(&operation, &manager.state(), manager.services());
+    let business = manager.translate(&operation);
     business.and_then(|intent| manager.apply_business(intent))
 }
 

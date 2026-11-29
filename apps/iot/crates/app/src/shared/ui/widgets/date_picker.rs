@@ -220,16 +220,12 @@ impl MonthDay {
         calendar::day_at(rect, self.year, self.month, x, y)
     }
 
-    /// Takes a tap on the grid; answers whether the tag was the grid's.
-    pub fn pick(&mut self, tag: u16, value: u16) -> bool {
-        if tag != calendar::TAG {
-            return false;
-        }
+    /// Marks `day` when the current month has it.
+    pub fn set_day(&mut self, day: u8) {
         let days = calendar::days_in_month(self.year, self.month);
-        if value > 0 && value <= u16::from(days) {
-            self.day = value as u8;
+        if day > 0 && u16::from(day) <= u16::from(days) {
+            self.day = day;
         }
-        true
     }
 }
 

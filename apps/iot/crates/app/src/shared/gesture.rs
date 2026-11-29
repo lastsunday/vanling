@@ -15,7 +15,34 @@ pub trait GestureLayers: GestureSource + Sized {
         core::iter::once(self as &dyn GestureSource)
     }
 
-    /// A modal layer, the control holding the finger, a fresh hit, then the scroll box.
+    /// The sample this page's layers claim: a modal layer, the control holding the finger, a
+    /// fresh hit, then the scroll box. A page that answers its own gestures keeps this side of
+    /// the wire; the rest wrap it with [`Self::route`].
+    fn sample(
+        &self,
+        op: &InputIntent,
+        target: &Target,
+        scroll: Option<&Scroller>,
+    ) -> Option<GestureIntent> {
+        if self.sources().any(GestureSource::overlay) {
+            return self
+                .sources()
+                .filter(|source| source.overlay())
+                .find_map(|source| source.modal(op, target));
+        }
+        if let Some(id) = op.id().filter(|id| self.sources().any(|s| s.captured(*id))) {
+            return self
+                .sources()
+                .filter(|source| source.captured(id))
+                .find_map(|source| source.held(op, target));
+        }
+        match self.sources().find_map(|source| source.fresh(op, target)) {
+            Some(intent) => Some(intent),
+            None => scroll?.sample(op, target.layout()),
+        }
+    }
+
+    /// [`Self::sample`] as a business intent, for the pages that answer it in `apply`.
     fn route(
         &self,
         op: &InputIntent,
@@ -23,21 +50,8 @@ pub trait GestureLayers: GestureSource + Sized {
         wire: u8,
         scroll: Option<&Scroller>,
     ) -> Option<BusinessIntent> {
-        let claimed = if self.sources().any(GestureSource::overlay) {
-            self.sources()
-                .filter(|source| source.overlay())
-                .find_map(|source| source.modal(op, target))
-        } else if let Some(id) = op.id().filter(|id| self.sources().any(|s| s.captured(*id))) {
-            self.sources()
-                .filter(|source| source.captured(id))
-                .find_map(|source| source.held(op, target))
-        } else {
-            match self.sources().find_map(|source| source.fresh(op, target)) {
-                Some(intent) => Some(intent),
-                None => return scroll?.bind(op, wire, target.layout()),
-            }
-        };
-        claimed.map(|intent| BusinessIntent::Gesture { wire, intent })
+        let intent = self.sample(op, target, scroll)?;
+        Some(BusinessIntent::Gesture { wire, intent })
     }
 }
 

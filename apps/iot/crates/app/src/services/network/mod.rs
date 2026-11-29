@@ -51,7 +51,7 @@ impl super::Service for NetworkPage {
 
 impl super::LocalPage for NetworkPage {
     fn bind(
-        &self,
+        &mut self,
         op: &InputIntent,
         state: &DeviceState,
         _layout: &iot_core::ui::Layout,

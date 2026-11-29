@@ -18,7 +18,7 @@ impl super::Service for InputPage {}
 
 impl super::LocalPage for InputPage {
     fn bind(
-        &self,
+        &mut self,
         _op: &InputIntent,
         _state: &DeviceState,
         _layout: &iot_core::ui::Layout,

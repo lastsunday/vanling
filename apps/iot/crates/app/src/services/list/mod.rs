@@ -359,7 +359,7 @@ impl super::Service for ListPage {
 
 impl super::LocalPage for ListPage {
     fn bind(
-        &self,
+        &mut self,
         op: &InputIntent,
         _state: &DeviceState,
         _layout: &iot_core::ui::Layout,

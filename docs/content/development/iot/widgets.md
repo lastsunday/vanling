@@ -436,10 +436,10 @@ tag 编号分两处：页面自己的控件用 fieldless `#[repr(u16)] enum Acti
 
 ## 命中与事件
 
-- 顺序只写一遍：`shared::gesture::GestureLayers::route`（`shared/gesture.rs` 的默认方法）在页面列出的 `sources()` 上按 `overlay` / `captured` / `fresh` 分派——浮层占满面板 → 某根手指已归某个控件 → 依次问每个来源的 `fresh`，没认领才落到 `Scroller::bind`。被控件捕获的手指不落到滚动，所以拖动中的抬手不会同时被当成滚动；`fresh` 的页自己用 `!scroll.dragging()` 挡住拖动后的抬手。来源那一半是 `shared/ui/source.rs` 的 `GestureSource`：`overlay`/`captured`/`modal`/`held`/`fresh` 五个钩子都有空实现，只答自己那一层的页留着默认 `sources()`（页面自己），Planner 列出 `dialog → inline → picker → 页面自己`。页面 `bind` 只剩 `GestureLayers::route(self, op, &Target::new(layout, &op.event), state.page().code(), Some(&self.scroll))`；页自己的手势词汇在页面自己的 `apply` 里回答，分派表按线码选中该页，页不比较码。`Scroller::bind` 只答拖拽，不再替页面答 `Tap`：页自己画的按钮用 `gesture::action_tap::<Action>(target)` 认领。
+- 顺序只写一遍：`shared::gesture::GestureLayers::sample`（`shared/gesture.rs` 的默认方法）在页面列出的 `sources()` 上按 `overlay` / `captured` / `fresh` 分派——浮层占满面板 → 某根手指已归某个控件 → 依次问每个来源的 `fresh`，没认领才落到 `Scroller::bind`。被控件捕获的手指不落到滚动，所以拖动中的抬手不会同时被当成滚动；`fresh` 的页自己用 `!scroll.dragging()` 挡住拖动后的抬手。来源那一半是 `shared/ui/source.rs` 的 `GestureSource`：`overlay`/`captured`/`modal`/`held`/`fresh` 五个钩子都有空实现，只答自己那一层的页留着默认 `sources()`（页面自己），Planner 列出 `dialog → inline → picker → 页面自己`。`sample` 只给采样（`GestureIntent`），`route` 把它包成 `BusinessIntent::Gesture` 给在 `apply` 里回答的页；Planner 在 `bind` 里直接消费采样（推进控件、解 tag、仲裁），只把记录落定值作为 `BusinessIntent::Planner` 发出。`Scroller::bind` 只答拖拽，不再替页面答 `Tap`：页自己画的按钮用 `gesture::action_tap::<Action>(target)` 认领。
 - Widget：可点的组件带 `Style::tag`（横向拖动能力再加 `Style::slide()`），几何由框架的 `Layout` 发布，`layout.hit(x, y)` 得意图编号与能力、`layout.at(x, y)` 只要编号。
-- 手势：`BusinessIntent::Gesture` 带上路由码而不是 `PageId`，`shared::intent` 保持不依赖 `shared::route`；`Services::apply` 用 `PageId::from_code` 把它换回页面。
-- 滚轮：`GestureIntent::{Wheel, WheelEnd}` 不带轮组编号，带 `rect`（本帧的轮子盒子）；`bind` 由浮层、持有手指的 `Wheel`/`Dialog` 自己回答，`apply` 把意图原样交给 `picker::Dialog` 或页面的 `wheel::Wheel`。
+- 手势：`BusinessIntent::Gesture` 带上路由码而不是 `PageId`，`shared::intent` 保持不依赖 `shared::route`；`Services::apply` 用 `PageId::from_code` 把它换回页面。Planner 不经过它，见上。
+- 滚轮：`GestureIntent::{Wheel, WheelEnd}` 不带轮组编号，带 `rect`（本帧的轮子盒子）；只由 Planner 的 `bind` 消费，直接交给 `picker::Dialog` 或页面的 `wheel::Wheel`，不进业务层。
 - Cell：页面 `shape` 常量算矩形，和绘制共用。
 - `NodeId` 只在一次声明内有效，不跨帧保存；要稳定标识用 `tag`。
 - 浮层用 `absolute` 子节点声明；flex / wrap / scroll 的盒子都会摆它的出流子节点，根节点上只挂一个 `absolute` 也能量到尺寸。Toast 之类仍放在 `stack` 里，可见性由页面决定。
