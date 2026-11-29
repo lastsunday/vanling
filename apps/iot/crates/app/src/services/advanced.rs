@@ -2,13 +2,12 @@
 //! pager whose index its dots share.
 
 use iot_core::drivers::input::{GestureEvent, InputEvent};
-use iot_core::ui::{Layout, Style, Ui};
+use iot_core::ui::{Layout, Rect, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page::{self, CONTENT_W};
-use crate::shared::route::PageId;
 use crate::shared::snapshot::{AdvancedSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::target::Target;
@@ -18,7 +17,6 @@ use crate::shared::ui::widgets::{
     carousel, dots, pager,
 };
 
-use super::gallery::{GalleryPage, GesturePage};
 use super::{Descriptor, Repaint};
 use crate::shared::scroll::{REPAINT_MS, Scroller};
 
@@ -76,6 +74,9 @@ pub struct AdvancedPage {
     scroll: Scroller,
     /// Milliseconds the carousel's current card has dwelt, carried across ticks.
     dwell: u16,
+    /// The two strips' boxes, measured by the framework: a slide's turn is decided in `apply`.
+    pager_box: Option<Rect>,
+    carousel_box: Option<Rect>,
     values: AdvancedSnapshot,
 }
 
@@ -84,6 +85,8 @@ impl Default for AdvancedPage {
         Self {
             scroll: Scroller::measured(<Self as super::LocalPage>::view),
             dwell: 0,
+            pager_box: None,
+            carousel_box: None,
             values: AdvancedSnapshot {
                 tab: 1,
                 open: true,
@@ -144,22 +147,18 @@ impl AdvancedPage {
 }
 
 impl super::Service for AdvancedPage {
-    fn apply(
+    fn gallery(
         &mut self,
-        intent: &BusinessIntent,
+        gallery: GalleryIntent,
         _state: &mut DeviceState,
-        layout: &iot_core::ui::Layout,
     ) -> (Option<Command>, Effects) {
-        let Some(gallery) = Self::gallery_intent(intent) else {
-            return (None, Effects::default());
-        };
         match gallery {
             GalleryIntent::Tap { tag, value } => self.tap_tag(tag, value),
             GalleryIntent::Slide { tag, dx, .. } if tag == pager::TAG => {
                 self.values.drag = dx;
             }
             GalleryIntent::SlideEnd { tag, dx, .. } if tag == pager::TAG => {
-                if let Some(pager) = layout.rect(pager::TAG) {
+                if let Some(pager) = self.pager_box {
                     self.values.pager = pager::turn(self.values.pager, PAGER_COUNT, pager, dx);
                 }
                 self.values.drag = 0;
@@ -168,7 +167,7 @@ impl super::Service for AdvancedPage {
                 self.values.carousel_drag = dx;
             }
             GalleryIntent::SlideEnd { tag, dx, .. } if tag == carousel::TAG => {
-                if let Some(carousel) = layout.rect(carousel::TAG) {
+                if let Some(carousel) = self.carousel_box {
                     self.values.carousel =
                         pager::turn(self.values.carousel, PAGER_COUNT, carousel, dx);
                 }
@@ -182,15 +181,16 @@ impl super::Service for AdvancedPage {
     }
 }
 
-impl GalleryPage for AdvancedPage {
-    const PAGE: PageId = PageId::Advanced;
-
-    fn scroll(&self) -> &Scroller {
-        &self.scroll
+impl super::LocalPage for AdvancedPage {
+    fn bind(
+        &self,
+        op: &InputIntent,
+        state: &DeviceState,
+        layout: &Layout,
+    ) -> Option<BusinessIntent> {
+        self.route(op, state, &Target::new(layout, &op.event))
     }
-}
 
-impl GesturePage for AdvancedPage {
     fn fresh_bind(&self, op: &InputIntent, target: &Target) -> Option<GalleryIntent> {
         let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
             return None;
@@ -213,20 +213,18 @@ impl GesturePage for AdvancedPage {
                 y,
             )
             .map(|index| (carousel::CARD, u16::from(index)))?,
-            _ => return None,
+            _ => return Self::action_tap::<Action>(target),
         };
         Some(GalleryIntent::Tap { tag, value })
     }
-}
 
-impl super::LocalPage for AdvancedPage {
-    fn bind(
-        &self,
-        op: &InputIntent,
-        _state: &DeviceState,
-        layout: &Layout,
-    ) -> Option<BusinessIntent> {
-        self.route(op, &Target::new(layout, &op.event))
+    fn remeasure(&mut self, layout: &Layout) {
+        self.pager_box = layout.rect(pager::TAG);
+        self.carousel_box = layout.rect(carousel::TAG);
+    }
+
+    fn scroller(&self) -> Option<&Scroller> {
+        Some(&self.scroll)
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -417,6 +415,7 @@ fn cards(lang: Lang) -> [PagerCard<'static>; PAGER_COUNT as usize] {
 mod tests {
     use super::*;
     use crate::services::{LocalPage, Service};
+    use crate::shared::route::PageId;
     use crate::shared::surface::{finish, headless};
     use alloc::vec::Vec;
     use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
@@ -440,7 +439,8 @@ mod tests {
             wire: PageId::Advanced.code(),
             intent: GalleryIntent::Tap { tag, value },
         };
-        page.apply(&intent, &mut state, &layout(page));
+        page.remeasure(&layout(page));
+        page.apply(&intent, &mut state);
     }
 
     #[test]
@@ -541,13 +541,13 @@ mod tests {
             let BusinessIntent::Gallery { intent, .. } = bound else {
                 panic!("not a gallery intent")
             };
+            page.remeasure(&layout);
             page.apply(
                 &BusinessIntent::Gallery {
                     wire: PageId::Advanced.code(),
                     intent,
                 },
                 &mut state,
-                &layout,
             );
         }
     }
@@ -640,7 +640,8 @@ mod tests {
             )
             .expect("the card takes the tap");
         let mut state = DeviceState::default();
-        page.apply(&intent, &mut state, &layout);
+        page.remeasure(&layout);
+        page.apply(&intent, &mut state);
         assert_eq!(page.values.pager, 2, "the right peek is the next card");
     }
 
@@ -668,13 +669,13 @@ mod tests {
                 dx: -80,
             },
         ] {
+            page.remeasure(&layout);
             page.apply(
                 &BusinessIntent::Gallery {
                     wire: PageId::Advanced.code(),
                     intent,
                 },
                 &mut state,
-                &layout,
             );
         }
         assert_eq!(page.values.pager, 2, "a left drag advances one card");
@@ -712,7 +713,8 @@ mod tests {
             )
             .expect("the first dot takes the tap");
         let mut state = DeviceState::default();
-        page.apply(&intent, &mut state, &layout);
+        page.remeasure(&layout);
+        page.apply(&intent, &mut state);
         assert_eq!(page.values.pager, 0);
     }
 
@@ -761,13 +763,13 @@ mod tests {
                 dx: -80,
             },
         ] {
+            page.remeasure(&layout);
             page.apply(
                 &BusinessIntent::Gallery {
                     wire: PageId::Advanced.code(),
                     intent,
                 },
                 &mut state,
-                &layout,
             );
         }
         assert_eq!(page.values.carousel, 2, "a left drag advances one card");
@@ -806,7 +808,8 @@ mod tests {
             )
             .expect("the card takes the tap");
         let mut state = DeviceState::default();
-        page.apply(&intent, &mut state, &layout);
+        page.remeasure(&layout);
+        page.apply(&intent, &mut state);
         assert_eq!(page.values.carousel, 2, "the right peek is the next card");
         assert_eq!(page.values.pager, 1, "the pager above keeps its own card");
     }
@@ -839,7 +842,8 @@ mod tests {
             &DeviceState::default(),
             &layout,
         ) {
-            page.apply(&intent, &mut DeviceState::default(), &layout);
+            page.remeasure(&layout);
+            page.apply(&intent, &mut DeviceState::default());
         }
         assert_eq!(page.values.carousel, 1, "the bar is decoration");
     }

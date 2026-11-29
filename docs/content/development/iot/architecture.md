@@ -80,12 +80,11 @@ weight = 10
 | --- | --- |
 | `lib.rs` | 组合根：取剩余能力、建 `DeviceManager`、启动全部应用工作者、等待协调者；`run` 是产品入口，`run_with` 多收一个由调用方装箱的系统，只有 `bench::run` 用它 |
 | `main.rs` | 产品入口：芯片初始化、堆、执行器与 `Wiring`，最后按 `panel-bench` 选 `lib::run` / `bench::run` |
-| `services/` | 产品服务（页面与设备自己的 `nav`/`light`/`settings`），一个服务一个垂直切片：小页一个文件，大页一个目录（`model` / `controller` / `shape` / `view` 按需拆）；`mod.rs` 定义各平台共用的 `Service`（`apply`）与本地平台面的 `LocalPage: Service`（`bind`/`publish`/`view`/`descriptor`/`tick`/`on_show`/`on_hide`）、持有全部服务的 `Services` 与它那一张分派表（私有 `ServiceId`：`Page(PageId)` 或设备自己的 `Navigation`/`Light`/`Settings`），以及 `PageId → Descriptor` 的唯一映射；`Services::bind` 是输入边界：瞬态页直接问页；否则按钮单击与长按都先交导航（单击翻页、长按回 Menu），页拿不到；手势只问页；无屏的 `Headless` 没有页可翻，单击仍由页接（换灯效）；页自己的输入契约在它的 `tests.rs` 或文件尾，跨页的黄金像素表在 `services/tests.rs` |
+| `services/` | 产品服务（页面与设备自己的 `nav`/`light`/`settings`），一个服务一个垂直切片：小页一个文件，大页一个目录（`model` / `controller` / `shape` / `view` 按需拆）。这一层只有两种模块：Page（`impl LocalPage`，拥有版式、组件与手势翻译）与 Service（`impl Service`，拥有业务），两者互不调用，跨页只走 `BusinessIntent`；页面之间没有共用的输入骨架——那套手势顺序（`Modal` → `Held` → `Fresh` → 滚动框）是 `mod.rs` 里 `LocalPage` 的默认方法（`route`/`modal`/`held`/`fresh_bind`/`action_tap`/`scroll_bind`）。`mod.rs` 定义各平台共用的 `Service`（`apply` 收 `(&BusinessIntent, &mut DeviceState)`，不碰版式；画廊组走 `gallery`，线码由分派表解开）与本地平台面的 `LocalPage: Service`（`bind`/`remeasure`/`publish`/`view`/`descriptor`/`tick`/`on_show`/`on_hide`）、持有全部服务的 `Services` 与它那一张分派表（私有 `ServiceId`：`Page(PageId)` 或设备自己的 `Navigation`/`Light`/`Settings`），以及 `PageId → Descriptor` 的唯一映射；`Services::bind` 是输入边界：瞬态页直接问页；否则按钮单击与长按都先交导航（单击翻页、长按回 Menu），页拿不到；手势只问页；无屏的 `Headless` 没有页可翻，单击仍由页接（换灯效）；页自己的输入契约在它的 `tests.rs` 或文件尾，跨页的黄金像素表在 `services/tests.rs` |
 | `services/{menu,input,attitude,camera,env,splash,text,widgets,lighting,headless}.rs` | 只有一块画布的单文件页：页面类型上的 `view` 直接声明整页；`text` 另持两段独立滚动区，`menu`/`widgets`/`lighting` 用框架发布的 `Layout` 反查命中；`headless` 没有 `view`，只绑按钮与灯珠 |
 | `services/settings.rs` | 设备自己的记录：面板语言 `DeviceState.lang` 与调色板 `DeviceState.theme`，只有页面报 `SettingsIntent` 能写 |
 | `services/audio/{mod,tests}.rs`、`services/speaker/{mod,tests}.rs` | 翻译与绘制都在 `mod.rs`；`AudioState`/`PlaybackState` 这类被多个消费者读的记录留在 `shared/model` |
 | `services/network/` | 手势与控件都在 `controller/`：`mod.rs` 是手势翻译、动作条与命中；`shape.rs` 是列表、键格、动作条与对话框共用的唯一几何（绘制与命中同读它）；`view/` 按带拆（`header` / `content` / `overlay`，词在 `text.rs`），带之间的层序由 `shape::Band` 决定；`NetworkView` 在 `shared/model/network_view/`（快照要能命名它） |
-| `services/gallery.rs` | 六个画廊页共用的输入骨架：`GalleryPage`（`PAGE`、`scroll()`、`gallery()` / `gallery_intent()`、`scroll_bind()`）与 `GesturePage::route`（`Modal` → `Held` → `Fresh` → 滚动框，顺序只写这一遍）；页面的 `bind` 只剩 `self.route(op, &Target::new(layout, &op.event))`，tag 与命中函数归各组件模块 |
 | `shared/` | 跨页真相与词汇：只放一个以上页面会读的东西，是模块图里的叶子 |
 | `shared/model/` | 工作者写入、渲染循环读取的记录，一域一文件；`device.rs` 是聚合体 `DeviceState`，`shared/snapshot.rs` 持有 `FrameSnapshot` 与页面发布的 `PageSnapshot`，`network_view/` 是 Network 页的视图（页面拥有、快照复制、链路不读） |
 | `shared/route/{mod,nav}.rs` | 路由表与 `Navigator`：`PageId` 是目的地，`route()` 是穷尽 `match`，`ALL` 是唯一次序（按钮也照它走） |
@@ -136,7 +135,7 @@ bench             → { lib::run_with, services::network::{controller, shape}, s
 - **`services` 是唯一认识所有服务的模块**：每页一个具体类型（`InputPage`…`NetworkPage`），`Services::apply` 是唯一的业务分派表，一条 `BusinessIntent` 组一条臂；`state` 只经 `Services::bind`/`apply`/`snapshot`/`enter`/`leave` 提问，`render` 只经 `services::paint` 与 `services::descriptor(page)` 上的读取取答案；页面只读 `shared`（含 `DeviceState`、`FrameSnapshot`），不认识 `state`/`render`，`PageId` 等词汇来自 `shared::route`
 - **`shared/ui` 与 `shared/page` 不认页面**：`surface::Panel` 把页面的声明布局成盒子再落墨，`page` 只提供跨页共用的边距、行距与读数行，`ui` 只认组件状态；哪个页面声明什么由 `services::descriptor(page).view` 决定，叶子自己的像素由声明处的 painter 决定
 - `shared` 是叶子：不依赖 `state`/`services`/`render`/`runtime`。`DeviceState`、`PageSnapshot` 与 `NetworkView` 放在这里，就是为了让页面、快照和渲染都只朝下看
-- `shared` 八个桶各有一个变更理由：`model`（记录）/`route`（目的地）/`intent`（入站消息）/`i18n`（文案，叶子）/`ui`（组件与交互）/`page`（页面版式）/`surface`（落墨面）/`snapshot`（帧与页面视图）；`every_shared_bucket_has_two_product_readers` 守着“只有一个读者就不是共享”，`the_shared_buckets_are_the_eight_the_taxonomy_names` 守着桶的集合
+- `shared` 九个桶各有一个变更理由：`model`（记录）/`route`（目的地）/`intent`（入站消息）/`i18n`（文案，叶子）/`ui`（组件与交互）/`page`（页面版式）/`surface`（落墨面）/`snapshot`（帧与页面视图）/`scroll`（滚动宿主与偏移）；`every_shared_bucket_has_two_product_readers` 守着“只有一个读者就不是共享”，`the_shared_buckets_are_the_nine_the_taxonomy_names` 守着桶的集合
 - **测试跟着断言对象走**：一个测试放在它断言的模块的文件里，或该模块自己的 `tests.rs`；`state/tests/` 是唯一按主题分文件的测试树，夹具只有一份，在 `state/tests/support.rs`（`state::test_support` 只是它的再导出）。测试不算模块图的一条边，`module_boundaries.rs` 因此不扫 `tests/`、`tests.rs` 与 `test_support.rs`
 - `runtime::workers` 不带 `wifi` 门控：host 构建照样持有 `Network`，只是没人应答
 - `runtime::workers` 不反向依赖任何工作者：它只认识 `core` 的类型，这样 `playback`/`network`/`input` 才能单向引用它
@@ -144,7 +143,7 @@ bench             → { lib::run_with, services::network::{controller, shape}, s
 
 ### 页面模型
 
-每个页面是一个具体类型，分两层回答。`Service` 是各操作平台共用的一面：`apply(&mut self, &BusinessIntent, &mut DeviceState) -> (Option<Command>, Effects)`——自己那条记录先落地，返回设备还欠的事与要出核心的命令，一条意图恰好调到它的一个所有者。`LocalPage: Service` 是本地平台面：`bind` 把一个本地手势译成业务意图（`Option`，含义什么都没有时是 `None`），`publish` 把页面私有的本地 UI 状态交给帧快照（口令草稿、键位、确认框，远程平台看不到），`view` 声明整页（`&FrameSnapshot, &mut Ui`，不取 `self`），`descriptor` 描述它怎么占屏，`tick` 推进页面自己的时钟，`on_show`/`on_hide` 默认空实现。`view` 与 `descriptor` 的 `where Self: Sized` 让 `&dyn LocalPage` 仍是本地手势表要的 trait 对象。
+每个页面是一个具体类型，分两层回答。`Service` 是各操作平台共用的一面：`apply(&mut self, &BusinessIntent, &mut DeviceState) -> (Option<Command>, Effects)`——自己那条记录先落地，返回设备还欠的事与要出核心的命令，一条意图恰好调到它的一个所有者。`apply` 不碰版式：画里来的值已经写进意图，页面要的盒子在 `remeasure` 里量；页面自己的手势词汇（`BusinessIntent::Gallery`）走 `gallery`，由分派表按线码选中该页，页自己不比较码。`LocalPage: Service` 是本地平台面：`bind` 把一个本地手势译成业务意图（`Option`，含义什么都没有时是 `None`），`remeasure` 收下框架刚布局出的 `Layout`——这是页面在 `apply` 之外唯一取盒子的地方（滚动宿主、滑轨、翻页条、列表），`publish` 把页面私有的本地 UI 状态交给帧快照（口令草稿、键位、确认框，远程平台看不到），`view` 声明整页（`&FrameSnapshot, &mut Ui`，不取 `self`），`descriptor` 描述它怎么占屏，`tick` 推进页面自己的时钟，`on_show`/`on_hide` 默认空实现。`view` 与 `descriptor` 的 `where Self: Sized` 让 `&dyn LocalPage` 仍是本地手势表要的 trait 对象。
 
 `Descriptor` 是一页的面板答案：声明函数指针、底色、是否相机帧、重绘步长、触发条件与纯滚动判据。构建器默认「无底色、非相机帧、`REPAINT_FLOOR_MS`、`Never`、不认滚动」，各页只写自己那条差异。重绘判据是 `Repaint::{Never, Always, Overlay, When(fn), WhenOrOverlay(fn)}` 之一，而不是一段带空形参的函数。
 

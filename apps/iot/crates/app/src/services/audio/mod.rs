@@ -24,7 +24,6 @@ impl super::Service for AudioPage {
         &mut self,
         intent: &BusinessIntent,
         state: &mut DeviceState,
-        _layout: &iot_core::ui::Layout,
     ) -> (Option<Command>, Effects) {
         if let BusinessIntent::Audio(intent) = intent {
             state.audio.apply(*intent, state.backed.audio);

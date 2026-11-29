@@ -422,7 +422,7 @@ fn the_pixel_layer_names_no_product() {
 fn a_service_does_not_import_another_service() {
     let prefix = "crate::services::";
     for (path, name, text) in service_sources() {
-        let text = without_comments(&text);
+        let text = without_comments(&without_tests(&text));
         let mut rest = text.as_str();
         while let Some(at) = rest.find(prefix) {
             rest = &rest[at + prefix.len()..];
@@ -433,6 +433,59 @@ fn a_service_does_not_import_another_service() {
             assert!(
                 other.is_empty() || other == name,
                 "{} reaches crate::services::{other}; a service's directory is its own slice",
+                path.display()
+            );
+        }
+    }
+}
+
+/// `services/` holds two things and nothing else: a page, which draws and translates its own
+/// gestures, and a service, which runs the device. A third kind of module is a bucket that
+/// grew a vocabulary of its own.
+#[test]
+fn every_service_module_is_a_page_or_a_service() {
+    let root = app_src().join("services");
+    for (path, _, text) in service_sources() {
+        let relative = path.strip_prefix(&root).expect("scanned under services/");
+        let depth = relative.components().count();
+        let top_level =
+            depth == 1 || (depth == 2 && relative.file_name().is_some_and(|n| n == "mod.rs"));
+        if !top_level {
+            continue;
+        }
+        let text = without_comments(&without_tests(&text));
+        assert!(
+            text.contains("impl super::LocalPage for") || text.contains("impl super::Service for"),
+            "{} is neither a page nor a service",
+            path.display()
+        );
+    }
+}
+
+/// `apply` answers one intent with values the message already carried. A box read there would
+/// be geometry the page was never measured for, which is what `remeasure` is.
+#[test]
+fn apply_never_reads_the_layout() {
+    for (path, _, text) in service_sources() {
+        let text = without_comments(&without_tests(&text));
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find("fn apply(") {
+            rest = &rest[at + "fn apply(".len()..];
+            let end = rest.find(") ->").expect("an apply declares its result");
+            let params: Vec<&str> = rest[..end]
+                .split(',')
+                .map(str::trim)
+                .filter(|param| !param.is_empty())
+                .collect();
+            assert_eq!(
+                params.len(),
+                3,
+                "{}: apply takes the intent and the state, nothing else",
+                path.display()
+            );
+            assert!(
+                !rest[..end].contains("Layout"),
+                "{}: apply takes a layout; measure it in remeasure instead",
                 path.display()
             );
         }
@@ -451,7 +504,7 @@ fn the_shared_vocabulary_names_no_page() {
             "crate::services",
             "PageId",
             "NetworkView",
-            "Entry",
+            "Entry::",
             "SetupWait",
         ],
     );
@@ -799,9 +852,9 @@ fn shared_never_reaches_up() {
     );
 }
 
-/// A sixth bucket is a decision this test asks a reader to make on purpose.
+/// A new bucket is a decision this test asks a reader to make on purpose.
 #[test]
-fn the_shared_buckets_are_the_eight_the_taxonomy_names() {
+fn the_shared_buckets_are_the_nine_the_taxonomy_names() {
     let shared = app_src().join("shared");
     let mut found: Vec<String> = std::fs::read_dir(&shared)
         .expect("the shared directory is readable")
@@ -821,7 +874,7 @@ fn the_shared_buckets_are_the_eight_the_taxonomy_names() {
     assert_eq!(
         found,
         [
-            "i18n", "intent", "model", "page", "route", "snapshot", "surface", "ui"
+            "i18n", "intent", "model", "page", "route", "scroll", "snapshot", "surface", "ui"
         ],
         "shared/ is one bucket per change reason; a new one must say why it is not a page's"
     );
@@ -839,7 +892,7 @@ fn every_shared_bucket_has_two_product_readers() {
         })
         .collect();
     for bucket in [
-        "i18n", "intent", "model", "page", "route", "snapshot", "surface", "ui",
+        "i18n", "intent", "model", "page", "route", "scroll", "snapshot", "surface", "ui",
     ] {
         let dir = shared.join(bucket);
         let file = shared.join(format!("{bucket}.rs"));

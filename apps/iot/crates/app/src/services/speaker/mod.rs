@@ -21,7 +21,6 @@ impl super::Service for SpeakerPage {
         &mut self,
         intent: &BusinessIntent,
         state: &mut DeviceState,
-        _layout: &iot_core::ui::Layout,
     ) -> (Option<Command>, Effects) {
         if let BusinessIntent::Playback(action) = intent {
             state.playback.apply(*action, state.backed.playback);

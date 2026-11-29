@@ -3,6 +3,7 @@
 
 use iot_core::ui::{Canvas, Color, Rect};
 
+use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
 
 pub const CELL: i16 = 4;
@@ -17,7 +18,7 @@ pub const LEGEND_H: i16 = 12;
 pub const HEIGHT: i16 = LABEL_H + GRID_H + LEGEND_H;
 
 /// The heatmap's slot in the laid-out declaration.
-pub const TAG: u16 = 200;
+pub const TAG: u16 = Slot::Heatmap as u16;
 
 /// The month marks the panel has room for, one every nine weeks.
 const MONTHS: [u8; 6] = *b"JFMAMJ";

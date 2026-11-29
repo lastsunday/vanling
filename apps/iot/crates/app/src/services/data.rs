@@ -9,7 +9,6 @@ use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page::{self, CONTENT_W, OVERLAY};
-use crate::shared::route::PageId;
 use crate::shared::snapshot::{DataSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::target::Target;
@@ -19,7 +18,6 @@ use crate::shared::ui::widgets::{
     chart, dialog, gauge, popup_menu, sheet, table,
 };
 
-use super::gallery::{GalleryPage, GesturePage};
 use super::{Descriptor, Repaint};
 use crate::shared::scroll::{REPAINT_MS, Scroller};
 
@@ -88,6 +86,8 @@ pub struct DataPage {
     scroll: Scroller,
     /// The trigger's bottom edge in panel pixels, taken when the menu opens.
     anchor: i16,
+    /// The trigger's box, measured by the framework: the anchor is read off it in `apply`.
+    trigger: Option<Rect>,
     values: DataSnapshot,
 }
 
@@ -96,6 +96,7 @@ impl Default for DataPage {
         Self {
             scroll: Scroller::measured(<Self as super::LocalPage>::view),
             anchor: 0,
+            trigger: None,
             values: DataSnapshot {
                 gauge: BARS[0],
                 ..DataSnapshot::default()
@@ -189,20 +190,16 @@ impl DataPage {
 }
 
 impl super::Service for DataPage {
-    fn apply(
+    fn gallery(
         &mut self,
-        intent: &BusinessIntent,
+        gallery: GalleryIntent,
         _state: &mut DeviceState,
-        layout: &iot_core::ui::Layout,
     ) -> (Option<Command>, Effects) {
-        let Some(gallery) = Self::gallery_intent(intent) else {
-            return (None, Effects::default());
-        };
         match gallery {
             GalleryIntent::Tap { tag, value } => {
                 if tag == Action::MenuOpen.tag() {
-                    self.anchor = layout
-                        .rect(tag)
+                    self.anchor = self
+                        .trigger
                         .map_or(0, |rect| i16::try_from(rect.bottom()).unwrap_or(0));
                 }
                 self.tap(tag, value);
@@ -218,15 +215,16 @@ impl super::Service for DataPage {
     }
 }
 
-impl GalleryPage for DataPage {
-    const PAGE: PageId = PageId::Data;
-
-    fn scroll(&self) -> &Scroller {
-        &self.scroll
+impl super::LocalPage for DataPage {
+    fn bind(
+        &self,
+        op: &InputIntent,
+        state: &DeviceState,
+        layout: &Layout,
+    ) -> Option<BusinessIntent> {
+        self.route(op, state, &Target::new(layout, &op.event))
     }
-}
 
-impl GesturePage for DataPage {
     fn modal(&self) -> bool {
         self.overlay().is_some()
     }
@@ -262,20 +260,17 @@ impl GesturePage for DataPage {
                 u16::from(chart::column_at(hit.rect, BARS.len(), x, y)?),
             ),
             gauge::TAG => (gauge::TAG, 0),
-            _ => return None,
+            _ => return Self::action_tap::<Action>(target),
         };
         Some(GalleryIntent::Tap { tag, value })
     }
-}
 
-impl super::LocalPage for DataPage {
-    fn bind(
-        &self,
-        op: &InputIntent,
-        _state: &DeviceState,
-        layout: &Layout,
-    ) -> Option<BusinessIntent> {
-        self.route(op, &Target::new(layout, &op.event))
+    fn remeasure(&mut self, layout: &Layout) {
+        self.trigger = layout.rect(Action::MenuOpen.tag());
+    }
+
+    fn scroller(&self) -> Option<&Scroller> {
+        Some(&self.scroll)
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -471,6 +466,7 @@ mod tests {
     use super::*;
     use crate::services::{LocalPage, Service};
     use crate::shared::i18n::Lang;
+    use crate::shared::route::PageId;
     use crate::shared::surface::{finish, headless};
     use crate::shared::ui::scroll::LINE_PX as SCROLL_LINE;
     use alloc::vec::Vec;
@@ -491,7 +487,8 @@ mod tests {
             wire: PageId::Data.code(),
             intent: GalleryIntent::Tap { tag, value },
         };
-        page.apply(&intent, &mut state, &layout(page));
+        page.remeasure(&layout(page));
+        page.apply(&intent, &mut state);
     }
 
     #[test]
@@ -713,14 +710,13 @@ mod tests {
 
     fn apply(page: &mut DataPage, intent: GalleryIntent) {
         let mut state = DeviceState::default();
-        let layout = layout(page);
+        page.remeasure(&layout(page));
         page.apply(
             &BusinessIntent::Gallery {
                 wire: PageId::Data.code(),
                 intent,
             },
             &mut state,
-            &layout,
         );
     }
 
@@ -860,13 +856,13 @@ mod tests {
             let BusinessIntent::Gallery { intent, .. } = bound else {
                 panic!("not a gallery intent")
             };
+            page.remeasure(&layout);
             page.apply(
                 &BusinessIntent::Gallery {
                     wire: PageId::Data.code(),
                     intent,
                 },
                 &mut state,
-                &layout,
             );
         }
     }

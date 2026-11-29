@@ -33,7 +33,6 @@ impl super::Service for NavService {
         &mut self,
         intent: &BusinessIntent,
         state: &mut DeviceState,
-        _layout: &iot_core::ui::Layout,
     ) -> (Option<Command>, Effects) {
         let BusinessIntent::Navigation(intent) = intent else {
             return (None, Effects::default());
@@ -79,7 +78,7 @@ fn land_after_splash(state: &mut DeviceState) -> (Option<Command>, Effects) {
         && state.backed.network
         && !state.network.link.saved
         && !state.network.link.mode.is_setup()
-        && state.network.note_offline_once())
+        && state.note_outage_once())
     .then_some(NoticeKind::Offline);
     (
         Some(Command::Network(NetworkCommand::SplashOver { setup })),

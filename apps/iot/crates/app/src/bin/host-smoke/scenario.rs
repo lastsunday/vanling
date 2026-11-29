@@ -100,7 +100,7 @@ pub(super) async fn scenario(bus: &'static IntentBus, network: &'static Network)
         bus,
         BusinessIntent::Lighting(LightingIntent::Tap {
             control: LightingControl::All,
-            x: 0,
+            pct: 0,
         }),
     )
     .await;

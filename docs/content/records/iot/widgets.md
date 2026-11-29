@@ -275,6 +275,8 @@ custom 槽用量：`Extended` 6 个（键盘/键格、表格、图表、仪表�
 
 ## 输入归属：组件自己的 tag、`Target` 与一次分派（2026-11-29）
 
+> 同日晚些：`services/gallery.rs` 已删除，`GalleryPage`/`GesturePage` 并入 `LocalPage` 的默认方法（见下一节）。本节保留当时的形状。
+
 - **问题**：六个画廊页各写一遍同一套顺序——浮层先收 Tap、被按住的手势先归控件、没认领才问滚动框——每页的 `bind` 都重排一次，改一处顺序要动六份。控件族的 tag 也留在页面：每个族在 `Action` 里占一个变体，页面的 `match` 把坐标翻成 `(tag, value)`，组件自己只知道矩形。
 - **顺序**：`services/gallery.rs` 的 `GesturePage::route` 按 `Stage` 分派：`Modal`（浮层占满面板）→ `Held`（某根手指已归某个控件）→ `Fresh`（先问 `fresh_bind`，没认领才落到 `Scroller::bind`）。`Held` 不落到滚动，拖动中的抬手不会同时被读成滚动；`Fresh` 的页用 `!scroll.dragging()` 挡住拖动后的抬手。页面 `bind` 只剩 `self.route(op, &Target::new(layout, &op.event))`。
 - **预命中**：`shared/ui/target.rs` 的 `Target` 在输入边界把 `Layout` 命中一次。`Press` / `Tap` 带点，所以进页面前就 `layout.hit` 并随事件下传；`Drag` / `Swipe` 只带手指，命中已归认领者。`Target::control(tag)` 只在自己那格命中时给出 `Hit`，页面不再先取矩形再判包含。
@@ -295,3 +297,31 @@ custom 槽用量：`Extended` 6 个（键盘/键格、表格、图表、仪表�
 | 烧录 | S3 `/dev/cu.usbmodem1442301`、C6 `/dev/cu.usbmodem14201` 各烧一次，两边串口都印 `this boot is healthy` |
 
 峰值比上一条记录的 15,016 B 高：`Scroller::measured` 在每页构造时跑一次 headless 布局（`Ui` 约 13 KB 加页面的 `view` 局部），峰值取整个启动过程的最大值。A/B 实测：把 HEAD（`356b74ed`，已含 `measured`、不含本轮改动）单独建树烧进同一块 S3，峰值同样是 **40,488 B**，本轮没有改变它；40,488 B 仍低于 57,344 B 的主栈下限，余量 53,744 B。
+
+## Page 与 Service 分家：`services/` 只留两种模块（2026-11-29）
+
+- **问题**：`services/gallery.rs` 是六个画廊页的输入骨架，`GalleryPage::PAGE` 让每页比较自己的线码，`GesturePage::route` 之外每页还各写一份 `gallery_intent`。`Service::apply` 收 `&Layout`，于是业务面也在读几何：`lighting` 的滑杆、`widgets` 的滑轨、`planner` 的轮与色盘、`records` 的列表、`data` 的菜单锚点都在 `apply` 里 `layout.rect`。
+- **规则**：`services/` 只有 Page（`impl LocalPage`：版式、组件、手势翻译）与 Service（`impl Service`：业务），两者互不调用，跨页只走 `BusinessIntent`；跨页输入骨架不建在这一层，分派只写 `services/mod.rs`；`apply` 不碰版式，盒子在 `remeasure` 里量。
+- **落地**：
+  - `services/gallery.rs` 删除。`route`/`scroll_bind`/`fresh_bind`/`modal`/`held`/`action_tap` 成为 `LocalPage` 的默认方法，`Stage` 与 `PAGE` 常量随之消失（关联常量会破坏 `&dyn LocalPage`）。
+  - `Service::apply(&BusinessIntent, &mut DeviceState)` 去掉 `&Layout`。页面自己的手势词汇走新的 `Service::gallery(GalleryIntent, &mut DeviceState)`：`Services::apply` 的 `Gallery { wire, intent }` 臂用 `PageId::from_code` 选中页面再调用，六个 `gallery_intent` 副本与页面里的 `wire` 比较一起消失。
+  - 新增 `LocalPage::remeasure(&mut self, &Layout)`：框架每帧在意图之前调用，页面收下 `apply` 里要用的盒子（planner 的轮与色盘、advanced 的翻页条与轮播、data 的菜单锚点、records 的列表、lighting 与 widgets 的滑轨）。
+  - `Scroller::bind` 不再替页面答 `Tap`（那是底层分派页按钮的残留）；页自己画的按钮用 `LocalPage::action_tap::<Action>(target)` 认领。`GalleryIntent::Drag` 带 `tag`，`Scroller::apply` 只移动 `tag == 0` 的拖动，records 的 `handled` 旗标因此删掉。
+  - 滑杆坐标不进意图：`LightingIntent::{Slide,Tap}` 与 `WidgetsIntent::Slide` 改带 `pct`，`bind` 用当帧 `Layout` 换算，`apply` 只写值。
+  - tag 收进一个值空间：`shared/ui/tag.rs` 的 `#[repr(u16)] enum Slot` + `Tag` trait，16 个组件族的 `TAG` 改成 `Slot::X as u16`；`tree_view` 的 100 与 `calendar` 撞号，改成 101。`a_page_never_draws_one_tag_twice` 钉住同页不重号。
+  - 跨域写回给记录：`settings` 不再直接调 `clicks().set()`，`Effects` 新增 `clicks: Option<(ClickPattern, u16)>`，由 `write.rs::apply_effects` 安装；`outage_announced` 从 `NetworkState` 移到 `DeviceState`（`note_outage_once()`），`NetworkState::apply/report` 改收 `&mut bool`。
+- **边界测试**：`every_service_module_is_a_page_or_a_service`（`services/` 顶层模块必须是两者之一，服务自己的子模块允许）、`apply_never_reads_the_layout`（`apply` 恰好三个参数且不出现 `Layout`）；`a_service_does_not_import_another_service` 改为只看 shipping 代码（原先会扫到页面的测试夹具）。`shared/` 现在是九个桶，`scroll` 补进 `the_shared_buckets_are_the_nine_the_taxonomy_names` 与 `every_shared_bucket_has_two_product_readers`。
+- **不变**：`GalleryIntent` 的 wire 形状、32 行黄金图、`Scroller` 的滚动与回弹、`text` 的两区、`list`/`Feed` 的虚拟行。
+
+### 实测（2026-11-29）
+
+| 项 | 结果 |
+| --- | --- |
+| host 测试 | `moon run iot:test` 全绿：core **594** + app **679**，0 failed |
+| 工具测试 | `cargo test -p iot-tool`：**47 passed**（`module_boundaries` **33**） |
+| 格式 / lint | `cargo fmt --all -- --check` 无输出；`cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` 通过 |
+| 目标检查 | `moon run iot:check-host` / `check-s3` / `check-c6` 全部通过 |
+| 黄金图 | 未重录：32 行像素与两条 `Planner` 指纹不变 |
+| 镜像 | S3 **1,956,432 / 6,291,456 B**（31.10%）；C6 **1,752,224 / 6,291,456 B**（27.85%） |
+| S3 主栈 | `nm`：`_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd26f8 = 94,232 B`，扣掉 57,344 B 底座余 **36,888 B**；串口 `main stack 94232 B`，本次启动峰值 **40,568 B** |
+| 烧录 | S3 与 C6 各烧一次（`IOT_PORT` 显式指定），两边串口都印 `this boot is healthy` |

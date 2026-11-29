@@ -4,13 +4,14 @@
 use iot_core::ui::{Canvas, Rect};
 
 use super::pager::{Card, Pager};
+use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
 
 pub const PROGRESS_H: i16 = 3;
 
 /// The carousel's slot in the laid-out declaration, and the card a tap picks.
-pub const TAG: u16 = 42;
-pub const CARD: u16 = 43;
+pub const TAG: u16 = Slot::Carousel as u16;
+pub const CARD: u16 = Slot::CarouselCard as u16;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Carousel<'a> {

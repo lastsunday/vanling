@@ -9,6 +9,7 @@ use iot_core::ui::text::format_u16;
 use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::ui::scroll::Drag;
+use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
 
 /// The inline wheel's own size: one column wide, three rows at the 44 px cap.
@@ -16,7 +17,7 @@ pub const WIDTH: i16 = 56;
 pub const HEIGHT: i16 = 132;
 
 /// The inline wheel's slot in the laid-out declaration.
-pub const TAG: u16 = 140;
+pub const TAG: u16 = Slot::Wheel as u16;
 
 pub const MIN_ROW_H: i16 = 28;
 pub const MAX_ROW_H: i16 = 44;

@@ -5,6 +5,7 @@ use iot_core::ui::panel::GLYPH;
 use iot_core::ui::{Canvas, Rect};
 
 use crate::shared::intent::{Cycling, Key, Layer, MULTITAP_WINDOW_MS};
+use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
 
 /// The longest run a field on this panel holds.
@@ -20,7 +21,7 @@ pub const KEY_H: i32 = 38;
 pub const H: i16 = (KEY_H * ROWS as i32) as i16;
 
 /// The keyboard's slot in the laid-out declaration.
-pub const TAG: u16 = 900;
+pub const TAG: u16 = Slot::Keyboard as u16;
 
 /// A text field's contents and the state the keys type with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

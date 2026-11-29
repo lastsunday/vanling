@@ -31,9 +31,6 @@ const BUTTON: i16 = (CONTENT_W - 2 * GAP) / 3;
 const CHIP: i16 = 76;
 const TILE_H: i16 = 2 * iot_core::ui::panel::ROW_PITCH as i16;
 
-/// The keyboard's tag: outside the control enum, since a focused page hits nothing else.
-const KEYBOARD_TAG: u16 = 900;
-
 const SEL_FILLED: u8 = 1 << 0;
 const SEL_OUTLINED: u8 = 1 << 1;
 const SEL_BARE: u8 = 1 << 2;
@@ -103,15 +100,6 @@ impl WidgetsPage {
             WidgetsAction::Slider => {}
         }
     }
-
-    fn slide(&mut self, layout: &Layout, x: u16) {
-        let Some(rect) = layout.rect(WidgetsAction::Slider.tag()) else {
-            return;
-        };
-        let width = rect.w.max(1);
-        let local = (i32::from(x) - rect.x).clamp(0, width);
-        self.values.slider = u8::try_from(local * 100 / width).unwrap_or(100);
-    }
 }
 
 impl super::Service for WidgetsPage {
@@ -119,7 +107,6 @@ impl super::Service for WidgetsPage {
         &mut self,
         intent: &BusinessIntent,
         _state: &mut DeviceState,
-        layout: &iot_core::ui::Layout,
     ) -> (Option<Command>, Effects) {
         let BusinessIntent::Widgets(intent) = intent else {
             return (None, Effects::default());
@@ -140,10 +127,10 @@ impl super::Service for WidgetsPage {
                 self.values.pressed = 0;
                 self.toggle(action);
             }
-            WidgetsIntent::Slide { action, x } => {
+            WidgetsIntent::Slide { action, pct } => {
                 if action == WidgetsAction::Slider {
                     self.press = None;
-                    self.slide(layout, x);
+                    self.values.slider = pct;
                 }
             }
             WidgetsIntent::Key { key, at_ms } => {
@@ -216,7 +203,7 @@ impl super::LocalPage for WidgetsPage {
                 return None;
             };
             let key = keyboard::key_at(
-                layout.rect(KEYBOARD_TAG)?,
+                layout.rect(keyboard::TAG)?,
                 i32::from(x),
                 i32::from(y),
                 self.values.text.layer(),
@@ -270,9 +257,12 @@ impl super::LocalPage for WidgetsPage {
                     }));
                 }
                 if self.values.pressed == WidgetsAction::Slider.tag() {
+                    let track = layout.rect(WidgetsAction::Slider.tag())?;
+                    let width = track.w.max(1);
+                    let local = (i32::from(x) - track.x).clamp(0, width);
                     return Some(BusinessIntent::Widgets(WidgetsIntent::Slide {
                         action: WidgetsAction::Slider,
-                        x,
+                        pct: u8::try_from(local * 100 / width).unwrap_or(100),
                     }));
                 }
                 if let Some(press) = self.press.filter(|press| press.id == id) {
@@ -382,7 +372,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
                     Style::new()
                         .width(CONTENT_W)
                         .height(keyboard::H)
-                        .tag(KEYBOARD_TAG),
+                        .tag(keyboard::TAG),
                     move |canvas, rect, screen| {
                         keyboard::draw(canvas, rect, w.text, Theme::of(screen.theme));
                     },
@@ -582,11 +572,12 @@ mod tests {
     fn apply(page: &mut WidgetsPage, intent: BusinessIntent) {
         let mut state = DeviceState::default();
         let layout = layout(page);
-        page.apply(&intent, &mut state, &layout);
+        page.remeasure(&layout);
+        page.apply(&intent, &mut state);
     }
 
     fn key_intent(page: &WidgetsPage, cell: usize) -> BusinessIntent {
-        let keys = layout(page).rect(KEYBOARD_TAG).expect("a keyboard");
+        let keys = layout(page).rect(keyboard::TAG).expect("a keyboard");
         let (x, y) = keyboard::key_centre(keys, cell);
         hit(&page, &tap(x, y)).expect("the key is inside the keyboard")
     }
@@ -1048,13 +1039,13 @@ mod tests {
             x: 10,
             y: 10,
         });
-        services.apply(&press, &mut state, &Layout::EMPTY);
+        services.apply(&press, &mut state);
         let scroll = BusinessIntent::Widgets(WidgetsIntent::Scroll {
             area: 0,
             lines: 3,
             speed: 1_600,
         });
-        services.apply(&scroll, &mut state, &Layout::EMPTY);
+        services.apply(&scroll, &mut state);
         services.tick(PageId::Widgets, 20);
         services.leave(PageId::Widgets);
         let mut pages = PageSnapshot::default();

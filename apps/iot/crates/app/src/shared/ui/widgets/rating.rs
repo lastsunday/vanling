@@ -3,6 +3,7 @@
 
 use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
 
 /// One star's touch slot; the glyph sits centred inside it.
@@ -11,7 +12,7 @@ pub const GLYPH: i16 = 24;
 pub const HEIGHT: i16 = SLOT;
 
 /// The row's slot in the laid-out declaration.
-pub const TAG: u16 = 170;
+pub const TAG: u16 = Slot::Rating as u16;
 
 /// The five-point star, outer radius 500 and inner 190, in thousandths of the glyph box.
 const STAR: [(i32, i32); 10] = [

@@ -94,7 +94,6 @@ impl super::Service for TextPage {
         &mut self,
         intent: &BusinessIntent,
         _state: &mut DeviceState,
-        _layout: &iot_core::ui::Layout,
     ) -> (Option<Command>, Effects) {
         let BusinessIntent::Text(intent) = intent else {
             return (None, Effects::default());
@@ -572,7 +571,7 @@ mod tests {
 
     fn apply(page: &mut TextPage, intent: TextIntent) {
         let mut state = DeviceState::default();
-        page.apply(&BusinessIntent::Text(intent), &mut state, &Layout::EMPTY);
+        page.apply(&BusinessIntent::Text(intent), &mut state);
     }
 
     #[test]

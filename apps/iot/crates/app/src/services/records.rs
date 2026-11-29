@@ -2,13 +2,12 @@
 //! their handle. Each mark is one canvas slot whose draw and hit test share one geometry.
 
 use iot_core::drivers::input::{GestureEvent, InputEvent};
-use iot_core::ui::{Layout, Style, Ui};
+use iot_core::ui::{Layout, Rect, Style, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page::{self, CONTENT_W};
-use crate::shared::route::PageId;
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, RecordsSnapshot};
 use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
@@ -17,7 +16,6 @@ use crate::shared::ui::widgets::{
     reorderable_list, timeline, tree_view,
 };
 
-use super::gallery::{GalleryPage, GesturePage};
 use super::{Descriptor, Repaint};
 use crate::shared::scroll::{REPAINT_MS, Scroller};
 
@@ -54,6 +52,8 @@ pub struct RecordsPage {
     scroll: Scroller,
     /// The finger holding a reorder handle.
     drag: Option<u8>,
+    /// The list's box, measured by the framework: a dragged row is read off it in `apply`.
+    list: Option<Rect>,
     values: RecordsSnapshot,
 }
 
@@ -62,6 +62,7 @@ impl Default for RecordsPage {
         Self {
             scroll: Scroller::measured(<Self as super::LocalPage>::view),
             drag: None,
+            list: None,
             values: RecordsSnapshot::default(),
         }
     }
@@ -75,8 +76,8 @@ impl RecordsPage {
         view
     }
 
-    fn target_at(&self, y: u16, layout: &Layout) -> u8 {
-        let Some(list) = layout.rect(reorderable_list::TAG) else {
+    fn target_at(&self, y: u16) -> u8 {
+        let Some(list) = self.list else {
             return 0;
         };
         let row = (i32::from(y) - list.y) / i32::from(reorderable_list::ROW_H);
@@ -113,21 +114,15 @@ impl RecordsPage {
 }
 
 impl super::Service for RecordsPage {
-    fn apply(
+    fn gallery(
         &mut self,
-        intent: &BusinessIntent,
+        gallery: GalleryIntent,
         _state: &mut DeviceState,
-        layout: &iot_core::ui::Layout,
     ) -> (Option<Command>, Effects) {
-        let Some(gallery) = Self::gallery_intent(intent) else {
-            return (None, Effects::default());
-        };
-        let mut handled = false;
         match gallery {
             GalleryIntent::Tap { tag, value } => {
                 if self.drag.is_some() {
                     self.finish_reorder();
-                    handled = true;
                 } else {
                     self.tap_tag(tag, value);
                 }
@@ -137,30 +132,27 @@ impl super::Service for RecordsPage {
                 self.drag = Some(id);
                 self.values.lifted = Some(row);
                 self.values.target = Some(row);
-                handled = true;
             }
             GalleryIntent::Drag { id, y, .. } if self.drag == Some(id) => {
-                self.values.target = Some(self.target_at(y, layout));
-                handled = true;
+                self.values.target = Some(self.target_at(y));
             }
             _ => {}
         }
-        if !handled {
-            self.scroll.apply(gallery);
-        }
+        self.scroll.apply(gallery);
         (None, Effects::default())
     }
 }
 
-impl GalleryPage for RecordsPage {
-    const PAGE: PageId = PageId::Records;
-
-    fn scroll(&self) -> &Scroller {
-        &self.scroll
+impl super::LocalPage for RecordsPage {
+    fn bind(
+        &self,
+        op: &InputIntent,
+        state: &DeviceState,
+        layout: &Layout,
+    ) -> Option<BusinessIntent> {
+        self.route(op, state, &Target::new(layout, &op.event))
     }
-}
 
-impl GesturePage for RecordsPage {
     fn held(&self, id: u8) -> bool {
         self.drag == Some(id)
     }
@@ -170,7 +162,13 @@ impl GesturePage for RecordsPage {
             InputEvent::Gesture(GestureEvent::Drag { id, x, y, at_ms })
                 if self.drag == Some(id) =>
             {
-                Some(GalleryIntent::Drag { id, x, y, at_ms })
+                Some(GalleryIntent::Drag {
+                    id,
+                    tag: reorderable_list::TAG,
+                    x,
+                    y,
+                    at_ms,
+                })
             }
             InputEvent::Gesture(
                 GestureEvent::Tap { id, .. }
@@ -215,16 +213,13 @@ impl GesturePage for RecordsPage {
             _ => None,
         }
     }
-}
 
-impl super::LocalPage for RecordsPage {
-    fn bind(
-        &self,
-        op: &InputIntent,
-        _state: &DeviceState,
-        layout: &Layout,
-    ) -> Option<BusinessIntent> {
-        self.route(op, &Target::new(layout, &op.event))
+    fn remeasure(&mut self, layout: &Layout) {
+        self.list = layout.rect(reorderable_list::TAG);
+    }
+
+    fn scroller(&self) -> Option<&Scroller> {
+        Some(&self.scroll)
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -348,6 +343,7 @@ mod tests {
     use super::*;
     use crate::services::{LocalPage, Service};
     use crate::shared::i18n::Lang;
+    use crate::shared::route::PageId;
     use crate::shared::surface::{finish, headless};
     use alloc::vec::Vec;
     use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
@@ -363,7 +359,8 @@ mod tests {
             wire: PageId::Records.code(),
             intent: GalleryIntent::Tap { tag, value },
         };
-        page.apply(&intent, &mut state, &layout(page));
+        page.remeasure(&layout(page));
+        page.apply(&intent, &mut state);
     }
 
     fn send(page: &mut RecordsPage, event: GestureEvent) {
@@ -374,7 +371,8 @@ mod tests {
         let mut state = DeviceState::default();
         let layout = layout(page);
         if let Some(bound) = page.bind(&op, &state, &layout) {
-            page.apply(&bound, &mut state, &layout);
+            page.remeasure(&layout);
+            page.apply(&bound, &mut state);
         }
     }
 

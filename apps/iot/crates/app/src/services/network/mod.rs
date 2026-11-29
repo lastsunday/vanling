@@ -28,11 +28,10 @@ impl super::Service for NetworkPage {
         &mut self,
         intent: &BusinessIntent,
         state: &mut DeviceState,
-        _layout: &iot_core::ui::Layout,
     ) -> (Option<Command>, Effects) {
         match intent {
             BusinessIntent::Link(intent) => {
-                let effects = state.network.apply(*intent);
+                let effects = state.network.apply(*intent, &mut state.outage_announced);
                 match intent {
                     LinkIntent::Status(status) => self.draft.on_link(*status),
                     LinkIntent::Mac(_) => {}

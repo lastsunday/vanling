@@ -186,7 +186,13 @@ impl Scroller {
                 self.press = None;
                 self.claim(id, area, y, 0);
             }
-            GalleryIntent::Drag { id, x, y, at_ms } => {
+            GalleryIntent::Drag {
+                id,
+                tag: 0,
+                x,
+                y,
+                at_ms,
+            } => {
                 let y = i16::try_from(y).unwrap_or(i16::MAX);
                 if let Some(drag) = self.drag.as_mut().filter(|drag| drag.id == id) {
                     let delta = drag.step(y, at_ms);
@@ -203,6 +209,8 @@ impl Scroller {
                     self.claim(id, area, y, at_ms);
                 }
             }
+            // A page that tagged the drag is moving its own control.
+            GalleryIntent::Drag { .. } => {}
             GalleryIntent::Release {
                 id,
                 area,
@@ -266,11 +274,7 @@ impl Scroller {
                         y,
                     });
                 }
-                let tag = hit(i32::from(x), i32::from(y));
-                if tag == 0 {
-                    return None;
-                }
-                gallery(GalleryIntent::Tap { tag, value: 0 })
+                None
             }
             InputEvent::Gesture(GestureEvent::Press { id, x, y }) => {
                 let tag = hit(i32::from(x), i32::from(y));
@@ -287,7 +291,13 @@ impl Scroller {
             }
             InputEvent::Gesture(GestureEvent::Drag { id, x, y, at_ms }) => {
                 if self.drag.as_ref().is_some_and(|drag| drag.id == id) {
-                    return gallery(GalleryIntent::Drag { id, x, y, at_ms });
+                    return gallery(GalleryIntent::Drag {
+                        id,
+                        tag: 0,
+                        x,
+                        y,
+                        at_ms,
+                    });
                 }
                 if let Some(open) = self.slide.filter(|slide| slide.id == id) {
                     let dx = i32::from(x) - i32::from(open.x0);
@@ -311,7 +321,13 @@ impl Scroller {
                             dx: clamp(dx),
                         });
                     }
-                    return gallery(GalleryIntent::Drag { id, x, y, at_ms });
+                    return gallery(GalleryIntent::Drag {
+                        id,
+                        tag: 0,
+                        x,
+                        y,
+                        at_ms,
+                    });
                 }
                 if let Some(area) = area(x, y) {
                     return gallery(GalleryIntent::Grab {
@@ -320,7 +336,13 @@ impl Scroller {
                         y: i16::try_from(y).unwrap_or(i16::MAX),
                     });
                 }
-                gallery(GalleryIntent::Drag { id, x, y, at_ms })
+                gallery(GalleryIntent::Drag {
+                    id,
+                    tag: 0,
+                    x,
+                    y,
+                    at_ms,
+                })
             }
             InputEvent::Gesture(GestureEvent::Swipe {
                 id,
@@ -519,6 +541,7 @@ mod tests {
             send(&mut page, &drag(x, from - 20), &layout),
             Some(GalleryIntent::Drag {
                 id: 0,
+                tag: 0,
                 x,
                 y: from - 20,
                 at_ms: 20
@@ -532,16 +555,16 @@ mod tests {
     }
 
     #[test]
-    fn a_tap_after_a_press_still_reaches_its_control() {
+    fn a_tap_after_a_press_is_left_to_the_page() {
         let (mut page, layout) = rig(false);
         let rect = page.area().rect;
         let x = u16::try_from(rect.x + rect.w / 2).unwrap();
         let y = u16::try_from(rect.y + rect.h / 2).unwrap();
         send(&mut page, &at(x, y), &layout);
         assert_eq!(
-            send(&mut page, &tap(x, y), &layout),
-            Some(GalleryIntent::Tap { tag: TAG, value: 0 }),
-            "the remembered press must not swallow the tap"
+            page.bind(&tap(x, y), WIRE, &layout),
+            None,
+            "the scroller answers drags; the tap names a tag only the page knows"
         );
         assert_eq!(page.area().offset, 0, "a tap does not move the gallery");
     }

@@ -22,18 +22,17 @@ pub struct NetworkState {
     /// The ranked scan list the network task last published; `None` means nothing has
     /// scanned.
     pub aps: Option<ApList>,
-    /// Whether this boot has already announced that the link is down, so an outage says its
-    /// piece once rather than on every failed attempt.
-    pub outage_announced: bool,
 }
 
 impl NetworkState {
     /// The link's intents, matched here rather than in the manager: the group is this
     /// domain's, so a new variant cannot be left unanswered without this file failing to
     /// build. What the rest of the device must do about it comes back as [`Effects`].
-    pub(crate) fn apply(&mut self, intent: LinkIntent) -> Effects {
+    /// `outage_announced` is the device's announcement bit, not this record's: the landing
+    /// writes it too, so it belongs to whoever holds the device state.
+    pub(crate) fn apply(&mut self, intent: LinkIntent, outage_announced: &mut bool) -> Effects {
         match intent {
-            LinkIntent::Status(status) => self.report(status),
+            LinkIntent::Status(status) => self.report(status, outage_announced),
             LinkIntent::Mac(mac) => {
                 self.mac = Some(mac);
                 Effects::default()
@@ -44,7 +43,7 @@ impl NetworkState {
 
     /// Fold one status report in and say what it is worth hearing: the first of two rings
     /// wins, because a ring over a sounding one is a drop.
-    fn report(&mut self, status: LinkStatus) -> Effects {
+    fn report(&mut self, status: LinkStatus, outage_announced: &mut bool) -> Effects {
         let sound = if status.mode.is_setup() && !self.link.mode.is_setup() {
             Some(Sound::Rise)
         } else if status.phase == LinkPhase::Connected && self.link.phase != LinkPhase::Connected {
@@ -56,21 +55,25 @@ impl NetworkState {
         };
         let notice =
             if status.phase == LinkPhase::Connected && self.link.phase != LinkPhase::Connected {
-                self.outage_announced = false;
+                *outage_announced = false;
                 Some(NoticeKind::Joined)
             } else {
                 match status.phase {
                     LinkPhase::Failed(kind)
-                        if self.link.phase != status.phase && !self.outage_announced =>
+                        if self.link.phase != status.phase && !*outage_announced =>
                     {
-                        self.outage_announced = true;
+                        *outage_announced = true;
                         Some(NoticeKind::for_failure(kind))
                     }
                     _ => None,
                 }
             };
         self.link = status;
-        Effects { sound, notice }
+        Effects {
+            sound,
+            notice,
+            ..Effects::default()
+        }
     }
 
     pub(crate) fn set_scan(&mut self, list: ApList) {
@@ -90,15 +93,6 @@ impl NetworkState {
 
     pub(crate) fn len(&self) -> usize {
         self.aps.map_or(0, |list| list.len())
-    }
-
-    /// Announces the first boot with nothing to join, once a boot.
-    pub(crate) fn note_offline_once(&mut self) -> bool {
-        if self.outage_announced {
-            return false;
-        }
-        self.outage_announced = true;
-        true
     }
 
     pub(crate) fn setup_host(&self) -> Option<SetupHost> {

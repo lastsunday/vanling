@@ -4,11 +4,12 @@
 use iot_core::ui::panel::{LINE, MARGIN};
 use iot_core::ui::{Canvas, Rect};
 
+use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
 
 /// The pager's slot in the laid-out declaration, and the card a tap picks.
-pub const TAG: u16 = 40;
-pub const CARD: u16 = 41;
+pub const TAG: u16 = Slot::Pager as u16;
+pub const CARD: u16 = Slot::PagerCard as u16;
 
 /// One card's words and its one-character mark.
 #[derive(Clone, Copy, Debug)]

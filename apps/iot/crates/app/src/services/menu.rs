@@ -150,7 +150,6 @@ impl super::Service for MenuPage {
         &mut self,
         intent: &BusinessIntent,
         _state: &mut DeviceState,
-        _layout: &iot_core::ui::Layout,
     ) -> (Option<Command>, Effects) {
         let BusinessIntent::Menu(intent) = intent else {
             return (None, Effects::default());
@@ -656,7 +655,8 @@ mod tests {
     fn apply(page: &mut MenuPage, intent: BusinessIntent) {
         let mut state = DeviceState::default();
         let layout = layout(page);
-        page.apply(&intent, &mut state, &layout);
+        page.remeasure(&layout);
+        page.apply(&intent, &mut state);
     }
 
     #[test]

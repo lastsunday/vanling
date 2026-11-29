@@ -1,20 +1,19 @@
 //! The feedback-widget page: a standing notice, a toast it raises, placeholder bars, and a busy
 //! overlay the finger can take down.
 
+use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page::{self, CONTENT_W};
-use crate::shared::route::PageId;
 use crate::shared::snapshot::{FeedbackSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{Banner, Button, LoadingOverlay, Skeleton, Toast};
 
-use super::gallery::{GalleryPage, GesturePage};
 use super::{Descriptor, Repaint};
 use crate::shared::scroll::{REPAINT_MS, Scroller};
 
@@ -76,43 +75,45 @@ impl FeedbackPage {
 }
 
 impl super::Service for FeedbackPage {
-    fn apply(
+    fn gallery(
         &mut self,
-        intent: &BusinessIntent,
+        intent: GalleryIntent,
         _state: &mut DeviceState,
-        _layout: &iot_core::ui::Layout,
     ) -> (Option<Command>, Effects) {
-        let Some(gallery) = Self::gallery_intent(intent) else {
-            return (None, Effects::default());
-        };
-        if let GalleryIntent::Tap { tag, .. } = gallery
+        if let GalleryIntent::Tap { tag, .. } = intent
             && let Some(action) = Action::from_tag(tag)
         {
             self.tap(action);
         }
-        self.scroll.apply(gallery);
+        self.scroll.apply(intent);
         (None, Effects::default())
     }
 }
-
-impl GalleryPage for FeedbackPage {
-    const PAGE: PageId = PageId::Feedback;
-
-    fn scroll(&self) -> &Scroller {
-        &self.scroll
-    }
-}
-
-impl GesturePage for FeedbackPage {}
 
 impl super::LocalPage for FeedbackPage {
     fn bind(
         &self,
         op: &InputIntent,
-        _state: &DeviceState,
+        state: &DeviceState,
         layout: &Layout,
     ) -> Option<BusinessIntent> {
-        self.route(op, &Target::new(layout, &op.event))
+        self.route(op, state, &Target::new(layout, &op.event))
+    }
+
+    fn fresh_bind(&self, op: &InputIntent, target: &Target) -> Option<GalleryIntent> {
+        let InputEvent::Gesture(GestureEvent::Tap { .. }) = op.event else {
+            return None;
+        };
+        if self.scroll.dragging() {
+            return None;
+        }
+        let tag = target.tag()?;
+        Action::from_tag(tag)?;
+        Some(GalleryIntent::Tap { tag, value: 0 })
+    }
+
+    fn scroller(&self) -> Option<&Scroller> {
+        Some(&self.scroll)
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -211,6 +212,7 @@ mod tests {
     use super::*;
     use crate::services::{LocalPage, Service};
     use crate::shared::i18n::Lang;
+    use crate::shared::route::PageId;
     use crate::shared::surface::{finish, headless};
     use alloc::vec::Vec;
     use iot_core::drivers::input::{GestureEvent, InputEvent};
@@ -230,7 +232,8 @@ mod tests {
                 value: 0,
             },
         };
-        page.apply(&intent, &mut state, &layout(page));
+        page.remeasure(&layout(page));
+        page.apply(&intent, &mut state);
     }
 
     #[test]
@@ -332,7 +335,8 @@ mod tests {
             )
             .expect("the overlay takes the tap");
         let mut state = DeviceState::default();
-        page.apply(&intent, &mut state, &layout);
+        page.remeasure(&layout);
+        page.apply(&intent, &mut state);
         assert!(!page.values.overlay);
     }
 

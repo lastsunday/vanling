@@ -47,7 +47,7 @@ impl Default for LightingPage {
 }
 
 impl LightingPage {
-    fn set(&mut self, control: LightingControl, x: u16, state: &mut DeviceState, layout: &Layout) {
+    fn set(&mut self, control: LightingControl, pct: u8, state: &mut DeviceState) {
         match control {
             LightingControl::Off => state.glow = GlowScope::Off,
             LightingControl::Page => state.glow = GlowScope::Page,
@@ -73,10 +73,6 @@ impl LightingPage {
                 {
                     return;
                 }
-                let Some(rect) = layout.rect(control.tag()) else {
-                    return;
-                };
-                let pct = percent_at(rect, i32::from(x));
                 match control {
                     LightingControl::Period => self.breath.period_ms = period_at(pct),
                     LightingControl::Hue => self.breath.hue = hue_at(pct),
@@ -97,20 +93,19 @@ impl super::Service for LightingPage {
         &mut self,
         intent: &BusinessIntent,
         state: &mut DeviceState,
-        layout: &iot_core::ui::Layout,
     ) -> (Option<Command>, Effects) {
         let BusinessIntent::Lighting(intent) = intent else {
             return (None, Effects::default());
         };
         match *intent {
             LightingIntent::Press { id, control } => self.grab = Some((id, control)),
-            LightingIntent::Slide { control, x } => {
+            LightingIntent::Slide { control, pct } => {
                 if self.grab.is_some() {
-                    self.set(control, x, state, layout);
+                    self.set(control, pct, state);
                 }
             }
-            LightingIntent::Tap { control, x } => {
-                self.set(control, x, state, layout);
+            LightingIntent::Tap { control, pct } => {
+                self.set(control, pct, state);
                 self.grab = None;
             }
             LightingIntent::LetGo => self.grab = None,
@@ -136,14 +131,20 @@ impl super::LocalPage for LightingPage {
                 if held != id || !control.slider() {
                     return None;
                 }
-                LightingIntent::Slide { control, x }
+                LightingIntent::Slide {
+                    control,
+                    pct: travel(layout, control, x)?,
+                }
             }
             InputEvent::Gesture(GestureEvent::Tap { id, x, y, .. }) => {
                 let control = match self.grab {
                     Some((held, control)) if held == id => control,
                     _ => LightingControl::from_tag(layout.at(i32::from(x), i32::from(y))?)?,
                 };
-                LightingIntent::Tap { control, x }
+                LightingIntent::Tap {
+                    control,
+                    pct: travel(layout, control, x)?,
+                }
             }
             InputEvent::Gesture(
                 GestureEvent::Swipe { .. } | GestureEvent::Ghost | GestureEvent::LongPress { .. },
@@ -372,6 +373,14 @@ fn number<'a>(buf: &'a mut [u8; 10], number: u16, unit: &[u8]) -> &'a [u8] {
 }
 
 /// Where `x` sits on a slider's track, as the percent the widget draws its knob at.
+/// How far along its track a finger sits: the only place a lighting intent learns a pixel.
+fn travel(layout: &Layout, control: LightingControl, x: u16) -> Option<u8> {
+    if !control.slider() {
+        return Some(0);
+    }
+    Some(percent_at(layout.rect(control.tag())?, i32::from(x)))
+}
+
 fn percent_at(rect: Rect, x: i32) -> u8 {
     let travel = (rect.w - i32::from(KNOB)).max(1);
     let local = (x - rect.x - i32::from(KNOB) / 2).clamp(0, travel);
@@ -407,19 +416,13 @@ fn peak_pct(peak: u8) -> u8 {
 mod tests {
     use super::*;
     use crate::shared::model::EFFECTS;
-    use crate::shared::route::PageId;
-
-    fn layout(page: &LightingPage) -> Layout {
-        crate::services::layout_of(page, PageId::Lighting)
-    }
 
     #[test]
     fn the_pattern_strip_switches_the_glass_style() {
         let mut page = LightingPage::default();
         let mut state = DeviceState::default();
         for pattern in EFFECTS {
-            let layout = layout(&page);
-            page.set(pattern_control(pattern), 0, &mut state, &layout);
+            page.set(pattern_control(pattern), 0, &mut state);
             assert_eq!(page.breath.pattern, pattern);
         }
     }
@@ -455,14 +458,13 @@ mod tests {
     fn a_steady_glow_ignores_the_period_slider() {
         let mut page = LightingPage::default();
         let mut state = DeviceState::default();
-        let layout = layout(&page);
-        page.set(LightingControl::PatternSteady, 0, &mut state, &layout);
+        page.set(LightingControl::PatternSteady, 0, &mut state);
         let period = page.breath.period_ms;
-        page.set(LightingControl::Period, 0, &mut state, &layout);
+        page.set(LightingControl::Period, 0, &mut state);
         assert_eq!(page.breath.period_ms, period);
 
-        page.set(LightingControl::PatternBreath, 0, &mut state, &layout);
-        page.set(LightingControl::Period, 0, &mut state, &layout);
+        page.set(LightingControl::PatternBreath, 0, &mut state);
+        page.set(LightingControl::Period, 0, &mut state);
         assert_eq!(page.breath.period_ms, GlassBreath::FASTEST_MS);
     }
 }

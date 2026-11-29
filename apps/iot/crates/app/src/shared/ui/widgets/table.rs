@@ -3,6 +3,7 @@
 use iot_core::ui::panel::LINE;
 use iot_core::ui::{Canvas, Rect};
 
+use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
 
 /// One text line plus the rule's breathing room.
@@ -11,7 +12,7 @@ pub const HEADER_H: i16 = LINE as i16 + 4;
 pub const ROW_H: i16 = LINE as i16 * 2 + 4;
 
 /// The table's slot in the laid-out declaration.
-pub const TAG: u16 = 60;
+pub const TAG: u16 = Slot::Table as u16;
 
 /// The data row a point picks, below the header.
 pub fn row_at(rect: Rect, x: i32, y: i32) -> Option<u8> {

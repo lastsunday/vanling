@@ -26,6 +26,8 @@ pub struct DeviceState {
     /// What the button asked for while the splash was up: the landing reads it, and the
     /// link hears it once as `SplashOver`.
     pub setup_requested: bool,
+    /// Whether this boot has already said the link is down, so an outage says its piece once.
+    pub outage_announced: bool,
     pub lights: [LightState; MAX_LIGHTS],
     /// The panel's backlight, independent of what the glass is showing.
     pub backlight: Backlight,
@@ -118,6 +120,13 @@ impl DeviceState {
         if self.has_lamp() && self.backed.network {
             self.notice = Some(Notice::new(kind));
         }
+    }
+
+    /// Says the link is down once a boot: the landing and a failure report share the bit.
+    pub(crate) fn note_outage_once(&mut self) -> bool {
+        let first = !self.outage_announced;
+        self.outage_announced = true;
+        first
     }
 
     /// The page that becomes the boot page. A board with no panel lands on [`PageId::Headless`]

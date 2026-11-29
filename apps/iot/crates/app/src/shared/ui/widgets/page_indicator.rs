@@ -4,6 +4,7 @@
 use iot_core::ui::panel::TOUCH_MIN;
 use iot_core::ui::{Canvas, Rect};
 
+use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
 
 /// Radius of one dot, the gap between dots, and the pitch they sit on.
@@ -12,7 +13,7 @@ pub const GAP: i32 = 4;
 pub const PITCH: i32 = 2 * DOT as i32 + GAP;
 
 /// The strip's slot in the laid-out declaration.
-pub const TAG: u16 = 44;
+pub const TAG: u16 = Slot::PageIndicator as u16;
 
 /// How many dots a strip holds at most, so a finger's cell stays as wide as [`TOUCH_MIN`].
 pub fn fit(rect: Rect) -> u8 {

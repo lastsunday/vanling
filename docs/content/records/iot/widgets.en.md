@@ -275,6 +275,9 @@ The `GalleryIntent` wire shape is unchanged and `area` did not come back; `bind`
 
 ## Input ownership: component tags, `Target` and one dispatch (2026-11-29)
 
+> Later the same day: `services/gallery.rs` is gone and `GalleryPage`/`GesturePage` folded into `LocalPage`'s default methods (next section). This one keeps the shape of the time.
+
+
 - **Problem**: the six gallery pages each wrote the same order — an overlay takes the tap first, a finger already owned by a control goes next, and only an unclaimed event asks the scroll box — so a page's `bind` spelled the order again and a change meant editing six files. A widget family's tag also lived in the page: each family took one `Action` variant, the page turned a point into `(tag, value)`, and the component only knew its rectangle.
 - **Order**: `GesturePage::route` in `services/gallery.rs` dispatches on `Stage`: `Modal` (an overlay owns the panel) → `Held` (a finger already belongs to a control) → `Fresh` (ask `fresh_bind`, fall to `Scroller::bind` only on a miss). `Held` never falls through to the scroll box, so a drag's lift is not also read as a scroll; a `Fresh` page guards with `!scroll.dragging()` so the lift after a drag picks nothing. A page's `bind` is just `self.route(op, &Target::new(layout, &op.event))`.
 - **Pre-hit**: `shared/ui/target.rs` hits the `Layout` once at the input boundary. `Press` / `Tap` carry a point, so they are hit before the page sees them and the result travels down; `Drag` / `Swipe` carry only a finger, because the hit already belongs to the owner. `Target::control(tag)` yields a `Hit` only when that control is the one under the point, so a page no longer reads a rectangle and checks containment itself.
@@ -295,3 +298,31 @@ The `GalleryIntent` wire shape is unchanged and `area` did not come back; `bind`
 | Flashing | One write each to S3 `/dev/cu.usbmodem1442301` and C6 `/dev/cu.usbmodem14201`; both serial logs print `this boot is healthy` |
 
 The peak is higher than the previous record's 15,016 B: `Scroller::measured` runs one headless layout per page at construction (a `Ui` of about 13 KB plus the page's `view` locals), and the peak is the maximum over the whole boot. A/B measurement: a separate tree at HEAD (`356b74ed`, which has `measured` but not this round) flashed to the same S3 also peaks at **40,488 B**, so this round does not change it; 40,488 B is still below the 57,344 B main-stack floor, with 53,744 B to spare.
+
+## Pages and services split apart: `services/` keeps two kinds of module (2026-11-29)
+
+- **Problem**: `services/gallery.rs` was the input scaffolding the six gallery pages shared; `GalleryPage::PAGE` made every page compare its own wire code, and each page still carried its own copy of `gallery_intent` beside `GesturePage::route`. `Service::apply` took a `&Layout`, so the business half read geometry too: the lighting sliders, the widgets track, planner's wheel and swatch, the records list and data's menu anchor all called `layout.rect` inside `apply`.
+- **Rule**: `services/` holds only Pages (`impl LocalPage`: layout, widgets, gesture translation) and Services (`impl Service`: business); neither calls the other, cross-page talk goes through `BusinessIntent` alone, a cross-page input skeleton is not built here, dispatch lives only in `services/mod.rs`, and `apply` touches no layout because boxes are measured in `remeasure`.
+- **How it landed**:
+  - `services/gallery.rs` is gone. `route`/`scroll_bind`/`fresh_bind`/`modal`/`held`/`action_tap` became `LocalPage` default methods, and `Stage` plus the `PAGE` constant went with it (an associated constant would break `&dyn LocalPage`).
+  - `Service::apply(&BusinessIntent, &mut DeviceState)` lost its `&Layout`. A page's own gesture vocabulary goes through the new `Service::gallery(GalleryIntent, &mut DeviceState)`: the `Gallery { wire, intent }` arm of `Services::apply` resolves `PageId::from_code` and calls that page, so the six `gallery_intent` copies and the per-page `wire` comparisons both disappeared.
+  - New `LocalPage::remeasure(&mut self, &Layout)`: the framework calls it each frame before any intent, and the page keeps the boxes `apply` needs (planner's wheel and swatch, advanced's pager and carousel, data's menu anchor, the records list, the lighting and widgets slider tracks).
+  - `Scroller::bind` no longer answers a `Tap` on the page's behalf (that was the bottom layer dispatching page buttons); the buttons a page draws claim their own with `LocalPage::action_tap::<Action>(target)`. `GalleryIntent::Drag` carries a `tag`, `Scroller::apply` moves only `tag == 0` drags, and records' `handled` flag could go.
+  - A slider coordinate never enters an intent: `LightingIntent::{Slide,Tap}` and `WidgetsIntent::Slide` carry `pct`, `bind` converts against the frame's `Layout`, and `apply` only writes the value.
+  - Tags moved into one value space: `shared/ui/tag.rs` declares `#[repr(u16)] enum Slot` plus a `Tag` trait, all sixteen widget families' `TAG` became `Slot::X as u16`, and `tree_view`'s 100 (which collided with `calendar`) became 101. `a_page_never_draws_one_tag_twice` pins it.
+  - A cross-domain write returns to its record: `settings` no longer calls `clicks().set()` itself; `Effects` gained `clicks: Option<(ClickPattern, u16)>`, installed by `write.rs::apply_effects`. `outage_announced` moved from `NetworkState` to `DeviceState` (`note_outage_once()`), and `NetworkState::apply`/`report` take `&mut bool`.
+- **Boundary tests**: `every_service_module_is_a_page_or_a_service` (a top-level module under `services/` must be one of the two; a service's own submodules are allowed) and `apply_never_reads_the_layout` (`apply` takes exactly three parameters and never names `Layout`); `a_service_does_not_import_another_service` now reads shipping code only (it used to scan a page's test fixtures). `shared/` is nine buckets now, with `scroll` added to `the_shared_buckets_are_the_nine_the_taxonomy_names` and `every_shared_bucket_has_two_product_readers`.
+- **Unchanged**: the wire shape of `GalleryIntent`, the 32-row golden table, `Scroller`'s scroll and bounce, `text`'s two regions, and the virtual rows of `list`/`Feed`.
+
+### Measurements (2026-11-29)
+
+| Item | Result |
+| --- | --- |
+| Host tests | `moon run iot:test` green: core **594** + app **679**, 0 failed |
+| Tool tests | `cargo test -p iot-tool`: **47 passed** (`module_boundaries` **33**) |
+| Format / lint | `cargo fmt --all -- --check` silent; `cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` clean |
+| Target checks | `moon run iot:check-host` / `check-s3` / `check-c6` all pass |
+| Golden images | Not re-recorded: the 32 rows and both `Planner` fingerprints are unchanged |
+| Images | S3 **1,956,432 / 6,291,456 B** (31.10%); C6 **1,752,224 / 6,291,456 B** (27.85%) |
+| S3 main stack | `nm`: `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd26f8 = 94,232 B`, **36,888 B** left above the 57,344 B floor; serial `main stack 94232 B`, this boot's peak **40,568 B** |
+| Flashing | One write each to S3 and C6 (with `IOT_PORT` given explicitly); both serial logs print `this boot is healthy` |

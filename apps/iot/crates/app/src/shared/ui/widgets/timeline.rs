@@ -2,6 +2,7 @@
 
 use iot_core::ui::{Canvas, Rect};
 
+use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
 
 pub const ROW_H: i16 = 40;
@@ -10,7 +11,7 @@ pub const DOT: isize = 3;
 pub const TEXT: i16 = 18;
 
 /// The timeline's slot in the laid-out declaration.
-pub const TAG: u16 = 110;
+pub const TAG: u16 = Slot::Timeline as u16;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Entry<'a> {

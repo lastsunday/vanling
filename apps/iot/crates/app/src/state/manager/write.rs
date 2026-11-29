@@ -7,6 +7,7 @@ use crate::shared::intent::{BusinessIntent, InputIntent, Intent, LinkIntent};
 use crate::shared::model::{Command, Effects};
 use iot_core::drivers::audio::AudioSample;
 use iot_core::drivers::input::InputEvent;
+use iot_core::drivers::input::clicks;
 use iot_core::drivers::network::ApList;
 
 impl DeviceManager {
@@ -56,7 +57,7 @@ impl DeviceManager {
     /// moved, which is the manager's to hold.
     pub(crate) fn apply_business(&mut self, intent: BusinessIntent) -> Option<Command> {
         let leaving = self.state.page();
-        let (command, effects) = self.services.apply(&intent, &mut self.state, &self.layout);
+        let (command, effects) = self.services.apply(&intent, &mut self.state);
         self.apply_effects(effects);
         let landed = self.state.page();
         if landed != leaving {
@@ -92,6 +93,9 @@ impl DeviceManager {
         }
         if let Some(kind) = effects.notice {
             self.state.announce(kind);
+        }
+        if let Some((pattern, window_ms)) = effects.clicks {
+            clicks().set(pattern, window_ms);
         }
     }
 }

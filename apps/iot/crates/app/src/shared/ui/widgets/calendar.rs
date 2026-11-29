@@ -5,6 +5,7 @@
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
 
 pub const COLUMNS: usize = 7;
@@ -17,7 +18,7 @@ pub const MIN_WIDTH: i16 = COLUMNS as i16 * MIN_CELL + (COLUMNS as i16 - 1) * GA
 pub const MIN_HEIGHT: i16 = HEADER_H + ROWS as i16 * MIN_CELL;
 
 /// The grid's slot in the laid-out declaration.
-pub const TAG: u16 = 100;
+pub const TAG: u16 = Slot::Calendar as u16;
 
 /// A height that fills a 306 px content column at the panel's 42 px cell.
 pub const HEIGHT: i16 = 204;

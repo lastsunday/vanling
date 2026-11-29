@@ -223,10 +223,11 @@ pub enum WidgetsIntent {
     Tap {
         action: WidgetsAction,
     },
-    /// A slider's finger moved to `x` on the panel.
+    /// A slider's finger moved: `pct` is the travel it covers, resolved against the track the
+    /// page drew, so the write needs no geometry.
     Slide {
         action: WidgetsAction,
-        x: u16,
+        pct: u8,
     },
     /// A key of the field's keyboard.
     Key {
@@ -344,13 +345,16 @@ pub enum LightingIntent {
         id: u8,
         control: LightingControl,
     },
+    /// The finger moved along the control's track: `pct` is the travel it covers, resolved
+    /// against the box the page drew, so the write needs no geometry.
     Slide {
         control: LightingControl,
-        x: u16,
+        pct: u8,
     },
+    /// The finger landed somewhere on the control's track, with the same travel.
     Tap {
         control: LightingControl,
-        x: u16,
+        pct: u8,
     },
     /// The finger left the glass: whatever it held is no longer held.
     LetGo,
@@ -421,8 +425,11 @@ pub enum GalleryIntent {
         area: u8,
         y: i16,
     },
+    /// A finger moving on the glass: `tag` is zero when the scroll box owns it, and the
+    /// control's tag when the page is moving something of its own.
     Drag {
         id: u8,
+        tag: u16,
         x: u16,
         y: u16,
         at_ms: u32,

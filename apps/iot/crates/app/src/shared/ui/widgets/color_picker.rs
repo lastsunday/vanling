@@ -4,6 +4,7 @@
 use iot_core::light::{Rgb, hsv_to_rgb};
 use iot_core::ui::{Canvas, Color, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
 
 pub const SQUARE: i16 = 132;
@@ -15,7 +16,7 @@ pub const WIDTH: i16 = SQUARE + GAP + STRIP + GAP + SWATCH;
 pub const HEIGHT: i16 = SQUARE;
 
 /// The picker's slot in the laid-out declaration.
-pub const TAG: u16 = 180;
+pub const TAG: u16 = Slot::ColorPicker as u16;
 
 /// The picker as the page declares it: the colour it shows.
 pub struct Swatch {
@@ -58,6 +59,31 @@ impl Default for Picker {
             sat: 200,
             val: 240,
         }
+    }
+}
+
+/// One finger on the picker, and the box it landed in: the page keeps the finger here so its
+/// drags paint rather than scroll.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Grab {
+    pub id: u8,
+    rect: Rect,
+}
+
+impl Grab {
+    /// Starts a grab on the press, over the box the declaration drew.
+    pub const fn press(rect: Rect, id: u8) -> Self {
+        Self { id, rect }
+    }
+
+    /// Whether this finger is the one holding the picker.
+    pub fn held(&self, id: u8) -> bool {
+        self.id == id
+    }
+
+    /// The colour under a sample, or `None` off the blocks.
+    pub fn sample(&self, x: u16, y: u16) -> Option<Sample> {
+        point_at(self.rect, i32::from(x), i32::from(y))
     }
 }
 

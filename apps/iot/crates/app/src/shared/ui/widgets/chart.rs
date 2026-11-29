@@ -2,10 +2,11 @@
 
 use iot_core::ui::{Canvas, Rect};
 
+use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
 
 /// The chart's slot in the laid-out declaration.
-pub const TAG: u16 = 70;
+pub const TAG: u16 = Slot::Chart as u16;
 
 /// The bar a point picks, from its x alone.
 pub fn column_at(rect: Rect, count: usize, x: i32, y: i32) -> Option<u8> {

@@ -3,6 +3,7 @@
 
 use iot_core::ui::{Canvas, Rect};
 
+use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
 
 pub const ROW_H: i16 = 32;
@@ -11,7 +12,7 @@ pub const GLYPH: i16 = 12;
 pub const PAD: i16 = 6;
 
 /// The list's slot in the laid-out declaration.
-pub const TAG: u16 = 600;
+pub const TAG: u16 = Slot::ReorderableList as u16;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Row<'a> {

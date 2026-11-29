@@ -223,6 +223,7 @@ mod tests {
                 backed: _,
                 nav: _,
                 setup_requested: _,
+                outage_announced: _,
                 lights: _,
                 backlight: _,
                 glow: _,

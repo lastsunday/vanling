@@ -9,7 +9,6 @@ use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, GalleryIntent, InputIntent, Key};
 use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page::{self, CONTENT_W};
-use crate::shared::route::PageId;
 use crate::shared::scroll::{REPAINT_MS, Scroller};
 use crate::shared::snapshot::{ExtendedSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::keyboard;
@@ -19,8 +18,6 @@ use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::keypad;
 use crate::shared::ui::widgets::{FilterChips, FormField, Keypad, NumberField, SearchField};
-
-use super::gallery::{GalleryPage, GesturePage};
 
 /// Four pad rows, each a full touch target.
 const KEYPAD_H: i16 = page::TOUCH * 4;
@@ -95,15 +92,11 @@ impl ExtendedPage {
 }
 
 impl super::Service for ExtendedPage {
-    fn apply(
+    fn gallery(
         &mut self,
-        intent: &BusinessIntent,
+        gallery: GalleryIntent,
         _state: &mut DeviceState,
-        _layout: &iot_core::ui::Layout,
     ) -> (Option<Command>, Effects) {
-        let Some(gallery) = Self::gallery_intent(intent) else {
-            return (None, Effects::default());
-        };
         match gallery {
             GalleryIntent::Tap { tag, .. } => {
                 if let Some(action) = Action::from_tag(tag) {
@@ -125,15 +118,16 @@ impl super::Service for ExtendedPage {
     }
 }
 
-impl GalleryPage for ExtendedPage {
-    const PAGE: PageId = PageId::Extended;
-
-    fn scroll(&self) -> &Scroller {
-        &self.scroll
+impl super::LocalPage for ExtendedPage {
+    fn bind(
+        &self,
+        op: &InputIntent,
+        state: &DeviceState,
+        layout: &Layout,
+    ) -> Option<BusinessIntent> {
+        self.route(op, state, &Target::new(layout, &op.event))
     }
-}
 
-impl GesturePage for ExtendedPage {
     fn modal(&self) -> bool {
         self.values.focus
     }
@@ -158,20 +152,15 @@ impl GesturePage for ExtendedPage {
         if self.scroll.dragging() {
             return None;
         }
-        let hit = target.control(keypad::TAG)?;
-        let cell = Keypad::key_at(hit.rect, i32::from(x), i32::from(y))?;
-        Some(GalleryIntent::Pad { cell })
+        if let Some(hit) = target.control(keypad::TAG) {
+            let cell = Keypad::key_at(hit.rect, i32::from(x), i32::from(y))?;
+            return Some(GalleryIntent::Pad { cell });
+        }
+        Self::action_tap::<Action>(target)
     }
-}
 
-impl super::LocalPage for ExtendedPage {
-    fn bind(
-        &self,
-        op: &InputIntent,
-        _state: &DeviceState,
-        layout: &Layout,
-    ) -> Option<BusinessIntent> {
-        self.route(op, &Target::new(layout, &op.event))
+    fn scroller(&self) -> Option<&Scroller> {
+        Some(&self.scroll)
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -288,6 +277,7 @@ mod tests {
     use super::*;
     use crate::services::{LocalPage, Service};
     use crate::shared::i18n::Lang;
+    use crate::shared::route::PageId;
     use crate::shared::surface::{finish, headless};
     use crate::shared::ui::scroll::LINE_PX as SCROLL_LINE;
     use alloc::vec::Vec;
@@ -304,7 +294,8 @@ mod tests {
             wire: PageId::Extended.code(),
             intent: GalleryIntent::Tap { tag, value: 0 },
         };
-        page.apply(&intent, &mut state, &layout(page));
+        page.remeasure(&layout(page));
+        page.apply(&intent, &mut state);
     }
 
     #[test]
@@ -438,13 +429,13 @@ mod tests {
             let BusinessIntent::Gallery { intent, .. } = bound else {
                 panic!("not a gallery intent")
             };
+            page.remeasure(&layout);
             page.apply(
                 &BusinessIntent::Gallery {
                     wire: PageId::Extended.code(),
                     intent,
                 },
                 &mut state,
-                &layout,
             );
         }
     }
