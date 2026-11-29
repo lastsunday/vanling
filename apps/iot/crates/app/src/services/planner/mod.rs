@@ -7,7 +7,7 @@ mod tests;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, Style, Ui};
 
-use crate::shared::gesture::GestureLayers;
+use crate::shared::gesture::{self, GestureLayers};
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
@@ -211,7 +211,7 @@ impl GestureSource for PlannerPage {
         let value = match hit.tag {
             calendar::TAG => u16::from(self.date.day_at(hit.rect, x, y)?),
             rating::TAG => u16::from(rating::star_at(hit.rect, rating::STARS, x, y)?),
-            _ => return None,
+            _ => return gesture::action_tap::<Action>(target),
         };
         Some(GestureIntent::Tap {
             tag: hit.tag,

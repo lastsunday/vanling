@@ -159,6 +159,41 @@ fn a_month_button_turns_the_grid_and_clamps_the_day() {
 }
 
 #[test]
+fn a_press_then_a_tap_reaches_the_month_buttons() {
+    let mut page = PlannerPage::default();
+    for (tag, month) in [(Action::Next.tag(), 12), (Action::Prev.tag(), 11)] {
+        let button = layout(&page).rect(tag).expect("a button");
+        let (x, y) = (
+            u16::try_from(button.x + button.w / 2).unwrap(),
+            u16::try_from(button.y + button.h / 2).unwrap(),
+        );
+        press_and_tap(&mut page, x, y);
+        assert_eq!(page.date.month, month, "the tap turned the grid");
+    }
+}
+
+#[test]
+fn a_press_then_a_tap_opens_the_date_and_time_dialogs() {
+    for (tag, open) in [
+        (Action::DateOpen.tag(), PickerOpen::Date),
+        (Action::TimeOpen.tag(), PickerOpen::Time),
+    ] {
+        let mut page = PlannerPage::default();
+        let area = page.scroll.area();
+        let button = layout(&page).rect(tag).expect("a button");
+        let target = button.y + button.h / 2 - (area.rect.y + area.rect.h / 2);
+        page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
+        let button = layout(&page).rect(tag).expect("a button");
+        let (x, y) = (
+            u16::try_from(button.x + button.w / 2).unwrap(),
+            u16::try_from(button.y + button.h / 2).unwrap(),
+        );
+        press_and_tap(&mut page, x, y);
+        assert_eq!(page.dialog.open(), open);
+    }
+}
+
+#[test]
 fn a_tap_on_the_grid_picks_the_day_it_covers() {
     let mut page = PlannerPage::default();
     let area = page.scroll.area();
