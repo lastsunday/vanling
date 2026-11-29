@@ -14,6 +14,9 @@ pub const HEIGHT: i16 = SLOT;
 /// The row's slot in the laid-out declaration.
 pub const TAG: u16 = Slot::Rating as u16;
 
+/// How many stars the page declares.
+pub const STARS: u8 = 5;
+
 /// The five-point star, outer radius 500 and inner 190, in thousandths of the glyph box.
 const STAR: [(i32, i32); 10] = [
     (500, 0),
@@ -74,6 +77,15 @@ pub fn star_at(rect: Rect, count: u8, x: i32, y: i32) -> Option<u8> {
     }
     let index = (x - rect.x) / i32::from(SLOT);
     (index < i32::from(count)).then_some(index as u8)
+}
+
+/// Takes a tap on the row; answers whether the tag was the row's.
+pub fn apply(rating: &mut u8, tag: u16, value: u16) -> bool {
+    if tag != TAG {
+        return false;
+    }
+    *rating = (value as u8).saturating_add(1).min(STARS);
+    true
 }
 
 /// Draws `count` stars, the first `whole` filled whole and the next filled `part` tenths.

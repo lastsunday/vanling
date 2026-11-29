@@ -5,11 +5,15 @@
 
 use core::hash::Hash;
 
+use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::ui::scroll::Drag;
+use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::tag::Slot;
+use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 
 /// The inline wheel's own size: one column wide, three rows at the 44 px cap.
@@ -42,12 +46,12 @@ const UNIT: i32 = 256;
 /// The inline hour wheel as the page declares it: the rows it shows and their labels.
 pub struct HourWheel {
     tag: u16,
-    view: WheelView,
+    view: WheelViewData,
     labels: Labels<'static>,
 }
 
 impl HourWheel {
-    pub const fn new(tag: u16, view: WheelView, labels: Labels<'static>) -> Self {
+    pub const fn new(tag: u16, view: WheelViewData, labels: Labels<'static>) -> Self {
         Self { tag, view, labels }
     }
 }
@@ -125,7 +129,7 @@ impl Labels<'_> {
 
 /// The part of a wheel a frame draws, kept `Copy` for the snapshot.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct WheelView {
+pub struct WheelViewData {
     /// The centre row in Q8.8 row units.
     pub position: i32,
     pub count: u16,
@@ -133,7 +137,7 @@ pub struct WheelView {
     pub moving: bool,
 }
 
-impl WheelView {
+impl WheelViewData {
     pub fn index(self) -> u16 {
         map_index(round_div(self.position, UNIT), self.count, self.wrap)
     }
@@ -146,7 +150,7 @@ impl WheelView {
 
 /// `moving` is the animation, not the picture: a frame between two rows is already in
 /// `position`.
-impl Hash for WheelView {
+impl Hash for WheelViewData {
     fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
         self.position.hash(state);
         self.count.hash(state);
@@ -184,8 +188,8 @@ impl WheelState {
         }
     }
 
-    pub fn view(self) -> WheelView {
-        WheelView {
+    pub fn view(self) -> WheelViewData {
+        WheelViewData {
             position: self.position,
             count: self.count,
             wrap: self.wrap,
@@ -322,7 +326,7 @@ impl WheelState {
 
 /// A group of wheel columns one finger can turn; a single wheel is a group of one.
 pub trait Columns {
-    fn view(&self, column: u8) -> Option<WheelView>;
+    fn view(&self, column: u8) -> Option<WheelViewData>;
     fn press(&mut self, column: u8);
     fn drag(&mut self, column: u8, dy: i16, row_h: i16);
     fn release(&mut self, column: u8, speed: i16, row_h: i16);
@@ -330,7 +334,7 @@ pub trait Columns {
 }
 
 impl Columns for WheelState {
-    fn view(&self, column: u8) -> Option<WheelView> {
+    fn view(&self, column: u8) -> Option<WheelViewData> {
         (column == 0).then(|| WheelState::view(*self))
     }
 
@@ -420,7 +424,7 @@ impl Wheel {
         self.state.index()
     }
 
-    pub fn view(&self) -> WheelView {
+    pub fn view(&self) -> WheelViewData {
         self.state.view()
     }
 
@@ -436,7 +440,8 @@ impl Wheel {
         self.grab
     }
 
-    pub fn held(&self, id: u8) -> Option<u8> {
+    /// The column this finger is turning, when it is this wheel's finger.
+    pub fn held_column(&self, id: u8) -> Option<u8> {
         self.grab
             .filter(|grab| grab.id == id)
             .map(|grab| grab.column)
@@ -464,6 +469,70 @@ impl Wheel {
 
     pub fn cancel(&mut self) {
         self.grab = None;
+    }
+}
+
+/// Panel pixels to the wheel's own y, saturating at the panel edge.
+fn at(y: u16) -> i16 {
+    i16::try_from(y).unwrap_or(i16::MAX)
+}
+
+impl GestureSource for Wheel {
+    fn captured(&self, id: u8) -> bool {
+        self.grab.is_some_and(|grab| grab.id == id)
+    }
+
+    /// A fresh finger: the press picks its column and starts the grab.
+    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        let InputEvent::Gesture(GestureEvent::Press { id, x, y, .. }) = op.event else {
+            return None;
+        };
+        let rect = target.control(TAG)?.rect;
+        let column = column_at(rect, 1, i32::from(x), i32::from(y))?;
+        Some(GestureIntent::Wheel {
+            id,
+            column,
+            y: at(y),
+            at_ms: 0,
+            rect,
+        })
+    }
+
+    /// The wheel's own finger: it moves the column, and its lift settles it.
+    fn held(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        let rect = target.rect(TAG).unwrap_or_default();
+        match op.event {
+            InputEvent::Gesture(GestureEvent::Drag { id, y, at_ms, .. }) => {
+                Some(GestureIntent::Wheel {
+                    id,
+                    column: self.held_column(id)?,
+                    y: at(y),
+                    at_ms,
+                    rect,
+                })
+            }
+            InputEvent::Gesture(GestureEvent::Tap { id, y, at_ms, .. }) => {
+                self.held_column(id)?;
+                Some(GestureIntent::WheelEnd {
+                    id,
+                    y: at(y),
+                    at_ms,
+                    rect,
+                })
+            }
+            InputEvent::Gesture(GestureEvent::Swipe {
+                id, end_y, at_ms, ..
+            }) => {
+                self.held_column(id)?;
+                Some(GestureIntent::WheelEnd {
+                    id,
+                    y: at(end_y),
+                    at_ms,
+                    rect,
+                })
+            }
+            _ => None,
+        }
     }
 }
 
@@ -515,7 +584,7 @@ pub fn metrics(rect: Rect) -> Metrics {
 }
 
 /// The row offset a panel point picks, or `None` on blank space or outside the range.
-pub fn row_at(rect: Rect, view: WheelView, x: i32, y: i32) -> Option<i32> {
+pub fn row_at(rect: Rect, view: WheelViewData, x: i32, y: i32) -> Option<i32> {
     let m = metrics(rect);
     if !rect.contains(x, y) {
         return None;
@@ -551,7 +620,7 @@ pub fn column_rect(rect: Rect, columns: u8, index: u8) -> Rect {
 pub fn draw(
     canvas: &mut Canvas<'_>,
     rect: Rect,
-    view: WheelView,
+    view: WheelViewData,
     labels: Labels<'_>,
     theme: &Theme,
 ) {
@@ -615,20 +684,20 @@ mod tests {
 
     #[test]
     fn the_fingerprint_is_the_rows_not_the_animation() {
-        let rest = WheelView {
+        let rest = WheelViewData {
             position: 5 * 256,
             count: 24,
             wrap: true,
             moving: false,
         };
-        let moving = WheelView {
+        let moving = WheelViewData {
             moving: true,
             ..rest
         };
         assert_eq!(rest.state(), moving.state());
         assert_ne!(
             rest.state(),
-            WheelView {
+            WheelViewData {
                 position: 6 * 256,
                 ..rest
             }
@@ -685,7 +754,7 @@ mod tests {
                 draw(
                     &mut canvas,
                     rect,
-                    WheelView {
+                    WheelViewData {
                         position,
                         count: 24,
                         wrap: true,
@@ -713,7 +782,7 @@ mod tests {
 
     #[test]
     fn a_tap_picks_the_row_under_the_finger() {
-        let view = WheelView {
+        let view = WheelViewData {
             position: 5 * UNIT,
             count: 24,
             wrap: true,

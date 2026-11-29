@@ -12,7 +12,7 @@ use iot_core::ui::{Layout, MAX_SCROLL_AREAS, Rect, ScrollId, ScrollInfo, Ui};
 
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::page;
-use crate::shared::snapshot::{FrameSnapshot, ScrollAreaView, ScrollShift};
+use crate::shared::snapshot::{FrameSnapshot, ScrollAreaViewData, ScrollShift};
 use crate::shared::surface::{View, finish, headless};
 use crate::shared::ui::scroll::{
     BAR, DRAG_SLOP, Drag, Press, STEP_LINES, ScrollConfig, ScrollState, fling_speed, lift,
@@ -118,10 +118,10 @@ impl Scroller {
     }
 
     /// The region as the view draws it: box, thumb gutter, offset and whether a thumb belongs.
-    pub fn view(&self) -> ScrollAreaView {
+    pub fn view(&self) -> ScrollAreaViewData {
         let area = self.area();
         let max = area.max();
-        ScrollAreaView {
+        ScrollAreaViewData {
             rect: area.rect,
             header: Rect::default(),
             gutter: Rect::new(

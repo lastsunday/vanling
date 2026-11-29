@@ -248,7 +248,7 @@ mod tests {
     use super::*;
     use crate::services::{Services, descriptor};
     use crate::shared::route::PageId;
-    use crate::shared::snapshot::{PageSnapshot, ScrollAreaView, TEXT_AREAS, TextSnapshot};
+    use crate::shared::snapshot::{PageSnapshot, ScrollAreaViewData, TEXT_AREAS, TextSnapshot};
     use crate::shared::ui::theme::Theme;
     use alloc::vec;
     use iot_core::light::{Rgb, rgb565};
@@ -282,8 +282,8 @@ mod tests {
         );
     }
 
-    fn view(x: i32, y: i32, w: i32, h: i32, offset: i16) -> ScrollAreaView {
-        ScrollAreaView {
+    fn view(x: i32, y: i32, w: i32, h: i32, offset: i16) -> ScrollAreaViewData {
+        ScrollAreaViewData {
             rect: Rect::new(x, y, w, h),
             header: Rect::new(x, y - 13, w + 4, 13),
             gutter: Rect::new(x + w + 2, y, 2, h),
@@ -293,7 +293,7 @@ mod tests {
         }
     }
 
-    fn frame(areas: [ScrollAreaView; TEXT_AREAS]) -> FrameSnapshot {
+    fn frame(areas: [ScrollAreaViewData; TEXT_AREAS]) -> FrameSnapshot {
         FrameSnapshot {
             page: PageId::Text,
             pages: PageSnapshot {
@@ -341,19 +341,19 @@ mod tests {
 
     fn dialog_frame(minute: u16) -> FrameSnapshot {
         use crate::shared::snapshot::PickerOpen;
-        use crate::shared::ui::widgets::time_picker::TimeView;
+        use crate::shared::ui::widgets::time_picker::TimeViewData;
         let mut frame = FrameSnapshot {
             page: PageId::Planner,
             ..FrameSnapshot::default()
         };
-        let wheel = |position: i32| crate::shared::ui::widgets::WheelView {
+        let wheel = |position: i32| crate::shared::ui::widgets::WheelViewData {
             position,
             count: 60,
             wrap: true,
             moving: true,
         };
         frame.pages.planner.dialog.open = PickerOpen::Time;
-        frame.pages.planner.dialog.time = TimeView {
+        frame.pages.planner.dialog.time = TimeViewData {
             wheels: [
                 wheel(9 * 256),
                 wheel(i32::from(minute) * 256),
@@ -470,7 +470,7 @@ mod tests {
         page.park(300);
         let mut planner = page.snapshot();
         planner.hour = hour;
-        planner.inline = crate::shared::ui::widgets::WheelView {
+        planner.inline = crate::shared::ui::widgets::WheelViewData {
             position: i32::from(hour) * 256,
             count: 24,
             wrap: true,

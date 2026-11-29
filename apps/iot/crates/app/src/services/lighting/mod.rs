@@ -1,5 +1,8 @@
 //! The lighting page: where a glow may reach the glass, how it moves, and the panel backlight.
 
+#[cfg(test)]
+mod tests;
+
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::panel::PANEL_COLUMNS;
 use iot_core::ui::text::format_u16;
@@ -11,7 +14,7 @@ use crate::shared::model::{
     Command, DeviceState, Effects, GlassBreath, GlowPattern, GlowScope, PEAK_FLOOR, trough,
 };
 use crate::shared::page;
-use crate::shared::snapshot::{FrameSnapshot, LightingView, PageSnapshot};
+use crate::shared::snapshot::{FrameSnapshot, LightingSnapshot, PageSnapshot};
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::theme::Theme;
@@ -158,7 +161,7 @@ impl super::LocalPage for LightingPage {
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
-        out.lighting = LightingView {
+        out.lighting = LightingSnapshot {
             breath: self.breath,
         };
     }
@@ -410,61 +413,4 @@ fn hue_pct(hue: u8) -> u8 {
 fn peak_pct(peak: u8) -> u8 {
     (u16::from(peak).saturating_sub(u16::from(PEAK_FLOOR)) * 100 / (255 - u16::from(PEAK_FLOOR)))
         as u8
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::shared::model::EFFECTS;
-
-    #[test]
-    fn the_pattern_strip_switches_the_glass_style() {
-        let mut page = LightingPage::default();
-        let mut state = DeviceState::default();
-        for pattern in EFFECTS {
-            page.set(pattern_control(pattern), 0, &mut state);
-            assert_eq!(page.breath.pattern, pattern);
-        }
-    }
-
-    #[test]
-    fn every_effect_has_one_cell_in_exactly_one_row() {
-        for pattern in EFFECTS {
-            let lit = PATTERN_ROWS
-                .into_iter()
-                .filter(|&row| pattern_cell(pattern, row) < row.len() as u8)
-                .count();
-            assert_eq!(lit, 1, "{pattern:?}");
-        }
-        assert_eq!(PATTERN_ROWS.len() * PATTERN_ROWS[0].len(), EFFECTS.len());
-    }
-
-    #[test]
-    fn every_pattern_label_fits_its_cell() {
-        let metrics = iot_core::ui::font::Metrics::at(iot_core::ui::font::Metrics::ROOT as u16);
-        let cell = (CONTENT_W / PATTERN_ROWS[0].len() as i16) as usize;
-        for lang in [Lang::En, Lang::ZhHans] {
-            for pattern in EFFECTS {
-                let label = pattern_msg(pattern).bytes(lang);
-                assert!(
-                    iot_core::ui::typeset::max_content(label, metrics) <= cell,
-                    "{pattern:?} {lang:?} label overflows its cell"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn a_steady_glow_ignores_the_period_slider() {
-        let mut page = LightingPage::default();
-        let mut state = DeviceState::default();
-        page.set(LightingControl::PatternSteady, 0, &mut state);
-        let period = page.breath.period_ms;
-        page.set(LightingControl::Period, 0, &mut state);
-        assert_eq!(page.breath.period_ms, period);
-
-        page.set(LightingControl::PatternBreath, 0, &mut state);
-        page.set(LightingControl::Period, 0, &mut state);
-        assert_eq!(page.breath.period_ms, GlassBreath::FASTEST_MS);
-    }
 }

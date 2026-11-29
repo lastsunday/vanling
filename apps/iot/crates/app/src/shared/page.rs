@@ -3,7 +3,7 @@
 use iot_core::ui::panel;
 use iot_core::ui::{Length, NodeId, Rect, ScrollId, Style, Ui};
 
-use crate::shared::snapshot::ScrollAreaView;
+use crate::shared::snapshot::ScrollAreaViewData;
 use crate::shared::ui::scroll::{BAR, MIN_THUMB, thumb};
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::Divider;
@@ -64,7 +64,7 @@ pub fn title(ui: &mut Ui<'_, '_>, run: &[u8]) {
 pub const AREA: ScrollId = ScrollId::new(1);
 
 /// A scrolling body beside its thumb: the box grows into the rows the page left it.
-pub fn scroller(ui: &mut Ui<'_, '_>, view: ScrollAreaView, body: impl FnOnce(&mut Ui<'_, '_>)) {
+pub fn scroller(ui: &mut Ui<'_, '_>, view: ScrollAreaViewData, body: impl FnOnce(&mut Ui<'_, '_>)) {
     ui.row(Style::new().grow(1).basis(0).stretch().gap(BAR), |ui| {
         ui.scroll(
             Style::new()

@@ -1,6 +1,9 @@
 //! The feed demo: one list that pulls to refresh, reaches its end to load more, and slides a
 //! row left to delete it. The data is a stub: the component under test owns the edges.
 
+#[cfg(test)]
+mod tests;
+
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::panel::PANEL_COLUMNS;
 use iot_core::ui::{Rect, Style, Ui};
@@ -9,7 +12,7 @@ use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, InputIntent, ListIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page;
-use crate::shared::snapshot::{FrameSnapshot, ListSnapshot, PageSnapshot, ScrollAreaView};
+use crate::shared::snapshot::{FrameSnapshot, ListSnapshot, PageSnapshot, ScrollAreaViewData};
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::feed::{self, Edge, Feed, Row, Source};
 use crate::shared::ui::scroll::{BAR, Drag, ScrollConfig, swipe_lines};
@@ -160,7 +163,7 @@ impl ListPage {
         let area = self.feed.area();
         let max = area.max();
         ListSnapshot {
-            area: ScrollAreaView {
+            area: ScrollAreaViewData {
                 rect: area.rect,
                 header: Rect::default(),
                 gutter: Rect::new(
@@ -470,74 +473,4 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
             },
         );
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::shared::ui::feed::{More, Refresh};
-    use crate::shared::ui::scroll::STEP_LINES;
-
-    #[test]
-    fn the_feed_starts_with_one_page() {
-        let page = ListPage::default();
-        assert_eq!(page.demo.loaded, PAGE);
-        assert_eq!(page.feed.rows(), PAGE);
-        assert_eq!(page.demo.len(), PAGE);
-    }
-
-    #[test]
-    fn a_pull_down_asks_to_refresh_and_the_work_resets_the_page() {
-        let mut page = ListPage::default();
-        let rect = page.feed.area().rect;
-        let x = (rect.x + rect.w / 2) as u16;
-        page.press(0, x, rect.y.max(0) as u16 + 4);
-        page.drag_to(0, x, (rect.y + 120) as u16, 40);
-        page.release(0, 0, 0, Some(40));
-        assert_eq!(page.feed.refresh(), Refresh::Running);
-        page.step(WORK_MS);
-        assert_eq!(page.feed.refresh(), Refresh::Idle);
-        assert_eq!(page.demo.loaded, PAGE);
-        assert_eq!(page.feed.rows(), PAGE);
-    }
-
-    #[test]
-    fn reaching_the_end_loads_the_next_page_and_then_ends() {
-        let mut page = ListPage::default();
-        page.feed.scroll(60, 0);
-        page.release(0, STEP_LINES, 0, None);
-        assert_eq!(page.feed.more(), More::Running);
-        page.step(WORK_MS);
-        assert_eq!(page.demo.loaded, 2 * PAGE);
-        while page.demo.loaded < TOTAL {
-            page.feed.scroll(60, 0);
-            page.release(0, STEP_LINES, 0, None);
-            page.step(WORK_MS);
-        }
-        assert_eq!(page.demo.loaded, TOTAL);
-        assert_eq!(page.feed.more(), More::End);
-    }
-
-    #[test]
-    fn a_left_slide_uncovers_the_band_and_a_tap_there_deletes() {
-        let mut page = ListPage::default();
-        let rect = page.feed.area().rect;
-        let y = (rect.y + 20) as u16;
-        page.press(0, (rect.x + rect.w - 10) as u16, y);
-        page.drag_to(0, (rect.x + rect.w - 80) as u16, y, 40);
-        let (row, by) = page.reveal.expect("the row slid");
-        assert_eq!(row, 0);
-        assert_eq!(by, 70);
-        page.tap((rect.right() - 4) as u16, y);
-        assert_eq!(page.demo.len(), PAGE - 1, "the row is gone");
-        assert!(page.reveal.is_none());
-    }
-
-    #[test]
-    fn a_tap_selects_the_row_under_it() {
-        let mut page = ListPage::default();
-        let rect = page.feed.area().rect;
-        page.tap((rect.x + 10) as u16, (rect.y + 60) as u16);
-        assert_eq!(page.selected, Some(1));
-    }
 }

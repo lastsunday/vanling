@@ -9,7 +9,7 @@ use crate::shared::model::{
 use crate::shared::route::PageId;
 use crate::shared::ui::feed::{More, Refresh};
 use crate::shared::ui::keyboard::{FIELD_BYTES, Text};
-use crate::shared::ui::widgets::wheel::WheelView;
+use crate::shared::ui::widgets::wheel::WheelViewData;
 use iot_core::demand::EffectiveDemand;
 use iot_core::drivers::input::{FingerLast, MAX_TRACKED_POINTS};
 use iot_core::drivers::motion::{MotionCapabilities, MotionCounts, MotionSample};
@@ -141,7 +141,7 @@ pub struct TextLine {
 /// can go, whether a thumb belongs beside it, and the two pieces that move with the offset
 /// besides the box itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct ScrollAreaView {
+pub struct ScrollAreaViewData {
     pub rect: Rect,
     /// The region's header line, whose reading includes the offset.
     pub header: Rect,
@@ -156,13 +156,13 @@ pub struct ScrollAreaView {
 /// far its content went. A page answers `None` when anything else changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ScrollShift {
-    pub areas: [ScrollAreaView; MAX_SCROLL_AREAS],
+    pub areas: [ScrollAreaViewData; MAX_SCROLL_AREAS],
     pub shift: [i16; MAX_SCROLL_AREAS],
     pub count: u8,
 }
 
 impl ScrollShift {
-    pub fn new(areas: &[ScrollAreaView], shift: &[i16]) -> Self {
+    pub fn new(areas: &[ScrollAreaViewData], shift: &[i16]) -> Self {
         let mut moved = Self::default();
         let count = areas.len().min(shift.len()).min(MAX_SCROLL_AREAS);
         moved.areas[..count].copy_from_slice(&areas[..count]);
@@ -171,7 +171,7 @@ impl ScrollShift {
         moved
     }
 
-    pub fn views(&self) -> &[ScrollAreaView] {
+    pub fn views(&self) -> &[ScrollAreaViewData] {
         &self.areas[..usize::from(self.count)]
     }
 
@@ -184,7 +184,7 @@ impl ScrollShift {
 /// glyph rows' widths, and whether a glide is in flight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TextSnapshot {
-    pub areas: [ScrollAreaView; TEXT_AREAS],
+    pub areas: [ScrollAreaViewData; TEXT_AREAS],
     pub lines: [TextLine; TEXT_LINES],
     pub line_count: u8,
     pub rows: [u16; TEXT_ROWS],
@@ -198,7 +198,7 @@ pub struct TextSnapshot {
 /// What the Menu publishes: its one scroll view and whether a glide is in flight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct MenuSnapshot {
-    pub area: ScrollAreaView,
+    pub area: ScrollAreaViewData,
     pub moving: bool,
 }
 
@@ -206,7 +206,7 @@ pub struct MenuSnapshot {
 /// spinner the page owns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WidgetsSnapshot {
-    pub area: ScrollAreaView,
+    pub area: ScrollAreaViewData,
     pub moving: bool,
     pub spinning: bool,
     /// Bits for the buttons and chips the page keeps selected: filled, outlined, bare, chip A,
@@ -230,7 +230,7 @@ pub struct WidgetsSnapshot {
 /// the pager's index plus the live drag the finger is making.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AdvancedSnapshot {
-    pub area: ScrollAreaView,
+    pub area: ScrollAreaViewData,
     pub moving: bool,
     pub nav: u8,
     pub tab: u8,
@@ -254,7 +254,7 @@ pub struct AdvancedSnapshot {
 /// the colour the picker holds, and the picker dialog when one is up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlannerSnapshot {
-    pub area: ScrollAreaView,
+    pub area: ScrollAreaViewData,
     pub moving: bool,
     pub year: u16,
     pub month: u8,
@@ -267,14 +267,14 @@ pub struct PlannerSnapshot {
     pub sat: u8,
     pub val: u8,
     /// The inline hour wheel.
-    pub inline: WheelView,
-    pub dialog: PickerView,
+    pub inline: WheelViewData,
+    pub dialog: PickerViewData,
 }
 
 impl Default for PlannerSnapshot {
     fn default() -> Self {
         Self {
-            area: ScrollAreaView::default(),
+            area: ScrollAreaViewData::default(),
             moving: false,
             year: 2026,
             month: 11,
@@ -286,25 +286,25 @@ impl Default for PlannerSnapshot {
             hue: 170,
             sat: 200,
             val: 240,
-            inline: WheelView {
+            inline: WheelViewData {
                 position: 9 * 256,
                 count: 24,
                 wrap: true,
                 moving: false,
             },
-            dialog: PickerView::default(),
+            dialog: PickerViewData::default(),
         }
     }
 }
 
 /// Which picker dialog is up; `None` keeps the page alone.
-pub use crate::shared::ui::widgets::picker::{PickerOpen, PickerView};
+pub use crate::shared::ui::widgets::picker::{PickerOpen, PickerViewData};
 
 /// What the Records page publishes: the tree row, the timeline entry and the heatmap cell the
 /// finger picked, plus the reorder list's order and its lifted row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RecordsSnapshot {
-    pub area: ScrollAreaView,
+    pub area: ScrollAreaViewData,
     pub moving: bool,
     pub tree: Option<u8>,
     pub entry: Option<u8>,
@@ -318,7 +318,7 @@ pub struct RecordsSnapshot {
 impl Default for RecordsSnapshot {
     fn default() -> Self {
         Self {
-            area: ScrollAreaView::default(),
+            area: ScrollAreaViewData::default(),
             moving: false,
             tree: None,
             entry: None,
@@ -334,7 +334,7 @@ impl Default for RecordsSnapshot {
 /// What the Feedback page publishes: the three notices the finger can take down or raise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FeedbackSnapshot {
-    pub area: ScrollAreaView,
+    pub area: ScrollAreaViewData,
     pub moving: bool,
     pub banner: bool,
     pub toast: bool,
@@ -345,7 +345,7 @@ pub struct FeedbackSnapshot {
 /// What the Extended page publishes: the field draft, the chips, and the keypad's last key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ExtendedSnapshot {
-    pub area: ScrollAreaView,
+    pub area: ScrollAreaViewData,
     pub moving: bool,
     pub focus: bool,
     pub chips: u8,
@@ -358,7 +358,7 @@ pub struct ExtendedSnapshot {
 /// What the Data page publishes: the marks' picks, the row that slid, and the overlay latches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DataSnapshot {
-    pub area: ScrollAreaView,
+    pub area: ScrollAreaViewData,
     pub moving: bool,
     pub table: Option<u8>,
     pub bar: Option<u8>,
@@ -377,7 +377,7 @@ pub struct DataSnapshot {
 /// What the List page publishes: the feed's two edges and the row under the finger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ListSnapshot {
-    pub area: ScrollAreaView,
+    pub area: ScrollAreaViewData,
     pub moving: bool,
     pub rows: u16,
     /// The stub data the painter rebuilds its rows from: the loaded prefix and the deletions.
@@ -392,11 +392,11 @@ pub struct ListSnapshot {
 
 /// The Lighting page's own choice: the breath it draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LightingView {
+pub struct LightingSnapshot {
     pub breath: GlassBreath,
 }
 
-impl Default for LightingView {
+impl Default for LightingSnapshot {
     fn default() -> Self {
         Self {
             breath: GlassBreath::CALM,
@@ -418,13 +418,13 @@ pub struct PageSnapshot {
     pub planner: PlannerSnapshot,
     pub records: RecordsSnapshot,
     pub list: ListSnapshot,
-    pub lighting: LightingView,
+    pub lighting: LightingSnapshot,
 }
 
 impl PageSnapshot {
     /// The page's scroll boxes and whether one is still gliding: the only pair a frame that
     /// merely scrolled may differ in. A page keeps its own box count, so `Text` is two.
-    pub fn scroll(&self, page: PageId) -> (&[ScrollAreaView], bool) {
+    pub fn scroll(&self, page: PageId) -> (&[ScrollAreaViewData], bool) {
         match page {
             PageId::Text => (&self.text.areas, self.text.moving),
             PageId::Menu => (core::slice::from_ref(&self.menu.area), self.menu.moving),
@@ -486,8 +486,8 @@ impl PageSnapshot {
     }
 }
 
-fn settled_area(area: ScrollAreaView) -> ScrollAreaView {
-    ScrollAreaView { offset: 0, ..area }
+fn settled_area(area: ScrollAreaViewData) -> ScrollAreaViewData {
+    ScrollAreaViewData { offset: 0, ..area }
 }
 
 /// One frame's drawing data, extracted from the state so a renderer holds no reference into

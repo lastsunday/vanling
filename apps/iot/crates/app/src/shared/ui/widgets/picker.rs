@@ -2,13 +2,17 @@
 //!
 //! The dialog owns its wheels, geometry and hit tests; the page only opens, commits or cancels it.
 
+use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Canvas, Color, Rect, Style, Ui, hash_of};
 
 use super::calendar;
-use super::date_picker::{self, DateWheels, Kind, MonthView};
-use super::time_picker::{self, TimeState, TimeView};
-use super::wheel::{Columns, Grab, WheelView};
+use super::date_picker::{self, DateWheels, Kind, MonthDay};
+use super::time_picker::{self, TimeState, TimeViewData};
+use super::wheel::{Columns, Grab, WheelViewData};
 use crate::shared::i18n::{Lang, Msg};
+use crate::shared::intent::{GestureIntent, InputIntent};
+use crate::shared::ui::source::GestureSource;
+use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 
 pub const MARGIN: i32 = 8;
@@ -148,11 +152,11 @@ pub enum PickerOpen {
 
 /// A picker dialog's drawn state: its kind, the wheels it shows, and whether it still moves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PickerView {
+pub struct PickerViewData {
     pub open: PickerOpen,
-    pub date: [WheelView; 3],
-    pub month: MonthView,
-    pub time: TimeView,
+    pub date: [WheelViewData; 3],
+    pub month: MonthDay,
+    pub time: TimeViewData,
     pub moving: bool,
 }
 
@@ -161,6 +165,15 @@ pub struct PickerView {
 pub enum Commit {
     Date(u16, u8, u8),
     Time(u8, u8, u8),
+}
+
+/// What one tap on the dialog's own controls settled.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// The dialog took the tag and changed its own state.
+    Handled,
+    /// OK closed the dialog; the page writes this back.
+    Commit(Commit),
 }
 
 /// What one tap on the dialog asks for.
@@ -186,7 +199,7 @@ pub struct Dialog {
     overlay: Rect,
     open: PickerOpen,
     date: DateWheels,
-    month: MonthView,
+    month: MonthDay,
     time: TimeState,
     grab: Option<Grab>,
 }
@@ -205,7 +218,7 @@ impl Dialog {
             overlay,
             open: PickerOpen::None,
             date: DateWheels::new(year, month, day),
-            month: MonthView { year, month, day },
+            month: MonthDay { year, month, day },
             time: TimeState::new(hour, minute, second, 3),
             grab: None,
         }
@@ -223,8 +236,8 @@ impl Dialog {
         self.time.value()
     }
 
-    pub fn view(&self) -> PickerView {
-        PickerView {
+    pub fn view(&self) -> PickerViewData {
+        PickerViewData {
             open: self.open,
             date: self.date.views(),
             month: self.month,
@@ -240,7 +253,7 @@ impl Dialog {
     pub fn open_date(&mut self, year: u16, month: u8, day: u8) {
         self.grab = None;
         self.date = DateWheels::new(year, month, day);
-        self.month = MonthView { year, month, day };
+        self.month = MonthDay { year, month, day };
         self.open = match date_picker::kind(self.overlay) {
             Kind::Month => PickerOpen::Month,
             Kind::Wheels => PickerOpen::Date,
@@ -282,7 +295,7 @@ impl Dialog {
 
     pub fn turn(&mut self, delta: i32) {
         if self.open == PickerOpen::Month {
-            date_picker::shift_month(&mut self.month, delta);
+            self.month.shift(delta);
         }
     }
 
@@ -379,9 +392,89 @@ impl Dialog {
         self.date.tick(step_ms);
         self.time.tick(step_ms);
     }
+
+    /// The dialog's own buttons, by their tags; `None` when the tag is not the dialog's.
+    pub fn apply(&mut self, tag: u16, value: u16) -> Option<Answer> {
+        Some(match tag {
+            OK => Answer::Commit(self.commit()?),
+            CANCEL => {
+                self.cancel();
+                Answer::Handled
+            }
+            PREV => {
+                self.turn(-1);
+                Answer::Handled
+            }
+            NEXT => {
+                self.turn(1);
+                Answer::Handled
+            }
+            DAY => {
+                self.pick_day(value as u8);
+                Answer::Handled
+            }
+            _ => return None,
+        })
+    }
 }
 
-impl PickerView {
+impl GestureSource for Dialog {
+    fn overlay(&self) -> bool {
+        self.open != PickerOpen::None
+    }
+
+    /// The open dialog owns the panel: its wheels, then its buttons.
+    fn modal(&self, op: &InputIntent, _target: &Target) -> Option<GestureIntent> {
+        let rect = self.body();
+        let at = |y: u16| i16::try_from(y).unwrap_or(i16::MAX);
+        match op.event {
+            InputEvent::Gesture(GestureEvent::Press { id, x, y, .. }) => {
+                let column = self.column_at(i32::from(x), i32::from(y))?;
+                Some(GestureIntent::Wheel {
+                    id,
+                    column,
+                    y: at(y),
+                    at_ms: 0,
+                    rect,
+                })
+            }
+            InputEvent::Gesture(GestureEvent::Drag { id, y, at_ms, .. }) => {
+                Some(GestureIntent::Wheel {
+                    id,
+                    column: self.held(id)?,
+                    y: at(y),
+                    at_ms,
+                    rect,
+                })
+            }
+            InputEvent::Gesture(GestureEvent::Tap {
+                id, x, y, at_ms, ..
+            }) => match self.held(id) {
+                Some(_) => Some(GestureIntent::WheelEnd {
+                    id,
+                    y: at(y),
+                    at_ms,
+                    rect,
+                }),
+                None => {
+                    let (tag, value) = self.tap(i32::from(x), i32::from(y))?;
+                    Some(GestureIntent::Tap { tag, value })
+                }
+            },
+            InputEvent::Gesture(GestureEvent::Swipe {
+                id, end_y, at_ms, ..
+            }) => self.held(id).map(|_| GestureIntent::WheelEnd {
+                id,
+                y: at(end_y),
+                at_ms,
+                rect,
+            }),
+            _ => None,
+        }
+    }
+}
+
+impl PickerViewData {
     fn body(self, overlay: Rect) -> Rect {
         frame(overlay).body
     }

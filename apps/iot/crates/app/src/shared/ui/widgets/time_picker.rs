@@ -5,7 +5,7 @@
 
 use iot_core::ui::{Canvas, Rect};
 
-use super::wheel::{self, Columns, Labels, WheelState, WheelView};
+use super::wheel::{self, Columns, Labels, WheelState, WheelViewData};
 use crate::shared::ui::theme::Theme;
 
 pub const MAX_COLUMNS: u8 = 3;
@@ -33,15 +33,15 @@ pub fn labels(column: u8) -> Labels<'static> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TimeView {
-    pub wheels: [WheelView; MAX_COLUMNS as usize],
+pub struct TimeViewData {
+    pub wheels: [WheelViewData; MAX_COLUMNS as usize],
     pub columns: u8,
 }
 
-impl Default for TimeView {
+impl Default for TimeViewData {
     fn default() -> Self {
         Self {
-            wheels: [WheelView::default(); MAX_COLUMNS as usize],
+            wheels: [WheelViewData::default(); MAX_COLUMNS as usize],
             columns: 2,
         }
     }
@@ -73,8 +73,8 @@ impl TimeState {
         )
     }
 
-    pub fn view(self) -> TimeView {
-        TimeView {
+    pub fn view(self) -> TimeViewData {
+        TimeViewData {
             wheels: [self.hour.view(), self.minute.view(), self.second.view()],
             columns: self.columns,
         }
@@ -104,7 +104,7 @@ impl TimeState {
 }
 
 impl Columns for TimeState {
-    fn view(&self, column: u8) -> Option<WheelView> {
+    fn view(&self, column: u8) -> Option<WheelViewData> {
         TimeState::view(*self)
             .wheels
             .get(usize::from(column))
@@ -136,7 +136,7 @@ pub fn column_at(rect: Rect, columns: u8, x: i32, y: i32) -> Option<u8> {
     wheel::column_at(rect, columns, x, y)
 }
 
-pub fn draw(canvas: &mut Canvas<'_>, rect: Rect, view: TimeView, theme: &Theme) {
+pub fn draw(canvas: &mut Canvas<'_>, rect: Rect, view: TimeViewData, theme: &Theme) {
     let columns = view.columns.clamp(1, MAX_COLUMNS);
     for column in 0..columns {
         draw_column(canvas, rect, view, column, theme);
@@ -146,7 +146,13 @@ pub fn draw(canvas: &mut Canvas<'_>, rect: Rect, view: TimeView, theme: &Theme) 
 
 /// One column and the separator at its right edge: everything inside that column's rectangle,
 /// so a frame can repaint the column alone.
-pub fn draw_column(canvas: &mut Canvas<'_>, rect: Rect, view: TimeView, column: u8, theme: &Theme) {
+pub fn draw_column(
+    canvas: &mut Canvas<'_>,
+    rect: Rect,
+    view: TimeViewData,
+    column: u8,
+    theme: &Theme,
+) {
     let columns = view.columns.clamp(1, MAX_COLUMNS);
     let column = column.min(columns - 1);
     let col = column_rect(rect, columns, column);

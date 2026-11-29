@@ -11,7 +11,7 @@ use crate::shared::i18n::Lang;
 use crate::shared::ui::tag::Tag;
 use iot_core::drivers::input::{ClickPattern, GestureEvent, InputEvent, SwipeDirection};
 use iot_core::drivers::network::{AccessPoint, LinkStatus, Ssid};
-use iot_core::ui::ThemeId;
+use iot_core::ui::{Rect, ThemeId};
 
 /// The page's question, kept with the business vocabulary because the answer is an intent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -400,24 +400,28 @@ pub enum GestureIntent {
         dx: i16,
     },
     /// A two-dimensional drag over a canvas that reads both axes: the picker's square and strip.
+    /// `rect` is the control's box in the frame the finger touched, so `apply` needs no layout.
     Point {
         id: u8,
         tag: u16,
         x: u16,
         y: u16,
+        rect: Rect,
     },
-    /// A vertical drag on one wheel column; `y` is panel space.
+    /// A vertical drag on one wheel column; `y` is panel space and `rect` the wheel's box.
     Wheel {
         id: u8,
         column: u8,
         y: i16,
         at_ms: u32,
+        rect: Rect,
     },
     /// The wheel's lift: a tap on a row when nothing moved, otherwise the fling.
     WheelEnd {
         id: u8,
         y: i16,
         at_ms: u32,
+        rect: Rect,
     },
     /// A finger landed in the page's box rather than on a control.
     Grab {

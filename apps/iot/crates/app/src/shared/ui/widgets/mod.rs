@@ -96,4 +96,4 @@ pub use self::toast::Toast;
 pub use self::toggle::{Checkbox, Radio, Switch};
 pub use self::tooltip::Tooltip;
 pub use self::tree_view::{Row as TreeRow, TreeView};
-pub use self::wheel::{Labels, WheelState, WheelView};
+pub use self::wheel::{Labels, WheelState, WheelViewData};

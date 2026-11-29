@@ -1,10 +1,14 @@
 //! An HSV picker: a saturation/value square, a hue strip, a swatch and its hex. Every block is
 //! drawn from the same sampling `point_at` inverts, so a finger lands on the colour it sees.
 
+use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::light::{Rgb, hsv_to_rgb};
 use iot_core::ui::{Canvas, Color, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::intent::{GestureIntent, InputIntent};
+use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::tag::Slot;
+use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 
 pub const SQUARE: i16 = 132;
@@ -62,28 +66,87 @@ impl Default for Picker {
     }
 }
 
-/// One finger on the picker, and the box it landed in: the page keeps the finger here so its
-/// drags paint rather than scroll.
+/// The picker's live state: the colour it shows and the finger painting it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Grab {
-    pub id: u8,
-    rect: Rect,
+pub struct Touch {
+    picker: Picker,
+    grab: Option<u8>,
 }
 
-impl Grab {
-    /// Starts a grab on the press, over the box the declaration drew.
-    pub const fn press(rect: Rect, id: u8) -> Self {
-        Self { id, rect }
+impl Touch {
+    pub const fn new(picker: Picker) -> Self {
+        Self { picker, grab: None }
+    }
+
+    pub fn picker(&self) -> Picker {
+        self.picker
     }
 
     /// Whether this finger is the one holding the picker.
     pub fn held(&self, id: u8) -> bool {
-        self.id == id
+        self.grab == Some(id)
     }
 
-    /// The colour under a sample, or `None` off the blocks.
-    pub fn sample(&self, x: u16, y: u16) -> Option<Sample> {
-        point_at(self.rect, i32::from(x), i32::from(y))
+    pub fn cancel(&mut self) {
+        self.grab = None;
+    }
+
+    /// Starts a grab on the press and paints the colour under it.
+    pub fn press(&mut self, rect: Rect, id: u8, x: u16, y: u16) {
+        self.grab = Some(id);
+        self.paint(rect, x, y);
+    }
+
+    /// Paints the colour under a sample; off the blocks the colour stays.
+    pub fn paint(&mut self, rect: Rect, x: u16, y: u16) {
+        match point_at(rect, i32::from(x), i32::from(y)) {
+            Some(Sample::Square { sat, val }) => {
+                self.picker.sat = sat;
+                self.picker.val = val;
+            }
+            Some(Sample::Hue(hue)) => self.picker.hue = hue,
+            None => {}
+        }
+    }
+}
+
+impl GestureSource for Touch {
+    fn captured(&self, id: u8) -> bool {
+        self.held(id)
+    }
+
+    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        let InputEvent::Gesture(GestureEvent::Press { id, x, y, .. }) = op.event else {
+            return None;
+        };
+        let rect = target.control(TAG)?.rect;
+        Some(GestureIntent::Point {
+            id,
+            tag: TAG,
+            x,
+            y,
+            rect,
+        })
+    }
+
+    fn held(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        match op.event {
+            InputEvent::Gesture(GestureEvent::Drag { id, x, y, .. }) if self.held(id) => {
+                Some(GestureIntent::Point {
+                    id,
+                    tag: TAG,
+                    x,
+                    y,
+                    rect: target.rect(TAG)?,
+                })
+            }
+            InputEvent::Gesture(
+                GestureEvent::Tap { id, .. }
+                | GestureEvent::Swipe { id, .. }
+                | GestureEvent::LongPress { id, .. },
+            ) if self.held(id) => Some(GestureIntent::Tap { tag: TAG, value: 0 }),
+            _ => None,
+        }
     }
 }
 

@@ -5,7 +5,7 @@
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Canvas, Rect};
 
-use super::wheel::{self, Columns, Labels, WheelState, WheelView};
+use super::wheel::{self, Columns, Labels, WheelState, WheelViewData};
 use super::{calendar, picker};
 use crate::shared::ui::theme::Theme;
 
@@ -89,7 +89,7 @@ impl DateWheels {
         )
     }
 
-    pub fn views(self) -> [WheelView; COLUMNS as usize] {
+    pub fn views(self) -> [WheelViewData; COLUMNS as usize] {
         [self.year.view(), self.month.view(), self.day.view()]
     }
 
@@ -121,7 +121,7 @@ impl DateWheels {
 }
 
 impl Columns for DateWheels {
-    fn view(&self, column: u8) -> Option<WheelView> {
+    fn view(&self, column: u8) -> Option<WheelViewData> {
         self.views().get(usize::from(column)).copied()
     }
 
@@ -156,7 +156,7 @@ pub fn column_at(rect: Rect, x: i32, y: i32) -> Option<u8> {
 pub fn draw_wheels(
     canvas: &mut Canvas<'_>,
     rect: Rect,
-    wheels: [WheelView; COLUMNS as usize],
+    wheels: [WheelViewData; COLUMNS as usize],
     theme: &Theme,
 ) {
     for column in 0..COLUMNS {
@@ -170,7 +170,7 @@ pub fn draw_wheels(
 pub fn draw_column(
     canvas: &mut Canvas<'_>,
     rect: Rect,
-    wheels: [WheelView; COLUMNS as usize],
+    wheels: [WheelViewData; COLUMNS as usize],
     column: u8,
     theme: &Theme,
 ) {
@@ -189,10 +189,48 @@ pub fn draw_column(
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct MonthView {
+pub struct MonthDay {
     pub year: u16,
     pub month: u8,
     pub day: u8,
+}
+
+impl MonthDay {
+    /// Turns the calendar `delta` months, keeping the day inside the month it lands in.
+    pub fn shift(&mut self, delta: i32) {
+        let mut month = i32::from(self.month) + delta;
+        let mut year = i32::from(self.year);
+        while month < 1 {
+            month += 12;
+            year -= 1;
+        }
+        while month > 12 {
+            month -= 12;
+            year += 1;
+        }
+        self.year = year.clamp(i32::from(MIN_YEAR), i32::from(MAX_YEAR)) as u16;
+        self.month = month as u8;
+        self.day = self
+            .day
+            .min(calendar::days_in_month(self.year, self.month).max(1));
+    }
+
+    /// The day the month grid marks under a point, or `None` off the grid.
+    pub fn day_at(&self, rect: Rect, x: i32, y: i32) -> Option<u8> {
+        calendar::day_at(rect, self.year, self.month, x, y)
+    }
+
+    /// Takes a tap on the grid; answers whether the tag was the grid's.
+    pub fn pick(&mut self, tag: u16, value: u16) -> bool {
+        if tag != calendar::TAG {
+            return false;
+        }
+        let days = calendar::days_in_month(self.year, self.month);
+        if value > 0 && value <= u16::from(days) {
+            self.day = value as u8;
+        }
+        true
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -220,7 +258,7 @@ pub fn month_layout(body: Rect) -> MonthLayout {
     }
 }
 
-pub fn draw_month(canvas: &mut Canvas<'_>, body: Rect, view: MonthView, theme: &Theme) {
+pub fn draw_month(canvas: &mut Canvas<'_>, body: Rect, view: MonthDay, theme: &Theme) {
     let layout = month_layout(body);
     let mut buf = [0u8; 6];
     let year = format_u16(view.year, &mut buf);
@@ -272,26 +310,8 @@ pub fn nav_at(body: Rect, x: i32, y: i32) -> Option<i8> {
     }
 }
 
-pub fn day_at(body: Rect, view: MonthView, x: i32, y: i32) -> Option<u8> {
+pub fn day_at(body: Rect, view: MonthDay, x: i32, y: i32) -> Option<u8> {
     calendar::day_at(month_layout(body).grid, view.year, view.month, x, y)
-}
-
-pub fn shift_month(view: &mut MonthView, delta: i32) {
-    let mut month = i32::from(view.month) + delta;
-    let mut year = i32::from(view.year);
-    while month < 1 {
-        month += 12;
-        year -= 1;
-    }
-    while month > 12 {
-        month -= 12;
-        year += 1;
-    }
-    view.year = year.clamp(i32::from(MIN_YEAR), i32::from(MAX_YEAR)) as u16;
-    view.month = month as u8;
-    view.day = view
-        .day
-        .min(calendar::days_in_month(view.year, view.month).max(1));
 }
 
 #[cfg(test)]
@@ -352,7 +372,7 @@ mod tests {
     #[test]
     fn the_month_view_picks_days_and_turns_months() {
         let body = body(MEDIUM);
-        let mut view = MonthView {
+        let mut view = MonthDay {
             year: 2026,
             month: 11,
             day: 26,
@@ -367,10 +387,10 @@ mod tests {
         );
         assert_eq!(nav_at(body, layout.prev.x + 2, layout.prev.y + 2), Some(-1));
         assert_eq!(nav_at(body, layout.next.x + 2, layout.next.y + 2), Some(1));
-        shift_month(&mut view, -1);
+        view.shift(-1);
         assert_eq!((view.year, view.month), (2026, 10));
         view.day = 31;
-        shift_month(&mut view, 1);
+        view.shift(1);
         assert_eq!((view.year, view.month, view.day), (2026, 11, 30));
     }
 
