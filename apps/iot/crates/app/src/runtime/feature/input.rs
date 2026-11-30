@@ -3,15 +3,14 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::shared::intent::{BusinessIntent, Intent, NavigationIntent, recognize};
+use crate::shared::ui::recognize::TouchGestures;
 use crate::state::PageId;
 use core::sync::atomic::{AtomicU32, Ordering};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::{Channel, ReceiveReadyFuture, TryReceiveError, TrySendError};
 use embassy_time::{Duration, Instant, Ticker};
 use iot_core::demand::{EffectiveDemand, MAX_SINGLE_HOLD_MS, PollPlan, plan_poll};
-use iot_core::drivers::input::{
-    EventAggregator, INPUT_BASE_MS, InputEvent, PollEntry, TouchGestures,
-};
+use iot_core::drivers::input::{EventAggregator, INPUT_BASE_MS, InputEvent, PollEntry};
 
 use iot_core::config::{Configuration, Configurator, Unreachable};
 

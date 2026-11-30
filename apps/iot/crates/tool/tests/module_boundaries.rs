@@ -582,6 +582,18 @@ fn the_board_reports_contacts_and_the_product_names_gestures() {
         without_comments(&without_tests(&input)).contains("TouchGestures"),
         "the input task does not own gesture recognition"
     );
+    let core = std::fs::read_to_string(core_src().join("drivers/input/mod.rs"))
+        .expect("the core input module is readable");
+    assert!(
+        !without_comments(&without_tests(&core)).contains("struct TouchGestures"),
+        "the recognizer is back in core; it belongs to the product"
+    );
+    let recognize = std::fs::read_to_string(app_src().join("shared/ui/recognize.rs"))
+        .expect("the recognizer is readable");
+    assert!(
+        without_comments(&without_tests(&recognize)).contains("pub struct TouchGestures"),
+        "the product no longer owns the recognizer"
+    );
 }
 
 /// The Menu's demo pages are UI examples: their verbs settle in `bind`, and `apply` is empty.

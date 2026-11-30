@@ -25,7 +25,7 @@ fn sample(points: &[(iot_core::drivers::input::TouchStatus, u8, u16, u16)]) -> I
 /// Feeds one raw sample and routes every folded gesture, including the ones the
 /// aggregator buffered behind the first.
 fn drive(
-    agg: &mut iot_core::drivers::input::TouchGestures,
+    agg: &mut crate::shared::ui::recognize::TouchGestures,
     page: &mut TextPage,
     event: InputEvent,
     now_ms: u64,
@@ -42,7 +42,8 @@ fn drive(
 
 #[test]
 fn two_fingers_land_and_scroll_both_regions_end_to_end() {
-    use iot_core::drivers::input::{TouchGestures, TouchStatus};
+    use crate::shared::ui::recognize::TouchGestures;
+    use iot_core::drivers::input::TouchStatus;
 
     let mut page = TextPage::default();
     let (x0, y0) = center(&page.scroll.areas()[0]);
@@ -625,7 +626,8 @@ fn a_drag_without_a_press_claims_its_region_where_it_lands() {
 
 #[test]
 fn a_press_outside_a_box_that_drags_in_still_releases_it() {
-    use iot_core::drivers::input::{TouchGestures, TouchStatus};
+    use crate::shared::ui::recognize::TouchGestures;
+    use iot_core::drivers::input::TouchStatus;
 
     let mut page = TextPage::default();
     let area = page.scroll.areas()[0];

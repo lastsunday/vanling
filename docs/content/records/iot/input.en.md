@@ -3,8 +3,8 @@ title = "Input and Touch Implementation Record"
 weight = 60
 sort_by = "weight"
 [extra]
-source_file_hash = "97c16340807cd98dccff39c26b2c0cfc70ba0abe"
-translated_at = "2026-11-30T12:54:03Z"
+source_file_hash = "999636cfa89f9bfcf8ef423db2e7e9c25cbcb811"
+translated_at = "2026-11-30T13:58:44Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -171,10 +171,10 @@ One cross-finger leak was left in `Scroller::sample`: `Tap`/`Swipe`/`LongPress` 
 
 Focus is one slot per frame too: `Ui::focus(tag)` / `is_focused(tag)`, the private `focused` in `field.rs` / `search_field.rs` is gone and the frame answers the focused state; `Style::focusable()` marks a box that may take focus. A `Style::disabled()` box never enters the hit table, covered by `a_disabled_control_is_not_a_hit_target`, and `module_boundaries::a_field_does_not_carry_its_own_focus` pins that fields no longer each keep focus.
 
-`moon run iot:test` 696 passed (`iot-core` 597 passed); `module_boundaries` 39 passed; `moon run iot:format` / `lint-smoke` / `lint` / `check-host` / `check-s3` / `check-c6` all pass.
+`moon run iot:test` 713 passed (`iot-core` 580 passed); `module_boundaries` 39 passed; `moon run iot:format` / `lint-smoke` / `lint` / `check-host` / `check-s3` / `check-c6` all pass.
 
-`[measured]` S3 and C6 were rebuilt and flashed: S3 `App/part. size: 1,957,760/6,291,456 bytes` (`IOT_PORT=/dev/cu.usbmodem1442301 moon run iot:flash-s3`), C6 `1,757,120/6,291,456 bytes` (`dist/…-esp32c6…-merged.bin` written at `0x0`); both reported completion. `espflash monitor --non-interactive` reads the boot without a TTY: S3 `[IOT] boot complete`, `[HW] 7 devices: 7 present`, `[IOT] boot page is Menu`; C6 `[IOT] boot complete`, `[HW] 2 devices: 2 present`, `[IOT] boot page is Headless`; no panic. The interactive monitor still reports `Failed to initialize input reader`, so touch still needs one human pass.
+`[measured]` S3 and C6 were rebuilt and flashed: S3 `App/part. size: 1,958,464/6,291,456 bytes` (`IOT_PORT=/dev/cu.usbmodem1442301 moon run iot:flash-s3`), C6 `1,757,232/6,291,456 bytes` (`dist/…-esp32c6…-merged.bin` written at `0x0`); both reported completion. `espflash monitor --non-interactive` reads the boot without a TTY: S3 `[IOT] boot complete`, `[HW] 7 devices: 7 present`, `[IOT] boot page is Menu`; C6 `[IOT] boot complete`, `[HW] 2 devices: 2 present`, `[IOT] boot page is Headless`; no panic. The interactive monitor still reports `Failed to initialize input reader`, so touch still needs one human pass.
 
-Recognition moved up one step: the S3 board no longer installs `TouchGestures`; its touch entry is `PassThrough` and reports contacts only. `runtime/feature/input.rs` folds `InputEvent::Touch` through one boxed `TouchGestures` and lets every other event through (a button never enters the touch state). `resolve` is the one fold, covered by `a_contact_sample_is_classified_before_it_reaches_the_page` and `a_button_never_enters_the_touch_recognizer`; `module_boundaries::the_board_reports_contacts_and_the_product_names_gestures` stops the board from naming the recognizer again. The struct still lives in core (a library, not the driver layer); moving the file waits for `LocalPage::input(&Event)`.
+Recognition moved up: the S3 board no longer installs `TouchGestures`; its touch entry is `PassThrough` and reports contacts only. The recognizer lives in `app/shared/ui/recognize.rs`, and `runtime/feature/input.rs` folds `InputEvent::Touch` through one boxed copy while letting every other event through (a button never enters the touch state). `resolve` is the one fold, covered by `a_contact_sample_is_classified_before_it_reaches_the_page` and `a_button_never_enters_the_touch_recognizer`; the 17 classifier tests moved with the struct and core keeps only the pure geometry tests (`swipe_classify`/`direction_between`/`isqrt_u32`). `module_boundaries::the_board_reports_contacts_and_the_product_names_gestures` now also pins that core has no `TouchGestures` and the app must have one.
 
 **Left alone, with the reason**: `LocalPage::input(&Event)` replacing `bind`, and deleting `Target`/`GestureSource`, are moved to the next batch. The driver still classifies Tap/Drag/Swipe (C0 is not done), so an `Event` exposing only `hit` would leave the pages nothing to read; exposing all the gesture variants under a new name is only a rename. Do C0 first, then the interface — not the other way round.

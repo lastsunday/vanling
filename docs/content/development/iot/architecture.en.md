@@ -2,8 +2,8 @@
 title = "Architecture"
 weight = 10
 [extra]
-source_file_hash = "e116784cce8f6fd57f80898581f1cef23eacae64"
-translated_at = "2026-11-30T12:54:03Z"
+source_file_hash = "9886cef5146ce651078131e3a0fc7a651192c4b6"
+translated_at = "2026-11-30T13:58:44Z"
 +++
 
 # Architecture
@@ -111,7 +111,7 @@ A page is where the device is, not a picture on a screen: `Route.needs` asks onl
 | `runtime/system.rs` | the `System` contract: `tick` takes the manager and the clock, `intent` reads the state its intent already wrote; a worker handle is held by the system |
 | `runtime/coordinator/{mod,pacing}.rs`, `coordinator/systems/*.rs` | the coordinator `run_loop`: four steps per frame (process intents, system sweep, present, wait); `pacing.rs` holds the frame clock and the next deadline |
 | `runtime/workers/{mod,inbox,input,playback,network}.rs` | the whole coordinator ↔ worker vocabulary; `mod.rs` holds only the re-exports, and every handle's one home is `Runtime` in `runtime/mod.rs`; the network command vocabulary lives in `shared/model/network.rs` |
-| `runtime/feature/{mod,input}.rs` | the feature workers; `mod.rs` is the one `wifi` gate. Input worker: polling and demand scheduling; the board installs `PassThrough` and reports contacts, while `TouchGestures` folds them into Tap/Drag/Swipe inside the worker (boxed once) |
+| `runtime/feature/{mod,input}.rs` | the feature workers; `mod.rs` is the one `wifi` gate. Input worker: polling and demand scheduling; the board installs `PassThrough` and reports contacts, while `TouchGestures` from `shared/ui/recognize.rs` is boxed once by the worker and folds them into Tap/Drag/Swipe |
 | `runtime/feature/playback/{mod,sounds/}` | playback worker and sound catalogue; state→command lives in `coordinator/systems/playback.rs` |
 | `runtime/feature/network/{mod,link,setup,provision,scan,store,watch}.rs` | `#[cfg(feature = "wifi")]`: the network worker — stack, link, panel-side setup, AP services, scan, credentials |
 | `assets/` | the setup side's own bytes: the `vanling-` AP prefix and the setup portal HTML/SVG (the protocol stays in `core`) |

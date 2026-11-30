@@ -4,6 +4,7 @@ pub mod feed;
 pub mod fmt;
 pub mod keyboard;
 pub mod pointer;
+pub mod recognize;
 pub mod scroll;
 pub mod slot;
 pub mod source;
