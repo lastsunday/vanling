@@ -365,6 +365,13 @@ impl ListPage {
 }
 
 impl super::LocalPage for ListPage {
+    fn scrolling(&self) -> bool {
+        self.feed.gliding()
+    }
+
+    fn stop_scrolling(&mut self, _id: u8) {
+        self.feed.calm();
+    }
     fn bind(
         &mut self,
         op: &InputIntent,

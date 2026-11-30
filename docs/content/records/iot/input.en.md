@@ -3,8 +3,8 @@ title = "Input and Touch Implementation Record"
 weight = 60
 sort_by = "weight"
 [extra]
-source_file_hash = "94e01e14d002495b4232aac8a926f4ce9d3fd224"
-translated_at = "2026-11-20T00:00:00Z"
+source_file_hash = "97c16340807cd98dccff39c26b2c0cfc70ba0abe"
+translated_at = "2026-11-30T12:54:03Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -134,3 +134,47 @@ The fix: `TrackerPoint.gap` counts the samples a contact was missing from, and t
 `PollEntry::advance_past` moves "the next slot" past `now` after every poll (`app/src/input.rs:212`, inside the input task's loop). It used to step `+= cadence` cell by cell: a source that had been off for an hour (`set_active` parks the next slot at 0) walked 180k of them, on the main task's stack. Now one division lands on the same cell — `a_source_that_resumes_after_an_hour_lands_on_the_next_slot_once` holds it to "the first slot, not several cadences late".
 
 `cadence_ms == 0` is not a value any board wires (`set_cadence_ms` refuses anything below the board's floor, see `a_budget_can_never_shorten_a_cadence_the_board_wired`), but the constructor takes any value and the old walk looped forever on it. It now lands at `now + 1`: this tick does nothing, the next one decides. `a_zero_cadence_moves_the_schedule_instead_of_dividing_by_zero` holds it to that.
+
+---
+
+## The gesture layer is one function (`[test]`, 2026-11-30)
+
+The `shared::gesture::GestureLayers` trait is gone: it existed for one thing — a shared `sources()` default for the six gesture pages — while the order itself was already written only in `sample`. The six pages now hand `&[&dyn GestureSource]` straight to `gesture::sample` in `bind` (planner lists its overlay, wheel and picker; the other five list only themselves), and each source still answers its own `overlay`/`captured`/`modal`/`held`/`fresh`.
+
+`[test]` `the_gesture_order_is_written_once` (`crates/tool/tests/module_boundaries.rs`) replaces `the_gesture_pages_are_the_six_demos`: service sources may no longer contain `GestureLayers` or `fn sources(`, the six pages must call `gesture::sample`, and `shared/gesture.rs` holds exactly one `fn sample(`.
+
+`[test]` Same round: `moon run iot:test` (681 passed), `cargo test -p iot-tool --test module_boundaries` (36 passed), and `moon run iot:check-host` / `check-s3` / `check-c6` all pass.
+
+`[measured]` Both boards run this build: S3 `App/part. size: 1,951,840/6,291,456 bytes`, C6 `1,746,352/6,291,456 bytes`, and `espflash` reported `Flashing has completed!` for each. The bench stopped at flashing and boot this round (`espflash monitor` cannot grab stdin in a session with no TTY, so no serial reading was captured).
+
+Still untouched: the pointer-ownership table and `Cancel` (`shared/ui/pointer.rs`), scroll state moving into the framework, sources for `State`'s `PRESSED`/`DRAGGED`/`SCROLLED_UNDER`, intents 13→6, and the recogniser moving up out of the driver. The constraints are fixed: a page may not name a pointer id, may not hit-test with panel absolute coordinates, and driver semantics may only move up, never down.
+
+---
+
+## Pointer leases and scroll ownership (`[test]`, 2026-11-30)
+
+`shared/ui/pointer.rs` records the frame each finger landed on: two slots keyed by `(surface, id)`, holding the `Layout`. Lifts, drags and page turns read the table back, so a page can no longer answer a row that slid under the finger. A page turn revokes every lease; the old page's lift answers `Gone` exactly once. An unknown id's `Drag` takes over at the first frame it appears on; a third id evicts the least-recently-seen lease — the panel has two contacts, so a third is a hardware leftover.
+
+`Services::bind` feeds the table before any page. `gesture::sample` gained a layer after `captured`: a finger `Scroller::owns(id)` (dragging, sliding, or the touch that just stopped a glide) goes straight to the box, which removed the six `dragging()` pre-checks and stopped two fingers from suppressing each other. The FT6336 does not implement `InputSource::held()`, so a lease is revoked by a page turn or by the third-id eviction, not by "the contact is still down".
+
+A press on a gliding box is caught by `LocalPage::scrolling` / `stop_scrolling`: the nine pages with a `Scroller` and List's feed zero the velocity on touch-down, and `Scroller::stop(id)` remembers whose touch it was. That finger's lift comes back as a `Release` (0 lines, 0 speed), never as a tap on the row it slid over.
+
+`must_arrive` became `InputEvent::is_lifecycle()`: Button, Press, Tap, Swipe and LongPress are true; Drag, Ghost and raw frames are false. `every_gesture_with_a_terminal_semantic_is_a_lifecycle_event` pins every variant.
+
+`[test]` Seven table tests (frozen press, page-turn revocation, bare tap, unknown-Move takeover, two fingers keeping their own frames, third-finger eviction) and three page behaviour tests: `a_lift_is_read_against_the_frame_the_finger_landed_on`, `the_touch_that_stops_a_glide_is_not_a_tap`, and `a_page_turn_drops_the_finger_that_was_still_down`. All three were mutation-checked — reading the current frame again, deleting the stop branch, or dropping the pointer table turns them red.
+
+One cross-finger leak was left in `Scroller::sample`: `Tap`/`Swipe`/`LongPress` read `self.drag`'s region without filtering by `id`, so a second finger's lift came back as the first finger's `Release`. The region is now looked up per finger (`tracked(id)`), and `a_second_fingers_lift_does_not_release_the_first_fingers_drag` pins it: make the filter always true and the second finger immediately gets a `Release`, red.
+
+`press` / `slide` also went from one slot to one per finger: when two fingers land in turn, the second no longer rewrites the first's touch-down frame. `a_second_press_does_not_rewrite_the_first_fingers_origin` keeps a sideways drag measured from its own landing point. `Scroller`'s `Tap` still clears every press at once (`GestureIntent::Tap` carries no `id`); that is the interface's known limit.
+
+`Style::modal` + `Layout.modal` landed in core: a box declared modal makes every point outside it hit `None`, covered by `a_modal_layer_masks_every_point_outside_it`. The pages moved onto it: `GestureSource::overlay()` is gone, `gesture::sample` reads the frame's `Layout.modal` and asks only `modal` when one is declared; the data page's three overlays, the extended page's keyboard and the planner's date/time dialog declare `.modal()` on the frame they are open in. `module_boundaries::a_modal_layer_is_declared_in_the_frame` pins "a source no longer reports its own overlay".
+
+Focus is one slot per frame too: `Ui::focus(tag)` / `is_focused(tag)`, the private `focused` in `field.rs` / `search_field.rs` is gone and the frame answers the focused state; `Style::focusable()` marks a box that may take focus. A `Style::disabled()` box never enters the hit table, covered by `a_disabled_control_is_not_a_hit_target`, and `module_boundaries::a_field_does_not_carry_its_own_focus` pins that fields no longer each keep focus.
+
+`moon run iot:test` 696 passed (`iot-core` 597 passed); `module_boundaries` 39 passed; `moon run iot:format` / `lint-smoke` / `lint` / `check-host` / `check-s3` / `check-c6` all pass.
+
+`[measured]` S3 and C6 were rebuilt and flashed: S3 `App/part. size: 1,957,760/6,291,456 bytes` (`IOT_PORT=/dev/cu.usbmodem1442301 moon run iot:flash-s3`), C6 `1,757,120/6,291,456 bytes` (`dist/…-esp32c6…-merged.bin` written at `0x0`); both reported completion. `espflash monitor --non-interactive` reads the boot without a TTY: S3 `[IOT] boot complete`, `[HW] 7 devices: 7 present`, `[IOT] boot page is Menu`; C6 `[IOT] boot complete`, `[HW] 2 devices: 2 present`, `[IOT] boot page is Headless`; no panic. The interactive monitor still reports `Failed to initialize input reader`, so touch still needs one human pass.
+
+Recognition moved up one step: the S3 board no longer installs `TouchGestures`; its touch entry is `PassThrough` and reports contacts only. `runtime/feature/input.rs` folds `InputEvent::Touch` through one boxed `TouchGestures` and lets every other event through (a button never enters the touch state). `resolve` is the one fold, covered by `a_contact_sample_is_classified_before_it_reaches_the_page` and `a_button_never_enters_the_touch_recognizer`; `module_boundaries::the_board_reports_contacts_and_the_product_names_gestures` stops the board from naming the recognizer again. The struct still lives in core (a library, not the driver layer); moving the file waits for `LocalPage::input(&Event)`.
+
+**Left alone, with the reason**: `LocalPage::input(&Event)` replacing `bind`, and deleting `Target`/`GestureSource`, are moved to the next batch. The driver still classifies Tap/Drag/Swipe (C0 is not done), so an `Event` exposing only `hit` would leave the pages nothing to read; exposing all the gesture variants under a new name is only a rename. Do C0 first, then the interface — not the other way round.

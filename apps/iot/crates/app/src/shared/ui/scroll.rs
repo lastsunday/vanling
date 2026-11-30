@@ -117,6 +117,12 @@ impl<const N: usize> ScrollState<N> {
         &self.areas
     }
 
+    /// Stops every glide without moving the offsets: a touch on a moving box means "stay".
+    pub fn stop(&mut self) {
+        self.velocity = [0; N];
+        self.held = [false; N];
+    }
+
     /// The height of one line in `area`, which a swipe steps by.
     pub fn set_line_px(&mut self, area: u8, px: i16) {
         if let Some(slot) = self.line_px.get_mut(usize::from(area)) {

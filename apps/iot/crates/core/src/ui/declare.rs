@@ -32,6 +32,8 @@ pub struct Ui<'a, 's> {
     spans: [Span; SPANS],
     span_count: u8,
     current: NodeId,
+    /// The tag that has focus this frame; `0` is none. Painting asks, the framework decides.
+    focus: u16,
     width: usize,
     height: usize,
 }
@@ -85,6 +87,7 @@ impl<'a, 's> Ui<'a, 's> {
             addr_of_mut!((*ui).used).write(0);
             addr_of_mut!((*ui).spans).write([Span::default(); SPANS]);
             addr_of_mut!((*ui).span_count).write(0);
+            addr_of_mut!((*ui).focus).write(0);
             addr_of_mut!((*ui).width).write(width);
             addr_of_mut!((*ui).height).write(height);
             let root = (*addr_of_mut!((*ui).tree)).push(
@@ -125,9 +128,20 @@ impl<'a, 's> Ui<'a, 's> {
             spans: [Span::default(); SPANS],
             span_count: 0,
             current: root,
+            focus: 0,
             width,
             height,
         }
+    }
+
+    /// Names the one tag that has focus this frame; `0` clears it. A widget whose tag matches
+    /// paints itself focused instead of carrying a private flag.
+    pub fn focus(&mut self, tag: u16) {
+        self.focus = tag;
+    }
+
+    pub fn is_focused(&self, tag: u16) -> bool {
+        tag != 0 && self.focus == tag
     }
 
     pub fn screen(&self) -> Screen {

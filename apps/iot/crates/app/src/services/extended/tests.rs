@@ -58,8 +58,12 @@ fn the_focused_field_leaves_room_for_its_keyboard() {
     let mut ui = headless();
     ExtendedPage::view(&focused, &mut ui);
     finish(&mut ui);
-    assert_eq!(ui.tags().count(), 1, "only the keyboard is up while typing");
-    assert!(ui.geometry().rect(keyboard::TAG).is_some());
+    let tags: Vec<u16> = ui.tags().map(|(tag, _)| tag).collect();
+    assert_eq!(
+        tags,
+        [Action::Search.tag(), keyboard::TAG],
+        "typing shows the field and the keyboard, not the gallery"
+    );
 }
 
 #[test]

@@ -421,10 +421,6 @@ impl Dialog {
 }
 
 impl GestureSource for Dialog {
-    fn overlay(&self) -> bool {
-        self.open != PickerOpen::None
-    }
-
     /// The open dialog owns the panel: its wheels, then its buttons.
     fn modal(&self, op: &InputIntent, _target: &Target) -> Option<GestureIntent> {
         let rect = self.body();
@@ -483,8 +479,13 @@ impl PickerViewData {
 
     /// Declares the card and one leaf per body column; the card's copy is per language.
     pub fn declare(self, ui: &mut Ui<'_, '_>, overlay: Rect, lang: Lang) {
+        let layer = if self.open == PickerOpen::None {
+            Style::new().at(overlay)
+        } else {
+            Style::new().at(overlay).modal()
+        };
         ui.custom_state(
-            Style::new().at(overlay),
+            layer,
             (self.open as u32) | ((lang as u32) << 8),
             move |canvas, rect, screen| {
                 if self.open == PickerOpen::None {

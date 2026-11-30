@@ -255,6 +255,13 @@ impl TextPage {
 }
 
 impl super::LocalPage for TextPage {
+    fn scrolling(&self) -> bool {
+        self.scroll.moving()
+    }
+
+    fn stop_scrolling(&mut self, _id: u8) {
+        self.scroll.stop();
+    }
     fn bind(
         &mut self,
         op: &InputIntent,

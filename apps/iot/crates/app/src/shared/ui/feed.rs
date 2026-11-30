@@ -169,6 +169,11 @@ impl Feed {
         self.scroll.moving() || self.refresh == Refresh::Running || self.more == More::Running
     }
 
+    /// Whether the rows themselves are gliding, apart from an edge load in flight.
+    pub fn gliding(&self) -> bool {
+        self.scroll.moving()
+    }
+
     pub fn tick(&mut self, step_ms: u16) {
         self.scroll.tick(step_ms);
     }

@@ -481,28 +481,106 @@ fn local_page_keeps_the_lifecycle_and_nothing_else() {
     for needle in ["GestureIntent", "Target", "fn modal", "fn held"] {
         assert!(
             !body.contains(needle),
-            "LocalPage names {needle}; gesture layers belong to GestureLayers"
+            "LocalPage names {needle}; the gesture order is not the page's face"
         );
     }
 }
 
-/// A page opts into gesture layers by implementing the trait; the list is closed on purpose.
+/// The layer order is the framework's, not a trait a page opts into: the six gesture pages
+/// hand `gesture::sample` their sources and nothing else lists them.
 #[test]
-fn the_gesture_pages_are_the_six_demos() {
-    let mut found: Vec<String> = service_sources()
-        .into_iter()
-        .filter(|(_, _, text)| {
-            without_comments(&without_tests(text)).contains("impl GestureLayers for")
-        })
-        .map(|(_, name, _)| name)
-        .collect();
-    found.sort();
+fn the_gesture_order_is_written_once() {
+    let mut pages = Vec::new();
+    for (path, name, text) in service_sources() {
+        let text = without_comments(&without_tests(&text));
+        assert!(
+            !text.contains("GestureLayers") && !text.contains("fn sources("),
+            "{}: the gesture layers are a trait again",
+            path.display()
+        );
+        if text.contains("gesture::sample(") {
+            pages.push(name);
+        }
+    }
+    pages.sort();
     assert_eq!(
-        found,
+        pages,
         [
             "advanced", "data", "extended", "feedback", "planner", "records"
         ],
         "a page joined the gesture family; say why it is not its own vocabulary"
+    );
+    let gesture = std::fs::read_to_string(app_src().join("shared/gesture.rs"))
+        .expect("the gesture order is readable");
+    assert!(
+        without_comments(&without_tests(&gesture))
+            .matches("fn sample(")
+            .count()
+            == 1,
+        "the order is written once, in shared/gesture.rs"
+    );
+}
+
+/// The frame says which layer is modal; a page that answers `overlay()` is a second answer to
+/// the same question, and the two drift the moment one page forgets to declare the layer.
+#[test]
+fn a_modal_layer_is_declared_in_the_frame() {
+    let source = std::fs::read_to_string(app_src().join("shared/ui/source.rs"))
+        .expect("the gesture source is readable");
+    assert!(
+        !without_comments(&source).contains("fn overlay("),
+        "GestureSource answers overlay(); the frame's modal layer is the one answer"
+    );
+    let gesture = std::fs::read_to_string(app_src().join("shared/gesture.rs"))
+        .expect("the gesture order is readable");
+    assert!(
+        without_comments(&gesture).contains("layout().modal()"),
+        "the gesture order does not read the frame's modal layer"
+    );
+    for (path, _, text) in service_sources() {
+        assert!(
+            !without_comments(&without_tests(&text)).contains("fn overlay(&self) -> bool"),
+            "{}: a page answers overlay(); declare `.modal()` on the layer instead",
+            path.display()
+        );
+    }
+}
+
+/// Focus is one slot the frame names, not a bool every field carries: two fields with their own
+/// flag can both paint focused.
+#[test]
+fn a_field_does_not_carry_its_own_focus() {
+    for name in ["field.rs", "search_field.rs"] {
+        let text = std::fs::read_to_string(app_src().join("shared/ui/widgets").join(name))
+            .expect("a field widget is readable");
+        let text = without_comments(&without_tests(&text));
+        assert!(
+            !text.contains("focused: bool"),
+            "{name}: a private focus flag is a second focus source"
+        );
+        assert!(
+            text.contains("ui.is_focused("),
+            "{name}: the field does not ask the frame who has focus"
+        );
+    }
+}
+
+/// The board's input path reports contacts; the product turns them into gestures. A board that
+/// names the recognizer is classifying again, which is the edge C0 removed.
+#[test]
+fn the_board_reports_contacts_and_the_product_names_gestures() {
+    for (path, text) in sources(&repo_root().join("apps/iot/crates/bsp-esp/src")) {
+        assert!(
+            !text.contains("TouchGestures"),
+            "{}: the board names the recognizer; install `PassThrough` instead",
+            path.display()
+        );
+    }
+    let input = std::fs::read_to_string(app_src().join("runtime/feature/input.rs"))
+        .expect("the input task is readable");
+    assert!(
+        without_comments(&without_tests(&input)).contains("TouchGestures"),
+        "the input task does not own gesture recognition"
     );
 }
 

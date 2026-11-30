@@ -8,7 +8,7 @@ use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Layout, Rect, Style, Ui};
 
-use crate::shared::gesture::{self, GestureLayers};
+use crate::shared::gesture;
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::DeviceState;
@@ -239,10 +239,6 @@ impl DataPage {
 }
 
 impl GestureSource for DataPage {
-    fn overlay(&self) -> bool {
-        self.overlay().is_some()
-    }
-
     fn modal(&self, op: &InputIntent, _target: &Target) -> Option<GestureIntent> {
         let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
             return None;
@@ -262,9 +258,6 @@ impl GestureSource for DataPage {
         let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
             return None;
         };
-        if self.scroll.dragging() {
-            return None;
-        }
         let (x, y) = (i32::from(x), i32::from(y));
         let hit = target.hit()?;
         let (tag, value) = match hit.tag {
@@ -280,9 +273,14 @@ impl GestureSource for DataPage {
     }
 }
 
-impl GestureLayers for DataPage {}
-
 impl super::LocalPage for DataPage {
+    fn scrolling(&self) -> bool {
+        self.scroll.moving()
+    }
+
+    fn stop_scrolling(&mut self, id: u8) {
+        self.scroll.stop(id);
+    }
     fn bind(
         &mut self,
         op: &InputIntent,
@@ -290,7 +288,12 @@ impl super::LocalPage for DataPage {
         layout: &Layout,
     ) -> Option<BusinessIntent> {
         let target = Target::new(layout, &op.event);
-        if let Some(intent) = GestureLayers::sample(self, op, &target, Some(&self.scroll)) {
+        if let Some(intent) = gesture::sample(
+            &[self as &dyn GestureSource],
+            op,
+            &target,
+            Some(&self.scroll),
+        ) {
             self.handle(intent);
         }
         None
@@ -458,7 +461,12 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
             page::reading(ui, Msg::SortBy.bytes(lang), sheet_row(w.sheet, lang));
         });
     });
-    ui.custom(Style::new().at(OVERLAY), move |canvas, rect, screen| {
+    let menu_style = if w.menu_open {
+        Style::new().at(OVERLAY).modal()
+    } else {
+        Style::new().at(OVERLAY)
+    };
+    ui.custom(menu_style, move |canvas, rect, screen| {
         if w.menu_open {
             PopupMenu {
                 items: MENU_ITEMS.map(|item| item.bytes(lang)),
@@ -467,7 +475,12 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
             .draw(canvas, rect, w.menu_anchor, Theme::of(screen.theme));
         }
     });
-    ui.custom(Style::new().at(OVERLAY), move |canvas, rect, screen| {
+    let sheet_style = if w.sheet_open {
+        Style::new().at(OVERLAY).modal()
+    } else {
+        Style::new().at(OVERLAY)
+    };
+    ui.custom(sheet_style, move |canvas, rect, screen| {
         if w.sheet_open {
             Sheet {
                 title: Msg::SortBy.bytes(lang),
@@ -477,7 +490,12 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
             .draw(canvas, rect, SheetEdge::Bottom, Theme::of(screen.theme));
         }
     });
-    ui.custom(Style::new().at(OVERLAY), move |canvas, rect, screen| {
+    let dialog_style = if w.dialog {
+        Style::new().at(OVERLAY).modal()
+    } else {
+        Style::new().at(OVERLAY)
+    };
+    ui.custom(dialog_style, move |canvas, rect, screen| {
         if w.dialog {
             dialog::Dialog {
                 title: Msg::Confirm.bytes(lang),

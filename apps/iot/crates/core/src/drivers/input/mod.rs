@@ -169,6 +169,24 @@ pub enum InputEvent {
     Motion(MotionBatch),
 }
 
+impl InputEvent {
+    /// Whether this event is a transition rather than a position: a page that misses it either
+    /// never starts a gesture or never ends one, so the ring must make room for it. Drag and a
+    /// raw frame are positions, superseded by the next poll.
+    pub const fn is_lifecycle(&self) -> bool {
+        matches!(
+            self,
+            Self::Button(_)
+                | Self::Gesture(
+                    GestureEvent::Press { .. }
+                        | GestureEvent::Swipe { .. }
+                        | GestureEvent::Tap { .. }
+                        | GestureEvent::LongPress { .. }
+                )
+        )
+    }
+}
+
 pub const BUTTON_SCAN_MS: u64 = 10;
 
 /// Shared base tick of the app's input loop.

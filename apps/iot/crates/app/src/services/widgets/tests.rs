@@ -229,7 +229,12 @@ fn the_keyboard_is_drawn_only_while_the_field_is_focused() {
     let id = declare(&focused, &mut ui).expect("a focused field raises the keyboard");
     finish(&mut ui);
     assert_eq!(ui.rect(id).h, i32::from(keyboard::H));
-    assert_eq!(ui.tags().count(), 1, "only the keyboard is up while typing");
+    let tags: Vec<u16> = ui.tags().map(|(tag, _)| tag).collect();
+    assert_eq!(
+        tags,
+        [WidgetsAction::Field.tag(), keyboard::TAG],
+        "typing shows the field and the keyboard, not the gallery"
+    );
 }
 
 #[test]

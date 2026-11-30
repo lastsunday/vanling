@@ -12,7 +12,7 @@ use crate::services::widgets::WidgetsIntent;
 use crate::services::{Services, descriptor, paint};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{
-    BusinessIntent, LightAction, MenuIntent, NavigationIntent, SettingsIntent,
+    BusinessIntent, InputIntent, LightAction, MenuIntent, NavigationIntent, SettingsIntent,
 };
 use crate::shared::model::DeviceState;
 use crate::shared::route::PageId;
@@ -20,7 +20,7 @@ use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::surface::Panel;
 use crate::state::test_support::{BREATH, cycled, op, state_on, translate};
 use iot_core::drivers::board::Backed;
-use iot_core::drivers::input::{ButtonEvent, InputEvent};
+use iot_core::drivers::input::{ButtonEvent, GestureEvent, InputEvent, SwipeDirection};
 use iot_core::drivers::motion::{MotionCapabilities, MotionSample};
 use iot_core::light::{Rgb, rgb565};
 use iot_core::ui::panel::{PANEL_COLUMNS, PANEL_ROWS};
@@ -587,5 +587,265 @@ fn a_button_click_turns_every_page_that_has_one() {
             action: LightAction::NextEffect,
         }),
         "a board with no panel has no page to turn"
+    );
+}
+
+/// A page turn takes every finger still down with it: the lift owed to the old page dies, so it
+/// cannot activate whatever sits under the same point on the new one.
+#[test]
+fn a_page_turn_drops_the_finger_that_was_still_down() {
+    use crate::services::planner::PlannerPage;
+    use crate::services::widgets::WidgetsPage;
+    use crate::state::LightState;
+
+    let widgets = crate::services::layout_of(&WidgetsPage::default(), PageId::Widgets);
+    let planner = crate::services::layout_of(&PlannerPage::default(), PageId::Planner);
+    let on_widgets = state_on(PageId::Widgets, LightState::Off);
+    let on_planner = state_on(PageId::Planner, LightState::Off);
+
+    let tap_at = |x: u16, y: u16| {
+        let mut services = Services::default();
+        services.bind(
+            &InputIntent {
+                source: 0,
+                event: InputEvent::Gesture(GestureEvent::Tap {
+                    id: 9,
+                    x,
+                    y,
+                    held_ms: 40,
+                    at_ms: 80,
+                }),
+            },
+            &on_widgets,
+            &widgets,
+        );
+        services.snapshot()
+    };
+    let untouched = Services::default().snapshot();
+    let point = widgets
+        .tags()
+        .find_map(|(_, rect)| {
+            let x = u16::try_from(rect.x + rect.w / 2).ok()?;
+            let y = u16::try_from(rect.y + rect.h / 2).ok()?;
+            (tap_at(x, y) != untouched).then_some((x, y))
+        })
+        .expect("a control on the widgets page changes it");
+
+    let mut services = Services::default();
+    services.bind(
+        &InputIntent {
+            source: 0,
+            event: InputEvent::Gesture(GestureEvent::Press {
+                id: 9,
+                x: point.0,
+                y: point.1,
+            }),
+        },
+        &on_planner,
+        &planner,
+    );
+    services.bind(
+        &InputIntent {
+            source: 0,
+            event: InputEvent::Gesture(GestureEvent::Tap {
+                id: 9,
+                x: point.0,
+                y: point.1,
+                held_ms: 40,
+                at_ms: 80,
+            }),
+        },
+        &on_widgets,
+        &widgets,
+    );
+    assert_eq!(
+        services.snapshot(),
+        untouched,
+        "the lift owed to the old page never reaches the new one"
+    );
+}
+
+/// The lift is read against the frame the finger landed on: a fling between touch-down and
+/// lift must not slide another control under the same point.
+#[test]
+fn a_lift_is_read_against_the_frame_the_finger_landed_on() {
+    use crate::services::planner::PlannerPage;
+    use crate::state::LightState;
+
+    let state = state_on(PageId::Planner, LightState::Off);
+    let mut page = PlannerPage::default();
+    let down = crate::services::layout_of(&page, PageId::Planner);
+    page.park(300);
+    let lifted = crate::services::layout_of(&page, PageId::Planner);
+
+    let tap_at = |layout: &iot_core::ui::Layout, x: u16, y: u16| {
+        let mut services = Services::default();
+        services.bind(
+            &InputIntent {
+                source: 0,
+                event: InputEvent::Gesture(GestureEvent::Tap {
+                    id: 9,
+                    x,
+                    y,
+                    held_ms: 40,
+                    at_ms: 80,
+                }),
+            },
+            &state,
+            layout,
+        );
+        services.snapshot().planner
+    };
+
+    let point = (0..PANEL_ROWS)
+        .flat_map(|y| [60u16, 120, 180].map(move |x| (x, y as u16)))
+        .find(|&(x, y)| tap_at(&down, x, y) != tap_at(&lifted, x, y))
+        .expect("the scroll moves a control under some point");
+
+    let mut services = Services::default();
+    services.bind(
+        &InputIntent {
+            source: 0,
+            event: InputEvent::Gesture(GestureEvent::Press {
+                id: 9,
+                x: point.0,
+                y: point.1,
+            }),
+        },
+        &state,
+        &down,
+    );
+    services.bind(
+        &InputIntent {
+            source: 0,
+            event: InputEvent::Gesture(GestureEvent::Tap {
+                id: 9,
+                x: point.0,
+                y: point.1,
+                held_ms: 40,
+                at_ms: 80,
+            }),
+        },
+        &state,
+        &lifted,
+    );
+    assert_eq!(
+        services.snapshot().planner,
+        tap_at(&down, point.0, point.1),
+        "the lift belongs to the frame the finger landed on"
+    );
+}
+
+/// A touch on a gliding box stops it, and that lift is not a tap on the row that happened to
+/// be under the finger: the gesture belongs to the box from the press onward.
+#[test]
+fn the_touch_that_stops_a_glide_is_not_a_tap() {
+    use crate::services::planner::PlannerPage;
+    use crate::state::LightState;
+
+    let state = state_on(PageId::Planner, LightState::Off);
+    let page = PlannerPage::default();
+    let layout = crate::services::layout_of(&page, PageId::Planner);
+    let area = layout
+        .scroll(crate::shared::page::AREA)
+        .expect("the planner declares a scroll box");
+    let x = u16::try_from(area.rect.x + area.rect.w / 2).unwrap();
+    let y = u16::try_from(area.rect.y + area.rect.h - 10).unwrap();
+
+    let tap_at = |layout: &iot_core::ui::Layout, x: u16, y: u16| {
+        let mut services = Services::default();
+        services.bind(
+            &InputIntent {
+                source: 0,
+                event: InputEvent::Gesture(GestureEvent::Tap {
+                    id: 9,
+                    x,
+                    y,
+                    held_ms: 40,
+                    at_ms: 80,
+                }),
+            },
+            &state,
+            layout,
+        );
+        services.snapshot().planner
+    };
+
+    let baseline = Services::default().snapshot().planner;
+    let point = layout
+        .tags()
+        .filter_map(|(_, rect)| {
+            let x = u16::try_from(rect.x + rect.w / 2).ok()?;
+            let y = u16::try_from(rect.y + rect.h / 2).ok()?;
+            (tap_at(&layout, x, y) != baseline).then_some((x, y))
+        })
+        .next()
+        .expect("some control changes the planner");
+
+    let mut services = Services::default();
+    services.bind(
+        &InputIntent {
+            source: 0,
+            event: InputEvent::Gesture(GestureEvent::Swipe {
+                id: 9,
+                direction: SwipeDirection::Up,
+                x,
+                y,
+                end_x: x,
+                end_y: y.saturating_sub(80),
+                held_ms: 40,
+                distance_px: 80,
+                at_ms: 200,
+            }),
+        },
+        &state,
+        &layout,
+    );
+    assert!(
+        services.snapshot().scroll(PageId::Planner).1,
+        "the swipe starts a glide"
+    );
+
+    services.bind(
+        &InputIntent {
+            source: 0,
+            event: InputEvent::Gesture(GestureEvent::Press {
+                id: 9,
+                x: point.0,
+                y: point.1,
+            }),
+        },
+        &state,
+        &layout,
+    );
+    assert!(
+        !services.snapshot().scroll(PageId::Planner).1,
+        "the touch stops the glide"
+    );
+    let stopped = services.snapshot().planner;
+
+    services.bind(
+        &InputIntent {
+            source: 0,
+            event: InputEvent::Gesture(GestureEvent::Tap {
+                id: 9,
+                x: point.0,
+                y: point.1,
+                held_ms: 40,
+                at_ms: 240,
+            }),
+        },
+        &state,
+        &layout,
+    );
+    assert_eq!(
+        services.snapshot().planner,
+        stopped,
+        "the lift that stopped the glide is not a tap"
+    );
+    assert_ne!(
+        tap_at(&layout, point.0, point.1),
+        baseline,
+        "the same point does activate the page when nothing is gliding"
     );
 }

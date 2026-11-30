@@ -203,6 +203,13 @@ impl super::Service for MenuPage {
 }
 
 impl super::LocalPage for MenuPage {
+    fn scrolling(&self) -> bool {
+        self.scroll.moving()
+    }
+
+    fn stop_scrolling(&mut self, id: u8) {
+        self.scroll.stop(id);
+    }
     fn bind(
         &mut self,
         op: &InputIntent,

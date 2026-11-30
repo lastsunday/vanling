@@ -3,6 +3,7 @@
 pub mod feed;
 pub mod fmt;
 pub mod keyboard;
+pub mod pointer;
 pub mod scroll;
 pub mod slot;
 pub mod source;

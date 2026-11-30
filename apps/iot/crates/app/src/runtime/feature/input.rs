@@ -9,7 +9,9 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::{Channel, ReceiveReadyFuture, TryReceiveError, TrySendError};
 use embassy_time::{Duration, Instant, Ticker};
 use iot_core::demand::{EffectiveDemand, MAX_SINGLE_HOLD_MS, PollPlan, plan_poll};
-use iot_core::drivers::input::{GestureEvent, INPUT_BASE_MS, InputEvent, PollEntry};
+use iot_core::drivers::input::{
+    EventAggregator, INPUT_BASE_MS, InputEvent, PollEntry, TouchGestures,
+};
 
 use iot_core::config::{Configuration, Configurator, Unreachable};
 
@@ -175,21 +177,6 @@ fn apply(
     apply_decision(sources, decision, &plans, now_ms)
 }
 
-/// Whether this event is a transition rather than a position: a page that misses it either
-/// never starts a gesture or never ends one.
-fn must_arrive(event: &InputEvent) -> bool {
-    matches!(
-        event,
-        InputEvent::Button(_)
-            | InputEvent::Gesture(
-                GestureEvent::Press { .. }
-                    | GestureEvent::Swipe { .. }
-                    | GestureEvent::Tap { .. }
-                    | GestureEvent::LongPress { .. }
-            )
-    )
-}
-
 /// Drains every input source at the shared base tick and forwards recognized operations.
 pub async fn input_task(
     intent_bus: &'static IntentBus,
@@ -210,6 +197,10 @@ pub async fn input_task(
     let mut stack_peak = 0usize;
     let mut splash_open = true;
     let mut plans: Vec<PollPlan> = Vec::with_capacity(sources.len());
+    // Recognition belongs to the product, not the board: the driver hands over contacts and the
+    // one box that turns them into taps, drags and swipes lives here. Boxed once so the input
+    // future does not carry it on the executor's stack.
+    let mut gestures = alloc::boxed::Box::new(TouchGestures::new());
     loop {
         ticker.next().await;
         now_ms = now_ms.wrapping_add(INPUT_BASE_MS);
@@ -234,14 +225,24 @@ pub async fn input_task(
                 }
             });
             for event in batch.into_iter().flatten() {
-                let intent = Intent::Input(recognize(event, entry.source_id()));
-                // A press or a lift is a transition the page cannot reconstruct from a later
-                // sample, so it waits for room; a drag or a raw sample is superseded by the
-                // next poll and may be refused.
-                if must_arrive(&event) {
-                    intent_bus.send(intent).await;
-                } else {
-                    let _ = intent_bus.try_send(intent);
+                let mut resolved = [None; EVENT_BATCH];
+                let mut len = 0;
+                resolve(&mut gestures, event, now_ms, &mut |event| {
+                    if let Some(slot) = resolved.get_mut(len) {
+                        *slot = Some(event);
+                        len += 1;
+                    }
+                });
+                for event in resolved.into_iter().flatten() {
+                    let intent = Intent::Input(recognize(event, entry.source_id()));
+                    // A press or a lift is a transition the page cannot reconstruct from a
+                    // later sample, so it waits for room; a drag or a raw sample is superseded
+                    // by the next poll and may be refused.
+                    if event.is_lifecycle() {
+                        intent_bus.send(intent).await;
+                    } else {
+                        let _ = intent_bus.try_send(intent);
+                    }
                 }
             }
             entry.advance_past(now_ms);
@@ -315,6 +316,25 @@ pub async fn input_task(
     }
 }
 
+/// Folds one polled event through the product's recognizer. A contact sample can resolve more
+/// than one gesture (two fingers move together); everything else passes through untouched, so a
+/// button click never enters the touch state.
+fn resolve(
+    gestures: &mut TouchGestures,
+    event: InputEvent,
+    now_ms: u64,
+    emit: &mut dyn FnMut(InputEvent),
+) {
+    if !matches!(event, InputEvent::Touch(_)) {
+        emit(event);
+        return;
+    }
+    if let Some(first) = gestures.feed(event, now_ms) {
+        emit(first);
+    }
+    gestures.drain(emit);
+}
+
 /// One line per window, at info only when the peak moved a kilobyte or more: the number is
 /// monotone, so repeating it at debug is enough and an info line means "look at the budget".
 fn report_second_core_stack(peak: &mut usize, second_core_peak: fn() -> Option<(usize, usize)>) {
@@ -343,7 +363,10 @@ mod tests {
     use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
     use iot_core::config::MotionConfig;
     use iot_core::demand::{Claim, DemandKey, EffectiveDemand, Mode, Priority};
-    use iot_core::drivers::input::{InputSource, PassThrough};
+    use iot_core::drivers::input::{
+        ButtonEvent, GestureEvent, InputEvent, InputSource, MAX_TOUCH_POINTS, PassThrough,
+        TouchEvent, TouchPoint, TouchStatus,
+    };
 
     /// The shared cell a double needs now that `InputSource` carries `Send`: an `Rc`/`RefCell`
     /// pair would make the stand-in ineligible for the same bundle as a real driver.
@@ -441,6 +464,73 @@ mod tests {
             );
         }
         demand
+    }
+
+    fn contact(status: TouchStatus, x: u16, y: u16) -> InputEvent {
+        let mut points = [TouchPoint {
+            status: TouchStatus::Release,
+            id: 0,
+            x: 0,
+            y: 0,
+        }; MAX_TOUCH_POINTS];
+        points[0] = TouchPoint {
+            status,
+            id: 0,
+            x,
+            y,
+        };
+        InputEvent::Touch(TouchEvent { points, len: 1 })
+    }
+
+    #[test]
+    fn a_contact_sample_is_classified_before_it_reaches_the_page() {
+        let mut gestures = TouchGestures::new();
+        let mut out = alloc::vec::Vec::new();
+        resolve(
+            &mut gestures,
+            contact(TouchStatus::Down, 10, 10),
+            0,
+            &mut |event| out.push(event),
+        );
+        assert_eq!(
+            out,
+            [InputEvent::Gesture(GestureEvent::Press {
+                id: 0,
+                x: 10,
+                y: 10
+            })]
+        );
+
+        out.clear();
+        resolve(
+            &mut gestures,
+            contact(TouchStatus::Release, 10, 10),
+            20,
+            &mut |event| out.push(event),
+        );
+        assert_eq!(
+            out,
+            [InputEvent::Gesture(GestureEvent::Tap {
+                id: 0,
+                x: 10,
+                y: 10,
+                held_ms: 20,
+                at_ms: 20,
+            })]
+        );
+    }
+
+    #[test]
+    fn a_button_never_enters_the_touch_recognizer() {
+        let mut gestures = TouchGestures::new();
+        let mut out = alloc::vec::Vec::new();
+        resolve(
+            &mut gestures,
+            InputEvent::Button(ButtonEvent::Click),
+            0,
+            &mut |event| out.push(event),
+        );
+        assert_eq!(out, [InputEvent::Button(ButtonEvent::Click)]);
     }
 
     #[test]
@@ -665,7 +755,7 @@ mod tests {
                 held_ms: 600,
             }),
         ] {
-            assert!(must_arrive(&event), "{event:?} may not be dropped");
+            assert!(event.is_lifecycle(), "{event:?} may not be dropped");
         }
 
         let touch = TouchEvent {
@@ -689,7 +779,7 @@ mod tests {
             InputEvent::ChipGesture(0x10),
         ] {
             assert!(
-                !must_arrive(&event),
+                !event.is_lifecycle(),
                 "{event:?} is superseded by the next poll"
             );
         }

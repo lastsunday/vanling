@@ -8,7 +8,7 @@ use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, Style, Ui};
 
 use super::{Descriptor, Repaint};
-use crate::shared::gesture::{self, GestureLayers};
+use crate::shared::gesture;
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::DeviceState;
@@ -132,10 +132,6 @@ impl ExtendedPage {
 }
 
 impl GestureSource for ExtendedPage {
-    fn overlay(&self) -> bool {
-        self.field.focused()
-    }
-
     fn modal(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
         let InputEvent::Gesture(GestureEvent::Tap { x, y, at_ms, .. }) = op.event else {
             return None;
@@ -150,9 +146,6 @@ impl GestureSource for ExtendedPage {
         let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
             return None;
         };
-        if self.scroll.dragging() {
-            return None;
-        }
         if let Some(hit) = target.control(keypad::TAG) {
             let cell = Keypad::key_at(hit.rect, i32::from(x), i32::from(y))?;
             return Some(GestureIntent::Pad { cell });
@@ -161,9 +154,14 @@ impl GestureSource for ExtendedPage {
     }
 }
 
-impl GestureLayers for ExtendedPage {}
-
 impl super::LocalPage for ExtendedPage {
+    fn scrolling(&self) -> bool {
+        self.scroll.moving()
+    }
+
+    fn stop_scrolling(&mut self, id: u8) {
+        self.scroll.stop(id);
+    }
     fn bind(
         &mut self,
         op: &InputIntent,
@@ -171,7 +169,12 @@ impl super::LocalPage for ExtendedPage {
         layout: &Layout,
     ) -> Option<BusinessIntent> {
         let target = Target::new(layout, &op.event);
-        if let Some(intent) = GestureLayers::sample(self, op, &target, Some(&self.scroll)) {
+        if let Some(intent) = gesture::sample(
+            &[self as &dyn GestureSource],
+            op,
+            &target,
+            Some(&self.scroll),
+        ) {
             self.handle(intent);
         }
         None
@@ -210,19 +213,21 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let lang = snapshot.lang;
     let w = snapshot.pages.extended;
     let theme = *Theme::of(snapshot.theme);
+    ui.focus(if w.focus { Action::Search.tag() } else { 0 });
     page::body(ui, |ui| {
         page::title(ui, Msg::ExtendedTitle.bytes(lang));
         if w.focus {
             ui.add(
                 SearchField::new(w.text.as_bytes(), Msg::Search.bytes(lang))
                     .width(CONTENT_W)
-                    .focused(true),
+                    .tag(Action::Search.tag()),
             );
             ui.custom(
                 Style::new()
                     .width(CONTENT_W)
                     .height(keyboard::H)
-                    .tag(keyboard::TAG),
+                    .tag(keyboard::TAG)
+                    .modal(),
                 move |canvas, rect, screen| {
                     keyboard::draw(canvas, rect, w.text, Theme::of(screen.theme));
                 },

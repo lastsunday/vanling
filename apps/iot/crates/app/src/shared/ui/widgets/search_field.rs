@@ -11,7 +11,6 @@ const RUN: usize = 96;
 pub struct SearchField<'a> {
     value: &'a [u8],
     placeholder: &'a [u8],
-    focused: bool,
     width: i16,
     tag: u16,
     theme: Option<&'a Theme>,
@@ -22,16 +21,10 @@ impl<'a> SearchField<'a> {
         Self {
             value,
             placeholder,
-            focused: false,
             width: 0,
             tag: 0,
             theme: None,
         }
-    }
-
-    pub const fn focused(mut self, focused: bool) -> Self {
-        self.focused = focused;
-        self
     }
 
     pub const fn width(mut self, width: i16) -> Self {
@@ -53,8 +46,12 @@ impl<'a> SearchField<'a> {
 impl Widget for SearchField<'_> {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
         let theme = self.theme.unwrap_or_else(|| Theme::of(ui.screen().theme));
-        let state = State::NONE.then(State::FOCUSED, self.focused);
+        let focused = ui.is_focused(self.tag);
+        let state = State::NONE.then(State::FOCUSED, focused);
         let mut box_style = theme.field(ui, state).tag(self.tag).radius(CORNER);
+        if self.tag != 0 {
+            box_style = box_style.focusable();
+        }
         if self.width > 0 {
             box_style = box_style.width(self.width);
         }
@@ -68,7 +65,7 @@ impl Widget for SearchField<'_> {
         };
         let mut len = text.len().min(RUN - 1);
         buf[..len].copy_from_slice(&text[..len]);
-        if self.focused {
+        if focused {
             buf[len] = b'|';
             len += 1;
         }

@@ -367,6 +367,13 @@ impl WidgetsPage {
 }
 
 impl super::LocalPage for WidgetsPage {
+    fn scrolling(&self) -> bool {
+        self.scroll.moving()
+    }
+
+    fn stop_scrolling(&mut self, id: u8) {
+        self.scroll.stop(id);
+    }
     fn bind(
         &mut self,
         op: &InputIntent,
@@ -425,20 +432,26 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
     let w = snapshot.pages.widgets;
     let theme = *Theme::of(snapshot.theme);
     let mut keyboard = None;
+    ui.focus(if w.focus {
+        WidgetsAction::Field.tag()
+    } else {
+        0
+    });
     page::body(ui, |ui| {
         page::title(ui, Msg::WidgetsTitle.bytes(lang));
         if w.focus {
             ui.add(
                 TextField::new(w.text.as_bytes())
                     .width(CONTENT_W)
-                    .focused(true),
+                    .tag(WidgetsAction::Field.tag()),
             );
             keyboard = Some(
                 ui.custom(
                     Style::new()
                         .width(CONTENT_W)
                         .height(keyboard::H)
-                        .tag(keyboard::TAG),
+                        .tag(keyboard::TAG)
+                        .modal(),
                     move |canvas, rect, screen| {
                         keyboard::draw(canvas, rect, w.text, Theme::of(screen.theme));
                     },
@@ -504,7 +517,6 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
             ui.add(
                 TextField::new(field_text(&w.text, lang))
                     .width(CONTENT_W)
-                    .focused(w.focus)
                     .tag(WidgetsAction::Field.tag()),
             );
             ui.add(

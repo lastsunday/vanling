@@ -131,3 +131,46 @@ raw(rx 0..240, ry 0..320)  →  fb(x, y) = (ry, 239 − rx)
 `PollEntry::advance_past` 在每次轮询之后把「下一格」推到 `now` 之后的第一个格点（`app/src/input.rs:212`，输入任务的循环里）。旧写法是逐格 `+= cadence`：一个停了一小时的源恢复时（`set_active` 把下一格停在 0）要走 18 万次，而这段跑在主栈上。现在一次除法定位，落在同样的格子上——`a_source_that_resumes_after_an_hour_lands_on_the_next_slot_once` 钉住「第一格，不是晚几格」。
 
 `cadence_ms == 0` 不是任何板子会接的值（`set_cadence_ms` 低于板层地板直接拒绝，见 `a_budget_can_never_shorten_a_cadence_the_board_wired`），但构造器收任意值，旧写法在它上面是死循环。现在落到 `now + 1`：这一 tick 不干活，下一 tick 再说。`a_zero_cadence_moves_the_schedule_instead_of_dividing_by_zero` 钉住它不挂。
+---
+
+## 手势层收成一个函数（`[测试]`，2026-11-30）
+
+`shared::gesture::GestureLayers` 这个 trait 删掉了：它只为一件事存在——给六个手势页一个共同的 `sources()` 默认实现，而那套顺序本来就只写在 `sample` 里。现在六个页在 `bind` 里直接把 `&[&dyn GestureSource]` 交给 `gesture::sample`（planner 列出浮层、轮盘、选择器，其余五个只有页面自己），来源仍然各答各的 `overlay`/`captured`/`modal`/`held`/`fresh`。
+
+`[测试]` `the_gesture_order_is_written_once`（`crates/tool/tests/module_boundaries.rs`）取代了 `the_gesture_pages_are_the_six_demos`：服务源码里不得再出现 `GestureLayers` 或 `fn sources(`，六个页必须调 `gesture::sample`，且 `shared/gesture.rs` 里 `fn sample(` 只有一处。
+
+`[测试]` 同一轮：`moon run iot:test`（681 passed）、`cargo test -p iot-tool --test module_boundaries`（36 passed）、`moon run iot:check-host` / `check-s3` / `check-c6` 全过。
+
+`[实测]` 两块板都烧了这一版：S3 `App/part. size: 1,951,840/6,291,456 bytes`，C6 `1,746,352/6,291,456 bytes`，`espflash` 都报 `Flashing has completed!`。台架本轮只验到烧录与启动（`espflash monitor` 在无 TTY 的会话里拿不到 stdin，串口读数没取到）。
+
+下一步（尚未动）：指针归属表 + `Cancel`（`shared/ui/pointer.rs`）、滚动状态进框架、`State` 的 `PRESSED`/`DRAGGED`/`SCROLLED_UNDER` 接上来源、意图 13→6、识别器从驱动上移。约束已经钉死：页面不得命名指针 id、不得用面板绝对坐标做命中、驱动的语义只能上移不能下放。
+
+---
+
+## 指针租约与滚动归属（`[测试]`，2026-11-30）
+
+`shared/ui/pointer.rs` 记录每根手指按下时的那一帧：两个槽位以 `(surface, id)` 为键，存 `Layout`。抬手、拖动、换页都按这张表回读，页面因此拿不到「滑动后恰好停在手指下」的另一行。换页时租约全部撤销，旧页欠下的抬手只回一次 `Gone`；未知 id 的 `Drag` 以首次出现的那一帧就地接管；第三个 id 出现时淘汰最久未见的租约——面板只有两个接触点，第三个只能是硬件留下的旧 id。
+
+`Services::bind` 在页面之前喂这张表。`gesture::sample` 在 `captured` 之后多了一层：`Scroller::owns(id)` 为真（拖动、侧滑或刚停住滑行）的手指直接交给盒子，六个页面里的 `dragging()` 预判随之删除，双指也不再互相压住。FT6336 没有实现 `InputSource::held()`，所以租约不靠「触点仍按下」撤销，只靠换页与第三指淘汰。
+
+滑行中的按下由 `LocalPage::scrolling` / `stop_scrolling` 接住：九个带 `Scroller` 的页与 List 的 feed 在按下时把速度清零，`Scroller::stop(id)` 记下这只手；它的抬手由盒子回成 `Release`（0 行、0 速度），不会变成对滑过的那一行的点击。
+
+`must_arrive` 收成 `InputEvent::is_lifecycle()`：Button、Press、Tap、Swipe、LongPress 为真，Drag、Ghost、原始帧为假；`every_gesture_with_a_terminal_semantic_is_a_lifecycle_event` 逐变体钉住。
+
+`[测试]` 新增七条表测试（按下定格、换页作废、裸点按、未知 Move 接管、双指各读各帧、第三指淘汰）与三条页面行为测试：`a_lift_is_read_against_the_frame_the_finger_landed_on`、`the_touch_that_stops_a_glide_is_not_a_tap`、`a_page_turn_drops_the_finger_that_was_still_down`。三条都做过反向验证——把回读改回当前帧、删掉停滑分支、去掉指针表，测试立即红。
+
+双指串扰在 `Scroller::sample` 里还漏了一处：`Tap`/`Swipe`/`LongPress` 读 `self.drag` 的区域时没有按 `id` 过滤，第二根手指的抬手会被当成第一根手指的 `Release`。现在区域按手指查（`tracked(id)`），`a_second_fingers_lift_does_not_release_the_first_fingers_drag` 钉住它：把过滤改回恒真，第二指立即拿到 `Release`，测试红。
+
+`press` / `slide` 也从单槽改成按手指的两槽：两根手指先后按下时，后一根不再覆盖前一根的按下帧。`a_second_press_does_not_rewrite_the_first_fingers_origin` 让第一指横向拖动仍按自己的落点算位移。`Scroller` 的 `Tap` 仍一次清空所有按下帧（`GestureIntent::Tap` 不带 `id`），这是当前接口的已知限制。
+
+`Style::modal` + `Layout.modal` 在 core 落地：声明为 modal 的盒子让框外命中一律为 `None`，`a_modal_layer_masks_every_point_outside_it` 覆盖。页面已经迁到它上面：`GestureSource::overlay()` 删除，`gesture::sample` 看这一帧的 `Layout.modal` 决定只问 `modal`；数据页的三种浮层、扩展页的键盘、计划页的日期/时间对话框都在自己是开的那一帧声明 `.modal()`。`module_boundaries::a_modal_layer_is_declared_in_the_frame` 钉住「来源不再自报浮层」。
+
+焦点也收成一帧一槽：`Ui::focus(tag)` / `is_focused(tag)`，`field.rs` / `search_field.rs` 的私有 `focused` 删除，聚焦态由帧回答；`Style::focusable()` 标记可聚焦盒子。`Style::disabled()` 的盒子不进命中表，`a_disabled_control_is_not_a_hit_target` 覆盖。`module_boundaries::a_field_does_not_carry_its_own_focus` 钉住字段不再各存焦点。
+
+`moon run iot:test` 696 passed（`iot-core` 597 passed）；`module_boundaries` 39 passed；`moon run iot:format` / `lint-smoke` / `lint` / `check-host` / `check-s3` / `check-c6` 全过。
+
+`[实测]` S3 与 C6 重新编译并烧录：S3 `App/part. size: 1,957,760/6,291,456 bytes`（`IOT_PORT=/dev/cu.usbmodem1442301 moon run iot:flash-s3`），C6 `1,757,120/6,291,456 bytes`（`dist/…-esp32c6…-merged.bin` 写 `0x0`），两块都报完成。`espflash monitor --non-interactive` 无 TTY 也能读启动：S3 `[IOT] boot complete`、`[HW] 7 devices: 7 present`、`[IOT] boot page is Menu`；C6 `[IOT] boot complete`、`[HW] 2 devices: 2 present`、`[IOT] boot page is Headless`；均无 panic。交互式 monitor 仍报 `Failed to initialize input reader`，所以触摸仍欠一次人手。
+
+识别上移落了第一步：S3 板不再装 `TouchGestures`，触摸入口换成 `PassThrough`，只上报接触；`runtime/feature/input.rs` 用一只装箱的 `TouchGestures` 把 `InputEvent::Touch` 折成手势，再把其余事件原样放行（按钮不进触摸状态）。`resolve` 是这条折叠的唯一入口，`a_contact_sample_is_classified_before_it_reaches_the_page` 与 `a_button_never_enters_the_touch_recognizer` 覆盖；`module_boundaries::the_board_reports_contacts_and_the_product_names_gestures` 禁止板层再提 `TouchGestures`。识别器本身仍在 core（它是库，不是驱动层），搬文件与 `LocalPage::input(&Event)` 一起做。
+
+**没动的一项与理由**：`LocalPage::input(&Event)` 取代 `bind`、删 `Target`/`GestureSource` 留在下一批。现在驱动仍负责 Tap/Drag/Swipe 的分类（C0 未做），新的 `Event` 若只暴露 `hit`，页面就没有语义可读；先暴露整套手势变体只是把旧接口换个名字。等 C0 把识别上移后再删，顺序应是 C0 → 接口，而不是反过来。

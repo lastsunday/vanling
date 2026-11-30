@@ -80,7 +80,7 @@ weight = 10
 | --- | --- |
 | `lib.rs` | 组合根：取剩余能力、建 `DeviceManager`、启动全部应用工作者、等待协调者；`run` 是产品入口，`run_with` 多收一个由调用方装箱的系统，只有 `bench::run` 用它 |
 | `main.rs` | 产品入口：芯片初始化、堆、执行器与 `Wiring`，最后按 `panel-bench` 选 `lib::run` / `bench::run` |
-| `services/` | 产品服务（页面与设备自己的 `nav`/`light`/`settings`），一个服务一个垂直切片：页面是 `services/<page>/mod.rs`，输入契约在同目录的 `tests.rs`；没有手势的小页（`env`/`input`/`splash`/`headless`）仍是单文件，大页再按 `model` / `controller` / `shape` / `view` 拆。这一层只有两种模块：Page（`impl LocalPage`，拥有版式、组件与手势翻译）与 Service（`impl Service`，拥有业务），两者互不调用，跨页只走 `BusinessIntent`；页面之间没有共用的输入骨架——那套手势顺序（浮层 → 被捕获的手指 → `fresh` → 滚动框）只在 `shared/gesture.rs` 的 `GestureLayers::sample` 里写一遍，页面只列出来源（`sources()`），每个来源自己回答（`shared/ui/source.rs` 的 `GestureSource`）。`mod.rs` 定义各平台共用的 `Service`（`apply` 收 `(&BusinessIntent, &mut DeviceState)`，不碰版式；Menu 的 `SectionUi` 示例页在 `bind` 里消费自己的动词，`apply` 为空，页面私有的记录留在页模块，只有多页会读的状态才进 `DeviceState`；跨页意图只由分派表解开）与本地平台面的 `LocalPage: Service`（`bind` 是输入阶段，可推进页面自己的控件，`remeasure`/`publish`/`view`/`descriptor`/`tick`/`on_show`/`on_hide`）、持有全部服务的 `Services` 与它那一张分派表（私有 `ServiceId`：`Page(PageId)` 或设备自己的 `Navigation`/`Light`/`Settings`），以及 `PageId → Descriptor` 的唯一映射；`Services::bind` 是输入边界：瞬态页直接问页；否则按钮单击与长按都先交导航（单击翻页、长按回 Menu），页拿不到；手势只问页；无屏的 `Headless` 没有页可翻，单击仍由页接（换灯效）；页自己的输入契约在它的 `tests.rs`，跨页的黄金像素表在 `services/tests.rs` |
+| `services/` | 产品服务（页面与设备自己的 `nav`/`light`/`settings`），一个服务一个垂直切片：页面是 `services/<page>/mod.rs`，输入契约在同目录的 `tests.rs`；没有手势的小页（`env`/`input`/`splash`/`headless`）仍是单文件，大页再按 `model` / `controller` / `shape` / `view` 拆。这一层只有两种模块：Page（`impl LocalPage`，拥有版式、组件与手势翻译）与 Service（`impl Service`，拥有业务），两者互不调用，跨页只走 `BusinessIntent`；页面之间没有共用的输入骨架——那套手势顺序（浮层 → 被捕获的手指 → 已认领手指的滚动框 → `fresh` → 滚动框）只在 `shared/gesture.rs` 的 `gesture::sample` 里写一遍，页面把来源列表交给它，每个来源自己回答（`shared/ui/source.rs` 的 `GestureSource`）。`mod.rs` 定义各平台共用的 `Service`（`apply` 收 `(&BusinessIntent, &mut DeviceState)`，不碰版式；Menu 的 `SectionUi` 示例页在 `bind` 里消费自己的动词，`apply` 为空，页面私有的记录留在页模块，只有多页会读的状态才进 `DeviceState`；跨页意图只由分派表解开）与本地平台面的 `LocalPage: Service`（`bind` 是输入阶段，可推进页面自己的控件，`remeasure`/`publish`/`view`/`descriptor`/`tick`/`on_show`/`on_hide`）、持有全部服务的 `Services` 与它那一张分派表（私有 `ServiceId`：`Page(PageId)` 或设备自己的 `Navigation`/`Light`/`Settings`），以及 `PageId → Descriptor` 的唯一映射；`Services::bind` 是输入边界：瞬态页直接问页；否则按钮单击与长按都先交导航（单击翻页、长按回 Menu），页拿不到；手势只问页；无屏的 `Headless` 没有页可翻，单击仍由页接（换灯效）；页自己的输入契约在它的 `tests.rs`，跨页的黄金像素表在 `services/tests.rs` |
 | `services/{menu,attitude,camera,text,widgets,lighting}/{mod,tests}.rs`、`services/{input,env,splash,headless}.rs` | 只有一块画布的单文件页：页面类型上的 `view` 直接声明整页；`text` 另持两段独立滚动区，`menu`/`widgets`/`lighting` 用框架发布的 `Layout` 反查命中；`headless` 没有 `view`，只绑按钮与灯珠 |
 | `services/settings/{mod,tests}.rs` | 设备自己的记录：面板语言 `DeviceState.lang` 与调色板 `DeviceState.theme`，只有页面报 `SettingsIntent` 能写 |
 | `services/audio/{mod,tests}.rs`、`services/speaker/{mod,tests}.rs` | 翻译与绘制都在 `mod.rs`；`AudioState`/`PlaybackState` 这类被多个消费者读的记录留在 `shared/model` |
@@ -89,11 +89,11 @@ weight = 10
 | `shared/model/` | 工作者写入、渲染循环读取的记录，一域一文件；`device.rs` 是聚合体 `DeviceState`，`time.rs` 是 `MonthDay` / `TimeOfDay` 值类型，`shared/snapshot.rs` 持有 `FrameSnapshot` 与页面发布的 `PageSnapshot`，`network_view/` 是 Network 页的视图（页面拥有、快照复制、链路不读） |
 | `shared/route/{mod,nav}.rs` | 路由表与 `Navigator`：`PageId` 是目的地，`route()` 是穷尽 `match`，`ALL` 是唯一次序（按钮也照它走） |
 | `shared/intent/` | 入站消息：`InputIntent`/`BusinessIntent` 与各页问句，含跨页的 `Confirm`；灯光动词 `LightAction` 与 `BusinessIntent::Light { instance, action }` 在这里定义；`keyboard.rs` 是 Network 页敲字用的键位词汇（`Key`/`Layer`/`Cycling`、多击窗口、每层候选字符表） |
-| `shared/gesture.rs` | 手势层：`GestureLayers::sample` 在页面列出的 `sources()` 上按浮层 → 被捕获的手指 → `fresh` → 滚动框定序并给出采样；采样不出页，来源那一半在 `shared/ui/source.rs` 的 `GestureSource` |
+| `shared/gesture.rs` | 手势层：`gesture::sample` 在页面交来的 `GestureSource` 列表上按浮层 → 被捕获的手指 → `fresh` → 滚动框定序并给出采样；顺序只此一处，来源那一半在 `shared/ui/source.rs` 的 `GestureSource` |
 | `shared/model/light.rs` | 灯光记录：模式、时间类效果表与调色板；`LightState::apply` 把 `LightAction` 落到新模式，`can` 说明该模式认不认这个动词；`Effect`（`Steady` / `Breath` / `Cycle` / `Aurora` / `Candle` / `Pulse` / `Heartbeat` / `Lightning` / `Sparkle` / `Strobe` / `Police` / `Sos`）由 `iot-core::light` 的同一个采样器画，`Glow { scope, breath }` 定呼吸能铺到哪些页、怎么呼吸，`Backlight` 是屏幕背光的唯一来源 |
 | `shared/snapshot.rs` | 产品快照：一张图融合每个子系统的状态，含音频/播放快照与页面发布的 `PageSnapshot` |
 | `shared/i18n/` | 面板文案：`Lang`、`Msg` 与不翻译的固定词；叶子，只依赖 `core` |
-| `shared/ui/` | 组件与交互词汇：`State`/`Theme`/`Slot`、滚动状态、键盘、命中表与 `widgets/`；`target.rs` 在输入边界把 `Layout` 预命中一次（`Press`/`Tap` 带点），页面拿到 `Target` 而不是再自己 `layout.hit`；不读快照 |
+| `shared/ui/` | 组件与交互词汇：`State`/`Theme`/`Slot`、滚动状态、键盘、命中表与 `widgets/`；`target.rs` 在输入边界把 `Layout` 预命中一次（`Press`/`Tap` 带点），页面拿到 `Target` 而不是再自己 `layout.hit`；`pointer.rs` 以 `(surface, id)` 为键记手指按下时的 `Layout`，抬手按该帧回读，换页作废；不读快照 |
 | `shared/page.rs` | 页面版式：页边距、行距、`body`/`title`/`scroller` 与读数行 |
 | `shared/surface.rs` | 落墨面 `Panel`：声明 → 布局 → 绘制的调度；只认快照 |
 | `state/manager/mod.rs` | 读侧：`DeviceState` 的所有权与构造（`Boot`、`DeviceManager::boot`）、持有 `Services`、按页派生的 `DemandPolicy`，以及协调者与渲染循环读的口 |
@@ -107,7 +107,7 @@ weight = 10
 | `runtime/system.rs` | `System` 契约：`tick` 收 `&mut DeviceManager` 与时钟，`intent` 只读意图已写入的状态；worker 句柄由系统自己持有 |
 | `runtime/coordinator/{mod,pacing}.rs`、`coordinator/systems/*.rs` | 协调者 `run_loop`：一帧四段（取意图 → 走系统 → 呈现 → 等待）；`pacing.rs` 持帧时间与下一帧截止点 |
 | `runtime/workers/{mod,inbox,input,playback,network}.rs` | 协调者 ↔ 工作者的全部句柄与协议；`mod.rs` 只有再导出，句柄唯一的家是 `runtime/mod.rs` 的 `Runtime`；网络命令词汇表在 `shared/model/network.rs` |
-| `runtime/feature/{mod,input}.rs` | 功能工作者；`mod.rs` 是唯一的 `wifi` 门控点。输入工作者：轮询、demand 调度、手势识别 |
+| `runtime/feature/{mod,input}.rs` | 功能工作者；`mod.rs` 是唯一的 `wifi` 门控点。输入工作者：轮询、demand 调度；板层只装 `PassThrough` 上报接触，`TouchGestures` 在工作者里把接触折成 Tap/Drag/Swipe（装箱一次） |
 | `runtime/feature/playback/{mod,sounds/}` | 播放工作者与声音目录；状态→命令在 `coordinator/systems/playback.rs` |
 | `runtime/feature/network/{mod,link,setup,provision,scan,store,watch}.rs` | `#[cfg(feature = "wifi")]`：网络工作者，协议栈、链路、面板侧 setup、AP 服务、扫描、凭据 |
 | `assets/` | 设置侧自己的字节：`vanling-` 热点前缀与 setup portal 的 HTML/SVG（协议仍在 `core`） |
@@ -144,13 +144,17 @@ bench             → { lib::run_with, services::network::{controller, shape}, s
 
 ### 页面模型
 
-每个页面是一个具体类型，分两层回答。`Service` 是各操作平台共用的一面：`apply(&mut self, &BusinessIntent, &mut DeviceState) -> (Option<Command>, Effects)`——自己那条记录先落地，返回设备还欠的事与要出核心的命令，一条意图恰好调到它的一个所有者。`apply` 不碰版式：画里来的值已经写进意图，页面要的盒子在 `remeasure` 里量；Menu 的 `SectionUi` 示例页在 `bind` 里消费自己的动词、`apply` 为空；只有跨页意图才进分派表。`LocalPage: Service` 是本地平台面：`bind` 把一个本地手势译成业务意图（`Option`，含义什么都没有时是 `None`），`remeasure` 收下框架刚布局出的 `Layout`——这是页面在 `apply` 之外唯一取盒子的地方（滑轨、翻页条、列表、滚动框），`publish` 把页面私有的本地 UI 状态交给帧快照（口令草稿、键位、确认框，远程平台看不到），`view` 声明整页（`&FrameSnapshot, &mut Ui`，不取 `self`），`descriptor` 描述它怎么占屏，`tick` 推进页面自己的时钟（滚动、动画），`on_show`/`on_hide` 默认空实现（离页时页面自己重置滚动）。有浮层、指针捕获或滚动层的页面再实现 `shared::gesture::GestureLayers`：默认 `sources()` 就是页面自己，组件多的页把它列成 `sources()`；每个来源实现 `shared::ui::source::GestureSource` 的 `overlay`/`captured`/`modal`/`held`/`fresh`，那套顺序只写在 `sample` 里。几何随意图走：`GestureIntent::{Wheel, WheelEnd, Point}` 带 `rect`，所以 `apply` 不必为它们预先收盒子。`view` 与 `descriptor` 的 `where Self: Sized` 让 `&dyn LocalPage` 仍是本地手势表要的 trait 对象。
+每个页面是一个具体类型，分两层回答。`Service` 是各操作平台共用的一面：`apply(&mut self, &BusinessIntent, &mut DeviceState) -> (Option<Command>, Effects)`——自己那条记录先落地，返回设备还欠的事与要出核心的命令，一条意图恰好调到它的一个所有者。`apply` 不碰版式：画里来的值已经写进意图，页面要的盒子在 `remeasure` 里量；Menu 的 `SectionUi` 示例页在 `bind` 里消费自己的动词、`apply` 为空；只有跨页意图才进分派表。`LocalPage: Service` 是本地平台面：`bind` 把一个本地手势译成业务意图（`Option`，含义什么都没有时是 `None`），`remeasure` 收下框架刚布局出的 `Layout`——这是页面在 `apply` 之外唯一取盒子的地方（滑轨、翻页条、列表、滚动框），`publish` 把页面私有的本地 UI 状态交给帧快照（口令草稿、键位、确认框，远程平台看不到），`view` 声明整页（`&FrameSnapshot, &mut Ui`，不取 `self`），`descriptor` 描述它怎么占屏，`tick` 推进页面自己的时钟（滚动、动画），`on_show`/`on_hide` 默认空实现（离页时页面自己重置滚动）。有浮层、指针捕获或滚动层的页面在 `bind` 里把来源列表交给 `shared::gesture::sample`（默认只有页面自己，组件多的页再加上浮层、轮盘、选择器）；每个来源实现 `shared::ui::source::GestureSource` 的 `captured`/`modal`/`held`/`fresh`，那套顺序只写在 `sample` 里。浮层是不是「压住整块面板」不再由来源自己回答：页面把浮层节点声明成 `Style::modal()`，`Layout.modal` 记下它的矩形，`sample` 看到这一帧有 modal 就只问 `modal`，框外的点一律回到 `None`。几何随意图走：`GestureIntent::{Wheel, WheelEnd, Point}` 带 `rect`，所以 `apply` 不必为它们预先收盒子。`view` 与 `descriptor` 的 `where Self: Sized` 让 `&dyn LocalPage` 仍是本地手势表要的 trait 对象。
 
 `Descriptor` 是一页的面板答案：声明函数指针、底色、是否相机帧、重绘步长、触发条件与纯滚动判据。构建器默认「无底色、非相机帧、`REPAINT_FLOOR_MS`、`Never`、不认滚动」，各页只写自己那条差异。重绘判据是 `Repaint::{Never, Always, Overlay, When(fn), WhenOrOverlay(fn)}` 之一，而不是一段带空形参的函数。
 
 渲染答案分两层：`LocalPage::view` 用 `Ui` 的 `row`/`column`/`stack`/`wrap`/`scroll`/`text`/`custom` 声明整页，`services::paint` 取 `descriptor(page).view` 交给 `Panel`（布局一次，画字、盒子与叶子自带的 painter），最后盖角标；其余五个答案都是 `descriptor(page)` 上的读取（`ground()`/`camera_frames()`/`repaint_step_ms()`/`repaints_on()`/`scroll_shift()`）。
 
 长内容页用 `page::scroller` 声明滚动体：它固定使用 `page::AREA` 这一个区域名，页面不再自己命名或测量。`shared::ui::scroll::ScrollState<N>` 持每个区的偏移、速度、是否被手指按住与两个开关（回弹、滚动条）；`shared::scroll::Scroller` 是页面的滚动宿主，`Scroller::measured(view)` 在构造时用页面自己的声明跑一次 headless 布局；宿主归页面所有，框架不认识它。此后页面在自己的 `remeasure` 里用画布刚布局出的 `Layout` 刷新矩形与可滚动距离（保留偏移与惯性），在 `tick` 里推进滑行，在 `on_hide` 里归零。手指按下后 `GestureEvent::Drag` 每移动 2 px 报一次，页面用 `drag` 直接改偏移（越界半程阻尼），抬手用 `fling` 接手：速度带符号、阈值以下只回弹。被按住的区 `tick` 不弹回，其他区照常滑行；布局从不夹偏移，边界只在滚动宿主里。滚动页的重绘判据是 `Repaint::WhenOrOverlay`，`FrameSnapshot::animating()` 为真时渲染器保持 `TimeDriven`；`PageSystem` 在 `schedule.tick` 里把墙钟增量（首帧 0，夹到 `MAX_CATCH_UP_MS`）交给 `DeviceManager::tick_pages`，偏移因此与快照同帧，也不会因某帧光栅化慢而按固定步长少走。
+
+一帧还有一个焦点槽：`Ui::focus(tag)` 在 `view` 里点名，控件用 `Ui::is_focused(tag)` 决定要不要画聚焦态，`field`/`search_field` 不再各存一个 `focused: bool`。`Style::focusable()` 标记可聚焦的盒子；`Style::disabled()` 的盒子不进命中表，所以 `Layout::at` 不会把它当成可点的目标。
+
+指针归属在 `Services::bind` 里先于页面决定：`shared::ui::pointer::Pointers` 留住每根手指按下时的帧，换页撤销旧租约，未知 id 的拖动以首次出现的帧接管；滚动框已认领的手指（拖动、侧滑、或刚停住滑行的那一指）由 `gesture::sample` 直接交给它，页面的 `fresh` 读不到这只手。滑行中的按下由页面的 `scrolling`/`stop_scrolling` 停住，`Scroller::stop(id)` 让抬手回成 0 行的 `Release`，所以不会点中滑过的那一行。
 
 `text` 页在构造时断行一次：`typeset::wrap` 的每行按字节范围与宽度存进快照，声明时各是一个 `nowrap` + 显式宽度的文本节点；`layout_text` 对 nowrap 且宽度已定的节点跳过 `max_content`，一帧不再逐字查字模表。`\n`、`\r`、`\r\n` 都按硬换行处理。
 

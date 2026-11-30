@@ -7,7 +7,7 @@ mod tests;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, Style, Ui};
 
-use crate::shared::gesture::GestureLayers;
+use crate::shared::gesture;
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::DeviceState;
@@ -187,7 +187,7 @@ impl GestureSource for RecordsPage {
                     y,
                 })
             }
-            InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) if !self.scroll.dragging() => {
+            InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) => {
                 let (x, y) = (i32::from(x), i32::from(y));
                 let hit = target.hit()?;
                 let tag = hit.tag;
@@ -206,9 +206,14 @@ impl GestureSource for RecordsPage {
     }
 }
 
-impl GestureLayers for RecordsPage {}
-
 impl super::LocalPage for RecordsPage {
+    fn scrolling(&self) -> bool {
+        self.scroll.moving()
+    }
+
+    fn stop_scrolling(&mut self, id: u8) {
+        self.scroll.stop(id);
+    }
     fn bind(
         &mut self,
         op: &InputIntent,
@@ -216,7 +221,12 @@ impl super::LocalPage for RecordsPage {
         layout: &Layout,
     ) -> Option<BusinessIntent> {
         let target = Target::new(layout, &op.event);
-        if let Some(intent) = GestureLayers::sample(self, op, &target, Some(&self.scroll)) {
+        if let Some(intent) = gesture::sample(
+            &[self as &dyn GestureSource],
+            op,
+            &target,
+            Some(&self.scroll),
+        ) {
             self.handle(intent);
         }
         None

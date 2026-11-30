@@ -32,7 +32,8 @@ use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::snapshot::PageSnapshot;
 use crate::shared::snapshot::ScrollShift;
 use crate::shared::surface::{Panel, View};
-use iot_core::drivers::input::{ButtonEvent, InputEvent};
+use crate::shared::ui::pointer::{Picture, Pointers};
+use iot_core::drivers::input::{ButtonEvent, GestureEvent, InputEvent};
 use iot_core::light::Rgb;
 use iot_core::ui::Ui;
 
@@ -86,6 +87,15 @@ pub trait LocalPage: Service {
         layout: &iot_core::ui::Layout,
     ) -> Option<BusinessIntent>;
 
+    /// Whether the page's scroll box is gliding, so the next touch stops it before the page
+    /// reads that press as a control.
+    fn scrolling(&self) -> bool {
+        false
+    }
+
+    /// Stops that glide and records whose touch did it; the lift is not a tap.
+    fn stop_scrolling(&mut self, _id: u8) {}
+
     /// Hands the page's private UI state to the frame snapshot the local painter draws from.
     fn publish(&self, _out: &mut PageSnapshot) {}
 
@@ -119,6 +129,8 @@ pub trait LocalPage: Service {
 /// Closed on purpose: the dispatch table is the one place an intent meets its owner.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Services {
+    /// Which frame each finger is read against; it is read before any page.
+    pointers: Pointers,
     nav: NavService,
     light: LightService,
     settings: SettingsService,
@@ -207,13 +219,27 @@ impl Services {
         layout: &iot_core::ui::Layout,
     ) -> Option<BusinessIntent> {
         let here = state.page();
-        let page = self.get_mut(here);
         // A layout from another page is as good as none: the finger touched the old picture.
-        let layout = if layout.page() == here.code() {
+        let current = if layout.page() == here.code() {
             layout
         } else {
             &iot_core::ui::Layout::EMPTY
         };
+        let picture = match self
+            .pointers
+            .observe(op.surface(), here.code(), &op.event, current)
+        {
+            Picture::At(picture) => picture,
+            Picture::Gone => return None,
+        };
+        let layout = &picture;
+        let page = self.get_mut(here);
+        if let InputEvent::Gesture(GestureEvent::Press { id, .. }) = op.event
+            && page.scrolling()
+        {
+            page.stop_scrolling(id);
+            return None;
+        }
         if here.is_transient() {
             return page.bind(op, state, layout);
         }

@@ -33,7 +33,7 @@ use iot_core::drivers::audio::{AudioInput, CAPTURE_MS, CaptureSink};
 use iot_core::drivers::board::Board as BoardTrait;
 use iot_core::drivers::board::{HasAudio, HasCamera, HasPlayback, HasWifi};
 use iot_core::drivers::camera::FrameSource;
-use iot_core::drivers::input::{PassThrough, PollEntry, TOUCH_SCAN_MS, TouchGestures};
+use iot_core::drivers::input::{PassThrough, PollEntry, TOUCH_SCAN_MS};
 use iot_core::drivers::motion::{MOTION_SCAN_MS, MotionCapabilities, MotionInput};
 use iot_core::drivers::network::SetupHost;
 use iot_core::drivers::playback::SilentOutput;
@@ -619,7 +619,7 @@ impl iot_core::drivers::board::HasInput for Board<'static> {
                 0,
                 DemandKey::INTERACTION,
                 Box::new(touch),
-                Box::new(TouchGestures::new()),
+                Box::new(PassThrough),
                 TOUCH_SCAN_MS,
             ));
         }

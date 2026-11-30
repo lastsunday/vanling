@@ -267,6 +267,47 @@ fn a_control_scrolled_under_the_header_is_not_hit() {
 }
 
 #[test]
+fn a_disabled_control_is_not_a_hit_target() {
+    let mut tree = Tree::new();
+    let root = tree.push(Style::new().stretch(), NodeKind::Box, NodeId::NONE);
+    tree.push(
+        Style::new().width(100).height(20).tag(1).disabled(),
+        NodeKind::Box,
+        root,
+    );
+    tree.push(
+        Style::new().at(Rect::new(0, 40, 100, 20)).tag(2),
+        NodeKind::Box,
+        root,
+    );
+    tree.layout(BoxConstraints::tight(100 * PX, 100 * PX), b"");
+    let layout = tree.geometry();
+    assert_eq!(layout.at(5, 10), None, "a disabled box answers nothing");
+    assert_eq!(layout.at(5, 50), Some(2), "its neighbour still answers");
+}
+
+#[test]
+fn a_modal_layer_masks_every_point_outside_it() {
+    let mut tree = Tree::new();
+    let root = tree.push(Style::new().stretch(), NodeKind::Box, NodeId::NONE);
+    tree.push(
+        Style::new().width(100).height(20).tag(1),
+        NodeKind::Box,
+        root,
+    );
+    tree.push(
+        Style::new().at(Rect::new(0, 40, 100, 60)).modal().tag(2),
+        NodeKind::Box,
+        root,
+    );
+    tree.layout(BoxConstraints::tight(100 * PX, 100 * PX), b"");
+    let layout = tree.geometry();
+    assert_eq!(layout.modal(), Some(Rect::new(0, 40, 100, 60)));
+    assert_eq!(layout.at(5, 10), None, "outside the layer hits nothing");
+    assert_eq!(layout.at(5, 70), Some(2), "the layer itself still answers");
+}
+
+#[test]
 fn a_named_scroll_box_reports_where_it_sits_and_how_far_it_goes() {
     let mut ui = page(100, 20);
     let mut child = NodeId::NONE;

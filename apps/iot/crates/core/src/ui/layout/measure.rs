@@ -39,6 +39,8 @@ pub struct Layout {
     hits: [Hit; MAX_TAGS],
     hit_count: u8,
     scrolls: [ScrollInfo; MAX_SCROLL_AREAS],
+    /// The last modal layer declared, if any: a point outside it hits nothing.
+    modal: Option<Rect>,
 }
 
 impl Default for Layout {
@@ -60,6 +62,7 @@ impl Layout {
             content: 0,
             viewport: 0,
         }; MAX_SCROLL_AREAS],
+        modal: None,
     };
 
     /// The page this geometry belongs to; a page turn must not leave the old one readable.
@@ -92,8 +95,13 @@ impl Layout {
     }
 
     /// The control a panel point lands on: the topmost tagged box that contains it and is not
-    /// clipped away at that point.
+    /// clipped away at that point. A declared modal layer masks every point outside it.
     pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
+        if let Some(modal) = self.modal
+            && !modal.contains(x, y)
+        {
+            return None;
+        }
         self.hits[..usize::from(self.hit_count)]
             .iter()
             .rev()
@@ -127,6 +135,11 @@ impl Layout {
         }
         self.scrolls.iter().find(|slot| slot.id == area).copied()
     }
+
+    /// The modal layer declared by the frame, if any.
+    pub fn modal(&self) -> Option<Rect> {
+        self.modal
+    }
 }
 
 impl super::Tree {
@@ -135,7 +148,11 @@ impl super::Tree {
         let mut layout = Layout::default();
         for index in 0..usize::from(self.len) {
             let info = self.info(NodeId(index as u16));
+            if info.style.is_modal() {
+                layout.modal = Some(info.rect);
+            }
             if info.style.tag != 0
+                && !info.style.is_disabled()
                 && let Some(cell) = layout.hits.get_mut(usize::from(layout.hit_count))
             {
                 *cell = Hit {

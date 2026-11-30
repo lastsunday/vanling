@@ -10,7 +10,6 @@ const RUN: usize = 128;
 #[derive(Clone, Copy, Debug)]
 pub struct TextField<'a> {
     value: &'a [u8],
-    focused: bool,
     width: i16,
     tag: u16,
     theme: Option<&'a Theme>,
@@ -20,16 +19,10 @@ impl<'a> TextField<'a> {
     pub const fn new(value: &'a [u8]) -> Self {
         Self {
             value,
-            focused: false,
             width: 0,
             tag: 0,
             theme: None,
         }
-    }
-
-    pub const fn focused(mut self, focused: bool) -> Self {
-        self.focused = focused;
-        self
     }
 
     pub const fn width(mut self, width: i16) -> Self {
@@ -51,8 +44,12 @@ impl<'a> TextField<'a> {
 impl Widget for TextField<'_> {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
         let theme = self.theme.unwrap_or_else(|| Theme::of(ui.screen().theme));
-        let state = State::NONE.then(State::FOCUSED, self.focused);
+        let focused = ui.is_focused(self.tag);
+        let state = State::NONE.then(State::FOCUSED, focused);
         let mut box_style = theme.field(ui, state).tag(self.tag);
+        if self.tag != 0 {
+            box_style = box_style.focusable();
+        }
         if self.width > 0 {
             box_style = box_style.width(self.width);
         }
@@ -60,7 +57,7 @@ impl Widget for TextField<'_> {
         let mut buf = [0u8; RUN];
         let mut len = self.value.len().min(RUN - 1);
         buf[..len].copy_from_slice(&self.value[..len]);
-        if self.focused {
+        if focused {
             buf[len] = b'|';
             len += 1;
         }

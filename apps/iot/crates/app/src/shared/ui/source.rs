@@ -6,11 +6,6 @@ use crate::shared::ui::target::Target;
 /// A layer of the page's input. A page lists its sources in drawing order; the route asks
 /// them from the top down and stops at the first that claims the gesture.
 pub trait GestureSource {
-    /// The source covers the panel and answers every gesture while it is up.
-    fn overlay(&self) -> bool {
-        false
-    }
-
     /// The source holds this finger already.
     fn captured(&self, _id: u8) -> bool {
         false

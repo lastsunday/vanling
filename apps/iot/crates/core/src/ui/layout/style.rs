@@ -239,6 +239,11 @@ mod bits {
     pub const BORDER: u8 = 1 << 2;
     pub const COVER: u8 = 1 << 3;
     pub const SLIDE: u8 = 1 << 4;
+    /// The box is a modal layer: a hit outside it belongs to nothing.
+    pub const MODAL: u8 = 1 << 5;
+    /// The box may take focus; a disabled box never hits.
+    pub const FOCUSABLE: u8 = 1 << 6;
+    pub const DISABLED: u8 = 1 << 7;
 }
 
 /// Bits of [`Style::text_flags`]. Four bits of weight, three of decoration, three of
@@ -699,6 +704,37 @@ impl Style {
 
     pub(crate) const fn covers(self) -> bool {
         self.flags & bits::COVER != 0
+    }
+
+    /// Declares a modal layer: while it is declared, a panel point outside its rectangle hits
+    /// nothing. The layer itself and everything inside it stay hittable.
+    pub const fn modal(mut self) -> Self {
+        self.flags |= bits::MODAL;
+        self
+    }
+
+    pub const fn is_modal(self) -> bool {
+        self.flags & bits::MODAL != 0
+    }
+
+    /// Declares that the box can take focus.
+    pub const fn focusable(mut self) -> Self {
+        self.flags |= bits::FOCUSABLE;
+        self
+    }
+
+    pub const fn is_focusable(self) -> bool {
+        self.flags & bits::FOCUSABLE != 0
+    }
+
+    /// Declares the box unavailable: a disabled tagged box is not a hit target.
+    pub const fn disabled(mut self) -> Self {
+        self.flags |= bits::DISABLED;
+        self
+    }
+
+    pub const fn is_disabled(self) -> bool {
+        self.flags & bits::DISABLED != 0
     }
 
     /// Rounds the box's painted corners, clamped to half the shorter side and to 16 px, so a
