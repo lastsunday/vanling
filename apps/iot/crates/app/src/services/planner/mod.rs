@@ -9,8 +9,8 @@ use iot_core::ui::{Layout, Style, Ui};
 
 use crate::shared::gesture::{self, GestureLayers};
 use crate::shared::i18n::Msg;
-use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent, PlannerIntent};
-use crate::shared::model::{Command, DeviceState, Effects};
+use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
+use crate::shared::model::{DeviceState, MonthDay, TimeOfDay};
 use crate::shared::page::{self, CONTENT_W, OVERLAY};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, PlannerSnapshot};
 use crate::shared::ui::fmt;
@@ -20,7 +20,7 @@ use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::picker::{self, PickerOpen};
 use crate::shared::ui::widgets::{
-    Button, Picker, calendar, color_picker, date_picker, rating, time_picker, wheel,
+    Button, Picker, calendar, color_picker, rating, time_picker, wheel,
 };
 
 use super::{Descriptor, Repaint};
@@ -36,41 +36,13 @@ pub struct PlannerPage {
     /// The HSV picker and the finger painting it.
     picker: color_picker::Touch,
     /// The day the grid marks and the dialog commits.
-    date: date_picker::MonthDay,
+    date: MonthDay,
     rating: u8,
     /// The committed time, while the wheel may show another hour.
-    minute: u8,
-    second: u8,
+    time: TimeOfDay,
 }
 
-impl super::Service for PlannerPage {
-    fn apply(
-        &mut self,
-        intent: &BusinessIntent,
-        _state: &mut DeviceState,
-    ) -> (Option<Command>, Effects) {
-        if let BusinessIntent::Planner(intent) = intent {
-            match *intent {
-                PlannerIntent::TurnMonth(by) => self.date.shift(i32::from(by)),
-                PlannerIntent::PickDay(day) => self.date.set_day(day),
-                PlannerIntent::Rate(stars) => self.rating = stars.min(rating::STARS),
-                PlannerIntent::SetDate { year, month, day } => {
-                    self.date = date_picker::MonthDay { year, month, day };
-                }
-                PlannerIntent::SetTime {
-                    hour,
-                    minute,
-                    second,
-                } => {
-                    self.inline.set_index(u16::from(hour));
-                    self.minute = minute;
-                    self.second = second;
-                }
-            }
-        }
-        (None, Effects::default())
-    }
-}
+impl super::Service for PlannerPage {}
 
 /// The page's own buttons; every family below names its own slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,29 +67,24 @@ impl Default for PlannerPage {
         let boot = PlannerSnapshot::default();
         Self {
             scroll: Scroller::measured(<Self as super::LocalPage>::view),
-            inline: wheel::Wheel::new(u16::from(boot.hour), 24, true),
+            inline: wheel::Wheel::new(u16::from(boot.time.hour), 24, true),
             dialog: picker::Dialog::new(
                 OVERLAY,
-                boot.year,
-                boot.month,
-                boot.day,
-                boot.hour,
-                boot.minute,
-                boot.second,
+                boot.date.year,
+                boot.date.month,
+                boot.date.day,
+                boot.time.hour,
+                boot.time.minute,
+                boot.time.second,
             ),
             picker: color_picker::Touch::new(Picker {
                 hue: boot.hue,
                 sat: boot.sat,
                 val: boot.val,
             }),
-            date: date_picker::MonthDay {
-                year: boot.year,
-                month: boot.month,
-                day: boot.day,
-            },
+            date: boot.date,
             rating: boot.rating,
-            minute: boot.minute,
-            second: boot.second,
+            time: boot.time,
         }
     }
 }
@@ -134,12 +101,11 @@ impl PlannerPage {
         PlannerSnapshot {
             area: self.scroll.view(),
             moving: self.scroll.moving(),
-            year: self.date.year,
-            month: self.date.month,
-            day: self.date.day,
-            hour: self.inline.index() as u8,
-            minute: self.minute,
-            second: self.second,
+            date: self.date,
+            time: TimeOfDay {
+                hour: self.inline.index() as u8,
+                ..self.time
+            },
             rating: self.rating,
             hue: picker.hue,
             sat: picker.sat,
@@ -149,15 +115,14 @@ impl PlannerPage {
         }
     }
 
-    /// The page's input stage: the controls advance here, and only what the record still owes
-    /// leaves as an intent.
-    fn deliver(&mut self, intent: GestureIntent) -> Option<BusinessIntent> {
+    /// The page's input stage: the controls advance here, and whatever the record owes is
+    /// written straight back into the page.
+    fn deliver(&mut self, intent: GestureIntent) {
         self.scroll.apply(intent);
-        let settled = match intent {
+        match intent {
             GestureIntent::Tap { tag, value } => self.tap(tag, value),
             GestureIntent::Point { id, x, y, rect, .. } => {
                 self.picker.press(rect, id, x, y);
-                None
             }
             GestureIntent::Wheel {
                 id,
@@ -165,69 +130,59 @@ impl PlannerPage {
                 y,
                 at_ms,
                 rect,
-            } => {
-                match self.dialog.open() {
-                    PickerOpen::None => self.inline.step(id, column, rect, y, at_ms),
-                    _ => self.dialog.step(id, column, y, at_ms),
-                }
-                None
-            }
+            } => match self.dialog.open() {
+                PickerOpen::None => self.inline.step(id, column, rect, y, at_ms),
+                _ => self.dialog.step(id, column, y, at_ms),
+            },
             GestureIntent::WheelEnd { id, y, at_ms, rect } => {
                 if !self.dialog.end(id, y, at_ms) {
                     self.inline.end(id, rect, y, at_ms);
                 }
-                None
             }
-            _ => {
-                self.picker.cancel();
-                None
-            }
-        };
-        settled.map(BusinessIntent::Planner)
+            _ => self.picker.cancel(),
+        }
     }
 
-    /// One tap, resolved against the page's own controls: the record it settles, if any.
-    fn tap(&mut self, tag: u16, value: u16) -> Option<PlannerIntent> {
+    /// One tap, resolved against the page's own controls and written into its record.
+    fn tap(&mut self, tag: u16, value: u16) {
         self.picker.cancel();
         if let Some(answer) = self.dialog.apply(tag, value) {
-            return match answer {
-                picker::Answer::Handled => None,
-                picker::Answer::Commit(picker::Commit::Date(year, month, day)) => {
-                    Some(PlannerIntent::SetDate { year, month, day })
+            match answer {
+                picker::Answer::Handled => {}
+                picker::Answer::Commit(picker::Commit::Date(date)) => self.date = date,
+                picker::Answer::Commit(picker::Commit::Time(time)) => {
+                    self.inline.set_index(u16::from(time.hour));
+                    self.time = time;
                 }
-                picker::Answer::Commit(picker::Commit::Time(hour, minute, second)) => {
-                    Some(PlannerIntent::SetTime {
-                        hour,
-                        minute,
-                        second,
-                    })
-                }
-            };
+            }
+            return;
         }
         if let Some(action) = Action::from_tag(tag) {
-            return match action {
-                Action::Prev => Some(PlannerIntent::TurnMonth(-1)),
-                Action::Next => Some(PlannerIntent::TurnMonth(1)),
+            match action {
+                Action::Prev => self.date.shift(-1),
+                Action::Next => self.date.shift(1),
                 Action::DateOpen => {
                     self.inline.cancel();
                     self.dialog
                         .open_date(self.date.year, self.date.month, self.date.day);
-                    None
                 }
                 Action::TimeOpen => {
                     self.inline.cancel();
-                    self.dialog
-                        .open_time(self.inline.index() as u8, self.minute, self.second);
-                    None
+                    self.dialog.open_time(
+                        self.inline.index() as u8,
+                        self.time.minute,
+                        self.time.second,
+                    );
                 }
-            };
+            }
+            return;
         }
         match tag {
-            calendar::TAG => Some(PlannerIntent::PickDay(value as u8)),
-            rating::TAG => Some(PlannerIntent::Rate(
-                (value as u8).saturating_add(1).min(rating::STARS),
-            )),
-            _ => None,
+            calendar::TAG => self.date.set_day(value as u8),
+            rating::TAG => {
+                self.rating = (value as u8).saturating_add(1).min(rating::STARS);
+            }
+            _ => {}
         }
     }
 }
@@ -244,7 +199,13 @@ impl GestureSource for PlannerPage {
         let (x, y) = (i32::from(x), i32::from(y));
         let hit = target.hit()?;
         let value = match hit.tag {
-            calendar::TAG => u16::from(self.date.day_at(hit.rect, x, y)?),
+            calendar::TAG => u16::from(calendar::day_at(
+                hit.rect,
+                self.date.year,
+                self.date.month,
+                x,
+                y,
+            )?),
             rating::TAG => u16::from(rating::star_at(hit.rect, rating::STARS, x, y)?),
             _ => return gesture::action_tap::<Action>(target),
         };
@@ -275,12 +236,10 @@ impl super::LocalPage for PlannerPage {
         layout: &Layout,
     ) -> Option<BusinessIntent> {
         let target = Target::new(layout, &op.event);
-        self.deliver(GestureLayers::sample(
-            self,
-            op,
-            &target,
-            Some(&self.scroll),
-        )?)
+        if let Some(intent) = GestureLayers::sample(self, op, &target, Some(&self.scroll)) {
+            self.deliver(intent);
+        }
+        None
     }
 
     fn remeasure(&mut self, layout: &Layout) {
@@ -310,7 +269,8 @@ impl super::LocalPage for PlannerPage {
                     ],
                 );
                 ui.add(
-                    calendar::Calendar::new(calendar::TAG, w.year, w.month, w.day).width(CONTENT_W),
+                    calendar::Calendar::new(calendar::TAG, w.date.year, w.date.month, w.date.day)
+                        .width(CONTENT_W),
                 );
                 page::caption(ui, Msg::CapTimePicker.bytes(lang), &theme);
                 ui.add(wheel::HourWheel::new(
@@ -330,12 +290,12 @@ impl super::LocalPage for PlannerPage {
                 page::reading(
                     ui,
                     Msg::Date.bytes(lang),
-                    fmt::date(w.year, w.month, w.day, &mut date),
+                    fmt::date(w.date.year, w.date.month, w.date.day, &mut date),
                 );
                 page::reading(
                     ui,
                     Msg::Time.bytes(lang),
-                    fmt::time(w.hour, w.minute, w.second, &mut time),
+                    fmt::time(w.time.hour, w.time.minute, w.time.second, &mut time),
                 );
                 page::caption(ui, Msg::CapRating.bytes(lang), &theme);
                 ui.add(rating::Stars::new(rating::TAG, rating::STARS, w.rating));

@@ -7,6 +7,58 @@ use crate::shared::ui::theme::Theme;
 /// How wide the action band can be uncovered, in px.
 pub const REVEAL_MAX: i16 = 72;
 
+/// How far a row has slid left to uncover its action, and which row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Reveal {
+    row: Option<u16>,
+    offset: i16,
+}
+
+impl Reveal {
+    pub const fn offset(&self) -> i16 {
+        self.offset
+    }
+
+    /// The row on show and how far it has slid, if any.
+    pub const fn shown(&self) -> Option<(u16, i16)> {
+        match self.row {
+            Some(row) => Some((row, self.offset)),
+            None => None,
+        }
+    }
+
+    /// The offset a press on `row` starts from: a row already open keeps its travel.
+    pub fn base(&self, row: Option<u16>) -> i16 {
+        if self.row == row { self.offset } else { 0 }
+    }
+
+    /// Follow the finger: `offset` is how far the row is uncovered, clamped to the band.
+    pub fn drag(&mut self, row: Option<u16>, offset: i16) {
+        self.row = row.filter(|_| offset > 0);
+        self.offset = offset.clamp(0, REVEAL_MAX);
+    }
+
+    /// A lift keeps the row open only past half the band.
+    pub fn settle(&mut self) {
+        if self.offset < REVEAL_MAX / 2 {
+            self.close();
+        }
+    }
+
+    /// A tap on the row's own action band: open it fully, or put it back.
+    pub fn toggle(&mut self) {
+        self.offset = if self.offset == 0 { REVEAL_MAX } else { 0 };
+        if self.offset == 0 {
+            self.row = None;
+        }
+    }
+
+    pub fn close(&mut self) {
+        self.row = None;
+        self.offset = 0;
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct SwipeAction<'a> {
     pub title: &'a [u8],

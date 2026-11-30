@@ -24,6 +24,8 @@ mod network_view;
 
 mod playback;
 
+mod time;
+
 mod touch;
 
 pub use self::audio::{AudioState, AudioView};
@@ -38,8 +40,10 @@ pub use self::effects::Effects;
 
 pub use self::health::Health;
 
+pub use self::time::{MAX_YEAR, MIN_YEAR, MonthDay, TimeOfDay, days_in_month, first_weekday};
+
 pub use self::light::{
-    Backlight, Breath, COLOR_GROUPS, EFFECTS, GlassBreath, GlowPattern, GlowScope, LampLine,
+    Backlight, Breath, COLOR_GROUPS, EFFECTS, GlassBreath, Glow, GlowPattern, GlowScope, LampLine,
     LightState, Notice, NoticeKind, PALETTE, PEAK_FLOOR, next_effect, trough,
 };
 

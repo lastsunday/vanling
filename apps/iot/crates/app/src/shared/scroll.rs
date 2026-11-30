@@ -10,7 +10,7 @@
 use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
 use iot_core::ui::{Layout, MAX_SCROLL_AREAS, Rect, ScrollId, ScrollInfo, Ui};
 
-use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
+use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::page;
 use crate::shared::snapshot::{FrameSnapshot, ScrollAreaViewData, ScrollShift};
 use crate::shared::surface::{View, finish, headless};
@@ -408,17 +408,6 @@ impl Scroller {
             _ => None,
         }
     }
-
-    /// [`Self::sample`] as a business intent, for the pages that answer it in `apply`.
-    pub fn bind(
-        &self,
-        op: &InputIntent,
-        wire: u8,
-        layout: &iot_core::ui::Layout,
-    ) -> Option<BusinessIntent> {
-        self.sample(op, layout)
-            .map(|intent| BusinessIntent::Gesture { wire, intent })
-    }
 }
 
 fn clamp(value: i32) -> i16 {
@@ -458,7 +447,6 @@ mod tests {
     use crate::shared::surface::{finish, headless};
     use iot_core::ui::Style;
 
-    const WIRE: u8 = 1;
     const AREA: ScrollId = ScrollId::new(1);
     const TAG: u16 = 7;
 
@@ -510,20 +498,12 @@ mod tests {
         }
     }
 
-    fn intent(bound: BusinessIntent) -> GestureIntent {
-        match bound {
-            BusinessIntent::Gesture { intent, .. } => intent,
-            other => panic!("not a gesture intent: {other:?}"),
-        }
-    }
-
     fn send(
         page: &mut Scroller,
         op: &InputIntent,
         layout: &iot_core::ui::Layout,
     ) -> Option<GestureIntent> {
-        let bound = page.bind(op, WIRE, layout)?;
-        let intent = intent(bound);
+        let intent = page.sample(op, layout)?;
         page.apply(intent);
         Some(intent)
     }
@@ -569,7 +549,7 @@ mod tests {
         let y = u16::try_from(rect.y + rect.h / 2).unwrap();
         send(&mut page, &at(x, y), &layout);
         assert_eq!(
-            page.bind(&tap(x, y), WIRE, &layout),
+            page.sample(&tap(x, y), &layout),
             None,
             "the scroller answers drags; the tap names a tag only the page knows"
         );

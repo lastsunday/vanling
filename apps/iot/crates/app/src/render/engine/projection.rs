@@ -84,10 +84,10 @@ pub(super) fn frame_snapshot(
     demand: &EffectiveDemand,
 ) -> FrameSnapshot {
     // The scope decides where the page's breath may reach; no other page carries one.
-    let page_glow = match state.glow {
+    let page_glow = match state.glow.scope {
         GlowScope::Off => None,
         GlowScope::Page if state.page() != PageId::Lighting => None,
-        GlowScope::Page | GlowScope::Everywhere => Some(pages.lighting.breath),
+        GlowScope::Page | GlowScope::Everywhere => Some(state.glow.breath),
     };
     // A breath owns the glass; the dark palette keeps the page readable over it.
     let theme = if state.page() == PageId::Lighting || page_glow.is_some() {

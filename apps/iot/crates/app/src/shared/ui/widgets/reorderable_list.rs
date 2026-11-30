@@ -31,6 +31,96 @@ pub const fn height(count: usize) -> i16 {
     ROW_H * count as i16
 }
 
+/// The rows' order and the finger that is moving one of them, measured against the list's box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReorderState<const N: usize> {
+    order: [u8; N],
+    lifted: Option<u8>,
+    target: Option<u8>,
+    id: Option<u8>,
+    area: Option<Rect>,
+}
+
+impl<const N: usize> Default for ReorderState<N> {
+    fn default() -> Self {
+        let mut order = [0; N];
+        for (index, slot) in order.iter_mut().enumerate() {
+            *slot = index as u8;
+        }
+        Self {
+            order,
+            lifted: None,
+            target: None,
+            id: None,
+            area: None,
+        }
+    }
+}
+
+impl<const N: usize> ReorderState<N> {
+    pub const fn order(&self) -> [u8; N] {
+        self.order
+    }
+
+    pub const fn lifted(&self) -> Option<u8> {
+        self.lifted
+    }
+
+    pub const fn target(&self) -> Option<u8> {
+        self.target
+    }
+
+    pub fn holding(&self, id: u8) -> bool {
+        self.id == Some(id)
+    }
+
+    pub fn measure(&mut self, rect: Rect) {
+        self.area = Some(rect);
+    }
+
+    /// The finger took `row` by its handle.
+    pub fn press(&mut self, id: u8, row: u8) {
+        self.id = Some(id);
+        self.lifted = Some(row);
+        self.target = Some(row);
+    }
+
+    /// The finger moved: the rule follows it when the row it holds passes under.
+    pub fn drag(&mut self, id: u8, y: i32) {
+        if self.id == Some(id) {
+            self.target = Some(self.row_at(y));
+        }
+    }
+
+    /// The lift drops the row where the rule sits and clears the hold.
+    pub fn release(&mut self) {
+        if let (Some(from), Some(to)) = (self.lifted, self.target) {
+            let from = usize::from(from).min(N - 1);
+            let to = usize::from(to).min(N - 1);
+            if from < to {
+                self.order[from..=to].rotate_left(1);
+            } else if to < from {
+                self.order[to..=from].rotate_right(1);
+            }
+        }
+        self.close();
+    }
+
+    pub fn close(&mut self) {
+        self.id = None;
+        self.lifted = None;
+        self.target = None;
+    }
+
+    fn row_at(&self, y: i32) -> u8 {
+        let Some(area) = self.area else {
+            return 0;
+        };
+        let row = (y - area.y) / i32::from(ROW_H);
+        row.clamp(0, N as i32 - 1) as u8
+    }
+}
+
 pub fn row_at(rect: Rect, count: usize, x: i32, y: i32) -> Option<u8> {
     if !rect.contains(x, y) {
         return None;

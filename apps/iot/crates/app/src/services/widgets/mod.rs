@@ -8,8 +8,8 @@ use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, NodeId, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
-use crate::shared::intent::{BusinessIntent, InputIntent, Key, WidgetsAction, WidgetsIntent};
-use crate::shared::model::{Command, DeviceState, Effects};
+use crate::shared::intent::{BusinessIntent, InputIntent, Key, WidgetsAction};
+use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, WidgetsSnapshot};
 use crate::shared::ui::keyboard;
@@ -21,7 +21,7 @@ use crate::shared::ui::tag::Tag;
 use crate::shared::ui::theme::{ButtonKind, Theme};
 use crate::shared::ui::widgets::{
     Avatar, Badge, Button, Checkbox, Chip, Divider, IconButton, Indicator, ListTile, ProgressBar,
-    Radio, Select, Slider, Spinner, Switch, TextField, Tone, Tooltip, Variant,
+    Radio, Select, Slider, Spinner, Switch, TextField, Tone, Tooltip, Variant, slider,
 };
 
 use super::{Descriptor, Repaint};
@@ -42,12 +42,79 @@ const SEL_CHIP_B: u8 = 1 << 4;
 
 const SPIN_MS: u16 = 100;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct WidgetsState {
+    spinning: bool,
+    selected: u8,
+    switch: bool,
+    check: bool,
+    radio: u8,
+    slider: u8,
+    choice: u8,
+    tile: bool,
+    pressed: u16,
+    spinner: u8,
+}
+
+/// What the Widgets page's controls and gallery ask.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WidgetsIntent {
+    /// A control was pressed; `action` is the one the page drew there.
+    Press {
+        action: WidgetsAction,
+        id: u8,
+        x: u16,
+        y: u16,
+    },
+    /// The lift landed on the same control: toggle it.
+    Tap {
+        action: WidgetsAction,
+    },
+    /// A slider's finger moved: `pct` is the travel it covers, resolved against the track the
+    /// page drew, so the write needs no geometry.
+    Slide {
+        action: WidgetsAction,
+        pct: u8,
+    },
+    /// A key of the field's keyboard.
+    Key {
+        key: Key,
+        at_ms: u32,
+    },
+    /// A finger landed in the gallery's box rather than on a control.
+    Grab {
+        id: u8,
+        area: u8,
+        y: i16,
+    },
+    Drag {
+        id: u8,
+        x: u16,
+        y: u16,
+        at_ms: u32,
+    },
+    Release {
+        id: u8,
+        area: u8,
+        lines: i8,
+        speed: u16,
+        at_ms: Option<u32>,
+    },
+    #[cfg(test)]
+    Scroll {
+        area: u8,
+        lines: i8,
+        speed: u16,
+    },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WidgetsPage {
     scroll: Scroller,
     drag: Option<Drag>,
     press: Option<Press>,
-    values: WidgetsSnapshot,
+    values: WidgetsState,
+    field: keyboard::Field<FIELD_BYTES>,
     spin_ms: u16,
 }
 
@@ -57,10 +124,11 @@ impl Default for WidgetsPage {
             scroll: Scroller::measured(<Self as super::LocalPage>::view),
             drag: None,
             press: None,
-            values: WidgetsSnapshot {
+            values: WidgetsState {
                 slider: 60,
-                ..WidgetsSnapshot::default()
+                ..WidgetsState::default()
             },
+            field: keyboard::Field::default(),
             spin_ms: 0,
         }
     }
@@ -77,10 +145,23 @@ impl WidgetsPage {
     }
 
     fn snapshot(&self) -> WidgetsSnapshot {
-        let mut view = self.values;
-        view.area = self.scroll.view();
-        view.moving = self.scroll.moving();
-        view
+        let state = self.values;
+        WidgetsSnapshot {
+            area: self.scroll.view(),
+            moving: self.scroll.moving(),
+            spinning: state.spinning,
+            selected: state.selected,
+            switch: state.switch,
+            check: state.check,
+            radio: state.radio,
+            slider: state.slider,
+            focus: self.field.focused(),
+            choice: state.choice,
+            tile: state.tile,
+            pressed: state.pressed,
+            spinner: state.spinner,
+            text: self.field.text(),
+        }
     }
 
     fn toggle(&mut self, action: WidgetsAction) {
@@ -95,7 +176,7 @@ impl WidgetsPage {
             WidgetsAction::Radio0 => self.values.radio = 0,
             WidgetsAction::Radio1 => self.values.radio = 1,
             WidgetsAction::Radio2 => self.values.radio = 2,
-            WidgetsAction::Field => self.values.focus = !self.values.focus,
+            WidgetsAction::Field => self.field.toggle(),
             WidgetsAction::Select => self.values.choice = (self.values.choice + 1) % 3,
             WidgetsAction::Icon => self.values.spinning = !self.values.spinning,
             WidgetsAction::Tile => self.values.tile = !self.values.tile,
@@ -105,16 +186,11 @@ impl WidgetsPage {
     }
 }
 
-impl super::Service for WidgetsPage {
-    fn apply(
-        &mut self,
-        intent: &BusinessIntent,
-        _state: &mut DeviceState,
-    ) -> (Option<Command>, Effects) {
-        let BusinessIntent::Widgets(intent) = intent else {
-            return (None, Effects::default());
-        };
-        match *intent {
+impl super::Service for WidgetsPage {}
+
+impl WidgetsPage {
+    pub(super) fn handle(&mut self, intent: WidgetsIntent) {
+        match intent {
             WidgetsIntent::Press { action, id, x, y } => {
                 self.values.pressed = action.tag();
                 let x = i16::try_from(x).unwrap_or(i16::MAX);
@@ -136,13 +212,7 @@ impl super::Service for WidgetsPage {
                     self.values.slider = pct;
                 }
             }
-            WidgetsIntent::Key { key, at_ms } => {
-                if key == Key::Cancel {
-                    self.values.focus = false;
-                } else {
-                    self.values.text.edit(key, at_ms);
-                }
-            }
+            WidgetsIntent::Key { key, at_ms } => self.field.key(key, at_ms),
             WidgetsIntent::Grab { id, area, y } => {
                 self.values.pressed = 0;
                 self.press = None;
@@ -184,104 +254,81 @@ impl super::Service for WidgetsPage {
                 self.scroll
                     .scroll(area, lines, if lines == 0 { 0 } else { speed });
             }
+            #[cfg(test)]
             WidgetsIntent::Scroll { area, lines, speed } => {
                 self.scroll.scroll(area, lines, speed);
             }
         }
-        (None, Effects::default())
     }
 }
 
-impl super::LocalPage for WidgetsPage {
-    fn bind(
-        &mut self,
-        op: &InputIntent,
-        _state: &DeviceState,
-        layout: &Layout,
-    ) -> Option<BusinessIntent> {
+impl WidgetsPage {
+    /// The control or scroll box one input event lands on, before the page applies it.
+    fn sample(&self, op: &InputIntent, layout: &Layout) -> Option<WidgetsIntent> {
         // Focused, the keyboard owns the panel: the gallery behind it is not drawn, so a swipe
         // must not scroll it and a drag must not start.
-        if self.values.focus {
+        if self.field.focused() {
             let InputEvent::Gesture(GestureEvent::Tap { x, y, at_ms, .. }) = op.event else {
                 return None;
             };
-            let key = keyboard::key_at(
-                layout.rect(keyboard::TAG)?,
-                i32::from(x),
-                i32::from(y),
-                self.values.text.layer(),
-            )?;
-            return Some(BusinessIntent::Widgets(WidgetsIntent::Key { key, at_ms }));
+            let key = self
+                .field
+                .key_at(layout.rect(keyboard::TAG)?, i32::from(x), i32::from(y))?;
+            return Some(WidgetsIntent::Key { key, at_ms });
         }
         let tracked = self.drag.as_ref().map(|drag| drag.area);
-        let area = |x: u16, y: u16| self.scroll.area_at(i32::from(x), i32::from(y));
-        match op.event {
+        Some(match op.event {
             InputEvent::Gesture(GestureEvent::Tap {
                 id, x, y, at_ms, ..
             }) => {
                 if let Some(area) = tracked {
-                    return Some(BusinessIntent::Widgets(WidgetsIntent::Release {
+                    WidgetsIntent::Release {
                         id,
                         area,
                         lines: 0,
                         speed: 0,
                         at_ms: Some(at_ms),
-                    }));
+                    }
+                } else {
+                    WidgetsIntent::Tap {
+                        action: WidgetsAction::from_tag(layout.at(i32::from(x), i32::from(y))?)?,
+                    }
                 }
-                let action = WidgetsAction::from_tag(layout.at(i32::from(x), i32::from(y))?)?;
-                Some(BusinessIntent::Widgets(WidgetsIntent::Tap { action }))
             }
             InputEvent::Gesture(GestureEvent::Press { id, x, y }) => {
                 if let Some(action) = layout
                     .at(i32::from(x), i32::from(y))
                     .and_then(WidgetsAction::from_tag)
                 {
-                    return Some(BusinessIntent::Widgets(WidgetsIntent::Press {
-                        action,
+                    WidgetsIntent::Press { action, id, x, y }
+                } else {
+                    WidgetsIntent::Grab {
                         id,
-                        x,
-                        y,
-                    }));
+                        area: self.scroll.area_at(i32::from(x), i32::from(y))?,
+                        y: i16::try_from(y).unwrap_or(i16::MAX),
+                    }
                 }
-                let area = area(x, y)?;
-                Some(BusinessIntent::Widgets(WidgetsIntent::Grab {
-                    id,
-                    area,
-                    y: i16::try_from(y).unwrap_or(i16::MAX),
-                }))
             }
             InputEvent::Gesture(GestureEvent::Drag { id, x, y, at_ms }) => {
                 if self.drag.as_ref().is_some_and(|drag| drag.id == id) {
-                    return Some(BusinessIntent::Widgets(WidgetsIntent::Drag {
-                        id,
-                        x,
-                        y,
-                        at_ms,
-                    }));
-                }
-                if self.values.pressed == WidgetsAction::Slider.tag() {
+                    WidgetsIntent::Drag { id, x, y, at_ms }
+                } else if self.values.pressed == WidgetsAction::Slider.tag() {
                     let track = layout.rect(WidgetsAction::Slider.tag())?;
-                    let width = track.w.max(1);
-                    let local = (i32::from(x) - track.x).clamp(0, width);
-                    return Some(BusinessIntent::Widgets(WidgetsIntent::Slide {
+                    WidgetsIntent::Slide {
                         action: WidgetsAction::Slider,
-                        pct: u8::try_from(local * 100 / width).unwrap_or(100),
-                    }));
-                }
-                if let Some(press) = self.press.filter(|press| press.id == id) {
-                    let dx = i32::from(x) - i32::from(press.x);
-                    let dy = i32::from(y) - i32::from(press.y);
-                    if dx.abs() < i32::from(DRAG_SLOP) && dy.abs() < i32::from(DRAG_SLOP) {
-                        return None;
+                        pct: slider::pct_at(track, i32::from(x)),
                     }
+                } else {
+                    if let Some(press) = self.press.filter(|press| press.id == id) {
+                        let dx = i32::from(x) - i32::from(press.x);
+                        let dy = i32::from(y) - i32::from(press.y);
+                        if dx.abs() < i32::from(DRAG_SLOP) && dy.abs() < i32::from(DRAG_SLOP) {
+                            return None;
+                        }
+                    }
+                    self.scroll.area_at(i32::from(x), i32::from(y))?;
+                    WidgetsIntent::Drag { id, x, y, at_ms }
                 }
-                area(x, y)?;
-                Some(BusinessIntent::Widgets(WidgetsIntent::Drag {
-                    id,
-                    x,
-                    y,
-                    at_ms,
-                }))
             }
             InputEvent::Gesture(GestureEvent::Swipe {
                 id,
@@ -294,28 +341,42 @@ impl super::LocalPage for WidgetsPage {
                 ..
             }) => {
                 let (lines, speed) = swipe_lines(direction, distance_px, held_ms);
-                let area = tracked.or_else(|| area(x, y))?;
-                Some(BusinessIntent::Widgets(WidgetsIntent::Release {
+                let area = tracked.or_else(|| self.scroll.area_at(i32::from(x), i32::from(y)))?;
+                WidgetsIntent::Release {
                     id,
                     area,
                     lines,
                     speed,
                     at_ms: Some(at_ms),
-                }))
+                }
             }
             InputEvent::Gesture(GestureEvent::LongPress { id, x, y, .. }) => {
                 // A hold that never became a swipe still ends the press it started.
-                let area = tracked.or_else(|| area(x, y))?;
-                Some(BusinessIntent::Widgets(WidgetsIntent::Release {
+                let area = tracked.or_else(|| self.scroll.area_at(i32::from(x), i32::from(y)))?;
+                WidgetsIntent::Release {
                     id,
                     area,
                     lines: 0,
                     speed: 0,
                     at_ms: None,
-                }))
+                }
             }
-            _ => None,
+            _ => return None,
+        })
+    }
+}
+
+impl super::LocalPage for WidgetsPage {
+    fn bind(
+        &mut self,
+        op: &InputIntent,
+        _state: &DeviceState,
+        layout: &Layout,
+    ) -> Option<BusinessIntent> {
+        if let Some(intent) = self.sample(op, layout) {
+            self.handle(intent);
         }
+        None
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -355,7 +416,7 @@ impl super::LocalPage for WidgetsPage {
         self.drag = None;
         self.press = None;
         self.values.pressed = 0;
-        self.values.focus = false;
+        self.field.blur();
     }
 }
 

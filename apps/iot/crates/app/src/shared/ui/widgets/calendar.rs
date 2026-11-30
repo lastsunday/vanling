@@ -5,6 +5,7 @@
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::model::{days_in_month, first_weekday};
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
 
@@ -71,38 +72,6 @@ impl Widget for Calendar {
             },
         )
     }
-}
-
-/// Days in `month`, with February following the Gregorian rule.
-pub const fn days_in_month(year: u16, month: u8) -> u8 {
-    match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap(year) => 29,
-        2 => 28,
-        _ => 0,
-    }
-}
-
-const fn leap(year: u16) -> bool {
-    year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
-}
-
-/// The column the first day falls on, Monday as zero.
-pub const fn first_weekday(year: u16, month: u8) -> u8 {
-    (weekday(year, month, 1) + 6) % 7
-}
-
-/// Sakamoto's day of week: Sunday as zero.
-const fn weekday(year: u16, month: u8, day: u8) -> u8 {
-    const SHIFT: [u8; 12] = [0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4];
-    let year = if month < 3 {
-        year as u32 - 1
-    } else {
-        year as u32
-    };
-    ((year + year / 4 - year / 100 + year / 400 + SHIFT[month as usize - 1] as u32 + day as u32)
-        % 7) as u8
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

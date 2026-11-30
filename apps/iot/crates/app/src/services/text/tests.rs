@@ -1,9 +1,9 @@
 use super::*;
-use crate::services::{LocalPage, Service};
+use crate::services::LocalPage;
 use crate::shared::route::PageId;
 use crate::shared::ui::scroll::{LINE_PX, STEP_LINES};
 use iot_core::drivers::input::SwipeDirection;
-use iot_core::ui::{Layout, MAX_NODES, TEXT_BYTES};
+use iot_core::ui::{MAX_NODES, TEXT_BYTES};
 
 fn sample(points: &[(iot_core::drivers::input::TouchStatus, u8, u16, u16)]) -> InputEvent {
     use iot_core::drivers::input::{MAX_TOUCH_POINTS, TouchEvent, TouchPoint, TouchStatus};
@@ -34,7 +34,7 @@ fn drive(
     let mut next = agg.feed(event, now_ms);
     while let Some(event) = next {
         if let Some(intent) = hit(page, &InputIntent { source: 0, event }) {
-            apply(page, expect_text(intent));
+            apply(page, intent);
         }
         next = agg.tick(now_ms);
     }
@@ -100,13 +100,12 @@ fn center(area: &iot_core::ui::ScrollInfo) -> (u16, u16) {
     )
 }
 
-fn hit(page: &mut TextPage, intent: &InputIntent) -> Option<BusinessIntent> {
-    page.bind(intent, &DeviceState::default(), &Layout::EMPTY)
+fn hit(page: &mut TextPage, intent: &InputIntent) -> Option<TextIntent> {
+    page.sample(intent)
 }
 
 fn apply(page: &mut TextPage, intent: TextIntent) {
-    let mut state = DeviceState::default();
-    page.apply(&BusinessIntent::Text(intent), &mut state);
+    page.handle(intent);
 }
 
 #[test]
@@ -204,13 +203,13 @@ fn a_swipe_inside_a_region_asks_that_region_to_release() {
     let (x, y) = center(&page.scroll.areas()[1]);
     assert_eq!(
         hit(&mut page, &swipe(SwipeDirection::Up, x, y)),
-        Some(BusinessIntent::Text(TextIntent::Release {
+        Some(TextIntent::Release {
             id: 0,
             area: 1,
             lines: STEP_LINES,
             speed: 1_200,
             at_ms: Some(500),
-        }))
+        })
     );
 }
 
@@ -220,13 +219,13 @@ fn a_horizontal_swipe_releases_without_stepping_and_an_outside_one_is_ignored() 
     let (x, y) = center(&page.scroll.areas()[0]);
     assert_eq!(
         hit(&mut page, &swipe(SwipeDirection::Left, x, y)),
-        Some(BusinessIntent::Text(TextIntent::Release {
+        Some(TextIntent::Release {
             id: 0,
             area: 0,
             lines: 0,
             speed: 0,
             at_ms: Some(500),
-        }))
+        })
     );
     assert_eq!(hit(&mut page, &swipe(SwipeDirection::Up, 0, 0)), None);
 }
@@ -237,7 +236,7 @@ fn a_drag_moves_the_region_with_the_finger() {
     let (x, y) = center(&page.scroll.areas()[1]);
     let press = hit(&mut page, &gesture(GestureEvent::Press { id: 0, x, y }))
         .expect("a press inside the region");
-    apply(&mut page, expect_text(press));
+    apply(&mut page, press);
     let drag = hit(
         &mut page,
         &gesture(GestureEvent::Drag {
@@ -248,7 +247,7 @@ fn a_drag_moves_the_region_with_the_finger() {
         }),
     )
     .expect("a drag");
-    apply(&mut page, expect_text(drag));
+    apply(&mut page, drag);
     assert_eq!(page.scroll.areas()[1].offset, 24, "the content follows up");
 }
 
@@ -594,7 +593,7 @@ fn a_drag_without_a_press_claims_its_region_where_it_lands() {
         }),
     )
     .expect("a drag inside the region");
-    let intent = expect_text(first);
+    let intent = first;
     assert!(
         matches!(intent, TextIntent::Drag { id: 7, .. }),
         "the drag reaches the page unclaimed"
@@ -615,7 +614,7 @@ fn a_drag_without_a_press_claims_its_region_where_it_lands() {
         }),
     )
     .expect("a second drag");
-    apply(&mut page, expect_text(second));
+    apply(&mut page, second);
     assert_eq!(
         page.scroll.areas()[1].offset,
         18,
@@ -753,7 +752,7 @@ fn the_sample_rows_have_no_missing_glyphs() {
 fn the_declaration_fits_its_arena() {
     let page = TextPage::default();
     let mut snapshot = FrameSnapshot::default();
-    snapshot.pages.text = page.text;
+    snapshot.pages.text = page.text.published();
     let mut ui = headless();
     declare(&snapshot, &mut ui);
     assert_eq!(
@@ -842,12 +841,5 @@ fn scroll_frame(offset: i16) -> FrameSnapshot {
             ..PageSnapshot::default()
         },
         ..FrameSnapshot::default()
-    }
-}
-
-fn expect_text(intent: BusinessIntent) -> TextIntent {
-    match intent {
-        BusinessIntent::Text(intent) => intent,
-        other => panic!("expected a text intent, got {other:?}"),
     }
 }

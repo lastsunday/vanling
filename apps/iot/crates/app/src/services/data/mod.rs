@@ -11,7 +11,7 @@ use iot_core::ui::{Layout, Rect, Style, Ui};
 use crate::shared::gesture::{self, GestureLayers};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
-use crate::shared::model::{Command, DeviceState, Effects};
+use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W, OVERLAY};
 use crate::shared::snapshot::{DataSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::source::GestureSource;
@@ -19,8 +19,8 @@ use crate::shared::ui::tag::Tag;
 use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::{ButtonKind, Theme};
 use crate::shared::ui::widgets::{
-    Button, EmptyState, EmptyTone, PopupMenu, REVEAL_MAX, Sheet, SheetEdge, SwipeAction, Table,
-    chart, dialog, gauge, popup_menu, sheet, table,
+    Button, EmptyState, EmptyTone, PopupMenu, REVEAL_MAX, Reveal, Sheet, SheetEdge, SwipeAction,
+    Table, chart, dialog, gauge, popup_menu, sheet, table,
 };
 
 use super::{Descriptor, Repaint};
@@ -86,6 +86,19 @@ const ROWS: [[&[u8]; 3]; 4] = [
     [b"15", b"51%", b"dn"],
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct DataState {
+    table: Option<u8>,
+    bar: Option<u8>,
+    gauge: u8,
+    empty_error: bool,
+    dialog: bool,
+    menu: u8,
+    sheet: u8,
+    menu_open: bool,
+    sheet_open: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataPage {
     scroll: Scroller,
@@ -93,7 +106,8 @@ pub struct DataPage {
     anchor: i16,
     /// The trigger's box, measured by the framework: the anchor is read off it in `apply`.
     trigger: Option<Rect>,
-    values: DataSnapshot,
+    reveal: Reveal,
+    values: DataState,
 }
 
 impl Default for DataPage {
@@ -102,9 +116,10 @@ impl Default for DataPage {
             scroll: Scroller::measured(<Self as super::LocalPage>::view),
             anchor: 0,
             trigger: None,
-            values: DataSnapshot {
+            reveal: Reveal::default(),
+            values: DataState {
                 gauge: BARS[0],
-                ..DataSnapshot::default()
+                ..DataState::default()
             },
         }
     }
@@ -117,11 +132,22 @@ impl DataPage {
     }
 
     fn snapshot(&self) -> DataSnapshot {
-        let mut view = self.values;
-        view.area = self.scroll.view();
-        view.moving = self.scroll.moving();
-        view.menu_anchor = self.menu_anchor();
-        view
+        let state = self.values;
+        DataSnapshot {
+            area: self.scroll.view(),
+            moving: self.scroll.moving(),
+            table: state.table,
+            bar: state.bar,
+            gauge: state.gauge,
+            reveal: self.reveal.offset(),
+            empty_error: state.empty_error,
+            dialog: state.dialog,
+            menu: state.menu,
+            sheet: state.sheet,
+            menu_open: state.menu_open,
+            sheet_open: state.sheet_open,
+            menu_anchor: self.menu_anchor(),
+        }
     }
 
     fn overlay(&self) -> Option<Overlay> {
@@ -172,13 +198,7 @@ impl DataPage {
 
     fn tap_action(&mut self, action: Action) {
         match action {
-            Action::Swipe => {
-                self.values.reveal = if self.values.reveal == 0 {
-                    REVEAL_MAX
-                } else {
-                    0
-                };
-            }
+            Action::Swipe => self.reveal.toggle(),
             Action::Empty => self.values.empty_error = !self.values.empty_error,
             Action::DialogOpen => self.values.dialog = true,
             Action::MenuOpen => self.values.menu_open = true,
@@ -194,16 +214,11 @@ impl DataPage {
     }
 }
 
-impl super::Service for DataPage {
-    fn apply(
-        &mut self,
-        intent: &BusinessIntent,
-        _state: &mut DeviceState,
-    ) -> (Option<Command>, Effects) {
-        let BusinessIntent::Gesture { intent, .. } = intent else {
-            return (None, Effects::default());
-        };
-        match *intent {
+impl super::Service for DataPage {}
+
+impl DataPage {
+    fn handle(&mut self, intent: GestureIntent) {
+        match intent {
             GestureIntent::Tap { tag, value } => {
                 if tag == Action::MenuOpen.tag() {
                     self.anchor = self
@@ -212,14 +227,14 @@ impl super::Service for DataPage {
                 }
                 self.tap(tag, value);
             }
-            GestureIntent::Slide { dx, .. } => self.values.reveal = (-dx).clamp(0, REVEAL_MAX),
+            GestureIntent::Slide { dx, .. } => self.reveal.drag(None, -dx),
             GestureIntent::SlideEnd { dx, .. } => {
-                self.values.reveal = if dx <= -REVEAL_MAX / 2 { REVEAL_MAX } else { 0 };
+                let offset = if dx <= -REVEAL_MAX / 2 { REVEAL_MAX } else { 0 };
+                self.reveal.drag(None, offset);
             }
             _ => {}
         }
-        self.scroll.apply(*intent);
-        (None, Effects::default())
+        self.scroll.apply(intent);
     }
 }
 
@@ -271,16 +286,14 @@ impl super::LocalPage for DataPage {
     fn bind(
         &mut self,
         op: &InputIntent,
-        state: &DeviceState,
+        _state: &DeviceState,
         layout: &Layout,
     ) -> Option<BusinessIntent> {
-        GestureLayers::route(
-            self,
-            op,
-            &Target::new(layout, &op.event),
-            state.page().code(),
-            Some(&self.scroll),
-        )
+        let target = Target::new(layout, &op.event);
+        if let Some(intent) = GestureLayers::sample(self, op, &target, Some(&self.scroll)) {
+            self.handle(intent);
+        }
+        None
     }
 
     fn remeasure(&mut self, layout: &Layout) {

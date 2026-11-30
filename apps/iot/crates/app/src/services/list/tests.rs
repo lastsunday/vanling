@@ -49,12 +49,12 @@ fn a_left_slide_uncovers_the_band_and_a_tap_there_deletes() {
     let y = (rect.y + 20) as u16;
     page.press(0, (rect.x + rect.w - 10) as u16, y);
     page.drag_to(0, (rect.x + rect.w - 80) as u16, y, 40);
-    let (row, by) = page.reveal.expect("the row slid");
+    let (row, by) = page.reveal.shown().expect("the row slid");
     assert_eq!(row, 0);
     assert_eq!(by, 70);
     page.tap((rect.right() - 4) as u16, y);
     assert_eq!(page.demo.len(), PAGE - 1, "the row is gone");
-    assert!(page.reveal.is_none());
+    assert!(page.reveal.shown().is_none());
 }
 
 #[test]

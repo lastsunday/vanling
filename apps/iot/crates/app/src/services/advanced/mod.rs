@@ -5,12 +5,12 @@
 mod tests;
 
 use iot_core::drivers::input::{GestureEvent, InputEvent};
-use iot_core::ui::{Layout, Rect, Style, Ui};
+use iot_core::ui::{Layout, Style, Ui};
 
 use crate::shared::gesture::{self, GestureLayers};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
-use crate::shared::model::{Command, DeviceState, Effects};
+use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{AdvancedSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::source::GestureSource;
@@ -18,8 +18,8 @@ use crate::shared::ui::tag::Tag;
 use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{
-    Accordion, AppBar, Carousel, NavigationBar, Pager, PagerCard, Segmented, Stepper, Switch, Tabs,
-    carousel, dots, pager,
+    Accordion, AppBar, Carousel, CarouselState, NavigationBar, Pager, PagerCard, PagerState,
+    Segmented, Stepper, Switch, Tabs, carousel, dots, pager,
 };
 
 use super::{Descriptor, Repaint};
@@ -74,30 +74,34 @@ impl Tag for Action {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct AdvancedState {
+    nav: u8,
+    tab: u8,
+    segment: u8,
+    step: u8,
+    open: bool,
+    action: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdvancedPage {
     scroll: Scroller,
-    /// Milliseconds the carousel's current card has dwelt, carried across ticks.
-    dwell: u16,
-    /// The two strips' boxes, measured by the framework: a slide's turn is decided in `apply`.
-    pager_box: Option<Rect>,
-    carousel_box: Option<Rect>,
-    values: AdvancedSnapshot,
+    pager: PagerState,
+    carousel: CarouselState,
+    values: AdvancedState,
 }
 
 impl Default for AdvancedPage {
     fn default() -> Self {
         Self {
             scroll: Scroller::measured(<Self as super::LocalPage>::view),
-            dwell: 0,
-            pager_box: None,
-            carousel_box: None,
-            values: AdvancedSnapshot {
+            pager: PagerState::new(PAGER_COUNT, 1),
+            carousel: CarouselState::new(PAGER_COUNT, 1, DWELL_MS),
+            values: AdvancedState {
                 tab: 1,
                 open: true,
-                pager: 1,
-                carousel: 1,
-                ..AdvancedSnapshot::default()
+                ..AdvancedState::default()
             },
         }
     }
@@ -105,10 +109,23 @@ impl Default for AdvancedPage {
 
 impl AdvancedPage {
     fn snapshot(&self) -> AdvancedSnapshot {
-        let mut view = self.values;
-        view.area = self.scroll.view();
-        view.moving = self.scroll.moving();
-        view
+        let state = self.values;
+        AdvancedSnapshot {
+            area: self.scroll.view(),
+            moving: self.scroll.moving(),
+            nav: state.nav,
+            tab: state.tab,
+            segment: state.segment,
+            step: state.step,
+            open: state.open,
+            action: state.action,
+            pager: self.pager.index(),
+            drag: self.pager.drag(),
+            carousel: self.carousel.index(),
+            carousel_drag: self.carousel.drag(),
+            autoplay: self.carousel.autoplay(),
+            progress: self.carousel.progress(),
+        }
     }
 
     fn tap(&mut self, action: Action) {
@@ -125,23 +142,15 @@ impl AdvancedPage {
             Action::Seg1 => self.values.segment = 1,
             Action::Seg2 => self.values.segment = 2,
             Action::Step => self.values.step = (self.values.step + 1) % 3,
-            Action::Auto => {
-                self.values.autoplay = !self.values.autoplay;
-                self.dwell = 0;
-                self.values.progress = 0;
-            }
+            Action::Auto => self.carousel.toggle_autoplay(),
         }
     }
 
     fn tap_tag(&mut self, tag: u16, value: u16) {
         let card = u8::try_from(value).unwrap_or(u8::MAX);
         match tag {
-            pager::CARD if card < PAGER_COUNT => self.values.pager = card,
-            carousel::CARD if card < PAGER_COUNT => {
-                self.values.carousel = card;
-                self.dwell = 0;
-                self.values.progress = 0;
-            }
+            pager::CARD => self.pager.tap(card),
+            carousel::CARD => self.carousel.tap(card),
             _ => {
                 if let Some(action) = Action::from_tag(tag) {
                     self.tap(action);
@@ -151,41 +160,23 @@ impl AdvancedPage {
     }
 }
 
-impl super::Service for AdvancedPage {
-    fn apply(
-        &mut self,
-        intent: &BusinessIntent,
-        _state: &mut DeviceState,
-    ) -> (Option<Command>, Effects) {
-        let BusinessIntent::Gesture { intent, .. } = intent else {
-            return (None, Effects::default());
-        };
-        match *intent {
+impl super::Service for AdvancedPage {}
+
+impl AdvancedPage {
+    fn handle(&mut self, intent: GestureIntent) {
+        match intent {
             GestureIntent::Tap { tag, value } => self.tap_tag(tag, value),
-            GestureIntent::Slide { tag, dx, .. } if tag == pager::TAG => {
-                self.values.drag = dx;
-            }
-            GestureIntent::SlideEnd { tag, dx, .. } if tag == pager::TAG => {
-                if let Some(pager) = self.pager_box {
-                    self.values.pager = pager::turn(self.values.pager, PAGER_COUNT, pager, dx);
-                }
-                self.values.drag = 0;
-            }
+            GestureIntent::Slide { tag, dx, .. } if tag == pager::TAG => self.pager.slide(dx),
+            GestureIntent::SlideEnd { tag, dx, .. } if tag == pager::TAG => self.pager.release(dx),
             GestureIntent::Slide { tag, dx, .. } if tag == carousel::TAG => {
-                self.values.carousel_drag = dx;
+                self.carousel.slide(dx);
             }
             GestureIntent::SlideEnd { tag, dx, .. } if tag == carousel::TAG => {
-                if let Some(carousel) = self.carousel_box {
-                    self.values.carousel =
-                        pager::turn(self.values.carousel, PAGER_COUNT, carousel, dx);
-                }
-                self.values.carousel_drag = 0;
-                self.dwell = 0;
+                self.carousel.release(dx);
             }
             _ => {}
         }
-        self.scroll.apply(*intent);
-        (None, Effects::default())
+        self.scroll.apply(intent);
     }
 }
 
@@ -202,16 +193,14 @@ impl GestureSource for AdvancedPage {
         let (tag, value) = match hit.tag {
             dots::TAG => dots::dot_at(hit.rect, PAGER_COUNT, x, y)
                 .map(|index| (pager::CARD, u16::from(index)))?,
-            pager::TAG => pager::page_at(hit.rect, self.values.pager, PAGER_COUNT, x, y)
+            pager::TAG => self
+                .pager
+                .card_at(hit.rect, x, y)
                 .map(|index| (pager::CARD, u16::from(index)))?,
-            carousel::TAG => pager::page_at(
-                carousel::body(hit.rect),
-                self.values.carousel,
-                PAGER_COUNT,
-                x,
-                y,
-            )
-            .map(|index| (carousel::CARD, u16::from(index)))?,
+            carousel::TAG => self
+                .carousel
+                .card_at(hit.rect, x, y)
+                .map(|index| (carousel::CARD, u16::from(index)))?,
             _ => return gesture::action_tap::<Action>(target),
         };
         Some(GestureIntent::Tap { tag, value })
@@ -224,22 +213,24 @@ impl super::LocalPage for AdvancedPage {
     fn bind(
         &mut self,
         op: &InputIntent,
-        state: &DeviceState,
+        _state: &DeviceState,
         layout: &Layout,
     ) -> Option<BusinessIntent> {
-        GestureLayers::route(
-            self,
-            op,
-            &Target::new(layout, &op.event),
-            state.page().code(),
-            Some(&self.scroll),
-        )
+        let target = Target::new(layout, &op.event);
+        if let Some(intent) = GestureLayers::sample(self, op, &target, Some(&self.scroll)) {
+            self.handle(intent);
+        }
+        None
     }
 
     fn remeasure(&mut self, layout: &Layout) {
         self.scroll.remeasure(layout);
-        self.pager_box = layout.rect(pager::TAG);
-        self.carousel_box = layout.rect(carousel::TAG);
+        if let Some(rect) = layout.rect(pager::TAG) {
+            self.pager.measure(rect);
+        }
+        if let Some(rect) = layout.rect(carousel::TAG) {
+            self.carousel.measure(rect);
+        }
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -259,23 +250,13 @@ impl super::LocalPage for AdvancedPage {
 
     fn tick(&mut self, step_ms: u16) {
         self.scroll.tick(step_ms);
-        if !self.values.autoplay {
-            return;
-        }
-        self.dwell = self.dwell.saturating_add(step_ms);
-        while self.dwell >= DWELL_MS {
-            self.dwell -= DWELL_MS;
-            self.values.carousel = (self.values.carousel + 1) % PAGER_COUNT;
-        }
-        self.values.progress = (u32::from(self.dwell) * 100 / u32::from(DWELL_MS)) as u8;
+        self.carousel.tick(step_ms);
     }
 
     fn on_hide(&mut self) {
         self.scroll.reset();
-        self.values.drag = 0;
-        self.values.carousel_drag = 0;
-        self.dwell = 0;
-        self.values.progress = 0;
+        self.pager.reset();
+        self.carousel.reset();
     }
 }
 

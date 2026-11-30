@@ -5,19 +5,19 @@
 mod tests;
 
 use iot_core::drivers::input::{GestureEvent, InputEvent};
-use iot_core::ui::{Layout, Rect, Style, Ui};
+use iot_core::ui::{Layout, Style, Ui};
 
 use crate::shared::gesture::GestureLayers;
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
-use crate::shared::model::{Command, DeviceState, Effects};
+use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, RecordsSnapshot};
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{
-    Heatmap, ReorderableList, Timeline, TimelineEntry, TreeRow, TreeView, heatmap,
+    Heatmap, ReorderState, ReorderableList, Timeline, TimelineEntry, TreeRow, TreeView, heatmap,
     reorderable_list, timeline, tree_view,
 };
 
@@ -52,41 +52,56 @@ const LIST_DETAIL: [Msg; LIST_ROWS] = [
     Msg::Detail,
 ];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RecordsState {
+    tree: Option<u8>,
+    entry: Option<u8>,
+    cell: Option<u16>,
+    seed: u16,
+}
+
+impl Default for RecordsState {
+    fn default() -> Self {
+        Self {
+            tree: None,
+            entry: None,
+            cell: None,
+            seed: 7,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordsPage {
     scroll: Scroller,
-    /// The finger holding a reorder handle.
-    drag: Option<u8>,
-    /// The list's box, measured by the framework: a dragged row is read off it in `apply`.
-    list: Option<Rect>,
-    values: RecordsSnapshot,
+    reorder: ReorderState<LIST_ROWS>,
+    values: RecordsState,
 }
 
 impl Default for RecordsPage {
     fn default() -> Self {
         Self {
             scroll: Scroller::measured(<Self as super::LocalPage>::view),
-            drag: None,
-            list: None,
-            values: RecordsSnapshot::default(),
+            reorder: ReorderState::default(),
+            values: RecordsState::default(),
         }
     }
 }
 
 impl RecordsPage {
     fn snapshot(&self) -> RecordsSnapshot {
-        let mut view = self.values;
-        view.area = self.scroll.view();
-        view.moving = self.scroll.moving();
-        view
-    }
-
-    fn target_at(&self, y: u16) -> u8 {
-        let Some(list) = self.list else {
-            return 0;
-        };
-        let row = (i32::from(y) - list.y) / i32::from(reorderable_list::ROW_H);
-        row.clamp(0, LIST_ROWS as i32 - 1) as u8
+        let state = self.values;
+        RecordsSnapshot {
+            area: self.scroll.view(),
+            moving: self.scroll.moving(),
+            tree: state.tree,
+            entry: state.entry,
+            cell: state.cell,
+            order: self.reorder.order(),
+            lifted: self.reorder.lifted(),
+            target: self.reorder.target(),
+            seed: state.seed,
+        }
     }
 
     fn tap_tag(&mut self, tag: u16, value: u16) {
@@ -101,65 +116,42 @@ impl RecordsPage {
             _ => {}
         }
     }
-
-    fn finish_reorder(&mut self) {
-        if let (Some(from), Some(to)) = (self.values.lifted, self.values.target) {
-            let from = usize::from(from).min(LIST_ROWS - 1);
-            let to = usize::from(to).min(LIST_ROWS - 1);
-            if from < to {
-                self.values.order[from..=to].rotate_left(1);
-            } else if to < from {
-                self.values.order[to..=from].rotate_right(1);
-            }
-        }
-        self.drag = None;
-        self.values.lifted = None;
-        self.values.target = None;
-    }
 }
 
-impl super::Service for RecordsPage {
-    fn apply(
-        &mut self,
-        intent: &BusinessIntent,
-        _state: &mut DeviceState,
-    ) -> (Option<Command>, Effects) {
-        let BusinessIntent::Gesture { intent, .. } = intent else {
-            return (None, Effects::default());
-        };
-        match *intent {
+impl super::Service for RecordsPage {}
+
+impl RecordsPage {
+    fn handle(&mut self, intent: GestureIntent) {
+        match intent {
             GestureIntent::Tap { tag, value } => {
-                if self.drag.is_some() {
-                    self.finish_reorder();
+                if self.reorder.lifted().is_some() {
+                    self.reorder.release();
                 } else {
                     self.tap_tag(tag, value);
                 }
             }
             GestureIntent::Press { id, tag, value, .. } if tag == reorderable_list::TAG => {
                 let row = u8::try_from(value).unwrap_or(0).min(LIST_ROWS as u8 - 1);
-                self.drag = Some(id);
-                self.values.lifted = Some(row);
-                self.values.target = Some(row);
+                self.reorder.press(id, row);
             }
-            GestureIntent::Drag { id, y, .. } if self.drag == Some(id) => {
-                self.values.target = Some(self.target_at(y));
+            GestureIntent::Drag { id, y, .. } if self.reorder.holding(id) => {
+                self.reorder.drag(id, i32::from(y));
             }
             _ => {}
         }
-        self.scroll.apply(*intent);
-        (None, Effects::default())
+        self.scroll.apply(intent);
     }
 }
 
 impl GestureSource for RecordsPage {
     fn captured(&self, id: u8) -> bool {
-        self.drag == Some(id)
+        self.reorder.holding(id)
     }
 
     fn held(&self, op: &InputIntent, _target: &Target) -> Option<GestureIntent> {
         match op.event {
             InputEvent::Gesture(GestureEvent::Drag { id, x, y, at_ms })
-                if self.drag == Some(id) =>
+                if self.reorder.holding(id) =>
             {
                 Some(GestureIntent::Drag {
                     id,
@@ -173,7 +165,7 @@ impl GestureSource for RecordsPage {
                 GestureEvent::Tap { id, .. }
                 | GestureEvent::Swipe { id, .. }
                 | GestureEvent::LongPress { id, .. },
-            ) if self.drag == Some(id) => Some(GestureIntent::Tap {
+            ) if self.reorder.holding(id) => Some(GestureIntent::Tap {
                 tag: reorderable_list::TAG,
                 value: 0,
             }),
@@ -220,21 +212,21 @@ impl super::LocalPage for RecordsPage {
     fn bind(
         &mut self,
         op: &InputIntent,
-        state: &DeviceState,
+        _state: &DeviceState,
         layout: &Layout,
     ) -> Option<BusinessIntent> {
-        GestureLayers::route(
-            self,
-            op,
-            &Target::new(layout, &op.event),
-            state.page().code(),
-            Some(&self.scroll),
-        )
+        let target = Target::new(layout, &op.event);
+        if let Some(intent) = GestureLayers::sample(self, op, &target, Some(&self.scroll)) {
+            self.handle(intent);
+        }
+        None
     }
 
     fn remeasure(&mut self, layout: &Layout) {
         self.scroll.remeasure(layout);
-        self.list = layout.rect(reorderable_list::TAG);
+        if let Some(list) = layout.rect(reorderable_list::TAG) {
+            self.reorder.measure(list);
+        }
     }
 
     fn tick(&mut self, step_ms: u16) {
@@ -258,9 +250,7 @@ impl super::LocalPage for RecordsPage {
 
     fn on_hide(&mut self) {
         self.scroll.reset();
-        self.drag = None;
-        self.values.lifted = None;
-        self.values.target = None;
+        self.reorder.close();
     }
 }
 

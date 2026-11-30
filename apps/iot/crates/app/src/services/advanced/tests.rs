@@ -1,5 +1,5 @@
 use super::*;
-use crate::services::{LocalPage, Service};
+use crate::services::LocalPage;
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
 use alloc::vec::Vec;
@@ -19,13 +19,8 @@ fn tap_tag(page: &mut AdvancedPage, tag: u16) {
 }
 
 fn tap_value(page: &mut AdvancedPage, tag: u16, value: u16) {
-    let mut state = DeviceState::default();
-    let intent = BusinessIntent::Gesture {
-        wire: PageId::Advanced.code(),
-        intent: GestureIntent::Tap { tag, value },
-    };
     page.remeasure(&layout(page));
-    page.apply(&intent, &mut state);
+    page.handle(GestureIntent::Tap { tag, value });
 }
 
 #[test]
@@ -108,11 +103,11 @@ fn a_tap_changes_the_control_it_lands_on() {
 #[test]
 fn the_dots_and_the_pager_share_one_index() {
     let mut page = AdvancedPage::default();
-    assert_eq!(page.values.pager, 1);
+    assert_eq!(page.pager.index(), 1);
     tap_value(&mut page, pager::CARD, 2);
-    assert_eq!(page.values.pager, 2);
+    assert_eq!(page.pager.index(), 2);
     tap_value(&mut page, pager::CARD, 0);
-    assert_eq!(page.values.pager, 0, "the left peek picks card 0");
+    assert_eq!(page.pager.index(), 0, "the left peek picks card 0");
 }
 
 fn send(page: &mut AdvancedPage, event: GestureEvent) {
@@ -120,21 +115,9 @@ fn send(page: &mut AdvancedPage, event: GestureEvent) {
         source: 0,
         event: InputEvent::Gesture(event),
     };
-    let mut state = DeviceState::default();
     let layout = layout(page);
-    if let Some(bound) = page.bind(&op, &state, &layout) {
-        let BusinessIntent::Gesture { intent, .. } = bound else {
-            panic!("not a gesture intent")
-        };
-        page.remeasure(&layout);
-        page.apply(
-            &BusinessIntent::Gesture {
-                wire: PageId::Advanced.code(),
-                intent,
-            },
-            &mut state,
-        );
-    }
+    page.bind(&op, &DeviceState::default(), &layout);
+    page.remeasure(&layout);
 }
 
 /// The lift after a drag arrives as a tap; the pager must let the arena answer it.
@@ -150,7 +133,7 @@ fn a_dragged_lift_turns_no_card_and_the_next_drag_still_scrolls() {
     let x = pager.x + (pager.w - card) / 2 + card / 2;
     let y = pager.y + pager.h / 2;
     let (x, y) = (u16::try_from(x).unwrap(), u16::try_from(y).unwrap());
-    let index = page.values.pager;
+    let index = page.pager.index();
     send(&mut page, GestureEvent::Press { id: 0, x, y });
     send(
         &mut page,
@@ -171,7 +154,7 @@ fn a_dragged_lift_turns_no_card_and_the_next_drag_still_scrolls() {
             at_ms: 40,
         },
     );
-    assert_eq!(page.values.pager, index, "a lift turns no page");
+    assert_eq!(page.pager.index(), index, "a lift turns no page");
     assert!(!page.scroll.dragging(), "the arena let the finger go");
     let moved = page.scroll.area().offset;
     send(
@@ -208,32 +191,27 @@ fn a_tap_on_a_peeking_card_picks_that_card() {
     let x = u16::try_from(origin + step + 4).unwrap();
     let y = u16::try_from(pager.y + pager.h / 2).unwrap();
     let layout = layout(&page);
-    let intent = page
-        .bind(
-            &InputIntent {
-                source: 0,
-                event: InputEvent::Gesture(GestureEvent::Tap {
-                    id: 0,
-                    x,
-                    y,
-                    held_ms: 0,
-                    at_ms: 0,
-                }),
-            },
-            &DeviceState::default(),
-            &layout,
-        )
-        .expect("the card takes the tap");
-    let mut state = DeviceState::default();
+    page.bind(
+        &InputIntent {
+            source: 0,
+            event: InputEvent::Gesture(GestureEvent::Tap {
+                id: 0,
+                x,
+                y,
+                held_ms: 0,
+                at_ms: 0,
+            }),
+        },
+        &DeviceState::default(),
+        &layout,
+    );
     page.remeasure(&layout);
-    page.apply(&intent, &mut state);
-    assert_eq!(page.values.pager, 2, "the right peek is the next card");
+    assert_eq!(page.pager.index(), 2, "the right peek is the next card");
 }
 
 #[test]
 fn a_slide_turns_the_pager_by_its_release_travel() {
     let mut page = AdvancedPage::default();
-    let mut state = DeviceState::default();
     let layout = layout(&page);
     for intent in [
         GestureIntent::Press {
@@ -255,16 +233,10 @@ fn a_slide_turns_the_pager_by_its_release_travel() {
         },
     ] {
         page.remeasure(&layout);
-        page.apply(
-            &BusinessIntent::Gesture {
-                wire: PageId::Advanced.code(),
-                intent,
-            },
-            &mut state,
-        );
+        page.handle(intent);
     }
-    assert_eq!(page.values.pager, 2, "a left drag advances one card");
-    assert_eq!(page.values.drag, 0, "the release snaps");
+    assert_eq!(page.pager.index(), 2, "a left drag advances one card");
+    assert_eq!(page.pager.drag(), 0, "the release snaps");
 }
 
 #[test]
@@ -281,53 +253,48 @@ fn every_dot_is_touch_wide_and_picks_its_own_card() {
     let x = u16::try_from(left).unwrap();
     let y = u16::try_from(strip.y + strip.h / 2).unwrap();
     let layout = layout(&page);
-    let intent = page
-        .bind(
-            &InputIntent {
-                source: 0,
-                event: InputEvent::Gesture(GestureEvent::Tap {
-                    id: 0,
-                    x,
-                    y,
-                    held_ms: 0,
-                    at_ms: 0,
-                }),
-            },
-            &DeviceState::default(),
-            &layout,
-        )
-        .expect("the first dot takes the tap");
-    let mut state = DeviceState::default();
+    page.bind(
+        &InputIntent {
+            source: 0,
+            event: InputEvent::Gesture(GestureEvent::Tap {
+                id: 0,
+                x,
+                y,
+                held_ms: 0,
+                at_ms: 0,
+            }),
+        },
+        &DeviceState::default(),
+        &layout,
+    );
     page.remeasure(&layout);
-    page.apply(&intent, &mut state);
-    assert_eq!(page.values.pager, 0);
+    assert_eq!(page.pager.index(), 0);
 }
 
 #[test]
 fn the_auto_switch_turns_the_carousel_on_its_own_clock() {
     let mut page = AdvancedPage::default();
-    assert!(!page.values.autoplay, "a carousel waits for a finger");
+    assert!(!page.carousel.autoplay(), "a carousel waits for a finger");
     page.tick(1_000);
-    assert_eq!(page.values.carousel, 1, "a still carousel does not turn");
+    assert_eq!(page.carousel.index(), 1, "a still carousel does not turn");
     tap(&mut page, Action::Auto);
-    assert!(page.values.autoplay);
+    assert!(page.carousel.autoplay());
     page.tick(1_000);
-    assert_eq!(page.values.carousel, 1, "half the dwell is not a turn");
-    assert_eq!(page.values.progress, 50);
+    assert_eq!(page.carousel.index(), 1, "half the dwell is not a turn");
+    assert_eq!(page.carousel.progress(), 50);
     page.tick(1_000);
-    assert_eq!(page.values.carousel, 2, "the dwell turns one card");
-    assert_eq!(page.values.progress, 0);
+    assert_eq!(page.carousel.index(), 2, "the dwell turns one card");
+    assert_eq!(page.carousel.progress(), 0);
     page.tick(2_000);
-    assert_eq!(page.values.carousel, 0, "and wraps");
+    assert_eq!(page.carousel.index(), 0, "and wraps");
     tap(&mut page, Action::Auto);
     page.tick(1_000);
-    assert_eq!(page.values.progress, 0, "the switch stops the clock");
+    assert_eq!(page.carousel.progress(), 0, "the switch stops the clock");
 }
 
 #[test]
 fn a_swipe_turns_the_carousel_and_restarts_its_dwell() {
     let mut page = AdvancedPage::default();
-    let mut state = DeviceState::default();
     let layout = layout(&page);
     for intent in [
         GestureIntent::Press {
@@ -349,17 +316,11 @@ fn a_swipe_turns_the_carousel_and_restarts_its_dwell() {
         },
     ] {
         page.remeasure(&layout);
-        page.apply(
-            &BusinessIntent::Gesture {
-                wire: PageId::Advanced.code(),
-                intent,
-            },
-            &mut state,
-        );
+        page.handle(intent);
     }
-    assert_eq!(page.values.carousel, 2, "a left drag advances one card");
-    assert_eq!(page.values.carousel_drag, 0, "the release snaps");
-    assert_eq!(page.values.progress, 0);
+    assert_eq!(page.carousel.index(), 2, "a left drag advances one card");
+    assert_eq!(page.carousel.drag(), 0, "the release snaps");
+    assert_eq!(page.carousel.progress(), 0);
 }
 
 #[test]
@@ -376,27 +337,23 @@ fn a_tap_on_a_carousel_card_picks_it_without_moving_the_pager() {
     let x = u16::try_from(origin + step + 4).unwrap();
     let y = u16::try_from(carousel.y + carousel.h / 2).unwrap();
     let layout = layout(&page);
-    let intent = page
-        .bind(
-            &InputIntent {
-                source: 0,
-                event: InputEvent::Gesture(GestureEvent::Tap {
-                    id: 0,
-                    x,
-                    y,
-                    held_ms: 0,
-                    at_ms: 0,
-                }),
-            },
-            &DeviceState::default(),
-            &layout,
-        )
-        .expect("the card takes the tap");
-    let mut state = DeviceState::default();
+    page.bind(
+        &InputIntent {
+            source: 0,
+            event: InputEvent::Gesture(GestureEvent::Tap {
+                id: 0,
+                x,
+                y,
+                held_ms: 0,
+                at_ms: 0,
+            }),
+        },
+        &DeviceState::default(),
+        &layout,
+    );
     page.remeasure(&layout);
-    page.apply(&intent, &mut state);
-    assert_eq!(page.values.carousel, 2, "the right peek is the next card");
-    assert_eq!(page.values.pager, 1, "the pager above keeps its own card");
+    assert_eq!(page.carousel.index(), 2, "the right peek is the next card");
+    assert_eq!(page.pager.index(), 1, "the pager above keeps its own card");
 }
 
 #[test]
@@ -413,7 +370,7 @@ fn the_dwell_bar_is_not_a_card() {
     let x = u16::try_from(origin + step + 4).unwrap();
     let y = u16::try_from(carousel.bottom() - 2).unwrap();
     let layout = layout(&page);
-    if let Some(intent) = page.bind(
+    page.bind(
         &InputIntent {
             source: 0,
             event: InputEvent::Gesture(GestureEvent::Tap {
@@ -426,11 +383,9 @@ fn the_dwell_bar_is_not_a_card() {
         },
         &DeviceState::default(),
         &layout,
-    ) {
-        page.remeasure(&layout);
-        page.apply(&intent, &mut DeviceState::default());
-    }
-    assert_eq!(page.values.carousel, 1, "the bar is decoration");
+    );
+    page.remeasure(&layout);
+    assert_eq!(page.carousel.index(), 1, "the bar is decoration");
 }
 
 #[test]

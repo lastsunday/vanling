@@ -297,7 +297,7 @@ impl HostLight {
     fn consume(&mut self, frame: &FrameSnapshot) {
         self.page = Some(frame.page);
         PAGES.lock().unwrap().push(frame.page);
-        if frame.glow == GlowScope::Everywhere {
+        if frame.glow.scope == GlowScope::Everywhere {
             GLOW_ALL.store(true, Ordering::SeqCst);
         }
         if frame.page != PageId::Lighting && frame.glass_breath.is_some() {

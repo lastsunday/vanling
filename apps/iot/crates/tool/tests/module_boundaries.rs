@@ -506,22 +506,28 @@ fn the_gesture_pages_are_the_six_demos() {
     );
 }
 
-/// A page that advances its own controls in `bind` settles records in `apply`, nothing else.
+/// The Menu's demo pages are UI examples: their verbs settle in `bind`, and `apply` is empty.
 #[test]
-fn the_planner_settles_records_without_reading_the_gesture() {
-    let (_, _, text) = service_sources()
-        .into_iter()
-        .find(|(_, name, _)| name == "planner")
-        .expect("the planner page is a service");
-    let text = without_comments(&without_tests(&text));
-    let start = text
-        .find("impl super::Service for PlannerPage")
-        .expect("the planner answers its own group");
-    let body = &text[start..start + item_end(&text[start..]).expect("an impl has a body")];
-    for needle in ["GestureIntent", "tag", "rect", "value"] {
+fn the_section_ui_demos_leave_apply_empty() {
+    const DEMOS: [&str; 9] = [
+        "advanced", "planner", "records", "feedback", "extended", "data", "widgets", "list", "text",
+    ];
+    for (path, name, text) in service_sources() {
+        if !DEMOS.contains(&name.as_str()) {
+            continue;
+        }
+        let text = without_comments(&without_tests(&text));
+        let start = text
+            .find("impl super::Service for")
+            .unwrap_or_else(|| panic!("{} declares a Service", path.display()));
+        let end = start + item_end(&text[start..]).expect("an impl has a body");
+        let body = &text[start..end];
+        let open = body.find('{').expect("an impl has a body");
+        let inner = body[open + 1..body.rfind('}').expect("an impl closes")].trim();
         assert!(
-            !body.contains(needle),
-            "the planner's apply names {needle}; its input stage belongs in bind"
+            inner.is_empty(),
+            "{}: the demo's apply is not empty: {inner}",
+            path.display()
         );
     }
 }

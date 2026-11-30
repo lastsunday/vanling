@@ -1,5 +1,5 @@
 use super::*;
-use crate::services::{LocalPage, Service};
+use crate::services::LocalPage;
 use crate::shared::i18n::Lang;
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
@@ -12,13 +12,8 @@ fn layout(page: &RecordsPage) -> Layout {
 }
 
 fn tap(page: &mut RecordsPage, tag: u16, value: u16) {
-    let mut state = DeviceState::default();
-    let intent = BusinessIntent::Gesture {
-        wire: PageId::Records.code(),
-        intent: GestureIntent::Tap { tag, value },
-    };
     page.remeasure(&layout(page));
-    page.apply(&intent, &mut state);
+    page.handle(GestureIntent::Tap { tag, value });
 }
 
 fn send(page: &mut RecordsPage, event: GestureEvent) {
@@ -26,12 +21,9 @@ fn send(page: &mut RecordsPage, event: GestureEvent) {
         source: 0,
         event: InputEvent::Gesture(event),
     };
-    let mut state = DeviceState::default();
     let layout = layout(page);
-    if let Some(bound) = page.bind(&op, &state, &layout) {
-        page.remeasure(&layout);
-        page.apply(&bound, &mut state);
-    }
+    page.bind(&op, &DeviceState::default(), &layout);
+    page.remeasure(&layout);
 }
 
 #[test]
@@ -113,7 +105,7 @@ fn a_handle_drag_moves_a_row_both_ways() {
             y: row_y(0),
         },
     );
-    assert_eq!(page.values.lifted, Some(0));
+    assert_eq!(page.reorder.lifted(), Some(0));
     send(
         &mut page,
         GestureEvent::Drag {
@@ -123,7 +115,7 @@ fn a_handle_drag_moves_a_row_both_ways() {
             at_ms: 20,
         },
     );
-    assert_eq!(page.values.target, Some(3));
+    assert_eq!(page.reorder.target(), Some(3));
     send(
         &mut page,
         GestureEvent::Tap {
@@ -134,8 +126,8 @@ fn a_handle_drag_moves_a_row_both_ways() {
             at_ms: 40,
         },
     );
-    assert_eq!(page.values.order, [1, 2, 3, 0, 4], "row 0 moved down");
-    assert_eq!(page.values.lifted, None);
+    assert_eq!(page.reorder.order(), [1, 2, 3, 0, 4], "row 0 moved down");
+    assert_eq!(page.reorder.lifted(), None);
 
     send(
         &mut page,
@@ -164,7 +156,7 @@ fn a_handle_drag_moves_a_row_both_ways() {
             at_ms: 40,
         },
     );
-    assert_eq!(page.values.order, [1, 4, 2, 3, 0], "row 4 moved up");
+    assert_eq!(page.reorder.order(), [1, 4, 2, 3, 0], "row 4 moved up");
 }
 
 #[test]
@@ -185,7 +177,7 @@ fn a_drag_off_the_handle_still_scrolls() {
         },
     );
     assert!(page.scroll.area().offset > 0, "the label side scrolls");
-    assert_eq!(page.values.lifted, None);
+    assert_eq!(page.reorder.lifted(), None);
 }
 
 #[test]

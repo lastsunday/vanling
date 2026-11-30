@@ -10,12 +10,12 @@ use iot_core::ui::{Layout, Style, Ui};
 use super::{Descriptor, Repaint};
 use crate::shared::gesture::{self, GestureLayers};
 use crate::shared::i18n::Msg;
-use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent, Key};
-use crate::shared::model::{Command, DeviceState, Effects};
+use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
+use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::scroll::{REPAINT_MS, Scroller};
 use crate::shared::snapshot::{ExtendedSnapshot, FrameSnapshot, PageSnapshot};
-use crate::shared::ui::keyboard;
+use crate::shared::ui::keyboard::{self, FIELD_BYTES};
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
@@ -56,36 +56,53 @@ impl Tag for Action {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct ExtendedState {
+    chips: u8,
+    form_error: bool,
+    number: u16,
+    key: Option<u8>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtendedPage {
     scroll: Scroller,
-    values: ExtendedSnapshot,
+    values: ExtendedState,
+    field: keyboard::Field<FIELD_BYTES>,
 }
 
 impl Default for ExtendedPage {
     fn default() -> Self {
         Self {
             scroll: Scroller::measured(<Self as super::LocalPage>::view),
-            values: ExtendedSnapshot {
+            values: ExtendedState {
                 chips: 1,
                 number: 3,
-                ..ExtendedSnapshot::default()
+                ..ExtendedState::default()
             },
+            field: keyboard::Field::default(),
         }
     }
 }
 
 impl ExtendedPage {
     fn snapshot(&self) -> ExtendedSnapshot {
-        let mut view = self.values;
-        view.area = self.scroll.view();
-        view.moving = self.scroll.moving();
-        view
+        let state = self.values;
+        ExtendedSnapshot {
+            area: self.scroll.view(),
+            moving: self.scroll.moving(),
+            focus: self.field.focused(),
+            chips: state.chips,
+            form_error: state.form_error,
+            number: state.number,
+            key: state.key,
+            text: self.field.text(),
+        }
     }
 
     fn tap(&mut self, action: Action) {
         match action {
-            Action::Search => self.values.focus = !self.values.focus,
+            Action::Search => self.field.toggle(),
             Action::Chip0 => self.values.chips ^= 1,
             Action::Chip1 => self.values.chips ^= 2,
             Action::Chip2 => self.values.chips ^= 4,
@@ -96,51 +113,36 @@ impl ExtendedPage {
     }
 }
 
-impl super::Service for ExtendedPage {
-    fn apply(
-        &mut self,
-        intent: &BusinessIntent,
-        _state: &mut DeviceState,
-    ) -> (Option<Command>, Effects) {
-        let BusinessIntent::Gesture { intent, .. } = intent else {
-            return (None, Effects::default());
-        };
-        match *intent {
+impl super::Service for ExtendedPage {}
+
+impl ExtendedPage {
+    fn handle(&mut self, intent: GestureIntent) {
+        match intent {
             GestureIntent::Tap { tag, .. } => {
                 if let Some(action) = Action::from_tag(tag) {
                     self.tap(action);
                 }
             }
-            GestureIntent::Key { key, at_ms } => {
-                if key == Key::Cancel {
-                    self.values.focus = false;
-                } else {
-                    self.values.text.edit(key, at_ms);
-                }
-            }
+            GestureIntent::Key { key, at_ms } => self.field.key(key, at_ms),
             GestureIntent::Pad { cell } => self.values.key = Some(cell),
             _ => {}
         }
-        self.scroll.apply(*intent);
-        (None, Effects::default())
+        self.scroll.apply(intent);
     }
 }
 
 impl GestureSource for ExtendedPage {
     fn overlay(&self) -> bool {
-        self.values.focus
+        self.field.focused()
     }
 
     fn modal(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
         let InputEvent::Gesture(GestureEvent::Tap { x, y, at_ms, .. }) = op.event else {
             return None;
         };
-        let key = keyboard::key_at(
-            target.rect(keyboard::TAG)?,
-            i32::from(x),
-            i32::from(y),
-            self.values.text.layer(),
-        )?;
+        let key = self
+            .field
+            .key_at(target.rect(keyboard::TAG)?, i32::from(x), i32::from(y))?;
         Some(GestureIntent::Key { key, at_ms })
     }
 
@@ -165,16 +167,14 @@ impl super::LocalPage for ExtendedPage {
     fn bind(
         &mut self,
         op: &InputIntent,
-        state: &DeviceState,
+        _state: &DeviceState,
         layout: &Layout,
     ) -> Option<BusinessIntent> {
-        GestureLayers::route(
-            self,
-            op,
-            &Target::new(layout, &op.event),
-            state.page().code(),
-            Some(&self.scroll),
-        )
+        let target = Target::new(layout, &op.event);
+        if let Some(intent) = GestureLayers::sample(self, op, &target, Some(&self.scroll)) {
+            self.handle(intent);
+        }
+        None
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -202,7 +202,7 @@ impl super::LocalPage for ExtendedPage {
 
     fn on_hide(&mut self) {
         self.scroll.reset();
-        self.values.focus = false;
+        self.field.blur();
     }
 }
 

@@ -1,5 +1,5 @@
 use super::*;
-use crate::services::{LocalPage, Service};
+use crate::services::LocalPage;
 use crate::shared::i18n::Lang;
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
@@ -17,13 +17,8 @@ fn tap(page: &mut DataPage, tag: u16) {
 }
 
 fn tap_value(page: &mut DataPage, tag: u16, value: u16) {
-    let mut state = DeviceState::default();
-    let intent = BusinessIntent::Gesture {
-        wire: PageId::Data.code(),
-        intent: GestureIntent::Tap { tag, value },
-    };
     page.remeasure(&layout(page));
-    page.apply(&intent, &mut state);
+    page.handle(GestureIntent::Tap { tag, value });
 }
 
 #[test]
@@ -244,15 +239,8 @@ fn the_dial_cycles_back_to_zero_after_a_full_sweep() {
 }
 
 fn apply(page: &mut DataPage, intent: GestureIntent) {
-    let mut state = DeviceState::default();
     page.remeasure(&layout(page));
-    page.apply(
-        &BusinessIntent::Gesture {
-            wire: PageId::Data.code(),
-            intent,
-        },
-        &mut state,
-    );
+    page.handle(intent);
 }
 
 #[test]
@@ -266,7 +254,7 @@ fn a_horizontal_slide_unveils_the_row_and_lets_it_snap_back() {
             dx: -50,
         },
     );
-    assert_eq!(page.values.reveal, 50);
+    assert_eq!(page.reveal.offset(), 50);
     apply(
         &mut page,
         GestureIntent::SlideEnd {
@@ -275,7 +263,7 @@ fn a_horizontal_slide_unveils_the_row_and_lets_it_snap_back() {
             dx: -50,
         },
     );
-    assert_eq!(page.values.reveal, REVEAL_MAX);
+    assert_eq!(page.reveal.offset(), REVEAL_MAX);
     apply(
         &mut page,
         GestureIntent::SlideEnd {
@@ -284,7 +272,7 @@ fn a_horizontal_slide_unveils_the_row_and_lets_it_snap_back() {
             dx: -10,
         },
     );
-    assert_eq!(page.values.reveal, 0, "a short release snaps back");
+    assert_eq!(page.reveal.offset(), 0, "a short release snaps back");
 }
 
 #[test]
@@ -385,21 +373,9 @@ fn send(page: &mut DataPage, event: GestureEvent) {
         source: 0,
         event: InputEvent::Gesture(event),
     };
-    let mut state = DeviceState::default();
     let layout = layout(page);
-    if let Some(bound) = page.bind(&op, &state, &layout) {
-        let BusinessIntent::Gesture { intent, .. } = bound else {
-            panic!("not a gesture intent")
-        };
-        page.remeasure(&layout);
-        page.apply(
-            &BusinessIntent::Gesture {
-                wire: PageId::Data.code(),
-                intent,
-            },
-            &mut state,
-        );
-    }
+    page.bind(&op, &DeviceState::default(), &layout);
+    page.remeasure(&layout);
 }
 
 #[test]

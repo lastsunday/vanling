@@ -73,7 +73,7 @@ Flutter 的组件树每行一个 Widget，这里不行：`Ui` 在栈上，一帧
 
 状态层用半透明覆盖：`Color::rgba(..., 0x40)` 交给 `Canvas` 做 source-over，不引入主题引擎。
 
-不做双向绑定（Slint/QML 的 `<=>`）。Flutter 的 `TextEditingController` 也是 controller 加重建，不是绑定；这里快照是 `Copy`、`view` 是纯函数，加监听器会把“重绘由快照 diff 决定”变成“谁 notify 谁重绘”。需要编辑态的地方用 controller：`ui::scroll::ScrollState`、`ui::keyboard::Text`。
+不做双向绑定（Slint/QML 的 `<=>`）。Flutter 的 `TextEditingController` 也是 controller 加重建，不是绑定；这里快照是 `Copy`、`view` 是纯函数，加监听器会把“重绘由快照 diff 决定”变成“谁 notify 谁重绘”。需要编辑态的地方用 controller：`ui::scroll::ScrollState`、`ui::keyboard::{Text, Field}`、`widgets::{PagerState, CarouselState, ReorderState, Reveal}`。
 
 ## 主题与调色板
 
@@ -218,7 +218,7 @@ pub enum Slot<'a> {
 | `Lighting` | 灯效页：范围三选一（关闭 / 本页 / 所有页）、样式三行四格（常亮 / 呼吸 / 变色 / 极光；烛光 / 脉冲 / 心跳 / 闪电；星光 / 频闪 / 警灯 / 求救）、周期 / 色相 / 最亮三个滑块，另有一行独立背光（0 即全黑）；页底说明随样式换，常亮时周期禁用。整页强制深色 |
 | `Headless` | 无屏板（C6）的落地页：没有画布，只有灯珠与按钮；单击换灯效（12 档后接关）、长按调亮度（30/50/70/90/100% 后接关，暗灯长按回到首档）、双击换颜色、三击加亮度（多击默认关闭，运行时开启才生效），开机时按住越过 splash 进配网；不进菜单，也不占 `PageId::ALL` |
 
-六个画廊的每个样例都带一行说明（`page::caption`）：名字加这个样例怎么动，例如 `TABLE / TAP A ROW`，中英各一份 `Msg`。`Advanced` / `Extended` 原先的分区词因此删掉——说明行已经报了名字；`Data` 的浮层一带仍用 `page::section`（一条线加名字）隔开。说明行是 muted 的 `nowrap`，不带 tag，点了不动。
+九个 `SectionUi` 示例页（`Advanced` / `Planner` / `Records` / `Feedback` / `Extended` / `Data` / `Widgets` / `List` / `Text`）是纯 UI 例子：页面在自己的 `bind` 里消费动词、把记录留在页模块，`impl Service` 为空，`apply` 不接页面手势。六个画廊的每个样例都带一行说明（`page::caption`）：名字加这个样例怎么动，例如 `TABLE / TAP A ROW`，中英各一份 `Msg`。`Advanced` / `Extended` 原先的分区词因此删掉——说明行已经报了名字；`Data` 的浮层一带仍用 `page::section`（一条线加名字）隔开。说明行是 muted 的 `nowrap`，不带 tag，点了不动。
 
 `Menu` 的按钮区放进 `page::scroller`：按钮 98×44、间距 6，三列正好占满内容宽。每个按钮带 `PageId::code() + 1` 的 tag；tag 与矩形由框架发布的 `Layout` 给出，点击按 `layout.at` 反查，再上报 `MenuIntent::Choose { page }`，由 `Services::apply` 转成导航。命中不重算网格常量，也不自己加滚动偏移。一次点击在线上是 `Press` 后跟 `Tap`：按钮区只在 `Drag` 才认领拖动，`Press` 只停住滑行，否则点击会被当成拖动、导航丢掉。板子不支持的页仍列出，只是 `State::DISABLED`，点击不导航。无屏的板子启动落在 `Headless`；有屏时请求 `Headless` 退回 `Input`，`DeviceState::landed_on` 用 `surface_roles` 里的 `Screen` 判。标题行高 `TOUCH_MIN`、下面留一个 `GAP` 的空白，右侧是 `EN` / `中文` / `DARK` / `LIGHT` 四个 44×44 chip（`the_settings_chips_are_touch_sized` 钉住），前两个改 `DeviceState.lang`，后两个改 `DeviceState.theme`；按钮区因此下移一整行。17 个入口按 设备 / 界面 / 灯光 分三组，每组一条分隔线加 muted 标题；组内仍是三列，合计七行，最后一组要滚动才见得到，命中仍按 `layout.at` 反查。
 
@@ -238,8 +238,8 @@ pub enum Slot<'a> {
 | `NavigationBar` | W | 三格底部导航：`surface` 条上内嵌选中胶囊 |
 | `Tabs` | W | 三页签，选中格整格换成 accent 纸 |
 | `PageIndicator` | C | 轮播点，`dot_at` 在点中心给出 `TOUCH_MIN` 宽的命中区，`fit` 收起放不下的点 |
-| `Pager` | W | 横向卡片条：`card_width` / `pitch` 从 `rect` 推，`turn` 把拖动距离换成索引，`page_at` 给点按 |
-| `Carousel` | C | `Pager` 的布局 + 底部驻留条：`progress` 说下一张还剩多少，`running` 由页面的开关给；本页默认不自动播放 |
+| `Pager` | W | 横向卡片条：`card_width` / `pitch` 从 `rect` 推，`turn` 把拖动距离换成索引，`page_at` 给点按；索引、拖动与量到的条带归 `PagerState` |
+| `Carousel` | C | `Pager` 的布局 + 底部驻留条：`progress` 说下一张还剩多少，`running` 由页面的开关给；本页默认不自动播放；驻留与自动播放归 `CarouselState` |
 
 ### 组合
 
@@ -267,7 +267,7 @@ pub enum Slot<'a> {
 | `TreeView` | C | 24 px 行，10 px 缩进，展开箭头；`row_at` 给行，展开态由页面给 |
 | `Timeline` | C | 40 px 行，左轨 + 圆点，时间与标题两列 |
 | `Heatmap` | C | 53×7 格（4 px 格 + 1 px 缝），档位由种子确定性推出，`cell_at` 与绘制同源 |
-| `ReorderableList` | C | 32 px 行，右侧 44×44 手柄独占拖动；换位是 `remove(old)` → `insert(clamped)`，抬手落位 |
+| `ReorderableList` | C | 32 px 行，右侧 44×44 手柄独占拖动；换位是 `remove(old)` → `insert(clamped)`，抬手落位；顺序、提起行与落点归 `ReorderState<N>` |
 
 ### 反馈
 
@@ -307,11 +307,11 @@ pub enum Slot<'a> {
 | `Sheet` | C | 不透明遮罩 + 贴边抽屉（`Edge::Bottom` / `Edge::Left`），`row_at` 分行，演示用底部 |
 | `Picker`（弹窗框） | C | scrim + 居中卡片 + 标题 + body + Cancel/OK；卡片 `min(rect − 2×8, 360×480)`，动作带 32~44，`action_at` 分确定 / 取消 / 点遮罩；scrim 只铺卡片四周的条带与四个角，卡片 body 重绘不产生混合。`Dialog` 还持有 open、年/月/日滚轮、月格与时/分/秒，`hit` 分 OK / Cancel / 上/下月 / 日格，`column_at` / `step` / `end` 自己管滚轮手势，页面只传 overlay 矩形与语言 |
 
-所有可点控件都报 tag：Widget 用 `Style::tag`，Canvas 叶子（Dialog、Keypad、Table、Chart、Gauge、SwipeAction）在声明时给节点本身带 tag；页面的 `bind` 只回 `Gesture { wire, intent }`，`wire` 是路由码，`shared::intent` 不因此引用 `shared::route`。tag 与“坐标 → `(tag, value)`”的算法都归组件：`table::{TAG,row_at}`、`chart::{TAG,column_at}`、`gauge::TAG`、`heatmap::{TAG,cell_at}`、`pager::{TAG,CARD,page_at}`、`carousel::{TAG,CARD}`、`reorderable_list::{TAG,handle_at}`、`keypad::TAG` 各自导出常量与命中函数，页面不再为每个族写一个 `Action` 变体，也不再做 `tag - 基数` 的反解。浮层项（菜单三行、抽屉两行）不是声明节点，`popup_menu::tap` / `sheet::tap` / `dialog::tap` 用同一套几何给出 `(tag, value)`；页面只把结果落到自己的记录上。
+所有可点控件都报 tag：Widget 用 `Style::tag`，Canvas 叶子（Dialog、Keypad、Table、Chart、Gauge、SwipeAction）在声明时给节点本身带 tag；示例页的 `bind` 消费自己的采样后回 `None`；只有 Menu / Lighting 这类产品页回 `BusinessIntent::{Menu,Lighting}`，跨页动作才进分派表。tag 与“坐标 → `(tag, value)`”的算法都归组件：`table::{TAG,row_at}`、`chart::{TAG,column_at}`、`gauge::TAG`、`heatmap::{TAG,cell_at}`、`pager::{TAG,CARD,page_at}`、`carousel::{TAG,CARD}`、`reorderable_list::{TAG,handle_at}`、`keypad::TAG` 各自导出常量与命中函数，页面不再为每个族写一个 `Action` 变体，也不再做 `tag - 基数` 的反解。浮层项（菜单三行、抽屉两行）不是声明节点，`popup_menu::tap` / `sheet::tap` / `dialog::tap` 用同一套几何给出 `(tag, value)`；页面只把结果落到自己的记录上。
 
 `Data` 的 Dialog、PopupMenu、Sheet 都是声明在 `page::body` 之后的根节点：`absolute`、`320 × 228`，各占一个自绘叶子、常驻声明、按开合绘制，盖住标题与整页内容，所以既不随列表滚走，也不靠半透明遮罩透出底下的控件。菜单锚在触发按钮下边缘（快照里发布 `menu_anchor`，绘制时夹在内容区内），抽屉从内容区底边升起；浮层打开时 `bind` 先收 Tap，点项选中并关闭，点遮罩或外部关闭。
 
-`Pager` 与 `PageIndicator` 在 `Advanced` 里共用同一个索引：卡片能拖、能点，圆点能点，三种输入都落到同一张卡片上。卡宽与步距从滚动条带宽度推导，不写死像素。
+`Pager` 与 `PageIndicator` 在 `Advanced` 里共用同一个索引（`PagerState` / `CarouselState` 持有）：卡片能拖、能点，圆点能点，三种输入都落到同一张卡片上。卡宽与步距从滚动条带宽度推导，不写死像素。
 
 ### 点击矩阵
 
@@ -436,14 +436,14 @@ tag 编号分两处：页面自己的控件用 fieldless `#[repr(u16)] enum Acti
 
 ## 命中与事件
 
-- 顺序只写一遍：`shared::gesture::GestureLayers::sample`（`shared/gesture.rs` 的默认方法）在页面列出的 `sources()` 上按 `overlay` / `captured` / `fresh` 分派——浮层占满面板 → 某根手指已归某个控件 → 依次问每个来源的 `fresh`，没认领才落到 `Scroller::bind`。被控件捕获的手指不落到滚动，所以拖动中的抬手不会同时被当成滚动；`fresh` 的页自己用 `!scroll.dragging()` 挡住拖动后的抬手。来源那一半是 `shared/ui/source.rs` 的 `GestureSource`：`overlay`/`captured`/`modal`/`held`/`fresh` 五个钩子都有空实现，只答自己那一层的页留着默认 `sources()`（页面自己），Planner 列出 `dialog → inline → picker → 页面自己`。`sample` 只给采样（`GestureIntent`），`route` 把它包成 `BusinessIntent::Gesture` 给在 `apply` 里回答的页；Planner 在 `bind` 里直接消费采样（推进控件、解 tag、仲裁），只把记录落定值作为 `BusinessIntent::Planner` 发出。`Scroller::bind` 只答拖拽，不再替页面答 `Tap`：页自己画的按钮用 `gesture::action_tap::<Action>(target)` 认领。
+- 顺序只写一遍：`shared::gesture::GestureLayers::sample`（`shared/gesture.rs` 的默认方法）在页面列出的 `sources()` 上按 `overlay` / `captured` / `fresh` 分派——浮层占满面板 → 某根手指已归某个控件 → 依次问每个来源的 `fresh`，没认领才落到 `Scroller::sample`。被控件捕获的手指不落到滚动，所以拖动中的抬手不会同时被当成滚动；`fresh` 的页自己用 `!scroll.dragging()` 挡住拖动后的抬手。来源那一半是 `shared/ui/source.rs` 的 `GestureSource`：`overlay`/`captured`/`modal`/`held`/`fresh` 五个钩子都有空实现，只答自己那一层的页留着默认 `sources()`（页面自己），Planner 列出 `dialog → inline → picker → 页面自己`。`sample` 只给采样（`GestureIntent`），采样不出页：每个页面都在 `bind` 里直接消费（推进控件、解 tag、仲裁），示例页随后 `apply` 为空。`Scroller` 只答拖拽，不替页面答 `Tap`：页自己画的按钮用 `gesture::action_tap::<Action>(target)` 认领。
 - Widget：可点的组件带 `Style::tag`（横向拖动能力再加 `Style::slide()`），几何由框架的 `Layout` 发布，`layout.hit(x, y)` 得意图编号与能力、`layout.at(x, y)` 只要编号。
-- 手势：`BusinessIntent::Gesture` 带上路由码而不是 `PageId`，`shared::intent` 保持不依赖 `shared::route`；`Services::apply` 用 `PageId::from_code` 把它换回页面。Planner 不经过它，见上。
+- 手势：`GestureIntent` 是页面内采样词汇，tag / `rect` / `value` 留在这一层；跨页只有产品意图（`Menu` / `Lighting` / 导航 / 网络 / 音频 / 播放 / 设置）经 `BusinessIntent`。
 - 滚轮：`GestureIntent::{Wheel, WheelEnd}` 不带轮组编号，带 `rect`（本帧的轮子盒子）；只由 Planner 的 `bind` 消费，直接交给 `picker::Dialog` 或页面的 `wheel::Wheel`，不进业务层。
 - Cell：页面 `shape` 常量算矩形，和绘制共用。
 - `NodeId` 只在一次声明内有效，不跨帧保存；要稳定标识用 `tag`。
 - 浮层用 `absolute` 子节点声明；flex / wrap / scroll 的盒子都会摆它的出流子节点，根节点上只挂一个 `absolute` 也能量到尺寸。Toast 之类仍放在 `stack` 里，可见性由页面决定。
-- 组件不认 `InputEvent`；`bind` 把 `InputIntent` 翻成 `BusinessIntent`。
+- 组件不认 `InputEvent`；`bind` 把 `InputIntent` 翻成页面自己的动词（示例页）或产品意图（Menu / Lighting）。
 - 按住状态是页面自己的 latch（滑块用 `values.pressed`），每次手势收尾（`Release`、抬手、按住没变成滑动）都要清零：latch 留着时 2 px 的位移就会被判成拖拽，下一次点按永远变不成 `Tap`。
 
 ## 预算与测试

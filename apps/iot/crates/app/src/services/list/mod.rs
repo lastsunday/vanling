@@ -9,15 +9,15 @@ use iot_core::ui::panel::PANEL_COLUMNS;
 use iot_core::ui::{Rect, Style, Ui};
 
 use crate::shared::i18n::Msg;
-use crate::shared::intent::{BusinessIntent, InputIntent, ListIntent};
-use crate::shared::model::{Command, DeviceState, Effects};
+use crate::shared::intent::{BusinessIntent, InputIntent};
+use crate::shared::model::DeviceState;
 use crate::shared::page;
 use crate::shared::snapshot::{FrameSnapshot, ListSnapshot, PageSnapshot, ScrollAreaViewData};
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::feed::{self, Edge, Feed, Row, Source};
 use crate::shared::ui::scroll::{BAR, Drag, ScrollConfig, swipe_lines};
 use crate::shared::ui::theme::Theme;
-use crate::shared::ui::widgets::REVEAL_MAX;
+use crate::shared::ui::widgets::{REVEAL_MAX, Reveal};
 
 use super::{Descriptor, Repaint};
 use crate::shared::scroll::REPAINT_MS;
@@ -123,13 +123,33 @@ struct Finger {
     horizontal: bool,
 }
 
+/// What a finger asks of the feed demo: a row, a scroll, or one of the two edges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ListIntent {
+    /// The finger landed in the list.
+    Press { id: u8, x: u16, y: u16 },
+    /// The finger moved: horizontal travel uncovers an action, vertical travel scrolls.
+    Drag { id: u8, x: u16, y: u16, at_ms: u32 },
+    /// The finger lifted, with a swipe's step and speed when the classifier named one.
+    Release {
+        id: u8,
+        x: u16,
+        y: u16,
+        lines: i8,
+        speed: u16,
+        at_ms: Option<u32>,
+    },
+    /// A lift that the classifier reported as a tap.
+    Tap { x: u16, y: u16 },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListPage {
     feed: Feed,
     demo: Demo,
     drag: Option<Drag>,
     finger: Option<Finger>,
-    reveal: Option<(u16, i16)>,
+    reveal: Reveal,
     selected: Option<u16>,
     wait: Option<Edge>,
     wait_ms: u16,
@@ -150,7 +170,7 @@ impl Default for ListPage {
             demo,
             drag: None,
             finger: None,
-            reveal: None,
+            reveal: Reveal::default(),
             selected: None,
             wait: None,
             wait_ms: 0,
@@ -181,7 +201,7 @@ impl ListPage {
             loaded: self.demo.loaded,
             removed: self.demo.removed,
             selected: self.selected,
-            reveal: self.reveal,
+            reveal: self.reveal.shown(),
             pull: self.feed.pull(),
             refresh: self.feed.refresh(),
             more: self.feed.more(),
@@ -208,10 +228,7 @@ impl ListPage {
         }
         let y = i16::try_from(y).unwrap_or(i16::MAX);
         let row = self.row_at(i32::from(y));
-        let base = match self.reveal {
-            Some((shown, by)) if Some(shown) == row => by,
-            _ => 0,
-        };
+        let base = self.reveal.base(row);
         self.finger = Some(Finger {
             id,
             x0: i32::from(x),
@@ -237,7 +254,7 @@ impl ListPage {
         if finger.horizontal {
             let row = finger.row;
             let by = (i32::from(finger.base) - dx).clamp(0, i32::from(REVEAL_MAX));
-            self.reveal = row.map(|row| (row, by as i16));
+            self.reveal.drag(row, by as i16);
             self.feed.calm();
         } else if let Some(drag) = self.drag.as_mut().filter(|drag| drag.id == id) {
             let delta = drag.step(y, at_ms);
@@ -256,10 +273,7 @@ impl ListPage {
             return;
         };
         if finger.horizontal {
-            let keep = self.reveal.is_some_and(|(_, by)| by >= REVEAL_MAX / 2);
-            if !keep {
-                self.reveal = None;
-            }
+            self.reveal.settle();
             self.feed.calm();
         } else {
             let speed = self.drag.take().map_or(0, |drag| drag.release(at_ms));
@@ -278,10 +292,10 @@ impl ListPage {
         self.drag = None;
         let Some(row) = self.row_at(i32::from(y)) else {
             self.selected = None;
-            self.reveal = None;
+            self.reveal.close();
             return;
         };
-        if let Some((shown, by)) = self.reveal
+        if let Some((shown, by)) = self.reveal.shown()
             && shown == row
             && by > 0
         {
@@ -289,7 +303,7 @@ impl ListPage {
             if i32::from(x) >= area.rect.right() - i32::from(by) {
                 if self.demo.remove(row) {
                     self.feed.set_rows(self.demo.len());
-                    self.reveal = None;
+                    self.reveal.close();
                     self.selected = None;
                 }
                 return;
@@ -320,7 +334,7 @@ impl ListPage {
                 self.demo.loaded = PAGE.min(TOTAL);
                 self.demo.removed = 0;
                 self.feed.loaded(self.demo.len(), false);
-                self.reveal = None;
+                self.reveal.close();
                 self.selected = None;
             }
             Edge::More => {
@@ -331,16 +345,11 @@ impl ListPage {
     }
 }
 
-impl super::Service for ListPage {
-    fn apply(
-        &mut self,
-        intent: &BusinessIntent,
-        _state: &mut DeviceState,
-    ) -> (Option<Command>, Effects) {
-        let BusinessIntent::List(intent) = intent else {
-            return (None, Effects::default());
-        };
-        match *intent {
+impl super::Service for ListPage {}
+
+impl ListPage {
+    fn handle(&mut self, intent: ListIntent) {
+        match intent {
             ListIntent::Press { id, x, y } => self.press(id, x, y),
             ListIntent::Drag { id, x, y, at_ms } => self.drag_to(id, x, y, at_ms),
             ListIntent::Release {
@@ -350,10 +359,8 @@ impl super::Service for ListPage {
                 at_ms,
                 ..
             } => self.release(id, lines, speed, at_ms),
-            ListIntent::Scroll { lines, speed } => self.feed.scroll(lines, speed),
             ListIntent::Tap { x, y } => self.tap(x, y),
         }
-        (None, Effects::default())
     }
 }
 
@@ -364,14 +371,11 @@ impl super::LocalPage for ListPage {
         _state: &DeviceState,
         _layout: &iot_core::ui::Layout,
     ) -> Option<BusinessIntent> {
-        let list = |intent| Some(BusinessIntent::List(intent));
-        match op.event {
-            InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) => list(ListIntent::Tap { x, y }),
-            InputEvent::Gesture(GestureEvent::Press { id, x, y }) => {
-                list(ListIntent::Press { id, x, y })
-            }
+        let intent = match op.event {
+            InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) => ListIntent::Tap { x, y },
+            InputEvent::Gesture(GestureEvent::Press { id, x, y }) => ListIntent::Press { id, x, y },
             InputEvent::Gesture(GestureEvent::Drag { id, x, y, at_ms }) => {
-                list(ListIntent::Drag { id, x, y, at_ms })
+                ListIntent::Drag { id, x, y, at_ms }
             }
             InputEvent::Gesture(GestureEvent::Swipe {
                 id,
@@ -384,27 +388,27 @@ impl super::LocalPage for ListPage {
                 ..
             }) => {
                 let (lines, speed) = swipe_lines(direction, distance_px, held_ms);
-                list(ListIntent::Release {
+                ListIntent::Release {
                     id,
                     x,
                     y,
                     lines,
                     speed,
                     at_ms: Some(at_ms),
-                })
+                }
             }
-            InputEvent::Gesture(GestureEvent::LongPress { id, x, y, .. }) => {
-                list(ListIntent::Release {
-                    id,
-                    x,
-                    y,
-                    lines: 0,
-                    speed: 0,
-                    at_ms: None,
-                })
-            }
-            _ => None,
-        }
+            InputEvent::Gesture(GestureEvent::LongPress { id, x, y, .. }) => ListIntent::Release {
+                id,
+                x,
+                y,
+                lines: 0,
+                speed: 0,
+                at_ms: None,
+            },
+            _ => return None,
+        };
+        self.handle(intent);
+        None
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -430,7 +434,7 @@ impl super::LocalPage for ListPage {
         self.feed.reset();
         self.drag = None;
         self.finger = None;
-        self.reveal = None;
+        self.reveal.close();
         self.selected = None;
         self.wait = None;
     }

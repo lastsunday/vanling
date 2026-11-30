@@ -352,3 +352,29 @@ custom 槽用量：`Extended` 6 个（键盘/键格、表格、图表、仪表�
 | 镜像 | S3 **1,952,224 / 6,291,456 B**（31.03%）；C6 **1,747,072 / 6,291,456 B**（27.77%） |
 | S3 主栈 | 串口 `main stack 94232 B`，本次启动峰值 **40,488 B**（与上一轮 A/B 基线同值，本轮未改变） |
 | 烧录 | S3（`/dev/cu.usbmodem1442301`）与 C6（`/dev/cu.usbmodem14201`）各烧一次，两边串口都印 `this boot is healthy`；C6 启动页 `Headless`，S3 `Menu` |
+
+## 示例页只留 UI：页面状态回页，组件连状态一起抽（2026-11-30）
+
+- **问题**：九个 `SectionUi` 示例页仍把页面动词经 `BusinessIntent` 送进 `apply`，`apply` 里再写记录；页面自己的滚动、翻页、重排、滑出、输入框状态散在页面与 `shared/snapshot.rs` 之间，同一个状态机（pager / carousel / reorder / reveal / field）在几页各写一份。灯光的呼吸参数挂在页面快照上，日期与时间以裸字段在 planner 和 picker 之间来回。
+- **规则**：示例页是纯 UI 例子——页面在 `bind` 里消费自己的动词，`impl Service` 为空，`apply` 不接页面手势；页面私有的记录留在页模块，只有多页会读的状态才进 `DeviceState`；可复用的组件把输入逻辑、换算与状态一起抽走。
+- **落地**：
+  - 删除 `BusinessIntent::{Gesture, Planner, Widgets, List, Text}` 与分派臂；`WidgetsIntent` / `ListIntent` / `TextIntent` 移进各自页面模块，`GestureLayers::route` 与 `Scroller::bind` 删除，页面只保留 `sample`。
+  - 九个示例页的 `apply` 为空；`AdvancedState` / `FeedbackState` / `ExtendedState` / `DataState` / `RecordsState` / `WidgetsState` / `TextContent` 定义回页模块，`snapshot()` 组装发布的扁平快照。
+  - 新增 `PagerState` / `CarouselState` / `ReorderState<N>` / `Reveal` / `keyboard::Field<N>` / `slider::pct_at`，Advanced、Records、Data、List、Widgets、Extended 改用；滑杆的逆换算以旋钮中心为准，widgets 右缘期望由 99 改为 100。
+  - P2：`Glow { scope, breath }` 进 `DeviceState`，Lighting 写 `state.glow`，投影读同一份；`LightingSnapshot` 与 `PageSnapshot.lighting` 删除。
+  - P3：`MonthDay` / `TimeOfDay` 进 `shared/model/time.rs`，`picker::Commit::{Date(MonthDay), Time(TimeOfDay)}`，Planner 快照与视图统一用值类型；`calendar` 的 `days_in_month` / `first_weekday` 归 `time.rs`。
+- **边界测试**：`the_section_ui_demos_leave_apply_empty` 断言九个示例页的 `impl Service` 体为空，替换旧的 planner `apply` 断言。
+- **不变**：32 行黄金图与两条 `Planner` 指纹（`0x60b8ab8a` / `0x3371ef3a`）。
+
+### 实测（2026-11-30）
+
+| 项 | 结果 |
+| --- | --- |
+| host 测试 | `moon run iot:test`：core **594** + `aec_erle` **10** + app **681**，0 failed |
+| 工具测试 | `cargo test -p iot-tool`：**50 passed**（`module_boundaries` **36**） |
+| 格式 / lint | `cargo fmt --all -- --check` 无输出；`cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` 通过 |
+| 目标检查 | `moon run iot:check-host` / `check-c6` / `check-s3` 全部通过 |
+| 黄金图 | 未重录：32 行像素与两条 `Planner` 指纹不变 |
+| 镜像 | S3 **1,951,072 / 6,291,456 B**（31.01%）；C6 **1,744,816 / 6,291,456 B**（27.73%） |
+| S3 主栈 | `nm`：`_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd25b8 = 94,552 B`，扣掉 57,344 B 底座余 **37,208 B**；串口 `main stack 94552 B`，本次启动峰值 **39,192 B** |
+| 烧录 | S3 `/dev/cu.usbmodem1442301`、C6 `/dev/cu.usbmodem14201`（显式 `IOT_PORT`）各烧一次，两边串口都印 `this boot is healthy` |

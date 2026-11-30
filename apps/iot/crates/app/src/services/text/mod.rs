@@ -5,8 +5,8 @@
 #[cfg(test)]
 mod tests;
 
-use crate::shared::intent::{BusinessIntent, InputIntent, TextIntent};
-use crate::shared::model::{Command, DeviceState, Effects};
+use crate::shared::intent::{BusinessIntent, InputIntent};
+use crate::shared::model::DeviceState;
 use crate::shared::scroll::REPAINT_MS;
 use crate::shared::snapshot::{
     FrameSnapshot, PageSnapshot, ScrollAreaViewData, TEXT_AREAS, TEXT_LINES, TEXT_ROWS, TextLine,
@@ -44,10 +44,51 @@ const HEADER_PX: i32 = 13;
 /// The gutter beside a box: the air and the thumb.
 const GUTTER_PX: i32 = 2 * BAR as i32;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct TextContent {
+    lines: [TextLine; TEXT_LINES],
+    line_count: u8,
+    rows: [u16; TEXT_ROWS],
+    missing: u16,
+    ascii: bool,
+}
+
+impl TextContent {
+    fn published(self) -> TextSnapshot {
+        TextSnapshot {
+            lines: self.lines,
+            line_count: self.line_count,
+            rows: self.rows,
+            missing: self.missing,
+            ascii: self.ascii,
+            ..TextSnapshot::default()
+        }
+    }
+}
+
+/// What one swipe asks of a scroll region: which region, how many lines, and the release speed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TextIntent {
+    /// A finger landed in a region: the region is now held.
+    Press { id: u8, area: u8, y: i16 },
+    /// That finger moved, in panel pixels.
+    Drag { id: u8, x: u16, y: u16, at_ms: u32 },
+    /// The lift. Falls back to `lines`/`speed` without a drag sample; `at_ms` is `None` for a hold.
+    Release {
+        id: u8,
+        area: u8,
+        lines: i8,
+        speed: u16,
+        at_ms: Option<u32>,
+    },
+    #[cfg(test)]
+    Scroll { area: u8, lines: i8, speed: u16 },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextPage {
     scroll: ScrollState<TEXT_AREAS>,
-    text: TextSnapshot,
+    text: TextContent,
     drag: [Option<Drag>; TEXT_AREAS],
 }
 
@@ -63,7 +104,7 @@ impl Default for TextPage {
         };
         let text = text_layout(width);
         let mut snapshot = FrameSnapshot::default();
-        snapshot.pages.text = text;
+        snapshot.pages.text = text.published();
         let mut ui = headless();
         declare(&snapshot, &mut ui);
         finish(&mut ui);
@@ -90,18 +131,22 @@ impl TextPage {
         self.drag[slot] = Some(Drag::new(id, area, y, at_ms));
         true
     }
+
+    /// The region a held finger claimed, wherever it has since moved to.
+    fn tracked(&self, id: u8) -> Option<u8> {
+        self.drag
+            .iter()
+            .flatten()
+            .find(|drag| drag.id == id)
+            .map(|drag| drag.area)
+    }
 }
 
-impl super::Service for TextPage {
-    fn apply(
-        &mut self,
-        intent: &BusinessIntent,
-        _state: &mut DeviceState,
-    ) -> (Option<Command>, Effects) {
-        let BusinessIntent::Text(intent) = intent else {
-            return (None, Effects::default());
-        };
-        match *intent {
+impl super::Service for TextPage {}
+
+impl TextPage {
+    pub(super) fn handle(&mut self, intent: TextIntent) {
+        match intent {
             TextIntent::Press { id, area, y } => {
                 // A region already held keeps the finger it has; a third finger finds no
                 // region to claim and moves nothing.
@@ -113,7 +158,7 @@ impl super::Service for TextPage {
                     if let Some(area) = self.scroll.area_at(i32::from(x), i32::from(y)) {
                         self.claim(id, area, y, at_ms);
                     }
-                    return (None, Effects::default());
+                    return;
                 };
                 let delta = drag.step(y, at_ms);
                 self.scroll.drag(drag.area, delta);
@@ -128,48 +173,31 @@ impl super::Service for TextPage {
                 for slot in &mut self.drag {
                     if let Some((area, speed)) = lift(slot, id, at_ms) {
                         self.scroll.fling(area, speed);
-                        return (None, Effects::default());
+                        return;
                     }
                 }
                 self.scroll
                     .scroll(area, lines, if lines == 0 { 0 } else { speed });
             }
+            #[cfg(test)]
             TextIntent::Scroll { area, lines, speed } => {
                 self.scroll.scroll(area, lines, speed);
             }
         }
-        (None, Effects::default())
     }
-}
-
-impl super::LocalPage for TextPage {
-    fn bind(
-        &mut self,
-        op: &InputIntent,
-        _state: &DeviceState,
-        _layout: &iot_core::ui::Layout,
-    ) -> Option<BusinessIntent> {
-        let area = |x: u16, y: u16| self.scroll.area_at(i32::from(x), i32::from(y));
-        // A lift belongs to the finger that claimed a region, not to where it landed: a press
-        // outside both boxes can claim one on a later drag, and only the tracked area frees it.
-        let tracked = |id: u8| {
-            self.drag
-                .iter()
-                .flatten()
-                .find(|drag| drag.id == id)
-                .map(|drag| drag.area)
-        };
+    /// The intent this page's own scroll boxes claim from one input event.
+    fn sample(&self, op: &InputIntent) -> Option<TextIntent> {
         match op.event {
             InputEvent::Gesture(GestureEvent::Press { id, x, y }) => {
-                let area = area(x, y)?;
-                Some(BusinessIntent::Text(TextIntent::Press {
+                let area = self.scroll.area_at(i32::from(x), i32::from(y))?;
+                Some(TextIntent::Press {
                     id,
                     area,
                     y: i16::try_from(y).unwrap_or(i16::MAX),
-                }))
+                })
             }
             InputEvent::Gesture(GestureEvent::Drag { id, x, y, at_ms }) => {
-                Some(BusinessIntent::Text(TextIntent::Drag { id, x, y, at_ms }))
+                Some(TextIntent::Drag { id, x, y, at_ms })
             }
             InputEvent::Gesture(GestureEvent::Swipe {
                 id,
@@ -182,30 +210,36 @@ impl super::LocalPage for TextPage {
                 ..
             }) => {
                 let (lines, speed) = swipe_lines(direction, distance_px, held_ms);
-                let area = tracked(id).or_else(|| area(x, y))?;
-                Some(BusinessIntent::Text(TextIntent::Release {
+                let area = self
+                    .tracked(id)
+                    .or_else(|| self.scroll.area_at(i32::from(x), i32::from(y)))?;
+                Some(TextIntent::Release {
                     id,
                     area,
                     lines,
                     speed,
                     at_ms: Some(at_ms),
-                }))
+                })
             }
             InputEvent::Gesture(GestureEvent::Tap {
                 id, x, y, at_ms, ..
             }) => {
-                let area = tracked(id).or_else(|| area(x, y))?;
-                Some(BusinessIntent::Text(TextIntent::Release {
+                let area = self
+                    .tracked(id)
+                    .or_else(|| self.scroll.area_at(i32::from(x), i32::from(y)))?;
+                Some(TextIntent::Release {
                     id,
                     area,
                     lines: 0,
                     speed: 0,
                     at_ms: Some(at_ms),
-                }))
+                })
             }
             InputEvent::Gesture(GestureEvent::LongPress { id, x, y, .. }) => {
-                let area = tracked(id).or_else(|| area(x, y))?;
-                Some(BusinessIntent::Text(TextIntent::Release {
+                let area = self
+                    .tracked(id)
+                    .or_else(|| self.scroll.area_at(i32::from(x), i32::from(y)))?;
+                Some(TextIntent::Release {
                     id,
                     area,
                     lines: 0,
@@ -213,10 +247,24 @@ impl super::LocalPage for TextPage {
                     // A hold is not a flick: whatever the drag tail last measured is older
                     // than the long-press threshold by definition.
                     at_ms: None,
-                }))
+                })
             }
             _ => None,
         }
+    }
+}
+
+impl super::LocalPage for TextPage {
+    fn bind(
+        &mut self,
+        op: &InputIntent,
+        _state: &DeviceState,
+        _layout: &iot_core::ui::Layout,
+    ) -> Option<BusinessIntent> {
+        if let Some(intent) = self.sample(op) {
+            self.handle(intent);
+        }
+        None
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -272,7 +320,7 @@ fn wrap_line_px() -> i16 {
     i16::try_from(height).unwrap_or(i16::MAX)
 }
 
-fn text_layout(width: i32) -> TextSnapshot {
+fn text_layout(width: i32) -> TextContent {
     let face = Face::new();
     let width = usize::try_from(width.max(1)).unwrap_or(1);
     let paragraph = iot_core::ui::typeset::wrap(
@@ -281,7 +329,7 @@ fn text_layout(width: i32) -> TextSnapshot {
         TEXT_LINES,
         FontMetrics::at(u16::from(WRAP_PX)),
     );
-    let mut text = TextSnapshot::default();
+    let mut text = TextContent::default();
     for (slot, line) in text
         .lines
         .iter_mut()

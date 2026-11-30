@@ -5,12 +5,14 @@
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Canvas, Color, Rect, Style, Ui, hash_of};
 
+#[cfg(test)]
 use super::calendar;
 use super::date_picker::{self, DateWheels, Kind, MonthDay};
 use super::time_picker::{self, TimeState, TimeViewData};
 use super::wheel::{Columns, Grab, WheelViewData};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{GestureIntent, InputIntent};
+use crate::shared::model::{TimeOfDay, days_in_month};
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
@@ -163,8 +165,8 @@ pub struct PickerViewData {
 /// What OK writes back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Commit {
-    Date(u16, u8, u8),
-    Time(u8, u8, u8),
+    Date(MonthDay),
+    Time(TimeOfDay),
 }
 
 /// What one tap on the dialog's own controls settled.
@@ -276,16 +278,16 @@ impl Dialog {
         let answer = match self.open {
             PickerOpen::Date => {
                 let (year, month, day) = self.date.date();
-                Some(Commit::Date(year, month, day))
+                Some(Commit::Date(MonthDay { year, month, day }))
             }
-            PickerOpen::Month => Some(Commit::Date(
-                self.month.year,
-                self.month.month,
-                self.month.day,
-            )),
+            PickerOpen::Month => Some(Commit::Date(self.month)),
             PickerOpen::Time => {
                 let (hour, minute, second) = self.time.value();
-                Some(Commit::Time(hour, minute, second))
+                Some(Commit::Time(TimeOfDay {
+                    hour,
+                    minute,
+                    second,
+                }))
             }
             PickerOpen::None => None,
         };
@@ -301,7 +303,7 @@ impl Dialog {
 
     pub fn pick_day(&mut self, day: u8) {
         if self.open == PickerOpen::Month {
-            let days = calendar::days_in_month(self.month.year, self.month.month).max(1);
+            let days = days_in_month(self.month.year, self.month.month).max(1);
             if day <= days {
                 self.month.day = day;
             }
@@ -628,7 +630,14 @@ mod tests {
 
         dialog.pick_day(15);
         dialog.turn(1);
-        assert_eq!(dialog.commit(), Some(Commit::Date(2026, 2, 15)));
+        assert_eq!(
+            dialog.commit(),
+            Some(Commit::Date(MonthDay {
+                year: 2026,
+                month: 2,
+                day: 15,
+            }))
+        );
         assert_eq!(dialog.open(), PickerOpen::None);
 
         dialog.open_date(2026, 1, 31);
@@ -636,7 +645,11 @@ mod tests {
         dialog.pick_day(31);
         assert_eq!(
             dialog.commit(),
-            Some(Commit::Date(2026, 2, 28)),
+            Some(Commit::Date(MonthDay {
+                year: 2026,
+                month: 2,
+                day: 28,
+            })),
             "a day past the month's end stays where the month turns it"
         );
     }

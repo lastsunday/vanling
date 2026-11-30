@@ -10,7 +10,7 @@ use iot_core::ui::{Layout, Style, Ui};
 use crate::shared::gesture::GestureLayers;
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
-use crate::shared::model::{Command, DeviceState, Effects};
+use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{FeedbackSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::source::GestureSource;
@@ -40,19 +40,27 @@ impl Tag for Action {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct FeedbackState {
+    banner: bool,
+    toast: bool,
+    skeleton: bool,
+    overlay: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeedbackPage {
     scroll: Scroller,
-    values: FeedbackSnapshot,
+    values: FeedbackState,
 }
 
 impl Default for FeedbackPage {
     fn default() -> Self {
         Self {
             scroll: Scroller::measured(<Self as super::LocalPage>::view),
-            values: FeedbackSnapshot {
+            values: FeedbackState {
                 skeleton: true,
-                ..FeedbackSnapshot::default()
+                ..FeedbackState::default()
             },
         }
     }
@@ -60,10 +68,15 @@ impl Default for FeedbackPage {
 
 impl FeedbackPage {
     fn snapshot(&self) -> FeedbackSnapshot {
-        let mut view = self.values;
-        view.area = self.scroll.view();
-        view.moving = self.scroll.moving();
-        view
+        let state = self.values;
+        FeedbackSnapshot {
+            area: self.scroll.view(),
+            moving: self.scroll.moving(),
+            banner: state.banner,
+            toast: state.toast,
+            skeleton: state.skeleton,
+            overlay: state.overlay,
+        }
     }
 
     fn tap(&mut self, action: Action) {
@@ -79,22 +92,16 @@ impl FeedbackPage {
     }
 }
 
-impl super::Service for FeedbackPage {
-    fn apply(
-        &mut self,
-        intent: &BusinessIntent,
-        _state: &mut DeviceState,
-    ) -> (Option<Command>, Effects) {
-        let BusinessIntent::Gesture { intent, .. } = intent else {
-            return (None, Effects::default());
-        };
-        if let GestureIntent::Tap { tag, .. } = *intent
+impl super::Service for FeedbackPage {}
+
+impl FeedbackPage {
+    fn handle(&mut self, intent: GestureIntent) {
+        if let GestureIntent::Tap { tag, .. } = intent
             && let Some(action) = Action::from_tag(tag)
         {
             self.tap(action);
         }
-        self.scroll.apply(*intent);
-        (None, Effects::default())
+        self.scroll.apply(intent);
     }
 }
 
@@ -118,16 +125,14 @@ impl super::LocalPage for FeedbackPage {
     fn bind(
         &mut self,
         op: &InputIntent,
-        state: &DeviceState,
+        _state: &DeviceState,
         layout: &Layout,
     ) -> Option<BusinessIntent> {
-        GestureLayers::route(
-            self,
-            op,
-            &Target::new(layout, &op.event),
-            state.page().code(),
-            Some(&self.scroll),
-        )
+        let target = Target::new(layout, &op.event);
+        if let Some(intent) = GestureLayers::sample(self, op, &target, Some(&self.scroll)) {
+            self.handle(intent);
+        }
+        None
     }
 
     fn publish(&self, out: &mut PageSnapshot) {

@@ -1,5 +1,5 @@
 use super::*;
-use crate::services::{LocalPage, Service};
+use crate::services::LocalPage;
 use crate::shared::i18n::Lang;
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
@@ -13,13 +13,8 @@ fn layout(page: &ExtendedPage) -> Layout {
 }
 
 fn tap(page: &mut ExtendedPage, tag: u16) {
-    let mut state = DeviceState::default();
-    let intent = BusinessIntent::Gesture {
-        wire: PageId::Extended.code(),
-        intent: GestureIntent::Tap { tag, value: 0 },
-    };
     page.remeasure(&layout(page));
-    page.apply(&intent, &mut state);
+    page.handle(GestureIntent::Tap { tag, value: 0 });
 }
 
 #[test]
@@ -89,7 +84,7 @@ fn a_tap_changes_the_control_it_lands_on() {
     tap(&mut page, Action::Form.tag());
     assert!(page.values.form_error);
     tap(&mut page, Action::Search.tag());
-    assert!(page.values.focus);
+    assert!(page.field.focused());
 }
 
 #[test]
@@ -147,21 +142,9 @@ fn send(page: &mut ExtendedPage, event: GestureEvent) {
         source: 0,
         event: InputEvent::Gesture(event),
     };
-    let mut state = DeviceState::default();
     let layout = layout(page);
-    if let Some(bound) = page.bind(&op, &state, &layout) {
-        let BusinessIntent::Gesture { intent, .. } = bound else {
-            panic!("not a gesture intent")
-        };
-        page.remeasure(&layout);
-        page.apply(
-            &BusinessIntent::Gesture {
-                wire: PageId::Extended.code(),
-                intent,
-            },
-            &mut state,
-        );
-    }
+    page.bind(&op, &DeviceState::default(), &layout);
+    page.remeasure(&layout);
 }
 
 /// The lift after a drag arrives as a tap; the pad must let the arena answer it.

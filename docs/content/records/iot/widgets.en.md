@@ -326,3 +326,56 @@ The peak is higher than the previous record's 15,016 B: `Scroller::measured` run
 | Images | S3 **1,956,432 / 6,291,456 B** (31.10%); C6 **1,752,224 / 6,291,456 B** (27.85%) |
 | S3 main stack | `nm`: `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd26f8 = 94,232 B`, **36,888 B** left above the 57,344 B floor; serial `main stack 94232 B`, this boot's peak **40,568 B** |
 | Flashing | One write each to S3 and C6 (with `IOT_PORT` given explicitly); both serial logs print `this boot is healthy` |
+
+## The input stage moves into `bind`: the planner emits settled records (2026-11-29)
+
+- **Problem**: the previous round took `&Layout` out of `apply`, but the planner's `bind` still only ran `GestureLayers::route` and handed `BusinessIntent::Gesture { tag, value }` to `apply`. The control state machines (the picker's press/cancel, the dialog's wheel arbitration, the inline time wheel) and tag decoding therefore stayed in the business half: `apply` held `settle`/`action` and compared `calendar::TAG` and `rating::TAG`, and `BusinessIntent` had become a general UI envelope.
+- **Rule**: `apply` takes only a settled business value ("day 15 is chosen"); the intermediate process belongs to `bind`. A page's input stage may advance its own controls, and `BusinessIntent` carries no tag, `rect` or `value` — no control vocabulary.
+- **How it landed**:
+  - `GestureLayers::sample` answers the sample (`GestureIntent`) and `route` wrapped it as `BusinessIntent::Gesture`; five pure-logic pages still used `route` and only changed `fn bind(&self)` to `&mut self`.
+  - `LocalPage::bind(&mut self)`; `Services::bind(&mut self)` uses `get_mut(here)`. `write.rs` runs `bind` then `apply_business` in one `apply_intent`, with no frame between them, so the timing stayed bit-for-bit.
+  - The planner's `bind` is only `sample` → `deliver`: `deliver` hands the sample to `scroll`, `picker`, `dialog`/`inline`, and `tap` decodes the tag and returns `Option<PlannerIntent>`. `apply` matches only the five arms of `BusinessIntent::Planner`: `TurnMonth(i8)`, `PickDay(u8)`, `Rate(u8)`, `SetDate{year,month,day}`, `SetTime{hour,minute,second}`; `settle` and `action` are gone.
+  - `picker::Dialog::apply(tag, value) -> Option<Answer>` (`Handled` / `Commit`) stays as a control-internal API; `date_picker::MonthDay::pick` became `set_day` (it writes a value); `rating::apply` is gone (the page writes `rating` directly).
+  - `Scroller::bind` split into `sample` plus a thin `bind` wrapper, so the scroll tests still speak `BusinessIntent`.
+  - Test side: `support::translate` takes `&mut Services`; `DeviceManager::translate(&mut self, op)` is the `#[cfg(test)]` input entry, and the eight `manager.services()` translation calls use it; the planner fixture calls `tap(tag, value)` on the page and then `apply`s the returned `Some`.
+- **Boundary test**: `the_planner_settles_records_without_reading_the_gesture` asserted the planner's `impl Service` body names no `GestureIntent`/`tag`/`rect`/`value` (comments and tests stripped, cut by `item_end`).
+- **Unchanged**: `GestureIntent` stays the page's sampling vocabulary (tag/`rect` at that layer); the `GalleryIntent` wire shape; the 32 golden rows and both `Planner` fingerprints (`0x60b8ab8a` / `0x3371ef3a`).
+
+### Measurements (2026-11-29)
+
+| Item | Result |
+| --- | --- |
+| Host tests | `moon run iot:test` green: core **594** + app **681**, 0 failed |
+| Tool tests | `cargo test -p iot-tool`: **50 passed** (`module_boundaries` **36**, +1 this round) |
+| Format / lint | `cargo fmt --all -- --check` silent; `cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` clean |
+| Target checks | `moon run iot:check-host` / `check-s3` / `check-c6` all pass |
+| Golden | Not re-recorded: the 32 rows and both `Planner` fingerprints are unchanged |
+| Images | S3 **1,952,224 / 6,291,456 B** (31.03%); C6 **1,747,072 / 6,291,456 B** (27.77%) |
+| S3 main stack | serial `main stack 94232 B`, this boot's peak **40,488 B** (the same as the previous A/B baseline; unchanged this round) |
+| Flashing | One write each to S3 (`/dev/cu.usbmodem1442301`) and C6 (`/dev/cu.usbmodem14201`); both print `this boot is healthy`; C6 lands on `Headless`, S3 on `Menu` |
+
+## Demo pages stay UI-only: page state returns to the page, components take their state with them (2026-11-30)
+
+- **Problem**: the nine `SectionUi` demo pages still sent their verbs through `BusinessIntent` into `apply` and wrote records there; a page's scroll, paging, reorder, reveal and field state was split between the page and `shared/snapshot.rs`, and one state machine (pager / carousel / reorder / reveal / field) was written again per page. The glass breath hung off the page snapshot, and date/time travelled as bare fields between the planner and the pickers.
+- **Rule**: a demo page is a pure UI example — it consumes its verbs in `bind`, `impl Service` is empty, and `apply` takes no page gesture; page-private records stay in the page module, and only state more than one page reads enters `DeviceState`; a reusable component takes its input logic, conversion and state with it.
+- **How it landed**:
+  - `BusinessIntent::{Gesture, Planner, Widgets, List, Text}` and their dispatch arms are gone; `WidgetsIntent` / `ListIntent` / `TextIntent` moved into their page modules, `GestureLayers::route` and `Scroller::bind` are deleted, and pages keep only `sample`.
+  - The nine demo pages leave `apply` empty; `AdvancedState` / `FeedbackState` / `ExtendedState` / `DataState` / `RecordsState` / `WidgetsState` / `TextContent` live in their page modules again, and `snapshot()` composes the flat published snapshot.
+  - New `PagerState` / `CarouselState` / `ReorderState<N>` / `Reveal` / `keyboard::Field<N>` / `slider::pct_at`; Advanced, Records, Data, List, Widgets and Extended use them. The slider's inverse is knob-centre based, so the widgets right-edge expectation moved from 99 to 100.
+  - P2: `Glow { scope, breath }` enters `DeviceState`; Lighting writes `state.glow` and the projection reads the same record; `LightingSnapshot` and `PageSnapshot.lighting` are gone.
+  - P3: `MonthDay` / `TimeOfDay` enter `shared/model/time.rs`, `picker::Commit::{Date(MonthDay), Time(TimeOfDay)}`, and the planner snapshot and view share the value types; `calendar`'s `days_in_month` / `first_weekday` moved to `time.rs`.
+- **Boundary test**: `the_section_ui_demos_leave_apply_empty` asserts that all nine demo pages' `impl Service` bodies are empty, replacing the old planner `apply` assertion.
+- **Unchanged**: the 32 golden rows and both `Planner` fingerprints (`0x60b8ab8a` / `0x3371ef3a`).
+
+### Measurements (2026-11-30)
+
+| Item | Result |
+| --- | --- |
+| Host tests | `moon run iot:test`: core **594** + `aec_erle` **10** + app **681**, 0 failed |
+| Tool tests | `cargo test -p iot-tool`: **50 passed** (`module_boundaries` **36**) |
+| Format / lint | `cargo fmt --all -- --check` silent; `cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` clean |
+| Target checks | `moon run iot:check-host` / `check-c6` / `check-s3` all pass |
+| Golden | Not re-recorded: the 32 rows and both `Planner` fingerprints are unchanged |
+| Images | S3 **1,951,072 / 6,291,456 B** (31.01%); C6 **1,744,816 / 6,291,456 B** (27.73%) |
+| S3 main stack | `nm`: `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd25b8 = 94,552 B`, **37,208 B** left above the 57,344 B floor; serial `main stack 94552 B`, this boot's peak **39,192 B** |
+| Flashing | One write each to S3 `/dev/cu.usbmodem1442301` and C6 `/dev/cu.usbmodem14201` (explicit `IOT_PORT`); both serial logs print `this boot is healthy` |

@@ -1,11 +1,19 @@
 //! A track and a knob the page places by value.
 
-use iot_core::ui::{NodeId, Style, Ui, Widget};
+use iot_core::ui::{NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::ui::state::State;
 use crate::shared::ui::theme::Theme;
 
 pub const KNOB: i16 = 8;
+
+/// The travel a finger at `x` covers on `track`, in whole percent. The knob's centre follows
+/// the finger, so either half of the first and last knob still reads 0 and 100.
+pub fn pct_at(track: Rect, x: i32) -> u8 {
+    let travel = (track.w - i32::from(KNOB)).max(1);
+    let local = (x - track.x - i32::from(KNOB) / 2).clamp(0, travel);
+    u8::try_from(local * 100 / travel).unwrap_or(100)
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct Slider {

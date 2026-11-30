@@ -7,11 +7,12 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
+use crate::services::text::TextIntent;
+use crate::services::widgets::WidgetsIntent;
 use crate::services::{Services, descriptor, paint};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{
-    BusinessIntent, LightAction, MenuIntent, NavigationIntent, SettingsIntent, TextIntent,
-    WidgetsIntent,
+    BusinessIntent, LightAction, MenuIntent, NavigationIntent, SettingsIntent,
 };
 use crate::shared::model::DeviceState;
 use crate::shared::route::PageId;
@@ -310,18 +311,14 @@ fn every_word_the_panel_prints_has_a_bitmap_glyph() {
 #[test]
 fn a_text_scroll_moves_one_region_and_its_thumb() {
     let mut services = Services::default();
-    let mut state = DeviceState::default();
     let before = services.snapshot();
     assert_eq!(before.text.areas[0].offset, 0);
     assert_eq!(before.text.areas[1].offset, 0);
-    services.apply(
-        &BusinessIntent::Text(TextIntent::Scroll {
-            area: 1,
-            lines: 3,
-            speed: 0,
-        }),
-        &mut state,
-    );
+    services.text.handle(TextIntent::Scroll {
+        area: 1,
+        lines: 3,
+        speed: 0,
+    });
     let after = services.snapshot();
     assert_eq!(after.text.areas[0], before.text.areas[0]);
     assert!(after.text.areas[1].offset > 0, "the swiped region moved");
@@ -358,16 +355,12 @@ fn a_text_scroll_moves_one_region_and_its_thumb() {
 #[test]
 fn a_widgets_scroll_moves_the_page_and_only_that() {
     let mut services = Services::default();
-    let mut state = DeviceState::default();
     let before = services.snapshot();
-    services.apply(
-        &BusinessIntent::Widgets(WidgetsIntent::Scroll {
-            area: 0,
-            lines: 3,
-            speed: 0,
-        }),
-        &mut state,
-    );
+    services.widgets.handle(WidgetsIntent::Scroll {
+        area: 0,
+        lines: 3,
+        speed: 0,
+    });
     let after = services.snapshot();
     assert!(after.widgets.area.offset > 0, "the page moved");
 
@@ -440,15 +433,11 @@ fn dump_every_page_when_asked() {
     )
     .unwrap();
     let mut services = Services::default();
-    let mut state = DeviceState::default();
-    services.apply(
-        &BusinessIntent::Widgets(WidgetsIntent::Scroll {
-            area: 0,
-            lines: 40,
-            speed: 0,
-        }),
-        &mut state,
-    );
+    services.widgets.handle(WidgetsIntent::Scroll {
+        area: 0,
+        lines: 40,
+        speed: 0,
+    });
     let scrolled = services.snapshot();
     std::fs::write(
         dir.join("widgets-scrolled.bmp"),

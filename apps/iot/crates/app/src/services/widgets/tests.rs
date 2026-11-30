@@ -1,6 +1,6 @@
 use super::*;
+use crate::services::LocalPage;
 use crate::services::Services;
-use crate::services::{LocalPage, Service};
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
 use alloc::vec::Vec;
@@ -29,19 +29,18 @@ fn layout(page: &WidgetsPage) -> Layout {
     crate::services::layout_of(page, PageId::Widgets)
 }
 
-fn hit(page: &mut WidgetsPage, intent: &InputIntent) -> Option<BusinessIntent> {
+fn hit(page: &mut WidgetsPage, intent: &InputIntent) -> Option<WidgetsIntent> {
     let layout = layout(page);
-    page.bind(intent, &DeviceState::default(), &layout)
+    page.sample(intent, &layout)
 }
 
-fn apply(page: &mut WidgetsPage, intent: BusinessIntent) {
-    let mut state = DeviceState::default();
+fn apply(page: &mut WidgetsPage, intent: WidgetsIntent) {
     let layout = layout(page);
     page.remeasure(&layout);
-    page.apply(&intent, &mut state);
+    page.handle(intent);
 }
 
-fn key_intent(page: &mut WidgetsPage, cell: usize) -> BusinessIntent {
+fn key_intent(page: &mut WidgetsPage, cell: usize) -> WidgetsIntent {
     let keys = layout(page).rect(keyboard::TAG).expect("a keyboard");
     let (x, y) = keyboard::key_centre(keys, cell);
     hit(page, &tap(x, y)).expect("the key is inside the keyboard")
@@ -194,30 +193,29 @@ fn every_action_is_drawn_once() {
 fn a_focused_field_takes_keys_and_ok_leaves() {
     let mut page = WidgetsPage::default();
     tap_tag(&mut page, WidgetsAction::Field.tag());
-    assert!(page.values.focus);
+    assert!(page.field.focused());
     let intent = key_intent(&mut page, 1);
     assert_eq!(
         intent,
-        BusinessIntent::Widgets(WidgetsIntent::Key {
+        WidgetsIntent::Key {
             key: Key::Char(b'2'),
             at_ms: 0
-        })
+        }
     );
     apply(&mut page, intent);
-    assert_eq!(page.values.text.as_bytes(), b"a");
+    assert_eq!(page.field.text().as_bytes(), b"a");
     let ok = key_intent(&mut page, 14);
     apply(&mut page, ok);
-    assert!(!page.values.focus, "OK puts the gallery back");
+    assert!(!page.field.focused(), "OK puts the gallery back");
 }
 
 #[test]
 fn the_gallery_field_prints_what_was_typed() {
     let mut page = WidgetsPage::default();
-    assert_eq!(field_text(&page.values.text, Lang::En), b"VALUE");
-    page.values
-        .text
-        .edit(Key::Char(crate::shared::intent::Layer::Abc.face(1)), 0);
-    assert_eq!(field_text(&page.values.text, Lang::En), b"a");
+    assert_eq!(field_text(&page.field.text(), Lang::En), b"VALUE");
+    page.field
+        .key(Key::Char(crate::shared::intent::Layer::Abc.face(1)), 0);
+    assert_eq!(field_text(&page.field.text(), Lang::En), b"a");
 }
 
 #[test]
@@ -288,7 +286,7 @@ fn a_tap_toggles_the_control_it_lands_on() {
     tap_tag(&mut page, WidgetsAction::Select.tag());
     assert_eq!(page.values.choice, 1);
     tap_tag(&mut page, WidgetsAction::Field.tag());
-    assert!(page.values.focus);
+    assert!(page.field.focused());
 }
 
 #[test]
@@ -329,7 +327,7 @@ fn a_slider_follows_the_finger() {
     assert_eq!(page.values.slider, 0);
     let right = hit(&mut page, &drag(rect.right() - 1)).unwrap();
     apply(&mut page, right);
-    assert_eq!(page.values.slider, 99);
+    assert_eq!(page.values.slider, 100);
 }
 
 #[test]
@@ -455,11 +453,11 @@ fn a_scroll_frame_moves_only_the_page() {
     };
     apply(
         &mut page,
-        BusinessIntent::Widgets(WidgetsIntent::Scroll {
+        WidgetsIntent::Scroll {
             area: 0,
             lines: 3,
             speed: 0,
-        }),
+        },
     );
     let after = FrameSnapshot {
         page: PageId::Widgets,
@@ -497,20 +495,17 @@ fn the_spinner_turns_only_while_its_button_is_on() {
 #[test]
 fn a_hidden_page_drops_the_finger_and_the_glide() {
     let mut services = Services::default();
-    let mut state = DeviceState::default();
-    let press = BusinessIntent::Widgets(WidgetsIntent::Press {
+    services.widgets.handle(WidgetsIntent::Press {
         action: WidgetsAction::Filled,
         id: 1,
         x: 10,
         y: 10,
     });
-    services.apply(&press, &mut state);
-    let scroll = BusinessIntent::Widgets(WidgetsIntent::Scroll {
+    services.widgets.handle(WidgetsIntent::Scroll {
         area: 0,
         lines: 3,
         speed: 1_600,
     });
-    services.apply(&scroll, &mut state);
     services.tick(PageId::Widgets, 20);
     services.leave(PageId::Widgets);
     let mut pages = PageSnapshot::default();

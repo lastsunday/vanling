@@ -142,6 +142,70 @@ pub fn turn(index: u8, count: u8, rect: Rect, dx: i16) -> u8 {
     (i32::from(index) + step).clamp(0, i32::from(count) - 1) as u8
 }
 
+/// The strip's index and the finger's live travel, measured against the strip's box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PagerState {
+    count: u8,
+    index: u8,
+    drag: i16,
+    area: Option<Rect>,
+}
+
+impl PagerState {
+    pub const fn new(count: u8, index: u8) -> Self {
+        Self {
+            count,
+            index,
+            drag: 0,
+            area: None,
+        }
+    }
+
+    pub const fn index(&self) -> u8 {
+        self.index
+    }
+
+    pub const fn drag(&self) -> i16 {
+        self.drag
+    }
+
+    pub const fn count(&self) -> u8 {
+        self.count
+    }
+
+    pub fn measure(&mut self, rect: Rect) {
+        self.area = Some(rect);
+    }
+
+    /// The finger's live travel, positive when it moved right.
+    pub fn slide(&mut self, dx: i16) {
+        self.drag = dx;
+    }
+
+    /// The lift: a quarter-strip drag turns one card, a shorter one snaps back.
+    pub fn release(&mut self, dx: i16) {
+        if let Some(area) = self.area {
+            self.index = turn(self.index, self.count, area, dx);
+        }
+        self.drag = 0;
+    }
+
+    pub fn tap(&mut self, card: u8) {
+        if card < self.count {
+            self.index = card;
+        }
+    }
+
+    /// The card a point picks, `None` in the gap between two visible cards.
+    pub fn card_at(&self, rect: Rect, x: i32, y: i32) -> Option<u8> {
+        page_at(rect, self.index, self.count, x, y)
+    }
+
+    pub fn reset(&mut self) {
+        self.drag = 0;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

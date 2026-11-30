@@ -4,7 +4,7 @@
 use crate::shared::i18n::Lang;
 use crate::shared::model::DeviceState;
 use crate::shared::model::{
-    AudioPhase, Backed, Backlight, GlassBreath, GlowScope, Health, NetworkView,
+    AudioPhase, Backed, Backlight, GlassBreath, Glow, Health, MonthDay, NetworkView, TimeOfDay,
 };
 use crate::shared::route::PageId;
 use crate::shared::ui::feed::{More, Refresh};
@@ -256,12 +256,8 @@ pub struct AdvancedSnapshot {
 pub struct PlannerSnapshot {
     pub area: ScrollAreaViewData,
     pub moving: bool,
-    pub year: u16,
-    pub month: u8,
-    pub day: u8,
-    pub hour: u8,
-    pub minute: u8,
-    pub second: u8,
+    pub date: MonthDay,
+    pub time: TimeOfDay,
     pub rating: u8,
     pub hue: u8,
     pub sat: u8,
@@ -276,12 +272,16 @@ impl Default for PlannerSnapshot {
         Self {
             area: ScrollAreaViewData::default(),
             moving: false,
-            year: 2026,
-            month: 11,
-            day: 26,
-            hour: 9,
-            minute: 5,
-            second: 30,
+            date: MonthDay {
+                year: 2026,
+                month: 11,
+                day: 26,
+            },
+            time: TimeOfDay {
+                hour: 9,
+                minute: 5,
+                second: 30,
+            },
             rating: 4,
             hue: 170,
             sat: 200,
@@ -390,20 +390,6 @@ pub struct ListSnapshot {
     pub more: More,
 }
 
-/// The Lighting page's own choice: the breath it draws.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LightingSnapshot {
-    pub breath: GlassBreath,
-}
-
-impl Default for LightingSnapshot {
-    fn default() -> Self {
-        Self {
-            breath: GlassBreath::CALM,
-        }
-    }
-}
-
 /// What each page publishes beyond the state it read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PageSnapshot {
@@ -418,7 +404,6 @@ pub struct PageSnapshot {
     pub planner: PlannerSnapshot,
     pub records: RecordsSnapshot,
     pub list: ListSnapshot,
-    pub lighting: LightingSnapshot,
 }
 
 impl PageSnapshot {
@@ -501,8 +486,8 @@ pub struct FrameSnapshot {
     pub glass_breath: Option<GlassBreath>,
     /// The panel's backlight, independent of the breath above.
     pub backlight: Backlight,
-    /// Where the breathing glass is allowed to appear.
-    pub glow: GlowScope,
+    /// Where the breathing glass is allowed to appear, and the breath it draws.
+    pub glow: Glow,
     pub page: PageId,
     /// What the board wired, for pages that list or gate on it.
     pub backed: Backed,

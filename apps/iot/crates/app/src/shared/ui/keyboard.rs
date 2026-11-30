@@ -197,6 +197,45 @@ impl<const N: usize> Text<N> {
     }
 }
 
+/// A text field and the keyboard's focus: the draft it holds and whether the keys own the panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Field<const N: usize> {
+    focused: bool,
+    text: Text<N>,
+}
+
+impl<const N: usize> Field<N> {
+    pub const fn focused(&self) -> bool {
+        self.focused
+    }
+
+    pub const fn text(&self) -> Text<N> {
+        self.text
+    }
+
+    pub fn toggle(&mut self) {
+        self.focused = !self.focused;
+    }
+
+    pub fn blur(&mut self) {
+        self.focused = false;
+    }
+
+    /// A key while the field owns the panel: `Cancel` leaves, every other key edits the draft.
+    pub fn key(&mut self, key: Key, at_ms: u32) {
+        if key == Key::Cancel {
+            self.focused = false;
+        } else {
+            self.text.edit(key, at_ms);
+        }
+    }
+
+    /// The key a panel point lands on, on the layer the draft has typed to.
+    pub fn key_at(&self, rect: Rect, x: i32, y: i32) -> Option<Key> {
+        key_at(rect, x, y, self.text.layer())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Cell {
     Digit(usize),

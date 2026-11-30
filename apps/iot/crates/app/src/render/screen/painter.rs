@@ -469,7 +469,7 @@ mod tests {
         let mut page = crate::services::planner::PlannerPage::default();
         page.park(300);
         let mut planner = page.snapshot();
-        planner.hour = hour;
+        planner.time.hour = hour;
         planner.inline = crate::shared::ui::widgets::WheelViewData {
             position: i32::from(hour) * 256,
             count: 24,

@@ -1,7 +1,7 @@
 //! The page's gesture layers: the overlay that owns the panel, the control holding the finger,
 //! the page's own controls, then the scroll box. The order is written once.
 
-use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
+use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::scroll::Scroller;
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::tag::Tag;
@@ -16,8 +16,7 @@ pub trait GestureLayers: GestureSource + Sized {
     }
 
     /// The sample this page's layers claim: a modal layer, the control holding the finger, a
-    /// fresh hit, then the scroll box. A page that answers its own gestures keeps this side of
-    /// the wire; the rest wrap it with [`Self::route`].
+    /// fresh hit, then the scroll box.
     fn sample(
         &self,
         op: &InputIntent,
@@ -40,18 +39,6 @@ pub trait GestureLayers: GestureSource + Sized {
             Some(intent) => Some(intent),
             None => scroll?.sample(op, target.layout()),
         }
-    }
-
-    /// [`Self::sample`] as a business intent, for the pages that answer it in `apply`.
-    fn route(
-        &self,
-        op: &InputIntent,
-        target: &Target,
-        wire: u8,
-        scroll: Option<&Scroller>,
-    ) -> Option<BusinessIntent> {
-        let intent = self.sample(op, target, scroll)?;
-        Some(BusinessIntent::Gesture { wire, intent })
     }
 }
 

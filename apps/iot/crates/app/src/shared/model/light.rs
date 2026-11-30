@@ -55,6 +55,22 @@ pub enum GlowScope {
     Everywhere,
 }
 
+/// The glass glow as the device holds it: where it may appear and the breath it draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Glow {
+    pub scope: GlowScope,
+    pub breath: GlassBreath,
+}
+
+impl Default for Glow {
+    fn default() -> Self {
+        Self {
+            scope: GlowScope::Page,
+            breath: GlassBreath::CALM,
+        }
+    }
+}
+
 /// A breath drawn on the glass: the lamp's envelope with its own colour and pace. A page or an
 /// alarm raises one; every other page holds the glass still.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -3,11 +3,10 @@ use crate::shared::model::EFFECTS;
 
 #[test]
 fn the_pattern_strip_switches_the_glass_style() {
-    let mut page = LightingPage::default();
     let mut state = DeviceState::default();
     for pattern in EFFECTS {
-        page.set(pattern_control(pattern), 0, &mut state);
-        assert_eq!(page.breath.pattern, pattern);
+        LightingPage::set(pattern_control(pattern), 0, &mut state);
+        assert_eq!(state.glow.breath.pattern, pattern);
     }
 }
 
@@ -40,14 +39,13 @@ fn every_pattern_label_fits_its_cell() {
 
 #[test]
 fn a_steady_glow_ignores_the_period_slider() {
-    let mut page = LightingPage::default();
     let mut state = DeviceState::default();
-    page.set(LightingControl::PatternSteady, 0, &mut state);
-    let period = page.breath.period_ms;
-    page.set(LightingControl::Period, 0, &mut state);
-    assert_eq!(page.breath.period_ms, period);
+    LightingPage::set(LightingControl::PatternSteady, 0, &mut state);
+    let period = state.glow.breath.period_ms;
+    LightingPage::set(LightingControl::Period, 0, &mut state);
+    assert_eq!(state.glow.breath.period_ms, period);
 
-    page.set(LightingControl::PatternBreath, 0, &mut state);
-    page.set(LightingControl::Period, 0, &mut state);
-    assert_eq!(page.breath.period_ms, GlassBreath::FASTEST_MS);
+    LightingPage::set(LightingControl::PatternBreath, 0, &mut state);
+    LightingPage::set(LightingControl::Period, 0, &mut state);
+    assert_eq!(state.glow.breath.period_ms, GlassBreath::FASTEST_MS);
 }

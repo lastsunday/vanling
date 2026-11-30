@@ -74,22 +74,8 @@ pub enum BusinessIntent {
     Network(NetworkIntent),
     Audio(AudioIntent),
     Playback(PlaybackAction),
-    /// What a finger asks of a page's own scroll regions.
-    Text(TextIntent),
     /// What a finger asks of the Menu's button grid.
     Menu(MenuIntent),
-    /// What a finger asks of the Widgets page: a control, its slider, or its own scroll.
-    Widgets(WidgetsIntent),
-    /// What a finger asks of a page's own picture: the tag it touched, or the scroll under it.
-    /// The page is named by its route wire code, the way `NavigationIntent::Go` names a page.
-    Gesture {
-        wire: u8,
-        intent: GestureIntent,
-    },
-    /// What a finger settled on the planner page: a record, never the control that moved it.
-    Planner(PlannerIntent),
-    /// What a finger asks of the feed: its rows, its two edges, and the band a swipe uncovers.
-    List(ListIntent),
     /// What a finger asks of the device's own record rather than of a page.
     Settings(SettingsIntent),
     /// What a finger asks of the lighting page: its scope, or one of its sliders.
@@ -145,37 +131,6 @@ pub enum AudioIntent {
     Stop,
 }
 
-/// What one swipe asks of a scroll region: which region, how many lines, and the release speed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TextIntent {
-    /// A finger landed in a region: the region is now held.
-    Press {
-        id: u8,
-        area: u8,
-        y: i16,
-    },
-    /// That finger moved, in panel pixels.
-    Drag {
-        id: u8,
-        x: u16,
-        y: u16,
-        at_ms: u32,
-    },
-    /// The lift. Falls back to `lines`/`speed` without a drag sample; `at_ms` is `None` for a hold.
-    Release {
-        id: u8,
-        area: u8,
-        lines: i8,
-        speed: u16,
-        at_ms: Option<u32>,
-    },
-    Scroll {
-        area: u8,
-        lines: i8,
-        speed: u16,
-    },
-}
-
 /// What the Menu's grid asks of its one scroll region.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuIntent {
@@ -197,57 +152,6 @@ pub enum MenuIntent {
         at_ms: u32,
     },
     /// The lift. Falls back to `lines`/`speed` without a drag sample; `at_ms` is `None` for a hold.
-    Release {
-        id: u8,
-        area: u8,
-        lines: i8,
-        speed: u16,
-        at_ms: Option<u32>,
-    },
-    Scroll {
-        area: u8,
-        lines: i8,
-        speed: u16,
-    },
-}
-
-/// What the Widgets page's controls and gallery ask.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WidgetsIntent {
-    /// A control was pressed; `action` is the one the page drew there.
-    Press {
-        action: WidgetsAction,
-        id: u8,
-        x: u16,
-        y: u16,
-    },
-    /// The lift landed on the same control: toggle it.
-    Tap {
-        action: WidgetsAction,
-    },
-    /// A slider's finger moved: `pct` is the travel it covers, resolved against the track the
-    /// page drew, so the write needs no geometry.
-    Slide {
-        action: WidgetsAction,
-        pct: u8,
-    },
-    /// A key of the field's keyboard.
-    Key {
-        key: Key,
-        at_ms: u32,
-    },
-    /// A finger landed in the gallery's box rather than on a control.
-    Grab {
-        id: u8,
-        area: u8,
-        y: i16,
-    },
-    Drag {
-        id: u8,
-        x: u16,
-        y: u16,
-        at_ms: u32,
-    },
     Release {
         id: u8,
         area: u8,
@@ -455,48 +359,6 @@ pub enum GestureIntent {
         lines: i8,
         speed: u16,
     },
-}
-
-/// What a finger settled on the planner page. The controls move themselves in the page's
-/// input stage; only what the record still owes reaches this layer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlannerIntent {
-    TurnMonth(i8),
-    PickDay(u8),
-    /// The stars left lit, `1..=5`.
-    Rate(u8),
-    SetDate {
-        year: u16,
-        month: u8,
-        day: u8,
-    },
-    SetTime {
-        hour: u8,
-        minute: u8,
-        second: u8,
-    },
-}
-
-/// What a finger asks of the feed demo: a row, a scroll, or one of the two edges.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ListIntent {
-    /// The finger landed in the list.
-    Press { id: u8, x: u16, y: u16 },
-    /// The finger moved: horizontal travel uncovers an action, vertical travel scrolls.
-    Drag { id: u8, x: u16, y: u16, at_ms: u32 },
-    /// The finger lifted, with a swipe's step and speed when the classifier named one.
-    Release {
-        id: u8,
-        x: u16,
-        y: u16,
-        lines: i8,
-        speed: u16,
-        at_ms: Option<u32>,
-    },
-    /// A wheel or a key stepped the list.
-    Scroll { lines: i8, speed: u16 },
-    /// A lift that the classifier reported as a tap.
-    Tap { x: u16, y: u16 },
 }
 
 /// The lamp's verbs; `Cycle` and `TogglePower` are the ones that can leave `Off`.

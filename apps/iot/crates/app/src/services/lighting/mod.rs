@@ -6,7 +6,7 @@ mod tests;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::panel::PANEL_COLUMNS;
 use iot_core::ui::text::format_u16;
-use iot_core::ui::{Layout, Rect, Style, TextAlign, Ui};
+use iot_core::ui::{Layout, Style, TextAlign, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, InputIntent, LightingControl, LightingIntent};
@@ -14,13 +14,13 @@ use crate::shared::model::{
     Command, DeviceState, Effects, GlassBreath, GlowPattern, GlowScope, PEAK_FLOOR, trough,
 };
 use crate::shared::page;
-use crate::shared::snapshot::{FrameSnapshot, LightingSnapshot, PageSnapshot};
+use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::Slider;
 use crate::shared::ui::widgets::segmented::Segmented;
-use crate::shared::ui::widgets::slider::KNOB;
+use crate::shared::ui::widgets::slider::pct_at;
 
 use super::{Descriptor, Repaint};
 
@@ -34,54 +34,49 @@ const PERIOD_STEP_MS: u16 = 45;
 
 const _: () = assert!(SLIDER_W > 0);
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LightingPage {
-    breath: GlassBreath,
     grab: Option<(u8, LightingControl)>,
 }
 
-impl Default for LightingPage {
-    fn default() -> Self {
-        Self {
-            breath: GlassBreath::CALM,
-            grab: None,
-        }
-    }
-}
-
 impl LightingPage {
-    fn set(&mut self, control: LightingControl, pct: u8, state: &mut DeviceState) {
+    fn set(control: LightingControl, pct: u8, state: &mut DeviceState) {
         match control {
-            LightingControl::Off => state.glow = GlowScope::Off,
-            LightingControl::Page => state.glow = GlowScope::Page,
-            LightingControl::All => state.glow = GlowScope::Everywhere,
-            LightingControl::PatternBreath => self.breath.pattern = GlowPattern::Breath,
-            LightingControl::PatternSteady => self.breath.pattern = GlowPattern::Steady,
-            LightingControl::PatternCycle => self.breath.pattern = GlowPattern::Cycle,
-            LightingControl::PatternAurora => self.breath.pattern = GlowPattern::Aurora,
-            LightingControl::PatternCandle => self.breath.pattern = GlowPattern::Candle,
-            LightingControl::PatternPulse => self.breath.pattern = GlowPattern::Pulse,
-            LightingControl::PatternHeartbeat => self.breath.pattern = GlowPattern::Heartbeat,
-            LightingControl::PatternLightning => self.breath.pattern = GlowPattern::Lightning,
-            LightingControl::PatternSparkle => self.breath.pattern = GlowPattern::Sparkle,
-            LightingControl::PatternStrobe => self.breath.pattern = GlowPattern::Strobe,
-            LightingControl::PatternPolice => self.breath.pattern = GlowPattern::Police,
-            LightingControl::PatternSos => self.breath.pattern = GlowPattern::Sos,
+            LightingControl::Off => state.glow.scope = GlowScope::Off,
+            LightingControl::Page => state.glow.scope = GlowScope::Page,
+            LightingControl::All => state.glow.scope = GlowScope::Everywhere,
+            LightingControl::PatternBreath => state.glow.breath.pattern = GlowPattern::Breath,
+            LightingControl::PatternSteady => state.glow.breath.pattern = GlowPattern::Steady,
+            LightingControl::PatternCycle => state.glow.breath.pattern = GlowPattern::Cycle,
+            LightingControl::PatternAurora => state.glow.breath.pattern = GlowPattern::Aurora,
+            LightingControl::PatternCandle => state.glow.breath.pattern = GlowPattern::Candle,
+            LightingControl::PatternPulse => state.glow.breath.pattern = GlowPattern::Pulse,
+            LightingControl::PatternHeartbeat => {
+                state.glow.breath.pattern = GlowPattern::Heartbeat;
+            }
+            LightingControl::PatternLightning => {
+                state.glow.breath.pattern = GlowPattern::Lightning;
+            }
+            LightingControl::PatternSparkle => state.glow.breath.pattern = GlowPattern::Sparkle,
+            LightingControl::PatternStrobe => state.glow.breath.pattern = GlowPattern::Strobe,
+            LightingControl::PatternPolice => state.glow.breath.pattern = GlowPattern::Police,
+            LightingControl::PatternSos => state.glow.breath.pattern = GlowPattern::Sos,
             LightingControl::Period
             | LightingControl::Hue
             | LightingControl::Peak
             | LightingControl::Backlight => {
                 // A steady glow has no envelope, so the period keeps its value for the next mode.
-                if control == LightingControl::Period && self.breath.pattern == GlowPattern::Steady
+                if control == LightingControl::Period
+                    && state.glow.breath.pattern == GlowPattern::Steady
                 {
                     return;
                 }
                 match control {
-                    LightingControl::Period => self.breath.period_ms = period_at(pct),
-                    LightingControl::Hue => self.breath.hue = hue_at(pct),
+                    LightingControl::Period => state.glow.breath.period_ms = period_at(pct),
+                    LightingControl::Hue => state.glow.breath.hue = hue_at(pct),
                     LightingControl::Peak => {
-                        self.breath.max_value = peak_at(pct);
-                        self.breath.min_value = trough(self.breath.max_value);
+                        state.glow.breath.max_value = peak_at(pct);
+                        state.glow.breath.min_value = trough(state.glow.breath.max_value);
                     }
                     LightingControl::Backlight => state.backlight.set_pct(pct),
                     _ => {}
@@ -104,11 +99,11 @@ impl super::Service for LightingPage {
             LightingIntent::Press { id, control } => self.grab = Some((id, control)),
             LightingIntent::Slide { control, pct } => {
                 if self.grab.is_some() {
-                    self.set(control, pct, state);
+                    Self::set(control, pct, state);
                 }
             }
             LightingIntent::Tap { control, pct } => {
-                self.set(control, pct, state);
+                Self::set(control, pct, state);
                 self.grab = None;
             }
             LightingIntent::LetGo => self.grab = None,
@@ -160,12 +155,6 @@ impl super::LocalPage for LightingPage {
         Some(BusinessIntent::Lighting(intent))
     }
 
-    fn publish(&self, out: &mut PageSnapshot) {
-        out.lighting = LightingSnapshot {
-            breath: self.breath,
-        };
-    }
-
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         declare(snapshot, ui);
     }
@@ -178,7 +167,7 @@ impl super::LocalPage for LightingPage {
 fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let lang = snapshot.lang;
     let theme = Theme::of(snapshot.theme);
-    let breath = snapshot.pages.lighting.breath;
+    let breath = snapshot.glow.breath;
     let backlight = snapshot.backlight;
     let steady = breath.pattern == GlowPattern::Steady;
     page::body(ui, |ui| {
@@ -194,7 +183,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 LightingControl::Page.tag(),
                 LightingControl::All.tag(),
             ],
-            scope_index(snapshot.glow),
+            scope_index(snapshot.glow.scope),
         ));
         for row in PATTERN_ROWS {
             ui.add(
@@ -375,19 +364,12 @@ fn number<'a>(buf: &'a mut [u8; 10], number: u16, unit: &[u8]) -> &'a [u8] {
     &buf[..len + unit.len()]
 }
 
-/// Where `x` sits on a slider's track, as the percent the widget draws its knob at.
 /// How far along its track a finger sits: the only place a lighting intent learns a pixel.
 fn travel(layout: &Layout, control: LightingControl, x: u16) -> Option<u8> {
     if !control.slider() {
         return Some(0);
     }
-    Some(percent_at(layout.rect(control.tag())?, i32::from(x)))
-}
-
-fn percent_at(rect: Rect, x: i32) -> u8 {
-    let travel = (rect.w - i32::from(KNOB)).max(1);
-    let local = (x - rect.x - i32::from(KNOB) / 2).clamp(0, travel);
-    u8::try_from(local * 100 / travel).unwrap_or(100)
+    Some(pct_at(layout.rect(control.tag())?, i32::from(x)))
 }
 
 fn period_at(pct: u8) -> u16 {

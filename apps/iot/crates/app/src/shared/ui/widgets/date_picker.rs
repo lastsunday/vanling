@@ -7,10 +7,9 @@ use iot_core::ui::{Canvas, Rect};
 
 use super::wheel::{self, Columns, Labels, WheelState, WheelViewData};
 use super::{calendar, picker};
+use crate::shared::model::days_in_month;
+pub use crate::shared::model::{MAX_YEAR, MIN_YEAR, MonthDay};
 use crate::shared::ui::theme::Theme;
-
-pub const MIN_YEAR: u16 = 1970;
-pub const MAX_YEAR: u16 = 2100;
 pub const COLUMNS: u8 = 3;
 pub const NAV_W: i16 = 44;
 pub const HEADER_H: i16 = 32;
@@ -73,7 +72,7 @@ impl DateWheels {
     pub fn new(year: u16, month: u8, day: u8) -> Self {
         let year = year.clamp(MIN_YEAR, MAX_YEAR);
         let month = month.clamp(1, 12);
-        let days = calendar::days_in_month(year, month).max(1);
+        let days = days_in_month(year, month).max(1);
         Self {
             year: WheelState::new(year - MIN_YEAR, year_count(), false),
             month: WheelState::new(u16::from(month - 1), 12, true),
@@ -107,7 +106,7 @@ impl DateWheels {
     /// A shorter month pulls the day back into it.
     pub fn sync(&mut self) {
         let (year, month, _) = self.date();
-        let days = calendar::days_in_month(year, month).max(1);
+        let days = days_in_month(year, month).max(1);
         self.day.clamp_count(u16::from(days));
     }
 
@@ -185,47 +184,6 @@ pub fn draw_column(
     );
     if column + 1 < COLUMNS {
         wheel::separator(canvas, col, theme);
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct MonthDay {
-    pub year: u16,
-    pub month: u8,
-    pub day: u8,
-}
-
-impl MonthDay {
-    /// Turns the calendar `delta` months, keeping the day inside the month it lands in.
-    pub fn shift(&mut self, delta: i32) {
-        let mut month = i32::from(self.month) + delta;
-        let mut year = i32::from(self.year);
-        while month < 1 {
-            month += 12;
-            year -= 1;
-        }
-        while month > 12 {
-            month -= 12;
-            year += 1;
-        }
-        self.year = year.clamp(i32::from(MIN_YEAR), i32::from(MAX_YEAR)) as u16;
-        self.month = month as u8;
-        self.day = self
-            .day
-            .min(calendar::days_in_month(self.year, self.month).max(1));
-    }
-
-    /// The day the month grid marks under a point, or `None` off the grid.
-    pub fn day_at(&self, rect: Rect, x: i32, y: i32) -> Option<u8> {
-        calendar::day_at(rect, self.year, self.month, x, y)
-    }
-
-    /// Marks `day` when the current month has it.
-    pub fn set_day(&mut self, day: u8) {
-        let days = calendar::days_in_month(self.year, self.month);
-        if day > 0 && u16::from(day) <= u16::from(days) {
-            self.day = day;
-        }
     }
 }
 
@@ -374,8 +332,10 @@ mod tests {
             day: 26,
         };
         let layout = month_layout(body);
-        let index =
-            u8::try_from(i32::from(calendar::first_weekday(view.year, view.month)) + 14).unwrap();
+        let index = u8::try_from(
+            i32::from(crate::shared::model::first_weekday(view.year, view.month)) + 14,
+        )
+        .unwrap();
         let cell = calendar::cell_rect(layout.grid, index);
         assert_eq!(
             day_at(body, view, cell.x + cell.w / 2, cell.y + cell.h / 2),

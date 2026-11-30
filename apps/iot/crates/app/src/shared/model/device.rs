@@ -10,8 +10,8 @@ use iot_core::drivers::network::{LinkPhase, SetupHost};
 use iot_core::ui::ThemeId;
 
 use super::{
-    AudioState, Backed, Backlight, GlowScope, LightState, MAX_LIGHTS, MotionState, NetworkState,
-    Notice, NoticeKind, PlaybackState, SurfaceRole, TouchState,
+    AudioState, Backed, Backlight, Glow, LightState, MAX_LIGHTS, MotionState, NetworkState, Notice,
+    NoticeKind, PlaybackState, SurfaceRole, TouchState,
 };
 
 /// All state owned by the device manager: one record per domain, each living in the module
@@ -32,7 +32,7 @@ pub struct DeviceState {
     /// The panel's backlight, independent of what the glass is showing.
     pub backlight: Backlight,
     /// Where the breathing glass may appear; the lighting page edits it.
-    pub glow: GlowScope,
+    pub glow: Glow,
     /// What each slot's surface is for, fixed by the wiring rather than by the current
     /// appearance. Not part of `backed`: presence and role answer different questions.
     pub surface_roles: [SurfaceRole; MAX_LIGHTS],

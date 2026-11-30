@@ -1,9 +1,10 @@
 use super::*;
-use crate::services::{LocalPage, Service};
+use crate::services::LocalPage;
 use crate::shared::i18n::Lang;
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::widgets::WheelViewData;
+use crate::shared::ui::widgets::date_picker;
 use alloc::vec::Vec;
 use iot_core::drivers::surface::{DamageRect, FrameDamage};
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
@@ -18,10 +19,7 @@ fn tap(page: &mut PlannerPage, tag: u16) {
 }
 
 fn tap_at(page: &mut PlannerPage, tag: u16, value: u16) {
-    let mut state = DeviceState::default();
-    if let Some(intent) = page.tap(tag, value).map(BusinessIntent::Planner) {
-        page.apply(&intent, &mut state);
-    }
+    page.tap(tag, value);
 }
 
 fn send(page: &mut PlannerPage, event: GestureEvent) {
@@ -29,12 +27,10 @@ fn send(page: &mut PlannerPage, event: GestureEvent) {
         source: 0,
         event: InputEvent::Gesture(event),
     };
-    let mut state = DeviceState::default();
+    let state = DeviceState::default();
     let layout = layout(page);
-    if let Some(bound) = page.bind(&op, &state, &layout) {
-        page.remeasure(&layout);
-        page.apply(&bound, &mut state);
-    }
+    page.bind(&op, &state, &layout);
+    page.remeasure(&layout);
 }
 
 /// A tap on the scrim cancels without committing what the wheels show.
@@ -42,10 +38,10 @@ fn send(page: &mut PlannerPage, event: GestureEvent) {
 fn a_tap_on_the_dialog_scrim_cancels_without_a_commit() {
     let mut page = PlannerPage::default();
     tap(&mut page, Action::TimeOpen.tag());
-    let before = (page.minute, page.second);
+    let before = (page.time.minute, page.time.second);
     press_and_tap(&mut page, 2, 2);
     assert_eq!(page.dialog.open(), PickerOpen::None);
-    assert_eq!((page.minute, page.second), before);
+    assert_eq!((page.time.minute, page.time.second), before);
 }
 
 fn press_and_tap(page: &mut PlannerPage, x: u16, y: u16) {
@@ -198,9 +194,13 @@ fn a_tap_on_the_grid_picks_the_day_it_covers() {
     let target = calendar.y + calendar.h / 2 - (area.rect.y + area.rect.h / 2);
     page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
     let calendar = layout(&page).rect(calendar::TAG).expect("a grid");
-    let index =
-        u8::try_from(i32::from(calendar::first_weekday(page.date.year, page.date.month)) + 14)
-            .unwrap();
+    let index = u8::try_from(
+        i32::from(crate::shared::model::first_weekday(
+            page.date.year,
+            page.date.month,
+        )) + 14,
+    )
+    .unwrap();
     let cell = calendar::cell_rect(calendar, index);
     let (x, y) = (
         u16::try_from(cell.x + 4).unwrap(),
@@ -239,7 +239,11 @@ fn a_swipe_on_the_inline_wheel_keeps_the_rows_it_crossed() {
     let end = u16::try_from(m.centre - i32::from(m.row_h)).unwrap();
     press_drag_swipe(&mut page, x, start, end);
     assert_eq!(page.inline.index(), 10, "the lift keeps the crossed row");
-    assert_eq!(page.snapshot().hour, 10, "the reading follows the wheel");
+    assert_eq!(
+        page.snapshot().time.hour,
+        10,
+        "the reading follows the wheel"
+    );
 }
 
 /// The damage a fresh frame of `after` needs against `before`, from the framework's
@@ -305,7 +309,7 @@ fn a_wheel_frame_repaints_only_what_moved() {
             ],
             columns: 3,
         };
-        planner.hour = hour;
+        planner.time.hour = hour;
         planner.inline = WheelViewData {
             position: i32::from(hour) * 256,
             count: 24,
@@ -400,7 +404,7 @@ fn a_swipe_on_a_dialog_wheel_moves_that_column() {
     assert_eq!(page.dialog.time().1, 6, "one row up from five");
     assert_eq!(page.snapshot().dialog.time.wheels[1].index(), 6);
     tap(&mut page, picker::OK);
-    assert_eq!(page.minute, 6, "OK commits the wheel");
+    assert_eq!(page.time.minute, 6, "OK commits the wheel");
 }
 
 #[test]
@@ -436,7 +440,7 @@ fn the_date_dialog_opens_on_wheels_at_panel_size_and_commits_on_ok() {
 #[test]
 fn the_time_dialog_opens_on_three_columns_and_cancels_without_a_commit() {
     let mut page = PlannerPage::default();
-    let before = (page.minute, page.second);
+    let before = (page.time.minute, page.time.second);
     tap(&mut page, Action::TimeOpen.tag());
     assert_eq!(page.dialog.open(), PickerOpen::Time);
     let body = picker::frame(OVERLAY).body;
@@ -448,7 +452,7 @@ fn the_time_dialog_opens_on_three_columns_and_cancels_without_a_commit() {
     assert_eq!(page.dialog.time().1, 6);
     tap(&mut page, picker::CANCEL);
     assert_eq!(page.dialog.open(), PickerOpen::None);
-    assert_eq!((page.minute, page.second), before);
+    assert_eq!((page.time.minute, page.time.second), before);
 }
 
 #[test]

@@ -249,9 +249,6 @@ impl Services {
             BusinessIntent::Playback(_) => self
                 .service_mut(ServiceId::Page(PageId::Speaker))
                 .apply(intent, state),
-            BusinessIntent::Text(_) => self
-                .service_mut(ServiceId::Page(PageId::Text))
-                .apply(intent, state),
             BusinessIntent::Menu(MenuIntent::Choose { page }) => {
                 self.service_mut(ServiceId::Navigation).apply(
                     &BusinessIntent::Navigation(NavigationIntent::Go(*page)),
@@ -260,21 +257,6 @@ impl Services {
             }
             BusinessIntent::Menu(_) => self
                 .service_mut(ServiceId::Page(PageId::Menu))
-                .apply(intent, state),
-            BusinessIntent::Widgets(_) => self
-                .service_mut(ServiceId::Page(PageId::Widgets))
-                .apply(intent, state),
-            // The gesture group names its page by wire code, so the page never compares a code
-            // with its own.
-            BusinessIntent::Gesture { wire, .. } => match PageId::from_code(*wire) {
-                Some(page) => self.service_mut(ServiceId::Page(page)).apply(intent, state),
-                None => (None, Effects::default()),
-            },
-            BusinessIntent::Planner(_) => self
-                .service_mut(ServiceId::Page(PageId::Planner))
-                .apply(intent, state),
-            BusinessIntent::List(_) => self
-                .service_mut(ServiceId::Page(PageId::List))
                 .apply(intent, state),
             BusinessIntent::Lighting(_) => self
                 .service_mut(ServiceId::Page(PageId::Lighting))

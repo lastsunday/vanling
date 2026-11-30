@@ -1,5 +1,5 @@
 use super::*;
-use crate::services::{LocalPage, Service};
+use crate::services::LocalPage;
 use crate::shared::i18n::Lang;
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
@@ -13,16 +13,11 @@ fn layout(page: &FeedbackPage) -> Layout {
 }
 
 fn tap(page: &mut FeedbackPage, action: Action) {
-    let mut state = DeviceState::default();
-    let intent = BusinessIntent::Gesture {
-        wire: PageId::Feedback.code(),
-        intent: GestureIntent::Tap {
-            tag: action.tag(),
-            value: 0,
-        },
-    };
     page.remeasure(&layout(page));
-    page.apply(&intent, &mut state);
+    page.handle(GestureIntent::Tap {
+        tag: action.tag(),
+        value: 0,
+    });
 }
 
 #[test]
@@ -107,25 +102,21 @@ fn the_overlay_is_a_touch_target_while_it_is_up() {
     let x = u16::try_from(rect.x + rect.w / 2).unwrap();
     let y = u16::try_from(rect.y + rect.h / 2).unwrap();
     let layout = layout(&page);
-    let intent = page
-        .bind(
-            &InputIntent {
-                source: 0,
-                event: InputEvent::Gesture(GestureEvent::Tap {
-                    id: 0,
-                    x,
-                    y,
-                    held_ms: 0,
-                    at_ms: 0,
-                }),
-            },
-            &DeviceState::default(),
-            &layout,
-        )
-        .expect("the overlay takes the tap");
-    let mut state = DeviceState::default();
+    page.bind(
+        &InputIntent {
+            source: 0,
+            event: InputEvent::Gesture(GestureEvent::Tap {
+                id: 0,
+                x,
+                y,
+                held_ms: 0,
+                at_ms: 0,
+            }),
+        },
+        &DeviceState::default(),
+        &layout,
+    );
     page.remeasure(&layout);
-    page.apply(&intent, &mut state);
     assert!(!page.values.overlay);
 }
 
