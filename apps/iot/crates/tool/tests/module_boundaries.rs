@@ -431,7 +431,7 @@ fn a_service_does_not_import_another_service() {
                 .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
                 .collect();
             assert!(
-                other.is_empty() || other == name,
+                other.is_empty() || other == name || other == "scrolls" || other == "gesture",
                 "{} reaches crate::services::{other}; a service's directory is its own slice",
                 path.display()
             );
@@ -454,6 +454,14 @@ fn every_service_module_is_a_page_or_a_service() {
             continue;
         }
         let text = without_comments(&without_tests(&text));
+        // The runtime's own tables sit beside the pages: one scroll host per page, one order
+        // for the gesture layers.
+        if matches!(
+            relative.file_name().and_then(|n| n.to_str()),
+            Some("scrolls.rs" | "gesture.rs")
+        ) {
+            continue;
+        }
         assert!(
             text.contains("impl super::LocalPage for") || text.contains("impl super::Service for"),
             "{} is neither a page nor a service",
@@ -462,23 +470,19 @@ fn every_service_module_is_a_page_or_a_service() {
     }
 }
 
-/// The page's face is its lifecycle and its picture. Gesture layers belong to the pages that
-/// have them, and the dispatch never reaches a scroll host.
+/// The page's face is its lifecycle and its picture. The runtime owns the scroll hosts and
+/// the gesture order; the page borrows them for one input.
 #[test]
 fn local_page_keeps_the_lifecycle_and_nothing_else() {
     let text = std::fs::read_to_string(app_src().join("services/mod.rs"))
         .expect("the dispatch is readable");
     let text = without_comments(&without_tests(&text));
-    assert!(
-        !text.contains("Scroller"),
-        "services/mod.rs names a scroll host; each page drives its own"
-    );
     let start = text
         .find("pub trait LocalPage")
         .expect("LocalPage is the page's face");
     let end = item_end(&text[start..]).expect("a trait has a body");
     let body = &text[start..start + end];
-    for needle in ["GestureIntent", "Target", "fn modal", "fn held"] {
+    for needle in ["GestureIntent", "Target", "Scroller", "fn modal", "fn held"] {
         assert!(
             !body.contains(needle),
             "LocalPage names {needle}; the gesture order is not the page's face"
@@ -486,8 +490,8 @@ fn local_page_keeps_the_lifecycle_and_nothing_else() {
     }
 }
 
-/// The layer order is the framework's, not a trait a page opts into: the six gesture pages
-/// hand `gesture::sample` their sources and nothing else lists them.
+/// The layer order is the framework's, not a trait a page opts into: the gesture pages hand
+/// `gesture::sample` their sources and nothing else lists them.
 #[test]
 fn the_gesture_order_is_written_once() {
     let mut pages = Vec::new();
@@ -498,7 +502,7 @@ fn the_gesture_order_is_written_once() {
             "{}: the gesture layers are a trait again",
             path.display()
         );
-        if text.contains("gesture::sample(") {
+        if text.contains("gesture::sample(") || text.contains("gesture::sample_layers(") {
             pages.push(name);
         }
     }
@@ -506,44 +510,45 @@ fn the_gesture_order_is_written_once() {
     assert_eq!(
         pages,
         [
-            "advanced", "data", "extended", "feedback", "planner", "records"
+            "advanced", "data", "extended", "feedback", "menu", "planner", "records", "widgets"
         ],
         "a page joined the gesture family; say why it is not its own vocabulary"
     );
-    let gesture = std::fs::read_to_string(app_src().join("shared/gesture.rs"))
+    let gesture = std::fs::read_to_string(app_src().join("services/gesture.rs"))
         .expect("the gesture order is readable");
     assert!(
         without_comments(&without_tests(&gesture))
             .matches("fn sample(")
             .count()
             == 1,
-        "the order is written once, in shared/gesture.rs"
+        "the order is written once, in services/gesture.rs"
     );
 }
 
-/// The frame says which layer is modal; a page that answers `overlay()` is a second answer to
-/// the same question, and the two drift the moment one page forgets to declare the layer.
+/// A float is a plane the frame orders, not a page saying it is modal: `z_index` on the node
+/// is the one answer, and no page may bring back a `modal` flag or an `overlay()` hook.
 #[test]
-fn a_modal_layer_is_declared_in_the_frame() {
+fn a_float_is_ordered_by_its_z_index() {
     let source = std::fs::read_to_string(app_src().join("shared/ui/source.rs"))
         .expect("the gesture source is readable");
     assert!(
         !without_comments(&source).contains("fn overlay("),
-        "GestureSource answers overlay(); the frame's modal layer is the one answer"
-    );
-    let gesture = std::fs::read_to_string(app_src().join("shared/gesture.rs"))
-        .expect("the gesture order is readable");
-    assert!(
-        without_comments(&gesture).contains("layout().modal()"),
-        "the gesture order does not read the frame's modal layer"
+        "GestureSource answers overlay(); the frame's z order is the one answer"
     );
     for (path, _, text) in service_sources() {
+        let text = without_comments(&without_tests(&text));
         assert!(
-            !without_comments(&without_tests(&text)).contains("fn overlay(&self) -> bool"),
-            "{}: a page answers overlay(); declare `.modal()` on the layer instead",
+            !text.contains("fn overlay(&self) -> bool") && !text.contains(".modal()"),
+            "{}: a page answers overlay() or asks for a modal layer; declare `.z_index()`",
             path.display()
         );
     }
+    let measure = std::fs::read_to_string(core_src().join("ui/layout/measure.rs"))
+        .expect("the layout is readable");
+    assert!(
+        without_comments(&measure).contains("z_index"),
+        "the hit order does not read the node's z_index"
+    );
 }
 
 /// Focus is one slot the frame names, not a bool every field carries: two fields with their own
@@ -628,6 +633,9 @@ fn the_section_ui_demos_leave_apply_empty() {
 fn apply_never_reads_the_layout() {
     for (path, _, text) in service_sources() {
         let text = without_comments(&without_tests(&text));
+        if !text.contains("impl super::Service for") {
+            continue;
+        }
         let mut rest = text.as_str();
         while let Some(at) = rest.find("fn apply(") {
             rest = &rest[at + "fn apply(".len()..];
@@ -1014,7 +1022,7 @@ fn shared_never_reaches_up() {
 
 /// A new bucket is a decision this test asks a reader to make on purpose.
 #[test]
-fn the_shared_buckets_are_the_ten_the_taxonomy_names() {
+fn the_shared_buckets_are_the_eight_the_taxonomy_names() {
     let shared = app_src().join("shared");
     let mut found: Vec<String> = std::fs::read_dir(&shared)
         .expect("the shared directory is readable")
@@ -1034,8 +1042,7 @@ fn the_shared_buckets_are_the_ten_the_taxonomy_names() {
     assert_eq!(
         found,
         [
-            "gesture", "i18n", "intent", "model", "page", "route", "scroll", "snapshot", "surface",
-            "ui"
+            "i18n", "intent", "model", "page", "route", "snapshot", "surface", "ui"
         ],
         "shared/ is one bucket per change reason; a new one must say why it is not a page's"
     );
@@ -1053,8 +1060,7 @@ fn every_shared_bucket_has_two_product_readers() {
         })
         .collect();
     for bucket in [
-        "gesture", "i18n", "intent", "model", "page", "route", "scroll", "snapshot", "surface",
-        "ui",
+        "i18n", "intent", "model", "page", "route", "snapshot", "surface", "ui",
     ] {
         let dir = shared.join(bucket);
         let file = shared.join(format!("{bucket}.rs"));

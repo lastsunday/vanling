@@ -127,11 +127,7 @@ fn the_keypad_carries_its_own_tag() {
     let area = page.scroll.area();
     let rows = rect.y + rect.h / 2 - (area.rect.y + area.rect.h / 2);
     let lines = i8::try_from((rows / i32::from(SCROLL_LINE)).clamp(-127, 127)).unwrap_or(0);
-    page.scroll.apply(GestureIntent::Scroll {
-        area: 0,
-        lines,
-        speed: 0,
-    });
+    page.scroll.scroll(0, lines, 0);
     let layout = layout(&page);
     let keypad = layout.rect(keypad::TAG).expect("a pad");
     assert_eq!(
@@ -184,7 +180,7 @@ fn a_dragged_lift_presses_no_key_and_the_next_drag_still_scrolls() {
         },
     );
     assert!(page.values.key.is_none(), "a lift presses no key");
-    assert!(!page.scroll.dragging(), "the arena let the finger go");
+    assert!(!page.scroll.owns(0), "the arena let the finger go");
     let moved = page.scroll.area().offset;
     send(
         &mut page,
@@ -232,11 +228,7 @@ fn a_scroll_frame_moves_only_the_page() {
         },
         ..FrameSnapshot::default()
     };
-    page.scroll.apply(GestureIntent::Scroll {
-        area: 0,
-        lines: 3,
-        speed: 0,
-    });
+    page.scroll.scroll(0, 3, 0);
     let after = FrameSnapshot {
         page: PageId::Extended,
         pages: PageSnapshot {
@@ -246,6 +238,6 @@ fn a_scroll_frame_moves_only_the_page() {
         ..FrameSnapshot::default()
     };
     assert!(after.pages.extended.area.offset > 0);
-    let shift = crate::shared::scroll::shift(&before, &after).expect("a pure scroll");
+    let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
     assert_eq!(shift.shifts()[0], after.pages.extended.area.offset);
 }

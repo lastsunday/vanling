@@ -8,19 +8,25 @@ use iot_core::ui::panel::TOUCH_MIN;
 use iot_core::ui::{Layout, Length, Style, ThemeId, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
+use crate::shared::intent::GestureIntent;
 use crate::shared::intent::{BusinessIntent, InputIntent, MenuIntent, SettingsIntent};
-use crate::shared::model::{Command, DeviceState, Effects};
+use crate::shared::model::DeviceState;
 use crate::shared::page;
 use crate::shared::route::PageId;
-use crate::shared::snapshot::{FrameSnapshot, MenuSnapshot, PageSnapshot};
-use crate::shared::ui::scroll::{DRAG_SLOP, Drag, Press, lift, swipe_lines};
+use crate::shared::snapshot::{FrameSnapshot, MenuSnapshot, PageSnapshot, ScrollAreaViewData};
+use crate::shared::ui::scroll::Scroll;
+use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
+use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{Button, Chip};
 
+use super::gesture;
+use super::{LocalPage, scroll_of};
+
 use super::{Descriptor, Repaint};
-use crate::shared::scroll::{REPAINT_MS, Scroller};
+use crate::shared::ui::scroll::REPAINT_MS;
 
 const COLUMNS: usize = 3;
 const BUTTON_W: i16 = 98;
@@ -94,31 +100,18 @@ impl Tag for Action {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MenuPage {
-    scroll: Scroller,
-    drag: Option<Drag>,
-    press: Option<Press>,
+    pub(super) scroll: Scroll<1>,
 }
 
 impl Default for MenuPage {
     fn default() -> Self {
         Self {
-            scroll: Scroller::measured(<Self as super::LocalPage>::view),
-            drag: None,
-            press: None,
+            scroll: scroll_of(Self::view),
         }
     }
 }
 
 impl MenuPage {
-    fn claim(&mut self, id: u8, area: u8, y: i16, at_ms: u32) -> bool {
-        if self.drag.is_some() {
-            return false;
-        }
-        self.scroll.drag(area, 0);
-        self.drag = Some(Drag::new(id, area, y, at_ms));
-        true
-    }
-
     /// The point at the centre of a listed page's button.
     #[cfg(test)]
     pub(crate) fn button_centre(&self, layout: &Layout, page: PageId) -> Option<(u16, u16)> {
@@ -131,176 +124,69 @@ impl MenuPage {
 
     fn snapshot(&self) -> MenuSnapshot {
         MenuSnapshot {
-            area: self.scroll.view(),
+            area: ScrollAreaViewData::of_scroll(&self.scroll),
             moving: self.scroll.moving(),
         }
     }
-}
 
-impl super::Service for MenuPage {
-    fn apply(
-        &mut self,
-        intent: &BusinessIntent,
-        _state: &mut DeviceState,
-    ) -> (Option<Command>, Effects) {
-        let BusinessIntent::Menu(intent) = intent else {
-            return (None, Effects::default());
+    /// A tap's tag answered: the settings chips and the page grid, which is the menu's whole
+    /// job. Anything else the box already took.
+    fn handle(&mut self, intent: GestureIntent, state: &DeviceState) -> Option<BusinessIntent> {
+        let GestureIntent::Tap { tag, .. } = intent else {
+            return None;
         };
-        match *intent {
-            // The manager turns a choice into navigation; the page owns no destination.
-            MenuIntent::Choose { .. } => {}
-            MenuIntent::Press { id, tag, x, y } => {
-                // A press over a button is only remembered: a tap that never moves still has
-                // to reach that button, while the first drag claims the region beneath it.
-                let x = i16::try_from(x).unwrap_or(i16::MAX);
-                let y = i16::try_from(y).unwrap_or(i16::MAX);
-                self.press = Some(Press { id, tag, x, y });
-                if tag == 0
-                    && let Some(area) = self.scroll.area_at(i32::from(x), i32::from(y))
-                {
-                    self.claim(id, area, y, 0);
-                    self.press = None;
-                }
-            }
-            MenuIntent::Drag { id, x, y, at_ms } => {
-                let y = i16::try_from(y).unwrap_or(i16::MAX);
-                if let Some(drag) = self.drag.as_mut().filter(|drag| drag.id == id) {
-                    let delta = drag.step(y, at_ms);
-                    self.scroll.drag(drag.area, delta);
-                } else if let Some(press) = self.press.take().filter(|press| press.id == id) {
-                    if let Some(area) = self.scroll.area_at(i32::from(press.x), i32::from(press.y))
-                    {
-                        self.scroll.drag(area, 0);
-                        let mut drag = Drag::new(id, area, press.y, 0);
-                        let delta = drag.step(y, at_ms);
-                        self.scroll.drag(area, delta);
-                        self.drag = Some(drag);
-                    }
-                } else if let Some(area) = self.scroll.area_at(i32::from(x), i32::from(y)) {
-                    self.claim(id, area, y, at_ms);
-                }
-            }
-            MenuIntent::Release {
-                id,
-                area,
-                lines,
-                speed,
-                at_ms,
-            } => {
-                self.press = None;
-                if let Some((area, speed)) = lift(&mut self.drag, id, at_ms) {
-                    self.scroll.fling(area, speed);
-                }
-                self.scroll
-                    .scroll(area, lines, if lines == 0 { 0 } else { speed });
-            }
-            MenuIntent::Scroll { area, lines, speed } => {
-                self.scroll.scroll(area, lines, speed);
-            }
+        if let Some(lang) = match tag {
+            t if t == Action::LangEn.tag() => Some(Lang::En),
+            t if t == Action::LangZh.tag() => Some(Lang::ZhHans),
+            _ => None,
+        } {
+            return Some(BusinessIntent::Settings(SettingsIntent::SetLang { lang }));
         }
-        (None, Effects::default())
+        if let Some(theme) = match tag {
+            t if t == Action::ThemeDark.tag() => Some(ThemeId::Dark),
+            t if t == Action::ThemeLight.tag() => Some(ThemeId::Light),
+            _ => None,
+        } {
+            return Some(BusinessIntent::Settings(SettingsIntent::SetTheme { theme }));
+        }
+        let page = PageId::from_code(u8::try_from(tag.checked_sub(PAGE_TAG)?).ok()?)?;
+        page.is_backed(state.backed)
+            .then_some(BusinessIntent::Menu(MenuIntent::Choose {
+                page: page.code(),
+            }))
     }
 }
+
+impl GestureSource for MenuPage {
+    /// Every control the menu draws carries its tag; the box takes everything else.
+    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        let InputEvent::Gesture(GestureEvent::Tap { .. }) = op.event else {
+            return None;
+        };
+        Some(GestureIntent::Tap {
+            tag: target.tag()?,
+            value: 0,
+        })
+    }
+}
+
+impl super::Service for MenuPage {}
 
 impl super::LocalPage for MenuPage {
-    fn scrolling(&self) -> bool {
-        self.scroll.moving()
-    }
-
-    fn stop_scrolling(&mut self, id: u8) {
-        self.scroll.stop(id);
-    }
     fn bind(
         &mut self,
         op: &InputIntent,
         state: &DeviceState,
         layout: &Layout,
     ) -> Option<BusinessIntent> {
-        let tracked = self.drag.as_ref().map(|drag| drag.area);
-        let area = |x: u16, y: u16| self.scroll.area_at(i32::from(x), i32::from(y));
-        match op.event {
-            InputEvent::Gesture(GestureEvent::Tap {
-                id, x, y, at_ms, ..
-            }) => {
-                if let Some(area) = tracked {
-                    return Some(BusinessIntent::Menu(MenuIntent::Release {
-                        id,
-                        area,
-                        lines: 0,
-                        speed: 0,
-                        at_ms: Some(at_ms),
-                    }));
-                }
-                let tag = layout.at(i32::from(x), i32::from(y)).unwrap_or(0);
-                if let Some(lang) = match tag {
-                    t if t == Action::LangEn.tag() => Some(Lang::En),
-                    t if t == Action::LangZh.tag() => Some(Lang::ZhHans),
-                    _ => None,
-                } {
-                    return Some(BusinessIntent::Settings(SettingsIntent::SetLang { lang }));
-                }
-                if let Some(theme) = match tag {
-                    t if t == Action::ThemeDark.tag() => Some(ThemeId::Dark),
-                    t if t == Action::ThemeLight.tag() => Some(ThemeId::Light),
-                    _ => None,
-                } {
-                    return Some(BusinessIntent::Settings(SettingsIntent::SetTheme { theme }));
-                }
-                let page = PageId::from_code(u8::try_from(tag.checked_sub(PAGE_TAG)?).ok()?)?;
-                page.is_backed(state.backed)
-                    .then_some(BusinessIntent::Menu(MenuIntent::Choose {
-                        page: page.code(),
-                    }))
-            }
-            InputEvent::Gesture(GestureEvent::Press { id, x, y }) => {
-                let tag = layout.at(i32::from(x), i32::from(y)).unwrap_or(0);
-                if tag == 0 && area(x, y).is_none() {
-                    return None;
-                }
-                Some(BusinessIntent::Menu(MenuIntent::Press { id, tag, x, y }))
-            }
-            InputEvent::Gesture(GestureEvent::Drag { id, x, y, at_ms }) => {
-                if let Some(press) = self.press.filter(|press| press.id == id) {
-                    let dx = i32::from(x) - i32::from(press.x);
-                    let dy = i32::from(y) - i32::from(press.y);
-                    if dx.abs() < i32::from(DRAG_SLOP) && dy.abs() < i32::from(DRAG_SLOP) {
-                        return None;
-                    }
-                }
-                Some(BusinessIntent::Menu(MenuIntent::Drag { id, x, y, at_ms }))
-            }
-            InputEvent::Gesture(GestureEvent::Swipe {
-                id,
-                direction,
-                x,
-                y,
-                held_ms,
-                distance_px,
-                at_ms,
-                ..
-            }) => {
-                let (lines, speed) = swipe_lines(direction, distance_px, held_ms);
-                let area = tracked.or_else(|| area(x, y))?;
-                Some(BusinessIntent::Menu(MenuIntent::Release {
-                    id,
-                    area,
-                    lines,
-                    speed,
-                    at_ms: Some(at_ms),
-                }))
-            }
-            InputEvent::Gesture(GestureEvent::LongPress { id, x, y, .. }) => {
-                let area = tracked.or_else(|| area(x, y))?;
-                Some(BusinessIntent::Menu(MenuIntent::Release {
-                    id,
-                    area,
-                    lines: 0,
-                    speed: 0,
-                    at_ms: None,
-                }))
-            }
-            _ => None,
-        }
+        let target = Target::new(layout, &op.event);
+        let claimed = gesture::sample(self as &dyn GestureSource, op, &target);
+        let intent = self.scroll.feed(op, layout, claimed)?;
+        self.handle(intent, state)
+    }
+
+    fn remeasure(&mut self, layout: &Layout) {
+        self.scroll.remeasure(layout);
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -318,18 +204,8 @@ impl super::LocalPage for MenuPage {
             .with_scroll()
     }
 
-    fn remeasure(&mut self, layout: &Layout) {
-        self.scroll.remeasure(layout);
-    }
-
-    fn tick(&mut self, step_ms: u16) {
-        self.scroll.tick(step_ms);
-    }
-
     fn on_hide(&mut self) {
         self.scroll.reset();
-        self.drag = None;
-        self.press = None;
     }
 }
 

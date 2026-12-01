@@ -1,6 +1,7 @@
 use super::*;
 use crate::services::LocalPage;
 use crate::services::Services;
+use crate::shared::intent::Key;
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::recognize::TouchGestures;
@@ -30,38 +31,32 @@ fn layout(page: &WidgetsPage) -> Layout {
     crate::services::layout_of(page, PageId::Widgets)
 }
 
-fn hit(page: &mut WidgetsPage, intent: &InputIntent) -> Option<WidgetsIntent> {
-    let layout = layout(page);
-    page.sample(intent, &layout)
-}
-
-fn apply(page: &mut WidgetsPage, intent: WidgetsIntent) {
+fn send(page: &mut WidgetsPage, intent: InputIntent) -> Option<BusinessIntent> {
     let layout = layout(page);
     page.remeasure(&layout);
-    page.handle(intent);
+    page.bind(&intent, &DeviceState::default(), &layout)
 }
 
-fn key_intent(page: &mut WidgetsPage, cell: usize) -> WidgetsIntent {
+fn tap_key(page: &mut WidgetsPage, cell: usize) {
     let keys = layout(page).rect(keyboard::TAG).expect("a keyboard");
     let (x, y) = keyboard::key_centre(keys, cell);
-    hit(page, &tap(x, y)).expect("the key is inside the keyboard")
+    send(page, tap(x, y));
 }
 
 /// Brings a control into the viewport, then taps it where the gallery now draws it.
 fn tap_tag(page: &mut WidgetsPage, tag: u16) {
     let area = page.scroll.areas()[0];
-    let rect = layout(&page).rect(tag).expect("the control was laid out");
+    let rect = layout(page).rect(tag).expect("the control was laid out");
     let middle = rect.y + rect.h / 2 + i32::from(area.offset);
     let target = middle - (area.rect.y + area.rect.bottom()) / 2;
     let delta = target - i32::from(area.offset);
     if delta != 0 {
         page.scroll.scroll(0, (delta / 12) as i8, 0);
     }
-    let rect = layout(&page).rect(tag).expect("the control was laid out");
+    let rect = layout(page).rect(tag).expect("the control was laid out");
     let x = (rect.x + rect.w / 2) as u16;
     let y = (rect.y + rect.h / 2) as u16;
-    let intent = hit(page, &tap(x, y)).expect("the tap lands");
-    apply(page, intent);
+    send(page, tap(x, y));
 }
 
 /// One raw panel sample through the driver's continuity tracker and the gesture
@@ -79,9 +74,7 @@ fn drive_raw(
     };
     let mut next = gestures.feed(InputEvent::Touch(sample), now_ms);
     while let Some(event) = next {
-        if let Some(intent) = hit(page, &InputIntent { source: 0, event }) {
-            apply(page, intent);
-        }
+        send(page, InputIntent { source: 0, event });
         next = gestures.tick(now_ms);
     }
 }
@@ -142,7 +135,7 @@ fn a_tap_right_after_a_slide_reaches_the_control_it_lands_on() {
         page.values.selected & SEL_CHIP_B != 0,
         "the tap after a slide reached the chip"
     );
-    assert_eq!(page.values.pressed, 0, "and the slide let go");
+    assert!(!page.scroll.owns(0), "and the slide let go");
 }
 
 #[test]
@@ -195,18 +188,9 @@ fn a_focused_field_takes_keys_and_ok_leaves() {
     let mut page = WidgetsPage::default();
     tap_tag(&mut page, WidgetsAction::Field.tag());
     assert!(page.field.focused());
-    let intent = key_intent(&mut page, 1);
-    assert_eq!(
-        intent,
-        WidgetsIntent::Key {
-            key: Key::Char(b'2'),
-            at_ms: 0
-        }
-    );
-    apply(&mut page, intent);
+    tap_key(&mut page, 1);
     assert_eq!(page.field.text().as_bytes(), b"a");
-    let ok = key_intent(&mut page, 14);
-    apply(&mut page, ok);
+    tap_key(&mut page, 14);
     assert!(!page.field.focused(), "OK puts the gallery back");
 }
 
@@ -310,29 +294,26 @@ fn a_radio_stays_chosen_until_another_is_tapped() {
 fn a_slider_follows_the_finger() {
     let mut page = WidgetsPage::default();
     let rect = layout(&page).rect(WidgetsAction::Slider.tag()).unwrap();
-    let press = hit(
+    let y = (rect.y + rect.h / 2) as u16;
+    send(
         &mut page,
-        &op(GestureEvent::Press {
+        op(GestureEvent::Press {
             id: 0,
             x: rect.x as u16,
-            y: (rect.y + rect.h / 2) as u16,
+            y,
         }),
-    )
-    .expect("the slider takes the press");
-    apply(&mut page, press);
+    );
     let drag = |x: i32| {
         op(GestureEvent::Drag {
             id: 0,
             x: x as u16,
-            y: (rect.y + rect.h / 2) as u16,
+            y,
             at_ms: 0,
         })
     };
-    let left = hit(&mut page, &drag(rect.x)).unwrap();
-    apply(&mut page, left);
+    send(&mut page, drag(rect.x));
     assert_eq!(page.values.slider, 0);
-    let right = hit(&mut page, &drag(rect.right() - 1)).unwrap();
-    apply(&mut page, right);
+    send(&mut page, drag(rect.right() - 1));
     assert_eq!(page.values.slider, 100);
 }
 
@@ -341,32 +322,28 @@ fn a_slider_lets_go_of_the_finger_when_it_lifts() {
     let mut page = WidgetsPage::default();
     let rect = layout(&page).rect(WidgetsAction::Slider.tag()).unwrap();
     let y = (rect.y + rect.h / 2) as u16;
-    let press = hit(
+    send(
         &mut page,
-        &op(GestureEvent::Press {
+        op(GestureEvent::Press {
             id: 0,
             x: (rect.x + 20) as u16,
             y,
         }),
-    )
-    .unwrap();
-    apply(&mut page, press);
-    let drag = hit(
+    );
+    send(
         &mut page,
-        &op(GestureEvent::Drag {
+        op(GestureEvent::Drag {
             id: 0,
             x: (rect.x + 120) as u16,
             y,
             at_ms: 40,
         }),
-    )
-    .unwrap();
-    apply(&mut page, drag);
-    assert_eq!(page.values.pressed, WidgetsAction::Slider.tag());
+    );
+    assert!(page.scroll.owns(0), "the slider is held");
 
-    let lift = hit(
+    send(
         &mut page,
-        &op(GestureEvent::Swipe {
+        op(GestureEvent::Swipe {
             id: 0,
             direction: SwipeDirection::Right,
             x: (rect.x + 20) as u16,
@@ -377,38 +354,32 @@ fn a_slider_lets_go_of_the_finger_when_it_lifts() {
             distance_px: 130,
             at_ms: 100,
         }),
-    )
-    .unwrap();
-    apply(&mut page, lift);
-    assert_eq!(
-        page.values.pressed, 0,
+    );
+    assert!(
+        !page.scroll.owns(0),
         "a slider the finger has left must not stay held"
     );
 
     // The next drag across the gallery is a scroll, not another slide.
     let slid = page.values.slider;
     let area = page.scroll.areas()[0].rect;
-    let grab = hit(
+    send(
         &mut page,
-        &op(GestureEvent::Press {
+        op(GestureEvent::Press {
             id: 1,
             x: area.x as u16 + 40,
             y: (area.y + 4) as u16,
         }),
-    )
-    .unwrap();
-    apply(&mut page, grab);
-    let scroll = hit(
+    );
+    send(
         &mut page,
-        &op(GestureEvent::Drag {
+        op(GestureEvent::Drag {
             id: 1,
             x: area.x as u16 + 40,
             y: (area.y - 16) as u16,
             at_ms: 300,
         }),
-    )
-    .unwrap();
-    apply(&mut page, scroll);
+    );
     assert_eq!(page.values.slider, slid, "the slider stayed where it was");
     assert!(
         page.scroll.areas()[0].offset > 0,
@@ -421,29 +392,26 @@ fn a_hold_that_never_became_a_swipe_also_lets_go() {
     let mut page = WidgetsPage::default();
     let rect = layout(&page).rect(WidgetsAction::Switch.tag()).unwrap();
     let (x, y) = ((rect.x + rect.w / 2) as u16, (rect.y + rect.h / 2) as u16);
-    let press = hit(&mut page, &op(GestureEvent::Press { id: 0, x, y })).unwrap();
-    apply(&mut page, press);
-    assert_eq!(page.values.pressed, WidgetsAction::Switch.tag());
-    let hold = hit(
+    send(&mut page, op(GestureEvent::Press { id: 0, x, y }));
+    assert!(page.scroll.holds(0), "the switch is held");
+    send(
         &mut page,
-        &op(GestureEvent::LongPress {
+        op(GestureEvent::LongPress {
             id: 0,
             x,
             y,
             held_ms: 600,
         }),
-    )
-    .expect("a hold ends the press it started");
-    apply(&mut page, hold);
-    assert_eq!(page.values.pressed, 0);
+    );
+    assert!(!page.scroll.holds(0));
 }
 
 #[test]
 fn a_tap_on_empty_space_binds_nothing() {
     let mut page = WidgetsPage::default();
-    assert_eq!(hit(&mut page, &tap(0, 0)), None);
+    assert_eq!(send(&mut page, tap(0, 0)), None);
     let area = page.scroll.areas()[0].rect;
-    assert_eq!(hit(&mut page, &tap(area.x as u16, area.y as u16)), None);
+    assert_eq!(send(&mut page, tap(area.x as u16, area.y as u16)), None);
 }
 
 #[test]
@@ -457,14 +425,7 @@ fn a_scroll_frame_moves_only_the_page() {
         },
         ..FrameSnapshot::default()
     };
-    apply(
-        &mut page,
-        WidgetsIntent::Scroll {
-            area: 0,
-            lines: 3,
-            speed: 0,
-        },
-    );
+    page.scroll.scroll(0, 3, 0);
     let after = FrameSnapshot {
         page: PageId::Widgets,
         pages: PageSnapshot {
@@ -474,7 +435,7 @@ fn a_scroll_frame_moves_only_the_page() {
         ..FrameSnapshot::default()
     };
     assert!(after.pages.widgets.area.offset > 0);
-    let shift = crate::shared::scroll::shift(&before, &after).expect("a pure scroll");
+    let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
     assert_eq!(shift.shifts()[0], after.pages.widgets.area.offset);
 }
 
@@ -501,17 +462,8 @@ fn the_spinner_turns_only_while_its_button_is_on() {
 #[test]
 fn a_hidden_page_drops_the_finger_and_the_glide() {
     let mut services = Services::default();
-    services.widgets.handle(WidgetsIntent::Press {
-        action: WidgetsAction::Filled,
-        id: 1,
-        x: 10,
-        y: 10,
-    });
-    services.widgets.handle(WidgetsIntent::Scroll {
-        area: 0,
-        lines: 3,
-        speed: 1_600,
-    });
+    services.widgets.scroll.scroll(0, 3, 1_600);
+    services.widgets.scroll.drag(0, 2);
     services.tick(PageId::Widgets, 20);
     services.leave(PageId::Widgets);
     let mut pages = PageSnapshot::default();

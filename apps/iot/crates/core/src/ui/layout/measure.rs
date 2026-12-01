@@ -18,6 +18,7 @@ pub const MAX_TAGS: usize = 24;
 pub struct Hit {
     pub tag: u16,
     pub slide: bool,
+    pub z_index: u8,
     pub rect: Rect,
     clip: u8,
 }
@@ -26,6 +27,7 @@ impl Hit {
     const NONE: Self = Self {
         tag: 0,
         slide: false,
+        z_index: 0,
         rect: Rect::new(0, 0, 0, 0),
         clip: 0,
     };
@@ -39,8 +41,6 @@ pub struct Layout {
     hits: [Hit; MAX_TAGS],
     hit_count: u8,
     scrolls: [ScrollInfo; MAX_SCROLL_AREAS],
-    /// The last modal layer declared, if any: a point outside it hits nothing.
-    modal: Option<Rect>,
 }
 
 impl Default for Layout {
@@ -62,7 +62,6 @@ impl Layout {
             content: 0,
             viewport: 0,
         }; MAX_SCROLL_AREAS],
-        modal: None,
     };
 
     /// The page this geometry belongs to; a page turn must not leave the old one readable.
@@ -91,22 +90,31 @@ impl Layout {
     pub fn tags(&self) -> impl Iterator<Item = (u16, Rect)> + '_ {
         self.hits[..usize::from(self.hit_count)]
             .iter()
+            .filter(|hit| hit.tag != 0)
             .map(|hit| (hit.tag, hit.rect))
     }
 
-    /// The control a panel point lands on: the topmost tagged box that contains it and is not
-    /// clipped away at that point. A declared modal layer masks every point outside it.
+    /// The control a panel point lands on: the highest box that contains it and is not clipped
+    /// away there, ties going to the later declaration. A high box with no tag is a backdrop:
+    /// it answers nothing and keeps every lower box out of reach.
     pub fn hit(&self, x: i32, y: i32) -> Option<Hit> {
-        if let Some(modal) = self.modal
-            && !modal.contains(x, y)
-        {
-            return None;
-        }
+        self.top(x, y).filter(|hit| hit.tag != 0)
+    }
+
+    /// Whether a backdrop covers this point. It answers no tag, so the scroll region beneath
+    /// must not claim the press either.
+    pub fn blocked(&self, x: i32, y: i32) -> bool {
+        self.top(x, y)
+            .is_some_and(|hit| hit.tag == 0 && hit.z_index > 0)
+    }
+
+    fn top(&self, x: i32, y: i32) -> Option<Hit> {
         self.hits[..usize::from(self.hit_count)]
             .iter()
-            .rev()
-            .find(|hit| hit.tag != 0 && hit.rect.contains(x, y) && self.through(hit, x, y))
-            .copied()
+            .enumerate()
+            .filter(|(_, hit)| hit.rect.contains(x, y) && self.through(hit, x, y))
+            .max_by_key(|(index, hit)| (hit.z_index, *index))
+            .map(|(_, hit)| *hit)
     }
 
     /// Whether a hit's box is still inside the region that clips it.
@@ -128,17 +136,20 @@ impl Layout {
         self.hit(x, y).is_some_and(|hit| hit.slide)
     }
 
+    /// The scroll region a panel point lands in, as the index intents name it by.
+    pub fn area_at(&self, x: i32, y: i32) -> Option<u8> {
+        self.scrolls
+            .iter()
+            .position(|area| !area.id.is_none() && area.rect.contains(x, y))
+            .and_then(|index| u8::try_from(index).ok())
+    }
+
     /// The last layout of the scroll box named `area`.
     pub fn scroll(&self, area: ScrollId) -> Option<ScrollInfo> {
         if area.is_none() {
             return None;
         }
         self.scrolls.iter().find(|slot| slot.id == area).copied()
-    }
-
-    /// The modal layer declared by the frame, if any.
-    pub fn modal(&self) -> Option<Rect> {
-        self.modal
     }
 }
 
@@ -148,16 +159,14 @@ impl super::Tree {
         let mut layout = Layout::default();
         for index in 0..usize::from(self.len) {
             let info = self.info(NodeId(index as u16));
-            if info.style.is_modal() {
-                layout.modal = Some(info.rect);
-            }
-            if info.style.tag != 0
+            if (info.style.tag != 0 || info.style.z_index > 0)
                 && !info.style.is_disabled()
                 && let Some(cell) = layout.hits.get_mut(usize::from(layout.hit_count))
             {
                 *cell = Hit {
                     tag: info.style.tag,
                     slide: info.style.slides(),
+                    z_index: info.style.z_index,
                     rect: info.rect,
                     clip: if info.clipped {
                         self.clip_of(info.clip)

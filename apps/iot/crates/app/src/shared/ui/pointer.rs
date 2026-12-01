@@ -11,13 +11,22 @@
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::Layout;
 
+use crate::shared::ui::scroll::DRAG_SLOP;
+
 /// Two contacts, because the panel exposes two.
 pub const MAX_LEASES: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Lease {
     surface: u8,
+    page: u8,
     id: u8,
+    /// The control the finger landed on, or 0 for a point that hit nothing.
+    tag: u16,
+    x0: u16,
+    y0: u16,
+    /// Whether the finger has travelled past the slop since it landed.
+    moved: bool,
     picture: Layout,
     seen: u64,
 }
@@ -61,17 +70,18 @@ impl Pointers {
         match kind {
             Kind::Down => {
                 self.forget(surface, id);
-                self.keep(surface, id, *current);
+                self.keep(surface, page, id, event, *current);
                 Picture::At(*current)
             }
             Kind::Move => match self.lease(surface, id) {
                 Some(picture) => {
                     self.touch(surface, id);
+                    self.travel(surface, id, event);
                     Picture::At(picture)
                 }
                 None if self.waits(surface, id) => Picture::Gone,
                 None => {
-                    self.keep(surface, id, *current);
+                    self.keep(surface, page, id, event, *current);
                     Picture::At(*current)
                 }
             },
@@ -131,6 +141,44 @@ impl Pointers {
         }
     }
 
+    /// Marks a held finger as travelling once it is past the slop, so a control can tell a
+    /// press it is still holding from a gesture that has already left.
+    fn travel(&mut self, surface: u8, id: u8, event: &InputEvent) {
+        let Some((x, y)) = point(event) else {
+            return;
+        };
+        if let Some(lease) = self
+            .leases
+            .iter_mut()
+            .flatten()
+            .find(|lease| lease.surface == surface && lease.id == id)
+        {
+            let dx = i32::from(x) - i32::from(lease.x0);
+            let dy = i32::from(y) - i32::from(lease.y0);
+            lease.moved |= dx.abs() >= i32::from(DRAG_SLOP) || dy.abs() >= i32::from(DRAG_SLOP);
+        }
+    }
+
+    /// The control held down on `page`, or 0: what the framework supplies as `PRESSED`.
+    pub fn pressed(&self, page: u8) -> u16 {
+        self.held(page, false)
+    }
+
+    /// The control a travelling finger still owns on `page`, or 0: what the framework supplies
+    /// as `DRAGGED`.
+    pub fn dragged(&self, page: u8) -> u16 {
+        self.held(page, true)
+    }
+
+    fn held(&self, page: u8, moved: bool) -> u16 {
+        self.leases
+            .iter()
+            .flatten()
+            .filter(|lease| lease.page == page && lease.tag != 0 && (!moved || lease.moved))
+            .max_by_key(|lease| lease.seen)
+            .map_or(0, |lease| lease.tag)
+    }
+
     fn take(&mut self, surface: u8, id: u8) -> Option<Layout> {
         let slot = self.leases.iter().position(|slot| {
             slot.is_some_and(|lease| lease.surface == surface && lease.id == id)
@@ -140,10 +188,17 @@ impl Pointers {
 
     /// A hardware id is only ever two contacts, so a third lease is by definition the oldest:
     /// the panel cannot be holding it, and keeping it would freeze a later lift on its frame.
-    fn keep(&mut self, surface: u8, id: u8, picture: Layout) {
+    fn keep(&mut self, surface: u8, page: u8, id: u8, event: &InputEvent, picture: Layout) {
+        let (x0, y0) = point(event).unwrap_or((0, 0));
+        let tag = picture.at(i32::from(x0), i32::from(y0)).unwrap_or(0);
         let lease = Lease {
             surface,
+            page,
             id,
+            tag,
+            x0,
+            y0,
+            moved: false,
             picture,
             seen: self.next(),
         };
@@ -191,6 +246,20 @@ fn finger(event: &InputEvent) -> Option<(u8, Kind)> {
         GestureEvent::Tap { id, .. }
         | GestureEvent::Swipe { id, .. }
         | GestureEvent::LongPress { id, .. } => (*id, Kind::Up),
+        GestureEvent::Ghost => return None,
+    })
+}
+
+fn point(event: &InputEvent) -> Option<(u16, u16)> {
+    let InputEvent::Gesture(gesture) = event else {
+        return None;
+    };
+    Some(match gesture {
+        GestureEvent::Press { x, y, .. }
+        | GestureEvent::Drag { x, y, .. }
+        | GestureEvent::Tap { x, y, .. }
+        | GestureEvent::LongPress { x, y, .. } => (*x, *y),
+        GestureEvent::Swipe { x, y, .. } => (*x, *y),
         GestureEvent::Ghost => return None,
     })
 }
@@ -312,5 +381,59 @@ mod tests {
             Picture::At(_)
         ));
         assert_eq!(picture(pointers.observe(0, 1, &tap(1), &three)), 2);
+    }
+
+    /// A page-sized frame with one tagged control over its top-left corner.
+    fn tagged() -> Layout {
+        let mut ui = crate::shared::surface::headless();
+        ui.node(iot_core::ui::Style::new().width(180).height(100).tag(7));
+        crate::shared::surface::finish(&mut ui);
+        let mut layout = ui.geometry();
+        layout.set_page(1);
+        layout
+    }
+
+    #[test]
+    fn a_held_finger_supplies_the_pressed_tag() {
+        let mut pointers = Pointers::default();
+        pointers.observe(0, 1, &press(0), &tagged());
+        assert_eq!(pointers.pressed(1), 7);
+    }
+
+    #[test]
+    fn a_lift_clears_the_pressed_tag() {
+        let mut pointers = Pointers::default();
+        pointers.observe(0, 1, &press(0), &tagged());
+        pointers.observe(0, 1, &tap(0), &tagged());
+        assert_eq!(pointers.pressed(1), 0);
+    }
+
+    #[test]
+    fn a_control_is_dragged_only_after_the_finger_travels() {
+        let mut pointers = Pointers::default();
+        let frame = tagged();
+        pointers.observe(0, 1, &press(0), &frame);
+        assert_eq!(pointers.pressed(1), 7);
+        assert_eq!(pointers.dragged(1), 0);
+        pointers.observe(
+            0,
+            1,
+            &InputEvent::Gesture(GestureEvent::Drag {
+                id: 0,
+                x: 10,
+                y: 60,
+                at_ms: 1,
+            }),
+            &frame,
+        );
+        assert_eq!(pointers.dragged(1), 7);
+    }
+
+    #[test]
+    fn the_pressed_tag_belongs_to_the_page_it_landed_on() {
+        let mut pointers = Pointers::default();
+        pointers.observe(0, 1, &press(0), &tagged());
+        assert_eq!(pointers.pressed(1), 7);
+        assert_eq!(pointers.pressed(2), 0);
     }
 }

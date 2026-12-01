@@ -7,12 +7,12 @@ mod tests;
 
 use crate::shared::intent::{BusinessIntent, InputIntent};
 use crate::shared::model::DeviceState;
-use crate::shared::scroll::REPAINT_MS;
 use crate::shared::snapshot::{
     FrameSnapshot, PageSnapshot, ScrollAreaViewData, TEXT_AREAS, TEXT_LINES, TEXT_ROWS, TextLine,
     TextSnapshot,
 };
 use crate::shared::surface::{finish, headless};
+use crate::shared::ui::scroll::REPAINT_MS;
 use crate::shared::ui::scroll::{
     BAR, Drag, ScrollConfig, ScrollState, lift, swipe_lines, thumb as scroll_thumb,
 };
@@ -44,6 +44,25 @@ const HEADER_PX: i32 = 13;
 /// The gutter beside a box: the air and the thumb.
 const GUTTER_PX: i32 = 2 * BAR as i32;
 
+/// What one swipe asks of a scroll region: which region, how many lines, and the release speed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TextIntent {
+    /// A finger landed in a region: the region is now held.
+    Press { id: u8, area: u8, y: i16 },
+    /// That finger moved, in panel pixels.
+    Drag { id: u8, x: u16, y: u16, at_ms: u32 },
+    /// The lift. Falls back to `lines`/`speed` without a drag sample; `at_ms` is `None` for a hold.
+    Release {
+        id: u8,
+        area: u8,
+        lines: i8,
+        speed: u16,
+        at_ms: Option<u32>,
+    },
+    #[cfg(test)]
+    Scroll { area: u8, lines: i8, speed: u16 },
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 struct TextContent {
     lines: [TextLine; TEXT_LINES],
@@ -64,25 +83,6 @@ impl TextContent {
             ..TextSnapshot::default()
         }
     }
-}
-
-/// What one swipe asks of a scroll region: which region, how many lines, and the release speed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum TextIntent {
-    /// A finger landed in a region: the region is now held.
-    Press { id: u8, area: u8, y: i16 },
-    /// That finger moved, in panel pixels.
-    Drag { id: u8, x: u16, y: u16, at_ms: u32 },
-    /// The lift. Falls back to `lines`/`speed` without a drag sample; `at_ms` is `None` for a hold.
-    Release {
-        id: u8,
-        area: u8,
-        lines: i8,
-        speed: u16,
-        at_ms: Option<u32>,
-    },
-    #[cfg(test)]
-    Scroll { area: u8, lines: i8, speed: u16 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,6 +119,8 @@ impl Default for TextPage {
     }
 }
 
+impl super::Service for TextPage {}
+
 impl TextPage {
     /// Binds `id` to `area` at `y`. A drag whose press was lost claims at the current point,
     /// so the region starts under the finger instead of jumping by the missing samples.
@@ -140,11 +142,7 @@ impl TextPage {
             .find(|drag| drag.id == id)
             .map(|drag| drag.area)
     }
-}
 
-impl super::Service for TextPage {}
-
-impl TextPage {
     pub(super) fn handle(&mut self, intent: TextIntent) {
         match intent {
             TextIntent::Press { id, area, y } => {
@@ -185,6 +183,7 @@ impl TextPage {
             }
         }
     }
+
     /// The intent this page's own scroll boxes claim from one input event.
     fn sample(&self, op: &InputIntent) -> Option<TextIntent> {
         match op.event {
@@ -255,19 +254,16 @@ impl TextPage {
 }
 
 impl super::LocalPage for TextPage {
-    fn scrolling(&self) -> bool {
-        self.scroll.moving()
-    }
-
-    fn stop_scrolling(&mut self, _id: u8) {
-        self.scroll.stop();
-    }
     fn bind(
         &mut self,
         op: &InputIntent,
         _state: &DeviceState,
         _layout: &iot_core::ui::Layout,
     ) -> Option<BusinessIntent> {
+        // A touch on a moving box stops it; the regions have no controls to tap.
+        if let InputEvent::Gesture(GestureEvent::Press { .. }) = op.event {
+            self.scroll.stop();
+        }
         if let Some(intent) = self.sample(op) {
             self.handle(intent);
         }

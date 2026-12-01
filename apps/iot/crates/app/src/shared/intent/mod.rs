@@ -135,35 +135,7 @@ pub enum AudioIntent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuIntent {
     /// The user picked a page, named by the route table's wire code.
-    Choose {
-        page: u8,
-    },
-    /// A contact landed in the box; `tag` is the button or chip under it, zero for a gap.
-    Press {
-        id: u8,
-        tag: u16,
-        x: u16,
-        y: u16,
-    },
-    Drag {
-        id: u8,
-        x: u16,
-        y: u16,
-        at_ms: u32,
-    },
-    /// The lift. Falls back to `lines`/`speed` without a drag sample; `at_ms` is `None` for a hold.
-    Release {
-        id: u8,
-        area: u8,
-        lines: i8,
-        speed: u16,
-        at_ms: Option<u32>,
-    },
-    Scroll {
-        area: u8,
-        lines: i8,
-        speed: u16,
-    },
+    Choose { page: u8 },
 }
 
 /// What a settings control asks of the device's own record.
@@ -280,31 +252,16 @@ pub enum GestureIntent {
     },
     /// The lift landed on the same control. `value` is the cell inside a family — a table row,
     /// a chart column, a calendar day — and zero for a control that is only itself.
-    Tap {
-        tag: u16,
-        value: u16,
-    },
+    Tap { tag: u16, value: u16 },
     /// A key of the field's keyboard.
-    Key {
-        key: Key,
-        at_ms: u32,
-    },
+    Key { key: Key, at_ms: u32 },
     /// One cell of the page's own keypad, `0..12`.
-    Pad {
-        cell: u8,
-    },
-    /// A horizontal drag over a slide control: `dx` is travel from where the finger landed.
-    Slide {
-        id: u8,
-        tag: u16,
-        dx: i16,
-    },
+    Pad { cell: u8 },
+    /// A horizontal drag over a slide control: `dx` is travel from where the finger landed and
+    /// `x` where it is now, so a page reading an absolute position needs no press sample.
+    Slide { id: u8, tag: u16, dx: i16, x: u16 },
     /// The slide's lift, with its total travel: the page snaps to the card that travel picks.
-    SlideEnd {
-        id: u8,
-        tag: u16,
-        dx: i16,
-    },
+    SlideEnd { id: u8, tag: u16, dx: i16, x: u16 },
     /// A two-dimensional drag over a canvas that reads both axes: the picker's square and strip.
     /// `rect` is the control's box in the frame the finger touched, so `apply` needs no layout.
     Point {
@@ -329,35 +286,13 @@ pub enum GestureIntent {
         at_ms: u32,
         rect: Rect,
     },
-    /// A finger landed in the page's box rather than on a control.
-    Grab {
-        id: u8,
-        area: u8,
-        y: i16,
-    },
-    /// A finger moving on the glass: `tag` is zero when the scroll box owns it, and the
-    /// control's tag when the page is moving something of its own.
+    /// The page moving something of its own on this finger: `tag` names the control.
     Drag {
         id: u8,
         tag: u16,
         x: u16,
         y: u16,
         at_ms: u32,
-    },
-    /// The lift, with the point it happened at: a list edge reads both.
-    Release {
-        id: u8,
-        area: u8,
-        lines: i8,
-        speed: u16,
-        at_ms: Option<u32>,
-        x: u16,
-        y: u16,
-    },
-    Scroll {
-        area: u8,
-        lines: i8,
-        speed: u16,
     },
 }
 

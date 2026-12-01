@@ -287,24 +287,73 @@ fn a_disabled_control_is_not_a_hit_target() {
 }
 
 #[test]
-fn a_modal_layer_masks_every_point_outside_it() {
+fn a_higher_z_index_answers_before_a_lower_one() {
     let mut tree = Tree::new();
     let root = tree.push(Style::new().stretch(), NodeKind::Box, NodeId::NONE);
     tree.push(
-        Style::new().width(100).height(20).tag(1),
+        Style::new().width(100).height(100).tag(1),
         NodeKind::Box,
         root,
     );
     tree.push(
-        Style::new().at(Rect::new(0, 40, 100, 60)).modal().tag(2),
+        Style::new().at(Rect::new(0, 0, 40, 40)).z_index(10).tag(2),
         NodeKind::Box,
         root,
     );
     tree.layout(BoxConstraints::tight(100 * PX, 100 * PX), b"");
     let layout = tree.geometry();
-    assert_eq!(layout.modal(), Some(Rect::new(0, 40, 100, 60)));
-    assert_eq!(layout.at(5, 10), None, "outside the layer hits nothing");
-    assert_eq!(layout.at(5, 70), Some(2), "the layer itself still answers");
+    assert_eq!(layout.at(5, 5), Some(2), "the raised box is on top");
+    assert_eq!(layout.at(60, 60), Some(1), "outside it the page answers");
+}
+
+#[test]
+fn a_tagless_backdrop_keeps_the_page_out_of_reach() {
+    let mut tree = Tree::new();
+    let root = tree.push(Style::new().stretch(), NodeKind::Box, NodeId::NONE);
+    tree.push(
+        Style::new().width(100).height(100).tag(1),
+        NodeKind::Box,
+        root,
+    );
+    tree.push(
+        Style::new().at(Rect::new(0, 0, 100, 100)).z_index(10),
+        NodeKind::Box,
+        root,
+    );
+    tree.layout(BoxConstraints::tight(100 * PX, 100 * PX), b"");
+    let layout = tree.geometry();
+    assert_eq!(layout.at(5, 5), None, "the backdrop answers nothing");
+    assert_eq!(layout.tags().count(), 1, "and is not a control");
+    assert!(
+        layout.blocked(5, 5),
+        "the scroll region beneath is out of reach"
+    );
+    assert!(
+        !layout.blocked(-1, 5),
+        "outside the backdrop the page answers"
+    );
+}
+
+#[test]
+fn a_sideways_drag_belongs_to_the_highest_box_under_it() {
+    let mut tree = Tree::new();
+    let root = tree.push(Style::new().stretch(), NodeKind::Box, NodeId::NONE);
+    tree.push(
+        Style::new().at(Rect::new(0, 0, 100, 50)).slide().tag(1),
+        NodeKind::Box,
+        root,
+    );
+    tree.push(
+        Style::new().at(Rect::new(0, 0, 100, 50)).z_index(10).tag(2),
+        NodeKind::Box,
+        root,
+    );
+    tree.layout(BoxConstraints::tight(100 * PX, 100 * PX), b"");
+    let layout = tree.geometry();
+    assert!(
+        !layout.slides(5, 5),
+        "the raised box decides, not the slide below it"
+    );
 }
 
 #[test]
@@ -328,6 +377,22 @@ fn a_named_scroll_box_reports_where_it_sits_and_how_far_it_goes() {
     assert_eq!(info.content, 100);
     assert_eq!(info.max(), 80, "the travel is what the content overflows");
     assert_eq!(ui.rect(child).y, -10);
+}
+
+#[test]
+fn a_panel_point_finds_the_scroll_region_it_landed_in() {
+    let mut ui = page(100, 40);
+    ui.scroll(
+        Style::new().height(20).scroll_area(ScrollId::new(1)),
+        |ui| {
+            ui.node(Style::new().height(100));
+        },
+    );
+    finish(&mut ui, 100, 40);
+    let layout = ui.geometry();
+    assert_eq!(layout.area_at(10, 10), Some(0));
+    assert_eq!(layout.area_at(10, 30), None, "below the box");
+    assert_eq!(layout.area_at(-1, 10), None);
 }
 
 #[test]

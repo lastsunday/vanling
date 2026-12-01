@@ -8,7 +8,6 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::services::text::TextIntent;
-use crate::services::widgets::WidgetsIntent;
 use crate::services::{Services, descriptor, paint};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{
@@ -356,11 +355,7 @@ fn a_text_scroll_moves_one_region_and_its_thumb() {
 fn a_widgets_scroll_moves_the_page_and_only_that() {
     let mut services = Services::default();
     let before = services.snapshot();
-    services.widgets.handle(WidgetsIntent::Scroll {
-        area: 0,
-        lines: 3,
-        speed: 0,
-    });
+    services.widgets.scroll.scroll(0, 3, 0);
     let after = services.snapshot();
     assert!(after.widgets.area.offset > 0, "the page moved");
 
@@ -433,11 +428,7 @@ fn dump_every_page_when_asked() {
     )
     .unwrap();
     let mut services = Services::default();
-    services.widgets.handle(WidgetsIntent::Scroll {
-        area: 0,
-        lines: 40,
-        speed: 0,
-    });
+    services.widgets.scroll.scroll(0, 40, 0);
     let scrolled = services.snapshot();
     std::fs::write(
         dir.join("widgets-scrolled.bmp"),
@@ -590,6 +581,54 @@ fn a_button_click_turns_every_page_that_has_one() {
     );
 }
 
+/// The held control is the framework's answer: a finger still down names its tag in the
+/// snapshot, and the lift takes it back.
+#[test]
+fn the_framework_supplies_the_pressed_control() {
+    use crate::services::widgets::WidgetsPage;
+    use crate::state::LightState;
+
+    let layout = crate::services::layout_of(&WidgetsPage::default(), PageId::Widgets);
+    let state = state_on(PageId::Widgets, LightState::Off);
+    let (tag, rect) = layout
+        .tags()
+        .find(|(_, rect)| rect.w > 0 && rect.h > 0)
+        .expect("the widgets page draws a control");
+    let x = u16::try_from(rect.x + rect.w / 2).unwrap();
+    let y = u16::try_from(rect.y + rect.h / 2).unwrap();
+
+    let mut services = Services::default();
+    services.bind(
+        &InputIntent {
+            source: 0,
+            event: InputEvent::Gesture(GestureEvent::Press { id: 0, x, y }),
+        },
+        &state,
+        &layout,
+    );
+    assert_eq!(
+        services.snapshot().widgets.pressed,
+        tag,
+        "the held lease names the control the finger landed on"
+    );
+
+    services.bind(
+        &InputIntent {
+            source: 0,
+            event: InputEvent::Gesture(GestureEvent::Tap {
+                id: 0,
+                x,
+                y,
+                held_ms: 40,
+                at_ms: 80,
+            }),
+        },
+        &state,
+        &layout,
+    );
+    assert_eq!(services.snapshot().widgets.pressed, 0, "the lift lets go");
+}
+
 /// A page turn takes every finger still down with it: the lift owed to the old page dies, so it
 /// cannot activate whatever sits under the same point on the new one.
 #[test]
@@ -675,7 +714,7 @@ fn a_lift_is_read_against_the_frame_the_finger_landed_on() {
     let state = state_on(PageId::Planner, LightState::Off);
     let mut page = PlannerPage::default();
     let down = crate::services::layout_of(&page, PageId::Planner);
-    page.park(300);
+    page.scroll.park(300);
     let lifted = crate::services::layout_of(&page, PageId::Planner);
 
     let tap_at = |layout: &iot_core::ui::Layout, x: u16, y: u16| {
@@ -736,10 +775,10 @@ fn a_lift_is_read_against_the_frame_the_finger_landed_on() {
     );
 }
 
-/// A touch on a gliding box stops it, and that lift is not a tap on the row that happened to
-/// be under the finger: the gesture belongs to the box from the press onward.
+/// A touch on a gliding box stops it and still taps the control it landed on: the tap reads
+/// the frame the finger landed on, so it is not the row that slid under it.
 #[test]
-fn the_touch_that_stops_a_glide_is_not_a_tap() {
+fn a_tap_that_stops_a_glide_taps_what_it_landed_on() {
     use crate::services::planner::PlannerPage;
     use crate::state::LightState;
 
@@ -838,10 +877,10 @@ fn the_touch_that_stops_a_glide_is_not_a_tap() {
         &state,
         &layout,
     );
-    assert_eq!(
+    assert_ne!(
         services.snapshot().planner,
         stopped,
-        "the lift that stopped the glide is not a tap"
+        "the lift that stopped the glide taps what the finger landed on"
     );
     assert_ne!(
         tap_at(&layout, point.0, point.1),

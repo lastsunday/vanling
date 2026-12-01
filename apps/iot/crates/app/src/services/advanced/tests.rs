@@ -155,7 +155,7 @@ fn a_dragged_lift_turns_no_card_and_the_next_drag_still_scrolls() {
         },
     );
     assert_eq!(page.pager.index(), index, "a lift turns no page");
-    assert!(!page.scroll.dragging(), "the arena let the finger go");
+    assert!(!page.scroll.owns(0), "the arena let the finger go");
     let moved = page.scroll.area().offset;
     send(
         &mut page,
@@ -225,11 +225,13 @@ fn a_slide_turns_the_pager_by_its_release_travel() {
             id: 0,
             tag: pager::TAG,
             dx: -80,
+            x: 100,
         },
         GestureIntent::SlideEnd {
             id: 0,
             tag: pager::TAG,
             dx: -80,
+            x: 100,
         },
     ] {
         page.remeasure(&layout);
@@ -308,11 +310,13 @@ fn a_swipe_turns_the_carousel_and_restarts_its_dwell() {
             id: 0,
             tag: carousel::TAG,
             dx: -80,
+            x: 100,
         },
         GestureIntent::SlideEnd {
             id: 0,
             tag: carousel::TAG,
             dx: -80,
+            x: 100,
         },
     ] {
         page.remeasure(&layout);
@@ -399,11 +403,7 @@ fn a_scroll_frame_moves_only_the_page() {
         },
         ..FrameSnapshot::default()
     };
-    page.scroll.apply(GestureIntent::Scroll {
-        area: 0,
-        lines: 3,
-        speed: 0,
-    });
+    page.scroll.scroll(0, 3, 0);
     let after = FrameSnapshot {
         page: PageId::Advanced,
         pages: PageSnapshot {
@@ -413,6 +413,94 @@ fn a_scroll_frame_moves_only_the_page() {
         ..FrameSnapshot::default()
     };
     assert!(after.pages.advanced.area.offset > 0);
-    let shift = crate::shared::scroll::shift(&before, &after).expect("a pure scroll");
+    let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
     assert_eq!(shift.shifts()[0], after.pages.advanced.area.offset);
+}
+
+#[test]
+fn a_tap_that_stops_a_glide_still_steps_the_stepper() {
+    let mut page = AdvancedPage::default();
+    page.remeasure(&layout(&page));
+    let area = page.scroll.area();
+    page.scroll.park(area.max());
+    let layout = layout(&page);
+    let rect = layout
+        .rect(Action::Step.tag())
+        .expect("the stepper is visible");
+    let (x, y) = (
+        u16::try_from(rect.x + rect.w / 2).unwrap(),
+        u16::try_from(rect.y + rect.h / 2).unwrap(),
+    );
+    page.scroll.fling(0, 400);
+    assert!(page.scroll.moving(), "the page is still gliding");
+    for event in [
+        GestureEvent::Press { id: 0, x, y },
+        GestureEvent::Tap {
+            id: 0,
+            x,
+            y,
+            held_ms: 40,
+            at_ms: 40,
+        },
+    ] {
+        page.bind(
+            &InputIntent {
+                source: 0,
+                event: InputEvent::Gesture(event),
+            },
+            &DeviceState::default(),
+            &layout,
+        );
+    }
+    assert_eq!(
+        page.values.step, 1,
+        "the touch that stops a glide taps what it landed on"
+    );
+}
+
+#[test]
+fn a_drag_that_stops_a_glide_does_not_step_the_stepper() {
+    let mut page = AdvancedPage::default();
+    page.remeasure(&layout(&page));
+    let area = page.scroll.area();
+    page.scroll.park(area.max());
+    let layout = layout(&page);
+    let rect = layout
+        .rect(Action::Step.tag())
+        .expect("the stepper is visible");
+    let (x, y) = (
+        u16::try_from(rect.x + rect.w / 2).unwrap(),
+        u16::try_from(rect.y + rect.h / 2).unwrap(),
+    );
+    page.scroll.fling(0, 400);
+    assert!(page.scroll.moving(), "the page is still gliding");
+    for event in [
+        GestureEvent::Press { id: 0, x, y },
+        GestureEvent::Drag {
+            id: 0,
+            x,
+            y: y - 20,
+            at_ms: 20,
+        },
+        GestureEvent::Tap {
+            id: 0,
+            x,
+            y,
+            held_ms: 40,
+            at_ms: 40,
+        },
+    ] {
+        page.bind(
+            &InputIntent {
+                source: 0,
+                event: InputEvent::Gesture(event),
+            },
+            &DeviceState::default(),
+            &layout,
+        );
+    }
+    assert_eq!(
+        page.values.step, 0,
+        "a finger that travelled scrolled the page instead of tapping"
+    );
 }

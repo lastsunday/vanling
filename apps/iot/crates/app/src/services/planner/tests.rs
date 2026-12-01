@@ -281,7 +281,7 @@ fn damage_between(before: &FrameSnapshot, after: &FrameSnapshot) -> FrameDamage 
 #[test]
 fn a_wheel_frame_repaints_only_what_moved() {
     let mut page = PlannerPage::default();
-    page.park(300);
+    page.scroll.park(300);
     let base = page.snapshot();
     let frame = |dialog: PickerOpen, minute: u16, hour: u8| {
         let mut planner = base;
@@ -501,11 +501,7 @@ fn a_scroll_frame_moves_only_the_page() {
         },
         ..FrameSnapshot::default()
     };
-    page.scroll.apply(GestureIntent::Scroll {
-        area: 0,
-        lines: 3,
-        speed: 0,
-    });
+    page.scroll.scroll(0, 3, 0);
     let after = FrameSnapshot {
         page: PageId::Planner,
         pages: PageSnapshot {
@@ -515,6 +511,27 @@ fn a_scroll_frame_moves_only_the_page() {
         ..FrameSnapshot::default()
     };
     assert!(after.pages.planner.area.offset > 0);
-    let shift = crate::shared::scroll::shift(&before, &after).expect("a pure scroll");
+    let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
     assert_eq!(shift.shifts()[0], after.pages.planner.area.offset);
+}
+
+/// A tap on OK's own coordinates must commit, not just a synthesized `picker::OK` tag.
+#[test]
+fn a_tap_on_ok_by_its_coordinates_closes_the_dialog() {
+    let mut page = PlannerPage::default();
+    tap(&mut page, Action::DateOpen.tag());
+    let ok = picker::frame(OVERLAY).ok;
+    let x = u16::try_from(ok.x + ok.w / 2).unwrap();
+    let y = u16::try_from(ok.y + ok.h / 2).unwrap();
+    assert_eq!(
+        page.dialog.hit(i32::from(x), i32::from(y)),
+        Some(picker::Hit::Ok),
+        "the dialog sees OK at its own pixels"
+    );
+    press_and_tap(&mut page, x, y);
+    assert_eq!(
+        page.dialog.open(),
+        PickerOpen::None,
+        "OK must close the dialog when its own pixels are tapped"
+    );
 }

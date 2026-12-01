@@ -8,16 +8,18 @@ use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, NodeId, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
-use crate::shared::intent::{BusinessIntent, InputIntent, Key, WidgetsAction};
+use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent, WidgetsAction};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
-use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, WidgetsSnapshot};
+use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, ScrollAreaViewData, WidgetsSnapshot};
 use crate::shared::ui::keyboard;
 use crate::shared::ui::keyboard::FIELD_BYTES;
-use crate::shared::ui::scroll::{DRAG_SLOP, Drag, Press, lift, swipe_lines};
+use crate::shared::ui::scroll::Scroll;
 use crate::shared::ui::slot::Slot;
+use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
+use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::{ButtonKind, Theme};
 use crate::shared::ui::widgets::{
     Avatar, Badge, Button, Checkbox, Chip, Divider, IconButton, Indicator, ListTile, ProgressBar,
@@ -25,7 +27,9 @@ use crate::shared::ui::widgets::{
 };
 
 use super::{Descriptor, Repaint};
-use crate::shared::scroll::{REPAINT_MS, Scroller};
+use super::{LocalPage, scroll_of};
+use crate::services::gesture;
+use crate::shared::ui::scroll::REPAINT_MS;
 
 /// The gallery's column is the page's own; these are the gaps between its tiles.
 const GAP: i16 = 6;
@@ -52,67 +56,14 @@ struct WidgetsState {
     slider: u8,
     choice: u8,
     tile: bool,
-    pressed: u16,
     spinner: u8,
-}
-
-/// What the Widgets page's controls and gallery ask.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum WidgetsIntent {
-    /// A control was pressed; `action` is the one the page drew there.
-    Press {
-        action: WidgetsAction,
-        id: u8,
-        x: u16,
-        y: u16,
-    },
-    /// The lift landed on the same control: toggle it.
-    Tap {
-        action: WidgetsAction,
-    },
-    /// A slider's finger moved: `pct` is the travel it covers, resolved against the track the
-    /// page drew, so the write needs no geometry.
-    Slide {
-        action: WidgetsAction,
-        pct: u8,
-    },
-    /// A key of the field's keyboard.
-    Key {
-        key: Key,
-        at_ms: u32,
-    },
-    /// A finger landed in the gallery's box rather than on a control.
-    Grab {
-        id: u8,
-        area: u8,
-        y: i16,
-    },
-    Drag {
-        id: u8,
-        x: u16,
-        y: u16,
-        at_ms: u32,
-    },
-    Release {
-        id: u8,
-        area: u8,
-        lines: i8,
-        speed: u16,
-        at_ms: Option<u32>,
-    },
-    #[cfg(test)]
-    Scroll {
-        area: u8,
-        lines: i8,
-        speed: u16,
-    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WidgetsPage {
-    scroll: Scroller,
-    drag: Option<Drag>,
-    press: Option<Press>,
+    pub(super) scroll: Scroll<1>,
+    /// The slider's track, from the frame the finger is on: `apply` has no geometry.
+    track: Option<iot_core::ui::Rect>,
     values: WidgetsState,
     field: keyboard::Field<FIELD_BYTES>,
     spin_ms: u16,
@@ -121,9 +72,8 @@ pub struct WidgetsPage {
 impl Default for WidgetsPage {
     fn default() -> Self {
         Self {
-            scroll: Scroller::measured(<Self as super::LocalPage>::view),
-            drag: None,
-            press: None,
+            scroll: scroll_of(Self::view),
+            track: None,
             values: WidgetsState {
                 slider: 60,
                 ..WidgetsState::default()
@@ -135,19 +85,10 @@ impl Default for WidgetsPage {
 }
 
 impl WidgetsPage {
-    fn claim(&mut self, id: u8, area: u8, y: i16, at_ms: u32) -> bool {
-        if self.drag.is_some() {
-            return false;
-        }
-        self.scroll.drag(area, 0);
-        self.drag = Some(Drag::new(id, area, y, at_ms));
-        true
-    }
-
     fn snapshot(&self) -> WidgetsSnapshot {
         let state = self.values;
         WidgetsSnapshot {
-            area: self.scroll.view(),
+            area: ScrollAreaViewData::of_scroll(&self.scroll),
             moving: self.scroll.moving(),
             spinning: state.spinning,
             selected: state.selected,
@@ -158,7 +99,7 @@ impl WidgetsPage {
             focus: self.field.focused(),
             choice: state.choice,
             tile: state.tile,
-            pressed: state.pressed,
+            pressed: 0,
             spinner: state.spinner,
             text: self.field.text(),
         }
@@ -189,201 +130,57 @@ impl WidgetsPage {
 impl super::Service for WidgetsPage {}
 
 impl WidgetsPage {
-    pub(super) fn handle(&mut self, intent: WidgetsIntent) {
+    pub(super) fn handle(&mut self, intent: GestureIntent) {
         match intent {
-            WidgetsIntent::Press { action, id, x, y } => {
-                self.values.pressed = action.tag();
-                let x = i16::try_from(x).unwrap_or(i16::MAX);
-                let y = i16::try_from(y).unwrap_or(i16::MAX);
-                self.press = Some(Press {
-                    id,
-                    tag: action.tag(),
-                    x,
-                    y,
-                });
-            }
-            WidgetsIntent::Tap { action } => {
-                self.values.pressed = 0;
-                self.toggle(action);
-            }
-            WidgetsIntent::Slide { action, pct } => {
-                if action == WidgetsAction::Slider {
-                    self.press = None;
-                    self.values.slider = pct;
+            GestureIntent::Tap { tag, .. } => {
+                if let Some(action) = WidgetsAction::from_tag(tag) {
+                    self.toggle(action);
                 }
             }
-            WidgetsIntent::Key { key, at_ms } => self.field.key(key, at_ms),
-            WidgetsIntent::Grab { id, area, y } => {
-                self.values.pressed = 0;
-                self.press = None;
-                self.claim(id, area, y, 0);
-            }
-            WidgetsIntent::Drag { id, x, y, at_ms } => {
-                let y = i16::try_from(y).unwrap_or(i16::MAX);
-                if let Some(drag) = self.drag.as_mut().filter(|drag| drag.id == id) {
-                    let delta = drag.step(y, at_ms);
-                    self.scroll.drag(drag.area, delta);
-                } else if let Some(press) = self.press.take().filter(|press| press.id == id) {
-                    self.values.pressed = 0;
-                    if let Some(area) = self.scroll.area_at(i32::from(press.x), i32::from(press.y))
-                    {
-                        self.scroll.drag(area, 0);
-                        let mut drag = Drag::new(id, area, press.y, 0);
-                        let delta = drag.step(y, at_ms);
-                        self.scroll.drag(area, delta);
-                        self.drag = Some(drag);
-                    }
-                } else if let Some(area) = self.scroll.area_at(i32::from(x), i32::from(y)) {
-                    self.claim(id, area, y, at_ms);
+            // The slider is a slide control: its travel is read against the track this page
+            // measured, because `handle` never sees geometry.
+            GestureIntent::Slide { tag, x, .. } if tag == WidgetsAction::Slider.tag() => {
+                if let Some(track) = self.track {
+                    self.values.slider = slider::pct_at(track, i32::from(x));
                 }
             }
-            WidgetsIntent::Release {
-                id,
-                area,
-                lines,
-                speed,
-                at_ms,
-            } => {
-                // The finger is off the glass: whatever it last pressed is no longer held,
-                // and a slider left latched would turn the next drag anywhere into a slide.
-                self.values.pressed = 0;
-                self.press = None;
-                if let Some((area, speed)) = lift(&mut self.drag, id, at_ms) {
-                    self.scroll.fling(area, speed);
-                }
-                self.scroll
-                    .scroll(area, lines, if lines == 0 { 0 } else { speed });
-            }
-            #[cfg(test)]
-            WidgetsIntent::Scroll { area, lines, speed } => {
-                self.scroll.scroll(area, lines, speed);
-            }
+            GestureIntent::Key { key, at_ms } => self.field.key(key, at_ms),
+            _ => {}
         }
     }
 }
 
-impl WidgetsPage {
-    /// The control or scroll box one input event lands on, before the page applies it.
-    fn sample(&self, op: &InputIntent, layout: &Layout) -> Option<WidgetsIntent> {
-        // Focused, the keyboard owns the panel: the gallery behind it is not drawn, so a swipe
-        // must not scroll it and a drag must not start.
-        if self.field.focused() {
-            let InputEvent::Gesture(GestureEvent::Tap { x, y, at_ms, .. }) = op.event else {
-                return None;
-            };
-            let key = self
-                .field
-                .key_at(layout.rect(keyboard::TAG)?, i32::from(x), i32::from(y))?;
-            return Some(WidgetsIntent::Key { key, at_ms });
+impl GestureSource for WidgetsPage {
+    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        let InputEvent::Gesture(GestureEvent::Tap { x, y, at_ms, .. }) = op.event else {
+            return None;
+        };
+        if let Some(rect) = target.rect(keyboard::TAG) {
+            let key = self.field.key_at(rect, i32::from(x), i32::from(y))?;
+            return Some(GestureIntent::Key { key, at_ms });
         }
-        let tracked = self.drag.as_ref().map(|drag| drag.area);
-        Some(match op.event {
-            InputEvent::Gesture(GestureEvent::Tap {
-                id, x, y, at_ms, ..
-            }) => {
-                if let Some(area) = tracked {
-                    WidgetsIntent::Release {
-                        id,
-                        area,
-                        lines: 0,
-                        speed: 0,
-                        at_ms: Some(at_ms),
-                    }
-                } else {
-                    WidgetsIntent::Tap {
-                        action: WidgetsAction::from_tag(layout.at(i32::from(x), i32::from(y))?)?,
-                    }
-                }
-            }
-            InputEvent::Gesture(GestureEvent::Press { id, x, y }) => {
-                if let Some(action) = layout
-                    .at(i32::from(x), i32::from(y))
-                    .and_then(WidgetsAction::from_tag)
-                {
-                    WidgetsIntent::Press { action, id, x, y }
-                } else {
-                    WidgetsIntent::Grab {
-                        id,
-                        area: self.scroll.area_at(i32::from(x), i32::from(y))?,
-                        y: i16::try_from(y).unwrap_or(i16::MAX),
-                    }
-                }
-            }
-            InputEvent::Gesture(GestureEvent::Drag { id, x, y, at_ms }) => {
-                if self.drag.as_ref().is_some_and(|drag| drag.id == id) {
-                    WidgetsIntent::Drag { id, x, y, at_ms }
-                } else if self.values.pressed == WidgetsAction::Slider.tag() {
-                    let track = layout.rect(WidgetsAction::Slider.tag())?;
-                    WidgetsIntent::Slide {
-                        action: WidgetsAction::Slider,
-                        pct: slider::pct_at(track, i32::from(x)),
-                    }
-                } else {
-                    if let Some(press) = self.press.filter(|press| press.id == id) {
-                        let dx = i32::from(x) - i32::from(press.x);
-                        let dy = i32::from(y) - i32::from(press.y);
-                        if dx.abs() < i32::from(DRAG_SLOP) && dy.abs() < i32::from(DRAG_SLOP) {
-                            return None;
-                        }
-                    }
-                    self.scroll.area_at(i32::from(x), i32::from(y))?;
-                    WidgetsIntent::Drag { id, x, y, at_ms }
-                }
-            }
-            InputEvent::Gesture(GestureEvent::Swipe {
-                id,
-                direction,
-                x,
-                y,
-                held_ms,
-                distance_px,
-                at_ms,
-                ..
-            }) => {
-                let (lines, speed) = swipe_lines(direction, distance_px, held_ms);
-                let area = tracked.or_else(|| self.scroll.area_at(i32::from(x), i32::from(y)))?;
-                WidgetsIntent::Release {
-                    id,
-                    area,
-                    lines,
-                    speed,
-                    at_ms: Some(at_ms),
-                }
-            }
-            InputEvent::Gesture(GestureEvent::LongPress { id, x, y, .. }) => {
-                // A hold that never became a swipe still ends the press it started.
-                let area = tracked.or_else(|| self.scroll.area_at(i32::from(x), i32::from(y)))?;
-                WidgetsIntent::Release {
-                    id,
-                    area,
-                    lines: 0,
-                    speed: 0,
-                    at_ms: None,
-                }
-            }
-            _ => return None,
-        })
+        gesture::action_tap::<WidgetsAction>(target)
     }
 }
 
 impl super::LocalPage for WidgetsPage {
-    fn scrolling(&self) -> bool {
-        self.scroll.moving()
-    }
-
-    fn stop_scrolling(&mut self, id: u8) {
-        self.scroll.stop(id);
-    }
     fn bind(
         &mut self,
         op: &InputIntent,
         _state: &DeviceState,
         layout: &Layout,
     ) -> Option<BusinessIntent> {
-        if let Some(intent) = self.sample(op, layout) {
+        let target = Target::new(layout, &op.event);
+        let claimed = gesture::sample(self as &dyn GestureSource, op, &target);
+        if let Some(intent) = self.scroll.feed(op, layout, claimed) {
             self.handle(intent);
         }
         None
+    }
+
+    fn remeasure(&mut self, layout: &Layout) {
+        self.scroll.remeasure(layout);
+        self.track = layout.rect(WidgetsAction::Slider.tag());
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -401,10 +198,6 @@ impl super::LocalPage for WidgetsPage {
             .with_scroll()
     }
 
-    fn remeasure(&mut self, layout: &Layout) {
-        self.scroll.remeasure(layout);
-    }
-
     fn tick(&mut self, step_ms: u16) {
         if self.values.spinning {
             self.spin_ms = self.spin_ms.saturating_add(step_ms);
@@ -415,14 +208,10 @@ impl super::LocalPage for WidgetsPage {
         } else {
             self.spin_ms = 0;
         }
-        self.scroll.tick(step_ms);
     }
 
     fn on_hide(&mut self) {
         self.scroll.reset();
-        self.drag = None;
-        self.press = None;
-        self.values.pressed = 0;
         self.field.blur();
     }
 }
@@ -451,7 +240,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
                         .width(CONTENT_W)
                         .height(keyboard::H)
                         .tag(keyboard::TAG)
-                        .modal(),
+                        .z_index(10),
                     move |canvas, rect, screen| {
                         keyboard::draw(canvas, rect, w.text, Theme::of(screen.theme));
                     },
@@ -466,21 +255,33 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
                     Button::new(Msg::Filled.bytes(lang))
                         .width(BUTTON)
                         .tag(WidgetsAction::Filled.tag())
-                        .state(selected(w.selected & SEL_FILLED != 0)),
+                        .state(interaction(
+                            WidgetsAction::Filled.tag(),
+                            selected(w.selected & SEL_FILLED != 0),
+                            w.pressed,
+                        )),
                 );
                 ui.add(
                     Button::new(Msg::Outlined.bytes(lang))
                         .kind(ButtonKind::Outlined)
                         .width(BUTTON)
                         .tag(WidgetsAction::Outlined.tag())
-                        .state(selected(w.selected & SEL_OUTLINED != 0)),
+                        .state(interaction(
+                            WidgetsAction::Outlined.tag(),
+                            selected(w.selected & SEL_OUTLINED != 0),
+                            w.pressed,
+                        )),
                 );
                 ui.add(
                     Button::new(Msg::Bare.bytes(lang))
                         .kind(ButtonKind::Text)
                         .width(BUTTON)
                         .tag(WidgetsAction::Bare.tag())
-                        .state(selected(w.selected & SEL_BARE != 0)),
+                        .state(interaction(
+                            WidgetsAction::Bare.tag(),
+                            selected(w.selected & SEL_BARE != 0),
+                            w.pressed,
+                        )),
                 );
             });
 
@@ -511,7 +312,12 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
             ui.add(
                 Slider::new(w.slider)
                     .width(CONTENT_W)
-                    .tag(WidgetsAction::Slider.tag()),
+                    .tag(WidgetsAction::Slider.tag())
+                    .state(interaction(
+                        WidgetsAction::Slider.tag(),
+                        State::NONE,
+                        w.pressed,
+                    )),
             );
             ui.add(ProgressBar::new(w.slider).width(CONTENT_W));
             ui.add(
@@ -578,6 +384,11 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
 
 fn selected(on: bool) -> State {
     if on { State::SELECTED } else { State::NONE }
+}
+
+/// The held bit the framework supplies, added to whatever the control already shows.
+fn interaction(tag: u16, already: State, pressed: u16) -> State {
+    already.union(State::NONE.then(State::PRESSED, pressed == tag))
 }
 
 fn section(ui: &mut Ui<'_, '_>, run: &[u8], theme: &Theme) {

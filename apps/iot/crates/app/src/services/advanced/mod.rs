@@ -7,12 +7,12 @@ mod tests;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, Style, Ui};
 
-use crate::shared::gesture;
+use crate::services::gesture;
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
-use crate::shared::snapshot::{AdvancedSnapshot, FrameSnapshot, PageSnapshot};
+use crate::shared::snapshot::{AdvancedSnapshot, FrameSnapshot, PageSnapshot, ScrollAreaViewData};
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::target::Target;
@@ -23,7 +23,9 @@ use crate::shared::ui::widgets::{
 };
 
 use super::{Descriptor, Repaint};
-use crate::shared::scroll::{REPAINT_MS, Scroller};
+use super::{LocalPage, scroll_of};
+use crate::shared::ui::scroll::REPAINT_MS;
+use crate::shared::ui::scroll::Scroll;
 
 const PAGER_COUNT: u8 = 3;
 /// A card tall enough for a title, a mark and a detail line, with air around it.
@@ -86,7 +88,7 @@ struct AdvancedState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdvancedPage {
-    scroll: Scroller,
+    pub(super) scroll: Scroll<1>,
     pager: PagerState,
     carousel: CarouselState,
     values: AdvancedState,
@@ -95,7 +97,7 @@ pub struct AdvancedPage {
 impl Default for AdvancedPage {
     fn default() -> Self {
         Self {
-            scroll: Scroller::measured(<Self as super::LocalPage>::view),
+            scroll: scroll_of(Self::view),
             pager: PagerState::new(PAGER_COUNT, 1),
             carousel: CarouselState::new(PAGER_COUNT, 1, DWELL_MS),
             values: AdvancedState {
@@ -111,7 +113,7 @@ impl AdvancedPage {
     fn snapshot(&self) -> AdvancedSnapshot {
         let state = self.values;
         AdvancedSnapshot {
-            area: self.scroll.view(),
+            area: ScrollAreaViewData::of_scroll(&self.scroll),
             moving: self.scroll.moving(),
             nav: state.nav,
             tab: state.tab,
@@ -176,7 +178,6 @@ impl AdvancedPage {
             }
             _ => {}
         }
-        self.scroll.apply(intent);
     }
 }
 
@@ -205,13 +206,6 @@ impl GestureSource for AdvancedPage {
 }
 
 impl super::LocalPage for AdvancedPage {
-    fn scrolling(&self) -> bool {
-        self.scroll.moving()
-    }
-
-    fn stop_scrolling(&mut self, id: u8) {
-        self.scroll.stop(id);
-    }
     fn bind(
         &mut self,
         op: &InputIntent,
@@ -219,12 +213,8 @@ impl super::LocalPage for AdvancedPage {
         layout: &Layout,
     ) -> Option<BusinessIntent> {
         let target = Target::new(layout, &op.event);
-        if let Some(intent) = gesture::sample(
-            &[self as &dyn GestureSource],
-            op,
-            &target,
-            Some(&self.scroll),
-        ) {
+        let claimed = gesture::sample(self as &dyn GestureSource, op, &target);
+        if let Some(intent) = self.scroll.feed(op, layout, claimed) {
             self.handle(intent);
         }
         None
@@ -256,7 +246,6 @@ impl super::LocalPage for AdvancedPage {
     }
 
     fn tick(&mut self, step_ms: u16) {
-        self.scroll.tick(step_ms);
         self.carousel.tick(step_ms);
     }
 

@@ -7,12 +7,12 @@ mod tests;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, Style, Ui};
 
-use crate::shared::gesture;
+use crate::services::gesture;
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
-use crate::shared::snapshot::{FeedbackSnapshot, FrameSnapshot, PageSnapshot};
+use crate::shared::snapshot::{FeedbackSnapshot, FrameSnapshot, PageSnapshot, ScrollAreaViewData};
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::target::Target;
@@ -20,7 +20,9 @@ use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{Banner, Button, LoadingOverlay, Skeleton, Toast};
 
 use super::{Descriptor, Repaint};
-use crate::shared::scroll::{REPAINT_MS, Scroller};
+use super::{LocalPage, scroll_of};
+use crate::shared::ui::scroll::REPAINT_MS;
+use crate::shared::ui::scroll::Scroll;
 
 /// One control on the page. The discriminant is the tag the declaration draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,14 +52,14 @@ struct FeedbackState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FeedbackPage {
-    scroll: Scroller,
+    pub(super) scroll: Scroll<1>,
     values: FeedbackState,
 }
 
 impl Default for FeedbackPage {
     fn default() -> Self {
         Self {
-            scroll: Scroller::measured(<Self as super::LocalPage>::view),
+            scroll: scroll_of(Self::view),
             values: FeedbackState {
                 skeleton: true,
                 ..FeedbackState::default()
@@ -70,7 +72,7 @@ impl FeedbackPage {
     fn snapshot(&self) -> FeedbackSnapshot {
         let state = self.values;
         FeedbackSnapshot {
-            area: self.scroll.view(),
+            area: ScrollAreaViewData::of_scroll(&self.scroll),
             moving: self.scroll.moving(),
             banner: state.banner,
             toast: state.toast,
@@ -101,7 +103,6 @@ impl FeedbackPage {
         {
             self.tap(action);
         }
-        self.scroll.apply(intent);
     }
 }
 
@@ -117,13 +118,6 @@ impl GestureSource for FeedbackPage {
 }
 
 impl super::LocalPage for FeedbackPage {
-    fn scrolling(&self) -> bool {
-        self.scroll.moving()
-    }
-
-    fn stop_scrolling(&mut self, id: u8) {
-        self.scroll.stop(id);
-    }
     fn bind(
         &mut self,
         op: &InputIntent,
@@ -131,12 +125,8 @@ impl super::LocalPage for FeedbackPage {
         layout: &Layout,
     ) -> Option<BusinessIntent> {
         let target = Target::new(layout, &op.event);
-        if let Some(intent) = gesture::sample(
-            &[self as &dyn GestureSource],
-            op,
-            &target,
-            Some(&self.scroll),
-        ) {
+        let claimed = gesture::sample(self as &dyn GestureSource, op, &target);
+        if let Some(intent) = self.scroll.feed(op, layout, claimed) {
             self.handle(intent);
         }
         None
@@ -144,6 +134,10 @@ impl super::LocalPage for FeedbackPage {
 
     fn publish(&self, out: &mut PageSnapshot) {
         out.feedback = self.snapshot();
+    }
+
+    fn remeasure(&mut self, layout: &Layout) {
+        self.scroll.remeasure(layout);
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
@@ -155,14 +149,6 @@ impl super::LocalPage for FeedbackPage {
             .with_repaint_ms(REPAINT_MS)
             .with_repaints(Repaint::PageOrOverlay)
             .with_scroll()
-    }
-
-    fn remeasure(&mut self, layout: &Layout) {
-        self.scroll.remeasure(layout);
-    }
-
-    fn tick(&mut self, step_ms: u16) {
-        self.scroll.tick(step_ms);
     }
 
     fn on_hide(&mut self) {

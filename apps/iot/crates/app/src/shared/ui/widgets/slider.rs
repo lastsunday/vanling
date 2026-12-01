@@ -69,24 +69,27 @@ impl Widget for Slider {
         } else {
             theme.accent
         });
-        ui.stack(Style::new().width(width).height(20).tag(self.tag), |ui| {
-            ui.node(
-                Style::new()
-                    .absolute()
-                    .left(0)
-                    .top(9)
-                    .width(width)
-                    .height(2)
-                    .background(track),
-            );
-            ui.node(
-                Style::new()
-                    .absolute()
-                    .left(left)
-                    .top(2)
-                    .size(KNOB, 16)
-                    .background(knob),
-            );
-        })
+        ui.stack(
+            Style::new().width(width).height(20).tag(self.tag).slide(),
+            |ui| {
+                ui.node(
+                    Style::new()
+                        .absolute()
+                        .left(0)
+                        .top(9)
+                        .width(width)
+                        .height(2)
+                        .background(track),
+                );
+                ui.node(
+                    Style::new()
+                        .absolute()
+                        .left(left)
+                        .top(2)
+                        .size(KNOB, 16)
+                        .background(knob),
+                );
+            },
+        )
     }
 }

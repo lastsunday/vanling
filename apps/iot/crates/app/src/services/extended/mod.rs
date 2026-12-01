@@ -8,14 +8,16 @@ use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, Style, Ui};
 
 use super::{Descriptor, Repaint};
-use crate::shared::gesture;
+use super::{LocalPage, scroll_of};
+use crate::services::gesture;
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
-use crate::shared::scroll::{REPAINT_MS, Scroller};
-use crate::shared::snapshot::{ExtendedSnapshot, FrameSnapshot, PageSnapshot};
+use crate::shared::snapshot::{ExtendedSnapshot, FrameSnapshot, PageSnapshot, ScrollAreaViewData};
 use crate::shared::ui::keyboard::{self, FIELD_BYTES};
+use crate::shared::ui::scroll::REPAINT_MS;
+use crate::shared::ui::scroll::Scroll;
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
@@ -66,7 +68,7 @@ struct ExtendedState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtendedPage {
-    scroll: Scroller,
+    pub(super) scroll: Scroll<1>,
     values: ExtendedState,
     field: keyboard::Field<FIELD_BYTES>,
 }
@@ -74,7 +76,7 @@ pub struct ExtendedPage {
 impl Default for ExtendedPage {
     fn default() -> Self {
         Self {
-            scroll: Scroller::measured(<Self as super::LocalPage>::view),
+            scroll: scroll_of(Self::view),
             values: ExtendedState {
                 chips: 1,
                 number: 3,
@@ -89,7 +91,7 @@ impl ExtendedPage {
     fn snapshot(&self) -> ExtendedSnapshot {
         let state = self.values;
         ExtendedSnapshot {
-            area: self.scroll.view(),
+            area: ScrollAreaViewData::of_scroll(&self.scroll),
             moving: self.scroll.moving(),
             focus: self.field.focused(),
             chips: state.chips,
@@ -127,25 +129,18 @@ impl ExtendedPage {
             GestureIntent::Pad { cell } => self.values.key = Some(cell),
             _ => {}
         }
-        self.scroll.apply(intent);
     }
 }
 
 impl GestureSource for ExtendedPage {
-    fn modal(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
         let InputEvent::Gesture(GestureEvent::Tap { x, y, at_ms, .. }) = op.event else {
             return None;
         };
-        let key = self
-            .field
-            .key_at(target.rect(keyboard::TAG)?, i32::from(x), i32::from(y))?;
-        Some(GestureIntent::Key { key, at_ms })
-    }
-
-    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
-            return None;
-        };
+        if let Some(rect) = target.rect(keyboard::TAG) {
+            let key = self.field.key_at(rect, i32::from(x), i32::from(y))?;
+            return Some(GestureIntent::Key { key, at_ms });
+        }
         if let Some(hit) = target.control(keypad::TAG) {
             let cell = Keypad::key_at(hit.rect, i32::from(x), i32::from(y))?;
             return Some(GestureIntent::Pad { cell });
@@ -155,13 +150,6 @@ impl GestureSource for ExtendedPage {
 }
 
 impl super::LocalPage for ExtendedPage {
-    fn scrolling(&self) -> bool {
-        self.scroll.moving()
-    }
-
-    fn stop_scrolling(&mut self, id: u8) {
-        self.scroll.stop(id);
-    }
     fn bind(
         &mut self,
         op: &InputIntent,
@@ -169,12 +157,8 @@ impl super::LocalPage for ExtendedPage {
         layout: &Layout,
     ) -> Option<BusinessIntent> {
         let target = Target::new(layout, &op.event);
-        if let Some(intent) = gesture::sample(
-            &[self as &dyn GestureSource],
-            op,
-            &target,
-            Some(&self.scroll),
-        ) {
+        let claimed = gesture::sample(self as &dyn GestureSource, op, &target);
+        if let Some(intent) = self.scroll.feed(op, layout, claimed) {
             self.handle(intent);
         }
         None
@@ -182,6 +166,10 @@ impl super::LocalPage for ExtendedPage {
 
     fn publish(&self, out: &mut PageSnapshot) {
         out.extended = self.snapshot();
+    }
+
+    fn remeasure(&mut self, layout: &Layout) {
+        self.scroll.remeasure(layout);
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
@@ -193,14 +181,6 @@ impl super::LocalPage for ExtendedPage {
             .with_repaint_ms(REPAINT_MS)
             .with_repaints(Repaint::PageOrOverlay)
             .with_scroll()
-    }
-
-    fn remeasure(&mut self, layout: &Layout) {
-        self.scroll.remeasure(layout);
-    }
-
-    fn tick(&mut self, step_ms: u16) {
-        self.scroll.tick(step_ms);
     }
 
     fn on_hide(&mut self) {
@@ -227,7 +207,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                     .width(CONTENT_W)
                     .height(keyboard::H)
                     .tag(keyboard::TAG)
-                    .modal(),
+                    .z_index(10),
                 move |canvas, rect, screen| {
                     keyboard::draw(canvas, rect, w.text, Theme::of(screen.theme));
                 },

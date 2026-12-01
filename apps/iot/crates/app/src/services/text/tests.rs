@@ -799,7 +799,7 @@ fn the_bars_land_on_the_same_column() {
 #[test]
 fn a_pure_scroll_shifts_by_the_offset_delta() {
     let shift =
-        crate::shared::scroll::shift(&scroll_frame(10), &scroll_frame(16)).expect("a scroll");
+        crate::shared::snapshot::shift(&scroll_frame(10), &scroll_frame(16)).expect("a scroll");
     assert_eq!(shift.shifts(), [6, 6]);
 }
 
@@ -808,10 +808,10 @@ fn a_change_beyond_the_offset_is_not_a_scroll() {
     let before = scroll_frame(10);
     let mut after = scroll_frame(16);
     after.pages.text.line_count = 3;
-    assert_eq!(crate::shared::scroll::shift(&before, &after), None);
+    assert_eq!(crate::shared::snapshot::shift(&before, &after), None);
     let mut after = scroll_frame(16);
     after.page = PageId::Network;
-    assert_eq!(crate::shared::scroll::shift(&before, &after), None);
+    assert_eq!(crate::shared::snapshot::shift(&before, &after), None);
 }
 
 #[test]
@@ -819,7 +819,8 @@ fn the_frame_that_ends_a_fling_moves_nothing() {
     let before = scroll_frame(10);
     let mut after = scroll_frame(10);
     after.pages.text.moving = false;
-    let shift = crate::shared::scroll::shift(&before, &after).expect("the frame that ends a fling");
+    let shift =
+        crate::shared::snapshot::shift(&before, &after).expect("the frame that ends a fling");
     assert_eq!(shift.shifts(), [0, 0]);
 }
 

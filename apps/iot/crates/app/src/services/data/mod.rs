@@ -8,12 +8,12 @@ use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Layout, Rect, Style, Ui};
 
-use crate::shared::gesture;
+use crate::services::gesture;
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W, OVERLAY};
-use crate::shared::snapshot::{DataSnapshot, FrameSnapshot, PageSnapshot};
+use crate::shared::snapshot::{DataSnapshot, FrameSnapshot, PageSnapshot, ScrollAreaViewData};
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::target::Target;
@@ -24,7 +24,9 @@ use crate::shared::ui::widgets::{
 };
 
 use super::{Descriptor, Repaint};
-use crate::shared::scroll::{REPAINT_MS, Scroller};
+use super::{LocalPage, scroll_of};
+use crate::shared::ui::scroll::REPAINT_MS;
+use crate::shared::ui::scroll::Scroll;
 
 const TABLE_H: i16 = table::HEADER_H + 4 * table::ROW_H;
 const CHART_H: i16 = page::TOUCH * 2;
@@ -40,6 +42,11 @@ enum Action {
     MenuOpen,
     SheetOpen,
     Dismiss,
+    /// One whole-panel overlay, tagged so a point on it lands here rather than on the page
+    /// under it. The family turns the point into an item.
+    MenuCard,
+    SheetCard,
+    DialogCard,
 }
 
 impl Tag for Action {
@@ -50,19 +57,14 @@ impl Tag for Action {
         Self::MenuOpen,
         Self::SheetOpen,
         Self::Dismiss,
+        Self::MenuCard,
+        Self::SheetCard,
+        Self::DialogCard,
     ];
 
     fn tag(self) -> u16 {
         self as u16
     }
-}
-
-/// The layer over the page, if one is up.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Overlay {
-    Dialog,
-    Menu,
-    Sheet,
 }
 
 const MENU_ITEMS: [Msg; 3] = [Msg::Name, Msg::Mail, Msg::Save];
@@ -101,7 +103,7 @@ struct DataState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataPage {
-    scroll: Scroller,
+    pub(super) scroll: Scroll<1>,
     /// The trigger's bottom edge in panel pixels, taken when the menu opens.
     anchor: i16,
     /// The trigger's box, measured by the framework: the anchor is read off it in `apply`.
@@ -113,7 +115,7 @@ pub struct DataPage {
 impl Default for DataPage {
     fn default() -> Self {
         Self {
-            scroll: Scroller::measured(<Self as super::LocalPage>::view),
+            scroll: scroll_of(Self::view),
             anchor: 0,
             trigger: None,
             reveal: Reveal::default(),
@@ -134,7 +136,7 @@ impl DataPage {
     fn snapshot(&self) -> DataSnapshot {
         let state = self.values;
         DataSnapshot {
-            area: self.scroll.view(),
+            area: ScrollAreaViewData::of_scroll(&self.scroll),
             moving: self.scroll.moving(),
             table: state.table,
             bar: state.bar,
@@ -147,18 +149,6 @@ impl DataPage {
             menu_open: state.menu_open,
             sheet_open: state.sheet_open,
             menu_anchor: self.menu_anchor(),
-        }
-    }
-
-    fn overlay(&self) -> Option<Overlay> {
-        if self.values.dialog {
-            Some(Overlay::Dialog)
-        } else if self.values.menu_open {
-            Some(Overlay::Menu)
-        } else if self.values.sheet_open {
-            Some(Overlay::Sheet)
-        } else {
-            None
         }
     }
 
@@ -204,6 +194,8 @@ impl DataPage {
             Action::MenuOpen => self.values.menu_open = true,
             Action::SheetOpen => self.values.sheet_open = true,
             Action::Dismiss => self.close_overlays(),
+            // The card tags are hit targets only: `fresh` turns the point into an item.
+            Action::MenuCard | Action::SheetCard | Action::DialogCard => {}
         }
     }
 
@@ -234,26 +226,10 @@ impl DataPage {
             }
             _ => {}
         }
-        self.scroll.apply(intent);
     }
 }
 
 impl GestureSource for DataPage {
-    fn modal(&self, op: &InputIntent, _target: &Target) -> Option<GestureIntent> {
-        let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
-            return None;
-        };
-        let (x, y) = (i32::from(x), i32::from(y));
-        let (tag, value) = match self.overlay()? {
-            Overlay::Dialog => dialog::tap(OVERLAY, x, y),
-            Overlay::Menu => popup_menu::tap(popup_menu::card(OVERLAY, self.menu_anchor()), x, y)
-                .unwrap_or((Action::Dismiss.tag(), 0)),
-            Overlay::Sheet => sheet::tap(sheet::card(OVERLAY, SheetEdge::Bottom), x, y)
-                .unwrap_or((Action::Dismiss.tag(), 0)),
-        };
-        Some(GestureIntent::Tap { tag, value })
-    }
-
     fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
         let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
             return None;
@@ -261,6 +237,15 @@ impl GestureSource for DataPage {
         let (x, y) = (i32::from(x), i32::from(y));
         let hit = target.hit()?;
         let (tag, value) = match hit.tag {
+            tag if tag == Action::MenuCard.tag() => {
+                popup_menu::tap(popup_menu::card(OVERLAY, self.menu_anchor()), x, y)
+                    .unwrap_or((Action::Dismiss.tag(), 0))
+            }
+            tag if tag == Action::SheetCard.tag() => {
+                sheet::tap(sheet::card(OVERLAY, SheetEdge::Bottom), x, y)
+                    .unwrap_or((Action::Dismiss.tag(), 0))
+            }
+            tag if tag == Action::DialogCard.tag() => dialog::tap(OVERLAY, x, y),
             table::TAG => (table::TAG, u16::from(table::row_at(hit.rect, x, y)?)),
             chart::TAG => (
                 chart::TAG,
@@ -274,13 +259,6 @@ impl GestureSource for DataPage {
 }
 
 impl super::LocalPage for DataPage {
-    fn scrolling(&self) -> bool {
-        self.scroll.moving()
-    }
-
-    fn stop_scrolling(&mut self, id: u8) {
-        self.scroll.stop(id);
-    }
     fn bind(
         &mut self,
         op: &InputIntent,
@@ -288,12 +266,8 @@ impl super::LocalPage for DataPage {
         layout: &Layout,
     ) -> Option<BusinessIntent> {
         let target = Target::new(layout, &op.event);
-        if let Some(intent) = gesture::sample(
-            &[self as &dyn GestureSource],
-            op,
-            &target,
-            Some(&self.scroll),
-        ) {
+        let claimed = gesture::sample(self as &dyn GestureSource, op, &target);
+        if let Some(intent) = self.scroll.feed(op, layout, claimed) {
             self.handle(intent);
         }
         None
@@ -302,10 +276,6 @@ impl super::LocalPage for DataPage {
     fn remeasure(&mut self, layout: &Layout) {
         self.scroll.remeasure(layout);
         self.trigger = layout.rect(Action::MenuOpen.tag());
-    }
-
-    fn tick(&mut self, step_ms: u16) {
-        self.scroll.tick(step_ms);
     }
 
     fn publish(&self, out: &mut PageSnapshot) {
@@ -462,7 +432,10 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         });
     });
     let menu_style = if w.menu_open {
-        Style::new().at(OVERLAY).modal()
+        Style::new()
+            .at(OVERLAY)
+            .z_index(10)
+            .tag(Action::MenuCard.tag())
     } else {
         Style::new().at(OVERLAY)
     };
@@ -476,7 +449,10 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         }
     });
     let sheet_style = if w.sheet_open {
-        Style::new().at(OVERLAY).modal()
+        Style::new()
+            .at(OVERLAY)
+            .z_index(20)
+            .tag(Action::SheetCard.tag())
     } else {
         Style::new().at(OVERLAY)
     };
@@ -491,7 +467,10 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         }
     });
     let dialog_style = if w.dialog {
-        Style::new().at(OVERLAY).modal()
+        Style::new()
+            .at(OVERLAY)
+            .z_index(30)
+            .tag(Action::DialogCard.tag())
     } else {
         Style::new().at(OVERLAY)
     };

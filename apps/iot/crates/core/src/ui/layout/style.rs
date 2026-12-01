@@ -239,8 +239,6 @@ mod bits {
     pub const BORDER: u8 = 1 << 2;
     pub const COVER: u8 = 1 << 3;
     pub const SLIDE: u8 = 1 << 4;
-    /// The box is a modal layer: a hit outside it belongs to nothing.
-    pub const MODAL: u8 = 1 << 5;
     /// The box may take focus; a disabled box never hits.
     pub const FOCUSABLE: u8 = 1 << 6;
     pub const DISABLED: u8 = 1 << 7;
@@ -344,6 +342,9 @@ pub struct Style {
     pub shrink: u16,
     pub basis: Length,
     flags: u8,
+    /// Stacking order among overlapping boxes: a higher value hits above a lower one, and a
+    /// box with `z_index > 0` masks every lower box inside its rectangle.
+    pub z_index: u8,
     pub text_align: TextAlign,
     pub nowrap: bool,
     pub overflow: Overflow,
@@ -387,6 +388,7 @@ impl Style {
             shrink: 0,
             basis: Length::Auto,
             flags: 0,
+            z_index: 0,
             text_align: TextAlign::Start,
             nowrap: false,
             overflow: Overflow::Clip,
@@ -448,6 +450,7 @@ impl Style {
         add(u32::from(self.grow));
         add(u32::from(self.shrink));
         add(u32::from(self.flags));
+        add(u32::from(self.z_index));
         add(self.text_align as u32);
         add(u32::from(self.nowrap));
         add(self.overflow as u32);
@@ -706,15 +709,11 @@ impl Style {
         self.flags & bits::COVER != 0
     }
 
-    /// Declares a modal layer: while it is declared, a panel point outside its rectangle hits
-    /// nothing. The layer itself and everything inside it stay hittable.
-    pub const fn modal(mut self) -> Self {
-        self.flags |= bits::MODAL;
+    /// Lifts the box to `index`: a point inside it hits this box before any lower one, and a
+    /// box above the page keeps everything below it out of reach.
+    pub const fn z_index(mut self, index: u8) -> Self {
+        self.z_index = index;
         self
-    }
-
-    pub const fn is_modal(self) -> bool {
-        self.flags & bits::MODAL != 0
     }
 
     /// Declares that the box can take focus.

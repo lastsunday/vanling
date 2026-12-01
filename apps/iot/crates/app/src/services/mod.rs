@@ -9,6 +9,7 @@ pub mod data;
 pub mod env;
 pub mod extended;
 pub mod feedback;
+pub mod gesture;
 pub mod headless;
 pub mod input;
 pub mod light;
@@ -33,7 +34,8 @@ use crate::shared::snapshot::PageSnapshot;
 use crate::shared::snapshot::ScrollShift;
 use crate::shared::surface::{Panel, View};
 use crate::shared::ui::pointer::{Picture, Pointers};
-use iot_core::drivers::input::{ButtonEvent, GestureEvent, InputEvent};
+use crate::shared::ui::scroll::Scroll;
+use iot_core::drivers::input::{ButtonEvent, InputEvent};
 use iot_core::light::Rgb;
 use iot_core::ui::Ui;
 
@@ -75,6 +77,17 @@ pub trait Service {
     }
 }
 
+/// A page's scroll boxes, measured from its default declaration, so the first frame it is
+/// shown on already has a laid-out region.
+pub(crate) fn scroll_of<const N: usize>(view: crate::shared::surface::View) -> Scroll<N> {
+    let mut ui = crate::shared::surface::headless();
+    view(&FrameSnapshot::default(), &mut ui);
+    crate::shared::surface::finish(&mut ui);
+    let mut scroll = Scroll::default();
+    scroll.measure_declared(&ui);
+    scroll
+}
+
 /// The page as the local panel and buttons see it.
 pub trait LocalPage: Service {
     /// The page's input stage: it may advance its own controls, then answers with what the
@@ -82,19 +95,12 @@ pub trait LocalPage: Service {
     /// frame the finger touched, in panel pixels.
     fn bind(
         &mut self,
-        op: &InputIntent,
-        state: &DeviceState,
-        layout: &iot_core::ui::Layout,
-    ) -> Option<BusinessIntent>;
-
-    /// Whether the page's scroll box is gliding, so the next touch stops it before the page
-    /// reads that press as a control.
-    fn scrolling(&self) -> bool {
-        false
+        _op: &InputIntent,
+        _state: &DeviceState,
+        _layout: &iot_core::ui::Layout,
+    ) -> Option<BusinessIntent> {
+        None
     }
-
-    /// Stops that glide and records whose touch did it; the lift is not a tap.
-    fn stop_scrolling(&mut self, _id: u8) {}
 
     /// Hands the page's private UI state to the frame snapshot the local painter draws from.
     fn publish(&self, _out: &mut PageSnapshot) {}
@@ -160,6 +166,12 @@ pub struct Services {
 /// would hand it to the next input. Test-only: production reads it from the renderer.
 #[cfg(test)]
 pub(crate) fn layout_of(page: &dyn LocalPage, id: PageId) -> iot_core::ui::Layout {
+    layout_at(page, id)
+}
+
+/// The same geometry with the page's own boxes where it parked them.
+#[cfg(test)]
+pub(crate) fn layout_at(page: &dyn LocalPage, id: PageId) -> iot_core::ui::Layout {
     let mut snapshot = FrameSnapshot {
         page: id,
         ..FrameSnapshot::default()
@@ -234,12 +246,6 @@ impl Services {
         };
         let layout = &picture;
         let page = self.get_mut(here);
-        if let InputEvent::Gesture(GestureEvent::Press { id, .. }) = op.event
-            && page.scrolling()
-        {
-            page.stop_scrolling(id);
-            return None;
-        }
         if here.is_transient() {
             return page.bind(op, state, layout);
         }
@@ -281,9 +287,6 @@ impl Services {
                     state,
                 )
             }
-            BusinessIntent::Menu(_) => self
-                .service_mut(ServiceId::Page(PageId::Menu))
-                .apply(intent, state),
             BusinessIntent::Lighting(_) => self
                 .service_mut(ServiceId::Page(PageId::Lighting))
                 .apply(intent, state),
@@ -328,6 +331,9 @@ impl Services {
         for page in PageId::ALL {
             self.get(page).publish(&mut snapshot);
         }
+        // The finger's state is the framework's: a page draws what the held lease says, not
+        // what its own corner last wrote down.
+        snapshot.widgets.pressed = self.pointers.pressed(PageId::Widgets.code());
         snapshot
     }
 
@@ -495,7 +501,7 @@ impl Descriptor {
     /// The shift when `next` is `prev` moved inside its scroll boxes and nothing else.
     pub fn scroll_shift(self, prev: &FrameSnapshot, next: &FrameSnapshot) -> Option<ScrollShift> {
         if self.scroll {
-            crate::shared::scroll::shift(prev, next)
+            crate::shared::snapshot::shift(prev, next)
         } else {
             None
         }

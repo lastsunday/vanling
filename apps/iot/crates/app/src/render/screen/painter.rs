@@ -467,7 +467,7 @@ mod tests {
     /// The planner page scrolled down to the inline hour wheel, at `hour`.
     fn inline_frame(hour: u8) -> FrameSnapshot {
         let mut page = crate::services::planner::PlannerPage::default();
-        page.park(300);
+        page.scroll.park(300);
         let mut planner = page.snapshot();
         planner.time.hour = hour;
         planner.inline = crate::shared::ui::widgets::WheelViewData {

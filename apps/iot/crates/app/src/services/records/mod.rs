@@ -7,12 +7,12 @@ mod tests;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, Style, Ui};
 
-use crate::shared::gesture;
+use crate::services::gesture;
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
-use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, RecordsSnapshot};
+use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, RecordsSnapshot, ScrollAreaViewData};
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
@@ -22,7 +22,9 @@ use crate::shared::ui::widgets::{
 };
 
 use super::{Descriptor, Repaint};
-use crate::shared::scroll::{REPAINT_MS, Scroller};
+use super::{LocalPage, scroll_of};
+use crate::shared::ui::scroll::REPAINT_MS;
+use crate::shared::ui::scroll::Scroll;
 
 const TREE_ROWS: usize = 6;
 const ENTRY_ROWS: usize = 4;
@@ -73,7 +75,7 @@ impl Default for RecordsState {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordsPage {
-    scroll: Scroller,
+    pub(super) scroll: Scroll<1>,
     reorder: ReorderState<LIST_ROWS>,
     values: RecordsState,
 }
@@ -81,9 +83,12 @@ pub struct RecordsPage {
 impl Default for RecordsPage {
     fn default() -> Self {
         Self {
-            scroll: Scroller::measured(<Self as super::LocalPage>::view),
+            scroll: scroll_of(Self::view),
             reorder: ReorderState::default(),
-            values: RecordsState::default(),
+            values: RecordsState {
+                seed: 7,
+                ..RecordsState::default()
+            },
         }
     }
 }
@@ -92,7 +97,7 @@ impl RecordsPage {
     fn snapshot(&self) -> RecordsSnapshot {
         let state = self.values;
         RecordsSnapshot {
-            area: self.scroll.view(),
+            area: ScrollAreaViewData::of_scroll(&self.scroll),
             moving: self.scroll.moving(),
             tree: state.tree,
             entry: state.entry,
@@ -139,7 +144,6 @@ impl RecordsPage {
             }
             _ => {}
         }
-        self.scroll.apply(intent);
     }
 }
 
@@ -207,13 +211,6 @@ impl GestureSource for RecordsPage {
 }
 
 impl super::LocalPage for RecordsPage {
-    fn scrolling(&self) -> bool {
-        self.scroll.moving()
-    }
-
-    fn stop_scrolling(&mut self, id: u8) {
-        self.scroll.stop(id);
-    }
     fn bind(
         &mut self,
         op: &InputIntent,
@@ -221,12 +218,8 @@ impl super::LocalPage for RecordsPage {
         layout: &Layout,
     ) -> Option<BusinessIntent> {
         let target = Target::new(layout, &op.event);
-        if let Some(intent) = gesture::sample(
-            &[self as &dyn GestureSource],
-            op,
-            &target,
-            Some(&self.scroll),
-        ) {
+        let claimed = gesture::sample(self as &dyn GestureSource, op, &target);
+        if let Some(intent) = self.scroll.feed(op, layout, claimed) {
             self.handle(intent);
         }
         None
@@ -237,10 +230,6 @@ impl super::LocalPage for RecordsPage {
         if let Some(list) = layout.rect(reorderable_list::TAG) {
             self.reorder.measure(list);
         }
-    }
-
-    fn tick(&mut self, step_ms: u16) {
-        self.scroll.tick(step_ms);
     }
 
     fn publish(&self, out: &mut PageSnapshot) {

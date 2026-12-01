@@ -191,11 +191,7 @@ fn a_scroll_frame_moves_only_the_page() {
         },
         ..FrameSnapshot::default()
     };
-    page.scroll.apply(GestureIntent::Scroll {
-        area: 0,
-        lines: 3,
-        speed: 0,
-    });
+    page.scroll.scroll(0, 3, 0);
     let after = FrameSnapshot {
         page: PageId::Records,
         pages: PageSnapshot {
@@ -205,6 +201,6 @@ fn a_scroll_frame_moves_only_the_page() {
         ..FrameSnapshot::default()
     };
     assert!(after.pages.records.area.offset > 0);
-    let shift = crate::shared::scroll::shift(&before, &after).expect("a pure scroll");
+    let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
     assert_eq!(shift.shifts()[0], after.pages.records.area.offset);
 }

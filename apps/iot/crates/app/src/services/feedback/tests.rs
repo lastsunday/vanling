@@ -102,21 +102,26 @@ fn the_overlay_is_a_touch_target_while_it_is_up() {
     let x = u16::try_from(rect.x + rect.w / 2).unwrap();
     let y = u16::try_from(rect.y + rect.h / 2).unwrap();
     let layout = layout(&page);
-    page.bind(
-        &InputIntent {
-            source: 0,
-            event: InputEvent::Gesture(GestureEvent::Tap {
-                id: 0,
-                x,
-                y,
-                held_ms: 0,
-                at_ms: 0,
-            }),
+    for event in [
+        GestureEvent::Press { id: 0, x, y },
+        GestureEvent::Tap {
+            id: 0,
+            x,
+            y,
+            held_ms: 40,
+            at_ms: 40,
         },
-        &DeviceState::default(),
-        &layout,
-    );
-    page.remeasure(&layout);
+    ] {
+        page.bind(
+            &InputIntent {
+                source: 0,
+                event: InputEvent::Gesture(event),
+            },
+            &DeviceState::default(),
+            &layout,
+        );
+        page.remeasure(&layout);
+    }
     assert!(!page.values.overlay);
 }
 
@@ -131,11 +136,7 @@ fn a_scroll_frame_moves_only_the_page() {
         },
         ..FrameSnapshot::default()
     };
-    page.scroll.apply(GestureIntent::Scroll {
-        area: 0,
-        lines: 3,
-        speed: 0,
-    });
+    page.scroll.scroll(0, 3, 0);
     let after = FrameSnapshot {
         page: PageId::Feedback,
         pages: PageSnapshot {
@@ -145,6 +146,55 @@ fn a_scroll_frame_moves_only_the_page() {
         ..FrameSnapshot::default()
     };
     assert!(after.pages.feedback.area.offset > 0);
-    let shift = crate::shared::scroll::shift(&before, &after).expect("a pure scroll");
+    let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
     assert_eq!(shift.shifts()[0], after.pages.feedback.area.offset);
+}
+
+fn tap_pixels(page: &mut FeedbackPage, x: u16, y: u16) {
+    let layout = layout(page);
+    for event in [
+        GestureEvent::Press { id: 0, x, y },
+        GestureEvent::Tap {
+            id: 0,
+            x,
+            y,
+            held_ms: 40,
+            at_ms: 40,
+        },
+    ] {
+        page.bind(
+            &InputIntent {
+                source: 0,
+                event: InputEvent::Gesture(event),
+            },
+            &DeviceState::default(),
+            &layout,
+        );
+        page.remeasure(&layout);
+    }
+}
+
+#[test]
+fn the_button_and_the_overlay_it_raises_answer_by_their_pixels() {
+    let mut page = FeedbackPage::default();
+    // Scroll to the last control the way the board does: park at the real max.
+    let first = layout(&page);
+    let info = first.scroll(crate::shared::page::AREA).unwrap();
+    page.scroll.park(info.max());
+    let second = layout(&page);
+    let button = second.rect(Action::Overlay.tag()).expect("the button");
+    let x = u16::try_from(button.x + button.w / 2).unwrap();
+    let y = u16::try_from(button.y + button.h / 2).unwrap();
+    tap_pixels(&mut page, x, y);
+    assert!(page.values.overlay, "the button raises the overlay");
+    // The overlay is now drawn at the same place; tap it by its own pixels.
+    let third = layout(&page);
+    let overlay = third.rect(Action::Overlay.tag()).expect("the overlay");
+    let x = u16::try_from(overlay.x + overlay.w / 2).unwrap();
+    let y = u16::try_from(overlay.y + overlay.h / 2).unwrap();
+    tap_pixels(&mut page, x, y);
+    assert!(
+        !page.values.overlay,
+        "the overlay comes down on its own pixels"
+    );
 }

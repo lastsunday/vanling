@@ -1,5 +1,5 @@
 use super::*;
-use crate::services::{LocalPage, Service};
+use crate::services::LocalPage;
 use crate::shared::surface::{finish, headless};
 use iot_core::drivers::board::Backed;
 use iot_core::drivers::motion::MotionCapabilities;
@@ -116,7 +116,7 @@ fn a_language_chip_asks_for_its_language() {
             page.bind(
                 &tap((rect.x + 2) as u16, (rect.y + 2) as u16),
                 &DeviceState::default(),
-                &layout
+                &layout,
             ),
             Some(BusinessIntent::Settings(SettingsIntent::SetLang { lang }))
         );
@@ -136,7 +136,7 @@ fn a_theme_chip_asks_for_its_theme() {
             page.bind(
                 &tap((rect.x + 2) as u16, (rect.y + 2) as u16),
                 &DeviceState::default(),
-                &layout
+                &layout,
             ),
             Some(BusinessIntent::Settings(SettingsIntent::SetTheme { theme }))
         );
@@ -231,13 +231,6 @@ fn the_gaps_between_buttons_are_not_buttons() {
     }
 }
 
-fn apply(page: &mut MenuPage, intent: BusinessIntent) {
-    let mut state = DeviceState::default();
-    let layout = layout(page);
-    page.remeasure(&layout);
-    page.apply(&intent, &mut state);
-}
-
 #[test]
 fn a_press_that_never_moves_still_reaches_its_button() {
     let mut page = MenuPage::default();
@@ -249,10 +242,11 @@ fn a_press_that_never_moves_still_reaches_its_button() {
         .button_centre(&layout(&page), PageId::Env)
         .expect("`Env` is listed");
     let layout = layout(&page);
-    let press = page
-        .bind(&op(GestureEvent::Press { id: 0, x, y }), &wired, &layout)
-        .expect("the press lands");
-    apply(&mut page, press);
+    assert_eq!(
+        page.bind(&op(GestureEvent::Press { id: 0, x, y }), &wired, &layout,),
+        None,
+        "a press is remembered, not answered"
+    );
     assert_eq!(
         page.bind(&tap(x, y), &wired, &layout),
         Some(BusinessIntent::Menu(MenuIntent::Choose {

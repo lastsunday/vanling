@@ -2,8 +2,16 @@
 //! edge bounce, and the travel a thumb needs. A page measures its regions once, then drives them
 //! with [`ScrollState::scroll`] and advances them with [`ScrollState::tick`].
 
-use iot_core::drivers::input::SwipeDirection;
-use iot_core::ui::{Rect, ScrollId, ScrollInfo, Ui};
+use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
+use iot_core::ui::{Layout, Rect, ScrollId, ScrollInfo, Ui};
+
+use crate::shared::intent::{GestureIntent, InputIntent};
+use crate::shared::ui::pointer::MAX_LEASES;
+
+/// A scroll frame blits the pixels already in the buffer and ships only the exposed strips,
+/// so it fits the frame loop's 20 ms cadence; the shared 40 ms floor made a drag update once
+/// every two frames, which read as a stutter.
+pub const REPAINT_MS: u64 = 20;
 
 /// The least release speed that starts a fling, in px/s.
 pub const FLING_MIN_PX_S: u16 = 250;
@@ -99,13 +107,13 @@ impl<const N: usize> ScrollState<N> {
         self.config = config;
     }
 
-    /// Refreshes the first region's box and travel from a fresh layout, keeping its offset and
-    /// any glide: the framework remeasures the page it just laid out.
-    pub fn remeasure_box(&mut self, area: Option<ScrollInfo>) {
+    /// Refreshes one region's box and travel from a fresh layout, keeping its offset and any
+    /// glide: the page remeasures the frame it just declared.
+    pub fn remeasure_at(&mut self, index: usize, area: Option<ScrollInfo>) {
         let Some(area) = area else {
             return;
         };
-        if let Some(slot) = self.areas.first_mut() {
+        if let Some(slot) = self.areas.get_mut(index) {
             slot.id = area.id;
             slot.rect = area.rect;
             slot.content = area.content;
@@ -405,6 +413,14 @@ impl Drag {
     }
 }
 
+/// The finger that stopped a glide, and whether it moved after: a lift that never travelled is
+/// still a tap on the control it landed on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Halt {
+    id: u8,
+    moved: bool,
+}
+
 /// Lifts the drag `id` owns, answering the area it claimed and the speed it lends.
 ///
 /// A lift from another finger must not stop the glide, so a mismatched id leaves the slot alone.
@@ -444,6 +460,606 @@ pub fn swipe_lines(direction: SwipeDirection, distance_px: u16, held_ms: u16) ->
         SwipeDirection::Down => (-STEP_LINES, speed),
         _ => (0, 0),
     }
+}
+
+/// One finger dragging a control sideways. The page owns the preview; the box only keeps the
+/// origin so the next sample reports travel from where the finger landed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Slide {
+    id: u8,
+    tag: u16,
+    x0: i16,
+}
+
+/// What the scroll box itself makes of one input: the page never sees these, only the answers
+/// it is handed back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Act {
+    Press {
+        id: u8,
+        tag: u16,
+        x: u16,
+        y: u16,
+    },
+    Drag {
+        id: u8,
+        x: u16,
+        y: u16,
+        at_ms: u32,
+    },
+    Slide {
+        id: u8,
+        tag: u16,
+        dx: i16,
+        x: u16,
+    },
+    SlideEnd {
+        id: u8,
+        tag: u16,
+        dx: i16,
+        x: u16,
+    },
+    Grab {
+        id: u8,
+        area: u8,
+        y: i16,
+    },
+    Release {
+        id: u8,
+        area: u8,
+        lines: i8,
+        speed: u16,
+        at_ms: Option<u32>,
+        x: u16,
+        y: u16,
+    },
+}
+
+/// A page's `N` scroll boxes and the fingers working them: the page composes this field and
+/// hands it each input, so the runtime owns no offsets and no page changes its face for one.
+///
+/// A press over a control is remembered rather than claimed. The first sample past
+/// [`DRAG_SLOP`] decides the axis: mostly vertical claims the region under the press and
+/// replays the travel already made; mostly horizontal over a slide control is handed to the
+/// page, which owns the live offset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Scroll<const N: usize = 1> {
+    state: ScrollState<N>,
+    drag: Option<Drag>,
+    /// One remembered touch-down per finger: a second finger must not rewrite the first one's
+    /// origin while that finger is still travelling.
+    press: [Option<Press>; MAX_LEASES],
+    slide: [Option<Slide>; MAX_LEASES],
+    /// The finger that touched a moving box: its lift taps only when it never travelled.
+    halt: Option<Halt>,
+}
+
+impl<const N: usize> Default for Scroll<N> {
+    fn default() -> Self {
+        Self {
+            state: ScrollState::default(),
+            drag: None,
+            press: [None; MAX_LEASES],
+            slide: [None; MAX_LEASES],
+            halt: None,
+        }
+    }
+}
+
+impl<const N: usize> Scroll<N> {
+    /// Reads the regions out of a laid-out declaration with the default config.
+    pub fn measure_declared(&mut self, ui: &Ui<'_, '_>) {
+        self.measure(ui, area_ids(), ScrollConfig::default());
+    }
+
+    /// Reads the regions the page declared, as `ScrollId::new(index + 1)`.
+    pub fn measure(&mut self, ui: &Ui<'_, '_>, ids: [ScrollId; N], config: ScrollConfig) {
+        self.state.measure(ui, ids, config);
+    }
+
+    /// Refreshes every region's box from the layout the painter just produced, keeping the
+    /// offsets and any glide.
+    pub fn remeasure(&mut self, layout: &Layout) {
+        for index in 0..N {
+            let id = area_id(index);
+            self.state.remeasure_at(index, layout.scroll(id));
+        }
+    }
+
+    pub fn area(&self) -> ScrollInfo {
+        self.state.areas()[0]
+    }
+
+    pub fn areas(&self) -> &[ScrollInfo; N] {
+        self.state.areas()
+    }
+
+    pub fn config(&self) -> ScrollConfig {
+        self.state.config()
+    }
+
+    pub fn set_config(&mut self, config: ScrollConfig) {
+        self.state.set_config(config);
+    }
+
+    pub fn set_line_px(&mut self, area: u8, px: i16) {
+        self.state.set_line_px(area, px);
+    }
+
+    pub fn drag(&mut self, area: u8, delta: i16) {
+        self.state.drag(area, delta);
+    }
+
+    pub fn fling(&mut self, area: u8, speed: i16) {
+        self.state.fling(area, speed);
+    }
+
+    pub fn scroll(&mut self, area: u8, lines: i8, speed: u16) {
+        self.state.scroll(area, lines, speed);
+    }
+
+    pub fn moving(&self) -> bool {
+        self.state.moving()
+    }
+
+    pub fn tick(&mut self, step_ms: u16) {
+        self.state.tick(step_ms);
+    }
+
+    pub fn area_at(&self, x: i32, y: i32) -> Option<u8> {
+        self.state.area_at(x, y)
+    }
+
+    /// The region the finger already works, if any.
+    fn tracked(&self, id: u8) -> Option<u8> {
+        self.drag.filter(|drag| drag.id == id).map(|drag| drag.area)
+    }
+
+    /// Whether this finger has a touch-down still remembered in the box.
+    pub fn holds(&self, id: u8) -> bool {
+        self.press(id).is_some()
+    }
+
+    /// Whether this finger already owns the gesture: a scroll or slide in flight, or the touch
+    /// that stopped a glide. The page must not read that finger's lift as a tap unless the
+    /// touch never travelled.
+    pub fn owns(&self, id: u8) -> bool {
+        self.drag.is_some_and(|drag| drag.id == id)
+            || self.slide(id).is_some()
+            || self.halt.is_some_and(|halt| halt.id == id)
+    }
+
+    /// Stops the glide and remembers whose touch did it: its lift taps only if it never moved.
+    pub fn stop(&mut self, id: u8) {
+        self.state.stop();
+        self.drop_press(id);
+        self.halt = Some(Halt { id, moved: false });
+    }
+
+    /// The page is no longer shown: drop every offset and every finger.
+    pub fn reset(&mut self) {
+        self.state.reset();
+        self.drag = None;
+        self.press = [None; MAX_LEASES];
+        self.slide = [None; MAX_LEASES];
+        self.halt = None;
+    }
+
+    /// Puts the first box at `offset`, for tests that need a control below the fold on screen.
+    #[cfg(test)]
+    pub(crate) fn park(&mut self, offset: i16) {
+        let delta = offset.wrapping_sub(self.state.areas()[0].offset);
+        self.state.drag(0, delta);
+    }
+
+    /// The one input entry. `claimed` is what the page's own sources made of the event; the
+    /// box answers with the intent the page still has to handle, or `None` when it took the
+    /// input for itself (a drag, a fling, a lift it owns).
+    pub fn feed(
+        &mut self,
+        op: &InputIntent,
+        layout: &Layout,
+        claimed: Option<GestureIntent>,
+    ) -> Option<GestureIntent> {
+        if let InputEvent::Gesture(GestureEvent::Press { id, x, y }) = op.event
+            && self.moving()
+        {
+            // The touch stops the glide and still reads as a press: a lift without travel taps
+            // the control the finger landed on, not the row that slid under it.
+            self.stop(id);
+            let (px, py) = (i32::from(x), i32::from(y));
+            let tag = layout.at(px, py).unwrap_or(0);
+            if !layout.blocked(px, py) && (tag != 0 || self.area_at(px, py).is_some()) {
+                self.apply(Act::Press { id, tag, x, y });
+            }
+            return None;
+        }
+        if let Some(halt) = self.halt
+            && op.id() == Some(halt.id)
+        {
+            let lift = matches!(op.event, InputEvent::Gesture(GestureEvent::Tap { .. }));
+            if lift && !halt.moved {
+                // The stop did not travel: hand the lift to the page as the tap it is.
+                self.halt = None;
+            } else if matches!(op.event, InputEvent::Gesture(GestureEvent::Drag { .. })) {
+                self.halt = Some(Halt {
+                    moved: true,
+                    ..halt
+                });
+            }
+        }
+        if !op.id().is_some_and(|id| self.owns(id))
+            && let Some(intent) = claimed
+        {
+            self.forget(op.id());
+            return Some(intent);
+        }
+        let act = self.sample(op, layout)?;
+        let intent = match act {
+            Act::Slide { id, tag, dx, x } => Some(GestureIntent::Slide { id, tag, dx, x }),
+            Act::SlideEnd { id, tag, dx, x } => Some(GestureIntent::SlideEnd { id, tag, dx, x }),
+            _ => None,
+        };
+        self.apply(act);
+        intent
+    }
+
+    /// Hands the page's answer back: the box keeps no claim on a finger the page spoke for.
+    fn forget(&mut self, id: Option<u8>) {
+        let Some(id) = id else {
+            return;
+        };
+        self.drop_press(id);
+        if self.halt.is_some_and(|halt| halt.id == id) {
+            self.halt = None;
+        }
+    }
+
+    fn press(&self, id: u8) -> Option<Press> {
+        self.press
+            .iter()
+            .flatten()
+            .find(|press| press.id == id)
+            .copied()
+    }
+
+    fn remember_press(&mut self, press: Press) {
+        if let Some(slot) = self
+            .press
+            .iter_mut()
+            .find(|slot| slot.is_some_and(|held| held.id == press.id))
+        {
+            *slot = Some(press);
+            return;
+        }
+        if let Some(slot) = self.press.iter_mut().find(|slot| slot.is_none()) {
+            *slot = Some(press);
+            return;
+        }
+        self.press[MAX_LEASES - 1] = Some(press);
+    }
+
+    fn take_press(&mut self, id: u8) -> Option<Press> {
+        let slot = self
+            .press
+            .iter_mut()
+            .find(|slot| slot.is_some_and(|held| held.id == id))?;
+        slot.take()
+    }
+
+    fn drop_press(&mut self, id: u8) {
+        self.take_press(id);
+    }
+
+    fn slide(&self, id: u8) -> Option<Slide> {
+        self.slide
+            .iter()
+            .flatten()
+            .find(|slide| slide.id == id)
+            .copied()
+    }
+
+    fn remember_slide(&mut self, slide: Slide) {
+        if let Some(slot) = self
+            .slide
+            .iter_mut()
+            .find(|slot| slot.is_some_and(|held| held.id == slide.id))
+        {
+            *slot = Some(slide);
+            return;
+        }
+        if let Some(slot) = self.slide.iter_mut().find(|slot| slot.is_none()) {
+            *slot = Some(slide);
+            return;
+        }
+        self.slide[MAX_LEASES - 1] = Some(slide);
+    }
+
+    fn drop_slide(&mut self, id: u8) {
+        if let Some(slot) = self
+            .slide
+            .iter_mut()
+            .find(|slot| slot.is_some_and(|held| held.id == id))
+        {
+            *slot = None;
+        }
+    }
+
+    /// Takes the finger's claim on a region; the first one wins until it lifts.
+    fn claim(&mut self, id: u8, area: u8, y: i16, at_ms: u32) -> bool {
+        if self.drag.is_some() || self.slide.iter().any(Option::is_some) {
+            return false;
+        }
+        self.state.drag(area, 0);
+        self.drag = Some(Drag::new(id, area, y, at_ms));
+        true
+    }
+
+    fn release(&mut self, id: u8, area: u8, lines: i8, speed: u16, at_ms: Option<u32>) {
+        self.drop_press(id);
+        if self.halt.is_some_and(|halt| halt.id == id) {
+            self.halt = None;
+        }
+        self.drop_slide(id);
+        if let Some((area, speed)) = lift(&mut self.drag, id, at_ms) {
+            self.state.fling(area, speed);
+        }
+        self.state
+            .scroll(area, lines, if lines == 0 { 0 } else { speed });
+    }
+
+    fn apply(&mut self, act: Act) {
+        match act {
+            Act::Press { id, tag, x, y, .. } => {
+                let x = i16::try_from(x).unwrap_or(i16::MAX);
+                let y = i16::try_from(y).unwrap_or(i16::MAX);
+                self.remember_press(Press { id, tag, x, y });
+                if tag == 0
+                    && let Some(area) = self.area_at(i32::from(x), i32::from(y))
+                {
+                    self.claim(id, area, y, 0);
+                    self.drop_press(id);
+                }
+            }
+            Act::Grab { id, area, y } => {
+                self.drop_press(id);
+                self.claim(id, area, y, 0);
+            }
+            Act::Drag {
+                id, x, y, at_ms, ..
+            } => {
+                let y = i16::try_from(y).unwrap_or(i16::MAX);
+                if let Some(drag) = self.drag.as_mut().filter(|drag| drag.id == id) {
+                    let delta = drag.step(y, at_ms);
+                    self.state.drag(drag.area, delta);
+                } else if let Some(press) = self.take_press(id) {
+                    if let Some(area) = self.area_at(i32::from(press.x), i32::from(press.y)) {
+                        self.state.drag(area, 0);
+                        let mut drag = Drag::new(id, area, press.y, 0);
+                        let delta = drag.step(y, at_ms);
+                        self.state.drag(area, delta);
+                        self.drag = Some(drag);
+                    }
+                } else if let Some(area) = self.area_at(i32::from(x), i32::from(y)) {
+                    self.claim(id, area, y, at_ms);
+                }
+            }
+            Act::Slide { id, tag, .. } => {
+                if self.slide(id).is_none()
+                    && let Some(x0) = self
+                        .take_press(id)
+                        .filter(|press| press.tag == tag)
+                        .map(|press| press.x)
+                {
+                    self.remember_slide(Slide { id, tag, x0 });
+                }
+            }
+            Act::SlideEnd { id, .. } => {
+                self.drop_slide(id);
+                self.drop_press(id);
+            }
+            Act::Release {
+                id,
+                area,
+                lines,
+                speed,
+                at_ms,
+                ..
+            } => self.release(id, area, lines, speed, at_ms),
+        }
+    }
+
+    /// The act the box claims from one raw event. `layout` says which control was hit and
+    /// whether it takes a sideways drag of its own; the box remembers the rest.
+    fn sample(&self, op: &InputIntent, layout: &Layout) -> Option<Act> {
+        let act = Some;
+        // The region belongs to one finger: another finger's lift must not release it.
+        let area = |x: u16, y: u16| {
+            let (x, y) = (i32::from(x), i32::from(y));
+            if layout.blocked(x, y) {
+                None
+            } else {
+                self.area_at(x, y)
+            }
+        };
+        let hit = |x: i32, y: i32| layout.at(x, y).unwrap_or(0);
+        let slide = |x: i32, y: i32| layout.slides(x, y);
+        match op.event {
+            InputEvent::Gesture(GestureEvent::Tap {
+                id, x, y, at_ms, ..
+            }) => {
+                if let Some(open) = self.slide(id) {
+                    return act(Act::SlideEnd {
+                        id,
+                        tag: open.tag,
+                        dx: 0,
+                        x,
+                    });
+                }
+                if let Some(area) = self.tracked(id) {
+                    return act(Act::Release {
+                        id,
+                        area,
+                        lines: 0,
+                        speed: 0,
+                        at_ms: Some(at_ms),
+                        x,
+                        y,
+                    });
+                }
+                if self.halt.is_some_and(|halt| halt.id == id) {
+                    return act(Act::Release {
+                        id,
+                        area: area(x, y).unwrap_or(0),
+                        lines: 0,
+                        speed: 0,
+                        at_ms: Some(at_ms),
+                        x,
+                        y,
+                    });
+                }
+                None
+            }
+            InputEvent::Gesture(GestureEvent::Press { id, x, y }) => {
+                let tag = hit(i32::from(x), i32::from(y));
+                if tag == 0 && area(x, y).is_none() {
+                    return None;
+                }
+                act(Act::Press { id, tag, x, y })
+            }
+            InputEvent::Gesture(GestureEvent::Drag { id, x, y, at_ms }) => {
+                if self.tracked(id).is_some() {
+                    return act(Act::Drag { id, x, y, at_ms });
+                }
+                if let Some(open) = self.slide(id) {
+                    let dx = i32::from(x) - i32::from(open.x0);
+                    return act(Act::Slide {
+                        id,
+                        tag: open.tag,
+                        dx: clamp(dx),
+                        x,
+                    });
+                }
+                if let Some(press) = self.press(id) {
+                    let dx = i32::from(x) - i32::from(press.x);
+                    let dy = i32::from(y) - i32::from(press.y);
+                    let slides = slide(i32::from(press.x), i32::from(press.y));
+                    // A slide control follows the finger from its first sample: a tap's
+                    // jitter must not turn into a scroll of the box under it.
+                    if press.tag != 0 && slides && dx.abs() >= dy.abs() {
+                        return act(Act::Slide {
+                            id,
+                            tag: press.tag,
+                            dx: clamp(dx),
+                            x,
+                        });
+                    }
+                    if dx.abs() < i32::from(DRAG_SLOP) && dy.abs() < i32::from(DRAG_SLOP) {
+                        return None;
+                    }
+                    return act(Act::Drag { id, x, y, at_ms });
+                }
+                if let Some(area) = area(x, y) {
+                    return act(Act::Grab {
+                        id,
+                        area,
+                        y: i16::try_from(y).unwrap_or(i16::MAX),
+                    });
+                }
+                if layout.blocked(i32::from(x), i32::from(y)) {
+                    return None;
+                }
+                act(Act::Drag { id, x, y, at_ms })
+            }
+            InputEvent::Gesture(GestureEvent::Swipe {
+                id,
+                direction,
+                x,
+                y,
+                end_x,
+                end_y,
+                held_ms,
+                distance_px,
+                at_ms,
+            }) => {
+                if let Some(open) = self.slide(id) {
+                    return act(Act::SlideEnd {
+                        id,
+                        tag: open.tag,
+                        dx: clamp(i32::from(end_x) - i32::from(open.x0)),
+                        x: end_x,
+                    });
+                }
+                if matches!(direction, SwipeDirection::Left | SwipeDirection::Right) {
+                    let tag = hit(i32::from(x), i32::from(y));
+                    if tag != 0 && slide(i32::from(x), i32::from(y)) {
+                        return act(Act::SlideEnd {
+                            id,
+                            tag,
+                            dx: clamp(i32::from(end_x) - i32::from(x)),
+                            x: end_x,
+                        });
+                    }
+                }
+                let (lines, speed) = swipe_lines(direction, distance_px, held_ms);
+                let area = self
+                    .tracked(id)
+                    .or_else(|| area(end_x, end_y))
+                    .or_else(|| area(x, y));
+                let area = match area {
+                    Some(area) => area,
+                    None if self.halt.is_some_and(|halt| halt.id == id) => 0,
+                    None => return None,
+                };
+                act(Act::Release {
+                    id,
+                    area,
+                    lines,
+                    speed,
+                    at_ms: Some(at_ms),
+                    x,
+                    y,
+                })
+            }
+            InputEvent::Gesture(GestureEvent::LongPress { id, x, y, .. }) => {
+                if let Some(open) = self.slide(id) {
+                    return act(Act::SlideEnd {
+                        id,
+                        tag: open.tag,
+                        dx: 0,
+                        x,
+                    });
+                }
+                let area = match self.tracked(id).or_else(|| area(x, y)) {
+                    Some(area) => area,
+                    None if self.halt.is_some_and(|halt| halt.id == id) => 0,
+                    None => return None,
+                };
+                act(Act::Release {
+                    id,
+                    area,
+                    lines: 0,
+                    speed: 0,
+                    at_ms: None,
+                    x,
+                    y,
+                })
+            }
+            _ => None,
+        }
+    }
+}
+
+fn area_id(index: usize) -> ScrollId {
+    ScrollId::new(u16::try_from(index + 1).unwrap_or(u16::MAX))
+}
+
+fn area_ids<const N: usize>() -> [ScrollId; N] {
+    core::array::from_fn(area_id)
+}
+
+fn clamp(value: i32) -> i16 {
+    value.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
 }
 
 #[cfg(test)]

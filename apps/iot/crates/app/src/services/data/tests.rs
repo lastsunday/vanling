@@ -95,11 +95,7 @@ fn scroll_to(page: &mut DataPage, tag: u16) {
     let area = page.scroll.area();
     let rows = rect.y + rect.h / 2 - (area.rect.y + area.rect.h / 2);
     let lines = i8::try_from((rows / i32::from(SCROLL_LINE)).clamp(-127, 127)).unwrap_or(0);
-    page.scroll.apply(GestureIntent::Scroll {
-        area: 0,
-        lines,
-        speed: 0,
-    });
+    page.scroll.scroll(0, lines, 0);
 }
 
 fn tap_at(page: &mut DataPage, x: i32, y: i32) {
@@ -252,6 +248,7 @@ fn a_horizontal_slide_unveils_the_row_and_lets_it_snap_back() {
             id: 0,
             tag: Action::Swipe.tag(),
             dx: -50,
+            x: 100,
         },
     );
     assert_eq!(page.reveal.offset(), 50);
@@ -261,6 +258,7 @@ fn a_horizontal_slide_unveils_the_row_and_lets_it_snap_back() {
             id: 0,
             tag: Action::Swipe.tag(),
             dx: -50,
+            x: 100,
         },
     );
     assert_eq!(page.reveal.offset(), REVEAL_MAX);
@@ -270,6 +268,7 @@ fn a_horizontal_slide_unveils_the_row_and_lets_it_snap_back() {
             id: 0,
             tag: Action::Swipe.tag(),
             dx: -10,
+            x: 100,
         },
     );
     assert_eq!(page.reveal.offset(), 0, "a short release snaps back");
@@ -350,7 +349,7 @@ fn a_dragged_lift_picks_no_mark_and_the_next_drag_still_scrolls() {
         },
     );
     assert!(page.values.bar.is_none(), "a lift is not a pick");
-    assert!(!page.scroll.dragging(), "the arena let the finger go");
+    assert!(!page.scroll.owns(0), "the arena let the finger go");
 
     send(&mut page, GestureEvent::Press { id: 1, x, y: to });
     send(
@@ -389,11 +388,7 @@ fn a_scroll_frame_moves_only_the_page() {
         },
         ..FrameSnapshot::default()
     };
-    page.scroll.apply(GestureIntent::Scroll {
-        area: 0,
-        lines: 3,
-        speed: 0,
-    });
+    page.scroll.scroll(0, 3, 0);
     let after = FrameSnapshot {
         page: PageId::Data,
         pages: PageSnapshot {
@@ -403,6 +398,6 @@ fn a_scroll_frame_moves_only_the_page() {
         ..FrameSnapshot::default()
     };
     assert!(after.pages.data.area.offset > 0);
-    let shift = crate::shared::scroll::shift(&before, &after).expect("a pure scroll");
+    let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
     assert_eq!(shift.shifts()[0], after.pages.data.area.offset);
 }

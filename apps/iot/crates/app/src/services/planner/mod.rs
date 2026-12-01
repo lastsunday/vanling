@@ -7,12 +7,12 @@ mod tests;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, Style, Ui};
 
-use crate::shared::gesture;
+use crate::services::gesture;
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::{DeviceState, MonthDay, TimeOfDay};
 use crate::shared::page::{self, CONTENT_W, OVERLAY};
-use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, PlannerSnapshot};
+use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, PlannerSnapshot, ScrollAreaViewData};
 use crate::shared::ui::fmt;
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::tag::Tag;
@@ -24,11 +24,12 @@ use crate::shared::ui::widgets::{
 };
 
 use super::{Descriptor, Repaint};
-use crate::shared::scroll::{REPAINT_MS, Scroller};
+use super::{LocalPage, scroll_of};
+use crate::shared::ui::scroll::{REPAINT_MS, Scroll};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannerPage {
-    scroll: Scroller,
+    pub(crate) scroll: Scroll<1>,
     /// The inline hour wheel and the finger turning it.
     inline: wheel::Wheel,
     /// The date/time dialog: its card, its wheels and its month grid.
@@ -66,7 +67,7 @@ impl Default for PlannerPage {
     fn default() -> Self {
         let boot = PlannerSnapshot::default();
         Self {
-            scroll: Scroller::measured(<Self as super::LocalPage>::view),
+            scroll: scroll_of(Self::view),
             inline: wheel::Wheel::new(u16::from(boot.time.hour), 24, true),
             dialog: picker::Dialog::new(
                 OVERLAY,
@@ -90,16 +91,10 @@ impl Default for PlannerPage {
 }
 
 impl PlannerPage {
-    /// Puts the page at `offset`, for tests that need a control below the fold on screen.
-    #[cfg(test)]
-    pub(crate) fn park(&mut self, offset: i16) {
-        self.scroll.park(offset);
-    }
-
     pub(crate) fn snapshot(&self) -> PlannerSnapshot {
         let picker = self.picker.picker();
         PlannerSnapshot {
-            area: self.scroll.view(),
+            area: ScrollAreaViewData::of_scroll(&self.scroll),
             moving: self.scroll.moving(),
             date: self.date,
             time: TimeOfDay {
@@ -118,7 +113,6 @@ impl PlannerPage {
     /// The page's input stage: the controls advance here, and whatever the record owes is
     /// written straight back into the page.
     fn deliver(&mut self, intent: GestureIntent) {
-        self.scroll.apply(intent);
         match intent {
             GestureIntent::Tap { tag, value } => self.tap(tag, value),
             GestureIntent::Point { id, x, y, rect, .. } => {
@@ -214,13 +208,6 @@ impl GestureSource for PlannerPage {
 }
 
 impl super::LocalPage for PlannerPage {
-    fn scrolling(&self) -> bool {
-        self.scroll.moving()
-    }
-
-    fn stop_scrolling(&mut self, id: u8) {
-        self.scroll.stop(id);
-    }
     fn bind(
         &mut self,
         op: &InputIntent,
@@ -228,7 +215,7 @@ impl super::LocalPage for PlannerPage {
         layout: &Layout,
     ) -> Option<BusinessIntent> {
         let target = Target::new(layout, &op.event);
-        if let Some(intent) = gesture::sample(
+        let claimed = gesture::sample_layers(
             &[
                 &self.dialog as &dyn GestureSource,
                 &self.inline,
@@ -237,8 +224,8 @@ impl super::LocalPage for PlannerPage {
             ],
             op,
             &target,
-            Some(&self.scroll),
-        ) {
+        );
+        if let Some(intent) = self.scroll.feed(op, layout, claimed) {
             self.deliver(intent);
         }
         None
@@ -323,7 +310,6 @@ impl super::LocalPage for PlannerPage {
     }
 
     fn tick(&mut self, step_ms: u16) {
-        self.scroll.tick(step_ms);
         self.inline.tick(step_ms);
         self.dialog.tick(step_ms);
     }

@@ -421,8 +421,49 @@ impl Dialog {
 }
 
 impl GestureSource for Dialog {
-    /// The open dialog owns the panel: its wheels, then its buttons.
-    fn modal(&self, op: &InputIntent, _target: &Target) -> Option<GestureIntent> {
+    fn captured(&self, id: u8) -> bool {
+        self.open != PickerOpen::None && self.held(id).is_some()
+    }
+
+    /// A finger already on a wheel keeps it until it lifts.
+    fn held(&self, op: &InputIntent, _target: &Target) -> Option<GestureIntent> {
+        let rect = self.body();
+        let at = |y: u16| i16::try_from(y).unwrap_or(i16::MAX);
+        match op.event {
+            InputEvent::Gesture(GestureEvent::Drag { id, y, at_ms, .. }) => {
+                Some(GestureIntent::Wheel {
+                    id,
+                    column: self.held(id)?,
+                    y: at(y),
+                    at_ms,
+                    rect,
+                })
+            }
+            InputEvent::Gesture(GestureEvent::Tap { id, y, at_ms, .. }) => {
+                Some(GestureIntent::WheelEnd {
+                    id,
+                    y: at(y),
+                    at_ms,
+                    rect,
+                })
+            }
+            InputEvent::Gesture(GestureEvent::Swipe {
+                id, end_y, at_ms, ..
+            }) => Some(GestureIntent::WheelEnd {
+                id,
+                y: at(end_y),
+                at_ms,
+                rect,
+            }),
+            _ => None,
+        }
+    }
+
+    /// An open dialog owns the panel: a press starts a wheel, a lift answers its controls.
+    fn fresh(&self, op: &InputIntent, _target: &Target) -> Option<GestureIntent> {
+        if self.open == PickerOpen::None {
+            return None;
+        }
         let rect = self.body();
         let at = |y: u16| i16::try_from(y).unwrap_or(i16::MAX);
         match op.event {
@@ -436,37 +477,10 @@ impl GestureSource for Dialog {
                     rect,
                 })
             }
-            InputEvent::Gesture(GestureEvent::Drag { id, y, at_ms, .. }) => {
-                Some(GestureIntent::Wheel {
-                    id,
-                    column: self.held(id)?,
-                    y: at(y),
-                    at_ms,
-                    rect,
-                })
+            InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) => {
+                let (tag, value) = self.tap(i32::from(x), i32::from(y))?;
+                Some(GestureIntent::Tap { tag, value })
             }
-            InputEvent::Gesture(GestureEvent::Tap {
-                id, x, y, at_ms, ..
-            }) => match self.held(id) {
-                Some(_) => Some(GestureIntent::WheelEnd {
-                    id,
-                    y: at(y),
-                    at_ms,
-                    rect,
-                }),
-                None => {
-                    let (tag, value) = self.tap(i32::from(x), i32::from(y))?;
-                    Some(GestureIntent::Tap { tag, value })
-                }
-            },
-            InputEvent::Gesture(GestureEvent::Swipe {
-                id, end_y, at_ms, ..
-            }) => self.held(id).map(|_| GestureIntent::WheelEnd {
-                id,
-                y: at(end_y),
-                at_ms,
-                rect,
-            }),
             _ => None,
         }
     }
@@ -482,7 +496,7 @@ impl PickerViewData {
         let layer = if self.open == PickerOpen::None {
             Style::new().at(overlay)
         } else {
-            Style::new().at(overlay).modal()
+            Style::new().at(overlay).z_index(10)
         };
         ui.custom_state(
             layer,

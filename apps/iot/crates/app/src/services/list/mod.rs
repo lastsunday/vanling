@@ -20,7 +20,7 @@ use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{REVEAL_MAX, Reveal};
 
 use super::{Descriptor, Repaint};
-use crate::shared::scroll::REPAINT_MS;
+use crate::shared::ui::scroll::REPAINT_MS;
 
 const FEED_TAG: u16 = 1;
 const TOTAL: u16 = 34;
@@ -365,19 +365,19 @@ impl ListPage {
 }
 
 impl super::LocalPage for ListPage {
-    fn scrolling(&self) -> bool {
-        self.feed.gliding()
-    }
-
-    fn stop_scrolling(&mut self, _id: u8) {
-        self.feed.calm();
-    }
     fn bind(
         &mut self,
         op: &InputIntent,
         _state: &DeviceState,
         _layout: &iot_core::ui::Layout,
     ) -> Option<BusinessIntent> {
+        // A touch on a moving list stops it; that finger's lift is not a row tap.
+        if let InputEvent::Gesture(GestureEvent::Press { .. }) = op.event
+            && self.feed.gliding()
+        {
+            self.feed.calm();
+            return None;
+        }
         let intent = match op.event {
             InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) => ListIntent::Tap { x, y },
             InputEvent::Gesture(GestureEvent::Press { id, x, y }) => ListIntent::Press { id, x, y },

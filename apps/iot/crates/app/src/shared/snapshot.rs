@@ -152,6 +152,32 @@ pub struct ScrollAreaViewData {
     pub bar: bool,
 }
 
+impl ScrollAreaViewData {
+    /// The plain box a page draws: no header, the gutter beside it, a thumb only when the
+    /// content outgrows the box and the page asked for one.
+    /// A page's own box, as its declaration laid it out.
+    pub fn of_scroll<const N: usize>(scroll: &crate::shared::ui::scroll::Scroll<N>) -> Self {
+        Self::of(scroll.area(), scroll.config().bar)
+    }
+
+    pub fn of(area: iot_core::ui::ScrollInfo, bar: bool) -> Self {
+        let max = area.max();
+        Self {
+            rect: area.rect,
+            header: Rect::default(),
+            gutter: Rect::new(
+                area.rect.right() + i32::from(crate::shared::ui::scroll::BAR),
+                area.rect.y,
+                i32::from(crate::shared::ui::scroll::BAR),
+                area.rect.h,
+            ),
+            offset: area.offset,
+            max,
+            bar: bar && max > 0,
+        }
+    }
+}
+
 /// A frame that is the previous one moved inside its scroll boxes: what each box shows and how
 /// far its content went. A page answers `None` when anything else changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -159,6 +185,30 @@ pub struct ScrollShift {
     pub areas: [ScrollAreaViewData; MAX_SCROLL_AREAS],
     pub shift: [i16; MAX_SCROLL_AREAS],
     pub count: u8,
+}
+
+/// One page's pure scroll shift, when nothing but the offsets inside its boxes moved.
+pub fn shift(prev: &FrameSnapshot, next: &FrameSnapshot) -> Option<ScrollShift> {
+    if prev.page != next.page || prev.pages.settled() != next.pages.settled() {
+        return None;
+    }
+    let (before, was_moving) = prev.pages.scroll(prev.page);
+    let (after, is_moving) = next.pages.scroll(next.page);
+    if before.len() != after.len() || after.is_empty() {
+        return None;
+    }
+    let count = after.len().min(MAX_SCROLL_AREAS);
+    let mut shift = [0i16; MAX_SCROLL_AREAS];
+    for slot in 0..count {
+        if before[slot].rect.w <= 0 || before[slot].rect.h <= 0 {
+            return None;
+        }
+        shift[slot] = after[slot].offset.wrapping_sub(before[slot].offset);
+    }
+    if !(was_moving && !is_moving) && shift[..count].iter().all(|&delta| delta == 0) {
+        return None;
+    }
+    Some(ScrollShift::new(&after[..count], &shift[..count]))
 }
 
 impl ScrollShift {
