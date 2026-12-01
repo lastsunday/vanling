@@ -7,7 +7,7 @@ use crate::shared::intent::{BusinessIntent, InputIntent, LightAction};
 use crate::shared::model::DeviceState;
 use crate::shared::snapshot::FrameSnapshot;
 
-use super::Descriptor;
+use super::PageDescriptor;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HeadlessPage;
@@ -15,7 +15,7 @@ pub struct HeadlessPage;
 impl super::Service for HeadlessPage {}
 
 impl super::LocalPage for HeadlessPage {
-    fn bind(
+    fn on_input(
         &mut self,
         op: &InputIntent,
         state: &DeviceState,
@@ -46,7 +46,7 @@ impl super::LocalPage for HeadlessPage {
 
     fn view(_: &FrameSnapshot, _: &mut Ui<'_, '_>) {}
 
-    fn descriptor() -> Descriptor {
-        Descriptor::new(Self::view)
+    fn descriptor() -> PageDescriptor {
+        PageDescriptor::new(Self::view)
     }
 }

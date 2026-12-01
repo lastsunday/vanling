@@ -113,7 +113,7 @@ fn a_language_chip_asks_for_its_language() {
     ] {
         let rect = layout.rect(tag).expect("the chip is laid out");
         assert_eq!(
-            page.bind(
+            page.on_input(
                 &tap((rect.x + 2) as u16, (rect.y + 2) as u16),
                 &DeviceState::default(),
                 &layout,
@@ -133,7 +133,7 @@ fn a_theme_chip_asks_for_its_theme() {
     ] {
         let rect = layout.rect(tag).expect("the chip is laid out");
         assert_eq!(
-            page.bind(
+            page.on_input(
                 &tap((rect.x + 2) as u16, (rect.y + 2) as u16),
                 &DeviceState::default(),
                 &layout,
@@ -243,12 +243,12 @@ fn a_press_that_never_moves_still_reaches_its_button() {
         .expect("`Env` is listed");
     let layout = layout(&page);
     assert_eq!(
-        page.bind(&op(GestureEvent::Press { id: 0, x, y }), &wired, &layout,),
+        page.on_input(&op(GestureEvent::Press { id: 0, x, y }), &wired, &layout,),
         None,
         "a press is remembered, not answered"
     );
     assert_eq!(
-        page.bind(&tap(x, y), &wired, &layout),
+        page.on_input(&tap(x, y), &wired, &layout),
         Some(BusinessIntent::Menu(MenuIntent::Choose {
             page: PageId::Env.code()
         })),
@@ -264,7 +264,7 @@ fn a_page_the_board_cannot_back_is_listed_but_does_not_navigate() {
         .button_centre(&layout, PageId::Camera)
         .expect("`Camera` is listed");
     assert_eq!(
-        page.bind(&tap(x, y), &DeviceState::default(), &layout),
+        page.on_input(&tap(x, y), &DeviceState::default(), &layout),
         None
     );
     let wired = DeviceState {
@@ -272,7 +272,7 @@ fn a_page_the_board_cannot_back_is_listed_but_does_not_navigate() {
         ..DeviceState::default()
     };
     assert_eq!(
-        page.bind(&tap(x, y), &wired, &layout),
+        page.on_input(&tap(x, y), &wired, &layout),
         Some(BusinessIntent::Menu(MenuIntent::Choose {
             page: PageId::Camera.code()
         }))

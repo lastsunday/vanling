@@ -8,8 +8,8 @@ mod tests;
 use crate::shared::intent::{BusinessIntent, InputIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::snapshot::{
-    FrameSnapshot, PageSnapshot, ScrollAreaViewData, TEXT_AREAS, TEXT_LINES, TEXT_ROWS, TextLine,
-    TextSnapshot,
+    FrameSnapshot, PageSnapshot, ScrollAreaViewData, ScrollFrame, TEXT_AREAS, TEXT_LINES,
+    TEXT_ROWS, TextLine, TextSnapshot,
 };
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::scroll::REPAINT_MS;
@@ -21,7 +21,7 @@ use iot_core::ui::font::{Face, Metrics as FontMetrics};
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Color, FontWeight, Length, Rect, RunStyle, ScrollId, Style, Ui};
 
-use super::{Descriptor, Repaint};
+use super::{PageDescriptor, Repaint};
 
 /// The wrap region is the vector face's sample: outlines at this size, the standing rows and
 /// the coverage line stay in the 12 px bitmap table.
@@ -80,7 +80,6 @@ impl TextContent {
             rows: self.rows,
             missing: self.missing,
             ascii: self.ascii,
-            ..TextSnapshot::default()
         }
     }
 }
@@ -122,6 +121,29 @@ impl Default for TextPage {
 impl super::Service for TextPage {}
 
 impl TextPage {
+    /// The two regions as the frame carries them, with the header and gutter this page draws.
+    pub(crate) fn frame(&self) -> ScrollFrame {
+        let config = self.scroll.config();
+        let views = self.scroll.areas().map(|area| {
+            let max = area.max();
+            let rect = area.rect;
+            ScrollAreaViewData {
+                rect,
+                header: Rect::new(rect.x, rect.y - HEADER_PX, rect.w + GUTTER_PX, HEADER_PX),
+                gutter: Rect::new(
+                    rect.right() + i32::from(BAR),
+                    rect.y,
+                    i32::from(BAR),
+                    rect.h,
+                ),
+                offset: area.offset,
+                max,
+                bar: config.bar && max > 0,
+            }
+        });
+        ScrollFrame::new(&views, self.scroll.moving())
+    }
+
     /// Binds `id` to `area` at `y`. A drag whose press was lost claims at the current point,
     /// so the region starts under the finger instead of jumping by the missing samples.
     fn claim(&mut self, id: u8, area: u8, y: i16, at_ms: u32) -> bool {
@@ -254,7 +276,7 @@ impl TextPage {
 }
 
 impl super::LocalPage for TextPage {
-    fn bind(
+    fn on_input(
         &mut self,
         op: &InputIntent,
         _state: &DeviceState,
@@ -270,39 +292,20 @@ impl super::LocalPage for TextPage {
         None
     }
 
-    fn publish(&self, out: &mut PageSnapshot) {
-        let config = self.scroll.config();
-        out.text.lines = self.text.lines;
-        out.text.line_count = self.text.line_count;
-        out.text.rows = self.text.rows;
-        out.text.missing = self.text.missing;
-        out.text.ascii = self.text.ascii;
-        for (view, area) in out.text.areas.iter_mut().zip(self.scroll.areas().iter()) {
-            let max = area.max();
-            let rect = area.rect;
-            *view = ScrollAreaViewData {
-                rect,
-                header: Rect::new(rect.x, rect.y - HEADER_PX, rect.w + GUTTER_PX, HEADER_PX),
-                gutter: Rect::new(
-                    rect.right() + i32::from(BAR),
-                    rect.y,
-                    i32::from(BAR),
-                    rect.h,
-                ),
-                offset: area.offset,
-                max,
-                bar: config.bar && max > 0,
-            };
-        }
-        out.text.moving = self.scroll.moving();
+    fn publish(&self, pages: &mut PageSnapshot) {
+        pages.text.lines = self.text.lines;
+        pages.text.line_count = self.text.line_count;
+        pages.text.rows = self.text.rows;
+        pages.text.missing = self.text.missing;
+        pages.text.ascii = self.text.ascii;
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         declare(snapshot, ui);
     }
 
-    fn descriptor() -> Descriptor {
-        Descriptor::new(Self::view)
+    fn descriptor() -> PageDescriptor {
+        PageDescriptor::new(Self::view)
             .with_repaint_ms(REPAINT_MS)
             .with_repaints(Repaint::PageOrOverlay)
             .with_scroll()
@@ -312,7 +315,7 @@ impl super::LocalPage for TextPage {
         self.scroll.tick(step_ms);
     }
 
-    fn on_hide(&mut self) {
+    fn on_leave(&mut self) {
         self.scroll.reset();
         self.drag = [None; TEXT_AREAS];
     }
@@ -357,7 +360,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let text = snapshot.pages.text;
     crate::shared::page::body(ui, |ui| {
         coverage(ui, text);
-        region(ui, WRAP, b"WRAP", text.areas[0], |ui| {
+        region(ui, WRAP, b"WRAP", snapshot.pages.scroll.areas[0], |ui| {
             let accent = ui.color(Color::rgb(0xE0, 0x40, 0x40));
             for (index, line) in text.lines[..usize::from(text.line_count)]
                 .iter()
@@ -382,11 +385,17 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 }
             }
         });
-        region(ui, GLYPHS, b"GLYPHS", text.areas[1], |ui| {
-            for (row, width) in ROWS.iter().zip(text.rows) {
-                ui.text(row, Style::new().nowrap().width(width_of(width)));
-            }
-        });
+        region(
+            ui,
+            GLYPHS,
+            b"GLYPHS",
+            snapshot.pages.scroll.areas[1],
+            |ui| {
+                for (row, width) in ROWS.iter().zip(text.rows) {
+                    ui.text(row, Style::new().nowrap().width(width_of(width)));
+                }
+            },
+        );
     });
 }
 

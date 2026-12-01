@@ -4,8 +4,10 @@
 mod tests;
 
 use iot_core::drivers::input::{GestureEvent, InputEvent};
+#[cfg(test)]
+use iot_core::ui::Layout;
 use iot_core::ui::panel::TOUCH_MIN;
-use iot_core::ui::{Layout, Length, Style, ThemeId, Ui};
+use iot_core::ui::{Length, Style, ThemeId, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::GestureIntent;
@@ -13,8 +15,7 @@ use crate::shared::intent::{BusinessIntent, InputIntent, MenuIntent, SettingsInt
 use crate::shared::model::DeviceState;
 use crate::shared::page;
 use crate::shared::route::PageId;
-use crate::shared::snapshot::{FrameSnapshot, MenuSnapshot, PageSnapshot, ScrollAreaViewData};
-use crate::shared::ui::scroll::Scroll;
+use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
@@ -22,11 +23,8 @@ use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{Button, Chip};
 
+use super::PageBody;
 use super::gesture;
-use super::{LocalPage, scroll_of};
-
-use super::{Descriptor, Repaint};
-use crate::shared::ui::scroll::REPAINT_MS;
 
 const COLUMNS: usize = 3;
 const BUTTON_W: i16 = 98;
@@ -98,20 +96,12 @@ impl Tag for Action {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MenuPage {
-    pub(super) scroll: Scroll<1>,
-}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct MenuBody;
 
-impl Default for MenuPage {
-    fn default() -> Self {
-        Self {
-            scroll: scroll_of(Self::view),
-        }
-    }
-}
+pub type MenuPage = crate::services::ScrollPage<MenuBody, 1>;
 
-impl MenuPage {
+impl MenuBody {
     /// The point at the centre of a listed page's button.
     #[cfg(test)]
     pub(crate) fn button_centre(&self, layout: &Layout, page: PageId) -> Option<(u16, u16)> {
@@ -121,12 +111,24 @@ impl MenuPage {
             u16::try_from(rect.y + rect.h / 2).ok()?,
         ))
     }
+}
 
-    fn snapshot(&self) -> MenuSnapshot {
-        MenuSnapshot {
-            area: ScrollAreaViewData::of_scroll(&self.scroll),
-            moving: self.scroll.moving(),
-        }
+impl GestureSource for MenuBody {
+    /// Every control the menu draws carries its tag; the box takes everything else.
+    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        let InputEvent::Gesture(GestureEvent::Tap { .. }) = op.event else {
+            return None;
+        };
+        Some(GestureIntent::Tap {
+            tag: target.tag()?,
+            value: 0,
+        })
+    }
+}
+
+impl PageBody for MenuBody {
+    fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        gesture::sample(self, input, target)
     }
 
     /// A tap's tag answered: the settings chips and the page grid, which is the menu's whole
@@ -155,57 +157,9 @@ impl MenuPage {
                 page: page.code(),
             }))
     }
-}
-
-impl GestureSource for MenuPage {
-    /// Every control the menu draws carries its tag; the box takes everything else.
-    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        let InputEvent::Gesture(GestureEvent::Tap { .. }) = op.event else {
-            return None;
-        };
-        Some(GestureIntent::Tap {
-            tag: target.tag()?,
-            value: 0,
-        })
-    }
-}
-
-impl super::Service for MenuPage {}
-
-impl super::LocalPage for MenuPage {
-    fn bind(
-        &mut self,
-        op: &InputIntent,
-        state: &DeviceState,
-        layout: &Layout,
-    ) -> Option<BusinessIntent> {
-        let target = Target::new(layout, &op.event);
-        let claimed = gesture::sample(self as &dyn GestureSource, op, &target);
-        let intent = self.scroll.feed(op, layout, claimed)?;
-        self.handle(intent, state)
-    }
-
-    fn remeasure(&mut self, layout: &Layout) {
-        self.scroll.remeasure(layout);
-    }
-
-    fn publish(&self, out: &mut PageSnapshot) {
-        out.menu = self.snapshot();
-    }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         declare(snapshot, ui);
-    }
-
-    fn descriptor() -> Descriptor {
-        Descriptor::new(Self::view)
-            .with_repaint_ms(REPAINT_MS)
-            .with_repaints(Repaint::PageOrOverlay)
-            .with_scroll()
-    }
-
-    fn on_hide(&mut self) {
-        self.scroll.reset();
     }
 }
 
@@ -254,7 +208,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 );
             },
         );
-        page::scroller(ui, snapshot.pages.menu.area, |ui| {
+        page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
             let theme = *Theme::of(snapshot.theme);
             for section in &SECTIONS {
                 page::section(ui, section.name.bytes(lang), &theme);

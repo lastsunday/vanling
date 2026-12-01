@@ -50,7 +50,7 @@ impl super::Service for NetworkPage {
 }
 
 impl super::LocalPage for NetworkPage {
-    fn bind(
+    fn on_input(
         &mut self,
         op: &InputIntent,
         state: &DeviceState,
@@ -59,8 +59,8 @@ impl super::LocalPage for NetworkPage {
         controller::bind(op, state, self.draft)
     }
 
-    fn publish(&self, out: &mut PageSnapshot) {
-        out.network = self.draft;
+    fn publish(&self, pages: &mut PageSnapshot) {
+        pages.network = self.draft;
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
@@ -138,12 +138,12 @@ impl super::LocalPage for NetworkPage {
         );
     }
 
-    fn on_hide(&mut self) {
+    fn on_leave(&mut self) {
         self.draft.collapse();
     }
 
-    fn descriptor() -> super::Descriptor {
-        super::Descriptor::new(Self::view)
+    fn descriptor() -> super::PageDescriptor {
+        super::PageDescriptor::new(Self::view)
             .with_ground(Some(Rgb(0, 0, 0)))
             .with_repaints(super::Repaint::When(network_moved))
     }

@@ -34,7 +34,7 @@ fn layout(page: &WidgetsPage) -> Layout {
 fn send(page: &mut WidgetsPage, intent: InputIntent) -> Option<BusinessIntent> {
     let layout = layout(page);
     page.remeasure(&layout);
-    page.bind(&intent, &DeviceState::default(), &layout)
+    page.on_input(&intent, &DeviceState::default(), &layout)
 }
 
 fn tap_key(page: &mut WidgetsPage, cell: usize) {
@@ -420,6 +420,7 @@ fn a_scroll_frame_moves_only_the_page() {
     let before = FrameSnapshot {
         page: PageId::Widgets,
         pages: PageSnapshot {
+            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
             widgets: page.snapshot(),
             ..PageSnapshot::default()
         },
@@ -429,14 +430,15 @@ fn a_scroll_frame_moves_only_the_page() {
     let after = FrameSnapshot {
         page: PageId::Widgets,
         pages: PageSnapshot {
+            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
             widgets: page.snapshot(),
             ..PageSnapshot::default()
         },
         ..FrameSnapshot::default()
     };
-    assert!(after.pages.widgets.area.offset > 0);
+    assert!(after.pages.scroll.first().offset > 0);
     let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
-    assert_eq!(shift.shifts()[0], after.pages.widgets.area.offset);
+    assert_eq!(shift.shifts()[0], after.pages.scroll.first().offset);
 }
 
 #[test]
@@ -468,6 +470,6 @@ fn a_hidden_page_drops_the_finger_and_the_glide() {
     services.leave(PageId::Widgets);
     let mut pages = PageSnapshot::default();
     services.get(PageId::Widgets).publish(&mut pages);
-    assert_eq!(pages.widgets.area.offset, 0);
+    assert_eq!(pages.scroll.first().offset, 0);
     assert_eq!(pages.widgets.pressed, 0);
 }

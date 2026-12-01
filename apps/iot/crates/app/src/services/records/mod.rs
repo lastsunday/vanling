@@ -12,7 +12,7 @@ use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
-use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, RecordsSnapshot, ScrollAreaViewData};
+use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, RecordsSnapshot};
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
@@ -21,10 +21,7 @@ use crate::shared::ui::widgets::{
     reorderable_list, timeline, tree_view,
 };
 
-use super::{Descriptor, Repaint};
-use super::{LocalPage, scroll_of};
-use crate::shared::ui::scroll::REPAINT_MS;
-use crate::shared::ui::scroll::Scroll;
+use super::PageBody;
 
 const TREE_ROWS: usize = 6;
 const ENTRY_ROWS: usize = 4;
@@ -74,16 +71,16 @@ impl Default for RecordsState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecordsPage {
-    pub(super) scroll: Scroll<1>,
+pub struct RecordsBody {
     reorder: ReorderState<LIST_ROWS>,
     values: RecordsState,
 }
 
-impl Default for RecordsPage {
+pub type RecordsPage = crate::services::ScrollPage<RecordsBody, 1>;
+
+impl Default for RecordsBody {
     fn default() -> Self {
         Self {
-            scroll: scroll_of(Self::view),
             reorder: ReorderState::default(),
             values: RecordsState {
                 seed: 7,
@@ -93,12 +90,10 @@ impl Default for RecordsPage {
     }
 }
 
-impl RecordsPage {
+impl RecordsBody {
     fn snapshot(&self) -> RecordsSnapshot {
         let state = self.values;
         RecordsSnapshot {
-            area: ScrollAreaViewData::of_scroll(&self.scroll),
-            moving: self.scroll.moving(),
             tree: state.tree,
             entry: state.entry,
             cell: state.cell,
@@ -123,9 +118,7 @@ impl RecordsPage {
     }
 }
 
-impl super::Service for RecordsPage {}
-
-impl RecordsPage {
+impl RecordsBody {
     fn handle(&mut self, intent: GestureIntent) {
         match intent {
             GestureIntent::Tap { tag, value } => {
@@ -147,7 +140,7 @@ impl RecordsPage {
     }
 }
 
-impl GestureSource for RecordsPage {
+impl GestureSource for RecordsBody {
     fn captured(&self, id: u8) -> bool {
         self.reorder.holding(id)
     }
@@ -210,45 +203,31 @@ impl GestureSource for RecordsPage {
     }
 }
 
-impl super::LocalPage for RecordsPage {
-    fn bind(
-        &mut self,
-        op: &InputIntent,
-        _state: &DeviceState,
-        layout: &Layout,
-    ) -> Option<BusinessIntent> {
-        let target = Target::new(layout, &op.event);
-        let claimed = gesture::sample(self as &dyn GestureSource, op, &target);
-        if let Some(intent) = self.scroll.feed(op, layout, claimed) {
-            self.handle(intent);
-        }
+impl PageBody for RecordsBody {
+    fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        gesture::sample(self, input, target)
+    }
+
+    fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
+        self.handle(intent);
         None
     }
 
     fn remeasure(&mut self, layout: &Layout) {
-        self.scroll.remeasure(layout);
         if let Some(list) = layout.rect(reorderable_list::TAG) {
             self.reorder.measure(list);
         }
     }
 
-    fn publish(&self, out: &mut PageSnapshot) {
-        out.records = self.snapshot();
+    fn publish(&self, pages: &mut PageSnapshot) {
+        pages.records = self.snapshot();
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         declare(snapshot, ui);
     }
 
-    fn descriptor() -> Descriptor {
-        Descriptor::new(Self::view)
-            .with_repaint_ms(REPAINT_MS)
-            .with_repaints(Repaint::PageOrOverlay)
-            .with_scroll()
-    }
-
-    fn on_hide(&mut self) {
-        self.scroll.reset();
+    fn on_leave(&mut self) {
         self.reorder.close();
     }
 }
@@ -259,7 +238,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let theme = *Theme::of(snapshot.theme);
     page::body(ui, |ui| {
         page::title(ui, Msg::RecordsTitle.bytes(lang));
-        page::scroller(ui, w.area, |ui| {
+        page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
             page::caption(ui, Msg::CapTree.bytes(lang), &theme);
             ui.custom(
                 Style::new()

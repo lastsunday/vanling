@@ -50,7 +50,7 @@ fn page_snapshot(page: PageId) -> FrameSnapshot {
     FrameSnapshot {
         page,
         backed,
-        pages: Services::default().snapshot(),
+        pages: Services::default().snapshot(page),
         ..FrameSnapshot::default()
     }
 }
@@ -310,17 +310,17 @@ fn every_word_the_panel_prints_has_a_bitmap_glyph() {
 #[test]
 fn a_text_scroll_moves_one_region_and_its_thumb() {
     let mut services = Services::default();
-    let before = services.snapshot();
-    assert_eq!(before.text.areas[0].offset, 0);
-    assert_eq!(before.text.areas[1].offset, 0);
+    let before = services.snapshot(PageId::Text);
+    assert_eq!(before.scroll.areas[0].offset, 0);
+    assert_eq!(before.scroll.areas[1].offset, 0);
     services.text.handle(TextIntent::Scroll {
         area: 1,
         lines: 3,
         speed: 0,
     });
-    let after = services.snapshot();
-    assert_eq!(after.text.areas[0], before.text.areas[0]);
-    assert!(after.text.areas[1].offset > 0, "the swiped region moved");
+    let after = services.snapshot(PageId::Text);
+    assert_eq!(after.scroll.areas[0], before.scroll.areas[0]);
+    assert!(after.scroll.areas[1].offset > 0, "the swiped region moved");
 
     let frame = |pages| {
         render_snapshot(
@@ -336,7 +336,7 @@ fn a_text_scroll_moves_one_region_and_its_thumb() {
     assert_ne!(before_frame, after_frame, "the offset reaches the picture");
 
     let thumb_top = |frame: &[u8]| {
-        (before.text.areas[1].rect.y as usize..HEIGHT)
+        (before.scroll.areas[1].rect.y as usize..HEIGHT)
             .find(|&y| {
                 let at = (y * WIDTH + 318) * 2;
                 frame[at] != 0 || frame[at + 1] != 0
@@ -354,10 +354,10 @@ fn a_text_scroll_moves_one_region_and_its_thumb() {
 #[test]
 fn a_widgets_scroll_moves_the_page_and_only_that() {
     let mut services = Services::default();
-    let before = services.snapshot();
+    let before = services.snapshot(PageId::Widgets);
     services.widgets.scroll.scroll(0, 3, 0);
-    let after = services.snapshot();
-    assert!(after.widgets.area.offset > 0, "the page moved");
+    let after = services.snapshot(PageId::Widgets);
+    assert!(after.scroll.first().offset > 0, "the page moved");
 
     let frame = |pages| {
         render_snapshot(
@@ -389,7 +389,7 @@ fn a_widgets_scroll_moves_the_page_and_only_that() {
             },
         )
         .expect("a pure scroll");
-    assert_eq!(shift.shifts()[0], after.widgets.area.offset);
+    assert_eq!(shift.shifts()[0], after.scroll.first().offset);
 }
 
 #[test]
@@ -429,7 +429,7 @@ fn dump_every_page_when_asked() {
     .unwrap();
     let mut services = Services::default();
     services.widgets.scroll.scroll(0, 40, 0);
-    let scrolled = services.snapshot();
+    let scrolled = services.snapshot(PageId::Widgets);
     std::fs::write(
         dir.join("widgets-scrolled.bmp"),
         bmp(&render_snapshot(
@@ -598,7 +598,7 @@ fn the_framework_supplies_the_pressed_control() {
     let y = u16::try_from(rect.y + rect.h / 2).unwrap();
 
     let mut services = Services::default();
-    services.bind(
+    services.on_input(
         &InputIntent {
             source: 0,
             event: InputEvent::Gesture(GestureEvent::Press { id: 0, x, y }),
@@ -607,12 +607,12 @@ fn the_framework_supplies_the_pressed_control() {
         &layout,
     );
     assert_eq!(
-        services.snapshot().widgets.pressed,
+        services.snapshot(PageId::Widgets).widgets.pressed,
         tag,
         "the held lease names the control the finger landed on"
     );
 
-    services.bind(
+    services.on_input(
         &InputIntent {
             source: 0,
             event: InputEvent::Gesture(GestureEvent::Tap {
@@ -626,7 +626,11 @@ fn the_framework_supplies_the_pressed_control() {
         &state,
         &layout,
     );
-    assert_eq!(services.snapshot().widgets.pressed, 0, "the lift lets go");
+    assert_eq!(
+        services.snapshot(PageId::Widgets).widgets.pressed,
+        0,
+        "the lift lets go"
+    );
 }
 
 /// A page turn takes every finger still down with it: the lift owed to the old page dies, so it
@@ -644,7 +648,7 @@ fn a_page_turn_drops_the_finger_that_was_still_down() {
 
     let tap_at = |x: u16, y: u16| {
         let mut services = Services::default();
-        services.bind(
+        services.on_input(
             &InputIntent {
                 source: 0,
                 event: InputEvent::Gesture(GestureEvent::Tap {
@@ -658,9 +662,9 @@ fn a_page_turn_drops_the_finger_that_was_still_down() {
             &on_widgets,
             &widgets,
         );
-        services.snapshot()
+        services.snapshot(PageId::Widgets)
     };
-    let untouched = Services::default().snapshot();
+    let untouched = Services::default().snapshot(PageId::Widgets);
     let point = widgets
         .tags()
         .find_map(|(_, rect)| {
@@ -671,7 +675,7 @@ fn a_page_turn_drops_the_finger_that_was_still_down() {
         .expect("a control on the widgets page changes it");
 
     let mut services = Services::default();
-    services.bind(
+    services.on_input(
         &InputIntent {
             source: 0,
             event: InputEvent::Gesture(GestureEvent::Press {
@@ -683,7 +687,7 @@ fn a_page_turn_drops_the_finger_that_was_still_down() {
         &on_planner,
         &planner,
     );
-    services.bind(
+    services.on_input(
         &InputIntent {
             source: 0,
             event: InputEvent::Gesture(GestureEvent::Tap {
@@ -698,7 +702,7 @@ fn a_page_turn_drops_the_finger_that_was_still_down() {
         &widgets,
     );
     assert_eq!(
-        services.snapshot(),
+        services.snapshot(PageId::Widgets),
         untouched,
         "the lift owed to the old page never reaches the new one"
     );
@@ -719,7 +723,7 @@ fn a_lift_is_read_against_the_frame_the_finger_landed_on() {
 
     let tap_at = |layout: &iot_core::ui::Layout, x: u16, y: u16| {
         let mut services = Services::default();
-        services.bind(
+        services.on_input(
             &InputIntent {
                 source: 0,
                 event: InputEvent::Gesture(GestureEvent::Tap {
@@ -733,7 +737,7 @@ fn a_lift_is_read_against_the_frame_the_finger_landed_on() {
             &state,
             layout,
         );
-        services.snapshot().planner
+        services.snapshot(PageId::Planner).planner
     };
 
     let point = (0..PANEL_ROWS)
@@ -742,7 +746,7 @@ fn a_lift_is_read_against_the_frame_the_finger_landed_on() {
         .expect("the scroll moves a control under some point");
 
     let mut services = Services::default();
-    services.bind(
+    services.on_input(
         &InputIntent {
             source: 0,
             event: InputEvent::Gesture(GestureEvent::Press {
@@ -754,7 +758,7 @@ fn a_lift_is_read_against_the_frame_the_finger_landed_on() {
         &state,
         &down,
     );
-    services.bind(
+    services.on_input(
         &InputIntent {
             source: 0,
             event: InputEvent::Gesture(GestureEvent::Tap {
@@ -769,7 +773,7 @@ fn a_lift_is_read_against_the_frame_the_finger_landed_on() {
         &lifted,
     );
     assert_eq!(
-        services.snapshot().planner,
+        services.snapshot(PageId::Planner).planner,
         tap_at(&down, point.0, point.1),
         "the lift belongs to the frame the finger landed on"
     );
@@ -793,7 +797,7 @@ fn a_tap_that_stops_a_glide_taps_what_it_landed_on() {
 
     let tap_at = |layout: &iot_core::ui::Layout, x: u16, y: u16| {
         let mut services = Services::default();
-        services.bind(
+        services.on_input(
             &InputIntent {
                 source: 0,
                 event: InputEvent::Gesture(GestureEvent::Tap {
@@ -807,10 +811,10 @@ fn a_tap_that_stops_a_glide_taps_what_it_landed_on() {
             &state,
             layout,
         );
-        services.snapshot().planner
+        services.snapshot(PageId::Planner).planner
     };
 
-    let baseline = Services::default().snapshot().planner;
+    let baseline = Services::default().snapshot(PageId::Planner).planner;
     let point = layout
         .tags()
         .filter_map(|(_, rect)| {
@@ -822,7 +826,7 @@ fn a_tap_that_stops_a_glide_taps_what_it_landed_on() {
         .expect("some control changes the planner");
 
     let mut services = Services::default();
-    services.bind(
+    services.on_input(
         &InputIntent {
             source: 0,
             event: InputEvent::Gesture(GestureEvent::Swipe {
@@ -841,11 +845,11 @@ fn a_tap_that_stops_a_glide_taps_what_it_landed_on() {
         &layout,
     );
     assert!(
-        services.snapshot().scroll(PageId::Planner).1,
+        services.snapshot(PageId::Planner).scroll.moving,
         "the swipe starts a glide"
     );
 
-    services.bind(
+    services.on_input(
         &InputIntent {
             source: 0,
             event: InputEvent::Gesture(GestureEvent::Press {
@@ -858,12 +862,12 @@ fn a_tap_that_stops_a_glide_taps_what_it_landed_on() {
         &layout,
     );
     assert!(
-        !services.snapshot().scroll(PageId::Planner).1,
+        !services.snapshot(PageId::Planner).scroll.moving,
         "the touch stops the glide"
     );
-    let stopped = services.snapshot().planner;
+    let stopped = services.snapshot(PageId::Planner).planner;
 
-    services.bind(
+    services.on_input(
         &InputIntent {
             source: 0,
             event: InputEvent::Gesture(GestureEvent::Tap {
@@ -878,7 +882,7 @@ fn a_tap_that_stops_a_glide_taps_what_it_landed_on() {
         &layout,
     );
     assert_ne!(
-        services.snapshot().planner,
+        services.snapshot(PageId::Planner).planner,
         stopped,
         "the lift that stopped the glide taps what the finger landed on"
     );

@@ -1,6 +1,7 @@
 use super::*;
 use crate::services::LocalPage;
 use crate::shared::route::PageId;
+use crate::shared::snapshot::ScrollFrame;
 use crate::shared::ui::scroll::{LINE_PX, STEP_LINES};
 use iot_core::drivers::input::SwipeDirection;
 use iot_core::ui::{MAX_NODES, TEXT_BYTES};
@@ -739,7 +740,7 @@ fn hiding_the_page_drops_the_offsets_and_the_glide() {
     let mut page = TextPage::default();
     page.scroll.scroll(0, STEP_LINES, 1_600);
     assert!(page.scroll.moving());
-    page.on_hide();
+    page.on_leave();
     assert_eq!(page.scroll.areas()[0].offset, 0);
     assert!(!page.scroll.moving());
 }
@@ -818,7 +819,7 @@ fn a_change_beyond_the_offset_is_not_a_scroll() {
 fn the_frame_that_ends_a_fling_moves_nothing() {
     let before = scroll_frame(10);
     let mut after = scroll_frame(10);
-    after.pages.text.moving = false;
+    after.pages.scroll.moving = false;
     let shift =
         crate::shared::snapshot::shift(&before, &after).expect("the frame that ends a fling");
     assert_eq!(shift.shifts(), [0, 0]);
@@ -836,11 +837,7 @@ fn scroll_frame(offset: i16) -> FrameSnapshot {
     FrameSnapshot {
         page: PageId::Text,
         pages: PageSnapshot {
-            text: TextSnapshot {
-                areas: [area(10), area(170)],
-                moving: true,
-                ..TextSnapshot::default()
-            },
+            scroll: ScrollFrame::new(&[area(10), area(170)], true),
             ..PageSnapshot::default()
         },
         ..FrameSnapshot::default()

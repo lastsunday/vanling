@@ -33,7 +33,7 @@ impl super::Service for AudioPage {
 }
 
 impl super::LocalPage for AudioPage {
-    fn bind(
+    fn on_input(
         &mut self,
         op: &InputIntent,
         state: &DeviceState,
@@ -125,10 +125,10 @@ impl super::LocalPage for AudioPage {
         });
     }
 
-    fn descriptor() -> super::Descriptor {
+    fn descriptor() -> super::PageDescriptor {
         // A capture poll closes two envelope columns every 20 ms; at the default step the
         // sweep would hold the executor 40% of the wall time on the S3.
-        super::Descriptor::new(Self::view)
+        super::PageDescriptor::new(Self::view)
             .with_repaint_ms(super::REPAINT_FLOOR_MS * 2)
             .with_repaints(super::Repaint::When(audio_moved))
     }

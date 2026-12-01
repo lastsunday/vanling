@@ -373,7 +373,7 @@ fn send(page: &mut DataPage, event: GestureEvent) {
         event: InputEvent::Gesture(event),
     };
     let layout = layout(page);
-    page.bind(&op, &DeviceState::default(), &layout);
+    page.on_input(&op, &DeviceState::default(), &layout);
     page.remeasure(&layout);
 }
 
@@ -383,6 +383,7 @@ fn a_scroll_frame_moves_only_the_page() {
     let before = FrameSnapshot {
         page: PageId::Data,
         pages: PageSnapshot {
+            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
             data: page.snapshot(),
             ..PageSnapshot::default()
         },
@@ -392,12 +393,13 @@ fn a_scroll_frame_moves_only_the_page() {
     let after = FrameSnapshot {
         page: PageId::Data,
         pages: PageSnapshot {
+            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
             data: page.snapshot(),
             ..PageSnapshot::default()
         },
         ..FrameSnapshot::default()
     };
-    assert!(after.pages.data.area.offset > 0);
+    assert!(after.pages.scroll.first().offset > 0);
     let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
-    assert_eq!(shift.shifts()[0], after.pages.data.area.offset);
+    assert_eq!(shift.shifts()[0], after.pages.scroll.first().offset);
 }

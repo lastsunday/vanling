@@ -29,7 +29,7 @@ fn send(page: &mut PlannerPage, event: GestureEvent) {
     };
     let state = DeviceState::default();
     let layout = layout(page);
-    page.bind(&op, &state, &layout);
+    page.on_input(&op, &state, &layout);
     page.remeasure(&layout);
 }
 
@@ -317,6 +317,7 @@ fn a_wheel_frame_repaints_only_what_moved() {
             moving: false,
         };
         let mut pages = PageSnapshot::default();
+        pages.scroll = crate::shared::snapshot::ScrollFrame::of(&page.scroll);
         pages.planner = planner;
         FrameSnapshot {
             page: PageId::Planner,
@@ -347,7 +348,9 @@ fn a_wheel_frame_repaints_only_what_moved() {
         &frame(PickerOpen::None, 5, 10),
     );
     assert_eq!(inline.rects().len(), 2, "the wheel and the reading line");
-    let area = base.area.rect;
+    let area = crate::shared::snapshot::ScrollFrame::of(&page.scroll)
+        .first()
+        .rect;
     for rect in inline.rects() {
         assert!(
             area.contains(i32::from(rect.x), i32::from(rect.y)),
@@ -496,6 +499,7 @@ fn a_scroll_frame_moves_only_the_page() {
     let before = FrameSnapshot {
         page: PageId::Planner,
         pages: PageSnapshot {
+            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
             planner: page.snapshot(),
             ..PageSnapshot::default()
         },
@@ -505,14 +509,15 @@ fn a_scroll_frame_moves_only_the_page() {
     let after = FrameSnapshot {
         page: PageId::Planner,
         pages: PageSnapshot {
+            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
             planner: page.snapshot(),
             ..PageSnapshot::default()
         },
         ..FrameSnapshot::default()
     };
-    assert!(after.pages.planner.area.offset > 0);
+    assert!(after.pages.scroll.first().offset > 0);
     let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
-    assert_eq!(shift.shifts()[0], after.pages.planner.area.offset);
+    assert_eq!(shift.shifts()[0], after.pages.scroll.first().offset);
 }
 
 /// A tap on OK's own coordinates must commit, not just a synthesized `picker::OK` tag.

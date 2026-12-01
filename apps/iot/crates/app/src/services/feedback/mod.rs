@@ -12,17 +12,14 @@ use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
-use crate::shared::snapshot::{FeedbackSnapshot, FrameSnapshot, PageSnapshot, ScrollAreaViewData};
+use crate::shared::snapshot::{FeedbackSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{Banner, Button, LoadingOverlay, Skeleton, Toast};
 
-use super::{Descriptor, Repaint};
-use super::{LocalPage, scroll_of};
-use crate::shared::ui::scroll::REPAINT_MS;
-use crate::shared::ui::scroll::Scroll;
+use super::PageBody;
 
 /// One control on the page. The discriminant is the tag the declaration draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,16 +47,15 @@ struct FeedbackState {
     overlay: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FeedbackPage {
-    pub(super) scroll: Scroll<1>,
+/// The feedback page without its scroll host: the page's own values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FeedbackBody {
     values: FeedbackState,
 }
 
-impl Default for FeedbackPage {
+impl Default for FeedbackBody {
     fn default() -> Self {
         Self {
-            scroll: scroll_of(Self::view),
             values: FeedbackState {
                 skeleton: true,
                 ..FeedbackState::default()
@@ -68,12 +64,12 @@ impl Default for FeedbackPage {
     }
 }
 
-impl FeedbackPage {
+pub type FeedbackPage = crate::services::ScrollPage<FeedbackBody, 1>;
+
+impl FeedbackBody {
     fn snapshot(&self) -> FeedbackSnapshot {
         let state = self.values;
         FeedbackSnapshot {
-            area: ScrollAreaViewData::of_scroll(&self.scroll),
-            moving: self.scroll.moving(),
             banner: state.banner,
             toast: state.toast,
             skeleton: state.skeleton,
@@ -92,11 +88,7 @@ impl FeedbackPage {
             Action::Overlay => self.values.overlay = !self.values.overlay,
         }
     }
-}
 
-impl super::Service for FeedbackPage {}
-
-impl FeedbackPage {
     fn handle(&mut self, intent: GestureIntent) {
         if let GestureIntent::Tap { tag, .. } = intent
             && let Some(action) = Action::from_tag(tag)
@@ -106,7 +98,7 @@ impl FeedbackPage {
     }
 }
 
-impl GestureSource for FeedbackPage {
+impl GestureSource for FeedbackBody {
     fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
         let InputEvent::Gesture(GestureEvent::Tap { .. }) = op.event else {
             return None;
@@ -117,42 +109,24 @@ impl GestureSource for FeedbackPage {
     }
 }
 
-impl super::LocalPage for FeedbackPage {
-    fn bind(
-        &mut self,
-        op: &InputIntent,
-        _state: &DeviceState,
-        layout: &Layout,
-    ) -> Option<BusinessIntent> {
-        let target = Target::new(layout, &op.event);
-        let claimed = gesture::sample(self as &dyn GestureSource, op, &target);
-        if let Some(intent) = self.scroll.feed(op, layout, claimed) {
-            self.handle(intent);
-        }
+impl PageBody for FeedbackBody {
+    fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        gesture::sample(self, input, target)
+    }
+
+    fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
+        Self::handle(self, intent);
         None
     }
 
-    fn publish(&self, out: &mut PageSnapshot) {
-        out.feedback = self.snapshot();
+    fn publish(&self, pages: &mut PageSnapshot) {
+        pages.feedback = self.snapshot();
     }
 
-    fn remeasure(&mut self, layout: &Layout) {
-        self.scroll.remeasure(layout);
-    }
+    fn remeasure(&mut self, _layout: &Layout) {}
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         declare(snapshot, ui);
-    }
-
-    fn descriptor() -> Descriptor {
-        Descriptor::new(Self::view)
-            .with_repaint_ms(REPAINT_MS)
-            .with_repaints(Repaint::PageOrOverlay)
-            .with_scroll()
-    }
-
-    fn on_hide(&mut self) {
-        self.scroll.reset();
     }
 }
 
@@ -164,7 +138,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         let fg = ui.color(theme.foreground);
         let muted = ui.color(theme.muted);
         page::title(ui, Msg::FeedbackTitle.bytes(lang));
-        page::scroller(ui, w.area, |ui| {
+        page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
             page::caption(ui, Msg::CapBanner.bytes(lang), &theme);
             ui.add(
                 Banner::new(

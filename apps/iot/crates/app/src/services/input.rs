@@ -17,7 +17,7 @@ pub struct InputPage;
 impl super::Service for InputPage {}
 
 impl super::LocalPage for InputPage {
-    fn bind(
+    fn on_input(
         &mut self,
         _op: &InputIntent,
         _state: &DeviceState,
@@ -44,8 +44,8 @@ impl super::LocalPage for InputPage {
         page::body(ui, |ui| overlay(ui, snapshot, live));
     }
 
-    fn descriptor() -> super::Descriptor {
-        super::Descriptor::new(Self::view).with_repaints(super::Repaint::Overlay)
+    fn descriptor() -> super::PageDescriptor {
+        super::PageDescriptor::new(Self::view).with_repaints(super::Repaint::Overlay)
     }
 }
 

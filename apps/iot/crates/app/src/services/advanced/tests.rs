@@ -116,7 +116,7 @@ fn send(page: &mut AdvancedPage, event: GestureEvent) {
         event: InputEvent::Gesture(event),
     };
     let layout = layout(page);
-    page.bind(&op, &DeviceState::default(), &layout);
+    page.on_input(&op, &DeviceState::default(), &layout);
     page.remeasure(&layout);
 }
 
@@ -191,7 +191,7 @@ fn a_tap_on_a_peeking_card_picks_that_card() {
     let x = u16::try_from(origin + step + 4).unwrap();
     let y = u16::try_from(pager.y + pager.h / 2).unwrap();
     let layout = layout(&page);
-    page.bind(
+    page.on_input(
         &InputIntent {
             source: 0,
             event: InputEvent::Gesture(GestureEvent::Tap {
@@ -255,7 +255,7 @@ fn every_dot_is_touch_wide_and_picks_its_own_card() {
     let x = u16::try_from(left).unwrap();
     let y = u16::try_from(strip.y + strip.h / 2).unwrap();
     let layout = layout(&page);
-    page.bind(
+    page.on_input(
         &InputIntent {
             source: 0,
             event: InputEvent::Gesture(GestureEvent::Tap {
@@ -341,7 +341,7 @@ fn a_tap_on_a_carousel_card_picks_it_without_moving_the_pager() {
     let x = u16::try_from(origin + step + 4).unwrap();
     let y = u16::try_from(carousel.y + carousel.h / 2).unwrap();
     let layout = layout(&page);
-    page.bind(
+    page.on_input(
         &InputIntent {
             source: 0,
             event: InputEvent::Gesture(GestureEvent::Tap {
@@ -374,7 +374,7 @@ fn the_dwell_bar_is_not_a_card() {
     let x = u16::try_from(origin + step + 4).unwrap();
     let y = u16::try_from(carousel.bottom() - 2).unwrap();
     let layout = layout(&page);
-    page.bind(
+    page.on_input(
         &InputIntent {
             source: 0,
             event: InputEvent::Gesture(GestureEvent::Tap {
@@ -398,6 +398,7 @@ fn a_scroll_frame_moves_only_the_page() {
     let before = FrameSnapshot {
         page: PageId::Advanced,
         pages: PageSnapshot {
+            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
             advanced: page.snapshot(),
             ..PageSnapshot::default()
         },
@@ -407,14 +408,15 @@ fn a_scroll_frame_moves_only_the_page() {
     let after = FrameSnapshot {
         page: PageId::Advanced,
         pages: PageSnapshot {
+            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
             advanced: page.snapshot(),
             ..PageSnapshot::default()
         },
         ..FrameSnapshot::default()
     };
-    assert!(after.pages.advanced.area.offset > 0);
+    assert!(after.pages.scroll.first().offset > 0);
     let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
-    assert_eq!(shift.shifts()[0], after.pages.advanced.area.offset);
+    assert_eq!(shift.shifts()[0], after.pages.scroll.first().offset);
 }
 
 #[test]
@@ -443,7 +445,7 @@ fn a_tap_that_stops_a_glide_still_steps_the_stepper() {
             at_ms: 40,
         },
     ] {
-        page.bind(
+        page.on_input(
             &InputIntent {
                 source: 0,
                 event: InputEvent::Gesture(event),
@@ -490,7 +492,7 @@ fn a_drag_that_stops_a_glide_does_not_step_the_stepper() {
             at_ms: 40,
         },
     ] {
-        page.bind(
+        page.on_input(
             &InputIntent {
                 source: 0,
                 event: InputEvent::Gesture(event),

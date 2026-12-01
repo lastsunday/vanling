@@ -12,7 +12,7 @@ use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
-use crate::shared::snapshot::{AdvancedSnapshot, FrameSnapshot, PageSnapshot, ScrollAreaViewData};
+use crate::shared::snapshot::{AdvancedSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::target::Target;
@@ -22,10 +22,7 @@ use crate::shared::ui::widgets::{
     Segmented, Stepper, Switch, Tabs, carousel, dots, pager,
 };
 
-use super::{Descriptor, Repaint};
-use super::{LocalPage, scroll_of};
-use crate::shared::ui::scroll::REPAINT_MS;
-use crate::shared::ui::scroll::Scroll;
+use super::PageBody;
 
 const PAGER_COUNT: u8 = 3;
 /// A card tall enough for a title, a mark and a detail line, with air around it.
@@ -87,17 +84,17 @@ struct AdvancedState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AdvancedPage {
-    pub(super) scroll: Scroll<1>,
+pub struct AdvancedBody {
     pager: PagerState,
     carousel: CarouselState,
     values: AdvancedState,
 }
 
-impl Default for AdvancedPage {
+pub type AdvancedPage = crate::services::ScrollPage<AdvancedBody, 1>;
+
+impl Default for AdvancedBody {
     fn default() -> Self {
         Self {
-            scroll: scroll_of(Self::view),
             pager: PagerState::new(PAGER_COUNT, 1),
             carousel: CarouselState::new(PAGER_COUNT, 1, DWELL_MS),
             values: AdvancedState {
@@ -109,12 +106,10 @@ impl Default for AdvancedPage {
     }
 }
 
-impl AdvancedPage {
+impl AdvancedBody {
     fn snapshot(&self) -> AdvancedSnapshot {
         let state = self.values;
         AdvancedSnapshot {
-            area: ScrollAreaViewData::of_scroll(&self.scroll),
-            moving: self.scroll.moving(),
             nav: state.nav,
             tab: state.tab,
             segment: state.segment,
@@ -162,9 +157,7 @@ impl AdvancedPage {
     }
 }
 
-impl super::Service for AdvancedPage {}
-
-impl AdvancedPage {
+impl AdvancedBody {
     fn handle(&mut self, intent: GestureIntent) {
         match intent {
             GestureIntent::Tap { tag, value } => self.tap_tag(tag, value),
@@ -181,7 +174,7 @@ impl AdvancedPage {
     }
 }
 
-impl GestureSource for AdvancedPage {
+impl GestureSource for AdvancedBody {
     fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
         let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
             return None;
@@ -205,23 +198,17 @@ impl GestureSource for AdvancedPage {
     }
 }
 
-impl super::LocalPage for AdvancedPage {
-    fn bind(
-        &mut self,
-        op: &InputIntent,
-        _state: &DeviceState,
-        layout: &Layout,
-    ) -> Option<BusinessIntent> {
-        let target = Target::new(layout, &op.event);
-        let claimed = gesture::sample(self as &dyn GestureSource, op, &target);
-        if let Some(intent) = self.scroll.feed(op, layout, claimed) {
-            self.handle(intent);
-        }
+impl PageBody for AdvancedBody {
+    fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        gesture::sample(self, input, target)
+    }
+
+    fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
+        self.handle(intent);
         None
     }
 
     fn remeasure(&mut self, layout: &Layout) {
-        self.scroll.remeasure(layout);
         if let Some(rect) = layout.rect(pager::TAG) {
             self.pager.measure(rect);
         }
@@ -230,27 +217,19 @@ impl super::LocalPage for AdvancedPage {
         }
     }
 
-    fn publish(&self, out: &mut PageSnapshot) {
-        out.advanced = self.snapshot();
+    fn publish(&self, pages: &mut PageSnapshot) {
+        pages.advanced = self.snapshot();
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         declare(snapshot, ui);
     }
 
-    fn descriptor() -> Descriptor {
-        Descriptor::new(Self::view)
-            .with_repaint_ms(REPAINT_MS)
-            .with_repaints(Repaint::PageOrOverlay)
-            .with_scroll()
-    }
-
     fn tick(&mut self, step_ms: u16) {
         self.carousel.tick(step_ms);
     }
 
-    fn on_hide(&mut self) {
-        self.scroll.reset();
+    fn on_leave(&mut self) {
         self.pager.reset();
         self.carousel.reset();
     }
@@ -264,7 +243,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let carousel_cards = cards(lang);
     page::body(ui, |ui| {
         page::title(ui, Msg::AdvancedTitle.bytes(lang));
-        page::scroller(ui, w.area, |ui| {
+        page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
             page::caption(ui, Msg::CapAppBar.bytes(lang), &theme);
             ui.add(
                 AppBar::new(

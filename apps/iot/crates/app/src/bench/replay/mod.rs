@@ -85,7 +85,7 @@ impl PanelBench {
 
     pub fn step(&mut self, manager: &DeviceManager, bus: &IntentBus) {
         let state = manager.state_ref();
-        let view = manager.services().snapshot().network;
+        let view = manager.services().snapshot(state.page()).network;
         self.read_parts(state, &view);
         if self.touches.is_none() {
             let Some((ssid, psk)) = ssid().zip(psk()) else {
@@ -257,7 +257,7 @@ impl PanelBench {
 
     fn walk(&mut self, manager: &DeviceManager, bus: &IntentBus) {
         let state = manager.state_ref();
-        let view = manager.services().snapshot().network;
+        let view = manager.services().snapshot(state.page()).network;
         self.passes = self.passes.saturating_add(1);
         match self.act {
             Act::TapRowUnderLink => {

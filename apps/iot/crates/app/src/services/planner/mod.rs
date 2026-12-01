@@ -5,14 +5,14 @@
 mod tests;
 
 use iot_core::drivers::input::{GestureEvent, InputEvent};
-use iot_core::ui::{Layout, Style, Ui};
+use iot_core::ui::{Style, Ui};
 
 use crate::services::gesture;
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::{DeviceState, MonthDay, TimeOfDay};
 use crate::shared::page::{self, CONTENT_W, OVERLAY};
-use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, PlannerSnapshot, ScrollAreaViewData};
+use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, PlannerSnapshot};
 use crate::shared::ui::fmt;
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::tag::Tag;
@@ -23,13 +23,10 @@ use crate::shared::ui::widgets::{
     Button, Picker, calendar, color_picker, rating, time_picker, wheel,
 };
 
-use super::{Descriptor, Repaint};
-use super::{LocalPage, scroll_of};
-use crate::shared::ui::scroll::{REPAINT_MS, Scroll};
+use super::PageBody;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PlannerPage {
-    pub(crate) scroll: Scroll<1>,
+pub struct PlannerBody {
     /// The inline hour wheel and the finger turning it.
     inline: wheel::Wheel,
     /// The date/time dialog: its card, its wheels and its month grid.
@@ -42,8 +39,6 @@ pub struct PlannerPage {
     /// The committed time, while the wheel may show another hour.
     time: TimeOfDay,
 }
-
-impl super::Service for PlannerPage {}
 
 /// The page's own buttons; every family below names its own slot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,11 +58,12 @@ impl Tag for Action {
     }
 }
 
-impl Default for PlannerPage {
+pub type PlannerPage = crate::services::ScrollPage<PlannerBody, 1>;
+
+impl Default for PlannerBody {
     fn default() -> Self {
         let boot = PlannerSnapshot::default();
         Self {
-            scroll: scroll_of(Self::view),
             inline: wheel::Wheel::new(u16::from(boot.time.hour), 24, true),
             dialog: picker::Dialog::new(
                 OVERLAY,
@@ -90,12 +86,10 @@ impl Default for PlannerPage {
     }
 }
 
-impl PlannerPage {
+impl PlannerBody {
     pub(crate) fn snapshot(&self) -> PlannerSnapshot {
         let picker = self.picker.picker();
         PlannerSnapshot {
-            area: ScrollAreaViewData::of_scroll(&self.scroll),
-            moving: self.scroll.moving(),
             date: self.date,
             time: TimeOfDay {
                 hour: self.inline.index() as u8,
@@ -182,7 +176,7 @@ impl PlannerPage {
 }
 
 /// The page's own cells: the month grid and the star row, whose geometry the family owns.
-impl GestureSource for PlannerPage {
+impl GestureSource for PlannerBody {
     fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
         let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
             return None;
@@ -207,36 +201,27 @@ impl GestureSource for PlannerPage {
     }
 }
 
-impl super::LocalPage for PlannerPage {
-    fn bind(
-        &mut self,
-        op: &InputIntent,
-        _state: &DeviceState,
-        layout: &Layout,
-    ) -> Option<BusinessIntent> {
-        let target = Target::new(layout, &op.event);
-        let claimed = gesture::sample_layers(
+impl PageBody for PlannerBody {
+    fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        gesture::sample_layers(
             &[
                 &self.dialog as &dyn GestureSource,
                 &self.inline,
                 &self.picker,
                 self as &dyn GestureSource,
             ],
-            op,
-            &target,
-        );
-        if let Some(intent) = self.scroll.feed(op, layout, claimed) {
-            self.deliver(intent);
-        }
+            input,
+            target,
+        )
+    }
+
+    fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
+        self.deliver(intent);
         None
     }
 
-    fn remeasure(&mut self, layout: &Layout) {
-        self.scroll.remeasure(layout);
-    }
-
-    fn publish(&self, out: &mut PageSnapshot) {
-        out.planner = self.snapshot();
+    fn publish(&self, pages: &mut PageSnapshot) {
+        pages.planner = self.snapshot();
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
@@ -247,7 +232,7 @@ impl super::LocalPage for PlannerPage {
         let mut time = [0u8; 10];
         page::body(ui, |ui| {
             page::title(ui, Msg::PlannerTitle.bytes(lang));
-            page::scroller(ui, w.area, |ui| {
+            page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
                 page::caption(ui, Msg::CapCalendar.bytes(lang), &theme);
                 pair(
                     ui,
@@ -302,20 +287,12 @@ impl super::LocalPage for PlannerPage {
         w.dialog.declare(ui, OVERLAY, snapshot.lang);
     }
 
-    fn descriptor() -> Descriptor {
-        Descriptor::new(Self::view)
-            .with_repaint_ms(REPAINT_MS)
-            .with_repaints(Repaint::PageOrOverlay)
-            .with_scroll()
-    }
-
     fn tick(&mut self, step_ms: u16) {
         self.inline.tick(step_ms);
         self.dialog.tick(step_ms);
     }
 
-    fn on_hide(&mut self) {
-        self.scroll.reset();
+    fn on_leave(&mut self) {
         self.picker.cancel();
         self.inline.cancel();
         self.dialog.cancel();

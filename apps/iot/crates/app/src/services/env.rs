@@ -13,7 +13,7 @@ pub struct EnvPage;
 impl super::Service for EnvPage {}
 
 impl super::LocalPage for EnvPage {
-    fn bind(
+    fn on_input(
         &mut self,
         _op: &InputIntent,
         _state: &DeviceState,
@@ -26,7 +26,7 @@ impl super::LocalPage for EnvPage {
         page::body(ui, |ui| page::title(ui, Msg::EnvTitle.bytes(snapshot.lang)));
     }
 
-    fn descriptor() -> super::Descriptor {
-        super::Descriptor::new(Self::view).with_repaints(super::Repaint::Overlay)
+    fn descriptor() -> super::PageDescriptor {
+        super::PageDescriptor::new(Self::view).with_repaints(super::Repaint::Overlay)
     }
 }

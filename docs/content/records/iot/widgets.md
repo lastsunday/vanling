@@ -378,3 +378,27 @@ custom 槽用量：`Extended` 6 个（键盘/键格、表格、图表、仪表�
 | 镜像 | S3 **1,951,072 / 6,291,456 B**（31.01%）；C6 **1,744,816 / 6,291,456 B**（27.73%） |
 | S3 主栈 | `nm`：`_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd25b8 = 94,552 B`，扣掉 57,344 B 底座余 **37,208 B**；串口 `main stack 94552 B`，本次启动峰值 **39,192 B** |
 | 烧录 | S3 `/dev/cu.usbmodem1442301`、C6 `/dev/cu.usbmodem14201`（显式 `IOT_PORT`）各烧一次，两边串口都印 `this boot is healthy` |
+
+## 页面与滚动重组：`PageBody` / `ScrollPage` / 一张 `ScrollFrame`（2026-12-01）
+
+- **问题**：十个滚动页各自把 `scroll: Scroll<N>`、`publish` 里的区域拷贝、`area`/`moving` 快照字段和 `LocalPage` 成员写了一遍；每页记录都存一份滚动视图，`PageSnapshot::scroll(page)` 再按页挑回来，`FrameSnapshot::animating()` 也按页重复。页面词汇同时把 `Descriptor`、`bind`、`on_show`/`on_hide` 与业务动词混在一起。
+- **规则**：滚动页的无滚动一半是 `PageBody`（`view`/`publish`/`claim`/`handle`/`remeasure`/`tick`/`on_enter`/`on_leave`），`ScrollPage<B, N>` 只多持 `B` 与 `Scroll<N>`：`on_input` 先 `B::claim`、再 `Scroll::feed`、盒子留下的意图回 `B::handle`；`on_leave` 先归零滚动再转给 body。整帧只带一张 `ScrollFrame`（`PageSnapshot.scroll`），由 `Services::snapshot(page)` 的 `scroll_frame(page)` 从当前页宿主取一次；页记录不再各存 `area`/`moving`。
+- **落地**：
+  - 词汇：`Descriptor` → `PageDescriptor`，`LocalPage::bind` → `on_input`，`on_show`/`on_hide` → `on_enter`/`on_leave`，`publish(out)` → `publish(pages)`；页面别名保留 `FeedbackPage` 等公开名。
+  - 八个单区页（menu/widgets/data/extended/advanced/feedback/records/planner）迁到 `ScrollPage<PageBody, 1>`；`text`/`list` 仍自持宿主，但各写 `frame()` 补齐 `ScrollFrame`（text 带 header/gutter，list 无 thumb）。
+  - `ScrollFrame::{of,new,views,first,settled}`；默认 `count = MAX_SCROLL_AREAS`，构造期读 `first()` 不会越界。`shift()`、`PageSnapshot::settled()` 与 `FrameSnapshot::animating()` 改成读这一张帧；`animating` 只额外看 `widgets.spinning`、`advanced.autoplay`、`planner.dialog.moving`。
+  - 测试与边界：`layout_of`/`layout_at` 泛化到 `ScrollPage<B, N>`；`module_boundaries` 允许页内 `crate::services::{ScrollPage, PageBody}` 并识别 `impl PageBody`；示例页空 `apply` 断言同时接受 body 形态。
+- **不变**：38 行黄金图与两条 `Planner` 指纹不变。
+
+### 实测（2026-12-01）
+
+| 项 | 结果 |
+| --- | --- |
+| host 测试 | `moon run iot:test`：app **713 passed**，0 failed |
+| 工具测试 | `cargo test -p iot-tool --no-default-features`：**53 passed**（`module_boundaries` **39**、`page_table` **4**） |
+| 格式 / lint | `cargo fmt --all -- --check`（根与 `apps/iot`）无输出；`cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` 通过 |
+| 目标检查 | `moon run iot:check-host` / `check-c6` / `check-s3` 全部通过 |
+| 黄金图 | 未重录：38 行像素与两条 `Planner` 指纹不变 |
+| 镜像 | S3 **1,951,360 / 6,291,456 B**（31.02%）；C6 **1,749,120 / 6,291,456 B**（27.80%） |
+| S3 主栈 | `nm`：`_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`，扣掉 57,344 B 底座余 **34,776 B**；串口 `main stack 92120 B`，本次启动峰值 **38,024 B** |
+| 烧录 | S3 `/dev/cu.usbmodem1442301`（watchdog reset）与 C6 `/dev/cu.usbmodem14201`（hard reset）各烧一次；两边串口都印 `this boot is healthy` |

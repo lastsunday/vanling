@@ -248,7 +248,7 @@ mod tests {
     use super::*;
     use crate::services::{Services, descriptor};
     use crate::shared::route::PageId;
-    use crate::shared::snapshot::{PageSnapshot, ScrollAreaViewData, TEXT_AREAS, TextSnapshot};
+    use crate::shared::snapshot::{PageSnapshot, ScrollAreaViewData, ScrollFrame, TEXT_AREAS};
     use crate::shared::ui::theme::Theme;
     use alloc::vec;
     use iot_core::light::{Rgb, rgb565};
@@ -297,11 +297,7 @@ mod tests {
         FrameSnapshot {
             page: PageId::Text,
             pages: PageSnapshot {
-                text: TextSnapshot {
-                    areas,
-                    moving: true,
-                    ..TextSnapshot::default()
-                },
+                scroll: ScrollFrame::new(&areas, true),
                 ..PageSnapshot::default()
             },
             ..FrameSnapshot::default()
@@ -316,7 +312,7 @@ mod tests {
     }
 
     fn shift(deltas: [i16; TEXT_AREAS]) -> ScrollShift {
-        ScrollShift::new(&two(10).pages.text.areas, &deltas)
+        ScrollShift::new(two(10).pages.scroll.views(), &deltas)
     }
 
     fn pixel(frame: &[u8], x: usize, y: usize) -> u16 {
@@ -605,7 +601,7 @@ mod tests {
     fn a_fling_ending_with_no_offset_change_ships_nothing() {
         let before = two(10);
         let mut after = two(10);
-        after.pages.text.moving = false;
+        after.pages.scroll.moving = false;
         let shift = descriptor(PageId::Text)
             .scroll_shift(&before, &after)
             .expect("a no-op scroll frame");
@@ -703,12 +699,12 @@ mod tests {
 
     #[test]
     fn a_scroll_ships_every_row_the_panel_cannot_move_itself() {
-        let base = Services::default().snapshot();
+        let base = Services::default().snapshot(PageId::Text);
         let frame_at = |left: i16, right: i16| {
             let mut pages = base;
-            pages.text.areas[0].offset = left;
-            pages.text.areas[1].offset = right;
-            pages.text.moving = true;
+            pages.scroll.areas[0].offset = left;
+            pages.scroll.areas[1].offset = right;
+            pages.scroll.moving = true;
             FrameSnapshot {
                 page: PageId::Text,
                 pages,

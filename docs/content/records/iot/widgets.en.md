@@ -379,3 +379,27 @@ The peak is higher than the previous record's 15,016 B: `Scroller::measured` run
 | Images | S3 **1,951,072 / 6,291,456 B** (31.01%); C6 **1,744,816 / 6,291,456 B** (27.73%) |
 | S3 main stack | `nm`: `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd25b8 = 94,552 B`, **37,208 B** left above the 57,344 B floor; serial `main stack 94552 B`, this boot's peak **39,192 B** |
 | Flashing | One write each to S3 `/dev/cu.usbmodem1442301` and C6 `/dev/cu.usbmodem14201` (explicit `IOT_PORT`); both serial logs print `this boot is healthy` |
+
+## Page/scroll refactor: `PageBody` / `ScrollPage` / one `ScrollFrame` (2026-12-01)
+
+- **Problem**: the ten scrolling pages each wrote out `scroll: Scroll<N>`, a copy of their regions in `publish`, `area`/`moving` snapshot fields and the `LocalPage` members; every page record held its own scroll view, `PageSnapshot::scroll(page)` picked it back out per page, and `FrameSnapshot::animating()` repeated the page match. Page vocabulary also mixed `Descriptor`, `bind`, `on_show`/`on_hide` with business verbs.
+- **Rule**: the scroll-free half of a scrolling page is `PageBody` (`view`/`publish`/`claim`/`handle`/`remeasure`/`tick`/`on_enter`/`on_leave`), and `ScrollPage<B, N>` adds only `B` and `Scroll<N>`: `on_input` asks `B::claim`, hands the rest to `Scroll::feed`, and returns the box's leftover intent to `B::handle`; `on_leave` resets the scroll before forwarding to the body. A frame carries one `ScrollFrame` (`PageSnapshot.scroll`), filled once by `Services::snapshot(page)`'s `scroll_frame(page)` from the shown page's host; page records no longer keep `area`/`moving`.
+- **How it landed**:
+  - Vocabulary: `Descriptor` → `PageDescriptor`, `LocalPage::bind` → `on_input`, `on_show`/`on_hide` → `on_enter`/`on_leave`, `publish(out)` → `publish(pages)`; page aliases keep their public names such as `FeedbackPage`.
+  - The eight single-region pages (menu/widgets/data/extended/advanced/feedback/records/planner) move to `ScrollPage<PageBody, 1>`; `text`/`list` keep their own hosts but each writes `frame()` to fill the `ScrollFrame` (text with header/gutter, list with no thumb).
+  - `ScrollFrame::{of,new,views,first,settled}`; the default `count` is `MAX_SCROLL_AREAS`, so reading `first()` during construction cannot go out of bounds. `shift()`, `PageSnapshot::settled()` and `FrameSnapshot::animating()` read that one frame; `animating` only adds `widgets.spinning`, `advanced.autoplay` and `planner.dialog.moving`.
+  - Tests and boundaries: `layout_of`/`layout_at` are generic over `ScrollPage<B, N>`; `module_boundaries` allows a page's `crate::services::{ScrollPage, PageBody}` and accepts `impl PageBody`; the empty-`apply` demo guard accepts the body shape too.
+- **Unchanged**: the 38 golden rows and both `Planner` fingerprints.
+
+### Measurements (2026-12-01)
+
+| Item | Result |
+| --- | --- |
+| Host tests | `moon run iot:test`: app **713 passed**, 0 failed |
+| Tool tests | `cargo test -p iot-tool --no-default-features`: **53 passed** (`module_boundaries` **39**, `page_table` **4**) |
+| Format / lint | `cargo fmt --all -- --check` (root and `apps/iot`) silent; `cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` clean |
+| Target checks | `moon run iot:check-host` / `check-c6` / `check-s3` all pass |
+| Golden | Not re-recorded: the 38 rows and both `Planner` fingerprints are unchanged |
+| Images | S3 **1,951,360 / 6,291,456 B** (31.02%); C6 **1,749,120 / 6,291,456 B** (27.80%) |
+| S3 main stack | `nm`: `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`, **34,776 B** left above the 57,344 B floor; serial `main stack 92120 B`, this boot's peak **38,024 B** |
+| Flashing | One write each to S3 `/dev/cu.usbmodem1442301` (watchdog reset) and C6 `/dev/cu.usbmodem14201` (hard reset); both serial logs print `this boot is healthy` |

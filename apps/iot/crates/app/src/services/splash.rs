@@ -15,7 +15,7 @@ pub struct SplashPage;
 impl super::Service for SplashPage {}
 
 impl super::LocalPage for SplashPage {
-    fn bind(
+    fn on_input(
         &mut self,
         op: &InputIntent,
         _state: &DeviceState,
@@ -48,7 +48,7 @@ impl super::LocalPage for SplashPage {
         );
     }
 
-    fn descriptor() -> super::Descriptor {
-        super::Descriptor::new(Self::view)
+    fn descriptor() -> super::PageDescriptor {
+        super::PageDescriptor::new(Self::view)
     }
 }

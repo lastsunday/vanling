@@ -431,7 +431,12 @@ fn a_service_does_not_import_another_service() {
                 .take_while(|ch| ch.is_ascii_alphanumeric() || *ch == '_')
                 .collect();
             assert!(
-                other.is_empty() || other == name || other == "scrolls" || other == "gesture",
+                other.is_empty()
+                    || other == name
+                    || matches!(
+                        other.as_str(),
+                        "scrolls" | "gesture" | "ScrollPage" | "PageBody"
+                    ),
                 "{} reaches crate::services::{other}; a service's directory is its own slice",
                 path.display()
             );
@@ -463,7 +468,10 @@ fn every_service_module_is_a_page_or_a_service() {
             continue;
         }
         assert!(
-            text.contains("impl super::LocalPage for") || text.contains("impl super::Service for"),
+            text.contains("impl super::LocalPage for")
+                || text.contains("impl super::Service for")
+                || text.contains("impl PageBody for")
+                || text.contains("impl super::PageBody for"),
             "{} is neither a page nor a service",
             path.display()
         );
@@ -601,7 +609,8 @@ fn the_board_reports_contacts_and_the_product_names_gestures() {
     );
 }
 
-/// The Menu's demo pages are UI examples: their verbs settle in `bind`, and `apply` is empty.
+/// The Menu's demo pages are UI examples: their verbs settle in the input path, and nothing
+/// they declare runs the device.
 #[test]
 fn the_section_ui_demos_leave_apply_empty() {
     const DEMOS: [&str; 9] = [
@@ -612,9 +621,14 @@ fn the_section_ui_demos_leave_apply_empty() {
             continue;
         }
         let text = without_comments(&without_tests(&text));
-        let start = text
-            .find("impl super::Service for")
-            .unwrap_or_else(|| panic!("{} declares a Service", path.display()));
+        let Some(start) = text.find("impl super::Service for") else {
+            assert!(
+                text.contains("impl PageBody for") || text.contains("impl super::PageBody for"),
+                "{} is a demo with neither a body nor an empty service",
+                path.display()
+            );
+            continue;
+        };
         let end = start + item_end(&text[start..]).expect("an impl has a body");
         let body = &text[start..end];
         let open = body.find('{').expect("an impl has a body");

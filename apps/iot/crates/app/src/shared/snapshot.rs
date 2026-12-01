@@ -153,13 +153,6 @@ pub struct ScrollAreaViewData {
 }
 
 impl ScrollAreaViewData {
-    /// The plain box a page draws: no header, the gutter beside it, a thumb only when the
-    /// content outgrows the box and the page asked for one.
-    /// A page's own box, as its declaration laid it out.
-    pub fn of_scroll<const N: usize>(scroll: &crate::shared::ui::scroll::Scroll<N>) -> Self {
-        Self::of(scroll.area(), scroll.config().bar)
-    }
-
     pub fn of(area: iot_core::ui::ScrollInfo, bar: bool) -> Self {
         let max = area.max();
         Self {
@@ -192,8 +185,8 @@ pub fn shift(prev: &FrameSnapshot, next: &FrameSnapshot) -> Option<ScrollShift> 
     if prev.page != next.page || prev.pages.settled() != next.pages.settled() {
         return None;
     }
-    let (before, was_moving) = prev.pages.scroll(prev.page);
-    let (after, is_moving) = next.pages.scroll(next.page);
+    let before = prev.pages.scroll.views();
+    let after = next.pages.scroll.views();
     if before.len() != after.len() || after.is_empty() {
         return None;
     }
@@ -205,10 +198,69 @@ pub fn shift(prev: &FrameSnapshot, next: &FrameSnapshot) -> Option<ScrollShift> 
         }
         shift[slot] = after[slot].offset.wrapping_sub(before[slot].offset);
     }
-    if !(was_moving && !is_moving) && shift[..count].iter().all(|&delta| delta == 0) {
+    let stopped = prev.pages.scroll.moving && !next.pages.scroll.moving;
+    if !stopped && shift[..count].iter().all(|&delta| delta == 0) {
         return None;
     }
-    Some(ScrollShift::new(&after[..count], &shift[..count]))
+    Some(ScrollShift::new(after, &shift[..count]))
+}
+
+/// The shown page's regions in one frame: where each one shows, how far it can go, and whether
+/// one is still gliding. `Services::snapshot` fills it from the page it draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ScrollFrame {
+    pub areas: [ScrollAreaViewData; MAX_SCROLL_AREAS],
+    pub moving: bool,
+    pub count: u8,
+}
+
+impl Default for ScrollFrame {
+    fn default() -> Self {
+        Self {
+            areas: [ScrollAreaViewData::default(); MAX_SCROLL_AREAS],
+            moving: false,
+            // A declaration drawn before a page measured its regions still reads one slot per
+            // region; the default must not be shorter than the widest page.
+            count: MAX_SCROLL_AREAS as u8,
+        }
+    }
+}
+
+impl ScrollFrame {
+    /// One page's regions, from the `Scroll` host a [`ScrollPage`](crate::services::ScrollPage)
+    /// owns.
+    pub fn of<const N: usize>(scroll: &crate::shared::ui::scroll::Scroll<N>) -> Self {
+        let bar = scroll.config().bar;
+        let views = scroll.areas().map(|area| ScrollAreaViewData::of(area, bar));
+        Self::new(&views, scroll.moving())
+    }
+
+    pub fn new(views: &[ScrollAreaViewData], moving: bool) -> Self {
+        let mut frame = Self::default();
+        let count = views.len().min(MAX_SCROLL_AREAS);
+        frame.areas[..count].copy_from_slice(&views[..count]);
+        frame.count = count as u8;
+        frame.moving = moving;
+        frame
+    }
+
+    pub fn views(&self) -> &[ScrollAreaViewData] {
+        &self.areas[..usize::from(self.count)]
+    }
+
+    /// The first region: the box a page with one scroll host draws.
+    pub fn first(&self) -> ScrollAreaViewData {
+        self.areas[0]
+    }
+
+    fn settled(self) -> Self {
+        let mut out = self;
+        for area in &mut out.areas {
+            area.offset = 0;
+        }
+        out.moving = false;
+        out
+    }
 }
 
 impl ScrollShift {
@@ -230,11 +282,10 @@ impl ScrollShift {
     }
 }
 
-/// What the Text page publishes: one view per region, the run pre-broken into lines, the
-/// glyph rows' widths, and whether a glide is in flight.
+/// What the Text page publishes: the run pre-broken into lines, the glyph rows' widths, and
+/// the coverage reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TextSnapshot {
-    pub areas: [ScrollAreaViewData; TEXT_AREAS],
     pub lines: [TextLine; TEXT_LINES],
     pub line_count: u8,
     pub rows: [u16; TEXT_ROWS],
@@ -242,22 +293,12 @@ pub struct TextSnapshot {
     /// every printable ASCII code is present. Computed once, because the face never changes.
     pub missing: u16,
     pub ascii: bool,
-    pub moving: bool,
 }
 
-/// What the Menu publishes: its one scroll view and whether a glide is in flight.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct MenuSnapshot {
-    pub area: ScrollAreaViewData,
-    pub moving: bool,
-}
-
-/// What the Widgets page publishes: its scroll view, the controls' values, and the phase of the
-/// spinner the page owns.
+/// What the Widgets page publishes: the controls' values and the phase of the spinner the page
+/// owns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WidgetsSnapshot {
-    pub area: ScrollAreaViewData,
-    pub moving: bool,
     pub spinning: bool,
     /// Bits for the buttons and chips the page keeps selected: filled, outlined, bare, chip A,
     /// chip B.
@@ -276,12 +317,10 @@ pub struct WidgetsSnapshot {
     pub text: Text<FIELD_BYTES>,
 }
 
-/// What the Advanced page publishes: its scroll view, the navigation and composed picks, and
-/// the pager's index plus the live drag the finger is making.
+/// What the Advanced page publishes: the navigation and composed picks, and the pager's index
+/// plus the live drag the finger is making.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AdvancedSnapshot {
-    pub area: ScrollAreaViewData,
-    pub moving: bool,
     pub nav: u8,
     pub tab: u8,
     pub segment: u8,
@@ -304,8 +343,6 @@ pub struct AdvancedSnapshot {
 /// the colour the picker holds, and the picker dialog when one is up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlannerSnapshot {
-    pub area: ScrollAreaViewData,
-    pub moving: bool,
     pub date: MonthDay,
     pub time: TimeOfDay,
     pub rating: u8,
@@ -320,8 +357,6 @@ pub struct PlannerSnapshot {
 impl Default for PlannerSnapshot {
     fn default() -> Self {
         Self {
-            area: ScrollAreaViewData::default(),
-            moving: false,
             date: MonthDay {
                 year: 2026,
                 month: 11,
@@ -354,8 +389,6 @@ pub use crate::shared::ui::widgets::picker::{PickerOpen, PickerViewData};
 /// finger picked, plus the reorder list's order and its lifted row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RecordsSnapshot {
-    pub area: ScrollAreaViewData,
-    pub moving: bool,
     pub tree: Option<u8>,
     pub entry: Option<u8>,
     pub cell: Option<u16>,
@@ -368,8 +401,6 @@ pub struct RecordsSnapshot {
 impl Default for RecordsSnapshot {
     fn default() -> Self {
         Self {
-            area: ScrollAreaViewData::default(),
-            moving: false,
             tree: None,
             entry: None,
             cell: None,
@@ -384,8 +415,6 @@ impl Default for RecordsSnapshot {
 /// What the Feedback page publishes: the three notices the finger can take down or raise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FeedbackSnapshot {
-    pub area: ScrollAreaViewData,
-    pub moving: bool,
     pub banner: bool,
     pub toast: bool,
     pub skeleton: bool,
@@ -395,8 +424,6 @@ pub struct FeedbackSnapshot {
 /// What the Extended page publishes: the field draft, the chips, and the keypad's last key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ExtendedSnapshot {
-    pub area: ScrollAreaViewData,
-    pub moving: bool,
     pub focus: bool,
     pub chips: u8,
     pub form_error: bool,
@@ -408,8 +435,6 @@ pub struct ExtendedSnapshot {
 /// What the Data page publishes: the marks' picks, the row that slid, and the overlay latches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DataSnapshot {
-    pub area: ScrollAreaViewData,
-    pub moving: bool,
     pub table: Option<u8>,
     pub bar: Option<u8>,
     pub gauge: u8,
@@ -427,8 +452,6 @@ pub struct DataSnapshot {
 /// What the List page publishes: the feed's two edges and the row under the finger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ListSnapshot {
-    pub area: ScrollAreaViewData,
-    pub moving: bool,
     pub rows: u16,
     /// The stub data the painter rebuilds its rows from: the loaded prefix and the deletions.
     pub loaded: u16,
@@ -444,8 +467,9 @@ pub struct ListSnapshot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PageSnapshot {
     pub network: NetworkView,
+    /// The shown page's regions, chosen by `Services::snapshot`.
+    pub scroll: ScrollFrame,
     pub text: TextSnapshot,
-    pub menu: MenuSnapshot,
     pub widgets: WidgetsSnapshot,
     pub advanced: AdvancedSnapshot,
     pub feedback: FeedbackSnapshot,
@@ -457,72 +481,13 @@ pub struct PageSnapshot {
 }
 
 impl PageSnapshot {
-    /// The page's scroll boxes and whether one is still gliding: the only pair a frame that
-    /// merely scrolled may differ in. A page keeps its own box count, so `Text` is two.
-    pub fn scroll(&self, page: PageId) -> (&[ScrollAreaViewData], bool) {
-        match page {
-            PageId::Text => (&self.text.areas, self.text.moving),
-            PageId::Menu => (core::slice::from_ref(&self.menu.area), self.menu.moving),
-            PageId::Widgets => (
-                core::slice::from_ref(&self.widgets.area),
-                self.widgets.moving,
-            ),
-            PageId::Advanced => (
-                core::slice::from_ref(&self.advanced.area),
-                self.advanced.moving,
-            ),
-            PageId::Feedback => (
-                core::slice::from_ref(&self.feedback.area),
-                self.feedback.moving,
-            ),
-            PageId::Extended => (
-                core::slice::from_ref(&self.extended.area),
-                self.extended.moving,
-            ),
-            PageId::Data => (core::slice::from_ref(&self.data.area), self.data.moving),
-            PageId::Planner => (
-                core::slice::from_ref(&self.planner.area),
-                self.planner.moving,
-            ),
-            PageId::Records => (
-                core::slice::from_ref(&self.records.area),
-                self.records.moving,
-            ),
-            PageId::List => (core::slice::from_ref(&self.list.area), self.list.moving),
-            _ => (&[], false),
-        }
-    }
-
     /// The same records with every offset zeroed and every glide flag cleared, so two frames
     /// that compare equal here differ only in where their boxes are scrolled to.
     pub fn settled(&self) -> Self {
         let mut out = *self;
-        out.text.areas = out.text.areas.map(settled_area);
-        out.text.moving = false;
-        out.menu.area = settled_area(out.menu.area);
-        out.menu.moving = false;
-        out.widgets.area = settled_area(out.widgets.area);
-        out.widgets.moving = false;
-        out.advanced.area = settled_area(out.advanced.area);
-        out.advanced.moving = false;
-        out.feedback.area = settled_area(out.feedback.area);
-        out.feedback.moving = false;
-        out.extended.area = settled_area(out.extended.area);
-        out.extended.moving = false;
-        out.data.area = settled_area(out.data.area);
-        out.data.moving = false;
-        out.planner.area = settled_area(out.planner.area);
-        out.planner.moving = false;
-        out.records.area = settled_area(out.records.area);
-        out.records.moving = false;
-        out.list.area = settled_area(out.list.area);
-        out.list.moving = false;
+        out.scroll = out.scroll.settled();
         out
     }
-}
-
-fn settled_area(area: ScrollAreaViewData) -> ScrollAreaViewData {
-    ScrollAreaViewData { offset: 0, ..area }
 }
 
 /// One frame's drawing data, extracted from the state so a renderer holds no reference into
@@ -561,18 +526,12 @@ impl FrameSnapshot {
     /// Whether the shown page has motion of its own to advance, which keeps the loop awake
     /// between snapshots.
     pub fn animating(&self) -> bool {
-        match self.page {
-            PageId::Text => self.pages.text.moving,
-            PageId::Menu => self.pages.menu.moving,
-            PageId::Widgets => self.pages.widgets.moving || self.pages.widgets.spinning,
-            PageId::Advanced => self.pages.advanced.moving || self.pages.advanced.autoplay,
-            PageId::Feedback => self.pages.feedback.moving,
-            PageId::Extended => self.pages.extended.moving,
-            PageId::Data => self.pages.data.moving,
-            PageId::Planner => self.pages.planner.moving || self.pages.planner.dialog.moving,
-            PageId::Records => self.pages.records.moving,
-            PageId::List => self.pages.list.moving,
-            _ => false,
-        }
+        self.pages.scroll.moving
+            || match self.page {
+                PageId::Widgets => self.pages.widgets.spinning,
+                PageId::Advanced => self.pages.advanced.autoplay,
+                PageId::Planner => self.pages.planner.dialog.moving,
+                _ => false,
+            }
     }
 }

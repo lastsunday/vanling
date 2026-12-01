@@ -41,7 +41,7 @@ pub async fn run_loop(
         schedule.tick(manager, wall_ms);
         let active = renderers.tick(
             manager.state_ref(),
-            manager.services().snapshot(),
+            manager.services().snapshot(manager.state_ref().page()),
             manager.demand(),
             pacing.frame_ms(),
         ) || manager.notice_active();

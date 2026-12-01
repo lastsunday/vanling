@@ -22,7 +22,7 @@ use crate::shared::ui::widgets::Slider;
 use crate::shared::ui::widgets::segmented::Segmented;
 use crate::shared::ui::widgets::slider::pct_at;
 
-use super::{Descriptor, Repaint};
+use super::{PageDescriptor, Repaint};
 
 const CONTENT_W: i16 = PANEL_COLUMNS as i16 - page::MARGIN;
 const GAP: i16 = 6;
@@ -113,7 +113,7 @@ impl super::Service for LightingPage {
 }
 
 impl super::LocalPage for LightingPage {
-    fn bind(
+    fn on_input(
         &mut self,
         op: &InputIntent,
         _state: &DeviceState,
@@ -159,8 +159,8 @@ impl super::LocalPage for LightingPage {
         declare(snapshot, ui);
     }
 
-    fn descriptor() -> Descriptor {
-        Descriptor::new(Self::view).with_repaints(Repaint::Page)
+    fn descriptor() -> PageDescriptor {
+        PageDescriptor::new(Self::view).with_repaints(Repaint::Page)
     }
 }
 

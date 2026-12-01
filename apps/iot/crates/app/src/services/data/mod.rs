@@ -13,7 +13,7 @@ use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W, OVERLAY};
-use crate::shared::snapshot::{DataSnapshot, FrameSnapshot, PageSnapshot, ScrollAreaViewData};
+use crate::shared::snapshot::{DataSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::target::Target;
@@ -23,10 +23,7 @@ use crate::shared::ui::widgets::{
     Table, chart, dialog, gauge, popup_menu, sheet, table,
 };
 
-use super::{Descriptor, Repaint};
-use super::{LocalPage, scroll_of};
-use crate::shared::ui::scroll::REPAINT_MS;
-use crate::shared::ui::scroll::Scroll;
+use super::PageBody;
 
 const TABLE_H: i16 = table::HEADER_H + 4 * table::ROW_H;
 const CHART_H: i16 = page::TOUCH * 2;
@@ -102,8 +99,7 @@ struct DataState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DataPage {
-    pub(super) scroll: Scroll<1>,
+pub struct DataBody {
     /// The trigger's bottom edge in panel pixels, taken when the menu opens.
     anchor: i16,
     /// The trigger's box, measured by the framework: the anchor is read off it in `apply`.
@@ -112,10 +108,11 @@ pub struct DataPage {
     values: DataState,
 }
 
-impl Default for DataPage {
+pub type DataPage = crate::services::ScrollPage<DataBody, 1>;
+
+impl Default for DataBody {
     fn default() -> Self {
         Self {
-            scroll: scroll_of(Self::view),
             anchor: 0,
             trigger: None,
             reveal: Reveal::default(),
@@ -127,7 +124,7 @@ impl Default for DataPage {
     }
 }
 
-impl DataPage {
+impl DataBody {
     /// The trigger's bottom edge in panel pixels, so the menu hangs under it.
     fn menu_anchor(&self) -> i16 {
         self.anchor
@@ -136,8 +133,6 @@ impl DataPage {
     fn snapshot(&self) -> DataSnapshot {
         let state = self.values;
         DataSnapshot {
-            area: ScrollAreaViewData::of_scroll(&self.scroll),
-            moving: self.scroll.moving(),
             table: state.table,
             bar: state.bar,
             gauge: state.gauge,
@@ -206,9 +201,7 @@ impl DataPage {
     }
 }
 
-impl super::Service for DataPage {}
-
-impl DataPage {
+impl DataBody {
     fn handle(&mut self, intent: GestureIntent) {
         match intent {
             GestureIntent::Tap { tag, value } => {
@@ -229,7 +222,7 @@ impl DataPage {
     }
 }
 
-impl GestureSource for DataPage {
+impl GestureSource for DataBody {
     fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
         let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
             return None;
@@ -258,43 +251,29 @@ impl GestureSource for DataPage {
     }
 }
 
-impl super::LocalPage for DataPage {
-    fn bind(
-        &mut self,
-        op: &InputIntent,
-        _state: &DeviceState,
-        layout: &Layout,
-    ) -> Option<BusinessIntent> {
-        let target = Target::new(layout, &op.event);
-        let claimed = gesture::sample(self as &dyn GestureSource, op, &target);
-        if let Some(intent) = self.scroll.feed(op, layout, claimed) {
-            self.handle(intent);
-        }
+impl PageBody for DataBody {
+    fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        gesture::sample(self, input, target)
+    }
+
+    fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
+        self.handle(intent);
         None
     }
 
     fn remeasure(&mut self, layout: &Layout) {
-        self.scroll.remeasure(layout);
         self.trigger = layout.rect(Action::MenuOpen.tag());
     }
 
-    fn publish(&self, out: &mut PageSnapshot) {
-        out.data = self.snapshot();
+    fn publish(&self, pages: &mut PageSnapshot) {
+        pages.data = self.snapshot();
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         declare(snapshot, ui);
     }
 
-    fn descriptor() -> Descriptor {
-        Descriptor::new(Self::view)
-            .with_repaint_ms(REPAINT_MS)
-            .with_repaints(Repaint::PageOrOverlay)
-            .with_scroll()
-    }
-
-    fn on_hide(&mut self) {
-        self.scroll.reset();
+    fn on_leave(&mut self) {
         self.close_overlays();
     }
 }
@@ -305,7 +284,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let theme = *Theme::of(snapshot.theme);
     page::body(ui, |ui| {
         page::title(ui, Msg::DataTitle.bytes(lang));
-        page::scroller(ui, w.area, |ui| {
+        page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
             page::caption(ui, Msg::CapTable.bytes(lang), &theme);
             ui.custom(
                 Style::new()

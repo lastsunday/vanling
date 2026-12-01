@@ -112,7 +112,7 @@ fn the_overlay_is_a_touch_target_while_it_is_up() {
             at_ms: 40,
         },
     ] {
-        page.bind(
+        page.on_input(
             &InputIntent {
                 source: 0,
                 event: InputEvent::Gesture(event),
@@ -131,6 +131,7 @@ fn a_scroll_frame_moves_only_the_page() {
     let before = FrameSnapshot {
         page: PageId::Feedback,
         pages: PageSnapshot {
+            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
             feedback: page.snapshot(),
             ..PageSnapshot::default()
         },
@@ -140,14 +141,15 @@ fn a_scroll_frame_moves_only_the_page() {
     let after = FrameSnapshot {
         page: PageId::Feedback,
         pages: PageSnapshot {
+            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
             feedback: page.snapshot(),
             ..PageSnapshot::default()
         },
         ..FrameSnapshot::default()
     };
-    assert!(after.pages.feedback.area.offset > 0);
+    assert!(after.pages.scroll.first().offset > 0);
     let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
-    assert_eq!(shift.shifts()[0], after.pages.feedback.area.offset);
+    assert_eq!(shift.shifts()[0], after.pages.scroll.first().offset);
 }
 
 fn tap_pixels(page: &mut FeedbackPage, x: u16, y: u16) {
@@ -162,7 +164,7 @@ fn tap_pixels(page: &mut FeedbackPage, x: u16, y: u16) {
             at_ms: 40,
         },
     ] {
-        page.bind(
+        page.on_input(
             &InputIntent {
                 source: 0,
                 event: InputEvent::Gesture(event),

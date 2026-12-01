@@ -11,10 +11,9 @@ use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent, WidgetsAction};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
-use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, ScrollAreaViewData, WidgetsSnapshot};
+use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, WidgetsSnapshot};
 use crate::shared::ui::keyboard;
 use crate::shared::ui::keyboard::FIELD_BYTES;
-use crate::shared::ui::scroll::Scroll;
 use crate::shared::ui::slot::Slot;
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::state::State;
@@ -26,10 +25,8 @@ use crate::shared::ui::widgets::{
     Radio, Select, Slider, Spinner, Switch, TextField, Tone, Tooltip, Variant, slider,
 };
 
-use super::{Descriptor, Repaint};
-use super::{LocalPage, scroll_of};
+use super::PageBody;
 use crate::services::gesture;
-use crate::shared::ui::scroll::REPAINT_MS;
 
 /// The gallery's column is the page's own; these are the gaps between its tiles.
 const GAP: i16 = 6;
@@ -60,8 +57,7 @@ struct WidgetsState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WidgetsPage {
-    pub(super) scroll: Scroll<1>,
+pub struct WidgetsBody {
     /// The slider's track, from the frame the finger is on: `apply` has no geometry.
     track: Option<iot_core::ui::Rect>,
     values: WidgetsState,
@@ -69,10 +65,11 @@ pub struct WidgetsPage {
     spin_ms: u16,
 }
 
-impl Default for WidgetsPage {
+pub type WidgetsPage = crate::services::ScrollPage<WidgetsBody, 1>;
+
+impl Default for WidgetsBody {
     fn default() -> Self {
         Self {
-            scroll: scroll_of(Self::view),
             track: None,
             values: WidgetsState {
                 slider: 60,
@@ -84,12 +81,10 @@ impl Default for WidgetsPage {
     }
 }
 
-impl WidgetsPage {
+impl WidgetsBody {
     fn snapshot(&self) -> WidgetsSnapshot {
         let state = self.values;
         WidgetsSnapshot {
-            area: ScrollAreaViewData::of_scroll(&self.scroll),
-            moving: self.scroll.moving(),
             spinning: state.spinning,
             selected: state.selected,
             switch: state.switch,
@@ -127,9 +122,7 @@ impl WidgetsPage {
     }
 }
 
-impl super::Service for WidgetsPage {}
-
-impl WidgetsPage {
+impl WidgetsBody {
     pub(super) fn handle(&mut self, intent: GestureIntent) {
         match intent {
             GestureIntent::Tap { tag, .. } => {
@@ -150,7 +143,7 @@ impl WidgetsPage {
     }
 }
 
-impl GestureSource for WidgetsPage {
+impl GestureSource for WidgetsBody {
     fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
         let InputEvent::Gesture(GestureEvent::Tap { x, y, at_ms, .. }) = op.event else {
             return None;
@@ -163,39 +156,26 @@ impl GestureSource for WidgetsPage {
     }
 }
 
-impl super::LocalPage for WidgetsPage {
-    fn bind(
-        &mut self,
-        op: &InputIntent,
-        _state: &DeviceState,
-        layout: &Layout,
-    ) -> Option<BusinessIntent> {
-        let target = Target::new(layout, &op.event);
-        let claimed = gesture::sample(self as &dyn GestureSource, op, &target);
-        if let Some(intent) = self.scroll.feed(op, layout, claimed) {
-            self.handle(intent);
-        }
+impl PageBody for WidgetsBody {
+    fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        gesture::sample(self, input, target)
+    }
+
+    fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
+        self.handle(intent);
         None
     }
 
     fn remeasure(&mut self, layout: &Layout) {
-        self.scroll.remeasure(layout);
         self.track = layout.rect(WidgetsAction::Slider.tag());
     }
 
-    fn publish(&self, out: &mut PageSnapshot) {
-        out.widgets = self.snapshot();
+    fn publish(&self, pages: &mut PageSnapshot) {
+        pages.widgets = self.snapshot();
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         let _ = declare(snapshot, ui);
-    }
-
-    fn descriptor() -> Descriptor {
-        Descriptor::new(Self::view)
-            .with_repaint_ms(REPAINT_MS)
-            .with_repaints(Repaint::PageOrOverlay)
-            .with_scroll()
     }
 
     fn tick(&mut self, step_ms: u16) {
@@ -210,8 +190,7 @@ impl super::LocalPage for WidgetsPage {
         }
     }
 
-    fn on_hide(&mut self) {
-        self.scroll.reset();
+    fn on_leave(&mut self) {
         self.field.blur();
     }
 }
@@ -248,7 +227,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
             );
             return;
         }
-        page::scroller(ui, w.area, |ui| {
+        page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
             section(ui, Msg::SectionActions.bytes(lang), &theme);
             ui.row(Style::new().gap(GAP).middle(), |ui| {
                 ui.add(

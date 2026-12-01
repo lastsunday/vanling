@@ -12,14 +12,16 @@ use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, InputIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page;
-use crate::shared::snapshot::{FrameSnapshot, ListSnapshot, PageSnapshot, ScrollAreaViewData};
+use crate::shared::snapshot::{
+    FrameSnapshot, ListSnapshot, PageSnapshot, ScrollAreaViewData, ScrollFrame,
+};
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::feed::{self, Edge, Feed, Row, Source};
 use crate::shared::ui::scroll::{BAR, Drag, ScrollConfig, swipe_lines};
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{REVEAL_MAX, Reveal};
 
-use super::{Descriptor, Repaint};
+use super::{PageDescriptor, Repaint};
 use crate::shared::ui::scroll::REPAINT_MS;
 
 const FEED_TAG: u16 = 1;
@@ -180,23 +182,7 @@ impl Default for ListPage {
 
 impl ListPage {
     fn snapshot(&self) -> ListSnapshot {
-        let area = self.feed.area();
-        let max = area.max();
         ListSnapshot {
-            area: ScrollAreaViewData {
-                rect: area.rect,
-                header: Rect::default(),
-                gutter: Rect::new(
-                    area.rect.right() + i32::from(BAR),
-                    area.rect.y,
-                    i32::from(BAR),
-                    area.rect.h,
-                ),
-                offset: area.offset,
-                max,
-                bar: false,
-            },
-            moving: self.moving(),
             rows: self.feed.rows(),
             loaded: self.demo.loaded,
             removed: self.demo.removed,
@@ -210,6 +196,25 @@ impl ListPage {
 
     fn moving(&self) -> bool {
         self.feed.moving() || self.wait.is_some()
+    }
+
+    /// The list's painted box: no header, no thumb, just the region the rows scroll in.
+    pub(crate) fn frame(&self) -> ScrollFrame {
+        let area = self.feed.area();
+        let view = ScrollAreaViewData {
+            rect: area.rect,
+            header: Rect::default(),
+            gutter: Rect::new(
+                area.rect.right() + i32::from(BAR),
+                area.rect.y,
+                i32::from(BAR),
+                area.rect.h,
+            ),
+            offset: area.offset,
+            max: area.max(),
+            bar: false,
+        };
+        ScrollFrame::new(&[view], self.moving())
     }
 
     fn row_at(&self, y: i32) -> Option<u16> {
@@ -365,7 +370,7 @@ impl ListPage {
 }
 
 impl super::LocalPage for ListPage {
-    fn bind(
+    fn on_input(
         &mut self,
         op: &InputIntent,
         _state: &DeviceState,
@@ -418,16 +423,16 @@ impl super::LocalPage for ListPage {
         None
     }
 
-    fn publish(&self, out: &mut PageSnapshot) {
-        out.list = self.snapshot();
+    fn publish(&self, pages: &mut PageSnapshot) {
+        pages.list = self.snapshot();
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         declare(snapshot, ui);
     }
 
-    fn descriptor() -> Descriptor {
-        Descriptor::new(Self::view)
+    fn descriptor() -> PageDescriptor {
+        PageDescriptor::new(Self::view)
             .with_repaint_ms(REPAINT_MS)
             .with_repaints(Repaint::PageOrOverlay)
             .with_scroll()
@@ -437,7 +442,7 @@ impl super::LocalPage for ListPage {
         self.step(step_ms);
     }
 
-    fn on_hide(&mut self) {
+    fn on_leave(&mut self) {
         self.feed.reset();
         self.drag = None;
         self.finger = None;
@@ -450,6 +455,7 @@ impl super::LocalPage for ListPage {
 fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let lang = snapshot.lang;
     let w = snapshot.pages.list;
+    let offset = snapshot.pages.scroll.first().offset;
     page::body(ui, |ui| {
         page::title(ui, Msg::ListTitle.bytes(lang));
         ui.custom(
@@ -465,7 +471,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                         loaded: w.loaded,
                         removed: w.removed,
                     },
-                    offset: w.area.offset,
+                    offset,
                     pull: w.pull,
                     refresh: w.refresh,
                     more: w.more,

@@ -7,17 +7,14 @@ mod tests;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, Style, Ui};
 
-use super::{Descriptor, Repaint};
-use super::{LocalPage, scroll_of};
+use super::PageBody;
 use crate::services::gesture;
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
-use crate::shared::snapshot::{ExtendedSnapshot, FrameSnapshot, PageSnapshot, ScrollAreaViewData};
+use crate::shared::snapshot::{ExtendedSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::keyboard::{self, FIELD_BYTES};
-use crate::shared::ui::scroll::REPAINT_MS;
-use crate::shared::ui::scroll::Scroll;
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
@@ -67,16 +64,16 @@ struct ExtendedState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExtendedPage {
-    pub(super) scroll: Scroll<1>,
+pub struct ExtendedBody {
     values: ExtendedState,
     field: keyboard::Field<FIELD_BYTES>,
 }
 
-impl Default for ExtendedPage {
+pub type ExtendedPage = crate::services::ScrollPage<ExtendedBody, 1>;
+
+impl Default for ExtendedBody {
     fn default() -> Self {
         Self {
-            scroll: scroll_of(Self::view),
             values: ExtendedState {
                 chips: 1,
                 number: 3,
@@ -87,12 +84,10 @@ impl Default for ExtendedPage {
     }
 }
 
-impl ExtendedPage {
+impl ExtendedBody {
     fn snapshot(&self) -> ExtendedSnapshot {
         let state = self.values;
         ExtendedSnapshot {
-            area: ScrollAreaViewData::of_scroll(&self.scroll),
-            moving: self.scroll.moving(),
             focus: self.field.focused(),
             chips: state.chips,
             form_error: state.form_error,
@@ -115,9 +110,7 @@ impl ExtendedPage {
     }
 }
 
-impl super::Service for ExtendedPage {}
-
-impl ExtendedPage {
+impl ExtendedBody {
     fn handle(&mut self, intent: GestureIntent) {
         match intent {
             GestureIntent::Tap { tag, .. } => {
@@ -132,7 +125,7 @@ impl ExtendedPage {
     }
 }
 
-impl GestureSource for ExtendedPage {
+impl GestureSource for ExtendedBody {
     fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
         let InputEvent::Gesture(GestureEvent::Tap { x, y, at_ms, .. }) = op.event else {
             return None;
@@ -149,42 +142,27 @@ impl GestureSource for ExtendedPage {
     }
 }
 
-impl super::LocalPage for ExtendedPage {
-    fn bind(
-        &mut self,
-        op: &InputIntent,
-        _state: &DeviceState,
-        layout: &Layout,
-    ) -> Option<BusinessIntent> {
-        let target = Target::new(layout, &op.event);
-        let claimed = gesture::sample(self as &dyn GestureSource, op, &target);
-        if let Some(intent) = self.scroll.feed(op, layout, claimed) {
-            self.handle(intent);
-        }
+impl PageBody for ExtendedBody {
+    fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        gesture::sample(self, input, target)
+    }
+
+    fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
+        self.handle(intent);
         None
     }
 
-    fn publish(&self, out: &mut PageSnapshot) {
-        out.extended = self.snapshot();
+    fn publish(&self, pages: &mut PageSnapshot) {
+        pages.extended = self.snapshot();
     }
 
-    fn remeasure(&mut self, layout: &Layout) {
-        self.scroll.remeasure(layout);
-    }
+    fn remeasure(&mut self, _layout: &Layout) {}
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         declare(snapshot, ui);
     }
 
-    fn descriptor() -> Descriptor {
-        Descriptor::new(Self::view)
-            .with_repaint_ms(REPAINT_MS)
-            .with_repaints(Repaint::PageOrOverlay)
-            .with_scroll()
-    }
-
-    fn on_hide(&mut self) {
-        self.scroll.reset();
+    fn on_leave(&mut self) {
         self.field.blur();
     }
 }
@@ -214,7 +192,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
             );
             return;
         }
-        page::scroller(ui, w.area, |ui| {
+        page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
             page::caption(ui, Msg::CapSearch.bytes(lang), &theme);
             ui.add(
                 SearchField::new(w.text.as_bytes(), Msg::Search.bytes(lang))

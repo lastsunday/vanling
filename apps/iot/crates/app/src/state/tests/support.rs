@@ -18,7 +18,7 @@ pub(crate) fn translate(
     state: &DeviceState,
     services: &mut Services,
 ) -> Option<BusinessIntent> {
-    services.bind(op, state, &iot_core::ui::Layout::EMPTY)
+    services.on_input(op, state, &iot_core::ui::Layout::EMPTY)
 }
 
 pub(crate) use iot_core::demand::EffectiveDemand;
@@ -42,7 +42,7 @@ impl DeviceManager {
 
     /// What the Network page publishes, for a test that walks the page's edits.
     pub(crate) fn network_view(&self) -> NetworkView {
-        self.services().snapshot().network
+        self.services().snapshot(self.state.page()).network
     }
 
     /// A derivation from the held keys, to pin the cache to what the page claims.
@@ -172,7 +172,7 @@ fn layout_of(manager: &DeviceManager) -> iot_core::ui::Layout {
         backed: state.backed,
         glow: state.glow,
         backlight: state.backlight,
-        pages: manager.services().snapshot(),
+        pages: manager.services().snapshot(id),
         ..FrameSnapshot::default()
     };
     let mut ui = crate::shared::surface::headless();

@@ -26,7 +26,7 @@ impl DeviceManager {
             Intent::Input(op) => {
                 self.apply_input(op);
                 self.layout = *layout;
-                self.services.bind(&op, &self.state, &self.layout)?
+                self.services.on_input(&op, &self.state, &self.layout)?
             }
             Intent::Business(business) => {
                 self.layout = *layout;
@@ -39,7 +39,7 @@ impl DeviceManager {
     /// The input boundary from a test's seat: the call `apply_intent` makes, without the bus.
     #[cfg(test)]
     pub(crate) fn translate(&mut self, op: &InputIntent) -> Option<BusinessIntent> {
-        self.services.bind(op, &self.state, &self.layout)
+        self.services.on_input(op, &self.state, &self.layout)
     }
 
     /// Route one input event to the record that owns it: motion to the part's tallies,

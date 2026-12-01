@@ -22,7 +22,7 @@ pub struct CameraPage;
 impl super::Service for CameraPage {}
 
 impl super::LocalPage for CameraPage {
-    fn bind(
+    fn on_input(
         &mut self,
         _op: &InputIntent,
         _state: &DeviceState,
@@ -38,8 +38,8 @@ impl super::LocalPage for CameraPage {
     /// A frame arriving is a data event and not anything a snapshot diff can see. Forcing a
     /// repaint here would ship a full frame that is a copy of the last one — ~15 ms of
     /// blocking SPI.
-    fn descriptor() -> super::Descriptor {
-        super::Descriptor::new(Self::view)
+    fn descriptor() -> super::PageDescriptor {
+        super::PageDescriptor::new(Self::view)
             .with_ground(Some(Rgb(0, 0, 0)))
             .with_camera_frames()
     }

@@ -30,7 +30,7 @@ impl super::Service for SpeakerPage {
 }
 
 impl super::LocalPage for SpeakerPage {
-    fn bind(
+    fn on_input(
         &mut self,
         op: &InputIntent,
         state: &DeviceState,
@@ -84,8 +84,8 @@ impl super::LocalPage for SpeakerPage {
         });
     }
 
-    fn descriptor() -> super::Descriptor {
-        super::Descriptor::new(Self::view).with_repaints(super::Repaint::When(playback_moved))
+    fn descriptor() -> super::PageDescriptor {
+        super::PageDescriptor::new(Self::view).with_repaints(super::Repaint::When(playback_moved))
     }
 }
 

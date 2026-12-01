@@ -26,7 +26,7 @@ pub struct AttitudePage;
 impl super::Service for AttitudePage {}
 
 impl super::LocalPage for AttitudePage {
-    fn bind(
+    fn on_input(
         &mut self,
         _op: &InputIntent,
         _state: &DeviceState,
@@ -74,8 +74,8 @@ impl super::LocalPage for AttitudePage {
         });
     }
 
-    fn descriptor() -> super::Descriptor {
-        super::Descriptor::new(Self::view).with_repaints(super::Repaint::Always)
+    fn descriptor() -> super::PageDescriptor {
+        super::PageDescriptor::new(Self::view).with_repaints(super::Repaint::Always)
     }
 }
 
