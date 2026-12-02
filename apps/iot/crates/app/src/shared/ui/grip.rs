@@ -2,12 +2,22 @@
 //! that finger may slide or lift the control afterwards.
 
 /// The finger's control, if it still holds one.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Grip {
     held: Option<(u8, u16)>,
 }
 
+impl Default for Grip {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Grip {
+    pub const fn new() -> Self {
+        Self { held: None }
+    }
+
     /// Binds `id` to `tag`, replacing whatever control any finger held before: the panel is one
     /// surface, and a new press is the one the user means.
     pub fn press(&mut self, id: u8, tag: u16) {

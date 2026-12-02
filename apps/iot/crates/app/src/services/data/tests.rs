@@ -123,7 +123,7 @@ fn a_press_then_a_tap_reaches_the_table_the_chart_and_the_dial() {
     let x = table.x + 4;
     let row = table.y + i32::from(table::HEADER_H) + i32::from(table::ROW_H) + 4;
     tap_at(&mut page, x, row);
-    assert_eq!(page.values.table, Some(1));
+    assert_eq!(page.view.table, Some(1));
 
     for tag in [chart::TAG, gauge::TAG] {
         let area = page.scroll.area();
@@ -134,9 +134,9 @@ fn a_press_then_a_tap_reaches_the_table_the_chart_and_the_dial() {
         let mark = layout(&page).rect(tag).expect("a mark");
         tap_at(&mut page, mark.x + mark.w / 2, mark.y + mark.h / 2);
     }
-    assert_eq!(page.values.bar, Some(3), "the chart picked its middle bar");
+    assert_eq!(page.view.bar, Some(3), "the chart picked its middle bar");
     assert_eq!(
-        page.values.gauge,
+        page.view.gauge,
         (BARS[3] + 25).min(100),
         "the dial took the lift"
     );
@@ -146,7 +146,7 @@ fn a_press_then_a_tap_reaches_the_table_the_chart_and_the_dial() {
 fn the_menu_hangs_under_its_trigger_and_picks_an_item() {
     let mut page = DataPage::default();
     tap(&mut page, Action::MenuOpen.tag());
-    assert!(page.values.menu_open);
+    assert!(page.view.menu_open);
     let trigger = layout(&page)
         .rect(Action::MenuOpen.tag())
         .expect("a trigger");
@@ -162,33 +162,33 @@ fn the_menu_hangs_under_its_trigger_and_picks_an_item() {
     let (x, y) = (card.x + 8, card.y + card.h / 2);
     assert_eq!(popup_menu::item_at(card, x, y), Some(1));
     tap_at(&mut page, x, y);
-    assert_eq!(page.values.menu, 1);
-    assert!(!page.values.menu_open, "a pick closes the menu");
+    assert_eq!(page.view.menu, 1);
+    assert!(!page.view.menu_open, "a pick closes the menu");
 }
 
 #[test]
 fn a_tap_outside_the_menu_closes_it_without_picking() {
     let mut page = DataPage::default();
     tap(&mut page, Action::MenuOpen.tag());
-    let before = page.values.menu;
+    let before = page.view.menu;
     tap_at(&mut page, 4, 4);
-    assert!(!page.values.menu_open);
-    assert_eq!(page.values.menu, before);
+    assert!(!page.view.menu_open);
+    assert_eq!(page.view.menu, before);
 }
 
 #[test]
 fn the_sheet_rises_from_the_bottom_and_picks_a_row() {
     let mut page = DataPage::default();
     tap(&mut page, Action::SheetOpen.tag());
-    assert!(page.values.sheet_open);
+    assert!(page.view.sheet_open);
     let card = sheet::card(OVERLAY, SheetEdge::Bottom);
     assert_eq!(card.bottom(), CONTENT_BOTTOM as i32);
     let y = card.bottom() - sheet::ROW_H / 2 - 2;
     let (x, y) = (card.x + 10, y);
     assert_eq!(sheet::row_at(card, x, y), Some(1));
     tap_at(&mut page, x, y);
-    assert_eq!(page.values.sheet, 1);
-    assert!(!page.values.sheet_open, "a pick closes the sheet");
+    assert_eq!(page.view.sheet, 1);
+    assert!(!page.view.sheet_open, "a pick closes the sheet");
 }
 
 #[test]
@@ -212,27 +212,27 @@ fn a_row_a_bar_and_the_dial_each_pick_their_own() {
     let row = table.y + i32::from(table::HEADER_H) + i32::from(table::ROW_H) * 2 + 4;
     assert_eq!(table::row_at(table, table.x + 4, row), Some(2));
     tap_value(&mut page, table::TAG, 2);
-    assert_eq!(page.values.table, Some(2));
+    assert_eq!(page.view.table, Some(2));
 
     assert_eq!(
         chart::column_at(chart, BARS.len(), chart.x + 4, chart.y + 4),
         Some(0)
     );
     tap_value(&mut page, chart::TAG, 0);
-    assert_eq!(page.values.bar, Some(0));
-    assert_eq!(page.values.gauge, BARS[0]);
+    assert_eq!(page.view.bar, Some(0));
+    assert_eq!(page.view.gauge, BARS[0]);
 
-    let before = page.values.gauge;
+    let before = page.view.gauge;
     tap(&mut page, gauge::TAG);
-    assert_eq!(page.values.gauge, (before + 25).min(100));
+    assert_eq!(page.view.gauge, (before + 25).min(100));
 }
 
 #[test]
 fn the_dial_cycles_back_to_zero_after_a_full_sweep() {
     let mut page = DataPage::default();
-    page.values.gauge = 100;
+    page.view.gauge = 100;
     tap(&mut page, gauge::TAG);
-    assert_eq!(page.values.gauge, 0);
+    assert_eq!(page.view.gauge, 0);
 }
 
 fn apply(page: &mut DataPage, intent: GestureIntent) {
@@ -279,15 +279,15 @@ fn a_horizontal_slide_unveils_the_row_and_lets_it_snap_back() {
 fn the_finger_and_the_declared_controls_agree() {
     let mut page = DataPage::default();
     tap_value(&mut page, popup_menu::ITEM, 1);
-    assert_eq!(page.values.menu, 1);
+    assert_eq!(page.view.menu, 1);
     tap_value(&mut page, sheet::ROW, 0);
-    assert_eq!(page.values.sheet, 0);
+    assert_eq!(page.view.sheet, 0);
     tap(&mut page, Action::Empty.tag());
-    assert!(page.values.empty_error);
+    assert!(page.view.empty_error);
     tap(&mut page, Action::DialogOpen.tag());
-    assert!(page.values.dialog);
+    assert!(page.view.dialog);
     tap(&mut page, dialog::CANCEL);
-    assert!(!page.values.dialog);
+    assert!(!page.view.dialog);
 }
 
 #[test]
@@ -349,7 +349,7 @@ fn a_dragged_lift_picks_no_mark_and_the_next_drag_still_scrolls() {
             at_ms: 40,
         },
     );
-    assert!(page.values.bar.is_none(), "a lift is not a pick");
+    assert!(page.view.bar.is_none(), "a lift is not a pick");
     assert!(!page.scroll.owns(0), "the arena let the finger go");
 
     send(&mut page, GestureEvent::Press { id: 1, x, y: to });

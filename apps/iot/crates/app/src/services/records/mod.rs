@@ -102,68 +102,33 @@ const ENTRIES: [EntryDemo; ENTRY_ROWS] = [
 
 const LIST_LABEL: [Msg; LIST_ROWS] = [Msg::Name, Msg::Mail, Msg::Save, Msg::Details, Msg::Value];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct RecordsState {
-    tree: Option<u8>,
-    entry: Option<u8>,
-    cell: Option<u16>,
-    seed: u16,
-}
-
-impl Default for RecordsState {
-    fn default() -> Self {
-        Self {
-            tree: None,
-            entry: None,
-            cell: None,
-            seed: 7,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RecordsBody {
     reorder: ReorderState<LIST_ROWS>,
-    values: RecordsState,
+    view: RecordsSnapshot,
 }
 
 pub type RecordsPage = crate::services::ScrollPage<RecordsBody, 1>;
 
-impl Default for RecordsBody {
-    fn default() -> Self {
-        Self {
-            reorder: ReorderState::default(),
-            values: RecordsState {
-                seed: 7,
-                ..RecordsState::default()
-            },
-        }
-    }
-}
-
 impl RecordsBody {
     fn snapshot(&self) -> RecordsSnapshot {
-        let state = self.values;
         RecordsSnapshot {
-            tree: state.tree,
-            entry: state.entry,
-            cell: state.cell,
             order: self.reorder.order(),
             lifted: self.reorder.lifted(),
             target: self.reorder.target(),
-            seed: state.seed,
+            ..self.view
         }
     }
 
     fn tap_tag(&mut self, tag: u16, value: u16) {
         match tag {
             tree_view::TAG if usize::from(value) < TREE_ROWS => {
-                self.values.tree = Some(value as u8);
+                self.view.tree = Some(value as u8);
             }
             timeline::TAG if usize::from(value) < ENTRY_ROWS => {
-                self.values.entry = Some(value as u8);
+                self.view.entry = Some(value as u8);
             }
-            heatmap::TAG if value < heatmap::CELLS => self.values.cell = Some(value),
+            heatmap::TAG if value < heatmap::CELLS => self.view.cell = Some(value),
             _ => {}
         }
     }

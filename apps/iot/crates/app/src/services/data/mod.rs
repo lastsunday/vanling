@@ -84,19 +84,6 @@ const ROWS: [[&[u8]; 3]; 4] = [
     [b"15", b"51%", b"dn"],
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct DataState {
-    table: Option<u8>,
-    bar: Option<u8>,
-    gauge: u8,
-    empty_error: bool,
-    dialog: bool,
-    menu: u8,
-    sheet: u8,
-    menu_open: bool,
-    sheet_open: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataBody {
     /// The trigger's bottom edge in panel pixels, taken when the menu opens.
@@ -104,7 +91,7 @@ pub struct DataBody {
     /// The trigger's box, measured by the framework: the anchor is read off it in `apply`.
     trigger: Option<Rect>,
     reveal: Reveal,
-    values: DataState,
+    view: DataSnapshot,
 }
 
 pub type DataPage = crate::services::ScrollPage<DataBody, 1>;
@@ -115,61 +102,52 @@ impl Default for DataBody {
             anchor: 0,
             trigger: None,
             reveal: Reveal::default(),
-            values: DataState {
+            view: DataSnapshot {
                 gauge: BARS[0],
-                ..DataState::default()
+                ..DataSnapshot::default()
             },
         }
     }
 }
 
 impl DataBody {
+    fn snapshot(&self) -> DataSnapshot {
+        DataSnapshot {
+            reveal: self.reveal.offset(),
+            menu_anchor: self.menu_anchor(),
+            ..self.view
+        }
+    }
+
     /// The trigger's bottom edge in panel pixels, so the menu hangs under it.
     fn menu_anchor(&self) -> i16 {
         self.anchor
     }
 
-    fn snapshot(&self) -> DataSnapshot {
-        let state = self.values;
-        DataSnapshot {
-            table: state.table,
-            bar: state.bar,
-            gauge: state.gauge,
-            reveal: self.reveal.offset(),
-            empty_error: state.empty_error,
-            dialog: state.dialog,
-            menu: state.menu,
-            sheet: state.sheet,
-            menu_open: state.menu_open,
-            sheet_open: state.sheet_open,
-            menu_anchor: self.menu_anchor(),
-        }
-    }
-
     fn tap(&mut self, tag: u16, value: u16) {
         match tag {
             table::TAG if usize::from(value) < ROWS.len() => {
-                self.values.table = Some(u8::try_from(value).unwrap_or(0));
+                self.view.table = Some(u8::try_from(value).unwrap_or(0));
             }
             chart::TAG if usize::from(value) < BARS.len() => {
                 let column = u8::try_from(value).unwrap_or(0);
-                self.values.bar = Some(column);
-                self.values.gauge = BARS[usize::from(column)];
+                self.view.bar = Some(column);
+                self.view.gauge = BARS[usize::from(column)];
             }
             gauge::TAG => {
-                self.values.gauge = if self.values.gauge >= 100 {
+                self.view.gauge = if self.view.gauge >= 100 {
                     0
                 } else {
-                    (self.values.gauge + 25).min(100)
+                    (self.view.gauge + 25).min(100)
                 };
             }
             popup_menu::ITEM => {
-                self.values.menu = u8::try_from(value).unwrap_or(0);
-                self.values.menu_open = false;
+                self.view.menu = u8::try_from(value).unwrap_or(0);
+                self.view.menu_open = false;
             }
             sheet::ROW => {
-                self.values.sheet = u8::try_from(value).unwrap_or(0);
-                self.values.sheet_open = false;
+                self.view.sheet = u8::try_from(value).unwrap_or(0);
+                self.view.sheet_open = false;
             }
             dialog::OK | dialog::CANCEL => self.close_overlays(),
             _ => {
@@ -183,10 +161,10 @@ impl DataBody {
     fn tap_action(&mut self, action: Action) {
         match action {
             Action::Swipe => self.reveal.toggle(),
-            Action::Empty => self.values.empty_error = !self.values.empty_error,
-            Action::DialogOpen => self.values.dialog = true,
-            Action::MenuOpen => self.values.menu_open = true,
-            Action::SheetOpen => self.values.sheet_open = true,
+            Action::Empty => self.view.empty_error = !self.view.empty_error,
+            Action::DialogOpen => self.view.dialog = true,
+            Action::MenuOpen => self.view.menu_open = true,
+            Action::SheetOpen => self.view.sheet_open = true,
             Action::Dismiss => self.close_overlays(),
             // The card tags are hit targets only: `fresh` turns the point into an item.
             Action::MenuCard | Action::SheetCard | Action::DialogCard => {}
@@ -194,9 +172,9 @@ impl DataBody {
     }
 
     fn close_overlays(&mut self) {
-        self.values.dialog = false;
-        self.values.menu_open = false;
-        self.values.sheet_open = false;
+        self.view.dialog = false;
+        self.view.menu_open = false;
+        self.view.sheet_open = false;
     }
 }
 

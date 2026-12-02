@@ -479,3 +479,24 @@ custom 槽用量：`Extended` 6 个（键盘/键格、表格、图表、仪表�
 | 镜像 | S3 **1,956,960 / 6,291,456 B**（31.11%）；C6 **1,755,808 / 6,291,456 B**（27.91%） |
 | S3 主栈 | `nm`：`_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`，扣掉 57,344 B 底座余 **34,776 B**；串口 `stack peak 38120 B of 92120 B` |
 | 烧录 | S3（watchdog reset）与 C6（merged.bin 写 `0x0`，hard reset）各烧一次；两边串口都印 `this boot is healthy`，启动页 S3 `Menu`、C6 `Headless` |
+
+## 页面记录直存、`Grip` 收编与第三种形态（2026-12-02）
+
+- **问题**：`advanced` / `data` / `records` 各有一份页面私有 `*State` 加一个 `snapshot()` 逐字段抄进发布记录，加字段忘同步就静默丢状态；`color_picker::Touch` 又手写了一遍 `Option<u8>` 抓取，而 `Grip` 早就是通用原语。`development/iot/widgets.md` 仍写着组件只有 Widget / Cell 两种形态，持手指与局部状态的交互控件没有名字，于是每加一个都要再发明一套捕获协议。
+- **规则**：页面直接持发布记录（`view: AdvancedSnapshot` 等），`publish` 只补组件算出的字段（pager / carousel / reveal / menu_anchor / reorder）；删 `*State` 与逐字段镜像。`Grip` 加 `const fn new()`，`color_picker::Touch` 改用它，`held` / `cancel` / `press` 语义不变。文档补第三种形态 **Controller**：持手指 + 自己的视图状态、不读 `DeviceState`、不拿页面记录；放哪按「需要知道什么」判——几何 + 一个视图值进 Widget / Cell，手指 + 局部状态进 Controller，读写页面记录或组合控件进页面。判据补名字，不补抽象：不引入注册表、统一 trait 或宏。
+- **不变**：38 行黄金图与两条 `Planner` 指纹未重录；每页 tag 清单测试不动。
+
+### 实测（2026-12-02）
+
+| 项 | 结果 |
+| --- | --- |
+| host 测试 | `cargo test -p iot-app --lib --no-default-features --features host`：**718 passed**，0 failed |
+| 工具测试 | `cargo test -p iot-tool --no-default-features`：**55 passed**（`module_boundaries` **41**、`page_table` **4**、其余 10） |
+| 格式 / lint | `cargo fmt --all -- --check` 无输出；`cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` 通过 |
+| 目标检查 | `moon run iot:check-host` / `check-c6` / `check-s3` 全部通过 |
+| 黄金图 | 未重录：38 行像素与两条 `Planner` 指纹不变 |
+| 镜像 | S3 **1,957,088 / 6,291,456 B**（31.11%）；C6 **1,756,032 / 6,291,456 B**（27.91%） |
+| S3 主栈 | `nm`：`_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`，扣掉 57,344 B 底座余 **34,776 B**；串口 `stack peak 38120 B of 92120 B` |
+| 烧录 | S3（watchdog reset）与 C6（merged.bin 写 `0x0`，hard reset）各烧一次；两边串口都印 `this boot is healthy`，启动页 S3 `Menu`、C6 `Headless` |
+
+C6 的 `iot:flash` 自带 `--monitor`，无 TTY 时会在镜像写完后以 `Failed to initialize input reader` 退出；烧录本身已完成，读串口用 `script -q /dev/null espflash monitor --chip esp32c6 --port …` 提供 pty 后再按 `Ctrl+R` 复位。

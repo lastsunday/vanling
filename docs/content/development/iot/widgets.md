@@ -5,20 +5,31 @@ weight = 80
 
 # UI 组件
 
-面板的组件词汇：两种形态、状态与主题、圆角、基础组件、Cell 绘制、多语言与预算。
+面板的组件词汇：三种形态、状态与主题、圆角、基础组件、Cell 绘制、多语言与预算。
 
 > 状态：基础组件与 37 个高级组件已落地，由 `Widgets` 基础页与 `Advanced` / `Feedback` / `Extended` / `Data` / `Planner` / `Records` 六个画廊演示；`Feed` 一个组件同时提供下拉刷新与上拉加载。可选组件只剩 `QRCode` / `Barcode` 与几类刻意不做的。
 
-## 两种形态
+## 三种形态
 
-Flutter 的组件树每行一个 Widget，这里不行：`Ui` 在栈上，一帧只有 64 个节点，`ListView` 十行就吃掉一半。组件因此分两种：
+Flutter 的组件树每行一个 Widget，这里不行：`Ui` 在栈上，一帧只有 64 个节点，`ListView` 十行就吃掉一半。组件因此分三种：
 
 | 形态 | 是什么 | 适合 | 节点成本 |
 | --- | --- | --- | --- |
 | **Widget** | `Ui` 声明节点，布局与绘制走同一棵树 | 页头、表单、对话框、少量行 | 1~5 |
 | **Cell** | `Canvas` 直接画，叶子自持 painter | 长列表、键格、图表、仪表盘、滚动条 | 0 |
+| **Controller** | 持手指和一份视图状态，实现 `GestureSource` | 滚轮、取色盘、翻页条、键盘焦点 | 0 |
 
 判据是“行数是否随数据增长”。固定几行用 Widget；一到 N 行用 Cell。Cell 的 API 仍照 Flutter 的槽位设计（`ListTile` 的 `leading`/`title`/`subtitle`/`trailing`），只是落墨在 `Canvas`。
+
+Controller 是第三种：它只知道自己那块盒子、手指和视图值（`wheel::Wheel`、`color_picker::Touch`、`feed::Host`、`picker::Dialog`），不读 `DeviceState`、不拿页面记录、不声明别人的版式。页面在 `claim`/`handle` 里调它的 `press` / `step` / `lift` / `tick` / `reset`，把结果落进自己的快照。放哪由“需要知道什么”决定：
+
+| 它需要知道 | 去处 |
+| --- | --- |
+| 几何 + 一个视图值 | `shared/ui` 的 Widget / Cell |
+| 手指 + 自己的局部状态，不读页面记录 | `shared/ui` 的 Controller |
+| 读写页面记录，或组合多个控件 | 页面或其子模块 |
+
+第三种形态是补判据，不是补抽象：每个 controller 仍显式实现 `GestureSource`，不引入注册表或统一 trait。
 
 绘制归属在叶子：`Widget::build` 用 `Ui::custom_state(style, state, painter)` 把 painter 随声明存进 `Ui` 的侧表，布局后框架按树序调用。页面不 `match slot`，也不导出 `PAINT_SLOT` / `SLOT` / `COLUMN`；`PAINTS = 8` 是每页自绘叶子的上限，编号由框架内部递增，与几何无关。
 
@@ -69,7 +80,7 @@ Flutter 的组件树每行一个 Widget，这里不行：`Ui` 在栈上，一帧
 | `FOCUSED` | 键盘焦点 | 按钮 / 键盘导航 |
 | `SCROLLED_UNDER` | 被滚动内容压住 | 滚动偏移 |
 
-对应 Flutter 的 `WidgetState`，去掉 `hovered`（没有鼠标）。组件不存状态，状态每帧重新传；`SELECTED` 之类的持续态放在页面或快照里。
+对应 Flutter 的 `WidgetState`，去掉 `hovered`（没有鼠标）。Widget 与 Cell 不存状态，状态每帧重新传；`SELECTED` 之类的持续态放在页面或快照里。Controller 例外，它自己持有手指和视图状态。
 
 状态层用半透明覆盖：`Color::rgba(..., 0x40)` 交给 `Canvas` 做 source-over，不引入主题引擎。
 
@@ -143,7 +154,7 @@ Flutter 到这里的映射：
 | Flutter | 这里 | 原因 |
 | --- | --- | --- |
 | `Widget` / `BuildContext` | `Widget` / `&mut Ui` | 同构 |
-| `StatefulWidget` | 状态留在页面 / 快照 | 每帧重建 |
+| `StatefulWidget` | 状态留在页面 / 快照；交互控件用 Controller | 每帧重建，不重建控件状态 |
 | `WidgetState` | `State(u8)` | 去掉 hover |
 | `WidgetStateProperty<T>` | `fn(&Theme, State) -> T` | 不做属性对象 |
 | `ButtonStyle` | `Theme` 的 `button(...)` | 常量调色板，无样式对象 |
@@ -444,7 +455,7 @@ tag 编号分两处：页面自己的控件用 fieldless `#[repr(u16)] enum Acti
 - `NodeId` 只在一次声明内有效，不跨帧保存；要稳定标识用 `tag`。
 - 浮层用 `absolute` 子节点声明；flex / wrap / scroll 的盒子都会摆它的出流子节点，根节点上只挂一个 `absolute` 也能量到尺寸。Toast 之类仍放在 `stack` 里，可见性由页面决定。
 - 组件不认 `InputEvent`；`on_input` 把 `InputIntent` 翻成页面自己的动词（示例页）或产品意图（Menu / Lighting）。
-- 按住状态是页面自己的 latch（滑块用 `values.pressed`），每次手势收尾（`Release`、抬手、按住没变成滑动）都要清零：latch 留着时 2 px 的位移就会被判成拖拽，下一次点按永远变不成 `Tap`。
+- 按住状态是页面自己的 latch（滑块记在页面快照的 `pressed`），每次手势收尾（`Release`、抬手、按住没变成滑动）都要清零：latch 留着时 2 px 的位移就会被判成拖拽，下一次点按永远变不成 `Tap`。
 
 ## 预算与测试
 
@@ -467,7 +478,7 @@ moon run iot:check-host
 
 ## 新增组件
 
-1. 定形态：行数随数据增长就 Cell，否则 Widget。
+1. 定形态：行数随数据增长就 Cell；要持手指和局部状态就 Controller；否则 Widget。
 2. props 全 `Copy`，文本 `&[u8]`，可选槽用 `Slot`。
 3. 只用 `Theme` 现有 token；要新色先改 `Theme`。
 4. 实现 `Widget` 或 `Cell::draw`，单实例 ≤5 节点。

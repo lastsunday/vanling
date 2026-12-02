@@ -71,21 +71,11 @@ impl Tag for Action {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct AdvancedState {
-    nav: u8,
-    tab: u8,
-    segment: u8,
-    step: u8,
-    open: bool,
-    action: bool,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdvancedBody {
     pager: PagerState,
     carousel: CarouselState,
-    values: AdvancedState,
+    view: AdvancedSnapshot,
 }
 
 pub type AdvancedPage = crate::services::ScrollPage<AdvancedBody, 1>;
@@ -95,10 +85,10 @@ impl Default for AdvancedBody {
         Self {
             pager: PagerState::new(PAGER_COUNT, 1),
             carousel: CarouselState::new(PAGER_COUNT, 1, DWELL_MS),
-            values: AdvancedState {
+            view: AdvancedSnapshot {
                 tab: 1,
                 open: true,
-                ..AdvancedState::default()
+                ..AdvancedSnapshot::default()
             },
         }
     }
@@ -106,37 +96,31 @@ impl Default for AdvancedBody {
 
 impl AdvancedBody {
     fn snapshot(&self) -> AdvancedSnapshot {
-        let state = self.values;
         AdvancedSnapshot {
-            nav: state.nav,
-            tab: state.tab,
-            segment: state.segment,
-            step: state.step,
-            open: state.open,
-            action: state.action,
             pager: self.pager.index(),
             drag: self.pager.drag(),
             carousel: self.carousel.index(),
             carousel_drag: self.carousel.drag(),
             autoplay: self.carousel.autoplay(),
             progress: self.carousel.progress(),
+            ..self.view
         }
     }
 
     fn tap(&mut self, action: Action) {
         match action {
-            Action::App => self.values.action = !self.values.action,
-            Action::Nav0 => self.values.nav = 0,
-            Action::Nav1 => self.values.nav = 1,
-            Action::Nav2 => self.values.nav = 2,
-            Action::Tab0 => self.values.tab = 0,
-            Action::Tab1 => self.values.tab = 1,
-            Action::Tab2 => self.values.tab = 2,
-            Action::Accordion => self.values.open = !self.values.open,
-            Action::Seg0 => self.values.segment = 0,
-            Action::Seg1 => self.values.segment = 1,
-            Action::Seg2 => self.values.segment = 2,
-            Action::Step => self.values.step = (self.values.step + 1) % 3,
+            Action::App => self.view.action = !self.view.action,
+            Action::Nav0 => self.view.nav = 0,
+            Action::Nav1 => self.view.nav = 1,
+            Action::Nav2 => self.view.nav = 2,
+            Action::Tab0 => self.view.tab = 0,
+            Action::Tab1 => self.view.tab = 1,
+            Action::Tab2 => self.view.tab = 2,
+            Action::Accordion => self.view.open = !self.view.open,
+            Action::Seg0 => self.view.segment = 0,
+            Action::Seg1 => self.view.segment = 1,
+            Action::Seg2 => self.view.segment = 2,
+            Action::Step => self.view.step = (self.view.step + 1) % 3,
             Action::Auto => self.carousel.toggle_autoplay(),
         }
     }

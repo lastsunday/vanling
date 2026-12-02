@@ -88,17 +88,17 @@ fn every_control_is_drawn_once() {
 fn a_tap_changes_the_control_it_lands_on() {
     let mut page = AdvancedPage::default();
     tap(&mut page, Action::Nav2);
-    assert_eq!(page.values.nav, 2);
+    assert_eq!(page.view.nav, 2);
     tap(&mut page, Action::Tab0);
-    assert_eq!(page.values.tab, 0);
+    assert_eq!(page.view.tab, 0);
     tap(&mut page, Action::Seg2);
-    assert_eq!(page.values.segment, 2);
+    assert_eq!(page.view.segment, 2);
     tap(&mut page, Action::Step);
-    assert_eq!(page.values.step, 1);
+    assert_eq!(page.view.step, 1);
     tap(&mut page, Action::Accordion);
-    assert!(!page.values.open);
+    assert!(!page.view.open);
     tap(&mut page, Action::App);
-    assert!(page.values.action);
+    assert!(page.view.action);
 }
 
 #[test]
@@ -456,7 +456,7 @@ fn a_tap_that_stops_a_glide_still_steps_the_stepper() {
         );
     }
     assert_eq!(
-        page.values.step, 1,
+        page.view.step, 1,
         "the touch that stops a glide taps what it landed on"
     );
 }
@@ -503,7 +503,7 @@ fn a_drag_that_stops_a_glide_does_not_step_the_stepper() {
         );
     }
     assert_eq!(
-        page.values.step, 0,
+        page.view.step, 0,
         "a finger that travelled scrolled the page instead of tapping"
     );
 }

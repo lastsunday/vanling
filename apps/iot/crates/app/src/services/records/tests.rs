@@ -79,11 +79,11 @@ fn every_mark_is_drawn_once() {
 fn a_tap_picks_the_tree_row_the_entry_and_the_cell() {
     let mut page = RecordsPage::default();
     tap(&mut page, tree_view::TAG, 3);
-    assert_eq!(page.values.tree, Some(3));
+    assert_eq!(page.view.tree, Some(3));
     tap(&mut page, timeline::TAG, 2);
-    assert_eq!(page.values.entry, Some(2));
+    assert_eq!(page.view.entry, Some(2));
     tap(&mut page, heatmap::TAG, 41);
-    assert_eq!(page.values.cell, Some(41));
+    assert_eq!(page.view.cell, Some(41));
 }
 
 #[test]

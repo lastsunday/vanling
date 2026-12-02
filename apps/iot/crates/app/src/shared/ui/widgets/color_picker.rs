@@ -6,6 +6,7 @@ use iot_core::light::{Rgb, hsv_to_rgb};
 use iot_core::ui::{Canvas, Color, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::{GestureIntent, InputIntent};
+use crate::shared::ui::grip::Grip;
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::target::Target;
@@ -73,12 +74,15 @@ impl Default for Picker {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Touch {
     picker: Picker,
-    grab: Option<u8>,
+    grip: Grip,
 }
 
 impl Touch {
     pub const fn new(picker: Picker) -> Self {
-        Self { picker, grab: None }
+        Self {
+            picker,
+            grip: Grip::new(),
+        }
     }
 
     pub fn picker(&self) -> Picker {
@@ -87,16 +91,16 @@ impl Touch {
 
     /// Whether this finger is the one holding the picker.
     pub fn held(&self, id: u8) -> bool {
-        self.grab == Some(id)
+        self.grip.held(id).is_some()
     }
 
     pub fn cancel(&mut self) {
-        self.grab = None;
+        self.grip.clear();
     }
 
     /// Starts a grab on the press and paints the colour under it.
     pub fn press(&mut self, rect: Rect, id: u8, x: u16, y: u16) {
-        self.grab = Some(id);
+        self.grip.press(id, TAG);
         self.paint(rect, x, y);
     }
 
