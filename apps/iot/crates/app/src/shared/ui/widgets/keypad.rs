@@ -3,13 +3,27 @@
 use iot_core::ui::panel::LINE;
 use iot_core::ui::{Canvas, Rect};
 
+use crate::shared::intent::{GestureIntent, InputIntent};
+use crate::shared::ui::source::{GestureSource, tap_on};
 use crate::shared::ui::tag::Slot;
+use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 
 pub const KEYS: [&[u8; 3]; 4] = [b"123", b"456", b"789", b"*0#"];
 
 /// The pad's slot in the laid-out declaration.
 pub const TAG: u16 = Slot::Keypad as u16;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Pad;
+
+impl GestureSource for Pad {
+    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        let (hit, x, y) = tap_on(target, op, TAG)?;
+        let cell = Keypad::key_at(hit.rect, x, y)?;
+        Some(GestureIntent::Pad { cell })
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Keypad {

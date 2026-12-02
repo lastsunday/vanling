@@ -1,7 +1,9 @@
 use super::*;
 use crate::services::LocalPage;
+use crate::shared::intent::InputIntent;
 use crate::shared::surface::{finish, headless};
 use iot_core::drivers::board::Backed;
+use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::drivers::motion::MotionCapabilities;
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
 use iot_core::ui::{Layout, PX, Screen};

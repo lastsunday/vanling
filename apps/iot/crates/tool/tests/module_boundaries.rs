@@ -498,28 +498,23 @@ fn local_page_keeps_the_lifecycle_and_nothing_else() {
     }
 }
 
-/// The layer order is the framework's, not a trait a page opts into: the gesture pages hand
-/// `gesture::sample` their sources and nothing else lists them.
+/// The layer order is the framework's, not a trait a page opts into: each page returns its
+/// sources and `gesture::sample` reads them.
 #[test]
 fn the_gesture_order_is_written_once() {
-    let mut layered = Vec::new();
-    for (path, name, text) in service_sources() {
+    for (path, _, text) in service_sources() {
         let text = without_comments(&without_tests(&text));
         assert!(
             !text.contains("GestureLayers") && !text.contains("fn sources("),
             "{}: the gesture layers are a trait again",
             path.display()
         );
-        if text.contains("gesture::sample_layers(") {
-            layered.push(name);
-        }
+        assert!(
+            !text.contains("gesture::sample_layers("),
+            "{}: a page writes the layer order; return it from `PageBody::layer`",
+            path.display()
+        );
     }
-    layered.sort();
-    assert_eq!(
-        layered,
-        ["planner"],
-        "a page joined the layered family; say why it is not its own vocabulary"
-    );
     let dispatch = std::fs::read_to_string(app_src().join("services/mod.rs"))
         .expect("the page dispatch is readable");
     assert_eq!(
@@ -540,23 +535,23 @@ fn the_gesture_order_is_written_once() {
     );
 }
 
-/// A `PageBody` page reads the raw event in exactly one place: its `GestureSource`. Everything
-/// after that is a `GestureIntent`, which is what keeps `handle` free of input vocabulary.
+/// A `PageBody` page reads no raw event: its layers are shared sources that translate one
+/// gesture into the intent the page handles.
 #[test]
-fn a_page_body_translates_gestures_in_its_source() {
+fn a_page_body_reads_no_raw_event() {
     for (path, _, text) in service_sources() {
         let text = without_comments(&without_tests(&text));
         if !text.contains("impl PageBody for") {
             continue;
         }
-        let Some(start) = text.find("impl GestureSource for") else {
-            continue;
-        };
-        let end = start + item_end(&text[start..]).expect("an impl has a body");
-        let outside = format!("{}{}", &text[..start], &text[end..]);
         assert!(
-            !outside.contains("GestureEvent::"),
-            "{}: a gesture is read outside `impl GestureSource`",
+            text.contains("fn layer("),
+            "{}: a page body has no input layer",
+            path.display()
+        );
+        assert!(
+            !text.contains("GestureEvent::") && !text.contains("impl GestureSource for"),
+            "{}: a page reads or implements raw input; move it into a shared source",
             path.display()
         );
     }

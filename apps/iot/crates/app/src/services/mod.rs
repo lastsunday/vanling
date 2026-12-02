@@ -152,14 +152,13 @@ pub trait PageBody {
     /// The page's own record in the frame snapshot.
     fn publish(&self, _pages: &mut PageSnapshot) {}
 
-    /// The page's layers' first claim on one input, before the scroll box takes what it wants.
-    /// One source is the common case; a page that layers more overrides this with
-    /// [`gesture::sample_layers`].
-    fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent>
-    where
-        Self: GestureSource + Sized,
-    {
-        gesture::sample(self, input, target)
+    /// The page's own input layers, topmost first. Each layer reads its own raw events; the
+    /// page only says what sits above what.
+    fn layer(&self) -> impl GestureSource + '_;
+
+    /// The page's first claim on one input, before the scroll box takes what it wants.
+    fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        gesture::sample(&self.layer(), input, target)
     }
 
     /// What the page makes of the intent the scroll box left it.
@@ -186,7 +185,7 @@ pub struct ScrollPage<B, const N: usize = 1> {
     pub(crate) scroll: Scroll<N>,
 }
 
-impl<B: PageBody + GestureSource + Default, const N: usize> Default for ScrollPage<B, N> {
+impl<B: PageBody + Default, const N: usize> Default for ScrollPage<B, N> {
     fn default() -> Self {
         Self {
             body: B::default(),
@@ -195,7 +194,7 @@ impl<B: PageBody + GestureSource + Default, const N: usize> Default for ScrollPa
     }
 }
 
-impl<B: PageBody + GestureSource, const N: usize> Service for ScrollPage<B, N> {}
+impl<B: PageBody, const N: usize> Service for ScrollPage<B, N> {}
 
 /// A scrolling page reads through to its body: the box is the only thing this wrapper adds, so
 /// a page's own values and methods stay at `page.field`, not `page.body.field`.
@@ -213,7 +212,7 @@ impl<B, const N: usize> core::ops::DerefMut for ScrollPage<B, N> {
     }
 }
 
-impl<B: PageBody + GestureSource, const N: usize> LocalPage for ScrollPage<B, N> {
+impl<B: PageBody, const N: usize> LocalPage for ScrollPage<B, N> {
     fn on_input(
         &mut self,
         input: &InputIntent,
@@ -303,7 +302,7 @@ pub(crate) fn layout_of<B, const N: usize>(
     id: PageId,
 ) -> iot_core::ui::Layout
 where
-    B: PageBody + GestureSource,
+    B: PageBody,
 {
     layout_at(page, id)
 }
@@ -315,7 +314,7 @@ pub(crate) fn layout_at<B, const N: usize>(
     id: PageId,
 ) -> iot_core::ui::Layout
 where
-    B: PageBody + GestureSource,
+    B: PageBody,
 {
     let mut snapshot = FrameSnapshot {
         page: id,

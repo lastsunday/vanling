@@ -3,7 +3,10 @@
 
 use iot_core::ui::{Canvas, Color, Rect};
 
+use crate::shared::intent::{GestureIntent, InputIntent};
+use crate::shared::ui::source::{GestureSource, tap_on};
 use crate::shared::ui::tag::Slot;
+use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 
 pub const CELL: i16 = 4;
@@ -76,9 +79,18 @@ pub fn cell_at(rect: Rect, x: i32, y: i32) -> Option<u16> {
     Some((week * DAYS as i32 + day) as u16)
 }
 
-/// The cell a tap asks for, as the intent's `(tag, value)`.
-pub fn tap(rect: Rect, x: i32, y: i32) -> Option<(u16, u16)> {
-    cell_at(rect, x, y).map(|cell| (TAG, cell))
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Grid;
+
+impl GestureSource for Grid {
+    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        let (hit, x, y) = tap_on(target, op, TAG)?;
+        let cell = cell_at(hit.rect, x, y)?;
+        Some(GestureIntent::Tap {
+            tag: TAG,
+            value: cell,
+        })
+    }
 }
 
 pub fn draw(canvas: &mut Canvas<'_>, rect: Rect, map: Heatmap<'_>, theme: &Theme) {

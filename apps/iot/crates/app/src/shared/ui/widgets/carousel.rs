@@ -4,7 +4,10 @@
 use iot_core::ui::{Canvas, Rect};
 
 use super::pager::{Card, Pager, PagerState};
+use crate::shared::intent::{GestureIntent, InputIntent};
+use crate::shared::ui::source::{GestureSource, tap_on};
 use crate::shared::ui::tag::Slot;
+use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 
 pub const PROGRESS_H: i16 = 3;
@@ -109,6 +112,17 @@ impl CarouselState {
     }
 }
 
+impl GestureSource for CarouselState {
+    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        let (hit, x, y) = tap_on(target, op, TAG)?;
+        let card = self.card_at(hit.rect, x, y)?;
+        Some(GestureIntent::Tap {
+            tag: CARD,
+            value: u16::from(card),
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Carousel<'a> {
     pub cards: &'a [Card<'a>],
@@ -127,11 +141,6 @@ pub fn body(rect: Rect) -> Rect {
         rect.w,
         (rect.h - i32::from(PROGRESS_H)).max(1),
     )
-}
-
-/// The card a tap asks for, as the intent's `(tag, value)`.
-pub fn tap(rect: Rect, index: u8, count: u8, x: i32, y: i32) -> Option<(u16, u16)> {
-    super::pager::page_at(body(rect), index, count, x, y).map(|card| (CARD, u16::from(card)))
 }
 
 impl Carousel<'_> {

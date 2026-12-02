@@ -5,8 +5,11 @@
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::model::{days_in_month, first_weekday};
+use crate::shared::ui::source::{GestureSource, tap_on};
 use crate::shared::ui::tag::Slot;
+use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 
 use super::paint_state;
@@ -137,6 +140,29 @@ pub fn day_at(rect: Rect, year: u16, month: u8, x: i32, y: i32) -> Option<u8> {
     (1..=i32::from(days_in_month(year, month)))
         .contains(&day)
         .then_some(day as u8)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Days {
+    year: u16,
+    month: u8,
+}
+
+impl Days {
+    pub const fn new(year: u16, month: u8) -> Self {
+        Self { year, month }
+    }
+}
+
+impl GestureSource for Days {
+    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        let (hit, x, y) = tap_on(target, op, TAG)?;
+        let day = day_at(hit.rect, self.year, self.month, x, y)?;
+        Some(GestureIntent::Tap {
+            tag: TAG,
+            value: u16::from(day),
+        })
+    }
 }
 
 pub fn draw(

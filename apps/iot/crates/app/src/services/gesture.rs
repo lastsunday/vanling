@@ -3,18 +3,7 @@
 
 use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::ui::source::GestureSource;
-use crate::shared::ui::tag::Tag;
 use crate::shared::ui::target::Target;
-use iot_core::drivers::input::{GestureEvent, InputEvent};
-use iot_core::ui::Hit;
-
-/// A tap's hit and the point inside it: the read every page's `fresh` starts with.
-pub fn tap_point(target: &Target<'_>, op: &InputIntent) -> Option<(Hit, i32, i32)> {
-    let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
-        return None;
-    };
-    Some((target.hit()?, i32::from(x), i32::from(y)))
-}
 
 /// One page's sources, drawn topmost first. A held finger only reaches the sources that hold
 /// it, so a second finger cannot answer for the first one's drag.
@@ -44,9 +33,99 @@ pub fn sample(
     sample_layers(&[source], op, target)
 }
 
-/// The page's own action tag under a tap: the message `apply` answers by tag alone.
-pub fn action_tap<A: Tag>(target: &Target) -> Option<GestureIntent> {
-    let tag = target.tag()?;
-    A::from_tag(tag)?;
-    Some(GestureIntent::Tap { tag, value: 0 })
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use iot_core::drivers::input::{GestureEvent, InputEvent};
+    use iot_core::ui::Layout;
+
+    #[derive(Clone, Copy)]
+    struct Probe {
+        captures: Option<u8>,
+        fresh: Option<u16>,
+        held: Option<u16>,
+    }
+
+    impl GestureSource for Probe {
+        fn captured(&self, id: u8) -> bool {
+            self.captures == Some(id)
+        }
+
+        fn held(&self, _op: &InputIntent, _target: &Target) -> Option<GestureIntent> {
+            self.held.map(|value| GestureIntent::Tap { tag: 1, value })
+        }
+
+        fn fresh(&self, _op: &InputIntent, _target: &Target) -> Option<GestureIntent> {
+            self.fresh.map(|value| GestureIntent::Tap { tag: 2, value })
+        }
+    }
+
+    const NONE: Probe = Probe {
+        captures: None,
+        fresh: None,
+        held: None,
+    };
+
+    fn input(id: u8) -> InputIntent {
+        InputIntent {
+            source: 0,
+            event: InputEvent::Gesture(GestureEvent::Press { id, x: 0, y: 0 }),
+        }
+    }
+
+    #[test]
+    fn a_fresh_finger_is_answered_by_the_topmost_source_that_wants_it() {
+        let op = input(0);
+        let target = Target::new(&Layout::EMPTY, &op.event);
+        let second = Probe {
+            fresh: Some(1),
+            ..NONE
+        };
+        let third = Probe {
+            fresh: Some(9),
+            ..NONE
+        };
+        let sources: [&dyn GestureSource; 3] = [&NONE, &second, &third];
+        assert_eq!(
+            sample_layers(&sources, &op, &target),
+            Some(GestureIntent::Tap { tag: 2, value: 1 })
+        );
+    }
+
+    #[test]
+    fn a_held_finger_reaches_only_the_source_that_captured_it() {
+        let op = input(3);
+        let target = Target::new(&Layout::EMPTY, &op.event);
+        let second = Probe {
+            captures: Some(3),
+            held: Some(2),
+            ..NONE
+        };
+        let third = Probe {
+            held: Some(3),
+            ..NONE
+        };
+        let sources: [&dyn GestureSource; 3] = [&NONE, &second, &third];
+        assert_eq!(
+            sample_layers(&sources, &op, &target),
+            Some(GestureIntent::Tap { tag: 1, value: 2 })
+        );
+        assert_eq!(sample_layers(&sources, &input(4), &target), None);
+    }
+
+    #[test]
+    fn a_reference_forwards_to_its_source() {
+        let op = input(1);
+        let target = Target::new(&Layout::EMPTY, &op.event);
+        let probe = Probe {
+            captures: Some(1),
+            held: Some(5),
+            ..NONE
+        };
+        let source = &probe;
+        assert_eq!(
+            sample(&source, &op, &target),
+            Some(GestureIntent::Tap { tag: 1, value: 5 })
+        );
+    }
 }

@@ -1,10 +1,12 @@
 use super::*;
 use crate::services::{LocalPage, PageBody};
 use crate::shared::i18n::Lang;
+use crate::shared::intent::InputIntent;
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::scroll::LINE_PX as SCROLL_LINE;
 use alloc::vec::Vec;
+use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
 use iot_core::ui::{Layout, PX};
 

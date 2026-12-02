@@ -4,21 +4,19 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, NodeId, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
-use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent, WidgetsAction};
+use crate::shared::intent::{BusinessIntent, GestureIntent, WidgetsAction};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, WidgetsSnapshot};
 use crate::shared::ui::keyboard;
 use crate::shared::ui::keyboard::FIELD_BYTES;
 use crate::shared::ui::slot::Slot;
-use crate::shared::ui::source::GestureSource;
+use crate::shared::ui::source::{GestureSource, Tags};
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
-use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::ButtonKind;
 use crate::shared::ui::widgets::{
     Avatar, Badge, Button, Checkbox, Chip, IconButton, Indicator, ListTile, ProgressBar, Radio,
@@ -26,7 +24,6 @@ use crate::shared::ui::widgets::{
 };
 
 use super::PageBody;
-use crate::services::gesture;
 
 /// The gallery's column is the page's own; these are the gaps between its tiles.
 const GAP: i16 = 6;
@@ -120,20 +117,11 @@ impl WidgetsBody {
     }
 }
 
-impl GestureSource for WidgetsBody {
-    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        let InputEvent::Gesture(GestureEvent::Tap { x, y, at_ms, .. }) = op.event else {
-            return None;
-        };
-        if let Some(rect) = target.rect(keyboard::TAG) {
-            let key = self.field.key_at(rect, i32::from(x), i32::from(y))?;
-            return Some(GestureIntent::Key { key, at_ms });
-        }
-        gesture::action_tap::<WidgetsAction>(target)
-    }
-}
-
 impl PageBody for WidgetsBody {
+    fn layer(&self) -> impl GestureSource + '_ {
+        (&self.field, Tags::<WidgetsAction>::NEW)
+    }
+
     fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
         match intent {
             GestureIntent::Tap { tag, .. } => {

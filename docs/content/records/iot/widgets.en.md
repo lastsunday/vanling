@@ -1,12 +1,12 @@
 +++
 title = "Advanced widgets and Feed"
-description = "25 advanced widgets, one Feed and six galleries are in place: 677 host tests, 32 golden rows, an S3 main stack of 94,232 B (peak 40,488 B), images of 1,950,608 / 1,745,376 B, both flashed and booting."
+description = "25 advanced widgets, one Feed and six galleries are in place: 721 host tests, 38 golden rows, an S3 main stack of 92,120 B (peak 38,120 B), images of 1,957,968 / 1,756,256 B, both flashed and booting."
 weight = 70
 sort_by = "weight"
 
 [extra]
-source_file_hash = "f365b2daa66eb3fd94f1bd18c58abbac889ea189"
-translated_at = "2026-12-01T17:36:42Z"
+source_file_hash = "b261bc7479ad40c12de28102f98cc8dc6de40c48"
+translated_at = "2026-12-02T08:47:38Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -450,4 +450,73 @@ The peak is higher than the previous record's 15,016 B: `Scroller::measured` run
 | Golden | Not re-recorded: the 38 rows and both `Planner` fingerprints are unchanged |
 | Images | S3 **1,957,088 / 6,291,456 B** (31.11%); C6 **1,755,664 / 6,291,456 B** (27.91%) |
 | S3 main stack | `nm`: `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`, **34,776 B** left above the 57,344 B floor; serial `main stack 92120 B` |
+| Flashing | One write each to S3 `/dev/cu.usbmodem1442301` (watchdog reset) and C6 `/dev/cu.usbmodem14201` (merged.bin at `0x0`, hard reset); both serial logs print `this boot is healthy`, boot pages `Menu` on S3 and `Headless` on C6 |
+
+## Page idiom convergence: default `claim`, `paint`, and page furniture (2026-12-02)
+
+- **Problem**: the eight scrolling pages each wrote a `fn claim` (always `gesture::sample(self, …)`) and an inherent `handle` forwarded by `impl PageBody::handle`; every `fresh` repeated "take the Tap → `target.hit()` → convert coordinates"; painters repeated `Theme::of(screen.theme)`; `data`'s three overlays each wrote `if open { tag + z } else { at }` plus `custom`; the field + keyboard block in `extended` and `widgets` was nearly identical; `widgets` still kept local `section`/`caption`, `Slider` had a `theme` field nobody set, and `TextPage::frame` hand-assembled the header and gutter.
+- **Rule**:
+  - `PageBody::claim` gets a default, `where Self: GestureSource + Sized`, that calls `gesture::sample(self, …)`; single-source pages stop writing `claim`, and only `planner` overrides it with `gesture::sample_layers` (four layers).
+  - `handle` exists only in `impl PageBody`; the inherent `handle` plus forwarding is gone.
+  - `gesture::tap_point(target, op)` returns `(Hit, x, y)` in one read, removing every `fresh` preamble.
+  - `widgets::paint` / `paint_state` are palette versions of `Ui::custom` / `custom_state`: `Theme::of` is looked up once, the painter takes `&'static Theme`, and page declarations use `page::theme(snapshot)`.
+  - `page::overlay(ui, open, z, tag, draw)` owns an overlay's open state, layer and tag; `page::typing(ui, focus, field, text)` owns the field + keyboard block and returns the keyboard node.
+  - `ScrollAreaViewData::with_header(of, bar, header_px, gutter_px)` owns the text page's hand-built view; `Slider::theme` and the local `section`/`caption` are deleted (pages use `page::section` / `page::caption`).
+- **Boundary (`module_boundaries`)**:
+  - `the_gesture_order_is_written_once`: only `planner` contains `gesture::sample_layers(`; `services/mod.rs` contains `gesture::sample(` exactly once (the default `claim`).
+  - `a_page_body_translates_gestures_in_its_source`: for a page with `impl PageBody`, `GestureEvent::` may not appear outside `impl GestureSource`.
+  - `a_page_reads_its_theme_through_the_furniture`: `services/**` may not use `Theme::of(`; native `ui.custom(` is allowed only in `audio` (its painter needs `screen.probe` for the stack probe, not a palette lookup).
+- **Unchanged**: the 38 golden rows and both `Planner` fingerprints were not re-recorded.
+
+### Measurements (2026-12-02)
+
+| Item | Result |
+| --- | --- |
+| Host tests | `cargo test -p iot-app --lib --no-default-features --features host`: **718 passed**, 0 failed |
+| Tool tests | `cargo test -p iot-tool`: **55 passed** (`module_boundaries` **41**, `page_table` **4**, 10 others) |
+| Format / lint | `cargo fmt --check` silent; `cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` clean |
+| Target checks | `moon run iot:check-host` / `check-c6` / `check-s3` all pass |
+| Golden | Not re-recorded: the 38 rows and both `Planner` fingerprints are unchanged |
+| Images | S3 **1,956,960 / 6,291,456 B** (31.11%); C6 **1,755,808 / 6,291,456 B** (27.91%) |
+| S3 main stack | `nm`: `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`, **34,776 B** left above the 57,344 B floor; serial `stack peak 38120 B of 92120 B` |
+| Flashing | One write each to S3 (watchdog reset) and C6 (merged.bin at `0x0`, hard reset); both serial logs print `this boot is healthy`, boot pages `Menu` on S3 and `Headless` on C6 |
+
+## Page records stored directly, `Grip` absorbed, and a third form (2026-12-02)
+
+- **Problem**: `advanced` / `data` / `records` each had a page-private `*State` plus a `snapshot()` that copied fields into the published record one at a time, so a forgotten field silently dropped state; `color_picker::Touch` hand-wrote `Option<u8>` capture even though `Grip` was already the generic primitive. `development/iot/widgets.md` still said components had only Widget / Cell forms, leaving interactive controls that hold a finger and local state unnamed, so every new one had to invent a capture protocol again.
+- **Rule**: a page holds its published record directly (`view: AdvancedSnapshot` and so on), and `publish` fills only the fields a component computes (pager / carousel / reveal / menu_anchor / reorder); `*State` and the field-by-field mirrors are deleted. `Grip` gains `const fn new()`, `color_picker::Touch` uses it, and `held` / `cancel` / `press` keep their semantics. The docs add a third form, **Controller**: holds a finger plus its own view state, does not read `DeviceState` and takes no page record. Placement is judged by "what it needs to know": geometry plus one view value goes to Widget / Cell, a finger plus local state to Controller, and reading/writing the page record or composing controls to the page. Add names, not abstractions: no registry, unified trait or macro.
+- **Unchanged**: the 38 golden rows and both `Planner` fingerprints were not re-recorded; every page's tag-list test is untouched.
+
+### Measurements (2026-12-02)
+
+| Item | Result |
+| --- | --- |
+| Host tests | `cargo test -p iot-app --lib --no-default-features --features host`: **718 passed**, 0 failed |
+| Tool tests | `cargo test -p iot-tool --no-default-features`: **55 passed** (`module_boundaries` **41**, `page_table` **4**, 10 others) |
+| Format / lint | `cargo fmt --all -- --check` silent; `cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` clean |
+| Target checks | `moon run iot:check-host` / `check-c6` / `check-s3` all pass |
+| Golden | Not re-recorded: the 38 rows and both `Planner` fingerprints are unchanged |
+| Images | S3 **1,957,088 / 6,291,456 B** (31.11%); C6 **1,756,032 / 6,291,456 B** (27.91%) |
+| S3 main stack | `nm`: `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`, **34,776 B** left above the 57,344 B floor; serial `stack peak 38120 B of 92120 B` |
+| Flashing | One write each to S3 (watchdog reset) and C6 (merged.bin at `0x0`, hard reset); both serial logs print `this boot is healthy`, boot pages `Menu` on S3 and `Headless` on C6 |
+
+## Raw input belongs to shared sources: `PageBody::layer` takes the pages' gestures (2026-12-02)
+
+- **Problem**: the eight `PageBody` pages each wrote `impl GestureSource`, matched `GestureEvent` in the page and converted coordinates themselves; `fresh` in `widgets` / `extended` / `advanced` / `data` was the same "take the Tap → find the control → convert" block; `planner` also hand-wrote `claim` to override a four-layer order. A widget wrote drawing and hit testing once, and the page added a third copy.
+- **Rule**: `PageBody` declares only the order of its input layers, `fn layer(&self) -> impl GestureSource + '_`; the default `claim` calls `gesture::sample(&self.layer(), …)` once. Widget modules implement `GestureSource` themselves: `keyboard::Field<N>`, `keypad::Pad`, `dots::Dots`, `PagerState`, `CarouselState`, `table::Rows`, `chart::Columns`, `tree_view::Rows`, `timeline::Rows`, `heatmap::Grid`, `calendar::Days`, `rating::Stars`, `ReorderState<N>`, `popup_menu::MenuSource`, `sheet::SheetSource`, `dialog::DialogSource`. `shared/ui/source.rs` holds `tap_point` / `tap_on`, `AnyTag`, `Tags<A>`, `Single`, and tuple and `&T` composition: `held` asks only the layer holding that finger, `fresh` short-circuits in order. `services/gesture.rs` keeps only `sample` / `sample_layers`.
+- **Pages**: `menu` is `AnyTag`; `feedback` / `widgets` / `extended` / `advanced` / `data` / `planner` arrange widget sources and `Tags<Action>` in a tuple; `records` is `&ReorderState` plus tree, timeline and heatmap sources. The eight pages no longer import `GestureEvent` / `InputEvent` / `Target`.
+- **Boundary (`module_boundaries`)**: every `impl PageBody` under `services/**` must have `fn layer(`, and may contain neither `GestureEvent::` nor `impl GestureSource for`; `the_gesture_order_is_written_once` now forbids a page from writing `gesture::sample_layers(` directly; `services/mod.rs` still contains `gesture::sample(` exactly once.
+- **Unchanged**: the 38 golden rows and both `Planner` fingerprints were not re-recorded.
+
+### Measurements (2026-12-02)
+
+| Item | Result |
+| --- | --- |
+| Host tests | `cargo test -p iot-app --lib --no-default-features --features host`: **721 passed**, 0 failed |
+| Tool tests | `cargo test -p iot-tool --no-default-features`: **55 passed** (`module_boundaries` **41**, `page_table` **4**, 10 others) |
+| Format / lint | `cargo fmt --all -- --check` silent; `cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` clean |
+| Target checks | `moon run iot:check-host` / `check-c6` / `check-s3` all pass |
+| Golden | Not re-recorded: the 38 rows and both `Planner` fingerprints are unchanged |
+| Images | S3 **1,957,968 / 6,291,456 B** (31.12%); C6 **1,756,256 / 6,291,456 B** (27.91%) |
+| S3 main stack | `nm`: `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`, **34,776 B** left above the 57,344 B floor; serial `stack peak 38120 B of 92120 B` |
 | Flashing | One write each to S3 `/dev/cu.usbmodem1442301` (watchdog reset) and C6 `/dev/cu.usbmodem14201` (merged.bin at `0x0`, hard reset); both serial logs print `this boot is healthy`, boot pages `Menu` on S3 and `Headless` on C6 |

@@ -1,11 +1,14 @@
 //! The panel's keyboard: the text a field holds, the key grid it is typed on, and the multi-tap
 //! that fits a whole alphabet into ten keys.
 
+use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::panel::GLYPH;
 use iot_core::ui::{Canvas, Rect};
 
-use crate::shared::intent::{Cycling, Key, Layer, MULTITAP_WINDOW_MS};
+use crate::shared::intent::{Cycling, GestureIntent, InputIntent, Key, Layer, MULTITAP_WINDOW_MS};
+use crate::shared::ui::source::{GestureSource, tap_on};
 use crate::shared::ui::tag::Slot;
+use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 
 /// The longest run a field on this panel holds.
@@ -233,6 +236,17 @@ impl<const N: usize> Field<N> {
     /// The key a panel point lands on, on the layer the draft has typed to.
     pub fn key_at(&self, rect: Rect, x: i32, y: i32) -> Option<Key> {
         key_at(rect, x, y, self.text.layer())
+    }
+}
+
+impl<const N: usize> GestureSource for Field<N> {
+    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        let InputEvent::Gesture(GestureEvent::Tap { at_ms, .. }) = op.event else {
+            return None;
+        };
+        let (hit, x, y) = tap_on(target, op, TAG)?;
+        let key = self.key_at(hit.rect, x, y)?;
+        Some(GestureIntent::Key { key, at_ms })
     }
 }
 

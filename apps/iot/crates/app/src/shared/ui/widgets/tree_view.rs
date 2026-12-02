@@ -3,7 +3,10 @@
 
 use iot_core::ui::{Canvas, Rect};
 
+use crate::shared::intent::{GestureIntent, InputIntent};
+use crate::shared::ui::source::{GestureSource, tap_on};
 use crate::shared::ui::tag::Slot;
+use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 
 pub const ROW_H: i16 = 24;
@@ -40,9 +43,26 @@ pub fn row_at(rect: Rect, count: usize, x: i32, y: i32) -> Option<u8> {
     (row < count as i32).then_some(row as u8)
 }
 
-/// The row a tap asks for, as the intent's `(tag, value)`.
-pub fn tap(rect: Rect, count: usize, x: i32, y: i32) -> Option<(u16, u16)> {
-    row_at(rect, count, x, y).map(|row| (TAG, u16::from(row)))
+#[derive(Clone, Copy, Debug)]
+pub struct Rows {
+    count: usize,
+}
+
+impl Rows {
+    pub const fn new(count: usize) -> Self {
+        Self { count }
+    }
+}
+
+impl GestureSource for Rows {
+    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        let (hit, x, y) = tap_on(target, op, TAG)?;
+        let row = row_at(hit.rect, self.count, x, y)?;
+        Some(GestureIntent::Tap {
+            tag: TAG,
+            value: u16::from(row),
+        })
+    }
 }
 
 impl TreeView<'_> {

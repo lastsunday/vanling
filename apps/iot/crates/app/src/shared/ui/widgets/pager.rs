@@ -4,7 +4,10 @@
 use iot_core::ui::panel::{LINE, MARGIN};
 use iot_core::ui::{Canvas, Rect};
 
+use crate::shared::intent::{GestureIntent, InputIntent};
+use crate::shared::ui::source::{GestureSource, tap_on};
 use crate::shared::ui::tag::Slot;
+use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 
 /// The pager's slot in the laid-out declaration, and the card a tap picks.
@@ -203,6 +206,17 @@ impl PagerState {
 
     pub fn reset(&mut self) {
         self.drag = 0;
+    }
+}
+
+impl GestureSource for PagerState {
+    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        let (hit, x, y) = tap_on(target, op, TAG)?;
+        let card = self.card_at(hit.rect, x, y)?;
+        Some(GestureIntent::Tap {
+            tag: CARD,
+            value: u16::from(card),
+        })
     }
 }
 

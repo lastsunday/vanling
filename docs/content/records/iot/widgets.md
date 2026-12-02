@@ -1,6 +1,6 @@
 +++
 title = "高级组件与 Feed"
-description = "25 个高级组件、一条 Feed 与六个画廊已落地：host 677 条测试、32 行黄金图，S3 主栈 94,232 B（峰值 40,488 B），镜像 1,950,608 / 1,745,376 B 并已烧进两块板。"
+description = "25 个高级组件、一条 Feed 与六个画廊已落地：host 721 条测试、38 行黄金图，S3 主栈 92,120 B（峰值 38,120 B），镜像 1,957,968 / 1,756,256 B 并已烧进两块板。"
 weight = 70
 sort_by = "weight"
 +++
@@ -500,3 +500,24 @@ custom 槽用量：`Extended` 6 个（键盘/键格、表格、图表、仪表�
 | 烧录 | S3（watchdog reset）与 C6（merged.bin 写 `0x0`，hard reset）各烧一次；两边串口都印 `this boot is healthy`，启动页 S3 `Menu`、C6 `Headless` |
 
 C6 的 `iot:flash` 自带 `--monitor`，无 TTY 时会在镜像写完后以 `Failed to initialize input reader` 退出；烧录本身已完成，读串口用 `script -q /dev/null espflash monitor --chip esp32c6 --port …` 提供 pty 后再按 `Ctrl+R` 复位。
+
+## 原始输入归共享源：`PageBody::layer` 收走页面手势（2026-12-02）
+
+- **问题**：八个 `PageBody` 页面各写一遍 `impl GestureSource`，在页面里匹配 `GestureEvent` 并自己换算坐标；`widgets` / `extended` / `advanced` / `data` 的 `fresh` 只是同一段「取 Tap → 找控件 → 换算」；`planner` 还要手写 `claim` 覆盖四层顺序。控件把绘制与命中测试各写一遍，页面再加第三遍。
+- **规则**：`PageBody` 只声明输入层顺序 `fn layer(&self) -> impl GestureSource + '_`，默认 `claim` 调一次 `gesture::sample(&self.layer(), …)`。控件模块自己实现 `GestureSource`：`keyboard::Field<N>`、`keypad::Pad`、`dots::Dots`、`PagerState`、`CarouselState`、`table::Rows`、`chart::Columns`、`tree_view::Rows`、`timeline::Rows`、`heatmap::Grid`、`calendar::Days`、`rating::Stars`、`ReorderState<N>`、`popup_menu::MenuSource`、`sheet::SheetSource`、`dialog::DialogSource`。`shared/ui/source.rs` 收 `tap_point` / `tap_on`、`AnyTag`、`Tags<A>`、`Single`，以及元组与 `&T` 的组合：`held` 只问持有该手指的层，`fresh` 按顺序短路。`services/gesture.rs` 只剩 `sample` / `sample_layers`。
+- **页面**：`menu` 是 `AnyTag`；`feedback` / `widgets` / `extended` / `advanced` / `data` / `planner` 把控件源与 `Tags<Action>` 排成元组；`records` 是 `&ReorderState` 加树、时间线、热力图三个源。八个页面不再导入 `GestureEvent` / `InputEvent` / `Target`。
+- **边界（`module_boundaries`）**：`services/**` 的 `impl PageBody` 必须有 `fn layer(`，且不得出现 `GestureEvent::` 或 `impl GestureSource for`；`the_gesture_order_is_written_once` 改为页面不得直接写 `gesture::sample_layers(`；`services/mod.rs` 的 `gesture::sample(` 仍恰好一次。
+- **不变**：38 行黄金图与两条 `Planner` 指纹未重录。
+
+### 实测（2026-12-02）
+
+| 项 | 结果 |
+| --- | --- |
+| host 测试 | `cargo test -p iot-app --lib --no-default-features --features host`：**721 passed**，0 failed |
+| 工具测试 | `cargo test -p iot-tool --no-default-features`：**55 passed**（`module_boundaries` **41**、`page_table` **4**、其余 10） |
+| 格式 / lint | `cargo fmt --all -- --check` 无输出；`cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` 通过 |
+| 目标检查 | `moon run iot:check-host` / `check-c6` / `check-s3` 全部通过 |
+| 黄金图 | 未重录：38 行像素与两条 `Planner` 指纹不变 |
+| 镜像 | S3 **1,957,968 / 6,291,456 B**（31.12%）；C6 **1,756,256 / 6,291,456 B**（27.91%） |
+| S3 主栈 | `nm`：`_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`，扣掉 57,344 B 底座余 **34,776 B**；串口 `stack peak 38120 B of 92120 B` |
+| 烧录 | S3 `/dev/cu.usbmodem1442301`（watchdog reset）与 C6 `/dev/cu.usbmodem14201`（merged.bin 写 `0x0`，hard reset）各烧一次；两边串口都印 `this boot is healthy`，启动页 S3 `Menu`、C6 `Headless` |

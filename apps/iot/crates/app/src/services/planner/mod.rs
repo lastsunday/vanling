@@ -6,16 +6,14 @@ mod tests;
 
 use iot_core::ui::{Style, Ui};
 
-use crate::services::gesture;
 use crate::shared::i18n::Msg;
-use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
+use crate::shared::intent::{BusinessIntent, GestureIntent};
 use crate::shared::model::{DeviceState, MonthDay, TimeOfDay};
 use crate::shared::page::{self, CONTENT_W, OVERLAY};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, PlannerSnapshot};
 use crate::shared::ui::fmt;
-use crate::shared::ui::source::GestureSource;
+use crate::shared::ui::source::{GestureSource, Tags};
 use crate::shared::ui::tag::Tag;
-use crate::shared::ui::target::Target;
 use crate::shared::ui::widgets::picker::{self, PickerOpen};
 use crate::shared::ui::widgets::{
     Button, Picker, calendar, color_picker, rating, time_picker, wheel,
@@ -173,39 +171,15 @@ impl PlannerBody {
     }
 }
 
-/// The page's own cells: the month grid and the star row, whose geometry the family owns.
-impl GestureSource for PlannerBody {
-    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        let (hit, x, y) = gesture::tap_point(target, op)?;
-        let value = match hit.tag {
-            calendar::TAG => u16::from(calendar::day_at(
-                hit.rect,
-                self.date.year,
-                self.date.month,
-                x,
-                y,
-            )?),
-            rating::TAG => u16::from(rating::star_at(hit.rect, rating::STARS, x, y)?),
-            _ => return gesture::action_tap::<Action>(target),
-        };
-        Some(GestureIntent::Tap {
-            tag: hit.tag,
-            value,
-        })
-    }
-}
-
 impl PageBody for PlannerBody {
-    fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        gesture::sample_layers(
-            &[
-                &self.dialog as &dyn GestureSource,
-                &self.inline,
-                &self.picker,
-                self as &dyn GestureSource,
-            ],
-            input,
-            target,
+    fn layer(&self) -> impl GestureSource + '_ {
+        (
+            &self.dialog,
+            &self.inline,
+            &self.picker,
+            calendar::Days::new(self.date.year, self.date.month),
+            rating::Stars::new(rating::TAG, rating::STARS, self.rating),
+            Tags::<Action>::NEW,
         )
     }
 

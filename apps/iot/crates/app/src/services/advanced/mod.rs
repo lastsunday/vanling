@@ -6,15 +6,13 @@ mod tests;
 
 use iot_core::ui::{Layout, Style, Ui};
 
-use crate::services::gesture;
 use crate::shared::i18n::{Lang, Msg};
-use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
+use crate::shared::intent::{BusinessIntent, GestureIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{AdvancedSnapshot, FrameSnapshot, PageSnapshot};
-use crate::shared::ui::source::GestureSource;
+use crate::shared::ui::source::{GestureSource, Tags};
 use crate::shared::ui::tag::Tag;
-use crate::shared::ui::target::Target;
 use crate::shared::ui::widgets::{
     Accordion, AppBar, Carousel, CarouselState, NavigationBar, Pager, PagerCard, PagerState,
     Segmented, Stepper, Switch, Tabs, carousel, dots, pager, paint,
@@ -139,27 +137,16 @@ impl AdvancedBody {
     }
 }
 
-impl GestureSource for AdvancedBody {
-    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        let (hit, x, y) = gesture::tap_point(target, op)?;
-        let (tag, value) = match hit.tag {
-            dots::TAG => dots::dot_at(hit.rect, PAGER_COUNT, x, y)
-                .map(|index| (pager::CARD, u16::from(index)))?,
-            pager::TAG => self
-                .pager
-                .card_at(hit.rect, x, y)
-                .map(|index| (pager::CARD, u16::from(index)))?,
-            carousel::TAG => self
-                .carousel
-                .card_at(hit.rect, x, y)
-                .map(|index| (carousel::CARD, u16::from(index)))?,
-            _ => return gesture::action_tap::<Action>(target),
-        };
-        Some(GestureIntent::Tap { tag, value })
-    }
-}
-
 impl PageBody for AdvancedBody {
+    fn layer(&self) -> impl GestureSource + '_ {
+        (
+            dots::Dots::new(PAGER_COUNT),
+            &self.pager,
+            &self.carousel,
+            Tags::<Action>::NEW,
+        )
+    }
+
     fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
         match intent {
             GestureIntent::Tap { tag, value } => self.tap_tag(tag, value),

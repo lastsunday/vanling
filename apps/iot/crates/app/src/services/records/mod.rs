@@ -4,17 +4,14 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, Style, Ui};
 
-use crate::services::gesture;
 use crate::shared::i18n::Msg;
-use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
+use crate::shared::intent::{BusinessIntent, GestureIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, RecordsSnapshot};
 use crate::shared::ui::source::GestureSource;
-use crate::shared::ui::target::Target;
 use crate::shared::ui::widgets::{
     Heatmap, ReorderState, ReorderableList, Timeline, TimelineEntry, TreeRow, TreeView, heatmap,
     paint, reorderable_list, timeline, tree_view,
@@ -134,69 +131,16 @@ impl RecordsBody {
     }
 }
 
-impl GestureSource for RecordsBody {
-    fn captured(&self, id: u8) -> bool {
-        self.reorder.holding(id)
-    }
-
-    fn held(&self, op: &InputIntent, _target: &Target) -> Option<GestureIntent> {
-        match op.event {
-            InputEvent::Gesture(GestureEvent::Drag { id, x, y, at_ms })
-                if self.reorder.holding(id) =>
-            {
-                Some(GestureIntent::Drag {
-                    id,
-                    tag: reorderable_list::TAG,
-                    x,
-                    y,
-                    at_ms,
-                })
-            }
-            InputEvent::Gesture(
-                GestureEvent::Tap { id, .. }
-                | GestureEvent::Swipe { id, .. }
-                | GestureEvent::LongPress { id, .. },
-            ) if self.reorder.holding(id) => Some(GestureIntent::Tap {
-                tag: reorderable_list::TAG,
-                value: 0,
-            }),
-            _ => None,
-        }
-    }
-
-    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        match op.event {
-            InputEvent::Gesture(GestureEvent::Press { id, x, y }) => {
-                let hit = target.control(reorderable_list::TAG)?;
-                let row =
-                    reorderable_list::handle_at(hit.rect, LIST_ROWS, i32::from(x), i32::from(y))?;
-                Some(GestureIntent::Press {
-                    id,
-                    tag: reorderable_list::TAG,
-                    value: u16::from(row),
-                    x,
-                    y,
-                })
-            }
-            InputEvent::Gesture(GestureEvent::Tap { .. }) => {
-                let (hit, x, y) = gesture::tap_point(target, op)?;
-                let tag = hit.tag;
-                let (tag, value) = match tag {
-                    tree_view::TAG => tree_view::row_at(hit.rect, TREE_ROWS, x, y)
-                        .map(|row| (tag, u16::from(row)))?,
-                    timeline::TAG => timeline::row_at(hit.rect, ENTRY_ROWS, x, y)
-                        .map(|row| (tag, u16::from(row)))?,
-                    heatmap::TAG => heatmap::cell_at(hit.rect, x, y).map(|cell| (tag, cell))?,
-                    _ => return None,
-                };
-                Some(GestureIntent::Tap { tag, value })
-            }
-            _ => None,
-        }
-    }
-}
-
 impl PageBody for RecordsBody {
+    fn layer(&self) -> impl GestureSource + '_ {
+        (
+            &self.reorder,
+            tree_view::Rows::new(TREE_ROWS),
+            timeline::Rows::new(ENTRY_ROWS),
+            heatmap::Grid,
+        )
+    }
+
     fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
         match intent {
             GestureIntent::Tap { tag, value } => {

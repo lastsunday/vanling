@@ -4,17 +4,15 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
-use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
+use crate::shared::intent::{BusinessIntent, GestureIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{FeedbackSnapshot, FrameSnapshot, PageSnapshot};
-use crate::shared::ui::source::GestureSource;
+use crate::shared::ui::source::{GestureSource, Tags};
 use crate::shared::ui::tag::Tag;
-use crate::shared::ui::target::Target;
 use crate::shared::ui::widgets::{Banner, Button, LoadingOverlay, Skeleton, Toast};
 
 use super::PageBody;
@@ -70,18 +68,11 @@ impl FeedbackBody {
     }
 }
 
-impl GestureSource for FeedbackBody {
-    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        let InputEvent::Gesture(GestureEvent::Tap { .. }) = op.event else {
-            return None;
-        };
-        let tag = target.tag()?;
-        Action::from_tag(tag)?;
-        Some(GestureIntent::Tap { tag, value: 0 })
-    }
-}
-
 impl PageBody for FeedbackBody {
+    fn layer(&self) -> impl GestureSource + '_ {
+        Tags::<Action>::NEW
+    }
+
     fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
         if let GestureIntent::Tap { tag, .. } = intent
             && let Some(action) = Action::from_tag(tag)

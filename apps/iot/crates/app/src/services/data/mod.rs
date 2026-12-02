@@ -7,15 +7,13 @@ mod tests;
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Layout, Rect, Style, Ui};
 
-use crate::services::gesture;
 use crate::shared::i18n::{Lang, Msg};
-use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
+use crate::shared::intent::{BusinessIntent, GestureIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W, OVERLAY};
 use crate::shared::snapshot::{DataSnapshot, FrameSnapshot, PageSnapshot};
-use crate::shared::ui::source::GestureSource;
+use crate::shared::ui::source::{GestureSource, Single, Tags};
 use crate::shared::ui::tag::Tag;
-use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::ButtonKind;
 use crate::shared::ui::widgets::{
     Button, EmptyState, EmptyTone, PopupMenu, REVEAL_MAX, Reveal, Sheet, SheetEdge, SwipeAction,
@@ -178,32 +176,32 @@ impl DataBody {
     }
 }
 
-impl GestureSource for DataBody {
-    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        let (hit, x, y) = gesture::tap_point(target, op)?;
-        let (tag, value) = match hit.tag {
-            tag if tag == Action::MenuCard.tag() => {
-                popup_menu::tap(popup_menu::card(OVERLAY, self.menu_anchor()), x, y)
-                    .unwrap_or((Action::Dismiss.tag(), 0))
-            }
-            tag if tag == Action::SheetCard.tag() => {
-                sheet::tap(sheet::card(OVERLAY, SheetEdge::Bottom), x, y)
-                    .unwrap_or((Action::Dismiss.tag(), 0))
-            }
-            tag if tag == Action::DialogCard.tag() => dialog::tap(OVERLAY, x, y),
-            table::TAG => (table::TAG, u16::from(table::row_at(hit.rect, x, y)?)),
-            chart::TAG => (
-                chart::TAG,
-                u16::from(chart::column_at(hit.rect, BARS.len(), x, y)?),
-            ),
-            gauge::TAG => (gauge::TAG, 0),
-            _ => return gesture::action_tap::<Action>(target),
-        };
-        Some(GestureIntent::Tap { tag, value })
-    }
-}
-
 impl PageBody for DataBody {
+    fn layer(&self) -> impl GestureSource + '_ {
+        (
+            popup_menu::MenuSource {
+                tag: Action::MenuCard.tag(),
+                dismiss: Action::Dismiss.tag(),
+                area: OVERLAY,
+                anchor: self.menu_anchor(),
+            },
+            sheet::SheetSource {
+                tag: Action::SheetCard.tag(),
+                dismiss: Action::Dismiss.tag(),
+                area: OVERLAY,
+                edge: SheetEdge::Bottom,
+            },
+            dialog::DialogSource {
+                tag: Action::DialogCard.tag(),
+                area: OVERLAY,
+            },
+            table::Rows::new(ROWS.len()),
+            chart::Columns::new(BARS.len()),
+            Single::new(gauge::TAG),
+            Tags::<Action>::NEW,
+        )
+    }
+
     fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
         match intent {
             GestureIntent::Tap { tag, value } => {

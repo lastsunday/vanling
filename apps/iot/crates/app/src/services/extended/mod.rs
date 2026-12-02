@@ -4,21 +4,18 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, Style, Ui};
 
 use super::PageBody;
-use crate::services::gesture;
 use crate::shared::i18n::Msg;
-use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
+use crate::shared::intent::{BusinessIntent, GestureIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{ExtendedSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::keyboard::{self, FIELD_BYTES};
-use crate::shared::ui::source::GestureSource;
+use crate::shared::ui::source::{GestureSource, Tags};
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
-use crate::shared::ui::target::Target;
 use crate::shared::ui::widgets::keypad;
 use crate::shared::ui::widgets::{FilterChips, FormField, Keypad, NumberField, SearchField, paint};
 
@@ -89,24 +86,11 @@ impl ExtendedBody {
     }
 }
 
-impl GestureSource for ExtendedBody {
-    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        let InputEvent::Gesture(GestureEvent::Tap { x, y, at_ms, .. }) = op.event else {
-            return None;
-        };
-        if let Some(rect) = target.rect(keyboard::TAG) {
-            let key = self.field.key_at(rect, i32::from(x), i32::from(y))?;
-            return Some(GestureIntent::Key { key, at_ms });
-        }
-        if let Some(hit) = target.control(keypad::TAG) {
-            let cell = Keypad::key_at(hit.rect, i32::from(x), i32::from(y))?;
-            return Some(GestureIntent::Pad { cell });
-        }
-        gesture::action_tap::<Action>(target)
-    }
-}
-
 impl PageBody for ExtendedBody {
+    fn layer(&self) -> impl GestureSource + '_ {
+        (&self.field, keypad::Pad, Tags::<Action>::NEW)
+    }
+
     fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
         match intent {
             GestureIntent::Tap { tag, .. } => {

@@ -1,9 +1,13 @@
 //! A list whose rows move: a 44 px handle at the right edge owns the drag, the lifted row is
 //! drawn raised, and a rule marks where it will land.
 
+use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Canvas, Rect};
 
+use crate::shared::intent::{GestureIntent, InputIntent};
+use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::tag::Slot;
+use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 
 pub const ROW_H: i16 = 32;
@@ -118,6 +122,47 @@ impl<const N: usize> ReorderState<N> {
         };
         let row = (y - area.y) / i32::from(ROW_H);
         row.clamp(0, N as i32 - 1) as u8
+    }
+}
+
+impl<const N: usize> GestureSource for ReorderState<N> {
+    fn captured(&self, id: u8) -> bool {
+        self.holding(id)
+    }
+
+    fn held(&self, op: &InputIntent, _target: &Target) -> Option<GestureIntent> {
+        match op.event {
+            InputEvent::Gesture(GestureEvent::Drag { id, x, y, at_ms }) if self.holding(id) => {
+                Some(GestureIntent::Drag {
+                    id,
+                    tag: TAG,
+                    x,
+                    y,
+                    at_ms,
+                })
+            }
+            InputEvent::Gesture(
+                GestureEvent::Tap { id, .. }
+                | GestureEvent::Swipe { id, .. }
+                | GestureEvent::LongPress { id, .. },
+            ) if self.holding(id) => Some(GestureIntent::Tap { tag: TAG, value: 0 }),
+            _ => None,
+        }
+    }
+
+    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        let InputEvent::Gesture(GestureEvent::Press { id, x, y }) = op.event else {
+            return None;
+        };
+        let hit = target.control(TAG)?;
+        let row = handle_at(hit.rect, N, i32::from(x), i32::from(y))?;
+        Some(GestureIntent::Press {
+            id,
+            tag: TAG,
+            value: u16::from(row),
+            x,
+            y,
+        })
     }
 }
 

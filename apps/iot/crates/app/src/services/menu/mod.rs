@@ -3,23 +3,20 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::drivers::input::{GestureEvent, InputEvent};
 #[cfg(test)]
 use iot_core::ui::Layout;
 use iot_core::ui::panel::TOUCH_MIN;
 use iot_core::ui::{Length, Style, ThemeId, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
-use crate::shared::intent::GestureIntent;
-use crate::shared::intent::{BusinessIntent, InputIntent, MenuIntent, SettingsIntent};
+use crate::shared::intent::{BusinessIntent, GestureIntent, MenuIntent, SettingsIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page;
 use crate::shared::route::PageId;
 use crate::shared::snapshot::FrameSnapshot;
-use crate::shared::ui::source::GestureSource;
+use crate::shared::ui::source::{AnyTag, GestureSource};
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
-use crate::shared::ui::target::Target;
 use crate::shared::ui::widgets::{Button, Chip};
 
 use super::PageBody;
@@ -111,20 +108,12 @@ impl MenuBody {
     }
 }
 
-impl GestureSource for MenuBody {
-    /// Every control the menu draws carries its tag; the box takes everything else.
-    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        let InputEvent::Gesture(GestureEvent::Tap { .. }) = op.event else {
-            return None;
-        };
-        Some(GestureIntent::Tap {
-            tag: target.tag()?,
-            value: 0,
-        })
-    }
-}
-
 impl PageBody for MenuBody {
+    /// Every control the menu draws carries its tag; the box takes everything else.
+    fn layer(&self) -> impl GestureSource + '_ {
+        AnyTag
+    }
+
     /// A tap's tag answered: the settings chips and the page grid, which is the menu's whole
     /// job. Anything else the box already took.
     fn handle(&mut self, intent: GestureIntent, state: &DeviceState) -> Option<BusinessIntent> {

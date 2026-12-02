@@ -1,12 +1,14 @@
 use super::*;
 use crate::services::LocalPage;
 use crate::services::Services;
-use crate::shared::intent::Key;
+use crate::shared::intent::{InputIntent, Key};
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::recognize::TouchGestures;
 use alloc::vec::Vec;
-use iot_core::drivers::input::{RawPoint, SwipeDirection, TouchContinuity};
+use iot_core::drivers::input::{
+    GestureEvent, InputEvent, RawPoint, SwipeDirection, TouchContinuity,
+};
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
 use iot_core::ui::{Layout, PX};
 

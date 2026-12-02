@@ -1,6 +1,7 @@
 use super::*;
 use crate::services::{LocalPage, PageBody};
 use crate::shared::i18n::Lang;
+use crate::shared::intent::InputIntent;
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
 use alloc::vec::Vec;

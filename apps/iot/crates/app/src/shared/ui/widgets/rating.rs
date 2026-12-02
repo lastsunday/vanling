@@ -3,7 +3,10 @@
 
 use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::intent::{GestureIntent, InputIntent};
+use crate::shared::ui::source::{GestureSource, tap_on};
 use crate::shared::ui::tag::Slot;
+use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 
 use super::paint_state;
@@ -73,6 +76,17 @@ pub fn star_at(rect: Rect, count: u8, x: i32, y: i32) -> Option<u8> {
     }
     let index = (x - rect.x) / i32::from(SLOT);
     (index < i32::from(count)).then_some(index as u8)
+}
+
+impl GestureSource for Stars {
+    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        let (hit, x, y) = tap_on(target, op, self.tag)?;
+        let star = star_at(hit.rect, self.count, x, y)?;
+        Some(GestureIntent::Tap {
+            tag: self.tag,
+            value: u16::from(star),
+        })
+    }
 }
 
 /// Draws `count` stars, the first `whole` filled whole and the next filled `part` tenths.
