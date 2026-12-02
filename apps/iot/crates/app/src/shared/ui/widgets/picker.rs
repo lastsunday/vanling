@@ -2,7 +2,6 @@
 //!
 //! The dialog owns its wheels, geometry and hit tests; the page only opens, commits or cancels it.
 
-use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Canvas, Color, Rect, Style, Ui, hash_of};
 
 #[cfg(test)]
@@ -12,10 +11,9 @@ use super::paint_state;
 use super::time_picker::{self, TimeState, TimeViewData};
 use super::wheel::{Columns, Grab, WheelViewData};
 use crate::shared::i18n::{Lang, Msg};
-use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::model::{TimeOfDay, days_in_month};
-use crate::shared::ui::source::GestureSource;
-use crate::shared::ui::target::Target;
+use crate::shared::ui::role;
+use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
 
 pub const MARGIN: i32 = 8;
@@ -195,6 +193,9 @@ pub const CANCEL: u16 = 201;
 pub const PREV: u16 = 202;
 pub const NEXT: u16 = 203;
 pub const DAY: u16 = 210;
+
+/// The dialog's slot in the laid-out declaration.
+pub const TAG: u16 = Slot::Picker as u16;
 
 /// The date/time dialog: its card, the wheels or month grid in the body, and the finger on them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -421,72 +422,6 @@ impl Dialog {
     }
 }
 
-impl GestureSource for Dialog {
-    fn captured(&self, id: u8) -> bool {
-        self.open != PickerOpen::None && self.held(id).is_some()
-    }
-
-    /// A finger already on a wheel keeps it until it lifts.
-    fn held(&self, op: &InputIntent, _target: &Target) -> Option<GestureIntent> {
-        let rect = self.body();
-        let at = |y: u16| i16::try_from(y).unwrap_or(i16::MAX);
-        match op.event {
-            InputEvent::Gesture(GestureEvent::Drag { id, y, at_ms, .. }) => {
-                Some(GestureIntent::Wheel {
-                    id,
-                    column: self.held(id)?,
-                    y: at(y),
-                    at_ms,
-                    rect,
-                })
-            }
-            InputEvent::Gesture(GestureEvent::Tap { id, y, at_ms, .. }) => {
-                Some(GestureIntent::WheelEnd {
-                    id,
-                    y: at(y),
-                    at_ms,
-                    rect,
-                })
-            }
-            InputEvent::Gesture(GestureEvent::Swipe {
-                id, end_y, at_ms, ..
-            }) => Some(GestureIntent::WheelEnd {
-                id,
-                y: at(end_y),
-                at_ms,
-                rect,
-            }),
-            _ => None,
-        }
-    }
-
-    /// An open dialog owns the panel: a press starts a wheel, a lift answers its controls.
-    fn fresh(&self, op: &InputIntent, _target: &Target) -> Option<GestureIntent> {
-        if self.open == PickerOpen::None {
-            return None;
-        }
-        let rect = self.body();
-        let at = |y: u16| i16::try_from(y).unwrap_or(i16::MAX);
-        match op.event {
-            InputEvent::Gesture(GestureEvent::Press { id, x, y, .. }) => {
-                let column = self.column_at(i32::from(x), i32::from(y))?;
-                Some(GestureIntent::Wheel {
-                    id,
-                    column,
-                    y: at(y),
-                    at_ms: 0,
-                    rect,
-                })
-            }
-            InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) => {
-                let (tag, value) = self.tap(i32::from(x), i32::from(y))?;
-                Some(GestureIntent::Tap { tag, value })
-            }
-            _ => None,
-        }
-    }
-}
-
 impl PickerViewData {
     fn body(self, overlay: Rect) -> Rect {
         frame(overlay).body
@@ -494,10 +429,25 @@ impl PickerViewData {
 
     /// Declares the card and one leaf per body column; the card's copy is per language.
     pub fn declare(self, ui: &mut Ui<'_, '_>, overlay: Rect, lang: Lang) {
-        let layer = if self.open == PickerOpen::None {
-            Style::new().at(overlay)
-        } else {
-            Style::new().at(overlay).z_index(10)
+        let layer = match self.open {
+            PickerOpen::None => Style::new().at(overlay),
+            PickerOpen::Date => {
+                Style::new()
+                    .at(overlay)
+                    .z_index(10)
+                    .tag(TAG)
+                    .interact(role::PICKER_DATE, 0, 0)
+            }
+            PickerOpen::Month => Style::new().at(overlay).z_index(10).tag(TAG).interact(
+                role::PICKER_MONTH,
+                self.month.year,
+                u16::from(self.month.month),
+            ),
+            PickerOpen::Time => Style::new().at(overlay).z_index(10).tag(TAG).interact(
+                role::PICKER_TIME,
+                u16::from(self.time.columns),
+                0,
+            ),
         };
         paint_state(
             ui,

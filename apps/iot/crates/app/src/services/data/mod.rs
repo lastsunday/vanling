@@ -10,9 +10,9 @@ use iot_core::ui::{Layout, Rect, Style, Ui};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GestureIntent};
 use crate::shared::model::DeviceState;
-use crate::shared::page::{self, CONTENT_W, OVERLAY};
+use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{DataSnapshot, FrameSnapshot, PageSnapshot};
-use crate::shared::ui::source::{GestureSource, Single, Tags};
+use crate::shared::ui::role;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::theme::ButtonKind;
 use crate::shared::ui::widgets::{
@@ -177,31 +177,6 @@ impl DataBody {
 }
 
 impl PageBody for DataBody {
-    fn layer(&self) -> impl GestureSource + '_ {
-        (
-            popup_menu::MenuSource {
-                tag: Action::MenuCard.tag(),
-                dismiss: Action::Dismiss.tag(),
-                area: OVERLAY,
-                anchor: self.menu_anchor(),
-            },
-            sheet::SheetSource {
-                tag: Action::SheetCard.tag(),
-                dismiss: Action::Dismiss.tag(),
-                area: OVERLAY,
-                edge: SheetEdge::Bottom,
-            },
-            dialog::DialogSource {
-                tag: Action::DialogCard.tag(),
-                area: OVERLAY,
-            },
-            table::Rows::new(ROWS.len()),
-            chart::Columns::new(BARS.len()),
-            Single::new(gauge::TAG),
-            Tags::<Action>::NEW,
-        )
-    }
-
     fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
         match intent {
             GestureIntent::Tap { tag, value } => {
@@ -252,7 +227,8 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 Style::new()
                     .width(CONTENT_W)
                     .height(TABLE_H)
-                    .tag(table::TAG),
+                    .tag(table::TAG)
+                    .interact(role::TABLE, ROWS.len() as u16, 0),
                 move |canvas, rect, theme| {
                     if let Some(row) = w.table {
                         let top = rect.y
@@ -274,7 +250,8 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 Style::new()
                     .width(CONTENT_W)
                     .height(CHART_H)
-                    .tag(chart::TAG),
+                    .tag(chart::TAG)
+                    .interact(role::CHART, BARS.len() as u16, 0),
                 move |canvas, rect, theme| {
                     chart::draw(canvas, rect, &BARS, theme);
                     if let Some(column) = w.bar {
@@ -377,6 +354,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         w.menu_open,
         10,
         Action::MenuCard.tag(),
+        (role::MENU, Action::Dismiss.tag(), w.menu_anchor as u16),
         move |canvas, rect, theme| {
             PopupMenu {
                 items: MENU_ITEMS.map(|item| item.bytes(lang)),
@@ -390,6 +368,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         w.sheet_open,
         20,
         Action::SheetCard.tag(),
+        (role::SHEET, Action::Dismiss.tag(), 0),
         move |canvas, rect, theme| {
             Sheet {
                 title: Msg::SortBy.bytes(lang),
@@ -404,6 +383,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         w.dialog,
         30,
         Action::DialogCard.tag(),
+        (role::DIALOG, 0, 0),
         move |canvas, rect, theme| {
             dialog::Dialog {
                 title: Msg::Confirm.bytes(lang),

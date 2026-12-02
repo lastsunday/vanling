@@ -1,12 +1,12 @@
 +++
 title = "Advanced widgets and Feed"
-description = "25 advanced widgets, one Feed and six galleries are in place: 721 host tests, 38 golden rows, an S3 main stack of 92,120 B (peak 38,120 B), images of 1,957,968 / 1,756,256 B, both flashed and booting."
+description = "25 advanced widgets, one Feed and six galleries are in place: 723 host tests, 38 golden rows, an S3 main stack of 92,120 B (peak 38,168 B), images of 1,963,648 / 1,763,504 B, both flashed and booting."
 weight = 70
 sort_by = "weight"
 
 [extra]
-source_file_hash = "b261bc7479ad40c12de28102f98cc8dc6de40c48"
-translated_at = "2026-12-02T08:47:38Z"
+source_file_hash = "3ba3b7e5613c14793b6ba54aac9db5ba34ed04f5"
+translated_at = "2026-12-02T11:30:58Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -519,4 +519,28 @@ The peak is higher than the previous record's 15,016 B: `Scroller::measured` run
 | Golden | Not re-recorded: the 38 rows and both `Planner` fingerprints are unchanged |
 | Images | S3 **1,957,968 / 6,291,456 B** (31.12%); C6 **1,756,256 / 6,291,456 B** (27.91%) |
 | S3 main stack | `nm`: `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`, **34,776 B** left above the 57,344 B floor; serial `stack peak 38120 B of 92120 B` |
+| Flashing | One write each to S3 `/dev/cu.usbmodem1442301` (watchdog reset) and C6 `/dev/cu.usbmodem14201` (merged.bin at `0x0`, hard reset); both serial logs print `this boot is healthy`, boot pages `Menu` on S3 and `Headless` on C6 |
+
+## Input grows out of the frame: `GestureSource` and `layer()` are gone (2026-12-02)
+
+- **Problem**: a page's `layer()` listed its controls a second time, copying the frame's tree; every widget implemented `GestureSource`, and the page still wrote `fresh` per layer. Multi-instance widgets shared a module-level `TAG`, so a held finger could not tell them apart. Adding one control meant editing the widget, the source list and the page.
+- **Rule**: the node carries its own interaction role — core's `Style::interact(role, a, b)` stores an opaque `Interaction { role, a, b }`, `Layout::path(x, y)` yields the hit chain topmost first by `(z_index, declaration order)`, and `Layout::by_tag(tag)` gives a held finger its landing spot back. The app's role constants live in `shared/ui/role.rs`, and only `services/gesture.rs::claim` reads their meaning: it walks `path`, takes the first tagged hit and turns it by role — `day_at` / `star_at` / `row_at` / `column_at` become a `Tap`'s `value`, while the box and coordinates go into `Wheel` / `WheelEnd` / `Point`; an untagged high-z backdrop makes `claim` answer `None`. A nonzero tag with `role == 0` is a plain `Tap`.
+- **Held fingers**: `Pointers` binds each finger to the tag it landed on; `Services::on_input` reads `Pointers::tag` before `observe` takes the lease, and `Target::with_held` sends later events back to the same control, so no page pairs them itself.
+- **Declaration sites**: a widget marks its role in its own `build` (`calendar`, `rating`, `wheel`, `color_picker`, `picker::Dialog`), while a page marks the canvases it draws in the `view` declaration (`table`, `chart`, `tree_view`, `timeline`, `heatmap`, `reorderable_list`, `pager`, `dots`, `carousel`) and its overlays (`MENU` / `SHEET` / `DIALOG`). Multi-instance widgets take a tag parameter instead of sharing a module-level `TAG`.
+- **Removed**: `GestureSource`, `layer()`, `sample`, `sample_layers`, the tuple-composition macro, and every widget's `impl GestureSource`; `shared/ui/source.rs` became `shared/ui/role.rs`, flattened to module-level constants.
+- **Boundary (`module_boundaries`)**: `the_gesture_order_is_written_once` requires no `fn layer(` / `gesture::sample` under `services/**`, exactly one `gesture::claim(` in `services/mod.rs` and one `pub fn claim(` in `services/gesture.rs`; `a_page_body_reads_no_raw_event` requires an `impl PageBody` page to contain neither `GestureEvent::` nor `impl GestureSource for`; `a_float_is_ordered_by_its_z_index` now reads `shared/ui/role.rs`.
+- **Unchanged**: the 38 golden rows and the two `Planner` fingerprints were not re-recorded.
+
+### Measured (2026-12-02)
+
+| Item | Result |
+| --- | --- |
+| Host tests | `cargo test -p iot-app --lib --no-default-features --features host`: **723 passed**, 0 failed |
+| Core tests | `cargo test -p iot-core`: **583 + 10** passed, 0 failed |
+| Tool tests | `cargo test -p iot-tool --no-default-features`: **55 passed** (`module_boundaries` **41**, `page_table` **4**, 10 more) |
+| Format / lint | `cargo fmt --all -- --check` silent; `cargo clippy -p iot-core --all-targets`, `-p iot-app --lib`, `-p iot-app --bin host-smoke` (host) all pass with `-D warnings` |
+| Target checks | `moon run iot:check-host` / `check-c6` / `check-s3` all pass; `moon run iot:build-s3` completes |
+| Golden | Not re-recorded: 38 pixel rows and two `Planner` fingerprints unchanged |
+| Images | S3 **1,963,648 / 6,291,456 B** (31.21%); C6 **1,763,504 / 6,291,456 B** (28.03%) |
+| S3 main stack | `nm`: `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`, **34,776 B** left above the 57,344 B floor; serial `stack peak 38168 B of 92120 B` |
 | Flashing | One write each to S3 `/dev/cu.usbmodem1442301` (watchdog reset) and C6 `/dev/cu.usbmodem14201` (merged.bin at `0x0`, hard reset); both serial logs print `this boot is healthy`, boot pages `Menu` on S3 and `Headless` on C6 |

@@ -13,7 +13,7 @@ use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{ExtendedSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::keyboard::{self, FIELD_BYTES};
-use crate::shared::ui::source::{GestureSource, Tags};
+use crate::shared::ui::role;
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::widgets::keypad;
@@ -87,10 +87,6 @@ impl ExtendedBody {
 }
 
 impl PageBody for ExtendedBody {
-    fn layer(&self) -> impl GestureSource + '_ {
-        (&self.field, keypad::Pad, Tags::<Action>::NEW)
-    }
-
     fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
         match intent {
             GestureIntent::Tap { tag, .. } => {
@@ -193,7 +189,8 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 Style::new()
                     .width(CONTENT_W)
                     .height(KEYPAD_H)
-                    .tag(keypad::TAG),
+                    .tag(keypad::TAG)
+                    .interact(role::KEYPAD, 0, 0),
                 move |canvas, rect, theme| {
                     Keypad { pressed: w.key }.draw(canvas, rect, theme);
                 },

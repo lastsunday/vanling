@@ -14,7 +14,6 @@ use crate::shared::model::DeviceState;
 use crate::shared::page;
 use crate::shared::route::PageId;
 use crate::shared::snapshot::FrameSnapshot;
-use crate::shared::ui::source::{AnyTag, GestureSource};
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::widgets::{Button, Chip};
@@ -109,11 +108,6 @@ impl MenuBody {
 }
 
 impl PageBody for MenuBody {
-    /// Every control the menu draws carries its tag; the box takes everything else.
-    fn layer(&self) -> impl GestureSource + '_ {
-        AnyTag
-    }
-
     /// A tap's tag answered: the settings chips and the page grid, which is the menu's whole
     /// job. Anything else the box already took.
     fn handle(&mut self, intent: GestureIntent, state: &DeviceState) -> Option<BusinessIntent> {

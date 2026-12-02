@@ -19,8 +19,8 @@ pub(crate) use self::node::{NodeInfo, NodeKind, Span, UNKNOWN_PAINT};
 pub use self::print::{FramePrint, Source};
 pub use self::scroll::{ScrollId, ScrollInfo};
 pub use self::style::{
-    Align, Axis, Decoration, DecorationStyle, Flow, FontWeight, Inset, Justify, Length, Overflow,
-    RunStyle, Style, TextAlign,
+    Align, Axis, Decoration, DecorationStyle, Flow, FontWeight, Inset, Interaction, Justify,
+    Length, Overflow, RunStyle, Style, TextAlign,
 };
 
 use self::constraints::{INFINITY, Point, Size, Subpx, pixels, tight};
@@ -1052,12 +1052,12 @@ fn justify(justify: Justify, leftover: Subpx, count: usize) -> (Subpx, Subpx) {
 }
 
 fn absolute_offset(style: &Style, size: Size, width: Subpx, height: Subpx) -> (Subpx, Subpx) {
-    let horizontal = match (style.inset.left, style.inset.right) {
+    let horizontal = match (style.inset.left(), style.inset.right()) {
         (Some(left), _) => left as Subpx * PX,
         (None, Some(right)) => width - size.w - right as Subpx * PX,
         (None, None) => 0,
     };
-    let vertical = match (style.inset.top, style.inset.bottom) {
+    let vertical = match (style.inset.top(), style.inset.bottom()) {
         (Some(top), _) => top as Subpx * PX,
         (None, Some(bottom)) => height - size.h - bottom as Subpx * PX,
         (None, None) => 0,

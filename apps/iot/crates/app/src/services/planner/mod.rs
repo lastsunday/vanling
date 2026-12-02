@@ -12,7 +12,6 @@ use crate::shared::model::{DeviceState, MonthDay, TimeOfDay};
 use crate::shared::page::{self, CONTENT_W, OVERLAY};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, PlannerSnapshot};
 use crate::shared::ui::fmt;
-use crate::shared::ui::source::{GestureSource, Tags};
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::widgets::picker::{self, PickerOpen};
 use crate::shared::ui::widgets::{
@@ -172,17 +171,6 @@ impl PlannerBody {
 }
 
 impl PageBody for PlannerBody {
-    fn layer(&self) -> impl GestureSource + '_ {
-        (
-            &self.dialog,
-            &self.inline,
-            &self.picker,
-            calendar::Days::new(self.date.year, self.date.month),
-            rating::Stars::new(rating::TAG, rating::STARS, self.rating),
-            Tags::<Action>::NEW,
-        )
-    }
-
     fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
         self.deliver(intent);
         None

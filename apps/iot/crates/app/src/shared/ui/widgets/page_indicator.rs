@@ -4,13 +4,8 @@
 use iot_core::ui::panel::TOUCH_MIN;
 use iot_core::ui::{Canvas, Rect};
 
-use crate::shared::intent::{GestureIntent, InputIntent};
-use crate::shared::ui::source::{GestureSource, tap_on};
 use crate::shared::ui::tag::Slot;
-use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
-
-use super::pager;
 
 /// Radius of one dot, the gap between dots, and the pitch they sit on.
 pub const DOT: isize = 3;
@@ -19,29 +14,6 @@ pub const PITCH: i32 = 2 * DOT as i32 + GAP;
 
 /// The strip's slot in the laid-out declaration.
 pub const TAG: u16 = Slot::PageIndicator as u16;
-
-/// A fresh finger on the dots: the card they name is the pager's.
-#[derive(Clone, Copy, Debug)]
-pub struct Dots {
-    count: u8,
-}
-
-impl Dots {
-    pub const fn new(count: u8) -> Self {
-        Self { count }
-    }
-}
-
-impl GestureSource for Dots {
-    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        let (hit, x, y) = tap_on(target, op, TAG)?;
-        let card = dot_at(hit.rect, self.count, x, y)?;
-        Some(GestureIntent::Tap {
-            tag: pager::CARD,
-            value: u16::from(card),
-        })
-    }
-}
 
 /// How many dots a strip holds at most, so a finger's cell stays as wide as [`TOUCH_MIN`].
 pub fn fit(rect: Rect) -> u8 {

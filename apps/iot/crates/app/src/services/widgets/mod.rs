@@ -14,7 +14,6 @@ use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, WidgetsSnapshot};
 use crate::shared::ui::keyboard;
 use crate::shared::ui::keyboard::FIELD_BYTES;
 use crate::shared::ui::slot::Slot;
-use crate::shared::ui::source::{GestureSource, Tags};
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::theme::ButtonKind;
@@ -118,10 +117,6 @@ impl WidgetsBody {
 }
 
 impl PageBody for WidgetsBody {
-    fn layer(&self) -> impl GestureSource + '_ {
-        (&self.field, Tags::<WidgetsAction>::NEW)
-    }
-
     fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
         match intent {
             GestureIntent::Tap { tag, .. } => {

@@ -11,7 +11,6 @@ use crate::shared::intent::{BusinessIntent, GestureIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{FeedbackSnapshot, FrameSnapshot, PageSnapshot};
-use crate::shared::ui::source::{GestureSource, Tags};
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::widgets::{Banner, Button, LoadingOverlay, Skeleton, Toast};
 
@@ -69,10 +68,6 @@ impl FeedbackBody {
 }
 
 impl PageBody for FeedbackBody {
-    fn layer(&self) -> impl GestureSource + '_ {
-        Tags::<Action>::NEW
-    }
-
     fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
         if let GestureIntent::Tap { tag, .. } = intent
             && let Some(action) = Action::from_tag(tag)

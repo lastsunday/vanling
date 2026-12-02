@@ -5,6 +5,7 @@ use iot_core::ui::{Canvas, Length, NodeId, Rect, ScrollId, Style, Ui};
 
 use crate::shared::snapshot::{FrameSnapshot, ScrollAreaViewData};
 use crate::shared::ui::keyboard;
+use crate::shared::ui::role;
 use crate::shared::ui::scroll::{BAR, MIN_THUMB, thumb};
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{self, Divider};
@@ -112,22 +113,29 @@ pub fn typing<'s>(
             .width(CONTENT_W)
             .height(keyboard::H)
             .tag(keyboard::TAG)
+            .interact(role::KEYBOARD, text.layer().code(), 0)
             .z_index(10),
         move |canvas, rect, theme| keyboard::draw(canvas, rect, text, theme),
     ))
 }
 
-/// A modal layer over the whole panel. Its tag and z order apply only while it is up, so a
-/// closed overlay is a backdrop that answers no hit.
+/// A modal layer over the whole panel. Its tag, role and z order apply only while it is up, so
+/// a closed overlay is a backdrop that answers no hit. `acts` is the role and its two
+/// parameters, the same tuple a widget would put on the node.
 pub fn overlay<'s>(
     ui: &mut Ui<'_, 's>,
     open: bool,
     z: u8,
     tag: u16,
+    acts: (u16, u16, u16),
     draw: impl for<'c> Fn(&mut Canvas<'c>, Rect, &'static Theme) + 's,
 ) -> NodeId {
     let style = if open {
-        Style::new().at(OVERLAY).z_index(z).tag(tag)
+        Style::new()
+            .at(OVERLAY)
+            .z_index(z)
+            .tag(tag)
+            .interact(acts.0, acts.1, acts.2)
     } else {
         Style::new().at(OVERLAY)
     };

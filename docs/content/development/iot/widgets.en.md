@@ -2,26 +2,37 @@
 title = "UI Widgets"
 weight = 80
 [extra]
-source_file_hash = "fc750db6facf5ea10b114840459373af36ebcddf"
-translated_at = "2026-12-02T08:45:50Z"
+source_file_hash = "d0fde93840337520e1fb29e92478edaf70995dcb"
+translated_at = "2026-12-02T11:34:58Z"
 +++
 
 # UI Widgets
 
-The panel's widget vocabulary: two shapes, states and theme, rounded corners, the basic widgets, the pages built from them, cell drawing, i18n and budgets.
+The panel's widget vocabulary: three shapes, states and theme, rounded corners, the basic widgets, the pages built from them, cell drawing, i18n and budgets.
 
 > Status: the basic widgets and 37 advanced widgets are in place, shown by the `Widgets` page and the `Advanced` / `Feedback` / `Extended` / `Data` / `Planner` / `Records` galleries; one `Feed` component provides both pull-to-refresh and load-more. The optional list is down to `QRCode` / `Barcode` and a few deliberate omissions.
 
-## Two shapes
+## Three shapes
 
-A Flutter widget tree means one Widget per row, which does not work here: `Ui` lives on the stack, a frame holds 64 nodes, and a ten-row `ListView` would eat half of them. Widgets therefore come in two shapes:
+A Flutter widget tree means one Widget per row, which does not work here: `Ui` lives on the stack, a frame holds 64 nodes, and a ten-row `ListView` would eat half of them. Widgets therefore come in three shapes:
 
 | Shape | What it is | Fits | Node cost |
 | --- | --- | --- | --- |
 | **Widget** | `Ui` declares nodes; layout and paint walk one tree | Page headers, forms, dialogs, a few rows | 1–5 |
 | **Cell** | `Canvas` draws directly; the leaf owns its painter | Long lists, key grids, charts, gauges, scrollbars | 0 |
+| **Controller** | Holds a finger and a view value; the node's role routes it back to the page | Wheels, colour pickers, pagers, keyboard focus | 0 |
 
 The test is whether the row count grows with data. A fixed few rows are Widgets; one to N rows are Cells. A Cell still follows Flutter's slot design (`ListTile`'s `leading`/`title`/`subtitle`/`trailing`); only the drawing lands on `Canvas`.
+
+A Controller is the third shape: it knows only its own box, the finger and a view value (`wheel::Wheel`, `color_picker::Touch`, `feed::Host`, `picker::Dialog`), reads no `DeviceState`, holds no page record and lays out nobody else's boxes. The page calls its `press` / `step` / `lift` / `tick` / `reset` from `claim`/`handle` and writes the result into its own snapshot. Where it belongs follows what it needs to know:
+
+| It needs to know | Home |
+| --- | --- |
+| Geometry plus one view value | a Widget / Cell in `shared/ui` |
+| A finger plus its own local state, no page record | a Controller in `shared/ui` |
+| A page record, or several widgets composed | the page or one of its submodules |
+
+The third shape adds a name, not an abstraction: a controller joins no registry and implements no common trait; a role on the node it answers for lets the frame answer from the tree, and the page hands the answer back to it.
 
 Paint belongs to the leaf: `Widget::build` hands `Ui::custom_state(style, state, painter)` a painter, the declaration keeps it in a side table, and the framework calls it in tree order after layout. A page never matches on a slot and exports no `PAINT_SLOT` / `SLOT` / `COLUMN`; `PAINTS = 8` is the number of self-painted leaves per page, numbered internally by the framework and unrelated to geometry.
 
@@ -433,13 +444,19 @@ for (band, index) in list_window(top, rows, total).enumerate() {
 
 ## Geometry publication
 
-`on_input` caches no geometry: once `Ui` has laid out a frame, the framework collects every tagged node into `ui::layout::Layout` — one `Hit { tag, slide, rect }` per hit — and hands it to the page with the input. `on_input(op, state, layout)` reads `layout.hit(x, y)` for the whole hit (`at` for the tag alone, `slides` for the sideways-drag capability), `layout.rect(tag)` for the rectangle the page itself painted, and `layout.scroll(area)` for a scroll box; the rectangles already have the scroll offset applied, so a hit test adds none. A hit is the **topmost** box: later declarations cover earlier ones, so `hit`, `at` and `rect` search back to front, matching draw order. Whatever a scroll box clips away takes no part in a hit: `hit` asks not only the box's rectangle but the part of it inside the region that clips it, so a control scrolled under the header or off the panel never catches a finger, while `rect` still reports the whole box, which is what a slider or a menu anchor needs. `Layout` carries a page stamp: when it does not match `state.page()` the framework supplies `Layout::EMPTY`, so the previous page's rectangles never answer this page's tap. At the input boundary the framework wraps the `Layout` in `shared::ui::target::Target`: `Press` / `Tap` carry a point, so it is hit once before the page sees it, and `Target::control(tag)` yields a `Hit` only when that control is the one under the point; `Drag` / `Swipe` carry only a finger, because the gesture already belongs to its owner. Each component answers for its own layer: `wheel::Wheel`, `color_picker::Touch`, `picker::Dialog` and the rest implement `GestureSource`, take their box from the `Target` and write the geometry into the intent — `GestureIntent::{Wheel, WheelEnd, Point}` carry `rect`, so `apply` needs no box measured for them. A calendar day, a star, a table row, a chart column and a heatmap cell are likewise turned into a `Tap`'s `value` by their own component sources through `day_at` / `star_at` / `row_at`, and the page only arranges those sources in `layer()`. A box any other page needs inside `apply` (the scroll host, a slider track, a pager strip, a list, a menu anchor) is taken by `LocalPage::remeasure` each frame: `apply` never touches the `Layout`, which `apply_never_reads_the_layout` pins; a value read off the picture (a slider's travel as `pct`) goes straight into the intent, so no coordinate reaches `apply`. `PAINTS = 8` is the self-painted leaves per page and `MAX_TAGS = 24` the tags one frame can report (the menu's twenty-one buttons and chips are the widest), and `every_page_reports_all_its_tags` pins that nothing is dropped silently.
+`on_input` caches no geometry: once `Ui` has laid out a frame, the framework collects every tagged node into `ui::layout::Layout` — one `Hit { tag, slide, z_index, rect, interaction }` per hit — and hands it to the page with the input. `on_input(op, state, layout)` reads `layout.hit(x, y)` for the topmost hit (`at` for the tag alone, `slides` for the sideways-drag capability), `layout.rect(tag)` for the rectangle the page itself painted, and `layout.scroll(area)` for a scroll box; the rectangles already have the scroll offset applied, so a hit test adds none. A hit is the **topmost** box: later declarations cover earlier ones, so `hit`, `at` and `rect` search back to front, matching draw order. Whatever a scroll box clips away takes no part in a hit: `hit` asks not only the box's rectangle but the part of it inside the region that clips it, so a control scrolled under the header or off the panel never catches a finger, while `rect` still reports the whole box, which is what a slider or a menu anchor needs. `Layout` carries a page stamp: when it does not match `state.page()` the framework supplies `Layout::EMPTY`, so the previous page's rectangles never answer this page's tap.
+
+At the input boundary the framework wraps the `Layout` in `shared::ui::target::Target`: `Press` / `Tap` carry a point, so `Target::path(x, y)` yields the whole hit chain under it in stacking order; `Drag` / `Swipe` carry only a finger. A held finger's landing spot is recorded by `Pointers`: `Services::on_input` reads `Pointers::tag` before `observe` takes the lease, and `Target::with_held` sends later events back to the same control, so no page pairs them itself.
+
+A control writes its role where it is declared: `wheel::HourWheel` and `color_picker::Swatch` in their own `build`, `picker::PickerViewData::declare` in its own declaration, each calling `.interact(role, a, b)`; a page's self-painted canvases (table, chart, tree, timeline, heatmap, pager, dots, carousel) mark a role in the `view` declaration too. `claim` in `services/gesture.rs` walks `Target::path`, takes the first tagged hit and turns it by role — `day_at` / `star_at` / `row_at` become a `Tap`'s `value`, while the box and coordinates go into `Wheel` / `WheelEnd` / `Point`; `GestureIntent::{Wheel, WheelEnd, Point}` carry `rect`, so `apply` needs no box measured for them. A role is an opaque number: the constants live in `shared/ui/role.rs` and only `services/gesture.rs` reads their meaning. An untagged high-z node is a backdrop, and `claim` answers `None` when it reaches one.
+
+A box any other page needs inside `apply` (the scroll host, a slider track, a pager strip, a list, a menu anchor) is taken by `LocalPage::remeasure` each frame: `apply` never touches the `Layout`, which `apply_never_reads_the_layout` pins; a value read off the picture (a slider's travel as `pct`) goes straight into the intent, so no coordinate reaches `apply`. `PAINTS = 8` is the self-painted leaves per page and `MAX_TAGS = 24` the tags one frame can report (the menu's twenty-one buttons and chips are the widest), and `every_page_reports_all_its_tags` pins that nothing is dropped silently.
 
 Tags come from two places: a page's own controls use a fieldless `#[repr(u16)] enum Action` (`tag()` is its discriminant, `ALL` lists every variant, and the default `from_tag` scans `ALL`), while a component family's tag is a `TAG` / `CARD` / `ROW` / `ITEM` constant in its own module — `table`, `chart`, `gauge`, `heatmap`, `pager`, `carousel`, `dots`, `reorderable_list`, `keypad`, `keyboard`, `picker`, `dialog`, `popup_menu`, `sheet`, `tree_view` and `timeline` each take a distinct range. A page's `Action` therefore holds only the buttons it draws itself; a repeat across pages is harmless (the `Layout` carries a page stamp) and a repeat within a page is caught by that page's explicit `tags()` list. Sub-cells (a calendar day, a star, a dialog month cell, a table row, a chart column, a heatmap cell, a list row) no longer synthesise a tag: they share the family's base and carry the index in `GestureIntent::Tap { tag, value }`, settled by a single `match` per page. A component owns its size, tag and fingerprint: `ui.add(calendar::Calendar::new(tag, year, month, day).width(w))`, `wheel::HourWheel::new(tag, view, labels)`, `rating::Stars::new(tag, count, whole)` and `color_picker::Swatch::new(tag, picker)` each hand their painter to `Ui`, and the page supplies only data and tags; `PickerViewData::declare(ui, overlay, lang)` declares the card and its 0..3 columns itself, so the page no longer allocates slots.
 
 ## Hit testing and events
 
-- One order, written once: `sample` in `services/gesture.rs` dispatches over the `GestureSource`s a page lists in `layer()` on captured → fresh — a finger already belongs to a control → ask each layer's `fresh` in turn, and only a miss falls to the page's `Scroll::feed`. A captured finger never falls through to the scroll box, so a drag's lift is not also read as a scroll. The source half is `GestureSource` in `shared/ui/source.rs`: `captured`/`held`/`fresh` all default to nothing; a widget module implements it, and the page writes only the order in `layer()`. `sample` answers the sample (`GestureIntent`), and the sample never leaves the page: every page consumes it in `claim`/`handle` (controls advance, tags resolve, the arbitration happens there) and a demo page's `apply` stays empty. Button-like taps claim through `Tags<A>` / `AnyTag` / `Single`.
+- One order, written once: `claim` in `services/gesture.rs` walks `Target::path` from the top and takes the first tagged hit, turning it by the role on the node; whatever the page does not claim falls to `Scroll::feed`, and a captured finger never falls through to the scroll box, so a drag's lift is not also read as a scroll. The `GestureIntent` never leaves the page: every page consumes it in `claim`/`handle` (controls advance, tags resolve, the arbitration happens there) and a demo page's `apply` stays empty. An overlay opens and closes through the node's `.z_index()` and tag alone; a page lists no sources and implements no common trait.
 - Widgets: a tappable component carries `Style::tag` (plus `Style::slide()` when it takes a sideways drag), the framework publishes the geometry as a `Layout`, and `layout.hit(x, y)` yields the intent id and its capability while `layout.at(x, y)` yields the id alone.
 - Wheels: `GestureIntent::{Wheel, WheelEnd}` carries no wheel-set code and does carry `rect`, the wheel's box in that frame; only `Planner`'s `claim` consumes them, handing the sample straight to `picker::Dialog` or the page's `wheel::Wheel`, so they never reach the business layer.
 - Cells: the page's `shape` constants compute rectangles shared with drawing.

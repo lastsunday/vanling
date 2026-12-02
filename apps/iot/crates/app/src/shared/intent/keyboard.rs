@@ -18,6 +18,27 @@ pub enum Layer {
     More,
 }
 
+impl Layer {
+    /// The layer as a declaration parameter.
+    pub const fn code(self) -> u16 {
+        match self {
+            Self::Abc => 0,
+            Self::Digits => 1,
+            Self::Symbols => 2,
+            Self::More => 3,
+        }
+    }
+
+    pub const fn from_code(code: u16) -> Self {
+        match code {
+            1 => Self::Digits,
+            2 => Self::Symbols,
+            3 => Self::More,
+            _ => Self::Abc,
+        }
+    }
+}
+
 const ABC: [&[u8]; CHARS] = [
     b".?!,", // 1
     b"abc",  // 2

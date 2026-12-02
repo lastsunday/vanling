@@ -3,9 +3,6 @@
 use iot_core::ui::panel::{LINE, TOUCH_MIN};
 use iot_core::ui::{Canvas, Rect};
 
-use crate::shared::intent::{GestureIntent, InputIntent};
-use crate::shared::ui::source::{GestureSource, tap_on};
-use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::{CORNER, Theme};
 
 const WIDTH: i32 = 200;
@@ -49,22 +46,6 @@ pub fn item_at(card: Rect, x: i32, y: i32) -> Option<u8> {
 /// The item a tap asks for, as the intent's `(tag, value)`.
 pub fn tap(card: Rect, x: i32, y: i32) -> Option<(u16, u16)> {
     item_at(card, x, y).map(|row| (ITEM, u16::from(row)))
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct MenuSource {
-    pub tag: u16,
-    pub dismiss: u16,
-    pub area: Rect,
-    pub anchor: i16,
-}
-
-impl GestureSource for MenuSource {
-    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        let (_, x, y) = tap_on(target, op, self.tag)?;
-        let (tag, value) = tap(card(self.area, self.anchor), x, y).unwrap_or((self.dismiss, 0));
-        Some(GestureIntent::Tap { tag, value })
-    }
 }
 
 impl PopupMenu<'_> {

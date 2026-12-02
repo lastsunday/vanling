@@ -38,7 +38,6 @@ use crate::shared::snapshot::ScrollShift;
 use crate::shared::surface::{Panel, View};
 use crate::shared::ui::pointer::{Picture, Pointers};
 use crate::shared::ui::scroll::Scroll;
-use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::target::Target;
 use iot_core::drivers::input::{ButtonEvent, InputEvent};
 use iot_core::light::Rgb;
@@ -107,6 +106,18 @@ pub trait LocalPage: Service {
         None
     }
 
+    /// The same input with the frame's own answer: which control the finger is on, and which
+    /// one it landed on when the runtime still holds the lease. A page that needs the second
+    /// answers here; the default drops back to the point-only view.
+    fn on_target(
+        &mut self,
+        op: &InputIntent,
+        state: &DeviceState,
+        target: &Target,
+    ) -> Option<BusinessIntent> {
+        self.on_input(op, state, target.layout())
+    }
+
     /// Hands the page's private UI state to the frame snapshot the local painter draws from.
     fn publish(&self, _pages: &mut PageSnapshot) {}
 
@@ -141,8 +152,8 @@ pub trait LocalPage: Service {
     fn tick(&mut self, _step_ms: u16) {}
 }
 
-/// The scroll-free half of a scrolling page: its picture, its own gesture layers, and what it
-/// makes of the intent the scroll box hands back. [`ScrollPage`] owns the box; this owns the rest.
+/// The scroll-free half of a scrolling page: its picture and what it makes of the intent the
+/// scroll box hands back. [`ScrollPage`] owns the box; this owns the rest.
 pub trait PageBody {
     /// The page's picture, declared from the frame snapshot.
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>)
@@ -152,13 +163,10 @@ pub trait PageBody {
     /// The page's own record in the frame snapshot.
     fn publish(&self, _pages: &mut PageSnapshot) {}
 
-    /// The page's own input layers, topmost first. Each layer reads its own raw events; the
-    /// page only says what sits above what.
-    fn layer(&self) -> impl GestureSource + '_;
-
-    /// The page's first claim on one input, before the scroll box takes what it wants.
+    /// The page's first claim on one input, before the scroll box takes what it wants. The
+    /// frame's own stacking order is the page's order; no page keeps a second list.
     fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        gesture::sample(&self.layer(), input, target)
+        gesture::claim(input, target)
     }
 
     /// What the page makes of the intent the scroll box left it.
@@ -219,9 +227,18 @@ impl<B: PageBody, const N: usize> LocalPage for ScrollPage<B, N> {
         state: &DeviceState,
         layout: &iot_core::ui::Layout,
     ) -> Option<BusinessIntent> {
-        let target = Target::new(layout, &input.event);
-        let claimed = self.body.claim(input, &target);
-        let intent = self.scroll.feed(input, layout, claimed)?;
+        let target = Target::new(layout);
+        self.on_target(input, state, &target)
+    }
+
+    fn on_target(
+        &mut self,
+        input: &InputIntent,
+        state: &DeviceState,
+        target: &Target,
+    ) -> Option<BusinessIntent> {
+        let claimed = self.body.claim(input, target);
+        let intent = self.scroll.feed(input, target.layout(), claimed)?;
         self.body.handle(intent, state)
     }
 
@@ -382,6 +399,8 @@ impl Services {
         } else {
             &iot_core::ui::Layout::EMPTY
         };
+        // The lift consumes the lease, so the control the finger landed on is read first.
+        let held = op.id().map_or(0, |id| self.pointers.tag(here.code(), id));
         let picture = match self
             .pointers
             .observe(op.surface(), here.code(), &op.event, current)
@@ -389,19 +408,19 @@ impl Services {
             Picture::At(picture) => picture,
             Picture::Gone => return None,
         };
-        let layout = &picture;
+        let target = Target::with_held(&picture, held);
         let page = self.get_mut(here);
         if here.is_transient() {
-            return page.on_input(op, state, layout);
+            return page.on_target(op, state, &target);
         }
         if matches!(
             op.event,
             InputEvent::Button(ButtonEvent::Click | ButtonEvent::LongPress)
         ) {
             return NavService::from_anywhere(op, state)
-                .or_else(|| page.on_input(op, state, layout));
+                .or_else(|| page.on_target(op, state, &target));
         }
-        page.on_input(op, state, layout)
+        page.on_target(op, state, &target)
     }
 
     /// Who answers which group. One arm per owner, exhaustive like [`descriptor`]: a new group

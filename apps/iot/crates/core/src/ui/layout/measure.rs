@@ -4,6 +4,7 @@
 use super::MAX_SCROLL_AREAS;
 use super::node::NodeId;
 use super::scroll::{ScrollId, ScrollInfo};
+use super::style::Interaction;
 use crate::ui::Rect;
 
 /// The leaves a page paints itself; one slot each, so a hit test can find them.
@@ -20,6 +21,7 @@ pub struct Hit {
     pub slide: bool,
     pub z_index: u8,
     pub rect: Rect,
+    pub interaction: Interaction,
     clip: u8,
 }
 
@@ -29,6 +31,7 @@ impl Hit {
         slide: false,
         z_index: 0,
         rect: Rect::new(0, 0, 0, 0),
+        interaction: Interaction::NONE,
         clip: 0,
     };
 }
@@ -84,6 +87,22 @@ impl Layout {
             .rev()
             .find(|hit| hit.tag == tag)
             .copied()
+    }
+
+    /// The box tagged `tag`, as the last frame drew it.
+    pub fn by_tag(&self, tag: u16) -> Option<Hit> {
+        self.lookup(tag)
+    }
+
+    /// Every box under a point, topmost first: the frame's own answer to what a finger can
+    /// reach there. Untagged backdrops stay in the walk so a modal layer can stop it.
+    pub fn path(&self, x: i32, y: i32) -> impl Iterator<Item = Hit> + '_ {
+        Path {
+            layout: self,
+            x,
+            y,
+            after: None,
+        }
     }
 
     /// Every tagged node's tag and rectangle, in declaration order.
@@ -168,6 +187,7 @@ impl super::Tree {
                     slide: info.style.slides(),
                     z_index: info.style.z_index,
                     rect: info.rect,
+                    interaction: info.style.interaction,
                     clip: if info.clipped {
                         self.clip_of(info.clip)
                     } else {
@@ -199,5 +219,37 @@ impl super::Tree {
             .position(|slot| slot.node != super::node::NONE && self.rect(NodeId(slot.node)) == clip)
             .and_then(|index| u8::try_from(index + 1).ok())
             .unwrap_or(0)
+    }
+}
+
+/// A walk down the boxes under one point, ordered by the frame's own stacking key.
+struct Path<'a> {
+    layout: &'a Layout,
+    x: i32,
+    y: i32,
+    after: Option<(u8, usize)>,
+}
+
+impl Iterator for Path<'_> {
+    type Item = Hit;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let hits = &self.layout.hits[..usize::from(self.layout.hit_count)];
+        let mut best: Option<(u8, usize)> = None;
+        for (index, hit) in hits.iter().enumerate() {
+            if !hit.rect.contains(self.x, self.y) || !self.layout.through(hit, self.x, self.y) {
+                continue;
+            }
+            let key = (hit.z_index, index);
+            if self.after.is_some_and(|after| key >= after) {
+                continue;
+            }
+            if best.is_none_or(|best| key > best) {
+                best = Some(key);
+            }
+        }
+        let (_, index) = best?;
+        self.after = best;
+        Some(hits[index])
     }
 }

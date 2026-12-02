@@ -97,22 +97,49 @@ impl Edges {
 }
 
 /// Where an absolutely positioned child sits: a side that was named, or none. `None` and
-/// `Some(0)` are different answers, which is why this is not [`Edges`].
+/// `Some(0)` are different answers, which is why this is not [`Edges`]. The values live in a
+/// fixed array and a mask so the style stays inside its byte budget.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Inset {
-    pub left: Option<i16>,
-    pub top: Option<i16>,
-    pub right: Option<i16>,
-    pub bottom: Option<i16>,
+    values: [i16; 4],
+    mask: u8,
 }
 
 impl Inset {
     pub(super) const NONE: Self = Self {
-        left: None,
-        top: None,
-        right: None,
-        bottom: None,
+        values: [0; 4],
+        mask: 0,
     };
+
+    pub const fn left(self) -> Option<i16> {
+        self.side(0)
+    }
+
+    pub const fn top(self) -> Option<i16> {
+        self.side(1)
+    }
+
+    pub const fn right(self) -> Option<i16> {
+        self.side(2)
+    }
+
+    pub const fn bottom(self) -> Option<i16> {
+        self.side(3)
+    }
+
+    const fn side(self, index: usize) -> Option<i16> {
+        if self.mask & (1 << index) != 0 {
+            Some(self.values[index])
+        } else {
+            None
+        }
+    }
+
+    const fn with(mut self, index: usize, value: i16) -> Self {
+        self.values[index] = value;
+        self.mask |= 1 << index;
+        self
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -321,6 +348,23 @@ impl RunStyle {
     }
 }
 
+/// What a finger on this box means to the app: a role code and two parameters. Core only
+/// carries the word; the app names the roles and reads them back from a hit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Interaction {
+    pub role: u16,
+    pub a: u16,
+    pub b: u16,
+}
+
+impl Interaction {
+    pub const NONE: Self = Self {
+        role: 0,
+        a: 0,
+        b: 0,
+    };
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Style {
     pub width: Length,
@@ -352,6 +396,8 @@ pub struct Style {
     pub scroll_offset: i16,
     pub scroll_area: ScrollId,
     pub tag: u16,
+    /// What a finger on this box means; the app names the roles.
+    pub interaction: Interaction,
     /// The corner radius in px, clamped to half the box; 0 is a square corner.
     pub radius: u8,
     /// The text size in px; 0 is the root size.
@@ -396,6 +442,7 @@ impl Style {
             scroll_offset: 0,
             scroll_area: ScrollId::NONE,
             tag: 0,
+            interaction: Interaction::NONE,
             radius: 0,
             font_size: 0,
             text_flags: 0,
@@ -433,10 +480,10 @@ impl Style {
             add(u32::from(edge as u16));
         }
         for inset in [
-            self.inset.left,
-            self.inset.top,
-            self.inset.right,
-            self.inset.bottom,
+            self.inset.left(),
+            self.inset.top(),
+            self.inset.right(),
+            self.inset.bottom(),
         ] {
             add(inset.map_or(u32::MAX, |value| u32::from(value as u16)));
         }
@@ -603,22 +650,22 @@ impl Style {
     }
 
     pub const fn left(mut self, value: i16) -> Self {
-        self.inset.left = Some(value);
+        self.inset = self.inset.with(0, value);
         self
     }
 
     pub const fn top(mut self, value: i16) -> Self {
-        self.inset.top = Some(value);
+        self.inset = self.inset.with(1, value);
         self
     }
 
     pub const fn right(mut self, value: i16) -> Self {
-        self.inset.right = Some(value);
+        self.inset = self.inset.with(2, value);
         self
     }
 
     pub const fn bottom(mut self, value: i16) -> Self {
-        self.inset.bottom = Some(value);
+        self.inset = self.inset.with(3, value);
         self
     }
 
@@ -663,6 +710,12 @@ impl Style {
 
     pub const fn tag(mut self, value: u16) -> Self {
         self.tag = value;
+        self
+    }
+
+    /// Declares what a finger on this box means: an app-named role and its two parameters.
+    pub const fn interact(mut self, role: u16, a: u16, b: u16) -> Self {
+        self.interaction = Interaction { role, a, b };
         self
     }
 

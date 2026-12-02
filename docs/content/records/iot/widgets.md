@@ -1,6 +1,6 @@
 +++
 title = "高级组件与 Feed"
-description = "25 个高级组件、一条 Feed 与六个画廊已落地：host 721 条测试、38 行黄金图，S3 主栈 92,120 B（峰值 38,120 B），镜像 1,957,968 / 1,756,256 B 并已烧进两块板。"
+description = "25 个高级组件、一条 Feed 与六个画廊已落地：host 723 条测试、38 行黄金图，S3 主栈 92,120 B（峰值 38,168 B），镜像 1,963,648 / 1,763,504 B 并已烧进两块板。"
 weight = 70
 sort_by = "weight"
 +++
@@ -520,4 +520,28 @@ C6 的 `iot:flash` 自带 `--monitor`，无 TTY 时会在镜像写完后以 `Fai
 | 黄金图 | 未重录：38 行像素与两条 `Planner` 指纹不变 |
 | 镜像 | S3 **1,957,968 / 6,291,456 B**（31.12%）；C6 **1,756,256 / 6,291,456 B**（27.91%） |
 | S3 主栈 | `nm`：`_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`，扣掉 57,344 B 底座余 **34,776 B**；串口 `stack peak 38120 B of 92120 B` |
+| 烧录 | S3 `/dev/cu.usbmodem1442301`（watchdog reset）与 C6 `/dev/cu.usbmodem14201`（merged.bin 写 `0x0`，hard reset）各烧一次；两边串口都印 `this boot is healthy`，启动页 S3 `Menu`、C6 `Headless` |
+
+## 输入从帧里长出来：删掉 `GestureSource` 与 `layer()`（2026-12-02）
+
+- **问题**：页面用 `layer()` 再列一遍控件，等于把帧的树抄成第二份；每个控件实现 `GestureSource`，页面还要按层写 `fresh`。多实例控件共用模块级 `TAG`，持有中的手指分不清是哪一只。加一个控件要改控件、来源列表和页面三处。
+- **规则**：节点自己带交互角色——core 的 `Style::interact(role, a, b)` 存不透明的 `Interaction { role, a, b }`，`Layout::path(x, y)` 按 `(z_index, 声明序)` 从最上层往下给出命中链，`Layout::by_tag(tag)` 供持有中的手指取回落点。app 的角色常量集中在 `shared/ui/role.rs`，含义只在 `services/gesture.rs::claim` 一处解开：沿 `path` 取第一个带 tag 的命中，按角色用 `day_at` / `star_at` / `row_at` / `column_at` 换成 `Tap` 的 `value`，或把盒子与坐标写进 `Wheel` / `WheelEnd` / `Point`；无 tag 的高 z 背板让 `claim` 直接答 `None`。`role == 0` 的非零 tag 是普通 `Tap`。
+- **持有**：`Pointers` 把每根手指绑到落点 tag；`Services::on_input` 在 `observe` 吃掉租约之前先读 `Pointers::tag`，`Target::with_held` 让后续事件回到同一控件，页面不再自己配对。
+- **声明处**：控件在自己的 `build` 里标角色（`calendar`、`rating`、`wheel`、`color_picker`、`picker::Dialog`），页面自绘的画布在 `view` 声明处标（`table`、`chart`、`tree_view`、`timeline`、`heatmap`、`reorderable_list`、`pager`、`dots`、`carousel`）与浮层（`MENU` / `SHEET` / `DIALOG`）。多实例控件补 tag 参数，不再共用模块级 `TAG`。
+- **删除**：`GestureSource`、`layer()`、`sample`、`sample_layers`、元组组合宏、各控件的 `impl GestureSource`；`shared/ui/source.rs` 改名 `shared/ui/role.rs` 并摊平为模块级常量。
+- **边界（`module_boundaries`）**：`the_gesture_order_is_written_once` 要求 `services/**` 无 `fn layer(` / `gesture::sample`，`services/mod.rs` 的 `gesture::claim(` 恰好一次、`services/gesture.rs` 的 `pub fn claim(` 恰好一次；`a_page_body_reads_no_raw_event` 要求 `impl PageBody` 页面无 `GestureEvent::` 与 `impl GestureSource for`；`a_float_is_ordered_by_its_z_index` 改读 `shared/ui/role.rs`。
+- **不变**：38 行黄金图与两条 `Planner` 指纹未重录。
+
+### 实测（2026-12-02）
+
+| 项 | 结果 |
+| --- | --- |
+| host 测试 | `cargo test -p iot-app --lib --no-default-features --features host`：**723 passed**，0 failed |
+| core 测试 | `cargo test -p iot-core`：**583 + 10** passed，0 failed |
+| 工具测试 | `cargo test -p iot-tool --no-default-features`：**55 passed**（`module_boundaries` **41**、`page_table` **4**、其余 10） |
+| 格式 / lint | `cargo fmt --all -- --check` 无输出；`cargo clippy -p iot-core --all-targets`、`-p iot-app --lib`、`-p iot-app --bin host-smoke`（host）均 `-D warnings` 通过 |
+| 目标检查 | `moon run iot:check-host` / `check-c6` / `check-s3` 全部通过；`moon run iot:build-s3` 完成 |
+| 黄金图 | 未重录：38 行像素与两条 `Planner` 指纹不变 |
+| 镜像 | S3 **1,963,648 / 6,291,456 B**（31.21%）；C6 **1,763,504 / 6,291,456 B**（28.03%） |
+| S3 主栈 | `nm`：`_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`，扣掉 57,344 B 底座余 **34,776 B**；串口 `stack peak 38168 B of 92120 B` |
 | 烧录 | S3 `/dev/cu.usbmodem1442301`（watchdog reset）与 C6 `/dev/cu.usbmodem14201`（merged.bin 写 `0x0`，hard reset）各烧一次；两边串口都印 `this boot is healthy`，启动页 S3 `Menu`、C6 `Headless` |

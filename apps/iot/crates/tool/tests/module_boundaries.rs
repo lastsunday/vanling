@@ -479,7 +479,7 @@ fn every_service_module_is_a_page_or_a_service() {
 }
 
 /// The page's face is its lifecycle and its picture. The runtime owns the scroll hosts and
-/// the gesture order; the page borrows them for one input.
+/// the gesture order; the page borrows them for one input, with the frame's own hit answer.
 #[test]
 fn local_page_keeps_the_lifecycle_and_nothing_else() {
     let text = std::fs::read_to_string(app_src().join("services/mod.rs"))
@@ -490,7 +490,7 @@ fn local_page_keeps_the_lifecycle_and_nothing_else() {
         .expect("LocalPage is the page's face");
     let end = item_end(&text[start..]).expect("a trait has a body");
     let body = &text[start..start + end];
-    for needle in ["GestureIntent", "Target", "Scroller", "fn modal", "fn held"] {
+    for needle in ["GestureIntent", "Scroller", "fn modal", "fn held"] {
         assert!(
             !body.contains(needle),
             "LocalPage names {needle}; the gesture order is not the page's face"
@@ -498,8 +498,8 @@ fn local_page_keeps_the_lifecycle_and_nothing_else() {
     }
 }
 
-/// The layer order is the framework's, not a trait a page opts into: each page returns its
-/// sources and `gesture::sample` reads them.
+/// The gesture order is the frame's, not a trait a page opts into: the tree's own stacking
+/// answers which control a finger reached, and `gesture::claim` reads it once.
 #[test]
 fn the_gesture_order_is_written_once() {
     for (path, _, text) in service_sources() {
@@ -510,8 +510,8 @@ fn the_gesture_order_is_written_once() {
             path.display()
         );
         assert!(
-            !text.contains("gesture::sample_layers("),
-            "{}: a page writes the layer order; return it from `PageBody::layer`",
+            !text.contains("fn layer(") && !text.contains("gesture::sample"),
+            "{}: a page writes the gesture order; the frame already has it",
             path.display()
         );
     }
@@ -519,24 +519,24 @@ fn the_gesture_order_is_written_once() {
         .expect("the page dispatch is readable");
     assert_eq!(
         without_comments(&without_tests(&dispatch))
-            .matches("gesture::sample(")
+            .matches("gesture::claim(")
             .count(),
         1,
         "the one-source order is the PageBody default, written once"
     );
     let gesture = std::fs::read_to_string(app_src().join("services/gesture.rs"))
         .expect("the gesture order is readable");
-    assert!(
+    assert_eq!(
         without_comments(&without_tests(&gesture))
-            .matches("fn sample(")
-            .count()
-            == 1,
+            .matches("pub fn claim(")
+            .count(),
+        1,
         "the order is written once, in services/gesture.rs"
     );
 }
 
-/// A `PageBody` page reads no raw event: its layers are shared sources that translate one
-/// gesture into the intent the page handles.
+/// A `PageBody` page reads no raw event: the frame's hits carry the role, and the shared
+/// resolver turns one gesture into the intent the page handles.
 #[test]
 fn a_page_body_reads_no_raw_event() {
     for (path, _, text) in service_sources() {
@@ -545,13 +545,13 @@ fn a_page_body_reads_no_raw_event() {
             continue;
         }
         assert!(
-            text.contains("fn layer("),
-            "{}: a page body has no input layer",
+            !text.contains("fn layer("),
+            "{}: a page body keeps its own input layer",
             path.display()
         );
         assert!(
             !text.contains("GestureEvent::") && !text.contains("impl GestureSource for"),
-            "{}: a page reads or implements raw input; move it into a shared source",
+            "{}: a page reads or implements raw input; move it into the shared resolver",
             path.display()
         );
     }
@@ -586,11 +586,11 @@ fn a_page_reads_its_theme_through_the_furniture() {
 /// is the one answer, and no page may bring back a `modal` flag or an `overlay()` hook.
 #[test]
 fn a_float_is_ordered_by_its_z_index() {
-    let source = std::fs::read_to_string(app_src().join("shared/ui/source.rs"))
-        .expect("the gesture source is readable");
+    let source = std::fs::read_to_string(app_src().join("shared/ui/role.rs"))
+        .expect("the gesture roles are readable");
     assert!(
         !without_comments(&source).contains("fn overlay("),
-        "GestureSource answers overlay(); the frame's z order is the one answer"
+        "the roles answer overlay(); the frame's z order is the one answer"
     );
     for (path, _, text) in service_sources() {
         let text = without_comments(&without_tests(&text));

@@ -11,7 +11,7 @@ use crate::shared::intent::{BusinessIntent, GestureIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, RecordsSnapshot};
-use crate::shared::ui::source::GestureSource;
+use crate::shared::ui::role;
 use crate::shared::ui::widgets::{
     Heatmap, ReorderState, ReorderableList, Timeline, TimelineEntry, TreeRow, TreeView, heatmap,
     paint, reorderable_list, timeline, tree_view,
@@ -132,15 +132,6 @@ impl RecordsBody {
 }
 
 impl PageBody for RecordsBody {
-    fn layer(&self) -> impl GestureSource + '_ {
-        (
-            &self.reorder,
-            tree_view::Rows::new(TREE_ROWS),
-            timeline::Rows::new(ENTRY_ROWS),
-            heatmap::Grid,
-        )
-    }
-
     fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
         match intent {
             GestureIntent::Tap { tag, value } => {
@@ -194,7 +185,8 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 Style::new()
                     .width(CONTENT_W)
                     .height(tree_view::height(TREE_ROWS))
-                    .tag(tree_view::TAG),
+                    .tag(tree_view::TAG)
+                    .interact(role::TREE, TREE_ROWS as u16, 0),
                 move |canvas, rect, theme| {
                     let rows: [TreeRow<'_>; TREE_ROWS] = core::array::from_fn(|index| {
                         let demo = TREE[index];
@@ -218,7 +210,8 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 Style::new()
                     .width(CONTENT_W)
                     .height(timeline::height(ENTRY_ROWS))
-                    .tag(timeline::TAG),
+                    .tag(timeline::TAG)
+                    .interact(role::TIMELINE, ENTRY_ROWS as u16, 0),
                 move |canvas, rect, theme| {
                     let entries: [TimelineEntry<'_>; ENTRY_ROWS] = core::array::from_fn(|index| {
                         let demo = ENTRIES[index];
@@ -237,7 +230,8 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 Style::new()
                     .width(heatmap::WIDTH)
                     .height(heatmap::HEIGHT)
-                    .tag(heatmap::TAG),
+                    .tag(heatmap::TAG)
+                    .interact(role::HEATMAP, 0, 0),
                 move |canvas, rect, theme| {
                     heatmap::draw(
                         canvas,
@@ -258,7 +252,8 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 Style::new()
                     .width(CONTENT_W)
                     .height(reorderable_list::height(LIST_ROWS))
-                    .tag(reorderable_list::TAG),
+                    .tag(reorderable_list::TAG)
+                    .interact(role::HANDLE, LIST_ROWS as u16, 0),
                 move |canvas, rect, theme| {
                     let rows: [reorderable_list::Row<'_>; LIST_ROWS] =
                         core::array::from_fn(|index| {

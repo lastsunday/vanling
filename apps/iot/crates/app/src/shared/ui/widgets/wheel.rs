@@ -5,15 +5,12 @@
 
 use core::hash::Hash;
 
-use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
 
-use crate::shared::intent::{GestureIntent, InputIntent};
+use crate::shared::ui::role;
 use crate::shared::ui::scroll::Drag;
-use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::tag::Slot;
-use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 
 use super::paint_state;
@@ -62,7 +59,11 @@ impl Widget for HourWheel {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
         paint_state(
             ui,
-            Style::new().width(WIDTH).height(HEIGHT).tag(self.tag),
+            Style::new()
+                .width(WIDTH)
+                .height(HEIGHT)
+                .tag(self.tag)
+                .interact(role::WHEEL, 1, 0),
             self.view.state(),
             move |canvas, rect, theme| {
                 draw(canvas, rect, self.view, self.labels, theme);
@@ -466,70 +467,6 @@ impl Wheel {
 
     pub fn cancel(&mut self) {
         self.grab = None;
-    }
-}
-
-/// Panel pixels to the wheel's own y, saturating at the panel edge.
-fn at(y: u16) -> i16 {
-    i16::try_from(y).unwrap_or(i16::MAX)
-}
-
-impl GestureSource for Wheel {
-    fn captured(&self, id: u8) -> bool {
-        self.grab.is_some_and(|grab| grab.id == id)
-    }
-
-    /// A fresh finger: the press picks its column and starts the grab.
-    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        let InputEvent::Gesture(GestureEvent::Press { id, x, y, .. }) = op.event else {
-            return None;
-        };
-        let rect = target.control(TAG)?.rect;
-        let column = column_at(rect, 1, i32::from(x), i32::from(y))?;
-        Some(GestureIntent::Wheel {
-            id,
-            column,
-            y: at(y),
-            at_ms: 0,
-            rect,
-        })
-    }
-
-    /// The wheel's own finger: it moves the column, and its lift settles it.
-    fn held(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        let rect = target.rect(TAG).unwrap_or_default();
-        match op.event {
-            InputEvent::Gesture(GestureEvent::Drag { id, y, at_ms, .. }) => {
-                Some(GestureIntent::Wheel {
-                    id,
-                    column: self.held_column(id)?,
-                    y: at(y),
-                    at_ms,
-                    rect,
-                })
-            }
-            InputEvent::Gesture(GestureEvent::Tap { id, y, at_ms, .. }) => {
-                self.held_column(id)?;
-                Some(GestureIntent::WheelEnd {
-                    id,
-                    y: at(y),
-                    at_ms,
-                    rect,
-                })
-            }
-            InputEvent::Gesture(GestureEvent::Swipe {
-                id, end_y, at_ms, ..
-            }) => {
-                self.held_column(id)?;
-                Some(GestureIntent::WheelEnd {
-                    id,
-                    y: at(end_y),
-                    at_ms,
-                    rect,
-                })
-            }
-            _ => None,
-        }
     }
 }
 

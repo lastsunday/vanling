@@ -1,15 +1,12 @@
 //! An HSV picker: a saturation/value square, a hue strip, a swatch and its hex. Every block is
 //! drawn from the same sampling `point_at` inverts, so a finger lands on the colour it sees.
 
-use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::light::{Rgb, hsv_to_rgb};
 use iot_core::ui::{Canvas, Color, NodeId, Rect, Style, Ui, Widget};
 
-use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::ui::grip::Grip;
-use crate::shared::ui::source::GestureSource;
+use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
-use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 
 use super::paint_state;
@@ -44,7 +41,11 @@ impl Widget for Swatch {
             | u32::from(self.picker.val);
         paint_state(
             ui,
-            Style::new().width(WIDTH).height(HEIGHT).tag(self.tag),
+            Style::new()
+                .width(WIDTH)
+                .height(HEIGHT)
+                .tag(self.tag)
+                .interact(role::POINT, 0, 0),
             state,
             move |canvas, rect, theme| {
                 draw(canvas, rect, self.picker, theme);
@@ -113,46 +114,6 @@ impl Touch {
             }
             Some(Sample::Hue(hue)) => self.picker.hue = hue,
             None => {}
-        }
-    }
-}
-
-impl GestureSource for Touch {
-    fn captured(&self, id: u8) -> bool {
-        self.held(id)
-    }
-
-    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        let InputEvent::Gesture(GestureEvent::Press { id, x, y, .. }) = op.event else {
-            return None;
-        };
-        let rect = target.control(TAG)?.rect;
-        Some(GestureIntent::Point {
-            id,
-            tag: TAG,
-            x,
-            y,
-            rect,
-        })
-    }
-
-    fn held(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        match op.event {
-            InputEvent::Gesture(GestureEvent::Drag { id, x, y, .. }) if self.held(id) => {
-                Some(GestureIntent::Point {
-                    id,
-                    tag: TAG,
-                    x,
-                    y,
-                    rect: target.rect(TAG)?,
-                })
-            }
-            InputEvent::Gesture(
-                GestureEvent::Tap { id, .. }
-                | GestureEvent::Swipe { id, .. }
-                | GestureEvent::LongPress { id, .. },
-            ) if self.held(id) => Some(GestureIntent::Tap { tag: TAG, value: 0 }),
-            _ => None,
         }
     }
 }

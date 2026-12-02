@@ -17,7 +17,7 @@ Flutter 的组件树每行一个 Widget，这里不行：`Ui` 在栈上，一帧
 | --- | --- | --- | --- |
 | **Widget** | `Ui` 声明节点，布局与绘制走同一棵树 | 页头、表单、对话框、少量行 | 1~5 |
 | **Cell** | `Canvas` 直接画，叶子自持 painter | 长列表、键格、图表、仪表盘、滚动条 | 0 |
-| **Controller** | 持手指和一份视图状态，实现 `GestureSource` | 滚轮、取色盘、翻页条、键盘焦点 | 0 |
+| **Controller** | 持手指和一份视图状态，节点上的角色把它接回页面 | 滚轮、取色盘、翻页条、键盘焦点 | 0 |
 
 判据是“行数是否随数据增长”。固定几行用 Widget；一到 N 行用 Cell。Cell 的 API 仍照 Flutter 的槽位设计（`ListTile` 的 `leading`/`title`/`subtitle`/`trailing`），只是落墨在 `Canvas`。
 
@@ -29,7 +29,7 @@ Controller 是第三种：它只知道自己那块盒子、手指和视图值（
 | 手指 + 自己的局部状态，不读页面记录 | `shared/ui` 的 Controller |
 | 读写页面记录，或组合多个控件 | 页面或其子模块 |
 
-第三种形态是补判据，不是补抽象：每个 controller 仍显式实现 `GestureSource`，不引入注册表或统一 trait。
+第三种形态是补判据，不是补抽象：controller 不进注册表、不实现统一 trait；角色标在它对应的节点上，框架按树回答，页面把答案交给它。
 
 绘制归属在叶子：`Widget::build` 用 `Ui::custom_state(style, state, painter)` 把 painter 随声明存进 `Ui` 的侧表，布局后框架按树序调用。页面不 `match slot`，也不导出 `PAINT_SLOT` / `SLOT` / `COLUMN`；`PAINTS = 8` 是每页自绘叶子的上限，编号由框架内部递增，与几何无关。
 
@@ -441,13 +441,19 @@ for (band, index) in list_window(top, rows, total).enumerate() {
 
 ## 几何发布
 
-`on_input` 不缓存几何：`Ui` 布局完一帧后，框架把每个带 tag 的节点收进 `ui::layout::Layout`，一条 `Hit { tag, slide, rect }` 就是一次命中，随输入一起交给页面。`on_input(op, state, layout)` 用 `layout.hit(x, y)` 取整条命中（`at` 只要 tag、`slides` 只要横向拖动能力）、`layout.rect(tag)` 取自己画的那块、`layout.scroll(area)` 取滚动框；矩形里的滚动偏移已经应用，命中不再自己加 offset。命中取**最上层**：同一坐标上后声明的盒子盖住先声明的，`hit` / `at` / `rect` 都从后往前找，和绘制顺序一致。被滚动框裁掉的那部分不参与命中：`hit` 不只问盒子的矩形，还问它落在所属滚动框里的那一段，滚到标题底下或屏外的控件不会接住手指；`rect` 仍报完整盒子，滑杆与菜单锚点要的是整块几何。`Layout` 带页戳：与 `state.page()` 不符时框架给 `Layout::EMPTY`，上一页的矩形不会落到这一页的点击上。框架在输入边界把 `Layout` 包成 `shared::ui::target::Target`：`Press` / `Tap` 带点，进页面前就 `layout.hit` 一次，`Target::control(tag)` 只在自己那格命中时给出 `Hit`；`Drag` / `Swipe` 只带手指，因为手势已归某个认领者。组件自己回答它那一层：`wheel::Wheel`、`color_picker::Touch`、`picker::Dialog` 等实现 `GestureSource`，从 `Target` 取自己的盒子，把几何一并写进意图——`GestureIntent::{Wheel, WheelEnd, Point}` 带 `rect`，`apply` 因此不必为它们预先收盒子。日历的日、星、表格行、图表柱、热力格也由各自组件源用 `day_at` / `star_at` / `row_at` 换成 `Tap` 的 `value`，页面只在 `layer()` 里排列这些源。其余页在 `apply` 里要用的盒子（滚动宿主、滑轨、翻页条、列表、菜单锚点）由 `LocalPage::remeasure` 每帧收下：`apply` 不碰 `Layout`，`apply_never_reads_the_layout` 钉住这一点；从画里读出的量（滑杆行程 `pct`）直接写进意图，不把坐标带进 `apply`。`PAINTS = 8` 是每页自绘叶子上限，`MAX_TAGS = 24` 是每帧能报的 tag 数（菜单的 21 个按钮与 chip 最宽），`every_page_reports_all_its_tags` 钉住不静默截断。
+`on_input` 不缓存几何：`Ui` 布局完一帧后，框架把每个带 tag 的节点收进 `ui::layout::Layout`，一条 `Hit { tag, slide, z_index, rect, interaction }` 就是一次命中，随输入一起交给页面。`on_input(op, state, layout)` 用 `layout.hit(x, y)` 取最上层命中（`at` 只要 tag、`slides` 只要横向拖动能力）、`layout.rect(tag)` 取自己画的那块、`layout.scroll(area)` 取滚动框；矩形里的滚动偏移已经应用，命中不再自己加 offset。命中取**最上层**：同一坐标上后声明的盒子盖住先声明的，`hit` / `at` / `rect` 都从后往前找，和绘制顺序一致。被滚动框裁掉的那部分不参与命中：`hit` 不只问盒子的矩形，还问它落在所属滚动框里的那一段，滚到标题底下或屏外的控件不会接住手指；`rect` 仍报完整盒子，滑杆与菜单锚点要的是整块几何。`Layout` 带页戳：与 `state.page()` 不符时框架给 `Layout::EMPTY`，上一页的矩形不会落到这一页的点击上。
+
+框架在输入边界把 `Layout` 包成 `shared::ui::target::Target`：`Press` / `Tap` 带点，`Target::path(x, y)` 按堆叠序给出该点下的整条命中链；`Drag` / `Swipe` 只带手指。持有中的手指由 `Pointers` 记着落点，`Services::on_input` 在 `observe` 吃掉租约之前先读 `Pointers::tag`，`Target::with_held` 让后续事件回到同一控件，页面不必自己配对。
+
+控件把角色写在声明处：`wheel::HourWheel`、`color_picker::Swatch` 在自己的 `build` 里，`picker::PickerViewData::declare` 在自己的声明里 `.interact(role, a, b)`；页面自绘的画布（表格、图表、树、时间线、热力图、翻页条、圆点、轮播）在 `view` 声明时同样标角色。`services/gesture.rs` 的 `claim` 沿 `Target::path` 取第一个带 tag 的命中，按角色用 `day_at` / `star_at` / `row_at` 换成 `Tap` 的 `value`，或把盒子与坐标写进 `Wheel` / `WheelEnd` / `Point`——`GestureIntent::{Wheel, WheelEnd, Point}` 带 `rect`，`apply` 因此不必为它们预先收盒子。角色只是不透明数字，常量在 `shared/ui/role.rs`，含义只在 `services/gesture.rs` 一处解开；无 tag 的高 z 节点是背板，`claim` 走到它即 `None`。
+
+其余页在 `apply` 里要用的盒子（滚动宿主、滑轨、翻页条、列表、菜单锚点）由 `LocalPage::remeasure` 每帧收下：`apply` 不碰 `Layout`，`apply_never_reads_the_layout` 钉住这一点；从画里读出的量（滑杆行程 `pct`）直接写进意图，不把坐标带进 `apply`。`PAINTS = 8` 是每页自绘叶子上限，`MAX_TAGS = 24` 是每帧能报的 tag 数（菜单的 21 个按钮与 chip 最宽），`every_page_reports_all_its_tags` 钉住不静默截断。
 
 tag 编号分两处：页面自己的控件用 fieldless `#[repr(u16)] enum Action`（`tag()` 是判别值、`ALL` 列出每个变体、默认 `from_tag` 线性扫 `ALL`），组件族的 tag 由组件模块自己的 `TAG` / `CARD` / `ROW` / `ITEM` 常量给出——`table`、`chart`、`gauge`、`heatmap`、`pager`、`carousel`、`dots`、`reorderable_list`、`keypad`、`keyboard`、`picker`、`dialog`、`popup_menu`、`sheet`、`tree_view`、`timeline` 各占一段编号。页面的 `Action` 因此只剩它自己画的按钮；跨页重号无妨（`Layout` 带页戳），同页重号由每页那份显式 `tags()` 清单的测试拦住。子格（日历的一天、一颗星、弹窗月格的日、表格的行、图表的柱、热力图的格、列表行）不再合成 tag：它们共用族基础，下标走 `GestureIntent::Tap { tag, value }` 的 `value`，页面一次 `match` 就分完。组件自己声明尺寸、tag 与指纹：`ui.add(calendar::Calendar::new(tag, year, month, day).width(w))`、`wheel::HourWheel::new(tag, view, labels)`、`rating::Stars::new(tag, count, whole)`、`color_picker::Swatch::new(tag, picker)` 各自把 painter 交给 `Ui`，页面只给数据和 tag；`PickerViewData::declare(ui, overlay, lang)` 自己声明卡片与 0..3 列，页面不再分配槽位。
 
 ## 命中与事件
 
-- 顺序只写一遍：`services/gesture.rs` 的 `sample` 在页面 `layer()` 列出的 `GestureSource` 上按 captured → fresh 分派——某根手指已归某个控件 → 依次问每层的 `fresh`，没认领才落到页面的 `Scroll::feed`。被控件捕获的手指不落到滚动，所以拖动中的抬手不会同时被当成滚动。来源那一半是 `shared/ui/source.rs` 的 `GestureSource`：`captured`/`held`/`fresh` 都有空实现；控件模块自己实现它，页面只写 `layer()` 的顺序。`sample` 只给采样（`GestureIntent`），采样不出页：每个页面都在 `claim`/`handle` 里直接消费（推进控件、解 tag、仲裁），示例页随后 `apply` 为空。按钮类点击用 `Tags<A>` / `AnyTag` / `Single` 认领。
+- 顺序只写一遍：`services/gesture.rs` 的 `claim` 沿 `Target::path` 从最上层往下取第一个带 tag 的命中，按节点上的角色换成 `GestureIntent`；页面没认领的输入才落到 `Scroll::feed`，被控件捕获的手指不落到滚动，所以拖动中的抬手不会同时被当成滚动。`GestureIntent` 不出页：每个页面都在 `claim`/`handle` 里直接消费（推进控件、解 tag、仲裁），示例页随后 `apply` 为空。浮层的开合只看节点上的 `.z_index()` 与 tag，页面不再列来源，也不实现统一 trait。
 - Widget：可点的组件带 `Style::tag`（横向拖动能力再加 `Style::slide()`），几何由框架的 `Layout` 发布，`layout.hit(x, y)` 得意图编号与能力、`layout.at(x, y)` 只要编号。
 - 手势：`GestureIntent` 是页面内采样词汇，tag / `rect` / `value` 留在这一层；跨页只有产品意图（`Menu` / `Lighting` / 导航 / 网络 / 音频 / 播放 / 设置）经 `BusinessIntent`。
 - 滚轮：`GestureIntent::{Wheel, WheelEnd}` 不带轮组编号，带 `rect`（本帧的轮子盒子）；只由 Planner 的 `claim` 消费，直接交给 `picker::Dialog` 或页面的 `wheel::Wheel`，不进业务层。

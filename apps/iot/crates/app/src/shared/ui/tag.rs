@@ -20,6 +20,7 @@ pub enum Slot {
     Wheel = 140,
     Rating = 170,
     ColorPicker = 180,
+    Picker = 190,
     Heatmap = 200,
     ReorderableList = 600,
     Keyboard = 900,

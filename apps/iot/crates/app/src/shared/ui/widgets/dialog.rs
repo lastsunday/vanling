@@ -5,9 +5,6 @@
 use iot_core::ui::panel::{LINE, MARGIN, TOUCH_MIN};
 use iot_core::ui::{Canvas, Rect};
 
-use crate::shared::intent::{GestureIntent, InputIntent};
-use crate::shared::ui::source::{GestureSource, tap_on};
-use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 
 const CARD_W: i32 = 240;
@@ -121,18 +118,4 @@ pub fn tap(rect: Rect, x: i32, y: i32) -> (u16, u16) {
         CANCEL
     };
     (tag, 0)
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct DialogSource {
-    pub tag: u16,
-    pub area: Rect,
-}
-
-impl GestureSource for DialogSource {
-    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        let (_, x, y) = tap_on(target, op, self.tag)?;
-        let (tag, value) = tap(self.area, x, y);
-        Some(GestureIntent::Tap { tag, value })
-    }
 }

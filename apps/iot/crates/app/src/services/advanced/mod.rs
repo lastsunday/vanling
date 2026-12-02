@@ -11,7 +11,7 @@ use crate::shared::intent::{BusinessIntent, GestureIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{AdvancedSnapshot, FrameSnapshot, PageSnapshot};
-use crate::shared::ui::source::{GestureSource, Tags};
+use crate::shared::ui::role;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::widgets::{
     Accordion, AppBar, Carousel, CarouselState, NavigationBar, Pager, PagerCard, PagerState,
@@ -138,15 +138,6 @@ impl AdvancedBody {
 }
 
 impl PageBody for AdvancedBody {
-    fn layer(&self) -> impl GestureSource + '_ {
-        (
-            dots::Dots::new(PAGER_COUNT),
-            &self.pager,
-            &self.carousel,
-            Tags::<Action>::NEW,
-        )
-    }
-
     fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
         match intent {
             GestureIntent::Tap { tag, value } => self.tap_tag(tag, value),
@@ -234,6 +225,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                     .width(CONTENT_W)
                     .height(PAGER_H)
                     .tag(pager::TAG)
+                    .interact(role::PAGER, u16::from(w.pager), u16::from(PAGER_COUNT))
                     .slide(),
                 move |canvas, rect, theme| {
                     Pager {
@@ -249,7 +241,8 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 Style::new()
                     .width(CONTENT_W)
                     .height(page::TOUCH)
-                    .tag(dots::TAG),
+                    .tag(dots::TAG)
+                    .interact(role::DOTS, u16::from(PAGER_COUNT), 0),
                 move |canvas, rect, theme| {
                     dots::draw(canvas, rect, PAGER_COUNT, w.pager, theme);
                 },
@@ -266,6 +259,11 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                     .width(CONTENT_W)
                     .height(CAROUSEL_H)
                     .tag(carousel::TAG)
+                    .interact(
+                        role::CAROUSEL,
+                        u16::from(w.carousel),
+                        u16::from(PAGER_COUNT),
+                    )
                     .slide(),
                 move |canvas, rect, theme| {
                     Carousel {

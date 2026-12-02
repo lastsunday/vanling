@@ -3,10 +3,7 @@
 use iot_core::ui::panel::LINE;
 use iot_core::ui::{Canvas, Rect};
 
-use crate::shared::intent::{GestureIntent, InputIntent};
-use crate::shared::ui::source::{GestureSource, tap_on};
 use crate::shared::ui::tag::Slot;
-use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 
 /// One text line plus the rule's breathing room.
@@ -23,28 +20,6 @@ pub fn row_at(rect: Rect, x: i32, y: i32) -> Option<u8> {
         return None;
     }
     u8::try_from((y - rect.y - i32::from(HEADER_H)) / i32::from(ROW_H)).ok()
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct Rows {
-    count: usize,
-}
-
-impl Rows {
-    pub const fn new(count: usize) -> Self {
-        Self { count }
-    }
-}
-
-impl GestureSource for Rows {
-    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        let (hit, x, y) = tap_on(target, op, TAG)?;
-        let row = row_at(hit.rect, x, y)?;
-        (usize::from(row) < self.count).then_some(GestureIntent::Tap {
-            tag: TAG,
-            value: u16::from(row),
-        })
-    }
 }
 
 #[derive(Clone, Copy, Debug)]

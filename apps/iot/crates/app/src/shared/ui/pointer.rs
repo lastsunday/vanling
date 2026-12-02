@@ -159,6 +159,16 @@ impl Pointers {
         }
     }
 
+    /// The control this finger landed on, or 0. Read before [`Self::observe`], which takes the
+    /// lease on the lift.
+    pub fn tag(&self, page: u8, id: u8) -> u16 {
+        self.leases
+            .iter()
+            .flatten()
+            .find(|lease| lease.page == page && lease.id == id)
+            .map_or(0, |lease| lease.tag)
+    }
+
     /// The control held down on `page`, or 0: what the framework supplies as `PRESSED`.
     pub fn pressed(&self, page: u8) -> u16 {
         self.held(page, false)
