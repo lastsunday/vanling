@@ -110,6 +110,11 @@ pub trait LocalPage: Service {
     /// Hands the page's private UI state to the frame snapshot the local painter draws from.
     fn publish(&self, _pages: &mut PageSnapshot) {}
 
+    /// The page's scroll regions for the frame the painter draws. A page with no host has none.
+    fn frame(&self) -> ScrollFrame {
+        ScrollFrame::default()
+    }
+
     /// The frame the painter just laid out, before any finger reaches it: the one place a page
     /// takes a box it will need inside `apply`, where no geometry is allowed.
     fn remeasure(&mut self, _layout: &iot_core::ui::Layout) {}
@@ -218,6 +223,10 @@ impl<B: PageBody + GestureSource, const N: usize> LocalPage for ScrollPage<B, N>
 
     fn publish(&self, pages: &mut PageSnapshot) {
         self.body.publish(pages);
+    }
+
+    fn frame(&self) -> ScrollFrame {
+        ScrollFrame::of(&self.scroll)
     }
 
     fn remeasure(&mut self, layout: &iot_core::ui::Layout) {
@@ -432,26 +441,7 @@ impl Services {
     /// Every service has an answer here, including the two the panel never shows.
     fn service_mut(&mut self, id: ServiceId) -> &mut dyn Service {
         match id {
-            ServiceId::Page(PageId::Menu) => &mut self.menu,
-            ServiceId::Page(PageId::Input) => &mut self.input,
-            ServiceId::Page(PageId::Attitude) => &mut self.attitude,
-            ServiceId::Page(PageId::Audio) => &mut self.audio,
-            ServiceId::Page(PageId::Speaker) => &mut self.speaker,
-            ServiceId::Page(PageId::Camera) => &mut self.camera,
-            ServiceId::Page(PageId::Network) => &mut self.network,
-            ServiceId::Page(PageId::Splash) => &mut self.splash,
-            ServiceId::Page(PageId::Env) => &mut self.env,
-            ServiceId::Page(PageId::Text) => &mut self.text,
-            ServiceId::Page(PageId::Widgets) => &mut self.widgets,
-            ServiceId::Page(PageId::Advanced) => &mut self.advanced,
-            ServiceId::Page(PageId::Feedback) => &mut self.feedback,
-            ServiceId::Page(PageId::Extended) => &mut self.extended,
-            ServiceId::Page(PageId::Data) => &mut self.data,
-            ServiceId::Page(PageId::Planner) => &mut self.planner,
-            ServiceId::Page(PageId::Records) => &mut self.records,
-            ServiceId::Page(PageId::List) => &mut self.list,
-            ServiceId::Page(PageId::Lighting) => &mut self.lighting,
-            ServiceId::Page(PageId::Headless) => &mut self.headless,
+            ServiceId::Page(page) => self.get_mut(page),
             ServiceId::Navigation => &mut self.nav,
             ServiceId::Light => &mut self.light,
             ServiceId::Settings => &mut self.settings,
@@ -468,25 +458,8 @@ impl Services {
         // The finger's state is the framework's: a page draws what the held lease says, not
         // what its own corner last wrote down.
         snapshot.widgets.pressed = self.pointers.pressed(PageId::Widgets.code());
-        snapshot.scroll = self.scroll_frame(page);
+        snapshot.scroll = self.get(page).frame();
         snapshot
-    }
-
-    /// The shown page's regions. One arm per scrolling page; every other page has none.
-    fn scroll_frame(&self, page: PageId) -> ScrollFrame {
-        match page {
-            PageId::Menu => ScrollFrame::of(&self.menu.scroll),
-            PageId::Widgets => ScrollFrame::of(&self.widgets.scroll),
-            PageId::Advanced => ScrollFrame::of(&self.advanced.scroll),
-            PageId::Feedback => ScrollFrame::of(&self.feedback.scroll),
-            PageId::Extended => ScrollFrame::of(&self.extended.scroll),
-            PageId::Data => ScrollFrame::of(&self.data.scroll),
-            PageId::Planner => ScrollFrame::of(&self.planner.scroll),
-            PageId::Records => ScrollFrame::of(&self.records.scroll),
-            PageId::Text => self.text.frame(),
-            PageId::List => self.list.frame(),
-            _ => ScrollFrame::default(),
-        }
     }
 
     pub fn enter(&mut self, page: PageId) {

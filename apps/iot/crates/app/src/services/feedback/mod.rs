@@ -39,26 +39,18 @@ impl Tag for Action {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct FeedbackState {
-    banner: bool,
-    toast: bool,
-    skeleton: bool,
-    overlay: bool,
-}
-
-/// The feedback page without its scroll host: the page's own values.
+/// The feedback page without its scroll host: the values it draws and returns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FeedbackBody {
-    values: FeedbackState,
+    view: FeedbackSnapshot,
 }
 
 impl Default for FeedbackBody {
     fn default() -> Self {
         Self {
-            values: FeedbackState {
+            view: FeedbackSnapshot {
                 skeleton: true,
-                ..FeedbackState::default()
+                ..FeedbackSnapshot::default()
             },
         }
     }
@@ -67,33 +59,15 @@ impl Default for FeedbackBody {
 pub type FeedbackPage = crate::services::ScrollPage<FeedbackBody, 1>;
 
 impl FeedbackBody {
-    fn snapshot(&self) -> FeedbackSnapshot {
-        let state = self.values;
-        FeedbackSnapshot {
-            banner: state.banner,
-            toast: state.toast,
-            skeleton: state.skeleton,
-            overlay: state.overlay,
-        }
-    }
-
     fn tap(&mut self, action: Action) {
         match action {
             Action::Banner => {
-                self.values.banner = !self.values.banner;
-                self.values.toast = true;
+                self.view.banner = !self.view.banner;
+                self.view.toast = true;
             }
-            Action::Toast => self.values.toast = !self.values.toast,
-            Action::Skeleton => self.values.skeleton = !self.values.skeleton,
-            Action::Overlay => self.values.overlay = !self.values.overlay,
-        }
-    }
-
-    fn handle(&mut self, intent: GestureIntent) {
-        if let GestureIntent::Tap { tag, .. } = intent
-            && let Some(action) = Action::from_tag(tag)
-        {
-            self.tap(action);
+            Action::Toast => self.view.toast = !self.view.toast,
+            Action::Skeleton => self.view.skeleton = !self.view.skeleton,
+            Action::Overlay => self.view.overlay = !self.view.overlay,
         }
     }
 }
@@ -115,12 +89,16 @@ impl PageBody for FeedbackBody {
     }
 
     fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
-        Self::handle(self, intent);
+        if let GestureIntent::Tap { tag, .. } = intent
+            && let Some(action) = Action::from_tag(tag)
+        {
+            self.tap(action);
+        }
         None
     }
 
     fn publish(&self, pages: &mut PageSnapshot) {
-        pages.feedback = self.snapshot();
+        pages.feedback = self.view;
     }
 
     fn remeasure(&mut self, _layout: &Layout) {}

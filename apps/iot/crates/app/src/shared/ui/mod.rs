@@ -2,6 +2,7 @@
 
 pub mod feed;
 pub mod fmt;
+pub mod grip;
 pub mod keyboard;
 pub mod pointer;
 pub mod recognize;

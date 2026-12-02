@@ -43,24 +43,40 @@ const SEL_CHIP_B: u8 = 1 << 4;
 
 const SPIN_MS: u16 = 100;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct WidgetsState {
-    spinning: bool,
-    selected: u8,
-    switch: bool,
-    check: bool,
-    radio: u8,
-    slider: u8,
-    choice: u8,
-    tile: bool,
-    spinner: u8,
-}
+/// The three action buttons: label, kind, the action they report, and the latch bit each flips.
+const ACTIONS: [(Msg, ButtonKind, WidgetsAction, u8); 3] = [
+    (
+        Msg::Filled,
+        ButtonKind::Filled,
+        WidgetsAction::Filled,
+        SEL_FILLED,
+    ),
+    (
+        Msg::Outlined,
+        ButtonKind::Outlined,
+        WidgetsAction::Outlined,
+        SEL_OUTLINED,
+    ),
+    (Msg::Bare, ButtonKind::Text, WidgetsAction::Bare, SEL_BARE),
+];
+
+/// The two latches in the selection row; the switch and checkbox beside them are single bits.
+const CHIPS: [(Msg, WidgetsAction, u8); 2] = [
+    (Msg::Filled, WidgetsAction::ChipA, SEL_CHIP_A),
+    (Msg::Outlined, WidgetsAction::ChipB, SEL_CHIP_B),
+];
+
+const RADIOS: [WidgetsAction; 3] = [
+    WidgetsAction::Radio0,
+    WidgetsAction::Radio1,
+    WidgetsAction::Radio2,
+];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WidgetsBody {
     /// The slider's track, from the frame the finger is on: `apply` has no geometry.
     track: Option<iot_core::ui::Rect>,
-    values: WidgetsState,
+    view: WidgetsSnapshot,
     field: keyboard::Field<FIELD_BYTES>,
     spin_ms: u16,
 }
@@ -71,9 +87,9 @@ impl Default for WidgetsBody {
     fn default() -> Self {
         Self {
             track: None,
-            values: WidgetsState {
+            view: WidgetsSnapshot {
                 slider: 60,
-                ..WidgetsState::default()
+                ..WidgetsSnapshot::default()
             },
             field: keyboard::Field::default(),
             spin_ms: 0,
@@ -82,40 +98,22 @@ impl Default for WidgetsBody {
 }
 
 impl WidgetsBody {
-    fn snapshot(&self) -> WidgetsSnapshot {
-        let state = self.values;
-        WidgetsSnapshot {
-            spinning: state.spinning,
-            selected: state.selected,
-            switch: state.switch,
-            check: state.check,
-            radio: state.radio,
-            slider: state.slider,
-            focus: self.field.focused(),
-            choice: state.choice,
-            tile: state.tile,
-            pressed: 0,
-            spinner: state.spinner,
-            text: self.field.text(),
-        }
-    }
-
     fn toggle(&mut self, action: WidgetsAction) {
         match action {
-            WidgetsAction::Filled => self.values.selected ^= SEL_FILLED,
-            WidgetsAction::Outlined => self.values.selected ^= SEL_OUTLINED,
-            WidgetsAction::Bare => self.values.selected ^= SEL_BARE,
-            WidgetsAction::ChipA => self.values.selected ^= SEL_CHIP_A,
-            WidgetsAction::ChipB => self.values.selected ^= SEL_CHIP_B,
-            WidgetsAction::Switch => self.values.switch = !self.values.switch,
-            WidgetsAction::Check => self.values.check = !self.values.check,
-            WidgetsAction::Radio0 => self.values.radio = 0,
-            WidgetsAction::Radio1 => self.values.radio = 1,
-            WidgetsAction::Radio2 => self.values.radio = 2,
+            WidgetsAction::Filled => self.view.selected ^= SEL_FILLED,
+            WidgetsAction::Outlined => self.view.selected ^= SEL_OUTLINED,
+            WidgetsAction::Bare => self.view.selected ^= SEL_BARE,
+            WidgetsAction::ChipA => self.view.selected ^= SEL_CHIP_A,
+            WidgetsAction::ChipB => self.view.selected ^= SEL_CHIP_B,
+            WidgetsAction::Switch => self.view.switch = !self.view.switch,
+            WidgetsAction::Check => self.view.check = !self.view.check,
+            WidgetsAction::Radio0 => self.view.radio = 0,
+            WidgetsAction::Radio1 => self.view.radio = 1,
+            WidgetsAction::Radio2 => self.view.radio = 2,
             WidgetsAction::Field => self.field.toggle(),
-            WidgetsAction::Select => self.values.choice = (self.values.choice + 1) % 3,
-            WidgetsAction::Icon => self.values.spinning = !self.values.spinning,
-            WidgetsAction::Tile => self.values.tile = !self.values.tile,
+            WidgetsAction::Select => self.view.choice = (self.view.choice + 1) % 3,
+            WidgetsAction::Icon => self.view.spinning = !self.view.spinning,
+            WidgetsAction::Tile => self.view.tile = !self.view.tile,
             // A slider's value comes from `Slide`, not from a tap on its box.
             WidgetsAction::Slider => {}
         }
@@ -134,7 +132,7 @@ impl WidgetsBody {
             // measured, because `handle` never sees geometry.
             GestureIntent::Slide { tag, x, .. } if tag == WidgetsAction::Slider.tag() => {
                 if let Some(track) = self.track {
-                    self.values.slider = slider::pct_at(track, i32::from(x));
+                    self.view.slider = slider::pct_at(track, i32::from(x));
                 }
             }
             GestureIntent::Key { key, at_ms } => self.field.key(key, at_ms),
@@ -171,7 +169,11 @@ impl PageBody for WidgetsBody {
     }
 
     fn publish(&self, pages: &mut PageSnapshot) {
-        pages.widgets = self.snapshot();
+        pages.widgets = WidgetsSnapshot {
+            focus: self.field.focused(),
+            text: self.field.text(),
+            ..self.view
+        };
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
@@ -179,11 +181,11 @@ impl PageBody for WidgetsBody {
     }
 
     fn tick(&mut self, step_ms: u16) {
-        if self.values.spinning {
+        if self.view.spinning {
             self.spin_ms = self.spin_ms.saturating_add(step_ms);
             while self.spin_ms >= SPIN_MS {
                 self.spin_ms -= SPIN_MS;
-                self.values.spinner = (self.values.spinner + 1) % 4;
+                self.view.spinner = (self.view.spinner + 1) % 4;
             }
         } else {
             self.spin_ms = 0;
@@ -230,61 +232,38 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
         page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
             section(ui, Msg::SectionActions.bytes(lang), &theme);
             ui.row(Style::new().gap(GAP).middle(), |ui| {
-                ui.add(
-                    Button::new(Msg::Filled.bytes(lang))
-                        .width(BUTTON)
-                        .tag(WidgetsAction::Filled.tag())
-                        .state(interaction(
-                            WidgetsAction::Filled.tag(),
-                            selected(w.selected & SEL_FILLED != 0),
-                            w.pressed,
-                        )),
-                );
-                ui.add(
-                    Button::new(Msg::Outlined.bytes(lang))
-                        .kind(ButtonKind::Outlined)
-                        .width(BUTTON)
-                        .tag(WidgetsAction::Outlined.tag())
-                        .state(interaction(
-                            WidgetsAction::Outlined.tag(),
-                            selected(w.selected & SEL_OUTLINED != 0),
-                            w.pressed,
-                        )),
-                );
-                ui.add(
-                    Button::new(Msg::Bare.bytes(lang))
-                        .kind(ButtonKind::Text)
-                        .width(BUTTON)
-                        .tag(WidgetsAction::Bare.tag())
-                        .state(interaction(
-                            WidgetsAction::Bare.tag(),
-                            selected(w.selected & SEL_BARE != 0),
-                            w.pressed,
-                        )),
-                );
+                for (msg, kind, action, bit) in ACTIONS {
+                    ui.add(
+                        Button::new(msg.bytes(lang))
+                            .kind(kind)
+                            .width(BUTTON)
+                            .tag(action.tag())
+                            .state(interaction(
+                                action.tag(),
+                                selected(w.selected & bit != 0),
+                                w.pressed,
+                            )),
+                    );
+                }
             });
 
             section(ui, Msg::SectionSelection.bytes(lang), &theme);
             ui.row(Style::new().gap(GAP).middle(), |ui| {
-                ui.add(
-                    Chip::new(Msg::Filled.bytes(lang))
-                        .width(CHIP)
-                        .tag(WidgetsAction::ChipA.tag())
-                        .selected(w.selected & SEL_CHIP_A != 0),
-                );
-                ui.add(
-                    Chip::new(Msg::Outlined.bytes(lang))
-                        .width(CHIP)
-                        .tag(WidgetsAction::ChipB.tag())
-                        .selected(w.selected & SEL_CHIP_B != 0),
-                );
+                for (msg, action, bit) in CHIPS {
+                    ui.add(
+                        Chip::new(msg.bytes(lang))
+                            .width(CHIP)
+                            .tag(action.tag())
+                            .selected(w.selected & bit != 0),
+                    );
+                }
                 ui.add(Switch::new(w.switch).tag(WidgetsAction::Switch.tag()));
                 ui.add(Checkbox::new(w.check).tag(WidgetsAction::Check.tag()));
             });
             ui.row(Style::new().gap(GAP).middle(), |ui| {
-                ui.add(Radio::new(w.radio == 0).tag(WidgetsAction::Radio0.tag()));
-                ui.add(Radio::new(w.radio == 1).tag(WidgetsAction::Radio1.tag()));
-                ui.add(Radio::new(w.radio == 2).tag(WidgetsAction::Radio2.tag()));
+                for (index, action) in RADIOS.into_iter().enumerate() {
+                    ui.add(Radio::new(w.radio == index as u8).tag(action.tag()));
+                }
             });
 
             section(ui, Msg::SectionInput.bytes(lang), &theme);

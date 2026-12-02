@@ -27,29 +27,81 @@ const TREE_ROWS: usize = 6;
 const ENTRY_ROWS: usize = 4;
 const LIST_ROWS: usize = 5;
 
-const TREE_DEPTH: [u8; TREE_ROWS] = [0, 1, 1, 0, 1, 1];
-const TREE_OPEN: [bool; TREE_ROWS] = [true, false, false, true, false, false];
-const TREE_LEAF: [bool; TREE_ROWS] = [false, true, true, false, true, true];
-const TREE_LABEL: [Msg; TREE_ROWS] = [
-    Msg::Name,
-    Msg::Mail,
-    Msg::Save,
-    Msg::Details,
-    Msg::Value,
-    Msg::BodyCopy,
+/// One sample tree row: the shape the tree draws and the word it names.
+#[derive(Clone, Copy)]
+struct TreeDemo {
+    depth: u8,
+    open: bool,
+    leaf: bool,
+    label: Msg,
+}
+
+const TREE: [TreeDemo; TREE_ROWS] = [
+    TreeDemo {
+        depth: 0,
+        open: true,
+        leaf: false,
+        label: Msg::Name,
+    },
+    TreeDemo {
+        depth: 1,
+        open: false,
+        leaf: true,
+        label: Msg::Mail,
+    },
+    TreeDemo {
+        depth: 1,
+        open: false,
+        leaf: true,
+        label: Msg::Save,
+    },
+    TreeDemo {
+        depth: 0,
+        open: true,
+        leaf: false,
+        label: Msg::Details,
+    },
+    TreeDemo {
+        depth: 1,
+        open: false,
+        leaf: true,
+        label: Msg::Value,
+    },
+    TreeDemo {
+        depth: 1,
+        open: false,
+        leaf: true,
+        label: Msg::BodyCopy,
+    },
 ];
 
-const TIMES: [&[u8]; ENTRY_ROWS] = [b"09:00", b"10:30", b"12:15", b"18:40"];
-const ENTRY_LABEL: [Msg; ENTRY_ROWS] = [Msg::Name, Msg::Mail, Msg::Save, Msg::Details];
+/// One sample timeline entry: the time it prints and the word beside it.
+#[derive(Clone, Copy)]
+struct EntryDemo {
+    time: &'static [u8],
+    label: Msg,
+}
+
+const ENTRIES: [EntryDemo; ENTRY_ROWS] = [
+    EntryDemo {
+        time: b"09:00",
+        label: Msg::Name,
+    },
+    EntryDemo {
+        time: b"10:30",
+        label: Msg::Mail,
+    },
+    EntryDemo {
+        time: b"12:15",
+        label: Msg::Save,
+    },
+    EntryDemo {
+        time: b"18:40",
+        label: Msg::Details,
+    },
+];
 
 const LIST_LABEL: [Msg; LIST_ROWS] = [Msg::Name, Msg::Mail, Msg::Save, Msg::Details, Msg::Value];
-const LIST_DETAIL: [Msg; LIST_ROWS] = [
-    Msg::Detail,
-    Msg::Detail,
-    Msg::Detail,
-    Msg::Detail,
-    Msg::Detail,
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RecordsState {
@@ -246,11 +298,14 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                     .height(tree_view::height(TREE_ROWS))
                     .tag(tree_view::TAG),
                 move |canvas, rect, screen| {
-                    let rows: [TreeRow<'_>; TREE_ROWS] = core::array::from_fn(|index| TreeRow {
-                        depth: TREE_DEPTH[index],
-                        label: TREE_LABEL[index].bytes(lang),
-                        open: TREE_OPEN[index],
-                        leaf: TREE_LEAF[index],
+                    let rows: [TreeRow<'_>; TREE_ROWS] = core::array::from_fn(|index| {
+                        let demo = TREE[index];
+                        TreeRow {
+                            depth: demo.depth,
+                            label: demo.label.bytes(lang),
+                            open: demo.open,
+                            leaf: demo.leaf,
+                        }
                     });
                     TreeView {
                         rows: &rows,
@@ -266,12 +321,14 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                     .height(timeline::height(ENTRY_ROWS))
                     .tag(timeline::TAG),
                 move |canvas, rect, screen| {
-                    let entries: [TimelineEntry<'_>; ENTRY_ROWS] =
-                        core::array::from_fn(|index| TimelineEntry {
-                            time: TIMES[index],
-                            text: ENTRY_LABEL[index].bytes(lang),
+                    let entries: [TimelineEntry<'_>; ENTRY_ROWS] = core::array::from_fn(|index| {
+                        let demo = ENTRIES[index];
+                        TimelineEntry {
+                            time: demo.time,
+                            text: demo.label.bytes(lang),
                             lit: w.entry == Some(index as u8),
-                        });
+                        }
+                    });
                     Timeline { entries: &entries }.draw(canvas, rect, Theme::of(screen.theme));
                 },
             );
@@ -307,7 +364,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                             let original = usize::from(w.order[index]).min(LIST_ROWS - 1);
                             reorderable_list::Row {
                                 label: LIST_LABEL[original].bytes(lang),
-                                detail: LIST_DETAIL[original].bytes(lang),
+                                detail: Msg::Detail.bytes(lang),
                             }
                         });
                     ReorderableList {

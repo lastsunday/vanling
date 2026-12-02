@@ -15,6 +15,7 @@ use crate::shared::model::{
 };
 use crate::shared::page;
 use crate::shared::snapshot::FrameSnapshot;
+use crate::shared::ui::grip::Grip;
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::theme::Theme;
@@ -36,7 +37,8 @@ const _: () = assert!(SLIDER_W > 0);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LightingPage {
-    grab: Option<(u8, LightingControl)>,
+    /// The finger working a slider, and the control it landed on.
+    grip: Grip,
 }
 
 impl LightingPage {
@@ -96,17 +98,17 @@ impl super::Service for LightingPage {
             return (None, Effects::default());
         };
         match *intent {
-            LightingIntent::Press { id, control } => self.grab = Some((id, control)),
+            LightingIntent::Press { id, control } => self.grip.press(id, control.tag()),
             LightingIntent::Slide { control, pct } => {
-                if self.grab.is_some() {
+                if self.grip.any() {
                     Self::set(control, pct, state);
                 }
             }
             LightingIntent::Tap { control, pct } => {
                 Self::set(control, pct, state);
-                self.grab = None;
+                self.grip.clear();
             }
-            LightingIntent::LetGo => self.grab = None,
+            LightingIntent::LetGo => self.grip.clear(),
         }
         (None, Effects::default())
     }
@@ -125,8 +127,9 @@ impl super::LocalPage for LightingPage {
                 LightingIntent::Press { id, control }
             }
             InputEvent::Gesture(GestureEvent::Drag { id, x, .. }) => {
-                let (held, control) = self.grab?;
-                if held != id || !control.slider() {
+                let tag = self.grip.held(id)?;
+                let control = LightingControl::from_tag(tag)?;
+                if !control.slider() {
                     return None;
                 }
                 LightingIntent::Slide {
@@ -135,9 +138,9 @@ impl super::LocalPage for LightingPage {
                 }
             }
             InputEvent::Gesture(GestureEvent::Tap { id, x, y, .. }) => {
-                let control = match self.grab {
-                    Some((held, control)) if held == id => control,
-                    _ => LightingControl::from_tag(layout.at(i32::from(x), i32::from(y))?)?,
+                let control = match self.grip.held(id) {
+                    Some(tag) => LightingControl::from_tag(tag)?,
+                    None => LightingControl::from_tag(layout.at(i32::from(x), i32::from(y))?)?,
                 };
                 LightingIntent::Tap {
                     control,
@@ -147,7 +150,9 @@ impl super::LocalPage for LightingPage {
             InputEvent::Gesture(
                 GestureEvent::Swipe { .. } | GestureEvent::Ghost | GestureEvent::LongPress { .. },
             ) => {
-                self.grab?;
+                if !self.grip.any() {
+                    return None;
+                }
                 LightingIntent::LetGo
             }
             _ => return None,

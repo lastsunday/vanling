@@ -525,7 +525,9 @@ enum Act {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scroll<const N: usize = 1> {
     state: ScrollState<N>,
-    drag: Option<Drag>,
+    /// One claim per finger: two regions can be worked at once, and a region already held keeps
+    /// the finger it has.
+    drag: [Option<Drag>; MAX_LEASES],
     /// One remembered touch-down per finger: a second finger must not rewrite the first one's
     /// origin while that finger is still travelling.
     press: [Option<Press>; MAX_LEASES],
@@ -538,7 +540,7 @@ impl<const N: usize> Default for Scroll<N> {
     fn default() -> Self {
         Self {
             state: ScrollState::default(),
-            drag: None,
+            drag: [None; MAX_LEASES],
             press: [None; MAX_LEASES],
             slide: [None; MAX_LEASES],
             halt: None,
@@ -612,7 +614,23 @@ impl<const N: usize> Scroll<N> {
 
     /// The region the finger already works, if any.
     fn tracked(&self, id: u8) -> Option<u8> {
-        self.drag.filter(|drag| drag.id == id).map(|drag| drag.area)
+        self.drag
+            .iter()
+            .flatten()
+            .find(|drag| drag.id == id)
+            .map(|drag| drag.area)
+    }
+
+    /// The slot holding the finger's claim, so a lift can take it back out.
+    fn drag_slot(&mut self, id: u8) -> Option<&mut Option<Drag>> {
+        self.drag
+            .iter_mut()
+            .find(|slot| slot.is_some_and(|drag| drag.id == id))
+    }
+
+    /// Whether another finger already holds `area`.
+    fn held(&self, area: u8) -> bool {
+        self.drag.iter().flatten().any(|drag| drag.area == area)
     }
 
     /// Whether this finger has a touch-down still remembered in the box.
@@ -624,7 +642,7 @@ impl<const N: usize> Scroll<N> {
     /// that stopped a glide. The page must not read that finger's lift as a tap unless the
     /// touch never travelled.
     pub fn owns(&self, id: u8) -> bool {
-        self.drag.is_some_and(|drag| drag.id == id)
+        self.tracked(id).is_some()
             || self.slide(id).is_some()
             || self.halt.is_some_and(|halt| halt.id == id)
     }
@@ -639,7 +657,7 @@ impl<const N: usize> Scroll<N> {
     /// The page is no longer shown: drop every offset and every finger.
     pub fn reset(&mut self) {
         self.state.reset();
-        self.drag = None;
+        self.drag = [None; MAX_LEASES];
         self.press = [None; MAX_LEASES];
         self.slide = [None; MAX_LEASES];
         self.halt = None;
@@ -785,13 +803,16 @@ impl<const N: usize> Scroll<N> {
         }
     }
 
-    /// Takes the finger's claim on a region; the first one wins until it lifts.
+    /// Takes the finger's claim on a region; the first finger on a region wins until it lifts.
     fn claim(&mut self, id: u8, area: u8, y: i16, at_ms: u32) -> bool {
-        if self.drag.is_some() || self.slide.iter().any(Option::is_some) {
+        if self.tracked(id).is_some() || self.held(area) || self.slide.iter().any(Option::is_some) {
             return false;
         }
+        let Some(slot) = self.drag.iter_mut().find(|slot| slot.is_none()) else {
+            return false;
+        };
         self.state.drag(area, 0);
-        self.drag = Some(Drag::new(id, area, y, at_ms));
+        *slot = Some(Drag::new(id, area, y, at_ms));
         true
     }
 
@@ -801,7 +822,9 @@ impl<const N: usize> Scroll<N> {
             self.halt = None;
         }
         self.drop_slide(id);
-        if let Some((area, speed)) = lift(&mut self.drag, id, at_ms) {
+        if let Some(slot) = self.drag_slot(id)
+            && let Some((area, speed)) = lift(slot, id, at_ms)
+        {
             self.state.fling(area, speed);
         }
         self.state
@@ -829,16 +852,21 @@ impl<const N: usize> Scroll<N> {
                 id, x, y, at_ms, ..
             } => {
                 let y = i16::try_from(y).unwrap_or(i16::MAX);
-                if let Some(drag) = self.drag.as_mut().filter(|drag| drag.id == id) {
+                if let Some(drag) = self.drag.iter_mut().flatten().find(|drag| drag.id == id) {
                     let delta = drag.step(y, at_ms);
                     self.state.drag(drag.area, delta);
                 } else if let Some(press) = self.take_press(id) {
                     if let Some(area) = self.area_at(i32::from(press.x), i32::from(press.y)) {
-                        self.state.drag(area, 0);
-                        let mut drag = Drag::new(id, area, press.y, 0);
-                        let delta = drag.step(y, at_ms);
-                        self.state.drag(area, delta);
-                        self.drag = Some(drag);
+                        let free = self.drag.iter().position(Option::is_none);
+                        if let Some(index) = free
+                            && !self.held(area)
+                        {
+                            self.state.drag(area, 0);
+                            let mut drag = Drag::new(id, area, press.y, 0);
+                            let delta = drag.step(y, at_ms);
+                            self.state.drag(area, delta);
+                            self.drag[index] = Some(drag);
+                        }
                     }
                 } else if let Some(area) = self.area_at(i32::from(x), i32::from(y)) {
                     self.claim(id, area, y, at_ms);

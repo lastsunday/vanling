@@ -1,6 +1,73 @@
 use super::*;
+use crate::services::LocalPage;
+use crate::shared::intent::recognize;
 use crate::shared::ui::feed::{More, Refresh};
-use crate::shared::ui::scroll::STEP_LINES;
+use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
+use iot_core::ui::Layout;
+
+fn send(page: &mut ListPage, event: GestureEvent) {
+    let intent = recognize(InputEvent::Gesture(event), 0);
+    page.on_input(&intent, &DeviceState::default(), &Layout::default());
+}
+
+fn press(page: &mut ListPage, x: u16, y: u16) {
+    send(page, GestureEvent::Press { id: 0, x, y });
+}
+
+fn drag(page: &mut ListPage, x: u16, y: u16) {
+    send(
+        page,
+        GestureEvent::Drag {
+            id: 0,
+            x,
+            y,
+            at_ms: 40,
+        },
+    );
+}
+
+/// A lift the classifier did not name a swipe: the finger stops where it is.
+fn lift(page: &mut ListPage, x: u16, y: u16) {
+    send(
+        page,
+        GestureEvent::LongPress {
+            id: 0,
+            x,
+            y,
+            held_ms: 600,
+        },
+    );
+}
+
+fn swipe(page: &mut ListPage, direction: SwipeDirection, x: u16, y: u16) {
+    send(
+        page,
+        GestureEvent::Swipe {
+            id: 0,
+            direction,
+            x,
+            y,
+            end_x: x,
+            end_y: y,
+            held_ms: 80,
+            distance_px: 90,
+            at_ms: 100,
+        },
+    );
+}
+
+fn tap(page: &mut ListPage, x: u16, y: u16) {
+    send(
+        page,
+        GestureEvent::Tap {
+            id: 0,
+            x,
+            y,
+            held_ms: 40,
+            at_ms: 40,
+        },
+    );
+}
 
 #[test]
 fn the_feed_starts_with_one_page() {
@@ -14,12 +81,24 @@ fn the_feed_starts_with_one_page() {
 fn a_pull_down_asks_to_refresh_and_the_work_resets_the_page() {
     let mut page = ListPage::default();
     let rect = page.feed.area().rect;
-    let x = (rect.x + rect.w / 2) as u16;
-    page.press(0, x, rect.y.max(0) as u16 + 4);
-    page.drag_to(0, x, (rect.y + 120) as u16, 40);
-    page.release(0, 0, 0, Some(40));
+    let x = u16::try_from(rect.x + rect.w / 2).expect("inside the panel");
+    press(
+        &mut page,
+        x,
+        u16::try_from(rect.y + 4).expect("inside the panel"),
+    );
+    drag(
+        &mut page,
+        x,
+        u16::try_from(rect.y + 120).expect("inside the panel"),
+    );
+    lift(
+        &mut page,
+        x,
+        u16::try_from(rect.y + 120).expect("inside the panel"),
+    );
     assert_eq!(page.feed.refresh(), Refresh::Running);
-    page.step(WORK_MS);
+    page.tick(feed::WORK_MS);
     assert_eq!(page.feed.refresh(), Refresh::Idle);
     assert_eq!(page.demo.loaded, PAGE);
     assert_eq!(page.feed.rows(), PAGE);
@@ -29,14 +108,14 @@ fn a_pull_down_asks_to_refresh_and_the_work_resets_the_page() {
 fn reaching_the_end_loads_the_next_page_and_then_ends() {
     let mut page = ListPage::default();
     page.feed.scroll(60, 0);
-    page.release(0, STEP_LINES, 0, None);
+    swipe(&mut page, SwipeDirection::Up, 40, 40);
     assert_eq!(page.feed.more(), More::Running);
-    page.step(WORK_MS);
+    page.tick(feed::WORK_MS);
     assert_eq!(page.demo.loaded, 2 * PAGE);
     while page.demo.loaded < TOTAL {
         page.feed.scroll(60, 0);
-        page.release(0, STEP_LINES, 0, None);
-        page.step(WORK_MS);
+        swipe(&mut page, SwipeDirection::Up, 40, 40);
+        page.tick(feed::WORK_MS);
     }
     assert_eq!(page.demo.loaded, TOTAL);
     assert_eq!(page.feed.more(), More::End);
@@ -46,21 +125,37 @@ fn reaching_the_end_loads_the_next_page_and_then_ends() {
 fn a_left_slide_uncovers_the_band_and_a_tap_there_deletes() {
     let mut page = ListPage::default();
     let rect = page.feed.area().rect;
-    let y = (rect.y + 20) as u16;
-    page.press(0, (rect.x + rect.w - 10) as u16, y);
-    page.drag_to(0, (rect.x + rect.w - 80) as u16, y, 40);
-    let (row, by) = page.reveal.shown().expect("the row slid");
+    let y = u16::try_from(rect.y + 20).expect("inside the panel");
+    press(
+        &mut page,
+        u16::try_from(rect.right() - 10).expect("inside the panel"),
+        y,
+    );
+    drag(
+        &mut page,
+        u16::try_from(rect.right() - 80).expect("inside the panel"),
+        y,
+    );
+    let (row, by) = page.feed.view().reveal.expect("the row slid");
     assert_eq!(row, 0);
     assert_eq!(by, 70);
-    page.tap((rect.right() - 4) as u16, y);
+    tap(
+        &mut page,
+        u16::try_from(rect.right() - 4).expect("inside the panel"),
+        y,
+    );
     assert_eq!(page.demo.len(), PAGE - 1, "the row is gone");
-    assert!(page.reveal.shown().is_none());
+    assert!(page.feed.view().reveal.is_none());
 }
 
 #[test]
 fn a_tap_selects_the_row_under_it() {
     let mut page = ListPage::default();
     let rect = page.feed.area().rect;
-    page.tap((rect.x + 10) as u16, (rect.y + 60) as u16);
-    assert_eq!(page.selected, Some(1));
+    tap(
+        &mut page,
+        u16::try_from(rect.x + 10).expect("inside the panel"),
+        u16::try_from(rect.y + 60).expect("inside the panel"),
+    );
+    assert_eq!(page.feed.view().selected, Some(1));
 }

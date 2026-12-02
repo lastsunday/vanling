@@ -1,5 +1,5 @@
 use super::*;
-use crate::services::LocalPage;
+use crate::services::{LocalPage, PageBody};
 use crate::shared::i18n::Lang;
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
@@ -14,7 +14,10 @@ fn layout(page: &ExtendedPage) -> Layout {
 
 fn tap(page: &mut ExtendedPage, tag: u16) {
     page.remeasure(&layout(page));
-    page.handle(GestureIntent::Tap { tag, value: 0 });
+    page.handle(
+        GestureIntent::Tap { tag, value: 0 },
+        &DeviceState::default(),
+    );
 }
 
 #[test]
@@ -79,14 +82,14 @@ fn every_control_is_drawn_once() {
 fn a_tap_changes_the_control_it_lands_on() {
     let mut page = ExtendedPage::default();
     tap(&mut page, Action::Chip2.tag());
-    assert_eq!(page.values.chips, 1 | 4);
+    assert_eq!(page.view.chips, 1 | 4);
     tap(&mut page, Action::Inc.tag());
-    assert_eq!(page.values.number, 4);
+    assert_eq!(page.view.number, 4);
     tap(&mut page, Action::Dec.tag());
     tap(&mut page, Action::Dec.tag());
-    assert_eq!(page.values.number, 2);
+    assert_eq!(page.view.number, 2);
     tap(&mut page, Action::Form.tag());
-    assert!(page.values.form_error);
+    assert!(page.view.form_error);
     tap(&mut page, Action::Search.tag());
     assert!(page.field.focused());
 }
@@ -117,7 +120,7 @@ fn a_press_then_a_tap_reports_the_cell_under_the_finger() {
             at_ms: 40,
         },
     );
-    assert_eq!(page.values.key, Some(cell));
+    assert_eq!(page.view.key, Some(cell));
 }
 
 #[test]
@@ -179,7 +182,7 @@ fn a_dragged_lift_presses_no_key_and_the_next_drag_still_scrolls() {
             at_ms: 40,
         },
     );
-    assert!(page.values.key.is_none(), "a lift presses no key");
+    assert!(page.view.key.is_none(), "a lift presses no key");
     assert!(!page.scroll.owns(0), "the arena let the finger go");
     let moved = page.scroll.area().offset;
     send(
@@ -224,7 +227,7 @@ fn a_scroll_frame_moves_only_the_page() {
         page: PageId::Extended,
         pages: PageSnapshot {
             scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
-            extended: page.snapshot(),
+            extended: page.view,
             ..PageSnapshot::default()
         },
         ..FrameSnapshot::default()
@@ -234,7 +237,7 @@ fn a_scroll_frame_moves_only_the_page() {
         page: PageId::Extended,
         pages: PageSnapshot {
             scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
-            extended: page.snapshot(),
+            extended: page.view,
             ..PageSnapshot::default()
         },
         ..FrameSnapshot::default()

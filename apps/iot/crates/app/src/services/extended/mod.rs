@@ -55,17 +55,9 @@ impl Tag for Action {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-struct ExtendedState {
-    chips: u8,
-    form_error: bool,
-    number: u16,
-    key: Option<u8>,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExtendedBody {
-    values: ExtendedState,
+    view: ExtendedSnapshot,
     field: keyboard::Field<FIELD_BYTES>,
 }
 
@@ -74,10 +66,10 @@ pub type ExtendedPage = crate::services::ScrollPage<ExtendedBody, 1>;
 impl Default for ExtendedBody {
     fn default() -> Self {
         Self {
-            values: ExtendedState {
+            view: ExtendedSnapshot {
                 chips: 1,
                 number: 3,
-                ..ExtendedState::default()
+                ..ExtendedSnapshot::default()
             },
             field: keyboard::Field::default(),
         }
@@ -85,42 +77,15 @@ impl Default for ExtendedBody {
 }
 
 impl ExtendedBody {
-    fn snapshot(&self) -> ExtendedSnapshot {
-        let state = self.values;
-        ExtendedSnapshot {
-            focus: self.field.focused(),
-            chips: state.chips,
-            form_error: state.form_error,
-            number: state.number,
-            key: state.key,
-            text: self.field.text(),
-        }
-    }
-
     fn tap(&mut self, action: Action) {
         match action {
             Action::Search => self.field.toggle(),
-            Action::Chip0 => self.values.chips ^= 1,
-            Action::Chip1 => self.values.chips ^= 2,
-            Action::Chip2 => self.values.chips ^= 4,
-            Action::Form => self.values.form_error = !self.values.form_error,
-            Action::Dec => self.values.number = self.values.number.saturating_sub(1),
-            Action::Inc => self.values.number = self.values.number.saturating_add(1),
-        }
-    }
-}
-
-impl ExtendedBody {
-    fn handle(&mut self, intent: GestureIntent) {
-        match intent {
-            GestureIntent::Tap { tag, .. } => {
-                if let Some(action) = Action::from_tag(tag) {
-                    self.tap(action);
-                }
-            }
-            GestureIntent::Key { key, at_ms } => self.field.key(key, at_ms),
-            GestureIntent::Pad { cell } => self.values.key = Some(cell),
-            _ => {}
+            Action::Chip0 => self.view.chips ^= 1,
+            Action::Chip1 => self.view.chips ^= 2,
+            Action::Chip2 => self.view.chips ^= 4,
+            Action::Form => self.view.form_error = !self.view.form_error,
+            Action::Dec => self.view.number = self.view.number.saturating_sub(1),
+            Action::Inc => self.view.number = self.view.number.saturating_add(1),
         }
     }
 }
@@ -148,12 +113,25 @@ impl PageBody for ExtendedBody {
     }
 
     fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
-        self.handle(intent);
+        match intent {
+            GestureIntent::Tap { tag, .. } => {
+                if let Some(action) = Action::from_tag(tag) {
+                    self.tap(action);
+                }
+            }
+            GestureIntent::Key { key, at_ms } => self.field.key(key, at_ms),
+            GestureIntent::Pad { cell } => self.view.key = Some(cell),
+            _ => {}
+        }
         None
     }
 
     fn publish(&self, pages: &mut PageSnapshot) {
-        pages.extended = self.snapshot();
+        pages.extended = ExtendedSnapshot {
+            focus: self.field.focused(),
+            text: self.field.text(),
+            ..self.view
+        };
     }
 
     fn remeasure(&mut self, _layout: &Layout) {}

@@ -2,8 +2,8 @@
 title = "UI Widgets"
 weight = 80
 [extra]
-source_file_hash = "a3a39506cbfc67bdace00873fb491d67eca556e7"
-translated_at = "2026-11-30T03:24:33Z"
+source_file_hash = "e9fd0ce9c5d1d1eba80a2ebeb07372f881eb7a8b"
+translated_at = "2026-12-01T17:38:30Z"
 +++
 
 # UI Widgets

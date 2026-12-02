@@ -5,8 +5,8 @@ weight = 70
 sort_by = "weight"
 
 [extra]
-source_file_hash = "d23d850a34628843a0121135e96ec21d0b93664c"
-translated_at = "2026-11-30T03:24:33Z"
+source_file_hash = "f365b2daa66eb3fd94f1bd18c58abbac889ea189"
+translated_at = "2026-12-01T17:36:42Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -403,3 +403,51 @@ The peak is higher than the previous record's 15,016 B: `Scroller::measured` run
 | Images | S3 **1,951,360 / 6,291,456 B** (31.02%); C6 **1,749,120 / 6,291,456 B** (27.80%) |
 | S3 main stack | `nm`: `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`, **34,776 B** left above the 57,344 B floor; serial `main stack 92120 B`, this boot's peak **38,024 B** |
 | Flashing | One write each to S3 `/dev/cu.usbmodem1442301` (watchdog reset) and C6 `/dev/cu.usbmodem14201` (hard reset); both serial logs print `this boot is healthy` |
+
+## Raw input belongs to the component: `feed::Host` absorbs the finger and the edges (2026-12-02)
+
+- **Problem**: the List page still kept seven states of its own — press, horizontal reveal, selection, edge wait — and `on_input` matched `GestureEvent` for coordinates, handed them to `press`/`drag_to`/`release`/`tap` through a `ListIntent` that only forwarded. `Feed` owned the scroll and the two latches, so "the gesture of one list" was split in half between page and component: the component knew no finger, the page knew `ROW_H`, `REVEAL_MAX` and the edge clock. Migrating any widget meant copying that skeleton again.
+- **Rule**: a stateful component owns its raw input. `feed::Host` absorbs `Press`/`Drag`/`Tap`/`Swipe`/`LongPress` and the edges' fake work; the page only calls `consume`/`tick`, receives an `Event`, and turns it into a data change. The page no longer matches `GestureEvent` and never sees a coordinate. A component publishes the finger's effect (`feed::View`) and its own copy, while the page still supplies the rows (`Source`).
+- **How it landed**:
+  - `Feed` merged into `Host`: scroll, the refresh/more latches, `Drag`/`Finger`, `Reveal`, selection and the edge wait now share one record; `Host::consume(&InputIntent) -> Option<Event>` and `Host::tick -> Option<Event>`, and `moving()` counts an edge in flight itself.
+  - `feed::Event { Select(Option<u16>), Delete(u16), Edge(Edge) }`: a delete reports the visible row only, and the page removes the data then calls `Host::removed(rows)`; a refresh answers with `reloaded` (closing the reveal and clearing the selection), a page with `loaded(rows, end)`, a failure with `failed`.
+  - `feed::View { pull, refresh, more, selected, reveal }` enters `ListSnapshot`, which now holds only `feed + loaded + removed`; `draw` takes `(&View, &dyn Source, offset, &Words, …)`, and the offset still comes from the one `ScrollFrame`.
+  - `LocalPage::frame()` defaults to an empty frame; `ScrollPage` uses `ScrollFrame::of`, and `text`/`list` override it. `Services::snapshot` calls `self.get(page).frame()`, `service_mut`'s twenty page arms delegate to `get_mut(page)`, and `scroll_frame` is gone.
+  - A page's record is its snapshot: the `XxxState` types in widgets/extended/feedback are gone, and `publish` fills the keyboard's `focus`/`text` through `..self.view` instead of a field-by-field `snapshot()`.
+- **Boundary**: `shared/ui` may not depend on `shared/snapshot`, so `Host` does not produce a `ScrollFrame`; the page's `frame()` assembles it. `module_boundaries`' `the_ui_stays_below_frame_data` caught the single `use crate::shared::snapshot` line in `feed.rs` at once; that edge has no exemption.
+- **Unchanged**: the 38 golden rows and both `Planner` fingerprints were not re-recorded.
+- **Next round**: done in the next section (multi-finger `Scroll<N>`, `Grip`, demo row tables).
+
+### Measurements (2026-12-02)
+
+| Item | Result |
+| --- | --- |
+| Host tests | `moon run iot:test`: app **715 passed** (core 583 and `aec_erle` 10 green in the same run), 0 failed |
+| Tool tests | `cargo test -p iot-tool --no-default-features`: **53 passed** (`module_boundaries` **39**, `page_table` **4**) |
+| Format / lint | `cargo fmt --all -- --check` (root and `apps/iot`) silent; `cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` clean |
+| Target checks | `moon run iot:check-host` / `check-c6` / `check-s3` all pass |
+| Golden | Not re-recorded: the 38 rows and both `Planner` fingerprints are unchanged |
+| Images | S3 **1,952,416 / 6,291,456 B** (31.03%); C6 **1,751,360 / 6,291,456 B** (27.84%) |
+| S3 main stack | `nm`: `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`, **34,776 B** left above the 57,344 B floor; serial `main stack 92120 B`, this boot's peak **38,024 B** |
+| Flashing | One write each to S3 `/dev/cu.usbmodem1442301` (watchdog reset) and C6 `/dev/cu.usbmodem14201` (merged.bin at `0x0`, hard reset); both serial logs print `this boot is healthy`, boot pages `Menu` on S3 and `Headless` on C6 |
+
+## Multi-finger scroll, `Grip`, and demo row tables (2026-12-02)
+
+- **Problem**: `Scroll<N>` had a single `Option<Drag>` slot, so Text's two regions could only be dragged in turn; Text therefore kept `TextIntent`, `claim`/`tracked`/`sample`/`handle`, and its own drag slots on the page, and its tests read page-private fields. Lighting's `grab: Option<(u8, LightingControl)>` was the same finger recorded a second time in the page. Records kept four parallel arrays for its samples, and Widgets wrote its three buttons, two chips and three radios out one `ui.add` at a time, so changing one sample meant touching several places.
+- **Rule**: one drag slot per finger. `Scroll<N>`'s `drag` becomes `[Option<Drag>; MAX_LEASES]`: `claim` refuses only "this finger already holds a region" or "this region already has a finger", `release` finds the finger's own slot, and a `Drag` lands in a free one; a held region keeps its finger, and another finger may drag another region. Text moves to `Scroll<TEXT_AREAS>`; `TextIntent` and all page-level gesture matching are gone, and `on_input` is one `feed`. Lighting's `grab` moves into `shared/ui/grip.rs`'s `Grip`: a press binds `(id, tag)`, only that finger may slide or lift it, and another finger or leaving the page clears it.
+- **Demo row tables**: Records' tree and timeline become `TreeDemo`/`EntryDemo` row tables, and the reorder list's detail is the one `Msg::Detail` it already was; Widgets' `ACTIONS`/`CHIPS`/`RADIOS` are tables. Declaration order and node count are unchanged, so the golden table is untouched.
+- **Unchanged**: the 38 golden rows and both `Planner` fingerprints were not re-recorded.
+- **Tests**: Text's 30 cases now use the `on_input` semantic entry (multi-finger, fling, hold, tap, third finger, leave); the existing table assertions in Records/Widgets cover the new tables directly.
+
+### Measurements (2026-12-02)
+
+| Item | Result |
+| --- | --- |
+| Host tests | `moon run iot:test`: core **583** + `aec_erle` **10** + app **718**, 0 failed |
+| Tool tests | `cargo test -p iot-tool --no-default-features`: **53 passed** (`module_boundaries` **39**, `page_table` **4**) |
+| Format / lint | `cargo fmt --all -- --check` (root and `apps/iot`) silent; `cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` clean |
+| Target checks | `moon run iot:check-host` / `check-c6` / `check-s3` all pass |
+| Golden | Not re-recorded: the 38 rows and both `Planner` fingerprints are unchanged |
+| Images | S3 **1,957,088 / 6,291,456 B** (31.11%); C6 **1,755,664 / 6,291,456 B** (27.91%) |
+| S3 main stack | `nm`: `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`, **34,776 B** left above the 57,344 B floor; serial `main stack 92120 B` |
+| Flashing | One write each to S3 `/dev/cu.usbmodem1442301` (watchdog reset) and C6 `/dev/cu.usbmodem14201` (merged.bin at `0x0`, hard reset); both serial logs print `this boot is healthy`, boot pages `Menu` on S3 and `Headless` on C6 |

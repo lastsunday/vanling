@@ -1,5 +1,5 @@
 use super::*;
-use crate::services::LocalPage;
+use crate::services::{LocalPage, PageBody};
 use crate::shared::i18n::Lang;
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
@@ -14,10 +14,13 @@ fn layout(page: &FeedbackPage) -> Layout {
 
 fn tap(page: &mut FeedbackPage, action: Action) {
     page.remeasure(&layout(page));
-    page.handle(GestureIntent::Tap {
-        tag: action.tag(),
-        value: 0,
-    });
+    page.handle(
+        GestureIntent::Tap {
+            tag: action.tag(),
+            value: 0,
+        },
+        &DeviceState::default(),
+    );
 }
 
 #[test]
@@ -65,28 +68,28 @@ fn every_control_is_drawn_once() {
 #[test]
 fn the_banner_raises_a_toast_and_the_toast_takes_itself_down() {
     let mut page = FeedbackPage::default();
-    assert!(!page.values.toast);
+    assert!(!page.view.toast);
     tap(&mut page, Action::Banner);
-    assert!(page.values.toast);
-    assert!(page.values.banner);
+    assert!(page.view.toast);
+    assert!(page.view.banner);
     tap(&mut page, Action::Toast);
-    assert!(!page.values.toast);
+    assert!(!page.view.toast);
     tap(&mut page, Action::Banner);
-    assert!(page.values.toast);
-    assert!(!page.values.banner, "the second tap flips the notice");
+    assert!(page.view.toast);
+    assert!(!page.view.banner, "the second tap flips the notice");
 }
 
 #[test]
 fn the_placeholder_swaps_for_content_and_the_overlay_covers_the_box() {
     let mut page = FeedbackPage::default();
-    assert!(page.values.skeleton);
+    assert!(page.view.skeleton);
     tap(&mut page, Action::Skeleton);
-    assert!(!page.values.skeleton);
-    assert!(!page.values.overlay);
+    assert!(!page.view.skeleton);
+    assert!(!page.view.overlay);
     tap(&mut page, Action::Overlay);
-    assert!(page.values.overlay);
+    assert!(page.view.overlay);
     tap(&mut page, Action::Overlay);
-    assert!(!page.values.overlay);
+    assert!(!page.view.overlay);
 }
 
 #[test]
@@ -122,7 +125,7 @@ fn the_overlay_is_a_touch_target_while_it_is_up() {
         );
         page.remeasure(&layout);
     }
-    assert!(!page.values.overlay);
+    assert!(!page.view.overlay);
 }
 
 #[test]
@@ -132,7 +135,7 @@ fn a_scroll_frame_moves_only_the_page() {
         page: PageId::Feedback,
         pages: PageSnapshot {
             scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
-            feedback: page.snapshot(),
+            feedback: page.view,
             ..PageSnapshot::default()
         },
         ..FrameSnapshot::default()
@@ -142,7 +145,7 @@ fn a_scroll_frame_moves_only_the_page() {
         page: PageId::Feedback,
         pages: PageSnapshot {
             scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
-            feedback: page.snapshot(),
+            feedback: page.view,
             ..PageSnapshot::default()
         },
         ..FrameSnapshot::default()
@@ -188,7 +191,7 @@ fn the_button_and_the_overlay_it_raises_answer_by_their_pixels() {
     let x = u16::try_from(button.x + button.w / 2).unwrap();
     let y = u16::try_from(button.y + button.h / 2).unwrap();
     tap_pixels(&mut page, x, y);
-    assert!(page.values.overlay, "the button raises the overlay");
+    assert!(page.view.overlay, "the button raises the overlay");
     // The overlay is now drawn at the same place; tap it by its own pixels.
     let third = layout(&page);
     let overlay = third.rect(Action::Overlay.tag()).expect("the overlay");
@@ -196,7 +199,7 @@ fn the_button_and_the_overlay_it_raises_answer_by_their_pixels() {
     let y = u16::try_from(overlay.y + overlay.h / 2).unwrap();
     tap_pixels(&mut page, x, y);
     assert!(
-        !page.values.overlay,
+        !page.view.overlay,
         "the overlay comes down on its own pixels"
     );
 }

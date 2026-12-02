@@ -402,3 +402,51 @@ custom 槽用量：`Extended` 6 个（键盘/键格、表格、图表、仪表�
 | 镜像 | S3 **1,951,360 / 6,291,456 B**（31.02%）；C6 **1,749,120 / 6,291,456 B**（27.80%） |
 | S3 主栈 | `nm`：`_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`，扣掉 57,344 B 底座余 **34,776 B**；串口 `main stack 92120 B`，本次启动峰值 **38,024 B** |
 | 烧录 | S3 `/dev/cu.usbmodem1442301`（watchdog reset）与 C6 `/dev/cu.usbmodem14201`（hard reset）各烧一次；两边串口都印 `this boot is healthy` |
+
+## 原始输入归组件：`feed::Host` 吸收手指与边缘（2026-12-02）
+
+- **问题**：List 页仍把按压、横滑揭示、选中、边缘等待这七个状态写在自己身上，`on_input` 直接 `match GestureEvent` 取坐标，再用 `ListIntent` 转一道手交给同文件的 `press`/`drag_to`/`release`/`tap`。`Feed` 只管滚动和两个 latch，于是「一条列表的手势」被切成页面与组件各一半：组件不知道手指，页面知道 `ROW_H`、`REVEAL_MAX` 和边缘计时。每迁一个控件都要把这套骨架再抄一遍。
+- **规则**：有状态组件的原始输入归组件。`feed::Host` 吸收 `Press`/`Drag`/`Tap`/`Swipe`/`LongPress` 与边缘的假工作，页面只调 `consume`/`tick` 拿 `Event`，再把它翻译成数据变更；页面不再 `match GestureEvent`、不再拿坐标。组件只发布手指的效果（`feed::View`）与它自己的题面，行内容仍由页面给（`Source`）。
+- **落地**：
+  - `Feed` 并入 `Host`：滚动、refresh/more 两个 latch、`Drag`/`Finger`、`Reveal`、选中与边缘等待收进一个记录；`Host::consume(&InputIntent) -> Option<Event>`、`Host::tick -> Option<Event>`，`moving()` 自己算上在飞的边缘。
+  - `feed::Event { Select(Option<u16>), Delete(u16), Edge(Edge) }`：删除只报可见行号，页面删完数据回 `Host::removed(rows)`；刷新成功回 `reloaded`（清揭示与选中），加载成功回 `loaded(rows, end)`，失败回 `failed`。
+  - `feed::View { pull, refresh, more, selected, reveal }` 进 `ListSnapshot`，快照只剩 `feed + loaded + removed`；`draw` 改收 `(&View, &dyn Source, offset, &Words, …)`，offset 仍来自唯一那张 `ScrollFrame`。
+  - `LocalPage::frame()` 默认给空帧，`ScrollPage` 用 `ScrollFrame::of`，`text`/`list` 各自覆盖；`Services::snapshot` 调 `self.get(page).frame()`，`service_mut` 的 20 条页面臂委托 `get_mut(page)`，`scroll_frame` 删除。
+  - 页内记录直接就是快照：widgets/extended/feedback 三个 `XxxState` 去掉，`publish` 用 `..self.view` 补键盘的 `focus`/`text`，不再有逐字段的 `snapshot()`。
+- **边界**：`shared/ui` 不许反向依赖 `shared/snapshot`，所以 `Host` 不产出 `ScrollFrame`，帧由页面的 `frame()` 组装。`module_boundaries` 的 `the_ui_stays_below_frame_data` 当场抓到 `feed.rs` 里那一行 `use crate::shared::snapshot`，这条边没有豁免。
+- **不变**：38 行黄金图与两条 `Planner` 指纹未重录。
+- **下一轮**：已由下一节完成（多指 `Scroll<N>`、`Grip`、demo 行表）。
+
+### 实测（2026-12-02）
+
+| 项 | 结果 |
+| --- | --- |
+| host 测试 | `moon run iot:test`：app **715 passed**（core 583、`aec_erle` 10 同轮通过），0 failed |
+| 工具测试 | `cargo test -p iot-tool --no-default-features`：**53 passed**（`module_boundaries` **39**、`page_table` **4**） |
+| 格式 / lint | 根与 `apps/iot` 的 `cargo fmt --all -- --check` 无输出；`cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` 通过 |
+| 目标检查 | `moon run iot:check-host` / `check-c6` / `check-s3` 全部通过 |
+| 黄金图 | 未重录：38 行像素与两条 `Planner` 指纹不变 |
+| 镜像 | S3 **1,952,416 / 6,291,456 B**（31.03%）；C6 **1,751,360 / 6,291,456 B**（27.84%） |
+| S3 主栈 | `nm`：`_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`，扣掉 57,344 B 底座余 **34,776 B**；串口 `main stack 92120 B`，本次启动峰值 **38,024 B** |
+| 烧录 | S3 `/dev/cu.usbmodem1442301`（watchdog reset）与 C6 `/dev/cu.usbmodem14201`（merged.bin 写 `0x0`，hard reset）各烧一次；两边串口都印 `this boot is healthy`，启动页 S3 `Menu`、C6 `Headless` |
+
+## 多指滚动、`Grip` 与 demo 行表（2026-12-02）
+
+- **问题**：`Scroll<N>` 的拖动槽只有一份 `Option<Drag>`，Text 的两区只能轮着拖；Text 因此把 `TextIntent`、`claim`/`tracked`/`sample`/`handle` 和 `drag` 槽全写在自己身上，测试还要读页面私有字段。Lighting 的 `grab: Option<(u8, LightingControl)>` 也是同一只手在页面里再记一遍。Records 的样例是四组平行数组，Widgets 的三颗按钮、两枚 chip、三颗 radio 逐条 `ui.add`，改一条样例要动几处。
+- **规则**：一只手指一条拖动槽。`Scroll<N>` 的 `drag` 改成 `[Option<Drag>; MAX_LEASES]`：`claim` 只拒绝「这根手指已有区」或「这个区已有手指」，`release` 按手指找到自己的槽，`Drag` 落到空槽；一区被按住后就归它的手指，另一根可以同时拖另一区。Text 迁到 `Scroll<TEXT_AREAS>`，`TextIntent` 与页面级手势匹配全部删除，`on_input` 只剩一次 `feed`。Lighting 的 `grab` 收进 `shared/ui/grip.rs` 的 `Grip`：按住绑定 `(id, tag)`，只有这根手指能滑/抬，换手指或离开页面清空。
+- **demo 行表**：Records 的树与时间线从平行数组收成 `TreeDemo`/`EntryDemo` 行表，列表详情本来就统一为 `Msg::Detail`；Widgets 的 `ACTIONS`/`CHIPS`/`RADIOS` 各是一张表。声明顺序与节点数不变，黄金表因此不动。
+- **不变**：38 行黄金图与两条 `Planner` 指纹未重录。
+- **测试**：Text 的 30 条改走 `on_input` 语义入口（多指、甩动、长按、点击、第三指、离页）；Records/Widgets 的现有表断言直接覆盖新表。
+
+### 实测（2026-12-02）
+
+| 项 | 结果 |
+| --- | --- |
+| host 测试 | `moon run iot:test`：core **583** + `aec_erle` **10** + app **718**，0 failed |
+| 工具测试 | `cargo test -p iot-tool --no-default-features`：**53 passed**（`module_boundaries` **39**、`page_table` **4**） |
+| 格式 / lint | 根与 `apps/iot` 的 `cargo fmt --all -- --check` 无输出；`cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` 通过 |
+| 目标检查 | `moon run iot:check-host` / `check-c6` / `check-s3` 全部通过 |
+| 黄金图 | 未重录：38 行像素与两条 `Planner` 指纹不变 |
+| 镜像 | S3 **1,957,088 / 6,291,456 B**（31.11%）；C6 **1,755,664 / 6,291,456 B**（27.91%） |
+| S3 主栈 | `nm`：`_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`，扣掉 57,344 B 底座余 **34,776 B**；串口 `main stack 92120 B` |
+| 烧录 | S3 `/dev/cu.usbmodem1442301`（watchdog reset）与 C6 `/dev/cu.usbmodem14201`（merged.bin 写 `0x0`，hard reset）各烧一次；两边串口都印 `this boot is healthy`，启动页 S3 `Menu`、C6 `Headless` |

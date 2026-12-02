@@ -7,8 +7,7 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::services::text::TextIntent;
-use crate::services::{Services, descriptor, paint};
+use crate::services::{LocalPage, Services, descriptor, paint};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{
     BusinessIntent, InputIntent, LightAction, MenuIntent, NavigationIntent, SettingsIntent,
@@ -313,11 +312,24 @@ fn a_text_scroll_moves_one_region_and_its_thumb() {
     let before = services.snapshot(PageId::Text);
     assert_eq!(before.scroll.areas[0].offset, 0);
     assert_eq!(before.scroll.areas[1].offset, 0);
-    services.text.handle(TextIntent::Scroll {
-        area: 1,
-        lines: 3,
-        speed: 0,
-    });
+    services.text.on_input(
+        &InputIntent {
+            source: 0,
+            event: InputEvent::Gesture(GestureEvent::Swipe {
+                id: 0,
+                direction: SwipeDirection::Up,
+                x: u16::try_from(before.scroll.areas[1].rect.x + 30).expect("a panel x"),
+                y: u16::try_from(before.scroll.areas[1].rect.y + 10).expect("a panel y"),
+                end_x: u16::try_from(before.scroll.areas[1].rect.x + 30).expect("a panel x"),
+                end_y: u16::try_from(before.scroll.areas[1].rect.y).expect("a panel y"),
+                held_ms: 100,
+                distance_px: 120,
+                at_ms: 500,
+            }),
+        },
+        &DeviceState::default(),
+        &iot_core::ui::Layout::default(),
+    );
     let after = services.snapshot(PageId::Text);
     assert_eq!(after.scroll.areas[0], before.scroll.areas[0]);
     assert!(after.scroll.areas[1].offset > 0, "the swiped region moved");

@@ -3,8 +3,8 @@ use crate::services::LocalPage;
 use crate::shared::route::PageId;
 use crate::shared::snapshot::ScrollFrame;
 use crate::shared::ui::scroll::{LINE_PX, STEP_LINES};
-use iot_core::drivers::input::SwipeDirection;
-use iot_core::ui::{MAX_NODES, TEXT_BYTES};
+use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
+use iot_core::ui::{Layout, MAX_NODES, TEXT_BYTES};
 
 fn sample(points: &[(iot_core::drivers::input::TouchStatus, u8, u16, u16)]) -> InputEvent {
     use iot_core::drivers::input::{MAX_TOUCH_POINTS, TouchEvent, TouchPoint, TouchStatus};
@@ -34,9 +34,7 @@ fn drive(
     use iot_core::drivers::input::EventAggregator;
     let mut next = agg.feed(event, now_ms);
     while let Some(event) = next {
-        if let Some(intent) = hit(page, &InputIntent { source: 0, event }) {
-            apply(page, intent);
-        }
+        send_input(page, event);
         next = agg.tick(now_ms);
     }
 }
@@ -74,15 +72,8 @@ fn two_fingers_land_and_scroll_both_regions_end_to_end() {
     assert_eq!(page.scroll.areas()[1].offset, 8);
 }
 
-fn gesture(event: GestureEvent) -> InputIntent {
-    InputIntent {
-        source: 0,
-        event: InputEvent::Gesture(event),
-    }
-}
-
-fn swipe(direction: SwipeDirection, x: u16, y: u16) -> InputIntent {
-    gesture(GestureEvent::Swipe {
+fn swipe(direction: SwipeDirection, x: u16, y: u16) -> GestureEvent {
+    GestureEvent::Swipe {
         id: 0,
         direction,
         x,
@@ -92,7 +83,7 @@ fn swipe(direction: SwipeDirection, x: u16, y: u16) -> InputIntent {
         held_ms: 100,
         distance_px: 120,
         at_ms: 500,
-    })
+    }
 }
 
 fn center(area: &iot_core::ui::ScrollInfo) -> (u16, u16) {
@@ -102,12 +93,16 @@ fn center(area: &iot_core::ui::ScrollInfo) -> (u16, u16) {
     )
 }
 
-fn hit(page: &mut TextPage, intent: &InputIntent) -> Option<TextIntent> {
-    page.sample(intent)
+fn send(page: &mut TextPage, event: GestureEvent) {
+    send_input(page, InputEvent::Gesture(event));
 }
 
-fn apply(page: &mut TextPage, intent: TextIntent) {
-    page.handle(intent);
+fn send_input(page: &mut TextPage, event: InputEvent) {
+    page.on_input(
+        &InputIntent { source: 0, event },
+        &DeviceState::default(),
+        &Layout::default(),
+    );
 }
 
 #[test]
@@ -200,56 +195,48 @@ fn the_regions_scroll_independently() {
 }
 
 #[test]
-fn a_swipe_inside_a_region_asks_that_region_to_release() {
+fn a_swipe_inside_a_region_steps_that_region() {
     let mut page = TextPage::default();
     let (x, y) = center(&page.scroll.areas()[1]);
+    send(&mut page, swipe(SwipeDirection::Up, x, y));
     assert_eq!(
-        hit(&mut page, &swipe(SwipeDirection::Up, x, y)),
-        Some(TextIntent::Release {
-            id: 0,
-            area: 1,
-            lines: STEP_LINES,
-            speed: 1_200,
-            at_ms: Some(500),
-        })
+        page.scroll.areas()[1].offset,
+        i16::from(STEP_LINES) * LINE_PX,
+        "the swipe is the region's, not the other region's"
     );
+    assert_eq!(page.scroll.areas()[0].offset, 0);
 }
 
 #[test]
 fn a_horizontal_swipe_releases_without_stepping_and_an_outside_one_is_ignored() {
     let mut page = TextPage::default();
     let (x, y) = center(&page.scroll.areas()[0]);
+    send(&mut page, swipe(SwipeDirection::Left, x, y));
     assert_eq!(
-        hit(&mut page, &swipe(SwipeDirection::Left, x, y)),
-        Some(TextIntent::Release {
-            id: 0,
-            area: 0,
-            lines: 0,
-            speed: 0,
-            at_ms: Some(500),
-        })
+        page.scroll.areas()[0].offset,
+        0,
+        "a sideways swipe is not the box's"
     );
-    assert_eq!(hit(&mut page, &swipe(SwipeDirection::Up, 0, 0)), None);
+    assert!(!page.scroll.moving());
+    send(&mut page, swipe(SwipeDirection::Up, 0, 0));
+    assert_eq!(page.scroll.areas()[0].offset, 0);
+    assert_eq!(page.scroll.areas()[1].offset, 0);
 }
 
 #[test]
 fn a_drag_moves_the_region_with_the_finger() {
     let mut page = TextPage::default();
     let (x, y) = center(&page.scroll.areas()[1]);
-    let press = hit(&mut page, &gesture(GestureEvent::Press { id: 0, x, y }))
-        .expect("a press inside the region");
-    apply(&mut page, press);
-    let drag = hit(
+    send(&mut page, GestureEvent::Press { id: 0, x, y });
+    send(
         &mut page,
-        &gesture(GestureEvent::Drag {
+        GestureEvent::Drag {
             id: 0,
             x,
             y: y - 24,
             at_ms: 100,
-        }),
-    )
-    .expect("a drag");
-    apply(&mut page, drag);
+        },
+    );
     assert_eq!(page.scroll.areas()[1].offset, 24, "the content follows up");
 }
 
@@ -257,26 +244,19 @@ fn a_drag_moves_the_region_with_the_finger() {
 fn a_release_after_a_drag_flings_without_stepping() {
     let mut page = TextPage::default();
     let (x, y) = center(&page.scroll.areas()[1]);
-    apply(
+    send(&mut page, GestureEvent::Press { id: 0, x, y });
+    send(
         &mut page,
-        TextIntent::Press {
-            id: 0,
-            area: 1,
-            y: i16::try_from(y).unwrap(),
-        },
-    );
-    apply(
-        &mut page,
-        TextIntent::Drag {
+        GestureEvent::Drag {
             id: 0,
             x,
             y: y - 20,
             at_ms: 100,
         },
     );
-    apply(
+    send(
         &mut page,
-        TextIntent::Drag {
+        GestureEvent::Drag {
             id: 0,
             x,
             y: y - 40,
@@ -284,14 +264,18 @@ fn a_release_after_a_drag_flings_without_stepping() {
         },
     );
     let moved = page.scroll.areas()[1].offset;
-    apply(
+    send(
         &mut page,
-        TextIntent::Release {
+        GestureEvent::Swipe {
             id: 0,
-            area: 1,
-            lines: STEP_LINES,
-            speed: 1_600,
-            at_ms: Some(130),
+            direction: SwipeDirection::Up,
+            x,
+            y,
+            end_x: x,
+            end_y: y - 40,
+            held_ms: 120,
+            distance_px: 40,
+            at_ms: 130,
         },
     );
     assert!(page.scroll.areas()[1].offset >= moved, "no step was added");
@@ -301,40 +285,33 @@ fn a_release_after_a_drag_flings_without_stepping() {
 #[test]
 fn a_release_long_after_the_last_sample_does_not_fling() {
     let mut page = TextPage::default();
-    apply(
+    send(&mut page, GestureEvent::Press { id: 0, x: 0, y: 40 });
+    send(
         &mut page,
-        TextIntent::Press {
-            id: 0,
-            area: 1,
-            y: 40,
-        },
-    );
-    apply(
-        &mut page,
-        TextIntent::Drag {
+        GestureEvent::Drag {
             id: 0,
             x: 0,
             y: 20,
             at_ms: 100,
         },
     );
-    apply(
+    send(
         &mut page,
-        TextIntent::Drag {
+        GestureEvent::Drag {
             id: 0,
             x: 0,
             y: 0,
             at_ms: 120,
         },
     );
-    apply(
+    send(
         &mut page,
-        TextIntent::Release {
+        GestureEvent::Tap {
             id: 0,
-            area: 1,
-            lines: 0,
-            speed: 0,
-            at_ms: Some(900),
+            x: 0,
+            y: 0,
+            held_ms: 900,
+            at_ms: 900,
         },
     );
     assert!(
@@ -346,31 +323,23 @@ fn a_release_long_after_the_last_sample_does_not_fling() {
 #[test]
 fn a_hold_never_flings_whatever_the_drag_tail_measured() {
     let mut page = TextPage::default();
-    apply(
+    send(&mut page, GestureEvent::Press { id: 0, x: 0, y: 40 });
+    send(
         &mut page,
-        TextIntent::Press {
-            id: 0,
-            area: 1,
-            y: 40,
-        },
-    );
-    apply(
-        &mut page,
-        TextIntent::Drag {
+        GestureEvent::Drag {
             id: 0,
             x: 0,
             y: 20,
             at_ms: 100,
         },
     );
-    apply(
+    send(
         &mut page,
-        TextIntent::Release {
+        GestureEvent::LongPress {
             id: 0,
-            area: 1,
-            lines: 0,
-            speed: 0,
-            at_ms: None,
+            x: 0,
+            y: 20,
+            held_ms: 400,
         },
     );
     assert!(!page.scroll.moving(), "a long press is not a flick");
@@ -379,16 +348,8 @@ fn a_hold_never_flings_whatever_the_drag_tail_measured() {
 #[test]
 fn a_fast_swipe_without_a_drag_still_steps() {
     let mut page = TextPage::default();
-    apply(
-        &mut page,
-        TextIntent::Release {
-            id: 0,
-            area: 1,
-            lines: STEP_LINES,
-            speed: 0,
-            at_ms: Some(0),
-        },
-    );
+    let (x, y) = center(&page.scroll.areas()[1]);
+    send(&mut page, swipe(SwipeDirection::Up, x, y));
     assert_eq!(
         page.scroll.areas()[1].offset,
         i16::from(STEP_LINES) * LINE_PX
@@ -399,17 +360,10 @@ fn a_fast_swipe_without_a_drag_still_steps() {
 fn a_tap_after_a_drag_does_not_step() {
     let mut page = TextPage::default();
     let (x, y) = center(&page.scroll.areas()[1]);
-    apply(
+    send(&mut page, GestureEvent::Press { id: 0, x, y });
+    send(
         &mut page,
-        TextIntent::Press {
-            id: 0,
-            area: 1,
-            y: i16::try_from(y).unwrap(),
-        },
-    );
-    apply(
-        &mut page,
-        TextIntent::Drag {
+        GestureEvent::Drag {
             id: 0,
             x,
             y: y - 10,
@@ -417,14 +371,14 @@ fn a_tap_after_a_drag_does_not_step() {
         },
     );
     let moved = page.scroll.areas()[1].offset;
-    apply(
+    send(
         &mut page,
-        TextIntent::Release {
+        GestureEvent::Tap {
             id: 0,
-            area: 1,
-            lines: 0,
-            speed: 0,
-            at_ms: Some(110),
+            x,
+            y: y - 10,
+            held_ms: 110,
+            at_ms: 110,
         },
     );
     assert_eq!(page.scroll.areas()[1].offset, moved);
@@ -435,34 +389,34 @@ fn two_fingers_drag_two_regions_at_once() {
     let mut page = TextPage::default();
     let (x0, y0) = center(&page.scroll.areas()[0]);
     let (x1, y1) = center(&page.scroll.areas()[1]);
-    apply(
+    send(
         &mut page,
-        TextIntent::Press {
+        GestureEvent::Press {
             id: 1,
-            area: 0,
-            y: i16::try_from(y0).unwrap(),
+            x: x0,
+            y: y0,
         },
     );
-    apply(
+    send(
         &mut page,
-        TextIntent::Press {
+        GestureEvent::Press {
             id: 2,
-            area: 1,
-            y: i16::try_from(y1).unwrap(),
+            x: x1,
+            y: y1,
         },
     );
-    apply(
+    send(
         &mut page,
-        TextIntent::Drag {
+        GestureEvent::Drag {
             id: 1,
             x: x0,
             y: y0 - 20,
             at_ms: 100,
         },
     );
-    apply(
+    send(
         &mut page,
-        TextIntent::Drag {
+        GestureEvent::Drag {
             id: 2,
             x: x1,
             y: y1 - 8,
@@ -482,44 +436,44 @@ fn lifting_one_finger_leaves_the_other_dragging() {
     let mut page = TextPage::default();
     let (x0, y0) = center(&page.scroll.areas()[0]);
     let (x1, y1) = center(&page.scroll.areas()[1]);
-    apply(
+    send(
         &mut page,
-        TextIntent::Press {
+        GestureEvent::Press {
             id: 1,
-            area: 0,
-            y: i16::try_from(y0).unwrap(),
+            x: x0,
+            y: y0,
         },
     );
-    apply(
+    send(
         &mut page,
-        TextIntent::Press {
+        GestureEvent::Press {
             id: 2,
-            area: 1,
-            y: i16::try_from(y1).unwrap(),
+            x: x1,
+            y: y1,
         },
     );
-    apply(
+    send(
         &mut page,
-        TextIntent::Drag {
+        GestureEvent::Drag {
             id: 1,
             x: x0,
             y: y0 - 10,
             at_ms: 100,
         },
     );
-    apply(
+    send(
         &mut page,
-        TextIntent::Release {
+        GestureEvent::Tap {
             id: 1,
-            area: 0,
-            lines: 0,
-            speed: 0,
-            at_ms: Some(110),
+            x: x0,
+            y: y0 - 10,
+            held_ms: 110,
+            at_ms: 110,
         },
     );
-    apply(
+    send(
         &mut page,
-        TextIntent::Drag {
+        GestureEvent::Drag {
             id: 2,
             x: x1,
             y: y1 - 16,
@@ -533,47 +487,45 @@ fn lifting_one_finger_leaves_the_other_dragging() {
 #[test]
 fn both_regions_fling_when_both_fingers_lift() {
     let mut page = TextPage::default();
-    for (id, area) in [(1u8, 0u8), (2, 1)] {
-        apply(&mut page, TextIntent::Press { id, area, y: 40 });
-        apply(
+    let (x0, y0) = center(&page.scroll.areas()[0]);
+    let (x1, y1) = center(&page.scroll.areas()[1]);
+    for (id, x, y) in [(1u8, x0, y0), (2, x1, y1)] {
+        send(&mut page, GestureEvent::Press { id, x, y });
+        send(
             &mut page,
-            TextIntent::Drag {
+            GestureEvent::Drag {
                 id,
-                x: 0,
-                y: 20,
+                x,
+                y: y - 20,
                 at_ms: 100,
             },
         );
-        apply(
+        send(
             &mut page,
-            TextIntent::Drag {
+            GestureEvent::Drag {
                 id,
-                x: 0,
-                y: 0,
+                x,
+                y: y - 40,
                 at_ms: 120,
             },
         );
     }
-    apply(
-        &mut page,
-        TextIntent::Release {
-            id: 1,
-            area: 0,
-            lines: 0,
-            speed: 1_600,
-            at_ms: Some(130),
-        },
-    );
-    apply(
-        &mut page,
-        TextIntent::Release {
-            id: 2,
-            area: 1,
-            lines: 0,
-            speed: 1_600,
-            at_ms: Some(130),
-        },
-    );
+    for (id, x, y) in [(1u8, x0, y0), (2, x1, y1)] {
+        send(
+            &mut page,
+            GestureEvent::Swipe {
+                id,
+                direction: SwipeDirection::Up,
+                x,
+                y,
+                end_x: x,
+                end_y: y - 40,
+                held_ms: 120,
+                distance_px: 40,
+                at_ms: 130,
+            },
+        );
+    }
     assert!(page.scroll.moving(), "both regions kept their speed");
     let before = (page.scroll.areas()[0].offset, page.scroll.areas()[1].offset);
     page.tick(16);
@@ -585,38 +537,29 @@ fn both_regions_fling_when_both_fingers_lift() {
 fn a_drag_without_a_press_claims_its_region_where_it_lands() {
     let mut page = TextPage::default();
     let (x, y) = center(&page.scroll.areas()[1]);
-    let first = hit(
+    send(
         &mut page,
-        &gesture(GestureEvent::Drag {
+        GestureEvent::Drag {
             id: 7,
             x,
             y,
             at_ms: 100,
-        }),
-    )
-    .expect("a drag inside the region");
-    let intent = first;
-    assert!(
-        matches!(intent, TextIntent::Drag { id: 7, .. }),
-        "the drag reaches the page unclaimed"
+        },
     );
-    apply(&mut page, intent);
     assert_eq!(
         page.scroll.areas()[1].offset,
         0,
         "claiming sets the baseline at the current point, not the lost press"
     );
-    let second = hit(
+    send(
         &mut page,
-        &gesture(GestureEvent::Drag {
+        GestureEvent::Drag {
             id: 7,
             x,
             y: y - 18,
             at_ms: 120,
-        }),
-    )
-    .expect("a second drag");
-    apply(&mut page, second);
+        },
+    );
     assert_eq!(
         page.scroll.areas()[1].offset,
         18,
@@ -654,7 +597,7 @@ fn a_press_outside_a_box_that_drags_in_still_releases_it() {
         40,
     );
     assert!(
-        page.drag.iter().all(Option::is_none),
+        !page.scroll.owns(0),
         "the lift frees the region the drag claimed, not the header it landed on"
     );
     drive(
@@ -675,16 +618,16 @@ fn a_press_outside_a_box_that_drags_in_still_releases_it() {
 #[test]
 fn a_drag_outside_both_regions_claims_nothing() {
     let mut page = TextPage::default();
-    apply(
+    send(
         &mut page,
-        TextIntent::Drag {
+        GestureEvent::Drag {
             id: 9,
             x: 0,
             y: 0,
             at_ms: 100,
         },
     );
-    assert!(page.drag.iter().all(Option::is_none));
+    assert!(!page.scroll.owns(9));
     assert_eq!(page.scroll.areas()[0].offset, 0);
     assert_eq!(page.scroll.areas()[1].offset, 0);
 }
@@ -693,25 +636,25 @@ fn a_drag_outside_both_regions_claims_nothing() {
 fn a_third_finger_is_ignored() {
     let mut page = TextPage::default();
     let (x0, y0) = center(&page.scroll.areas()[0]);
-    apply(
+    send(
         &mut page,
-        TextIntent::Press {
+        GestureEvent::Press {
             id: 1,
-            area: 0,
-            y: i16::try_from(y0).unwrap(),
+            x: x0,
+            y: y0,
         },
     );
-    apply(
+    send(
         &mut page,
-        TextIntent::Press {
+        GestureEvent::Press {
             id: 3,
-            area: 0,
-            y: i16::try_from(y0).unwrap(),
+            x: x0,
+            y: y0,
         },
     );
-    apply(
+    send(
         &mut page,
-        TextIntent::Drag {
+        GestureEvent::Drag {
             id: 3,
             x: x0,
             y: y0 - 30,
@@ -723,9 +666,9 @@ fn a_third_finger_is_ignored() {
         0,
         "the held finger still owns the region"
     );
-    apply(
+    send(
         &mut page,
-        TextIntent::Drag {
+        GestureEvent::Drag {
             id: 1,
             x: x0,
             y: y0 - 12,

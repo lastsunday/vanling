@@ -110,7 +110,7 @@ fn a_tap_right_after_a_slide_reaches_the_control_it_lands_on() {
             u64::from(step) * 10,
         );
     }
-    assert!(page.values.slider > 0, "the finger slid the slider");
+    assert!(page.view.slider > 0, "the finger slid the slider");
 
     // Lift, then land on the chip inside the window a release is still confirmed in.
     drive_raw(&mut continuity, &mut gestures, &mut page, &[], 60);
@@ -132,7 +132,7 @@ fn a_tap_right_after_a_slide_reaches_the_control_it_lands_on() {
         );
     }
     assert!(
-        page.values.selected & SEL_CHIP_B != 0,
+        page.view.selected & SEL_CHIP_B != 0,
         "the tap after a slide reached the chip"
     );
     assert!(!page.scroll.owns(0), "and the slide let go");
@@ -264,17 +264,17 @@ fn the_tags_stay_put_across_languages_and_values() {
 fn a_tap_toggles_the_control_it_lands_on() {
     let mut page = WidgetsPage::default();
     tap_tag(&mut page, WidgetsAction::Switch.tag());
-    assert!(page.values.switch);
+    assert!(page.view.switch);
     tap_tag(&mut page, WidgetsAction::Check.tag());
-    assert!(page.values.check);
+    assert!(page.view.check);
     tap_tag(&mut page, WidgetsAction::ChipA.tag());
-    assert!(page.values.selected & SEL_CHIP_A != 0);
+    assert!(page.view.selected & SEL_CHIP_A != 0);
     tap_tag(&mut page, WidgetsAction::Tile.tag());
-    assert!(page.values.tile);
+    assert!(page.view.tile);
     tap_tag(&mut page, WidgetsAction::Icon.tag());
-    assert!(page.values.spinning);
+    assert!(page.view.spinning);
     tap_tag(&mut page, WidgetsAction::Select.tag());
-    assert_eq!(page.values.choice, 1);
+    assert_eq!(page.view.choice, 1);
     tap_tag(&mut page, WidgetsAction::Field.tag());
     assert!(page.field.focused());
 }
@@ -283,11 +283,11 @@ fn a_tap_toggles_the_control_it_lands_on() {
 fn a_radio_stays_chosen_until_another_is_tapped() {
     let mut page = WidgetsPage::default();
     tap_tag(&mut page, WidgetsAction::Radio2.tag());
-    assert_eq!(page.values.radio, 2);
+    assert_eq!(page.view.radio, 2);
     tap_tag(&mut page, WidgetsAction::Radio2.tag());
-    assert_eq!(page.values.radio, 2);
+    assert_eq!(page.view.radio, 2);
     tap_tag(&mut page, WidgetsAction::Radio1.tag());
-    assert_eq!(page.values.radio, 1);
+    assert_eq!(page.view.radio, 1);
 }
 
 #[test]
@@ -312,9 +312,9 @@ fn a_slider_follows_the_finger() {
         })
     };
     send(&mut page, drag(rect.x));
-    assert_eq!(page.values.slider, 0);
+    assert_eq!(page.view.slider, 0);
     send(&mut page, drag(rect.right() - 1));
-    assert_eq!(page.values.slider, 100);
+    assert_eq!(page.view.slider, 100);
 }
 
 #[test]
@@ -361,7 +361,7 @@ fn a_slider_lets_go_of_the_finger_when_it_lifts() {
     );
 
     // The next drag across the gallery is a scroll, not another slide.
-    let slid = page.values.slider;
+    let slid = page.view.slider;
     let area = page.scroll.areas()[0].rect;
     send(
         &mut page,
@@ -380,7 +380,7 @@ fn a_slider_lets_go_of_the_finger_when_it_lifts() {
             at_ms: 300,
         }),
     );
-    assert_eq!(page.values.slider, slid, "the slider stayed where it was");
+    assert_eq!(page.view.slider, slid, "the slider stayed where it was");
     assert!(
         page.scroll.areas()[0].offset > 0,
         "the gallery took the drag instead"
@@ -421,7 +421,7 @@ fn a_scroll_frame_moves_only_the_page() {
         page: PageId::Widgets,
         pages: PageSnapshot {
             scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
-            widgets: page.snapshot(),
+            widgets: page.view,
             ..PageSnapshot::default()
         },
         ..FrameSnapshot::default()
@@ -431,7 +431,7 @@ fn a_scroll_frame_moves_only_the_page() {
         page: PageId::Widgets,
         pages: PageSnapshot {
             scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
-            widgets: page.snapshot(),
+            widgets: page.view,
             ..PageSnapshot::default()
         },
         ..FrameSnapshot::default()
@@ -444,21 +444,21 @@ fn a_scroll_frame_moves_only_the_page() {
 #[test]
 fn the_spinner_turns_only_while_its_button_is_on() {
     let mut page = WidgetsPage::default();
-    let phase = page.values.spinner;
+    let phase = page.view.spinner;
     page.tick(SPIN_MS);
     assert_eq!(
-        page.values.spinner, phase,
+        page.view.spinner, phase,
         "a stopped spinner holds its frame"
     );
     tap_tag(&mut page, WidgetsAction::Icon.tag());
-    assert!(page.values.spinning);
+    assert!(page.view.spinning);
     page.tick(SPIN_MS);
-    assert_eq!(page.values.spinner, (phase + 1) % 4);
+    assert_eq!(page.view.spinner, (phase + 1) % 4);
     tap_tag(&mut page, WidgetsAction::Icon.tag());
-    assert!(!page.values.spinning);
-    let stopped = page.values.spinner;
+    assert!(!page.view.spinning);
+    let stopped = page.view.spinner;
     page.tick(SPIN_MS);
-    assert_eq!(page.values.spinner, stopped);
+    assert_eq!(page.view.spinner, stopped);
 }
 
 #[test]

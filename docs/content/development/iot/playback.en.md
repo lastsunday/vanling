@@ -3,8 +3,8 @@ title = "Playback Semantics"
 weight = 70
 sort_by = "weight"
 [extra]
-source_file_hash = "7664f25cf84b1056efcd049b2881dd249ca27001"
-translated_at = "2026-11-26T09:55:45Z"
+source_file_hash = "b92d1f8f149008d2c325be68b4e1d1350057ab14"
+translated_at = "2026-12-01T17:38:30Z"
 +++
 
 # Playback Semantics

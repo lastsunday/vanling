@@ -7,7 +7,7 @@ use crate::shared::model::{
     AudioPhase, Backed, Backlight, GlassBreath, Glow, Health, MonthDay, NetworkView, TimeOfDay,
 };
 use crate::shared::route::PageId;
-use crate::shared::ui::feed::{More, Refresh};
+use crate::shared::ui::feed;
 use crate::shared::ui::keyboard::{FIELD_BYTES, Text};
 use crate::shared::ui::widgets::wheel::WheelViewData;
 use iot_core::demand::EffectiveDemand;
@@ -449,18 +449,13 @@ pub struct DataSnapshot {
     pub menu_anchor: i16,
 }
 
-/// What the List page publishes: the feed's two edges and the row under the finger.
+/// What the List page publishes: the feed's finger state and the stub data behind its rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ListSnapshot {
-    pub rows: u16,
+    pub feed: feed::View,
     /// The stub data the painter rebuilds its rows from: the loaded prefix and the deletions.
     pub loaded: u16,
     pub removed: u64,
-    pub selected: Option<u16>,
-    pub reveal: Option<(u16, i16)>,
-    pub pull: i16,
-    pub refresh: Refresh,
-    pub more: More,
 }
 
 /// What each page publishes beyond the state it read.
