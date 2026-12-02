@@ -6,6 +6,7 @@ use crate::shared::surface::{finish, headless};
 use crate::shared::ui::widgets::WheelViewData;
 use crate::shared::ui::widgets::date_picker;
 use alloc::vec::Vec;
+use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::drivers::surface::{DamageRect, FrameDamage};
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
 use iot_core::ui::{BoxConstraints, FramePrint, Layout, PX, Source};

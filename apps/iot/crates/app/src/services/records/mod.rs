@@ -15,10 +15,9 @@ use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, RecordsSnapshot};
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::target::Target;
-use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{
     Heatmap, ReorderState, ReorderableList, Timeline, TimelineEntry, TreeRow, TreeView, heatmap,
-    reorderable_list, timeline, tree_view,
+    paint, reorderable_list, timeline, tree_view,
 };
 
 use super::PageBody;
@@ -170,28 +169,6 @@ impl RecordsBody {
     }
 }
 
-impl RecordsBody {
-    fn handle(&mut self, intent: GestureIntent) {
-        match intent {
-            GestureIntent::Tap { tag, value } => {
-                if self.reorder.lifted().is_some() {
-                    self.reorder.release();
-                } else {
-                    self.tap_tag(tag, value);
-                }
-            }
-            GestureIntent::Press { id, tag, value, .. } if tag == reorderable_list::TAG => {
-                let row = u8::try_from(value).unwrap_or(0).min(LIST_ROWS as u8 - 1);
-                self.reorder.press(id, row);
-            }
-            GestureIntent::Drag { id, y, .. } if self.reorder.holding(id) => {
-                self.reorder.drag(id, i32::from(y));
-            }
-            _ => {}
-        }
-    }
-}
-
 impl GestureSource for RecordsBody {
     fn captured(&self, id: u8) -> bool {
         self.reorder.holding(id)
@@ -236,9 +213,8 @@ impl GestureSource for RecordsBody {
                     y,
                 })
             }
-            InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) => {
-                let (x, y) = (i32::from(x), i32::from(y));
-                let hit = target.hit()?;
+            InputEvent::Gesture(GestureEvent::Tap { .. }) => {
+                let (hit, x, y) = gesture::tap_point(target, op)?;
                 let tag = hit.tag;
                 let (tag, value) = match tag {
                     tree_view::TAG => tree_view::row_at(hit.rect, TREE_ROWS, x, y)
@@ -256,12 +232,24 @@ impl GestureSource for RecordsBody {
 }
 
 impl PageBody for RecordsBody {
-    fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        gesture::sample(self, input, target)
-    }
-
     fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
-        self.handle(intent);
+        match intent {
+            GestureIntent::Tap { tag, value } => {
+                if self.reorder.lifted().is_some() {
+                    self.reorder.release();
+                } else {
+                    self.tap_tag(tag, value);
+                }
+            }
+            GestureIntent::Press { id, tag, value, .. } if tag == reorderable_list::TAG => {
+                let row = u8::try_from(value).unwrap_or(0).min(LIST_ROWS as u8 - 1);
+                self.reorder.press(id, row);
+            }
+            GestureIntent::Drag { id, y, .. } if self.reorder.holding(id) => {
+                self.reorder.drag(id, i32::from(y));
+            }
+            _ => {}
+        }
         None
     }
 
@@ -287,17 +275,18 @@ impl PageBody for RecordsBody {
 fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let lang = snapshot.lang;
     let w = snapshot.pages.records;
-    let theme = *Theme::of(snapshot.theme);
+    let theme = page::theme(snapshot);
     page::body(ui, |ui| {
         page::title(ui, Msg::RecordsTitle.bytes(lang));
         page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
             page::caption(ui, Msg::CapTree.bytes(lang), &theme);
-            ui.custom(
+            paint(
+                ui,
                 Style::new()
                     .width(CONTENT_W)
                     .height(tree_view::height(TREE_ROWS))
                     .tag(tree_view::TAG),
-                move |canvas, rect, screen| {
+                move |canvas, rect, theme| {
                     let rows: [TreeRow<'_>; TREE_ROWS] = core::array::from_fn(|index| {
                         let demo = TREE[index];
                         TreeRow {
@@ -311,16 +300,17 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                         rows: &rows,
                         selected: w.tree,
                     }
-                    .draw(canvas, rect, Theme::of(screen.theme));
+                    .draw(canvas, rect, theme);
                 },
             );
             page::caption(ui, Msg::CapTimeline.bytes(lang), &theme);
-            ui.custom(
+            paint(
+                ui,
                 Style::new()
                     .width(CONTENT_W)
                     .height(timeline::height(ENTRY_ROWS))
                     .tag(timeline::TAG),
-                move |canvas, rect, screen| {
+                move |canvas, rect, theme| {
                     let entries: [TimelineEntry<'_>; ENTRY_ROWS] = core::array::from_fn(|index| {
                         let demo = ENTRIES[index];
                         TimelineEntry {
@@ -329,16 +319,17 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                             lit: w.entry == Some(index as u8),
                         }
                     });
-                    Timeline { entries: &entries }.draw(canvas, rect, Theme::of(screen.theme));
+                    Timeline { entries: &entries }.draw(canvas, rect, theme);
                 },
             );
             page::caption(ui, Msg::CapHeatmap.bytes(lang), &theme);
-            ui.custom(
+            paint(
+                ui,
                 Style::new()
                     .width(heatmap::WIDTH)
                     .height(heatmap::HEIGHT)
                     .tag(heatmap::TAG),
-                move |canvas, rect, screen| {
+                move |canvas, rect, theme| {
                     heatmap::draw(
                         canvas,
                         rect,
@@ -348,17 +339,18 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                             less: Msg::Less.bytes(lang),
                             more: Msg::More.bytes(lang),
                         },
-                        Theme::of(screen.theme),
+                        theme,
                     );
                 },
             );
             page::caption(ui, Msg::CapReorder.bytes(lang), &theme);
-            ui.custom(
+            paint(
+                ui,
                 Style::new()
                     .width(CONTENT_W)
                     .height(reorderable_list::height(LIST_ROWS))
                     .tag(reorderable_list::TAG),
-                move |canvas, rect, screen| {
+                move |canvas, rect, theme| {
                     let rows: [reorderable_list::Row<'_>; LIST_ROWS] =
                         core::array::from_fn(|index| {
                             let original = usize::from(w.order[index]).min(LIST_ROWS - 1);
@@ -372,7 +364,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                         lifted: w.lifted,
                         target: w.target,
                     }
-                    .draw(canvas, rect, Theme::of(screen.theme));
+                    .draw(canvas, rect, theme);
                 },
             );
         });

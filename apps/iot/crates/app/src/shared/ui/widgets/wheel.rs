@@ -16,6 +16,8 @@ use crate::shared::ui::tag::Slot;
 use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 
+use super::paint_state;
+
 /// The inline wheel's own size: one column wide, three rows at the 44 px cap.
 pub const WIDTH: i16 = 56;
 pub const HEIGHT: i16 = 132;
@@ -58,17 +60,12 @@ impl HourWheel {
 
 impl Widget for HourWheel {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
-        ui.custom_state(
+        paint_state(
+            ui,
             Style::new().width(WIDTH).height(HEIGHT).tag(self.tag),
             self.view.state(),
-            move |canvas, rect, screen| {
-                draw(
-                    canvas,
-                    rect,
-                    self.view,
-                    self.labels,
-                    Theme::of(screen.theme),
-                );
+            move |canvas, rect, theme| {
+                draw(canvas, rect, self.view, self.labels, theme);
             },
         )
     }

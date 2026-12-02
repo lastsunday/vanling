@@ -171,7 +171,7 @@ impl super::LocalPage for LightingPage {
 
 fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let lang = snapshot.lang;
-    let theme = Theme::of(snapshot.theme);
+    let theme = page::theme(snapshot);
     let breath = snapshot.glow.breath;
     let backlight = snapshot.backlight;
     let steady = breath.pattern == GlowPattern::Steady;
@@ -203,7 +203,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         let mut buf = [0u8; 10];
         slider_row(
             ui,
-            theme,
+            &theme,
             Msg::Period.bytes(lang),
             number(&mut buf, breath.period_ms, b"MS"),
             LightingControl::Period,
@@ -212,7 +212,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         );
         slider_row(
             ui,
-            theme,
+            &theme,
             Msg::Hue.bytes(lang),
             number(&mut buf, u16::from(breath.hue), b""),
             LightingControl::Hue,
@@ -221,7 +221,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         );
         slider_row(
             ui,
-            theme,
+            &theme,
             Msg::Peak.bytes(lang),
             number(&mut buf, u16::from(breath.max_value), b""),
             LightingControl::Peak,
@@ -230,14 +230,14 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         );
         slider_row(
             ui,
-            theme,
+            &theme,
             Msg::Backlight.bytes(lang),
             number(&mut buf, u16::from(backlight.pct()), b"%"),
             LightingControl::Backlight,
             backlight.pct(),
             false,
         );
-        page::caption(ui, note(breath.pattern, lang), theme);
+        page::caption(ui, note(breath.pattern, lang), &theme);
     });
 }
 

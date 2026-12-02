@@ -16,7 +16,7 @@ use crate::shared::ui::scroll::REPAINT_MS;
 use crate::shared::ui::scroll::{BAR, Scroll, ScrollConfig, thumb as scroll_thumb};
 use iot_core::ui::font::{Face, Metrics as FontMetrics};
 use iot_core::ui::text::format_u16;
-use iot_core::ui::{Color, FontWeight, Length, Rect, RunStyle, ScrollId, Style, Ui};
+use iot_core::ui::{Color, FontWeight, Length, RunStyle, ScrollId, Style, Ui};
 
 use super::{PageDescriptor, Repaint};
 
@@ -107,23 +107,10 @@ impl super::LocalPage for TextPage {
 
     fn frame(&self) -> ScrollFrame {
         let config = self.scroll.config();
-        let views = self.scroll.areas().map(|area| {
-            let max = area.max();
-            let rect = area.rect;
-            ScrollAreaViewData {
-                rect,
-                header: Rect::new(rect.x, rect.y - HEADER_PX, rect.w + GUTTER_PX, HEADER_PX),
-                gutter: Rect::new(
-                    rect.right() + i32::from(BAR),
-                    rect.y,
-                    i32::from(BAR),
-                    rect.h,
-                ),
-                offset: area.offset,
-                max,
-                bar: config.bar && max > 0,
-            }
-        });
+        let views = self
+            .scroll
+            .areas()
+            .map(|area| ScrollAreaViewData::with_header(area, config.bar, HEADER_PX, GUTTER_PX));
         ScrollFrame::new(&views, self.scroll.moving())
     }
 

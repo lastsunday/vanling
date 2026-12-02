@@ -4,7 +4,7 @@ use crate::shared::route::PageId;
 use crate::shared::snapshot::ScrollFrame;
 use crate::shared::ui::scroll::{LINE_PX, STEP_LINES};
 use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
-use iot_core::ui::{Layout, MAX_NODES, TEXT_BYTES};
+use iot_core::ui::{Layout, MAX_NODES, Rect, TEXT_BYTES};
 
 fn sample(points: &[(iot_core::drivers::input::TouchStatus, u8, u16, u16)]) -> InputEvent {
     use iot_core::drivers::input::{MAX_TOUCH_POINTS, TouchEvent, TouchPoint, TouchStatus};

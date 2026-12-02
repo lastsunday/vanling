@@ -6,6 +6,8 @@ use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
 
+use super::paint_state;
+
 /// One star's touch slot; the glyph sits centred inside it.
 pub const SLOT: i16 = 44;
 pub const GLYPH: i16 = 24;
@@ -50,21 +52,15 @@ impl Stars {
 
 impl Widget for Stars {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
-        ui.custom_state(
+        paint_state(
+            ui,
             Style::new()
                 .width(width(self.count))
                 .height(HEIGHT)
                 .tag(self.tag),
             u32::from(self.whole),
-            move |canvas, rect, screen| {
-                draw(
-                    canvas,
-                    rect,
-                    self.count,
-                    self.whole,
-                    0,
-                    Theme::of(screen.theme),
-                );
+            move |canvas, rect, theme| {
+                draw(canvas, rect, self.count, self.whole, 0, theme);
             },
         )
     }

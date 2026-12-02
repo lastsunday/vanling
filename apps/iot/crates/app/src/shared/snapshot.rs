@@ -169,6 +169,24 @@ impl ScrollAreaViewData {
             bar: bar && max > 0,
         }
     }
+
+    /// [`Self::of`] with a header line above the box. The header's reading includes the
+    /// offset, so its width takes the gutter beside it.
+    pub fn with_header(
+        area: iot_core::ui::ScrollInfo,
+        bar: bool,
+        header_px: i32,
+        gutter_px: i32,
+    ) -> Self {
+        let mut view = Self::of(area, bar);
+        view.header = Rect::new(
+            area.rect.x,
+            area.rect.y - header_px,
+            area.rect.w + gutter_px,
+            header_px,
+        );
+        view
+    }
 }
 
 /// A frame that is the previous one moved inside its scroll boxes: what each box shows and how

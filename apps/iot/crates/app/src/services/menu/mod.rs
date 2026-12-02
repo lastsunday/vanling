@@ -20,11 +20,9 @@ use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::target::Target;
-use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{Button, Chip};
 
 use super::PageBody;
-use super::gesture;
 
 const COLUMNS: usize = 3;
 const BUTTON_W: i16 = 98;
@@ -127,10 +125,6 @@ impl GestureSource for MenuBody {
 }
 
 impl PageBody for MenuBody {
-    fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        gesture::sample(self, input, target)
-    }
-
     /// A tap's tag answered: the settings chips and the page grid, which is the menu's whole
     /// job. Anything else the box already took.
     fn handle(&mut self, intent: GestureIntent, state: &DeviceState) -> Option<BusinessIntent> {
@@ -209,7 +203,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
             },
         );
         page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
-            let theme = *Theme::of(snapshot.theme);
+            let theme = page::theme(snapshot);
             for section in &SECTIONS {
                 page::section(ui, section.name.bytes(lang), &theme);
                 for row in section.pages.chunks(COLUMNS) {

@@ -1,12 +1,13 @@
 //! The page's furniture: margins, line rhythm, title, scrolling body, and the reading row.
 
 use iot_core::ui::panel;
-use iot_core::ui::{Length, NodeId, Rect, ScrollId, Style, Ui};
+use iot_core::ui::{Canvas, Length, NodeId, Rect, ScrollId, Style, Ui};
 
-use crate::shared::snapshot::ScrollAreaViewData;
+use crate::shared::snapshot::{FrameSnapshot, ScrollAreaViewData};
+use crate::shared::ui::keyboard;
 use crate::shared::ui::scroll::{BAR, MIN_THUMB, thumb};
 use crate::shared::ui::theme::Theme;
-use crate::shared::ui::widgets::Divider;
+use crate::shared::ui::widgets::{self, Divider};
 
 pub const MARGIN: i16 = panel::MARGIN as i16;
 pub const LINE: i16 = panel::LINE as i16;
@@ -91,6 +92,55 @@ pub fn scroller(ui: &mut Ui<'_, '_>, view: ScrollAreaViewData, body: impl FnOnce
             }
         });
     });
+}
+
+/// The field being typed into and the keyboard under it. `None` when the field is not focused;
+/// otherwise the keyboard's node, so a page that needs it can hand it back.
+pub fn typing<'s>(
+    ui: &mut Ui<'_, 's>,
+    focus: bool,
+    field: impl FnOnce(&mut Ui<'_, '_>),
+    text: keyboard::Text<{ keyboard::FIELD_BYTES }>,
+) -> Option<NodeId> {
+    if !focus {
+        return None;
+    }
+    field(ui);
+    Some(widgets::paint(
+        ui,
+        Style::new()
+            .width(CONTENT_W)
+            .height(keyboard::H)
+            .tag(keyboard::TAG)
+            .z_index(10),
+        move |canvas, rect, theme| keyboard::draw(canvas, rect, text, theme),
+    ))
+}
+
+/// A modal layer over the whole panel. Its tag and z order apply only while it is up, so a
+/// closed overlay is a backdrop that answers no hit.
+pub fn overlay<'s>(
+    ui: &mut Ui<'_, 's>,
+    open: bool,
+    z: u8,
+    tag: u16,
+    draw: impl for<'c> Fn(&mut Canvas<'c>, Rect, &'static Theme) + 's,
+) -> NodeId {
+    let style = if open {
+        Style::new().at(OVERLAY).z_index(z).tag(tag)
+    } else {
+        Style::new().at(OVERLAY)
+    };
+    widgets::paint(ui, style, move |canvas, rect, theme| {
+        if open {
+            draw(canvas, rect, theme);
+        }
+    })
+}
+
+/// The frame's palette, looked up once per declaration.
+pub fn theme(snapshot: &FrameSnapshot) -> Theme {
+    *Theme::of(snapshot.theme)
 }
 
 /// One sample's name and, when it has one, its gesture: a muted line above the sample.

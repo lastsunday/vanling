@@ -450,3 +450,32 @@ custom 槽用量：`Extended` 6 个（键盘/键格、表格、图表、仪表�
 | 镜像 | S3 **1,957,088 / 6,291,456 B**（31.11%）；C6 **1,755,664 / 6,291,456 B**（27.91%） |
 | S3 主栈 | `nm`：`_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`，扣掉 57,344 B 底座余 **34,776 B**；串口 `main stack 92120 B` |
 | 烧录 | S3 `/dev/cu.usbmodem1442301`（watchdog reset）与 C6 `/dev/cu.usbmodem14201`（merged.bin 写 `0x0`，hard reset）各烧一次；两边串口都印 `this boot is healthy`，启动页 S3 `Menu`、C6 `Headless` |
+
+## 页面惯用法收敛：默认 `claim`、`paint` 与页面家具（2026-12-02）
+
+- **问题**：八个滚动页各写一遍 `fn claim`（内容都是 `gesture::sample(self, …)`）、一个固有 `handle` 再由 `impl PageBody::handle` 转发；每个 `fresh` 重复「取 Tap → `target.hit()` → 转坐标」；painter 里反复 `Theme::of(screen.theme)`；`data` 的三个浮层各写一遍 `if open { tag+z } else { at }` + `custom`；`extended` / `widgets` 的 field+键盘段几乎相同；`widgets` 还留着本地 `section`/`caption`，`Slider` 留着一个没人设的 `theme` 字段，`TextPage::frame` 手拼 header/gutter。
+- **规则**：
+  - `PageBody::claim` 给默认实现，`where Self: GestureSource + Sized` 直接调 `gesture::sample(self, …)`；单来源页面不再写 `claim`，只有 `planner` 用 `gesture::sample_layers` 覆盖（四层来源）。
+  - `handle` 只存在于 `impl PageBody`，不再有固有 `handle` + 转发。
+  - `gesture::tap_point(target, op)` 一次给出 `(Hit, x, y)`，消掉每个 `fresh` 的前言。
+  - `widgets::paint` / `paint_state` 是 `Ui::custom` / `custom_state` 的调色板版本：`Theme::of` 只查一次，painter 收 `&'static Theme`；页面声明处用 `page::theme(snapshot)`。
+  - `page::overlay(ui, open, z, tag, draw)` 收浮层的开合、层级与 tag；`page::typing(ui, focus, field, text)` 收 field+键盘，返回键盘节点。
+  - `ScrollAreaViewData::with_header(of, bar, header_px, gutter_px)` 收 text 页的手拼视图；删 `Slider::theme` 与 `widgets` 本地 `section`/`caption`（改用 `page::section`/`page::caption`）。
+- **边界（`module_boundaries`）**：
+  - `the_gesture_order_is_written_once`：只有 `planner` 出现 `gesture::sample_layers(`；`services/mod.rs` 的 `gesture::sample(` 恰好一次（默认 `claim`）。
+  - `a_page_body_translates_gestures_in_its_source`：`impl PageBody` 的页面，`GestureEvent::` 不得出现在 `impl GestureSource` 之外。
+  - `a_page_reads_its_theme_through_the_furniture`：`services/**` 禁 `Theme::of(`；原生 `ui.custom(` 只允许 `audio`（它的 painter 要 `screen.probe` 做栈探针，不是调色板查询）。
+- **不变**：38 行黄金图与两条 `Planner` 指纹未重录。
+
+### 实测（2026-12-02）
+
+| 项 | 结果 |
+| --- | --- |
+| host 测试 | `cargo test -p iot-app --lib --no-default-features --features host`：**718 passed**，0 failed |
+| 工具测试 | `cargo test -p iot-tool`：**55 passed**（`module_boundaries` **41**、`page_table` **4**、其余 10） |
+| 格式 / lint | `cargo fmt --check` 无输出；`cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` 通过 |
+| 目标检查 | `moon run iot:check-host` / `check-c6` / `check-s3` 全部通过 |
+| 黄金图 | 未重录：38 行像素与两条 `Planner` 指纹不变 |
+| 镜像 | S3 **1,956,960 / 6,291,456 B**（31.11%）；C6 **1,755,808 / 6,291,456 B**（27.91%） |
+| S3 主栈 | `nm`：`_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`，扣掉 57,344 B 底座余 **34,776 B**；串口 `stack peak 38120 B of 92120 B` |
+| 烧录 | S3（watchdog reset）与 C6（merged.bin 写 `0x0`，hard reset）各烧一次；两边串口都印 `this boot is healthy`，启动页 S3 `Menu`、C6 `Headless` |

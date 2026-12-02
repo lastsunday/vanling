@@ -19,10 +19,10 @@ use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::target::Target;
-use crate::shared::ui::theme::{ButtonKind, Theme};
+use crate::shared::ui::theme::ButtonKind;
 use crate::shared::ui::widgets::{
-    Avatar, Badge, Button, Checkbox, Chip, Divider, IconButton, Indicator, ListTile, ProgressBar,
-    Radio, Select, Slider, Spinner, Switch, TextField, Tone, Tooltip, Variant, slider,
+    Avatar, Badge, Button, Checkbox, Chip, IconButton, Indicator, ListTile, ProgressBar, Radio,
+    Select, Slider, Spinner, Switch, TextField, Tone, Tooltip, Variant, paint, slider,
 };
 
 use super::PageBody;
@@ -120,8 +120,21 @@ impl WidgetsBody {
     }
 }
 
-impl WidgetsBody {
-    pub(super) fn handle(&mut self, intent: GestureIntent) {
+impl GestureSource for WidgetsBody {
+    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
+        let InputEvent::Gesture(GestureEvent::Tap { x, y, at_ms, .. }) = op.event else {
+            return None;
+        };
+        if let Some(rect) = target.rect(keyboard::TAG) {
+            let key = self.field.key_at(rect, i32::from(x), i32::from(y))?;
+            return Some(GestureIntent::Key { key, at_ms });
+        }
+        gesture::action_tap::<WidgetsAction>(target)
+    }
+}
+
+impl PageBody for WidgetsBody {
+    fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
         match intent {
             GestureIntent::Tap { tag, .. } => {
                 if let Some(action) = WidgetsAction::from_tag(tag) {
@@ -138,29 +151,6 @@ impl WidgetsBody {
             GestureIntent::Key { key, at_ms } => self.field.key(key, at_ms),
             _ => {}
         }
-    }
-}
-
-impl GestureSource for WidgetsBody {
-    fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        let InputEvent::Gesture(GestureEvent::Tap { x, y, at_ms, .. }) = op.event else {
-            return None;
-        };
-        if let Some(rect) = target.rect(keyboard::TAG) {
-            let key = self.field.key_at(rect, i32::from(x), i32::from(y))?;
-            return Some(GestureIntent::Key { key, at_ms });
-        }
-        gesture::action_tap::<WidgetsAction>(target)
-    }
-}
-
-impl PageBody for WidgetsBody {
-    fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        gesture::sample(self, input, target)
-    }
-
-    fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
-        self.handle(intent);
         None
     }
 
@@ -200,7 +190,7 @@ impl PageBody for WidgetsBody {
 fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
     let lang = snapshot.lang;
     let w = snapshot.pages.widgets;
-    let theme = *Theme::of(snapshot.theme);
+    let theme = page::theme(snapshot);
     let mut keyboard = None;
     ui.focus(if w.focus {
         WidgetsAction::Field.tag()
@@ -209,28 +199,23 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
     });
     page::body(ui, |ui| {
         page::title(ui, Msg::WidgetsTitle.bytes(lang));
-        if w.focus {
-            ui.add(
-                TextField::new(w.text.as_bytes())
-                    .width(CONTENT_W)
-                    .tag(WidgetsAction::Field.tag()),
-            );
-            keyboard = Some(
-                ui.custom(
-                    Style::new()
+        keyboard = page::typing(
+            ui,
+            w.focus,
+            |ui| {
+                ui.add(
+                    TextField::new(w.text.as_bytes())
                         .width(CONTENT_W)
-                        .height(keyboard::H)
-                        .tag(keyboard::TAG)
-                        .z_index(10),
-                    move |canvas, rect, screen| {
-                        keyboard::draw(canvas, rect, w.text, Theme::of(screen.theme));
-                    },
-                ),
-            );
+                        .tag(WidgetsAction::Field.tag()),
+                );
+            },
+            w.text,
+        );
+        if keyboard.is_some() {
             return;
         }
         page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
-            section(ui, Msg::SectionActions.bytes(lang), &theme);
+            page::section(ui, Msg::SectionActions.bytes(lang), &theme);
             ui.row(Style::new().gap(GAP).middle(), |ui| {
                 for (msg, kind, action, bit) in ACTIONS {
                     ui.add(
@@ -247,7 +232,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
                 }
             });
 
-            section(ui, Msg::SectionSelection.bytes(lang), &theme);
+            page::section(ui, Msg::SectionSelection.bytes(lang), &theme);
             ui.row(Style::new().gap(GAP).middle(), |ui| {
                 for (msg, action, bit) in CHIPS {
                     ui.add(
@@ -266,7 +251,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
                 }
             });
 
-            section(ui, Msg::SectionInput.bytes(lang), &theme);
+            page::section(ui, Msg::SectionInput.bytes(lang), &theme);
             ui.add(
                 Slider::new(w.slider)
                     .width(CONTENT_W)
@@ -289,7 +274,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
                     .tag(WidgetsAction::Select.tag()),
             );
 
-            section(ui, Msg::SectionDisplay.bytes(lang), &theme);
+            page::section(ui, Msg::SectionDisplay.bytes(lang), &theme);
             ui.row(Style::new().gap(GAP).middle(), |ui| {
                 ui.add(Spinner::new(w.spinner));
                 ui.add(Indicator::new(Avatar::new(b"V")).label(b"3"));
@@ -312,16 +297,17 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
                     ui.add(Badge::new(word).tone(tone).variant(variant));
                 }
             });
-            caption(ui, Msg::DisplayNames.bytes(lang), &theme);
+            page::caption(ui, Msg::DisplayNames.bytes(lang), &theme);
 
-            section(ui, Msg::SectionRows.bytes(lang), &theme);
+            page::section(ui, Msg::SectionRows.bytes(lang), &theme);
             ui.add(Tooltip::new(Msg::Tooltip.bytes(lang)));
-            ui.custom(
+            paint(
+                ui,
                 Style::new()
                     .width(CONTENT_W)
                     .height(TILE_H)
                     .tag(WidgetsAction::Tile.tag()),
-                move |canvas, rect, screen| {
+                move |canvas, rect, theme| {
                     let trailing = if w.tile {
                         Msg::On.bytes(lang)
                     } else {
@@ -332,7 +318,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
                         .leading(Slot::Glyph('#'))
                         .trailing(Slot::Badge(trailing))
                         .state(State::NONE.then(State::SELECTED, w.tile))
-                        .draw(canvas, rect, Theme::of(screen.theme));
+                        .draw(canvas, rect, theme);
                 },
             );
         });
@@ -347,16 +333,6 @@ fn selected(on: bool) -> State {
 /// The held bit the framework supplies, added to whatever the control already shows.
 fn interaction(tag: u16, already: State, pressed: u16) -> State {
     already.union(State::NONE.then(State::PRESSED, pressed == tag))
-}
-
-fn section(ui: &mut Ui<'_, '_>, run: &[u8], theme: &Theme) {
-    ui.add(Divider::new().width(CONTENT_W));
-    caption(ui, run, theme);
-}
-
-fn caption(ui: &mut Ui<'_, '_>, run: &[u8], theme: &Theme) {
-    let fg = ui.color(theme.muted);
-    ui.text(run, Style::new().nowrap().color(fg));
 }
 
 /// The field prints the draft, and falls back to its own name only while empty.

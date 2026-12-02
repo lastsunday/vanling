@@ -5,6 +5,7 @@ use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::scroll::LINE_PX as SCROLL_LINE;
 use alloc::vec::Vec;
+use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
 use iot_core::ui::{Layout, PX};
 
@@ -18,7 +19,7 @@ fn tap(page: &mut DataPage, tag: u16) {
 
 fn tap_value(page: &mut DataPage, tag: u16, value: u16) {
     page.remeasure(&layout(page));
-    page.handle(GestureIntent::Tap { tag, value });
+    page.handle(GestureIntent::Tap { tag, value }, &DeviceState::default());
 }
 
 #[test]
@@ -236,7 +237,7 @@ fn the_dial_cycles_back_to_zero_after_a_full_sweep() {
 
 fn apply(page: &mut DataPage, intent: GestureIntent) {
     page.remeasure(&layout(page));
-    page.handle(intent);
+    page.handle(intent, &DeviceState::default());
 }
 
 #[test]

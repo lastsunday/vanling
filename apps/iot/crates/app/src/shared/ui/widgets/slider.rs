@@ -21,7 +21,6 @@ pub struct Slider {
     width: i16,
     state: State,
     tag: u16,
-    theme: Option<&'static Theme>,
 }
 
 impl Slider {
@@ -31,7 +30,6 @@ impl Slider {
             width: 0,
             state: State::NONE,
             tag: 0,
-            theme: None,
         }
     }
 
@@ -53,7 +51,7 @@ impl Slider {
 
 impl Widget for Slider {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
-        let theme = self.theme.unwrap_or_else(|| Theme::of(ui.screen().theme));
+        let theme = Theme::of(ui.screen().theme);
         let width = if self.width > 0 {
             self.width
         } else {

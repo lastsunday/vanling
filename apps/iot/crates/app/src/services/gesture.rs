@@ -5,6 +5,16 @@ use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::target::Target;
+use iot_core::drivers::input::{GestureEvent, InputEvent};
+use iot_core::ui::Hit;
+
+/// A tap's hit and the point inside it: the read every page's `fresh` starts with.
+pub fn tap_point(target: &Target<'_>, op: &InputIntent) -> Option<(Hit, i32, i32)> {
+    let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
+        return None;
+    };
+    Some((target.hit()?, i32::from(x), i32::from(y)))
+}
 
 /// One page's sources, drawn topmost first. A held finger only reaches the sources that hold
 /// it, so a second finger cannot answer for the first one's drag.

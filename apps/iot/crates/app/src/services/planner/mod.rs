@@ -4,7 +4,6 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Style, Ui};
 
 use crate::services::gesture;
@@ -17,7 +16,6 @@ use crate::shared::ui::fmt;
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::target::Target;
-use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::picker::{self, PickerOpen};
 use crate::shared::ui::widgets::{
     Button, Picker, calendar, color_picker, rating, time_picker, wheel,
@@ -178,11 +176,7 @@ impl PlannerBody {
 /// The page's own cells: the month grid and the star row, whose geometry the family owns.
 impl GestureSource for PlannerBody {
     fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
-            return None;
-        };
-        let (x, y) = (i32::from(x), i32::from(y));
-        let hit = target.hit()?;
+        let (hit, x, y) = gesture::tap_point(target, op)?;
         let value = match hit.tag {
             calendar::TAG => u16::from(calendar::day_at(
                 hit.rect,
@@ -227,7 +221,7 @@ impl PageBody for PlannerBody {
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         let lang = snapshot.lang;
         let w = snapshot.pages.planner;
-        let theme = *Theme::of(snapshot.theme);
+        let theme = page::theme(snapshot);
         let mut date = [0u8; 12];
         let mut time = [0u8; 10];
         page::body(ui, |ui| {

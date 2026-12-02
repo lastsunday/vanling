@@ -17,7 +17,7 @@ use crate::shared::snapshot::{
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::feed::{self, Edge, Host, Row, Source};
 use crate::shared::ui::scroll::{REPAINT_MS, ScrollConfig};
-use crate::shared::ui::theme::Theme;
+use crate::shared::ui::widgets::paint;
 
 use super::{PageDescriptor, Repaint};
 
@@ -212,14 +212,15 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let offset = snapshot.pages.scroll.first().offset;
     page::body(ui, |ui| {
         page::title(ui, Msg::ListTitle.bytes(lang));
-        ui.custom(
+        paint(
+            ui,
             Style::new()
                 .grow(1)
                 .basis(0)
                 .stretch()
                 .width(PANEL_COLUMNS as i16 - page::MARGIN)
                 .tag(FEED_TAG),
-            move |canvas, rect, screen| {
+            move |canvas, rect, theme| {
                 let rows = Demo {
                     loaded: w.loaded,
                     removed: w.removed,
@@ -232,15 +233,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                     empty: Msg::Empty.bytes(lang),
                     delete: Msg::Delete.bytes(lang),
                 };
-                feed::draw(
-                    &w.feed,
-                    &rows,
-                    offset,
-                    &words,
-                    canvas,
-                    rect,
-                    Theme::of(screen.theme),
-                );
+                feed::draw(&w.feed, &rows, offset, &words, canvas, rect, theme);
             },
         );
     });

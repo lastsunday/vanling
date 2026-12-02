@@ -9,6 +9,8 @@ use crate::shared::model::{days_in_month, first_weekday};
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
 
+use super::paint_state;
+
 pub const COLUMNS: usize = 7;
 pub const ROWS: usize = 6;
 pub const GAP: i16 = 1;
@@ -57,18 +59,12 @@ impl Widget for Calendar {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
         let state =
             (u32::from(self.year) << 16) | (u32::from(self.month) << 8) | u32::from(self.day);
-        ui.custom_state(
+        paint_state(
+            ui,
             Style::new().width(self.width).height(HEIGHT).tag(self.tag),
             state,
-            move |canvas, rect, screen| {
-                draw(
-                    canvas,
-                    rect,
-                    self.year,
-                    self.month,
-                    Some(self.day),
-                    Theme::of(screen.theme),
-                );
+            move |canvas, rect, theme| {
+                draw(canvas, rect, self.year, self.month, Some(self.day), theme);
             },
         )
     }

@@ -19,9 +19,8 @@ use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::target::Target;
-use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::keypad;
-use crate::shared::ui::widgets::{FilterChips, FormField, Keypad, NumberField, SearchField};
+use crate::shared::ui::widgets::{FilterChips, FormField, Keypad, NumberField, SearchField, paint};
 
 /// Four pad rows, each a full touch target.
 const KEYPAD_H: i16 = page::TOUCH * 4;
@@ -108,10 +107,6 @@ impl GestureSource for ExtendedBody {
 }
 
 impl PageBody for ExtendedBody {
-    fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        gesture::sample(self, input, target)
-    }
-
     fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
         match intent {
             GestureIntent::Tap { tag, .. } => {
@@ -148,26 +143,24 @@ impl PageBody for ExtendedBody {
 fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let lang = snapshot.lang;
     let w = snapshot.pages.extended;
-    let theme = *Theme::of(snapshot.theme);
+    let theme = page::theme(snapshot);
     ui.focus(if w.focus { Action::Search.tag() } else { 0 });
     page::body(ui, |ui| {
         page::title(ui, Msg::ExtendedTitle.bytes(lang));
-        if w.focus {
-            ui.add(
-                SearchField::new(w.text.as_bytes(), Msg::Search.bytes(lang))
-                    .width(CONTENT_W)
-                    .tag(Action::Search.tag()),
-            );
-            ui.custom(
-                Style::new()
-                    .width(CONTENT_W)
-                    .height(keyboard::H)
-                    .tag(keyboard::TAG)
-                    .z_index(10),
-                move |canvas, rect, screen| {
-                    keyboard::draw(canvas, rect, w.text, Theme::of(screen.theme));
-                },
-            );
+        if page::typing(
+            ui,
+            w.focus,
+            |ui| {
+                ui.add(
+                    SearchField::new(w.text.as_bytes(), Msg::Search.bytes(lang))
+                        .width(CONTENT_W)
+                        .tag(Action::Search.tag()),
+                );
+            },
+            w.text,
+        )
+        .is_some()
+        {
             return;
         }
         page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
@@ -211,13 +204,14 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 [Action::Dec.tag(), Action::Inc.tag()],
             ));
             page::caption(ui, Msg::CapKeypad.bytes(lang), &theme);
-            ui.custom(
+            paint(
+                ui,
                 Style::new()
                     .width(CONTENT_W)
                     .height(KEYPAD_H)
                     .tag(keypad::TAG),
-                move |canvas, rect, screen| {
-                    Keypad { pressed: w.key }.draw(canvas, rect, Theme::of(screen.theme));
+                move |canvas, rect, theme| {
+                    Keypad { pressed: w.key }.draw(canvas, rect, theme);
                 },
             );
             let key: &[u8] = match w.key {

@@ -8,6 +8,7 @@ use iot_core::ui::{Canvas, Color, Rect, Style, Ui, hash_of};
 #[cfg(test)]
 use super::calendar;
 use super::date_picker::{self, DateWheels, Kind, MonthDay};
+use super::paint_state;
 use super::time_picker::{self, TimeState, TimeViewData};
 use super::wheel::{Columns, Grab, WheelViewData};
 use crate::shared::i18n::{Lang, Msg};
@@ -498,10 +499,11 @@ impl PickerViewData {
         } else {
             Style::new().at(overlay).z_index(10)
         };
-        ui.custom_state(
+        paint_state(
+            ui,
             layer,
             (self.open as u32) | ((lang as u32) << 8),
-            move |canvas, rect, screen| {
+            move |canvas, rect, theme| {
                 if self.open == PickerOpen::None {
                     return;
                 }
@@ -516,7 +518,7 @@ impl PickerViewData {
                     title,
                     Msg::Cancel.bytes(lang),
                     Msg::Ok.bytes(lang),
-                    Theme::of(screen.theme),
+                    theme,
                 );
             },
         );
@@ -526,11 +528,12 @@ impl PickerViewData {
                 let columns = self.time.columns;
                 for column in 0..columns {
                     let rect = time_picker::column_rect(body, columns, column);
-                    ui.custom_state(
+                    paint_state(
+                        ui,
                         Style::new().at(rect).cover(),
                         self.time.wheels[usize::from(column)].state(),
-                        move |canvas, rect, screen| {
-                            self.draw(canvas, overlay, rect, column, Theme::of(screen.theme));
+                        move |canvas, rect, theme| {
+                            self.draw(canvas, overlay, rect, column, theme);
                         },
                     );
                 }
@@ -538,21 +541,23 @@ impl PickerViewData {
             PickerOpen::Date => {
                 for column in 0..date_picker::COLUMNS {
                     let rect = date_picker::column_rect(body, column);
-                    ui.custom_state(
+                    paint_state(
+                        ui,
                         Style::new().at(rect).cover(),
                         self.date[usize::from(column)].state(),
-                        move |canvas, rect, screen| {
-                            self.draw(canvas, overlay, rect, column, Theme::of(screen.theme));
+                        move |canvas, rect, theme| {
+                            self.draw(canvas, overlay, rect, column, theme);
                         },
                     );
                 }
             }
             PickerOpen::Month => {
-                ui.custom_state(
+                paint_state(
+                    ui,
                     Style::new().at(body).cover(),
                     hash_of(&self.month),
-                    move |canvas, rect, screen| {
-                        self.draw(canvas, overlay, rect, 0, Theme::of(screen.theme));
+                    move |canvas, rect, theme| {
+                        self.draw(canvas, overlay, rect, 0, theme);
                     },
                 );
             }

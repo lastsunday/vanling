@@ -502,7 +502,7 @@ fn local_page_keeps_the_lifecycle_and_nothing_else() {
 /// `gesture::sample` their sources and nothing else lists them.
 #[test]
 fn the_gesture_order_is_written_once() {
-    let mut pages = Vec::new();
+    let mut layered = Vec::new();
     for (path, name, text) in service_sources() {
         let text = without_comments(&without_tests(&text));
         assert!(
@@ -510,17 +510,24 @@ fn the_gesture_order_is_written_once() {
             "{}: the gesture layers are a trait again",
             path.display()
         );
-        if text.contains("gesture::sample(") || text.contains("gesture::sample_layers(") {
-            pages.push(name);
+        if text.contains("gesture::sample_layers(") {
+            layered.push(name);
         }
     }
-    pages.sort();
+    layered.sort();
     assert_eq!(
-        pages,
-        [
-            "advanced", "data", "extended", "feedback", "menu", "planner", "records", "widgets"
-        ],
-        "a page joined the gesture family; say why it is not its own vocabulary"
+        layered,
+        ["planner"],
+        "a page joined the layered family; say why it is not its own vocabulary"
+    );
+    let dispatch = std::fs::read_to_string(app_src().join("services/mod.rs"))
+        .expect("the page dispatch is readable");
+    assert_eq!(
+        without_comments(&without_tests(&dispatch))
+            .matches("gesture::sample(")
+            .count(),
+        1,
+        "the one-source order is the PageBody default, written once"
     );
     let gesture = std::fs::read_to_string(app_src().join("services/gesture.rs"))
         .expect("the gesture order is readable");
@@ -530,6 +537,53 @@ fn the_gesture_order_is_written_once() {
             .count()
             == 1,
         "the order is written once, in services/gesture.rs"
+    );
+}
+
+/// A `PageBody` page reads the raw event in exactly one place: its `GestureSource`. Everything
+/// after that is a `GestureIntent`, which is what keeps `handle` free of input vocabulary.
+#[test]
+fn a_page_body_translates_gestures_in_its_source() {
+    for (path, _, text) in service_sources() {
+        let text = without_comments(&without_tests(&text));
+        if !text.contains("impl PageBody for") {
+            continue;
+        }
+        let Some(start) = text.find("impl GestureSource for") else {
+            continue;
+        };
+        let end = start + item_end(&text[start..]).expect("an impl has a body");
+        let outside = format!("{}{}", &text[..start], &text[end..]);
+        assert!(
+            !outside.contains("GestureEvent::"),
+            "{}: a gesture is read outside `impl GestureSource`",
+            path.display()
+        );
+    }
+}
+
+/// The frame's palette is looked up once per declaration, by `page::theme` or `paint`; a page
+/// that writes `Theme::of` inside a painter is repeating the lookup the helper already did.
+#[test]
+fn a_page_reads_its_theme_through_the_furniture() {
+    let mut raw = Vec::new();
+    for (path, name, text) in service_sources() {
+        let text = without_comments(&without_tests(&text));
+        assert!(
+            !text.contains("Theme::of("),
+            "{}: theme lookup belongs to page::theme or paint",
+            path.display()
+        );
+        if text.contains("ui.custom(") || text.contains("ui.custom_state(") {
+            raw.push(name);
+        }
+    }
+    raw.sort();
+    raw.dedup();
+    assert_eq!(
+        raw,
+        ["audio"],
+        "a self-painted leaf goes through paint; audio is the one that reads the stack probe"
     );
 }
 

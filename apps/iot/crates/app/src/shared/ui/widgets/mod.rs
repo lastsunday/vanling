@@ -97,3 +97,31 @@ pub use self::toggle::{Checkbox, Radio, Switch};
 pub use self::tooltip::Tooltip;
 pub use self::tree_view::{Row as TreeRow, TreeView};
 pub use self::wheel::{Labels, WheelState, WheelViewData};
+
+use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui};
+
+use crate::shared::ui::theme::Theme;
+
+/// A self-painted leaf that reads the frame's palette: [`Ui::custom`] with the lookup done
+/// once, so no page writes `Theme::of` inside a painter.
+pub fn paint<'s>(
+    ui: &mut Ui<'_, 's>,
+    style: Style,
+    draw: impl for<'c> Fn(&mut Canvas<'c>, Rect, &'static Theme) + 's,
+) -> NodeId {
+    ui.custom(style, move |canvas, rect, screen| {
+        draw(canvas, rect, Theme::of(screen.theme))
+    })
+}
+
+/// [`paint`] with the leaf's fingerprint.
+pub fn paint_state<'s>(
+    ui: &mut Ui<'_, 's>,
+    style: Style,
+    state: u32,
+    draw: impl for<'c> Fn(&mut Canvas<'c>, Rect, &'static Theme) + 's,
+) -> NodeId {
+    ui.custom_state(style, state, move |canvas, rect, screen| {
+        draw(canvas, rect, Theme::of(screen.theme))
+    })
+}

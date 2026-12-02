@@ -4,7 +4,6 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Layout, Rect, Style, Ui};
 
@@ -17,10 +16,10 @@ use crate::shared::snapshot::{DataSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::target::Target;
-use crate::shared::ui::theme::{ButtonKind, Theme};
+use crate::shared::ui::theme::ButtonKind;
 use crate::shared::ui::widgets::{
     Button, EmptyState, EmptyTone, PopupMenu, REVEAL_MAX, Reveal, Sheet, SheetEdge, SwipeAction,
-    Table, chart, dialog, gauge, popup_menu, sheet, table,
+    Table, chart, dialog, gauge, paint, popup_menu, sheet, table,
 };
 
 use super::PageBody;
@@ -201,34 +200,9 @@ impl DataBody {
     }
 }
 
-impl DataBody {
-    fn handle(&mut self, intent: GestureIntent) {
-        match intent {
-            GestureIntent::Tap { tag, value } => {
-                if tag == Action::MenuOpen.tag() {
-                    self.anchor = self
-                        .trigger
-                        .map_or(0, |rect| i16::try_from(rect.bottom()).unwrap_or(0));
-                }
-                self.tap(tag, value);
-            }
-            GestureIntent::Slide { dx, .. } => self.reveal.drag(None, -dx),
-            GestureIntent::SlideEnd { dx, .. } => {
-                let offset = if dx <= -REVEAL_MAX / 2 { REVEAL_MAX } else { 0 };
-                self.reveal.drag(None, offset);
-            }
-            _ => {}
-        }
-    }
-}
-
 impl GestureSource for DataBody {
     fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
-            return None;
-        };
-        let (x, y) = (i32::from(x), i32::from(y));
-        let hit = target.hit()?;
+        let (hit, x, y) = gesture::tap_point(target, op)?;
         let (tag, value) = match hit.tag {
             tag if tag == Action::MenuCard.tag() => {
                 popup_menu::tap(popup_menu::card(OVERLAY, self.menu_anchor()), x, y)
@@ -252,12 +226,23 @@ impl GestureSource for DataBody {
 }
 
 impl PageBody for DataBody {
-    fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        gesture::sample(self, input, target)
-    }
-
     fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
-        self.handle(intent);
+        match intent {
+            GestureIntent::Tap { tag, value } => {
+                if tag == Action::MenuOpen.tag() {
+                    self.anchor = self
+                        .trigger
+                        .map_or(0, |rect| i16::try_from(rect.bottom()).unwrap_or(0));
+                }
+                self.tap(tag, value);
+            }
+            GestureIntent::Slide { dx, .. } => self.reveal.drag(None, -dx),
+            GestureIntent::SlideEnd { dx, .. } => {
+                let offset = if dx <= -REVEAL_MAX / 2 { REVEAL_MAX } else { 0 };
+                self.reveal.drag(None, offset);
+            }
+            _ => {}
+        }
         None
     }
 
@@ -281,18 +266,18 @@ impl PageBody for DataBody {
 fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let lang = snapshot.lang;
     let w = snapshot.pages.data;
-    let theme = *Theme::of(snapshot.theme);
+    let theme = page::theme(snapshot);
     page::body(ui, |ui| {
         page::title(ui, Msg::DataTitle.bytes(lang));
         page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
             page::caption(ui, Msg::CapTable.bytes(lang), &theme);
-            ui.custom(
+            paint(
+                ui,
                 Style::new()
                     .width(CONTENT_W)
                     .height(TABLE_H)
                     .tag(table::TAG),
-                move |canvas, rect, screen| {
-                    let theme = *Theme::of(screen.theme);
+                move |canvas, rect, theme| {
                     if let Some(row) = w.table {
                         let top = rect.y
                             + i32::from(table::HEADER_H)
@@ -304,18 +289,18 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                         headers: CELLS,
                         rows: ROWS,
                     }
-                    .draw(canvas, rect, &theme);
+                    .draw(canvas, rect, theme);
                 },
             );
             page::caption(ui, Msg::CapChart.bytes(lang), &theme);
-            ui.custom(
+            paint(
+                ui,
                 Style::new()
                     .width(CONTENT_W)
                     .height(CHART_H)
                     .tag(chart::TAG),
-                move |canvas, rect, screen| {
-                    let theme = *Theme::of(screen.theme);
-                    chart::draw(canvas, rect, &BARS, &theme);
+                move |canvas, rect, theme| {
+                    chart::draw(canvas, rect, &BARS, theme);
                     if let Some(column) = w.bar {
                         let count = i32::try_from(BARS.len()).unwrap_or(1).max(1);
                         let slot_w = rect.w / count;
@@ -331,14 +316,14 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 },
             );
             page::caption(ui, Msg::CapGauge.bytes(lang), &theme);
-            ui.custom(
+            paint(
+                ui,
                 Style::new()
                     .width(CONTENT_W)
                     .height(GAUGE_H)
                     .tag(gauge::TAG),
-                move |canvas, rect, screen| {
-                    let theme = *Theme::of(screen.theme);
-                    gauge::draw(canvas, rect, w.gauge, &theme);
+                move |canvas, rect, theme| {
+                    gauge::draw(canvas, rect, w.gauge, theme);
                     let mut buf = [0u8; 6];
                     let text = format_u16(u16::from(w.gauge), &mut buf);
                     let width = canvas.measure(text) as i32;
@@ -351,13 +336,14 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 },
             );
             page::caption(ui, Msg::CapSwipe.bytes(lang), &theme);
-            ui.custom(
+            paint(
+                ui,
                 Style::new()
                     .width(CONTENT_W)
                     .height(page::TOUCH)
                     .tag(Action::Swipe.tag())
                     .slide(),
-                move |canvas, rect, screen| {
+                move |canvas, rect, theme| {
                     SwipeAction {
                         title: Msg::Row.bytes(lang),
                         detail: Msg::Detail.bytes(lang),
@@ -369,7 +355,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                         rect,
                         w.reveal,
                         Msg::Delete.bytes(lang),
-                        Theme::of(screen.theme),
+                        theme,
                     );
                 },
             );
@@ -410,58 +396,46 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
             page::reading(ui, Msg::SortBy.bytes(lang), sheet_row(w.sheet, lang));
         });
     });
-    let menu_style = if w.menu_open {
-        Style::new()
-            .at(OVERLAY)
-            .z_index(10)
-            .tag(Action::MenuCard.tag())
-    } else {
-        Style::new().at(OVERLAY)
-    };
-    ui.custom(menu_style, move |canvas, rect, screen| {
-        if w.menu_open {
+    page::overlay(
+        ui,
+        w.menu_open,
+        10,
+        Action::MenuCard.tag(),
+        move |canvas, rect, theme| {
             PopupMenu {
                 items: MENU_ITEMS.map(|item| item.bytes(lang)),
                 selected: w.menu,
             }
-            .draw(canvas, rect, w.menu_anchor, Theme::of(screen.theme));
-        }
-    });
-    let sheet_style = if w.sheet_open {
-        Style::new()
-            .at(OVERLAY)
-            .z_index(20)
-            .tag(Action::SheetCard.tag())
-    } else {
-        Style::new().at(OVERLAY)
-    };
-    ui.custom(sheet_style, move |canvas, rect, screen| {
-        if w.sheet_open {
+            .draw(canvas, rect, w.menu_anchor, theme);
+        },
+    );
+    page::overlay(
+        ui,
+        w.sheet_open,
+        20,
+        Action::SheetCard.tag(),
+        move |canvas, rect, theme| {
             Sheet {
                 title: Msg::SortBy.bytes(lang),
                 rows: SHEET_ROWS.map(|row| row.bytes(lang)),
                 selected: w.sheet,
             }
-            .draw(canvas, rect, SheetEdge::Bottom, Theme::of(screen.theme));
-        }
-    });
-    let dialog_style = if w.dialog {
-        Style::new()
-            .at(OVERLAY)
-            .z_index(30)
-            .tag(Action::DialogCard.tag())
-    } else {
-        Style::new().at(OVERLAY)
-    };
-    ui.custom(dialog_style, move |canvas, rect, screen| {
-        if w.dialog {
+            .draw(canvas, rect, SheetEdge::Bottom, theme);
+        },
+    );
+    page::overlay(
+        ui,
+        w.dialog,
+        30,
+        Action::DialogCard.tag(),
+        move |canvas, rect, theme| {
             dialog::Dialog {
                 title: Msg::Confirm.bytes(lang),
                 body: Msg::DialogBody.bytes(lang),
                 ok: Msg::Ok.bytes(lang),
                 cancel: Msg::Cancel.bytes(lang),
             }
-            .draw(canvas, rect, Theme::of(screen.theme));
-        }
-    });
+            .draw(canvas, rect, theme);
+        },
+    );
 }

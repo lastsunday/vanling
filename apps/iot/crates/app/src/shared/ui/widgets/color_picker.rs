@@ -11,6 +11,8 @@ use crate::shared::ui::tag::Slot;
 use crate::shared::ui::target::Target;
 use crate::shared::ui::theme::Theme;
 
+use super::paint_state;
+
 pub const SQUARE: i16 = 132;
 pub const STRIP: i16 = 16;
 pub const SWATCH: i16 = 44;
@@ -39,11 +41,12 @@ impl Widget for Swatch {
         let state = (u32::from(self.picker.hue) << 16)
             | (u32::from(self.picker.sat) << 8)
             | u32::from(self.picker.val);
-        ui.custom_state(
+        paint_state(
+            ui,
             Style::new().width(WIDTH).height(HEIGHT).tag(self.tag),
             state,
-            move |canvas, rect, screen| {
-                draw(canvas, rect, self.picker, Theme::of(screen.theme));
+            move |canvas, rect, theme| {
+                draw(canvas, rect, self.picker, theme);
             },
         )
     }

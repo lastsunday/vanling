@@ -4,7 +4,6 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, Style, Ui};
 
 use crate::services::gesture;
@@ -16,10 +15,9 @@ use crate::shared::snapshot::{AdvancedSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::target::Target;
-use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{
     Accordion, AppBar, Carousel, CarouselState, NavigationBar, Pager, PagerCard, PagerState,
-    Segmented, Stepper, Switch, Tabs, carousel, dots, pager,
+    Segmented, Stepper, Switch, Tabs, carousel, dots, pager, paint,
 };
 
 use super::PageBody;
@@ -157,30 +155,9 @@ impl AdvancedBody {
     }
 }
 
-impl AdvancedBody {
-    fn handle(&mut self, intent: GestureIntent) {
-        match intent {
-            GestureIntent::Tap { tag, value } => self.tap_tag(tag, value),
-            GestureIntent::Slide { tag, dx, .. } if tag == pager::TAG => self.pager.slide(dx),
-            GestureIntent::SlideEnd { tag, dx, .. } if tag == pager::TAG => self.pager.release(dx),
-            GestureIntent::Slide { tag, dx, .. } if tag == carousel::TAG => {
-                self.carousel.slide(dx);
-            }
-            GestureIntent::SlideEnd { tag, dx, .. } if tag == carousel::TAG => {
-                self.carousel.release(dx);
-            }
-            _ => {}
-        }
-    }
-}
-
 impl GestureSource for AdvancedBody {
     fn fresh(&self, op: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        let InputEvent::Gesture(GestureEvent::Tap { x, y, .. }) = op.event else {
-            return None;
-        };
-        let (x, y) = (i32::from(x), i32::from(y));
-        let hit = target.hit()?;
+        let (hit, x, y) = gesture::tap_point(target, op)?;
         let (tag, value) = match hit.tag {
             dots::TAG => dots::dot_at(hit.rect, PAGER_COUNT, x, y)
                 .map(|index| (pager::CARD, u16::from(index)))?,
@@ -199,12 +176,19 @@ impl GestureSource for AdvancedBody {
 }
 
 impl PageBody for AdvancedBody {
-    fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        gesture::sample(self, input, target)
-    }
-
     fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
-        self.handle(intent);
+        match intent {
+            GestureIntent::Tap { tag, value } => self.tap_tag(tag, value),
+            GestureIntent::Slide { tag, dx, .. } if tag == pager::TAG => self.pager.slide(dx),
+            GestureIntent::SlideEnd { tag, dx, .. } if tag == pager::TAG => self.pager.release(dx),
+            GestureIntent::Slide { tag, dx, .. } if tag == carousel::TAG => {
+                self.carousel.slide(dx);
+            }
+            GestureIntent::SlideEnd { tag, dx, .. } if tag == carousel::TAG => {
+                self.carousel.release(dx);
+            }
+            _ => {}
+        }
         None
     }
 
@@ -238,7 +222,7 @@ impl PageBody for AdvancedBody {
 fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let lang = snapshot.lang;
     let w = snapshot.pages.advanced;
-    let theme = *Theme::of(snapshot.theme);
+    let theme = page::theme(snapshot);
     let pager_cards = cards(lang);
     let carousel_cards = cards(lang);
     page::body(ui, |ui| {
@@ -273,28 +257,30 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 w.tab,
             ));
             page::caption(ui, Msg::CapPager.bytes(lang), &theme);
-            ui.custom(
+            paint(
+                ui,
                 Style::new()
                     .width(CONTENT_W)
                     .height(PAGER_H)
                     .tag(pager::TAG)
                     .slide(),
-                move |canvas, rect, screen| {
+                move |canvas, rect, theme| {
                     Pager {
                         cards: &pager_cards,
                         index: w.pager,
                         drag: w.drag,
                     }
-                    .draw(canvas, rect, Theme::of(screen.theme));
+                    .draw(canvas, rect, theme);
                 },
             );
-            ui.custom(
+            paint(
+                ui,
                 Style::new()
                     .width(CONTENT_W)
                     .height(page::TOUCH)
                     .tag(dots::TAG),
-                move |canvas, rect, screen| {
-                    dots::draw(canvas, rect, PAGER_COUNT, w.pager, Theme::of(screen.theme));
+                move |canvas, rect, theme| {
+                    dots::draw(canvas, rect, PAGER_COUNT, w.pager, theme);
                 },
             );
 
@@ -303,13 +289,14 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 page::caption(ui, Msg::Auto.bytes(lang), &theme);
                 ui.add(Switch::new(w.autoplay).tag(Action::Auto.tag()));
             });
-            ui.custom(
+            paint(
+                ui,
                 Style::new()
                     .width(CONTENT_W)
                     .height(CAROUSEL_H)
                     .tag(carousel::TAG)
                     .slide(),
-                move |canvas, rect, screen| {
+                move |canvas, rect, theme| {
                     Carousel {
                         cards: &carousel_cards,
                         index: w.carousel,
@@ -317,7 +304,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                         progress: w.progress,
                         running: w.autoplay,
                     }
-                    .draw(canvas, rect, Theme::of(screen.theme));
+                    .draw(canvas, rect, theme);
                 },
             );
 

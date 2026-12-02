@@ -16,6 +16,7 @@ use crate::shared::intent::{BusinessIntent, InputIntent, LinkIntent};
 use crate::shared::model::{Command, DeviceState, Effects, NetworkView};
 use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::snapshot::PageSnapshot;
+use crate::shared::ui::widgets::paint;
 
 /// The page owns the one edit session the link never writes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -73,7 +74,8 @@ impl super::LocalPage for NetworkPage {
         ui.stack(
             Style::new().size(PANEL_COLUMNS as i16, CONTENT_BOTTOM as i16),
             |ui| {
-                ui.custom(
+                paint(
+                    ui,
                     Style::new()
                         .absolute()
                         .left(0)
@@ -96,7 +98,8 @@ impl super::LocalPage for NetworkPage {
                     } else {
                         shape::TOOLBAR_TOP
                     };
-                    ui.custom(
+                    paint(
+                        ui,
                         Style::new()
                             .absolute()
                             .left(0)
@@ -107,7 +110,8 @@ impl super::LocalPage for NetworkPage {
                 }
 
                 if shape::Band::Controls.showing(draft, link) {
-                    ui.custom(
+                    paint(
+                        ui,
                         Style::new()
                             .absolute()
                             .left(0)
@@ -118,7 +122,8 @@ impl super::LocalPage for NetworkPage {
                 }
 
                 if shape::Band::Overlay.showing(draft, link) {
-                    ui.custom(
+                    paint(
+                        ui,
                         Style::new()
                             .absolute()
                             .left(0)

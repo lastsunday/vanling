@@ -153,8 +153,13 @@ pub trait PageBody {
     fn publish(&self, _pages: &mut PageSnapshot) {}
 
     /// The page's layers' first claim on one input, before the scroll box takes what it wants.
-    fn claim(&self, _input: &InputIntent, _target: &Target) -> Option<GestureIntent> {
-        None
+    /// One source is the common case; a page that layers more overrides this with
+    /// [`gesture::sample_layers`].
+    fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent>
+    where
+        Self: GestureSource + Sized,
+    {
+        gesture::sample(self, input, target)
     }
 
     /// What the page makes of the intent the scroll box left it.

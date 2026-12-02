@@ -7,7 +7,6 @@ mod tests;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::{Layout, Style, Ui};
 
-use crate::services::gesture;
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::DeviceState;
@@ -16,7 +15,6 @@ use crate::shared::snapshot::{FeedbackSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::source::GestureSource;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::target::Target;
-use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::{Banner, Button, LoadingOverlay, Skeleton, Toast};
 
 use super::PageBody;
@@ -84,10 +82,6 @@ impl GestureSource for FeedbackBody {
 }
 
 impl PageBody for FeedbackBody {
-    fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        gesture::sample(self, input, target)
-    }
-
     fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
         if let GestureIntent::Tap { tag, .. } = intent
             && let Some(action) = Action::from_tag(tag)
@@ -111,7 +105,7 @@ impl PageBody for FeedbackBody {
 fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let lang = snapshot.lang;
     let w = snapshot.pages.feedback;
-    let theme = *Theme::of(snapshot.theme);
+    let theme = page::theme(snapshot);
     page::body(ui, |ui| {
         let fg = ui.color(theme.foreground);
         let muted = ui.color(theme.muted);

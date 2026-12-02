@@ -3,6 +3,7 @@ use crate::services::LocalPage;
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
 use alloc::vec::Vec;
+use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
 use iot_core::ui::{Layout, PX};
 
@@ -20,7 +21,7 @@ fn tap_tag(page: &mut AdvancedPage, tag: u16) {
 
 fn tap_value(page: &mut AdvancedPage, tag: u16, value: u16) {
     page.remeasure(&layout(page));
-    page.handle(GestureIntent::Tap { tag, value });
+    page.handle(GestureIntent::Tap { tag, value }, &DeviceState::default());
 }
 
 #[test]
@@ -235,7 +236,7 @@ fn a_slide_turns_the_pager_by_its_release_travel() {
         },
     ] {
         page.remeasure(&layout);
-        page.handle(intent);
+        page.handle(intent, &DeviceState::default());
     }
     assert_eq!(page.pager.index(), 2, "a left drag advances one card");
     assert_eq!(page.pager.drag(), 0, "the release snaps");
@@ -320,7 +321,7 @@ fn a_swipe_turns_the_carousel_and_restarts_its_dwell() {
         },
     ] {
         page.remeasure(&layout);
-        page.handle(intent);
+        page.handle(intent, &DeviceState::default());
     }
     assert_eq!(page.carousel.index(), 2, "a left drag advances one card");
     assert_eq!(page.carousel.drag(), 0, "the release snaps");

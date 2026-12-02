@@ -13,7 +13,7 @@ fn layout(page: &RecordsPage) -> Layout {
 
 fn tap(page: &mut RecordsPage, tag: u16, value: u16) {
     page.remeasure(&layout(page));
-    page.handle(GestureIntent::Tap { tag, value });
+    page.handle(GestureIntent::Tap { tag, value }, &DeviceState::default());
 }
 
 fn send(page: &mut RecordsPage, event: GestureEvent) {

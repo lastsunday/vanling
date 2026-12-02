@@ -14,6 +14,7 @@ use crate::shared::intent::{BusinessIntent, InputIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page;
 use crate::shared::snapshot::FrameSnapshot;
+use crate::shared::ui::widgets::paint;
 
 /// The dial's box in the page's bottom-right corner.
 const DIAL: i16 = 96;
@@ -57,7 +58,8 @@ impl super::LocalPage for AttitudePage {
                         counters(ui, snapshot, 7, MOTION_SEMANTIC_ROWS);
                     });
                 });
-                ui.custom(
+                paint(
+                    ui,
                     Style::new()
                         .absolute()
                         .right(page::MARGIN)
