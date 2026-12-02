@@ -60,6 +60,7 @@ pub use self::badge::{Badge, Tone, Variant};
 pub use self::banner::Banner;
 pub use self::button::Button;
 pub use self::carousel::{Carousel, CarouselState};
+pub use self::chart::Chart;
 pub use self::chip::Chip;
 pub use self::color_picker::{Picker, Sample};
 pub use self::dialog::{Dialog, action_at as dialog_action_at};
@@ -68,6 +69,7 @@ pub use self::empty_state::{EmptyState, Tone as EmptyTone};
 pub use self::field::{Select, TextField};
 pub use self::filter_chips::FilterChips;
 pub use self::form::FormField;
+pub use self::gauge::Gauge;
 pub use self::heatmap::Heatmap;
 pub use self::icon_button::IconButton;
 pub use self::indicator::Indicator;
@@ -77,6 +79,7 @@ pub use self::loading_overlay::LoadingOverlay;
 pub use self::navigation_bar::NavigationBar;
 pub use self::number_field::NumberField;
 pub use self::page_indicator as dots;
+pub use self::page_indicator::PageIndicator;
 pub use self::pager::{Card as PagerCard, Pager, PagerState};
 pub use self::popup_menu::PopupMenu;
 pub use self::progress::ProgressBar;
@@ -88,7 +91,7 @@ pub use self::skeleton::Skeleton;
 pub use self::slider::Slider;
 pub use self::spinner::Spinner;
 pub use self::stepper::Stepper;
-pub use self::swipe_action::{REVEAL_MAX, Reveal, SwipeAction};
+pub use self::swipe_action::{REVEAL_MAX, Reveal, SwipeAction, SwipeRow};
 pub use self::table::Table;
 pub use self::tabs::Tabs;
 pub use self::timeline::{Entry as TimelineEntry, Timeline};
@@ -98,9 +101,32 @@ pub use self::tooltip::Tooltip;
 pub use self::tree_view::{Row as TreeRow, TreeView};
 pub use self::wheel::{Labels, WheelState, WheelViewData};
 
+use iot_core::ui::panel;
 use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui};
 
 use crate::shared::ui::theme::Theme;
+
+/// The full panel a modal layer covers.
+pub const OVERLAY: Rect = Rect::new(
+    0,
+    0,
+    panel::PANEL_COLUMNS as i32,
+    panel::CONTENT_BOTTOM as i32,
+);
+
+/// A modal layer's style: its tag and role apply only while it is up, so a closed overlay is
+/// a backdrop that answers no hit.
+pub fn layer(open: bool, z: u8, tag: u16, role: u16, a: u16, b: u16) -> Style {
+    if open {
+        Style::new()
+            .at(OVERLAY)
+            .z_index(z)
+            .tag(tag)
+            .interact(role, a, b)
+    } else {
+        Style::new().at(OVERLAY)
+    }
+}
 
 /// A self-painted leaf that reads the frame's palette: [`Ui::custom`] with the lookup done
 /// once, so no page writes `Theme::of` inside a painter.

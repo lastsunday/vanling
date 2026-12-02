@@ -1,17 +1,17 @@
 //! The page's input stage, read from the frame: the tree says which control a finger reached
 //! and what it offers, so no page keeps a list of sources. A held finger stays with the
-//! control it landed on.
+//! control it landed on. Each role's geometry lives in the component that declared it.
 
 use iot_core::drivers::input::{GestureEvent, InputEvent};
-use iot_core::ui::{Hit, Rect};
+use iot_core::ui::Hit;
 
-use crate::shared::intent::{GestureIntent, InputIntent, Layer};
-use crate::shared::model::MonthDay;
+use crate::shared::intent::{GestureIntent, InputIntent};
+use crate::shared::ui::input::tap;
 use crate::shared::ui::keyboard;
 use crate::shared::ui::role;
 use crate::shared::ui::target::Target;
 use crate::shared::ui::widgets::{
-    calendar, carousel, chart, date_picker, dialog, dots, heatmap, keypad, pager, picker,
+    calendar, carousel, chart, color_picker, dialog, dots, heatmap, keypad, pager, picker,
     popup_menu, rating, reorderable_list, sheet, table, timeline, tree_view, wheel,
 };
 
@@ -34,325 +34,44 @@ pub fn claim(op: &InputIntent, target: &Target) -> Option<GestureIntent> {
     None
 }
 
+type Resolver = fn(Hit, &GestureEvent) -> Option<GestureIntent>;
+
+/// The one manifest: a role names the component that reads it. Zero is a plain tag.
+fn resolver(role: u16) -> Option<Resolver> {
+    Some(match role {
+        role::TABLE => table::resolve,
+        role::TIMELINE => timeline::resolve,
+        role::TREE => tree_view::resolve,
+        role::CHART => chart::resolve,
+        role::CALENDAR => calendar::resolve,
+        role::RATING => rating::resolve,
+        role::DOTS => dots::resolve,
+        role::HEATMAP => heatmap::resolve,
+        role::KEYPAD => keypad::Keypad::resolve,
+        role::KEYBOARD => keyboard::resolve,
+        role::WHEEL => wheel::resolve,
+        role::POINT => color_picker::resolve,
+        role::HANDLE => reorderable_list::resolve,
+        role::MENU => popup_menu::resolve,
+        role::SHEET => sheet::resolve,
+        role::DIALOG => dialog::resolve,
+        role::PICKER_DATE | role::PICKER_TIME | role::PICKER_MONTH => picker::resolve,
+        role::PAGER => pager::resolve,
+        role::CAROUSEL => carousel::resolve,
+        _ => return None,
+    })
+}
+
 fn resolve(hit: Hit, event: &InputEvent) -> Option<GestureIntent> {
     let InputEvent::Gesture(gesture) = event else {
         return None;
     };
-    let tag = hit.tag;
-    let y = |value: u16| i16::try_from(value).unwrap_or(i16::MAX);
-    match hit.interaction.role {
-        role::TABLE => tap(gesture, |x, y| {
-            let row = table::row_at(hit.rect, x, y)?;
-            (usize::from(row) < usize::from(hit.interaction.a)).then_some(row)
-        })
-        .map(|value| GestureIntent::Tap {
-            tag,
-            value: u16::from(value),
+    match resolver(hit.interaction.role) {
+        Some(read) => read(hit, gesture),
+        None => tap(gesture, |_, _| Some(())).map(|()| GestureIntent::Tap {
+            tag: hit.tag,
+            value: 0,
         }),
-        role::TIMELINE => tap(gesture, |x, y| {
-            timeline::row_at(hit.rect, usize::from(hit.interaction.a), x, y)
-        })
-        .map(|value| GestureIntent::Tap {
-            tag,
-            value: u16::from(value),
-        }),
-        role::TREE => tap(gesture, |x, y| {
-            tree_view::row_at(hit.rect, usize::from(hit.interaction.a), x, y)
-        })
-        .map(|value| GestureIntent::Tap {
-            tag,
-            value: u16::from(value),
-        }),
-        role::CHART => tap(gesture, |x, y| {
-            chart::column_at(hit.rect, usize::from(hit.interaction.a), x, y)
-        })
-        .map(|value| GestureIntent::Tap {
-            tag,
-            value: u16::from(value),
-        }),
-        role::CALENDAR => tap(gesture, |x, y| calendar_day(hit, x, y))
-            .map(|value| GestureIntent::Tap { tag, value }),
-        role::RATING => tap(gesture, |x, y| {
-            rating::star_at(hit.rect, hit.interaction.a as u8, x, y)
-        })
-        .map(|value| GestureIntent::Tap {
-            tag,
-            value: u16::from(value),
-        }),
-        role::DOTS => tap(gesture, |x, y| {
-            dots::dot_at(hit.rect, hit.interaction.a as u8, x, y)
-        })
-        .map(|value| GestureIntent::Tap {
-            tag: pager::CARD,
-            value: u16::from(value),
-        }),
-        role::HEATMAP => tap(gesture, |x, y| heatmap::cell_at(hit.rect, x, y))
-            .map(|value| GestureIntent::Tap { tag, value }),
-        role::KEYPAD => tap(gesture, |x, y| keypad::Keypad::key_at(hit.rect, x, y))
-            .map(|cell| GestureIntent::Pad { cell }),
-        role::KEYBOARD => tap(gesture, |x, y| {
-            keyboard::key_at(hit.rect, x, y, Layer::from_code(hit.interaction.a))
-        })
-        .map(|key| GestureIntent::Key {
-            key,
-            at_ms: at_ms(gesture),
-        }),
-        role::WHEEL => wheel_intent(hit, gesture, y),
-        role::POINT => point_intent(hit, gesture),
-        role::HANDLE => handle_intent(hit, gesture),
-        role::MENU => menu_intent(hit, gesture),
-        role::SHEET => sheet_intent(hit, gesture),
-        role::DIALOG => tap(gesture, |x, y| Some(dialog::tap(hit.rect, x, y)))
-            .map(|(tag, value)| GestureIntent::Tap { tag, value }),
-        role::PICKER_DATE | role::PICKER_TIME | role::PICKER_MONTH => {
-            picker_intent(hit, gesture, y)
-        }
-        role::PAGER => tap(gesture, |x, y| {
-            pager::page_at(
-                hit.rect,
-                hit.interaction.a as u8,
-                hit.interaction.b as u8,
-                x,
-                y,
-            )
-        })
-        .map(|card| GestureIntent::Tap {
-            tag: pager::CARD,
-            value: u16::from(card),
-        }),
-        role::CAROUSEL => tap(gesture, |x, y| {
-            pager::page_at(
-                carousel::body(hit.rect),
-                hit.interaction.a as u8,
-                hit.interaction.b as u8,
-                x,
-                y,
-            )
-        })
-        .map(|card| GestureIntent::Tap {
-            tag: carousel::CARD,
-            value: u16::from(card),
-        }),
-        _ => tap(gesture, |_, _| Some(())).map(|()| GestureIntent::Tap { tag, value: 0 }),
-    }
-}
-
-fn tap<T>(gesture: &GestureEvent, read: impl FnOnce(i32, i32) -> Option<T>) -> Option<T> {
-    let GestureEvent::Tap { x, y, .. } = gesture else {
-        return None;
-    };
-    read(i32::from(*x), i32::from(*y))
-}
-
-fn at_ms(gesture: &GestureEvent) -> u32 {
-    match gesture {
-        GestureEvent::Tap { at_ms, .. }
-        | GestureEvent::Drag { at_ms, .. }
-        | GestureEvent::Swipe { at_ms, .. } => *at_ms,
-        _ => 0,
-    }
-}
-
-fn calendar_day(hit: Hit, x: i32, y: i32) -> Option<u16> {
-    calendar::day_at(hit.rect, hit.interaction.a, hit.interaction.b as u8, x, y).map(u16::from)
-}
-
-fn wheel_intent(hit: Hit, gesture: &GestureEvent, y: impl Fn(u16) -> i16) -> Option<GestureIntent> {
-    match gesture {
-        GestureEvent::Press { id, x, y: at, .. } => {
-            let columns = u8::try_from(hit.interaction.a).unwrap_or(1).max(1);
-            let column = wheel::column_at(hit.rect, columns, i32::from(*x), i32::from(*at))?;
-            Some(GestureIntent::Wheel {
-                id: *id,
-                column,
-                y: y(*at),
-                at_ms: 0,
-                rect: hit.rect,
-            })
-        }
-        GestureEvent::Drag {
-            id, y: at, at_ms, ..
-        } => Some(GestureIntent::Wheel {
-            id: *id,
-            column: 0,
-            y: y(*at),
-            at_ms: *at_ms,
-            rect: hit.rect,
-        }),
-        GestureEvent::Tap {
-            id, y: at, at_ms, ..
-        } => Some(GestureIntent::WheelEnd {
-            id: *id,
-            y: y(*at),
-            at_ms: *at_ms,
-            rect: hit.rect,
-        }),
-        GestureEvent::Swipe {
-            id, end_y, at_ms, ..
-        } => Some(GestureIntent::WheelEnd {
-            id: *id,
-            y: y(*end_y),
-            at_ms: *at_ms,
-            rect: hit.rect,
-        }),
-        _ => None,
-    }
-}
-
-fn point_intent(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
-    let tag = hit.tag;
-    match gesture {
-        GestureEvent::Press { id, x, y, .. } | GestureEvent::Drag { id, x, y, .. } => {
-            Some(GestureIntent::Point {
-                id: *id,
-                tag,
-                x: *x,
-                y: *y,
-                rect: hit.rect,
-            })
-        }
-        GestureEvent::Tap { .. } | GestureEvent::Swipe { .. } | GestureEvent::LongPress { .. } => {
-            Some(GestureIntent::Tap { tag, value: 0 })
-        }
-        _ => None,
-    }
-}
-
-fn handle_intent(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
-    let tag = hit.tag;
-    match gesture {
-        GestureEvent::Press { id, x, y } => {
-            let row = reorderable_list::handle_at(
-                hit.rect,
-                usize::from(hit.interaction.a),
-                i32::from(*x),
-                i32::from(*y),
-            )?;
-            Some(GestureIntent::Press {
-                id: *id,
-                tag,
-                value: u16::from(row),
-                x: *x,
-                y: *y,
-            })
-        }
-        GestureEvent::Drag { id, x, y, at_ms } => Some(GestureIntent::Drag {
-            id: *id,
-            tag,
-            x: *x,
-            y: *y,
-            at_ms: *at_ms,
-        }),
-        GestureEvent::Tap { .. } | GestureEvent::Swipe { .. } | GestureEvent::LongPress { .. } => {
-            Some(GestureIntent::Tap { tag, value: 0 })
-        }
-        _ => None,
-    }
-}
-
-fn menu_intent(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
-    tap(gesture, |x, y| {
-        let card = popup_menu::card(hit.rect, hit.interaction.b as i16);
-        Some(popup_menu::tap(card, x, y).unwrap_or((hit.interaction.a, 0)))
-    })
-    .map(|(tag, value)| GestureIntent::Tap { tag, value })
-}
-
-fn sheet_intent(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
-    let edge = if hit.interaction.b == 1 {
-        sheet::Edge::Left
-    } else {
-        sheet::Edge::Bottom
-    };
-    tap(gesture, |x, y| {
-        let card = sheet::card(hit.rect, edge);
-        Some(sheet::tap(card, x, y).unwrap_or((hit.interaction.a, 0)))
-    })
-    .map(|(tag, value)| GestureIntent::Tap { tag, value })
-}
-
-fn picker_intent(
-    hit: Hit,
-    gesture: &GestureEvent,
-    y: impl Fn(u16) -> i16,
-) -> Option<GestureIntent> {
-    let body = picker::frame(hit.rect).body;
-    match gesture {
-        GestureEvent::Press { id, x, y: at, .. } => {
-            let columns = match hit.interaction.role {
-                role::PICKER_DATE => 3,
-                role::PICKER_TIME => hit.interaction.a as u8,
-                _ => return None,
-            };
-            let column = wheel::column_at(body, columns, i32::from(*x), i32::from(*at))?;
-            Some(GestureIntent::Wheel {
-                id: *id,
-                column,
-                y: y(*at),
-                at_ms: 0,
-                rect: body,
-            })
-        }
-        GestureEvent::Drag {
-            id, y: at, at_ms, ..
-        } => Some(GestureIntent::Wheel {
-            id: *id,
-            column: 0,
-            y: y(*at),
-            at_ms: *at_ms,
-            rect: body,
-        }),
-        GestureEvent::Tap { id, x, y: at, .. } => {
-            if hit.interaction.role != role::PICKER_MONTH
-                && body.contains(i32::from(*x), i32::from(*at))
-            {
-                return Some(GestureIntent::WheelEnd {
-                    id: *id,
-                    y: y(*at),
-                    at_ms: at_ms(gesture),
-                    rect: body,
-                });
-            }
-            let (tag, value) = picker_tap(hit, body, i32::from(*x), i32::from(*at))?;
-            Some(GestureIntent::Tap { tag, value })
-        }
-        GestureEvent::Swipe {
-            id, end_y, at_ms, ..
-        } => Some(GestureIntent::WheelEnd {
-            id: *id,
-            y: y(*end_y),
-            at_ms: *at_ms,
-            rect: body,
-        }),
-        _ => None,
-    }
-}
-
-fn picker_tap(hit: Hit, body: Rect, x: i32, y: i32) -> Option<(u16, u16)> {
-    if hit.interaction.role == role::PICKER_MONTH {
-        let month = MonthDay {
-            year: hit.interaction.a,
-            month: hit.interaction.b as u8,
-            day: 0,
-        };
-        if let Some(day) = date_picker::day_at(body, month, x, y) {
-            return Some((picker::DAY, u16::from(day)));
-        }
-        if let Some(direction) = date_picker::nav_at(body, x, y) {
-            return Some((
-                if direction < 0 {
-                    picker::PREV
-                } else {
-                    picker::NEXT
-                },
-                0,
-            ));
-        }
-    }
-    match picker::action_at(hit.rect, x, y) {
-        Some(true) => Some((picker::OK, 0)),
-        Some(false) => Some((picker::CANCEL, 0)),
-        None => None,
     }
 }
 
@@ -361,7 +80,7 @@ mod tests {
     use super::*;
     use crate::shared::ui::role;
     use crate::shared::ui::target::Target;
-    use iot_core::ui::{Style, Ui};
+    use iot_core::ui::{Rect, Style, Ui};
 
     fn frame(style: Style) -> iot_core::ui::Layout {
         let mut ui = crate::shared::surface::headless();

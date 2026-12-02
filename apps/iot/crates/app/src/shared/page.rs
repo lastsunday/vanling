@@ -1,14 +1,13 @@
 //! The page's furniture: margins, line rhythm, title, scrolling body, and the reading row.
 
 use iot_core::ui::panel;
-use iot_core::ui::{Canvas, Length, NodeId, Rect, ScrollId, Style, Ui};
+use iot_core::ui::{Length, NodeId, ScrollId, Style, Ui};
 
 use crate::shared::snapshot::{FrameSnapshot, ScrollAreaViewData};
 use crate::shared::ui::keyboard;
-use crate::shared::ui::role;
 use crate::shared::ui::scroll::{BAR, MIN_THUMB, thumb};
 use crate::shared::ui::theme::Theme;
-use crate::shared::ui::widgets::{self, Divider};
+use crate::shared::ui::widgets::Divider;
 
 pub const MARGIN: i16 = panel::MARGIN as i16;
 pub const LINE: i16 = panel::LINE as i16;
@@ -20,13 +19,7 @@ pub const CONTENT_W: i16 = panel::PANEL_COLUMNS as i16 - MARGIN - 2 * BAR;
 
 const _: () = assert!(CONTENT_W + 2 * BAR + MARGIN == panel::PANEL_COLUMNS as i16);
 
-/// The full panel a modal layer covers.
-pub const OVERLAY: Rect = Rect::new(
-    0,
-    0,
-    panel::PANEL_COLUMNS as i32,
-    panel::CONTENT_BOTTOM as i32,
-);
+pub use crate::shared::ui::widgets::OVERLAY;
 
 /// The label slot of a reading line, in pixels and in ASCII cells.
 pub const LABEL: i16 = 24;
@@ -95,55 +88,20 @@ pub fn scroller(ui: &mut Ui<'_, '_>, view: ScrollAreaViewData, body: impl FnOnce
     });
 }
 
-/// The field being typed into and the keyboard under it. `None` when the field is not focused;
-/// otherwise the keyboard's node, so a page that needs it can hand it back.
+/// The field being typed into and the keyboard under it; `true` when the keyboard is up, so a
+/// page can leave the rest of its body out.
 pub fn typing<'s>(
     ui: &mut Ui<'_, 's>,
     focus: bool,
     field: impl FnOnce(&mut Ui<'_, '_>),
     text: keyboard::Text<{ keyboard::FIELD_BYTES }>,
-) -> Option<NodeId> {
+) -> bool {
     if !focus {
-        return None;
+        return false;
     }
     field(ui);
-    Some(widgets::paint(
-        ui,
-        Style::new()
-            .width(CONTENT_W)
-            .height(keyboard::H)
-            .tag(keyboard::TAG)
-            .interact(role::KEYBOARD, text.layer().code(), 0)
-            .z_index(10),
-        move |canvas, rect, theme| keyboard::draw(canvas, rect, text, theme),
-    ))
-}
-
-/// A modal layer over the whole panel. Its tag, role and z order apply only while it is up, so
-/// a closed overlay is a backdrop that answers no hit. `acts` is the role and its two
-/// parameters, the same tuple a widget would put on the node.
-pub fn overlay<'s>(
-    ui: &mut Ui<'_, 's>,
-    open: bool,
-    z: u8,
-    tag: u16,
-    acts: (u16, u16, u16),
-    draw: impl for<'c> Fn(&mut Canvas<'c>, Rect, &'static Theme) + 's,
-) -> NodeId {
-    let style = if open {
-        Style::new()
-            .at(OVERLAY)
-            .z_index(z)
-            .tag(tag)
-            .interact(acts.0, acts.1, acts.2)
-    } else {
-        Style::new().at(OVERLAY)
-    };
-    widgets::paint(ui, style, move |canvas, rect, theme| {
-        if open {
-            draw(canvas, rect, theme);
-        }
-    })
+    ui.add(keyboard::Keyboard::new(text).width(CONTENT_W).z(10));
+    true
 }
 
 /// The frame's palette, looked up once per declaration.

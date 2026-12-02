@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Layout, NodeId, Style, Ui};
+use iot_core::ui::{Layout, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GestureIntent, WidgetsAction};
@@ -19,7 +19,7 @@ use crate::shared::ui::tag::Tag;
 use crate::shared::ui::theme::ButtonKind;
 use crate::shared::ui::widgets::{
     Avatar, Badge, Button, Checkbox, Chip, IconButton, Indicator, ListTile, ProgressBar, Radio,
-    Select, Slider, Spinner, Switch, TextField, Tone, Tooltip, Variant, paint, slider,
+    Select, Slider, Spinner, Switch, TextField, Tone, Tooltip, Variant, slider,
 };
 
 use super::PageBody;
@@ -29,7 +29,6 @@ const GAP: i16 = 6;
 const BUTTON: i16 = (CONTENT_W - 2 * GAP) / 3;
 /// Wide enough for `OUTLINED` at 14 px and fixed, so the row holds its shape in either language.
 const CHIP: i16 = 76;
-const TILE_H: i16 = 2 * iot_core::ui::panel::ROW_PITCH as i16;
 
 const SEL_FILLED: u8 = 1 << 0;
 const SEL_OUTLINED: u8 = 1 << 1;
@@ -150,7 +149,7 @@ impl PageBody for WidgetsBody {
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-        let _ = declare(snapshot, ui);
+        declare(snapshot, ui);
     }
 
     fn tick(&mut self, step_ms: u16) {
@@ -170,11 +169,10 @@ impl PageBody for WidgetsBody {
     }
 }
 
-fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
+fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let lang = snapshot.lang;
     let w = snapshot.pages.widgets;
     let theme = page::theme(snapshot);
-    let mut keyboard = None;
     ui.focus(if w.focus {
         WidgetsAction::Field.tag()
     } else {
@@ -182,7 +180,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
     });
     page::body(ui, |ui| {
         page::title(ui, Msg::WidgetsTitle.bytes(lang));
-        keyboard = page::typing(
+        if page::typing(
             ui,
             w.focus,
             |ui| {
@@ -193,8 +191,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
                 );
             },
             w.text,
-        );
-        if keyboard.is_some() {
+        ) {
             return;
         }
         page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
@@ -284,29 +281,22 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) -> Option<NodeId> {
 
             page::section(ui, Msg::SectionRows.bytes(lang), &theme);
             ui.add(Tooltip::new(Msg::Tooltip.bytes(lang)));
-            paint(
-                ui,
-                Style::new()
+            let trailing = if w.tile {
+                Msg::On.bytes(lang)
+            } else {
+                Msg::Off.bytes(lang)
+            };
+            ui.add(
+                ListTile::new(Msg::Row.bytes(lang))
+                    .subtitle(Msg::Detail.bytes(lang))
+                    .leading(Slot::Glyph('#'))
+                    .trailing(Slot::Badge(trailing))
+                    .state(State::NONE.then(State::SELECTED, w.tile))
                     .width(CONTENT_W)
-                    .height(TILE_H)
                     .tag(WidgetsAction::Tile.tag()),
-                move |canvas, rect, theme| {
-                    let trailing = if w.tile {
-                        Msg::On.bytes(lang)
-                    } else {
-                        Msg::Off.bytes(lang)
-                    };
-                    ListTile::new(Msg::Row.bytes(lang))
-                        .subtitle(Msg::Detail.bytes(lang))
-                        .leading(Slot::Glyph('#'))
-                        .trailing(Slot::Badge(trailing))
-                        .state(State::NONE.then(State::SELECTED, w.tile))
-                        .draw(canvas, rect, theme);
-                },
             );
         });
     });
-    keyboard
 }
 
 fn selected(on: bool) -> State {

@@ -1,11 +1,85 @@
 //! One row that slides left to uncover its action; the page owns how far it slid.
 
-use iot_core::ui::{Canvas, Rect};
+use iot_core::ui::panel::TOUCH_MIN;
+use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::ui::theme::Theme;
 
+use super::paint;
+
 /// How wide the action band can be uncovered, in px.
 pub const REVEAL_MAX: i16 = 72;
+
+/// The page's declarable row: the renderer above plus its travel and action word.
+#[derive(Clone, Copy, Debug)]
+pub struct SwipeRow<'a> {
+    title: &'a [u8],
+    detail: &'a [u8],
+    mark: char,
+    selected: bool,
+    reveal: i16,
+    action: &'a [u8],
+    width: i16,
+    tag: u16,
+}
+
+impl<'a> SwipeRow<'a> {
+    pub const fn new(title: &'a [u8], detail: &'a [u8], mark: char) -> Self {
+        Self {
+            title,
+            detail,
+            mark,
+            selected: false,
+            reveal: 0,
+            action: b"",
+            width: 0,
+            tag: 0,
+        }
+    }
+
+    pub const fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    pub const fn reveal(mut self, reveal: i16) -> Self {
+        self.reveal = reveal;
+        self
+    }
+
+    pub const fn action(mut self, action: &'a [u8]) -> Self {
+        self.action = action;
+        self
+    }
+
+    pub const fn width(mut self, width: i16) -> Self {
+        self.width = width;
+        self
+    }
+
+    pub const fn tag(mut self, tag: u16) -> Self {
+        self.tag = tag;
+        self
+    }
+}
+
+impl Widget for SwipeRow<'static> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let mut style = Style::new().height(TOUCH_MIN as i16).tag(self.tag).slide();
+        if self.width > 0 {
+            style = style.width(self.width);
+        }
+        paint(ui, style, move |canvas, rect, theme| {
+            SwipeAction {
+                title: self.title,
+                detail: self.detail,
+                mark: self.mark,
+                selected: self.selected,
+            }
+            .draw(canvas, rect, self.reveal, self.action, theme);
+        })
+    }
+}
 
 /// How far a row has slid left to uncover its action, and which row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

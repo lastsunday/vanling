@@ -1,11 +1,18 @@
 //! Carousel dots: one filled at `index`, the rest hollow. Drawing and hit testing share the
 //! same pitch, so a finger lands on the dot it sees.
 
+use iot_core::drivers::input::GestureEvent;
 use iot_core::ui::panel::TOUCH_MIN;
-use iot_core::ui::{Canvas, Rect};
+use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::intent::GestureIntent;
+use crate::shared::ui::input::tap;
+use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
+
+use super::pager;
+use super::paint;
 
 /// Radius of one dot, the gap between dots, and the pitch they sit on.
 pub const DOT: isize = 3;
@@ -15,9 +22,59 @@ pub const PITCH: i32 = 2 * DOT as i32 + GAP;
 /// The strip's slot in the laid-out declaration.
 pub const TAG: u16 = Slot::PageIndicator as u16;
 
+/// The dots under a card strip.
+#[derive(Clone, Copy, Debug)]
+pub struct PageIndicator {
+    count: u8,
+    index: u8,
+    width: i16,
+}
+
+impl PageIndicator {
+    pub const fn new(count: u8, index: u8) -> Self {
+        Self {
+            count,
+            index,
+            width: 0,
+        }
+    }
+
+    pub const fn width(mut self, width: i16) -> Self {
+        self.width = width;
+        self
+    }
+}
+
+impl Widget for PageIndicator {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let mut style = Style::new().height(TOUCH_MIN as i16).tag(TAG).interact(
+            role::DOTS,
+            u16::from(self.count),
+            0,
+        );
+        if self.width > 0 {
+            style = style.width(self.width);
+        }
+        paint(ui, style, move |canvas, rect, theme| {
+            draw(canvas, rect, self.count, self.index, theme);
+        })
+    }
+}
+
 /// How many dots a strip holds at most, so a finger's cell stays as wide as [`TOUCH_MIN`].
 pub fn fit(rect: Rect) -> u8 {
     u8::try_from((rect.w / TOUCH_MIN as i32).max(1)).unwrap_or(u8::MAX)
+}
+
+/// The card a tap on a dot asks for.
+pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    tap(gesture, |x, y| {
+        dot_at(hit.rect, hit.interaction.a as u8, x, y)
+    })
+    .map(|value| GestureIntent::Tap {
+        tag: pager::CARD,
+        value: u16::from(value),
+    })
 }
 
 /// The dot a panel point picks: within half a touch target of a dot's centre, the nearest dot.

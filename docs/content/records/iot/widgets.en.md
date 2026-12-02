@@ -1,12 +1,12 @@
 +++
 title = "Advanced widgets and Feed"
-description = "25 advanced widgets, one Feed and six galleries are in place: 723 host tests, 38 golden rows, an S3 main stack of 92,120 B (peak 38,168 B), images of 1,963,648 / 1,763,504 B, both flashed and booting."
+description = "25 advanced widgets, one Feed and six galleries are in place: 723 host tests, 38 golden rows, an S3 main stack of 91,960 B (peak 38,168 B), images of 1,961,200 / 1,763,824 B, both flashed and booting."
 weight = 70
 sort_by = "weight"
 
 [extra]
-source_file_hash = "3ba3b7e5613c14793b6ba54aac9db5ba34ed04f5"
-translated_at = "2026-12-02T11:30:58Z"
+source_file_hash = "56bd53c185b036ededb237d01623250419c0a1dc"
+translated_at = "2026-12-02T13:01:35Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -544,3 +544,25 @@ The peak is higher than the previous record's 15,016 B: `Scroller::measured` run
 | Images | S3 **1,963,648 / 6,291,456 B** (31.21%); C6 **1,763,504 / 6,291,456 B** (28.03%) |
 | S3 main stack | `nm`: `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`, **34,776 B** left above the 57,344 B floor; serial `stack peak 38168 B of 92120 B` |
 | Flashing | One write each to S3 `/dev/cu.usbmodem1442301` (watchdog reset) and C6 `/dev/cu.usbmodem14201` (merged.bin at `0x0`, hard reset); both serial logs print `this boot is healthy`, boot pages `Menu` on S3 and `Headless` on C6 |
+
+## Widgets declare themselves and resolve their own input: `gesture.rs` is a manifest (2026-12-02)
+
+- **Problem**: the role was on the node, but the declaration was still scattered across pages — `table` / `chart` / `tree_view` / `timeline` / `heatmap` / `reorderable_list` / `pager` / `dots` / `carousel` had their tag, role, box and painter assembled by the page before calling `paint`; `services/gesture.rs` repeated every role's geometry in 21 `match` arms. Adding a widget meant touching the widget, the page and `gesture.rs`.
+- **Rule**: a shared widget implements `Widget` and owns its box, tag, role and painter in `build`; the page writes only `ui.add(Widget::new(...).width(..).tag(..))`. Row-list widgets (`TreeView` / `Timeline` / `ReorderableList` / `Pager` / `Carousel`) carry fixed-length arrays so the data moves into the closure — a borrowed slice would pin `'s` to the caller.
+- **Resolving**: each role module exports `resolve(hit, gesture) -> Option<GestureIntent>` and keeps its geometry (`row_at` / `day_at` / `star_at` / `column_at` / `key_at` / `cell_at`) in its own file; `services/gesture.rs` keeps only the hit-path walk in `claim` and a `role -> fn` manifest, with no geometry and no 21-arm `match`.
+- **Layers**: `OVERLAY` and `layer(open, z, tag, role, a, b)` move from `shared/page.rs` to `shared/ui/widgets` (`shared/ui` cannot depend on `page` in reverse); `PopupMenu` / `Sheet` / `Dialog` own `open` / `anchor` / `edge` / `dismiss`, and a closed layer draws only a backdrop that answers no hit.
+- **Keyboard**: `page::typing` now returns `bool`, and `keyboard::Keyboard` declares its own width, height, layer and role; the page no longer assembles a `Style`.
+- **Boundary**: a new `a_page_does_not_wire_a_component_by_hand` forbids `role::` or `.interact(` under `services/**` (except `gesture.rs`); page-private canvases (`attitude` dial, `network` views, `list` feed) still use `paint` but carry no role and are not part of the shared vocabulary.
+- **Unchanged**: 38 golden rows and two `Planner` fingerprints were not re-recorded; `Widget::build`'s signature and `Ui::add`'s lifetime bounds are untouched, so container closures still require `'static`.
+
+### Measured (2026-12-02)
+
+| Item | Result |
+| --- | --- |
+| Host tests | `cargo test -p iot-app --lib --no-default-features --features host`: **723 passed**, 0 failed |
+| Core tests | `cargo test -p iot-core`: **583 + 10** passed, 0 failed |
+| Target checks | `moon run iot:check-host` / `check-s3` / `check-c6` all pass |
+| Golden | Not re-recorded: 38 pixel rows and two `Planner` fingerprints unchanged |
+| Images | S3 **1,961,200 / 6,291,456 B** (31.17%); C6 **1,763,824 / 6,291,456 B** (28.04%) |
+| S3 main stack | Serial `main stack 91960 B`, `stack peak 38168 B of 91960 B` |
+| Flashing | One write each to S3 `/dev/cu.usbmodem1442301` (watchdog reset) and C6 `/dev/cu.usbmodem14201` (hard reset); both serial logs print `this boot is healthy`, boot pages `Menu` on S3 and `Headless` on C6 |

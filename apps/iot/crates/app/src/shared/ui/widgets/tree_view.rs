@@ -1,10 +1,16 @@
 //! A tree: rows at one pitch, an indent per level, a chevron that says whether a branch is
 //! open. Drawing and hit testing share the row pitch, so a finger lands on the row it sees.
 
-use iot_core::ui::{Canvas, Rect};
+use iot_core::drivers::input::GestureEvent;
+use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::intent::GestureIntent;
+use crate::shared::ui::input::tap;
+use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
+
+use super::paint;
 
 pub const ROW_H: i16 = 24;
 pub const INDENT: i16 = 10;
@@ -23,13 +29,60 @@ pub struct Row<'a> {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct TreeView<'a> {
-    pub rows: &'a [Row<'a>],
-    pub selected: Option<u8>,
+pub struct TreeView<'a, const N: usize> {
+    rows: [Row<'a>; N],
+    selected: Option<u8>,
+    width: i16,
+}
+
+impl<'a, const N: usize> TreeView<'a, N> {
+    pub const fn new(rows: [Row<'a>; N]) -> Self {
+        Self {
+            rows,
+            selected: None,
+            width: 0,
+        }
+    }
+
+    pub const fn selected(mut self, row: Option<u8>) -> Self {
+        self.selected = row;
+        self
+    }
+
+    pub const fn width(mut self, width: i16) -> Self {
+        self.width = width;
+        self
+    }
+}
+
+impl<const N: usize> Widget for TreeView<'static, N> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let mut style = Style::new()
+            .height(height(N))
+            .tag(TAG)
+            .interact(role::TREE, N as u16, 0);
+        if self.width > 0 {
+            style = style.width(self.width);
+        }
+        paint(ui, style, move |canvas, rect, theme| {
+            self.draw(canvas, rect, theme);
+        })
+    }
 }
 
 pub const fn height(count: usize) -> i16 {
     ROW_H * count as i16
+}
+
+/// The row a tap asks for, when the frame's role carries the row count.
+pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    tap(gesture, |x, y| {
+        row_at(hit.rect, usize::from(hit.interaction.a), x, y)
+    })
+    .map(|value| GestureIntent::Tap {
+        tag: hit.tag,
+        value: u16::from(value),
+    })
 }
 
 pub fn row_at(rect: Rect, count: usize, x: i32, y: i32) -> Option<u8> {
@@ -40,7 +93,7 @@ pub fn row_at(rect: Rect, count: usize, x: i32, y: i32) -> Option<u8> {
     (row < count as i32).then_some(row as u8)
 }
 
-impl TreeView<'_> {
+impl<const N: usize> TreeView<'_, N> {
     pub fn draw(&self, canvas: &mut Canvas<'_>, rect: Rect, theme: &Theme) {
         let pitch = i32::from(ROW_H);
         for (index, row) in self.rows.iter().enumerate() {

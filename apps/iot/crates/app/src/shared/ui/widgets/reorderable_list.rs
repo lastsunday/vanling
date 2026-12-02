@@ -1,10 +1,50 @@
 //! A list whose rows move: a 44 px handle at the right edge owns the drag, the lifted row is
 //! drawn raised, and a rule marks where it will land.
 
-use iot_core::ui::{Canvas, Rect};
+use iot_core::drivers::input::GestureEvent;
+use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::intent::GestureIntent;
+use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
+
+use super::paint;
+
+/// The handle's press, drag and lift, read against the list's own box.
+pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    let tag = hit.tag;
+    match gesture {
+        GestureEvent::Press { id, x, y, .. } => {
+            let row = handle_at(
+                hit.rect,
+                usize::from(hit.interaction.a),
+                i32::from(*x),
+                i32::from(*y),
+            )?;
+            Some(GestureIntent::Press {
+                id: *id,
+                tag,
+                value: u16::from(row),
+                x: *x,
+                y: *y,
+            })
+        }
+        GestureEvent::Drag {
+            id, x, y, at_ms, ..
+        } => Some(GestureIntent::Drag {
+            id: *id,
+            tag,
+            x: *x,
+            y: *y,
+            at_ms: *at_ms,
+        }),
+        GestureEvent::Tap { .. } | GestureEvent::Swipe { .. } | GestureEvent::LongPress { .. } => {
+            Some(GestureIntent::Tap { tag, value: 0 })
+        }
+        _ => None,
+    }
+}
 
 pub const ROW_H: i16 = 32;
 pub const HANDLE: i16 = 44;
@@ -21,10 +61,52 @@ pub struct Row<'a> {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct ReorderableList<'a> {
-    pub rows: &'a [Row<'a>],
-    pub lifted: Option<u8>,
-    pub target: Option<u8>,
+pub struct ReorderableList<'a, const N: usize> {
+    rows: [Row<'a>; N],
+    lifted: Option<u8>,
+    target: Option<u8>,
+    width: i16,
+}
+
+impl<'a, const N: usize> ReorderableList<'a, N> {
+    pub const fn new(rows: [Row<'a>; N]) -> Self {
+        Self {
+            rows,
+            lifted: None,
+            target: None,
+            width: 0,
+        }
+    }
+
+    pub const fn lifted(mut self, row: Option<u8>) -> Self {
+        self.lifted = row;
+        self
+    }
+
+    pub const fn target(mut self, row: Option<u8>) -> Self {
+        self.target = row;
+        self
+    }
+
+    pub const fn width(mut self, width: i16) -> Self {
+        self.width = width;
+        self
+    }
+}
+
+impl<const N: usize> Widget for ReorderableList<'static, N> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let mut style = Style::new()
+            .height(height(N))
+            .tag(TAG)
+            .interact(role::HANDLE, N as u16, 0);
+        if self.width > 0 {
+            style = style.width(self.width);
+        }
+        paint(ui, style, move |canvas, rect, theme| {
+            self.draw(canvas, rect, theme);
+        })
+    }
 }
 
 pub const fn height(count: usize) -> i16 {
@@ -137,7 +219,7 @@ pub fn handle_at(rect: Rect, count: usize, x: i32, y: i32) -> Option<u8> {
     row_at(rect, count, x, y)
 }
 
-impl ReorderableList<'_> {
+impl<const N: usize> ReorderableList<'_, N> {
     pub fn draw(&self, canvas: &mut Canvas<'_>, rect: Rect, theme: &Theme) {
         let pitch = i32::from(ROW_H);
         for (index, row) in self.rows.iter().enumerate() {

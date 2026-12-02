@@ -2,6 +2,7 @@
 //!
 //! The dialog owns its wheels, geometry and hit tests; the page only opens, commits or cancels it.
 
+use iot_core::drivers::input::GestureEvent;
 use iot_core::ui::{Canvas, Color, Rect, Style, Ui, hash_of};
 
 #[cfg(test)]
@@ -9,9 +10,11 @@ use super::calendar;
 use super::date_picker::{self, DateWheels, Kind, MonthDay};
 use super::paint_state;
 use super::time_picker::{self, TimeState, TimeViewData};
-use super::wheel::{Columns, Grab, WheelViewData};
+use super::wheel::{self, Columns, Grab, WheelViewData};
 use crate::shared::i18n::{Lang, Msg};
+use crate::shared::intent::GestureIntent;
 use crate::shared::model::{TimeOfDay, days_in_month};
+use crate::shared::ui::input::at_ms;
 use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
@@ -196,6 +199,82 @@ pub const DAY: u16 = 210;
 
 /// The dialog's slot in the laid-out declaration.
 pub const TAG: u16 = Slot::Picker as u16;
+
+fn picker_tap(hit: iot_core::ui::Hit, body: Rect, x: i32, y: i32) -> Option<(u16, u16)> {
+    if hit.interaction.role == role::PICKER_MONTH {
+        let month = MonthDay {
+            year: hit.interaction.a,
+            month: hit.interaction.b as u8,
+            day: 0,
+        };
+        if let Some(day) = date_picker::day_at(body, month, x, y) {
+            return Some((DAY, u16::from(day)));
+        }
+        if let Some(direction) = date_picker::nav_at(body, x, y) {
+            return Some((if direction < 0 { PREV } else { NEXT }, 0));
+        }
+    }
+    match action_at(hit.rect, x, y) {
+        Some(true) => Some((OK, 0)),
+        Some(false) => Some((CANCEL, 0)),
+        None => None,
+    }
+}
+
+/// The wheel, month or answer a gesture asks for.
+pub fn resolve(hit: iot_core::ui::Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    let body = frame(hit.rect).body;
+    let y = |value: u16| i16::try_from(value).unwrap_or(i16::MAX);
+    match gesture {
+        GestureEvent::Press { id, x, y: at, .. } => {
+            let columns = match hit.interaction.role {
+                role::PICKER_DATE => 3,
+                role::PICKER_TIME => hit.interaction.a as u8,
+                _ => return None,
+            };
+            let column = wheel::column_at(body, columns, i32::from(*x), i32::from(*at))?;
+            Some(GestureIntent::Wheel {
+                id: *id,
+                column,
+                y: y(*at),
+                at_ms: 0,
+                rect: body,
+            })
+        }
+        GestureEvent::Drag {
+            id, y: at, at_ms, ..
+        } => Some(GestureIntent::Wheel {
+            id: *id,
+            column: 0,
+            y: y(*at),
+            at_ms: *at_ms,
+            rect: body,
+        }),
+        GestureEvent::Tap { id, x, y: at, .. } => {
+            if hit.interaction.role != role::PICKER_MONTH
+                && body.contains(i32::from(*x), i32::from(*at))
+            {
+                return Some(GestureIntent::WheelEnd {
+                    id: *id,
+                    y: y(*at),
+                    at_ms: at_ms(gesture),
+                    rect: body,
+                });
+            }
+            let (tag, value) = picker_tap(hit, body, i32::from(*x), i32::from(*at))?;
+            Some(GestureIntent::Tap { tag, value })
+        }
+        GestureEvent::Swipe {
+            id, end_y, at_ms, ..
+        } => Some(GestureIntent::WheelEnd {
+            id: *id,
+            y: y(*end_y),
+            at_ms: *at_ms,
+            rect: body,
+        }),
+        _ => None,
+    }
+}
 
 /// The date/time dialog: its card, the wheels or month grid in the body, and the finger on them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

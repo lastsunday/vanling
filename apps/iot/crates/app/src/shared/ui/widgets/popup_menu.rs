@@ -1,9 +1,18 @@
 //! A short list of verbs that hangs under its anchor; the page decides where and why.
 
+use iot_core::drivers::input::GestureEvent;
 use iot_core::ui::panel::{LINE, TOUCH_MIN};
-use iot_core::ui::{Canvas, Rect};
+use iot_core::ui::{Canvas, Hit, NodeId, Rect, Ui, Widget};
 
+use crate::shared::intent::GestureIntent;
+use crate::shared::ui::input::tap as read_tap;
+use crate::shared::ui::role;
 use crate::shared::ui::theme::{CORNER, Theme};
+
+use super::{layer, paint};
+
+/// The layer's z order: the menu sits over the page but under the sheet and dialog.
+pub const Z: u8 = 10;
 
 const WIDTH: i32 = 200;
 const ROW_H: i32 = TOUCH_MIN as i32;
@@ -15,8 +24,73 @@ pub const ITEM: u16 = 120;
 
 #[derive(Clone, Copy, Debug)]
 pub struct PopupMenu<'a> {
-    pub items: [&'a [u8]; ROWS],
-    pub selected: u8,
+    items: [&'a [u8]; ROWS],
+    selected: u8,
+    open: bool,
+    anchor: i16,
+    tag: u16,
+    dismiss: u16,
+}
+
+impl<'a> PopupMenu<'a> {
+    pub const fn new(items: [&'a [u8]; ROWS], selected: u8) -> Self {
+        Self {
+            items,
+            selected,
+            open: false,
+            anchor: 0,
+            tag: 0,
+            dismiss: 0,
+        }
+    }
+
+    pub const fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
+    pub const fn anchor(mut self, anchor: i16) -> Self {
+        self.anchor = anchor;
+        self
+    }
+
+    pub const fn tag(mut self, tag: u16) -> Self {
+        self.tag = tag;
+        self
+    }
+
+    /// The tag a point outside the card answers, so the page can close the menu.
+    pub const fn dismiss(mut self, tag: u16) -> Self {
+        self.dismiss = tag;
+        self
+    }
+}
+
+impl Widget for PopupMenu<'static> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let style = layer(
+            self.open,
+            Z,
+            self.tag,
+            role::MENU,
+            self.dismiss,
+            self.anchor as u16,
+        );
+        paint(ui, style, move |canvas, rect, theme| {
+            if self.open {
+                self.draw(canvas, rect, self.anchor, theme);
+            }
+        })
+    }
+}
+
+/// The item a tap asks for, or the dismiss tag when it lands outside the card.
+pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    read_tap(gesture, |x, y| {
+        let card = card(hit.rect, hit.interaction.b as i16);
+        Some(tap(card, x, y).unwrap_or((hit.interaction.a, 0)))
+    })
+    .map(|(tag, value)| GestureIntent::Tap { tag, value })
 }
 
 /// The card's rectangle, hung from `anchor` and clamped inside `rect`.

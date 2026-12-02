@@ -1,9 +1,18 @@
 //! A panel that rises from the bottom edge, or slides in from the left.
 
+use iot_core::drivers::input::GestureEvent;
 use iot_core::ui::panel::{LINE, TOUCH_MIN};
-use iot_core::ui::{Canvas, Rect};
+use iot_core::ui::{Canvas, Hit, NodeId, Rect, Ui, Widget};
 
+use crate::shared::intent::GestureIntent;
+use crate::shared::ui::input::tap as read_tap;
+use crate::shared::ui::role;
 use crate::shared::ui::theme::{CORNER, Theme};
+
+use super::{layer, paint};
+
+/// The layer's z order: over the menu, under the dialog.
+pub const Z: u8 = 20;
 
 const WIDTH: i32 = 220;
 const TITLE_H: i32 = LINE as i32 + 8;
@@ -23,9 +32,73 @@ pub enum Edge {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Sheet<'a> {
-    pub title: &'a [u8],
-    pub rows: [&'a [u8]; ROWS],
-    pub selected: u8,
+    title: &'a [u8],
+    rows: [&'a [u8]; ROWS],
+    selected: u8,
+    open: bool,
+    edge: Edge,
+    tag: u16,
+    dismiss: u16,
+}
+
+impl<'a> Sheet<'a> {
+    pub const fn new(title: &'a [u8], rows: [&'a [u8]; ROWS], selected: u8) -> Self {
+        Self {
+            title,
+            rows,
+            selected,
+            open: false,
+            edge: Edge::Bottom,
+            tag: 0,
+            dismiss: 0,
+        }
+    }
+
+    pub const fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
+    pub const fn edge(mut self, edge: Edge) -> Self {
+        self.edge = edge;
+        self
+    }
+
+    pub const fn tag(mut self, tag: u16) -> Self {
+        self.tag = tag;
+        self
+    }
+
+    pub const fn dismiss(mut self, tag: u16) -> Self {
+        self.dismiss = tag;
+        self
+    }
+}
+
+impl Widget for Sheet<'static> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let edge = u16::from(self.edge == Edge::Left);
+        let style = layer(self.open, Z, self.tag, role::SHEET, self.dismiss, edge);
+        paint(ui, style, move |canvas, rect, theme| {
+            if self.open {
+                self.draw(canvas, rect, self.edge, theme);
+            }
+        })
+    }
+}
+
+/// The row a tap asks for, or the dismiss tag when it lands outside the card.
+pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    let edge = if hit.interaction.b == 1 {
+        Edge::Left
+    } else {
+        Edge::Bottom
+    };
+    read_tap(gesture, |x, y| {
+        let card = card(hit.rect, edge);
+        Some(tap(card, x, y).unwrap_or((hit.interaction.a, 0)))
+    })
+    .map(|(tag, value)| GestureIntent::Tap { tag, value })
 }
 
 /// The drawer's rectangle inside `rect`, hugging its edge.

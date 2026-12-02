@@ -213,9 +213,13 @@ fn the_keyboard_is_drawn_only_while_the_field_is_focused() {
     let mut focused = FrameSnapshot::default();
     focused.pages.widgets.focus = true;
     let mut ui = headless();
-    let id = declare(&focused, &mut ui).expect("a focused field raises the keyboard");
+    declare(&focused, &mut ui);
     finish(&mut ui);
-    assert_eq!(ui.rect(id).h, i32::from(keyboard::H));
+    let keyboard_rect = ui
+        .tags()
+        .find_map(|(tag, rect)| (tag == keyboard::TAG).then_some(rect))
+        .expect("a focused field raises the keyboard");
+    assert_eq!(keyboard_rect.h, i32::from(keyboard::H));
     let tags: Vec<u16> = ui.tags().map(|(tag, _)| tag).collect();
     assert_eq!(
         tags,

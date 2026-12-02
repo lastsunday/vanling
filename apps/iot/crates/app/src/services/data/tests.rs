@@ -6,6 +6,7 @@ use crate::shared::page::OVERLAY;
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::scroll::LINE_PX as SCROLL_LINE;
+use crate::shared::ui::widgets::SheetEdge;
 use alloc::vec::Vec;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
@@ -312,7 +313,7 @@ fn the_dialog_centres_its_card() {
 
 #[test]
 fn four_rows_fit_the_panel_without_a_tall_table() {
-    assert_eq!(TABLE_H, 128, "a 16 px header over four 28 px rows");
+    assert_eq!(table::HEIGHT, 128, "a 16 px header over four 28 px rows");
     assert_eq!(table::ROW_H, page::LINE * 2 + 4);
 }
 

@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Layout, Style, Ui};
+use iot_core::ui::{Layout, Ui};
 
 use super::PageBody;
 use crate::shared::i18n::Msg;
@@ -13,11 +13,10 @@ use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{ExtendedSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::keyboard::{self, FIELD_BYTES};
-use crate::shared::ui::role;
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::widgets::keypad;
-use crate::shared::ui::widgets::{FilterChips, FormField, Keypad, NumberField, SearchField, paint};
+use crate::shared::ui::widgets::{FilterChips, FormField, Keypad, NumberField, SearchField};
 
 /// Four pad rows, each a full touch target.
 const KEYPAD_H: i16 = page::TOUCH * 4;
@@ -138,9 +137,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 );
             },
             w.text,
-        )
-        .is_some()
-        {
+        ) {
             return;
         }
         page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
@@ -184,17 +181,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 [Action::Dec.tag(), Action::Inc.tag()],
             ));
             page::caption(ui, Msg::CapKeypad.bytes(lang), &theme);
-            paint(
-                ui,
-                Style::new()
-                    .width(CONTENT_W)
-                    .height(KEYPAD_H)
-                    .tag(keypad::TAG)
-                    .interact(role::KEYPAD, 0, 0),
-                move |canvas, rect, theme| {
-                    Keypad { pressed: w.key }.draw(canvas, rect, theme);
-                },
-            );
+            ui.add(Keypad::new(w.key).width(CONTENT_W).height(KEYPAD_H));
             let key: &[u8] = match w.key {
                 Some(cell) => {
                     let column = usize::from(cell % 3);

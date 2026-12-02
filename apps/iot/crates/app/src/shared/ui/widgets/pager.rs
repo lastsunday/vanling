@@ -1,11 +1,34 @@
 //! A horizontal card strip: one card centred, its neighbours peeking. The page owns the index
 //! and the live drag; [`turn`] says which card a released drag picks.
 
+use iot_core::drivers::input::GestureEvent;
 use iot_core::ui::panel::{LINE, MARGIN};
-use iot_core::ui::{Canvas, Rect};
+use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::intent::GestureIntent;
+use crate::shared::ui::input::tap as read_tap;
+use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
+
+use super::paint;
+
+/// The card a tap picks.
+pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    read_tap(gesture, |x, y| {
+        page_at(
+            hit.rect,
+            hit.interaction.a as u8,
+            hit.interaction.b as u8,
+            x,
+            y,
+        )
+    })
+    .map(|card| GestureIntent::Tap {
+        tag: CARD,
+        value: u16::from(card),
+    })
+}
 
 /// The pager's slot in the laid-out declaration, and the card a tap picks.
 pub const TAG: u16 = Slot::Pager as u16;
@@ -20,11 +43,53 @@ pub struct Card<'a> {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Pager<'a> {
-    pub cards: &'a [Card<'a>],
-    pub index: u8,
+pub struct Pager<'a, const N: usize> {
+    cards: [Card<'a>; N],
+    index: u8,
     /// Live horizontal travel in panel pixels, positive when the finger moved right.
-    pub drag: i16,
+    drag: i16,
+    width: i16,
+    height: i16,
+}
+
+impl<'a, const N: usize> Pager<'a, N> {
+    pub const fn new(cards: [Card<'a>; N], index: u8, drag: i16) -> Self {
+        Self {
+            cards,
+            index,
+            drag,
+            width: 0,
+            height: 0,
+        }
+    }
+
+    pub const fn width(mut self, width: i16) -> Self {
+        self.width = width;
+        self
+    }
+
+    pub const fn height(mut self, height: i16) -> Self {
+        self.height = height;
+        self
+    }
+}
+
+impl<const N: usize> Widget for Pager<'static, N> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let mut style = Style::new()
+            .tag(TAG)
+            .interact(role::PAGER, u16::from(self.index), N as u16)
+            .slide();
+        if self.width > 0 {
+            style = style.width(self.width);
+        }
+        if self.height > 0 {
+            style = style.height(self.height);
+        }
+        paint(ui, style, move |canvas, rect, theme| {
+            self.draw(canvas, rect, theme);
+        })
+    }
 }
 
 /// Card width as a share of the strip: two thirds leaves the neighbours' edges visible.
@@ -38,7 +103,7 @@ pub fn pitch(rect: Rect) -> i32 {
     (rect.w * 3 / 4).max(1)
 }
 
-impl Pager<'_> {
+impl<const N: usize> Pager<'_, N> {
     pub fn draw(self, canvas: &mut Canvas<'_>, rect: Rect, theme: &Theme) {
         let count = self.cards.len();
         if count == 0 || rect.w <= 0 || rect.h <= 0 {

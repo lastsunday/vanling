@@ -1,9 +1,15 @@
 //! A single-sided timeline: a rail, one dot per entry, the time above the words.
 
-use iot_core::ui::{Canvas, Rect};
+use iot_core::drivers::input::GestureEvent;
+use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::intent::GestureIntent;
+use crate::shared::ui::input::tap;
+use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
+
+use super::paint;
 
 pub const ROW_H: i16 = 40;
 pub const RAIL: i16 = 5;
@@ -21,12 +27,51 @@ pub struct Entry<'a> {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Timeline<'a> {
-    pub entries: &'a [Entry<'a>],
+pub struct Timeline<'a, const N: usize> {
+    entries: [Entry<'a>; N],
+    width: i16,
+}
+
+impl<'a, const N: usize> Timeline<'a, N> {
+    pub const fn new(entries: [Entry<'a>; N]) -> Self {
+        Self { entries, width: 0 }
+    }
+
+    pub const fn width(mut self, width: i16) -> Self {
+        self.width = width;
+        self
+    }
+}
+
+impl<const N: usize> Widget for Timeline<'static, N> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let mut style =
+            Style::new()
+                .height(height(N))
+                .tag(TAG)
+                .interact(role::TIMELINE, N as u16, 0);
+        if self.width > 0 {
+            style = style.width(self.width);
+        }
+        paint(ui, style, move |canvas, rect, theme| {
+            self.draw(canvas, rect, theme);
+        })
+    }
 }
 
 pub const fn height(count: usize) -> i16 {
     ROW_H * count as i16
+}
+
+/// The entry a tap asks for, when the frame's role carries the entry count.
+pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    tap(gesture, |x, y| {
+        row_at(hit.rect, usize::from(hit.interaction.a), x, y)
+    })
+    .map(|value| GestureIntent::Tap {
+        tag: hit.tag,
+        value: u16::from(value),
+    })
 }
 
 /// The entry a panel point picks, on the same pitch the draw uses.
@@ -38,7 +83,7 @@ pub fn row_at(rect: Rect, count: usize, x: i32, y: i32) -> Option<u8> {
     (row < count as i32).then_some(row as u8)
 }
 
-impl Timeline<'_> {
+impl<const N: usize> Timeline<'_, N> {
     pub fn draw(&self, canvas: &mut Canvas<'_>, rect: Rect, theme: &Theme) {
         if self.entries.is_empty() {
             return;

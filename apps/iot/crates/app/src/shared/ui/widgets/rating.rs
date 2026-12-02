@@ -1,8 +1,11 @@
 //! Star rating: a whole-star input row, and a read-only row that fills a fraction of each star.
 //! The star is a scanline fill of one const polygon, so the mark costs no glyph and no table.
 
-use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
+use iot_core::drivers::input::GestureEvent;
+use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::intent::GestureIntent;
+use crate::shared::ui::input::tap;
 use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
@@ -66,6 +69,17 @@ impl Widget for Stars {
             },
         )
     }
+}
+
+/// The star a tap asks for.
+pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    tap(gesture, |x, y| {
+        star_at(hit.rect, hit.interaction.a as u8, x, y)
+    })
+    .map(|value| GestureIntent::Tap {
+        tag: hit.tag,
+        value: u16::from(value),
+    })
 }
 
 /// The star a panel point picks, whole-star input only.

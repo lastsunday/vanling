@@ -1,11 +1,34 @@
 //! A pager that can run itself: the card strip, plus a dwell bar that says how long the next
 //! turn has left. The layout is [`Pager`]'s; this only reserves the bar and draws it.
 
-use iot_core::ui::{Canvas, Rect};
+use iot_core::drivers::input::GestureEvent;
+use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
-use super::pager::{Card, Pager, PagerState};
+use super::pager::{self, Card, Pager, PagerState};
+use crate::shared::intent::GestureIntent;
+use crate::shared::ui::input::tap;
+use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
+
+use super::paint;
+
+/// The card a tap picks, against the strip without its bar.
+pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    tap(gesture, |x, y| {
+        pager::page_at(
+            body(hit.rect),
+            hit.interaction.a as u8,
+            hit.interaction.b as u8,
+            x,
+            y,
+        )
+    })
+    .map(|card| GestureIntent::Tap {
+        tag: CARD,
+        value: u16::from(card),
+    })
+}
 
 pub const PROGRESS_H: i16 = 3;
 
@@ -110,13 +133,67 @@ impl CarouselState {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct Carousel<'a> {
-    pub cards: &'a [Card<'a>],
-    pub index: u8,
-    pub drag: i16,
+pub struct Carousel<'a, const N: usize> {
+    cards: [Card<'a>; N],
+    index: u8,
+    drag: i16,
     /// How far the dwell has run, 0 to 100.
-    pub progress: u8,
-    pub running: bool,
+    progress: u8,
+    running: bool,
+    width: i16,
+    height: i16,
+}
+
+impl<'a, const N: usize> Carousel<'a, N> {
+    pub const fn new(cards: [Card<'a>; N], index: u8, drag: i16) -> Self {
+        Self {
+            cards,
+            index,
+            drag,
+            progress: 0,
+            running: false,
+            width: 0,
+            height: 0,
+        }
+    }
+
+    pub const fn progress(mut self, progress: u8) -> Self {
+        self.progress = progress;
+        self
+    }
+
+    pub const fn running(mut self, running: bool) -> Self {
+        self.running = running;
+        self
+    }
+
+    pub const fn width(mut self, width: i16) -> Self {
+        self.width = width;
+        self
+    }
+
+    pub const fn height(mut self, height: i16) -> Self {
+        self.height = height;
+        self
+    }
+}
+
+impl<const N: usize> Widget for Carousel<'static, N> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let mut style = Style::new()
+            .tag(TAG)
+            .interact(role::CAROUSEL, u16::from(self.index), N as u16)
+            .slide();
+        if self.width > 0 {
+            style = style.width(self.width);
+        }
+        if self.height > 0 {
+            style = style.height(self.height);
+        }
+        paint(ui, style, move |canvas, rect, theme| {
+            self.draw(canvas, rect, theme);
+        })
+    }
 }
 
 /// The strip's rectangle, without the dwell bar underneath.
@@ -129,15 +206,10 @@ pub fn body(rect: Rect) -> Rect {
     )
 }
 
-impl Carousel<'_> {
+impl<const N: usize> Carousel<'_, N> {
     pub fn draw(self, canvas: &mut Canvas<'_>, rect: Rect, theme: &Theme) {
         let body = body(rect);
-        Pager {
-            cards: self.cards,
-            index: self.index,
-            drag: self.drag,
-        }
-        .draw(canvas, body, theme);
+        Pager::new(self.cards, self.index, self.drag).draw(canvas, body, theme);
         let track = Rect::new(
             rect.x,
             rect.bottom() - i32::from(PROGRESS_H),

@@ -1,15 +1,37 @@
 //! An HSV picker: a saturation/value square, a hue strip, a swatch and its hex. Every block is
 //! drawn from the same sampling `point_at` inverts, so a finger lands on the colour it sees.
 
+use iot_core::drivers::input::GestureEvent;
 use iot_core::light::{Rgb, hsv_to_rgb};
-use iot_core::ui::{Canvas, Color, NodeId, Rect, Style, Ui, Widget};
+use iot_core::ui::{Canvas, Color, Hit, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::intent::GestureIntent;
 use crate::shared::ui::grip::Grip;
 use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
 
 use super::paint_state;
+
+/// The square and the strip answer a two-axis point; a lift or a swipe is a plain tap.
+pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    let tag = hit.tag;
+    match gesture {
+        GestureEvent::Press { id, x, y, .. } | GestureEvent::Drag { id, x, y, .. } => {
+            Some(GestureIntent::Point {
+                id: *id,
+                tag,
+                x: *x,
+                y: *y,
+                rect: hit.rect,
+            })
+        }
+        GestureEvent::Tap { .. } | GestureEvent::Swipe { .. } | GestureEvent::LongPress { .. } => {
+            Some(GestureIntent::Tap { tag, value: 0 })
+        }
+        _ => None,
+    }
+}
 
 pub const SQUARE: i16 = 132;
 pub const STRIP: i16 = 16;

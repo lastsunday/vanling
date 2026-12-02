@@ -2,13 +2,63 @@
 //!
 //! The arc is a table of unit points rather than trigonometry: the core keeps no float libm.
 
-use iot_core::ui::{Canvas, Rect};
+use iot_core::ui::panel::TOUCH_MIN;
+use iot_core::ui::text::format_u16;
+use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
 
+use super::paint;
+
 /// The dial's slot in the laid-out declaration.
 pub const TAG: u16 = Slot::Gauge as u16;
+
+/// Two touch rows hold the arc and its number.
+pub const HEIGHT: i16 = TOUCH_MIN as i16 * 2;
+
+/// The half-dial and the value printed over it.
+#[derive(Clone, Copy, Debug)]
+pub struct Gauge {
+    value: u8,
+    width: i16,
+}
+
+impl Gauge {
+    pub const fn new(value: u8) -> Self {
+        Self { value, width: 0 }
+    }
+
+    pub const fn width(mut self, width: i16) -> Self {
+        self.width = width;
+        self
+    }
+}
+
+impl Widget for Gauge {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let mut style = Style::new()
+            .height(HEIGHT)
+            .tag(TAG)
+            .interact(role::TAP, 0, 0);
+        if self.width > 0 {
+            style = style.width(self.width);
+        }
+        paint(ui, style, move |canvas, rect, theme| {
+            draw(canvas, rect, self.value, theme);
+            let mut buf = [0u8; 6];
+            let text = format_u16(u16::from(self.value), &mut buf);
+            let width = canvas.measure(text) as i32;
+            canvas.set_color(Some(theme.foreground));
+            canvas.draw_text(
+                text,
+                (rect.x + (rect.w - width) / 2).max(0) as usize,
+                rect.y.max(0) as usize,
+            );
+        })
+    }
+}
 
 /// Unit semicircle, 180° to 0° in 22.5° steps, scaled by 1000.
 const ARC: [(i32, i32); 9] = [

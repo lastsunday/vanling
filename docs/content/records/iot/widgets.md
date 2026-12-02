@@ -1,6 +1,6 @@
 +++
 title = "高级组件与 Feed"
-description = "25 个高级组件、一条 Feed 与六个画廊已落地：host 723 条测试、38 行黄金图，S3 主栈 92,120 B（峰值 38,168 B），镜像 1,963,648 / 1,763,504 B 并已烧进两块板。"
+description = "25 个高级组件、一条 Feed 与六个画廊已落地：host 723 条测试、38 行黄金图，S3 主栈 91,960 B（峰值 38,168 B），镜像 1,961,200 / 1,763,824 B 并已烧进两块板。"
 weight = 70
 sort_by = "weight"
 +++
@@ -545,3 +545,25 @@ C6 的 `iot:flash` 自带 `--monitor`，无 TTY 时会在镜像写完后以 `Fai
 | 镜像 | S3 **1,963,648 / 6,291,456 B**（31.21%）；C6 **1,763,504 / 6,291,456 B**（28.03%） |
 | S3 主栈 | `nm`：`_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2f38 = 92,120 B`，扣掉 57,344 B 底座余 **34,776 B**；串口 `stack peak 38168 B of 92120 B` |
 | 烧录 | S3 `/dev/cu.usbmodem1442301`（watchdog reset）与 C6 `/dev/cu.usbmodem14201`（merged.bin 写 `0x0`，hard reset）各烧一次；两边串口都印 `this boot is healthy`，启动页 S3 `Menu`、C6 `Headless` |
+
+## 组件自己声明、自己换算：`gesture.rs` 只剩清单（2026-12-02）
+
+- **问题**：角色虽已挂在节点上，声明仍散在页面——`table` / `chart` / `tree_view` / `timeline` / `heatmap` / `reorderable_list` / `pager` / `dots` / `carousel` 的 tag、角色、盒子与 painter 由页面拼 `Style` 再调 `paint`；`services/gesture.rs` 用 21 个 `match` 臂把每个角色的几何又写一遍。加一个组件要改组件、页面和 `gesture.rs` 三处。
+- **规则**：共享组件实现 `Widget`，在 `build` 里自己定盒子、tag、角色与 painter；页面只写 `ui.add(Widget::new(...).width(..).tag(..))`。行表组件（`TreeView` / `Timeline` / `ReorderableList` / `Pager` / `Carousel`）改成自带定长数组，数据随闭包移入——借用切片会把 `'s` 卡在调用方。
+- **换算**：每个角色模块导出 `resolve(hit, gesture) -> Option<GestureIntent>`，几何（`row_at` / `day_at` / `star_at` / `column_at` / `key_at` / `cell_at`）留在自己的文件里；`services/gesture.rs` 只留 `claim` 的命中链遍历与一张 `role -> fn` 清单，无几何、无 21 臂 `match`。
+- **浮层**：`OVERLAY` 与 `layer(open, z, tag, role, a, b)` 从 `shared/page.rs` 移到 `shared/ui/widgets`（`shared/ui` 不能反向依赖 `page`）；`PopupMenu` / `Sheet` / `Dialog` 自带 `open` / `anchor` / `edge` / `dismiss`，关闭时只铺背板、不接命中。
+- **键盘**：`page::typing` 改返回 `bool`，键盘由 `keyboard::Keyboard` 自己声明宽度、高度、层与角色；页面不再拼 `Style`。
+- **边界**：新增 `a_page_does_not_wire_a_component_by_hand`——`services/**`（除 `gesture.rs`）不得出现 `role::` 或 `.interact(`；页面私有的画布（`attitude` 罗盘、`network` 视图、`list` 列表）仍用 `paint`，但没有角色，不属共享组件。
+- **不变**：38 行黄金图与两条 `Planner` 指纹未重录；`Widget::build` 的签名与 `Ui::add` 的生命周期约束未动，容器闭包仍要求 `'static`。
+
+### 实测（2026-12-02）
+
+| 项 | 结果 |
+| --- | --- |
+| host 测试 | `cargo test -p iot-app --lib --no-default-features --features host`：**723 passed**，0 failed |
+| core 测试 | `cargo test -p iot-core`：**583 + 10** passed，0 failed |
+| 目标检查 | `moon run iot:check-host` / `check-s3` / `check-c6` 全部通过 |
+| 黄金图 | 未重录：38 行像素与两条 `Planner` 指纹不变 |
+| 镜像 | S3 **1,961,200 / 6,291,456 B**（31.17%）；C6 **1,763,824 / 6,291,456 B**（28.04%） |
+| S3 主栈 | 串口 `main stack 91960 B`，`stack peak 38168 B of 91960 B` |
+| 烧录 | S3 `/dev/cu.usbmodem1442301`（watchdog reset）与 C6 `/dev/cu.usbmodem14201`（hard reset）各烧一次；两边串口都印 `this boot is healthy`，启动页 S3 `Menu`、C6 `Headless` |

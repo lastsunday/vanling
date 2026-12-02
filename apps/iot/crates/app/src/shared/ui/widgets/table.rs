@@ -1,10 +1,16 @@
 //! A header plus fixed cells, drawn on one canvas: columns share the width equally.
 
+use iot_core::drivers::input::GestureEvent;
 use iot_core::ui::panel::LINE;
-use iot_core::ui::{Canvas, Rect};
+use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::intent::GestureIntent;
+use crate::shared::ui::input::tap;
+use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
+
+use super::paint;
 
 /// One text line plus the rule's breathing room.
 pub const HEADER_H: i16 = LINE as i16 + 4;
@@ -14,6 +20,18 @@ pub const ROW_H: i16 = LINE as i16 * 2 + 4;
 /// The table's slot in the laid-out declaration.
 pub const TAG: u16 = Slot::Table as u16;
 
+/// The row a tap asks for, when the frame's role carries the row count.
+pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    tap(gesture, |x, y| {
+        let row = row_at(hit.rect, x, y)?;
+        (usize::from(row) < usize::from(hit.interaction.a)).then_some(row)
+    })
+    .map(|value| GestureIntent::Tap {
+        tag: hit.tag,
+        value: u16::from(value),
+    })
+}
+
 /// The data row a point picks, below the header.
 pub fn row_at(rect: Rect, x: i32, y: i32) -> Option<u8> {
     if !rect.contains(x, y) || y < rect.y + i32::from(HEADER_H) {
@@ -22,10 +40,57 @@ pub fn row_at(rect: Rect, x: i32, y: i32) -> Option<u8> {
     u8::try_from((y - rect.y - i32::from(HEADER_H)) / i32::from(ROW_H)).ok()
 }
 
+/// The height four rows and their header take.
+pub const HEIGHT: i16 = HEADER_H + 4 * ROW_H;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Table<'a> {
     pub headers: [&'a [u8]; 3],
     pub rows: [[&'a [u8]; 3]; 4],
+    selected: Option<u8>,
+    width: i16,
+}
+
+impl<'a> Table<'a> {
+    pub const fn new(headers: [&'a [u8]; 3], rows: [[&'a [u8]; 3]; 4]) -> Self {
+        Self {
+            headers,
+            rows,
+            selected: None,
+            width: 0,
+        }
+    }
+
+    /// The row drawn on the selection colour.
+    pub const fn selected(mut self, row: Option<u8>) -> Self {
+        self.selected = row;
+        self
+    }
+
+    pub const fn width(mut self, width: i16) -> Self {
+        self.width = width;
+        self
+    }
+}
+
+impl Widget for Table<'static> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let mut style = Style::new()
+            .height(HEIGHT)
+            .tag(TAG)
+            .interact(role::TABLE, 4, 0);
+        if self.width > 0 {
+            style = style.width(self.width);
+        }
+        paint(ui, style, move |canvas, rect, theme| {
+            if let Some(row) = self.selected {
+                let top = rect.y + i32::from(HEADER_H) + i32::from(row) * i32::from(ROW_H);
+                canvas.set_color(Some(theme.selection));
+                canvas.fill_rect(Rect::new(rect.x, top, rect.w, i32::from(ROW_H)));
+            }
+            self.draw(canvas, rect, theme);
+        })
+    }
 }
 
 impl Table<'_> {

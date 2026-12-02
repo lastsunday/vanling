@@ -1,12 +1,17 @@
 //! The panel's keyboard: the text a field holds, the key grid it is typed on, and the multi-tap
 //! that fits a whole alphabet into ten keys.
 
+use iot_core::drivers::input::GestureEvent;
 use iot_core::ui::panel::GLYPH;
-use iot_core::ui::{Canvas, Rect};
+use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
-use crate::shared::intent::{Cycling, Key, Layer, MULTITAP_WINDOW_MS};
+use crate::shared::intent::{Cycling, GestureIntent, Key, Layer, MULTITAP_WINDOW_MS};
+use crate::shared::ui::input::{at_ms, tap};
+use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
+
+use super::widgets::paint;
 
 /// The longest run a field on this panel holds.
 pub const FIELD_BYTES: usize = 24;
@@ -22,6 +27,50 @@ pub const H: i16 = (KEY_H * ROWS as i32) as i16;
 
 /// The keyboard's slot in the laid-out declaration.
 pub const TAG: u16 = Slot::Keyboard as u16;
+
+/// The grid as a widget: it owns its slot, height, layer and painter. The page only hands it
+/// the text and the column width.
+pub struct Keyboard<const N: usize> {
+    text: Text<N>,
+    width: i16,
+    z: u8,
+}
+
+impl<const N: usize> Keyboard<N> {
+    pub const fn new(text: Text<N>) -> Self {
+        Self {
+            text,
+            width: 0,
+            z: 0,
+        }
+    }
+
+    pub const fn width(mut self, width: i16) -> Self {
+        self.width = width;
+        self
+    }
+
+    pub const fn z(mut self, z: u8) -> Self {
+        self.z = z;
+        self
+    }
+}
+
+impl Widget for Keyboard<FIELD_BYTES> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let mut style = Style::new()
+            .height(H)
+            .tag(TAG)
+            .interact(role::KEYBOARD, self.text.layer().code(), 0)
+            .z_index(self.z);
+        if self.width > 0 {
+            style = style.width(self.width);
+        }
+        paint(ui, style, move |canvas, rect, theme| {
+            draw(canvas, rect, self.text, theme);
+        })
+    }
+}
 
 /// A text field's contents and the state the keys type with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -274,6 +323,17 @@ pub fn key_of(layer: Layer, cell: usize) -> Option<Key> {
 }
 
 /// The key a panel point lands on inside the keyboard's box, on the layer on show.
+/// The key a tap asks for, on the layer the frame's role carries.
+pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    tap(gesture, |x, y| {
+        key_at(hit.rect, x, y, Layer::from_code(hit.interaction.a))
+    })
+    .map(|key| GestureIntent::Key {
+        key,
+        at_ms: at_ms(gesture),
+    })
+}
+
 pub fn key_at(rect: Rect, x: i32, y: i32, layer: Layer) -> Option<Key> {
     key_of(layer, cell_at(rect, x, y)?)
 }

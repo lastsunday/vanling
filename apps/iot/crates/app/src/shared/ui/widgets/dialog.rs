@@ -2,10 +2,19 @@
 //!
 //! Drawing and hit testing share [`card`], so the button a finger lands on is the one drawn.
 
+use iot_core::drivers::input::GestureEvent;
 use iot_core::ui::panel::{LINE, MARGIN, TOUCH_MIN};
-use iot_core::ui::{Canvas, Rect};
+use iot_core::ui::{Canvas, Hit, NodeId, Rect, Ui, Widget};
 
+use crate::shared::intent::GestureIntent;
+use crate::shared::ui::input::tap as read_tap;
+use crate::shared::ui::role;
 use crate::shared::ui::theme::Theme;
+
+use super::{layer, paint};
+
+/// The layer's z order: the topmost modal.
+pub const Z: u8 = 30;
 
 const CARD_W: i32 = 240;
 const ACTION_H: i32 = TOUCH_MIN as i32;
@@ -19,10 +28,52 @@ pub const CANCEL: u16 = 91;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Dialog<'a> {
-    pub title: &'a [u8],
-    pub body: &'a [u8],
-    pub ok: &'a [u8],
-    pub cancel: &'a [u8],
+    title: &'a [u8],
+    body: &'a [u8],
+    ok: &'a [u8],
+    cancel: &'a [u8],
+    open: bool,
+    tag: u16,
+}
+
+impl<'a> Dialog<'a> {
+    pub const fn new(title: &'a [u8], body: &'a [u8], ok: &'a [u8], cancel: &'a [u8]) -> Self {
+        Self {
+            title,
+            body,
+            ok,
+            cancel,
+            open: false,
+            tag: 0,
+        }
+    }
+
+    pub const fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
+    pub const fn tag(mut self, tag: u16) -> Self {
+        self.tag = tag;
+        self
+    }
+}
+
+impl Widget for Dialog<'static> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let style = layer(self.open, Z, self.tag, role::DIALOG, 0, 0);
+        paint(ui, style, move |canvas, rect, theme| {
+            if self.open {
+                self.draw(canvas, rect, theme);
+            }
+        })
+    }
+}
+
+/// The answer a tap asks for, by its own tag.
+pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    read_tap(gesture, |x, y| Some(tap(hit.rect, x, y)))
+        .map(|(tag, value)| GestureIntent::Tap { tag, value })
 }
 
 /// The card's rectangle inside `rect`, clamped to what the panel has.

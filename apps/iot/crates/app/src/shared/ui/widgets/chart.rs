@@ -1,12 +1,89 @@
 //! Bars over a baseline: the smallest honest chart, one pixel per bar per value.
 
-use iot_core::ui::{Canvas, Rect};
+use iot_core::drivers::input::GestureEvent;
+use iot_core::ui::panel::TOUCH_MIN;
+use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::intent::GestureIntent;
+use crate::shared::ui::input::tap;
+use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
 
+use super::paint;
+
 /// The chart's slot in the laid-out declaration.
 pub const TAG: u16 = Slot::Chart as u16;
+
+/// Two touch rows leave the bars room to read.
+pub const HEIGHT: i16 = TOUCH_MIN as i16 * 2;
+
+/// Bars over their baseline, with the picked column underlined.
+#[derive(Clone, Copy, Debug)]
+pub struct Chart<'a> {
+    values: &'a [u8],
+    selected: Option<u8>,
+    width: i16,
+}
+
+impl<'a> Chart<'a> {
+    pub const fn new(values: &'a [u8]) -> Self {
+        Self {
+            values,
+            selected: None,
+            width: 0,
+        }
+    }
+
+    pub const fn selected(mut self, column: Option<u8>) -> Self {
+        self.selected = column;
+        self
+    }
+
+    pub const fn width(mut self, width: i16) -> Self {
+        self.width = width;
+        self
+    }
+}
+
+impl Widget for Chart<'static> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let mut style =
+            Style::new()
+                .height(HEIGHT)
+                .tag(TAG)
+                .interact(role::CHART, self.values.len() as u16, 0);
+        if self.width > 0 {
+            style = style.width(self.width);
+        }
+        paint(ui, style, move |canvas, rect, theme| {
+            draw(canvas, rect, self.values, theme);
+            if let Some(column) = self.selected {
+                let count = i32::try_from(self.values.len()).unwrap_or(1).max(1);
+                let slot = rect.w / count;
+                let left = rect.x + i32::from(column) * slot;
+                canvas.set_color(Some(theme.foreground));
+                canvas.draw_line(
+                    left as isize,
+                    (rect.bottom() - 1) as isize,
+                    (left + slot) as isize,
+                    (rect.bottom() - 1) as isize,
+                );
+            }
+        })
+    }
+}
+
+/// The bar a tap asks for, when the frame's role carries the bar count.
+pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    tap(gesture, |x, y| {
+        column_at(hit.rect, usize::from(hit.interaction.a), x, y)
+    })
+    .map(|value| GestureIntent::Tap {
+        tag: hit.tag,
+        value: u16::from(value),
+    })
+}
 
 /// The bar a point picks, from its x alone.
 pub fn column_at(rect: Rect, count: usize, x: i32, y: i32) -> Option<u8> {

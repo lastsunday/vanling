@@ -1,11 +1,13 @@
 //! One row of a list, drawn as a cell: four text slots and a selected fill.
 
 use iot_core::ui::panel::ROW_PITCH;
-use iot_core::ui::{Canvas, Rect};
+use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::ui::slot::Slot;
 use crate::shared::ui::state::State;
 use crate::shared::ui::theme::Theme;
+
+use super::paint;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ListTile<'a> {
@@ -15,6 +17,8 @@ pub struct ListTile<'a> {
     pub trailing: Slot<'a>,
     pub state: State,
     pub dense: bool,
+    pub width: i16,
+    pub tag: u16,
 }
 
 impl<'a> ListTile<'a> {
@@ -26,7 +30,19 @@ impl<'a> ListTile<'a> {
             trailing: Slot::None,
             state: State::NONE,
             dense: false,
+            width: 0,
+            tag: 0,
         }
+    }
+
+    pub const fn width(mut self, width: i16) -> Self {
+        self.width = width;
+        self
+    }
+
+    pub const fn tag(mut self, tag: u16) -> Self {
+        self.tag = tag;
+        self
     }
 
     pub const fn subtitle(mut self, run: &'a [u8]) -> Self {
@@ -96,5 +112,17 @@ impl<'a> ListTile<'a> {
                 .draw(canvas, rect.right() - 4 - width, rect.y + 2, theme);
         }
         canvas.set_color(None);
+    }
+}
+
+impl Widget for ListTile<'static> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let mut style = Style::new().height(self.height() as i16).tag(self.tag);
+        if self.width > 0 {
+            style = style.width(self.width);
+        }
+        paint(ui, style, move |canvas, rect, theme| {
+            self.draw(canvas, rect, theme);
+        })
     }
 }

@@ -103,3 +103,7 @@ sort_by = "weight"
 - `context_types_live_only_at_boundaries`：`struct` 名以 `Ctx` / `Context` 结尾的集合必须恰好是 `NetCtx` 与 `PanelContext`。新增一个就得改这份清单，等于先回答「哪条边界定了它的字段」。
 - `a_bundle_is_built_where_it_is_owned`：五个旁值（`Wiring`、`Io`、`NetCtx`、`PanelContext`、`BootFacts`）的构造点只允许在所有者文件与入口。`Frame` 的形状就是「签名参数在中途重新打包」，这是它复发时的报警器。
 - `[measured]` S3 产品镜像（`nm` / `size -A`，同一份无凭据构建）：主栈 `_stack_start − _stack_end` = 86,344 B（不变），`.bss` 241,032 B（不变），`.data` 23,840 B（不变），`.text` 918,977 B（上一轮 919,457 B，−480 B——`safe.rs` 里那两份重复的 `mac_of` / `seed_from` 只剩一份）。应用分区 1,135,984/6,291,456 B（18.06%，−480 B）；C6 954,256/1,048,576 B（91.00%，+288 B）。两块板烧录后各抓一条启动日志：S3 打印 `[DISPLAY] stack peak 18932 B of 86344 B`，看门狗报 healthy，连上已存网络并拿到地址，`[STACK] core 1 peak 2016 B of 24576 B`；C6 打印 `[HEAP] 65536 B`，走离线路径（无已存网络），灯呼吸，看门狗同样 healthy。
+
+## 页面只做四件事（2026-12-02）
+
+`PageBody` / `Service` 的职责收成四条：版式（`ui.row` / `ui.add`）、组件填充、事件翻译、业务处理。共享组件的 tag、角色、盒子与 painter 归组件；角色到几何的换算归组件模块；`services/gesture.rs` 只剩命中链遍历和 `role -> fn` 清单。新增 `a_page_does_not_wire_a_component_by_hand`，把「`services/**` 不得出现 `role::` / `.interact(`」钉进 `module_boundaries.rs`。页面私有的画布（`attitude` 罗盘、`network` 视图、`list` 列表）仍可 `paint`，但没有角色，不进共享词汇表。细节见 `records/iot/widgets.md` 同轮记录。

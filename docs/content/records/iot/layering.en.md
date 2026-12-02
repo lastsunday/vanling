@@ -3,8 +3,8 @@ title = "Layering review of the app crate: what landed"
 weight = 90
 sort_by = "weight"
 [extra]
-source_file_hash = "ae20070b972a8a23b41e3f783022fa11eb66c5da"
-translated_at = "2026-11-20T00:00:00Z"
+source_file_hash = "292d2fc3ec6f82cbb360d7f6c325c2a0843a69df"
+translated_at = "2026-12-02T13:01:35Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -106,3 +106,7 @@ Two new fences in `module_boundaries.rs`, both shown red first with a fake `Fram
 - `context_types_live_only_at_boundaries`: the set of `struct` names ending in `Ctx` / `Context` must be exactly `NetCtx` and `PanelContext`. Adding one means editing this list, which is where its boundary has to be named.
 - `a_bundle_is_built_where_it_is_owned`: the five bundles (`Wiring`, `Io`, `NetCtx`, `PanelContext`, `BootFacts`) may be constructed only in the owner file and at an entry. `Frame`'s shape was arguments repackaged mid-chain, and this is the alarm for its return.
 - `[measured]` S3 product image (`nm` / `size -A`, the same credential-free build): main stack `_stack_start − _stack_end` = 86,344 B (unchanged), `.bss` 241,032 B (unchanged), `.data` 23,840 B (unchanged) and `.text` 918,977 B (919,457 B in round four, −480 B — the two copies of `mac_of` / `seed_from` in `safe.rs` are now one). App partition 1,135,984/6,291,456 B (18.06%, −480 B); C6 954,256/1,048,576 B (91.00%, +288 B). One boot log from each board after flashing: the S3 prints `[DISPLAY] stack peak 18932 B of 86344 B`, reports a healthy watchdog, joins its saved network and gets an address with its second core peaking at `2016 B of 24576 B`; the C6 prints `[HEAP] 65536 B`, takes the offline path (no saved network), breathes its lamp and reports the same healthy boot.
+
+## A page does four things (2026-12-02)
+
+The job of `PageBody` / `Service` is down to four things: layout (`ui.row` / `ui.add`), filling widgets, translating events and handling business. A shared widget owns its tag, role, box and painter; turning a role into geometry belongs to the widget's module; `services/gesture.rs` keeps only the hit-path walk and a `role -> fn` manifest. A new `a_page_does_not_wire_a_component_by_hand` pins "`services/**` may not contain `role::` or `.interact(`" into `module_boundaries.rs`. Page-private canvases (`attitude` dial, `network` views, `list` feed) may still use `paint`, but they carry no role and do not enter the shared vocabulary. Details are in the same-round entry in `records/iot/widgets.md`.

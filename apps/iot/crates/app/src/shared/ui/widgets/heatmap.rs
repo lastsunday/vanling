@@ -1,10 +1,16 @@
 //! A year at a glance: 53 weeks by 7 days, five intensity levels, a pickable cell. The levels
 //! come from the seed, so the page carries two bytes instead of a year of counts.
 
-use iot_core::ui::{Canvas, Color, Rect};
+use iot_core::drivers::input::GestureEvent;
+use iot_core::ui::{Canvas, Color, Hit, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::intent::GestureIntent;
+use crate::shared::ui::input::tap;
+use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
+
+use super::paint;
 
 pub const CELL: i16 = 4;
 pub const GAP: i16 = 1;
@@ -25,10 +31,40 @@ const MONTHS: [u8; 6] = *b"JFMAMJ";
 
 #[derive(Clone, Copy, Debug)]
 pub struct Heatmap<'a> {
-    pub seed: u16,
-    pub picked: Option<u16>,
-    pub less: &'a [u8],
-    pub more: &'a [u8],
+    seed: u16,
+    picked: Option<u16>,
+    less: &'a [u8],
+    more: &'a [u8],
+}
+
+impl<'a> Heatmap<'a> {
+    pub const fn new(seed: u16, less: &'a [u8], more: &'a [u8]) -> Self {
+        Self {
+            seed,
+            picked: None,
+            less,
+            more,
+        }
+    }
+
+    pub const fn picked(mut self, cell: Option<u16>) -> Self {
+        self.picked = cell;
+        self
+    }
+}
+
+impl Widget for Heatmap<'static> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        paint(
+            ui,
+            Style::new()
+                .width(WIDTH)
+                .height(HEIGHT)
+                .tag(TAG)
+                .interact(role::HEATMAP, 0, 0),
+            move |canvas, rect, theme| draw(canvas, rect, self, theme),
+        )
+    }
 }
 
 /// The five-step level a day draws at: zero is empty, four is the peak.
@@ -55,6 +91,14 @@ pub fn cell_rect(rect: Rect, index: u16) -> Rect {
         i32::from(CELL),
         i32::from(CELL),
     )
+}
+
+/// The cell a tap asks for.
+pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    tap(gesture, |x, y| cell_at(hit.rect, x, y)).map(|value| GestureIntent::Tap {
+        tag: hit.tag,
+        value,
+    })
 }
 
 pub fn cell_at(rect: Rect, x: i32, y: i32) -> Option<u16> {

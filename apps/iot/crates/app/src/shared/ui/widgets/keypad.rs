@@ -1,10 +1,16 @@
 //! A 4x3 keypad drawn as one cell; drawing and hit testing read the same grid.
 
+use iot_core::drivers::input::GestureEvent;
 use iot_core::ui::panel::LINE;
-use iot_core::ui::{Canvas, Rect};
+use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::intent::GestureIntent;
+use crate::shared::ui::input::tap;
+use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
+
+use super::paint;
 
 pub const KEYS: [&[u8; 3]; 4] = [b"123", b"456", b"789", b"*0#"];
 
@@ -13,10 +19,35 @@ pub const TAG: u16 = Slot::Keypad as u16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Keypad {
-    pub pressed: Option<u8>,
+    pressed: Option<u8>,
+    width: i16,
+    height: i16,
 }
 
 impl Keypad {
+    pub const fn new(pressed: Option<u8>) -> Self {
+        Self {
+            pressed,
+            width: 0,
+            height: 0,
+        }
+    }
+
+    pub const fn width(mut self, width: i16) -> Self {
+        self.width = width;
+        self
+    }
+
+    pub const fn height(mut self, height: i16) -> Self {
+        self.height = height;
+        self
+    }
+
+    /// The cell a tap asks for.
+    pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+        tap(gesture, |x, y| Self::key_at(hit.rect, x, y)).map(|cell| GestureIntent::Pad { cell })
+    }
+
     /// The key index under a panel point, `0..12`, when the point lands on a key.
     pub fn key_at(rect: Rect, x: i32, y: i32) -> Option<u8> {
         if !rect.contains(x, y) {
@@ -59,5 +90,20 @@ impl Keypad {
             canvas.draw_text(&glyph, left.max(0) as usize, top.max(0) as usize);
         }
         canvas.set_color(None);
+    }
+}
+
+impl Widget for Keypad {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let mut style = Style::new().tag(TAG).interact(role::KEYPAD, 0, 0);
+        if self.width > 0 {
+            style = style.width(self.width);
+        }
+        if self.height > 0 {
+            style = style.height(self.height);
+        }
+        paint(ui, style, move |canvas, rect, theme| {
+            self.draw(canvas, rect, theme);
+        })
     }
 }

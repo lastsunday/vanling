@@ -5,9 +5,11 @@
 
 use core::hash::Hash;
 
+use iot_core::drivers::input::GestureEvent;
 use iot_core::ui::text::format_u16;
-use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
+use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::intent::GestureIntent;
 use crate::shared::ui::role;
 use crate::shared::ui::scroll::Drag;
 use crate::shared::ui::tag::Slot;
@@ -23,6 +25,55 @@ pub const HEIGHT: i16 = 132;
 pub const TAG: u16 = Slot::Wheel as u16;
 
 pub const MIN_ROW_H: i16 = 28;
+
+/// The wheel gesture, read against the wheel's own box and column count.
+pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    let columns = u8::try_from(hit.interaction.a).unwrap_or(1).max(1);
+    event(gesture, hit.rect, columns)
+}
+
+/// One wheel column's gesture; a picker hands in its body rect and the columns it shows.
+pub fn event(gesture: &GestureEvent, rect: Rect, columns: u8) -> Option<GestureIntent> {
+    let y = |value: u16| i16::try_from(value).unwrap_or(i16::MAX);
+    match gesture {
+        GestureEvent::Press { id, x, y: at, .. } => {
+            let column = column_at(rect, columns, i32::from(*x), i32::from(*at))?;
+            Some(GestureIntent::Wheel {
+                id: *id,
+                column,
+                y: y(*at),
+                at_ms: 0,
+                rect,
+            })
+        }
+        GestureEvent::Drag {
+            id, y: at, at_ms, ..
+        } => Some(GestureIntent::Wheel {
+            id: *id,
+            column: 0,
+            y: y(*at),
+            at_ms: *at_ms,
+            rect,
+        }),
+        GestureEvent::Tap {
+            id, y: at, at_ms, ..
+        } => Some(GestureIntent::WheelEnd {
+            id: *id,
+            y: y(*at),
+            at_ms: *at_ms,
+            rect,
+        }),
+        GestureEvent::Swipe {
+            id, end_y, at_ms, ..
+        } => Some(GestureIntent::WheelEnd {
+            id: *id,
+            y: y(*end_y),
+            at_ms: *at_ms,
+            rect,
+        }),
+        _ => None,
+    }
+}
 pub const MAX_ROW_H: i16 = 44;
 pub const MIN_VISIBLE: i32 = 3;
 pub const MAX_VISIBLE: i32 = 7;

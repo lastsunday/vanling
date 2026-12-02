@@ -11,11 +11,10 @@ use crate::shared::intent::{BusinessIntent, GestureIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{AdvancedSnapshot, FrameSnapshot, PageSnapshot};
-use crate::shared::ui::role;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::widgets::{
-    Accordion, AppBar, Carousel, CarouselState, NavigationBar, Pager, PagerCard, PagerState,
-    Segmented, Stepper, Switch, Tabs, carousel, dots, pager, paint,
+    Accordion, AppBar, Carousel, CarouselState, NavigationBar, PageIndicator, Pager, PagerCard,
+    PagerState, Segmented, Stepper, Switch, Tabs, carousel, pager,
 };
 
 use super::PageBody;
@@ -219,62 +218,24 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 w.tab,
             ));
             page::caption(ui, Msg::CapPager.bytes(lang), &theme);
-            paint(
-                ui,
-                Style::new()
+            ui.add(
+                Pager::new(pager_cards, w.pager, w.drag)
                     .width(CONTENT_W)
-                    .height(PAGER_H)
-                    .tag(pager::TAG)
-                    .interact(role::PAGER, u16::from(w.pager), u16::from(PAGER_COUNT))
-                    .slide(),
-                move |canvas, rect, theme| {
-                    Pager {
-                        cards: &pager_cards,
-                        index: w.pager,
-                        drag: w.drag,
-                    }
-                    .draw(canvas, rect, theme);
-                },
+                    .height(PAGER_H),
             );
-            paint(
-                ui,
-                Style::new()
-                    .width(CONTENT_W)
-                    .height(page::TOUCH)
-                    .tag(dots::TAG)
-                    .interact(role::DOTS, u16::from(PAGER_COUNT), 0),
-                move |canvas, rect, theme| {
-                    dots::draw(canvas, rect, PAGER_COUNT, w.pager, theme);
-                },
-            );
+            ui.add(PageIndicator::new(PAGER_COUNT, w.pager).width(CONTENT_W));
 
             page::caption(ui, Msg::CapCarousel.bytes(lang), &theme);
             ui.row(Style::new().gap(theme.gap).middle(), |ui| {
                 page::caption(ui, Msg::Auto.bytes(lang), &theme);
                 ui.add(Switch::new(w.autoplay).tag(Action::Auto.tag()));
             });
-            paint(
-                ui,
-                Style::new()
+            ui.add(
+                Carousel::new(carousel_cards, w.carousel, w.carousel_drag)
+                    .progress(w.progress)
+                    .running(w.autoplay)
                     .width(CONTENT_W)
-                    .height(CAROUSEL_H)
-                    .tag(carousel::TAG)
-                    .interact(
-                        role::CAROUSEL,
-                        u16::from(w.carousel),
-                        u16::from(PAGER_COUNT),
-                    )
-                    .slide(),
-                move |canvas, rect, theme| {
-                    Carousel {
-                        cards: &carousel_cards,
-                        index: w.carousel,
-                        drag: w.carousel_drag,
-                        progress: w.progress,
-                        running: w.autoplay,
-                    }
-                    .draw(canvas, rect, theme);
-                },
+                    .height(CAROUSEL_H),
             );
 
             page::caption(ui, Msg::CapAccordion.bytes(lang), &theme);

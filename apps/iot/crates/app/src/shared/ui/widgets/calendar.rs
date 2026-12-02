@@ -2,10 +2,13 @@
 //!
 //! Drawing and hit testing share [`Metrics`], so the cell a finger lands on is the cell drawn.
 
+use iot_core::drivers::input::GestureEvent;
 use iot_core::ui::text::format_u16;
-use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
+use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::intent::GestureIntent;
 use crate::shared::model::{days_in_month, first_weekday};
+use crate::shared::ui::input::tap;
 use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
@@ -122,6 +125,17 @@ pub fn cell_rect(rect: Rect, index: u8) -> Rect {
 }
 
 /// The day a panel point picks, or `None` on the header, a gap, or a blank cell.
+/// The day a tap asks for, when the frame's role carries the month it shows.
+pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    tap(gesture, |x, y| {
+        day_at(hit.rect, hit.interaction.a, hit.interaction.b as u8, x, y)
+    })
+    .map(|value| GestureIntent::Tap {
+        tag: hit.tag,
+        value: u16::from(value),
+    })
+}
+
 pub fn day_at(rect: Rect, year: u16, month: u8, x: i32, y: i32) -> Option<u8> {
     let m = metrics(rect);
     let top = m.top + i32::from(m.header_h);

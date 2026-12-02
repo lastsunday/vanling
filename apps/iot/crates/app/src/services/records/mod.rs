@@ -4,17 +4,16 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Layout, Style, Ui};
+use iot_core::ui::{Layout, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, GestureIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, RecordsSnapshot};
-use crate::shared::ui::role;
 use crate::shared::ui::widgets::{
     Heatmap, ReorderState, ReorderableList, Timeline, TimelineEntry, TreeRow, TreeView, heatmap,
-    paint, reorderable_list, timeline, tree_view,
+    reorderable_list, timeline, tree_view,
 };
 
 use super::PageBody;
@@ -180,96 +179,43 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         page::title(ui, Msg::RecordsTitle.bytes(lang));
         page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
             page::caption(ui, Msg::CapTree.bytes(lang), &theme);
-            paint(
-                ui,
-                Style::new()
-                    .width(CONTENT_W)
-                    .height(tree_view::height(TREE_ROWS))
-                    .tag(tree_view::TAG)
-                    .interact(role::TREE, TREE_ROWS as u16, 0),
-                move |canvas, rect, theme| {
-                    let rows: [TreeRow<'_>; TREE_ROWS] = core::array::from_fn(|index| {
-                        let demo = TREE[index];
-                        TreeRow {
-                            depth: demo.depth,
-                            label: demo.label.bytes(lang),
-                            open: demo.open,
-                            leaf: demo.leaf,
-                        }
-                    });
-                    TreeView {
-                        rows: &rows,
-                        selected: w.tree,
-                    }
-                    .draw(canvas, rect, theme);
-                },
-            );
+            let rows: [TreeRow<'_>; TREE_ROWS] = core::array::from_fn(|index| {
+                let demo = TREE[index];
+                TreeRow {
+                    depth: demo.depth,
+                    label: demo.label.bytes(lang),
+                    open: demo.open,
+                    leaf: demo.leaf,
+                }
+            });
+            ui.add(TreeView::new(rows).selected(w.tree).width(CONTENT_W));
             page::caption(ui, Msg::CapTimeline.bytes(lang), &theme);
-            paint(
-                ui,
-                Style::new()
-                    .width(CONTENT_W)
-                    .height(timeline::height(ENTRY_ROWS))
-                    .tag(timeline::TAG)
-                    .interact(role::TIMELINE, ENTRY_ROWS as u16, 0),
-                move |canvas, rect, theme| {
-                    let entries: [TimelineEntry<'_>; ENTRY_ROWS] = core::array::from_fn(|index| {
-                        let demo = ENTRIES[index];
-                        TimelineEntry {
-                            time: demo.time,
-                            text: demo.label.bytes(lang),
-                            lit: w.entry == Some(index as u8),
-                        }
-                    });
-                    Timeline { entries: &entries }.draw(canvas, rect, theme);
-                },
-            );
+            let entries: [TimelineEntry<'_>; ENTRY_ROWS] = core::array::from_fn(|index| {
+                let demo = ENTRIES[index];
+                TimelineEntry {
+                    time: demo.time,
+                    text: demo.label.bytes(lang),
+                    lit: w.entry == Some(index as u8),
+                }
+            });
+            ui.add(Timeline::new(entries).width(CONTENT_W));
             page::caption(ui, Msg::CapHeatmap.bytes(lang), &theme);
-            paint(
-                ui,
-                Style::new()
-                    .width(heatmap::WIDTH)
-                    .height(heatmap::HEIGHT)
-                    .tag(heatmap::TAG)
-                    .interact(role::HEATMAP, 0, 0),
-                move |canvas, rect, theme| {
-                    heatmap::draw(
-                        canvas,
-                        rect,
-                        Heatmap {
-                            seed: w.seed,
-                            picked: w.cell,
-                            less: Msg::Less.bytes(lang),
-                            more: Msg::More.bytes(lang),
-                        },
-                        theme,
-                    );
-                },
+            ui.add(
+                Heatmap::new(w.seed, Msg::Less.bytes(lang), Msg::More.bytes(lang)).picked(w.cell),
             );
             page::caption(ui, Msg::CapReorder.bytes(lang), &theme);
-            paint(
-                ui,
-                Style::new()
-                    .width(CONTENT_W)
-                    .height(reorderable_list::height(LIST_ROWS))
-                    .tag(reorderable_list::TAG)
-                    .interact(role::HANDLE, LIST_ROWS as u16, 0),
-                move |canvas, rect, theme| {
-                    let rows: [reorderable_list::Row<'_>; LIST_ROWS] =
-                        core::array::from_fn(|index| {
-                            let original = usize::from(w.order[index]).min(LIST_ROWS - 1);
-                            reorderable_list::Row {
-                                label: LIST_LABEL[original].bytes(lang),
-                                detail: Msg::Detail.bytes(lang),
-                            }
-                        });
-                    ReorderableList {
-                        rows: &rows,
-                        lifted: w.lifted,
-                        target: w.target,
-                    }
-                    .draw(canvas, rect, theme);
-                },
+            let rows: [reorderable_list::Row<'_>; LIST_ROWS] = core::array::from_fn(|index| {
+                let original = usize::from(w.order[index]).min(LIST_ROWS - 1);
+                reorderable_list::Row {
+                    label: LIST_LABEL[original].bytes(lang),
+                    detail: Msg::Detail.bytes(lang),
+                }
+            });
+            ui.add(
+                ReorderableList::new(rows)
+                    .lifted(w.lifted)
+                    .target(w.target)
+                    .width(CONTENT_W),
             );
         });
     });

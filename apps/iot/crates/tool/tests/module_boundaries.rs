@@ -557,6 +557,28 @@ fn a_page_body_reads_no_raw_event() {
     }
 }
 
+/// A page names the component, not its hit geometry: the widget declares its own tag, role and
+/// painter, so the only role match left is the resolver manifest.
+#[test]
+fn a_page_does_not_wire_a_component_by_hand() {
+    for (path, _, text) in service_sources() {
+        if path.ends_with("gesture.rs") {
+            continue;
+        }
+        let text = without_comments(&without_tests(&text));
+        assert!(
+            !text.contains("role::"),
+            "{}: the page names a role; declare it in the widget",
+            path.display()
+        );
+        assert!(
+            !text.contains(".interact("),
+            "{}: the page wires a hit; declare it in the widget",
+            path.display()
+        );
+    }
+}
+
 /// The frame's palette is looked up once per declaration, by `page::theme` or `paint`; a page
 /// that writes `Theme::of` inside a painter is repeating the lookup the helper already did.
 #[test]
