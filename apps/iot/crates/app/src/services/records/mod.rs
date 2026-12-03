@@ -17,7 +17,7 @@ use crate::shared::ui::widgets::{
     reorderable_list, timeline, tree_view,
 };
 
-use super::PageBody;
+use super::{LocalPage, Service};
 
 const TREE_ROWS: usize = 6;
 const ENTRY_ROWS: usize = 4;
@@ -118,7 +118,9 @@ impl RecordsBody {
     }
 }
 
-impl PageBody for RecordsBody {
+impl Service for RecordsBody {}
+
+impl LocalPage for RecordsBody {
     fn controllers(&mut self) -> impl Controller + '_ {
         &mut self.reorder
     }

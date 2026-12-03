@@ -1,5 +1,5 @@
 use super::*;
-use crate::services::{LocalPage, PageBody};
+use crate::services::LocalPage;
 use crate::shared::i18n::Lang;
 use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::route::PageId;

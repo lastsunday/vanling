@@ -609,3 +609,25 @@ The peak is higher than the previous record's 15,016 B: `Scroller::measured` run
 | Images | S3 **1,962,544 / 6,291,456 B** (31.19%); C6 **1,764,688 / 6,291,456 B** (28.05%) |
 | S3 main stack | `_stack_end_cpu0 0x3fcd2fd8`, `_stack_start_cpu0 0x3fce9710` = **91,960 B**, **34,616 B** left above the 57,344 B floor; serial `stack peak 38152 B of 91960 B` |
 | Flashing | S3 `/dev/cu.usbmodem1442301` (watchdog reset, `iot:flash-s3`) and C6 `/dev/cu.usbmodem14201` (`espflash write-bin` of merged.bin at `0x0`, hard reset), one write each; both serial logs print `this boot is healthy`, boot pages `Menu` on S3 and `Headless` on C6 |
+
+## One trait per page: `PageBody` merges into `LocalPage` (2026-12-03)
+
+- **Problem**: `PageBody` and `LocalPage` each held half a page's face: `view`/`publish`/`controllers`/`on_action`/`on_tick`/`on_enter`/`on_leave` on the body, `on_input`/`frame`/`remeasure`/`descriptor` on the host. The eight scrolling pages therefore wrote two `impl`s (and `impl Service` was empty), while `on_tick` and `tick` shared a name with different meanings; `ScrollPage::tick` forwarded only `body.tick`, so after the previous round took `Scroll::tick` off the page, the eight hosted pages never advanced a glide (`text`/`list` keep their own host and were unaffected).
+- **Rule**: `LocalPage: Service` absorbs `PageBody`, and `view` is the one required method; `publish`/`controllers`/`on_action`/`handle_event`/`on_tick`/`on_enter`/`on_leave`/`on_input`/`on_target`/`frame`/`remeasure`/`descriptor`/`tick` all default. `controllers` and `handle_event` carry `where Self: Sized`, so `&dyn LocalPage` still serves the input table. A scrolling page is a concrete `impl Service` + `impl LocalPage`, and `ScrollPage<B, N>` writes only the scroll half: seven forwards, plus `on_input`/`on_target` (`gesture::claim` → `Scroll::feed` → `handle_event`), `frame`, `remeasure`, `descriptor` (`scrolling`) and `tick` (advance the scroll, then the controllers, then `on_tick`); `on_leave` resets the scroll, resets the controllers and forwards to the page. `impl Service for ScrollPage` forwards `apply` to the body instead of staying empty.
+- **Pages**: `planner` migrates first and the other seven scrolling pages follow the same shape; `widgets` moves its animation from `tick` to `on_tick` and no longer advances its controllers itself; `text`/`list`/`network`/`audio` keep their own input and only gain `impl Service`.
+- **Boundary**: `module_boundaries` recognises `LocalPage` instead of `PageBody`; `a_page_reads_no_raw_event` and "boxes arrive with the intent" skip pages that implement `on_input`/`on_target`; `the_gesture_order_is_written_once` still requires exactly one `gesture::claim(` in `services/mod.rs`.
+- **Tests**: `planner` gains `a_fling_advances_on_the_page_clock` (`fling` → `tick(16)` → `offset > 0`).
+- **Unchanged**: no new trait, no macros and no new dependency; the 38 golden rows and both `Planner` fingerprints were not re-recorded.
+
+### Measured (2026-12-03)
+
+| Item | Result |
+| --- | --- |
+| Host tests | `cargo test -p iot-app --lib --no-default-features --features host`: **734 passed**, 0 failed |
+| Tool tests | `cargo test -p iot-tool --no-default-features`: **58 passed** (`module_boundaries` **44**, `page_table` **4**, 10 others) |
+| Format / lint | `cargo fmt --check` (root and `apps/iot`) silent; `cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` clean |
+| Target checks | `moon run iot:check-host` / `check-c6` / `check-s3` all pass |
+| Golden | Not re-recorded: the 38 pixel rows and both `Planner` fingerprints are unchanged (no snapshot file in the diff; the golden tests pass) |
+| Images | S3 **1,963,584 / 6,291,456 B** (31.21%); C6 **1,766,800 / 6,291,456 B** (28.08%) |
+| S3 main stack | `_stack_end_cpu0 0x3fcd2fd8`, `_stack_start_cpu0 0x3fce9710` = **91,960 B**, **34,616 B** left above the 57,344 B floor; serial `stack peak 38152 B of 91960 B` |
+| Flashing | One write each to S3 `/dev/cu.usbmodem1442301` (watchdog reset, `iot:flash-s3`) and C6 `/dev/cu.usbmodem14201` (`espflash write-bin` of merged.bin at `0x0`, hard reset); both serial logs print `this boot is healthy`, boot pages `Menu` on S3 and `Headless` on C6 |

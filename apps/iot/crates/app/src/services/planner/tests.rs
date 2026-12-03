@@ -622,3 +622,18 @@ fn a_tap_on_ok_by_its_coordinates_closes_the_dialog() {
         "OK must close the dialog when its own pixels are tapped"
     );
 }
+
+/// The host's clock advances the box: a lift that started a glide keeps moving on `tick`.
+#[test]
+fn a_fling_advances_on_the_page_clock() {
+    let mut page = PlannerPage::default();
+    page.remeasure(&layout(&page));
+    page.scroll.park(0);
+    page.scroll.fling(0, 400);
+    assert!(page.scroll.moving(), "the page is still gliding");
+    page.tick(16);
+    assert!(
+        page.scroll.area().offset > 0,
+        "the host's clock advances the glide"
+    );
+}

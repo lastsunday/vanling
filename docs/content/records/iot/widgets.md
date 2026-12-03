@@ -610,3 +610,25 @@ C6 的 `iot:flash` 自带 `--monitor`，无 TTY 时会在镜像写完后以 `Fai
 | 镜像 | S3 **1,962,544 / 6,291,456 B**（31.19%）；C6 **1,764,688 / 6,291,456 B**（28.05%） |
 | S3 主栈 | `_stack_end_cpu0 0x3fcd2fd8`、`_stack_start_cpu0 0x3fce9710` = **91,960 B**，扣掉 57,344 B 底座余 **34,616 B**；串口 `stack peak 38152 B of 91960 B` |
 | 烧录 | S3 `/dev/cu.usbmodem1442301`（watchdog reset，`iot:flash-s3`）与 C6 `/dev/cu.usbmodem14201`（`espflash write-bin` 写 merged.bin 到 `0x0`，hard reset）各烧一次；两边串口都印 `this boot is healthy`，启动页 S3 `Menu`、C6 `Headless` |
+
+## 页面只留一个 trait：`PageBody` 并入 `LocalPage`（2026-12-03）
+
+- **问题**：`PageBody` 与 `LocalPage` 各写页面的一半：`view`/`publish`/`controllers`/`on_action`/`on_tick`/`on_enter`/`on_leave` 在 body，`on_input`/`frame`/`remeasure`/`descriptor` 在宿主。八个滚动页因此要写两个 `impl`（`impl Service` 还是空的），`on_tick` 与 `tick` 同名不同义；`ScrollPage::tick` 只转 `body.tick`，上一轮把 `Scroll::tick` 从页面拿走后，八个宿主页的滑行再也没推进（`text`/`list` 自持宿主不受影响）。
+- **规则**：`LocalPage: Service` 吸收 `PageBody`，`view` 是唯一必填项；`publish`/`controllers`/`on_action`/`handle_event`/`on_tick`/`on_enter`/`on_leave`/`on_input`/`on_target`/`frame`/`remeasure`/`descriptor`/`tick` 全部有默认。`controllers` 与 `handle_event` 带 `where Self: Sized`，`&dyn LocalPage` 仍可做输入表。滚动页写成 `impl Service` + `impl LocalPage` 的具体页，`ScrollPage<B, N>` 只写滚动那半：七个转发，加 `on_input`/`on_target`（`gesture::claim` → `Scroll::feed` → `handle_event`）、`frame`、`remeasure`、`descriptor`（`scrolling`）、`tick`（先 `scroll.tick`，再控制器，再 `on_tick`）；`on_leave` 归零滚动、重置控制器后转给页面。`impl Service for ScrollPage` 把 `apply` 转给 body，不再空实现。
+- **页面**：`planner` 先迁，其余七个滚动页同形；`widgets` 的动画从 `tick` 改到 `on_tick`，不再自己推控制器；`text`/`list`/`network`/`audio` 仍自持输入，只补 `impl Service`。
+- **边界**：`module_boundaries` 的 `PageBody` 识别改为 `LocalPage`；`a_page_reads_no_raw_event` 与「盒子随意图到达」跳过自己实现 `on_input`/`on_target` 的页面；`the_gesture_order_is_written_once` 仍要求 `services/mod.rs` 恰好一次 `gesture::claim(`。
+- **测试**：`planner` 新增 `a_fling_advances_on_the_page_clock`（`fling` → `tick(16)` → `offset > 0`）。
+- **不变**：没有新 trait、没有宏、没有新依赖；38 行黄金图与两条 `Planner` 指纹未重录。
+
+### 实测（2026-12-03）
+
+| 项 | 结果 |
+| --- | --- |
+| host 测试 | `cargo test -p iot-app --lib --no-default-features --features host`：**734 passed**，0 failed |
+| 工具测试 | `cargo test -p iot-tool --no-default-features`：**58 passed**（`module_boundaries` **44**、`page_table` **4**、其余 10） |
+| 格式 / lint | `cargo fmt --check`（根与 `apps/iot`）无输出；`cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` 通过 |
+| 目标检查 | `moon run iot:check-host` / `check-c6` / `check-s3` 全部通过 |
+| 黄金图 | 未重录：38 行像素与两条 `Planner` 指纹不变（快照文件不在改动内，黄金测试通过） |
+| 镜像 | S3 **1,963,584 / 6,291,456 B**（31.21%）；C6 **1,766,800 / 6,291,456 B**（28.08%） |
+| S3 主栈 | `_stack_end_cpu0 0x3fcd2fd8`、`_stack_start_cpu0 0x3fce9710` = **91,960 B**，扣掉 57,344 B 底座余 **34,616 B**；串口 `stack peak 38152 B of 91960 B` |
+| 烧录 | S3 `/dev/cu.usbmodem1442301`（watchdog reset，`iot:flash-s3`）与 C6 `/dev/cu.usbmodem14201`（`espflash write-bin` 写 merged.bin 到 `0x0`，hard reset）各烧一次；两边串口都印 `this boot is healthy`，启动页 S3 `Menu`、C6 `Headless` |

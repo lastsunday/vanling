@@ -19,7 +19,7 @@ use crate::shared::ui::widgets::{
     Button, Picker, calendar, color_picker, rating, time_picker, wheel,
 };
 
-use super::PageBody;
+use super::{LocalPage, Service};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannerBody {
@@ -112,7 +112,9 @@ impl PlannerBody {
     }
 }
 
-impl PageBody for PlannerBody {
+impl Service for PlannerBody {}
+
+impl LocalPage for PlannerBody {
     fn controllers(&mut self) -> impl Controller + '_ {
         (&mut self.inline, &mut self.dialog, &mut self.picker)
     }

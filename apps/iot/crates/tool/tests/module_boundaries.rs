@@ -435,7 +435,7 @@ fn a_service_does_not_import_another_service() {
                     || other == name
                     || matches!(
                         other.as_str(),
-                        "scrolls" | "gesture" | "ScrollPage" | "PageBody"
+                        "scrolls" | "gesture" | "ScrollPage" | "LocalPage"
                     ),
                 "{} reaches crate::services::{other}; a service's directory is its own slice",
                 path.display()
@@ -469,19 +469,19 @@ fn every_service_module_is_a_page_or_a_service() {
         }
         assert!(
             text.contains("impl super::LocalPage for")
+                || text.contains("impl LocalPage for")
                 || text.contains("impl super::Service for")
-                || text.contains("impl PageBody for")
-                || text.contains("impl super::PageBody for"),
+                || text.contains("impl Service for"),
             "{} is neither a page nor a service",
             path.display()
         );
     }
 }
 
-/// The page's face is its lifecycle and its picture. The runtime owns the scroll hosts and
-/// the gesture order; the page borrows them for one input, with the frame's own hit answer.
+/// The page's face is not a source layer: the frame's own hits carry the role, and the shared
+/// resolver turns one gesture into the intent the page handles.
 #[test]
-fn local_page_keeps_the_lifecycle_and_nothing_else() {
+fn local_page_keeps_no_source_layer() {
     let text = std::fs::read_to_string(app_src().join("services/mod.rs"))
         .expect("the dispatch is readable");
     let text = without_comments(&without_tests(&text));
@@ -490,10 +490,16 @@ fn local_page_keeps_the_lifecycle_and_nothing_else() {
         .expect("LocalPage is the page's face");
     let end = item_end(&text[start..]).expect("a trait has a body");
     let body = &text[start..start + end];
-    for needle in ["GestureIntent", "Scroller", "fn modal", "fn held"] {
+    for needle in [
+        "GestureLayers",
+        "fn sources(",
+        "Scroller",
+        "fn modal",
+        "fn held",
+    ] {
         assert!(
             !body.contains(needle),
-            "LocalPage names {needle}; the gesture order is not the page's face"
+            "LocalPage names {needle}; the page's face is not a source layer"
         );
     }
 }
@@ -522,7 +528,7 @@ fn the_gesture_order_is_written_once() {
             .matches("gesture::claim(")
             .count(),
         1,
-        "the one-source order is the PageBody default, written once"
+        "the one-source order is the scroll host's input stage, written once"
     );
     let gesture = std::fs::read_to_string(app_src().join("services/gesture.rs"))
         .expect("the gesture order is readable");
@@ -535,13 +541,16 @@ fn the_gesture_order_is_written_once() {
     );
 }
 
-/// A `PageBody` page reads no raw event: the frame's hits carry the role, and the shared
+/// A page reads no raw event: the frame's hits carry the role, and the shared
 /// resolver turns one gesture into the intent the page handles.
 #[test]
-fn a_page_body_reads_no_raw_event() {
+fn a_page_reads_no_raw_event() {
     for (path, _, text) in service_sources() {
         let text = without_comments(&without_tests(&text));
-        if !text.contains("impl PageBody for") {
+        if !text.contains("impl LocalPage for") && !text.contains("impl super::LocalPage for") {
+            continue;
+        }
+        if text.contains("fn on_input(") || text.contains("fn on_target(") {
             continue;
         }
         assert!(
@@ -694,7 +703,7 @@ fn the_section_ui_demos_leave_apply_empty() {
         let text = without_comments(&without_tests(&text));
         let Some(start) = text.find("impl super::Service for") else {
             assert!(
-                text.contains("impl PageBody for") || text.contains("impl super::PageBody for"),
+                text.contains("impl LocalPage for") || text.contains("impl super::LocalPage for"),
                 "{} is a demo with neither a body nor an empty service",
                 path.display()
             );
@@ -745,13 +754,17 @@ fn apply_never_reads_the_layout() {
     }
 }
 
-/// The intent carries the box: a page body no longer measures a control for input, and the
-/// `remeasure` hook it used to override is gone. Only the scroll host keeps a layout.
+/// The intent carries the box: a hosted page never measures a control for input, and the
+/// `remeasure` hook belongs to the scroll host. Only a page that owns its scroll names a
+/// layout.
 #[test]
-fn a_page_body_takes_its_boxes_from_the_intent() {
+fn a_hosted_page_takes_its_boxes_from_the_intent() {
     for (path, _, text) in service_sources() {
         let text = without_comments(&without_tests(&text));
-        if !text.contains("impl PageBody for") && !text.contains("impl super::PageBody for") {
+        if !text.contains("impl LocalPage for") && !text.contains("impl super::LocalPage for") {
+            continue;
+        }
+        if text.contains("fn on_input(") || text.contains("fn on_target(") {
             continue;
         }
         assert!(

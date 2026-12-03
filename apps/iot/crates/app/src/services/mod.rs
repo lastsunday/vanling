@@ -93,106 +93,28 @@ pub(crate) fn scroll_of<const N: usize>(view: crate::shared::surface::View) -> S
     scroll
 }
 
-/// The page as the local panel and buttons see it.
+/// The page's face: its picture and the actions it answers, plus the runtime hooks a page
+/// overrides only when it owns the thing being asked (a self-hosted scroll, a lifecycle).
 pub trait LocalPage: Service {
-    /// The page's input stage: it may advance its own controls, then answers with what the
-    /// page's record still owes. `None` when it owes nothing. `layout` is the geometry of the
-    /// frame the finger touched, in panel pixels.
-    fn on_input(
-        &mut self,
-        _op: &InputIntent,
-        _state: &DeviceState,
-        _layout: &iot_core::ui::Layout,
-    ) -> Option<BusinessIntent> {
-        None
-    }
-
-    /// The same input with the frame's own answer: which control the finger is on, and which
-    /// one it landed on when the runtime still holds the lease. A page that needs the second
-    /// answers here; the default drops back to the point-only view.
-    fn on_target(
-        &mut self,
-        op: &InputIntent,
-        state: &DeviceState,
-        target: &Target,
-    ) -> Option<BusinessIntent> {
-        self.on_input(op, state, target.layout())
-    }
-
-    /// Hands the page's private UI state to the frame snapshot the local painter draws from.
-    fn publish(&self, _pages: &mut PageSnapshot) {}
-
-    /// The page's scroll regions for the frame the painter draws. A page with no host has none.
-    fn frame(&self) -> ScrollFrame {
-        ScrollFrame::default()
-    }
-
-    /// The frame the painter just laid out, before any finger reaches it: the scroll host takes
-    /// its regions here; every other box arrives with the intent.
-    fn remeasure(&mut self, _layout: &iot_core::ui::Layout) {}
-
     /// The page's picture, declared from the frame snapshot. `where Self: Sized` keeps
     /// `&dyn LocalPage` dyn-compatible for the input table.
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>)
     where
         Self: Sized;
 
-    /// How this page occupies the panel. `where Self: Sized` for the same reason as
-    /// [`Self::view`].
-    fn descriptor() -> PageDescriptor
-    where
-        Self: Sized;
-
-    /// The page is now the current one. Also runs at boot, for the page the splash lands on.
-    fn on_enter(&mut self) {}
-
-    /// The page is no longer the current one.
-    fn on_leave(&mut self) {}
-
-    /// One frame of the page's own clock, for motion the snapshot cannot carry by itself.
-    fn tick(&mut self, _step_ms: u16) {}
-}
-
-/// The scroll-free half of a scrolling page: its picture and the actions the scroll box leaves
-/// it. [`ScrollPage`] owns the box; this owns the rest.
-pub trait PageBody {
-    /// The page's picture, declared from the frame snapshot.
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>)
-    where
-        Self: Sized;
-
-    /// The page's own record in the frame snapshot.
+    /// Hands the page's private UI state to the frame snapshot the local painter draws from.
     fn publish(&self, _pages: &mut PageSnapshot) {}
-
-    /// The page's first claim on one input, before the scroll box takes what it wants. The
-    /// frame's own stacking order is the page's order; no page keeps a second list.
-    fn claim(&self, input: &InputIntent, target: &Target) -> Option<GestureIntent> {
-        gesture::claim(input, target)
-    }
 
     /// The page's own controls, in the order they get the first word.
     #[allow(clippy::unused_unit)] // `()` is itself the controller a page with no controls returns.
-    fn controllers(&mut self) -> impl Controller + '_ {
+    fn controllers(&mut self) -> impl Controller + '_
+    where
+        Self: Sized,
+    {
         ()
     }
 
-    /// A control action reaches the page only when no controller claimed it.
-    fn handle_event(
-        &mut self,
-        intent: GestureIntent,
-        state: &DeviceState,
-    ) -> Option<BusinessIntent> {
-        if self.controllers().handle_event(&intent).is_handled() {
-            return None;
-        }
-        match intent {
-            GestureIntent::Tap { tag, value, .. } => self.on_action(tag, value, state),
-            _ => None,
-        }
-    }
-
-    /// A control action no controller took: its tag and wire value. Every control output the
-    /// page must turn into a record or a business intent arrives here.
+    /// A control action no controller took: its tag and wire value.
     fn on_action(
         &mut self,
         _tag: u16,
@@ -202,26 +124,80 @@ pub trait PageBody {
         None
     }
 
-    fn tick(&mut self, step_ms: u16) {
-        self.controllers().tick(step_ms);
+    /// A control action reaches the page only when no controller claimed it.
+    fn handle_event(&mut self, intent: GestureIntent, state: &DeviceState) -> Option<BusinessIntent>
+    where
+        Self: Sized,
+    {
+        if self.controllers().handle_event(&intent).is_handled() {
+            return None;
+        }
+        match intent {
+            GestureIntent::Tap { tag, value, .. } => self.on_action(tag, value, state),
+            _ => None,
+        }
     }
 
+    /// One frame of the page's own clock beyond its controls.
+    fn on_tick(&mut self, _step_ms: u16) {}
+
+    /// The page is now the current one. Also runs at boot, for the page the splash lands on.
     fn on_enter(&mut self) {}
 
-    fn on_leave(&mut self) {
-        self.controllers().reset();
+    /// The page is no longer the current one.
+    fn on_leave(&mut self) {}
+
+    /// The input stage without the frame's hit answer, for a page whose controls read the
+    /// declaration themselves.
+    fn on_input(
+        &mut self,
+        _op: &InputIntent,
+        _state: &DeviceState,
+        _layout: &iot_core::ui::Layout,
+    ) -> Option<BusinessIntent> {
+        None
     }
+
+    /// The input stage with the frame's own answer: which control the finger is on, and which
+    /// one it landed on when the runtime still holds the lease.
+    fn on_target(
+        &mut self,
+        op: &InputIntent,
+        state: &DeviceState,
+        target: &Target,
+    ) -> Option<BusinessIntent> {
+        self.on_input(op, state, target.layout())
+    }
+
+    /// The page's scroll regions for the frame the painter draws. A page with no host has none.
+    fn frame(&self) -> ScrollFrame {
+        ScrollFrame::default()
+    }
+
+    /// The frame the painter just laid out: the scroll host takes its regions here.
+    fn remeasure(&mut self, _layout: &iot_core::ui::Layout) {}
+
+    /// How this page occupies the panel.
+    fn descriptor() -> PageDescriptor
+    where
+        Self: Sized,
+    {
+        PageDescriptor::new(Self::view)
+    }
+
+    /// One frame of the runtime's clock. A page that owns a scroll advances it here.
+    fn tick(&mut self, _step_ms: u16) {}
 }
 
-/// A page body and its scroll host. The runtime owns the offsets and the finger; the body owns
-/// the picture and the answer, so a scrolling page writes the box once.
+/// A page and its scroll box. The page owns the picture and the answer; this owns the offsets,
+/// the finger and the clock, so every scrolling page writes that half once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScrollPage<B, const N: usize = 1> {
     pub(crate) body: B,
     pub(crate) scroll: Scroll<N>,
 }
 
-impl<B: PageBody + Default, const N: usize> Default for ScrollPage<B, N> {
+impl<B: LocalPage + Default, const N: usize> Default for ScrollPage<B, N> {
     fn default() -> Self {
         Self {
             body: B::default(),
@@ -230,7 +206,15 @@ impl<B: PageBody + Default, const N: usize> Default for ScrollPage<B, N> {
     }
 }
 
-impl<B: PageBody, const N: usize> Service for ScrollPage<B, N> {}
+impl<B: LocalPage, const N: usize> Service for ScrollPage<B, N> {
+    fn apply(
+        &mut self,
+        intent: &BusinessIntent,
+        state: &mut DeviceState,
+    ) -> (Option<Command>, Effects) {
+        self.body.apply(intent, state)
+    }
+}
 
 /// A scrolling page reads through to its body: the box is the only thing this wrapper adds, so
 /// a page's own values and methods stay at `page.field`, not `page.body.field`.
@@ -248,7 +232,37 @@ impl<B, const N: usize> core::ops::DerefMut for ScrollPage<B, N> {
     }
 }
 
-impl<B: PageBody, const N: usize> LocalPage for ScrollPage<B, N> {
+impl<B: LocalPage, const N: usize> LocalPage for ScrollPage<B, N> {
+    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
+        B::view(snapshot, ui);
+    }
+
+    fn publish(&self, pages: &mut PageSnapshot) {
+        self.body.publish(pages);
+    }
+
+    fn controllers(&mut self) -> impl Controller + '_ {
+        self.body.controllers()
+    }
+
+    fn on_action(&mut self, tag: u16, value: u16, state: &DeviceState) -> Option<BusinessIntent> {
+        self.body.on_action(tag, value, state)
+    }
+
+    fn on_tick(&mut self, step_ms: u16) {
+        self.body.on_tick(step_ms);
+    }
+
+    fn on_enter(&mut self) {
+        self.body.on_enter();
+    }
+
+    fn on_leave(&mut self) {
+        self.scroll.reset();
+        self.body.controllers().reset();
+        self.body.on_leave();
+    }
+
     fn on_input(
         &mut self,
         input: &InputIntent,
@@ -265,13 +279,9 @@ impl<B: PageBody, const N: usize> LocalPage for ScrollPage<B, N> {
         state: &DeviceState,
         target: &Target,
     ) -> Option<BusinessIntent> {
-        let claimed = self.body.claim(input, target);
+        let claimed = gesture::claim(input, target);
         let intent = self.scroll.feed(input, target.layout(), claimed)?;
-        self.body.handle_event(intent, state)
-    }
-
-    fn publish(&self, pages: &mut PageSnapshot) {
-        self.body.publish(pages);
+        self.handle_event(intent, state)
     }
 
     fn frame(&self) -> ScrollFrame {
@@ -282,25 +292,14 @@ impl<B: PageBody, const N: usize> LocalPage for ScrollPage<B, N> {
         self.scroll.remeasure(layout);
     }
 
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-        B::view(snapshot, ui);
-    }
-
     fn descriptor() -> PageDescriptor {
-        PageDescriptor::scrolling(Self::view)
+        PageDescriptor::scrolling(B::view)
     }
 
     fn tick(&mut self, step_ms: u16) {
-        self.body.tick(step_ms);
-    }
-
-    fn on_enter(&mut self) {
-        self.body.on_enter();
-    }
-
-    fn on_leave(&mut self) {
-        self.scroll.reset();
-        self.body.on_leave();
+        self.scroll.tick(step_ms);
+        self.controllers().tick(step_ms);
+        self.on_tick(step_ms);
     }
 }
 
@@ -338,31 +337,13 @@ pub struct Services {
 /// The geometry a page's declaration produces for its own published state, as the painter
 /// would hand it to the next input. Test-only: production reads it from the renderer.
 #[cfg(test)]
-pub(crate) fn layout_of<B, const N: usize>(
-    page: &ScrollPage<B, N>,
-    id: PageId,
-) -> iot_core::ui::Layout
-where
-    B: PageBody,
-{
-    layout_at(page, id)
-}
-
-/// The same geometry with the page's own boxes where it parked them.
-#[cfg(test)]
-pub(crate) fn layout_at<B, const N: usize>(
-    page: &ScrollPage<B, N>,
-    id: PageId,
-) -> iot_core::ui::Layout
-where
-    B: PageBody,
-{
+pub(crate) fn layout_of(page: &dyn LocalPage, id: PageId) -> iot_core::ui::Layout {
     let mut snapshot = FrameSnapshot {
         page: id,
         ..FrameSnapshot::default()
     };
     page.publish(&mut snapshot.pages);
-    snapshot.pages.scroll = ScrollFrame::of(&page.scroll);
+    snapshot.pages.scroll = page.frame();
     let mut ui = crate::shared::surface::headless();
     descriptor(id).view()(&snapshot, &mut ui);
     crate::shared::surface::finish(&mut ui);

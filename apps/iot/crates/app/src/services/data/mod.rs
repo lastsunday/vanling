@@ -20,7 +20,7 @@ use crate::shared::ui::widgets::{
     chart, dialog, gauge, popup_menu, sheet, table,
 };
 
-use super::PageBody;
+use super::{LocalPage, Service};
 
 /// The page's own controls; the marks and overlay rows name their own slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,7 +162,9 @@ impl DataBody {
     }
 }
 
-impl PageBody for DataBody {
+impl Service for DataBody {}
+
+impl LocalPage for DataBody {
     fn controllers(&mut self) -> impl Controller + '_ {
         (
             &mut self.reveal,

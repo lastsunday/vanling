@@ -6,7 +6,6 @@ mod tests;
 
 use iot_core::ui::Ui;
 
-use super::PageBody;
 use crate::shared::i18n::Msg;
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
@@ -18,6 +17,8 @@ use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::widgets::keypad;
 use crate::shared::ui::widgets::{FilterChips, FormField, Keypad, NumberField, SearchField};
+
+use super::{LocalPage, Service};
 
 /// Four pad rows, each a full touch target.
 const KEYPAD_H: i16 = page::TOUCH * 4;
@@ -88,7 +89,9 @@ impl ExtendedBody {
     }
 }
 
-impl PageBody for ExtendedBody {
+impl Service for ExtendedBody {}
+
+impl LocalPage for ExtendedBody {
     fn controllers(&mut self) -> impl Controller + '_ {
         (&mut self.field, &mut self.keypad)
     }

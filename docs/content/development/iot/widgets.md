@@ -453,11 +453,11 @@ tag 编号分两处：页面自己的控件用 fieldless `#[repr(u16)] enum Acti
 
 ## 命中与事件
 
-### PageBody 的处理顺序
+### 页面的处理顺序
 
-一帧的手势只走一条链：`PageBody::claim` 沿命中链给出 `GestureIntent`，滚动宿主先拿走自己那份，剩下的交给 `handle_event`。默认顺序只有两步：先问 `controllers()`，任一 `Handled` 就到此为止；没被认领的 `Tap` 才落到 `on_action(tag, value, state)`，其余手势到页面即止。`on_action` 是页面唯一的事件入口：滑轨、键格、揭示动画、浮层开合与弹窗导航都由控制器收掉，只有需要页面改记录或给业务意图的 tag 才到这里。浮层共用 `shared/ui/overlay::State`（trigger / dismiss tag、open、anchor）：触发控件的 `rect.bottom()` 直接成为锚点，页面不再拿 `rect`。`on_leave` 的默认实现是 `controllers().reset()`。
+一帧的手势只走一条链：`ScrollPage::on_target` 先 `gesture::claim` 沿命中链给出 `GestureIntent`，滚动宿主拿走自己那份，剩下的交给 `handle_event`。默认顺序只有两步：先问 `controllers()`，任一 `Handled` 就到此为止；没被认领的 `Tap` 才落到 `on_action(tag, value, state)`，其余手势到页面即止。`on_action` 是页面唯一的事件入口：滑轨、键格、揭示动画、浮层开合与弹窗导航都由控制器收掉，只有需要页面改记录或给业务意图的 tag 才到这里。浮层共用 `shared/ui/overlay::State`（trigger / dismiss tag、open、anchor）：触发控件的 `rect.bottom()` 直接成为锚点，页面不再拿 `rect`。滚动宿主的 `on_leave` 先归零滚动、重置控制器，再转给页面；自持滚动的页面在 `tick` 里推进自己的盒子。
 
-- 顺序只写一遍：`services/gesture.rs` 的 `claim` 沿 `Target::path` 从最上层往下取第一个带 tag 的命中，按节点上的角色换成 `GestureIntent`；页面没认领的输入才落到 `Scroll::feed`，被控件捕获的手指不落到滚动，所以拖动中的抬手不会同时被当成滚动。`GestureIntent` 不出页：每个页面都在 `claim`/`handle_event` 里直接消费（推进控件、解 tag、仲裁），示例页随后 `apply` 为空。浮层的开合只看节点上的 `.z_index()` 与 tag，页面不再列来源，也不实现统一 trait。
+- 顺序只写一遍：`services/gesture.rs` 的 `claim` 沿 `Target::path` 从最上层往下取第一个带 tag 的命中，按节点上的角色换成 `GestureIntent`；页面没认领的输入才落到 `Scroll::feed`，被控件捕获的手指不落到滚动，所以拖动中的抬手不会同时被当成滚动。`GestureIntent` 不出页：页面只实现 `on_action` 与 `controllers`，默认的 `handle_event` 把控制器之后剩下的 `Tap` 解成 tag 与线值，示例页随后 `apply` 为空。浮层的开合只看节点上的 `.z_index()` 与 tag，页面不再列来源，也不实现统一 trait。
 - Widget：可点的组件带 `Style::tag`（横向拖动能力再加 `Style::slide()`），几何由框架的 `Layout` 发布，`layout.hit(x, y)` 得意图编号与能力、`layout.at(x, y)` 只要编号。
 - 手势：`GestureIntent` 是页面内采样词汇，tag / `rect` / `value` 留在这一层；跨页只有产品意图（`Menu` / `Lighting` / 导航 / 网络 / 音频 / 播放 / 设置）经 `BusinessIntent`。
 - 滚轮：`GestureIntent::{Wheel, WheelEnd}` 不带轮组编号，带 `rect`（本帧的轮子盒子）；只由 Planner 的 `claim` 消费，直接交给 `picker::Dialog` 或页面的 `wheel::Wheel`，不进业务层。

@@ -23,7 +23,7 @@ use crate::shared::ui::widgets::{
     Select, Slider, Spinner, Switch, TextField, Tone, Tooltip, Variant, slider,
 };
 
-use super::PageBody;
+use super::{LocalPage, Service};
 
 /// The gallery's column is the page's own; these are the gaps between its tiles.
 const GAP: i16 = 6;
@@ -157,7 +157,9 @@ impl WidgetsBody {
     }
 }
 
-impl PageBody for WidgetsBody {
+impl Service for WidgetsBody {}
+
+impl LocalPage for WidgetsBody {
     fn controllers(&mut self) -> impl Controller + '_ {
         (&mut self.field, &mut self.slider)
     }
@@ -182,8 +184,7 @@ impl PageBody for WidgetsBody {
         declare(snapshot, ui);
     }
 
-    fn tick(&mut self, step_ms: u16) {
-        self.controllers().tick(step_ms);
+    fn on_tick(&mut self, step_ms: u16) {
         if self.view.spinning {
             self.spin_ms = self.spin_ms.saturating_add(step_ms);
             while self.spin_ms >= SPIN_MS {

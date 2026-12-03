@@ -18,7 +18,7 @@ use crate::shared::ui::widgets::{
     PagerState, Segmented, Stepper, Switch, Tabs, carousel,
 };
 
-use super::PageBody;
+use super::{LocalPage, Service};
 
 const PAGER_COUNT: u8 = 3;
 /// A card tall enough for a title, a mark and a detail line, with air around it.
@@ -124,7 +124,9 @@ impl AdvancedBody {
     }
 }
 
-impl PageBody for AdvancedBody {
+impl Service for AdvancedBody {}
+
+impl LocalPage for AdvancedBody {
     fn controllers(&mut self) -> impl Controller + '_ {
         (&mut self.pager, &mut self.carousel)
     }

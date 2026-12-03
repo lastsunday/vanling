@@ -18,7 +18,7 @@ use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::widgets::{Button, Chip};
 
-use super::PageBody;
+use super::{LocalPage, Service};
 
 const COLUMNS: usize = 3;
 const BUTTON_W: i16 = 98;
@@ -107,7 +107,9 @@ impl MenuBody {
     }
 }
 
-impl PageBody for MenuBody {
+impl Service for MenuBody {}
+
+impl LocalPage for MenuBody {
     /// A tap's tag answered: the settings chips and the page grid, which is the menu's whole
     /// job. Anything else the box already took.
     fn on_action(&mut self, tag: u16, _value: u16, state: &DeviceState) -> Option<BusinessIntent> {

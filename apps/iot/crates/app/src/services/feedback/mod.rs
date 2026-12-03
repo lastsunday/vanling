@@ -14,7 +14,7 @@ use crate::shared::snapshot::{FeedbackSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::widgets::{Banner, Button, LoadingOverlay, Skeleton, Toast};
 
-use super::PageBody;
+use super::{LocalPage, Service};
 
 /// One control on the page. The discriminant is the tag the declaration draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,7 +67,9 @@ impl FeedbackBody {
     }
 }
 
-impl PageBody for FeedbackBody {
+impl Service for FeedbackBody {}
+
+impl LocalPage for FeedbackBody {
     fn on_action(&mut self, tag: u16, _value: u16, _state: &DeviceState) -> Option<BusinessIntent> {
         if let Some(action) = Action::from_tag(tag) {
             self.tap(action);
