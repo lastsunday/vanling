@@ -1,13 +1,13 @@
 //! The page's furniture: margins, line rhythm, title, scrolling body, and the reading row.
 
 use iot_core::ui::panel;
-use iot_core::ui::{Length, NodeId, ScrollId, Style, Ui};
+use iot_core::ui::{Canvas, Length, NodeId, Rect, ScrollId, Style, Ui};
 
 use crate::shared::snapshot::{FrameSnapshot, ScrollAreaViewData};
 use crate::shared::ui::keyboard;
 use crate::shared::ui::scroll::{BAR, MIN_THUMB, thumb};
 use crate::shared::ui::theme::Theme;
-use crate::shared::ui::widgets::Divider;
+use crate::shared::ui::widgets::{Divider, paint};
 
 pub const MARGIN: i16 = panel::MARGIN as i16;
 pub const LINE: i16 = panel::LINE as i16;
@@ -107,6 +107,25 @@ pub fn typing<'s>(
 /// The frame's palette, looked up once per declaration.
 pub fn theme(snapshot: &FrameSnapshot) -> Theme {
     *Theme::of(snapshot.theme)
+}
+
+/// A full-width band at `top`, `height` tall, drawn by `draw`: the Network page's stacked
+/// layers, each one its own canvas.
+pub fn band<'s>(
+    ui: &mut Ui<'_, 's>,
+    top: i16,
+    height: i16,
+    draw: impl for<'c> Fn(&mut Canvas<'c>, Rect, &'static Theme) + 's,
+) {
+    paint(
+        ui,
+        Style::new()
+            .absolute()
+            .left(0)
+            .top(top)
+            .size(panel::PANEL_COLUMNS as i16, height),
+        draw,
+    );
 }
 
 /// One sample's name and, when it has one, its gesture: a muted line above the sample.

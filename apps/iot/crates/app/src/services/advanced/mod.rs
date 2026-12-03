@@ -4,17 +4,18 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Style, Ui};
+use iot_core::ui::{Rect, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
-use crate::shared::intent::{BusinessIntent, GestureIntent};
+use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{AdvancedSnapshot, FrameSnapshot, PageSnapshot};
+use crate::shared::ui::controller::Controller;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::widgets::{
     Accordion, AppBar, Carousel, CarouselState, NavigationBar, PageIndicator, Pager, PagerCard,
-    PagerState, Segmented, Stepper, Switch, Tabs, carousel, pager,
+    PagerState, Segmented, Stepper, Switch, Tabs, carousel,
 };
 
 use super::PageBody;
@@ -121,40 +122,22 @@ impl AdvancedBody {
             Action::Auto => self.carousel.toggle_autoplay(),
         }
     }
-
-    fn tap_tag(&mut self, tag: u16, value: u16) {
-        let card = u8::try_from(value).unwrap_or(u8::MAX);
-        match tag {
-            pager::CARD => self.pager.tap(card),
-            carousel::CARD => self.carousel.tap(card),
-            _ => {
-                if let Some(action) = Action::from_tag(tag) {
-                    self.tap(action);
-                }
-            }
-        }
-    }
 }
 
 impl PageBody for AdvancedBody {
-    fn handle_event(
+    fn controllers(&mut self) -> impl Controller + '_ {
+        (&mut self.pager, &mut self.carousel)
+    }
+
+    fn handle_tap(
         &mut self,
-        intent: GestureIntent,
+        tag: u16,
+        _value: u16,
+        _rect: Rect,
         _state: &DeviceState,
     ) -> Option<BusinessIntent> {
-        match intent {
-            GestureIntent::Tap { tag, value, .. } => self.tap_tag(tag, value),
-            GestureIntent::Slide { tag, dx, rect, .. } if tag == pager::TAG => {
-                self.pager.slide(dx, rect)
-            }
-            GestureIntent::SlideEnd { tag, dx, .. } if tag == pager::TAG => self.pager.release(dx),
-            GestureIntent::Slide { tag, dx, rect, .. } if tag == carousel::TAG => {
-                self.carousel.slide(dx, rect)
-            }
-            GestureIntent::SlideEnd { tag, dx, .. } if tag == carousel::TAG => {
-                self.carousel.release(dx);
-            }
-            _ => {}
+        if let Some(action) = Action::from_tag(tag) {
+            self.tap(action);
         }
         None
     }
@@ -165,15 +148,6 @@ impl PageBody for AdvancedBody {
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         declare(snapshot, ui);
-    }
-
-    fn tick(&mut self, step_ms: u16) {
-        self.carousel.tick(step_ms);
-    }
-
-    fn on_leave(&mut self) {
-        self.pager.reset();
-        self.carousel.reset();
     }
 }
 

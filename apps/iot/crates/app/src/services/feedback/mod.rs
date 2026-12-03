@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Style, Ui};
+use iot_core::ui::{Rect, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::BusinessIntent;
@@ -72,6 +72,7 @@ impl PageBody for FeedbackBody {
         &mut self,
         tag: u16,
         _value: u16,
+        _rect: Rect,
         _state: &DeviceState,
     ) -> Option<BusinessIntent> {
         if let Some(action) = Action::from_tag(tag) {

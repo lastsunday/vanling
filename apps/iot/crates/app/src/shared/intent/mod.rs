@@ -1,10 +1,8 @@
 //! One chain, five words: `Event` → `Intent` → `Action` → `State` (RAM) → `Hardware`. An action
 //! only writes state; hardware only reads it. The Network key grid lives in `keyboard`.
 
-mod action;
 mod keyboard;
 
-pub use self::action::WidgetsAction;
 pub use self::keyboard::{CHARS, Cycling, Key, Layer, MAX_CANDIDATES, MULTITAP_WINDOW_MS};
 
 use crate::shared::i18n::Lang;

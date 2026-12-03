@@ -1,8 +1,6 @@
 //! The Input page: the debug overlay over an empty ground, and nothing on a release build.
 
 use crate::shared::i18n::words::light_mode_word;
-use crate::shared::intent::{BusinessIntent, InputIntent};
-use crate::shared::model::DeviceState;
 use crate::shared::page;
 use crate::shared::snapshot::FrameSnapshot;
 use iot_core::drivers::input::{FINGER_LONG_PRESS, FINGER_SWIPE, FINGER_TAP};
@@ -17,15 +15,6 @@ pub struct InputPage;
 impl super::Service for InputPage {}
 
 impl super::LocalPage for InputPage {
-    fn on_input(
-        &mut self,
-        _op: &InputIntent,
-        _state: &DeviceState,
-        _layout: &iot_core::ui::Layout,
-    ) -> Option<BusinessIntent> {
-        None
-    }
-
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         if !ui.screen().debug {
             return;

@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::Ui;
+use iot_core::ui::{Rect, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GestureIntent};
@@ -168,20 +168,26 @@ impl DataBody {
 }
 
 impl PageBody for DataBody {
-    fn handle_event(
+    fn handle_tap(
+        &mut self,
+        tag: u16,
+        value: u16,
+        rect: Rect,
+        _state: &DeviceState,
+    ) -> Option<BusinessIntent> {
+        if tag == Action::MenuOpen.tag() {
+            self.anchor = i16::try_from(rect.bottom()).unwrap_or(0);
+        }
+        self.tap(tag, value);
+        None
+    }
+
+    fn handle_other(
         &mut self,
         intent: GestureIntent,
         _state: &DeviceState,
     ) -> Option<BusinessIntent> {
         match intent {
-            GestureIntent::Tap {
-                tag, value, rect, ..
-            } => {
-                if tag == Action::MenuOpen.tag() {
-                    self.anchor = i16::try_from(rect.bottom()).unwrap_or(0);
-                }
-                self.tap(tag, value);
-            }
             GestureIntent::Slide { dx, .. } => self.reveal.drag(None, -dx),
             GestureIntent::SlideEnd { dx, .. } => {
                 let offset = if dx <= -REVEAL_MAX / 2 { REVEAL_MAX } else { 0 };

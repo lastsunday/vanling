@@ -6,6 +6,7 @@ use iot_core::ui::panel::{LINE, MARGIN};
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
+use crate::shared::ui::controller::{Controller, EventResult};
 use crate::shared::ui::input::{id, tap as read_tap};
 use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
@@ -268,6 +269,28 @@ impl PagerState {
 
     pub fn reset(&mut self) {
         self.drag = 0;
+    }
+}
+
+impl Controller for PagerState {
+    fn handle_event(&mut self, intent: &GestureIntent) -> EventResult {
+        match *intent {
+            GestureIntent::Tap { tag, value, .. } if tag == CARD => {
+                PagerState::tap(self, u8::try_from(value).unwrap_or(u8::MAX));
+            }
+            GestureIntent::Slide { tag, dx, rect, .. } if tag == TAG => {
+                PagerState::slide(self, dx, rect);
+            }
+            GestureIntent::SlideEnd { tag, dx, .. } if tag == TAG => {
+                PagerState::release(self, dx);
+            }
+            _ => return EventResult::Ignored,
+        }
+        EventResult::Handled
+    }
+
+    fn reset(&mut self) {
+        PagerState::reset(self);
     }
 }
 

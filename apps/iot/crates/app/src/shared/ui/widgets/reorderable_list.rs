@@ -5,6 +5,7 @@ use iot_core::drivers::input::GestureEvent;
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
+use crate::shared::ui::controller::{Controller, EventResult};
 use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
@@ -204,6 +205,33 @@ impl<const N: usize> ReorderState<N> {
         };
         let row = (y - area.y) / i32::from(ROW_H);
         row.clamp(0, N as i32 - 1) as u8
+    }
+}
+
+impl<const N: usize> Controller for ReorderState<N> {
+    fn handle_event(&mut self, intent: &GestureIntent) -> EventResult {
+        match *intent {
+            GestureIntent::Press {
+                id,
+                tag,
+                value,
+                rect,
+                ..
+            } if tag == TAG => {
+                let row = u8::try_from(value)
+                    .unwrap_or(0)
+                    .min(N.saturating_sub(1) as u8);
+                self.press(id, row, rect);
+            }
+            GestureIntent::Drag { id, y, .. } if self.holding(id) => self.drag(id, i32::from(y)),
+            GestureIntent::Tap { .. } if self.lifted().is_some() => self.release(),
+            _ => return EventResult::Ignored,
+        }
+        EventResult::Handled
+    }
+
+    fn reset(&mut self) {
+        self.close();
     }
 }
 

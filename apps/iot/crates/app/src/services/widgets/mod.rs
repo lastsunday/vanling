@@ -4,13 +4,14 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Style, Ui};
+use iot_core::ui::{Rect, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
-use crate::shared::intent::{BusinessIntent, GestureIntent, WidgetsAction};
+use crate::shared::intent::{BusinessIntent, GestureIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, WidgetsSnapshot};
+use crate::shared::ui::controller::Controller;
 use crate::shared::ui::keyboard;
 use crate::shared::ui::keyboard::FIELD_BYTES;
 use crate::shared::ui::slot::Slot;
@@ -67,6 +68,51 @@ const RADIOS: [WidgetsAction; 3] = [
     WidgetsAction::Radio2,
 ];
 
+/// One control on the Widgets page. The discriminant is the wire tag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u16)]
+enum WidgetsAction {
+    Filled = 1,
+    Outlined,
+    Bare,
+    ChipA,
+    ChipB,
+    Switch,
+    Check,
+    Radio0,
+    Radio1,
+    Radio2,
+    Slider,
+    Field,
+    Select,
+    Icon,
+    Tile,
+}
+
+impl Tag for WidgetsAction {
+    const ALL: &'static [Self] = &[
+        Self::Filled,
+        Self::Outlined,
+        Self::Bare,
+        Self::ChipA,
+        Self::ChipB,
+        Self::Switch,
+        Self::Check,
+        Self::Radio0,
+        Self::Radio1,
+        Self::Radio2,
+        Self::Slider,
+        Self::Field,
+        Self::Select,
+        Self::Icon,
+        Self::Tile,
+    ];
+
+    fn tag(self) -> u16 {
+        self as u16
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WidgetsBody {
     view: WidgetsSnapshot,
@@ -113,24 +159,32 @@ impl WidgetsBody {
 }
 
 impl PageBody for WidgetsBody {
-    fn handle_event(
+    fn controllers(&mut self) -> impl Controller + '_ {
+        &mut self.field
+    }
+
+    fn handle_tap(
+        &mut self,
+        tag: u16,
+        _value: u16,
+        _rect: Rect,
+        _state: &DeviceState,
+    ) -> Option<BusinessIntent> {
+        if let Some(action) = WidgetsAction::from_tag(tag) {
+            self.toggle(action);
+        }
+        None
+    }
+
+    fn handle_other(
         &mut self,
         intent: GestureIntent,
         _state: &DeviceState,
     ) -> Option<BusinessIntent> {
-        match intent {
-            GestureIntent::Tap { tag, .. } => {
-                if let Some(action) = WidgetsAction::from_tag(tag) {
-                    self.toggle(action);
-                }
-            }
-            GestureIntent::Slide { tag, x, rect, .. } if tag == WidgetsAction::Slider.tag() => {
-                self.view.slider = slider::pct_at(rect, i32::from(x));
-            }
-            GestureIntent::Key { tag, key, at_ms } if tag == keyboard::TAG => {
-                self.field.key(key, at_ms);
-            }
-            _ => {}
+        if let GestureIntent::Slide { tag, x, rect, .. } = intent
+            && tag == WidgetsAction::Slider.tag()
+        {
+            self.view.slider = slider::pct_at(rect, i32::from(x));
         }
         None
     }
@@ -148,6 +202,7 @@ impl PageBody for WidgetsBody {
     }
 
     fn tick(&mut self, step_ms: u16) {
+        self.controllers().tick(step_ms);
         if self.view.spinning {
             self.spin_ms = self.spin_ms.saturating_add(step_ms);
             while self.spin_ms >= SPIN_MS {
@@ -157,10 +212,6 @@ impl PageBody for WidgetsBody {
         } else {
             self.spin_ms = 0;
         }
-    }
-
-    fn on_leave(&mut self) {
-        self.field.blur();
     }
 }
 

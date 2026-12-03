@@ -1,12 +1,12 @@
 +++
 title = "Advanced widgets and Feed"
-description = "25 advanced widgets, one Feed and six galleries are in place: 723 host tests, 38 golden rows, an S3 main stack of 91,960 B (peak 38,168 B), images of 1,961,200 / 1,763,824 B, both flashed and booting."
+description = "25 advanced widgets, one Feed and six galleries are in place: 730 host tests, 38 golden rows, an S3 main stack of 91,960 B (peak 38,152 B), images of 1,962,288 / 1,764,576 B, both flashed and booting."
 weight = 70
 sort_by = "weight"
 
 [extra]
-source_file_hash = "56bd53c185b036ededb237d01623250419c0a1dc"
-translated_at = "2026-12-02T13:01:35Z"
+source_file_hash = "1e86029c9b14567562f954e7edf3838b46c68137"
+translated_at = "2026-12-03T06:17:44Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -565,4 +565,26 @@ The peak is higher than the previous record's 15,016 B: `Scroller::measured` run
 | Golden | Not re-recorded: 38 pixel rows and two `Planner` fingerprints unchanged |
 | Images | S3 **1,961,200 / 6,291,456 B** (31.17%); C6 **1,763,824 / 6,291,456 B** (28.04%) |
 | S3 main stack | Serial `main stack 91960 B`, `stack peak 38168 B of 91960 B` |
+| Flashing | One write each to S3 `/dev/cu.usbmodem1442301` (watchdog reset) and C6 `/dev/cu.usbmodem14201` (hard reset); both serial logs print `this boot is healthy`, boot pages `Menu` on S3 and `Headless` on C6 |
+
+## Gestures belong to the widgets; pages keep only their gaps: `handle_tap` / `handle_other` / `settle` (2026-12-03)
+
+- **Problem**: `PageBody`'s default `handle_event` knew only `Tap`, so eight pages each wrote `handle_event` to take `Slide` / `SlideEnd` / `Key` / `Pad`; those branches were the same fact as the widget's own `TAG`, yet `PagerState` / `CarouselState` / `ReorderState` / `keyboard::Field` were still advanced by the page. `planner` overrode the whole method just to take one dialog commit after the controllers, and `on_leave` repeated `blur` / `close` / `reset` per page.
+- **Rule**: the four controls implement `Controller` themselves (`handle_event` / `tick` / `reset`) and the page composes them through `controllers()`; `PageBody`'s default order is fixed as controllers → `handle_tap` / `handle_other` → `settle`, and a controller's `Handled` answer runs only `settle`. `handle_tap` gains a `rect` (the menu anchor comes from the touched frame, while `apply` still reads no layout), `handle_other` takes every non-Tap gesture, and `settle` is the hook that runs after the controllers whatever answered. The default `on_leave` became `controllers().reset()`.
+- **Pages**: `advanced` keeps only `(pager, carousel)` plus the `Action` tap and drops `tick` / `on_leave`; `records` keeps only `reorder`; `widgets` / `extended` keep only `field`, with the slider and keypad moved into `handle_other`; `data` moves `Slide` / `SlideEnd` into `handle_other` and takes the `MenuOpen` anchor from `rect.bottom()`; `planner` moves the dialog commit from `handle_event` into `settle`. `menu` / `feedback` change signatures only.
+- **Canvas pages**: `lighting`'s raw `GestureEvent` match, `Grip` read and `travel` move into `services/lighting/controller.rs::bind`; the page still owns the `Grip`, and `apply` remains the only place business state changes.
+- **Small cleanups**: `text.publish` calls `self.text.published()`; `WidgetsAction` moves from `shared/intent/action.rs` back into `services/widgets`; the scroll-only `Text` / `List` use `PageDescriptor::scrolling(view)`; the four absolute layers on `network` go through `page::band`.
+- **Unchanged**: no macros and no new abstraction layer; the 38 golden rows and both `Planner` fingerprints were not re-recorded.
+
+### Measured (2026-12-03)
+
+| Item | Result |
+| --- | --- |
+| Host tests | `cargo test -p iot-app --lib --no-default-features --features host`: **730 passed**, 0 failed |
+| Tool tests | `cargo test -p iot-tool --no-default-features`: **58 passed** (`module_boundaries` **44**, `page_table` **4**, 10 others) |
+| Format / lint | `cargo fmt --check` (root and `apps/iot`) silent; `cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` clean |
+| Target checks | `moon run iot:check-host` / `check-c6` / `check-s3` all pass |
+| Golden | Not re-recorded: the 38 pixel rows and both `Planner` fingerprints are unchanged |
+| Images | S3 **1,962,288 / 6,291,456 B** (31.19%); C6 **1,764,576 / 6,291,456 B** (28.05%) |
+| S3 main stack | Byte-identical to a `git stash -u` build at the same HEAD: `_stack_end_cpu0 0x3fcd2fd8`, `_stack_start_cpu0 0x3fce9710` = **91,960 B**, **34,616 B** left above the 57,344 B floor; this round adds **0 B** of statics; serial `stack peak 38152 B of 91960 B` |
 | Flashing | One write each to S3 `/dev/cu.usbmodem1442301` (watchdog reset) and C6 `/dev/cu.usbmodem14201` (hard reset); both serial logs print `this boot is healthy`, boot pages `Menu` on S3 and `Headless` on C6 |

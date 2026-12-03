@@ -16,10 +16,10 @@ use crate::shared::snapshot::{
 };
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::feed::{self, Edge, Host, Row, Source};
-use crate::shared::ui::scroll::{REPAINT_MS, ScrollConfig};
+use crate::shared::ui::scroll::ScrollConfig;
 use crate::shared::ui::widgets::paint;
 
-use super::{PageDescriptor, Repaint};
+use super::PageDescriptor;
 
 const FEED_TAG: u16 = 1;
 const TOTAL: u16 = 34;
@@ -189,10 +189,7 @@ impl super::LocalPage for ListPage {
     }
 
     fn descriptor() -> PageDescriptor {
-        PageDescriptor::new(Self::view)
-            .with_repaint_ms(REPAINT_MS)
-            .with_repaints(Repaint::PageOrOverlay)
-            .with_scroll()
+        PageDescriptor::scrolling(Self::view)
     }
 
     fn tick(&mut self, step_ms: u16) {

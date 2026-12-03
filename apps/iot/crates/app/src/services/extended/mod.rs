@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::Ui;
+use iot_core::ui::{Rect, Ui};
 
 use super::PageBody;
 use crate::shared::i18n::Msg;
@@ -12,6 +12,7 @@ use crate::shared::intent::{BusinessIntent, GestureIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{ExtendedSnapshot, FrameSnapshot, PageSnapshot};
+use crate::shared::ui::controller::Controller;
 use crate::shared::ui::keyboard::{self, FIELD_BYTES};
 use crate::shared::ui::state::State;
 use crate::shared::ui::tag::Tag;
@@ -86,22 +87,32 @@ impl ExtendedBody {
 }
 
 impl PageBody for ExtendedBody {
-    fn handle_event(
+    fn controllers(&mut self) -> impl Controller + '_ {
+        &mut self.field
+    }
+
+    fn handle_tap(
+        &mut self,
+        tag: u16,
+        _value: u16,
+        _rect: Rect,
+        _state: &DeviceState,
+    ) -> Option<BusinessIntent> {
+        if let Some(action) = Action::from_tag(tag) {
+            self.tap(action);
+        }
+        None
+    }
+
+    fn handle_other(
         &mut self,
         intent: GestureIntent,
         _state: &DeviceState,
     ) -> Option<BusinessIntent> {
-        match intent {
-            GestureIntent::Tap { tag, .. } => {
-                if let Some(action) = Action::from_tag(tag) {
-                    self.tap(action);
-                }
-            }
-            GestureIntent::Key { tag, key, at_ms } if tag == keyboard::TAG => {
-                self.field.key(key, at_ms);
-            }
-            GestureIntent::Pad { tag, cell } if tag == keypad::TAG => self.view.key = Some(cell),
-            _ => {}
+        if let GestureIntent::Pad { tag, cell } = intent
+            && tag == keypad::TAG
+        {
+            self.view.key = Some(cell);
         }
         None
     }
@@ -116,10 +127,6 @@ impl PageBody for ExtendedBody {
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         declare(snapshot, ui);
-    }
-
-    fn on_leave(&mut self) {
-        self.field.blur();
     }
 }
 

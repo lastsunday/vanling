@@ -6,7 +6,7 @@ mod tests;
 #[cfg(test)]
 use iot_core::ui::Layout;
 use iot_core::ui::panel::TOUCH_MIN;
-use iot_core::ui::{Length, Style, ThemeId, Ui};
+use iot_core::ui::{Length, Rect, Style, ThemeId, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, MenuIntent, SettingsIntent};
@@ -110,7 +110,13 @@ impl MenuBody {
 impl PageBody for MenuBody {
     /// A tap's tag answered: the settings chips and the page grid, which is the menu's whole
     /// job. Anything else the box already took.
-    fn handle_tap(&mut self, tag: u16, _value: u16, state: &DeviceState) -> Option<BusinessIntent> {
+    fn handle_tap(
+        &mut self,
+        tag: u16,
+        _value: u16,
+        _rect: Rect,
+        state: &DeviceState,
+    ) -> Option<BusinessIntent> {
         if let Some(lang) = match tag {
             t if t == Action::LangEn.tag() => Some(Lang::En),
             t if t == Action::LangZh.tag() => Some(Lang::ZhHans),

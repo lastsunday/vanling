@@ -10,8 +10,6 @@ use iot_core::ui::{Canvas, Rect, Style, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::i18n::words::NOT_AVAILABLE;
-use crate::shared::intent::{BusinessIntent, InputIntent};
-use crate::shared::model::DeviceState;
 use crate::shared::page;
 use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::ui::widgets::paint;
@@ -27,15 +25,6 @@ pub struct AttitudePage;
 impl super::Service for AttitudePage {}
 
 impl super::LocalPage for AttitudePage {
-    fn on_input(
-        &mut self,
-        _op: &InputIntent,
-        _state: &DeviceState,
-        _layout: &iot_core::ui::Layout,
-    ) -> Option<BusinessIntent> {
-        None
-    }
-
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         page::body(ui, |ui| {
             page::title(ui, Msg::AttitudeTitle.bytes(snapshot.lang));

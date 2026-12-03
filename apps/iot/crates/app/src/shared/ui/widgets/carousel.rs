@@ -6,6 +6,7 @@ use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use super::pager::{self, Card, Pager, PagerState};
 use crate::shared::intent::GestureIntent;
+use crate::shared::ui::controller::{Controller, EventResult};
 use crate::shared::ui::input::{id, tap};
 use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
@@ -124,6 +125,32 @@ impl CarouselState {
     fn restart(&mut self) {
         self.dwell = 0;
         self.progress = 0;
+    }
+}
+
+impl Controller for CarouselState {
+    fn handle_event(&mut self, intent: &GestureIntent) -> EventResult {
+        match *intent {
+            GestureIntent::Tap { tag, value, .. } if tag == CARD => {
+                CarouselState::tap(self, u8::try_from(value).unwrap_or(u8::MAX));
+            }
+            GestureIntent::Slide { tag, dx, rect, .. } if tag == TAG => {
+                CarouselState::slide(self, dx, rect);
+            }
+            GestureIntent::SlideEnd { tag, dx, .. } if tag == TAG => {
+                CarouselState::release(self, dx);
+            }
+            _ => return EventResult::Ignored,
+        }
+        EventResult::Handled
+    }
+
+    fn tick(&mut self, step_ms: u16) {
+        CarouselState::tick(self, step_ms);
+    }
+
+    fn reset(&mut self) {
+        CarouselState::reset(self);
     }
 }
 

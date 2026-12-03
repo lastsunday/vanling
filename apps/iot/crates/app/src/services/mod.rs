@@ -42,7 +42,7 @@ use crate::shared::ui::scroll::Scroll;
 use crate::shared::ui::target::Target;
 use iot_core::drivers::input::{ButtonEvent, InputEvent};
 use iot_core::light::Rgb;
-use iot_core::ui::Ui;
+use iot_core::ui::{Rect, Ui};
 
 use self::advanced::AdvancedPage;
 use self::attitude::AttitudePage;
@@ -178,28 +178,49 @@ pub trait PageBody {
     }
 
     /// What the page makes of the intent the scroll box left it. A control that handles it
-    /// stops the page; otherwise a tap falls back to [`Self::handle_tap`].
+    /// stops the page; otherwise a tap falls back to [`Self::handle_tap`] and every other
+    /// gesture to [`Self::handle_other`]. [`Self::settle`] runs either way.
     fn handle_event(
         &mut self,
         intent: GestureIntent,
         state: &DeviceState,
     ) -> Option<BusinessIntent> {
         if self.controllers().handle_event(&intent).is_handled() {
-            return None;
+            return self.settle();
         }
-        match intent {
-            GestureIntent::Tap { tag, value, .. } => self.handle_tap(tag, value, state),
-            _ => None,
-        }
+        let answer = match intent {
+            GestureIntent::Tap {
+                tag, value, rect, ..
+            } => self.handle_tap(tag, value, rect, state),
+            other => self.handle_other(other, state),
+        };
+        let settled = self.settle();
+        answer.or(settled)
     }
 
-    /// A tap no control took: the page's own tags, by their wire code.
+    /// A tap no control took: the page's own tags, by their wire code. `rect` is the control's
+    /// box in the frame the finger touched.
     fn handle_tap(
         &mut self,
         _tag: u16,
         _value: u16,
+        _rect: Rect,
         _state: &DeviceState,
     ) -> Option<BusinessIntent> {
+        None
+    }
+
+    /// A gesture no control took and that is not a tap: the page's own slide, drag or key.
+    fn handle_other(
+        &mut self,
+        _intent: GestureIntent,
+        _state: &DeviceState,
+    ) -> Option<BusinessIntent> {
+        None
+    }
+
+    /// What the page owes once the event has settled, even when a control took it.
+    fn settle(&mut self) -> Option<BusinessIntent> {
         None
     }
 
@@ -288,10 +309,7 @@ impl<B: PageBody, const N: usize> LocalPage for ScrollPage<B, N> {
     }
 
     fn descriptor() -> PageDescriptor {
-        PageDescriptor::new(Self::view)
-            .with_repaint_ms(crate::shared::ui::scroll::REPAINT_MS)
-            .with_repaints(Repaint::PageOrOverlay)
-            .with_scroll()
+        PageDescriptor::scrolling(Self::view)
     }
 
     fn tick(&mut self, step_ms: u16) {
@@ -630,6 +648,14 @@ impl PageDescriptor {
             repaints: Repaint::Never,
             scroll: false,
         }
+    }
+
+    /// A page whose scroll host is the only thing a frame can move.
+    pub(super) fn scrolling(view: View) -> Self {
+        Self::new(view)
+            .with_repaint_ms(crate::shared::ui::scroll::REPAINT_MS)
+            .with_repaints(Repaint::PageOrOverlay)
+            .with_scroll()
     }
 
     pub(super) fn with_ground(mut self, ground: Option<Rgb>) -> Self {

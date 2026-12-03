@@ -1,6 +1,6 @@
 +++
 title = "高级组件与 Feed"
-description = "25 个高级组件、一条 Feed 与六个画廊已落地：host 723 条测试、38 行黄金图，S3 主栈 91,960 B（峰值 38,168 B），镜像 1,961,200 / 1,763,824 B 并已烧进两块板。"
+description = "25 个高级组件、一条 Feed 与六个画廊已落地：host 730 条测试、38 行黄金图，S3 主栈 91,960 B（峰值 38,152 B），镜像 1,962,288 / 1,764,576 B 并已烧进两块板。"
 weight = 70
 sort_by = "weight"
 +++
@@ -566,4 +566,26 @@ C6 的 `iot:flash` 自带 `--monitor`，无 TTY 时会在镜像写完后以 `Fai
 | 黄金图 | 未重录：38 行像素与两条 `Planner` 指纹不变 |
 | 镜像 | S3 **1,961,200 / 6,291,456 B**（31.17%）；C6 **1,763,824 / 6,291,456 B**（28.04%） |
 | S3 主栈 | 串口 `main stack 91960 B`，`stack peak 38168 B of 91960 B` |
+| 烧录 | S3 `/dev/cu.usbmodem1442301`（watchdog reset）与 C6 `/dev/cu.usbmodem14201`（hard reset）各烧一次；两边串口都印 `this boot is healthy`，启动页 S3 `Menu`、C6 `Headless` |
+
+## 手势归组件，页面只留缺口：`handle_tap` / `handle_other` / `settle`（2026-12-03）
+
+- **问题**：`PageBody` 的默认 `handle_event` 只认 `Tap`，八个页面各写一遍 `handle_event` 去接 `Slide` / `SlideEnd` / `Key` / `Pad`；这些分支和控件自己的 `TAG` 是同一件事，`PagerState` / `CarouselState` / `ReorderState` / `keyboard::Field` 却仍由页面推。`planner` 还要整段覆盖 `handle_event`，只为在控制器之后取一次弹窗提交；`on_leave` 逐页写 `blur` / `close` / `reset`。
+- **规则**：四个控件直接实现 `Controller`（`handle_event` / `tick` / `reset`），页面用 `controllers()` 组合；`PageBody` 的默认顺序固定为「控制器 → `handle_tap` / `handle_other` → `settle`」，控制器 `Handled` 时只跑 `settle`。`handle_tap` 增一个 `rect`（菜单锚点直接从触摸帧取，`apply` 仍不读布局）；`handle_other` 收所有非 Tap 手势；`settle` 是控制器之后、无论谁答都要跑的钩子。`on_leave` 的默认实现改成 `controllers().reset()`。
+- **页面**：`advanced` 只留 `(pager, carousel)` 与 `Action` 的 tap，删掉 `tick` / `on_leave`；`records` 只留 `reorder`；`widgets` / `extended` 只留 `field`，滑块与键格分别进 `handle_other`；`data` 的 `Slide` / `SlideEnd` 进 `handle_other`，`MenuOpen` 的锚点改由 `rect.bottom()` 给；`planner` 的弹窗提交从 `handle_event` 挪进 `settle`。`menu` / `feedback` 只改签名。
+- **Canvas 页**：`lighting` 的原始 `GestureEvent` 匹配、`Grip` 读取与 `travel` 搬进 `services/lighting/controller.rs::bind`；页面仍持有 `Grip`，`apply` 仍是唯一改业务状态的地方。
+- **零碎**：`text.publish` 调 `self.text.published()`；`WidgetsAction` 从 `shared/intent/action.rs` 搬回 `services/widgets`；只靠滚动的 `Text` / `List` 用 `PageDescriptor::scrolling(view)`；`network` 的四个绝对定位层收进 `page::band`。
+- **不变**：没有宏，没有新抽象层；38 行黄金图与两条 `Planner` 指纹未重录。
+
+### 实测（2026-12-03）
+
+| 项 | 结果 |
+| --- | --- |
+| host 测试 | `cargo test -p iot-app --lib --no-default-features --features host`：**730 passed**，0 failed |
+| 工具测试 | `cargo test -p iot-tool --no-default-features`：**58 passed**（`module_boundaries` **44**、`page_table` **4**、其余 10） |
+| 格式 / lint | `cargo fmt --check`（根与 `apps/iot`）无输出；`cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` 通过 |
+| 目标检查 | `moon run iot:check-host` / `check-c6` / `check-s3` 全部通过 |
+| 黄金图 | 未重录：38 行像素与两条 `Planner` 指纹不变 |
+| 镜像 | S3 **1,962,288 / 6,291,456 B**（31.19%）；C6 **1,764,576 / 6,291,456 B**（28.05%） |
+| S3 主栈 | 与同一 HEAD 的 `git stash -u` 基线逐字节同址：`_stack_end_cpu0 0x3fcd2fd8`、`_stack_start_cpu0 0x3fce9710` = **91,960 B**，扣掉 57,344 B 底座余 **34,616 B**；本轮静态量 **0 B**，串口 `stack peak 38152 B of 91960 B` |
 | 烧录 | S3 `/dev/cu.usbmodem1442301`（watchdog reset）与 C6 `/dev/cu.usbmodem14201`（hard reset）各烧一次；两边串口都印 `this boot is healthy`，启动页 S3 `Menu`、C6 `Headless` |

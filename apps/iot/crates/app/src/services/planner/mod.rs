@@ -4,10 +4,10 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Style, Ui};
+use iot_core::ui::{Rect, Style, Ui};
 
 use crate::shared::i18n::Msg;
-use crate::shared::intent::{BusinessIntent, GestureIntent};
+use crate::shared::intent::BusinessIntent;
 use crate::shared::model::{DeviceState, MonthDay, TimeOfDay};
 use crate::shared::page::{self, CONTENT_W, OVERLAY};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, PlannerSnapshot};
@@ -101,7 +101,7 @@ impl PlannerBody {
     }
 
     /// Writes what the dialog settled into the page's own record.
-    fn settle(&mut self, commit: picker::Commit) {
+    fn commit(&mut self, commit: picker::Commit) {
         match commit {
             picker::Commit::Date(date) => self.date = date,
             picker::Commit::Time(time) => {
@@ -117,25 +117,20 @@ impl PageBody for PlannerBody {
         (&mut self.inline, &mut self.dialog, &mut self.picker)
     }
 
-    fn handle_event(
-        &mut self,
-        intent: GestureIntent,
-        state: &DeviceState,
-    ) -> Option<BusinessIntent> {
-        let handled = self.controllers().handle_event(&intent).is_handled();
+    fn settle(&mut self) -> Option<BusinessIntent> {
         if let Some(commit) = self.dialog.take_commit() {
-            self.settle(commit);
-        }
-        if handled {
-            return None;
-        }
-        if let GestureIntent::Tap { tag, value, .. } = intent {
-            return self.handle_tap(tag, value, state);
+            self.commit(commit);
         }
         None
     }
 
-    fn handle_tap(&mut self, tag: u16, value: u16, _state: &DeviceState) -> Option<BusinessIntent> {
+    fn handle_tap(
+        &mut self,
+        tag: u16,
+        value: u16,
+        _rect: Rect,
+        _state: &DeviceState,
+    ) -> Option<BusinessIntent> {
         self.picker.cancel();
         if let Some(action) = Action::from_tag(tag) {
             match action {

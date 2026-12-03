@@ -6,6 +6,7 @@ use iot_core::ui::panel::GLYPH;
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::{Cycling, GestureIntent, Key, Layer, MULTITAP_WINDOW_MS};
+use crate::shared::ui::controller::{Controller, EventResult};
 use crate::shared::ui::input::{at_ms, tap};
 use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
@@ -282,6 +283,22 @@ impl<const N: usize> Field<N> {
     /// The key a panel point lands on, on the layer the draft has typed to.
     pub fn key_at(&self, rect: Rect, x: i32, y: i32) -> Option<Key> {
         key_at(rect, x, y, self.text.layer())
+    }
+}
+
+impl<const N: usize> Controller for Field<N> {
+    fn handle_event(&mut self, intent: &GestureIntent) -> EventResult {
+        if let GestureIntent::Key { tag, key, at_ms } = *intent
+            && tag == TAG
+        {
+            self.key(key, at_ms);
+            return EventResult::Handled;
+        }
+        EventResult::Ignored
+    }
+
+    fn reset(&mut self) {
+        self.blur();
     }
 }
 

@@ -10,8 +10,6 @@ use iot_core::ui::{Style, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::i18n::words::light_mode_word;
-use crate::shared::intent::{BusinessIntent, InputIntent};
-use crate::shared::model::DeviceState;
 use crate::shared::page;
 use crate::shared::snapshot::FrameSnapshot;
 
@@ -22,15 +20,6 @@ pub struct CameraPage;
 impl super::Service for CameraPage {}
 
 impl super::LocalPage for CameraPage {
-    fn on_input(
-        &mut self,
-        _op: &InputIntent,
-        _state: &DeviceState,
-        _layout: &iot_core::ui::Layout,
-    ) -> Option<BusinessIntent> {
-        None
-    }
-
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         Self::view_frame(snapshot, ui, CameraSnapshot::STARTING);
     }

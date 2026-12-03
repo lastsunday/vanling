@@ -12,13 +12,12 @@ use crate::shared::snapshot::{
     TEXT_ROWS, TextLine, TextSnapshot,
 };
 use crate::shared::surface::{finish, headless};
-use crate::shared::ui::scroll::REPAINT_MS;
 use crate::shared::ui::scroll::{BAR, Scroll, ScrollConfig, thumb as scroll_thumb};
 use iot_core::ui::font::{Face, Metrics as FontMetrics};
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Color, FontWeight, Length, RunStyle, ScrollId, Style, Ui};
 
-use super::{PageDescriptor, Repaint};
+use super::PageDescriptor;
 
 /// The wrap region is the vector face's sample: outlines at this size, the standing rows and
 /// the coverage line stay in the 12 px bitmap table.
@@ -115,11 +114,7 @@ impl super::LocalPage for TextPage {
     }
 
     fn publish(&self, pages: &mut PageSnapshot) {
-        pages.text.lines = self.text.lines;
-        pages.text.line_count = self.text.line_count;
-        pages.text.rows = self.text.rows;
-        pages.text.missing = self.text.missing;
-        pages.text.ascii = self.text.ascii;
+        pages.text = self.text.published();
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
@@ -127,10 +122,7 @@ impl super::LocalPage for TextPage {
     }
 
     fn descriptor() -> PageDescriptor {
-        PageDescriptor::new(Self::view)
-            .with_repaint_ms(REPAINT_MS)
-            .with_repaints(Repaint::PageOrOverlay)
-            .with_scroll()
+        PageDescriptor::scrolling(Self::view)
     }
 
     fn tick(&mut self, step_ms: u16) {

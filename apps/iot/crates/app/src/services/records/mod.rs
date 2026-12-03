@@ -4,13 +4,14 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::Ui;
+use iot_core::ui::{Rect, Ui};
 
 use crate::shared::i18n::Msg;
-use crate::shared::intent::{BusinessIntent, GestureIntent};
+use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, RecordsSnapshot};
+use crate::shared::ui::controller::Controller;
 use crate::shared::ui::widgets::{
     Heatmap, ReorderState, ReorderableList, Timeline, TimelineEntry, TreeRow, TreeView, heatmap,
     reorderable_list, timeline, tree_view,
@@ -115,8 +116,20 @@ impl RecordsBody {
             ..self.view
         }
     }
+}
 
-    fn tap_tag(&mut self, tag: u16, value: u16) {
+impl PageBody for RecordsBody {
+    fn controllers(&mut self) -> impl Controller + '_ {
+        &mut self.reorder
+    }
+
+    fn handle_tap(
+        &mut self,
+        tag: u16,
+        value: u16,
+        _rect: Rect,
+        _state: &DeviceState,
+    ) -> Option<BusinessIntent> {
         match tag {
             tree_view::TAG if usize::from(value) < TREE_ROWS => {
                 self.view.tree = Some(value as u8);
@@ -125,38 +138,6 @@ impl RecordsBody {
                 self.view.entry = Some(value as u8);
             }
             heatmap::TAG if value < heatmap::CELLS => self.view.cell = Some(value),
-            _ => {}
-        }
-    }
-}
-
-impl PageBody for RecordsBody {
-    fn handle_event(
-        &mut self,
-        intent: GestureIntent,
-        _state: &DeviceState,
-    ) -> Option<BusinessIntent> {
-        match intent {
-            GestureIntent::Tap { tag, value, .. } => {
-                if self.reorder.lifted().is_some() {
-                    self.reorder.release();
-                } else {
-                    self.tap_tag(tag, value);
-                }
-            }
-            GestureIntent::Press {
-                id,
-                tag,
-                value,
-                rect,
-                ..
-            } if tag == reorderable_list::TAG => {
-                let row = u8::try_from(value).unwrap_or(0).min(LIST_ROWS as u8 - 1);
-                self.reorder.press(id, row, rect);
-            }
-            GestureIntent::Drag { id, y, .. } if self.reorder.holding(id) => {
-                self.reorder.drag(id, i32::from(y));
-            }
             _ => {}
         }
         None
@@ -168,10 +149,6 @@ impl PageBody for RecordsBody {
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         declare(snapshot, ui);
-    }
-
-    fn on_leave(&mut self) {
-        self.reorder.close();
     }
 }
 

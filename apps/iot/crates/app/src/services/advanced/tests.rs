@@ -1,9 +1,9 @@
 use super::*;
 use crate::services::LocalPage;
-use crate::shared::intent::InputIntent;
+use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
-use crate::shared::ui::widgets::dots;
+use crate::shared::ui::widgets::{dots, pager};
 use alloc::vec::Vec;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};

@@ -1,9 +1,10 @@
 //! The lighting page: where a glow may reach the glass, how it moves, and the panel backlight.
 
+mod controller;
+
 #[cfg(test)]
 mod tests;
 
-use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::panel::PANEL_COLUMNS;
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Layout, Style, TextAlign, Ui};
@@ -21,7 +22,6 @@ use crate::shared::ui::tag::Tag;
 use crate::shared::ui::theme::Theme;
 use crate::shared::ui::widgets::Slider;
 use crate::shared::ui::widgets::segmented::Segmented;
-use crate::shared::ui::widgets::slider::pct_at;
 
 use super::{PageDescriptor, Repaint};
 
@@ -121,43 +121,7 @@ impl super::LocalPage for LightingPage {
         _state: &DeviceState,
         layout: &Layout,
     ) -> Option<BusinessIntent> {
-        let intent = match op.event {
-            InputEvent::Gesture(GestureEvent::Press { id, x, y }) => {
-                let control = LightingControl::from_tag(layout.at(i32::from(x), i32::from(y))?)?;
-                LightingIntent::Press { id, control }
-            }
-            InputEvent::Gesture(GestureEvent::Drag { id, x, .. }) => {
-                let tag = self.grip.held(id)?;
-                let control = LightingControl::from_tag(tag)?;
-                if !control.slider() {
-                    return None;
-                }
-                LightingIntent::Slide {
-                    control,
-                    pct: travel(layout, control, x)?,
-                }
-            }
-            InputEvent::Gesture(GestureEvent::Tap { id, x, y, .. }) => {
-                let control = match self.grip.held(id) {
-                    Some(tag) => LightingControl::from_tag(tag)?,
-                    None => LightingControl::from_tag(layout.at(i32::from(x), i32::from(y))?)?,
-                };
-                LightingIntent::Tap {
-                    control,
-                    pct: travel(layout, control, x)?,
-                }
-            }
-            InputEvent::Gesture(
-                GestureEvent::Swipe { .. } | GestureEvent::Ghost | GestureEvent::LongPress { .. },
-            ) => {
-                if !self.grip.any() {
-                    return None;
-                }
-                LightingIntent::LetGo
-            }
-            _ => return None,
-        };
-        Some(BusinessIntent::Lighting(intent))
+        controller::bind(op, &self.grip, layout)
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
@@ -367,14 +331,6 @@ fn number<'a>(buf: &'a mut [u8; 10], number: u16, unit: &[u8]) -> &'a [u8] {
     buf[..len].copy_from_slice(digits);
     buf[len..len + unit.len()].copy_from_slice(unit);
     &buf[..len + unit.len()]
-}
-
-/// How far along its track a finger sits: the only place a lighting intent learns a pixel.
-fn travel(layout: &Layout, control: LightingControl, x: u16) -> Option<u8> {
-    if !control.slider() {
-        return Some(0);
-    }
-    Some(pct_at(layout.rect(control.tag())?, i32::from(x)))
 }
 
 fn period_at(pct: u8) -> u16 {
