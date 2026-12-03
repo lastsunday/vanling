@@ -10,6 +10,7 @@ use iot_core::ui::text::format_u16;
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
+use crate::shared::ui::controller::{Controller, EventResult};
 use crate::shared::ui::role;
 use crate::shared::ui::scroll::Drag;
 use crate::shared::ui::tag::Slot;
@@ -40,6 +41,7 @@ pub fn event(gesture: &GestureEvent, rect: Rect, columns: u8) -> Option<GestureI
             let column = column_at(rect, columns, i32::from(*x), i32::from(*at))?;
             Some(GestureIntent::Wheel {
                 id: *id,
+                tag: TAG,
                 column,
                 y: y(*at),
                 at_ms: 0,
@@ -50,6 +52,7 @@ pub fn event(gesture: &GestureEvent, rect: Rect, columns: u8) -> Option<GestureI
             id, y: at, at_ms, ..
         } => Some(GestureIntent::Wheel {
             id: *id,
+            tag: TAG,
             column: 0,
             y: y(*at),
             at_ms: *at_ms,
@@ -59,6 +62,7 @@ pub fn event(gesture: &GestureEvent, rect: Rect, columns: u8) -> Option<GestureI
             id, y: at, at_ms, ..
         } => Some(GestureIntent::WheelEnd {
             id: *id,
+            tag: TAG,
             y: y(*at),
             at_ms: *at_ms,
             rect,
@@ -67,6 +71,7 @@ pub fn event(gesture: &GestureEvent, rect: Rect, columns: u8) -> Option<GestureI
             id, end_y, at_ms, ..
         } => Some(GestureIntent::WheelEnd {
             id: *id,
+            tag: TAG,
             y: y(*end_y),
             at_ms: *at_ms,
             rect,
@@ -518,6 +523,43 @@ impl Wheel {
 
     pub fn cancel(&mut self) {
         self.grab = None;
+    }
+}
+
+impl Controller for Wheel {
+    fn handle_event(&mut self, intent: &GestureIntent) -> EventResult {
+        match *intent {
+            GestureIntent::Wheel {
+                id,
+                tag,
+                column,
+                y,
+                at_ms,
+                rect,
+            } if tag == TAG => {
+                self.step(id, column, rect, y, at_ms);
+                EventResult::Handled
+            }
+            GestureIntent::WheelEnd {
+                id,
+                tag,
+                y,
+                at_ms,
+                rect,
+            } if tag == TAG => {
+                self.end(id, rect, y, at_ms);
+                EventResult::Handled
+            }
+            _ => EventResult::Ignored,
+        }
+    }
+
+    fn tick(&mut self, step_ms: u16) {
+        self.state.tick(step_ms);
+    }
+
+    fn reset(&mut self) {
+        self.cancel();
     }
 }
 

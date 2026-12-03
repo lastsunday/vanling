@@ -5,7 +5,7 @@ use iot_core::ui::panel::TOUCH_MIN;
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
-use crate::shared::ui::input::tap;
+use crate::shared::ui::input::{id, tap};
 use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
@@ -76,12 +76,15 @@ impl Widget for Chart<'static> {
 
 /// The bar a tap asks for, when the frame's role carries the bar count.
 pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    let finger = id(gesture);
     tap(gesture, |x, y| {
         column_at(hit.rect, usize::from(hit.interaction.a), x, y)
     })
     .map(|value| GestureIntent::Tap {
+        id: finger,
         tag: hit.tag,
         value: u16::from(value),
+        rect: hit.rect,
     })
 }
 

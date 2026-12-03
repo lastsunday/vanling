@@ -6,7 +6,7 @@ use iot_core::ui::panel::TOUCH_MIN;
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
-use crate::shared::ui::input::tap;
+use crate::shared::ui::input::{id, tap};
 use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
@@ -68,12 +68,15 @@ pub fn fit(rect: Rect) -> u8 {
 
 /// The card a tap on a dot asks for.
 pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    let finger = id(gesture);
     tap(gesture, |x, y| {
         dot_at(hit.rect, hit.interaction.a as u8, x, y)
     })
     .map(|value| GestureIntent::Tap {
+        id: finger,
         tag: pager::CARD,
         value: u16::from(value),
+        rect: hit.rect,
     })
 }
 

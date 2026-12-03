@@ -1,7 +1,7 @@
 use super::*;
 use crate::services::{LocalPage, PageBody};
 use crate::shared::i18n::Lang;
-use crate::shared::intent::InputIntent;
+use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::scroll::LINE_PX as SCROLL_LINE;
@@ -15,9 +15,14 @@ fn layout(page: &ExtendedPage) -> Layout {
 }
 
 fn tap(page: &mut ExtendedPage, tag: u16) {
-    page.remeasure(&layout(page));
-    page.handle(
-        GestureIntent::Tap { tag, value: 0 },
+    let rect = layout(page).rect(tag).unwrap_or_default();
+    page.handle_event(
+        GestureIntent::Tap {
+            id: 0,
+            tag,
+            value: 0,
+            rect,
+        },
         &DeviceState::default(),
     );
 }

@@ -5,7 +5,7 @@ use iot_core::ui::panel::LINE;
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
-use crate::shared::ui::input::tap;
+use crate::shared::ui::input::{id, tap};
 use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
@@ -22,13 +22,16 @@ pub const TAG: u16 = Slot::Table as u16;
 
 /// The row a tap asks for, when the frame's role carries the row count.
 pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    let finger = id(gesture);
     tap(gesture, |x, y| {
         let row = row_at(hit.rect, x, y)?;
         (usize::from(row) < usize::from(hit.interaction.a)).then_some(row)
     })
     .map(|value| GestureIntent::Tap {
+        id: finger,
         tag: hit.tag,
         value: u16::from(value),
+        rect: hit.rect,
     })
 }
 

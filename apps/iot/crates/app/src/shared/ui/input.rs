@@ -10,6 +10,18 @@ pub fn tap<T>(gesture: &GestureEvent, read: impl FnOnce(i32, i32) -> Option<T>) 
     read(i32::from(*x), i32::from(*y))
 }
 
+/// The finger a gesture carries. Every gesture names one.
+pub fn id(gesture: &GestureEvent) -> u8 {
+    match gesture {
+        GestureEvent::Press { id, .. }
+        | GestureEvent::Drag { id, .. }
+        | GestureEvent::Tap { id, .. }
+        | GestureEvent::Swipe { id, .. }
+        | GestureEvent::LongPress { id, .. } => *id,
+        GestureEvent::Ghost => 0,
+    }
+}
+
 /// The millisecond clock a gesture carries, zero for the ones that carry none.
 pub fn at_ms(gesture: &GestureEvent) -> u32 {
     match gesture {

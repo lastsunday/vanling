@@ -36,6 +36,7 @@ use crate::shared::snapshot::PageSnapshot;
 use crate::shared::snapshot::ScrollFrame;
 use crate::shared::snapshot::ScrollShift;
 use crate::shared::surface::{Panel, View};
+use crate::shared::ui::controller::Controller;
 use crate::shared::ui::pointer::{Picture, Pointers};
 use crate::shared::ui::scroll::Scroll;
 use crate::shared::ui::target::Target;
@@ -126,8 +127,8 @@ pub trait LocalPage: Service {
         ScrollFrame::default()
     }
 
-    /// The frame the painter just laid out, before any finger reaches it: the one place a page
-    /// takes a box it will need inside `apply`, where no geometry is allowed.
+    /// The frame the painter just laid out, before any finger reaches it: the scroll host takes
+    /// its regions here; every other box arrives with the intent.
     fn remeasure(&mut self, _layout: &iot_core::ui::Layout) {}
 
     /// The page's picture, declared from the frame snapshot. `where Self: Sized` keeps
@@ -169,20 +170,48 @@ pub trait PageBody {
         gesture::claim(input, target)
     }
 
-    /// What the page makes of the intent the scroll box left it.
-    fn handle(&mut self, _intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
+    /// The page's own controls, in the order they get the first word. A page with none uses
+    /// the default empty controller.
+    #[allow(clippy::unused_unit)] // `()` is itself the controller a page with no controls returns.
+    fn controllers(&mut self) -> impl Controller + '_ {
+        ()
+    }
+
+    /// What the page makes of the intent the scroll box left it. A control that handles it
+    /// stops the page; otherwise a tap falls back to [`Self::handle_tap`].
+    fn handle_event(
+        &mut self,
+        intent: GestureIntent,
+        state: &DeviceState,
+    ) -> Option<BusinessIntent> {
+        if self.controllers().handle_event(&intent).is_handled() {
+            return None;
+        }
+        match intent {
+            GestureIntent::Tap { tag, value, .. } => self.handle_tap(tag, value, state),
+            _ => None,
+        }
+    }
+
+    /// A tap no control took: the page's own tags, by their wire code.
+    fn handle_tap(
+        &mut self,
+        _tag: u16,
+        _value: u16,
+        _state: &DeviceState,
+    ) -> Option<BusinessIntent> {
         None
     }
 
-    /// The frame the painter just laid out: the one place a page takes a box it needs in
-    /// [`Self::handle`], where no geometry is allowed.
-    fn remeasure(&mut self, _layout: &iot_core::ui::Layout) {}
-
-    fn tick(&mut self, _step_ms: u16) {}
+    fn tick(&mut self, step_ms: u16) {
+        self.controllers().tick(step_ms);
+    }
 
     fn on_enter(&mut self) {}
 
-    fn on_leave(&mut self) {}
+    fn on_leave(&mut self) {
+        self.controllers().reset();
+    }
 }
 
 /// A page body and its scroll host. The runtime owns the offsets and the finger; the body owns
@@ -239,7 +268,7 @@ impl<B: PageBody, const N: usize> LocalPage for ScrollPage<B, N> {
     ) -> Option<BusinessIntent> {
         let claimed = self.body.claim(input, target);
         let intent = self.scroll.feed(input, target.layout(), claimed)?;
-        self.body.handle(intent, state)
+        self.body.handle_event(intent, state)
     }
 
     fn publish(&self, pages: &mut PageSnapshot) {
@@ -252,7 +281,6 @@ impl<B: PageBody, const N: usize> LocalPage for ScrollPage<B, N> {
 
     fn remeasure(&mut self, layout: &iot_core::ui::Layout) {
         self.scroll.remeasure(layout);
-        self.body.remeasure(layout);
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {

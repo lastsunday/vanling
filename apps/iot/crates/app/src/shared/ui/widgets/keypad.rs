@@ -45,7 +45,8 @@ impl Keypad {
 
     /// The cell a tap asks for.
     pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
-        tap(gesture, |x, y| Self::key_at(hit.rect, x, y)).map(|cell| GestureIntent::Pad { cell })
+        tap(gesture, |x, y| Self::key_at(hit.rect, x, y))
+            .map(|cell| GestureIntent::Pad { tag: TAG, cell })
     }
 
     /// The key index under a panel point, `0..12`, when the point lands on a key.

@@ -5,7 +5,7 @@ use iot_core::ui::panel::{LINE, TOUCH_MIN};
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
-use crate::shared::ui::input::tap as read_tap;
+use crate::shared::ui::input::{id, tap as read_tap};
 use crate::shared::ui::role;
 use crate::shared::ui::theme::{CORNER, Theme};
 
@@ -86,11 +86,17 @@ impl Widget for PopupMenu<'static> {
 
 /// The item a tap asks for, or the dismiss tag when it lands outside the card.
 pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    let finger = id(gesture);
     read_tap(gesture, |x, y| {
         let card = card(hit.rect, hit.interaction.b as i16);
         Some(tap(card, x, y).unwrap_or((hit.interaction.a, 0)))
     })
-    .map(|(tag, value)| GestureIntent::Tap { tag, value })
+    .map(|(tag, value)| GestureIntent::Tap {
+        id: finger,
+        tag,
+        value,
+        rect: hit.rect,
+    })
 }
 
 /// The card's rectangle, hung from `anchor` and clamped inside `rect`.

@@ -6,7 +6,7 @@ use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::Hit;
 
 use crate::shared::intent::{GestureIntent, InputIntent};
-use crate::shared::ui::input::tap;
+use crate::shared::ui::input::{id, tap};
 use crate::shared::ui::keyboard;
 use crate::shared::ui::role;
 use crate::shared::ui::target::Target;
@@ -69,8 +69,10 @@ fn resolve(hit: Hit, event: &InputEvent) -> Option<GestureIntent> {
     match resolver(hit.interaction.role) {
         Some(read) => read(hit, gesture),
         None => tap(gesture, |_, _| Some(())).map(|()| GestureIntent::Tap {
+            id: id(gesture),
             tag: hit.tag,
             value: 0,
+            rect: hit.rect,
         }),
     }
 }
@@ -109,7 +111,12 @@ mod tests {
         let target = Target::new(&layout);
         assert_eq!(
             claim(&op, &target),
-            Some(GestureIntent::Tap { tag: 7, value: 0 })
+            Some(GestureIntent::Tap {
+                id: 0,
+                tag: 7,
+                value: 0,
+                rect: layout.rect(7).unwrap(),
+            })
         );
     }
 
@@ -139,7 +146,12 @@ mod tests {
         let target = Target::new(&layout);
         assert_eq!(
             claim(&op, &target),
-            Some(GestureIntent::Tap { tag: 9, value: 0 })
+            Some(GestureIntent::Tap {
+                id: 0,
+                tag: 9,
+                value: 0,
+                rect: layout.rect(9).unwrap(),
+            })
         );
     }
 
@@ -178,7 +190,12 @@ mod tests {
         let target = Target::with_held(&layout, 7);
         assert_eq!(
             claim(&op, &target),
-            Some(GestureIntent::Tap { tag: 7, value: 0 })
+            Some(GestureIntent::Tap {
+                id: 0,
+                tag: 7,
+                value: 0,
+                rect: layout.rect(7).unwrap(),
+            })
         );
     }
 

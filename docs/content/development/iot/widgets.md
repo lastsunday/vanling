@@ -21,7 +21,7 @@ Flutter 的组件树每行一个 Widget，这里不行：`Ui` 在栈上，一帧
 
 判据是“行数是否随数据增长”。固定几行用 Widget；一到 N 行用 Cell。Cell 的 API 仍照 Flutter 的槽位设计（`ListTile` 的 `leading`/`title`/`subtitle`/`trailing`），只是落墨在 `Canvas`。
 
-Controller 是第三种：它只知道自己那块盒子、手指和视图值（`wheel::Wheel`、`color_picker::Touch`、`feed::Host`、`picker::Dialog`），不读 `DeviceState`、不拿页面记录、不声明别人的版式。页面在 `claim`/`handle` 里调它的 `press` / `step` / `lift` / `tick` / `reset`，把结果落进自己的快照。放哪由“需要知道什么”决定：
+Controller 是第三种：它只知道自己那块盒子、手指和视图值（`wheel::Wheel`、`color_picker::Touch`、`feed::Host`、`picker::Dialog`），不读 `DeviceState`、不拿页面记录、不声明别人的版式。几何随意图进来：`GestureIntent` 的 `Tap` / `Press` / `Slide` / `SlideEnd` / `Drag` 带 `rect`，`Wheel` / `WheelEnd` / `Key` / `Pad` 带 `tag`，controller 用 `handle_event` 认领自己的事件，页面用 `controllers()` 把它们按顺序组合、用 `take_*` 拉走结果。放哪由“需要知道什么”决定：
 
 | 它需要知道 | 去处 |
 | --- | --- |
@@ -29,7 +29,7 @@ Controller 是第三种：它只知道自己那块盒子、手指和视图值（
 | 手指 + 自己的局部状态，不读页面记录 | `shared/ui` 的 Controller |
 | 读写页面记录，或组合多个控件 | 页面或其子模块 |
 
-第三种形态是补判据，不是补抽象：controller 不进注册表、不实现统一 trait；角色标在它对应的节点上，框架按树回答，页面把答案交给它。
+第三种形态是补判据，不是补抽象：controller 不进注册表，只实现一个 `Controller`（`handle_event` / `tick` / `reset`）；角色标在它对应的节点上，框架按树回答，页面把答案交给它。
 
 绘制归属在叶子：`Widget::build` 用 `Ui::custom_state(style, state, painter)` 把 painter 随声明存进 `Ui` 的侧表，布局后框架按树序调用。页面不 `match slot`，也不导出 `PAINT_SLOT` / `SLOT` / `COLUMN`；`PAINTS = 8` 是每页自绘叶子的上限，编号由框架内部递增，与几何无关。
 
@@ -445,9 +445,9 @@ for (band, index) in list_window(top, rows, total).enumerate() {
 
 框架在输入边界把 `Layout` 包成 `shared::ui::target::Target`：`Press` / `Tap` 带点，`Target::path(x, y)` 按堆叠序给出该点下的整条命中链；`Drag` / `Swipe` 只带手指。持有中的手指由 `Pointers` 记着落点，`Services::on_input` 在 `observe` 吃掉租约之前先读 `Pointers::tag`，`Target::with_held` 让后续事件回到同一控件，页面不必自己配对。
 
-控件把角色写在声明处：`wheel::HourWheel`、`color_picker::Swatch` 在自己的 `build` 里，`picker::PickerViewData::declare` 在自己的声明里 `.interact(role, a, b)`；页面自绘的画布（表格、图表、树、时间线、热力图、翻页条、圆点、轮播）在 `view` 声明时同样标角色。`services/gesture.rs` 的 `claim` 沿 `Target::path` 取第一个带 tag 的命中，按角色用 `day_at` / `star_at` / `row_at` 换成 `Tap` 的 `value`，或把盒子与坐标写进 `Wheel` / `WheelEnd` / `Point`——`GestureIntent::{Wheel, WheelEnd, Point}` 带 `rect`，`apply` 因此不必为它们预先收盒子。角色只是不透明数字，常量在 `shared/ui/role.rs`，含义只在 `services/gesture.rs` 一处解开；无 tag 的高 z 节点是背板，`claim` 走到它即 `None`。
+控件把角色写在声明处：`wheel::HourWheel`、`color_picker::Swatch` 在自己的 `build` 里，`picker::PickerViewData::declare` 在自己的声明里 `.interact(role, a, b)`；页面自绘的画布（表格、图表、树、时间线、热力图、翻页条、圆点、轮播）在 `view` 声明时同样标角色。`services/gesture.rs` 的 `claim` 沿 `Target::path` 取第一个带 tag 的命中，按角色用 `day_at` / `star_at` / `row_at` 换成 `Tap` 的 `value`，或把盒子与坐标写进 `Wheel` / `WheelEnd` / `Point`——`GestureIntent` 自己带 `rect`/`tag`，页面与 controller 都不必预先收盒子。角色只是不透明数字，常量在 `shared/ui/role.rs`，含义只在 `services/gesture.rs` 一处解开；无 tag 的高 z 节点是背板，`claim` 走到它即 `None`。
 
-其余页在 `apply` 里要用的盒子（滚动宿主、滑轨、翻页条、列表、菜单锚点）由 `LocalPage::remeasure` 每帧收下：`apply` 不碰 `Layout`，`apply_never_reads_the_layout` 钉住这一点；从画里读出的量（滑杆行程 `pct`）直接写进意图，不把坐标带进 `apply`。`PAINTS = 8` 是每页自绘叶子上限，`MAX_TAGS = 24` 是每帧能报的 tag 数（菜单的 21 个按钮与 chip 最宽），`every_page_reports_all_its_tags` 钉住不静默截断。
+页面在 `apply` 里要用的盒子（滚动宿主、滑轨、翻页条、列表、菜单锚点）不再逐帧量：滚动宿主仍由 `LocalPage::remeasure` 收下 `Scroll` 的矩形，其余控件的盒子随 `GestureIntent` 到达，`apply` 不碰 `Layout`，`apply_never_reads_the_layout` 钉住这一点；从画里读出的量（滑杆行程 `pct`）直接写进意图，不把坐标带进 `apply`。`PAINTS = 8` 是每页自绘叶子上限，`MAX_TAGS = 24` 是每帧能报的 tag 数（菜单的 21 个按钮与 chip 最宽），`every_page_reports_all_its_tags` 钉住不静默截断。
 
 tag 编号分两处：页面自己的控件用 fieldless `#[repr(u16)] enum Action`（`tag()` 是判别值、`ALL` 列出每个变体、默认 `from_tag` 线性扫 `ALL`），组件族的 tag 由组件模块自己的 `TAG` / `CARD` / `ROW` / `ITEM` 常量给出——`table`、`chart`、`gauge`、`heatmap`、`pager`、`carousel`、`dots`、`reorderable_list`、`keypad`、`keyboard`、`picker`、`dialog`、`popup_menu`、`sheet`、`tree_view`、`timeline` 各占一段编号。页面的 `Action` 因此只剩它自己画的按钮；跨页重号无妨（`Layout` 带页戳），同页重号由每页那份显式 `tags()` 清单的测试拦住。子格（日历的一天、一颗星、弹窗月格的日、表格的行、图表的柱、热力图的格、列表行）不再合成 tag：它们共用族基础，下标走 `GestureIntent::Tap { tag, value }` 的 `value`，页面一次 `match` 就分完。组件自己声明尺寸、tag 与指纹：`ui.add(calendar::Calendar::new(tag, year, month, day).width(w))`、`wheel::HourWheel::new(tag, view, labels)`、`rating::Stars::new(tag, count, whole)`、`color_picker::Swatch::new(tag, picker)` 各自把 painter 交给 `Ui`，页面只给数据和 tag；`PickerViewData::declare(ui, overlay, lang)` 自己声明卡片与 0..3 列，页面不再分配槽位。
 

@@ -11,9 +11,10 @@ use crate::shared::intent::{BusinessIntent, GestureIntent};
 use crate::shared::model::{DeviceState, MonthDay, TimeOfDay};
 use crate::shared::page::{self, CONTENT_W, OVERLAY};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, PlannerSnapshot};
+use crate::shared::ui::controller::Controller;
 use crate::shared::ui::fmt;
 use crate::shared::ui::tag::Tag;
-use crate::shared::ui::widgets::picker::{self, PickerOpen};
+use crate::shared::ui::widgets::picker;
 use crate::shared::ui::widgets::{
     Button, Picker, calendar, color_picker, rating, time_picker, wheel,
 };
@@ -99,47 +100,43 @@ impl PlannerBody {
         }
     }
 
-    /// The page's input stage: the controls advance here, and whatever the record owes is
-    /// written straight back into the page.
-    fn deliver(&mut self, intent: GestureIntent) {
-        match intent {
-            GestureIntent::Tap { tag, value } => self.tap(tag, value),
-            GestureIntent::Point { id, x, y, rect, .. } => {
-                self.picker.press(rect, id, x, y);
+    /// Writes what the dialog settled into the page's own record.
+    fn settle(&mut self, commit: picker::Commit) {
+        match commit {
+            picker::Commit::Date(date) => self.date = date,
+            picker::Commit::Time(time) => {
+                self.inline.set_index(u16::from(time.hour));
+                self.time = time;
             }
-            GestureIntent::Wheel {
-                id,
-                column,
-                y,
-                at_ms,
-                rect,
-            } => match self.dialog.open() {
-                PickerOpen::None => self.inline.step(id, column, rect, y, at_ms),
-                _ => self.dialog.step(id, column, y, at_ms),
-            },
-            GestureIntent::WheelEnd { id, y, at_ms, rect } => {
-                if !self.dialog.end(id, y, at_ms) {
-                    self.inline.end(id, rect, y, at_ms);
-                }
-            }
-            _ => self.picker.cancel(),
         }
     }
+}
 
-    /// One tap, resolved against the page's own controls and written into its record.
-    fn tap(&mut self, tag: u16, value: u16) {
-        self.picker.cancel();
-        if let Some(answer) = self.dialog.apply(tag, value) {
-            match answer {
-                picker::Answer::Handled => {}
-                picker::Answer::Commit(picker::Commit::Date(date)) => self.date = date,
-                picker::Answer::Commit(picker::Commit::Time(time)) => {
-                    self.inline.set_index(u16::from(time.hour));
-                    self.time = time;
-                }
-            }
-            return;
+impl PageBody for PlannerBody {
+    fn controllers(&mut self) -> impl Controller + '_ {
+        (&mut self.inline, &mut self.dialog, &mut self.picker)
+    }
+
+    fn handle_event(
+        &mut self,
+        intent: GestureIntent,
+        state: &DeviceState,
+    ) -> Option<BusinessIntent> {
+        let handled = self.controllers().handle_event(&intent).is_handled();
+        if let Some(commit) = self.dialog.take_commit() {
+            self.settle(commit);
         }
+        if handled {
+            return None;
+        }
+        if let GestureIntent::Tap { tag, value, .. } = intent {
+            return self.handle_tap(tag, value, state);
+        }
+        None
+    }
+
+    fn handle_tap(&mut self, tag: u16, value: u16, _state: &DeviceState) -> Option<BusinessIntent> {
+        self.picker.cancel();
         if let Some(action) = Action::from_tag(tag) {
             match action {
                 Action::Prev => self.date.shift(-1),
@@ -158,7 +155,7 @@ impl PlannerBody {
                     );
                 }
             }
-            return;
+            return None;
         }
         match tag {
             calendar::TAG => self.date.set_day(value as u8),
@@ -167,12 +164,6 @@ impl PlannerBody {
             }
             _ => {}
         }
-    }
-}
-
-impl PageBody for PlannerBody {
-    fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
-        self.deliver(intent);
         None
     }
 
@@ -241,17 +232,6 @@ impl PageBody for PlannerBody {
             });
         });
         w.dialog.declare(ui, OVERLAY, snapshot.lang);
-    }
-
-    fn tick(&mut self, step_ms: u16) {
-        self.inline.tick(step_ms);
-        self.dialog.tick(step_ms);
-    }
-
-    fn on_leave(&mut self) {
-        self.picker.cancel();
-        self.inline.cancel();
-        self.dialog.cancel();
     }
 }
 

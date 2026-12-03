@@ -7,7 +7,7 @@ use iot_core::ui::panel::{LINE, MARGIN, TOUCH_MIN};
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
-use crate::shared::ui::input::tap as read_tap;
+use crate::shared::ui::input::{id, tap as read_tap};
 use crate::shared::ui::role;
 use crate::shared::ui::theme::Theme;
 
@@ -72,8 +72,13 @@ impl Widget for Dialog<'static> {
 
 /// The answer a tap asks for, by its own tag.
 pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
-    read_tap(gesture, |x, y| Some(tap(hit.rect, x, y)))
-        .map(|(tag, value)| GestureIntent::Tap { tag, value })
+    let finger = id(gesture);
+    read_tap(gesture, |x, y| Some(tap(hit.rect, x, y))).map(|(tag, value)| GestureIntent::Tap {
+        id: finger,
+        tag,
+        value,
+        rect: hit.rect,
+    })
 }
 
 /// The card's rectangle inside `rect`, clamped to what the panel has.

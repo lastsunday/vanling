@@ -4,10 +4,10 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Layout, Style, Ui};
+use iot_core::ui::{Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
-use crate::shared::intent::{BusinessIntent, GestureIntent};
+use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{FeedbackSnapshot, FrameSnapshot, PageSnapshot};
@@ -68,10 +68,13 @@ impl FeedbackBody {
 }
 
 impl PageBody for FeedbackBody {
-    fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
-        if let GestureIntent::Tap { tag, .. } = intent
-            && let Some(action) = Action::from_tag(tag)
-        {
+    fn handle_tap(
+        &mut self,
+        tag: u16,
+        _value: u16,
+        _state: &DeviceState,
+    ) -> Option<BusinessIntent> {
+        if let Some(action) = Action::from_tag(tag) {
             self.tap(action);
         }
         None
@@ -80,8 +83,6 @@ impl PageBody for FeedbackBody {
     fn publish(&self, pages: &mut PageSnapshot) {
         pages.feedback = self.view;
     }
-
-    fn remeasure(&mut self, _layout: &Layout) {}
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         declare(snapshot, ui);

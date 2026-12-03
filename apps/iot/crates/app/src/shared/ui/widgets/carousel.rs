@@ -6,7 +6,7 @@ use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use super::pager::{self, Card, Pager, PagerState};
 use crate::shared::intent::GestureIntent;
-use crate::shared::ui::input::tap;
+use crate::shared::ui::input::{id, tap};
 use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
@@ -15,6 +15,7 @@ use super::paint;
 
 /// The card a tap picks, against the strip without its bar.
 pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    let finger = id(gesture);
     tap(gesture, |x, y| {
         pager::page_at(
             body(hit.rect),
@@ -25,8 +26,10 @@ pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
         )
     })
     .map(|card| GestureIntent::Tap {
+        id: finger,
         tag: CARD,
         value: u16::from(card),
+        rect: hit.rect,
     })
 }
 
@@ -44,7 +47,6 @@ pub struct CarouselState {
     dwell: u16,
     autoplay: bool,
     progress: u8,
-    area: Option<Rect>,
 }
 
 impl CarouselState {
@@ -55,7 +57,6 @@ impl CarouselState {
             dwell: 0,
             autoplay: false,
             progress: 0,
-            area: None,
         }
     }
 
@@ -75,19 +76,13 @@ impl CarouselState {
         self.autoplay
     }
 
-    pub fn measure(&mut self, rect: Rect) {
-        self.area = Some(rect);
-    }
-
-    pub fn slide(&mut self, dx: i16) {
-        self.strip.slide(dx);
+    /// The finger's travel and the strip's box, both read from the intent.
+    pub fn slide(&mut self, dx: i16, rect: Rect) {
+        self.strip.slide(dx, body(rect));
     }
 
     /// The lift turns the strip and restarts the dwell.
     pub fn release(&mut self, dx: i16) {
-        if let Some(area) = self.area {
-            self.strip.measure(body(area));
-        }
         self.strip.release(dx);
         self.restart();
     }

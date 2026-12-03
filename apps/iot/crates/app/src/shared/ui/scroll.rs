@@ -714,8 +714,20 @@ impl<const N: usize> Scroll<N> {
         }
         let act = self.sample(op, layout)?;
         let intent = match act {
-            Act::Slide { id, tag, dx, x } => Some(GestureIntent::Slide { id, tag, dx, x }),
-            Act::SlideEnd { id, tag, dx, x } => Some(GestureIntent::SlideEnd { id, tag, dx, x }),
+            Act::Slide { id, tag, dx, x } => Some(GestureIntent::Slide {
+                id,
+                tag,
+                dx,
+                x,
+                rect: layout.rect(tag).unwrap_or_default(),
+            }),
+            Act::SlideEnd { id, tag, dx, x } => Some(GestureIntent::SlideEnd {
+                id,
+                tag,
+                dx,
+                x,
+                rect: layout.rect(tag).unwrap_or_default(),
+            }),
             _ => None,
         };
         self.apply(act);

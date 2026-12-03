@@ -1,7 +1,7 @@
 use super::*;
 use crate::services::{LocalPage, PageBody};
 use crate::shared::i18n::Lang;
-use crate::shared::intent::InputIntent;
+use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
 use alloc::vec::Vec;
@@ -14,11 +14,12 @@ fn layout(page: &FeedbackPage) -> Layout {
 }
 
 fn tap(page: &mut FeedbackPage, action: Action) {
-    page.remeasure(&layout(page));
-    page.handle(
+    page.handle_event(
         GestureIntent::Tap {
+            id: 0,
             tag: action.tag(),
             value: 0,
+            rect: iot_core::ui::Rect::default(),
         },
         &DeviceState::default(),
     );

@@ -5,7 +5,7 @@ use iot_core::ui::panel::{LINE, TOUCH_MIN};
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
-use crate::shared::ui::input::tap as read_tap;
+use crate::shared::ui::input::{id, tap as read_tap};
 use crate::shared::ui::role;
 use crate::shared::ui::theme::{CORNER, Theme};
 
@@ -94,11 +94,17 @@ pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
     } else {
         Edge::Bottom
     };
+    let finger = id(gesture);
     read_tap(gesture, |x, y| {
         let card = card(hit.rect, edge);
         Some(tap(card, x, y).unwrap_or((hit.interaction.a, 0)))
     })
-    .map(|(tag, value)| GestureIntent::Tap { tag, value })
+    .map(|(tag, value)| GestureIntent::Tap {
+        id: finger,
+        tag,
+        value,
+        rect: hit.rect,
+    })
 }
 
 /// The drawer's rectangle inside `rect`, hugging its edge.

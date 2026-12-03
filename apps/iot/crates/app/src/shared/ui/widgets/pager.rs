@@ -6,7 +6,7 @@ use iot_core::ui::panel::{LINE, MARGIN};
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
-use crate::shared::ui::input::tap as read_tap;
+use crate::shared::ui::input::{id, tap as read_tap};
 use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
@@ -15,6 +15,7 @@ use super::paint;
 
 /// The card a tap picks.
 pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    let finger = id(gesture);
     read_tap(gesture, |x, y| {
         page_at(
             hit.rect,
@@ -25,8 +26,10 @@ pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
         )
     })
     .map(|card| GestureIntent::Tap {
+        id: finger,
         tag: CARD,
         value: u16::from(card),
+        rect: hit.rect,
     })
 }
 
@@ -238,12 +241,9 @@ impl PagerState {
         self.count
     }
 
-    pub fn measure(&mut self, rect: Rect) {
+    /// The finger's live travel, positive when it moved right; the box comes from the intent.
+    pub fn slide(&mut self, dx: i16, rect: Rect) {
         self.area = Some(rect);
-    }
-
-    /// The finger's live travel, positive when it moved right.
-    pub fn slide(&mut self, dx: i16) {
         self.drag = dx;
     }
 

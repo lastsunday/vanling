@@ -22,8 +22,16 @@ fn tap_tag(page: &mut AdvancedPage, tag: u16) {
 }
 
 fn tap_value(page: &mut AdvancedPage, tag: u16, value: u16) {
-    page.remeasure(&layout(page));
-    page.handle(GestureIntent::Tap { tag, value }, &DeviceState::default());
+    let rect = layout(page).rect(tag).unwrap_or_default();
+    page.handle_event(
+        GestureIntent::Tap {
+            id: 0,
+            tag,
+            value,
+            rect,
+        },
+        &DeviceState::default(),
+    );
 }
 
 #[test]
@@ -223,22 +231,24 @@ fn a_slide_turns_the_pager_by_its_release_travel() {
             value: 0,
             x: 100,
             y: 100,
+            rect: layout.rect(pager::TAG).unwrap_or_default(),
         },
         GestureIntent::Slide {
             id: 0,
             tag: pager::TAG,
             dx: -80,
             x: 100,
+            rect: layout.rect(pager::TAG).unwrap_or_default(),
         },
         GestureIntent::SlideEnd {
             id: 0,
             tag: pager::TAG,
             dx: -80,
             x: 100,
+            rect: layout.rect(pager::TAG).unwrap_or_default(),
         },
     ] {
-        page.remeasure(&layout);
-        page.handle(intent, &DeviceState::default());
+        page.handle_event(intent, &DeviceState::default());
     }
     assert_eq!(page.pager.index(), 2, "a left drag advances one card");
     assert_eq!(page.pager.drag(), 0, "the release snaps");
@@ -308,22 +318,24 @@ fn a_swipe_turns_the_carousel_and_restarts_its_dwell() {
             value: 0,
             x: 100,
             y: 100,
+            rect: layout.rect(carousel::TAG).unwrap_or_default(),
         },
         GestureIntent::Slide {
             id: 0,
             tag: carousel::TAG,
             dx: -80,
             x: 100,
+            rect: layout.rect(carousel::TAG).unwrap_or_default(),
         },
         GestureIntent::SlideEnd {
             id: 0,
             tag: carousel::TAG,
             dx: -80,
             x: 100,
+            rect: layout.rect(carousel::TAG).unwrap_or_default(),
         },
     ] {
-        page.remeasure(&layout);
-        page.handle(intent, &DeviceState::default());
+        page.handle_event(intent, &DeviceState::default());
     }
     assert_eq!(page.carousel.index(), 2, "a left drag advances one card");
     assert_eq!(page.carousel.drag(), 0, "the release snaps");

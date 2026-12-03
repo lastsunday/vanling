@@ -14,6 +14,7 @@ use super::wheel::{self, Columns, Grab, WheelViewData};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::GestureIntent;
 use crate::shared::model::{TimeOfDay, days_in_month};
+use crate::shared::ui::controller::{Controller, EventResult};
 use crate::shared::ui::input::at_ms;
 use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
@@ -171,15 +172,6 @@ pub enum Commit {
     Time(TimeOfDay),
 }
 
-/// What one tap on the dialog's own controls settled.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Answer {
-    /// The dialog took the tag and changed its own state.
-    Handled,
-    /// OK closed the dialog; the page writes this back.
-    Commit(Commit),
-}
-
 /// What one tap on the dialog asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
@@ -235,6 +227,7 @@ pub fn resolve(hit: iot_core::ui::Hit, gesture: &GestureEvent) -> Option<Gesture
             let column = wheel::column_at(body, columns, i32::from(*x), i32::from(*at))?;
             Some(GestureIntent::Wheel {
                 id: *id,
+                tag: TAG,
                 column,
                 y: y(*at),
                 at_ms: 0,
@@ -245,6 +238,7 @@ pub fn resolve(hit: iot_core::ui::Hit, gesture: &GestureEvent) -> Option<Gesture
             id, y: at, at_ms, ..
         } => Some(GestureIntent::Wheel {
             id: *id,
+            tag: TAG,
             column: 0,
             y: y(*at),
             at_ms: *at_ms,
@@ -256,18 +250,25 @@ pub fn resolve(hit: iot_core::ui::Hit, gesture: &GestureEvent) -> Option<Gesture
             {
                 return Some(GestureIntent::WheelEnd {
                     id: *id,
+                    tag: TAG,
                     y: y(*at),
                     at_ms: at_ms(gesture),
                     rect: body,
                 });
             }
             let (tag, value) = picker_tap(hit, body, i32::from(*x), i32::from(*at))?;
-            Some(GestureIntent::Tap { tag, value })
+            Some(GestureIntent::Tap {
+                id: *id,
+                tag,
+                value,
+                rect: hit.rect,
+            })
         }
         GestureEvent::Swipe {
             id, end_y, at_ms, ..
         } => Some(GestureIntent::WheelEnd {
             id: *id,
+            tag: TAG,
             y: y(*end_y),
             at_ms: *at_ms,
             rect: body,
@@ -285,6 +286,8 @@ pub struct Dialog {
     month: MonthDay,
     time: TimeState,
     grab: Option<Grab>,
+    /// What OK settled, waiting for the page to pull it on the same event.
+    pending_commit: Option<Commit>,
 }
 
 impl Dialog {
@@ -304,6 +307,7 @@ impl Dialog {
             month: MonthDay { year, month, day },
             time: TimeState::new(hour, minute, second, 3),
             grab: None,
+            pending_commit: None,
         }
     }
 
@@ -352,6 +356,12 @@ impl Dialog {
     pub fn cancel(&mut self) {
         self.grab = None;
         self.open = PickerOpen::None;
+        self.pending_commit = None;
+    }
+
+    /// Takes what OK left for the page; the page pulls it once per commit.
+    pub fn take_commit(&mut self) -> Option<Commit> {
+        self.pending_commit.take()
     }
 
     /// Closes the dialog and answers what OK writes back.
@@ -372,7 +382,8 @@ impl Dialog {
             }
             PickerOpen::None => None,
         };
-        self.cancel();
+        self.grab = None;
+        self.open = PickerOpen::None;
         answer
     }
 
@@ -471,33 +482,66 @@ impl Dialog {
         true
     }
 
-    pub fn tick(&mut self, step_ms: u16) {
+    /// The dialog's own buttons, by their tags; answers whether the tag was the dialog's.
+    fn apply(&mut self, tag: u16, value: u16) -> bool {
+        match tag {
+            OK => self.pending_commit = self.commit(),
+            CANCEL => self.cancel(),
+            PREV => self.turn(-1),
+            NEXT => self.turn(1),
+            DAY => self.pick_day(value as u8),
+            _ => return false,
+        }
+        true
+    }
+}
+
+impl Controller for Dialog {
+    fn handle_event(&mut self, intent: &GestureIntent) -> EventResult {
+        if self.open == PickerOpen::None {
+            return EventResult::Ignored;
+        }
+        match *intent {
+            GestureIntent::Wheel {
+                id,
+                tag,
+                column,
+                y,
+                at_ms,
+                ..
+            } => {
+                if tag == TAG {
+                    self.step(id, column, y, at_ms);
+                }
+                EventResult::Handled
+            }
+            // The card is modal: every lift is the dialog's, including a wheel behind it.
+            GestureIntent::WheelEnd {
+                id, tag, y, at_ms, ..
+            } => {
+                if tag == TAG {
+                    self.end(id, y, at_ms);
+                }
+                EventResult::Handled
+            }
+            GestureIntent::Tap { tag, value, .. } => {
+                if self.apply(tag, value) {
+                    EventResult::Handled
+                } else {
+                    EventResult::Ignored
+                }
+            }
+            _ => EventResult::Ignored,
+        }
+    }
+
+    fn tick(&mut self, step_ms: u16) {
         self.date.tick(step_ms);
         self.time.tick(step_ms);
     }
 
-    /// The dialog's own buttons, by their tags; `None` when the tag is not the dialog's.
-    pub fn apply(&mut self, tag: u16, value: u16) -> Option<Answer> {
-        Some(match tag {
-            OK => Answer::Commit(self.commit()?),
-            CANCEL => {
-                self.cancel();
-                Answer::Handled
-            }
-            PREV => {
-                self.turn(-1);
-                Answer::Handled
-            }
-            NEXT => {
-                self.turn(1);
-                Answer::Handled
-            }
-            DAY => {
-                self.pick_day(value as u8);
-                Answer::Handled
-            }
-            _ => return None,
-        })
+    fn reset(&mut self) {
+        self.cancel();
     }
 }
 

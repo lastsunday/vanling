@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Layout, Ui};
+use iot_core::ui::Ui;
 
 use super::PageBody;
 use crate::shared::i18n::Msg;
@@ -86,15 +86,21 @@ impl ExtendedBody {
 }
 
 impl PageBody for ExtendedBody {
-    fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
+    fn handle_event(
+        &mut self,
+        intent: GestureIntent,
+        _state: &DeviceState,
+    ) -> Option<BusinessIntent> {
         match intent {
             GestureIntent::Tap { tag, .. } => {
                 if let Some(action) = Action::from_tag(tag) {
                     self.tap(action);
                 }
             }
-            GestureIntent::Key { key, at_ms } => self.field.key(key, at_ms),
-            GestureIntent::Pad { cell } => self.view.key = Some(cell),
+            GestureIntent::Key { tag, key, at_ms } if tag == keyboard::TAG => {
+                self.field.key(key, at_ms);
+            }
+            GestureIntent::Pad { tag, cell } if tag == keypad::TAG => self.view.key = Some(cell),
             _ => {}
         }
         None
@@ -107,8 +113,6 @@ impl PageBody for ExtendedBody {
             ..self.view
         };
     }
-
-    fn remeasure(&mut self, _layout: &Layout) {}
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         declare(snapshot, ui);

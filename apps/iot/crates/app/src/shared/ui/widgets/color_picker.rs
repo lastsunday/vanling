@@ -6,6 +6,7 @@ use iot_core::light::{Rgb, hsv_to_rgb};
 use iot_core::ui::{Canvas, Color, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
+use crate::shared::ui::controller::{Controller, EventResult};
 use crate::shared::ui::grip::Grip;
 use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
@@ -26,9 +27,14 @@ pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
                 rect: hit.rect,
             })
         }
-        GestureEvent::Tap { .. } | GestureEvent::Swipe { .. } | GestureEvent::LongPress { .. } => {
-            Some(GestureIntent::Tap { tag, value: 0 })
-        }
+        GestureEvent::Tap { id, .. }
+        | GestureEvent::Swipe { id, .. }
+        | GestureEvent::LongPress { id, .. } => Some(GestureIntent::Tap {
+            id: *id,
+            tag,
+            value: 0,
+            rect: hit.rect,
+        }),
         _ => None,
     }
 }
@@ -137,6 +143,32 @@ impl Touch {
             Some(Sample::Hue(hue)) => self.picker.hue = hue,
             None => {}
         }
+    }
+}
+
+impl Controller for Touch {
+    fn handle_event(&mut self, intent: &GestureIntent) -> EventResult {
+        match *intent {
+            GestureIntent::Point {
+                id,
+                tag,
+                x,
+                y,
+                rect,
+            } if tag == TAG => {
+                self.press(rect, id, x, y);
+                EventResult::Handled
+            }
+            GestureIntent::Tap { tag, .. } if tag == TAG => {
+                self.cancel();
+                EventResult::Handled
+            }
+            _ => EventResult::Ignored,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.cancel();
     }
 }
 

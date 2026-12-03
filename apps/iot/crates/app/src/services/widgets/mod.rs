@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Layout, Style, Ui};
+use iot_core::ui::{Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GestureIntent, WidgetsAction};
@@ -69,8 +69,6 @@ const RADIOS: [WidgetsAction; 3] = [
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WidgetsBody {
-    /// The slider's track, from the frame the finger is on: `apply` has no geometry.
-    track: Option<iot_core::ui::Rect>,
     view: WidgetsSnapshot,
     field: keyboard::Field<FIELD_BYTES>,
     spin_ms: u16,
@@ -81,7 +79,6 @@ pub type WidgetsPage = crate::services::ScrollPage<WidgetsBody, 1>;
 impl Default for WidgetsBody {
     fn default() -> Self {
         Self {
-            track: None,
             view: WidgetsSnapshot {
                 slider: 60,
                 ..WidgetsSnapshot::default()
@@ -116,28 +113,26 @@ impl WidgetsBody {
 }
 
 impl PageBody for WidgetsBody {
-    fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
+    fn handle_event(
+        &mut self,
+        intent: GestureIntent,
+        _state: &DeviceState,
+    ) -> Option<BusinessIntent> {
         match intent {
             GestureIntent::Tap { tag, .. } => {
                 if let Some(action) = WidgetsAction::from_tag(tag) {
                     self.toggle(action);
                 }
             }
-            // The slider is a slide control: its travel is read against the track this page
-            // measured, because `handle` never sees geometry.
-            GestureIntent::Slide { tag, x, .. } if tag == WidgetsAction::Slider.tag() => {
-                if let Some(track) = self.track {
-                    self.view.slider = slider::pct_at(track, i32::from(x));
-                }
+            GestureIntent::Slide { tag, x, rect, .. } if tag == WidgetsAction::Slider.tag() => {
+                self.view.slider = slider::pct_at(rect, i32::from(x));
             }
-            GestureIntent::Key { key, at_ms } => self.field.key(key, at_ms),
+            GestureIntent::Key { tag, key, at_ms } if tag == keyboard::TAG => {
+                self.field.key(key, at_ms);
+            }
             _ => {}
         }
         None
-    }
-
-    fn remeasure(&mut self, layout: &Layout) {
-        self.track = layout.rect(WidgetsAction::Slider.tag());
     }
 
     fn publish(&self, pages: &mut PageSnapshot) {

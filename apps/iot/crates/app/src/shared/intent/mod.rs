@@ -249,19 +249,38 @@ pub enum GestureIntent {
         value: u16,
         x: u16,
         y: u16,
+        rect: Rect,
     },
     /// The lift landed on the same control. `value` is the cell inside a family — a table row,
-    /// a chart column, a calendar day — and zero for a control that is only itself.
-    Tap { tag: u16, value: u16 },
-    /// A key of the field's keyboard.
-    Key { key: Key, at_ms: u32 },
+    /// a chart column, a calendar day — and zero for a control that is only itself. `rect` is
+    /// the control's box, so a page reading an anchor needs no measured layout.
+    Tap {
+        id: u8,
+        tag: u16,
+        value: u16,
+        rect: Rect,
+    },
+    /// A key of the field's keyboard; `tag` is the keyboard's own slot.
+    Key { tag: u16, key: Key, at_ms: u32 },
     /// One cell of the page's own keypad, `0..12`.
-    Pad { cell: u8 },
+    Pad { tag: u16, cell: u8 },
     /// A horizontal drag over a slide control: `dx` is travel from where the finger landed and
     /// `x` where it is now, so a page reading an absolute position needs no press sample.
-    Slide { id: u8, tag: u16, dx: i16, x: u16 },
+    Slide {
+        id: u8,
+        tag: u16,
+        dx: i16,
+        x: u16,
+        rect: Rect,
+    },
     /// The slide's lift, with its total travel: the page snaps to the card that travel picks.
-    SlideEnd { id: u8, tag: u16, dx: i16, x: u16 },
+    SlideEnd {
+        id: u8,
+        tag: u16,
+        dx: i16,
+        x: u16,
+        rect: Rect,
+    },
     /// A two-dimensional drag over a canvas that reads both axes: the picker's square and strip.
     /// `rect` is the control's box in the frame the finger touched, so `apply` needs no layout.
     Point {
@@ -274,6 +293,7 @@ pub enum GestureIntent {
     /// A vertical drag on one wheel column; `y` is panel space and `rect` the wheel's box.
     Wheel {
         id: u8,
+        tag: u16,
         column: u8,
         y: i16,
         at_ms: u32,
@@ -282,6 +302,7 @@ pub enum GestureIntent {
     /// The wheel's lift: a tap on a row when nothing moved, otherwise the fling.
     WheelEnd {
         id: u8,
+        tag: u16,
         y: i16,
         at_ms: u32,
         rect: Rect,
@@ -293,6 +314,7 @@ pub enum GestureIntent {
         x: u16,
         y: u16,
         at_ms: u32,
+        rect: Rect,
     },
 }
 
@@ -389,6 +411,15 @@ mod tests {
                 "{control:?}"
             );
         }
+    }
+
+    #[test]
+    fn one_intent_stays_one_stack_word() {
+        assert!(
+            core::mem::size_of::<GestureIntent>() <= 32,
+            "{} bytes",
+            core::mem::size_of::<GestureIntent>()
+        );
     }
 
     #[test]

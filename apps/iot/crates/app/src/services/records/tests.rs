@@ -14,8 +14,16 @@ fn layout(page: &RecordsPage) -> Layout {
 }
 
 fn tap(page: &mut RecordsPage, tag: u16, value: u16) {
-    page.remeasure(&layout(page));
-    page.handle(GestureIntent::Tap { tag, value }, &DeviceState::default());
+    let rect = layout(page).rect(tag).unwrap_or_default();
+    page.handle_event(
+        GestureIntent::Tap {
+            id: 0,
+            tag,
+            value,
+            rect,
+        },
+        &DeviceState::default(),
+    );
 }
 
 fn send(page: &mut RecordsPage, event: GestureEvent) {

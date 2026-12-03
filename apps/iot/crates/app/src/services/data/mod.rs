@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Layout, Rect, Ui};
+use iot_core::ui::Ui;
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GestureIntent};
@@ -80,8 +80,6 @@ const ROWS: [[&[u8]; 3]; 4] = [
 pub struct DataBody {
     /// The trigger's bottom edge in panel pixels, taken when the menu opens.
     anchor: i16,
-    /// The trigger's box, measured by the framework: the anchor is read off it in `apply`.
-    trigger: Option<Rect>,
     reveal: Reveal,
     view: DataSnapshot,
 }
@@ -92,7 +90,6 @@ impl Default for DataBody {
     fn default() -> Self {
         Self {
             anchor: 0,
-            trigger: None,
             reveal: Reveal::default(),
             view: DataSnapshot {
                 gauge: BARS[0],
@@ -171,13 +168,17 @@ impl DataBody {
 }
 
 impl PageBody for DataBody {
-    fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
+    fn handle_event(
+        &mut self,
+        intent: GestureIntent,
+        _state: &DeviceState,
+    ) -> Option<BusinessIntent> {
         match intent {
-            GestureIntent::Tap { tag, value } => {
+            GestureIntent::Tap {
+                tag, value, rect, ..
+            } => {
                 if tag == Action::MenuOpen.tag() {
-                    self.anchor = self
-                        .trigger
-                        .map_or(0, |rect| i16::try_from(rect.bottom()).unwrap_or(0));
+                    self.anchor = i16::try_from(rect.bottom()).unwrap_or(0);
                 }
                 self.tap(tag, value);
             }
@@ -189,10 +190,6 @@ impl PageBody for DataBody {
             _ => {}
         }
         None
-    }
-
-    fn remeasure(&mut self, layout: &Layout) {
-        self.trigger = layout.rect(Action::MenuOpen.tag());
     }
 
     fn publish(&self, pages: &mut PageSnapshot) {

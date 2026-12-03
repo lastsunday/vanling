@@ -5,7 +5,7 @@ use iot_core::drivers::input::GestureEvent;
 use iot_core::ui::{Canvas, Color, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
-use crate::shared::ui::input::tap;
+use crate::shared::ui::input::{id, tap};
 use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
@@ -95,9 +95,12 @@ pub fn cell_rect(rect: Rect, index: u16) -> Rect {
 
 /// The cell a tap asks for.
 pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    let finger = id(gesture);
     tap(gesture, |x, y| cell_at(hit.rect, x, y)).map(|value| GestureIntent::Tap {
+        id: finger,
         tag: hit.tag,
         value,
+        rect: hit.rect,
     })
 }
 

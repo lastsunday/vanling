@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Layout, Ui};
+use iot_core::ui::Ui;
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, GestureIntent};
@@ -131,18 +131,28 @@ impl RecordsBody {
 }
 
 impl PageBody for RecordsBody {
-    fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
+    fn handle_event(
+        &mut self,
+        intent: GestureIntent,
+        _state: &DeviceState,
+    ) -> Option<BusinessIntent> {
         match intent {
-            GestureIntent::Tap { tag, value } => {
+            GestureIntent::Tap { tag, value, .. } => {
                 if self.reorder.lifted().is_some() {
                     self.reorder.release();
                 } else {
                     self.tap_tag(tag, value);
                 }
             }
-            GestureIntent::Press { id, tag, value, .. } if tag == reorderable_list::TAG => {
+            GestureIntent::Press {
+                id,
+                tag,
+                value,
+                rect,
+                ..
+            } if tag == reorderable_list::TAG => {
                 let row = u8::try_from(value).unwrap_or(0).min(LIST_ROWS as u8 - 1);
-                self.reorder.press(id, row);
+                self.reorder.press(id, row, rect);
             }
             GestureIntent::Drag { id, y, .. } if self.reorder.holding(id) => {
                 self.reorder.drag(id, i32::from(y));
@@ -150,12 +160,6 @@ impl PageBody for RecordsBody {
             _ => {}
         }
         None
-    }
-
-    fn remeasure(&mut self, layout: &Layout) {
-        if let Some(list) = layout.rect(reorderable_list::TAG) {
-            self.reorder.measure(list);
-        }
     }
 
     fn publish(&self, pages: &mut PageSnapshot) {

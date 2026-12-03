@@ -329,6 +329,7 @@ pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
         key_at(hit.rect, x, y, Layer::from_code(hit.interaction.a))
     })
     .map(|key| GestureIntent::Key {
+        tag: TAG,
         key,
         at_ms: at_ms(gesture),
     })

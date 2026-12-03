@@ -4,7 +4,7 @@ use iot_core::drivers::input::GestureEvent;
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
-use crate::shared::ui::input::tap;
+use crate::shared::ui::input::{id, tap};
 use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
@@ -65,12 +65,15 @@ pub const fn height(count: usize) -> i16 {
 
 /// The entry a tap asks for, when the frame's role carries the entry count.
 pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    let finger = id(gesture);
     tap(gesture, |x, y| {
         row_at(hit.rect, usize::from(hit.interaction.a), x, y)
     })
     .map(|value| GestureIntent::Tap {
+        id: finger,
         tag: hit.tag,
         value: u16::from(value),
+        rect: hit.rect,
     })
 }
 

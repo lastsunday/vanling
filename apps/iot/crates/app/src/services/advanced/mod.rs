@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Layout, Style, Ui};
+use iot_core::ui::{Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, GestureIntent};
@@ -137,13 +137,19 @@ impl AdvancedBody {
 }
 
 impl PageBody for AdvancedBody {
-    fn handle(&mut self, intent: GestureIntent, _state: &DeviceState) -> Option<BusinessIntent> {
+    fn handle_event(
+        &mut self,
+        intent: GestureIntent,
+        _state: &DeviceState,
+    ) -> Option<BusinessIntent> {
         match intent {
-            GestureIntent::Tap { tag, value } => self.tap_tag(tag, value),
-            GestureIntent::Slide { tag, dx, .. } if tag == pager::TAG => self.pager.slide(dx),
+            GestureIntent::Tap { tag, value, .. } => self.tap_tag(tag, value),
+            GestureIntent::Slide { tag, dx, rect, .. } if tag == pager::TAG => {
+                self.pager.slide(dx, rect)
+            }
             GestureIntent::SlideEnd { tag, dx, .. } if tag == pager::TAG => self.pager.release(dx),
-            GestureIntent::Slide { tag, dx, .. } if tag == carousel::TAG => {
-                self.carousel.slide(dx);
+            GestureIntent::Slide { tag, dx, rect, .. } if tag == carousel::TAG => {
+                self.carousel.slide(dx, rect)
             }
             GestureIntent::SlideEnd { tag, dx, .. } if tag == carousel::TAG => {
                 self.carousel.release(dx);
@@ -151,15 +157,6 @@ impl PageBody for AdvancedBody {
             _ => {}
         }
         None
-    }
-
-    fn remeasure(&mut self, layout: &Layout) {
-        if let Some(rect) = layout.rect(pager::TAG) {
-            self.pager.measure(rect);
-        }
-        if let Some(rect) = layout.rect(carousel::TAG) {
-            self.carousel.measure(rect);
-        }
     }
 
     fn publish(&self, pages: &mut PageSnapshot) {

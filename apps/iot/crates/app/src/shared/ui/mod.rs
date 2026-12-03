@@ -1,5 +1,6 @@
 //! The widget vocabulary: interaction state, hit regions, and one file per component.
 
+pub mod controller;
 pub mod feed;
 pub mod fmt;
 pub mod grip;

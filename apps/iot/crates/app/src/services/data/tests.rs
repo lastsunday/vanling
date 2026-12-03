@@ -10,7 +10,7 @@ use crate::shared::ui::widgets::SheetEdge;
 use alloc::vec::Vec;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
-use iot_core::ui::{Layout, PX};
+use iot_core::ui::{Layout, PX, Rect};
 
 fn layout(page: &DataPage) -> Layout {
     crate::services::layout_of(page, PageId::Data)
@@ -21,8 +21,16 @@ fn tap(page: &mut DataPage, tag: u16) {
 }
 
 fn tap_value(page: &mut DataPage, tag: u16, value: u16) {
-    page.remeasure(&layout(page));
-    page.handle(GestureIntent::Tap { tag, value }, &DeviceState::default());
+    let rect = layout(page).rect(tag).unwrap_or_default();
+    page.handle_event(
+        GestureIntent::Tap {
+            id: 0,
+            tag,
+            value,
+            rect,
+        },
+        &DeviceState::default(),
+    );
 }
 
 #[test]
@@ -240,7 +248,7 @@ fn the_dial_cycles_back_to_zero_after_a_full_sweep() {
 
 fn apply(page: &mut DataPage, intent: GestureIntent) {
     page.remeasure(&layout(page));
-    page.handle(intent, &DeviceState::default());
+    page.handle_event(intent, &DeviceState::default());
 }
 
 #[test]
@@ -253,6 +261,7 @@ fn a_horizontal_slide_unveils_the_row_and_lets_it_snap_back() {
             tag: Action::Swipe.tag(),
             dx: -50,
             x: 100,
+            rect: Rect::default(),
         },
     );
     assert_eq!(page.reveal.offset(), 50);
@@ -263,6 +272,7 @@ fn a_horizontal_slide_unveils_the_row_and_lets_it_snap_back() {
             tag: Action::Swipe.tag(),
             dx: -50,
             x: 100,
+            rect: Rect::default(),
         },
     );
     assert_eq!(page.reveal.offset(), REVEAL_MAX);
@@ -273,6 +283,7 @@ fn a_horizontal_slide_unveils_the_row_and_lets_it_snap_back() {
             tag: Action::Swipe.tag(),
             dx: -10,
             x: 100,
+            rect: Rect::default(),
         },
     );
     assert_eq!(page.reveal.offset(), 0, "a short release snaps back");

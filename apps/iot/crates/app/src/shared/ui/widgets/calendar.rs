@@ -8,7 +8,7 @@ use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
 use crate::shared::model::{days_in_month, first_weekday};
-use crate::shared::ui::input::tap;
+use crate::shared::ui::input::{id, tap};
 use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
 use crate::shared::ui::theme::Theme;
@@ -127,12 +127,15 @@ pub fn cell_rect(rect: Rect, index: u8) -> Rect {
 /// The day a panel point picks, or `None` on the header, a gap, or a blank cell.
 /// The day a tap asks for, when the frame's role carries the month it shows.
 pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    let finger = id(gesture);
     tap(gesture, |x, y| {
         day_at(hit.rect, hit.interaction.a, hit.interaction.b as u8, x, y)
     })
     .map(|value| GestureIntent::Tap {
+        id: finger,
         tag: hit.tag,
         value: u16::from(value),
+        rect: hit.rect,
     })
 }
 

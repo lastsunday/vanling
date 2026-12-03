@@ -6,11 +6,12 @@ use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::widgets::WheelViewData;
 use crate::shared::ui::widgets::date_picker;
+use crate::shared::ui::widgets::picker::PickerOpen;
 use alloc::vec::Vec;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::drivers::surface::{DamageRect, FrameDamage};
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
-use iot_core::ui::{BoxConstraints, FramePrint, Layout, PX, Source};
+use iot_core::ui::{BoxConstraints, FramePrint, Layout, PX, Rect, Source};
 
 fn layout(page: &PlannerPage) -> Layout {
     crate::services::layout_of(page, PageId::Planner)
@@ -21,7 +22,15 @@ fn tap(page: &mut PlannerPage, tag: u16) {
 }
 
 fn tap_at(page: &mut PlannerPage, tag: u16, value: u16) {
-    page.tap(tag, value);
+    page.handle_event(
+        GestureIntent::Tap {
+            id: 0,
+            tag,
+            value,
+            rect: Rect::default(),
+        },
+        &DeviceState::default(),
+    );
 }
 
 fn send(page: &mut PlannerPage, event: GestureEvent) {
@@ -520,6 +529,81 @@ fn a_scroll_frame_moves_only_the_page() {
     assert!(after.pages.scroll.first().offset > 0);
     let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
     assert_eq!(shift.shifts()[0], after.pages.scroll.first().offset);
+}
+
+#[test]
+fn the_open_dialog_keeps_every_lift_from_the_inline_wheel() {
+    let mut page = PlannerPage::default();
+    tap(&mut page, Action::TimeOpen.tag());
+    let before = page.inline.index();
+    let rect = layout(&page).rect(wheel::TAG).expect("a wheel");
+    let m = wheel::metrics(rect);
+    page.handle_event(
+        GestureIntent::WheelEnd {
+            id: 0,
+            tag: wheel::TAG,
+            y: i16::try_from(m.centre + i32::from(m.row_h)).unwrap(),
+            at_ms: 20,
+            rect,
+        },
+        &DeviceState::default(),
+    );
+    assert_eq!(page.inline.index(), before, "the card owns the lift");
+}
+
+#[test]
+fn the_open_dialog_swallows_the_inline_wheel_step() {
+    let mut page = PlannerPage::default();
+    tap(&mut page, Action::TimeOpen.tag());
+    let before = page.inline.index();
+    let rect = layout(&page).rect(wheel::TAG).expect("a wheel");
+    let m = wheel::metrics(rect);
+    page.handle_event(
+        GestureIntent::Wheel {
+            id: 0,
+            tag: wheel::TAG,
+            column: 0,
+            y: i16::try_from(m.centre + i32::from(m.row_h)).unwrap(),
+            at_ms: 40,
+            rect,
+        },
+        &DeviceState::default(),
+    );
+    assert_eq!(page.inline.index(), before, "the card owns the drag");
+}
+
+#[test]
+fn closing_the_dialog_hands_the_wheel_back() {
+    let mut page = PlannerPage::default();
+    tap(&mut page, Action::TimeOpen.tag());
+    tap(&mut page, picker::CANCEL);
+    let area = page.scroll.area();
+    let wheel = layout(&page).rect(wheel::TAG).expect("a wheel");
+    let target = wheel.y + wheel.h / 2 - (area.rect.y + area.rect.h / 2);
+    page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
+    let wheel = layout(&page).rect(wheel::TAG).expect("a wheel");
+    let m = wheel::metrics(wheel);
+    let x = u16::try_from(wheel.x + wheel.w / 2).unwrap();
+    let start = u16::try_from(m.centre).unwrap();
+    let end = u16::try_from(m.centre - i32::from(m.row_h)).unwrap();
+    press_drag_swipe(&mut page, x, start, end);
+    assert_eq!(page.inline.index(), 10, "the inline wheel turns again");
+}
+
+#[test]
+fn an_ok_tap_commits_once_and_leaves_nothing_pending() {
+    let mut page = PlannerPage::default();
+    tap(&mut page, Action::DateOpen.tag());
+    tap(&mut page, picker::NEXT);
+    let month = page.dialog.date().1;
+    tap(&mut page, picker::OK);
+    assert_eq!(page.date.month, month, "OK writes the month back");
+    assert!(
+        page.dialog.take_commit().is_none(),
+        "the page already pulled the commit"
+    );
+    tap(&mut page, picker::OK);
+    assert_eq!(page.date.month, month, "a second OK has nothing to write");
 }
 
 /// A tap on OK's own coordinates must commit, not just a synthesized `picker::OK` tag.

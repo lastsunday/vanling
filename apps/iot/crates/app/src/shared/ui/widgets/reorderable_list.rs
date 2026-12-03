@@ -28,6 +28,7 @@ pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
                 value: u16::from(row),
                 x: *x,
                 y: *y,
+                rect: hit.rect,
             })
         }
         GestureEvent::Drag {
@@ -38,10 +39,16 @@ pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
             x: *x,
             y: *y,
             at_ms: *at_ms,
+            rect: hit.rect,
         }),
-        GestureEvent::Tap { .. } | GestureEvent::Swipe { .. } | GestureEvent::LongPress { .. } => {
-            Some(GestureIntent::Tap { tag, value: 0 })
-        }
+        GestureEvent::Tap { id, .. }
+        | GestureEvent::Swipe { id, .. }
+        | GestureEvent::LongPress { id, .. } => Some(GestureIntent::Tap {
+            id: *id,
+            tag,
+            value: 0,
+            rect: hit.rect,
+        }),
         _ => None,
     }
 }
@@ -156,12 +163,9 @@ impl<const N: usize> ReorderState<N> {
         self.id == Some(id)
     }
 
-    pub fn measure(&mut self, rect: Rect) {
+    /// The finger took `row` by its handle; the list's box comes from the press.
+    pub fn press(&mut self, id: u8, row: u8, rect: Rect) {
         self.area = Some(rect);
-    }
-
-    /// The finger took `row` by its handle.
-    pub fn press(&mut self, id: u8, row: u8) {
         self.id = Some(id);
         self.lifted = Some(row);
         self.target = Some(row);

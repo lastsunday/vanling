@@ -738,7 +738,50 @@ fn apply_never_reads_the_layout() {
             );
             assert!(
                 !rest[..end].contains("Layout"),
-                "{}: apply takes a layout; measure it in remeasure instead",
+                "{}: apply takes a layout; the intent already carries the box",
+                path.display()
+            );
+        }
+    }
+}
+
+/// The intent carries the box: a page body no longer measures a control for input, and the
+/// `remeasure` hook it used to override is gone. Only the scroll host keeps a layout.
+#[test]
+fn a_page_body_takes_its_boxes_from_the_intent() {
+    for (path, _, text) in service_sources() {
+        let text = without_comments(&without_tests(&text));
+        if !text.contains("impl PageBody for") && !text.contains("impl super::PageBody for") {
+            continue;
+        }
+        assert!(
+            !text.contains("fn remeasure("),
+            "{}: a page body measures a box; the intent carries it",
+            path.display()
+        );
+        assert!(
+            !text.contains("Layout"),
+            "{}: a page body names the layout; take the box from the intent",
+            path.display()
+        );
+    }
+}
+
+/// A controller owns a finger and a view value. The device state belongs to the page, and the
+/// box arrives with the intent, so the shared controls name neither.
+#[test]
+fn a_controller_reads_no_page_state() {
+    let mut files = shipping_sources(&app_src().join("shared/ui/widgets"));
+    files.extend(shipping_source(app_src().join("shared/ui/keyboard.rs")));
+    files.extend(shipping_source(app_src().join("shared/ui/controller.rs")));
+    for (path, text) in files {
+        if !text.contains("impl Controller for") && !text.contains("pub trait Controller") {
+            continue;
+        }
+        for needle in ["DeviceState", "Layout", "BusinessIntent"] {
+            assert!(
+                !text.contains(needle),
+                "{}: a controller names {needle}; it owns a finger and a view value only",
                 path.display()
             );
         }
