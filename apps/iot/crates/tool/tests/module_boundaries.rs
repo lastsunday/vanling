@@ -460,10 +460,10 @@ fn every_service_module_is_a_page_or_a_service() {
         }
         let text = without_comments(&without_tests(&text));
         // The runtime's own tables sit beside the pages: one scroll host per page, one order
-        // for the gesture layers.
+        // for the gesture layers, and the suites' shared harness.
         if matches!(
             relative.file_name().and_then(|n| n.to_str()),
-            Some("scrolls.rs" | "gesture.rs")
+            Some("scrolls.rs" | "gesture.rs" | "testkit.rs")
         ) {
             continue;
         }

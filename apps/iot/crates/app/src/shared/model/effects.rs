@@ -16,3 +16,12 @@ pub struct Effects {
     /// The button's click policy: the settings service names it, the manager installs it.
     pub clicks: Option<(ClickPattern, u16)>,
 }
+
+impl Effects {
+    /// Nothing to ask the device for.
+    pub const NONE: Self = Self {
+        sound: None,
+        notice: None,
+        clicks: None,
+    };
+}

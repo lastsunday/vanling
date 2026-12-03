@@ -28,8 +28,8 @@ impl super::Service for SettingsService {
                     },
                 );
             }
-            _ => return (None, Effects::default()),
+            _ => return (None, Effects::NONE),
         }
-        (None, Effects::default())
+        (None, Effects::NONE)
     }
 }

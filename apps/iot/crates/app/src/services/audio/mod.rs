@@ -28,7 +28,7 @@ impl super::Service for AudioPage {
         if let BusinessIntent::Audio(intent) = intent {
             state.audio.apply(*intent, state.backed.audio);
         }
-        (None, Effects::default())
+        (None, Effects::NONE)
     }
 }
 

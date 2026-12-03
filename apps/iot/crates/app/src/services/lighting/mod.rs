@@ -95,7 +95,7 @@ impl super::Service for LightingPage {
         state: &mut DeviceState,
     ) -> (Option<Command>, Effects) {
         let BusinessIntent::Lighting(intent) = intent else {
-            return (None, Effects::default());
+            return (None, Effects::NONE);
         };
         match *intent {
             LightingIntent::Press { id, control } => self.grip.press(id, control.tag()),
@@ -110,7 +110,7 @@ impl super::Service for LightingPage {
             }
             LightingIntent::LetGo => self.grip.clear(),
         }
-        (None, Effects::default())
+        (None, Effects::NONE)
     }
 }
 

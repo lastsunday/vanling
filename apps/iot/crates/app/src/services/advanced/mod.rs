@@ -143,19 +143,10 @@ impl LocalPage for AdvancedBody {
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-        declare(snapshot, ui);
-    }
-}
-
-fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-    let lang = snapshot.lang;
-    let w = snapshot.pages.advanced;
-    let theme = page::theme(snapshot);
-    let pager_cards = cards(lang);
-    let carousel_cards = cards(lang);
-    page::body(ui, |ui| {
-        page::title(ui, Msg::AdvancedTitle.bytes(lang));
-        page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
+        let w = snapshot.pages.advanced;
+        page::scaffold(snapshot, ui, Msg::AdvancedTitle, |ui, lang, theme| {
+            let pager_cards = cards(lang);
+            let carousel_cards = cards(lang);
             page::caption(ui, Msg::CapAppBar.bytes(lang), &theme);
             ui.add(
                 AppBar::new(
@@ -237,7 +228,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 .tag(Action::Step.tag()),
             );
         });
-    });
+    }
 }
 
 fn word(lang: Lang, msg: Msg) -> &'static [u8] {

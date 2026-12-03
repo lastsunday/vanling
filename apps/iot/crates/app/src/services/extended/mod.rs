@@ -113,81 +113,77 @@ impl LocalPage for ExtendedBody {
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-        declare(snapshot, ui);
-    }
-}
-
-fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-    let lang = snapshot.lang;
-    let w = snapshot.pages.extended;
-    let theme = page::theme(snapshot);
-    ui.focus(if w.focus { Action::Search.tag() } else { 0 });
-    page::body(ui, |ui| {
-        page::title(ui, Msg::ExtendedTitle.bytes(lang));
-        if page::typing(
-            ui,
-            w.focus,
-            |ui| {
+        let lang = snapshot.lang;
+        let w = snapshot.pages.extended;
+        let theme = page::theme(snapshot);
+        ui.focus(if w.focus { Action::Search.tag() } else { 0 });
+        page::body(ui, |ui| {
+            page::title(ui, Msg::ExtendedTitle.bytes(lang));
+            if page::typing(
+                ui,
+                w.focus,
+                |ui| {
+                    ui.add(
+                        SearchField::new(w.text.as_bytes(), Msg::Search.bytes(lang))
+                            .width(CONTENT_W)
+                            .tag(Action::Search.tag()),
+                    );
+                },
+                w.text,
+            ) {
+                return;
+            }
+            page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
+                page::caption(ui, Msg::CapSearch.bytes(lang), &theme);
                 ui.add(
                     SearchField::new(w.text.as_bytes(), Msg::Search.bytes(lang))
                         .width(CONTENT_W)
                         .tag(Action::Search.tag()),
                 );
-            },
-            w.text,
-        ) {
-            return;
-        }
-        page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
-            page::caption(ui, Msg::CapSearch.bytes(lang), &theme);
-            ui.add(
-                SearchField::new(w.text.as_bytes(), Msg::Search.bytes(lang))
+                page::caption(ui, Msg::CapChips.bytes(lang), &theme);
+                ui.add(
+                    FilterChips::new(
+                        [
+                            Msg::Filled.bytes(lang),
+                            Msg::Outlined.bytes(lang),
+                            Msg::Bare.bytes(lang),
+                        ],
+                        [
+                            Action::Chip0.tag(),
+                            Action::Chip1.tag(),
+                            Action::Chip2.tag(),
+                        ],
+                        w.chips,
+                    )
+                    .theme(&theme),
+                );
+                page::caption(ui, Msg::CapForm.bytes(lang), &theme);
+                ui.add(
+                    FormField::new(
+                        Msg::Name.bytes(lang),
+                        w.text.as_bytes(),
+                        Msg::Mail.bytes(lang),
+                    )
+                    .state(State::NONE.then(State::ERROR, w.form_error))
                     .width(CONTENT_W)
-                    .tag(Action::Search.tag()),
-            );
-            page::caption(ui, Msg::CapChips.bytes(lang), &theme);
-            ui.add(
-                FilterChips::new(
-                    [
-                        Msg::Filled.bytes(lang),
-                        Msg::Outlined.bytes(lang),
-                        Msg::Bare.bytes(lang),
-                    ],
-                    [
-                        Action::Chip0.tag(),
-                        Action::Chip1.tag(),
-                        Action::Chip2.tag(),
-                    ],
-                    w.chips,
-                )
-                .theme(&theme),
-            );
-            page::caption(ui, Msg::CapForm.bytes(lang), &theme);
-            ui.add(
-                FormField::new(
-                    Msg::Name.bytes(lang),
-                    w.text.as_bytes(),
-                    Msg::Mail.bytes(lang),
-                )
-                .state(State::NONE.then(State::ERROR, w.form_error))
-                .width(CONTENT_W)
-                .tag(Action::Form.tag()),
-            );
-            page::caption(ui, Msg::CapNumber.bytes(lang), &theme);
-            ui.add(NumberField::new(
-                w.number,
-                [Action::Dec.tag(), Action::Inc.tag()],
-            ));
-            page::caption(ui, Msg::CapKeypad.bytes(lang), &theme);
-            ui.add(Keypad::new(w.key).width(CONTENT_W).height(KEYPAD_H));
-            let key: &[u8] = match w.key {
-                Some(cell) => {
-                    let column = usize::from(cell % 3);
-                    &keypad::KEYS[usize::from(cell / 3)][column..column + 1]
-                }
-                None => b"-",
-            };
-            page::reading(ui, Msg::Key.bytes(lang), key);
+                    .tag(Action::Form.tag()),
+                );
+                page::caption(ui, Msg::CapNumber.bytes(lang), &theme);
+                ui.add(NumberField::new(
+                    w.number,
+                    [Action::Dec.tag(), Action::Inc.tag()],
+                ));
+                page::caption(ui, Msg::CapKeypad.bytes(lang), &theme);
+                ui.add(Keypad::new(w.key).width(CONTENT_W).height(KEYPAD_H));
+                let key: &[u8] = match w.key {
+                    Some(cell) => {
+                        let column = usize::from(cell % 3);
+                        &keypad::KEYS[usize::from(cell / 3)][column..column + 1]
+                    }
+                    None => b"-",
+                };
+                page::reading(ui, Msg::Key.bytes(lang), key);
+            });
         });
-    });
+    }
 }

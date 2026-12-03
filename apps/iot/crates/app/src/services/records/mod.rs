@@ -144,17 +144,8 @@ impl LocalPage for RecordsBody {
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-        declare(snapshot, ui);
-    }
-}
-
-fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-    let lang = snapshot.lang;
-    let w = snapshot.pages.records;
-    let theme = page::theme(snapshot);
-    page::body(ui, |ui| {
-        page::title(ui, Msg::RecordsTitle.bytes(lang));
-        page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
+        let w = snapshot.pages.records;
+        page::scaffold(snapshot, ui, Msg::RecordsTitle, |ui, lang, theme| {
             page::caption(ui, Msg::CapTree.bytes(lang), &theme);
             let rows: [TreeRow<'_>; TREE_ROWS] = core::array::from_fn(|index| {
                 let demo = TREE[index];
@@ -195,5 +186,5 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                     .width(CONTENT_W),
             );
         });
-    });
+    }
 }

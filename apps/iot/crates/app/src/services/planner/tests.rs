@@ -1,9 +1,8 @@
 use super::*;
 use crate::services::LocalPage;
-use crate::shared::i18n::Lang;
 use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::route::PageId;
-use crate::shared::surface::{finish, headless};
+use crate::shared::surface::headless;
 use crate::shared::ui::widgets::WheelViewData;
 use crate::shared::ui::widgets::date_picker;
 use crate::shared::ui::widgets::picker::PickerOpen;
@@ -14,7 +13,7 @@ use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
 use iot_core::ui::{BoxConstraints, FramePrint, Layout, PX, Rect, Source};
 
 fn layout(page: &PlannerPage) -> Layout {
-    crate::services::layout_of(page, PageId::Planner)
+    crate::services::testkit::layout(page, PageId::Planner)
 }
 
 fn tap(page: &mut PlannerPage, tag: u16) {
@@ -98,36 +97,7 @@ fn press_drag_swipe(page: &mut PlannerPage, x: u16, start: u16, end: u16) {
 
 #[test]
 fn the_whole_page_fits_one_declaration() {
-    for lang in Lang::ALL {
-        let mut ui = headless();
-        PlannerPage::view(
-            &FrameSnapshot {
-                lang: *lang,
-                ..FrameSnapshot::default()
-            },
-            &mut ui,
-        );
-        assert!(
-            ui.node_count() <= iot_core::ui::MAX_NODES,
-            "{lang:?}: {} nodes",
-            ui.node_count()
-        );
-        assert!(
-            ui.text_bytes() <= 2048,
-            "{lang:?}: {} bytes",
-            ui.text_bytes()
-        );
-        finish(&mut ui);
-        for rect in ui.rects() {
-            assert!(
-                rect.x >= 0
-                    && rect.y >= 0
-                    && rect.x + rect.w <= PANEL_COLUMNS as i32 * PX
-                    && rect.y + rect.h <= CONTENT_BOTTOM as i32 * PX,
-                "{lang:?}: {rect:?} leaves the panel"
-            );
-        }
-    }
+    crate::services::testkit::assert_single_declaration::<PlannerPage>(PageId::Planner);
 }
 
 #[test]

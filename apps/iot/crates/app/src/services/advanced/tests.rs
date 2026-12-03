@@ -2,15 +2,13 @@ use super::*;
 use crate::services::LocalPage;
 use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::route::PageId;
-use crate::shared::surface::{finish, headless};
 use crate::shared::ui::widgets::{dots, pager};
 use alloc::vec::Vec;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
-use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
-use iot_core::ui::{Layout, PX};
+use iot_core::ui::Layout;
 
 fn layout(page: &AdvancedPage) -> Layout {
-    crate::services::layout_of(page, PageId::Advanced)
+    crate::services::testkit::layout(page, PageId::Advanced)
 }
 
 fn tap(page: &mut AdvancedPage, action: Action) {
@@ -18,54 +16,16 @@ fn tap(page: &mut AdvancedPage, action: Action) {
 }
 
 fn tap_tag(page: &mut AdvancedPage, tag: u16) {
-    tap_value(page, tag, 0);
+    crate::services::testkit::tap(page, PageId::Advanced, tag);
 }
 
 fn tap_value(page: &mut AdvancedPage, tag: u16, value: u16) {
-    let rect = layout(page).rect(tag).unwrap_or_default();
-    page.handle_event(
-        GestureIntent::Tap {
-            id: 0,
-            tag,
-            value,
-            rect,
-        },
-        &DeviceState::default(),
-    );
+    crate::services::testkit::tap_value(page, PageId::Advanced, tag, value);
 }
 
 #[test]
 fn the_whole_page_fits_one_declaration() {
-    for lang in Lang::ALL {
-        let mut ui = headless();
-        AdvancedPage::view(
-            &FrameSnapshot {
-                lang: *lang,
-                ..FrameSnapshot::default()
-            },
-            &mut ui,
-        );
-        assert!(
-            ui.node_count() <= iot_core::ui::MAX_NODES,
-            "{lang:?}: {} nodes",
-            ui.node_count()
-        );
-        assert!(
-            ui.text_bytes() <= 2048,
-            "{lang:?}: {} bytes",
-            ui.text_bytes()
-        );
-        finish(&mut ui);
-        for rect in ui.rects() {
-            assert!(
-                rect.x >= 0
-                    && rect.y >= 0
-                    && rect.x + rect.w <= PANEL_COLUMNS as i32 * PX
-                    && rect.y + rect.h <= CONTENT_BOTTOM as i32 * PX,
-                "{lang:?}: {rect:?} leaves the panel"
-            );
-        }
-    }
+    crate::services::testkit::assert_single_declaration::<AdvancedPage>(PageId::Advanced);
 }
 
 #[test]

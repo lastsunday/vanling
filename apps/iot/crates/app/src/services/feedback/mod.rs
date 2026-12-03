@@ -82,19 +82,10 @@ impl LocalPage for FeedbackBody {
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-        declare(snapshot, ui);
-    }
-}
-
-fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-    let lang = snapshot.lang;
-    let w = snapshot.pages.feedback;
-    let theme = page::theme(snapshot);
-    page::body(ui, |ui| {
-        let fg = ui.color(theme.foreground);
-        let muted = ui.color(theme.muted);
-        page::title(ui, Msg::FeedbackTitle.bytes(lang));
-        page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
+        let w = snapshot.pages.feedback;
+        page::scaffold(snapshot, ui, Msg::FeedbackTitle, |ui, lang, theme| {
+            let fg = ui.color(theme.foreground);
+            let muted = ui.color(theme.muted);
             page::caption(ui, Msg::CapBanner.bytes(lang), &theme);
             ui.add(
                 Banner::new(
@@ -150,7 +141,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 );
             }
         });
-    });
+    }
 }
 
 fn word(lang: Lang, msg: Msg) -> &'static [u8] {

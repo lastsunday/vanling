@@ -35,25 +35,25 @@ impl super::Service for NavService {
         state: &mut DeviceState,
     ) -> (Option<Command>, Effects) {
         let BusinessIntent::Navigation(intent) = intent else {
-            return (None, Effects::default());
+            return (None, Effects::NONE);
         };
         match intent {
             NavigationIntent::NextPage => {
                 state.nav.advance(state.backed);
-                (None, Effects::default())
+                (None, Effects::NONE)
             }
             NavigationIntent::Go(code) => {
                 if let Some(page) = PageId::from_code(*code) {
                     let page = DeviceState::landed_on(page, state.backed, state.has_screen());
                     state.nav.go(page, state.backed);
                 }
-                (None, Effects::default())
+                (None, Effects::NONE)
             }
             NavigationIntent::RequestSetup => {
                 if state.page() == PageId::Splash {
                     state.setup_requested = true;
                 }
-                (None, Effects::default())
+                (None, Effects::NONE)
             }
             NavigationIntent::SplashOver => land_after_splash(state),
         }
@@ -64,7 +64,7 @@ impl super::Service for NavService {
 /// as every other command.
 fn land_after_splash(state: &mut DeviceState) -> (Option<Command>, Effects) {
     if state.page() != PageId::Splash {
-        return (None, Effects::default());
+        return (None, Effects::NONE);
     }
     let setup = state.setup_requested;
     state.nav.pop();

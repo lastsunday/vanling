@@ -1,6 +1,5 @@
 use super::*;
 use crate::services::LocalPage;
-use crate::shared::i18n::Lang;
 use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::page::OVERLAY;
 use crate::shared::route::PageId;
@@ -11,61 +10,23 @@ use crate::shared::ui::widgets::SheetEdge;
 use alloc::vec::Vec;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
-use iot_core::ui::{Layout, PX, Rect};
+use iot_core::ui::{Layout, Rect};
 
 fn layout(page: &DataPage) -> Layout {
-    crate::services::layout_of(page, PageId::Data)
+    crate::services::testkit::layout(page, PageId::Data)
 }
 
 fn tap(page: &mut DataPage, tag: u16) {
-    tap_value(page, tag, 0);
+    crate::services::testkit::tap(page, PageId::Data, tag);
 }
 
 fn tap_value(page: &mut DataPage, tag: u16, value: u16) {
-    let rect = layout(page).rect(tag).unwrap_or_default();
-    page.handle_event(
-        GestureIntent::Tap {
-            id: 0,
-            tag,
-            value,
-            rect,
-        },
-        &DeviceState::default(),
-    );
+    crate::services::testkit::tap_value(page, PageId::Data, tag, value);
 }
 
 #[test]
 fn the_whole_page_fits_one_declaration() {
-    for lang in Lang::ALL {
-        let mut ui = headless();
-        DataPage::view(
-            &FrameSnapshot {
-                lang: *lang,
-                ..FrameSnapshot::default()
-            },
-            &mut ui,
-        );
-        assert!(
-            ui.node_count() <= iot_core::ui::MAX_NODES,
-            "{lang:?}: {} nodes",
-            ui.node_count()
-        );
-        assert!(
-            ui.text_bytes() <= 2048,
-            "{lang:?}: {} bytes",
-            ui.text_bytes()
-        );
-        finish(&mut ui);
-        for rect in ui.rects() {
-            assert!(
-                rect.x >= 0
-                    && rect.y >= 0
-                    && rect.x + rect.w <= PANEL_COLUMNS as i32 * PX
-                    && rect.y + rect.h <= CONTENT_BOTTOM as i32 * PX,
-                "{lang:?}: {rect:?} leaves the panel"
-            );
-        }
-    }
+    crate::services::testkit::assert_single_declaration::<DataPage>(PageId::Data);
 }
 
 #[test]
@@ -206,7 +167,7 @@ fn the_sheet_rises_from_the_bottom_and_picks_a_row() {
 #[test]
 fn every_overlay_covers_the_whole_panel() {
     let mut ui = headless();
-    declare(&FrameSnapshot::default(), &mut ui);
+    DataPage::view(&FrameSnapshot::default(), &mut ui);
     finish(&mut ui);
     let rects: Vec<Rect> = ui.rects().collect();
     assert_eq!(

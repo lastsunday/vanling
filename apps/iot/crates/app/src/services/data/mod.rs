@@ -184,17 +184,8 @@ impl LocalPage for DataBody {
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-        declare(snapshot, ui);
-    }
-}
-
-fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-    let lang = snapshot.lang;
-    let w = snapshot.pages.data;
-    let theme = page::theme(snapshot);
-    page::body(ui, |ui| {
-        page::title(ui, Msg::DataTitle.bytes(lang));
-        page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
+        let w = snapshot.pages.data;
+        let lang = page::scaffold(snapshot, ui, Msg::DataTitle, |ui, lang, theme| {
             page::caption(ui, Msg::CapTable.bytes(lang), &theme);
             ui.add(Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W));
             page::caption(ui, Msg::CapChart.bytes(lang), &theme);
@@ -246,32 +237,32 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
             );
             page::reading(ui, Msg::SortBy.bytes(lang), sheet_row(w.sheet, lang));
         });
-    });
-    ui.add(
-        PopupMenu::new(MENU_ITEMS.map(|item| item.bytes(lang)), w.menu)
-            .open(w.menu_open)
-            .anchor(w.menu_anchor)
-            .tag(Action::MenuCard.tag())
+        ui.add(
+            PopupMenu::new(MENU_ITEMS.map(|item| item.bytes(lang)), w.menu)
+                .open(w.menu_open)
+                .anchor(w.menu_anchor)
+                .tag(Action::MenuCard.tag())
+                .dismiss(Action::Dismiss.tag()),
+        );
+        ui.add(
+            Sheet::new(
+                Msg::SortBy.bytes(lang),
+                SHEET_ROWS.map(|row| row.bytes(lang)),
+                w.sheet,
+            )
+            .open(w.sheet_open)
+            .tag(Action::SheetCard.tag())
             .dismiss(Action::Dismiss.tag()),
-    );
-    ui.add(
-        Sheet::new(
-            Msg::SortBy.bytes(lang),
-            SHEET_ROWS.map(|row| row.bytes(lang)),
-            w.sheet,
-        )
-        .open(w.sheet_open)
-        .tag(Action::SheetCard.tag())
-        .dismiss(Action::Dismiss.tag()),
-    );
-    ui.add(
-        Dialog::new(
-            Msg::Confirm.bytes(lang),
-            Msg::DialogBody.bytes(lang),
-            Msg::Ok.bytes(lang),
-            Msg::Cancel.bytes(lang),
-        )
-        .open(w.dialog)
-        .tag(Action::DialogCard.tag()),
-    );
+        );
+        ui.add(
+            Dialog::new(
+                Msg::Confirm.bytes(lang),
+                Msg::DialogBody.bytes(lang),
+                Msg::Ok.bytes(lang),
+                Msg::Cancel.bytes(lang),
+            )
+            .open(w.dialog)
+            .tag(Action::DialogCard.tag()),
+        );
+    }
 }

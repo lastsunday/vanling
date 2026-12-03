@@ -1,29 +1,17 @@
 use super::*;
 use crate::services::LocalPage;
-use crate::shared::i18n::Lang;
-use crate::shared::intent::{GestureIntent, InputIntent};
+use crate::shared::intent::InputIntent;
 use crate::shared::route::PageId;
-use crate::shared::surface::{finish, headless};
 use alloc::vec::Vec;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
-use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
-use iot_core::ui::{Layout, PX};
+use iot_core::ui::Layout;
 
 fn layout(page: &RecordsPage) -> Layout {
-    crate::services::layout_of(page, PageId::Records)
+    crate::services::testkit::layout(page, PageId::Records)
 }
 
 fn tap(page: &mut RecordsPage, tag: u16, value: u16) {
-    let rect = layout(page).rect(tag).unwrap_or_default();
-    page.handle_event(
-        GestureIntent::Tap {
-            id: 0,
-            tag,
-            value,
-            rect,
-        },
-        &DeviceState::default(),
-    );
+    crate::services::testkit::tap_value(page, PageId::Records, tag, value);
 }
 
 fn send(page: &mut RecordsPage, event: GestureEvent) {
@@ -38,36 +26,7 @@ fn send(page: &mut RecordsPage, event: GestureEvent) {
 
 #[test]
 fn the_whole_page_fits_one_declaration() {
-    for lang in Lang::ALL {
-        let mut ui = headless();
-        RecordsPage::view(
-            &FrameSnapshot {
-                lang: *lang,
-                ..FrameSnapshot::default()
-            },
-            &mut ui,
-        );
-        assert!(
-            ui.node_count() <= iot_core::ui::MAX_NODES,
-            "{lang:?}: {} nodes",
-            ui.node_count()
-        );
-        assert!(
-            ui.text_bytes() <= 2048,
-            "{lang:?}: {} bytes",
-            ui.text_bytes()
-        );
-        finish(&mut ui);
-        for rect in ui.rects() {
-            assert!(
-                rect.x >= 0
-                    && rect.y >= 0
-                    && rect.x + rect.w <= PANEL_COLUMNS as i32 * PX
-                    && rect.y + rect.h <= CONTENT_BOTTOM as i32 * PX,
-                "{lang:?}: {rect:?} leaves the panel"
-            );
-        }
-    }
+    crate::services::testkit::assert_single_declaration::<RecordsPage>(PageId::Records);
 }
 
 #[test]

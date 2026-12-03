@@ -35,9 +35,9 @@ impl NetworkState {
             LinkIntent::Status(status) => self.report(status, outage_announced),
             LinkIntent::Mac(mac) => {
                 self.mac = Some(mac);
-                Effects::default()
+                Effects::NONE
             }
-            LinkIntent::Scan => Effects::default(),
+            LinkIntent::Scan => Effects::NONE,
         }
     }
 

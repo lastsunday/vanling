@@ -162,66 +162,61 @@ impl LocalPage for PlannerBody {
     }
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-        let lang = snapshot.lang;
         let w = snapshot.pages.planner;
-        let theme = page::theme(snapshot);
         let mut date = [0u8; 12];
         let mut time = [0u8; 10];
-        page::body(ui, |ui| {
-            page::title(ui, Msg::PlannerTitle.bytes(lang));
-            page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
-                page::caption(ui, Msg::CapCalendar.bytes(lang), &theme);
-                pair(
-                    ui,
-                    theme.gap,
-                    [
-                        (Action::Prev.tag(), Msg::PrevMonth.bytes(lang)),
-                        (Action::Next.tag(), Msg::NextMonth.bytes(lang)),
-                    ],
-                );
-                ui.add(
-                    calendar::Calendar::new(calendar::TAG, w.date.year, w.date.month, w.date.day)
-                        .width(CONTENT_W),
-                );
-                page::caption(ui, Msg::CapTimePicker.bytes(lang), &theme);
-                ui.add(wheel::HourWheel::new(
-                    wheel::TAG,
-                    w.inline,
-                    time_picker::HOUR_LABELS,
-                ));
-                page::caption(ui, Msg::CapDatetime.bytes(lang), &theme);
-                pair(
-                    ui,
-                    theme.gap,
-                    [
-                        (Action::DateOpen.tag(), Msg::Date.bytes(lang)),
-                        (Action::TimeOpen.tag(), Msg::Time.bytes(lang)),
-                    ],
-                );
-                page::reading(
-                    ui,
-                    Msg::Date.bytes(lang),
-                    fmt::date(w.date.year, w.date.month, w.date.day, &mut date),
-                );
-                page::reading(
-                    ui,
-                    Msg::Time.bytes(lang),
-                    fmt::time(w.time.hour, w.time.minute, w.time.second, &mut time),
-                );
-                page::caption(ui, Msg::CapRating.bytes(lang), &theme);
-                ui.add(rating::Stars::new(rating::TAG, rating::STARS, w.rating));
-                page::caption(ui, Msg::CapColorPicker.bytes(lang), &theme);
-                ui.add(color_picker::Swatch::new(
-                    color_picker::TAG,
-                    Picker {
-                        hue: w.hue,
-                        sat: w.sat,
-                        val: w.val,
-                    },
-                ));
-            });
+        let lang = page::scaffold(snapshot, ui, Msg::PlannerTitle, |ui, lang, theme| {
+            page::caption(ui, Msg::CapCalendar.bytes(lang), &theme);
+            pair(
+                ui,
+                theme.gap,
+                [
+                    (Action::Prev.tag(), Msg::PrevMonth.bytes(lang)),
+                    (Action::Next.tag(), Msg::NextMonth.bytes(lang)),
+                ],
+            );
+            ui.add(
+                calendar::Calendar::new(calendar::TAG, w.date.year, w.date.month, w.date.day)
+                    .width(CONTENT_W),
+            );
+            page::caption(ui, Msg::CapTimePicker.bytes(lang), &theme);
+            ui.add(wheel::HourWheel::new(
+                wheel::TAG,
+                w.inline,
+                time_picker::HOUR_LABELS,
+            ));
+            page::caption(ui, Msg::CapDatetime.bytes(lang), &theme);
+            pair(
+                ui,
+                theme.gap,
+                [
+                    (Action::DateOpen.tag(), Msg::Date.bytes(lang)),
+                    (Action::TimeOpen.tag(), Msg::Time.bytes(lang)),
+                ],
+            );
+            page::reading(
+                ui,
+                Msg::Date.bytes(lang),
+                fmt::date(w.date.year, w.date.month, w.date.day, &mut date),
+            );
+            page::reading(
+                ui,
+                Msg::Time.bytes(lang),
+                fmt::time(w.time.hour, w.time.minute, w.time.second, &mut time),
+            );
+            page::caption(ui, Msg::CapRating.bytes(lang), &theme);
+            ui.add(rating::Stars::new(rating::TAG, rating::STARS, w.rating));
+            page::caption(ui, Msg::CapColorPicker.bytes(lang), &theme);
+            ui.add(color_picker::Swatch::new(
+                color_picker::TAG,
+                Picker {
+                    hue: w.hue,
+                    sat: w.sat,
+                    val: w.val,
+                },
+            ));
         });
-        w.dialog.declare(ui, OVERLAY, snapshot.lang);
+        w.dialog.declare(ui, OVERLAY, lang);
     }
 }
 

@@ -43,9 +43,9 @@ impl super::Service for NetworkPage {
             BusinessIntent::Network(intent) => (
                 self.draft
                     .apply(*intent, &state.network, state.has_screen()),
-                Effects::default(),
+                Effects::NONE,
             ),
-            _ => (None, Effects::default()),
+            _ => (None, Effects::NONE),
         }
     }
 }

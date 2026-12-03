@@ -26,6 +26,9 @@ pub mod splash;
 pub mod text;
 pub mod widgets;
 
+#[cfg(test)]
+mod testkit;
+
 use crate::shared::intent::{
     BusinessIntent, GestureIntent, InputIntent, MenuIntent, NavigationIntent,
 };
@@ -78,7 +81,7 @@ pub trait Service {
         _intent: &BusinessIntent,
         _state: &mut DeviceState,
     ) -> (Option<Command>, Effects) {
-        (None, Effects::default())
+        (None, Effects::NONE)
     }
 }
 

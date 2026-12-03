@@ -9,8 +9,7 @@ use alloc::vec::Vec;
 use iot_core::drivers::input::{
     GestureEvent, InputEvent, RawPoint, SwipeDirection, TouchContinuity,
 };
-use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
-use iot_core::ui::{Layout, PX};
+use iot_core::ui::Layout;
 
 fn op(event: GestureEvent) -> InputIntent {
     InputIntent {
@@ -30,7 +29,7 @@ fn tap(x: u16, y: u16) -> InputIntent {
 }
 
 fn layout(page: &WidgetsPage) -> Layout {
-    crate::services::layout_of(page, PageId::Widgets)
+    crate::services::testkit::layout(page, PageId::Widgets)
 }
 
 fn send(page: &mut WidgetsPage, intent: InputIntent) -> Option<BusinessIntent> {
@@ -142,36 +141,7 @@ fn a_tap_right_after_a_slide_reaches_the_control_it_lands_on() {
 
 #[test]
 fn the_whole_page_fits_one_declaration() {
-    for lang in Lang::ALL {
-        let mut ui = headless();
-        WidgetsPage::view(
-            &FrameSnapshot {
-                lang: *lang,
-                ..FrameSnapshot::default()
-            },
-            &mut ui,
-        );
-        assert!(
-            ui.node_count() <= iot_core::ui::MAX_NODES,
-            "{lang:?}: {} nodes",
-            ui.node_count()
-        );
-        assert!(
-            ui.text_bytes() <= 2048,
-            "{lang:?}: {} bytes",
-            ui.text_bytes()
-        );
-        finish(&mut ui);
-        for rect in ui.rects() {
-            assert!(
-                rect.x >= 0
-                    && rect.y >= 0
-                    && rect.x + rect.w <= PANEL_COLUMNS as i32 * PX
-                    && rect.y + rect.h <= CONTENT_BOTTOM as i32 * PX,
-                "{lang:?}: {rect:?} leaves the panel"
-            );
-        }
-    }
+    crate::services::testkit::assert_single_declaration::<WidgetsPage>(PageId::Widgets);
 }
 
 #[test]
@@ -213,7 +183,7 @@ fn the_keyboard_is_drawn_only_while_the_field_is_focused() {
     let mut focused = FrameSnapshot::default();
     focused.pages.widgets.focus = true;
     let mut ui = headless();
-    declare(&focused, &mut ui);
+    WidgetsPage::view(&focused, &mut ui);
     finish(&mut ui);
     let keyboard_rect = ui
         .tags()

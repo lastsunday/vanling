@@ -1,64 +1,24 @@
 use super::*;
 use crate::services::LocalPage;
-use crate::shared::i18n::Lang;
-use crate::shared::intent::{GestureIntent, InputIntent};
+use crate::shared::intent::InputIntent;
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::scroll::LINE_PX as SCROLL_LINE;
 use alloc::vec::Vec;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
-use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
-use iot_core::ui::{Layout, PX};
+use iot_core::ui::Layout;
 
 fn layout(page: &ExtendedPage) -> Layout {
-    crate::services::layout_of(page, PageId::Extended)
+    crate::services::testkit::layout(page, PageId::Extended)
 }
 
 fn tap(page: &mut ExtendedPage, tag: u16) {
-    let rect = layout(page).rect(tag).unwrap_or_default();
-    page.handle_event(
-        GestureIntent::Tap {
-            id: 0,
-            tag,
-            value: 0,
-            rect,
-        },
-        &DeviceState::default(),
-    );
+    crate::services::testkit::tap(page, PageId::Extended, tag);
 }
 
 #[test]
 fn the_whole_page_fits_one_declaration() {
-    for lang in Lang::ALL {
-        let mut ui = headless();
-        ExtendedPage::view(
-            &FrameSnapshot {
-                lang: *lang,
-                ..FrameSnapshot::default()
-            },
-            &mut ui,
-        );
-        assert!(
-            ui.node_count() <= iot_core::ui::MAX_NODES,
-            "{lang:?}: {} nodes",
-            ui.node_count()
-        );
-        assert!(
-            ui.text_bytes() <= 2048,
-            "{lang:?}: {} bytes",
-            ui.text_bytes()
-        );
-        finish(&mut ui);
-        for rect in ui.rects() {
-            assert!(
-                rect.x >= 0
-                    && rect.y >= 0
-                    && rect.x + rect.w <= PANEL_COLUMNS as i32 * PX
-                    && rect.y + rect.h <= CONTENT_BOTTOM as i32 * PX,
-                "{lang:?}: {rect:?} leaves the panel"
-            );
-        }
-    }
+    crate::services::testkit::assert_single_declaration::<ExtendedPage>(PageId::Extended);
 }
 
 #[test]

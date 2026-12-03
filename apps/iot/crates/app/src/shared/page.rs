@@ -3,6 +3,7 @@
 use iot_core::ui::panel;
 use iot_core::ui::{Canvas, Length, NodeId, Rect, ScrollId, Style, Ui};
 
+use crate::shared::i18n::{Lang, Msg};
 use crate::shared::snapshot::{FrameSnapshot, ScrollAreaViewData};
 use crate::shared::ui::keyboard;
 use crate::shared::ui::scroll::{BAR, MIN_THUMB, thumb};
@@ -107,6 +108,25 @@ pub fn typing<'s>(
 /// The frame's palette, looked up once per declaration.
 pub fn theme(snapshot: &FrameSnapshot) -> Theme {
     *Theme::of(snapshot.theme)
+}
+
+/// The gallery page's furniture: a title, then the one scroll region, inside the margin.
+/// Returns the language so a page can draw its overlays after the body.
+pub fn scaffold(
+    snapshot: &FrameSnapshot,
+    ui: &mut Ui<'_, '_>,
+    name: Msg,
+    run: impl FnOnce(&mut Ui<'_, '_>, Lang, Theme),
+) -> Lang {
+    let lang = snapshot.lang;
+    let theme = theme(snapshot);
+    body(ui, |ui| {
+        title(ui, name.bytes(lang));
+        scroller(ui, snapshot.pages.scroll.first(), |ui| {
+            run(ui, lang, theme);
+        });
+    });
+    lang
 }
 
 /// A full-width band at `top`, `height` tall, drawn by `draw`: the Network page's stacked

@@ -25,7 +25,7 @@ impl super::Service for SpeakerPage {
         if let BusinessIntent::Playback(action) = intent {
             state.playback.apply(*action, state.backed.playback);
         }
-        (None, Effects::default())
+        (None, Effects::NONE)
     }
 }
 

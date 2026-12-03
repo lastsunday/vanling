@@ -19,6 +19,6 @@ impl super::Service for LightService {
                 state.lights[index] = next;
             }
         }
-        (None, Effects::default())
+        (None, Effects::NONE)
     }
 }
