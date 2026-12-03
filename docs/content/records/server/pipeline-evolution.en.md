@@ -2,69 +2,53 @@
 title = "Pipeline Evolution Record"
 weight = 403
 sort_by = "weight"
-
 [extra]
-source_file_hash = "c8e06b0e6e78deaa84a3e076de29d0743a2d8b2e"
-translated_at = "2026-10-25T00:00:00Z"
+source_file_hash = "94591281d70d8f87daf25779ebe8e296a91b423b"
+translated_at = "2026-12-03T14:46:25Z"
 +++
 
 <!-- doc-audience: ai -->
 
 # Pipeline Evolution Record
 
-What the single-chain + observer form replaced, and why it was chosen at the time. For what the pipeline is now, see [Unified Pipeline](@/development/server/pipeline.en.md).
+What the single chain + observer form replaced, and why it was chosen that way. For what the pipeline is now, see [Unified Pipeline](@/development/server/pipeline.en.md).
 
-## Structural problems it solved
+## Why a single chain
 
-Unify engines such as VAD / ASR / LLM / TTS from "hard-coded orchestration" into a "pluggable node chain",
-flowing a unified `PipelineEvent` through the whole chain. The core claim: **streams are inherently
-one-directional** (`audio → ASR → text → LLM → text → TTS → audio`), just a series of nodes chained end to
-end. Therefore **every node should be a homogeneous stream transform**, and the chain is their nested fold—
-"the previous node's output = the next node's input".
+`audio → ASR → text → LLM → text → TTS → audio` is inherently one-directional, just a series of nodes chained head to tail, so all nodes should be **homogeneous stream transforms** and the chain is their nested fold. The old implementation violated this:
 
-This blueprint resolves the structural problems left over from the current implementation:
+- **Parallel Vecs + magic indices**: `InputChain{nodes, resettable, reconfigurable}` relied on fixed indices lining up (`nodes[2]`=ASR, `resettable[1]`=ASR); reordering silently misaligned them, invisible to the compiler.
+- **ling/tts privilege**: the two were treated as privileged nodes that must always appear as a pair, tearing apart the fact that "they are just ordinary nodes in the chain".
+- **Hearing/speaking two chains**: `build_hearing` + `build_speaking` each had its own lifecycle and consumption logic; Session polled the hearing segment while Round ran a long task to consume the speaking segment.
+- **Factory layering redundancy**: the `PipelineFactory` trait + `NodeFactory` struct existed only to isolate service from api concrete types, whereas the real need is "build a chain per Round".
+- **Misplaced responsibility**: Session both orchestrated everything and drove the two chain segments, overlapping with Round's per-turn processing.
 
-1. **Parallel Vecs + magic indices**: the old `InputChain{nodes, resettable, reconfigurable}` were three
-   parallel Vecs aligned by fixed indices (`nodes[2]`=ASR, `resettable[1]`=ASR). Reordering silently
-   misaligns them—invisible to the compiler.
-2. **ling/tts privilege**: Ling and TTS were treated as a privileged pair that always appeared together
-   (`with_ling_node` next to `with_tts_node`), tearing apart the homogeneous essence that "they are just a
-   few ordinary nodes in the chain".
-3. **Hearing/speaking two chains**: `build_hearing` (`opus→vad→asr→turn`) + `build_speaking` (`ling→tts`)
-   were treated as two separate chains—Session polled the hearing tail while Round spun a long task to
-   consume the speaking tail: **two lifecycles, two consumer stacks**.
-4. **Factory layering redundancy**: `PipelineFactory` trait + `NodeFactory` struct were two layers added only
-   to keep "service from importing api concrete types"; the real need is just "build a chain per Round".
-5. **Misplaced responsibility**: Session did both total orchestration and drove the recognition/output
-   chains, overlapping with Round's per-turn processing responsibility.
+## The current shape
 
-## The form it replaced
+| Dimension | Before | Now |
+| --- | --- | --- |
+| Chain structure | hearing + speaking, two segments | **single chain** `opus→vad→asr→turn→ling→tts` |
+| Chain construction | `PipelineFactory` + `NodeFactory` | `Node::new_instance` carries its own prototype + `compose_chain` + `with_node_templates` injecting the bare prototypes |
+| Observer | Session polls the chain tail | **two layers**: inner Round ← pipeline broadcasts `Tapped`; outer Session ← `RoundEvent` |
+| Broadcast | none | `Tapped{Before, After}` at both timings, labelled automatically by the engine, invisible to business nodes |
+| Session | drives recognition + drives output | **Round lifecycle only** (shadow/upgrade/stop/phase/idle), `select!` on `RoundEvent` |
+| Round | long task consumes the speaking segment | inner unified consumption (barge-in/advance/forward/timeout/errors), outer exposes `RoundEvent` |
 
-| Dimension | Before | After |
-|---|---|---|
-| Chain structure | hearing `build_hearing` + speaking `build_speaking` two segments | **single chain** `opus→vad→asr→turn→ling→tts` |
-| Chain abstraction | `PipelineFactory` trait + `NodeFactory` struct | **`Node` self-carried prototype (`new_instance`) + `compose_chain` unified builder** + `with_node_templates` injecting the bare prototype set |
-| Observer | none (Session polls the hearing tail; Round long task consumes the speaking tail) | **two-layer**: inner Round ← pipeline broadcast (`Tapped`); outer Session ← `RoundEvent` (Round observable subject) |
-| Broadcast timing | none | `Tapped{Before, After}` both timings, labeled by engine, business nodes unaware |
-| Session driver source | polls the hearing tail (`drain_hearing`/`handle_hearing_event`/`active_hearing`) | **registers/subscribes to `RoundEvent`**, `select!`s only on RoundEvent for lifecycle decisions |
-| Session responsibility | drives recognition (poll) + drives output | **Round lifecycle only** (shadow/upgrade/stop/phase/idle); no longer polls the chain |
-| Round | long task consuming the speaking chain | **two-layer observer**: inner unified consumption (barge-in/advance/forward/timeout/errors); outer exposes `RoundEvent` for Session to subscribe |
+## Two blueprint pieces that never landed
 
-## Blueprint parts that were never implemented
-
-Two pieces of the same blueprint never landed; there is no implementation in the code:
+No corresponding implementation can be found in the code; **do not cite them as existing capabilities**:
 
 | Idea | Current state |
 | --- | --- |
-| Stage E data loop: Ling declares missing data as `NeedsInfo{query, via}`, data nodes (MCP/DB/sensors) fetch it and loop back to Ling | `PipelineEvent` has no `NeedsInfo` and there is no `DataNode`; `LingCore` holds MCP and history itself |
-| ling-internal sub-pipeline: split the ~200-line imperative `while has_next_step` loop in `LingCore` into `web_node` / `agent_node` / `data_node` / `re_decision_node` | Still an imperative loop |
+| Stage E data loop: Ling declares missing data with `NeedsInfo{query, via}`, data nodes fetch it and loop back to Ling to decide again | `PipelineEvent` has no `NeedsInfo`, and there is no `DataNode`; MCP and history are held by `LingCore` itself |
+| ling-internal sub-pipeline: split the roughly 200-line `while has_next_step` into `web_node` / `agent_node` / `data_node` / `re_decision_node` | Still an imperative loop |
 
-Neither is tracked in the [roadmap](@/roadmap/_index.en.md): pushing either needs a human to assign priority first, otherwise it stays "not done".
+Neither is tracked in the roadmap; pushing either first needs a human to assign priority.
 
-## Layout and capability trade-offs
+## Layout and type trade-offs
 
 | Decision | Basis |
 | --- | --- |
-| `pipeline.rs` → `pipeline/mod.rs` | Follow the `X/mod.rs` convention |
-| `StreamingOpusEncoder` in its own `api/src/component/tts/opus_encoder.rs` | Keep the encoder apart from the TTS engine implementation; `mod.rs` only assembles engines |
-| `NodeCapability` as the type alias `dyn Any + Send + Sync` rather than a custom trait + `as_any()` | A blanket impl loses `TypeId` through `dyn` dynamic dispatch, so `downcast_ref` returns `None` |
+| `pipeline.rs` → `pipeline/mod.rs` | Follow the unified `X/mod.rs` convention |
+| `StreamingOpusEncoder` in its own `api/src/component/tts/opus_encoder.rs` | Keep the encoder apart from the TTS engine implementation; `mod.rs` only assembles them |
+| `NodeCapability = dyn Any + Send + Sync` rather than a custom trait + `as_any()` | A blanket impl loses `TypeId` through `dyn` dynamic dispatch, so `downcast_ref` returns `None` |

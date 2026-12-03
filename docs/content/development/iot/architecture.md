@@ -329,7 +329,7 @@ non-wake-up 语义下允许丢样本（Android："The non wake-up sensors need t
 
 **句柄只从入口流下去，不从模块路径摸上来。** 组合根有一份 `static RUNTIME: Runtime`（`runtime/mod.rs`），里面是跨层要用的全部存储：意图环、采集窗口、网络与播放的队列、喂数唤醒、`Readiness`。往下传的永远是具体句柄或一个内聚的旁值，不传整个 `Runtime`：`Io` 是驱动半边跨核要带走的那一束，网络工作者拿到的是 `NetCtx { bus, network, readiness, heap_free }`（`readiness` 与堆读数只有组合点知道）。意图环自己数它拒掉的意图（`IntentBus::dropped_count()`），所以那个计数没有第二根句柄。函数签名因此就是它的输入清单，测试可以自己造一份而不用抢全局单例。
 
-旁值只在边界上产生：组合根（`Wiring`、`NetCtx`）、板层（`ScreenContext`）、任务/会话起点（`BootFacts`）。协调者、渲染、页面、状态不得就地拼包——那是被删掉的 `Frame` 的形状。判据与两条栅栏见 `records/iot/layering.md`。
+旁值只在边界上产生：组合根（`Wiring`、`NetCtx`）、板层（`ScreenContext`）、任务/会话起点（`BootFacts`）。协调者、渲染、页面、状态不得就地拼包——那是被删掉的 `Frame` 的形状。判据与两条栅栏见 `records/iot/widgets.md` 的「旁值何时合法」。
 
 `Playback`、`Network`、`CaptureWindow` 都自己拥有通道（`const fn new()`），不再是「static 通道 + 指向它的句柄」：跨核锁只在确有必要时出现，`LinkWatch` 的「上次报告」与「未送出的 MAC」因此在任务自己的栈上，用普通 `Cell`。
 

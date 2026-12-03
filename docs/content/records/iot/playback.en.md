@@ -3,193 +3,106 @@ title = "Playback Implementation Record"
 weight = 10
 sort_by = "weight"
 [extra]
-source_file_hash = "0a9ef9c2455c902ecfb0369b0ad53159ffce6f48"
-translated_at = "2026-11-05T00:00:00Z"
+source_file_hash = "41ee2c4879f02017614567d44704a5ea0feab4de"
+translated_at = "2026-12-03T14:46:34Z"
 +++
 
 <!-- doc-audience: ai -->
 
 # Playback Implementation Record
 
-Judgements and rejected approaches from the playback path in `apps/iot`. **AI-produced, not reviewed by a human** — see the [section above](@/records/_index.en.md). The system description (semantics, panel readout, registers) is in [Playback Semantics](@/development/iot/playback.en.md).
+The current constraints and rejected approaches on the playback path in `apps/iot`. **AI-produced, not reviewed by a human** — see the [parent note](@/records/_index.en.md). The system description is in [Playback Semantics](@/development/iot/playback.en.md).
 
-Each judgement is marked with its basis: **`[test]`** a unit test backs it, **`[measured]`** hardware measurement with a way to reproduce, **`[reported]`** not reproduced, kept only for the record.
-
----
+Each judgement is marked with its basis: **`[test]`** a matching unit test exists, **`[measured]`** a hardware measurement with a way to reproduce, **`[as-reported]`** not reproduced, kept only as a trace.
 
 ## `Cp0Disabled`: a synthesised sound crashes in the feed interrupt
 
-### Symptom
+`[measured]` Tapping the Speaker page to play a chime stops the device outright — screen and sound both stop, and **it does not reset**. It looks like "it hung". Root cause: `Tone::fill` executes an FPU instruction inside the Priority2 feed interrupt, raising `Cp0Disabled` (`EXCCAUSE: 0x20`), and the board stops on the first frame. **This is a property of the interrupt context, not of the arithmetic**: the same code on the cooperative executor is entirely fine.
 
-Tapping the Speaker page to play a chime stops the device outright — screen and sound both stop, and **it does not reset**. A silent board is worse than a crashed one: it looks like "it hung", and "it hung" usually means scheduling.
+Reproduction relies on self-triggering (send `PlaybackAction::Next` into `INTENT_BUS` every 1.2 s, taking the same path as a real light tap); the first chime crashes on its **first frame**. Automation makes every fix verification repeatable.
 
-### Root cause
+Two rejected hypotheses (both lead to the wrong fix):
 
-`Tone::fill` executed an FPU instruction inside the Priority2 feed interrupt, raising the coprocessor exception `Cp0Disabled` (`EXCCAUSE: 0x20`). The board stopped on the first chime frame.
+1. **Synthesis is too expensive and starves the cooperative executor**: the worst single chime feed is 4434 µs (88.7% of the 5000 µs cadence), while Asset is just a 5 µs memcpy. So a 512-entry table plus linear interpolation was built, down to 5 µs (887×), **and the board still hung** — there is no "starves only after running a while" time condition.
+2. **A table plus interpolation is enough**: the table is `f32` and the interpolation is done in `f32`, so the FPU is still executed. Temporarily reverting the oscillator to per-sample `sinf` (the only variable) **crashed the same way with the same exception**, which pinned the root cause to floating point itself.
 
-Symbolised call stack (`addr2line`, Xtensa toolchain in a container):
+The fix is pure integer at run time: the phase is an 8-bit fractional fixed-point index into a 1024-entry static table, the envelope is Q16, `inv_ramp` is precomputed once per note, and per sample only integer multiplies and shifts remain. The table is generated at compile time by `sine()` (`libm::sinf` is not a `const fn`); **fidelity is pinned by tests**:
 
-```
-Tone::fill
-  ← Es8311Tx::feed
-    ← feed_task::poll
-      ← Executor::poll
-        ← esp_rtos::embassy::handle_interrupt::<1>
-```
+| Test | What it holds |
+| --- | --- |
+| `the_table_holds_the_oscillator_it_replaced` | every entry within 1 LSB of `sinf` |
+| `the_interpolated_oscillator_tracks_sinf_within_an_lsb` | still within 1 LSB after interpolation |
+| `every_partial_stays_inside_the_table_it_indexes` | the phase never leaves the table range |
 
-**The key property: this is a property of the interrupt context, not of the arithmetic.** The same code runs perfectly on the cooperative executor.
+`[measured]` After the fix: 40 automated taps (20 chime + 20 asset), 0 panics, worst single feed **786 µs** (12% of the cadence), `[PLAY]` steady at 200 kHz, 0 ring dry / restart / watchdog.
 
-`[measured]` Reproduction:
+**Lesson**: `audio-probe` stayed green throughout, because its feed runs on the **cooperative** executor; `HostSpeaker` in the host tests never reaches it either. **This class of bug only shows up on the interrupt executor**, so both investigation and regression have to live in the real interrupt context.
 
-1. The firmware sends `Intent::Business(BusinessIntent::PlayNext)` into `INTENT_BUS` every 1.2 s after boot — the name of the day; it is `Playback(PlaybackAction::Next)` today — the same path a real tap takes
-2. `[PLAY] Asset` is fine; `[PLAY] Chime` is immediately followed by a panic (both names are the ones of the day; the catalogue grew to five sounds later, see [Sound recipes](#Sound_recipes))
-3. The first chime frame crashes it — there is no cumulative process
+## The feed cadence owns an executor to itself
 
-**Why automate the reproduction**: the bug needs "tap the chime" to fire, and a human tap is both slow and irreproducible. With a self-trigger, one flash plus one log capture decides it — which is what made every later fix verifiable automatically.
+`[measured]` Under cooperative scheduling, "nothing else is running" does not hold: a capture costs 17 ms, one panel write 16 ms, and input diagnostics occupy 2470 ms of a 5000 ms window — all larger than the 5 ms cadence. In a 150-second warm-up soak the 120 ms of headroom was eaten twice, **the worst tap arriving 167 ms late**, draining the DMA outright.
 
-### Two rejected hypotheses
+So `feed_loop` goes on `FROM_CPU_INTR1` at `Priority2`, and `control_loop` (including I2C) stays on the cooperative executor. `[measured]` After the move, over 158 seconds: cadence 199.6–202.9 kHz (target 200 kHz), worst gap 6 ms, zero gaps over 20 ms, 0 ring dry / DMA restart. `Priority2` is a deliberate ceiling: one level higher would starve input and render instead.
 
-Recorded because both were highly plausible, and both lead to the wrong fix.
+## The boundary between the ISR and the cooperative side
 
-#### Hypothesis one: synthesis is too expensive and starves the cooperative executor
+`feed()` early on logged inside the interrupt (taking the log lock) and restarted the DMA (allocating a new ring): the interrupt can preempt a cooperative task holding the lock, and that task only releases after the feed returns — **a deadlock, with no reset to clear it**.
 
-`[measured]` The first attempt measured a worst-case chime feed of **4434 µs** against a 5000 µs cadence — 88.7%. Asset — a stored PCM blob — has the same frame count and is a memcpy at **5 µs**. The conclusion looked clear: make synthesis cheap.
+The fix splits them: `feed()` only **records** a `Recovery`, and `recover()` rebuilds on the cooperative side. `recover()` runs **under the same lock the feed interrupt also takes**, so it likewise must not log or allocate; the result comes back through `Recovery::repaired` / `restarts`, and logging stays outside the lock. The drain edge is reported by `Speaker::needs_recovery()` to the feed loop, which wakes the cooperative side with `FEED_WAKE`.
 
-So: a 512-entry table with linear interpolation. `[measured]` **5 µs** — a 887× improvement.
+Three orderings that are counter-intuitive and easiest to get wrong:
 
-**The board still hung.** The first chime frame crashed it, and no amount of "ran long enough to starve it" applies. The cost hypothesis is incompatible with the symptom.
+1. `feed()` must **push before it records** — writing into a live transfer has exactly this one route, and a just-drained ring is entirely free, so this push primes the restart.
+2. The buffer `stop()` returns must **never be pushed into** — it comes back whole with `pre_filled` already set, and a push would be handed the gap past the end of the ring.
+3. `write()` replays the whole ring from the first descriptor — the point of priming in step 1 is that what gets replayed is this cadence's audio, not the sound that was playing when it stalled.
 
-#### Hypothesis two: a table with interpolation is enough
+## Two decisions the host cannot see, so they are pure functions
 
-The table is `f32`, and so is the interpolation, so FPU instructions are still executed.
+`still_sounding(source_done, arm_sounded, arm_in_flight)` answers "is the sound still audible".
 
-`[measured]` To separate "cost" from "floating point", the oscillator was temporarily reverted to per-sample `sinf` — same call site, the only variable changed: **same crash, identical exception**.
+**Rejected**: treat a spent source as the end. **Wrong**: the arm that is playing its last frames (`arm_sounded`) has to finish first. Written the other way it is worse: a spent source keeps arming a silent ring every time, each of which answers "still going", so the phase never leaves `Playing`, and every later tap is recorded as "dropped against a sound already over" — and this error is **completely invisible on the host** (the arm only exists on the board).
 
-That step is what pinned the root cause to floating point itself.
+The watchdog's version of the same error costs more: `tx_idle` goes high the moment the FIFO is momentarily empty, which is the normal state between two feeds; treated as a fault it tears down and rebuilds the DMA mid-sound, restarting the codec clocks and replaying a whole ring of stale audio.
 
-### Final fix: integers at run time
-
-`[test]` Three tests hold the fix in place:
-
-| Test                                                      | What it holds                                                        |
-| --------------------------------------------------------- | -------------------------------------------------------------------- |
-| `the_table_holds_the_oscillator_it_replaced`              | every entry within 1 LSB of `sinf`                                     |
-| `the_interpolated_oscillator_tracks_sinf_within_an_lsb`  | still within 1 LSB after interpolation                                 |
-| `every_partial_stays_inside_the_table_it_indexes`              | the phase never leaves the table (interpolation reads `whole + 1`)      |
-
-Implementation: the phase is an 8-bit fixed-point index into a 1024-entry static table, the envelope is Q16, and `inv_ramp` is computed once per note. The per-sample path is integer multiplies and shifts only. The table is built at compile time by `sine()` (`libm::sinf` is not a `const fn`); **fidelity is pinned by tests, not asserted in a comment**.
-
-`[measured]` After: 40 automated taps (20 chime, 20 asset), **0 panics**, worst single feed **786 µs** (12% of the cadence), `[PLAY]` steady at 200 kHz, 0 ring dry / restart / watchdog.
-
-> Two bugs in my own tests were caught this way: integer interpolation's `low + (…) >> B` shifted the whole sum right by 8 because `+` binds tighter than `>>`, leaving the chime nearly silent; and a reference value missing its TAU factor, reporting a 38831 LSB error. Both were found by the tests, not by the code.
-
-### The lesson
-
-`audio-probe` stayed green throughout, because its feed runs on the **cooperative** executor — where floating point is fine.
-
-**This class of bug only shows up on the interrupt executor.** The same is true of `HostSpeaker` in the host tests. Both the investigation and the regression test have to run in the real interrupt context.
-
-The probe joins its feed straight onto the main task (`run_audio_only`) rather than going through `SpeakerRunner` — that enum appears only in the product firmware. The conclusion stands; the mechanism is as above.
-
----
-
-## Why the feed owns its executor
-
-`[measured]` Under cooperative scheduling, "nothing else is running" does not hold: a capture fold occupies 17 ms, one panel write 16 ms, and input diagnostics reported 2470 ms of a 5000 ms window. All of these are larger than the 5 ms cadence.
-
-The playback ring has 120 ms of runway. `[measured]` In a 150-second warm-up soak it was eaten twice, the worst late feed being **167 ms** — which drains the DMA outright.
-
-Hence `feed_loop` on `FROM_CPU_INTR1` at `Priority2`, and `control_loop` (which does I2C) left on the cooperative executor.
-
-`[measured]` After the move, on the same board and the same environment over 158 continuous seconds: cadence 199.6–202.9 kHz against a 200 kHz target, worst gap 6 ms, zero gaps over 20 ms, 0 ring dry, 0 DMA restart. Capture still occupied 17 ms and the panel still 16 ms in that window — they simply could no longer defer the feed.
-
-`Priority2` is a deliberate ceiling: one level higher and the feed would starve input and render instead.
-
----
-
-## The boundary between ISR and cooperative side
-
-`feed()` early on did two things in the interrupt that it must not: log (taking the logger's lock) and restart the DMA (allocating a fresh ring). An interrupt can preempt a cooperative task holding either of those locks, and that task cannot release until the feed returns — **a deadlock with no reset to clear it**.
-
-The fix was to split them: `feed()` only *records* a `Recovery`, and `recover()` performs the rebuild on the cooperative side.
-
-The boundary is not just "the interrupt does not log": `recover()` runs **under the same lock the feed interrupt takes**, so it must not log or allocate either — the outcome travels back to the caller in `Recovery::repaired` / `restarts`, and the logging happens outside the lock. The drain edge reaches the feed loop through `Speaker::needs_recovery()`, which wakes the cooperative side with `FEED_WAKE`; an idle silent ring therefore no longer produces an "ended" wake every 5 ms.
-
-One ordering in that fix is counter-intuitive and the easiest thing to break later:
-
-1. `feed()` must **push before it records** — writing into a live transfer has exactly one route, and a just-drained ring is entirely free, so that push is what primes the restart
-2. the buffer `stop()` returns must **never** be pushed into — it comes back whole with `pre_filled` set, so a push is handed the empty tail past the ring's end and writes nothing
-3. `write()` replays that whole ring from the first descriptor — which is why priming first is what makes the replay this cadence's audio rather than the sound that stalled
-
----
-
-## Two decisions the host cannot see, so they are pure functions with explicit tests
-
-`still_sounding(source_done, arm_sounded, arm_in_flight)` answers whether a sound is still audible.
-
-**Rejected direction**: treat a spent source as the end of the sound. **Wrong**: a spent source is not the end — the arm carrying its last frames has to play out first. Inverting it is worse: a spent source keeps arming silent rings, each of which answers "still going", so the phase never leaves `Playing` and every later tap is tallied as dropped against a sound already over. And this error is **entirely invisible from the host**, because the arm only exists on the board.
-
-The watchdog's direction mistake is the same shape but costs more: `tx_idle` goes high whenever the FIFO is momentarily empty, which is the ordinary state between two feeds. Treated as a fault, it tears the stream down and rebuilds it mid-sound, restarting the codec's clocks and replaying a ring of stale audio.
-
-`[test]` `a_spent_source_never_reports_playing_again` and `a_brief_idle_between_feeds_is_not_a_drained_stream` (`core/src/drivers/playback.rs`) pin the two directions; the second walks a whole ring's playthrough feed by feed, so no unlucky arrangement of cadences can hide it.
-
----
+`[test]` `a_spent_source_never_reports_playing_again` and `a_brief_idle_between_feeds_is_not_a_drained_stream` pin the two directions respectively; the latter walks a whole ring's play duration one cadence at a time.
 
 ## Sound recipes
 
-The recipe **is** the file: the five `assets/*.mid` come to 488 bytes together, and any DAW will open one and show what note it holds and how long it lasts.
+The recipe is now **the file itself**: the five `assets/*.mid` files total 488 bytes together, and any DAW can open them. **The source of truth is the `RECIPES` table in `crates/tool/src/midi.rs`**, and the `.mid` files are a build product it generates (checked in though). Changing a sound means editing one row of the table plus `moon run iot:gen-midi-assets`; if a DAW changed the file without the table, `the_files_are_what_the_recipes_generate` turns the build red.
 
-**The source of truth for the recipe is the `RECIPES` table in `crates/tool/src/midi.rs`**, and the `.mid` files are what it builds — they are checked in, but they are products. Changing a sound means editing one row of that table and running `moon run iot:gen-midi-assets`, not editing a binary. A file edited in a DAW without the table updated fails `the_files_are_what_the_recipes_generate` — **that is what replaces "the recipe lives in a comment the build does not run."**
+Generating assets is not a test, so the recipe table and the generator moved out of `bsp-esp`'s test module into the dependency-free `iot-tool`. The cost is that **the two sides cannot see each other**: the only link left is the filename convention (`Rise` → `rise.mid`, and `sound_label` must say the same thing). Only `the_catalogue_names_the_same_files` can check that — it compares the `include_bytes!` list in `app/src/playback/sounds.rs` against the recipe table; without it, a rename done on one side only would pass silently and the device would play the wrong one.
 
-`bsp-esp` used to have an `#[ignore]`d `write_the_catalogue_as_a_wav`, which meant **you could listen without flashing a board**: it rendered the files to a WAV through the driver's own synthesis path (`Tone` over the parsed table). It is gone (zero hits in the tree); listening again means writing it back, or flashing a board and running `echo-probe`.
-
-### Why the recipes are in a tool rather than in the board
-
-Generating assets is not a test, so the table and the `.mid` generator moved out of `bsp-esp`'s test module into an `iot-tool` with no dependencies.
-
-The cost is that **the two sides cannot see each other**: the recipes no longer read `Sound`, and the firmware cannot read the recipes. What is left is the filename convention (`Rise` becomes `rise.mid`, and `sound_label` in `iot-core::ui` has to say the same thing).
-
-One test holds it: `the_catalogue_names_the_same_files` reads the `include_bytes!` list out of `app/src/playback/sounds.rs` and checks it against the recipes. Without it a rename done on one side only passes silently — both files exist, both are claimed by something, and only the device plays the wrong one.
-
-### The cost of moving it out: bare-metal `--workspace`
-
-`lefthook.yml`'s `iot-clippy` is the last bare-metal `--workspace` in the tree (`cargo clippy --workspace --target riscv32imac-unknown-none-elf`). It had always worked only because every member happened to be firmware code. `iot-tool` made the workspace's first std crate, a bare-metal target has no std, and the pre-commit hook failed immediately with `E0463: can't find crate for std`.
-
-**A feature cannot fix this, and that was tested.** With `required-features` on `[lib]`, `[[bin]]` and `[[test]]`, `cargo clippy --workspace --target <riscv>` still compiled the crate and still failed — `required-features` decides which of a package's *targets* build, not whether the package builds. The one direction a feature helps is the reverse: `cargo run -p iot-tool` without the feature says `target ... requires the features` instead of failing halfway through.
-
-The fix is `--exclude iot-tool`, which finishes a migration that was already specified: item 4 of the [adding-a-chip-family checklist](@/development/iot/architecture.en.md) says `moon`/`lefthook`'s `--workspace --target` is to be scoped to the firmware, and `moon.yml` was converted to an explicit `-p iot-app` long ago — `lefthook` was simply never converted and never needed to be. The cost is that **a second host tool has to be added there too**, which is why the comment says so.
+**The cost of moving it out**: `lefthook.yml`'s `iot-clippy` is the last bare-metal `--workspace` in the tree, and `iot-tool` became the first std crate, so the bare-metal target immediately failed with `E0463: can't find crate for std`. **A feature cannot fix this** (`required-features` governs "which targets in a package participate in a build", not "the package itself"); the fix is `--exclude iot-tool`. The cost is that adding another host-side tool means adding one more line.
 
 ## Why the first version's five sounds did not sound like five
 
-`[实测]` On the board the first version came back "not clear enough". Three causes, each measured rather than guessed, and each one a guideline:
+`[measured]` On the board the first version came back "not clear enough", and the causes quantify into three, each one landing on the earcon guidelines:
 
-**One: `TAP` and `ERROR` used the same pitch — E6 = 1319 Hz, zero semitones apart.** The only pair in the catalogue that even shared a note, differing only in whether it went up or down.
+1. **`TAP` and `ERROR` used the same pitch** E6 = 1319 Hz, zero semitones apart — the only pair among the five that shares even a pitch, differing only in whether it goes up or down.
+2. **The nearest pair among all 10 pairs fell within 0–5 semitones**, not one further than a perfect fourth; the total fundamental span was only 2 octaves, and four of the sounds crowded into E5–G6. The guideline asks for "two or three octaves".
+3. **The note counts were `1/2/2/2/3`**, the guideline's most effective dimension, and three of the sounds take two; the lengths also clustered at 290/330/338.
 
-**Two: across all ten pairs, the nearest pair of notes fell within 0–5 semitones** — not one further than a perfect fourth. The whole fundamental range was two octaves and four of the five sounds sat inside E5–G6. The guideline asks for "gross differences ... two or three octaves".
+The fix follows the guideline: note counts spread to 1/2/2/3/4, registers laid out a band of 3 semitones apart, no pitch shared at all, lengths spread to 200/262/312/350/384 ms. The one repeated "2-note" value falls on `ERROR` and `RISE` — the only pair whose contours are opposite.
 
-**Three: the note counts were `1/2/2/2/3`.** The most effective dimension in the guideline, and three of five sounds on the same value. The lengths clustered too: 290 / 330 / 338 ms.
+### Why it fits: the five sounds use up the available range exactly
 
-The fix follows the guideline itself — counts spread to 1/2/2/3/4, registers laid out a band per sound three semitones apart, no pitch used twice, lengths spread to 200 / 262 / 312 / 350 / 384 ms. The one repeated value, the two-note count, falls on `ERROR` and `RISE`, the only pair whose contours are opposite.
+`[measured]` This was not designed, it was searched. Constraints: pitch 277–1760 Hz (the speaker cannot produce below that, and above it the ×2.76 partial passes 5 kHz), and neighbouring registers at least 3 semitones apart.
 
-### Why it fits at all: five sounds spend the whole usable range
+Result: **"bare octave + falling third + rising third", three shapes, twenty semitones in all, plus four gaps of 12, exactly 32, not one left over.** Raise the gap to 4 semitones and there is no solution.
 
-`[实测]` This was not designed, it was searched. The constraints are fixed: 277–1760 Hz (below that the speaker will not produce it, above that the ×2.76 partial passes 5 kHz), and neighbouring registers at least three semitones apart.
-
-The result: **a bare octave, a falling third and a rising third come to twenty semitones, four gaps add twelve, and that is exactly the thirty-two available — not one spare.** Raise the gap to four semitones and there is no solution.
-
-So this catalogue has no slack: move any one register a band and it has to take that band from another. **The only ways to more distinctness are a wider frequency range — below 277 Hz, or past the partial's ceiling — or fewer sounds.** The literature backs the second: McGookin & Brewster (2004) measured about 30% correct identification when four earcons were presented concurrently.
+This catalogue has no slack: move any one band sideways and it has to take its register from another. **There are only two ways to more distinctness — widen the frequency range, or reduce the number of sounds.** McGookin & Brewster 2004 measured about 30% correct identification when four earcons were presented at once.
 
 ### Why `TAP` went from two notes to three
 
-This is the most expensive concession in the version. `TAP` is both the default sound and the boot sound, the most frequent interaction in the catalogue, and Google's rule is precisely that **the more often an interaction happens, the less intrusive that sound should be**. Three notes run 30 ms longer than two.
+This is the most expensive concession in this version. `TAP` is both the default sound and the boot sound, the most frequent interaction in the catalogue, and Google's rule is precisely that **the more often an interaction happens, the quieter it should be**. Three notes are 30 ms longer than two.
 
-The guidelines want note counts; Google wants restraint; each sits on the other's territory. `[判断]` The guidelines won, because what came back from the user was that the sounds could not be told apart. `[实测]` And before this version has been listened to on the board, it is the one change here backed by numbers rather than by an ear — **the only part I cannot hear.**
+The guideline wants note counts, Google wants restraint, and each sits on the other's territory. `[judgement]` I chose the guideline, because the user feedback was precisely that the sounds could not be told apart; and **before listening on the board this version has not verified whether the sounds are pleasant** — this is the one change backed only by numbers, not by hearing.
 
 ### Why not an arpeggio
 
-`RISE` was originally two rising notes like `TAP`. The earcon guidelines warn that such a pair is easily confused, and their fix is "make the rhythms as different as possible" — **so the first version did exactly that and turned `RISE` into a four-note arpeggio.** (A second version pushed the distinctness problem back the other way; see "Why the first version's five sounds did not sound like five" above.)
+`RISE` was originally two rising notes, like `TAP`. The earcon guide says such a combination is easily confused, and its fix is "make the rhythms as different as possible" — **following that, the first version turned it into a four-note arpeggio** (the second version pushed the distinctness problem back once more, see the section above).
 
-**That was wrong, and Google's own ten years of data say why.** Their camera shutter once "didn't sound anything like a camera; it had a melody, which made it very expressive", and they then deliberately subtracted:
+**That was wrong, and Google's own ten years of data refute it.** Their camera shutter sound originally "didn't sound anything like a shutter; it had a melody, and was very expressive", and later they deliberately subtracted:
 
 > dialing up all individual sounds to that level often comes at the expense of the user experience. **Today, people don't really want to be hearing melodies when they're taking photos.**
 
@@ -197,139 +110,78 @@ The guidelines want note counts; Google wants restraint; each sits on the other'
 
 > **The more often an interaction happens, the less intrusive** that sound should be.
 
-A functional sound that may fire dozens of times a day turned into an arpeggio is a sound that draws attention, which weakens the moments that matter. **The earcon literature measures whether users can tell A from B — that is a data display. vanling is a desk companion and none of its five sounds encodes a data parameter, so by Google's standard they should get quieter, not richer.**
+A functional sound that fires dozens of times a day turned into an arpeggio = draws attention = weakens the moments that really matter. **The earcon literature measures "can users tell A from B", which is a data interface; vanling is a desk companion device, and none of its five sounds binds a data parameter, so by Google's standard it should be made quieter.**
 
-The fix was a **bare octave**, placed in the lowest register so it does not compete with `TAP`. The pitches are in the [catalogue table](@/development/iot/playback.en.md#Where_the_sound_comes_from).
+The fix became a **bare octave**, placed in the lowest register so it does not collide with `TAP`. **Why this is written down**: the basis is external product practice (Google's twelve-person full-time sound team, shipping across all its products), not an experiment of ours. The next time someone sees `TAP` and `RISE` close in register and thinks "make it more obvious", it will happen again — **overlapping registers on two sounds with different contours is not a defect, it is the design**.
 
-**Why this is written down**: the decision rests on another company's practice (a twelve-person sound team at Google, shipping across all of its products), not on an experiment of ours. The next person to see `TAP` and `RISE` overlap in register and think "make it more obviously different" will do it again — **overlapping registers on two sounds with different contours is the design, not a defect.**
+### Why only two partials: the partial count is a cost
 
-### Why only two partials: the count is a cost, not a taste
+The partial count multiplies straight into the per-sample cost. `[measured]` On the board the cadence is 199.8–200.3 kHz and the worst single feed **583 µs** (11.7% of the cadence), leaving four times the headroom even with two partials. `583 µs` is lower than the 786 µs on record because `render_slice` changed from a per-frame call to a whole-slice call, saving 240 function entries per feed.
 
-The partial count multiplies straight into the per-sample cost. `[measured]` On the board: a cadence of 199.8–200.3 kHz and a worst single feed of **583 µs** (11.7% of the cadence), leaving four times the headroom even with two partials.
+Eight partials would push the per-sample work past the 5 ms cadence. Then there are only two roads: cache a wavetable (accepting harmonics only → back to the buzzer), or lengthen the interval. **Re-measure the feed cost before adding a third partial.**
 
-583 µs is *lower* than the 786 µs on record, because `render_slice` changed from one frame per call to a whole slice per call — 240 fewer entries into the source per feed, **which more than covered the two extra partials**.
-
-Eight partials would push the per-sample work past the 5 ms cadence. Past that there are only two roads: a cached wavetable (which accepts harmonic ratios only, so the buzzer returns), or a longer interval. **Re-measure the feed cost before adding a third partial** rather than treating this extrapolation as a licence.
-
-### Three names in the catalogue have changed, each for its own reason
+### Three names were changed
 
 | Now | Was | Why |
 | --- | --- | --- |
-| `Tap` | `Chime` | `Chime` and `Bell` are near-synonyms in English, so two of those side by side are hard to tell apart; and `Tap` names the trigger rather than the shape of the sound |
-| `Notice` | `Notify` | the old name is a verb while `Warn` and `Error` in the same column are nouns |
-| `Rise` | `Bell` | it is a bare octave rising, not a bell; and all five share one timbre, so naming one of them after a timbre mixes up the column. `Rise` names the pitch motion |
+| `Tap` | `Chime` | `Chime` and `Bell` are near-synonyms in English and hard to tell apart side by side; `Tap` names the trigger rather than the shape of the sound |
+| `Notice` | `Notify` | the old name is a verb, while `Warn`/`Error` in the same column are nouns |
+| `Rise` | `Bell` | it is a bare octave rising, not a "bell"; all five share one timbre, so naming one by timbre mixes the column |
 
-Against Google's own sound library (`material_product_sounds`) we line up as:
+Against Google's official Material sound library: `TAP`≈`ui_tap-variant-*`, `NOTICE`≈`notification_simple-*`, `WARN`≈`alert_high-intensity`, `ERROR`≈`alert_error-*`, `RISE` has no counterpart. **What Material has and we lack is the paired state-flip sound (`ui_lock`/`ui_unlock`)**: `PlaybackAction::SetMuted` is entirely silent today, and adding that pair is a feature change. Material's three-part naming cannot be carried over: the panel's value slot is 7 glyphs, and 20 will not fit.
 
-| Ours | Material |
-| --- | --- |
-| `TAP` | `ui_tap-variant-*` |
-| `NOTICE` | `notification_simple-*` |
-| `WARN` | `alert_high-intensity` |
-| `ERROR` | `alert_error-*` |
-| `RISE` | none (Material has `hero_simple-celebration` here) |
-
-**The one Material has that we do not**: its `ui_lock`/`ui_unlock` are a paired state flip, while `PlaybackAction::SetMuted` is entirely silent today — nothing on the speaker, only a `MUTE` on the panel. Adding that pair is a feature change and outside this one.
-
-Material's three-part naming (`notification_simple`) cannot be copied: the panel's value slot is seven glyphs and that is twenty.
-
-The `Cp0Disabled` section above **keeps the old `Chime` spelling**: it is the record of a real fault, and renaming it would stop matching the serial log it was read from.
+This page's `Cp0Disabled` section **keeps the old `Chime` spelling**: it is the record of a real fault, and renaming it would stop matching the serial log from then.
 
 ### Why MIDI rather than samples
 
-The rejected direction: store the five sounds as PCM blobs. **The recipe at the time was a string of numbers in a comment in `audio_out.rs`**, which the build does not run, so the recipe and the code could drift apart with nothing noticing; and 31 KB of binary shows nothing at all in a `git diff`.
+Rejected direction: store the five sounds as PCM blobs. **The recipe at the time was a string of numbers in a comment in `audio_out.rs`**, which the build does not run, so the recipe and the code could drift apart with nobody noticing; and a 31 KB binary shows nothing at all in a `git diff`.
 
-MIDI resolves no synthesis problem — it carries no timbre and no per-note envelope in either version — it resolves **provenance**: the file is a standard format, it can be opened and edited, and a change shows up in a pull request as something readable.
+MIDI does not solve synthesis capability (it carries no timbre, and neither version has a per-note envelope); it solves **provenance**: a standard format, openable and editable, with changes readable in a PR. The cost is that `ramp_ms` retreats from declared to inferred.
 
-The cost is the `ramp_ms` retreat above.
+### Why the partials must be inharmonic
 
-### Why the partials are inharmonic
+`TIMBRE = [(100, 180), (276, 76)]`. **2.76 is the second-partial ratio of a real bell**; integer multiples only sound like a buzzer. `the_family_timbres_partials_are_inharmonic` pins 276 and asserts it is not a whole multiple of 100; `the_family_timbre_cannot_outrun_the_rail` pins that the gains sum to full scale (two partials that line up and push past full scale are a click at the end).
 
-`TIMBRE = [(100, 180), (276, 76)]`. **2.76 is a struck bell's second-partial ratio**; integer multiples only sound like a buzzer, which is why the sound this replaced had to be stored as samples rather than generated.
+### A single partial must equal the synthesis it replaced
 
-`[测试]` `the_family_timbres_partials_are_inharmonic` pins the 276 and asserts it is not a whole multiple of 100, so nobody "simplifies" it to 3. `[测试]` `the_family_timbre_cannot_outrun_the_rail` pins that the gains sum to full scale: two partials that line up and push past the rail is a click at the end of a sound.
+`[test]` `a_lone_partial_is_the_oscillator_it_replaced`: `Tone::on(score, &PLAIN)` goes through a single full-gain partial and is compared sample by sample against **the synthesis it replaced, written out verbatim in the test**, across the whole score (16,000 samples). Writing it as a reference implementation rather than pasting 16 numbers: a pasted array only pins 16 samples.
 
-### A single partial has to be the synthesis it replaced
+## Whether the tests really watch: the break test
 
-`[测试]` `a_lone_partial_is_the_oscillator_it_replaced`: `Tone::on(score, &PLAIN)` speaks through one partial at full gain, and the result is compared sample for sample against **the synthesis it replaced, written out in the test**, across the whole score — 16 000 samples.
+A green test run only proves the code was executed. There is one way to tell whether a test is useful: **break the invariant it holds on purpose and confirm it goes red** (change the product code → run the test → restore → compare shasums to confirm the working tree is back).
 
-A reference implementation rather than sixteen pasted numbers: a pasted array pins sixteen samples and says nothing about the other 16 000, whereas this test catches a ramp or an interpolation that drifted anywhere in the score.
-
----
-
-## Whether the tests actually watch: the break test
-
-A green test run says nothing — it only proves the code was executed. There is one way to know a test is doing its job: **break the invariant it holds, on purpose, and confirm it goes red.**
-
-Procedure: temporarily change the product code, run that test, restore, then compare a shasum baseline across all 47 files to confirm the working tree returned to its original state.
-
-`[measured]` 15 candidates — **all 15 turned red**:
-
-| What was broken | Test |
-| --- | --- |
-| one synth table entry off by 4 LSB | `the_table_holds_the_oscillator_it_replaced` |
-| `WAVE_TURN` inconsistent with `PHASE_BITS` | `every_partial_stays_inside_the_table_it_indexes` |
-| envelope drops its `min(ramp)` cap | `a_tap_opens_and_closes_on_silence` |
-| watchdog decides straight off `tx_idle` | `a_brief_idle_between_feeds_is_not_a_drained_stream` |
-| HPF write order `0x0A`/`0x2A` swapped | `es7210`'s MockI2c trace test |
-| masked write becomes an overwrite | `es7210`'s stored-byte test |
-| the second write after power-up dropped | `es8311`'s power-on value test |
-| a partly filled column marked committed | `a_partial_window_leaves_the_column_untouched` |
-| uncommitted window's floor returns 1 | `a_window_of_silence_has_a_floor_of_zero` |
-| bar height range skewed to 255/200 | `dbfs_agrees_with_the_band_it_is_drawn_on` |
-| invalid sample no longer returns early | `an_invalid_sample_advances_nothing` |
-| knock drops the quiet residual bar | `recognizer`'s knock/turn tests |
-| gesture pairing distance widened by 200 px | `input`'s double-tap window test |
-| tap tally reset each time | `state`'s `off_tap_…keeps_off` |
-| mid-band biquad coefficient off by 0.25 dB | `weighting`'s band test |
-
-**[measured] The tests added since were break-tested separately, and all four turned red**:
+`[measured]` 15 candidates **all turned red**, and the 4 added this time **all turned red**. Representative rows:
 
 | Break | Test |
 | --- | --- |
+| one synth table entry off by 4 LSB | `the_table_holds_the_oscillator_it_replaced` |
+| watchdog decides straight off `tx_idle` | `a_brief_idle_between_feeds_is_not_a_drained_stream` |
+| HPF write order `0x0A`/`0x2A` swapped | `es7210` MockI2c trace |
+| knock drops the quiet residual threshold | `recognizer` knock/turn |
+| gesture pairing distance widened by 200 px | `input` double-tap window |
 | partial ratio 2.76 changed to the integer 3 | `the_family_timbres_partials_are_inharmonic` |
-| gains summing past full scale | `the_family_timbre_cannot_outrun_the_rail` |
-| one pitch changed in the `RECIPES` table | `the_files_are_what_the_recipes_generate` |
-| ramp inference from `min(ms/4, 40)` to `min(ms/2, 40)` | `a_note_ramps_at_both_of_its_ends` |
+| ramp inference `min(ms/4,40)` → `min(ms/2,40)` | `a_note_ramps_at_both_of_its_ends` |
 
-**Conclusion: none of the 342 are decorative. Not one was deleted.**
-
-An earlier pass grouped four tests as "suspected duplicates" by name similarity (the three `never_runs_backwards` monotonicity tests, and the two `off_…` full-path ones). Reading each showed they cover different objects — `spl()` calls `dbfs()` internally, so it exercises a second path, and the two `off_…` tests assert different tallies. **Deleting tests by name deletes real coverage.**
-
-The count was never the problem; readability was. 342 tests cannot be read, so the "Testing" sections of `audio.md` and `playback.md` became invariant index tables: one row per invariant, naming the test that holds it, with the verification column above. A new test must land in some row, and the day a row stops turning red it is no longer a test but decoration.
-
----
+**Conclusion: among the 342 there are no decorative tests, and not one was deleted.** A pass once grouped 4 "suspected duplicates" by name similarity, and reading each showed they test different objects (`spl()` calls `dbfs()` internally; the two `off_…` assert different counters) — **deleting tests by name deletes real coverage**. The count is not the problem, readability is: a new test must land in some row of the invariant index table; when a row goes from "turns red" to "always green", it is no longer a test.
 
 ## `signal_loopback` was once judged backwards because the measurement premise was wrong
 
-`[measured]` The earlier documentation said `with_signal_loopback(false)` and asserted that `signal_loopback(true)` "restarts the capture DMA over and over and, measured on the device, breaks capture".
+`[measured]` The earlier documentation said `with_signal_loopback(false)` and asserted that `true` "restarts the capture DMA over and over". That measurement was taken while RX still owned the BCLK/WS pins: `rx_slave_mod=1` makes RX drive the pins while also being a slave, a self-contradictory combination — what broke was "pin ownership + slave mode", not loopback. With the pins handed back to TX, `loopback=true` is the only arrangement that feeds both codecs at once. The conclusion's direction was reversed once, so the development doc now explains it by mechanism rather than recording "measured: it blows up".
 
-That measurement was taken while RX still owned the BCLK/WS pins. `rx_slave_mod=1` then makes RX drive the pins while simultaneously being a slave unit, which is self-contradictory — what broke was the pin-ownership-plus-slave pairing, not loopback. With the pins handed back to TX, `loopback=true` is the only arrangement that feeds both codecs at once (the four-way comparison table is in the [playback development doc](@/development/iot/playback.en.md)).
+## First boot with an ES8311 that did not answer: the probe swallowed the init error
 
-The conclusion got reversed once, so that cell in the development doc now explains the mechanism rather than recording "measured: it blows up".
+`[measured]` On the first boot after flashing, the log reported `[HW] speaker 0x18 absent`, `[PLAY] no speaker wired`, and the Speaker page was missing from the cycle entirely; after 4 resets all 7 devices were present.
 
----
+Root cause: `probe_es8311` read `chip_id` and then ran `es8311.init().ok().map(|()| es8311)` — with the ID right and `init` NACKing, `ok()` dropped the error and returned `None`, leaving only "not found" in the log. More importantly, `Option<Es8311>` was treated as **the wiring fact** at the same time: one probe failure deleted the page from navigation, and the user saw "this board has no speaker".
 
-## First boot with an ES8311 that did not answer: the probe swallowed the init error, and the page went with it
+The fix:
 
-### Symptom
+- `probe_es8311` no longer returns `Option`: `Es8311::with_alternate` comes back with both addresses, and the boot-time `retry(3, 20 ms)` only logs.
+- `StartableCodec::ensure_started()` starts lazily on the first tap, tries both addresses and remembers the one that answers; the shared I2S clock is decided by board wiring.
+- A page's absence is decided only by `Backed` (wiring); device health goes through `Health::Down(reason)` / `Speaker::fault()`, the page writes `NO OUT` + the reason, and a tap is the retry.
+- The same shape applies to Audio (`NO IN`, retry every 1 s and discard stale samples) and Camera (`NO CAM`, retry `receive` + bring-up every 5 s).
+- `plays` now counts worker-confirmed `PlaybackAction::Started`, so a failed attempt leaves no false "it played" reading.
 
-`[measured]` On the first boot after flashing, the serial log reported `[HW] speaker 0x18 absent`, immediately followed by `[PLAY] no speaker wired`, and the Speaker page was missing from the cycle entirely. After four resets, all seven devices on the same board were present.
+`[test]` `a_codec_that_nacked_its_bring_up_starts_on_a_later_attempt`, `a_silent_part_is_named_as_not_answering`, the Speaker page refusal/retry tests, the Audio/Camera fault readout tests.
 
-### Root cause
-
-`probe_es8311` read `chip_id`, then ran `es8311.init().ok().map(|()| es8311)`: when the ID matched and `init` NACKed, `ok()` dropped the error and returned `None`, leaving only "not found" in the log.
-
-More importantly, `Option<Es8311>` was being used as the **wiring fact** at the same time: one runtime probe failure deleted the page from navigation, so the user saw "this board has no speaker" rather than "the speaker did not come up this time".
-
-### Fix
-
-- `probe_es8311` no longer returns `Option`: `Es8311::with_alternate` comes back carrying both addresses, and the boot-time `retry(3, 20 ms)` only logs.
-- `StartableCodec::ensure_started()` brings the codec up lazily on the first tap; it tries both addresses and remembers the one that answers. The I2S clock sharing is decided by board wiring, not by the probe result.
-- A page is absent only because of `Backed` (wiring); part health lives in `Health::Down(reason)` / `Speaker::fault()`, the page writes `NO OUT` plus the reason, and a tap is the retry.
-- The same shape covers Audio (`NO IN`, retries once a second and discards stale samples) and Camera (`NO CAM`, retries `receive` and the sensor bring-up every 5 s).
-- `plays` is now confirmed by the worker's `PlaybackAction::Started` rather than incremented optimistically on tap, so a failed attempt leaves no false "it played" reading.
-
-`[test]` `a_codec_that_nacked_its_bring_up_starts_on_a_later_attempt`, `a_silent_part_is_named_as_not_answering`, the Speaker page's refusal/retry tests, and the Audio/Camera fault readout tests.
-
-`[measured]` Recovery: a temporary patch made the first 3 calls to `ensure_started` (exactly the boot probe's 3 retries) fail, and the board booted with `IOT_BOOT_PAGE=speaker`. The serial log showed `[PLAY] ES8311 deferred, retrying on the first tap`, `[HW] speaker 0x18 degraded: not running`, then `[IOT] boot page is Speaker` (the page stayed); 3.16 s later the first sound, `[PLAY] Tap`, logged `[PLAY] codec answered after retry`. The patch was reverted, the product image reflashed, and the recheck read `[HW] 7 devices: 7 present`.
+`[measured]` Temporarily made `ensure_started` fail the first 3 times and booted with `IOT_BOOT_PAGE=speaker`: the serial log showed `ES8311 deferred, retrying on the first tap`, `[HW] speaker 0x18 degraded: not running`, `[IOT] boot page is Speaker` (the page did not disappear); 3.16 s later, at the first `[PLAY] Tap`, it printed `codec answered after retry`.

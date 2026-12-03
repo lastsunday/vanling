@@ -1,276 +1,168 @@
 +++
 title = "Changing the CPU clock at runtime"
-description = "esp-hal's docs state the frequencies are frozen; bypassing it and writing the registers really does move this board between 80/160/240, measured 1 : 2.00 : 2.95. A switch costs 1–50 us, the tick is unaffected, and both cores agree."
+description = "esp-hal's docs state the frequencies are frozen; bypassing that and writing the registers really does move this board between 80/160/240, measured 1 : 2.00 : 2.95. A switch costs 1–50 µs, the tick is unaffected, and both cores agree."
 weight = 72
 sort_by = "weight"
 
 [extra]
-source_file_hash = "7eb87b6309380f6567038ed22ed20a6c5aa26164"
-translated_at = "2026-11-08T00:00:00Z"
+source_file_hash = "bc9eaf29a3836490443521e4fe07a0603221df79"
+translated_at = "2026-12-03T14:46:49Z"
 +++
 
 <!-- doc-audience: ai -->
 
 # Changing the CPU clock at runtime: yes, but off the documented path
 
-The full record of `clock-probe`. **Every figure here was measured on the board**; what was not measured is marked as such.
+The current conclusions and traps from `clock-probe`. **This document records only figures measured on the board**; what is not measured is marked explicitly.
 
-## esp-hal does not offer this, and says so
+## esp-hal does not provide this capability
 
-esp-hal 1.2.2's clock documentation has a section called **Frozen Clock Frequencies**:
+esp-hal 1.2.2's **Frozen Clock Frequencies** section states that frequencies are frozen once applied and cannot be changed. The runtime surface is only `cpu_clock()` / `xtal_clock()` (read), `RtcClock`, `PhyClockGuard` (prevents a clock from being turned off), `ModemClockController`, `init_radio_clocks` — **not one of them can change the CPU frequency**.
 
-> Once the clock configuration is applied, the clock frequencies become `frozen`
-> and cannot be changed.
-
-That is a design decision, not an oversight. The module's entire runtime surface is: `cpu_clock()` (read), `xtal_clock()` (read), `RtcClock`, `PhyClockGuard` (**prevents** a clock from being disabled), `ModemClockController` (for modem peripherals), `init_radio_clocks`. **Nothing changes the CPU frequency.**
-
-The old route is gone too — the `Clocks` struct and `Clocks::get()` were removed in favour of lockless free functions.
-
-**The only supported-API route means moving to `esp-idf-hal`**, which wraps ESP-IDF's `esp_pm_configure` / `esp_pm_lock_*`. That is the `std` + FreeRTOS ecosystem, incompatible with this repository's `no_std` + embassy + bare metal. The cost is a rewrite, not an increment.
+The only supported-API route is switching to `esp-idf-hal` (which wraps `esp_pm_configure` / `esp_pm_lock_*`); that is the `std` + FreeRTOS ecosystem, incompatible with this repository's `no_std` + embassy + bare metal, and the cost is a rewrite.
 
 ## What the off-path route can do
 
-`set_cpu_clock` writes three public peripherals and calls one ROM function, all copied from the reachable subset of esp-hal's own `configure_cpu_clk_impl`:
+`set_cpu_clock` writes three public peripherals plus one ROM call, copying the reachable subset of esp-hal's `configure_cpu_clk_impl`:
 
 | Register | Content |
-|---|---|
+| --- | --- |
 | `SYSTEM.cpu_per_conf.cpuperiod_sel` | **2 bits**, the only field that actually changes |
 | `SYSTEM.cpu_per_conf.pll_freq_sel` | constant `1` (PLL_480 always) |
 | `SYSTEM.sysclk_conf.soc_clk_sel` | constant `1` (PLL source) |
-| `LPWR.date.ldo_slave` | `0x7 >> (mhz / 80)` → `0x3` at 80 MHz, `0x1` at 160, `0x0` at 240 |
+| `LPWR.date.ldo_slave` | `0x7 >> (mhz / 80)` → `0x3` at 80, `0x1` at 160, `0x0` at 240 |
 | `ets_update_cpu_frequency_rom(mhz)` | ROM tick calibration |
 
-**No PLL reconfiguration, no flash cache flush, no lock wait.** All three presets use `pll_clk: PllClkConfig::_480` and differ only in the divider selection — so the old comment in `esp32s3.rs` saying the 160/240 presets "move the PLL off the 480 MHz the chip boots on" and thereby "break USB Serial/JTAG" **misread the source.** The measured 240 MHz runs with an intact console refute it independently.
+**No PLL reconfiguration, no flash cache flush, no waiting for lock.** All three presets' `pll_clk` is `PllClkConfig::_480`, and only the divider differs — the old comment saying "the 160/240 presets change the PLL off 480 and thereby break USB Serial/JTAG" **misread the source**, and a 240 MHz console that stays intact refutes it too.
 
-**What is skipped**: esp-hal also writes the digital and RTC bias through `regi2c` on a frequency change, with PVT calibration (`pvt_supported()` / `dig_dbias_v1()`). Those are `pub(crate)` or private `fn` and unreachable from outside.
+**What is skipped**: on a frequency change esp-hal also writes the digital/RTC bias through `regi2c` and does PVT calibration; those are `pub(crate)` or private `fn`s and unreachable from outside. **Why it is still safe**: esp-hal writes that frequency's PVT bias on the way **up** to 240 and lowers it to save power on the way **down**; the probe **only ever goes down**, and a bias too high at a lower frequency is the conservative direction.
 
-**Why skipping is still safe**: esp-hal writes the PVT-trimmed bias on the way *up* to 240 MHz and drops it on the way down to save power. The probe **only ever goes down** — over-biased at a lower frequency is the conservative direction.
-
-**"Climbing from a slow boot" was the worry, and it was measured rather than assumed** — see below.
-
-## Measured: the frequency really moves
+## Measured: the frequency really changes
 
 One work unit (`#[inline(never)]` + `black_box`, 256×64 integer operations):
 
-| Preset | Elapsed | Relative to the first |
-|---|---:|---:|
+| Preset | Elapsed | Relative |
+| --- | ---: | ---: |
 | `_80MHz` | **1731 µs** | 1.00× |
 | `_160MHz` | **864 µs** | 2.00× |
 | `_240MHz` | **587 µs** | 2.95× |
 
-**1 : 2.00 : 2.95 ≈ 80 : 160 : 240.**
+`esp_hal::clock::cpu_clock()` still reports 240 MHz at all three — it reads the configuration tree, not the hardware, so the probe uses "the ratio of the same work at the three presets" as its evidence.
 
-Note: `esp_hal::clock::cpu_clock()` still reports 240 MHz at all three — it reads the configuration tree, not the hardware. So this probe takes the ratio of work-unit timings as its evidence, not that call.
+## Measured: the boot frequency does not affect the result
 
-## Measured: the boot frequency does not change the result
+esp-hal has two bias sets (about dbias 28 at 240, about 27 below it), so booting at 80 MHz and climbing to 240 is under-driven; the failure mode is a reset, not damage. **The probe boots at 80 MHz and the whole run matches a 240 MHz boot bit for bit** (1730/864/582 µs; switching to 80/160/240 takes 48/56, 2/3, 1/2 µs; 128 consecutive switches at 1–2 µs each), with no under-drive and no reset.
 
-The starting frequency looked like it might matter: esp-hal keeps two bias values (about dbias 28 for 240, 27 for below it), so climbing to 240 from an 80 MHz boot is *under-driven*. That is cheap to check — the failure mode is a reset, not damage.
+**The boundary**: the probe runs about 0.24 s. That proves "it does not fail", not "it is optimal" or long-run reliable.
 
-**The probe boots at 80 MHz (which is `chip_init()`'s default; the product entry now uses `chip_init_for_product()`, 240 MHz on the S3) and the whole run matches a 240 MHz boot digit for digit:**
+## Measured: switch cost and peripherals
 
-| Quantity | 240 MHz boot | 80 MHz boot |
-|---|---:|---:|
-| Work unit @80 | 1731 µs | **1730 µs** |
-| Work unit @160 | 864 µs | **864 µs** |
-| Work unit @240 | 587 µs | **582 µs** |
-| Switch to 80 (mean/worst) | 50 / 58 µs | **48 / 56 µs** |
-| Switch to 160 | 2 / 3 µs | **2 / 3 µs** |
-| Switch to 240 | 1 / 2 µs | **1 / 2 µs** |
-| 128 consecutive switches | 1–2 µs each | **1–2 µs each** |
-
-**No under-drive, no reset, the ratio still 1 : 2.00 : 2.97.**
-
-**The boundary**: the probe runs about 0.24 s. That establishes "it does not fail", not "it is optimal", and not long-run reliability — the repository already carries that caveat for 240 MHz.
-
-## Measured: what a switch costs
-
-| To | Mean | Worst |
-|---|---:|---:|
+| Switch to | Mean | Worst |
+| --- | ---: | ---: |
 | `_80MHz` | **50 µs** | 58 µs |
 | `_160MHz` | **2 µs** | 3 µs |
 | `_240MHz` | **1 µs** | 2 µs |
 
-The first is much dearer because it touches the register page for the first time. 128 consecutive switches hold at 1–2 µs each with **no accumulated drift**.
+The first is dearer because the register page is touched for the first time; 128 consecutive switches hold at 1–2 µs with **no accumulated drift**. The literature's "whole-chip DVFS can take 6 ms, with decision intervals ≥20 ms" is a figure for voltage scaling on large chips; this board is a two-bit register write, three orders of magnitude apart.
 
-Against the literature's "a whole-chip DVFS decision can take 6 ms, so keep decision points ≥20 ms apart" — **those figures are voltage scaling on large chips.** This board is two register writes, three orders of magnitude cheaper, and they do not transfer.
-
-## Measured: nothing outside the CPU moves
-
-Across a switch `Instant` advances **43–47 µs**, and a work unit measured immediately afterwards is correct (1715 / 867 / 586 µs). **The system timer is indifferent to the CPU frequency** — esp-hal's source says it is "only clocked by XTAL divided by 2 or 2.5".
-
-Clock domain ownership:
+Across a switch `Instant` advances 43–47 µs, and the work unit measured immediately afterwards is correct. Clock domains:
 
 | Peripheral | Clock domain | After a CPU-only switch |
-|---|---|---|
+| --- | --- | --- |
 | embassy tick (SYSTIMER) | XTAL/2 | unaffected |
-| I2S / I2C / SPI / TimerGroup | APB | APB unmoved → unaffected |
-| USB Serial/JTAG | separate | unaffected (240 MHz measured) |
+| I2S / I2C / SPI / TimerGroup | APB | APB unmoved |
+| USB Serial/JTAG | separate domain | unaffected (240 MHz measured) |
 
-**Nothing on the S3 hangs off the CPU clock.**
+**No peripheral on the S3 hangs off the CPU clock.**
 
-## Measured: nothing observable on the second core
+## Measured: no observable difference on the second core
 
-`ets_update_cpu_frequency_rom` documents itself as updating "on the current core only", so core 1's ROM timing is stale after a core 0 switch. Running the same work on both cores:
+`ets_update_cpu_frequency_rom` only acts on the current core, so core 1's ROM calibration is stale after a core 0 switch. The same work measured on each core: **core 0 585 µs / core 1 566 µs, a ratio of 1.03×**; 585 sits right on the 240 MHz single-core figure. **The stale ROM calibration produces no observable difference on this board** — but that is "one workload, one board", and code that depends on `ets_delay_us` being exact cannot assume both cores are right on the strength of it.
 
-**core 0 585 µs / core 1 566 µs, a ratio of 1.03×.**
+## Wired into the product
 
-585 µs sits on the 240 MHz single-core figure (582–587 µs), so both cores really are at 240 MHz and **the stale calibration produces no observable difference on this board**.
-
-That is one workload on one board. Code that depends on `ets_delay_us` being exact cannot assume both cores are right on the strength of it.
-
-## Wired into the product: the whole chain, run on hardware
-
-`ClockGovernor::apply` sits beside `demand::propose` in `render_loop`, resolves once per frame, and writes the register only when the answer changes. The decision is a type in `iot-core`; the mapping and the register write are the chip's.
-
-`IOT_DEMAND` gained a `speed=` term, so the whole chain can be walked by changing one build-time variable:
+`ClockGovernor::apply` sits beside `demand::propose` in `render_loop`, resolving once per frame and writing the register only when the result changes. The decision is an `iot-core` type; the mapping and the register write are the chip's. The `speed=` term in `IOT_DEMAND` lets the whole chain be changed with only a build-time variable:
 
 ```sh
 IOT_DEMAND="display=continuous,audio=continuous,speed=slow"
 ```
 
-**Measured, on the product firmware rather than a probe:**
+`[measured]` Product firmware: `[CLOCK] a page asked for Slow, but motion is running and needs Fast` + `running at _80MHz` — **an explicit setting is not arbitrated away, and the device it undercuts is named.**
 
-```
-[CLOCK] a page asked for Slow, but motion is running and needs Fast
-[CLOCK] running at _80MHz
-```
+The cost is in the same run: `@240` gives 49–50 repaints per 2 s / 48% / worst render 4 ms; `@80` gives 19–27 / 24% / 10 ms. **Downclocking does not manufacture idle; it spreads the same work over more wall clock** — and every frame has a deadline.
 
-**An explicit request is not arbitrated away, and the device it undercuts is named** — exactly the shape the design asks for.
-
-**What it costs, from the same run:**
-
-| | @240 MHz | @80 MHz |
-|---|---:|---:|
-| Repaints per 2 s | 49–50 | **19–27** |
-| Executor held | 48% | **24%** |
-| Worst render | 4 ms | **10 ms** |
-
-The same work at a third of the clock finishes a third to a half of the repaints. **Downclocking does not manufacture idle; it spreads the same work over more wall clock** — and every frame of this product has a deadline.
-
-## The table makes a choice for the first time
-
-With the device table refilled from measurement, `Auto` is no longer a constant:
+## The table really makes a choice for the first time
 
 | Devices running | Clock |
-|---|---|
+| --- | --- |
 | motion + audio + display (the default boot shape) | **240 MHz** |
 | **motion alone** | **80 MHz** |
 
-All three paths were checked on the product firmware: `Auto` fully loaded gives 240, `Auto` with only motion gives 80, and an explicit `speed=slow` forces 80 while naming the device it undercuts.
+All three paths were verified: `Auto` fully loaded gives 240, `Auto` with only motion gives 80, and an explicit `speed=slow` forces 80 with a warn. Where each row comes from:
 
-**Where each row comes from, and why one of them is worth saying separately:**
-
-| device | worst @240 | x3 | row |
-|---|---:|---:|---|
+| device | worst @240 | ×3 | row |
+| --- | ---: | ---: | --- |
 | Interaction (touch poll) | 3 ms | 9 ms | Slow |
 | Motion | 3 ms | 9 ms | **Slow** |
 | Audio (AEC tick) | 13.3 ms | 40 ms | Fast |
 | Camera (capture poll) | 8 ms | 24 ms | Fast |
 | Display (render) | 4 ms | 12 ms | Fast |
 
-**Motion is 3 ms at 240 and 3 ms at 80** — its cost is almost entirely I2C wait and does not scale with the clock, which makes it the only row downclocking does not touch.
+- **Motion is 3 ms at both 240 and 80**: its cost is almost entirely I2C wait and does not scale with the clock, making it the only row downclocking does not affect.
+- **Display is charged the 4 ms render, not the 16 ms panel write**: the 16 ms is wall time and does not change with frequency. Before chunking it really was a busy wait (the Audio page's 44 frames × 18.6 ms went into `[DISPLAY] held`), it simply does not scale; after chunking `longest chunk` is 1–2 ms, and after the move the whole span is off core 0.
+- The per-source worst cases were already there: `input.rs` reports `worst source: button 0 ms, touch 1-3 ms, motion 3 ms, capture 5-8 ms` every window.
 
-**Display is charged the 4 ms render, not the 16 ms panel write** — the 16 ms is wall time and does not stretch with a slower clock; only the 4 ms render follows it. It was never unrelated to core 0, though: before chunking it really was a busy wait (the Audio page put 44 frames × 18.6 ms = 819 ms into `[DISPLAY] held`), it simply does not scale, so multiplying it by 3 would still overcharge. After chunking `longest chunk` is 1-2 ms, and after the move the whole span leaves core 0 — what this table charges is now render alone.
+## The table cannot answer the whole loop's worst case
 
-**The per-source worst cases already existed**: `input.rs` reports `worst source: button 0 ms, touch 1-3 ms, motion 3 ms, capture 5-8 ms` every window. These figures are not a new probe; they are the product's own report being read.
+Per-source worst cases do not add up to one loop's worst case: `@240`'s slowest single source (capture poll) is 5–8 ms, while **the whole loop's worst is 10–13 ms**. More than one source comes due in a loop, so **rows that each qualify on their own need not qualify together**.
 
-## The question the table cannot answer: the whole loop's worst case
+**The whole loop's worst case is the binding constraint**, because the 30 ms bound is stated over a single hold: `@80` with every device on has a slowest single source of 20–21 ms and a **whole-loop worst of 25–26 ms** — 83% used, and any extra work busts the bound.
 
-Per-source worst cases do not add up to one loop's worst case. Two numbers the product already reports show that they do stack:
+One correction in passing: 13 ms @240 to 26 ms @80 is **2.0×**, not 3× — a portion does not scale with the clock. The table's "×3" is conservative and leans towards allowing slow. **Not measured**: which sources actually stack in one loop and by how much (`input.rs` reports only the whole loop's worst, with no per-source timestamps).
 
-| @240 MHz | |
-|---|---:|
-| Slowest single source (capture poll) | 5–8 ms |
-| **Worst single hold** | **10–13 ms** |
+## The table follows the chip
 
-More than one source comes due in a loop, so **rows that each qualify on their own need not qualify together.** `speed_for` answers "how fast does this device need", not "how long does one loop take" — two questions that do not meet.
-
-**The whole loop is the binding constraint**, because the 30 ms bound is stated over a single hold:
-
-| @80 MHz, every device on | |
-|---|---:|
-| Slowest single source | 20–21 ms |
-| **Worst single hold** | **25–26 ms** |
-| Bound | 30 ms |
-
-**83% of it.** Any additional work busts it.
-
-**One criterion corrected in passing**: 13 ms @240 to 26 ms @80 is **2.0×**, not 3×. Part of it does not scale with the clock (I2C wait). So the table's "x3" is a conservative over-estimate — the real ratio is smaller, which if anything favours running slow.
-
-**Not measured**: which sources actually coincide in one loop and by how much. `input.rs` reports the loop's worst without per-source timestamps, so this layer is still open.
-
-## The table follows the chip, and does not live in core
-
-Every row is a **worst hold in wall time, measured on that part**. The same deadline is a longer hold on a slower core and a shorter one on a faster, so **the numbers cannot live in a layer that cannot see the chip.**
-
-`speed_for` is therefore a trait, implemented per chip:
+Every row is a **worst hold measured on this board** (wall clock); the same deadline is a longer hold on a slower core, so **the numbers cannot live in a layer that cannot see the chip**. `speed_for` is a trait, implemented per chip:
 
 | Layer | Content |
-|---|---|
+| --- | --- |
 | `iot-core::demand` | `Speed` / `SpeedRequest` / `SpeedTable` / `ClockSink` / `resolve_speed` / `speed_shortfall` / `ClockGovernor` — mechanism, no numbers |
-| `iot-chip-esp` | one `Table` per chip, `Speed → CpuClock`, and the `Clock` that implements `ClockSink` |
-| `iot-app` | two log lines in `render_loop`. **No longer knows `CpuClock` exists** |
+| `iot-chip-esp` | one `Table` per chip, `Speed → CpuClock`, the `Clock` that implements `ClockSink` |
+| `iot-app` | two log lines in `render_loop`, **no longer knows `CpuClock` exists** |
 
-**The table comes off the sink rather than being passed beside it** — `ClockSink::Table` is an associated type. The two are one measurement: a row says how long a device holds **on that part**, so pairing one part's rows with another's `set_speed` computes a deadline for a chip that is not running. As an associated type, that pairing is a compile error rather than a runtime surprise.
+**The table comes off the sink** (`ClockSink::Table`, an associated type): a row says how long a device holds **on that chip**, so pairing one chip's table with another chip's `set_speed` computes a deadline for a chip that is not running. The associated type turns that pairing into a compile error.
 
-**The governor lives in core because that is a shape this repository already has** — `RenderController` is that shape (it now lives in `app::render`): equally stateful (it holds `last`), equally `&mut self`, acts only on a change, reaches its effect through something injected (a closure there, a `ClockSink` here), and returns whether anything moved (`bool` there, `Option<Applied>` here). **core allocates a `Box` too**, so "core only depends on libm" was never the reason to keep a stateful controller out of it — that is a fact about today, not a constraint.
+`Governor` lives in core, the same shape as `RenderController`: stateful, `&mut self`, acts only on change, effect injected, returns "did anything move". `&mut self` buys three things back: the tests split (a static would pack four assertions into one sequential walk), two `run()`s do not tread on each other, and core need not pull in `log` (`apply` returns a structured `Applied`). A clock switch costs a few microseconds per frame (0.25% of 20 ms); **the genuinely expensive thing is one serial line per frame** (2634 µs at 80 MHz), and the dedup is to save the log.
 
-**`&mut self` rather than a `static` buys three things back**:
+The two parts differ: S3 80/160/**240**, C6 80/**160** (that is its top). **Not one row of the C6's table has been measured**, and it is deliberately all `Fast` — **an unmeasured worst case on a chip is not a small one**. Handing the C6 the S3's three rows was wrong.
 
-- **The tests split.** As a global, "what it was last time" is shared across calls, so four independent assertions had to be packed into one sequential walk — the test said so itself: "split into tests, they would share it and pass or fail according to the order the runner picked". As `&mut self` they are four separate tests.
-- **Two `run`s no longer tread on each other.** A static is process-wide, so two devices in one process each answer for the other.
-- **`iot-core` does not need `log`.** `apply` returns a structured `Applied { asked, running, undercuts }`, leaving *what to report* to the layer that owns the output channel — the same split as `RenderController` not logging and `DiagnosticsSink` living in core while the reporting does not.
+`set_speed` returns **the speed actually reached**, not the one asked for: S3 `Fast → Fast`, C6 `Fast → Normal`, and `Clock` compares the two and reports "asked Fast, this part reached Normal" — no panic, no silence, no lie. **The `set_cpu_clock` off-path caveat does not hold on the C6**: esp-hal has no runtime clock-change interface on the C6, so `set_speed` merely accepts the request without moving the clock; that is written in a comment rather than hidden.
 
-Switching every frame would cost microseconds against a 20 ms frame (0.25%), so **the expensive thing is the serial line, not the switch**: a USB-serial write measured 2634 µs at 80 MHz against 48 µs for the switch it would announce. The dedup is there to save the log, not the CPU.
+This path does not need the board to test: `ClockGovernor::apply` takes its sink injected from the bin, and the host side passes a recording sink and asserts "is what was asked what it reached". The C6's downgrade is pinned on the host as `Some(Normal)`.
 
-**The two parts differ, so their answers differ:**
+## An existing defect in the way
 
-| | `CpuClock` presets | `Fast` means |
-|---|---|---|
-| S3 | 80 / 160 / **240** | 240 MHz |
-| C6 | 80 / **160** | 160 MHz (the top this part has) |
+The release build of `vanling` previously did not compile, and `check-s3` could not see it (`cargo check` runs no codegen), while `build-s3` / `image-s3` are `runInCI: false`. The symptom is the Xtensa backend aborting: `Cannot select: i32 = XtensaISD::PCREL_WRAPPER TargetConstantPool`, in `Board::new`, on `DMA_CH2::INFO`, a symbol holding interrupt handler pointers.
 
-**Not one row on the C6 has been measured**, and that is deliberate: **an unmeasured worst case on a chip is not a small one.** So it is all `Fast` — the top this part can reach — and whoever measures a device here fills its row and cites it.
-
-**Handing the C6 the S3's three numbers was wrong.** They are wall-clock holds measured on the S3 and mean nothing on the C6.
-
-**`set_speed` returns the speed actually reached, not the one asked for**, so a downgrade is a return value rather than a failure: `Fast → Fast` on the S3; `Fast → Normal` on the C6 (160 is its top). `iot-chip_esp::Clock` compares and reports "asked Fast, this part reached Normal". **No panic, no silence, no lie** — better than the `unimplemented!()` this started as, and better than moving nothing at all.
-
-**The `set_cpu_clock` out-of-support caveat does not hold on the C6**: esp-hal offers no runtime clock change there, so the C6's `set_speed` accepts the request and the clock does not move. That is stated rather than hidden — **a build relying on it should be visible.**
-
-**None of this needs the board to test**: `ClockGovernor::apply` takes its sink by injection (the same shape as `Board` and `SpeakerRunner`), so a host build can pass a recording sink and assert that what comes back is what the part reached. The C6's downgrade is pinned by `Some(Normal)` instead of `Some(Fast)` on the host.
-
-## An existing defect that was in the way
-
-The release build of `vanling` **did not compile**, and `check-s3` could not see it (`cargo check` runs no codegen) while `build-s3` and `image-s3` are both marked `runInCI: false`.
-
-rustc's Xtensa backend aborted with `Cannot select: i32 = XtensaISD::PCREL_WRAPPER TargetConstantPool`, in `Board::new`, on `DMA_CH2::INFO` — an associated constant holding interrupt handler pointers.
-
-**Ruled out**: not introduced here (a `git stash` reproduces it); not LTO (it fails without it too); not inlining depth generally (the same `#[inline(never)]` on `Board::new` does nothing).
-
-**What works is putting it on `new_dvp`** — keeping the DVP construction out of `Board::new`'s codegen keeps the constant out of it. The cost is one optimisation opportunity on a one-shot bring-up, unmeasured.
+Ruled out: not introduced here (a `git stash` reproduces it too), not LTO (it fails with it off), not inlining depth itself. What works is putting `#[inline(never)]` on `new_dvp`, keeping the DVP construction out of `Board::new`; the cost is one optimisation opportunity on a one-shot bring-up, unmeasured.
 
 ## Not measured, and deliberately not done
 
-- **Power.** The probe never lowers the bias, so it cannot report a real saving. That is a deliberate trade, not an oversight.
-- **APB frequency.** Explicitly out of scope — it would move I2S/I2C/SPI/TimerGroup and USB Serial/JTAG, and the failure mode is a bricked board.
-- **Light sleep.** esp-hal 1.2.2 has no such API, so there is no middle setting between "downclock" and "sleep".
-- **Continued validity across esp-hal upgrades.** This probe depends on `configure_cpu_clk_impl`'s current shape; if esp-hal changes its policy or seals a register, the probe changes with it.
-- **Long-run reliability.** The whole run is about 0.24 s. "Climbing to 240 from a slow boot does not fail" is measured; "it will not fail later" is not.
+- **Power**: the probe never lowers the bias, so it cannot measure a real saving. A deliberate trade.
+- **APB frequency**: explicitly not done; it would move I2S/I2C/SPI/TimerGroup and USB Serial/JTAG, and the failure mode is a bricked board.
+- **Light sleep**: esp-hal 1.2.2 has no such API.
+- **Continued validity across esp-hal upgrades**: depends on `configure_cpu_clk_impl`'s current shape.
+- **Long-run reliability**: the whole run is about 0.24 s.
 
-## Four ways the probe got itself wrong first
+## Four pits the probe itself fell into
 
-**① LTO deleted the work loop outright.** The first run reported `21 / 20 / 21 µs` at all three presets — that was the cost of two clock reads and no arithmetic. This repository's `architecture.md` already records "LTO optimizes the probe's timing brackets away, so `process` carries `#[inline(never)]`"; the same trap twice. Fixed with `#[inline(never)]` and `core::hint::black_box`.
+1. **LTO deleted the work loop**: all three presets reported 21/20/21 µs, which was the cost of two clock reads. Fixed with `#[inline(never)]` + `black_box`.
+2. **The second-core read was ordered backwards**: it read core 1 inside `measure()`, while the handshake came after, and got `u64::MAX`. Changed to: switching done → signal → read locally → wait for the peer.
+3. **The log went inside the timed function**: the `log::info!` in `switch()` was wrapped by `cost()`, so a switch at 80 MHz read as 2634 µs against a real 48 µs. The log moved to the callers.
+4. **Both cores measured at once and slowed each other down**: signalling before reading locally put core 1's startup on the same memory as `local_reading()`, so both readings landed in the 160 MHz range (861/830 µs) while the chip was at 240. Reading locally first gives 585/566 µs.
 
-**② The second-core read was ordered backwards.** The first version read core 1's value inside `measure()` while the handshake happened after it, and got `u64::MAX`. Now: core 0 finishes all switching → signals → reads its own value → waits for the peer's → prints the ratio.
+③ and ④ share a feature: **both produced numbers that looked normal**, with nothing failing; what caught them was "the ratio is wrong" and "the absolute values landed in the wrong band".
 
-**③ The log went inside the timed function.** To make a brownout diagnosable, `switch()` grew a `log::info!` — and `cost()` times a region that contains it. At 80 MHz a switch then read as **2634 µs**, fifty times the real 48 µs. **`switch()`'s own signature had no way to admit that.** The log moved to the callers.
+## Related
 
-**④ Both cores measured at once and slowed each other down.** Signalling before reading core 0's local value put core 1's executor startup on the same memory — **both readings landed in the 160 MHz range (861 / 830 µs) while the chip was at 240.** The ratio survives that; the absolute figures do not. Reading locally first gives **585 / 566 µs (1.03×)**, with 585 sitting exactly on the 240 MHz single-core work unit.
-
-③④ share a feature worth recording: **both produced numbers that looked entirely normal**, with nothing failing. What caught them was the ratio being wrong and the absolute values landing in the wrong band — not any assertion.
-
-## Related records
-
-- [The AEC's CPU budget](@/records/iot/aec.md) — 240 MHz is forced from the AEC side: at 80 MHz the delay search alone busts the 30 ms bound
-- [Clock and probe methodology](@/records/iot/_index.md) — where "measure the clock before talking about anything else" came from
+- [The AEC's CPU budget](@/records/iot/aec.en.md) — 240 MHz is forced from the AEC side: at 80 MHz the delay search alone busts the 30 ms bound.

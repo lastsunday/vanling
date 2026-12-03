@@ -2,8 +2,8 @@
 title = "Architecture"
 weight = 10
 [extra]
-source_file_hash = "dfb6763169169ada8e53525581b55db75b9323ea"
-translated_at = "2026-12-03T13:47:07Z"
+source_file_hash = "e26fce9ab4bc4b13c362aebc9f47c1be3e309907"
+translated_at = "2026-12-03T15:04:38Z"
 +++
 
 # Architecture
@@ -342,7 +342,7 @@ Each system holds the handle for its own boundary, and the composition root hand
 
 **Handles flow down from the entry; nothing reaches back up a module path.** The composition root holds one `static RUNTIME: Runtime` (`runtime/mod.rs`) with every piece of storage more than one layer needs: intent ring, capture window, the network and playback queues, the feed wake and `Readiness`. What travels down is always a specific handle or one coherent companion value — never the whole `Runtime`: `Io` is the bundle the driver half carries across cores, and the network worker gets `NetCtx { bus, network, readiness, heap_free }` (only the composition point knows the readiness flag and the heap reading). The intent ring counts what it refused (`IntentBus::dropped_count()`), so that number has no second handle. A signature is therefore its own list of inputs, and a test can build its own instead of competing for a global singleton.
 
-A companion value is produced only at a boundary: the composition root (`Wiring`, `NetCtx`), the board layer (`ScreenContext`), the start of a task or session (`BootFacts`). The coordinator, the renderers, the pages and the state never assemble one on the spot — that is the shape of the deleted `Frame`. The criterion and its two fences are in `records/iot/layering.md`.
+A companion value is produced only at a boundary: the composition root (`Wiring`, `NetCtx`), the board layer (`ScreenContext`), the start of a task or session (`BootFacts`). The coordinator, the renderers, the pages and the state never assemble one on the spot — that is the shape of the deleted `Frame`. The criterion and its two fences are in "When a companion value is legal" in `records/iot/widgets.md`.
 
 `Playback`, `Network` and `CaptureWindow` own their channels (`const fn new()`), rather than being "a static channel plus a handle pointing at it": a cross-core lock appears only where it is genuinely needed, so `LinkWatch`'s last report and unsent MAC live on the task's own stack in a plain `Cell`.
 
