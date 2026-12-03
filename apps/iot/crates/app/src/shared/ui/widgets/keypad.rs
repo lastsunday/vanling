@@ -5,6 +5,7 @@ use iot_core::ui::panel::LINE;
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
+use crate::shared::ui::controller::{Controller, EventResult};
 use crate::shared::ui::input::tap;
 use crate::shared::ui::role;
 use crate::shared::ui::tag::Slot;
@@ -16,6 +17,31 @@ pub const KEYS: [&[u8; 3]; 4] = [b"123", b"456", b"789", b"*0#"];
 
 /// The pad's slot in the laid-out declaration.
 pub const TAG: u16 = Slot::Keypad as u16;
+
+/// The cell the last press landed on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KeypadState {
+    key: Option<u8>,
+}
+
+impl KeypadState {
+    pub const fn key(&self) -> Option<u8> {
+        self.key
+    }
+}
+
+impl Controller for KeypadState {
+    fn handle_event(&mut self, intent: &GestureIntent) -> EventResult {
+        if let GestureIntent::Pad { tag, cell } = *intent
+            && tag == TAG
+        {
+            self.key = Some(cell);
+            EventResult::Handled
+        } else {
+            EventResult::Ignored
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Keypad {

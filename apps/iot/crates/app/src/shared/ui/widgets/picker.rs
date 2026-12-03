@@ -286,8 +286,6 @@ pub struct Dialog {
     month: MonthDay,
     time: TimeState,
     grab: Option<Grab>,
-    /// What OK settled, waiting for the page to pull it on the same event.
-    pending_commit: Option<Commit>,
 }
 
 impl Dialog {
@@ -307,7 +305,6 @@ impl Dialog {
             month: MonthDay { year, month, day },
             time: TimeState::new(hour, minute, second, 3),
             grab: None,
-            pending_commit: None,
         }
     }
 
@@ -356,12 +353,6 @@ impl Dialog {
     pub fn cancel(&mut self) {
         self.grab = None;
         self.open = PickerOpen::None;
-        self.pending_commit = None;
-    }
-
-    /// Takes what OK left for the page; the page pulls it once per commit.
-    pub fn take_commit(&mut self) -> Option<Commit> {
-        self.pending_commit.take()
     }
 
     /// Closes the dialog and answers what OK writes back.
@@ -482,11 +473,9 @@ impl Dialog {
         true
     }
 
-    /// The dialog's own buttons, by their tags; answers whether the tag was the dialog's.
+    /// The dialog's own navigation, by its tags; the answers fall through to the page.
     fn apply(&mut self, tag: u16, value: u16) -> bool {
         match tag {
-            OK => self.pending_commit = self.commit(),
-            CANCEL => self.cancel(),
             PREV => self.turn(-1),
             NEXT => self.turn(1),
             DAY => self.pick_day(value as u8),

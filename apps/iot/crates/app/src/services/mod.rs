@@ -42,7 +42,7 @@ use crate::shared::ui::scroll::Scroll;
 use crate::shared::ui::target::Target;
 use iot_core::drivers::input::{ButtonEvent, InputEvent};
 use iot_core::light::Rgb;
-use iot_core::ui::{Rect, Ui};
+use iot_core::ui::Ui;
 
 use self::advanced::AdvancedPage;
 use self::attitude::AttitudePage;
@@ -153,8 +153,8 @@ pub trait LocalPage: Service {
     fn tick(&mut self, _step_ms: u16) {}
 }
 
-/// The scroll-free half of a scrolling page: its picture and what it makes of the intent the
-/// scroll box hands back. [`ScrollPage`] owns the box; this owns the rest.
+/// The scroll-free half of a scrolling page: its picture and the actions the scroll box leaves
+/// it. [`ScrollPage`] owns the box; this owns the rest.
 pub trait PageBody {
     /// The page's picture, declared from the frame snapshot.
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>)
@@ -170,57 +170,35 @@ pub trait PageBody {
         gesture::claim(input, target)
     }
 
-    /// The page's own controls, in the order they get the first word. A page with none uses
-    /// the default empty controller.
+    /// The page's own controls, in the order they get the first word.
     #[allow(clippy::unused_unit)] // `()` is itself the controller a page with no controls returns.
     fn controllers(&mut self) -> impl Controller + '_ {
         ()
     }
 
-    /// What the page makes of the intent the scroll box left it. A control that handles it
-    /// stops the page; otherwise a tap falls back to [`Self::handle_tap`] and every other
-    /// gesture to [`Self::handle_other`]. [`Self::settle`] runs either way.
+    /// A control action reaches the page only when no controller claimed it.
     fn handle_event(
         &mut self,
         intent: GestureIntent,
         state: &DeviceState,
     ) -> Option<BusinessIntent> {
         if self.controllers().handle_event(&intent).is_handled() {
-            return self.settle();
+            return None;
         }
-        let answer = match intent {
-            GestureIntent::Tap {
-                tag, value, rect, ..
-            } => self.handle_tap(tag, value, rect, state),
-            other => self.handle_other(other, state),
-        };
-        let settled = self.settle();
-        answer.or(settled)
+        match intent {
+            GestureIntent::Tap { tag, value, .. } => self.on_action(tag, value, state),
+            _ => None,
+        }
     }
 
-    /// A tap no control took: the page's own tags, by their wire code. `rect` is the control's
-    /// box in the frame the finger touched.
-    fn handle_tap(
+    /// A control action no controller took: its tag and wire value. Every control output the
+    /// page must turn into a record or a business intent arrives here.
+    fn on_action(
         &mut self,
         _tag: u16,
         _value: u16,
-        _rect: Rect,
         _state: &DeviceState,
     ) -> Option<BusinessIntent> {
-        None
-    }
-
-    /// A gesture no control took and that is not a tap: the page's own slide, drag or key.
-    fn handle_other(
-        &mut self,
-        _intent: GestureIntent,
-        _state: &DeviceState,
-    ) -> Option<BusinessIntent> {
-        None
-    }
-
-    /// What the page owes once the event has settled, even when a control took it.
-    fn settle(&mut self) -> Option<BusinessIntent> {
         None
     }
 

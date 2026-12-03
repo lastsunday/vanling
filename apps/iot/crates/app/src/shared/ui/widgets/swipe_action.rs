@@ -3,6 +3,8 @@
 use iot_core::ui::panel::TOUCH_MIN;
 use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::intent::GestureIntent;
+use crate::shared::ui::controller::{Controller, EventResult};
 use crate::shared::ui::theme::Theme;
 
 use super::paint;
@@ -84,11 +86,20 @@ impl Widget for SwipeRow<'static> {
 /// How far a row has slid left to uncover its action, and which row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Reveal {
+    tag: u16,
     row: Option<u16>,
     offset: i16,
 }
 
 impl Reveal {
+    pub const fn new(tag: u16) -> Self {
+        Self {
+            tag,
+            row: None,
+            offset: 0,
+        }
+    }
+
     pub const fn offset(&self) -> i16 {
         self.offset
     }
@@ -130,6 +141,27 @@ impl Reveal {
     pub fn close(&mut self) {
         self.row = None;
         self.offset = 0;
+    }
+}
+
+impl Controller for Reveal {
+    fn handle_event(&mut self, intent: &GestureIntent) -> EventResult {
+        match *intent {
+            GestureIntent::Slide { tag, dx, .. } if tag == self.tag => {
+                self.drag(None, -dx);
+                EventResult::Handled
+            }
+            GestureIntent::SlideEnd { tag, dx, .. } if tag == self.tag => {
+                let offset = if dx <= -REVEAL_MAX / 2 { REVEAL_MAX } else { 0 };
+                self.drag(None, offset);
+                EventResult::Handled
+            }
+            _ => EventResult::Ignored,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.close();
     }
 }
 

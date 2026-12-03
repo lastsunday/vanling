@@ -2,6 +2,8 @@
 
 use iot_core::ui::{NodeId, Rect, Style, Ui, Widget};
 
+use crate::shared::intent::GestureIntent;
+use crate::shared::ui::controller::{Controller, EventResult};
 use crate::shared::ui::state::State;
 use crate::shared::ui::theme::Theme;
 
@@ -13,6 +15,36 @@ pub fn pct_at(track: Rect, x: i32) -> u8 {
     let travel = (track.w - i32::from(KNOB)).max(1);
     let local = (x - track.x - i32::from(KNOB) / 2).clamp(0, travel);
     u8::try_from(local * 100 / travel).unwrap_or(100)
+}
+
+/// The value a finger slid into the track, and the tag that track answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SliderState {
+    value: u8,
+    tag: u16,
+}
+
+impl SliderState {
+    pub const fn new(value: u8, tag: u16) -> Self {
+        Self { value, tag }
+    }
+
+    pub const fn value(&self) -> u8 {
+        self.value
+    }
+}
+
+impl Controller for SliderState {
+    fn handle_event(&mut self, intent: &GestureIntent) -> EventResult {
+        if let GestureIntent::Slide { tag, x, rect, .. } = *intent
+            && tag == self.tag
+        {
+            self.value = pct_at(rect, i32::from(x));
+            EventResult::Handled
+        } else {
+            EventResult::Ignored
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -21,7 +21,7 @@ Flutter 的组件树每行一个 Widget，这里不行：`Ui` 在栈上，一帧
 
 判据是“行数是否随数据增长”。固定几行用 Widget；一到 N 行用 Cell。Cell 的 API 仍照 Flutter 的槽位设计（`ListTile` 的 `leading`/`title`/`subtitle`/`trailing`），只是落墨在 `Canvas`。
 
-Controller 是第三种：它只知道自己那块盒子、手指和视图值（`wheel::Wheel`、`color_picker::Touch`、`feed::Host`、`picker::Dialog`、`PagerState` / `CarouselState` / `ReorderState<N>` / `keyboard::Field<N>`），不读 `DeviceState`、不拿页面记录、不声明别人的版式。几何随意图进来：`GestureIntent` 的 `Tap` / `Press` / `Slide` / `SlideEnd` / `Drag` 带 `rect`，`Wheel` / `WheelEnd` / `Key` / `Pad` 带 `tag`；controller 在 `handle_event` 里认领自己的事件并回 `EventResult::{Handled, Ignored}`，页面只实现 `controllers()` 把它们按顺序组合，`tick` 与 `on_leave` 的默认转发已经替页面调用 `tick` / `reset`。放哪由“需要知道什么”决定：
+Controller 是第三种：它只知道自己那块盒子、手指和视图值（`wheel::Wheel`、`color_picker::Touch`、`feed::Host`、`picker::Dialog`、`PagerState` / `CarouselState` / `ReorderState<N>` / `keyboard::Field<N>` / `slider::SliderState` / `keypad::KeypadState` / `overlay::State`），不读 `DeviceState`、不拿页面记录、不声明别人的版式。几何随意图进来：`GestureIntent` 的 `Tap` / `Press` / `Slide` / `SlideEnd` / `Drag` 带 `rect`，`Wheel` / `WheelEnd` / `Key` / `Pad` 带 `tag`；controller 在 `handle_event` 里认领自己的事件并回 `EventResult::{Handled, Ignored}`，页面只实现 `controllers()` 把它们按顺序组合，`tick` 与 `on_leave` 的默认转发已经替页面调用 `tick` / `reset`。放哪由“需要知道什么”决定：
 
 | 它需要知道 | 去处 |
 | --- | --- |
@@ -84,7 +84,7 @@ Controller 是第三种：它只知道自己那块盒子、手指和视图值（
 
 状态层用半透明覆盖：`Color::rgba(..., 0x40)` 交给 `Canvas` 做 source-over，不引入主题引擎。
 
-不做双向绑定（Slint/QML 的 `<=>`）。Flutter 的 `TextEditingController` 也是 controller 加重建，不是绑定；这里快照是 `Copy`、`view` 是纯函数，加监听器会把“重绘由快照 diff 决定”变成“谁 notify 谁重绘”。需要编辑态的地方用 controller：`ui::scroll::ScrollState`、`ui::keyboard::{Text, Field}`、`widgets::{PagerState, CarouselState, ReorderState, Reveal}`；其中 `PagerState` / `CarouselState` / `ReorderState` / `keyboard::Field` 实现 `Controller`，页面的 `controllers()` 直接收它们。
+不做双向绑定（Slint/QML 的 `<=>`）。Flutter 的 `TextEditingController` 也是 controller 加重建，不是绑定；这里快照是 `Copy`、`view` 是纯函数，加监听器会把“重绘由快照 diff 决定”变成“谁 notify 谁重绘”。需要编辑态的地方用 controller：`ui::scroll::ScrollState`、`ui::keyboard::{Text, Field}`、`widgets::{PagerState, CarouselState, ReorderState, Reveal, slider::SliderState, keypad::KeypadState}`；`widgets` 这几项都实现 `Controller`，页面的 `controllers()` 直接收它们。
 
 ## 主题与调色板
 
@@ -455,7 +455,7 @@ tag 编号分两处：页面自己的控件用 fieldless `#[repr(u16)] enum Acti
 
 ### PageBody 的处理顺序
 
-一帧的手势只走一条链：`PageBody::claim` 沿命中链给出 `GestureIntent`，滚动宿主先拿走自己那份，剩下的交给 `handle_event`。默认顺序固定：先问 `controllers()`，任一 `Handled` 就只跑 `settle()`；否则 `Tap` 走 `handle_tap(tag, value, rect, state)`，其余走 `handle_other(intent, state)`，最后无论谁答都跑 `settle()`。页面因此只写自己真正的缺口：`advanced` / `records` / `widgets` / `extended` 只留 `controllers()` 加一个 `handle_tap`，`data` 把揭示动画留在 `handle_other` 并用 `rect` 定菜单锚点，`planner` 把弹窗提交放在 `settle`。`on_leave` 的默认实现就是 `controllers().reset()`，焦点、拖动与提起行不再由页面逐个清。
+一帧的手势只走一条链：`PageBody::claim` 沿命中链给出 `GestureIntent`，滚动宿主先拿走自己那份，剩下的交给 `handle_event`。默认顺序只有两步：先问 `controllers()`，任一 `Handled` 就到此为止；没被认领的 `Tap` 才落到 `on_action(tag, value, state)`，其余手势到页面即止。`on_action` 是页面唯一的事件入口：滑轨、键格、揭示动画、浮层开合与弹窗导航都由控制器收掉，只有需要页面改记录或给业务意图的 tag 才到这里。浮层共用 `shared/ui/overlay::State`（trigger / dismiss tag、open、anchor）：触发控件的 `rect.bottom()` 直接成为锚点，页面不再拿 `rect`。`on_leave` 的默认实现是 `controllers().reset()`。
 
 - 顺序只写一遍：`services/gesture.rs` 的 `claim` 沿 `Target::path` 从最上层往下取第一个带 tag 的命中，按节点上的角色换成 `GestureIntent`；页面没认领的输入才落到 `Scroll::feed`，被控件捕获的手指不落到滚动，所以拖动中的抬手不会同时被当成滚动。`GestureIntent` 不出页：每个页面都在 `claim`/`handle_event` 里直接消费（推进控件、解 tag、仲裁），示例页随后 `apply` 为空。浮层的开合只看节点上的 `.z_index()` 与 tag，页面不再列来源，也不实现统一 trait。
 - Widget：可点的组件带 `Style::tag`（横向拖动能力再加 `Style::slide()`），几何由框架的 `Layout` 发布，`layout.hit(x, y)` 得意图编号与能力、`layout.at(x, y)` 只要编号。

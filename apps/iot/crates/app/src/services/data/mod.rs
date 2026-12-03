@@ -4,18 +4,20 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Rect, Ui};
+use iot_core::ui::Ui;
 
 use crate::shared::i18n::{Lang, Msg};
-use crate::shared::intent::{BusinessIntent, GestureIntent};
+use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{DataSnapshot, FrameSnapshot, PageSnapshot};
+use crate::shared::ui::controller::Controller;
+use crate::shared::ui::overlay;
 use crate::shared::ui::tag::Tag;
 use crate::shared::ui::theme::ButtonKind;
 use crate::shared::ui::widgets::{
-    Button, Chart, Dialog, EmptyState, EmptyTone, Gauge, PopupMenu, REVEAL_MAX, Reveal, Sheet,
-    SwipeRow, Table, chart, dialog, gauge, popup_menu, sheet, table,
+    Button, Chart, Dialog, EmptyState, EmptyTone, Gauge, PopupMenu, Reveal, Sheet, SwipeRow, Table,
+    chart, dialog, gauge, popup_menu, sheet, table,
 };
 
 use super::PageBody;
@@ -78,9 +80,10 @@ const ROWS: [[&[u8]; 3]; 4] = [
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataBody {
-    /// The trigger's bottom edge in panel pixels, taken when the menu opens.
-    anchor: i16,
     reveal: Reveal,
+    menu: overlay::State,
+    sheet: overlay::State,
+    dialog: overlay::State,
     view: DataSnapshot,
 }
 
@@ -89,8 +92,10 @@ pub type DataPage = crate::services::ScrollPage<DataBody, 1>;
 impl Default for DataBody {
     fn default() -> Self {
         Self {
-            anchor: 0,
-            reveal: Reveal::default(),
+            reveal: Reveal::new(Action::Swipe.tag()),
+            menu: overlay::State::new(Action::MenuOpen.tag(), Action::Dismiss.tag()),
+            sheet: overlay::State::new(Action::SheetOpen.tag(), Action::Dismiss.tag()),
+            dialog: overlay::State::new(Action::DialogOpen.tag(), dialog::CANCEL),
             view: DataSnapshot {
                 gauge: BARS[0],
                 ..DataSnapshot::default()
@@ -103,14 +108,12 @@ impl DataBody {
     fn snapshot(&self) -> DataSnapshot {
         DataSnapshot {
             reveal: self.reveal.offset(),
-            menu_anchor: self.menu_anchor(),
+            dialog: self.dialog.open(),
+            menu_open: self.menu.open(),
+            sheet_open: self.sheet.open(),
+            menu_anchor: self.menu.anchor(),
             ..self.view
         }
-    }
-
-    /// The trigger's bottom edge in panel pixels, so the menu hangs under it.
-    fn menu_anchor(&self) -> i16 {
-        self.anchor
     }
 
     fn tap(&mut self, tag: u16, value: u16) {
@@ -132,13 +135,13 @@ impl DataBody {
             }
             popup_menu::ITEM => {
                 self.view.menu = u8::try_from(value).unwrap_or(0);
-                self.view.menu_open = false;
+                self.menu.close();
             }
             sheet::ROW => {
                 self.view.sheet = u8::try_from(value).unwrap_or(0);
-                self.view.sheet_open = false;
+                self.sheet.close();
             }
-            dialog::OK | dialog::CANCEL => self.close_overlays(),
+            dialog::OK | dialog::CANCEL => self.dialog.close(),
             _ => {
                 if let Some(action) = Action::from_tag(tag) {
                     self.tap_action(action);
@@ -151,50 +154,26 @@ impl DataBody {
         match action {
             Action::Swipe => self.reveal.toggle(),
             Action::Empty => self.view.empty_error = !self.view.empty_error,
-            Action::DialogOpen => self.view.dialog = true,
-            Action::MenuOpen => self.view.menu_open = true,
-            Action::SheetOpen => self.view.sheet_open = true,
-            Action::Dismiss => self.close_overlays(),
+            // The trigger and dismiss tags belong to the overlay states.
+            Action::DialogOpen | Action::MenuOpen | Action::SheetOpen | Action::Dismiss => {}
             // The card tags are hit targets only: `fresh` turns the point into an item.
             Action::MenuCard | Action::SheetCard | Action::DialogCard => {}
         }
     }
-
-    fn close_overlays(&mut self) {
-        self.view.dialog = false;
-        self.view.menu_open = false;
-        self.view.sheet_open = false;
-    }
 }
 
 impl PageBody for DataBody {
-    fn handle_tap(
-        &mut self,
-        tag: u16,
-        value: u16,
-        rect: Rect,
-        _state: &DeviceState,
-    ) -> Option<BusinessIntent> {
-        if tag == Action::MenuOpen.tag() {
-            self.anchor = i16::try_from(rect.bottom()).unwrap_or(0);
-        }
-        self.tap(tag, value);
-        None
+    fn controllers(&mut self) -> impl Controller + '_ {
+        (
+            &mut self.reveal,
+            &mut self.menu,
+            &mut self.sheet,
+            &mut self.dialog,
+        )
     }
 
-    fn handle_other(
-        &mut self,
-        intent: GestureIntent,
-        _state: &DeviceState,
-    ) -> Option<BusinessIntent> {
-        match intent {
-            GestureIntent::Slide { dx, .. } => self.reveal.drag(None, -dx),
-            GestureIntent::SlideEnd { dx, .. } => {
-                let offset = if dx <= -REVEAL_MAX / 2 { REVEAL_MAX } else { 0 };
-                self.reveal.drag(None, offset);
-            }
-            _ => {}
-        }
+    fn on_action(&mut self, tag: u16, value: u16, _state: &DeviceState) -> Option<BusinessIntent> {
+        self.tap(tag, value);
         None
     }
 
@@ -204,10 +183,6 @@ impl PageBody for DataBody {
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         declare(snapshot, ui);
-    }
-
-    fn on_leave(&mut self) {
-        self.close_overlays();
     }
 }
 

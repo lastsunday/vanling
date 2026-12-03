@@ -1,6 +1,6 @@
 +++
 title = "高级组件与 Feed"
-description = "25 个高级组件、一条 Feed 与六个画廊已落地：host 730 条测试、38 行黄金图，S3 主栈 91,960 B（峰值 38,152 B），镜像 1,962,288 / 1,764,576 B 并已烧进两块板。"
+description = "25 个高级组件、一条 Feed 与六个画廊已落地：host 733 条测试、38 行黄金图，S3 主栈 91,960 B（峰值 38,152 B），镜像 1,962,544 / 1,764,688 B 并已烧进两块板。"
 weight = 70
 sort_by = "weight"
 +++
@@ -589,3 +589,24 @@ C6 的 `iot:flash` 自带 `--monitor`，无 TTY 时会在镜像写完后以 `Fai
 | 镜像 | S3 **1,962,288 / 6,291,456 B**（31.19%）；C6 **1,764,576 / 6,291,456 B**（28.05%） |
 | S3 主栈 | 与同一 HEAD 的 `git stash -u` 基线逐字节同址：`_stack_end_cpu0 0x3fcd2fd8`、`_stack_start_cpu0 0x3fce9710` = **91,960 B**，扣掉 57,344 B 底座余 **34,616 B**；本轮静态量 **0 B**，串口 `stack peak 38152 B of 91960 B` |
 | 烧录 | S3 `/dev/cu.usbmodem1442301`（watchdog reset）与 C6 `/dev/cu.usbmodem14201`（hard reset）各烧一次；两边串口都印 `this boot is healthy`，启动页 S3 `Menu`、C6 `Headless` |
+
+## 页面只留一个事件钩子：`on_action` 与共享浮层状态（2026-12-03）
+
+- **问题**：上一轮把控件手势收进 `Controller`，但页面仍有三处事件缺口：`handle_tap` 收 Tap、`handle_other` 收其余手势、`settle` 收控制器之后的提交。`data` 还要自己存菜单锚点、逐个关浮层、在 `on_leave` 里再关一次；`planner` 的 OK/CANCEL 在 `picker` 里被吞成 `pending_commit`，页面靠 `take_commit` 回拉；滑块、键格与揭示动画的非 Tap 手势仍由页面解释。
+- **规则**：页面的事件入口只剩 `on_action(tag, value, state) -> Option<BusinessIntent>`。`PageBody::handle_event` 只做两步：先问 `controllers()`，任一 `Handled` 即止；没被认领的 `Tap` 才到 `on_action`，其余手势到页面即止。`handle_other` 与 `settle` 删除。浮层共用 `overlay::State`（trigger / dismiss tag、open、anchor）：触发控件的 `rect.bottom()` 直接成为锚点，`dismiss` 只在 `open` 时认领，避免第一个关闭的浮层抢走共用 tag。`slider::SliderState`、`keypad::KeypadState`、`swipe_action::Reveal` 实现 `Controller`。
+- **页面**：`widgets` / `extended` 各加一个状态控制器并只发布它的值；`data` 换成三个 `overlay::State` 加 `Reveal`，删掉 `anchor` 字段、`close_overlays` 与 `on_leave`；`planner` 在 `on_action` 里处理 `picker::OK` / `CANCEL`，自己调 `commit()` / `cancel()`；`menu` / `records` / `advanced` 只改名并去掉 `Rect` 参数。
+- **Picker**：删 `pending_commit` / `take_commit`，`apply` 只留 PREV / NEXT / DAY，OK 与 CANCEL 作为普通 Tap 到页面，写记录仍只发生在页面。
+- **不变**：没有宏，没有新抽象层；38 行黄金图与两条 `Planner` 指纹未重录；`list` 与 `lighting` 仍留在 `PageBody` 外。
+
+### 实测（2026-12-03）
+
+| 项 | 结果 |
+| --- | --- |
+| host 测试 | `cargo test -p iot-app --lib --no-default-features --features host`：**733 passed**，0 failed |
+| 工具测试 | `cargo test -p iot-tool --no-default-features`：**58 passed**（`module_boundaries` **44**、`page_table` **4**、其余 10） |
+| 格式 / lint | `cargo fmt --check`（根与 `apps/iot`）无输出；`cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` 通过 |
+| 目标检查 | `moon run iot:check-host` / `check-c6` / `check-s3` 全部通过 |
+| 黄金图 | 未重录：38 行像素与两条 `Planner` 指纹不变 |
+| 镜像 | S3 **1,962,544 / 6,291,456 B**（31.19%）；C6 **1,764,688 / 6,291,456 B**（28.05%） |
+| S3 主栈 | `_stack_end_cpu0 0x3fcd2fd8`、`_stack_start_cpu0 0x3fce9710` = **91,960 B**，扣掉 57,344 B 底座余 **34,616 B**；串口 `stack peak 38152 B of 91960 B` |
+| 烧录 | S3 `/dev/cu.usbmodem1442301`（watchdog reset，`iot:flash-s3`）与 C6 `/dev/cu.usbmodem14201`（`espflash write-bin` 写 merged.bin 到 `0x0`，hard reset）各烧一次；两边串口都印 `this boot is healthy`，启动页 S3 `Menu`、C6 `Headless` |

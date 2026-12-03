@@ -4,10 +4,10 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Rect, Style, Ui};
+use iot_core::ui::{Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
-use crate::shared::intent::{BusinessIntent, GestureIntent};
+use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, WidgetsSnapshot};
@@ -117,6 +117,7 @@ impl Tag for WidgetsAction {
 pub struct WidgetsBody {
     view: WidgetsSnapshot,
     field: keyboard::Field<FIELD_BYTES>,
+    slider: slider::SliderState,
     spin_ms: u16,
 }
 
@@ -125,11 +126,9 @@ pub type WidgetsPage = crate::services::ScrollPage<WidgetsBody, 1>;
 impl Default for WidgetsBody {
     fn default() -> Self {
         Self {
-            view: WidgetsSnapshot {
-                slider: 60,
-                ..WidgetsSnapshot::default()
-            },
+            view: WidgetsSnapshot::default(),
             field: keyboard::Field::default(),
+            slider: slider::SliderState::new(60, WidgetsAction::Slider.tag()),
             spin_ms: 0,
         }
     }
@@ -160,31 +159,12 @@ impl WidgetsBody {
 
 impl PageBody for WidgetsBody {
     fn controllers(&mut self) -> impl Controller + '_ {
-        &mut self.field
+        (&mut self.field, &mut self.slider)
     }
 
-    fn handle_tap(
-        &mut self,
-        tag: u16,
-        _value: u16,
-        _rect: Rect,
-        _state: &DeviceState,
-    ) -> Option<BusinessIntent> {
+    fn on_action(&mut self, tag: u16, _value: u16, _state: &DeviceState) -> Option<BusinessIntent> {
         if let Some(action) = WidgetsAction::from_tag(tag) {
             self.toggle(action);
-        }
-        None
-    }
-
-    fn handle_other(
-        &mut self,
-        intent: GestureIntent,
-        _state: &DeviceState,
-    ) -> Option<BusinessIntent> {
-        if let GestureIntent::Slide { tag, x, rect, .. } = intent
-            && tag == WidgetsAction::Slider.tag()
-        {
-            self.view.slider = slider::pct_at(rect, i32::from(x));
         }
         None
     }
@@ -193,6 +173,7 @@ impl PageBody for WidgetsBody {
         pages.widgets = WidgetsSnapshot {
             focus: self.field.focused(),
             text: self.field.text(),
+            slider: self.slider.value(),
             ..self.view
         };
     }

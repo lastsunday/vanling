@@ -112,7 +112,7 @@ fn a_tap_right_after_a_slide_reaches_the_control_it_lands_on() {
             u64::from(step) * 10,
         );
     }
-    assert!(page.view.slider > 0, "the finger slid the slider");
+    assert!(page.slider.value() > 0, "the finger slid the slider");
 
     // Lift, then land on the chip inside the window a release is still confirmed in.
     drive_raw(&mut continuity, &mut gestures, &mut page, &[], 60);
@@ -318,9 +318,9 @@ fn a_slider_follows_the_finger() {
         })
     };
     send(&mut page, drag(rect.x));
-    assert_eq!(page.view.slider, 0);
+    assert_eq!(page.slider.value(), 0);
     send(&mut page, drag(rect.right() - 1));
-    assert_eq!(page.view.slider, 100);
+    assert_eq!(page.slider.value(), 100);
 }
 
 #[test]
@@ -367,7 +367,7 @@ fn a_slider_lets_go_of_the_finger_when_it_lifts() {
     );
 
     // The next drag across the gallery is a scroll, not another slide.
-    let slid = page.view.slider;
+    let slid = page.slider.value();
     let area = page.scroll.areas()[0].rect;
     send(
         &mut page,
@@ -386,7 +386,7 @@ fn a_slider_lets_go_of_the_finger_when_it_lifts() {
             at_ms: 300,
         }),
     );
-    assert_eq!(page.view.slider, slid, "the slider stayed where it was");
+    assert_eq!(page.slider.value(), slid, "the slider stayed where it was");
     assert!(
         page.scroll.areas()[0].offset > 0,
         "the gallery took the drag instead"

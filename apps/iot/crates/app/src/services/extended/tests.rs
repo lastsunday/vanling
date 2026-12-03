@@ -127,7 +127,7 @@ fn a_press_then_a_tap_reports_the_cell_under_the_finger() {
             at_ms: 40,
         },
     );
-    assert_eq!(page.view.key, Some(cell));
+    assert_eq!(page.keypad.key(), Some(cell));
 }
 
 #[test]
@@ -189,7 +189,7 @@ fn a_dragged_lift_presses_no_key_and_the_next_drag_still_scrolls() {
             at_ms: 40,
         },
     );
-    assert!(page.view.key.is_none(), "a lift presses no key");
+    assert!(page.keypad.key().is_none(), "a lift presses no key");
     assert!(!page.scroll.owns(0), "the arena let the finger go");
     let moved = page.scroll.area().offset;
     send(

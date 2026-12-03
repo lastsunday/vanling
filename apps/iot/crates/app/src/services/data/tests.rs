@@ -1,11 +1,12 @@
 use super::*;
 use crate::services::LocalPage;
 use crate::shared::i18n::Lang;
-use crate::shared::intent::InputIntent;
+use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::page::OVERLAY;
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::scroll::LINE_PX as SCROLL_LINE;
+use crate::shared::ui::widgets::REVEAL_MAX;
 use crate::shared::ui::widgets::SheetEdge;
 use alloc::vec::Vec;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
@@ -157,7 +158,7 @@ fn a_press_then_a_tap_reaches_the_table_the_chart_and_the_dial() {
 fn the_menu_hangs_under_its_trigger_and_picks_an_item() {
     let mut page = DataPage::default();
     tap(&mut page, Action::MenuOpen.tag());
-    assert!(page.view.menu_open);
+    assert!(page.menu.open());
     let trigger = layout(&page)
         .rect(Action::MenuOpen.tag())
         .expect("a trigger");
@@ -174,7 +175,7 @@ fn the_menu_hangs_under_its_trigger_and_picks_an_item() {
     assert_eq!(popup_menu::item_at(card, x, y), Some(1));
     tap_at(&mut page, x, y);
     assert_eq!(page.view.menu, 1);
-    assert!(!page.view.menu_open, "a pick closes the menu");
+    assert!(!page.menu.open(), "a pick closes the menu");
 }
 
 #[test]
@@ -183,7 +184,7 @@ fn a_tap_outside_the_menu_closes_it_without_picking() {
     tap(&mut page, Action::MenuOpen.tag());
     let before = page.view.menu;
     tap_at(&mut page, 4, 4);
-    assert!(!page.view.menu_open);
+    assert!(!page.menu.open());
     assert_eq!(page.view.menu, before);
 }
 
@@ -191,7 +192,7 @@ fn a_tap_outside_the_menu_closes_it_without_picking() {
 fn the_sheet_rises_from_the_bottom_and_picks_a_row() {
     let mut page = DataPage::default();
     tap(&mut page, Action::SheetOpen.tag());
-    assert!(page.view.sheet_open);
+    assert!(page.sheet.open());
     let card = sheet::card(OVERLAY, SheetEdge::Bottom);
     assert_eq!(card.bottom(), CONTENT_BOTTOM as i32);
     let y = card.bottom() - sheet::ROW_H / 2 - 2;
@@ -199,7 +200,7 @@ fn the_sheet_rises_from_the_bottom_and_picks_a_row() {
     assert_eq!(sheet::row_at(card, x, y), Some(1));
     tap_at(&mut page, x, y);
     assert_eq!(page.view.sheet, 1);
-    assert!(!page.view.sheet_open, "a pick closes the sheet");
+    assert!(!page.sheet.open(), "a pick closes the sheet");
 }
 
 #[test]
@@ -299,9 +300,9 @@ fn the_finger_and_the_declared_controls_agree() {
     tap(&mut page, Action::Empty.tag());
     assert!(page.view.empty_error);
     tap(&mut page, Action::DialogOpen.tag());
-    assert!(page.view.dialog);
+    assert!(page.dialog.open());
     tap(&mut page, dialog::CANCEL);
-    assert!(!page.view.dialog);
+    assert!(!page.dialog.open());
 }
 
 #[test]

@@ -6,6 +6,7 @@ pub mod fmt;
 pub mod grip;
 pub mod input;
 pub mod keyboard;
+pub mod overlay;
 pub mod pointer;
 pub mod recognize;
 pub mod role;

@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Rect, Style, Ui};
+use iot_core::ui::{Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::BusinessIntent;
@@ -129,13 +129,7 @@ impl PageBody for AdvancedBody {
         (&mut self.pager, &mut self.carousel)
     }
 
-    fn handle_tap(
-        &mut self,
-        tag: u16,
-        _value: u16,
-        _rect: Rect,
-        _state: &DeviceState,
-    ) -> Option<BusinessIntent> {
+    fn on_action(&mut self, tag: u16, _value: u16, _state: &DeviceState) -> Option<BusinessIntent> {
         if let Some(action) = Action::from_tag(tag) {
             self.tap(action);
         }

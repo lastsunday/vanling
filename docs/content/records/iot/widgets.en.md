@@ -1,12 +1,12 @@
 +++
 title = "Advanced widgets and Feed"
-description = "25 advanced widgets, one Feed and six galleries are in place: 730 host tests, 38 golden rows, an S3 main stack of 91,960 B (peak 38,152 B), images of 1,962,288 / 1,764,576 B, both flashed and booting."
+description = "25 advanced widgets, one Feed and six galleries are in place: 733 host tests, 38 golden rows, an S3 main stack of 91,960 B (peak 38,152 B), images of 1,962,544 / 1,764,688 B, both flashed and booting."
 weight = 70
 sort_by = "weight"
 
 [extra]
-source_file_hash = "1e86029c9b14567562f954e7edf3838b46c68137"
-translated_at = "2026-12-03T06:17:44Z"
+source_file_hash = "7fda75e45a9c40c3db55c6ceb4c2af79306a4184"
+translated_at = "2026-12-03T07:50:00Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -588,3 +588,24 @@ The peak is higher than the previous record's 15,016 B: `Scroller::measured` run
 | Images | S3 **1,962,288 / 6,291,456 B** (31.19%); C6 **1,764,576 / 6,291,456 B** (28.05%) |
 | S3 main stack | Byte-identical to a `git stash -u` build at the same HEAD: `_stack_end_cpu0 0x3fcd2fd8`, `_stack_start_cpu0 0x3fce9710` = **91,960 B**, **34,616 B** left above the 57,344 B floor; this round adds **0 B** of statics; serial `stack peak 38152 B of 91960 B` |
 | Flashing | One write each to S3 `/dev/cu.usbmodem1442301` (watchdog reset) and C6 `/dev/cu.usbmodem14201` (hard reset); both serial logs print `this boot is healthy`, boot pages `Menu` on S3 and `Headless` on C6 |
+
+## One event hook per page: `on_action` and a shared overlay state (2026-12-03)
+
+- **Problem**: the previous round moved control gestures into `Controller`, but a page still had three event gaps: `handle_tap` for taps, `handle_other` for every other gesture, and `settle` for whatever ran after the controllers. `data` also kept its own menu anchor, closed each overlay by hand and closed them again in `on_leave`; `planner` had OK/CANCEL swallowed into `pending_commit` inside `picker` and pulled back with `take_commit`; the slider, keypad and reveal animation still had their non-tap gestures interpreted by the page.
+- **Rule**: a page now has one event entry, `on_action(tag, value, state) -> Option<BusinessIntent>`. `PageBody::handle_event` does two steps only: ask `controllers()` first and stop at any `Handled`; only an unclaimed `Tap` reaches `on_action`, and every other gesture stops at the page. `handle_other` and `settle` are gone. Overlays share `overlay::State` (trigger / dismiss tag, open, anchor): the trigger's `rect.bottom()` becomes the anchor directly, and `dismiss` is claimed only while `open`, so the first closed overlay cannot steal the shared tag. `slider::SliderState`, `keypad::KeypadState` and `swipe_action::Reveal` implement `Controller`.
+- **Pages**: `widgets` / `extended` each add one state controller and publish only its value; `data` switches to three `overlay::State` values plus `Reveal` and drops the `anchor` field, `close_overlays` and `on_leave`; `planner` handles `picker::OK` / `CANCEL` in `on_action` and calls `commit()` / `cancel()` itself; `menu` / `records` / `advanced` only rename the method and drop the `Rect` parameter.
+- **Picker**: `pending_commit` / `take_commit` are deleted, `apply` keeps only PREV / NEXT / DAY, and OK and CANCEL arrive at the page as ordinary taps; the page remains the only place a record changes.
+- **Unchanged**: no macros and no new abstraction layer; the 38 golden rows and both `Planner` fingerprints were not re-recorded; `list` and `lighting` stay outside `PageBody`.
+
+### Measured (2026-12-03)
+
+| Item | Result |
+| --- | --- |
+| Host tests | `cargo test -p iot-app --lib --no-default-features --features host`: **733 passed**, 0 failed |
+| Tool tests | `cargo test -p iot-tool --no-default-features`: **58 passed** (`module_boundaries` **44**, `page_table` **4**, 10 others) |
+| Format / lint | `cargo fmt --check` (root and `apps/iot`) silent; `cargo clippy -p iot-app --lib --no-default-features --features host -- -D warnings` clean |
+| Target checks | `moon run iot:check-host` / `check-c6` / `check-s3` all pass |
+| Golden | Not re-recorded: the 38 pixel rows and both `Planner` fingerprints are unchanged |
+| Images | S3 **1,962,544 / 6,291,456 B** (31.19%); C6 **1,764,688 / 6,291,456 B** (28.05%) |
+| S3 main stack | `_stack_end_cpu0 0x3fcd2fd8`, `_stack_start_cpu0 0x3fce9710` = **91,960 B**, **34,616 B** left above the 57,344 B floor; serial `stack peak 38152 B of 91960 B` |
+| Flashing | S3 `/dev/cu.usbmodem1442301` (watchdog reset, `iot:flash-s3`) and C6 `/dev/cu.usbmodem14201` (`espflash write-bin` of merged.bin at `0x0`, hard reset), one write each; both serial logs print `this boot is healthy`, boot pages `Menu` on S3 and `Headless` on C6 |

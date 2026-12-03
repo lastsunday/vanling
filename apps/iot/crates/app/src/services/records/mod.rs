@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Rect, Ui};
+use iot_core::ui::Ui;
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::BusinessIntent;
@@ -123,13 +123,7 @@ impl PageBody for RecordsBody {
         &mut self.reorder
     }
 
-    fn handle_tap(
-        &mut self,
-        tag: u16,
-        value: u16,
-        _rect: Rect,
-        _state: &DeviceState,
-    ) -> Option<BusinessIntent> {
+    fn on_action(&mut self, tag: u16, value: u16, _state: &DeviceState) -> Option<BusinessIntent> {
         match tag {
             tree_view::TAG if usize::from(value) < TREE_ROWS => {
                 self.view.tree = Some(value as u8);

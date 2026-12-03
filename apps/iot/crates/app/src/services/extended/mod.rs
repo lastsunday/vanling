@@ -4,11 +4,11 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Rect, Ui};
+use iot_core::ui::Ui;
 
 use super::PageBody;
 use crate::shared::i18n::Msg;
-use crate::shared::intent::{BusinessIntent, GestureIntent};
+use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{ExtendedSnapshot, FrameSnapshot, PageSnapshot};
@@ -55,6 +55,7 @@ impl Tag for Action {
 pub struct ExtendedBody {
     view: ExtendedSnapshot,
     field: keyboard::Field<FIELD_BYTES>,
+    keypad: keypad::KeypadState,
 }
 
 pub type ExtendedPage = crate::services::ScrollPage<ExtendedBody, 1>;
@@ -68,6 +69,7 @@ impl Default for ExtendedBody {
                 ..ExtendedSnapshot::default()
             },
             field: keyboard::Field::default(),
+            keypad: keypad::KeypadState::default(),
         }
     }
 }
@@ -88,31 +90,12 @@ impl ExtendedBody {
 
 impl PageBody for ExtendedBody {
     fn controllers(&mut self) -> impl Controller + '_ {
-        &mut self.field
+        (&mut self.field, &mut self.keypad)
     }
 
-    fn handle_tap(
-        &mut self,
-        tag: u16,
-        _value: u16,
-        _rect: Rect,
-        _state: &DeviceState,
-    ) -> Option<BusinessIntent> {
+    fn on_action(&mut self, tag: u16, _value: u16, _state: &DeviceState) -> Option<BusinessIntent> {
         if let Some(action) = Action::from_tag(tag) {
             self.tap(action);
-        }
-        None
-    }
-
-    fn handle_other(
-        &mut self,
-        intent: GestureIntent,
-        _state: &DeviceState,
-    ) -> Option<BusinessIntent> {
-        if let GestureIntent::Pad { tag, cell } = intent
-            && tag == keypad::TAG
-        {
-            self.view.key = Some(cell);
         }
         None
     }
@@ -121,6 +104,7 @@ impl PageBody for ExtendedBody {
         pages.extended = ExtendedSnapshot {
             focus: self.field.focused(),
             text: self.field.text(),
+            key: self.keypad.key(),
             ..self.view
         };
     }

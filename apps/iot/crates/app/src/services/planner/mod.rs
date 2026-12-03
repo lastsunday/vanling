@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Rect, Style, Ui};
+use iot_core::ui::{Style, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::BusinessIntent;
@@ -117,20 +117,7 @@ impl PageBody for PlannerBody {
         (&mut self.inline, &mut self.dialog, &mut self.picker)
     }
 
-    fn settle(&mut self) -> Option<BusinessIntent> {
-        if let Some(commit) = self.dialog.take_commit() {
-            self.commit(commit);
-        }
-        None
-    }
-
-    fn handle_tap(
-        &mut self,
-        tag: u16,
-        value: u16,
-        _rect: Rect,
-        _state: &DeviceState,
-    ) -> Option<BusinessIntent> {
+    fn on_action(&mut self, tag: u16, value: u16, _state: &DeviceState) -> Option<BusinessIntent> {
         self.picker.cancel();
         if let Some(action) = Action::from_tag(tag) {
             match action {
@@ -153,6 +140,12 @@ impl PageBody for PlannerBody {
             return None;
         }
         match tag {
+            picker::OK => {
+                if let Some(commit) = self.dialog.commit() {
+                    self.commit(commit);
+                }
+            }
+            picker::CANCEL => self.dialog.cancel(),
             calendar::TAG => self.date.set_day(value as u8),
             rating::TAG => {
                 self.rating = (value as u8).saturating_add(1).min(rating::STARS);

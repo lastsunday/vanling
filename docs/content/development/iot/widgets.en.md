@@ -2,8 +2,8 @@
 title = "UI Widgets"
 weight = 80
 [extra]
-source_file_hash = "81366226217008578c08076135dc48a8a16056b3"
-translated_at = "2026-12-03T06:17:44Z"
+source_file_hash = "028eb961e194f8fa0d285d870d11f02a6cf927aa"
+translated_at = "2026-12-03T07:50:00Z"
 +++
 
 # UI Widgets
@@ -24,7 +24,7 @@ A Flutter widget tree means one Widget per row, which does not work here: `Ui` l
 
 The test is whether the row count grows with data. A fixed few rows are Widgets; one to N rows are Cells. A Cell still follows Flutter's slot design (`ListTile`'s `leading`/`title`/`subtitle`/`trailing`); only the drawing lands on `Canvas`.
 
-A Controller is the third shape: it knows only its own box, the finger and a view value (`wheel::Wheel`, `color_picker::Touch`, `feed::Host`, `picker::Dialog`, `PagerState` / `CarouselState` / `ReorderState<N>` / `keyboard::Field<N>`), reads no `DeviceState`, holds no page record and lays out nobody else's boxes. Geometry arrives with the intent: `Tap` / `Press` / `Slide` / `SlideEnd` / `Drag` carry `rect`, while `Wheel` / `WheelEnd` / `Key` / `Pad` carry `tag`; a controller claims its own events in `handle_event` and answers `EventResult::{Handled, Ignored}`, while the page implements only `controllers()` to compose them in order — the default `tick` and `on_leave` already call `tick` / `reset` for it. Where it belongs follows what it needs to know:
+A Controller is the third shape: it knows only its own box, the finger and a view value (`wheel::Wheel`, `color_picker::Touch`, `feed::Host`, `picker::Dialog`, `PagerState` / `CarouselState` / `ReorderState<N>` / `keyboard::Field<N>` / `slider::SliderState` / `keypad::KeypadState` / `overlay::State`), reads no `DeviceState`, holds no page record and lays out nobody else's boxes. Geometry arrives with the intent: `Tap` / `Press` / `Slide` / `SlideEnd` / `Drag` carry `rect`, while `Wheel` / `WheelEnd` / `Key` / `Pad` carry `tag`; a controller claims its own events in `handle_event` and answers `EventResult::{Handled, Ignored}`, while the page implements only `controllers()` to compose them in order — the default `tick` and `on_leave` already call `tick` / `reset` for it. Where it belongs follows what it needs to know:
 
 | It needs to know | Home |
 | --- | --- |
@@ -87,7 +87,7 @@ This mirrors Flutter's `WidgetState` without `hovered` (there is no mouse). Widg
 
 The state layer is a translucent overlay: `Color::rgba(..., 0x40)` goes through `Canvas` as source-over, with no theme engine.
 
-There is no two-way binding (Slint/QML's `<=>`). Flutter's `TextEditingController` is also a controller plus a rebuild, not a binding; here the snapshot is `Copy` and `view` is pure, so listeners would turn "repaint follows the snapshot diff" into "whoever notifies repaints". Editing state uses controllers instead: `ui::scroll::ScrollState`, `ui::keyboard::{Text, Field}` and `widgets::{PagerState, CarouselState, ReorderState, Reveal}`; `PagerState` / `CarouselState` / `ReorderState` / `keyboard::Field` implement `Controller`, so a page's `controllers()` takes them directly.
+There is no two-way binding (Slint/QML's `<=>`). Flutter's `TextEditingController` is also a controller plus a rebuild, not a binding; here the snapshot is `Copy` and `view` is pure, so listeners would turn "repaint follows the snapshot diff" into "whoever notifies repaints". Editing state uses controllers instead: `ui::scroll::ScrollState`, `ui::keyboard::{Text, Field}` and `widgets::{PagerState, CarouselState, ReorderState, Reveal, slider::SliderState, keypad::KeypadState}`; the `widgets` entries all implement `Controller`, so a page's `controllers()` takes them directly.
 
 ## Theme and palette
 
@@ -458,7 +458,7 @@ Tags come from two places: a page's own controls use a fieldless `#[repr(u16)] e
 
 ### `PageBody`'s order
 
-A gesture has one path: `PageBody::claim` yields a `GestureIntent` from the hit chain, the scroll host takes its share, and the rest reaches `handle_event`. The default order is fixed: ask `controllers()` first, and any `Handled` runs only `settle()`; otherwise a `Tap` goes to `handle_tap(tag, value, rect, state)`, every other gesture to `handle_other(intent, state)`, and `settle()` runs whatever answered. A page therefore writes only its real gap: `advanced` / `records` / `widgets` / `extended` keep `controllers()` plus one `handle_tap`, `data` leaves the reveal animation in `handle_other` and anchors the menu from `rect`, and `planner` puts the dialog commit in `settle`. The default `on_leave` is `controllers().reset()`, so focus, drags and lifted rows are no longer cleared by hand.
+A gesture has one path: `PageBody::claim` yields a `GestureIntent` from the hit chain, the scroll host takes its share, and the rest reaches `handle_event`. The default order has two steps: ask `controllers()` first, and any `Handled` ends the event; only a `Tap` no controller claimed reaches `on_action(tag, value, state)`, and every other gesture stops at the page. `on_action` is the page's only event entry: slides, key grids, reveal animations, overlay latches and dialog navigation belong to controllers, and only a tag that needs a page record or a business intent arrives here. Overlays share `shared/ui/overlay::State` (trigger / dismiss tag, open, anchor): the trigger's `rect.bottom()` becomes the anchor, so the page never handles a `rect`. The default `on_leave` is `controllers().reset()`.
 
 - One order, written once: `claim` in `services/gesture.rs` walks `Target::path` from the top and takes the first tagged hit, turning it by the role on the node; whatever the page does not claim falls to `Scroll::feed`, and a captured finger never falls through to the scroll box, so a drag's lift is not also read as a scroll. The `GestureIntent` never leaves the page: every page consumes it in `claim`/`handle_event` (controls advance, tags resolve, the arbitration happens there) and a demo page's `apply` stays empty. An overlay opens and closes through the node's `.z_index()` and tag alone; a page lists no sources and implements no common trait.
 - Widgets: a tappable component carries `Style::tag` (plus `Style::slide()` when it takes a sideways drag), the framework publishes the geometry as a `Layout`, and `layout.hit(x, y)` yields the intent id and its capability while `layout.at(x, y)` yields the id alone.
