@@ -1,11 +1,11 @@
 //! The board with no panel: the button and the lamp are the whole interface.
 
 use iot_core::drivers::input::{ButtonEvent, GestureEvent, InputEvent};
-use iot_core::ui::Ui;
+use iot_core::ui::Children;
 
 use crate::shared::intent::{BusinessIntent, InputIntent, LightAction};
 use crate::shared::model::DeviceState;
-use crate::shared::snapshot::FrameSnapshot;
+use crate::shared::snapshot::PageContext;
 
 use super::PageDescriptor;
 
@@ -44,7 +44,7 @@ impl super::LocalPage for HeadlessPage {
         }
     }
 
-    fn view(_: &FrameSnapshot, _: &mut Ui<'_, '_>) {}
+    fn root<'a>(_: &'a PageContext<'a>) -> impl Children + 'a {}
 
     fn descriptor() -> PageDescriptor {
         PageDescriptor::new(Self::view)

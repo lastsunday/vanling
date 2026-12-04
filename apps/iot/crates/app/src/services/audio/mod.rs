@@ -8,13 +8,13 @@ mod tests;
 use iot_core::drivers::audio::{dbfs, spl};
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::text::{format_dba, format_i32, format_u16};
-use iot_core::ui::{Column, Either, Row, Style, Text, Ui, Widget};
+use iot_core::ui::{Children, Column, Either, Row, Style, Text, Widget};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{AudioIntent, BusinessIntent, InputIntent};
 use crate::shared::model::{AudioPhase, Command, DeviceState, Effects};
 use crate::shared::page::{self, Body, Title};
-use crate::shared::snapshot::FrameSnapshot;
+use crate::shared::snapshot::{FrameSnapshot, PageContext};
 use crate::shared::ui::widgets::Paint;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -53,11 +53,12 @@ impl super::LocalPage for AudioPage {
         }
     }
 
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
         let audio = &snapshot.audio;
         let fault = audio.health.fault();
-        let offset = ui.screen().spl_offset_db;
+        let offset = ctx.screen.spl_offset_db;
         let status = match (fault, audio.phase) {
             (Some(_), _) => Msg::NoIn.bytes(lang),
             (None, AudioPhase::Idle) => Msg::Idle.bytes(lang),
@@ -65,7 +66,7 @@ impl super::LocalPage for AudioPage {
             (None, AudioPhase::Stopped) => Msg::Stopped.bytes(lang),
         };
         let state = snapshot.audio;
-        ui.add(Body((
+        Body((
             Row::new(
                 Style::new().between(),
                 (
@@ -155,7 +156,7 @@ impl super::LocalPage for AudioPage {
                     ),
                 ),
             ),
-        )));
+        ))
     }
     fn descriptor() -> super::PageDescriptor {
         // A capture poll closes two envelope columns every 20 ms; at the default step the

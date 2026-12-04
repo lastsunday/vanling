@@ -136,7 +136,7 @@ ESP_RTOS_CONFIG_SW_TASK_OVERFLOW_DETECTION = "true"
 - **面板度量跟着字面走**：页脚 12 行、内容底边 228、边距 10、触控最小 44 px。`panel.rs` 的 `FACE_HEIGHT == LINE` 与 `the_panel_is_measured_in_the_face_it_draws_with` 把「字号改了版面没改」挡在编译/测试里。
 - **矢量链路已移除**：24 px 矢量正文首帧 52–55 ms、加 69 KiB `GlyphCache` 后稳态 30 ms；现在 24 px 直接查同一张表放大两倍，`vector.bin`、`iot-tool outline`、`ttf-parser` 都是历史。
 - **颜色与 span**：`Color(u32)` 是 ARGB32；`Style`/`RunStyle` 只存 `ColorId`（16 槽调色板去重），`Canvas` 落墨时按覆盖率 src-over 到 RGB565。`Ui::span` 最多 8 条，只改颜色/装饰线/底色，不改行度量。
-- **静态占用**：一张表 486,881 B 在 flash；`Ui` 11,896 B（60 节点 × 160 B + 文本 2 KB + span 表，上限 12,288 B），`Style` 84 B，`Length` 4 B。
+- **静态占用**：一张表 486,881 B 在 flash；`Ui` 23,928 B（128 节点 × 160 B + 文本 2 KB + span 表，上限 24,576 B），`Style` 84 B，`Length` 4 B。
 
 ## Text 页：两段独立滚动区
 
@@ -152,22 +152,28 @@ ESP_RTOS_CONFIG_SW_TASK_OVERFLOW_DETECTION = "true"
 
 ## 一帧的声明占用
 
-`[测试]` 布局层不保留树：`Ui` 在一次 `view` 里攒声明，布局一次、落墨一次。`MAX_NODES = 60`，每节点 160 B；最满的 Text 56 个。`Ui` 11,896 B，`a_declaration_fits_the_stack_the_panel_core_was_given` 钉在 12 KiB 内。
+`[测试]` 布局层不保留树：`Ui` 在一次 `root` 里攒声明，布局一次、落墨一次。`MAX_NODES = 128`，每节点 160 B；最满的 Text 页仍在预算内。`Ui` 23,928 B（23.4 KiB），`a_declaration_fits_the_stack_the_panel_core_was_given` 钉在 24 KiB 内。
 
 三个「看起来该做」的重构及触发线：
 
 - **`ControlRect` 不并入 `ui::Rect`**：前者面板空间（usize、非负），后者布局空间（i32、可为负、1/64 px）。合并要加 cast 并丢掉非负不变量，重复的 `holds` 只有两行。
-- **`Style` 暂不打包**：84 B；压哨兵/flags 约省 18 B/Style、`Ui` 省 1,080 B，代价是页面最常写的 API 全走位操作。当前余 392 B，**需要第 4 个字时再做**。
+- **`Style` 暂不打包**：84 B；压哨兵/flags 约省 18 B/Style，代价是页面最常写的 API 全走位操作。`Ui` 仍在 24 KiB 上限内，**需要第 4 个字时再做**。
 - **字模表不裁**：575,155 B 在 flash，镜像是 28.59%；墙是静态 RAM 不是 flash，只有双槽 OTA 或更小 flash 的板才需要裁。
 
 ## 数字不能带动布局
 
 `[测试]` Attitude 页曾把三列读数写成 `grow(1)`：flex 起点是内容宽，位数一变列宽重分配，文本左右跳。修法两层：
 
-- **读数行定宽**：`Row` 宽 72 px、两端对齐（`page::FIELD`），标签在左、值在 42 px 槽内右对齐（`page::VALUE`）；值超宽保留自身宽度而不截断。
-- **列宽显式**：三列各 `width(72)`；表盘 `absolute().right(MARGIN).bottom(0)` 放 `stack` 右下角，声明在文字之后。
+- **读数行定宽**：`Row` 宽 84 px、两端对齐（`page::FIELD`），标签在左、值在 66 px 槽内右对齐（`page::VALUE`）；值超宽保留自身宽度而不截断。三列共 252 px，仍在 306 px 内容宽内。
+- **列宽显式**：三列各 `width(84)`；表盘 `absolute().right(MARGIN).bottom(0)` 放 `stack` 右下角，声明在文字之后。
 
 顺带补两处引擎缺口：`stack` 被 stretch 时绝对定位子节点按 tight 约束定边；`inset` 原来用 `0` 兼表「未设置」，改为 `Option<i16>`。
+
+## 尺寸派生与触摸目标
+
+`[测试]` 页面的关键尺寸不再抄像素：`FIELD_W = 14 * GLYPH = 84`、`VALUE_W = 11 * GLYPH = 66`、菜单 `BUTTON_W = (CONTENT_W - 2 * GAP) / 3 = 98`、表盘 `DIAL = 8 * LINE = 96`、灯效标签 `6 * GLYPH = 36`，每个常量旁一条 `const assert!` 钉住当前面板。`Style` 的 `*_len` setter 收 `Length`，百分比 / dp / rem 与像素 setter 同义。
+
+`[测试]` 交互节点至少 `TOUCH_MIN = 44`：`Switch` / `Checkbox` / `Radio` 的命中区 44×44 包住原视觉尺寸，`Slider` 高 44，`TreeView` 行 44，键盘键 44，`Accordion` 头 44，日历单元格高 44，`Wheel` 最小行高 44。日历列宽仍可小于 44（高度已给瞄准带）；灯效页改成滚动宿主后 44 px 的滑杆行不溢出。
 
 ## 一帧的绘制：布局把同一段文本量了五十遍
 

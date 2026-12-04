@@ -3,8 +3,8 @@ title = "Hardware Constraint Record"
 weight = 20
 sort_by = "weight"
 [extra]
-source_file_hash = "74eb8eab7e9aea1cb495e0ed82e09665b1f541c8"
-translated_at = "2026-12-03T14:46:31Z"
+source_file_hash = "45b02c168d22f4a7884383e821200af511bf98fd"
+translated_at = "2026-12-04T14:26:32Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -139,7 +139,7 @@ The face is in `apps/iot/crates/core/src/ui/font.rs`, the table is `crates/core/
 - **Panel metrics follow the face**: footer 12 lines, content bottom edge 228, margin 10, minimum touch 44 px. `panel.rs`'s `FACE_HEIGHT == LINE` and `the_panel_is_measured_in_the_face_it_draws_with` keep "size changed but layout didn't" out of compile/test.
 - **The vector chain has been removed**: 24 px vector body text's first frame was 52–55 ms, 30 ms steady after adding a 69 KiB `GlyphCache`; now 24 px looks up the same table magnified twice, and `vector.bin`, `iot-tool outline` and `ttf-parser` are history.
 - **Colour and span**: `Color(u32)` is ARGB32; `Style`/`RunStyle` store only `ColorId` (a 16-slot palette dedup), and `Canvas` src-over's coverage into RGB565 when inking. `Ui::span` is at most 8, and changes only colour/decoration line/background, not line metrics.
-- **Static footprint**: one table 486,881 B in flash; `Ui` 11,896 B (60 nodes × 160 B + 2 KB text + span table, capped at 12,288 B), `Style` 84 B, `Length` 4 B.
+- **Static footprint**: one table 486,881 B in flash; `Ui` 23,928 B (128 nodes × 160 B + 2 KB text + span table, capped at 24,576 B), `Style` 84 B, `Length` 4 B.
 
 ## The Text page: two independent scroll regions
 
@@ -155,22 +155,28 @@ The face is in `apps/iot/crates/core/src/ui/font.rs`, the table is `crates/core/
 
 ## A frame's declaration footprint
 
-`[test]` The layout layer keeps no tree: `Ui` accumulates declarations in one `view`, lays out once, inks once. `MAX_NODES = 60`, 160 B per node; the fullest Text has 56. `Ui` is 11,896 B, and `a_declaration_fits_the_stack_the_panel_core_was_given` pins it under 12 KiB.
+`[test]` The layout layer keeps no tree: `Ui` accumulates declarations in one `root`, lays out once, inks once. `MAX_NODES = 128`, 160 B per node; the fullest Text page still fits the budget. `Ui` is 23,928 B (23.4 KiB), and `a_declaration_fits_the_stack_the_panel_core_was_given` pins it under 24 KiB.
 
 Three refactors that "look like they should be done" and their trigger lines:
 
 - **`ControlRect` is not merged into `ui::Rect`**: the former is panel space (usize, non-negative), the latter layout space (i32, can be negative, 1/64 px). Merging would add casts and lose the non-negative invariant; the duplicated `holds` is only two lines.
-- **`Style` is not packed yet**: 84 B; packing sentinels/flags saves about 18 B/Style, 1,080 B for `Ui`, at the cost of the page's most-written API all going through bit operations. 392 B remain; **do it when a fourth word is needed**.
+- **`Style` is not packed yet**: 84 B; packing sentinels/flags saves about 18 B/Style at the cost of the page's most-written API all going through bit operations. `Ui` is still under the 24 KiB ceiling; **do it when a fourth word is needed**.
 - **The face table is not trimmed**: 575,155 B in flash, the image is 28.59%; the wall is static RAM not flash, so only dual-slot OTA or a smaller-flash board needs trimming.
 
 ## Numbers must not drive layout
 
 `[test]` The Attitude page once wrote its three-column readings as `grow(1)`: flex's start is the content width, so a change in digit count redistributes column widths and the text jumps left and right. Two layers of fix:
 
-- **Reading rows have a fixed width**: a 72 px `Row` with the ends apart (`page::FIELD`), label on the left and the value right-aligned in a 42 px slot (`page::VALUE`); a wider value keeps its own width instead of truncating.
-- **Column widths explicit**: each of the three columns `width(72)`; the dial is `absolute().right(MARGIN).bottom(0)` at the stack's bottom-right, declared after the text.
+- **Reading rows have a fixed width**: an 84 px `Row` with the ends apart (`page::FIELD`), label on the left and the value right-aligned in a 66 px slot (`page::VALUE`); a wider value keeps its own width instead of truncating. Three columns total 252 px and still fit the 306 px content width.
+- **Column widths explicit**: each of the three columns `width(84)`; the dial is `absolute().right(MARGIN).bottom(0)` at the stack's bottom-right, declared after the text.
 
 Two engine gaps were fixed along the way: when a `stack` is stretched, absolutely positioned children get their edges from tight constraints; `inset` used to use `0` to also mean "unset", now `Option<i16>`.
+
+## Derived sizes and touch targets
+
+`[test]` A page's key sizes no longer copy pixels: `FIELD_W = 14 * GLYPH = 84`, `VALUE_W = 11 * GLYPH = 66`, menu `BUTTON_W = (CONTENT_W - 2 * GAP) / 3 = 98`, dial `DIAL = 8 * LINE = 96`, lighting label `6 * GLYPH = 36`, each with a `const assert!` pinning the result on the current panel. `Style`'s `*_len` setters take `Length`, so percentages / dp / rem mean the same as the pixel setters.
+
+`[test]` An interactive node is at least `TOUCH_MIN = 44`: `Switch` / `Checkbox` / `Radio` wrap their original visual size in a 44×44 hit area, `Slider` is 44 high, `TreeView` rows are 44, keyboard keys 44, the `Accordion` header 44, calendar cell height 44, and `Wheel`'s minimum row height is 44. A calendar column may still be narrower than 44 (the height gives the aiming band); the lighting page became a scroll host so its 44 px slider rows do not overflow.
 
 ## Painting a frame: layout measured the same text fifty times
 

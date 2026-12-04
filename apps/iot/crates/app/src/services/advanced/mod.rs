@@ -4,14 +4,15 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Row, Style, Ui};
+use iot_core::ui::{Children, Row, Style};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W, Caption, Scaffold};
-use crate::shared::snapshot::{AdvancedSnapshot, FrameSnapshot, PageSnapshot};
+use crate::shared::snapshot::{AdvancedSnapshot, PageContext, PageSnapshot};
 use crate::shared::ui::foundation::tag::Tag;
+use crate::shared::ui::foundation::theme::Theme;
 use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::widgets::{
     Accordion, AppBar, Carousel, CarouselState, NavigationBar, PageIndicator, Pager, PagerCard,
@@ -142,13 +143,14 @@ impl LocalPage for AdvancedBody {
         pages.advanced = self.snapshot();
     }
 
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        let snapshot = ctx.snapshot;
         let w = snapshot.pages.advanced;
         let lang = snapshot.lang;
         let theme = page::theme(snapshot);
         let pager_cards = cards(lang);
         let carousel_cards = cards(lang);
-        ui.add(Scaffold::new(
+        Scaffold::new(
             Msg::AdvancedTitle.bytes(lang),
             snapshot.pages.scroll.first(),
             (
@@ -210,7 +212,7 @@ impl LocalPage for AdvancedBody {
                     [Action::Seg0.tag(), Action::Seg1.tag(), Action::Seg2.tag()],
                     w.segment,
                 )
-                .theme(&theme),
+                .theme(Theme::of(snapshot.theme)),
                 Caption::new(Msg::CapStepper.bytes(lang), theme),
                 Stepper::new(
                     [
@@ -222,7 +224,7 @@ impl LocalPage for AdvancedBody {
                 )
                 .tag(Action::Step.tag()),
             ),
-        ));
+        )
     }
 }
 

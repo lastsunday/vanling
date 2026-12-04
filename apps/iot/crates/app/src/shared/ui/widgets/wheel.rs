@@ -6,6 +6,7 @@
 use core::hash::Hash;
 
 use iot_core::drivers::input::GestureEvent;
+use iot_core::ui::panel::{LINE, TOUCH_MIN};
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
@@ -19,13 +20,15 @@ use crate::shared::ui::interaction::scroll::Drag;
 use super::paint_state;
 
 /// The inline wheel's own size: one column wide, three rows at the 44 px cap.
-pub const WIDTH: i16 = 56;
-pub const HEIGHT: i16 = 132;
+pub const WIDTH: i16 = 4 * LINE as i16 + 8;
+pub const HEIGHT: i16 = 11 * LINE as i16;
+
+const _: () = assert!(WIDTH == 56 && HEIGHT == 132);
 
 /// The inline wheel's slot in the laid-out declaration.
 pub const TAG: u16 = Slot::Wheel as u16;
 
-pub const MIN_ROW_H: i16 = 28;
+pub const MIN_ROW_H: i16 = iot_core::ui::panel::TOUCH_MIN as i16;
 
 /// The wheel gesture, read against the wheel's own box and column count.
 pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
@@ -79,7 +82,7 @@ pub fn event(gesture: &GestureEvent, rect: Rect, columns: u8) -> Option<GestureI
         _ => None,
     }
 }
-pub const MAX_ROW_H: i16 = 44;
+pub const MAX_ROW_H: i16 = TOUCH_MIN as i16;
 pub const MIN_VISIBLE: i32 = 3;
 pub const MAX_VISIBLE: i32 = 7;
 
@@ -757,11 +760,11 @@ mod tests {
             "the band is fixed to the rect, not to the wheel position"
         );
         let panel = metrics(Rect::new(10, 20, 60, 140));
-        assert_eq!((panel.visible, panel.row_h), (5, 28));
-        assert_eq!(panel.top, 20);
+        assert_eq!((panel.visible, panel.row_h), (3, 44));
+        assert_eq!(panel.top, 24, "the band centres in the rect");
         let tall = metrics(Rect::new(0, 0, 60, 300));
-        assert_eq!((tall.visible, tall.row_h), (7, 42));
-        assert_eq!(tall.top, 3, "the band centres in the rect");
+        assert_eq!((tall.visible, tall.row_h), (5, 44));
+        assert_eq!(tall.top, 40, "the band centres in the rect");
     }
 
     #[test]

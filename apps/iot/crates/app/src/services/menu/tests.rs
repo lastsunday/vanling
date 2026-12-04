@@ -1,6 +1,7 @@
 use super::*;
 use crate::services::LocalPage;
 use crate::shared::intent::InputIntent;
+use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::surface::{finish, headless};
 use iot_core::drivers::board::Backed;
 use iot_core::drivers::input::{GestureEvent, InputEvent};

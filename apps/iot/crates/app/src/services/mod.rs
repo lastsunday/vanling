@@ -35,6 +35,7 @@ use crate::shared::intent::{
 use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::FrameSnapshot;
+use crate::shared::snapshot::PageContext;
 use crate::shared::snapshot::PageSnapshot;
 use crate::shared::snapshot::ScrollFrame;
 use crate::shared::snapshot::ScrollShift;
@@ -45,7 +46,7 @@ use crate::shared::ui::interaction::scroll::Scroll;
 use crate::shared::ui::interaction::target::Target;
 use iot_core::drivers::input::{ButtonEvent, InputEvent};
 use iot_core::light::Rgb;
-use iot_core::ui::Ui;
+use iot_core::ui::{Children, Ui};
 
 use self::advanced::AdvancedPage;
 use self::attitude::AttitudePage;
@@ -99,11 +100,30 @@ pub(crate) fn scroll_of<const N: usize>(view: crate::shared::surface::View) -> S
 /// The page's face: its picture and the actions it answers, plus the runtime hooks a page
 /// overrides only when it owns the thing being asked (a self-hosted scroll, a lifecycle).
 pub trait LocalPage: Service {
-    /// The page's picture, declared from the frame snapshot. `where Self: Sized` keeps
-    /// `&dyn LocalPage` dyn-compatible for the input table.
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>)
+    /// The page's value tree: a widget, a tuple of them, `Either`, `Each`, `Option`, or `()`
+    /// for a page that draws nothing. `where Self: Sized` keeps `&dyn LocalPage`
+    /// dyn-compatible for the input table.
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a
     where
         Self: Sized;
+
+    /// The runtime's `View` pointer: capture the context, hand focus in, build the tree.
+    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>)
+    where
+        Self: Sized,
+    {
+        let ctx = PageContext::capture(snapshot, ui, Self::descriptor().camera_frames());
+        ui.focus(Self::focus(snapshot));
+        Self::root(&ctx).build(ui);
+    }
+
+    /// The tag that owns the first word this frame; `0` is none.
+    fn focus(_snapshot: &FrameSnapshot) -> u16
+    where
+        Self: Sized,
+    {
+        0
+    }
 
     /// Hands the page's private UI state to the frame snapshot the local painter draws from.
     fn publish(&self, _pages: &mut PageSnapshot) {}
@@ -236,8 +256,16 @@ impl<B, const N: usize> core::ops::DerefMut for ScrollPage<B, N> {
 }
 
 impl<B: LocalPage, const N: usize> LocalPage for ScrollPage<B, N> {
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        B::root(ctx)
+    }
+
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         B::view(snapshot, ui);
+    }
+
+    fn focus(snapshot: &FrameSnapshot) -> u16 {
+        B::focus(snapshot)
     }
 
     fn publish(&self, pages: &mut PageSnapshot) {

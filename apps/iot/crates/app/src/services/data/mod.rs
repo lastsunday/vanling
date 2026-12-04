@@ -4,13 +4,13 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Row, Text, Ui};
+use iot_core::ui::{Children, Row, Text};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W, Caption, Scaffold, Section};
-use crate::shared::snapshot::{DataSnapshot, FrameSnapshot, PageSnapshot};
+use crate::shared::snapshot::{DataSnapshot, PageContext, PageSnapshot};
 use crate::shared::ui::foundation::tag::Tag;
 use crate::shared::ui::foundation::theme::ButtonKind;
 use crate::shared::ui::interaction::controller::Controller;
@@ -183,75 +183,74 @@ impl LocalPage for DataBody {
         pages.data = self.snapshot();
     }
 
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        let snapshot = ctx.snapshot;
         let w = snapshot.pages.data;
         let lang = snapshot.lang;
         let theme = page::theme(snapshot);
-        ui.add(Scaffold::new(
-            Msg::DataTitle.bytes(lang),
-            snapshot.pages.scroll.first(),
-            (
-                Caption::new(Msg::CapTable.bytes(lang), theme),
-                Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W),
-                Caption::new(Msg::CapChart.bytes(lang), theme),
-                Chart::new(&BARS).selected(w.bar).width(CONTENT_W),
-                Caption::new(Msg::CapGauge.bytes(lang), theme),
-                Gauge::new(w.gauge).width(CONTENT_W),
-                Caption::new(Msg::CapSwipe.bytes(lang), theme),
-                SwipeRow::new(Msg::Row.bytes(lang), Msg::Detail.bytes(lang), '#')
-                    .selected(w.reveal > 0)
-                    .reveal(w.reveal)
-                    .action(Msg::Delete.bytes(lang))
-                    .width(CONTENT_W)
-                    .tag(Action::Swipe.tag()),
-                Caption::new(Msg::CapEmpty.bytes(lang), theme),
-                EmptyState::new(Msg::Empty.bytes(lang), Msg::TapRetry.bytes(lang))
-                    .tone(if w.empty_error {
-                        EmptyTone::Error
-                    } else {
-                        EmptyTone::Empty
-                    })
-                    .width(CONTENT_W)
-                    .tag(Action::Empty.tag()),
-                Section::new(Msg::SectionOverlay.bytes(lang), theme),
-                Caption::new(Msg::CapDialog.bytes(lang), theme),
-                Button::new(Msg::Dialog.bytes(lang))
-                    .width(CONTENT_W)
-                    .tag(Action::DialogOpen.tag()),
-                Caption::new(Msg::CapMenu.bytes(lang), theme),
-                Button::new(Msg::MenuTitle.bytes(lang))
-                    .kind(ButtonKind::Outlined)
-                    .width(CONTENT_W)
-                    .tag(Action::MenuOpen.tag()),
-                Row::new(
-                    page::FIELD,
-                    (
-                        Text::new(Msg::MenuTitle.bytes(lang), page::RUN),
-                        Text::new(menu_item(w.menu, lang), page::RUN),
+        (
+            Scaffold::new(
+                Msg::DataTitle.bytes(lang),
+                snapshot.pages.scroll.first(),
+                (
+                    Caption::new(Msg::CapTable.bytes(lang), theme),
+                    Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W),
+                    Caption::new(Msg::CapChart.bytes(lang), theme),
+                    Chart::new(&BARS).selected(w.bar).width(CONTENT_W),
+                    Caption::new(Msg::CapGauge.bytes(lang), theme),
+                    Gauge::new(w.gauge).width(CONTENT_W),
+                    Caption::new(Msg::CapSwipe.bytes(lang), theme),
+                    SwipeRow::new(Msg::Row.bytes(lang), Msg::Detail.bytes(lang), '#')
+                        .selected(w.reveal > 0)
+                        .reveal(w.reveal)
+                        .action(Msg::Delete.bytes(lang))
+                        .width(CONTENT_W)
+                        .tag(Action::Swipe.tag()),
+                    Caption::new(Msg::CapEmpty.bytes(lang), theme),
+                    EmptyState::new(Msg::Empty.bytes(lang), Msg::TapRetry.bytes(lang))
+                        .tone(if w.empty_error {
+                            EmptyTone::Error
+                        } else {
+                            EmptyTone::Empty
+                        })
+                        .width(CONTENT_W)
+                        .tag(Action::Empty.tag()),
+                    Section::new(Msg::SectionOverlay.bytes(lang), theme),
+                    Caption::new(Msg::CapDialog.bytes(lang), theme),
+                    Button::new(Msg::Dialog.bytes(lang))
+                        .width(CONTENT_W)
+                        .tag(Action::DialogOpen.tag()),
+                    Caption::new(Msg::CapMenu.bytes(lang), theme),
+                    Button::new(Msg::MenuTitle.bytes(lang))
+                        .kind(ButtonKind::Outlined)
+                        .width(CONTENT_W)
+                        .tag(Action::MenuOpen.tag()),
+                    Row::new(
+                        page::FIELD,
+                        (
+                            Text::new(Msg::MenuTitle.bytes(lang), page::RUN),
+                            Text::new(menu_item(w.menu, lang), page::RUN),
+                        ),
                     ),
-                ),
-                Caption::new(Msg::CapSheet.bytes(lang), theme),
-                Button::new(Msg::SortBy.bytes(lang))
-                    .kind(ButtonKind::Outlined)
-                    .width(CONTENT_W)
-                    .tag(Action::SheetOpen.tag()),
-                Row::new(
-                    page::FIELD,
-                    (
-                        Text::new(Msg::SortBy.bytes(lang), page::RUN),
-                        Text::new(sheet_row(w.sheet, lang), page::RUN),
+                    Caption::new(Msg::CapSheet.bytes(lang), theme),
+                    Button::new(Msg::SortBy.bytes(lang))
+                        .kind(ButtonKind::Outlined)
+                        .width(CONTENT_W)
+                        .tag(Action::SheetOpen.tag()),
+                    Row::new(
+                        page::FIELD,
+                        (
+                            Text::new(Msg::SortBy.bytes(lang), page::RUN),
+                            Text::new(sheet_row(w.sheet, lang), page::RUN),
+                        ),
                     ),
                 ),
             ),
-        ));
-        ui.add(
             PopupMenu::new(MENU_ITEMS.map(|item| item.bytes(lang)), w.menu)
                 .open(w.menu_open)
                 .anchor(w.menu_anchor)
                 .tag(Action::MenuCard.tag())
                 .dismiss(Action::Dismiss.tag()),
-        );
-        ui.add(
             Sheet::new(
                 Msg::SortBy.bytes(lang),
                 SHEET_ROWS.map(|row| row.bytes(lang)),
@@ -260,8 +259,6 @@ impl LocalPage for DataBody {
             .open(w.sheet_open)
             .tag(Action::SheetCard.tag())
             .dismiss(Action::Dismiss.tag()),
-        );
-        ui.add(
             Dialog::new(
                 Msg::Confirm.bytes(lang),
                 Msg::DialogBody.bytes(lang),
@@ -270,6 +267,6 @@ impl LocalPage for DataBody {
             )
             .open(w.dialog)
             .tag(Action::DialogCard.tag()),
-        );
+        )
     }
 }

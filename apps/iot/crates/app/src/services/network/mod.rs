@@ -10,13 +10,13 @@ mod tests;
 
 use iot_core::light::Rgb;
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
-use iot_core::ui::{Stack, Style, Ui};
+use iot_core::ui::{Children, Stack, Style};
 
 use crate::shared::intent::{BusinessIntent, InputIntent, LinkIntent};
 use crate::shared::model::{Command, DeviceState, Effects, NetworkView};
 use crate::shared::page;
-use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::snapshot::PageSnapshot;
+use crate::shared::snapshot::{FrameSnapshot, PageContext};
 
 /// The page owns the one edit session the link never writes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -64,7 +64,8 @@ impl super::LocalPage for NetworkPage {
         pages.network = self.draft;
     }
 
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        let snapshot = ctx.snapshot;
         let link = snapshot.link;
         let draft = snapshot.pages.network;
         let aps = snapshot.aps;
@@ -82,7 +83,7 @@ impl super::LocalPage for NetworkPage {
         };
         let list_len = aps.filter(|list| !list.is_empty()).map(|list| list.len());
 
-        ui.add(Stack::new(
+        Stack::new(
             Style::new().size(PANEL_COLUMNS as i16, CONTENT_BOTTOM as i16),
             (
                 page::band(0, shape::LIST_TOP as i16, move |canvas, _, _| {
@@ -108,7 +109,7 @@ impl super::LocalPage for NetworkPage {
                     })
                 }),
             ),
-        ));
+        )
     }
 
     fn on_leave(&mut self) {

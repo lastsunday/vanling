@@ -1,7 +1,7 @@
 //! A panel that rises from the bottom edge, or slides in from the left.
 
 use iot_core::drivers::input::GestureEvent;
-use iot_core::ui::panel::{LINE, TOUCH_MIN};
+use iot_core::ui::panel::{LINE, PANEL_COLUMNS, TOUCH_MIN};
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
@@ -14,7 +14,9 @@ use super::{layer, paint};
 /// The layer's z order: over the menu, under the dialog.
 pub const Z: u8 = 20;
 
-const WIDTH: i32 = 220;
+const WIDTH: i32 = PANEL_COLUMNS as i32 * 11 / 16;
+
+const _: () = assert!(WIDTH == 220);
 const TITLE_H: i32 = LINE as i32 + 8;
 pub const ROW_H: i32 = TOUCH_MIN as i32;
 const PAD: i32 = 4;

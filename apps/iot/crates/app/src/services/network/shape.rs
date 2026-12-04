@@ -278,13 +278,17 @@ pub enum DialogChoice {
 
 /// The confirmation's box: a page-wide margin either side, centred on the rows the list
 /// would have been showing.
-pub const DIALOG_W: usize = 256;
-pub const DIALOG_H: usize = 118;
+pub const DIALOG_W: usize = PANEL_COLUMNS * 4 / 5;
+pub const DIALOG_H: usize = CONTENT_BOTTOM / 2 + 4;
+
+const _: () = assert!(DIALOG_W == 256 && DIALOG_H == 118);
 pub const DIALOG_X: usize = (PANEL_COLUMNS - DIALOG_W) / 2;
 pub const DIALOG_TOP: usize = LIST_TOP + (TOOLBAR_TOP - LIST_TOP - DIALOG_H) / 2;
 /// Margin between the box's edge and what it holds, and between its two answers.
-pub const DIALOG_INSET: usize = 24;
-pub const DIALOG_GAP: usize = 8;
+pub const DIALOG_INSET: usize = 2 * LINE;
+pub const DIALOG_GAP: usize = 2 * LINE / 3;
+
+const _: () = assert!(DIALOG_INSET == 24 && DIALOG_GAP == 8);
 
 /// Glyphs one line of the box holds: what fits between its own margins.
 pub const DIALOG_GLYPHS: usize = (DIALOG_W - 2 * DIALOG_INSET) / GLYPH;

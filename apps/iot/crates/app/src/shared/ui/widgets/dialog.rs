@@ -3,7 +3,7 @@
 //! Drawing and hit testing share [`card`], so the button a finger lands on is the one drawn.
 
 use iot_core::drivers::input::GestureEvent;
-use iot_core::ui::panel::{LINE, MARGIN, TOUCH_MIN};
+use iot_core::ui::panel::{LINE, MARGIN, PANEL_COLUMNS, TOUCH_MIN};
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
@@ -16,7 +16,9 @@ use super::{layer, paint};
 /// The layer's z order: the topmost modal.
 pub const Z: u8 = 30;
 
-const CARD_W: i32 = 240;
+const CARD_W: i32 = PANEL_COLUMNS as i32 * 3 / 4;
+
+const _: () = assert!(CARD_W == 240);
 const ACTION_H: i32 = TOUCH_MIN as i32;
 const TITLE_TOP: i32 = LINE as i32;
 const BODY_TOP: i32 = TITLE_TOP + LINE as i32 + MARGIN as i32;

@@ -5,8 +5,8 @@ weight = 70
 sort_by = "weight"
 
 [extra]
-source_file_hash = "5f513e373ff437d9b59121dcf2e7b5bb878cf30a"
-translated_at = "2026-12-04T05:39:22Z"
+source_file_hash = "74695c93de27516afb620110cfc39f8ff6a1c8d2"
+translated_at = "2026-12-04T14:26:32Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -22,7 +22,7 @@ Every widget on the list in `docs/content/development/iot/widgets.md` has landed
 Generic mechanisms go back to `iot-core`; page and feature knowledge go back to their own modules.
 
 - **`services/` holds only two kinds of module**: Page (`impl LocalPage`: layout, widget filling, gesture translation) and Service (`impl Service`: business). Neither calls the other; cross-page traffic goes only through `BusinessIntent`; dispatch lives only in `services/mod.rs`; `apply` touches no layout, because boxes are measured in `remeasure`.
-- **A page does only four things**: layout (`ui.row` / `ui.add`), widget filling, event translation, business handling.
+- **A page does only four things**: layout (`root` returns the value tree), widget filling, event translation, business handling.
 - **A shared widget declares its own** tag, role, box and painter; the role-to-geometry conversion (`row_at` / `day_at` / `star_at` / `column_at` / `key_at` / `cell_at`) stays in the widget's file. `services/gesture.rs` keeps only the hit-chain walk and one `role -> fn` list.
 - **A page-private canvas** (the `attitude` compass, the `network` view, the `list` list) may still `paint`, but it has no role and does not enter the shared vocabulary.
 - `shared/` is nine buckets; `shared/ui` must not depend on `shared/snapshot` in reverse.
@@ -31,11 +31,11 @@ The boundary tests (`module_boundaries` in `iot-tool`) pin these down: `a_page_d
 
 ## The page's only trait: `LocalPage`
 
-`LocalPage: Service`'s `view` is the only required item; `publish` / `controllers` / `on_action` / `handle_event` / `on_tick` / `on_enter` / `on_leave` / `on_input` / `on_target` / `frame` / `remeasure` / `descriptor` / `tick` all have defaults.
+`LocalPage: Service`'s `root` is the only required item; `view` has a default (`PageContext` → `focus` → `root`), and `publish` / `controllers` / `on_action` / `handle_event` / `on_tick` / `on_enter` / `on_leave` / `on_input` / `on_target` / `frame` / `remeasure` / `descriptor` / `tick` all have defaults.
 
 - The page's only event entry is `on_action(tag, value, state) -> Option<BusinessIntent>`. `handle_event` first asks `controllers()`, and any `Handled` stops there; only a `Tap` nobody claimed reaches `on_action`, and every other gesture stops at the page.
 - `controllers()` and `handle_event` carry `where Self: Sized`, so `&dyn LocalPage` can still be an input table.
-- A scrolling page is written as `impl Service` + `impl LocalPage`, and `ScrollPage<B, N>` writes only the scrolling half: seven forwards, plus `on_input` / `on_target` (`gesture::claim` → `Scroll::feed` → `handle_event`), `frame`, `remeasure`, `descriptor` (`scrolling`), `tick` (`scroll.tick` first, then controllers, then `on_tick`).
+- A scrolling page is written as `impl Service` + `impl LocalPage`, and `ScrollPage<B, N>` writes only the scrolling half: it forwards `root` / `view` / `focus` / `publish` / `controllers` / `on_action` / `on_tick` / `on_enter` / `on_leave`, plus `on_input` / `on_target` (`gesture::claim` → `Scroll::feed` → `handle_event`), `frame`, `remeasure`, `descriptor` (`scrolling`), `tick` (`scroll.tick` first, then controllers, then `on_tick`).
 - `on_leave` defaults to `controllers().reset()`; `ScrollPage` first zeroes the scroll and resets controllers, then forwards to the page.
 
 ## The declaration layer is a value tree
@@ -58,11 +58,19 @@ The value tree deliberately omits: **keys** (the tree is rebuilt every frame; st
 
 Only the declaration layer moved. The page skeleton became `Body` / `Title` / `Caption` / `Section` / `Scroller` / `Scaffold`, and `Section` implements `Children` rather than `Widget` so it does not overlap the blanket impl. `Either::new` takes both arms directly, and `Left` and `Right` keep their own types.
 
-**Reading rows and self-painted leaves are values too.** The formatters (`format_u16` / `format_i32` / `format_tenths` / `format_pair`, ...) return an owned `Fmt<N>` (`Deref<Target = [u8]>` + `AsRef<[u8]>`), so the call site prepares no stack buffer and a reading row is `Row::new(page::FIELD, (Text::new(label, page::RUN), Text::new(value, page::RUN)))`. `page::FIELD` is a 72 px fixed width with `between()`, `page::RUN` is `nowrap`, and the value slot `page::VALUE` is 42 px right-aligned, so a change in digit count never shifts the columns. A self-painted leaf is a `Paint<F>` (`Fn(&mut Canvas, Rect, Screen) + 'static`) value; `page::band` returns one, which replaced the `Mount` that threaded the `Ui` through a closure.
+**Reading rows and self-painted leaves are values too.** The formatters (`format_u16` / `format_i32` / `format_tenths` / `format_pair`, ...) return an owned `Fmt<N>` (`Deref<Target = [u8]>` + `AsRef<[u8]>`), so the call site prepares no stack buffer and a reading row is `Row::new(page::FIELD, (Text::new(label, page::RUN), Text::new(value, page::RUN)))`. `page::FIELD` is an 84 px fixed width (14 ASCII cells) with `between()`, `page::RUN` is `nowrap`, and the value slot `page::VALUE` is 66 px (11 cells) right-aligned, so a change in digit count never shifts the columns. A self-painted leaf is a `Paint<F>` (`Fn(&mut Canvas, Rect, Screen) + 'static`) value; `page::band` returns one, which replaced the `Mount` that threaded the `Ui` through a closure.
 
 `Mount` is gone: it only served snippets that needed the `Ui` itself, and those are all expressible as `Widget` / `Children` values now (reading rows, `Either::new`, `Paint`, `Each`). `page::typing` went with it; the focused state is `Either::new(focus, (field, keyboard::Keyboard::new(text)), rest)`.
 
-The node budget therefore rose from 64 to `MAX_NODES = 128`: one reading row went from a single `Mount` node to a `Row` plus two `Text`s, and the Attitude page's 33 rows still fit one declaration. `Ui` is heap-allocated by `Ui::boxed_with_height`, so doubling the nodes touches the heap (about 21 KB), not the main stack. The one measurement a page does at construction is boxed the same way (`Ui::boxed_headless`): with twice the nodes, `Ui::headless` on the stack made the S3 panic at boot (`esp-rtos` task stack overflow).
+The node budget therefore rose from 64 to `MAX_NODES = 128`: one reading row went from a single `Mount` node to a `Row` plus two `Text`s, and the Attitude page's 33 rows still fit one declaration. `Ui` is heap-allocated by `Ui::boxed_with_height`, so doubling the nodes touches the heap (23,928 B, about 23.4 KiB), not the main stack. The one measurement a page does at construction is boxed the same way (`Ui::boxed_headless`): with twice the nodes, `Ui::headless` on the stack made the S3 panic at boot (`esp-rtos` task stack overflow).
+
+### The page authoring entry: `root` + `PageContext`
+
+`LocalPage` now requires only `root<'a>(&'a PageContext<'a>) -> impl Children + 'a`: a page returns its value tree directly. `PageDescriptor` still stores the `view` function pointer, and its default implementation first calls `PageContext::capture` to read the canvas once (`ground` and the camera-frame fingerprint), hands `LocalPage::focus` to `Ui::focus`, then calls `root(&ctx).build(ui)`. `PageContext` carries `snapshot` / `screen` / `ground` / `frame`, so a page never borrows `Ui` for `ui.screen()` or `canvas.ground()`; `focus` defaults to `0`, overridden by `widgets` / `extended`. All 20 pages now use `root`, and `ui.add(` no longer appears in a page; `ScrollPage` only forwards `root` / `focus` / `view`.
+
+`Style` also gained `width_len` / `height_len` / `size_len` / `min_width_len` / `max_width_len` / `basis_len`, taking `Length` (`Px` / `Percent` / `Dp` / `Rem`) and otherwise identical to the pixel setters.
+
+Sizes derive from `panel::{LINE, GLYPH, TOUCH_MIN}`, and a `const assert!` beside each constant pins the result on the current panel: `FIELD_W = 14 * GLYPH = 84`, `VALUE_W = 11 * GLYPH = 66`, menu `BUTTON_W = (CONTENT_W - 2 * GAP) / 3 = 98`, dial `DIAL = 8 * LINE = 96`, lighting label `6 * GLYPH = 36`; the dialog `CARD_W = PANEL_COLUMNS * 3 / 4 = 240`, sheet `WIDTH = PANEL_COLUMNS * 11 / 16 = 220`, colour square `11 * LINE = 132`, wheel `56 × 132`, date-picker header `32`, avatar `24`, rating slot `44`, network dialog `256 × 118` and Text header `13` are derived too. Touch targets are filled out to `TOUCH_MIN = 44`: `Switch` / `Checkbox` / `Radio` wrap their original visual size in a 44×44 hit area, `Slider` is 44 high, `TreeView` rows are 44, keyboard keys 44, the `Accordion` header 44, calendar cell height 44, and `Wheel`'s minimum row height is 44; the lighting page therefore became `ScrollPage<LightingBody, 1>`, so its 44 px slider rows still scroll. Tests assert the interactive rectangles directly, and the golden fingerprints were re-recorded with the pixels.
 
 ## Gesture ownership
 
@@ -124,9 +132,9 @@ The sources agree: Fowler's *Data Clump* and *Flag Argument*, J2EE's Context Obj
 
 | Item | Result |
 | --- | --- |
-| host tests | `moon run iot:test`: core 583 + `aec_erle` 10 + app 734, 0 failed |
+| host tests | `cargo test -p iot-core` 592 + 10 doc; `cargo test -p iot-app --lib --no-default-features --features host` 733, 0 failed |
 | tool tests | `cargo test -p iot-tool --no-default-features`: 58 passed (`module_boundaries` 44) |
-| golden images | 38 rows of pixels and both `Planner` fingerprints not re-recorded |
-| images | S3 1,963,584 / 6,291,456 B (31.21%); C6 1,766,800 / 6,291,456 B (28.08%) |
-| S3 main stack | `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2fd8` = 91,960 B, minus the 57,344 B floor leaves 34,616 B; serial `stack peak 38,152 B of 91,960 B` |
+| golden images | 38 rows of pixels and both `Planner` fingerprints re-recorded |
+| images | S3 2,019,056 / 6,291,456 B (32.09%); C6 1,812,112 / 6,291,456 B (28.80%) |
+| S3 main stack | serial `main stack 91,928 B`, `stack peak 22,840 B of 91,928 B`; second core `core 1 peak 2,912 B of 12,288 B` |
 | flashing | One write each to S3 and C6, both print `this boot is healthy`; boot page S3 `Menu`, C6 `Headless` |

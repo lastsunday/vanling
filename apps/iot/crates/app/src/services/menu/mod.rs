@@ -6,14 +6,14 @@ mod tests;
 #[cfg(test)]
 use iot_core::ui::Layout;
 use iot_core::ui::panel::TOUCH_MIN;
-use iot_core::ui::{Each, Length, Row, Style, Text, ThemeId, Ui};
+use iot_core::ui::{Children, Each, Length, Row, Style, Text, ThemeId};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, MenuIntent, SettingsIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, Body, Scroller, Section};
 use crate::shared::route::PageId;
-use crate::shared::snapshot::FrameSnapshot;
+use crate::shared::snapshot::PageContext;
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::tag::Tag;
 use crate::shared::ui::widgets::{Button, Chip};
@@ -21,8 +21,10 @@ use crate::shared::ui::widgets::{Button, Chip};
 use super::{LocalPage, Service};
 
 const COLUMNS: usize = 3;
-const BUTTON_W: i16 = 98;
 const GAP: i16 = 6;
+const BUTTON_W: i16 = (page::CONTENT_W - GAP * (COLUMNS as i16 - 1)) / COLUMNS as i16;
+
+const _: () = assert!(BUTTON_W == 98);
 
 /// One named band of the grid, in [`PageId::ALL`] order so the menu and the cycle stay one list.
 struct Group {
@@ -134,16 +136,17 @@ impl LocalPage for MenuBody {
             }))
     }
 
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-        declare(snapshot, ui);
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        declare(ctx)
     }
 }
 
-fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
+fn declare<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    let snapshot = ctx.snapshot;
     let lang = snapshot.lang;
     let backed = snapshot.backed;
     let theme = page::theme(snapshot);
-    ui.add(Body((
+    Body((
         Row::new(
             Style::new()
                 .height(TOUCH_MIN as i16 + GAP)
@@ -201,7 +204,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 )
             }),
         ),
-    )));
+    ))
 }
 
 /// The page's own name, in the menu's words.

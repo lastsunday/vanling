@@ -1,5 +1,6 @@
 //! A track and a knob the page places by value.
 
+use iot_core::ui::panel::TOUCH_MIN;
 use iot_core::ui::{NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
@@ -99,14 +100,19 @@ impl Widget for Slider {
         } else {
             theme.accent
         });
+        let top = (TOUCH_MIN as i16 - 20) / 2;
         ui.stack(
-            Style::new().width(width).height(20).tag(self.tag).slide(),
+            Style::new()
+                .width(width)
+                .height(TOUCH_MIN as i16)
+                .tag(self.tag)
+                .slide(),
             |ui| {
                 ui.node(
                     Style::new()
                         .absolute()
                         .left(0)
-                        .top(9)
+                        .top(top + 9)
                         .width(width)
                         .height(2)
                         .background(track),
@@ -115,11 +121,27 @@ impl Widget for Slider {
                     Style::new()
                         .absolute()
                         .left(left)
-                        .top(2)
+                        .top(top + 2)
                         .size(KNOB, 16)
                         .background(knob),
                 );
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shared::surface::{finish, headless};
+
+    #[test]
+    fn a_slider_answers_the_full_touch_height() {
+        let mut ui = headless();
+        Slider::new(50).width(100).tag(1).build(&mut ui);
+        finish(&mut ui);
+        let rect = ui.geometry().rect(1).expect("the slider was laid out");
+        assert_eq!(rect.w, 100);
+        assert_eq!(rect.h, i32::from(TOUCH_MIN as i16));
     }
 }

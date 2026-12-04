@@ -44,8 +44,8 @@ fn tap_key(page: &mut WidgetsPage, cell: usize) {
     send(page, tap(x, y));
 }
 
-/// Brings a control into the viewport, then taps it where the gallery now draws it.
-fn tap_tag(page: &mut WidgetsPage, tag: u16) {
+/// Scrolls until `tag` sits in the middle of the viewport.
+fn center_on(page: &mut WidgetsPage, tag: u16) {
     let area = page.scroll.areas()[0];
     let rect = layout(page).rect(tag).expect("the control was laid out");
     let middle = rect.y + rect.h / 2 + i32::from(area.offset);
@@ -54,6 +54,11 @@ fn tap_tag(page: &mut WidgetsPage, tag: u16) {
     if delta != 0 {
         page.scroll.scroll(0, (delta / 12) as i8, 0);
     }
+}
+
+/// Brings a control into the viewport, then taps it where the gallery now draws it.
+fn tap_tag(page: &mut WidgetsPage, tag: u16) {
+    center_on(page, tag);
     let rect = layout(page).rect(tag).expect("the control was laid out");
     let x = (rect.x + rect.w / 2) as u16;
     let y = (rect.y + rect.h / 2) as u16;
@@ -269,6 +274,7 @@ fn a_radio_stays_chosen_until_another_is_tapped() {
 #[test]
 fn a_slider_follows_the_finger() {
     let mut page = WidgetsPage::default();
+    center_on(&mut page, WidgetsAction::Slider.tag());
     let rect = layout(&page).rect(WidgetsAction::Slider.tag()).unwrap();
     let y = (rect.y + rect.h / 2) as u16;
     send(
@@ -296,6 +302,7 @@ fn a_slider_follows_the_finger() {
 #[test]
 fn a_slider_lets_go_of_the_finger_when_it_lifts() {
     let mut page = WidgetsPage::default();
+    center_on(&mut page, WidgetsAction::Slider.tag());
     let rect = layout(&page).rect(WidgetsAction::Slider.tag()).unwrap();
     let y = (rect.y + rect.h / 2) as u16;
     send(

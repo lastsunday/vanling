@@ -6,18 +6,19 @@ mod controller;
 mod tests;
 
 use iot_core::ui::panel::PANEL_COLUMNS;
-use iot_core::ui::text::format_u16;
-use iot_core::ui::{ColorId, Each, Layout, Row, Style, Text, TextAlign, Ui, Widget};
+use iot_core::ui::text::{Fmt, format_u16};
+use iot_core::ui::{Children, Each, Layout, NodeId, Row, Style, TextAlign, Ui, Widget};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, InputIntent, LightingControl, LightingIntent};
 use crate::shared::model::{
     Command, DeviceState, Effects, GlassBreath, GlowPattern, GlowScope, PEAK_FLOOR, trough,
 };
-use crate::shared::page::{self, Body, Caption, Title};
-use crate::shared::snapshot::FrameSnapshot;
+use crate::shared::page::{self, Body, Caption, Scroller, Title};
+use crate::shared::snapshot::PageContext;
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::tag::Tag;
+use crate::shared::ui::foundation::theme::Theme;
 use crate::shared::ui::interaction::grip::Grip;
 use crate::shared::ui::widgets::Slider;
 use crate::shared::ui::widgets::segmented::Segmented;
@@ -26,21 +27,24 @@ use super::{PageDescriptor, Repaint};
 
 const CONTENT_W: i16 = PANEL_COLUMNS as i16 - page::MARGIN;
 const GAP: i16 = 6;
-const LABEL_W: i16 = 36;
-const VALUE_W: i16 = 36;
+const LABEL_W: i16 = 6 * iot_core::ui::panel::GLYPH as i16;
+const VALUE_W: i16 = 6 * iot_core::ui::panel::GLYPH as i16;
 const SLIDER_W: i16 = CONTENT_W - LABEL_W - VALUE_W - 2 * GAP;
 const ROW: i16 = 20;
+const SLIDER_ROW: i16 = iot_core::ui::panel::TOUCH_MIN as i16;
 const PERIOD_STEP_MS: u16 = 45;
 
 const _: () = assert!(SLIDER_W > 0);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LightingPage {
+pub struct LightingBody {
     /// The finger working a slider, and the control it landed on.
     grip: Grip,
 }
 
-impl LightingPage {
+pub type LightingPage = crate::services::ScrollPage<LightingBody, 1>;
+
+impl LightingBody {
     fn set(control: LightingControl, pct: u8, state: &mut DeviceState) {
         match control {
             LightingControl::Off => state.glow.scope = GlowScope::Off,
@@ -87,7 +91,7 @@ impl LightingPage {
     }
 }
 
-impl super::Service for LightingPage {
+impl super::Service for LightingBody {
     fn apply(
         &mut self,
         intent: &BusinessIntent,
@@ -113,7 +117,7 @@ impl super::Service for LightingPage {
     }
 }
 
-impl super::LocalPage for LightingPage {
+impl super::LocalPage for LightingBody {
     fn on_input(
         &mut self,
         op: &InputIntent,
@@ -123,8 +127,8 @@ impl super::LocalPage for LightingPage {
         controller::bind(op, &self.grip, layout)
     }
 
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-        declare(snapshot, ui);
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        declare(ctx)
     }
 
     fn descriptor() -> PageDescriptor {
@@ -132,74 +136,75 @@ impl super::LocalPage for LightingPage {
     }
 }
 
-fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
+fn declare<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    let snapshot = ctx.snapshot;
     let lang = snapshot.lang;
     let theme = page::theme(snapshot);
-    let muted = theme.muted(ui);
     let breath = snapshot.glow.breath;
     let backlight = snapshot.backlight;
     let steady = breath.pattern == GlowPattern::Steady;
-    let mut period = [0u8; 10];
-    let mut hue = [0u8; 10];
-    let mut peak = [0u8; 10];
-    let mut level = [0u8; 10];
-    ui.add(Body((
+    Body((
         Title(Msg::PageLighting.bytes(lang)),
-        Segmented::new(
-            [
-                Msg::ScopeOff.bytes(lang),
-                Msg::ScopePage.bytes(lang),
-                Msg::ScopeAll.bytes(lang),
-            ],
-            [
-                LightingControl::Off.tag(),
-                LightingControl::Page.tag(),
-                LightingControl::All.tag(),
-            ],
-            scope_index(snapshot.glow.scope),
+        Scroller::new(
+            snapshot.pages.scroll.first(),
+            (
+                Segmented::new(
+                    [
+                        Msg::ScopeOff.bytes(lang),
+                        Msg::ScopePage.bytes(lang),
+                        Msg::ScopeAll.bytes(lang),
+                    ],
+                    [
+                        LightingControl::Off.tag(),
+                        LightingControl::Page.tag(),
+                        LightingControl::All.tag(),
+                    ],
+                    scope_index(snapshot.glow.scope),
+                ),
+                Each::new(PATTERN_ROWS, move |row: [GlowPattern; 4]| {
+                    Segmented::new(
+                        row.map(|pattern| pattern_msg(pattern).bytes(lang)),
+                        row.map(|pattern| pattern_control(pattern).tag()),
+                        pattern_cell(breath.pattern, row),
+                    )
+                    .height(ROW)
+                }),
+                slider_row(
+                    Msg::Period.bytes(lang),
+                    number(breath.period_ms, b"MS"),
+                    LightingControl::Period,
+                    period_pct(breath.period_ms),
+                    steady,
+                    theme,
+                ),
+                slider_row(
+                    Msg::Hue.bytes(lang),
+                    number(u16::from(breath.hue), b""),
+                    LightingControl::Hue,
+                    hue_pct(breath.hue),
+                    false,
+                    theme,
+                ),
+                slider_row(
+                    Msg::Peak.bytes(lang),
+                    number(u16::from(breath.max_value), b""),
+                    LightingControl::Peak,
+                    peak_pct(breath.max_value),
+                    false,
+                    theme,
+                ),
+                slider_row(
+                    Msg::Backlight.bytes(lang),
+                    number(u16::from(backlight.pct()), b"%"),
+                    LightingControl::Backlight,
+                    backlight.pct(),
+                    false,
+                    theme,
+                ),
+                Caption::new(note(breath.pattern, lang), theme),
+            ),
         ),
-        Each::new(PATTERN_ROWS, move |row: [GlowPattern; 4]| {
-            Segmented::new(
-                row.map(|pattern| pattern_msg(pattern).bytes(lang)),
-                row.map(|pattern| pattern_control(pattern).tag()),
-                pattern_cell(breath.pattern, row),
-            )
-            .height(ROW)
-        }),
-        slider_row(
-            Msg::Period.bytes(lang),
-            number(&mut period, breath.period_ms, b"MS"),
-            LightingControl::Period,
-            period_pct(breath.period_ms),
-            steady,
-            muted,
-        ),
-        slider_row(
-            Msg::Hue.bytes(lang),
-            number(&mut hue, u16::from(breath.hue), b""),
-            LightingControl::Hue,
-            hue_pct(breath.hue),
-            false,
-            muted,
-        ),
-        slider_row(
-            Msg::Peak.bytes(lang),
-            number(&mut peak, u16::from(breath.max_value), b""),
-            LightingControl::Peak,
-            peak_pct(breath.max_value),
-            false,
-            muted,
-        ),
-        slider_row(
-            Msg::Backlight.bytes(lang),
-            number(&mut level, u16::from(backlight.pct()), b"%"),
-            LightingControl::Backlight,
-            backlight.pct(),
-            false,
-            muted,
-        ),
-        Caption::new(note(breath.pattern, lang), theme),
-    )));
+    ))
 }
 
 fn scope_index(scope: GlowScope) -> u8 {
@@ -290,22 +295,19 @@ fn note(pattern: GlowPattern, lang: Lang) -> &'static [u8] {
     }
 }
 
-fn slider_row<'a>(
+fn slider_row<'a, V: AsRef<[u8]> + 'a>(
     label: &'a [u8],
-    value: &'a [u8],
+    value: V,
     control: LightingControl,
     pct: u8,
     disabled: bool,
-    muted: ColorId,
+    theme: Theme,
 ) -> impl Widget + 'a {
-    let style = |width: i16| {
-        let style = Style::new().width(width).nowrap();
-        if disabled { style.color(muted) } else { style }
-    };
+    let style = |width: i16| Style::new().width(width).nowrap();
     Row::new(
-        Style::new().height(ROW).gap(GAP).middle(),
+        Style::new().height(SLIDER_ROW).gap(GAP).middle(),
         (
-            Text::new(label, style(LABEL_W)),
+            Muted::new(label, style(LABEL_W), theme, disabled),
             Slider::new(pct)
                 .width(SLIDER_W)
                 .tag(control.tag())
@@ -314,18 +316,55 @@ fn slider_row<'a>(
                 } else {
                     State::NONE
                 }),
-            Text::new(value, style(VALUE_W).text_align(TextAlign::End)),
+            Muted::new(
+                value,
+                style(VALUE_W).text_align(TextAlign::End),
+                theme,
+                disabled,
+            ),
         ),
     )
 }
 
-/// `number` with `unit` after it, in `buf`.
-fn number<'a>(buf: &'a mut [u8; 10], number: u16, unit: &[u8]) -> &'a [u8] {
+/// A label that takes the muted palette only when its row is disabled; the colour is
+/// interned where the text is built, not where the tree is declared.
+struct Muted<B> {
+    run: B,
+    style: Style,
+    theme: Theme,
+    muted: bool,
+}
+
+impl<B> Muted<B> {
+    const fn new(run: B, style: Style, theme: Theme, muted: bool) -> Self {
+        Self {
+            run,
+            style,
+            theme,
+            muted,
+        }
+    }
+}
+
+impl<B: AsRef<[u8]>> Widget for Muted<B> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let style = if self.muted {
+            self.style.color(ui.color(self.theme.muted))
+        } else {
+            self.style
+        };
+        ui.text(self.run.as_ref(), style)
+    }
+}
+
+/// `number` with `unit` after it, owned so the page's tree borrows only its snapshot.
+fn number(number: u16, unit: &[u8]) -> Fmt<10> {
     let digits = format_u16(number);
+    let mut buf = [0u8; 10];
     let len = digits.len();
     buf[..len].copy_from_slice(&digits);
     buf[len..len + unit.len()].copy_from_slice(unit);
-    &buf[..len + unit.len()]
+    Fmt::from_run(&buf[..len + unit.len()])
 }
 
 fn period_at(pct: u8) -> u16 {

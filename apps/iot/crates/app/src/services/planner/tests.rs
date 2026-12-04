@@ -2,6 +2,7 @@ use super::*;
 use crate::services::LocalPage;
 use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::route::PageId;
+use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::surface::headless;
 use crate::shared::ui::widgets::WheelViewData;
 use crate::shared::ui::widgets::date_picker;
@@ -262,7 +263,7 @@ fn damage_between(before: &FrameSnapshot, after: &FrameSnapshot) -> FrameDamage 
 #[test]
 fn a_wheel_frame_repaints_only_what_moved() {
     let mut page = PlannerPage::default();
-    page.scroll.park(300);
+    page.scroll.park(372);
     let base = page.snapshot();
     let frame = |dialog: PickerOpen, minute: u16, hour: u8| {
         let mut planner = base;

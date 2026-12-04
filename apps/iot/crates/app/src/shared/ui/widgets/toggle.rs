@@ -1,5 +1,6 @@
 //! Switch, checkbox and radio: the same two-node shape with a different mark.
 
+use iot_core::ui::panel::TOUCH_MIN;
 use iot_core::ui::{NodeId, Style, Ui, Widget};
 
 use crate::shared::ui::foundation::state::State;
@@ -50,19 +51,28 @@ impl Widget for Switch {
         let left = if self.on { 20 } else { 2 };
         ui.stack(
             Style::new()
-                .width(36)
-                .height(20)
-                .background(track)
-                .bordered()
+                .size(TOUCH_MIN as i16, TOUCH_MIN as i16)
                 .tag(self.tag),
             |ui| {
-                ui.node(
+                ui.stack(
                     Style::new()
                         .absolute()
-                        .left(left)
-                        .top(2)
-                        .size(14, 14)
-                        .background(knob),
+                        .left(4)
+                        .top(12)
+                        .width(36)
+                        .height(20)
+                        .background(track)
+                        .bordered(),
+                    |ui| {
+                        ui.node(
+                            Style::new()
+                                .absolute()
+                                .left(left)
+                                .top(2)
+                                .size(14, 14)
+                                .background(knob),
+                        );
+                    },
                 );
             },
         )
@@ -112,17 +122,26 @@ impl Widget for Checkbox {
         let mark = ui.color(if disabled { theme.muted } else { theme.accent });
         ui.stack(
             Style::new()
-                .size(16, 16)
-                .bordered()
-                .color(edge)
+                .size(TOUCH_MIN as i16, TOUCH_MIN as i16)
                 .tag(self.tag),
             |ui| {
-                if self.checked {
-                    ui.text(
-                        b"x",
-                        Style::new().absolute().left(4).top(1).nowrap().color(mark),
-                    );
-                }
+                ui.stack(
+                    Style::new()
+                        .absolute()
+                        .left(14)
+                        .top(14)
+                        .size(16, 16)
+                        .bordered()
+                        .color(edge),
+                    |ui| {
+                        if self.checked {
+                            ui.text(
+                                b"x",
+                                Style::new().absolute().left(4).top(1).nowrap().color(mark),
+                            );
+                        }
+                    },
+                );
             },
         )
     }
@@ -171,22 +190,53 @@ impl Widget for Radio {
         let dot = ui.color(if disabled { theme.muted } else { theme.accent });
         ui.stack(
             Style::new()
-                .size(16, 16)
-                .bordered()
-                .color(edge)
+                .size(TOUCH_MIN as i16, TOUCH_MIN as i16)
                 .tag(self.tag),
             |ui| {
-                if self.selected {
-                    ui.node(
-                        Style::new()
-                            .absolute()
-                            .left(5)
-                            .top(5)
-                            .size(6, 6)
-                            .background(dot),
-                    );
-                }
+                ui.stack(
+                    Style::new()
+                        .absolute()
+                        .left(14)
+                        .top(14)
+                        .size(16, 16)
+                        .bordered()
+                        .color(edge),
+                    |ui| {
+                        if self.selected {
+                            ui.node(
+                                Style::new()
+                                    .absolute()
+                                    .left(5)
+                                    .top(5)
+                                    .size(6, 6)
+                                    .background(dot),
+                            );
+                        }
+                    },
+                );
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shared::surface::{finish, headless};
+
+    fn side(widget: impl Widget) -> (i32, i32) {
+        let mut ui = headless();
+        widget.build(&mut ui);
+        finish(&mut ui);
+        let rect = ui.geometry().rect(1).expect("the toggle was laid out");
+        (rect.w, rect.h)
+    }
+
+    #[test]
+    fn every_toggle_answers_a_full_touch_target() {
+        let min = TOUCH_MIN as i32;
+        assert_eq!(side(Switch::new(true).tag(1)), (min, min));
+        assert_eq!(side(Checkbox::new(true).tag(1)), (min, min));
+        assert_eq!(side(Radio::new(true).tag(1)), (min, min));
     }
 }

@@ -23,7 +23,7 @@ pub const ROWS: usize = 4;
 pub const KEYS: usize = COLUMNS * ROWS;
 
 /// One key's height: four rows plus a field fit the page body.
-pub const KEY_H: i32 = 38;
+pub const KEY_H: i32 = iot_core::ui::panel::TOUCH_MIN as i32;
 pub const H: i16 = (KEY_H * ROWS as i32) as i16;
 
 /// The keyboard's slot in the laid-out declaration.
@@ -529,5 +529,10 @@ mod tests {
         }
         assert_eq!(key_at(rect, rect.x - 1, rect.y, Layer::Abc), None);
         assert_eq!(key_at(rect, rect.x, rect.bottom(), Layer::Abc), None);
+    }
+    #[test]
+    fn every_key_is_a_full_touch_target() {
+        assert!(KEY_H >= iot_core::ui::panel::TOUCH_MIN as i32);
+        assert_eq!(H, (KEY_H * ROWS as i32) as i16);
     }
 }

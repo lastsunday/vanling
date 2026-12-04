@@ -3,6 +3,7 @@
 
 use iot_core::drivers::input::GestureEvent;
 use iot_core::light::{Rgb, hsv_to_rgb};
+use iot_core::ui::panel::{LINE, TOUCH_MIN};
 use iot_core::ui::{Canvas, Color, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
@@ -39,11 +40,13 @@ pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
     }
 }
 
-pub const SQUARE: i16 = 132;
+pub const SQUARE: i16 = 11 * LINE as i16;
 pub const STRIP: i16 = 16;
-pub const SWATCH: i16 = 44;
+pub const SWATCH: i16 = TOUCH_MIN as i16;
 pub const GAP: i16 = 8;
-pub const BLOCKS: i16 = 12;
+pub const BLOCKS: i16 = LINE as i16;
+
+const _: () = assert!(SQUARE == 132 && SWATCH == 44 && BLOCKS == 12);
 pub const WIDTH: i16 = SQUARE + GAP + STRIP + GAP + SWATCH;
 pub const HEIGHT: i16 = SQUARE;
 

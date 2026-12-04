@@ -4,15 +4,16 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Either, Row, Text, Ui};
+use iot_core::ui::{Children, Either, Row, Text};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, Body, CONTENT_W, Caption, Scroller, Title};
-use crate::shared::snapshot::{ExtendedSnapshot, FrameSnapshot, PageSnapshot};
+use crate::shared::snapshot::{ExtendedSnapshot, FrameSnapshot, PageContext, PageSnapshot};
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::tag::Tag;
+use crate::shared::ui::foundation::theme::Theme;
 use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::widgets::keyboard::{self, FIELD_BYTES};
 use crate::shared::ui::widgets::keypad;
@@ -112,9 +113,10 @@ impl LocalPage for ExtendedBody {
         };
     }
 
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
-        let w = snapshot.pages.extended;
+        let w = &snapshot.pages.extended;
         let theme = page::theme(snapshot);
         let key: &'static [u8] = match w.key {
             Some(cell) => {
@@ -123,8 +125,7 @@ impl LocalPage for ExtendedBody {
             }
             None => b"-",
         };
-        ui.focus(if w.focus { Action::Search.tag() } else { 0 });
-        ui.add(Body((
+        Body((
             Title(Msg::ExtendedTitle.bytes(lang)),
             Either::new(
                 w.focus,
@@ -155,7 +156,7 @@ impl LocalPage for ExtendedBody {
                             ],
                             w.chips,
                         )
-                        .theme(&theme),
+                        .theme(Theme::of(snapshot.theme)),
                         Caption::new(Msg::CapForm.bytes(lang), theme),
                         FormField::new(
                             Msg::Name.bytes(lang),
@@ -179,6 +180,11 @@ impl LocalPage for ExtendedBody {
                     ),
                 ),
             ),
-        )));
+        ))
+    }
+
+    fn focus(snapshot: &FrameSnapshot) -> u16 {
+        let w = snapshot.pages.extended;
+        if w.focus { Action::Search.tag() } else { 0 }
     }
 }

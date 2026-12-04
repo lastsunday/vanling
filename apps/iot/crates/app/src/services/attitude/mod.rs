@@ -6,16 +6,18 @@ mod tests;
 use iot_core::drivers::motion::{MotionCapabilities, MotionSample};
 use iot_core::horizon::{SCALE, horizon};
 use iot_core::ui::text::{Fmt, format_i32, format_tenths, format_u16};
-use iot_core::ui::{Canvas, Children, Column, Each, Either, Rect, Row, Stack, Style, Text, Ui};
+use iot_core::ui::{Canvas, Children, Column, Each, Either, Rect, Row, Stack, Style, Text};
 
 use crate::shared::i18n::Msg;
 use crate::shared::i18n::words::NOT_AVAILABLE;
 use crate::shared::page::{self, Body, Title};
-use crate::shared::snapshot::FrameSnapshot;
+use crate::shared::snapshot::{FrameSnapshot, PageContext};
 use crate::shared::ui::widgets::Paint;
 
-/// The dial's box in the page's bottom-right corner.
-const DIAL: i16 = 96;
+/// The dial's box in the page's bottom-right corner: eight line boxes square.
+const DIAL: i16 = 8 * iot_core::ui::panel::LINE as i16;
+
+const _: () = assert!(DIAL == 96);
 const DIAL_TAG: u16 = 1;
 
 /// The attitude dial reads the motion sample and nothing else.
@@ -25,7 +27,8 @@ pub struct AttitudePage;
 impl super::Service for AttitudePage {}
 
 impl super::LocalPage for AttitudePage {
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
         let sample = snapshot.motion;
         let error: Option<&'static [u8]> = match sample {
@@ -33,7 +36,7 @@ impl super::LocalPage for AttitudePage {
             Some(sample) if !sample.valid => Some(Msg::ReadFailed.bytes(lang)),
             Some(_) => None,
         };
-        ui.add(Body((
+        Body((
             Title(Msg::AttitudeTitle.bytes(lang)),
             Either::new(
                 error.is_some(),
@@ -79,7 +82,7 @@ impl super::LocalPage for AttitudePage {
                     )
                 },
             ),
-        )));
+        ))
     }
     fn descriptor() -> super::PageDescriptor {
         super::PageDescriptor::new(Self::view).with_repaints(super::Repaint::Always)

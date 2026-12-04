@@ -3,10 +3,10 @@
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, InputIntent, NavigationIntent};
 use crate::shared::model::DeviceState;
-use crate::shared::snapshot::FrameSnapshot;
+use crate::shared::snapshot::PageContext;
 use iot_core::drivers::input::{ButtonEvent, InputEvent};
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
-use iot_core::ui::{Column, Each, Style, Text, TextAlign, Ui};
+use iot_core::ui::{Children, Column, Each, Style, Text, TextAlign};
 
 /// The splash holds one question — a boot hold asks for setup — and the product's name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -29,9 +29,9 @@ impl super::LocalPage for SplashPage {
         }
     }
 
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-        let lang = snapshot.lang;
-        ui.add(Column::new(
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        let lang = ctx.snapshot.lang;
+        Column::new(
             Style::new()
                 .size(PANEL_COLUMNS as i16, CONTENT_BOTTOM as i16)
                 .center()
@@ -42,7 +42,7 @@ impl super::LocalPage for SplashPage {
                     Style::new().nowrap().text_align(TextAlign::Center),
                 )
             }),
-        ));
+        )
     }
 
     fn descriptor() -> super::PageDescriptor {

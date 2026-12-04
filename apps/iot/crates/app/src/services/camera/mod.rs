@@ -5,13 +5,13 @@ mod tests;
 
 use iot_core::drivers::camera::CameraSnapshot;
 use iot_core::light::Rgb;
-use iot_core::ui::text::{format_pair, format_u32, frame_fingerprint, write_ratio};
-use iot_core::ui::{Either, Row, Style, Text, Ui};
+use iot_core::ui::text::{format_pair, format_u32, write_ratio};
+use iot_core::ui::{Children, Either, Row, Style, Text, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::i18n::words::light_mode_word;
 use crate::shared::page::{self, Body, Title};
-use crate::shared::snapshot::FrameSnapshot;
+use crate::shared::snapshot::{FrameSnapshot, PageContext};
 
 /// The camera page draws the sensor's frames and its own readout over them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -20,8 +20,8 @@ pub struct CameraPage;
 impl super::Service for CameraPage {}
 
 impl super::LocalPage for CameraPage {
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-        Self::view_frame(snapshot, ui, CameraSnapshot::STARTING);
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        Self::frame_root(ctx, CameraSnapshot::STARTING)
     }
 
     /// A frame arriving is a data event and not anything a snapshot diff can see. Forcing a
@@ -35,21 +35,28 @@ impl super::LocalPage for CameraPage {
 }
 
 impl CameraPage {
-    /// The camera's own frame, after the sensor has filled it.
+    /// The camera's own frame, after the sensor has filled it. The painter calls this outside
+    /// the page dispatch, so it captures the context and builds the same tree `root` does.
     pub(crate) fn view_frame(
         snapshot: &FrameSnapshot,
         ui: &mut Ui<'_, '_>,
         readout: CameraSnapshot,
     ) {
+        let ctx = PageContext::capture(snapshot, ui, true);
+        Self::frame_root(&ctx, readout).build(ui);
+    }
+
+    fn frame_root<'a>(ctx: &'a PageContext<'a>, readout: CameraSnapshot) -> impl Children + 'a {
+        let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
         let fault = readout.fault;
         let fingerprint = (!readout.starting && fault.is_none())
-            .then(|| ui.canvas().map(|canvas| frame_fingerprint(canvas.frame())))
+            .then_some(ctx.frame)
             .flatten();
         let geometry = readout.geometry;
         let counters = readout.counters;
 
-        ui.add(Body((
+        Body((
             Row::new(
                 Style::new().between(),
                 (
@@ -153,6 +160,6 @@ impl CameraPage {
                     }),
                 ),
             ),
-        )));
+        ))
     }
 }

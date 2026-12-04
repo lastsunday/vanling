@@ -8,10 +8,10 @@ use crate::shared::i18n::words::sound_label;
 use crate::shared::intent::{BusinessIntent, InputIntent, PlaybackAction};
 use crate::shared::model::{Command, DeviceState, Effects, PlaybackPhase};
 use crate::shared::page::{self, Body, Title};
-use crate::shared::snapshot::FrameSnapshot;
+use crate::shared::snapshot::{FrameSnapshot, PageContext};
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::text::format_u16;
-use iot_core::ui::{Either, Row, Style, Text, Ui};
+use iot_core::ui::{Children, Either, Row, Style, Text};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SpeakerPage;
@@ -47,7 +47,8 @@ impl super::LocalPage for SpeakerPage {
         }
     }
 
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
         let playback = snapshot.playback;
         let fault = playback.health.fault();
@@ -56,7 +57,7 @@ impl super::LocalPage for SpeakerPage {
             (None, PlaybackPhase::Idle) => Msg::Idle.bytes(lang),
             (None, PlaybackPhase::Playing) => Msg::Playing.bytes(lang),
         };
-        ui.add(Body((
+        Body((
             Row::new(
                 Style::new().between(),
                 (
@@ -103,7 +104,7 @@ impl super::LocalPage for SpeakerPage {
                     Text::new(Msg::HoldMute.bytes(lang), Style::new().nowrap()),
                 ),
             ),
-        )));
+        ))
     }
 
     fn descriptor() -> super::PageDescriptor {

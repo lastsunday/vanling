@@ -1,10 +1,13 @@
 //! A short mark in a circle: an initial or a role.
 
+use iot_core::ui::panel::LINE;
 use iot_core::ui::{NodeId, Style, TextAlign, Ui, Widget};
 
 use crate::shared::ui::foundation::theme::Theme;
 
-const SIZE: i16 = 24;
+const SIZE: i16 = 2 * LINE as i16;
+
+const _: () = assert!(SIZE == 24);
 
 #[derive(Clone, Copy, Debug)]
 pub struct Avatar<'a> {

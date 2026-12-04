@@ -2,11 +2,11 @@
 
 use crate::shared::i18n::words::light_mode_word;
 use crate::shared::page::{self, Body};
-use crate::shared::snapshot::FrameSnapshot;
+use crate::shared::snapshot::{FrameSnapshot, PageContext};
 use iot_core::drivers::input::{FINGER_LONG_PRESS, FINGER_SWIPE, FINGER_TAP};
 use iot_core::light::{MODE_BREATH, MODE_SOLID, Rgb, brightness_of, rgb_hue};
 use iot_core::ui::text::{Fmt, format_pair, format_u16};
-use iot_core::ui::{Children, Column, Each, Either, Row, Style, Text, Ui};
+use iot_core::ui::{Children, Column, Each, Either, Row, Style, Text};
 
 /// The Input page owns no state: the debug overlay is its whole view, and it answers no gesture.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -15,22 +15,21 @@ pub struct InputPage;
 impl super::Service for InputPage {}
 
 impl super::LocalPage for InputPage {
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-        if !ui.screen().debug {
-            return;
-        }
-        let instance = ui.screen().instance;
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        let snapshot = ctx.snapshot;
+        let instance = ctx.screen.instance;
         let light = snapshot.lights[usize::from(instance)];
         let live = if light.mode == MODE_BREATH {
-            let color = ui
-                .canvas()
-                .and_then(|canvas| canvas.ground())
-                .unwrap_or(Rgb(0, 0, 0));
+            let color = ctx.ground.unwrap_or(Rgb(0, 0, 0));
             (brightness_of(color), rgb_hue(color))
         } else {
             (light.brightness, light.hue)
         };
-        ui.add(Body(overlay(snapshot, live, instance)));
+        Either::new(
+            ctx.screen.debug,
+            Body(overlay(snapshot, live, instance)),
+            (),
+        )
     }
 
     fn descriptor() -> super::PageDescriptor {

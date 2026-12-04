@@ -17,13 +17,19 @@ pub const CONTENT_W: i16 = panel::PANEL_COLUMNS as i16 - MARGIN - 2 * BAR;
 
 const _: () = assert!(CONTENT_W + 2 * BAR + MARGIN == panel::PANEL_COLUMNS as i16);
 
-/// One reading line's width, in pixels: label left, value right, the same frame to frame.
-pub const FIELD_W: i16 = 72;
+/// One reading line's width: 14 ASCII cells hold a three-glyph label and an 11-byte value.
+pub const FIELD_W: i16 = 14 * panel::GLYPH as i16;
 pub const FIELD: Style = Style::new().width(FIELD_W).between();
 /// A run that never wraps: labels and word values in a reading line.
 pub const RUN: Style = Style::new().nowrap();
-/// A reading's number: right-aligned in a fixed slot, so a wider value starts no further left.
-pub const VALUE: Style = Style::new().nowrap().width(42).text_align(TextAlign::End);
+/// A reading's number: right-aligned in the widest run a formatter writes.
+pub const VALUE_W: i16 = 11 * panel::GLYPH as i16;
+pub const VALUE: Style = Style::new()
+    .nowrap()
+    .width(VALUE_W)
+    .text_align(TextAlign::End);
+
+const _: () = assert!(FIELD_W == 84 && VALUE_W == 66);
 
 /// The page body inside the margin: one margin at the left and top, nothing at the right, so a
 /// stretched child reaches the panel's edge.
@@ -42,7 +48,8 @@ pub fn title(ui: &mut Ui<'_, '_>, run: &[u8]) -> NodeId {
     ui.text(run, TITLE)
 }
 
-const TITLE: Style = Style::new().nowrap().font_size(Length::Px(24));
+const TITLE_PX: i16 = 2 * panel::LINE as i16;
+const TITLE: Style = Style::new().nowrap().font_size(Length::Px(TITLE_PX));
 
 /// One sample's name: a muted line above the sample.
 pub fn caption(ui: &mut Ui<'_, '_>, run: &[u8], theme: &Theme) -> NodeId {
@@ -122,4 +129,20 @@ where
             .size(panel::PANEL_COLUMNS as i16, height),
         move |canvas, rect, screen| draw(canvas, rect, Theme::of(screen.theme)),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reading_row_holds_the_widest_label_and_value() {
+        assert_eq!(FIELD_W, 3 * panel::GLYPH as i16 + VALUE_W);
+        assert_eq!(VALUE_W, 11 * panel::GLYPH as i16);
+    }
+
+    #[test]
+    fn the_title_is_two_line_boxes() {
+        assert_eq!(TITLE_PX, 2 * panel::LINE as i16);
+    }
 }

@@ -50,7 +50,7 @@ impl Widget for Accordion<'_> {
         ui.column(
             Style::new().pad(3).gap(1).background(paper).tag(self.tag),
             |ui| {
-                ui.row(Style::new().height(TOUCH_MIN as i16 - 6).middle(), |ui| {
+                ui.row(Style::new().height(TOUCH_MIN as i16).middle(), |ui| {
                     ui.text(self.title, Style::new().nowrap().color(fg));
                     ui.node(Style::new().grow(1));
                     ui.text(
@@ -69,5 +69,20 @@ impl Widget for Accordion<'_> {
                 }
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shared::surface::{finish, headless};
+
+    #[test]
+    fn the_header_is_a_full_touch_target() {
+        let mut ui = headless();
+        Accordion::new(b"T", b"B").tag(1).build(&mut ui);
+        finish(&mut ui);
+        let rect = ui.geometry().rect(1).expect("the accordion was laid out");
+        assert!(rect.h >= i32::from(TOUCH_MIN as i16));
     }
 }

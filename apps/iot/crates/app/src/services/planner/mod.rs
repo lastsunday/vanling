@@ -4,13 +4,13 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Each, Row, Style, Text, Ui, Widget};
+use iot_core::ui::{Children, Each, Row, Style, Text, Ui, Widget};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::{DeviceState, MonthDay, TimeOfDay};
 use crate::shared::page::{self, CONTENT_W, Caption, OVERLAY, Scaffold};
-use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, PlannerSnapshot};
+use crate::shared::snapshot::{PageContext, PageSnapshot, PlannerSnapshot};
 use crate::shared::ui::foundation::fmt;
 use crate::shared::ui::foundation::tag::Tag;
 use crate::shared::ui::interaction::controller::Controller;
@@ -161,65 +161,83 @@ impl LocalPage for PlannerBody {
         pages.planner = self.snapshot();
     }
 
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        let snapshot = ctx.snapshot;
         let w = snapshot.pages.planner;
         let lang = snapshot.lang;
         let theme = page::theme(snapshot);
-        ui.add(Scaffold::new(
-            Msg::PlannerTitle.bytes(lang),
-            snapshot.pages.scroll.first(),
-            (
-                Caption::new(Msg::CapCalendar.bytes(lang), theme),
-                pair(
-                    theme.gap,
-                    [
-                        (Action::Prev.tag(), Msg::PrevMonth.bytes(lang)),
-                        (Action::Next.tag(), Msg::NextMonth.bytes(lang)),
-                    ],
-                ),
-                calendar::Calendar::new(calendar::TAG, w.date.year, w.date.month, w.date.day)
-                    .width(CONTENT_W),
-                Caption::new(Msg::CapTimePicker.bytes(lang), theme),
-                wheel::HourWheel::new(wheel::TAG, w.inline, time_picker::HOUR_LABELS),
-                Caption::new(Msg::CapDatetime.bytes(lang), theme),
-                pair(
-                    theme.gap,
-                    [
-                        (Action::DateOpen.tag(), Msg::Date.bytes(lang)),
-                        (Action::TimeOpen.tag(), Msg::Time.bytes(lang)),
-                    ],
-                ),
-                Row::new(
-                    page::FIELD,
-                    (
-                        Text::new(Msg::Date.bytes(lang), page::RUN),
-                        Text::new(fmt::date(w.date.year, w.date.month, w.date.day), page::RUN),
+        (
+            Scaffold::new(
+                Msg::PlannerTitle.bytes(lang),
+                snapshot.pages.scroll.first(),
+                (
+                    Caption::new(Msg::CapCalendar.bytes(lang), theme),
+                    pair(
+                        theme.gap,
+                        [
+                            (Action::Prev.tag(), Msg::PrevMonth.bytes(lang)),
+                            (Action::Next.tag(), Msg::NextMonth.bytes(lang)),
+                        ],
                     ),
-                ),
-                Row::new(
-                    page::FIELD,
-                    (
-                        Text::new(Msg::Time.bytes(lang), page::RUN),
-                        Text::new(
-                            fmt::time(w.time.hour, w.time.minute, w.time.second),
-                            page::RUN,
+                    calendar::Calendar::new(calendar::TAG, w.date.year, w.date.month, w.date.day)
+                        .width(CONTENT_W),
+                    Caption::new(Msg::CapTimePicker.bytes(lang), theme),
+                    wheel::HourWheel::new(wheel::TAG, w.inline, time_picker::HOUR_LABELS),
+                    Caption::new(Msg::CapDatetime.bytes(lang), theme),
+                    pair(
+                        theme.gap,
+                        [
+                            (Action::DateOpen.tag(), Msg::Date.bytes(lang)),
+                            (Action::TimeOpen.tag(), Msg::Time.bytes(lang)),
+                        ],
+                    ),
+                    Row::new(
+                        page::FIELD,
+                        (
+                            Text::new(Msg::Date.bytes(lang), page::RUN),
+                            Text::new(fmt::date(w.date.year, w.date.month, w.date.day), page::RUN),
                         ),
                     ),
-                ),
-                Caption::new(Msg::CapRating.bytes(lang), theme),
-                rating::Stars::new(rating::TAG, rating::STARS, w.rating),
-                Caption::new(Msg::CapColorPicker.bytes(lang), theme),
-                color_picker::Swatch::new(
-                    color_picker::TAG,
-                    Picker {
-                        hue: w.hue,
-                        sat: w.sat,
-                        val: w.val,
-                    },
+                    Row::new(
+                        page::FIELD,
+                        (
+                            Text::new(Msg::Time.bytes(lang), page::RUN),
+                            Text::new(
+                                fmt::time(w.time.hour, w.time.minute, w.time.second),
+                                page::RUN,
+                            ),
+                        ),
+                    ),
+                    Caption::new(Msg::CapRating.bytes(lang), theme),
+                    rating::Stars::new(rating::TAG, rating::STARS, w.rating),
+                    Caption::new(Msg::CapColorPicker.bytes(lang), theme),
+                    color_picker::Swatch::new(
+                        color_picker::TAG,
+                        Picker {
+                            hue: w.hue,
+                            sat: w.sat,
+                            val: w.val,
+                        },
+                    ),
                 ),
             ),
-        ));
-        w.dialog.declare(ui, OVERLAY, lang);
+            DialogView {
+                dialog: w.dialog,
+                lang,
+            },
+        )
+    }
+}
+
+/// The picker dialog paints its own leaves; `Children` lets it ride in the page's value tree.
+struct DialogView {
+    dialog: picker::PickerViewData,
+    lang: crate::shared::i18n::Lang,
+}
+
+impl Children for DialogView {
+    fn build(self, ui: &mut Ui<'_, '_>) {
+        self.dialog.declare(ui, OVERLAY, self.lang);
     }
 }
 

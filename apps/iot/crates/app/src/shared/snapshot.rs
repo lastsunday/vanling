@@ -16,7 +16,8 @@ use iot_core::drivers::motion::{MotionCapabilities, MotionCounts, MotionSample};
 use iot_core::drivers::network::{ApList, LinkStatus};
 use iot_core::drivers::playback::{PlaybackPhase, Sound};
 use iot_core::drivers::surface::MAX_LIGHTS;
-use iot_core::ui::{MAX_SCROLL_AREAS, Rect, ThemeId};
+use iot_core::light::Rgb;
+use iot_core::ui::{MAX_SCROLL_AREAS, Rect, Screen, ThemeId, Ui};
 
 /// What the Audio page draws: the phase driving the panel plus the envelope it should draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -533,6 +534,43 @@ pub struct FrameSnapshot {
     pub motion_caps: MotionCapabilities,
     pub audio: AudioSnapshot,
     pub playback: PlaybackSnapshot,
+}
+
+/// What a page's value tree is declared from: the frame, the screen it draws on, and the two
+/// canvas readings a snapshot cannot carry — the ground under a breath and a camera frame's
+/// fingerprint.
+pub struct PageContext<'a> {
+    pub snapshot: &'a FrameSnapshot,
+    pub screen: Screen,
+    pub ground: Option<Rgb>,
+    pub frame: Option<u32>,
+}
+
+impl<'a> PageContext<'a> {
+    pub const fn new(snapshot: &'a FrameSnapshot, screen: Screen) -> Self {
+        Self {
+            snapshot,
+            screen,
+            ground: None,
+            frame: None,
+        }
+    }
+
+    /// Reads the canvas once, before the page's tree borrows it mutably. The frame
+    /// fingerprint is only taken when the page draws camera frames.
+    pub(crate) fn capture(
+        snapshot: &'a FrameSnapshot,
+        ui: &Ui<'_, '_>,
+        camera_frames: bool,
+    ) -> Self {
+        let canvas = ui.canvas();
+        let mut ctx = Self::new(snapshot, ui.screen());
+        ctx.ground = canvas.and_then(|canvas| canvas.ground());
+        if camera_frames {
+            ctx.frame = canvas.map(|canvas| iot_core::ui::text::frame_fingerprint(canvas.frame()));
+        }
+        ctx
+    }
 }
 
 impl FrameSnapshot {

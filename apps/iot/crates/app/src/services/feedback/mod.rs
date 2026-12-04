@@ -4,13 +4,13 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Column, Either, Style, Text, Ui};
+use iot_core::ui::{Children, Color, Column, Either, NodeId, Style, Ui, Widget};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W, Caption, Scaffold};
-use crate::shared::snapshot::{FeedbackSnapshot, FrameSnapshot, PageSnapshot};
+use crate::shared::snapshot::{FeedbackSnapshot, PageContext, PageSnapshot};
 use crate::shared::ui::foundation::tag::Tag;
 use crate::shared::ui::widgets::{Banner, Button, LoadingOverlay, Skeleton, Toast};
 
@@ -81,13 +81,14 @@ impl LocalPage for FeedbackBody {
         pages.feedback = self.view;
     }
 
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        let snapshot = ctx.snapshot;
         let w = snapshot.pages.feedback;
         let lang = snapshot.lang;
         let theme = page::theme(snapshot);
-        let fg = theme.foreground(ui);
-        let muted = theme.muted(ui);
-        ui.add(Scaffold::new(
+        let fg = theme.foreground;
+        let muted = theme.muted;
+        Scaffold::new(
             Msg::FeedbackTitle.bytes(lang),
             snapshot.pages.scroll.first(),
             (
@@ -115,9 +116,9 @@ impl LocalPage for FeedbackBody {
                         w.skeleton,
                         Skeleton::new(CONTENT_W),
                         (
-                            Text::new(Msg::Saved.bytes(lang), Style::new().nowrap().color(fg)),
-                            Text::new(Msg::Detail.bytes(lang), Style::new().nowrap().color(muted)),
-                            Text::new(Msg::Ended.bytes(lang), Style::new().nowrap().color(muted)),
+                            Tinted::new(Msg::Saved.bytes(lang), Style::new().nowrap(), fg),
+                            Tinted::new(Msg::Detail.bytes(lang), Style::new().nowrap(), muted),
+                            Tinted::new(Msg::Ended.bytes(lang), Style::new().nowrap(), muted),
                         ),
                     ),
                 ),
@@ -136,7 +137,27 @@ impl LocalPage for FeedbackBody {
                         .tag(Action::Overlay.tag()),
                 ),
             ),
-        ));
+        )
+    }
+}
+
+/// Text whose colour is interned where it is built, so the tree itself stays `Ui`-free.
+struct Tinted<'a> {
+    run: &'a [u8],
+    style: Style,
+    color: Color,
+}
+
+impl<'a> Tinted<'a> {
+    const fn new(run: &'a [u8], style: Style, color: Color) -> Self {
+        Self { run, style, color }
+    }
+}
+
+impl Widget for Tinted<'_> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let color = ui.color(self.color);
+        ui.text(self.run, self.style.color(color))
     }
 }
 

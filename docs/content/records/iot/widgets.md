@@ -18,7 +18,7 @@ sort_by = "weight"
 通用机制回 `iot-core`，页面与功能知识回各自模块。
 
 - **`services/` 只有两种模块**：Page（`impl LocalPage`：版式、组件填充、手势翻译）与 Service（`impl Service`：业务）。两者互不调用，跨页只走 `BusinessIntent`；分派只写 `services/mod.rs`；`apply` 不碰版式，盒子在 `remeasure` 里量。
-- **页面只做四件事**：版式（`ui.row` / `ui.add`）、组件填充、事件翻译、业务处理。
+- **页面只做四件事**：版式（`root` 返回值树）、组件填充、事件翻译、业务处理。
 - **共享组件自己声明** tag、角色、盒子与 painter；角色到几何的换算（`row_at` / `day_at` / `star_at` / `column_at` / `key_at` / `cell_at`）留在组件文件里。`services/gesture.rs` 只剩命中链遍历和一张 `role -> fn` 清单。
 - **页面私有的画布**（`attitude` 罗盘、`network` 视图、`list` 列表）仍可 `paint`，但没有角色，不进共享词汇表。
 - `shared/` 是九个桶；`shared/ui` 不许反向依赖 `shared/snapshot`。
@@ -27,11 +27,11 @@ sort_by = "weight"
 
 ## 页面唯一 trait：`LocalPage`
 
-`LocalPage: Service` 的 `view` 是唯一必填项；`publish` / `controllers` / `on_action` / `handle_event` / `on_tick` / `on_enter` / `on_leave` / `on_input` / `on_target` / `frame` / `remeasure` / `descriptor` / `tick` 全有默认。
+`LocalPage: Service` 的 `root` 是唯一必填项；`view` 有默认实现（`PageContext` → `focus` → `root`），`publish` / `controllers` / `on_action` / `handle_event` / `on_tick` / `on_enter` / `on_leave` / `on_input` / `on_target` / `frame` / `remeasure` / `descriptor` / `tick` 也全有默认。
 
 - 页面的事件入口只剩 `on_action(tag, value, state) -> Option<BusinessIntent>`。`handle_event` 先问 `controllers()`，任一 `Handled` 即止；没被认领的 `Tap` 才到 `on_action`，其余手势到页面即止。
 - `controllers()` 与 `handle_event` 带 `where Self: Sized`，`&dyn LocalPage` 仍可做输入表。
-- 滚动页写成 `impl Service` + `impl LocalPage`，`ScrollPage<B, N>` 只写滚动那半：七个转发，加 `on_input` / `on_target`（`gesture::claim` → `Scroll::feed` → `handle_event`）、`frame`、`remeasure`、`descriptor`（`scrolling`）、`tick`（先 `scroll.tick`，再控制器，再 `on_tick`）。
+- 滚动页写成 `impl Service` + `impl LocalPage`，`ScrollPage<B, N>` 只写滚动那半：转发 `root` / `view` / `focus` / `publish` / `controllers` / `on_action` / `on_tick` / `on_enter` / `on_leave`，加 `on_input` / `on_target`（`gesture::claim` → `Scroll::feed` → `handle_event`）、`frame`、`remeasure`、`descriptor`（`scrolling`）、`tick`（先 `scroll.tick`，再控制器，再 `on_tick`）。
 - `on_leave` 默认 `controllers().reset()`；`ScrollPage` 先归零滚动、重置控制器，再转给页面。
 
 ## 声明层是值树
@@ -54,11 +54,19 @@ sort_by = "weight"
 
 迁移只改了声明层。页面骨架收成 `Body` / `Title` / `Caption` / `Section` / `Scroller` / `Scaffold`，`Section` 实现 `Children` 而不是 `Widget`，与 blanket impl 不重叠。`Either::new` 直接收两臂，`Left`/`Right` 各自保留类型。
 
-**读数行与自绘叶子也是值**。格式化函数（`format_u16` / `format_i32` / `format_tenths` / `format_pair` …）返回拥有型的 `Fmt<N>`（`Deref<Target = [u8]>` + `AsRef<[u8]>`），调用点不再准备栈缓冲，读数行写成 `Row::new(page::FIELD, (Text::new(label, page::RUN), Text::new(value, page::RUN)))`。`page::FIELD` 是 72 px 定宽 + `between()`，`page::RUN` 是 `nowrap`，值槽 `page::VALUE` 是 42 px 右对齐，所以数字位数变化不会让列宽跳动。自绘叶子用 `Paint<F>`（`Fn(&mut Canvas, Rect, Screen) + 'static`）作为值，`page::band` 返回它，替代了原来把 `Ui` 塞进闭包的 `Mount`。
+**读数行与自绘叶子也是值**。格式化函数（`format_u16` / `format_i32` / `format_tenths` / `format_pair` …）返回拥有型的 `Fmt<N>`（`Deref<Target = [u8]>` + `AsRef<[u8]>`），调用点不再准备栈缓冲，读数行写成 `Row::new(page::FIELD, (Text::new(label, page::RUN), Text::new(value, page::RUN)))`。`page::FIELD` 是 84 px 定宽（14 个 ASCII 格）+ `between()`，`page::RUN` 是 `nowrap`，值槽 `page::VALUE` 是 66 px（11 格）右对齐，所以数字位数变化不会让列宽跳动。自绘叶子用 `Paint<F>`（`Fn(&mut Canvas, Rect, Screen) + 'static`）作为值，`page::band` 返回它，替代了原来把 `Ui` 塞进闭包的 `Mount`。
 
 `Mount` 已删除：它只服务「必须拿到 `Ui`」的片段，而这些片段现在都能写成 `Widget` / `Children` 值（读数行、`Either::new`、`Paint`、`Each`）。`page::typing` 也随之删除，聚焦态直接写成 `Either::new(focus, (field, keyboard::Keyboard::new(text)), rest)`。
 
-节点预算因此从 64 抬到 `MAX_NODES = 128`：一行读数从 1 个 `Mount` 节点变成 `Row` + 两个 `Text`，Attitude 页的 33 行仍在一页之内。`Ui` 由 `Ui::boxed_with_height` 堆分配，节点数翻倍只动堆（约 21 KB），不占主栈。页面构造时的那次测量也一样：节点翻倍后 `Ui::headless` 留在栈上会让 S3 启动即 panic（`esp-rtos` 任务栈溢出），所以它同样堆分配（`Ui::boxed_headless`）。
+节点预算因此从 64 抬到 `MAX_NODES = 128`：一行读数从 1 个 `Mount` 节点变成 `Row` + 两个 `Text`，Attitude 页的 33 行仍在一页之内。`Ui` 由 `Ui::boxed_with_height` 堆分配，节点数翻倍只动堆（23,928 B，约 23.4 KiB），不占主栈。页面构造时的那次测量也一样：节点翻倍后 `Ui::headless` 留在栈上会让 S3 启动即 panic（`esp-rtos` 任务栈溢出），所以它同样堆分配（`Ui::boxed_headless`）。
+
+### 页面作者接口：`root` + `PageContext`
+
+`LocalPage` 现在只要求 `root<'a>(&'a PageContext<'a>) -> impl Children + 'a`：页面直接返回值树，`PageDescriptor` 仍存 `view` 函数指针，默认实现先 `PageContext::capture` 读一次画布（`ground` 与相机帧指纹），把 `LocalPage::focus` 交给 `Ui::focus`，再 `root(&ctx).build(ui)`。`PageContext` 收 `snapshot` / `screen` / `ground` / `frame`，页面不必为了 `ui.screen()` 或 `canvas.ground()` 借 `Ui`；`focus` 默认 `0`，`widgets` / `extended` 覆盖它。20 个页面已全部改成 `root`，`ui.add(` 不再出现在页面里；`ScrollPage` 只转发 `root` / `focus` / `view`。
+
+`Style` 同时补了 `width_len` / `height_len` / `size_len` / `min_width_len` / `max_width_len` / `basis_len`，收 `Length`（`Px` / `Percent` / `Dp` / `Rem`），与像素 setter 同义。
+
+尺寸从 `panel::{LINE, GLYPH, TOUCH_MIN}` 派生，并在常量旁用 `const assert!` 钉住当前面板的结果：`FIELD_W = 14 * GLYPH = 84`、`VALUE_W = 11 * GLYPH = 66`、菜单 `BUTTON_W = (CONTENT_W - 2 * GAP) / 3 = 98`、表盘 `DIAL = 8 * LINE = 96`、灯效标签 `6 * GLYPH = 36`；对话框 `CARD_W = PANEL_COLUMNS * 3 / 4 = 240`、抽屉 `WIDTH = PANEL_COLUMNS * 11 / 16 = 220`、取色方块 `11 * LINE = 132`、滚轮 `56 × 132`、日期选择头 `32`、头像 `24`、评分格 `44`、网络对话框 `256 × 118`、Text 页头 `13` 也一并派生。触摸目标补齐到 `TOUCH_MIN = 44`：`Switch` / `Checkbox` / `Radio` 用 44×44 命中区包住原视觉尺寸，`Slider` 高 44，`TreeView` 行高 44，键盘键高 44，`Accordion` 头 44，日历单元格高 44，`Wheel` 最小行高 44；灯效页因此改成 `ScrollPage<LightingBody, 1>`，44 px 的滑杆行仍可滚动。测试直接断言交互节点矩形，黄金指纹随像素变化重录。
 
 ## 手势归属
 
@@ -120,9 +128,9 @@ sort_by = "weight"
 
 | 项 | 结果 |
 | --- | --- |
-| host 测试 | `moon run iot:test`：core 583 + `aec_erle` 10 + app 734，0 failed |
+| host 测试 | `cargo test -p iot-core` 592 + 10 doc；`cargo test -p iot-app --lib --no-default-features --features host` 733，0 failed |
 | 工具测试 | `cargo test -p iot-tool --no-default-features`：58 passed（`module_boundaries` 44） |
-| 黄金图 | 38 行像素与两条 `Planner` 指纹未重录 |
-| 镜像 | S3 1,963,584 / 6,291,456 B（31.21%）；C6 1,766,800 / 6,291,456 B（28.08%） |
-| S3 主栈 | `_stack_start_cpu0 0x3fce9710 − _stack_end_cpu0 0x3fcd2fd8` = 91,960 B，扣 57,344 B 底座余 34,616 B；串口 `stack peak 38,152 B of 91,960 B` |
+| 黄金图 | 38 行像素与两条 `Planner` 指纹已重录 |
+| 镜像 | S3 2,019,056 / 6,291,456 B（32.09%）；C6 1,812,112 / 6,291,456 B（28.80%） |
+| S3 主栈 | 串口 `main stack 91,928 B`、`stack peak 22,840 B of 91,928 B`；第二核 `core 1 peak 2,912 B of 12,288 B` |
 | 烧录 | S3 与 C6 各烧一次，两边都印 `this boot is healthy`；启动页 S3 `Menu`、C6 `Headless` |

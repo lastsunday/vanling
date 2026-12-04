@@ -5,14 +5,14 @@
 mod tests;
 
 use iot_core::ui::panel::PANEL_COLUMNS;
-use iot_core::ui::{Layout, Style, Ui};
+use iot_core::ui::{Children, Layout, Screen, Style};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, InputIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, Body, Title};
 use crate::shared::snapshot::{
-    FrameSnapshot, ListSnapshot, PageSnapshot, ScrollAreaViewData, ScrollFrame,
+    FrameSnapshot, ListSnapshot, PageContext, PageSnapshot, ScrollAreaViewData, ScrollFrame,
 };
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::foundation::theme::Theme;
@@ -119,8 +119,9 @@ pub struct ListPage {
 
 impl Default for ListPage {
     fn default() -> Self {
+        let snapshot = FrameSnapshot::default();
         let mut ui = headless();
-        declare(&FrameSnapshot::default(), &mut ui);
+        declare(&PageContext::new(&snapshot, Screen::default())).build(&mut ui);
         finish(&mut ui);
         let rect = ui.geometry().rect(FEED_TAG).unwrap_or_default();
         let demo = Demo::default();
@@ -185,8 +186,8 @@ impl super::LocalPage for ListPage {
         };
     }
 
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-        declare(snapshot, ui);
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        declare(ctx)
     }
 
     fn descriptor() -> PageDescriptor {
@@ -204,11 +205,12 @@ impl super::LocalPage for ListPage {
     }
 }
 
-fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
+fn declare<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    let snapshot = ctx.snapshot;
     let lang = snapshot.lang;
     let w = snapshot.pages.list;
     let offset = snapshot.pages.scroll.first().offset;
-    ui.add(Body((
+    Body((
         Title(Msg::ListTitle.bytes(lang)),
         Paint::new(
             Style::new()
@@ -241,5 +243,5 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 );
             },
         ),
-    )));
+    ))
 }

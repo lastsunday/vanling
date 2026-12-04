@@ -9,15 +9,16 @@ use crate::shared::intent::{BusinessIntent, InputIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::Body;
 use crate::shared::snapshot::{
-    FrameSnapshot, PageSnapshot, ScrollAreaViewData, ScrollFrame, TEXT_AREAS, TEXT_LINES,
-    TEXT_ROWS, TextLine, TextSnapshot,
+    FrameSnapshot, PageContext, PageSnapshot, ScrollAreaViewData, ScrollFrame, TEXT_AREAS,
+    TEXT_LINES, TEXT_ROWS, TextLine, TextSnapshot,
 };
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::interaction::scroll::{BAR, Scroll, ScrollConfig, thumb as scroll_thumb};
 use iot_core::ui::font::{Face, Metrics as FontMetrics};
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{
-    Children, Color, Each, FontWeight, Length, NodeId, RunStyle, ScrollId, Style, Text, Ui, Widget,
+    Children, Color, Each, FontWeight, Length, NodeId, RunStyle, Screen, ScrollId, Style, Text, Ui,
+    Widget,
 };
 
 use super::PageDescriptor;
@@ -39,7 +40,9 @@ const SCROLL: ScrollConfig = ScrollConfig {
 };
 
 /// The region header above a box: one 12 px line and the row gap under it.
-const HEADER_PX: i32 = 13;
+const HEADER_PX: i32 = iot_core::ui::panel::ROW_PITCH as i32;
+
+const _: () = assert!(HEADER_PX == 13);
 /// The gutter beside a box: the air and the thumb.
 const GUTTER_PX: i32 = 2 * BAR as i32;
 
@@ -75,8 +78,9 @@ impl Default for TextPage {
         // The region's width does not depend on its content, so one empty pass finds it and
         // the second pass measures the runs that width broke.
         let width = {
+            let snapshot = FrameSnapshot::default();
             let mut ui = headless();
-            declare(&FrameSnapshot::default(), &mut ui);
+            declare(&PageContext::new(&snapshot, Screen::default())).build(&mut ui);
             finish(&mut ui);
             ui.scroll_info(WRAP).map_or(0, |area| area.rect.w)
         };
@@ -84,7 +88,7 @@ impl Default for TextPage {
         let mut snapshot = FrameSnapshot::default();
         snapshot.pages.text = text.published();
         let mut ui = headless();
-        declare(&snapshot, &mut ui);
+        declare(&PageContext::new(&snapshot, Screen::default())).build(&mut ui);
         finish(&mut ui);
         let mut scroll = Scroll::default();
         scroll.measure(&ui, AREAS, SCROLL);
@@ -120,8 +124,8 @@ impl super::LocalPage for TextPage {
         pages.text = self.text.published();
     }
 
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-        declare(snapshot, ui);
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        declare(ctx)
     }
 
     fn descriptor() -> PageDescriptor {
@@ -172,11 +176,12 @@ fn text_layout(width: i32) -> TextContent {
     text
 }
 
-fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-    let text = snapshot.pages.text;
-    let accent = ui.color(Color::rgb(0xE0, 0x40, 0x40));
-    ui.add(Body((
-        Coverage(text),
+fn declare<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    let snapshot = ctx.snapshot;
+    let text = &snapshot.pages.text;
+    let accent = Color::rgb(0xE0, 0x40, 0x40);
+    Body((
+        Coverage(*text),
         Region::new(
             WRAP,
             b"WRAP",
@@ -204,7 +209,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 },
             ),
         ),
-    )));
+    ))
 }
 
 struct Coverage(TextSnapshot);
@@ -226,7 +231,7 @@ struct WrapLine<'a> {
     run: &'a [u8],
     width: i16,
     first: bool,
-    accent: iot_core::ui::ColorId,
+    accent: Color,
 }
 
 impl Widget for WrapLine<'_> {
@@ -240,13 +245,12 @@ impl Widget for WrapLine<'_> {
         }
         let id = ui.text(self.run, style);
         if self.first {
+            let accent = ui.color(self.accent);
             ui.span(
                 id,
                 0,
                 6,
-                RunStyle::default()
-                    .color(self.accent)
-                    .decoration_color(self.accent),
+                RunStyle::default().color(accent).decoration_color(accent),
             );
         }
         id

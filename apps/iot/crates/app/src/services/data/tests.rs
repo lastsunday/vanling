@@ -3,6 +3,7 @@ use crate::services::LocalPage;
 use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::page::OVERLAY;
 use crate::shared::route::PageId;
+use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::interaction::scroll::LINE_PX as SCROLL_LINE;
 use crate::shared::ui::widgets::REVEAL_MAX;

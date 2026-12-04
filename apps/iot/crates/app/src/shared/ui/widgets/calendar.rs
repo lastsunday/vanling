@@ -3,6 +3,7 @@
 //! Drawing and hit testing share [`Metrics`], so the cell a finger lands on is the cell drawn.
 
 use iot_core::drivers::input::GestureEvent;
+use iot_core::ui::panel::{LINE, TOUCH_MIN};
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
@@ -18,17 +19,19 @@ use super::paint_state;
 pub const COLUMNS: usize = 7;
 pub const ROWS: usize = 6;
 pub const GAP: i16 = 1;
-pub const HEADER_H: i16 = 12;
-pub const MIN_CELL: i16 = 28;
-pub const MAX_CELL: i16 = 48;
+pub const HEADER_H: i16 = LINE as i16;
+pub const MIN_CELL: i16 = 2 * LINE as i16 + 4;
+pub const MAX_CELL: i16 = 4 * LINE as i16;
+
+const _: () = assert!(HEADER_H == 12 && MIN_CELL == 28 && MAX_CELL == 48);
 pub const MIN_WIDTH: i16 = COLUMNS as i16 * MIN_CELL + (COLUMNS as i16 - 1) * GAP;
 pub const MIN_HEIGHT: i16 = HEADER_H + ROWS as i16 * MIN_CELL;
 
 /// The grid's slot in the laid-out declaration.
 pub const TAG: u16 = Slot::Calendar as u16;
 
-/// A height that fills a 306 px content column at the panel's 42 px cell.
-pub const HEIGHT: i16 = 204;
+/// Six full-height rows under the weekday header; the width is the panel's.
+pub const HEIGHT: i16 = HEADER_H + ROWS as i16 * TOUCH_MIN as i16;
 
 const WEEKDAYS: [u8; COLUMNS] = *b"MTWTFSS";
 
@@ -279,5 +282,13 @@ mod tests {
             "cells are capped"
         );
         assert_eq!(m.left, (700 - 342) / 2, "a capped grid centres");
+    }
+
+    #[test]
+    fn a_full_height_grid_gives_every_cell_a_touch_target() {
+        let rect = Rect::new(0, 0, MIN_WIDTH as i32, HEIGHT as i32);
+        let metrics = metrics(rect);
+        assert_eq!(metrics.cell_h, iot_core::ui::panel::TOUCH_MIN as i16);
+        assert!(metrics.cell_w >= MIN_CELL);
     }
 }

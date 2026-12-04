@@ -2,6 +2,7 @@
 //! The star is a scanline fill of one const polygon, so the mark costs no glyph and no table.
 
 use iot_core::drivers::input::GestureEvent;
+use iot_core::ui::panel::{LINE, TOUCH_MIN};
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
@@ -13,8 +14,10 @@ use crate::shared::ui::interaction::input::{id, tap};
 use super::paint_state;
 
 /// One star's touch slot; the glyph sits centred inside it.
-pub const SLOT: i16 = 44;
-pub const GLYPH: i16 = 24;
+pub const SLOT: i16 = TOUCH_MIN as i16;
+pub const GLYPH: i16 = 2 * LINE as i16;
+
+const _: () = assert!(SLOT == 44 && GLYPH == 24);
 pub const HEIGHT: i16 = SLOT;
 
 /// The row's slot in the laid-out declaration.

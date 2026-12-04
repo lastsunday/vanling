@@ -4,13 +4,13 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Each, Either, Row, Style, Ui};
+use iot_core::ui::{Children, Each, Either, Row, Style};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, Body, CONTENT_W, Caption, Scroller, Section, Title};
-use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, WidgetsSnapshot};
+use crate::shared::snapshot::{FrameSnapshot, PageContext, PageSnapshot, WidgetsSnapshot};
 use crate::shared::ui::foundation::slot::Slot;
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::tag::Tag;
@@ -29,7 +29,9 @@ use super::{LocalPage, Service};
 const GAP: i16 = 6;
 const BUTTON: i16 = (CONTENT_W - 2 * GAP) / 3;
 /// Wide enough for `OUTLINED` at 14 px and fixed, so the row holds its shape in either language.
-const CHIP: i16 = 76;
+const CHIP: i16 = CONTENT_W / 4;
+
+const _: () = assert!(CHIP == 76);
 
 const SEL_FILLED: u8 = 1 << 0;
 const SEL_OUTLINED: u8 = 1 << 1;
@@ -192,16 +194,12 @@ impl LocalPage for WidgetsBody {
         }
     }
 
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
-        let w = snapshot.pages.widgets;
+        let w = &snapshot.pages.widgets;
         let theme = page::theme(snapshot);
-        ui.focus(if w.focus {
-            WidgetsAction::Field.tag()
-        } else {
-            0
-        });
-        ui.add(Body((
+        Body((
             Title(Msg::WidgetsTitle.bytes(lang)),
             Either::new(
                 w.focus,
@@ -322,7 +320,16 @@ impl LocalPage for WidgetsBody {
                     ),
                 ),
             ),
-        )));
+        ))
+    }
+
+    fn focus(snapshot: &FrameSnapshot) -> u16 {
+        let w = snapshot.pages.widgets;
+        if w.focus {
+            WidgetsAction::Field.tag()
+        } else {
+            0
+        }
     }
 }
 

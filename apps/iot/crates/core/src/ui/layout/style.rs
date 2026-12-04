@@ -580,6 +580,39 @@ impl Style {
         self
     }
 
+    /// The same box setters, in the unit the caller states: a percentage of the parent, a
+    /// device-independent pixel, or a multiple of the root text size.
+    pub const fn width_len(mut self, value: Length) -> Self {
+        self.width = value;
+        self
+    }
+
+    pub const fn height_len(mut self, value: Length) -> Self {
+        self.height = value;
+        self
+    }
+
+    pub const fn size_len(mut self, width: Length, height: Length) -> Self {
+        self.width = width;
+        self.height = height;
+        self
+    }
+
+    pub const fn min_width_len(mut self, value: Length) -> Self {
+        self.min_width = value;
+        self
+    }
+
+    pub const fn max_width_len(mut self, value: Length) -> Self {
+        self.max_width = value;
+        self
+    }
+
+    pub const fn basis_len(mut self, value: Length) -> Self {
+        self.basis = value;
+        self
+    }
+
     pub const fn pad(mut self, value: i16) -> Self {
         self.padding = Edges::all(value);
         self
@@ -912,5 +945,25 @@ const fn size_px(size: Length) -> u8 {
         u8::MAX
     } else {
         px as u8
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::constraints::{DP, PX, REM};
+    use super::*;
+
+    #[test]
+    fn the_length_setters_keep_the_unit_they_were_given() {
+        let style = Style::new()
+            .width_len(Length::Percent(50))
+            .height_len(Length::Dp(44))
+            .basis_len(Length::Rem(200));
+        assert_eq!(style.width, Length::Percent(50));
+        assert_eq!(style.height, Length::Dp(44));
+        assert_eq!(style.basis, Length::Rem(200));
+        assert_eq!(style.width.resolve(200 * PX), Some(100 * PX));
+        assert_eq!(style.height.resolve(0), Some(44 * DP));
+        assert_eq!(style.basis.resolve(0), Some(2 * REM));
     }
 }

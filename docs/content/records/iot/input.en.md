@@ -3,7 +3,7 @@ title = "Input and Touch Implementation Record"
 weight = 60
 sort_by = "weight"
 [extra]
-source_file_hash = "98de594ab195ecb0116ae61b775d11cc30f31724"
+source_file_hash = "67cda3f20201af837742a06d02e74f88cd59debd"
 translated_at = "2026-12-03T15:07:32Z"
 +++
 

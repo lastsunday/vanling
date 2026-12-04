@@ -2,6 +2,7 @@ use super::*;
 use crate::services::LocalPage;
 use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::route::PageId;
+use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::ui::widgets::{dots, pager};
 use alloc::vec::Vec;
 use iot_core::drivers::input::{GestureEvent, InputEvent};

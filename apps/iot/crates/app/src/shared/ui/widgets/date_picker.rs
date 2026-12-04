@@ -2,6 +2,7 @@
 //!
 //! The parent asks [`kind`]; each kind shares the dialog frame in [`super::picker`].
 
+use iot_core::ui::panel::{LINE, TOUCH_MIN};
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Canvas, Rect};
 
@@ -11,8 +12,10 @@ use crate::shared::model::days_in_month;
 pub use crate::shared::model::{MAX_YEAR, MIN_YEAR, MonthDay};
 use crate::shared::ui::foundation::theme::Theme;
 pub const COLUMNS: u8 = 3;
-pub const NAV_W: i16 = 44;
-pub const HEADER_H: i16 = 32;
+pub const NAV_W: i16 = TOUCH_MIN as i16;
+pub const HEADER_H: i16 = 2 * LINE as i16 + 8;
+
+const _: () = assert!(NAV_W == 44 && HEADER_H == 32);
 
 pub const YEAR_LABELS: Labels<'static> = Labels::Numbers {
     min: MIN_YEAR,

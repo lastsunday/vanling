@@ -2,8 +2,8 @@
 title = "UI Widgets"
 weight = 80
 [extra]
-source_file_hash = "f18f128ea6f1ca91e30c8a471b188861fd36c9b8"
-translated_at = "2026-12-04T05:39:22Z"
+source_file_hash = "668e7476d052c0e529e8834dd5d25e034c30e658"
+translated_at = "2026-12-04T14:25:34Z"
 +++
 
 # UI Widgets
@@ -45,20 +45,28 @@ pub trait Children {
     fn build(self, ui: &mut Ui<'_, '_>);
 }
 
-ui.add(Scaffold::new(
-    Msg::DataTitle.bytes(lang),
-    snapshot.pages.scroll.first(),
-    (
-        Caption::new(Msg::CapTable.bytes(lang), theme),
-        Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W),
-        Each::new(rows, move |row| ListTile::new(row.label)),
-        Either::new(w.dialog, Dialog::new(..), Button::new(..)),
-        w.busy.then(|| LoadingOverlay::new(Msg::Busy.bytes(lang))),
-    ),
-));
+impl LocalPage for DataPage {
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        let snapshot = ctx.snapshot;
+        let w = &snapshot.pages.data;
+        Scaffold::new(
+            Msg::DataTitle.bytes(snapshot.lang),
+            snapshot.pages.scroll.first(),
+            (
+                Caption::new(Msg::CapTable.bytes(snapshot.lang), page::theme(snapshot)),
+                Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W),
+                Each::new(rows, move |row| ListTile::new(row.label)),
+                Either::new(w.dialog, Dialog::new(..), Button::new(..)),
+                w.busy.then(|| LoadingOverlay::new(Msg::Busy.bytes(snapshot.lang))),
+            ),
+        )
+    }
+}
 ```
 
 The containers follow Flutter / SwiftUI names: `Column` / `Row` / `Stack` / `Wrap` / `ScrollView` are `Widget`s, and `Text` / `Node` / `Spacer` are leaves. They only forward their arguments to the existing `ui.column` / `ui.row` / `ui.stack` / `ui.wrap` / `ui.scroll` / `ui.text` / `ui.node`, so the node count matches the closure form one for one; the closure API stays as the engine and escape hatch. A function returning `impl Children` is a function component: `Section`, `Scaffold` and `Body` are built that way.
+
+A page's authoring entry is `LocalPage::root`: it takes `&PageContext` and returns `impl Children + '_`. `PageContext` gathers the canvas facts one frame may read — `snapshot`, `screen`, `ground` and the camera-frame fingerprint `frame` — so a page never borrows `Ui` just to call `ui.screen()` or `canvas.ground()`. `view` is still the function pointer `PageDescriptor` stores: its default implementation captures the context, hands `LocalPage::focus` to `Ui::focus`, then calls `root(&ctx).build(ui)`; a page writes only `root`, and the runtime entry stays the same. `focus` defaults to `0` and is overridden only by pages such as `widgets` / `extended` that name a first word.
 
 Several edges are deliberate:
 
@@ -67,7 +75,7 @@ Several edges are deliberate:
 - **No `InheritedWidget` / Environment**: `Theme` and the snapshot are passed explicitly; the value tree has no implicit context.
 - **No lazy list**: `Each` suits a fixed or budget-bounded set of rows; a list that grows with data stays a Cell (see the previous section).
 
-A reading row is the value tree itself, with no dedicated row widget: `Row::new(page::FIELD, (Text::new(label, page::RUN), Text::new(value, page::RUN)))`. `FIELD` is a 72 px fixed width with the ends apart, `RUN` never wraps, and the formatters (`format_u16`, `format_i32`, ...) return an owned `Fmt<N>`, so the call site prepares no stack buffer and the whole row stays a value in the tree.
+A reading row is the value tree itself, with no dedicated row widget: `Row::new(page::FIELD, (Text::new(label, page::RUN), Text::new(value, page::RUN)))`. `FIELD` is an 84 px fixed width (14 ASCII cells) with the ends apart, the value slot `VALUE` is 66 px (11 cells) right-aligned, and `RUN` never wraps; three reading columns total 252 px and still fit the 306 px content width. The formatters (`format_u16`, `format_i32`, ...) return an owned `Fmt<N>`, so the call site prepares no stack buffer and the whole row stays a value in the tree.
 
 A self-painted leaf that needs a canvas rather than a node is `Paint::new(style, |canvas, rect, screen| ..)`; `page::band` returns one, so a page no longer threads the `Ui` into a sub-layer through a closure.
 
@@ -83,10 +91,17 @@ A self-painted leaf that needs a canvas rather than a node is `Paint::new(style,
 | Tags per frame | `MAX_TAGS = 24` | `ui::layout` |
 | Scroll areas | `MAX_SCROLL_AREAS = 4` | `ui::layout` |
 | Touch floor | `TOUCH_MIN = 44` | `ui::panel` |
+| Reading row / value slot | 84 / 66 px | `shared::ui::layout::page` |
 | Line / pitch | `LINE = 12` / `ROW_PITCH = 13` | `ui::panel` |
 | Margin | `MARGIN = 10` | `ui::panel` |
 
 Two hard rules for widgets: one instance stays within five nodes; `Theme` keeps six to eight colours, and widgets never intern colours of their own.
+
+## Size and touch targets
+
+The key sizes of pages and interactive controls derive from `ui::panel`'s `LINE` / `GLYPH` / `TOUCH_MIN` / `MARGIN`; a value tied to the panel or the face is no longer copied as a pixel, while purely decorative local gaps may stay inline. The reading row is `FIELD_W = 14 * GLYPH`, the value slot `VALUE_W = 11 * GLYPH`, the menu button `(CONTENT_W - 2 * GAP) / 3`, the dial `8 * LINE`, the lighting label `6 * GLYPH`; a `const assert!` beside each derived constant pins the result on the current panel (for example `FIELD_W == 84`), so changing the face or the panel hits the assertion before the layout drifts. Percentages, dp and rem use `Style`'s `width_len` / `height_len` / `size_len` / `min_width_len` / `max_width_len` / `basis_len`, which differ from the pixel setters only in unit.
+
+A tappable box is at least `TOUCH_MIN = 44`: `Switch` / `Checkbox` / `Radio` have a 44×44 hit area (the visual size is unchanged and centred), `Slider` is 44 high (track and knob still draw in the middle), `TreeView` rows are 44, keyboard keys 44, the `Accordion` header 44, calendar cell height 44, and `Wheel`'s minimum row height is 44. A calendar's seven columns may be narrower than 44 because the height already gives the aiming band; tests assert the interactive rectangles directly rather than relying on the eye.
 
 ## Layers
 
@@ -101,7 +116,7 @@ Two hard rules for widgets: one instance stays within five nodes; `Theme` keeps 
 | `app::shared::ui::interaction` | Controllers, scrolling, pointers and gesture recognition; paints no pixels |
 | `app::shared::page` | The frame-aware page skeleton: `Scroller` / `Scaffold`, plus `theme` |
 | `app::shared::surface` | `Panel`: lays a declaration out into boxes and paints them |
-| `services/<page>` | Composes widgets and binds intents |
+| `services/<page>` | Composes widgets and binds intents; `LocalPage::root` returns the page tree |
 
 A widget takes props only: it does not read `DeviceState`, take callbacks, or embed user-visible text. The page translates snapshot state into `State` and `&[u8]` before calling.
 
@@ -123,7 +138,7 @@ This mirrors Flutter's `WidgetState` without `hovered` (there is no mouse). Widg
 
 The state layer is a translucent overlay: `Color::rgba(..., 0x40)` goes through `Canvas` as source-over, with no theme engine.
 
-There is no two-way binding (Slint/QML's `<=>`). Flutter's `TextEditingController` is also a controller plus a rebuild, not a binding; here the snapshot is `Copy` and `view` is pure, so listeners would turn "repaint follows the snapshot diff" into "whoever notifies repaints". Editing state uses controllers instead: `interaction::scroll::ScrollState`, `widgets::keyboard::{Text, Field}` and `widgets::{PagerState, CarouselState, ReorderState, Reveal, slider::SliderState, keypad::KeypadState}`; the `widgets` entries all implement `Controller`, so a page's `controllers()` takes them directly.
+There is no two-way binding (Slint/QML's `<=>`). Flutter's `TextEditingController` is also a controller plus a rebuild, not a binding; here the snapshot is `Copy` and `root` is pure, so listeners would turn "repaint follows the snapshot diff" into "whoever notifies repaints". Editing state uses controllers instead: `interaction::scroll::ScrollState`, `widgets::keyboard::{Text, Field}` and `widgets::{PagerState, CarouselState, ReorderState, Reveal, slider::SliderState, keypad::KeypadState}`; the `widgets` entries all implement `Controller`, so a page's `controllers()` takes them directly.
 
 ## Theme and palette
 
@@ -456,7 +471,7 @@ The default is `en`, matching the panel's current wording; `IOT_LANG=zh` builds 
 
 Layout constraints:
 
-- A reading row is a fixed `page::FIELD_W = 72 px`: label on the left, value right-aligned. A wider value keeps its own width instead of truncating, so labels stay short.
+- A reading row is a fixed `page::FIELD_W = 84 px` (14 ASCII cells), with the value slot `page::VALUE_W = 66 px` (11 cells) right-aligned. A wider value keeps its own width instead of truncating, so labels stay short.
 - Long strings go through `Title` (full row) or two lines in `EmptyState`.
 - The `~` from `text::fit` is a fallback, not a design; every reading label needs a width test.
 - The bitmap `ui12.bin` covers GB2312 + Big5; a missing glyph draws □. New strings require `iot-tool font --merge <bdf> --chars <list>`, with `every_word_the_panel_prints_has_a_bitmap_glyph` passing.
@@ -491,7 +506,7 @@ for (band, index) in list_window(top, rows, total).enumerate() {
 
 At the input boundary the framework wraps the `Layout` in `shared::ui::interaction::target::Target`: `Press` / `Tap` carry a point, so `Target::path(x, y)` yields the whole hit chain under it in stacking order; `Drag` / `Swipe` carry only a finger. A held finger's landing spot is recorded by `Pointers`: `Services::on_input` reads `Pointers::tag` before `observe` takes the lease, and `Target::with_held` sends later events back to the same control, so no page pairs them itself.
 
-A control writes its role where it is declared: `wheel::HourWheel` and `color_picker::Swatch` in their own `build`, `picker::PickerViewData::declare` in its own declaration, each calling `.interact(role, a, b)`; a page's self-painted canvases (table, chart, tree, timeline, heatmap, pager, dots, carousel) mark a role in the `view` declaration too. `claim` in `services/gesture.rs` walks `Target::path`, takes the first tagged hit and turns it by role — `day_at` / `star_at` / `row_at` become a `Tap`'s `value`, while the box and coordinates go into `Wheel` / `WheelEnd` / `Point`; `GestureIntent` carries `rect`/`tag` itself, so neither the page nor a controller measures a box in advance. A role is an opaque number: the constants live in `shared/ui/foundation/role.rs` and only `services/gesture.rs` reads their meaning. An untagged high-z node is a backdrop, and `claim` answers `None` when it reaches one.
+A control writes its role where it is declared: `wheel::HourWheel` and `color_picker::Swatch` in their own `build`, `picker::PickerViewData::declare` in its own declaration, each calling `.interact(role, a, b)`; a page's self-painted canvases (table, chart, tree, timeline, heatmap, pager, dots, carousel) mark a role in the `root` declaration too. `claim` in `services/gesture.rs` walks `Target::path`, takes the first tagged hit and turns it by role — `day_at` / `star_at` / `row_at` become a `Tap`'s `value`, while the box and coordinates go into `Wheel` / `WheelEnd` / `Point`; `GestureIntent` carries `rect`/`tag` itself, so neither the page nor a controller measures a box in advance. A role is an opaque number: the constants live in `shared/ui/foundation/role.rs` and only `services/gesture.rs` reads their meaning. An untagged high-z node is a backdrop, and `claim` answers `None` when it reaches one.
 
 A box the page needs inside `apply` (the scroll host, a slider track, a pager strip, a list, a menu anchor) is no longer measured every frame: the scroll host still takes its `Scroll` rectangle in `LocalPage::remeasure`, while every other control's box arrives with the `GestureIntent`; `apply` never touches the `Layout`, which `apply_never_reads_the_layout` pins, and a value read off the picture (a slider's travel as `pct`) goes straight into the intent, so no coordinate reaches `apply`. `PAINTS = 8` is the self-painted leaves per page and `MAX_TAGS = 24` the tags one frame can report (the menu's twenty-one buttons and chips are the widest), and `every_page_reports_all_its_tags` pins that nothing is dropped silently.
 

@@ -42,20 +42,28 @@ pub trait Children {
     fn build(self, ui: &mut Ui<'_, '_>);
 }
 
-ui.add(Scaffold::new(
-    Msg::DataTitle.bytes(lang),
-    snapshot.pages.scroll.first(),
-    (
-        Caption::new(Msg::CapTable.bytes(lang), theme),
-        Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W),
-        Each::new(rows, move |row| ListTile::new(row.label)),
-        Either::new(w.dialog, Dialog::new(..), Button::new(..)),
-        w.busy.then(|| LoadingOverlay::new(Msg::Busy.bytes(lang))),
-    ),
-));
+impl LocalPage for DataPage {
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        let snapshot = ctx.snapshot;
+        let w = &snapshot.pages.data;
+        Scaffold::new(
+            Msg::DataTitle.bytes(snapshot.lang),
+            snapshot.pages.scroll.first(),
+            (
+                Caption::new(Msg::CapTable.bytes(snapshot.lang), page::theme(snapshot)),
+                Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W),
+                Each::new(rows, move |row| ListTile::new(row.label)),
+                Either::new(w.dialog, Dialog::new(..), Button::new(..)),
+                w.busy.then(|| LoadingOverlay::new(Msg::Busy.bytes(snapshot.lang))),
+            ),
+        )
+    }
+}
 ```
 
 容器的名字按 Flutter / SwiftUI 对齐：`Column` / `Row` / `Stack` / `Wrap` / `ScrollView` 是 `Widget`，`Text` / `Node` / `Spacer` 是叶子。它们只把参数转给原有的 `ui.column` / `ui.row` / `ui.stack` / `ui.wrap` / `ui.scroll` / `ui.text` / `ui.node`，节点数与闭包写法逐项相同；闭包 API 保留为引擎和逃生口。返回 `impl Children` 的函数就是函数组件，`Section`、`Scaffold`、`Body` 都是这样来的。
+
+页面的作者接口是 `LocalPage::root`：它收 `&PageContext`，返回 `impl Children + '_`。`PageContext` 把一帧能读的画布信息一起给出——`snapshot`、`screen`、`ground` 与相机帧指纹 `frame`——页面不必为了 `ui.screen()` 或 `canvas.ground()` 去借 `Ui`。`view` 仍是 `PageDescriptor` 存的那个函数指针：默认实现先 `PageContext::capture`，把 `LocalPage::focus` 交给 `Ui::focus`，再 `root(&ctx).build(ui)`；页面只写 `root`，运行期入口不变。`focus` 默认 `0`，只有 `widgets` / `extended` 这类要点名首字的页面覆盖。
 
 几条边界是有意的：
 
@@ -64,7 +72,7 @@ ui.add(Scaffold::new(
 - **没有 `InheritedWidget` / Environment**：`Theme` 与快照显式传给组件，值树里没有隐式上下文。
 - **没有懒列表**：`Each` 只适合固定或受预算约束的行；随数据增长的长列表仍是 Cell（见上一节）。
 
-读数行就是值树，不另设行组件：`Row::new(page::FIELD, (Text::new(label, page::RUN), Text::new(value, page::RUN)))`。`FIELD` 是 72 px 定宽 + 两端对齐，`RUN` 不换行；值由 `format_u16` / `format_i32` 这类格式化函数直接返回拥有型的 `Fmt<N>`，调用点不再准备栈缓冲，所以整行能作为值留在树里。
+读数行就是值树，不另设行组件：`Row::new(page::FIELD, (Text::new(label, page::RUN), Text::new(value, page::RUN)))`。`FIELD` 是 84 px 定宽（14 个 ASCII 格）+ 两端对齐，值槽 `VALUE` 66 px（11 格）右对齐，`RUN` 不换行；三列读数共 252 px，仍放得进 306 px 的内容宽。值由 `format_u16` / `format_i32` 这类格式化函数直接返回拥有型的 `Fmt<N>`，调用点不再准备栈缓冲，所以整行能作为值留在树里。
 
 需要画布而不是节点的自绘叶子用 `Paint::new(style, |canvas, rect, screen| ..)`；`page::band` 返回的就是它，页面不再用闭包把 `Ui` 传进子层。
 
@@ -80,10 +88,17 @@ ui.add(Scaffold::new(
 | 每帧 tag | `MAX_TAGS = 24` | `ui::layout` |
 | 滚动区 | `MAX_SCROLL_AREAS = 4` | `ui::layout` |
 | 触控下限 | `TOUCH_MIN = 44` | `ui::panel` |
+| 读数行 / 值槽 | 84 / 66 px | `shared::ui::layout::page` |
 | 行高 / 行距 | `LINE = 12` / `ROW_PITCH = 13` | `ui::panel` |
 | 边距 | `MARGIN = 10` | `ui::panel` |
 
 组件规范里两条硬线：单实例不超过 5 个节点；`Theme` 的颜色控制在 6~8 个，组件不各自 intern 新色。
+
+## 尺寸与触摸目标
+
+页面和交互控件的关键尺寸从 `ui::panel` 的 `LINE` / `GLYPH` / `TOUCH_MIN` / `MARGIN` 派生，凡与面板或字面绑定的值不再另抄一个像素（纯装饰性的局部间距仍可就地写）：读数行 `FIELD_W = 14 * GLYPH`、值槽 `VALUE_W = 11 * GLYPH`，菜单按钮 `(CONTENT_W - 2 * GAP) / 3`，表盘 `8 * LINE`，灯效标签 `6 * GLYPH`；每个派生常量旁用 `const assert!` 钉住当前面板下的结果（例如 `FIELD_W == 84`），改字号或面板时先撞断言再改版面。需要百分比、dp 或 rem 的地方用 `Style` 的 `width_len` / `height_len` / `size_len` / `min_width_len` / `max_width_len` / `basis_len`，它们与像素 setter 只差单位。
+
+可点的盒子至少 `TOUCH_MIN = 44`：`Switch` / `Checkbox` / `Radio` 的命中区是 44×44（视觉尺寸不变，居中原位），`Slider` 高 44（轨道与滑块仍画在中间），`TreeView` 行高 44，键盘键高 44，`Accordion` 头 44，日历单元格高度 44，`Wheel` 最小行高 44。日历七列的宽度可以小于 44，因为高度已经给出 44 的瞄准带；交互节点的矩形由测试直接断言，不靠肉眼。
 
 ## 分层
 
@@ -98,7 +113,7 @@ ui.add(Scaffold::new(
 | `app::shared::ui::interaction` | Controller、滚动、指针与手势识别：不画像素 |
 | `app::shared::page` | 需要帧数据的页面骨架：`Scroller` / `Scaffold`，以及 `theme` |
 | `app::shared::surface` | `Panel`：把声明布局成盒子并落墨 |
-| `services/<page>` | 组合组件，绑定意图 |
+| `services/<page>` | 组合组件，绑定意图；`LocalPage::root` 返回整页值树 |
 
 组件只收 props，不读 `DeviceState`，不拿回调，不内置用户可见文案。页面把快照里的状态翻译成 `State` 和 `&[u8]` 再传进来。
 
@@ -120,7 +135,7 @@ ui.add(Scaffold::new(
 
 状态层用半透明覆盖：`Color::rgba(..., 0x40)` 交给 `Canvas` 做 source-over，不引入主题引擎。
 
-不做双向绑定（Slint/QML 的 `<=>`）。Flutter 的 `TextEditingController` 也是 controller 加重建，不是绑定；这里快照是 `Copy`、`view` 是纯函数，加监听器会把“重绘由快照 diff 决定”变成“谁 notify 谁重绘”。需要编辑态的地方用 controller：`interaction::scroll::ScrollState`、`widgets::keyboard::{Text, Field}`、`widgets::{PagerState, CarouselState, ReorderState, Reveal, slider::SliderState, keypad::KeypadState}`；`widgets` 这几项都实现 `Controller`，页面的 `controllers()` 直接收它们。
+不做双向绑定（Slint/QML 的 `<=>`）。Flutter 的 `TextEditingController` 也是 controller 加重建，不是绑定；这里快照是 `Copy`、`root` 是纯函数，加监听器会把“重绘由快照 diff 决定”变成“谁 notify 谁重绘”。需要编辑态的地方用 controller：`interaction::scroll::ScrollState`、`widgets::keyboard::{Text, Field}`、`widgets::{PagerState, CarouselState, ReorderState, Reveal, slider::SliderState, keypad::KeypadState}`；`widgets` 这几项都实现 `Controller`，页面的 `controllers()` 直接收它们。
 
 ## 主题与调色板
 
@@ -453,7 +468,7 @@ impl Msg {
 
 版面约束：
 
-- 读数行定宽 `page::FIELD_W = 72 px`：标签在左、值右对齐，值超宽保留自身宽度而不截断，所以标签用短键。
+- 读数行定宽 `page::FIELD_W = 84 px`（14 个 ASCII 格），值槽 `page::VALUE_W = 66 px`（11 格）右对齐；值超宽保留自身宽度而不截断，所以标签用短键。
 - 长文案走 `Title`（整行）或 `EmptyState` 的两行。
 - `text::fit` 的 `~` 是兜底，不是设计；每条读数标签都要有宽度测试。
 - 点阵 `ui12.bin` 覆盖 GB2312 + Big5；缺字画 □。新文案要重跑 `iot-tool font --merge <bdf> --chars <list>`，并让 `every_word_the_panel_prints_has_a_bitmap_glyph` 通过。
@@ -488,7 +503,7 @@ for (band, index) in list_window(top, rows, total).enumerate() {
 
 框架在输入边界把 `Layout` 包成 `shared::ui::interaction::target::Target`：`Press` / `Tap` 带点，`Target::path(x, y)` 按堆叠序给出该点下的整条命中链；`Drag` / `Swipe` 只带手指。持有中的手指由 `Pointers` 记着落点，`Services::on_input` 在 `observe` 吃掉租约之前先读 `Pointers::tag`，`Target::with_held` 让后续事件回到同一控件，页面不必自己配对。
 
-控件把角色写在声明处：`wheel::HourWheel`、`color_picker::Swatch` 在自己的 `build` 里，`picker::PickerViewData::declare` 在自己的声明里 `.interact(role, a, b)`；页面自绘的画布（表格、图表、树、时间线、热力图、翻页条、圆点、轮播）在 `view` 声明时同样标角色。`services/gesture.rs` 的 `claim` 沿 `Target::path` 取第一个带 tag 的命中，按角色用 `day_at` / `star_at` / `row_at` 换成 `Tap` 的 `value`，或把盒子与坐标写进 `Wheel` / `WheelEnd` / `Point`——`GestureIntent` 自己带 `rect`/`tag`，页面与 controller 都不必预先收盒子。角色只是不透明数字，常量在 `shared/ui/foundation/role.rs`，含义只在 `services/gesture.rs` 一处解开；无 tag 的高 z 节点是背板，`claim` 走到它即 `None`。
+控件把角色写在声明处：`wheel::HourWheel`、`color_picker::Swatch` 在自己的 `build` 里，`picker::PickerViewData::declare` 在自己的声明里 `.interact(role, a, b)`；页面自绘的画布（表格、图表、树、时间线、热力图、翻页条、圆点、轮播）在 `root` 声明时同样标角色。`services/gesture.rs` 的 `claim` 沿 `Target::path` 取第一个带 tag 的命中，按角色用 `day_at` / `star_at` / `row_at` 换成 `Tap` 的 `value`，或把盒子与坐标写进 `Wheel` / `WheelEnd` / `Point`——`GestureIntent` 自己带 `rect`/`tag`，页面与 controller 都不必预先收盒子。角色只是不透明数字，常量在 `shared/ui/foundation/role.rs`，含义只在 `services/gesture.rs` 一处解开；无 tag 的高 z 节点是背板，`claim` 走到它即 `None`。
 
 页面在 `apply` 里要用的盒子（滚动宿主、滑轨、翻页条、列表、菜单锚点）不再逐帧量：滚动宿主仍由 `LocalPage::remeasure` 收下 `Scroll` 的矩形，其余控件的盒子随 `GestureIntent` 到达，`apply` 不碰 `Layout`，`apply_never_reads_the_layout` 钉住这一点；从画里读出的量（滑杆行程 `pct`）直接写进意图，不把坐标带进 `apply`。`PAINTS = 8` 是每页自绘叶子上限，`MAX_TAGS = 24` 是每帧能报的 tag 数（菜单的 21 个按钮与 chip 最宽），`every_page_reports_all_its_tags` 钉住不静默截断。
 

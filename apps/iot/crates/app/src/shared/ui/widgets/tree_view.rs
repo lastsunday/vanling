@@ -12,7 +12,7 @@ use crate::shared::ui::interaction::input::{id, tap};
 
 use super::paint;
 
-pub const ROW_H: i16 = 24;
+pub const ROW_H: i16 = iot_core::ui::panel::TOUCH_MIN as i16;
 pub const INDENT: i16 = 10;
 pub const MARK: i16 = 12;
 pub const PAD: i16 = 4;
@@ -173,7 +173,7 @@ mod tests {
 
     #[test]
     fn six_rows_fit_the_page() {
-        assert_eq!(height(6), 144);
+        assert_eq!(height(6), 6 * iot_core::ui::panel::TOUCH_MIN as i16);
         assert!(height(6) <= 306);
     }
 }

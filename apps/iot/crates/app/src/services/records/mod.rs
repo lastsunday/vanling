@@ -4,13 +4,13 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::Ui;
+use iot_core::ui::Children;
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W, Caption, Scaffold};
-use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, RecordsSnapshot};
+use crate::shared::snapshot::{PageContext, PageSnapshot, RecordsSnapshot};
 use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::widgets::{
     Heatmap, ReorderState, ReorderableList, Timeline, TimelineEntry, TreeRow, TreeView, heatmap,
@@ -143,7 +143,8 @@ impl LocalPage for RecordsBody {
         pages.records = self.snapshot();
     }
 
-    fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
+    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+        let snapshot = ctx.snapshot;
         let w = snapshot.pages.records;
         let lang = snapshot.lang;
         let theme = page::theme(snapshot);
@@ -171,7 +172,7 @@ impl LocalPage for RecordsBody {
                 detail: Msg::Detail.bytes(lang),
             }
         });
-        ui.add(Scaffold::new(
+        Scaffold::new(
             Msg::RecordsTitle.bytes(lang),
             snapshot.pages.scroll.first(),
             (
@@ -187,6 +188,6 @@ impl LocalPage for RecordsBody {
                     .target(w.target)
                     .width(CONTENT_W),
             ),
-        ));
+        )
     }
 }
