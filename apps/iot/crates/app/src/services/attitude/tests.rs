@@ -56,6 +56,12 @@ fn the_numbers_do_not_move_the_layout() {
 }
 
 #[test]
+fn the_full_table_stays_inside_one_declaration() {
+    let ui = page(sample(0));
+    assert_eq!(ui.node_count(), 108);
+}
+
+#[test]
 fn the_dial_owns_the_bottom_right_corner() {
     let ui = page(sample(400));
     let dial = ui

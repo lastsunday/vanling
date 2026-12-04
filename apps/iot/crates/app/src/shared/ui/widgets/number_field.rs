@@ -35,7 +35,6 @@ impl Widget for NumberField {
         let theme = self.theme.unwrap_or_else(|| Theme::of(ui.screen().theme));
         let edge = ui.color(theme.muted);
         let fg = ui.color(theme.foreground);
-        let mut digits = [0u8; 6];
         let mut style = Style::new()
             .height(TOUCH_MIN as i16)
             .bordered()
@@ -58,7 +57,7 @@ impl Widget for NumberField {
                     .color(fg),
             );
             ui.text(
-                format_u16(self.value, &mut digits),
+                &format_u16(self.value),
                 Style::new()
                     .grow(1)
                     .basis(0)

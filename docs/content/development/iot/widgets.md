@@ -35,7 +35,7 @@ Controller 是第三种：它只知道自己那块盒子、手指和视图值（
 
 ## 声明层：值树
 
-`Widget` 只描述一个节点；页面里的组合交给 `Children`：一个 `Widget` 是它自己，元组是兄弟，`()` 是空，`Option<W>` 是无 `else` 的 `if`，`Either<A, B>` 是 `if`/`else` 与 `match`，`Each` 是 `for`，`Mount` 是需要 `Ui` 本身的逃生口。
+`Widget` 只描述一个节点；页面里的组合交给 `Children`：一个 `Widget` 是它自己，元组是兄弟，`()` 是空，`Option<W>` 是无 `else` 的 `if`，`Either<A, B>` 是 `if`/`else` 与 `match`，`Each` 是 `for`。
 
 ```rust
 pub trait Children {
@@ -49,7 +49,7 @@ ui.add(Scaffold::new(
         Caption::new(Msg::CapTable.bytes(lang), theme),
         Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W),
         Each::new(rows, move |row| ListTile::new(row.label)),
-        Either::pick(w.dialog, || Dialog::new(..), || Button::new(..)),
+        Either::new(w.dialog, Dialog::new(..), Button::new(..)),
         w.busy.then(|| LoadingOverlay::new(Msg::Busy.bytes(lang))),
     ),
 ));
@@ -63,16 +63,17 @@ ui.add(Scaffold::new(
 - **没有 `Visibility`**：用 `Option` 让不画的子树根本不声明，节点预算按实际屏幕内容算。
 - **没有 `InheritedWidget` / Environment**：`Theme` 与快照显式传给组件，值树里没有隐式上下文。
 - **没有懒列表**：`Each` 只适合固定或受预算约束的行；随数据增长的长列表仍是 Cell（见上一节）。
-- **`Mount` 是逃生口**：格式化读数、提前返回、读 `ui.screen()`、给文本加 `span` 这类必须拿到 `Ui` 的片段放进去；页面级结构仍应写成值树。
 
-`Mount` 的存在让迁移不用改语义：`page::reading(ui, label, format_u16(..))` 依赖调用点旁边的栈缓冲，值树无法把借用带出闭包，就把整行留在 `Mount` 里；`page::reading` 本身仍是读数行的唯一实现。
+读数行就是值树，不另设行组件：`Row::new(page::FIELD, (Text::new(label, page::RUN), Text::new(value, page::RUN)))`。`FIELD` 是 72 px 定宽 + 两端对齐，`RUN` 不换行；值由 `format_u16` / `format_i32` 这类格式化函数直接返回拥有型的 `Fmt<N>`，调用点不再准备栈缓冲，所以整行能作为值留在树里。
+
+需要画布而不是节点的自绘叶子用 `Paint::new(style, |canvas, rect, screen| ..)`；`page::band` 返回的就是它，页面不再用闭包把 `Ui` 传进子层。
 
 ## 硬约束
 
 | 常量 | 值 | 出处 |
 | --- | --- | --- |
 | 面板 | 320×240，内容底 228 | `ui::panel` |
-| 节点 | `MAX_NODES = 64` | `ui::layout` |
+| 节点 | `MAX_NODES = 128` | `ui::layout` |
 | 文本 | `TEXT_BYTES = 2048` | `ui::declare` |
 | 颜色 | `MAX_COLORS = 16` / 声明 | `ui::color` |
 | 自绘叶子 | `PAINTS = 8` | `ui::layout` |
@@ -88,14 +89,14 @@ ui.add(Scaffold::new(
 
 | 位置 | 内容 |
 | --- | --- |
-| `core::ui::widget` | `Widget`、`Children`、容器与 `Each` / `Option` / `Either` / `Mount`；通用词汇，不认页面 |
+| `core::ui::widget` | `Widget`、`Children`、容器与 `Each` / `Option` / `Either`；通用词汇，不认页面 |
 | `app::shared::i18n` | `Lang` / `Msg` 与固定词；只出字，不认像素 |
 | `app::shared::ui::foundation` | `State` 位集、`Theme`、`Slot`、角色与 tag：不声明节点 |
-| `app::shared::ui::layout` | 页面版式的值：`Body` / `Title` / `Caption` / `Section`，以及 `reading` / `band` 的绘制 |
+| `app::shared::ui::layout` | 页面版式的值：`Body` / `Title` / `Caption` / `Section`，以及读数行的 `FIELD` / `RUN` 与 `band` 的绘制 |
 | `app::shared::ui::widgets` | 所有可复用组件，平铺一文件一个 |
 | `app::shared::ui::draw` | 自绘画布共用的方框与居中文字图元 |
 | `app::shared::ui::interaction` | Controller、滚动、指针与手势识别：不画像素 |
-| `app::shared::page` | 需要帧数据的页面骨架：`Scroller` / `Scaffold`，以及 `typing` / `theme` |
+| `app::shared::page` | 需要帧数据的页面骨架：`Scroller` / `Scaffold`，以及 `theme` |
 | `app::shared::surface` | `Panel`：把声明布局成盒子并落墨 |
 | `services/<page>` | 组合组件，绑定意图 |
 
@@ -275,7 +276,7 @@ pub enum Slot<'a> {
 
 `Menu` 的按钮区放进 `Scroller`：按钮 98×44、间距 6，三列正好占满内容宽。每个按钮带 `PageId::code() + 1` 的 tag；tag 与矩形由框架发布的 `Layout` 给出，点击按 `layout.at` 反查，再上报 `MenuIntent::Choose { page }`，由 `Services::apply` 转成导航。命中不重算网格常量，也不自己加滚动偏移。一次点击在线上是 `Press` 后跟 `Tap`：按钮区只在 `Drag` 才认领拖动，`Press` 只停住滑行，否则点击会被当成拖动、导航丢掉。板子不支持的页仍列出，只是 `State::DISABLED`，点击不导航。无屏的板子启动落在 `Headless`；有屏时请求 `Headless` 退回 `Input`，`DeviceState::landed_on` 用 `surface_roles` 里的 `Screen` 判。标题行高 `TOUCH_MIN`、下面留一个 `GAP` 的空白，右侧是 `EN` / `中文` / `DARK` / `LIGHT` 四个 44×44 chip（`the_settings_chips_are_touch_sized` 钉住），前两个改 `DeviceState.lang`，后两个改 `DeviceState.theme`；按钮区因此下移一整行。17 个入口按 设备 / 界面 / 灯光 分三组，每组一条分隔线加 muted 标题；组内仍是三列，合计七行，最后一组要滚动才见得到，命中仍按 `layout.at` 反查。
 
-`Widgets` 页的交互值存在页面自己（`WidgetsSnapshot`）：按钮与 chip 锁定选中、switch / checkbox / radio 切换、slider 点击与拖动、select 循环、icon button 开关 spinner、list tile 选中；`Badge` 显示 switch 状态，`ProgressBar` 跟随 slider，`Divider` 分隔五个分区。分区标题写的是动作而不是名词（`TAP TO LATCH`、`PICK OR TOGGLE`、`DRAG AND TYPE`、`LIVE STATE`、`ROW`），`LIVE STATE` 一行按顺序是 spinner、带 `Indicator` 数字角标的头像、icon button 和三个 `Badge` 变体，下面一行 `SPINNER AVATAR ICON BADGE` 点出这四个名字——光靠图形认不出哪个是哪个。徽章的字随 switch 在 `ON` / `OFF` 之间换，`Filled` / `Light` / `Outline` 是同一 `Tone` 的三种纸。输入框印 `WidgetsSnapshot::text`，只有空着时才显示 `VALUE` 当占位；列表行的副标题是 `SUBTITLE`，讲的是行的结构，不是动作。控件根节点带 `WidgetsAction::tag()`，同一个枚举给出 `ALL` / `from_tag`（枚举住在 `services/widgets`，只有这一页用），`match` 穷尽所以漏一个 handler 编译不过；`every_action_is_drawn_once` 保证每个控件恰好画一次。tag 与矩形由框架发布的 `Layout` 给出，点击直接 `layout.at`；布局跨语言与取值不变，由 `the_tags_stay_put_across_languages_and_values` 钉住。整页一次声明仍受 `the_whole_page_fits_one_declaration` 的 64 节点 / 2048 字节预算约束。
+`Widgets` 页的交互值存在页面自己（`WidgetsSnapshot`）：按钮与 chip 锁定选中、switch / checkbox / radio 切换、slider 点击与拖动、select 循环、icon button 开关 spinner、list tile 选中；`Badge` 显示 switch 状态，`ProgressBar` 跟随 slider，`Divider` 分隔五个分区。分区标题写的是动作而不是名词（`TAP TO LATCH`、`PICK OR TOGGLE`、`DRAG AND TYPE`、`LIVE STATE`、`ROW`），`LIVE STATE` 一行按顺序是 spinner、带 `Indicator` 数字角标的头像、icon button 和三个 `Badge` 变体，下面一行 `SPINNER AVATAR ICON BADGE` 点出这四个名字——光靠图形认不出哪个是哪个。徽章的字随 switch 在 `ON` / `OFF` 之间换，`Filled` / `Light` / `Outline` 是同一 `Tone` 的三种纸。输入框印 `WidgetsSnapshot::text`，只有空着时才显示 `VALUE` 当占位；列表行的副标题是 `SUBTITLE`，讲的是行的结构，不是动作。控件根节点带 `WidgetsAction::tag()`，同一个枚举给出 `ALL` / `from_tag`（枚举住在 `services/widgets`，只有这一页用），`match` 穷尽所以漏一个 handler 编译不过；`every_action_is_drawn_once` 保证每个控件恰好画一次。tag 与矩形由框架发布的 `Layout` 给出，点击直接 `layout.at`；布局跨语言与取值不变，由 `the_tags_stay_put_across_languages_and_values` 钉住。整页一次声明仍受 `the_whole_page_fits_one_declaration` 的 `MAX_NODES` / 2048 字节预算约束。
 
 `TextField` 聚焦后页面换成 4×4 键盘（`widgets::keyboard`，Canvas，0 节点）：`Text` 持有 24 字节、多击循环与 shift/layer 状态，`OK` 键收起键盘。键位、绘制与命中都读同一张 `CELLS` 表。四层轮转（字母 / 数字 / 符号 / 更多）合起来能打出 `0x20..=0x7E` 全部可打印 ASCII：字母层带大小写与空格，符号层放 `. , : ; ? ! - _ @ #`，更多层补齐剩下 22 个标点；层键面按下一层提示（`12` / `#` / `&` / `ab`）。
 
@@ -452,7 +453,7 @@ impl Msg {
 
 版面约束：
 
-- 读数标签槽 `page::LABEL = 24 px`，等于 4 个 ASCII 格或 2 个汉字；超长截断，所以标签用短键。
+- 读数行定宽 `page::FIELD_W = 72 px`：标签在左、值右对齐，值超宽保留自身宽度而不截断，所以标签用短键。
 - 长文案走 `Title`（整行）或 `EmptyState` 的两行。
 - `text::fit` 的 `~` 是兜底，不是设计；每条读数标签都要有宽度测试。
 - 点阵 `ui12.bin` 覆盖 GB2312 + Big5；缺字画 □。新文案要重跑 `iot-tool font --merge <bdf> --chars <list>`，并让 `every_word_the_panel_prints_has_a_bitmap_glyph` 通过。

@@ -8,13 +8,14 @@ mod tests;
 use iot_core::drivers::audio::{dbfs, spl};
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::text::{format_dba, format_i32, format_u16};
-use iot_core::ui::{Either, Mount, Row, Style, Text, Ui};
+use iot_core::ui::{Column, Either, Row, Style, Text, Ui, Widget};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{AudioIntent, BusinessIntent, InputIntent};
 use crate::shared::model::{AudioPhase, Command, DeviceState, Effects};
 use crate::shared::page::{self, Body, Title};
 use crate::shared::snapshot::FrameSnapshot;
+use crate::shared::ui::widgets::Paint;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AudioPage;
@@ -57,99 +58,102 @@ impl super::LocalPage for AudioPage {
         let audio = &snapshot.audio;
         let fault = audio.health.fault();
         let offset = ui.screen().spl_offset_db;
-        let mut dba = [0u8; 12];
-        let dba = format_dba(spl(dbfs(audio.dba_lsb), offset), &mut dba);
+        let status = match (fault, audio.phase) {
+            (Some(_), _) => Msg::NoIn.bytes(lang),
+            (None, AudioPhase::Idle) => Msg::Idle.bytes(lang),
+            (None, AudioPhase::Recording) => Msg::Recording.bytes(lang),
+            (None, AudioPhase::Stopped) => Msg::Stopped.bytes(lang),
+        };
+        let state = snapshot.audio;
         ui.add(Body((
             Row::new(
                 Style::new().between(),
                 (
                     Title(Msg::AudioTitle.bytes(lang)),
-                    Text::new(dba, Style::new().nowrap()),
+                    Text::new(
+                        format_dba(spl(dbfs(audio.dba_lsb), offset)),
+                        Style::new().nowrap(),
+                    ),
                 ),
             ),
-            Mount::new(move |ui: &mut Ui<'_, '_>| {
-                level(ui, b"PK", dbfs(audio.envelope.loudest()), offset);
-                level(ui, b"RMS", dbfs(audio.envelope.loudest_rms()), offset);
-            }),
+            (
+                level(b"PK", dbfs(audio.envelope.loudest()), offset),
+                level(b"RMS", dbfs(audio.envelope.loudest_rms()), offset),
+            ),
             Row::new(
-                Style::new().between(),
+                Style::new().gap(12),
                 (
-                    Mount::new(move |ui: &mut Ui<'_, '_>| {
-                        page::reading(
-                            ui,
-                            b"ST",
-                            match (fault, audio.phase) {
-                                (Some(_), _) => Msg::NoIn.bytes(lang),
-                                (None, AudioPhase::Idle) => Msg::Idle.bytes(lang),
-                                (None, AudioPhase::Recording) => Msg::Recording.bytes(lang),
-                                (None, AudioPhase::Stopped) => Msg::Stopped.bytes(lang),
-                            },
-                        );
-                    }),
-                    Mount::new(move |ui: &mut Ui<'_, '_>| {
-                        page::reading(
-                            ui,
-                            b"MS",
-                            format_i32(
-                                i32::try_from(audio.elapsed_ms).unwrap_or(i32::MAX),
-                                &mut [0u8; 12],
+                    Row::new(
+                        page::FIELD,
+                        (Text::new(b"ST", page::RUN), Text::new(status, page::RUN)),
+                    ),
+                    Row::new(
+                        page::FIELD,
+                        (
+                            Text::new(b"MS", page::RUN),
+                            Text::new(
+                                format_i32(i32::try_from(audio.elapsed_ms).unwrap_or(i32::MAX)),
+                                page::RUN,
                             ),
-                        );
-                    }),
+                        ),
+                    ),
                 ),
             ),
             Row::new(
                 Style::new().gap(12),
                 (
-                    Mount::new(move |ui: &mut Ui<'_, '_>| {
-                        page::reading(
-                            ui,
-                            b"COL",
-                            format_u16(u16::from(audio.envelope.committed()), &mut [0u8; 6]),
-                        );
-                        page::reading(ui, b"RST", format_u16(audio.restarts, &mut [0u8; 6]));
-                    }),
+                    Column::new(
+                        Style::new(),
+                        (
+                            Row::new(
+                                page::FIELD,
+                                (
+                                    Text::new(b"COL", page::RUN),
+                                    Text::new(
+                                        format_u16(u16::from(audio.envelope.committed())),
+                                        page::RUN,
+                                    ),
+                                ),
+                            ),
+                            Row::new(
+                                page::FIELD,
+                                (
+                                    Text::new(b"RST", page::RUN),
+                                    Text::new(format_u16(audio.restarts), page::RUN),
+                                ),
+                            ),
+                        ),
+                    ),
                     audio
                         .envelope
                         .clipped()
                         .then(|| Text::new(Msg::Clip.bytes(lang), Style::new().nowrap())),
                 ),
             ),
-            Either::pick(
+            Either::new(
                 fault.is_some(),
-                || {
-                    Mount::new(move |ui: &mut Ui<'_, '_>| {
-                        if let Some(reason) = fault {
-                            ui.add(Text::new(reason.as_bytes(), Style::new()));
-                        }
-                        ui.add(Text::new(Msg::TapRetry.bytes(lang), Style::new().nowrap()));
-                    })
-                },
-                || {
-                    Either::pick(
-                        audio.phase == AudioPhase::Idle,
-                        || Text::new(Msg::TapToRec.bytes(lang), Style::new().nowrap()),
-                        || {
-                            Mount::new(move |ui: &mut Ui<'_, '_>| {
-                                let audio = snapshot.audio;
-                                ui.custom(
-                                    Style::new().grow(1).stretch(),
-                                    move |canvas, rect, screen| {
-                                        let envelope = &audio.envelope;
-                                        sweep::draw(
-                                            canvas,
-                                            rect,
-                                            &envelope.weighted_released_peaks(),
-                                            &envelope.weighted_rms_columns(),
-                                            envelope.clipped_age(),
-                                            screen.probe,
-                                        );
-                                    },
-                                );
-                            })
+                (
+                    fault.map(|reason| Text::new(reason.as_bytes(), Style::new().nowrap())),
+                    Text::new(Msg::TapRetry.bytes(lang), Style::new().nowrap()),
+                ),
+                Either::new(
+                    audio.phase == AudioPhase::Idle,
+                    Text::new(Msg::TapToRec.bytes(lang), Style::new().nowrap()),
+                    Paint::new(
+                        Style::new().grow(1).stretch(),
+                        move |canvas, rect, screen| {
+                            let envelope = &state.envelope;
+                            sweep::draw(
+                                canvas,
+                                rect,
+                                &envelope.weighted_released_peaks(),
+                                &envelope.weighted_rms_columns(),
+                                envelope.clipped_age(),
+                                screen.probe,
+                            );
                         },
-                    )
-                },
+                    ),
+                ),
             ),
         )));
     }
@@ -170,34 +174,15 @@ fn audio_moved(prev: &FrameSnapshot, next: &FrameSnapshot) -> bool {
 }
 
 /// One level row: the decibels and the sound pressure they mean.
-fn level(ui: &mut Ui<'_, '_>, label: &[u8], decibels: i16, offset: i16) {
-    let mut buf = [0u8; 48];
-    let take = label.len().min(page::LABEL_BYTES);
-    buf[..take].copy_from_slice(&label[..take]);
-    let mut end = take;
-    while end < page::LABEL_BYTES {
-        buf[end] = b' ';
-        end += 1;
-    }
-    end = append(&mut buf, end, b" ");
-    end = append(
-        &mut buf,
-        end,
-        format_i32(i32::from(decibels), &mut [0u8; 12]),
-    );
-    end = append(&mut buf, end, b" DBFS ");
-    end = append(
-        &mut buf,
-        end,
-        format_i32(i32::from(spl(decibels, offset)), &mut [0u8; 12]),
-    );
-    end = append(&mut buf, end, b" SPL");
-    ui.text(&buf[..end], Style::new().nowrap());
-}
-
-fn append(buf: &mut [u8], at: usize, run: &[u8]) -> usize {
-    let end = (at + run.len()).min(buf.len());
-    let take = end - at;
-    buf[at..end].copy_from_slice(&run[..take]);
-    end
+fn level(label: &'static [u8], decibels: i16, offset: i16) -> impl Widget {
+    Row::new(
+        Style::new().gap(4),
+        (
+            Text::new(label, page::RUN),
+            Text::new(format_i32(i32::from(decibels)), page::RUN),
+            Text::new(b"DBFS", page::RUN),
+            Text::new(format_i32(i32::from(spl(decibels, offset))), page::RUN),
+            Text::new(b"SPL", page::RUN),
+        ),
+    )
 }

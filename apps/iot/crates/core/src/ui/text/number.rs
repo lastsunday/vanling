@@ -1,48 +1,94 @@
-//! Numeric glyph formatting, in one place so a value and its reader agree on where it starts.
+//! Numeric glyphs: every format returns the run it wrote, so no page carries a buffer.
 
-/// A coordinate pair written `x y`.
-///
-/// Sized for the widest pair a panel-space reading can take — five digits either side of a space
-/// — not for the five-glyph block it is usually written in. A buffer sized to the block indexes
-/// past its end on exactly the readings that are widest, and those are the ones worth printing.
-pub fn format_pair(pair: Option<(u16, u16)>, buf: &mut [u8; 12]) -> &[u8] {
-    match pair {
-        Some((x, y)) => {
-            let n = write_u16(x, buf, 0);
-            buf[n] = b' ';
-            let end = write_u16(y, buf, n + 1);
-            &buf[..end]
+use core::ops::Deref;
+
+/// A formatted run: `N` bytes of room and the prefix that is real.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fmt<const N: usize> {
+    bytes: [u8; N],
+    len: u8,
+}
+
+impl<const N: usize> Fmt<N> {
+    const fn new() -> Self {
+        Self {
+            bytes: [0; N],
+            len: 0,
         }
-        None => {
-            buf[0] = b'-';
-            &buf[..1]
+    }
+
+    fn filled(bytes: [u8; N], len: usize) -> Self {
+        Self {
+            bytes,
+            len: len as u8,
         }
+    }
+
+    /// A run copied into a fresh buffer, for formats assembled outside this module.
+    pub fn from_run(run: &[u8]) -> Self {
+        let mut fmt = Self::new();
+        let len = run.len().min(N);
+        fmt.bytes[..len].copy_from_slice(&run[..len]);
+        fmt.len = len as u8;
+        fmt
+    }
+
+    /// The same run in a wider buffer, so arms of different widths share one type.
+    pub fn widened<const M: usize>(self) -> Fmt<M> {
+        Fmt::from_run(&self)
     }
 }
 
-/// `u32` in a glyph buffer, for counters that outgrow a `u16`.
-///
-/// Goes through [`write_u64`] rather than writing digits here: a second copy of the arithmetic is
-/// how one format fills a buffer from the right while every reader takes it from the left.
-pub fn format_u32(value: u32, buf: &mut [u8; 12]) -> &[u8] {
-    let n = write_u64(u64::from(value), buf, 0);
-    &buf[..n]
+impl<const N: usize> Deref for Fmt<N> {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        &self.bytes[..usize::from(self.len)]
+    }
 }
 
-/// Decimal ASCII digits of `value` (no leading zeros) written into the start of `buf`,
-/// returned as the filled prefix.
+impl<const N: usize> AsRef<[u8]> for Fmt<N> {
+    fn as_ref(&self) -> &[u8] {
+        self
+    }
+}
+
+/// A coordinate pair written `x y`, or `-` when there is none.
+pub fn format_pair(pair: Option<(u16, u16)>) -> Fmt<11> {
+    let mut buf = [0u8; 11];
+    let n = match pair {
+        Some((x, y)) => {
+            let n = write_u16(x, &mut buf, 0);
+            buf[n] = b' ';
+            write_u16(y, &mut buf, n + 1)
+        }
+        None => {
+            buf[0] = b'-';
+            1
+        }
+    };
+    Fmt::filled(buf, n)
+}
+
+/// A `u32` for counters that outgrow a `u16`.
+pub fn format_u32(value: u32) -> Fmt<10> {
+    let mut buf = [0u8; 10];
+    let n = write_u64(u64::from(value), &mut buf, 0);
+    Fmt::filled(buf, n)
+}
+
+/// Decimal ASCII digits of `value` (no leading zeros) from `n`, as the index one past the last.
 pub fn write_u16(value: u16, buf: &mut [u8], n: usize) -> usize {
     write_u64(u64::from(value), buf, n)
 }
 
-/// A `u16` in a six-glyph buffer, returned as the filled prefix.
-pub fn format_u16(value: u16, buf: &mut [u8; 6]) -> &[u8] {
-    let n = write_u16(value, buf, 0);
-    &buf[..n]
+pub fn format_u16(value: u16) -> Fmt<5> {
+    let mut buf = [0u8; 5];
+    let n = write_u16(value, &mut buf, 0);
+    Fmt::filled(buf, n)
 }
 
-/// Decimal ASCII digits of `value` (no leading zeros) written into `buf` from `n`, returned
-/// as the index one past the last digit.
+/// Decimal ASCII digits of `value` (no leading zeros) written into `buf` from `n`.
 pub fn write_u64(mut value: u64, buf: &mut [u8], mut n: usize) -> usize {
     let mut tmp = [0u8; 20];
     let mut len = 0;
@@ -62,17 +108,19 @@ pub fn write_u64(mut value: u64, buf: &mut [u8], mut n: usize) -> usize {
 }
 
 /// The decimation ratio as `r:c`, from the register's row and column nibbles.
-pub fn write_ratio(buf: &mut [u8; 6], subsample: u8) -> &[u8] {
+pub fn write_ratio(subsample: u8) -> Fmt<3> {
+    let mut buf = [0u8; 3];
     buf[0] = b'0' + (subsample >> 4);
     buf[1] = b':';
     buf[2] = b'0' + (subsample & 0x0f);
-    &buf[..3]
+    Fmt::filled(buf, 3)
 }
 
 /// A signed `i32`, magnitude first so `i32::MIN` has no special case.
-pub fn format_i32(value: i32, buf: &mut [u8; 12]) -> &[u8] {
-    let n = write_signed(value.unsigned_abs() as u64, value < 0, buf, 0);
-    &buf[..n]
+pub fn format_i32(value: i32) -> Fmt<11> {
+    let mut buf = [0u8; 11];
+    let n = write_signed(value.unsigned_abs() as u64, value < 0, &mut buf, 0);
+    Fmt::filled(buf, n)
 }
 
 /// The sign, when there is one, then [`write_u64`]'s digits.
@@ -85,18 +133,47 @@ pub fn write_signed(magnitude: u64, negative: bool, buf: &mut [u8], mut n: usize
 }
 
 /// A sound level as `<digits> dBA`.
-pub fn format_dba(decibels: i16, buf: &mut [u8; 12]) -> &[u8] {
-    let n = write_u64(u64::from(decibels.unsigned_abs()), buf, 0);
+pub fn format_dba(decibels: i16) -> Fmt<9> {
+    let mut buf = [0u8; 9];
+    let n = write_u64(u64::from(decibels.unsigned_abs()), &mut buf, 0);
     buf[n] = b' ';
     buf[n + 1..n + 4].copy_from_slice(b"dBA");
-    &buf[..n + 4]
+    Fmt::filled(buf, n + 4)
 }
 
 /// Tenths as `<whole>.<digit>`.
-pub fn format_tenths(value: i32, buf: &mut [u8; 12]) -> &[u8] {
+pub fn format_tenths(value: i32) -> Fmt<12> {
+    let mut buf = [0u8; 12];
     let magnitude = value.unsigned_abs() as u64;
-    let n = write_signed(magnitude / 10, value < 0, buf, 0);
+    let n = write_signed(magnitude / 10, value < 0, &mut buf, 0);
     buf[n] = b'.';
     buf[n + 1] = b'0' + (magnitude % 10) as u8;
-    &buf[..n + 2]
+    Fmt::filled(buf, n + 2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_format_prints_its_widest_value_without_cutting() {
+        assert_eq!(&*format_u16(u16::MAX), b"65535");
+        assert_eq!(&*format_u32(u32::MAX), b"4294967295");
+        assert_eq!(&*format_i32(i32::MIN), b"-2147483648");
+        assert_eq!(&*format_tenths(i32::MIN), b"-214748364.8");
+        assert_eq!(&*format_dba(i16::MIN), b"32768 dBA");
+        assert_eq!(&*format_pair(Some((u16::MAX, u16::MAX))), b"65535 65535");
+        assert_eq!(&*write_ratio(0x21), b"2:1");
+    }
+
+    #[test]
+    fn a_missing_pair_is_a_dash() {
+        assert_eq!(&*format_pair(None), b"-");
+    }
+
+    #[test]
+    fn tenths_keep_one_decimal_and_a_sign() {
+        assert_eq!(&*format_tenths(0), b"0.0");
+        assert_eq!(&*format_tenths(-1234), b"-123.4");
+    }
 }

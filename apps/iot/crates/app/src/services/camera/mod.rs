@@ -6,7 +6,7 @@ mod tests;
 use iot_core::drivers::camera::CameraSnapshot;
 use iot_core::light::Rgb;
 use iot_core::ui::text::{format_pair, format_u32, frame_fingerprint, write_ratio};
-use iot_core::ui::{Either, Mount, Row, Style, Text, Ui};
+use iot_core::ui::{Either, Row, Style, Text, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::i18n::words::light_mode_word;
@@ -46,6 +46,8 @@ impl CameraPage {
         let fingerprint = (!readout.starting && fault.is_none())
             .then(|| ui.canvas().map(|canvas| frame_fingerprint(canvas.frame())))
             .flatten();
+        let geometry = readout.geometry;
+        let counters = readout.counters;
 
         ui.add(Body((
             Row::new(
@@ -62,68 +64,94 @@ impl CameraPage {
                     ),
                 ),
             ),
-            Either::pick(
+            Either::new(
                 fault.is_some(),
-                || {
-                    Mount::new(move |ui: &mut Ui<'_, '_>| {
-                        if let Some(reason) = fault {
-                            ui.add(Text::new(reason.as_bytes(), Style::new().nowrap()));
-                        }
-                        ui.add(Text::new(Msg::Retrying.bytes(lang), Style::new().nowrap()));
-                    })
-                },
-                || {
-                    (
-                        Mount::new(move |ui: &mut Ui<'_, '_>| {
-                            if let Some(geometry) = readout.geometry {
-                                page::reading(
-                                    ui,
-                                    b"WIN",
-                                    write_ratio(&mut [0u8; 6], geometry.subsample),
-                                );
-                                page::reading(
-                                    ui,
-                                    b"OUT",
-                                    format_pair(
-                                        Some((geometry.out_width, geometry.out_height)),
-                                        &mut [0u8; 12],
+                (
+                    fault.map(|reason| Text::new(reason.as_bytes(), Style::new().nowrap())),
+                    Text::new(Msg::Retrying.bytes(lang), Style::new().nowrap()),
+                ),
+                (
+                    Either::new(
+                        geometry.is_some(),
+                        (
+                            geometry.map(|g| {
+                                Row::new(
+                                    page::FIELD,
+                                    (
+                                        Text::new(b"WIN", page::RUN),
+                                        Text::new(write_ratio(g.subsample), page::RUN),
                                     ),
-                                );
-                                page::reading(
-                                    ui,
-                                    b"RD",
-                                    format_pair(
-                                        Some((geometry.win_width, geometry.win_height)),
-                                        &mut [0u8; 12],
+                                )
+                            }),
+                            geometry.map(|g| {
+                                Row::new(
+                                    page::FIELD,
+                                    (
+                                        Text::new(b"OUT", page::RUN),
+                                        Text::new(
+                                            format_pair(Some((g.out_width, g.out_height))),
+                                            page::RUN,
+                                        ),
                                     ),
-                                );
-                            } else if readout.starting {
-                                page::reading(ui, b"BUS", b"----");
-                            } else {
-                                page::reading(ui, b"BUS", b"NOBUS");
-                            }
-                        }),
-                        Text::new(b"", Style::new()),
-                        Mount::new(move |ui: &mut Ui<'_, '_>| {
-                            page::reading(
-                                ui,
-                                b"FRM",
-                                format_u32(readout.counters.frames, &mut [0u8; 12]),
-                            );
-                            page::reading(
-                                ui,
-                                b"RM",
-                                format_u32(readout.counters.restarts, &mut [0u8; 12]),
-                            );
-                            page::reading(ui, b"MOD", light_mode_word(snapshot.lights[0].mode));
-                        }),
-                        fingerprint.map(|fingerprint| {
-                            Mount::new(move |ui: &mut Ui<'_, '_>| {
-                                page::reading(ui, b"FP", format_u32(fingerprint, &mut [0u8; 12]));
-                            })
-                        }),
-                    )
-                },
+                                )
+                            }),
+                            geometry.map(|g| {
+                                Row::new(
+                                    page::FIELD,
+                                    (
+                                        Text::new(b"RD", page::RUN),
+                                        Text::new(
+                                            format_pair(Some((g.win_width, g.win_height))),
+                                            page::RUN,
+                                        ),
+                                    ),
+                                )
+                            }),
+                        ),
+                        Either::new(
+                            readout.starting,
+                            Row::new(
+                                page::FIELD,
+                                (Text::new(b"BUS", page::RUN), Text::new(b"----", page::RUN)),
+                            ),
+                            Row::new(
+                                page::FIELD,
+                                (Text::new(b"BUS", page::RUN), Text::new(b"NOBUS", page::RUN)),
+                            ),
+                        ),
+                    ),
+                    Text::new(b"", Style::new()),
+                    Row::new(
+                        page::FIELD,
+                        (
+                            Text::new(b"FRM", page::RUN),
+                            Text::new(format_u32(counters.frames), page::RUN),
+                        ),
+                    ),
+                    Row::new(
+                        page::FIELD,
+                        (
+                            Text::new(b"RM", page::RUN),
+                            Text::new(format_u32(counters.restarts), page::RUN),
+                        ),
+                    ),
+                    Row::new(
+                        page::FIELD,
+                        (
+                            Text::new(b"MOD", page::RUN),
+                            Text::new(light_mode_word(snapshot.lights[0].mode), page::RUN),
+                        ),
+                    ),
+                    fingerprint.map(|fingerprint| {
+                        Row::new(
+                            page::FIELD,
+                            (
+                                Text::new(b"FP", page::RUN),
+                                Text::new(format_u32(fingerprint), page::RUN),
+                            ),
+                        )
+                    }),
+                ),
             ),
         )));
     }

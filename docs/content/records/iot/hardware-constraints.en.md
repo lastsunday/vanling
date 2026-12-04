@@ -70,12 +70,12 @@ Derivation chain: ES7210 full scale is AVDD/3.3 Vrms, which under `ANALOG_POWER_
 `[measured]` Current values (`vanling`, reading ELF symbols after `moon run iot:build-s3`):
 
 ```
-_stack_end_cpu0   = 0x3fcd2fd8
-_stack_start_cpu0 = 0x3fce9710   →  91,960 B
+_stack_end_cpu0   = 0x3fcd2ff8
+_stack_start_cpu0 = 0x3fce9710   →  91,928 B
 ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM = 57,344
 ```
 
-**Headroom 34,616 B; measured peak 38,152 B** (`[DISPLAY] stack peak`, printed at info every 1,024 B rise, taking the deepest value, not an estimate). The Audio page once crashed on this stack (the exception's `A1` fell below `_stack_end`).
+**Headroom 34,584 B; measured peak 38,152 B** (`[DISPLAY] stack peak`, printed at info every 1,024 B rise, taking the deepest value, not an estimate). The Audio page once crashed on this stack (the exception's `A1` fell below `_stack_end`).
 
 - `esp-hal`'s `stack.x` puts the stack top at the end of `dram_seg`, `dram2_seg` is unclaimed, and `crates/app/linker/esp32s3-main-stack.x` joins it up, so the stack spans two contiguous blocks.
 - `_stack_start_cpu0` is `ROM_BOOT_STACKS = 0x4000` below the upper edge of `dram2_seg`: the ROM's PRO/APP boot stack must not be pushed into by the main stack. Missing this 16 KB yields the wrong conclusion that "ring in `vanling` must region-overflow".
@@ -167,7 +167,7 @@ Three refactors that "look like they should be done" and their trigger lines:
 
 `[test]` The Attitude page once wrote its three-column readings as `grow(1)`: flex's start is the content width, so a change in digit count redistributes column widths and the text jumps left and right. Two layers of fix:
 
-- **Reading rows have a fixed width**: label 4 cells + space + right-aligned value 7 cells (`page::READING = 72 px`), and anything over 7 cells keeps its own width instead of truncating.
+- **Reading rows have a fixed width**: a 72 px `Row` with the ends apart (`page::FIELD`), label on the left and the value right-aligned in a 42 px slot (`page::VALUE`); a wider value keeps its own width instead of truncating.
 - **Column widths explicit**: each of the three columns `width(72)`; the dial is `absolute().right(MARGIN).bottom(0)` at the stack's bottom-right, declared after the text.
 
 Two engine gaps were fixed along the way: when a `stack` is stretched, absolutely positioned children get their edges from tight constraints; `inset` used to use `0` to also mean "unset", now `Option<i16>`.

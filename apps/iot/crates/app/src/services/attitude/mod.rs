@@ -5,14 +5,14 @@ mod tests;
 
 use iot_core::drivers::motion::{MotionCapabilities, MotionSample};
 use iot_core::horizon::{SCALE, horizon};
-use iot_core::ui::text::{format_i32, format_tenths, format_u16};
-use iot_core::ui::{Canvas, Column, Either, Mount, Rect, Row, Stack, Style, Ui};
+use iot_core::ui::text::{Fmt, format_i32, format_tenths, format_u16};
+use iot_core::ui::{Canvas, Children, Column, Each, Either, Rect, Row, Stack, Style, Text, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::i18n::words::NOT_AVAILABLE;
 use crate::shared::page::{self, Body, Title};
 use crate::shared::snapshot::FrameSnapshot;
-use crate::shared::ui::widgets::paint;
+use crate::shared::ui::widgets::Paint;
 
 /// The dial's box in the page's bottom-right corner.
 const DIAL: i16 = 96;
@@ -28,71 +28,54 @@ impl super::LocalPage for AttitudePage {
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         let lang = snapshot.lang;
         let sample = snapshot.motion;
+        let error: Option<&'static [u8]> = match sample {
+            None => Some(Msg::Wait.bytes(lang)),
+            Some(sample) if !sample.valid => Some(Msg::ReadFailed.bytes(lang)),
+            Some(_) => None,
+        };
         ui.add(Body((
             Title(Msg::AttitudeTitle.bytes(lang)),
-            Either::pick(
-                sample.is_none(),
-                || {
-                    Mount::new(move |ui: &mut Ui<'_, '_>| {
-                        page::reading(ui, b"ERR", Msg::Wait.bytes(lang));
-                    })
-                },
-                || {
+            Either::new(
+                error.is_some(),
+                error.map(|reason| {
+                    Row::new(
+                        page::FIELD,
+                        (Text::new(b"ERR", page::RUN), Text::new(reason, page::RUN)),
+                    )
+                }),
+                {
                     let sample = sample.unwrap_or_default();
-                    Either::pick(
-                        !sample.valid,
-                        || {
-                            Mount::new(move |ui: &mut Ui<'_, '_>| {
-                                page::reading(ui, b"ERR", Msg::ReadFailed.bytes(lang));
-                            })
-                        },
-                        || {
-                            Stack::new(
-                                Style::new().grow(1),
+                    Stack::new(
+                        Style::new().grow(1),
+                        (
+                            Row::new(
+                                Style::new().gap(8),
                                 (
-                                    Row::new(
-                                        Style::new().gap(8),
-                                        (
-                                            Column::new(
-                                                Style::new().width(page::READING),
-                                                Mount::new(move |ui: &mut Ui<'_, '_>| {
-                                                    axes(ui, &sample);
-                                                }),
-                                            ),
-                                            Column::new(
-                                                Style::new().width(page::READING),
-                                                Mount::new(move |ui: &mut Ui<'_, '_>| {
-                                                    estimator(ui, &sample);
-                                                    counters(ui, snapshot, 0, 7);
-                                                }),
-                                            ),
-                                            Column::new(
-                                                Style::new().width(page::READING),
-                                                Mount::new(move |ui: &mut Ui<'_, '_>| {
-                                                    counters(ui, snapshot, 7, MOTION_SEMANTIC_ROWS);
-                                                }),
-                                            ),
-                                        ),
+                                    Column::new(Style::new().width(page::FIELD_W), axes(sample)),
+                                    Column::new(
+                                        Style::new().width(page::FIELD_W),
+                                        (estimator(sample), counters(snapshot, 0, 7)),
                                     ),
-                                    Mount::new(move |ui: &mut Ui<'_, '_>| {
-                                        paint(
-                                            ui,
-                                            Style::new()
-                                                .absolute()
-                                                .right(page::MARGIN)
-                                                .bottom(0)
-                                                .size(DIAL, DIAL)
-                                                .tag(DIAL_TAG),
-                                            move |canvas, rect, _| {
-                                                if sample.valid {
-                                                    draw_horizon(canvas, rect, &sample);
-                                                }
-                                            },
-                                        );
-                                    }),
+                                    Column::new(
+                                        Style::new().width(page::FIELD_W),
+                                        counters(snapshot, 7, MOTION_SEMANTIC_ROWS),
+                                    ),
                                 ),
-                            )
-                        },
+                            ),
+                            Paint::new(
+                                Style::new()
+                                    .absolute()
+                                    .right(page::MARGIN)
+                                    .bottom(0)
+                                    .size(DIAL, DIAL)
+                                    .tag(DIAL_TAG),
+                                move |canvas, rect, _| {
+                                    if sample.valid {
+                                        draw_horizon(canvas, rect, &sample);
+                                    }
+                                },
+                            ),
+                        ),
                     )
                 },
             ),
@@ -103,44 +86,47 @@ impl super::LocalPage for AttitudePage {
     }
 }
 
-fn axes(ui: &mut Ui<'_, '_>, sample: &MotionSample) {
-    for (group, prefix) in (*b"AMGDR").into_iter().enumerate() {
-        for axis in 0..3 {
-            let mut buf = [0u8; 12];
-            let value: &[u8] = match group {
-                0 => format_i32(i32::from(sample.raw_accel[axis]), &mut buf),
-                1 => format_i32(sample.accel_mg[axis], &mut buf),
-                2 => format_i32(i32::from(sample.raw_gyro[axis]), &mut buf),
-                3 => format_tenths(sample.gyro_dps_x10[axis], &mut buf),
-                _ => format_tenths(i32::from(sample.tilt_deg_x10[axis]), &mut buf),
-            };
-            let label = [prefix, b'0' + axis as u8];
-            page::reading(ui, &label, value);
-        }
-    }
+fn axes(sample: MotionSample) -> impl Children {
+    Each::new(
+        (*b"AMGDR").into_iter().enumerate(),
+        move |(group, prefix)| {
+            Each::new(0..3usize, move |axis| {
+                let value: Fmt<12> = match group {
+                    0 => format_i32(i32::from(sample.raw_accel[axis])).widened(),
+                    1 => format_i32(sample.accel_mg[axis]).widened(),
+                    2 => format_i32(i32::from(sample.raw_gyro[axis])).widened(),
+                    3 => format_tenths(sample.gyro_dps_x10[axis]).widened(),
+                    _ => format_tenths(i32::from(sample.tilt_deg_x10[axis])).widened(),
+                };
+                Row::new(
+                    page::FIELD,
+                    (
+                        Text::new([prefix, b'0' + axis as u8], page::RUN),
+                        Text::new(value, page::VALUE),
+                    ),
+                )
+            })
+        },
+    )
 }
 
-fn estimator(ui: &mut Ui<'_, '_>, sample: &MotionSample) {
-    let counters: [(&[u8], i32); 4] = [
-        (b"ST", i32::from(sample.status)),
-        (b"LR", sample.gravity_deviation_mg),
-        (b"SR", sample.shake_residual_mg),
-        (b"TR", sample.tap_residual_mg),
+fn estimator(sample: MotionSample) -> impl Children {
+    let rows: [(&[u8], Fmt<12>); 4] = [
+        (b"ST", format_u16(u16::from(sample.status)).widened()),
+        (b"LR", format_i32(sample.gravity_deviation_mg).widened()),
+        (b"SR", format_i32(sample.shake_residual_mg).widened()),
+        (b"TR", format_i32(sample.tap_residual_mg).widened()),
     ];
-    for (label, value) in counters {
-        if label == b"ST" {
-            page::reading(
-                ui,
-                label,
-                format_u16(u16::from(sample.status), &mut [0u8; 6]),
-            );
-        } else {
-            page::reading(ui, label, format_i32(value, &mut [0u8; 12]));
-        }
-    }
+    Each::new(rows, |(label, value)| {
+        Row::new(
+            page::FIELD,
+            (Text::new(label, page::RUN), Text::new(value, page::VALUE)),
+        )
+    })
 }
 
-fn counters(ui: &mut Ui<'_, '_>, snapshot: &FrameSnapshot, first: usize, last: usize) {
+fn counters(snapshot: &FrameSnapshot, first: usize, last: usize) -> impl Children {
+    let caps = snapshot.motion_caps;
     let rows: [(&[u8], MotionCapabilities, u16); MOTION_SEMANTIC_ROWS] = [
         (
             b"TAP".as_slice(),
@@ -213,15 +199,18 @@ fn counters(ui: &mut Ui<'_, '_>, snapshot: &FrameSnapshot, first: usize, last: u
             snapshot.motion_counts.landscapes,
         ),
     ];
-    for (label, capability, count) in &rows[first..last] {
-        let mut buf = [0u8; 6];
-        let value: &[u8] = if snapshot.motion_caps.contains(*capability) {
-            format_u16(*count, &mut buf)
+    Each::new(first..last, move |index| {
+        let (label, capability, count) = rows[index];
+        let value: Fmt<12> = if caps.contains(capability) {
+            format_u16(count).widened()
         } else {
-            NOT_AVAILABLE
+            Fmt::from_run(NOT_AVAILABLE)
         };
-        page::reading(ui, label, value);
-    }
+        Row::new(
+            page::FIELD,
+            (Text::new(label, page::RUN), Text::new(value, page::VALUE)),
+        )
+    })
 }
 
 fn draw_horizon(canvas: &mut Canvas<'_>, rect: Rect, sample: &MotionSample) {

@@ -4,10 +4,10 @@ use super::constraints::{BoxConstraints, Point, Size, Subpx};
 use super::style::{RunStyle, Style};
 use crate::ui::Rect;
 
-/// Boxes one declaration may hold. The fullest page is the menu at 62 (63 with its scroll thumb;
-/// its page buttons are two boxes each) and Text at 56, so the arena is sized to the page with a
-/// box to grow into rather than to a round number.
-pub const MAX_NODES: usize = 64;
+/// Boxes one declaration may hold. The Attitude page is the fullest: 33 reading rows, each a
+/// label and a value, plus its three columns and the dial. The arena leaves room to grow rather
+/// than being cut to the last page.
+pub const MAX_NODES: usize = 128;
 pub const NONE: u16 = u16::MAX;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

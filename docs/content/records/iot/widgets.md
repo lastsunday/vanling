@@ -45,15 +45,20 @@ sort_by = "weight"
 | `W: Widget` | 一个子节点 | blanket `impl<W: Widget> Children for W` |
 | 元组 / `()` | 兄弟 / 空 | 最多 24 个（`data` 页最长） |
 | `Option<W>` | 无 `else` 的 `if` | 不取分支就不声明 |
-| `Either<A, B>` | `if`/`else`、两臂 `match` | `Either::pick(cond, left, right)` |
+| `Either<A, B>` | `if`/`else`、两臂 `match` | `Either::new(cond, left, right)` |
 | `Each<I, F>` | `for` | `I: IntoIterator`，闭包返回 `Children` |
-| `Mount<F>` | 需要 `Ui` 的逃生口 | 格式化缓冲、提前返回、`ui.span`、`screen()` |
 
-容器 `Column` / `Row` / `Stack` / `Wrap` / `ScrollView` 与叶子 `Text` / `Node` / `Spacer` 只把参数转给原有的 `ui.column` / `ui.row` / ...；**节点数与闭包写法逐项相等**，37 页黄金哈希未变；S3 release `[实测]` 主栈峰值 38,152 B，与迁移前一致，元组临时量没有抬高峰值。闭包 API 没删，它是引擎，也是 `Mount` 之外的第二个逃生口。
+容器 `Column` / `Row` / `Stack` / `Wrap` / `ScrollView` 与叶子 `Text` / `Node` / `Spacer` 只把参数转给原有的 `ui.column` / `ui.row` / ...；**节点数与闭包写法逐项相等**。闭包 API 没删，它是引擎；页面层不再直接用它。
 
-值树故意不做的：**没有 key**（每帧重建，状态在快照 / 页面记录 / Controller，节点身份不承担状态）；**没有 `Visibility`**（`Option` 让子树根本不进声明，64 节点按屏幕内容算）；**没有 Environment / InheritedWidget**（`Theme` 与快照显式传）；**没有懒列表**（`Each` 只用于固定或预算内的行，长列表仍是 Cell）。这些不是暂缺，是面板预算与“每帧纯声明”的直接结果。
+值树故意不做的：**没有 key**（每帧重建，状态在快照 / 页面记录 / Controller，节点身份不承担状态）；**没有 `Visibility`**（`Option` 让子树根本不进声明，节点按屏幕内容算）；**没有 Environment / InheritedWidget**（`Theme` 与快照显式传）；**没有懒列表**（`Each` 只用于固定或预算内的行，长列表仍是 Cell）。这些不是暂缺，是面板预算与“每帧纯声明”的直接结果。
 
-迁移只改了声明层。`page::reading` 依赖调用点旁边的栈缓冲，值树无法把借用带出闭包，所以整行留在 `Mount`；页面骨架收成 `Body` / `Title` / `Caption` / `Section` / `Scroller` / `Scaffold`，`Section` 实现 `Children` 而不是 `Widget`，与 blanket impl 不重叠。`Either::pick` 收两个闭包，是因为 Rust 的 `if` 两臂必须是同一类型；把分支收进枚举后，`Left`/`Right` 各自保留类型。
+迁移只改了声明层。页面骨架收成 `Body` / `Title` / `Caption` / `Section` / `Scroller` / `Scaffold`，`Section` 实现 `Children` 而不是 `Widget`，与 blanket impl 不重叠。`Either::new` 直接收两臂，`Left`/`Right` 各自保留类型。
+
+**读数行与自绘叶子也是值**。格式化函数（`format_u16` / `format_i32` / `format_tenths` / `format_pair` …）返回拥有型的 `Fmt<N>`（`Deref<Target = [u8]>` + `AsRef<[u8]>`），调用点不再准备栈缓冲，读数行写成 `Row::new(page::FIELD, (Text::new(label, page::RUN), Text::new(value, page::RUN)))`。`page::FIELD` 是 72 px 定宽 + `between()`，`page::RUN` 是 `nowrap`，值槽 `page::VALUE` 是 42 px 右对齐，所以数字位数变化不会让列宽跳动。自绘叶子用 `Paint<F>`（`Fn(&mut Canvas, Rect, Screen) + 'static`）作为值，`page::band` 返回它，替代了原来把 `Ui` 塞进闭包的 `Mount`。
+
+`Mount` 已删除：它只服务「必须拿到 `Ui`」的片段，而这些片段现在都能写成 `Widget` / `Children` 值（读数行、`Either::new`、`Paint`、`Each`）。`page::typing` 也随之删除，聚焦态直接写成 `Either::new(focus, (field, keyboard::Keyboard::new(text)), rest)`。
+
+节点预算因此从 64 抬到 `MAX_NODES = 128`：一行读数从 1 个 `Mount` 节点变成 `Row` + 两个 `Text`，Attitude 页的 33 行仍在一页之内。`Ui` 由 `Ui::boxed_with_height` 堆分配，节点数翻倍只动堆（约 21 KB），不占主栈。页面构造时的那次测量也一样：节点翻倍后 `Ui::headless` 留在栈上会让 S3 启动即 panic（`esp-rtos` 任务栈溢出），所以它同样堆分配（`Ui::boxed_headless`）。
 
 ## 手势归属
 

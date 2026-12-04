@@ -104,9 +104,33 @@ pub use self::tree_view::{Row as TreeRow, TreeView};
 pub use self::wheel::{Labels, WheelState, WheelViewData};
 
 use iot_core::ui::panel;
-use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui};
+use iot_core::ui::{Canvas, NodeId, Rect, Screen, Style, Ui, Widget};
 
 use crate::shared::ui::foundation::theme::Theme;
+
+/// A self-painted leaf as a value: [`Ui::custom`] without the call.
+pub struct Paint<F> {
+    style: Style,
+    draw: F,
+}
+
+impl<F> Paint<F>
+where
+    F: for<'c> Fn(&mut Canvas<'c>, Rect, Screen),
+{
+    pub const fn new(style: Style, draw: F) -> Self {
+        Self { style, draw }
+    }
+}
+
+impl<F> Widget for Paint<F>
+where
+    F: for<'c> Fn(&mut Canvas<'c>, Rect, Screen) + 'static,
+{
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        ui.custom(self.style, self.draw)
+    }
+}
 
 /// The full panel a modal layer covers.
 pub const OVERLAY: Rect = Rect::new(

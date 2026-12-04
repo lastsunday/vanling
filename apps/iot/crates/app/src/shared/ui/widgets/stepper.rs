@@ -42,7 +42,6 @@ impl Widget for Stepper<'_> {
         let on_paper = ui.color(theme.on_accent);
         let muted = ui.color(theme.muted);
         let current = usize::from(self.current).min(2);
-        let mut digits = [0u8; 6];
         ui.row(
             Style::new()
                 .height(TOUCH_MIN as i16)
@@ -62,14 +61,8 @@ impl Widget for Stepper<'_> {
                         .background(if on { paper } else { ui.color(theme.ground) })
                         .color(if on { on_paper } else { muted });
                     let step = u16::try_from(index + 1).unwrap_or(1);
-                    ui.text(
-                        if on {
-                            label
-                        } else {
-                            format_u16(step, &mut digits)
-                        },
-                        style,
-                    );
+                    let digits = format_u16(step);
+                    ui.text(if on { label } else { &digits }, style);
                 }
             },
         )

@@ -148,7 +148,7 @@ bench             → { lib::run_with, services::network::{controller, shape}, s
 
 `PageDescriptor` 是一页的面板答案：声明函数指针、底色、是否相机帧、重绘步长、触发条件与纯滚动判据。构建器默认「无底色、非相机帧、`REPAINT_FLOOR_MS`、`Never`、不认滚动」，各页只写自己那条差异。重绘判据是 `Repaint::{Never, Always, Overlay, When(fn), WhenOrOverlay(fn)}` 之一，而不是一段带空形参的函数。
 
-渲染答案分两层：`LocalPage::view` 用 `Children` 值树声明整页——元组是兄弟，`Option`/`Either` 是条件，`Each` 是循环，`Column`/`Row`/`Stack`/`Wrap`/`ScrollView` 与 `Text`/`Node`/`Spacer` 只是对 `Ui` 同名方法的薄包装，需要 `Ui` 本身的格式化读数留 `Mount`；叶子和容器仍落到 `ui.row`/`ui.column`/`ui.stack`/`ui.wrap`/`ui.scroll`/`ui.text`/`ui.custom`，`services::paint` 取 `descriptor(page).view` 交给 `Panel`（布局一次，画字、盒子与叶子自带的 painter），最后盖角标；其余五个答案都是 `descriptor(page)` 上的读取（`ground()`/`camera_frames()`/`repaint_step_ms()`/`repaints_on()`/`scroll_shift()`）。
+渲染答案分两层：`LocalPage::view` 用 `Children` 值树声明整页——元组是兄弟，`Option`/`Either` 是条件，`Each` 是循环，`Column`/`Row`/`Stack`/`Wrap`/`ScrollView` 与 `Text`/`Node`/`Spacer` 只是对 `Ui` 同名方法的薄包装，读数行是 `Row` + `Text` 的值，自绘叶子是 `Paint`；叶子和容器仍落到 `ui.row`/`ui.column`/`ui.stack`/`ui.wrap`/`ui.scroll`/`ui.text`/`ui.custom`，`services::paint` 取 `descriptor(page).view` 交给 `Panel`（布局一次，画字、盒子与叶子自带的 painter），最后盖角标；其余五个答案都是 `descriptor(page)` 上的读取（`ground()`/`camera_frames()`/`repaint_step_ms()`/`repaints_on()`/`scroll_shift()`）。
 
 滚动页的 `ScrollPage<B, N>` 组合一只 `shared::ui::interaction::scroll::Scroll<N>`：它持 N 个滚动区（`ScrollId::new(i+1)`，默认一区是 `page::AREA`），构造时 `scroll_of(B::view)` 用页面自己的声明跑一次 headless 布局量出首帧区域，此后 `remeasure` 用画布刚布局出的 `Layout` 刷新矩形与可滚动距离（保留偏移与惯性），`tick` 推进滑行，`on_leave` 里 `reset()` 归零。`ScrollPage::on_target` 把每个输入交给唯一的 `Scroll::feed(op, layout, claimed)`：盒子已经认领的手指先归盒子，否则页面来源的 `claimed` 优先，再落到盒子按 tag 与区域自取；滑行中的按下先 `stop(id)` 并记住这只手——手指没再移动时，抬手仍按按下帧的坐标算一次点击，收到 `Drag` 就只算滚动。拖动、侧滑、抬手都由盒子内部消化，只有 `Slide`/`SlideEnd` 回给页面（滑块这类页面自有的横向控件）。`shared::ui::interaction::scroll::ScrollState<N>` 仍持每区偏移、速度、按住标志与两个开关（回弹、滚动条）。手指按下后 `GestureEvent::Drag` 每移动 2 px 报一次，盒子用 `drag` 直接改偏移（越界半程阻尼），抬手用 `fling` 接手：速度带符号、阈值以下只回弹。被按住的区 `tick` 不弹回，其他区照常滑行；布局从不夹偏移，边界只在滚动宿主里。`Scroll<N>` 的拖动槽是一指一份（`[Option<Drag>; MAX_LEASES]`）：一区被按住后归它的手指，另一根手指可以同时拖另一区，`text` 的两区因此走同一只 `Scroll<2>`，不再自持状态机。滚动页的重绘判据是 `PageDescriptor::with_scroll()` 给出的 `Repaint::PageOrOverlay`，`FrameSnapshot::animating()` 为真时渲染器保持 `TimeDriven`；`PageSystem` 在 `schedule.tick` 里把墙钟增量（首帧 0，夹到 `MAX_CATCH_UP_MS`）交给 `DeviceManager::tick_pages`，偏移因此与快照同帧，也不会因某帧光栅化慢而按固定步长少走。
 
@@ -178,7 +178,7 @@ bench             → { lib::run_with, services::network::{controller, shape}, s
 | `ui::panel` | 从字面推出的面板度量：320×240、页脚 12 行、行距 13、触控最小 44 px、左右边距 | `PANEL_COLUMNS`、`CONTENT_BOTTOM`、`LINE`、`ROW_PITCH`、`TOUCH_MIN` |
 | `ui::canvas` | 像素、裁剪与填充/描边；ARGB32 按覆盖率 src-over 到 RGB565，点阵按整倍放大落墨，重墨与左移一列合并后只落一次；RGB565 打包与反色也在这里 | `Canvas::{fill_rect, stroke_rect, draw_char_at, draw_char_heavy_at, draw_text_at, push_clip}` |
 
-页面组合有两条硬规矩：读数行一律走 `page::reading`（标签 4 格 + 值右对齐 7 格，行长恒定），列的宽度写死而不靠 `grow`——flex 的起点是内容宽，位数一变就重新分配，整块文本跟着跳；自绘叶子放进 `stack`，用 `absolute().right/bottom` 贴边，声明在文字之后（z 序在上）。
+页面组合有两条硬规矩：读数行一律是 `Row::new(page::FIELD, (Text::new(label, page::RUN), Text::new(value, page::RUN)))`（72 px 定宽、标签在左、值右对齐，行长恒定），列的宽度写死而不靠 `grow`——flex 的起点是内容宽，位数一变就重新分配，整块文本跟着跳；自绘叶子用 `Paint` 放进 `stack`，用 `absolute().right/bottom` 贴边，声明在文字之后（z 序在上）。
 
 自绘叶子（波形、刻度盘、网络带）在声明处交出 painter：`Ui::custom(style, painter)` 把闭包存进 `Ui` 的侧表，`Ui::paint` 布局后按节点调用。页面与组件走 `widgets::paint` / `paint_state`（`Ui::custom` 的调色板版本，`Theme::of` 只查一次）与 `page::theme`，painter 收到 `&Theme` 而不是 `Screen`。页面的 `view` 与 painter 都不认识帧缓冲以外的世界，`Panel` 只认识一块 `Canvas` 与它属于哪块屏幕。
 

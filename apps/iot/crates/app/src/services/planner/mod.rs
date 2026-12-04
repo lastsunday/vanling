@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Each, Mount, Row, Style, Ui, Widget};
+use iot_core::ui::{Each, Row, Style, Text, Ui, Widget};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::BusinessIntent;
@@ -165,8 +165,6 @@ impl LocalPage for PlannerBody {
         let w = snapshot.pages.planner;
         let lang = snapshot.lang;
         let theme = page::theme(snapshot);
-        let mut date = [0u8; 12];
-        let mut time = [0u8; 10];
         ui.add(Scaffold::new(
             Msg::PlannerTitle.bytes(lang),
             snapshot.pages.scroll.first(),
@@ -191,20 +189,23 @@ impl LocalPage for PlannerBody {
                         (Action::TimeOpen.tag(), Msg::Time.bytes(lang)),
                     ],
                 ),
-                Mount::new(move |ui: &mut Ui<'_, '_>| {
-                    page::reading(
-                        ui,
-                        Msg::Date.bytes(lang),
-                        fmt::date(w.date.year, w.date.month, w.date.day, &mut date),
-                    );
-                }),
-                Mount::new(move |ui: &mut Ui<'_, '_>| {
-                    page::reading(
-                        ui,
-                        Msg::Time.bytes(lang),
-                        fmt::time(w.time.hour, w.time.minute, w.time.second, &mut time),
-                    );
-                }),
+                Row::new(
+                    page::FIELD,
+                    (
+                        Text::new(Msg::Date.bytes(lang), page::RUN),
+                        Text::new(fmt::date(w.date.year, w.date.month, w.date.day), page::RUN),
+                    ),
+                ),
+                Row::new(
+                    page::FIELD,
+                    (
+                        Text::new(Msg::Time.bytes(lang), page::RUN),
+                        Text::new(
+                            fmt::time(w.time.hour, w.time.minute, w.time.second),
+                            page::RUN,
+                        ),
+                    ),
+                ),
                 Caption::new(Msg::CapRating.bytes(lang), theme),
                 rating::Stars::new(rating::TAG, rating::STARS, w.rating),
                 Caption::new(Msg::CapColorPicker.bytes(lang), theme),

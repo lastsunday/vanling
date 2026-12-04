@@ -47,12 +47,11 @@ impl Widget for Gauge {
         }
         paint(ui, style, move |canvas, rect, theme| {
             draw(canvas, rect, self.value, theme);
-            let mut buf = [0u8; 6];
-            let text = format_u16(u16::from(self.value), &mut buf);
-            let width = canvas.measure(text) as i32;
+            let text = format_u16(u16::from(self.value));
+            let width = canvas.measure(&text) as i32;
             canvas.set_color(Some(theme.foreground));
             canvas.draw_text(
-                text,
+                &text,
                 (rect.x + (rect.w - width) / 2).max(0) as usize,
                 rect.y.max(0) as usize,
             );

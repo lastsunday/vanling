@@ -3,21 +3,22 @@
 use super::Widget;
 use crate::ui::{NodeId, Style, Ui};
 
+/// A run of glyphs. Borrows its bytes, or owns them when a formatter made them.
 #[derive(Clone, Copy, Debug)]
-pub struct Text<'a> {
-    run: &'a [u8],
+pub struct Text<B: AsRef<[u8]> = &'static [u8]> {
+    run: B,
     style: Style,
 }
 
-impl<'a> Text<'a> {
-    pub const fn new(run: &'a [u8], style: Style) -> Self {
+impl<B: AsRef<[u8]>> Text<B> {
+    pub const fn new(run: B, style: Style) -> Self {
         Self { run, style }
     }
 }
 
-impl Widget for Text<'_> {
+impl<B: AsRef<[u8]>> Widget for Text<B> {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
-        ui.text(self.run, self.style)
+        ui.text(self.run.as_ref(), self.style)
     }
 }
 

@@ -27,5 +27,5 @@ pub use layout::{
 };
 pub use screen::{Screen, ThemeId};
 pub use widget::{
-    Children, Column, Each, Either, Mount, Node, Row, ScrollView, Spacer, Stack, Text, Widget, Wrap,
+    Children, Column, Each, Either, Node, Row, ScrollView, Spacer, Stack, Text, Widget, Wrap,
 };

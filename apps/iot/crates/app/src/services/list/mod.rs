@@ -5,7 +5,7 @@
 mod tests;
 
 use iot_core::ui::panel::PANEL_COLUMNS;
-use iot_core::ui::{Layout, Mount, Style, Ui};
+use iot_core::ui::{Layout, Style, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, InputIntent};
@@ -15,9 +15,10 @@ use crate::shared::snapshot::{
     FrameSnapshot, ListSnapshot, PageSnapshot, ScrollAreaViewData, ScrollFrame,
 };
 use crate::shared::surface::{finish, headless};
+use crate::shared::ui::foundation::theme::Theme;
 use crate::shared::ui::interaction::scroll::ScrollConfig;
+use crate::shared::ui::widgets::Paint;
 use crate::shared::ui::widgets::list::{self, Edge, ListEvent, ListRow, ListSource, ListState};
-use crate::shared::ui::widgets::paint;
 
 use super::PageDescriptor;
 
@@ -209,31 +210,36 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let offset = snapshot.pages.scroll.first().offset;
     ui.add(Body((
         Title(Msg::ListTitle.bytes(lang)),
-        Mount::new(move |ui: &mut Ui<'_, '_>| {
-            paint(
-                ui,
-                Style::new()
-                    .grow(1)
-                    .basis(0)
-                    .stretch()
-                    .width(PANEL_COLUMNS as i16 - page::MARGIN)
-                    .tag(FEED_TAG),
-                move |canvas, rect, theme| {
-                    let rows = Demo {
-                        loaded: w.loaded,
-                        removed: w.removed,
-                    };
-                    let words = list::ListWords {
-                        refresh: Msg::Refresh.bytes(lang),
-                        load: Msg::Loading.bytes(lang),
-                        end: Msg::Ended.bytes(lang),
-                        failed: Msg::Failed.bytes(lang),
-                        empty: Msg::Empty.bytes(lang),
-                        delete: Msg::Delete.bytes(lang),
-                    };
-                    list::draw(&w.view, &rows, offset, &words, canvas, rect, theme);
-                },
-            );
-        }),
+        Paint::new(
+            Style::new()
+                .grow(1)
+                .basis(0)
+                .stretch()
+                .width(PANEL_COLUMNS as i16 - page::MARGIN)
+                .tag(FEED_TAG),
+            move |canvas, rect, screen| {
+                let rows = Demo {
+                    loaded: w.loaded,
+                    removed: w.removed,
+                };
+                let words = list::ListWords {
+                    refresh: Msg::Refresh.bytes(lang),
+                    load: Msg::Loading.bytes(lang),
+                    end: Msg::Ended.bytes(lang),
+                    failed: Msg::Failed.bytes(lang),
+                    empty: Msg::Empty.bytes(lang),
+                    delete: Msg::Delete.bytes(lang),
+                };
+                list::draw(
+                    &w.view,
+                    &rows,
+                    offset,
+                    &words,
+                    canvas,
+                    rect,
+                    Theme::of(screen.theme),
+                );
+            },
+        ),
     )));
 }

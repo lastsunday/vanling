@@ -2,6 +2,7 @@
 //! declaration to painting. Frame data arrives from `services::paint`; the surface owns no page.
 
 use crate::shared::snapshot::FrameSnapshot;
+use alloc::boxed::Box;
 use iot_core::drivers::surface::{DamageRect, FrameDamage};
 use iot_core::ui::panel::{CONTENT_BOTTOM, FOOTER_ROWS, PANEL_COLUMNS, RIGHT};
 use iot_core::ui::{BoxConstraints, Canvas, FramePrint, Layout, PX, Screen, Source, Ui};
@@ -10,8 +11,9 @@ use iot_core::ui::{BoxConstraints, Canvas, FramePrint, Layout, PX, Screen, Sourc
 pub type View = for<'a, 's> fn(&FrameSnapshot, &mut Ui<'a, 's>);
 
 /// A page's declaration with no canvas, for the one measurement a page does at construction.
-pub fn headless<'s>() -> Ui<'static, 's> {
-    Ui::headless(PANEL_COLUMNS, CONTENT_BOTTOM, Screen::default())
+/// Boxed: the node array is too big to sit in the stack frame that measures with it.
+pub fn headless<'s>() -> Box<Ui<'static, 's>> {
+    Ui::boxed_headless(PANEL_COLUMNS, CONTENT_BOTTOM, Screen::default())
 }
 
 /// The footer band the debug badge draws in. It sits below every page, so it is damage in its
@@ -116,8 +118,7 @@ impl<'a> Panel<'a> {
     }
 
     fn draw_fps(&mut self) {
-        let mut digits_buf = [0u8; 6];
-        let digits = iot_core::ui::text::format_u16(u16::from(self.screen.fps), &mut digits_buf);
+        let digits = iot_core::ui::text::format_u16(u16::from(self.screen.fps));
         let mut run = [0u8; 10];
         run[..3].copy_from_slice(b"FPS");
         run[3] = b' ';

@@ -191,16 +191,15 @@ pub fn draw(
             canvas.set_color(Some(theme.accent));
             canvas.fill_round_rect(cell, 4);
         }
-        let mut buf = [0u8; 6];
-        let text = format_u16(day as u16, &mut buf);
-        let width = canvas.measure(text) as i32;
+        let text = format_u16(day as u16);
+        let width = canvas.measure(&text) as i32;
         canvas.set_color(Some(if picked {
             theme.on_accent
         } else {
             theme.foreground
         }));
         canvas.draw_text(
-            text,
+            &text,
             (cell.x + (cell.w - width) / 2).max(0) as usize,
             (cell.y + (cell.h - 12) / 2).max(0) as usize,
         );

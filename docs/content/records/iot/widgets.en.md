@@ -49,15 +49,20 @@ Pages used to nest closures: `page::body(ui, |ui| { ... ui.row(style, |ui| { ...
 | `W: Widget` | one child | blanket `impl<W: Widget> Children for W` |
 | tuple / `()` | siblings / empty | up to 24 (the `data` page is the longest) |
 | `Option<W>` | `if` without `else` | the untaken arm declares nothing |
-| `Either<A, B>` | `if`/`else`, two-arm `match` | `Either::pick(cond, left, right)` |
+| `Either<A, B>` | `if`/`else`, two-arm `match` | `Either::new(cond, left, right)` |
 | `Each<I, F>` | `for` | `I: IntoIterator`; the closure returns `Children` |
-| `Mount<F>` | the escape hatch that needs `Ui` | formatted buffers, early returns, `ui.span`, `screen()` |
 
-The containers `Column` / `Row` / `Stack` / `Wrap` / `ScrollView` and the leaves `Text` / `Node` / `Spacer` only forward their arguments to the existing `ui.column` / `ui.row` / ...; **the node count matches the closure form one for one**, and the 37-page golden hashes are unchanged; on S3 release the `[measured]` main-stack peak is 38,152 B, the same as before the migration, so tuple temporaries did not raise it. The closure API was not removed: it is the engine, and the second escape hatch beside `Mount`.
+The containers `Column` / `Row` / `Stack` / `Wrap` / `ScrollView` and the leaves `Text` / `Node` / `Spacer` only forward their arguments to the existing `ui.column` / `ui.row` / ...; **the node count matches the closure form one for one**. The closure API was not removed: it is the engine; pages no longer call it directly.
 
-The value tree deliberately omits: **keys** (the tree is rebuilt every frame; state lives in the snapshot, a page record or a Controller, and node identity carries no state); **`Visibility`** (`Option` keeps the subtree out of the declaration, so the 64-node budget counts only what is on screen); **Environment / InheritedWidget** (`Theme` and the snapshot are passed explicitly); **lazy lists** (`Each` is for a fixed or budget-bounded set of rows, while a long list stays a Cell). These are consequences of the panel budget and pure per-frame declaration, not missing features.
+The value tree deliberately omits: **keys** (the tree is rebuilt every frame; state lives in the snapshot, a page record or a Controller, and node identity carries no state); **`Visibility`** (`Option` keeps the subtree out of the declaration, so the node budget counts only what is on screen); **Environment / InheritedWidget** (`Theme` and the snapshot are passed explicitly); **lazy lists** (`Each` is for a fixed or budget-bounded set of rows, while a long list stays a Cell). These are consequences of the panel budget and pure per-frame declaration, not missing features.
 
-Only the declaration layer moved. `page::reading` borrows a stack buffer at the call site, and that borrow cannot leave the closure, so the whole reading stays in `Mount`; the page skeleton became `Body` / `Title` / `Caption` / `Section` / `Scroller` / `Scaffold`, and `Section` implements `Children` rather than `Widget` so it does not overlap the blanket impl. `Either::pick` takes two closures because Rust's `if` arms must share a type; once the branch is an enum, `Left` and `Right` keep their own types.
+Only the declaration layer moved. The page skeleton became `Body` / `Title` / `Caption` / `Section` / `Scroller` / `Scaffold`, and `Section` implements `Children` rather than `Widget` so it does not overlap the blanket impl. `Either::new` takes both arms directly, and `Left` and `Right` keep their own types.
+
+**Reading rows and self-painted leaves are values too.** The formatters (`format_u16` / `format_i32` / `format_tenths` / `format_pair`, ...) return an owned `Fmt<N>` (`Deref<Target = [u8]>` + `AsRef<[u8]>`), so the call site prepares no stack buffer and a reading row is `Row::new(page::FIELD, (Text::new(label, page::RUN), Text::new(value, page::RUN)))`. `page::FIELD` is a 72 px fixed width with `between()`, `page::RUN` is `nowrap`, and the value slot `page::VALUE` is 42 px right-aligned, so a change in digit count never shifts the columns. A self-painted leaf is a `Paint<F>` (`Fn(&mut Canvas, Rect, Screen) + 'static`) value; `page::band` returns one, which replaced the `Mount` that threaded the `Ui` through a closure.
+
+`Mount` is gone: it only served snippets that needed the `Ui` itself, and those are all expressible as `Widget` / `Children` values now (reading rows, `Either::new`, `Paint`, `Each`). `page::typing` went with it; the focused state is `Either::new(focus, (field, keyboard::Keyboard::new(text)), rest)`.
+
+The node budget therefore rose from 64 to `MAX_NODES = 128`: one reading row went from a single `Mount` node to a `Row` plus two `Text`s, and the Attitude page's 33 rows still fit one declaration. `Ui` is heap-allocated by `Ui::boxed_with_height`, so doubling the nodes touches the heap (about 21 KB), not the main stack. The one measurement a page does at construction is boxed the same way (`Ui::boxed_headless`): with twice the nodes, `Ui::headless` on the stack made the S3 panic at boot (`esp-rtos` task stack overflow).
 
 ## Gesture ownership
 

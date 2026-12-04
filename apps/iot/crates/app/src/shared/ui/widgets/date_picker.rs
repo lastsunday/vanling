@@ -214,8 +214,7 @@ pub fn month_layout(body: Rect) -> MonthLayout {
 
 pub fn draw_month(canvas: &mut Canvas<'_>, body: Rect, view: MonthDay, theme: &Theme) {
     let layout = month_layout(body);
-    let mut buf = [0u8; 6];
-    let year = format_u16(view.year, &mut buf);
+    let year = format_u16(view.year);
     let mut text = [0u8; 9];
     let len = year.len().min(4);
     text[..len].copy_from_slice(&year[..len]);

@@ -7,7 +7,7 @@ mod tests;
 
 use iot_core::ui::panel::PANEL_COLUMNS;
 use iot_core::ui::text::format_u16;
-use iot_core::ui::{ColorId, Each, Layout, Row, Style, Text, TextAlign, Ui};
+use iot_core::ui::{ColorId, Each, Layout, Row, Style, Text, TextAlign, Ui, Widget};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, InputIntent, LightingControl, LightingIntent};
@@ -297,7 +297,7 @@ fn slider_row<'a>(
     pct: u8,
     disabled: bool,
     muted: ColorId,
-) -> Row<(Text<'a>, Slider, Text<'a>)> {
+) -> impl Widget + 'a {
     let style = |width: i16| {
         let style = Style::new().width(width).nowrap();
         if disabled { style.color(muted) } else { style }
@@ -321,10 +321,9 @@ fn slider_row<'a>(
 
 /// `number` with `unit` after it, in `buf`.
 fn number<'a>(buf: &'a mut [u8; 10], number: u16, unit: &[u8]) -> &'a [u8] {
-    let mut digits = [0u8; 6];
-    let digits = format_u16(number, &mut digits);
+    let digits = format_u16(number);
     let len = digits.len();
-    buf[..len].copy_from_slice(digits);
+    buf[..len].copy_from_slice(&digits);
     buf[len..len + unit.len()].copy_from_slice(unit);
     &buf[..len + unit.len()]
 }

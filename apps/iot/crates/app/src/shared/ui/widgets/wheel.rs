@@ -169,12 +169,11 @@ impl Labels<'_> {
                 &buf[..len]
             }
             Self::Numbers { pad, .. } => {
-                let mut digits = [0u8; 6];
-                let text = format_u16(self.value(index), &mut digits);
+                let text = format_u16(self.value(index));
                 let width = usize::from(pad).max(text.len()).min(buf.len());
                 let lead = width - text.len();
                 buf[..lead].fill(b'0');
-                buf[lead..width].copy_from_slice(text);
+                buf[lead..width].copy_from_slice(&text);
                 &buf[..width]
             }
         }

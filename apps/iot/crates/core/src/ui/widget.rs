@@ -45,11 +45,12 @@ pub enum Either<A, B> {
 }
 
 impl<A, B> Either<A, B> {
-    pub fn pick(cond: bool, left: impl FnOnce() -> A, right: impl FnOnce() -> B) -> Self {
+    /// `if`/`else` as a value: both arms are built as values, one of them becomes the tree.
+    pub fn new(cond: bool, left: A, right: B) -> Self {
         if cond {
-            Self::Left(left())
+            Self::Left(left)
         } else {
-            Self::Right(right())
+            Self::Right(right)
         }
     }
 }
@@ -86,25 +87,6 @@ where
         for item in items {
             make(item).build(ui);
         }
-    }
-}
-
-/// The value-tree escape hatch: a snippet that needs the `Ui` itself (a formatted buffer,
-/// an early return, a screen query).
-pub struct Mount<F>(F);
-
-impl<F> Mount<F> {
-    pub const fn new(run: F) -> Self {
-        Self(run)
-    }
-}
-
-impl<F> Children for Mount<F>
-where
-    F: for<'a, 'b, 'c> FnOnce(&'c mut Ui<'a, 'b>),
-{
-    fn build(self, ui: &mut Ui<'_, '_>) {
-        (self.0)(ui);
     }
 }
 
@@ -175,10 +157,10 @@ mod tests {
         let mut ui = page();
         ui.add(Column::new(
             Style::new(),
-            Either::pick(
+            Either::new(
                 true,
-                || Text::new(b"left", Style::new()),
-                || Text::new(b"right", Style::new()),
+                Text::new(b"left", Style::new()),
+                Text::new(b"right", Style::new()),
             ),
         ));
         assert_eq!(ui.text_bytes(), 4);
@@ -187,7 +169,7 @@ mod tests {
     #[test]
     fn an_absent_child_does_not_take_a_node() {
         let mut absent = page();
-        absent.add(Column::new(Style::new(), None::<Text<'_>>));
+        absent.add(Column::new(Style::new(), None::<Text>));
 
         let mut empty = page();
         empty.add(Column::new(Style::new(), ()));
@@ -201,33 +183,17 @@ mod tests {
             let mut ui = page();
             ui.add(Column::new(
                 Style::new(),
-                Either::pick(
+                Either::new(
                     left,
-                    || Text::new(b"left", Style::new()),
-                    || {
-                        (
-                            Text::new(b"right", Style::new()),
-                            Text::new(b"!", Style::new()),
-                        )
-                    },
+                    Text::new(b"left", Style::new()),
+                    (
+                        Text::new(b"right", Style::new()),
+                        Text::new(b"!", Style::new()),
+                    ),
                 ),
             ));
             assert_eq!(ui.node_count(), if left { 3 } else { 4 });
         }
-    }
-
-    #[test]
-    fn mount_reaches_the_ui_around_the_value_tree() {
-        let mut ui = page();
-        ui.add(Column::new(
-            Style::new(),
-            Mount::new(|ui: &mut Ui<'_, '_>| {
-                ui.text(b"a", Style::new());
-                ui.text(b"bc", Style::new());
-            }),
-        ));
-        assert_eq!(ui.node_count(), 4);
-        assert_eq!(ui.text_bytes(), 3);
     }
 
     #[test]

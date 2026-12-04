@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Each, Either, Mount, Row, Style, Ui};
+use iot_core::ui::{Each, Either, Row, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::BusinessIntent;
@@ -203,136 +203,124 @@ impl LocalPage for WidgetsBody {
         });
         ui.add(Body((
             Title(Msg::WidgetsTitle.bytes(lang)),
-            Either::pick(
+            Either::new(
                 w.focus,
-                || {
-                    Mount::new(move |ui: &mut Ui<'_, '_>| {
-                        page::typing(
-                            ui,
-                            true,
-                            |ui| {
-                                ui.add(
-                                    TextField::new(w.text.as_bytes())
-                                        .width(CONTENT_W)
-                                        .tag(WidgetsAction::Field.tag()),
-                                );
-                            },
-                            w.text,
-                        );
-                    })
-                },
-                || {
-                    Scroller::new(
-                        snapshot.pages.scroll.first(),
-                        (
-                            Section::new(Msg::SectionActions.bytes(lang), theme),
-                            Row::new(
-                                Style::new().gap(GAP).middle(),
-                                Each::new(
-                                    ACTIONS,
-                                    move |(msg, kind, action, bit): (
-                                        Msg,
-                                        ButtonKind,
-                                        WidgetsAction,
-                                        u8,
-                                    )| {
-                                        Button::new(msg.bytes(lang))
-                                            .kind(kind)
-                                            .width(BUTTON)
-                                            .tag(action.tag())
-                                            .state(interaction(
-                                                action.tag(),
-                                                selected(w.selected & bit != 0),
-                                                w.pressed,
-                                            ))
-                                    },
-                                ),
+                (
+                    TextField::new(w.text.as_bytes())
+                        .width(CONTENT_W)
+                        .tag(WidgetsAction::Field.tag()),
+                    keyboard::Keyboard::new(w.text).width(CONTENT_W).z(10),
+                ),
+                Scroller::new(
+                    snapshot.pages.scroll.first(),
+                    (
+                        Section::new(Msg::SectionActions.bytes(lang), theme),
+                        Row::new(
+                            Style::new().gap(GAP).middle(),
+                            Each::new(
+                                ACTIONS,
+                                move |(msg, kind, action, bit): (
+                                    Msg,
+                                    ButtonKind,
+                                    WidgetsAction,
+                                    u8,
+                                )| {
+                                    Button::new(msg.bytes(lang))
+                                        .kind(kind)
+                                        .width(BUTTON)
+                                        .tag(action.tag())
+                                        .state(interaction(
+                                            action.tag(),
+                                            selected(w.selected & bit != 0),
+                                            w.pressed,
+                                        ))
+                                },
                             ),
-                            Section::new(Msg::SectionSelection.bytes(lang), theme),
-                            Row::new(
-                                Style::new().gap(GAP).middle(),
-                                (
-                                    Each::new(
-                                        CHIPS,
-                                        move |(msg, action, bit): (Msg, WidgetsAction, u8)| {
-                                            Chip::new(msg.bytes(lang))
-                                                .width(CHIP)
-                                                .tag(action.tag())
-                                                .selected(w.selected & bit != 0)
-                                        },
-                                    ),
-                                    Switch::new(w.switch).tag(WidgetsAction::Switch.tag()),
-                                    Checkbox::new(w.check).tag(WidgetsAction::Check.tag()),
-                                ),
-                            ),
-                            Row::new(
-                                Style::new().gap(GAP).middle(),
-                                Each::new(
-                                    RADIOS.into_iter().enumerate(),
-                                    move |(index, action): (usize, WidgetsAction)| {
-                                        Radio::new(w.radio == index as u8).tag(action.tag())
-                                    },
-                                ),
-                            ),
-                            Section::new(Msg::SectionInput.bytes(lang), theme),
-                            Slider::new(w.slider)
-                                .width(CONTENT_W)
-                                .tag(WidgetsAction::Slider.tag())
-                                .state(interaction(
-                                    WidgetsAction::Slider.tag(),
-                                    State::NONE,
-                                    w.pressed,
-                                )),
-                            ProgressBar::new(w.slider).width(CONTENT_W),
-                            TextField::new(field_text(&w.text, lang))
-                                .width(CONTENT_W)
-                                .tag(WidgetsAction::Field.tag()),
-                            Select::new(choice(lang, w.choice))
-                                .width(CONTENT_W)
-                                .tag(WidgetsAction::Select.tag()),
-                            Section::new(Msg::SectionDisplay.bytes(lang), theme),
-                            Row::new(Style::new().gap(GAP).middle(), {
-                                let word = if w.switch {
-                                    Msg::On.bytes(lang)
-                                } else {
-                                    Msg::Off.bytes(lang)
-                                };
-                                let tone = if w.switch {
-                                    Tone::Accent
-                                } else {
-                                    Tone::Neutral
-                                };
-                                (
-                                    Spinner::new(w.spinner),
-                                    Indicator::new(Avatar::new(b"V")).label(b"3"),
-                                    IconButton::new(if w.spinning { '-' } else { '+' })
-                                        .tag(WidgetsAction::Icon.tag())
-                                        .state(selected(w.spinning)),
-                                    Each::new(
-                                        [Variant::Filled, Variant::Light, Variant::Outline],
-                                        move |variant: Variant| {
-                                            Badge::new(word).tone(tone).variant(variant)
-                                        },
-                                    ),
-                                )
-                            }),
-                            Caption::new(Msg::DisplayNames.bytes(lang), theme),
-                            Section::new(Msg::SectionRows.bytes(lang), theme),
-                            Tooltip::new(Msg::Tooltip.bytes(lang)),
-                            ListTile::new(Msg::Row.bytes(lang))
-                                .subtitle(Msg::Detail.bytes(lang))
-                                .leading(Slot::Glyph('#'))
-                                .trailing(Slot::Badge(if w.tile {
-                                    Msg::On.bytes(lang)
-                                } else {
-                                    Msg::Off.bytes(lang)
-                                }))
-                                .state(State::NONE.then(State::SELECTED, w.tile))
-                                .width(CONTENT_W)
-                                .tag(WidgetsAction::Tile.tag()),
                         ),
-                    )
-                },
+                        Section::new(Msg::SectionSelection.bytes(lang), theme),
+                        Row::new(
+                            Style::new().gap(GAP).middle(),
+                            (
+                                Each::new(
+                                    CHIPS,
+                                    move |(msg, action, bit): (Msg, WidgetsAction, u8)| {
+                                        Chip::new(msg.bytes(lang))
+                                            .width(CHIP)
+                                            .tag(action.tag())
+                                            .selected(w.selected & bit != 0)
+                                    },
+                                ),
+                                Switch::new(w.switch).tag(WidgetsAction::Switch.tag()),
+                                Checkbox::new(w.check).tag(WidgetsAction::Check.tag()),
+                            ),
+                        ),
+                        Row::new(
+                            Style::new().gap(GAP).middle(),
+                            Each::new(
+                                RADIOS.into_iter().enumerate(),
+                                move |(index, action): (usize, WidgetsAction)| {
+                                    Radio::new(w.radio == index as u8).tag(action.tag())
+                                },
+                            ),
+                        ),
+                        Section::new(Msg::SectionInput.bytes(lang), theme),
+                        Slider::new(w.slider)
+                            .width(CONTENT_W)
+                            .tag(WidgetsAction::Slider.tag())
+                            .state(interaction(
+                                WidgetsAction::Slider.tag(),
+                                State::NONE,
+                                w.pressed,
+                            )),
+                        ProgressBar::new(w.slider).width(CONTENT_W),
+                        TextField::new(field_text(&w.text, lang))
+                            .width(CONTENT_W)
+                            .tag(WidgetsAction::Field.tag()),
+                        Select::new(choice(lang, w.choice))
+                            .width(CONTENT_W)
+                            .tag(WidgetsAction::Select.tag()),
+                        Section::new(Msg::SectionDisplay.bytes(lang), theme),
+                        Row::new(Style::new().gap(GAP).middle(), {
+                            let word = if w.switch {
+                                Msg::On.bytes(lang)
+                            } else {
+                                Msg::Off.bytes(lang)
+                            };
+                            let tone = if w.switch {
+                                Tone::Accent
+                            } else {
+                                Tone::Neutral
+                            };
+                            (
+                                Spinner::new(w.spinner),
+                                Indicator::new(Avatar::new(b"V")).label(b"3"),
+                                IconButton::new(if w.spinning { '-' } else { '+' })
+                                    .tag(WidgetsAction::Icon.tag())
+                                    .state(selected(w.spinning)),
+                                Each::new(
+                                    [Variant::Filled, Variant::Light, Variant::Outline],
+                                    move |variant: Variant| {
+                                        Badge::new(word).tone(tone).variant(variant)
+                                    },
+                                ),
+                            )
+                        }),
+                        Caption::new(Msg::DisplayNames.bytes(lang), theme),
+                        Section::new(Msg::SectionRows.bytes(lang), theme),
+                        Tooltip::new(Msg::Tooltip.bytes(lang)),
+                        ListTile::new(Msg::Row.bytes(lang))
+                            .subtitle(Msg::Detail.bytes(lang))
+                            .leading(Slot::Glyph('#'))
+                            .trailing(Slot::Badge(if w.tile {
+                                Msg::On.bytes(lang)
+                            } else {
+                                Msg::Off.bytes(lang)
+                            }))
+                            .state(State::NONE.then(State::SELECTED, w.tile))
+                            .width(CONTENT_W)
+                            .tag(WidgetsAction::Tile.tag()),
+                    ),
+                ),
             ),
         )));
     }

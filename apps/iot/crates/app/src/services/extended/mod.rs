@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Either, Mount, Ui};
+use iot_core::ui::{Either, Row, Text, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::BusinessIntent;
@@ -116,76 +116,68 @@ impl LocalPage for ExtendedBody {
         let lang = snapshot.lang;
         let w = snapshot.pages.extended;
         let theme = page::theme(snapshot);
+        let key: &'static [u8] = match w.key {
+            Some(cell) => {
+                let column = usize::from(cell % 3);
+                &keypad::KEYS[usize::from(cell / 3)][column..column + 1]
+            }
+            None => b"-",
+        };
         ui.focus(if w.focus { Action::Search.tag() } else { 0 });
         ui.add(Body((
             Title(Msg::ExtendedTitle.bytes(lang)),
-            Either::pick(
+            Either::new(
                 w.focus,
-                || {
-                    Mount::new(move |ui: &mut Ui<'_, '_>| {
-                        page::typing(
-                            ui,
-                            true,
-                            |ui| {
-                                ui.add(
-                                    SearchField::new(w.text.as_bytes(), Msg::Search.bytes(lang))
-                                        .width(CONTENT_W)
-                                        .tag(Action::Search.tag()),
-                                );
-                            },
-                            w.text,
-                        );
-                    })
-                },
-                || {
-                    Scroller::new(
-                        snapshot.pages.scroll.first(),
-                        (
-                            Caption::new(Msg::CapSearch.bytes(lang), theme),
-                            SearchField::new(w.text.as_bytes(), Msg::Search.bytes(lang))
-                                .width(CONTENT_W)
-                                .tag(Action::Search.tag()),
-                            Caption::new(Msg::CapChips.bytes(lang), theme),
-                            FilterChips::new(
-                                [
-                                    Msg::Filled.bytes(lang),
-                                    Msg::Outlined.bytes(lang),
-                                    Msg::Bare.bytes(lang),
-                                ],
-                                [
-                                    Action::Chip0.tag(),
-                                    Action::Chip1.tag(),
-                                    Action::Chip2.tag(),
-                                ],
-                                w.chips,
-                            )
-                            .theme(&theme),
-                            Caption::new(Msg::CapForm.bytes(lang), theme),
-                            FormField::new(
-                                Msg::Name.bytes(lang),
-                                w.text.as_bytes(),
-                                Msg::Mail.bytes(lang),
-                            )
-                            .state(State::NONE.then(State::ERROR, w.form_error))
+                (
+                    SearchField::new(w.text.as_bytes(), Msg::Search.bytes(lang))
+                        .width(CONTENT_W)
+                        .tag(Action::Search.tag()),
+                    keyboard::Keyboard::new(w.text).width(CONTENT_W).z(10),
+                ),
+                Scroller::new(
+                    snapshot.pages.scroll.first(),
+                    (
+                        Caption::new(Msg::CapSearch.bytes(lang), theme),
+                        SearchField::new(w.text.as_bytes(), Msg::Search.bytes(lang))
                             .width(CONTENT_W)
-                            .tag(Action::Form.tag()),
-                            Caption::new(Msg::CapNumber.bytes(lang), theme),
-                            NumberField::new(w.number, [Action::Dec.tag(), Action::Inc.tag()]),
-                            Caption::new(Msg::CapKeypad.bytes(lang), theme),
-                            Keypad::new(w.key).width(CONTENT_W).height(KEYPAD_H),
-                            Mount::new(move |ui: &mut Ui<'_, '_>| {
-                                let key: &[u8] = match w.key {
-                                    Some(cell) => {
-                                        let column = usize::from(cell % 3);
-                                        &keypad::KEYS[usize::from(cell / 3)][column..column + 1]
-                                    }
-                                    None => b"-",
-                                };
-                                page::reading(ui, Msg::Key.bytes(lang), key);
-                            }),
+                            .tag(Action::Search.tag()),
+                        Caption::new(Msg::CapChips.bytes(lang), theme),
+                        FilterChips::new(
+                            [
+                                Msg::Filled.bytes(lang),
+                                Msg::Outlined.bytes(lang),
+                                Msg::Bare.bytes(lang),
+                            ],
+                            [
+                                Action::Chip0.tag(),
+                                Action::Chip1.tag(),
+                                Action::Chip2.tag(),
+                            ],
+                            w.chips,
+                        )
+                        .theme(&theme),
+                        Caption::new(Msg::CapForm.bytes(lang), theme),
+                        FormField::new(
+                            Msg::Name.bytes(lang),
+                            w.text.as_bytes(),
+                            Msg::Mail.bytes(lang),
+                        )
+                        .state(State::NONE.then(State::ERROR, w.form_error))
+                        .width(CONTENT_W)
+                        .tag(Action::Form.tag()),
+                        Caption::new(Msg::CapNumber.bytes(lang), theme),
+                        NumberField::new(w.number, [Action::Dec.tag(), Action::Inc.tag()]),
+                        Caption::new(Msg::CapKeypad.bytes(lang), theme),
+                        Keypad::new(w.key).width(CONTENT_W).height(KEYPAD_H),
+                        Row::new(
+                            page::FIELD,
+                            (
+                                Text::new(Msg::Key.bytes(lang), page::RUN),
+                                Text::new(key, page::RUN),
+                            ),
                         ),
-                    )
-                },
+                    ),
+                ),
             ),
         )));
     }

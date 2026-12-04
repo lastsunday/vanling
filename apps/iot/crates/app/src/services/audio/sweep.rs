@@ -95,10 +95,9 @@ fn ruler(canvas: &mut Canvas<'_>, rect: Rect, top: i32, centre: i32, half: i32) 
     rule(canvas, rect.x + SCAN_LEFT, centre, columns());
     for decibels in [0, 24, 48, FLOOR] {
         let row = decibels_row(decibels, centre, half);
-        let mut buf = [0u8; 12];
-        let label = format_i32(decibels, &mut buf);
+        let label = format_i32(decibels);
         let label_top = (row - LINE as i32 / 2).max(top) as usize;
-        canvas.draw_text_right(label, (rect.x + RULER_RIGHT) as isize, label_top);
+        canvas.draw_text_right(&label, (rect.x + RULER_RIGHT) as isize, label_top);
         rule(canvas, rect.x + TICK_X, row, TICK_WIDTH);
     }
 }
@@ -143,9 +142,8 @@ fn clip_mark(canvas: &mut Canvas<'_>, scan_x: i32, top: i32, clip_age: Option<us
 /// The window's length, in seconds: what the whole sweep covers.
 fn span(buf: &mut [u8; 12]) -> &[u8] {
     let tenths = span_tenths();
-    let mut whole = [0u8; 12];
-    let seconds = format_i32((tenths / 10) as i32, &mut whole);
-    buf[..seconds.len()].copy_from_slice(seconds);
+    let seconds = format_i32((tenths / 10) as i32);
+    buf[..seconds.len()].copy_from_slice(&seconds);
     let mut len = seconds.len();
     for tail in [b'.', b'0' + (tenths % 10) as u8, b'S'] {
         buf[len] = tail;

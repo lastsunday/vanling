@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Mount, Ui};
+use iot_core::ui::{Row, Text, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::BusinessIntent;
@@ -223,17 +223,25 @@ impl LocalPage for DataBody {
                     .kind(ButtonKind::Outlined)
                     .width(CONTENT_W)
                     .tag(Action::MenuOpen.tag()),
-                Mount::new(move |ui: &mut Ui<'_, '_>| {
-                    page::reading(ui, Msg::MenuTitle.bytes(lang), menu_item(w.menu, lang));
-                }),
+                Row::new(
+                    page::FIELD,
+                    (
+                        Text::new(Msg::MenuTitle.bytes(lang), page::RUN),
+                        Text::new(menu_item(w.menu, lang), page::RUN),
+                    ),
+                ),
                 Caption::new(Msg::CapSheet.bytes(lang), theme),
                 Button::new(Msg::SortBy.bytes(lang))
                     .kind(ButtonKind::Outlined)
                     .width(CONTENT_W)
                     .tag(Action::SheetOpen.tag()),
-                Mount::new(move |ui: &mut Ui<'_, '_>| {
-                    page::reading(ui, Msg::SortBy.bytes(lang), sheet_row(w.sheet, lang));
-                }),
+                Row::new(
+                    page::FIELD,
+                    (
+                        Text::new(Msg::SortBy.bytes(lang), page::RUN),
+                        Text::new(sheet_row(w.sheet, lang), page::RUN),
+                    ),
+                ),
             ),
         ));
         ui.add(

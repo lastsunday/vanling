@@ -67,12 +67,12 @@ sort_by = "weight"
 `[实测]` 当前值（`vanling`，`moon run iot:build-s3` 后读 ELF 符号）：
 
 ```
-_stack_end_cpu0   = 0x3fcd2fd8
-_stack_start_cpu0 = 0x3fce9710   →  91,960 B
+_stack_end_cpu0   = 0x3fcd2ff8
+_stack_start_cpu0 = 0x3fce9710   →  91,928 B
 ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM = 57,344
 ```
 
-**余量 34,616 B；实测峰值 38,152 B**（`[DISPLAY] stack peak`，每涨 1,024 B 在 info 印一次，取最深值，不是估算）。Audio 页曾在这个栈上崩溃（异常的 `A1` 落在 `_stack_end` 之下）。
+**余量 34,584 B；实测峰值 38,152 B**（`[DISPLAY] stack peak`，每涨 1,024 B 在 info 印一次，取最深值，不是估算）。Audio 页曾在这个栈上崩溃（异常的 `A1` 落在 `_stack_end` 之下）。
 
 - `esp-hal` 的 `stack.x` 把栈顶设在 `dram_seg` 末尾，`dram2_seg` 无人认领，`crates/app/linker/esp32s3-main-stack.x` 把它接上，栈跨两块连续。
 - `_stack_start_cpu0` 比 `dram2_seg` 上沿低 `ROM_BOOT_STACKS = 0x4000`：ROM 的 PRO/APP 引导栈不能被主栈顶到。漏算这 16 KB 会得出「ring 进 `vanling` 必然 region overflow」的错误结论。
@@ -164,7 +164,7 @@ ESP_RTOS_CONFIG_SW_TASK_OVERFLOW_DETECTION = "true"
 
 `[测试]` Attitude 页曾把三列读数写成 `grow(1)`：flex 起点是内容宽，位数一变列宽重分配，文本左右跳。修法两层：
 
-- **读数行定宽**：标签 4 格 + 空格 + 值右对齐 7 格（`page::READING = 72 px`），超 7 格保留自身宽度而不截断。
+- **读数行定宽**：`Row` 宽 72 px、两端对齐（`page::FIELD`），标签在左、值在 42 px 槽内右对齐（`page::VALUE`）；值超宽保留自身宽度而不截断。
 - **列宽显式**：三列各 `width(72)`；表盘 `absolute().right(MARGIN).bottom(0)` 放 `stack` 右下角，声明在文字之后。
 
 顺带补两处引擎缺口：`stack` 被 stretch 时绝对定位子节点按 tight 约束定边；`inset` 原来用 `0` 兼表「未设置」，改为 `Option<i16>`。

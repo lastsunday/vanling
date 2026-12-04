@@ -5,7 +5,6 @@ use iot_core::ui::{Children, NodeId, ScrollId, Style, Ui, Widget};
 use crate::shared::snapshot::{FrameSnapshot, ScrollAreaViewData};
 use crate::shared::ui::foundation::theme::Theme;
 use crate::shared::ui::interaction::scroll::{BAR, MIN_THUMB, thumb};
-use crate::shared::ui::widgets::keyboard;
 
 pub use crate::shared::ui::layout::page::*;
 pub use crate::shared::ui::widgets::OVERLAY;
@@ -87,22 +86,6 @@ pub fn scroller(
             }
         });
     })
-}
-
-/// The field being typed into and the keyboard under it; `true` when the keyboard is up, so a
-/// page can leave the rest of its body out.
-pub fn typing<'s>(
-    ui: &mut Ui<'_, 's>,
-    focus: bool,
-    field: impl FnOnce(&mut Ui<'_, '_>),
-    text: keyboard::Text<{ keyboard::FIELD_BYTES }>,
-) -> bool {
-    if !focus {
-        return false;
-    }
-    field(ui);
-    ui.add(keyboard::Keyboard::new(text).width(CONTENT_W).z(10));
-    true
 }
 
 /// The frame's palette, looked up once per declaration.

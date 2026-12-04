@@ -213,12 +213,11 @@ impl Widget for Coverage {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
         let text = self.0;
         let mut buf = [0u8; 48];
-        let mut digits = [0u8; 6];
         let mut n = append(&mut buf, 0, b"TEXT 12+24PX 6/12 ASCII ");
         let ascii: &[u8] = if text.ascii { b"95/95" } else { b"---" };
         n = append(&mut buf, n, ascii);
         n = append(&mut buf, n, b" MISS ");
-        n = append(&mut buf, n, format_u16(text.missing, &mut digits));
+        n = append(&mut buf, n, &format_u16(text.missing));
         ui.text(&buf[..n], Style::new().nowrap())
     }
 }
@@ -314,14 +313,13 @@ fn width_of(width: u16) -> i16 {
 
 fn header(ui: &mut Ui<'_, '_>, label: &[u8], view: ScrollAreaViewData) {
     let mut buf = [0u8; 24];
-    let mut digits = [0u8; 6];
     let mut n = append(&mut buf, 0, label);
     n = append(&mut buf, n, b" ");
     let offset = u16::try_from(view.offset.max(0)).unwrap_or(0);
-    n = append(&mut buf, n, format_u16(offset, &mut digits));
+    n = append(&mut buf, n, &format_u16(offset));
     n = append(&mut buf, n, b"/");
     let max = u16::try_from(view.max).unwrap_or(0);
-    n = append(&mut buf, n, format_u16(max, &mut digits));
+    n = append(&mut buf, n, &format_u16(max));
     ui.text(&buf[..n], Style::new().nowrap());
 }
 

@@ -63,22 +63,37 @@ impl<'a, 's> Ui<'a, 's> {
         Self::with_size(Some(canvas), screen, width, height)
     }
 
-    /// [`Self::new_with_height`] on the heap: the tree is twelve kilobytes of node array that
-    /// the painter's frame cannot spare (`@/records/iot/hardware-constraints.md`).
+    /// [`Self::new_with_height`] on the heap: the tree is a node array the painter's frame
+    /// cannot spare (`@/records/iot/hardware-constraints.md`).
     pub fn boxed_with_height(
         canvas: &'s mut Canvas<'a>,
         screen: Screen,
         height: usize,
     ) -> alloc::boxed::Box<Self> {
-        use core::ptr::addr_of_mut;
         let width = canvas.width();
+        Self::boxed_with(Some(canvas), screen, width, height)
+    }
+
+    /// [`Self::headless`] on the heap, for the same reason: a page measured at boot must not
+    /// put its node array on the stack that measures it.
+    pub fn boxed_headless(width: usize, height: usize, screen: Screen) -> alloc::boxed::Box<Self> {
+        Self::boxed_with(None, screen, width, height)
+    }
+
+    fn boxed_with(
+        canvas: Option<&'s mut Canvas<'a>>,
+        screen: Screen,
+        width: usize,
+        height: usize,
+    ) -> alloc::boxed::Box<Self> {
+        use core::ptr::addr_of_mut;
         let mut slot: alloc::boxed::Box<core::mem::MaybeUninit<Self>> =
             alloc::boxed::Box::new_uninit();
         let ui = slot.as_mut_ptr();
         // SAFETY: `ui` is a fresh allocation of `Self`'s layout; every field is written once,
         // the tree is finished in place, and nothing is read before `assume_init`.
         unsafe {
-            addr_of_mut!((*ui).canvas).write(Some(canvas));
+            addr_of_mut!((*ui).canvas).write(canvas);
             addr_of_mut!((*ui).screen).write(screen);
             Tree::init_in_place(addr_of_mut!((*ui).tree));
             addr_of_mut!((*ui).painters).write(core::array::from_fn(|_| None));
@@ -602,11 +617,11 @@ mod tests {
     use crate::ui::{DecorationStyle, FontWeight, Length, Overflow, TextAlign};
 
     /// A ceiling on the declaration's own size, not on a stack: `Panel::declare` boxes it. The
-    /// 25-line Wrap page is the fullest, and the menu's 63 nodes the widest.
+    /// Attitude page's 33 reading rows are the fullest tree.
     #[test]
     fn a_declaration_fits_the_stack_the_panel_core_was_given() {
         let bytes = core::mem::size_of::<Ui<'static, 'static>>();
-        assert!(bytes <= 13 * 1024, "a declaration is {bytes} B");
+        assert!(bytes <= 24 * 1024, "a declaration is {bytes} B");
     }
 
     #[test]
