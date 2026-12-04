@@ -13,7 +13,6 @@ use crate::shared::page::{self, Body, CONTENT_W, Caption, Scroller, Title};
 use crate::shared::snapshot::{ExtendedSnapshot, FrameSnapshot, PageContext, PageSnapshot};
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::tag::Tag;
-use crate::shared::ui::foundation::theme::Theme;
 use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::widgets::keyboard::{self, FIELD_BYTES};
 use crate::shared::ui::widgets::keypad;
@@ -155,8 +154,7 @@ impl LocalPage for ExtendedBody {
                                 Action::Chip2.tag(),
                             ],
                             w.chips,
-                        )
-                        .theme(Theme::of(snapshot.theme)),
+                        ),
                         Caption::new(Msg::CapForm.bytes(lang), theme),
                         FormField::new(
                             Msg::Name.bytes(lang),

@@ -15,7 +15,6 @@ use crate::shared::snapshot::{
     FrameSnapshot, ListSnapshot, PageContext, PageSnapshot, ScrollAreaViewData, ScrollFrame,
 };
 use crate::shared::surface::{finish, headless};
-use crate::shared::ui::foundation::theme::Theme;
 use crate::shared::ui::interaction::scroll::ScrollConfig;
 use crate::shared::ui::widgets::Paint;
 use crate::shared::ui::widgets::list::{self, Edge, ListEvent, ListRow, ListSource, ListState};
@@ -210,6 +209,7 @@ fn declare<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
     let lang = snapshot.lang;
     let w = snapshot.pages.list;
     let offset = snapshot.pages.scroll.first().offset;
+    let theme = page::theme(snapshot);
     Body((
         Title(Msg::ListTitle.bytes(lang)),
         Paint::new(
@@ -219,7 +219,7 @@ fn declare<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
                 .stretch()
                 .width(PANEL_COLUMNS as i16 - page::MARGIN)
                 .tag(FEED_TAG),
-            move |canvas, rect, screen| {
+            move |canvas, rect, _screen| {
                 let rows = Demo {
                     loaded: w.loaded,
                     removed: w.removed,
@@ -232,15 +232,7 @@ fn declare<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
                     empty: Msg::Empty.bytes(lang),
                     delete: Msg::Delete.bytes(lang),
                 };
-                list::draw(
-                    &w.view,
-                    &rows,
-                    offset,
-                    &words,
-                    canvas,
-                    rect,
-                    Theme::of(screen.theme),
-                );
+                list::draw(&w.view, &rows, offset, &words, canvas, rect, &theme);
             },
         ),
     ))

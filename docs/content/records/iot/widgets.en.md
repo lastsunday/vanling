@@ -5,8 +5,8 @@ weight = 70
 sort_by = "weight"
 
 [extra]
-source_file_hash = "74695c93de27516afb620110cfc39f8ff6a1c8d2"
-translated_at = "2026-12-04T14:26:32Z"
+source_file_hash = "74e2938e75dfc971f58ef8ce2e0327c83ae9b846"
+translated_at = "2026-12-04T16:09:07Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -35,7 +35,7 @@ The boundary tests (`module_boundaries` in `iot-tool`) pin these down: `a_page_d
 
 - The page's only event entry is `on_action(tag, value, state) -> Option<BusinessIntent>`. `handle_event` first asks `controllers()`, and any `Handled` stops there; only a `Tap` nobody claimed reaches `on_action`, and every other gesture stops at the page.
 - `controllers()` and `handle_event` carry `where Self: Sized`, so `&dyn LocalPage` can still be an input table.
-- A scrolling page is written as `impl Service` + `impl LocalPage`, and `ScrollPage<B, N>` writes only the scrolling half: it forwards `root` / `view` / `focus` / `publish` / `controllers` / `on_action` / `on_tick` / `on_enter` / `on_leave`, plus `on_input` / `on_target` (`gesture::claim` → `Scroll::feed` → `handle_event`), `frame`, `remeasure`, `descriptor` (`scrolling`), `tick` (`scroll.tick` first, then controllers, then `on_tick`).
+- A scrolling page is written as `impl Service` + `impl LocalPage`, and `ScrollPage<B, N>` writes only the scrolling half: it forwards `root` / `view` / `focus` / `publish` / `controllers` / `on_action` / `on_tick` / `on_enter` / `on_leave`, plus `on_input` / `on_target` (`gesture::claim` → `Scroll::feed` → the page's `on_target` → `handle_event`), `frame`, `remeasure`, `descriptor` (`scrolling`), `tick` (`scroll.tick` first, then controllers, then `on_tick`).
 - `on_leave` defaults to `controllers().reset()`; `ScrollPage` first zeroes the scroll and resets controllers, then forwards to the page.
 
 ## The declaration layer is a value tree
@@ -70,7 +70,7 @@ The node budget therefore rose from 64 to `MAX_NODES = 128`: one reading row wen
 
 `Style` also gained `width_len` / `height_len` / `size_len` / `min_width_len` / `max_width_len` / `basis_len`, taking `Length` (`Px` / `Percent` / `Dp` / `Rem`) and otherwise identical to the pixel setters.
 
-Sizes derive from `panel::{LINE, GLYPH, TOUCH_MIN}`, and a `const assert!` beside each constant pins the result on the current panel: `FIELD_W = 14 * GLYPH = 84`, `VALUE_W = 11 * GLYPH = 66`, menu `BUTTON_W = (CONTENT_W - 2 * GAP) / 3 = 98`, dial `DIAL = 8 * LINE = 96`, lighting label `6 * GLYPH = 36`; the dialog `CARD_W = PANEL_COLUMNS * 3 / 4 = 240`, sheet `WIDTH = PANEL_COLUMNS * 11 / 16 = 220`, colour square `11 * LINE = 132`, wheel `56 × 132`, date-picker header `32`, avatar `24`, rating slot `44`, network dialog `256 × 118` and Text header `13` are derived too. Touch targets are filled out to `TOUCH_MIN = 44`: `Switch` / `Checkbox` / `Radio` wrap their original visual size in a 44×44 hit area, `Slider` is 44 high, `TreeView` rows are 44, keyboard keys 44, the `Accordion` header 44, calendar cell height 44, and `Wheel`'s minimum row height is 44; the lighting page therefore became `ScrollPage<LightingBody, 1>`, so its 44 px slider rows still scroll. Tests assert the interactive rectangles directly, and the golden fingerprints were re-recorded with the pixels.
+Sizes derive from `panel::{LINE, GLYPH, TOUCH_MIN}`, and a `const assert!` beside each constant pins the result on the current panel: `FIELD_W = 14 * GLYPH = 84`, `VALUE_W = 11 * GLYPH = 66`, menu `BUTTON_W = (CONTENT_W - 2 * GAP) / 3 = 98`, dial `DIAL = 8 * LINE = 96`, lighting row `CONTENT_W = page::CONTENT_W = 306` (label and value slot `6 * GLYPH = 36` each, slider `222`); the dialog `CARD_W = PANEL_COLUMNS * 3 / 4 = 240`, sheet `WIDTH = PANEL_COLUMNS * 11 / 16 = 220`, colour square `11 * LINE = 132`, wheel `56 × 132`, date-picker header `32`, avatar `24`, rating slot `44`, network dialog `256 × 118` and Text header `13` are derived too. Touch targets are filled out to `TOUCH_MIN = 44`: `Switch` / `Checkbox` / `Radio` wrap their original visual size in a 44×44 hit area, `Slider` is 44 high, `TreeView` rows are 44, keyboard keys 44, the `Accordion` header 44, calendar cell height 44, and `Wheel`'s minimum row height is 44; the lighting page therefore became `ScrollPage<LightingBody, 1>`, so its 44 px slider rows still scroll. Tests assert the interactive rectangles directly, and the golden fingerprints were re-recorded with the pixels.
 
 ## Gesture ownership
 
@@ -100,6 +100,9 @@ A node carries its own interaction role: core's `Style::interact(role, a, b)` st
 - **Wrapping `Dialog` in `ui.stack(grow(1).basis(0))` gives the scroll region zero height**: a stack is not a flex, so the in-flow `Scroller` row does not stretch. Keep the scroller in the normal flow and lay the Dialog over it as a sibling `absolute`.
 - **Multi-instance widgets must not share a module-level `TAG`**: a held finger cannot tell which one it holds; the tag is passed in by the caller.
 - **A scrolling page must have `ScrollPage::tick` call `scroll.tick` first**, otherwise the eight host pages' glides stop advancing.
+- **A scrolling page that translates gestures itself must go through `on_target`**: `ScrollPage::on_target` settles `feed` first, then asks `body.on_target`; a body that only implements `on_input` (Lighting) therefore still sees Press / Drag / Tap. A lift the box swallowed never reaches the page, while the page's own claimed `Tap` and a slider lift still do.
+- **A scrolling page's row width is `page::CONTENT_W`, not `PANEL_COLUMNS - MARGIN`**: the scroll region keeps 2 px of bar plus a 2 px gap on the right, so the panel-derived 310 clips the right-aligned value by 4 px; the lighting row pins `LABEL_W + SLIDER_W + VALUE_W + 2 * GAP == CONTENT_W` at 306 with a `const assert!`.
+- **A slider lift must not snap the value back to the press point**: the recogniser reports `Tap` at the press point, so a slider that already followed this finger only clears its grip on the lift.
 - **`Ui::custom_state`'s painter gets at most 8 small `Box`es per frame** (`PAINTS = 8`), and exceeding it hits an assertion.
 
 ## When a companion value is legal
@@ -132,9 +135,9 @@ The sources agree: Fowler's *Data Clump* and *Flag Argument*, J2EE's Context Obj
 
 | Item | Result |
 | --- | --- |
-| host tests | `cargo test -p iot-core` 592 + 10 doc; `cargo test -p iot-app --lib --no-default-features --features host` 733, 0 failed |
+| host tests | `cargo test -p iot-core` 592 + 10 doc; `cargo test -p iot-app --lib --no-default-features --features host` 744, 0 failed |
 | tool tests | `cargo test -p iot-tool --no-default-features`: 58 passed (`module_boundaries` 44) |
-| golden images | 38 rows of pixels and both `Planner` fingerprints re-recorded |
-| images | S3 2,019,056 / 6,291,456 B (32.09%); C6 1,812,112 / 6,291,456 B (28.80%) |
+| golden images | 38 rows of pixels and both `Planner` fingerprints re-recorded; both lighting rows re-recorded with the row width |
+| images | S3 2,019,776 / 6,291,456 B (32.10%); C6 1,813,008 / 6,291,456 B (28.82%) |
 | S3 main stack | serial `main stack 91,928 B`, `stack peak 22,840 B of 91,928 B`; second core `core 1 peak 2,912 B of 12,288 B` |
 | flashing | One write each to S3 and C6, both print `this boot is healthy`; boot page S3 `Menu`, C6 `Headless` |

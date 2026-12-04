@@ -44,7 +44,7 @@ use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::interaction::pointer::{Picture, Pointers};
 use crate::shared::ui::interaction::scroll::Scroll;
 use crate::shared::ui::interaction::target::Target;
-use iot_core::drivers::input::{ButtonEvent, InputEvent};
+use iot_core::drivers::input::{ButtonEvent, GestureEvent, InputEvent};
 use iot_core::light::Rgb;
 use iot_core::ui::{Children, Ui};
 
@@ -311,8 +311,16 @@ impl<B: LocalPage, const N: usize> LocalPage for ScrollPage<B, N> {
         target: &Target,
     ) -> Option<BusinessIntent> {
         let claimed = gesture::claim(input, target);
-        let intent = self.scroll.feed(input, target.layout(), claimed)?;
-        self.handle_event(intent, state)
+        // The box sees the finger first so a new press stops a glide. Its answer decides the
+        // lift: a tap the page claimed and the end of a slide reach the body, a lift that only
+        // ended a scroll does not, or a flick would pick the cell it started on.
+        let scrolled = self.scroll.feed(input, target.layout(), claimed);
+        let lift = matches!(input.event, InputEvent::Gesture(GestureEvent::Tap { .. }));
+        let ask = !lift || scrolled.is_some();
+        if ask && let Some(intent) = self.body.on_target(input, state, target) {
+            return Some(intent);
+        }
+        self.handle_event(scrolled?, state)
     }
 
     fn frame(&self) -> ScrollFrame {

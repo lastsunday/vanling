@@ -31,7 +31,7 @@ sort_by = "weight"
 
 - 页面的事件入口只剩 `on_action(tag, value, state) -> Option<BusinessIntent>`。`handle_event` 先问 `controllers()`，任一 `Handled` 即止；没被认领的 `Tap` 才到 `on_action`，其余手势到页面即止。
 - `controllers()` 与 `handle_event` 带 `where Self: Sized`，`&dyn LocalPage` 仍可做输入表。
-- 滚动页写成 `impl Service` + `impl LocalPage`，`ScrollPage<B, N>` 只写滚动那半：转发 `root` / `view` / `focus` / `publish` / `controllers` / `on_action` / `on_tick` / `on_enter` / `on_leave`，加 `on_input` / `on_target`（`gesture::claim` → `Scroll::feed` → `handle_event`）、`frame`、`remeasure`、`descriptor`（`scrolling`）、`tick`（先 `scroll.tick`，再控制器，再 `on_tick`）。
+- 滚动页写成 `impl Service` + `impl LocalPage`，`ScrollPage<B, N>` 只写滚动那半：转发 `root` / `view` / `focus` / `publish` / `controllers` / `on_action` / `on_tick` / `on_enter` / `on_leave`，加 `on_input` / `on_target`（`gesture::claim` → `Scroll::feed` → 页面 `on_target` → `handle_event`）、`frame`、`remeasure`、`descriptor`（`scrolling`）、`tick`（先 `scroll.tick`，再控制器，再 `on_tick`）。
 - `on_leave` 默认 `controllers().reset()`；`ScrollPage` 先归零滚动、重置控制器，再转给页面。
 
 ## 声明层是值树
@@ -66,7 +66,7 @@ sort_by = "weight"
 
 `Style` 同时补了 `width_len` / `height_len` / `size_len` / `min_width_len` / `max_width_len` / `basis_len`，收 `Length`（`Px` / `Percent` / `Dp` / `Rem`），与像素 setter 同义。
 
-尺寸从 `panel::{LINE, GLYPH, TOUCH_MIN}` 派生，并在常量旁用 `const assert!` 钉住当前面板的结果：`FIELD_W = 14 * GLYPH = 84`、`VALUE_W = 11 * GLYPH = 66`、菜单 `BUTTON_W = (CONTENT_W - 2 * GAP) / 3 = 98`、表盘 `DIAL = 8 * LINE = 96`、灯效标签 `6 * GLYPH = 36`；对话框 `CARD_W = PANEL_COLUMNS * 3 / 4 = 240`、抽屉 `WIDTH = PANEL_COLUMNS * 11 / 16 = 220`、取色方块 `11 * LINE = 132`、滚轮 `56 × 132`、日期选择头 `32`、头像 `24`、评分格 `44`、网络对话框 `256 × 118`、Text 页头 `13` 也一并派生。触摸目标补齐到 `TOUCH_MIN = 44`：`Switch` / `Checkbox` / `Radio` 用 44×44 命中区包住原视觉尺寸，`Slider` 高 44，`TreeView` 行高 44，键盘键高 44，`Accordion` 头 44，日历单元格高 44，`Wheel` 最小行高 44；灯效页因此改成 `ScrollPage<LightingBody, 1>`，44 px 的滑杆行仍可滚动。测试直接断言交互节点矩形，黄金指纹随像素变化重录。
+尺寸从 `panel::{LINE, GLYPH, TOUCH_MIN}` 派生，并在常量旁用 `const assert!` 钉住当前面板的结果：`FIELD_W = 14 * GLYPH = 84`、`VALUE_W = 11 * GLYPH = 66`、菜单 `BUTTON_W = (CONTENT_W - 2 * GAP) / 3 = 98`、表盘 `DIAL = 8 * LINE = 96`、灯效行宽 `CONTENT_W = page::CONTENT_W = 306`（标签与值槽各 `6 * GLYPH = 36`，滑杆 `222`）；对话框 `CARD_W = PANEL_COLUMNS * 3 / 4 = 240`、抽屉 `WIDTH = PANEL_COLUMNS * 11 / 16 = 220`、取色方块 `11 * LINE = 132`、滚轮 `56 × 132`、日期选择头 `32`、头像 `24`、评分格 `44`、网络对话框 `256 × 118`、Text 页头 `13` 也一并派生。触摸目标补齐到 `TOUCH_MIN = 44`：`Switch` / `Checkbox` / `Radio` 用 44×44 命中区包住原视觉尺寸，`Slider` 高 44，`TreeView` 行高 44，键盘键高 44，`Accordion` 头 44，日历单元格高 44，`Wheel` 最小行高 44；灯效页因此改成 `ScrollPage<LightingBody, 1>`，44 px 的滑杆行仍可滚动。测试直接断言交互节点矩形，黄金指纹随像素变化重录。
 
 ## 手势归属
 
@@ -96,6 +96,9 @@ sort_by = "weight"
 - **`Dialog` 包在 `ui.stack(grow(1).basis(0))` 里会让滚动区拿到 0 高**：stack 不是 flex，in-flow 的 `Scroller` 行不会拉伸。让 scroller 留在正常流里，Dialog 作为同级 `absolute` 盖上去。
 - **多实例控件不能共用模块级 `TAG`**：持有中的手指分不清是哪一只；tag 由调用方传入。
 - **滚动页必须让 `ScrollPage::tick` 先 `scroll.tick`**，否则八个宿主页的滑行不再推进。
+- **滚动页自己翻译手势时必须走 `on_target`**：`ScrollPage::on_target` 先把 `feed` 的账记完，再问 `body.on_target`；只实现 `on_input` 的 body（Lighting）因此能收到 Press / Drag / Tap。被盒子吞掉的抬手不交给页面，页面自己认领的 Tap 与滑杆抬手仍到页面。
+- **滚动页的行宽用 `page::CONTENT_W`，不是 `PANEL_COLUMNS - MARGIN`**：滚动区右边还有 2 px 滑轨 + 2 px gap，按面板算出的 310 宽会让右对齐的值被裁掉 4 px；灯效行用 `LABEL_W + SLIDER_W + VALUE_W + 2 * GAP == CONTENT_W` 的 `const assert!` 钉在 306。
+- **滑杆抬手别把值弹回起点**：识别器给 `Tap` 的坐标是按下点，滑过的滑杆要记「这一指已经滑过」，抬手只清 grip。
 - **`Ui::custom_state` 的 painter 每帧最多 8 个小 `Box`**（`PAINTS = 8`），超了就撞断言。
 
 ## 旁值何时合法
@@ -128,9 +131,9 @@ sort_by = "weight"
 
 | 项 | 结果 |
 | --- | --- |
-| host 测试 | `cargo test -p iot-core` 592 + 10 doc；`cargo test -p iot-app --lib --no-default-features --features host` 733，0 failed |
+| host 测试 | `cargo test -p iot-core` 592 + 10 doc；`cargo test -p iot-app --lib --no-default-features --features host` 744，0 failed |
 | 工具测试 | `cargo test -p iot-tool --no-default-features`：58 passed（`module_boundaries` 44） |
-| 黄金图 | 38 行像素与两条 `Planner` 指纹已重录 |
-| 镜像 | S3 2,019,056 / 6,291,456 B（32.09%）；C6 1,812,112 / 6,291,456 B（28.80%） |
+| 黄金图 | 38 行像素与两条 `Planner` 指纹已重录；灯效两行随行宽重录 |
+| 镜像 | S3 2,019,776 / 6,291,456 B（32.10%）；C6 1,813,008 / 6,291,456 B（28.82%） |
 | S3 主栈 | 串口 `main stack 91,928 B`、`stack peak 22,840 B of 91,928 B`；第二核 `core 1 peak 2,912 B of 12,288 B` |
 | 烧录 | S3 与 C6 各烧一次，两边都印 `this boot is healthy`；启动页 S3 `Menu`、C6 `Headless` |

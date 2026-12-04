@@ -606,10 +606,9 @@ fn a_page_reads_its_theme_through_the_furniture() {
     }
     raw.sort();
     raw.dedup();
-    assert_eq!(
-        raw,
-        ["audio"],
-        "a self-painted leaf goes through paint; audio is the one that reads the stack probe"
+    assert!(
+        raw.is_empty(),
+        "a self-painted leaf goes through paint; raw painters: {raw:?}"
     );
 }
 
@@ -949,6 +948,7 @@ fn context_types_live_only_at_boundaries() {
         found,
         [
             "apps/iot/crates/app/src/runtime/feature/network/mod.rs: NetCtx",
+            "apps/iot/crates/app/src/shared/snapshot.rs: PageContext",
             "apps/iot/crates/core/src/drivers/surface.rs: ScreenContext",
         ],
         "a context's fields are fixed by the boundary it crosses, not by its caller"

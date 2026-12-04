@@ -133,8 +133,8 @@ const GOLDEN: [(&str, bool, u32); 38] = [
     ("records", true, 0xeac9ed99),
     ("list", false, 0x2330cfe0),
     ("list", true, 0xb6a03d90),
-    ("lighting", false, 0xeb12cc34),
-    ("lighting", true, 0x15c30be4),
+    ("lighting", false, 0x98a29f84),
+    ("lighting", true, 0x90e4eb34),
 ];
 
 #[test]

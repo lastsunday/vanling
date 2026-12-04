@@ -12,7 +12,6 @@ use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W, Caption, Scaffold};
 use crate::shared::snapshot::{AdvancedSnapshot, PageContext, PageSnapshot};
 use crate::shared::ui::foundation::tag::Tag;
-use crate::shared::ui::foundation::theme::Theme;
 use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::widgets::{
     Accordion, AppBar, Carousel, CarouselState, NavigationBar, PageIndicator, Pager, PagerCard,
@@ -211,8 +210,7 @@ impl LocalPage for AdvancedBody {
                     ],
                     [Action::Seg0.tag(), Action::Seg1.tag(), Action::Seg2.tag()],
                     w.segment,
-                )
-                .theme(Theme::of(snapshot.theme)),
+                ),
                 Caption::new(Msg::CapStepper.bytes(lang), theme),
                 Stepper::new(
                     [

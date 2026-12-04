@@ -96,7 +96,7 @@ impl LocalPage for DataPage {
 
 ## 尺寸与触摸目标
 
-页面和交互控件的关键尺寸从 `ui::panel` 的 `LINE` / `GLYPH` / `TOUCH_MIN` / `MARGIN` 派生，凡与面板或字面绑定的值不再另抄一个像素（纯装饰性的局部间距仍可就地写）：读数行 `FIELD_W = 14 * GLYPH`、值槽 `VALUE_W = 11 * GLYPH`，菜单按钮 `(CONTENT_W - 2 * GAP) / 3`，表盘 `8 * LINE`，灯效标签 `6 * GLYPH`；每个派生常量旁用 `const assert!` 钉住当前面板下的结果（例如 `FIELD_W == 84`），改字号或面板时先撞断言再改版面。需要百分比、dp 或 rem 的地方用 `Style` 的 `width_len` / `height_len` / `size_len` / `min_width_len` / `max_width_len` / `basis_len`，它们与像素 setter 只差单位。
+页面和交互控件的关键尺寸从 `ui::panel` 的 `LINE` / `GLYPH` / `TOUCH_MIN` / `MARGIN` 派生，凡与面板或字面绑定的值不再另抄一个像素（纯装饰性的局部间距仍可就地写）：读数行 `FIELD_W = 14 * GLYPH`、值槽 `VALUE_W = 11 * GLYPH`，菜单按钮 `(CONTENT_W - 2 * GAP) / 3`，表盘 `8 * LINE`，灯效行宽 `page::CONTENT_W`（标签与值槽各 `6 * GLYPH`，滑杆吃掉剩下的 222）；每个派生常量旁用 `const assert!` 钉住当前面板下的结果（例如 `FIELD_W == 84`、灯效三段的 `== CONTENT_W`），改字号或面板时先撞断言再改版面。需要百分比、dp 或 rem 的地方用 `Style` 的 `width_len` / `height_len` / `size_len` / `min_width_len` / `max_width_len` / `basis_len`，它们与像素 setter 只差单位。
 
 可点的盒子至少 `TOUCH_MIN = 44`：`Switch` / `Checkbox` / `Radio` 的命中区是 44×44（视觉尺寸不变，居中原位），`Slider` 高 44（轨道与滑块仍画在中间），`TreeView` 行高 44，键盘键高 44，`Accordion` 头 44，日历单元格高度 44，`Wheel` 最小行高 44。日历七列的宽度可以小于 44，因为高度已经给出 44 的瞄准带；交互节点的矩形由测试直接断言，不靠肉眼。
 
@@ -513,7 +513,7 @@ tag 编号分两处：页面自己的控件用 fieldless `#[repr(u16)] enum Acti
 
 ### 页面的处理顺序
 
-一帧的手势只走一条链：`ScrollPage::on_target` 先 `gesture::claim` 沿命中链给出 `GestureIntent`，滚动宿主拿走自己那份，剩下的交给 `handle_event`。默认顺序只有两步：先问 `controllers()`，任一 `Handled` 就到此为止；没被认领的 `Tap` 才落到 `on_action(tag, value, state)`，其余手势到页面即止。`on_action` 是页面唯一的事件入口：滑轨、键格、揭示动画、浮层开合与弹窗导航都由控制器收掉，只有需要页面改记录或给业务意图的 tag 才到这里。浮层共用 `shared/ui/interaction/overlay::State`（trigger / dismiss tag、open、anchor）：触发控件的 `rect.bottom()` 直接成为锚点，页面不再拿 `rect`。滚动宿主的 `on_leave` 先归零滚动、重置控制器，再转给页面；自持滚动的页面在 `tick` 里推进自己的盒子。
+一帧的手势只走一条链：`ScrollPage::on_target` 先 `gesture::claim` 沿命中链给出 `GestureIntent`，滚动宿主 `Scroll::feed` 拿走自己那份，剩下的先问页面 `on_target`（给自己翻译原始手势的 body），再交给 `handle_event`。盒子的回答决定抬手：页面认领的 Tap 与滑杆的 `SlideEnd` 仍到 body，只结束滚动的抬手不到 body，否则一甩就会选中起点那格。默认顺序只有两步：先问 `controllers()`，任一 `Handled` 就到此为止；没被认领的 `Tap` 才落到 `on_action(tag, value, state)`，其余手势到页面即止。`on_action` 是页面唯一的事件入口：滑轨、键格、揭示动画、浮层开合与弹窗导航都由控制器收掉，只有需要页面改记录或给业务意图的 tag 才到这里。浮层共用 `shared/ui/interaction/overlay::State`（trigger / dismiss tag、open、anchor）：触发控件的 `rect.bottom()` 直接成为锚点，页面不再拿 `rect`。滚动宿主的 `on_leave` 先归零滚动、重置控制器，再转给页面；自持滚动的页面在 `tick` 里推进自己的盒子。
 
 - 顺序只写一遍：`services/gesture.rs` 的 `claim` 沿 `Target::path` 从最上层往下取第一个带 tag 的命中，按节点上的角色换成 `GestureIntent`；页面没认领的输入才落到 `Scroll::feed`，被控件捕获的手指不落到滚动，所以拖动中的抬手不会同时被当成滚动。`GestureIntent` 不出页：页面只实现 `on_action` 与 `controllers`，默认的 `handle_event` 把控制器之后剩下的 `Tap` 解成 tag 与线值，示例页随后 `apply` 为空。浮层的开合只看节点上的 `.z_index()` 与 tag，页面不再列来源，也不实现统一 trait。
 - Widget：可点的组件带 `Style::tag`（横向拖动能力再加 `Style::slide()`），几何由框架的 `Layout` 发布，`layout.hit(x, y)` 得意图编号与能力、`layout.at(x, y)` 只要编号。

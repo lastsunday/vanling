@@ -10,11 +10,17 @@ use crate::shared::ui::interaction::grip::Grip;
 use crate::shared::ui::widgets::slider::pct_at;
 
 /// The press, slide, tap or let-go a gesture asks for; a finger that holds no control asks for
-/// nothing.
-pub(crate) fn bind(op: &InputIntent, grip: &Grip, layout: &Layout) -> Option<BusinessIntent> {
+/// nothing and drops the last hold.
+pub(crate) fn bind(op: &InputIntent, grip: &mut Grip, layout: &Layout) -> Option<BusinessIntent> {
     let intent = match op.event {
         InputEvent::Gesture(GestureEvent::Press { id, x, y }) => {
-            let control = LightingControl::from_tag(layout.at(i32::from(x), i32::from(y))?)?;
+            let Some(control) = layout
+                .at(i32::from(x), i32::from(y))
+                .and_then(LightingControl::from_tag)
+            else {
+                grip.clear();
+                return None;
+            };
             LightingIntent::Press { id, control }
         }
         InputEvent::Gesture(GestureEvent::Drag { id, x, .. }) => {

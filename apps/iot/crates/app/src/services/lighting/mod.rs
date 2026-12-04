@@ -5,7 +5,6 @@ mod controller;
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::panel::PANEL_COLUMNS;
 use iot_core::ui::text::{Fmt, format_u16};
 use iot_core::ui::{Children, Each, Layout, NodeId, Row, Style, TextAlign, Ui, Widget};
 
@@ -25,7 +24,7 @@ use crate::shared::ui::widgets::segmented::Segmented;
 
 use super::{PageDescriptor, Repaint};
 
-const CONTENT_W: i16 = PANEL_COLUMNS as i16 - page::MARGIN;
+const CONTENT_W: i16 = page::CONTENT_W;
 const GAP: i16 = 6;
 const LABEL_W: i16 = 6 * iot_core::ui::panel::GLYPH as i16;
 const VALUE_W: i16 = 6 * iot_core::ui::panel::GLYPH as i16;
@@ -34,12 +33,14 @@ const ROW: i16 = 20;
 const SLIDER_ROW: i16 = iot_core::ui::panel::TOUCH_MIN as i16;
 const PERIOD_STEP_MS: u16 = 45;
 
-const _: () = assert!(SLIDER_W > 0);
+const _: () = assert!(LABEL_W + SLIDER_W + VALUE_W + 2 * GAP == CONTENT_W);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LightingBody {
     /// The finger working a slider, and the control it landed on.
     grip: Grip,
+    /// A slider followed this finger, so the lift must not put it back at the press point.
+    slid: bool,
 }
 
 pub type LightingPage = crate::services::ScrollPage<LightingBody, 1>;
@@ -101,17 +102,27 @@ impl super::Service for LightingBody {
             return (None, Effects::NONE);
         };
         match *intent {
-            LightingIntent::Press { id, control } => self.grip.press(id, control.tag()),
+            LightingIntent::Press { id, control } => {
+                self.grip.press(id, control.tag());
+                self.slid = false;
+            }
             LightingIntent::Slide { control, pct } => {
                 if self.grip.any() {
                     Self::set(control, pct, state);
+                    self.slid = true;
                 }
             }
             LightingIntent::Tap { control, pct } => {
-                Self::set(control, pct, state);
+                if !self.slid {
+                    Self::set(control, pct, state);
+                }
                 self.grip.clear();
+                self.slid = false;
             }
-            LightingIntent::LetGo => self.grip.clear(),
+            LightingIntent::LetGo => {
+                self.grip.clear();
+                self.slid = false;
+            }
         }
         (None, Effects::NONE)
     }
@@ -124,7 +135,7 @@ impl super::LocalPage for LightingBody {
         _state: &DeviceState,
         layout: &Layout,
     ) -> Option<BusinessIntent> {
-        controller::bind(op, &self.grip, layout)
+        controller::bind(op, &mut self.grip, layout)
     }
 
     fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
