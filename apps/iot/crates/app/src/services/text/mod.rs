@@ -124,7 +124,7 @@ impl super::LocalPage for TextPage {
         pages.text = self.text.published();
     }
 
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         declare(ctx)
     }
 
@@ -176,7 +176,7 @@ fn text_layout(width: i32) -> TextContent {
     text
 }
 
-fn declare<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+fn declare(ctx: &PageContext<'_>) -> impl Children {
     let snapshot = ctx.snapshot;
     let text = &snapshot.pages.text;
     let accent = Color::rgb(0xE0, 0x40, 0x40);

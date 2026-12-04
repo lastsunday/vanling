@@ -183,30 +183,29 @@ impl LocalPage for DataBody {
         pages.data = self.snapshot();
     }
 
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let w = snapshot.pages.data;
         let lang = snapshot.lang;
-        let theme = page::theme(snapshot);
         (
             Scaffold::new(
                 Msg::DataTitle.bytes(lang),
                 snapshot.pages.scroll.first(),
                 (
-                    Caption::new(Msg::CapTable.bytes(lang), theme),
+                    Caption::new(Msg::CapTable.bytes(lang)),
                     Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W),
-                    Caption::new(Msg::CapChart.bytes(lang), theme),
+                    Caption::new(Msg::CapChart.bytes(lang)),
                     Chart::new(&BARS).selected(w.bar).width(CONTENT_W),
-                    Caption::new(Msg::CapGauge.bytes(lang), theme),
+                    Caption::new(Msg::CapGauge.bytes(lang)),
                     Gauge::new(w.gauge).width(CONTENT_W),
-                    Caption::new(Msg::CapSwipe.bytes(lang), theme),
+                    Caption::new(Msg::CapSwipe.bytes(lang)),
                     SwipeRow::new(Msg::Row.bytes(lang), Msg::Detail.bytes(lang), '#')
                         .selected(w.reveal > 0)
                         .reveal(w.reveal)
                         .action(Msg::Delete.bytes(lang))
                         .width(CONTENT_W)
                         .tag(Action::Swipe.tag()),
-                    Caption::new(Msg::CapEmpty.bytes(lang), theme),
+                    Caption::new(Msg::CapEmpty.bytes(lang)),
                     EmptyState::new(Msg::Empty.bytes(lang), Msg::TapRetry.bytes(lang))
                         .tone(if w.empty_error {
                             EmptyTone::Error
@@ -215,12 +214,12 @@ impl LocalPage for DataBody {
                         })
                         .width(CONTENT_W)
                         .tag(Action::Empty.tag()),
-                    Section::new(Msg::SectionOverlay.bytes(lang), theme),
-                    Caption::new(Msg::CapDialog.bytes(lang), theme),
+                    Section::new(Msg::SectionOverlay.bytes(lang)),
+                    Caption::new(Msg::CapDialog.bytes(lang)),
                     Button::new(Msg::Dialog.bytes(lang))
                         .width(CONTENT_W)
                         .tag(Action::DialogOpen.tag()),
-                    Caption::new(Msg::CapMenu.bytes(lang), theme),
+                    Caption::new(Msg::CapMenu.bytes(lang)),
                     Button::new(Msg::MenuTitle.bytes(lang))
                         .kind(ButtonKind::Outlined)
                         .width(CONTENT_W)
@@ -232,7 +231,7 @@ impl LocalPage for DataBody {
                             Text::new(menu_item(w.menu, lang), page::RUN),
                         ),
                     ),
-                    Caption::new(Msg::CapSheet.bytes(lang), theme),
+                    Caption::new(Msg::CapSheet.bytes(lang)),
                     Button::new(Msg::SortBy.bytes(lang))
                         .kind(ButtonKind::Outlined)
                         .width(CONTENT_W)

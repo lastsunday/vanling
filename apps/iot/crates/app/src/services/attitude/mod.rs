@@ -27,7 +27,7 @@ pub struct AttitudePage;
 impl super::Service for AttitudePage {}
 
 impl super::LocalPage for AttitudePage {
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
         let sample = snapshot.motion;

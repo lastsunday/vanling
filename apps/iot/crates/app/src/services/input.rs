@@ -15,7 +15,7 @@ pub struct InputPage;
 impl super::Service for InputPage {}
 
 impl super::LocalPage for InputPage {
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let instance = ctx.screen.instance;
         let light = snapshot.lights[usize::from(instance)];

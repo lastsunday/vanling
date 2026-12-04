@@ -29,7 +29,7 @@ impl super::LocalPage for SplashPage {
         }
     }
 
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         let lang = ctx.snapshot.lang;
         Column::new(
             Style::new()

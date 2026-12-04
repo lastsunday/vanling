@@ -112,11 +112,10 @@ impl LocalPage for ExtendedBody {
         };
     }
 
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
         let w = &snapshot.pages.extended;
-        let theme = page::theme(snapshot);
         let key: &'static [u8] = match w.key {
             Some(cell) => {
                 let column = usize::from(cell % 3);
@@ -137,11 +136,11 @@ impl LocalPage for ExtendedBody {
                 Scroller::new(
                     snapshot.pages.scroll.first(),
                     (
-                        Caption::new(Msg::CapSearch.bytes(lang), theme),
+                        Caption::new(Msg::CapSearch.bytes(lang)),
                         SearchField::new(w.text.as_bytes(), Msg::Search.bytes(lang))
                             .width(CONTENT_W)
                             .tag(Action::Search.tag()),
-                        Caption::new(Msg::CapChips.bytes(lang), theme),
+                        Caption::new(Msg::CapChips.bytes(lang)),
                         FilterChips::new(
                             [
                                 Msg::Filled.bytes(lang),
@@ -155,7 +154,7 @@ impl LocalPage for ExtendedBody {
                             ],
                             w.chips,
                         ),
-                        Caption::new(Msg::CapForm.bytes(lang), theme),
+                        Caption::new(Msg::CapForm.bytes(lang)),
                         FormField::new(
                             Msg::Name.bytes(lang),
                             w.text.as_bytes(),
@@ -164,9 +163,9 @@ impl LocalPage for ExtendedBody {
                         .state(State::NONE.then(State::ERROR, w.form_error))
                         .width(CONTENT_W)
                         .tag(Action::Form.tag()),
-                        Caption::new(Msg::CapNumber.bytes(lang), theme),
+                        Caption::new(Msg::CapNumber.bytes(lang)),
                         NumberField::new(w.number, [Action::Dec.tag(), Action::Inc.tag()]),
-                        Caption::new(Msg::CapKeypad.bytes(lang), theme),
+                        Caption::new(Msg::CapKeypad.bytes(lang)),
                         Keypad::new(w.key).width(CONTENT_W).height(KEYPAD_H),
                         Row::new(
                             page::FIELD,

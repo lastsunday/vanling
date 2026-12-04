@@ -47,7 +47,7 @@ impl super::LocalPage for SpeakerPage {
         }
     }
 
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
         let playback = snapshot.playback;

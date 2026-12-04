@@ -80,35 +80,47 @@ impl Widget for Title<'_> {
 
 pub struct Caption<'a> {
     run: &'a [u8],
-    theme: Theme,
+    theme: Option<&'a Theme>,
 }
 
 impl<'a> Caption<'a> {
-    pub const fn new(run: &'a [u8], theme: Theme) -> Self {
-        Self { run, theme }
+    pub const fn new(run: &'a [u8]) -> Self {
+        Self { run, theme: None }
+    }
+
+    pub const fn theme(mut self, theme: &'a Theme) -> Self {
+        self.theme = Some(theme);
+        self
     }
 }
 
 impl Widget for Caption<'_> {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
-        caption(ui, self.run, &self.theme)
+        let theme = self.theme.unwrap_or_else(|| Theme::of(ui.screen().theme));
+        caption(ui, self.run, theme)
     }
 }
 
 pub struct Section<'a> {
     run: &'a [u8],
-    theme: Theme,
+    theme: Option<&'a Theme>,
 }
 
 impl<'a> Section<'a> {
-    pub const fn new(run: &'a [u8], theme: Theme) -> Self {
-        Self { run, theme }
+    pub const fn new(run: &'a [u8]) -> Self {
+        Self { run, theme: None }
+    }
+
+    pub const fn theme(mut self, theme: &'a Theme) -> Self {
+        self.theme = Some(theme);
+        self
     }
 }
 
 impl Children for Section<'_> {
     fn build(self, ui: &mut Ui<'_, '_>) {
-        section(ui, self.run, &self.theme);
+        let theme = self.theme.unwrap_or_else(|| Theme::of(ui.screen().theme));
+        section(ui, self.run, theme);
     }
 }
 

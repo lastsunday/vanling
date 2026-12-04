@@ -66,7 +66,7 @@ The node budget therefore rose from 64 to `MAX_NODES = 128`: one reading row wen
 
 ### The page authoring entry: `root` + `PageContext`
 
-`LocalPage` now requires only `root<'a>(&'a PageContext<'a>) -> impl Children + 'a`: a page returns its value tree directly. `PageDescriptor` still stores the `view` function pointer, and its default implementation first calls `PageContext::capture` to read the canvas once (`ground` and the camera-frame fingerprint), hands `LocalPage::focus` to `Ui::focus`, then calls `root(&ctx).build(ui)`. `PageContext` carries `snapshot` / `screen` / `ground` / `frame`, so a page never borrows `Ui` for `ui.screen()` or `canvas.ground()`; `focus` defaults to `0`, overridden by `widgets` / `extended`. All 20 pages now use `root`, and `ui.add(` no longer appears in a page; `ScrollPage` only forwards `root` / `focus` / `view`.
+`LocalPage` now requires only `root(&PageContext<'_>) -> impl Children`: a page returns its value tree directly. `PageDescriptor` still stores the `view` function pointer, and its default implementation first calls `PageContext::capture` to read the canvas once (`ground` and the camera-frame fingerprint), hands `LocalPage::focus` to `Ui::focus`, then calls `root(&ctx).build(ui)`. `PageContext` carries `snapshot` / `screen` / `ground` / `frame`, so a page never borrows `Ui` for `ui.screen()` or `canvas.ground()`; `focus` defaults to `0`, overridden by `widgets` / `extended`. All 20 pages now use `root`, and `ui.add(` no longer appears in a page; `ScrollPage` only forwards `root` / `focus` / `view`.
 
 `Style` also gained `width_len` / `height_len` / `size_len` / `min_width_len` / `max_width_len` / `basis_len`, taking `Length` (`Px` / `Percent` / `Dp` / `Rem`) and otherwise identical to the pixel setters.
 

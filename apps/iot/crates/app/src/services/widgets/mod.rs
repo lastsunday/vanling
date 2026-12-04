@@ -9,7 +9,7 @@ use iot_core::ui::{Children, Each, Either, Row, Style};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
-use crate::shared::page::{self, Body, CONTENT_W, Caption, Scroller, Section, Title};
+use crate::shared::page::{Body, CONTENT_W, Caption, Scroller, Section, Title};
 use crate::shared::snapshot::{FrameSnapshot, PageContext, PageSnapshot, WidgetsSnapshot};
 use crate::shared::ui::foundation::slot::Slot;
 use crate::shared::ui::foundation::state::State;
@@ -194,11 +194,10 @@ impl LocalPage for WidgetsBody {
         }
     }
 
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
         let w = &snapshot.pages.widgets;
-        let theme = page::theme(snapshot);
         Body((
             Title(Msg::WidgetsTitle.bytes(lang)),
             Either::new(
@@ -212,7 +211,7 @@ impl LocalPage for WidgetsBody {
                 Scroller::new(
                     snapshot.pages.scroll.first(),
                     (
-                        Section::new(Msg::SectionActions.bytes(lang), theme),
+                        Section::new(Msg::SectionActions.bytes(lang)),
                         Row::new(
                             Style::new().gap(GAP).middle(),
                             Each::new(
@@ -235,7 +234,7 @@ impl LocalPage for WidgetsBody {
                                 },
                             ),
                         ),
-                        Section::new(Msg::SectionSelection.bytes(lang), theme),
+                        Section::new(Msg::SectionSelection.bytes(lang)),
                         Row::new(
                             Style::new().gap(GAP).middle(),
                             (
@@ -261,7 +260,7 @@ impl LocalPage for WidgetsBody {
                                 },
                             ),
                         ),
-                        Section::new(Msg::SectionInput.bytes(lang), theme),
+                        Section::new(Msg::SectionInput.bytes(lang)),
                         Slider::new(w.slider)
                             .width(CONTENT_W)
                             .tag(WidgetsAction::Slider.tag())
@@ -277,7 +276,7 @@ impl LocalPage for WidgetsBody {
                         Select::new(choice(lang, w.choice))
                             .width(CONTENT_W)
                             .tag(WidgetsAction::Select.tag()),
-                        Section::new(Msg::SectionDisplay.bytes(lang), theme),
+                        Section::new(Msg::SectionDisplay.bytes(lang)),
                         Row::new(Style::new().gap(GAP).middle(), {
                             let word = if w.switch {
                                 Msg::On.bytes(lang)
@@ -303,8 +302,8 @@ impl LocalPage for WidgetsBody {
                                 ),
                             )
                         }),
-                        Caption::new(Msg::DisplayNames.bytes(lang), theme),
-                        Section::new(Msg::SectionRows.bytes(lang), theme),
+                        Caption::new(Msg::DisplayNames.bytes(lang)),
+                        Section::new(Msg::SectionRows.bytes(lang)),
                         Tooltip::new(Msg::Tooltip.bytes(lang)),
                         ListTile::new(Msg::Row.bytes(lang))
                             .subtitle(Msg::Detail.bytes(lang))

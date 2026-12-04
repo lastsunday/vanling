@@ -185,7 +185,7 @@ impl super::LocalPage for ListPage {
         };
     }
 
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         declare(ctx)
     }
 
@@ -204,7 +204,7 @@ impl super::LocalPage for ListPage {
     }
 }
 
-fn declare<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+fn declare(ctx: &PageContext<'_>) -> impl Children {
     let snapshot = ctx.snapshot;
     let lang = snapshot.lang;
     let w = snapshot.pages.list;

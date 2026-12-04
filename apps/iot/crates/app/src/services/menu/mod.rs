@@ -136,16 +136,15 @@ impl LocalPage for MenuBody {
             }))
     }
 
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         declare(ctx)
     }
 }
 
-fn declare<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+fn declare(ctx: &PageContext<'_>) -> impl Children {
     let snapshot = ctx.snapshot;
     let lang = snapshot.lang;
     let backed = snapshot.backed;
-    let theme = page::theme(snapshot);
     Body((
         Row::new(
             Style::new()
@@ -184,7 +183,7 @@ fn declare<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
             snapshot.pages.scroll.first(),
             Each::new(SECTIONS, move |section: Group| {
                 (
-                    Section::new(section.name.bytes(lang), theme),
+                    Section::new(section.name.bytes(lang)),
                     Each::new(section.pages.chunks(COLUMNS), move |row| {
                         Row::new(
                             Style::new().gap(GAP),

@@ -142,7 +142,7 @@ impl LocalPage for AdvancedBody {
         pages.advanced = self.snapshot();
     }
 
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let w = snapshot.pages.advanced;
         let lang = snapshot.lang;
@@ -153,13 +153,13 @@ impl LocalPage for AdvancedBody {
             Msg::AdvancedTitle.bytes(lang),
             snapshot.pages.scroll.first(),
             (
-                Caption::new(Msg::CapAppBar.bytes(lang), theme),
+                Caption::new(Msg::CapAppBar.bytes(lang)),
                 AppBar::new(
                     Msg::Brand.bytes(lang),
                     word(lang, if w.action { Msg::Off } else { Msg::On }),
                 )
                 .tag(Action::App.tag()),
-                Caption::new(Msg::CapNav.bytes(lang), theme),
+                Caption::new(Msg::CapNav.bytes(lang)),
                 NavigationBar::new(
                     [
                         Msg::EnvTitle.bytes(lang),
@@ -169,7 +169,7 @@ impl LocalPage for AdvancedBody {
                     [Action::Nav0.tag(), Action::Nav1.tag(), Action::Nav2.tag()],
                     w.nav,
                 ),
-                Caption::new(Msg::CapTabs.bytes(lang), theme),
+                Caption::new(Msg::CapTabs.bytes(lang)),
                 Tabs::new(
                     [
                         Msg::PageMenu.bytes(lang),
@@ -179,16 +179,16 @@ impl LocalPage for AdvancedBody {
                     [Action::Tab0.tag(), Action::Tab1.tag(), Action::Tab2.tag()],
                     w.tab,
                 ),
-                Caption::new(Msg::CapPager.bytes(lang), theme),
+                Caption::new(Msg::CapPager.bytes(lang)),
                 Pager::new(pager_cards, w.pager, w.drag)
                     .width(CONTENT_W)
                     .height(PAGER_H),
                 PageIndicator::new(PAGER_COUNT, w.pager).width(CONTENT_W),
-                Caption::new(Msg::CapCarousel.bytes(lang), theme),
+                Caption::new(Msg::CapCarousel.bytes(lang)),
                 Row::new(
                     Style::new().gap(theme.gap).middle(),
                     (
-                        Caption::new(Msg::Auto.bytes(lang), theme),
+                        Caption::new(Msg::Auto.bytes(lang)),
                         Switch::new(w.autoplay).tag(Action::Auto.tag()),
                     ),
                 ),
@@ -197,11 +197,11 @@ impl LocalPage for AdvancedBody {
                     .running(w.autoplay)
                     .width(CONTENT_W)
                     .height(CAROUSEL_H),
-                Caption::new(Msg::CapAccordion.bytes(lang), theme),
+                Caption::new(Msg::CapAccordion.bytes(lang)),
                 Accordion::new(Msg::Details.bytes(lang), Msg::BodyCopy.bytes(lang))
                     .open(w.open)
                     .tag(Action::Accordion.tag()),
-                Caption::new(Msg::CapSegmented.bytes(lang), theme),
+                Caption::new(Msg::CapSegmented.bytes(lang)),
                 Segmented::new(
                     [
                         Msg::Filled.bytes(lang),
@@ -211,7 +211,7 @@ impl LocalPage for AdvancedBody {
                     [Action::Seg0.tag(), Action::Seg1.tag(), Action::Seg2.tag()],
                     w.segment,
                 ),
-                Caption::new(Msg::CapStepper.bytes(lang), theme),
+                Caption::new(Msg::CapStepper.bytes(lang)),
                 Stepper::new(
                     [
                         Msg::Name.bytes(lang),

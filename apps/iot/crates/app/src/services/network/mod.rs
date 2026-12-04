@@ -64,7 +64,7 @@ impl super::LocalPage for NetworkPage {
         pages.network = self.draft;
     }
 
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let link = snapshot.link;
         let draft = snapshot.pages.network;

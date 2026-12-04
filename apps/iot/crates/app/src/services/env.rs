@@ -11,7 +11,7 @@ pub struct EnvPage;
 impl super::Service for EnvPage {}
 
 impl super::LocalPage for EnvPage {
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         Body(Title(Msg::EnvTitle.bytes(ctx.snapshot.lang)))
     }
 

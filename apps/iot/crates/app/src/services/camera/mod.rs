@@ -20,7 +20,7 @@ pub struct CameraPage;
 impl super::Service for CameraPage {}
 
 impl super::LocalPage for CameraPage {
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         Self::frame_root(ctx, CameraSnapshot::STARTING)
     }
 
@@ -46,7 +46,7 @@ impl CameraPage {
         Self::frame_root(&ctx, readout).build(ui);
     }
 
-    fn frame_root<'a>(ctx: &'a PageContext<'a>, readout: CameraSnapshot) -> impl Children + 'a {
+    fn frame_root(ctx: &PageContext<'_>, readout: CameraSnapshot) -> impl Children {
         let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
         let fault = readout.fault;

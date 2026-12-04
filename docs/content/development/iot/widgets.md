@@ -43,14 +43,14 @@ pub trait Children {
 }
 
 impl LocalPage for DataPage {
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let w = &snapshot.pages.data;
         Scaffold::new(
             Msg::DataTitle.bytes(snapshot.lang),
             snapshot.pages.scroll.first(),
             (
-                Caption::new(Msg::CapTable.bytes(snapshot.lang), page::theme(snapshot)),
+                Caption::new(Msg::CapTable.bytes(snapshot.lang)),
                 Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W),
                 Each::new(rows, move |row| ListTile::new(row.label)),
                 Either::new(w.dialog, Dialog::new(..), Button::new(..)),
@@ -63,13 +63,13 @@ impl LocalPage for DataPage {
 
 容器的名字按 Flutter / SwiftUI 对齐：`Column` / `Row` / `Stack` / `Wrap` / `ScrollView` 是 `Widget`，`Text` / `Node` / `Spacer` 是叶子。它们只把参数转给原有的 `ui.column` / `ui.row` / `ui.stack` / `ui.wrap` / `ui.scroll` / `ui.text` / `ui.node`，节点数与闭包写法逐项相同；闭包 API 保留为引擎和逃生口。返回 `impl Children` 的函数就是函数组件，`Section`、`Scaffold`、`Body` 都是这样来的。
 
-页面的作者接口是 `LocalPage::root`：它收 `&PageContext`，返回 `impl Children + '_`。`PageContext` 把一帧能读的画布信息一起给出——`snapshot`、`screen`、`ground` 与相机帧指纹 `frame`——页面不必为了 `ui.screen()` 或 `canvas.ground()` 去借 `Ui`。`view` 仍是 `PageDescriptor` 存的那个函数指针：默认实现先 `PageContext::capture`，把 `LocalPage::focus` 交给 `Ui::focus`，再 `root(&ctx).build(ui)`；页面只写 `root`，运行期入口不变。`focus` 默认 `0`，只有 `widgets` / `extended` 这类要点名首字的页面覆盖。
+页面的作者接口是 `LocalPage::root`：它收 `&PageContext`，返回 `impl Children`。`PageContext` 把一帧能读的画布信息一起给出——`snapshot`、`screen`、`ground` 与相机帧指纹 `frame`——页面不必为了 `ui.screen()` 或 `canvas.ground()` 去借 `Ui`。`view` 仍是 `PageDescriptor` 存的那个函数指针：默认实现先 `PageContext::capture`，把 `LocalPage::focus` 交给 `Ui::focus`，再 `root(&ctx).build(ui)`；页面只写 `root`，运行期入口不变。`focus` 默认 `0`，只有 `widgets` / `extended` 这类要点名首字的页面覆盖。
 
 几条边界是有意的：
 
 - **没有 key**：每帧整棵树重建，持续状态在 `WidgetSnapshot`、页面记录或 Controller 里，不在节点身份上。`Each` 只因数据变化重排，不靠 key 对齐。
 - **没有 `Visibility`**：用 `Option` 让不画的子树根本不声明，节点预算按实际屏幕内容算。
-- **没有 `InheritedWidget` / Environment**：`Theme` 与快照显式传给组件，值树里没有隐式上下文。
+- **没有 `InheritedWidget` / Environment**：快照显式传给页面；主题由 `Ui` 的 `Screen` 提供，组件需要覆盖时才 `.theme(..)`。
 - **没有懒列表**：`Each` 只适合固定或受预算约束的行；随数据增长的长列表仍是 Cell（见上一节）。
 
 读数行就是值树，不另设行组件：`Row::new(page::FIELD, (Text::new(label, page::RUN), Text::new(value, page::RUN)))`。`FIELD` 是 84 px 定宽（14 个 ASCII 格）+ 两端对齐，值槽 `VALUE` 66 px（11 格）右对齐，`RUN` 不换行；三列读数共 252 px，仍放得进 306 px 的内容宽。值由 `format_u16` / `format_i32` 这类格式化函数直接返回拥有型的 `Fmt<N>`，调用点不再准备栈缓冲，所以整行能作为值留在树里。
@@ -163,7 +163,7 @@ impl Theme {
 }
 ```
 
-`ThemeId { Dark, Light }` 放在 `iot-core::ui::Screen`，由 `DeviceState.theme` 经 `FrameSnapshot.theme` 投影到绘制层；组件默认 `Theme::of(ui.screen().theme)`，页面用 `Theme::of(snapshot.theme)`。`.theme(&Theme)` 仍可给单个组件覆盖。切换只换常量调色板，不生成颜色：浅色页由 `ScreenRenderer::present` 用 `ground` 铺纸，屏幕背光只取 `Backlight` 的设置（0 即全黑），`Network` / `Camera` 仍用各自的黑底，`Lighting` 与玻璃呼吸期间强制深色。主题和语言一样是运行时状态，不落盘；构建期可用 `IOT_THEME=light` 改开机值。
+`ThemeId { Dark, Light }` 放在 `iot-core::ui::Screen`，由 `DeviceState.theme` 经 `FrameSnapshot.theme` 投影到绘制层；组件与页面版式（`Caption` / `Section`）默认 `Theme::of(ui.screen().theme)`，自绘页面用 `page::theme(snapshot)`。`.theme(&Theme)` 仍可给单个组件覆盖。切换只换常量调色板，不生成颜色：浅色页由 `ScreenRenderer::present` 用 `ground` 铺纸，屏幕背光只取 `Backlight` 的设置（0 即全黑），`Network` / `Camera` 仍用各自的黑底，`Lighting` 与玻璃呼吸期间强制深色。主题和语言一样是运行时状态，不落盘；构建期可用 `IOT_THEME=light` 改开机值。
 
 同一颜色重复 intern 是幂等的；`MAX_COLORS = 16` 是整页共享的上限。新增组件先问“能不能用现有 token”，不能才加色。
 

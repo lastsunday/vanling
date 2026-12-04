@@ -138,7 +138,7 @@ impl super::LocalPage for LightingBody {
         controller::bind(op, &mut self.grip, layout)
     }
 
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         declare(ctx)
     }
 
@@ -147,7 +147,7 @@ impl super::LocalPage for LightingBody {
     }
 }
 
-fn declare<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+fn declare(ctx: &PageContext<'_>) -> impl Children {
     let snapshot = ctx.snapshot;
     let lang = snapshot.lang;
     let theme = page::theme(snapshot);
@@ -212,7 +212,7 @@ fn declare<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
                     false,
                     theme,
                 ),
-                Caption::new(note(breath.pattern, lang), theme),
+                Caption::new(note(breath.pattern, lang)),
             ),
         ),
     ))

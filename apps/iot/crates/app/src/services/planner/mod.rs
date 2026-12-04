@@ -161,7 +161,7 @@ impl LocalPage for PlannerBody {
         pages.planner = self.snapshot();
     }
 
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let w = snapshot.pages.planner;
         let lang = snapshot.lang;
@@ -171,7 +171,7 @@ impl LocalPage for PlannerBody {
                 Msg::PlannerTitle.bytes(lang),
                 snapshot.pages.scroll.first(),
                 (
-                    Caption::new(Msg::CapCalendar.bytes(lang), theme),
+                    Caption::new(Msg::CapCalendar.bytes(lang)),
                     pair(
                         theme.gap,
                         [
@@ -181,9 +181,9 @@ impl LocalPage for PlannerBody {
                     ),
                     calendar::Calendar::new(calendar::TAG, w.date.year, w.date.month, w.date.day)
                         .width(CONTENT_W),
-                    Caption::new(Msg::CapTimePicker.bytes(lang), theme),
+                    Caption::new(Msg::CapTimePicker.bytes(lang)),
                     wheel::HourWheel::new(wheel::TAG, w.inline, time_picker::HOUR_LABELS),
-                    Caption::new(Msg::CapDatetime.bytes(lang), theme),
+                    Caption::new(Msg::CapDatetime.bytes(lang)),
                     pair(
                         theme.gap,
                         [
@@ -208,9 +208,9 @@ impl LocalPage for PlannerBody {
                             ),
                         ),
                     ),
-                    Caption::new(Msg::CapRating.bytes(lang), theme),
+                    Caption::new(Msg::CapRating.bytes(lang)),
                     rating::Stars::new(rating::TAG, rating::STARS, w.rating),
-                    Caption::new(Msg::CapColorPicker.bytes(lang), theme),
+                    Caption::new(Msg::CapColorPicker.bytes(lang)),
                     color_picker::Swatch::new(
                         color_picker::TAG,
                         Picker {

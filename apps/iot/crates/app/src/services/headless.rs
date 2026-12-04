@@ -44,7 +44,7 @@ impl super::LocalPage for HeadlessPage {
         }
     }
 
-    fn root<'a>(_: &'a PageContext<'a>) -> impl Children + 'a {}
+    fn root(_: &PageContext<'_>) -> impl Children {}
 
     fn descriptor() -> PageDescriptor {
         PageDescriptor::new(Self::view)

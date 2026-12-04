@@ -46,14 +46,14 @@ pub trait Children {
 }
 
 impl LocalPage for DataPage {
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let w = &snapshot.pages.data;
         Scaffold::new(
             Msg::DataTitle.bytes(snapshot.lang),
             snapshot.pages.scroll.first(),
             (
-                Caption::new(Msg::CapTable.bytes(snapshot.lang), page::theme(snapshot)),
+                Caption::new(Msg::CapTable.bytes(snapshot.lang)),
                 Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W),
                 Each::new(rows, move |row| ListTile::new(row.label)),
                 Either::new(w.dialog, Dialog::new(..), Button::new(..)),
@@ -66,13 +66,13 @@ impl LocalPage for DataPage {
 
 The containers follow Flutter / SwiftUI names: `Column` / `Row` / `Stack` / `Wrap` / `ScrollView` are `Widget`s, and `Text` / `Node` / `Spacer` are leaves. They only forward their arguments to the existing `ui.column` / `ui.row` / `ui.stack` / `ui.wrap` / `ui.scroll` / `ui.text` / `ui.node`, so the node count matches the closure form one for one; the closure API stays as the engine and escape hatch. A function returning `impl Children` is a function component: `Section`, `Scaffold` and `Body` are built that way.
 
-A page's authoring entry is `LocalPage::root`: it takes `&PageContext` and returns `impl Children + '_`. `PageContext` gathers the canvas facts one frame may read — `snapshot`, `screen`, `ground` and the camera-frame fingerprint `frame` — so a page never borrows `Ui` just to call `ui.screen()` or `canvas.ground()`. `view` is still the function pointer `PageDescriptor` stores: its default implementation captures the context, hands `LocalPage::focus` to `Ui::focus`, then calls `root(&ctx).build(ui)`; a page writes only `root`, and the runtime entry stays the same. `focus` defaults to `0` and is overridden only by pages such as `widgets` / `extended` that name a first word.
+A page's authoring entry is `LocalPage::root`: it takes `&PageContext` and returns `impl Children`. `PageContext` gathers the canvas facts one frame may read — `snapshot`, `screen`, `ground` and the camera-frame fingerprint `frame` — so a page never borrows `Ui` just to call `ui.screen()` or `canvas.ground()`. `view` is still the function pointer `PageDescriptor` stores: its default implementation captures the context, hands `LocalPage::focus` to `Ui::focus`, then calls `root(&ctx).build(ui)`; a page writes only `root`, and the runtime entry stays the same. `focus` defaults to `0` and is overridden only by pages such as `widgets` / `extended` that name a first word.
 
 Several edges are deliberate:
 
 - **No keys**: the whole tree is rebuilt every frame; persistent state lives in a `WidgetSnapshot`, a page record or a Controller, not in node identity. `Each` reorders data, not keyed children.
 - **No `Visibility`**: `Option` keeps an absent subtree out of the declaration entirely, so the node budget counts only what is on screen.
-- **No `InheritedWidget` / Environment**: `Theme` and the snapshot are passed explicitly; the value tree has no implicit context.
+- **No `InheritedWidget` / Environment**: the snapshot is passed explicitly; the theme comes from the `Ui`'s `Screen`, and a component overrides it with `.theme(..)` only when needed.
 - **No lazy list**: `Each` suits a fixed or budget-bounded set of rows; a list that grows with data stays a Cell (see the previous section).
 
 A reading row is the value tree itself, with no dedicated row widget: `Row::new(page::FIELD, (Text::new(label, page::RUN), Text::new(value, page::RUN)))`. `FIELD` is an 84 px fixed width (14 ASCII cells) with the ends apart, the value slot `VALUE` is 66 px (11 cells) right-aligned, and `RUN` never wraps; three reading columns total 252 px and still fit the 306 px content width. The formatters (`format_u16`, `format_i32`, ...) return an owned `Fmt<N>`, so the call site prepares no stack buffer and the whole row stays a value in the tree.
@@ -166,7 +166,7 @@ impl Theme {
 }
 ```
 
-`ThemeId { Dark, Light }` lives in `iot-core::ui::Screen` and travels from `DeviceState.theme` through `FrameSnapshot.theme` to the paint layer; widgets default to `Theme::of(ui.screen().theme)` and pages to `Theme::of(snapshot.theme)`. `.theme(&Theme)` still overrides a single widget. A switch swaps constant palettes and generates no colours: `ScreenRenderer::present` papers a light page with `ground` and takes the panel backlight only from `Backlight` (0 is dark), `Network` / `Camera` keep their own black ground, and `Lighting` plus an active glass breath force dark. Theme, like language, is runtime state and is not persisted; a build can set the boot value with `IOT_THEME=light`.
+`ThemeId { Dark, Light }` lives in `iot-core::ui::Screen` and travels from `DeviceState.theme` through `FrameSnapshot.theme` to the paint layer; widgets and page furniture (`Caption` / `Section`) default to `Theme::of(ui.screen().theme)`, while a self-painting page uses `page::theme(snapshot)`. `.theme(&Theme)` still overrides a single widget. A switch swaps constant palettes and generates no colours: `ScreenRenderer::present` papers a light page with `ground` and takes the panel backlight only from `Backlight` (0 is dark), `Network` / `Camera` keep their own black ground, and `Lighting` plus an active glass breath force dark. Theme, like language, is runtime state and is not persisted; a build can set the boot value with `IOT_THEME=light`.
 
 Interning the same colour twice is idempotent; `MAX_COLORS = 16` is shared by the whole page. A new widget first asks whether an existing token fits; only then does it add a colour.
 

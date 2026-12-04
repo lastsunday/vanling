@@ -81,7 +81,7 @@ impl LocalPage for FeedbackBody {
         pages.feedback = self.view;
     }
 
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let w = snapshot.pages.feedback;
         let lang = snapshot.lang;
@@ -92,13 +92,13 @@ impl LocalPage for FeedbackBody {
             Msg::FeedbackTitle.bytes(lang),
             snapshot.pages.scroll.first(),
             (
-                Caption::new(Msg::CapBanner.bytes(lang), theme),
+                Caption::new(Msg::CapBanner.bytes(lang)),
                 Banner::new(
                     word(lang, if w.banner { Msg::Saved } else { Msg::Failed }),
                     Msg::Ok.bytes(lang),
                 )
                 .tag(Action::Banner.tag()),
-                Caption::new(Msg::CapToast.bytes(lang), theme),
+                Caption::new(Msg::CapToast.bytes(lang)),
                 Either::new(
                     w.toast,
                     Toast::new(Msg::Saved.bytes(lang))
@@ -109,7 +109,7 @@ impl LocalPage for FeedbackBody {
                         .width(CONTENT_W)
                         .tag(Action::Toast.tag()),
                 ),
-                Caption::new(Msg::CapSkeleton.bytes(lang), theme),
+                Caption::new(Msg::CapSkeleton.bytes(lang)),
                 Column::new(
                     Style::new().height(page::TOUCH * 2).gap(2),
                     Either::new(
@@ -125,7 +125,7 @@ impl LocalPage for FeedbackBody {
                 Button::new(Msg::Loading.bytes(lang))
                     .width(CONTENT_W)
                     .tag(Action::Skeleton.tag()),
-                Caption::new(Msg::CapOverlay.bytes(lang), theme),
+                Caption::new(Msg::CapOverlay.bytes(lang)),
                 Either::new(
                     w.overlay,
                     LoadingOverlay::new(Msg::Busy.bytes(lang))

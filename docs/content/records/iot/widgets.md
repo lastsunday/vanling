@@ -62,7 +62,7 @@ sort_by = "weight"
 
 ### 页面作者接口：`root` + `PageContext`
 
-`LocalPage` 现在只要求 `root<'a>(&'a PageContext<'a>) -> impl Children + 'a`：页面直接返回值树，`PageDescriptor` 仍存 `view` 函数指针，默认实现先 `PageContext::capture` 读一次画布（`ground` 与相机帧指纹），把 `LocalPage::focus` 交给 `Ui::focus`，再 `root(&ctx).build(ui)`。`PageContext` 收 `snapshot` / `screen` / `ground` / `frame`，页面不必为了 `ui.screen()` 或 `canvas.ground()` 借 `Ui`；`focus` 默认 `0`，`widgets` / `extended` 覆盖它。20 个页面已全部改成 `root`，`ui.add(` 不再出现在页面里；`ScrollPage` 只转发 `root` / `focus` / `view`。
+`LocalPage` 现在只要求 `root(&PageContext<'_>) -> impl Children`：页面直接返回值树，`PageDescriptor` 仍存 `view` 函数指针，默认实现先 `PageContext::capture` 读一次画布（`ground` 与相机帧指纹），把 `LocalPage::focus` 交给 `Ui::focus`，再 `root(&ctx).build(ui)`。`PageContext` 收 `snapshot` / `screen` / `ground` / `frame`，页面不必为了 `ui.screen()` 或 `canvas.ground()` 借 `Ui`；`focus` 默认 `0`，`widgets` / `extended` 覆盖它。20 个页面已全部改成 `root`，`ui.add(` 不再出现在页面里；`ScrollPage` 只转发 `root` / `focus` / `view`。
 
 `Style` 同时补了 `width_len` / `height_len` / `size_len` / `min_width_len` / `max_width_len` / `basis_len`，收 `Length`（`Px` / `Percent` / `Dp` / `Rem`），与像素 setter 同义。
 

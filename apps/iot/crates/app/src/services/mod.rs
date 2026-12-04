@@ -103,7 +103,7 @@ pub trait LocalPage: Service {
     /// The page's value tree: a widget, a tuple of them, `Either`, `Each`, `Option`, or `()`
     /// for a page that draws nothing. `where Self: Sized` keeps `&dyn LocalPage`
     /// dyn-compatible for the input table.
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a
+    fn root(ctx: &PageContext<'_>) -> impl Children
     where
         Self: Sized;
 
@@ -256,7 +256,7 @@ impl<B, const N: usize> core::ops::DerefMut for ScrollPage<B, N> {
 }
 
 impl<B: LocalPage, const N: usize> LocalPage for ScrollPage<B, N> {
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         B::root(ctx)
     }
 

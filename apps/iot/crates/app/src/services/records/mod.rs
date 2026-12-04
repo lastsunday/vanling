@@ -9,7 +9,7 @@ use iot_core::ui::Children;
 use crate::shared::i18n::Msg;
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
-use crate::shared::page::{self, CONTENT_W, Caption, Scaffold};
+use crate::shared::page::{CONTENT_W, Caption, Scaffold};
 use crate::shared::snapshot::{PageContext, PageSnapshot, RecordsSnapshot};
 use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::widgets::{
@@ -143,11 +143,10 @@ impl LocalPage for RecordsBody {
         pages.records = self.snapshot();
     }
 
-    fn root<'a>(ctx: &'a PageContext<'a>) -> impl Children + 'a {
+    fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let w = snapshot.pages.records;
         let lang = snapshot.lang;
-        let theme = page::theme(snapshot);
         let rows: [TreeRow<'_>; TREE_ROWS] = core::array::from_fn(|index| {
             let demo = TREE[index];
             TreeRow {
@@ -176,13 +175,13 @@ impl LocalPage for RecordsBody {
             Msg::RecordsTitle.bytes(lang),
             snapshot.pages.scroll.first(),
             (
-                Caption::new(Msg::CapTree.bytes(lang), theme),
+                Caption::new(Msg::CapTree.bytes(lang)),
                 TreeView::new(rows).selected(w.tree).width(CONTENT_W),
-                Caption::new(Msg::CapTimeline.bytes(lang), theme),
+                Caption::new(Msg::CapTimeline.bytes(lang)),
                 Timeline::new(entries).width(CONTENT_W),
-                Caption::new(Msg::CapHeatmap.bytes(lang), theme),
+                Caption::new(Msg::CapHeatmap.bytes(lang)),
                 Heatmap::new(w.seed, Msg::Less.bytes(lang), Msg::More.bytes(lang)).picked(w.cell),
-                Caption::new(Msg::CapReorder.bytes(lang), theme),
+                Caption::new(Msg::CapReorder.bytes(lang)),
                 ReorderableList::new(reorder_rows)
                     .lifted(w.lifted)
                     .target(w.target)
