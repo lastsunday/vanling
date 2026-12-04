@@ -5,9 +5,9 @@ use iot_core::ui::panel::{LINE, TOUCH_MIN};
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
-use crate::shared::ui::input::{id, tap as read_tap};
-use crate::shared::ui::role;
-use crate::shared::ui::theme::{CORNER, Theme};
+use crate::shared::ui::foundation::role;
+use crate::shared::ui::foundation::theme::{CORNER, Theme};
+use crate::shared::ui::interaction::input::{id, tap as read_tap};
 
 use super::{layer, paint};
 

@@ -2,7 +2,7 @@
 
 use iot_core::ui::{NodeId, Style, TextAlign, Ui, Widget};
 
-use crate::shared::ui::theme::Theme;
+use crate::shared::ui::foundation::theme::Theme;
 
 /// The dot's diameter and how far its corner reaches past the child.
 const DOT: i16 = 8;

@@ -9,6 +9,7 @@ use crate::services::network::view::text::{
 };
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::model::NetworkView;
+use crate::shared::ui::draw;
 use iot_core::drivers::network::{AccessPoint, Ipv4, LinkStatus};
 use iot_core::provision::{MAC_TEXT_BYTES, mac_text};
 use iot_core::ui::Canvas;
@@ -71,13 +72,14 @@ pub(crate) fn draw(
         if let Some(mac) = mac {
             let mut name = [0u8; NAME_BYTES];
             let name = format_setup_name(Some(mac), &mut name);
-            labelled(canvas, b"AP", name, ROW1);
+            draw::labelled(canvas, b"AP", name, MARGIN, ROW1);
         }
     } else if let Some(ap) = shown_ap {
-        labelled(
+        draw::labelled(
             canvas,
             b"AP",
             format_network_name(ap, HEADER_NAME_W, &mut [0u8; NAME_BYTES]),
+            MARGIN,
             ROW1,
         );
     }
@@ -99,10 +101,11 @@ pub(crate) fn draw(
     }
     if draft.keyboard {
         if let Some(entry) = draft.entry {
-            labelled(
+            draw::labelled(
                 canvas,
                 b"PSK",
                 format_psk(&entry, draft.revealed, &mut [0u8; PSK_MASK_GLYPHS]),
+                MARGIN,
                 ROW2,
             );
         }
@@ -118,7 +121,13 @@ pub(crate) fn draw(
         link.address
     };
     if address.is_some() || !link.mode.is_setup() {
-        labelled(canvas, b"IP", format_address(address, &mut [0u8; 16]), ROW2);
+        draw::labelled(
+            canvas,
+            b"IP",
+            format_address(address, &mut [0u8; 16]),
+            MARGIN,
+            ROW2,
+        );
     }
     if let Some(ap) = shown_ap
         && !link.mode.is_setup()
@@ -126,18 +135,4 @@ pub(crate) fn draw(
         let mut text = [0u8; MAC_TEXT_BYTES];
         canvas.draw_text_right(mac_text(ap.bssid, &mut text), RIGHT as isize, ROW2);
     }
-}
-
-/// A label and its reading on one of the header's rows.
-fn labelled(canvas: &mut Canvas<'_>, label: &[u8], value: &[u8], top: usize) {
-    let mut buf = [0u8; 48];
-    let mut at = label.len().min(buf.len());
-    buf[..at].copy_from_slice(&label[..at]);
-    if at < buf.len() {
-        buf[at] = b' ';
-        at += 1;
-    }
-    let take = value.len().min(buf.len() - at);
-    buf[at..at + take].copy_from_slice(&value[..take]);
-    canvas.draw_text(&buf[..at + take], MARGIN, top);
 }

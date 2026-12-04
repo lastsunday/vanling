@@ -12,7 +12,7 @@ use crate::shared::snapshot::{
     TEXT_ROWS, TextLine, TextSnapshot,
 };
 use crate::shared::surface::{finish, headless};
-use crate::shared::ui::scroll::{BAR, Scroll, ScrollConfig, thumb as scroll_thumb};
+use crate::shared::ui::interaction::scroll::{BAR, Scroll, ScrollConfig, thumb as scroll_thumb};
 use iot_core::ui::font::{Face, Metrics as FontMetrics};
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{Color, FontWeight, Length, RunStyle, ScrollId, Style, Ui};
@@ -276,7 +276,7 @@ fn thumb(ui: &mut Ui<'_, '_>, view: ScrollAreaViewData) {
         view.rect.h,
         view.offset,
         view.max,
-        crate::shared::ui::scroll::MIN_THUMB,
+        crate::shared::ui::interaction::scroll::MIN_THUMB,
     ) {
         ui.node(
             Style::new()

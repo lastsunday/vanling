@@ -15,8 +15,8 @@ use crate::shared::snapshot::{
     FrameSnapshot, ListSnapshot, PageSnapshot, ScrollAreaViewData, ScrollFrame,
 };
 use crate::shared::surface::{finish, headless};
-use crate::shared::ui::feed::{self, Edge, Host, Row, Source};
-use crate::shared::ui::scroll::ScrollConfig;
+use crate::shared::ui::interaction::scroll::ScrollConfig;
+use crate::shared::ui::widgets::list::{self, Edge, ListEvent, ListRow, ListSource, ListState};
 use crate::shared::ui::widgets::paint;
 
 use super::PageDescriptor;
@@ -94,15 +94,15 @@ impl Demo {
     }
 }
 
-impl Source for Demo {
+impl ListSource for Demo {
     fn len(&self) -> u16 {
         Demo::len(self)
     }
 
-    fn row(&self, index: u16) -> Row<'_> {
+    fn row(&self, index: u16) -> ListRow<'_> {
         let source = self.source(index).unwrap_or(0);
         let step = usize::from(source);
-        Row {
+        ListRow {
             title: TITLES[step % TITLES.len()],
             detail: DETAILS[step % DETAILS.len()],
             mark: MARKS[step % MARKS.len()],
@@ -112,7 +112,7 @@ impl Source for Demo {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListPage {
-    feed: Host,
+    list: ListState,
     demo: Demo,
 }
 
@@ -123,31 +123,31 @@ impl Default for ListPage {
         finish(&mut ui);
         let rect = ui.geometry().rect(FEED_TAG).unwrap_or_default();
         let demo = Demo::default();
-        let mut feed = Host::default();
-        feed.measure(rect, SCROLL);
-        feed.set_rows(demo.len());
-        Self { feed, demo }
+        let mut list = ListState::default();
+        list.measure(rect, SCROLL);
+        list.set_rows(demo.len());
+        Self { list, demo }
     }
 }
 
 impl ListPage {
     /// The page's answer to one component event: the stub data, then the host's own record.
-    fn answer(&mut self, event: feed::Event) {
+    fn answer(&mut self, event: ListEvent) {
         match event {
-            feed::Event::Select(_) => {}
-            feed::Event::Delete(row) => {
+            ListEvent::Select(_) => {}
+            ListEvent::Delete(row) => {
                 if self.demo.remove(row) {
-                    self.feed.removed(self.demo.len());
+                    self.list.removed(self.demo.len());
                 }
             }
-            feed::Event::Edge(Edge::Refresh) => {
+            ListEvent::Edge(Edge::Refresh) => {
                 self.demo.loaded = PAGE.min(TOTAL);
                 self.demo.removed = 0;
-                self.feed.reloaded(self.demo.len());
+                self.list.reloaded(self.demo.len());
             }
-            feed::Event::Edge(Edge::More) => {
+            ListEvent::Edge(Edge::More) => {
                 self.demo.loaded = (self.demo.loaded + PAGE).min(TOTAL);
-                self.feed.loaded(self.demo.len(), self.demo.loaded >= TOTAL);
+                self.list.loaded(self.demo.len(), self.demo.loaded >= TOTAL);
             }
         }
     }
@@ -162,7 +162,7 @@ impl super::LocalPage for ListPage {
         _state: &DeviceState,
         _layout: &Layout,
     ) -> Option<BusinessIntent> {
-        if let Some(event) = self.feed.consume(op) {
+        if let Some(event) = self.list.consume(op) {
             self.answer(event);
         }
         None
@@ -171,14 +171,14 @@ impl super::LocalPage for ListPage {
     /// The list's painted box: no header, no thumb, just the region the rows scroll in.
     fn frame(&self) -> ScrollFrame {
         ScrollFrame::new(
-            &[ScrollAreaViewData::of(self.feed.area(), false)],
-            self.feed.moving(),
+            &[ScrollAreaViewData::of(self.list.area(), false)],
+            self.list.moving(),
         )
     }
 
     fn publish(&self, pages: &mut PageSnapshot) {
         pages.list = ListSnapshot {
-            feed: self.feed.view(),
+            view: self.list.view(),
             loaded: self.demo.loaded,
             removed: self.demo.removed,
         };
@@ -193,13 +193,13 @@ impl super::LocalPage for ListPage {
     }
 
     fn tick(&mut self, step_ms: u16) {
-        if let Some(event) = self.feed.tick(step_ms) {
+        if let Some(event) = self.list.tick(step_ms) {
             self.answer(event);
         }
     }
 
     fn on_leave(&mut self) {
-        self.feed.reset();
+        self.list.reset();
     }
 }
 
@@ -222,7 +222,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                     loaded: w.loaded,
                     removed: w.removed,
                 };
-                let words = feed::Words {
+                let words = list::ListWords {
                     refresh: Msg::Refresh.bytes(lang),
                     load: Msg::Loading.bytes(lang),
                     end: Msg::Ended.bytes(lang),
@@ -230,7 +230,7 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                     empty: Msg::Empty.bytes(lang),
                     delete: Msg::Delete.bytes(lang),
                 };
-                feed::draw(&w.feed, &rows, offset, &words, canvas, rect, theme);
+                list::draw(&w.view, &rows, offset, &words, canvas, rect, theme);
             },
         );
     });

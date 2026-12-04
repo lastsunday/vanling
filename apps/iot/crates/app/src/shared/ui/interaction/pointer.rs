@@ -11,7 +11,7 @@
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::Layout;
 
-use crate::shared::ui::scroll::DRAG_SLOP;
+use crate::shared::ui::interaction::scroll::DRAG_SLOP;
 
 /// Two contacts, because the panel exposes two.
 pub const MAX_LEASES: usize = 2;

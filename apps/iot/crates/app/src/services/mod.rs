@@ -39,10 +39,10 @@ use crate::shared::snapshot::PageSnapshot;
 use crate::shared::snapshot::ScrollFrame;
 use crate::shared::snapshot::ScrollShift;
 use crate::shared::surface::{Panel, View};
-use crate::shared::ui::controller::Controller;
-use crate::shared::ui::pointer::{Picture, Pointers};
-use crate::shared::ui::scroll::Scroll;
-use crate::shared::ui::target::Target;
+use crate::shared::ui::interaction::controller::Controller;
+use crate::shared::ui::interaction::pointer::{Picture, Pointers};
+use crate::shared::ui::interaction::scroll::Scroll;
+use crate::shared::ui::interaction::target::Target;
 use iot_core::drivers::input::{ButtonEvent, InputEvent};
 use iot_core::light::Rgb;
 use iot_core::ui::Ui;
@@ -615,7 +615,7 @@ impl PageDescriptor {
     /// A page whose scroll host is the only thing a frame can move.
     pub(super) fn scrolling(view: View) -> Self {
         Self::new(view)
-            .with_repaint_ms(crate::shared::ui::scroll::REPAINT_MS)
+            .with_repaint_ms(crate::shared::ui::interaction::scroll::REPAINT_MS)
             .with_repaints(Repaint::PageOrOverlay)
             .with_scroll()
     }

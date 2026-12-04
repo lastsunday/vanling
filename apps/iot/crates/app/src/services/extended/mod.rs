@@ -11,10 +11,10 @@ use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{ExtendedSnapshot, FrameSnapshot, PageSnapshot};
-use crate::shared::ui::controller::Controller;
-use crate::shared::ui::keyboard::{self, FIELD_BYTES};
-use crate::shared::ui::state::State;
-use crate::shared::ui::tag::Tag;
+use crate::shared::ui::foundation::state::State;
+use crate::shared::ui::foundation::tag::Tag;
+use crate::shared::ui::interaction::controller::Controller;
+use crate::shared::ui::widgets::keyboard::{self, FIELD_BYTES};
 use crate::shared::ui::widgets::keypad;
 use crate::shared::ui::widgets::{FilterChips, FormField, Keypad, NumberField, SearchField};
 

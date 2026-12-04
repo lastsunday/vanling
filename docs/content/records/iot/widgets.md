@@ -36,7 +36,7 @@ sort_by = "weight"
 
 ## 手势归属
 
-节点自己带交互角色：core 的 `Style::interact(role, a, b)` 存 `Interaction { role, a, b }`，`Layout::path(x, y)` 按 `(z_index, 声明序)` 从最上层往下给命中链，`Layout::by_tag(tag)` 供持有中的手指取回落点。app 的角色常量集中在 `shared/ui/role.rs`，含义只在 `services/gesture.rs::claim` 一处解开。
+节点自己带交互角色：core 的 `Style::interact(role, a, b)` 存 `Interaction { role, a, b }`，`Layout::path(x, y)` 按 `(z_index, 声明序)` 从最上层往下给命中链，`Layout::by_tag(tag)` 供持有中的手指取回落点。app 的角色常量集中在 `shared/ui/foundation/role.rs`，含义只在 `services/gesture.rs::claim` 一处解开。
 
 - 沿 `path` 取第一个带 tag 的命中，按角色换成 `Tap` 的 `value`，或把盒子与坐标写进 `Wheel` / `WheelEnd` / `Point`；无 tag 的高 z 背板让 `claim` 直接答 `None`。`role == 0` 的非零 tag 是普通 `Tap`。
 - `Pointers` 把每根手指绑到落点 tag；`Services::on_input` 先读 `Pointers::tag`，`Target::with_held` 让后续事件回到同一控件。

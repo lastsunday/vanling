@@ -4,7 +4,7 @@ use crate::services::Services;
 use crate::shared::intent::{InputIntent, Key};
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
-use crate::shared::ui::recognize::TouchGestures;
+use crate::shared::ui::interaction::recognize::TouchGestures;
 use alloc::vec::Vec;
 use iot_core::drivers::input::{
     GestureEvent, InputEvent, RawPoint, SwipeDirection, TouchContinuity,

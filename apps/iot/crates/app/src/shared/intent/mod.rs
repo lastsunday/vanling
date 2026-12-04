@@ -6,7 +6,7 @@ mod keyboard;
 pub use self::keyboard::{CHARS, Cycling, Key, Layer, MAX_CANDIDATES, MULTITAP_WINDOW_MS};
 
 use crate::shared::i18n::Lang;
-use crate::shared::ui::tag::Tag;
+use crate::shared::ui::foundation::tag::Tag;
 use iot_core::drivers::input::{ClickPattern, GestureEvent, InputEvent, SwipeDirection};
 use iot_core::drivers::network::{AccessPoint, LinkStatus, Ssid};
 use iot_core::ui::{Rect, ThemeId};

@@ -3,7 +3,7 @@
 use iot_core::ui::panel::TOUCH_MIN;
 use iot_core::ui::{Length, NodeId, Style, TextAlign, Ui, Widget};
 
-use crate::shared::ui::theme::Theme;
+use crate::shared::ui::foundation::theme::Theme;
 
 #[derive(Clone, Copy, Debug)]
 pub struct AppBar<'a> {

@@ -1,8 +1,6 @@
-//! The feed: one scroll region, a refresh edge above and a load-more edge below, plus the
-//! finger that decides between a scroll, a row tap and a slide.
-//!
-//! The page owns the rows; [`Host`] owns every piece of input and edge timing, and answers with
-//! an [`Event`] the page turns into a row change.
+//! The list: one scroll region, pull-to-refresh above and load-more below, plus the finger
+//! that tells a scroll from a row tap or a slide. The page owns the rows; [`ListState`] owns
+//! the input and edge timing and answers with a [`ListEvent`].
 
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::panel::TOUCH_MIN;
@@ -10,10 +8,12 @@ use iot_core::ui::{Canvas, Color, Rect, ScrollInfo};
 
 use crate::shared::intent::InputIntent;
 
-use super::scroll::{Drag, ScrollConfig, ScrollState, swipe_lines};
-use super::theme::Theme;
-use super::widgets::swipe_action::SwipeAction;
-use super::widgets::{REVEAL_MAX, Reveal};
+use super::swipe_action::SwipeAction;
+use super::{ListTile, REVEAL_MAX, Reveal};
+use crate::shared::ui::foundation::slot::Slot;
+use crate::shared::ui::foundation::state::State;
+use crate::shared::ui::foundation::theme::Theme;
+use crate::shared::ui::interaction::scroll::{Drag, ScrollConfig, ScrollState, swipe_lines};
 
 pub const ROW_H: i16 = TOUCH_MIN as i16;
 pub const FOOTER_H: i16 = 26;
@@ -46,20 +46,20 @@ pub enum Edge {
     More,
 }
 
-/// What the host asks of the page: a row change, or the work an edge just finished.
+/// What the list asks of the page: a row change, or the work an edge just finished.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Event {
+pub enum ListEvent {
     /// The row under a tap, or none when the tap missed.
     Select(Option<u16>),
-    /// The band of `row` was tapped; the page removes it and calls [`Host::removed`].
+    /// The band of `row` was tapped; the page removes it and calls [`ListState::removed`].
     Delete(u16),
-    /// The edge's fake work is done; the page answers with [`Host::loaded`] or its refresh.
+    /// The edge's fake work is done; the page answers with [`ListState::loaded`] or its refresh.
     Edge(Edge),
 }
 
 /// What the list draws: the finger's effect on the rows, never the rows themselves.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct View {
+pub struct ListViewData {
     pub pull: i16,
     pub refresh: Refresh,
     pub more: More,
@@ -88,7 +88,7 @@ struct Finger {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Host {
+pub struct ListState {
     scroll: ScrollState<1>,
     refresh: Refresh,
     more: More,
@@ -104,7 +104,7 @@ pub struct Host {
     work_ms: u16,
 }
 
-impl Default for Host {
+impl Default for ListState {
     fn default() -> Self {
         Self {
             scroll: ScrollState::default(),
@@ -123,7 +123,7 @@ impl Default for Host {
     }
 }
 
-impl Host {
+impl ListState {
     /// Reads the list's box out of the declaration; the rows are painted, not declared.
     pub fn measure(&mut self, rect: Rect, config: ScrollConfig) {
         self.scroll.measure_box(rect, content(self.rows), config);
@@ -177,7 +177,7 @@ impl Host {
         None
     }
 
-    /// The page's answer to [`Event::Edge`]: the rows it now has, and whether that was the last.
+    /// The page's answer to [`ListEvent::Edge`]: the rows it now has, and whether that was the last.
     pub fn loaded(&mut self, rows: u16, end: bool) {
         self.set_rows(rows);
         self.refresh = Refresh::Idle;
@@ -240,8 +240,8 @@ impl Host {
         self.scroll.moving()
     }
 
-    pub fn view(&self) -> View {
-        View {
+    pub fn view(&self) -> ListViewData {
+        ListViewData {
             pull: self.pull(),
             refresh: self.refresh,
             more: self.more,
@@ -250,7 +250,7 @@ impl Host {
         }
     }
 
-    pub fn tick(&mut self, step_ms: u16) -> Option<Event> {
+    pub fn tick(&mut self, step_ms: u16) -> Option<ListEvent> {
         self.scroll.tick(step_ms);
         let edge = self.wait?;
         self.wait_ms = self.wait_ms.saturating_sub(step_ms);
@@ -258,7 +258,7 @@ impl Host {
             return None;
         }
         self.wait = None;
-        Some(Event::Edge(edge))
+        Some(ListEvent::Edge(edge))
     }
 
     pub fn reset(&mut self) {
@@ -274,7 +274,7 @@ impl Host {
     }
 
     /// The page's input stage: every raw gesture the list can read, answered once.
-    pub fn consume(&mut self, op: &InputIntent) -> Option<Event> {
+    pub fn consume(&mut self, op: &InputIntent) -> Option<ListEvent> {
         // A touch on a moving list stops it; that finger's lift is not a row tap.
         if let InputEvent::Gesture(GestureEvent::Press { .. }) = op.event
             && self.gliding()
@@ -383,13 +383,13 @@ impl Host {
         self.drag = None;
     }
 
-    fn tap(&mut self, x: u16, y: u16) -> Option<Event> {
+    fn tap(&mut self, x: u16, y: u16) -> Option<ListEvent> {
         self.finger = None;
         self.drag = None;
         let Some(row) = self.row_at(i32::from(y)) else {
             self.selected = None;
             self.reveal.close();
-            return Some(Event::Select(None));
+            return Some(ListEvent::Select(None));
         };
         if let Some((shown, by)) = self.reveal.shown()
             && shown == row
@@ -397,11 +397,11 @@ impl Host {
         {
             let area = self.area();
             if i32::from(x) >= area.rect.right() - i32::from(by) {
-                return Some(Event::Delete(row));
+                return Some(ListEvent::Delete(row));
             }
         }
         self.selected = Some(row);
-        Some(Event::Select(Some(row)))
+        Some(ListEvent::Select(Some(row)))
     }
 
     fn start(&mut self, edge: Edge) {
@@ -417,25 +417,25 @@ impl Host {
 
 /// One visible row's copy; the page answers from its own data.
 #[derive(Clone, Copy, Debug)]
-pub struct Row<'a> {
+pub struct ListRow<'a> {
     pub title: &'a [u8],
     pub detail: &'a [u8],
     pub mark: char,
 }
 
-pub trait Source {
+pub trait ListSource {
     fn len(&self) -> u16;
 
     fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    fn row(&self, index: u16) -> Row<'_>;
+    fn row(&self, index: u16) -> ListRow<'_>;
 }
 
 /// The words the two edges and the empty list print.
 #[derive(Clone, Copy, Debug)]
-pub struct Words<'a> {
+pub struct ListWords<'a> {
     pub refresh: &'a [u8],
     pub load: &'a [u8],
     pub end: &'a [u8],
@@ -445,10 +445,10 @@ pub struct Words<'a> {
 }
 
 pub fn draw(
-    view: &View,
-    rows: &dyn Source,
+    view: &ListViewData,
+    rows: &dyn ListSource,
     offset: i16,
-    words: &Words<'_>,
+    words: &ListWords<'_>,
     canvas: &mut Canvas<'_>,
     rect: Rect,
     theme: &Theme,
@@ -472,12 +472,18 @@ pub fn draw(
             _ => 0,
         };
         SwipeAction {
-            title: row.title,
-            detail: row.detail,
-            mark: row.mark,
-            selected: view.selected == Some(index),
+            tile: ListTile::new(row.title)
+                .subtitle(row.detail)
+                .leading(Slot::Glyph(row.mark))
+                .state(if view.selected == Some(index) {
+                    State::SELECTED
+                } else {
+                    State::NONE
+                })
+                .height(ROW_H),
+            action: words.delete,
         }
-        .draw(canvas, band, reveal, words.delete, theme);
+        .draw(canvas, band, reveal, theme);
     }
 
     let footer = Rect::new(
@@ -547,8 +553,8 @@ mod tests {
         pull: 44,
     };
 
-    fn host(rows: u16) -> Host {
-        let mut host = Host::default();
+    fn host(rows: u16) -> ListState {
+        let mut host = ListState::default();
         host.measure(Rect::new(0, 0, 100, 100), CONFIG);
         host.set_rows(rows);
         host
@@ -631,7 +637,7 @@ mod tests {
         host.drag(-60);
         assert_eq!(host.release(0), Some(Edge::Refresh));
         assert!(host.moving(), "the running edge keeps the frame alive");
-        assert_eq!(host.tick(WORK_MS), Some(Event::Edge(Edge::Refresh)));
+        assert_eq!(host.tick(WORK_MS), Some(ListEvent::Edge(Edge::Refresh)));
         assert_eq!(host.tick(1), None, "one edge answers once");
         host.reloaded(8);
         assert_eq!(host.refresh(), Refresh::Idle);
@@ -647,7 +653,7 @@ mod tests {
         assert!(host.view().reveal.is_some());
         assert_eq!(
             host.consume(&crate::shared::intent::recognize(tap_event(90, y), 0)),
-            Some(Event::Delete(0))
+            Some(ListEvent::Delete(0))
         );
     }
 

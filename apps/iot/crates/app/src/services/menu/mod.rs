@@ -14,8 +14,8 @@ use crate::shared::model::DeviceState;
 use crate::shared::page;
 use crate::shared::route::PageId;
 use crate::shared::snapshot::FrameSnapshot;
-use crate::shared::ui::state::State;
-use crate::shared::ui::tag::Tag;
+use crate::shared::ui::foundation::state::State;
+use crate::shared::ui::foundation::tag::Tag;
 use crate::shared::ui::widgets::{Button, Chip};
 
 use super::{LocalPage, Service};

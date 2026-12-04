@@ -3,7 +3,7 @@
 use iot_core::ui::panel::TOUCH_MIN;
 use iot_core::ui::{NodeId, Style, TextAlign, Ui, Widget};
 
-use crate::shared::ui::theme::{CORNER, Theme};
+use crate::shared::ui::foundation::theme::{CORNER, Theme};
 
 #[derive(Clone, Copy, Debug)]
 pub struct FilterChips<'a> {

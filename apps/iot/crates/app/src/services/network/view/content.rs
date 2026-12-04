@@ -7,6 +7,7 @@ use crate::services::network::view::text::{
 };
 use crate::shared::intent::{Key, MAX_CANDIDATES};
 use crate::shared::model::{Entry, NetworkView};
+use crate::shared::ui::draw;
 use iot_core::drivers::network::{ApList, LinkStatus};
 use iot_core::geometry::ControlRect;
 use iot_core::provision::{MAC_TEXT_BYTES, mac_text};
@@ -158,14 +159,14 @@ fn draw_keyboard(canvas: &mut Canvas<'_>, entry: Entry, revealed: bool) {
 
 fn draw_key(canvas: &mut Canvas<'_>, rect: ControlRect, face: &[u8], mark: Mark, run: &[u8]) {
     let run = if run == face { b"".as_slice() } else { run };
-    super::draw_frame(canvas, rect);
+    draw::frame(canvas, rect);
 
     let lines = usize::from(!run.is_empty());
     let block = (lines + 1) * LINE + lines * KEY_LINE_GAP;
     let face_top = rect.y + rect.h.saturating_sub(block) / 2;
-    let face_left = super::text_left(canvas, rect, face);
+    let face_left = draw::text_left(canvas, rect, face);
     if mark == Mark::Face {
-        super::draw_marked(canvas, face, face_left, face_top);
+        draw::marked(canvas, face, face_left, face_top);
     } else {
         canvas.draw_text(face, face_left, face_top);
     }
@@ -173,11 +174,11 @@ fn draw_key(canvas: &mut Canvas<'_>, rect: ControlRect, face: &[u8], mark: Mark,
         return;
     }
     let run_top = face_top + LINE + KEY_LINE_GAP;
-    let run_left = super::text_left(canvas, rect, run);
+    let run_left = draw::text_left(canvas, rect, run);
     canvas.draw_text(run, run_left, run_top);
     if let Mark::Candidate(index) = mark {
         let at = run_left + index * GLYPH;
-        super::draw_marked(canvas, &run[index..=index], at, run_top);
+        draw::marked(canvas, &run[index..=index], at, run_top);
     }
 }
 

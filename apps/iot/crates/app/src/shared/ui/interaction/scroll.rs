@@ -6,7 +6,7 @@ use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
 use iot_core::ui::{Layout, Rect, ScrollId, ScrollInfo, Ui};
 
 use crate::shared::intent::{GestureIntent, InputIntent};
-use crate::shared::ui::pointer::MAX_LEASES;
+use crate::shared::ui::interaction::pointer::MAX_LEASES;
 
 /// A scroll frame blits the pixels already in the buffer and ships only the exposed strips,
 /// so it fits the frame loop's 20 ms cadence; the shared 40 ms floor made a drag update once

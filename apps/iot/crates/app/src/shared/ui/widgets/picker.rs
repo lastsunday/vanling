@@ -14,11 +14,11 @@ use super::wheel::{self, Columns, Grab, WheelViewData};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::GestureIntent;
 use crate::shared::model::{TimeOfDay, days_in_month};
-use crate::shared::ui::controller::{Controller, EventResult};
-use crate::shared::ui::input::at_ms;
-use crate::shared::ui::role;
-use crate::shared::ui::tag::Slot;
-use crate::shared::ui::theme::Theme;
+use crate::shared::ui::foundation::role;
+use crate::shared::ui::foundation::tag::Slot;
+use crate::shared::ui::foundation::theme::Theme;
+use crate::shared::ui::interaction::controller::{Controller, EventResult};
+use crate::shared::ui::interaction::input::at_ms;
 
 pub const MARGIN: i32 = 8;
 pub const MAX_W: i32 = 360;

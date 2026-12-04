@@ -617,7 +617,7 @@ fn a_page_reads_its_theme_through_the_furniture() {
 /// is the one answer, and no page may bring back a `modal` flag or an `overlay()` hook.
 #[test]
 fn a_float_is_ordered_by_its_z_index() {
-    let source = std::fs::read_to_string(app_src().join("shared/ui/role.rs"))
+    let source = std::fs::read_to_string(app_src().join("shared/ui/foundation/role.rs"))
         .expect("the gesture roles are readable");
     assert!(
         !without_comments(&source).contains("fn overlay("),
@@ -681,7 +681,7 @@ fn the_board_reports_contacts_and_the_product_names_gestures() {
         !without_comments(&without_tests(&core)).contains("struct TouchGestures"),
         "the recognizer is back in core; it belongs to the product"
     );
-    let recognize = std::fs::read_to_string(app_src().join("shared/ui/recognize.rs"))
+    let recognize = std::fs::read_to_string(app_src().join("shared/ui/interaction/recognize.rs"))
         .expect("the recognizer is readable");
     assert!(
         without_comments(&without_tests(&recognize)).contains("pub struct TouchGestures"),
@@ -785,8 +785,12 @@ fn a_hosted_page_takes_its_boxes_from_the_intent() {
 #[test]
 fn a_controller_reads_no_page_state() {
     let mut files = shipping_sources(&app_src().join("shared/ui/widgets"));
-    files.extend(shipping_source(app_src().join("shared/ui/keyboard.rs")));
-    files.extend(shipping_source(app_src().join("shared/ui/controller.rs")));
+    files.extend(shipping_source(
+        app_src().join("shared/ui/widgets/keyboard.rs"),
+    ));
+    files.extend(shipping_source(
+        app_src().join("shared/ui/interaction/controller.rs"),
+    ));
     for (path, text) in files {
         if !text.contains("impl Controller for") && !text.contains("pub trait Controller") {
             continue;

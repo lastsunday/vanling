@@ -17,7 +17,7 @@ use crate::services::descriptor;
 use crate::shared::model::{GlassBreath, GlowPattern, LightState};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::FrameSnapshot;
-use crate::shared::ui::theme::Theme;
+use crate::shared::ui::foundation::theme::Theme;
 use iot_core::demand::{DemandKey, Mode};
 use iot_core::drivers::camera::FrameSource;
 use iot_core::drivers::surface::{ScreenPainter, ScreenSurface};

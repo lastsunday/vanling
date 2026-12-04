@@ -6,10 +6,10 @@ use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::Hit;
 
 use crate::shared::intent::{GestureIntent, InputIntent};
-use crate::shared::ui::input::{id, tap};
-use crate::shared::ui::keyboard;
-use crate::shared::ui::role;
-use crate::shared::ui::target::Target;
+use crate::shared::ui::foundation::role;
+use crate::shared::ui::interaction::input::{id, tap};
+use crate::shared::ui::interaction::target::Target;
+use crate::shared::ui::widgets::keyboard;
 use crate::shared::ui::widgets::{
     calendar, carousel, chart, color_picker, dialog, dots, heatmap, keypad, pager, picker,
     popup_menu, rating, reorderable_list, sheet, table, timeline, tree_view, wheel,
@@ -21,7 +21,7 @@ pub fn claim(op: &InputIntent, target: &Target) -> Option<GestureIntent> {
     if let Some(hit) = target.held() {
         return resolve(hit, &op.event);
     }
-    let (x, y) = crate::shared::ui::target::point(&op.event)?;
+    let (x, y) = crate::shared::ui::interaction::target::point(&op.event)?;
     for hit in target.path(x, y) {
         if hit.tag == 0 {
             if hit.z_index > 0 {
@@ -80,8 +80,8 @@ fn resolve(hit: Hit, event: &InputEvent) -> Option<GestureIntent> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shared::ui::role;
-    use crate::shared::ui::target::Target;
+    use crate::shared::ui::foundation::role;
+    use crate::shared::ui::interaction::target::Target;
     use iot_core::ui::{Rect, Style, Ui};
 
     fn frame(style: Style) -> iot_core::ui::Layout {

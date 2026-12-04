@@ -3,9 +3,9 @@
 use iot_core::ui::panel::ROW_PITCH;
 use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
 
-use crate::shared::ui::slot::Slot;
-use crate::shared::ui::state::State;
-use crate::shared::ui::theme::Theme;
+use crate::shared::ui::foundation::slot::Slot;
+use crate::shared::ui::foundation::state::State;
+use crate::shared::ui::foundation::theme::Theme;
 
 use super::paint;
 
@@ -17,6 +17,8 @@ pub struct ListTile<'a> {
     pub trailing: Slot<'a>,
     pub state: State,
     pub dense: bool,
+    pub height: i16,
+    pub divider: bool,
     pub width: i16,
     pub tag: u16,
 }
@@ -30,6 +32,8 @@ impl<'a> ListTile<'a> {
             trailing: Slot::None,
             state: State::NONE,
             dense: false,
+            height: 0,
+            divider: false,
             width: 0,
             tag: 0,
         }
@@ -70,8 +74,20 @@ impl<'a> ListTile<'a> {
         self
     }
 
-    pub const fn height(self) -> i32 {
-        if self.dense {
+    pub const fn height(mut self, height: i16) -> Self {
+        self.height = height;
+        self
+    }
+
+    pub const fn divider(mut self, divider: bool) -> Self {
+        self.divider = divider;
+        self
+    }
+
+    pub const fn box_height(self) -> i32 {
+        if self.height > 0 {
+            self.height as i32
+        } else if self.dense {
             ROW_PITCH as i32
         } else {
             2 * ROW_PITCH as i32
@@ -111,13 +127,22 @@ impl<'a> ListTile<'a> {
             self.trailing
                 .draw(canvas, rect.right() - 4 - width, rect.y + 2, theme);
         }
+        if self.divider {
+            canvas.set_color(Some(theme.muted));
+            canvas.draw_line(
+                rect.x as isize,
+                rect.bottom() as isize,
+                rect.right() as isize,
+                rect.bottom() as isize,
+            );
+        }
         canvas.set_color(None);
     }
 }
 
 impl Widget for ListTile<'static> {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
-        let mut style = Style::new().height(self.height() as i16).tag(self.tag);
+        let mut style = Style::new().height(self.box_height() as i16).tag(self.tag);
         if self.width > 0 {
             style = style.width(self.width);
         }

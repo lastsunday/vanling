@@ -11,6 +11,7 @@ use crate::services::network::view::text::{
     joining_body,
 };
 use crate::shared::model::{NetworkView, SetupWait};
+use crate::shared::ui::draw;
 use iot_core::drivers::network::{AccessPoint, LinkStatus};
 use iot_core::ui::Canvas;
 use iot_core::ui::Rect;
@@ -68,7 +69,7 @@ impl<'a> Dialog<'a> {
             return;
         };
         for (choice, label) in [(DialogChoice::Keep, keep), (DialogChoice::Act, act)] {
-            super::draw_cell(canvas, dialog_answer_box(choice), label);
+            draw::cell(canvas, dialog_answer_box(choice), label);
         }
     }
 }

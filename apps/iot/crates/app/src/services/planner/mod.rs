@@ -11,9 +11,9 @@ use crate::shared::intent::BusinessIntent;
 use crate::shared::model::{DeviceState, MonthDay, TimeOfDay};
 use crate::shared::page::{self, CONTENT_W, OVERLAY};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, PlannerSnapshot};
-use crate::shared::ui::controller::Controller;
-use crate::shared::ui::fmt;
-use crate::shared::ui::tag::Tag;
+use crate::shared::ui::foundation::fmt;
+use crate::shared::ui::foundation::tag::Tag;
+use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::widgets::picker;
 use crate::shared::ui::widgets::{
     Button, Picker, calendar, color_picker, rating, time_picker, wheel,

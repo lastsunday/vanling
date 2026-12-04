@@ -11,7 +11,7 @@ use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{FeedbackSnapshot, FrameSnapshot, PageSnapshot};
-use crate::shared::ui::tag::Tag;
+use crate::shared::ui::foundation::tag::Tag;
 use crate::shared::ui::widgets::{Banner, Button, LoadingOverlay, Skeleton, Toast};
 
 use super::{LocalPage, Service};

@@ -6,11 +6,11 @@ use iot_core::light::{Rgb, hsv_to_rgb};
 use iot_core::ui::{Canvas, Color, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
-use crate::shared::ui::controller::{Controller, EventResult};
-use crate::shared::ui::grip::Grip;
-use crate::shared::ui::role;
-use crate::shared::ui::tag::Slot;
-use crate::shared::ui::theme::Theme;
+use crate::shared::ui::foundation::role;
+use crate::shared::ui::foundation::tag::Slot;
+use crate::shared::ui::foundation::theme::Theme;
+use crate::shared::ui::interaction::controller::{Controller, EventResult};
+use crate::shared::ui::interaction::grip::Grip;
 
 use super::paint_state;
 

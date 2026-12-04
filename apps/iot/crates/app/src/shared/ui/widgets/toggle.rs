@@ -2,8 +2,8 @@
 
 use iot_core::ui::{NodeId, Style, Ui, Widget};
 
-use crate::shared::ui::state::State;
-use crate::shared::ui::theme::Theme;
+use crate::shared::ui::foundation::state::State;
+use crate::shared::ui::foundation::theme::Theme;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Switch {

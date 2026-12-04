@@ -1,19 +1,7 @@
-//! The widget vocabulary: interaction state, hit regions, and one file per component.
+//! The widget vocabulary: components, page furniture, drawing primitives, and the input path.
 
-pub mod controller;
-pub mod feed;
-pub mod fmt;
-pub mod grip;
-pub mod input;
-pub mod keyboard;
-pub mod overlay;
-pub mod pointer;
-pub mod recognize;
-pub mod role;
-pub mod scroll;
-pub mod slot;
-pub mod state;
-pub mod tag;
-pub mod target;
-pub mod theme;
+pub mod draw;
+pub mod foundation;
+pub mod interaction;
+pub mod layout;
 pub mod widgets;

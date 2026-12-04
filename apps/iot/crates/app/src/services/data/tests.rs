@@ -4,7 +4,7 @@ use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::page::OVERLAY;
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
-use crate::shared::ui::scroll::LINE_PX as SCROLL_LINE;
+use crate::shared::ui::interaction::scroll::LINE_PX as SCROLL_LINE;
 use crate::shared::ui::widgets::REVEAL_MAX;
 use crate::shared::ui::widgets::SheetEdge;
 use alloc::vec::Vec;

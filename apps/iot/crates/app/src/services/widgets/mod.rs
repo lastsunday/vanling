@@ -11,13 +11,13 @@ use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, WidgetsSnapshot};
-use crate::shared::ui::controller::Controller;
-use crate::shared::ui::keyboard;
-use crate::shared::ui::keyboard::FIELD_BYTES;
-use crate::shared::ui::slot::Slot;
-use crate::shared::ui::state::State;
-use crate::shared::ui::tag::Tag;
-use crate::shared::ui::theme::ButtonKind;
+use crate::shared::ui::foundation::slot::Slot;
+use crate::shared::ui::foundation::state::State;
+use crate::shared::ui::foundation::tag::Tag;
+use crate::shared::ui::foundation::theme::ButtonKind;
+use crate::shared::ui::interaction::controller::Controller;
+use crate::shared::ui::widgets::keyboard;
+use crate::shared::ui::widgets::keyboard::FIELD_BYTES;
 use crate::shared::ui::widgets::{
     Avatar, Badge, Button, Checkbox, Chip, IconButton, Indicator, ListTile, ProgressBar, Radio,
     Select, Slider, Spinner, Switch, TextField, Tone, Tooltip, Variant, slider,

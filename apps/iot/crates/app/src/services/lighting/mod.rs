@@ -16,10 +16,10 @@ use crate::shared::model::{
 };
 use crate::shared::page;
 use crate::shared::snapshot::FrameSnapshot;
-use crate::shared::ui::grip::Grip;
-use crate::shared::ui::state::State;
-use crate::shared::ui::tag::Tag;
-use crate::shared::ui::theme::Theme;
+use crate::shared::ui::foundation::state::State;
+use crate::shared::ui::foundation::tag::Tag;
+use crate::shared::ui::foundation::theme::Theme;
+use crate::shared::ui::interaction::grip::Grip;
 use crate::shared::ui::widgets::Slider;
 use crate::shared::ui::widgets::segmented::Segmented;
 

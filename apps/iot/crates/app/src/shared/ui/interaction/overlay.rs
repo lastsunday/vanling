@@ -2,7 +2,7 @@
 //! closes it. The page keeps the picked value.
 
 use crate::shared::intent::GestureIntent;
-use crate::shared::ui::controller::{Controller, EventResult};
+use crate::shared::ui::interaction::controller::{Controller, EventResult};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct State {

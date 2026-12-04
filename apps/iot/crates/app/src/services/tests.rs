@@ -59,7 +59,7 @@ fn render_snapshot(snapshot: &FrameSnapshot, debug: bool) -> Vec<u8> {
     let mut frame = vec![0u8; WIDTH * HEIGHT * 2];
     // The device fills the ground before painting; a light page is paper, not a black frame.
     let ground = descriptor(page).ground().unwrap_or_else(|| {
-        crate::shared::ui::theme::Theme::of(snapshot.theme)
+        crate::shared::ui::foundation::theme::Theme::of(snapshot.theme)
             .ground
             .rgb888()
     });
@@ -131,8 +131,8 @@ const GOLDEN: [(&str, bool, u32); 38] = [
     ("planner", true, 0x3371ef3a),
     ("records", false, 0x9bb09446),
     ("records", true, 0x70f223f6),
-    ("list", false, 0x52deda55),
-    ("list", true, 0x37e43005),
+    ("list", false, 0x2330cfe0),
+    ("list", true, 0xb6a03d90),
     ("lighting", false, 0x2c929a49),
     ("lighting", true, 0x3375f881),
 ];

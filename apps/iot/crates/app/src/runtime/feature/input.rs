@@ -3,7 +3,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::shared::intent::{BusinessIntent, Intent, NavigationIntent, recognize};
-use crate::shared::ui::recognize::TouchGestures;
+use crate::shared::ui::interaction::recognize::TouchGestures;
 use crate::state::PageId;
 use core::sync::atomic::{AtomicU32, Ordering};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;

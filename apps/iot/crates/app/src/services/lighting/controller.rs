@@ -5,8 +5,8 @@ use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::Layout;
 
 use crate::shared::intent::{BusinessIntent, InputIntent, LightingControl, LightingIntent};
-use crate::shared::ui::grip::Grip;
-use crate::shared::ui::tag::Tag;
+use crate::shared::ui::foundation::tag::Tag;
+use crate::shared::ui::interaction::grip::Grip;
 use crate::shared::ui::widgets::slider::pct_at;
 
 /// The press, slide, tap or let-go a gesture asks for; a finger that holds no control asks for

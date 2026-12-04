@@ -4,9 +4,12 @@ use iot_core::ui::panel::TOUCH_MIN;
 use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
-use crate::shared::ui::controller::{Controller, EventResult};
-use crate::shared::ui::theme::Theme;
+use crate::shared::ui::foundation::slot::Slot;
+use crate::shared::ui::foundation::state::State;
+use crate::shared::ui::foundation::theme::Theme;
+use crate::shared::ui::interaction::controller::{Controller, EventResult};
 
+use super::ListTile;
 use super::paint;
 
 /// How wide the action band can be uncovered, in px.
@@ -73,12 +76,18 @@ impl Widget for SwipeRow<'static> {
         }
         paint(ui, style, move |canvas, rect, theme| {
             SwipeAction {
-                title: self.title,
-                detail: self.detail,
-                mark: self.mark,
-                selected: self.selected,
+                tile: ListTile::new(self.title)
+                    .subtitle(self.detail)
+                    .leading(Slot::Glyph(self.mark))
+                    .state(if self.selected {
+                        State::SELECTED
+                    } else {
+                        State::NONE
+                    })
+                    .height(TOUCH_MIN as i16),
+                action: self.action,
             }
-            .draw(canvas, rect, self.reveal, self.action, theme);
+            .draw(canvas, rect, self.reveal, theme);
         })
     }
 }
@@ -167,21 +176,12 @@ impl Controller for Reveal {
 
 #[derive(Clone, Copy, Debug)]
 pub struct SwipeAction<'a> {
-    pub title: &'a [u8],
-    pub detail: &'a [u8],
-    pub mark: char,
-    pub selected: bool,
+    pub tile: ListTile<'a>,
+    pub action: &'a [u8],
 }
 
 impl SwipeAction<'_> {
-    pub fn draw(
-        self,
-        canvas: &mut Canvas<'_>,
-        rect: Rect,
-        reveal: i16,
-        action: &[u8],
-        theme: &Theme,
-    ) {
+    pub fn draw(self, canvas: &mut Canvas<'_>, rect: Rect, reveal: i16, theme: &Theme) {
         let reveal = reveal.clamp(0, REVEAL_MAX).min(rect.w.max(0) as i16);
         let shift = i32::from(reveal);
         if reveal > 0 {
@@ -189,40 +189,27 @@ impl SwipeAction<'_> {
             canvas.set_color(Some(theme.danger));
             canvas.fill_rect(band);
             canvas.set_color(Some(theme.on_accent));
-            let width = canvas.measure(action) as i32;
+            let width = canvas.measure(self.action) as i32;
             canvas.draw_text(
-                action,
+                self.action,
                 (band.x + (band.w - width) / 2).max(0) as usize,
                 (band.y + (band.h - 12) / 2).max(0) as usize,
             );
         }
         canvas.push_clip(Rect::new(rect.x, rect.y, rect.w - shift, rect.h));
-        if self.selected {
-            canvas.set_color(Some(theme.selection));
-            canvas.fill_rect(rect);
-        }
-        let left = rect.x - shift + 6;
-        canvas.set_color(Some(theme.accent));
-        canvas.draw_char(self.mark, left as isize, (rect.y + 10).max(0) as usize);
-        canvas.set_color(Some(theme.foreground));
-        canvas.draw_text(
-            self.title,
-            (left + 12).max(0) as usize,
-            rect.y.max(0) as usize,
+        self.tile.draw(
+            canvas,
+            Rect::new(rect.x - shift, rect.y, rect.w - shift, rect.h),
+            theme,
         );
         canvas.set_color(Some(theme.muted));
-        canvas.draw_text(
-            self.detail,
-            (left + 12).max(0) as usize,
-            (rect.y + 14).max(0) as usize,
-        );
         canvas.draw_line(
             rect.x as isize,
             rect.bottom() as isize,
             rect.right() as isize,
             rect.bottom() as isize,
         );
-        canvas.pop_clip();
         canvas.set_color(None);
+        canvas.pop_clip();
     }
 }

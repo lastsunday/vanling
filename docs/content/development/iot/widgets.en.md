@@ -59,11 +59,12 @@ Two hard rules for widgets: one instance stays within five nodes; `Theme` keeps 
 | --- | --- |
 | `core::ui::widget` | The `Widget` trait and `Ui::add`; general vocabulary, knows no page |
 | `app::shared::i18n` | `Lang`, `Msg` and the fixed words; words only, no pixels |
-| `app::shared::ui::state` | The `State` bitset |
-| `app::shared::ui::theme` | `Theme::PANEL` / `Theme::LIGHT` and button/field style resolution |
-| `app::shared::ui::slot` | The `Slot` enum, replacing `Widget?` |
-| `app::shared::ui::widgets` | Concrete widgets, one file each |
-| `app::shared::page` | Page furniture: margins, line rhythm, title, scrolling body, reading row |
+| `app::shared::ui::foundation` | The `State` bitset, `Theme`, `Slot`, roles and tags; declares no nodes |
+| `app::shared::ui::layout` | Containers and page furniture: `body`, `title`, `caption`, `section`, `reading`, `band` |
+| `app::shared::ui::widgets` | Every reusable component, flat, one file each |
+| `app::shared::ui::draw` | Framed boxes and centred text shared by self-painted canvases |
+| `app::shared::ui::interaction` | Controllers, scrolling, pointers and gesture recognition; paints no pixels |
+| `app::shared::page` | The frame-aware page skeleton: `scroller`, `typing`, `theme`, `scaffold` |
 | `app::shared::surface` | `Panel`: lays a declaration out into boxes and paints them |
 | `services/<page>` | Composes widgets and binds intents |
 
@@ -87,7 +88,7 @@ This mirrors Flutter's `WidgetState` without `hovered` (there is no mouse). Widg
 
 The state layer is a translucent overlay: `Color::rgba(..., 0x40)` goes through `Canvas` as source-over, with no theme engine.
 
-There is no two-way binding (Slint/QML's `<=>`). Flutter's `TextEditingController` is also a controller plus a rebuild, not a binding; here the snapshot is `Copy` and `view` is pure, so listeners would turn "repaint follows the snapshot diff" into "whoever notifies repaints". Editing state uses controllers instead: `ui::scroll::ScrollState`, `ui::keyboard::{Text, Field}` and `widgets::{PagerState, CarouselState, ReorderState, Reveal, slider::SliderState, keypad::KeypadState}`; the `widgets` entries all implement `Controller`, so a page's `controllers()` takes them directly.
+There is no two-way binding (Slint/QML's `<=>`). Flutter's `TextEditingController` is also a controller plus a rebuild, not a binding; here the snapshot is `Copy` and `view` is pure, so listeners would turn "repaint follows the snapshot diff" into "whoever notifies repaints". Editing state uses controllers instead: `interaction::scroll::ScrollState`, `widgets::keyboard::{Text, Field}` and `widgets::{PagerState, CarouselState, ReorderState, Reveal, slider::SliderState, keypad::KeypadState}`; the `widgets` entries all implement `Controller`, so a page's `controllers()` takes them directly.
 
 ## Theme and palette
 
@@ -188,12 +189,12 @@ Built and living in `shared/ui/widgets`:
 | `Checkbox` | W | 2–3 | Box + tick |
 | `Radio` | W | 2–3 | Circle + dot |
 | `Slider` | W | 3 | Track + knob; the page supplies the value |
-| `TextField` | W | 2 | Value + caret; once focused the page hands over to `ui::keyboard` |
+| `TextField` | W | 2 | Value + caret; once focused the page hands over to `widgets::keyboard` |
 | `Select` | W | 2 | Value + arrow |
 | `Tooltip` | W | 2 | Anchor + floating line |
 | `Avatar` | W | 1 | Initial or short mark on a round fill |
 | `ListTile` | C | 0 | List row: four text runs + selected fill |
-| `Scrollbar` | C | 0 | Existing `ui::scroll` |
+| `Scrollbar` | C | 0 | Existing `interaction::scroll` |
 | `Image` | C | 0 | Camera frames and RGB565 assets through a self-painted leaf |
 
 `Text` / `RichText` need no wrapper: `ui.text` and `ui.span` are the vocabulary.
@@ -238,7 +239,7 @@ The nine `SectionUi` demo pages (`Advanced` / `Planner` / `Records` / `Feedback`
 
 The `Widgets` page keeps its interactive values in the page itself (`WidgetsSnapshot`): buttons and chips latch selected, switch / checkbox / radio toggle, the slider takes a tap or a drag, the select cycles, the icon button starts and stops the spinner, and the list tile selects; `Badge` shows the switch, `ProgressBar` follows the slider, and `Divider` separates the five sections. Section captions name the action rather than the noun (`TAP TO LATCH`, `PICK OR TOGGLE`, `DRAG AND TYPE`, `LIVE STATE`, `ROW`). The `LIVE STATE` row is the spinner, the avatar with a numbered `Indicator`, the icon button and the three `Badge` variants, with `SPINNER AVATAR ICON BADGE` beneath it because the shapes do not identify themselves. The badges read `ON` / `OFF` with the switch, and `Filled` / `Light` / `Outline` are three papers for the same `Tone`. The field prints `WidgetsSnapshot::text` and only falls back to `VALUE` while empty; the row's subtitle is `SUBTITLE`, describing the row's parts rather than an action. A control's root node carries `WidgetsAction::tag()`; the same enum supplies `ALL` and `from_tag` (it now lives in `services/widgets`, used only by this page), and an exhaustive `match` means a control without a handler does not compile. `every_action_is_drawn_once` keeps the view and the vocabulary in step. The framework publishes tags and rectangles as a `Layout`, and the page resolves a tap through `layout.at`. The layout stays put across languages and values, pinned by `the_tags_stay_put_across_languages_and_values`. One declaration still has to fit the 64-node / 2048-byte budget in `the_whole_page_fits_one_declaration`.
 
-A focused `TextField` replaces the page with a 4×4 keyboard (`ui::keyboard`, a Canvas with 0 nodes): `Text` holds 24 bytes, the multi-tap cycle and the shift/layer state, and `OK` puts the gallery back. The grid, its drawing and its hit test all read one `CELLS` table. Four layers rotate (letters / digits / symbols / more) and together type every printable ASCII byte `0x20..=0x7E`: the letter layer carries both cases and the space, the symbol layer holds `. , : ; ? ! - _ @ #`, and the more layer fills in the remaining 22 punctuation marks; each layer key's face names the next layer (`12` / `#` / `&` / `ab`).
+A focused `TextField` replaces the page with a 4×4 keyboard (`widgets::keyboard`, a Canvas with 0 nodes): `Text` holds 24 bytes, the multi-tap cycle and the shift/layer state, and `OK` puts the gallery back. The grid, its drawing and its hit test all read one `CELLS` table. Four layers rotate (letters / digits / symbols / more) and together type every printable ASCII byte `0x20..=0x7E`: the letter layer carries both cases and the space, the symbol layer holds `. , : ; ? ! - _ @ #`, and the more layer fills in the remaining 22 punctuation marks; each layer key's face names the next layer (`12` / `#` / `&` / `ab`).
 
 ## Advanced widgets
 
@@ -300,7 +301,7 @@ A page does not name repaint rectangles: after layout the framework derives the 
 
 | Widget | Shape | Notes |
 | --- | --- | --- |
-| `SearchField` | W | Magnifier cell plus value/placeholder; a tap hands the page to `ui::keyboard` |
+| `SearchField` | W | Magnifier cell plus value/placeholder; a tap hands the page to `widgets::keyboard` |
 | `FilterChips` | W | Three multi-select chips; the selection is a bit set |
 | `FormField` | W | Label, value and hint; `State::ERROR` draws the error edge |
 | `NumberField` | W | A value with minus/plus 44 px hit areas |
@@ -353,21 +354,21 @@ The test is whether there is an action: decorative widgets carry no tag and do n
 - The date and time widgets read no panel constant and hard-code no 306 / 42 / 32: `Wheel` takes `rect.h / 28`, clamps to an odd 3~7 visible rows and caps the row height at 44; `MonthGrid` takes `(rect.w − 6×1) / 7` and `(rect.h − 12) / 6`, both capped at 48; the `Picker` card is `min(rect − 2×8, 360×480)` and centred. Four sizes — 320×228, 480×320, 800×600 and 240×180 — each have a test.
 - The parent chooses the shape by `fits`: `MonthGrid::fits` needs 28 px cells, and the 320×228 dialog body is only 140 px, so `DatePicker::kind` picks the three wheels; only 480×320 and up get the grid. A small screen never squeezes the grid to 21 px.
 
-## Feed
+## List
 
-`shared/ui/feed.rs` is one component for three jobs: a list, pull-to-refresh and load-more. Both edge gestures act on one scroll region, and two components would duplicate the offset and the drag state.
+`shared/ui/widgets/list.rs` is one component for three jobs: a list, pull-to-refresh and load-more. Both edge gestures act on one scroll region, and two components would duplicate the offset and the drag state.
 
 | Item | Contract |
 | --- | --- |
-| Rows | `ROW_H` starts at `TOUCH_MIN`; a `Source` supplies rows, and painting declares no nodes |
+| Rows | `ROW_H` starts at `TOUCH_MIN`; a `ListSource` supplies rows, and `SwipeAction` paints only the action band, leaving the row to `ListTile` |
 | Content | `content(rows) = rows * ROW_H + FOOTER_H`; the footer always stays inside, so `max` does not jump |
 | Pull | The top edge overscrolls only when `ScrollConfig.pull > 0`; a release past `PULL_MIN = 28 px` refreshes |
 | Load | A release within `LOAD_AHEAD = 24 px` of the end asks for the next page, once per row count |
 | Footer | `More::{Idle, Running, End, Failed}`; a failed page may be asked again |
 | Answer | The page calls `loaded(rows, end)` when its data returns, or `failed()` |
-| Delete | The page owns the band a left slide uncovers; `Feed` only takes `reveal: Option<(row, px)>` |
+| Delete | The page owns the band a left slide uncovers; `ListState` only takes `reveal: Option<(row, px)>` |
 
-`Feed` owns no data: `FeedView` takes a `Source`, `Words`, the offset, the pull and the two edge states, and `draw` paints the visible rows and the footer in one pass. `asked_at` records the row count of the last request, so the same count is never asked twice; `reset()` clears the drag, the edges and that record.
+`ListState` owns no data: `ListViewData` takes a `ListSource`, `ListWords`, the offset, the pull and the two edge states, and `draw` paints the visible rows and the footer in one pass. `asked_at` records the row count of the last request, so the same count is never asked twice; `reset()` clears the drag, the edges and that record.
 
 The `List` page is the demo: 34 rows over pages of 8, with 600 ms of fake work per edge. A pull resets to the first page, loading appends pages until `End`, a left slide then a tap on the band deletes the row, and a tap on the row itself selects it. With no rows the list shows `EMPTY` centred, and the pull indicator floats at the top.
 
@@ -446,9 +447,9 @@ for (band, index) in list_window(top, rows, total).enumerate() {
 
 `on_input` caches no geometry: once `Ui` has laid out a frame, the framework collects every tagged node into `ui::layout::Layout` — one `Hit { tag, slide, z_index, rect, interaction }` per hit — and hands it to the page with the input. `on_input(op, state, layout)` reads `layout.hit(x, y)` for the topmost hit (`at` for the tag alone, `slides` for the sideways-drag capability), `layout.rect(tag)` for the rectangle the page itself painted, and `layout.scroll(area)` for a scroll box; the rectangles already have the scroll offset applied, so a hit test adds none. A hit is the **topmost** box: later declarations cover earlier ones, so `hit`, `at` and `rect` search back to front, matching draw order. Whatever a scroll box clips away takes no part in a hit: `hit` asks not only the box's rectangle but the part of it inside the region that clips it, so a control scrolled under the header or off the panel never catches a finger, while `rect` still reports the whole box, which is what a slider or a menu anchor needs. `Layout` carries a page stamp: when it does not match `state.page()` the framework supplies `Layout::EMPTY`, so the previous page's rectangles never answer this page's tap.
 
-At the input boundary the framework wraps the `Layout` in `shared::ui::target::Target`: `Press` / `Tap` carry a point, so `Target::path(x, y)` yields the whole hit chain under it in stacking order; `Drag` / `Swipe` carry only a finger. A held finger's landing spot is recorded by `Pointers`: `Services::on_input` reads `Pointers::tag` before `observe` takes the lease, and `Target::with_held` sends later events back to the same control, so no page pairs them itself.
+At the input boundary the framework wraps the `Layout` in `shared::ui::interaction::target::Target`: `Press` / `Tap` carry a point, so `Target::path(x, y)` yields the whole hit chain under it in stacking order; `Drag` / `Swipe` carry only a finger. A held finger's landing spot is recorded by `Pointers`: `Services::on_input` reads `Pointers::tag` before `observe` takes the lease, and `Target::with_held` sends later events back to the same control, so no page pairs them itself.
 
-A control writes its role where it is declared: `wheel::HourWheel` and `color_picker::Swatch` in their own `build`, `picker::PickerViewData::declare` in its own declaration, each calling `.interact(role, a, b)`; a page's self-painted canvases (table, chart, tree, timeline, heatmap, pager, dots, carousel) mark a role in the `view` declaration too. `claim` in `services/gesture.rs` walks `Target::path`, takes the first tagged hit and turns it by role — `day_at` / `star_at` / `row_at` become a `Tap`'s `value`, while the box and coordinates go into `Wheel` / `WheelEnd` / `Point`; `GestureIntent` carries `rect`/`tag` itself, so neither the page nor a controller measures a box in advance. A role is an opaque number: the constants live in `shared/ui/role.rs` and only `services/gesture.rs` reads their meaning. An untagged high-z node is a backdrop, and `claim` answers `None` when it reaches one.
+A control writes its role where it is declared: `wheel::HourWheel` and `color_picker::Swatch` in their own `build`, `picker::PickerViewData::declare` in its own declaration, each calling `.interact(role, a, b)`; a page's self-painted canvases (table, chart, tree, timeline, heatmap, pager, dots, carousel) mark a role in the `view` declaration too. `claim` in `services/gesture.rs` walks `Target::path`, takes the first tagged hit and turns it by role — `day_at` / `star_at` / `row_at` become a `Tap`'s `value`, while the box and coordinates go into `Wheel` / `WheelEnd` / `Point`; `GestureIntent` carries `rect`/`tag` itself, so neither the page nor a controller measures a box in advance. A role is an opaque number: the constants live in `shared/ui/foundation/role.rs` and only `services/gesture.rs` reads their meaning. An untagged high-z node is a backdrop, and `claim` answers `None` when it reaches one.
 
 A box the page needs inside `apply` (the scroll host, a slider track, a pager strip, a list, a menu anchor) is no longer measured every frame: the scroll host still takes its `Scroll` rectangle in `LocalPage::remeasure`, while every other control's box arrives with the `GestureIntent`; `apply` never touches the `Layout`, which `apply_never_reads_the_layout` pins, and a value read off the picture (a slider's travel as `pct`) goes straight into the intent, so no coordinate reaches `apply`. `PAINTS = 8` is the self-painted leaves per page and `MAX_TAGS = 24` the tags one frame can report (the menu's twenty-one buttons and chips are the widest), and `every_page_reports_all_its_tags` pins that nothing is dropped silently.
 
@@ -458,7 +459,7 @@ Tags come from two places: a page's own controls use a fieldless `#[repr(u16)] e
 
 ### `LocalPage`'s order
 
-A gesture has one path: `ScrollPage::on_target` calls `gesture::claim` for a `GestureIntent` from the hit chain, the scroll host takes its share, and the rest reaches `handle_event`. The default order has two steps: ask `controllers()` first, and any `Handled` ends the event; only a `Tap` no controller claimed reaches `on_action(tag, value, state)`, and every other gesture stops at the page. `on_action` is the page's only event entry: slides, key grids, reveal animations, overlay latches and dialog navigation belong to controllers, and only a tag that needs a page record or a business intent arrives here. Overlays share `shared/ui/overlay::State` (trigger / dismiss tag, open, anchor): the trigger's `rect.bottom()` becomes the anchor, so the page never handles a `rect`. The scroll host's `on_leave` resets the scroll, resets the controllers and then forwards to the page; a page that owns its scroll advances it in `tick`.
+A gesture has one path: `ScrollPage::on_target` calls `gesture::claim` for a `GestureIntent` from the hit chain, the scroll host takes its share, and the rest reaches `handle_event`. The default order has two steps: ask `controllers()` first, and any `Handled` ends the event; only a `Tap` no controller claimed reaches `on_action(tag, value, state)`, and every other gesture stops at the page. `on_action` is the page's only event entry: slides, key grids, reveal animations, overlay latches and dialog navigation belong to controllers, and only a tag that needs a page record or a business intent arrives here. Overlays share `shared/ui/interaction/overlay::State` (trigger / dismiss tag, open, anchor): the trigger's `rect.bottom()` becomes the anchor, so the page never handles a `rect`. The scroll host's `on_leave` resets the scroll, resets the controllers and then forwards to the page; a page that owns its scroll advances it in `tick`.
 
 - One order, written once: `claim` in `services/gesture.rs` walks `Target::path` from the top and takes the first tagged hit, turning it by the role on the node; whatever the page does not claim falls to `Scroll::feed`, and a captured finger never falls through to the scroll box, so a drag's lift is not also read as a scroll. The `GestureIntent` never leaves the page: a page implements only `on_action` and `controllers`, and the default `handle_event` turns the `Tap` the controllers left into a tag and wire value; a demo page's `apply` stays empty. An overlay opens and closes through the node's `.z_index()` and tag alone; a page lists no sources and implements no common trait.
 - Widgets: a tappable component carries `Style::tag` (plus `Style::slide()` when it takes a sideways drag), the framework publishes the geometry as a `Layout`, and `layout.hit(x, y)` yields the intent id and its capability while `layout.at(x, y)` yields the id alone.

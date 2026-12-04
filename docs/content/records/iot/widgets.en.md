@@ -40,7 +40,7 @@ The boundary tests (`module_boundaries` in `iot-tool`) pin these down: `a_page_d
 
 ## Gesture ownership
 
-A node carries its own interaction role: core's `Style::interact(role, a, b)` stores `Interaction { role, a, b }`, `Layout::path(x, y)` hands the hit chain from the topmost layer down by `(z_index, declaration order)`, and `Layout::by_tag(tag)` lets a held finger fetch its landing point back. The app's role constants are gathered in `shared/ui/role.rs`, and their meaning is unwrapped in exactly one place, `services/gesture.rs::claim`.
+A node carries its own interaction role: core's `Style::interact(role, a, b)` stores `Interaction { role, a, b }`, `Layout::path(x, y)` hands the hit chain from the topmost layer down by `(z_index, declaration order)`, and `Layout::by_tag(tag)` lets a held finger fetch its landing point back. The app's role constants are gathered in `shared/ui/foundation/role.rs`, and their meaning is unwrapped in exactly one place, `services/gesture.rs::claim`.
 
 - Walk `path` and take the first tagged hit, turn it by role into `Tap`'s `value`, or write the box and coordinates into `Wheel` / `WheelEnd` / `Point`; an untagged high-z backdrop makes `claim` answer `None` directly. A non-zero tag with `role == 0` is a plain `Tap`.
 - `Pointers` binds each finger to its landing tag; `Services::on_input` reads `Pointers::tag` first, and `Target::with_held` returns later events to the same control.

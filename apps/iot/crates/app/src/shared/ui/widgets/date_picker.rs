@@ -9,7 +9,7 @@ use super::wheel::{self, Columns, Labels, WheelState, WheelViewData};
 use super::{calendar, picker};
 use crate::shared::model::days_in_month;
 pub use crate::shared::model::{MAX_YEAR, MIN_YEAR, MonthDay};
-use crate::shared::ui::theme::Theme;
+use crate::shared::ui::foundation::theme::Theme;
 pub const COLUMNS: u8 = 3;
 pub const NAV_W: i16 = 44;
 pub const HEADER_H: i16 = 32;

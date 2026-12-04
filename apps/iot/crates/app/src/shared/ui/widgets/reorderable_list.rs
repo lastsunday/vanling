@@ -5,10 +5,10 @@ use iot_core::drivers::input::GestureEvent;
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
-use crate::shared::ui::controller::{Controller, EventResult};
-use crate::shared::ui::role;
-use crate::shared::ui::tag::Slot;
-use crate::shared::ui::theme::Theme;
+use crate::shared::ui::foundation::role;
+use crate::shared::ui::foundation::tag::Slot;
+use crate::shared::ui::foundation::theme::Theme;
+use crate::shared::ui::interaction::controller::{Controller, EventResult};
 
 use super::paint;
 

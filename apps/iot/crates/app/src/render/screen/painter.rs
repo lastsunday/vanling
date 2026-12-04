@@ -249,7 +249,7 @@ mod tests {
     use crate::services::{Services, descriptor};
     use crate::shared::route::PageId;
     use crate::shared::snapshot::{PageSnapshot, ScrollAreaViewData, ScrollFrame, TEXT_AREAS};
-    use crate::shared::ui::theme::Theme;
+    use crate::shared::ui::foundation::theme::Theme;
     use alloc::vec;
     use iot_core::light::{Rgb, rgb565};
     use iot_core::ui::Rect;

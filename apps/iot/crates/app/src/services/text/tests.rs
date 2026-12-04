@@ -2,7 +2,7 @@ use super::*;
 use crate::services::LocalPage;
 use crate::shared::route::PageId;
 use crate::shared::snapshot::ScrollFrame;
-use crate::shared::ui::scroll::{LINE_PX, STEP_LINES};
+use crate::shared::ui::interaction::scroll::{LINE_PX, STEP_LINES};
 use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
 use iot_core::ui::{Layout, MAX_NODES, Rect, TEXT_BYTES};
 
@@ -26,7 +26,7 @@ fn sample(points: &[(iot_core::drivers::input::TouchStatus, u8, u16, u16)]) -> I
 /// Feeds one raw sample and routes every folded gesture, including the ones the
 /// aggregator buffered behind the first.
 fn drive(
-    agg: &mut crate::shared::ui::recognize::TouchGestures,
+    agg: &mut crate::shared::ui::interaction::recognize::TouchGestures,
     page: &mut TextPage,
     event: InputEvent,
     now_ms: u64,
@@ -41,7 +41,7 @@ fn drive(
 
 #[test]
 fn two_fingers_land_and_scroll_both_regions_end_to_end() {
-    use crate::shared::ui::recognize::TouchGestures;
+    use crate::shared::ui::interaction::recognize::TouchGestures;
     use iot_core::drivers::input::TouchStatus;
 
     let mut page = TextPage::default();
@@ -570,7 +570,7 @@ fn a_drag_without_a_press_claims_its_region_where_it_lands() {
 
 #[test]
 fn a_press_outside_a_box_that_drags_in_still_releases_it() {
-    use crate::shared::ui::recognize::TouchGestures;
+    use crate::shared::ui::interaction::recognize::TouchGestures;
     use iot_core::drivers::input::TouchStatus;
 
     let mut page = TextPage::default();

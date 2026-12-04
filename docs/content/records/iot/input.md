@@ -85,13 +85,13 @@ raw(rx 0..240, ry 0..320)  →  fb(x, y) = (ry, 239 − rx)
 
 `services/gesture.rs` 的 `claim(op, target) -> Option<GestureIntent>` 是唯一入口：持有中的手指先归 `target.held()`，否则沿 `target.path(x, y)` 从最上层往下取第一个带 tag 的命中，按 `role` 换成 `Tap` 的 `value` 或把盒子与坐标写进 `Wheel` / `WheelEnd` / `Point`；`tag == 0` 且 `z_index > 0` 的高 z 背板直接答 `None`。`role == 0` 的非零 tag 是普通 `Tap`。
 
-- 角色常量集中在 `shared/ui/role.rs`，含义只在 `claim` 里那张 `role -> fn` 清单解开；组件自己声明 tag、角色、盒子与 painter。
+- 角色常量集中在 `shared/ui/foundation/role.rs`，含义只在 `claim` 里那张 `role -> fn` 清单解开；组件自己声明 tag、角色、盒子与 painter。
 - `Pointers` 把每根手指绑到落点 tag；`Services::on_input` 先读 `Pointers::tag`，`Target::with_held` 让后续事件回到同一控件。
 - `[测试]` `the_gesture_order_is_written_once`（`crates/tool/tests/module_boundaries.rs`）：`services/mod.rs` 的 `gesture::claim(` 恰好一次，页面不得出现 `role::` 或 `.interact(`。
 
 ## 指针租约与滚动归属
 
-`shared/ui/pointer.rs` 记录每根手指按下时的那一帧：两个槽位以 `(surface, id)` 为键，存 `Layout`。抬手、拖动、换页都按这张表回读，页面因此拿不到「滑动后恰好停在手指下」的另一行。
+`shared/ui/interaction/pointer.rs` 记录每根手指按下时的那一帧：两个槽位以 `(surface, id)` 为键，存 `Layout`。抬手、拖动、换页都按这张表回读，页面因此拿不到「滑动后恰好停在手指下」的另一行。
 
 - 换页时租约全部撤销，旧页欠下的抬手只回一次 `Gone`；未知 id 的 `Drag` 以首次出现的那一帧就地接管；第三个 id 出现时淘汰最久未见的租约（面板只有两个接触点）。
 - FT6336 没有 `InputSource::held()`，租约不靠「触点仍按下」撤销，只靠换页与第三指淘汰。

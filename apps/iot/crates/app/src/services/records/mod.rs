@@ -11,7 +11,7 @@ use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, RecordsSnapshot};
-use crate::shared::ui::controller::Controller;
+use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::widgets::{
     Heatmap, ReorderState, ReorderableList, Timeline, TimelineEntry, TreeRow, TreeView, heatmap,
     reorderable_list, timeline, tree_view,

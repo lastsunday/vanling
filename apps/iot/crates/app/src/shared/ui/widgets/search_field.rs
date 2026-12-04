@@ -2,8 +2,8 @@
 
 use iot_core::ui::{NodeId, Style, Ui, Widget};
 
-use crate::shared::ui::state::State;
-use crate::shared::ui::theme::{CORNER, Theme};
+use crate::shared::ui::foundation::state::State;
+use crate::shared::ui::foundation::theme::{CORNER, Theme};
 
 const RUN: usize = 96;
 

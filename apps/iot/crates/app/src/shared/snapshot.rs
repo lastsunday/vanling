@@ -7,8 +7,8 @@ use crate::shared::model::{
     AudioPhase, Backed, Backlight, GlassBreath, Glow, Health, MonthDay, NetworkView, TimeOfDay,
 };
 use crate::shared::route::PageId;
-use crate::shared::ui::feed;
-use crate::shared::ui::keyboard::{FIELD_BYTES, Text};
+use crate::shared::ui::widgets::keyboard::{FIELD_BYTES, Text};
+use crate::shared::ui::widgets::list;
 use crate::shared::ui::widgets::wheel::WheelViewData;
 use iot_core::demand::EffectiveDemand;
 use iot_core::drivers::input::{FingerLast, MAX_TRACKED_POINTS};
@@ -159,9 +159,9 @@ impl ScrollAreaViewData {
             rect: area.rect,
             header: Rect::default(),
             gutter: Rect::new(
-                area.rect.right() + i32::from(crate::shared::ui::scroll::BAR),
+                area.rect.right() + i32::from(crate::shared::ui::interaction::scroll::BAR),
                 area.rect.y,
-                i32::from(crate::shared::ui::scroll::BAR),
+                i32::from(crate::shared::ui::interaction::scroll::BAR),
                 area.rect.h,
             ),
             offset: area.offset,
@@ -247,7 +247,7 @@ impl Default for ScrollFrame {
 impl ScrollFrame {
     /// One page's regions, from the `Scroll` host a [`ScrollPage`](crate::services::ScrollPage)
     /// owns.
-    pub fn of<const N: usize>(scroll: &crate::shared::ui::scroll::Scroll<N>) -> Self {
+    pub fn of<const N: usize>(scroll: &crate::shared::ui::interaction::scroll::Scroll<N>) -> Self {
         let bar = scroll.config().bar;
         let views = scroll.areas().map(|area| ScrollAreaViewData::of(area, bar));
         Self::new(&views, scroll.moving())
@@ -467,10 +467,10 @@ pub struct DataSnapshot {
     pub menu_anchor: i16,
 }
 
-/// What the List page publishes: the feed's finger state and the stub data behind its rows.
+/// What the List page publishes: the list's finger state and the stub data behind its rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ListSnapshot {
-    pub feed: feed::View,
+    pub view: list::ListViewData,
     /// The stub data the painter rebuilds its rows from: the loaded prefix and the deletions.
     pub loaded: u16,
     pub removed: u64,

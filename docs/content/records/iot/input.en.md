@@ -88,13 +88,13 @@ The fix: `TrackerPoint.gap` records the number of missing samples; `gap == 0` us
 
 `claim(op, target) -> Option<GestureIntent>` in `services/gesture.rs` is the only entry point: a held finger goes to `target.held()` first, otherwise it walks `target.path(x, y)` from the top down, takes the first hit with a tag, and turns it by `role` into a `Tap`'s `value`, or writes the box and coordinates into `Wheel` / `WheelEnd` / `Point`; a high-z backdrop with `tag == 0` and `z_index > 0` answers `None` outright. A non-zero tag with `role == 0` is an ordinary `Tap`.
 
-- The role constants are gathered in `shared/ui/role.rs`, and their meaning is unwrapped only in the `role -> fn` table inside `claim`; a component declares its own tag, role, box and painter.
+- The role constants are gathered in `shared/ui/foundation/role.rs`, and their meaning is unwrapped only in the `role -> fn` table inside `claim`; a component declares its own tag, role, box and painter.
 - `Pointers` binds each finger to the tag it landed on; `Services::on_input` reads `Pointers::tag` first, and `Target::with_held` keeps following events on the same control.
 - `[test]` `the_gesture_order_is_written_once` (`crates/tool/tests/module_boundaries.rs`): `gesture::claim(` appears exactly once in `services/mod.rs`, and a page must not contain `role::` or `.interact(`.
 
 ## Pointer leases and scroll ownership
 
-`shared/ui/pointer.rs` records the frame each finger pressed on: two slots keyed by `(surface, id)`, holding the `Layout`. Lifts, drags and page turns read this table back, so a page can no longer get the other row that happened to come to rest under the finger after a slide.
+`shared/ui/interaction/pointer.rs` records the frame each finger pressed on: two slots keyed by `(surface, id)`, holding the `Layout`. Lifts, drags and page turns read this table back, so a page can no longer get the other row that happened to come to rest under the finger after a slide.
 
 - A page turn revokes every lease, and the old page's outstanding lift returns `Gone` exactly once; an unknown id's `Drag` takes over in place at the first frame it appears; when a third id appears, the least-recently-seen lease is evicted (the panel has only two contacts).
 - The FT6336 has no `InputSource::held()`, so a lease is not revoked by "the contact is still down", only by a page turn and third-finger eviction.

@@ -3,9 +3,9 @@
 use iot_core::ui::{NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
-use crate::shared::ui::controller::{Controller, EventResult};
-use crate::shared::ui::state::State;
-use crate::shared::ui::theme::Theme;
+use crate::shared::ui::foundation::state::State;
+use crate::shared::ui::foundation::theme::Theme;
+use crate::shared::ui::interaction::controller::{Controller, EventResult};
 
 pub const KNOB: i16 = 8;
 

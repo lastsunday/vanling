@@ -1,4 +1,4 @@
-//! The basic widget set: one file per component, every one within five nodes.
+//! Every reusable widget, one file each; painting goes through [`paint`].
 
 pub mod accordion;
 pub mod app_bar;
@@ -46,6 +46,8 @@ pub mod divider;
 pub mod field;
 pub mod icon_button;
 pub mod indicator;
+pub mod keyboard;
+pub mod list;
 pub mod list_tile;
 pub mod progress;
 pub mod slider;
@@ -104,7 +106,7 @@ pub use self::wheel::{Labels, WheelState, WheelViewData};
 use iot_core::ui::panel;
 use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui};
 
-use crate::shared::ui::theme::Theme;
+use crate::shared::ui::foundation::theme::Theme;
 
 /// The full panel a modal layer covers.
 pub const OVERLAY: Rect = Rect::new(

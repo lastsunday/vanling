@@ -6,7 +6,7 @@
 use iot_core::ui::{Canvas, Rect};
 
 use super::wheel::{self, Columns, Labels, WheelState, WheelViewData};
-use crate::shared::ui::theme::Theme;
+use crate::shared::ui::foundation::theme::Theme;
 
 pub const MAX_COLUMNS: u8 = 3;
 

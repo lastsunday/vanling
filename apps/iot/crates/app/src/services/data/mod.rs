@@ -11,10 +11,10 @@ use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{DataSnapshot, FrameSnapshot, PageSnapshot};
-use crate::shared::ui::controller::Controller;
-use crate::shared::ui::overlay;
-use crate::shared::ui::tag::Tag;
-use crate::shared::ui::theme::ButtonKind;
+use crate::shared::ui::foundation::tag::Tag;
+use crate::shared::ui::foundation::theme::ButtonKind;
+use crate::shared::ui::interaction::controller::Controller;
+use crate::shared::ui::interaction::overlay;
 use crate::shared::ui::widgets::{
     Button, Chart, Dialog, EmptyState, EmptyTone, Gauge, PopupMenu, Reveal, Sheet, SwipeRow, Table,
     chart, dialog, gauge, popup_menu, sheet, table,

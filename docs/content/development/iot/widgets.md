@@ -56,11 +56,12 @@ Controller 是第三种：它只知道自己那块盒子、手指和视图值（
 | --- | --- |
 | `core::ui::widget` | `Widget` trait 与 `Ui::add`，通用词汇，不认页面 |
 | `app::shared::i18n` | `Lang` / `Msg` 与固定词；只出字，不认像素 |
-| `app::shared::ui::state` | `State` 位集 |
-| `app::shared::ui::theme` | `Theme::PANEL` / `Theme::LIGHT` 与按钮/输入框的样式解析 |
-| `app::shared::ui::slot` | `Slot` 枚举，替代 `Widget?` |
-| `app::shared::ui::widgets` | 具体组件，一文件一个 |
-| `app::shared::page` | 页面版式：边距、行距、标题、滚动体与读数行 |
+| `app::shared::ui::foundation` | `State` 位集、`Theme`、`Slot`、角色与 tag：不声明节点 |
+| `app::shared::ui::layout` | 容器与页面版式：`body` / `title` / `caption` / `section` / `reading` / `band` |
+| `app::shared::ui::widgets` | 所有可复用组件，平铺一文件一个 |
+| `app::shared::ui::draw` | 自绘画布共用的方框与居中文字图元 |
+| `app::shared::ui::interaction` | Controller、滚动、指针与手势识别：不画像素 |
+| `app::shared::page` | 需要帧数据的页面骨架：`scroller` / `typing` / `theme` / `scaffold` |
 | `app::shared::surface` | `Panel`：把声明布局成盒子并落墨 |
 | `services/<page>` | 组合组件，绑定意图 |
 
@@ -84,7 +85,7 @@ Controller 是第三种：它只知道自己那块盒子、手指和视图值（
 
 状态层用半透明覆盖：`Color::rgba(..., 0x40)` 交给 `Canvas` 做 source-over，不引入主题引擎。
 
-不做双向绑定（Slint/QML 的 `<=>`）。Flutter 的 `TextEditingController` 也是 controller 加重建，不是绑定；这里快照是 `Copy`、`view` 是纯函数，加监听器会把“重绘由快照 diff 决定”变成“谁 notify 谁重绘”。需要编辑态的地方用 controller：`ui::scroll::ScrollState`、`ui::keyboard::{Text, Field}`、`widgets::{PagerState, CarouselState, ReorderState, Reveal, slider::SliderState, keypad::KeypadState}`；`widgets` 这几项都实现 `Controller`，页面的 `controllers()` 直接收它们。
+不做双向绑定（Slint/QML 的 `<=>`）。Flutter 的 `TextEditingController` 也是 controller 加重建，不是绑定；这里快照是 `Copy`、`view` 是纯函数，加监听器会把“重绘由快照 diff 决定”变成“谁 notify 谁重绘”。需要编辑态的地方用 controller：`interaction::scroll::ScrollState`、`widgets::keyboard::{Text, Field}`、`widgets::{PagerState, CarouselState, ReorderState, Reveal, slider::SliderState, keypad::KeypadState}`；`widgets` 这几项都实现 `Controller`，页面的 `controllers()` 直接收它们。
 
 ## 主题与调色板
 
@@ -185,12 +186,12 @@ Flutter 到这里的映射：
 | `Checkbox` | W | 2~3 | 方框 + 勾 |
 | `Radio` | W | 2~3 | 圆圈 + 点 |
 | `Slider` | W | 3 | 轨道 + 滑块，值由页面给 |
-| `TextField` | W | 2 | 值 + 光标；聚焦后整页交给 `ui::keyboard` |
+| `TextField` | W | 2 | 值 + 光标；聚焦后整页交给 `widgets::keyboard` |
 | `Select` | W | 2 | 值 + 箭头 |
 | `Tooltip` | W | 2 | 锚点 + 浮层 |
 | `Avatar` | W | 1 | 首字母或短标记，圆形底 |
 | `ListTile` | C | 0 | 列表行，四段文字 + 选中底 |
-| `Scrollbar` | C | 0 | 已有 `ui::scroll` |
+| `Scrollbar` | C | 0 | 已有 `interaction::scroll` |
 | `Image` | C | 0 | 相机帧、RGB565 资源，走自绘叶子 |
 
 `Text` / `RichText` 不需要包装：`ui.text` 与 `ui.span` 就是词汇本身。
@@ -235,7 +236,7 @@ pub enum Slot<'a> {
 
 `Widgets` 页的交互值存在页面自己（`WidgetsSnapshot`）：按钮与 chip 锁定选中、switch / checkbox / radio 切换、slider 点击与拖动、select 循环、icon button 开关 spinner、list tile 选中；`Badge` 显示 switch 状态，`ProgressBar` 跟随 slider，`Divider` 分隔五个分区。分区标题写的是动作而不是名词（`TAP TO LATCH`、`PICK OR TOGGLE`、`DRAG AND TYPE`、`LIVE STATE`、`ROW`），`LIVE STATE` 一行按顺序是 spinner、带 `Indicator` 数字角标的头像、icon button 和三个 `Badge` 变体，下面一行 `SPINNER AVATAR ICON BADGE` 点出这四个名字——光靠图形认不出哪个是哪个。徽章的字随 switch 在 `ON` / `OFF` 之间换，`Filled` / `Light` / `Outline` 是同一 `Tone` 的三种纸。输入框印 `WidgetsSnapshot::text`，只有空着时才显示 `VALUE` 当占位；列表行的副标题是 `SUBTITLE`，讲的是行的结构，不是动作。控件根节点带 `WidgetsAction::tag()`，同一个枚举给出 `ALL` / `from_tag`（枚举住在 `services/widgets`，只有这一页用），`match` 穷尽所以漏一个 handler 编译不过；`every_action_is_drawn_once` 保证每个控件恰好画一次。tag 与矩形由框架发布的 `Layout` 给出，点击直接 `layout.at`；布局跨语言与取值不变，由 `the_tags_stay_put_across_languages_and_values` 钉住。整页一次声明仍受 `the_whole_page_fits_one_declaration` 的 64 节点 / 2048 字节预算约束。
 
-`TextField` 聚焦后页面换成 4×4 键盘（`ui::keyboard`，Canvas，0 节点）：`Text` 持有 24 字节、多击循环与 shift/layer 状态，`OK` 键收起键盘。键位、绘制与命中都读同一张 `CELLS` 表。四层轮转（字母 / 数字 / 符号 / 更多）合起来能打出 `0x20..=0x7E` 全部可打印 ASCII：字母层带大小写与空格，符号层放 `. , : ; ? ! - _ @ #`，更多层补齐剩下 22 个标点；层键面按下一层提示（`12` / `#` / `&` / `ab`）。
+`TextField` 聚焦后页面换成 4×4 键盘（`widgets::keyboard`，Canvas，0 节点）：`Text` 持有 24 字节、多击循环与 shift/layer 状态，`OK` 键收起键盘。键位、绘制与命中都读同一张 `CELLS` 表。四层轮转（字母 / 数字 / 符号 / 更多）合起来能打出 `0x20..=0x7E` 全部可打印 ASCII：字母层带大小写与空格，符号层放 `. , : ; ? ! - _ @ #`，更多层补齐剩下 22 个标点；层键面按下一层提示（`12` / `#` / `&` / `ab`）。
 
 ## 高级组件
 
@@ -293,7 +294,7 @@ pub enum Slot<'a> {
 
 | 组件 | 形态 | 说明 |
 | --- | --- | --- |
-| `SearchField` | W | 放大镜槽 + 值/占位；点一下把整页交给 `ui::keyboard` |
+| `SearchField` | W | 放大镜槽 + 值/占位；点一下把整页交给 `widgets::keyboard` |
 | `FilterChips` | W | 三枚可多选 chip，选中项是位集 |
 | `FormField` | W | 标签 + 值 + 提示；`State::ERROR` 画错误边 |
 | `NumberField` | W | 数值 + 减/加两个 44 px 热区 |
@@ -350,21 +351,21 @@ pub enum Slot<'a> {
 
 页面不指定重绘矩形：布局后框架按节点指纹（`Style` + 文本 + 自绘叶子的 `state`）自己推导 damage，结构变了才整帧。自绘叶子用 `Ui::custom_state(style, state, painter)` 声明一个覆盖其绘制的 `u32`；`Ui::custom(style, painter)` 表示不描述像素（快照一动就重画）。这个 `u32` 由视图自己的 `Hash` 决定：视图 `#[derive(Hash)]`，会动但不出现在画面上的字段（如滚轮的 `moving`）手写 `impl` 排除，再用 `ui::hash_of(&view)` 取值——框架与页面共用同一份 FNV-1a（`ui::layout::hash`），不再各算一套。叶子的整块矩形都由自己上色时加 `Style::cover()`，框架才会跳过被它盖住的节点。partial 帧先把 damage 铺回底色，再按树序重画相交节点，后画的卡片和 scrim 会盖回去。实测与数字见 `records/iot/panel-buffering.md`。
 
-## Feed
+## List
 
-`shared/ui/feed.rs` 一个组件做三件事：列表、下拉刷新、上拉加载。两种边缘手势共用一个滚动区，拆成两个组件只会重复 offset 与拖动状态。
+`shared/ui/widgets/list.rs` 一个组件做三件事：列表、下拉刷新、上拉加载。两种边缘手势共用一个滚动区，拆成两个组件只会重复 offset 与拖动状态。
 
 | 项 | 约定 |
 | --- | --- |
-| 行 | `ROW_H = TOUCH_MIN` 起，行由 `Source` 提供，绘制不声明节点 |
+| 行 | `ROW_H = TOUCH_MIN` 起，行由 `ListSource` 提供；`SwipeAction` 只画动作带，行内容交给 `ListTile` |
 | 内容高 | `content(rows) = rows * ROW_H + FOOTER_H`，页脚始终在内容里，`max` 不跳 |
 | 下拉 | `ScrollConfig.pull > 0` 才允许顶端过拉；松手时过 `PULL_MIN = 28 px` 就刷新 |
 | 上拉 | 距底 `LOAD_AHEAD = 24 px` 内松手、且行数与上次请求不同，才请求下一页 |
 | 页脚 | `More::{Idle, Running, End, Failed}` 四态，失败后允许再拉 |
 | 回答 | 页面处理完数据后调 `loaded(rows, end)`；失败调 `failed()` |
-| 删除 | 行左滑露出的动作带由页面自己管，`Feed` 只收 `reveal: Option<(row, px)>` |
+| 删除 | 行左滑露出的动作带由页面自己管，`ListState` 只收 `reveal: Option<(row, px)>` |
 
-`Feed` 不碰数据：`FeedView` 收 `Source`、`Words`、offset、pull 和两个边缘状态，`draw` 一次画完可见行与页脚。`asked_at` 记住上次请求时的行数，同一行数不会连发；`reset()` 清掉拖动、边缘和请求记录。
+`ListState` 不碰数据：`ListViewData` 收 `ListSource`、`ListWords`、offset、pull 和两个边缘状态，`draw` 一次画完可见行与页脚。`asked_at` 记住上次请求时的行数，同一行数不会连发；`reset()` 清掉拖动、边缘和请求记录。
 
 `List` 页是演示：34 行、每页 8 行、每次 600 ms 假工作；下拉把列表重置回第一页，上拉续页直到 `End`，左滑再点动作带删行，点行本身选中。没有行时居中显示 `EMPTY`，下拉指示器浮在顶端。
 
@@ -443,9 +444,9 @@ for (band, index) in list_window(top, rows, total).enumerate() {
 
 `on_input` 不缓存几何：`Ui` 布局完一帧后，框架把每个带 tag 的节点收进 `ui::layout::Layout`，一条 `Hit { tag, slide, z_index, rect, interaction }` 就是一次命中，随输入一起交给页面。`on_input(op, state, layout)` 用 `layout.hit(x, y)` 取最上层命中（`at` 只要 tag、`slides` 只要横向拖动能力）、`layout.rect(tag)` 取自己画的那块、`layout.scroll(area)` 取滚动框；矩形里的滚动偏移已经应用，命中不再自己加 offset。命中取**最上层**：同一坐标上后声明的盒子盖住先声明的，`hit` / `at` / `rect` 都从后往前找，和绘制顺序一致。被滚动框裁掉的那部分不参与命中：`hit` 不只问盒子的矩形，还问它落在所属滚动框里的那一段，滚到标题底下或屏外的控件不会接住手指；`rect` 仍报完整盒子，滑杆与菜单锚点要的是整块几何。`Layout` 带页戳：与 `state.page()` 不符时框架给 `Layout::EMPTY`，上一页的矩形不会落到这一页的点击上。
 
-框架在输入边界把 `Layout` 包成 `shared::ui::target::Target`：`Press` / `Tap` 带点，`Target::path(x, y)` 按堆叠序给出该点下的整条命中链；`Drag` / `Swipe` 只带手指。持有中的手指由 `Pointers` 记着落点，`Services::on_input` 在 `observe` 吃掉租约之前先读 `Pointers::tag`，`Target::with_held` 让后续事件回到同一控件，页面不必自己配对。
+框架在输入边界把 `Layout` 包成 `shared::ui::interaction::target::Target`：`Press` / `Tap` 带点，`Target::path(x, y)` 按堆叠序给出该点下的整条命中链；`Drag` / `Swipe` 只带手指。持有中的手指由 `Pointers` 记着落点，`Services::on_input` 在 `observe` 吃掉租约之前先读 `Pointers::tag`，`Target::with_held` 让后续事件回到同一控件，页面不必自己配对。
 
-控件把角色写在声明处：`wheel::HourWheel`、`color_picker::Swatch` 在自己的 `build` 里，`picker::PickerViewData::declare` 在自己的声明里 `.interact(role, a, b)`；页面自绘的画布（表格、图表、树、时间线、热力图、翻页条、圆点、轮播）在 `view` 声明时同样标角色。`services/gesture.rs` 的 `claim` 沿 `Target::path` 取第一个带 tag 的命中，按角色用 `day_at` / `star_at` / `row_at` 换成 `Tap` 的 `value`，或把盒子与坐标写进 `Wheel` / `WheelEnd` / `Point`——`GestureIntent` 自己带 `rect`/`tag`，页面与 controller 都不必预先收盒子。角色只是不透明数字，常量在 `shared/ui/role.rs`，含义只在 `services/gesture.rs` 一处解开；无 tag 的高 z 节点是背板，`claim` 走到它即 `None`。
+控件把角色写在声明处：`wheel::HourWheel`、`color_picker::Swatch` 在自己的 `build` 里，`picker::PickerViewData::declare` 在自己的声明里 `.interact(role, a, b)`；页面自绘的画布（表格、图表、树、时间线、热力图、翻页条、圆点、轮播）在 `view` 声明时同样标角色。`services/gesture.rs` 的 `claim` 沿 `Target::path` 取第一个带 tag 的命中，按角色用 `day_at` / `star_at` / `row_at` 换成 `Tap` 的 `value`，或把盒子与坐标写进 `Wheel` / `WheelEnd` / `Point`——`GestureIntent` 自己带 `rect`/`tag`，页面与 controller 都不必预先收盒子。角色只是不透明数字，常量在 `shared/ui/foundation/role.rs`，含义只在 `services/gesture.rs` 一处解开；无 tag 的高 z 节点是背板，`claim` 走到它即 `None`。
 
 页面在 `apply` 里要用的盒子（滚动宿主、滑轨、翻页条、列表、菜单锚点）不再逐帧量：滚动宿主仍由 `LocalPage::remeasure` 收下 `Scroll` 的矩形，其余控件的盒子随 `GestureIntent` 到达，`apply` 不碰 `Layout`，`apply_never_reads_the_layout` 钉住这一点；从画里读出的量（滑杆行程 `pct`）直接写进意图，不把坐标带进 `apply`。`PAINTS = 8` 是每页自绘叶子上限，`MAX_TAGS = 24` 是每帧能报的 tag 数（菜单的 21 个按钮与 chip 最宽），`every_page_reports_all_its_tags` 钉住不静默截断。
 
@@ -455,7 +456,7 @@ tag 编号分两处：页面自己的控件用 fieldless `#[repr(u16)] enum Acti
 
 ### 页面的处理顺序
 
-一帧的手势只走一条链：`ScrollPage::on_target` 先 `gesture::claim` 沿命中链给出 `GestureIntent`，滚动宿主拿走自己那份，剩下的交给 `handle_event`。默认顺序只有两步：先问 `controllers()`，任一 `Handled` 就到此为止；没被认领的 `Tap` 才落到 `on_action(tag, value, state)`，其余手势到页面即止。`on_action` 是页面唯一的事件入口：滑轨、键格、揭示动画、浮层开合与弹窗导航都由控制器收掉，只有需要页面改记录或给业务意图的 tag 才到这里。浮层共用 `shared/ui/overlay::State`（trigger / dismiss tag、open、anchor）：触发控件的 `rect.bottom()` 直接成为锚点，页面不再拿 `rect`。滚动宿主的 `on_leave` 先归零滚动、重置控制器，再转给页面；自持滚动的页面在 `tick` 里推进自己的盒子。
+一帧的手势只走一条链：`ScrollPage::on_target` 先 `gesture::claim` 沿命中链给出 `GestureIntent`，滚动宿主拿走自己那份，剩下的交给 `handle_event`。默认顺序只有两步：先问 `controllers()`，任一 `Handled` 就到此为止；没被认领的 `Tap` 才落到 `on_action(tag, value, state)`，其余手势到页面即止。`on_action` 是页面唯一的事件入口：滑轨、键格、揭示动画、浮层开合与弹窗导航都由控制器收掉，只有需要页面改记录或给业务意图的 tag 才到这里。浮层共用 `shared/ui/interaction/overlay::State`（trigger / dismiss tag、open、anchor）：触发控件的 `rect.bottom()` 直接成为锚点，页面不再拿 `rect`。滚动宿主的 `on_leave` 先归零滚动、重置控制器，再转给页面；自持滚动的页面在 `tick` 里推进自己的盒子。
 
 - 顺序只写一遍：`services/gesture.rs` 的 `claim` 沿 `Target::path` 从最上层往下取第一个带 tag 的命中，按节点上的角色换成 `GestureIntent`；页面没认领的输入才落到 `Scroll::feed`，被控件捕获的手指不落到滚动，所以拖动中的抬手不会同时被当成滚动。`GestureIntent` 不出页：页面只实现 `on_action` 与 `controllers`，默认的 `handle_event` 把控制器之后剩下的 `Tap` 解成 tag 与线值，示例页随后 `apply` 为空。浮层的开合只看节点上的 `.z_index()` 与 tag，页面不再列来源，也不实现统一 trait。
 - Widget：可点的组件带 `Style::tag`（横向拖动能力再加 `Style::slide()`），几何由框架的 `Layout` 发布，`layout.hit(x, y)` 得意图编号与能力、`layout.at(x, y)` 只要编号。

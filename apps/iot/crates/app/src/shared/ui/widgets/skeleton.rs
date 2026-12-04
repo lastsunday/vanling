@@ -2,7 +2,7 @@
 
 use iot_core::ui::{NodeId, Style, Ui, Widget};
 
-use crate::shared::ui::theme::Theme;
+use crate::shared::ui::foundation::theme::Theme;
 
 /// How much of the box each bar takes, in percent.
 const SHARE: [i16; 3] = [100, 72, 48];

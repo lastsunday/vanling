@@ -11,8 +11,8 @@ use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W};
 use crate::shared::snapshot::{AdvancedSnapshot, FrameSnapshot, PageSnapshot};
-use crate::shared::ui::controller::Controller;
-use crate::shared::ui::tag::Tag;
+use crate::shared::ui::foundation::tag::Tag;
+use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::widgets::{
     Accordion, AppBar, Carousel, CarouselState, NavigationBar, PageIndicator, Pager, PagerCard,
     PagerState, Segmented, Stepper, Switch, Tabs, carousel,
