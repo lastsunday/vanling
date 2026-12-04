@@ -1,7 +1,7 @@
 //! Page furniture: margins, the reading row, captions and full-width bands.
 
 use iot_core::ui::panel;
-use iot_core::ui::{Canvas, Length, NodeId, Rect, Style, Ui};
+use iot_core::ui::{Canvas, Children, Length, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::ui::foundation::theme::Theme;
 use crate::shared::ui::interaction::scroll::BAR;
@@ -33,26 +33,27 @@ const READING_BYTES: usize = READING as usize / panel::GLYPH;
 
 /// The page body inside the margin: one margin at the left and top, nothing at the right, so a
 /// stretched child reaches the panel's edge.
-pub fn body(ui: &mut Ui<'_, '_>, run: impl FnOnce(&mut Ui<'_, '_>)) {
-    ui.column(
-        Style::new()
-            .padding(MARGIN, 8, 0, 0)
-            .stretch()
-            .grow(1)
-            .gap(1),
-        run,
-    );
+pub fn body(ui: &mut Ui<'_, '_>, run: impl FnOnce(&mut Ui<'_, '_>)) -> NodeId {
+    ui.column(BODY, run)
 }
+
+const BODY: Style = Style::new()
+    .padding(MARGIN, 8, 0, 0)
+    .stretch()
+    .grow(1)
+    .gap(1);
 
 /// The page's name, a step larger than body copy so the panel has a head.
-pub fn title(ui: &mut Ui<'_, '_>, run: &[u8]) {
-    ui.text(run, Style::new().nowrap().font_size(Length::Px(24)));
+pub fn title(ui: &mut Ui<'_, '_>, run: &[u8]) -> NodeId {
+    ui.text(run, TITLE)
 }
 
+const TITLE: Style = Style::new().nowrap().font_size(Length::Px(24));
+
 /// One sample's name: a muted line above the sample.
-pub fn caption(ui: &mut Ui<'_, '_>, run: &[u8], theme: &Theme) {
+pub fn caption(ui: &mut Ui<'_, '_>, run: &[u8], theme: &Theme) -> NodeId {
     let fg = ui.color(theme.muted);
-    ui.text(run, Style::new().nowrap().color(fg));
+    ui.text(run, Style::new().nowrap().color(fg))
 }
 
 /// A named band of samples: a rule, then the name.
@@ -64,6 +65,56 @@ pub fn section(ui: &mut Ui<'_, '_>, run: &[u8], theme: &Theme) {
 pub fn reading(ui: &mut Ui<'_, '_>, label: &[u8], value: &[u8]) -> NodeId {
     let mut buf = [0u8; 96];
     ui.text(line(&mut buf, label, value), Style::new().nowrap())
+}
+
+/// The page body inside the margin, as a value.
+pub struct Body<C>(pub C);
+
+impl<C: Children> Widget for Body<C> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        body(ui, |ui| self.0.build(ui))
+    }
+}
+pub struct Title<'a>(pub &'a [u8]);
+
+impl Widget for Title<'_> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        title(ui, self.0)
+    }
+}
+
+pub struct Caption<'a> {
+    run: &'a [u8],
+    theme: Theme,
+}
+
+impl<'a> Caption<'a> {
+    pub const fn new(run: &'a [u8], theme: Theme) -> Self {
+        Self { run, theme }
+    }
+}
+
+impl Widget for Caption<'_> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        caption(ui, self.run, &self.theme)
+    }
+}
+
+pub struct Section<'a> {
+    run: &'a [u8],
+    theme: Theme,
+}
+
+impl<'a> Section<'a> {
+    pub const fn new(run: &'a [u8], theme: Theme) -> Self {
+        Self { run, theme }
+    }
+}
+
+impl Children for Section<'_> {
+    fn build(self, ui: &mut Ui<'_, '_>) {
+        section(ui, self.run, &self.theme);
+    }
 }
 
 /// A full-width band at `top`, drawn by `draw`: the Network page's stacked layers.

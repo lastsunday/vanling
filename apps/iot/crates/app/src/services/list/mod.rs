@@ -5,12 +5,12 @@
 mod tests;
 
 use iot_core::ui::panel::PANEL_COLUMNS;
-use iot_core::ui::{Layout, Style, Ui};
+use iot_core::ui::{Layout, Mount, Style, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, InputIntent};
 use crate::shared::model::DeviceState;
-use crate::shared::page;
+use crate::shared::page::{self, Body, Title};
 use crate::shared::snapshot::{
     FrameSnapshot, ListSnapshot, PageSnapshot, ScrollAreaViewData, ScrollFrame,
 };
@@ -207,31 +207,33 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let lang = snapshot.lang;
     let w = snapshot.pages.list;
     let offset = snapshot.pages.scroll.first().offset;
-    page::body(ui, |ui| {
-        page::title(ui, Msg::ListTitle.bytes(lang));
-        paint(
-            ui,
-            Style::new()
-                .grow(1)
-                .basis(0)
-                .stretch()
-                .width(PANEL_COLUMNS as i16 - page::MARGIN)
-                .tag(FEED_TAG),
-            move |canvas, rect, theme| {
-                let rows = Demo {
-                    loaded: w.loaded,
-                    removed: w.removed,
-                };
-                let words = list::ListWords {
-                    refresh: Msg::Refresh.bytes(lang),
-                    load: Msg::Loading.bytes(lang),
-                    end: Msg::Ended.bytes(lang),
-                    failed: Msg::Failed.bytes(lang),
-                    empty: Msg::Empty.bytes(lang),
-                    delete: Msg::Delete.bytes(lang),
-                };
-                list::draw(&w.view, &rows, offset, &words, canvas, rect, theme);
-            },
-        );
-    });
+    ui.add(Body((
+        Title(Msg::ListTitle.bytes(lang)),
+        Mount::new(move |ui: &mut Ui<'_, '_>| {
+            paint(
+                ui,
+                Style::new()
+                    .grow(1)
+                    .basis(0)
+                    .stretch()
+                    .width(PANEL_COLUMNS as i16 - page::MARGIN)
+                    .tag(FEED_TAG),
+                move |canvas, rect, theme| {
+                    let rows = Demo {
+                        loaded: w.loaded,
+                        removed: w.removed,
+                    };
+                    let words = list::ListWords {
+                        refresh: Msg::Refresh.bytes(lang),
+                        load: Msg::Loading.bytes(lang),
+                        end: Msg::Ended.bytes(lang),
+                        failed: Msg::Failed.bytes(lang),
+                        empty: Msg::Empty.bytes(lang),
+                        delete: Msg::Delete.bytes(lang),
+                    };
+                    list::draw(&w.view, &rows, offset, &words, canvas, rect, theme);
+                },
+            );
+        }),
+    )));
 }

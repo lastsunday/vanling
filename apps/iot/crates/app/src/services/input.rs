@@ -1,12 +1,12 @@
 //! The Input page: the debug overlay over an empty ground, and nothing on a release build.
 
 use crate::shared::i18n::words::light_mode_word;
-use crate::shared::page;
+use crate::shared::page::{self, Body};
 use crate::shared::snapshot::FrameSnapshot;
 use iot_core::drivers::input::{FINGER_LONG_PRESS, FINGER_SWIPE, FINGER_TAP};
 use iot_core::light::{MODE_BREATH, MODE_SOLID, Rgb, brightness_of, rgb_hue};
 use iot_core::ui::text::{format_pair, format_u16, write_u16};
-use iot_core::ui::{Style, Ui};
+use iot_core::ui::{Mount, Style, Ui};
 
 /// The Input page owns no state: the debug overlay is its whole view, and it answers no gesture.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -30,7 +30,9 @@ impl super::LocalPage for InputPage {
         } else {
             (light.brightness, light.hue)
         };
-        page::body(ui, |ui| overlay(ui, snapshot, live));
+        ui.add(Body(Mount::new(move |ui: &mut Ui<'_, '_>| {
+            overlay(ui, snapshot, live);
+        })));
     }
 
     fn descriptor() -> super::PageDescriptor {

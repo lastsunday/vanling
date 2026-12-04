@@ -33,6 +33,40 @@ Controller 是第三种：它只知道自己那块盒子、手指和视图值（
 
 绘制归属在叶子：`Widget::build` 用 `Ui::custom_state(style, state, painter)` 把 painter 随声明存进 `Ui` 的侧表，布局后框架按树序调用。页面不 `match slot`，也不导出 `PAINT_SLOT` / `SLOT` / `COLUMN`；`PAINTS = 8` 是每页自绘叶子的上限，编号由框架内部递增，与几何无关。
 
+## 声明层：值树
+
+`Widget` 只描述一个节点；页面里的组合交给 `Children`：一个 `Widget` 是它自己，元组是兄弟，`()` 是空，`Option<W>` 是无 `else` 的 `if`，`Either<A, B>` 是 `if`/`else` 与 `match`，`Each` 是 `for`，`Mount` 是需要 `Ui` 本身的逃生口。
+
+```rust
+pub trait Children {
+    fn build(self, ui: &mut Ui<'_, '_>);
+}
+
+ui.add(Scaffold::new(
+    Msg::DataTitle.bytes(lang),
+    snapshot.pages.scroll.first(),
+    (
+        Caption::new(Msg::CapTable.bytes(lang), theme),
+        Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W),
+        Each::new(rows, move |row| ListTile::new(row.label)),
+        Either::pick(w.dialog, || Dialog::new(..), || Button::new(..)),
+        w.busy.then(|| LoadingOverlay::new(Msg::Busy.bytes(lang))),
+    ),
+));
+```
+
+容器的名字按 Flutter / SwiftUI 对齐：`Column` / `Row` / `Stack` / `Wrap` / `ScrollView` 是 `Widget`，`Text` / `Node` / `Spacer` 是叶子。它们只把参数转给原有的 `ui.column` / `ui.row` / `ui.stack` / `ui.wrap` / `ui.scroll` / `ui.text` / `ui.node`，节点数与闭包写法逐项相同；闭包 API 保留为引擎和逃生口。返回 `impl Children` 的函数就是函数组件，`Section`、`Scaffold`、`Body` 都是这样来的。
+
+几条边界是有意的：
+
+- **没有 key**：每帧整棵树重建，持续状态在 `WidgetSnapshot`、页面记录或 Controller 里，不在节点身份上。`Each` 只因数据变化重排，不靠 key 对齐。
+- **没有 `Visibility`**：用 `Option` 让不画的子树根本不声明，节点预算按实际屏幕内容算。
+- **没有 `InheritedWidget` / Environment**：`Theme` 与快照显式传给组件，值树里没有隐式上下文。
+- **没有懒列表**：`Each` 只适合固定或受预算约束的行；随数据增长的长列表仍是 Cell（见上一节）。
+- **`Mount` 是逃生口**：格式化读数、提前返回、读 `ui.screen()`、给文本加 `span` 这类必须拿到 `Ui` 的片段放进去；页面级结构仍应写成值树。
+
+`Mount` 的存在让迁移不用改语义：`page::reading(ui, label, format_u16(..))` 依赖调用点旁边的栈缓冲，值树无法把借用带出闭包，就把整行留在 `Mount` 里；`page::reading` 本身仍是读数行的唯一实现。
+
 ## 硬约束
 
 | 常量 | 值 | 出处 |
@@ -54,14 +88,14 @@ Controller 是第三种：它只知道自己那块盒子、手指和视图值（
 
 | 位置 | 内容 |
 | --- | --- |
-| `core::ui::widget` | `Widget` trait 与 `Ui::add`，通用词汇，不认页面 |
+| `core::ui::widget` | `Widget`、`Children`、容器与 `Each` / `Option` / `Either` / `Mount`；通用词汇，不认页面 |
 | `app::shared::i18n` | `Lang` / `Msg` 与固定词；只出字，不认像素 |
 | `app::shared::ui::foundation` | `State` 位集、`Theme`、`Slot`、角色与 tag：不声明节点 |
-| `app::shared::ui::layout` | 容器与页面版式：`body` / `title` / `caption` / `section` / `reading` / `band` |
+| `app::shared::ui::layout` | 页面版式的值：`Body` / `Title` / `Caption` / `Section`，以及 `reading` / `band` 的绘制 |
 | `app::shared::ui::widgets` | 所有可复用组件，平铺一文件一个 |
 | `app::shared::ui::draw` | 自绘画布共用的方框与居中文字图元 |
 | `app::shared::ui::interaction` | Controller、滚动、指针与手势识别：不画像素 |
-| `app::shared::page` | 需要帧数据的页面骨架：`scroller` / `typing` / `theme` / `scaffold` |
+| `app::shared::page` | 需要帧数据的页面骨架：`Scroller` / `Scaffold`，以及 `typing` / `theme` |
 | `app::shared::surface` | `Panel`：把声明布局成盒子并落墨 |
 | `services/<page>` | 组合组件，绑定意图 |
 
@@ -137,6 +171,10 @@ pub trait Widget {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId;
 }
 
+pub trait Children {
+    fn build(self, ui: &mut Ui<'_, '_>);
+}
+
 impl Ui<'_, '_> {
     pub fn add<W: Widget>(&mut self, widget: W) -> NodeId { widget.build(self) }
 }
@@ -146,7 +184,8 @@ impl Ui<'_, '_> {
 
 - 组件是值类型，props 用 `Copy` 字段；文本用 `&[u8]`，不持有 `String`。
 - builder 方法 `const fn`，`#[must_use]`。
-- 容器用闭包 `ui.column(style, |ui| ...)`；叶子实现 `Widget`。
+- 容器收 `Children`：`Column::new(style, (child, ..))`；叶子实现 `Widget`，单个子元素直接就是 `Children`。
+- 元组最多 24 个兄弟；更长的循环用 `Each`，条件用 `Option` / `Either`，不要在调用点铺开 `match`。
 - `leading` / `trailing` 用 `Slot`，不用 `Option<Box<dyn Widget>>`。
 - 返回 `NodeId`，不接 `onTap`；页面用 `Style::tag` 或 `shape` 把命中翻成意图。
 
@@ -160,12 +199,14 @@ Flutter 到这里的映射：
 | `WidgetStateProperty<T>` | `fn(&Theme, State) -> T` | 不做属性对象 |
 | `ButtonStyle` | `Theme` 的 `button(...)` | 常量调色板，无样式对象 |
 | `ThemeData` | `const Theme` + `ThemeId` | 切换换常量，不建主题树 |
-| `child` / `children` | 闭包 | 没有 `List<Widget>` |
+| `child` / `children` | `W` / 元组 / `Either` / `Each` | 值树无分配、无 key |
 | `leading: Widget?` | `Slot` | 避免装箱 |
 | `onTap` | `NodeId` + 页面 `on_input` | 输入独立管线 |
 | `ListView.builder` | Cell + `list_window` | 节点预算 |
 | `showDialog` | `stack` 覆盖层 | 声明式 |
 | `InheritedWidget` | 显式 `&Theme` / 快照 | 无隐式树 |
+| `Visibility` | `Option<W>` | 不声明就不占节点 |
+| `ForEach` / `ListView.builder` | `Each`（受预算约束）/ Cell + `list_window` | 每帧重建，不存 key |
 | `MediaQuery` / `Semantics` | 不做 | 固定面板、无读屏 |
 
 ## 基础组件
@@ -196,7 +237,7 @@ Flutter 到这里的映射：
 
 `Text` / `RichText` 不需要包装：`ui.text` 与 `ui.span` 就是词汇本身。
 
-字号只有点阵的整倍档：页标题、按钮标签与 `Text` 页正文 24 px（`page::title`），其余读数 12 px。`Metrics::at(13..=24)` 整档跳到 24 px，没有 14 / 20 px；24 px 是两倍字面，`ATTITUDE` 这类 8 字标签占 96 px，98 px 的按钮内宽装得下。缺字画 □，没有整段回退；`every_word_the_panel_prints_has_a_bitmap_glyph` 把 `Msg::ALL` × `Lang::ALL` 的每个字钉在 `Face::has` 上，新文案缺字先重跑 `iot-tool font --merge <bdf> --chars <list>`。
+字号只有点阵的整倍档：页标题、按钮标签与 `Text` 页正文 24 px（`Title`），其余读数 12 px。`Metrics::at(13..=24)` 整档跳到 24 px，没有 14 / 20 px；24 px 是两倍字面，`ATTITUDE` 这类 8 字标签占 96 px，98 px 的按钮内宽装得下。缺字画 □，没有整段回退；`every_word_the_panel_prints_has_a_bitmap_glyph` 把 `Msg::ALL` × `Lang::ALL` 的每个字钉在 `Face::has` 上，新文案缺字先重跑 `iot-tool font --merge <bdf> --chars <list>`。
 
 文本能撑大布局，但只撑得开没写死尺寸的节点：不写 `width` 时文本节点取整段前进宽度、高度取 `line_height`（字高 + 行距），于是列跟着变高、行跟着变宽；写了 `width` 的 `nowrap` 段按给定宽度裁切，`Button` 的 98×44 不会因为标签变大而长个，换字号就得同时改布局常量。面板固定 320×240，撑出来的空间先从 `grow` 节点里扣，扣完就溢出面板，不会整体缩放。
 
@@ -230,9 +271,9 @@ pub enum Slot<'a> {
 | `Lighting` | 灯效页：范围三选一（关闭 / 本页 / 所有页）、样式三行四格（常亮 / 呼吸 / 变色 / 极光；烛光 / 脉冲 / 心跳 / 闪电；星光 / 频闪 / 警灯 / 求救）、周期 / 色相 / 最亮三个滑块，另有一行独立背光（0 即全黑）；页底说明随样式换，常亮时周期禁用。整页强制深色 |
 | `Headless` | 无屏板（C6）的落地页：没有画布，只有灯珠与按钮；单击换灯效（12 档后接关）、长按调亮度（30/50/70/90/100% 后接关，暗灯长按回到首档）、双击换颜色、三击加亮度（多击默认关闭，运行时开启才生效），开机时按住越过 splash 进配网；不进菜单，也不占 `PageId::ALL` |
 
-九个 `SectionUi` 示例页（`Advanced` / `Planner` / `Records` / `Feedback` / `Extended` / `Data` / `Widgets` / `List` / `Text`）是纯 UI 例子：页面在自己的 `claim`/`handle_event` 里消费动词、把记录留在页模块，`impl Service` 为空，`apply` 不接页面手势。六个画廊的每个样例都带一行说明（`page::caption`）：名字加这个样例怎么动，例如 `TABLE / TAP A ROW`，中英各一份 `Msg`。`Advanced` / `Extended` 原先的分区词因此删掉——说明行已经报了名字；`Data` 的浮层一带仍用 `page::section`（一条线加名字）隔开。说明行是 muted 的 `nowrap`，不带 tag，点了不动。
+九个 `SectionUi` 示例页（`Advanced` / `Planner` / `Records` / `Feedback` / `Extended` / `Data` / `Widgets` / `List` / `Text`）是纯 UI 例子：页面在自己的 `claim`/`handle_event` 里消费动词、把记录留在页模块，`impl Service` 为空，`apply` 不接页面手势。六个画廊的每个样例都带一行说明（`Caption`）：名字加这个样例怎么动，例如 `TABLE / TAP A ROW`，中英各一份 `Msg`。`Advanced` / `Extended` 原先的分区词因此删掉——说明行已经报了名字；`Data` 的浮层一带仍用 `Section`（一条线加名字）隔开。说明行是 muted 的 `nowrap`，不带 tag，点了不动。
 
-`Menu` 的按钮区放进 `page::scroller`：按钮 98×44、间距 6，三列正好占满内容宽。每个按钮带 `PageId::code() + 1` 的 tag；tag 与矩形由框架发布的 `Layout` 给出，点击按 `layout.at` 反查，再上报 `MenuIntent::Choose { page }`，由 `Services::apply` 转成导航。命中不重算网格常量，也不自己加滚动偏移。一次点击在线上是 `Press` 后跟 `Tap`：按钮区只在 `Drag` 才认领拖动，`Press` 只停住滑行，否则点击会被当成拖动、导航丢掉。板子不支持的页仍列出，只是 `State::DISABLED`，点击不导航。无屏的板子启动落在 `Headless`；有屏时请求 `Headless` 退回 `Input`，`DeviceState::landed_on` 用 `surface_roles` 里的 `Screen` 判。标题行高 `TOUCH_MIN`、下面留一个 `GAP` 的空白，右侧是 `EN` / `中文` / `DARK` / `LIGHT` 四个 44×44 chip（`the_settings_chips_are_touch_sized` 钉住），前两个改 `DeviceState.lang`，后两个改 `DeviceState.theme`；按钮区因此下移一整行。17 个入口按 设备 / 界面 / 灯光 分三组，每组一条分隔线加 muted 标题；组内仍是三列，合计七行，最后一组要滚动才见得到，命中仍按 `layout.at` 反查。
+`Menu` 的按钮区放进 `Scroller`：按钮 98×44、间距 6，三列正好占满内容宽。每个按钮带 `PageId::code() + 1` 的 tag；tag 与矩形由框架发布的 `Layout` 给出，点击按 `layout.at` 反查，再上报 `MenuIntent::Choose { page }`，由 `Services::apply` 转成导航。命中不重算网格常量，也不自己加滚动偏移。一次点击在线上是 `Press` 后跟 `Tap`：按钮区只在 `Drag` 才认领拖动，`Press` 只停住滑行，否则点击会被当成拖动、导航丢掉。板子不支持的页仍列出，只是 `State::DISABLED`，点击不导航。无屏的板子启动落在 `Headless`；有屏时请求 `Headless` 退回 `Input`，`DeviceState::landed_on` 用 `surface_roles` 里的 `Screen` 判。标题行高 `TOUCH_MIN`、下面留一个 `GAP` 的空白，右侧是 `EN` / `中文` / `DARK` / `LIGHT` 四个 44×44 chip（`the_settings_chips_are_touch_sized` 钉住），前两个改 `DeviceState.lang`，后两个改 `DeviceState.theme`；按钮区因此下移一整行。17 个入口按 设备 / 界面 / 灯光 分三组，每组一条分隔线加 muted 标题；组内仍是三列，合计七行，最后一组要滚动才见得到，命中仍按 `layout.at` 反查。
 
 `Widgets` 页的交互值存在页面自己（`WidgetsSnapshot`）：按钮与 chip 锁定选中、switch / checkbox / radio 切换、slider 点击与拖动、select 循环、icon button 开关 spinner、list tile 选中；`Badge` 显示 switch 状态，`ProgressBar` 跟随 slider，`Divider` 分隔五个分区。分区标题写的是动作而不是名词（`TAP TO LATCH`、`PICK OR TOGGLE`、`DRAG AND TYPE`、`LIVE STATE`、`ROW`），`LIVE STATE` 一行按顺序是 spinner、带 `Indicator` 数字角标的头像、icon button 和三个 `Badge` 变体，下面一行 `SPINNER AVATAR ICON BADGE` 点出这四个名字——光靠图形认不出哪个是哪个。徽章的字随 switch 在 `ON` / `OFF` 之间换，`Filled` / `Light` / `Outline` 是同一 `Tone` 的三种纸。输入框印 `WidgetsSnapshot::text`，只有空着时才显示 `VALUE` 当占位；列表行的副标题是 `SUBTITLE`，讲的是行的结构，不是动作。控件根节点带 `WidgetsAction::tag()`，同一个枚举给出 `ALL` / `from_tag`（枚举住在 `services/widgets`，只有这一页用），`match` 穷尽所以漏一个 handler 编译不过；`every_action_is_drawn_once` 保证每个控件恰好画一次。tag 与矩形由框架发布的 `Layout` 给出，点击直接 `layout.at`；布局跨语言与取值不变，由 `the_tags_stay_put_across_languages_and_values` 钉住。整页一次声明仍受 `the_whole_page_fits_one_declaration` 的 64 节点 / 2048 字节预算约束。
 
@@ -321,7 +362,7 @@ pub enum Slot<'a> {
 
 所有可点控件都报 tag：Widget 用 `Style::tag`，Canvas 叶子（Dialog、Keypad、Table、Chart、Gauge、SwipeAction）在声明时给节点本身带 tag；示例页的 `claim`/`handle_event` 消费自己的采样后回 `None`；只有 Menu / Lighting 这类产品页回 `BusinessIntent::{Menu,Lighting}`，跨页动作才进分派表。tag 与“坐标 → `(tag, value)`”的算法都归组件：`table::{TAG,row_at}`、`chart::{TAG,column_at}`、`gauge::TAG`、`heatmap::{TAG,cell_at}`、`pager::{TAG,CARD,page_at}`、`carousel::{TAG,CARD}`、`reorderable_list::{TAG,handle_at}`、`keypad::TAG` 各自导出常量与命中函数，页面不再为每个族写一个 `Action` 变体，也不再做 `tag - 基数` 的反解。浮层项（菜单三行、抽屉两行）不是声明节点，`popup_menu::tap` / `sheet::tap` / `dialog::tap` 用同一套几何给出 `(tag, value)`；页面只把结果落到自己的记录上。
 
-`Data` 的 Dialog、PopupMenu、Sheet 都是声明在 `page::body` 之后的根节点：`absolute`、`320 × 228`，各占一个自绘叶子、常驻声明、按开合绘制，盖住标题与整页内容，所以既不随列表滚走，也不靠半透明遮罩透出底下的控件。菜单锚在触发按钮下边缘（快照里发布 `menu_anchor`，绘制时夹在内容区内），抽屉从内容区底边升起；浮层打开时 `claim` 先收 Tap，点项选中并关闭，点遮罩或外部关闭。
+`Data` 的 Dialog、PopupMenu、Sheet 都是声明在 `Scaffold` 之后的根节点：`absolute`、`320 × 228`，各占一个自绘叶子、常驻声明、按开合绘制，盖住标题与整页内容，所以既不随列表滚走，也不靠半透明遮罩透出底下的控件。菜单锚在触发按钮下边缘（快照里发布 `menu_anchor`，绘制时夹在内容区内），抽屉从内容区底边升起；浮层打开时 `claim` 先收 Tap，点项选中并关闭，点遮罩或外部关闭。
 
 `Pager` 与 `PageIndicator` 在 `Advanced` 里共用同一个索引（`PagerState` / `CarouselState` 持有）：卡片能拖、能点，圆点能点，三种输入都落到同一张卡片上。卡宽与步距从滚动条带宽度推导，不写死像素。
 
@@ -341,7 +382,7 @@ pub enum Slot<'a> {
 ### 尺寸自适应
 
 - 可点元素的下限是 `TOUCH_MIN = 44`：`Tabs` / `Segmented` / `Stepper` / `NavigationBar` 行高、`Accordion` 头、`Banner` 动作、`NumberField` 加减、`Keypad` 单格都按它取。
-- `page::scroller` 的滚动体是 `stretch` 的：一行拿到内容宽，所以 `grow(1) + basis(0)` 的分格能真分到宽度；不拉伸时这类行只按子节点的自然宽度算，`basis(0)` 让整行塌成 0。
+- `Scroller` 的滚动体是 `stretch` 的：一行拿到内容宽，所以 `grow(1) + basis(0)` 的分格能真分到宽度；不拉伸时这类行只按子节点的自然宽度算，`basis(0)` 让整行塌成 0。
 - Canvas 组件从 `rect` 与文字度量推尺寸：`Table` 表头 `LINE + 4`、行高 `LINE × 2 + 4 = 28`（`TABLE_H = 128`）；`Dialog` 动作带 `TOUCH_MIN`，卡片高由动作带、标题/正文行与 `MARGIN` 相加；`Chart` / `Gauge` / `Keypad` 随 `rect` 缩放；`SwipeAction` 的露出宽度仍以 `REVEAL_MAX` 封顶。
 - 页面自绘叶子的高度用 `page::TOUCH` 的整数倍，例如表盘/图表两行、键格四行，不写示例魔法数。
 - 日期/时间组件不读面板常量，也不写死 306 / 42 / 32：`Wheel` 的可见行由 `rect.h / 28` 取 3~7 的奇数、行高 `rect.h / 可见行` 封顶 44；`MonthGrid` 的格宽 `(rect.w − 6×1) / 7`、格高 `(rect.h − 12) / 6`，都封顶 48；`Picker` 卡片 `min(rect − 2×8, 360×480)` 居中。320×228、480×320、800×600、240×180 四组尺寸各有一条测试。
@@ -412,7 +453,7 @@ impl Msg {
 版面约束：
 
 - 读数标签槽 `page::LABEL = 24 px`，等于 4 个 ASCII 格或 2 个汉字；超长截断，所以标签用短键。
-- 长文案走 `page::title`（整行）或 `EmptyState` 的两行。
+- 长文案走 `Title`（整行）或 `EmptyState` 的两行。
 - `text::fit` 的 `~` 是兜底，不是设计；每条读数标签都要有宽度测试。
 - 点阵 `ui12.bin` 覆盖 GB2312 + Big5；缺字画 □。新文案要重跑 `iot-tool font --merge <bdf> --chars <list>`，并让 `every_word_the_panel_prints_has_a_bitmap_glyph` 通过。
 - SSID、MAC、IP、日志是数据，不翻。

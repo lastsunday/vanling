@@ -4,12 +4,12 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::Ui;
+use iot_core::ui::{Either, Mount, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
-use crate::shared::page::{self, CONTENT_W};
+use crate::shared::page::{self, Body, CONTENT_W, Caption, Scroller, Title};
 use crate::shared::snapshot::{ExtendedSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::tag::Tag;
@@ -117,73 +117,76 @@ impl LocalPage for ExtendedBody {
         let w = snapshot.pages.extended;
         let theme = page::theme(snapshot);
         ui.focus(if w.focus { Action::Search.tag() } else { 0 });
-        page::body(ui, |ui| {
-            page::title(ui, Msg::ExtendedTitle.bytes(lang));
-            if page::typing(
-                ui,
+        ui.add(Body((
+            Title(Msg::ExtendedTitle.bytes(lang)),
+            Either::pick(
                 w.focus,
-                |ui| {
-                    ui.add(
-                        SearchField::new(w.text.as_bytes(), Msg::Search.bytes(lang))
-                            .width(CONTENT_W)
-                            .tag(Action::Search.tag()),
-                    );
+                || {
+                    Mount::new(move |ui: &mut Ui<'_, '_>| {
+                        page::typing(
+                            ui,
+                            true,
+                            |ui| {
+                                ui.add(
+                                    SearchField::new(w.text.as_bytes(), Msg::Search.bytes(lang))
+                                        .width(CONTENT_W)
+                                        .tag(Action::Search.tag()),
+                                );
+                            },
+                            w.text,
+                        );
+                    })
                 },
-                w.text,
-            ) {
-                return;
-            }
-            page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
-                page::caption(ui, Msg::CapSearch.bytes(lang), &theme);
-                ui.add(
-                    SearchField::new(w.text.as_bytes(), Msg::Search.bytes(lang))
-                        .width(CONTENT_W)
-                        .tag(Action::Search.tag()),
-                );
-                page::caption(ui, Msg::CapChips.bytes(lang), &theme);
-                ui.add(
-                    FilterChips::new(
-                        [
-                            Msg::Filled.bytes(lang),
-                            Msg::Outlined.bytes(lang),
-                            Msg::Bare.bytes(lang),
-                        ],
-                        [
-                            Action::Chip0.tag(),
-                            Action::Chip1.tag(),
-                            Action::Chip2.tag(),
-                        ],
-                        w.chips,
+                || {
+                    Scroller::new(
+                        snapshot.pages.scroll.first(),
+                        (
+                            Caption::new(Msg::CapSearch.bytes(lang), theme),
+                            SearchField::new(w.text.as_bytes(), Msg::Search.bytes(lang))
+                                .width(CONTENT_W)
+                                .tag(Action::Search.tag()),
+                            Caption::new(Msg::CapChips.bytes(lang), theme),
+                            FilterChips::new(
+                                [
+                                    Msg::Filled.bytes(lang),
+                                    Msg::Outlined.bytes(lang),
+                                    Msg::Bare.bytes(lang),
+                                ],
+                                [
+                                    Action::Chip0.tag(),
+                                    Action::Chip1.tag(),
+                                    Action::Chip2.tag(),
+                                ],
+                                w.chips,
+                            )
+                            .theme(&theme),
+                            Caption::new(Msg::CapForm.bytes(lang), theme),
+                            FormField::new(
+                                Msg::Name.bytes(lang),
+                                w.text.as_bytes(),
+                                Msg::Mail.bytes(lang),
+                            )
+                            .state(State::NONE.then(State::ERROR, w.form_error))
+                            .width(CONTENT_W)
+                            .tag(Action::Form.tag()),
+                            Caption::new(Msg::CapNumber.bytes(lang), theme),
+                            NumberField::new(w.number, [Action::Dec.tag(), Action::Inc.tag()]),
+                            Caption::new(Msg::CapKeypad.bytes(lang), theme),
+                            Keypad::new(w.key).width(CONTENT_W).height(KEYPAD_H),
+                            Mount::new(move |ui: &mut Ui<'_, '_>| {
+                                let key: &[u8] = match w.key {
+                                    Some(cell) => {
+                                        let column = usize::from(cell % 3);
+                                        &keypad::KEYS[usize::from(cell / 3)][column..column + 1]
+                                    }
+                                    None => b"-",
+                                };
+                                page::reading(ui, Msg::Key.bytes(lang), key);
+                            }),
+                        ),
                     )
-                    .theme(&theme),
-                );
-                page::caption(ui, Msg::CapForm.bytes(lang), &theme);
-                ui.add(
-                    FormField::new(
-                        Msg::Name.bytes(lang),
-                        w.text.as_bytes(),
-                        Msg::Mail.bytes(lang),
-                    )
-                    .state(State::NONE.then(State::ERROR, w.form_error))
-                    .width(CONTENT_W)
-                    .tag(Action::Form.tag()),
-                );
-                page::caption(ui, Msg::CapNumber.bytes(lang), &theme);
-                ui.add(NumberField::new(
-                    w.number,
-                    [Action::Dec.tag(), Action::Inc.tag()],
-                ));
-                page::caption(ui, Msg::CapKeypad.bytes(lang), &theme);
-                ui.add(Keypad::new(w.key).width(CONTENT_W).height(KEYPAD_H));
-                let key: &[u8] = match w.key {
-                    Some(cell) => {
-                        let column = usize::from(cell % 3);
-                        &keypad::KEYS[usize::from(cell / 3)][column..column + 1]
-                    }
-                    None => b"-",
-                };
-                page::reading(ui, Msg::Key.bytes(lang), key);
-            });
-        });
+                },
+            ),
+        )));
     }
 }

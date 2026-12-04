@@ -7,18 +7,17 @@ mod tests;
 
 use iot_core::ui::panel::PANEL_COLUMNS;
 use iot_core::ui::text::format_u16;
-use iot_core::ui::{Layout, Style, TextAlign, Ui};
+use iot_core::ui::{ColorId, Each, Layout, Row, Style, Text, TextAlign, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, InputIntent, LightingControl, LightingIntent};
 use crate::shared::model::{
     Command, DeviceState, Effects, GlassBreath, GlowPattern, GlowScope, PEAK_FLOOR, trough,
 };
-use crate::shared::page;
+use crate::shared::page::{self, Body, Caption, Title};
 use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::tag::Tag;
-use crate::shared::ui::foundation::theme::Theme;
 use crate::shared::ui::interaction::grip::Grip;
 use crate::shared::ui::widgets::Slider;
 use crate::shared::ui::widgets::segmented::Segmented;
@@ -136,12 +135,17 @@ impl super::LocalPage for LightingPage {
 fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let lang = snapshot.lang;
     let theme = page::theme(snapshot);
+    let muted = theme.muted(ui);
     let breath = snapshot.glow.breath;
     let backlight = snapshot.backlight;
     let steady = breath.pattern == GlowPattern::Steady;
-    page::body(ui, |ui| {
-        page::title(ui, Msg::PageLighting.bytes(lang));
-        ui.add(Segmented::new(
+    let mut period = [0u8; 10];
+    let mut hue = [0u8; 10];
+    let mut peak = [0u8; 10];
+    let mut level = [0u8; 10];
+    ui.add(Body((
+        Title(Msg::PageLighting.bytes(lang)),
+        Segmented::new(
             [
                 Msg::ScopeOff.bytes(lang),
                 Msg::ScopePage.bytes(lang),
@@ -153,56 +157,49 @@ fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
                 LightingControl::All.tag(),
             ],
             scope_index(snapshot.glow.scope),
-        ));
-        for row in PATTERN_ROWS {
-            ui.add(
-                Segmented::new(
-                    row.map(|pattern| pattern_msg(pattern).bytes(lang)),
-                    row.map(|pattern| pattern_control(pattern).tag()),
-                    pattern_cell(breath.pattern, row),
-                )
-                .height(ROW),
-            );
-        }
-        let mut buf = [0u8; 10];
+        ),
+        Each::new(PATTERN_ROWS, move |row: [GlowPattern; 4]| {
+            Segmented::new(
+                row.map(|pattern| pattern_msg(pattern).bytes(lang)),
+                row.map(|pattern| pattern_control(pattern).tag()),
+                pattern_cell(breath.pattern, row),
+            )
+            .height(ROW)
+        }),
         slider_row(
-            ui,
-            &theme,
             Msg::Period.bytes(lang),
-            number(&mut buf, breath.period_ms, b"MS"),
+            number(&mut period, breath.period_ms, b"MS"),
             LightingControl::Period,
             period_pct(breath.period_ms),
             steady,
-        );
+            muted,
+        ),
         slider_row(
-            ui,
-            &theme,
             Msg::Hue.bytes(lang),
-            number(&mut buf, u16::from(breath.hue), b""),
+            number(&mut hue, u16::from(breath.hue), b""),
             LightingControl::Hue,
             hue_pct(breath.hue),
             false,
-        );
+            muted,
+        ),
         slider_row(
-            ui,
-            &theme,
             Msg::Peak.bytes(lang),
-            number(&mut buf, u16::from(breath.max_value), b""),
+            number(&mut peak, u16::from(breath.max_value), b""),
             LightingControl::Peak,
             peak_pct(breath.max_value),
             false,
-        );
+            muted,
+        ),
         slider_row(
-            ui,
-            &theme,
             Msg::Backlight.bytes(lang),
-            number(&mut buf, u16::from(backlight.pct()), b"%"),
+            number(&mut level, u16::from(backlight.pct()), b"%"),
             LightingControl::Backlight,
             backlight.pct(),
             false,
-        );
-        page::caption(ui, note(breath.pattern, lang), &theme);
-    });
+            muted,
+        ),
+        Caption::new(note(breath.pattern, lang), theme),
+    )));
 }
 
 fn scope_index(scope: GlowScope) -> u8 {
@@ -293,23 +290,22 @@ fn note(pattern: GlowPattern, lang: Lang) -> &'static [u8] {
     }
 }
 
-fn slider_row(
-    ui: &mut Ui<'_, '_>,
-    theme: &Theme,
-    label: &[u8],
-    value: &[u8],
+fn slider_row<'a>(
+    label: &'a [u8],
+    value: &'a [u8],
     control: LightingControl,
     pct: u8,
     disabled: bool,
-) {
-    let muted = ui.color(theme.muted);
+    muted: ColorId,
+) -> Row<(Text<'a>, Slider, Text<'a>)> {
     let style = |width: i16| {
         let style = Style::new().width(width).nowrap();
         if disabled { style.color(muted) } else { style }
     };
-    ui.row(Style::new().height(ROW).gap(GAP).middle(), |ui| {
-        ui.text(label, style(LABEL_W));
-        ui.add(
+    Row::new(
+        Style::new().height(ROW).gap(GAP).middle(),
+        (
+            Text::new(label, style(LABEL_W)),
             Slider::new(pct)
                 .width(SLIDER_W)
                 .tag(control.tag())
@@ -318,9 +314,9 @@ fn slider_row(
                 } else {
                     State::NONE
                 }),
-        );
-        ui.text(value, style(VALUE_W).text_align(TextAlign::End));
-    });
+            Text::new(value, style(VALUE_W).text_align(TextAlign::End)),
+        ),
+    )
 }
 
 /// `number` with `unit` after it, in `buf`.

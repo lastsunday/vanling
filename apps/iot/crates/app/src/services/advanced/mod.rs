@@ -4,12 +4,12 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Style, Ui};
+use iot_core::ui::{Row, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
-use crate::shared::page::{self, CONTENT_W};
+use crate::shared::page::{self, CONTENT_W, Caption, Scaffold};
 use crate::shared::snapshot::{AdvancedSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::foundation::tag::Tag;
 use crate::shared::ui::interaction::controller::Controller;
@@ -144,66 +144,63 @@ impl LocalPage for AdvancedBody {
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         let w = snapshot.pages.advanced;
-        page::scaffold(snapshot, ui, Msg::AdvancedTitle, |ui, lang, theme| {
-            let pager_cards = cards(lang);
-            let carousel_cards = cards(lang);
-            page::caption(ui, Msg::CapAppBar.bytes(lang), &theme);
-            ui.add(
+        let lang = snapshot.lang;
+        let theme = page::theme(snapshot);
+        let pager_cards = cards(lang);
+        let carousel_cards = cards(lang);
+        ui.add(Scaffold::new(
+            Msg::AdvancedTitle.bytes(lang),
+            snapshot.pages.scroll.first(),
+            (
+                Caption::new(Msg::CapAppBar.bytes(lang), theme),
                 AppBar::new(
                     Msg::Brand.bytes(lang),
                     word(lang, if w.action { Msg::Off } else { Msg::On }),
                 )
                 .tag(Action::App.tag()),
-            );
-            page::caption(ui, Msg::CapNav.bytes(lang), &theme);
-            ui.add(NavigationBar::new(
-                [
-                    Msg::EnvTitle.bytes(lang),
-                    Msg::AudioTitle.bytes(lang),
-                    Msg::CameraTitle.bytes(lang),
-                ],
-                [Action::Nav0.tag(), Action::Nav1.tag(), Action::Nav2.tag()],
-                w.nav,
-            ));
-            page::caption(ui, Msg::CapTabs.bytes(lang), &theme);
-            ui.add(Tabs::new(
-                [
-                    Msg::PageMenu.bytes(lang),
-                    Msg::PageInput.bytes(lang),
-                    Msg::PageText.bytes(lang),
-                ],
-                [Action::Tab0.tag(), Action::Tab1.tag(), Action::Tab2.tag()],
-                w.tab,
-            ));
-            page::caption(ui, Msg::CapPager.bytes(lang), &theme);
-            ui.add(
+                Caption::new(Msg::CapNav.bytes(lang), theme),
+                NavigationBar::new(
+                    [
+                        Msg::EnvTitle.bytes(lang),
+                        Msg::AudioTitle.bytes(lang),
+                        Msg::CameraTitle.bytes(lang),
+                    ],
+                    [Action::Nav0.tag(), Action::Nav1.tag(), Action::Nav2.tag()],
+                    w.nav,
+                ),
+                Caption::new(Msg::CapTabs.bytes(lang), theme),
+                Tabs::new(
+                    [
+                        Msg::PageMenu.bytes(lang),
+                        Msg::PageInput.bytes(lang),
+                        Msg::PageText.bytes(lang),
+                    ],
+                    [Action::Tab0.tag(), Action::Tab1.tag(), Action::Tab2.tag()],
+                    w.tab,
+                ),
+                Caption::new(Msg::CapPager.bytes(lang), theme),
                 Pager::new(pager_cards, w.pager, w.drag)
                     .width(CONTENT_W)
                     .height(PAGER_H),
-            );
-            ui.add(PageIndicator::new(PAGER_COUNT, w.pager).width(CONTENT_W));
-
-            page::caption(ui, Msg::CapCarousel.bytes(lang), &theme);
-            ui.row(Style::new().gap(theme.gap).middle(), |ui| {
-                page::caption(ui, Msg::Auto.bytes(lang), &theme);
-                ui.add(Switch::new(w.autoplay).tag(Action::Auto.tag()));
-            });
-            ui.add(
+                PageIndicator::new(PAGER_COUNT, w.pager).width(CONTENT_W),
+                Caption::new(Msg::CapCarousel.bytes(lang), theme),
+                Row::new(
+                    Style::new().gap(theme.gap).middle(),
+                    (
+                        Caption::new(Msg::Auto.bytes(lang), theme),
+                        Switch::new(w.autoplay).tag(Action::Auto.tag()),
+                    ),
+                ),
                 Carousel::new(carousel_cards, w.carousel, w.carousel_drag)
                     .progress(w.progress)
                     .running(w.autoplay)
                     .width(CONTENT_W)
                     .height(CAROUSEL_H),
-            );
-
-            page::caption(ui, Msg::CapAccordion.bytes(lang), &theme);
-            ui.add(
+                Caption::new(Msg::CapAccordion.bytes(lang), theme),
                 Accordion::new(Msg::Details.bytes(lang), Msg::BodyCopy.bytes(lang))
                     .open(w.open)
                     .tag(Action::Accordion.tag()),
-            );
-            page::caption(ui, Msg::CapSegmented.bytes(lang), &theme);
-            ui.add(
+                Caption::new(Msg::CapSegmented.bytes(lang), theme),
                 Segmented::new(
                     [
                         Msg::Filled.bytes(lang),
@@ -214,9 +211,7 @@ impl LocalPage for AdvancedBody {
                     w.segment,
                 )
                 .theme(&theme),
-            );
-            page::caption(ui, Msg::CapStepper.bytes(lang), &theme);
-            ui.add(
+                Caption::new(Msg::CapStepper.bytes(lang), theme),
                 Stepper::new(
                     [
                         Msg::Name.bytes(lang),
@@ -226,8 +221,8 @@ impl LocalPage for AdvancedBody {
                     w.step,
                 )
                 .tag(Action::Step.tag()),
-            );
-        });
+            ),
+        ));
     }
 }
 

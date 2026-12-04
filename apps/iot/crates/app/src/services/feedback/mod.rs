@@ -4,12 +4,12 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Style, Ui};
+use iot_core::ui::{Column, Either, Style, Text, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
-use crate::shared::page::{self, CONTENT_W};
+use crate::shared::page::{self, CONTENT_W, Caption, Scaffold};
 use crate::shared::snapshot::{FeedbackSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::foundation::tag::Tag;
 use crate::shared::ui::widgets::{Banner, Button, LoadingOverlay, Skeleton, Toast};
@@ -83,64 +83,76 @@ impl LocalPage for FeedbackBody {
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         let w = snapshot.pages.feedback;
-        page::scaffold(snapshot, ui, Msg::FeedbackTitle, |ui, lang, theme| {
-            let fg = ui.color(theme.foreground);
-            let muted = ui.color(theme.muted);
-            page::caption(ui, Msg::CapBanner.bytes(lang), &theme);
-            ui.add(
+        let lang = snapshot.lang;
+        let theme = page::theme(snapshot);
+        let fg = theme.foreground(ui);
+        let muted = theme.muted(ui);
+        ui.add(Scaffold::new(
+            Msg::FeedbackTitle.bytes(lang),
+            snapshot.pages.scroll.first(),
+            (
+                Caption::new(Msg::CapBanner.bytes(lang), theme),
                 Banner::new(
                     word(lang, if w.banner { Msg::Saved } else { Msg::Failed }),
                     Msg::Ok.bytes(lang),
                 )
                 .tag(Action::Banner.tag()),
-            );
-            page::caption(ui, Msg::CapToast.bytes(lang), &theme);
-            if w.toast {
-                ui.add(
-                    Toast::new(Msg::Saved.bytes(lang))
-                        .width(CONTENT_W)
-                        .height(page::TOUCH)
-                        .tag(Action::Toast.tag()),
-                );
-            } else {
-                ui.add(
-                    Button::new(Msg::Toast.bytes(lang))
-                        .width(CONTENT_W)
-                        .tag(Action::Toast.tag()),
-                );
-            }
-            page::caption(ui, Msg::CapSkeleton.bytes(lang), &theme);
-            ui.column(Style::new().height(page::TOUCH * 2).gap(2), |ui| {
-                if w.skeleton {
-                    ui.add(Skeleton::new(CONTENT_W));
-                } else {
-                    ui.text(Msg::Saved.bytes(lang), Style::new().nowrap().color(fg));
-                    ui.text(Msg::Detail.bytes(lang), Style::new().nowrap().color(muted));
-                    ui.text(Msg::Ended.bytes(lang), Style::new().nowrap().color(muted));
-                }
-            });
-            ui.add(
+                Caption::new(Msg::CapToast.bytes(lang), theme),
+                Either::pick(
+                    w.toast,
+                    || {
+                        Toast::new(Msg::Saved.bytes(lang))
+                            .width(CONTENT_W)
+                            .height(page::TOUCH)
+                            .tag(Action::Toast.tag())
+                    },
+                    || {
+                        Button::new(Msg::Toast.bytes(lang))
+                            .width(CONTENT_W)
+                            .tag(Action::Toast.tag())
+                    },
+                ),
+                Caption::new(Msg::CapSkeleton.bytes(lang), theme),
+                Column::new(
+                    Style::new().height(page::TOUCH * 2).gap(2),
+                    Either::pick(
+                        w.skeleton,
+                        || Skeleton::new(CONTENT_W),
+                        || {
+                            (
+                                Text::new(Msg::Saved.bytes(lang), Style::new().nowrap().color(fg)),
+                                Text::new(
+                                    Msg::Detail.bytes(lang),
+                                    Style::new().nowrap().color(muted),
+                                ),
+                                Text::new(
+                                    Msg::Ended.bytes(lang),
+                                    Style::new().nowrap().color(muted),
+                                ),
+                            )
+                        },
+                    ),
+                ),
                 Button::new(Msg::Loading.bytes(lang))
                     .width(CONTENT_W)
                     .tag(Action::Skeleton.tag()),
-            );
-
-            page::caption(ui, Msg::CapOverlay.bytes(lang), &theme);
-            if w.overlay {
-                ui.add(
-                    LoadingOverlay::new(Msg::Busy.bytes(lang))
-                        .on(true)
-                        .size(CONTENT_W, page::TOUCH)
-                        .tag(Action::Overlay.tag()),
-                );
-            } else {
-                ui.add(
-                    Button::new(Msg::Busy.bytes(lang))
-                        .width(CONTENT_W)
-                        .tag(Action::Overlay.tag()),
-                );
-            }
-        });
+                Caption::new(Msg::CapOverlay.bytes(lang), theme),
+                Either::pick(
+                    w.overlay,
+                    || {
+                        LoadingOverlay::new(Msg::Busy.bytes(lang))
+                            .on(true)
+                            .size(CONTENT_W, page::TOUCH)
+                            .tag(Action::Overlay.tag())
+                    },
+                    || {
+                        Button::new(Msg::Busy.bytes(lang))
+                            .width(CONTENT_W)
+                            .tag(Action::Overlay.tag())
+                    },
+                ),
+            ),
+        ));
     }
 }
 

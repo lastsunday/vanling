@@ -1,8 +1,7 @@
 //! The page skeleton: the one scroll region and the frame-aware gallery shell.
 
-use iot_core::ui::{ScrollId, Style, Ui};
+use iot_core::ui::{Children, NodeId, ScrollId, Style, Ui, Widget};
 
-use crate::shared::i18n::{Lang, Msg};
 use crate::shared::snapshot::{FrameSnapshot, ScrollAreaViewData};
 use crate::shared::ui::foundation::theme::Theme;
 use crate::shared::ui::interaction::scroll::{BAR, MIN_THUMB, thumb};
@@ -14,8 +13,54 @@ pub use crate::shared::ui::widgets::OVERLAY;
 /// The one scroll region a page declares; the framework measures it by this name.
 pub const AREA: ScrollId = ScrollId::new(1);
 
+pub struct Scroller<C> {
+    view: ScrollAreaViewData,
+    children: C,
+}
+
+impl<C> Scroller<C> {
+    pub const fn new(view: ScrollAreaViewData, children: C) -> Self {
+        Self { view, children }
+    }
+}
+
+impl<C: Children> Widget for Scroller<C> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        scroller(ui, self.view, |ui| self.children.build(ui))
+    }
+}
+
+pub struct Scaffold<'a, C> {
+    name: &'a [u8],
+    view: ScrollAreaViewData,
+    children: C,
+}
+
+impl<'a, C> Scaffold<'a, C> {
+    pub const fn new(name: &'a [u8], view: ScrollAreaViewData, children: C) -> Self {
+        Self {
+            name,
+            view,
+            children,
+        }
+    }
+}
+
+impl<C: Children> Widget for Scaffold<'_, C> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        ui.add(Body((
+            Title(self.name),
+            Scroller::new(self.view, self.children),
+        )))
+    }
+}
+
 /// A scrolling body beside its thumb: the box grows into the rows the page left it.
-pub fn scroller(ui: &mut Ui<'_, '_>, view: ScrollAreaViewData, body: impl FnOnce(&mut Ui<'_, '_>)) {
+pub fn scroller(
+    ui: &mut Ui<'_, '_>,
+    view: ScrollAreaViewData,
+    body: impl FnOnce(&mut Ui<'_, '_>),
+) -> NodeId {
     ui.row(Style::new().grow(1).basis(0).stretch().gap(BAR), |ui| {
         ui.scroll(
             Style::new()
@@ -41,7 +86,7 @@ pub fn scroller(ui: &mut Ui<'_, '_>, view: ScrollAreaViewData, body: impl FnOnce
                 );
             }
         });
-    });
+    })
 }
 
 /// The field being typed into and the keyboard under it; `true` when the keyboard is up, so a
@@ -63,23 +108,4 @@ pub fn typing<'s>(
 /// The frame's palette, looked up once per declaration.
 pub fn theme(snapshot: &FrameSnapshot) -> Theme {
     *Theme::of(snapshot.theme)
-}
-
-/// The gallery page's furniture: a title, then the one scroll region, inside the margin.
-/// Returns the language so a page can draw its overlays after the body.
-pub fn scaffold(
-    snapshot: &FrameSnapshot,
-    ui: &mut Ui<'_, '_>,
-    name: Msg,
-    run: impl FnOnce(&mut Ui<'_, '_>, Lang, Theme),
-) -> Lang {
-    let lang = snapshot.lang;
-    let theme = theme(snapshot);
-    body(ui, |ui| {
-        title(ui, name.bytes(lang));
-        scroller(ui, snapshot.pages.scroll.first(), |ui| {
-            run(ui, lang, theme);
-        });
-    });
-    lang
 }

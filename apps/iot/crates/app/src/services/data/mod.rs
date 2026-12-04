@@ -4,12 +4,12 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::Ui;
+use iot_core::ui::{Mount, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
-use crate::shared::page::{self, CONTENT_W};
+use crate::shared::page::{self, CONTENT_W, Caption, Scaffold, Section};
 use crate::shared::snapshot::{DataSnapshot, FrameSnapshot, PageSnapshot};
 use crate::shared::ui::foundation::tag::Tag;
 use crate::shared::ui::foundation::theme::ButtonKind;
@@ -185,24 +185,26 @@ impl LocalPage for DataBody {
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         let w = snapshot.pages.data;
-        let lang = page::scaffold(snapshot, ui, Msg::DataTitle, |ui, lang, theme| {
-            page::caption(ui, Msg::CapTable.bytes(lang), &theme);
-            ui.add(Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W));
-            page::caption(ui, Msg::CapChart.bytes(lang), &theme);
-            ui.add(Chart::new(&BARS).selected(w.bar).width(CONTENT_W));
-            page::caption(ui, Msg::CapGauge.bytes(lang), &theme);
-            ui.add(Gauge::new(w.gauge).width(CONTENT_W));
-            page::caption(ui, Msg::CapSwipe.bytes(lang), &theme);
-            ui.add(
+        let lang = snapshot.lang;
+        let theme = page::theme(snapshot);
+        ui.add(Scaffold::new(
+            Msg::DataTitle.bytes(lang),
+            snapshot.pages.scroll.first(),
+            (
+                Caption::new(Msg::CapTable.bytes(lang), theme),
+                Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W),
+                Caption::new(Msg::CapChart.bytes(lang), theme),
+                Chart::new(&BARS).selected(w.bar).width(CONTENT_W),
+                Caption::new(Msg::CapGauge.bytes(lang), theme),
+                Gauge::new(w.gauge).width(CONTENT_W),
+                Caption::new(Msg::CapSwipe.bytes(lang), theme),
                 SwipeRow::new(Msg::Row.bytes(lang), Msg::Detail.bytes(lang), '#')
                     .selected(w.reveal > 0)
                     .reveal(w.reveal)
                     .action(Msg::Delete.bytes(lang))
                     .width(CONTENT_W)
                     .tag(Action::Swipe.tag()),
-            );
-            page::caption(ui, Msg::CapEmpty.bytes(lang), &theme);
-            ui.add(
+                Caption::new(Msg::CapEmpty.bytes(lang), theme),
                 EmptyState::new(Msg::Empty.bytes(lang), Msg::TapRetry.bytes(lang))
                     .tone(if w.empty_error {
                         EmptyTone::Error
@@ -211,32 +213,29 @@ impl LocalPage for DataBody {
                     })
                     .width(CONTENT_W)
                     .tag(Action::Empty.tag()),
-            );
-
-            page::section(ui, Msg::SectionOverlay.bytes(lang), &theme);
-            page::caption(ui, Msg::CapDialog.bytes(lang), &theme);
-            ui.add(
+                Section::new(Msg::SectionOverlay.bytes(lang), theme),
+                Caption::new(Msg::CapDialog.bytes(lang), theme),
                 Button::new(Msg::Dialog.bytes(lang))
                     .width(CONTENT_W)
                     .tag(Action::DialogOpen.tag()),
-            );
-            page::caption(ui, Msg::CapMenu.bytes(lang), &theme);
-            ui.add(
+                Caption::new(Msg::CapMenu.bytes(lang), theme),
                 Button::new(Msg::MenuTitle.bytes(lang))
                     .kind(ButtonKind::Outlined)
                     .width(CONTENT_W)
                     .tag(Action::MenuOpen.tag()),
-            );
-            page::reading(ui, Msg::MenuTitle.bytes(lang), menu_item(w.menu, lang));
-            page::caption(ui, Msg::CapSheet.bytes(lang), &theme);
-            ui.add(
+                Mount::new(move |ui: &mut Ui<'_, '_>| {
+                    page::reading(ui, Msg::MenuTitle.bytes(lang), menu_item(w.menu, lang));
+                }),
+                Caption::new(Msg::CapSheet.bytes(lang), theme),
                 Button::new(Msg::SortBy.bytes(lang))
                     .kind(ButtonKind::Outlined)
                     .width(CONTENT_W)
                     .tag(Action::SheetOpen.tag()),
-            );
-            page::reading(ui, Msg::SortBy.bytes(lang), sheet_row(w.sheet, lang));
-        });
+                Mount::new(move |ui: &mut Ui<'_, '_>| {
+                    page::reading(ui, Msg::SortBy.bytes(lang), sheet_row(w.sheet, lang));
+                }),
+            ),
+        ));
         ui.add(
             PopupMenu::new(MENU_ITEMS.map(|item| item.bytes(lang)), w.menu)
                 .open(w.menu_open)

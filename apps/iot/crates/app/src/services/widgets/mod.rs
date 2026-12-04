@@ -4,12 +4,12 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Style, Ui};
+use iot_core::ui::{Each, Either, Mount, Row, Style, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
-use crate::shared::page::{self, CONTENT_W};
+use crate::shared::page::{self, Body, CONTENT_W, Caption, Scroller, Section, Title};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, WidgetsSnapshot};
 use crate::shared::ui::foundation::slot::Slot;
 use crate::shared::ui::foundation::state::State;
@@ -201,125 +201,140 @@ impl LocalPage for WidgetsBody {
         } else {
             0
         });
-        page::body(ui, |ui| {
-            page::title(ui, Msg::WidgetsTitle.bytes(lang));
-            if page::typing(
-                ui,
+        ui.add(Body((
+            Title(Msg::WidgetsTitle.bytes(lang)),
+            Either::pick(
                 w.focus,
-                |ui| {
-                    ui.add(
-                        TextField::new(w.text.as_bytes())
-                            .width(CONTENT_W)
-                            .tag(WidgetsAction::Field.tag()),
-                    );
+                || {
+                    Mount::new(move |ui: &mut Ui<'_, '_>| {
+                        page::typing(
+                            ui,
+                            true,
+                            |ui| {
+                                ui.add(
+                                    TextField::new(w.text.as_bytes())
+                                        .width(CONTENT_W)
+                                        .tag(WidgetsAction::Field.tag()),
+                                );
+                            },
+                            w.text,
+                        );
+                    })
                 },
-                w.text,
-            ) {
-                return;
-            }
-            page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
-                page::section(ui, Msg::SectionActions.bytes(lang), &theme);
-                ui.row(Style::new().gap(GAP).middle(), |ui| {
-                    for (msg, kind, action, bit) in ACTIONS {
-                        ui.add(
-                            Button::new(msg.bytes(lang))
-                                .kind(kind)
-                                .width(BUTTON)
-                                .tag(action.tag())
+                || {
+                    Scroller::new(
+                        snapshot.pages.scroll.first(),
+                        (
+                            Section::new(Msg::SectionActions.bytes(lang), theme),
+                            Row::new(
+                                Style::new().gap(GAP).middle(),
+                                Each::new(
+                                    ACTIONS,
+                                    move |(msg, kind, action, bit): (
+                                        Msg,
+                                        ButtonKind,
+                                        WidgetsAction,
+                                        u8,
+                                    )| {
+                                        Button::new(msg.bytes(lang))
+                                            .kind(kind)
+                                            .width(BUTTON)
+                                            .tag(action.tag())
+                                            .state(interaction(
+                                                action.tag(),
+                                                selected(w.selected & bit != 0),
+                                                w.pressed,
+                                            ))
+                                    },
+                                ),
+                            ),
+                            Section::new(Msg::SectionSelection.bytes(lang), theme),
+                            Row::new(
+                                Style::new().gap(GAP).middle(),
+                                (
+                                    Each::new(
+                                        CHIPS,
+                                        move |(msg, action, bit): (Msg, WidgetsAction, u8)| {
+                                            Chip::new(msg.bytes(lang))
+                                                .width(CHIP)
+                                                .tag(action.tag())
+                                                .selected(w.selected & bit != 0)
+                                        },
+                                    ),
+                                    Switch::new(w.switch).tag(WidgetsAction::Switch.tag()),
+                                    Checkbox::new(w.check).tag(WidgetsAction::Check.tag()),
+                                ),
+                            ),
+                            Row::new(
+                                Style::new().gap(GAP).middle(),
+                                Each::new(
+                                    RADIOS.into_iter().enumerate(),
+                                    move |(index, action): (usize, WidgetsAction)| {
+                                        Radio::new(w.radio == index as u8).tag(action.tag())
+                                    },
+                                ),
+                            ),
+                            Section::new(Msg::SectionInput.bytes(lang), theme),
+                            Slider::new(w.slider)
+                                .width(CONTENT_W)
+                                .tag(WidgetsAction::Slider.tag())
                                 .state(interaction(
-                                    action.tag(),
-                                    selected(w.selected & bit != 0),
+                                    WidgetsAction::Slider.tag(),
+                                    State::NONE,
                                     w.pressed,
                                 )),
-                        );
-                    }
-                });
-
-                page::section(ui, Msg::SectionSelection.bytes(lang), &theme);
-                ui.row(Style::new().gap(GAP).middle(), |ui| {
-                    for (msg, action, bit) in CHIPS {
-                        ui.add(
-                            Chip::new(msg.bytes(lang))
-                                .width(CHIP)
-                                .tag(action.tag())
-                                .selected(w.selected & bit != 0),
-                        );
-                    }
-                    ui.add(Switch::new(w.switch).tag(WidgetsAction::Switch.tag()));
-                    ui.add(Checkbox::new(w.check).tag(WidgetsAction::Check.tag()));
-                });
-                ui.row(Style::new().gap(GAP).middle(), |ui| {
-                    for (index, action) in RADIOS.into_iter().enumerate() {
-                        ui.add(Radio::new(w.radio == index as u8).tag(action.tag()));
-                    }
-                });
-
-                page::section(ui, Msg::SectionInput.bytes(lang), &theme);
-                ui.add(
-                    Slider::new(w.slider)
-                        .width(CONTENT_W)
-                        .tag(WidgetsAction::Slider.tag())
-                        .state(interaction(
-                            WidgetsAction::Slider.tag(),
-                            State::NONE,
-                            w.pressed,
-                        )),
-                );
-                ui.add(ProgressBar::new(w.slider).width(CONTENT_W));
-                ui.add(
-                    TextField::new(field_text(&w.text, lang))
-                        .width(CONTENT_W)
-                        .tag(WidgetsAction::Field.tag()),
-                );
-                ui.add(
-                    Select::new(choice(lang, w.choice))
-                        .width(CONTENT_W)
-                        .tag(WidgetsAction::Select.tag()),
-                );
-
-                page::section(ui, Msg::SectionDisplay.bytes(lang), &theme);
-                ui.row(Style::new().gap(GAP).middle(), |ui| {
-                    ui.add(Spinner::new(w.spinner));
-                    ui.add(Indicator::new(Avatar::new(b"V")).label(b"3"));
-                    ui.add(
-                        IconButton::new(if w.spinning { '-' } else { '+' })
-                            .tag(WidgetsAction::Icon.tag())
-                            .state(selected(w.spinning)),
-                    );
-                    let word = if w.switch {
-                        Msg::On.bytes(lang)
-                    } else {
-                        Msg::Off.bytes(lang)
-                    };
-                    let tone = if w.switch {
-                        Tone::Accent
-                    } else {
-                        Tone::Neutral
-                    };
-                    for variant in [Variant::Filled, Variant::Light, Variant::Outline] {
-                        ui.add(Badge::new(word).tone(tone).variant(variant));
-                    }
-                });
-                page::caption(ui, Msg::DisplayNames.bytes(lang), &theme);
-
-                page::section(ui, Msg::SectionRows.bytes(lang), &theme);
-                ui.add(Tooltip::new(Msg::Tooltip.bytes(lang)));
-                let trailing = if w.tile {
-                    Msg::On.bytes(lang)
-                } else {
-                    Msg::Off.bytes(lang)
-                };
-                ui.add(
-                    ListTile::new(Msg::Row.bytes(lang))
-                        .subtitle(Msg::Detail.bytes(lang))
-                        .leading(Slot::Glyph('#'))
-                        .trailing(Slot::Badge(trailing))
-                        .state(State::NONE.then(State::SELECTED, w.tile))
-                        .width(CONTENT_W)
-                        .tag(WidgetsAction::Tile.tag()),
-                );
-            });
-        });
+                            ProgressBar::new(w.slider).width(CONTENT_W),
+                            TextField::new(field_text(&w.text, lang))
+                                .width(CONTENT_W)
+                                .tag(WidgetsAction::Field.tag()),
+                            Select::new(choice(lang, w.choice))
+                                .width(CONTENT_W)
+                                .tag(WidgetsAction::Select.tag()),
+                            Section::new(Msg::SectionDisplay.bytes(lang), theme),
+                            Row::new(Style::new().gap(GAP).middle(), {
+                                let word = if w.switch {
+                                    Msg::On.bytes(lang)
+                                } else {
+                                    Msg::Off.bytes(lang)
+                                };
+                                let tone = if w.switch {
+                                    Tone::Accent
+                                } else {
+                                    Tone::Neutral
+                                };
+                                (
+                                    Spinner::new(w.spinner),
+                                    Indicator::new(Avatar::new(b"V")).label(b"3"),
+                                    IconButton::new(if w.spinning { '-' } else { '+' })
+                                        .tag(WidgetsAction::Icon.tag())
+                                        .state(selected(w.spinning)),
+                                    Each::new(
+                                        [Variant::Filled, Variant::Light, Variant::Outline],
+                                        move |variant: Variant| {
+                                            Badge::new(word).tone(tone).variant(variant)
+                                        },
+                                    ),
+                                )
+                            }),
+                            Caption::new(Msg::DisplayNames.bytes(lang), theme),
+                            Section::new(Msg::SectionRows.bytes(lang), theme),
+                            Tooltip::new(Msg::Tooltip.bytes(lang)),
+                            ListTile::new(Msg::Row.bytes(lang))
+                                .subtitle(Msg::Detail.bytes(lang))
+                                .leading(Slot::Glyph('#'))
+                                .trailing(Slot::Badge(if w.tile {
+                                    Msg::On.bytes(lang)
+                                } else {
+                                    Msg::Off.bytes(lang)
+                                }))
+                                .state(State::NONE.then(State::SELECTED, w.tile))
+                                .width(CONTENT_W)
+                                .tag(WidgetsAction::Tile.tag()),
+                        ),
+                    )
+                },
+            ),
+        )));
     }
 }
 

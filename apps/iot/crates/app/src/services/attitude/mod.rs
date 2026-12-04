@@ -6,11 +6,11 @@ mod tests;
 use iot_core::drivers::motion::{MotionCapabilities, MotionSample};
 use iot_core::horizon::{SCALE, horizon};
 use iot_core::ui::text::{format_i32, format_tenths, format_u16};
-use iot_core::ui::{Canvas, Rect, Style, Ui};
+use iot_core::ui::{Canvas, Column, Either, Mount, Rect, Row, Stack, Style, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::i18n::words::NOT_AVAILABLE;
-use crate::shared::page;
+use crate::shared::page::{self, Body, Title};
 use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::ui::widgets::paint;
 
@@ -26,45 +26,78 @@ impl super::Service for AttitudePage {}
 
 impl super::LocalPage for AttitudePage {
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
-        page::body(ui, |ui| {
-            page::title(ui, Msg::AttitudeTitle.bytes(snapshot.lang));
-            let Some(sample) = snapshot.motion else {
-                page::reading(ui, b"ERR", Msg::Wait.bytes(snapshot.lang));
-                return;
-            };
-            if !sample.valid {
-                page::reading(ui, b"ERR", Msg::ReadFailed.bytes(snapshot.lang));
-                return;
-            }
-            ui.stack(Style::new().grow(1), |ui| {
-                ui.row(Style::new().gap(8), |ui| {
-                    ui.column(Style::new().width(page::READING), |ui| axes(ui, &sample));
-                    ui.column(Style::new().width(page::READING), |ui| {
-                        estimator(ui, &sample);
-                        counters(ui, snapshot, 0, 7);
-                    });
-                    ui.column(Style::new().width(page::READING), |ui| {
-                        counters(ui, snapshot, 7, MOTION_SEMANTIC_ROWS);
-                    });
-                });
-                paint(
-                    ui,
-                    Style::new()
-                        .absolute()
-                        .right(page::MARGIN)
-                        .bottom(0)
-                        .size(DIAL, DIAL)
-                        .tag(DIAL_TAG),
-                    move |canvas, rect, _| {
-                        if sample.valid {
-                            draw_horizon(canvas, rect, &sample);
-                        }
-                    },
-                );
-            });
-        });
+        let lang = snapshot.lang;
+        let sample = snapshot.motion;
+        ui.add(Body((
+            Title(Msg::AttitudeTitle.bytes(lang)),
+            Either::pick(
+                sample.is_none(),
+                || {
+                    Mount::new(move |ui: &mut Ui<'_, '_>| {
+                        page::reading(ui, b"ERR", Msg::Wait.bytes(lang));
+                    })
+                },
+                || {
+                    let sample = sample.unwrap_or_default();
+                    Either::pick(
+                        !sample.valid,
+                        || {
+                            Mount::new(move |ui: &mut Ui<'_, '_>| {
+                                page::reading(ui, b"ERR", Msg::ReadFailed.bytes(lang));
+                            })
+                        },
+                        || {
+                            Stack::new(
+                                Style::new().grow(1),
+                                (
+                                    Row::new(
+                                        Style::new().gap(8),
+                                        (
+                                            Column::new(
+                                                Style::new().width(page::READING),
+                                                Mount::new(move |ui: &mut Ui<'_, '_>| {
+                                                    axes(ui, &sample);
+                                                }),
+                                            ),
+                                            Column::new(
+                                                Style::new().width(page::READING),
+                                                Mount::new(move |ui: &mut Ui<'_, '_>| {
+                                                    estimator(ui, &sample);
+                                                    counters(ui, snapshot, 0, 7);
+                                                }),
+                                            ),
+                                            Column::new(
+                                                Style::new().width(page::READING),
+                                                Mount::new(move |ui: &mut Ui<'_, '_>| {
+                                                    counters(ui, snapshot, 7, MOTION_SEMANTIC_ROWS);
+                                                }),
+                                            ),
+                                        ),
+                                    ),
+                                    Mount::new(move |ui: &mut Ui<'_, '_>| {
+                                        paint(
+                                            ui,
+                                            Style::new()
+                                                .absolute()
+                                                .right(page::MARGIN)
+                                                .bottom(0)
+                                                .size(DIAL, DIAL)
+                                                .tag(DIAL_TAG),
+                                            move |canvas, rect, _| {
+                                                if sample.valid {
+                                                    draw_horizon(canvas, rect, &sample);
+                                                }
+                                            },
+                                        );
+                                    }),
+                                ),
+                            )
+                        },
+                    )
+                },
+            ),
+        )));
     }
-
     fn descriptor() -> super::PageDescriptor {
         super::PageDescriptor::new(Self::view).with_repaints(super::Repaint::Always)
     }

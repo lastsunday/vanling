@@ -5,8 +5,8 @@ weight = 70
 sort_by = "weight"
 
 [extra]
-source_file_hash = "c4683d93c33903781a3e6a28359b1f1d826d54dd"
-translated_at = "2026-12-03T15:11:11Z"
+source_file_hash = "5f513e373ff437d9b59121dcf2e7b5bb878cf30a"
+translated_at = "2026-12-04T05:39:22Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -38,6 +38,27 @@ The boundary tests (`module_boundaries` in `iot-tool`) pin these down: `a_page_d
 - A scrolling page is written as `impl Service` + `impl LocalPage`, and `ScrollPage<B, N>` writes only the scrolling half: seven forwards, plus `on_input` / `on_target` (`gesture::claim` → `Scroll::feed` → `handle_event`), `frame`, `remeasure`, `descriptor` (`scrolling`), `tick` (`scroll.tick` first, then controllers, then `on_tick`).
 - `on_leave` defaults to `controllers().reset()`; `ScrollPage` first zeroes the scroll and resets controllers, then forwards to the page.
 
+## The declaration layer is a value tree
+
+Pages used to nest closures: `page::body(ui, |ui| { ... ui.row(style, |ui| { ... }) })`. Adding a wrapper, a condition or a loop meant moving closure boundaries; an early `return` inside an `if` had to cross a closure; and enough siblings produced a mix of `ui.row(... |ui| { for .. { ui.add(..) } })` and value types. Flutter / SwiftUI source reads as a tree; this read as a call stack. The difference is not syntax sugar but whether the structure can be composed from outside.
+
+`Widget` still describes one node; composition now goes through `Children` next to `core::ui::widget`:
+
+| Form | Meaning | Implementation |
+| --- | --- | --- |
+| `W: Widget` | one child | blanket `impl<W: Widget> Children for W` |
+| tuple / `()` | siblings / empty | up to 24 (the `data` page is the longest) |
+| `Option<W>` | `if` without `else` | the untaken arm declares nothing |
+| `Either<A, B>` | `if`/`else`, two-arm `match` | `Either::pick(cond, left, right)` |
+| `Each<I, F>` | `for` | `I: IntoIterator`; the closure returns `Children` |
+| `Mount<F>` | the escape hatch that needs `Ui` | formatted buffers, early returns, `ui.span`, `screen()` |
+
+The containers `Column` / `Row` / `Stack` / `Wrap` / `ScrollView` and the leaves `Text` / `Node` / `Spacer` only forward their arguments to the existing `ui.column` / `ui.row` / ...; **the node count matches the closure form one for one**, and the 37-page golden hashes are unchanged; on S3 release the `[measured]` main-stack peak is 38,152 B, the same as before the migration, so tuple temporaries did not raise it. The closure API was not removed: it is the engine, and the second escape hatch beside `Mount`.
+
+The value tree deliberately omits: **keys** (the tree is rebuilt every frame; state lives in the snapshot, a page record or a Controller, and node identity carries no state); **`Visibility`** (`Option` keeps the subtree out of the declaration, so the 64-node budget counts only what is on screen); **Environment / InheritedWidget** (`Theme` and the snapshot are passed explicitly); **lazy lists** (`Each` is for a fixed or budget-bounded set of rows, while a long list stays a Cell). These are consequences of the panel budget and pure per-frame declaration, not missing features.
+
+Only the declaration layer moved. `page::reading` borrows a stack buffer at the call site, and that borrow cannot leave the closure, so the whole reading stays in `Mount`; the page skeleton became `Body` / `Title` / `Caption` / `Section` / `Scroller` / `Scaffold`, and `Section` implements `Children` rather than `Widget` so it does not overlap the blanket impl. `Either::pick` takes two closures because Rust's `if` arms must share a type; once the branch is an enum, `Left` and `Right` keep their own types.
+
 ## Gesture ownership
 
 A node carries its own interaction role: core's `Style::interact(role, a, b)` stores `Interaction { role, a, b }`, `Layout::path(x, y)` hands the hit chain from the topmost layer down by `(z_index, declaration order)`, and `Layout::by_tag(tag)` lets a held finger fetch its landing point back. The app's role constants are gathered in `shared/ui/foundation/role.rs`, and their meaning is unwrapped in exactly one place, `services/gesture.rs::claim`.
@@ -47,7 +68,7 @@ A node carries its own interaction role: core's `Style::interact(role, a, b)` st
 - **Overlays follow z order**: `Style::z_index(u8)` + `Hit.z_index`; `Layout::hit` takes the hit with the largest `(z_index, declaration order)`. `overlay::State` unifies trigger / dismiss tag, open and anchor: the triggering control's `rect.bottom()` becomes the anchor directly, and `dismiss` is claimed only while `open`.
 - **A backdrop must block the scroll region beneath it**: `Layout::blocked(x, y)` answers "is the topmost hit a backdrop", and under a backdrop `Scroll::feed` / `sample` neither records a press nor claims a drag. Otherwise the date dialog's OK gets stolen as a drag by the page's scroll region below.
 - **The hand that stops a glide clicks whatever tag it pressed**: a click reads the press frame and press point, not the row the finger slid over; only a received `Drag` loses click eligibility.
-- **Controllers**: `Controller` (`handle_event` / `tick` / `reset`) holds the finger plus its own view state, reads no `DeviceState` and takes no page record. `PagerState` / `CarouselState` / `ReorderState` / `keyboard::Field` / `slider::SliderState` / `keypad::KeypadState` / `swipe_action::Reveal` all implement it. Where it goes follows "what it needs to know": geometry + one view value goes into a Widget / Cell, finger + local state goes into a Controller, reading/writing a page record or composing controls goes into the page. **The criterion adds names, not abstractions**: no registry, unified trait or macro.
+- **Controllers**: `Controller` (`handle_event` / `tick` / `reset`) holds the finger plus its own view state, reads no `DeviceState` and takes no page record. `PagerState` / `CarouselState` / `ReorderState` / `keyboard::Field` / `slider::SliderState` / `keypad::KeypadState` / `swipe_action::Reveal` all implement it. Where it goes follows "what it needs to know": geometry + one view value goes into a Widget / Cell, finger + local state goes into a Controller, reading/writing a page record or composing controls goes into the page. **The criterion adds names, not abstractions**: the value tree unifies through `Children` alone, with no registry or macro.
 
 ## Scrolling and Feed
 
@@ -63,7 +84,7 @@ A node carries its own interaction role: core's `Style::interact(role, a, b)` st
 - **An `absolute` child on the root is never measured**: flex / wrap / scroll place only in-flow children, an out-of-flow child is never measured by `layout_node`, and `paint_rect` returns `0×0`; `stack` is the only place that lays them out. `place_absolute` makes all four flows lay out out-of-flow children.
 - **A scroll body with `grow(1) + basis(0)` measures zero wide**, and its labels are clipped to nothing; the scroll body and the `Tabs` / `Segmented` / `Stepper` / `NavigationBar` / `FilterChips` rows all need `stretch`.
 - **The lift after a drag is still a `Tap`**: table rows, key cells and cards each select something when a drag ends. The page's Tap branch asks `Scroller::dragging()` first.
-- **Wrapping `Dialog` in `ui.stack(grow(1).basis(0))` gives the scroll region zero height**: a stack is not a flex, so the in-flow `page::scroller` row does not stretch. Keep the scroller in the normal flow and lay the Dialog over it as a sibling `absolute`.
+- **Wrapping `Dialog` in `ui.stack(grow(1).basis(0))` gives the scroll region zero height**: a stack is not a flex, so the in-flow `Scroller` row does not stretch. Keep the scroller in the normal flow and lay the Dialog over it as a sibling `absolute`.
 - **Multi-instance widgets must not share a module-level `TAG`**: a held finger cannot tell which one it holds; the tag is passed in by the caller.
 - **A scrolling page must have `ScrollPage::tick` call `scroll.tick` first**, otherwise the eight host pages' glides stop advancing.
 - **`Ui::custom_state`'s painter gets at most 8 small `Box`es per frame** (`PAINTS = 8`), and exceeding it hits an assertion.

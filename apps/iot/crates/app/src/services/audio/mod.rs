@@ -8,12 +8,12 @@ mod tests;
 use iot_core::drivers::audio::{dbfs, spl};
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::text::{format_dba, format_i32, format_u16};
-use iot_core::ui::{Style, Ui};
+use iot_core::ui::{Either, Mount, Row, Style, Text, Ui};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{AudioIntent, BusinessIntent, InputIntent};
 use crate::shared::model::{AudioPhase, Command, DeviceState, Effects};
-use crate::shared::page;
+use crate::shared::page::{self, Body, Title};
 use crate::shared::snapshot::FrameSnapshot;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -57,74 +57,102 @@ impl super::LocalPage for AudioPage {
         let audio = &snapshot.audio;
         let fault = audio.health.fault();
         let offset = ui.screen().spl_offset_db;
-        page::body(ui, |ui| {
-            ui.row(Style::new().between(), |ui| {
-                page::title(ui, Msg::AudioTitle.bytes(lang));
-                ui.text(
-                    format_dba(spl(dbfs(audio.dba_lsb), offset), &mut [0u8; 12]),
-                    Style::new().nowrap(),
-                );
-            });
-            level(ui, b"PK", dbfs(audio.envelope.loudest()), offset);
-            level(ui, b"RMS", dbfs(audio.envelope.loudest_rms()), offset);
-            ui.row(Style::new().between(), |ui| {
-                page::reading(
-                    ui,
-                    b"ST",
-                    match (fault, audio.phase) {
-                        (Some(_), _) => Msg::NoIn.bytes(lang),
-                        (None, AudioPhase::Idle) => Msg::Idle.bytes(lang),
-                        (None, AudioPhase::Recording) => Msg::Recording.bytes(lang),
-                        (None, AudioPhase::Stopped) => Msg::Stopped.bytes(lang),
-                    },
-                );
-                page::reading(
-                    ui,
-                    b"MS",
-                    format_i32(
-                        i32::try_from(audio.elapsed_ms).unwrap_or(i32::MAX),
-                        &mut [0u8; 12],
-                    ),
-                );
-            });
-            ui.row(Style::new().gap(12), |ui| {
-                page::reading(
-                    ui,
-                    b"COL",
-                    format_u16(u16::from(audio.envelope.committed()), &mut [0u8; 6]),
-                );
-                page::reading(ui, b"RST", format_u16(audio.restarts, &mut [0u8; 6]));
-                if audio.envelope.clipped() {
-                    ui.text(Msg::Clip.bytes(lang), Style::new().nowrap());
-                }
-            });
-            if let Some(reason) = fault {
-                ui.text(reason.as_bytes(), Style::new());
-                ui.text(Msg::TapRetry.bytes(lang), Style::new().nowrap());
-                return;
-            }
-            if audio.phase == AudioPhase::Idle {
-                ui.text(Msg::TapToRec.bytes(lang), Style::new().nowrap());
-                return;
-            }
-            let audio = snapshot.audio;
-            ui.custom(
-                Style::new().grow(1).stretch(),
-                move |canvas, rect, screen| {
-                    let envelope = &audio.envelope;
-                    sweep::draw(
-                        canvas,
-                        rect,
-                        &envelope.weighted_released_peaks(),
-                        &envelope.weighted_rms_columns(),
-                        envelope.clipped_age(),
-                        screen.probe,
-                    );
+        let mut dba = [0u8; 12];
+        let dba = format_dba(spl(dbfs(audio.dba_lsb), offset), &mut dba);
+        ui.add(Body((
+            Row::new(
+                Style::new().between(),
+                (
+                    Title(Msg::AudioTitle.bytes(lang)),
+                    Text::new(dba, Style::new().nowrap()),
+                ),
+            ),
+            Mount::new(move |ui: &mut Ui<'_, '_>| {
+                level(ui, b"PK", dbfs(audio.envelope.loudest()), offset);
+                level(ui, b"RMS", dbfs(audio.envelope.loudest_rms()), offset);
+            }),
+            Row::new(
+                Style::new().between(),
+                (
+                    Mount::new(move |ui: &mut Ui<'_, '_>| {
+                        page::reading(
+                            ui,
+                            b"ST",
+                            match (fault, audio.phase) {
+                                (Some(_), _) => Msg::NoIn.bytes(lang),
+                                (None, AudioPhase::Idle) => Msg::Idle.bytes(lang),
+                                (None, AudioPhase::Recording) => Msg::Recording.bytes(lang),
+                                (None, AudioPhase::Stopped) => Msg::Stopped.bytes(lang),
+                            },
+                        );
+                    }),
+                    Mount::new(move |ui: &mut Ui<'_, '_>| {
+                        page::reading(
+                            ui,
+                            b"MS",
+                            format_i32(
+                                i32::try_from(audio.elapsed_ms).unwrap_or(i32::MAX),
+                                &mut [0u8; 12],
+                            ),
+                        );
+                    }),
+                ),
+            ),
+            Row::new(
+                Style::new().gap(12),
+                (
+                    Mount::new(move |ui: &mut Ui<'_, '_>| {
+                        page::reading(
+                            ui,
+                            b"COL",
+                            format_u16(u16::from(audio.envelope.committed()), &mut [0u8; 6]),
+                        );
+                        page::reading(ui, b"RST", format_u16(audio.restarts, &mut [0u8; 6]));
+                    }),
+                    audio
+                        .envelope
+                        .clipped()
+                        .then(|| Text::new(Msg::Clip.bytes(lang), Style::new().nowrap())),
+                ),
+            ),
+            Either::pick(
+                fault.is_some(),
+                || {
+                    Mount::new(move |ui: &mut Ui<'_, '_>| {
+                        if let Some(reason) = fault {
+                            ui.add(Text::new(reason.as_bytes(), Style::new()));
+                        }
+                        ui.add(Text::new(Msg::TapRetry.bytes(lang), Style::new().nowrap()));
+                    })
                 },
-            );
-        });
+                || {
+                    Either::pick(
+                        audio.phase == AudioPhase::Idle,
+                        || Text::new(Msg::TapToRec.bytes(lang), Style::new().nowrap()),
+                        || {
+                            Mount::new(move |ui: &mut Ui<'_, '_>| {
+                                let audio = snapshot.audio;
+                                ui.custom(
+                                    Style::new().grow(1).stretch(),
+                                    move |canvas, rect, screen| {
+                                        let envelope = &audio.envelope;
+                                        sweep::draw(
+                                            canvas,
+                                            rect,
+                                            &envelope.weighted_released_peaks(),
+                                            &envelope.weighted_rms_columns(),
+                                            envelope.clipped_age(),
+                                            screen.probe,
+                                        );
+                                    },
+                                );
+                            })
+                        },
+                    )
+                },
+            ),
+        )));
     }
-
     fn descriptor() -> super::PageDescriptor {
         // A capture poll closes two envelope columns every 20 ms; at the default step the
         // sweep would hold the executor 40% of the wall time on the S3.

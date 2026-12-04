@@ -4,12 +4,12 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Style, Ui};
+use iot_core::ui::{Each, Mount, Row, Style, Ui, Widget};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::{DeviceState, MonthDay, TimeOfDay};
-use crate::shared::page::{self, CONTENT_W, OVERLAY};
+use crate::shared::page::{self, CONTENT_W, Caption, OVERLAY, Scaffold};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, PlannerSnapshot};
 use crate::shared::ui::foundation::fmt;
 use crate::shared::ui::foundation::tag::Tag;
@@ -163,68 +163,71 @@ impl LocalPage for PlannerBody {
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         let w = snapshot.pages.planner;
+        let lang = snapshot.lang;
+        let theme = page::theme(snapshot);
         let mut date = [0u8; 12];
         let mut time = [0u8; 10];
-        let lang = page::scaffold(snapshot, ui, Msg::PlannerTitle, |ui, lang, theme| {
-            page::caption(ui, Msg::CapCalendar.bytes(lang), &theme);
-            pair(
-                ui,
-                theme.gap,
-                [
-                    (Action::Prev.tag(), Msg::PrevMonth.bytes(lang)),
-                    (Action::Next.tag(), Msg::NextMonth.bytes(lang)),
-                ],
-            );
-            ui.add(
+        ui.add(Scaffold::new(
+            Msg::PlannerTitle.bytes(lang),
+            snapshot.pages.scroll.first(),
+            (
+                Caption::new(Msg::CapCalendar.bytes(lang), theme),
+                pair(
+                    theme.gap,
+                    [
+                        (Action::Prev.tag(), Msg::PrevMonth.bytes(lang)),
+                        (Action::Next.tag(), Msg::NextMonth.bytes(lang)),
+                    ],
+                ),
                 calendar::Calendar::new(calendar::TAG, w.date.year, w.date.month, w.date.day)
                     .width(CONTENT_W),
-            );
-            page::caption(ui, Msg::CapTimePicker.bytes(lang), &theme);
-            ui.add(wheel::HourWheel::new(
-                wheel::TAG,
-                w.inline,
-                time_picker::HOUR_LABELS,
-            ));
-            page::caption(ui, Msg::CapDatetime.bytes(lang), &theme);
-            pair(
-                ui,
-                theme.gap,
-                [
-                    (Action::DateOpen.tag(), Msg::Date.bytes(lang)),
-                    (Action::TimeOpen.tag(), Msg::Time.bytes(lang)),
-                ],
-            );
-            page::reading(
-                ui,
-                Msg::Date.bytes(lang),
-                fmt::date(w.date.year, w.date.month, w.date.day, &mut date),
-            );
-            page::reading(
-                ui,
-                Msg::Time.bytes(lang),
-                fmt::time(w.time.hour, w.time.minute, w.time.second, &mut time),
-            );
-            page::caption(ui, Msg::CapRating.bytes(lang), &theme);
-            ui.add(rating::Stars::new(rating::TAG, rating::STARS, w.rating));
-            page::caption(ui, Msg::CapColorPicker.bytes(lang), &theme);
-            ui.add(color_picker::Swatch::new(
-                color_picker::TAG,
-                Picker {
-                    hue: w.hue,
-                    sat: w.sat,
-                    val: w.val,
-                },
-            ));
-        });
+                Caption::new(Msg::CapTimePicker.bytes(lang), theme),
+                wheel::HourWheel::new(wheel::TAG, w.inline, time_picker::HOUR_LABELS),
+                Caption::new(Msg::CapDatetime.bytes(lang), theme),
+                pair(
+                    theme.gap,
+                    [
+                        (Action::DateOpen.tag(), Msg::Date.bytes(lang)),
+                        (Action::TimeOpen.tag(), Msg::Time.bytes(lang)),
+                    ],
+                ),
+                Mount::new(move |ui: &mut Ui<'_, '_>| {
+                    page::reading(
+                        ui,
+                        Msg::Date.bytes(lang),
+                        fmt::date(w.date.year, w.date.month, w.date.day, &mut date),
+                    );
+                }),
+                Mount::new(move |ui: &mut Ui<'_, '_>| {
+                    page::reading(
+                        ui,
+                        Msg::Time.bytes(lang),
+                        fmt::time(w.time.hour, w.time.minute, w.time.second, &mut time),
+                    );
+                }),
+                Caption::new(Msg::CapRating.bytes(lang), theme),
+                rating::Stars::new(rating::TAG, rating::STARS, w.rating),
+                Caption::new(Msg::CapColorPicker.bytes(lang), theme),
+                color_picker::Swatch::new(
+                    color_picker::TAG,
+                    Picker {
+                        hue: w.hue,
+                        sat: w.sat,
+                        val: w.val,
+                    },
+                ),
+            ),
+        ));
         w.dialog.declare(ui, OVERLAY, lang);
     }
 }
 
 /// The two half-width buttons one row holds.
-fn pair(ui: &mut Ui<'_, '_>, gap: i16, buttons: [(u16, &[u8]); 2]) {
-    ui.row(Style::new().gap(gap), |ui| {
-        for (tag, label) in buttons {
-            ui.add(Button::new(label).width((CONTENT_W - gap) / 2).tag(tag));
-        }
-    });
+fn pair(gap: i16, buttons: [(u16, &'static [u8]); 2]) -> impl Widget {
+    Row::new(
+        Style::new().gap(gap),
+        Each::new(buttons, move |(tag, label)| {
+            Button::new(label).width((CONTENT_W - gap) / 2).tag(tag)
+        }),
+    )
 }

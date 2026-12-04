@@ -34,6 +34,27 @@ sort_by = "weight"
 - 滚动页写成 `impl Service` + `impl LocalPage`，`ScrollPage<B, N>` 只写滚动那半：七个转发，加 `on_input` / `on_target`（`gesture::claim` → `Scroll::feed` → `handle_event`）、`frame`、`remeasure`、`descriptor`（`scrolling`）、`tick`（先 `scroll.tick`，再控制器，再 `on_tick`）。
 - `on_leave` 默认 `controllers().reset()`；`ScrollPage` 先归零滚动、重置控制器，再转给页面。
 
+## 声明层是值树
+
+页面以前靠闭包嵌套：`page::body(ui, |ui| { ... ui.row(style, |ui| { ... }) })`。加一层包装、一个条件或一次循环，就得挪闭包边界；`if` 里要提前 `return` 时，返回值只能穿过闭包；兄弟多了就出现 `ui.row(... |ui| { for .. { ui.add(..) } })` 与值类型混写。Flutter / SwiftUI 的源码读起来是树，这里读起来是调用栈，差别不在语法糖，而在“结构是否可被外层组合”。
+
+现在 `Widget` 仍是单个节点的接口，组合交给 `core::ui::widget` 旁的 `Children`：
+
+| 写法 | 含义 | 实现 |
+| --- | --- | --- |
+| `W: Widget` | 一个子节点 | blanket `impl<W: Widget> Children for W` |
+| 元组 / `()` | 兄弟 / 空 | 最多 24 个（`data` 页最长） |
+| `Option<W>` | 无 `else` 的 `if` | 不取分支就不声明 |
+| `Either<A, B>` | `if`/`else`、两臂 `match` | `Either::pick(cond, left, right)` |
+| `Each<I, F>` | `for` | `I: IntoIterator`，闭包返回 `Children` |
+| `Mount<F>` | 需要 `Ui` 的逃生口 | 格式化缓冲、提前返回、`ui.span`、`screen()` |
+
+容器 `Column` / `Row` / `Stack` / `Wrap` / `ScrollView` 与叶子 `Text` / `Node` / `Spacer` 只把参数转给原有的 `ui.column` / `ui.row` / ...；**节点数与闭包写法逐项相等**，37 页黄金哈希未变；S3 release `[实测]` 主栈峰值 38,152 B，与迁移前一致，元组临时量没有抬高峰值。闭包 API 没删，它是引擎，也是 `Mount` 之外的第二个逃生口。
+
+值树故意不做的：**没有 key**（每帧重建，状态在快照 / 页面记录 / Controller，节点身份不承担状态）；**没有 `Visibility`**（`Option` 让子树根本不进声明，64 节点按屏幕内容算）；**没有 Environment / InheritedWidget**（`Theme` 与快照显式传）；**没有懒列表**（`Each` 只用于固定或预算内的行，长列表仍是 Cell）。这些不是暂缺，是面板预算与“每帧纯声明”的直接结果。
+
+迁移只改了声明层。`page::reading` 依赖调用点旁边的栈缓冲，值树无法把借用带出闭包，所以整行留在 `Mount`；页面骨架收成 `Body` / `Title` / `Caption` / `Section` / `Scroller` / `Scaffold`，`Section` 实现 `Children` 而不是 `Widget`，与 blanket impl 不重叠。`Either::pick` 收两个闭包，是因为 Rust 的 `if` 两臂必须是同一类型；把分支收进枚举后，`Left`/`Right` 各自保留类型。
+
 ## 手势归属
 
 节点自己带交互角色：core 的 `Style::interact(role, a, b)` 存 `Interaction { role, a, b }`，`Layout::path(x, y)` 按 `(z_index, 声明序)` 从最上层往下给命中链，`Layout::by_tag(tag)` 供持有中的手指取回落点。app 的角色常量集中在 `shared/ui/foundation/role.rs`，含义只在 `services/gesture.rs::claim` 一处解开。
@@ -43,7 +64,7 @@ sort_by = "weight"
 - **浮层按 z 序**：`Style::z_index(u8)` + `Hit.z_index`；`Layout::hit` 取 `(z_index, 声明序)` 最大的命中。`overlay::State` 统一 trigger / dismiss tag、open、anchor：触发控件的 `rect.bottom()` 直接成为锚点，`dismiss` 只在 `open` 时认领。
 - **背板必须挡住下面的滚动区**：`Layout::blocked(x, y)` 回答「最高命中是不是背板」，`Scroll::feed` / `sample` 在背板下既不记按下、也不认领拖动。否则日期对话框的 OK 会被下面页面的滚动区抢成拖动。
 - **停下滑行的那一手按在哪个 tag 上就点哪个**：点击读按下帧与按下点，不是滑过手指的那一行；只有收到 `Drag` 才失去点击资格。
-- **控制器**：`Controller`（`handle_event` / `tick` / `reset`）持有手指 + 自己的视图状态，不读 `DeviceState`、不拿页面记录。`PagerState` / `CarouselState` / `ReorderState` / `keyboard::Field` / `slider::SliderState` / `keypad::KeypadState` / `swipe_action::Reveal` 都实现它。放哪按「需要知道什么」判：几何 + 一个视图值进 Widget / Cell，手指 + 局部状态进 Controller，读写页面记录或组合控件进页面。**判据补名字，不补抽象**：不引入注册表、统一 trait 或宏。
+- **控制器**：`Controller`（`handle_event` / `tick` / `reset`）持有手指 + 自己的视图状态，不读 `DeviceState`、不拿页面记录。`PagerState` / `CarouselState` / `ReorderState` / `keyboard::Field` / `slider::SliderState` / `keypad::KeypadState` / `swipe_action::Reveal` 都实现它。放哪按「需要知道什么」判：几何 + 一个视图值进 Widget / Cell，手指 + 局部状态进 Controller，读写页面记录或组合控件进页面。**判据补名字，不补抽象**：值树只用 `Children` 统一，不引入注册表或宏。
 
 ## 滚动与 Feed
 
@@ -59,7 +80,7 @@ sort_by = "weight"
 - **根节点上的 `absolute` 子节点量不到尺寸**：flex / wrap / scroll 只排 in-flow 子节点，出流子节点从没被 `layout_node` 量过，`paint_rect` 得到 `0×0`；`stack` 是唯一会摆它们的地方。`place_absolute` 让四种流都摆出流子节点。
 - **滚动体 `grow(1) + basis(0)` 会量出 0 宽**，标签被裁成空；滚动体与 `Tabs` / `Segmented` / `Stepper` / `NavigationBar` / `FilterChips` 的行都要 `stretch`。
 - **拖动后的抬手仍是一枚 `Tap`**：表格行、键格、卡片会在拖动结束时各选一个。页面 Tap 分支先问 `Scroller::dragging()`。
-- **`Dialog` 包在 `ui.stack(grow(1).basis(0))` 里会让滚动区拿到 0 高**：stack 不是 flex，in-flow 的 `page::scroller` 行不会拉伸。让 scroller 留在正常流里，Dialog 作为同级 `absolute` 盖上去。
+- **`Dialog` 包在 `ui.stack(grow(1).basis(0))` 里会让滚动区拿到 0 高**：stack 不是 flex，in-flow 的 `Scroller` 行不会拉伸。让 scroller 留在正常流里，Dialog 作为同级 `absolute` 盖上去。
 - **多实例控件不能共用模块级 `TAG`**：持有中的手指分不清是哪一只；tag 由调用方传入。
 - **滚动页必须让 `ScrollPage::tick` 先 `scroll.tick`**，否则八个宿主页的滑行不再推进。
 - **`Ui::custom_state` 的 painter 每帧最多 8 个小 `Box`**（`PAINTS = 8`），超了就撞断言。

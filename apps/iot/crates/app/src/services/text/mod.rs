@@ -7,6 +7,7 @@ mod tests;
 
 use crate::shared::intent::{BusinessIntent, InputIntent};
 use crate::shared::model::DeviceState;
+use crate::shared::page::Body;
 use crate::shared::snapshot::{
     FrameSnapshot, PageSnapshot, ScrollAreaViewData, ScrollFrame, TEXT_AREAS, TEXT_LINES,
     TEXT_ROWS, TextLine, TextSnapshot,
@@ -15,7 +16,9 @@ use crate::shared::surface::{finish, headless};
 use crate::shared::ui::interaction::scroll::{BAR, Scroll, ScrollConfig, thumb as scroll_thumb};
 use iot_core::ui::font::{Face, Metrics as FontMetrics};
 use iot_core::ui::text::format_u16;
-use iot_core::ui::{Color, FontWeight, Length, RunStyle, ScrollId, Style, Ui};
+use iot_core::ui::{
+    Children, Color, Each, FontWeight, Length, NodeId, RunStyle, ScrollId, Style, Text, Ui, Widget,
+};
 
 use super::PageDescriptor;
 
@@ -171,89 +174,142 @@ fn text_layout(width: i32) -> TextContent {
 
 fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let text = snapshot.pages.text;
-    crate::shared::page::body(ui, |ui| {
-        coverage(ui, text);
-        region(ui, WRAP, b"WRAP", snapshot.pages.scroll.areas[0], |ui| {
-            let accent = ui.color(Color::rgb(0xE0, 0x40, 0x40));
-            for (index, line) in text.lines[..usize::from(text.line_count)]
-                .iter()
-                .enumerate()
-            {
-                let run = &WRAP_RUN[usize::from(line.start)..usize::from(line.end)];
-                let mut style = Style::new()
-                    .nowrap()
-                    .width(width_of(line.width))
-                    .font_size(Length::Px(i16::from(WRAP_PX)));
-                if index == 0 {
-                    style = style.font_weight(FontWeight::Bold).underline();
-                }
-                let id = ui.text(run, style);
-                if index == 0 {
-                    ui.span(
-                        id,
-                        0,
-                        6,
-                        RunStyle::default().color(accent).decoration_color(accent),
-                    );
-                }
-            }
-        });
-        region(
-            ui,
+    let accent = ui.color(Color::rgb(0xE0, 0x40, 0x40));
+    ui.add(Body((
+        Coverage(text),
+        Region::new(
+            WRAP,
+            b"WRAP",
+            snapshot.pages.scroll.areas[0],
+            Each::new(
+                text.lines[..usize::from(text.line_count)]
+                    .iter()
+                    .enumerate(),
+                move |(index, line): (usize, &TextLine)| WrapLine {
+                    run: &WRAP_RUN[usize::from(line.start)..usize::from(line.end)],
+                    width: width_of(line.width),
+                    first: index == 0,
+                    accent,
+                },
+            ),
+        ),
+        Region::new(
             GLYPHS,
             b"GLYPHS",
             snapshot.pages.scroll.areas[1],
-            |ui| {
-                for (row, width) in ROWS.iter().zip(text.rows) {
-                    ui.text(row, Style::new().nowrap().width(width_of(width)));
-                }
-            },
-        );
-    });
+            Each::new(
+                ROWS.iter().copied().zip(text.rows),
+                |(row, width): (&'static [u8], u16)| {
+                    Text::new(row, Style::new().nowrap().width(width_of(width)))
+                },
+            ),
+        ),
+    )));
 }
 
-fn width_of(width: u16) -> i16 {
-    i16::try_from(width).unwrap_or(i16::MAX)
+struct Coverage(TextSnapshot);
+
+impl Widget for Coverage {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let text = self.0;
+        let mut buf = [0u8; 48];
+        let mut digits = [0u8; 6];
+        let mut n = append(&mut buf, 0, b"TEXT 12+24PX 6/12 ASCII ");
+        let ascii: &[u8] = if text.ascii { b"95/95" } else { b"---" };
+        n = append(&mut buf, n, ascii);
+        n = append(&mut buf, n, b" MISS ");
+        n = append(&mut buf, n, format_u16(text.missing, &mut digits));
+        ui.text(&buf[..n], Style::new().nowrap())
+    }
 }
 
-fn coverage(ui: &mut Ui<'_, '_>, text: TextSnapshot) {
-    let mut buf = [0u8; 48];
-    let mut digits = [0u8; 6];
-    let mut n = append(&mut buf, 0, b"TEXT 12+24PX 6/12 ASCII ");
-    let ascii: &[u8] = if text.ascii { b"95/95" } else { b"---" };
-    n = append(&mut buf, n, ascii);
-    n = append(&mut buf, n, b" MISS ");
-    n = append(&mut buf, n, format_u16(text.missing, &mut digits));
-    ui.text(&buf[..n], Style::new().nowrap());
+struct WrapLine<'a> {
+    run: &'a [u8],
+    width: i16,
+    first: bool,
+    accent: iot_core::ui::ColorId,
+}
+
+impl Widget for WrapLine<'_> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let mut style = Style::new()
+            .nowrap()
+            .width(self.width)
+            .font_size(Length::Px(i16::from(WRAP_PX)));
+        if self.first {
+            style = style.font_weight(FontWeight::Bold).underline();
+        }
+        let id = ui.text(self.run, style);
+        if self.first {
+            ui.span(
+                id,
+                0,
+                6,
+                RunStyle::default()
+                    .color(self.accent)
+                    .decoration_color(self.accent),
+            );
+        }
+        id
+    }
 }
 
 /// One region: a fixed header, then the scroll box and its gutter. The region columns grow by
 /// `basis(0)` so two of them split the leftover evenly instead of by their content heights.
-fn region(
-    ui: &mut Ui<'_, '_>,
+struct Region<C> {
     id: ScrollId,
-    label: &[u8],
+    label: &'static [u8],
     view: ScrollAreaViewData,
-    body: impl FnOnce(&mut Ui<'_, '_>),
-) {
-    ui.column(Style::new().grow(1).basis(0).stretch().gap(1), |ui| {
-        header(ui, label, view);
-        ui.row(Style::new().grow(1).basis(0).stretch().gap(BAR), |ui| {
-            ui.scroll(
-                Style::new()
-                    .grow(1)
-                    .basis(0)
-                    .scroll_area(id)
-                    .scroll_offset(view.offset),
-                body,
-            );
-            ui.stack(Style::new().width(BAR), |ui| {
-                if view.bar {
-                    thumb(ui, view);
-                }
+    children: C,
+}
+
+impl<C> Region<C> {
+    const fn new(
+        id: ScrollId,
+        label: &'static [u8],
+        view: ScrollAreaViewData,
+        children: C,
+    ) -> Self {
+        Self {
+            id,
+            label,
+            view,
+            children,
+        }
+    }
+}
+
+impl<C: Children> Widget for Region<C> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let Self {
+            id,
+            label,
+            view,
+            children,
+        } = self;
+        ui.column(Style::new().grow(1).basis(0).stretch().gap(1), |ui| {
+            header(ui, label, view);
+            ui.row(Style::new().grow(1).basis(0).stretch().gap(BAR), |ui| {
+                ui.scroll(
+                    Style::new()
+                        .grow(1)
+                        .basis(0)
+                        .scroll_area(id)
+                        .scroll_offset(view.offset),
+                    |ui| children.build(ui),
+                );
+                ui.stack(Style::new().width(BAR), |ui| {
+                    if view.bar {
+                        thumb(ui, view);
+                    }
+                });
             });
-        });
-    });
+        })
+    }
+}
+
+fn width_of(width: u16) -> i16 {
+    i16::try_from(width).unwrap_or(i16::MAX)
 }
 
 fn header(ui: &mut Ui<'_, '_>, label: &[u8], view: ScrollAreaViewData) {

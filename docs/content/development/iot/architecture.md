@@ -93,8 +93,8 @@ weight = 10
 | `shared/model/light.rs` | 灯光记录：模式、时间类效果表与调色板；`LightState::apply` 把 `LightAction` 落到新模式，`can` 说明该模式认不认这个动词；`Effect`（`Steady` / `Breath` / `Cycle` / `Aurora` / `Candle` / `Pulse` / `Heartbeat` / `Lightning` / `Sparkle` / `Strobe` / `Police` / `Sos`）由 `iot-core::light` 的同一个采样器画，`Glow { scope, breath }` 定呼吸能铺到哪些页、怎么呼吸，`Backlight` 是屏幕背光的唯一来源 |
 | `shared/snapshot.rs` | 产品快照：一张图融合每个子系统的状态，含音频/播放快照与页面发布的 `PageSnapshot` |
 | `shared/i18n/` | 面板文案：`Lang`、`Msg` 与不翻译的固定词；叶子，只依赖 `core` |
-| `shared/ui/` | 组件与交互词汇：`foundation/` 放 `State`/`Theme`/`Slot` 与角色、tag，`layout/` 放收子闭包的页面版式，`widgets/` 放全部可复用组件（平铺、一文件一个），`interaction/` 放 controller、滚动、`grip.rs`、`target.rs`、`pointer.rs` 与手势识别；`draw.rs` 是自绘画布共用的方框与文字图元；不读快照 |
-| `shared/page.rs` | 页面骨架：`scroller`、`typing`、`theme`、`scaffold`（标题加一个滚动区的 gallery 页壳）；纯版式从 `shared/ui/layout` 重导出 |
+| `shared/ui/` | 组件与交互词汇：`foundation/` 放 `State`/`Theme`/`Slot` 与角色、tag，`layout/` 放页面版式（值组件，加 `reading` / `band` 绘制），`widgets/` 放全部可复用组件（平铺、一文件一个），`interaction/` 放 controller、滚动、`grip.rs`、`target.rs`、`pointer.rs` 与手势识别；`draw.rs` 是自绘画布共用的方框与文字图元；不读快照 |
+| `shared/page.rs` | 页面骨架：`Scroller`、`Scaffold`（标题加一个滚动区的 gallery 页壳），以及 `typing`、`theme`；纯版式从 `shared/ui/layout` 重导出 |
 | `shared/surface.rs` | 落墨面 `Panel`：声明 → 布局 → 绘制的调度；只认快照 |
 | `state/manager/mod.rs` | 读侧：`DeviceState` 的所有权与构造（`Boot`、`DeviceManager::boot`）、持有 `Services`、按页派生的 `DemandPolicy`，以及协调者与渲染循环读的口 |
 | `state/manager/write.rs` | 写侧：总线意图、worker 上报与时钟 tick 的每一次写入；记录只在这里移动 |
@@ -134,7 +134,7 @@ bench             → { lib::run_with, services::network::{controller, shape}, s
 
 - **页面之间不互相 import**：页面只读 `shared`（含 `DeviceState`）；页面需要另一页的东西时，那份东西就属于 `shared`
 - **`services` 是唯一认识所有服务的模块**：每页一个具体类型（`InputPage`…`NetworkPage`），`Services::apply` 是唯一的业务分派表，一条 `BusinessIntent` 组一条臂；`state` 只经 `Services::on_input`/`apply`/`snapshot`/`enter`/`leave` 提问，`render` 只经 `services::paint` 与 `services::descriptor(page)` 上的读取取答案；页面只读 `shared`（含 `DeviceState`、`FrameSnapshot`），不认识 `state`/`render`，`PageId` 等词汇来自 `shared::route`
-- **`shared/ui` 与 `shared/page` 不认页面**：`surface::Panel` 把页面的声明布局成盒子再落墨，`shared/page.rs` 是读帧数据的骨架（`scroller`/`typing`/`theme`/`scaffold`），纯版式与组件在 `shared/ui`，`ui` 只认组件状态；哪个页面声明什么由 `services::descriptor(page).view` 决定，叶子自己的像素由声明处的 painter 决定
+- **`shared/ui` 与 `shared/page` 不认页面**：`surface::Panel` 把页面的声明布局成盒子再落墨，`shared/page.rs` 是读帧数据的骨架（`Scroller`/`Scaffold`，以及 `typing`/`theme`），纯版式与组件在 `shared/ui`，`ui` 只认组件状态；哪个页面声明什么由 `services::descriptor(page).view` 决定，叶子自己的像素由声明处的 painter 决定
 - `shared` 是叶子：不依赖 `state`/`services`/`render`/`runtime`。`DeviceState`、`PageSnapshot` 与 `NetworkView` 放在这里，就是为了让页面、快照和渲染都只朝下看
 - `shared` 八个桶各有一个变更理由：`model`（记录）/`route`（目的地）/`intent`（入站消息）/`i18n`（文案，叶子）/`ui`（组件与交互）/`page`（页面版式）/`surface`（落墨面）/`snapshot`（帧与页面视图）；`every_shared_bucket_has_two_product_readers` 守着“只有一个读者就不是共享”，`the_shared_buckets_are_the_eight_the_taxonomy_names` 守着桶的集合
 - **测试跟着断言对象走**：一个测试放在它断言的模块自己的 `tests.rs`；`state/tests/` 是唯一按主题分文件的测试树，夹具只有一份，在 `state/tests/support.rs`（`state::test_support` 只是它的再导出）。测试不算模块图的一条边，`module_boundaries.rs` 因此不扫 `tests/`、`tests.rs` 与 `test_support.rs`
@@ -148,7 +148,7 @@ bench             → { lib::run_with, services::network::{controller, shape}, s
 
 `PageDescriptor` 是一页的面板答案：声明函数指针、底色、是否相机帧、重绘步长、触发条件与纯滚动判据。构建器默认「无底色、非相机帧、`REPAINT_FLOOR_MS`、`Never`、不认滚动」，各页只写自己那条差异。重绘判据是 `Repaint::{Never, Always, Overlay, When(fn), WhenOrOverlay(fn)}` 之一，而不是一段带空形参的函数。
 
-渲染答案分两层：`LocalPage::view` 用 `Ui` 的 `row`/`column`/`stack`/`wrap`/`scroll`/`text`/`custom` 声明整页，`services::paint` 取 `descriptor(page).view` 交给 `Panel`（布局一次，画字、盒子与叶子自带的 painter），最后盖角标；其余五个答案都是 `descriptor(page)` 上的读取（`ground()`/`camera_frames()`/`repaint_step_ms()`/`repaints_on()`/`scroll_shift()`）。
+渲染答案分两层：`LocalPage::view` 用 `Children` 值树声明整页——元组是兄弟，`Option`/`Either` 是条件，`Each` 是循环，`Column`/`Row`/`Stack`/`Wrap`/`ScrollView` 与 `Text`/`Node`/`Spacer` 只是对 `Ui` 同名方法的薄包装，需要 `Ui` 本身的格式化读数留 `Mount`；叶子和容器仍落到 `ui.row`/`ui.column`/`ui.stack`/`ui.wrap`/`ui.scroll`/`ui.text`/`ui.custom`，`services::paint` 取 `descriptor(page).view` 交给 `Panel`（布局一次，画字、盒子与叶子自带的 painter），最后盖角标；其余五个答案都是 `descriptor(page)` 上的读取（`ground()`/`camera_frames()`/`repaint_step_ms()`/`repaints_on()`/`scroll_shift()`）。
 
 滚动页的 `ScrollPage<B, N>` 组合一只 `shared::ui::interaction::scroll::Scroll<N>`：它持 N 个滚动区（`ScrollId::new(i+1)`，默认一区是 `page::AREA`），构造时 `scroll_of(B::view)` 用页面自己的声明跑一次 headless 布局量出首帧区域，此后 `remeasure` 用画布刚布局出的 `Layout` 刷新矩形与可滚动距离（保留偏移与惯性），`tick` 推进滑行，`on_leave` 里 `reset()` 归零。`ScrollPage::on_target` 把每个输入交给唯一的 `Scroll::feed(op, layout, claimed)`：盒子已经认领的手指先归盒子，否则页面来源的 `claimed` 优先，再落到盒子按 tag 与区域自取；滑行中的按下先 `stop(id)` 并记住这只手——手指没再移动时，抬手仍按按下帧的坐标算一次点击，收到 `Drag` 就只算滚动。拖动、侧滑、抬手都由盒子内部消化，只有 `Slide`/`SlideEnd` 回给页面（滑块这类页面自有的横向控件）。`shared::ui::interaction::scroll::ScrollState<N>` 仍持每区偏移、速度、按住标志与两个开关（回弹、滚动条）。手指按下后 `GestureEvent::Drag` 每移动 2 px 报一次，盒子用 `drag` 直接改偏移（越界半程阻尼），抬手用 `fling` 接手：速度带符号、阈值以下只回弹。被按住的区 `tick` 不弹回，其他区照常滑行；布局从不夹偏移，边界只在滚动宿主里。`Scroll<N>` 的拖动槽是一指一份（`[Option<Drag>; MAX_LEASES]`）：一区被按住后归它的手指，另一根手指可以同时拖另一区，`text` 的两区因此走同一只 `Scroll<2>`，不再自持状态机。滚动页的重绘判据是 `PageDescriptor::with_scroll()` 给出的 `Repaint::PageOrOverlay`，`FrameSnapshot::animating()` 为真时渲染器保持 `TimeDriven`；`PageSystem` 在 `schedule.tick` 里把墙钟增量（首帧 0，夹到 `MAX_CATCH_UP_MS`）交给 `DeviceManager::tick_pages`，偏移因此与快照同帧，也不会因某帧光栅化慢而按固定步长少走。
 

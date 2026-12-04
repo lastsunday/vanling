@@ -10,7 +10,7 @@ mod tests;
 
 use iot_core::light::Rgb;
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
-use iot_core::ui::{Style, Ui};
+use iot_core::ui::{Mount, Stack, Style, Ui};
 
 use crate::shared::intent::{BusinessIntent, InputIntent, LinkIntent};
 use crate::shared::model::{Command, DeviceState, Effects, NetworkView};
@@ -71,54 +71,59 @@ impl super::LocalPage for NetworkPage {
         let mac = snapshot.mac;
         let lang = snapshot.lang;
 
-        ui.stack(
+        ui.add(Stack::new(
             Style::new().size(PANEL_COLUMNS as i16, CONTENT_BOTTOM as i16),
-            |ui| {
-                page::band(ui, 0, shape::LIST_TOP as i16, move |canvas, _, _| {
-                    let shown_ap = if draft.keyboard {
-                        draft.selected
-                    } else {
-                        link.ap.or(draft.selected)
-                    };
-                    let list_len = aps.filter(|list| !list.is_empty()).map(|list| list.len());
-                    view::header::draw(canvas, lang, draft, link, shown_ap, mac, list_len);
-                });
-
-                if shape::Band::Content.showing(draft, link) {
-                    let bottom = if draft.keyboard {
-                        CONTENT_BOTTOM
-                    } else {
-                        shape::TOOLBAR_TOP
-                    };
-                    page::band(
-                        ui,
-                        shape::LIST_TOP as i16,
-                        (bottom - shape::LIST_TOP) as i16,
-                        move |canvas, _, _| view::content::draw(canvas, draft, link, aps),
-                    );
-                }
-
-                if shape::Band::Controls.showing(draft, link) {
-                    page::band(
-                        ui,
-                        shape::TOOLBAR_TOP as i16,
-                        shape::TOOLBAR_H as i16,
-                        move |canvas, _, _| view::draw_strip(canvas, draft, link),
-                    );
-                }
-
-                if shape::Band::Overlay.showing(draft, link) {
-                    page::band(ui, 0, CONTENT_BOTTOM as i16, move |canvas, _, _| {
+            (
+                Mount::new(move |ui: &mut Ui<'_, '_>| {
+                    page::band(ui, 0, shape::LIST_TOP as i16, move |canvas, _, _| {
                         let shown_ap = if draft.keyboard {
                             draft.selected
                         } else {
                             link.ap.or(draft.selected)
                         };
-                        view::overlay::draw(canvas, draft, link, shown_ap, mac);
+                        let list_len = aps.filter(|list| !list.is_empty()).map(|list| list.len());
+                        view::header::draw(canvas, lang, draft, link, shown_ap, mac, list_len);
                     });
-                }
-            },
-        );
+                }),
+                shape::Band::Content.showing(draft, link).then(|| {
+                    Mount::new(move |ui: &mut Ui<'_, '_>| {
+                        let bottom = if draft.keyboard {
+                            CONTENT_BOTTOM
+                        } else {
+                            shape::TOOLBAR_TOP
+                        };
+                        page::band(
+                            ui,
+                            shape::LIST_TOP as i16,
+                            (bottom - shape::LIST_TOP) as i16,
+                            move |canvas, _, _| view::content::draw(canvas, draft, link, aps),
+                        );
+                    })
+                }),
+                shape::Band::Controls.showing(draft, link).then(|| {
+                    Mount::new(move |ui: &mut Ui<'_, '_>| {
+                        page::band(
+                            ui,
+                            shape::TOOLBAR_TOP as i16,
+                            shape::TOOLBAR_H as i16,
+                            move |canvas, _, _| view::draw_strip(canvas, draft, link),
+                        );
+                    })
+                }),
+                shape::Band::Overlay.showing(draft, link).then(|| {
+                    Mount::new(move |ui: &mut Ui<'_, '_>| {
+                        page::band(ui, 0, CONTENT_BOTTOM as i16, move |canvas, _, _| {
+                            let shown_ap = if draft.keyboard {
+                                draft.selected
+                            } else {
+                                link.ap.or(draft.selected)
+                            };
+                            view::overlay::draw(canvas, draft, link, shown_ap, mac);
+                        });
+                    })
+                }),
+            ),
+        ));
     }
 
     fn on_leave(&mut self) {

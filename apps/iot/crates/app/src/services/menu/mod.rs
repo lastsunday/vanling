@@ -6,12 +6,12 @@ mod tests;
 #[cfg(test)]
 use iot_core::ui::Layout;
 use iot_core::ui::panel::TOUCH_MIN;
-use iot_core::ui::{Length, Style, ThemeId, Ui};
+use iot_core::ui::{Each, Length, Row, Style, Text, ThemeId, Ui};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, MenuIntent, SettingsIntent};
 use crate::shared::model::DeviceState;
-use crate::shared::page;
+use crate::shared::page::{self, Body, Scroller, Section};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::ui::foundation::state::State;
@@ -25,13 +25,13 @@ const BUTTON_W: i16 = 98;
 const GAP: i16 = 6;
 
 /// One named band of the grid, in [`PageId::ALL`] order so the menu and the cycle stay one list.
-struct Section {
+struct Group {
     name: Msg,
     pages: &'static [PageId],
 }
 
-const SECTIONS: [Section; 3] = [
-    Section {
+const SECTIONS: [Group; 3] = [
+    Group {
         name: Msg::SectionDevices,
         pages: &[
             PageId::Input,
@@ -43,7 +43,7 @@ const SECTIONS: [Section; 3] = [
             PageId::Env,
         ],
     },
-    Section {
+    Group {
         name: Msg::SectionUi,
         pages: &[
             PageId::Text,
@@ -57,7 +57,7 @@ const SECTIONS: [Section; 3] = [
             PageId::List,
         ],
     },
-    Section {
+    Group {
         name: Msg::SectionGlow,
         pages: &[PageId::Lighting],
     },
@@ -142,72 +142,66 @@ impl LocalPage for MenuBody {
 fn declare(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
     let lang = snapshot.lang;
     let backed = snapshot.backed;
-    page::body(ui, |ui| {
-        ui.row(
+    let theme = page::theme(snapshot);
+    ui.add(Body((
+        Row::new(
             Style::new()
                 .height(TOUCH_MIN as i16 + GAP)
                 .padding(0, 0, 0, GAP)
                 .middle()
                 .gap(GAP),
-            |ui| {
-                ui.text(
+            (
+                Text::new(
                     Msg::MenuTitle.bytes(lang),
                     Style::new().nowrap().font_size(Length::Px(24)).grow(1),
-                );
-                ui.add(
-                    Chip::new(Msg::LangEn.bytes(lang))
-                        .width(TOUCH_MIN as i16)
-                        .height(TOUCH_MIN as i16)
-                        .tag(Action::LangEn.tag())
-                        .selected(lang == Lang::En),
-                );
-                ui.add(
-                    Chip::new(Msg::LangZh.bytes(lang))
-                        .width(TOUCH_MIN as i16)
-                        .height(TOUCH_MIN as i16)
-                        .tag(Action::LangZh.tag())
-                        .selected(lang == Lang::ZhHans),
-                );
-                ui.add(
-                    Chip::new(Msg::ThemeDark.bytes(lang))
-                        .width(TOUCH_MIN as i16)
-                        .height(TOUCH_MIN as i16)
-                        .tag(Action::ThemeDark.tag())
-                        .selected(snapshot.theme == ThemeId::Dark),
-                );
-                ui.add(
-                    Chip::new(Msg::ThemeLight.bytes(lang))
-                        .width(TOUCH_MIN as i16)
-                        .height(TOUCH_MIN as i16)
-                        .tag(Action::ThemeLight.tag())
-                        .selected(snapshot.theme == ThemeId::Light),
-                );
-            },
-        );
-        page::scroller(ui, snapshot.pages.scroll.first(), |ui| {
-            let theme = page::theme(snapshot);
-            for section in &SECTIONS {
-                page::section(ui, section.name.bytes(lang), &theme);
-                for row in section.pages.chunks(COLUMNS) {
-                    ui.row(Style::new().gap(GAP), |ui| {
-                        for &page in row {
-                            let state = if page.is_backed(backed) {
-                                State::NONE
-                            } else {
-                                State::DISABLED
-                            };
-                            ui.add(
+                ),
+                Chip::new(Msg::LangEn.bytes(lang))
+                    .width(TOUCH_MIN as i16)
+                    .height(TOUCH_MIN as i16)
+                    .tag(Action::LangEn.tag())
+                    .selected(lang == Lang::En),
+                Chip::new(Msg::LangZh.bytes(lang))
+                    .width(TOUCH_MIN as i16)
+                    .height(TOUCH_MIN as i16)
+                    .tag(Action::LangZh.tag())
+                    .selected(lang == Lang::ZhHans),
+                Chip::new(Msg::ThemeDark.bytes(lang))
+                    .width(TOUCH_MIN as i16)
+                    .height(TOUCH_MIN as i16)
+                    .tag(Action::ThemeDark.tag())
+                    .selected(snapshot.theme == ThemeId::Dark),
+                Chip::new(Msg::ThemeLight.bytes(lang))
+                    .width(TOUCH_MIN as i16)
+                    .height(TOUCH_MIN as i16)
+                    .tag(Action::ThemeLight.tag())
+                    .selected(snapshot.theme == ThemeId::Light),
+            ),
+        ),
+        Scroller::new(
+            snapshot.pages.scroll.first(),
+            Each::new(SECTIONS, move |section: Group| {
+                (
+                    Section::new(section.name.bytes(lang), theme),
+                    Each::new(section.pages.chunks(COLUMNS), move |row| {
+                        Row::new(
+                            Style::new().gap(GAP),
+                            Each::new(row, move |&page: &PageId| {
+                                let state = if page.is_backed(backed) {
+                                    State::NONE
+                                } else {
+                                    State::DISABLED
+                                };
                                 Button::new(page_name(page).bytes(lang))
                                     .width(BUTTON_W)
                                     .tag(page.code() as u16 + 1)
-                                    .state(state),
-                            );
-                        }
-                    });
-                }
-            }
-        });
-    });
+                                    .state(state)
+                            }),
+                        )
+                    }),
+                )
+            }),
+        ),
+    )));
 }
 
 /// The page's own name, in the menu's words.

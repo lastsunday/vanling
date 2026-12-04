@@ -2,8 +2,8 @@
 title = "UI Widgets"
 weight = 80
 [extra]
-source_file_hash = "ac706587c7429c9547637e4d3a7f2143cdfbabd6"
-translated_at = "2026-12-03T15:04:38Z"
+source_file_hash = "f18f128ea6f1ca91e30c8a471b188861fd36c9b8"
+translated_at = "2026-12-04T05:39:22Z"
 +++
 
 # UI Widgets
@@ -36,6 +36,40 @@ The third shape adds a name, not an abstraction: a controller joins no registry 
 
 Paint belongs to the leaf: `Widget::build` hands `Ui::custom_state(style, state, painter)` a painter, the declaration keeps it in a side table, and the framework calls it in tree order after layout. A page never matches on a slot and exports no `PAINT_SLOT` / `SLOT` / `COLUMN`; `PAINTS = 8` is the number of self-painted leaves per page, numbered internally by the framework and unrelated to geometry.
 
+## The declaration layer: a value tree
+
+A `Widget` describes one node; composition inside a page goes through `Children`: a `Widget` is itself, a tuple is siblings, `()` is empty, `Option<W>` is an `if` without `else`, `Either<A, B>` is `if`/`else` and `match`, `Each` is `for`, and `Mount` is the escape hatch that needs the `Ui` itself.
+
+```rust
+pub trait Children {
+    fn build(self, ui: &mut Ui<'_, '_>);
+}
+
+ui.add(Scaffold::new(
+    Msg::DataTitle.bytes(lang),
+    snapshot.pages.scroll.first(),
+    (
+        Caption::new(Msg::CapTable.bytes(lang), theme),
+        Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W),
+        Each::new(rows, move |row| ListTile::new(row.label)),
+        Either::pick(w.dialog, || Dialog::new(..), || Button::new(..)),
+        w.busy.then(|| LoadingOverlay::new(Msg::Busy.bytes(lang))),
+    ),
+));
+```
+
+The containers follow Flutter / SwiftUI names: `Column` / `Row` / `Stack` / `Wrap` / `ScrollView` are `Widget`s, and `Text` / `Node` / `Spacer` are leaves. They only forward their arguments to the existing `ui.column` / `ui.row` / `ui.stack` / `ui.wrap` / `ui.scroll` / `ui.text` / `ui.node`, so the node count matches the closure form one for one; the closure API stays as the engine and escape hatch. A function returning `impl Children` is a function component: `Section`, `Scaffold` and `Body` are built that way.
+
+Several edges are deliberate:
+
+- **No keys**: the whole tree is rebuilt every frame; persistent state lives in a `WidgetSnapshot`, a page record or a Controller, not in node identity. `Each` reorders data, not keyed children.
+- **No `Visibility`**: `Option` keeps an absent subtree out of the declaration entirely, so the node budget counts only what is on screen.
+- **No `InheritedWidget` / Environment**: `Theme` and the snapshot are passed explicitly; the value tree has no implicit context.
+- **No lazy list**: `Each` suits a fixed or budget-bounded set of rows; a list that grows with data stays a Cell (see the previous section).
+- **`Mount` is the escape hatch**: formatted readings, early returns, `ui.screen()` queries and text `span`s need the `Ui` itself; page structure should still be a value tree.
+
+`Mount` keeps migration semantics intact: `page::reading(ui, label, format_u16(..))` borrows a stack buffer at the call site, and that borrow cannot leave the closure, so the whole line stays inside `Mount`; `page::reading` remains the only implementation of a reading row.
+
 ## Hard limits
 
 | Constant | Value | Source |
@@ -57,14 +91,14 @@ Two hard rules for widgets: one instance stays within five nodes; `Theme` keeps 
 
 | Location | Content |
 | --- | --- |
-| `core::ui::widget` | The `Widget` trait and `Ui::add`; general vocabulary, knows no page |
+| `core::ui::widget` | `Widget`, `Children`, containers and `Each` / `Option` / `Either` / `Mount`; general vocabulary, knows no page |
 | `app::shared::i18n` | `Lang`, `Msg` and the fixed words; words only, no pixels |
 | `app::shared::ui::foundation` | The `State` bitset, `Theme`, `Slot`, roles and tags; declares no nodes |
-| `app::shared::ui::layout` | Containers and page furniture: `body`, `title`, `caption`, `section`, `reading`, `band` |
+| `app::shared::ui::layout` | Page furniture as values: `Body` / `Title` / `Caption` / `Section`, plus `reading` / `band` drawing |
 | `app::shared::ui::widgets` | Every reusable component, flat, one file each |
 | `app::shared::ui::draw` | Framed boxes and centred text shared by self-painted canvases |
 | `app::shared::ui::interaction` | Controllers, scrolling, pointers and gesture recognition; paints no pixels |
-| `app::shared::page` | The frame-aware page skeleton: `scroller`, `typing`, `theme`, `scaffold` |
+| `app::shared::page` | The frame-aware page skeleton: `Scroller` / `Scaffold`, plus `typing` / `theme` |
 | `app::shared::surface` | `Panel`: lays a declaration out into boxes and paints them |
 | `services/<page>` | Composes widgets and binds intents |
 
@@ -140,6 +174,10 @@ pub trait Widget {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId;
 }
 
+pub trait Children {
+    fn build(self, ui: &mut Ui<'_, '_>);
+}
+
 impl Ui<'_, '_> {
     pub fn add<W: Widget>(&mut self, widget: W) -> NodeId { widget.build(self) }
 }
@@ -149,7 +187,8 @@ Rules:
 
 - A widget is a value type with `Copy` props; text is `&[u8]`, never an owned `String`.
 - Builder methods are `const fn` and `#[must_use]`.
-- Containers take closures, `ui.column(style, |ui| ...)`; leaves implement `Widget`.
+- Containers take `Children`: `Column::new(style, (child, ..))`; leaves implement `Widget`, and a single child is already `Children`.
+- A tuple holds up to 24 siblings; longer loops use `Each`, conditions use `Option` / `Either`, and call sites do not spread a `match`.
 - `leading` / `trailing` use `Slot`, not `Option<Box<dyn Widget>>`.
 - A widget returns `NodeId` and takes no `onTap`; the page maps hits to intents through `Style::tag` or `shape`.
 
@@ -163,12 +202,14 @@ Flutter to here:
 | `WidgetStateProperty<T>` | `fn(&Theme, State) -> T` | No property objects |
 | `ButtonStyle` | `Theme`'s `button(...)` | Constant palettes, no style objects |
 | `ThemeData` | `const Theme` + `ThemeId` | A switch swaps constants; no theme tree |
-| `child` / `children` | Closures | No `List<Widget>` |
+| `child` / `children` | `W` / tuple / `Either` / `Each` | A value tree with no allocation and no keys |
 | `leading: Widget?` | `Slot` | No boxing |
 | `onTap` | `NodeId` + page `on_input` | Input is its own pipeline |
 | `ListView.builder` | Cell + `list_window` | Node budget |
 | `showDialog` | `stack` overlay | Declarative |
 | `InheritedWidget` | Explicit `&Theme` / snapshot | No implicit tree |
+| `Visibility` | `Option<W>` | Undeclared means no node |
+| `ForEach` / `ListView.builder` | `Each` (budget-bounded) / Cell + `list_window` | Rebuilt every frame, no keys |
 | `MediaQuery` / `Semantics` | Not done | Fixed panel, no screen reader |
 
 ## Basic widgets
@@ -199,7 +240,7 @@ Built and living in `shared/ui/widgets`:
 
 `Text` / `RichText` need no wrapper: `ui.text` and `ui.span` are the vocabulary.
 
-Type has only the bitmap's whole steps: page titles, button labels and the `Text` page's paragraph at 24 px (`page::title`), other readings at 12 px. `Metrics::at(13..=24)` jumps to 24 px, and there is no 14 or 20 px; 24 px is twice the face, so an eight-letter label like `ATTITUDE` takes 96 px of a 98 px button. A missing glyph draws □ with no whole-run fallback; `every_word_the_panel_prints_has_a_bitmap_glyph` pins every character of `Msg::ALL` × `Lang::ALL` to `Face::has`, and a new string with a missing glyph goes through `iot-tool font --merge <bdf> --chars <list>`.
+Type has only the bitmap's whole steps: page titles, button labels and the `Text` page's paragraph at 24 px (`Title`), other readings at 12 px. `Metrics::at(13..=24)` jumps to 24 px, and there is no 14 or 20 px; 24 px is twice the face, so an eight-letter label like `ATTITUDE` takes 96 px of a 98 px button. A missing glyph draws □ with no whole-run fallback; `every_word_the_panel_prints_has_a_bitmap_glyph` pins every character of `Msg::ALL` × `Lang::ALL` to `Face::has`, and a new string with a missing glyph goes through `iot-tool font --merge <bdf> --chars <list>`.
 
 Text grows a layout, but only the nodes that did not fix their size: with no `width`, a text node takes the run's advance width and `line_height` (glyphs plus leading), so a column gets taller and a row gets wider. A `width` on a `nowrap` run clips it instead, and a `Button` stays 98×44 however large its label is; changing the type size means changing the layout constants with it. The panel is a fixed 320×240: growth comes out of the `grow` nodes and then runs off the panel, it never scales the layout down.
 
@@ -233,9 +274,9 @@ pub enum Slot<'a> {
 | `Lighting` | The lighting page: one of three scopes (off / this page / every page), three rows of four styles (steady / breath / cycle / aurora; candle / pulse / heartbeat / flash; sparkle / strobe / police / SOS), three sliders for period, hue and peak, and a separate backlight row (0 is dark); the caption at the foot follows the style and the period slider is disabled under steady. The page is always dark. |
 | `Headless` | The landing page on a board with no panel (the C6): no canvas, only the lamp and the buttons; a click changes the effect (the twelve, then off), a hold steps brightness (30/50/70/90/100%, then off; a dark lamp answers by lighting at the first stop), a double-click the colour, a triple-click raises brightness (multi-click is off by default and needs a runtime switch), and a hold through the splash opens provisioning; it is not in the menu and not in `PageId::ALL`. |
 
-The nine `SectionUi` demo pages (`Advanced` / `Planner` / `Records` / `Feedback` / `Extended` / `Data` / `Widgets` / `List` / `Text`) are pure UI examples: a page consumes its verbs in `claim`/`handle_event` and keeps its records in the page module, `impl Service` is empty, and `apply` takes no page gesture. Every sample in the six galleries carries one caption (`page::caption`): its name plus how it moves, such as `TABLE / TAP A ROW`, with one `Msg` per language. That is why `Advanced` and `Extended` lost their section words — the caption already names the sample; `Data` keeps `page::section` (a rule and a name) for the overlay band. A caption is a muted `nowrap` run with no tag, so it does nothing when tapped.
+The nine `SectionUi` demo pages (`Advanced` / `Planner` / `Records` / `Feedback` / `Extended` / `Data` / `Widgets` / `List` / `Text`) are pure UI examples: a page consumes its verbs in `claim`/`handle_event` and keeps its records in the page module, `impl Service` is empty, and `apply` takes no page gesture. Every sample in the six galleries carries one caption (`Caption`): its name plus how it moves, such as `TABLE / TAP A ROW`, with one `Msg` per language. That is why `Advanced` and `Extended` lost their section words — the caption already names the sample; `Data` keeps `Section` (a rule and a name) for the overlay band. A caption is a muted `nowrap` run with no tag, so it does nothing when tapped.
 
-`Menu` puts its buttons in `page::scroller`: 98×44 with a 6 px gap, three columns exactly filling the content width. Each button carries the tag `PageId::code() + 1`; the framework publishes tags and rectangles as a `Layout`, a tap resolves through `layout.at` and reports `MenuIntent::Choose { page }`, which `Services::apply` turns into navigation. Hit testing neither recomputes the grid nor adds the scroll offset itself. A tap on the wire is `Press` then `Tap`: the button area claims a drag only on `Drag` and `Press` merely stops a glide, otherwise the tap would be swallowed as a scroll. A page the board cannot back is still listed, just `State::DISABLED`, and a tap does not navigate. A board without a screen lands on `Headless`; a request for `Headless` on a screen falls back to `Input`, and `DeviceState::landed_on` reads `Screen` from `surface_roles`. The title row is `TOUCH_MIN` tall with a `GAP` of air beneath it, and carries four 44×44 chips at its right, `EN` / `中文` / `DARK` / `LIGHT` (`the_settings_chips_are_touch_sized` pins them); the first two set `DeviceState.lang`, the last two set `DeviceState.theme`. The button grid therefore starts a whole row lower; the seventeen entries are grouped into devices / UI / glow, each under a rule and a muted caption, still three columns per group: seven rows in all, the last group needs a scroll to reach, with hits still resolved through `layout.at`.
+`Menu` puts its buttons in `Scroller`: 98×44 with a 6 px gap, three columns exactly filling the content width. Each button carries the tag `PageId::code() + 1`; the framework publishes tags and rectangles as a `Layout`, a tap resolves through `layout.at` and reports `MenuIntent::Choose { page }`, which `Services::apply` turns into navigation. Hit testing neither recomputes the grid nor adds the scroll offset itself. A tap on the wire is `Press` then `Tap`: the button area claims a drag only on `Drag` and `Press` merely stops a glide, otherwise the tap would be swallowed as a scroll. A page the board cannot back is still listed, just `State::DISABLED`, and a tap does not navigate. A board without a screen lands on `Headless`; a request for `Headless` on a screen falls back to `Input`, and `DeviceState::landed_on` reads `Screen` from `surface_roles`. The title row is `TOUCH_MIN` tall with a `GAP` of air beneath it, and carries four 44×44 chips at its right, `EN` / `中文` / `DARK` / `LIGHT` (`the_settings_chips_are_touch_sized` pins them); the first two set `DeviceState.lang`, the last two set `DeviceState.theme`. The button grid therefore starts a whole row lower; the seventeen entries are grouped into devices / UI / glow, each under a rule and a muted caption, still three columns per group: seven rows in all, the last group needs a scroll to reach, with hits still resolved through `layout.at`.
 
 The `Widgets` page keeps its interactive values in the page itself (`WidgetsSnapshot`): buttons and chips latch selected, switch / checkbox / radio toggle, the slider takes a tap or a drag, the select cycles, the icon button starts and stops the spinner, and the list tile selects; `Badge` shows the switch, `ProgressBar` follows the slider, and `Divider` separates the five sections. Section captions name the action rather than the noun (`TAP TO LATCH`, `PICK OR TOGGLE`, `DRAG AND TYPE`, `LIVE STATE`, `ROW`). The `LIVE STATE` row is the spinner, the avatar with a numbered `Indicator`, the icon button and the three `Badge` variants, with `SPINNER AVATAR ICON BADGE` beneath it because the shapes do not identify themselves. The badges read `ON` / `OFF` with the switch, and `Filled` / `Light` / `Outline` are three papers for the same `Tone`. The field prints `WidgetsSnapshot::text` and only falls back to `VALUE` while empty; the row's subtitle is `SUBTITLE`, describing the row's parts rather than an action. A control's root node carries `WidgetsAction::tag()`; the same enum supplies `ALL` and `from_tag` (it now lives in `services/widgets`, used only by this page), and an exhaustive `match` means a control without a handler does not compile. `every_action_is_drawn_once` keeps the view and the vocabulary in step. The framework publishes tags and rectangles as a `Layout`, and the page resolves a tap through `layout.at`. The layout stays put across languages and values, pinned by `the_tags_stay_put_across_languages_and_values`. One declaration still has to fit the 64-node / 2048-byte budget in `the_whole_page_fits_one_declaration`.
 
@@ -328,7 +369,7 @@ A page does not name repaint rectangles: after layout the framework derives the 
 
 Every tappable control reports a tag: widgets through `Style::tag`, canvas leaves (Dialog, Keypad, Table, Chart, Gauge, SwipeAction) on the node itself. A demo page's `claim`/`handle_event` consumes its own sample and returns `None`; only product pages such as Menu and Lighting return `BusinessIntent::{Menu,Lighting}`, and a cross-page action enters the dispatch table. The tag and the "point → `(tag, value)`" arithmetic belong to the component: `table::{TAG,row_at}`, `chart::{TAG,column_at}`, `gauge::TAG`, `heatmap::{TAG,cell_at}`, `pager::{TAG,CARD,page_at}`, `carousel::{TAG,CARD}`, `reorderable_list::{TAG,handle_at}` and `keypad::TAG` each export their constant and hit function, so a page no longer carries one `Action` variant per family nor subtracts a base tag. Overlay items (three menu rows, two sheet rows) are not declared nodes; `popup_menu::tap` / `sheet::tap` / `dialog::tap` return `(tag, value)` from the same geometry, and the page only lands the result in its own record.
 
-The `Data` dialog, popup menu and sheet all sit on root nodes after `page::body`: `absolute`, `320 × 228`, one self-painted leaf each, always declared and drawn only while open, covering the title and the whole body. They therefore neither scroll with the list nor show the controls underneath through a translucent scrim. The menu is anchored at its trigger's bottom edge (the snapshot publishes `menu_anchor` and the paint clamps it inside the content area) and the sheet rises from the content area's bottom edge; while an overlay is open `claim` takes the tap first — a row picks and closes, the scrim or outside closes.
+The `Data` dialog, popup menu and sheet all sit on root nodes after `Scaffold`: `absolute`, `320 × 228`, one self-painted leaf each, always declared and drawn only while open, covering the title and the whole body. They therefore neither scroll with the list nor show the controls underneath through a translucent scrim. The menu is anchored at its trigger's bottom edge (the snapshot publishes `menu_anchor` and the paint clamps it inside the content area) and the sheet rises from the content area's bottom edge; while an overlay is open `claim` takes the tap first — a row picks and closes, the scrim or outside closes.
 
 `Pager` and `PageIndicator` share one index on `Advanced` (held by `PagerState` / `CarouselState`): cards drag, cards tap and dots tap, and all three land on the same card. Card width and pitch derive from the strip, so no pixel count is pinned.
 
@@ -348,7 +389,7 @@ The test is whether there is an action: decorative widgets carry no tag and do n
 ### Adaptive sizing
 
 - Tappable elements bottom out at `TOUCH_MIN = 44`: the `Tabs` / `Segmented` / `Stepper` / `NavigationBar` rows, the `Accordion` header, the `Banner` action, the `NumberField` steppers and a `Keypad` cell all take it.
-- `page::scroller` stretches its body: a row takes the content width, so cells written as `grow(1) + basis(0)` actually get a share of it. Without the stretch such a row measures its children's natural widths, and `basis(0)` collapses the whole row to zero.
+- `Scroller` stretches its body: a row takes the content width, so cells written as `grow(1) + basis(0)` actually get a share of it. Without the stretch such a row measures its children's natural widths, and `basis(0)` collapses the whole row to zero.
 - Canvas widgets derive their size from `rect` and text metrics: `Table` uses `LINE + 4` for the header and `LINE × 2 + 4 = 28` per row (`TABLE_H = 128`); `Dialog` uses `TOUCH_MIN` for the action band and sums the band, the title/body lines and `MARGIN` for the card; `Chart` / `Gauge` / `Keypad` scale with `rect`; `SwipeAction` still caps the uncovered band at `REVEAL_MAX`.
 - A page's self-painted leaf heights are multiples of `page::TOUCH` (two rows for the dial and chart, four for the keypad), not sample magic numbers.
 - The date and time widgets read no panel constant and hard-code no 306 / 42 / 32: `Wheel` takes `rect.h / 28`, clamps to an odd 3~7 visible rows and caps the row height at 44; `MonthGrid` takes `(rect.w − 6×1) / 7` and `(rect.h − 12) / 6`, both capped at 48; the `Picker` card is `min(rect − 2×8, 360×480)` and centred. Four sizes — 320×228, 480×320, 800×600 and 240×180 — each have a test.
@@ -415,7 +456,7 @@ The default is `en`, matching the panel's current wording; `IOT_LANG=zh` builds 
 Layout constraints:
 
 - The reading label slot is `page::LABEL = 24 px`: four ASCII cells or two hanzi. Longer labels are cut, so labels stay short.
-- Long strings go through `page::title` (full row) or two lines in `EmptyState`.
+- Long strings go through `Title` (full row) or two lines in `EmptyState`.
 - The `~` from `text::fit` is a fallback, not a design; every reading label needs a width test.
 - The bitmap `ui12.bin` covers GB2312 + Big5; a missing glyph draws □. New strings require `iot-tool font --merge <bdf> --chars <list>`, with `every_word_the_panel_prints_has_a_bitmap_glyph` passing.
 - SSIDs, MACs, IPs and logs are data, not copy.

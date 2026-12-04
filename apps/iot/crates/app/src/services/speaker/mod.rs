@@ -7,11 +7,11 @@ use crate::shared::i18n::Msg;
 use crate::shared::i18n::words::sound_label;
 use crate::shared::intent::{BusinessIntent, InputIntent, PlaybackAction};
 use crate::shared::model::{Command, DeviceState, Effects, PlaybackPhase};
-use crate::shared::page;
+use crate::shared::page::{self, Body, Title};
 use crate::shared::snapshot::FrameSnapshot;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::text::format_u16;
-use iot_core::ui::{Style, Ui};
+use iot_core::ui::{Either, Mount, Row, Style, Text, Ui};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SpeakerPage;
@@ -51,37 +51,55 @@ impl super::LocalPage for SpeakerPage {
         let lang = snapshot.lang;
         let playback = snapshot.playback;
         let fault = playback.health.fault();
-        page::body(ui, |ui| {
-            ui.row(Style::new().between(), |ui| {
-                page::title(ui, Msg::SpeakerTitle.bytes(lang));
-                if playback.muted {
-                    ui.text(Msg::Mute.bytes(lang), Style::new().nowrap());
-                }
-            });
-            page::reading(
-                ui,
-                b"ST",
-                match (fault, playback.phase) {
-                    (Some(_), _) => Msg::NoOut.bytes(lang),
-                    (None, PlaybackPhase::Idle) => Msg::Idle.bytes(lang),
-                    (None, PlaybackPhase::Playing) => Msg::Playing.bytes(lang),
+        ui.add(Body((
+            Row::new(
+                Style::new().between(),
+                (
+                    Title(Msg::SpeakerTitle.bytes(lang)),
+                    playback
+                        .muted
+                        .then(|| Text::new(Msg::Mute.bytes(lang), Style::new().nowrap())),
+                ),
+            ),
+            Mount::new(move |ui: &mut Ui<'_, '_>| {
+                page::reading(
+                    ui,
+                    b"ST",
+                    match (fault, playback.phase) {
+                        (Some(_), _) => Msg::NoOut.bytes(lang),
+                        (None, PlaybackPhase::Idle) => Msg::Idle.bytes(lang),
+                        (None, PlaybackPhase::Playing) => Msg::Playing.bytes(lang),
+                    },
+                );
+            }),
+            Mount::new(move |ui: &mut Ui<'_, '_>| {
+                page::reading(ui, b"SRC", sound_label(playback.sound));
+            }),
+            Mount::new(move |ui: &mut Ui<'_, '_>| {
+                page::reading(ui, b"PLY", format_u16(playback.plays, &mut [0u8; 6]));
+            }),
+            Mount::new(move |ui: &mut Ui<'_, '_>| {
+                page::reading(ui, b"DRP", format_u16(playback.dropped, &mut [0u8; 6]));
+            }),
+            Text::new(b"", Style::new()),
+            Either::pick(
+                fault.is_some(),
+                || {
+                    Mount::new(move |ui: &mut Ui<'_, '_>| {
+                        ui.add(Text::new(Msg::TapRetry.bytes(lang), Style::new().nowrap()));
+                        if let Some(reason) = fault {
+                            ui.add(Text::new(reason.as_bytes(), Style::new().nowrap()));
+                        }
+                    })
                 },
-            );
-            page::reading(ui, b"SRC", sound_label(playback.sound));
-            page::reading(ui, b"PLY", format_u16(playback.plays, &mut [0u8; 6]));
-            page::reading(ui, b"DRP", format_u16(playback.dropped, &mut [0u8; 6]));
-            ui.text(b"", Style::new());
-            match fault {
-                Some(reason) => {
-                    ui.text(Msg::TapRetry.bytes(lang), Style::new().nowrap());
-                    ui.text(reason.as_bytes(), Style::new().nowrap());
-                }
-                None => {
-                    ui.text(Msg::TapPlay.bytes(lang), Style::new().nowrap());
-                    ui.text(Msg::HoldMute.bytes(lang), Style::new().nowrap());
-                }
-            }
-        });
+                || {
+                    (
+                        Text::new(Msg::TapPlay.bytes(lang), Style::new().nowrap()),
+                        Text::new(Msg::HoldMute.bytes(lang), Style::new().nowrap()),
+                    )
+                },
+            ),
+        )));
     }
 
     fn descriptor() -> super::PageDescriptor {

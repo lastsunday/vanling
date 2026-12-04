@@ -9,7 +9,7 @@ use iot_core::ui::Ui;
 use crate::shared::i18n::Msg;
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
-use crate::shared::page::{self, CONTENT_W};
+use crate::shared::page::{self, CONTENT_W, Caption, Scaffold};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot, RecordsSnapshot};
 use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::widgets::{
@@ -145,46 +145,48 @@ impl LocalPage for RecordsBody {
 
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         let w = snapshot.pages.records;
-        page::scaffold(snapshot, ui, Msg::RecordsTitle, |ui, lang, theme| {
-            page::caption(ui, Msg::CapTree.bytes(lang), &theme);
-            let rows: [TreeRow<'_>; TREE_ROWS] = core::array::from_fn(|index| {
-                let demo = TREE[index];
-                TreeRow {
-                    depth: demo.depth,
-                    label: demo.label.bytes(lang),
-                    open: demo.open,
-                    leaf: demo.leaf,
-                }
-            });
-            ui.add(TreeView::new(rows).selected(w.tree).width(CONTENT_W));
-            page::caption(ui, Msg::CapTimeline.bytes(lang), &theme);
-            let entries: [TimelineEntry<'_>; ENTRY_ROWS] = core::array::from_fn(|index| {
-                let demo = ENTRIES[index];
-                TimelineEntry {
-                    time: demo.time,
-                    text: demo.label.bytes(lang),
-                    lit: w.entry == Some(index as u8),
-                }
-            });
-            ui.add(Timeline::new(entries).width(CONTENT_W));
-            page::caption(ui, Msg::CapHeatmap.bytes(lang), &theme);
-            ui.add(
+        let lang = snapshot.lang;
+        let theme = page::theme(snapshot);
+        let rows: [TreeRow<'_>; TREE_ROWS] = core::array::from_fn(|index| {
+            let demo = TREE[index];
+            TreeRow {
+                depth: demo.depth,
+                label: demo.label.bytes(lang),
+                open: demo.open,
+                leaf: demo.leaf,
+            }
+        });
+        let entries: [TimelineEntry<'_>; ENTRY_ROWS] = core::array::from_fn(|index| {
+            let demo = ENTRIES[index];
+            TimelineEntry {
+                time: demo.time,
+                text: demo.label.bytes(lang),
+                lit: w.entry == Some(index as u8),
+            }
+        });
+        let reorder_rows: [reorderable_list::Row<'_>; LIST_ROWS] = core::array::from_fn(|index| {
+            let original = usize::from(w.order[index]).min(LIST_ROWS - 1);
+            reorderable_list::Row {
+                label: LIST_LABEL[original].bytes(lang),
+                detail: Msg::Detail.bytes(lang),
+            }
+        });
+        ui.add(Scaffold::new(
+            Msg::RecordsTitle.bytes(lang),
+            snapshot.pages.scroll.first(),
+            (
+                Caption::new(Msg::CapTree.bytes(lang), theme),
+                TreeView::new(rows).selected(w.tree).width(CONTENT_W),
+                Caption::new(Msg::CapTimeline.bytes(lang), theme),
+                Timeline::new(entries).width(CONTENT_W),
+                Caption::new(Msg::CapHeatmap.bytes(lang), theme),
                 Heatmap::new(w.seed, Msg::Less.bytes(lang), Msg::More.bytes(lang)).picked(w.cell),
-            );
-            page::caption(ui, Msg::CapReorder.bytes(lang), &theme);
-            let rows: [reorderable_list::Row<'_>; LIST_ROWS] = core::array::from_fn(|index| {
-                let original = usize::from(w.order[index]).min(LIST_ROWS - 1);
-                reorderable_list::Row {
-                    label: LIST_LABEL[original].bytes(lang),
-                    detail: Msg::Detail.bytes(lang),
-                }
-            });
-            ui.add(
-                ReorderableList::new(rows)
+                Caption::new(Msg::CapReorder.bytes(lang), theme),
+                ReorderableList::new(reorder_rows)
                     .lifted(w.lifted)
                     .target(w.target)
                     .width(CONTENT_W),
-            );
-        });
+            ),
+        ));
     }
 }
