@@ -108,6 +108,7 @@ fn the_boot_page_joins_the_cycle_it_was_asked_for() {
         PageId::Planner,
         PageId::Records,
         PageId::List,
+        PageId::Scroll,
         PageId::Lighting,
         PageId::Menu,
     ] {

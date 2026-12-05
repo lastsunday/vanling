@@ -96,9 +96,9 @@ fn fingerprint(frame: &[u8]) -> u32 {
 }
 
 /// One line per page and debug state. Regenerate with `PAGE_GOLDEN_UPDATE=1`.
-const GOLDEN: [(&str, bool, u32); 38] = [
-    ("menu", false, 0x974b4d93),
-    ("menu", true, 0xfc2e3343),
+const GOLDEN: [(&str, bool, u32); 40] = [
+    ("menu", false, 0x69a9837b),
+    ("menu", true, 0xd423472b),
     ("input", false, 0xc18e7dc5),
     ("input", true, 0x94de64e7),
     ("attitude", false, 0xc615c1af),
@@ -115,26 +115,28 @@ const GOLDEN: [(&str, bool, u32); 38] = [
     ("splash", true, 0x3f0b3db1),
     ("env", false, 0x1f8598cd),
     ("env", true, 0xa877747d),
-    ("text", false, 0x1f4c862b),
-    ("text", true, 0xbe98e7db),
-    ("widgets", false, 0xddcef5a9),
-    ("widgets", true, 0x01ea0959),
-    ("advanced", false, 0xc755598a),
-    ("advanced", true, 0x9a0e9d3a),
-    ("feedback", false, 0x47bacd74),
-    ("feedback", true, 0x48872b24),
-    ("extended", false, 0x1b5c4a5d),
-    ("extended", true, 0xa10b2e0d),
-    ("data", false, 0xa75b191e),
-    ("data", true, 0x5404eace),
-    ("planner", false, 0x74727a60),
-    ("planner", true, 0x65099a10),
-    ("records", false, 0xfeb9c9e9),
-    ("records", true, 0xeac9ed99),
+    ("text", false, 0x7848dd63),
+    ("text", true, 0x0e302513),
+    ("widgets", false, 0xc6e7efc9),
+    ("widgets", true, 0x7747ed79),
+    ("advanced", false, 0x6867be9e),
+    ("advanced", true, 0xfd77ca4e),
+    ("feedback", false, 0x9b24fdd8),
+    ("feedback", true, 0xa98bbf88),
+    ("extended", false, 0x50494d9d),
+    ("extended", true, 0x6fb1854d),
+    ("data", false, 0xee65232a),
+    ("data", true, 0x8f0f9ada),
+    ("planner", false, 0x0b089198),
+    ("planner", true, 0x95ef9548),
+    ("records", false, 0x2b7daa09),
+    ("records", true, 0x07a1dbb9),
     ("list", false, 0x2330cfe0),
     ("list", true, 0xb6a03d90),
-    ("lighting", false, 0x98a29f84),
-    ("lighting", true, 0x90e4eb34),
+    ("scroll", false, 0x61bcfcf1),
+    ("scroll", true, 0x068f88a1),
+    ("lighting", false, 0xcd06f3f0),
+    ("lighting", true, 0xe2738ba0),
 ];
 
 #[test]
@@ -201,6 +203,7 @@ fn a_language_switch_reaches_the_pixels() {
         PageId::Planner,
         PageId::Records,
         PageId::List,
+        PageId::Scroll,
         PageId::Lighting,
     ];
     for page in speaking {
@@ -312,30 +315,43 @@ fn every_word_the_panel_prints_has_a_bitmap_glyph() {
 #[test]
 fn a_text_scroll_moves_one_region_and_its_thumb() {
     let mut services = Services::default();
+    let start = services.snapshot(PageId::Text);
+    assert_eq!(start.scroll.areas[0].offset, 0);
+    assert_eq!(start.scroll.areas[1].offset, 0);
+    assert!(!start.scroll.areas[0].bar, "nothing moved yet");
+    let swipe = |services: &mut Services| {
+        services.text.on_input(
+            &InputIntent {
+                source: 0,
+                event: InputEvent::Gesture(GestureEvent::Swipe {
+                    id: 0,
+                    direction: SwipeDirection::Up,
+                    x: u16::try_from(start.scroll.areas[1].rect.x + 30).expect("a panel x"),
+                    y: u16::try_from(start.scroll.areas[1].rect.y + 10).expect("a panel y"),
+                    end_x: u16::try_from(start.scroll.areas[1].rect.x + 30).expect("a panel x"),
+                    end_y: u16::try_from(start.scroll.areas[1].rect.y).expect("a panel y"),
+                    held_ms: 100,
+                    distance_px: 120,
+                    at_ms: 500,
+                }),
+            },
+            &DeviceState::default(),
+            &iot_core::ui::Layout::default(),
+        );
+    };
+    swipe(&mut services);
     let before = services.snapshot(PageId::Text);
-    assert_eq!(before.scroll.areas[0].offset, 0);
-    assert_eq!(before.scroll.areas[1].offset, 0);
-    services.text.on_input(
-        &InputIntent {
-            source: 0,
-            event: InputEvent::Gesture(GestureEvent::Swipe {
-                id: 0,
-                direction: SwipeDirection::Up,
-                x: u16::try_from(before.scroll.areas[1].rect.x + 30).expect("a panel x"),
-                y: u16::try_from(before.scroll.areas[1].rect.y + 10).expect("a panel y"),
-                end_x: u16::try_from(before.scroll.areas[1].rect.x + 30).expect("a panel x"),
-                end_y: u16::try_from(before.scroll.areas[1].rect.y).expect("a panel y"),
-                held_ms: 100,
-                distance_px: 120,
-                at_ms: 500,
-            }),
-        },
-        &DeviceState::default(),
-        &iot_core::ui::Layout::default(),
+    assert!(
+        before.scroll.areas[0].bar,
+        "the same linger shows every region's bar"
     );
+    swipe(&mut services);
     let after = services.snapshot(PageId::Text);
-    assert_eq!(after.scroll.areas[0], before.scroll.areas[0]);
-    assert!(after.scroll.areas[1].offset > 0, "the swiped region moved");
+    assert_eq!(after.scroll.areas[0].offset, before.scroll.areas[0].offset);
+    assert!(
+        after.scroll.areas[1].offset > before.scroll.areas[1].offset,
+        "the swiped region moved"
+    );
 
     let frame = |pages| {
         render_snapshot(
@@ -369,10 +385,12 @@ fn a_text_scroll_moves_one_region_and_its_thumb() {
 #[test]
 fn a_widgets_scroll_moves_the_page_and_only_that() {
     let mut services = Services::default();
+    services.widgets.scroll.scroll(0, 1, 0);
     let before = services.snapshot(PageId::Widgets);
-    services.widgets.scroll.scroll(0, 3, 0);
+    services.widgets.scroll.scroll(0, 1, 0);
     let after = services.snapshot(PageId::Widgets);
-    assert!(after.scroll.first().offset > 0, "the page moved");
+    let moved = after.scroll.first().offset - before.scroll.first().offset;
+    assert!(moved > 0, "the page moved");
 
     let frame = |pages| {
         render_snapshot(
@@ -404,7 +422,7 @@ fn a_widgets_scroll_moves_the_page_and_only_that() {
             },
         )
         .expect("a pure scroll");
-    assert_eq!(shift.shifts()[0], after.scroll.first().offset);
+    assert_eq!(shift.shifts()[0], moved);
 }
 
 #[test]

@@ -174,6 +174,7 @@ IOT_PORT=/dev/cu.usbmodem1422301 moon run iot:flash-probe-wifi-s3
 | [Wi-Fi 实现记录](@/records/iot/wifi.md) | 无 lwIP、拿到地址才算连上、DRAM 预算、PHY 标定 `todo!()` 但走不到 |
 | [运动实现记录](@/records/iot/motion.md) | 敲击判定的被否方案、门限来源、No-Motion 是电平 |
 | [输入与触摸实现记录](@/records/iot/input.md) | 页面循环、四路轮询、触摸坐标变换、指针与滚动 |
+| [滚动条三态与自动隐藏记录](@/records/iot/scroll-bar.md) | 三态、600 ms linger、Scroll 演示页 |
 | [回声消除实现记录](@/records/iot/aec.md) | 验收基准、延迟搜索、CPU 预算、被否方案 |
 | [运行期改 CPU 频率记录](@/records/iot/clock.md) | 越界写寄存器、切频代价、表跟着芯片走 |
 | [高级组件与 Feed](@/records/iot/widgets.md) | 组件/页面分层、`LocalPage`、手势与滚动、被否抽象 |

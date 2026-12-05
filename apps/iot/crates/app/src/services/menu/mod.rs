@@ -57,6 +57,7 @@ const SECTIONS: [Group; 3] = [
             PageId::Planner,
             PageId::Records,
             PageId::List,
+            PageId::Scroll,
         ],
     },
     Group {
@@ -236,6 +237,7 @@ fn page_name(page: PageId) -> Msg {
         PageId::Planner => Msg::PagePlanner,
         PageId::Records => Msg::PageRecords,
         PageId::List => Msg::PageList,
+        PageId::Scroll => Msg::PageScroll,
         PageId::Lighting => Msg::PageLighting,
         PageId::Headless => Msg::Brand,
     }

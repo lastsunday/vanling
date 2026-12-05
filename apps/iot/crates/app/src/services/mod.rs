@@ -20,6 +20,7 @@ pub mod nav;
 pub mod network;
 pub mod planner;
 pub mod records;
+pub mod scroll;
 pub mod settings;
 pub mod speaker;
 pub mod splash;
@@ -32,7 +33,7 @@ mod testkit;
 use crate::shared::intent::{
     BusinessIntent, GestureIntent, InputIntent, MenuIntent, NavigationIntent,
 };
-use crate::shared::model::{Command, DeviceState, Effects};
+use crate::shared::model::{Command, DeviceState, Effects, ScrollBarMode};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::snapshot::PageContext;
@@ -66,6 +67,7 @@ use self::nav::NavService;
 use self::network::NetworkPage;
 use self::planner::PlannerPage;
 use self::records::RecordsPage;
+use self::scroll::ScrollDemoPage;
 use self::settings::SettingsService;
 use self::speaker::SpeakerPage;
 use self::splash::SplashPage;
@@ -197,6 +199,11 @@ pub trait LocalPage: Service {
         ScrollFrame::default()
     }
 
+    /// The page's own scroll-bar mode, when it overrides the host's config.
+    fn scroll_bar(&self) -> Option<ScrollBarMode> {
+        None
+    }
+
     /// The frame the painter just laid out: the scroll host takes its regions here.
     fn remeasure(&mut self, _layout: &iot_core::ui::Layout) {}
 
@@ -324,7 +331,7 @@ impl<B: LocalPage, const N: usize> LocalPage for ScrollPage<B, N> {
     }
 
     fn frame(&self) -> ScrollFrame {
-        ScrollFrame::of(&self.scroll)
+        ScrollFrame::of_with(&self.scroll, self.body.scroll_bar())
     }
 
     fn remeasure(&mut self, layout: &iot_core::ui::Layout) {
@@ -369,6 +376,7 @@ pub struct Services {
     planner: PlannerPage,
     records: RecordsPage,
     list: ListPage,
+    scroll_demo: ScrollDemoPage,
     lighting: LightingPage,
     headless: HeadlessPage,
 }
@@ -422,6 +430,7 @@ impl Services {
             PageId::Planner => &self.planner,
             PageId::Records => &self.records,
             PageId::List => &self.list,
+            PageId::Scroll => &self.scroll_demo,
             PageId::Lighting => &self.lighting,
             PageId::Headless => &self.headless,
         }
@@ -570,6 +579,7 @@ impl Services {
             PageId::Planner => &mut self.planner,
             PageId::Records => &mut self.records,
             PageId::List => &mut self.list,
+            PageId::Scroll => &mut self.scroll_demo,
             PageId::Lighting => &mut self.lighting,
             PageId::Headless => &mut self.headless,
         }
@@ -734,6 +744,7 @@ pub fn descriptor(page: PageId) -> PageDescriptor {
         PageId::Planner => PlannerPage::descriptor(),
         PageId::Records => RecordsPage::descriptor(),
         PageId::List => ListPage::descriptor(),
+        PageId::Scroll => ScrollDemoPage::descriptor(),
         PageId::Lighting => LightingPage::descriptor(),
         PageId::Headless => HeadlessPage::descriptor(),
     }

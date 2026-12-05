@@ -6,7 +6,7 @@
 mod tests;
 
 use crate::shared::intent::{BusinessIntent, InputIntent};
-use crate::shared::model::DeviceState;
+use crate::shared::model::{DeviceState, ScrollBarMode};
 use crate::shared::page::Body;
 use crate::shared::snapshot::{
     FrameSnapshot, PageContext, PageSnapshot, ScrollAreaViewData, ScrollFrame, TEXT_AREAS,
@@ -35,7 +35,7 @@ const AREAS: [ScrollId; TEXT_AREAS] = [WRAP, GLYPHS];
 /// drawn. Both are layout-neutral, so flipping either needs no re-measure.
 const SCROLL: ScrollConfig = ScrollConfig {
     bounce: true,
-    bar: true,
+    bar: ScrollBarMode::Auto,
     pull: 0,
 };
 
@@ -112,12 +112,13 @@ impl super::LocalPage for TextPage {
     }
 
     fn frame(&self) -> ScrollFrame {
-        let config = self.scroll.config();
+        let mode = self.scroll.config().bar;
+        let show = self.scroll.bar_visible(mode);
         let views = self
             .scroll
             .areas()
-            .map(|area| ScrollAreaViewData::with_header(area, config.bar, HEADER_PX, GUTTER_PX));
-        ScrollFrame::new(&views, self.scroll.moving())
+            .map(|area| ScrollAreaViewData::with_header(area, show, HEADER_PX, GUTTER_PX));
+        ScrollFrame::new(&views, self.scroll.moving()).with_bar(mode, self.scroll.bar_active())
     }
 
     fn publish(&self, pages: &mut PageSnapshot) {

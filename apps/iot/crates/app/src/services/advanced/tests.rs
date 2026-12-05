@@ -371,6 +371,7 @@ fn the_dwell_bar_is_not_a_card() {
 #[test]
 fn a_scroll_frame_moves_only_the_page() {
     let mut page = AdvancedPage::default();
+    page.scroll.scroll(0, 1, 0);
     let before = FrameSnapshot {
         page: PageId::Advanced,
         pages: PageSnapshot {
@@ -390,9 +391,10 @@ fn a_scroll_frame_moves_only_the_page() {
         },
         ..FrameSnapshot::default()
     };
-    assert!(after.pages.scroll.first().offset > 0);
+    let moved = after.pages.scroll.first().offset - before.pages.scroll.first().offset;
+    assert!(moved > 0);
     let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
-    assert_eq!(shift.shifts()[0], after.pages.scroll.first().offset);
+    assert_eq!(shift.shifts()[0], moved);
 }
 
 #[test]

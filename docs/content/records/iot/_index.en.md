@@ -3,8 +3,8 @@ title = "IoT Implementation Records"
 weight = 10
 sort_by = "weight"
 [extra]
-source_file_hash = "b3af775bf6a2fe8b6bff18233e1360211c5b8f66"
-translated_at = "2026-12-03T15:09:55Z"
+source_file_hash = "d1552b6156ac29578289ae2ddd04585af22bc755"
+translated_at = "2026-12-05T03:56:50Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -177,6 +177,7 @@ Without those two variables it still runs, it just says "this build was not told
 | [Wi-Fi record](@/records/iot/wifi.en.md) | No lwIP, only an address counts as connected, the DRAM budget, the PHY calibration `todo!()` that is never reached |
 | [Motion record](@/records/iot/motion.en.md) | Rejected tap approaches, where the thresholds come from, No-Motion is a level |
 | [Input and touch record](@/records/iot/input.en.md) | Page cycle, four polled sources, touch coordinate transform, pointers and scrolling |
+| [Scroll bar modes and auto-hide record](@/records/iot/scroll-bar.en.md) | Three modes, the 600 ms linger, the Scroll demo page |
 | [Echo cancellation record](@/records/iot/aec.en.md) | Acceptance reference, delay search, CPU budget, rejected approaches |
 | [Runtime CPU clock record](@/records/iot/clock.en.md) | Out-of-range register writes, switch cost, the table following the chip |
 | [Advanced widgets and Feed](@/records/iot/widgets.en.md) | Component/page layering, `LocalPage`, gestures and scrolling, rejected abstractions |

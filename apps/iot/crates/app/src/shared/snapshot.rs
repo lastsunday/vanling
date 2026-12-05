@@ -4,7 +4,8 @@
 use crate::shared::i18n::Lang;
 use crate::shared::model::DeviceState;
 use crate::shared::model::{
-    AudioPhase, Backed, Backlight, GlassBreath, Glow, Health, MonthDay, NetworkView, TimeOfDay,
+    AudioPhase, Backed, Backlight, GlassBreath, Glow, Health, MonthDay, NetworkView, ScrollBarMode,
+    TimeOfDay,
 };
 use crate::shared::route::PageId;
 use crate::shared::ui::widgets::keyboard::{FIELD_BYTES, Text};
@@ -230,6 +231,10 @@ pub fn shift(prev: &FrameSnapshot, next: &FrameSnapshot) -> Option<ScrollShift> 
 pub struct ScrollFrame {
     pub areas: [ScrollAreaViewData; MAX_SCROLL_AREAS],
     pub moving: bool,
+    /// The bar mode the page asked for, before the content-fit clamp.
+    pub mode: ScrollBarMode,
+    /// Whether an auto bar is still lingering, which keeps the frame loop awake.
+    pub bar_active: bool,
     pub count: u8,
 }
 
@@ -238,6 +243,8 @@ impl Default for ScrollFrame {
         Self {
             areas: [ScrollAreaViewData::default(); MAX_SCROLL_AREAS],
             moving: false,
+            mode: ScrollBarMode::Auto,
+            bar_active: false,
             // A declaration drawn before a page measured its regions still reads one slot per
             // region; the default must not be shorter than the widest page.
             count: MAX_SCROLL_AREAS as u8,
@@ -249,9 +256,20 @@ impl ScrollFrame {
     /// One page's regions, from the `Scroll` host a [`ScrollPage`](crate::services::ScrollPage)
     /// owns.
     pub fn of<const N: usize>(scroll: &crate::shared::ui::interaction::scroll::Scroll<N>) -> Self {
-        let bar = scroll.config().bar;
-        let views = scroll.areas().map(|area| ScrollAreaViewData::of(area, bar));
-        Self::new(&views, scroll.moving())
+        Self::of_with(scroll, None)
+    }
+
+    /// [`Self::of`] with a page's own mode on top of the host's config.
+    pub fn of_with<const N: usize>(
+        scroll: &crate::shared::ui::interaction::scroll::Scroll<N>,
+        mode: Option<ScrollBarMode>,
+    ) -> Self {
+        let mode = mode.unwrap_or(scroll.config().bar);
+        let show = scroll.bar_visible(mode);
+        let views = scroll
+            .areas()
+            .map(|area| ScrollAreaViewData::of(area, show));
+        Self::new(&views, scroll.moving()).with_bar(mode, scroll.bar_active())
     }
 
     pub fn new(views: &[ScrollAreaViewData], moving: bool) -> Self {
@@ -261,6 +279,13 @@ impl ScrollFrame {
         frame.count = count as u8;
         frame.moving = moving;
         frame
+    }
+
+    /// Sets the mode and whether its auto linger is still running; only auto keeps the loop awake.
+    pub fn with_bar(mut self, mode: ScrollBarMode, active: bool) -> Self {
+        self.mode = mode;
+        self.bar_active = mode == ScrollBarMode::Auto && active;
+        self
     }
 
     pub fn views(&self) -> &[ScrollAreaViewData] {
@@ -468,6 +493,12 @@ pub struct DataSnapshot {
     pub menu_anchor: i16,
 }
 
+/// What the Scroll demo publishes: the bar mode its own switch picked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ScrollDemoSnapshot {
+    pub mode: ScrollBarMode,
+}
+
 /// What the List page publishes: the list's finger state and the stub data behind its rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ListSnapshot {
@@ -492,6 +523,7 @@ pub struct PageSnapshot {
     pub planner: PlannerSnapshot,
     pub records: RecordsSnapshot,
     pub list: ListSnapshot,
+    pub scroll_demo: ScrollDemoSnapshot,
 }
 
 impl PageSnapshot {
@@ -578,6 +610,7 @@ impl FrameSnapshot {
     /// between snapshots.
     pub fn animating(&self) -> bool {
         self.pages.scroll.moving
+            || self.pages.scroll.bar_active
             || match self.page {
                 PageId::Widgets => self.pages.widgets.spinning,
                 PageId::Advanced => self.pages.advanced.autoplay,

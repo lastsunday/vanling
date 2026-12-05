@@ -24,6 +24,8 @@ mod network_view;
 
 mod playback;
 
+mod scroll;
+
 mod time;
 
 mod touch;
@@ -56,6 +58,8 @@ pub use self::network_view::{Entry, LIST_ROWS, NetworkView, SetupWait};
 pub use iot_core::drivers::network::NetworkCommand;
 
 pub use self::playback::{PlaybackCommand, PlaybackState, PlaybackView};
+
+pub use self::scroll::ScrollBarMode;
 
 pub use iot_core::drivers::playback::PlaybackPhase;
 

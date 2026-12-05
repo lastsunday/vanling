@@ -153,6 +153,7 @@ fn a_drag_off_the_handle_still_scrolls() {
 #[test]
 fn a_scroll_frame_moves_only_the_page() {
     let mut page = RecordsPage::default();
+    page.scroll.scroll(0, 1, 0);
     let before = FrameSnapshot {
         page: PageId::Records,
         pages: PageSnapshot {
@@ -172,7 +173,8 @@ fn a_scroll_frame_moves_only_the_page() {
         },
         ..FrameSnapshot::default()
     };
-    assert!(after.pages.scroll.first().offset > 0);
+    let moved = after.pages.scroll.first().offset - before.pages.scroll.first().offset;
+    assert!(moved > 0);
     let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
-    assert_eq!(shift.shifts()[0], after.pages.scroll.first().offset);
+    assert_eq!(shift.shifts()[0], moved);
 }

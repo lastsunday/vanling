@@ -6,6 +6,7 @@ use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
 use iot_core::ui::{Layout, Rect, ScrollId, ScrollInfo, Ui};
 
 use crate::shared::intent::{GestureIntent, InputIntent};
+use crate::shared::model::ScrollBarMode;
 use crate::shared::ui::interaction::pointer::MAX_LEASES;
 
 /// A scroll frame blits the pixels already in the buffer and ships only the exposed strips,
@@ -28,11 +29,12 @@ pub const STEP_LINES: i8 = 3;
 /// Pixels one line of the panel's default face occupies; a taller face says so with `set_line_px`.
 pub const LINE_PX: i16 = 12;
 
-/// The two layout-neutral switches a page sets for all its regions: edge bounce and thumb.
+/// The layout-neutral switches a page sets for all its regions: edge bounce, the bar's mode,
+/// and the pull threshold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScrollConfig {
     pub bounce: bool,
-    pub bar: bool,
+    pub bar: ScrollBarMode,
     /// How far past the top edge a page reads as a refresh pull, in px. `0` disables the
     /// gesture, and a region whose content fits stays immovable.
     pub pull: i16,
@@ -42,11 +44,14 @@ impl Default for ScrollConfig {
     fn default() -> Self {
         Self {
             bounce: true,
-            bar: true,
+            bar: ScrollBarMode::Auto,
             pull: 0,
         }
     }
 }
+
+/// How long an auto bar stays after the box stops, in milliseconds.
+pub const BAR_LINGER_MS: u16 = 600;
 
 /// The most a region may be pulled past its top edge: the pull threshold, or a quarter viewport.
 fn top_limit(config: ScrollConfig, viewport: i16, max: i16) -> i32 {
@@ -66,6 +71,8 @@ pub struct ScrollState<const N: usize> {
     velocity: [i16; N],
     line_px: [i16; N],
     held: [bool; N],
+    /// How long an auto bar has left to show, in milliseconds.
+    linger_ms: u16,
     config: ScrollConfig,
 }
 
@@ -76,6 +83,7 @@ impl<const N: usize> Default for ScrollState<N> {
             velocity: [0; N],
             line_px: [LINE_PX; N],
             held: [false; N],
+            linger_ms: 0,
             config: ScrollConfig::default(),
         }
     }
@@ -88,6 +96,7 @@ impl<const N: usize> ScrollState<N> {
             *area = ui.scroll_info(id).unwrap_or_default();
         }
         self.velocity = [0; N];
+        self.linger_ms = 0;
         self.config = config;
     }
 
@@ -104,6 +113,7 @@ impl<const N: usize> ScrollState<N> {
             };
         }
         self.velocity = [0; N];
+        self.linger_ms = 0;
         self.config = config;
     }
 
@@ -146,6 +156,20 @@ impl<const N: usize> ScrollState<N> {
         self.config = config;
     }
 
+    /// Whether an auto bar still has its linger left: the frame keeps ticking until it ends.
+    pub fn bar_active(&self) -> bool {
+        self.linger_ms > 0 && self.areas.iter().any(|area| area.max() > 0)
+    }
+
+    /// Whether `mode` shows the bar now; the view still hides it when the content fits.
+    pub fn bar_visible(&self, mode: ScrollBarMode) -> bool {
+        match mode {
+            ScrollBarMode::Off => false,
+            ScrollBarMode::On => true,
+            ScrollBarMode::Auto => self.bar_active(),
+        }
+    }
+
     /// The region a panel point falls in, as the index the intents name it by.
     pub fn area_at(&self, x: i32, y: i32) -> Option<u8> {
         self.areas
@@ -175,13 +199,18 @@ impl<const N: usize> ScrollState<N> {
         let bottom = self.bottom_limit(slot);
         let line_px = self.line_px[index];
         let moved = i32::from(slot.offset) + i32::from(lines) * i32::from(line_px);
-        self.areas[index].offset = moved.clamp(-limit, max + bottom) as i16;
+        let offset = moved.clamp(-limit, max + bottom) as i16;
         let speed = i16::try_from(speed.min(FLING_MAX_PX_S)).unwrap_or(i16::MAX);
-        self.velocity[index] = if speed >= FLING_MIN_PX_S as i16 {
+        let velocity = if speed >= FLING_MIN_PX_S as i16 {
             if lines < 0 { -speed } else { speed }
         } else {
             0
         };
+        if offset != slot.offset || velocity != 0 {
+            self.linger_ms = BAR_LINGER_MS;
+        }
+        self.areas[index].offset = offset;
+        self.velocity[index] = velocity;
     }
 
     /// Moves a region by `delta` pixels with the finger down; past an edge the travel is halved.
@@ -221,7 +250,11 @@ impl<const N: usize> ScrollState<N> {
         } else {
             target
         };
-        self.areas[index].offset = damped.clamp(-top, max + bottom) as i16;
+        let offset = damped.clamp(-top, max + bottom) as i16;
+        if offset != slot.offset {
+            self.linger_ms = BAR_LINGER_MS;
+        }
+        self.areas[index].offset = offset;
     }
 
     /// Lets go at `speed` px/s: below the fling threshold the region just comes home.
@@ -233,18 +266,31 @@ impl<const N: usize> ScrollState<N> {
         self.held[index] = false;
         let cap = FLING_MAX_PX_S as i16;
         let speed = speed.clamp(-cap, cap);
-        self.velocity[index] = if speed.unsigned_abs() >= FLING_MIN_PX_S {
+        let velocity = if speed.unsigned_abs() >= FLING_MIN_PX_S {
             speed
         } else {
             0
         };
+        let area = self.areas[index];
+        if velocity != 0
+            || i32::from(area.offset) < 0
+            || i32::from(area.offset) > i32::from(area.max())
+        {
+            self.linger_ms = BAR_LINGER_MS;
+        }
+        self.velocity[index] = velocity;
     }
 
     /// Advances every region one frame: the glide decays, an edge gives, a bounce comes home.
     pub fn tick(&mut self, step_ms: u16) {
+        let mut active = false;
         for index in 0..N {
             let area = self.areas[index];
-            if area.id.is_none() || self.held[index] {
+            if area.id.is_none() {
+                continue;
+            }
+            if self.held[index] {
+                active |= self.linger_ms > 0;
                 continue;
             }
             let max = i32::from(area.max());
@@ -275,8 +321,14 @@ impl<const N: usize> ScrollState<N> {
                 };
             }
 
+            active |= velocity != 0 || offset < 0 || offset > max;
             self.velocity[index] = velocity as i16;
             self.areas[index].offset = offset as i16;
+        }
+        if active {
+            self.linger_ms = BAR_LINGER_MS;
+        } else {
+            self.linger_ms = self.linger_ms.saturating_sub(step_ms);
         }
     }
 
@@ -301,6 +353,7 @@ impl<const N: usize> ScrollState<N> {
         }
         self.velocity = [0; N];
         self.held = [false; N];
+        self.linger_ms = 0;
     }
 
     /// Sets a region's content extent after measurement, for a page whose rows grow or
@@ -582,6 +635,14 @@ impl<const N: usize> Scroll<N> {
 
     pub fn set_config(&mut self, config: ScrollConfig) {
         self.state.set_config(config);
+    }
+
+    pub fn bar_active(&self) -> bool {
+        self.state.bar_active()
+    }
+
+    pub fn bar_visible(&self, mode: ScrollBarMode) -> bool {
+        self.state.bar_visible(mode)
     }
 
     pub fn set_line_px(&mut self, area: u8, px: i16) {
@@ -1288,9 +1349,52 @@ mod tests {
         assert!(!state.moving());
     }
 
+    #[test]
+    fn the_three_modes_choose_the_bar() {
+        let mut state = state(1_000, ScrollConfig::default());
+        assert!(!state.bar_visible(ScrollBarMode::Off));
+        assert!(!state.bar_visible(ScrollBarMode::Auto), "nothing moved yet");
+        assert!(state.bar_visible(ScrollBarMode::On));
+        state.scroll(0, STEP_LINES, 0);
+        assert!(state.bar_visible(ScrollBarMode::Auto));
+    }
+
+    #[test]
+    fn a_touch_without_travel_does_not_show_the_bar() {
+        let mut state = state(1_000, ScrollConfig::default());
+        state.drag(0, 0);
+        state.fling(0, 0);
+        state.tick(20);
+        assert!(!state.bar_active(), "nothing moved");
+    }
+
+    #[test]
+    fn an_auto_bar_lingers_after_the_box_stops_then_hides() {
+        let mut state = state(1_000, ScrollConfig::default());
+        state.scroll(0, STEP_LINES, 0);
+        assert!(state.bar_active());
+        let mut elapsed = 0;
+        while state.bar_active() {
+            state.tick(20);
+            elapsed += 20;
+            assert!(elapsed <= u16::from(BAR_LINGER_MS) + 20);
+        }
+        assert_eq!(elapsed, BAR_LINGER_MS);
+        assert!(!state.bar_visible(ScrollBarMode::Auto));
+    }
+
+    #[test]
+    fn a_moving_box_keeps_its_bar_up() {
+        let mut state = state(1_000, ScrollConfig::default());
+        state.scroll(0, STEP_LINES, 1_600);
+        state.tick(20);
+        assert!(state.moving());
+        assert_eq!(state.linger_ms, BAR_LINGER_MS);
+    }
+
     const PULL: ScrollConfig = ScrollConfig {
         bounce: true,
-        bar: true,
+        bar: ScrollBarMode::Auto,
         pull: 44,
     };
 
@@ -1313,7 +1417,7 @@ mod tests {
     fn a_pull_limit_is_the_wider_of_the_quarter_and_the_threshold() {
         let tight = ScrollConfig {
             bounce: true,
-            bar: true,
+            bar: ScrollBarMode::Auto,
             pull: 8,
         };
         let mut tight_state = state(1_000, tight);

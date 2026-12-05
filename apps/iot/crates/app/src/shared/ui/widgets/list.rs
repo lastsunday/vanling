@@ -546,10 +546,11 @@ fn centered(canvas: &mut Canvas<'_>, rect: Rect, run: &[u8], fg: Color) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::model::ScrollBarMode;
 
     const CONFIG: ScrollConfig = ScrollConfig {
         bounce: true,
-        bar: false,
+        bar: ScrollBarMode::Off,
         pull: 44,
     };
 

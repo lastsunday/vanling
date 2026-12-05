@@ -9,7 +9,7 @@ use iot_core::ui::{Children, Layout, Screen, Style};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, InputIntent};
-use crate::shared::model::DeviceState;
+use crate::shared::model::{DeviceState, ScrollBarMode};
 use crate::shared::page::{self, Body, Title};
 use crate::shared::snapshot::{
     FrameSnapshot, ListSnapshot, PageContext, PageSnapshot, ScrollAreaViewData, ScrollFrame,
@@ -27,7 +27,7 @@ const PAGE: u16 = 8;
 
 const SCROLL: ScrollConfig = ScrollConfig {
     bounce: true,
-    bar: false,
+    bar: ScrollBarMode::Off,
     pull: 44,
 };
 
@@ -175,6 +175,7 @@ impl super::LocalPage for ListPage {
             &[ScrollAreaViewData::of(self.list.area(), false)],
             self.list.moving(),
         )
+        .with_bar(ScrollBarMode::Off, false)
     }
 
     fn publish(&self, pages: &mut PageSnapshot) {

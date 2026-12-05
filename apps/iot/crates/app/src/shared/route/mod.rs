@@ -41,6 +41,8 @@ pub enum PageId {
     Records,
     /// The feed demo: pull to refresh, release to load more, swipe to delete.
     List,
+    /// The scroll-bar demo: one long region whose bar mode the page switches live.
+    Scroll,
     /// The lighting demo: the one page that lets a breath reach the pixels, and edits it.
     Lighting,
     /// The board with no panel: the button and the lamp are the whole interface. Never in
@@ -252,6 +254,14 @@ static LIST: Route = Route {
     timeout_ms: None,
 };
 
+static SCROLL: Route = Route {
+    path: "scroll",
+    needs: |_| true,
+    claim: motion_background,
+    bootable: true,
+    timeout_ms: None,
+};
+
 static LIGHTING: Route = Route {
     path: "lighting",
     needs: |_| true,
@@ -271,7 +281,7 @@ static HEADLESS: Route = Route {
 impl PageId {
     /// Every page, in the button's order: the wire code is its index, and [`Self::next_page`]
     /// walks it.
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Menu,
         Self::Input,
         Self::Attitude,
@@ -290,6 +300,7 @@ impl PageId {
         Self::Planner,
         Self::Records,
         Self::List,
+        Self::Scroll,
         Self::Lighting,
     ];
 
@@ -316,6 +327,7 @@ impl PageId {
             Self::Planner => &PLANNER,
             Self::Records => &RECORDS,
             Self::List => &LIST,
+            Self::Scroll => &SCROLL,
             Self::Lighting => &LIGHTING,
             Self::Headless => &HEADLESS,
         }
@@ -526,6 +538,7 @@ mod tests {
             PageId::Planner,
             PageId::Records,
             PageId::List,
+            PageId::Scroll,
             PageId::Lighting,
             PageId::Menu,
         ];
@@ -544,6 +557,7 @@ mod tests {
                 PageId::Planner,
                 PageId::Records,
                 PageId::List,
+                PageId::Scroll,
                 PageId::Lighting,
                 PageId::Menu
             ]
@@ -562,6 +576,7 @@ mod tests {
                 PageId::Planner,
                 PageId::Records,
                 PageId::List,
+                PageId::Scroll,
                 PageId::Lighting,
                 PageId::Menu
             ]
@@ -580,6 +595,7 @@ mod tests {
                 PageId::Planner,
                 PageId::Records,
                 PageId::List,
+                PageId::Scroll,
                 PageId::Lighting,
                 PageId::Menu
             ]
@@ -598,6 +614,7 @@ mod tests {
                 PageId::Planner,
                 PageId::Records,
                 PageId::List,
+                PageId::Scroll,
                 PageId::Lighting,
                 PageId::Menu
             ]
@@ -616,6 +633,7 @@ mod tests {
                 PageId::Planner,
                 PageId::Records,
                 PageId::List,
+                PageId::Scroll,
                 PageId::Lighting,
                 PageId::Menu
             ]
@@ -638,6 +656,7 @@ mod tests {
                 PageId::Planner,
                 PageId::Records,
                 PageId::List,
+                PageId::Scroll,
                 PageId::Lighting,
                 PageId::Menu
             ]
