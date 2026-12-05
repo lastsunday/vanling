@@ -96,10 +96,11 @@ pub(crate) fn draw(
 /// The box is on the glass the moment the panel asks for the access point, before the
 /// radio has been reconfigured for it.
 fn draw_setup_starting(canvas: &mut Canvas<'_>, lang: Lang, mac: Option<[u8; 6]>) {
+    let t = move |msg: Msg| msg.bytes(lang);
     let mut name = [0u8; NAME_BYTES];
-    Dialog::new(Msg::SetupMode.bytes(lang))
+    Dialog::new(t(Msg::SetupMode))
         .line(format_setup_notice_body(mac, lang, &mut name))
-        .line(Msg::SetupStarting.bytes(lang))
+        .line(t(Msg::SetupStarting))
         .draw(canvas);
 }
 
@@ -110,6 +111,7 @@ fn draw_notice(
     link: LinkStatus,
     mac: Option<[u8; 6]>,
 ) {
+    let t = move |msg: Msg| msg.bytes(lang);
     let answers = answers(link);
     let mut name = [0u8; NAME_BYTES];
     let mut pass = [0u8; NAME_BYTES];
@@ -124,10 +126,10 @@ fn draw_notice(
     };
     let line = match asked {
         Some(true) => format_setup_pass(None, lang, &mut pass),
-        Some(false) => Msg::SetupStarting.bytes(lang),
+        Some(false) => t(Msg::SetupStarting),
         None => format_setup_pass(link.setup_password.as_ref(), lang, &mut pass),
     };
-    Dialog::new(Msg::SetupMode.bytes(lang))
+    Dialog::new(t(Msg::SetupMode))
         .line(format_setup_notice_body(mac, lang, &mut name))
         .line(line)
         .answers(

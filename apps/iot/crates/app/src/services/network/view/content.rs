@@ -66,9 +66,10 @@ fn draw_list(
     link: LinkStatus,
     aps: Option<ApList>,
 ) {
+    let t = move |msg: Msg| msg.bytes(lang);
     match aps {
-        None => draw_band(canvas, Msg::NotScanned.bytes(lang)),
-        Some(list) if list.is_empty() => draw_band(canvas, Msg::NoNetworks.bytes(lang)),
+        None => draw_band(canvas, t(Msg::NotScanned)),
+        Some(list) if list.is_empty() => draw_band(canvas, t(Msg::NoNetworks)),
         Some(list) => {
             for band in 0..LIST_ROWS {
                 let index = usize::from(draft.list_top) + band;

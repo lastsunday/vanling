@@ -165,52 +165,53 @@ impl LocalPage for PlannerBody {
         let snapshot = ctx.snapshot;
         let w = snapshot.pages.planner;
         let lang = snapshot.lang;
+        let t = move |msg: Msg| msg.bytes(lang);
         let theme = page::theme(snapshot);
         (
             Scaffold::new(
-                Msg::PlannerTitle.bytes(lang),
+                t(Msg::PlannerTitle),
                 snapshot.pages.scroll.first(),
                 (
-                    Caption::new(Msg::CapCalendar.bytes(lang)),
+                    Caption::new(t(Msg::CapCalendar)),
                     pair(
                         theme.gap,
                         [
-                            (Action::Prev.tag(), Msg::PrevMonth.bytes(lang)),
-                            (Action::Next.tag(), Msg::NextMonth.bytes(lang)),
+                            (Action::Prev.tag(), t(Msg::PrevMonth)),
+                            (Action::Next.tag(), t(Msg::NextMonth)),
                         ],
                     ),
                     calendar::Calendar::new(calendar::TAG, w.date.year, w.date.month, w.date.day)
                         .width(CONTENT_W),
-                    Caption::new(Msg::CapTimePicker.bytes(lang)),
+                    Caption::new(t(Msg::CapTimePicker)),
                     wheel::HourWheel::new(wheel::TAG, w.inline, time_picker::HOUR_LABELS),
-                    Caption::new(Msg::CapDatetime.bytes(lang)),
+                    Caption::new(t(Msg::CapDatetime)),
                     pair(
                         theme.gap,
                         [
-                            (Action::DateOpen.tag(), Msg::Date.bytes(lang)),
-                            (Action::TimeOpen.tag(), Msg::Time.bytes(lang)),
+                            (Action::DateOpen.tag(), t(Msg::Date)),
+                            (Action::TimeOpen.tag(), t(Msg::Time)),
                         ],
                     ),
                     Row::new(
                         page::FIELD,
                         (
-                            Text::new(Msg::Date.bytes(lang), page::RUN),
+                            Text::new(t(Msg::Date), page::RUN),
                             Text::new(fmt::date(w.date.year, w.date.month, w.date.day), page::RUN),
                         ),
                     ),
                     Row::new(
                         page::FIELD,
                         (
-                            Text::new(Msg::Time.bytes(lang), page::RUN),
+                            Text::new(t(Msg::Time), page::RUN),
                             Text::new(
                                 fmt::time(w.time.hour, w.time.minute, w.time.second),
                                 page::RUN,
                             ),
                         ),
                     ),
-                    Caption::new(Msg::CapRating.bytes(lang)),
+                    Caption::new(t(Msg::CapRating)),
                     rating::Stars::new(rating::TAG, rating::STARS, w.rating),
-                    Caption::new(Msg::CapColorPicker.bytes(lang)),
+                    Caption::new(t(Msg::CapColorPicker)),
                     color_picker::Swatch::new(
                         color_picker::TAG,
                         Picker {

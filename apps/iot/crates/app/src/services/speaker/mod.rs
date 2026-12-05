@@ -50,21 +50,22 @@ impl super::LocalPage for SpeakerPage {
     fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
+        let t = move |msg: Msg| msg.bytes(lang);
         let playback = snapshot.playback;
         let fault = playback.health.fault();
         let status = match (fault, playback.phase) {
-            (Some(_), _) => Msg::NoOut.bytes(lang),
-            (None, PlaybackPhase::Idle) => Msg::Idle.bytes(lang),
-            (None, PlaybackPhase::Playing) => Msg::Playing.bytes(lang),
+            (Some(_), _) => t(Msg::NoOut),
+            (None, PlaybackPhase::Idle) => t(Msg::Idle),
+            (None, PlaybackPhase::Playing) => t(Msg::Playing),
         };
         Body((
             Row::new(
                 Style::new().between(),
                 (
-                    Title(Msg::SpeakerTitle.bytes(lang)),
+                    Title(t(Msg::SpeakerTitle)),
                     playback
                         .muted
-                        .then(|| Text::new(Msg::Mute.bytes(lang), Style::new().nowrap())),
+                        .then(|| Text::new(t(Msg::Mute), Style::new().nowrap())),
                 ),
             ),
             Row::new(
@@ -96,12 +97,12 @@ impl super::LocalPage for SpeakerPage {
             Either::new(
                 fault.is_some(),
                 (
-                    Text::new(Msg::TapRetry.bytes(lang), Style::new().nowrap()),
+                    Text::new(t(Msg::TapRetry), Style::new().nowrap()),
                     fault.map(|reason| Text::new(reason.as_bytes(), Style::new().nowrap())),
                 ),
                 (
-                    Text::new(Msg::TapPlay.bytes(lang), Style::new().nowrap()),
-                    Text::new(Msg::HoldMute.bytes(lang), Style::new().nowrap()),
+                    Text::new(t(Msg::TapPlay), Style::new().nowrap()),
+                    Text::new(t(Msg::HoldMute), Style::new().nowrap()),
                 ),
             ),
         ))

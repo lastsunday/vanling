@@ -187,26 +187,27 @@ impl LocalPage for DataBody {
         let snapshot = ctx.snapshot;
         let w = snapshot.pages.data;
         let lang = snapshot.lang;
+        let t = move |msg: Msg| msg.bytes(lang);
         (
             Scaffold::new(
-                Msg::DataTitle.bytes(lang),
+                t(Msg::DataTitle),
                 snapshot.pages.scroll.first(),
                 (
-                    Caption::new(Msg::CapTable.bytes(lang)),
+                    Caption::new(t(Msg::CapTable)),
                     Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W),
-                    Caption::new(Msg::CapChart.bytes(lang)),
+                    Caption::new(t(Msg::CapChart)),
                     Chart::new(&BARS).selected(w.bar).width(CONTENT_W),
-                    Caption::new(Msg::CapGauge.bytes(lang)),
+                    Caption::new(t(Msg::CapGauge)),
                     Gauge::new(w.gauge).width(CONTENT_W),
-                    Caption::new(Msg::CapSwipe.bytes(lang)),
-                    SwipeRow::new(Msg::Row.bytes(lang), Msg::Detail.bytes(lang), '#')
+                    Caption::new(t(Msg::CapSwipe)),
+                    SwipeRow::new(t(Msg::Row), t(Msg::Detail), '#')
                         .selected(w.reveal > 0)
                         .reveal(w.reveal)
-                        .action(Msg::Delete.bytes(lang))
+                        .action(t(Msg::Delete))
                         .width(CONTENT_W)
                         .tag(Action::Swipe.tag()),
-                    Caption::new(Msg::CapEmpty.bytes(lang)),
-                    EmptyState::new(Msg::Empty.bytes(lang), Msg::TapRetry.bytes(lang))
+                    Caption::new(t(Msg::CapEmpty)),
+                    EmptyState::new(t(Msg::Empty), t(Msg::TapRetry))
                         .tone(if w.empty_error {
                             EmptyTone::Error
                         } else {
@@ -214,55 +215,51 @@ impl LocalPage for DataBody {
                         })
                         .width(CONTENT_W)
                         .tag(Action::Empty.tag()),
-                    Section::new(Msg::SectionOverlay.bytes(lang)),
-                    Caption::new(Msg::CapDialog.bytes(lang)),
-                    Button::new(Msg::Dialog.bytes(lang))
+                    Section::new(t(Msg::SectionOverlay)),
+                    Caption::new(t(Msg::CapDialog)),
+                    Button::new(t(Msg::Dialog))
                         .width(CONTENT_W)
                         .tag(Action::DialogOpen.tag()),
-                    Caption::new(Msg::CapMenu.bytes(lang)),
-                    Button::new(Msg::MenuTitle.bytes(lang))
+                    Caption::new(t(Msg::CapMenu)),
+                    Button::new(t(Msg::MenuTitle))
                         .kind(ButtonKind::Outlined)
                         .width(CONTENT_W)
                         .tag(Action::MenuOpen.tag()),
                     Row::new(
                         page::FIELD,
                         (
-                            Text::new(Msg::MenuTitle.bytes(lang), page::RUN),
+                            Text::new(t(Msg::MenuTitle), page::RUN),
                             Text::new(menu_item(w.menu, lang), page::RUN),
                         ),
                     ),
-                    Caption::new(Msg::CapSheet.bytes(lang)),
-                    Button::new(Msg::SortBy.bytes(lang))
+                    Caption::new(t(Msg::CapSheet)),
+                    Button::new(t(Msg::SortBy))
                         .kind(ButtonKind::Outlined)
                         .width(CONTENT_W)
                         .tag(Action::SheetOpen.tag()),
                     Row::new(
                         page::FIELD,
                         (
-                            Text::new(Msg::SortBy.bytes(lang), page::RUN),
+                            Text::new(t(Msg::SortBy), page::RUN),
                             Text::new(sheet_row(w.sheet, lang), page::RUN),
                         ),
                     ),
                 ),
             ),
-            PopupMenu::new(MENU_ITEMS.map(|item| item.bytes(lang)), w.menu)
+            PopupMenu::new(MENU_ITEMS.map(t), w.menu)
                 .open(w.menu_open)
                 .anchor(w.menu_anchor)
                 .tag(Action::MenuCard.tag())
                 .dismiss(Action::Dismiss.tag()),
-            Sheet::new(
-                Msg::SortBy.bytes(lang),
-                SHEET_ROWS.map(|row| row.bytes(lang)),
-                w.sheet,
-            )
-            .open(w.sheet_open)
-            .tag(Action::SheetCard.tag())
-            .dismiss(Action::Dismiss.tag()),
+            Sheet::new(t(Msg::SortBy), SHEET_ROWS.map(t), w.sheet)
+                .open(w.sheet_open)
+                .tag(Action::SheetCard.tag())
+                .dismiss(Action::Dismiss.tag()),
             Dialog::new(
-                Msg::Confirm.bytes(lang),
-                Msg::DialogBody.bytes(lang),
-                Msg::Ok.bytes(lang),
-                Msg::Cancel.bytes(lang),
+                t(Msg::Confirm),
+                t(Msg::DialogBody),
+                t(Msg::Ok),
+                t(Msg::Cancel),
             )
             .open(w.dialog)
             .tag(Action::DialogCard.tag()),

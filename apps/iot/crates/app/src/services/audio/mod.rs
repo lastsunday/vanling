@@ -56,21 +56,22 @@ impl super::LocalPage for AudioPage {
     fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
+        let t = move |msg: Msg| msg.bytes(lang);
         let audio = &snapshot.audio;
         let fault = audio.health.fault();
         let offset = ctx.screen.spl_offset_db;
         let status = match (fault, audio.phase) {
-            (Some(_), _) => Msg::NoIn.bytes(lang),
-            (None, AudioPhase::Idle) => Msg::Idle.bytes(lang),
-            (None, AudioPhase::Recording) => Msg::Recording.bytes(lang),
-            (None, AudioPhase::Stopped) => Msg::Stopped.bytes(lang),
+            (Some(_), _) => t(Msg::NoIn),
+            (None, AudioPhase::Idle) => t(Msg::Idle),
+            (None, AudioPhase::Recording) => t(Msg::Recording),
+            (None, AudioPhase::Stopped) => t(Msg::Stopped),
         };
         let state = snapshot.audio;
         Body((
             Row::new(
                 Style::new().between(),
                 (
-                    Title(Msg::AudioTitle.bytes(lang)),
+                    Title(t(Msg::AudioTitle)),
                     Text::new(
                         format_dba(spl(dbfs(audio.dba_lsb), offset)),
                         Style::new().nowrap(),
@@ -128,18 +129,18 @@ impl super::LocalPage for AudioPage {
                     audio
                         .envelope
                         .clipped()
-                        .then(|| Text::new(Msg::Clip.bytes(lang), Style::new().nowrap())),
+                        .then(|| Text::new(t(Msg::Clip), Style::new().nowrap())),
                 ),
             ),
             Either::new(
                 fault.is_some(),
                 (
                     fault.map(|reason| Text::new(reason.as_bytes(), Style::new().nowrap())),
-                    Text::new(Msg::TapRetry.bytes(lang), Style::new().nowrap()),
+                    Text::new(t(Msg::TapRetry), Style::new().nowrap()),
                 ),
                 Either::new(
                     audio.phase == AudioPhase::Idle,
-                    Text::new(Msg::TapToRec.bytes(lang), Style::new().nowrap()),
+                    Text::new(t(Msg::TapToRec), Style::new().nowrap()),
                     Paint::new(
                         Style::new().grow(1).stretch(),
                         move |canvas, rect, screen| {

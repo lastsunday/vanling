@@ -207,11 +207,12 @@ impl super::LocalPage for ListPage {
 fn declare(ctx: &PageContext<'_>) -> impl Children {
     let snapshot = ctx.snapshot;
     let lang = snapshot.lang;
+    let t = move |msg: Msg| msg.bytes(lang);
     let w = snapshot.pages.list;
     let offset = snapshot.pages.scroll.first().offset;
     let theme = page::theme(snapshot);
     Body((
-        Title(Msg::ListTitle.bytes(lang)),
+        Title(t(Msg::ListTitle)),
         Paint::new(
             Style::new()
                 .grow(1)
@@ -225,12 +226,12 @@ fn declare(ctx: &PageContext<'_>) -> impl Children {
                     removed: w.removed,
                 };
                 let words = list::ListWords {
-                    refresh: Msg::Refresh.bytes(lang),
-                    load: Msg::Loading.bytes(lang),
-                    end: Msg::Ended.bytes(lang),
-                    failed: Msg::Failed.bytes(lang),
-                    empty: Msg::Empty.bytes(lang),
-                    delete: Msg::Delete.bytes(lang),
+                    refresh: t(Msg::Refresh),
+                    load: t(Msg::Loading),
+                    end: t(Msg::Ended),
+                    failed: t(Msg::Failed),
+                    empty: t(Msg::Empty),
+                    delete: t(Msg::Delete),
                 };
                 list::draw(&w.view, &rows, offset, &words, canvas, rect, &theme);
             },

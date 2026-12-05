@@ -147,6 +147,7 @@ impl LocalPage for MenuBody {
 fn declare(ctx: &PageContext<'_>) -> impl Children {
     let snapshot = ctx.snapshot;
     let lang = snapshot.lang;
+    let t = move |msg: Msg| msg.bytes(lang);
     let backed = snapshot.backed;
     Body((
         Row::new(
@@ -157,30 +158,30 @@ fn declare(ctx: &PageContext<'_>) -> impl Children {
                 .gap(GAP),
             (
                 Text::new(
-                    Msg::MenuTitle.bytes(lang),
+                    t(Msg::MenuTitle),
                     Style::new().nowrap().font_size(Length::Px(24)).grow(1),
                 ),
-                Chip::new(Msg::LangEn.bytes(lang))
+                Chip::new(t(Msg::LangEn))
                     .width(TOUCH_MIN as i16)
                     .height(TOUCH_MIN as i16)
                     .tag(Action::LangEn.tag())
                     .selected(lang == Lang::En),
-                Chip::new(Msg::LangZh.bytes(lang))
+                Chip::new(t(Msg::LangZh))
                     .width(TOUCH_MIN as i16)
                     .height(TOUCH_MIN as i16)
                     .tag(Action::LangZh.tag())
                     .selected(lang == Lang::ZhHans),
-                Chip::new(Msg::LangHant.bytes(lang))
+                Chip::new(t(Msg::LangHant))
                     .width(TOUCH_MIN as i16)
                     .height(TOUCH_MIN as i16)
                     .tag(Action::LangHant.tag())
                     .selected(lang == Lang::ZhHant),
-                Chip::new(Msg::ThemeDark.bytes(lang))
+                Chip::new(t(Msg::ThemeDark))
                     .width(TOUCH_MIN as i16)
                     .height(TOUCH_MIN as i16)
                     .tag(Action::ThemeDark.tag())
                     .selected(snapshot.theme == ThemeId::Dark),
-                Chip::new(Msg::ThemeLight.bytes(lang))
+                Chip::new(t(Msg::ThemeLight))
                     .width(TOUCH_MIN as i16)
                     .height(TOUCH_MIN as i16)
                     .tag(Action::ThemeLight.tag())
@@ -191,7 +192,7 @@ fn declare(ctx: &PageContext<'_>) -> impl Children {
             snapshot.pages.scroll.first(),
             Each::new(SECTIONS, move |section: Group| {
                 (
-                    Section::new(section.name.bytes(lang)),
+                    Section::new(t(section.name)),
                     Each::new(section.pages.chunks(COLUMNS), move |row| {
                         Row::new(
                             Style::new().gap(GAP),
@@ -201,7 +202,7 @@ fn declare(ctx: &PageContext<'_>) -> impl Children {
                                 } else {
                                     State::DISABLED
                                 };
-                                Button::new(page_name(page).bytes(lang))
+                                Button::new(t(page_name(page)))
                                     .width(BUTTON_W)
                                     .tag(page.code() as u16 + 1)
                                     .state(state)

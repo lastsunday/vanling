@@ -45,16 +45,18 @@ pub trait Children {
 impl LocalPage for DataPage {
     fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
+        let lang = snapshot.lang;
+        let t = move |msg: Msg| msg.bytes(lang);
         let w = &snapshot.pages.data;
         Scaffold::new(
-            Msg::DataTitle.bytes(snapshot.lang),
+            t(Msg::DataTitle),
             snapshot.pages.scroll.first(),
             (
-                Caption::new(Msg::CapTable.bytes(snapshot.lang)),
+                Caption::new(t(Msg::CapTable)),
                 Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W),
                 Each::new(rows, move |row| ListTile::new(row.label)),
                 Either::new(w.dialog, Dialog::new(..), Button::new(..)),
-                w.busy.then(|| LoadingOverlay::new(Msg::Busy.bytes(snapshot.lang))),
+                w.busy.then(|| LoadingOverlay::new(t(Msg::Busy))),
             ),
         )
     }
@@ -454,6 +456,8 @@ impl Msg {
     pub const fn bytes(self, lang: Lang) -> &'static [u8] { /* ... */ }
 }
 ```
+
+页面在 `root` / `declare` 顶部取一次 `lang`，再建局部闭包 `let t = move |msg: Msg| msg.bytes(lang);`，静态词写 `t(Msg::X)`；`format_*`、`const fn` 与 helper 仍显式收 `lang`。
 
 | 层 | 入口 | 说明 |
 | --- | --- | --- |

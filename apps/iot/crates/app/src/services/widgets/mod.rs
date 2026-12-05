@@ -197,9 +197,10 @@ impl LocalPage for WidgetsBody {
     fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
+        let t = move |msg: Msg| msg.bytes(lang);
         let w = &snapshot.pages.widgets;
         Body((
-            Title(Msg::WidgetsTitle.bytes(lang)),
+            Title(t(Msg::WidgetsTitle)),
             Either::new(
                 w.focus,
                 (
@@ -211,7 +212,7 @@ impl LocalPage for WidgetsBody {
                 Scroller::new(
                     snapshot.pages.scroll.first(),
                     (
-                        Section::new(Msg::SectionActions.bytes(lang)),
+                        Section::new(t(Msg::SectionActions)),
                         Row::new(
                             Style::new().gap(GAP).middle(),
                             Each::new(
@@ -222,7 +223,7 @@ impl LocalPage for WidgetsBody {
                                     WidgetsAction,
                                     u8,
                                 )| {
-                                    Button::new(msg.bytes(lang))
+                                    Button::new(t(msg))
                                         .kind(kind)
                                         .width(BUTTON)
                                         .tag(action.tag())
@@ -234,14 +235,14 @@ impl LocalPage for WidgetsBody {
                                 },
                             ),
                         ),
-                        Section::new(Msg::SectionSelection.bytes(lang)),
+                        Section::new(t(Msg::SectionSelection)),
                         Row::new(
                             Style::new().gap(GAP).middle(),
                             (
                                 Each::new(
                                     CHIPS,
                                     move |(msg, action, bit): (Msg, WidgetsAction, u8)| {
-                                        Chip::new(msg.bytes(lang))
+                                        Chip::new(t(msg))
                                             .width(CHIP)
                                             .tag(action.tag())
                                             .selected(w.selected & bit != 0)
@@ -260,7 +261,7 @@ impl LocalPage for WidgetsBody {
                                 },
                             ),
                         ),
-                        Section::new(Msg::SectionInput.bytes(lang)),
+                        Section::new(t(Msg::SectionInput)),
                         Slider::new(w.slider)
                             .width(CONTENT_W)
                             .tag(WidgetsAction::Slider.tag())
@@ -276,13 +277,9 @@ impl LocalPage for WidgetsBody {
                         Select::new(choice(lang, w.choice))
                             .width(CONTENT_W)
                             .tag(WidgetsAction::Select.tag()),
-                        Section::new(Msg::SectionDisplay.bytes(lang)),
+                        Section::new(t(Msg::SectionDisplay)),
                         Row::new(Style::new().gap(GAP).middle(), {
-                            let word = if w.switch {
-                                Msg::On.bytes(lang)
-                            } else {
-                                Msg::Off.bytes(lang)
-                            };
+                            let word = if w.switch { t(Msg::On) } else { t(Msg::Off) };
                             let tone = if w.switch {
                                 Tone::Accent
                             } else {
@@ -302,17 +299,13 @@ impl LocalPage for WidgetsBody {
                                 ),
                             )
                         }),
-                        Caption::new(Msg::DisplayNames.bytes(lang)),
-                        Section::new(Msg::SectionRows.bytes(lang)),
-                        Tooltip::new(Msg::Tooltip.bytes(lang)),
-                        ListTile::new(Msg::Row.bytes(lang))
-                            .subtitle(Msg::Detail.bytes(lang))
+                        Caption::new(t(Msg::DisplayNames)),
+                        Section::new(t(Msg::SectionRows)),
+                        Tooltip::new(t(Msg::Tooltip)),
+                        ListTile::new(t(Msg::Row))
+                            .subtitle(t(Msg::Detail))
                             .leading(Slot::Glyph('#'))
-                            .trailing(Slot::Badge(if w.tile {
-                                Msg::On.bytes(lang)
-                            } else {
-                                Msg::Off.bytes(lang)
-                            }))
+                            .trailing(Slot::Badge(if w.tile { t(Msg::On) } else { t(Msg::Off) }))
                             .state(State::NONE.then(State::SELECTED, w.tile))
                             .width(CONTENT_W)
                             .tag(WidgetsAction::Tile.tag()),

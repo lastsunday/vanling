@@ -56,7 +56,8 @@ pub(crate) fn draw(
     mac: Option<[u8; 6]>,
     list_len: Option<usize>,
 ) {
-    canvas.draw_text(Msg::PageNetwork.bytes(lang), MARGIN, ROW0);
+    let t = move |msg: Msg| msg.bytes(lang);
+    canvas.draw_text(t(Msg::PageNetwork), MARGIN, ROW0);
     if let Some(rows) = list_len {
         canvas.draw_text(
             format_window(draft.list_top, rows, &mut [0u8; 12]),
@@ -88,7 +89,7 @@ pub(crate) fn draw(
     text[..3].copy_from_slice(b"ST ");
     let mut phase_buf = [0u8; 4];
     let word: &[u8] = if link.mode.is_setup() {
-        Msg::Setup.bytes(lang)
+        t(Msg::Setup)
     } else {
         format_phase(draft.phase(link.phase), &mut phase_buf)
     };

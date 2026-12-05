@@ -147,11 +147,12 @@ impl LocalPage for RecordsBody {
         let snapshot = ctx.snapshot;
         let w = snapshot.pages.records;
         let lang = snapshot.lang;
+        let t = move |msg: Msg| msg.bytes(lang);
         let rows: [TreeRow<'_>; TREE_ROWS] = core::array::from_fn(|index| {
             let demo = TREE[index];
             TreeRow {
                 depth: demo.depth,
-                label: demo.label.bytes(lang),
+                label: t(demo.label),
                 open: demo.open,
                 leaf: demo.leaf,
             }
@@ -160,28 +161,28 @@ impl LocalPage for RecordsBody {
             let demo = ENTRIES[index];
             TimelineEntry {
                 time: demo.time,
-                text: demo.label.bytes(lang),
+                text: t(demo.label),
                 lit: w.entry == Some(index as u8),
             }
         });
         let reorder_rows: [reorderable_list::Row<'_>; LIST_ROWS] = core::array::from_fn(|index| {
             let original = usize::from(w.order[index]).min(LIST_ROWS - 1);
             reorderable_list::Row {
-                label: LIST_LABEL[original].bytes(lang),
-                detail: Msg::Detail.bytes(lang),
+                label: t(LIST_LABEL[original]),
+                detail: t(Msg::Detail),
             }
         });
         Scaffold::new(
-            Msg::RecordsTitle.bytes(lang),
+            t(Msg::RecordsTitle),
             snapshot.pages.scroll.first(),
             (
-                Caption::new(Msg::CapTree.bytes(lang)),
+                Caption::new(t(Msg::CapTree)),
                 TreeView::new(rows).selected(w.tree).width(CONTENT_W),
-                Caption::new(Msg::CapTimeline.bytes(lang)),
+                Caption::new(t(Msg::CapTimeline)),
                 Timeline::new(entries).width(CONTENT_W),
-                Caption::new(Msg::CapHeatmap.bytes(lang)),
-                Heatmap::new(w.seed, Msg::Less.bytes(lang), Msg::More.bytes(lang)).picked(w.cell),
-                Caption::new(Msg::CapReorder.bytes(lang)),
+                Caption::new(t(Msg::CapHeatmap)),
+                Heatmap::new(w.seed, t(Msg::Less), t(Msg::More)).picked(w.cell),
+                Caption::new(t(Msg::CapReorder)),
                 ReorderableList::new(reorder_rows)
                     .lifted(w.lifted)
                     .target(w.target)

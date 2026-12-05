@@ -150,21 +150,18 @@ impl super::LocalPage for LightingBody {
 fn declare(ctx: &PageContext<'_>) -> impl Children {
     let snapshot = ctx.snapshot;
     let lang = snapshot.lang;
+    let t = move |msg: Msg| msg.bytes(lang);
     let theme = page::theme(snapshot);
     let breath = snapshot.glow.breath;
     let backlight = snapshot.backlight;
     let steady = breath.pattern == GlowPattern::Steady;
     Body((
-        Title(Msg::PageLighting.bytes(lang)),
+        Title(t(Msg::PageLighting)),
         Scroller::new(
             snapshot.pages.scroll.first(),
             (
                 Segmented::new(
-                    [
-                        Msg::ScopeOff.bytes(lang),
-                        Msg::ScopePage.bytes(lang),
-                        Msg::ScopeAll.bytes(lang),
-                    ],
+                    [t(Msg::ScopeOff), t(Msg::ScopePage), t(Msg::ScopeAll)],
                     [
                         LightingControl::Off.tag(),
                         LightingControl::Page.tag(),
@@ -174,14 +171,14 @@ fn declare(ctx: &PageContext<'_>) -> impl Children {
                 ),
                 Each::new(PATTERN_ROWS, move |row: [GlowPattern; 4]| {
                     Segmented::new(
-                        row.map(|pattern| pattern_msg(pattern).bytes(lang)),
+                        row.map(|pattern| t(pattern_msg(pattern))),
                         row.map(|pattern| pattern_control(pattern).tag()),
                         pattern_cell(breath.pattern, row),
                     )
                     .height(ROW)
                 }),
                 slider_row(
-                    Msg::Period.bytes(lang),
+                    t(Msg::Period),
                     number(breath.period_ms, b"MS"),
                     LightingControl::Period,
                     period_pct(breath.period_ms),
@@ -189,7 +186,7 @@ fn declare(ctx: &PageContext<'_>) -> impl Children {
                     theme,
                 ),
                 slider_row(
-                    Msg::Hue.bytes(lang),
+                    t(Msg::Hue),
                     number(u16::from(breath.hue), b""),
                     LightingControl::Hue,
                     hue_pct(breath.hue),
@@ -197,7 +194,7 @@ fn declare(ctx: &PageContext<'_>) -> impl Children {
                     theme,
                 ),
                 slider_row(
-                    Msg::Peak.bytes(lang),
+                    t(Msg::Peak),
                     number(u16::from(breath.max_value), b""),
                     LightingControl::Peak,
                     peak_pct(breath.max_value),
@@ -205,7 +202,7 @@ fn declare(ctx: &PageContext<'_>) -> impl Children {
                     theme,
                 ),
                 slider_row(
-                    Msg::Backlight.bytes(lang),
+                    t(Msg::Backlight),
                     number(u16::from(backlight.pct()), b"%"),
                     LightingControl::Backlight,
                     backlight.pct(),

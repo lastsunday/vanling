@@ -121,14 +121,14 @@ sort_by = "weight"
 
 ## 多语言 catalog
 
-`shared/i18n/msg.rs` 只留 `Msg` 枚举、`ALL`（`cfg(test)`）与按 `Lang` 分发；每种语言一个文件（`en.rs` / `zh_hans.rs` / `zh_hant.rs`），加语言 = 新增文件 + 一行分发 + 菜单一个 chip。`Msg::ALL` 由 `messages!` 宏从同一份清单生成，避免第二份清单漂移。
+`shared/i18n/msg.rs` 只留 `Msg` 枚举、`ALL`（`cfg(test)`）与按 `Lang` 分发；每种语言一个文件（`en.rs` / `zh_hans.rs` / `zh_hant.rs`），加语言 = 新增文件 + 一行分发 + 菜单一个 chip。`Msg::ALL` 由 `messages!` 宏从同一份清单生成，避免第二份清单漂移。页面在 `root` / `declare` 顶部取一次 `lang`，静态词走局部 `let t = move |msg: Msg| msg.bytes(lang);`；`format_*`、`const fn` 与 helper 仍显式收 `lang`，语言不从环境里猜。
 
 仍手工拼接、不进 `Msg` 的是带参数的网路线：`AP <name>`、`PASS <psk>`、`JOINING <name>`、`<verb> "<ssid>"?`。静态前缀与动词已进 catalog，名字与引号仍按字节拼；参数化模板等需求增长再做。phase 状态码、键盘图例、`SHOW` / `HIDE`、`OPEN` 标记与 header 的 `AP` / `PSK` / `IP` / `ST ` 保持 ASCII。
 
 ## 被否的抽象
 
 - **`Control` 表 / 常驻组件注册表**：要求组件持状态、页面交出 `&mut` 分片，而现在的组件都是无状态声明 + 页面持有记录；改成注册表会把 `Ui` 生命周期、`&mut` 拆分和 8 格 painter 侧表一起翻新，收益只是省掉每页一个 `match`。安全网是每页一份显式 `tags()` 清单测试。
-- **`Ui::env`**（`lang` / `theme` 放进声明上下文，省掉 199 处 `Msg::X.bytes(lang)`）：纯机械替换，收益只是少传一个参数，而 `Ui` 已占 13,048 / 13,312 B。
+- **`Ui::env`**（`lang` / `theme` 放进声明上下文）：局部 `t` 已收掉静态词，再省只剩 `format_*` 的 `lang`；收益只是少传一个参数，而 `Ui` 已占 13,048 / 13,312 B。
 - **`ROUTES` / `DESCRIPTORS` 表**：`route()` 是 `const fn`，`path()` / `from_path()` 也靠它 const 求值，表化后两者都得挪到运行期；服务是拥有所有权的值，`get` / `service_mut` 也查不了表。
 - **`PageSnapshot` 枚举化**：每帧只发布一页，枚举化换个名字而已，等真有第二处消费者再说。
 - **把滚动宿主搬进 `Services`**：已回退。滚动区属于页面版式，区名、`scroll` 声明与 `error` 都只写在页面 `view` 里；宿主进运行时后每页都要向 `Services` 借 `&mut Scroller`，`bind` / `publish` 各多一段生命周期，换来的只是「框架认识偏移」。

@@ -115,6 +115,7 @@ impl LocalPage for ExtendedBody {
     fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
+        let t = move |msg: Msg| msg.bytes(lang);
         let w = &snapshot.pages.extended;
         let key: &'static [u8] = match w.key {
             Some(cell) => {
@@ -124,11 +125,11 @@ impl LocalPage for ExtendedBody {
             None => b"-",
         };
         Body((
-            Title(Msg::ExtendedTitle.bytes(lang)),
+            Title(t(Msg::ExtendedTitle)),
             Either::new(
                 w.focus,
                 (
-                    SearchField::new(w.text.as_bytes(), Msg::Search.bytes(lang))
+                    SearchField::new(w.text.as_bytes(), t(Msg::Search))
                         .width(CONTENT_W)
                         .tag(Action::Search.tag()),
                     keyboard::Keyboard::new(w.text).width(CONTENT_W).z(10),
@@ -136,17 +137,13 @@ impl LocalPage for ExtendedBody {
                 Scroller::new(
                     snapshot.pages.scroll.first(),
                     (
-                        Caption::new(Msg::CapSearch.bytes(lang)),
-                        SearchField::new(w.text.as_bytes(), Msg::Search.bytes(lang))
+                        Caption::new(t(Msg::CapSearch)),
+                        SearchField::new(w.text.as_bytes(), t(Msg::Search))
                             .width(CONTENT_W)
                             .tag(Action::Search.tag()),
-                        Caption::new(Msg::CapChips.bytes(lang)),
+                        Caption::new(t(Msg::CapChips)),
                         FilterChips::new(
-                            [
-                                Msg::Filled.bytes(lang),
-                                Msg::Outlined.bytes(lang),
-                                Msg::Bare.bytes(lang),
-                            ],
+                            [t(Msg::Filled), t(Msg::Outlined), t(Msg::Bare)],
                             [
                                 Action::Chip0.tag(),
                                 Action::Chip1.tag(),
@@ -154,25 +151,18 @@ impl LocalPage for ExtendedBody {
                             ],
                             w.chips,
                         ),
-                        Caption::new(Msg::CapForm.bytes(lang)),
-                        FormField::new(
-                            Msg::Name.bytes(lang),
-                            w.text.as_bytes(),
-                            Msg::Mail.bytes(lang),
-                        )
-                        .state(State::NONE.then(State::ERROR, w.form_error))
-                        .width(CONTENT_W)
-                        .tag(Action::Form.tag()),
-                        Caption::new(Msg::CapNumber.bytes(lang)),
+                        Caption::new(t(Msg::CapForm)),
+                        FormField::new(t(Msg::Name), w.text.as_bytes(), t(Msg::Mail))
+                            .state(State::NONE.then(State::ERROR, w.form_error))
+                            .width(CONTENT_W)
+                            .tag(Action::Form.tag()),
+                        Caption::new(t(Msg::CapNumber)),
                         NumberField::new(w.number, [Action::Dec.tag(), Action::Inc.tag()]),
-                        Caption::new(Msg::CapKeypad.bytes(lang)),
+                        Caption::new(t(Msg::CapKeypad)),
                         Keypad::new(w.key).width(CONTENT_W).height(KEYPAD_H),
                         Row::new(
                             page::FIELD,
-                            (
-                                Text::new(Msg::Key.bytes(lang), page::RUN),
-                                Text::new(key, page::RUN),
-                            ),
+                            (Text::new(t(Msg::Key), page::RUN), Text::new(key, page::RUN)),
                         ),
                     ),
                 ),

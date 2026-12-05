@@ -146,49 +146,39 @@ impl LocalPage for AdvancedBody {
         let snapshot = ctx.snapshot;
         let w = snapshot.pages.advanced;
         let lang = snapshot.lang;
+        let t = move |msg: Msg| msg.bytes(lang);
         let theme = page::theme(snapshot);
         let pager_cards = cards(lang);
         let carousel_cards = cards(lang);
         Scaffold::new(
-            Msg::AdvancedTitle.bytes(lang),
+            t(Msg::AdvancedTitle),
             snapshot.pages.scroll.first(),
             (
-                Caption::new(Msg::CapAppBar.bytes(lang)),
-                AppBar::new(
-                    Msg::Brand.bytes(lang),
-                    word(lang, if w.action { Msg::Off } else { Msg::On }),
-                )
-                .tag(Action::App.tag()),
-                Caption::new(Msg::CapNav.bytes(lang)),
+                Caption::new(t(Msg::CapAppBar)),
+                AppBar::new(t(Msg::Brand), t(if w.action { Msg::Off } else { Msg::On }))
+                    .tag(Action::App.tag()),
+                Caption::new(t(Msg::CapNav)),
                 NavigationBar::new(
-                    [
-                        Msg::EnvTitle.bytes(lang),
-                        Msg::AudioTitle.bytes(lang),
-                        Msg::CameraTitle.bytes(lang),
-                    ],
+                    [t(Msg::EnvTitle), t(Msg::AudioTitle), t(Msg::CameraTitle)],
                     [Action::Nav0.tag(), Action::Nav1.tag(), Action::Nav2.tag()],
                     w.nav,
                 ),
-                Caption::new(Msg::CapTabs.bytes(lang)),
+                Caption::new(t(Msg::CapTabs)),
                 Tabs::new(
-                    [
-                        Msg::PageMenu.bytes(lang),
-                        Msg::PageInput.bytes(lang),
-                        Msg::PageText.bytes(lang),
-                    ],
+                    [t(Msg::PageMenu), t(Msg::PageInput), t(Msg::PageText)],
                     [Action::Tab0.tag(), Action::Tab1.tag(), Action::Tab2.tag()],
                     w.tab,
                 ),
-                Caption::new(Msg::CapPager.bytes(lang)),
+                Caption::new(t(Msg::CapPager)),
                 Pager::new(pager_cards, w.pager, w.drag)
                     .width(CONTENT_W)
                     .height(PAGER_H),
                 PageIndicator::new(PAGER_COUNT, w.pager).width(CONTENT_W),
-                Caption::new(Msg::CapCarousel.bytes(lang)),
+                Caption::new(t(Msg::CapCarousel)),
                 Row::new(
                     Style::new().gap(theme.gap).middle(),
                     (
-                        Caption::new(Msg::Auto.bytes(lang)),
+                        Caption::new(t(Msg::Auto)),
                         Switch::new(w.autoplay).tag(Action::Auto.tag()),
                     ),
                 ),
@@ -197,37 +187,22 @@ impl LocalPage for AdvancedBody {
                     .running(w.autoplay)
                     .width(CONTENT_W)
                     .height(CAROUSEL_H),
-                Caption::new(Msg::CapAccordion.bytes(lang)),
-                Accordion::new(Msg::Details.bytes(lang), Msg::BodyCopy.bytes(lang))
+                Caption::new(t(Msg::CapAccordion)),
+                Accordion::new(t(Msg::Details), t(Msg::BodyCopy))
                     .open(w.open)
                     .tag(Action::Accordion.tag()),
-                Caption::new(Msg::CapSegmented.bytes(lang)),
+                Caption::new(t(Msg::CapSegmented)),
                 Segmented::new(
-                    [
-                        Msg::Filled.bytes(lang),
-                        Msg::Outlined.bytes(lang),
-                        Msg::Bare.bytes(lang),
-                    ],
+                    [t(Msg::Filled), t(Msg::Outlined), t(Msg::Bare)],
                     [Action::Seg0.tag(), Action::Seg1.tag(), Action::Seg2.tag()],
                     w.segment,
                 ),
-                Caption::new(Msg::CapStepper.bytes(lang)),
-                Stepper::new(
-                    [
-                        Msg::Name.bytes(lang),
-                        Msg::Mail.bytes(lang),
-                        Msg::Save.bytes(lang),
-                    ],
-                    w.step,
-                )
-                .tag(Action::Step.tag()),
+                Caption::new(t(Msg::CapStepper)),
+                Stepper::new([t(Msg::Name), t(Msg::Mail), t(Msg::Save)], w.step)
+                    .tag(Action::Step.tag()),
             ),
         )
     }
-}
-
-fn word(lang: Lang, msg: Msg) -> &'static [u8] {
-    msg.bytes(lang)
 }
 
 fn cards(lang: Lang) -> [PagerCard<'static>; PAGER_COUNT as usize] {

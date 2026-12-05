@@ -30,14 +30,15 @@ impl super::LocalPage for AttitudePage {
     fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
+        let t = move |msg: Msg| msg.bytes(lang);
         let sample = snapshot.motion;
         let error: Option<&'static [u8]> = match sample {
-            None => Some(Msg::Wait.bytes(lang)),
-            Some(sample) if !sample.valid => Some(Msg::ReadFailed.bytes(lang)),
+            None => Some(t(Msg::Wait)),
+            Some(sample) if !sample.valid => Some(t(Msg::ReadFailed)),
             Some(_) => None,
         };
         Body((
-            Title(Msg::AttitudeTitle.bytes(lang)),
+            Title(t(Msg::AttitudeTitle)),
             Either::new(
                 error.is_some(),
                 error.map(|reason| {

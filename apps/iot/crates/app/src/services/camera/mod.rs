@@ -49,6 +49,7 @@ impl CameraPage {
     fn frame_root(ctx: &PageContext<'_>, readout: CameraSnapshot) -> impl Children {
         let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
+        let t = move |msg: Msg| msg.bytes(lang);
         let fault = readout.fault;
         let fingerprint = (!readout.starting && fault.is_none())
             .then_some(ctx.frame)
@@ -60,11 +61,11 @@ impl CameraPage {
             Row::new(
                 Style::new().between(),
                 (
-                    Title(Msg::CameraTitle.bytes(lang)),
+                    Title(t(Msg::CameraTitle)),
                     Text::new(
                         match (fault, readout.starting) {
-                            (Some(_), _) => Msg::NoCam.bytes(lang),
-                            (None, true) => Msg::Wait.bytes(lang),
+                            (Some(_), _) => t(Msg::NoCam),
+                            (None, true) => t(Msg::Wait),
                             (None, false) => b"",
                         },
                         Style::new().nowrap(),
@@ -75,7 +76,7 @@ impl CameraPage {
                 fault.is_some(),
                 (
                     fault.map(|reason| Text::new(reason.as_bytes(), Style::new().nowrap())),
-                    Text::new(Msg::Retrying.bytes(lang), Style::new().nowrap()),
+                    Text::new(t(Msg::Retrying), Style::new().nowrap()),
                 ),
                 (
                     Either::new(

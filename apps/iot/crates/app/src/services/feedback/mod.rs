@@ -6,7 +6,7 @@ mod tests;
 
 use iot_core::ui::{Children, Color, Column, Either, NodeId, Style, Ui, Widget};
 
-use crate::shared::i18n::{Lang, Msg};
+use crate::shared::i18n::Msg;
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, CONTENT_W, Caption, Scaffold};
@@ -85,54 +85,55 @@ impl LocalPage for FeedbackBody {
         let snapshot = ctx.snapshot;
         let w = snapshot.pages.feedback;
         let lang = snapshot.lang;
+        let t = move |msg: Msg| msg.bytes(lang);
         let theme = page::theme(snapshot);
         let fg = theme.foreground;
         let muted = theme.muted;
         Scaffold::new(
-            Msg::FeedbackTitle.bytes(lang),
+            t(Msg::FeedbackTitle),
             snapshot.pages.scroll.first(),
             (
-                Caption::new(Msg::CapBanner.bytes(lang)),
+                Caption::new(t(Msg::CapBanner)),
                 Banner::new(
-                    word(lang, if w.banner { Msg::Saved } else { Msg::Failed }),
-                    Msg::Ok.bytes(lang),
+                    t(if w.banner { Msg::Saved } else { Msg::Failed }),
+                    t(Msg::Ok),
                 )
                 .tag(Action::Banner.tag()),
-                Caption::new(Msg::CapToast.bytes(lang)),
+                Caption::new(t(Msg::CapToast)),
                 Either::new(
                     w.toast,
-                    Toast::new(Msg::Saved.bytes(lang))
+                    Toast::new(t(Msg::Saved))
                         .width(CONTENT_W)
                         .height(page::TOUCH)
                         .tag(Action::Toast.tag()),
-                    Button::new(Msg::Toast.bytes(lang))
+                    Button::new(t(Msg::Toast))
                         .width(CONTENT_W)
                         .tag(Action::Toast.tag()),
                 ),
-                Caption::new(Msg::CapSkeleton.bytes(lang)),
+                Caption::new(t(Msg::CapSkeleton)),
                 Column::new(
                     Style::new().height(page::TOUCH * 2).gap(2),
                     Either::new(
                         w.skeleton,
                         Skeleton::new(CONTENT_W),
                         (
-                            Tinted::new(Msg::Saved.bytes(lang), Style::new().nowrap(), fg),
-                            Tinted::new(Msg::Detail.bytes(lang), Style::new().nowrap(), muted),
-                            Tinted::new(Msg::Ended.bytes(lang), Style::new().nowrap(), muted),
+                            Tinted::new(t(Msg::Saved), Style::new().nowrap(), fg),
+                            Tinted::new(t(Msg::Detail), Style::new().nowrap(), muted),
+                            Tinted::new(t(Msg::Ended), Style::new().nowrap(), muted),
                         ),
                     ),
                 ),
-                Button::new(Msg::Loading.bytes(lang))
+                Button::new(t(Msg::Loading))
                     .width(CONTENT_W)
                     .tag(Action::Skeleton.tag()),
-                Caption::new(Msg::CapOverlay.bytes(lang)),
+                Caption::new(t(Msg::CapOverlay)),
                 Either::new(
                     w.overlay,
-                    LoadingOverlay::new(Msg::Busy.bytes(lang))
+                    LoadingOverlay::new(t(Msg::Busy))
                         .on(true)
                         .size(CONTENT_W, page::TOUCH)
                         .tag(Action::Overlay.tag()),
-                    Button::new(Msg::Busy.bytes(lang))
+                    Button::new(t(Msg::Busy))
                         .width(CONTENT_W)
                         .tag(Action::Overlay.tag()),
                 ),
@@ -159,8 +160,4 @@ impl Widget for Tinted<'_> {
         let color = ui.color(self.color);
         ui.text(self.run, self.style.color(color))
     }
-}
-
-fn word(lang: Lang, msg: Msg) -> &'static [u8] {
-    msg.bytes(lang)
 }
