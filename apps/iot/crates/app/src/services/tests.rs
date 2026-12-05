@@ -133,8 +133,8 @@ const GOLDEN: [(&str, bool, u32); 40] = [
     ("records", true, 0x07a1dbb9),
     ("list", false, 0x2330cfe0),
     ("list", true, 0xb6a03d90),
-    ("scroll", false, 0x61bcfcf1),
-    ("scroll", true, 0x068f88a1),
+    ("scroll", false, 0x4817029a),
+    ("scroll", true, 0xa086bc4a),
     ("lighting", false, 0xcd06f3f0),
     ("lighting", true, 0xe2738ba0),
 ];
@@ -318,7 +318,7 @@ fn a_text_scroll_moves_one_region_and_its_thumb() {
     let start = services.snapshot(PageId::Text);
     assert_eq!(start.scroll.areas[0].offset, 0);
     assert_eq!(start.scroll.areas[1].offset, 0);
-    assert!(!start.scroll.areas[0].bar, "nothing moved yet");
+    assert_eq!(start.scroll.areas[0].bar_alpha, 0, "nothing moved yet");
     let swipe = |services: &mut Services| {
         services.text.on_input(
             &InputIntent {
@@ -341,9 +341,13 @@ fn a_text_scroll_moves_one_region_and_its_thumb() {
     };
     swipe(&mut services);
     let before = services.snapshot(PageId::Text);
+    assert_eq!(
+        before.scroll.areas[0].bar_alpha, 0,
+        "the untouched region keeps its bar clear"
+    );
     assert!(
-        before.scroll.areas[0].bar,
-        "the same linger shows every region's bar"
+        before.scroll.areas[1].bar_alpha > 0,
+        "only the swiped region shows a bar"
     );
     swipe(&mut services);
     let after = services.snapshot(PageId::Text);

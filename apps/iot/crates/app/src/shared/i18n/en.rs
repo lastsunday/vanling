@@ -113,7 +113,7 @@ pub(super) const fn text(msg: Msg) -> &'static str {
         Msg::DataTitle => "DATA WIDGETS",
         Msg::ListTitle => "FEED",
         Msg::ScrollTitle => "SCROLL BAR",
-        Msg::ScrollHint => "AUTO HIDES 600 MS AFTER STOP",
+        Msg::ScrollHint => "AUTO FADES 600 MS AFTER STOP",
         Msg::SectionOverlay => "OVERLAY",
         Msg::Refresh => "REFRESH",
         Msg::Loading => "LOADING",

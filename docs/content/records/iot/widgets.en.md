@@ -5,8 +5,8 @@ weight = 70
 sort_by = "weight"
 
 [extra]
-source_file_hash = "74e2938e75dfc971f58ef8ce2e0327c83ae9b846"
-translated_at = "2026-12-04T16:09:07Z"
+source_file_hash = "23521de20a82291dfe5abd1075528a9746f24789"
+translated_at = "2026-12-05T16:36:34Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -103,7 +103,7 @@ A node carries its own interaction role: core's `Style::interact(role, a, b)` st
 - **A scrolling page that translates gestures itself must go through `on_target`**: `ScrollPage::on_target` settles `feed` first, then asks `body.on_target`; a body that only implements `on_input` (Lighting) therefore still sees Press / Drag / Tap. A lift the box swallowed never reaches the page, while the page's own claimed `Tap` and a slider lift still do.
 - **A scrolling page's row width is `page::CONTENT_W`, not `PANEL_COLUMNS - MARGIN`**: the scroll region keeps 2 px of bar plus a 2 px gap on the right, so the panel-derived 310 clips the right-aligned value by 4 px; the lighting row pins `LABEL_W + SLIDER_W + VALUE_W + 2 * GAP == CONTENT_W` at 306 with a `const assert!`.
 - **A slider lift must not snap the value back to the press point**: the recogniser reports `Tap` at the press point, so a slider that already followed this finger only clears its grip on the lift.
-- **`Ui::custom_state`'s painter gets at most 8 small `Box`es per frame** (`PAINTS = 8`), and exceeding it hits an assertion.
+- **`Ui::custom_state`'s painter gets at most 10 small `Box`es per frame** (`PAINTS = 10`), and exceeding it hits an assertion.
 
 ## When a companion value is legal
 

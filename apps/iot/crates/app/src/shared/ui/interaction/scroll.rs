@@ -50,8 +50,11 @@ impl Default for ScrollConfig {
     }
 }
 
-/// How long an auto bar stays after the box stops, in milliseconds.
-pub const BAR_LINGER_MS: u16 = 600;
+/// How long an auto bar stays fully opaque after the box stops, in milliseconds.
+pub const BAR_HOLD_MS: u16 = 600;
+
+/// How long the auto bar then takes to fade out, in milliseconds.
+pub const BAR_FADE_MS: u16 = 300;
 
 /// The most a region may be pulled past its top edge: the pull threshold, or a quarter viewport.
 fn top_limit(config: ScrollConfig, viewport: i16, max: i16) -> i32 {
@@ -71,8 +74,8 @@ pub struct ScrollState<const N: usize> {
     velocity: [i16; N],
     line_px: [i16; N],
     held: [bool; N],
-    /// How long an auto bar has left to show, in milliseconds.
-    linger_ms: u16,
+    /// How long each region's auto bar has left before it is gone, in milliseconds.
+    bar_ms: [u16; N],
     config: ScrollConfig,
 }
 
@@ -83,7 +86,7 @@ impl<const N: usize> Default for ScrollState<N> {
             velocity: [0; N],
             line_px: [LINE_PX; N],
             held: [false; N],
-            linger_ms: 0,
+            bar_ms: [0; N],
             config: ScrollConfig::default(),
         }
     }
@@ -96,7 +99,7 @@ impl<const N: usize> ScrollState<N> {
             *area = ui.scroll_info(id).unwrap_or_default();
         }
         self.velocity = [0; N];
-        self.linger_ms = 0;
+        self.bar_ms = [0; N];
         self.config = config;
     }
 
@@ -113,7 +116,7 @@ impl<const N: usize> ScrollState<N> {
             };
         }
         self.velocity = [0; N];
-        self.linger_ms = 0;
+        self.bar_ms = [0; N];
         self.config = config;
     }
 
@@ -156,17 +159,30 @@ impl<const N: usize> ScrollState<N> {
         self.config = config;
     }
 
-    /// Whether an auto bar still has its linger left: the frame keeps ticking until it ends.
+    /// Whether any region's auto bar still has time left: the frame keeps ticking through hold
+    /// and fade.
     pub fn bar_active(&self) -> bool {
-        self.linger_ms > 0 && self.areas.iter().any(|area| area.max() > 0)
+        self.areas
+            .iter()
+            .zip(&self.bar_ms)
+            .any(|(area, ms)| area.max() > 0 && *ms > 0)
     }
 
-    /// Whether `mode` shows the bar now; the view still hides it when the content fits.
-    pub fn bar_visible(&self, mode: ScrollBarMode) -> bool {
+    /// One region's bar opacity: `On` is solid, `Off` is clear, and `Auto` fades that region
+    /// over its last [`BAR_FADE_MS`] after holding for [`BAR_HOLD_MS`]. Each region has its own
+    /// timer, so a region that never moved keeps its bar hidden.
+    pub fn bar_alpha(&self, index: usize, mode: ScrollBarMode) -> u8 {
+        let Some(&ms) = self.bar_ms.get(index) else {
+            return 0;
+        };
         match mode {
-            ScrollBarMode::Off => false,
-            ScrollBarMode::On => true,
-            ScrollBarMode::Auto => self.bar_active(),
+            ScrollBarMode::Off => 0,
+            ScrollBarMode::On => 0xFF,
+            ScrollBarMode::Auto if ms > 0 && ms < BAR_FADE_MS => {
+                (u32::from(ms) * 0xFF / u32::from(BAR_FADE_MS)) as u8
+            }
+            ScrollBarMode::Auto if ms > 0 => 0xFF,
+            ScrollBarMode::Auto => 0,
         }
     }
 
@@ -207,7 +223,7 @@ impl<const N: usize> ScrollState<N> {
             0
         };
         if offset != slot.offset || velocity != 0 {
-            self.linger_ms = BAR_LINGER_MS;
+            self.bar_ms[index] = BAR_HOLD_MS + BAR_FADE_MS;
         }
         self.areas[index].offset = offset;
         self.velocity[index] = velocity;
@@ -252,7 +268,7 @@ impl<const N: usize> ScrollState<N> {
         };
         let offset = damped.clamp(-top, max + bottom) as i16;
         if offset != slot.offset {
-            self.linger_ms = BAR_LINGER_MS;
+            self.bar_ms[index] = BAR_HOLD_MS + BAR_FADE_MS;
         }
         self.areas[index].offset = offset;
     }
@@ -276,21 +292,22 @@ impl<const N: usize> ScrollState<N> {
             || i32::from(area.offset) < 0
             || i32::from(area.offset) > i32::from(area.max())
         {
-            self.linger_ms = BAR_LINGER_MS;
+            self.bar_ms[index] = BAR_HOLD_MS + BAR_FADE_MS;
         }
         self.velocity[index] = velocity;
     }
 
     /// Advances every region one frame: the glide decays, an edge gives, a bounce comes home.
     pub fn tick(&mut self, step_ms: u16) {
-        let mut active = false;
         for index in 0..N {
             let area = self.areas[index];
             if area.id.is_none() {
                 continue;
             }
             if self.held[index] {
-                active |= self.linger_ms > 0;
+                if self.bar_ms[index] > 0 {
+                    self.bar_ms[index] = BAR_HOLD_MS + BAR_FADE_MS;
+                }
                 continue;
             }
             let max = i32::from(area.max());
@@ -321,14 +338,13 @@ impl<const N: usize> ScrollState<N> {
                 };
             }
 
-            active |= velocity != 0 || offset < 0 || offset > max;
             self.velocity[index] = velocity as i16;
             self.areas[index].offset = offset as i16;
-        }
-        if active {
-            self.linger_ms = BAR_LINGER_MS;
-        } else {
-            self.linger_ms = self.linger_ms.saturating_sub(step_ms);
+            if velocity != 0 || offset < 0 || offset > max {
+                self.bar_ms[index] = BAR_HOLD_MS + BAR_FADE_MS;
+            } else {
+                self.bar_ms[index] = self.bar_ms[index].saturating_sub(step_ms);
+            }
         }
     }
 
@@ -353,7 +369,7 @@ impl<const N: usize> ScrollState<N> {
         }
         self.velocity = [0; N];
         self.held = [false; N];
-        self.linger_ms = 0;
+        self.bar_ms = [0; N];
     }
 
     /// Sets a region's content extent after measurement, for a page whose rows grow or
@@ -391,6 +407,9 @@ impl<const N: usize> ScrollState<N> {
 /// The thumb's width, and the shortest thumb a long list keeps.
 pub const BAR: i16 = 2;
 pub const MIN_THUMB: i32 = 8;
+
+/// The overscroll at which the thumb reaches its shrunken floor: a fifth of the viewport.
+const SHRINK_SPAN: i32 = 5;
 
 /// How long after the last drag sample a lift may still read as a flick. Three touch scans:
 /// past that the finger stopped moving without a new sample, so the tail velocity is stale.
@@ -482,16 +501,32 @@ pub fn lift(slot: &mut Option<Drag>, id: u8, at_ms: Option<u32>) -> Option<(u8, 
     Some((drag.area, drag.release(at_ms)))
 }
 
-/// The thumb's top and height inside a viewport, or `None` when the content fits.
+/// The thumb's top and height inside a viewport, or `None` when the content fits. Overscroll
+/// shrinks the thumb to at most half its normal length while it stays pinned to the edge.
 pub fn thumb(viewport: i32, offset: i16, max: i16, min: i32) -> Option<(i16, i16)> {
     let max = i32::from(max);
     if viewport <= 0 || max <= 0 {
         return None;
     }
-    let floor = min.min(viewport);
-    let height = (viewport * viewport / (viewport + max)).clamp(floor, viewport);
+    let offset = i32::from(offset);
+    let gap = if offset < 0 {
+        -offset
+    } else {
+        (offset - max).max(0)
+    };
+    let base = (viewport * viewport / (viewport + max)).clamp(min.min(viewport), viewport);
+    let floor = (base / 2).max(4).min(viewport);
+    let span = (viewport / SHRINK_SPAN).max(1);
+    let shrink = (gap * 0xFF / span).min(0xFF);
+    let height = base - (base - floor) * shrink / 0xFF;
     let travel = viewport - height;
-    let top = travel * i32::from(offset).clamp(0, max) / max;
+    let top = if offset <= 0 {
+        0
+    } else if offset >= max {
+        travel
+    } else {
+        travel * offset / max
+    };
     Some((top as i16, height as i16))
 }
 
@@ -641,8 +676,8 @@ impl<const N: usize> Scroll<N> {
         self.state.bar_active()
     }
 
-    pub fn bar_visible(&self, mode: ScrollBarMode) -> bool {
-        self.state.bar_visible(mode)
+    pub fn bar_alpha(&self, index: usize, mode: ScrollBarMode) -> u8 {
+        self.state.bar_alpha(index, mode)
     }
 
     pub fn set_line_px(&mut self, area: u8, px: i16) {
@@ -1352,35 +1387,46 @@ mod tests {
     #[test]
     fn the_three_modes_choose_the_bar() {
         let mut state = state(1_000, ScrollConfig::default());
-        assert!(!state.bar_visible(ScrollBarMode::Off));
-        assert!(!state.bar_visible(ScrollBarMode::Auto), "nothing moved yet");
-        assert!(state.bar_visible(ScrollBarMode::On));
+        assert_eq!(state.bar_alpha(0, ScrollBarMode::Off), 0);
+        assert_eq!(
+            state.bar_alpha(0, ScrollBarMode::Auto),
+            0,
+            "nothing moved yet"
+        );
+        assert_eq!(state.bar_alpha(0, ScrollBarMode::On), 0xFF);
         state.scroll(0, STEP_LINES, 0);
-        assert!(state.bar_visible(ScrollBarMode::Auto));
+        assert_eq!(state.bar_alpha(0, ScrollBarMode::Auto), 0xFF);
     }
 
     #[test]
     fn a_touch_without_travel_does_not_show_the_bar() {
         let mut state = state(1_000, ScrollConfig::default());
         state.drag(0, 0);
+        state.tick(20);
+        assert!(!state.bar_active(), "a bare hold starts no bar");
         state.fling(0, 0);
         state.tick(20);
         assert!(!state.bar_active(), "nothing moved");
     }
 
     #[test]
-    fn an_auto_bar_lingers_after_the_box_stops_then_hides() {
+    fn an_auto_bar_holds_then_fades_after_the_box_stops() {
         let mut state = state(1_000, ScrollConfig::default());
         state.scroll(0, STEP_LINES, 0);
-        assert!(state.bar_active());
+        assert_eq!(state.bar_alpha(0, ScrollBarMode::Auto), 0xFF);
         let mut elapsed = 0;
         while state.bar_active() {
             state.tick(20);
             elapsed += 20;
-            assert!(elapsed <= u16::from(BAR_LINGER_MS) + 20);
+            let alpha = state.bar_alpha(0, ScrollBarMode::Auto);
+            if elapsed <= u16::from(BAR_HOLD_MS) {
+                assert_eq!(alpha, 0xFF, "the hold stays solid");
+            } else if elapsed < u16::from(BAR_HOLD_MS + BAR_FADE_MS) {
+                assert!(alpha > 0 && alpha < 0xFF, "the fade ramps down");
+            }
         }
-        assert_eq!(elapsed, BAR_LINGER_MS);
-        assert!(!state.bar_visible(ScrollBarMode::Auto));
+        assert_eq!(elapsed, BAR_HOLD_MS + BAR_FADE_MS);
+        assert_eq!(state.bar_alpha(0, ScrollBarMode::Auto), 0);
     }
 
     #[test]
@@ -1389,7 +1435,75 @@ mod tests {
         state.scroll(0, STEP_LINES, 1_600);
         state.tick(20);
         assert!(state.moving());
-        assert_eq!(state.linger_ms, BAR_LINGER_MS);
+        assert_eq!(state.bar_ms[0], BAR_HOLD_MS + BAR_FADE_MS);
+    }
+
+    /// Two regions side by side, both overflowing, without a declaration.
+    fn two_regions() -> ScrollState<2> {
+        let mut state = ScrollState::default();
+        state.areas = [
+            ScrollInfo {
+                id: ScrollId::new(1),
+                rect: Rect::new(0, 0, 100, 40),
+                offset: 0,
+                content: 240,
+                viewport: 40,
+            },
+            ScrollInfo {
+                id: ScrollId::new(2),
+                rect: Rect::new(0, 40, 100, 40),
+                offset: 0,
+                content: 240,
+                viewport: 40,
+            },
+        ];
+        state
+    }
+
+    #[test]
+    fn each_region_keeps_its_own_bar_timer() {
+        let mut state = two_regions();
+        state.scroll(1, STEP_LINES, 0);
+        assert_eq!(
+            state.bar_alpha(0, ScrollBarMode::Auto),
+            0,
+            "the untouched region stays clear"
+        );
+        assert_eq!(state.bar_alpha(1, ScrollBarMode::Auto), 0xFF);
+        assert!(state.bar_active());
+
+        for _ in 0..(u32::from(BAR_HOLD_MS + BAR_FADE_MS) / 20) {
+            state.tick(20);
+        }
+        assert!(!state.bar_active(), "the moved region's bar has faded");
+        assert_eq!(state.bar_alpha(1, ScrollBarMode::Auto), 0);
+    }
+
+    #[test]
+    fn an_overscrolled_thumb_shrinks_at_the_edge() {
+        let (_, rest) = thumb(40, 50, 100, MIN_THUMB).expect("a bar");
+        let (top, shrunk) = thumb(40, -10, 100, MIN_THUMB).expect("a bar");
+        assert_eq!(top, 0, "the thumb stays pinned to the top");
+        assert!(shrunk < rest, "overscroll shortens the thumb");
+        let (bottom_top, bottom) = thumb(40, 110, 100, MIN_THUMB).expect("a bar");
+        assert_eq!(bottom, shrunk);
+        assert_eq!(bottom_top, 40 - bottom, "and pinned to the bottom");
+    }
+
+    #[test]
+    fn a_partial_pull_only_partly_shrinks_the_thumb() {
+        let (_, rest) = thumb(40, 0, 100, MIN_THUMB).expect("a bar");
+        let (_, pulled) = thumb(40, -4, 100, MIN_THUMB).expect("a bar");
+        assert!(pulled < rest && pulled > MIN_THUMB as i16);
+    }
+
+    #[test]
+    fn a_long_thumb_stops_at_the_shrunken_floor() {
+        let (_, height) = thumb(40, -10, 1_000, MIN_THUMB).expect("a bar");
+        assert_eq!(
+            height, 4,
+            "at least half the normal length, never below 4 px"
+        );
     }
 
     const PULL: ScrollConfig = ScrollConfig {

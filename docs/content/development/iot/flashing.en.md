@@ -2,8 +2,8 @@
 title = "Firmware Installation"
 weight = 30
 [extra]
-source_file_hash = "85a36296143ae514d3cd438e2be6ba3bf3459569"
-translated_at = "2026-11-25T14:49:09Z"
+source_file_hash = "81410b8f730db830738ac98cbe341904eb285c6c"
+translated_at = "2026-12-05T18:19:47Z"
 +++
 
 # Firmware Installation

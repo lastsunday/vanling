@@ -7,8 +7,9 @@ use super::scroll::{ScrollId, ScrollInfo};
 use super::style::Interaction;
 use crate::ui::Rect;
 
-/// The leaves a page paints itself; one slot each, so a hit test can find them.
-pub const PAINTS: usize = 8;
+/// The leaves a page paints itself; one slot each, so a hit test can find them. The planner's
+/// open picker plus a scroll bar is the widest at nine; one slot stays spare.
+pub const PAINTS: usize = 10;
 
 /// The tags one declaration can report; the menu's grid is the widest at twenty-one.
 pub const MAX_TAGS: usize = 24;

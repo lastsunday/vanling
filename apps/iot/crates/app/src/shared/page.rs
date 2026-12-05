@@ -1,10 +1,11 @@
 //! The page skeleton: the one scroll region and the frame-aware gallery shell.
 
-use iot_core::ui::{Children, NodeId, ScrollId, Style, Ui, Widget};
+use iot_core::ui::{Children, Color, NodeId, ScrollId, Style, Ui, Widget};
 
 use crate::shared::snapshot::{FrameSnapshot, ScrollAreaViewData};
 use crate::shared::ui::foundation::theme::Theme;
 use crate::shared::ui::interaction::scroll::{BAR, MIN_THUMB, thumb};
+use crate::shared::ui::widgets::paint_state;
 
 pub use crate::shared::ui::layout::page::*;
 pub use crate::shared::ui::widgets::OVERLAY;
@@ -71,21 +72,31 @@ pub fn scroller(
                 .scroll_offset(view.offset),
             body,
         );
-        ui.stack(Style::new().width(BAR), |ui| {
-            if view.bar
-                && let Some((top, height)) = thumb(view.rect.h, view.offset, view.max, MIN_THUMB)
-            {
-                ui.node(
-                    Style::new()
-                        .absolute()
-                        .top(top)
-                        .width(BAR)
-                        .height(height)
-                        .bordered(),
-                );
-            }
-        });
+        ui.stack(Style::new().width(BAR), |ui| bar(ui, view));
     })
+}
+
+/// Draws the thumb beside a scroll box at the view's opacity. The alpha is part of the paint
+/// state, so a fade damages only the 2 px bar instead of the page.
+pub fn bar(ui: &mut Ui<'_, '_>, view: ScrollAreaViewData) {
+    let alpha = view.bar_alpha;
+    if alpha == 0 {
+        return;
+    }
+    let Some((top, height)) = thumb(view.rect.h, view.offset, view.max, MIN_THUMB) else {
+        return;
+    };
+    paint_state(
+        ui,
+        Style::new().absolute().top(top).width(BAR).height(height),
+        u32::from(alpha),
+        move |canvas, rect, theme| {
+            let ink = theme.foreground.rgb888();
+            canvas.set_color(Some(Color::rgba(ink.0, ink.1, ink.2, alpha)));
+            canvas.fill_rect(rect);
+            canvas.set_color(None);
+        },
+    );
 }
 
 /// The frame's palette, looked up once per declaration.

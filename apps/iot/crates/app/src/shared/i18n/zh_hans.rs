@@ -113,7 +113,7 @@ pub(super) const fn text(msg: Msg) -> &'static str {
         Msg::DataTitle => "数据组件",
         Msg::ListTitle => "列表",
         Msg::ScrollTitle => "滚动条",
-        Msg::ScrollHint => "停止滚动 600 毫秒后自动隐藏",
+        Msg::ScrollHint => "停止滚动 600 毫秒后淡出",
         Msg::SectionOverlay => "浮层",
         Msg::Refresh => "刷新",
         Msg::Loading => "加载",

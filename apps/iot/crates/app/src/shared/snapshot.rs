@@ -140,8 +140,8 @@ pub struct TextLine {
 }
 
 /// What one scroll region publishes to the view: where it sits, what it shows, how far it
-/// can go, whether a thumb belongs beside it, and the two pieces that move with the offset
-/// besides the box itself.
+/// can go, how opaque its thumb is, and the two pieces that move with the offset besides the
+/// box itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ScrollAreaViewData {
     pub rect: Rect,
@@ -151,11 +151,12 @@ pub struct ScrollAreaViewData {
     pub gutter: Rect,
     pub offset: i16,
     pub max: i16,
-    pub bar: bool,
+    /// The thumb's opacity; zero hides it.
+    pub bar_alpha: u8,
 }
 
 impl ScrollAreaViewData {
-    pub fn of(area: iot_core::ui::ScrollInfo, bar: bool) -> Self {
+    pub fn of(area: iot_core::ui::ScrollInfo, bar_alpha: u8) -> Self {
         let max = area.max();
         Self {
             rect: area.rect,
@@ -168,7 +169,7 @@ impl ScrollAreaViewData {
             ),
             offset: area.offset,
             max,
-            bar: bar && max > 0,
+            bar_alpha: if max > 0 { bar_alpha } else { 0 },
         }
     }
 
@@ -176,11 +177,11 @@ impl ScrollAreaViewData {
     /// offset, so its width takes the gutter beside it.
     pub fn with_header(
         area: iot_core::ui::ScrollInfo,
-        bar: bool,
+        bar_alpha: u8,
         header_px: i32,
         gutter_px: i32,
     ) -> Self {
-        let mut view = Self::of(area, bar);
+        let mut view = Self::of(area, bar_alpha);
         view.header = Rect::new(
             area.rect.x,
             area.rect.y - header_px,
@@ -233,7 +234,7 @@ pub struct ScrollFrame {
     pub moving: bool,
     /// The bar mode the page asked for, before the content-fit clamp.
     pub mode: ScrollBarMode,
-    /// Whether an auto bar is still lingering, which keeps the frame loop awake.
+    /// Whether an auto bar is still holding or fading, which keeps the frame loop awake.
     pub bar_active: bool,
     pub count: u8,
 }
@@ -265,10 +266,9 @@ impl ScrollFrame {
         mode: Option<ScrollBarMode>,
     ) -> Self {
         let mode = mode.unwrap_or(scroll.config().bar);
-        let show = scroll.bar_visible(mode);
-        let views = scroll
-            .areas()
-            .map(|area| ScrollAreaViewData::of(area, show));
+        let views: [ScrollAreaViewData; N] = core::array::from_fn(|index| {
+            ScrollAreaViewData::of(scroll.areas()[index], scroll.bar_alpha(index, mode))
+        });
         Self::new(&views, scroll.moving()).with_bar(mode, scroll.bar_active())
     }
 
@@ -281,7 +281,8 @@ impl ScrollFrame {
         frame
     }
 
-    /// Sets the mode and whether its auto linger is still running; only auto keeps the loop awake.
+    /// Sets the mode and whether an auto bar still has hold or fade left; only auto keeps the
+    /// loop awake.
     pub fn with_bar(mut self, mode: ScrollBarMode, active: bool) -> Self {
         self.mode = mode;
         self.bar_active = mode == ScrollBarMode::Auto && active;

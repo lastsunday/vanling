@@ -7,13 +7,13 @@ mod tests;
 
 use crate::shared::intent::{BusinessIntent, InputIntent};
 use crate::shared::model::{DeviceState, ScrollBarMode};
-use crate::shared::page::Body;
+use crate::shared::page::{Body, bar};
 use crate::shared::snapshot::{
     FrameSnapshot, PageContext, PageSnapshot, ScrollAreaViewData, ScrollFrame, TEXT_AREAS,
     TEXT_LINES, TEXT_ROWS, TextLine, TextSnapshot,
 };
 use crate::shared::surface::{finish, headless};
-use crate::shared::ui::interaction::scroll::{BAR, Scroll, ScrollConfig, thumb as scroll_thumb};
+use crate::shared::ui::interaction::scroll::{BAR, Scroll, ScrollConfig};
 use iot_core::ui::font::{Face, Metrics as FontMetrics};
 use iot_core::ui::text::format_u16;
 use iot_core::ui::{
@@ -113,11 +113,14 @@ impl super::LocalPage for TextPage {
 
     fn frame(&self) -> ScrollFrame {
         let mode = self.scroll.config().bar;
-        let show = self.scroll.bar_visible(mode);
-        let views = self
-            .scroll
-            .areas()
-            .map(|area| ScrollAreaViewData::with_header(area, show, HEADER_PX, GUTTER_PX));
+        let views: [ScrollAreaViewData; TEXT_AREAS] = core::array::from_fn(|index| {
+            ScrollAreaViewData::with_header(
+                self.scroll.areas()[index],
+                self.scroll.bar_alpha(index, mode),
+                HEADER_PX,
+                GUTTER_PX,
+            )
+        });
         ScrollFrame::new(&views, self.scroll.moving()).with_bar(mode, self.scroll.bar_active())
     }
 
@@ -302,11 +305,7 @@ impl<C: Children> Widget for Region<C> {
                         .scroll_offset(view.offset),
                     |ui| children.build(ui),
                 );
-                ui.stack(Style::new().width(BAR), |ui| {
-                    if view.bar {
-                        thumb(ui, view);
-                    }
-                });
+                ui.stack(Style::new().width(BAR), |ui| bar(ui, view));
             });
         })
     }
@@ -326,26 +325,6 @@ fn header(ui: &mut Ui<'_, '_>, label: &[u8], view: ScrollAreaViewData) {
     let max = u16::try_from(view.max).unwrap_or(0);
     n = append(&mut buf, n, &format_u16(max));
     ui.text(&buf[..n], Style::new().nowrap());
-}
-
-/// A thumb beside the scroll box: its length is the viewport's share of the content, and its
-/// position is the offset's share of the travel. A bordered 2 px box reads solid.
-fn thumb(ui: &mut Ui<'_, '_>, view: ScrollAreaViewData) {
-    if let Some((top, height)) = scroll_thumb(
-        view.rect.h,
-        view.offset,
-        view.max,
-        crate::shared::ui::interaction::scroll::MIN_THUMB,
-    ) {
-        ui.node(
-            Style::new()
-                .absolute()
-                .top(top)
-                .width(BAR)
-                .height(height)
-                .bordered(),
-        );
-    }
 }
 
 fn append(buf: &mut [u8], n: usize, part: &[u8]) -> usize {

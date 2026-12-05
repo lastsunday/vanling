@@ -2,8 +2,8 @@
 title = "UI Widgets"
 weight = 80
 [extra]
-source_file_hash = "edff9795ec126177df956425bfd9143b3915fcd7"
-translated_at = "2026-12-04T15:47:09Z"
+source_file_hash = "ac60c73844db675d9f9ba4af5bb02e21b70b8828"
+translated_at = "2026-12-05T16:36:34Z"
 +++
 
 # UI Widgets
@@ -34,7 +34,7 @@ A Controller is the third shape: it knows only its own box, the finger and a vie
 
 The third shape adds a name, not an abstraction: a controller joins no registry and implements one `Controller` (`handle_event` / `tick` / `reset`), where `handle_event` answers only `Handled` / `Ignored`; its tags come from its own `TAG` / `CARD` constants, and the page no longer writes the same `match` twice.
 
-Paint belongs to the leaf: `Widget::build` hands `Ui::custom_state(style, state, painter)` a painter, the declaration keeps it in a side table, and the framework calls it in tree order after layout. A page never matches on a slot and exports no `PAINT_SLOT` / `SLOT` / `COLUMN`; `PAINTS = 8` is the number of self-painted leaves per page, numbered internally by the framework and unrelated to geometry.
+Paint belongs to the leaf: `Widget::build` hands `Ui::custom_state(style, state, painter)` a painter, the declaration keeps it in a side table, and the framework calls it in tree order after layout. A page never matches on a slot and exports no `PAINT_SLOT` / `SLOT` / `COLUMN`; `PAINTS = 10` is the number of self-painted leaves per page, numbered internally by the framework and unrelated to geometry.
 
 ## The declaration layer: a value tree
 
@@ -89,7 +89,7 @@ A self-painted leaf that needs a canvas rather than a node is `Paint::new(style,
 | Nodes | `MAX_NODES = 128` | `ui::layout` |
 | Text | `TEXT_BYTES = 2048` | `ui::declare` |
 | Colours | `MAX_COLORS = 16` per declaration | `ui::color` |
-| Self-painted leaves | `PAINTS = 8` | `ui::layout` |
+| Self-painted leaves | `PAINTS = 10` | `ui::layout` |
 | Tags per frame | `MAX_TAGS = 24` | `ui::layout` |
 | Scroll areas | `MAX_SCROLL_AREAS = 4` | `ui::layout` |
 | Touch floor | `TOUCH_MIN = 44` | `ui::panel` |
@@ -502,7 +502,7 @@ for (band, index) in list_window(top, rows, total).enumerate() {
 }
 ```
 
-`Chart`, `Gauge`, `Keypad` and `Scrollbar` likewise go through `Ui::custom(painter)`, one painter per leaf; `PAINTS = 8` is the page-wide ceiling. Drawing and hit testing share one geometry source: the page's `shape` module.
+`Chart`, `Gauge`, `Keypad` and `Scrollbar` likewise go through `Ui::custom(painter)`, one painter per leaf; `PAINTS = 10` is the page-wide ceiling. Drawing and hit testing share one geometry source: the page's `shape` module.
 
 ## Geometry publication
 
@@ -512,7 +512,7 @@ At the input boundary the framework wraps the `Layout` in `shared::ui::interacti
 
 A control writes its role where it is declared: `wheel::HourWheel` and `color_picker::Swatch` in their own `build`, `picker::PickerViewData::declare` in its own declaration, each calling `.interact(role, a, b)`; a page's self-painted canvases (table, chart, tree, timeline, heatmap, pager, dots, carousel) mark a role in the `root` declaration too. `claim` in `services/gesture.rs` walks `Target::path`, takes the first tagged hit and turns it by role — `day_at` / `star_at` / `row_at` become a `Tap`'s `value`, while the box and coordinates go into `Wheel` / `WheelEnd` / `Point`; `GestureIntent` carries `rect`/`tag` itself, so neither the page nor a controller measures a box in advance. A role is an opaque number: the constants live in `shared/ui/foundation/role.rs` and only `services/gesture.rs` reads their meaning. An untagged high-z node is a backdrop, and `claim` answers `None` when it reaches one.
 
-A box the page needs inside `apply` (the scroll host, a slider track, a pager strip, a list, a menu anchor) is no longer measured every frame: the scroll host still takes its `Scroll` rectangle in `LocalPage::remeasure`, while every other control's box arrives with the `GestureIntent`; `apply` never touches the `Layout`, which `apply_never_reads_the_layout` pins, and a value read off the picture (a slider's travel as `pct`) goes straight into the intent, so no coordinate reaches `apply`. `PAINTS = 8` is the self-painted leaves per page and `MAX_TAGS = 24` the tags one frame can report (the menu's twenty-one buttons and chips are the widest), and `every_page_reports_all_its_tags` pins that nothing is dropped silently.
+A box the page needs inside `apply` (the scroll host, a slider track, a pager strip, a list, a menu anchor) is no longer measured every frame: the scroll host still takes its `Scroll` rectangle in `LocalPage::remeasure`, while every other control's box arrives with the `GestureIntent`; `apply` never touches the `Layout`, which `apply_never_reads_the_layout` pins, and a value read off the picture (a slider's travel as `pct`) goes straight into the intent, so no coordinate reaches `apply`. `PAINTS = 10` is the self-painted leaves per page and `MAX_TAGS = 24` the tags one frame can report (the menu's twenty-one buttons and chips are the widest), and `every_page_reports_all_its_tags` pins that nothing is dropped silently.
 
 Tags come from two places: a page's own controls use a fieldless `#[repr(u16)] enum Action` (`tag()` is its discriminant, `ALL` lists every variant, and the default `from_tag` scans `ALL`), while a component family's tag is a `TAG` / `CARD` / `ROW` / `ITEM` constant in its own module — `table`, `chart`, `gauge`, `heatmap`, `pager`, `carousel`, `dots`, `reorderable_list`, `keypad`, `keyboard`, `picker`, `dialog`, `popup_menu`, `sheet`, `tree_view` and `timeline` each take a distinct range. A page's `Action` therefore holds only the buttons it draws itself; a repeat across pages is harmless (the `Layout` carries a page stamp) and a repeat within a page is caught by that page's explicit `tags()` list. Sub-cells (a calendar day, a star, a dialog month cell, a table row, a chart column, a heatmap cell, a list row) no longer synthesise a tag: they share the family's base and carry the index in `GestureIntent::Tap { tag, value }`, settled by a single `match` per page. A component owns its size, tag and fingerprint: `ui.add(calendar::Calendar::new(tag, year, month, day).width(w))`, `wheel::HourWheel::new(tag, view, labels)`, `rating::Stars::new(tag, count, whole)` and `color_picker::Swatch::new(tag, picker)` each hand their painter to `Ui`, and the page supplies only data and tags; `PickerViewData::declare(ui, overlay, lang)` declares the card and its 0..3 columns itself, so the page no longer allocates slots.
 

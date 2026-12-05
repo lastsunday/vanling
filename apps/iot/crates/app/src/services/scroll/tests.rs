@@ -2,7 +2,7 @@ use super::*;
 use crate::services::LocalPage;
 use crate::shared::route::PageId;
 use crate::shared::snapshot::PageSnapshot;
-use crate::shared::ui::interaction::scroll::BAR_LINGER_MS;
+use crate::shared::ui::interaction::scroll::{BAR_FADE_MS, BAR_HOLD_MS};
 use alloc::vec::Vec;
 use iot_core::ui::Layout;
 
@@ -35,11 +35,11 @@ fn a_tap_picks_the_mode_and_the_frame_follows() {
     tap(&mut page, Action::Off);
     assert_eq!(page.mode, ScrollBarMode::Off);
     assert_eq!(page.frame().mode, ScrollBarMode::Off);
-    assert!(!page.frame().areas[0].bar);
+    assert_eq!(page.frame().areas[0].bar_alpha, 0);
 
     tap(&mut page, Action::On);
     assert_eq!(page.frame().mode, ScrollBarMode::On);
-    assert!(page.frame().areas[0].bar);
+    assert_eq!(page.frame().areas[0].bar_alpha, 0xFF);
 }
 
 #[test]
@@ -65,17 +65,24 @@ fn the_page_publishes_the_mode_it_picked() {
 }
 
 #[test]
-fn an_auto_bar_hides_after_the_linger() {
+fn an_auto_bar_fades_after_the_hold() {
     let mut page = ScrollDemoPage::default();
     page.scroll.drag(0, 10);
     page.scroll.fling(0, 0);
-    assert!(page.frame().areas[0].bar);
+    assert_eq!(page.frame().areas[0].bar_alpha, 0xFF);
     assert!(page.frame().bar_active);
 
-    for _ in 0..=(u32::from(BAR_LINGER_MS) / 20) {
+    for _ in 0..(u32::from(BAR_HOLD_MS) / 20) {
+        page.tick(20);
+    }
+    let held = page.frame();
+    assert_eq!(held.areas[0].bar_alpha, 0xFF, "the hold stays solid");
+    assert!(held.bar_active);
+
+    for _ in 0..(u32::from(BAR_FADE_MS) / 20) {
         page.tick(20);
     }
     let frame = page.frame();
-    assert!(!frame.areas[0].bar);
+    assert_eq!(frame.areas[0].bar_alpha, 0);
     assert!(!frame.bar_active);
 }

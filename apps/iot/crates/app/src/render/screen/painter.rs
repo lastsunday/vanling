@@ -289,7 +289,7 @@ mod tests {
             gutter: Rect::new(x + w + 2, y, 2, h),
             offset,
             max: 100,
-            bar: true,
+            bar_alpha: 0xFF,
         }
     }
 

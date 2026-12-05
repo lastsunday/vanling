@@ -172,7 +172,7 @@ impl super::LocalPage for ListPage {
     /// The list's painted box: no header, no thumb, just the region the rows scroll in.
     fn frame(&self) -> ScrollFrame {
         ScrollFrame::new(
-            &[ScrollAreaViewData::of(self.list.area(), false)],
+            &[ScrollAreaViewData::of(self.list.area(), 0)],
             self.list.moving(),
         )
         .with_bar(ScrollBarMode::Off, false)

@@ -99,7 +99,7 @@ sort_by = "weight"
 - **滚动页自己翻译手势时必须走 `on_target`**：`ScrollPage::on_target` 先把 `feed` 的账记完，再问 `body.on_target`；只实现 `on_input` 的 body（Lighting）因此能收到 Press / Drag / Tap。被盒子吞掉的抬手不交给页面，页面自己认领的 Tap 与滑杆抬手仍到页面。
 - **滚动页的行宽用 `page::CONTENT_W`，不是 `PANEL_COLUMNS - MARGIN`**：滚动区右边还有 2 px 滑轨 + 2 px gap，按面板算出的 310 宽会让右对齐的值被裁掉 4 px；灯效行用 `LABEL_W + SLIDER_W + VALUE_W + 2 * GAP == CONTENT_W` 的 `const assert!` 钉在 306。
 - **滑杆抬手别把值弹回起点**：识别器给 `Tap` 的坐标是按下点，滑过的滑杆要记「这一指已经滑过」，抬手只清 grip。
-- **`Ui::custom_state` 的 painter 每帧最多 8 个小 `Box`**（`PAINTS = 8`），超了就撞断言。
+- **`Ui::custom_state` 的 painter 每帧最多 10 个小 `Box`**（`PAINTS = 10`），超了就撞断言。
 
 ## 旁值何时合法
 

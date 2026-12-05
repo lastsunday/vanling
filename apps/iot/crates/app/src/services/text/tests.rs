@@ -775,7 +775,7 @@ fn scroll_frame(offset: i16) -> FrameSnapshot {
         gutter: Rect::new(x + 102, 40, 2, 30),
         offset,
         max: 100,
-        bar: true,
+        bar_alpha: 0xFF,
     };
     FrameSnapshot {
         page: PageId::Text,
