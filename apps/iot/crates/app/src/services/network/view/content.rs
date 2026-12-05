@@ -5,6 +5,7 @@ use crate::services::network::shape::{LIST_ROW_H, LIST_ROWS, LIST_TOP, band_line
 use crate::services::network::view::text::{
     HIDE_LABEL, NAME_BYTES, NETWORK_NAME_W, format_bars, format_network_name, key_label,
 };
+use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{Key, MAX_CANDIDATES};
 use crate::shared::model::{Entry, NetworkView};
 use crate::shared::ui::draw;
@@ -44,6 +45,7 @@ enum Mark {
 
 pub(crate) fn draw(
     canvas: &mut Canvas<'_>,
+    lang: Lang,
     draft: NetworkView,
     link: LinkStatus,
     aps: Option<ApList>,
@@ -54,13 +56,19 @@ pub(crate) fn draw(
         }
         return;
     }
-    draw_list(canvas, draft, link, aps);
+    draw_list(canvas, lang, draft, link, aps);
 }
 
-fn draw_list(canvas: &mut Canvas<'_>, draft: NetworkView, link: LinkStatus, aps: Option<ApList>) {
+fn draw_list(
+    canvas: &mut Canvas<'_>,
+    lang: Lang,
+    draft: NetworkView,
+    link: LinkStatus,
+    aps: Option<ApList>,
+) {
     match aps {
-        None => draw_band(canvas, b"NOT SCANNED"),
-        Some(list) if list.is_empty() => draw_band(canvas, b"NO NETWORKS"),
+        None => draw_band(canvas, Msg::NotScanned.bytes(lang)),
+        Some(list) if list.is_empty() => draw_band(canvas, Msg::NoNetworks.bytes(lang)),
         Some(list) => {
             for band in 0..LIST_ROWS {
                 let index = usize::from(draft.list_top) + band;

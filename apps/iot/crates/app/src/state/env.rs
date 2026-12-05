@@ -262,6 +262,9 @@ mod tests {
         assert_eq!(lang_from_env(None), Lang::En, "unset prints English");
         assert_eq!(lang_from_env(Some(" zh ")), Lang::ZhHans);
         assert_eq!(lang_from_env(Some("EN-us")), Lang::En);
+        for name in ["zh-hant", "ZH_TW", "zh-hk", "zh-mo", "zh_hant"] {
+            assert_eq!(lang_from_env(Some(name)), Lang::ZhHant, "{name:?}");
+        }
         assert_eq!(
             lang_from_env(Some("fr")),
             Lang::En,

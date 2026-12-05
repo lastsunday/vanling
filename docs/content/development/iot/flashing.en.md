@@ -203,7 +203,7 @@ IOT_BOOT_PAGE=network bash ../../scripts/iot-xtensa.sh build --release \
 
 `[measured]` That build carries **no build-time credentials**, so the device sits in `setup` and keeps scanning; `moon run iot:flash-s3` rebuilds the product image and overwrites `target/xtensa-esp32s3-none-elf/release/vanling` again. The boot log carries `[INPUT] page is now Network` (printed for every page, with the page it really landed on), so which page this image starts on is not a guess.
 
-`IOT_LANG=en|zh` uses the same `option_env!` and `const fn`, landing in `const LANG`; the boot log line `[IOT] words in En` / `[IOT] words in ZhHans` is the evidence. Both languages' literals live in the binary either way (the runtime can still switch), so only that line proves the build-time choice — grepping for Chinese text proves nothing.
+`IOT_LANG=en|zh|zh-hant` uses the same `option_env!` and `const fn`, landing in `const LANG`; the boot log line `[IOT] words in En` / `[IOT] words in ZhHans` / `[IOT] words in ZhHant` is the evidence. All three languages' literals live in the binary either way (the runtime can still switch), so only that line proves the build-time choice — grepping for Chinese text proves nothing.
 
 `IOT_THEME=dark|light` likewise lands in a build-time `const THEME` that only picks the boot palette; the menu can switch it at any time. The boot log line `[IOT] words in En, theme Light` is the evidence, and an unknown value falls back to `dark` with a warning.
 

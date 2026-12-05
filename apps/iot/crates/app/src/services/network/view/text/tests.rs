@@ -1,4 +1,7 @@
 use super::*;
+use crate::services::network::shape::DIALOG_ANSWER_W;
+use iot_core::provision::SETUP_PASS_LEN;
+use iot_core::ui::font::Metrics;
 
 const KINDS: [ControlKind; 10] = [
     ControlKind::Cancel,
@@ -15,30 +18,86 @@ const KINDS: [ControlKind; 10] = [
 
 #[test]
 fn every_control_kind_has_a_word_and_no_two_share_one() {
-    let mut words = Vec::new();
-    for kind in KINDS {
-        let word = control_label(kind);
-        assert!(!word.is_empty(), "{kind:?} has nothing to put on its box");
-        assert!(
-            !words.contains(&word),
-            "{kind:?} repeats another box's word"
-        );
-        words.push(word);
+    for lang in Lang::ALL {
+        let mut words = Vec::new();
+        for kind in KINDS {
+            let word = control_label(kind, *lang);
+            assert!(
+                !word.is_empty(),
+                "{kind:?} has nothing to put on its box in {lang:?}"
+            );
+            assert!(
+                !words.contains(&word),
+                "{kind:?} repeats another box's word in {lang:?}"
+            );
+            words.push(word);
+        }
     }
 }
 
 #[test]
 fn a_controls_word_names_what_it_does() {
-    assert_eq!(control_label(ControlKind::Cancel), b"CANCEL");
-    assert_eq!(control_label(ControlKind::Scan), b"SCAN");
-    assert_eq!(control_label(ControlKind::Wait), b"WAIT");
-    assert_eq!(control_label(ControlKind::Leave), b"LEAVE");
-    assert_eq!(control_label(ControlKind::Forget), b"FORGET");
-    assert_eq!(control_label(ControlKind::Keep), b"KEEP");
-    assert_eq!(control_label(ControlKind::AccessPoint), b"AP");
-    assert_eq!(control_label(ControlKind::Panel), b"PANEL");
-    assert_eq!(control_label(ControlKind::Pass), b"PASS");
-    assert_eq!(control_label(ControlKind::NoPass), b"NO PASS");
+    assert_eq!(control_label(ControlKind::Cancel, Lang::En), b"CANCEL");
+    assert_eq!(control_label(ControlKind::Scan, Lang::En), b"SCAN");
+    assert_eq!(control_label(ControlKind::Wait, Lang::En), b"WAIT");
+    assert_eq!(control_label(ControlKind::Leave, Lang::En), b"LEAVE");
+    assert_eq!(control_label(ControlKind::Forget, Lang::En), b"FORGET");
+    assert_eq!(control_label(ControlKind::Keep, Lang::En), b"KEEP");
+    assert_eq!(control_label(ControlKind::AccessPoint, Lang::En), b"AP");
+    assert_eq!(control_label(ControlKind::Panel, Lang::En), b"PANEL");
+    assert_eq!(control_label(ControlKind::Pass, Lang::En), b"PASS");
+    assert_eq!(control_label(ControlKind::NoPass, Lang::En), b"NO PASS");
+}
+
+#[test]
+fn every_controls_word_fits_its_box() {
+    let metrics = Metrics::at(Metrics::ROOT as u16);
+    for lang in Lang::ALL {
+        for kind in KINDS {
+            let width = metrics.measure(control_label(kind, *lang));
+            assert!(
+                width <= DIALOG_ANSWER_W,
+                "{kind:?} in {lang:?} is {width} px wide"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_network_word_fits_the_dialog() {
+    let metrics = Metrics::at(Metrics::ROOT as u16);
+    let line = DIALOG_GLYPHS * GLYPH;
+    for lang in Lang::ALL {
+        for msg in [
+            Msg::LeaveBody,
+            Msg::ForgetBody,
+            Msg::AssociatingBody,
+            Msg::AssociatedBody,
+            Msg::SetupMode,
+            Msg::SetupStarting,
+            Msg::SetupOpen,
+        ] {
+            let width = metrics.measure(msg.bytes(*lang));
+            assert!(width <= line, "{msg:?} in {lang:?} is {width} px wide");
+        }
+        for msg in [Msg::Joining, Msg::Joined] {
+            let width = metrics.measure(msg.bytes(*lang)) + 2 * GLYPH;
+            assert!(
+                width <= line,
+                "{msg:?} in {lang:?} leaves no room for a network name"
+            );
+        }
+        let notice = metrics.measure(Msg::SetupApPrefix.bytes(*lang)) + 12 * GLYPH;
+        assert!(
+            notice <= line,
+            "the setup notice in {lang:?} is {notice} px wide"
+        );
+        let pass = metrics.measure(Msg::SetupPassPrefix.bytes(*lang)) + SETUP_PASS_LEN * GLYPH;
+        assert!(
+            pass <= line,
+            "the setup passphrase in {lang:?} is {pass} px wide"
+        );
+    }
 }
 
 #[test]
@@ -105,10 +164,10 @@ fn the_join_box_names_the_row_the_page_handed_over() {
     };
     let mut buf = [0u8; DIALOG_BYTES];
     assert_eq!(
-        format_joining_title(false, Some(ap), &mut buf),
+        format_joining_title(false, Some(ap), Lang::En, &mut buf),
         b"JOINING neighbour"
     );
-    assert_eq!(joining_body(false), b"WAIT FOR THE NETWORK");
+    assert_eq!(joining_body(false, Lang::En), b"WAIT FOR THE NETWORK");
 }
 
 #[test]
@@ -119,15 +178,21 @@ fn the_join_boxes_word_follows_the_radio_and_its_body_says_what_it_waits_on() {
     };
     let mut buf = [0u8; DIALOG_BYTES];
     assert_eq!(
-        format_joining_title(true, Some(ap), &mut buf),
+        format_joining_title(true, Some(ap), Lang::En, &mut buf),
         b"JOINED cafe"
     );
-    assert_eq!(joining_body(true), b"WAIT FOR AN ADDRESS");
+    assert_eq!(joining_body(true, Lang::En), b"WAIT FOR AN ADDRESS");
 }
 
 #[test]
 fn a_join_with_no_row_says_only_the_stage() {
     let mut buf = [0u8; DIALOG_BYTES];
-    assert_eq!(format_joining_title(false, None, &mut buf), b"JOINING");
-    assert_eq!(format_joining_title(true, None, &mut buf), b"JOINED");
+    assert_eq!(
+        format_joining_title(false, None, Lang::En, &mut buf),
+        b"JOINING"
+    );
+    assert_eq!(
+        format_joining_title(true, None, Lang::En, &mut buf),
+        b"JOINED"
+    );
 }

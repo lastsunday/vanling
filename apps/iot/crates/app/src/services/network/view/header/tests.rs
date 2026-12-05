@@ -62,6 +62,18 @@ fn panel_front() -> LinkStatus {
 }
 
 #[test]
+fn the_page_title_fits_the_column_before_the_window() {
+    let metrics = iot_core::ui::font::Metrics::at(iot_core::ui::font::Metrics::ROOT as u16);
+    for lang in Lang::ALL {
+        let width = metrics.measure(Msg::PageNetwork.bytes(*lang));
+        assert!(
+            width <= TITLE_GLYPHS * GLYPH,
+            "{lang:?} title is {width} px wide"
+        );
+    }
+}
+
+#[test]
 fn the_row_the_page_picked_is_on_the_header_while_the_keys_are_up() {
     let picked = ap(b"neighbour");
     let draft = typing(picked);

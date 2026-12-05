@@ -69,12 +69,13 @@ const SECTIONS: [Group; 3] = [
 /// The settings chips. A page button's tag is its wire code plus one, so zero stays "none".
 const PAGE_TAG: u16 = 1;
 
-/// The four chips in the header row.
+/// The five chips in the header row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
 enum Action {
     LangEn = 100,
     LangZh,
+    LangHant,
     ThemeDark,
     ThemeLight,
 }
@@ -83,6 +84,7 @@ impl Tag for Action {
     const ALL: &'static [Self] = &[
         Self::LangEn,
         Self::LangZh,
+        Self::LangHant,
         Self::ThemeDark,
         Self::ThemeLight,
     ];
@@ -118,6 +120,7 @@ impl LocalPage for MenuBody {
         if let Some(lang) = match tag {
             t if t == Action::LangEn.tag() => Some(Lang::En),
             t if t == Action::LangZh.tag() => Some(Lang::ZhHans),
+            t if t == Action::LangHant.tag() => Some(Lang::ZhHant),
             _ => None,
         } {
             return Some(BusinessIntent::Settings(SettingsIntent::SetLang { lang }));
@@ -167,6 +170,11 @@ fn declare(ctx: &PageContext<'_>) -> impl Children {
                     .height(TOUCH_MIN as i16)
                     .tag(Action::LangZh.tag())
                     .selected(lang == Lang::ZhHans),
+                Chip::new(Msg::LangHant.bytes(lang))
+                    .width(TOUCH_MIN as i16)
+                    .height(TOUCH_MIN as i16)
+                    .tag(Action::LangHant.tag())
+                    .selected(lang == Lang::ZhHant),
                 Chip::new(Msg::ThemeDark.bytes(lang))
                     .width(TOUCH_MIN as i16)
                     .height(TOUCH_MIN as i16)

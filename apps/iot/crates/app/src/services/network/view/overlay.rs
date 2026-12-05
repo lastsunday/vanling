@@ -6,10 +6,10 @@ use crate::services::network::shape::{
     DialogChoice, dialog_answer_box,
 };
 use crate::services::network::view::text::{
-    DIALOG_BYTES, NAME_BYTES, SETUP_NOTICE_TITLE, SETUP_STARTING_BODY, body, control_label,
-    format_joining_title, format_question, format_setup_notice_body, format_setup_pass,
-    joining_body,
+    DIALOG_BYTES, NAME_BYTES, body, control_label, format_joining_title, format_question,
+    format_setup_notice_body, format_setup_pass, joining_body,
 };
+use crate::shared::i18n::{Lang, Msg};
 use crate::shared::model::{NetworkView, SetupWait};
 use crate::shared::ui::draw;
 use iot_core::drivers::network::{AccessPoint, LinkStatus};
@@ -76,34 +76,36 @@ impl<'a> Dialog<'a> {
 
 pub(crate) fn draw(
     canvas: &mut Canvas<'_>,
+    lang: Lang,
     draft: NetworkView,
     link: LinkStatus,
     shown_ap: Option<AccessPoint>,
     mac: Option<[u8; 6]>,
 ) {
     if draft.confirm.is_some() {
-        draw_confirm(canvas, draft, link);
+        draw_confirm(canvas, lang, draft, link);
     } else if draft.setup_box_pending() {
-        draw_setup_starting(canvas, mac);
+        draw_setup_starting(canvas, lang, mac);
     } else if link.shows_setup_box() {
-        draw_notice(canvas, draft, link, mac);
+        draw_notice(canvas, lang, draft, link, mac);
     } else {
-        draw_joining(canvas, link, shown_ap);
+        draw_joining(canvas, lang, link, shown_ap);
     }
 }
 
 /// The box is on the glass the moment the panel asks for the access point, before the
 /// radio has been reconfigured for it.
-fn draw_setup_starting(canvas: &mut Canvas<'_>, mac: Option<[u8; 6]>) {
+fn draw_setup_starting(canvas: &mut Canvas<'_>, lang: Lang, mac: Option<[u8; 6]>) {
     let mut name = [0u8; NAME_BYTES];
-    Dialog::new(SETUP_NOTICE_TITLE)
-        .line(format_setup_notice_body(mac, &mut name))
-        .line(SETUP_STARTING_BODY)
+    Dialog::new(Msg::SetupMode.bytes(lang))
+        .line(format_setup_notice_body(mac, lang, &mut name))
+        .line(Msg::SetupStarting.bytes(lang))
         .draw(canvas);
 }
 
 fn draw_notice(
     canvas: &mut Canvas<'_>,
+    lang: Lang,
     draft: NetworkView,
     link: LinkStatus,
     mac: Option<[u8; 6]>,
@@ -121,36 +123,44 @@ fn draw_notice(
         answers.keep.kind
     };
     let line = match asked {
-        Some(true) => format_setup_pass(None, &mut pass),
-        Some(false) => SETUP_STARTING_BODY,
-        None => format_setup_pass(link.setup_password.as_ref(), &mut pass),
+        Some(true) => format_setup_pass(None, lang, &mut pass),
+        Some(false) => Msg::SetupStarting.bytes(lang),
+        None => format_setup_pass(link.setup_password.as_ref(), lang, &mut pass),
     };
-    Dialog::new(SETUP_NOTICE_TITLE)
-        .line(format_setup_notice_body(mac, &mut name))
+    Dialog::new(Msg::SetupMode.bytes(lang))
+        .line(format_setup_notice_body(mac, lang, &mut name))
         .line(line)
-        .answers(control_label(keep), control_label(answers.act.kind))
+        .answers(
+            control_label(keep, lang),
+            control_label(answers.act.kind, lang),
+        )
         .draw(canvas);
 }
 
-fn draw_joining(canvas: &mut Canvas<'_>, link: LinkStatus, shown_ap: Option<AccessPoint>) {
+fn draw_joining(
+    canvas: &mut Canvas<'_>,
+    lang: Lang,
+    link: LinkStatus,
+    shown_ap: Option<AccessPoint>,
+) {
     let mut title = [0u8; DIALOG_BYTES];
     let associated = link.ap.is_some();
-    Dialog::new(format_joining_title(associated, shown_ap, &mut title))
-        .line(joining_body(associated))
+    Dialog::new(format_joining_title(associated, shown_ap, lang, &mut title))
+        .line(joining_body(associated, lang))
         .draw(canvas);
 }
 
-fn draw_confirm(canvas: &mut Canvas<'_>, draft: NetworkView, link: LinkStatus) {
+fn draw_confirm(canvas: &mut Canvas<'_>, lang: Lang, draft: NetworkView, link: LinkStatus) {
     let Some(confirm) = draft.confirm else {
         return;
     };
     let mut question = [0u8; DIALOG_BYTES];
-    let title = format_question(confirm, link, &mut question);
+    let title = format_question(confirm, link, lang, &mut question);
     Dialog::new(title)
-        .line(body(confirm))
+        .line(body(confirm, lang))
         .answers(
-            control_label(ControlKind::Keep),
-            control_label(confirm_verb(confirm)),
+            control_label(ControlKind::Keep, lang),
+            control_label(confirm_verb(confirm), lang),
         )
         .draw(canvas);
 }

@@ -5,15 +5,26 @@ pub enum Lang {
     #[default]
     En,
     ZhHans,
+    ZhHant,
 }
 
 impl Lang {
-    pub const ALL: &[Self] = &[Self::En, Self::ZhHans];
+    pub const ALL: &[Self] = &[Self::En, Self::ZhHans, Self::ZhHant];
 
     /// The name a build states in `IOT_LANG`; unknown names fall back to [`Self::default`].
     pub const fn from_name(name: &str) -> Option<Self> {
         let name = name.trim_ascii().as_bytes();
-        if eq(name, b"zh") || eq(name, b"zh-hans") || eq(name, b"zh_cn") {
+        if eq(name, b"zh-hant")
+            || eq(name, b"zh_hant")
+            || eq(name, b"zh-tw")
+            || eq(name, b"zh_tw")
+            || eq(name, b"zh-hk")
+            || eq(name, b"zh_hk")
+            || eq(name, b"zh-mo")
+            || eq(name, b"zh_mo")
+        {
+            Some(Self::ZhHant)
+        } else if eq(name, b"zh") || eq(name, b"zh-hans") || eq(name, b"zh_cn") {
             Some(Self::ZhHans)
         } else if eq(name, b"en") || eq(name, b"en-us") || eq(name, b"en_gb") {
             Some(Self::En)
@@ -36,8 +47,6 @@ const fn eq(left: &[u8], right: &[u8]) -> bool {
     }
     true
 }
-
-/// One piece of product copy. A new variant must answer both languages.
 
 #[cfg(test)]
 mod tests {

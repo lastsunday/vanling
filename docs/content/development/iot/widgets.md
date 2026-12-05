@@ -443,10 +443,10 @@ pub enum Slot<'a> {
 
 两层：文档本身中英双语；面板文案由 `shared::i18n` 提供。
 
-词汇是枚举 + 穷尽匹配，漏翻即编译错：
+词汇是枚举 + 穷尽匹配，漏翻即编译错；每种语言一个 catalog 文件（`i18n/en.rs` / `zh_hans.rs` / `zh_hant.rs`），`msg.rs` 只留枚举与分发：
 
 ```rust
-pub enum Lang { ZhHans, En }
+pub enum Lang { En, ZhHans, ZhHant }
 
 pub enum Msg { CameraTitle, NoCam, /* ... */ }
 
@@ -457,14 +457,14 @@ impl Msg {
 
 | 层 | 入口 | 说明 |
 | --- | --- | --- |
-| 构建期 | `IOT_LANG=en\|zh` | 与 `IOT_BOOT_PAGE` 同一套 `option_env!` + 解析 |
-| 运行期 | `SettingsIntent::SetLang` | `Menu` 的 `EN` / `中文` chip；`services::settings` 写 `DeviceState.lang` |
+| 构建期 | `IOT_LANG=en\|zh\|zh-hant` | 与 `IOT_BOOT_PAGE` 同一套 `option_env!` + 解析；`zh-tw` / `zh-hk` / `zh-mo` 是繁体别名 |
+| 运行期 | `SettingsIntent::SetLang` | `Menu` 的 `EN` / `中文` / `繁體` chip；`services::settings` 写 `DeviceState.lang` |
 | 快照 | `FrameSnapshot.lang` | 页面只读快照 |
 | 组件 | 只收 `&[u8]` | 翻译在页面完成 |
 
 所有页面共用一条重绘判据 `Repaint::Page`：页戳、`lang`、`theme`、`backed`、`glow`、`backlight` 或本页快照任一变化就重绘，页面只声明 `Repaint::Page`（浮层页用 `PageOrOverlay`），不再各写一枚 `*_moved`。纯滚动也只剩一个入口：`PageSnapshot.scroll` 的 `ScrollFrame` 由 `Services::snapshot(page)` 从当前页的宿主取一次，`settled()` 清掉各区偏移与 `moving`；`PageDescriptor::with_scroll()` 只是开关；两个只靠滚动动的页（`Text` / `List`）用 `PageDescriptor::scrolling(view)` 一次写完这组声明，`*_shift` 不再逐页复制。
 
-默认 `en`，与现有面板文案一致；`IOT_LANG=zh` 构建中文面板。
+默认 `en`，与现有面板文案一致；`IOT_LANG=zh` 构建简体面板，`IOT_LANG=zh-hant`（或 `zh-tw` / `zh-hk` / `zh-mo`）构建繁体面板。
 
 版面约束：
 

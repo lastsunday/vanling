@@ -113,6 +113,7 @@ fn a_language_chip_asks_for_its_language() {
     for (tag, lang) in [
         (Action::LangEn.tag(), Lang::En),
         (Action::LangZh.tag(), Lang::ZhHans),
+        (Action::LangHant.tag(), Lang::ZhHant),
     ] {
         let rect = layout.rect(tag).expect("the chip is laid out");
         assert_eq!(
@@ -294,6 +295,19 @@ fn every_name_fits_a_button() {
                 "{page:?} in {lang:?} is {width} px wide"
             );
         }
+    }
+}
+
+#[test]
+fn the_header_title_fits_beside_every_chip() {
+    let metrics = iot_core::ui::font::Metrics::at(24);
+    let chips = Action::ALL.len() * TOUCH_MIN + Action::ALL.len() * GAP as usize + GAP as usize;
+    for lang in crate::shared::i18n::Lang::ALL {
+        let width = metrics.measure(Msg::MenuTitle.bytes(*lang));
+        assert!(
+            width + chips <= usize::try_from(page::CONTENT_W).unwrap(),
+            "{lang:?} title is {width} px wide"
+        );
     }
 }
 

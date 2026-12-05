@@ -93,19 +93,19 @@ impl super::LocalPage for NetworkPage {
                     page::band(
                         shape::LIST_TOP as i16,
                         (bottom - shape::LIST_TOP) as i16,
-                        move |canvas, _, _| view::content::draw(canvas, draft, link, aps),
+                        move |canvas, _, _| view::content::draw(canvas, lang, draft, link, aps),
                     )
                 }),
                 shape::Band::Controls.showing(draft, link).then(|| {
                     page::band(
                         shape::TOOLBAR_TOP as i16,
                         shape::TOOLBAR_H as i16,
-                        move |canvas, _, _| view::draw_strip(canvas, draft, link),
+                        move |canvas, _, _| view::draw_strip(canvas, lang, draft, link),
                     )
                 }),
                 shape::Band::Overlay.showing(draft, link).then(|| {
                     page::band(0, CONTENT_BOTTOM as i16, move |canvas, _, _| {
-                        view::overlay::draw(canvas, draft, link, shown_ap, mac);
+                        view::overlay::draw(canvas, lang, draft, link, shown_ap, mac);
                     })
                 }),
             ),

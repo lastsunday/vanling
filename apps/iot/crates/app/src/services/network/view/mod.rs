@@ -8,29 +8,35 @@ pub(super) mod text;
 use crate::services::network::controller as page_controls;
 use crate::services::network::shape;
 use crate::services::network::view::text::control_label;
+use crate::shared::i18n::Lang;
 use crate::shared::model::NetworkView;
 use crate::shared::ui::draw;
 use iot_core::drivers::network::LinkStatus;
 use iot_core::ui::Canvas;
 
-pub(super) fn draw_strip(canvas: &mut Canvas<'_>, draft: NetworkView, link: LinkStatus) {
+pub(super) fn draw_strip(
+    canvas: &mut Canvas<'_>,
+    lang: Lang,
+    draft: NetworkView,
+    link: LinkStatus,
+) {
     let strip = page_controls::strip(draft, link);
     if strip.is_split() {
         draw::cell(
             canvas,
             shape::toolbar_cell(shape::ToolbarCell::Left),
-            control_label(strip.kind(shape::ToolbarCell::Left)),
+            control_label(strip.kind(shape::ToolbarCell::Left), lang),
         );
         draw::cell(
             canvas,
             shape::toolbar_cell(shape::ToolbarCell::Right),
-            control_label(strip.kind(shape::ToolbarCell::Right)),
+            control_label(strip.kind(shape::ToolbarCell::Right), lang),
         );
     } else {
         draw::cell(
             canvas,
             shape::toolbar_box(),
-            control_label(strip.kind(shape::ToolbarCell::Right)),
+            control_label(strip.kind(shape::ToolbarCell::Right), lang),
         );
     }
 }

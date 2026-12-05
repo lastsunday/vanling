@@ -174,7 +174,7 @@ IOT_BOOT_PAGE=network bash ../../scripts/iot-xtensa.sh build --release \
 
 `[实测]` 这一版**不带构建时凭据**，所以设备停在 `setup` 一直扫；`moon run iot:flash-s3` 会重新构建产品镜像并把 `target/xtensa-esp32s3-none-elf/release/vanling` 覆盖回去。开机日志里有一行 `[INPUT] page is now Network`（每页都打，带实际页名），所以「这一版真的停在那页」不用猜。
 
-`IOT_LANG=en|zh` 走同一套 `option_env!` 与 `const fn`，落成 `const LANG`；开机日志 `[IOT] words in En` / `[IOT] words in ZhHans` 是它生效的证据。两种语言的字面量本来都在二进制里（运行期还能切换），所以只能看这行日志，grep 中文串证明不了构建期选择。
+`IOT_LANG=en|zh|zh-hant` 走同一套 `option_env!` 与 `const fn`，落成 `const LANG`；开机日志 `[IOT] words in En` / `[IOT] words in ZhHans` / `[IOT] words in ZhHant` 是它生效的证据。三种语言的字面量本来都在二进制里（运行期还能切换），所以只能看这行日志，grep 中文串证明不了构建期选择。
 
 `IOT_THEME=dark|light` 同样在构建期落成 `const THEME`，只决定开机调色板；运行期菜单里可随时切换。开机日志 `[IOT] words in En, theme Light` 是它生效的证据，非法值退回 `dark` 并打一条警告。
 

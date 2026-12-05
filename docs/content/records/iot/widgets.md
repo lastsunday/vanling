@@ -119,6 +119,12 @@ sort_by = "weight"
 - **被否的打包**：`Frame { bus, capture, network, dropped, readiness }`——五个字段没有共同概念，只因为 `run_loop` 一起用就被打包，签名不再说明它读什么。现在 `run_loop` 收七个具名参数，正好卡在 clippy 门槛内。`scan(ring, dropped)`、`hold(deadline, pause)`、`(mac, aps)` 同理不打包。
 - **不是 clump 的单个值**：`secured: bool`、`Report.station: bool`；改它要动驱动契约，收益为零。MAC newtype 也不做：`embassy-net` / `smoltcp` 已经是 `EthernetAddress([u8; 6])`。
 
+## 多语言 catalog
+
+`shared/i18n/msg.rs` 只留 `Msg` 枚举、`ALL`（`cfg(test)`）与按 `Lang` 分发；每种语言一个文件（`en.rs` / `zh_hans.rs` / `zh_hant.rs`），加语言 = 新增文件 + 一行分发 + 菜单一个 chip。`Msg::ALL` 由 `messages!` 宏从同一份清单生成，避免第二份清单漂移。
+
+仍手工拼接、不进 `Msg` 的是带参数的网路线：`AP <name>`、`PASS <psk>`、`JOINING <name>`、`<verb> "<ssid>"?`。静态前缀与动词已进 catalog，名字与引号仍按字节拼；参数化模板等需求增长再做。phase 状态码、键盘图例、`SHOW` / `HIDE`、`OPEN` 标记与 header 的 `AP` / `PSK` / `IP` / `ST ` 保持 ASCII。
+
 ## 被否的抽象
 
 - **`Control` 表 / 常驻组件注册表**：要求组件持状态、页面交出 `&mut` 分片，而现在的组件都是无状态声明 + 页面持有记录；改成注册表会把 `Ui` 生命周期、`&mut` 拆分和 8 格 painter 侧表一起翻新，收益只是省掉每页一个 `match`。安全网是每页一份显式 `tags()` 清单测试。
@@ -131,9 +137,9 @@ sort_by = "weight"
 
 | 项 | 结果 |
 | --- | --- |
-| host 测试 | `cargo test -p iot-core` 592 + 10 doc；`cargo test -p iot-app --lib --no-default-features --features host` 744，0 failed |
+| host 测试 | `cargo test -p iot-core` 592 + 10 doc；`cargo test -p iot-app --lib --no-default-features --features host` 748，0 failed |
 | 工具测试 | `cargo test -p iot-tool --no-default-features`：58 passed（`module_boundaries` 44） |
-| 黄金图 | 38 行像素与两条 `Planner` 指纹已重录；灯效两行随行宽重录 |
-| 镜像 | S3 2,019,776 / 6,291,456 B（32.10%）；C6 1,813,008 / 6,291,456 B（28.82%） |
-| S3 主栈 | 串口 `main stack 91,928 B`、`stack peak 22,840 B of 91,928 B`；第二核 `core 1 peak 2,912 B of 12,288 B` |
+| 黄金图 | 38 行像素与两条 `Planner` 指纹已重录；`menu` 两行随第五个语言 chip 重录 |
+| 镜像 | S3 2,018,224 / 6,291,456 B（32.08%）；C6 1,817,200 / 6,291,456 B（28.88%） |
+| S3 主栈 | 串口 `main stack 85,880 B`；第二核 `core 1 peak 2,912 B of 12,288 B` |
 | 烧录 | S3 与 C6 各烧一次，两边都印 `this boot is healthy`；启动页 S3 `Menu`、C6 `Headless` |

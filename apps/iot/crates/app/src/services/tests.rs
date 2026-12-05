@@ -97,8 +97,8 @@ fn fingerprint(frame: &[u8]) -> u32 {
 
 /// One line per page and debug state. Regenerate with `PAGE_GOLDEN_UPDATE=1`.
 const GOLDEN: [(&str, bool, u32); 38] = [
-    ("menu", false, 0xa7812a81),
-    ("menu", true, 0xe3a13e31),
+    ("menu", false, 0x974b4d93),
+    ("menu", true, 0xfc2e3343),
     ("input", false, 0xc18e7dc5),
     ("input", true, 0x94de64e7),
     ("attitude", false, 0xc615c1af),
@@ -214,11 +214,14 @@ fn a_language_switch_reaches_the_pixels() {
                 false,
             )
         };
-        assert_ne!(
-            render(Lang::En),
-            render(Lang::ZhHans),
-            "{page:?} reads its words from the snapshot"
-        );
+        let english = render(Lang::En);
+        for lang in Lang::ALL.iter().copied().filter(|lang| *lang != Lang::En) {
+            assert_ne!(
+                english,
+                render(lang),
+                "{page:?} reads its words from the snapshot in {lang:?}"
+            );
+        }
     }
 }
 

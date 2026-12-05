@@ -446,10 +446,10 @@ Explicitly out: `Map`, `Video`, `Lottie`/`Rive`, `Hover`, `Mouse`, `Semantics`, 
 
 Two layers: this documentation is bilingual; panel strings come from `shared::i18n`.
 
-The vocabulary is an enum with an exhaustive match, so a missing translation fails to compile:
+The vocabulary is an enum with an exhaustive match, so a missing translation fails to compile; each language is its own catalog (`i18n/en.rs` / `zh_hans.rs` / `zh_hant.rs`), and `msg.rs` keeps only the enum and the dispatch:
 
 ```rust
-pub enum Lang { ZhHans, En }
+pub enum Lang { En, ZhHans, ZhHant }
 
 pub enum Msg { CameraTitle, NoCam, /* ... */ }
 
@@ -460,14 +460,14 @@ impl Msg {
 
 | Layer | Entry | Notes |
 | --- | --- | --- |
-| Build | `IOT_LANG=en\|zh` | Same `option_env!` and parsing as `IOT_BOOT_PAGE` |
-| Runtime | `SettingsIntent::SetLang` | The `EN` / `中文` chips on `Menu`; `services::settings` writes `DeviceState.lang` |
+| Build | `IOT_LANG=en\|zh\|zh-hant` | Same `option_env!` and parsing as `IOT_BOOT_PAGE`; `zh-tw` / `zh-hk` / `zh-mo` alias Traditional |
+| Runtime | `SettingsIntent::SetLang` | The `EN` / `中文` / `繁體` chips on `Menu`; `services::settings` writes `DeviceState.lang` |
 | Snapshot | `FrameSnapshot.lang` | Pages read the snapshot only |
 | Widgets | Take `&[u8]` only | Translation happens in the page |
 
 Every page shares one repaint rule, `Repaint::Page`: it fires when the page stamp, `lang`, `theme`, `backed`, `glow`, `backlight` or the page's own record moved. A page declares `Repaint::Page` (overlay pages `PageOrOverlay`) and writes no `*_moved` of its own. A pure scroll has one entry point too: `PageSnapshot.scroll`'s `ScrollFrame` is filled once by `Services::snapshot(page)` from the shown page's host, and `settled()` zeroes every region's offset and clears `moving`; `PageDescriptor::with_scroll()` is only a switch; the two pages moved by scrolling alone (`Text` / `List`) write that declaration once through `PageDescriptor::scrolling(view)`, and `*_shift` is no longer copied per page.
 
-The default is `en`, matching the panel's current wording; `IOT_LANG=zh` builds a Chinese panel.
+The default is `en`, matching the panel's current wording; `IOT_LANG=zh` builds a Simplified Chinese panel, and `IOT_LANG=zh-hant` (or `zh-tw` / `zh-hk` / `zh-mo`) builds a Traditional one.
 
 Layout constraints:
 
