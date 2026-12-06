@@ -124,16 +124,19 @@ impl LocalPage for ExtendedBody {
             }
             None => b"-",
         };
-        Body((
-            Title(t(Msg::ExtendedTitle)),
-            Either::new(
-                w.focus,
-                (
-                    SearchField::new(w.text.as_bytes(), t(Msg::Search))
-                        .width(CONTENT_W)
-                        .tag(Action::Search.tag()),
-                    keyboard::Keyboard::new(w.text).width(CONTENT_W).z(10),
-                ),
+        Body(Either::new(
+            w.focus,
+            (
+                SearchField::new(w.text.as_bytes(), t(Msg::Search))
+                    .width(CONTENT_W)
+                    .tag(Action::Search.tag()),
+                keyboard::Keyboard::new(w.text)
+                    .width(CONTENT_W)
+                    .z(10)
+                    .docked(),
+            ),
+            (
+                Title(t(Msg::ExtendedTitle)),
                 Scroller::new(
                     snapshot.pages.scroll.first(),
                     (

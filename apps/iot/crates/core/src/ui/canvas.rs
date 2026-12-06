@@ -299,11 +299,12 @@ impl<'a> Canvas<'a> {
     }
 
     /// Overdraws one run of text at a panel coordinate, `top` being the top of the line box.
-    pub fn draw_text_at(&mut self, text: &[u8], left: usize, top: usize, metrics: Metrics) {
+    /// `left` is signed: a run sliding out of its box starts left of the frame and is clipped.
+    pub fn draw_text_at(&mut self, text: &[u8], left: isize, top: usize, metrics: Metrics) {
         let face = Face::new();
         let scale = metrics.scale();
         let baseline = top as isize + metrics.ascent() as isize;
-        let mut pen = left as isize;
+        let mut pen = left;
         for glyph in face.glyphs(text) {
             let glyph_top = baseline - (glyph.top + glyph.height as isize) * scale as isize;
             self.draw_glyph_at(
@@ -319,6 +320,11 @@ impl<'a> Canvas<'a> {
 
     /// Overdraws one run at the root size.
     pub fn draw_text(&mut self, text: &[u8], left: usize, top: usize) {
+        self.draw_text_at(text, left as isize, top, Metrics::default());
+    }
+
+    /// [`Canvas::draw_text`] with a signed pen, for a run that slides out of its box.
+    pub fn draw_text_signed(&mut self, text: &[u8], left: isize, top: usize) {
         self.draw_text_at(text, left, top, Metrics::default());
     }
 

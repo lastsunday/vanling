@@ -10,6 +10,7 @@ use iot_core::drivers::input::{
     GestureEvent, InputEvent, RawPoint, SwipeDirection, TouchContinuity,
 };
 use iot_core::ui::Layout;
+use iot_core::ui::panel::CONTENT_BOTTOM;
 
 fn op(event: GestureEvent) -> InputIntent {
     InputIntent {
@@ -195,12 +196,46 @@ fn the_keyboard_is_drawn_only_while_the_field_is_focused() {
         .find_map(|(tag, rect)| (tag == keyboard::TAG).then_some(rect))
         .expect("a focused field raises the keyboard");
     assert_eq!(keyboard_rect.h, i32::from(keyboard::H));
+    let field_rect = ui
+        .tags()
+        .find_map(|(tag, rect)| (tag == WidgetsAction::Field.tag()).then_some(rect))
+        .expect("a focused field");
+    assert_eq!(
+        field_rect.bottom(),
+        keyboard_rect.y,
+        "the field sits on the keyboard"
+    );
+    assert_eq!(keyboard_rect.bottom(), CONTENT_BOTTOM as i32);
     let tags: Vec<u16> = ui.tags().map(|(tag, _)| tag).collect();
     assert_eq!(
         tags,
         [WidgetsAction::Field.tag(), keyboard::TAG],
         "typing shows the field and the keyboard, not the gallery"
     );
+}
+
+#[test]
+fn focusing_drops_the_scroll_box_and_the_keyboard_drag_does_not_scroll() {
+    let mut page = WidgetsPage::default();
+    tap_tag(&mut page, WidgetsAction::Field.tag());
+    assert!(page.field.focused());
+    let layout = layout(&page);
+    page.remeasure(&layout);
+    assert!(page.scroll.area().id.is_none(), "the gallery is gone");
+    let before = page.scroll.area().offset;
+    let keys = layout.rect(keyboard::TAG).expect("a keyboard");
+    let (x, y) = keyboard::key_centre(keys, 5);
+    send(&mut page, op(GestureEvent::Press { id: 0, x, y }));
+    send(
+        &mut page,
+        op(GestureEvent::Drag {
+            id: 0,
+            x,
+            y: y.saturating_sub(30),
+            at_ms: 20,
+        }),
+    );
+    assert_eq!(page.scroll.area().offset, before, "no stale box to scroll");
 }
 
 #[test]
@@ -444,6 +479,47 @@ fn the_spinner_turns_only_while_its_button_is_on() {
     let stopped = page.view.spinner;
     page.tick(SPIN_MS);
     assert_eq!(page.view.spinner, stopped);
+}
+
+#[test]
+fn the_marquee_runs_until_a_tap_holds_it() {
+    let mut page = WidgetsPage::default();
+    assert!(page.view.marquee, "the gallery opens with a running line");
+    let offset = page.view.marquee_offset;
+    page.tick(MARQUEE_MS);
+    assert!(page.view.marquee_offset > offset, "the line moved");
+    tap_tag(&mut page, WidgetsAction::Marquee.tag());
+    assert!(!page.view.marquee);
+    let stopped = page.view.marquee_offset;
+    page.tick(MARQUEE_MS);
+    assert_eq!(
+        page.view.marquee_offset, stopped,
+        "a held marquee stays put"
+    );
+    tap_tag(&mut page, WidgetsAction::Marquee.tag());
+    assert!(page.view.marquee);
+    page.tick(MARQUEE_MS);
+    assert!(page.view.marquee_offset > stopped, "the line runs again");
+}
+
+#[test]
+fn the_marquee_sample_is_wider_than_its_box_in_every_language() {
+    let metrics = iot_core::ui::font::Metrics::default();
+    let box_width = usize::try_from(CONTENT_W).expect("the gallery has a positive width");
+    for &lang in Lang::ALL {
+        let width = metrics.measure(Msg::MarqueeSample.bytes(lang));
+        assert!(width > box_width, "{lang:?} fits the box at {width} px");
+    }
+}
+
+#[test]
+fn the_marquee_box_is_a_touch_target() {
+    let page = WidgetsPage::default();
+    let rect = layout(&page)
+        .rect(WidgetsAction::Marquee.tag())
+        .expect("the marquee declares its box");
+    assert_eq!(rect.w, i32::from(CONTENT_W));
+    assert_eq!(rect.h, i32::from(page::TOUCH));
 }
 
 #[test]

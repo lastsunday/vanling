@@ -197,9 +197,11 @@ impl SwipeAction<'_> {
             );
         }
         canvas.push_clip(Rect::new(rect.x, rect.y, rect.w - shift, rect.h));
+        // The row slides left by the same amount its box shrinks: the clip trims what left
+        // the box, so the tile keeps its full width and never leaves a strip unpainted.
         self.tile.draw(
             canvas,
-            Rect::new(rect.x - shift, rect.y, rect.w - shift, rect.h),
+            Rect::new(rect.x - shift, rect.y, rect.w, rect.h),
             theme,
         );
         canvas.set_color(Some(theme.muted));
@@ -211,5 +213,69 @@ impl SwipeAction<'_> {
         );
         canvas.set_color(None);
         canvas.pop_clip();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec::Vec;
+
+    const W: usize = 200;
+    const H: usize = TOUCH_MIN as usize;
+
+    fn render(reveal: i16, selected: bool) -> Vec<u8> {
+        let mut frame = [0u8; W * H * 2];
+        let mut canvas = Canvas::new(&mut frame, W, H, None);
+        SwipeAction {
+            tile: ListTile::new(b"ROW")
+                .subtitle(b"DETAIL")
+                .leading(Slot::Glyph('#'))
+                .state(if selected {
+                    State::SELECTED
+                } else {
+                    State::NONE
+                })
+                .height(TOUCH_MIN as i16),
+            action: b"DELETE",
+        }
+        .draw(
+            &mut canvas,
+            Rect::new(0, 0, W as i32, H as i32),
+            reveal,
+            &Theme::PANEL,
+        );
+        canvas.frame().to_vec()
+    }
+
+    fn pixel(frame: &[u8], x: i32, y: i32) -> u16 {
+        let at = (y as usize * W + x as usize) * 2;
+        u16::from_be_bytes([frame[at], frame[at + 1]])
+    }
+
+    /// The selected row's wash has to reach the action band: a strip narrower than the row
+    /// leaves the ground bare and reads as a black block on the panel.
+    #[test]
+    fn a_revealed_row_paints_the_strip_before_its_action() {
+        let frame = render(REVEAL_MAX, true);
+        let band = W as i32 - i32::from(REVEAL_MAX);
+        for x in 0..band {
+            assert_ne!(pixel(&frame, x, H as i32 - 2), 0, "unpainted strip at {x}");
+        }
+    }
+
+    /// The content moves with the finger instead of stopping at the box's left edge.
+    #[test]
+    fn a_revealed_row_slides_its_text_out_of_the_box() {
+        let frame = render(REVEAL_MAX, false);
+        for x in 0..W - REVEAL_MAX as usize {
+            for y in 0..H - 1 {
+                assert_eq!(
+                    pixel(&frame, x as i32, y as i32),
+                    0,
+                    "a glyph stayed at ({x}, {y})"
+                );
+            }
+        }
     }
 }

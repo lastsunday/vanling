@@ -100,6 +100,9 @@ sort_by = "weight"
 - **滚动页的行宽用 `page::CONTENT_W`，不是 `PANEL_COLUMNS - MARGIN`**：滚动区右边还有 2 px 滑轨 + 2 px gap，按面板算出的 310 宽会让右对齐的值被裁掉 4 px；灯效行用 `LABEL_W + SLIDER_W + VALUE_W + 2 * GAP == CONTENT_W` 的 `const assert!` 钉在 306。
 - **滑杆抬手别把值弹回起点**：识别器给 `Tap` 的坐标是按下点，滑过的滑杆要记「这一指已经滑过」，抬手只清 grip。
 - **`Ui::custom_state` 的 painter 每帧最多 10 个小 `Box`**（`PAINTS = 10`），超了就撞断言。
+- **提示条与跑马灯不进 `animating()` 就永远不动**：`FrameSnapshot::animating()` 只认滚动、spinner、autoplay 与 picker；`ToastHost` 的到期和 `Marquee` 的位移都靠 `tick`，页面不把 `toast.open` / `widgets.marquee` 报进去，帧循环弹出后就睡死。
+- **`Toast` 的 `bottom` 相对根内容区，不是面板整高**：根节点已经是 `CONTENT_BOTTOM`（228），再减 `FOOTER_ROWS` 会把提示抬高一整条页脚；`bottom = MARGIN` 才落在页脚上沿的留白里（实测底边 218）。
+- **自绘叶子只能收 `'static` 数据**：`paint` / `Ui::custom` 的 painter 比 widget 活得久，`Marquee` / `Sparkline` 的构造函数可泛型，但 `impl Widget` 只对 `'static` 成立；借用数据要走 `ui.text` 的声明节点，不是 painter。
 
 ## 旁值何时合法
 
@@ -133,13 +136,41 @@ sort_by = "weight"
 - **`PageSnapshot` 枚举化**：每帧只发布一页，枚举化换个名字而已，等真有第二处消费者再说。
 - **把滚动宿主搬进 `Services`**：已回退。滚动区属于页面版式，区名、`scroll` 声明与 `error` 都只写在页面 `view` 里；宿主进运行时后每页都要向 `Services` 借 `&mut Scroller`，`bind` / `publish` 各多一段生命周期，换来的只是「框架认识偏移」。
 
+## 首轮烧板后的三个回修
+
+三个现象都不是布局算错，而是「像素从哪来」：
+
+- **提示条跟着滚动跑**：滚动快路径 `scroll_blit` 搬的是整个视口矩形，`Toast` 是绝对定位的浮层、画在视口下沿，于是它的像素也被一起搬走；`scroll_damage` 只报新露出的行与滑轨，没人重画它。修法是把上一帧 `layout.rect(toast.tag)` 的矩形按位移向上扩 `|delta|` 加进 `repaint` 与 `ship`，`draw_all` 依树序把浮层和它下面的内容重画。前提是板子每帧给 `ScreenTarget.ground` 一个颜色（`bsp-esp` 先 `fill_pixels`），`Canvas::clear` 才真能把残留抹成底色；host 测试也必须给 ground，否则这条测不出来。
+- **骨架屏看着缺一半**：占位块高 `TOUCH * 2`（88 px），三条 6 px 灰条合计 24 px，下面 64 px 空着。改成条高 12 px、间距 4 px，三条正好 44 px，块高收成 `page::TOUCH`；`skeleton.rs` 的 `const` 断言把 `3 * BAR + 2 * GAP == TOUCH_MIN` 钉死。
+- **跑马灯不动**：示例文案量出来没超过 `CONTENT_W`（306 px），painter 走 `width <= rect.w` 分支直接静态画完；而且它按 UTF-8 **字节**迭代，真溢出时中文会被拆成乱码。改成 `font::Chars` 按 `char` 推进，三种语言的样本都加长到确定溢出（`the_marquee_sample_is_wider_than_its_box_in_every_language` 钉住），盒子抬到 `page::TOUCH` 并垂直居中，点按目标从 14 px 变成 44 px；默认就在走，点一下暂停。
+
+代价：跑马灯常走让 `Widgets` 页的 `animating()` 常真，而 `settled()` 只抹滚动偏移，于是这一页滚动时 `shift()` 不成立，退回整页 diff 重绘。画廊页本来就要整页重画，接受；真嫌贵再谈把位移挪出 `settled()` 比较，但那会让滚动中的跑马灯冻住。
+
+## 第二轮：滑行行与提示条
+
+- **`SwipeRow` 露出后中间一条黑**：`SwipeAction::draw` 把内容画在 `Rect::new(rect.x - shift, rect.y, rect.w - shift, rect.h)`——x 左移了 `shift`，宽度又减了 `shift`，内容只盖到 `right - 2*shift`，而动作带从 `right - shift` 开始，中间空出 `shift`（最大 72 px）。行在 `reveal > 0` 时是选中态，`ListTile` 铺了 `selection` 灰底，这块裸底就显成黑块。修法是宽度保持 `rect.w`、只左移 x，裁剪仍交给 `push_clip(rect.w - shift)`。
+- **同一处的文字不跟着走**：`ListTile` 的标题/副标题和 `Slot::Text/Mark` 用 `left.max(0)`，滑到负坐标会被钉在 x=0（左边缘留半截字）。`Canvas::draw_text_at` 的 `left` 改 `isize` 并加 `draw_text_signed`，这几处改用它，内容才能滑出盒子。
+- **Toast 配色**：Info 用 `muted` 灰纸 + 黑字、Warn 用 `accent_pressed` 深蓝纸 + 黑字，调色板里又没有绿/琥珀，四个 tone 只能借蓝和灰。改成 `surface` 纸 + `foreground` 文字，1 px 描边与动作字取 tone 色；`Theme` 补 `success` / `warning`（暗色 `5FD07A` / `F0B450`，亮色 Solarized `859900` / `B58900`）。
+
+两条像素测试钉住：选中态 `REVEAL_MAX` 时动作带左侧无纯 ground 像素；未选中时可见区无残留字形。Toast 的测试钉住四态共用 `surface` 纸且描边四色互异。
+
+## 第三轮：树、键盘、幻影滚动与换行
+
+- **树不展开**：`TREE` 是 6 行常量、`TreeDemo.open` 写死，tap 只写 `view.tree`，`TreeView` 永远按 6 行画。`RecordsSnapshot` 加 `open: u8` 位图（默认 `0b1001`），`TREE` 加 `parent`；页面按位图压紧可见行，`TreeView::count(n)` 同时收高度、命中与绘制；`on_action` 在可见索引与原始索引之间映射，分支 tap 切换并选中自己，叶子只选中。
+- **键盘最后一行被切**：聚焦分支是 `Title + field + keyboard` 顺排，8 + 24 + 1 + 44 + 1 + 176 = 254 > 220。`Keyboard` 加 `.docked()`（`absolute().left(0).bottom(0)`），`Title` 移进非聚焦分支；field 底 52 正好压住键盘顶 52，键盘底 228。
+- **聚焦后幻影滚动、画面错位**：聚焦帧不声明 `Scroller`，`remeasure_at(None)` 直接 return，留下上一帧画廊矩形；键盘上的拖动被旧区域认领，`scroll_blit` 搬错像素。`remeasure_at(None)` 现在清空 `id/rect/content/viewport` 与该槽的 `velocity/held/bar_ms`，保留 `offset`；`moving()` 跳过无名区域，避免清空后被当成越界回弹。
+- **Data 左滑后的灰带**：`SwipeRow` 在 `reveal > 0` 时被标成选中，`ListTile` 把整条可见带铺上 `selection`；第二批文字滑出后只剩灰条。去掉 `.selected(w.reveal > 0)`：选中只表示被挑选，不表示被拉开。
+- **Records 换行死区**：列表是单节点、`resolve` 对任何 Drag 都返回 `Drag`；标签侧按下没被认领，拖动却被列表吞掉，`ReorderState` 又没 holding，滚动拿不到。`ReorderableList` 改成 stack：绘制体带 `TAG`、`Percent(100)` 填满，右侧 44 px 手柄是独立绝对节点（`Slot::ReorderHandle = 601` + `role::HANDLE`）；`ReorderState` 只认 `HANDLE_TAG`，标签侧拖动落回滚动，手柄拖动靠运行时租约跟手。
+
+测试钉住：折叠后高度 6×44 → 4×44、可见行映射与叶子只选中；聚焦帧 field 底 == 键盘顶、键盘底 == 228、`area().id` 为空且键盘拖动不改 offset；`remeasure_at(None)` 清矩形保留 offset；左滑 72 px 后行左侧像素等于页面 ground；列表在屏内时标签侧拖动滚动、手柄拖动照旧换位。黄金 40 行未变（树默认两分支展开、Data 默认 `reveal = 0`）。
+
 ## 当前实测
 
 | 项 | 结果 |
 | --- | --- |
-| host 测试 | `cargo test -p iot-core` 592 + 10 doc；`cargo test -p iot-app --lib --no-default-features --features host` 748，0 failed |
+| host 测试 | `cargo test -p iot-core` 592 + 10 doc；`cargo test -p iot-app --lib --no-default-features --features host` 786，0 failed |
 | 工具测试 | `cargo test -p iot-tool --no-default-features`：58 passed（`module_boundaries` 44） |
-| 黄金图 | 38 行像素与两条 `Planner` 指纹已重录；`menu` 两行随第五个语言 chip 重录 |
-| 镜像 | S3 2,018,224 / 6,291,456 B（32.08%）；C6 1,817,200 / 6,291,456 B（28.88%） |
-| S3 主栈 | 串口 `main stack 85,880 B`；第二核 `core 1 peak 2,912 B of 12,288 B` |
+| 黄金图 | 本轮 40 行未变：树默认两分支展开、Data 默认 `reveal = 0` |
+| 镜像 | S3 2,036,864 / 6,291,456 B（32.38%）；C6 1,832,992 / 6,291,456 B（29.13%） |
+| S3 主栈 | 串口 `main stack 85,752 B`；第二核 `core 1 peak 2,912 B of 12,288 B` |
 | 烧录 | S3 与 C6 各烧一次，两边都印 `this boot is healthy`；启动页 S3 `Menu`、C6 `Headless` |

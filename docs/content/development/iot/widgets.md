@@ -7,7 +7,7 @@ weight = 80
 
 面板的组件词汇：三种形态、状态与主题、圆角、基础组件、Cell 绘制、多语言与预算。
 
-> 状态：基础组件与 37 个高级组件已落地，由 `Widgets` 基础页与 `Advanced` / `Feedback` / `Extended` / `Data` / `Planner` / `Records` 六个画廊演示；`Feed` 一个组件同时提供下拉刷新与上拉加载。可选组件只剩 `QRCode` / `Barcode` 与几类刻意不做的。
+> 状态：基础组件与 40 个高级组件已落地，由 `Widgets` 基础页与 `Advanced` / `Feedback` / `Extended` / `Data` / `Planner` / `Records` 六个画廊演示；`Feed` 一个组件同时提供下拉刷新与上拉加载。可选组件只剩 `QRCode` / `Barcode` 与几类刻意不做的。
 
 ## 三种形态
 
@@ -239,7 +239,8 @@ Flutter 到这里的映射：
 | `Button` | W | 2 | filled / outlined / text |
 | `IconButton` | W | 2 | 暂用 12 px 字模里的符号，无图标集 |
 | `Indicator` | W | 2 | 叠在子元素右上角的角标：默认圆点，`label` 时带数字 |
-| `ProgressBar` | W | 3 | 轨道 + 进度 |
+| `ProgressBar` | W | 3 | 轨道 + 进度；`percent()` 在轨道上方右对齐印百分比 |
+| `ProgressRing` | C | 0 | 32 段圆弧 + 中心读数 |
 | `Spinner` | W | 1 | `\|` `/` `-` `\` 四帧，由页面给相位 |
 | `Switch` | W | 2 | 轨道 + 滑块 |
 | `Checkbox` | W | 2~3 | 方框 + 勾 |
@@ -250,6 +251,7 @@ Flutter 到这里的映射：
 | `Tooltip` | W | 2 | 锚点 + 浮层 |
 | `Avatar` | W | 1 | 首字母或短标记，圆形底 |
 | `ListTile` | C | 0 | 列表行，四段文字 + 选中底 |
+| `Marquee` | C | 0 | 一行放不下时按字符画两份、按页面给的偏移滚动，`Clip` 裁剪；盒子本身是触摸目标 |
 | `Scrollbar` | C | 0 | 已有 `interaction::scroll` |
 | `Image` | C | 0 | 相机帧、RGB565 资源，走自绘叶子 |
 
@@ -278,13 +280,13 @@ pub enum Slot<'a> {
 | 页 | 作用 |
 | --- | --- |
 | `Menu` | 按设备 / 界面 / 灯光分组的 3 列按钮网格，列出全部页面；板子撑不起的页灰掉、点击无效；有屏时是默认启动页 |
-| `Widgets` | 基础组件画廊：五个分区（操作 / 选择 / 输入 / 显示 / 行）各一行标题，整页滚动；能切换的控件可点 |
+| `Widgets` | 基础组件画廊：五个分区（操作 / 选择 / 输入 / 显示 / 行）各一行标题，整页滚动；能切换的控件可点，末尾演示跑马灯 |
 | `Advanced` | 导航 / 组合画廊：`AppBar` / `NavigationBar` / `Tabs` / `PageIndicator` / `Pager` / `Carousel`、`Accordion` / `Segmented` / `Stepper`，整页滚动 |
 | `Planner` | 规划画廊：`MonthGrid` / `Wheel` / `Rating` / `ColorPicker` 与 `DatePicker` / `TimePicker` 两个弹窗，整页滚动；滚轮可拖可点，日期/时间按钮拉起弹窗 |
 | `Records` | 记录画廊：`TreeView` / `Timeline` / `Heatmap` / `ReorderableList`，整页滚动；拖右侧手柄换行 |
-| `Feedback` | 反馈画廊：`Banner` / `Toast` / `Skeleton` / `LoadingOverlay`，从横幅拉起 toast，占位条换成内容 |
+| `Feedback` | 反馈画廊：`Banner` / `Toast` / `Skeleton` / `LoadingOverlay`，从横幅拉起排队提示，占位条换成内容 |
 | `Extended` | 输入画廊：`SearchField` / `FilterChips` / `FormField` / `NumberField` / `Keypad`；搜索框聚焦后整页换成键盘 |
-| `Data` | 数据 / 浮层画廊：`Table` / `Chart` / `Gauge` / `SwipeAction` / `EmptyState`、`Dialog` / `PopupMenu` / `Sheet`；点行、点柱、点表盘共用页面状态 |
+| `Data` | 数据 / 浮层画廊：`Table` / `Chart` / `Gauge` / `Sparkline` / `SwipeAction` / `EmptyState` / `Card` / `Descriptions`、`Dialog` / `PopupMenu` / `Sheet`；点行、点柱、点表盘共用页面状态 |
 | `List` | `Feed` 演示：下拉刷新、上拉加载、左滑删除、空态 |
 | `Lighting` | 灯效页：范围三选一（关闭 / 本页 / 所有页）、样式三行四格（常亮 / 呼吸 / 变色 / 极光；烛光 / 脉冲 / 心跳 / 闪电；星光 / 频闪 / 警灯 / 求救）、周期 / 色相 / 最亮三个滑块，另有一行独立背光（0 即全黑）；页底说明随样式换，常亮时周期禁用。整页强制深色 |
 | `Headless` | 无屏板（C6）的落地页：没有画布，只有灯珠与按钮；单击换灯效（12 档后接关）、长按调亮度（30/50/70/90/100% 后接关，暗灯长按回到首档）、双击换颜色、三击加亮度（多击默认关闭，运行时开启才生效），开机时按住越过 splash 进配网；不进菜单，也不占 `PageId::ALL` |
@@ -293,7 +295,7 @@ pub enum Slot<'a> {
 
 `Menu` 的按钮区放进 `Scroller`：按钮 98×44、间距 6，三列正好占满内容宽。每个按钮带 `PageId::code() + 1` 的 tag；tag 与矩形由框架发布的 `Layout` 给出，点击按 `layout.at` 反查，再上报 `MenuIntent::Choose { page }`，由 `Services::apply` 转成导航。命中不重算网格常量，也不自己加滚动偏移。一次点击在线上是 `Press` 后跟 `Tap`：按钮区只在 `Drag` 才认领拖动，`Press` 只停住滑行，否则点击会被当成拖动、导航丢掉。板子不支持的页仍列出，只是 `State::DISABLED`，点击不导航。无屏的板子启动落在 `Headless`；有屏时请求 `Headless` 退回 `Input`，`DeviceState::landed_on` 用 `surface_roles` 里的 `Screen` 判。标题行高 `TOUCH_MIN`、下面留一个 `GAP` 的空白，右侧是 `EN` / `中文` / `DARK` / `LIGHT` 四个 44×44 chip（`the_settings_chips_are_touch_sized` 钉住），前两个改 `DeviceState.lang`，后两个改 `DeviceState.theme`；按钮区因此下移一整行。17 个入口按 设备 / 界面 / 灯光 分三组，每组一条分隔线加 muted 标题；组内仍是三列，合计七行，最后一组要滚动才见得到，命中仍按 `layout.at` 反查。
 
-`Widgets` 页的交互值存在页面自己（`WidgetsSnapshot`）：按钮与 chip 锁定选中、switch / checkbox / radio 切换、slider 点击与拖动、select 循环、icon button 开关 spinner、list tile 选中；`Badge` 显示 switch 状态，`ProgressBar` 跟随 slider，`Divider` 分隔五个分区。分区标题写的是动作而不是名词（`TAP TO LATCH`、`PICK OR TOGGLE`、`DRAG AND TYPE`、`LIVE STATE`、`ROW`），`LIVE STATE` 一行按顺序是 spinner、带 `Indicator` 数字角标的头像、icon button 和三个 `Badge` 变体，下面一行 `SPINNER AVATAR ICON BADGE` 点出这四个名字——光靠图形认不出哪个是哪个。徽章的字随 switch 在 `ON` / `OFF` 之间换，`Filled` / `Light` / `Outline` 是同一 `Tone` 的三种纸。输入框印 `WidgetsSnapshot::text`，只有空着时才显示 `VALUE` 当占位；列表行的副标题是 `SUBTITLE`，讲的是行的结构，不是动作。控件根节点带 `WidgetsAction::tag()`，同一个枚举给出 `ALL` / `from_tag`（枚举住在 `services/widgets`，只有这一页用），`match` 穷尽所以漏一个 handler 编译不过；`every_action_is_drawn_once` 保证每个控件恰好画一次。tag 与矩形由框架发布的 `Layout` 给出，点击直接 `layout.at`；布局跨语言与取值不变，由 `the_tags_stay_put_across_languages_and_values` 钉住。整页一次声明仍受 `the_whole_page_fits_one_declaration` 的 `MAX_NODES` / 2048 字节预算约束。
+`Widgets` 页的交互值存在页面自己（`WidgetsSnapshot`）：按钮与 chip 锁定选中、switch / checkbox / radio 切换、slider 点击与拖动、select 循环、icon button 开关 spinner、list tile 选中、跑马灯开关；`Badge` 显示 switch 状态，`ProgressBar` 跟随 slider 并在上方印百分比，末尾的 `Marquee` 默认就在走（`on_tick` 每 30 ms 推 1 px），点一下停下、再点继续，`Divider` 分隔五个分区。分区标题写的是动作而不是名词（`TAP TO LATCH`、`PICK OR TOGGLE`、`DRAG AND TYPE`、`LIVE STATE`、`ROW`），`LIVE STATE` 一行按顺序是 spinner、带 `Indicator` 数字角标的头像、icon button 和三个 `Badge` 变体，下面一行 `SPINNER AVATAR ICON BADGE` 点出这四个名字——光靠图形认不出哪个是哪个。徽章的字随 switch 在 `ON` / `OFF` 之间换，`Filled` / `Light` / `Outline` 是同一 `Tone` 的三种纸。输入框印 `WidgetsSnapshot::text`，只有空着时才显示 `VALUE` 当占位；列表行的副标题是 `SUBTITLE`，讲的是行的结构，不是动作。控件根节点带 `WidgetsAction::tag()`，同一个枚举给出 `ALL` / `from_tag`（枚举住在 `services/widgets`，只有这一页用），`match` 穷尽所以漏一个 handler 编译不过；`every_action_is_drawn_once` 保证每个控件恰好画一次。tag 与矩形由框架发布的 `Layout` 给出，点击直接 `layout.at`；布局跨语言与取值不变，由 `the_tags_stay_put_across_languages_and_values` 钉住。整页一次声明仍受 `the_whole_page_fits_one_declaration` 的 `MAX_NODES` / 2048 字节预算约束。
 
 `TextField` 聚焦后页面换成 4×4 键盘（`widgets::keyboard`，Canvas，0 节点）：`Text` 持有 24 字节、多击循环与 shift/layer 状态，`OK` 键收起键盘。键位、绘制与命中都读同一张 `CELLS` 表。四层轮转（字母 / 数字 / 符号 / 更多）合起来能打出 `0x20..=0x7E` 全部可打印 ASCII：字母层带大小写与空格，符号层放 `. , : ; ? ! - _ @ #`，更多层补齐剩下 22 个标点；层键面按下一层提示（`12` / `#` / `&` / `ab`）。
 
@@ -335,18 +337,18 @@ pub enum Slot<'a> {
 
 | 组件 | 形态 | 说明 |
 | --- | --- | --- |
-| `TreeView` | C | 24 px 行，10 px 缩进，展开箭头；`row_at` 给行，展开态由页面给 |
+| `TreeView` | C | 44 px 行，10 px 缩进，展开箭头；`count` 只画前 n 行，`row_at` 给可见行，展开位图归页面 |
 | `Timeline` | C | 40 px 行，左轨 + 圆点，时间与标题两列 |
 | `Heatmap` | C | 53×7 格（4 px 格 + 1 px 缝），档位由种子确定性推出，`cell_at` 与绘制同源 |
-| `ReorderableList` | C | 32 px 行，右侧 44×44 手柄独占拖动；换位是 `remove(old)` → `insert(clamped)`，抬手落位；顺序、提起行与落点归 `ReorderState<N>` |
+| `ReorderableList` | C | 32 px 行；绘制体与右侧 44×44 手柄是两个节点，标签侧拖动归滚动，手柄独占换行；换位是 `remove(old)` → `insert(clamped)`，抬手落位；顺序、提起行与落点归 `ReorderState<N>` |
 
 ### 反馈
 
 | 组件 | 形态 | 说明 |
 | --- | --- | --- |
 | `Banner` | W | 消息 + 动作 |
-| `Toast` | W | 单行提示，宽度由页面给 |
-| `Skeleton` | W | 灰条占位 |
+| `Toast` | W | 底部浮层提示：`surface` 纸 + `Tone` 色描边，可选动作；`ToastHost` 负责排队、计时与点按关闭 |
+| `Skeleton` | W | 三条 12 px 灰条加 4 px 间距，正好填满一个 44 px 触摸目标 |
 | `LoadingOverlay` | W | 半透明遮罩 + 文案，`on` 控制显隐 |
 
 ### 输入
@@ -366,8 +368,11 @@ pub enum Slot<'a> {
 | `Table` | C | 表头 + 四行固定格，列宽均分；行高 `LINE × 2 + 4 = 28` |
 | `Chart` | C | 柱状条，值 0~100 |
 | `Gauge` | C | 半圆表盘 + 指针 |
-| `SwipeAction` | C | 行左滑露出动作带，`REVEAL_MAX` 封顶 |
-| `EmptyState` | W | `Tone::Empty` / `Tone::Error` 两态的标题 + 提示 |
+| `SwipeAction` | C | 行左滑露出动作带，内容随位移滑出盒子，`REVEAL_MAX` 封顶；选中态只表示被挑选，页面不应把 `reveal` 映射成 `selected` |
+| `Sparkline` | C | 折线走势 + 基线 + 末点；值按 `min`/`max` 归一 |
+| `Card` | W | 抬起的面：surface 纸、一圈边、可选标题 |
+| `Descriptions` | W | 固定 N 行键值，左标签右读数 |
+| `EmptyState` | W | `Tone::{Empty, Error, Success, Warning}` 四态的标题 + 提示 + 可选动作 |
 
 ### 浮层
 
@@ -378,7 +383,7 @@ pub enum Slot<'a> {
 | `Sheet` | C | 不透明遮罩 + 贴边抽屉（`Edge::Bottom` / `Edge::Left`），`row_at` 分行，演示用底部 |
 | `Picker`（弹窗框） | C | scrim + 居中卡片 + 标题 + body + Cancel/OK；卡片 `min(rect − 2×8, 360×480)`，动作带 32~44，`action_at` 分确定 / 取消 / 点遮罩；scrim 只铺卡片四周的条带与四个角，卡片 body 重绘不产生混合。`Dialog` 还持有 open、年/月/日滚轮、月格与时/分/秒，`hit` 分 OK / Cancel / 上/下月 / 日格，`column_at` / `step` / `end` 自己管滚轮手势，页面只传 overlay 矩形与语言 |
 
-所有可点控件都报 tag：Widget 用 `Style::tag`，Canvas 叶子（Dialog、Keypad、Table、Chart、Gauge、SwipeAction）在声明时给节点本身带 tag；示例页的 `claim`/`handle_event` 消费自己的采样后回 `None`；只有 Menu / Lighting 这类产品页回 `BusinessIntent::{Menu,Lighting}`，跨页动作才进分派表。tag 与“坐标 → `(tag, value)`”的算法都归组件：`table::{TAG,row_at}`、`chart::{TAG,column_at}`、`gauge::TAG`、`heatmap::{TAG,cell_at}`、`pager::{TAG,CARD,page_at}`、`carousel::{TAG,CARD}`、`reorderable_list::{TAG,handle_at}`、`keypad::TAG` 各自导出常量与命中函数，页面不再为每个族写一个 `Action` 变体，也不再做 `tag - 基数` 的反解。浮层项（菜单三行、抽屉两行）不是声明节点，`popup_menu::tap` / `sheet::tap` / `dialog::tap` 用同一套几何给出 `(tag, value)`；页面只把结果落到自己的记录上。
+所有可点控件都报 tag：Widget 用 `Style::tag`，Canvas 叶子（Dialog、Keypad、Table、Chart、Gauge、SwipeAction）在声明时给节点本身带 tag；示例页的 `claim`/`handle_event` 消费自己的采样后回 `None`；只有 Menu / Lighting 这类产品页回 `BusinessIntent::{Menu,Lighting}`，跨页动作才进分派表。tag 与“坐标 → `(tag, value)`”的算法都归组件：`table::{TAG,row_at}`、`chart::{TAG,column_at}`、`gauge::TAG`、`heatmap::{TAG,cell_at}`、`pager::{TAG,CARD,page_at}`、`carousel::{TAG,CARD}`、`reorderable_list::{TAG,HANDLE_TAG,handle_at}`、`keypad::TAG` 各自导出常量与命中函数，页面不再为每个族写一个 `Action` 变体，也不再做 `tag - 基数` 的反解。浮层项（菜单三行、抽屉两行）不是声明节点，`popup_menu::tap` / `sheet::tap` / `dialog::tap` 用同一套几何给出 `(tag, value)`；页面只把结果落到自己的记录上。
 
 `Data` 的 Dialog、PopupMenu、Sheet 都是声明在 `Scaffold` 之后的根节点：`absolute`、`320 × 228`，各占一个自绘叶子、常驻声明、按开合绘制，盖住标题与整页内容，所以既不随列表滚走，也不靠半透明遮罩透出底下的控件。菜单锚在触发按钮下边缘（快照里发布 `menu_anchor`，绘制时夹在内容区内），抽屉从内容区底边升起；浮层打开时 `claim` 先收 Tap，点项选中并关闭，点遮罩或外部关闭。
 
@@ -525,7 +530,7 @@ tag 编号分两处：页面自己的控件用 fieldless `#[repr(u16)] enum Acti
 - 滚轮：`GestureIntent::{Wheel, WheelEnd}` 不带轮组编号，带 `rect`（本帧的轮子盒子）；只由 Planner 的 `claim` 消费，直接交给 `picker::Dialog` 或页面的 `wheel::Wheel`，不进业务层。
 - Cell：页面 `shape` 常量算矩形，和绘制共用。
 - `NodeId` 只在一次声明内有效，不跨帧保存；要稳定标识用 `tag`。
-- 浮层用 `absolute` 子节点声明；flex / wrap / scroll 的盒子都会摆它的出流子节点，根节点上只挂一个 `absolute` 也能量到尺寸。Toast 之类仍放在 `stack` 里，可见性由页面决定。
+- 浮层用 `absolute` 子节点声明；flex / wrap / scroll 的盒子都会摆它的出流子节点，根节点上只挂一个 `absolute` 也能量到尺寸。`Toast` 是根部兄弟节点：`bottom` + `z_index` 压在页面上，关闭时页面不声明它；其余浮层仍放在 `stack` 里，可见性由页面决定。
 - 组件不认 `InputEvent`；`on_input` 把 `InputIntent` 翻成页面自己的动词（示例页）或产品意图（Menu / Lighting）。
 - 按住状态是页面自己的 latch（滑块记在页面快照的 `pressed`），每次手势收尾（`Release`、抬手、按住没变成滑动）都要清零：latch 留着时 2 px 的位移就会被判成拖拽，下一次点按永远变不成 `Tap`。
 

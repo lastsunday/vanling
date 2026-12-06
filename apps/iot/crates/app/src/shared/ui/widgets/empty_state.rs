@@ -1,5 +1,6 @@
 //! What a box says when it has nothing to show, or the load failed.
 
+use iot_core::ui::panel::TOUCH_MIN;
 use iot_core::ui::{NodeId, Style, TextAlign, Ui, Widget};
 
 use crate::shared::ui::foundation::theme::Theme;
@@ -9,6 +10,8 @@ pub enum Tone {
     #[default]
     Empty,
     Error,
+    Success,
+    Warning,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -16,6 +19,7 @@ pub struct EmptyState<'a> {
     title: &'a [u8],
     hint: &'a [u8],
     tone: Tone,
+    action: Option<(&'a [u8], u16)>,
     width: i16,
     tag: u16,
     theme: Option<&'a Theme>,
@@ -27,6 +31,7 @@ impl<'a> EmptyState<'a> {
             title,
             hint,
             tone: Tone::Empty,
+            action: None,
             width: 0,
             tag: 0,
             theme: None,
@@ -35,6 +40,11 @@ impl<'a> EmptyState<'a> {
 
     pub const fn tone(mut self, tone: Tone) -> Self {
         self.tone = tone;
+        self
+    }
+
+    pub const fn action(mut self, label: &'a [u8], tag: u16) -> Self {
+        self.action = Some((label, tag));
         self
     }
 
@@ -57,20 +67,29 @@ impl<'a> EmptyState<'a> {
 impl Widget for EmptyState<'_> {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
         let theme = self.theme.unwrap_or_else(|| Theme::of(ui.screen().theme));
-        let paper = if self.tone == Tone::Error {
-            ui.color(theme.danger)
-        } else {
-            ui.color(theme.muted)
+        let mark: &[u8] = match self.tone {
+            Tone::Empty => b"[]",
+            Tone::Error => b"!!",
+            Tone::Success => b"OK",
+            Tone::Warning => b"!?",
         };
+        let paper = match self.tone {
+            Tone::Empty => theme.muted,
+            Tone::Error => theme.danger,
+            Tone::Success => theme.accent,
+            Tone::Warning => theme.accent_pressed,
+        };
+        let paper = ui.color(paper);
         let fg = ui.color(theme.foreground);
         let muted = ui.color(theme.muted);
+        let accent = ui.color(theme.accent);
         let mut style = Style::new().gap(2).center().tag(self.tag);
         if self.width > 0 {
             style = style.width(self.width);
         }
         ui.column(style, |ui| {
             ui.text(
-                b"[]",
+                mark,
                 Style::new()
                     .nowrap()
                     .color(paper)
@@ -90,6 +109,18 @@ impl Widget for EmptyState<'_> {
                     .color(muted)
                     .text_align(TextAlign::Center),
             );
+            if let Some((label, tag)) = self.action {
+                ui.text(
+                    label,
+                    Style::new()
+                        .height(TOUCH_MIN as i16)
+                        .center()
+                        .nowrap()
+                        .color(accent)
+                        .text_align(TextAlign::Center)
+                        .tag(tag),
+                );
+            }
         })
     }
 }

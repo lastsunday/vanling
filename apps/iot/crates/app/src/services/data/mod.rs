@@ -16,8 +16,8 @@ use crate::shared::ui::foundation::theme::ButtonKind;
 use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::interaction::overlay;
 use crate::shared::ui::widgets::{
-    Button, Chart, Dialog, EmptyState, EmptyTone, Gauge, PopupMenu, Reveal, Sheet, SwipeRow, Table,
-    chart, dialog, gauge, popup_menu, sheet, table,
+    Button, Card, Chart, Descriptions, Dialog, EmptyState, EmptyTone, Gauge, PopupMenu, Reveal,
+    Sheet, Sparkline, SwipeRow, Table, chart, dialog, gauge, popup_menu, sheet, table,
 };
 
 use super::{LocalPage, Service};
@@ -28,6 +28,7 @@ use super::{LocalPage, Service};
 enum Action {
     Swipe = 1,
     Empty,
+    Retry,
     DialogOpen,
     MenuOpen,
     SheetOpen,
@@ -43,6 +44,7 @@ impl Tag for Action {
     const ALL: &'static [Self] = &[
         Self::Swipe,
         Self::Empty,
+        Self::Retry,
         Self::DialogOpen,
         Self::MenuOpen,
         Self::SheetOpen,
@@ -153,7 +155,15 @@ impl DataBody {
     fn tap_action(&mut self, action: Action) {
         match action {
             Action::Swipe => self.reveal.toggle(),
-            Action::Empty => self.view.empty_error = !self.view.empty_error,
+            Action::Empty => {
+                self.view.empty = match self.view.empty {
+                    EmptyTone::Empty => EmptyTone::Error,
+                    EmptyTone::Error => EmptyTone::Success,
+                    EmptyTone::Success => EmptyTone::Warning,
+                    EmptyTone::Warning => EmptyTone::Empty,
+                };
+            }
+            Action::Retry => self.view.empty = EmptyTone::Empty,
             // The trigger and dismiss tags belong to the overlay states.
             Action::DialogOpen | Action::MenuOpen | Action::SheetOpen | Action::Dismiss => {}
             // The card tags are hit targets only: `fresh` turns the point into an item.
@@ -199,22 +209,30 @@ impl LocalPage for DataBody {
                     Chart::new(&BARS).selected(w.bar).width(CONTENT_W),
                     Caption::new(t(Msg::CapGauge)),
                     Gauge::new(w.gauge).width(CONTENT_W),
+                    Caption::new(t(Msg::CapSparkline)),
+                    Sparkline::new(&BARS).width(CONTENT_W),
                     Caption::new(t(Msg::CapSwipe)),
                     SwipeRow::new(t(Msg::Row), t(Msg::Detail), '#')
-                        .selected(w.reveal > 0)
                         .reveal(w.reveal)
                         .action(t(Msg::Delete))
                         .width(CONTENT_W)
                         .tag(Action::Swipe.tag()),
                     Caption::new(t(Msg::CapEmpty)),
                     EmptyState::new(t(Msg::Empty), t(Msg::TapRetry))
-                        .tone(if w.empty_error {
-                            EmptyTone::Error
-                        } else {
-                            EmptyTone::Empty
-                        })
+                        .tone(w.empty)
+                        .action(t(Msg::Ok), Action::Retry.tag())
                         .width(CONTENT_W)
                         .tag(Action::Empty.tag()),
+                    Caption::new(t(Msg::CapCard)),
+                    Card::new(
+                        t(Msg::Details),
+                        Descriptions::new([
+                            (t(Msg::Name), b"VANLING"),
+                            (t(Msg::Mail), b"PANEL"),
+                            (t(Msg::Date), b"12-06"),
+                        ]),
+                    )
+                    .width(CONTENT_W),
                     Section::new(t(Msg::SectionOverlay)),
                     Caption::new(t(Msg::CapDialog)),
                     Button::new(t(Msg::Dialog))

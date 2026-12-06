@@ -150,6 +150,12 @@ pub(super) const fn text(msg: Msg) -> &'static str {
         Msg::CapToast => "TOAST / TAP TO RAISE",
         Msg::CapSkeleton => "SKELETON / TAP TO SWAP",
         Msg::CapOverlay => "BUSY OVERLAY / TAP TO HIDE",
+        Msg::CapMarquee => "MARQUEE / TAP TO PAUSE",
+        Msg::MarqueeSample => {
+            "A LINE THAT DOES NOT FIT KEEPS MOVING SO THE WHOLE SENTENCE CAN BE READ"
+        }
+        Msg::CapSparkline => "SPARKLINE",
+        Msg::CapCard => "CARD / DESCRIPTIONS",
         Msg::CapSearch => "SEARCH / TAP TO TYPE",
         Msg::CapChips => "FILTER CHIPS / TAP A CHIP",
         Msg::CapForm => "FORM FIELD / TAP TO VALIDATE",

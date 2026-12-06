@@ -23,11 +23,11 @@ const TREE_ROWS: usize = 6;
 const ENTRY_ROWS: usize = 4;
 const LIST_ROWS: usize = 5;
 
-/// One sample tree row: the shape the tree draws and the word it names.
+/// One sample tree row: the shape the tree draws, its branch and the word it names.
 #[derive(Clone, Copy)]
 struct TreeDemo {
     depth: u8,
-    open: bool,
+    parent: Option<u8>,
     leaf: bool,
     label: Msg,
 }
@@ -35,41 +35,95 @@ struct TreeDemo {
 const TREE: [TreeDemo; TREE_ROWS] = [
     TreeDemo {
         depth: 0,
-        open: true,
+        parent: None,
         leaf: false,
         label: Msg::Name,
     },
     TreeDemo {
         depth: 1,
-        open: false,
+        parent: Some(0),
         leaf: true,
         label: Msg::Mail,
     },
     TreeDemo {
         depth: 1,
-        open: false,
+        parent: Some(0),
         leaf: true,
         label: Msg::Save,
     },
     TreeDemo {
         depth: 0,
-        open: true,
+        parent: None,
         leaf: false,
         label: Msg::Details,
     },
     TreeDemo {
         depth: 1,
-        open: false,
+        parent: Some(3),
         leaf: true,
         label: Msg::Value,
     },
     TreeDemo {
         depth: 1,
-        open: false,
+        parent: Some(3),
         leaf: true,
         label: Msg::BodyCopy,
     },
 ];
+
+const fn open_at(open: u8, index: usize) -> bool {
+    (open >> index) & 1 != 0
+}
+
+/// A row shows when every ancestor branch is open; the sample tree is one level deep.
+const fn shown(open: u8, index: usize) -> bool {
+    match TREE[index].parent {
+        None => true,
+        Some(parent) => open_at(open, parent as usize),
+    }
+}
+
+const fn visible_count(open: u8) -> usize {
+    let mut count = 0;
+    let mut index = 0;
+    while index < TREE_ROWS {
+        if shown(open, index) {
+            count += 1;
+        }
+        index += 1;
+    }
+    count
+}
+
+const fn original_of(open: u8, visible: usize) -> Option<usize> {
+    let mut seen = 0;
+    let mut index = 0;
+    while index < TREE_ROWS {
+        if shown(open, index) {
+            if seen == visible {
+                return Some(index);
+            }
+            seen += 1;
+        }
+        index += 1;
+    }
+    None
+}
+
+const fn visible_of(open: u8, original: usize) -> Option<usize> {
+    if !shown(open, original) {
+        return None;
+    }
+    let mut seen = 0;
+    let mut index = 0;
+    while index < original {
+        if shown(open, index) {
+            seen += 1;
+        }
+        index += 1;
+    }
+    Some(seen)
+}
 
 /// One sample timeline entry: the time it prints and the word beside it.
 #[derive(Clone, Copy)]
@@ -127,8 +181,13 @@ impl LocalPage for RecordsBody {
 
     fn on_action(&mut self, tag: u16, value: u16, _state: &DeviceState) -> Option<BusinessIntent> {
         match tag {
-            tree_view::TAG if usize::from(value) < TREE_ROWS => {
-                self.view.tree = Some(value as u8);
+            tree_view::TAG if usize::from(value) < visible_count(self.view.open) => {
+                if let Some(index) = original_of(self.view.open, usize::from(value)) {
+                    if !TREE[index].leaf {
+                        self.view.open ^= 1u8 << index;
+                    }
+                    self.view.tree = Some(index as u8);
+                }
             }
             timeline::TAG if usize::from(value) < ENTRY_ROWS => {
                 self.view.entry = Some(value as u8);
@@ -148,15 +207,30 @@ impl LocalPage for RecordsBody {
         let w = snapshot.pages.records;
         let lang = snapshot.lang;
         let t = move |msg: Msg| msg.bytes(lang);
-        let rows: [TreeRow<'_>; TREE_ROWS] = core::array::from_fn(|index| {
-            let demo = TREE[index];
-            TreeRow {
+        let mut rows = [TreeRow {
+            depth: 0,
+            label: b"",
+            open: false,
+            leaf: true,
+        }; TREE_ROWS];
+        let mut slot = 0;
+        for (index, demo) in TREE.iter().enumerate() {
+            if !shown(w.open, index) {
+                continue;
+            }
+            rows[slot] = TreeRow {
                 depth: demo.depth,
                 label: t(demo.label),
-                open: demo.open,
+                open: !demo.leaf && open_at(w.open, index),
                 leaf: demo.leaf,
-            }
-        });
+            };
+            slot += 1;
+        }
+        let visible = visible_count(w.open);
+        let selected = w
+            .tree
+            .and_then(|tree| visible_of(w.open, usize::from(tree)))
+            .and_then(|row| u8::try_from(row).ok());
         let entries: [TimelineEntry<'_>; ENTRY_ROWS] = core::array::from_fn(|index| {
             let demo = ENTRIES[index];
             TimelineEntry {
@@ -177,7 +251,10 @@ impl LocalPage for RecordsBody {
             snapshot.pages.scroll.first(),
             (
                 Caption::new(t(Msg::CapTree)),
-                TreeView::new(rows).selected(w.tree).width(CONTENT_W),
+                TreeView::new(rows)
+                    .count(visible)
+                    .selected(selected)
+                    .width(CONTENT_W),
                 Caption::new(t(Msg::CapTimeline)),
                 Timeline::new(entries).width(CONTENT_W),
                 Caption::new(t(Msg::CapHeatmap)),

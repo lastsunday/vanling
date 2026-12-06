@@ -2,7 +2,7 @@
 //! drawn raised, and a rule marks where it will land.
 
 use iot_core::drivers::input::GestureEvent;
-use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
+use iot_core::ui::{Canvas, Hit, Length, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
 use crate::shared::ui::foundation::role;
@@ -62,6 +62,9 @@ pub const PAD: i16 = 6;
 /// The list's slot in the laid-out declaration.
 pub const TAG: u16 = Slot::ReorderableList as u16;
 
+/// The handle's own slot: a drag only reaches the list when the finger landed here.
+pub const HANDLE_TAG: u16 = Slot::ReorderHandle as u16;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Row<'a> {
     pub label: &'a [u8],
@@ -104,15 +107,28 @@ impl<'a, const N: usize> ReorderableList<'a, N> {
 
 impl<const N: usize> Widget for ReorderableList<'static, N> {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
-        let mut style = Style::new()
-            .height(height(N))
-            .tag(TAG)
-            .interact(role::HANDLE, N as u16, 0);
+        let mut outer = Style::new().height(height(N));
         if self.width > 0 {
-            style = style.width(self.width);
+            outer = outer.width(self.width);
         }
-        paint(ui, style, move |canvas, rect, theme| {
-            self.draw(canvas, rect, theme);
+        ui.stack(outer, |ui| {
+            let rows = Style::new()
+                .height(height(N))
+                .width_len(Length::pct(100))
+                .tag(TAG);
+            paint(ui, rows, move |canvas, rect, theme| {
+                self.draw(canvas, rect, theme);
+            });
+            ui.node(
+                Style::new()
+                    .absolute()
+                    .top(0)
+                    .right(0)
+                    .width(HANDLE)
+                    .height(height(N))
+                    .tag(HANDLE_TAG)
+                    .interact(role::HANDLE, N as u16, 0),
+            );
         })
     }
 }
@@ -217,7 +233,7 @@ impl<const N: usize> Controller for ReorderState<N> {
                 value,
                 rect,
                 ..
-            } if tag == TAG => {
+            } if tag == HANDLE_TAG => {
                 let row = u8::try_from(value)
                     .unwrap_or(0)
                     .min(N.saturating_sub(1) as u8);
@@ -318,5 +334,27 @@ mod tests {
     fn five_rows_fit_the_page() {
         assert_eq!(height(5), 160);
         assert!(i32::from(HANDLE) >= 44);
+    }
+
+    #[test]
+    fn the_handle_is_its_own_box_at_the_right_edge() {
+        let mut ui = crate::shared::surface::headless();
+        ui.add(
+            ReorderableList::new(
+                [Row {
+                    label: b"A",
+                    detail: b"a",
+                }; 3],
+            )
+            .width(300),
+        );
+        crate::shared::surface::finish(&mut ui);
+        let layout = ui.geometry();
+        let list = layout.rect(TAG).expect("a list");
+        let handle = layout.rect(HANDLE_TAG).expect("a handle");
+        assert_eq!(list.w, 300);
+        assert_eq!(handle.w, i32::from(HANDLE));
+        assert_eq!(handle.right(), list.right());
+        assert_eq!((handle.y, handle.h), (list.y, list.h));
     }
 }

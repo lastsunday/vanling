@@ -86,8 +86,31 @@ impl ScreenPainter for AppPainter {
             Source::Full
         } else if let Some(shift) = self.shift(frame) {
             scroll_blit(target.frame, target.width, &shift);
-            let (repaint, mut rows) =
+            let (mut repaint, mut rows) =
                 scroll_damage(&shift, target.width as u16, target.height as u16);
+            // The toast is an overlay over the box, so the blit carried its pixels along with
+            // the content: the band it left behind and the box itself are painted again.
+            if frame.pages.toast.open
+                && let Some(toast) = self.layout.rect(frame.pages.toast.tag)
+            {
+                let reach = shift
+                    .shifts()
+                    .iter()
+                    .map(|delta| i32::from(delta.unsigned_abs()))
+                    .max()
+                    .unwrap_or(0);
+                for damage in [&mut repaint, &mut rows] {
+                    add_damage(
+                        damage,
+                        toast.x,
+                        toast.y - reach,
+                        toast.w,
+                        toast.h + reach,
+                        target.width as u16,
+                        target.height as u16,
+                    );
+                }
+            }
             // The badge sits below every scroll box, so the blit leaves it intact; it is still
             // damage so its fps reading keeps moving while the page scrolls.
             if self.overlay {
@@ -788,6 +811,90 @@ mod tests {
             }
         }
         assert!(partial > 20, "the path under test never scrolled partially");
+    }
+
+    /// The Feedback page's dismiss tag, the one its notice box answers.
+    const TOAST: u16 = 4000;
+
+    /// The Feedback page with its notice up and, when given, its real box at `offset`.
+    fn toast_frame(offset: i16, box_rect: Option<Rect>) -> FrameSnapshot {
+        let mut pages = PageSnapshot {
+            toast: crate::shared::snapshot::ToastSnapshot {
+                open: true,
+                text: b"SAVED",
+                tone: crate::shared::ui::widgets::ToastTone::Success,
+                tag: TOAST,
+                ..crate::shared::snapshot::ToastSnapshot::default()
+            },
+            ..PageSnapshot::default()
+        };
+        if let Some(rect) = box_rect {
+            pages.scroll = ScrollFrame::new(
+                &[ScrollAreaViewData {
+                    rect,
+                    offset,
+                    ..ScrollAreaViewData::default()
+                }],
+                true,
+            );
+        }
+        FrameSnapshot {
+            page: PageId::Feedback,
+            pages,
+            ..FrameSnapshot::default()
+        }
+    }
+
+    #[test]
+    fn a_scroll_repaints_the_toast_the_blit_carried_along() {
+        let layout = crate::services::layout_of(
+            &crate::services::feedback::FeedbackPage::default(),
+            PageId::Feedback,
+        );
+        let area = layout
+            .scroll(crate::shared::page::AREA)
+            .expect("the page's box")
+            .rect;
+        let mut painter = AppPainter::new(false);
+        let mut scrolled = vec![0u8; WIDTH * HEIGHT * 2];
+        let ground = Some(Rgb(0, 0, 0));
+        let paint = |painter: &mut AppPainter, frame: &mut Vec<u8>, snapshot: &FrameSnapshot| {
+            painter.paint(
+                ScreenTarget {
+                    frame,
+                    width: WIDTH,
+                    height: HEIGHT,
+                    ground,
+                },
+                context(),
+                snapshot,
+            );
+        };
+        paint(&mut painter, &mut scrolled, &toast_frame(0, Some(area)));
+        assert!(
+            painter.keeps_frame(&toast_frame(6, Some(area))),
+            "only the box moved"
+        );
+        paint(&mut painter, &mut scrolled, &toast_frame(6, Some(area)));
+
+        // A painter with no frame to move draws the same picture from scratch.
+        let mut reference = vec![0u8; WIDTH * HEIGHT * 2];
+        let mut fresh = AppPainter::new(false);
+        paint(&mut fresh, &mut reference, &toast_frame(6, Some(area)));
+        if scrolled != reference {
+            let at = (0..WIDTH * HEIGHT)
+                .find(|&pixel| {
+                    scrolled[pixel * 2..pixel * 2 + 2] != reference[pixel * 2..pixel * 2 + 2]
+                })
+                .expect("the buffers differ");
+            panic!(
+                "first ghost at ({}, {}): {:?} vs {:?}",
+                at % WIDTH,
+                at / WIDTH,
+                &scrolled[at * 2..at * 2 + 2],
+                &reference[at * 2..at * 2 + 2]
+            );
+        }
     }
 
     #[test]

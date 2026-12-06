@@ -23,6 +23,7 @@ pub enum Slot {
     Picker = 190,
     Heatmap = 200,
     ReorderableList = 600,
+    ReorderHandle = 601,
     Keyboard = 900,
 }
 

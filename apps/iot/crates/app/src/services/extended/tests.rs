@@ -7,6 +7,7 @@ use crate::shared::ui::interaction::scroll::LINE_PX as SCROLL_LINE;
 use alloc::vec::Vec;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::Layout;
+use iot_core::ui::panel::CONTENT_BOTTOM;
 
 fn layout(page: &ExtendedPage) -> Layout {
     crate::services::testkit::layout(page, PageId::Extended)
@@ -34,6 +35,36 @@ fn the_focused_field_leaves_room_for_its_keyboard() {
         [Action::Search.tag(), keyboard::TAG],
         "typing shows the field and the keyboard, not the gallery"
     );
+    let layout = ui.geometry();
+    let field = layout.rect(Action::Search.tag()).expect("a field");
+    let keys = layout.rect(keyboard::TAG).expect("a keyboard");
+    assert_eq!(field.bottom(), keys.y, "the field sits on the keyboard");
+    assert_eq!(keys.h, i32::from(keyboard::H));
+    assert_eq!(keys.bottom(), CONTENT_BOTTOM as i32);
+}
+
+#[test]
+fn focusing_drops_the_scroll_box_and_the_keyboard_drag_does_not_scroll() {
+    let mut page = ExtendedPage::default();
+    tap(&mut page, Action::Search.tag());
+    assert!(page.field.focused());
+    let layout = layout(&page);
+    page.remeasure(&layout);
+    assert!(page.scroll.area().id.is_none(), "the gallery is gone");
+    let keys = layout.rect(keyboard::TAG).expect("a keyboard");
+    let x = u16::try_from(keys.x + keys.w / 2).unwrap();
+    let y = u16::try_from(keys.y + keys.h / 2).unwrap();
+    send(&mut page, GestureEvent::Press { id: 0, x, y });
+    send(
+        &mut page,
+        GestureEvent::Drag {
+            id: 0,
+            x,
+            y: y - 30,
+            at_ms: 20,
+        },
+    );
+    assert_eq!(page.scroll.area().offset, 0, "no stale box to scroll");
 }
 
 #[test]

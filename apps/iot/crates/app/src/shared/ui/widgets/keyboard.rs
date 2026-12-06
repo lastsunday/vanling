@@ -35,6 +35,7 @@ pub struct Keyboard<const N: usize> {
     text: Text<N>,
     width: i16,
     z: u8,
+    docked: bool,
 }
 
 impl<const N: usize> Keyboard<N> {
@@ -43,6 +44,7 @@ impl<const N: usize> Keyboard<N> {
             text,
             width: 0,
             z: 0,
+            docked: false,
         }
     }
 
@@ -55,6 +57,12 @@ impl<const N: usize> Keyboard<N> {
         self.z = z;
         self
     }
+
+    /// Pins the grid to the bottom of its parent instead of leaving it in the flow.
+    pub const fn docked(mut self) -> Self {
+        self.docked = true;
+        self
+    }
 }
 
 impl Widget for Keyboard<FIELD_BYTES> {
@@ -64,6 +72,9 @@ impl Widget for Keyboard<FIELD_BYTES> {
             .tag(TAG)
             .interact(role::KEYBOARD, self.text.layer().code(), 0)
             .z_index(self.z);
+        if self.docked {
+            style = style.absolute().left(0).bottom(0);
+        }
         if self.width > 0 {
             style = style.width(self.width);
         }

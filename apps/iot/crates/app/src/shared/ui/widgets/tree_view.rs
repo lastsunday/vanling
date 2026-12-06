@@ -31,6 +31,7 @@ pub struct Row<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct TreeView<'a, const N: usize> {
     rows: [Row<'a>; N],
+    count: usize,
     selected: Option<u8>,
     width: i16,
 }
@@ -39,9 +40,16 @@ impl<'a, const N: usize> TreeView<'a, N> {
     pub const fn new(rows: [Row<'a>; N]) -> Self {
         Self {
             rows,
+            count: N,
             selected: None,
             width: 0,
         }
+    }
+
+    /// Only the first `count` rows are visible; the page compacts a collapsed tree.
+    pub const fn count(mut self, count: usize) -> Self {
+        self.count = if count < N { count } else { N };
+        self
     }
 
     pub const fn selected(mut self, row: Option<u8>) -> Self {
@@ -57,10 +65,11 @@ impl<'a, const N: usize> TreeView<'a, N> {
 
 impl<const N: usize> Widget for TreeView<'static, N> {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
-        let mut style = Style::new()
-            .height(height(N))
-            .tag(TAG)
-            .interact(role::TREE, N as u16, 0);
+        let mut style = Style::new().height(height(self.count)).tag(TAG).interact(
+            role::TREE,
+            self.count as u16,
+            0,
+        );
         if self.width > 0 {
             style = style.width(self.width);
         }
@@ -99,7 +108,7 @@ pub fn row_at(rect: Rect, count: usize, x: i32, y: i32) -> Option<u8> {
 impl<const N: usize> TreeView<'_, N> {
     pub fn draw(&self, canvas: &mut Canvas<'_>, rect: Rect, theme: &Theme) {
         let pitch = i32::from(ROW_H);
-        for (index, row) in self.rows.iter().enumerate() {
+        for (index, row) in self.rows[..self.count].iter().enumerate() {
             let top = rect.y + index as i32 * pitch;
             if top + pitch > rect.bottom() {
                 break;
@@ -175,5 +184,22 @@ mod tests {
     fn six_rows_fit_the_page() {
         assert_eq!(height(6), 6 * iot_core::ui::panel::TOUCH_MIN as i16);
         assert!(height(6) <= 306);
+    }
+
+    #[test]
+    fn count_limits_the_rows_the_tree_takes() {
+        let rows = [Row {
+            depth: 0,
+            label: b"A",
+            open: true,
+            leaf: false,
+        }; 6];
+        let mut ui = crate::shared::surface::headless();
+        ui.add(TreeView::new(rows).count(2));
+        crate::shared::surface::finish(&mut ui);
+        let rect = ui.geometry().rect(TAG).expect("a tree");
+        assert_eq!(rect.h, 2 * i32::from(ROW_H));
+        let last = rect.y + 2 * i32::from(ROW_H) + 2;
+        assert_eq!(row_at(rect, 2, rect.x + 4, last), None);
     }
 }

@@ -10,8 +10,9 @@ use crate::shared::ui::widgets::REVEAL_MAX;
 use crate::shared::ui::widgets::SheetEdge;
 use alloc::vec::Vec;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
+use iot_core::light::rgb565;
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
-use iot_core::ui::{Layout, Rect};
+use iot_core::ui::{Layout, PX, Rect};
 
 fn layout(page: &DataPage) -> Layout {
     crate::services::testkit::layout(page, PageId::Data)
@@ -40,6 +41,7 @@ fn every_declared_control_is_drawn_once() {
         gauge::TAG,
         Action::Swipe.tag(),
         Action::Empty.tag(),
+        Action::Retry.tag(),
         Action::DialogOpen.tag(),
         Action::MenuOpen.tag(),
         Action::SheetOpen.tag(),
@@ -253,6 +255,40 @@ fn a_horizontal_slide_unveils_the_row_and_lets_it_snap_back() {
 }
 
 #[test]
+fn an_unveiled_row_keeps_the_page_ground_behind_it() {
+    let mut page = DataPage::default();
+    page.reveal.drag(Some(Action::Swipe.tag()), REVEAL_MAX);
+    let rect = layout(&page)
+        .rect(Action::Swipe.tag())
+        .expect("a swipe row");
+    let snapshot = FrameSnapshot {
+        page: PageId::Data,
+        pages: PageSnapshot {
+            data: page.snapshot(),
+            ..PageSnapshot::default()
+        },
+        ..FrameSnapshot::default()
+    };
+    let frame = crate::services::tests::render_snapshot(&snapshot, false);
+    let ground = crate::services::descriptor(PageId::Data)
+        .ground()
+        .unwrap_or_else(|| {
+            crate::shared::ui::foundation::theme::Theme::of(snapshot.theme)
+                .ground
+                .rgb888()
+        });
+    let packed = rgb565(ground).to_be_bytes();
+    let x = (rect.x + 2 * PX) / PX;
+    let y = (rect.y + rect.h / 2) / PX;
+    let at = (y as usize * PANEL_COLUMNS + x as usize) * 2;
+    assert_eq!(
+        &frame[at..at + 2],
+        &packed,
+        "the revealed strip shows the ground, not a selection wash"
+    );
+}
+
+#[test]
 fn the_finger_and_the_declared_controls_agree() {
     let mut page = DataPage::default();
     tap_value(&mut page, popup_menu::ITEM, 1);
@@ -260,11 +296,31 @@ fn the_finger_and_the_declared_controls_agree() {
     tap_value(&mut page, sheet::ROW, 0);
     assert_eq!(page.view.sheet, 0);
     tap(&mut page, Action::Empty.tag());
-    assert!(page.view.empty_error);
+    assert_eq!(page.view.empty, EmptyTone::Error);
+    tap(&mut page, Action::Retry.tag());
+    assert_eq!(page.view.empty, EmptyTone::Empty);
     tap(&mut page, Action::DialogOpen.tag());
     assert!(page.dialog.open());
     tap(&mut page, dialog::CANCEL);
     assert!(!page.dialog.open());
+}
+
+#[test]
+fn the_empty_state_cycles_its_tones_and_the_action_resets_it() {
+    let mut page = DataPage::default();
+    assert_eq!(page.view.empty, EmptyTone::Empty);
+    for tone in [
+        EmptyTone::Error,
+        EmptyTone::Success,
+        EmptyTone::Warning,
+        EmptyTone::Empty,
+    ] {
+        tap(&mut page, Action::Empty.tag());
+        assert_eq!(page.view.empty, tone);
+    }
+    tap(&mut page, Action::Empty.tag());
+    tap(&mut page, Action::Retry.tag());
+    assert_eq!(page.view.empty, EmptyTone::Empty);
 }
 
 #[test]

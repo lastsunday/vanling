@@ -109,16 +109,12 @@ impl<'a> ListTile<'a> {
             left += self.leading.draw(canvas, left, rect.y + 2, theme) + 4;
         }
         canvas.set_color(Some(fg));
-        canvas.draw_text(
-            self.title,
-            left.max(0) as usize,
-            (rect.y + 1).max(0) as usize,
-        );
+        canvas.draw_text_signed(self.title, left as isize, (rect.y + 1).max(0) as usize);
         if let Some(subtitle) = self.subtitle {
             canvas.set_color(Some(theme.muted));
-            canvas.draw_text(
+            canvas.draw_text_signed(
                 subtitle,
-                left.max(0) as usize,
+                left as isize,
                 (rect.y + ROW_PITCH as i32).max(0) as usize,
             );
         }

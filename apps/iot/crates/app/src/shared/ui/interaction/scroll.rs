@@ -123,15 +123,26 @@ impl<const N: usize> ScrollState<N> {
     /// Refreshes one region's box and travel from a fresh layout, keeping its offset and any
     /// glide: the page remeasures the frame it just declared.
     pub fn remeasure_at(&mut self, index: usize, area: Option<ScrollInfo>) {
-        let Some(area) = area else {
+        let Some(slot) = self.areas.get_mut(index) else {
             return;
         };
-        if let Some(slot) = self.areas.get_mut(index) {
-            slot.id = area.id;
-            slot.rect = area.rect;
-            slot.content = area.content;
-            slot.viewport = area.viewport;
-        }
+        let Some(area) = area else {
+            // A page that stops declaring a region (focus mode) must forget its box: a stale
+            // rect lets the next drag claim pixels the frame no longer paints. The offset stays
+            // so leaving focus returns to the same place.
+            slot.id = ScrollId::default();
+            slot.rect = Rect::default();
+            slot.content = 0;
+            slot.viewport = 0;
+            self.velocity[index] = 0;
+            self.held[index] = false;
+            self.bar_ms[index] = 0;
+            return;
+        };
+        slot.id = area.id;
+        slot.rect = area.rect;
+        slot.content = area.content;
+        slot.viewport = area.viewport;
     }
 
     pub fn areas(&self) -> &[ScrollInfo; N] {
@@ -355,7 +366,8 @@ impl<const N: usize> ScrollState<N> {
             .zip(&self.velocity)
             .zip(&self.held)
             .any(|((area, velocity), held)| {
-                !*held
+                !area.id.is_none()
+                    && !*held
                     && (*velocity != 0
                         || area.offset < 0
                         || i32::from(area.offset) > i32::from(area.max()))
@@ -1579,5 +1591,24 @@ mod tests {
         state.drag(0, -100);
         state.set_content(0, 10);
         assert_eq!(state.areas()[0].offset, -44);
+    }
+
+    #[test]
+    fn a_region_the_page_stops_declaring_forgets_its_box_but_keeps_its_offset() {
+        let mut state = state(1_000, ScrollConfig::default());
+        state.scroll(0, 10, 0);
+        let offset = state.areas()[0].offset;
+        assert!(offset > 0);
+        state.remeasure_at(0, None);
+        let area = state.areas()[0];
+        assert!(area.id.is_none());
+        assert_eq!(area.rect, Rect::default());
+        assert_eq!(area.content, 0);
+        assert_eq!(area.viewport, 0);
+        assert_eq!(
+            area.offset, offset,
+            "leaving focus returns to the same place"
+        );
+        assert!(!state.moving());
     }
 }

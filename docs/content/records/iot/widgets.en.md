@@ -104,6 +104,9 @@ A node carries its own interaction role: core's `Style::interact(role, a, b)` st
 - **A scrolling page's row width is `page::CONTENT_W`, not `PANEL_COLUMNS - MARGIN`**: the scroll region keeps 2 px of bar plus a 2 px gap on the right, so the panel-derived 310 clips the right-aligned value by 4 px; the lighting row pins `LABEL_W + SLIDER_W + VALUE_W + 2 * GAP == CONTENT_W` at 306 with a `const assert!`.
 - **A slider lift must not snap the value back to the press point**: the recogniser reports `Tap` at the press point, so a slider that already followed this finger only clears its grip on the lift.
 - **`Ui::custom_state`'s painter gets at most 10 small `Box`es per frame** (`PAINTS = 10`), and exceeding it hits an assertion.
+- **A toast or marquee that is not in `animating()` never moves**: `FrameSnapshot::animating()` only knows scrolling, the spinner, autoplay and the picker; `ToastHost` expiry and `Marquee` travel both advance on `tick`, so a page that leaves `toast.open` / `widgets.marquee` out puts the frame loop to sleep right after the notice appears.
+- **A toast's `bottom` is relative to the root content box, not the whole panel**: the root is already `CONTENT_BOTTOM` (228), so subtracting `FOOTER_ROWS` lifts the notice by a whole footer; `bottom = MARGIN` lands it in the strip above the footer (measured bottom edge 218).
+- **A self-painted leaf can only take `'static` data**: the `paint` / `Ui::custom` painter outlives the widget, so `Marquee` / `Sparkline` may have generic constructors but their `impl Widget` holds only for `'static`; borrowed data goes through declared `ui.text` nodes, not a painter.
 
 ## When a companion value is legal
 
@@ -137,13 +140,41 @@ What still gets assembled by hand, outside `Msg`, is the parameterised network l
 - **Making `PageSnapshot` an enum**: only one page is published per frame, so an enum only renames it; wait until a second consumer really exists.
 - **Moving the scroll host into `Services`**: reverted. The scroll region belongs to page layout — the region names, the `scroll` declaration and `error` are written only in the page's `view`; with the host in the runtime every page has to borrow `&mut Scroller` from `Services`, `bind` / `publish` each grow a lifetime clause, and all it buys is "the framework knows the offset".
 
+## Three fixes from the first flashed build
+
+None of the three symptoms was a layout mistake; all were about where the pixels come from:
+
+- **The toast moved with the scroll**: the fast path's `scroll_blit` moves the whole viewport rectangle, and `Toast` is an absolutely positioned overlay drawn along its bottom edge, so its pixels moved too; `scroll_damage` only names the newly exposed rows and the thumb, so nothing repainted it. The fix adds the previous frame's `layout.rect(toast.tag)`, extended upward by `|delta|`, to `repaint` and `ship`, and `draw_all` repaints the overlay and the content under it in tree order. This relies on the board passing a `ScreenTarget.ground` colour every frame (`bsp-esp` runs `fill_pixels` first) so `Canvas::clear` can wipe the leftover to the paper; a host test has to pass a ground too or it cannot see this.
+- **The skeleton looked half-drawn**: the placeholder box was `TOUCH * 2` (88 px) tall while three 6 px bars came to 24 px, leaving 64 px empty. The bars are now 12 px with 4 px gaps — 44 px — and the box is `page::TOUCH`; a `const` assertion in `skeleton.rs` pins `3 * BAR + 2 * GAP == TOUCH_MIN`.
+- **The marquee did not move**: the sample measured under `CONTENT_W` (306 px), so the painter took the `width <= rect.w` branch and drew it statically; it also walked UTF-8 **bytes**, so once the line really overflowed, CJK would have been split into mojibake. It now walks `font::Chars`, the samples in all three languages are long enough to overflow (pinned by `the_marquee_sample_is_wider_than_its_box_in_every_language`), the box is `page::TOUCH` tall with the line centred, the tap target grows from 14 px to 44 px, and the line runs by default and holds on a tap.
+
+The cost: a running marquee keeps `animating()` true on `Widgets`, and `settled()` only zeroes scroll offsets, so `shift()` never holds while that page scrolls and it falls back to a full diff repaint. A gallery page repaints whole anyway, so this is accepted; moving the offset out of the `settled()` comparison would freeze the line mid-scroll instead.
+
+## Round two: the swipe row and the toast
+
+- **A black strip between the swipe row's content and its action**: `SwipeAction::draw` painted the content at `Rect::new(rect.x - shift, rect.y, rect.w - shift, rect.h)` — x moved left by `shift` and the width shrank by `shift`, so the tile only reached `right - 2*shift` while the action band started at `right - shift`, leaving `shift` px (up to 72) unpainted. The row is selected while `reveal > 0`, so `ListTile` washes it with `selection` and the bare ground reads as a black block. The width now stays `rect.w` and only x moves; `push_clip(rect.w - shift)` still trims what left the box.
+- **The same row's text did not follow**: `ListTile`'s title/subtitle and `Slot::Text/Mark` drew with `left.max(0)`, pinning a run at x=0 once it slid negative (half a glyph left at the edge). `Canvas::draw_text_at` now takes a signed `left` and `draw_text_signed` wraps it; those sites use it so the content slides out of the box.
+- **Toast colours**: Info was `muted` grey paper with black text, Warn was `accent_pressed` dark blue with black text, and the palette had no green or amber, so the four tones had to borrow blue and grey. The notice is now `surface` paper with `foreground` text, a 1 px tone-coloured edge and a tone-coloured action; `Theme` gains `success` / `warning` (dark `5FD07A` / `F0B450`, light Solarized `859900` / `B58900`).
+
+Two pixel tests pin the row: at `REVEAL_MAX` selected there is no pure ground left of the band, and unselected nothing of the glyphs stays in the visible strip. The toast test pins the shared `surface` paper and four distinct edges.
+
+## Round three: the tree, the keyboard, phantom scrolling and the reorder dead zone
+
+- **The tree never expanded**: `TREE` was a fixed six-row constant, `TreeDemo.open` was baked in, a tap only wrote `view.tree`, and `TreeView` always drew six rows. `RecordsSnapshot` gains an `open: u8` bitmask (default `0b1001`) and `TREE` gains `parent`; the page compacts the visible rows, `TreeView::count(n)` shrinks height, hit testing and drawing together, and `on_action` maps between visible and original indices. A branch tap toggles and selects itself; a leaf tap only selects.
+- **The keyboard's last row was clipped**: the focus branch laid out `Title + field + keyboard` in flow, so 8 + 24 + 1 + 44 + 1 + 176 = 254 > 220. `Keyboard` gains `.docked()` (`absolute().left(0).bottom(0)`) and `Title` moves into the non-focus branch; the field's bottom at 52 meets the keyboard's top at 52, and the keyboard ends at 228.
+- **Phantom scrolling and shifted frames after focusing**: the focus frame declares no `Scroller`, `remeasure_at(None)` returned early and kept the previous gallery rectangle, so a drag on the keyboard claimed the stale region and `scroll_blit` moved the wrong pixels. `remeasure_at(None)` now clears `id/rect/content/viewport` plus that slot's `velocity/held/bar_ms` while keeping `offset`; `moving()` skips unnamed regions so clearing does not read as an out-of-range spring.
+- **The grey band after sliding Data's row**: `SwipeRow` was marked selected while `reveal > 0`, so `ListTile` washed the whole visible strip with `selection`; once round two slid the text out, only the band was left. The page drops `.selected(w.reveal > 0)`: selection means "picked", not "revealed".
+- **The reorder dead zone**: the list was one node and `resolve` answered every `Drag`; a press on the label side was never claimed, but the drag was swallowed by the list, and `ReorderState` was not holding, so the scroll never saw it. `ReorderableList` is now a stack: the painted body carries `TAG` and fills with `Percent(100)`, and the 44 px handle is a separate absolute node (`Slot::ReorderHandle = 601` + `role::HANDLE`). `ReorderState` only accepts `HANDLE_TAG`, so a label-side drag falls back to the scroll while the runtime lease keeps a handle drag on the finger.
+
+Tests pin: the tree shrinks 6×44 → 4×44 after a fold, the visible-to-original mapping and leaf-only selection; the focus frame puts the field's bottom on the keyboard's top, ends the keyboard at 228, reports no area id and leaves the offset alone on a keyboard drag; `remeasure_at(None)` clears the box but keeps the offset; the row's left pixels equal the page ground after a 72 px reveal; a label-side drag scrolls with the list on screen while the handle drag still reorders. All 40 golden rows are unchanged (the tree opens both branches by default and Data starts at `reveal = 0`).
+
 ## Current measurements
 
 | Item | Result |
 | --- | --- |
-| host tests | `cargo test -p iot-core` 592 + 10 doc; `cargo test -p iot-app --lib --no-default-features --features host` 748, 0 failed |
+| host tests | `cargo test -p iot-core` 592 + 10 doc; `cargo test -p iot-app --lib --no-default-features --features host` 786, 0 failed |
 | tool tests | `cargo test -p iot-tool --no-default-features`: 58 passed (`module_boundaries` 44) |
-| golden images | 38 rows of pixels and both `Planner` fingerprints re-recorded; both `menu` rows re-recorded with the fifth language chip |
-| images | S3 2,018,224 / 6,291,456 B (32.08%); C6 1,817,200 / 6,291,456 B (28.88%) |
-| S3 main stack | serial `main stack 85,880 B`; second core `core 1 peak 2,912 B of 12,288 B` |
+| golden images | All 40 rows unchanged this round: the tree opens both branches by default and Data starts at `reveal = 0` |
+| images | S3 2,036,864 / 6,291,456 B (32.38%); C6 1,832,992 / 6,291,456 B (29.13%) |
+| S3 main stack | serial `main stack 85,752 B`; second core `core 1 peak 2,912 B of 12,288 B` |
 | flashing | One write each to S3 and C6, both print `this boot is healthy`; boot page S3 `Menu`, C6 `Headless` |

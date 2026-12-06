@@ -9,7 +9,7 @@ use iot_core::ui::{Children, Each, Either, Row, Style};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
-use crate::shared::page::{Body, CONTENT_W, Caption, Scroller, Section, Title};
+use crate::shared::page::{self, Body, CONTENT_W, Caption, Scroller, Section, Title};
 use crate::shared::snapshot::{FrameSnapshot, PageContext, PageSnapshot, WidgetsSnapshot};
 use crate::shared::ui::foundation::slot::Slot;
 use crate::shared::ui::foundation::state::State;
@@ -19,8 +19,8 @@ use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::widgets::keyboard;
 use crate::shared::ui::widgets::keyboard::FIELD_BYTES;
 use crate::shared::ui::widgets::{
-    Avatar, Badge, Button, Checkbox, Chip, IconButton, Indicator, ListTile, ProgressBar, Radio,
-    Select, Slider, Spinner, Switch, TextField, Tone, Tooltip, Variant, slider,
+    Avatar, Badge, Button, Checkbox, Chip, IconButton, Indicator, ListTile, Marquee, ProgressBar,
+    Radio, Select, Slider, Spinner, Switch, TextField, Tone, Tooltip, Variant, slider,
 };
 
 use super::{LocalPage, Service};
@@ -40,6 +40,8 @@ const SEL_CHIP_A: u8 = 1 << 3;
 const SEL_CHIP_B: u8 = 1 << 4;
 
 const SPIN_MS: u16 = 100;
+/// One pixel of marquee travel per this many milliseconds.
+const MARQUEE_MS: u16 = 30;
 
 /// The three action buttons: label, kind, the action they report, and the latch bit each flips.
 const ACTIONS: [(Msg, ButtonKind, WidgetsAction, u8); 3] = [
@@ -89,6 +91,7 @@ enum WidgetsAction {
     Select,
     Icon,
     Tile,
+    Marquee,
 }
 
 impl Tag for WidgetsAction {
@@ -108,6 +111,7 @@ impl Tag for WidgetsAction {
         Self::Select,
         Self::Icon,
         Self::Tile,
+        Self::Marquee,
     ];
 
     fn tag(self) -> u16 {
@@ -121,6 +125,7 @@ pub struct WidgetsBody {
     field: keyboard::Field<FIELD_BYTES>,
     slider: slider::SliderState,
     spin_ms: u16,
+    marquee_ms: u16,
 }
 
 pub type WidgetsPage = crate::services::ScrollPage<WidgetsBody, 1>;
@@ -128,10 +133,14 @@ pub type WidgetsPage = crate::services::ScrollPage<WidgetsBody, 1>;
 impl Default for WidgetsBody {
     fn default() -> Self {
         Self {
-            view: WidgetsSnapshot::default(),
+            view: WidgetsSnapshot {
+                marquee: true,
+                ..WidgetsSnapshot::default()
+            },
             field: keyboard::Field::default(),
             slider: slider::SliderState::new(60, WidgetsAction::Slider.tag()),
             spin_ms: 0,
+            marquee_ms: 0,
         }
     }
 }
@@ -153,6 +162,7 @@ impl WidgetsBody {
             WidgetsAction::Select => self.view.choice = (self.view.choice + 1) % 3,
             WidgetsAction::Icon => self.view.spinning = !self.view.spinning,
             WidgetsAction::Tile => self.view.tile = !self.view.tile,
+            WidgetsAction::Marquee => self.view.marquee = !self.view.marquee,
             // A slider's value comes from `Slide`, not from a tap on its box.
             WidgetsAction::Slider => {}
         }
@@ -192,6 +202,15 @@ impl LocalPage for WidgetsBody {
         } else {
             self.spin_ms = 0;
         }
+        if self.view.marquee {
+            self.marquee_ms = self.marquee_ms.saturating_add(step_ms);
+            while self.marquee_ms >= MARQUEE_MS {
+                self.marquee_ms -= MARQUEE_MS;
+                self.view.marquee_offset = self.view.marquee_offset.wrapping_add(1);
+            }
+        } else {
+            self.marquee_ms = 0;
+        }
     }
 
     fn root(ctx: &PageContext<'_>) -> impl Children {
@@ -199,16 +218,19 @@ impl LocalPage for WidgetsBody {
         let lang = snapshot.lang;
         let t = move |msg: Msg| msg.bytes(lang);
         let w = &snapshot.pages.widgets;
-        Body((
-            Title(t(Msg::WidgetsTitle)),
-            Either::new(
-                w.focus,
-                (
-                    TextField::new(w.text.as_bytes())
-                        .width(CONTENT_W)
-                        .tag(WidgetsAction::Field.tag()),
-                    keyboard::Keyboard::new(w.text).width(CONTENT_W).z(10),
-                ),
+        Body(Either::new(
+            w.focus,
+            (
+                TextField::new(w.text.as_bytes())
+                    .width(CONTENT_W)
+                    .tag(WidgetsAction::Field.tag()),
+                keyboard::Keyboard::new(w.text)
+                    .width(CONTENT_W)
+                    .z(10)
+                    .docked(),
+            ),
+            (
+                Title(t(Msg::WidgetsTitle)),
                 Scroller::new(
                     snapshot.pages.scroll.first(),
                     (
@@ -270,7 +292,7 @@ impl LocalPage for WidgetsBody {
                                 State::NONE,
                                 w.pressed,
                             )),
-                        ProgressBar::new(w.slider).width(CONTENT_W),
+                        ProgressBar::new(w.slider).width(CONTENT_W).percent(),
                         TextField::new(field_text(&w.text, lang))
                             .width(CONTENT_W)
                             .tag(WidgetsAction::Field.tag()),
@@ -309,6 +331,12 @@ impl LocalPage for WidgetsBody {
                             .state(State::NONE.then(State::SELECTED, w.tile))
                             .width(CONTENT_W)
                             .tag(WidgetsAction::Tile.tag()),
+                        Caption::new(t(Msg::CapMarquee)),
+                        Marquee::new(t(Msg::MarqueeSample))
+                            .width(CONTENT_W)
+                            .height(page::TOUCH)
+                            .offset(w.marquee_offset)
+                            .tag(WidgetsAction::Marquee.tag()),
                     ),
                 ),
             ),

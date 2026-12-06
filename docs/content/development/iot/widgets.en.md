@@ -10,7 +10,7 @@ translated_at = "2026-12-05T16:36:34Z"
 
 The panel's widget vocabulary: three shapes, states and theme, rounded corners, the basic widgets, the pages built from them, cell drawing, i18n and budgets.
 
-> Status: the basic widgets and 37 advanced widgets are in place, shown by the `Widgets` page and the `Advanced` / `Feedback` / `Extended` / `Data` / `Planner` / `Records` galleries; one `Feed` component provides both pull-to-refresh and load-more. The optional list is down to `QRCode` / `Barcode` and a few deliberate omissions.
+> Status: the basic widgets and 40 advanced widgets are in place, shown by the `Widgets` page and the `Advanced` / `Feedback` / `Extended` / `Data` / `Planner` / `Records` galleries; one `Feed` component provides both pull-to-refresh and load-more. The optional list is down to `QRCode` / `Barcode` and a few deliberate omissions.
 
 ## Three shapes
 
@@ -242,7 +242,8 @@ Built and living in `shared/ui/widgets`:
 | `Button` | W | 2 | filled / outlined / text |
 | `IconButton` | W | 2 | Uses symbols from the 12 px face; no icon set |
 | `Indicator` | W | 2 | A corner mark over another element: a dot, or a number with `label` |
-| `ProgressBar` | W | 3 | Track + progress |
+| `ProgressBar` | W | 3 | Track + progress; `percent()` prints the reading above it, right-aligned |
+| `ProgressRing` | C | 0 | A 32-segment ring with the reading in the middle |
 | `Spinner` | W | 1 | `\|` `/` `-` `\` frames; the page supplies the phase |
 | `Switch` | W | 2 | Track + knob |
 | `Checkbox` | W | 2–3 | Box + tick |
@@ -253,6 +254,7 @@ Built and living in `shared/ui/widgets`:
 | `Tooltip` | W | 2 | Anchor + floating line |
 | `Avatar` | W | 1 | Initial or short mark on a round fill |
 | `ListTile` | C | 0 | List row: four text runs + selected fill |
+| `Marquee` | C | 0 | Draws two copies glyph by glyph when the line overflows and shifts them by the page's offset, clipped; the box itself is the tap target |
 | `Scrollbar` | C | 0 | Existing `interaction::scroll` |
 | `Image` | C | 0 | Camera frames and RGB565 assets through a self-painted leaf |
 
@@ -281,13 +283,13 @@ pub enum Slot<'a> {
 | Page | What it does |
 | --- | --- |
 | `Menu` | A three-column button grid grouped into devices / UI / glow, listing every page; pages the board cannot back are greyed and do not navigate. The boot page whenever a screen is present. |
-| `Widgets` | The basic-widget gallery: five sections (actions / selection / input / display / rows), each under a heading, the whole page in one scroll box; controls that can hold a value are tappable. |
+| `Widgets` | The basic-widget gallery: five sections (actions / selection / input / display / rows), each under a heading, the whole page in one scroll box; controls that can hold a value are tappable, and the foot demonstrates the marquee. |
 | `Advanced` | The navigation / composed gallery: `AppBar` / `NavigationBar` / `Tabs` / `PageIndicator` / `Pager` / `Carousel` and `Accordion` / `Segmented` / `Stepper`, one scroll box. |
 | `Planner` | The planning gallery: `MonthGrid` / `Wheel` / `Rating` / `ColorPicker` plus the `DatePicker` and `TimePicker` dialogs, one scroll box; wheels drag or take a row, and the date/time buttons raise a dialog. |
 | `Records` | The records gallery: `TreeView` / `Timeline` / `Heatmap` / `ReorderableList`, one scroll box; drag a row by its right-hand handle. |
-| `Feedback` | The feedback gallery: `Banner` / `Toast` / `Skeleton` / `LoadingOverlay`; the banner raises a toast and the placeholder swaps for content. |
+| `Feedback` | The feedback gallery: `Banner` / `Toast` / `Skeleton` / `LoadingOverlay`; the banner raises a queued notice and the placeholder swaps for content. |
 | `Extended` | The input gallery: `SearchField` / `FilterChips` / `FormField` / `NumberField` / `Keypad`; focusing the search field hands the page to the keyboard. |
-| `Data` | The data / overlay gallery: `Table` / `Chart` / `Gauge` / `SwipeAction` / `EmptyState` and `Dialog` / `PopupMenu` / `Sheet`; a row, a bar and the dial share the page state. |
+| `Data` | The data / overlay gallery: `Table` / `Chart` / `Gauge` / `Sparkline` / `SwipeAction` / `EmptyState` / `Card` / `Descriptions` and `Dialog` / `PopupMenu` / `Sheet`; a row, a bar and the dial share the page state. |
 | `List` | The `Feed` demo: pull to refresh, load more, swipe to delete, empty state. |
 | `Lighting` | The lighting page: one of three scopes (off / this page / every page), three rows of four styles (steady / breath / cycle / aurora; candle / pulse / heartbeat / flash; sparkle / strobe / police / SOS), three sliders for period, hue and peak, and a separate backlight row (0 is dark); the caption at the foot follows the style and the period slider is disabled under steady. The page is always dark. |
 | `Headless` | The landing page on a board with no panel (the C6): no canvas, only the lamp and the buttons; a click changes the effect (the twelve, then off), a hold steps brightness (30/50/70/90/100%, then off; a dark lamp answers by lighting at the first stop), a double-click the colour, a triple-click raises brightness (multi-click is off by default and needs a runtime switch), and a hold through the splash opens provisioning; it is not in the menu and not in `PageId::ALL`. |
@@ -296,7 +298,7 @@ The nine `SectionUi` demo pages (`Advanced` / `Planner` / `Records` / `Feedback`
 
 `Menu` puts its buttons in `Scroller`: 98×44 with a 6 px gap, three columns exactly filling the content width. Each button carries the tag `PageId::code() + 1`; the framework publishes tags and rectangles as a `Layout`, a tap resolves through `layout.at` and reports `MenuIntent::Choose { page }`, which `Services::apply` turns into navigation. Hit testing neither recomputes the grid nor adds the scroll offset itself. A tap on the wire is `Press` then `Tap`: the button area claims a drag only on `Drag` and `Press` merely stops a glide, otherwise the tap would be swallowed as a scroll. A page the board cannot back is still listed, just `State::DISABLED`, and a tap does not navigate. A board without a screen lands on `Headless`; a request for `Headless` on a screen falls back to `Input`, and `DeviceState::landed_on` reads `Screen` from `surface_roles`. The title row is `TOUCH_MIN` tall with a `GAP` of air beneath it, and carries four 44×44 chips at its right, `EN` / `中文` / `DARK` / `LIGHT` (`the_settings_chips_are_touch_sized` pins them); the first two set `DeviceState.lang`, the last two set `DeviceState.theme`. The button grid therefore starts a whole row lower; the seventeen entries are grouped into devices / UI / glow, each under a rule and a muted caption, still three columns per group: seven rows in all, the last group needs a scroll to reach, with hits still resolved through `layout.at`.
 
-The `Widgets` page keeps its interactive values in the page itself (`WidgetsSnapshot`): buttons and chips latch selected, switch / checkbox / radio toggle, the slider takes a tap or a drag, the select cycles, the icon button starts and stops the spinner, and the list tile selects; `Badge` shows the switch, `ProgressBar` follows the slider, and `Divider` separates the five sections. Section captions name the action rather than the noun (`TAP TO LATCH`, `PICK OR TOGGLE`, `DRAG AND TYPE`, `LIVE STATE`, `ROW`). The `LIVE STATE` row is the spinner, the avatar with a numbered `Indicator`, the icon button and the three `Badge` variants, with `SPINNER AVATAR ICON BADGE` beneath it because the shapes do not identify themselves. The badges read `ON` / `OFF` with the switch, and `Filled` / `Light` / `Outline` are three papers for the same `Tone`. The field prints `WidgetsSnapshot::text` and only falls back to `VALUE` while empty; the row's subtitle is `SUBTITLE`, describing the row's parts rather than an action. A control's root node carries `WidgetsAction::tag()`; the same enum supplies `ALL` and `from_tag` (it now lives in `services/widgets`, used only by this page), and an exhaustive `match` means a control without a handler does not compile. `every_action_is_drawn_once` keeps the view and the vocabulary in step. The framework publishes tags and rectangles as a `Layout`, and the page resolves a tap through `layout.at`. The layout stays put across languages and values, pinned by `the_tags_stay_put_across_languages_and_values`. One declaration still has to fit the `MAX_NODES` / 2048-byte budget in `the_whole_page_fits_one_declaration`.
+The `Widgets` page keeps its interactive values in the page itself (`WidgetsSnapshot`): buttons and chips latch selected, switch / checkbox / radio toggle, the slider takes a tap or a drag, the select cycles, the icon button starts and stops the spinner, the list tile selects, and the marquee switches; `Badge` shows the switch, `ProgressBar` follows the slider and prints its percentage above the track, the marquee at the foot runs by default and holds on a tap (`on_tick` advances 1 px every 30 ms), and `Divider` separates the five sections. Section captions name the action rather than the noun (`TAP TO LATCH`, `PICK OR TOGGLE`, `DRAG AND TYPE`, `LIVE STATE`, `ROW`). The `LIVE STATE` row is the spinner, the avatar with a numbered `Indicator`, the icon button and the three `Badge` variants, with `SPINNER AVATAR ICON BADGE` beneath it because the shapes do not identify themselves. The badges read `ON` / `OFF` with the switch, and `Filled` / `Light` / `Outline` are three papers for the same `Tone`. The field prints `WidgetsSnapshot::text` and only falls back to `VALUE` while empty; the row's subtitle is `SUBTITLE`, describing the row's parts rather than an action. A control's root node carries `WidgetsAction::tag()`; the same enum supplies `ALL` and `from_tag` (it now lives in `services/widgets`, used only by this page), and an exhaustive `match` means a control without a handler does not compile. `every_action_is_drawn_once` keeps the view and the vocabulary in step. The framework publishes tags and rectangles as a `Layout`, and the page resolves a tap through `layout.at`. The layout stays put across languages and values, pinned by `the_tags_stay_put_across_languages_and_values`. One declaration still has to fit the `MAX_NODES` / 2048-byte budget in `the_whole_page_fits_one_declaration`.
 
 A focused `TextField` replaces the page with a 4×4 keyboard (`widgets::keyboard`, a Canvas with 0 nodes): `Text` holds 24 bytes, the multi-tap cycle and the shift/layer state, and `OK` puts the gallery back. The grid, its drawing and its hit test all read one `CELLS` table. Four layers rotate (letters / digits / symbols / more) and together type every printable ASCII byte `0x20..=0x7E`: the letter layer carries both cases and the space, the symbol layer holds `. , : ; ? ! - _ @ #`, and the more layer fills in the remaining 22 punctuation marks; each layer key's face names the next layer (`12` / `#` / `&` / `ab`).
 
@@ -338,22 +340,18 @@ Navigation, composed, planning, records, feedback, input, data and overlay, all 
 
 | Widget | Shape | Notes |
 | --- | --- | --- |
-| `TreeView` | C | 24 px rows, 10 px indent and a chevron; `row_at` picks a row and the page owns the open state |
+| `TreeView` | C | 44 px rows, 10 px indent and a chevron; `count` draws only the first n rows, `row_at` picks a visible row and the open bitmask belongs to the page |
 | `Timeline` | C | 40 px rows, a left rail with dots, and time and title columns |
 | `Heatmap` | C | 53×7 cells (4 px cell, 1 px gap); levels come deterministically from a seed, and `cell_at` shares the paint's geometry |
-| `ReorderableList` | C | 32 px rows with a 44×44 handle at the right owning the drag; a move is `remove(old)` → `insert(clamped)` on release; order, lifted row and target belong to `ReorderState<N>` |
+| `ReorderableList` | C | 32 px rows; the painted body and the 44×44 right-hand handle are separate nodes, so a label-side drag scrolls while the handle owns reordering; a move is `remove(old)` → `insert(clamped)` on release; order, lifted row and target belong to `ReorderState<N>` |
 
-#### Repaint extent
-
-A page does not name repaint rectangles: after layout the framework derives the damage from per-node fingerprints (`Style`, the text bytes and a self-painted leaf's `state`), and only a changed structure is a whole frame. A self-painted leaf declares one `u32` covering its drawing through `Ui::custom_state(style, state, painter)`; `Ui::custom(style, painter)` says the page does not describe its pixels, so the leaf is repainted whenever the snapshot moves. The view's own `Hash` decides that `u32`: derive it, hand-write the `impl` to leave out fields that animate without changing the picture (a wheel's `moving`), and read it with `ui::hash_of(&view)` — framework and page share one FNV-1a (`ui::layout::hash`) instead of each rolling its own. When the leaf paints its whole rectangle itself, add `Style::cover()` so the framework may skip the nodes it hides. A partial frame lays the ground back down inside the damage, then redraws the intersecting nodes in tree order, so a card or scrim drawn later covers it again. Measurements are in `records/iot/panel-buffering.md`.
-
-## Feedback
+### Feedback
 
 | Widget | Shape | Notes |
 | --- | --- | --- |
 | `Banner` | W | Message plus an action |
-| `Toast` | W | One-line notice; the page gives the width |
-| `Skeleton` | W | Grey placeholder bar |
+| `Toast` | W | A bottom-layer notice on `surface` paper with a `Tone`-coloured edge and an optional action; `ToastHost` queues, times and dismisses it |
+| `Skeleton` | W | Three 12 px bars with 4 px gaps fill one 44 px touch target |
 | `LoadingOverlay` | W | Translucent scrim plus a caption, switched by `on` |
 
 ### Input
@@ -373,8 +371,11 @@ A page does not name repaint rectangles: after layout the framework derives the 
 | `Table` | C | A header plus four fixed rows, evenly split columns; a row is `LINE × 2 + 4 = 28` |
 | `Chart` | C | Bars for values 0–100 |
 | `Gauge` | C | Half dial with a needle |
-| `SwipeAction` | C | A left slide uncovers an action band, capped at `REVEAL_MAX` |
-| `EmptyState` | W | Title and hint in `Tone::Empty` or `Tone::Error` |
+| `SwipeAction` | C | A left slide uncovers an action band and carries the content out of its box, capped at `REVEAL_MAX`; selection means "picked", so a page must not map `reveal` to `selected` |
+| `Sparkline` | C | Polyline over the samples, a baseline and the last point; values clamp to `min`/`max` |
+| `Card` | W | A raised face: surface paper, one border, an optional title |
+| `Descriptions` | W | A fixed set of N key/value rows, label left and reading right |
+| `EmptyState` | W | Title, hint and an optional action in `Tone::{Empty, Error, Success, Warning}` |
 
 ### Overlay
 
@@ -385,7 +386,7 @@ A page does not name repaint rectangles: after layout the framework derives the 
 | `Sheet` | C | Opaque scrim and an edge drawer (`Edge::Bottom` / `Edge::Left`); `row_at` splits rows, the demo uses the bottom edge |
 | `Picker` (dialog) | C | A scrim, a centred card, a title, a body and Cancel/OK; the card is `min(rect − 2×8, 360×480)` and the action band 32~44; `action_at` splits OK, cancel and a scrim tap; the scrim covers only the bands around the card and its four corners, so repainting the card's body costs no blend. `Dialog` also holds the open kind, the year/month/day wheels, the month grid and hour/minute/second; `hit` splits OK / cancel / prev-next month / day cells, `column_at` / `step` / `end` own the wheel gesture, and the page passes only the overlay rect and the language |
 
-Every tappable control reports a tag: widgets through `Style::tag`, canvas leaves (Dialog, Keypad, Table, Chart, Gauge, SwipeAction) on the node itself. A demo page's `claim`/`handle_event` consumes its own sample and returns `None`; only product pages such as Menu and Lighting return `BusinessIntent::{Menu,Lighting}`, and a cross-page action enters the dispatch table. The tag and the "point → `(tag, value)`" arithmetic belong to the component: `table::{TAG,row_at}`, `chart::{TAG,column_at}`, `gauge::TAG`, `heatmap::{TAG,cell_at}`, `pager::{TAG,CARD,page_at}`, `carousel::{TAG,CARD}`, `reorderable_list::{TAG,handle_at}` and `keypad::TAG` each export their constant and hit function, so a page no longer carries one `Action` variant per family nor subtracts a base tag. Overlay items (three menu rows, two sheet rows) are not declared nodes; `popup_menu::tap` / `sheet::tap` / `dialog::tap` return `(tag, value)` from the same geometry, and the page only lands the result in its own record.
+Every tappable control reports a tag: widgets through `Style::tag`, canvas leaves (Dialog, Keypad, Table, Chart, Gauge, SwipeAction) on the node itself. A demo page's `claim`/`handle_event` consumes its own sample and returns `None`; only product pages such as Menu and Lighting return `BusinessIntent::{Menu,Lighting}`, and a cross-page action enters the dispatch table. The tag and the "point → `(tag, value)`" arithmetic belong to the component: `table::{TAG,row_at}`, `chart::{TAG,column_at}`, `gauge::TAG`, `heatmap::{TAG,cell_at}`, `pager::{TAG,CARD,page_at}`, `carousel::{TAG,CARD}`, `reorderable_list::{TAG,HANDLE_TAG,handle_at}` and `keypad::TAG` each export their constant and hit function, so a page no longer carries one `Action` variant per family nor subtracts a base tag. Overlay items (three menu rows, two sheet rows) are not declared nodes; `popup_menu::tap` / `sheet::tap` / `dialog::tap` return `(tag, value)` from the same geometry, and the page only lands the result in its own record.
 
 The `Data` dialog, popup menu and sheet all sit on root nodes after `Scaffold`: `absolute`, `320 × 228`, one self-painted leaf each, always declared and drawn only while open, covering the title and the whole body. They therefore neither scroll with the list nor show the controls underneath through a translucent scrim. The menu is anchored at its trigger's bottom edge (the snapshot publishes `menu_anchor` and the paint clamps it inside the content area) and the sheet rises from the content area's bottom edge; while an overlay is open `claim` takes the tap first — a row picks and closes, the scrim or outside closes.
 
@@ -412,6 +413,10 @@ The test is whether there is an action: decorative widgets carry no tag and do n
 - A page's self-painted leaf heights are multiples of `page::TOUCH` (two rows for the dial and chart, four for the keypad), not sample magic numbers.
 - The date and time widgets read no panel constant and hard-code no 306 / 42 / 32: `Wheel` takes `rect.h / 28`, clamps to an odd 3~7 visible rows and caps the row height at 44; `MonthGrid` takes `(rect.w − 6×1) / 7` and `(rect.h − 12) / 6`, both capped at 48; the `Picker` card is `min(rect − 2×8, 360×480)` and centred. Four sizes — 320×228, 480×320, 800×600 and 240×180 — each have a test.
 - The parent chooses the shape by `fits`: `MonthGrid::fits` needs 28 px cells, and the 320×228 dialog body is only 140 px, so `DatePicker::kind` picks the three wheels; only 480×320 and up get the grid. A small screen never squeezes the grid to 21 px.
+
+### Repaint extent
+
+A page does not name repaint rectangles: after layout the framework derives the damage from per-node fingerprints (`Style`, the text bytes and a self-painted leaf's `state`), and only a changed structure is a whole frame. A self-painted leaf declares one `u32` covering its drawing through `Ui::custom_state(style, state, painter)`; `Ui::custom(style, painter)` says the page does not describe its pixels, so the leaf is repainted whenever the snapshot moves. The view's own `Hash` decides that `u32`: derive it, hand-write the `impl` to leave out fields that animate without changing the picture (a wheel's `moving`), and read it with `ui::hash_of(&view)` — framework and page share one FNV-1a (`ui::layout::hash`) instead of each rolling its own. When the leaf paints its whole rectangle itself, add `Style::cover()` so the framework may skip the nodes it hides. A partial frame lays the ground back down inside the damage, then redraws the intersecting nodes in tree order, so a card or scrim drawn later covers it again. Measurements are in `records/iot/panel-buffering.md`.
 
 ## List
 
@@ -527,7 +532,7 @@ A gesture has one path: `ScrollPage::on_target` calls `gesture::claim` for a `Ge
 - Wheels: `GestureIntent::{Wheel, WheelEnd}` carries no wheel-set code and does carry `rect`, the wheel's box in that frame; only `Planner`'s `claim` consumes them, handing the sample straight to `picker::Dialog` or the page's `wheel::Wheel`, so they never reach the business layer.
 - Cells: the page's `shape` constants compute rectangles shared with drawing.
 - A `NodeId` is valid only within one declaration and never crosses frames; use `tag` for a stable id.
-- An overlay is an `absolute` child; flex, wrap and scroll boxes all place their out-of-flow children, and an `absolute` child on the root measures correctly. Toasts still live in a `stack`, with the page deciding visibility.
+- An overlay is an `absolute` child; flex, wrap and scroll boxes all place their out-of-flow children, and an `absolute` child on the root measures correctly. `Toast` is a root sibling: `bottom` plus `z_index` over the page, and the page declares it only while it is open; the other overlays still live in a `stack`, with the page deciding visibility.
 - Widgets know nothing of `InputEvent`; `on_input` turns `InputIntent` into the page's own verbs (a demo page) or a product intent (Menu / Lighting).
 - A hold latch belongs to the page (the slider's is `values.pressed`) and every gesture that ends must clear it: with the latch still set, a 2 px drift becomes a drag and the next tap never becomes a `Tap`.
 

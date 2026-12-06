@@ -40,14 +40,14 @@ impl<'a> Slot<'a> {
                     theme.foreground
                 };
                 canvas.set_color(Some(fg));
-                canvas.draw_text(run, left.max(0) as usize, top.max(0) as usize);
+                canvas.draw_text_signed(run, left as isize, top.max(0) as usize);
             }
             Self::Badge(run) => {
                 let rect = Rect::new(left, top, width + 4, 12);
                 canvas.set_color(Some(theme.accent));
                 canvas.fill_round_rect(rect, 3);
                 canvas.set_color(Some(theme.on_accent));
-                canvas.draw_text(run, (left + 2).max(0) as usize, top.max(0) as usize);
+                canvas.draw_text_signed(run, (left + 2) as isize, top.max(0) as usize);
             }
             Self::Glyph(glyph) => {
                 canvas.set_color(Some(theme.foreground));

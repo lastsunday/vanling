@@ -8,3 +8,4 @@ pub mod pointer;
 pub mod recognize;
 pub mod scroll;
 pub mod target;
+pub mod toast;

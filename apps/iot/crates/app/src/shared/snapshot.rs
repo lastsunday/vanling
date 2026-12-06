@@ -8,8 +8,10 @@ use crate::shared::model::{
     TimeOfDay,
 };
 use crate::shared::route::PageId;
+use crate::shared::ui::widgets::EmptyTone;
 use crate::shared::ui::widgets::keyboard::{FIELD_BYTES, Text};
 use crate::shared::ui::widgets::list;
+use crate::shared::ui::widgets::toast::Tone as ToastTone;
 use crate::shared::ui::widgets::wheel::WheelViewData;
 use iot_core::demand::EffectiveDemand;
 use iot_core::drivers::input::{FingerLast, MAX_TRACKED_POINTS};
@@ -355,6 +357,9 @@ pub struct WidgetsSnapshot {
     pub focus: bool,
     pub choice: u8,
     pub tile: bool,
+    /// The marquee's own switch and how far its line has travelled, in panel pixels.
+    pub marquee: bool,
+    pub marquee_offset: u16,
     /// The control under the finger, by tag; zero when none.
     pub pressed: u16,
     pub spinner: u8,
@@ -431,10 +436,12 @@ impl Default for PlannerSnapshot {
 pub use crate::shared::ui::widgets::picker::{PickerOpen, PickerViewData};
 
 /// What the Records page publishes: the tree row, the timeline entry and the heatmap cell the
-/// finger picked, plus the reorder list's order and its lifted row.
+/// finger picked, plus the reorder list's order and its lifted row. `open` holds one bit per
+/// sample tree row, so a branch keeps its state across frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RecordsSnapshot {
     pub tree: Option<u8>,
+    pub open: u8,
     pub entry: Option<u8>,
     pub cell: Option<u16>,
     pub order: [u8; 5],
@@ -447,6 +454,7 @@ impl Default for RecordsSnapshot {
     fn default() -> Self {
         Self {
             tree: None,
+            open: 0b1001,
             entry: None,
             cell: None,
             order: [0, 1, 2, 3, 4],
@@ -461,9 +469,32 @@ impl Default for RecordsSnapshot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FeedbackSnapshot {
     pub banner: bool,
-    pub toast: bool,
     pub skeleton: bool,
     pub overlay: bool,
+}
+
+/// The one notice the toast host shows, and the tags its box and action answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ToastSnapshot {
+    pub open: bool,
+    pub text: &'static [u8],
+    pub action: &'static [u8],
+    pub action_tag: u16,
+    pub tone: ToastTone,
+    pub tag: u16,
+}
+
+impl Default for ToastSnapshot {
+    fn default() -> Self {
+        Self {
+            open: false,
+            text: b"",
+            action: b"",
+            action_tag: 0,
+            tone: ToastTone::Info,
+            tag: 0,
+        }
+    }
 }
 
 /// What the Extended page publishes: the field draft, the chips, and the keypad's last key.
@@ -484,7 +515,7 @@ pub struct DataSnapshot {
     pub bar: Option<u8>,
     pub gauge: u8,
     pub reveal: i16,
-    pub empty_error: bool,
+    pub empty: EmptyTone,
     pub dialog: bool,
     pub menu: u8,
     pub sheet: u8,
@@ -519,6 +550,7 @@ pub struct PageSnapshot {
     pub widgets: WidgetsSnapshot,
     pub advanced: AdvancedSnapshot,
     pub feedback: FeedbackSnapshot,
+    pub toast: ToastSnapshot,
     pub extended: ExtendedSnapshot,
     pub data: DataSnapshot,
     pub planner: PlannerSnapshot,
@@ -613,8 +645,9 @@ impl FrameSnapshot {
         self.pages.scroll.moving
             || self.pages.scroll.bar_active
             || match self.page {
-                PageId::Widgets => self.pages.widgets.spinning,
+                PageId::Widgets => self.pages.widgets.spinning || self.pages.widgets.marquee,
                 PageId::Advanced => self.pages.advanced.autoplay,
+                PageId::Feedback => self.pages.toast.open,
                 PageId::Planner => self.pages.planner.dialog.moving,
                 _ => false,
             }

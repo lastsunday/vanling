@@ -12,10 +12,14 @@ fn layout(page: &FeedbackPage) -> Layout {
 }
 
 fn tap(page: &mut FeedbackPage, action: Action) {
+    tap_tag(page, action.tag());
+}
+
+fn tap_tag(page: &mut FeedbackPage, tag: u16) {
     page.handle_event(
         GestureIntent::Tap {
             id: 0,
-            tag: action.tag(),
+            tag,
             value: 0,
             rect: iot_core::ui::Rect::default(),
         },
@@ -32,22 +36,58 @@ fn the_whole_page_fits_one_declaration() {
 fn every_control_is_drawn_once() {
     let page = FeedbackPage::default();
     let drawn: Vec<u16> = layout(&page).tags().map(|(tag, _)| tag).collect();
-    let expected: Vec<u16> = Action::ALL.iter().map(|action| action.tag()).collect();
+    let expected: Vec<u16> = [
+        Action::Banner,
+        Action::Toast,
+        Action::Skeleton,
+        Action::Overlay,
+    ]
+    .map(|action| action.tag())
+    .to_vec();
     assert_eq!(drawn, expected);
+}
+
+#[test]
+fn an_open_toast_draws_its_box_and_action() {
+    let mut page = FeedbackPage::default();
+    tap(&mut page, Action::Toast);
+    let drawn: Vec<u16> = layout(&page).tags().map(|(tag, _)| tag).collect();
+    assert!(drawn.contains(&TOAST_CLOSE));
+    assert!(drawn.contains(&Action::ToastOk.tag()));
+    let boxed = layout(&page).rect(TOAST_CLOSE).expect("the notice box");
+    assert!(boxed.w > 0 && boxed.h > 0, "the notice is laid out");
+    assert_eq!(
+        boxed.bottom(),
+        iot_core::ui::panel::CONTENT_BOTTOM as i32 - iot_core::ui::panel::MARGIN as i32,
+        "the notice sits on the bottom margin"
+    );
 }
 
 #[test]
 fn the_banner_raises_a_toast_and_the_toast_takes_itself_down() {
     let mut page = FeedbackPage::default();
-    assert!(!page.view.toast);
+    assert!(page.toast.is_empty());
     tap(&mut page, Action::Banner);
-    assert!(page.view.toast);
+    assert!(page.toast.current().is_some());
     assert!(page.view.banner);
-    tap(&mut page, Action::Toast);
-    assert!(!page.view.toast);
+    tap_tag(&mut page, TOAST_CLOSE);
+    assert!(page.toast.is_empty(), "a tap on the box takes it down");
     tap(&mut page, Action::Banner);
-    assert!(page.view.toast);
+    assert!(page.toast.current().is_some());
     assert!(!page.view.banner, "the second tap flips the notice");
+}
+
+#[test]
+fn the_toast_action_answers_and_the_clock_expires_it() {
+    let mut page = FeedbackPage::default();
+    tap(&mut page, Action::Toast);
+    tap(&mut page, Action::ToastOk);
+    assert!(page.toast.is_empty(), "the action takes the notice down");
+    tap(&mut page, Action::Toast);
+    page.tick(TOAST_MS - 1);
+    assert!(page.toast.current().is_some());
+    page.tick(1);
+    assert!(page.toast.is_empty(), "the clock expires the notice");
 }
 
 #[test]

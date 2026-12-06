@@ -54,7 +54,7 @@ fn page_snapshot(page: PageId) -> FrameSnapshot {
     }
 }
 
-fn render_snapshot(snapshot: &FrameSnapshot, debug: bool) -> Vec<u8> {
+pub(crate) fn render_snapshot(snapshot: &FrameSnapshot, debug: bool) -> Vec<u8> {
     let page = snapshot.page;
     let mut frame = vec![0u8; WIDTH * HEIGHT * 2];
     // The device fills the ground before painting; a light page is paper, not a black frame.
@@ -121,8 +121,8 @@ const GOLDEN: [(&str, bool, u32); 40] = [
     ("widgets", true, 0x7747ed79),
     ("advanced", false, 0x6867be9e),
     ("advanced", true, 0xfd77ca4e),
-    ("feedback", false, 0x9b24fdd8),
-    ("feedback", true, 0xa98bbf88),
+    ("feedback", false, 0xa13d4c28),
+    ("feedback", true, 0x154895d8),
     ("extended", false, 0x50494d9d),
     ("extended", true, 0x6fb1854d),
     ("data", false, 0xee65232a),
