@@ -119,6 +119,9 @@ pub struct Text<const N: usize> {
     strip_drag: bool,
     sel: Option<Selection>,
     grab: Option<Side>,
+    /// A collapsed selection that keeps the bar up: a hold with no word under it, not a caret
+    /// placed by a tap.
+    caret_bar: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -162,6 +165,7 @@ impl<const N: usize> Text<N> {
             strip_drag: false,
             sel: None,
             grab: None,
+            caret_bar: false,
         }
     }
 
@@ -178,9 +182,10 @@ impl<const N: usize> Text<N> {
                 if self.compose_len > 0 {
                     self.compose_len -= 1;
                     self.reset_strip();
-                } else if self.sel.is_some() {
+                } else if self.sel.is_some_and(|sel| !sel.is_empty()) {
                     self.delete_selection();
                 } else {
+                    self.deselect();
                     self.pop_char();
                 }
             }
@@ -195,6 +200,7 @@ impl<const N: usize> Text<N> {
                 self.reset_strip();
                 self.sel = None;
                 self.grab = None;
+                self.caret_bar = false;
                 self.end();
             }
             Key::Script => self.script_tap(),
@@ -228,7 +234,8 @@ impl<const N: usize> Text<N> {
             _ => 0,
         };
         if cycling {
-            self.len = self.len.saturating_sub(1);
+            // The previous tap put its letter at the caret, which may sit mid-value.
+            self.pop_char();
         }
         let shifted = match (cycling, self.pending) {
             (true, Some(pending)) => pending.shifted,
@@ -370,7 +377,13 @@ impl<const N: usize> Text<N> {
         self.reset_strip();
         self.sel = None;
         self.grab = None;
+        self.caret_bar = false;
         self.end();
+    }
+
+    /// Where the caret sits, as a byte offset into [`Self::as_bytes`].
+    pub fn cursor(&self) -> usize {
+        usize::from(self.cursor)
     }
 
     /// Whether letters type upper case.
@@ -429,7 +442,10 @@ impl<const N: usize> Text<N> {
     }
 
     pub fn mode(&self) -> Mode {
-        if self.sel.is_some() {
+        if self
+            .sel
+            .is_some_and(|sel| !sel.is_empty() || self.caret_bar)
+        {
             Mode::Selecting
         } else if self.composing() {
             Mode::Composing
@@ -541,11 +557,13 @@ impl<const N: usize> Text<N> {
         });
         self.cursor = self.len;
         self.grab = None;
+        self.caret_bar = false;
     }
 
     pub fn deselect(&mut self) {
         self.sel = None;
         self.grab = None;
+        self.caret_bar = false;
     }
 
     pub fn end_compose(&mut self) {
@@ -562,24 +580,23 @@ impl<const N: usize> Text<N> {
         Some(&self.octets[start.min(len)..end.min(len)])
     }
 
-    /// Collapses a selection to the point `x` lands on; a field with no selection ignores it.
-    /// A press within reach of an end grabs that end instead of collapsing.
+    /// A press on the value: within reach of a run's end it grabs that end, otherwise it
+    /// places the caret at `x`. A tap's caret keeps the keyboard; collapsing a run keeps the
+    /// bar until the lift.
     pub fn press_at(&mut self, x: i32, rect: Rect) {
+        let at = self.offset_at(x, rect);
         let Some(sel) = self.sel else {
+            self.place_caret(at, false);
             return;
         };
-        let at = self.offset_at(x, rect);
         let (start, end) = sel.range();
         let left = self.x_at(start, rect);
         let right = self.x_at(end, rect);
         let (dl, dr) = ((x - left).abs(), (x - right).abs());
         if start < end && dl.min(dr) <= GRAB {
-            self.sel = Some(Selection::new(start as u16, end as u16));
             self.grab = Some(if dl <= dr { Side::Left } else { Side::Right });
         } else {
-            self.sel = Some(Selection::new(at, at));
-            self.cursor = at as u8;
-            self.grab = None;
+            self.place_caret(at, start < end || self.caret_bar);
         }
     }
 
@@ -596,6 +613,7 @@ impl<const N: usize> Text<N> {
         }
         self.sel = Some(sel);
         self.cursor = at as u8;
+        self.caret_bar = false;
     }
 
     /// Selects the word under `x`: one hanzi, a run of ASCII word characters, or one symbol.
@@ -611,18 +629,23 @@ impl<const N: usize> Text<N> {
         self.sel = Some(Selection::new(start, end));
         self.cursor = end as u8;
         self.grab = None;
+        self.caret_bar = false;
         true
     }
 
     /// Collapses the selection to the point `x` lands on, so the bar still offers Paste on an
     /// empty or wordless field.
     pub fn caret_at(&mut self, x: i32, rect: Rect) {
-        let at = self.offset_at(x, rect);
+        self.place_caret(self.offset_at(x, rect), true);
+    }
+
+    fn place_caret(&mut self, at: u16, bar: bool) {
         self.compose_len = 0;
         self.end();
         self.sel = Some(Selection::new(at, at));
         self.cursor = at as u8;
         self.grab = None;
+        self.caret_bar = bar;
     }
 
     /// The lift of a selection press: a grabbed end is let go, a collapsed tap drops the
@@ -632,6 +655,7 @@ impl<const N: usize> Text<N> {
             self.grab = None;
         } else if self.sel.is_some_and(Selection::is_empty) {
             self.sel = None;
+            self.caret_bar = false;
         }
     }
 
@@ -643,6 +667,7 @@ impl<const N: usize> Text<N> {
         self.remove(start, end);
         self.sel = None;
         self.grab = None;
+        self.caret_bar = false;
         true
     }
 
@@ -680,6 +705,7 @@ impl<const N: usize> Text<N> {
             .unwrap_or((usize::from(self.cursor), usize::from(self.cursor)));
         self.remove(start, end);
         self.sel = None;
+        self.caret_bar = false;
         self.insert_at(start, &bytes[..take])
     }
 
@@ -830,14 +856,10 @@ impl<const N: usize> Controller for Field<N> {
             GestureIntent::SlideEnd { tag, dx, .. } if tag == STRIP_TAG => {
                 self.text.slide_end(dx);
             }
-            GestureIntent::Press { tag, x, rect, .. }
-                if tag == self.tag && self.text.selection().is_some() =>
-            {
+            GestureIntent::Press { tag, x, rect, .. } if tag == self.tag => {
                 self.text.press_at(i32::from(x), self.value_rect(rect));
             }
-            GestureIntent::Drag { tag, x, rect, .. }
-                if tag == self.tag && self.text.selection().is_some() =>
-            {
+            GestureIntent::Drag { tag, x, rect, .. } if tag == self.tag => {
                 self.text.drag_to(i32::from(x), self.value_rect(rect));
             }
             GestureIntent::Hold { tag, x, rect, .. } if tag == self.tag => {
@@ -1324,5 +1346,110 @@ mod tests {
         assert_eq!(text.grab(), Some(Side::Right), "the nearest end is grabbed");
         text.drag_to(3 + 6, rect);
         assert_eq!(text.selected(), Some(&b"b"[..]), "the ends swap cleanly");
+    }
+
+    #[test]
+    fn a_press_with_no_run_places_the_caret_and_typing_inserts_there() {
+        let mut text = Text::<FIELD_BYTES>::default();
+        text.paste(b"ac");
+        let rect = Rect::new(0, 0, 200, 44);
+        text.press_at(3 + 6, rect);
+        assert_eq!(text.cursor(), 1);
+        assert_eq!(text.mode(), Mode::Typing, "a caret keeps the keys up");
+        text.push(b'b');
+        assert_eq!(text.as_bytes(), b"abc");
+        assert_eq!(text.cursor(), 2);
+    }
+
+    #[test]
+    fn backspace_after_a_press_removes_the_character_before_the_caret() {
+        let mut text = Text::<FIELD_BYTES>::default();
+        text.paste(b"ac");
+        text.press_at(3 + 6, Rect::new(0, 0, 200, 44));
+        text.edit(Key::Backspace, 0);
+        assert_eq!(text.as_bytes(), b"c");
+        assert_eq!(text.cursor(), 0);
+        assert_eq!(text.mode(), Mode::Typing, "the empty caret went with it");
+    }
+
+    #[test]
+    fn a_press_on_a_run_collapses_it_to_the_caret_under_the_finger() {
+        let mut text = Text::<FIELD_BYTES>::default();
+        text.paste(b"abcdef");
+        text.select_all();
+        assert_eq!(text.mode(), Mode::Selecting);
+        let rect = Rect::new(0, 0, 200, 44);
+        text.press_at(3 + 6 * 3, rect);
+        assert_eq!(text.cursor(), 3);
+        assert_eq!(text.mode(), Mode::Selecting, "the bar stays until the lift");
+        text.lift_selection();
+        assert_eq!(text.selection(), None);
+        assert_eq!(text.mode(), Mode::Typing);
+        text.push(b'X');
+        assert_eq!(text.as_bytes(), b"abcXdef");
+    }
+
+    #[test]
+    fn a_caret_lands_on_a_character_boundary() {
+        let mut text = Text::<FIELD_BYTES>::default();
+        text.paste("中a".as_bytes());
+        let rect = Rect::new(0, 0, 200, 44);
+        text.press_at(3 + 2, rect);
+        assert_eq!(
+            text.cursor(),
+            0,
+            "inside the first byte would split the hanzi"
+        );
+        text.press_at(text.x_at(3, rect) - 2, rect);
+        assert_eq!(text.cursor(), 3, "past the hanzi is its far edge");
+    }
+
+    #[test]
+    fn a_wordless_hold_keeps_the_bar_and_its_lift_returns_the_keys() {
+        let mut text = Text::<FIELD_BYTES>::default();
+        text.caret_at(3, Rect::new(0, 0, 200, 44));
+        assert_eq!(text.mode(), Mode::Selecting);
+        text.lift_selection();
+        assert_eq!(text.mode(), Mode::Typing);
+    }
+
+    #[test]
+    fn a_repeat_cycle_replaces_the_letter_at_the_caret() {
+        let mut text = Text::<FIELD_BYTES>::default();
+        text.paste(b"xz");
+        text.press_at(3 + 6, Rect::new(0, 0, 200, 44));
+        let two = Layer::Abc.face(1);
+        text.edit(Key::Char(two), 0);
+        text.edit(Key::Char(two), 100);
+        assert_eq!(text.as_bytes(), b"xbz", "the cycle kept the tail");
+    }
+
+    #[test]
+    fn a_field_press_places_the_caret_and_a_drag_selects_from_it() {
+        let rect = Rect::new(20, 10, 200, 44);
+        let mut field = Field::<FIELD_BYTES>::new(7);
+        field.text_mut().paste(b"abcd");
+        let x = u16::try_from(field.text().x_at(1, field.value_rect(rect))).expect("a panel x");
+        field.handle_event(&GestureIntent::Press {
+            id: 0,
+            tag: 7,
+            value: 0,
+            x,
+            y: 20,
+            rect,
+        });
+        assert_eq!(field.text().cursor(), 1);
+        assert_eq!(field.mode(), Mode::Typing);
+        let end = u16::try_from(field.text().x_at(3, field.value_rect(rect))).expect("a panel x");
+        field.handle_event(&GestureIntent::Drag {
+            id: 0,
+            tag: 7,
+            x: end,
+            y: 20,
+            at_ms: 20,
+            rect,
+        });
+        assert_eq!(field.selected(), Some(&b"bc"[..]));
+        assert_eq!(field.mode(), Mode::Selecting);
     }
 }

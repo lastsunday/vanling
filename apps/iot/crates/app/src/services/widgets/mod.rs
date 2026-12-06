@@ -402,7 +402,8 @@ impl LocalPage for WidgetsBody {
                     (
                         TextField::new(field_text(&w.text, lang))
                             .width(CONTENT_W)
-                            .tag(WidgetsAction::Field.tag()),
+                            .tag(WidgetsAction::Field.tag())
+                            .caret(w.text.cursor()),
                         keyboard::Keyboard::new(w.text)
                             .width(CONTENT_W)
                             .z(10)

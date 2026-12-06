@@ -5,8 +5,8 @@ weight = 70
 sort_by = "weight"
 
 [extra]
-source_file_hash = "4f4664b6614a1a4ea74801f61d4aebf88aa6ae6f"
-translated_at = "2026-12-06T19:04:09Z"
+source_file_hash = "f36a376e54a896e88ef0d18f5fd5f3260f52fcf7"
+translated_at = "2026-12-06T19:37:18Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -229,13 +229,22 @@ Tests pin: the 599 / 600 ms boundary, a hold-then-drag that only grows the run w
 
 Tests pin: the longest prefix of an overlong clipboard, an empty clipboard and zero space hiding Paste, a selection freeing space and the three-byte hanzi boundary; a body drag still moving 20 px with a run up and keeping it; a slow handle release keeping the range without scrolling, and a quick one neither stepping nor flinging; a no-travel tap clearing the run while a resting press re-selects the word; `field::resolve` reading `Swipe` as `Tap`; and a hold on the search value selecting the word under the finger.
 
+## Round ten: the input field's insertion point
+
+- **A finger could not move the insertion point**: `keyboard::Text`'s `cursor` already drove typing, backspace and paste, but `Field::handle_event` only took `Press` / `Drag` while a selection existed; a press on a value with no run did nothing.
+- **The caret was a text character**: `TextField` / `SearchField` appended a `|` after the value, so the real `cursor` never reached the picture; inserting mid-value still drew it at the end.
+
+A press on a focused value now places the caret at the nearest UTF-8 boundary (`caret_bar = false`, `mode()` stays `Typing`, the keys stay up), and a drag from there extends a run. With a run up, a press within 12 px of an end still grabs the handle; a press elsewhere collapses to the caret and the lift returns the keyboard. A wordless hold still leaves a collapsed caret with the action bar (`caret_bar = true`). The caret is drawn inside the value row as a 1 px × `panel::LINE` bar positioned by `handle_x`, taking no character width; a multi-tap cycle rewinds the letter it just put at the caret (`pop_char`) instead of cutting the field's tail.
+
+Tests pin: a press with no run followed by a key inserting mid-value; a press in the middle of a run collapsing to the caret and inserting there after the lift returns the keys; a caret landing only on character boundaries around a hanzi; a wordless hold staying `Selecting` and its lift returning `Typing`; the cycle keeping the tail; a field press then drag selecting from the landing point; the 1 px caret at `FIELD_PAD + advance("ab")` on `Widgets`, plus `search_field::lead()` on the search box.
+
 ## Current measurements
 
 | Item | Result |
 | --- | --- |
-| host tests | `cargo test -p iot-core` 592 + 10 doc; `cargo test -p iot-app --lib --no-default-features --features host` 854, 0 failed |
+| host tests | `cargo test -p iot-core` 592 + 10 doc; `cargo test -p iot-app --lib --no-default-features --features host` 864, 0 failed |
 | tool tests | `cargo test -p iot-tool`: 62 passed (`module_boundaries` 44, `pinyin` 4) |
 | golden images | All 40 rows unchanged this round (the default snapshot has no selection bar) |
-| images | round nine: S3 2,146,800 / 6,291,456 B (34.12%); C6 1,942,784 / 6,291,456 B (30.88%) |
-| S3 main stack | round nine serial `main stack 84152 B`, `stack peak 24984 B of 84152 B`; second core `core 1 peak 3008 B of 12288 B` |
-| flashing | round nine: one write each to S3 (watchdog reset) and C6 (hard reset), both print `this boot is healthy` |
+| images | round ten: S3 2,147,776 / 6,291,456 B (34.14%); C6 1,944,224 / 6,291,456 B (30.90%) |
+| S3 main stack | round ten serial `main stack 84152 B`, `stack peak 24984 B of 84152 B`; second core `core 1 peak 3008 B of 12288 B` |
+| flashing | round ten: one write each to S3 (watchdog reset) and C6 (hard reset), both print `this boot is healthy` |

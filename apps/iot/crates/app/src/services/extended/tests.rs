@@ -75,6 +75,32 @@ fn a_hold_on_the_search_value_selects_the_word_under_the_finger() {
 }
 
 #[test]
+fn the_search_caret_starts_past_the_mark_and_follows_the_cursor() {
+    let mut text = keyboard::Text::<FIELD_BYTES>::default();
+    text.paste(b"ab");
+    let mut snapshot = FrameSnapshot::default();
+    snapshot.pages.extended = ExtendedSnapshot {
+        focus: true,
+        text,
+        ..Default::default()
+    };
+    let mut ui = headless();
+    ExtendedPage::view(&snapshot, &mut ui);
+    finish(&mut ui);
+    let field = ui.geometry().rect(Action::Search.tag()).expect("a field");
+    let face = iot_core::ui::font::Face::new();
+    let x = field.x
+        + i32::from(theme::FIELD_PAD)
+        + i32::from(search_field::lead())
+        + face.measure(b"ab") as i32;
+    let caret = ui
+        .rects()
+        .find(|rect| rect.w == 1 && rect.h == iot_core::ui::panel::LINE as i32 && rect.x == x)
+        .expect("a caret past the mark at the cursor");
+    assert!(caret.y >= field.y && caret.y < field.bottom());
+}
+
+#[test]
 fn focusing_drops_the_scroll_box_and_the_keyboard_drag_does_not_scroll() {
     let mut page = ExtendedPage::default();
     tap(&mut page, Action::Search.tag());

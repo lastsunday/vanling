@@ -234,7 +234,8 @@ impl LocalPage for ExtendedBody {
                     (
                         SearchField::new(w.text.as_bytes(), t(Msg::Search))
                             .width(CONTENT_W)
-                            .tag(Action::Search.tag()),
+                            .tag(Action::Search.tag())
+                            .caret(w.text.cursor()),
                         keyboard::Keyboard::new(w.text)
                             .width(CONTENT_W)
                             .z(10)

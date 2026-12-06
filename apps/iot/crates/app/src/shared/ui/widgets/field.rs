@@ -1,7 +1,7 @@
 //! A one-line value with a border, and the same box with a choice arrow.
 
 use iot_core::drivers::input::GestureEvent;
-use iot_core::ui::panel::TOUCH_MIN;
+use iot_core::ui::panel::{LINE, TOUCH_MIN};
 use iot_core::ui::{ColorId, Hit, NodeId, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
@@ -14,6 +14,7 @@ use crate::shared::ui::foundation::theme::Theme;
 pub struct TextField<'a> {
     value: &'a [u8],
     selection: Option<Selection>,
+    caret: Option<usize>,
     width: i16,
     tag: u16,
     theme: Option<&'a Theme>,
@@ -24,6 +25,7 @@ impl<'a> TextField<'a> {
         Self {
             value,
             selection: None,
+            caret: None,
             width: 0,
             tag: 0,
             theme: None,
@@ -42,6 +44,12 @@ impl<'a> TextField<'a> {
 
     pub const fn selection(mut self, selection: Option<Selection>) -> Self {
         self.selection = selection;
+        self
+    }
+
+    /// The byte offset the caret sits at; drawn only without a selection.
+    pub const fn caret(mut self, offset: usize) -> Self {
+        self.caret = Some(offset);
         self
     }
 
@@ -76,8 +84,11 @@ impl Widget for TextField<'_> {
         ui.column(box_style, |ui| {
             ui.row(Style::new().nowrap(), |ui| {
                 run(ui, self.value, self.selection, fg, bg);
-                if focused && !selecting {
-                    ui.text(b"|", Style::new().nowrap().color(fg));
+                if focused
+                    && !selecting
+                    && let Some(at) = self.caret
+                {
+                    caret_of(ui, self.value, at, fg);
                 }
             });
             let Some((start, end)) = handles else {
@@ -122,6 +133,19 @@ fn handle_x(value: &[u8], offset: usize) -> i16 {
         x += face.advance(ch) as i16;
     }
     x
+}
+
+/// A 1 px caret at byte `offset`, inside the row that draws the value.
+pub(crate) fn caret_of(ui: &mut Ui<'_, '_>, value: &[u8], offset: usize, color: ColorId) {
+    ui.node(
+        Style::new()
+            .absolute()
+            .left(handle_x(value, offset))
+            .top(0)
+            .width(1)
+            .height(LINE as i16)
+            .background(color),
+    );
 }
 
 /// The field's press, drag and hold, read against its own box. A swipe that starts on the

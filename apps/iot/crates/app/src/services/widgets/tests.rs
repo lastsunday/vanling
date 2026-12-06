@@ -4,6 +4,7 @@ use crate::services::Services;
 use crate::shared::intent::{ClipboardIntent, InputIntent, Key};
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
+use crate::shared::ui::foundation::theme;
 use crate::shared::ui::interaction::recognize::TouchGestures;
 use crate::shared::ui::widgets::candidates;
 use alloc::vec::Vec;
@@ -846,5 +847,56 @@ fn paste_is_drawn_while_any_character_of_the_clipboard_fits() {
     assert!(
         paste_drawn(&[b'x'; FIELD_BYTES - 3], "中".as_bytes(), false),
         "three free bytes take it whole"
+    );
+}
+
+#[test]
+fn a_focused_caret_is_drawn_where_the_cursor_sits() {
+    let mut text = keyboard::Text::<FIELD_BYTES>::default();
+    text.paste(b"ab");
+    let mut snapshot = FrameSnapshot::default();
+    snapshot.pages.widgets = crate::shared::snapshot::WidgetsSnapshot {
+        focus: true,
+        text,
+        ..Default::default()
+    };
+    let mut ui = headless();
+    WidgetsPage::view(&snapshot, &mut ui);
+    finish(&mut ui);
+    let field = ui
+        .geometry()
+        .rect(WidgetsAction::Field.tag())
+        .expect("a field");
+    let face = iot_core::ui::font::Face::new();
+    let x = field.x + i32::from(theme::FIELD_PAD) + face.measure(b"ab") as i32;
+    let caret = ui
+        .rects()
+        .find(|rect| rect.w == 1 && rect.h == iot_core::ui::panel::LINE as i32 && rect.x == x)
+        .expect("a caret at the cursor");
+    assert!(caret.y >= field.y && caret.y < field.bottom());
+}
+
+#[test]
+fn a_tap_in_the_value_puts_the_caret_where_the_next_key_types() {
+    let mut page = WidgetsPage::default();
+    center_on(&mut page, WidgetsAction::Field.tag());
+    tap_tag(&mut page, WidgetsAction::Field.tag());
+    page.field.text_mut().paste(b"ac");
+    let rect = layout(&page)
+        .rect(WidgetsAction::Field.tag())
+        .expect("a field");
+    let face = iot_core::ui::font::Face::new();
+    let x = u16::try_from(rect.x + i32::from(theme::FIELD_PAD) + face.measure(b"a") as i32)
+        .expect("a panel x");
+    let y = u16::try_from(rect.y + rect.h / 2).expect("a panel y");
+    send(&mut page, op(GestureEvent::Press { id: 0, x, y }));
+    send(&mut page, tap(x, y));
+    assert_eq!(page.field.text().cursor(), 1, "the caret sits after `a`");
+    tap_key(&mut page, 1);
+    tap_key(&mut page, 1);
+    assert_eq!(
+        page.field.text().as_bytes(),
+        b"abc",
+        "the second tap cycled the letter at the caret, not the tail"
     );
 }

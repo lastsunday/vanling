@@ -6,7 +6,7 @@ use crate::shared::ui::foundation::role;
 use crate::shared::ui::foundation::selection::Selection;
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::theme::{CORNER, Theme};
-use crate::shared::ui::widgets::field::{handles_of, run};
+use crate::shared::ui::widgets::field::{caret_of, handles_of, run};
 
 /// The gap between the mark and the query.
 const GAP: i16 = 4;
@@ -22,6 +22,7 @@ pub struct SearchField<'a> {
     value: &'a [u8],
     placeholder: &'a [u8],
     selection: Option<Selection>,
+    caret: Option<usize>,
     width: i16,
     tag: u16,
     theme: Option<&'a Theme>,
@@ -33,6 +34,7 @@ impl<'a> SearchField<'a> {
             value,
             placeholder,
             selection: None,
+            caret: None,
             width: 0,
             tag: 0,
             theme: None,
@@ -51,6 +53,12 @@ impl<'a> SearchField<'a> {
 
     pub const fn selection(mut self, selection: Option<Selection>) -> Self {
         self.selection = selection;
+        self
+    }
+
+    /// The byte offset the caret sits at; drawn only without a selection.
+    pub const fn caret(mut self, offset: usize) -> Self {
+        self.caret = Some(offset);
         self
     }
 
@@ -93,8 +101,11 @@ impl Widget for SearchField<'_> {
             ui.text(b"?", Style::new().nowrap().color(muted));
             ui.row(Style::new().nowrap(), |ui| {
                 run(ui, text, self.selection, fg, bg);
-                if focused && !selecting {
-                    ui.text(b"|", Style::new().nowrap().color(fg));
+                if focused
+                    && !selecting
+                    && let Some(at) = self.caret
+                {
+                    caret_of(ui, self.value, at, fg);
                 }
             });
             if let Some((start, end)) = handles {

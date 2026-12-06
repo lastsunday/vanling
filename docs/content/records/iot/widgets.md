@@ -225,13 +225,22 @@ sort_by = "weight"
 
 测试钉住：超长剪贴板粘最长前缀、空剪贴板 / 零空间隐藏、选区释放空间与汉字三字节边界；正文拖动在有选区时仍滚 20 px 且保留；手柄慢放保留范围不滚动、快放不步进不滑行；原地轻点清选区、按住不动重选词；`field::resolve` 把 `Swipe` 认成 `Tap`；搜索框按住选中手指下的词。
 
+## 第十轮：输入框的插入点
+
+- **触摸移动不了插入点**：`keyboard::Text` 的 `cursor` 早已参与键入 / 退格 / 粘贴，但 `Field::handle_event` 的 `Press` / `Drag` 只在已有选区时接；没有选区时按在值上什么都不发生。
+- **光标只是个文本字符**：`TextField` / `SearchField` 把 `|` 接在值末尾绘制，真实 `cursor` 不参与画面；在中间插入时仍画在末尾。
+
+现在聚焦后按在值上即把插入点落到最近的 UTF-8 字符边界（`caret_bar = false`，`mode()` 仍是 `Typing`，键盘不收起），按下后拖动从落点扩出一段；有选区时按在端点 12 px 内仍抓手柄，按别处收成插入点、抬手回键盘。长按落在空字段或无词处仍留折叠光标并保住动作条（`caret_bar = true`）。光标改画在值行内，1 px × `panel::LINE`，由 `handle_x` 定位，不占字符宽度；多击循环回退插入点前刚打的字符（`pop_char`），不再砍字段末尾。
+
+测试钉住：无选区按下后键入插入中间；选区中按在中间收成插入点、抬手回键盘后仍在原处插入；汉字中间只落在字符边界；无词长按仍 `Selecting`、抬手回 `Typing`；多击循环保留尾部；字段 Press→Drag 扩选；`Widgets` 的 1 px 光标画在 `FIELD_PAD + advance("ab")`，搜索框再加 `search_field::lead()`。
+
 ## 当前实测
 
 | 项 | 结果 |
 | --- | --- |
-| host 测试 | `cargo test -p iot-core` 592 + 10 doc；`cargo test -p iot-app --lib --no-default-features --features host` 854，0 failed |
+| host 测试 | `cargo test -p iot-core` 592 + 10 doc；`cargo test -p iot-app --lib --no-default-features --features host` 864，0 failed |
 | 工具测试 | `cargo test -p iot-tool`：62 passed（`module_boundaries` 44，`pinyin` 4） |
 | 黄金图 | 本轮 40 行未变（默认快照没有选区条） |
-| 镜像 | 第九轮：S3 2,146,800 / 6,291,456 B（34.12%）；C6 1,942,784 / 6,291,456 B（30.88%） |
-| S3 主栈 | 第九轮串口 `main stack 84152 B`，`stack peak 24984 B of 84152 B`；第二核 `core 1 peak 3008 B of 12288 B` |
-| 烧录 | 第九轮 S3（watchdog 复位）/ C6（hard 复位）各烧一次，两边都印 `this boot is healthy` |
+| 镜像 | 第十轮：S3 2,147,776 / 6,291,456 B（34.14%）；C6 1,944,224 / 6,291,456 B（30.90%） |
+| S3 主栈 | 第十轮串口 `main stack 84152 B`，`stack peak 24984 B of 84152 B`；第二核 `core 1 peak 3008 B of 12288 B` |
+| 烧录 | 第十轮 S3（watchdog 复位）/ C6（hard 复位）各烧一次，两边都印 `this boot is healthy` |
