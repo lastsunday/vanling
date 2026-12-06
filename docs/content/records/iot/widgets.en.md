@@ -5,8 +5,8 @@ weight = 70
 sort_by = "weight"
 
 [extra]
-source_file_hash = "23521de20a82291dfe5abd1075528a9746f24789"
-translated_at = "2026-12-05T16:36:34Z"
+source_file_hash = "4f4664b6614a1a4ea74801f61d4aebf88aa6ae6f"
+translated_at = "2026-12-06T19:04:09Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -168,13 +168,74 @@ Two pixel tests pin the row: at `REVEAL_MAX` selected there is no pure ground le
 
 Tests pin: the tree shrinks 6×44 → 4×44 after a fold, the visible-to-original mapping and leaf-only selection; the focus frame puts the field's bottom on the keyboard's top, ends the keyboard at 228, reports no area id and leaves the offset alone on a keyboard drag; `remeasure_at(None)` clears the box but keeps the offset; the row's left pixels equal the page ground after a 72 px reveal; a label-side drag scrolls with the list on screen while the handle drag still reorders. All 40 golden rows are unchanged (the tree opens both branches by default and Data starts at `reveal = 0`).
 
+## Round four: pinyin input and text selection
+
+- **The pinyin table is generated, not a runtime dictionary**: `iot-tool pinyin --from kMandarin.txt [--freq kHanyuPinlu.txt]` intersects the readings in `mozillazg/pinyin-data` with the CJK coverage of `ui12.bdf`, drops tones and folds `ü→v`, then groups by syllable; the frequency list only puts common characters ahead of rare ones. `assets/pinyin.bin` is a `VLP1` header + 406 groups × 10 B + 14,530 × 2 B = 33,132 B, compiled into rodata with the firmware and never on the stack.
+- **The lookup is a prefix search, not T9**: `shared/intent/ime` scans exact syllables first and prefix matches second; five candidates a page, `>` pages, one character per commit. The strip replaces the field while the keyboard stays docked at the bottom; an empty prefix shows nothing.
+- **Selection is a UTF-8 byte anchor plus focus**: `keyboard::Text` stores `Selection { anchor, focus }` and takes the smaller/larger as its range; a long press selects all, a drag moves the focus, a press collapses. `offset_at` turns x into a character boundary through the face's advance, so it never cuts inside a UTF-8 sequence. The action bar is two rows of three (copy / cut / paste / select all / cancel), and paste is `DISABLED` while the clipboard is empty.
+- **The clipboard lives in RAM only**: `DeviceState.clipboard` is 32 B and `Clipboard`'s `Debug` prints only the length; a copy travels as `BusinessIntent::Clipboard(ClipboardIntent::Copy { bytes, len })` to Settings, and pages read availability from `FrameSnapshot.clipboard`. Cross-page paste is therefore device-level, not page-level.
+- **Absolute children collapse**: the candidate strip and the keyboard were both `absolute()`, leaving `Body` with no in-flow child; the keyboard rectangle became 0×0 and every later tap missed. The strip is now in flow (the field's old slot) while the keyboard stays `docked()`.
+- **A tagless high-z wrapper blocks the hit**: the strip's outer row carried `z_index(20)` with no tag, so `claim` met it first along `Target::path` and answered `None`; the cells never received a tap. The wrapper has no z now — it does not overlap the keyboard anyway.
+- **The first IME tap must start composition**: gating `edit` on `composing()` typed the first letter into the text. The condition is just `letter(face)` (which checks `ime` and the letter layer itself).
+- **Backspace removes a character**: the old `len -= 1` could cut a CJK sequence in half; `pop_char` now backs up to the previous start byte.
+- **A controller must know its own box**: `Field<N>` stores the tag its page gives it and only handles `Press` / `Drag` / `Hold` when the tag matches; otherwise any long press anywhere would select all.
+
+Tests pin: `zho` / `zhong` both lead with 中, `shi` pages and every candidate is in the face; backspace deletes a whole 中; a reverse selection still yields the same run; a paste that does not fit leaves the text alone; the clipboard truncates at 32 B and `Debug` carries no text; page-level IME (tap `中/EN`, compose `zho`, tap the first candidate) and a cross-page paste.
+
+## Round five: the candidate rail, script switching and read-only selection
+
+- **One rail instead of pages**: the strip moved from five cells plus `>` to a single sliding node. `CandidateStrip` paints the pinned composition on the left and the window on the right through `paint`, and `Style::slide()` makes the scroll layer hand over Press/Drag. `role::CANDIDATE` carries `a` = the window's first cell index and `b` = the count (not pixels, whose offset can exceed `u16`); a tap maps `(x - rect.x - COMPOSE_W) / CELL + a`. On the lift `slide_end` snaps to the nearest cell by `CELL/2` and clamps at both ends; there is no fling this round.
+- **VLP3**: `iot-tool pinyin --st/--ts` reads OpenCC `STCharacters` / `TSCharacters`, stores a simplified and a traditional rail per syllable (only characters the face draws; the simplified rail drops traditional-only forms and the traditional rail drops simplified-only ones, each ordered by its own frequency) plus the single-character conversion maps. The file is 75,724 B (14,530 characters / 406 syllables / 11,912 + 12,212 candidates / 2,340 + 2,694 pairs). The old VLP1/VLP2 `>` pages and `Key::Page` are gone with them.
+- **The whole field converts 1:1**: a long press on `中/EN` switches script only while Chinese is on, and converts the whole input field. A BMP character is 3 UTF-8 bytes in either script, so the length does not change and caret/selection offsets need no remap. An OpenCC entry with several targets takes the first; a target the face lacks is dropped.
+- **A long press selects a word, not all**: `GestureIntent::Hold` now carries x/y, and `Text::select_word` runs the `word_at` rule under the finger. The two handles are untagged absolute children of the field, and `Text` decides a grab by x within ±12 px; **checking the left end first grabbed the wrong end on a short selection** (both ends within 12 px), so the nearer end wins. The grab stores a `Side` of the logical anchor/focus, and the press normalizes to (start, end) first, so crossing the other end does not jump.
+- **Read-only selection shares the same core**: `SelectState` (selection + grab + `select_word`) lives in `foundation/selection.rs`; the `Text` page paints each line's share of the block with `SelectableText`, and the handles are untagged absolute leaves inside the scroll content (so they ride the text), with the page grabbing within 12 px. With no selection Press/Drag still go to `Scroll`; with one, a drag moves the focus and the scroll stays put. A tap outside the bar clears; the lift after a handle press only lets go.
+- **The 192 B clipboard is a budget**: `CLIP_BYTES` grew from 32 to 192 (not 256) because `Intent` carries `ClipboardIntent::Copy { bytes }` into the intent ring, and `a_capture_window_costs_one_slot_beside_the_ring` requires one ring slot to stay smaller than the audio capture window. A copy truncates at 192. `IntentBus::try_send` returns `Result<(), Full>` with a zero-sized error so clippy's `result_large_err` does not flag the 192 B Err.
+
+Tests pin: the slide's clamps and snap, a tap committing an absolute index, each script showing only its own forms, the field's byte length surviving a conversion, the word under the finger, the ends swapping when one crosses the other, the nearer end winning on a short selection, bytes copied across a line break, the scroll staying still while a selection grows, and the Copy / All / Cancel actions.
+
+## Round six: empty candidate slots, idle long presses and the action bar
+
+- **The tofu after a short syllable was a paint bug, not a missing glyph**: `CandidateStrip::draw` always painted `WINDOW` (8) cells, and an unused slot held `0`; `char::from_u32(0)` is NUL, whose glyph falls back to `MISSING` (U+25A1). `a` / `ang` / `de` showed it worst. The strip now paints `min(count.saturating_sub(start), WINDOW)` cells: `count` is the whole rail, `start` is the window's first absolute index, and `start` may exceed `count`.
+- **An idle field answered only a Tap**: the plain-tag resolver turned only `Tap` into an intent, so a long press on an unfocused field was `None`; `ScrollPage` then remembered that Press for itself (`owns` counts a drag, a slide or a halt, not a mere press), and the long press was eaten by the scroll layer as a `Release`. `gesture::resolve` now maps a plain tag's `LongPress` to `Hold`, and `keyboard::Field` sets `focused` before `select_word`, so one hold focuses and selects. It is the only consumer of `Hold`.
+- **The read-only bar collapsed itself on Press**: a real touch is Press then Tap, and `TextPage`'s Press branch unconditionally ran `select.press(offset_at)`, collapsing the run; the Tap guard `select.active()` was then false and `Copy` / `All` / `Cancel` never ran. The bar's strip is now the union of its three action rects, gaps included: Press / Drag on it only set `bar_press`, leaving the selection and the scroll alone; Tap checks the buttons first, a tap in a gap keeps the selection, and only a tap outside collapses or lets a handle go. `copy(&mut self)` clears the selection after a successful read, so the read-only bar closes once the copy is done.
+- **The bar was transparent**: `CopyBar` / `SelectionBar` were absolute containers with no paper, so the page text showed through the `Outlined` / `Text` buttons. Both now fill the whole strip with `theme.surface`; button geometry is unchanged.
+
+Tests pin: the four window sizes (short rail, full window, rail tail, past the rail); a plain tag's hold becoming `Hold`; an idle field focused and selected by one hold; a real Press + Tap on the field bar copying; real Press + Tap Copy / All / Cancel on the `Text` page, the bar gone after a copy, a gap keeping the selection and a drag from the bar never moving the ends; and the gap pixel equal to `theme.surface` in RGB565.
+
+## Round seven: selection as a component, whole-page GLYPHS and paste capacity
+
+- **Selection is one `SelectSession`**: `foundation/select.rs` holds the `SelectState`, the drag point, the edge timer and the bar claim; a page only supplies `doc` / `offset_at` / `point_of` / `line_px`. `begin` / `select_word` / `press` / `track` / `drag` / `lift` / `select_all` / `selected` / `edge_step` are its whole surface; the handles moved to `widgets::SelectionHandles`, and the three copied 8-line clipboard writes became `intent::copy_intent`. `Widgets` / `Extended` keep using `keyboard::Text` instead of re-implementing.
+- **GLYPHS is one document**: the 18 rows are joined by `\n` into `GLYPH_DOC`, and `GLYPH_BASES[i]` is each row's first byte (`sum(len + 1)`, no trailing break), so `SelectState` works unchanged. A selection across rows copies the breaks, while each row still intersects its own `base` with the range for painting. `TextSnapshot.active` (0 paragraph / 1 rows) lets the declaration paint the selection and handles in the owning region only; pressing the other region clears the old selection and moves the owner, so there is never more than one.
+- **Dragging to the edge auto-scrolls**: `SelectSession::edge_step` asks for one line every 48 ms within 12 px of the region's top or bottom; the page clamps the target offset to `[0, max]` and moves `Scroll::drag` by the difference, so the last line parks exactly at `max` instead of being carried out by `bounce`. The same screen point is then remapped to an offset, so the focus follows the new line.
+- **Paste is enabled by capacity**: `Text::room_for` measures `len - selected + clip` (the selection counts as freed), and `SelectionBar` draws Paste only when it fits; an unavailable button has `tag = 0` and leaves the hit test entirely, so greyed text cannot still answer a tap. `on_action` checks again, refusing a clipboard that does not fit whole and leaving the field untouched.
+
+Tests pin: a hold in GLYPHS selects a word from the whole document, bytes across rows copy as `b"Z\nabc"` with the break, pressing the other region clears the old selection and moves the owner, resting at the edge for 48 ms steps one line and parks at `max`, `room_for` counts the selection as space, the paste button appears and disappears with capacity, and a clipboard that does not fit is refused whole.
+
+## Round eight: hold-to-select, the nearer handle and paste on an empty field
+
+- **A hold selects while it is still down**: `TextPage` counts a pending press in `tick` up to `LONG_PRESS_MS`; at the threshold it calls `Scroll::let_go` (drops the press / drag / halt and clears `held`, with no fling or line step), moves the owner and `begin`s the word at the down point, so the rest of the same gesture extends it live. A `Drag` inside `DRAG_SLOP` is withheld and the content stays still; past it the press gives up the timer and scrolls. The finger's release (`Tap` / `LongPress` / `Swipe`) is absorbed by `live`, so a lift never re-selects at the down point or scrolls a screen; `on_leave` clears both.
+- **The handle picks the nearer end**: `handle_at` measures each end's distance to its drawn segment (12 px across, 8 px above and below the line, symmetric) and takes the nearer one; a short run no longer always grabs the left end.
+- **An empty field's hold leaves a caret**: `Text::select_word` returns whether it found a word, and the field's `Hold` falls back to `Text::caret_at` (a collapsed selection plus the caret). `SelectionBar::new` takes `copy` and `paste`; with no bytes Copy / Cut are disabled with `tag = 0`, while Paste still follows the clipboard and capacity.
+
+Tests pin: the 599 / 600 ms boundary, a hold-then-drag that only grows the run without scrolling, the lift being absorbed (the dragged range stays, nothing flings), a press that travels still scrolling, a short run's nearer handle, the handle's ±8 px slop, and an empty field's hold leaving a caret with Paste drawn and Copy / Cut absent.
+
+## Round nine: paste prefix, handle release and scrolling under a run
+
+- **Paste could not be pressed**: `room_for` demanded that the whole clipboard fit; a 192 B clipboard copied from a wrapped paragraph never entered a 24 B field, so Paste was dropped by `tag = 0`. `Text::fitting` now measures the longest prefix that fits on a UTF-8 character boundary (the selection counts as freed), `room_for = fitting > 0`, and `paste` inserts that prefix; the button appears while the first character fits, and a paragraph is never refused whole.
+- **The handle jumped or vanished while dragged**: a slow drag's lift is `LongPress`, so `TextPage` fell back to `begin` and re-selected the word under the finger; a fast drag is `Swipe`, which fell to `scroll.feed`, stepped three lines and flung. The field had the same split: `Hold` re-selected the word, and `field::resolve` did not claim `Swipe`, so the page scroll took it.
+- **A run froze body scrolling and died on the lift**: `Press` treated every press as `SelectSession::press(at, side)` (collapsing to a caret when no handle was near), `Drag` moved only the focus without feeding the scroll, and `Tap` with no grab `clear`ed. Now `Press` gives only the two handles to `session`; a body press feeds the scroll and arms a `hold`; `Drag` changes an end only for a grabbed handle or the `live` finger that opened the word, and falls through to the scroll otherwise; `Tap` clears only a `hold` that never travelled, so a run that scrolled stays up.
+- **The search field answered about 10 px off**: the field read presses from the box's left edge + `FIELD_PAD`, while the search value starts after the `?` mark + 4 px. `search_field::lead()` now feeds the row gap, the handle base and `Field::lead`'s press shift together.
+- **A handle lift only lets go**: `LongPress` / `Swipe` / `Tap` on an already grabbed handle only `lift`, keeping the dragged range and never feeding the scroll; the field's `Hold` checks `grab` first the same way.
+
+Tests pin: the longest prefix of an overlong clipboard, an empty clipboard and zero space hiding Paste, a selection freeing space and the three-byte hanzi boundary; a body drag still moving 20 px with a run up and keeping it; a slow handle release keeping the range without scrolling, and a quick one neither stepping nor flinging; a no-travel tap clearing the run while a resting press re-selects the word; `field::resolve` reading `Swipe` as `Tap`; and a hold on the search value selecting the word under the finger.
+
 ## Current measurements
 
 | Item | Result |
 | --- | --- |
-| host tests | `cargo test -p iot-core` 592 + 10 doc; `cargo test -p iot-app --lib --no-default-features --features host` 786, 0 failed |
-| tool tests | `cargo test -p iot-tool --no-default-features`: 58 passed (`module_boundaries` 44) |
-| golden images | All 40 rows unchanged this round: the tree opens both branches by default and Data starts at `reveal = 0` |
-| images | S3 2,036,864 / 6,291,456 B (32.38%); C6 1,832,992 / 6,291,456 B (29.13%) |
-| S3 main stack | serial `main stack 85,752 B`; second core `core 1 peak 2,912 B of 12,288 B` |
-| flashing | One write each to S3 and C6, both print `this boot is healthy`; boot page S3 `Menu`, C6 `Headless` |
+| host tests | `cargo test -p iot-core` 592 + 10 doc; `cargo test -p iot-app --lib --no-default-features --features host` 854, 0 failed |
+| tool tests | `cargo test -p iot-tool`: 62 passed (`module_boundaries` 44, `pinyin` 4) |
+| golden images | All 40 rows unchanged this round (the default snapshot has no selection bar) |
+| images | round nine: S3 2,146,800 / 6,291,456 B (34.12%); C6 1,942,784 / 6,291,456 B (30.88%) |
+| S3 main stack | round nine serial `main stack 84152 B`, `stack peak 24984 B of 84152 B`; second core `core 1 peak 3008 B of 12288 B` |
+| flashing | round nine: one write each to S3 (watchdog reset) and C6 (hard reset), both print `this boot is healthy` |

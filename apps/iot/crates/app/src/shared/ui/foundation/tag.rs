@@ -25,6 +25,7 @@ pub enum Slot {
     ReorderableList = 600,
     ReorderHandle = 601,
     Keyboard = 900,
+    Candidate = 901,
 }
 
 /// A control set whose values are its wire tags. `ALL` lists every variant, so a tag drawn on

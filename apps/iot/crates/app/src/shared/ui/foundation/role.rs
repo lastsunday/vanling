@@ -38,3 +38,7 @@ pub const PICKER_MONTH: u16 = 19;
 pub const PAGER: u16 = 20;
 /// The same strip, under its dwell bar.
 pub const CAROUSEL: u16 = 21;
+/// A focused text field: a press places the cursor, a drag extends, a hold selects all.
+pub const TEXT: u16 = 22;
+/// The pinyin candidate strip: `a` is the first visible cell, `b` the rail's count.
+pub const CANDIDATE: u16 = 23;

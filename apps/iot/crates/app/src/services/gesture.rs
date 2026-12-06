@@ -11,8 +11,8 @@ use crate::shared::ui::interaction::input::{id, tap};
 use crate::shared::ui::interaction::target::Target;
 use crate::shared::ui::widgets::keyboard;
 use crate::shared::ui::widgets::{
-    calendar, carousel, chart, color_picker, dialog, dots, heatmap, keypad, pager, picker,
-    popup_menu, rating, reorderable_list, sheet, table, timeline, tree_view, wheel,
+    calendar, candidates, carousel, chart, color_picker, dialog, dots, field, heatmap, keypad,
+    pager, picker, popup_menu, rating, reorderable_list, sheet, table, timeline, tree_view, wheel,
 };
 
 /// The intent this input asks for, or `None` when the frame offers nothing for it. A box that
@@ -49,6 +49,8 @@ fn resolver(role: u16) -> Option<Resolver> {
         role::HEATMAP => heatmap::resolve,
         role::KEYPAD => keypad::Keypad::resolve,
         role::KEYBOARD => keyboard::resolve,
+        role::TEXT => field::resolve,
+        role::CANDIDATE => candidates::resolve,
         role::WHEEL => wheel::resolve,
         role::POINT => color_picker::resolve,
         role::HANDLE => reorderable_list::resolve,
@@ -68,12 +70,21 @@ fn resolve(hit: Hit, event: &InputEvent) -> Option<GestureIntent> {
     };
     match resolver(hit.interaction.role) {
         Some(read) => read(hit, gesture),
-        None => tap(gesture, |_, _| Some(())).map(|()| GestureIntent::Tap {
-            id: id(gesture),
-            tag: hit.tag,
-            value: 0,
-            rect: hit.rect,
-        }),
+        None => match gesture {
+            GestureEvent::LongPress { x, y, .. } => Some(GestureIntent::Hold {
+                id: id(gesture),
+                tag: hit.tag,
+                x: *x,
+                y: *y,
+                rect: hit.rect,
+            }),
+            _ => tap(gesture, |_, _| Some(())).map(|()| GestureIntent::Tap {
+                id: id(gesture),
+                tag: hit.tag,
+                value: 0,
+                rect: hit.rect,
+            }),
+        },
     }
 }
 
@@ -136,6 +147,31 @@ mod tests {
     }
 
     #[test]
+    fn a_long_press_on_a_plain_tag_reaches_the_field_under_it() {
+        let layout = frame(Style::new().width(100).height(100).tag(7));
+        let op = InputIntent {
+            source: 0,
+            event: InputEvent::Gesture(GestureEvent::LongPress {
+                id: 0,
+                x: 10,
+                y: 20,
+                held_ms: 600,
+            }),
+        };
+        let target = Target::new(&layout);
+        assert_eq!(
+            claim(&op, &target),
+            Some(GestureIntent::Hold {
+                id: 0,
+                tag: 7,
+                x: 10,
+                y: 20,
+                rect: layout.rect(7).unwrap(),
+            })
+        );
+    }
+
+    #[test]
     fn a_row_family_turns_the_point_into_its_row() {
         let layout = frame(Style::new().width(100).height(80).tag(9).interact(
             role::TIMELINE,
@@ -174,6 +210,42 @@ mod tests {
             claim(&op, &target),
             None,
             "the page under the card stays out"
+        );
+    }
+
+    #[test]
+    fn a_swipe_that_starts_on_a_field_is_its_lift_not_the_page_flick() {
+        let layout = frame(
+            Style::new()
+                .width(100)
+                .height(100)
+                .tag(7)
+                .interact(role::TEXT, 0, 0),
+        );
+        let op = InputIntent {
+            source: 0,
+            event: InputEvent::Gesture(GestureEvent::Swipe {
+                id: 0,
+                direction: iot_core::drivers::input::SwipeDirection::Left,
+                x: 10,
+                y: 10,
+                end_x: 80,
+                end_y: 10,
+                held_ms: 100,
+                distance_px: 70,
+                at_ms: 200,
+            }),
+        };
+        let target = Target::new(&layout);
+        assert_eq!(
+            claim(&op, &target),
+            Some(GestureIntent::Tap {
+                id: 0,
+                tag: 7,
+                value: 0,
+                rect: layout.rect(7).unwrap(),
+            }),
+            "dragging one selection end quickly must not fling the page"
         );
     }
 

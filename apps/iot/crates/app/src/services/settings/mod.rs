@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use crate::shared::intent::{BusinessIntent, SettingsIntent};
+use crate::shared::intent::{BusinessIntent, ClipboardIntent, SettingsIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -27,6 +27,11 @@ impl super::Service for SettingsService {
                         ..Effects::default()
                     },
                 );
+            }
+            BusinessIntent::Clipboard(ClipboardIntent::Copy { bytes, len }) => {
+                state
+                    .clipboard
+                    .set(&bytes[..usize::from(*len).min(bytes.len())]);
             }
             _ => return (None, Effects::NONE),
         }

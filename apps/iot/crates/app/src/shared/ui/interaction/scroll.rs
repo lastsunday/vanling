@@ -27,7 +27,7 @@ pub const STOP_PX_S: i16 = 150;
 pub const STEP_LINES: i8 = 3;
 
 /// Pixels one line of the panel's default face occupies; a taller face says so with `set_line_px`.
-pub const LINE_PX: i16 = 12;
+pub const LINE_PX: i16 = iot_core::ui::panel::LINE as i16;
 
 /// The layout-neutral switches a page sets for all its regions: edge bounce, the bar's mode,
 /// and the pull threshold.
@@ -153,6 +153,16 @@ impl<const N: usize> ScrollState<N> {
     pub fn stop(&mut self) {
         self.velocity = [0; N];
         self.held = [false; N];
+    }
+
+    /// Gives up a held region without a fling or a line step: the gesture became the page's.
+    pub fn let_go(&mut self, area: u8) {
+        let index = usize::from(area);
+        if index >= N {
+            return;
+        }
+        self.held[index] = false;
+        self.velocity[index] = 0;
     }
 
     /// The height of one line in `area`, which a swipe steps by.
@@ -762,6 +772,19 @@ impl<const N: usize> Scroll<N> {
         self.halt = Some(Halt { id, moved: false });
     }
 
+    /// Gives up this finger's claim without a fling or a line step: the gesture became the
+    /// page's own, and its lift belongs to the page too.
+    pub fn let_go(&mut self, id: u8) {
+        if let Some(drag) = self.drag_slot(id).and_then(Option::take) {
+            self.state.let_go(drag.area);
+        }
+        self.drop_press(id);
+        self.drop_slide(id);
+        if self.halt.is_some_and(|halt| halt.id == id) {
+            self.halt = None;
+        }
+    }
+
     /// The page is no longer shown: drop every offset and every finger.
     pub fn reset(&mut self) {
         self.state.reset();
@@ -1309,6 +1332,15 @@ mod tests {
         assert!(!state.moving(), "the finger owns the offset");
         state.fling(0, 0);
         assert_eq!(settle(&mut state), 60);
+    }
+
+    #[test]
+    fn let_go_keeps_the_offset_and_lets_the_edge_spring() {
+        let mut state = state(100, ScrollConfig::default());
+        state.drag(0, 100);
+        state.let_go(0);
+        assert_eq!(state.areas()[0].offset, 70, "the offset stays");
+        assert!(settle(&mut state) < 70, "the past-edge travel comes home");
     }
 
     #[test]

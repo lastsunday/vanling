@@ -10,8 +10,8 @@ use iot_core::drivers::network::{LinkPhase, SetupHost};
 use iot_core::ui::ThemeId;
 
 use super::{
-    AudioState, Backed, Backlight, Glow, LightState, MAX_LIGHTS, MotionState, NetworkState, Notice,
-    NoticeKind, PlaybackState, SurfaceRole, TouchState,
+    AudioState, Backed, Backlight, Clipboard, Glow, LightState, MAX_LIGHTS, MotionState,
+    NetworkState, Notice, NoticeKind, PlaybackState, SurfaceRole, TouchState,
 };
 
 /// All state owned by the device manager: one record per domain, each living in the module
@@ -52,6 +52,8 @@ pub struct DeviceState {
     pub lang: Lang,
     /// The palette the panel draws with; the build sets it, a settings page may change it.
     pub theme: ThemeId,
+    /// What a text field last copied. RAM only; never written to flash.
+    pub clipboard: Clipboard,
 }
 
 impl DeviceState {

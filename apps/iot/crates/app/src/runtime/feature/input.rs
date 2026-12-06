@@ -7,7 +7,7 @@ use crate::shared::ui::interaction::recognize::TouchGestures;
 use crate::state::PageId;
 use core::sync::atomic::{AtomicU32, Ordering};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::channel::{Channel, ReceiveReadyFuture, TryReceiveError, TrySendError};
+use embassy_sync::channel::{Channel, ReceiveReadyFuture, TryReceiveError};
 use embassy_time::{Duration, Instant, Ticker};
 use iot_core::demand::{EffectiveDemand, MAX_SINGLE_HOLD_MS, PollPlan, plan_poll};
 use iot_core::drivers::input::{EventAggregator, INPUT_BASE_MS, InputEvent, PollEntry};
@@ -30,6 +30,11 @@ pub struct IntentBus {
     dropped: AtomicU32,
 }
 
+/// The ring had no room; the intent is the ring's own copy, so the answer names only the
+/// refusal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Full;
+
 impl IntentBus {
     pub const fn new() -> Self {
         Self {
@@ -43,8 +48,9 @@ impl IntentBus {
         self.ring.send(intent).await;
     }
 
-    /// Queues one intent if there is room, counting the refusal when there is not.
-    pub fn try_send(&self, intent: Intent) -> Result<(), TrySendError<Intent>> {
+    /// Queues one intent if there is room, counting the refusal when there is not. The dropped
+    /// intent is the ring's own copy, so the answer says only whether it fit.
+    pub fn try_send(&self, intent: Intent) -> Result<(), Full> {
         let queued = self.ring.try_send(intent);
         if queued.is_err() {
             let _ = self
@@ -53,7 +59,7 @@ impl IntentBus {
                     (count < u32::MAX).then(|| count + 1)
                 });
         }
-        queued
+        queued.map_err(|_| Full)
     }
 
     pub fn try_receive(&self) -> Result<Intent, TryReceiveError> {

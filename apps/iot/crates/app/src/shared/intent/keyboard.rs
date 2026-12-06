@@ -135,6 +135,13 @@ pub enum Key {
     Connect,
     Cancel,
     Reveal,
+    /// The `中/EN` key: the ten character keys compose pinyin instead of typing letters, and a
+    /// hold on it switches the field between simplified and traditional.
+    Ime,
+    /// A hold on the `中/EN` key while Chinese is on: switch the script and convert the field.
+    Script,
+    /// One absolute cell of the candidate strip.
+    Candidate(u16),
 }
 
 /// The character key a repeat tap would cycle, and which of the characters printed on it

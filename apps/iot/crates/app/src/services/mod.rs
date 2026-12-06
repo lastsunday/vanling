@@ -508,7 +508,7 @@ impl Services {
             BusinessIntent::Lighting(_) => self
                 .service_mut(ServiceId::Page(PageId::Lighting))
                 .apply(intent, state),
-            BusinessIntent::Settings(_) => {
+            BusinessIntent::Settings(_) | BusinessIntent::Clipboard(_) => {
                 self.service_mut(ServiceId::Settings).apply(intent, state)
             }
         }

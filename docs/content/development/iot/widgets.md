@@ -7,7 +7,7 @@ weight = 80
 
 面板的组件词汇：三种形态、状态与主题、圆角、基础组件、Cell 绘制、多语言与预算。
 
-> 状态：基础组件与 40 个高级组件已落地，由 `Widgets` 基础页与 `Advanced` / `Feedback` / `Extended` / `Data` / `Planner` / `Records` 六个画廊演示；`Feed` 一个组件同时提供下拉刷新与上拉加载。可选组件只剩 `QRCode` / `Barcode` 与几类刻意不做的。
+> 状态：基础组件与 40 个高级组件已落地，由 `Widgets` 基础页与 `Advanced` / `Feedback` / `Extended` / `Data` / `Planner` / `Records` 六个画廊演示；`Feed` 一个组件同时提供下拉刷新与上拉加载；文本输入支持拼音单字与选择 / 复制 / 剪切 / 粘贴。可选组件只剩 `QRCode` / `Barcode` 与几类刻意不做的。
 
 ## 三种形态
 
@@ -246,7 +246,7 @@ Flutter 到这里的映射：
 | `Checkbox` | W | 2~3 | 方框 + 勾 |
 | `Radio` | W | 2~3 | 圆圈 + 点 |
 | `Slider` | W | 3 | 轨道 + 滑块，值由页面给 |
-| `TextField` | W | 2 | 值 + 光标；聚焦后整页交给 `widgets::keyboard` |
+| `TextField` | W | 2 | 值 + 光标 + 选区；聚焦后整页交给 `widgets::keyboard` |
 | `Select` | W | 2 | 值 + 箭头 |
 | `Tooltip` | W | 2 | 锚点 + 浮层 |
 | `Avatar` | W | 1 | 首字母或短标记，圆形底 |
@@ -297,7 +297,9 @@ pub enum Slot<'a> {
 
 `Widgets` 页的交互值存在页面自己（`WidgetsSnapshot`）：按钮与 chip 锁定选中、switch / checkbox / radio 切换、slider 点击与拖动、select 循环、icon button 开关 spinner、list tile 选中、跑马灯开关；`Badge` 显示 switch 状态，`ProgressBar` 跟随 slider 并在上方印百分比，末尾的 `Marquee` 默认就在走（`on_tick` 每 30 ms 推 1 px），点一下停下、再点继续，`Divider` 分隔五个分区。分区标题写的是动作而不是名词（`TAP TO LATCH`、`PICK OR TOGGLE`、`DRAG AND TYPE`、`LIVE STATE`、`ROW`），`LIVE STATE` 一行按顺序是 spinner、带 `Indicator` 数字角标的头像、icon button 和三个 `Badge` 变体，下面一行 `SPINNER AVATAR ICON BADGE` 点出这四个名字——光靠图形认不出哪个是哪个。徽章的字随 switch 在 `ON` / `OFF` 之间换，`Filled` / `Light` / `Outline` 是同一 `Tone` 的三种纸。输入框印 `WidgetsSnapshot::text`，只有空着时才显示 `VALUE` 当占位；列表行的副标题是 `SUBTITLE`，讲的是行的结构，不是动作。控件根节点带 `WidgetsAction::tag()`，同一个枚举给出 `ALL` / `from_tag`（枚举住在 `services/widgets`，只有这一页用），`match` 穷尽所以漏一个 handler 编译不过；`every_action_is_drawn_once` 保证每个控件恰好画一次。tag 与矩形由框架发布的 `Layout` 给出，点击直接 `layout.at`；布局跨语言与取值不变，由 `the_tags_stay_put_across_languages_and_values` 钉住。整页一次声明仍受 `the_whole_page_fits_one_declaration` 的 `MAX_NODES` / 2048 字节预算约束。
 
-`TextField` 聚焦后页面换成 4×4 键盘（`widgets::keyboard`，Canvas，0 节点）：`Text` 持有 24 字节、多击循环与 shift/layer 状态，`OK` 键收起键盘。键位、绘制与命中都读同一张 `CELLS` 表。四层轮转（字母 / 数字 / 符号 / 更多）合起来能打出 `0x20..=0x7E` 全部可打印 ASCII：字母层带大小写与空格，符号层放 `. , : ; ? ! - _ @ #`，更多层补齐剩下 22 个标点；层键面按下一层提示（`12` / `#` / `&` / `ab`）。
+`TextField` 聚焦后页面换成 4×4 键盘（`widgets::keyboard`，Canvas，0 节点）：`Text` 持有 24 字节、多击循环、shift/layer、光标、选区与拼音组合状态，`OK` 键收起键盘。键位、绘制与命中都读同一张 `CELLS` 表。四层轮转（字母 / 数字 / 符号 / 更多）合起来能打出 `0x20..=0x7E` 全部可打印 ASCII：字母层带大小写与空格，符号层放 `. , : ; ? ! - _ @ #`，更多层补齐剩下 22 个标点；层键面按下一层提示（`12` / `#` / `&` / `ab`）。
+
+右下角空位是 `中/EN` 键，字母层打开后十枚字母键先组合拼音。拼音是前缀查找而不是 T9：`shared/intent/ime` 读 `assets/pinyin.bin`（`iot-tool pinyin` 从 `mozillazg/pinyin-data` 生成，只收字模画得出的 CJK，14,530 字 / 406 音节 / 75,724 B；VLP3 带简/繁两条候选轨，11,912 + 12,212 字，另有 OpenCC 的 2,340 对简→繁与 2,694 对繁→简单字映射）。候选条是一枚 `.slide()` 节点：左端钉住组合字母，右侧窗口跟手指按像素走，松手吸到最近格；没有惯性，点一格提交它的绝对序号。长按 `中/EN` 切简繁（仅中文开启时），键面依次是 `EN` / `中` / `繁`；切换把整个输入框逐字 1:1 转换，BMP 字 UTF-8 长度不变，光标与选区偏移因此不用重算。选择用 UTF-8 字节锚点 + 焦点：长按选中手指下的词（CJK 一字、ASCII 连续字母数字下划线、其余单字符），两端各有手柄，拖动一边只动这一边，越过另一端按较小/较大取段，点别处清空；选中段用 `theme.selection` 作背景，光标隐藏。键盘带换成两行三列的动作条（复制 / 剪切 / 粘贴 / 全选 / 取消），剪贴板空时粘贴禁用。剪贴板是 `DeviceState.clipboard`（192 字节，只在 RAM，`Debug` 只印长度），经 `BusinessIntent::Clipboard` 交给 Settings；`FrameSnapshot.clipboard` 让页面判断粘贴是否可用。退格按 UTF-8 字符回退，不再 `len -= 1`。输入框之外也能选：`Text` 页的段落和 18 行 GLYPHS 都能选：GLYPHS 把 18 行用 `\n` 连成一份 `GLYPH_DOC`，`GLYPH_BASES` 记每行首字节，跨行选中的复制内容带换行；`TextSnapshot.active` 标出选区属于哪一区，按到另一区先清旧选区再换 owner。拖动选区停在区域上下边 12 px 内会每 48 ms 滚一行，目标偏移夹在 `[0, max]`，最后一行停在底不回弹。选区交互已经收进 `foundation/select.rs` 的 `SelectSession`（`begin` / `press` / `drag` / `lift` / `edge_step`），页面只提供 `doc` / `offset_at` / `point_of` / `line_px` 四个几何函数；剪贴板写入走 `intent::copy_intent`，手柄是共享的 `SelectionHandles`。粘贴按钮按剪贴板的首个 UTF-8 字符是否放得下决定出现（不可用的按钮 `tag = 0`，连命中都不参与），粘贴插入放得下的最长前缀并在字符边界截断，整段再长也不会被拒之门外。未聚焦的输入框一次长按就直接聚焦并选词；动作条整条垫 `theme.surface`，只读页复制后收起选区与条，点按钮之间 3 px 的缝也不清空。候选条只画窗口里真实存在的格，槽尾的 0 不再按缺字画成豆腐块。GLYPHS 与段落上按住 `LONG_PRESS_MS` 即开词，不必等抬手：计时在页面 `tick` 里走，`DRAG_SLOP` 内的漂移不喂滚动，到点先让区域 `let_go`（丢手指、清 `held`，不甩不步）再选词，同一手势继续拖动就是扩选；该手指的抬手由 `live` 吸收，不会被 `LongPress` 重选或在 `Swipe` 里滚一屏。手柄按到绘制线段的距离取更近一端（横向 12 px、纵向上下各 8 px 对称），不再左端优先。选区在场时只有两端手柄能改边界，按在正文其他位置就是滚动：松手时没行程的轻点清选区，按住不动则重选手指下的词；慢慢拖完手柄松手只放开手柄、保留选区，快速拖完也不算翻页（输入框里从值上开始的 `Swipe` 同样由字段自己收下）。搜索框的值从 `?` 标记后起算，`search_field::lead()` 同时给行距、手柄基线与字段的按压解析，按在字上不再偏约 10 px。空字段或空白处按住落一个折叠光标，动作条照常出现；没有字节时复制 / 剪切禁用且 `tag = 0`，粘贴仍按剪贴板与容量。
 
 ## 高级组件
 
@@ -355,7 +357,7 @@ pub enum Slot<'a> {
 
 | 组件 | 形态 | 说明 |
 | --- | --- | --- |
-| `SearchField` | W | 放大镜槽 + 值/占位；点一下把整页交给 `widgets::keyboard` |
+| `SearchField` | W | 放大镜槽 + 值/占位；点一下把整页交给 `widgets::keyboard`，选中后同 `TextField` |
 | `FilterChips` | W | 三枚可多选 chip，选中项是位集 |
 | `FormField` | W | 标签 + 值 + 提示；`State::ERROR` 画错误边 |
 | `NumberField` | W | 数值 + 减/加两个 44 px 热区 |

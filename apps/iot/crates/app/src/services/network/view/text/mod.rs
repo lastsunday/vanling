@@ -40,7 +40,7 @@ pub fn key_label(key: Key, layer: Layer) -> &'static [u8] {
         Key::Connect => b"OK",
         Key::Cancel => b"X",
         Key::Reveal => b"SHOW",
-        Key::Char(_) => b"",
+        Key::Char(_) | Key::Ime | Key::Candidate(_) | Key::Script => b"",
     }
 }
 

@@ -133,6 +133,7 @@ pub(super) fn frame_snapshot(
         motion_caps: state.backed.motion_caps(),
         audio: state.audio_snapshot(),
         playback: state.playback_snapshot(),
+        clipboard: state.clipboard,
     }
 }
 
@@ -237,6 +238,7 @@ mod tests {
                 dropped_intents: _,
                 lang: _,
                 theme: _,
+                clipboard: _,
             } = state;
         }
         project_every_field(DeviceState::default());

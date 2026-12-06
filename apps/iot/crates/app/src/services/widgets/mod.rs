@@ -7,7 +7,7 @@ mod tests;
 use iot_core::ui::{Children, Each, Either, Row, Style};
 
 use crate::shared::i18n::{Lang, Msg};
-use crate::shared::intent::BusinessIntent;
+use crate::shared::intent::{BusinessIntent, copy_intent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, Body, CONTENT_W, Caption, Scroller, Section, Title};
 use crate::shared::snapshot::{FrameSnapshot, PageContext, PageSnapshot, WidgetsSnapshot};
@@ -17,10 +17,11 @@ use crate::shared::ui::foundation::tag::Tag;
 use crate::shared::ui::foundation::theme::ButtonKind;
 use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::widgets::keyboard;
-use crate::shared::ui::widgets::keyboard::FIELD_BYTES;
+use crate::shared::ui::widgets::keyboard::{FIELD_BYTES, Mode};
 use crate::shared::ui::widgets::{
-    Avatar, Badge, Button, Checkbox, Chip, IconButton, Indicator, ListTile, Marquee, ProgressBar,
-    Radio, Select, Slider, Spinner, Switch, TextField, Tone, Tooltip, Variant, slider,
+    Avatar, Badge, Button, CandidateStrip, Checkbox, Chip, IconButton, Indicator, ListTile,
+    Marquee, ProgressBar, Radio, Select, SelectionAction, SelectionBar, Slider, Spinner, Switch,
+    TextField, Tone, Tooltip, Variant, slider,
 };
 
 use super::{LocalPage, Service};
@@ -137,7 +138,7 @@ impl Default for WidgetsBody {
                 marquee: true,
                 ..WidgetsSnapshot::default()
             },
-            field: keyboard::Field::default(),
+            field: keyboard::Field::new(WidgetsAction::Field.tag()),
             slider: slider::SliderState::new(60, WidgetsAction::Slider.tag()),
             spin_ms: 0,
             marquee_ms: 0,
@@ -158,7 +159,11 @@ impl WidgetsBody {
             WidgetsAction::Radio0 => self.view.radio = 0,
             WidgetsAction::Radio1 => self.view.radio = 1,
             WidgetsAction::Radio2 => self.view.radio = 2,
-            WidgetsAction::Field => self.field.toggle(),
+            WidgetsAction::Field => {
+                if !self.field.focused() {
+                    self.field.toggle();
+                }
+            }
             WidgetsAction::Select => self.view.choice = (self.view.choice + 1) % 3,
             WidgetsAction::Icon => self.view.spinning = !self.view.spinning,
             WidgetsAction::Tile => self.view.tile = !self.view.tile,
@@ -166,6 +171,11 @@ impl WidgetsBody {
             // A slider's value comes from `Slide`, not from a tap on its box.
             WidgetsAction::Slider => {}
         }
+    }
+
+    /// The selection's bytes on the device clipboard; `None` when nothing is selected.
+    fn copy(&self) -> Option<BusinessIntent> {
+        Some(copy_intent(self.field.selected()?))
     }
 }
 
@@ -176,11 +186,31 @@ impl LocalPage for WidgetsBody {
         (&mut self.field, &mut self.slider)
     }
 
-    fn on_action(&mut self, tag: u16, _value: u16, _state: &DeviceState) -> Option<BusinessIntent> {
+    fn on_action(&mut self, tag: u16, _value: u16, state: &DeviceState) -> Option<BusinessIntent> {
         if let Some(action) = WidgetsAction::from_tag(tag) {
             self.toggle(action);
+            return None;
         }
-        None
+        match SelectionAction::from_tag(tag)? {
+            SelectionAction::Copy => self.copy(),
+            SelectionAction::Cut => {
+                let copied = self.copy();
+                self.field.cut();
+                copied
+            }
+            SelectionAction::Paste => {
+                self.field.paste(state.clipboard.as_bytes());
+                None
+            }
+            SelectionAction::SelectAll => {
+                self.field.select_all();
+                None
+            }
+            SelectionAction::Cancel => {
+                self.field.deselect();
+                None
+            }
+        }
     }
 
     fn publish(&self, pages: &mut PageSnapshot) {
@@ -218,17 +248,12 @@ impl LocalPage for WidgetsBody {
         let lang = snapshot.lang;
         let t = move |msg: Msg| msg.bytes(lang);
         let w = &snapshot.pages.widgets;
+        let mode = w.text.mode();
+        let copy = w.text.selected().is_some();
+        let paste =
+            !snapshot.clipboard.is_empty() && w.text.room_for(snapshot.clipboard.as_bytes());
         Body(Either::new(
-            w.focus,
-            (
-                TextField::new(w.text.as_bytes())
-                    .width(CONTENT_W)
-                    .tag(WidgetsAction::Field.tag()),
-                keyboard::Keyboard::new(w.text)
-                    .width(CONTENT_W)
-                    .z(10)
-                    .docked(),
-            ),
+            !w.focus,
             (
                 Title(t(Msg::WidgetsTitle)),
                 Scroller::new(
@@ -337,6 +362,51 @@ impl LocalPage for WidgetsBody {
                             .height(page::TOUCH)
                             .offset(w.marquee_offset)
                             .tag(WidgetsAction::Marquee.tag()),
+                    ),
+                ),
+            ),
+            Either::new(
+                mode == Mode::Selecting,
+                (
+                    TextField::new(w.text.as_bytes())
+                        .width(CONTENT_W)
+                        .tag(WidgetsAction::Field.tag())
+                        .selection(w.text.selection()),
+                    SelectionBar::new(
+                        [
+                            t(Msg::Copy),
+                            t(Msg::Cut),
+                            t(Msg::Paste),
+                            t(Msg::SelectAll),
+                            t(Msg::Cancel),
+                        ],
+                        copy,
+                        paste,
+                        CONTENT_W,
+                    ),
+                ),
+                Either::new(
+                    mode == Mode::Composing,
+                    (
+                        CandidateStrip::new(
+                            w.text.compose(),
+                            w.text.candidates(),
+                            w.text.strip_shift(),
+                            CONTENT_W,
+                        ),
+                        keyboard::Keyboard::new(w.text)
+                            .width(CONTENT_W)
+                            .z(10)
+                            .docked(),
+                    ),
+                    (
+                        TextField::new(field_text(&w.text, lang))
+                            .width(CONTENT_W)
+                            .tag(WidgetsAction::Field.tag()),
+                        keyboard::Keyboard::new(w.text)
+                            .width(CONTENT_W)
+                            .z(10)
+                            .docked(),
                     ),
                 ),
             ),

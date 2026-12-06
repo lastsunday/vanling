@@ -6,6 +6,8 @@
 
 mod audio;
 
+mod clipboard;
+
 mod command;
 
 mod device;
@@ -33,6 +35,8 @@ mod touch;
 pub use self::audio::{AudioState, AudioView};
 
 pub use iot_core::drivers::audio::AudioPhase;
+
+pub use self::clipboard::Clipboard;
 
 pub use self::command::Command;
 

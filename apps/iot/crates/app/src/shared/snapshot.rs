@@ -340,6 +340,10 @@ pub struct TextSnapshot {
     /// every printable ASCII code is present. Computed once, because the face never changes.
     pub missing: u16,
     pub ascii: bool,
+    /// The page's one selection, when a finger has made one.
+    pub selection: Option<crate::shared::ui::foundation::selection::Selection>,
+    /// Which region the selection belongs to: 0 the paragraph, 1 the glyph rows.
+    pub active: u8,
 }
 
 /// What the Widgets page publishes: the controls' values and the phase of the spinner the page
@@ -599,6 +603,8 @@ pub struct FrameSnapshot {
     pub motion_caps: MotionCapabilities,
     pub audio: AudioSnapshot,
     pub playback: PlaybackSnapshot,
+    /// What the last copy put on the device's clipboard; empty until a field copies.
+    pub clipboard: crate::shared::model::Clipboard,
 }
 
 /// What a page's value tree is declared from: the frame, the screen it draws on, and the two

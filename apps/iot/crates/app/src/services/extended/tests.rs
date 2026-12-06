@@ -3,6 +3,7 @@ use crate::services::LocalPage;
 use crate::shared::intent::InputIntent;
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
+use crate::shared::ui::foundation::theme;
 use crate::shared::ui::interaction::scroll::LINE_PX as SCROLL_LINE;
 use alloc::vec::Vec;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
@@ -41,6 +42,36 @@ fn the_focused_field_leaves_room_for_its_keyboard() {
     assert_eq!(field.bottom(), keys.y, "the field sits on the keyboard");
     assert_eq!(keys.h, i32::from(keyboard::H));
     assert_eq!(keys.bottom(), CONTENT_BOTTOM as i32);
+}
+
+#[test]
+fn a_hold_on_the_search_value_selects_the_word_under_the_finger() {
+    let mut page = ExtendedPage::default();
+    tap(&mut page, Action::Search.tag());
+    page.field.text_mut().paste(b"alpha beta");
+    let rect = layout(&page).rect(Action::Search.tag()).expect("a field");
+    let face = iot_core::ui::font::Face::new();
+    let lead = i32::from(search_field::lead()) + i32::from(theme::FIELD_PAD);
+    let x = rect.x + lead + face.measure(b"alpha ") as i32 + 2;
+    let (x, y) = (
+        u16::try_from(x).expect("a panel x"),
+        u16::try_from(rect.y + rect.h / 2).expect("a panel y"),
+    );
+    send(&mut page, GestureEvent::Press { id: 0, x, y });
+    send(
+        &mut page,
+        GestureEvent::LongPress {
+            id: 0,
+            x,
+            y,
+            held_ms: 700,
+        },
+    );
+    assert_eq!(
+        page.field.selected(),
+        Some(&b"beta"[..]),
+        "the press is read against the value, past the mark and its gap"
+    );
 }
 
 #[test]
@@ -245,4 +276,13 @@ fn a_scroll_frame_moves_only_the_page() {
     assert!(moved > 0);
     let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
     assert_eq!(shift.shifts()[0], moved);
+}
+
+#[test]
+fn a_clipboard_value_copied_elsewhere_pastes_here() {
+    let mut page = ExtendedPage::default();
+    let mut state = DeviceState::default();
+    state.clipboard.set(b"hi");
+    page.on_action(SelectionAction::Paste.tag(), 0, &state);
+    assert_eq!(page.field.text().as_bytes(), b"hi");
 }

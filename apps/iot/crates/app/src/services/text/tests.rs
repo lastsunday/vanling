@@ -1,7 +1,9 @@
 use super::*;
 use crate::services::LocalPage;
+use crate::shared::intent::{BusinessIntent, ClipboardIntent};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::ScrollFrame;
+use crate::shared::ui::foundation::selection::word_at;
 use crate::shared::ui::interaction::scroll::{LINE_PX, STEP_LINES};
 use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
 use iot_core::ui::{Layout, MAX_NODES, Rect, TEXT_BYTES};
@@ -103,6 +105,17 @@ fn send_input(page: &mut TextPage, event: InputEvent) {
         &DeviceState::default(),
         &Layout::default(),
     );
+}
+
+fn send_in(page: &mut TextPage, event: GestureEvent, layout: &Layout) -> Option<BusinessIntent> {
+    page.on_input(
+        &InputIntent {
+            source: 0,
+            event: InputEvent::Gesture(event),
+        },
+        &DeviceState::default(),
+        layout,
+    )
 }
 
 #[test]
@@ -686,6 +699,662 @@ fn hiding_the_page_drops_the_offsets_and_the_glide() {
     page.on_leave();
     assert_eq!(page.scroll.areas()[0].offset, 0);
     assert!(!page.scroll.moving());
+}
+
+#[test]
+fn a_hold_selects_the_word_under_the_finger() {
+    let mut page = TextPage::default();
+    let area = page.scroll.areas()[0];
+    let (x, y) = (area.rect.x + 2, area.rect.y + 2);
+    let at = page.offset_at(0, x, y);
+    send(
+        &mut page,
+        GestureEvent::LongPress {
+            id: 0,
+            x: u16::try_from(x).expect("a panel x"),
+            y: u16::try_from(y).expect("a panel y"),
+            held_ms: 700,
+        },
+    );
+    let (start, end) = word_at(WRAP_RUN, usize::from(at));
+    assert_eq!(
+        page.session.selection().map(Selection::range),
+        Some((usize::from(start), usize::from(end))),
+        "the paragraph selected the word, not the page"
+    );
+    assert!(!page.scroll.moving(), "a hold is not a flick");
+}
+
+#[test]
+fn a_selection_reads_across_a_line_break_and_copies_the_same_bytes() {
+    let mut page = TextPage::default();
+    let lines = &page.text.lines[..usize::from(page.text.line_count)];
+    let start = usize::from(lines[0].start) + 1;
+    let end = usize::from(lines[1].start) + 1;
+    assert!(start < end);
+    page.session.press(start as u16, None);
+    page.session.drag(end as u16);
+    assert_eq!(page.session.selected(WRAP_RUN), Some(&WRAP_RUN[start..end]));
+    let Some(BusinessIntent::Clipboard(ClipboardIntent::Copy { bytes, len })) = page.copy() else {
+        panic!("a selection did not offer its bytes to the clipboard");
+    };
+    assert_eq!(usize::from(len), end - start);
+    assert_eq!(&bytes[..usize::from(len)], &WRAP_RUN[start..end]);
+}
+
+#[test]
+fn a_hold_in_the_glyph_region_selects_from_the_joined_rows() {
+    let mut page = TextPage::default();
+    let area = page.scroll.areas()[1];
+    let (x, y) = (area.rect.x + 2, area.rect.y + 2);
+    let at = page.offset_at(1, x, y);
+    send(
+        &mut page,
+        GestureEvent::LongPress {
+            id: 0,
+            x: u16::try_from(x).expect("a panel x"),
+            y: u16::try_from(y).expect("a panel y"),
+            held_ms: 700,
+        },
+    );
+    assert_eq!(page.active, 1, "the glyph rows own the selection");
+    let (start, end) = word_at(&GLYPH_DOC, usize::from(at));
+    assert_eq!(
+        page.session.selection().map(Selection::range),
+        Some((usize::from(start), usize::from(end))),
+        "the row the finger landed on, read from the whole document"
+    );
+    assert_eq!(page.session.selected(&GLYPH_DOC), Some(&GLYPH_DOC[..26]));
+}
+
+#[test]
+fn a_glyph_selection_crosses_rows_and_copies_the_break() {
+    let mut page = TextPage::default();
+    page.active = 1;
+    page.session.press(25, None);
+    page.session.drag(30);
+    assert_eq!(page.session.selected(&GLYPH_DOC), Some(&b"Z\nabc"[..]));
+    let Some(BusinessIntent::Clipboard(ClipboardIntent::Copy { bytes, len })) = page.copy() else {
+        panic!("a glyph selection did not offer its bytes to the clipboard");
+    };
+    assert_eq!(&bytes[..usize::from(len)], b"Z\nabc");
+    assert_eq!(page.session.selection(), None, "the copy closes the bar");
+}
+
+#[test]
+fn a_press_in_the_other_region_clears_the_selection_and_moves_the_owner() {
+    let mut page = TextPage::default();
+    let wrap = page.scroll.areas()[0];
+    let at = page.offset_at(0, wrap.rect.x + 2, wrap.rect.y + 2);
+    page.session.select_word(WRAP_RUN, at);
+    assert!(page.session.active());
+    let area = page.scroll.areas()[1];
+    let (x, y) = (area.rect.x + 2, area.rect.y + 2);
+    send(
+        &mut page,
+        GestureEvent::Press {
+            id: 0,
+            x: u16::try_from(x).expect("a panel x"),
+            y: u16::try_from(y).expect("a panel y"),
+        },
+    );
+    assert_eq!(page.active, 1, "the other region takes over");
+    assert_eq!(page.session.selection(), None, "the old selection is gone");
+}
+
+#[test]
+fn holding_a_glyph_selection_at_the_edge_pulls_the_rows_along() {
+    use crate::shared::ui::foundation::select::EDGE_MS;
+    let mut page = TextPage::default();
+    page.active = 1;
+    page.session.press(0, None);
+    let area = page.scroll.areas()[1];
+    page.session.track(area.rect.x + 2, area.rect.bottom() - 1);
+    page.session.drag(0);
+    let start = page.scroll.areas()[1].offset;
+    page.tick(EDGE_MS - 1);
+    assert_eq!(page.scroll.areas()[1].offset, start, "not before the dwell");
+    page.tick(1);
+    assert_eq!(
+        page.scroll.areas()[1].offset,
+        start + i16::from(GLYPH_PX),
+        "one line per dwell"
+    );
+    for _ in 0..200 {
+        page.tick(EDGE_MS);
+    }
+    let area = page.scroll.areas()[1];
+    assert_eq!(area.offset, area.max(), "the end parks instead of bouncing");
+    assert!(
+        page.session.selection().is_some_and(|sel| sel.end() > 0),
+        "the focus followed the rows in"
+    );
+}
+
+#[test]
+fn the_handles_grab_their_own_end_and_drag_it() {
+    let mut page = TextPage::default();
+    let area = page.scroll.areas()[0];
+    let lines = &page.text.lines[..usize::from(page.text.line_count)];
+    let line_h = i32::from(wrap_line_px()).max(1);
+    let len = u16::try_from(WRAP_RUN.len()).expect("the paragraph fits");
+    page.session.select_all(WRAP_RUN.len());
+    let (sx, sy) = wrap_point_of(lines, line_h, 0);
+    let (ex, ey) = wrap_point_of(lines, line_h, len);
+    assert_eq!(
+        page.handle_at(area.rect.x + sx, area.rect.y + sy + 1),
+        Some(Side::Left)
+    );
+    assert_eq!(
+        page.handle_at(area.rect.x + ex, area.rect.y + ey + 1),
+        Some(Side::Right)
+    );
+    page.session.press(0, Some(Side::Right));
+    assert_eq!(page.session.grab(), Some(Side::Right));
+    page.session.drag(lines[1].start);
+    assert_eq!(
+        page.session.selection().map(Selection::range),
+        Some((0, usize::from(lines[1].start))),
+        "the right end moved and the left stayed"
+    );
+}
+
+#[test]
+fn a_short_selection_picks_the_nearer_handle() {
+    let mut page = TextPage::default();
+    let area = page.scroll.areas()[1];
+    page.active = 1;
+    // A run narrow enough that a press between the bars is within reach of both.
+    let mut end = 1u16;
+    while page.point_of(1, end).0 - page.point_of(1, 0).0 <= 4 {
+        end += 1;
+    }
+    let (sx, sy) = page.point_of(1, 0);
+    let (ex, _) = page.point_of(1, end);
+    let width = ex - sx;
+    assert!(width <= GRAB + 2, "a short run: {width}");
+    page.session.press(0, None);
+    page.session.drag(end);
+    let top = area.rect.y + sy;
+    assert_eq!(
+        page.handle_at(area.rect.x + ex - 2, top + 1),
+        Some(Side::Right),
+        "the press sits nearer the end"
+    );
+    assert_eq!(
+        page.handle_at(area.rect.x + sx + 2, top + 1),
+        Some(Side::Left),
+        "the press sits nearer the start"
+    );
+}
+
+#[test]
+fn a_handle_answers_just_above_and_below_its_bar() {
+    let mut page = TextPage::default();
+    let area = page.scroll.areas()[0];
+    let lines = &page.text.lines[..usize::from(page.text.line_count)];
+    let line_h = i32::from(wrap_line_px()).max(1);
+    let len = u16::try_from(WRAP_RUN.len()).expect("the paragraph fits");
+    page.session.select_all(WRAP_RUN.len());
+    let (ex, ey) = wrap_point_of(lines, line_h, len);
+    let top = area.rect.y + ey;
+    let x = area.rect.x + ex;
+    assert_eq!(page.handle_at(x, top - GRAB_Y), Some(Side::Right));
+    assert_eq!(
+        page.handle_at(x, top + line_h + GRAB_Y),
+        Some(Side::Right),
+        "the slop is symmetric"
+    );
+    assert_eq!(page.handle_at(x, top - GRAB_Y - 1), None);
+}
+
+#[test]
+fn a_resting_press_selects_the_word_when_the_hold_ripens() {
+    let mut page = TextPage::default();
+    let area = page.scroll.areas()[1];
+    let (x, y) = (
+        u16::try_from(area.rect.x + 2).expect("a panel x"),
+        u16::try_from(area.rect.y + 2).expect("a panel y"),
+    );
+    send(&mut page, GestureEvent::Press { id: 0, x, y });
+    page.tick(HOLD_MS - 1);
+    assert_eq!(page.session.selection(), None, "not before the hold");
+    page.tick(1);
+    assert!(
+        page.session
+            .selection()
+            .is_some_and(|sel| sel.end() > sel.start()),
+        "the word under the finger is open"
+    );
+    assert!(!page.scroll.owns(0), "the box let the finger go");
+}
+
+#[test]
+fn a_hold_then_drag_grows_the_selection_without_scrolling() {
+    let mut page = TextPage::default();
+    let area = page.scroll.areas()[0];
+    let (x, y) = (
+        u16::try_from(area.rect.x + 1).expect("a panel x"),
+        u16::try_from(area.rect.y + 1).expect("a panel y"),
+    );
+    send(&mut page, GestureEvent::Press { id: 0, x, y });
+    page.tick(HOLD_MS);
+    let before = page
+        .session
+        .selection()
+        .map(Selection::range)
+        .expect("open");
+    send(
+        &mut page,
+        GestureEvent::Drag {
+            id: 0,
+            x: x + 80,
+            y,
+            at_ms: 700,
+        },
+    );
+    let after = page
+        .session
+        .selection()
+        .map(Selection::range)
+        .expect("still open");
+    assert_eq!(after.0, before.0, "the near end stayed");
+    assert!(after.1 > before.1, "the far end followed the finger");
+    assert_eq!(page.scroll.areas()[0].offset, 0, "the lines stayed still");
+}
+
+#[test]
+fn a_live_hold_swallows_its_own_release() {
+    let mut page = TextPage::default();
+    let area = page.scroll.areas()[0];
+    let (x, y) = (
+        u16::try_from(area.rect.x + 1).expect("a panel x"),
+        u16::try_from(area.rect.y + 1).expect("a panel y"),
+    );
+    send(&mut page, GestureEvent::Press { id: 0, x, y });
+    page.tick(HOLD_MS);
+    send(
+        &mut page,
+        GestureEvent::Drag {
+            id: 0,
+            x: x + 80,
+            y,
+            at_ms: 700,
+        },
+    );
+    let grown = page
+        .session
+        .selection()
+        .map(Selection::range)
+        .expect("open");
+    send(
+        &mut page,
+        GestureEvent::LongPress {
+            id: 0,
+            x,
+            y,
+            held_ms: 620,
+        },
+    );
+    assert_eq!(
+        page.session.selection().map(Selection::range),
+        Some(grown),
+        "the lift kept the dragged range instead of reselecting the word"
+    );
+    assert_eq!(page.scroll.areas()[0].offset, 0);
+    assert!(!page.scroll.moving(), "an absorbed lift never flings");
+}
+
+#[test]
+fn a_press_that_travels_never_ripens_into_a_selection() {
+    let mut page = TextPage::default();
+    let (x, y) = center(&page.scroll.areas()[1]);
+    send(&mut page, GestureEvent::Press { id: 0, x, y });
+    send(
+        &mut page,
+        GestureEvent::Drag {
+            id: 0,
+            x,
+            y: y - 24,
+            at_ms: 100,
+        },
+    );
+    page.tick(HOLD_MS);
+    assert_eq!(page.session.selection(), None, "it was a scroll");
+    assert_eq!(page.scroll.areas()[1].offset, 24);
+}
+
+#[test]
+fn a_body_drag_scrolls_even_with_a_run_up() {
+    let mut page = TextPage::default();
+    let area = page.scroll.areas()[0];
+    let (x, y) = center(&area);
+    send(&mut page, GestureEvent::Press { id: 0, x, y });
+    send(
+        &mut page,
+        GestureEvent::Drag {
+            id: 0,
+            x,
+            y: y - 20,
+            at_ms: 100,
+        },
+    );
+    send(
+        &mut page,
+        GestureEvent::Tap {
+            id: 0,
+            x,
+            y: y - 20,
+            held_ms: 120,
+            at_ms: 120,
+        },
+    );
+    assert_eq!(
+        page.scroll.areas()[0].offset,
+        20,
+        "no selection, it scrolls"
+    );
+    let at = page.offset_at(0, area.rect.x + 2, area.rect.y + 2);
+    page.session.select_word(WRAP_RUN, at);
+    let area = page.scroll.areas()[0];
+    let (x, y) = center(&area);
+    let before = area.offset;
+    send(&mut page, GestureEvent::Press { id: 0, x, y });
+    send(
+        &mut page,
+        GestureEvent::Drag {
+            id: 0,
+            x,
+            y: y - 20,
+            at_ms: 200,
+        },
+    );
+    assert_eq!(
+        page.scroll.areas()[0].offset,
+        before + 20,
+        "a drag on the body scrolls, run or no run"
+    );
+    assert!(page.session.selection().is_some(), "and the run stays up");
+}
+
+/// Presses the right handle of the fully selected paragraph and lets it go to `(x, y)`.
+fn drag_right_handle(
+    page: &mut TextPage,
+    release: impl FnOnce(u16, u16) -> GestureEvent,
+) -> Option<(usize, usize)> {
+    let area = page.scroll.areas()[0];
+    let lines = &page.text.lines[..usize::from(page.text.line_count)];
+    let line_h = i32::from(wrap_line_px()).max(1);
+    let len = u16::try_from(WRAP_RUN.len()).expect("the paragraph fits");
+    page.session.select_all(WRAP_RUN.len());
+    let (ex, ey) = wrap_point_of(lines, line_h, len);
+    let x = u16::try_from(area.rect.x + ex).expect("a panel x");
+    let y = u16::try_from(area.rect.y + ey + 1).expect("a panel y");
+    assert_eq!(
+        page.handle_at(i32::from(x), i32::from(y)),
+        Some(Side::Right)
+    );
+    send(page, GestureEvent::Press { id: 0, x, y });
+    assert_eq!(page.session.grab(), Some(Side::Right));
+    let (nx, ny) = (x.saturating_sub(40), y);
+    send(
+        page,
+        GestureEvent::Drag {
+            id: 0,
+            x: nx,
+            y: ny,
+            at_ms: 700,
+        },
+    );
+    let dragged = page.session.selection().map(Selection::range);
+    send(page, release(nx, ny));
+    dragged
+}
+
+#[test]
+fn a_handle_let_go_slowly_keeps_the_run_it_dragged() {
+    let mut page = TextPage::default();
+    let dragged = drag_right_handle(&mut page, |x, y| GestureEvent::LongPress {
+        id: 0,
+        x,
+        y,
+        held_ms: 700,
+    });
+    assert_eq!(
+        page.session.selection().map(Selection::range),
+        dragged,
+        "a slow lift only lets the handle go"
+    );
+    assert_eq!(page.scroll.areas()[0].offset, 0, "it never scrolled");
+}
+
+#[test]
+fn a_handle_flick_neither_flings_the_rows_nor_steps_them() {
+    let mut page = TextPage::default();
+    let dragged = drag_right_handle(&mut page, |x, y| GestureEvent::Swipe {
+        id: 0,
+        direction: SwipeDirection::Left,
+        x,
+        y,
+        end_x: x.saturating_sub(80),
+        end_y: y,
+        held_ms: 100,
+        distance_px: 120,
+        at_ms: 500,
+    });
+    assert_eq!(
+        page.session.selection().map(Selection::range),
+        dragged,
+        "a quick lift only lets the handle go"
+    );
+    assert_eq!(page.scroll.areas()[0].offset, 0, "it never stepped a line");
+    assert!(!page.scroll.moving(), "and never flung");
+}
+
+#[test]
+fn a_tap_on_the_body_drops_the_run() {
+    let mut page = TextPage::default();
+    let area = page.scroll.areas()[0];
+    let at = page.offset_at(0, area.rect.x + 2, area.rect.y + 2);
+    page.session.select_word(WRAP_RUN, at);
+    let (x, y) = center(&area);
+    send(&mut page, GestureEvent::Press { id: 0, x, y });
+    send(
+        &mut page,
+        GestureEvent::Tap {
+            id: 0,
+            x,
+            y,
+            held_ms: 80,
+            at_ms: 80,
+        },
+    );
+    assert_eq!(
+        page.session.selection(),
+        None,
+        "a press that never moved clears"
+    );
+}
+
+#[test]
+fn a_resting_press_on_the_body_opens_the_word_under_it() {
+    let mut page = TextPage::default();
+    let area = page.scroll.areas()[0];
+    let at = page.offset_at(0, area.rect.x + 2, area.rect.y + 2);
+    page.session.select_word(WRAP_RUN, at);
+    let (x, y) = (
+        u16::try_from(area.rect.x + 80).expect("a panel x"),
+        u16::try_from(area.rect.y + 2).expect("a panel y"),
+    );
+    send(&mut page, GestureEvent::Press { id: 0, x, y });
+    page.tick(HOLD_MS);
+    let at = page.offset_at(0, i32::from(x), i32::from(y));
+    let (start, end) = word_at(WRAP_RUN, usize::from(at));
+    assert_eq!(
+        page.session.selection().map(Selection::range),
+        Some((usize::from(start), usize::from(end))),
+        "the resting finger re-selected the word it holds"
+    );
+}
+
+#[test]
+fn the_copy_bar_acts_on_a_real_press_and_tap() {
+    use crate::shared::ui::widgets::SelectionAction;
+    let mut page = TextPage::default();
+    let area = page.scroll.areas()[0];
+    let at = page.offset_at(0, area.rect.x + 2, area.rect.y + 2);
+    page.session.select_word(WRAP_RUN, at);
+    let layout = crate::services::testkit::layout(&page, PageId::Text);
+    let point = |action: SelectionAction| {
+        let rect = layout.rect(action.tag()).expect("the bar is up");
+        (
+            u16::try_from(rect.x + rect.w / 2).expect("a panel x"),
+            u16::try_from(rect.y + rect.h / 2).expect("a panel y"),
+        )
+    };
+    let press_tap = |page: &mut TextPage, action: SelectionAction| {
+        let (x, y) = point(action);
+        send_in(page, GestureEvent::Press { id: 0, x, y }, &layout);
+        send_in(
+            page,
+            GestureEvent::Tap {
+                id: 0,
+                x,
+                y,
+                held_ms: 80,
+                at_ms: 80,
+            },
+            &layout,
+        )
+    };
+    assert!(press_tap(&mut page, SelectionAction::SelectAll).is_none());
+    assert_eq!(
+        page.session.selection().map(Selection::range),
+        Some((0, WRAP_RUN.len()))
+    );
+    assert!(press_tap(&mut page, SelectionAction::Cancel).is_none());
+    assert_eq!(page.session.selection(), None);
+
+    let at = page.offset_at(0, area.rect.x + 2, area.rect.y + 2);
+    page.session.select_word(WRAP_RUN, at);
+    let selected = page.session.selected(WRAP_RUN).map(<[u8]>::len).unwrap();
+    let intent = press_tap(&mut page, SelectionAction::Copy);
+    assert!(matches!(
+        intent,
+        Some(BusinessIntent::Clipboard(ClipboardIntent::Copy { len, .. }))
+            if usize::from(len) == selected
+    ));
+    assert_eq!(
+        page.session.selection(),
+        None,
+        "a read-only copy closes the bar"
+    );
+    let layout = crate::services::testkit::layout(&page, PageId::Text);
+    assert!(layout.rect(SelectionAction::Copy.tag()).is_none());
+}
+
+#[test]
+fn a_press_between_the_bar_buttons_keeps_the_selection() {
+    use crate::shared::ui::widgets::SelectionAction;
+    let mut page = TextPage::default();
+    let area = page.scroll.areas()[0];
+    let at = page.offset_at(0, area.rect.x + 2, area.rect.y + 2);
+    assert!(page.session.select_word(WRAP_RUN, at));
+    let layout = crate::services::testkit::layout(&page, PageId::Text);
+    let copy = layout
+        .rect(SelectionAction::Copy.tag())
+        .expect("the bar is up");
+    let all = layout
+        .rect(SelectionAction::SelectAll.tag())
+        .expect("the bar is up");
+    assert!(copy.right() < all.x, "the buttons are apart");
+    let x = u16::try_from(copy.right() + 1).expect("a panel x");
+    let y = u16::try_from(copy.y + copy.h / 2).expect("a panel y");
+    let before = page.session.selection();
+    send_in(&mut page, GestureEvent::Press { id: 0, x, y }, &layout);
+    assert_eq!(page.session.selection(), before, "the press is the bar's");
+    send_in(
+        &mut page,
+        GestureEvent::Tap {
+            id: 0,
+            x,
+            y,
+            held_ms: 80,
+            at_ms: 80,
+        },
+        &layout,
+    );
+    assert_eq!(page.session.selection(), before, "the gap keeps the bar");
+
+    let (x, y) = (
+        u16::try_from(copy.x + copy.w / 2).expect("a panel x"),
+        u16::try_from(copy.y + copy.h / 2).expect("a panel y"),
+    );
+    send_in(&mut page, GestureEvent::Press { id: 0, x, y }, &layout);
+    send_in(
+        &mut page,
+        GestureEvent::Drag {
+            id: 0,
+            x: 4,
+            y,
+            at_ms: 80,
+        },
+        &layout,
+    );
+    assert_eq!(
+        page.session.selection(),
+        before,
+        "a drag from the bar never moves the text ends"
+    );
+    send_in(
+        &mut page,
+        GestureEvent::LongPress {
+            id: 0,
+            x,
+            y,
+            held_ms: 600,
+        },
+        &layout,
+    );
+    assert_eq!(
+        page.session.selection(),
+        before,
+        "a hold on the bar does not reselect the text under it"
+    );
+}
+
+#[test]
+fn the_copy_bar_paints_its_own_paper_behind_the_buttons() {
+    use crate::shared::ui::foundation::theme::Theme;
+    use crate::shared::ui::widgets::SelectionAction;
+    use iot_core::light::rgb565;
+    use iot_core::ui::panel::{PANEL_COLUMNS, PANEL_ROWS};
+    let mut page = TextPage::default();
+    let area = page.scroll.areas()[0];
+    let at = page.offset_at(0, area.rect.x + 2, area.rect.y + 2);
+    assert!(page.session.select_word(WRAP_RUN, at));
+    let layout = crate::services::testkit::layout(&page, PageId::Text);
+    let copy = layout
+        .rect(SelectionAction::Copy.tag())
+        .expect("the bar is up");
+    let all = layout
+        .rect(SelectionAction::SelectAll.tag())
+        .expect("the bar is up");
+    let x = copy.right() + 1;
+    let y = copy.y + copy.h / 2;
+    assert!(x < all.x && y < PANEL_ROWS as i32);
+
+    let mut snapshot = FrameSnapshot::default();
+    snapshot.page = PageId::Text;
+    page.publish(&mut snapshot.pages);
+    snapshot.pages.scroll = page.frame();
+    let frame = crate::services::tests::render_snapshot(&snapshot, false);
+    let at = (y as usize * PANEL_COLUMNS + x as usize) * 2;
+    assert_eq!(
+        u16::from_be_bytes([frame[at], frame[at + 1]]),
+        rgb565(Theme::PANEL.surface.rgb888()),
+        "the gap between the buttons is the bar's own paper"
+    );
 }
 
 #[test]

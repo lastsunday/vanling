@@ -8,6 +8,9 @@ use super::state::State;
 /// The corner every interactive box rounds to; static marks round to their own.
 pub const CORNER: u8 = 4;
 
+/// The inset a field's value starts at; the selection hit test reads the same number.
+pub const FIELD_PAD: i16 = 3;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonKind {
     #[default]
@@ -157,7 +160,7 @@ impl Theme {
         let style = Style::new()
             .height(TOUCH_MIN as i16)
             .radius(CORNER)
-            .pad(3)
+            .pad(FIELD_PAD)
             .nowrap();
         if state.has(State::ERROR) {
             style.bordered().color(ui.color(self.danger))

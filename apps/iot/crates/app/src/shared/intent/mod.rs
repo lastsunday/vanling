@@ -1,9 +1,14 @@
 //! One chain, five words: `Event` → `Intent` → `Action` → `State` (RAM) → `Hardware`. An action
 //! only writes state; hardware only reads it. The Network key grid lives in `keyboard`.
 
+pub mod ime;
 mod keyboard;
 
 pub use self::keyboard::{CHARS, Cycling, Key, Layer, MAX_CANDIDATES, MULTITAP_WINDOW_MS};
+
+/// The clipboard's bytes: one line of the Text page, sized to keep the intent ring inside the
+/// audio capture window.
+pub const CLIP_BYTES: usize = 192;
 
 use crate::shared::i18n::Lang;
 use crate::shared::ui::foundation::tag::Tag;
@@ -76,6 +81,8 @@ pub enum BusinessIntent {
     Menu(MenuIntent),
     /// What a finger asks of the device's own record rather than of a page.
     Settings(SettingsIntent),
+    /// What a page's text field puts on the device's one clipboard.
+    Clipboard(ClipboardIntent),
     /// What a finger asks of the lighting page: its scope, or one of its sliders.
     Lighting(LightingIntent),
     /// One light surface and the verb it is asked for; the instance is routing, not part of the verb.
@@ -148,6 +155,25 @@ pub enum SettingsIntent {
         pattern: ClickPattern,
         window_ms: u16,
     },
+}
+
+/// What a text field puts on the clipboard. The bytes travel in the intent because the page
+/// that copied them cannot write the device's record.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipboardIntent {
+    Copy { bytes: [u8; CLIP_BYTES], len: u16 },
+}
+
+/// The copy intent for `selected`, truncated to what the device record holds. A read-only
+/// block and a field both hand bytes over this way, so neither writes its own buffer copy.
+pub fn copy_intent(selected: &[u8]) -> BusinessIntent {
+    let mut bytes = [0u8; CLIP_BYTES];
+    let len = selected.len().min(CLIP_BYTES);
+    bytes[..len].copy_from_slice(&selected[..len]);
+    BusinessIntent::Clipboard(ClipboardIntent::Copy {
+        bytes,
+        len: len as u16,
+    })
 }
 
 /// One control on the lighting page. The discriminant is the wire tag, so the view, the hit
@@ -245,6 +271,16 @@ pub enum GestureIntent {
         id: u8,
         tag: u16,
         value: u16,
+        x: u16,
+        y: u16,
+        rect: Rect,
+    },
+    /// A press that outlived the long-press threshold without moving: `rect` is the control's
+    /// box and `x`/`y` the point it held, so a page can select under the finger without a
+    /// measured layout.
+    Hold {
+        id: u8,
+        tag: u16,
         x: u16,
         y: u16,
         rect: Rect,

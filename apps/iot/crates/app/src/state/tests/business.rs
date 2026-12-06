@@ -1,4 +1,5 @@
 use crate::shared::intent::LightAction;
+use crate::shared::intent::{CLIP_BYTES, ClipboardIntent};
 
 use super::*;
 
@@ -82,4 +83,19 @@ fn a_link_report_lands_whole_and_an_unwired_board_reads_off() {
     };
     manager.apply_business(BusinessIntent::Link(LinkIntent::Status(status)));
     assert_eq!(manager.state().network.link, status);
+}
+
+#[test]
+fn a_copied_value_reaches_the_device_clipboard_and_never_a_log() {
+    let mut manager = DeviceManager::new();
+    let mut bytes = [0u8; CLIP_BYTES];
+    bytes[..2].copy_from_slice(b"hi");
+    let answer = manager.apply_business(BusinessIntent::Clipboard(ClipboardIntent::Copy {
+        bytes,
+        len: 2,
+    }));
+    assert!(answer.is_none(), "a copy asks the workers for nothing");
+    assert_eq!(manager.state().clipboard.as_bytes(), b"hi");
+    let shown = alloc::format!("{:?}", manager.state().clipboard);
+    assert!(!shown.contains("hi"), "{shown}");
 }

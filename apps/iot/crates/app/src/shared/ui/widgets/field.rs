@@ -1,15 +1,19 @@
 //! A one-line value with a border, and the same box with a choice arrow.
 
-use iot_core::ui::{NodeId, Style, Ui, Widget};
+use iot_core::drivers::input::GestureEvent;
+use iot_core::ui::panel::TOUCH_MIN;
+use iot_core::ui::{ColorId, Hit, NodeId, Style, Ui, Widget};
 
+use crate::shared::intent::GestureIntent;
+use crate::shared::ui::foundation::role;
+use crate::shared::ui::foundation::selection::Selection;
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::theme::Theme;
-
-const RUN: usize = 128;
 
 #[derive(Clone, Copy, Debug)]
 pub struct TextField<'a> {
     value: &'a [u8],
+    selection: Option<Selection>,
     width: i16,
     tag: u16,
     theme: Option<&'a Theme>,
@@ -19,6 +23,7 @@ impl<'a> TextField<'a> {
     pub const fn new(value: &'a [u8]) -> Self {
         Self {
             value,
+            selection: None,
             width: 0,
             tag: 0,
             theme: None,
@@ -32,6 +37,11 @@ impl<'a> TextField<'a> {
 
     pub const fn tag(mut self, tag: u16) -> Self {
         self.tag = tag;
+        self
+    }
+
+    pub const fn selection(mut self, selection: Option<Selection>) -> Self {
+        self.selection = selection;
         self
     }
 
@@ -50,20 +60,132 @@ impl Widget for TextField<'_> {
         if self.tag != 0 {
             box_style = box_style.focusable();
         }
+        if focused {
+            box_style = box_style.interact(role::TEXT, 0, 0);
+        }
         if self.width > 0 {
             box_style = box_style.width(self.width);
         }
         let fg = theme.label(ui, state);
-        let mut buf = [0u8; RUN];
-        let mut len = self.value.len().min(RUN - 1);
-        buf[..len].copy_from_slice(&self.value[..len]);
-        if focused {
-            buf[len] = b'|';
-            len += 1;
-        }
+        let bg = ui.color(theme.selection);
+        let accent = ui.color(theme.accent);
+        let selecting = self.selection.is_some();
+        let handles = (focused && selecting)
+            .then(|| self.selection.map(|sel| (sel.start(), sel.end())))
+            .flatten();
         ui.column(box_style, |ui| {
-            ui.text(&buf[..len], Style::new().nowrap().color(fg));
+            ui.row(Style::new().nowrap(), |ui| {
+                run(ui, self.value, self.selection, fg, bg);
+                if focused && !selecting {
+                    ui.text(b"|", Style::new().nowrap().color(fg));
+                }
+            });
+            let Some((start, end)) = handles else {
+                return;
+            };
+            handles_of(ui, self.value, start, end, 0, accent);
         })
+    }
+}
+
+/// The two bars a focused field draws on a selection's ends. `base` is the run's own x inside
+/// the box, for a field that puts a mark before it.
+pub(crate) fn handles_of(
+    ui: &mut Ui<'_, '_>,
+    value: &[u8],
+    start: usize,
+    end: usize,
+    base: i16,
+    accent: ColorId,
+) {
+    for offset in [start, end] {
+        let x = base + handle_x(value, offset);
+        ui.node(
+            Style::new()
+                .absolute()
+                .left(x - 1)
+                .top(0)
+                .width(2)
+                .height(TOUCH_MIN as i16 - 2)
+                .radius(1)
+                .background(accent),
+        );
+    }
+}
+
+/// The content x a byte offset sits at, for the handles that straddle a selection's ends.
+fn handle_x(value: &[u8], offset: usize) -> i16 {
+    let offset = offset.min(value.len());
+    let face = iot_core::ui::font::Face::new();
+    let mut x = 0i16;
+    for ch in core::str::from_utf8(&value[..offset]).unwrap_or("").chars() {
+        x += face.advance(ch) as i16;
+    }
+    x
+}
+
+/// The field's press, drag and hold, read against its own box. A swipe that starts on the
+/// value is the field's lift, not the page's scroll: dragging one selection end quickly must
+/// not fling the content out from under it.
+pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
+    match gesture {
+        GestureEvent::Press { id, x, y } => Some(GestureIntent::Press {
+            id: *id,
+            tag: hit.tag,
+            value: 0,
+            x: *x,
+            y: *y,
+            rect: hit.rect,
+        }),
+        GestureEvent::Drag { id, x, y, at_ms } => Some(GestureIntent::Drag {
+            id: *id,
+            tag: hit.tag,
+            x: *x,
+            y: *y,
+            at_ms: *at_ms,
+            rect: hit.rect,
+        }),
+        GestureEvent::LongPress { id, x, y, .. } => Some(GestureIntent::Hold {
+            id: *id,
+            tag: hit.tag,
+            x: *x,
+            y: *y,
+            rect: hit.rect,
+        }),
+        GestureEvent::Tap { id, .. } | GestureEvent::Swipe { id, .. } => Some(GestureIntent::Tap {
+            id: *id,
+            tag: hit.tag,
+            value: 0,
+            rect: hit.rect,
+        }),
+        _ => None,
+    }
+}
+
+/// Draws a field's value, the selected bytes on their own paper.
+pub(crate) fn run(
+    ui: &mut Ui<'_, '_>,
+    value: &[u8],
+    selection: Option<Selection>,
+    fg: ColorId,
+    bg: ColorId,
+) {
+    let range = selection
+        .map(Selection::range)
+        .filter(|(start, end)| start < end && *end <= value.len());
+    let Some((start, end)) = range else {
+        ui.text(value, Style::new().nowrap().color(fg));
+        return;
+    };
+    if start > 0 {
+        ui.text(&value[..start], Style::new().nowrap().color(fg));
+    }
+    ui.text(
+        &value[start..end],
+        Style::new().nowrap().color(fg).background(bg),
+    );
+    if end < value.len() {
+        ui.text(&value[end..], Style::new().nowrap().color(fg));
     }
 }
 
@@ -109,8 +231,8 @@ impl Widget for Select<'_> {
             box_style = box_style.width(self.width);
         }
         let fg = theme.label(ui, State::NONE);
-        let mut buf = [0u8; RUN];
-        let mut len = self.value.len().min(RUN - 2);
+        let mut buf = [0u8; 32];
+        let mut len = self.value.len().min(buf.len() - 2);
         buf[..len].copy_from_slice(&self.value[..len]);
         buf[len..len + 2].copy_from_slice(b" v");
         len += 2;

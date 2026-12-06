@@ -2,11 +2,11 @@
 
 use std::path::Path;
 
-use iot_tool::{font, midi};
+use iot_tool::{font, midi, pinyin};
 
 fn usage() -> String {
     format!(
-        "usage: {name} <command>\n\ncommands:\n  font    rebuild the panel's glyph table (--from <bdf> re-cuts; --merge <bdf> --chars <list> adds)\n  midi    rebuild the sound catalogue's .mid files",
+        "usage: {name} <command>\n\ncommands:\n  font    rebuild the panel's glyph table (--from <bdf> re-cuts; --merge <bdf> --chars <list> adds)\n  midi    rebuild the sound catalogue's .mid files\n  pinyin  rebuild the IME table (--from <kMandarin.txt> [--freq <kHanyuPinlu.txt>] [--st <STCharacters.txt>] [--ts <TSCharacters.txt>])",
         name = env!("CARGO_PKG_NAME"),
     )
 }
@@ -50,6 +50,40 @@ fn main() -> std::process::ExitCode {
                 std::process::ExitCode::FAILURE
             }
         },
+        "pinyin" => {
+            let mut from = None;
+            let mut freq = None;
+            let mut st = None;
+            let mut ts = None;
+            while let Some(flag) = args.next() {
+                match flag.as_str() {
+                    "--from" => from = args.next(),
+                    "--freq" => freq = args.next(),
+                    "--st" => st = args.next(),
+                    "--ts" => ts = args.next(),
+                    other => {
+                        eprintln!("pinyin: unknown argument {other}");
+                        return std::process::ExitCode::FAILURE;
+                    }
+                }
+            }
+            let result = match from {
+                Some(path) => pinyin::write(
+                    Path::new(&path),
+                    freq.as_deref().map(Path::new),
+                    st.as_deref().map(Path::new),
+                    ts.as_deref().map(Path::new),
+                ),
+                None => Err("pinyin: --from needs a kMandarin.txt path".into()),
+            };
+            match result {
+                Ok(()) => std::process::ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("pinyin: {e}");
+                    std::process::ExitCode::FAILURE
+                }
+            }
+        }
         _ => {
             eprint!("{}", usage());
             std::process::ExitCode::FAILURE

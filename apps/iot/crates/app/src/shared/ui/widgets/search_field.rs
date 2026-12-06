@@ -2,15 +2,26 @@
 
 use iot_core::ui::{NodeId, Style, Ui, Widget};
 
+use crate::shared::ui::foundation::role;
+use crate::shared::ui::foundation::selection::Selection;
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::theme::{CORNER, Theme};
+use crate::shared::ui::widgets::field::{handles_of, run};
 
-const RUN: usize = 96;
+/// The gap between the mark and the query.
+const GAP: i16 = 4;
+
+/// Where the query starts inside the box: the mark's advance and the gap. The field that reads
+/// presses hands the same lead to its text, so a tap lands on the glyph under the finger.
+pub fn lead() -> i16 {
+    iot_core::ui::font::Face::new().advance('?') as i16 + GAP
+}
 
 #[derive(Clone, Copy, Debug)]
 pub struct SearchField<'a> {
     value: &'a [u8],
     placeholder: &'a [u8],
+    selection: Option<Selection>,
     width: i16,
     tag: u16,
     theme: Option<&'a Theme>,
@@ -21,6 +32,7 @@ impl<'a> SearchField<'a> {
         Self {
             value,
             placeholder,
+            selection: None,
             width: 0,
             tag: 0,
             theme: None,
@@ -34,6 +46,11 @@ impl<'a> SearchField<'a> {
 
     pub const fn tag(mut self, tag: u16) -> Self {
         self.tag = tag;
+        self
+    }
+
+    pub const fn selection(mut self, selection: Option<Selection>) -> Self {
+        self.selection = selection;
         self
     }
 
@@ -52,26 +69,37 @@ impl Widget for SearchField<'_> {
         if self.tag != 0 {
             box_style = box_style.focusable();
         }
+        if focused {
+            box_style = box_style.interact(role::TEXT, 0, 0);
+        }
         if self.width > 0 {
             box_style = box_style.width(self.width);
         }
         let fg = theme.label(ui, state);
         let muted = ui.color(theme.muted);
-        let mut buf = [0u8; RUN];
+        let bg = ui.color(theme.selection);
         let text = if self.value.is_empty() {
             self.placeholder
         } else {
             self.value
         };
-        let mut len = text.len().min(RUN - 1);
-        buf[..len].copy_from_slice(&text[..len]);
-        if focused {
-            buf[len] = b'|';
-            len += 1;
-        }
-        ui.row(box_style.middle().gap(4), |ui| {
+        let selecting = self.selection.is_some();
+        let accent = ui.color(theme.accent);
+        let base = lead();
+        let handles = (focused && selecting)
+            .then(|| self.selection.map(|sel| (sel.start(), sel.end())))
+            .flatten();
+        ui.row(box_style.middle().gap(GAP), |ui| {
             ui.text(b"?", Style::new().nowrap().color(muted));
-            ui.text(&buf[..len], Style::new().nowrap().color(fg));
+            ui.row(Style::new().nowrap(), |ui| {
+                run(ui, text, self.selection, fg, bg);
+                if focused && !selecting {
+                    ui.text(b"|", Style::new().nowrap().color(fg));
+                }
+            });
+            if let Some((start, end)) = handles {
+                handles_of(ui, text, start, end, base, accent);
+            }
         })
     }
 }

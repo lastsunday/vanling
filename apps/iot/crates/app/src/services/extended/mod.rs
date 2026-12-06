@@ -7,16 +7,19 @@ mod tests;
 use iot_core::ui::{Children, Either, Row, Text};
 
 use crate::shared::i18n::Msg;
-use crate::shared::intent::BusinessIntent;
+use crate::shared::intent::{BusinessIntent, copy_intent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, Body, CONTENT_W, Caption, Scroller, Title};
 use crate::shared::snapshot::{ExtendedSnapshot, FrameSnapshot, PageContext, PageSnapshot};
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::tag::Tag;
 use crate::shared::ui::interaction::controller::Controller;
-use crate::shared::ui::widgets::keyboard::{self, FIELD_BYTES};
+use crate::shared::ui::widgets::keyboard::{self, FIELD_BYTES, Mode};
 use crate::shared::ui::widgets::keypad;
-use crate::shared::ui::widgets::{FilterChips, FormField, Keypad, NumberField, SearchField};
+use crate::shared::ui::widgets::{
+    CandidateStrip, FilterChips, FormField, Keypad, NumberField, SearchField, SelectionAction,
+    SelectionBar, search_field,
+};
 
 use super::{LocalPage, Service};
 
@@ -69,7 +72,7 @@ impl Default for ExtendedBody {
                 number: 3,
                 ..ExtendedSnapshot::default()
             },
-            field: keyboard::Field::default(),
+            field: keyboard::Field::new(Action::Search.tag()).lead(search_field::lead()),
             keypad: keypad::KeypadState::default(),
         }
     }
@@ -78,7 +81,11 @@ impl Default for ExtendedBody {
 impl ExtendedBody {
     fn tap(&mut self, action: Action) {
         match action {
-            Action::Search => self.field.toggle(),
+            Action::Search => {
+                if !self.field.focused() {
+                    self.field.toggle();
+                }
+            }
             Action::Chip0 => self.view.chips ^= 1,
             Action::Chip1 => self.view.chips ^= 2,
             Action::Chip2 => self.view.chips ^= 4,
@@ -86,6 +93,11 @@ impl ExtendedBody {
             Action::Dec => self.view.number = self.view.number.saturating_sub(1),
             Action::Inc => self.view.number = self.view.number.saturating_add(1),
         }
+    }
+
+    /// The selection's bytes on the device clipboard; `None` when nothing is selected.
+    fn copy(&self) -> Option<BusinessIntent> {
+        Some(copy_intent(self.field.selected()?))
     }
 }
 
@@ -96,11 +108,31 @@ impl LocalPage for ExtendedBody {
         (&mut self.field, &mut self.keypad)
     }
 
-    fn on_action(&mut self, tag: u16, _value: u16, _state: &DeviceState) -> Option<BusinessIntent> {
+    fn on_action(&mut self, tag: u16, _value: u16, state: &DeviceState) -> Option<BusinessIntent> {
         if let Some(action) = Action::from_tag(tag) {
             self.tap(action);
+            return None;
         }
-        None
+        match SelectionAction::from_tag(tag)? {
+            SelectionAction::Copy => self.copy(),
+            SelectionAction::Cut => {
+                let copied = self.copy();
+                self.field.cut();
+                copied
+            }
+            SelectionAction::Paste => {
+                self.field.paste(state.clipboard.as_bytes());
+                None
+            }
+            SelectionAction::SelectAll => {
+                self.field.select_all();
+                None
+            }
+            SelectionAction::Cancel => {
+                self.field.deselect();
+                None
+            }
+        }
     }
 
     fn publish(&self, pages: &mut PageSnapshot) {
@@ -124,17 +156,12 @@ impl LocalPage for ExtendedBody {
             }
             None => b"-",
         };
+        let mode = w.text.mode();
+        let copy = w.text.selected().is_some();
+        let paste =
+            !snapshot.clipboard.is_empty() && w.text.room_for(snapshot.clipboard.as_bytes());
         Body(Either::new(
-            w.focus,
-            (
-                SearchField::new(w.text.as_bytes(), t(Msg::Search))
-                    .width(CONTENT_W)
-                    .tag(Action::Search.tag()),
-                keyboard::Keyboard::new(w.text)
-                    .width(CONTENT_W)
-                    .z(10)
-                    .docked(),
-            ),
+            !w.focus,
             (
                 Title(t(Msg::ExtendedTitle)),
                 Scroller::new(
@@ -167,6 +194,51 @@ impl LocalPage for ExtendedBody {
                             page::FIELD,
                             (Text::new(t(Msg::Key), page::RUN), Text::new(key, page::RUN)),
                         ),
+                    ),
+                ),
+            ),
+            Either::new(
+                mode == Mode::Selecting,
+                (
+                    SearchField::new(w.text.as_bytes(), t(Msg::Search))
+                        .width(CONTENT_W)
+                        .tag(Action::Search.tag())
+                        .selection(w.text.selection()),
+                    SelectionBar::new(
+                        [
+                            t(Msg::Copy),
+                            t(Msg::Cut),
+                            t(Msg::Paste),
+                            t(Msg::SelectAll),
+                            t(Msg::Cancel),
+                        ],
+                        copy,
+                        paste,
+                        CONTENT_W,
+                    ),
+                ),
+                Either::new(
+                    mode == Mode::Composing,
+                    (
+                        CandidateStrip::new(
+                            w.text.compose(),
+                            w.text.candidates(),
+                            w.text.strip_shift(),
+                            CONTENT_W,
+                        ),
+                        keyboard::Keyboard::new(w.text)
+                            .width(CONTENT_W)
+                            .z(10)
+                            .docked(),
+                    ),
+                    (
+                        SearchField::new(w.text.as_bytes(), t(Msg::Search))
+                            .width(CONTENT_W)
+                            .tag(Action::Search.tag()),
+                        keyboard::Keyboard::new(w.text)
+                            .width(CONTENT_W)
+                            .z(10)
+                            .docked(),
                     ),
                 ),
             ),

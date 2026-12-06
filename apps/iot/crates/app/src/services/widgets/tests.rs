@@ -1,15 +1,17 @@
 use super::*;
 use crate::services::LocalPage;
 use crate::services::Services;
-use crate::shared::intent::{InputIntent, Key};
+use crate::shared::intent::{ClipboardIntent, InputIntent, Key};
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::interaction::recognize::TouchGestures;
+use crate::shared::ui::widgets::candidates;
 use alloc::vec::Vec;
 use iot_core::drivers::input::{
     GestureEvent, InputEvent, RawPoint, SwipeDirection, TouchContinuity,
 };
 use iot_core::ui::Layout;
+use iot_core::ui::Rect;
 use iot_core::ui::panel::CONTENT_BOTTOM;
 
 fn op(event: GestureEvent) -> InputIntent {
@@ -170,6 +172,132 @@ fn a_focused_field_takes_keys_and_ok_leaves() {
     assert_eq!(page.field.text().as_bytes(), b"a");
     tap_key(&mut page, 14);
     assert!(!page.field.focused(), "OK puts the gallery back");
+}
+
+#[test]
+fn a_long_press_focuses_an_idle_field_and_selects_a_word() {
+    let mut page = WidgetsPage::default();
+    assert!(!page.field.focused());
+    page.field.text_mut().paste(b"hello world");
+    center_on(&mut page, WidgetsAction::Field.tag());
+    let field = layout(&page)
+        .rect(WidgetsAction::Field.tag())
+        .expect("the field was laid out");
+    let (x, y) = (
+        u16::try_from(field.x + 12).expect("a panel x"),
+        u16::try_from(field.y + field.h / 2).expect("a panel y"),
+    );
+    send(&mut page, op(GestureEvent::Press { id: 0, x, y }));
+    send(
+        &mut page,
+        op(GestureEvent::LongPress {
+            id: 0,
+            x,
+            y,
+            held_ms: 600,
+        }),
+    );
+    assert!(page.field.focused(), "the hold focuses the idle field");
+    let selection = page.field.selection().expect("the hold selected a word");
+    assert!(selection.end() > selection.start());
+}
+
+#[test]
+fn the_field_bar_copies_the_word_the_hold_selected() {
+    let mut page = WidgetsPage::default();
+    page.field.text_mut().paste(b"hello world");
+    center_on(&mut page, WidgetsAction::Field.tag());
+    let field = layout(&page)
+        .rect(WidgetsAction::Field.tag())
+        .expect("the field was laid out");
+    let (x, y) = (
+        u16::try_from(field.x + 12).expect("a panel x"),
+        u16::try_from(field.y + field.h / 2).expect("a panel y"),
+    );
+    send(&mut page, op(GestureEvent::Press { id: 0, x, y }));
+    send(
+        &mut page,
+        op(GestureEvent::LongPress {
+            id: 0,
+            x,
+            y,
+            held_ms: 600,
+        }),
+    );
+    let layout = layout(&page);
+    let copy = layout
+        .rect(SelectionAction::Copy.tag())
+        .expect("the bar is up");
+    let (x, y) = (
+        u16::try_from(copy.x + copy.w / 2).expect("a panel x"),
+        u16::try_from(copy.y + copy.h / 2).expect("a panel y"),
+    );
+    send(&mut page, op(GestureEvent::Press { id: 0, x, y }));
+    let intent = send(
+        &mut page,
+        op(GestureEvent::Tap {
+            id: 0,
+            x,
+            y,
+            held_ms: 80,
+            at_ms: 80,
+        }),
+    );
+    assert!(
+        matches!(
+            intent,
+            Some(BusinessIntent::Clipboard(ClipboardIntent::Copy { len, .. })) if len > 0
+        ),
+        "a real press and tap on the bar copies the selection"
+    );
+}
+
+#[test]
+fn an_empty_field_hold_leaves_a_caret_and_offers_paste() {
+    let mut page = WidgetsPage::default();
+    center_on(&mut page, WidgetsAction::Field.tag());
+    let field = layout(&page)
+        .rect(WidgetsAction::Field.tag())
+        .expect("the field was laid out");
+    let (x, y) = (
+        u16::try_from(field.x + field.w / 2).expect("a panel x"),
+        u16::try_from(field.y + field.h / 2).expect("a panel y"),
+    );
+    send(&mut page, op(GestureEvent::Press { id: 0, x, y }));
+    send(
+        &mut page,
+        op(GestureEvent::LongPress {
+            id: 0,
+            x,
+            y,
+            held_ms: 600,
+        }),
+    );
+    assert!(page.field.focused(), "the hold focuses the idle field");
+    let caret = page.field.selection().expect("the hold left a caret");
+    assert_eq!(caret.start(), caret.end(), "nothing was selected");
+
+    let mut snapshot = FrameSnapshot::default();
+    snapshot.clipboard.set(b"ok");
+    let mut pages = PageSnapshot::default();
+    page.publish(&mut pages);
+    snapshot.pages.widgets = pages.widgets;
+    let mut ui = headless();
+    WidgetsPage::view(&snapshot, &mut ui);
+    finish(&mut ui);
+    let tags: Vec<u16> = ui.tags().map(|(tag, _)| tag).collect();
+    assert!(
+        tags.contains(&SelectionAction::Paste.tag()),
+        "an empty field still offers Paste: {tags:?}"
+    );
+    assert!(
+        !tags.contains(&SelectionAction::Copy.tag()),
+        "nothing to copy"
+    );
+    assert!(
+        !tags.contains(&SelectionAction::Cut.tag()),
+        "nothing to cut"
+    );
 }
 
 #[test]
@@ -533,4 +661,190 @@ fn a_hidden_page_drops_the_finger_and_the_glide() {
     services.get(PageId::Widgets).publish(&mut pages);
     assert_eq!(pages.scroll.first().offset, 0);
     assert_eq!(pages.widgets.pressed, 0);
+}
+
+/// Taps the `index`-th cell of the candidate strip.
+fn tap_candidate(page: &mut WidgetsPage, index: i32) {
+    let rect = layout(page)
+        .rect(candidates::TAG)
+        .expect("the strip was laid out");
+    let x = (rect.x
+        + i32::from(candidates::COMPOSE_W)
+        + i32::from(candidates::CELL) * index
+        + i32::from(candidates::CELL) / 2) as u16;
+    let y = (rect.y + rect.h / 2) as u16;
+    send(page, tap(x, y));
+}
+
+#[test]
+fn copy_paste_and_cut_move_text_through_the_device_clipboard() {
+    let mut page = WidgetsPage::default();
+    let mut state = DeviceState::default();
+    page.field.text_mut().paste(b"hi");
+    page.field.select_all();
+
+    let copied = page
+        .on_action(SelectionAction::Copy.tag(), 0, &state)
+        .expect("a selection copies");
+    let BusinessIntent::Clipboard(ClipboardIntent::Copy { bytes, len }) = copied else {
+        panic!("copy must reach the clipboard");
+    };
+    state.clipboard.set(&bytes[..usize::from(len)]);
+    assert_eq!(state.clipboard.as_bytes(), b"hi");
+
+    page.field.text_mut().clear();
+    page.on_action(SelectionAction::Paste.tag(), 0, &state);
+    assert_eq!(page.field.text().as_bytes(), b"hi");
+
+    page.field.select_all();
+    page.on_action(SelectionAction::Cut.tag(), 0, &state);
+    assert!(page.field.text().is_empty(), "cut takes the text away");
+}
+
+#[test]
+fn an_empty_clipboard_pastes_nothing_and_cancel_drops_the_selection() {
+    let mut page = WidgetsPage::default();
+    page.field.text_mut().paste(b"hi");
+    page.field.select_all();
+    page.on_action(SelectionAction::Paste.tag(), 0, &DeviceState::default());
+    assert_eq!(page.field.text().as_bytes(), b"hi");
+    page.on_action(SelectionAction::Cancel.tag(), 0, &DeviceState::default());
+    assert!(page.field.selection().is_none());
+}
+
+#[test]
+fn a_clipboard_longer_than_the_field_gives_its_head() {
+    let mut page = WidgetsPage::default();
+    page.field.text_mut().paste(b"hi");
+    let mut state = DeviceState::default();
+    state.clipboard.set(&[b'x'; FIELD_BYTES + 4]);
+    page.on_action(SelectionAction::Paste.tag(), 0, &state);
+    let text = page.field.text();
+    let bytes = text.as_bytes();
+    assert_eq!(
+        bytes.len(),
+        FIELD_BYTES,
+        "the field filled, it did not overflow"
+    );
+    assert_eq!(&bytes[..2], b"hi", "the value that was there stays");
+    assert!(bytes[2..].iter().all(|&b| b == b'x'), "the head was pasted");
+}
+
+#[test]
+fn the_ime_key_composes_a_syllable_and_a_candidate_commits_it() {
+    let mut page = WidgetsPage::default();
+    tap_tag(&mut page, WidgetsAction::Field.tag());
+    tap_key(&mut page, 15);
+    assert!(page.field.text().ime());
+    for cell in [10, 10, 10, 10, 4, 4, 6, 6, 6] {
+        tap_key(&mut page, cell);
+    }
+    assert_eq!(page.field.text().compose(), b"zho");
+    tap_candidate(&mut page, 0);
+    assert_eq!(page.field.text().as_bytes(), "中".as_bytes());
+}
+
+#[test]
+fn the_candidate_strip_replaces_the_field_while_a_syllable_is_open() {
+    let mut text = keyboard::Text::<FIELD_BYTES>::default();
+    text.edit(Key::Ime, 0);
+    for face in [b'9', b'9', b'9', b'9', b'4', b'4', b'6', b'6', b'6'] {
+        text.edit(Key::Char(face), 0);
+    }
+    let mut snapshot = FrameSnapshot::default();
+    snapshot.pages.widgets = crate::shared::snapshot::WidgetsSnapshot {
+        focus: true,
+        text,
+        ..Default::default()
+    };
+    let mut ui = headless();
+    WidgetsPage::view(&snapshot, &mut ui);
+    finish(&mut ui);
+    let tags: Vec<u16> = ui.tags().map(|(tag, _)| tag).collect();
+    assert!(tags.contains(&candidates::TAG), "the strip is up: {tags:?}");
+    assert!(
+        !tags.contains(&WidgetsAction::Field.tag()),
+        "the strip stands where the field was"
+    );
+    assert!(tags.contains(&keyboard::TAG), "the keys stay reachable");
+}
+
+#[test]
+fn a_selection_draws_the_bar_where_the_keyboard_was() {
+    let mut text = keyboard::Text::<FIELD_BYTES>::default();
+    text.paste(b"hi");
+    text.select_all();
+    let mut snapshot = FrameSnapshot::default();
+    snapshot.clipboard.set(b"ok");
+    snapshot.pages.widgets = crate::shared::snapshot::WidgetsSnapshot {
+        focus: true,
+        text,
+        ..Default::default()
+    };
+    let mut ui = headless();
+    WidgetsPage::view(&snapshot, &mut ui);
+    finish(&mut ui);
+    let tags: Vec<u16> = ui.tags().map(|(tag, _)| tag).collect();
+    for action in SelectionAction::ALL {
+        assert!(tags.contains(&action.tag()), "{action:?} is drawn");
+    }
+    assert!(
+        !tags.contains(&keyboard::TAG),
+        "the bar takes the keyboard's band"
+    );
+}
+
+/// Whether the paste button is drawn with `clip` on the clipboard and `field` in the value;
+/// `select` marks the whole value so a paste may replace its bytes.
+fn paste_drawn(field: &[u8], clip: &[u8], select: bool) -> bool {
+    let mut text = keyboard::Text::<FIELD_BYTES>::default();
+    text.paste(field);
+    if select {
+        text.select_all();
+    } else {
+        // A caret at the end is still a selection bar, but it frees no byte.
+        text.caret_at(1_000, Rect::new(0, 0, 400, 44));
+    }
+    let mut snapshot = FrameSnapshot::default();
+    snapshot.clipboard.set(clip);
+    snapshot.pages.widgets = crate::shared::snapshot::WidgetsSnapshot {
+        focus: true,
+        text,
+        ..Default::default()
+    };
+    let mut ui = headless();
+    WidgetsPage::view(&snapshot, &mut ui);
+    finish(&mut ui);
+    ui.tags()
+        .any(|(tag, _)| tag == SelectionAction::Paste.tag())
+}
+
+#[test]
+fn paste_is_drawn_while_any_character_of_the_clipboard_fits() {
+    assert!(paste_drawn(b"hi", b"ok", true), "a short value leaves room");
+    assert!(
+        !paste_drawn(b"hi", b"", true),
+        "an empty clipboard offers nothing"
+    );
+    let full = [b'x'; FIELD_BYTES];
+    assert!(
+        !paste_drawn(&full, b"ok", false),
+        "a full field with nothing selected has no room"
+    );
+    assert!(
+        paste_drawn(&full, b"ok", true),
+        "selecting the value frees the bytes it covers"
+    );
+    assert!(
+        paste_drawn(b"hi", &[b'x'; FIELD_BYTES * 2], true),
+        "a paragraph longer than the field still gives its head"
+    );
+    assert!(
+        !paste_drawn(&[b'x'; FIELD_BYTES - 1], "中".as_bytes(), false),
+        "one free byte is not a whole three-byte character"
+    );
+    assert!(
+        paste_drawn(&[b'x'; FIELD_BYTES - 3], "中".as_bytes(), false),
+        "three free bytes take it whole"
+    );
 }

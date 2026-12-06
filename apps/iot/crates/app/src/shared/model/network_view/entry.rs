@@ -59,6 +59,7 @@ impl Entry {
             }
             Key::Shift => self.shift_tap(at_ms),
             Key::Connect | Key::Cancel | Key::Reveal => self.end(),
+            Key::Ime | Key::Candidate(_) | Key::Script => self.end(),
         }
     }
 

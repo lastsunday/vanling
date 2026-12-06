@@ -164,13 +164,74 @@ sort_by = "weight"
 
 测试钉住：折叠后高度 6×44 → 4×44、可见行映射与叶子只选中；聚焦帧 field 底 == 键盘顶、键盘底 == 228、`area().id` 为空且键盘拖动不改 offset；`remeasure_at(None)` 清矩形保留 offset；左滑 72 px 后行左侧像素等于页面 ground；列表在屏内时标签侧拖动滚动、手柄拖动照旧换位。黄金 40 行未变（树默认两分支展开、Data 默认 `reveal = 0`）。
 
+## 第四轮：拼音输入与文本选择
+
+- **拼音表是生成物，不是运行时词库**：`iot-tool pinyin --from kMandarin.txt [--freq kHanyuPinlu.txt]` 把 `mozillazg/pinyin-data` 的读音与 `ui12.bdf` 的 CJK 覆盖取交集，去声调、`ü→v`，按音节分组；频率表只用来把常用字排在稀有字前面。产物 `assets/pinyin.bin` 是 `VLP1` 头 + 406 组 × 10 B + 14,530 × 2 B = 33,132 B，随固件编译进 rodata，不占栈。
+- **查找是前缀而不是 T9**：`shared/intent/ime` 先扫完全匹配的音节，再扫以输入为前缀的音节；每页 5 个候选，`>` 翻页，单字提交。候选条顶替输入框，键盘仍 docked 在底部；空前缀不显示候选。
+- **选择用 UTF-8 字节锚点 + 焦点**：`keyboard::Text` 存 `Selection { anchor, focus }`，范围取两者较小/较大；长按全选，拖动改焦点，按下收起；`offset_at` 按字模 advance 把 x 换成字符边界，不会切在 UTF-8 中间。动作条两行三列（复制 / 剪切 / 粘贴 / 全选 / 取消），剪贴板空时粘贴 `DISABLED`。
+- **剪贴板只在 RAM**：`DeviceState.clipboard` 32 B，`Clipboard` 的 `Debug` 只印长度；写入走 `BusinessIntent::Clipboard(ClipboardIntent::Copy { bytes, len })` 到 Settings，页面从 `FrameSnapshot.clipboard` 读可用性。跨页粘贴因此是设备级，不是页面级。
+- **绝对子节点会塌**：候选条最初和键盘都 `absolute()`，`Body` 没有流内子节点，键盘矩形变成 0×0，后续点击全部落空。候选条改成流内（正好接输入框的槽），键盘保持 `docked()`。
+- **无 tag 的高 z 包装会挡住命中**：候选条外层行带 `z_index(20)` 却没有 tag，`claim` 沿 `Target::path` 先遇到它就答 `None`，里面的候选格永远收不到点击。去掉包装层 z；它本来就不和键盘重叠。
+- **IME 首击必须开始组合**：`edit` 若用 `composing()` 作条件，第一次字母会直接写进文本。条件只留 `letter(face)`（它自己检查 `ime` 与字母层）。
+- **退格按字符**：旧实现 `len -= 1` 会把 CJK 截成半个 UTF-8；`pop_char` 现在回退到上一个起始字节。
+- **控制器要认自己的盒子**：`Field<N>` 存页面给的 tag，`Press` / `Drag` / `Hold` 只在 tag 匹配时处理；否则任意长按都会全选。
+
+测试钉住：`zho` / `zhong` 的首个候选都是“中”，`shi` 能翻页且每个候选都在字模里；退格删掉整个“中”；反向选择仍取同一段；粘贴放不下时原样保留；剪贴板 32 B 截断且 `Debug` 不含正文；页面级 IME（点 `中/EN`、组合 `zho`、点第一个候选）与跨页粘贴。
+
+## 第五轮：候选条、简繁切换与只读选择
+
+- **一条候选轨而不是翻页**：候选条从 5 格 + `>` 改成单节点滑动：`CandidateStrip` 用 `paint` 画左侧组合字母与右侧窗口，`Style::slide()` 让滚动层把 Press/Drag 交出来；`role::CANDIDATE` 的 `a` 是窗口首格序号、`b` 是总数（不是像素，像素偏移会超 `u16`），点格按 `(x - rect.x - COMPOSE_W) / CELL + a` 换算。松手 `slide_end` 按 `CELL/2` 吸最近格，两端 clamp；本轮没有惯性。
+- **VLP3**：`iot-tool pinyin --st/--ts` 读 OpenCC `STCharacters` / `TSCharacters`，每个音节存简/繁两条候选轨（只留字模覆盖的字，简轨排除繁体专用、繁轨排除简体专用，各自按词频排），外加单字映射表；文件 75,724 B（14,530 字 / 406 音节 / 11,912 + 12,212 候选 / 2,340 + 2,694 映射）。旧 VLP1/VLP2 的 `>` 页与 `Key::Page` 一起删除。
+- **整框 1:1 转换**：长按 `中/EN` 只切当前中文输入的整个输入框；BMP 字符简繁都是 3 字节，UTF-8 长度不变，所以光标与选区偏移不重映射。多目标 OpenCC 条目取第一个目标；字模没有的目标丢弃。
+- **长按选词，不是全选**：`Key` 的 `Hold` 带 x/y，`Text::select_word` 按 `word_at` 选手指下的词。两个手柄是输入框内未打 tag 的绝对子节点，`Text` 用 x 距离 ±12 px 判 grab；**先判左端会在短选区上抓错**（两端都在 12 px 内时），改成取更近的一端。grab 存逻辑 anchor/focus 的 `Side`，按下时先归一化 (start,end)，越过另一端不会跳。
+- **只读选择共享同一套**：`SelectState`（选区 + grab + `select_word`）落在 `foundation/selection.rs`；`Text` 页按行用 `SelectableText` 画同一段的交集，句柄是滚动内容里的未打 tag 绝对叶子（随内容滚动），页面按 12 px 邻近判 grab。没有选区时 Press/Drag 仍交给 `Scroll`，有选区时拖动改焦点、滚动不动；点条外清空，点手柄后的抬起只松手不清。
+- **剪贴板 192 B 是预算值**：`CLIP_BYTES` 从 32 加到 192（不是 256），因为 `Intent` 会随 `ClipboardIntent::Copy { bytes }` 进 intent ring；`a_capture_window_costs_one_slot_beside_the_ring` 要求 ring 的一槽小于音频 capture window。复制按 192 截断。`IntentBus::try_send` 返回 `Result<(), Full>`（零大小错误），避免 clippy 的 `result_large_err` 把 192 B 的 Err 当成问题。
+
+测试钉住：滑动夹取与吸格、点绝对序号提交、简/繁各只出自己的字、整框转换后字节长度不变、长按选词、手柄越界交换、短选区最近端优先、跨行复制字节、选区增长时滚动不动、Copy / All / Cancel 三个动作。
+
+## 第六轮：空候选槽、未聚焦长按与动作条
+
+- **空槽画成豆腐块不是字库缺字**：`CandidateStrip::draw` 固定画 `WINDOW`（8）格，没填满的槽是 0，`char::from_u32(0)` 得到 NUL，字模回落到 `MISSING`（U+25A1）。`a` / `ang` / `de` 这类短音节最明显。现在只画 `min(count.saturating_sub(start), WINDOW)` 格；`count` 是整条轨的总数，`start` 是窗口首格，`start` 可能大于 `count`，所以先饱和减。
+- **未聚焦字段只认 Tap**：普通 tag 的解析器原来只把 `Tap` 翻成意图，长按落在未聚焦字段上直接 `None`；`ScrollPage` 又把这次 Press 记成自己的（`owns` 只算拖动、滑动与停机，不算一次按下），长按随之被滚动层当 `Release` 吃掉。`gesture::resolve` 现在把普通 tag 的 `LongPress` 也翻成 `Hold`，`keyboard::Field` 在 `select_word` 前先置 `focused`：一次长按完成「聚焦 + 选词」。全仓只有它消费 `Hold`。
+- **只读条在 Press 就自毁**：真实手势先 `Press` 再 `Tap`，`TextPage` 的 Press 分支无条件 `select.press(offset_at)`，把选区收成空；随后 Tap 的 `select.active()` 已经为假，`Copy` / `All` / `Cancel` 全不执行。现在用三个动作按钮的并集（含按钮间 3 px 缝）作为条带：Press / Drag 落在条上只记 `bar_press`，不碰选区也不滚内容；Tap 先判按钮动作，落在缝里保留选区，条外才按原逻辑清空或松手柄。`copy(&mut self)` 成功后清选区，只读页复制完条就收起。
+- **条透明**：`CopyBar` / `SelectionBar` 是绝对定位、无底色的容器，`Outlined` / `Text` 按钮内部直接透出正文。两个容器都加 `theme.surface` 整条底，按钮几何不变。
+
+测试钉住：短轨 / 整窗 / 轨尾 / 越过轨尾四种候选格数；普通 tag 的长按翻成 `Hold`；未聚焦字段长按后已聚焦且有选区；字段条真实 Press + Tap 复制；`Text` 页真实 Press + Tap 的 Copy / All / Cancel、复制后条消失、按钮缝保留选区、从条上拖动不改选区；条缝像素等于 `theme.surface` 的 RGB565。
+
+## 第七轮：选区组件化、GLYPHS 整页可选与粘贴容量
+
+- **选区交互收成 `SelectSession`**：`foundation/select.rs` 持有 `SelectState`、拖拽点、边缘计时与条带声明，页面只留 `doc` / `offset_at` / `point_of` / `line_px` 四个几何函数。`begin` / `select_word` / `press` / `track` / `drag` / `lift` / `select_all` / `selected` / `edge_step` 是唯一入口；`Handles` 从 Text 页移到 `widgets::SelectionHandles`，三处重复的 8 行复制收成 `intent::copy_intent`。`Widgets` / `Extended` 继续用 `keyboard::Text`，不重复实现。
+- **GLYPHS 是一份文档**：18 行用 `\n` 连成 `GLYPH_DOC`，`GLYPH_BASES[i]` 是每行首字节（`sum(len + 1)`，末行后无换行），`SelectState` 原样工作；跨行选中的复制内容带换行，绘制时每行仍按自己的 `base` 与范围求交。`TextSnapshot.active`（0 段 / 1 行）让声明只给所属区域画选区与手柄；按到另一区先清旧选区再换 owner，同一时刻只有一个选区。
+- **拖动到边缘自动滚**：`SelectSession::edge_step` 在距区域上下边 12 px 时每 48 ms 要一行；Text 页把目标偏移夹在 `[0, max]` 后按差量走 `Scroll::drag`，所以最后一行刚好停在 `max`，不会借 `bounce` 弹出去；随后把同一屏幕点重新映射成偏移，焦点跟着新行走。
+- **粘贴按容量启用**：`Text::room_for` 用 `len - selected + clip` 判容量（选区算作已释放），`SelectionBar` 只在放得下时画 Paste；不可用的按钮 `tag = 0`，完全退出命中，避免灰字仍可点。`on_action` 里也再判一次，放不下整段拒绝，字段原样保留。
+
+测试钉住：GLYPHS 长按选词并从整份文档取字节、跨行复制的 `b"Z\nabc"` 带换行、按到另一区清旧选区并换 owner、边缘停留 48 ms 滚一行且停在 `max` 不回弹、`room_for` 把选区算作容量、粘贴按钮随容量出现 / 消失、放不下的整段拒绝。
+
+## 第八轮：按住即选、手柄取更近端与空字段粘贴
+
+- **按住即选**：`TextPage` 在 `tick` 里为待定的按下累计 `LONG_PRESS_MS`；到点先 `Scroll::let_go`（丢掉 press / drag / halt、清 `held`，不甩不步），再切 owner 并对按下点 `begin` 选词，同一手势余下部分直接扩选。`DRAG_SLOP` 内的 `Drag` 不喂给滚动，内容不动；越过即放弃计时、按滚动处理。该手指的抬手 `Tap` / `LongPress` / `Swipe` 由 `live` 吸收，抬起不会在按下点重选或滚一屏；`on_leave` 一并清空。
+- **手柄取更近端**：`handle_at` 量两端到各自绘制线段的距离（横向 12 px、纵向以线段上下各 8 px 对称），取更近的一端；短选区不再永远抓左端。
+- **空字段长按出折叠光标**：`Text::select_word` 返回是否选中词；`Field` 的 `Hold` 选不到就落 `Text::caret_at`（折叠选区 + 光标）。`SelectionBar::new` 收 `copy` 与 `paste`，无字节时复制 / 剪切禁用且 `tag = 0`，粘贴仍按剪贴板与容量。
+
+测试钉住：599 / 600 ms 的边界、按住后拖动只扩选不滚动、抬手被吸收（保留拖动后的范围、不甩）、先拖动仍滚动、短选区按近端、手柄上下 8 px 命中、空字段长按留光标且 Paste 在而 Copy / Cut 不在。
+
+## 第九轮：粘贴前缀、手柄释放与选区中的滚动
+
+- **粘贴按不动**：`room_for` 要求整段剪贴板放得下；从整段换行文本复制来的 192 B 剪贴板永远进不了 24 B 字段，Paste 被 `tag = 0` 摘掉。现在 `Text::fitting` 按 UTF-8 字符边界算最长可行前缀（选区算作已释放），`room_for = fitting > 0`，`paste` 插入该前缀；只要首字符放得下按钮就出现，整段再长也不会全拒。
+- **拖手柄时手柄跳动 / 消失**：慢拖的释放是 `LongPress`，`TextPage` 落回 `begin` 重选手指下的词；快拖是 `Swipe`，落到 `scroll.feed` 步进 3 行并滑行。字段侧同理：`Hold` 重选词，`Swipe` 不被 `field::resolve` 认领而交给页面滚动。
+- **选区在场时正文拖不动、松手还清选区**：`Press` 把任意按压当 `SelectSession::press(at, side)`（无手柄就塌成光标），`Drag` 只改焦点不喂滚动，`Tap` 无 grab 就 `clear`。现在 Press 只把两端手柄交给 `session`；正文按压先 `scroll.feed` 再布 `hold`；`Drag` 只有 `grab` 或开词的 `live` 手指才改边界，其余落回滚动；`Tap` 只有「没行程」的 `hold` 才清选区，滚过的保留。
+- **搜索框按偏约 10 px**：字段按压从盒子左缘 + `FIELD_PAD` 起算，而搜索框的值在 `?` 标记 + 4 px 之后。`search_field::lead()` 统一行距、手柄基线与 `Field::lead` 的按压平移。
+- **手柄释放只放手**：`LongPress` / `Swipe` / `Tap` 落在已 grab 的手柄上只 `lift`，保留拖动后的范围，也不喂滚动；字段 `Hold` 同样先看 `grab`。
+
+测试钉住：超长剪贴板粘最长前缀、空剪贴板 / 零空间隐藏、选区释放空间与汉字三字节边界；正文拖动在有选区时仍滚 20 px 且保留；手柄慢放保留范围不滚动、快放不步进不滑行；原地轻点清选区、按住不动重选词；`field::resolve` 把 `Swipe` 认成 `Tap`；搜索框按住选中手指下的词。
+
 ## 当前实测
 
 | 项 | 结果 |
 | --- | --- |
-| host 测试 | `cargo test -p iot-core` 592 + 10 doc；`cargo test -p iot-app --lib --no-default-features --features host` 786，0 failed |
-| 工具测试 | `cargo test -p iot-tool --no-default-features`：58 passed（`module_boundaries` 44） |
-| 黄金图 | 本轮 40 行未变：树默认两分支展开、Data 默认 `reveal = 0` |
-| 镜像 | S3 2,036,864 / 6,291,456 B（32.38%）；C6 1,832,992 / 6,291,456 B（29.13%） |
-| S3 主栈 | 串口 `main stack 85,752 B`；第二核 `core 1 peak 2,912 B of 12,288 B` |
-| 烧录 | S3 与 C6 各烧一次，两边都印 `this boot is healthy`；启动页 S3 `Menu`、C6 `Headless` |
+| host 测试 | `cargo test -p iot-core` 592 + 10 doc；`cargo test -p iot-app --lib --no-default-features --features host` 854，0 failed |
+| 工具测试 | `cargo test -p iot-tool`：62 passed（`module_boundaries` 44，`pinyin` 4） |
+| 黄金图 | 本轮 40 行未变（默认快照没有选区条） |
+| 镜像 | 第九轮：S3 2,146,800 / 6,291,456 B（34.12%）；C6 1,942,784 / 6,291,456 B（30.88%） |
+| S3 主栈 | 第九轮串口 `main stack 84152 B`，`stack peak 24984 B of 84152 B`；第二核 `core 1 peak 3008 B of 12288 B` |
+| 烧录 | 第九轮 S3（watchdog 复位）/ C6（hard 复位）各烧一次，两边都印 `this boot is healthy` |
