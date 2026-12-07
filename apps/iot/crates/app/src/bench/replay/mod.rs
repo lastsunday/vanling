@@ -6,8 +6,10 @@ mod slot;
 
 pub(crate) use self::slot::Slot;
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+use crate::Wiring;
 use crate::services::network::shape;
 use crate::services::network::shape::Band;
 use crate::services::network::shape::DialogChoice;
@@ -17,6 +19,8 @@ use crate::shared::intent::Key;
 use crate::shared::intent::{Intent, recognize};
 use crate::shared::model::NetworkView;
 use crate::state::{DeviceManager, DeviceState, PageId};
+use iot_core::demand::ClockSink;
+use iot_core::drivers::board::{HasAudio, HasCamera, HasInput, HasMotion, HasPlayback};
 use iot_core::drivers::input::{FINGER_LONG_PRESS, GestureEvent, InputEvent, SwipeDirection};
 use iot_core::drivers::network::{ApList, LinkPhase, Ssid};
 
@@ -25,6 +29,16 @@ use crate::runtime::feature::input::IntentBus;
 use self::point::{
     Touch, answer_point, band_center, cancel_point, hold_point, row_point, strip_point,
 };
+
+/// The panel replay's entry: the product frame loop with [`Slot`] registered.
+pub async fn run<B, C>(board: B, wiring: Wiring<C>) -> !
+where
+    B: HasInput + HasMotion + HasAudio + HasPlayback + HasCamera,
+    C: ClockSink,
+{
+    let bus = &wiring.runtime.bus;
+    crate::run_with(board, wiring, Some(Box::new(Slot::new(bus)))).await
+}
 
 const BAND_X: u16 = 4;
 

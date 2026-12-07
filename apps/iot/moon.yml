@@ -49,9 +49,14 @@ tasks:
 
   # `iot-app`'s tests run on the host backend; `--lib` keeps the `vanling` bin out.
   test:
-    script: 'cargo test -p iot-core && cargo test -p iot-app --lib --no-default-features --features host'
+    script: 'cargo test -p iot-core && cargo test -p iot-app --lib --no-default-features --features host,localpage'
     deps:
       - ~:check
+
+  # The page-less build's own suite: the C6 product has no page views, so the parts that
+  # must survive without them are pinned here.
+  test-nopage:
+    command: 'cargo test -p iot-app --lib --no-default-features --features host'
 
   test-bsp:
     command: >-
@@ -106,17 +111,21 @@ tasks:
   lint-smoke:
     command: >-
       cargo clippy -p iot-app --bin host-smoke
-      --no-default-features --features host -- -D warnings
+      --no-default-features --features host,localpage -- -D warnings
 
   check-host:
     command: >-
       cargo check -p iot-app --bin host-smoke
-      --no-default-features --features host
+      --no-default-features --features host,localpage
+
+  # The same tree without page views, which is what the C6 product ships.
+  check-host-nopage:
+    command: 'cargo check -p iot-app --lib --no-default-features --features host'
 
   smoke-host:
     command: >-
       cargo run --quiet -p iot-app --bin host-smoke
-      --no-default-features --features host
+      --no-default-features --features host,localpage
     deps:
       - ~:check-host
     options:

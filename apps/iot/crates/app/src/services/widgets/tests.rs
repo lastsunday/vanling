@@ -697,8 +697,8 @@ fn the_marquee_box_is_a_touch_target() {
 #[test]
 fn a_hidden_page_drops_the_finger_and_the_glide() {
     let mut services = Services::default();
-    services.widgets.scroll.scroll(0, 3, 1_600);
-    services.widgets.scroll.drag(0, 2);
+    services.widgets().scroll.scroll(0, 3, 1_600);
+    services.widgets().scroll.drag(0, 2);
     services.tick(PageId::Widgets, 20);
     services.leave(PageId::Widgets);
     let mut pages = PageSnapshot::default();

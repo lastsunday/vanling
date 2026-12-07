@@ -1,8 +1,9 @@
+#![cfg_attr(not(feature = "localpage"), allow(dead_code, unused_imports))]
+
 pub(crate) use crate::services::Services;
 pub(crate) use crate::shared::intent::{
     BusinessIntent, InputIntent, Intent, LightAction, NavigationIntent,
 };
-pub(crate) use crate::shared::snapshot::FrameSnapshot;
 pub(crate) use crate::state::*;
 /// Every page the button can reach: the table without its transients, in the button's order.
 pub(crate) fn cycled() -> impl Iterator<Item = PageId> {
@@ -40,16 +41,6 @@ impl DeviceManager {
         &mut self.state
     }
 
-    /// What the Network page publishes, for a test that walks the page's edits.
-    pub(crate) fn network_view(&self) -> NetworkView {
-        self.services().snapshot(self.state.page()).network
-    }
-
-    /// A derivation from the held keys, to pin the cache to what the page claims.
-    pub(crate) fn fresh_demand(&self) -> EffectiveDemand {
-        self.demand.fresh(&self.state)
-    }
-
     pub(crate) fn setup_requested(&self) -> bool {
         self.state.setup_requested
     }
@@ -79,6 +70,19 @@ impl DeviceManager {
     pub(crate) fn apply_to(&mut self, instance: u8, state: LightState) {
         let index = usize::from(DeviceState::light_index(instance));
         self.state.lights[index] = state;
+    }
+}
+
+#[cfg(feature = "localpage")]
+impl DeviceManager {
+    /// What the Network page publishes, for a test that walks the page's edits.
+    pub(crate) fn network_view(&self) -> NetworkView {
+        self.services().snapshot(self.state.page()).network
+    }
+
+    /// A derivation from the held keys, to pin the cache to what the page claims.
+    pub(crate) fn fresh_demand(&self) -> EffectiveDemand {
+        self.demand.fresh(&self.state)
     }
 }
 
@@ -155,32 +159,38 @@ pub(crate) fn press(id: u8, x: u16, y: u16) -> InputIntent {
     op(InputEvent::Gesture(GestureEvent::Press { id, x, y }))
 }
 
-pub(crate) fn feed_input(manager: &mut DeviceManager, operation: InputIntent) {
-    let layout = layout_of(manager);
-    manager.apply_intent(Intent::Input(operation), &layout);
-}
+#[cfg(feature = "localpage")]
+pub(crate) mod page_input {
+    use super::*;
 
-/// The geometry the page on screen declares for the manager's own state, as a paint would
-/// have handed it to the next input.
-fn layout_of(manager: &DeviceManager) -> iot_core::ui::Layout {
-    let state = manager.state();
-    let id = state.page();
-    let snapshot = FrameSnapshot {
-        page: id,
-        lang: state.lang,
-        theme: state.theme,
-        backed: state.backed,
-        glow: state.glow,
-        backlight: state.backlight,
-        pages: manager.services().snapshot(id),
-        ..FrameSnapshot::default()
-    };
-    let mut ui = crate::shared::surface::headless();
-    crate::services::descriptor(id).view()(&snapshot, &mut ui);
-    crate::shared::surface::finish(&mut ui);
-    let mut layout = ui.geometry();
-    layout.set_page(id.code());
-    layout
+    pub(crate) fn feed_input(manager: &mut DeviceManager, operation: InputIntent) {
+        let layout = layout_of(manager);
+        manager.apply_intent(Intent::Input(operation), &layout);
+    }
+
+    /// The geometry the page on screen declares for the manager's own state, as a paint would
+    /// have handed it to the next input.
+    fn layout_of(manager: &DeviceManager) -> iot_core::ui::Layout {
+        use crate::shared::snapshot::FrameSnapshot;
+        let state = manager.state();
+        let id = state.page();
+        let snapshot = FrameSnapshot {
+            page: id,
+            lang: state.lang,
+            theme: state.theme,
+            backed: state.backed,
+            glow: state.glow,
+            backlight: state.backlight,
+            pages: manager.services().snapshot(id),
+            ..FrameSnapshot::default()
+        };
+        let mut ui = crate::shared::surface::headless();
+        crate::services::descriptor(id).view()(&snapshot, &mut ui);
+        crate::shared::surface::finish(&mut ui);
+        let mut layout = ui.geometry();
+        layout.set_page(id.code());
+        layout
+    }
 }
 
 pub(crate) fn landed(mut manager: DeviceManager) -> DeviceManager {
@@ -257,3 +267,6 @@ pub(crate) fn swipe_event(direction: SwipeDirection) -> InputEvent {
 pub(crate) fn long_press_event() -> InputEvent {
     InputEvent::Button(ButtonEvent::LongPress)
 }
+
+#[cfg(feature = "localpage")]
+pub(crate) use self::page_input::*;

@@ -82,9 +82,10 @@ fn assert_no_reference(files: Vec<(PathBuf, String)>, forbidden: &[&str]) {
     }
 }
 
-/// The same sources, shipping code only: every `#[cfg(test)]` item and every comment is
-/// removed. A test may name whatever it likes to build a fixture, and a doc comment may
-/// link anywhere; the graph asserted here is the one the compiler sees.
+/// The same sources, shipping code only: every test-only item (plain `cfg(test)` or an
+/// `all(test, ...)` gate) and every comment is removed. A test may name whatever it likes to
+/// build a fixture, and a doc comment may link anywhere; the graph asserted here is the one
+/// the compiler sees.
 fn shipping_sources(dir: &Path) -> Vec<(PathBuf, String)> {
     sources(dir)
         .into_iter()
@@ -147,13 +148,20 @@ fn without_comments(text: &str) -> String {
 }
 
 fn without_tests(text: &str) -> String {
-    const MARK: &str = "#[cfg(test)]";
+    const MARKS: [&str; 2] = ["#[cfg(test)]", "#[cfg(all(test,"];
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    while let Some(at) = rest.find(MARK) {
+    loop {
+        let Some((at, mark)) = MARKS
+            .iter()
+            .filter_map(|mark| rest.find(mark).map(|at| (at, *mark)))
+            .min_by_key(|(at, _)| *at)
+        else {
+            break;
+        };
         out.push_str(&rest[..at]);
-        match item_end(&rest[at + MARK.len()..]) {
-            Some(end) => rest = &rest[at + MARK.len() + end..],
+        match item_end(&rest[at + mark.len()..]) {
+            Some(end) => rest = &rest[at + mark.len() + end..],
             // An attribute with nothing after it cannot hide anything.
             None => return out,
         }
@@ -459,11 +467,11 @@ fn every_service_module_is_a_page_or_a_service() {
             continue;
         }
         let text = without_comments(&without_tests(&text));
-        // The runtime's own tables sit beside the pages: one scroll host per page, one order
-        // for the gesture layers, and the suites' shared harness.
+        // The runtime's own tables sit beside the pages: the page layer's on and off faces,
+        // one order for the gesture layers, and the suites' shared harness.
         if matches!(
             relative.file_name().and_then(|n| n.to_str()),
-            Some("scrolls.rs" | "gesture.rs" | "testkit.rs")
+            Some("localpage.rs" | "localpage_off.rs" | "gesture.rs" | "testkit.rs")
         ) {
             continue;
         }
@@ -482,8 +490,8 @@ fn every_service_module_is_a_page_or_a_service() {
 /// resolver turns one gesture into the intent the page handles.
 #[test]
 fn local_page_keeps_no_source_layer() {
-    let text = std::fs::read_to_string(app_src().join("services/mod.rs"))
-        .expect("the dispatch is readable");
+    let text = std::fs::read_to_string(app_src().join("services/localpage.rs"))
+        .expect("the page's face is readable");
     let text = without_comments(&without_tests(&text));
     let start = text
         .find("pub trait LocalPage")
@@ -521,7 +529,7 @@ fn the_gesture_order_is_written_once() {
             path.display()
         );
     }
-    let dispatch = std::fs::read_to_string(app_src().join("services/mod.rs"))
+    let dispatch = std::fs::read_to_string(app_src().join("services/localpage.rs"))
         .expect("the page dispatch is readable");
     assert_eq!(
         without_comments(&without_tests(&dispatch))
@@ -948,7 +956,7 @@ fn context_types_live_only_at_boundaries() {
         found,
         [
             "apps/iot/crates/app/src/runtime/feature/network/mod.rs: NetCtx",
-            "apps/iot/crates/app/src/shared/snapshot.rs: PageContext",
+            "apps/iot/crates/app/src/shared/snapshot/page.rs: PageContext",
             "apps/iot/crates/core/src/drivers/surface.rs: ScreenContext",
         ],
         "a context's fields are fixed by the boundary it crosses, not by its caller"
@@ -1144,7 +1152,7 @@ fn drivers_never_reach_up() {
 #[test]
 fn the_frame_snapshot_without_drawing() {
     assert_no_reference(
-        shipping_source(app_src().join("shared/snapshot.rs")),
+        shipping_source(app_src().join("shared/snapshot/mod.rs")),
         &["crate::render"],
     );
 }

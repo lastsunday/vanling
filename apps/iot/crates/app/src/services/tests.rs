@@ -393,7 +393,7 @@ fn a_text_scroll_moves_one_region_and_its_thumb() {
     assert_eq!(start.scroll.areas[1].offset, 0);
     assert_eq!(start.scroll.areas[0].bar_alpha, 0, "nothing moved yet");
     let swipe = |services: &mut Services| {
-        services.text.on_input(
+        services.text().on_input(
             &InputIntent {
                 source: 0,
                 event: InputEvent::Gesture(GestureEvent::Swipe {
@@ -462,9 +462,9 @@ fn a_text_scroll_moves_one_region_and_its_thumb() {
 #[test]
 fn a_widgets_scroll_moves_the_page_and_only_that() {
     let mut services = Services::default();
-    services.widgets.scroll.scroll(0, 1, 0);
+    services.widgets().scroll.scroll(0, 1, 0);
     let before = services.snapshot(PageId::Widgets);
-    services.widgets.scroll.scroll(0, 1, 0);
+    services.widgets().scroll.scroll(0, 1, 0);
     let after = services.snapshot(PageId::Widgets);
     let moved = after.scroll.first().offset - before.scroll.first().offset;
     assert!(moved > 0, "the page moved");
@@ -538,7 +538,7 @@ fn dump_every_page_when_asked() {
     )
     .unwrap();
     let mut services = Services::default();
-    services.widgets.scroll.scroll(0, 40, 0);
+    services.widgets().scroll.scroll(0, 40, 0);
     let scrolled = services.snapshot(PageId::Widgets);
     std::fs::write(
         dir.join("widgets-scrolled.bmp"),

@@ -4,6 +4,11 @@
 
 mod engine;
 mod lamp;
+#[cfg(feature = "localpage")]
+#[path = "screen/mod.rs"]
+mod screen;
+#[cfg(not(feature = "localpage"))]
+#[path = "screen_off.rs"]
 mod screen;
 mod wire;
 
@@ -11,5 +16,4 @@ pub use self::engine::{Appearance, Drive, LightAppearance, RenderSet, Renderer, 
 #[cfg(test)]
 pub(crate) use self::engine::{Differ, light_appearance};
 pub use self::lamp::LampRenderer;
-pub use self::screen::{AppPainter, ScreenRenderer};
 pub use self::wire::wire;

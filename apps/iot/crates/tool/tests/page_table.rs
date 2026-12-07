@@ -1,7 +1,7 @@
 //! The route table is written by hand, and this test holds the parts the compiler cannot.
 //!
 //! `route()` is an exhaustive match, so a variant without a row does not compile, and so are
-//! the answers a page gives in `app/src/services/mod.rs`. What is *not* compiler-checked is that
+//! the answers a page gives in `app/src/services/`. What is *not* compiler-checked is that
 //! `ALL` lists every variant, that a page is either bootable or transient, and that a page
 //! still has a view module. This test reads the table as source and checks those edges, so a
 //! half-added page fails here rather than on a bench.
@@ -205,7 +205,8 @@ fn a_page_that_cannot_be_booted_says_why() {
 
 #[test]
 fn every_page_has_a_view() {
-    let dispatch = read("apps/iot/crates/app/src/services/mod.rs");
+    let dispatch = read("apps/iot/crates/app/src/services/mod.rs")
+        + &read("apps/iot/crates/app/src/services/localpage.rs");
     let service_root = repo_root().join("apps/iot/crates/app/src/services");
     for row in rows(&source()) {
         assert!(
@@ -214,7 +215,8 @@ fn every_page_has_a_view() {
             row.variant
         );
         assert!(
-            dispatch.contains(&format!("{}Page", row.variant)),
+            dispatch.contains(&format!("{}Page", row.variant))
+                || dispatch.contains(&format!("{}Service", row.variant)),
             "{} has no type in `Services`; adding a page names it there and the compiler lists \
              the rest",
             row.variant

@@ -3,6 +3,7 @@
 #[cfg(any(test, feature = "wifi"))]
 use iot_core::provision::Site;
 
+#[cfg_attr(not(feature = "wifi"), allow(dead_code))]
 pub const AP_PREFIX: &[u8] = b"vanling-";
 
 /// Safe mode's own name: it must not be mistaken for the setup portal, because the page it

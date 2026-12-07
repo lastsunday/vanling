@@ -41,10 +41,6 @@ impl ColorOutput {
         self.demand = mode;
     }
 
-    pub(crate) fn demand(&self) -> Mode {
-        self.demand
-    }
-
     /// Whether the renderer has anything to step: a breath still moving.
     pub(crate) fn drive(&self) -> Drive {
         if self.breath.is_some() {
@@ -57,11 +53,6 @@ impl ColorOutput {
     /// Stops the breath without painting: what being dark means.
     pub(crate) fn stop_breath(&mut self) {
         self.breath = None;
-    }
-
-    /// Forgets the last colour, so the next appearance repaints even if it did not move.
-    pub(crate) fn forget_color(&mut self) {
-        self.last = None;
     }
 
     pub(crate) fn show<R: RgbLight + ?Sized>(
@@ -91,17 +82,6 @@ impl ColorOutput {
         }
     }
 
-    /// A page's own ground: solid and still, whatever the light was doing.
-    pub(crate) fn ground<R: RgbLight + ?Sized>(
-        &mut self,
-        light: &mut R,
-        repaint_step: u8,
-        color: Rgb,
-    ) {
-        self.breath = None;
-        self.write(light, repaint_step, color);
-    }
-
     /// Paints the next breathing frame, or `None` when nothing is breathing.
     pub(crate) fn step<R: RgbLight + ?Sized>(
         &mut self,
@@ -127,6 +107,29 @@ impl ColorOutput {
             self.last = Some(color);
             light.set_rgb(color);
         }
+    }
+}
+
+#[cfg(feature = "localpage")]
+impl ColorOutput {
+    pub(crate) fn demand(&self) -> Mode {
+        self.demand
+    }
+
+    /// Forgets the last colour, so the next appearance repaints even if it did not move.
+    pub(crate) fn forget_color(&mut self) {
+        self.last = None;
+    }
+
+    /// A page's own ground: solid and still, whatever the light was doing.
+    pub(crate) fn ground<R: RgbLight + ?Sized>(
+        &mut self,
+        light: &mut R,
+        repaint_step: u8,
+        color: Rgb,
+    ) {
+        self.breath = None;
+        self.write(light, repaint_step, color);
     }
 }
 

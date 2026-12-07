@@ -2,8 +2,8 @@
 title = "Cargo Feature Criteria and Cohesion"
 weight = 20
 [extra]
-source_file_hash = "f12ace0dede01825fcd9a2f13227392b43b717da"
-translated_at = "2026-11-05T00:00:00Z"
+source_file_hash = "23a18989952674abbc4dc13b6a59c3c22d520c89"
+translated_at = "2026-12-07T15:05:52Z"
 +++
 
 # Cargo Feature Criteria and Cohesion
@@ -13,6 +13,8 @@ translated_at = "2026-11-05T00:00:00Z"
 `apps/iot` once defined a set of "capability features": `led`/`button` in `iot-core`, and `breath`/`button` in `iot-app`. They were scattered across `drivers/mod.rs`, `state.rs`, `render.rs` (two render loops), `main.rs`, and the bsp as `#[cfg(feature=...)]`, and were ultimately removed entirely.
 
 The removal is not a stopgap: the features failed every introduction criterion. Vanling is a single product on a single board; the capability set each build needs is fully determined by the **board** (the hardware axis), and a second software axis with two real configurations never existed.
+
+`localpage` is the first feature that genuinely sits on the software axis: the S3 is the panel product tier, the C6 is the button-and-lamp tier, and one service stack has to both paint pages and run the business alone when no page model is compiled in. It is not a chip alias and changes no wiring; it only decides whether the page layer exists.
 
 ## Hard features vs soft features
 
@@ -67,10 +69,12 @@ iot-chip-esp — chip features (esp32c6 / esp32s3) + a component feature (radio:
                Wi-Fi driver links against, and the scheduler integration it needs, which the
                S3 chip alias carries)
 iot-app      — esp32c6 (chip alias) / esp32c6-devkitc-1 (default) / lckfb-szpi-esp32s3
+               soft feature: localpage (the page layer; the S3 board aggregate enables it, the C6 does not)
 ```
 
 - **Component features are a module axis**: one feature = one component module (gated once at the `mod` declaration in `components/`; off means the file does not exist). Board features only aggregate the components their wiring needs, with no loose dependencies. Empty features (e.g. `button = []`) are legalized by module endorsement (rule 1/6 "module endorsement"); they are not the pure cfg switches removed earlier.
 - **A virtual component feature must be self-sufficient**: `screen` / `audio` / `audio-out` are assembled from real components, so each has to name everything it reads rather than leaning on a board aggregate happening to enable it — `screen` once imported `backlight` without depending on it, and compiled only because every board enabled both. `moon run iot:check-features` builds each feature alone to hold that line.
 - **Two-axis naming** (rule 6 "distinct roots" in practice): the hardware axis uses chip/board product names as roots (`esp32c6`, `esp32s3`, `esp32c6-devkitc-1`, `lckfb-szpi-esp32s3`); the module axis uses bare component names (`button`, `ft6336`, `pca9557`, `st7789`, `ws2812`, `screen`). Mutually-exclusive vs additive semantics are clear from the name alone; no `cmp-`/`board-`/`chip-` prefix; only consider a prefix after a real collision (e.g. a board name that equals a component name).
 - **Board features are the hardware axis**: mutually exclusive, exactly one at a time, set by the physical board; `iot-core` still has zero cfg, with capabilities injected via traits at the composition point (board wiring).
-- CI uses a fixed `--no-default-features --features <board>`, building the fully-featured firmware for that board; standalone compilability of the component features is covered by `check-features`. Any future capability/behavior-axis soft feature must satisfy the four criteria plus the six rules again, and add matrix validation.
+- CI uses a fixed `--no-default-features --features <board>`, building the fully-featured firmware for that board; standalone compilability of the component features is covered by `check-features`.
+- **`localpage` is the product-tier soft feature**: its module endorsement is `services/localpage.rs` (`LocalPage`, `ScrollPage`, `PageDescriptor`, `Pages` and `descriptor`/`paint`), each service's view half is `services/<service>/localpage.rs` (a sibling file for small pages), and the page-only `shared/{page,surface,snapshot/page}`, `shared/ui/{layout,widgets,draw}`, `render/screen` and `bench/replay` are gated with it. The gate sits at the `mod` declaration: `services/mod.rs` has one `mod localpage` either-or, the off side gets same-signature no-ops from a sibling `localpage_off.rs`, and business files carry no page `cfg`. Off, `services/<service>/mod.rs` keeps its business `Service`, `Headless` owns the button and lamp, and `NetworkService` still handles `LinkIntent`; `Services::PAGES` is false, `DeviceManager::boot` clamps the landing page to `PageId::Headless`, and the frame snapshot carries an empty `PageSnapshot`. It meets all four criteria: an optional backend stack gate (the whole page stack), an official SKU tier (S3 panel vs C6 button-and-lamp), a large binary shrink (the page model, layout, widgets and screen renderer are not compiled), and a runtime support switch (the C6 has no page display at all, only the button and lamp). The page layer is not dead code saved by constant folding; it is genuinely not compiled. The matrix is pinned by `check-features` and `moon.yml`: `test`/`smoke-host`/`check-host` pass `host,localpage`, `test-nopage`/`check-host-nopage` cover the off state with `host`, the S3 board aggregate enables it, and the C6 board aggregate does not.

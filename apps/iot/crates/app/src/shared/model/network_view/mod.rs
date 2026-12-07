@@ -337,6 +337,31 @@ impl NetworkView {
     }
 }
 
+impl NetworkState {
+    /// The position of the row in the published list, if it is in it.
+    pub(crate) fn index_of(&self, ap: AccessPoint) -> Option<usize> {
+        let list = self.aps?;
+        list.iter().position(|row| row.is_same_network(&ap))
+    }
+
+    /// Whether the row at `index` is one this device has saved.
+    pub(crate) fn is_saved(&self, index: usize) -> bool {
+        self.aps.is_some_and(|list| list.is_saved(index))
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.aps.map_or(0, |list| list.len())
+    }
+
+    pub(crate) fn setup_host(&self) -> Option<SetupHost> {
+        match self.link.mode {
+            NetworkMode::Setup { host, .. } => Some(host),
+            NetworkMode::Browsing => Some(SetupHost::Panel),
+            NetworkMode::Link => None,
+        }
+    }
+}
+
 mod entry;
 
 pub use self::entry::Entry;

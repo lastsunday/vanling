@@ -22,6 +22,7 @@ mod motion;
 
 mod network;
 
+#[cfg(feature = "localpage")]
 mod network_view;
 
 mod playback;
@@ -57,6 +58,7 @@ pub use self::motion::MotionState;
 
 pub use self::network::NetworkState;
 
+#[cfg(feature = "localpage")]
 pub use self::network_view::{Entry, LIST_ROWS, NetworkView, SetupWait};
 
 pub use iot_core::drivers::network::NetworkCommand;

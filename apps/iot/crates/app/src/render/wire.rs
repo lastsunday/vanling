@@ -1,23 +1,20 @@
 //! Composition: one renderer per wired surface, and the slot roles the state layer addresses
-//! them by. Both come from this one pass, so a renderer can never outnumber the consumers it
-//! paints.
+//! them by. Both come from this one pass, so a renderer can never outnumber its consumers.
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use crate::render::{AppPainter, LampRenderer, RenderSet, Renderer, ScreenRenderer};
+use crate::render::{LampRenderer, RenderSet, Renderer};
 use crate::shared::model::{MAX_LIGHTS, SurfaceRole};
 use iot_core::drivers::camera::FrameSource;
 use iot_core::drivers::surface::WiredSurface;
 
-/// Whether the debug overlay is drawn, and therefore whether its counters earn repaints.
-const OVERLAY: bool = true;
-
 /// Turns each board surface into the renderer that draws on it.
 pub fn wire(
     surfaces: Vec<WiredSurface>,
-    mut camera: Option<Box<dyn FrameSource + Send>>,
+    camera: Option<Box<dyn FrameSource + Send>>,
 ) -> (RenderSet, [SurfaceRole; MAX_LIGHTS]) {
+    let mut camera = camera;
     assert!(
         surfaces.len() <= MAX_LIGHTS,
         "more wired surfaces than consumers"
@@ -29,22 +26,15 @@ pub fn wire(
     let mut renderers = RenderSet::new();
     for (instance, surface) in surfaces.into_iter().enumerate() {
         let instance = instance as u8;
-        let renderer: Box<dyn Renderer> = match surface {
+        let renderer: Option<Box<dyn Renderer>> = match surface {
             WiredSurface::Screen(surface) => {
-                let screen = ScreenRenderer::new(
-                    instance,
-                    surface,
-                    Box::new(AppPainter::new(OVERLAY)),
-                    OVERLAY,
-                );
-                match camera.take() {
-                    Some(taken) => Box::new(screen.with_camera(taken)),
-                    None => Box::new(screen),
-                }
+                crate::render::screen::build(instance, surface, &mut camera)
             }
-            WiredSurface::Lamp(light) => Box::new(LampRenderer::new(instance, light)),
+            WiredSurface::Lamp(light) => Some(Box::new(LampRenderer::new(instance, light))),
         };
-        renderers.register(renderer, 0);
+        if let Some(renderer) = renderer {
+            renderers.register(renderer, 0);
+        }
     }
     if camera.is_some() {
         log::info!("[CAM] no surface has a frame buffer, dropping the camera");

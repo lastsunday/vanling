@@ -7,6 +7,9 @@ pub use self::painter::AppPainter;
 
 use self::repaint::{repaint_due, repaint_wanted};
 
+/// Whether the debug overlay is drawn, and therefore whether its counters earn repaints.
+const OVERLAY: bool = true;
+
 use alloc::boxed::Box;
 use core::future::Future;
 use core::pin::Pin;
@@ -21,6 +24,24 @@ use crate::shared::ui::foundation::theme::Theme;
 use iot_core::demand::{DemandKey, Mode};
 use iot_core::drivers::camera::FrameSource;
 use iot_core::drivers::surface::{ScreenPainter, ScreenSurface};
+
+/// One wired screen: the page renderer, with the camera attached when there is one.
+pub(crate) fn build(
+    instance: u8,
+    surface: Box<dyn ScreenSurface>,
+    camera: &mut Option<Box<dyn FrameSource + Send>>,
+) -> Option<Box<dyn Renderer>> {
+    let screen = ScreenRenderer::new(
+        instance,
+        surface,
+        Box::new(AppPainter::new(OVERLAY)),
+        OVERLAY,
+    );
+    Some(match camera.take() {
+        Some(taken) => Box::new(screen.with_camera(taken)),
+        None => Box::new(screen),
+    })
+}
 
 pub struct ScreenRenderer {
     surface: Box<dyn ScreenSurface>,

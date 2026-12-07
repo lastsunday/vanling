@@ -112,18 +112,13 @@ mod tests {
     //! The registry's contract: registration order is execution order, each intent reaches
     //! every system once, and a frame ticks each system once.
 
-    use alloc::boxed::Box;
     use alloc::rc::Rc;
     use core::cell::RefCell;
 
     use super::*;
     use crate::runtime::feature::input::IntentBus;
-    use crate::runtime::workers::Network;
-    use crate::shared::intent::{
-        BusinessIntent, Intent, LightAction, LinkIntent, NavigationIntent, NetworkIntent,
-    };
-    use crate::state::{Backed, Boot, DeviceManager, LightState, NetworkCommand};
-    use iot_core::drivers::network::{LinkPhase, LinkStatus};
+    use crate::shared::intent::{BusinessIntent, Intent, LightAction, NavigationIntent};
+    use crate::state::{Backed, Boot, DeviceManager, LightState};
     use iot_core::drivers::surface::SurfaceRole;
 
     #[derive(Clone)]
@@ -151,14 +146,6 @@ mod tests {
             surface_roles: [SurfaceRole::Lamp, SurfaceRole::Absent],
             ..Default::default()
         })
-    }
-
-    fn scan() -> Intent {
-        Intent::Business(BusinessIntent::Network(NetworkIntent::ScanNow))
-    }
-
-    fn leave() -> Intent {
-        Intent::Business(BusinessIntent::Network(NetworkIntent::Leave))
     }
 
     #[test]
@@ -231,33 +218,6 @@ mod tests {
     }
 
     #[test]
-    fn a_network_command_reaches_the_worker_once_per_intent() {
-        let network = Box::leak(Box::new(Network::new()));
-        let bus = IntentBus::new();
-        let mut manager = manager();
-        let mut schedule = Schedule::new();
-        schedule.register(NetworkSystem::new(manager.state_ref(), network));
-
-        let _ = bus.try_send(Intent::Business(BusinessIntent::Link(LinkIntent::Status(
-            LinkStatus {
-                phase: LinkPhase::Connected,
-                ..LinkStatus::default()
-            },
-        ))));
-        let _ = bus.try_send(leave());
-        let _ = bus.try_send(leave());
-        schedule.process_intents(&bus, &mut manager, &iot_core::ui::Layout::EMPTY);
-
-        assert_eq!(network.commands.try_receive(), Some(NetworkCommand::Leave));
-        assert_eq!(network.commands.try_receive(), Some(NetworkCommand::Leave));
-        assert_eq!(
-            network.commands.try_receive(),
-            None,
-            "two edges in one frame do not collapse into one"
-        );
-    }
-
-    #[test]
     fn the_frame_folds_what_the_ring_refused_into_the_snapshot() {
         let bus = IntentBus::new();
         let mut manager = manager();
@@ -288,15 +248,60 @@ mod tests {
         );
     }
 
-    #[cfg(debug_assertions)]
-    #[test]
-    #[should_panic(expected = "no system takes")]
-    fn a_command_nobody_takes_is_not_dropped_silently() {
-        let bus = IntentBus::new();
-        let mut manager = manager();
-        let mut schedule = Schedule::new();
+    #[cfg(feature = "localpage")]
+    mod page {
+        use super::*;
+        use crate::runtime::workers::Network;
+        use crate::shared::intent::{LinkIntent, NetworkIntent};
+        use crate::state::NetworkCommand;
+        use alloc::boxed::Box;
+        use iot_core::drivers::network::{LinkPhase, LinkStatus};
 
-        let _ = bus.try_send(scan());
-        schedule.process_intents(&bus, &mut manager, &iot_core::ui::Layout::EMPTY);
+        fn scan() -> Intent {
+            Intent::Business(BusinessIntent::Network(NetworkIntent::ScanNow))
+        }
+
+        fn leave() -> Intent {
+            Intent::Business(BusinessIntent::Network(NetworkIntent::Leave))
+        }
+
+        #[test]
+        fn a_network_command_reaches_the_worker_once_per_intent() {
+            let network = Box::leak(Box::new(Network::new()));
+            let bus = IntentBus::new();
+            let mut manager = manager();
+            let mut schedule = Schedule::new();
+            schedule.register(NetworkSystem::new(manager.state_ref(), network));
+
+            let _ = bus.try_send(Intent::Business(BusinessIntent::Link(LinkIntent::Status(
+                LinkStatus {
+                    phase: LinkPhase::Connected,
+                    ..LinkStatus::default()
+                },
+            ))));
+            let _ = bus.try_send(leave());
+            let _ = bus.try_send(leave());
+            schedule.process_intents(&bus, &mut manager, &iot_core::ui::Layout::EMPTY);
+
+            assert_eq!(network.commands.try_receive(), Some(NetworkCommand::Leave));
+            assert_eq!(network.commands.try_receive(), Some(NetworkCommand::Leave));
+            assert_eq!(
+                network.commands.try_receive(),
+                None,
+                "two edges in one frame do not collapse into one"
+            );
+        }
+
+        #[cfg(debug_assertions)]
+        #[test]
+        #[should_panic(expected = "no system takes")]
+        fn a_command_nobody_takes_is_not_dropped_silently() {
+            let bus = IntentBus::new();
+            let mut manager = manager();
+            let mut schedule = Schedule::new();
+
+            let _ = bus.try_send(scan());
+            schedule.process_intents(&bus, &mut manager, &iot_core::ui::Layout::EMPTY);
+        }
     }
 }

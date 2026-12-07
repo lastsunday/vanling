@@ -17,5 +17,8 @@ pub use crate::shared::model::*;
 #[cfg(test)]
 pub(crate) use self::tests::support as test_support;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "localpage"))]
+mod tests;
+#[cfg(all(test, not(feature = "localpage")))]
+#[path = "tests/nopage.rs"]
 mod tests;

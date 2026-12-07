@@ -6,8 +6,10 @@
 pub mod i18n;
 pub mod intent;
 pub mod model;
+#[cfg(feature = "localpage")]
 pub mod page;
 pub mod route;
 pub mod snapshot;
+#[cfg(feature = "localpage")]
 pub mod surface;
 pub mod ui;

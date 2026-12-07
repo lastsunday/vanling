@@ -54,7 +54,13 @@ impl DeviceManager {
     pub fn boot(boot: Boot) -> Self {
         let backed = boot.backed;
         let screen = boot.surface_roles.contains(&SurfaceRole::Screen);
-        let mut nav = Navigator::new(DeviceState::landed_on(boot.boot_page, backed, screen));
+        // Without page views the only destination left is the headless one.
+        let boot_page = if Services::PAGES {
+            boot.boot_page
+        } else {
+            PageId::Headless
+        };
+        let mut nav = Navigator::new(DeviceState::landed_on(boot_page, backed, screen));
         nav.push(PageId::Splash, backed);
         let state = DeviceState {
             backed,
@@ -154,7 +160,7 @@ impl DemandPolicy {
     }
 
     /// A derivation from the held keys, for tests that pin the cache to it.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "localpage"))]
     pub(super) fn fresh(&self, state: &DeviceState) -> EffectiveDemand {
         Self::propose(state, &self.keys, &self.overrides)
     }

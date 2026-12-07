@@ -1,0 +1,174 @@
+//! The Audio page: tap to start or stop, and the meter the capture's envelope is drawn as.
+
+use iot_core::drivers::audio::{dbfs, spl};
+use iot_core::drivers::input::{GestureEvent, InputEvent};
+use iot_core::ui::text::{format_dba, format_i32, format_u16};
+use iot_core::ui::{Children, Column, Either, Row, Style, Text, Widget};
+
+use crate::shared::i18n::Msg;
+use crate::shared::intent::{AudioIntent, BusinessIntent, InputIntent};
+use crate::shared::model::{AudioPhase, DeviceState};
+use crate::shared::page::{self, Body, Title};
+use crate::shared::snapshot::{FrameSnapshot, PageContext};
+use crate::shared::ui::widgets::Paint;
+
+use super::super::{LocalPage, PageDescriptor, REPAINT_FLOOR_MS, Repaint};
+use super::AudioService;
+use super::sweep;
+
+impl LocalPage for AudioService {
+    fn on_input(
+        &mut self,
+        op: &InputIntent,
+        state: &DeviceState,
+        _layout: &iot_core::ui::Layout,
+    ) -> Option<BusinessIntent> {
+        match op.event {
+            InputEvent::Gesture(GestureEvent::Tap { .. }) => {
+                let intent = if state.audio.phase == AudioPhase::Recording {
+                    AudioIntent::Stop
+                } else {
+                    AudioIntent::Start
+                };
+                Some(BusinessIntent::Audio(intent))
+            }
+            _ => None,
+        }
+    }
+
+    fn root(ctx: &PageContext<'_>) -> impl Children {
+        let snapshot = ctx.snapshot;
+        let lang = snapshot.lang;
+        let t = move |msg: Msg| msg.bytes(lang);
+        let audio = &snapshot.audio;
+        let fault = audio.health.fault();
+        let offset = ctx.screen.spl_offset_db;
+        let status = match (fault, audio.phase) {
+            (Some(_), _) => t(Msg::NoIn),
+            (None, AudioPhase::Idle) => t(Msg::Idle),
+            (None, AudioPhase::Recording) => t(Msg::Recording),
+            (None, AudioPhase::Stopped) => t(Msg::Stopped),
+        };
+        let state = snapshot.audio;
+        Body((
+            Row::new(
+                Style::new().between(),
+                (
+                    Title(t(Msg::AudioTitle)),
+                    Text::new(
+                        format_dba(spl(dbfs(audio.dba_lsb), offset)),
+                        Style::new().nowrap(),
+                    ),
+                ),
+            ),
+            (
+                level(b"PK", dbfs(audio.envelope.loudest()), offset),
+                level(b"RMS", dbfs(audio.envelope.loudest_rms()), offset),
+            ),
+            Row::new(
+                Style::new().gap(12),
+                (
+                    Row::new(
+                        page::FIELD,
+                        (Text::new(b"ST", page::RUN), Text::new(status, page::RUN)),
+                    ),
+                    Row::new(
+                        page::FIELD,
+                        (
+                            Text::new(b"MS", page::RUN),
+                            Text::new(
+                                format_i32(i32::try_from(audio.elapsed_ms).unwrap_or(i32::MAX)),
+                                page::RUN,
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+            Row::new(
+                Style::new().gap(12),
+                (
+                    Column::new(
+                        Style::new(),
+                        (
+                            Row::new(
+                                page::FIELD,
+                                (
+                                    Text::new(b"COL", page::RUN),
+                                    Text::new(
+                                        format_u16(u16::from(audio.envelope.committed())),
+                                        page::RUN,
+                                    ),
+                                ),
+                            ),
+                            Row::new(
+                                page::FIELD,
+                                (
+                                    Text::new(b"RST", page::RUN),
+                                    Text::new(format_u16(audio.restarts), page::RUN),
+                                ),
+                            ),
+                        ),
+                    ),
+                    audio
+                        .envelope
+                        .clipped()
+                        .then(|| Text::new(t(Msg::Clip), Style::new().nowrap())),
+                ),
+            ),
+            Either::new(
+                fault.is_some(),
+                (
+                    fault.map(|reason| Text::new(reason.as_bytes(), Style::new().nowrap())),
+                    Text::new(t(Msg::TapRetry), Style::new().nowrap()),
+                ),
+                Either::new(
+                    audio.phase == AudioPhase::Idle,
+                    Text::new(t(Msg::TapToRec), Style::new().nowrap()),
+                    Paint::new(
+                        Style::new().grow(1).stretch(),
+                        move |canvas, rect, screen| {
+                            let envelope = &state.envelope;
+                            sweep::draw(
+                                canvas,
+                                rect,
+                                &envelope.weighted_released_peaks(),
+                                &envelope.weighted_rms_columns(),
+                                envelope.clipped_age(),
+                                screen.probe,
+                            );
+                        },
+                    ),
+                ),
+            ),
+        ))
+    }
+
+    fn descriptor() -> PageDescriptor {
+        // A capture poll closes two envelope columns every 20 ms; at the default step the
+        // sweep would hold the executor 40% of the wall time on the S3.
+        PageDescriptor::new(Self::view)
+            .with_repaint_ms(REPAINT_FLOOR_MS * 2)
+            .with_repaints(Repaint::When(audio_moved))
+    }
+}
+
+fn audio_moved(prev: &FrameSnapshot, next: &FrameSnapshot) -> bool {
+    prev.audio.phase != next.audio.phase
+        || prev.audio.envelope != next.audio.envelope
+        || prev.audio.restarts != next.audio.restarts
+        || prev.audio.dba_lsb != next.audio.dba_lsb
+}
+
+/// One level row: the decibels and the sound pressure they mean.
+fn level(label: &'static [u8], decibels: i16, offset: i16) -> impl Widget {
+    Row::new(
+        Style::new().gap(4),
+        (
+            Text::new(label, page::RUN),
+            Text::new(format_i32(i32::from(decibels)), page::RUN),
+            Text::new(b"DBFS", page::RUN),
+            Text::new(format_i32(i32::from(spl(decibels, offset))), page::RUN),
+            Text::new(b"SPL", page::RUN),
+        ),
+    )
+}

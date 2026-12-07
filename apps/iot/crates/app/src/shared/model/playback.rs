@@ -122,7 +122,7 @@ impl PlaybackState {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "localpage"))]
 mod tests {
     use super::*;
     use crate::shared::intent::*;

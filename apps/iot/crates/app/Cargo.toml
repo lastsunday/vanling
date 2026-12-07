@@ -10,7 +10,7 @@ path = "src/main.rs"
 [[bin]]
 name = "host-smoke"
 path = "src/bin/host-smoke/main.rs"
-required-features = ["host"]
+required-features = ["host", "localpage"]
 
 # Probes are gated on the board whose hardware they wire, and named out of the product
 # tasks (`--bin vanling`). `echo-probe` is declared because Cargo gives a discovered bin
@@ -102,6 +102,7 @@ lckfb-szpi-esp32s3 = [
   "dep:iot-bsp-esp",
   "iot-bsp-esp/lckfb-szpi-esp32s3",
   "wifi",
+  "localpage",
 ]
 # The camera alone, for `check-features` and a board that mounts a sensor the product does
 # not draw. Not a product tier: the panel allocates the buffer either way.
@@ -122,6 +123,10 @@ wifi = [
 # layer, which is where esp-println is pulled in.
 console-auto = ["esp-println/auto", "iot-chip-esp?/console-auto"]
 console-uart = ["esp-println/uart", "iot-chip-esp?/console-uart"]
+
+# The panel's page views and input path. The C6 product leaves it off: the button and the
+# lamp are its whole interface. The S3 panel is what turns it on.
+localpage = []
 
 # Host testing backend (development machine, no ESP hardware).
 host = [

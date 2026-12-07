@@ -144,8 +144,7 @@ mod tests {
     use super::*;
     use crate::shared::intent::{AudioIntent, BusinessIntent, NavigationIntent};
     use crate::shared::snapshot::{BreathSnapshot, LightSnapshot};
-    use crate::state::{AudioPhase, Backed, DeviceManager, PageId};
-    use iot_core::demand::DemandKey;
+    use crate::state::{AudioPhase, Backed, DeviceManager};
     use iot_core::drivers::audio::{AudioEnvelope, AudioSample};
     use iot_core::drivers::network::{LinkStatus, SetupHost};
     use iot_core::light::Rgb;
@@ -513,55 +512,63 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_snapshot_carries_the_demand_in_force_not_the_pages_own() {
-        let setup = crate::state::Boot {
-            backed: Backed {
-                motion: Some(iot_core::drivers::motion::MotionCapabilities::EMPTY),
-                audio: true,
-                camera: true,
-                ..Backed::NONE
-            },
-            demand_keys: alloc::vec![
-                DemandKey::MOTION,
-                DemandKey::AUDIO,
-                DemandKey::CAMERA,
-                DemandKey::DISPLAY
-            ],
-            boot_page: PageId::Audio,
-            ..Default::default()
-        };
-        let mut quiet_manager = DeviceManager::boot(setup.clone());
-        quiet_manager.apply_business(BusinessIntent::Navigation(NavigationIntent::SplashOver));
-        assert_eq!(quiet_manager.state().page(), PageId::Audio);
-        let quiet = *quiet_manager.demand();
-        assert_eq!(
-            quiet.claim(DemandKey::AUDIO).mode,
-            iot_core::demand::Mode::Continuous
-        );
+    #[cfg(feature = "localpage")]
+    mod page_tests {
+        use super::*;
+        use crate::state::PageId;
+        use iot_core::demand::DemandKey;
 
-        let mut manager = DeviceManager::boot(crate::state::Boot {
-            overrides: iot_core::demand::parse_override("audio=off"),
-            ..setup
-        });
-        manager.apply_business(BusinessIntent::Navigation(NavigationIntent::SplashOver));
-        assert_eq!(
-            manager.demand().claim(DemandKey::AUDIO).mode,
-            iot_core::demand::Mode::Off
-        );
+        #[test]
+        fn the_snapshot_carries_the_demand_in_force_not_the_pages_own() {
+            let setup = crate::state::Boot {
+                backed: Backed {
+                    motion: Some(iot_core::drivers::motion::MotionCapabilities::EMPTY),
+                    audio: true,
+                    camera: true,
+                    ..Backed::NONE
+                },
+                demand_keys: alloc::vec![
+                    DemandKey::MOTION,
+                    DemandKey::AUDIO,
+                    DemandKey::CAMERA,
+                    DemandKey::DISPLAY
+                ],
+                boot_page: PageId::Audio,
+                ..Default::default()
+            };
+            let mut quiet_manager = DeviceManager::boot(setup.clone());
+            quiet_manager.apply_business(BusinessIntent::Navigation(NavigationIntent::SplashOver));
+            assert_eq!(quiet_manager.state().page(), PageId::Audio);
+            let quiet = *quiet_manager.demand();
+            assert_eq!(
+                quiet.claim(DemandKey::AUDIO).mode,
+                iot_core::demand::Mode::Continuous
+            );
 
-        let snapshot = frame_snapshot(&manager.state(), PageSnapshot::default(), manager.demand());
-        assert_eq!(
-            snapshot.demand.claim(DemandKey::AUDIO).mode,
-            iot_core::demand::Mode::Off
-        );
-        assert_eq!(
-            frame_snapshot(&manager.state(), PageSnapshot::default(), &quiet)
-                .demand
-                .claim(DemandKey::AUDIO)
-                .mode,
-            iot_core::demand::Mode::Continuous,
-            "the page's own demand is still there to be passed when it is the one in force"
-        );
+            let mut manager = DeviceManager::boot(crate::state::Boot {
+                overrides: iot_core::demand::parse_override("audio=off"),
+                ..setup
+            });
+            manager.apply_business(BusinessIntent::Navigation(NavigationIntent::SplashOver));
+            assert_eq!(
+                manager.demand().claim(DemandKey::AUDIO).mode,
+                iot_core::demand::Mode::Off
+            );
+
+            let snapshot =
+                frame_snapshot(&manager.state(), PageSnapshot::default(), manager.demand());
+            assert_eq!(
+                snapshot.demand.claim(DemandKey::AUDIO).mode,
+                iot_core::demand::Mode::Off
+            );
+            assert_eq!(
+                frame_snapshot(&manager.state(), PageSnapshot::default(), &quiet)
+                    .demand
+                    .claim(DemandKey::AUDIO)
+                    .mode,
+                iot_core::demand::Mode::Continuous,
+                "the page's own demand is still there to be passed when it is the one in force"
+            );
+        }
     }
 }

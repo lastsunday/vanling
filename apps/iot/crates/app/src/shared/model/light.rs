@@ -652,7 +652,7 @@ impl Default for LightState {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "localpage"))]
 mod tests {
     use super::*;
 

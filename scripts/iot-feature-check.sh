@@ -100,6 +100,18 @@ for component in "${C6_COMPONENTS[@]}"; do
   fi
 done
 
+# The app's own layer switch: the panel page model must compile both ways, because the
+# C6 product runs without it while the S3 panel and every host test run with it.
+for features in "host" "host,localpage"; do
+  if (cd "$ROOT/apps/iot" && cargo check -p iot-app --lib \
+        --no-default-features --features "$features") >/dev/null 2>&1; then
+    echo "  ok   iot-app ($features)"
+  else
+    echo "  FAIL iot-app ($features)"
+    failed+=("iot-app:$features")
+  fi
+done
+
 if [ ${#failed[@]} -gt 0 ]; then
   echo >&2
   echo "these features do not build alone: ${failed[*]}" >&2

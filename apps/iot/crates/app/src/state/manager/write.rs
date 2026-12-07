@@ -37,7 +37,7 @@ impl DeviceManager {
     }
 
     /// The input boundary from a test's seat: the call `apply_intent` makes, without the bus.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "localpage"))]
     pub(crate) fn translate(&mut self, op: &InputIntent) -> Option<BusinessIntent> {
         self.services.on_input(op, &self.state, &self.layout)
     }

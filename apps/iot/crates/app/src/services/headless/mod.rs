@@ -1,26 +1,30 @@
 //! The board with no panel: the button and the lamp are the whole interface.
 
-use iot_core::drivers::input::{ButtonEvent, GestureEvent, InputEvent};
-use iot_core::ui::Children;
-
-use crate::shared::intent::{BusinessIntent, InputIntent, LightAction};
+use crate::shared::intent::{BusinessIntent, InputIntent, LightAction, NavigationIntent};
 use crate::shared::model::DeviceState;
-use crate::shared::snapshot::PageContext;
+use crate::shared::route::PageId;
+use iot_core::drivers::input::{ButtonEvent, GestureEvent, InputEvent};
 
-use super::PageDescriptor;
+#[cfg(feature = "localpage")]
+mod localpage;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct HeadlessPage;
+pub struct HeadlessService;
 
-impl super::Service for HeadlessPage {}
+impl super::Service for HeadlessService {}
 
-impl super::LocalPage for HeadlessPage {
-    fn on_input(
+impl HeadlessService {
+    /// The button's meaning when no page view owns it.
+    pub(super) fn buttons(
         &mut self,
         op: &InputIntent,
         state: &DeviceState,
-        _layout: &iot_core::ui::Layout,
     ) -> Option<BusinessIntent> {
+        // The boot transient is the one state the button asks for setup in.
+        if state.page() == PageId::Splash {
+            return matches!(op.event, InputEvent::Button(ButtonEvent::LongPress))
+                .then_some(BusinessIntent::Navigation(NavigationIntent::RequestSetup));
+        }
         // No page to turn here, so the click stays on the lamp.
         match op.event {
             InputEvent::Button(ButtonEvent::Click)
@@ -42,11 +46,5 @@ impl super::LocalPage for HeadlessPage {
             }
             _ => None,
         }
-    }
-
-    fn root(_: &PageContext<'_>) -> impl Children {}
-
-    fn descriptor() -> PageDescriptor {
-        PageDescriptor::new(Self::view)
     }
 }

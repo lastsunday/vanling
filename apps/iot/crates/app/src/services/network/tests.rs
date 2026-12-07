@@ -2,7 +2,7 @@
 //! confirmation box asks for — and what is nothing.
 
 use crate::services::Services;
-use crate::services::network::NetworkPage;
+use crate::services::network::NetworkService;
 use crate::services::network::shape;
 use crate::shared::intent::{BusinessIntent, Confirm, Key, NetworkIntent};
 use crate::shared::model::{DeviceState, Entry, NetworkView};
@@ -37,7 +37,7 @@ impl Fixture {
 
 fn with_draft(draft: NetworkView) -> Services {
     Services {
-        network: NetworkPage { draft },
+        network: NetworkService { draft },
         ..Services::default()
     }
 }

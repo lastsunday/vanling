@@ -3,9 +3,7 @@
 //! not this record's; this one is written by the worker's reports and read by everyone else.
 
 use crate::shared::intent::LinkIntent;
-use iot_core::drivers::network::{
-    AccessPoint, ApList, LinkPhase, LinkStatus, NetworkMode, SetupHost,
-};
+use iot_core::drivers::network::{ApList, LinkPhase, LinkStatus};
 use iot_core::drivers::playback::Sound;
 
 use super::NoticeKind;
@@ -78,28 +76,5 @@ impl NetworkState {
 
     pub(crate) fn set_scan(&mut self, list: ApList) {
         self.aps = Some(list);
-    }
-
-    /// The position of the row in the published list, if it is in it.
-    pub(crate) fn index_of(&self, ap: AccessPoint) -> Option<usize> {
-        let list = self.aps?;
-        list.iter().position(|row| row.is_same_network(&ap))
-    }
-
-    /// Whether the row at `index` is one this device has saved.
-    pub(crate) fn is_saved(&self, index: usize) -> bool {
-        self.aps.is_some_and(|list| list.is_saved(index))
-    }
-
-    pub(crate) fn len(&self) -> usize {
-        self.aps.map_or(0, |list| list.len())
-    }
-
-    pub(crate) fn setup_host(&self) -> Option<SetupHost> {
-        match self.link.mode {
-            NetworkMode::Setup { host, .. } => Some(host),
-            NetworkMode::Browsing => Some(SetupHost::Panel),
-            NetworkMode::Link => None,
-        }
     }
 }

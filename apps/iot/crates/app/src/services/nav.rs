@@ -1,32 +1,12 @@
 //! The device's own navigation: the page cycle, the setup request, and what the splash lands
 //! on. It reads the wiring, the link and the boot decision together, so it is not a page's.
 
-use crate::shared::intent::{BusinessIntent, InputIntent, NavigationIntent};
+use crate::shared::intent::{BusinessIntent, NavigationIntent};
 use crate::shared::model::{Command, DeviceState, Effects, NetworkCommand, NoticeKind};
 use crate::shared::route::PageId;
-use iot_core::drivers::input::{ButtonEvent, InputEvent};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NavService;
-
-impl NavService {
-    /// The button's own bindings: a click turns the page, a hold goes home. A board with no
-    /// panel has no pages to turn.
-    pub(super) fn from_anywhere(op: &InputIntent, state: &DeviceState) -> Option<BusinessIntent> {
-        if !state.has_screen() || state.page() == PageId::Headless {
-            return None;
-        }
-        match op.event {
-            InputEvent::Button(ButtonEvent::Click) => {
-                Some(BusinessIntent::Navigation(NavigationIntent::NextPage))
-            }
-            InputEvent::Button(ButtonEvent::LongPress) => Some(BusinessIntent::Navigation(
-                NavigationIntent::Go(PageId::Menu.code()),
-            )),
-            _ => None,
-        }
-    }
-}
 
 impl super::Service for NavService {
     fn apply(
