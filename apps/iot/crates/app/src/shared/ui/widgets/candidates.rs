@@ -7,11 +7,11 @@ use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::ime::{COMPOSE, Candidates, WINDOW};
 use crate::shared::intent::{GestureIntent, Key};
-use crate::shared::page::CONTENT_W;
 use crate::shared::ui::foundation::role;
 use crate::shared::ui::foundation::tag::Slot;
 use crate::shared::ui::foundation::theme::Theme;
 use crate::shared::ui::interaction::input::{at_ms, tap as read_tap};
+use crate::shared::ui::layout::page::CONTENT_W;
 use crate::shared::ui::widgets::keyboard;
 
 use super::paint;

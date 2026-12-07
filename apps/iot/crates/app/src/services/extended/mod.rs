@@ -1,5 +1,5 @@
-//! The extended-widget page: the search field, the filter chips, the form and number fields,
-//! and the keypad that shows what a pad cell reports.
+//! The extended-widget page: the input family, from the search field and keypad down to the
+//! range, password, one-time code and combobox.
 
 #[cfg(test)]
 mod tests;
@@ -17,8 +17,8 @@ use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::widgets::keyboard::{self, FIELD_BYTES, Mode};
 use crate::shared::ui::widgets::keypad;
 use crate::shared::ui::widgets::{
-    CandidateStrip, FilterChips, FormField, Keypad, NumberField, SearchField, SelectionAction,
-    SelectionBar, search_field,
+    CandidateStrip, Combobox, FilterChips, FormField, Keypad, NumberField, OtpInput, PasswordField,
+    RangeSlider, RangeState, SearchField, SelectionAction, SelectionBar, TextArea, search_field,
 };
 
 use super::{LocalPage, Service};
@@ -37,6 +37,16 @@ enum Action {
     Form,
     Dec,
     Inc,
+    Range,
+    Password,
+    Otp0,
+    Otp1,
+    Otp2,
+    Otp3,
+    ComboField,
+    Combo0,
+    Combo1,
+    Combo2,
 }
 
 impl Tag for Action {
@@ -48,6 +58,16 @@ impl Tag for Action {
         Self::Form,
         Self::Dec,
         Self::Inc,
+        Self::Range,
+        Self::Password,
+        Self::Otp0,
+        Self::Otp1,
+        Self::Otp2,
+        Self::Otp3,
+        Self::ComboField,
+        Self::Combo0,
+        Self::Combo1,
+        Self::Combo2,
     ];
 
     fn tag(self) -> u16 {
@@ -60,6 +80,7 @@ pub struct ExtendedBody {
     view: ExtendedSnapshot,
     field: keyboard::Field<FIELD_BYTES>,
     keypad: keypad::KeypadState,
+    range: RangeState,
 }
 
 pub type ExtendedPage = crate::services::ScrollPage<ExtendedBody, 1>;
@@ -74,6 +95,7 @@ impl Default for ExtendedBody {
             },
             field: keyboard::Field::new(Action::Search.tag()).lead(search_field::lead()),
             keypad: keypad::KeypadState::default(),
+            range: RangeState::new(20, 70, Action::Range.tag()),
         }
     }
 }
@@ -92,6 +114,32 @@ impl ExtendedBody {
             Action::Form => self.view.form_error = !self.view.form_error,
             Action::Dec => self.view.number = self.view.number.saturating_sub(1),
             Action::Inc => self.view.number = self.view.number.saturating_add(1),
+            Action::Range => {}
+            Action::Password => self.view.reveal = !self.view.reveal,
+            Action::Otp0 => self.view.otp_focus = Some(0),
+            Action::Otp1 => self.view.otp_focus = Some(1),
+            Action::Otp2 => self.view.otp_focus = Some(2),
+            Action::Otp3 => self.view.otp_focus = Some(3),
+            Action::ComboField => self.view.combo_open = !self.view.combo_open,
+            Action::Combo0 => self.pick_combo(0),
+            Action::Combo1 => self.pick_combo(1),
+            Action::Combo2 => self.pick_combo(2),
+        }
+    }
+
+    fn pick_combo(&mut self, row: u8) {
+        self.view.combo = Some(row);
+        self.view.combo_open = false;
+    }
+
+    fn snapshot(&self) -> ExtendedSnapshot {
+        ExtendedSnapshot {
+            focus: self.field.focused(),
+            text: self.field.text(),
+            key: self.keypad.key(),
+            range_low: self.range.low(),
+            range_high: self.range.high(),
+            ..self.view
         }
     }
 
@@ -105,7 +153,7 @@ impl Service for ExtendedBody {}
 
 impl LocalPage for ExtendedBody {
     fn controllers(&mut self) -> impl Controller + '_ {
-        (&mut self.field, &mut self.keypad)
+        (&mut self.field, &mut self.keypad, &mut self.range)
     }
 
     fn on_action(&mut self, tag: u16, _value: u16, state: &DeviceState) -> Option<BusinessIntent> {
@@ -136,12 +184,7 @@ impl LocalPage for ExtendedBody {
     }
 
     fn publish(&self, pages: &mut PageSnapshot) {
-        pages.extended = ExtendedSnapshot {
-            focus: self.field.focused(),
-            text: self.field.text(),
-            key: self.keypad.key(),
-            ..self.view
-        };
+        pages.extended = self.snapshot();
     }
 
     fn root(ctx: &PageContext<'_>) -> impl Children {
@@ -194,6 +237,41 @@ impl LocalPage for ExtendedBody {
                             page::FIELD,
                             (Text::new(t(Msg::Key), page::RUN), Text::new(key, page::RUN)),
                         ),
+                        Caption::new(t(Msg::CapRange)),
+                        RangeSlider::new(w.range_low, w.range_high)
+                            .width(CONTENT_W)
+                            .tag(Action::Range.tag()),
+                        Caption::new(t(Msg::CapPassword)),
+                        PasswordField::new(b"secret")
+                            .reveal(w.reveal)
+                            .width(CONTENT_W)
+                            .tag(Action::Password.tag()),
+                        Caption::new(t(Msg::CapOtp)),
+                        OtpInput::new([b'1', 0, b'3', 0])
+                            .focus(w.otp_focus.map_or(4, usize::from))
+                            .tags([
+                                Action::Otp0.tag(),
+                                Action::Otp1.tag(),
+                                Action::Otp2.tag(),
+                                Action::Otp3.tag(),
+                            ])
+                            .width(CONTENT_W),
+                        Caption::new(t(Msg::CapTextArea)),
+                        TextArea::new(b"one\ntwo").width(CONTENT_W),
+                        Caption::new(t(Msg::CapCombobox)),
+                        Combobox::new(
+                            combo_query(w.combo, lang),
+                            [t(Msg::On), t(Msg::Off), t(Msg::Choose)],
+                        )
+                        .selected(w.combo)
+                        .open(w.combo_open)
+                        .field_tag(Action::ComboField.tag())
+                        .tags([
+                            Action::Combo0.tag(),
+                            Action::Combo1.tag(),
+                            Action::Combo2.tag(),
+                        ])
+                        .width(CONTENT_W),
                     ),
                 ),
             ),
@@ -249,5 +327,14 @@ impl LocalPage for ExtendedBody {
     fn focus(snapshot: &FrameSnapshot) -> u16 {
         let w = snapshot.pages.extended;
         if w.focus { Action::Search.tag() } else { 0 }
+    }
+}
+
+fn combo_query(row: Option<u8>, lang: crate::shared::i18n::Lang) -> &'static [u8] {
+    match row {
+        Some(0) => Msg::On.bytes(lang),
+        Some(1) => Msg::Off.bytes(lang),
+        Some(_) => Msg::Choose.bytes(lang),
+        None => Msg::Search.bytes(lang),
     }
 }

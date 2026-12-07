@@ -234,13 +234,44 @@ sort_by = "weight"
 
 测试钉住：无选区按下后键入插入中间；选区中按在中间收成插入点、抬手回键盘后仍在原处插入；汉字中间只落在字符边界；无词长按仍 `Selecting`、抬手回 `Typing`；多击循环保留尾部；字段 Press→Drag 扩选；`Widgets` 的 1 px 光标画在 `FIELD_PAD + advance("ab")`，搜索框再加 `search_field::lead()`。
 
+## 第十一轮：四层组件补齐
+
+- **一个声明只有 10 个 painter 槽**：`PAINTS = 10`，每个 `paint` 叶子占一格，超出即 `declare.rs` 的 `debug_assert`。把折线、面积、扇区、波形、频谱、罗盘、信号、电池、电平、时钟、树表、二维码全塞进 `Data` 一页会直接把槽用光。新增样例因此按画廊分摊：`Data` 只留行表 / 级联 / 代码块 / 网格，图表与音频图在 `Extended`，小仪表与折线在 `Feedback`，动效与码在 `Widgets`；单页保持 ≤10。
+- **`shared/ui` 不能伸手拿页面层常量**：`candidates.rs` 一直从 `crate::shared::page` 取 `CONTENT_W`，而 `the_ui_stays_below_frame_data` 只允许 `shared/ui` 依赖到 `shared/ui/layout`。改成 `shared::ui::layout::page::CONTENT_W` 后 44 条边界测试全过。
+- **`QrCode` / `Barcode` 只画位**：没有编码器；配网分享要等生成侧，这一层只把调用方给的模块 / 位序列画进盒子。
+- **`Markdown` 是行级子集**：标题 / 列表 / 引用 / 围栏代码 / 段落，复用 `Text` / `Blockquote` / `CodeBlock`，不做行内解析。
+- **动效只吃单帧状态**：`Shimmer` / `Typewriter` / `Collapse` / `Slide` / `Fade` / `Scale` / `Ripple` 都只读页面给的 `percent` / `dx` / `visible`，不自己走时钟；`tick` 归页面。页面转场与 `Hero` 要渲染层的透明度 / 位移变换，仍留在可选表。
+- **`Grid` 只收同构子项**：闭包按标签造同一类型，声明层不存异构 `Widget` 列表。
+
+测试钉住：新增 41 条组件测试（图表归一与空样本、码面模块边界、树表 `row_at` 跳过表头、动效两端与中值、Markdown 各类行、分组 / 分页 / 验证码 / 密码 / 范围滑块的边界）；`services::` 305 条页面测试与黄金表全过。
+
+## 第十二轮：图表页与画廊重组
+
+- **图表单独一页**：`PageId::Chart` 加 `chart` 路由，`ALL` 到 21 页；`Chart` 收柱 / 表盘 / 环形进度 / 走势 / 折线 / 面积 / 扇区 / 波形 / 频谱 / 图例 / 罗盘 / 信号 / 电池 / 电平 / 时钟，按「图表 / 音频 / 仪表」三节排。柱与表盘共用页面选取值（点柱同时转表盘），折线与面积各留所选列（`role::CHART` + `selected`），其余只读。
+- **同类放一起**：`Widgets` 加按钮组 / 分裂按钮 / 浮动按钮 / 切换组与进度环；`Extended` 收全部输入（区间、密码、验证码、多行、组合框）；`Advanced` 只留导航与组合，分页条可点（上一页 / 页码 / 下一页）；`Data` 收表格、级联、代码块、Markdown 与浮层；`Feedback` 只留通知，`AudioLevel` / `Clock` 移入图表页。
+- **`PAINTS` 10 → 16、`MAX_TAGS` 24 → 32**：图表页一屏十多个 painter；`Widgets` 的 24 个可点控件和 `Menu` 的 24 个按钮已顶到旧上限。`MAX_NODES` 仍为 128——`Widgets` 重排后 126 个盒子，把重复的 Markdown 移回 `Data` 才留出余量（试过 160，最终退回）。
+- **浮层与树表各有命中盒**：`ContextMenu` 原先按 `MENU` 解析会落到下拉菜单，卡片不是自己的命中盒；新增 `role::CONTEXT_MENU = 25`，卡片按快照锚点立在按下处，遮罩收点外关闭。树表原先整表一个 tag，新增 `role::TREE_ROW = 24` 走 `tables::resolve_tree`，行与表头分开。
+- **黄金图**：新增 `Chart` 两条；`Widgets` / `Data` 因首屏变化重算，其余页面新内容都在首屏以下，指纹不变。
+
+测试钉住：`services::` 316 条（chart 5、data 20、extended 16、widgets 33、advanced 16、feedback 9），host 全量 923 条 0 failed；路由的页表 / 顺序 / 循环三条测试随 21 页更新。
+
+## 第十三轮：选中行把字盖进自己的底色
+
+- **现象**：`Data` 页的 `Table` / `DataTable` 点第 2、4 行（0-based 1、3）后整行变成一条灰带、原来的字看不见；`TreeTable` 的行名还在，右列数值同样消失。
+- **根因不在绘制顺序**：三个表都是先铺 `theme.selection` 再写字。`FrameDamage` 的文档写着「disjoint」，但 `add()` 只追加不合并；`Data` 的 4 个关闭态 overlay 仍是 `UNKNOWN_PAINT` 的全屏 paint 叶子，任一帧变动就各记一整块全屏 damage。一次选中的 diff 帧 damage 实测为 `(10,47,306,128) + (10,191,306,37) + (0,0,320,228) ×3`，`Canvas::for_windows` 对每个相交矩形各画一次：白色 `selection`（`0x30` alpha）叠 4 次 ≈ `0x8C71`，恰好与 0-based 奇数行的 `muted`（`0x8C51`）同色。
+- **修法**：`FrameDamage::add` 把新矩形与所有相交矩形取并集，直到互不相交；只剩「不相交超过 7 块」时退回 `FULL`。不透明笔画本来幂等，只有半透明填充与 `set_color(None)` 的反色会被重复叠；修好后选中底回到单次混合 `0x3186`，`muted` 字可见，其余页面的同类过绘一并消失。
+- **顺带的 64 位掩码**：`draw_all` 的 `covered` 用 `u64` 记 cover 节点，而树最多 128 个节点；`u64::MAX << (index + 1)` 在 debug 下 index 63 即 panic，release 下移位量被截断。改成 `u128` + `checked_shl`，越界即视为没有 later 节点。原有金标走 full paint，像素不变。
+
+测试钉住：`FrameDamage::add` 的重叠 / 重复 / 链式合并、仅共边不合并、超过 7 块退回 `FULL`；新增 host 回归「diff 重绘逐字节等于 full 重绘」，对 `Table` / `DataTable` / `TreeTable` 的每一行都跑（去掉合并即失败）。
+
 ## 当前实测
 
 | 项 | 结果 |
 | --- | --- |
-| host 测试 | `cargo test -p iot-core` 592 + 10 doc；`cargo test -p iot-app --lib --no-default-features --features host` 864，0 failed |
-| 工具测试 | `cargo test -p iot-tool`：62 passed（`module_boundaries` 44，`pinyin` 4） |
-| 黄金图 | 本轮 40 行未变（默认快照没有选区条） |
-| 镜像 | 第十轮：S3 2,147,776 / 6,291,456 B（34.14%）；C6 1,944,224 / 6,291,456 B（30.90%） |
-| S3 主栈 | 第十轮串口 `main stack 84152 B`，`stack peak 24984 B of 84152 B`；第二核 `core 1 peak 3008 B of 12288 B` |
-| 烧录 | 第十轮 S3（watchdog 复位）/ C6（hard 复位）各烧一次，两边都印 `this boot is healthy` |
+| host 测试 | `cargo test -p iot-core` 596 + 10 `aec_erle`；`cargo test -p iot-app --lib --no-default-features --features host` 924，0 failed |
+| 像素回归 | `diff` 重绘 == `full` 重绘：`Data` 三张表每行各一次（第十三轮新增） |
+| 工具测试 | `cargo test -p iot-tool --tests`：62 passed（`module_boundaries` 44，`pinyin` 4） |
+| 黄金图 | 第十二轮：新增 `Chart` 两条；`Widgets` / `Data` 首屏变化重算；其余不变 |
+| 镜像 | 第十二轮：S3 2,264,800 / 6,291,456 B（36.00%）；C6 2,035,584 / 6,291,456 B（32.35%） |
+| S3 主栈 | 第十二轮 `main stack 83960 B`（跨度 83,960，下限 57,344，余 26,616）；Menu / `Chart` 峰值 26,392，`Widgets` 页峰值 30,072；第二核 `core 1 peak 3008 B of 12288 B` |
+| 烧录 | 第十二轮 S3（watchdog 复位）/ C6（hard 复位）各烧一次，两边都印 `this boot is healthy` |

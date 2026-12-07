@@ -1,5 +1,4 @@
-//! The data-widget page: a table whose rows pick, a chart that drives the gauge, a sliding row,
-//! and the overlay family.
+//! The data-widget page: four tabular forms, a sliding row, and the overlay family.
 
 #[cfg(test)]
 mod tests;
@@ -16,8 +15,9 @@ use crate::shared::ui::foundation::theme::ButtonKind;
 use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::interaction::overlay;
 use crate::shared::ui::widgets::{
-    Button, Card, Chart, Descriptions, Dialog, EmptyState, EmptyTone, Gauge, PopupMenu, Reveal,
-    Sheet, Sparkline, SwipeRow, Table, chart, dialog, gauge, popup_menu, sheet, table,
+    Button, Card, Cascader, Chip, CodeBlock, ContextMenu, DataTable, Descriptions, Dialog,
+    EmptyState, EmptyTone, Grid, Markdown, PopupMenu, Reveal, Sheet, SwipeRow, Table, TreeTable,
+    dialog, popup_menu, sheet, table,
 };
 
 use super::{LocalPage, Service};
@@ -38,6 +38,14 @@ enum Action {
     MenuCard,
     SheetCard,
     DialogCard,
+    ContextOpen,
+    ContextCard,
+    DataTable,
+    Tree,
+    Casc0A,
+    Casc0B,
+    Casc1A,
+    Casc1B,
 }
 
 impl Tag for Action {
@@ -52,6 +60,14 @@ impl Tag for Action {
         Self::MenuCard,
         Self::SheetCard,
         Self::DialogCard,
+        Self::ContextOpen,
+        Self::ContextCard,
+        Self::DataTable,
+        Self::Tree,
+        Self::Casc0A,
+        Self::Casc0B,
+        Self::Casc1A,
+        Self::Casc1B,
     ];
 
     fn tag(self) -> u16 {
@@ -60,6 +76,16 @@ impl Tag for Action {
 }
 
 const MENU_ITEMS: [Msg; 3] = [Msg::Name, Msg::Mail, Msg::Save];
+const CASCADE: [&[u16]; 2] = [
+    &[Action::Casc0A as u16, Action::Casc0B as u16],
+    &[Action::Casc1A as u16, Action::Casc1B as u16],
+];
+const PICKS: [[u8; 2]; 4] = [[0, 0], [1, 0], [0, 1], [1, 1]];
+const TREE: [(u8, &[u8], &[u8]); 3] = [
+    (0, b"root", b"42"),
+    (1, b"leaf", b"12"),
+    (1, b"stem", b"30"),
+];
 const SHEET_ROWS: [Msg; 2] = [Msg::Name, Msg::Mail];
 
 fn menu_item(index: u8, lang: Lang) -> &'static [u8] {
@@ -70,8 +96,12 @@ fn sheet_row(index: u8, lang: Lang) -> &'static [u8] {
     SHEET_ROWS[usize::from(index).min(SHEET_ROWS.len() - 1)].bytes(lang)
 }
 
-/// The samples the three data marks draw.
-const BARS: [u8; 6] = [30, 55, 20, 80, 45, 65];
+const COL_A: &[&[u8]] = &[b"one", b"two"];
+const COL_B: &[&[u8]] = &[b"red", b"blue"];
+const COLUMNS: &[&[&[u8]]] = &[COL_A, COL_B];
+const CODE: [&[u8]; 2] = [b"let a = 1;", b"let b = 2;"];
+const COPY: &[u8] = b"# Title\n\n- one\n> quote\n```\ncode\n```\nbody";
+const GRID: [&[u8]; 4] = [b"one", b"two", b"three", b"four"];
 const CELLS: [&[u8]; 3] = [b"CPU", b"MEM", b"NET"];
 const ROWS: [[&[u8]; 3]; 4] = [
     [b"12", b"40%", b"up"],
@@ -86,6 +116,8 @@ pub struct DataBody {
     menu: overlay::State,
     sheet: overlay::State,
     dialog: overlay::State,
+    context: overlay::State,
+    context_item: u8,
     view: DataSnapshot,
 }
 
@@ -98,10 +130,9 @@ impl Default for DataBody {
             menu: overlay::State::new(Action::MenuOpen.tag(), Action::Dismiss.tag()),
             sheet: overlay::State::new(Action::SheetOpen.tag(), Action::Dismiss.tag()),
             dialog: overlay::State::new(Action::DialogOpen.tag(), dialog::CANCEL),
-            view: DataSnapshot {
-                gauge: BARS[0],
-                ..DataSnapshot::default()
-            },
+            context: overlay::State::new(Action::ContextOpen.tag(), Action::Dismiss.tag()),
+            context_item: 0,
+            view: DataSnapshot::default(),
         }
     }
 }
@@ -114,6 +145,9 @@ impl DataBody {
             menu_open: self.menu.open(),
             sheet_open: self.sheet.open(),
             menu_anchor: self.menu.anchor(),
+            context_open: self.context.open(),
+            context_anchor: self.context.anchor(),
+            context_item: self.context_item,
             ..self.view
         }
     }
@@ -123,17 +157,19 @@ impl DataBody {
             table::TAG if usize::from(value) < ROWS.len() => {
                 self.view.table = Some(u8::try_from(value).unwrap_or(0));
             }
-            chart::TAG if usize::from(value) < BARS.len() => {
-                let column = u8::try_from(value).unwrap_or(0);
-                self.view.bar = Some(column);
-                self.view.gauge = BARS[usize::from(column)];
+            _ if tag == Action::DataTable.tag() && usize::from(value) < ROWS.len() => {
+                self.view.data = Some(u8::try_from(value).unwrap_or(0));
             }
-            gauge::TAG => {
-                self.view.gauge = if self.view.gauge >= 100 {
-                    0
-                } else {
-                    (self.view.gauge + 25).min(100)
-                };
+            _ if tag == Action::Tree.tag() && usize::from(value) < TREE.len() => {
+                self.view.tree = Some(u8::try_from(value).unwrap_or(0));
+            }
+            t if t == Action::Casc0A.tag() => self.view.picks[0] = 0,
+            t if t == Action::Casc0B.tag() => self.view.picks[0] = 1,
+            t if t == Action::Casc1A.tag() => self.view.picks[1] = 0,
+            t if t == Action::Casc1B.tag() => self.view.picks[1] = 1,
+            _ if tag == Action::ContextCard.tag() => {
+                self.context_item = u8::try_from(value).unwrap_or(0);
+                self.context.close();
             }
             popup_menu::ITEM => {
                 self.view.menu = u8::try_from(value).unwrap_or(0);
@@ -167,7 +203,14 @@ impl DataBody {
             // The trigger and dismiss tags belong to the overlay states.
             Action::DialogOpen | Action::MenuOpen | Action::SheetOpen | Action::Dismiss => {}
             // The card tags are hit targets only: `fresh` turns the point into an item.
-            Action::MenuCard | Action::SheetCard | Action::DialogCard => {}
+            Action::MenuCard | Action::SheetCard | Action::DialogCard | Action::ContextCard => {}
+            Action::ContextOpen
+            | Action::DataTable
+            | Action::Tree
+            | Action::Casc0A
+            | Action::Casc0B
+            | Action::Casc1A
+            | Action::Casc1B => {}
         }
     }
 }
@@ -181,6 +224,7 @@ impl LocalPage for DataBody {
             &mut self.menu,
             &mut self.sheet,
             &mut self.dialog,
+            &mut self.context,
         )
     }
 
@@ -205,12 +249,41 @@ impl LocalPage for DataBody {
                 (
                     Caption::new(t(Msg::CapTable)),
                     Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W),
-                    Caption::new(t(Msg::CapChart)),
-                    Chart::new(&BARS).selected(w.bar).width(CONTENT_W),
-                    Caption::new(t(Msg::CapGauge)),
-                    Gauge::new(w.gauge).width(CONTENT_W),
-                    Caption::new(t(Msg::CapSparkline)),
-                    Sparkline::new(&BARS).width(CONTENT_W),
+                    Caption::new(t(Msg::CapDataTable)),
+                    DataTable::new(CELLS, &ROWS)
+                        .selected(w.data)
+                        .tag(Action::DataTable.tag())
+                        .width(CONTENT_W),
+                    Caption::new(t(Msg::CapTreeTable)),
+                    TreeTable::new(&TREE)
+                        .selected(w.tree)
+                        .tag(Action::Tree.tag())
+                        .width(CONTENT_W),
+                    Caption::new(t(Msg::CapCascader)),
+                    Cascader::new(
+                        COLUMNS,
+                        &PICKS[(w.picks[0] & 1) as usize | ((w.picks[1] & 1) as usize * 2)],
+                    )
+                    .tags(&CASCADE)
+                    .width(CONTENT_W),
+                    Caption::new(t(Msg::CapCode)),
+                    CodeBlock::new(&CODE).width(CONTENT_W),
+                    Caption::new(t(Msg::CapMarkdown)),
+                    Markdown::new(COPY).width(CONTENT_W),
+                    Caption::new(t(Msg::CapContext)),
+                    Button::new(t(Msg::MenuTitle))
+                        .kind(ButtonKind::Outlined)
+                        .width(CONTENT_W)
+                        .tag(Action::ContextOpen.tag()),
+                    Row::new(
+                        page::FIELD,
+                        (
+                            Text::new(t(Msg::MenuTitle), page::RUN),
+                            Text::new(menu_item(w.context_item, lang), page::RUN),
+                        ),
+                    ),
+                    Caption::new(b"Grid"),
+                    Grid::new(4, 76, &GRID, Chip::new),
                     Caption::new(t(Msg::CapSwipe)),
                     SwipeRow::new(t(Msg::Row), t(Msg::Detail), '#')
                         .reveal(w.reveal)
@@ -233,33 +306,35 @@ impl LocalPage for DataBody {
                         ]),
                     )
                     .width(CONTENT_W),
-                    Section::new(t(Msg::SectionOverlay)),
-                    Caption::new(t(Msg::CapDialog)),
-                    Button::new(t(Msg::Dialog))
-                        .width(CONTENT_W)
-                        .tag(Action::DialogOpen.tag()),
-                    Caption::new(t(Msg::CapMenu)),
-                    Button::new(t(Msg::MenuTitle))
-                        .kind(ButtonKind::Outlined)
-                        .width(CONTENT_W)
-                        .tag(Action::MenuOpen.tag()),
-                    Row::new(
-                        page::FIELD,
-                        (
-                            Text::new(t(Msg::MenuTitle), page::RUN),
-                            Text::new(menu_item(w.menu, lang), page::RUN),
+                    (
+                        Section::new(t(Msg::SectionOverlay)),
+                        Caption::new(t(Msg::CapDialog)),
+                        Button::new(t(Msg::Dialog))
+                            .width(CONTENT_W)
+                            .tag(Action::DialogOpen.tag()),
+                        Caption::new(t(Msg::CapMenu)),
+                        Button::new(t(Msg::MenuTitle))
+                            .kind(ButtonKind::Outlined)
+                            .width(CONTENT_W)
+                            .tag(Action::MenuOpen.tag()),
+                        Row::new(
+                            page::FIELD,
+                            (
+                                Text::new(t(Msg::MenuTitle), page::RUN),
+                                Text::new(menu_item(w.menu, lang), page::RUN),
+                            ),
                         ),
-                    ),
-                    Caption::new(t(Msg::CapSheet)),
-                    Button::new(t(Msg::SortBy))
-                        .kind(ButtonKind::Outlined)
-                        .width(CONTENT_W)
-                        .tag(Action::SheetOpen.tag()),
-                    Row::new(
-                        page::FIELD,
-                        (
-                            Text::new(t(Msg::SortBy), page::RUN),
-                            Text::new(sheet_row(w.sheet, lang), page::RUN),
+                        Caption::new(t(Msg::CapSheet)),
+                        Button::new(t(Msg::SortBy))
+                            .kind(ButtonKind::Outlined)
+                            .width(CONTENT_W)
+                            .tag(Action::SheetOpen.tag()),
+                        Row::new(
+                            page::FIELD,
+                            (
+                                Text::new(t(Msg::SortBy), page::RUN),
+                                Text::new(sheet_row(w.sheet, lang), page::RUN),
+                            ),
                         ),
                     ),
                 ),
@@ -281,6 +356,11 @@ impl LocalPage for DataBody {
             )
             .open(w.dialog)
             .tag(Action::DialogCard.tag()),
+            ContextMenu::new(MENU_ITEMS.map(t))
+                .open(w.context_open)
+                .at(60, w.context_anchor)
+                .tag(Action::ContextCard.tag())
+                .dismiss(Action::Dismiss.tag()),
         )
     }
 }

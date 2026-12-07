@@ -7,12 +7,13 @@ use super::scroll::{ScrollId, ScrollInfo};
 use super::style::Interaction;
 use crate::ui::Rect;
 
-/// The leaves a page paints itself; one slot each, so a hit test can find them. The planner's
-/// open picker plus a scroll bar is the widest at nine; one slot stays spare.
-pub const PAINTS: usize = 10;
+/// The leaves a page paints itself; one slot each, so a hit test can find them. The chart
+/// gallery's fourteen plus its scroll bar is the widest at fifteen; one slot stays spare.
+pub const PAINTS: usize = 16;
 
-/// The tags one declaration can report; the menu's grid is the widest at twenty-one.
-pub const MAX_TAGS: usize = 24;
+/// The tags one declaration can report; the menu's grid and the widgets page are the widest at
+/// twenty-four.
+pub const MAX_TAGS: usize = 32;
 
 /// The control under a panel point: `slide` says a sideways drag belongs to the box, not the
 /// scroll region it sits in, and `clip` names that region when the box hangs out of it.

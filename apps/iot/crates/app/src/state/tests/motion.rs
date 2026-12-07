@@ -60,6 +60,8 @@ fn the_page_switch_skips_pages_the_board_lacks() {
     next_page(&mut enabled);
     assert_eq!(enabled.state().page(), PageId::Extended);
     next_page(&mut enabled);
+    assert_eq!(enabled.state().page(), PageId::Chart);
+    next_page(&mut enabled);
     assert_eq!(enabled.state().page(), PageId::Data);
     next_page(&mut enabled);
     assert_eq!(enabled.state().page(), PageId::Planner);

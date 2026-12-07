@@ -361,6 +361,12 @@ pub struct WidgetsSnapshot {
     pub focus: bool,
     pub choice: u8,
     pub tile: bool,
+    /// The composition demos: which group button is picked, the split button's two halves,
+    /// the toggle strip's bits, and whether the floating action is in its second state.
+    pub group: u8,
+    pub split: u8,
+    pub toggle: u16,
+    pub fab: bool,
     /// The marquee's own switch and how far its line has travelled, in panel pixels.
     pub marquee: bool,
     pub marquee_offset: u16,
@@ -381,6 +387,8 @@ pub struct AdvancedSnapshot {
     pub step: u8,
     pub open: bool,
     pub action: bool,
+    /// The page strip's current page.
+    pub page: u8,
     /// The card the pager centres.
     pub pager: u8,
     /// The finger's live horizontal travel, in panel pixels.
@@ -509,15 +517,31 @@ pub struct ExtendedSnapshot {
     pub form_error: bool,
     pub number: u16,
     pub key: Option<u8>,
+    pub range_low: u8,
+    pub range_high: u8,
+    pub reveal: bool,
+    pub otp_focus: Option<u8>,
+    pub combo_open: bool,
+    pub combo: Option<u8>,
     pub text: Text<FIELD_BYTES>,
+}
+
+/// What the Chart page publishes: the bar and line columns the finger picked, and the dial.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ChartSnapshot {
+    pub column: Option<u8>,
+    pub gauge: u8,
+    pub line: Option<u8>,
+    pub area: Option<u8>,
 }
 
 /// What the Data page publishes: the marks' picks, the row that slid, and the overlay latches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DataSnapshot {
     pub table: Option<u8>,
-    pub bar: Option<u8>,
-    pub gauge: u8,
+    pub data: Option<u8>,
+    pub tree: Option<u8>,
+    pub picks: [u8; 2],
     pub reveal: i16,
     pub empty: EmptyTone,
     pub dialog: bool,
@@ -527,6 +551,10 @@ pub struct DataSnapshot {
     pub sheet_open: bool,
     /// The trigger's bottom edge in panel pixels: where the menu hangs.
     pub menu_anchor: i16,
+    /// The context menu's latch, anchor, and the row it last picked.
+    pub context_open: bool,
+    pub context_anchor: i16,
+    pub context_item: u8,
 }
 
 /// What the Scroll demo publishes: the bar mode its own switch picked.
@@ -556,6 +584,7 @@ pub struct PageSnapshot {
     pub feedback: FeedbackSnapshot,
     pub toast: ToastSnapshot,
     pub extended: ExtendedSnapshot,
+    pub chart: ChartSnapshot,
     pub data: DataSnapshot,
     pub planner: PlannerSnapshot,
     pub records: RecordsSnapshot,

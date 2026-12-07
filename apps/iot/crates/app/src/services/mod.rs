@@ -5,6 +5,7 @@ pub mod advanced;
 pub mod attitude;
 pub mod audio;
 pub mod camera;
+pub mod chart;
 pub mod data;
 pub mod env;
 pub mod extended;
@@ -53,6 +54,7 @@ use self::advanced::AdvancedPage;
 use self::attitude::AttitudePage;
 use self::audio::AudioPage;
 use self::camera::CameraPage;
+use self::chart::ChartPage;
 use self::data::DataPage;
 use self::env::EnvPage;
 use self::extended::ExtendedPage;
@@ -372,6 +374,7 @@ pub struct Services {
     advanced: AdvancedPage,
     feedback: FeedbackPage,
     extended: ExtendedPage,
+    chart: ChartPage,
     data: DataPage,
     planner: PlannerPage,
     records: RecordsPage,
@@ -426,6 +429,7 @@ impl Services {
             PageId::Advanced => &self.advanced,
             PageId::Feedback => &self.feedback,
             PageId::Extended => &self.extended,
+            PageId::Chart => &self.chart,
             PageId::Data => &self.data,
             PageId::Planner => &self.planner,
             PageId::Records => &self.records,
@@ -575,6 +579,7 @@ impl Services {
             PageId::Advanced => &mut self.advanced,
             PageId::Feedback => &mut self.feedback,
             PageId::Extended => &mut self.extended,
+            PageId::Chart => &mut self.chart,
             PageId::Data => &mut self.data,
             PageId::Planner => &mut self.planner,
             PageId::Records => &mut self.records,
@@ -740,6 +745,7 @@ pub fn descriptor(page: PageId) -> PageDescriptor {
         PageId::Advanced => AdvancedPage::descriptor(),
         PageId::Feedback => FeedbackPage::descriptor(),
         PageId::Extended => ExtendedPage::descriptor(),
+        PageId::Chart => ChartPage::descriptor(),
         PageId::Data => DataPage::descriptor(),
         PageId::Planner => PlannerPage::descriptor(),
         PageId::Records => RecordsPage::descriptor(),

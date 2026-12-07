@@ -35,6 +35,8 @@ fn the_page_switch_reaches_the_audio_page_and_back() {
     next_page(&mut manager);
     assert_eq!(manager.state().page(), PageId::Extended);
     next_page(&mut manager);
+    assert_eq!(manager.state().page(), PageId::Chart);
+    next_page(&mut manager);
     assert_eq!(manager.state().page(), PageId::Data);
     next_page(&mut manager);
     assert_eq!(manager.state().page(), PageId::Planner);
@@ -77,6 +79,8 @@ fn the_camera_page_cycles_from_the_board_and_back() {
     assert_eq!(manager.state().page(), PageId::Feedback);
     next_page(&mut manager);
     assert_eq!(manager.state().page(), PageId::Extended);
+    next_page(&mut manager);
+    assert_eq!(manager.state().page(), PageId::Chart);
     next_page(&mut manager);
     assert_eq!(manager.state().page(), PageId::Data);
     next_page(&mut manager);
@@ -130,6 +134,7 @@ fn a_full_lap_walks_every_page_and_returns_home() {
         PageId::Advanced,
         PageId::Feedback,
         PageId::Extended,
+        PageId::Chart,
         PageId::Data,
         PageId::Planner,
         PageId::Records,

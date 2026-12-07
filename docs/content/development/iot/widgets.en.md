@@ -10,7 +10,7 @@ translated_at = "2026-12-06T19:37:18Z"
 
 The panel's widget vocabulary: three shapes, states and theme, rounded corners, the basic widgets, the pages built from them, cell drawing, i18n and budgets.
 
-> Status: the basic widgets and 40 advanced widgets are in place, shown by the `Widgets` page and the `Advanced` / `Feedback` / `Extended` / `Data` / `Planner` / `Records` galleries; one `Feed` component provides both pull-to-refresh and load-more; text input supports pinyin characters plus select / copy / cut / paste. The optional list is down to `QRCode` / `Barcode` and a few deliberate omissions.
+> Status: the basic and advanced widgets are in place, shown by the `Widgets` page and the `Advanced` / `Feedback` / `Extended` / `Chart` / `Data` / `Planner` / `Records` galleries; one `Feed` component provides both pull-to-refresh and load-more; text input supports pinyin characters plus select / copy / cut / paste. The optional list is down to `RichTextEditor`, page transitions / `Hero` and a few deliberate omissions.
 
 ## Three shapes
 
@@ -34,7 +34,7 @@ A Controller is the third shape: it knows only its own box, the finger and a vie
 
 The third shape adds a name, not an abstraction: a controller joins no registry and implements one `Controller` (`handle_event` / `tick` / `reset`), where `handle_event` answers only `Handled` / `Ignored`; its tags come from its own `TAG` / `CARD` constants, and the page no longer writes the same `match` twice.
 
-Paint belongs to the leaf: `Widget::build` hands `Ui::custom_state(style, state, painter)` a painter, the declaration keeps it in a side table, and the framework calls it in tree order after layout. A page never matches on a slot and exports no `PAINT_SLOT` / `SLOT` / `COLUMN`; `PAINTS = 10` is the number of self-painted leaves per page, numbered internally by the framework and unrelated to geometry.
+Paint belongs to the leaf: `Widget::build` hands `Ui::custom_state(style, state, painter)` a painter, the declaration keeps it in a side table, and the framework calls it in tree order after layout. A page never matches on a slot and exports no `PAINT_SLOT` / `SLOT` / `COLUMN`; `PAINTS = 16` is the number of self-painted leaves per page, numbered internally by the framework and unrelated to geometry.
 
 ## The declaration layer: a value tree
 
@@ -89,8 +89,8 @@ A self-painted leaf that needs a canvas rather than a node is `Paint::new(style,
 | Nodes | `MAX_NODES = 128` | `ui::layout` |
 | Text | `TEXT_BYTES = 2048` | `ui::declare` |
 | Colours | `MAX_COLORS = 16` per declaration | `ui::color` |
-| Self-painted leaves | `PAINTS = 10` | `ui::layout` |
-| Tags per frame | `MAX_TAGS = 24` | `ui::layout` |
+| Self-painted leaves | `PAINTS = 16` | `ui::layout` |
+| Tags per frame | `MAX_TAGS = 32` | `ui::layout` |
 | Scroll areas | `MAX_SCROLL_AREAS = 4` | `ui::layout` |
 | Touch floor | `TOUCH_MIN = 44` | `ui::panel` |
 | Reading row / value slot | 84 / 66 px | `shared::ui::layout::page` |
@@ -283,22 +283,23 @@ pub enum Slot<'a> {
 | Page | What it does |
 | --- | --- |
 | `Menu` | A three-column button grid grouped into devices / UI / glow, listing every page; pages the board cannot back are greyed and do not navigate. The boot page whenever a screen is present. |
-| `Widgets` | The basic-widget gallery: five sections (actions / selection / input / display / rows), each under a heading, the whole page in one scroll box; controls that can hold a value are tappable, and the foot demonstrates the marquee. |
-| `Advanced` | The navigation / composed gallery: `AppBar` / `NavigationBar` / `Tabs` / `PageIndicator` / `Pager` / `Carousel` and `Accordion` / `Segmented` / `Stepper`, one scroll box. |
+| `Widgets` | The basic-widget gallery: five sections (actions / selection / input / display / rows), each under a heading, the whole page in one scroll box; controls that can hold a value are tappable, including the button group / split button / floating action / toggle group / progress ring, and the foot demonstrates the marquee, QR / barcode and motion. |
+| `Advanced` | The navigation / composed gallery: `AppBar` / `NavigationBar` / `Tabs` / `PageIndicator` / `Pager` / `Carousel`, `Accordion` / `Segmented` / `Stepper` / `Breadcrumb` / `Pagination` / `AvatarGroup`, one scroll box; the previous page, each page number and the next page all answer. |
 | `Planner` | The planning gallery: `MonthGrid` / `Wheel` / `Rating` / `ColorPicker` plus the `DatePicker` and `TimePicker` dialogs, one scroll box; wheels drag or take a row, and the date/time buttons raise a dialog. |
 | `Records` | The records gallery: `TreeView` / `Timeline` / `Heatmap` / `ReorderableList`, one scroll box; drag a row by its right-hand handle. |
 | `Feedback` | The feedback gallery: `Banner` / `Toast` / `Skeleton` / `LoadingOverlay`; the banner raises a queued notice and the placeholder swaps for content. |
-| `Extended` | The input gallery: `SearchField` / `FilterChips` / `FormField` / `NumberField` / `Keypad`; focusing the search field hands the page to the keyboard. |
-| `Data` | The data / overlay gallery: `Table` / `Chart` / `Gauge` / `Sparkline` / `SwipeAction` / `EmptyState` / `Card` / `Descriptions` and `Dialog` / `PopupMenu` / `Sheet`; a row, a bar and the dial share the page state. |
+| `Extended` | The input gallery: `SearchField` / `FilterChips` / `FormField` / `NumberField` / `Keypad` / `RangeSlider` / `PasswordField` / `OtpInput` / `TextArea` / `Combobox`; focusing the search field hands the page to the keyboard. |
+| `Chart` | The chart gallery: `Chart` / `Gauge` / `Sparkline` / `LineChart` / `AreaChart` / `PieChart` / `Waveform` / `Spectrum` / `Legend` / `Compass` / `SignalBars` / `BatteryIndicator` / `AudioLevel` / `Clock` / `ProgressRing`; a bar, the dial, a line or an area keeps its pick. |
+| `Data` | The data / overlay gallery: `Table` / `DataTable` / `TreeTable` / `Cascader` / `Grid` / `CodeBlock` / `Markdown` / `SwipeAction` / `EmptyState` / `Card` / `Descriptions` and `Dialog` / `PopupMenu` / `Sheet` / `ContextMenu`; a row, a cell and a menu item share the page state. |
 | `List` | The `Feed` demo: pull to refresh, load more, swipe to delete, empty state. |
 | `Lighting` | The lighting page: one of three scopes (off / this page / every page), three rows of four styles (steady / breath / cycle / aurora; candle / pulse / heartbeat / flash; sparkle / strobe / police / SOS), three sliders for period, hue and peak, and a separate backlight row (0 is dark); the caption at the foot follows the style and the period slider is disabled under steady. The page is always dark. |
 | `Headless` | The landing page on a board with no panel (the C6): no canvas, only the lamp and the buttons; a click changes the effect (the twelve, then off), a hold steps brightness (30/50/70/90/100%, then off; a dark lamp answers by lighting at the first stop), a double-click the colour, a triple-click raises brightness (multi-click is off by default and needs a runtime switch), and a hold through the splash opens provisioning; it is not in the menu and not in `PageId::ALL`. |
 
-The nine `SectionUi` demo pages (`Advanced` / `Planner` / `Records` / `Feedback` / `Extended` / `Data` / `Widgets` / `List` / `Text`) are pure UI examples: a page consumes its verbs in `claim`/`handle_event` and keeps its records in the page module, `impl Service` is empty, and `apply` takes no page gesture. Every sample in the six galleries carries one caption (`Caption`): its name plus how it moves, such as `TABLE / TAP A ROW`, with one `Msg` per language. That is why `Advanced` and `Extended` lost their section words — the caption already names the sample; `Data` keeps `Section` (a rule and a name) for the overlay band. A caption is a muted `nowrap` run with no tag, so it does nothing when tapped.
+The ten `SectionUi` demo pages (`Advanced` / `Planner` / `Records` / `Feedback` / `Extended` / `Chart` / `Data` / `Widgets` / `List` / `Text`) are pure UI examples: a page consumes its verbs in `claim`/`handle_event` and keeps its records in the page module, `impl Service` is empty, and `apply` takes no page gesture. Every sample in the seven galleries carries one caption (`Caption`): its name plus how it moves, such as `TABLE / TAP A ROW`, with one `Msg` per language. That is why `Advanced` and `Extended` lost their section words — the caption already names the sample; `Data` keeps `Section` (a rule and a name) for the overlay band. A caption is a muted `nowrap` run with no tag, so it does nothing when tapped.
 
 `Menu` puts its buttons in `Scroller`: 98×44 with a 6 px gap, three columns exactly filling the content width. Each button carries the tag `PageId::code() + 1`; the framework publishes tags and rectangles as a `Layout`, a tap resolves through `layout.at` and reports `MenuIntent::Choose { page }`, which `Services::apply` turns into navigation. Hit testing neither recomputes the grid nor adds the scroll offset itself. A tap on the wire is `Press` then `Tap`: the button area claims a drag only on `Drag` and `Press` merely stops a glide, otherwise the tap would be swallowed as a scroll. A page the board cannot back is still listed, just `State::DISABLED`, and a tap does not navigate. A board without a screen lands on `Headless`; a request for `Headless` on a screen falls back to `Input`, and `DeviceState::landed_on` reads `Screen` from `surface_roles`. The title row is `TOUCH_MIN` tall with a `GAP` of air beneath it, and carries four 44×44 chips at its right, `EN` / `中文` / `DARK` / `LIGHT` (`the_settings_chips_are_touch_sized` pins them); the first two set `DeviceState.lang`, the last two set `DeviceState.theme`. The button grid therefore starts a whole row lower; the seventeen entries are grouped into devices / UI / glow, each under a rule and a muted caption, still three columns per group: seven rows in all, the last group needs a scroll to reach, with hits still resolved through `layout.at`.
 
-The `Widgets` page keeps its interactive values in the page itself (`WidgetsSnapshot`): buttons and chips latch selected, switch / checkbox / radio toggle, the slider takes a tap or a drag, the select cycles, the icon button starts and stops the spinner, the list tile selects, and the marquee switches; `Badge` shows the switch, `ProgressBar` follows the slider and prints its percentage above the track, the marquee at the foot runs by default and holds on a tap (`on_tick` advances 1 px every 30 ms), and `Divider` separates the five sections. Section captions name the action rather than the noun (`TAP TO LATCH`, `PICK OR TOGGLE`, `DRAG AND TYPE`, `LIVE STATE`, `ROW`). The `LIVE STATE` row is the spinner, the avatar with a numbered `Indicator`, the icon button and the three `Badge` variants, with `SPINNER AVATAR ICON BADGE` beneath it because the shapes do not identify themselves. The badges read `ON` / `OFF` with the switch, and `Filled` / `Light` / `Outline` are three papers for the same `Tone`. The field prints `WidgetsSnapshot::text` and only falls back to `VALUE` while empty; the row's subtitle is `SUBTITLE`, describing the row's parts rather than an action. A control's root node carries `WidgetsAction::tag()`; the same enum supplies `ALL` and `from_tag` (it now lives in `services/widgets`, used only by this page), and an exhaustive `match` means a control without a handler does not compile. `every_action_is_drawn_once` keeps the view and the vocabulary in step. The framework publishes tags and rectangles as a `Layout`, and the page resolves a tap through `layout.at`. The layout stays put across languages and values, pinned by `the_tags_stay_put_across_languages_and_values`. One declaration still has to fit the `MAX_NODES` / 2048-byte budget in `the_whole_page_fits_one_declaration`.
+The `Widgets` page keeps its interactive values in the page itself (`WidgetsSnapshot`): buttons and chips latch selected, switch / checkbox / radio toggle, the slider takes a tap or a drag, the select cycles, the icon button starts and stops the spinner, the list tile selects, and the marquee switches, with a button group / split button / floating action / toggle group alongside; `Badge` shows the switch, `ProgressBar` and `ProgressRing` follow the slider while the bar prints its percentage above the track, the marquee at the foot runs by default and holds on a tap (`on_tick` advances 1 px every 30 ms), and `Divider` separates the five sections. Section captions name the action rather than the noun (`TAP TO LATCH`, `PICK OR TOGGLE`, `DRAG AND TYPE`, `LIVE STATE`, `ROW`). The `LIVE STATE` row is the spinner, the avatar with a numbered `Indicator`, the icon button and the three `Badge` variants, with `SPINNER AVATAR ICON BADGE` beneath it because the shapes do not identify themselves. The badges read `ON` / `OFF` with the switch, and `Filled` / `Light` / `Outline` are three papers for the same `Tone`. The field prints `WidgetsSnapshot::text` and only falls back to `VALUE` while empty; the row's subtitle is `SUBTITLE`, describing the row's parts rather than an action. A control's root node carries `WidgetsAction::tag()`; the same enum supplies `ALL` and `from_tag` (it now lives in `services/widgets`, used only by this page), and an exhaustive `match` means a control without a handler does not compile. `every_action_is_drawn_once` keeps the view and the vocabulary in step. The framework publishes tags and rectangles as a `Layout`, and the page resolves a tap through `layout.at`. The layout stays put across languages and values, pinned by `the_tags_stay_put_across_languages_and_values`. One declaration still has to fit the `MAX_NODES` / 2048-byte budget in `the_whole_page_fits_one_declaration`.
 
 A focused `TextField` replaces the page with a 4×4 keyboard (`widgets::keyboard`, a Canvas with 0 nodes): `Text` holds 24 bytes, the multi-tap cycle, the shift/layer state, the caret, the selection and the pinyin composition, and `OK` puts the gallery back. The grid, its drawing and its hit test all read one `CELLS` table. Four layers rotate (letters / digits / symbols / more) and together type every printable ASCII byte `0x20..=0x7E`: the letter layer carries both cases and the space, the symbol layer holds `. , : ; ? ! - _ @ #`, and the more layer fills in the remaining 22 punctuation marks; each layer key's face names the next layer (`12` / `#` / `&` / `ab`).
 
@@ -306,7 +307,7 @@ The empty bottom-right cell is now the `中/EN` key; on the letter layer the ten
 
 ## Advanced widgets
 
-Navigation, composed, planning, records, feedback, input, data and overlay, all in `shared/ui/widgets`, one file each. Six pages show them: `Advanced` covers navigation and composed, `Planner` planning, `Records` records, `Feedback` feedback, `Extended` input, and `Data` data and overlay.
+Navigation, composed, planning, records, feedback, input, data and overlay, all in `shared/ui/widgets`, one file each. Seven pages show them: `Advanced` covers navigation and composed, `Planner` planning, `Records` records, `Feedback` feedback, `Extended` input, `Chart` charts and meters, and `Data` data and overlay.
 
 ### Navigation
 
@@ -318,6 +319,8 @@ Navigation, composed, planning, records, feedback, input, data and overlay, all 
 | `PageIndicator` | C | Carousel dots; `dot_at` gives each dot a `TOUCH_MIN`-wide target, `fit` drops dots that do not fit |
 | `Pager` | W | A horizontal card strip: `card_width` / `pitch` derive from `rect`, `turn` maps travel to an index, `page_at` serves taps; the index, drag and measured strip belong to `PagerState` |
 | `Carousel` | C | `Pager`'s layout plus a dwell bar underneath: `progress` says how much of the next turn is left and `running` comes from the page's switch; this page does not autoplay by default; the dwell and autoplay belong to `CarouselState` |
+| `Breadcrumb` | W | A slash-separated path; the last segment is highlighted, the rest muted, and `current` gives the last index |
+| `Pagination` | W | Previous / page numbers / next; an out-of-range end has `tag = 0`, and every cell is at least `TOUCH_MIN` tall |
 
 ### Composed
 
@@ -326,6 +329,13 @@ Navigation, composed, planning, records, feedback, input, data and overlay, all 
 | `Accordion` | W | Title plus a body inside the same paper; the page owns `open` |
 | `Segmented` | W | Three mutually exclusive segments |
 | `Stepper` | W | Three-step progress, `current` highlighted |
+| `ButtonGroup` | W | Joins the corners of adjacent buttons into one group; each button still draws its own border |
+| `SplitButton` | W | A main button plus a right-hand action cell, each half with its own tag |
+| `Fab` | W | A round accent button, at least `TOUCH_MIN` across |
+| `AvatarGroup` | W | Stacked avatars showing `visible` of them, the remainder written at the end |
+| `Kbd` | W | A keycap: surface paper, muted border, a short monospaced label |
+| `Stat` | W | A big number, a small label and a `Trend::{Up, Down, Flat}` arrow |
+| `ToggleGroup` | W | Horizontal mutually exclusive or multi-select cells; a selected cell takes the accent paper whole |
 
 ### Planning
 
@@ -365,6 +375,11 @@ Navigation, composed, planning, records, feedback, input, data and overlay, all 
 | `FormField` | W | Label, value and hint; `State::ERROR` draws the error edge |
 | `NumberField` | W | A value with minus/plus 44 px hit areas |
 | `Keypad` | C | 4×3 phone keypad; `key_at` and `draw` share `KEYS` |
+| `RangeSlider` | W | One track, two knobs; the nearer end follows a drag and the ends do not cross; `RangeState` holds the values |
+| `PasswordField` | W | Draws a masked value as stars up to `masked`; `reveal` restores the text |
+| `OtpInput` | W | One character per cell; `focus` marks the current cell |
+| `TextArea` | W | A multi-line field split on `\n`, `rows` pads blank lines, the whole box is one bordered sheet |
+| `Combobox` | W | An input plus an expandable option list; the page gives `open` and `selected` |
 
 ### Data
 
@@ -378,6 +393,38 @@ Navigation, composed, planning, records, feedback, input, data and overlay, all 
 | `Card` | W | A raised face: surface paper, one border, an optional title |
 | `Descriptions` | W | A fixed set of N key/value rows, label left and reading right |
 | `EmptyState` | W | Title, hint and an optional action in `Tone::{Empty, Error, Success, Warning}` |
+| `CodeBlock` | W | A fixed-width multi-line code sheet, each line `nowrap` |
+| `Grid` | W | Fixed-column equal cells, each child built from its label by a closure; homogeneous children only |
+| `DataTable` | C | Three columns with a header plus any number of rows; `row_at` skips the header |
+| `TreeTable` | C | `(depth, name, value)` rows: depth indents the name and the value is right-aligned |
+| `Cascader` | W | Multi-column cascade; the selected entry in each column is highlighted |
+| `Legend` | C | Swatches and copy in a row; the caller gives the colours |
+| `LineChart` / `AreaChart` | C | A 0–100 polyline; `area` fills under it with `selection` paper |
+| `PieChart` | C | Weighted sectors cycling five colours; `donut()` leaves the centre open |
+| `Waveform` | C | Signed samples drawn as vertical strokes about the centre line |
+| `Spectrum` | C | One solid bar per band, rising from the baseline |
+| `Compass` | C | A heading dial: four cardinal ticks and an accent needle |
+| `SignalBars` | C | Rising signal bars, the first `level` lit |
+| `BatteryIndicator` | C | A shell, a percentage fill and a charging mark; below 20% it turns danger |
+| `AudioLevel` | C | A horizontal level bar; above 65% / 85% it turns warning / danger |
+| `Clock` | C | A static dial with hour, minute and second hands |
+
+### Text and motion
+
+| Widget | Shape | Notes |
+| --- | --- | --- |
+| `Mark` | W | Highlights one byte range |
+| `Blockquote` | W | A left accent bar plus muted copy |
+| `Icon` | W | One glyph at a given size |
+| `QrCode` / `Barcode` | C | Draw only the modules / bits the caller supplies; no encoder inside |
+| `Markdown` | W | A line-level subset: headings / lists / quotes / fenced code / paragraphs |
+| `Shimmer` | C | A sweep band at `percent`; the page drives the value |
+| `Typewriter` | W | Shows only the first `visible` bytes, with an optional caret |
+| `Collapse` | W | Height opens by `percent`, content clipped |
+| `Slide` | W | Children shifted right by `dx`; the page gives the starting state |
+| `Fade` | C | Draws the foreground at `percent` alpha |
+| `Scale` | W | Scales the box by `percent`; children keep their size |
+| `Ripple` | C | An expanding ring that fades with `percent` |
 
 ### Overlay
 
@@ -386,11 +433,12 @@ Navigation, composed, planning, records, feedback, input, data and overlay, all 
 | `Dialog` | C | Opaque scrim and a centred card; `action_at` splits OK from cancel |
 | `PopupMenu` | C | Opaque scrim and a three-row menu hung under its trigger; `item_at` splits rows, the selected one filled |
 | `Sheet` | C | Opaque scrim and an edge drawer (`Edge::Bottom` / `Edge::Left`); `row_at` splits rows, the demo uses the bottom edge |
+| `ContextMenu` | C | Raises a menu near the press point; `resolve` turns a row or a dismiss into an intent; the card stays inside the panel |
 | `Picker` (dialog) | C | A scrim, a centred card, a title, a body and Cancel/OK; the card is `min(rect − 2×8, 360×480)` and the action band 32~44; `action_at` splits OK, cancel and a scrim tap; the scrim covers only the bands around the card and its four corners, so repainting the card's body costs no blend. `Dialog` also holds the open kind, the year/month/day wheels, the month grid and hour/minute/second; `hit` splits OK / cancel / prev-next month / day cells, `column_at` / `step` / `end` own the wheel gesture, and the page passes only the overlay rect and the language |
 
 Every tappable control reports a tag: widgets through `Style::tag`, canvas leaves (Dialog, Keypad, Table, Chart, Gauge, SwipeAction) on the node itself. A demo page's `claim`/`handle_event` consumes its own sample and returns `None`; only product pages such as Menu and Lighting return `BusinessIntent::{Menu,Lighting}`, and a cross-page action enters the dispatch table. The tag and the "point → `(tag, value)`" arithmetic belong to the component: `table::{TAG,row_at}`, `chart::{TAG,column_at}`, `gauge::TAG`, `heatmap::{TAG,cell_at}`, `pager::{TAG,CARD,page_at}`, `carousel::{TAG,CARD}`, `reorderable_list::{TAG,HANDLE_TAG,handle_at}` and `keypad::TAG` each export their constant and hit function, so a page no longer carries one `Action` variant per family nor subtracts a base tag. Overlay items (three menu rows, two sheet rows) are not declared nodes; `popup_menu::tap` / `sheet::tap` / `dialog::tap` return `(tag, value)` from the same geometry, and the page only lands the result in its own record.
 
-The `Data` dialog, popup menu and sheet all sit on root nodes after `Scaffold`: `absolute`, `320 × 228`, one self-painted leaf each, always declared and drawn only while open, covering the title and the whole body. They therefore neither scroll with the list nor show the controls underneath through a translucent scrim. The menu is anchored at its trigger's bottom edge (the snapshot publishes `menu_anchor` and the paint clamps it inside the content area) and the sheet rises from the content area's bottom edge; while an overlay is open `claim` takes the tap first — a row picks and closes, the scrim or outside closes.
+The `Data` dialog, popup menu, sheet and context menu all sit on root nodes after `Scaffold`: `absolute`, `320 × 228`, one self-painted leaf each, always declared and drawn only while open, covering the title and the whole body. They therefore neither scroll with the list nor show the controls underneath through a translucent scrim. The menu is anchored at its trigger's bottom edge (the snapshot publishes `menu_anchor` and the paint clamps it inside the content area), the sheet rises from the content area's bottom edge, and the context menu stands its card at the press anchor from the snapshot; while an overlay is open `claim` takes the tap first — a row picks and closes, the scrim or outside closes.
 
 `Pager` and `PageIndicator` share one index on `Advanced` (held by `PagerState` / `CarouselState`): cards drag, cards tap and dots tap, and all three land on the same card. Card width and pitch derive from the strip, so no pixel count is pinned.
 
@@ -398,14 +446,15 @@ The `Data` dialog, popup menu and sheet all sit on root nodes after `Scaffold`: 
 
 | Page | Tappable | Decoration only |
 | --- | --- | --- |
-| `Advanced` | AppBar action, three nav cells, three tabs, every dot, every card of both strips, the `Auto` switch, the accordion header, the segmented cells, the stepper | The selected tab's and nav pill's highlights and the dwell bar itself |
+| `Advanced` | AppBar action, three nav cells, three tabs, every dot, every card of both strips, the `Auto` switch, the accordion header, the segmented cells, the page strip's previous / page / next cells, the stepper | The selected tab's and nav pill's highlights and the dwell bar itself |
 | `Planner` | Previous/next month, every day, the hour wheel (drag or tap a row), the `DATE` / `TIME` buttons, the dialog's year/month/day wheels, the month-grid days and prev/next, Cancel/OK, the five stars, the hue strip and the colour square | Blank month cells, the weekday header, the `:` between wheel columns |
 | `Records` | Six tree rows, four timeline entries, every heat cell, each row's 44 px handle | The timeline rail, the heatmap month labels |
 | `Feedback` | Banner action, toast, placeholder toggle, scrim caption | `Skeleton` bars, `Divider` |
-| `Extended` | Search field, three chips, the form, the number stepper, twelve keys | — |
-| `Data` | Four table rows, six bars, the dial, the sliding row, the empty state, two dialog answers, the menu/sheet triggers and the rows they open | The chart baseline |
+| `Extended` | Search field, three chips, the form, the number stepper, twelve keys, both range ends, the password reveal, four code cells, the combobox and its open rows | — |
+| `Chart` | Every bar, the dial, a line column, an area column | The legend, level, clock and progress ring |
+| `Data` | Four table rows, data-table rows, tree-table rows, cascader cells, the sliding row, the empty state, two dialog answers, the menu/sheet/context triggers and the rows they open | The table wash |
 
-The test is whether there is an action: decorative widgets carry no tag and do nothing when tapped, while a tagged control's root node is the hit area, so the page never guesses at inner layout. Press and drag are arbitrated by `Scroller` in `shared/scroll.rs`: it records the press point and tag, a move within `DRAG_SLOP` is a Tap, a longer vertical move claims the scroll region, and a horizontal move on a control marked with `Style::slide()` becomes `Slide`. The capability is published with the tag — `layout.slides(x, y)` — so a page no longer hands `Scroller` a predicate; the first claimer owns the gesture. Canvas leaves (table, chart, dial, keypad) must carry a tag too — untagged, the press point resolves to tag 0, the scroller claims the gesture as a drag, and the lift's Tap is eaten as a `Release`, so the rows, bars, dial and cells inside the leaf stop answering. The lift after a drag still arrives on the wire as a `Tap`, so a page's tap branch asks `Scroller::dragging()` first: the `Advanced` cards, the `Extended` keypad and the `Data` rows and bars select nothing when a drag lifts, and the next drag scrolls as usual.
+The test is whether there is an action: decorative widgets carry no tag and do nothing when tapped, while a tagged control's root node is the hit area, so the page never guesses at inner layout. Press and drag are arbitrated by `Scroller` in `shared/scroll.rs`: it records the press point and tag, a move within `DRAG_SLOP` is a Tap, a longer vertical move claims the scroll region, and a horizontal move on a control marked with `Style::slide()` becomes `Slide`. The capability is published with the tag — `layout.slides(x, y)` — so a page no longer hands `Scroller` a predicate; the first claimer owns the gesture. Canvas leaves (table, chart, dial, keypad) must carry a tag too — untagged, the press point resolves to tag 0, the scroller claims the gesture as a drag, and the lift's Tap is eaten as a `Release`, so the rows, bars, dial and cells inside the leaf stop answering. The lift after a drag still arrives on the wire as a `Tap`, so a page's tap branch asks `Scroller::dragging()` first: the `Advanced` cards, the `Extended` keypad, the `Chart` bars and columns and the `Data` rows and cells select nothing when a drag lifts, and the next drag scrolls as usual.
 
 ### Adaptive sizing
 
@@ -442,12 +491,11 @@ The `List` page is the demo: 34 rows over pages of 8, with 600 ms of fake work p
 
 | Widget | Decision |
 | --- | --- |
-| `QRCode` / `Barcode` | Setup sharing, device labels; not this round |
 | `RichTextEditor` | Selection and undo are expensive |
-| Implicit animation / `Hero` / `Focus` | The page `tick` can drive them when needed |
+| Page transitions / `Hero` | Need renderer-level opacity and translation; `Slide` / `Fade` / `Scale` only carry single-frame build-time state |
 | `SplitView` / `Masonry` | Desktop or multi-column; not this panel |
 
-Landed: `Wheel` / `MonthGrid` / `DatePicker` / `TimePicker` / `Rating` / `ColorPicker` on `Planner`, `TreeView` / `Timeline` / `Heatmap` / `ReorderableList` on `Records`, and `Carousel` on `Advanced`. `PageView` is not a widget of its own: `Pager` plus `PageIndicator` already covers turning and locating a page.
+Landed: `Wheel` / `MonthGrid` / `DatePicker` / `TimePicker` / `Rating` / `ColorPicker` on `Planner`, `TreeView` / `Timeline` / `Heatmap` / `ReorderableList` on `Records`, and `Carousel` on `Advanced`. `PageView` is not a widget of its own: `Pager` plus `PageIndicator` already covers turning and locating a page. `QrCode` / `Barcode` only draw the bits; the encoder is not this layer.
 
 Explicitly out: `Map`, `Video`, `Lottie`/`Rive`, `Hover`, `Mouse`, `Semantics`, `RTL`, `MediaQuery`. Not for lack of capability, but for lack of an input device, a screen reader or multiple sizes.
 
@@ -509,7 +557,7 @@ for (band, index) in list_window(top, rows, total).enumerate() {
 }
 ```
 
-`Chart`, `Gauge`, `Keypad` and `Scrollbar` likewise go through `Ui::custom(painter)`, one painter per leaf; `PAINTS = 10` is the page-wide ceiling. Drawing and hit testing share one geometry source: the page's `shape` module.
+`Chart`, `Gauge`, `Keypad` and `Scrollbar` likewise go through `Ui::custom(painter)`, one painter per leaf; `PAINTS = 16` is the page-wide ceiling. Drawing and hit testing share one geometry source: the page's `shape` module.
 
 ## Geometry publication
 
@@ -519,7 +567,7 @@ At the input boundary the framework wraps the `Layout` in `shared::ui::interacti
 
 A control writes its role where it is declared: `wheel::HourWheel` and `color_picker::Swatch` in their own `build`, `picker::PickerViewData::declare` in its own declaration, each calling `.interact(role, a, b)`; a page's self-painted canvases (table, chart, tree, timeline, heatmap, pager, dots, carousel) mark a role in the `root` declaration too. `claim` in `services/gesture.rs` walks `Target::path`, takes the first tagged hit and turns it by role — `day_at` / `star_at` / `row_at` become a `Tap`'s `value`, while the box and coordinates go into `Wheel` / `WheelEnd` / `Point`; `GestureIntent` carries `rect`/`tag` itself, so neither the page nor a controller measures a box in advance. A role is an opaque number: the constants live in `shared/ui/foundation/role.rs` and only `services/gesture.rs` reads their meaning. An untagged high-z node is a backdrop, and `claim` answers `None` when it reaches one.
 
-A box the page needs inside `apply` (the scroll host, a slider track, a pager strip, a list, a menu anchor) is no longer measured every frame: the scroll host still takes its `Scroll` rectangle in `LocalPage::remeasure`, while every other control's box arrives with the `GestureIntent`; `apply` never touches the `Layout`, which `apply_never_reads_the_layout` pins, and a value read off the picture (a slider's travel as `pct`) goes straight into the intent, so no coordinate reaches `apply`. `PAINTS = 10` is the self-painted leaves per page and `MAX_TAGS = 24` the tags one frame can report (the menu's twenty-one buttons and chips are the widest), and `every_page_reports_all_its_tags` pins that nothing is dropped silently.
+A box the page needs inside `apply` (the scroll host, a slider track, a pager strip, a list, a menu anchor) is no longer measured every frame: the scroll host still takes its `Scroll` rectangle in `LocalPage::remeasure`, while every other control's box arrives with the `GestureIntent`; `apply` never touches the `Layout`, which `apply_never_reads_the_layout` pins, and a value read off the picture (a slider's travel as `pct`) goes straight into the intent, so no coordinate reaches `apply`. `PAINTS = 16` is the self-painted leaves per page and `MAX_TAGS = 32` the tags one frame can report (`Menu` / `Widgets` with 24 buttons are the widest), and `every_page_reports_all_its_tags` pins that nothing is dropped silently.
 
 Tags come from two places: a page's own controls use a fieldless `#[repr(u16)] enum Action` (`tag()` is its discriminant, `ALL` lists every variant, and the default `from_tag` scans `ALL`), while a component family's tag is a `TAG` / `CARD` / `ROW` / `ITEM` constant in its own module — `table`, `chart`, `gauge`, `heatmap`, `pager`, `carousel`, `dots`, `reorderable_list`, `keypad`, `keyboard`, `picker`, `dialog`, `popup_menu`, `sheet`, `tree_view` and `timeline` each take a distinct range. A page's `Action` therefore holds only the buttons it draws itself; a repeat across pages is harmless (the `Layout` carries a page stamp) and a repeat within a page is caught by that page's explicit `tags()` list. Sub-cells (a calendar day, a star, a dialog month cell, a table row, a chart column, a heatmap cell, a list row) no longer synthesise a tag: they share the family's base and carry the index in `GestureIntent::Tap { tag, value }`, settled by a single `match` per page. A component owns its size, tag and fingerprint: `ui.add(calendar::Calendar::new(tag, year, month, day).width(w))`, `wheel::HourWheel::new(tag, view, labels)`, `rating::Stars::new(tag, count, whole)` and `color_picker::Swatch::new(tag, picker)` each hand their painter to `Ui`, and the page supplies only data and tags; `PickerViewData::declare(ui, overlay, lang)` declares the card and its 0..3 columns itself, so the page no longer allocates slots.
 
@@ -545,7 +593,7 @@ A gesture has one path: `ScrollPage::on_target` calls `gesture::claim` for a `Ge
 | Nodes | `ui.node_count()` |
 | Text | `ui.text_bytes()` |
 | Colours | The page-wide `MAX_COLORS` |
-| Golden | One fingerprint per page and debug state; `Advanced` / `Planner` / `Records` / `Feedback` / `Extended` / `Data` / `List` add two each |
+| Golden | One fingerprint per page and debug state; `Advanced` / `Planner` / `Records` / `Feedback` / `Extended` / `Chart` / `Data` / `List` add two each |
 | Hit | Painted rectangle equals the headless rectangle |
 
 After a change:

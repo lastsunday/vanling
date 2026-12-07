@@ -419,10 +419,10 @@ impl<'a, 's> Ui<'a, 's> {
             .as_deref()
             .and_then(|canvas| canvas.damage())
             .unwrap_or(FrameDamage::FULL);
-        let mut covers = 0u64;
+        let mut covers = 0u128;
         for index in 0..self.tree.len() {
             if self.tree.info(NodeId(index as u16)).style.covers() {
-                covers |= 1 << index;
+                covers |= 1u128 << index;
             }
         }
         for index in 0..self.tree.len() {
@@ -443,11 +443,14 @@ impl<'a, 's> Ui<'a, 's> {
 
     /// Whether every damaged pixel this node could draw is inside a later node that paints its
     /// whole rectangle: the cover redraws them, so this node's are hidden.
-    fn covered(&self, index: usize, rect: Rect, damage: FrameDamage, covers: u64) -> bool {
+    fn covered(&self, index: usize, rect: Rect, damage: FrameDamage, covers: u128) -> bool {
         if damage.is_full() {
             return false;
         }
-        let later = covers & (u64::MAX << (index + 1));
+        let later = u32::try_from(index + 1)
+            .ok()
+            .and_then(|shift| u128::MAX.checked_shl(shift))
+            .map_or(0, |mask| covers & mask);
         damage
             .rects()
             .iter()

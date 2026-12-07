@@ -4,9 +4,8 @@ use super::constraints::{BoxConstraints, Point, Size, Subpx};
 use super::style::{RunStyle, Style};
 use crate::ui::Rect;
 
-/// Boxes one declaration may hold. The Attitude page is the fullest: 33 reading rows, each a
-/// label and a value, plus its three columns and the dial. The arena leaves room to grow rather
-/// than being cut to the last page.
+/// Boxes one declaration may hold. The `Widgets` gallery is the fullest at 126: its five
+/// sections, captions and demos. Two slots stay free, and the page tests fail before the arena.
 pub const MAX_NODES: usize = 128;
 pub const NONE: u16 = u16::MAX;
 

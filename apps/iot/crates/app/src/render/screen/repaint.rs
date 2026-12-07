@@ -341,6 +341,7 @@ mod tests {
                 | PageId::Advanced
                 | PageId::Feedback
                 | PageId::Extended
+                | PageId::Chart
                 | PageId::Data
                 | PageId::Planner
                 | PageId::Records

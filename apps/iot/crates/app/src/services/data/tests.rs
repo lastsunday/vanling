@@ -8,6 +8,7 @@ use crate::shared::surface::{finish, headless};
 use crate::shared::ui::interaction::scroll::LINE_PX as SCROLL_LINE;
 use crate::shared::ui::widgets::REVEAL_MAX;
 use crate::shared::ui::widgets::SheetEdge;
+use crate::shared::ui::widgets::context_menu;
 use alloc::vec::Vec;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::light::rgb565;
@@ -37,8 +38,13 @@ fn every_declared_control_is_drawn_once() {
     let drawn: Vec<u16> = layout(&page).tags().map(|(tag, _)| tag).collect();
     let expected: Vec<u16> = [
         table::TAG,
-        chart::TAG,
-        gauge::TAG,
+        Action::DataTable.tag(),
+        Action::Tree.tag(),
+        Action::Casc0A.tag(),
+        Action::Casc0B.tag(),
+        Action::Casc1A.tag(),
+        Action::Casc1B.tag(),
+        Action::ContextOpen.tag(),
         Action::Swipe.tag(),
         Action::Empty.tag(),
         Action::Retry.tag(),
@@ -53,7 +59,7 @@ fn every_declared_control_is_drawn_once() {
 #[test]
 fn every_canvas_mark_carries_its_own_tag() {
     let mut page = DataPage::default();
-    for tag in [table::TAG, chart::TAG, gauge::TAG] {
+    for tag in [table::TAG, Action::DataTable.tag()] {
         scroll_to(&mut page, tag);
         let layout = layout(&page);
         let rect = layout.rect(tag).expect("a mark");
@@ -90,10 +96,10 @@ fn tap_at(page: &mut DataPage, x: i32, y: i32) {
     );
 }
 
-/// The panel sends `Press` on touch-down and `Tap` on the lift; a mark only answers the
+/// The panel sends `Press` on touch-down and `Tap` on the lift; a table row only answers the
 /// second if its press was remembered rather than claimed by the scroll.
 #[test]
-fn a_press_then_a_tap_reaches_the_table_the_chart_and_the_dial() {
+fn a_press_then_a_tap_reaches_each_table() {
     let mut page = DataPage::default();
     let table = layout(&page).rect(table::TAG).expect("a table");
     let x = table.x + 4;
@@ -101,21 +107,22 @@ fn a_press_then_a_tap_reaches_the_table_the_chart_and_the_dial() {
     tap_at(&mut page, x, row);
     assert_eq!(page.view.table, Some(1));
 
-    for tag in [chart::TAG, gauge::TAG] {
+    for tag in [Action::DataTable.tag(), Action::Tree.tag()] {
         let area = page.scroll.area();
         let mark = layout(&page).rect(tag).expect("a mark");
         let content = mark.y + mark.h / 2 + i32::from(area.offset);
         let target = content - (area.rect.y + area.rect.h / 2);
         page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
         let mark = layout(&page).rect(tag).expect("a mark");
-        tap_at(&mut page, mark.x + mark.w / 2, mark.y + mark.h / 2);
+        tap_at(&mut page, mark.x + mark.w / 2, mark.bottom() - 4);
+        assert_eq!(
+            page.view.table,
+            Some(1),
+            "another table does not steal the pick"
+        );
     }
-    assert_eq!(page.view.bar, Some(3), "the chart picked its middle bar");
-    assert_eq!(
-        page.view.gauge,
-        (BARS[3] + 25).min(100),
-        "the dial took the lift"
-    );
+    assert_eq!(page.view.data, Some(3), "the data table took the last row");
+    assert_eq!(page.view.tree, Some(2), "the tree table took the last row");
 }
 
 #[test]
@@ -153,6 +160,33 @@ fn a_tap_outside_the_menu_closes_it_without_picking() {
 }
 
 #[test]
+fn the_context_menu_stands_at_its_trigger_and_picks_a_row() {
+    let mut page = DataPage::default();
+    tap(&mut page, Action::ContextOpen.tag());
+    assert!(page.context.open());
+    let trigger = layout(&page)
+        .rect(Action::ContextOpen.tag())
+        .expect("a trigger");
+    page.scroll
+        .park(i16::try_from(trigger.bottom() - 60).unwrap_or(0));
+    let card = context_menu::card(OVERLAY, 60, page.context.anchor(), MENU_ITEMS.len());
+    let (x, y) = (card.x + 8, card.y + card.h / 2);
+    assert_eq!(context_menu::item_at(card, MENU_ITEMS.len(), x, y), Some(1));
+    tap_at(&mut page, x, y);
+    assert_eq!(page.context_item, 1);
+    assert!(!page.context.open(), "a pick closes the menu");
+}
+
+#[test]
+fn a_tap_outside_the_context_menu_closes_it_without_picking() {
+    let mut page = DataPage::default();
+    tap(&mut page, Action::ContextOpen.tag());
+    tap_at(&mut page, 4, 4);
+    assert!(!page.context.open());
+    assert_eq!(page.context_item, 0);
+}
+
+#[test]
 fn the_sheet_rises_from_the_bottom_and_picks_a_row() {
     let mut page = DataPage::default();
     tap(&mut page, Action::SheetOpen.tag());
@@ -174,41 +208,40 @@ fn every_overlay_covers_the_whole_panel() {
     finish(&mut ui);
     let rects: Vec<Rect> = ui.rects().collect();
     assert_eq!(
-        &rects[rects.len() - 3..],
-        &[OVERLAY; 3],
-        "menu, sheet and dialog each cover the panel"
+        &rects[rects.len() - 4..],
+        &[OVERLAY; 4],
+        "menu, sheet, dialog and context menu each cover the panel"
     );
 }
 
 #[test]
-fn a_row_a_bar_and_the_dial_each_pick_their_own() {
+fn each_table_and_the_cascader_pick_their_own() {
     let mut page = DataPage::default();
     let table = layout(&page).rect(table::TAG).expect("a table");
-    let chart = layout(&page).rect(chart::TAG).expect("a chart");
     let row = table.y + i32::from(table::HEADER_H) + i32::from(table::ROW_H) * 2 + 4;
     assert_eq!(table::row_at(table, table.x + 4, row), Some(2));
     tap_value(&mut page, table::TAG, 2);
     assert_eq!(page.view.table, Some(2));
 
-    assert_eq!(
-        chart::column_at(chart, BARS.len(), chart.x + 4, chart.y + 4),
-        Some(0)
-    );
-    tap_value(&mut page, chart::TAG, 0);
-    assert_eq!(page.view.bar, Some(0));
-    assert_eq!(page.view.gauge, BARS[0]);
+    let data = layout(&page)
+        .rect(Action::DataTable.tag())
+        .expect("a data table");
+    let row = data.y + i32::from(table::HEADER_H) + i32::from(table::ROW_H) * 2 + 4;
+    let picked = crate::shared::ui::widgets::tables::row_at(data, ROWS.len(), data.x + 4, row)
+        .expect("a data row");
+    tap_value(&mut page, Action::DataTable.tag(), u16::from(picked));
+    assert_eq!(page.view.data, Some(2));
 
-    let before = page.view.gauge;
-    tap(&mut page, gauge::TAG);
-    assert_eq!(page.view.gauge, (before + 25).min(100));
-}
+    let tree = layout(&page).rect(Action::Tree.tag()).expect("a tree");
+    let row = tree.y + i32::from(table::ROW_H) + 2;
+    let picked = crate::shared::ui::widgets::tables::tree_row_at(tree, TREE.len(), tree.x + 4, row)
+        .expect("a tree row");
+    tap_value(&mut page, Action::Tree.tag(), u16::from(picked));
+    assert_eq!(page.view.tree, Some(1));
 
-#[test]
-fn the_dial_cycles_back_to_zero_after_a_full_sweep() {
-    let mut page = DataPage::default();
-    page.view.gauge = 100;
-    tap(&mut page, gauge::TAG);
-    assert_eq!(page.view.gauge, 0);
+    tap(&mut page, Action::Casc0B.tag());
+    tap(&mut page, Action::Casc1A.tag());
+    assert_eq!(page.view.picks, [1, 0]);
 }
 
 fn apply(page: &mut DataPage, intent: GestureIntent) {
@@ -352,10 +385,10 @@ fn four_rows_fit_the_panel_without_a_tall_table() {
 fn a_dragged_lift_picks_no_mark_and_the_next_drag_still_scrolls() {
     let mut page = DataPage::default();
     page.scroll.park(60);
-    let chart = layout(&page).rect(chart::TAG).expect("a chart");
-    let x = chart.x + chart.w / 2;
+    let mark = layout(&page).rect(Action::DataTable.tag()).expect("a mark");
+    let x = mark.x + mark.w / 2;
     let area = page.scroll.area();
-    let from = chart.y + chart.h / 2;
+    let from = mark.y + mark.h / 2;
     let (x, from) = (u16::try_from(x).unwrap(), u16::try_from(from).unwrap());
     let to = from - 30;
     let before = area.offset;
@@ -382,7 +415,7 @@ fn a_dragged_lift_picks_no_mark_and_the_next_drag_still_scrolls() {
             at_ms: 40,
         },
     );
-    assert!(page.view.bar.is_none(), "a lift is not a pick");
+    assert!(page.view.data.is_none(), "a lift is not a pick");
     assert!(!page.scroll.owns(0), "the arena let the finger go");
 
     send(&mut page, GestureEvent::Press { id: 1, x, y: to });

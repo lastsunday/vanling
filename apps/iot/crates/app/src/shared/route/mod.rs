@@ -33,7 +33,9 @@ pub enum PageId {
     Feedback,
     /// The extended-widget gallery: input fields, chips and the keypad.
     Extended,
-    /// The data-widget gallery: marks, a sliding row, and overlays.
+    /// The chart gallery: data shapes and the small meters.
+    Chart,
+    /// The data-widget gallery: tables, a sliding row, and overlays.
     Data,
     /// The planner-widget gallery: a month, an hour wheel, stars and a colour picker.
     Planner,
@@ -222,6 +224,14 @@ static EXTENDED: Route = Route {
     timeout_ms: None,
 };
 
+static CHART: Route = Route {
+    path: "chart",
+    needs: |_| true,
+    claim: motion_background,
+    bootable: true,
+    timeout_ms: None,
+};
+
 static DATA: Route = Route {
     path: "data",
     needs: |_| true,
@@ -281,7 +291,7 @@ static HEADLESS: Route = Route {
 impl PageId {
     /// Every page, in the button's order: the wire code is its index, and [`Self::next_page`]
     /// walks it.
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Menu,
         Self::Input,
         Self::Attitude,
@@ -296,6 +306,7 @@ impl PageId {
         Self::Advanced,
         Self::Feedback,
         Self::Extended,
+        Self::Chart,
         Self::Data,
         Self::Planner,
         Self::Records,
@@ -323,6 +334,7 @@ impl PageId {
             Self::Advanced => &ADVANCED,
             Self::Feedback => &FEEDBACK,
             Self::Extended => &EXTENDED,
+            Self::Chart => &CHART,
             Self::Data => &DATA,
             Self::Planner => &PLANNER,
             Self::Records => &RECORDS,
@@ -534,6 +546,7 @@ mod tests {
             PageId::Advanced,
             PageId::Feedback,
             PageId::Extended,
+            PageId::Chart,
             PageId::Data,
             PageId::Planner,
             PageId::Records,
@@ -553,6 +566,7 @@ mod tests {
                 PageId::Advanced,
                 PageId::Feedback,
                 PageId::Extended,
+                PageId::Chart,
                 PageId::Data,
                 PageId::Planner,
                 PageId::Records,
@@ -572,6 +586,7 @@ mod tests {
                 PageId::Advanced,
                 PageId::Feedback,
                 PageId::Extended,
+                PageId::Chart,
                 PageId::Data,
                 PageId::Planner,
                 PageId::Records,
@@ -591,6 +606,7 @@ mod tests {
                 PageId::Advanced,
                 PageId::Feedback,
                 PageId::Extended,
+                PageId::Chart,
                 PageId::Data,
                 PageId::Planner,
                 PageId::Records,
@@ -610,6 +626,7 @@ mod tests {
                 PageId::Advanced,
                 PageId::Feedback,
                 PageId::Extended,
+                PageId::Chart,
                 PageId::Data,
                 PageId::Planner,
                 PageId::Records,
@@ -629,6 +646,7 @@ mod tests {
                 PageId::Advanced,
                 PageId::Feedback,
                 PageId::Extended,
+                PageId::Chart,
                 PageId::Data,
                 PageId::Planner,
                 PageId::Records,
@@ -652,6 +670,7 @@ mod tests {
                 PageId::Advanced,
                 PageId::Feedback,
                 PageId::Extended,
+                PageId::Chart,
                 PageId::Data,
                 PageId::Planner,
                 PageId::Records,

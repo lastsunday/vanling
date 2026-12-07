@@ -1,6 +1,6 @@
 use super::*;
 use crate::services::LocalPage;
-use crate::shared::intent::InputIntent;
+use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::route::PageId;
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::foundation::theme;
@@ -128,9 +128,75 @@ fn focusing_drops_the_scroll_box_and_the_keyboard_drag_does_not_scroll() {
 fn every_control_is_drawn_once() {
     let page = ExtendedPage::default();
     let drawn: Vec<u16> = layout(&page).tags().map(|(tag, _)| tag).collect();
-    let mut expected: Vec<u16> = Action::ALL.iter().map(|action| action.tag()).collect();
-    expected.push(keypad::TAG);
+    let mut expected: Vec<u16> = Action::ALL
+        .iter()
+        .filter(|action| !matches!(action, Action::Combo0 | Action::Combo1 | Action::Combo2))
+        .map(|action| action.tag())
+        .collect();
+    let at = expected
+        .iter()
+        .position(|tag| *tag == Action::Range.tag())
+        .expect("the range follows the pad");
+    expected.insert(at, keypad::TAG);
     assert_eq!(drawn, expected);
+}
+
+#[test]
+fn opening_the_combobox_draws_its_rows() {
+    let mut page = ExtendedPage::default();
+    tap(&mut page, Action::ComboField.tag());
+    assert!(page.view.combo_open);
+    let drawn: Vec<u16> = layout(&page).tags().map(|(tag, _)| tag).collect();
+    for action in [Action::Combo0, Action::Combo1, Action::Combo2] {
+        assert!(drawn.contains(&action.tag()), "the row is a touch target");
+    }
+    tap(&mut page, Action::Combo1.tag());
+    assert_eq!(page.view.combo, Some(1));
+    assert!(!page.view.combo_open, "a pick closes the list");
+}
+
+#[test]
+fn the_password_reveals_and_the_code_tracks_its_cell() {
+    let mut page = ExtendedPage::default();
+    assert!(!page.view.reveal);
+    tap(&mut page, Action::Password.tag());
+    assert!(page.view.reveal);
+    tap(&mut page, Action::Otp2.tag());
+    assert_eq!(page.view.otp_focus, Some(2));
+}
+
+#[test]
+fn a_drag_moves_the_nearer_range_end() {
+    let mut page = ExtendedPage::default();
+    page.remeasure(&layout(&page));
+    let rect = layout(&page).rect(Action::Range.tag()).expect("a range");
+    page.handle_event(
+        GestureIntent::Slide {
+            id: 0,
+            tag: Action::Range.tag(),
+            dx: 0,
+            x: 5,
+            rect,
+        },
+        &DeviceState::default(),
+    );
+    let dragged = page.snapshot();
+    assert_eq!(dragged.range_low, 0, "the nearer end follows the point");
+    assert_eq!(dragged.range_high, 70, "the far end stays");
+
+    page.handle_event(
+        GestureIntent::Slide {
+            id: 0,
+            tag: Action::Range.tag(),
+            dx: 0,
+            x: u16::try_from(rect.w).unwrap_or(0),
+            rect,
+        },
+        &DeviceState::default(),
+    );
+    let dragged = page.snapshot();
+    assert!(dragged.range_high > 70, "the high end follows the point");
+    assert_eq!(dragged.range_low, 0, "the ends never cross");
 }
 
 #[test]

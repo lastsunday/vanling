@@ -93,19 +93,47 @@ impl FrameDamage {
         &self.rects[..usize::from(self.len)]
     }
 
-    /// Adds one rectangle. More than [`MAX_DAMAGE_RECTS`] degrades to the whole frame, which is
-    /// slower but never wrong.
+    /// Adds one rectangle, taking its union with every one it overlaps so the set stays
+    /// disjoint. A leaf draws once per window, and a translucent fill laid down twice would
+    /// come out stronger than one laid down once. More than [`MAX_DAMAGE_RECTS`] disjoint
+    /// rectangles degrade to the whole frame, which is slower but never wrong.
     pub fn add(&mut self, rect: DamageRect) {
         if self.full || rect.w == 0 || rect.h == 0 {
             return;
+        }
+        let mut merged = rect;
+        while let Some(index) =
+            (0..usize::from(self.len)).find(|&index| overlaps(self.rects[index], merged))
+        {
+            merged = union(merged, self.rects[index]);
+            let last = usize::from(self.len) - 1;
+            self.rects[index] = self.rects[last];
+            self.len -= 1;
         }
         let Some(slot) = self.rects.get_mut(usize::from(self.len)) else {
             *self = Self::FULL;
             return;
         };
-        *slot = rect;
+        *slot = merged;
         self.len += 1;
     }
+}
+
+/// Whether two rectangles share a pixel. Rects that only touch stay separate: a window each
+/// still draws every pixel once.
+fn overlaps(a: DamageRect, b: DamageRect) -> bool {
+    a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
+}
+
+fn union(a: DamageRect, b: DamageRect) -> DamageRect {
+    let x = a.x.min(b.x);
+    let y = a.y.min(b.y);
+    DamageRect::new(
+        x,
+        y,
+        a.right().max(b.right()) - x,
+        a.bottom().max(b.bottom()) - y,
+    )
 }
 
 impl Default for FrameDamage {
@@ -215,5 +243,61 @@ impl WiredSurface {
             Self::Screen(_) => SurfaceRole::Screen,
             Self::Lamp(_) => SurfaceRole::Lamp,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rect(x: u16, y: u16, w: u16, h: u16) -> DamageRect {
+        DamageRect::new(x, y, w, h)
+    }
+
+    #[test]
+    fn a_rectangle_that_lands_on_another_is_their_union() {
+        let mut damage = FrameDamage::NONE;
+        damage.add(rect(0, 0, 10, 10));
+        damage.add(rect(5, 5, 10, 10));
+        assert_eq!(damage.rects(), &[rect(0, 0, 15, 15)]);
+
+        damage.add(rect(0, 0, 15, 15));
+        assert_eq!(damage.rects(), &[rect(0, 0, 15, 15)]);
+    }
+
+    #[test]
+    fn rectangles_that_only_touch_stay_apart() {
+        let mut damage = FrameDamage::NONE;
+        damage.add(rect(0, 0, 10, 10));
+        damage.add(rect(10, 0, 10, 10));
+        damage.add(rect(0, 10, 10, 10));
+        assert_eq!(
+            damage.rects(),
+            &[rect(0, 0, 10, 10), rect(10, 0, 10, 10), rect(0, 10, 10, 10)]
+        );
+    }
+
+    #[test]
+    fn a_chain_of_overlaps_still_ends_disjoint() {
+        let mut damage = FrameDamage::NONE;
+        damage.add(rect(0, 0, 10, 10));
+        damage.add(rect(5, 5, 10, 10));
+        damage.add(rect(10, 10, 10, 10));
+        assert_eq!(
+            damage.rects(),
+            &[rect(0, 0, 20, 20)],
+            "the middle rect carries the chain into one union"
+        );
+    }
+
+    #[test]
+    fn more_disjoint_rectangles_than_slots_fall_back_to_the_whole_frame() {
+        let mut damage = FrameDamage::NONE;
+        for x in 0..MAX_DAMAGE_RECTS {
+            damage.add(rect(x as u16 * 10, 0, 10, 10));
+        }
+        assert!(!damage.is_full());
+        damage.add(rect(999, 999, 10, 10));
+        assert!(damage.is_full());
     }
 }

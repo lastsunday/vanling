@@ -11,8 +11,9 @@ use crate::shared::ui::interaction::input::{id, tap};
 use crate::shared::ui::interaction::target::Target;
 use crate::shared::ui::widgets::keyboard;
 use crate::shared::ui::widgets::{
-    calendar, candidates, carousel, chart, color_picker, dialog, dots, field, heatmap, keypad,
-    pager, picker, popup_menu, rating, reorderable_list, sheet, table, timeline, tree_view, wheel,
+    calendar, candidates, carousel, chart, color_picker, context_menu, dialog, dots, field,
+    heatmap, keypad, pager, picker, popup_menu, rating, reorderable_list, sheet, table, tables,
+    timeline, tree_view, wheel,
 };
 
 /// The intent this input asks for, or `None` when the frame offers nothing for it. A box that
@@ -42,6 +43,7 @@ fn resolver(role: u16) -> Option<Resolver> {
         role::TABLE => table::resolve,
         role::TIMELINE => timeline::resolve,
         role::TREE => tree_view::resolve,
+        role::TREE_ROW => tables::resolve_tree,
         role::CHART => chart::resolve,
         role::CALENDAR => calendar::resolve,
         role::RATING => rating::resolve,
@@ -55,6 +57,7 @@ fn resolver(role: u16) -> Option<Resolver> {
         role::POINT => color_picker::resolve,
         role::HANDLE => reorderable_list::resolve,
         role::MENU => popup_menu::resolve,
+        role::CONTEXT_MENU => context_menu::resolve,
         role::SHEET => sheet::resolve,
         role::DIALOG => dialog::resolve,
         role::PICKER_DATE | role::PICKER_TIME | role::PICKER_MONTH => picker::resolve,

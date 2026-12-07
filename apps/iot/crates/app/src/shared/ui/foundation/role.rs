@@ -42,3 +42,7 @@ pub const CAROUSEL: u16 = 21;
 pub const TEXT: u16 = 22;
 /// The pinyin candidate strip: `a` is the first visible cell, `b` the rail's count.
 pub const CANDIDATE: u16 = 23;
+/// A flat tree table: `a` is the row count. Unlike [`TREE`], the rows are table-height.
+pub const TREE_ROW: u16 = 24;
+/// A free-standing menu: `a` is the dismiss tag, `b` the row count.
+pub const CONTEXT_MENU: u16 = 25;

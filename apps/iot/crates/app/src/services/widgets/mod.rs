@@ -4,7 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::{Children, Each, Either, Row, Style};
+use iot_core::ui::{Children, Each, Either, Row, Style, Text};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, copy_intent};
@@ -19,9 +19,11 @@ use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::widgets::keyboard;
 use crate::shared::ui::widgets::keyboard::{FIELD_BYTES, Mode};
 use crate::shared::ui::widgets::{
-    Avatar, Badge, Button, CandidateStrip, Checkbox, Chip, IconButton, Indicator, ListTile,
-    Marquee, ProgressBar, Radio, Select, SelectionAction, SelectionBar, Slider, Spinner, Switch,
-    TextField, Tone, Tooltip, Variant, slider,
+    Avatar, Badge, Barcode, Blockquote, Button, ButtonGroup, CandidateStrip, Checkbox, Chip,
+    Collapse, Divider, Fab, Fade, Icon, IconButton, Indicator, Kbd, ListTile, Mark, Marquee,
+    ProgressBar, ProgressRing, QrCode, Radio, Ripple, Scale, Select, SelectionAction, SelectionBar,
+    Shimmer, Slider, Spinner, SplitButton, Stat, Switch, TextField, ToggleGroup, Tone, Tooltip,
+    Trend, Typewriter, Variant, slider,
 };
 
 use super::{LocalPage, Service};
@@ -33,6 +35,17 @@ const BUTTON: i16 = (CONTENT_W - 2 * GAP) / 3;
 const CHIP: i16 = CONTENT_W / 4;
 
 const _: () = assert!(CHIP == 76);
+
+/// A nine-module sample matrix: finder edges plus an even grid.
+const QR: [u8; 81] = [
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0, 0, 0, 0,
+    0, 0, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 1, 1,
+    0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+];
+
+const BARS: [u8; 24] = [
+    1, 0, 1, 1, 0, 1, 1, 1, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 0, 1,
+];
 
 const SEL_FILLED: u8 = 1 << 0;
 const SEL_OUTLINED: u8 = 1 << 1;
@@ -93,6 +106,14 @@ enum WidgetsAction {
     Icon,
     Tile,
     Marquee,
+    GroupCancel,
+    GroupOk,
+    SplitMain,
+    SplitMenu,
+    Fab,
+    Toggle0,
+    Toggle1,
+    Toggle2,
 }
 
 impl Tag for WidgetsAction {
@@ -113,6 +134,14 @@ impl Tag for WidgetsAction {
         Self::Icon,
         Self::Tile,
         Self::Marquee,
+        Self::GroupCancel,
+        Self::GroupOk,
+        Self::SplitMain,
+        Self::SplitMenu,
+        Self::Fab,
+        Self::Toggle0,
+        Self::Toggle1,
+        Self::Toggle2,
     ];
 
     fn tag(self) -> u16 {
@@ -136,6 +165,7 @@ impl Default for WidgetsBody {
         Self {
             view: WidgetsSnapshot {
                 marquee: true,
+                toggle: 0b001,
                 ..WidgetsSnapshot::default()
             },
             field: keyboard::Field::new(WidgetsAction::Field.tag()),
@@ -168,6 +198,14 @@ impl WidgetsBody {
             WidgetsAction::Icon => self.view.spinning = !self.view.spinning,
             WidgetsAction::Tile => self.view.tile = !self.view.tile,
             WidgetsAction::Marquee => self.view.marquee = !self.view.marquee,
+            WidgetsAction::GroupCancel => self.view.group = 1,
+            WidgetsAction::GroupOk => self.view.group = 2,
+            WidgetsAction::SplitMain => self.view.split ^= 1,
+            WidgetsAction::SplitMenu => self.view.split ^= 2,
+            WidgetsAction::Fab => self.view.fab = !self.view.fab,
+            WidgetsAction::Toggle0 => self.view.toggle ^= 1,
+            WidgetsAction::Toggle1 => self.view.toggle ^= 2,
+            WidgetsAction::Toggle2 => self.view.toggle ^= 4,
             // A slider's value comes from `Slide`, not from a tap on its box.
             WidgetsAction::Slider => {}
         }
@@ -282,6 +320,47 @@ impl LocalPage for WidgetsBody {
                                 },
                             ),
                         ),
+                        (
+                            Caption::new(t(Msg::CapButtonGroup)),
+                            Row::new(
+                                Style::new().gap(GAP).middle(),
+                                ButtonGroup::new((
+                                    Button::new(t(Msg::Cancel))
+                                        .width(BUTTON)
+                                        .tag(WidgetsAction::GroupCancel.tag())
+                                        .state(selected(w.group == 1)),
+                                    Button::new(t(Msg::Ok))
+                                        .width(BUTTON)
+                                        .tag(WidgetsAction::GroupOk.tag())
+                                        .state(selected(w.group == 2)),
+                                )),
+                            ),
+                            Caption::new(t(Msg::CapSplit)),
+                            Row::new(
+                                Style::new().gap(GAP).middle(),
+                                (
+                                    SplitButton::new(
+                                        t(if w.split & 1 != 0 {
+                                            Msg::Saved
+                                        } else {
+                                            Msg::Save
+                                        }),
+                                        WidgetsAction::SplitMain.tag(),
+                                        WidgetsAction::SplitMenu.tag(),
+                                    )
+                                    .width(110),
+                                    Text::new(
+                                        t(if w.split & 2 != 0 { Msg::On } else { Msg::Off }),
+                                        page::RUN,
+                                    ),
+                                ),
+                            ),
+                            Caption::new(t(Msg::CapFab)),
+                            Row::new(
+                                Style::new().gap(GAP).middle(),
+                                Fab::new(if w.fab { b"-" } else { b"+" }, WidgetsAction::Fab.tag()),
+                            ),
+                        ),
                         Section::new(t(Msg::SectionSelection)),
                         Row::new(
                             Style::new().gap(GAP).middle(),
@@ -299,25 +378,41 @@ impl LocalPage for WidgetsBody {
                                 Checkbox::new(w.check).tag(WidgetsAction::Check.tag()),
                             ),
                         ),
-                        Row::new(
-                            Style::new().gap(GAP).middle(),
-                            Each::new(
-                                RADIOS.into_iter().enumerate(),
-                                move |(index, action): (usize, WidgetsAction)| {
-                                    Radio::new(w.radio == index as u8).tag(action.tag())
-                                },
+                        (
+                            Row::new(
+                                Style::new().gap(GAP).middle(),
+                                Each::new(
+                                    RADIOS.into_iter().enumerate(),
+                                    move |(index, action): (usize, WidgetsAction)| {
+                                        Radio::new(w.radio == index as u8).tag(action.tag())
+                                    },
+                                ),
+                            ),
+                            Caption::new(t(Msg::CapToggleGroup)),
+                            ToggleGroup::new(
+                                [t(Msg::Filled), t(Msg::Outlined), t(Msg::Bare)],
+                                [
+                                    WidgetsAction::Toggle0.tag(),
+                                    WidgetsAction::Toggle1.tag(),
+                                    WidgetsAction::Toggle2.tag(),
+                                ],
+                                w.toggle,
                             ),
                         ),
                         Section::new(t(Msg::SectionInput)),
-                        Slider::new(w.slider)
-                            .width(CONTENT_W)
-                            .tag(WidgetsAction::Slider.tag())
-                            .state(interaction(
-                                WidgetsAction::Slider.tag(),
-                                State::NONE,
-                                w.pressed,
-                            )),
-                        ProgressBar::new(w.slider).width(CONTENT_W).percent(),
+                        (
+                            Slider::new(w.slider)
+                                .width(CONTENT_W)
+                                .tag(WidgetsAction::Slider.tag())
+                                .state(interaction(
+                                    WidgetsAction::Slider.tag(),
+                                    State::NONE,
+                                    w.pressed,
+                                )),
+                            ProgressBar::new(w.slider).width(CONTENT_W).percent(),
+                            Caption::new(t(Msg::CapRing)),
+                            ProgressRing::new(w.slider),
+                        ),
                         TextField::new(field_text(&w.text, lang))
                             .width(CONTENT_W)
                             .tag(WidgetsAction::Field.tag()),
@@ -347,6 +442,18 @@ impl LocalPage for WidgetsBody {
                             )
                         }),
                         Caption::new(t(Msg::DisplayNames)),
+                        Divider::new().width(CONTENT_W).label(b"more"),
+                        Row::new(
+                            Style::new().gap(GAP).middle(),
+                            (
+                                Kbd::new(b"Esc"),
+                                Kbd::new(b"Tab"),
+                                Icon::new(b"*"),
+                                Stat::new(b"42", b"load").trend(Trend::Up),
+                            ),
+                        ),
+                        Mark::new(b"highlight me").span(0, 9),
+                        Blockquote::new(b"Comment the why, not the what."),
                         Section::new(t(Msg::SectionRows)),
                         Tooltip::new(t(Msg::Tooltip)),
                         ListTile::new(t(Msg::Row))
@@ -362,6 +469,35 @@ impl LocalPage for WidgetsBody {
                             .height(page::TOUCH)
                             .offset(w.marquee_offset)
                             .tag(WidgetsAction::Marquee.tag()),
+                        (
+                            Caption::new(b"Codes"),
+                            Row::new(
+                                Style::new().gap(GAP).middle(),
+                                (
+                                    QrCode::new(&QR, 9).size(56),
+                                    Barcode::new(&BARS).size(150, 44),
+                                ),
+                            ),
+                            Caption::new(b"Motion"),
+                            Shimmer::new(w.slider).width(CONTENT_W),
+                            Typewriter::new(b"typing")
+                                .visible(usize::from(w.slider) / 20)
+                                .width(CONTENT_W),
+                            Row::new(
+                                Style::new().gap(GAP).middle(),
+                                (
+                                    Fade::new(b"faded", w.slider),
+                                    Ripple::new(w.slider),
+                                    Scale::new(w.slider, 72, 44, Button::new(b"scale")),
+                                ),
+                            ),
+                            Collapse::new(
+                                if w.switch { 100 } else { 0 },
+                                44,
+                                Typewriter::new(b"collapsed"),
+                            )
+                            .width(CONTENT_W),
+                        ),
                     ),
                 ),
             ),

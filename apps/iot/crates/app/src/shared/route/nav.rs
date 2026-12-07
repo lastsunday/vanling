@@ -196,6 +196,7 @@ mod tests {
             PageId::Extended,
             "then the extended bench"
         );
+        assert_eq!(nav.advance(bare), PageId::Chart, "then the chart bench");
         assert_eq!(nav.advance(bare), PageId::Data, "then the data bench");
         assert_eq!(nav.advance(bare), PageId::Planner, "then the planner bench");
         assert_eq!(nav.advance(bare), PageId::Records, "then the records bench");

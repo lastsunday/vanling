@@ -14,8 +14,9 @@ use crate::shared::snapshot::{AdvancedSnapshot, PageContext, PageSnapshot};
 use crate::shared::ui::foundation::tag::Tag;
 use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::widgets::{
-    Accordion, AppBar, Carousel, CarouselState, NavigationBar, PageIndicator, Pager, PagerCard,
-    PagerState, Segmented, Stepper, Switch, Tabs, carousel,
+    Accordion, AppBar, AvatarGroup, Breadcrumb, Carousel, CarouselState, NavigationBar,
+    PageIndicator, Pager, PagerCard, PagerState, Pagination, Segmented, Stepper, Switch, Tabs,
+    carousel,
 };
 
 use super::{LocalPage, Service};
@@ -27,6 +28,13 @@ const PAGER_H: i16 = 2 * page::TOUCH;
 const CAROUSEL_H: i16 = PAGER_H + carousel::PROGRESS_H;
 /// How long one card dwells before the carousel turns itself.
 const DWELL_MS: u16 = 2_000;
+
+const PAGE_LABELS: [&[u8]; 3] = [b"1", b"2", b"3"];
+const PAGE_TAGS: [u16; 3] = [
+    Action::Page0 as u16,
+    Action::Page1 as u16,
+    Action::Page2 as u16,
+];
 
 /// One control on the page. The discriminant is the tag the declaration draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +53,11 @@ enum Action {
     Seg2,
     Step,
     Auto,
+    PagePrev,
+    Page0,
+    Page1,
+    Page2,
+    PageNext,
 }
 
 impl Tag for Action {
@@ -62,6 +75,11 @@ impl Tag for Action {
         Self::Seg2,
         Self::Step,
         Self::Auto,
+        Self::PagePrev,
+        Self::Page0,
+        Self::Page1,
+        Self::Page2,
+        Self::PageNext,
     ];
 
     fn tag(self) -> u16 {
@@ -86,6 +104,7 @@ impl Default for AdvancedBody {
             view: AdvancedSnapshot {
                 tab: 1,
                 open: true,
+                page: 1,
                 ..AdvancedSnapshot::default()
             },
         }
@@ -120,6 +139,11 @@ impl AdvancedBody {
             Action::Seg2 => self.view.segment = 2,
             Action::Step => self.view.step = (self.view.step + 1) % 3,
             Action::Auto => self.carousel.toggle_autoplay(),
+            Action::PagePrev => self.view.page = self.view.page.saturating_sub(1),
+            Action::Page0 => self.view.page = 0,
+            Action::Page1 => self.view.page = 1,
+            Action::Page2 => self.view.page = 2,
+            Action::PageNext => self.view.page = (self.view.page + 1).min(2),
         }
     }
 }
@@ -154,9 +178,11 @@ impl LocalPage for AdvancedBody {
             t(Msg::AdvancedTitle),
             snapshot.pages.scroll.first(),
             (
-                Caption::new(t(Msg::CapAppBar)),
-                AppBar::new(t(Msg::Brand), t(if w.action { Msg::Off } else { Msg::On }))
-                    .tag(Action::App.tag()),
+                (
+                    Caption::new(t(Msg::CapAppBar)),
+                    AppBar::new(t(Msg::Brand), t(if w.action { Msg::Off } else { Msg::On }))
+                        .tag(Action::App.tag()),
+                ),
                 Caption::new(t(Msg::CapNav)),
                 NavigationBar::new(
                     [t(Msg::EnvTitle), t(Msg::AudioTitle), t(Msg::CameraTitle)],
@@ -197,6 +223,19 @@ impl LocalPage for AdvancedBody {
                     [Action::Seg0.tag(), Action::Seg1.tag(), Action::Seg2.tag()],
                     w.segment,
                 ),
+                Caption::new(t(Msg::CapBreadcrumb)),
+                Breadcrumb::new([&b"Home"[..], b"UI", b"Kit"], 2),
+                Caption::new(t(Msg::CapPagination)),
+                Pagination::new(
+                    w.page,
+                    3,
+                    Action::PagePrev.tag(),
+                    Action::PageNext.tag(),
+                    &PAGE_TAGS,
+                    &PAGE_LABELS,
+                ),
+                Caption::new(t(Msg::CapAvatarGroup)),
+                AvatarGroup::new([&b"A"[..], b"B", b"C", b"D"], 3),
                 Caption::new(t(Msg::CapStepper)),
                 Stepper::new([t(Msg::Name), t(Msg::Mail), t(Msg::Save)], w.step)
                     .tag(Action::Step.tag()),

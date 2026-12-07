@@ -238,13 +238,44 @@ A press on a focused value now places the caret at the nearest UTF-8 boundary (`
 
 Tests pin: a press with no run followed by a key inserting mid-value; a press in the middle of a run collapsing to the caret and inserting there after the lift returns the keys; a caret landing only on character boundaries around a hanzi; a wordless hold staying `Selecting` and its lift returning `Typing`; the cycle keeping the tail; a field press then drag selecting from the landing point; the 1 px caret at `FIELD_PAD + advance("ab")` on `Widgets`, plus `search_field::lead()` on the search box.
 
+## Round eleven: the four tiers of widgets
+
+- **One declaration holds only 10 painter slots**: `PAINTS = 10`, one per `paint` leaf, and going over trips the `debug_assert` in `declare.rs`. Filling `Data` with the polyline, area, sectors, waveform, spectrum, compass, signal, battery, level, clock, tree table and QR at once exhausted them. The new samples are spread across the galleries instead: `Data` keeps the row table / cascade / code block / grid, the charts and audio plots sit on `Extended`, the small meters and the polyline on `Feedback`, the motion and codes on `Widgets`, and every page stays ≤10.
+- **`shared/ui` may not reach for a page-layer constant**: `candidates.rs` had been taking `CONTENT_W` from `crate::shared::page`, while `the_ui_stays_below_frame_data` only allows `shared/ui` to depend down to `shared/ui/layout`. Moving the import to `shared::ui::layout::page::CONTENT_W` makes all 44 boundary tests pass.
+- **`QrCode` / `Barcode` only draw the bits**: there is no encoder; setup sharing waits for the generating side, and this layer only paints the modules / bit runs the caller supplies into its box.
+- **`Markdown` is a line-level subset**: headings / lists / quotes / fenced code / paragraphs, reusing `Text` / `Blockquote` / `CodeBlock`, with no inline parsing.
+- **Motion carries a single frame of state**: `Shimmer` / `Typewriter` / `Collapse` / `Slide` / `Fade` / `Scale` / `Ripple` read only the page's `percent` / `dx` / `visible` and never run their own clock; `tick` stays with the page. Page transitions and `Hero` need renderer-level opacity and translation, so they remain in the optional table.
+- **`Grid` takes homogeneous children only**: the closure builds one type from each label, so the declaration layer never holds a heterogeneous `Widget` list.
+
+Tests pin: 41 new component tests (chart normalisation and empty samples, code-surface module bounds, the tree table's `row_at` skipping the header, both ends and the midpoint of each motion, every Markdown line kind, and the bounds of the group / pagination / OTP / password / range slider); the 305 `services::` page tests and the golden table all pass.
+
+## Round twelve: the chart page and the gallery regroup
+
+- **Charts have their own page**: `PageId::Chart` and the `chart` route take `ALL` to 21 pages. `Chart` holds the bars / dial / ring / sparkline / line / area / sectors / waveform / spectrum / legend / compass / signal / battery / level / clock in three sections: charts, audio and meters. Bars and the dial share the page's pick (a bar turns the dial too), the line and the area each keep their own column (`role::CHART` + `selected`), and the rest stay read-only.
+- **Like sits with like**: `Widgets` gains the button group / split button / floating action / toggle group and the progress ring; `Extended` takes every input (range, password, OTP, multiline, combobox); `Advanced` keeps navigation and composition with a working page strip (previous / page / next); `Data` keeps the tables, cascade, code block, Markdown and overlays; `Feedback` keeps notices only, with `AudioLevel` / `Clock` moved to the chart page.
+- **`PAINTS` 10 → 16 and `MAX_TAGS` 24 → 32**: the chart page paints more than ten leaves in one screen, and the 24 live controls on `Widgets` plus the 24 menu buttons already sat on the old cap. `MAX_NODES` stays 128: the regrouped `Widgets` page holds 126 boxes, and moving the duplicate Markdown back to `Data` kept the room (160 was tried and reverted).
+- **The overlay and the tree table own their hit boxes**: `ContextMenu` used to resolve through `MENU` and fall into the pop-up menu, so its card was not its own target. `role::CONTEXT_MENU = 25` stands the card at the snapshot anchor under the press, and the scrim closes a tap outside. The tree table was one tag for the whole box; `role::TREE_ROW = 24` runs `tables::resolve_tree`, so a row and the header are separate.
+- **Golden**: two new `Chart` rows; `Widgets` / `Data` were recomputed for their first screens, while the other pages changed only below the fold and kept their fingerprints.
+
+Tests pin: 316 `services::` tests (chart 5, data 20, extended 16, widgets 33, advanced 16, feedback 9) and 923 host tests with 0 failed; the page table, order and route-lap tests follow the 21 pages.
+
+## Round thirteen: a picked row hides its words in its own wash
+
+- **What it looked like**: on `Data`, picking the second or fourth row (0-based 1 and 3) of `Table` / `DataTable` turned the whole row into a grey band and the words disappeared; on `TreeTable` the names stayed but the right-hand values vanished the same way.
+- **The draw order was not the cause**: all three tables lay `theme.selection` down first and write on top. `FrameDamage`'s doc says "disjoint", but `add()` only appended; `Data` has four closed overlay leaves that are still full-panel `UNKNOWN_PAINT` paints, so any moved frame recorded a full-panel damage each. A selection's diff frame measured `(10,47,306,128) + (10,191,306,37) + (0,0,320,228) ×3`, and `Canvas::for_windows` runs every mark once per intersecting rectangle: white `selection` (`0x30` alpha) composited four times ≈ `0x8C71`, exactly the `muted` of a 0-based odd row (`0x8C51`).
+- **The fix**: `FrameDamage::add` now takes the union with every rectangle it meets until the set is disjoint, and only more than seven disjoint rectangles fall back to `FULL`. Opaque ink was always idempotent; only a translucent fill or a `set_color(None)` invert is layered. The wash is back to one composite (`0x3186`), `muted` words read again, and the same overdraw disappears on every other page.
+- **The 64-bit mask it uncovered**: `draw_all`'s `covered` kept cover nodes in a `u64` while a tree holds up to 128 nodes; `u64::MAX << (index + 1)` panicked at index 63 in debug and had its shift truncated in release. It is now `u128` with `checked_shl`, an out-of-range shift meaning no later node. The golden table paints full frames and keeps its pixels.
+
+Tests pin: `FrameDamage::add`'s overlap / duplicate / chain merges, touching-but-not-overlapping staying apart, and more than seven rectangles falling back to `FULL`; and a new host regression, "a diff repaint is byte-for-byte the full paint", run for every row of `Table` / `DataTable` / `TreeTable` (it fails without the merge).
+
 ## Current measurements
 
 | Item | Result |
 | --- | --- |
-| host tests | `cargo test -p iot-core` 592 + 10 doc; `cargo test -p iot-app --lib --no-default-features --features host` 864, 0 failed |
-| tool tests | `cargo test -p iot-tool`: 62 passed (`module_boundaries` 44, `pinyin` 4) |
-| golden images | All 40 rows unchanged this round (the default snapshot has no selection bar) |
-| images | round ten: S3 2,147,776 / 6,291,456 B (34.14%); C6 1,944,224 / 6,291,456 B (30.90%) |
-| S3 main stack | round ten serial `main stack 84152 B`, `stack peak 24984 B of 84152 B`; second core `core 1 peak 3008 B of 12288 B` |
-| flashing | round ten: one write each to S3 (watchdog reset) and C6 (hard reset), both print `this boot is healthy` |
+| host tests | `cargo test -p iot-core` 596 + 10 `aec_erle`; `cargo test -p iot-app --lib --no-default-features --features host` 924, 0 failed |
+| pixel regression | a `diff` repaint equals the `full` paint for every row of the three `Data` tables (new in round thirteen) |
+| tool tests | `cargo test -p iot-tool --tests`: 62 passed (`module_boundaries` 44, `pinyin` 4) |
+| golden images | round twelve: two new `Chart` rows; `Widgets` / `Data` recomputed for their first screens; the rest unchanged |
+| images | round twelve: S3 2,264,800 / 6,291,456 B (36.00%); C6 2,035,584 / 6,291,456 B (32.35%) |
+| S3 main stack | round twelve `main stack 83960 B` (span 83,960, floor 57,344, slack 26,616); Menu / `Chart` peak 26,392, `Widgets` peak 30,072; second core `core 1 peak 3008 B of 12288 B` |
+| flashing | round twelve: one write each to S3 (watchdog reset) and C6 (hard reset), both print `this boot is healthy` |

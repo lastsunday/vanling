@@ -22,7 +22,7 @@ use iot_core::drivers::input::{ButtonEvent, GestureEvent, InputEvent, SwipeDirec
 use iot_core::drivers::motion::{MotionCapabilities, MotionSample};
 use iot_core::light::{Rgb, rgb565};
 use iot_core::ui::panel::{PANEL_COLUMNS, PANEL_ROWS};
-use iot_core::ui::{Canvas, Screen, ThemeId};
+use iot_core::ui::{Canvas, FramePrint, Screen, Source, ThemeId};
 
 const WIDTH: usize = PANEL_COLUMNS;
 const HEIGHT: usize = PANEL_ROWS;
@@ -85,6 +85,49 @@ pub(crate) fn render_snapshot(snapshot: &FrameSnapshot, debug: bool) -> Vec<u8> 
     frame
 }
 
+/// A full frame with `debug` off, then the same buffer patched for `after` the way the painter
+/// does it: the diff's damage names the pixels, the canvas clears and redraws them.
+fn diff_snapshot(before: &FrameSnapshot, after: &FrameSnapshot) -> Vec<u8> {
+    let mut frame = vec![0u8; WIDTH * HEIGHT * 2];
+    let ground = descriptor(after.page).ground().unwrap_or_else(|| {
+        crate::shared::ui::foundation::theme::Theme::of(after.theme)
+            .ground
+            .rgb888()
+    });
+    let packed = rgb565(ground).to_be_bytes();
+    for pixel in frame.chunks_exact_mut(2) {
+        pixel.copy_from_slice(&packed);
+    }
+    {
+        let canvas = Canvas::new(&mut frame, WIDTH, HEIGHT, Some(ground));
+        let mut panel = Panel::new(
+            canvas,
+            Screen {
+                instance: 0,
+                fps: 60,
+                debug: false,
+                spl_offset_db: 100,
+                probe: None,
+                theme: after.theme,
+            },
+        );
+        let view = descriptor(after.page).view();
+        let mut print = FramePrint::new();
+        panel.view_measured(before, view, &mut print, Source::Full);
+        let mut next = FramePrint::new();
+        panel.view_measured(
+            after,
+            view,
+            &mut next,
+            Source::Diff {
+                prev: Some(&print),
+                moved: true,
+            },
+        );
+    }
+    frame
+}
+
 /// A full-frame FNV-1a, used only by the golden table: the sampling fingerprint the camera
 /// page compares frames with is deliberately sparse and would miss small changes.
 fn fingerprint(frame: &[u8]) -> u32 {
@@ -96,7 +139,7 @@ fn fingerprint(frame: &[u8]) -> u32 {
 }
 
 /// One line per page and debug state. Regenerate with `PAGE_GOLDEN_UPDATE=1`.
-const GOLDEN: [(&str, bool, u32); 40] = [
+const GOLDEN: [(&str, bool, u32); 42] = [
     ("menu", false, 0x69a9837b),
     ("menu", true, 0xd423472b),
     ("input", false, 0xc18e7dc5),
@@ -117,16 +160,18 @@ const GOLDEN: [(&str, bool, u32); 40] = [
     ("env", true, 0xa877747d),
     ("text", false, 0x7848dd63),
     ("text", true, 0x0e302513),
-    ("widgets", false, 0xc6e7efc9),
-    ("widgets", true, 0x7747ed79),
+    ("widgets", false, 0x5eef3f64),
+    ("widgets", true, 0x1b91d114),
     ("advanced", false, 0x6867be9e),
     ("advanced", true, 0xfd77ca4e),
     ("feedback", false, 0xa13d4c28),
     ("feedback", true, 0x154895d8),
     ("extended", false, 0x50494d9d),
     ("extended", true, 0x6fb1854d),
-    ("data", false, 0xee65232a),
-    ("data", true, 0x8f0f9ada),
+    ("chart", false, 0xb08ae5e7),
+    ("chart", true, 0xd7cddf97),
+    ("data", false, 0xa82ef058),
+    ("data", true, 0xd019c608),
     ("planner", false, 0x0b089198),
     ("planner", true, 0x95ef9548),
     ("records", false, 0x2b7daa09),
@@ -165,6 +210,33 @@ fn every_page_draws_the_picture_the_golden_table_expects() {
 }
 
 #[test]
+fn a_diff_repaint_leaves_the_frame_a_full_paint_would() {
+    let base = page_snapshot(PageId::Data);
+    let mut cases = Vec::new();
+    for row in 0..4u8 {
+        let mut pages = base.pages;
+        pages.data.table = Some(row);
+        cases.push(pages);
+        let mut pages = base.pages;
+        pages.data.data = Some(row);
+        cases.push(pages);
+    }
+    for row in 0..3u8 {
+        let mut pages = base.pages;
+        pages.data.tree = Some(row);
+        cases.push(pages);
+    }
+    for pages in cases {
+        let after = FrameSnapshot { pages, ..base };
+        assert_eq!(
+            diff_snapshot(&base, &after),
+            render_snapshot(&after, false),
+            "a picked table row paints the same pixels in a patch as on a fresh frame"
+        );
+    }
+}
+
+#[test]
 fn a_theme_switch_reaches_the_pixels() {
     for page in PageId::ALL {
         // Input prints nothing on a release build; Camera and Network keep their own black
@@ -199,6 +271,7 @@ fn a_language_switch_reaches_the_pixels() {
         PageId::Advanced,
         PageId::Feedback,
         PageId::Extended,
+        PageId::Chart,
         PageId::Data,
         PageId::Planner,
         PageId::Records,

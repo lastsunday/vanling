@@ -49,6 +49,11 @@ fn every_control_is_drawn_once() {
         Action::Seg0.tag(),
         Action::Seg1.tag(),
         Action::Seg2.tag(),
+        Action::PagePrev.tag(),
+        Action::Page0.tag(),
+        Action::Page1.tag(),
+        Action::Page2.tag(),
+        Action::PageNext.tag(),
         Action::Step.tag(),
     ]
     .to_vec();
@@ -70,6 +75,21 @@ fn a_tap_changes_the_control_it_lands_on() {
     assert!(!page.view.open);
     tap(&mut page, Action::App);
     assert!(page.view.action);
+}
+
+#[test]
+fn the_page_strip_turns_its_pages_and_stops_at_the_ends() {
+    let mut page = AdvancedPage::default();
+    assert_eq!(page.view.page, 1);
+    tap(&mut page, Action::PageNext);
+    tap(&mut page, Action::PageNext);
+    assert_eq!(page.view.page, 2, "the last page is the end");
+    tap(&mut page, Action::Page0);
+    assert_eq!(page.view.page, 0);
+    tap(&mut page, Action::PagePrev);
+    assert_eq!(page.view.page, 0, "the first page is the end");
+    tap(&mut page, Action::Page1);
+    assert_eq!(page.view.page, 1);
 }
 
 #[test]

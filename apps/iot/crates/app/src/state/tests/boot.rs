@@ -104,6 +104,7 @@ fn the_boot_page_joins_the_cycle_it_was_asked_for() {
         PageId::Advanced,
         PageId::Feedback,
         PageId::Extended,
+        PageId::Chart,
         PageId::Data,
         PageId::Planner,
         PageId::Records,

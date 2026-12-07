@@ -60,6 +60,23 @@ fn center_on(page: &mut WidgetsPage, tag: u16) {
     }
 }
 
+/// Parks the box so `tag`'s bottom edge sits on the viewport floor; a neighbourhood above it
+/// stays visible even when the gap is wider than a centred control would leave.
+fn park_bottom(page: &mut WidgetsPage, tag: u16) {
+    let area = page.scroll.areas()[0];
+    let rect = layout(page).rect(tag).expect("the control was laid out");
+    let target = i32::from(area.offset) + rect.bottom() - area.rect.bottom();
+    page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
+}
+
+/// Parks the box so `tag` sits in the middle of the viewport.
+fn park_center(page: &mut WidgetsPage, tag: u16) {
+    let area = page.scroll.areas()[0];
+    let rect = layout(page).rect(tag).expect("the control was laid out");
+    let target = i32::from(area.offset) + rect.y + rect.h / 2 - (area.rect.y + area.rect.h / 2);
+    page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
+}
+
 /// Brings a control into the viewport, then taps it where the gallery now draws it.
 fn tap_tag(page: &mut WidgetsPage, tag: u16) {
     center_on(page, tag);
@@ -97,8 +114,14 @@ fn a_tap_right_after_a_slide_reaches_the_control_it_lands_on() {
     let mut page = WidgetsPage::default();
     let mut continuity = TouchContinuity::new();
     let mut gestures = TouchGestures::new();
+    park_bottom(&mut page, WidgetsAction::Slider.tag());
     let slider = layout(&page).rect(WidgetsAction::Slider.tag()).unwrap();
     let chip = layout(&page).rect(WidgetsAction::ChipB.tag()).unwrap();
+    let area = page.scroll.areas()[0].rect;
+    assert!(
+        area.contains(chip.x + chip.w / 2, chip.y + chip.h / 2),
+        "the chip is on screen beside the slider"
+    );
     let point = |x: u16, y: u16| RawPoint::new(x, y, RawPoint::NO_ID);
     let y = (slider.y + slider.h / 2) as u16;
     let start = (slider.x + 20) as u16;
@@ -156,12 +179,31 @@ fn the_whole_page_fits_one_declaration() {
 #[test]
 fn every_action_is_drawn_once() {
     let page = WidgetsPage::default();
-    let drawn: Vec<u16> = layout(&page).tags().map(|(tag, _)| tag).collect();
-    let expected: Vec<u16> = WidgetsAction::ALL
+    let mut drawn: Vec<u16> = layout(&page).tags().map(|(tag, _)| tag).collect();
+    let mut expected: Vec<u16> = WidgetsAction::ALL
         .iter()
         .map(|action| action.tag())
         .collect();
+    drawn.sort_unstable();
+    expected.sort_unstable();
     assert_eq!(drawn, expected);
+}
+
+#[test]
+fn the_composed_controls_keep_their_own_state() {
+    let mut page = WidgetsPage::default();
+    tap_tag(&mut page, WidgetsAction::GroupOk.tag());
+    assert_eq!(page.view.group, 2);
+    tap_tag(&mut page, WidgetsAction::SplitMain.tag());
+    assert_eq!(page.view.split & 1, 1);
+    tap_tag(&mut page, WidgetsAction::SplitMenu.tag());
+    assert_eq!(page.view.split & 2, 2);
+    tap_tag(&mut page, WidgetsAction::Fab.tag());
+    assert!(page.view.fab);
+
+    let before = page.view.toggle;
+    tap_tag(&mut page, WidgetsAction::Toggle1.tag());
+    assert_eq!(page.view.toggle, before ^ 0b010);
 }
 
 #[test]
@@ -537,6 +579,7 @@ fn a_slider_lets_go_of_the_finger_when_it_lifts() {
 #[test]
 fn a_hold_that_never_became_a_swipe_also_lets_go() {
     let mut page = WidgetsPage::default();
+    park_center(&mut page, WidgetsAction::Switch.tag());
     let rect = layout(&page).rect(WidgetsAction::Switch.tag()).unwrap();
     let (x, y) = ((rect.x + rect.w / 2) as u16, (rect.y + rect.h / 2) as u16);
     send(&mut page, op(GestureEvent::Press { id: 0, x, y }));
