@@ -163,6 +163,6 @@ impl FrameSnapshot {
     /// Whether the shown page has motion of its own to advance, which keeps the loop awake
     /// between snapshots.
     pub fn animating(&self) -> bool {
-        self.pages.animating(self.page) || (self.page == PageId::Http && self.http.pending)
+        self.pages.animating(self.page) || (self.page == PageId::Http && self.http.is_running())
     }
 }

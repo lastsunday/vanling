@@ -59,7 +59,7 @@ pub async fn run_loop(
                     bus.ready_to_receive(),
                     capture.ready(),
                     scan.ready(),
-                    http.report.ready(),
+                    http.ready(),
                 )
                 .await;
                 pacing.reanchor(Instant::now());

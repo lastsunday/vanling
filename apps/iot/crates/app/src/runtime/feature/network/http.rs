@@ -1,9 +1,10 @@
-//! The HTTP client the link's stack carries: one request at a time, plain HTTP only. The
+//! The HTTP client the link's stack carries: one connection per lane, plain HTTP only. The
 //! request vocabulary is `iot_core::drivers::http`; this file is where `reqwless` lives.
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+use embassy_futures::join::join_array;
 use embassy_net::Stack;
 use embassy_net::dns::DnsSocket;
 use embassy_net::tcp::client::{TcpClient, TcpClientState};
@@ -13,46 +14,62 @@ use reqwless::Error as WireError;
 use reqwless::client::HttpClient;
 use reqwless::request::{Method as WireMethod, RequestBuilder};
 
-use crate::runtime::workers::Network;
-use crate::runtime::workers::run;
+use crate::runtime::workers::http_lane::{LaneSession, run_lane};
+use crate::runtime::workers::{HttpLane, Network};
+use crate::shared::model::HTTP_LANES;
 
 /// Header and body share this buffer: the answer cannot grow past it.
 const RESPONSE_BYTES: usize = 1536;
 
-/// One request, connection and answer included.
-const TIMEOUT: Duration = Duration::from_secs(15);
+/// One request, connection and answer included. Four lanes make two waves at worst, so a
+/// check-all gives up in about twice this.
+const TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The link's own sockets: one request at a time, so one connection is enough.
-const CONNECTIONS: usize = 1;
 const TX_BYTES: usize = 1024;
 const RX_BYTES: usize = 1024;
 
-/// Serves the page's requests on the link's stack until the link ends.
+/// Serves the page's requests on the link's stack: one lane per request that may be in flight,
+/// each opening its connection when a page first asks it for one.
 pub(super) async fn serve(stack: Stack<'static>, network: &'static Network) -> ! {
-    let state: &'static TcpClientState<CONNECTIONS, TX_BYTES, RX_BYTES> =
-        Box::leak(Box::new(TcpClientState::new()));
-    let mut client = EspHttp {
-        tcp: TcpClient::new(stack, state),
-        dns: DnsSocket::new(stack),
-    };
-    let body: &'static mut [u8] = Box::leak(Box::new([0u8; RESPONSE_BYTES]));
-    run(
-        &network.http.commands,
-        &network.http.report,
-        &mut client,
-        &mut *body,
+    let lanes: [_; HTTP_LANES] =
+        core::array::from_fn(|index| lane(stack, &network.http.lanes[index]));
+    join_array(lanes).await;
+    unreachable!("a lane loops until the link ends")
+}
+
+async fn lane(stack: Stack<'static>, handle: &'static HttpLane) {
+    run_lane(
+        &handle.commands,
+        &handle.report,
+        || Transport::open(stack),
         || stack.config_v4().is_some(),
     )
     .await
 }
 
 /// The link's transport, as the request layer sees it.
-struct EspHttp {
-    tcp: TcpClient<'static, CONNECTIONS, TX_BYTES, RX_BYTES>,
+struct Transport {
+    tcp: TcpClient<'static, 1, TX_BYTES, RX_BYTES>,
     dns: DnsSocket<'static>,
 }
 
-impl Client for EspHttp {
+impl Transport {
+    /// One connection slot and one answer buffer, leaked once per lane. The first command opens
+    /// them, so a part with no page never pays for four sockets it never uses.
+    fn open(stack: Stack<'static>) -> LaneSession<Self> {
+        let state: &'static TcpClientState<1, TX_BYTES, RX_BYTES> =
+            Box::leak(Box::new(TcpClientState::new()));
+        LaneSession {
+            client: Self {
+                tcp: TcpClient::new(stack, state),
+                dns: DnsSocket::new(stack),
+            },
+            body: alloc::vec![0u8; RESPONSE_BYTES].into_boxed_slice(),
+        }
+    }
+}
+
+impl Client for Transport {
     async fn execute<'a>(
         &'a mut self,
         request: &'a Request,
@@ -64,7 +81,7 @@ impl Client for EspHttp {
     }
 }
 
-impl EspHttp {
+impl Transport {
     async fn request<'a>(
         &'a mut self,
         request: &'a Request,

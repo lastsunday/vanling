@@ -3,6 +3,7 @@
 
 use core::cell::Cell;
 use core::future::Future;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -15,12 +16,16 @@ use embassy_sync::signal::Signal;
 /// site.
 pub struct Inbox<T, const DEPTH: usize> {
     ring: Channel<CriticalSectionRawMutex, T, DEPTH>,
+    /// What [`Inbox::publish`] gave up: the intent ring counts its refusals, and a worker's
+    /// queue must not lose a command more quietly than that.
+    evicted: AtomicU32,
 }
 
 impl<T: Send, const DEPTH: usize> Inbox<T, DEPTH> {
     pub(crate) const fn new() -> Self {
         Self {
             ring: Channel::new(),
+            evicted: AtomicU32::new(0),
         }
     }
 
@@ -31,8 +36,14 @@ impl<T: Send, const DEPTH: usize> Inbox<T, DEPTH> {
     pub fn publish(&self, message: T) {
         if let Err(TrySendError::Full(message)) = self.ring.try_send(message) {
             let _ = self.ring.try_receive();
+            self.evicted.fetch_add(1, Ordering::Relaxed);
             let _ = self.ring.try_send(message);
         }
+    }
+
+    /// How many entries [`Self::publish`] gave up since boot.
+    pub fn evicted(&self) -> u32 {
+        self.evicted.load(Ordering::Relaxed)
     }
 
     /// Waits for room: what arrives is not given up for a later message. The phone's join goes
@@ -183,6 +194,11 @@ mod tests {
             "and the rest kept their order"
         );
         assert_eq!(inbox.try_receive(), None, "the ring is empty");
+        assert_eq!(
+            inbox.evicted(),
+            1,
+            "the entry the ring gave up is counted, not lost quietly"
+        );
     }
 
     #[test]

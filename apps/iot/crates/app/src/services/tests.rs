@@ -183,8 +183,8 @@ const GOLDEN: [(&str, bool, u32); 44] = [
     ("scroll", true, 0xa086bc4a),
     ("lighting", false, 0xcd06f3f0),
     ("lighting", true, 0xe2738ba0),
-    ("http", false, 0x2111658e),
-    ("http", true, 0x32d48b3e),
+    ("http", false, 0x58159c18),
+    ("http", true, 0x28629dc8),
 ];
 
 #[test]

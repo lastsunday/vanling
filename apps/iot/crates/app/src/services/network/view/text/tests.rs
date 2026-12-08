@@ -105,7 +105,7 @@ fn a_table_row_drops_the_badge_prefix_and_a_run_counts_its_rows() {
         ),
         b"ERR TIME 1.2s"
     );
-    assert_eq!(format_progress(1, 5, &mut buf), b"2/5");
+    assert_eq!(format_batch(1, 5, &mut buf), b"OK 1/5");
 }
 
 #[test]

@@ -10,7 +10,7 @@ use iot_core::ui::text::{fit, write_u16};
 use iot_core::ui::{Canvas, Children, Color, Either, Rect, Row, Screen, Style};
 
 use crate::services::network::view::text::{
-    HTTP_BYTES, format_http, format_http_row, format_progress,
+    HTTP_BYTES, format_batch, format_http, format_http_row,
 };
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, HttpIntent};
@@ -23,7 +23,7 @@ use crate::shared::ui::foundation::theme::{ButtonKind, Theme};
 use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::widgets::keyboard::{self, Field};
 use crate::shared::ui::widgets::{Button, Combobox, Paint, TextField, spinner};
-use crate::state::env::{DEFAULT_HTTP_URL, http_url};
+use crate::state::env::http_url;
 
 use crate::services::{LocalPage, ScrollPage, Service};
 
@@ -96,19 +96,21 @@ pub struct HttpBody {
     field: Field<URL_BYTES>,
     open: bool,
     invalid: bool,
-    phase: u8,
+    spinner: u8,
     spin_ms: u16,
 }
 
 impl Default for HttpBody {
     fn default() -> Self {
         let mut field = Field::new(Action::Field.tag());
-        field.set(http_url().unwrap_or(DEFAULT_HTTP_URL).as_bytes());
+        if let Some(url) = http_url() {
+            field.set(url.as_bytes());
+        }
         Self {
             field,
             open: false,
             invalid: false,
-            phase: 0,
+            spinner: 0,
             spin_ms: 0,
         }
     }
@@ -127,12 +129,8 @@ impl HttpBody {
     }
 
     fn get(&mut self, state: &DeviceState) -> Option<BusinessIntent> {
-        if state.http.pending {
-            return state
-                .http
-                .batch
-                .is_none()
-                .then_some(BusinessIntent::Http(HttpIntent::Stop));
+        if state.http.is_running() {
+            return (!state.http.is_batch()).then_some(BusinessIntent::Http(HttpIntent::Stop));
         }
         let url = self.field_url();
         self.invalid = url.is_none();
@@ -140,11 +138,10 @@ impl HttpBody {
     }
 
     fn check(&self, state: &DeviceState) -> Option<BusinessIntent> {
-        if state.http.pending {
+        if state.http.is_running() {
             return state
                 .http
-                .batch
-                .is_some()
+                .is_batch()
                 .then_some(BusinessIntent::Http(HttpIntent::Stop));
         }
         (!state.http.candidates[GATEWAY_ROW].is_empty())
@@ -152,7 +149,7 @@ impl HttpBody {
     }
 
     fn add(&mut self, state: &DeviceState) -> Option<BusinessIntent> {
-        if state.http.pending {
+        if state.http.is_running() {
             return None;
         }
         let Some(url) = self.field_url() else {
@@ -165,7 +162,7 @@ impl HttpBody {
     }
 
     fn delete(&mut self, state: &DeviceState) -> Option<BusinessIntent> {
-        if state.http.pending {
+        if state.http.is_running() {
             return None;
         }
         let url = self.field_url()?;
@@ -183,7 +180,7 @@ impl HttpBody {
             focused: self.field.focused(),
             open: self.open,
             invalid: self.invalid,
-            phase: self.phase,
+            spinner: self.spinner,
         }
     }
 }
@@ -251,7 +248,7 @@ impl LocalPage for HttpBody {
         self.spin_ms += step_ms;
         if self.spin_ms >= SPIN_MS {
             self.spin_ms -= SPIN_MS;
-            self.phase = self.phase.wrapping_add(1);
+            self.spinner = self.spinner.wrapping_add(1);
         }
     }
 
@@ -261,7 +258,8 @@ impl LocalPage for HttpBody {
         let t = move |msg: Msg| msg.bytes(lang);
         let w = &snapshot.pages.http_page;
         let http = snapshot.http;
-        let pending = http.pending;
+        let running = http.is_running();
+        let batch = http.is_batch();
         let selected = http.row_of(w.text.as_bytes());
         let query: &[u8] = match selected {
             Some(row) => snapshot.http.candidates[usize::from(row)].as_bytes(),
@@ -276,30 +274,29 @@ impl LocalPage for HttpBody {
                 snapshot.http.candidates[index].as_bytes()
             }
         });
-        let get_label = if pending && http.batch.is_none() {
+        let get_label = if running && !batch {
             t(Msg::ControlStop)
-        } else if pending {
+        } else if running {
             t(Msg::Loading)
         } else {
             t(Msg::ControlGet)
         };
-        let check_label = if http.batch.is_some() {
+        let check_label = if batch {
             t(Msg::ControlStop)
         } else {
             t(Msg::ControlCheck)
         };
-        let add_state = State::NONE.then(State::DISABLED, pending);
-        let get_state = State::NONE.then(State::DISABLED, pending && http.batch.is_some());
+        let empty = w.text.as_bytes().is_empty();
+        let add_state = State::NONE.then(State::DISABLED, running || empty);
+        let get_state =
+            State::NONE.then(State::DISABLED, (running && batch) || (empty && !running));
         let gateway_missing = http.candidates[GATEWAY_ROW].is_empty();
-        let check_state = State::NONE.then(
-            State::DISABLED,
-            gateway_missing || (pending && http.batch.is_none()),
-        );
+        let check_state = State::NONE.then(State::DISABLED, gateway_missing || (running && !batch));
         let del_ready = selected.is_some_and(|row| {
             usize::from(row) != GATEWAY_ROW && !http.candidates[usize::from(row)].is_empty()
         });
-        let del_state = State::NONE.then(State::DISABLED, pending || !del_ready);
-        let phase = w.phase;
+        let del_state = State::NONE.then(State::DISABLED, running || !del_ready);
+        let frame = w.spinner;
         let invalid = w.invalid;
         Body(Either::new(
             !w.focused,
@@ -344,13 +341,13 @@ impl LocalPage for HttpBody {
                         Paint::new(
                             Style::new().width(CONTENT_W).height(LINE as i16),
                             move |canvas, rect, screen| {
-                                draw_result(canvas, rect, screen, http, phase, invalid, lang);
+                                draw_result(canvas, rect, screen, http, frame, invalid, lang);
                             },
                         ),
                         Paint::new(
                             Style::new().width(CONTENT_W).height(TABLE_H),
                             move |canvas, rect, screen| {
-                                draw_table(canvas, rect, screen, http, phase);
+                                draw_table(canvas, rect, screen, http, frame);
                             },
                         ),
                     ),
@@ -375,7 +372,7 @@ fn draw_result(
     rect: Rect,
     screen: Screen,
     http: HttpState,
-    phase: u8,
+    frame: u8,
     invalid: bool,
     lang: Lang,
 ) {
@@ -383,11 +380,11 @@ fn draw_result(
     let x = rect.x.max(0) as usize;
     let y = rect.y.max(0) as usize;
     let mut text = [0u8; HTTP_BYTES];
-    if http.pending {
+    if http.is_running() {
         canvas.set_color(Some(theme.accent));
-        canvas.draw_text(spinner::frame(phase), x, y);
-        let label = match http.batch {
-            Some(batch) => format_progress(batch.next, batch.total, &mut text),
+        canvas.draw_text(spinner::frame(frame), x, y);
+        let label = match http.batch_result() {
+            Some(tally) => format_batch(tally.answered, tally.total, &mut text),
             None => Msg::Loading.bytes(lang),
         };
         canvas.draw_text(label, x + 2 * GLYPH, y);
@@ -398,14 +395,25 @@ fn draw_result(
             x,
             y,
         );
-    } else if let Some(tested) = http.last {
-        canvas.set_color(Some(report_color(tested.report, theme)));
-        canvas.draw_text(format_http(tested.report, Some(tested.ms), &mut text), x, y);
+    } else if let Some(tally) = http.batch_result() {
+        canvas.set_color(Some(if tally.answered == tally.total {
+            theme.success
+        } else {
+            theme.danger
+        }));
+        canvas.draw_text(format_batch(tally.answered, tally.total, &mut text), x, y);
+    } else if let Some(answer) = http.last {
+        canvas.set_color(Some(report_color(answer.outcome, theme)));
+        canvas.draw_text(
+            format_http(answer.outcome, Some(answer.ms), &mut text),
+            x,
+            y,
+        );
     }
     canvas.set_color(None);
 }
 
-fn draw_table(canvas: &mut Canvas<'_>, rect: Rect, screen: Screen, http: HttpState, phase: u8) {
+fn draw_table(canvas: &mut Canvas<'_>, rect: Rect, screen: Screen, http: HttpState, frame: u8) {
     let theme = Theme::of(screen.theme);
     let x = rect.x.max(0) as usize;
     let top = rect.y.max(0) as usize;
@@ -431,12 +439,12 @@ fn draw_table(canvas: &mut Canvas<'_>, rect: Rect, screen: Screen, http: HttpSta
 
         let status: &[u8];
         let color: Color;
-        if http.pending && http.inflight == Some(row as u8) {
-            status = spinner::frame(phase);
+        if http.row_in_flight(row as u8) {
+            status = spinner::frame(frame);
             color = theme.accent;
-        } else if let Some(tested) = http.results[row] {
-            status = format_http_row(tested.report, Some(tested.ms), &mut status_buf);
-            color = report_color(tested.report, theme);
+        } else if let Some(answer) = http.results[row] {
+            status = format_http_row(answer.outcome, Some(answer.ms), &mut status_buf);
+            color = report_color(answer.outcome, theme);
         } else {
             status = b"-";
             color = theme.muted;

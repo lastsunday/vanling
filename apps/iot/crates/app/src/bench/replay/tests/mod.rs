@@ -217,10 +217,7 @@ fn the_walk_asks_before_it_leaves_forgets_and_looks_around() {
             }
         }
         for command in asked {
-            // An HTTP tap asks the transport, not the model, so the walk ignores it.
-            let Command::Network(command) = command else {
-                continue;
-            };
+            let Command::Network(command) = command;
             match command {
                 NetworkCommand::Leave => {
                     leaves += 1;

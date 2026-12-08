@@ -5,15 +5,12 @@ use core::any::TypeId;
 
 use iot_core::drivers::network::NetworkCommand;
 
-use super::HttpCommand;
-
-/// The outbound half of an applied intent: everything the model cannot do itself.
+/// The outbound half of an applied intent: everything the model cannot do itself. HTTP is not
+/// here: its requests follow from the rows a run still wants, so the coordinator derives them.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Command {
     /// The network worker has a command waiting.
     Network(NetworkCommand),
-    /// The HTTP worker has a request waiting.
-    Http(HttpCommand),
 }
 
 impl Command {
@@ -22,7 +19,6 @@ impl Command {
     pub(crate) fn type_id(&self) -> TypeId {
         match self {
             Self::Network(_) => TypeId::of::<NetworkCommand>(),
-            Self::Http(_) => TypeId::of::<HttpCommand>(),
         }
     }
 }
@@ -30,17 +26,12 @@ impl Command {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iot_core::drivers::http::Url;
 
     #[test]
     fn the_key_is_the_payload_type() {
         assert_eq!(
             Command::Network(NetworkCommand::Leave).type_id(),
             TypeId::of::<NetworkCommand>()
-        );
-        assert_eq!(
-            Command::Http(HttpCommand::Get { url: Url::empty() }).type_id(),
-            TypeId::of::<HttpCommand>()
         );
     }
 }

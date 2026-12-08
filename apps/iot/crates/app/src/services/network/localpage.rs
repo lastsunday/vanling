@@ -56,7 +56,7 @@ impl LocalPage for NetworkService {
         let draft = snapshot.pages.network;
         let aps = snapshot.aps;
         let mac = snapshot.mac;
-        let http = snapshot.http.last.map(|tested| tested.report);
+        let http = snapshot.http.last.map(|answer| answer.outcome);
         let lang = snapshot.lang;
         let bottom = if draft.keyboard {
             CONTENT_BOTTOM

@@ -18,6 +18,7 @@ use iot_core::drivers::network::{Ipv4, LinkStatus, SetupHost, Ssid, Station};
 use crate::NetworkWorker;
 use crate::runtime::feature::input::IntentBus;
 use crate::runtime::workers::{Network, NetworkInbox, PageWatch, Scan};
+use crate::shared::model::HTTP_LANES;
 
 mod http;
 mod link;
@@ -30,8 +31,8 @@ mod watch;
 
 pub(crate) use watch::discard_setup;
 
-/// The link's own stack: DHCP, DNS, and the one TCP socket the HTTP client opens.
-const SOCKETS: usize = 3;
+/// The link's own stack: DHCP, DNS, and one TCP socket per HTTP lane.
+const SOCKETS: usize = 2 + HTTP_LANES;
 
 /// The setup stack: DHCP, DNS, the UDP listener, and the page's TCP sockets.
 const SETUP_SOCKETS: usize = 3 + provision::PAGE_SOCKETS;

@@ -190,9 +190,10 @@ fn write_elapsed(elapsed: Option<u32>, buf: &mut [u8], at: usize) -> usize {
     text.len() + 1
 }
 
-/// A run's position, as `next/total`.
-pub fn format_progress(next: u8, total: u8, buf: &mut [u8]) -> &[u8] {
-    let mut n = write_u16(u16::from(next) + 1, buf, 0);
+/// A check-all's tally, as `OK answered/total`.
+pub fn format_batch(answered: u8, total: u8, buf: &mut [u8; HTTP_BYTES]) -> &[u8] {
+    buf[..3].copy_from_slice(b"OK ");
+    let mut n = write_u16(u16::from(answered), buf, 3);
     buf[n] = b'/';
     n = write_u16(u16::from(total), buf, n + 1);
     &buf[..n]

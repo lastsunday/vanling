@@ -50,7 +50,8 @@ pub use self::effects::Effects;
 pub use self::health::Health;
 
 pub use self::http::{
-    Batch, FetchReport, GATEWAY_ROW, HTTP_CANDIDATES, HttpCommand, HttpState, Tested,
+    Answer, Dispatch, FetchReport, GATEWAY_ROW, HTTP_CANDIDATES, HTTP_LANES, HttpCommand,
+    HttpState, Report, Tally,
 };
 
 pub use self::time::{MAX_YEAR, MIN_YEAR, MonthDay, TimeOfDay, days_in_month, first_weekday};

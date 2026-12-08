@@ -4,9 +4,8 @@
 
 use super::DeviceManager;
 use crate::shared::intent::{BusinessIntent, InputIntent, Intent, LinkIntent};
-use crate::shared::model::{Command, Effects, FetchReport};
+use crate::shared::model::{Command, Dispatch, Effects, Report};
 use iot_core::drivers::audio::AudioSample;
-use iot_core::drivers::http::Url;
 use iot_core::drivers::input::InputEvent;
 use iot_core::drivers::input::clicks;
 use iot_core::drivers::network::{ApList, Ipv4};
@@ -85,15 +84,19 @@ impl DeviceManager {
         let _ = self.apply_business(BusinessIntent::Link(LinkIntent::Scan));
     }
 
-    /// An HTTP request landed: the record keeps the report in its row, and a run answers
-    /// the address to send next.
-    pub fn apply_http(&mut self, report: FetchReport, now_ms: u32) -> Option<Url> {
-        self.state.http.land(report, now_ms)
+    /// An HTTP request landed: the record keeps the report in its row and frees the lane.
+    pub fn apply_http(&mut self, lane: u8, report: Report) {
+        self.state.http.land(lane, report);
     }
 
-    /// The frame a request began in, so its report can say how long it took.
-    pub fn mark_http_started(&mut self, now_ms: u32) {
-        self.state.http.mark_started(now_ms);
+    /// The next request this frame may start.
+    pub fn next_http(&mut self) -> Option<Dispatch> {
+        self.state.http.dispatch()
+    }
+
+    /// Whether a stop is waiting to be broadcast to every lane.
+    pub fn take_http_cancel(&mut self) -> bool {
+        self.state.http.take_cancel()
     }
 
     /// DHCP answered: the gateway takes the first candidate row.

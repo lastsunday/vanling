@@ -2,8 +2,8 @@
 title = "Architecture"
 weight = 10
 [extra]
-source_file_hash = "133972f97170c33e33241c9c6b2af11b4c093974"
-translated_at = "2026-12-07T15:05:51Z"
+source_file_hash = "4eb93bac221be62e3a20c65934252f462bce4543"
+translated_at = "2026-12-08T15:19:35Z"
 +++
 
 # Architecture
@@ -110,10 +110,10 @@ A page is where the device is, not a picture on a screen: `Route.needs` asks onl
 | `runtime/` | the tasks beside the model: the coordinator, the feature workers under `feature/`, and the `workers/` handles they share |
 | `runtime/system.rs` | the `System` contract: `tick` takes the manager and the clock, `intent` reads the state its intent already wrote; a worker handle is held by the system |
 | `runtime/coordinator/{mod,pacing}.rs`, `coordinator/systems/*.rs` | the coordinator `run_loop`: four steps per frame (process intents, system sweep, present, wait); `pacing.rs` holds the frame clock and the next deadline |
-| `runtime/workers/{mod,inbox,input,playback,network}.rs` | the whole coordinator ↔ worker vocabulary; `mod.rs` holds only the re-exports, and every handle's one home is `Runtime` in `runtime/mod.rs`; the network command vocabulary lives in `shared/model/network.rs` |
+| `runtime/workers/{mod,inbox,input,playback,network,http,http_lane}.rs` | the whole coordinator ↔ worker vocabulary; `http_lane` is the request loop the `wifi`/test build compiles; `mod.rs` holds only the re-exports, and every handle's one home is `Runtime` in `runtime/mod.rs`; the network command vocabulary lives in `shared/model/network.rs` |
 | `runtime/feature/{mod,input}.rs` | the feature workers; `mod.rs` is the one `wifi` gate. Input worker: polling and demand scheduling; the board installs `PassThrough` and reports contacts, while `TouchGestures` from `shared/ui/interaction/recognize.rs` is boxed once by the worker and folds them into Tap/Drag/Swipe |
 | `runtime/feature/playback/{mod,sounds/}` | playback worker and sound catalogue; state→command lives in `coordinator/systems/playback.rs` |
-| `runtime/feature/network/{mod,link,setup,provision,scan,store,watch}.rs` | `#[cfg(feature = "wifi")]`: the network worker — stack, link, panel-side setup, AP services, scan, credentials |
+| `runtime/feature/network/{mod,link,setup,provision,scan,store,watch,http}.rs` | `#[cfg(feature = "wifi")]`: the network worker — stack, link, panel-side setup, AP services, scan, credentials |
 | `assets/` | the setup side's own bytes: the `vanling-` AP prefix and the setup portal HTML/SVG (the protocol stays in `core`) |
 | `bench/{probe,replay}/`, `bin/` | bench-only drivers and entries: `probe/` is reached only by `bin/*-probe.rs`; `replay/` is the panel replay and the tap script that types text into the key grid (`point.rs` holds only the landing coordinates), reached only by `main.rs` through `bench::run` under the `panel-bench` feature, and compiled by the host tests. The product entry and the frame loop do not know `bench`; the `IOT_PANEL_BENCH` flag and the build-credential choice live in `state::env` |
 

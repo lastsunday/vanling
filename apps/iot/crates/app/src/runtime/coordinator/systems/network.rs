@@ -19,6 +19,7 @@ pub(crate) struct NetworkSystem {
     page: PageId,
     front: Option<SetupHost>,
     lamp: Option<LightState>,
+    seen: u32,
 }
 
 impl NetworkSystem {
@@ -28,12 +29,21 @@ impl NetworkSystem {
             page: state.page(),
             front: state.network.link.mode.host(),
             lamp: state.link_notice(),
+            seen: network.commands.evicted(),
         }
     }
 
     /// Runs once per frame: the page goes out, and the page it changed to, the setup host and
     /// the lamp say so once.
     fn observe(&mut self, state: &DeviceState) {
+        let evicted = self.network.commands.evicted();
+        if evicted != self.seen {
+            log::warn!(
+                "[WIFI] the worker was behind: {} command(s) gave up",
+                evicted - self.seen
+            );
+            self.seen = evicted;
+        }
         let page = state.page();
         self.network.page.publish(page);
         if page != self.page {

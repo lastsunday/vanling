@@ -417,7 +417,7 @@ pub struct ExtendedSnapshot {
     pub text: Text<FIELD_BYTES>,
 }
 
-/// What the HTTP test page publishes: its draft, the dropdown, and the spinner phase. The
+/// What the HTTP test page publishes: its draft, the dropdown, and the spinner's frame. The
 /// rows and their results live in [`FrameSnapshot::http`](super::FrameSnapshot).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct HttpSnapshot {
@@ -425,7 +425,7 @@ pub struct HttpSnapshot {
     pub focused: bool,
     pub open: bool,
     pub invalid: bool,
-    pub phase: u8,
+    pub spinner: u8,
 }
 
 /// What the Chart page publishes: the bar and line columns the finger picked, and the dial.

@@ -48,13 +48,9 @@ pub fn build_wifi_credentials() -> Option<(&'static str, &'static str)> {
     Some((ssid, password))
 }
 
-/// What a request fetches when the build names nothing: the dev machine's own page.
-#[cfg(any(feature = "localpage", test))]
-pub(crate) const DEFAULT_HTTP_URL: &str = "http://127.0.0.1:3000/";
-
 /// The URL a test starts from. Plain HTTP only: the client speaks no TLS this generation, so a
 /// build that names anything else has no request to make.
-#[cfg(any(feature = "localpage", test))]
+#[cfg(feature = "localpage")]
 pub(crate) fn http_url() -> Option<&'static str> {
     let url = http_url_from_env(option_env!("IOT_HTTP_URL"));
     if option_env!("IOT_HTTP_URL").is_some() && url.is_none() {
@@ -67,7 +63,7 @@ pub(crate) fn http_url() -> Option<&'static str> {
 const fn http_url_from_env(url: Option<&str>) -> Option<&str> {
     match url {
         Some(url) => plain_http(url),
-        None => Some(DEFAULT_HTTP_URL),
+        None => None,
     }
 }
 
@@ -299,23 +295,23 @@ mod tests {
     }
 
     #[test]
-    fn an_unnamed_build_fetches_the_dev_machine() {
-        assert_eq!(http_url_from_env(None), Some("http://127.0.0.1:3000/"));
+    fn an_unnamed_build_starts_with_an_empty_field() {
+        assert_eq!(http_url_from_env(None), None);
     }
 
     #[test]
     fn only_a_plain_http_url_survives() {
         assert_eq!(
-            http_url_from_env(Some(" http://example.com/x ")),
-            Some("http://example.com/x"),
+            http_url_from_env(Some(" http://example.test/x ")),
+            Some("http://example.test/x"),
             "stray whitespace is not part of the URL"
         );
         assert_eq!(
-            http_url_from_env(Some("HTTP://example.com/")),
-            Some("HTTP://example.com/"),
+            http_url_from_env(Some("HTTP://example.test/")),
+            Some("HTTP://example.test/"),
             "the scheme is matched without case"
         );
-        for name in ["https://example.com/", "example.com/", "http://", "  "] {
+        for name in ["https://example.test/", "example.test/", "http://", "  "] {
             assert_eq!(http_url_from_env(Some(name)), None, "{name:?}");
         }
     }
