@@ -38,6 +38,7 @@ impl Seen {
 pub(super) fn state(light: LightState) -> DeviceState {
     DeviceState {
         lights: [light; MAX_LIGHTS],
+        http: crate::shared::model::HttpState::seeded(),
         ..DeviceState::default()
     }
 }

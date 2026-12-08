@@ -342,6 +342,7 @@ where
             Either::First(address) => address,
             Either::Second(()) => None,
         };
+        watch.note_gateway(stack_gateway(stack));
         station.note_address(address);
         report(watch, station, saved.as_deref());
         if address.is_none() {
@@ -394,6 +395,7 @@ where
                 Either::First(()) => {}
             }
             let address = stack_address(stack);
+            watch.note_gateway(stack_gateway(stack));
             station.note_address(address);
             let status = station.status();
             report(watch, station, saved.as_deref());
@@ -439,6 +441,13 @@ fn stack_address(stack: &Stack<'_>) -> Option<Ipv4> {
     stack
         .config_v4()
         .map(|config| Ipv4::from_octets(config.address.address().octets()))
+}
+
+fn stack_gateway(stack: &Stack<'_>) -> Option<Ipv4> {
+    stack
+        .config_v4()
+        .and_then(|config| config.gateway)
+        .map(|gateway| Ipv4::from_octets(gateway.octets()))
 }
 
 pub(super) async fn wait_for_address(stack: &Stack<'_>) -> Option<Ipv4> {

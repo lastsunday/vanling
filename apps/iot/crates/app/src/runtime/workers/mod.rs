@@ -4,11 +4,15 @@
 //! [`crate::runtime::Runtime`]. Reports go back as intents; `wifi` only decides whether they
 //! are ever answered.
 
+mod http;
 mod inbox;
 mod input;
 mod network;
 mod playback;
 
+pub use self::http::Http;
+#[cfg(feature = "wifi")]
+pub(crate) use self::http::run;
 pub use self::inbox::{Inbox, Retained};
 pub use self::input::{CaptureWindow, Input, SharedDemand};
 pub(crate) use self::network::COMMAND_SLOTS;

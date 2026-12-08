@@ -667,11 +667,13 @@ fn every_state_the_page_can_reach_keeps_its_invariants() {
             // state, so the sweep carries it out here.
             let mut outcomes = alloc::vec![next];
             if let Some(command) = command {
-                let Command::Network(command) = command;
-                let mut answered = outcomes[0].clone();
-                carry_out(&mut answered, command.clone());
-                outcomes.push(answered);
-                asked.push(command);
+                // An HTTP tap asks the transport, not the model, so it leaves one state.
+                if let Command::Network(command) = command {
+                    let mut answered = outcomes[0].clone();
+                    carry_out(&mut answered, command.clone());
+                    outcomes.push(answered);
+                    asked.push(command);
+                }
             }
             for next in outcomes {
                 let state = next.state();

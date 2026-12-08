@@ -12,6 +12,7 @@ pub const CLIP_BYTES: usize = 192;
 
 use crate::shared::i18n::Lang;
 use crate::shared::ui::foundation::tag::Tag;
+use iot_core::drivers::http::Url;
 use iot_core::drivers::input::{ClickPattern, GestureEvent, InputEvent, SwipeDirection};
 use iot_core::drivers::network::{AccessPoint, LinkStatus, Ssid};
 use iot_core::ui::{Rect, ThemeId};
@@ -75,6 +76,8 @@ pub enum BusinessIntent {
     Link(LinkIntent),
     /// What a finger asks of the network record: the draft, the list, the box.
     Network(NetworkIntent),
+    /// What the HTTP test page asks the worker to fetch.
+    Http(HttpIntent),
     Audio(AudioIntent),
     Playback(PlaybackAction),
     /// What a finger asks of the Menu's button grid.
@@ -118,6 +121,21 @@ pub enum NetworkIntent {
     ScanNow,
     SetOpenAccessPoint(bool),
     Dismiss,
+}
+
+/// What the HTTP test page asks the worker to fetch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HttpIntent {
+    /// Fetch this URL once.
+    Get(Url),
+    /// Keep this URL as a candidate.
+    Add(Url),
+    /// Drop this URL from the candidates.
+    Remove(Url),
+    /// Request every candidate in order.
+    CheckAll,
+    /// Stop the run after the request in flight.
+    Stop,
 }
 
 /// What the radio reports, and nothing the page decides.

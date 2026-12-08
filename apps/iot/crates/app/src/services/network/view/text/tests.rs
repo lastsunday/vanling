@@ -3,11 +3,12 @@ use crate::services::network::shape::DIALOG_ANSWER_W;
 use iot_core::provision::SETUP_PASS_LEN;
 use iot_core::ui::font::Metrics;
 
-const KINDS: [ControlKind; 10] = [
+const KINDS: [ControlKind; 11] = [
     ControlKind::Cancel,
     ControlKind::Scan,
     ControlKind::Wait,
     ControlKind::Leave,
+    ControlKind::Test,
     ControlKind::Forget,
     ControlKind::Keep,
     ControlKind::AccessPoint,
@@ -47,6 +48,74 @@ fn a_controls_word_names_what_it_does() {
     assert_eq!(control_label(ControlKind::Panel, Lang::En), b"PANEL");
     assert_eq!(control_label(ControlKind::Pass, Lang::En), b"PASS");
     assert_eq!(control_label(ControlKind::NoPass, Lang::En), b"NO PASS");
+    assert_eq!(control_label(ControlKind::Test, Lang::En), b"TEST");
+}
+
+#[test]
+fn the_http_badge_names_the_status_or_the_reason() {
+    let mut buf = [0u8; HTTP_BYTES];
+    assert_eq!(
+        format_http(
+            FetchReport::Done {
+                status: 200,
+                bytes: 1256
+            },
+            None,
+            &mut buf
+        ),
+        b"HTTP 200 1256B"
+    );
+    assert_eq!(
+        format_http(FetchReport::Failed(HttpError::Connect), None, &mut buf),
+        b"HTTP ERR CONN"
+    );
+    assert_eq!(
+        format_http(FetchReport::Failed(HttpError::NoLink), None, &mut buf),
+        b"HTTP ERR LINK"
+    );
+    assert_eq!(
+        format_http(
+            FetchReport::Failed(HttpError::Cancelled),
+            Some(15_000),
+            &mut buf
+        ),
+        b"HTTP ERR STOP 15.0s"
+    );
+}
+
+#[test]
+fn a_table_row_drops_the_badge_prefix_and_a_run_counts_its_rows() {
+    let mut buf = [0u8; HTTP_BYTES];
+    assert_eq!(
+        format_http_row(
+            FetchReport::Done {
+                status: 301,
+                bytes: 42
+            },
+            Some(85),
+            &mut buf
+        ),
+        b"301 42B 85ms"
+    );
+    assert_eq!(
+        format_http_row(
+            FetchReport::Failed(HttpError::Timeout),
+            Some(1_234),
+            &mut buf
+        ),
+        b"ERR TIME 1.2s"
+    );
+    assert_eq!(format_progress(1, 5, &mut buf), b"2/5");
+}
+
+#[test]
+fn elapsed_switches_to_tenths_at_one_second() {
+    let mut buf = [0u8; 8];
+    assert_eq!(format_elapsed(0, &mut buf), b"0ms");
+    assert_eq!(format_elapsed(999, &mut buf), b"999ms");
+    assert_eq!(format_elapsed(1_000, &mut buf), b"1.0s");
+    assert_eq!(format_elapsed(15_000, &mut buf), b"15.0s");
+    assert_eq!(format_elapsed(59_950, &mut buf), b"60.0s");
 }
 
 #[test]

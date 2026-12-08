@@ -8,24 +8,26 @@ mod pacing;
 mod systems;
 
 use crate::state::DeviceManager;
-use embassy_futures::select::select3;
+use embassy_futures::select::select4;
 use embassy_time::{Instant, Timer};
 
 use crate::render::RenderSet;
 use crate::runtime::feature::input::IntentBus;
-use crate::runtime::workers::{CaptureWindow, Scan};
+use crate::runtime::workers::{CaptureWindow, Http, Scan};
 use iot_core::boot::Readiness;
 
 use self::pacing::{FramePacer, Wait};
 pub(crate) use self::systems::{
-    CaptureSystem, DemandSystem, GovernorSystem, NetworkSystem, NoticeSystem, PageSystem,
-    PlaybackSystem, Schedule,
+    CaptureSystem, DemandSystem, GovernorSystem, HttpSystem, NetworkSystem, NoticeSystem,
+    PageSystem, PlaybackSystem, Schedule,
 };
 
+#[allow(clippy::too_many_arguments)]
 pub async fn run_loop(
     bus: &'static IntentBus,
     capture: &'static CaptureWindow,
     scan: &'static Scan,
+    http: &'static Http,
     readiness: &'static Readiness,
     mut renderers: RenderSet,
     manager: &mut DeviceManager,
@@ -53,7 +55,13 @@ pub async fn run_loop(
         match pacing.end_frame(active, Instant::now()) {
             Wait::Until(deadline) => Timer::at(deadline).await,
             Wait::Park => {
-                select3(bus.ready_to_receive(), capture.ready(), scan.ready()).await;
+                select4(
+                    bus.ready_to_receive(),
+                    capture.ready(),
+                    scan.ready(),
+                    http.report.ready(),
+                )
+                .await;
                 pacing.reanchor(Instant::now());
             }
         }

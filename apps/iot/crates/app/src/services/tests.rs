@@ -12,7 +12,7 @@ use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{
     BusinessIntent, InputIntent, LightAction, MenuIntent, NavigationIntent, SettingsIntent,
 };
-use crate::shared::model::DeviceState;
+use crate::shared::model::{DeviceState, HttpState};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::surface::Panel;
@@ -49,6 +49,7 @@ fn page_snapshot(page: PageId) -> FrameSnapshot {
     FrameSnapshot {
         page,
         backed,
+        http: HttpState::seeded(),
         pages: Services::default().snapshot(page),
         ..FrameSnapshot::default()
     }
@@ -139,9 +140,9 @@ fn fingerprint(frame: &[u8]) -> u32 {
 }
 
 /// One line per page and debug state. Regenerate with `PAGE_GOLDEN_UPDATE=1`.
-const GOLDEN: [(&str, bool, u32); 42] = [
-    ("menu", false, 0x69a9837b),
-    ("menu", true, 0xd423472b),
+const GOLDEN: [(&str, bool, u32); 44] = [
+    ("menu", false, 0xcd560afb),
+    ("menu", true, 0xacbbe8ab),
     ("input", false, 0xc18e7dc5),
     ("input", true, 0x94de64e7),
     ("attitude", false, 0xc615c1af),
@@ -182,6 +183,8 @@ const GOLDEN: [(&str, bool, u32); 42] = [
     ("scroll", true, 0xa086bc4a),
     ("lighting", false, 0xcd06f3f0),
     ("lighting", true, 0xe2738ba0),
+    ("http", false, 0x2111658e),
+    ("http", true, 0x32d48b3e),
 ];
 
 #[test]

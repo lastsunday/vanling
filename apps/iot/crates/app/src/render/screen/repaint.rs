@@ -347,7 +347,8 @@ mod tests {
                 | PageId::Records
                 | PageId::List
                 | PageId::Scroll
-                | PageId::Lighting => assert!(
+                | PageId::Lighting
+                | PageId::Http => assert!(
                     step < REPAINT_FLOOR_MS,
                     "{page:?} must keep up with a drag, not the idle floor"
                 ),

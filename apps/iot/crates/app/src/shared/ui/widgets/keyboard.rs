@@ -71,7 +71,7 @@ impl<const N: usize> Keyboard<N> {
     }
 }
 
-impl Widget for Keyboard<FIELD_BYTES> {
+impl<const N: usize> Widget for Keyboard<N> {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
         let mut style = Style::new()
             .height(H)
@@ -379,6 +379,15 @@ impl<const N: usize> Text<N> {
         self.grab = None;
         self.caret_bar = false;
         self.end();
+    }
+
+    /// Replaces the whole draft with `bytes`, cut to what fits, caret at the end.
+    pub fn set(&mut self, bytes: &[u8]) {
+        self.clear();
+        let take = bytes.len().min(N);
+        self.octets[..take].copy_from_slice(&bytes[..take]);
+        self.len = take as u8;
+        self.cursor = take as u8;
     }
 
     /// Where the caret sits, as a byte offset into [`Self::as_bytes`].
@@ -777,6 +786,11 @@ impl<const N: usize> Field<N> {
         self.focused
     }
 
+    /// Replaces the draft wholesale, for a field a dropdown fills.
+    pub fn set(&mut self, bytes: &[u8]) {
+        self.text.set(bytes);
+    }
+
     pub const fn text(&self) -> Text<N> {
         self.text
     }
@@ -971,7 +985,7 @@ pub fn key_centre(rect: Rect, cell: usize) -> (u16, u16) {
 }
 
 /// Draws the grid the hit test reads. Every cell is one key.
-pub fn draw(canvas: &mut Canvas<'_>, rect: Rect, text: Text<FIELD_BYTES>, theme: &Theme) {
+pub fn draw<const N: usize>(canvas: &mut Canvas<'_>, rect: Rect, text: Text<N>, theme: &Theme) {
     let width = key_width(rect);
     let cycling = text.cycling();
     let ime_face = text.script_face();

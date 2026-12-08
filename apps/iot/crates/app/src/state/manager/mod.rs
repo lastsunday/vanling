@@ -5,7 +5,9 @@ use alloc::vec::Vec;
 
 use crate::services::Services;
 use crate::shared::i18n::Lang;
-use crate::shared::model::{Backed, DeviceState, MAX_LIGHTS, PlaybackState, SurfaceRole};
+use crate::shared::model::{
+    Backed, DeviceState, HttpState, MAX_LIGHTS, PlaybackState, SurfaceRole,
+};
 use crate::shared::route::{Navigator, PageId};
 use iot_core::demand::{DemandKey, EffectiveDemand, Override};
 use iot_core::ui::ThemeId;
@@ -62,12 +64,17 @@ impl DeviceManager {
         };
         let mut nav = Navigator::new(DeviceState::landed_on(boot_page, backed, screen));
         nav.push(PageId::Splash, backed);
+        #[cfg(any(feature = "localpage", test))]
+        let http = HttpState::seeded();
+        #[cfg(not(any(feature = "localpage", test)))]
+        let http = HttpState::default();
         let state = DeviceState {
             backed,
             nav,
             surface_roles: boot.surface_roles,
             lang: boot.lang,
             theme: boot.theme,
+            http,
             ..DeviceState::default()
         };
         let mut services = Services::default();

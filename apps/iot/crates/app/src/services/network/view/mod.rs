@@ -3,7 +3,7 @@
 pub(super) mod content;
 pub(super) mod header;
 pub(super) mod overlay;
-pub(super) mod text;
+pub(crate) mod text;
 
 use crate::services::network::controller as page_controls;
 use crate::services::network::shape;

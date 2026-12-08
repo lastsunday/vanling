@@ -11,7 +11,7 @@ mod localpage;
 #[cfg(feature = "localpage")]
 pub mod shape;
 #[cfg(feature = "localpage")]
-mod view;
+pub(crate) mod view;
 
 use crate::shared::intent::BusinessIntent;
 #[cfg(feature = "localpage")]

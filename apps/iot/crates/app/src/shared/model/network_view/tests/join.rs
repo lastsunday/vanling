@@ -418,7 +418,7 @@ fn the_row_a_link_was_left_from_opens_a_new_draft() {
         "the link kept the row and dropped the draft"
     );
 
-    tap_strip(&mut manager);
+    tap_strip_left(&mut manager);
     tap_answer(&mut manager, shape::DialogChoice::Act);
     manager.apply_business(BusinessIntent::Link(LinkIntent::Status(
         LinkStatus::default(),

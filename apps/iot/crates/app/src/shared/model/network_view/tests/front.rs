@@ -25,7 +25,7 @@ fn the_stores_marks_ride_the_snapshot_the_panel_draws_from() {
 fn the_strip_trades_a_link_for_setup_mode_and_closes_it_again() {
     let mut manager = on_network_page();
     link_up(&mut manager, b"neighbour");
-    tap_strip(&mut manager);
+    tap_strip_left(&mut manager);
     assert_eq!(
         tap_answer(&mut manager, shape::DialogChoice::Act),
         Some(Command::Network(NetworkCommand::Leave)),

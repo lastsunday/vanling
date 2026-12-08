@@ -5,7 +5,7 @@ use alloc::boxed::Box;
 use core::cell::Cell;
 
 use crate::shared::intent::{BusinessIntent, Intent, LinkIntent, NetworkIntent};
-use embassy_futures::join::join;
+use embassy_futures::join::join3;
 use embassy_net::driver::{Driver, HardwareAddress};
 use embassy_net::{Config, StackResources};
 use embassy_time::Instant;
@@ -13,12 +13,13 @@ use iot_bsp_esp::components::credentials::CredentialStore;
 use iot_bsp_esp::components::wifi::EspStation;
 use iot_core::boot::Readiness;
 use iot_core::drivers::credentials::{FlashRegion, Store};
-use iot_core::drivers::network::{LinkStatus, SetupHost, Ssid, Station};
+use iot_core::drivers::network::{Ipv4, LinkStatus, SetupHost, Ssid, Station};
 
 use crate::NetworkWorker;
 use crate::runtime::feature::input::IntentBus;
 use crate::runtime::workers::{Network, NetworkInbox, PageWatch, Scan};
 
+mod http;
 mod link;
 mod provision;
 pub mod safe;
@@ -29,9 +30,11 @@ mod watch;
 
 pub(crate) use watch::discard_setup;
 
-const SOCKETS: usize = 1;
+/// The link's own stack: DHCP, DNS, and the one TCP socket the HTTP client opens.
+const SOCKETS: usize = 3;
 
-const SETUP_SOCKETS: usize = 2 + provision::PAGE_SOCKETS;
+/// The setup stack: DHCP, DNS, the UDP listener, and the page's TCP sockets.
+const SETUP_SOCKETS: usize = 3 + provision::PAGE_SOCKETS;
 
 /// What the entry hands the network worker: its own handles, plus the two facts only the
 /// composition root knows — where readiness is reported, and how to read the heap.
@@ -112,9 +115,10 @@ where
     // and DHCP are policy on top: an AP that will not answer is a live device, not a crash.
     ctx.readiness.note_network();
 
-    match join(
+    match join3(
         runner.run(),
         link::link(&mut *station, &stack, saved, setup, &watch),
+        Box::pin(http::serve(stack, ctx.network)),
     )
     .await {}
 }
@@ -169,6 +173,18 @@ impl LinkWatch {
     fn note_mac(&self, mac: [u8; 6]) {
         self.mac.set(Some(mac));
         self.flush_mac();
+    }
+
+    /// Publishes DHCP's gateway once; a link that drops keeps the last one.
+    fn note_gateway(&self, gateway: Option<Ipv4>) {
+        let Some(gateway) = gateway else {
+            return;
+        };
+        if self.network().gateway.peek().flatten() != Some(gateway) {
+            let [a, b, c, d] = gateway.octets();
+            log::info!("[WIFI] gateway {a}.{b}.{c}.{d}");
+            self.network().gateway.publish(&Some(gateway));
+        }
     }
 
     fn flush_mac(&self) {

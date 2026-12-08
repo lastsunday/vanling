@@ -16,6 +16,8 @@ mod effects;
 
 mod health;
 
+mod http;
+
 mod light;
 
 mod motion;
@@ -46,6 +48,10 @@ pub use self::device::DeviceState;
 pub use self::effects::Effects;
 
 pub use self::health::Health;
+
+pub use self::http::{
+    Batch, FetchReport, GATEWAY_ROW, HTTP_CANDIDATES, HttpCommand, HttpState, Tested,
+};
 
 pub use self::time::{MAX_YEAR, MIN_YEAR, MonthDay, TimeOfDay, days_in_month, first_weekday};
 

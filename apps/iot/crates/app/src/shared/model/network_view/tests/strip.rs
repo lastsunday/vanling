@@ -7,7 +7,7 @@ fn the_action_strip_leaves_while_a_link_is_up_and_looks_around_while_it_is_not()
     let mut manager = on_network_page();
     link_up(&mut manager, b"neighbour");
 
-    let asked = tap_strip(&mut manager);
+    let asked = tap_strip_left(&mut manager);
     assert_eq!(
         manager.network_view().confirm,
         Some(Confirm::Leave),
@@ -39,7 +39,7 @@ fn a_link_that_is_coming_up_is_already_one_to_leave() {
                 address: None,
                 ..LinkStatus::default()
             })));
-            tap_strip(&mut manager);
+            tap_strip_left(&mut manager);
             assert_eq!(
                 manager.network_view().confirm,
                 Some(Confirm::Leave),
@@ -76,7 +76,7 @@ fn a_strip_leave_on_a_board_with_no_screen_is_done_rather_than_asked_about() {
     link_up(&mut manager, b"neighbour");
 
     assert_eq!(
-        tap_strip(&mut manager),
+        tap_strip_left(&mut manager),
         Some(Command::Network(NetworkCommand::Leave)),
         "the strip's verb is the leave itself"
     );
@@ -88,7 +88,7 @@ fn leaving_happens_when_the_question_is_answered_and_not_when_it_is_left_alone()
     let mut manager = on_network_page();
     link_up(&mut manager, b"neighbour");
 
-    tap_strip(&mut manager);
+    tap_strip_left(&mut manager);
     let asked = tap_answer(&mut manager, shape::DialogChoice::Keep);
     assert_eq!(manager.network_view().confirm, None);
     assert_eq!(asked, None, "the safe answer takes nothing down");
@@ -98,7 +98,7 @@ fn leaving_happens_when_the_question_is_answered_and_not_when_it_is_left_alone()
         "and the link is still the one it was"
     );
 
-    tap_strip(&mut manager);
+    tap_strip_left(&mut manager);
     assert_eq!(
         tap_answer(&mut manager, shape::DialogChoice::Act),
         Some(Command::Network(NetworkCommand::Leave)),
@@ -111,7 +111,7 @@ fn leaving_happens_when_the_question_is_answered_and_not_when_it_is_left_alone()
 fn a_question_about_the_link_does_not_outlive_the_link() {
     let mut manager = on_network_page();
     link_up(&mut manager, b"neighbour");
-    tap_strip(&mut manager);
+    tap_strip_left(&mut manager);
     assert!(manager.network_view().confirm.is_some());
 
     manager.apply_business(BusinessIntent::Link(LinkIntent::Status(LinkStatus {
@@ -166,12 +166,21 @@ fn each_panel_request_answers_with_its_own_command_on_the_spot() {
 
     let mut manager = on_network_page();
     link_up(&mut manager, b"neighbour");
-    tap_strip(&mut manager);
+    tap_strip_left(&mut manager);
     assert_eq!(
         tap_answer(&mut manager, shape::DialogChoice::Act),
         Some(Command::Network(NetworkCommand::Leave)),
         "the answered question is the leave"
     );
+
+    let mut manager = on_network_page();
+    link_up(&mut manager, b"neighbour");
+    assert_eq!(
+        tap_strip(&mut manager),
+        None,
+        "the other half of the strip opens the HTTP page rather than sending"
+    );
+    assert_eq!(manager.state_ref().page(), PageId::Http);
 
     let mut manager = on_network_page();
     setup_mode(&mut manager, true);

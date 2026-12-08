@@ -16,15 +16,16 @@ fn a_link_offers_leave_and_an_idle_one_offers_the_next_round() {
         ..LinkStatus::default()
     };
     let linked = strip(NetworkView::default(), linked);
-    assert!(!linked.is_split());
+    assert!(linked.is_split());
     assert_eq!(linked.kind(ToolbarCell::Left), ControlKind::Leave);
     assert_eq!(
         linked.command(ToolbarCell::Left),
         BusinessIntent::Network(NetworkIntent::Leave)
     );
+    assert_eq!(linked.kind(ToolbarCell::Right), ControlKind::Test);
     assert_eq!(
         linked.command(ToolbarCell::Right),
-        BusinessIntent::Network(NetworkIntent::Leave)
+        BusinessIntent::Navigation(NavigationIntent::Go(PageId::Http.code()))
     );
 
     let idle = strip(NetworkView::default(), LinkStatus::default());

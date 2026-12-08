@@ -7,6 +7,7 @@ use crate::shared::ui::widgets::keyboard::{FIELD_BYTES, Text};
 use crate::shared::ui::widgets::list;
 use crate::shared::ui::widgets::toast::Tone as ToastTone;
 use crate::shared::ui::widgets::wheel::WheelViewData;
+use iot_core::drivers::http::URL_BYTES;
 use iot_core::light::Rgb;
 use iot_core::ui::{MAX_SCROLL_AREAS, Rect, Screen, Ui};
 
@@ -416,6 +417,17 @@ pub struct ExtendedSnapshot {
     pub text: Text<FIELD_BYTES>,
 }
 
+/// What the HTTP test page publishes: its draft, the dropdown, and the spinner phase. The
+/// rows and their results live in [`FrameSnapshot::http`](super::FrameSnapshot).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HttpSnapshot {
+    pub text: Text<URL_BYTES>,
+    pub focused: bool,
+    pub open: bool,
+    pub invalid: bool,
+    pub phase: u8,
+}
+
 /// What the Chart page publishes: the bar and line columns the finger picked, and the dial.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ChartSnapshot {
@@ -474,6 +486,7 @@ pub struct PageSnapshot {
     pub feedback: FeedbackSnapshot,
     pub toast: ToastSnapshot,
     pub extended: ExtendedSnapshot,
+    pub http_page: HttpSnapshot,
     pub chart: ChartSnapshot,
     pub data: DataSnapshot,
     pub planner: PlannerSnapshot,

@@ -4,7 +4,7 @@
 use crate::shared::i18n::Lang;
 use crate::shared::model::DeviceState;
 use crate::shared::model::{
-    AudioPhase, Backed, Backlight, GlassBreath, Glow, Health, PlaybackPhase,
+    AudioPhase, Backed, Backlight, GlassBreath, Glow, Health, HttpState, PlaybackPhase,
 };
 use crate::shared::route::PageId;
 use iot_core::demand::EffectiveDemand;
@@ -147,6 +147,8 @@ pub struct FrameSnapshot {
     pub link: LinkStatus,
     pub mac: Option<[u8; 6]>,
     pub aps: Option<ApList>,
+    /// The HTTP rows, their results and the request in flight.
+    pub http: HttpState,
     pub pages: PageSnapshot,
     pub motion: Option<MotionSample>,
     pub motion_counts: MotionCounts,
@@ -161,6 +163,6 @@ impl FrameSnapshot {
     /// Whether the shown page has motion of its own to advance, which keeps the loop awake
     /// between snapshots.
     pub fn animating(&self) -> bool {
-        self.pages.animating(self.page)
+        self.pages.animating(self.page) || (self.page == PageId::Http && self.http.pending)
     }
 }

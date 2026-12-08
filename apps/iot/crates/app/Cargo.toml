@@ -116,6 +116,7 @@ wifi = [
   "dep:edge-dhcp",
   "dep:edge-nal",
   "dep:edge-nal-embassy",
+  "dep:reqwless",
 ]
 
 # `console-auto` mirrors the device: USB-Serial/JTAG when a host is attached, UART
@@ -157,3 +158,4 @@ iot-bsp-esp = { workspace = true, optional = true }
 iot-chip-esp = { workspace = true, optional = true }
 iot-core = { workspace = true }
 log = { workspace = true }
+reqwless = { workspace = true, optional = true }

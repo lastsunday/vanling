@@ -4,11 +4,12 @@
 
 use super::DeviceManager;
 use crate::shared::intent::{BusinessIntent, InputIntent, Intent, LinkIntent};
-use crate::shared::model::{Command, Effects};
+use crate::shared::model::{Command, Effects, FetchReport};
 use iot_core::drivers::audio::AudioSample;
+use iot_core::drivers::http::Url;
 use iot_core::drivers::input::InputEvent;
 use iot_core::drivers::input::clicks;
-use iot_core::drivers::network::ApList;
+use iot_core::drivers::network::{ApList, Ipv4};
 
 impl DeviceManager {
     /// Route one intent all the way to the state it moves, and answer with what the model
@@ -82,6 +83,22 @@ impl DeviceManager {
         }
         self.state.network.set_scan(list);
         let _ = self.apply_business(BusinessIntent::Link(LinkIntent::Scan));
+    }
+
+    /// An HTTP request landed: the record keeps the report in its row, and a run answers
+    /// the address to send next.
+    pub fn apply_http(&mut self, report: FetchReport, now_ms: u32) -> Option<Url> {
+        self.state.http.land(report, now_ms)
+    }
+
+    /// The frame a request began in, so its report can say how long it took.
+    pub fn mark_http_started(&mut self, now_ms: u32) {
+        self.state.http.mark_started(now_ms);
+    }
+
+    /// DHCP answered: the gateway takes the first candidate row.
+    pub fn apply_gateway(&mut self, gateway: Ipv4) {
+        self.state.http.adopt_gateway(gateway.octets());
     }
 
     pub fn apply_capture(&mut self, sample: AudioSample) {

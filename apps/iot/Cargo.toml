@@ -55,11 +55,12 @@ esp-rtos = { version = "0.4.0", features = ["embassy"] }
 esp-storage = "0.10.0"
 embassy-executor = { version = "0.10.0", default-features = false }
 embassy-futures = "0.1.2"
-# `dhcpv4` turns "associated" into "has an address"; `tcp`/`udp` serve the setup portal.
-# `dns` is off because the captive portal parses the wire format itself; `dhcpv4-hostname`
-# is off because it needs `heapless` for a name nothing reads.
+# `dhcpv4` turns "associated" into "has an address"; `tcp`/`udp` serve the setup portal and
+# the HTTP client, `dns` resolves the client's hostnames. `dhcpv4-hostname` is off because it
+# needs `heapless` for a name nothing reads.
 embassy-net = { version = "0.9.1", default-features = false, features = [
   "dhcpv4",
+  "dns",
   "tcp",
   "udp",
 ] }
@@ -77,6 +78,9 @@ edge-nal-embassy = { version = "0.9.0", default-features = false, features = [
 embassy-embedded-hal = { version = "0.6.0", default-features = false }
 embassy-sync = "0.8.0"
 embassy-time = "0.5.1"
+# Plain HTTP only: `embedded-tls` stays off, and the TLS path's curve crates are dropped by
+# LTO when nothing calls them. `log` puts its diagnostics on the family's logger.
+reqwless = { version = "0.14.0", default-features = false, features = ["log"] }
 log = "0.4.34"
 libm = { version = "0.2.16", default-features = false }
 mipidsi = "0.10.0"

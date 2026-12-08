@@ -54,10 +54,13 @@ impl NetworkSystem {
         }
     }
 
-    /// Hands the worker's newest scan list to state, when it published one.
+    /// Hands the worker's newest scan list and gateway to state, when it published one.
     fn drain(&mut self, manager: &mut DeviceManager) {
         if let Some(list) = self.network.scan.take() {
             manager.apply_scan(list);
+        }
+        if let Some(Some(gateway)) = self.network.gateway.take() {
+            manager.apply_gateway(gateway);
         }
     }
 }

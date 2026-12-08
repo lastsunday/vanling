@@ -10,7 +10,7 @@ use iot_core::drivers::network::{LinkPhase, SetupHost};
 use iot_core::ui::ThemeId;
 
 use super::{
-    AudioState, Backed, Backlight, Clipboard, Glow, LightState, MAX_LIGHTS, MotionState,
+    AudioState, Backed, Backlight, Clipboard, Glow, HttpState, LightState, MAX_LIGHTS, MotionState,
     NetworkState, Notice, NoticeKind, PlaybackState, SurfaceRole, TouchState,
 };
 
@@ -44,6 +44,8 @@ pub struct DeviceState {
     pub playback: PlaybackState,
     /// What the radio reported. Written only by the link's own reports.
     pub network: NetworkState,
+    /// The HTTP page's candidates, their results and the request in flight.
+    pub http: HttpState,
     pub touch: TouchState,
     /// Input intents the coordinator's ring had no room for, since boot. Folded in once per
     /// frame from the handle the input worker notes into.

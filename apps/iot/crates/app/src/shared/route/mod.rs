@@ -47,6 +47,8 @@ pub enum PageId {
     Scroll,
     /// The lighting demo: the one page that lets a breath reach the pixels, and edits it.
     Lighting,
+    /// The HTTP test page: the address field, its candidate dropdown and the request button.
+    Http,
     /// The board with no panel: the button and the lamp are the whole interface. Never in
     /// [`Self::ALL`], so no other page navigates to it.
     Headless,
@@ -280,6 +282,14 @@ static LIGHTING: Route = Route {
     timeout_ms: None,
 };
 
+static HTTP: Route = Route {
+    path: "http",
+    needs: |backed| backed.network,
+    claim: motion_background,
+    bootable: true,
+    timeout_ms: None,
+};
+
 static HEADLESS: Route = Route {
     path: "headless",
     needs: |_| true,
@@ -291,7 +301,7 @@ static HEADLESS: Route = Route {
 impl PageId {
     /// Every page, in the button's order: the wire code is its index, and [`Self::next_page`]
     /// walks it.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Menu,
         Self::Input,
         Self::Attitude,
@@ -313,6 +323,7 @@ impl PageId {
         Self::List,
         Self::Scroll,
         Self::Lighting,
+        Self::Http,
     ];
 
     /// The page's row. One exhaustive match: a variant with no route is a compile error.
@@ -341,6 +352,7 @@ impl PageId {
             Self::List => &LIST,
             Self::Scroll => &SCROLL,
             Self::Lighting => &LIGHTING,
+            Self::Http => &HTTP,
             Self::Headless => &HEADLESS,
         }
     }
@@ -653,6 +665,7 @@ mod tests {
                 PageId::List,
                 PageId::Scroll,
                 PageId::Lighting,
+                PageId::Http,
                 PageId::Menu
             ]
         );
@@ -677,6 +690,7 @@ mod tests {
                 PageId::List,
                 PageId::Scroll,
                 PageId::Lighting,
+                PageId::Http,
                 PageId::Menu
             ]
         );

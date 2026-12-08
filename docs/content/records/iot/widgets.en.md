@@ -5,8 +5,8 @@ weight = 70
 sort_by = "weight"
 
 [extra]
-source_file_hash = "f36a376e54a896e88ef0d18f5fd5f3260f52fcf7"
-translated_at = "2026-12-06T19:37:18Z"
+source_file_hash = "3763b6a3c27f752e6d5a097ce119a512cadd5f15"
+translated_at = "2026-12-07T18:02:00Z"
 +++
 
 <!-- doc-audience: ai -->

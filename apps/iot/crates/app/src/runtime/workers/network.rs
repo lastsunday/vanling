@@ -8,8 +8,9 @@ use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 use crate::state::{NetworkCommand, PageId};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
-use iot_core::drivers::network::{ApList, SavedNetworks};
+use iot_core::drivers::network::{ApList, Ipv4, SavedNetworks};
 
+use super::http::Http;
 use super::inbox::{Inbox, Retained};
 
 /// How many commands may wait: one frame's largest burst, so the normal path is lossless. An
@@ -27,6 +28,10 @@ pub struct Network {
     pub page: PageWatch,
     /// Worker → coordinator: the newest scan list, and which round produced it.
     pub scan: Scan,
+    /// Worker → coordinator: the gateway DHCP handed out, kept after the link drops.
+    pub gateway: Retained<Option<Ipv4>>,
+    /// The HTTP requests the same task runs on this stack.
+    pub http: Http,
 }
 
 impl Network {
@@ -35,6 +40,8 @@ impl Network {
             commands: NetworkInbox::new(),
             page: PageWatch::new(),
             scan: Scan::new(),
+            gateway: Retained::new(),
+            http: Http::new(),
         }
     }
 }

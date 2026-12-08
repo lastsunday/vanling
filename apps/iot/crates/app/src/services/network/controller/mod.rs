@@ -6,8 +6,9 @@ mod tests;
 use crate::services::network::shape;
 use crate::services::network::shape::{Band, ToolbarCell};
 use crate::shared::intent::Confirm;
-use crate::shared::intent::{BusinessIntent, InputIntent, NetworkIntent};
+use crate::shared::intent::{BusinessIntent, InputIntent, NavigationIntent, NetworkIntent};
 use crate::shared::model::{DeviceState, NetworkView};
+use crate::shared::route::PageId;
 use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
 use iot_core::drivers::network::{AccessPoint, LinkStatus, NetworkMode, SetupHost};
 
@@ -109,6 +110,7 @@ pub enum ControlKind {
     Scan,
     Wait,
     Leave,
+    Test,
     Forget,
     Keep,
     AccessPoint,
@@ -212,22 +214,31 @@ pub fn strip(draft: NetworkView, link: LinkStatus) -> Strip {
             right,
         };
     }
-    let right = if link.is_leavable() {
-        Control {
+    if link.is_leavable() {
+        let left = Control {
             kind: ControlKind::Leave,
             command: BusinessIntent::Network(NetworkIntent::Leave),
-        }
-    } else {
-        Control {
+        };
+        let right = Control {
+            kind: ControlKind::Test,
+            command: BusinessIntent::Navigation(NavigationIntent::Go(PageId::Http.code())),
+        };
+        return Strip {
+            left: Some(left),
+            right,
+        };
+    }
+    Strip {
+        left: None,
+        right: Control {
             kind: if draft.busy() {
                 ControlKind::Wait
             } else {
                 ControlKind::Scan
             },
             command: BusinessIntent::Network(NetworkIntent::ScanNow),
-        }
-    };
-    Strip { left: None, right }
+        },
+    }
 }
 
 /// The setup box's two answers: what each does, and what each asks for.

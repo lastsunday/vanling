@@ -3,6 +3,7 @@ pub mod audio;
 pub mod board;
 pub mod camera;
 pub mod credentials;
+pub mod http;
 pub mod input;
 pub mod motion;
 pub mod network;

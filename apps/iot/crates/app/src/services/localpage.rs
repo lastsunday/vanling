@@ -27,6 +27,7 @@ use super::extended::ExtendedPage;
 use super::feedback::FeedbackPage;
 use super::gesture;
 use super::headless::HeadlessService;
+use super::http::HttpPage;
 use super::input::InputPage;
 use super::lighting::LightingPage;
 use super::list::ListPage;
@@ -481,6 +482,7 @@ pub fn descriptor(page: PageId) -> PageDescriptor {
         PageId::List => ListPage::descriptor(),
         PageId::Scroll => ScrollDemoPage::descriptor(),
         PageId::Lighting => LightingPage::descriptor(),
+        PageId::Http => HttpPage::descriptor(),
         PageId::Headless => HeadlessService::descriptor(),
     }
 }
@@ -515,6 +517,7 @@ pub(super) struct Pages {
     list: ListPage,
     scroll_demo: ScrollDemoPage,
     lighting: LightingPage,
+    http: HttpPage,
 }
 
 impl Pages {
@@ -593,6 +596,7 @@ impl Services {
             PageId::List => &self.pages.list,
             PageId::Scroll => &self.pages.scroll_demo,
             PageId::Lighting => &self.pages.lighting,
+            PageId::Http => &self.pages.http,
             PageId::Headless => &self.headless,
         }
     }
@@ -620,6 +624,7 @@ impl Services {
             PageId::List => &mut self.pages.list,
             PageId::Scroll => &mut self.pages.scroll_demo,
             PageId::Lighting => &mut self.pages.lighting,
+            PageId::Http => &mut self.pages.http,
             PageId::Headless => &mut self.headless,
         }
     }

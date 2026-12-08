@@ -2,8 +2,8 @@
 title = "Firmware Installation"
 weight = 30
 [extra]
-source_file_hash = "81410b8f730db830738ac98cbe341904eb285c6c"
-translated_at = "2026-12-05T18:19:47Z"
+source_file_hash = "d9d875d89ae74eab027878115fcb76f416e7b39b"
+translated_at = "2026-12-07T17:58:50Z"
 +++
 
 # Firmware Installation
@@ -206,6 +206,8 @@ IOT_BOOT_PAGE=network bash ../../scripts/iot-xtensa.sh build --release \
 `IOT_LANG=en|zh|zh-hant` uses the same `option_env!` and `const fn`, landing in `const LANG`; the boot log line `[IOT] words in En` / `[IOT] words in ZhHans` / `[IOT] words in ZhHant` is the evidence. All three languages' literals live in the binary either way (the runtime can still switch), so only that line proves the build-time choice — grepping for Chinese text proves nothing.
 
 `IOT_THEME=dark|light` likewise lands in a build-time `const THEME` that only picks the boot palette; the menu can switch it at any time. The boot log line `[IOT] words in En, theme Light` is the evidence, and an unknown value falls back to `dark` with a warning.
+
+`IOT_HTTP_URL` is the HTTP test page's default address and the first candidate row, resolved at build time, defaulting to `http://127.0.0.1:3000/` (the dev machine's server). Only `http://` is accepted: an `https://` or scheme-less value warns once at boot; the page still starts from the default and marks an unsendable draft as `URL` when a request is asked for. See the [HTTP client record](@/records/iot/http.en.md).
 
 `[measured]` **The boot page may only be resolved at build time** — the run-time path must not touch the string at all. It once resolved at boot (`option_env!`'s `&'static str` through `trim().to_ascii_lowercase()` into a `String`, then a table lookup), and any build that *set* `IOT_BOOT_PAGE` lifted the main task's high-water from 42,392 B to 46,728 B and used 27,745 B of stack at the join (23,409 B without the variable), then crashed right after `[WIFI] … joining`: `StoreProhibited`/`LoadProhibited` inside the radio blob's own `free`/`event_post`, not a stack-check report. `boot_page()` now reads `const BOOT_PAGE` (a `const fn` comparing case- and whitespace-insensitively), so an `IOT_BOOT_PAGE=attitude` build matches the product build item for item (`main stack 65,976 B`, peak `42,392 B`) and gets an address normally. Why the overrun lands on a radio task is in `records/iot/hardware-constraints.md`; the constraint does not depend on that mechanism: **a bench image and the product image share one stack budget, and a compile-time boot page is what keeps them there.**
 

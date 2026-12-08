@@ -12,6 +12,7 @@ pub use self::localpage::*;
 
 pub mod audio;
 pub mod headless;
+pub mod http;
 pub mod light;
 pub mod nav;
 pub mod network;
@@ -68,6 +69,7 @@ use crate::shared::model::{Command, DeviceState, Effects};
 
 use self::audio::AudioService;
 use self::headless::HeadlessService;
+use self::http::HttpService;
 use self::light::LightService;
 use self::nav::NavService;
 use self::network::NetworkService;
@@ -98,6 +100,7 @@ pub struct Services {
     audio: AudioService,
     speaker: SpeakerService,
     network: NetworkService,
+    http: HttpService,
     headless: HeadlessService,
     pages: localpage::Pages,
 }
@@ -120,6 +123,7 @@ impl Services {
             BusinessIntent::Link(_) | BusinessIntent::Network(_) => {
                 self.network.apply(intent, state)
             }
+            BusinessIntent::Http(_) => self.http.apply(intent, state),
             BusinessIntent::Audio(_) => self.audio.apply(intent, state),
             BusinessIntent::Playback(_) => self.speaker.apply(intent, state),
             BusinessIntent::Menu(MenuIntent::Choose { page }) => self.nav.apply(

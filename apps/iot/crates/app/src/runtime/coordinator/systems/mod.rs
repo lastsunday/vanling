@@ -3,6 +3,7 @@
 mod capture;
 mod demand;
 mod governor;
+mod http;
 mod network;
 mod notice;
 mod page;
@@ -20,6 +21,7 @@ use crate::state::{Command, DeviceManager};
 pub(crate) use self::capture::CaptureSystem;
 pub(crate) use self::demand::DemandSystem;
 pub(crate) use self::governor::GovernorSystem;
+pub(crate) use self::http::HttpSystem;
 pub(crate) use self::network::NetworkSystem;
 pub(crate) use self::notice::NoticeSystem;
 pub(crate) use self::page::PageSystem;

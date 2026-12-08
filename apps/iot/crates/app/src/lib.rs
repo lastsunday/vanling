@@ -27,8 +27,8 @@ pub mod state;
 use render::wire;
 use runtime::Runtime;
 use runtime::coordinator::{
-    CaptureSystem, DemandSystem, GovernorSystem, NetworkSystem, NoticeSystem, PageSystem,
-    PlaybackSystem, Schedule, run_loop,
+    CaptureSystem, DemandSystem, GovernorSystem, HttpSystem, NetworkSystem, NoticeSystem,
+    PageSystem, PlaybackSystem, Schedule, run_loop,
 };
 use runtime::feature::input::{IntentBus, input_task};
 use runtime::feature::playback::{playback_tasks, share};
@@ -189,6 +189,7 @@ where
     let capture = &runtime.capture;
     let network = &runtime.network;
     let scan = &network.scan;
+    let http = &network.http;
     let playback = &runtime.playback;
     let feed_wake = &runtime.feed_wake;
     let readiness = &runtime.readiness;
@@ -285,6 +286,7 @@ where
     let mut schedule = Schedule::new();
     schedule.register(CaptureSystem::new(capture));
     schedule.register(NetworkSystem::new(state, network));
+    schedule.register(HttpSystem::new(http));
     schedule.register(PlaybackSystem::new(state.playback, playback));
     schedule.register(NoticeSystem);
     schedule.register(PageSystem::new());
@@ -298,6 +300,7 @@ where
         bus,
         capture,
         scan,
+        http,
         readiness,
         renderers,
         &mut manager,
