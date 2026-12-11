@@ -34,7 +34,7 @@ tasks:
       - ~:format
 
   build:
-    command: 'cargo build --release -p iot-app --bin vanling --target $CARGO_ESP_TARGET'
+    command: 'IOT_WEB_REQUIRED=1 cargo build --release -p iot-app --bin vanling --target $CARGO_ESP_TARGET'
     inputs:
       - '$CARGO_ESP_TARGET'
       - '@group(build-inputs)'
@@ -42,6 +42,7 @@ tasks:
       - 'target/$CARGO_ESP_TARGET/release/vanling'
     deps:
       - ~:check
+      - iot-ui:build
     options:
       # `vanling` reads `IOT_WIFI_SSID`/`IOT_WIFI_PSK` with `option_env!`; a cached build
       # would return the previous password.
@@ -110,12 +111,12 @@ tasks:
 
   lint-smoke:
     command: >-
-      cargo clippy -p iot-app --bin host-smoke
+      cargo clippy -p iot-app --bin host-smoke --bin web-sim
       --no-default-features --features host,localpage -- -D warnings
 
   check-host:
     command: >-
-      cargo check -p iot-app --bin host-smoke
+      cargo check -p iot-app --bin host-smoke --bin web-sim
       --no-default-features --features host,localpage
 
   # The same tree without page views, which is what the C6 product ships.
@@ -131,6 +132,17 @@ tasks:
     options:
       # The same content runs the same smoke; `moon run --force` replays it.
       cache: true
+
+  web-sim:
+    command: >-
+      cargo run --quiet -p iot-app --bin web-sim
+      --no-default-features --features host,localpage
+    deps:
+      - ~:check-host
+      - iot-ui:build
+    options:
+      persistent: true
+      runInCI: false
 
   # The partition table carries `creds` and `phy_init`; espflash's default has neither, so
   # the device would boot with no saved networks. An explicit `espflash` because the cargo
@@ -196,7 +208,7 @@ tasks:
 
   build-s3:
     script: |
-      bash ../../scripts/iot-xtensa.sh build --release -p iot-app \
+      IOT_WEB_REQUIRED=1 bash ../../scripts/iot-xtensa.sh build --release -p iot-app \
         --bin vanling --bin audio-probe \
         --target xtensa-esp32s3-none-elf \
         -Z build-std=core,alloc \
@@ -206,6 +218,7 @@ tasks:
       - 'target/xtensa-esp32s3-none-elf/release/audio-probe'
     deps:
       - ~:check-s3
+      - iot-ui:build
     options:
       # Uncached: the credentials are compiled in (`option_env!`), and moon's cache does not
       # key on them. Cargo tracks `option_env!` itself, so a new password re-runs the build.
@@ -220,7 +233,7 @@ tasks:
       set -e
       out=target/xtensa-esp32s3-none-elf/release/vanling
       if [ -f "$out" ]; then cp "$out" "$out.product"; fi
-      IOT_BOOT_PAGE=camera bash ../../scripts/iot-xtensa.sh build --release \
+      IOT_BOOT_PAGE=camera IOT_WEB_REQUIRED=1 bash ../../scripts/iot-xtensa.sh build --release \
         -p iot-app --bin vanling \
         --target xtensa-esp32s3-none-elf \
         -Z build-std=core,alloc \
@@ -231,6 +244,7 @@ tasks:
       - 'target/xtensa-esp32s3-none-elf/release/vanling-camera'
     deps:
       - ~:check-s3
+      - iot-ui:build
     options:
       cache: false
       runInCI: false
@@ -243,6 +257,7 @@ tasks:
       out=target/xtensa-esp32s3-none-elf/release/vanling
       if [ -f "$out" ]; then cp "$out" "$out.product"; fi
       IOT_DEMAND='audio=off,display=on-change,motion=on:30000' \
+        IOT_WEB_REQUIRED=1 \
         bash ../../scripts/iot-xtensa.sh build --release \
         -p iot-app --bin vanling \
         --target xtensa-esp32s3-none-elf \
@@ -254,6 +269,7 @@ tasks:
       - 'target/xtensa-esp32s3-none-elf/release/vanling-thrift'
     deps:
       - ~:check-s3
+      - iot-ui:build
     options:
       cache: false
       runInCI: false

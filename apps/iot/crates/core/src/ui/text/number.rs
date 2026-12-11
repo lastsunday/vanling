@@ -77,6 +77,24 @@ pub fn format_u32(value: u32) -> Fmt<10> {
     Fmt::filled(buf, n)
 }
 
+/// A dotted quad, or `-` when there is none.
+pub fn format_ipv4(address: Option<[u8; 4]>) -> Fmt<16> {
+    let mut buf = [0u8; 16];
+    let Some(address) = address else {
+        buf[0] = b'-';
+        return Fmt::filled(buf, 1);
+    };
+    let mut n = 0;
+    for (index, octet) in address.into_iter().enumerate() {
+        if index > 0 {
+            buf[n] = b'.';
+            n += 1;
+        }
+        n = write_u16(u16::from(octet), &mut buf, n);
+    }
+    Fmt::filled(buf, n)
+}
+
 /// Decimal ASCII digits of `value` (no leading zeros) from `n`, as the index one past the last.
 pub fn write_u16(value: u16, buf: &mut [u8], n: usize) -> usize {
     write_u64(u64::from(value), buf, n)
@@ -164,6 +182,7 @@ mod tests {
         assert_eq!(&*format_dba(i16::MIN), b"32768 dBA");
         assert_eq!(&*format_pair(Some((u16::MAX, u16::MAX))), b"65535 65535");
         assert_eq!(&*write_ratio(0x21), b"2:1");
+        assert_eq!(&*format_ipv4(Some([255; 4])), b"255.255.255.255");
     }
 
     #[test]

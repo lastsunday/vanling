@@ -109,8 +109,10 @@ weight = 10
 | `runtime/workers/{mod,inbox,input,playback,network,http,http_lane}.rs` | 协调者 ↔ 工作者的全部句柄与协议；`http_lane` 是 `wifi`/测试才编译的请求循环；`mod.rs` 只有再导出，句柄唯一的家是 `runtime/mod.rs` 的 `Runtime`；网络命令词汇表在 `shared/model/network.rs` |
 | `runtime/feature/{mod,input}.rs` | 功能工作者；`mod.rs` 是唯一的 `wifi` 门控点。输入工作者：轮询、demand 调度；板层只装 `PassThrough` 上报接触，`shared/ui/interaction/recognize.rs` 的 `TouchGestures` 被工作者装箱一次，把接触折成 Tap/Drag/Swipe |
 | `runtime/feature/playback/{mod,sounds/}` | 播放工作者与声音目录；状态→命令在 `coordinator/systems/playback.rs` |
-| `runtime/feature/network/{mod,link,setup,provision,scan,store,watch,http}.rs` | `#[cfg(feature = "wifi")]`：网络工作者，协议栈、链路、面板侧 setup、AP 服务、扫描、凭据 |
-| `assets/` | 设置侧自己的字节：`vanling-` 热点前缀与 setup portal 的 HTML/SVG（协议仍在 `core`） |
+| `runtime/feature/network/{mod,link,setup,provision,scan,store,watch,http,web}.rs` | `#[cfg(feature = "wifi")]`：网络工作者，协议栈、链路、面板侧 setup、AP 服务、扫描、凭据；`web.rs` 是 AP 与 STA 共用的页面服务（`serve<const N>`，AP 6 socket、STA 3），`http.rs` 是外发请求的客户端 |
+| `web/` | 设备网页的路由：SPA 静态文件与回退、`/api/v1/*`；动作只翻译成 `BusinessIntent`/`NetworkCommand`，不直接写状态 |
+| `assets/` | 设置侧自己的字节：`vanling-` 热点前缀；SPA 在 `apps/iot-ui/dist`，由 `build.rs` 编进固件（协议在 `core`） |
+| `../iot-ui/` | 设备端 SPA（React + Mantine，独立 moon 项目）：内置中英文，hash 路由，轮询 `/api/v1/state`；`dist/` 只由固件构建读取，不单独发布 |
 | `bench/{probe,replay}/`、`bin/` | bench 专用驱动与入口：`probe/` 只被 `bin/*-probe.rs` 引用；`replay/` 是面板回放与把文本敲进键盘的 tap 脚本（`point.rs` 只放落点坐标），只被 `main.rs` 在 `panel-bench` feature 下经 `bench::run` 引用，宿主测试也编译它。产品入口与帧循环都不认识 `bench`；`IOT_PANEL_BENCH` 与构建凭据的取舍在 `state::env` |
 
 方向由 `iot-tool/tests/module_boundaries.rs` 的几条诚实规则守着（编译器不查 crate 内模块环），不是逐条边的地图：
@@ -211,7 +213,18 @@ bench             → { lib::run_with, services::network::{controller, shape}, s
 
 把 `FrameSnapshot` 发出去就是远程显示，不是 WebUI。`PageDescriptor`（底图、相机帧、重绘节流）与 `PageSnapshot`（例如正在输入的口令草稿）是设备内概念，任何远程形态都不该看到。
 
-WebUI 的传输是适配层：语义 API（资源 + 动作）定一次，传输按代价爬阶梯 REST + JSON → 长轮询 → SSE → WebSocket → BLE / NFC → ESP-NOW → MQTT，够用就停。设备现有的 HTTP 服务（`core/src/provision/`，keep-alive 已实现，响应体只有定长静态内容）直接承载 REST + JSON，长轮询不用动协议；SSE 要先补 chunked 响应体。WebSocket 只在双向低延迟（远程控制）时才值，握手与每连接常驻 socket 都要算栈和镜像。BLE / NFC 是配网与配对通道（浏览器侧只有 Chromium 可达），ESP-NOW 是设备间链路、浏览器永远到不了，MQTT 适合上行遥测。局域网内的 WebUI 还要令牌（roadmap 的 `device_key`）；setup AP 的开放是配网设计，不是 UI 授权。
+WebUI 的传输是适配层：语义 API（资源 + 动作）定一次，传输按代价爬阶梯 REST + JSON → 长轮询 → SSE → WebSocket → BLE / NFC → ESP-NOW → MQTT，够用就停。当前停在第一级：浏览器每 1.2 s 轮询 `GET /api/v1/state`，动作走 `POST /api/v1/action`。SSE 要先补 chunked 响应体；WebSocket 只在双向低延迟（远程控制）时才值，握手与每连接常驻 socket 都要算栈和镜像。BLE / NFC 是配网与配对通道（浏览器侧只有 Chromium 可达），ESP-NOW 是设备间链路、浏览器永远到不了，MQTT 适合上行遥测。
+
+设备上的实现分四块：
+
+- **`core::web`** 是传输：`http`（请求/响应、`Accept-Encoding`、常量时间 key 比较在 `key.rs`）、`wire`（有界 sink）、`json`（手写序列化与最小对象解析）、`asset`（路径查找、gzip 选择、`406`）。`provision` 只留配网自己的 DNS、扫描与 MAC 文本，并重新导出这层词汇。
+- **`app::web::route`** 决定一个请求是什么：`/` 与未知路径回 SPA 入口（hash 路由），`/assets/*` 查资源表，`/api/v1/*` 是 API，`/favicon.ico` 答 `204`；构建里没有 SPA（`WEB = None`）时页面路径答 `503`，产品构建（`IOT_WEB_REQUIRED=1`）缺 `dist/` 直接编译失败。
+- **`runtime/feature/network/web.rs`** 是唯一的服务循环：AP 与 STA 只是 socket 数与 `setup` 真假不同；STA 的服务 future 在 `link::hold` 里随关联存活，被 `Box::pin` 到堆上。
+- **`shared/snapshot/web.rs`** 把页面/链路/灯/背光/音频/播放压成 `WebState`，`WebSystem` 只在变化时发布；JSON 每个请求序列化进 1024 B 暂存，装不下就 `503`，不截断。
+
+设备 key 每次启动由硬件 RNG 生成 8 个 base32 字符，只存 RAM（断电即失效），串口打印 `[WEB] device key …`。setup AP 上 `POST /api/v1/session` 免 key 发放，LAN 上所有 `/api`（除 `hello`）都要 `X-Device-Key`；静态资源不校验。setup AP 的开放是配网设计，不是 UI 授权。
+
+`IOT_WEB_ENCODING` 决定固件里放哪份静态资源：`gzip`（默认，单份 gzip）、`both`（调试对照）、`none`（未压缩）。只带 gzip 时，不送 `Accept-Encoding: gzip` 的客户端得到 `406`，而不是一份不可用的页面。
 
 ## 组合（三轴正交）
 

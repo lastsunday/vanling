@@ -18,6 +18,7 @@ pub mod filter_chips;
 pub mod form;
 pub mod gauge;
 pub mod heatmap;
+pub mod http_report;
 pub mod keypad;
 pub mod loading_overlay;
 pub mod navigation_bar;

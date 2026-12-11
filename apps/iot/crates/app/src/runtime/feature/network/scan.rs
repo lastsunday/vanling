@@ -22,6 +22,42 @@ pub(super) enum Rest {
     Left,
 }
 
+/// One round: the radio, the list the page should show, and whether anything was found.
+pub(super) async fn round<S>(
+    watch: &LinkWatch,
+    station: &mut S,
+    history: &mut ScanHistory,
+    saved: Option<&SavedNetworks>,
+    mode: NetworkMode,
+) -> bool
+where
+    S: Station,
+{
+    match station.scan().await {
+        Ok(ranked) => {
+            let empty = ranked.is_empty();
+            watch
+                .deliver(station.status().with_mode(mode), any_marked(saved))
+                .await;
+            if let Some(list) = history.observe(&ranked, saved) {
+                log::info!("[WIFI] {} access points, the page redraws", list.len());
+                watch.scan().publish(&list);
+            } else {
+                log::debug!("[WIFI] {} access points, unchanged", ranked.len());
+            }
+            watch.scan().complete();
+            empty
+        }
+        Err(error) => {
+            log::error!("[WIFI] the radio would not scan: {error:?}");
+            watch
+                .deliver(station.status().with_mode(mode), any_marked(saved))
+                .await;
+            false
+        }
+    }
+}
+
 pub(super) async fn scan<S>(
     watch: &LinkWatch,
     station: &mut S,
@@ -34,32 +70,28 @@ pub(super) async fn scan<S>(
 where
     S: Station,
 {
-    let empty = match station.scan().await {
-        Ok(ranked) => {
-            let empty = ranked.is_empty();
-            watch.deliver(station.status().with_mode(mode), any_marked(saved));
-            if let Some(list) = history.observe(&ranked, saved) {
-                log::info!("[WIFI] {} access points, the page redraws", list.len());
-                watch.scan().publish(&list);
-            } else {
-                log::debug!("[WIFI] {} access points, unchanged", ranked.len());
-            }
-            watch.scan().complete();
-            empty
-        }
-        Err(error) => {
-            log::error!("[WIFI] the radio would not scan: {error:?}");
-            watch.deliver(station.status().with_mode(mode), any_marked(saved));
-            false
-        }
-    };
+    let empty = round(watch, station, history, saved, mode).await;
     *empty_rounds = if empty {
         empty_rounds.saturating_add(1)
     } else {
         0
     };
     *idle_rounds = idle_rounds.saturating_add(1);
-    let pause = scan_pause_after(mode, *empty_rounds, *idle_rounds);
+    rest(
+        watch,
+        mode,
+        scan_pause_after(mode, *empty_rounds, *idle_rounds),
+    )
+    .await
+}
+
+/// Waits for the command that starts a scan. The access point starts here, so a round never
+/// takes the radio off the air while the phone is still joining.
+pub(super) async fn wait(watch: &LinkWatch) -> Rest {
+    Rest::Command(watch.commands().receive().await)
+}
+
+async fn rest(watch: &LinkWatch, mode: NetworkMode, pause: Option<u64>) -> Rest {
     let clock = async {
         match pause {
             Some(ms) => Timer::after(Duration::from_millis(ms)).await,

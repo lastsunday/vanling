@@ -13,18 +13,15 @@ use iot_core::ui::{MAX_SCROLL_AREAS, Rect, Screen, Ui};
 
 use super::FrameSnapshot;
 
-/// The most scroll regions one page may publish. The text page uses two.
+/// The text page uses two.
 pub const TEXT_AREAS: usize = 2;
 
-/// How many lines the wrapped run may be pre-broken into: the sample paragraph at 24 px.
-/// Every line is one declaration box, so this and [`MAX_NODES`] move together; a longer
-/// paragraph truncates with `…` at this many lines.
+/// Each line is one declaration box, so this and [`MAX_NODES`] move together; a longer
+/// paragraph truncates with `…`.
 pub const TEXT_LINES: usize = 25;
 
-/// How many standing glyph rows the page draws.
 pub const TEXT_ROWS: usize = 18;
 
-/// One line of the wrapped run, as a byte range and the width it was broken to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TextLine {
     pub start: u16,
@@ -32,19 +29,15 @@ pub struct TextLine {
     pub width: u16,
 }
 
-/// What one scroll region publishes to the view: where it sits, what it shows, how far it
-/// can go, how opaque its thumb is, and the two pieces that move with the offset besides the
-/// box itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ScrollAreaViewData {
     pub rect: Rect,
-    /// The region's header line, whose reading includes the offset.
+    /// Its reading includes the offset, so a shift redraws it.
     pub header: Rect,
-    /// The thumb's column beside the box.
     pub gutter: Rect,
     pub offset: i16,
     pub max: i16,
-    /// The thumb's opacity; zero hides it.
+    /// Zero hides the thumb.
     pub bar_alpha: u8,
 }
 
@@ -66,8 +59,8 @@ impl ScrollAreaViewData {
         }
     }
 
-    /// [`Self::of`] with a header line above the box. The header's reading includes the
-    /// offset, so its width takes the gutter beside it.
+    /// The header takes the gutter beside it into its width, since its reading includes the
+    /// offset.
     pub fn with_header(
         area: iot_core::ui::ScrollInfo,
         bar_alpha: u8,
@@ -85,8 +78,7 @@ impl ScrollAreaViewData {
     }
 }
 
-/// A frame that is the previous one moved inside its scroll boxes: what each box shows and how
-/// far its content went. A page answers `None` when anything else changed.
+/// A page answers `None` when anything but the offsets inside its boxes changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ScrollShift {
     pub areas: [ScrollAreaViewData; MAX_SCROLL_AREAS],
@@ -94,7 +86,6 @@ pub struct ScrollShift {
     pub count: u8,
 }
 
-/// One page's pure scroll shift, when nothing but the offsets inside its boxes moved.
 pub fn shift(prev: &FrameSnapshot, next: &FrameSnapshot) -> Option<ScrollShift> {
     if prev.page != next.page || prev.pages.settled() != next.pages.settled() {
         return None;
@@ -119,15 +110,13 @@ pub fn shift(prev: &FrameSnapshot, next: &FrameSnapshot) -> Option<ScrollShift> 
     Some(ScrollShift::new(after, &shift[..count]))
 }
 
-/// The shown page's regions in one frame: where each one shows, how far it can go, and whether
-/// one is still gliding. `Services::snapshot` fills it from the page it draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ScrollFrame {
     pub areas: [ScrollAreaViewData; MAX_SCROLL_AREAS],
     pub moving: bool,
-    /// The bar mode the page asked for, before the content-fit clamp.
+    /// The mode the page asked for, before the content-fit clamp.
     pub mode: ScrollBarMode,
-    /// Whether an auto bar is still holding or fading, which keeps the frame loop awake.
+    /// An auto bar still holding or fading keeps the frame loop awake.
     pub bar_active: bool,
     pub count: u8,
 }
@@ -139,21 +128,18 @@ impl Default for ScrollFrame {
             moving: false,
             mode: ScrollBarMode::Auto,
             bar_active: false,
-            // A declaration drawn before a page measured its regions still reads one slot per
-            // region; the default must not be shorter than the widest page.
+            // Drawn before a page measured its regions, so it must not be shorter than the
+            // widest page.
             count: MAX_SCROLL_AREAS as u8,
         }
     }
 }
 
 impl ScrollFrame {
-    /// One page's regions, from the `Scroll` host a [`ScrollPage`](crate::services::ScrollPage)
-    /// owns.
     pub fn of<const N: usize>(scroll: &crate::shared::ui::interaction::scroll::Scroll<N>) -> Self {
         Self::of_with(scroll, None)
     }
 
-    /// [`Self::of`] with a page's own mode on top of the host's config.
     pub fn of_with<const N: usize>(
         scroll: &crate::shared::ui::interaction::scroll::Scroll<N>,
         mode: Option<ScrollBarMode>,
@@ -174,8 +160,7 @@ impl ScrollFrame {
         frame
     }
 
-    /// Sets the mode and whether an auto bar still has hold or fade left; only auto keeps the
-    /// loop awake.
+    /// Only an auto bar keeps the loop awake.
     pub fn with_bar(mut self, mode: ScrollBarMode, active: bool) -> Self {
         self.mode = mode;
         self.bar_active = mode == ScrollBarMode::Auto && active;
@@ -186,7 +171,6 @@ impl ScrollFrame {
         &self.areas[..usize::from(self.count)]
     }
 
-    /// The first region: the box a page with one scroll host draws.
     pub fn first(&self) -> ScrollAreaViewData {
         self.areas[0]
     }
@@ -220,30 +204,23 @@ impl ScrollShift {
     }
 }
 
-/// What the Text page publishes: the run pre-broken into lines, the glyph rows' widths, and
-/// the coverage reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TextSnapshot {
     pub lines: [TextLine; TEXT_LINES],
     pub line_count: u8,
     pub rows: [u16; TEXT_ROWS],
-    /// The coverage line's static reading: how many sample glyphs the face lacks, and whether
-    /// every printable ASCII code is present. Computed once, because the face never changes.
+    /// Computed once: the face never changes.
     pub missing: u16,
     pub ascii: bool,
-    /// The page's one selection, when a finger has made one.
     pub selection: Option<crate::shared::ui::foundation::selection::Selection>,
-    /// Which region the selection belongs to: 0 the paragraph, 1 the glyph rows.
+    /// 0 is the paragraph, 1 the glyph rows.
     pub active: u8,
 }
 
-/// What the Widgets page publishes: the controls' values and the phase of the spinner the page
-/// owns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WidgetsSnapshot {
     pub spinning: bool,
-    /// Bits for the buttons and chips the page keeps selected: filled, outlined, bare, chip A,
-    /// chip B.
+    /// One bit each: filled, outlined, bare, chip A, chip B.
     pub selected: u8,
     pub switch: bool,
     pub check: bool,
@@ -252,24 +229,19 @@ pub struct WidgetsSnapshot {
     pub focus: bool,
     pub choice: u8,
     pub tile: bool,
-    /// The composition demos: which group button is picked, the split button's two halves,
-    /// the toggle strip's bits, and whether the floating action is in its second state.
     pub group: u8,
     pub split: u8,
     pub toggle: u16,
     pub fab: bool,
-    /// The marquee's own switch and how far its line has travelled, in panel pixels.
     pub marquee: bool,
+    /// Travelled, in panel pixels.
     pub marquee_offset: u16,
-    /// The control under the finger, by tag; zero when none.
+    /// Zero when nothing is pressed.
     pub pressed: u16,
     pub spinner: u8,
-    /// What the focused field holds, and the keys' own shift and layer state.
     pub text: Text<FIELD_BYTES>,
 }
 
-/// What the Advanced page publishes: the navigation and composed picks, and the pager's index
-/// plus the live drag the finger is making.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AdvancedSnapshot {
     pub nav: u8,
@@ -278,22 +250,17 @@ pub struct AdvancedSnapshot {
     pub step: u8,
     pub open: bool,
     pub action: bool,
-    /// The page strip's current page.
     pub page: u8,
-    /// The card the pager centres.
     pub pager: u8,
-    /// The finger's live horizontal travel, in panel pixels.
+    /// In panel pixels.
     pub drag: i16,
-    /// The carousel's own card, its live drag, and whether it is turning itself.
     pub carousel: u8,
     pub carousel_drag: i16,
     pub autoplay: bool,
-    /// How far the carousel's dwell has run, in whole percent.
+    /// In whole percent.
     pub progress: u8,
 }
 
-/// What the Planner page publishes: the month on show, the day and hour picked, the rating,
-/// the colour the picker holds, and the picker dialog when one is up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlannerSnapshot {
     pub date: MonthDay,
@@ -302,7 +269,6 @@ pub struct PlannerSnapshot {
     pub hue: u8,
     pub sat: u8,
     pub val: u8,
-    /// The inline hour wheel.
     pub inline: WheelViewData,
     pub dialog: PickerViewData,
 }
@@ -338,12 +304,10 @@ impl Default for PlannerSnapshot {
 /// Which picker dialog is up; `None` keeps the page alone.
 pub use crate::shared::ui::widgets::picker::{PickerOpen, PickerViewData};
 
-/// What the Records page publishes: the tree row, the timeline entry and the heatmap cell the
-/// finger picked, plus the reorder list's order and its lifted row. `open` holds one bit per
-/// sample tree row, so a branch keeps its state across frames.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RecordsSnapshot {
     pub tree: Option<u8>,
+    /// One bit per sample tree row, so a branch keeps its state across frames.
     pub open: u8,
     pub entry: Option<u8>,
     pub cell: Option<u16>,
@@ -368,7 +332,6 @@ impl Default for RecordsSnapshot {
     }
 }
 
-/// What the Feedback page publishes: the three notices the finger can take down or raise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FeedbackSnapshot {
     pub banner: bool,
@@ -376,7 +339,6 @@ pub struct FeedbackSnapshot {
     pub overlay: bool,
 }
 
-/// The one notice the toast host shows, and the tags its box and action answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ToastSnapshot {
     pub open: bool,
@@ -400,7 +362,6 @@ impl Default for ToastSnapshot {
     }
 }
 
-/// What the Extended page publishes: the field draft, the chips, and the keypad's last key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ExtendedSnapshot {
     pub focus: bool,
@@ -417,8 +378,7 @@ pub struct ExtendedSnapshot {
     pub text: Text<FIELD_BYTES>,
 }
 
-/// What the HTTP test page publishes: its draft, the dropdown, and the spinner's frame. The
-/// rows and their results live in [`FrameSnapshot::http`](super::FrameSnapshot).
+/// The rows and results live in [`FrameSnapshot::http`](super::FrameSnapshot).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct HttpSnapshot {
     pub text: Text<URL_BYTES>,
@@ -428,7 +388,12 @@ pub struct HttpSnapshot {
     pub spinner: u8,
 }
 
-/// What the Chart page publishes: the bar and line columns the finger picked, and the dial.
+/// The address, key and counters live in [`FrameSnapshot::server`](super::FrameSnapshot).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ServerSnapshot {
+    pub revealed: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ChartSnapshot {
     pub column: Option<u8>,
@@ -437,7 +402,6 @@ pub struct ChartSnapshot {
     pub area: Option<u8>,
 }
 
-/// What the Data page publishes: the marks' picks, the row that slid, and the overlay latches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct DataSnapshot {
     pub table: Option<u8>,
@@ -451,34 +415,29 @@ pub struct DataSnapshot {
     pub sheet: u8,
     pub menu_open: bool,
     pub sheet_open: bool,
-    /// The trigger's bottom edge in panel pixels: where the menu hangs.
+    /// The trigger's bottom edge, where the menu hangs.
     pub menu_anchor: i16,
-    /// The context menu's latch, anchor, and the row it last picked.
     pub context_open: bool,
     pub context_anchor: i16,
     pub context_item: u8,
 }
 
-/// What the Scroll demo publishes: the bar mode its own switch picked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ScrollDemoSnapshot {
     pub mode: ScrollBarMode,
 }
 
-/// What the List page publishes: the list's finger state and the stub data behind its rows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ListSnapshot {
     pub view: list::ListViewData,
-    /// The stub data the painter rebuilds its rows from: the loaded prefix and the deletions.
+    /// The loaded prefix and the deletions, which the painter rebuilds its rows from.
     pub loaded: u16,
     pub removed: u64,
 }
 
-/// What each page publishes beyond the state it read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PageSnapshot {
     pub network: NetworkView,
-    /// The shown page's regions, chosen by `Services::snapshot`.
     pub scroll: ScrollFrame,
     pub text: TextSnapshot,
     pub widgets: WidgetsSnapshot,
@@ -487,6 +446,7 @@ pub struct PageSnapshot {
     pub toast: ToastSnapshot,
     pub extended: ExtendedSnapshot,
     pub http_page: HttpSnapshot,
+    pub server_page: ServerSnapshot,
     pub chart: ChartSnapshot,
     pub data: DataSnapshot,
     pub planner: PlannerSnapshot,
@@ -496,8 +456,8 @@ pub struct PageSnapshot {
 }
 
 impl PageSnapshot {
-    /// The same records with every offset zeroed and every glide flag cleared, so two frames
-    /// that compare equal here differ only in where their boxes are scrolled to.
+    /// Zeroes offsets and glide flags, so frames equal here differ only in where boxes are
+    /// scrolled to.
     pub fn settled(&self) -> Self {
         let mut out = *self;
         out.scroll = out.scroll.settled();
@@ -505,9 +465,8 @@ impl PageSnapshot {
     }
 }
 
-/// What a page's value tree is declared from: the frame, the screen it draws on, and the two
-/// canvas readings a snapshot cannot carry — the ground under a breath and a camera frame's
-/// fingerprint.
+/// Carries the two canvas readings a snapshot cannot: the ground under a breath and a camera
+/// frame's fingerprint.
 pub struct PageContext<'a> {
     pub snapshot: &'a FrameSnapshot,
     pub screen: Screen,
@@ -525,8 +484,8 @@ impl<'a> PageContext<'a> {
         }
     }
 
-    /// Reads the canvas once, before the page's tree borrows it mutably. The frame
-    /// fingerprint is only taken when the page draws camera frames.
+    /// Taken before the tree borrows the canvas; the fingerprint only when the page draws
+    /// camera frames.
     pub(crate) fn capture(
         snapshot: &'a FrameSnapshot,
         ui: &Ui<'_, '_>,
@@ -543,7 +502,6 @@ impl<'a> PageContext<'a> {
 }
 
 impl PageSnapshot {
-    /// Whether the shown page has motion of its own to advance, which keeps the loop awake.
     pub fn animating(&self, page: PageId) -> bool {
         self.scroll.moving
             || self.scroll.bar_active

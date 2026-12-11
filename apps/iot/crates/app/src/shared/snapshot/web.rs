@@ -1,0 +1,268 @@
+//! What the browser reads: one compact copy of the device state, published when it changes.
+
+use iot_core::drivers::audio::AudioPhase;
+use iot_core::drivers::network::{LinkPhase, NetworkError, SetupHost};
+use iot_core::drivers::playback::PlaybackPhase;
+use iot_core::web::json::{push_bool, push_bssid, push_count, push_field, push_number, push_text};
+use iot_core::web::wire::{Bounded, Sink, push_usize};
+
+use crate::shared::model::{DeviceState, GlowScope, LightState, MAX_LIGHTS};
+use crate::shared::route::PageId;
+
+/// The largest state document this build can write. A test pins the real one under it.
+pub const STATE_BYTES: usize = 768;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WebLight {
+    /// `0` off, `1` breathing, `2` solid.
+    pub mode: u8,
+    pub brightness: u8,
+    pub hue: u8,
+}
+
+/// The device as the page reads it. Every field is a small copy, so the coordinator publishes
+/// a value and the worker compares it without holding a borrow of the state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WebState {
+    pub page: u8,
+    pub phase: u8,
+    pub error: u8,
+    pub ssid: [u8; 32],
+    pub ssid_len: u8,
+    pub address: Option<[u8; 4]>,
+    pub mac: Option<[u8; 6]>,
+    pub saved: bool,
+    pub setup: bool,
+    /// Whether the serve loop answers at all.
+    pub serving: bool,
+    pub lights: [WebLight; MAX_LIGHTS],
+    pub backlight: u8,
+    pub glow: u8,
+    pub audio: u8,
+    pub playback: u8,
+    pub muted: bool,
+    pub dropped: u32,
+}
+
+impl WebState {
+    pub fn snapshot(state: &DeviceState) -> Self {
+        let link = state.network.link;
+        let (ssid, ssid_len) = match link.ap {
+            Some(ap) => {
+                let bytes = ap.ssid.as_bytes();
+                let len = bytes.len().min(32);
+                let mut ssid = [0u8; 32];
+                ssid[..len].copy_from_slice(&bytes[..len]);
+                (ssid, len as u8)
+            }
+            None => ([0u8; 32], 0),
+        };
+        Self {
+            page: state.page().code(),
+            phase: phase_code(link.phase),
+            error: match link.phase {
+                LinkPhase::Failed(kind) => error_code(kind),
+                _ => 0,
+            },
+            ssid,
+            ssid_len,
+            address: link.address.map(|address| address.octets()),
+            mac: state.network.mac,
+            saved: link.saved,
+            setup: link.mode.host() == Some(SetupHost::AccessPoint),
+            lights: state.lights.map(light),
+            backlight: state.backlight.pct(),
+            glow: match state.glow.scope {
+                GlowScope::Off => 0,
+                GlowScope::Page => 1,
+                GlowScope::Everywhere => 2,
+            },
+            audio: match state.audio.phase {
+                AudioPhase::Idle => 0,
+                AudioPhase::Recording => 1,
+                AudioPhase::Stopped => 2,
+            },
+            playback: match state.playback.phase {
+                PlaybackPhase::Idle => 0,
+                PlaybackPhase::Playing => 1,
+            },
+            muted: state.playback.muted,
+            dropped: state.dropped_intents,
+            serving: state.server.serving,
+        }
+    }
+
+    /// The state document, written into `out`; `None` when it does not fit.
+    pub fn json(&self, out: &mut [u8]) -> Option<usize> {
+        let page = PageId::from_code(self.page).map_or("", |page| page.path());
+        let mut sink = Bounded::new(out);
+        let mut comma = false;
+        let ok = sink.write(b"{")
+            && push_field(&mut sink, &mut comma, "page")
+            && sink.write(b"{\"code\":")
+            && push_usize(&mut sink, usize::from(self.page))
+            && sink.write(b",\"name\":")
+            && write_string(&mut sink, page.as_bytes())
+            && sink.write(b"}")
+            && push_field(&mut sink, &mut comma, "link")
+            && sink.write(b"{")
+            && {
+                let mut inner = false;
+                push_number(&mut sink, &mut inner, "phase", i64::from(self.phase))
+                    && push_number(&mut sink, &mut inner, "error", i64::from(self.error))
+                    && push_text(
+                        &mut sink,
+                        &mut inner,
+                        "ssid",
+                        &self.ssid[..usize::from(self.ssid_len)],
+                    )
+                    && match self.address {
+                        Some(address) => {
+                            push_field(&mut sink, &mut inner, "address")
+                                && write_ipv4(&mut sink, address)
+                        }
+                        None => push_field(&mut sink, &mut inner, "address") && sink.write(b"null"),
+                    }
+                    && match self.mac {
+                        Some(mac) => {
+                            push_field(&mut sink, &mut inner, "mac")
+                                && sink.write(b"\"")
+                                && push_bssid(&mut sink, mac)
+                                && sink.write(b"\"")
+                        }
+                        None => push_field(&mut sink, &mut inner, "mac") && sink.write(b"null"),
+                    }
+                    && push_bool(&mut sink, &mut inner, "saved", self.saved)
+                    && push_bool(&mut sink, &mut inner, "setup", self.setup)
+            }
+            && sink.write(b"}")
+            && push_field(&mut sink, &mut comma, "lights")
+            && sink.write(b"[")
+            && {
+                let mut inner = false;
+                self.lights.iter().all(|light| {
+                    let mut field = false;
+                    sink.write(if inner { &b","[..] } else { &b""[..] })
+                        && {
+                            inner = true;
+                            true
+                        }
+                        && sink.write(b"{")
+                        && push_number(&mut sink, &mut field, "mode", i64::from(light.mode))
+                        && push_number(
+                            &mut sink,
+                            &mut field,
+                            "brightness",
+                            i64::from(light.brightness),
+                        )
+                        && push_number(&mut sink, &mut field, "hue", i64::from(light.hue))
+                        && sink.write(b"}")
+                })
+            }
+            && sink.write(b"]")
+            && push_number(
+                &mut sink,
+                &mut comma,
+                "backlight",
+                i64::from(self.backlight),
+            )
+            && push_number(&mut sink, &mut comma, "glow", i64::from(self.glow))
+            && push_number(&mut sink, &mut comma, "audio", i64::from(self.audio))
+            && push_number(&mut sink, &mut comma, "playback", i64::from(self.playback))
+            && push_bool(&mut sink, &mut comma, "muted", self.muted)
+            && push_count(&mut sink, &mut comma, "dropped", self.dropped as usize)
+            && sink.write(b"}");
+        ok.then(|| sink.written())
+    }
+}
+
+fn light(state: LightState) -> WebLight {
+    match state {
+        LightState::Off => WebLight::default(),
+        LightState::Solid { color, brightness } => WebLight {
+            mode: 2,
+            brightness,
+            hue: iot_core::light::rgb_hue(color),
+        },
+        LightState::Breath(breath) => WebLight {
+            mode: 1,
+            brightness: breath.max_brightness,
+            hue: breath.hue,
+        },
+    }
+}
+
+fn phase_code(phase: LinkPhase) -> u8 {
+    match phase {
+        LinkPhase::Off => 0,
+        LinkPhase::Scanning => 1,
+        LinkPhase::Connecting => 2,
+        LinkPhase::Connected => 3,
+        LinkPhase::Failed(_) => 4,
+    }
+}
+
+fn error_code(error: NetworkError) -> u8 {
+    match error {
+        NetworkError::Busy => 1,
+        NetworkError::InvalidArguments => 2,
+        NetworkError::NoMemory => 3,
+        NetworkError::NotFound => 4,
+        NetworkError::Credentials => 5,
+        NetworkError::Driver => 6,
+    }
+}
+
+fn write_string(out: &mut impl Sink, bytes: &[u8]) -> bool {
+    iot_core::web::json::push_string(out, bytes)
+}
+
+fn write_ipv4(out: &mut impl Sink, octets: [u8; 4]) -> bool {
+    out.write(b"\"")
+        && octets.iter().enumerate().all(|(index, octet)| {
+            (index == 0 || out.write(b".")) && push_usize(out, usize::from(*octet))
+        })
+        && out.write(b"\"")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_default_state_fits_the_document_buffer() {
+        let mut out = [0u8; STATE_BYTES];
+        let len = WebState::default().json(&mut out).expect("default fits");
+        let text = core::str::from_utf8(&out[..len]).expect("ascii");
+        assert!(text.starts_with('{') && text.ends_with('}'), "{text}");
+        assert!(text.contains("\"page\":{\"code\":"), "{text}");
+        assert!(text.contains("\"mac\":null"), "{text}");
+        assert!(text.contains("\"address\":null"), "{text}");
+        assert_eq!(text.matches("\"mode\":").count(), MAX_LIGHTS, "{text}");
+    }
+
+    #[test]
+    fn a_named_link_is_written_with_its_address() {
+        let mut state = WebState {
+            ssid_len: 4,
+            saved: true,
+            address: Some([192, 168, 1, 20]),
+            mac: Some([0x02, 0x1f, 0x88, 0xab, 0xcd, 0xef]),
+            ..WebState::default()
+        };
+        state.ssid[..4].copy_from_slice(b"home");
+        let mut out = [0u8; STATE_BYTES];
+        let len = state.json(&mut out).expect("a link fits");
+        let text = core::str::from_utf8(&out[..len]).expect("ascii");
+        assert!(text.contains("\"ssid\":\"home\""), "{text}");
+        assert!(text.contains("\"address\":\"192.168.1.20\""), "{text}");
+        assert!(text.contains("\"mac\":\"02:1F:88:AB:CD:EF\""), "{text}");
+        assert!(text.contains("\"saved\":true"), "{text}");
+    }
+
+    #[test]
+    fn a_document_that_does_not_fit_is_refused_rather_than_truncated() {
+        let mut out = [0u8; 8];
+        assert!(WebState::default().json(&mut out).is_none());
+    }
+}

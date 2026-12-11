@@ -49,7 +49,7 @@ sort_by = "weight"
 - `HTTP_LANES = 4`：`embassy-net` 0.9.1 把并发 DNS 查询写死为 4（`MAX_QUERIES`，见其 `src/lib.rs`），第 5 个域名会在出门前报 `Dns`；6 行候选因此最多两波。通道数就是上限，不靠超时降级。
 - 一行同时只有一条请求，通道即身份：报告不需要请求号，行号由命令带出，先回来的先写，乱序落地各归各行。同一行的下一条只在该行落地后才会被派发。
 - 网关是第一条候选：`Network` worker 从 DHCP 的 `config_v4().gateway` 取到后发布 `Retained<Option<Ipv4>>`，`NetworkSystem` 写进 `HttpState` 第 1 行。没有网关时该行为空、`CHECK` 禁用；`GET` 仍可用输入框或其它候选。网关行不能删、不能手改；断网后保留最后一个网关。请求在飞时到达的新网关会等这一轮全部落地后再写入，避免把旧请求的结果记到新地址下。
-- `PageId::Http` 追加在 `ALL` 末尾，wire code 仍是数组下标；菜单把它放在 `Network` 之后。
+- `PageId::Http` 在 `ALL` 中紧跟 `Network`（`ALL` 与菜单展示顺序一致），wire code 仍是数组下标；菜单也把它放在 `Network` 之后。
 - `HttpState` 保存候选、每行结果和这一轮的位掩码（`want` / `rows` / `lanes`）；开机 3 行：空网关、`http://detectportal.firefox.com/success.txt`、`http://github.com/`。两条外链只在用户按 `GET` / `CHECK` 时发出，开机、进页和空闲都不外联。容量 6，`ADD` 去重且绝不改写网关行，满时替换最后一行。候选与结果只在 RAM，和语言/主题一样不持久化。
 - 页面是 `ScrollPage<HttpBody, 1>`：地址 `TextField`、候选 `Combobox`、`GET` / `ADD` / `CHECK` / `DEL` 四个按钮、结果行、6 行结果表。下拉选中由“字段文本等于哪一行”现算，草稿与选中行不一致时下拉显示为空。`DEL` 删除字段当前匹配的候选；网关行、没有匹配或请求在飞时禁用。
 - `GET` 只发当前字段，字段为空时 `GET` / `ADD` 禁用；单请求在飞时 `GET` 变成 `STOP`，其余按钮禁用，结果行显示 spinner。`ADD` 保存草稿，不发送。完成后成功用 success 色、失败用 danger 色。

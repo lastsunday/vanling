@@ -37,13 +37,13 @@ use super::network::NetworkService;
 use super::planner::PlannerPage;
 use super::records::RecordsPage;
 use super::scroll::ScrollDemoPage;
+use super::server::ServerPage;
 use super::speaker::SpeakerService;
 use super::splash::SplashPage;
 use super::text::TextPage;
 use super::widgets::WidgetsPage;
 
-/// A page's scroll boxes, measured from its default declaration, so the first frame it is
-/// shown on already has a laid-out region.
+/// Measured from the default declaration, so the first frame already has regions.
 pub(crate) fn scroll_of<const N: usize>(view: crate::shared::surface::View) -> Scroll<N> {
     let mut ui = crate::shared::surface::headless();
     view(&FrameSnapshot::default(), &mut ui);
@@ -53,17 +53,14 @@ pub(crate) fn scroll_of<const N: usize>(view: crate::shared::surface::View) -> S
     scroll
 }
 
-/// The page's face: its picture and the actions it answers, plus the runtime hooks a page
-/// overrides only when it owns the thing being asked (a self-hosted scroll, a lifecycle).
+/// The page's picture and actions, plus hooks a page overrides only when it owns what is
+/// asked.
 pub trait LocalPage: Service {
-    /// The page's value tree: a widget, a tuple of them, `Either`, `Each`, `Option`, or `()`
-    /// for a page that draws nothing. `where Self: Sized` keeps `&dyn LocalPage`
-    /// dyn-compatible for the input table.
+    /// `where Self: Sized` keeps `&dyn LocalPage` dyn-compatible for the input table.
     fn root(ctx: &PageContext<'_>) -> impl Children
     where
         Self: Sized;
 
-    /// The runtime's `View` pointer: capture the context, hand focus in, build the tree.
     fn view(snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>)
     where
         Self: Sized,
@@ -73,7 +70,7 @@ pub trait LocalPage: Service {
         Self::root(&ctx).build(ui);
     }
 
-    /// The tag that owns the first word this frame; `0` is none.
+    /// `0` is none.
     fn focus(_snapshot: &FrameSnapshot) -> u16
     where
         Self: Sized,
@@ -81,7 +78,6 @@ pub trait LocalPage: Service {
         0
     }
 
-    /// Hands the page's private UI state to the frame snapshot the local painter draws from.
     fn publish(&self, _pages: &mut PageSnapshot) {}
 
     /// The page's own controls, in the order they get the first word.
@@ -93,7 +89,6 @@ pub trait LocalPage: Service {
         ()
     }
 
-    /// A control action no controller took: its tag and wire value.
     fn on_action(
         &mut self,
         _tag: u16,
@@ -103,7 +98,7 @@ pub trait LocalPage: Service {
         None
     }
 
-    /// A control action reaches the page only when no controller claimed it.
+    /// Only a control action no controller claimed reaches the page.
     fn handle_event(&mut self, intent: GestureIntent, state: &DeviceState) -> Option<BusinessIntent>
     where
         Self: Sized,
@@ -117,17 +112,14 @@ pub trait LocalPage: Service {
         }
     }
 
-    /// One frame of the page's own clock beyond its controls.
     fn on_tick(&mut self, _step_ms: u16) {}
 
-    /// The page is now the current one. Also runs at boot, for the page the splash lands on.
+    /// Also runs at boot, for the page the splash lands on.
     fn on_enter(&mut self) {}
 
-    /// The page is no longer the current one.
     fn on_leave(&mut self) {}
 
-    /// The input stage without the frame's hit answer, for a page whose controls read the
-    /// declaration themselves.
+    /// For a page whose controls read the declaration themselves.
     fn on_input(
         &mut self,
         _op: &InputIntent,
@@ -137,8 +129,7 @@ pub trait LocalPage: Service {
         None
     }
 
-    /// The input stage with the frame's own answer: which control the finger is on, and which
-    /// one it landed on when the runtime still holds the lease.
+    /// The frame's own hit answer, plus the held control while the runtime holds the lease.
     fn on_target(
         &mut self,
         op: &InputIntent,
@@ -148,12 +139,10 @@ pub trait LocalPage: Service {
         self.on_input(op, state, target.layout())
     }
 
-    /// The page's scroll regions for the frame the painter draws. A page with no host has none.
     fn frame(&self) -> ScrollFrame {
         ScrollFrame::default()
     }
 
-    /// The page's own scroll-bar mode, when it overrides the host's config.
     fn scroll_bar(&self) -> Option<ScrollBarMode> {
         None
     }
@@ -161,7 +150,6 @@ pub trait LocalPage: Service {
     /// The frame the painter just laid out: the scroll host takes its regions here.
     fn remeasure(&mut self, _layout: &iot_core::ui::Layout) {}
 
-    /// How this page occupies the panel.
     fn descriptor() -> PageDescriptor
     where
         Self: Sized,
@@ -169,12 +157,10 @@ pub trait LocalPage: Service {
         PageDescriptor::new(Self::view)
     }
 
-    /// One frame of the runtime's clock. A page that owns a scroll advances it here.
     fn tick(&mut self, _step_ms: u16) {}
 }
 
-/// A page and its scroll box. The page owns the picture and the answer; this owns the offsets,
-/// the finger and the clock, so every scrolling page writes that half once.
+/// The page owns the picture and the answer; this owns the offsets, finger and clock.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScrollPage<B, const N: usize = 1> {
     pub(crate) body: B,
@@ -200,8 +186,7 @@ impl<B: LocalPage, const N: usize> Service for ScrollPage<B, N> {
     }
 }
 
-/// A scrolling page reads through to its body: the box is the only thing this wrapper adds, so
-/// a page's own values and methods stay at `page.field`, not `page.body.field`.
+/// So a page's own values stay at `page.field`, not `page.body.field`.
 impl<B, const N: usize> core::ops::Deref for ScrollPage<B, N> {
     type Target = B;
 
@@ -272,9 +257,8 @@ impl<B: LocalPage, const N: usize> LocalPage for ScrollPage<B, N> {
         target: &Target,
     ) -> Option<BusinessIntent> {
         let claimed = gesture::claim(input, target);
-        // The box sees the finger first so a new press stops a glide. Its answer decides the
-        // lift: a tap the page claimed and the end of a slide reach the body, a lift that only
-        // ended a scroll does not, or a flick would pick the cell it started on.
+        // The box sees the finger first so a new press stops a glide, and its answer decides
+        // the lift: a flick that only ended a scroll must not pick the cell it started on.
         let scrolled = self.scroll.feed(input, target.layout(), claimed);
         let lift = matches!(input.event, InputEvent::Gesture(GestureEvent::Tap { .. }));
         let ask = !lift || scrolled.is_some();
@@ -303,8 +287,7 @@ impl<B: LocalPage, const N: usize> LocalPage for ScrollPage<B, N> {
     }
 }
 
-/// The geometry a page's declaration produces for its own published state, as the painter
-/// would hand it to the next input. Test-only: production reads it from the renderer.
+/// Test-only: what the painter would hand the next input.
 #[cfg(test)]
 pub(crate) fn layout_of(page: &dyn LocalPage, id: PageId) -> iot_core::ui::Layout {
     let mut snapshot = FrameSnapshot {
@@ -321,12 +304,10 @@ pub(crate) fn layout_of(page: &dyn LocalPage, id: PageId) -> iot_core::ui::Layou
     layout
 }
 
-/// The least wall time between snapshot-driven repaints, before a page raises it: a repaint
-/// ships the whole frame down one blocking transfer (~15 ms), and the live pages would
+/// A repaint ships the whole frame down one blocking transfer (~15 ms); live pages would
 /// otherwise repaint every snapshot.
 pub const REPAINT_FLOOR_MS: u64 = 40;
 
-/// When a frame drift earns a repaint, as each page declares it.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Repaint {
     /// The page's changes arrive outside the frame snapshot.
@@ -335,16 +316,15 @@ pub(super) enum Repaint {
     Always,
     /// Only while the debug overlay is up, which is the page's only drawing.
     Overlay,
-    /// When anything the page draws moved: a page switch, a shared field, or a page record.
     Page,
-    /// That, or while the debug overlay is up.
+    /// `Page`, or while the debug overlay is up.
     PageOrOverlay,
     /// Fields outside the page records that only this page draws.
     When(fn(&FrameSnapshot, &FrameSnapshot) -> bool),
 }
 
-/// Whether anything a page draws changed. Every page's record sits in `pages`, and only the
-/// shown page's record moves, so the same comparison serves all of them.
+/// Every page's record sits in `pages`, and only the shown one moves, so one comparison
+/// serves all.
 fn page_moved(prev: &FrameSnapshot, next: &FrameSnapshot) -> bool {
     prev.page != next.page
         || prev.lang != next.lang
@@ -368,9 +348,6 @@ impl Repaint {
     }
 }
 
-/// How one page occupies the panel: its draw call, the fill under it, where its frames come
-/// from, how often a snapshot drift earns a repaint, and whether a pure scroll of it may be
-/// drawn incrementally.
 #[derive(Debug, Clone, Copy)]
 pub struct PageDescriptor {
     view: View,
@@ -421,7 +398,7 @@ impl PageDescriptor {
         self
     }
 
-    /// The page scrolls: a frame that only moved its offsets may be drawn incrementally.
+    /// A frame that only moved offsets may then be drawn incrementally.
     pub(super) fn with_scroll(mut self) -> Self {
         self.scroll = true;
         self
@@ -443,7 +420,6 @@ impl PageDescriptor {
         self.repaints.due(prev, next, overlay)
     }
 
-    /// The shift when `next` is `prev` moved inside its scroll boxes and nothing else.
     pub fn scroll_shift(self, prev: &FrameSnapshot, next: &FrameSnapshot) -> Option<ScrollShift> {
         if self.scroll {
             crate::shared::snapshot::shift(prev, next)
@@ -452,13 +428,12 @@ impl PageDescriptor {
         }
     }
 
-    /// The page's declaration.
     pub fn view(self) -> View {
         self.view
     }
 }
 
-/// The page's descriptor. One exhaustive match: a variant with no descriptor does not compile.
+/// One exhaustive match: a page with no descriptor does not compile.
 pub fn descriptor(page: PageId) -> PageDescriptor {
     match page {
         PageId::Menu => MenuPage::descriptor(),
@@ -483,19 +458,18 @@ pub fn descriptor(page: PageId) -> PageDescriptor {
         PageId::Scroll => ScrollDemoPage::descriptor(),
         PageId::Lighting => LightingPage::descriptor(),
         PageId::Http => HttpPage::descriptor(),
+        PageId::Server => ServerPage::descriptor(),
         PageId::Headless => HeadlessService::descriptor(),
     }
 }
 
-/// Draws the page. The footer is the panel's own and is drawn for every page that comes
-/// through here; a camera frame arrives outside this dispatch and draws its own.
+/// The footer is the panel's own; a camera frame arrives outside this dispatch.
 pub fn paint(page: PageId, snapshot: &FrameSnapshot, panel: &mut Panel<'_>) {
     let descriptor = descriptor(page);
     panel.view(snapshot, descriptor.view);
 }
 
-/// The pages this build carries, private to the page layer: the services that outlive it stay
-/// on [`Services`].
+/// Private to the page layer: services that outlive it stay on [`Services`].
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Pages {
     pointers: Pointers,
@@ -518,6 +492,7 @@ pub(super) struct Pages {
     scroll_demo: ScrollDemoPage,
     lighting: LightingPage,
     http: HttpPage,
+    server: ServerPage,
 }
 
 impl Pages {
@@ -572,7 +547,6 @@ impl Services {
         page.on_target(op, state, &target)
     }
 
-    /// The page a route names, for the local gesture table.
     pub fn get(&self, page: PageId) -> &dyn LocalPage {
         match page {
             PageId::Menu => &self.pages.menu,
@@ -597,6 +571,7 @@ impl Services {
             PageId::Scroll => &self.pages.scroll_demo,
             PageId::Lighting => &self.pages.lighting,
             PageId::Http => &self.pages.http,
+            PageId::Server => &self.pages.server,
             PageId::Headless => &self.headless,
         }
     }
@@ -625,11 +600,11 @@ impl Services {
             PageId::Scroll => &mut self.pages.scroll_demo,
             PageId::Lighting => &mut self.pages.lighting,
             PageId::Http => &mut self.pages.http,
+            PageId::Server => &mut self.pages.server,
             PageId::Headless => &mut self.headless,
         }
     }
 
-    /// The pages' published view, for the one snapshot every renderer draws from.
     pub fn snapshot(&self, page: PageId) -> PageSnapshot {
         let mut snapshot = PageSnapshot::default();
         for id in PageId::ALL {

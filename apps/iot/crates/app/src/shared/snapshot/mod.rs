@@ -4,7 +4,7 @@
 use crate::shared::i18n::Lang;
 use crate::shared::model::DeviceState;
 use crate::shared::model::{
-    AudioPhase, Backed, Backlight, GlassBreath, Glow, Health, HttpState, PlaybackPhase,
+    AudioPhase, Backed, Backlight, GlassBreath, Glow, Health, HttpState, PlaybackPhase, ServerState,
 };
 use crate::shared::route::PageId;
 use iot_core::demand::EffectiveDemand;
@@ -15,22 +15,17 @@ use iot_core::drivers::playback::Sound;
 use iot_core::drivers::surface::MAX_LIGHTS;
 use iot_core::ui::ThemeId;
 
-/// What the Audio page draws: the phase driving the panel plus the envelope it should draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AudioSnapshot {
     pub phase: AudioPhase,
     pub envelope: iot_core::drivers::audio::AudioEnvelope,
     pub elapsed_ms: u32,
-    /// How many times the capture's DMA had to be re-armed.
     pub restarts: u16,
-    /// A-weighted sound level of the shown capture, in LSB, slow-tracked.
+    /// A-weighted, in LSB, slow-tracked.
     pub dba_lsb: u16,
-    /// Whether the capture part is answering, and why not when it is not.
     pub health: Health,
 }
 
-/// What the Speaker page draws: the phase, the sound a tap would play, the mute latch, and
-/// the two tallies that make a busy finger visible.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PlaybackSnapshot {
     pub phase: PlaybackPhase,
@@ -38,7 +33,6 @@ pub struct PlaybackSnapshot {
     pub muted: bool,
     pub plays: u16,
     pub dropped: u16,
-    /// Whether the output is answering, and why not when it is not.
     pub health: Health,
 }
 
@@ -70,7 +64,7 @@ impl DeviceState {
     }
 }
 
-/// The breathing dimensions a light snapshot carries, zero outside breathing.
+/// Zero outside breathing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct BreathSnapshot {
     pub period_ms: u16,
@@ -82,8 +76,7 @@ pub struct BreathSnapshot {
     pub saturation: u8,
 }
 
-/// One light's `(mode, brightness, hue)` plus its breathing dimensions: mode `0` off,
-/// `1` breathing, `2` solid.
+/// Mode `0` off, `1` breathing, `2` solid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct LightSnapshot {
     pub mode: u8,
@@ -92,7 +85,6 @@ pub struct LightSnapshot {
     pub breath: BreathSnapshot,
 }
 
-/// The touch-path counters and live points the debug overlay draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct TouchSnapshot {
     pub taps: u8,
@@ -120,48 +112,42 @@ mod page;
 #[cfg(not(feature = "localpage"))]
 #[path = "none.rs"]
 mod page;
+mod web;
 
 pub use self::page::*;
+pub use self::web::{STATE_BYTES, WebLight, WebState};
 
-/// One frame's drawing data, extracted from the state so a renderer holds no reference into
-/// it. `demand` stays because the screen gates repaint and camera cadence on it.
+/// Extracted so a renderer holds no reference into the state. `demand` stays because the
+/// screen gates repaint and camera cadence on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FrameSnapshot {
     pub touch: TouchSnapshot,
     pub demand: EffectiveDemand,
     pub lights: [LightSnapshot; MAX_LIGHTS],
-    /// The breath the glass should draw: the alarm's, else the page's own, else none.
+    /// The alarm's breath, else the page's own, else none.
     pub glass_breath: Option<GlassBreath>,
-    /// The panel's backlight, independent of the breath above.
     pub backlight: Backlight,
-    /// Where the breathing glass is allowed to appear, and the breath it draws.
     pub glow: Glow,
     pub page: PageId,
-    /// What the board wired, for pages that list or gate on it.
     pub backed: Backed,
-    /// The words the page prints.
     pub lang: Lang,
     pub theme: ThemeId,
-    /// The page wants the light and the backlight held still for as long as it is up.
     pub steady: bool,
     pub link: LinkStatus,
     pub mac: Option<[u8; 6]>,
     pub aps: Option<ApList>,
-    /// The HTTP rows, their results and the request in flight.
     pub http: HttpState,
+    pub server: ServerState,
     pub pages: PageSnapshot,
     pub motion: Option<MotionSample>,
     pub motion_counts: MotionCounts,
     pub motion_caps: MotionCapabilities,
     pub audio: AudioSnapshot,
     pub playback: PlaybackSnapshot,
-    /// What the last copy put on the device's clipboard; empty until a field copies.
     pub clipboard: crate::shared::model::Clipboard,
 }
 
 impl FrameSnapshot {
-    /// Whether the shown page has motion of its own to advance, which keeps the loop awake
-    /// between snapshots.
     pub fn animating(&self) -> bool {
         self.pages.animating(self.page) || (self.page == PageId::Http && self.http.is_running())
     }

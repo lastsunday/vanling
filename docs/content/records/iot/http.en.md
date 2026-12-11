@@ -3,7 +3,7 @@ title = "HTTP Client and HTTP Test Page Record"
 weight = 66
 sort_by = "weight"
 [extra]
-source_file_hash = "477d4cc7443c2160242e3a5bb88c8a0aa74d624f"
+source_file_hash = "ea350567636f1e59c3a2406bde9402eb37b110e4"
 translated_at = "2026-12-08T15:19:35Z"
 +++
 
@@ -52,7 +52,7 @@ Each lane's connection slot (`TcpClientState<1, 1024, 1024>`, about 2 KB) and it
 - `HTTP_LANES = 4`: `embassy-net` 0.9.1 hard-codes four concurrent DNS queries (`MAX_QUERIES`, in its `src/lib.rs`), and a fifth name would answer `Dns` before leaving the device; six rows therefore take at most two waves. The lane count is the ceiling, not a timeout-based degradation.
 - One row holds one request at a time, so the lane is the identity: a report needs no request id, the command carries the row, and results land in arrival order, each in its own row. A row's next request only goes out after that row landed.
 - The gateway is candidate row one: the `Network` worker reads DHCP's `config_v4().gateway`, publishes a `Retained<Option<Ipv4>>`, and `NetworkSystem` writes it into `HttpState`. Without a gateway the row stays empty and `CHECK` is disabled; `GET` still works from the field or another row. The gateway row cannot be deleted or typed over, and a dropped link keeps the last one. A gateway that arrives while a run is live waits for the whole run to land, so an old result is never filed under a new address.
-- `PageId::Http` is appended to `ALL`, so the wire code is still the array index; the menu lists it after `Network`.
+- `PageId::Http` sits right after `Network` in `ALL` (which now matches the menu's display order), so the wire code is still the array index; the menu lists it after `Network` too.
 - `HttpState` keeps the candidates, each row's result and this run's bit layers (`want` / `rows` / `lanes`). Three rows are seeded: the empty gateway, `http://detectportal.firefox.com/success.txt` and `http://github.com/`. The two public hosts are only sent when the user taps `GET` / `CHECK`; boot, opening the page and idling make no outbound request. Capacity is six; `ADD` deduplicates and never rewrites the gateway row, replacing the last row when full. Candidates and results live in RAM only, like language and theme.
 - The page is `ScrollPage<HttpBody, 1>`: an address `TextField`, a candidate `Combobox`, `GET` / `ADD` / `CHECK` / `DEL` buttons, a result line and a six-row table. The dropdown's selection is computed from "which row equals the field", so a draft that no longer matches its row shows an empty dropdown. `DEL` drops the candidate the field currently matches; it is disabled on the gateway row, without a match, or while a request is in flight.
 - `GET` sends only the current field; `GET` and `ADD` are disabled while it is empty. While one request is in flight `GET` becomes `STOP` and the other buttons are disabled, with a spinner on the result line. `ADD` keeps the draft without sending. Success is drawn in the success colour and failure in the danger colour.

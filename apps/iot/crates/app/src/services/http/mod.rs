@@ -1,6 +1,9 @@
 //! The HTTP test page's business: one request, one candidate added or dropped, or a run over all.
 
 #[cfg(feature = "localpage")]
+mod env;
+
+#[cfg(feature = "localpage")]
 mod page;
 
 #[cfg(test)]

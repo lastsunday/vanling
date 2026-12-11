@@ -6,7 +6,6 @@ mod nav;
 
 pub use self::nav::{MAX_DEPTH, Navigator};
 
-/// How long the boot page stays up before the build's page takes over.
 pub const SPLASH_MS: u64 = 1_500;
 
 use iot_core::demand::{Claim, DemandKey, DemandKind, EffectiveDemand, Mode, Priority};
@@ -22,55 +21,42 @@ pub enum PageId {
     Speaker,
     Camera,
     Network,
+    Http,
+    Server,
     /// The transient the boot lands through, never on: it has a timeout and is not bootable.
     Splash,
     Env,
     Text,
     Widgets,
-    /// The advanced-widget gallery: navigation and composed controls.
     Advanced,
-    /// The feedback-widget gallery: notices, placeholders, busy overlays.
     Feedback,
-    /// The extended-widget gallery: input fields, chips and the keypad.
     Extended,
-    /// The chart gallery: data shapes and the small meters.
     Chart,
-    /// The data-widget gallery: tables, a sliding row, and overlays.
     Data,
-    /// The planner-widget gallery: a month, an hour wheel, stars and a colour picker.
     Planner,
-    /// The records-widget gallery: a tree, a timeline, a heatmap and a reorder list.
     Records,
-    /// The feed demo: pull to refresh, release to load more, swipe to delete.
     List,
-    /// The scroll-bar demo: one long region whose bar mode the page switches live.
     Scroll,
     /// The lighting demo: the one page that lets a breath reach the pixels, and edits it.
     Lighting,
-    /// The HTTP test page: the address field, its candidate dropdown and the request button.
-    Http,
     /// The board with no panel: the button and the lamp are the whole interface. Never in
     /// [`Self::ALL`], so no other page navigates to it.
     Headless,
 }
 
 impl PageId {
-    /// Whether the page is a still reading: it holds the light and backlight where it found them.
+    /// A still reading holds the light and backlight where it found them.
     pub const fn steady(self) -> bool {
         matches!(self, Self::Text)
     }
 }
 
-/// One page's row in the route table: the properties that follow from being that page.
 struct Route {
-    /// The name the page answers to, trimmed and case-insensitive through [`PageId::from_path`].
     path: &'static str,
     /// What the board must wire for this page to be reachable at all.
     needs: fn(Backed) -> bool,
     claim: fn(DemandKind) -> Claim,
-    /// Whether a build may come up on this page.
     bootable: bool,
-    /// How long a transient page stays up, in milliseconds.
     timeout_ms: Option<u64>,
 }
 
@@ -290,6 +276,14 @@ static HTTP: Route = Route {
     timeout_ms: None,
 };
 
+static SERVER: Route = Route {
+    path: "server",
+    needs: |backed| backed.network,
+    claim: motion_background,
+    bootable: true,
+    timeout_ms: None,
+};
+
 static HEADLESS: Route = Route {
     path: "headless",
     needs: |_| true,
@@ -299,9 +293,8 @@ static HEADLESS: Route = Route {
 };
 
 impl PageId {
-    /// Every page, in the button's order: the wire code is its index, and [`Self::next_page`]
-    /// walks it.
-    pub const ALL: [Self; 22] = [
+    /// The menu's display order; the wire code is the index and [`Self::next_page`] walks it.
+    pub const ALL: [Self; 23] = [
         Self::Menu,
         Self::Input,
         Self::Attitude,
@@ -309,6 +302,8 @@ impl PageId {
         Self::Speaker,
         Self::Camera,
         Self::Network,
+        Self::Http,
+        Self::Server,
         Self::Splash,
         Self::Env,
         Self::Text,
@@ -323,10 +318,9 @@ impl PageId {
         Self::List,
         Self::Scroll,
         Self::Lighting,
-        Self::Http,
     ];
 
-    /// The page's row. One exhaustive match: a variant with no route is a compile error.
+    /// One exhaustive match: a variant with no route is a compile error.
     // Out of line on purpose: inlined, the seventh variant cost 456 B of DRAM on the S3 (nm).
     #[inline(never)]
     const fn route(&self) -> &'static Route {
@@ -353,11 +347,12 @@ impl PageId {
             Self::Scroll => &SCROLL,
             Self::Lighting => &LIGHTING,
             Self::Http => &HTTP,
+            Self::Server => &SERVER,
             Self::Headless => &HEADLESS,
         }
     }
 
-    /// The next backed page in [`Self::ALL`], wrapping; a transient stays until its lifetime ends.
+    /// A transient stays until its lifetime ends.
     pub fn next_page(&self, backed: Backed) -> Self {
         if self.is_transient() {
             return *self;
@@ -374,17 +369,15 @@ impl PageId {
         *self
     }
 
-    /// Whether the board can show this page: the route's own `needs`.
     pub(crate) fn is_backed(&self, backed: Backed) -> bool {
         (self.route().needs)(backed)
     }
 
-    /// The name this page answers to, transient or not; bootability is a route property.
     pub const fn path(&self) -> &'static str {
         self.route().path
     }
 
-    /// Case- and whitespace-insensitive lookup by [`Self::path`], const for build-time pages.
+    /// Trims, then compares case-insensitively; const for build-time pages.
     pub const fn from_path(path: &str) -> Option<Self> {
         let wanted = path.trim_ascii().as_bytes();
         if eq_ignore_ascii_case(HEADLESS.path.as_bytes(), wanted) {
@@ -401,27 +394,23 @@ impl PageId {
         None
     }
 
-    /// Whether a build may come up on this page.
     pub const fn bootable(&self) -> bool {
         self.route().bootable
     }
 
-    /// How long this page lives before the device moves on, if it is transient.
     pub const fn timeout_ms(&self) -> Option<u64> {
         self.route().timeout_ms
     }
 
-    /// Whether this page is a transient the device lands through, not on.
     pub const fn is_transient(&self) -> bool {
         self.timeout_ms().is_some()
     }
 
-    /// A stable wire code for tasks that cannot hold the enum: the discriminant.
+    /// For tasks that cannot hold the enum; the discriminant.
     pub const fn code(&self) -> u8 {
         *self as u8
     }
 
-    /// The page a wire code names, if it names one.
     pub const fn from_code(code: u8) -> Option<Self> {
         if code == Self::Headless.code() {
             return Some(Self::Headless);
@@ -526,7 +515,6 @@ mod tests {
         }
     }
 
-    /// One tap at a time from the default page, until the lap closes back on it.
     fn lap(board: Backed) -> Vec<PageId> {
         let mut walked = Vec::new();
         let mut page = PageId::Input;
@@ -540,7 +528,6 @@ mod tests {
         walked
     }
 
-    /// The board's capabilities decide which pages exist; the lap is the table's own order.
     #[test]
     fn one_lap_visits_exactly_the_pages_the_board_backs() {
         let board =
@@ -652,6 +639,8 @@ mod tests {
             lap(board(false, false, false, false, true)),
             [
                 PageId::Network,
+                PageId::Http,
+                PageId::Server,
                 PageId::Env,
                 PageId::Text,
                 PageId::Widgets,
@@ -665,7 +654,6 @@ mod tests {
                 PageId::List,
                 PageId::Scroll,
                 PageId::Lighting,
-                PageId::Http,
                 PageId::Menu
             ]
         );
@@ -677,6 +665,8 @@ mod tests {
                 PageId::Speaker,
                 PageId::Camera,
                 PageId::Network,
+                PageId::Http,
+                PageId::Server,
                 PageId::Env,
                 PageId::Text,
                 PageId::Widgets,
@@ -690,7 +680,6 @@ mod tests {
                 PageId::List,
                 PageId::Scroll,
                 PageId::Lighting,
-                PageId::Http,
                 PageId::Menu
             ]
         );

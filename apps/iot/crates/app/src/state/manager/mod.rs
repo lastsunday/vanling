@@ -14,45 +14,39 @@ use iot_core::ui::ThemeId;
 
 mod write;
 
-/// Everything one boot decides, before the manager exists. One record rather than a chain of
-/// setters: every field is known when written, so the boot page is clamped and the demand
-/// derived exactly once. `..Boot::default()` covers what a test does not care about.
+/// One record rather than a chain of setters, so the boot page is clamped and the demand
+/// derived once. `..Boot::default()` covers what a test does not care about.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Boot {
-    /// Which parts the board wired, and what the motion part declares.
     pub backed: Backed,
-    /// Kept apart from the wiring on purpose: which keys a board claims is a property of the
-    /// part it wired, not only of whether it wired one.
+    /// Which keys a board claims is a property of the part it wired, not of whether it wired one.
     pub demand_keys: Vec<DemandKey>,
     pub surface_roles: [SurfaceRole; MAX_LIGHTS],
-    /// The page to land on after the splash; a page the board cannot back falls back to
-    /// [`PageId::Input`], or [`PageId::Headless`] on a board with no panel.
+    /// A page the board cannot back falls back to [`PageId::Input`], or [`PageId::Headless`]
+    /// without a panel.
     pub boot_page: PageId,
-    /// The words the panel prints.
     pub lang: Lang,
     pub theme: ThemeId,
-    /// What the build pins beyond the page's claim.
     pub overrides: Override,
+    pub key: Option<iot_core::web::DeviceKey>,
 }
 
-/// Single owner of device state.
 #[cfg_attr(test, derive(Clone))]
 pub struct DeviceManager {
     pub(super) state: DeviceState,
     pub(super) services: Services,
     pub(super) demand: DemandPolicy,
-    /// The geometry of the last frame the panel published, for the input that answers it.
+    /// The last frame's geometry, for the input that answers it.
     pub(super) layout: iot_core::ui::Layout,
 }
 
 impl DeviceManager {
-    /// A device with nothing wired: the state a bare page test starts from.
     pub fn new() -> Self {
         Self::boot(Boot::default())
     }
 
-    /// The one constructor a board uses. Everything it lands on is in `boot`, so the boot
-    /// page is clamped once and pushed under the splash, with no call order to get wrong.
+    /// The one constructor a board uses: the boot page is clamped once and pushed under the
+    /// splash.
     pub fn boot(boot: Boot) -> Self {
         let backed = boot.backed;
         let screen = boot.surface_roles.contains(&SurfaceRole::Screen);
@@ -75,6 +69,10 @@ impl DeviceManager {
             lang: boot.lang,
             theme: boot.theme,
             http,
+            server: crate::shared::model::ServerState {
+                key: boot.key,
+                ..Default::default()
+            },
             ..DeviceState::default()
         };
         let mut services = Services::default();
@@ -87,7 +85,6 @@ impl DeviceManager {
         }
     }
 
-    /// The page this device lands on once the splash is over: the root of the stack.
     pub fn boot_page(&self) -> PageId {
         self.state.nav.root()
     }
@@ -97,29 +94,24 @@ impl DeviceManager {
         &self.state
     }
 
-    /// The service instances: the render loop publishes their view, and the tests walk them.
     pub fn services(&self) -> &Services {
         &self.services
     }
 
-    /// Folds the intent ring's running drop count into the snapshot the panel draws. Read once
-    /// per frame, so the count moves with the frame it belongs to.
+    /// Read once per frame, so the count moves with the frame it belongs to.
     pub fn observe_dropped(&mut self, count: u32) {
         self.state.dropped_intents = count;
     }
 
-    /// One frame of the current page's own clock: a scroll glide, a bounce on its way home.
     pub fn tick_pages(&mut self, step_ms: u16) {
         self.services.tick(self.state.page(), step_ms);
     }
 
-    /// Reads the scroll box back from the frame the painter just laid out, so the next
-    /// declaration measures the content the page actually has.
+    /// So the next declaration measures the content the page actually has.
     pub fn remeasure(&mut self, layout: &iot_core::ui::Layout) {
         self.services.remeasure(self.state.page(), layout);
     }
 
-    /// What the device is committed to: the page's proposal with the build override applied.
     pub fn demand(&self) -> &EffectiveDemand {
         self.demand.current()
     }
@@ -128,8 +120,7 @@ impl DeviceManager {
         self.demand.settle(&self.state);
     }
 
-    /// Playback state, read by the render loop to draw the Speaker page and to decide
-    /// whether a play it just applied has to reach the driver.
+    /// Tells a play just applied from one already sent to the driver.
     pub fn playback_state(&self) -> PlaybackState {
         self.state.playback
     }
@@ -145,9 +136,8 @@ impl Default for DeviceManager {
     }
 }
 
-/// The page's claim with the build override applied, kept while the page it was derived from
-/// is still the current one. The page is the whole key: `DeviceState::demand` reads nothing
-/// else, so a write that cannot have moved it leaves the held table alone.
+/// Kept while its page is current: `DeviceState::demand` reads nothing else, so a write that
+/// cannot have moved it leaves the held table alone.
 #[cfg_attr(test, derive(Clone))]
 pub(super) struct DemandPolicy {
     keys: Vec<DemandKey>,
@@ -166,7 +156,6 @@ impl DemandPolicy {
         }
     }
 
-    /// A derivation from the held keys, for tests that pin the cache to it.
     #[cfg(all(test, feature = "localpage"))]
     pub(super) fn fresh(&self, state: &DeviceState) -> EffectiveDemand {
         Self::propose(state, &self.keys, &self.overrides)

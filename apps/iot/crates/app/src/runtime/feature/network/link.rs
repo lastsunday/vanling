@@ -4,7 +4,7 @@
 use alloc::boxed::Box;
 
 use crate::state::{NetworkCommand, PageId};
-use embassy_futures::select::{Either, select};
+use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_net::Stack;
 use embassy_net::driver::Driver;
 use embassy_time::{Duration, Timer};
@@ -14,9 +14,10 @@ use iot_core::drivers::network::{
     ScanHistory, SetupHost, Station, same_network, setup_ap_starts_secured,
 };
 
+use super::scan::round;
 use super::setup::{Choice, Join, SetupMode, await_network, pick, resolve_join};
 use super::store::{any, first_saved, forget, remark_and_publish, save};
-use super::{LinkWatch, discard_setup, park};
+use super::{LinkWatch, discard_setup, park, web};
 use crate::runtime::workers::NetworkInbox;
 use crate::state::env::build_credentials;
 
@@ -26,9 +27,8 @@ const ADDRESS_BUDGET_MS: u64 = 30_000;
 
 const RETRY_MS: u64 = 5_000;
 
-/// Where a credential came from. What a refusal means follows from it: a network this build was
-/// named is retried rather than handed back to setup, and only the ones that came from
-/// somewhere else are written to the part once they work.
+/// What a refusal means follows from it: a build's network is retried, not handed back to
+/// setup; the others are written to the part once they work.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Origin {
     Stored,
@@ -36,9 +36,8 @@ pub(super) enum Origin {
     Typed,
 }
 
-/// The splash's verdict, taken from the same queue as everything else the panel asks for: the
-/// coordinator sends it once the splash is over. Nothing else is meaningful before then, so
-/// anything else that reached the queue first is dropped.
+/// Nothing else is meaningful before the splash ends, so anything else in the queue first is
+/// dropped.
 async fn splash_setup(commands: &NetworkInbox) -> bool {
     loop {
         match commands.receive().await {
@@ -84,8 +83,8 @@ where
         log::info!("[WIFI] setup mode is over; this device goes back to its own page");
     }
 
-    // The network this build was named is joined before the saved list and is never handed back
-    // to setup: it is what the build says this device runs on.
+    // Joined before the saved list and never handed back to setup: it is what the build says
+    // this device runs on.
     let build = build_credentials().and_then(|(ssid, password)| {
         match Credentials::from_text(ssid, password) {
             Ok(credentials) => {
@@ -200,7 +199,6 @@ where
     }
 }
 
-/// How a hold ended for the outer loop: the two endings that leave the credential behind.
 enum Stopped {
     Refused,
     Left,
@@ -234,18 +232,14 @@ where
     }
 }
 
-/// How one association ended: the panel named another network, the credential was refused, or
-/// the panel left the link.
 pub(super) enum Outcome {
     Next(Box<Credentials>, Origin),
     Refused,
     Left,
 }
 
-/// Holds one association until the panel or the radio ends it.
-///
-/// A hinted association is tried first — the channel it was last seen on — and a hint that
-/// fails is dropped rather than retried, so the next attempt walks every channel.
+/// A hint — the channel the access point was last seen on — is tried first and dropped when it
+/// fails, so the next attempt walks every channel.
 pub(super) async fn hold<S, R>(
     watch: &LinkWatch,
     station: &mut S,
@@ -253,12 +247,21 @@ pub(super) async fn hold<S, R>(
     credentials: &Credentials,
     origin: Origin,
     mut saved: Option<&mut Store<R>>,
-    mut history: Option<&mut ScanHistory>,
+    history: Option<&mut ScanHistory>,
 ) -> Outcome
 where
     S: Station,
     R: FlashRegion,
 {
+    // Boxed like the callers' own histories: this future is one task's static pool.
+    let mut own;
+    let history = match history {
+        Some(history) => history,
+        None => {
+            own = Box::new(ScanHistory::new());
+            &mut *own
+        }
+    };
     let mut written = false;
     let mut hint = saved
         .as_ref()
@@ -278,14 +281,14 @@ where
                 continue;
             }
             log::error!("[WIFI] the radio would not take that credential: {error:?}");
-            report(watch, station, saved.as_deref());
+            report(watch, station, saved.as_deref()).await;
             if origin != Origin::Build {
                 return Outcome::Refused;
             }
             Timer::after(Duration::from_millis(RETRY_MS)).await;
             continue;
         }
-        report(watch, station, saved.as_deref());
+        report(watch, station, saved.as_deref()).await;
         if let Err(error) = station.await_connected().await {
             if hint.take().is_some() {
                 log::warn!(
@@ -295,7 +298,7 @@ where
                 continue;
             }
             log::error!("[WIFI] the radio would not associate: {error:?}");
-            report(watch, station, saved.as_deref());
+            report(watch, station, saved.as_deref()).await;
             if origin != Origin::Build {
                 return Outcome::Refused;
             }
@@ -330,7 +333,7 @@ where
             }
         }
         if saved_now {
-            remark_and_publish(watch.scan(), history.as_deref_mut(), saved.as_deref());
+            remark_and_publish(watch.scan(), Some(&mut *history), saved.as_deref());
         }
 
         let address = match select(
@@ -344,21 +347,40 @@ where
         };
         watch.note_gateway(stack_gateway(stack));
         station.note_address(address);
-        report(watch, station, saved.as_deref());
+        report(watch, station, saved.as_deref()).await;
         if address.is_none() {
             log::error!("[WIFI] no address within {ADDRESS_BUDGET_MS} ms");
         }
 
         let mut lost = AddressWatch::new(ADDRESS_LOST_WINDOWS);
         let mut last_seen: Option<(LinkPhase, Option<Ipv4>)> = None;
+        let mut shown = watch.page().shows(PageId::Network);
+        // Boxed: the socket buffers would otherwise sit in the network task's static pool.
+        // Kept across the link's checks so a load is not cut by the clock.
+        let mut page = Box::pin(
+            web::serve::<{ web::STA_PAGE_SOCKETS }, { web::STA_TX_BYTES }>(
+                *stack,
+                watch.hardware(),
+                watch,
+                None,
+                false,
+            ),
+        );
         loop {
-            match select(
+            let showing = watch.page().shows(PageId::Network);
+            if showing && !shown {
+                let marks = saved.as_deref().map(|store| store.networks());
+                round(watch, station, history, marks, NetworkMode::Link).await;
+            }
+            shown = showing;
+            match select3(
                 Timer::after(Duration::from_millis(WINDOW_MS)),
                 watch.commands().receive(),
+                &mut page,
             )
             .await
             {
-                Either::Second(NetworkCommand::Join(asked)) => {
+                Either3::Second(NetworkCommand::Join(asked)) => {
                     match resolve_join(asked, saved.as_deref()) {
                         Join::Found(next, origin) => {
                             if same_network(&next, credentials) {
@@ -374,31 +396,38 @@ where
                         Join::Missing(ssid) => watch.request_passphrase(ssid).await,
                     }
                 }
-                Either::Second(NetworkCommand::Leave) => {
+                Either3::Second(NetworkCommand::Leave) => {
                     log::info!("[WIFI] the panel asked to leave this network; the link is down");
                     let _ = station.disconnect().await;
-                    report(watch, station, saved.as_deref());
+                    report(watch, station, saved.as_deref()).await;
                     return Outcome::Left;
                 }
-                Either::Second(NetworkCommand::Forget(ssid)) => {
+                Either3::Second(NetworkCommand::Forget(ssid)) => {
                     forget(
                         watch.scan(),
                         saved.as_deref_mut(),
-                        history.as_deref_mut(),
+                        Some(&mut *history),
                         &ssid,
                     );
                     continue;
                 }
-                // A connected link has no setup to change and nothing to scan: those requests
-                // belong to a phase that is not running.
-                Either::Second(_) => {}
-                Either::First(()) => {}
+                // The page asks for a list even while the link holds: a connected station had
+                // nothing to scan, so it drew an empty band forever.
+                Either3::Second(NetworkCommand::ScanNow) => {
+                    let marks = saved.as_deref().map(|store| store.networks());
+                    round(watch, station, history, marks, NetworkMode::Link).await;
+                    continue;
+                }
+                // Setup requests belong to a phase that is not running.
+                Either3::Second(_) => {}
+                Either3::First(()) => {}
+                Either3::Third(never) => match never {},
             }
             let address = stack_address(stack);
             watch.note_gateway(stack_gateway(stack));
             station.note_address(address);
             let status = station.status();
-            report(watch, station, saved.as_deref());
+            report(watch, station, saved.as_deref()).await;
             let seen = (status.phase, address);
             let level = if last_seen == Some(seen) {
                 log::Level::Debug
@@ -433,8 +462,13 @@ where
     }
 }
 
-fn report<S: Station, R: FlashRegion>(watch: &LinkWatch, station: &S, saved: Option<&Store<R>>) {
-    watch.deliver(station.status(), any(saved));
+async fn report<S: Station, R: FlashRegion>(
+    watch: &LinkWatch,
+    station: &S,
+    saved: Option<&Store<R>>,
+) {
+    watch.deliver(station.status(), any(saved)).await;
+    watch.publish_stats();
 }
 
 fn stack_address(stack: &Stack<'_>) -> Option<Ipv4> {

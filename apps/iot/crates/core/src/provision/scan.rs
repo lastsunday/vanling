@@ -3,15 +3,14 @@
 
 use crate::drivers::network::{AccessPoint, ApList};
 
-use super::wire::{Bounded, Counting, Sink, push_i64, push_usize};
+use crate::web::json::{push_bssid, push_string};
+use crate::web::wire::{Bounded, Counting, Sink, push_i64, push_usize};
 
-/// The room one piece of an answer needs in the caller's buffer: a scan row, or a response head.
-///
-/// The row decides it — 282 bytes for a 32-octet name of control characters — and a row that does
-/// not fit is a list that stops mid-answer without saying so, so a test pins the number.
+/// The room one scan row or response head needs. The row decides it: 282 bytes for a 32-octet
+/// name of control characters, and one that does not fit stops the list mid-answer without
+/// saying so, so a test pins the number.
 pub const PIECE_BYTES: usize = 288;
 
-/// One piece of the scan list, as [`ScanJson`] hands them over.
 #[derive(Clone, Copy, Debug)]
 pub enum Piece {
     Static(&'static [u8]),
@@ -80,9 +79,8 @@ impl Iterator for ScanJson<'_> {
     }
 }
 
-/// The length of the list [`ScanJson`] hands over, for the head that has to name it:
-/// counted by writing the list into a sink that keeps nothing, so this number and the bytes
-/// it names cannot disagree.
+/// Counted by writing the list into a sink that keeps nothing, so the number and the bytes it
+/// names cannot disagree.
 pub fn scan_json_len(aps: &ApList) -> usize {
     let mut count = Counting::default();
     for piece in ScanJson::new(aps) {
@@ -95,7 +93,6 @@ pub fn scan_json_len(aps: &ApList) -> usize {
     count.written()
 }
 
-/// One row of the list, written into `out`.
 pub fn scan_json_row(ap: &AccessPoint, saved: bool, out: &mut [u8]) -> Option<usize> {
     let mut sink = Bounded::new(out);
     write_json_row(&mut sink, ap, saved).then(|| sink.written())
@@ -103,7 +100,7 @@ pub fn scan_json_row(ap: &AccessPoint, saved: bool, out: &mut [u8]) -> Option<us
 
 fn write_json_row(sink: &mut impl Sink, ap: &AccessPoint, saved: bool) -> bool {
     sink.write(b"{\"ssid\":")
-        && push_json_string(sink, ap.ssid.as_bytes())
+        && push_string(sink, ap.ssid.as_bytes())
         && sink.write(b",\"bssid\":\"")
         && push_bssid(sink, ap.bssid)
         && sink.write(b"\",\"rssi\":")
@@ -115,54 +112,6 @@ fn write_json_row(sink: &mut impl Sink, ap: &AccessPoint, saved: bool) -> bool {
         && sink.write(b",\"saved\":")
         && sink.write(if saved { b"true" } else { b"false" })
         && sink.write(b"}")
-}
-
-fn push_json_string(out: &mut impl Sink, bytes: &[u8]) -> bool {
-    out.write(b"\"")
-        && match core::str::from_utf8(bytes) {
-            Ok(text) => text.chars().all(|character| push_json_char(out, character)),
-            Err(_) => bytes
-                .iter()
-                .all(|&byte| push_json_char(out, char::from(byte))),
-        }
-        && out.write(b"\"")
-}
-
-fn push_json_char(out: &mut impl Sink, character: char) -> bool {
-    match character {
-        '"' => out.write(b"\\\""),
-        '\\' => out.write(b"\\\\"),
-        control if (control as u32) < 0x20 => {
-            let code = control as u32;
-            let digits = [hex_digit((code >> 4) as u8), hex_digit(code as u8 & 0xf)];
-            out.write(b"\\u00") && out.write(&digits)
-        }
-        printable => {
-            let mut buffer = [0u8; 4];
-            out.write(printable.encode_utf8(&mut buffer).as_bytes())
-        }
-    }
-}
-
-fn push_bssid(out: &mut impl Sink, bssid: [u8; 6]) -> bool {
-    for (index, octet) in bssid.iter().enumerate() {
-        if index > 0 && !out.write(b":") {
-            return false;
-        }
-        let digits = [hex_digit(octet >> 4), hex_digit(octet & 0xf)];
-        if !out.write(&digits) {
-            return false;
-        }
-    }
-    true
-}
-
-fn hex_digit(value: u8) -> u8 {
-    if value < 10 {
-        b'0' + value
-    } else {
-        b'A' + value - 10
-    }
 }
 
 #[cfg(test)]

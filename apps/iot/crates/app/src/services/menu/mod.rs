@@ -43,6 +43,7 @@ const SECTIONS: [Group; 3] = [
             PageId::Camera,
             PageId::Network,
             PageId::Http,
+            PageId::Server,
             PageId::Env,
         ],
     },
@@ -68,11 +69,11 @@ const SECTIONS: [Group; 3] = [
     },
 ];
 
-/// The settings chips sit outside the grid, so their tags stay clear of the page codes.
-/// The settings chips. A page button's tag is its wire code plus one, so zero stays "none".
+/// A page button's tag is its wire code plus one, so zero stays "none"; the settings chips
+/// start at 100, clear of every page code.
 const PAGE_TAG: u16 = 1;
 
-/// The five chips in the header row.
+/// Header chips, numbered clear of the page codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
 enum Action {
@@ -103,7 +104,6 @@ pub struct MenuBody;
 pub type MenuPage = crate::services::ScrollPage<MenuBody, 1>;
 
 impl MenuBody {
-    /// The point at the centre of a listed page's button.
     #[cfg(test)]
     pub(crate) fn button_centre(&self, layout: &Layout, page: PageId) -> Option<(u16, u16)> {
         let rect = layout.rect(page.code() as u16 + 1)?;
@@ -218,7 +218,6 @@ fn declare(ctx: &PageContext<'_>) -> impl Children {
     ))
 }
 
-/// The page's own name, in the menu's words.
 fn page_name(page: PageId) -> Msg {
     match page {
         PageId::Menu => Msg::PageMenu,
@@ -229,6 +228,7 @@ fn page_name(page: PageId) -> Msg {
         PageId::Camera => Msg::PageCamera,
         PageId::Network => Msg::PageNetwork,
         PageId::Http => Msg::PageHttp,
+        PageId::Server => Msg::PageServer,
         PageId::Splash => Msg::Brand,
         PageId::Env => Msg::PageEnv,
         PageId::Text => Msg::PageText,

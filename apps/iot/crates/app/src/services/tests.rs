@@ -1,8 +1,5 @@
-//! The page golden table: every page, with the debug badge on and off, is one fingerprint.
-//!
-//! The dispatch under test is [`paint`](crate::services::paint), so a page whose view moved still
-//! has to draw exactly the picture the table recorded. Regenerate only for an intended pixel
-//! change.
+//! The page golden table: every page, with the debug badge on and off, is one fingerprint
+//! drawn through [`paint`](crate::services::paint). Regenerate only for intended pixels.
 
 use alloc::vec;
 use alloc::vec::Vec;
@@ -31,9 +28,8 @@ fn render(page: PageId, debug: bool) -> Vec<u8> {
     render_snapshot(&page_snapshot(page), debug)
 }
 
-/// The snapshot the golden table and the cache test both draw: the menu pinned with every
-/// capability wired, so its golden is the product's grid, not the bare board's greyed one.
-/// The bare board is covered by the page's own tests.
+/// The menu is pinned with every capability wired, so its golden is the product's grid; the
+/// bare board is covered by the page's own tests.
 fn page_snapshot(page: PageId) -> FrameSnapshot {
     let backed = if page == PageId::Menu {
         Backed {
@@ -140,9 +136,9 @@ fn fingerprint(frame: &[u8]) -> u32 {
 }
 
 /// One line per page and debug state. Regenerate with `PAGE_GOLDEN_UPDATE=1`.
-const GOLDEN: [(&str, bool, u32); 44] = [
-    ("menu", false, 0xcd560afb),
-    ("menu", true, 0xacbbe8ab),
+const GOLDEN: [(&str, bool, u32); 46] = [
+    ("menu", false, 0x9a428a23),
+    ("menu", true, 0xb69d83d3),
     ("input", false, 0xc18e7dc5),
     ("input", true, 0x94de64e7),
     ("attitude", false, 0xc615c1af),
@@ -155,6 +151,10 @@ const GOLDEN: [(&str, bool, u32); 44] = [
     ("camera", true, 0x55341aab),
     ("network", false, 0x216eb4b9),
     ("network", true, 0x2b62f669),
+    ("http", false, 0x58159c18),
+    ("http", true, 0x28629dc8),
+    ("server", false, 0x583c9509),
+    ("server", true, 0x3460c6b9),
     ("splash", false, 0xaa0aa601),
     ("splash", true, 0x3f0b3db1),
     ("env", false, 0x1f8598cd),
@@ -183,9 +183,38 @@ const GOLDEN: [(&str, bool, u32); 44] = [
     ("scroll", true, 0xa086bc4a),
     ("lighting", false, 0xcd06f3f0),
     ("lighting", true, 0xe2738ba0),
-    ("http", false, 0x58159c18),
-    ("http", true, 0x28629dc8),
 ];
+
+#[test]
+fn the_server_page_paints_the_key_it_is_given_and_the_switch_it_offers() {
+    let mut base = page_snapshot(PageId::Server);
+    base.server = crate::shared::model::ServerState {
+        key: Some(iot_core::web::DeviceKey::literal(b"ABCD2345")),
+        serving: true,
+        served: 7,
+        heap_free: 51_200,
+    };
+    let masked = fingerprint(&render_snapshot(&base, false));
+
+    let mut revealed = base;
+    revealed.pages.server_page.revealed = true;
+    assert_ne!(
+        masked,
+        fingerprint(&render_snapshot(&revealed, false)),
+        "a revealed key is not the bullets it replaces"
+    );
+
+    let mut off = FrameSnapshot {
+        server: base.server,
+        ..base
+    };
+    off.server.serving = false;
+    assert_ne!(
+        masked,
+        fingerprint(&render_snapshot(&off, false)),
+        "the switch's state is drawn, not only held"
+    );
+}
 
 #[test]
 fn every_page_draws_the_picture_the_golden_table_expects() {
@@ -281,6 +310,7 @@ fn a_language_switch_reaches_the_pixels() {
         PageId::List,
         PageId::Scroll,
         PageId::Lighting,
+        PageId::Server,
     ];
     for page in speaking {
         let render = |lang| {
@@ -460,8 +490,6 @@ fn a_text_scroll_moves_one_region_and_its_thumb() {
     );
 }
 
-/// Writes every page as a 24-bit BMP under `PAGE_DUMP_DIR`: the golden table proves a picture
-/// is unchanged, not that it is right.
 #[test]
 fn a_widgets_scroll_moves_the_page_and_only_that() {
     let mut services = Services::default();
@@ -505,6 +533,8 @@ fn a_widgets_scroll_moves_the_page_and_only_that() {
     assert_eq!(shift.shifts()[0], moved);
 }
 
+/// Writes every page as a 24-bit BMP under `PAGE_DUMP_DIR`: the golden table proves a picture
+/// is unchanged, not that it is right.
 #[test]
 fn dump_every_page_when_asked() {
     let Some(dir) = std::env::var_os("PAGE_DUMP_DIR") else {

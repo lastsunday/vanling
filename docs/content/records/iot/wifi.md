@@ -113,6 +113,23 @@ C6 上这个 arm 是**空函数**：`init_clocks()` 注释写着 `// done in esp
 
 **「回到列表」必须是边沿，不能是电平**：第一版把 `wait_for_list()` 放在扫描间隔那个分支上，而列表本来就在屏上，电平检查第一次 poll 就满足，5 s 歇息被整段跳过——120 s 里 152 轮、相邻两轮相差 790 ms，退避一次没生效。修法是 `wait_for_return()`：先读当前页，再等它**变化**成列表页。`wait_for(PageId::Network)` 仍是电平，两个都在用；`a_rest_on_the_list_is_not_cut_short_by_the_list_being_up` 钉住区别。
 
+### 热点模式与手机的入网探测
+
+`[实测]` 2026-12-11 Android：面板切到热点 host、手机接入后，「登录到网络」约 19 s 才出现（前一轮记录 12 s，同一路径，量级随重试轮次）；配网页本身已是 3,495 B gzip、脚本内联的一个请求（见 `@/records/iot/webui.md`）。19 s 主要来自手机侧的判定预算，不是页面渲染：AOSP `NetworkMonitor` 的 `PROBE_TIMEOUT_MS = 3000`、`SOCKET_TIMEOUT_MS = 10000`，失败后按 `INITIAL_REEVALUATE_DELAY_MS = 1000` 翻倍重试，且只有收到 `302`/portal 页才弹通知，超时一律当「无互联网」；一轮落空约 13 s，加一次退避就是 13–21 s。Android 12+ 还有 `mPrivateIpNoInternetEnabled`：HTTP 探测的 DNS 结果若是私有地址，整轮判失败而不认成 captive portal——本机 DNS 把所有 `A` 答成 `192.168.4.1`，所以不同机型表现为「根本不弹」或「更晚才弹」。
+
+能缩短窗口的只有「别在手机入网时丢包」：
+
+- **AP host 先扫一轮再起热点**：`scans_on_entry(mode)` 让 `SetupHost::AccessPoint` 的 `pick` 只等命令；列表由 `setup_session` 在 `begin_setup` 之前扫好并发布，配网页打开时直接 `GET /scan` 拿到它。扫描期间电台不在 AP 信道上，压在 DHCP 或首个探测上就是一次连接超时，所以不能等热点起来再扫。`[测试]` `the_access_point_waits_for_the_page_before_its_first_scan`、`every_other_face_scans_on_entry`。
+- **不发 DHCP option 114**：RFC 8910 要求 capport URI 是带可信证书的 https；原先的 `http://192.168.4.1/` 对 iOS 是一个不可用地址，而 Android 的 `DEFAULT_REQUESTED_PARAMS` 根本不请求 114。探测仍由 DNS + `302` 接住（`CAPTIVE_API = None`）。`[测试]` `the_setup_lease_names_no_captive_api`。
+- **`[WIFI] DHCP:` 行**：`edge_dhcp` 的服务器一条日志都不打，谁没拿到地址就查不出来。`provision::leases` 用一层薄包装把收到的每个报文（字节数 + 来源）与每条租约（`yiaddr` + 目的地）报到 `debug`；`[实测]` 2026-12-11 手机报 `ERR_ADDRESS_UNREACHABLE` 时设备侧只有播放/输入噪声，`没关联`、`没请求`、`有请求没租约` 三者分不开。
+- **已连接时也回答列表请求**：`hold` 的连接循环原先把 `ScanNow` 丢掉，而面板的 Network 页在 Link 相位画列表带、`snapshot.aps` 一直是 `None`，于是永远显示 `NOT SCANNED`。现在 Network 页每次打开（边沿）扫一轮，`ScanNow` 也扫；`EspStation::scan` 在扫描前后保留原 phase，连接态不会被改回 `Off`。
+- **`begin_setup` 失败不再 `park()`**：失败后回到面板 host、投递 `Failed` 状态，1 s 后允许重试；原先页面停在最后一次状态（通常正是 `NOT SCANNED`）且永不再更新。
+- **面板的档位可等，不该丢**：`deliver` / `flush_mac` 原走 `IntentBus::try_send`，总线满时这一帧的 `LinkStatus` 就丢，而 AP 档不扫描、没有下一轮重投；现在走 `IntentBus::send` 等空位，MAC 先于状态发出，因为页面画接入点名用的正是这条地址。`[测试]` `a_full_ring_delays_a_send_instead_of_losing_it`。
+
+`[实测]` 2026-12-11 启动页长按 Boot：面板停在 setup 之前的 Network 列表（`SCAN | AP`），手机也看不到接入点。boot-hold 不经过页面——`splash_setup` 收到 `SplashOver { setup: true }` 就把 `setup.host` 置成 `AccessPoint` 并直接 `begin_setup`——所以这不是「档位没投到」；旧代码 `park()` 把页面钉在前一档。
+
+`[实测]` 同日用 C6 做见证者，排除「接入点没发 beacon」：两块板用同一个 `begin_setup` 各起一个接入点（S3 WPA2、C6 开放），上电后同时互扫，各自都在列表里看到对端 `vanling-probe-*`（约 -21 dBm）；AP 起后自扫看不到自己（S3 扫到 4 个 AP、自身不可见，C6 看到对端、看不到自身），所以「自扫 0 个 / 自身不可见」只是扫描口径，不能当成 AP 没起来。剩下未定的只有输入侧那一次按住：串口是否出现 `[WIFI] the splash asked for setup mode`，决定 `begin_setup` 有没有被调用（`[据称]`，未抓）。
+
 ## 「已连接」= 关联 **且** 拿到地址
 
 `[据称，来自参考固件]` xiaozhi-esp32 的 `WIFI_EVENT_STA_CONNECTED` 处理函数是空的，连接位在 `IP_EVENT_STA_GOT_IP` 里置。本仓照这个口径：关联成功而没有地址的链路，产品做不了任何事。
@@ -127,7 +144,12 @@ C6 上这个 arm 是**空函数**：`init_clocks()` 注释写着 `// done in esp
 | --- | --- | --- |
 | `ScanMethod` | 默认 `Fast` 取第一个匹配，最强的同名 AP 一次认证失败就被换成弱的（实测连上 −79 dBm，而 −73 dBm 的同名 AP 就在范围内） | `AllChannels`；已存 hint 可走 `Fast` |
 | `STRONGEST_RETRIES` | 重试够了才退到弱 AP | 3（默认 1），`.with_failure_retry_cnt` |
-| `LISTEN_INTERVAL` | AP 可以在这多个信标间隔里跳过我们 | 10 信标（默认 3），`.with_listen_interval` |
+| `LISTEN_INTERVAL` | AP 可以在这多个信标间隔里跳过我们 | 1（原 10，默认 3），`.with_listen_interval`；本板市电供电，省电无收益 |
+| 发射功率 | `esp-radio` 默认只发 5 dBm，本台上每个回复都丢 | STA 关联后与 setup AP 起来后都 `set_max_tx_power(16 dBm)`；驱动注释说约 65 以上会认证失败 |
+
+`[实测]` 2026-12-11：没连过路由器、直接进 setup AP 的 S3，手机取配网页只有 1–2 KB/s。`esp-radio` 启动时把功率压到 5 dBm，抬功率原先只写在 `await_connected` 里，`begin_setup` 的 AP 路径没有调用，于是这一启动从未离开过默认值。现在两条路径共用 `tune_link()`（关省电 + 16 dBm），AP 起点的串口同样打印 `transmit power set`。
+
+`[实测]` 上述两项都不是稳定性的证明：同一版固件在同一信道会从「ping 40/40、`state` 40/40」摆到「ping 0/30、160 KB 传到一半停」，RSSI 始终 −48…−58 dBm，设备连在路由器自己的 BSSID 上，Mac↔路由器全程 0 % 丢包。台架信道与邻居环境会变，复现时先看同一时刻的 ping 与 `ap_info().signal_strength`，不要把摆动记到固件头上。
 
 `[查证：ESP-IDF Wi-Fi driver guide]` **连接进行中不能扫**：`esp_wifi_scan_start()` 在连接时立即失败（连接优先级更高）。本仓结构天然满足：扫与连在同一个任务里，凭据一到手就离开扫描循环去 `hold`/`join`。
 
@@ -223,6 +245,8 @@ IOT_WIFI_SSID=home IOT_WIFI_PSK=secret IOT_PORT=/dev/cu.usbmodem1422301 \
 
 C6 只有 WS2812 与 Boot 键，`PageId::Network` 在这块板上既看不见也按不到。补上的是一扇前门：设备起**开放**接入点、DHCP 发地址、DNS 把**任何**名字都答成自己（手机「此网络无互联网」探测因此自己跳到配置页），HTTP 上放一张配置页。面板那扇门不动：S3 仍是「面板为主、页面同时在」。
 
+> 2026-12-10：旧无 JS 配网页（`route` 模块与两张 `include_str!` HTML、`/scan`、`/rescan`、`/submit`、`/done`、`/favicon.svg`）已删除，页面改由设备 SPA（`apps/iot-ui`）提供；AP、DNS、扫描与结束 setup 的语义不变。下面「协议」行与路由段保留为删除前的记录，现行路由表见 `webui.md`。
+
 | 层 | 位置 | 是什么 |
 | --- | --- | --- |
 | 协议 | `iot-core::provision`（`http` / `dns` / `route` / `scan` / `wire` + 两张 `include_str!` HTML 与图标） | 请求解析、路由、答复、名字怎么答、列表 JSON；**全程不分配**（表单解码进调用者的栈缓冲）。宿主机 53 条测试 |
@@ -232,6 +256,8 @@ C6 只有 WS2812 与 Boot 键，`PageId::Network` 在这块板上既看不见也
 路由：`GET /`（与 `/index.html`）给页面（**带内嵌列表**）；`GET /scan` 给 JSON，第一轮完成前答 `503` + `Retry-After: 1`，完成后即使没有网络也是 `200 []`，两种完成答复都带 `X-Scan-Generation`；`GET`/`POST /rescan` 答 `202` 并带当前代次、唤醒一轮扫描，**不回答上一轮列表**；`POST /submit` 收凭据并**内联**回完成页；`GET /done` 给完成页；`GET /favicon.svg` 给图标、`/favicon.ico` 答 `204`；其余一律 302 回 `BASE_URL`——手机探测路径拿到的跳转正是把用户送到页面的那个答案。
 
 射频：`Station` 的 `begin_setup`/`end_setup` 落成 `Config::AccessPointStation(StationConfig::default(), ap)`（**APSTA**，接入点开着时扫描照跑）与 `Config::Station(...)`。接入点名字来自板子地址（`vanling-<MAC 后两字节>`）而不是构建常量：同一个镜像刷两块板，一个屋子就是两个网络。**有屏板恒为 WPA2 + 随机 10 位**（`NO PASS` 可把这一轮改回开放），判据只有「这块板能不能把口令显示给人」；C6 无屏永远开放，那是它唯一的配网入口。
+
+**`NO PASS` 拆掉 AP 再重起，不在位改安全档**：`[实测]` 2026-12-11 同一版固件两轮，热点起来 5.2 s 后才改开放的那轮页面能开；0.6 s 后改的那轮手机显示「已连接」却报 `ERR_ADDRESS_UNREACHABLE`，设备侧一条 HTTP 请求都没有。读作软 AP 在位重启正好吃掉手机那一侧正在进行的接入（关联或第一条 DHCP Discover），手机只能按退避重试，于是挂着「已连接」而没有可用地址。拆掉重起走的是首次进入的同一条路（`end_setup` 回站点、扫一轮、再 `begin_setup`）：热点先消失再出现，手机要么重新接入、要么看不到，不会停在半连状态。`Station::retune_setup` 因此保留但面板不用它。
 
 ### 答复先到手机，再结束设置模式
 
@@ -245,14 +271,14 @@ C6 只有 WS2812 与 Boot 键，`PageId::Network` 在这块板上既看不见也
 
 ### 连接与缓冲：四个会静默失败的陷阱
 
-- **一个 socket 就是一条连接，而手机不止一条**：`Connection: close` 时每次 fetch 都是新连接，手机后台还有连通性探测、`mmtls` 与预连接。`PAGE_SOCKETS = 6`（Chrome 每 host 的上限），`SETUP_SOCKETS = 2 + PAGE_SOCKETS`。第 4 条 SYN 找不到监听者时栈直接回 RST，应用层看不到。
-- **挂着的 socket 是「正在服务」，不是「可再挂」**：`armable(state)` 只认 `Closed` 与 `TimeWait`；被 `accept()` 出来的 socket 在答复写完前一直握着，这期间再 `accept()` 只会拿到 `InvalidState`。挑选顺序：**手上有数据的持有 socket 优先**（`can_recv()`），其次任一持有 socket，最后才收新的。
-- **两个超时，不是一个**：`PENDING_TIMEOUT = 500 ms`（连接建立到第一个字节，手机的预连接卡在这里），`CONNECTION_TIMEOUT = 3 s`（第一个字节之后）。`KEEP_ALIVE = 2 s`：答复改成 `HTTP/1.1 Connection: keep-alive`，只有手机发 `close` 或请求本身命名网络（答完就拆 AP）时才关。**不支持 pipelining**：同一段里多出来的第二个请求随缓冲丢掉。
-- **答完就 `abort()` 会用 RST 丢掉手机还没读走的字节**：`close()` + `flush()` 只等到自己的 FIN 被 ACK；紧接着 `abort()` 时若 `remote_endpoint` 还在，栈发 RST，对端内核丢弃接收队列里未被应用读走的字节，浏览器报 `ERR_CONNECTION_RESET`。修法是等对端 FIN、上限 **100 ms**（`flush()` 返回时对端 FIN 已在，455 次连接里 451 次，所以等待几乎不花时间），再释放。**第一次修法「等满 500 ms」是错的**：等 FIN 的 socket 不在监听，3 个页面 socket 里躺着一个在等，手机 6 条连接时 SYN 直接被 RST（`ERR_CONNECTION_REFUSED`）。`send` 的 `Ok(0)` 要记 `an answer stopped N B short`，否则对端中途 reset 是无声的。
+- **一个 socket 就是一条连接，而手机不止一条**：`Connection: close` 时每次 fetch 都是新连接，手机后台还有连通性探测、`mmtls` 与预连接。设备网页的 S3 档 `PAGE_SOCKETS = 13`（esp-idf 的 captive portal 示例同数）、`STA_PAGE_SOCKETS = 6`（浏览器同 host 的上限）；C6 因通用堆只有 64 KiB、每条 socket 约 10 KB，取 3/3；`SETUP_SOCKETS = 3 + PAGE_SOCKETS`。第 N+1 条 SYN 找不到监听者时栈直接回 RST，应用层看不到。
+- **一个 socket 一条 accept → answer 循环**（`join_array`）：一个在答复时，其余仍在 listen。旧串行实现用 `armable`/`can_recv` 在持有 socket 里挑一条处理，答复期间没有监听者，新 SYN 被丢。
+- **读超时只有 `with_timeout` 能兑现，socket 超时不能用**：`embassy-net` 的 `read` 不带超时；`smoltcp::set_timeout` 按「收到任何报文」的 `remote_last_ts` 计时，空闲 keep-alive 到期也会 abort，并给对端发 RST。`[实测]` 13 条预连接在 accept 后 9,997 ms 全被自己置 `Closed`；慢窗口里 3,687 B 的答复走不完 10 s 就断成 `ERR_CONNECTION_RESET`。所以请求读取用 `embassy_time::with_timeout` 包住：AP 档首请求 10 s（`[实测]` Chrome 打字时预连接、2.9 s 后才发请求，3 s 关掉的正是它，手机报 `ERR_EMPTY_RESPONSE`）、STA 档 3 s（1 s 会在并发突发时关掉已连上的请求）、后续空闲 2 s（长于 SPA 的 1.2 s `/state` 轮询），到期走 `close()` + `flush()` 的 FIN 而不是 RST；对端停 ACK 由整段答复外的 `ANSWER_BUDGET = 30 s` 兜住。`KEEP_ALIVE_REQUESTS = 8` 只防「永远在问」的客户端，回收交给空闲超时。**不支持 pipelining**：同一段里多出来的第二个请求随缓冲丢掉。
+- **答完就 `abort()` 会用 RST 丢掉手机还没读走的字节**：`close()` + `flush()` 只等到自己的 FIN 被 ACK；紧接着 `abort()` 时若 `remote_endpoint` 还在，栈发 RST，对端内核丢弃接收队列里未被应用读走的字节，浏览器报 `ERR_CONNECTION_RESET`。`close::settle` 现在给 `flush` 留 `DRAIN_BUDGET = 1 s`（还有未 ACK 字节时 abort 就是截断；10 s 让一条完不成的连接占住槽位太久），再等对端 FIN `FIN_BUDGET = 500 ms`，仍停在 FIN 交换中间才 `abort` 并留 debug 日志。`send` 的 `Ok(0)` 要记 `an answer stopped N B short`，否则对端中途 reset 是无声的。
 
 **`REQUEST_BYTES = 2,048`**：Chrome Android 的请求头（UA + client hints + `sec-fetch-*`）700–1000 B；768 B 时装不下的请求被静默关掉，手机侧看到「转一下、白一页、再刷又好」。这块缓冲在设置模式的 future 里（堆），不占主栈。
 
-**一次刷新只开一条连接**：图标内联成 `data:` URI、首屏列表内嵌进文档（`route::SEED_AT` 槽，发送时把 `network.scan.peek()` 的 JSON 写进去，`Content-Length` 由 `page_len(aps)` 现算，头与体两半都有测试）。页面不再对每次 `/scan` 都唤醒扫描：设置模式的 AP 是 APSTA，逐信道扫描会打断客户端；只在按下「重新扫描」时走 `POST /rescan`。
+**一次刷新只开一条连接**：图标内联成 `data:` URI、首屏列表内嵌进文档（`route::SEED_AT` 槽，发送时把 `network.scan.peek()` 的 JSON 写进去，`Content-Length` 由 `page_len(aps)` 现算，头与体两半都有测试）。页面不再对每次 `/scan` 都唤醒扫描：设置模式的 AP 是 APSTA，逐信道扫描会打断客户端；只在按下「重新扫描」时走 `POST /rescan`。**现行 SPA 沿用这条**：2026-12-11 它一度在挂载时 `rescan`，导致打开页面就把电台从 AP 信道带走；现在列表在 AP 起来前扫好，页面打开只 `GET /scan`。
 
 **提交后 AP 要多留 2 秒**（`LEAVE_GRACE`）：答复到 AP 拆掉原本只有 68 ms，而 ACK 只是手机内核收下字节，不是浏览器画出来了。`page()` 在 `JOIN.publish` 之前停 2 s，之后 `pending().await`，这 2 秒里再点提交不会再塞第二个凭据。
 
@@ -273,7 +299,7 @@ C6 只有 WS2812 与 Boot 键，`PageId::Network` 在这块板上既看不见也
 | 有屏板进设置模式 | 先上面板档（`SetupHost::Panel`），AP 不开 |
 | 想改用手机 | 工具条右格 `AP`：AP 起来，列表被框盖住；`CLOSE` 或 `PANEL` 回面板档 |
 | 无屏板（C6） | 复位 + 启动页按住 BOOT 进 `SetupHost::AccessPoint`；无凭据开机是**离线**，不扫描、不广播 AP |
-| AP 口令 | 有屏板每次进档 WPA2 + 随机 10 位（不记住），启动页入口也一样；`NO PASS` 只改这一轮；C6 永远开放 |
+| AP 口令 | 有屏板每次进档 WPA2 + 随机 10 位（不记住），启动页入口也一样；`NO PASS` 拆掉 AP 按开放重起，只改这一轮；C6 永远开放 |
 | 没人看页面 | 3 分钟没有页面请求就拆 AP、回面板 |
 | 触摸坏了 | 设置模式下任意页 Boot 长按 = 切档 |
 

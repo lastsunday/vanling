@@ -12,6 +12,11 @@ name = "host-smoke"
 path = "src/bin/host-smoke/main.rs"
 required-features = ["host", "localpage"]
 
+[[bin]]
+name = "web-sim"
+path = "src/bin/web-sim.rs"
+required-features = ["host", "localpage"]
+
 # Probes are gated on the board whose hardware they wire, and named out of the product
 # tasks (`--bin vanling`). `echo-probe` is declared because Cargo gives a discovered bin
 # no `required-features`, so the C6 build would otherwise try to compile S3-only symbols.

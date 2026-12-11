@@ -1,8 +1,5 @@
-//! The tasks beside the model: the coordinator, the workers it drives, and the I/O each worker
-//! owns.
-//!
-//! A worker reports upward as an intent and is asked downward by a command; nothing here
-//! defines a page or paints a pixel.
+//! The tasks beside the model: the coordinator, the workers it drives, and the I/O each owns.
+//! A worker reports upward as an intent and is asked downward by a command.
 
 pub(crate) mod coordinator;
 pub mod feature;
@@ -10,13 +7,11 @@ pub(crate) mod system;
 pub mod workers;
 
 use crate::runtime::feature::input::IntentBus;
-use crate::runtime::workers::{CaptureWindow, FeedWake, Network, Playback};
+use crate::runtime::workers::{CaptureWindow, FeedWake, Network, Playback, Web};
 use iot_core::boot::Readiness;
 
-/// Every handle both halves of the composition touch, built once by the entry and passed down.
-///
-/// Held by the entry's own `static` and reached through a parameter, never through a module
-/// path: a signature says which handles a function uses, and a test can build its own.
+/// Built once by the entry and passed down: held in its own `static`, never reached through a
+/// module path, so a signature says which handles a function uses and a test can build its own.
 pub struct Runtime {
     /// Input and the workers report upward here; the coordinator drains it once per frame.
     pub bus: IntentBus,
@@ -26,6 +21,8 @@ pub struct Runtime {
     pub network: Network,
     /// The speaker's commands and its feeder's wake.
     pub playback: Playback,
+    /// The state the browser reads, published by the coordinator.
+    pub web: Web,
     pub feed_wake: FeedWake,
     /// What this boot has proved; the watchdog feeder reads it.
     pub readiness: Readiness,
@@ -38,6 +35,7 @@ impl Runtime {
             capture: CaptureWindow::new(),
             network: Network::new(),
             playback: Playback::new(),
+            web: Web::new(),
             feed_wake: FeedWake::new(),
             readiness: Readiness::new(),
         }

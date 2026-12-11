@@ -1,8 +1,6 @@
 //! The records more than one page reads: what the workers write and the render loop observes,
-//! plus the aggregates that compose them.
-//!
-//! Records only: nothing here paints, drives a pin or opens a file, so every record compiles
-//! for a host test with no board attached.
+//! plus the aggregates that compose them. Nothing here paints, drives a pin or opens a file, so
+//! every record compiles for a host test with no board attached.
 
 mod audio;
 
@@ -30,6 +28,8 @@ mod network_view;
 mod playback;
 
 mod scroll;
+
+mod server;
 
 mod time;
 
@@ -73,6 +73,8 @@ pub use iot_core::drivers::network::NetworkCommand;
 pub use self::playback::{PlaybackCommand, PlaybackState, PlaybackView};
 
 pub use self::scroll::ScrollBarMode;
+
+pub use self::server::ServerState;
 
 pub use iot_core::drivers::playback::PlaybackPhase;
 

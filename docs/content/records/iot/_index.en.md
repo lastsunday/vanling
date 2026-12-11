@@ -3,8 +3,8 @@ title = "IoT Implementation Records"
 weight = 10
 sort_by = "weight"
 [extra]
-source_file_hash = "87b47efd70193fa5d7b6f1463aede51f9497d908"
-translated_at = "2026-12-08T10:03:24Z"
+source_file_hash = "5734f5a12369222b51b25b25045f576e35b94b83"
+translated_at = "2026-12-09T04:06:23Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -179,6 +179,7 @@ Without those two variables it still runs, it just says "this build was not told
 | [Input and touch record](@/records/iot/input.en.md) | Page cycle, four polled sources, touch coordinate transform, pointers and scrolling |
 | [Scroll bar modes, fade and overscroll shrink record](@/records/iot/scroll-bar.en.md) | Three modes, the 600 ms hold + 300 ms fade, overscroll shrink, the Scroll demo page |
 | [HTTP client and HTTP test page record](@/records/iot/http.en.md) | Vocabulary in core, fixed-size URL, four lanes in parallel and the socket budget, header badge |
+| [Device page implementation record](@/records/iot/webui.en.md) | SPA build and gzip sizes, per-boot key, AP/STA serving, static stack and route table |
 | [Echo cancellation record](@/records/iot/aec.en.md) | Acceptance reference, delay search, CPU budget, rejected approaches |
 | [Runtime CPU clock record](@/records/iot/clock.en.md) | Out-of-range register writes, switch cost, the table following the chip |
 | [Advanced widgets and Feed](@/records/iot/widgets.en.md) | Component/page layering, `LocalPage`, gestures and scrolling, rejected abstractions |

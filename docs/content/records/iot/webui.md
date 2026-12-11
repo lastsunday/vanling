@@ -1,0 +1,143 @@
++++
+title = "设备网页实现记录"
+weight = 67
+sort_by = "weight"
++++
+
+<!-- doc-audience: ai -->
+
+# 设备网页实现记录
+
+设备自带一份静态 SPA：浏览器是显示方，设备只发语义事实与动作结果。**AI 产出，未经人类审阅**，见[上级说明](@/records/_index.md)。
+
+每条判断标注依据：**`[测试]`** 有对应单元测试，**`[实测]`** 有实测数字并附复现方式，**`[据称]`** 未复现、仅留痕。
+
+## 为什么不把页面画给浏览器
+
+`FrameSnapshot` 与 `PageSnapshot` 是设备内的帧事实（相机帧、输入草稿、重绘节流），发出去就是远程显示，不是 WebUI。网页只读 `WebState`：页面、链路、灯、背光、glow、音频、播放、静音与丢弃计数；动作按设备已有的 `BusinessIntent`/`NetworkCommand` 落地，所以面板与网页走同一条业务路径。`[测试]` `WebState::json` 的长度与字段有单测，`app::web` 的 8 条路由测试钉住鉴权、静态回退与动作翻译。
+
+## 一个服务器，两种宿主
+
+`runtime/feature/network/web.rs` 的 `serve<const N, const TX>` 同时服务 setup AP 与 STA：
+
+- AP：`PAGE_SOCKETS = 13`（S3；C6 为 3），`setup = true`，可开 session、可读扫描列表。setup 服务在配网页所在的生命周期里。
+- STA：`STA_PAGE_SOCKETS = 6`（S3；C6 为 3），`setup = false`，扫描接口答 `503`。服务 future 在 `link::hold` 里随关联存活，用 `Box::pin` 压到堆上；关联结束即 drop，不常驻。
+- 两个数都按「同时有几条连接要接」定：Chrome 对同一 host 最多开 6 条 HTTP/1.1 连接，手机再加连通性探测与 portal WebView，而 smoltcp 没有 accept backlog——没有 socket 接 SYN 时接口层直接 `rst_reply`。`[实测]` 旧版链路干净时 6 条并发取入口 6/6、8 条 6/8、12 条 5/12（失败均为 `Could not connect`）。2026-12-11 手机连上 AP 后 Chrome 报 `ERR_EMPTY_RESPONSE`：除了把连接寿命缩回旧版量级（见下），AP 档提到 13（esp-idf 的 captive portal 示例同为 13，默认 `httpd` 是 7）；STA 档仍取 6。
+- **C6 不跟着加**：它的通用堆只有 64 KiB（`PRODUCT_HEAP_BYTES`），每条 page socket 连同 future 里的请求缓冲约 10 KB（发送 1 段），3 条约 30 KB，给无屏启动态与 DHCP/DNS 留 34 KB；S3 的 512 KiB PSRAM 撑 13 条约 125 KB 没有压力（按 4 段实测每条 14 KB 减去 3 段估算，未复测）。
+- 加 socket 不修链路：`[实测]` 连续几轮 6 条并发取 160 KB，链路变差时会把设备踢下线（串口 `[WIFI] no address for 3 windows; leaving and associating again`、`left "bench-net": NoAccessPointFound at -128 dBm`，SSID 为合成名），页面侧只剩 `an answer overran` / `an answer stopped … ConnectionReset`；并发大文件先查 `ping` 与 AP，再怀疑上限。
+- `[实测]` 2026-12-12 同一镜像两次配网页：好窗口首屏 3,687 B 用 641 ms（≈5.7 KB/s），27 s 内只有 1 条 DHCP；坏窗口 10 s 只走 1,460–2,920 B（≈0.15–0.3 KB/s），手机每 25–40 s 重发 DHCP REQUEST。同一版固件在两个窗口差 20–40 倍，所以页面失败先量吞吐与 DHCP 间隔，不要先改并发数。
+- 每个 socket 各有自己的 accept → answer 循环，`join_array` 合在一起：一个在答复时，其余仍在 listen。一个连接最多答 `KEEP_ALIVE_REQUESTS = 8` 条请求（`Request::keep_alive`），回收靠读超时而不是 cap；客户端要求 `close`、扫描流与提交页只答一条。`embassy-net` 的 `read`/`write` 自身没有超时，所以读用 `embassy_time::with_timeout` 包住：AP 档首请求 10 s，STA 档 3 s（`[实测]` 1 s 会在并发突发时把已经连上的请求关掉，`curl` 报 `Empty reply from server`），后续空闲 2 s（长于 SPA 的 1.2 s `/state` 轮询，轮询复用自己的 socket）；到期走 `close::settle` 的 FIN，不发 RST。AP 档放宽是因为 Chrome 在地址栏打字时就预连接、导航时才复用那条 socket：`[实测]` 请求在 accept 后 2.9 s 才到，3 s 到期关掉的正是它，手机随后报 `ERR_EMPTY_RESPONSE`。**socket 不设 `smoltcp::set_timeout`**：它按「收到任何报文」的 `remote_last_ts` 计时，空闲连接同样到期 abort 并发 RST；`[实测]` 预连接在 accept 后 9,997 ms 被自己置 `Closed`，慢窗口里 3,687 B 的答复走不完 10 s 就变成 `ERR_CONNECTION_RESET`。对端停 ACK 由整段答复外的 `ANSWER_BUDGET` 兜住。发送缓冲按宿主给：AP `PAGE_TX_BYTES = 1 × 1,460`（配网页只有 3,510 B），STA `STA_TX_BYTES = 4 × 1,460`（160 KB bundle）；接收 `PAGE_RX_BYTES = 1,460`。扫描仍是流式写出（`PIECE_BYTES` 行缓冲），JSON 暂存在 `SCRATCH_BYTES = 1024`。`[实测]` 页面开着时 `/state` 轮询 1.2 s 一次；旧实现每答一条就关，一分钟约 50 次握手，现在同一条连接用到空闲超时或 8 条上限。
+- `[实测]` 串行服务配 keep-alive 会把后面的连接卡死：答复后等 2 s 的循环里没有 socket 在 listen，新 SYN 被丢掉，`curl` 报 `Could not connect`，等监听恢复时客户端已放弃，设备再读到 `ConnectionReset`。8 次连续请求里 5 次失败。这条只否定「单循环 + keep-alive」；每个 socket 各有一条循环后，keep-alive 只占住自己那条连接，不再挡别人。
+- `[实测]` 丢过 SYN-ACK 的握手会把 socket 留在 smoltcp 的 `SynReceived`：重传的 SYN 被忽略，`listen` 只对 `Closed`/`TimeWait` 生效，于是 `listen` 返回 `InvalidState`。循环现在把不在 `Listen|Closed|TimeWait` 的 socket 先 `abort` 再重新 `listen`；`ARM_WINDOW = 4 s` 兜住一直不完成的握手。
+- 答复写完用 `close::settle` 收尾：已在 `Listen|Closed|TimeWait` 的 socket 直接返回——被 `ANSWER_BUDGET` abort 过的连接已经是 `Closed`，再 `flush` 会白等到预算耗尽。正常连接 `close()` + `flush()` 之后等对端 FIN：`flush` 的预算 `DRAIN_BUDGET = 1 s`（smoltcp 里还有没被 ACK 的字节时 abort 就是截断答复；旧值 10 s 让一条完不成的连接占住槽位太久）；FIN 再等 `FIN_BUDGET = 500 ms`，仍停在没走完 FIN 交换的状态才 `abort`，并留一条 `no FIN from the peer` 的 debug 日志。`[实测]` 旧实现 100 ms 后无条件 `abort()`，链路慢时最后几段还没被 ACK 就发 RST，答复表现为被截断。
+- `[实测]` 3 s 的读超时留在整段答复上同样会截断大文件：smoltcp 的 `set_timeout` 只要对端 3 s 内没有任何报文就把连接置 `Closed`（发送缓冲是否还有数据无关），下一次 `write` 报 `ConnectionReset`。串口抓到 `[WEB] an answer stopped 37499 B short: ConnectionReset`，`app-*.js` 停在 37–85 KB。放到 10 s 后同一文件连续 5 次都完整（160 KB，0.48–0.63 s，250–330 KB/s），10 s 也覆盖休眠手机 5 s 以上的段间等待；但同一个 10 s 会把空闲到期的预连接判死，所以最终只在整段答复外套 `ANSWER_BUDGET = 30 s`，socket 本身不设超时（见上）。
+- `[实测]` 还有一类卡死读超时看不见：对端把窗口压到 0 后继续回 ACK，`flush`/`write` 永远等窗口更新。同轮 6 并发取 bundle 时有 3 条停在 21–118 KB 直到 60 s 客户端超时，串口没有任何告警。现在每条请求包在 `ANSWER_BUDGET = 30 s` 里，到期 `abort` 并放弃这条连接；之后 6 并发 bundle 两轮 12/12 完整。
+- `SOCKETS = 2 + HTTP_LANES + STA_PAGE_SOCKETS`（S3 12，C6 9），`SETUP_SOCKETS = 3 + PAGE_SOCKETS`（S3 16，C6 6）；socket 缓冲在 `Box::pin` 的 future 里（堆），setup 与 STA 两档不会同时驻留。`[实测]` S3 6 条（发送 4 段）时空闲堆 359,716 B，8 条时 331,740 B，即每条 page socket（含请求缓冲）约 14 KB；AP 档 13 条、发送 1 段约 125 KB。`[测试]` `check-s3` / `check-c6` 覆盖两种芯片的编译与 socket 常量。
+- 每条请求留一条 debug 日志：方法、路径、状态、实际写出字节（头 + 体）、总耗时、`request in N ms`（请求读到的时刻）、keep/close 与对端地址；连接侧另有 `accepted from <ip:port>`、`no request within … on the connection from …`、`the peer closed before sending a request`、`the connection settled` 与 `settle` 的 abort。`[实测]` 默认 `IOT_LOG_LEVEL=INFO` 的镜像上看不到这些行（串口只有 `[WEB] device key`），排查连接问题要按 `IOT_LOG_LEVEL=debug` 构建；warn 级的 `an answer overran` / `an answer stopped N B short` 仍默认可见。`[实测]` 2026-12-11 首次配网页失败的时间线：`accepted` → 3 s 无请求 → FIN/reset，同时另一条连接 `Get /` 在 5.4 s 的段间停顿后被手机 RST，重连后 863 ms 完整。
+- **AP 档只能在面板上验**：setup 热点由面板进入配网页时打开，没有从 LAN 侧切过去的路由；`curl`/手机要打 AP 档必须先在设备上点一下。本轮并发实测都在 STA 档完成，AP 档只随配网流程走过路由与鉴权测试（`web-sim` + `app::web`），没有重复并发压测。
+
+## 路由与授权
+
+| 路径 | 方法 | 授权 | 说明 |
+| --- | --- | --- | --- |
+| `/`（含 `/index.html`） | GET | 无 | LAN：控制台 SPA 入口；setup：`setup.html`（3,510 B gzip，脚本内联，一个请求） |
+| 未知的非 `/assets/*` GET | GET | 无 | setup：`302` 到 `BASE_URL`；LAN：回落到 SPA 入口（hash 路由在浏览器里换页） |
+| `/assets/*` | GET | 无 | 资源表查找；按 `Accept-Encoding` 选 gzip 或原始副本 |
+| `/api/v1/hello` | GET | 无 | 名字、MAC、`setup`、`heap`；页面据此决定进配网还是控制台 |
+| `/api/v1/session` | POST | 无（仅 setup） | 返回本次启动的 key；LAN 上 `403` |
+| `/api/v1/state` | GET | key | `WebState` 文档；快照未发布时 `503` |
+| `/api/v1/scan` | GET | key（仅 setup） | 扫描列表 + `X-Scan-Generation` |
+| `/api/v1/action` | POST | key | JSON 对象，`op` 为 `light`/`lighting`/`page`/`audio`/`playback`/`settings`/`network` |
+| `/portal`、`/scan`、`/rescan`、`/submit`、`/done`、`/favicon.svg` | — | — | 旧无 JS 配网页，2026-12-10 删除；这些路径现在落到 SPA 入口（setup 下走 302），配网 join 走 `/api/v1/action` |
+
+配网弹窗按官方 captive portal 示例（`esp-idf/examples/protocols/http_server/captive_portal`）的其余两件：DNS 把任何 A 查询答成 `192.168.4.1`，setup 模式对 bundle 未命中的 GET 一律 `302` 到 `BASE_URL`，且 body 非空——示例注释写明 iOS 只给跳转、不带内容不会弹。**DHCP option 114 不发**：RFC 8908 要求 capport API 是带可信证书的 https，本机给不出；Android 的 `DEFAULT_REQUESTED_PARAMS` 也不请求它，iOS 收到 `http://192.168.4.1/` 只会拿去试一个不存在的接口（`CAPTIVE_API = None`，`[测试]` `the_setup_lease_names_no_captive_api`）。探测的是别人的地址（`/generate_204`、`/hotspot-detect.html`、`/connecttest.txt` …），由这条 catch-all 一并接住，不必逐个枚举。302 落在 `setup.html` 上：那是独立入口，3,510 B gzip，脚本内联在同一个文档里，首屏一个请求。只有 gzip 副本的构建对不带 `Accept-Encoding` 的探测本会回 `406`，但 302 在编码判定之前，所以弹窗不依赖 gzip。Android 不自动开浏览器，只发「登录到网络」通知；通知由 302/探测页触发，不依赖 option 114（Android 11 起能读 114，但默认不请求）。iOS 由 CNA 打开。`[测试]` `the_setup_host_redirects_a_captive_probe` 钉住状态、`Location` 与 body，`the_setup_host_serves_the_setup_entry` 钉住 setup 的 `/` 就是小页，`the_station_serves_the_spa_for_unknown_paths` 钉住 LAN 侧仍回 SPA。
+
+配网 join 走 `POST /api/v1/action`：`web.rs` 先写完答复并 `close::settle`，再投 `NetworkCommand::Join`，等 2 s 后 park。命令若在答复前投，`select` 立刻解析、AP 栈与页面 future 一起消失，socket 里还没上介质的字节随之丢失，手机只看到半截 200。
+
+未授权的 `/api` 一律 `401`，静态文件从不校验；只有 gzip 副本的构建对不接受 gzip 的客户端答 `406`，不发送不可用的页面。key 是 8 个 base32 字符（5 字节硬件随机数），比较按字符常量时间；每次启动重新生成，只存 RAM，串口打印 `[WEB] device key …`。`[测试]` `web::key` 与 `web::asset` 各自覆盖编码、比较、gzip 选择与 404/406。
+
+## 静态资源怎么进固件
+
+`apps/iot-ui/` 是独立 moon 项目（React + Mantine，i18n 内置，hash 路由，双入口）：
+
+- `vite.config.ts` 有两个入口：`index.html`（控制台）与 `setup.html`（配网页，`src/setup/main.ts` 只用原生 DOM，不引 React/Mantine/zod/i18next）。控制台的产物名带内容哈希（`assets/app-<hash>.js`、`assets/app-<hash>.css`）；配网页的入口脚本由 `inline-setup` 插件在 `generateBundle` 里写进 `<script type="module">` 并删掉那个 chunk——配网页必须一次到齐，文档到了而脚本丢了就是空白页。两个 HTML 里的 `crossorigin` 都去掉（无 CORS 时浏览器不会带它取同源文件）。`cssCodeSplit` 必须开着，否则配网页会带上控制台的 15 KB Mantine CSS；`modulePreload.polyfill = false` 避免多出请求。
+- `scripts/gzip-dist.mjs` 只用 `node:zlib` 生成 `.gz`；`scripts/check-dist.mjs` 检查控制台的引用、配网页不引任何 `/assets/*`（内联脚本里也不许有 `import`，否则它会去取一个共享 chunk）、无 sourcemap、配网页整个文档不超过 8 KiB gzip、产物里只剩一个 script、gzip 总量不超过 `IOT_WEB_BUDGET`（默认 240 KiB），并核对 `src/mantine.css` 覆盖 `src/` 里每个 `@mantine/core` 组件——按组件引样式时漏一个不会报错，只会少画。
+- `src/mantine.css` 只 `@import` 在用的组件（`@mantine/core/styles.css` 会把全部组件打进来）。依赖要先于被依赖者（`UnstyledButton` 在 `Button` 前、`Input` 在 `PasswordInput` 前）；`TextInput` 自身没有样式文件，样式全在 `Input`。
+- 语言开关由 `components/LanguageSwitch.tsx` 提供，密钥页、配网页、控制台头部与 System 页共用同一组件；选中项写 `localStorage['vanling.lang']`，首次访问按 `navigator.language` 决定，所以不必先输 key 才能换语言。它只改浏览器页面，不改设备面板语言（面板语言走 `settings` intent）。
+- `build.rs` 扫 `dist/` 生成 `OUT_DIR/web_assets.rs`，`include_bytes!` 进固件；`IOT_WEB_ENCODING=gzip`（默认）只收 `.gz`，`both` 同时收原始与 gzip，`none` 只收原始。没有 `dist/` 时 `WEB = None`，页面路径答 `503`；产品构建设 `IOT_WEB_REQUIRED=1`，缺 `dist/` 直接编译失败。
+- `IOT_WEB_ENCODING` 已加入 `scripts/iot-xtensa.sh` 的 `FORWARDED_ENV`，否则 Docker 构建会静默退回默认值。
+- `[实测]` Docker 只挂载 `apps/iot`，`dist/` 不在其中。`scripts/iot-xtensa.sh` 因此另把 `apps/iot-ui/dist` 挂到 `/iot-ui/dist`；漏掉这条时 `build.rs` 找不到产物、`WEB = None`，镜像会**静默退回旧 `/portal`**（本轮已踩一次）；2026-12-10 起产品构建设 `IOT_WEB_REQUIRED=1`，同样的漏挂会让构建直接失败。`strings <elf> | grep /assets/app-` 是确认 SPA 真在镜像里的办法。
+
+`[实测]` `moon run iot-ui:build`（2026-12-11，配网页拆成独立入口、脚本内联后）：
+
+```text
+dist/index.html              414 B -> gzip   277 B
+dist/setup.html            8,030 B -> gzip 3,510 B
+dist/assets/app-<hash>.css 126,751 B -> gzip 15,356 B
+dist/assets/app-<hash>.js  535,197 B -> gzip 159,658 B
+4 gzip files, 178,800 B (budget 245,760 B)
+iot-ui: setup entry 3,510 B gzip (budget 8,192 B)
+```
+
+配网页从「index + CSS + 160 KB JS」变成「3,510 B 一个文档」，是 175,589 B 的 1/50；2 KB/s 的首屏从 90 s 降到 2 s，16 dBm 下 0.2 s。控制台那份仍是 175,290 B，只在 LAN 上取。全量 `@mantine/core/styles.css` 那一版是 `363,448 B -> gzip 40,023 B`、合计 `200,226 B`；按组件引后首屏少 24,652 B（gzip）。也就是 SPA 在 flash 里约 174 KiB；未压缩副本约 663 KiB，所以默认不双份存放。
+
+配网页自己的顺序是 `hello` → `POST /session` → `GET /scan`：列表在 AP 起来之前就扫好并发在 `Network::scan` 槽里，打开页面不再扫描。只有按钮才 `rescan`（3 次重试）并轮询 `GET /scan`（25 × 600 ms）。一次扫描会把电台借走 0.65–1.0 s，所以轮询可能拿到网络层失败而不只是 `503`：页面把两种都当重试，用尽 25 轮才报「设备没有响应」。
+
+`/assets/*` 答 `Cache-Control: public, max-age=31536000, immutable`：名字带内容哈希，升级固件只会换 URL，浏览器不必回问。入口 `/`（以及回退到它的未知路径）仍答 `no-store`，`index.html` 每次都重新取，才不会让旧 HTML 指向已不存在的旧哈希。`[测试]` `web::asset` 断言 `/assets/` 是 `Immutable`、入口是 `NoStore`；`/favicon.ico` 答 `204`。
+
+## 面板上的 Server 页
+
+`PageId::Server`（`ALL[8]`，菜单 Devices 组、`Http` 之后；`ALL` 现在与菜单展示顺序一致，`Splash` 仍是跳过的瞬态）是本机服务的状态面板，不走 `ScrollPage`：`ScrollPage::descriptor()` 固定 `Repaint::PageOrOverlay`，而 `page_moved` 不比较 `server`/`link`，统计和地址变了不会重绘。它用 `PageDescriptor::with_repaints(Repaint::When(server_moved))`，判据是 `page` / `lang` / `theme` / `server` / `link` / `pages.server_page`。普通页没有 `ScrollPage` 的代答，必须自己实现 `on_target`：用 `gesture::claim` 把命中的 tag 翻成 `GestureIntent` 再交给 `handle_event`，否则按钮和密钥框只画不收点击。
+
+- 行：`IP`、`PORT`（`iot_core::web::HTTP_PORT`）、`MODE`（`STA` / `AP` / `OFF`）、`MAC`、`KEY`、`REQ`、`HEAP`、`WEB`。没有地址或 MAC 时打 `-`。
+- `KEY` 与串口打印的是同一把：`new_device_key()` → `Wiring.key` → `Boot.key` → `DeviceState.server.key`。仍是每次启动用硬件随机数重建、只存 RAM、不写 flash。`PasswordField` 默认 8 颗弹点，框宽 24 个字符，点一下显形，离开页面复位；显形开关是页面私有状态，经 `PageSnapshot.server_page.revealed` 给绘制层。
+- `WEB` 是开/关加一个按钮：`WebIntent::SetServing(!serving)` → `DeviceState.server.serving` → 协调器每帧发布的 `WebState.serving`。worker 在 `serve_socket` 循环顶读到关，就 abort 非 `Closed` 的 socket 并每 250 ms 轮询；正在回答的那一题会先答完。重新打开后恢复 listen，不需要重启。
+- `REQ` 是自开机累计的已答请求数（一条请求一条：keep-alive 下同一连接可有多条，含 malformed 的 `400`）；`HEAP` 是**上次回答或上次链路报告时**的空闲堆字节，STA 关联存续时链路每 2 s 报告一次，所以空闲时它也会刷新。worker 用 `WebIntent::Stats { served, heap_free }` 发绝对值，满总线丢一条只会让面板老一帧。
+- `[测试]` `services/server` 的页面/服务测试覆盖显形锁存、离页复位、开关取反与 `Stats` 覆盖；`services/tests.rs` 的黄金表按 `ALL` 顺序加了 `server` 两行（菜单因多一个入口两行也重算）。
+
+面板第一轮反馈修了四处：按钮换页顺序改为与菜单展示一致（`Http` / `Server` 在 `ALL` 和枚举里都排在 `Network` 之后、`Env` 之前，`Splash` 仍是跳过的瞬态，新增 `the_grid_and_the_button_walk_one_order` 钉住）；标题从 `WEB SERVER` 改成 `SERVER`（中文 `服务器` / `伺服器`）；`KEY` 框从 16 个字符加宽到 24 个字符；`KEY` 与启停按钮原来只画不收点击，根因是普通页没有 `ScrollPage` 的默认 `on_target`，补上后 tap 才经 `gesture::claim` 进 `handle_event`，同时重绘判据补 `pages.server_page`，否则显形锁存变了也不会重绘。`[测试]` `the_services_path_flips_the_switch_and_shows_the_key` 走 `Services::on_input → apply → snapshot` 全链，`the_server_page_paints_the_key_it_is_given_and_the_switch_it_offers` 断言显形和关服务各改变像素。
+
+## 宿主模拟器
+
+`web-sim`（`crates/app/src/bin/web-sim.rs`）用 `std::net::TcpListener` 在 `127.0.0.1:8099` 起同一套 `web::route`，状态来自真的 `DeviceManager`，扫描列表是合成的。默认 key `DEMO1234`，`IOT_WEB_SETUP=1` 模拟配网热点；`moon run iot:web-sim` 启动。它让 SPA、鉴权与动作在不开板时就能回归，也是 Vite 开发代理的后端。
+
+## 实测
+
+`[实测]` `moon run iot:image`（2026-12-10，6 个 STA socket + 按组件引样式后）链接通过静态栈断言：`_stack_start_cpu0 − _stack_end_cpu0 = 81,912 B`，下限 `57,344 B`，余量 **24,568 B**。量法：`nm -n target/xtensa-esp32s3-none-elf/release/vanling | grep _stack_`；串口同时打印 `main stack 81912 B`，`stack peak 22424 B of 81912 B`。socket 缓冲随 `Box::pin` 在堆上，所以多 3 条只吃堆。
+
+`[实测]` 烧录 S3（`espflash flash --chip esp32s3 --flash-size 16mb --partition-table partitions/lckfb-szpi-esp32s3.csv`，2026-12-10），应用区 `2,593,072/6,291,456 B`（41.22%），串口打印 `[WEB] device key …`（合成示例 `ABCD2345`），落地 `Menu`。关联后它答了 `hello` / `state` / `/`（gzip 200、无 gzip 406）/ `/portal`（17,489 B）。这一轮早些时候台架窗口很差（`ping` 12 个包只回 5 个，RTT 0.6–0.95 s，`app-*.js` 停在 8–33 KB）；修好写超时后同一台架 5/5 完整。下表里这一轮没复测的动作仍取 2026-12-09 那版实测；标识已换成合成值：
+
+```text
+GET /api/v1/hello  -> {"name":"vanling-cdef","mac":"02:1F:88:AB:CD:EF","setup":false,"key":true,"heap":397700}
+GET /api/v1/state  -> 200（带 X-Device-Key），字段与 WebState 一致
+GET /  gzip        -> 200, Content-Length: 276, Content-Encoding: gzip, Cache-Control: no-store
+GET /  no gzip     -> 406, "this build carries only gzip; ..."
+GET /assets/app-<hash>.js   -> 200, 159,927 B, Cache-Control: public, max-age=31536000, immutable
+GET /assets/app-<hash>.css -> 200, gzip
+GET /portal        -> 200, 17,489 B, Cache-Control: no-store
+GET /api/v1/state  -> 401（无 key）
+POST /api/v1/action {"op":"light","instance":0,"action":"toggle"} -> 200
+POST /api/v1/action {"op":"lighting","control":7,"pct":80}        -> 200（state 里 backlight=80）
+```
+
+注：`GET /portal` 一行是 2026-12-10 删除前的实测，该路由现在回 SPA 入口。
+
+## 台架验收的成本
+
+`[实测]` 2026-12-11 这一轮从改代码到双板验收，时间主要不在代码上：S3 走 xtensa docker 镜像时每次全量重编 8–10 分钟（注释、socket 常量、`IOT_LOG_LEVEL` 都算构建输入），换一次 socket 数就是一轮；同一台架的 Mac↔AP 链路会在几分钟内从 0 % 摆到 20 % 丢包，坏窗口里 6 并发取入口的 0/6 与固件无关；每版固件都要重新烧录并等一个干净窗口。
+
+所以验收按这个顺序：路由、鉴权与动作先用 `web-sim`/宿主测试验，板上只烧候选与终版两次；并发压测前先 `ping -c 10 <AP>`，有丢包就等，不把坏窗口的失败写成结论；探针一次跑完入口、bundle、keep-alive、6 并发、设备 ping 与串口尾部——逐条手敲会漏 `--compressed`，而缺它时设备按设计回 `406`，很容易误判成固件故障。
+
+## 无线与吞吐
+
+`[实测]` STA 关联后与 setup AP 起来后都做两件事：`set_power_saving(PowerSaveMode::None)`（驱动默认已是 `None`，仍显式关）与 `set_max_tx_power(16 dBm)`。`esp-radio` 默认只发 5 dBm，本台上每个回复都丢；16 dBm 是驱动注释里认证失败（约 65）以下的安全值。AP 路径此前漏了这两步：2026-12-11「没连过路由器、直接进 setup AP」的 S3 给手机取页只有 1–2 KB/s，现在两条路径共用 `tune_link()`。`LISTEN_INTERVAL` 从 10 改成 1：本机市电供电，没有省电收益。两处都是台架实测的因果不明项——同一版固件在同一信道会从「ping 40/40、state 40/40」摆到「ping 0/30、160 KB 传到一半停」，RSSI 始终 −48…−58 dBm，Mac↔路由器全程 0 % 丢包，所以别把这段当成稳定性的证明。
+
+`[实测]` 发送缓冲决定 bundle 速率：单段（1,460 B）时 13 KB/s（160 KB 要 12 s），四段 35–46 KB/s；八段反而乱序。对端延迟 ACK 决定节奏，所以再大的缓冲不换来提速。干净窗口里同一个 160 KB bundle 用 0.48–0.63 s（250–330 KB/s），末次验收（AP ping 0 % 丢包）却是 4.45 s / 1.97 s（36/81 KB/s）；坏窗口 7–22 s——先看链路，再怀疑缓冲。配网 AP 只发 3,510 B 一个文档，所以它的 13 条 socket 用单段（C6 3 条）；STA 仍用四段、6 条（C6 3 条），浏览器首屏取 index + CSS + JS 用 3 条。`[实测]` 配网首屏现在是 3,510 B 一个请求（脚本内联），AP 档即使仍落在 2 KB/s 也在 2 s 内画出来；176 KB 的 bundle 只在 LAN 上出现。
+
+`[实测]` 同一台架几分钟后也会出现单条新连接被 RST（SYN/SYN-ACK 丢失，`curl` 直接 `(56)`、收到 0 B），串行 10 次里 1 次；这与 socket 上限无关——6 条并发请求在同一窗口里仍能全部完成。判断先看 `ping` 与串口，再怀疑代码。
+
+`[实测]` 工作区 `embassy-net` 打开 `auto-icmp-echo-reply` 后设备能回 ping，这是排查链路时最快的信号；不开时设备在线也不回 ICMP。它不参与 HTTP。
+
+`[实测]` C6（`espflash flash --chip esp32c6 --flash-size 8mb --partition-table partitions/esp32c6-devkitc-1.csv`，应用区 `1,169,168/6,291,456 B`，18.58%）启动打印 `[WEB] device key …`，`strings` 里有 `/assets/app-`。但这块板是无屏 Headless 且没有保存过网络，`link` 直接 `park`（`[WIFI] no page surface and no saved network; waiting offline`），所以**页面此时不可达**；要么在编译期给 `IOT_WIFI_SSID`/`IOT_WIFI_PSK`，要么先在带屏设备上配网——无屏板不会自己开配网热点。
+
+`[实测]` 本轮先踩到两个静默回退，都已修：Docker 未挂 `dist` 时 `WEB = None`（见上）；`index.html` 的 `Content-Type` 曾因路由是 `/` 而落成 `application/octet-stream`（`build.rs` 现按 `/index.html` 取类型），`web` 路由测试里钉住 `text/html; charset=utf-8`。

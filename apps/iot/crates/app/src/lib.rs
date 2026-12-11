@@ -23,12 +23,14 @@ pub mod runtime;
 pub mod services;
 pub mod shared;
 pub mod state;
+#[cfg(any(test, feature = "wifi", feature = "host"))]
+pub mod web;
 
 use render::wire;
 use runtime::Runtime;
 use runtime::coordinator::{
     CaptureSystem, DemandSystem, GovernorSystem, HttpSystem, NetworkSystem, NoticeSystem,
-    PageSystem, PlaybackSystem, Schedule, run_loop,
+    PageSystem, PlaybackSystem, Schedule, WebSystem, run_loop,
 };
 use runtime::feature::input::{IntentBus, input_task};
 use runtime::feature::playback::{playback_tasks, share};
@@ -41,8 +43,7 @@ pub enum Feed {
     Inline,
 }
 
-/// Where the I/O half runs: on the coordinator's executor (`Inline`), or on another core's
-/// via `queue`. The task is the same either way; placement changes timing, never meaning.
+/// Placement changes timing, never meaning.
 #[derive(Clone, Copy)]
 pub enum IoPlacement {
     Inline,
@@ -56,8 +57,7 @@ pub type IoQueue = embassy_sync::channel::Channel<
     1,
 >;
 
-/// The half of the composition that touches drivers and blocks, so it must not share an
-/// executor with the coordinator.
+/// The half that touches drivers and blocks, so it must not share the coordinator's executor.
 pub struct Io {
     pub sources: Vec<PollEntry>,
     pub configurator: Configurator,
@@ -69,13 +69,11 @@ pub struct Io {
     pub bus: &'static IntentBus,
     /// The feeder's poke, carried for the same reason as `bus`.
     pub feed_wake: &'static FeedWake,
-    /// How to read the second core's stack, when the part has one; injected by the composition
-    /// root so the library names no chip family.
+    /// Injected by the composition root so the library names no chip family.
     pub second_core_peak: fn() -> Option<(usize, usize)>,
 }
 
-/// Starts the network worker from the station the board took off itself, so `run` names neither
-/// the radio nor its driver.
+/// The board's own closure, so `run` names neither the radio nor its driver.
 pub struct NetworkWorker(Box<dyn FnOnce(Spawner)>);
 
 impl NetworkWorker {
@@ -105,20 +103,18 @@ impl Wifi {
 
 pub struct Wiring<C> {
     pub clock: C,
-    /// The handles the entry built once, shared by both halves.
     pub runtime: &'static Runtime,
     pub feed: Feed,
     pub wifi: Wifi,
-    /// The wired output surfaces, each carrying the role the board gave it.
     pub surfaces: Vec<WiredSurface>,
     /// Where the driver half runs; only the caller knows how many cores it has.
     pub io: IoPlacement,
-    /// The executor the driver half starts on. Every other worker is spawned by whoever owns
-    /// its drivers, before this call.
+    /// Every other worker is spawned by whoever owns its drivers, before this call.
     pub spawner: Spawner,
-    /// How to read the second core's stack; `None` when the part has none. Injected by the
-    /// family entry point, like the clock.
+    /// `None` when the part has no second core. Injected by the family entry point, like the
+    /// clock.
     pub second_core_peak: fn() -> Option<(usize, usize)>,
+    pub key: Option<iot_core::web::DeviceKey>,
 }
 
 async fn io_loop(io: Io) {
@@ -145,15 +141,14 @@ pub async fn run_io(io: Io) {
     io_loop(io).await
 }
 
-/// The same task, picked up from the queue: on a second core it is spawned before the
-/// coordinator has built the bundle.
+/// On a second core it is spawned before the coordinator has built the bundle.
 #[embassy_executor::task]
 pub async fn run_io_from(queue: &'static IoQueue) {
     let io = queue.receive().await;
     io_loop(io).await
 }
 
-/// The product entry: the coordinator half with no extra system.
+/// The coordinator half with no extra system.
 pub async fn run<B, C>(board: B, wiring: Wiring<C>) -> !
 where
     B: HasInput + HasMotion + HasAudio + HasPlayback + HasCamera,
@@ -162,10 +157,7 @@ where
     run_with(board, wiring, None).await
 }
 
-/// The coordinator half: one renderer per wired surface, the driver half, then the frame loop.
-///
-/// `extra` is the one system the caller may add to the schedule; only the panel replay's entry
-/// uses it, so the product path names no bench.
+/// `extra` is the one system the caller may add; only the panel replay's entry uses it.
 pub(crate) async fn run_with<B, C>(
     mut board: B,
     wiring: Wiring<C>,
@@ -184,6 +176,7 @@ where
         io,
         spawner,
         second_core_peak,
+        key,
     } = wiring;
     let bus = &runtime.bus;
     let capture = &runtime.capture;
@@ -193,6 +186,7 @@ where
     let playback = &runtime.playback;
     let feed_wake = &runtime.feed_wake;
     let readiness = &runtime.readiness;
+    let web = &runtime.web;
 
     // Take everything off the board once; nothing below asks it anything again.
     let mut sources = board.take_input().unwrap_or_default();
@@ -241,6 +235,7 @@ where
         lang: lang(),
         theme: theme(),
         overrides: boot_override(),
+        key,
     }));
     let boot = manager.boot_page();
     if boot != PageId::Input {
@@ -277,7 +272,6 @@ where
         IoPlacement::Elsewhere(queue) => queue.send(drivers).await,
     }
 
-    // The closure is the composition root's, so this half names neither the radio nor its driver.
     if let Wifi::Worker(worker) = wifi {
         worker.spawn(spawner);
     }
@@ -287,6 +281,7 @@ where
     schedule.register(CaptureSystem::new(capture));
     schedule.register(NetworkSystem::new(state, network));
     schedule.register(HttpSystem::new(http));
+    schedule.register(WebSystem::new(web));
     schedule.register(PlaybackSystem::new(state.playback, playback));
     schedule.register(NoticeSystem);
     schedule.register(PageSystem::new());

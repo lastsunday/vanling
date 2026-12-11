@@ -10,41 +10,35 @@ use embassy_time::{Duration, Timer};
 use iot_core::drivers::credentials::{FlashRegion, Store};
 use iot_core::drivers::network::{
     Credentials, JoinRequest, LinkPhase, LinkStatus, NetworkMode, ScanHistory, SetupHost, Ssid,
-    Station,
+    Station, scans_on_entry,
 };
 
 use super::link::{Origin, Outcome, hold};
-use super::scan::{Rest, scan};
+use super::scan::{Rest, round, scan, wait};
 use super::store::{any, forget};
-use super::{LinkWatch, SETUP_SOCKETS, discard_setup, mac_of, park, provision, seed_from};
+use super::{LinkWatch, SETUP_SOCKETS, discard_setup, mac_of, provision, seed_from};
 
-/// Everything setup mode needs to run: one value, because a session on the panel and one on the
-/// access point are the same session on two hosts.
+/// One value, because a session on the panel and one on the access point are the same session.
 pub(super) struct SetupMode<'d> {
     pub(super) name: &'d Ssid,
     pub(super) mac: [u8; 6],
     pub(super) resources: &'d mut StackResources<SETUP_SOCKETS>,
     pub(super) host: SetupHost,
-    /// Whether the first access point this mode raises starts under a passphrase. Set once by
-    /// `link` from the board's surfaces, so every host and every entry agree.
+    /// Set once by `link`, so every host and every entry agree.
     pub(super) secure_on_entry: bool,
     pub(super) has_screen: bool,
 }
 
-/// What one round of the panel's list came to.
 pub(super) enum Choice {
     Network(Credentials, Origin),
     /// The panel left the list; browsing waits for it to come back.
     Hidden,
-    /// The panel closed setup mode.
     Cancel,
-    /// The panel asked for setup mode's other host.
     SwitchHost,
-    /// The access point should be put up again, open (`true`) or under a passphrase.
+    /// Put the access point up again; `true` is open.
     SetupOpen(bool),
 }
 
-/// Runs setup mode until someone names a network, or until the panel closes it.
 pub(super) async fn await_network<S, R>(
     station: &mut S,
     stack: &Stack<'_>,
@@ -115,7 +109,9 @@ where
                     host: SetupHost::Panel,
                     cancellable,
                 };
-                watch.deliver(station.status().with_mode(mode), any(saved.as_deref()));
+                watch
+                    .deliver(station.status().with_mode(mode), any(saved.as_deref()))
+                    .await;
                 match pick(watch, station, history, saved, mode).await {
                     Choice::Network(credentials, origin) => return Some((credentials, origin)),
                     Choice::SwitchHost => setup.host = SetupHost::AccessPoint,
@@ -128,12 +124,42 @@ where
                 }
             }
             SetupHost::AccessPoint => {
-                let mut secured = setup.secure_on_entry;
+                let mode = NetworkMode::Setup {
+                    host: SetupHost::AccessPoint,
+                    cancellable,
+                };
+                // The page opens with this list: scanning once the access point is up takes
+                // the radio off the air while the phone is still joining.
+                round(
+                    watch,
+                    station,
+                    history,
+                    saved.as_deref().map(|store| store.networks()),
+                    mode,
+                )
+                .await;
+                let secured = setup.secure_on_entry;
                 let device = match station.begin_setup(setup.name, secured) {
                     Ok(device) => device,
                     Err(error) => {
+                        // Back to the panel rather than parked: the page must hear why the
+                        // access point is not up, and the panel can ask again.
                         log::error!("[WIFI] the setup access point would not come up: {error:?}");
-                        park().await
+                        setup.host = SetupHost::Panel;
+                        watch
+                            .deliver(
+                                LinkStatus {
+                                    phase: LinkPhase::Failed(error),
+                                    ..station.status().with_mode(NetworkMode::Setup {
+                                        host: SetupHost::Panel,
+                                        cancellable,
+                                    })
+                                },
+                                any(saved.as_deref()),
+                            )
+                            .await;
+                        Timer::after(Duration::from_millis(AP_RETRY_MS)).await;
+                        continue;
                     }
                 };
                 let seed = seed_from(mac_of(&device));
@@ -152,23 +178,15 @@ where
                         "open"
                     },
                 );
-                let mode = NetworkMode::Setup {
-                    host: SetupHost::AccessPoint,
-                    cancellable,
-                };
-                watch.deliver(station.status().with_mode(mode), any(saved.as_deref()));
+                watch
+                    .deliver(station.status().with_mode(mode), any(saved.as_deref()))
+                    .await;
 
-                // Boxed, not inline: four server loops with their socket buffers inside the
-                // product's one task, whose static pool is the scarce resource on the S3
-                // (`@/records/iot/wifi.md`). One allocation for a loop that ends on drop is
-                // the cheapest thing on offer.
+                // Boxed, not inline: the server's socket buffers would otherwise sit in the
+                // product's one task, whose static pool is the scarce resource on the S3.
                 let page_read = provision::PageRead::new();
                 let mut page_serve = Box::pin(provision::serve(
-                    stack,
-                    runner,
-                    setup.mac,
-                    watch.network(),
-                    &page_read,
+                    stack, runner, setup.mac, watch, &page_read,
                 ));
                 log::info!(
                     "[HEAP] {} B free with setup mode's future up",
@@ -197,36 +215,16 @@ where
                         }
                         Either3::First(Choice::SetupOpen(open)) => {
                             let next = !open;
-                            match station.retune_setup(setup.name, next) {
-                                Ok(()) => {
-                                    secured = next;
-                                    log::info!(
-                                        "[WIFI] the setup access point is being put up again, {}",
-                                        if secured {
-                                            "under a passphrase"
-                                        } else {
-                                            "open"
-                                        }
-                                    );
-                                    watch.deliver(
-                                        station.status().with_mode(mode),
-                                        any(saved.as_deref()),
-                                    );
-                                }
-                                Err(error) => {
-                                    log::error!(
-                                        "[WIFI] the setup access point would not change its \
-                                         passphrase: {error:?}"
-                                    );
-                                    watch.deliver(
-                                        LinkStatus {
-                                            phase: LinkPhase::Failed(error),
-                                            ..station.status().with_mode(mode)
-                                        },
-                                        any(saved.as_deref()),
-                                    );
-                                }
-                            }
+                            // Down and up, not `retune_setup` in place: that restart lands on top
+                            // of the phone's join, and `[实测]` left it connected with nothing
+                            // reachable (`@/records/iot/wifi.md`).
+                            log::info!(
+                                "[WIFI] the setup access point comes down and goes back up {}",
+                                if next { "under a passphrase" } else { "open" }
+                            );
+                            lower_setup(station);
+                            setup.secure_on_entry = next;
+                            break;
                         }
                         Either3::First(Choice::Cancel) => {
                             log::info!(
@@ -252,7 +250,7 @@ where
                                 SETUP_IDLE_MS / 1_000
                             );
                             lower_setup(station);
-                            watch.deliver(station.status(), any(saved.as_deref()));
+                            watch.deliver(station.status(), any(saved.as_deref())).await;
                             return None;
                         }
                     }
@@ -263,6 +261,9 @@ where
 }
 
 const SETUP_IDLE_MS: u64 = 180_000;
+
+/// A failed access point is retried after this, so a driver that will not take it does not spin.
+const AP_RETRY_MS: u64 = 1_000;
 
 fn lower_setup<S: Station>(station: &mut S) {
     if let Err(error) = station.end_setup() {
@@ -284,8 +285,7 @@ async fn page_idle(page_read: &provision::PageRead) {
     }
 }
 
-/// One round of the list, until the panel names something, leaves, or asks setup mode to
-/// change. Every command taken here is either acted on or known to be stale.
+/// Every command taken here is either acted on or known to be stale.
 pub(super) async fn pick<S, R>(
     watch: &LinkWatch,
     station: &mut S,
@@ -300,6 +300,8 @@ where
     let mut empty_rounds: u8 = 0;
     let mut idle_rounds: u8 = 0;
     let mut panel_was_showing = false;
+    // See `scans_on_entry`: the access point's first round waits for the page instead.
+    let mut waiting = !scans_on_entry(mode);
     loop {
         let showing = watch.page().shows(PageId::Network);
         // Browsing ends when the panel leaves; setup keeps the scan up for the phone.
@@ -312,17 +314,22 @@ where
             history.clear();
         }
         panel_was_showing = showing;
-        match scan(
-            watch,
-            station,
-            history,
-            saved.as_deref().map(|store| store.networks()),
-            &mut empty_rounds,
-            &mut idle_rounds,
-            mode,
-        )
-        .await
-        {
+        let round = if waiting {
+            waiting = false;
+            wait(watch).await
+        } else {
+            scan(
+                watch,
+                station,
+                history,
+                saved.as_deref().map(|store| store.networks()),
+                &mut empty_rounds,
+                &mut idle_rounds,
+                mode,
+            )
+            .await
+        };
+        match round {
             Rest::Again => {}
             Rest::Left if mode.is_browsing() => return Choice::Hidden,
             Rest::Left => {}
@@ -357,12 +364,10 @@ where
     }
 }
 
-/// What a join request came to. `#[must_use]`: a `Missing` that nobody answers is a panel that
-/// silently never asks for its passphrase.
+/// `#[must_use]`: a `Missing` nobody answers is a panel that never asks for its passphrase.
 #[must_use]
 pub(super) enum Join {
     Found(Credentials, Origin),
-    /// Nothing is kept for this name.
     Missing(Ssid),
 }
 

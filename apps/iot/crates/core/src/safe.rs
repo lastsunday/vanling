@@ -1,20 +1,16 @@
-//! Safe mode's read-only diagnostic surface.
-//!
-//! Safe mode exists because the product could not finish a boot. It is deliberately not the
-//! setup portal: a phone can read what failed, and nothing on the page can change the device or
-//! write credentials. Power-cycling or reflashing is the way out, so the page only reports.
+//! Safe mode's read-only diagnostic surface. Deliberately not the SPA's setup page: a phone can
+//! read what failed, and nothing on the page can change the device or write credentials.
+//! Power-cycling or reflashing is the way out.
 
 use core::fmt::{self, Write};
 
 use crate::drivers::network::{Ipv4, LinkPhase};
 use crate::provision::{Method, Request};
 
-/// The largest status body [`write_status`] can produce. The fields are numbers and one link
-/// phase, so this is a bound with room to grow rather than a measured tight fit.
+/// A bound with room to grow, not a measured tight fit.
 pub const STATUS_BYTES: usize = 640;
 
-/// What the page reports. The caller reads these from its own state; this module never owns a
-/// clock, a heap, or a radio.
+/// Read from the caller's state: this module owns no clock, heap, or radio.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Facts {
     pub mac: [u8; 6],
@@ -24,12 +20,10 @@ pub struct Facts {
     pub uptime_ms: u32,
     pub phase: LinkPhase,
     pub address: Option<Ipv4>,
-    /// Whether the diagnostics are served from the station's address rather than the access
-    /// point. It says where to reach the page, not whether the page works.
+    /// Says where to reach the page, not whether the page works.
     pub station: bool,
 }
 
-/// What one request asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Status,
@@ -37,8 +31,7 @@ pub enum Action {
     BadRequest,
 }
 
-/// The whole surface: one read-only document, its aliases, and the icon every browser asks
-/// for. Everything else is refused rather than redirected, because there is nowhere to go.
+/// Everything else is refused rather than redirected, because there is nowhere to go.
 pub fn route(request: &Request<'_>) -> Action {
     match (request.method, request.path) {
         (Method::Get, "/" | "/status" | "/health") => Action::Status,
@@ -47,8 +40,7 @@ pub fn route(request: &Request<'_>) -> Action {
     }
 }
 
-/// Write the diagnostic body into `out` and return its length. `None` means the caller's
-/// buffer was smaller than [`STATUS_BYTES`].
+/// `None` means the caller's buffer was too small for the body.
 pub fn write_status(out: &mut [u8], facts: &Facts) -> Option<usize> {
     let mut writer = Buffer { out, len: 0 };
     writeln!(
@@ -175,6 +167,7 @@ mod tests {
                 path,
                 body: &[],
                 close: true,
+                head: "",
             };
             assert_eq!(route(&request), Action::Status, "{path}");
         }
@@ -183,6 +176,7 @@ mod tests {
             path: "/favicon.ico",
             body: &[],
             close: true,
+            head: "",
         };
         assert_eq!(route(&icon), Action::NoContent);
         let write = Request {
@@ -190,6 +184,7 @@ mod tests {
             path: "/",
             body: &[],
             close: true,
+            head: "",
         };
         assert_eq!(route(&write), Action::BadRequest);
         let unknown = Request {
@@ -197,6 +192,7 @@ mod tests {
             path: "/submit",
             body: &[],
             close: true,
+            head: "",
         };
         assert_eq!(route(&unknown), Action::BadRequest);
     }

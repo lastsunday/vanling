@@ -1,7 +1,6 @@
 //! Host smoke for the app composition: boots [`iot_app::run`] on a fake board under the std
-//! backend and asserts the real intent → render pipeline paints a click target on the
-//! surface its source drives, with two surfaces and two buttons so multi-instance routing
-//! is exercised.
+//! backend and asserts the real intent → render pipeline paints a click target on the surface
+//! its source drives, with two surfaces and two buttons so multi-instance routing is exercised.
 
 mod board;
 mod scenario;
@@ -34,6 +33,7 @@ async fn main(_spawner: Spawner) {
                 wifi: iot_app::Wifi::Unattended,
                 surfaces,
                 second_core_peak: || None,
+                key: None,
             },
         ),
         scenario::scenario(&RUNTIME.bus, &RUNTIME.network),

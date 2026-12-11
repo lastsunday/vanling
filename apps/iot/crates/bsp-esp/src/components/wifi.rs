@@ -1,12 +1,11 @@
 //! The Wi-Fi station: what a scan keeps, how a connection is made to fail, and what "connected"
-//! means. Connect by scanning every channel and taking the strongest AP, retrying three times;
-//! a saved hint names one AP and channel and skips the walk. `[实测]` the driver's fast scan
-//! connected at −79 dBm while a −73 dBm AP of the same name was in range.
+//! means. A saved hint names one AP and channel and skips the walk. `[实测]` the driver's fast
+//! scan connected at −79 dBm while a −73 dBm AP of the same name was in range.
 
 use alloc::{boxed::Box, vec::Vec};
 use esp_radio::wifi::{
     AuthenticationMethod, AuthenticationMethodConfig, Config, ControllerConfig, DisconnectReason,
-    Interface, Password, Ssid, WifiController, WifiError,
+    Interface, Password, PowerSaveMode, Ssid, WifiController, WifiError,
     ap::{AccessPointConfig, AccessPointInfo},
     scan::{ScanConfig, ScanTypeConfig},
     sta::{DisconnectedInfo, ScanMethod, StationConfig},
@@ -17,7 +16,6 @@ use iot_core::drivers::network::{
 };
 use iot_core::provision::SETUP_PASS_LEN;
 
-/// The station's frame interface, handed up to the IP stack.
 pub type EspInterface = Interface;
 
 const SCAN_REQUESTS: usize = MAX_LISTED_APS * 2;
@@ -28,17 +26,22 @@ const BLOCK_ACK_WINDOW: u8 = 3;
 
 const STRONGEST_RETRIES: u8 = 3;
 
-const LISTEN_INTERVAL: u16 = 10;
+// Beacons between wake-ups. Mains-powered, so nothing is won by sleeping; `[实测]` the station
+// answered for minutes at 1 and not at 10, though the link also went bad at 1
+// (`@/records/iot/wifi.md`).
+const LISTEN_INTERVAL: u16 = 1;
 
-// How long the radio sits on each channel while scanning. **Do not drop this to the driver's
-// 10–20 ms default**: a sweep then finishes in 135–160 ms and reports one or two APs, where
-// 50–120 ms takes ~0.8 s and reports three to six. See `@/records/iot/wifi.md`.
+// 16 dBm in the driver's 0.25 dBm units: 5 dBm lost every reply on this bench, and 20 dBm is
+// where `esp-radio`'s own notes report authentication failures.
+const TX_POWER: i8 = 64;
+
+// **Do not drop this to the driver's 10–20 ms default**: a sweep then reports one or two APs,
+// where 50–120 ms takes ~0.8 s and reports three to six. See `@/records/iot/wifi.md`.
 const CHANNEL_DWELL: ScanTypeConfig = ScanTypeConfig::Active {
     min: esp_hal::time::Duration::from_millis(50),
     max: esp_hal::time::Duration::from_millis(120),
 };
 
-/// A station on this chip's radio.
 pub struct EspStation {
     controller: WifiController<'static>,
     device: Option<EspInterface>,
@@ -46,13 +49,11 @@ pub struct EspStation {
     setup_pass: SetupPass,
 }
 
-// What the setup passphrase is made of: digits and letters with no pair a person mixes up — no
-// `0`/`o`, no `1`/`l` — so it can be copied off a 320 px row and typed into a phone's own keypad
-// without a second look.
+// Digits and letters with no pair a person mixes up — no `0`/`o`, no `1`/`l` — so it can be
+// copied off a 320 px row and typed into a phone's keypad.
 const SETUP_PASS_ALPHABET: &[u8] = b"23456789abcdefghjkmnpqrstuvwxyz";
 
 impl EspStation {
-    /// Bring the radio up and hand back a station in STA mode.
     pub fn new(wifi: esp_hal::peripherals::WIFI<'static>) -> Result<Self, NetworkError> {
         let interface = Interface::try_station().ok_or_else(|| {
             log::error!("[WIFI] the station interface is already taken");
@@ -91,9 +92,7 @@ impl EspStation {
             | WifiError::InvalidSsid
             | WifiError::InvalidPassword
             | WifiError::Unsupported => NetworkError::InvalidArguments,
-            // The error set is `non_exhaustive`, and an arm that names the ones
-            // this build knows is the point: a new one is a gap the compiler
-            // reports rather than a kind silently invented here.
+            // The error set is `non_exhaustive`; everything unnamed stays `Driver`.
             _ => NetworkError::Driver,
         };
         log::error!("[WIFI] driver refused: {error:?} ({kind:?})");
@@ -107,9 +106,8 @@ impl EspStation {
             disconnected.reason,
             disconnected.rssi
         );
-        // Three driver reasons become kinds of their own: the three a user at the panel can act
-        // on. The rest stay `Driver` — the reason set is long, and a wrong guess puts a confident
-        // word on the panel about a failure nobody diagnosed.
+        // Only the reasons a user at the panel can act on become kinds of their own; a wrong
+        // guess puts a confident word on a failure nobody diagnosed.
         match disconnected.reason {
             DisconnectReason::NoAccessPointFound | DisconnectReason::BeaconTimeout => {
                 NetworkError::NotFound
@@ -172,18 +170,32 @@ impl EspStation {
             access_point,
         ))
     }
+
+    /// The driver starts every mode at 5 dBm, which loses replies on this bench, so both hosts
+    /// set this after their config lands.
+    fn tune_link(&mut self) {
+        if let Err(error) = self.controller.set_power_saving(PowerSaveMode::None) {
+            log::warn!("[WIFI] the driver would not turn power saving off: {error:?}");
+        }
+        match self.controller.set_max_tx_power(TX_POWER) {
+            Ok(()) => log::info!("[WIFI] transmit power set"),
+            Err(error) => log::warn!("[WIFI] the driver would not set transmit power: {error:?}"),
+        }
+    }
 }
 
 impl Station for EspStation {
     type Device = EspInterface;
 
     async fn scan(&mut self) -> Result<Vec<AccessPoint>, NetworkError> {
+        // A connected station has a phase worth keeping: the round is not what the link is.
+        let phase = self.status.phase;
         self.status.phase = LinkPhase::Scanning;
         let config = ScanConfig::default()
             .with_max(SCAN_REQUESTS)
             .with_scan_type(CHANNEL_DWELL);
         let found = self.controller.scan_async(&config).await;
-        self.status.phase = LinkPhase::Off;
+        self.status.phase = phase;
         let found = found.map_err(Self::kind_of)?;
 
         let rows = found.iter().map(Self::row).collect::<Vec<_>>();
@@ -227,18 +239,32 @@ impl Station for EspStation {
     async fn await_connected(&mut self) -> Result<(), NetworkError> {
         match self.controller.connect_async().await {
             Ok(connected) => {
+                let rssi = match self.controller.ap_info() {
+                    Ok(info) => info.signal_strength,
+                    Err(error) => {
+                        log::warn!("[WIFI] the link level could not be read: {error:?}");
+                        0
+                    }
+                };
                 self.status.ap = Some(AccessPoint {
                     ssid: NetSsid::from_octets(connected.ssid.as_str().as_bytes()),
                     bssid: connected.bssid,
                     channel: connected.channel,
-                    rssi: 0,
+                    rssi,
                     secured: connected.authmode != AuthenticationMethod::None,
                 });
                 log::info!(
-                    "[WIFI] associated with {} on channel {}",
+                    "[WIFI] associated with {} on channel {} at {rssi} dBm, bssid {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
                     connected.ssid.as_str(),
-                    connected.channel
+                    connected.channel,
+                    connected.bssid[0],
+                    connected.bssid[1],
+                    connected.bssid[2],
+                    connected.bssid[3],
+                    connected.bssid[4],
+                    connected.bssid[5]
                 );
+                self.tune_link();
                 Ok(())
             }
             Err(esp_radio::wifi::ConnectionError::Failed(disconnected)) => {
@@ -287,6 +313,7 @@ impl Station for EspStation {
         })?;
         let config = self.access_point_config(ssid, secured)?;
         self.controller.set_config(&config).map_err(Self::kind_of)?;
+        self.tune_link();
         self.status = LinkStatus::default();
         self.status.setup_password = secured.then_some(self.setup_pass);
         Ok(interface)
@@ -308,7 +335,6 @@ impl Station for EspStation {
     }
 }
 
-/// Start a radio a board took off its bring-up, or say in the log why it would not start.
 pub fn start(radio: esp_hal::peripherals::WIFI<'static>) -> Option<Box<EspStation>> {
     match EspStation::new(radio) {
         Ok(station) => Some(Box::new(station)),

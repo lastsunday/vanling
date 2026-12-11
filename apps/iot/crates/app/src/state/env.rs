@@ -1,10 +1,6 @@
-//! Build-time product configuration: the page the firmware comes up on, the demand it starts
-//! with, and whether this build is a panel bench.
-//!
-//! They come from `option_env!` and are resolved by `const fn`, so the run-time path never
-//! turns them into a string — `@/development/iot/flashing.md` has the measurement behind that.
-//! The bench flag lives here rather than in `bench` so the network worker never names the
-//! harness that suppresses its build credential.
+//! Build-time product configuration from `option_env!`, resolved by `const fn`: the boot page,
+//! the starting demand, and whether this build is a panel bench. The bench flag lives here so
+//! the network worker never names the harness (`@/development/iot/flashing.md`).
 
 use crate::shared::i18n::Lang;
 use crate::state::PageId;
@@ -46,43 +42,6 @@ pub fn build_wifi_credentials() -> Option<(&'static str, &'static str)> {
     let ssid = option_env!("IOT_WIFI_SSID")?;
     let password = option_env!("IOT_WIFI_PSK")?;
     Some((ssid, password))
-}
-
-/// The URL a test starts from. Plain HTTP only: the client speaks no TLS this generation, so a
-/// build that names anything else has no request to make.
-#[cfg(feature = "localpage")]
-pub(crate) fn http_url() -> Option<&'static str> {
-    let url = http_url_from_env(option_env!("IOT_HTTP_URL"));
-    if option_env!("IOT_HTTP_URL").is_some() && url.is_none() {
-        log::warn!("[IOT] IOT_HTTP_URL is not a plain http:// URL; requests report a bad URL");
-    }
-    url
-}
-
-#[cfg(any(feature = "localpage", test))]
-const fn http_url_from_env(url: Option<&str>) -> Option<&str> {
-    match url {
-        Some(url) => plain_http(url),
-        None => None,
-    }
-}
-
-#[cfg(any(feature = "localpage", test))]
-const fn plain_http(url: &str) -> Option<&str> {
-    let url = url.trim_ascii();
-    let bytes = url.as_bytes();
-    let scheme = b"http://";
-    if bytes.len() <= scheme.len() {
-        return None;
-    }
-    let mut index = 0;
-    while index < scheme.len() {
-        if !bytes[index].eq_ignore_ascii_case(&scheme[index]) {
-            return None;
-        }
-        index += 1;
-    }
-    Some(url)
 }
 
 /// Whether this build replays a credential through the panel rather than being handed one.
@@ -212,8 +171,8 @@ const fn unknown_page(name: Option<&str>) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::{
-        boot_page_from_env, http_url_from_env, lang_from_env, theme_from_env, unknown_lang,
-        unknown_page, unknown_theme,
+        boot_page_from_env, lang_from_env, theme_from_env, unknown_lang, unknown_page,
+        unknown_theme,
     };
     use crate::shared::i18n::Lang;
     use crate::shared::route::SPLASH_MS;
@@ -292,28 +251,6 @@ mod tests {
         assert_eq!(unknown_theme(Some("sepia")), Some("sepia"));
         assert_eq!(unknown_theme(Some("  ")), None);
         assert_eq!(unknown_theme(Some("light")), None);
-    }
-
-    #[test]
-    fn an_unnamed_build_starts_with_an_empty_field() {
-        assert_eq!(http_url_from_env(None), None);
-    }
-
-    #[test]
-    fn only_a_plain_http_url_survives() {
-        assert_eq!(
-            http_url_from_env(Some(" http://example.test/x ")),
-            Some("http://example.test/x"),
-            "stray whitespace is not part of the URL"
-        );
-        assert_eq!(
-            http_url_from_env(Some("HTTP://example.test/")),
-            Some("HTTP://example.test/"),
-            "the scheme is matched without case"
-        );
-        for name in ["https://example.test/", "example.test/", "http://", "  "] {
-            assert_eq!(http_url_from_env(Some(name)), None, "{name:?}");
-        }
     }
 
     #[test]

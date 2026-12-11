@@ -1,9 +1,6 @@
 //! Safe mode's runtime: the radio and one read-only page, without the board.
 //!
-//! The product path can fail anywhere between the chip and the first frame, so this path takes
-//! only what the radio needs: the station, the IP stack, and a heap that is allowed to be
-//! missing. It deliberately does not build a `Board`, start the coordinator, or arm the
-//! watchdog. A boot that reached here does not get to reset itself out of the evidence.
+//! Built from what the radio needs only, so a boot that reached here keeps its evidence.
 
 use alloc::boxed::Box;
 use core::cell::Cell;
@@ -11,14 +8,16 @@ use core::cell::Cell;
 use embassy_futures::join::{join, join4};
 use embassy_futures::select::{Either, select};
 use embassy_net::driver::Driver;
-use embassy_net::tcp::{State, TcpSocket};
+use embassy_net::tcp::TcpSocket;
 use embassy_net::{Config, Stack, StackResources};
 use embassy_time::{Duration, Instant, Timer};
 use iot_core::drivers::credentials::{FlashRegion, Store};
 use iot_core::drivers::network::{Credentials, Ipv4, LinkPhase, Station};
 use iot_core::provision::{ParseError, Request, Response, Status, setup_ap_ssid};
 use iot_core::safe::{Facts, STATUS_BYTES, write_status};
+use iot_core::web::HTTP_PORT;
 
+use super::close;
 use super::link::wait_for_address;
 use super::provision;
 use super::{mac_of, seed_from};
@@ -26,12 +25,9 @@ use super::{mac_of, seed_from};
 /// Socket resources for the access point: one HTTP listener plus DHCP and DNS.
 const SAFE_SOCKETS: usize = 3;
 
-const HTTP_PORT: u16 = 80;
-
 const JOIN_BUDGET_MS: u64 = 20_000;
 
 const PAGE_TIMEOUT: Duration = Duration::from_secs(3);
-const CLOSE_WAIT: Duration = Duration::from_millis(100);
 const RETRY_PAUSE: Duration = Duration::from_millis(200);
 
 const REQUEST_BYTES: usize = 1_024;
@@ -39,20 +35,18 @@ const HEAD_BYTES: usize = 512;
 const SOCKET_RX_BYTES: usize = 1_024;
 const SOCKET_TX_BYTES: usize = 1_024;
 
-/// What this boot knows about itself before it serves anything: the half of the page's facts
-/// that cannot change while it runs. Built once in [`run`] because both sessions report it.
+/// The page's facts that cannot change while it runs, built once because both sessions report
+/// them.
 #[derive(Clone, Copy)]
 struct BootFacts {
     mac: [u8; 6],
     crashed_boots: u16,
     saved_networks: usize,
-    /// Reads the heap this boot got, or nothing when the general heap never came up.
+    /// Zero when the general heap never came up.
     heap_free: fn() -> usize,
 }
 
-/// Run the safe-mode surface until the part is reset, power-cycled or reflashed.
-///
-/// The access point is open: the normal setup passphrase is shown on a panel this boot does
+/// The access point is open: the setup passphrase would be shown on a panel this boot does
 /// not trust, and the page is read-only.
 pub async fn run<S, R>(
     station: Option<Box<S>>,
@@ -71,9 +65,8 @@ where
     let saved_networks = saved.as_ref().map_or(0, |store| store.networks().len());
     let credentials = credentials_for(&saved);
 
-    // Taking the interface here also gives the access point's name its MAC, even when the
-    // station attempt is about to fail. Dropping it releases the singleton so setup can claim
-    // the access-point interface.
+    // Taking the interface gives the access point's name its MAC even if the station attempt
+    // fails; dropping it releases the singleton for setup.
     let device = station.take_device();
     let boot = BootFacts {
         mac: device.as_ref().map(mac_of).unwrap_or([0; 6]),
@@ -100,8 +93,8 @@ fn credentials_for<R: FlashRegion>(saved: &Option<Box<Store<R>>>) -> Option<Cred
         })
 }
 
-/// One association attempt on the station. A success keeps the stack and serves the page for
-/// the rest of the boot; a failure returns so the open access point can take over.
+/// A success keeps the stack for the rest of the boot; a failure lets the open access point
+/// take over.
 async fn station_session<S>(
     station: &mut S,
     device: S::Device,
@@ -265,17 +258,9 @@ async fn service_page(stack: Stack<'_>, report: &Report) -> ! {
             Read::Closed => {}
         }
 
-        socket.close();
-        if let Err(error) = socket.flush().await {
+        if let Err(error) = close::settle(&mut socket).await {
             log::warn!("[SAFE] an answer did not finish: {error:?}");
         }
-        let deadline = Instant::now() + CLOSE_WAIT;
-        while !matches!(socket.state(), State::TimeWait | State::Closed)
-            && Instant::now() < deadline
-        {
-            Timer::after(Duration::from_millis(2)).await;
-        }
-        socket.abort();
     }
 }
 
@@ -342,7 +327,7 @@ async fn refuse(socket: &mut TcpSocket<'_>, head: &mut [u8; HEAD_BYTES], message
 
 async fn send_response(
     socket: &mut TcpSocket<'_>,
-    response: &Response,
+    response: &Response<'_>,
     body: &[u8],
     head: &mut [u8; HEAD_BYTES],
 ) {

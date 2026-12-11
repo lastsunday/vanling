@@ -1,5 +1,8 @@
 use super::*;
 use crate::services::network::shape::DIALOG_ANSWER_W;
+use crate::shared::model::FetchReport;
+use crate::shared::ui::widgets::http_report::{format_batch, format_elapsed, format_http_row};
+use iot_core::drivers::http::HttpError;
 use iot_core::provision::SETUP_PASS_LEN;
 use iot_core::ui::font::Metrics;
 

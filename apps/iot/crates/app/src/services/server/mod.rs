@@ -1,0 +1,36 @@
+//! The device's own web server: the switch a finger flips, and the counters the worker posts.
+
+#[cfg(feature = "localpage")]
+mod page;
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(feature = "localpage")]
+pub use self::page::ServerPage;
+
+use crate::shared::intent::{BusinessIntent, WebIntent};
+use crate::shared::model::{Command, DeviceState, Effects};
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServerService;
+
+impl super::Service for ServerService {
+    fn apply(
+        &mut self,
+        intent: &BusinessIntent,
+        state: &mut DeviceState,
+    ) -> (Option<Command>, Effects) {
+        match intent {
+            BusinessIntent::Web(WebIntent::SetServing(serving)) => {
+                state.server.serving = *serving;
+            }
+            BusinessIntent::Web(WebIntent::Stats { served, heap_free }) => {
+                state.server.served = *served;
+                state.server.heap_free = *heap_free;
+            }
+            _ => (),
+        }
+        (None, Effects::NONE)
+    }
+}

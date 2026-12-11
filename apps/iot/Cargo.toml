@@ -63,6 +63,7 @@ embassy-net = { version = "0.9.1", default-features = false, features = [
   "dns",
   "tcp",
   "udp",
+  "auto-icmp-echo-reply",
 ] }
 # `embassy-net` has no DHCP server; the setup access point's leases come from here. `0.8` is
 # the line paired with `embassy-net 0.9` / `edge-nal 0.7`.

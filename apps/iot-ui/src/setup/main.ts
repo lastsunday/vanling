@@ -1,0 +1,415 @@
+//! The access point's own page. It is a separate entry with no framework and inline styles,
+//! because it is the one page that has to arrive over a weak link.
+
+const KEY_STORAGE = 'vanling.device-key';
+const LANG_STORAGE = 'vanling.lang';
+const SCAN_ATTEMPTS = 25;
+const SCAN_INTERVAL = 600;
+const RESCAN_ATTEMPTS = 3;
+
+type Lang = 'zh' | 'en';
+
+interface Words {
+  setup: string;
+  intro: string;
+  scanning: string;
+  empty: string;
+  rescan: string;
+  secured: string;
+  open: string;
+  saved: string;
+  passwordHint: string;
+  join: string;
+  cancel: string;
+  joining: string;
+  joined: string;
+  failed: string;
+  timeout: string;
+  left: string;
+}
+
+const WORDS: Record<Lang, Words> = {
+  zh: {
+    setup: '配网模式',
+    intro: '选择设备要加入的 Wi-Fi。提交后设备会关闭热点并加入该网络。',
+    scanning: '正在扫描附近的网络…',
+    empty: '没有扫描到网络，可以重新扫描。',
+    rescan: '重新扫描',
+    secured: '加密',
+    open: '开放',
+    saved: '已保存',
+    passwordHint: '密码（开放网络留空）',
+    join: '加入网络',
+    cancel: '取消',
+    joining: '正在加入 {ssid}…',
+    joined: '已提交。设备关闭热点并加入 {ssid}，请在路由器或设备面板上找它的地址。',
+    failed: '失败：{message}',
+    timeout: '设备没有响应，请再试一次。',
+    left: '设备已退出配网模式，请到它的局域网地址继续。',
+  },
+  en: {
+    setup: 'setup mode',
+    intro: 'Pick the Wi-Fi the device should join. Its access point closes right after.',
+    scanning: 'Scanning nearby networks…',
+    empty: 'No networks yet; scan again.',
+    rescan: 'Scan again',
+    secured: 'secured',
+    open: 'open',
+    saved: 'saved',
+    passwordHint: 'Password (empty for an open network)',
+    join: 'Join network',
+    cancel: 'Cancel',
+    joining: 'Joining {ssid}…',
+    joined: 'Submitted. The device is leaving its access point for {ssid}; find its address on your router or the panel.',
+    failed: 'Failed: {message}',
+    timeout: 'The device did not answer; try again.',
+    left: 'The device has left setup mode; continue at its LAN address.',
+  },
+};
+
+interface Hello {
+  name: string;
+  mac: string;
+  setup: boolean;
+}
+
+interface Row {
+  ssid: string;
+  bssid: string;
+  rssi: number;
+  bars: number;
+  secured: boolean;
+  saved: boolean;
+}
+
+interface Notice {
+  kind: 'info' | 'error';
+  text: string;
+}
+
+interface View {
+  lang: Lang;
+  name: string;
+  mac: string;
+  setup: boolean;
+  rows: Row[] | null;
+  busy: boolean;
+  notice: Notice | null;
+  asking: Row | null;
+  joined: string | null;
+}
+
+class Unavailable extends Error {}
+
+class HttpError extends Error {
+  // `declare`: a class field would pull in a helper chunk shared with the console entry.
+  declare status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/// A scan takes the radio off the air, so a poll can fail at the network layer, not only with 503.
+const transient = (reason: unknown) =>
+  reason instanceof Unavailable || !(reason instanceof HttpError) || reason.status >= 500;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const describe = (reason: unknown) => (reason instanceof Error ? reason.message : String(reason));
+
+function getDeviceKey(): string | null {
+  return localStorage.getItem(KEY_STORAGE);
+}
+
+function setDeviceKey(key: string | null) {
+  if (key) {
+    localStorage.setItem(KEY_STORAGE, key);
+  } else {
+    localStorage.removeItem(KEY_STORAGE);
+  }
+}
+
+async function call(path: string, init: RequestInit = {}, auth = true): Promise<Response> {
+  const headers = new Headers(init.headers);
+  const key = getDeviceKey();
+  if (auth && key) {
+    headers.set('X-Device-Key', key);
+  }
+  const response = await fetch(path, { ...init, headers, cache: 'no-store' });
+  if (response.status === 503) {
+    throw new Unavailable('not ready');
+  }
+  if (!response.ok) {
+    throw new HttpError(response.status, `${response.status} ${await response.text()}`.trim());
+  }
+  return response;
+}
+
+async function hello(): Promise<Hello> {
+  return (await (await call('/api/v1/hello', {}, false)).json()) as Hello;
+}
+
+async function openSession(): Promise<string> {
+  const body = (await (await call('/api/v1/session', { method: 'POST' }, false)).json()) as {
+    key: string;
+  };
+  return body.key;
+}
+
+async function fetchScan(): Promise<Row[]> {
+  return (await (await call('/api/v1/scan')).json()) as Row[];
+}
+
+async function sendAction(action: object): Promise<void> {
+  await call('/api/v1/action', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(action),
+  });
+}
+
+function storedLanguage(): Lang {
+  const stored = localStorage.getItem(LANG_STORAGE);
+  if (stored === 'en' || stored === 'zh') {
+    return stored;
+  }
+  return navigator.language.toLowerCase().startsWith('zh') ? 'zh' : 'en';
+}
+
+const word = (view: View, key: keyof Words) => WORDS[view.lang][key];
+
+function fill(template: string, key: string, value: string): string {
+  return template.replace(`{${key}}`, value);
+}
+
+function element<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  text?: string,
+  className?: string,
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (text !== undefined) {
+    node.textContent = text;
+  }
+  if (className) {
+    node.className = className;
+  }
+  return node;
+}
+
+function render(view: View) {
+  const root = document.getElementById('root');
+  if (!root) {
+    return;
+  }
+  document.documentElement.lang = view.lang === 'zh' ? 'zh-Hans' : 'en';
+  document.title = view.name ? `${view.name} · ${word(view, 'setup')}` : 'vanling';
+
+  const header = element('header');
+  const titles = element('div');
+  titles.append(
+    element('h1', word(view, 'setup')),
+    element('p', [view.name, view.mac].filter(Boolean).join(' · '), 'sub'),
+  );
+  const language = element('button', view.lang === 'zh' ? 'EN' : '中文', 'ghost');
+  language.type = 'button';
+  language.addEventListener('click', () => {
+    view.lang = view.lang === 'zh' ? 'en' : 'zh';
+    localStorage.setItem(LANG_STORAGE, view.lang);
+    render(view);
+  });
+  header.append(titles, language);
+
+  const body: HTMLElement[] = [header, element('p', word(view, 'intro'), 'intro')];
+  if (view.notice) {
+    body.push(element('p', view.notice.text, `notice ${view.notice.kind}`));
+  }
+  if (view.rows === null && view.busy) {
+    body.push(element('p', word(view, 'scanning'), 'intro'));
+  }
+  if (view.rows?.length === 0) {
+    body.push(element('p', word(view, 'empty'), 'intro'));
+  }
+  if (view.rows && view.rows.length > 0) {
+    const list = element('ul');
+    for (const row of view.rows) {
+      list.append(networkRow(view, row));
+      if (view.asking === row) {
+        list.append(passwordRow(view, row));
+      }
+    }
+    body.push(list);
+  }
+  if (!view.joined) {
+    const rescan = element('button', word(view, 'rescan'), 'action');
+    rescan.type = 'button';
+    rescan.disabled = view.busy;
+    rescan.addEventListener('click', () => void scanNow(view));
+    body.push(rescan);
+  }
+  root.replaceChildren(...body);
+}
+
+function networkRow(view: View, row: Row): HTMLElement {
+  const item = element('li');
+  const button = element('button', undefined, 'row');
+  button.type = 'button';
+  button.disabled = view.busy || view.joined !== null;
+  const ssid = element('span', row.ssid, 'ssid');
+  button.append(ssid);
+  if (row.saved) {
+    button.append(element('span', word(view, 'saved'), 'tag'));
+  }
+  const security = row.secured ? word(view, 'secured') : word(view, 'open');
+  button.append(element('span', `${security} · ${row.rssi} dBm`, 'meta'));
+  button.addEventListener('click', () => {
+    if (row.secured) {
+      view.asking = row;
+      render(view);
+      return;
+    }
+    void join(view, row, '');
+  });
+  item.append(button);
+  return item;
+}
+
+function passwordRow(view: View, row: Row): HTMLElement {
+  const item = element('li', undefined, 'ask');
+  const form = element('form');
+  const input = element('input');
+  input.type = 'password';
+  input.placeholder = word(view, 'passwordHint');
+  input.autocomplete = 'off';
+  input.autocapitalize = 'off';
+  const submit = element('button', word(view, 'join'), 'action');
+  submit.type = 'submit';
+  const cancel = element('button', word(view, 'cancel'), 'ghost');
+  cancel.type = 'button';
+  cancel.addEventListener('click', () => {
+    view.asking = null;
+    render(view);
+  });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void join(view, row, input.value);
+  });
+  form.append(input, submit, cancel);
+  item.append(form);
+  queueMicrotask(() => input.focus());
+  return item;
+}
+
+async function loadScan(view: View) {
+  try {
+    view.rows = await fetchScan();
+  } catch (reason) {
+    view.notice = { kind: 'error', text: fill(word(view, 'failed'), 'message', describe(reason)) };
+  }
+  view.busy = false;
+  render(view);
+}
+
+async function scanNow(view: View) {
+  view.busy = true;
+  view.notice = null;
+  render(view);
+  try {
+    await askRescan();
+    for (let attempt = 0; attempt < SCAN_ATTEMPTS; attempt += 1) {
+      await sleep(SCAN_INTERVAL);
+      try {
+        view.rows = await fetchScan();
+        view.busy = false;
+        render(view);
+        return;
+      } catch (reason) {
+        if (!transient(reason)) {
+          throw reason;
+        }
+      }
+    }
+  } catch (reason) {
+    view.notice = { kind: 'error', text: fill(word(view, 'failed'), 'message', describe(reason)) };
+    view.busy = false;
+    render(view);
+    return;
+  }
+  view.notice = { kind: 'error', text: word(view, 'timeout') };
+  view.busy = false;
+  render(view);
+}
+
+async function askRescan() {
+  let last: unknown = new Unavailable('not ready');
+  for (let attempt = 0; attempt < RESCAN_ATTEMPTS; attempt += 1) {
+    try {
+      await sendAction({ op: 'network', action: 'rescan' });
+      return;
+    } catch (reason) {
+      last = reason;
+      if (!transient(reason)) {
+        throw reason;
+      }
+      await sleep(SCAN_INTERVAL);
+    }
+  }
+  throw last;
+}
+
+async function join(view: View, row: Row, password: string) {
+  view.asking = null;
+  view.busy = true;
+  view.notice = { kind: 'info', text: fill(word(view, 'joining'), 'ssid', row.ssid) };
+  render(view);
+  try {
+    await sendAction({ op: 'network', action: 'join', ssid: row.ssid, password });
+    view.joined = row.ssid;
+    view.notice = { kind: 'info', text: fill(word(view, 'joined'), 'ssid', row.ssid) };
+  } catch (reason) {
+    view.notice = { kind: 'error', text: fill(word(view, 'failed'), 'message', describe(reason)) };
+  }
+  view.busy = false;
+  render(view);
+}
+
+async function main() {
+  const view: View = {
+    lang: storedLanguage(),
+    name: '',
+    mac: '',
+    setup: true,
+    rows: null,
+    busy: true,
+    notice: null,
+    asking: null,
+    joined: null,
+  };
+  render(view);
+  try {
+    const info = await hello();
+    view.name = info.name;
+    view.mac = info.mac;
+    view.setup = info.setup;
+  } catch {
+    // A device that already left setup still answers the session below, not this page.
+  }
+  if (!view.setup) {
+    view.notice = { kind: 'error', text: word(view, 'left') };
+    view.busy = false;
+    render(view);
+    return;
+  }
+  try {
+    setDeviceKey(await openSession());
+  } catch (reason) {
+    view.notice = { kind: 'error', text: fill(word(view, 'failed'), 'message', describe(reason)) };
+    view.busy = false;
+    render(view);
+    return;
+  }
+  await loadScan(view);
+}
+
+void main();

@@ -2,8 +2,8 @@
 title = "Architecture"
 weight = 10
 [extra]
-source_file_hash = "4eb93bac221be62e3a20c65934252f462bce4543"
-translated_at = "2026-12-08T15:19:35Z"
+source_file_hash = "6962db9a59ce91e668a98642d78655d1181bc9b6"
+translated_at = "2026-12-10T19:58:00Z"
 +++
 
 # Architecture
@@ -113,8 +113,10 @@ A page is where the device is, not a picture on a screen: `Route.needs` asks onl
 | `runtime/workers/{mod,inbox,input,playback,network,http,http_lane}.rs` | the whole coordinator ↔ worker vocabulary; `http_lane` is the request loop the `wifi`/test build compiles; `mod.rs` holds only the re-exports, and every handle's one home is `Runtime` in `runtime/mod.rs`; the network command vocabulary lives in `shared/model/network.rs` |
 | `runtime/feature/{mod,input}.rs` | the feature workers; `mod.rs` is the one `wifi` gate. Input worker: polling and demand scheduling; the board installs `PassThrough` and reports contacts, while `TouchGestures` from `shared/ui/interaction/recognize.rs` is boxed once by the worker and folds them into Tap/Drag/Swipe |
 | `runtime/feature/playback/{mod,sounds/}` | playback worker and sound catalogue; state→command lives in `coordinator/systems/playback.rs` |
-| `runtime/feature/network/{mod,link,setup,provision,scan,store,watch,http}.rs` | `#[cfg(feature = "wifi")]`: the network worker — stack, link, panel-side setup, AP services, scan, credentials |
-| `assets/` | the setup side's own bytes: the `vanling-` AP prefix and the setup portal HTML/SVG (the protocol stays in `core`) |
+| `runtime/feature/network/{mod,link,setup,provision,scan,store,watch,http,web}.rs` | `#[cfg(feature = "wifi")]`: the network worker — stack, link, panel-side setup, AP services, scan, credentials; `web.rs` is the page server both hosts share (`serve<const N>`, 6 sockets on the AP and 3 on a station), and `http.rs` is the outbound client |
+| `web/` | the device page's routes: SPA files and fallback, `/api/v1/*`, the legacy setup routes; an action is only translated into a `BusinessIntent`/`NetworkCommand`, never written into state here |
+| `assets/` | the setup side's own bytes: the `vanling-` AP prefix; the SPA lives in `apps/iot-ui/dist` and is embedded by `build.rs` (the protocol stays in `core`) |
+| `../iot-ui/` | the device SPA (React + Mantine, its own moon project): Chinese and English bundled, hash routing, polls `/api/v1/state`; only the firmware build reads `dist/`, it is not published on its own |
 | `bench/{probe,replay}/`, `bin/` | bench-only drivers and entries: `probe/` is reached only by `bin/*-probe.rs`; `replay/` is the panel replay and the tap script that types text into the key grid (`point.rs` holds only the landing coordinates), reached only by `main.rs` through `bench::run` under the `panel-bench` feature, and compiled by the host tests. The product entry and the frame loop do not know `bench`; the `IOT_PANEL_BENCH` flag and the build-credential choice live in `state::env` |
 
 The directions are held by a few honest rules in `iot-tool/tests/module_boundaries.rs` (the
@@ -220,7 +222,18 @@ Three ways to put the interface somewhere else, told apart by **who computes the
 
 Shipping `FrameSnapshot` is remote display, not a WebUI. `PageDescriptor` (ground, camera frames, repaint pacing) and `PageSnapshot` (a password draft being typed, say) are device-internal; no remote form should see them.
 
-A WebUI's transport is an adapter: define the semantic API (resources and actions) once, then climb the cost ladder REST + JSON → long polling → SSE → WebSocket → BLE / NFC → ESP-NOW → MQTT, taking the first rung that meets the need. The device's existing HTTP server (`core/src/provision/`; keep-alive is implemented, bodies are fixed-length static text) already carries REST + JSON, and long polling needs no protocol work; SSE needs chunked bodies first. WebSocket is worth it only for bidirectional low latency (remote control), and its handshake plus one resident socket per client both count against stack and image size. BLE / NFC are provisioning and pairing channels (browser-side only in Chromium), ESP-NOW is a device-to-device link a browser never reaches, and MQTT suits upstream telemetry. A LAN WebUI also needs a token (the roadmap's `device_key`); the open setup AP is a provisioning design, not UI authorisation.
+A WebUI's transport is an adapter: define the semantic API (resources and actions) once, then climb the cost ladder REST + JSON → long polling → SSE → WebSocket → BLE / NFC → ESP-NOW → MQTT, taking the first rung that meets the need. The device sits on the first rung: the browser polls `GET /api/v1/state` every 1.2 s and sends actions with `POST /api/v1/action`. SSE needs chunked bodies first; WebSocket is worth it only for bidirectional low latency (remote control), and its handshake plus one resident socket per client both count against stack and image size. BLE / NFC are provisioning and pairing channels (browser-side only in Chromium), ESP-NOW is a device-to-device link a browser never reaches, and MQTT suits upstream telemetry.
+
+The implementation has four parts:
+
+- **`core::web`** is the transport: `http` (request/response, `Accept-Encoding`, constant-time key comparison in `key.rs`), `wire` (bounded sinks), `json` (hand-written serialisation and a minimal object parser) and `asset` (path lookup, gzip choice, `406`). `provision` keeps only DNS, scan and the MAC text, and re-exports these words.
+- **`app::web::route`** decides what a request is: `/` and unknown paths fall back to the SPA entry (hash routing), `/assets/*` looks up the resource table, `/api/v1/*` is the API, and `/favicon.ico` answers `204`; a build without the SPA (`WEB = None`) answers `503` on page paths, while a product build (`IOT_WEB_REQUIRED=1`) fails to compile when `dist/` is missing.
+- **`runtime/feature/network/web.rs`** is the one serve loop: the AP and a station differ only in socket count and `setup`; the station's serve future lives inside `link::hold` and is `Box::pin`-ed onto the heap.
+- **`shared/snapshot/web.rs`** folds page, link, lights, backlight, audio and playback into `WebState`, and `WebSystem` publishes it only on change; each request serialises into a 1024 B scratch, and a document that does not fit answers `503` rather than truncating.
+
+The device key is eight base32 characters from the hardware RNG every boot, RAM only (it dies with the power), printed on the serial line as `[WEB] device key …`. On the setup AP `POST /api/v1/session` hands it out without a key, while every LAN `/api` route except `hello` requires `X-Device-Key`; static files are never checked. The open setup AP is a provisioning design, not UI authorisation.
+
+`IOT_WEB_ENCODING` chooses which static copy the firmware carries: `gzip` (the default, one compressed copy), `both` (for comparison) or `none`. With only gzip, a client that does not send `Accept-Encoding: gzip` gets `406` instead of an unusable page.
 
 ## Composition (three orthogonal axes)
 

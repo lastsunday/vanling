@@ -16,6 +16,7 @@ pub mod http;
 pub mod light;
 pub mod nav;
 pub mod network;
+pub mod server;
 pub mod settings;
 pub mod speaker;
 
@@ -73,6 +74,7 @@ use self::http::HttpService;
 use self::light::LightService;
 use self::nav::NavService;
 use self::network::NetworkService;
+use self::server::ServerService;
 use self::settings::SettingsService;
 use self::speaker::SpeakerService;
 
@@ -101,6 +103,7 @@ pub struct Services {
     speaker: SpeakerService,
     network: NetworkService,
     http: HttpService,
+    server: ServerService,
     headless: HeadlessService,
     pages: localpage::Pages,
 }
@@ -109,9 +112,7 @@ impl Services {
     /// Whether this build has page views and their input path.
     pub const PAGES: bool = cfg!(feature = "localpage");
 
-    /// Who answers which group. One arm per owner, exhaustive like `descriptor`: a new group
-    /// does not compile until it has one. `Link` and `Network` are two directions of one
-    /// domain, so one page owns both.
+    /// One arm per owner, exhaustive like `descriptor`; `Link` and `Network` are one domain.
     pub fn apply(
         &mut self,
         intent: &BusinessIntent,
@@ -124,6 +125,7 @@ impl Services {
                 self.network.apply(intent, state)
             }
             BusinessIntent::Http(_) => self.http.apply(intent, state),
+            BusinessIntent::Web(_) => self.server.apply(intent, state),
             BusinessIntent::Audio(_) => self.audio.apply(intent, state),
             BusinessIntent::Playback(_) => self.speaker.apply(intent, state),
             BusinessIntent::Menu(MenuIntent::Choose { page }) => self.nav.apply(

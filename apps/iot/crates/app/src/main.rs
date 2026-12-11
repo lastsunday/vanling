@@ -20,19 +20,28 @@ use iot_app::runtime::feature::network::NetCtx;
 use iot_app::{Feed, Wifi, Wiring};
 use iot_core::drivers::board::{HasSurface, HasWifi};
 use iot_core::drivers::surface::SurfaceRole;
+use iot_core::web::DeviceKey;
 
 type Board = iot_bsp_esp::Board<'static>;
 
-/// The driver half's pickup slot: core 1 is already running when the coordinator builds the
-/// bundle, so the two sides meet here rather than at a call.
+/// Core 1 is already running when the coordinator builds the bundle, so the halves meet here.
 #[cfg(feature = "esp32s3")]
 static IO_QUEUE: IoQueue = IoQueue::new();
 
-/// The one place every cross-tier handle is built. Nothing below reaches it by name.
+/// Built once; nothing below reaches it by name.
 static RUNTIME: Runtime = Runtime::new();
 
 #[global_allocator]
 static HEAP: embedded_alloc::LlffHeap = embedded_alloc::LlffHeap::empty();
+
+/// Five RNG bytes, eight characters; never written to flash, so a leaked key dies with the
+/// power.
+fn new_device_key() -> DeviceKey {
+    let rng = esp_hal::rng::Rng::new();
+    let [first, second, third, fourth] = rng.random().to_le_bytes();
+    let fifth = rng.random().to_le_bytes()[0];
+    DeviceKey::from_bytes([first, second, third, fourth, fifth])
+}
 
 #[cfg(feature = "esp32s3")]
 fn second_core_peak() -> Option<(usize, usize)> {
@@ -58,8 +67,8 @@ async fn boot_board() -> (Board, Feed, IoPlacement) {
 
     let boot = iot_chip_esp::note_boot();
     if boot.is_safe() {
-        // Safe mode has no board: the station and one read-only page are the whole surface. The
-        // general heap may be unavailable, so park here instead of resetting into it again.
+        // Safe mode has no board. The general heap may be unavailable, so park here instead
+        // of resetting into it again.
         iot_chip_esp::enter_safe_mode();
         iot_chip_esp::init_radio_heap();
         match iot_chip_esp::try_init_heap(&HEAP, iot_chip_esp::PRODUCT_HEAP_BYTES) {
@@ -93,16 +102,15 @@ async fn boot_board() -> (Board, Feed, IoPlacement) {
         .await
     }
 
-    // Armed before the first driver timeout and before board bring-up: a hang from here on is a
-    // reset, and enough resets in a row enter safe mode instead of looping forever.
+    // Armed before the first driver timeout and board bring-up: a hang from here on is a
+    // reset, and enough resets enter safe mode instead of looping forever.
     iot_chip_esp::arm_boot_watchdog();
 
     iot_chip_esp::init_radio_heap();
     iot_chip_esp::init_heap(&HEAP, iot_chip_esp::PRODUCT_HEAP_BYTES);
     log::info!("[IOT] boot complete");
 
-    // Bound before the call rather than matched at `start_executors`: the arm form measured
-    // 1,860 B more text on the S3 for the same behaviour.
+    // Bound before the call: the arm form measured 1,860 B more text on the S3.
     let startup = match Board::new(peripherals) {
         Ok(startup) => startup,
         Err(error) => {
@@ -114,7 +122,6 @@ async fn boot_board() -> (Board, Feed, IoPlacement) {
     start_executors(startup)
 }
 
-/// What the board took off itself, and where the driver half runs.
 fn build_wiring(
     board: &mut Board,
     spawner: Spawner,
@@ -126,9 +133,14 @@ fn build_wiring(
         .iter()
         .any(|wired| wired.role() == SurfaceRole::Screen);
 
-    // The board owns the station and the store, so the worker that uses them is built here; the
-    // library's frame loop never learns what the radio is.
-    let wifi = match board.take_wifi() {
+    // The board owns the station and the store, so the worker is built here; the library's
+    // frame loop never learns what the radio is.
+    let station = board.take_wifi();
+    let key = station.as_ref().map(|_| new_device_key());
+    if let Some(key) = key {
+        log::info!("[WEB] device key {key}");
+    }
+    let wifi = match station {
         Some(station) => Wifi::Worker(iot_app::runtime::feature::network::worker(
             station,
             board.take_credentials(),
@@ -139,6 +151,8 @@ fn build_wiring(
                 network: &RUNTIME.network,
                 readiness: &RUNTIME.readiness,
                 heap_free: iot_chip_esp::heap_free,
+                key: key.expect("a taken station comes with a key"),
+                web: &RUNTIME.web,
             },
         )),
         None => {
@@ -156,6 +170,7 @@ fn build_wiring(
         io,
         spawner,
         second_core_peak,
+        key,
     }
 }
 
@@ -164,8 +179,8 @@ fn start_executors(startup: iot_bsp_esp::Startup<'static>) -> (Board, Feed, IoPl
     let (board, timer, tick, feed, panel) = startup;
     iot_chip_esp::start_rtos(timer.timer0, tick);
     let feed = iot_chip_esp::start_feed_executor(feed);
-    // The driver half follows the second core when there is one. Without a panel the board hands
-    // out no way to start it, so nothing waits for a pickup that never comes.
+    // Without a panel the board hands out no way to start the second core, so nothing waits
+    // for a pickup that never comes.
     let mut placement = iot_app::IoPlacement::Inline;
     if let Some(panel) = panel {
         iot_chip_esp::start_panel_core(panel.cpu_control, panel.intr, move |spawner| {

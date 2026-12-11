@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#101113" />
+    <title>vanling</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f6f7f9;
+        --fg: #16181d;
+        --muted: #6b7280;
+        --line: #d6dae1;
+        --accent: #0b7285;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #101113;
+          --fg: #e9ecef;
+          --muted: #98a2b3;
+          --line: #2c3036;
+          --accent: #38bdf8;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+      }
+      main {
+        max-width: 560px;
+        margin: 0 auto;
+        padding: 16px 16px 48px;
+      }
+      header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      h1 {
+        margin: 0 0 2px;
+        font-size: 20px;
+      }
+      .sub {
+        margin: 0;
+        color: var(--muted);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+      .intro {
+        margin: 14px 0;
+        color: var(--muted);
+        font-size: 13px;
+      }
+      .notice {
+        margin: 12px 0;
+        padding: 10px 12px;
+        border-radius: 10px;
+        font-size: 13px;
+        background: #0b72851f;
+        color: var(--accent);
+      }
+      .notice.error {
+        background: #e031311f;
+        color: #e03131;
+      }
+      ul {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        margin: 12px 0;
+        padding: 0;
+        list-style: none;
+      }
+      .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
+        padding: 10px 12px;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        text-align: left;
+      }
+      .row:disabled {
+        opacity: 0.55;
+      }
+      .ssid {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .tag,
+      .meta {
+        color: var(--muted);
+        font-size: 12px;
+        white-space: nowrap;
+      }
+      .ask form {
+        display: flex;
+        gap: 8px;
+        padding: 2px;
+      }
+      input {
+        flex: 1;
+        min-width: 0;
+        padding: 8px 10px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+      }
+      button.action {
+        padding: 8px 14px;
+        border: 1px solid transparent;
+        border-radius: 8px;
+        background: var(--accent);
+        color: #fff;
+        font: inherit;
+      }
+      button.ghost {
+        padding: 4px 10px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        font-size: 13px;
+      }
+      button:disabled {
+        opacity: 0.55;
+      }
+    </style>
+  </head>
+  <body>
+    <main id="root"></main>
+    <script type="module" src="/src/setup/main.ts"></script>
+  </body>
+</html>

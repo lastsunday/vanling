@@ -176,6 +176,7 @@ IOT_PORT=/dev/cu.usbmodem1422301 moon run iot:flash-probe-wifi-s3
 | [输入与触摸实现记录](@/records/iot/input.md) | 页面循环、四路轮询、触摸坐标变换、指针与滚动 |
 | [滚动条三态、淡出与越界缩短记录](@/records/iot/scroll-bar.md) | 三态、600 ms 保持 + 300 ms 淡出、越界缩短、Scroll 演示页 |
 | [HTTP 客户端与 HTTP 测试页记录](@/records/iot/http.md) | 词汇在 core、定长 URL、4 路并行与 socket 预算、标题行徽标 |
+| [设备网页实现记录](@/records/iot/webui.md) | SPA 构建与 gzip 体积、动态 key、AP/STA 服务、静态栈与路由表 |
 | [回声消除实现记录](@/records/iot/aec.md) | 验收基准、延迟搜索、CPU 预算、被否方案 |
 | [运行期改 CPU 频率记录](@/records/iot/clock.md) | 越界写寄存器、切频代价、表跟着芯片走 |
 | [高级组件与 Feed](@/records/iot/widgets.md) | 组件/页面分层、`LocalPage`、手势与滚动、被否抽象 |

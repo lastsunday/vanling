@@ -51,6 +51,18 @@ pub fn scan_pause_after(mode: NetworkMode, empty_rounds: u8, idle_rounds: u8) ->
     })
 }
 
+/// Whether entering `mode` scans before it waits. The access point does not: that scan takes the
+/// radio off the air while the phone is still joining, so setup scans once before it comes up.
+pub const fn scans_on_entry(mode: NetworkMode) -> bool {
+    !matches!(
+        mode,
+        NetworkMode::Setup {
+            host: SetupHost::AccessPoint,
+            ..
+        }
+    )
+}
+
 /// Whether the setup access point starts under a passphrase. A board with a page can show the
 /// generated passphrase, so every entry into setup is secured; a board with no page has no way to
 /// show it and stays open, which is the only way a radio-only build can be provisioned.
@@ -858,8 +870,10 @@ pub trait Station {
 
     fn begin_setup(&mut self, ssid: &Ssid, secured: bool) -> Result<Self::Device, NetworkError>;
 
-    /// Changes the access point's security without taking it down: the interface the stack
-    /// already holds stays valid, so a phone only re-associates with the same network.
+    /// Changes the access point's security without taking it down, so the interface the stack
+    /// holds stays valid. The panel's toggle does not use it: the driver restarts the softap in
+    /// place, and `[实测]` the phone then read as connected while no request reached the stack
+    /// (`@/records/iot/wifi.md`).
     fn retune_setup(&mut self, ssid: &Ssid, secured: bool) -> Result<(), NetworkError>;
 
     fn end_setup(&mut self) -> Result<(), NetworkError>;
@@ -1219,6 +1233,28 @@ mod tests {
                 None,
                 "{empty} empty, {idle} idle rounds"
             );
+        }
+    }
+
+    #[test]
+    fn the_access_point_waits_for_the_page_before_its_first_scan() {
+        assert!(!scans_on_entry(NetworkMode::Setup {
+            host: SetupHost::AccessPoint,
+            cancellable: false,
+        }));
+    }
+
+    #[test]
+    fn every_other_face_scans_on_entry() {
+        for mode in [
+            NetworkMode::Link,
+            NetworkMode::Browsing,
+            NetworkMode::Setup {
+                host: SetupHost::Panel,
+                cancellable: true,
+            },
+        ] {
+            assert!(scans_on_entry(mode));
         }
     }
 

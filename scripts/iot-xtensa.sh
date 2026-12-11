@@ -74,7 +74,7 @@ run_native() {
 # is only seen if the compiler runs with it. Listed by name because forwarding the whole
 # environment would forward whatever the host happens to export, and a stray one would
 # silently become a build input.
-FORWARDED_ENV=(IOT_BOOT_PAGE IOT_DEMAND IOT_LANG IOT_THEME IOT_LOG_LEVEL IOT_PANEL_BENCH IOT_WIFI_SSID IOT_WIFI_PSK IOT_HTTP_URL)
+FORWARDED_ENV=(IOT_BOOT_PAGE IOT_DEMAND IOT_LANG IOT_THEME IOT_LOG_LEVEL IOT_PANEL_BENCH IOT_WIFI_SSID IOT_WIFI_PSK IOT_HTTP_URL IOT_WEB_ENCODING IOT_WEB_REQUIRED)
 
 # This part's data cache, halved, and the reason it lives here rather than in
 # `apps/iot/.cargo/config.toml` next to the other esp-hal settings.
@@ -145,6 +145,7 @@ run_docker() {
   set +e
   docker run --rm \
     -v "$PROJECT:/project" \
+    -v "$ROOT/apps/iot-ui/dist:/iot-ui/dist:ro" \
     -v "$HOME/.cargo/registry:/home/esp/.cargo/registry" \
     -w /project \
     $(docker_env_args "$@") \
@@ -167,6 +168,7 @@ run_docker() {
   echo "[iot-xtensa] offline cache incomplete; bootstrapping once online (subsequent builds stay offline)" >&2
   docker run --rm \
     -v "$PROJECT:/project" \
+    -v "$ROOT/apps/iot-ui/dist:/iot-ui/dist:ro" \
     -v "$HOME/.cargo/registry:/home/esp/.cargo/registry" \
     -w /project \
     $(docker_env_args "$@") \

@@ -25,7 +25,6 @@ pub(super) fn status_lights(state: &DeviceState) -> [LightState; MAX_LIGHTS] {
     lights
 }
 
-/// Appearance of the light under `state`, without time information.
 pub fn light_appearance(state: LightState) -> LightAppearance {
     match state {
         LightState::Off => LightAppearance::Off,
@@ -128,6 +127,7 @@ pub(super) fn frame_snapshot(
         mac: state.network.mac,
         aps: state.network.aps,
         http: state.http,
+        server: state.server,
         pages,
         motion: state.motion.sample,
         motion_counts: state.motion.counts,
@@ -235,6 +235,7 @@ mod tests {
                 playback: _,
                 network: _,
                 http: _,
+                server: _,
                 touch: _,
                 dropped_intents: _,
                 lang: _,

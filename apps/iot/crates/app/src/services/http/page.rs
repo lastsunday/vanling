@@ -7,25 +7,24 @@ mod tests;
 use iot_core::drivers::http::{HttpError, URL_BYTES, Url};
 use iot_core::ui::panel::{GLYPH, LINE, TOUCH_MIN};
 use iot_core::ui::text::{fit, write_u16};
-use iot_core::ui::{Canvas, Children, Color, Either, Rect, Row, Screen, Style};
+use iot_core::ui::{Canvas, Children, Color, Either, Rect, Row, Style};
 
-use crate::services::network::view::text::{
-    HTTP_BYTES, format_batch, format_http, format_http_row,
-};
+use super::env::http_url;
+use crate::services::{LocalPage, ScrollPage, Service};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, HttpIntent};
 use crate::shared::model::{DeviceState, FetchReport, GATEWAY_ROW, HTTP_CANDIDATES, HttpState};
-use crate::shared::page::{Body, CONTENT_W, Scroller, Title};
+use crate::shared::page::{self, Body, CONTENT_W, Scroller, Title};
 use crate::shared::snapshot::{FrameSnapshot, HttpSnapshot, PageContext, PageSnapshot};
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::tag::Tag;
 use crate::shared::ui::foundation::theme::{ButtonKind, Theme};
 use crate::shared::ui::interaction::controller::Controller;
+use crate::shared::ui::widgets::http_report::{
+    HTTP_BYTES, format_batch, format_http, format_http_row,
+};
 use crate::shared::ui::widgets::keyboard::{self, Field};
 use crate::shared::ui::widgets::{Button, Combobox, Paint, TextField, spinner};
-use crate::state::env::http_url;
-
-use crate::services::{LocalPage, ScrollPage, Service};
 
 pub type HttpPage = ScrollPage<HttpBody, 1>;
 
@@ -298,6 +297,7 @@ impl LocalPage for HttpBody {
         let del_state = State::NONE.then(State::DISABLED, running || !del_ready);
         let frame = w.spinner;
         let invalid = w.invalid;
+        let theme = page::theme(snapshot);
         Body(Either::new(
             !w.focused,
             (
@@ -340,14 +340,14 @@ impl LocalPage for HttpBody {
                             .width(CONTENT_W),
                         Paint::new(
                             Style::new().width(CONTENT_W).height(LINE as i16),
-                            move |canvas, rect, screen| {
-                                draw_result(canvas, rect, screen, http, frame, invalid, lang);
+                            move |canvas, rect, _screen| {
+                                draw_result(canvas, rect, theme, http, frame, invalid, lang);
                             },
                         ),
                         Paint::new(
                             Style::new().width(CONTENT_W).height(TABLE_H),
-                            move |canvas, rect, screen| {
-                                draw_table(canvas, rect, screen, http, frame);
+                            move |canvas, rect, _screen| {
+                                draw_table(canvas, rect, theme, http, frame);
                             },
                         ),
                     ),
@@ -370,13 +370,12 @@ impl LocalPage for HttpBody {
 fn draw_result(
     canvas: &mut Canvas<'_>,
     rect: Rect,
-    screen: Screen,
+    theme: Theme,
     http: HttpState,
     frame: u8,
     invalid: bool,
     lang: Lang,
 ) {
-    let theme = Theme::of(screen.theme);
     let x = rect.x.max(0) as usize;
     let y = rect.y.max(0) as usize;
     let mut text = [0u8; HTTP_BYTES];
@@ -403,7 +402,7 @@ fn draw_result(
         }));
         canvas.draw_text(format_batch(tally.answered, tally.total, &mut text), x, y);
     } else if let Some(answer) = http.last {
-        canvas.set_color(Some(report_color(answer.outcome, theme)));
+        canvas.set_color(Some(report_color(answer.outcome, &theme)));
         canvas.draw_text(
             format_http(answer.outcome, Some(answer.ms), &mut text),
             x,
@@ -413,8 +412,7 @@ fn draw_result(
     canvas.set_color(None);
 }
 
-fn draw_table(canvas: &mut Canvas<'_>, rect: Rect, screen: Screen, http: HttpState, frame: u8) {
-    let theme = Theme::of(screen.theme);
+fn draw_table(canvas: &mut Canvas<'_>, rect: Rect, theme: Theme, http: HttpState, frame: u8) {
     let x = rect.x.max(0) as usize;
     let top = rect.y.max(0) as usize;
     let right = (x + CONTENT_W as usize) as isize;
@@ -444,7 +442,7 @@ fn draw_table(canvas: &mut Canvas<'_>, rect: Rect, screen: Screen, http: HttpSta
             color = theme.accent;
         } else if let Some(answer) = http.results[row] {
             status = format_http_row(answer.outcome, Some(answer.ms), &mut status_buf);
-            color = report_color(answer.outcome, theme);
+            color = report_color(answer.outcome, &theme);
         } else {
             status = b"-";
             color = theme.muted;

@@ -186,6 +186,29 @@ IOT_BOOT_PAGE=network bash ../../scripts/iot-xtensa.sh build --release \
 
 > `[实测]` `option_env!` 确实被 cargo 指纹跟踪：同一份源码只改 `IOT_BOOT_PAGE` 就会重编，两个产物字节不同。因此上面的问题只是共享路径，不是缓存键 —— 不需要 `touch` 源文件。
 
+## 设备网页
+
+固件里带一份静态 SPA（源码在 `apps/iot-ui/`，`dist/` 在构建时编进镜像）。访问分两种：
+
+- **局域网**：设备连上网络后，服务随关联存活。串口日志 `[WIFI] Connected, address a.b.c.d` 给出地址（面板的 Network 页也显示），浏览器打开 `http://a.b.c.d/`。除 `GET /api/v1/hello` 外，所有 `/api/v1/*` 都要 `X-Device-Key`；SPA 会提示输入 key。
+- **配网热点**：S3 的产品档默认在面板里配网（`SetupHost::Panel`），要在 Network 页切到 AP 才会开热点；C6 默认就是 AP。热点地址是 `http://192.168.4.1/`，页面直接进配网向导，`POST /api/v1/session` 会免 key 发放本次启动的 key。
+
+key 每次启动重新生成，只存 RAM，断电即换；串口开机日志里有一行：
+
+```text
+[WEB] device key ABCD2345
+```
+
+丢了 key 就复位后重看这行，或从 setup AP 重新 `POST /api/v1/session`。旧的无 JS 配网页已删除，页面只由 SPA 提供；产品构建缺 `apps/iot-ui/dist` 会直接失败（`IOT_WEB_REQUIRED`），裸 `cargo check` 与 `web-sim` 仍可在无 SPA 下编译，页面路径答 `503`。
+
+不带 `Accept-Encoding: gzip` 的客户端对静态文件会得到 `406`：默认构建只放 gzip，省 flash。要同时放原始副本用于调试，构建时设 `IOT_WEB_ENCODING=both`；`none` 则只放未压缩。都在 `build.rs` 里读，属于构建期输入。
+
+不开板也能走同一套路由：`moon run iot:web-sim` 在 `127.0.0.1:8099` 起宿主服务，key 默认 `DEMO1234`（`IOT_WEB_KEY` 可改），`IOT_WEB_SETUP=1` 模拟配网热点，扫描列表是合成的。它复用固件的 `web::route` 与 `DeviceManager`，所以页面、鉴权与动作都能先在浏览器里验。
+
+改页面时另开 `moon run iot-ui:dev`（Vite，`localhost:4201`，`/api` 代理到 `web-sim`）。`apps/iot-ui/dist` 是构建产物，由根 `.gitignore` 排除；固件构建前 `iot-ui:build` 会自动生成它。
+
+无屏且没有保存过网络的板子（例如 C6）不会自己开配网热点，链路直接停在离线等待，所以页面打不开；给它编译期凭据（`IOT_WIFI_SSID` / `IOT_WIFI_PSK`），或先在带屏设备上配好网络。
+
 ## 固件构成
 
 发布产物的 `merged.bin`（`save-image --merge`）为整片 Flash 镜像：

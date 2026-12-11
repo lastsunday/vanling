@@ -1,9 +1,8 @@
-//! The slice of HTTP setup mode needs: one request read off a socket, one response written
+//! The slice of HTTP the device serves: one request read off a socket, one response written
 //! back on it.
 
 use super::wire::{Bounded, Sink, push_usize};
 
-/// How a request begins, as far as this router cares.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Method {
     Get,
@@ -11,32 +10,34 @@ pub enum Method {
     Other,
 }
 
-/// Why a buffer is not a request yet, or is not one at all.
+/// The idle timeout recycles an abandoned connection; the cap only stops a client that never
+/// stops asking from owning a socket.
+pub const KEEP_ALIVE_REQUESTS: usize = 8;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ParseError {
     Incomplete,
     Malformed,
 }
 
-/// One request, borrowed from the buffer it was read into.
+/// Zero-copy: borrowed from the buffer it was read into.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Request<'a> {
     pub method: Method,
     /// The path, without the query string and without any absolute-form prefix.
     pub path: &'a str,
-    /// The message body, exactly `Content-Length` bytes of it.
     pub body: &'a [u8],
-    /// Whether the client asked for the connection to end after this request: `Connection:
-    /// close`, which is the one header value that overrides the keep-alive this server
-    /// answers with.
+    /// `Connection: close` from the client, the one header that overrides keep-alive.
     pub close: bool,
+    pub(crate) head: &'a str,
 }
 
 impl<'a> Request<'a> {
-    /// Read a request out of `bytes`, or say why there is not one there.
     pub fn parse(bytes: &'a [u8]) -> Result<Self, ParseError> {
         let body_start = find_body_start(bytes).ok_or(ParseError::Incomplete)?;
-        let head = core::str::from_utf8(&bytes[..body_start]).map_err(|_| ParseError::Malformed)?;
+        let head = core::str::from_utf8(&bytes[..body_start])
+            .map_err(|_| ParseError::Malformed)?
+            .trim_end_matches("\r\n");
         let mut lines = head.split("\r\n");
 
         let request_line = lines.next().ok_or(ParseError::Malformed)?;
@@ -56,6 +57,32 @@ impl<'a> Request<'a> {
             path,
             body: &bytes[body_start..len],
             close: connection_close(head.split("\r\n")),
+            head,
+        })
+    }
+
+    pub fn header(&self, name: &str) -> Option<&'a str> {
+        self.head.split("\r\n").skip(1).find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.eq_ignore_ascii_case(name).then_some(value.trim())
+        })
+    }
+
+    /// False on the client's `close` and on the request that reaches the cap.
+    pub fn keep_alive(&self, served: usize) -> bool {
+        !self.close && served + 1 < KEEP_ALIVE_REQUESTS
+    }
+
+    /// `q=0` is not an offer.
+    pub fn accepts_gzip(&self) -> bool {
+        self.header("accept-encoding").is_some_and(|value| {
+            value.split(',').any(|token| {
+                let mut parts = token.trim().split(';');
+                parts
+                    .next()
+                    .is_some_and(|name| name.eq_ignore_ascii_case("gzip"))
+                    && !parts.any(|param| param.trim() == "q=0")
+            })
         })
     }
 }
@@ -130,7 +157,6 @@ fn connection_close<'a>(lines: impl Iterator<Item = &'a str>) -> bool {
     false
 }
 
-/// What the response line says.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Status {
     Ok,
@@ -138,6 +164,10 @@ pub enum Status {
     NoContent,
     Redirect,
     BadRequest,
+    Unauthorized,
+    Forbidden,
+    NotFound,
+    NotAcceptable,
     ServiceUnavailable,
 }
 
@@ -149,61 +179,65 @@ impl Status {
             Self::NoContent => "204 No Content",
             Self::Redirect => "302 Found",
             Self::BadRequest => "400 Bad Request",
+            Self::Unauthorized => "401 Unauthorized",
+            Self::Forbidden => "403 Forbidden",
+            Self::NotFound => "404 Not Found",
+            Self::NotAcceptable => "406 Not Acceptable",
             Self::ServiceUnavailable => "503 Service Unavailable",
         }
     }
 }
 
-/// How long a client may keep the answer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Cache {
     NoStore,
-    ForADay,
+    /// A file whose name carries a content hash: the same name cannot mean different bytes.
+    Immutable,
 }
 
 impl Cache {
     fn line(self) -> &'static str {
         match self {
             Self::NoStore => "no-store",
-            Self::ForADay => "public, max-age=86400",
+            Self::Immutable => "public, max-age=31536000, immutable",
         }
     }
 }
 
-/// A response body that is already somewhere.
 #[derive(Debug)]
-pub enum Body {
+pub enum Body<'a> {
     Empty,
-    Static(&'static str),
+    Static(&'static [u8]),
+    Bytes(&'a [u8]),
 }
 
-impl Body {
+impl Body<'_> {
     pub(crate) fn as_bytes(&self) -> &[u8] {
         match self {
             Self::Empty => &[],
-            Self::Static(text) => text.as_bytes(),
+            Self::Static(bytes) => bytes,
+            Self::Bytes(bytes) => bytes,
         }
     }
 }
 
-/// One response, ready to be written.
 #[derive(Debug)]
-pub struct Response {
+pub struct Response<'a> {
     pub status: Status,
-    /// The header a redirect needs, which nothing else sets.
     pub location: Option<&'static str>,
     pub content_type: &'static str,
-    /// How many bytes follow the head, which is what the head has to name.
     pub content_length: usize,
-    /// Which scan round the answer carries, for the answers that are about one. `None` keeps
-    /// the header off, so a client cannot mistake an unrelated answer for a scan snapshot.
+    /// `None` keeps the header off, so an unrelated answer cannot pass for a scan snapshot.
     pub generation: Option<u32>,
     pub cache: Cache,
-    pub body: Body,
+    /// `gzip` when the bytes behind the head are compressed.
+    pub content_encoding: Option<&'static str>,
+    pub vary_encoding: bool,
+    pub body: Body<'a>,
 }
 
-impl Response {
-    pub fn new(status: Status, content_type: &'static str, body: Body) -> Self {
+impl<'a> Response<'a> {
+    pub fn new(status: Status, content_type: &'static str, body: Body<'a>) -> Self {
         Self {
             status,
             location: None,
@@ -211,43 +245,61 @@ impl Response {
             content_length: body.as_bytes().len(),
             generation: None,
             cache: Cache::NoStore,
+            content_encoding: None,
+            vary_encoding: false,
             body,
         }
     }
 
     pub fn html(body: &'static str) -> Self {
-        Self::new(Status::Ok, "text/html; charset=utf-8", Body::Static(body))
+        Self::new(
+            Status::Ok,
+            "text/html; charset=utf-8",
+            Body::Static(body.as_bytes()),
+        )
     }
 
-    /// A file the page asked for by name, kept as long as a client is willing to.
+    /// Outside `/assets/` a name carries no content hash, so a cached copy would outlive the
+    /// firmware; `asset::respond` relaxes this for the hashed bundles.
     pub fn asset(content_type: &'static str, body: &'static str) -> Self {
-        Self {
-            cache: Cache::ForADay,
-            ..Self::new(Status::Ok, content_type, Body::Static(body))
-        }
+        Self::asset_bytes(content_type, body.as_bytes())
     }
 
-    /// A head with no body: the answer is the status itself.
+    pub fn asset_bytes(content_type: &'static str, body: &'static [u8]) -> Self {
+        Self::new(Status::Ok, content_type, Body::Static(body))
+    }
+
     pub fn no_content() -> Self {
         Self::new(Status::NoContent, "text/plain; charset=utf-8", Body::Empty)
     }
 
-    /// The request was taken, and the work it asked for runs after this answer.
+    /// Taken; the work runs after this answer.
     pub fn accepted() -> Self {
         Self::new(Status::Accepted, "text/plain; charset=utf-8", Body::Empty)
     }
 
-    /// Nothing to answer yet: the client should ask again rather than read an empty list as
-    /// the state of the room.
+    /// No survey yet: an empty list would read as an empty room.
     pub fn unavailable() -> Self {
         Self::new(
             Status::ServiceUnavailable,
             "text/plain; charset=utf-8",
-            Body::Static("no survey yet"),
+            Body::Static(b"no survey yet"),
         )
     }
 
-    /// The head of a JSON list the caller writes after it, `length` bytes of it.
+    pub fn plain(status: Status, body: &'static str) -> Self {
+        Self::new(
+            status,
+            "text/plain; charset=utf-8",
+            Body::Static(body.as_bytes()),
+        )
+    }
+
+    pub fn json(body: &'a [u8]) -> Self {
+        Self::new(Status::Ok, "application/json", Body::Bytes(body))
+    }
+
+    /// Head only; the caller writes `length` bytes of rows after it.
     pub fn json_list(length: usize) -> Self {
         Self {
             status: Status::Ok,
@@ -256,33 +308,37 @@ impl Response {
             content_length: length,
             generation: None,
             cache: Cache::NoStore,
+            content_encoding: None,
+            vary_encoding: false,
             body: Body::Empty,
         }
     }
 
     pub fn text(status: Status, body: &'static str) -> Self {
-        Self::new(status, "text/plain; charset=utf-8", Body::Static(body))
+        Self::new(
+            status,
+            "text/plain; charset=utf-8",
+            Body::Static(body.as_bytes()),
+        )
     }
 
+    /// iOS raises its captive sheet only for a redirect that carries content.
     pub fn redirect(location: &'static str) -> Self {
         Self {
-            status: Status::Redirect,
             location: Some(location),
-            content_type: "text/plain; charset=utf-8",
-            content_length: 0,
-            generation: None,
-            cache: Cache::NoStore,
-            body: Body::Empty,
+            ..Self::new(
+                Status::Redirect,
+                "text/plain; charset=utf-8",
+                Body::Static(b"Redirect to the captive portal"),
+            )
         }
     }
 
-    /// Write the head and return its length.
     pub fn write_head(&self, out: &mut [u8], close: bool) -> Option<usize> {
         let mut sink = Bounded::new(out);
         self.head(&mut sink, close).then(|| sink.written())
     }
 
-    /// The bytes that follow the head, where they already are.
     pub fn body(&self) -> &[u8] {
         self.body.as_bytes()
     }
@@ -300,6 +356,10 @@ impl Response {
             && self.generation.is_none_or(|generation| {
                 sink.write(b"\r\nX-Scan-Generation: ") && push_usize(sink, generation as usize)
             })
+            && self.content_encoding.is_none_or(|encoding| {
+                sink.write(b"\r\nContent-Encoding: ") && sink.write(encoding.as_bytes())
+            })
+            && (!self.vary_encoding || sink.write(b"\r\nVary: Accept-Encoding"))
             && (self.status != Status::ServiceUnavailable || sink.write(b"\r\nRetry-After: 1"))
             && sink.write(b"\r\nCache-Control: ")
             && sink.write(self.cache.line().as_bytes())
@@ -317,7 +377,7 @@ mod tests {
     use crate::provision::PIECE_BYTES;
     use alloc::vec::Vec;
 
-    fn composed(response: &Response) -> Vec<u8> {
+    fn composed(response: &Response<'_>) -> Vec<u8> {
         let mut head = [0u8; PIECE_BYTES];
         let len = response
             .write_head(&mut head, false)
@@ -366,6 +426,18 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_is_kept_only_under_the_request_cap() {
+        let open = Request::parse(b"GET / HTTP/1.1\r\n\r\n").expect("a request");
+        assert!(open.keep_alive(0));
+        assert!(open.keep_alive(KEEP_ALIVE_REQUESTS - 2));
+        assert!(!open.keep_alive(KEEP_ALIVE_REQUESTS - 1));
+
+        let closing =
+            Request::parse(b"GET / HTTP/1.1\r\nConnection: close\r\n\r\n").expect("a request");
+        assert!(!closing.keep_alive(0));
+    }
+
+    #[test]
     fn a_line_that_is_not_a_request_line_is_malformed() {
         assert_eq!(
             Request::parse(b"nonsense\r\n\r\n"),
@@ -401,8 +473,8 @@ mod tests {
     }
 
     #[test]
-    fn a_redirect_carries_the_location_and_no_body() {
-        let response = Response::redirect(super::super::BASE_URL);
+    fn a_redirect_carries_the_location_and_a_body() {
+        let response = Response::redirect(crate::provision::BASE_URL);
         let written = composed(&response);
         let text = core::str::from_utf8(&written).expect("ascii");
         assert!(text.starts_with("HTTP/1.1 302 Found\r\n"), "{text}");
@@ -410,8 +482,11 @@ mod tests {
             text.contains("\r\nLocation: http://192.168.4.1/\r\n"),
             "{text}"
         );
-        assert!(text.contains("\r\nContent-Length: 0\r\n"), "{text}");
-        assert!(text.ends_with("Connection: keep-alive\r\n\r\n"), "{text}");
+        assert!(text.contains("\r\nContent-Length: 30\r\n"), "{text}");
+        assert!(
+            text.ends_with("\r\n\r\nRedirect to the captive portal"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -422,9 +497,15 @@ mod tests {
 
         let icon = composed(&Response::asset("image/svg+xml", "<svg/>"));
         let icon = core::str::from_utf8(&icon).expect("ascii");
+        assert!(icon.contains("Cache-Control: no-store\r\n"), "{icon}");
+
+        let mut kept = Response::asset("text/javascript", "let a = 1;");
+        kept.cache = Cache::Immutable;
+        let kept = composed(&kept);
+        let kept = core::str::from_utf8(&kept).expect("ascii");
         assert!(
-            icon.contains("Cache-Control: public, max-age=86400\r\n"),
-            "{icon}"
+            kept.contains("Cache-Control: public, max-age=31536000, immutable\r\n"),
+            "{kept}"
         );
     }
 
@@ -476,7 +557,7 @@ mod tests {
             Response::html("<html></html>"),
             Response::text(Status::Ok, "no"),
             Response::text(Status::BadRequest, "no"),
-            Response::redirect(super::super::BASE_URL),
+            Response::redirect(crate::provision::BASE_URL),
             Response::no_content(),
             Response::accepted(),
             Response::unavailable(),
@@ -535,7 +616,7 @@ mod tests {
     fn a_head_that_does_not_fit_is_refused_rather_than_truncated() {
         let mut out = [0u8; 8];
         assert_eq!(
-            Response::redirect(super::super::BASE_URL).write_head(&mut out, false),
+            Response::redirect(crate::provision::BASE_URL).write_head(&mut out, false),
             None
         );
     }

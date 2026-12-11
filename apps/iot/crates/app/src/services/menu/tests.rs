@@ -92,6 +92,19 @@ fn every_listed_page_sits_in_exactly_one_section() {
 }
 
 #[test]
+fn the_grid_and_the_button_walk_one_order() {
+    let listed = entries().collect::<alloc::vec::Vec<_>>();
+    let walked = PageId::ALL
+        .into_iter()
+        .filter(|page| !page.is_transient() && *page != PageId::Menu)
+        .collect::<alloc::vec::Vec<_>>();
+    assert_eq!(
+        listed, walked,
+        "a tap on the button must visit pages in the order the menu shows them"
+    );
+}
+
+#[test]
 fn every_section_name_fits_the_grid() {
     let metrics = iot_core::ui::font::Metrics::at(12);
     for section in &SECTIONS {

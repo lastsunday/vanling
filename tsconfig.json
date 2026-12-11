@@ -4,10 +4,13 @@
   "files": [],
   "references": [
     {
-      "path": "./apps/server-ui-e2e"
+      "path": "./apps/iot-ui"
     },
     {
       "path": "./apps/server-ui"
+    },
+    {
+      "path": "./apps/server-ui-e2e"
     }
   ],
   "ts-node": {

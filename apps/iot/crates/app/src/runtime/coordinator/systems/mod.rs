@@ -8,6 +8,7 @@ mod network;
 mod notice;
 mod page;
 mod playback;
+mod web;
 
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
@@ -26,18 +27,17 @@ pub(crate) use self::network::NetworkSystem;
 pub(crate) use self::notice::NoticeSystem;
 pub(crate) use self::page::PageSystem;
 pub(crate) use self::playback::PlaybackSystem;
+pub(crate) use self::web::WebSystem;
 
-/// One pass takes at most [`crate::runtime::feature::input::INTENT_SLOTS`] intents and each can carry a command,
-/// so the network inbox is at least that deep: on the normal path nothing is given up.
+/// One pass can carry a command per intent, so the network inbox must be at least that deep:
+/// on the normal path nothing is given up.
 const _: () =
     assert!(crate::runtime::workers::COMMAND_SLOTS >= crate::runtime::feature::input::INTENT_SLOTS);
 
-/// The registered systems. Registration order is execution order, so the composition root
-/// decides a frame's sequence; a system's worker handle never appears here.
+/// Registration order is execution order, so the composition root decides a frame's sequence.
 pub(crate) struct Schedule<'a> {
     steps: Vec<Box<dyn System + 'a>>,
-    /// Which registered system takes which command type, keyed by the payload its `Command`
-    /// variant carries. `register` builds it, so a boundary is still one line at the root.
+    /// Keyed by the payload its `Command` variant carries; `register` builds it.
     owners: BTreeMap<TypeId, usize>,
 }
 
@@ -53,8 +53,7 @@ impl<'a> Schedule<'a> {
         self.register_boxed(Box::new(system));
     }
 
-    /// The same, for a system the caller already boxed: the bench entry builds its one extra
-    /// system outside the schedule and hands it over.
+    /// For a system the caller already boxed.
     pub(crate) fn register_boxed(&mut self, system: Box<dyn System + 'a>) {
         if let Some(kind) = system.takes() {
             let slot = self.steps.len();
@@ -66,11 +65,9 @@ impl<'a> Schedule<'a> {
         self.steps.push(system);
     }
 
-    /// Bus → state. Each intent is applied and its command delivered to the system that
-    /// declared its type, and only then is every system asked to react: two edges in one frame
-    /// (mute, then unmute) must not collapse into the last one. A leftover command means the
-    /// boundary was registered without a system that takes it. The ring's refusal count is
-    /// folded first, so the snapshot moves with the frame it belongs to.
+    /// Each intent is applied, its command delivered, and only then is every system asked to
+    /// react: two edges in one frame must not collapse into the last one. The ring's refusal
+    /// count is folded first, so the snapshot moves with the frame it belongs to.
     pub(crate) fn process_intents(
         &mut self,
         bus: &IntentBus,
@@ -87,8 +84,7 @@ impl<'a> Schedule<'a> {
         }
     }
 
-    /// A command nobody takes is logged in release too: `debug_assert` alone is compiled out
-    /// of the product build.
+    /// Logged in release too: `debug_assert` alone is compiled out of the product build.
     fn deliver(&mut self, command: &mut Option<Command>) {
         let Some(kind) = command.as_ref().map(Command::type_id) else {
             return;

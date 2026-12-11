@@ -6,8 +6,7 @@ mod keyboard;
 
 pub use self::keyboard::{CHARS, Cycling, Key, Layer, MAX_CANDIDATES, MULTITAP_WINDOW_MS};
 
-/// The clipboard's bytes: one line of the Text page, sized to keep the intent ring inside the
-/// audio capture window.
+/// One line of the Text page, sized to keep the intent ring inside the audio capture window.
 pub const CLIP_BYTES: usize = 192;
 
 use crate::shared::i18n::Lang;
@@ -17,7 +16,7 @@ use iot_core::drivers::input::{ClickPattern, GestureEvent, InputEvent, SwipeDire
 use iot_core::drivers::network::{AccessPoint, LinkStatus, Ssid};
 use iot_core::ui::{Rect, ThemeId};
 
-/// The page's question, kept with the business vocabulary because the answer is an intent.
+/// Kept here because its answer is an intent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Confirm {
     Leave,
@@ -25,7 +24,6 @@ pub enum Confirm {
 }
 
 impl Confirm {
-    /// The network this question is about: the row the page highlights behind it.
     pub fn network(&self, link: LinkStatus) -> Option<AccessPoint> {
         match self {
             Confirm::Leave => link.ap,
@@ -36,9 +34,8 @@ impl Confirm {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct InputIntent {
-    /// Wiring-order source that raised the event.
+    /// The wiring slot that raised it.
     pub source: u8,
-    /// The input signal, verbatim from the driver.
     pub event: InputEvent,
 }
 
@@ -51,7 +48,6 @@ impl InputIntent {
         }
     }
 
-    /// The finger this event carries, when it carries one.
     pub const fn id(&self) -> Option<u8> {
         match self.event {
             InputEvent::Gesture(
@@ -70,43 +66,34 @@ impl InputIntent {
 /// exhaustively, so a new variant cannot be left unanswered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BusinessIntent {
-    /// Where the device goes: the boot splash, the page cycle, the setup request.
     Navigation(NavigationIntent),
-    /// What the radio reports. Written by the worker, never by a finger.
+    /// Written by the worker, never by a finger.
     Link(LinkIntent),
-    /// What a finger asks of the network record: the draft, the list, the box.
     Network(NetworkIntent),
-    /// What the HTTP test page asks the worker to fetch.
     Http(HttpIntent),
+    Web(WebIntent),
     Audio(AudioIntent),
     Playback(PlaybackAction),
-    /// What a finger asks of the Menu's button grid.
     Menu(MenuIntent),
-    /// What a finger asks of the device's own record rather than of a page.
     Settings(SettingsIntent),
-    /// What a page's text field puts on the device's one clipboard.
     Clipboard(ClipboardIntent),
-    /// What a finger asks of the lighting page: its scope, or one of its sliders.
     Lighting(LightingIntent),
-    /// One light surface and the verb it is asked for; the instance is routing, not part of the verb.
+    /// `instance` is routing, not part of the verb.
     Light {
         instance: u8,
         action: LightAction,
     },
 }
 
-/// The device's own transitions: the splash ends, a hold asks for setup, the button turns the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavigationIntent {
     NextPage,
-    /// A destination the user picked, by the route table's wire code: this layer names what
-    /// is asked, not which page answers.
+    /// A route table wire code: this layer names what is asked, not which page answers.
     Go(u8),
     SplashOver,
     RequestSetup,
 }
 
-/// What the panel's fingers ask of the network record: the draft, the list, the box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NetworkIntent {
     NoCopy(Ssid),
@@ -123,19 +110,24 @@ pub enum NetworkIntent {
     Dismiss,
 }
 
-/// What the HTTP test page asks the worker to fetch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HttpIntent {
-    /// Fetch this URL once.
     Get(Url),
-    /// Keep this URL as a candidate.
     Add(Url),
-    /// Drop this URL from the candidates.
     Remove(Url),
-    /// Request every candidate in order.
     CheckAll,
-    /// Stop the run after the request in flight.
+    /// After the request in flight.
     Stop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WebIntent {
+    SetServing(bool),
+    /// Absolute values, so a lost message costs one stale frame rather than a wrong total.
+    Stats {
+        served: u32,
+        heap_free: u32,
+    },
 }
 
 /// What the radio reports, and nothing the page decides.
@@ -147,43 +139,40 @@ pub enum LinkIntent {
     Scan,
 }
 
-/// The Audio page's one transition: start a recording, or stop and keep what it captured.
+/// `Stop` keeps what it captured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioIntent {
     Start,
     Stop,
 }
 
-/// What the Menu's grid asks of its one scroll region.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuIntent {
-    /// The user picked a page, named by the route table's wire code.
     Choose { page: u8 },
 }
 
-/// What a settings control asks of the device's own record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsIntent {
-    /// The panel's words from now on; a build names the one it starts in.
-    SetLang { lang: Lang },
-    /// The panel's palette from now on; a build names the one it starts in.
-    SetTheme { theme: ThemeId },
-    /// How many presses a button may fold into one gesture, and how long it waits to decide.
+    SetLang {
+        lang: Lang,
+    },
+    SetTheme {
+        theme: ThemeId,
+    },
     SetClicks {
         pattern: ClickPattern,
         window_ms: u16,
     },
 }
 
-/// What a text field puts on the clipboard. The bytes travel in the intent because the page
-/// that copied them cannot write the device's record.
+/// The bytes travel in the intent: the page that copied them cannot write the record.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClipboardIntent {
     Copy { bytes: [u8; CLIP_BYTES], len: u16 },
 }
 
-/// The copy intent for `selected`, truncated to what the device record holds. A read-only
-/// block and a field both hand bytes over this way, so neither writes its own buffer copy.
+/// Read-only blocks and fields both hand bytes over this way, so neither writes its own
+/// buffer copy.
 pub fn copy_intent(selected: &[u8]) -> BusinessIntent {
     let mut bytes = [0u8; CLIP_BYTES];
     let len = selected.len().min(CLIP_BYTES);
@@ -194,8 +183,7 @@ pub fn copy_intent(selected: &[u8]) -> BusinessIntent {
     })
 }
 
-/// One control on the lighting page. The discriminant is the wire tag, so the view, the hit
-/// test and the handler cannot drift apart.
+/// The discriminant is the wire tag, so view, hit test and handler cannot drift apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
 pub enum LightingControl {
@@ -249,7 +237,6 @@ impl Tag for LightingControl {
 }
 
 impl LightingControl {
-    /// Whether the control is a slider rather than a cell of the scope strip.
     pub const fn slider(self) -> bool {
         matches!(
             self,
@@ -258,33 +245,28 @@ impl LightingControl {
     }
 }
 
-/// What a finger asks of the lighting page: a press, the slide that follows it, or the lift.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LightingIntent {
     Press {
         id: u8,
         control: LightingControl,
     },
-    /// The finger moved along the control's track: `pct` is the travel it covers, resolved
-    /// against the box the page drew, so the write needs no geometry.
+    /// `pct` is already resolved against the box the page drew, so the write needs no geometry.
     Slide {
         control: LightingControl,
         pct: u8,
     },
-    /// The finger landed somewhere on the control's track, with the same travel.
     Tap {
         control: LightingControl,
         pct: u8,
     },
-    /// The finger left the glass: whatever it held is no longer held.
     LetGo,
 }
 
 /// A gesture the page has already resolved against its own tags and scroll box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GestureIntent {
-    /// A contact landed; `tag` is the control under it, zero for bare canvas, and `value` is
-    /// the cell inside a family, as on [`Self::Tap`].
+    /// `tag` is zero for bare canvas; `value` is the cell inside a family, as on [`Self::Tap`].
     Press {
         id: u8,
         tag: u16,
@@ -293,8 +275,7 @@ pub enum GestureIntent {
         y: u16,
         rect: Rect,
     },
-    /// A press that outlived the long-press threshold without moving: `rect` is the control's
-    /// box and `x`/`y` the point it held, so a page can select under the finger without a
+    /// Outlived the long-press threshold without moving; `rect` lets a page select without a
     /// measured layout.
     Hold {
         id: u8,
@@ -303,21 +284,19 @@ pub enum GestureIntent {
         y: u16,
         rect: Rect,
     },
-    /// The lift landed on the same control. `value` is the cell inside a family — a table row,
-    /// a chart column, a calendar day — and zero for a control that is only itself. `rect` is
-    /// the control's box, so a page reading an anchor needs no measured layout.
+    /// The lift landed on the same control; `value` is the cell inside a family, zero for a
+    /// control that is only itself.
     Tap {
         id: u8,
         tag: u16,
         value: u16,
         rect: Rect,
     },
-    /// A key of the field's keyboard; `tag` is the keyboard's own slot.
+    /// `tag` is the keyboard's own slot.
     Key { tag: u16, key: Key, at_ms: u32 },
-    /// One cell of the page's own keypad, `0..12`.
+    /// Cells run `0..12`.
     Pad { tag: u16, cell: u8 },
-    /// A horizontal drag over a slide control: `dx` is travel from where the finger landed and
-    /// `x` where it is now, so a page reading an absolute position needs no press sample.
+    /// `x` is absolute, so a page needs no press sample.
     Slide {
         id: u8,
         tag: u16,
@@ -325,7 +304,7 @@ pub enum GestureIntent {
         x: u16,
         rect: Rect,
     },
-    /// The slide's lift, with its total travel: the page snaps to the card that travel picks.
+    /// The page snaps to the card the travel picks.
     SlideEnd {
         id: u8,
         tag: u16,
@@ -333,8 +312,7 @@ pub enum GestureIntent {
         x: u16,
         rect: Rect,
     },
-    /// A two-dimensional drag over a canvas that reads both axes: the picker's square and strip.
-    /// `rect` is the control's box in the frame the finger touched, so `apply` needs no layout.
+    /// `rect` is the box in the frame the finger touched, so `apply` needs no layout.
     Point {
         id: u8,
         tag: u16,
@@ -342,7 +320,7 @@ pub enum GestureIntent {
         y: u16,
         rect: Rect,
     },
-    /// A vertical drag on one wheel column; `y` is panel space and `rect` the wheel's box.
+    /// `y` is panel space, `rect` the wheel's box.
     Wheel {
         id: u8,
         tag: u16,
@@ -359,7 +337,6 @@ pub enum GestureIntent {
         at_ms: u32,
         rect: Rect,
     },
-    /// The page moving something of its own on this finger: `tag` names the control.
     Drag {
         id: u8,
         tag: u16,
@@ -388,7 +365,7 @@ pub enum LightAction {
 }
 
 impl LightAction {
-    /// The step a resolved swipe asks for. A diagonal has no axis, so it asks for nothing.
+    /// A diagonal has no axis, so it asks for nothing.
     pub const fn from_swipe(direction: SwipeDirection) -> Option<Self> {
         match direction {
             SwipeDirection::Left => Some(Self::NextColor { forward: false }),
@@ -403,18 +380,17 @@ impl LightAction {
     }
 }
 
-/// The output's trigger table: the page asks with `Next`/`SetMuted`, the worker answers with
-/// `Finished`/`Started`/`Ready`/`Refused`. A tap while the part is down is the recovery attempt.
+/// The page asks with `Next`/`SetMuted`; the worker answers with the rest. A tap while the part
+/// is down is the recovery attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackAction {
     Next,
     SetMuted(bool),
     Finished,
-    /// The worker started the sound the page asked for.
     Started,
-    /// The worker found the output answering, with no sound involved.
+    /// No sound involved.
     Ready,
-    /// The worker could not carry out the request; the board's own words say why.
+    /// The board's own words say why.
     Refused(&'static str),
 }
 
@@ -425,7 +401,6 @@ pub enum Intent {
     Business(BusinessIntent),
 }
 
-/// Stateless recognition: fold a raw input event and its source into an input intent.
 pub fn recognize(event: InputEvent, source: u8) -> InputIntent {
     InputIntent { source, event }
 }

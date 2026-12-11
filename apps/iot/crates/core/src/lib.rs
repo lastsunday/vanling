@@ -13,3 +13,4 @@ pub mod provision;
 pub mod safe;
 pub mod stats;
 pub mod ui;
+pub mod web;

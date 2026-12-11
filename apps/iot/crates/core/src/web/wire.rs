@@ -1,20 +1,20 @@
 //! Bytes written without a formatter.
 
-pub(crate) trait Sink {
+pub trait Sink {
     fn write(&mut self, bytes: &[u8]) -> bool;
 }
 
-pub(crate) struct Bounded<'a> {
+pub struct Bounded<'a> {
     out: &'a mut [u8],
     len: usize,
 }
 
 impl<'a> Bounded<'a> {
-    pub(crate) fn new(out: &'a mut [u8]) -> Self {
+    pub fn new(out: &'a mut [u8]) -> Self {
         Self { out, len: 0 }
     }
 
-    pub(crate) fn written(&self) -> usize {
+    pub fn written(&self) -> usize {
         self.len
     }
 }
@@ -34,12 +34,12 @@ impl Sink for Bounded<'_> {
 }
 
 #[derive(Default)]
-pub(crate) struct Counting {
+pub struct Counting {
     len: usize,
 }
 
 impl Counting {
-    pub(crate) fn written(&self) -> usize {
+    pub fn written(&self) -> usize {
         self.len
     }
 }
@@ -51,7 +51,7 @@ impl Sink for Counting {
     }
 }
 
-pub(crate) fn push_usize(out: &mut impl Sink, mut value: usize) -> bool {
+pub fn push_usize(out: &mut impl Sink, mut value: usize) -> bool {
     let mut digits = [0u8; 20];
     let mut index = digits.len();
     loop {
@@ -65,6 +65,6 @@ pub(crate) fn push_usize(out: &mut impl Sink, mut value: usize) -> bool {
     out.write(&digits[index..])
 }
 
-pub(crate) fn push_i64(out: &mut impl Sink, value: i64) -> bool {
+pub fn push_i64(out: &mut impl Sink, value: i64) -> bool {
     (value >= 0 || out.write(b"-")) && push_usize(out, value.unsigned_abs() as usize)
 }

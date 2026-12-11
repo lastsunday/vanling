@@ -1,8 +1,5 @@
-//! The main flow: one frame is process_intents, a sweep over the systems, present, and wait.
-//!
-//! A frame's order is semantic, so it is written here rather than discovered at runtime:
-//! intents are applied before anything reads state, systems run in their registered order, and
-//! what the surfaces draw is the state this frame settled on.
+//! One frame: process_intents, a sweep over the systems in registered order, present, wait.
+//! Intents are applied before anything reads state; the surfaces draw what this frame settled.
 
 mod pacing;
 mod systems;
@@ -19,7 +16,7 @@ use iot_core::boot::Readiness;
 use self::pacing::{FramePacer, Wait};
 pub(crate) use self::systems::{
     CaptureSystem, DemandSystem, GovernorSystem, HttpSystem, NetworkSystem, NoticeSystem,
-    PageSystem, PlaybackSystem, Schedule,
+    PageSystem, PlaybackSystem, Schedule, WebSystem,
 };
 
 #[allow(clippy::too_many_arguments)]

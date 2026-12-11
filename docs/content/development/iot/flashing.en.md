@@ -2,8 +2,8 @@
 title = "Firmware Installation"
 weight = 30
 [extra]
-source_file_hash = "df4cba2515d174889f20ad282d1554ee1d8b2c00"
-translated_at = "2026-12-08T11:30:44Z"
+source_file_hash = "e4c0c736d2b029d4786c9cdfe24efd31b00491cc"
+translated_at = "2026-12-10T19:58:00Z"
 +++
 
 # Firmware Installation
@@ -214,6 +214,29 @@ IOT_BOOT_PAGE=network bash ../../scripts/iot-xtensa.sh build --release \
 > `[measured]` Those two tasks **must not** share one artifact path. `build-s3-camera` and `build-s3` both used to declare `target/.../release/vanling`, and `flash-s3` and `scripts/iot-image.sh` both read that file — so whichever ran last decided what got flashed, and a cached task did not put its own back, meaning "flash the product firmware" flashed the camera firmware. The bench build now saves and restores the product image around the build and keeps a separate `vanling-camera`, so both images coexist.
 
 > `[measured]` `option_env!` is tracked by cargo's fingerprint: changing only `IOT_BOOT_PAGE` does rebuild and the two artifacts differ byte-for-byte. The problem above was therefore the shared path alone, not a cache key — no `touch` of the source is needed.
+
+## The device page
+
+The firmware carries a static SPA (source in `apps/iot-ui/`, embedded into the image at build time). There are two ways in:
+
+- **LAN**: once the device has joined a network, the server lives as long as the association. The serial log `[WIFI] Connected, address a.b.c.d` gives the address (the panel's Network page shows it too); open `http://a.b.c.d/`. Every `/api/v1/*` route except `GET /api/v1/hello` needs `X-Device-Key`, and the SPA prompts for it.
+- **Setup AP**: the S3 product profile provisions from the panel by default (`SetupHost::Panel`), so switch it to AP on the Network page to raise the hotspot; the C6 starts on AP. The hotspot is `http://192.168.4.1/`, the page opens the provisioning wizard, and `POST /api/v1/session` hands out this boot's key without asking for one.
+
+The key is regenerated every boot, RAM only, and gone with the power; the boot log has one line:
+
+```text
+[WEB] device key ABCD2345
+```
+
+If the key is lost, reset and read the line again, or open a session on the setup AP. The old no-JS provisioning page is gone and the SPA is the only page; a product build fails outright when `apps/iot-ui/dist` is missing (`IOT_WEB_REQUIRED`), while a bare `cargo check` and `web-sim` still compile without the SPA and answer `503` on page paths.
+
+A client that does not send `Accept-Encoding: gzip` gets `406` for static files: the default build carries gzip only, to save flash. Set `IOT_WEB_ENCODING=both` at build time to carry the raw copies as well, or `none` for uncompressed only; `build.rs` reads it as a build input.
+
+The same routes run without a board: `moon run iot:web-sim` serves `127.0.0.1:8099` with key `DEMO1234` by default (`IOT_WEB_KEY` overrides it), `IOT_WEB_SETUP=1` simulates the setup AP, and the scan list is synthetic. It reuses the firmware's `web::route` and `DeviceManager`, so pages, auth and actions can be exercised in a browser first.
+
+For page work, run `moon run iot-ui:dev` alongside it (Vite on `localhost:4201`, proxying `/api` to `web-sim`). `apps/iot-ui/dist` is a build artifact excluded by the root `.gitignore`; `iot-ui:build` generates it before a firmware build.
+
+A board with no screen and no saved network (the C6, for instance) does not open the setup access point by itself: the link parks offline, so the page cannot be reached. Give it build-time credentials (`IOT_WIFI_SSID` / `IOT_WIFI_PSK`) or provision it from a board with a screen first.
 
 ## Firmware layout
 
