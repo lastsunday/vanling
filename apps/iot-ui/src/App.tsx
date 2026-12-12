@@ -19,17 +19,18 @@ import {
   setDeviceKey,
   Unauthorized,
 } from './api';
-import type { Action, DeviceState, Hello } from './schemas';
+import { ROLE_LAMP, ROLE_SCREEN, type Action, type DeviceState, type Hello } from './schemas';
 import { useHashView } from './hooks';
 import { LanguageSwitch } from './components/LanguageSwitch';
 import { KeyGate } from './pages/KeyGate';
 import { Overview } from './pages/Overview';
-import { Lights } from './pages/Lights';
+import { Display } from './pages/Display';
+import { Rgb } from './pages/Rgb';
 import { Network } from './pages/Network';
 import { System } from './pages/System';
 import { Setup } from './pages/Setup';
 
-const views = ['overview', 'lights', 'network', 'system'] as const;
+const views = ['overview', 'display', 'rgb', 'network', 'system'] as const;
 type View = (typeof views)[number];
 
 export function App() {
@@ -117,6 +118,16 @@ function Console({ info }: { info: Hello }) {
     }
   };
 
+  const hasScreen = state === null || state.roles.includes(ROLE_SCREEN);
+  const hasLamp = state === null || state.roles.includes(ROLE_LAMP);
+  const hasRgb = hasScreen || hasLamp;
+
+  useEffect(() => {
+    if (state && ((view === 'display' && !hasScreen) || (view === 'rgb' && !hasRgb))) {
+      select('overview');
+    }
+  }, [state, view, hasScreen, hasRgb, select]);
+
   if (!key || refused) {
     return (
       <KeyGate
@@ -148,22 +159,22 @@ function Console({ info }: { info: Hello }) {
       <Tabs value={view} onChange={(next) => next && select(next as View)}>
         <Tabs.List grow mb="md">
           <Tabs.Tab value="overview">{t('nav.overview')}</Tabs.Tab>
-          <Tabs.Tab value="lights">{t('nav.lights')}</Tabs.Tab>
+          {hasScreen ? <Tabs.Tab value="display">{t('nav.display')}</Tabs.Tab> : null}
+          {hasRgb ? <Tabs.Tab value="rgb">{t('nav.rgb')}</Tabs.Tab> : null}
           <Tabs.Tab value="network">{t('nav.network')}</Tabs.Tab>
           <Tabs.Tab value="system">{t('nav.system')}</Tabs.Tab>
         </Tabs.List>
         <Tabs.Panel value="overview">
           {state ? (
-            <Overview state={state} send={send} />
+            <Overview info={info} state={state} send={send} />
           ) : (
             <Center h="40vh">
               <Loader />
             </Center>
           )}
         </Tabs.Panel>
-        <Tabs.Panel value="lights">
-          {state ? <Lights state={state} send={send} /> : null}
-        </Tabs.Panel>
+        <Tabs.Panel value="display">{state ? <Display state={state} send={send} /> : null}</Tabs.Panel>
+        <Tabs.Panel value="rgb">{state ? <Rgb state={state} send={send} /> : null}</Tabs.Panel>
         <Tabs.Panel value="network">
           {state ? <Network state={state} send={send} /> : null}
         </Tabs.Panel>

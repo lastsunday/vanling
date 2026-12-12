@@ -48,6 +48,10 @@ pub struct NetCtx {
     pub network: &'static Network,
     pub readiness: &'static Readiness,
     pub heap_free: fn() -> usize,
+    /// The heap this image started with, for the page's percentage.
+    pub heap_total: usize,
+    /// The part the image was built for.
+    pub chip: &'static str,
     /// The key this boot started with; the setup page persists what it replaces it with.
     pub key: DeviceKey,
     pub web: &'static Web,
@@ -232,6 +236,14 @@ impl LinkWatch {
         (self.ctx.heap_free)()
     }
 
+    fn heap_total(&self) -> usize {
+        self.ctx.heap_total
+    }
+
+    fn chip(&self) -> &'static [u8] {
+        self.ctx.chip.as_bytes()
+    }
+
     async fn note_mac(&self, mac: [u8; 6]) {
         self.hardware.set(mac);
         self.mac.set(Some(mac));
@@ -277,6 +289,14 @@ impl LinkWatch {
             ))))
             .await;
         self.last.set(Some(status));
+    }
+
+    /// One scan round finished, changed list or not: the page's strip waits for this, not for a
+    /// status report the radio would repeat unchanged and the dedupe would swallow.
+    async fn note_round(&self) {
+        self.bus()
+            .send(Intent::Business(BusinessIntent::Link(LinkIntent::Scan)))
+            .await;
     }
 
     /// Awaited, not tried: the question is asked once, and a full ring may delay it but not

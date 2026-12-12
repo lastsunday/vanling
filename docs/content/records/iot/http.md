@@ -57,7 +57,7 @@ sort_by = "weight"
 - `STOP` 把状态里的 `cancel` 置位，`HttpSystem` 向四条通道各发一条 `Cancel`；worker 丢掉当前 future 并以 `Failed(Cancelled)` 报告，行内显示 `ERR STOP`，该通道立刻能接下一条。没有请求在飞的通道收到 `Cancel` 时忽略。
 - 耗时在 worker 里按请求计：发送前取 `Instant`，回答（或取消）后把毫秒写进 `Report.answer.ms`，状态层不再按帧做减法。`<1 s` 显示整数 `ms`，否则一位小数秒（`1.2s`、`5.0s`）。结果行和表格带耗时，标题行徽标不带，避免挤掉板卡地址。
 - 离开页面不取消批次，结果继续回填；回页即可看到。
-- 标题行徽标仍是最近一条结果：成功 `HTTP 200 1256B`，失败 `HTTP ERR CONN`（`LINK`/`URL`/`DNS`/`CONN`/`IO`/`BUF`/`TIME`/`TLS`/`STOP`）。`[测试]` `format_http` / `format_http_row` / `format_elapsed` 钉住格式，golden 钉住整页像素；`HttpState` 的单测钉住网关填入与去重、删除移位、4 路派发与第 5 行等待、成功计数与完成后保留、单请求清空旧批次、乱序落地、取消后空行不重发、网关中途到达排队、空网关拒绝，`HttpSystem` 的单测钉住一帧填满空闲通道与 STOP 只广播一次。
+- 标题行徽标仍是最近一条结果：成功 `HTTP 200 1256B`，失败 `HTTP ERR CONN`（`LINK`/`URL`/`DNS`/`CONN`/`IO`/`BUF`/`TIME`/`TLS`/`STOP`）。**这个徽标只在 HTTP 页**；Network 页的标题行原先也画同一份报告，没有地址时 `CHECK` 得到 `NoLink` 后 `ERR LINK` 会一直挂在 Network 页上，2026-12-12 起从那里移走（`Network` 页的 `TEST` 也只在有地址时出现）。`[测试]` `format_http` / `format_http_row` / `format_elapsed` 钉住格式，golden 钉住整页像素；`HttpState` 的单测钉住网关填入与去重、删除移位、4 路派发与第 5 行等待、成功计数与完成后保留、单请求清空旧批次、乱序落地、取消后空行不重发、网关中途到达排队、空网关拒绝，`HttpSystem` 的单测钉住一帧填满空闲通道与 STOP 只广播一次。
 
 ## 复现与实测
 

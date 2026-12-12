@@ -357,6 +357,11 @@ pub trait ClockSink {
     type Table: SpeedTable;
 
     fn set_speed(&mut self, speed: Speed) -> Speed;
+
+    /// The frequency this part runs `speed` at, in whole MHz; `0` when the sink cannot say.
+    fn mhz(&self, _speed: Speed) -> u16 {
+        0
+    }
 }
 
 /// What one call to [`ClockGovernor::apply`] did.

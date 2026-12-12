@@ -298,6 +298,10 @@ impl Station for EspStation {
         self.status
     }
 
+    fn is_connected(&self) -> bool {
+        self.controller.is_connected()
+    }
+
     fn note_address(&mut self, address: Option<Ipv4>) {
         self.status = self.status.with_address(address);
     }

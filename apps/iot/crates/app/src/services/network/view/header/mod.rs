@@ -4,11 +4,11 @@
 mod tests;
 
 use crate::services::network::view::text::{
-    HTTP_BYTES, NAME_BYTES, format_address, format_bars, format_http, format_network_name,
-    format_phase, format_psk, format_setup_name, format_window,
+    NAME_BYTES, format_address, format_bars, format_network_name, format_phase, format_psk,
+    format_setup_name, format_window,
 };
 use crate::shared::i18n::{Lang, Msg};
-use crate::shared::model::{FetchReport, NetworkView};
+use crate::shared::model::NetworkView;
 use crate::shared::ui::draw;
 use iot_core::drivers::network::{AccessPoint, Ipv4, LinkStatus};
 use iot_core::provision::{MAC_TEXT_BYTES, mac_text};
@@ -30,12 +30,6 @@ const BARS_GLYPHS: usize = 4;
 /// Right edge of the phase word: one blank cell left of the signal bars.
 const PHASE_RIGHT: isize = (RIGHT - BARS_GLYPHS * GLYPH - GLYPH) as isize;
 
-/// Right edge of the HTTP badge: one blank cell left of the board's own address.
-const HTTP_RIGHT: isize = (RIGHT - MAC_TEXT_BYTES * GLYPH - GLYPH) as isize;
-
-/// The widest badge: `HTTP ERR ` plus the longest reason tag.
-const HTTP_GLYPHS: usize = 13;
-
 /// Pixels a network name is given on the header's network row.
 const HEADER_NAME_W: usize = 24 * GLYPH;
 
@@ -46,10 +40,6 @@ const PSK_MASK_GLYPHS: usize = (RIGHT - (MARGIN + 4 * GLYPH)) / GLYPH;
 const _: () = assert!(
     (WINDOW_X + 8 * GLYPH) <= RIGHT - MAC_TEXT_BYTES * GLYPH,
     "the list's window runs into this board's own address on the header's title row"
-);
-const _: () = assert!(
-    WINDOW_X + 8 * GLYPH <= HTTP_RIGHT as usize - HTTP_GLYPHS * GLYPH,
-    "the HTTP badge runs into the list's window on the header's title row"
 );
 const _: () = assert!(
     MARGIN + 3 * GLYPH + HEADER_NAME_W < PHASE_RIGHT as usize,
@@ -64,7 +54,6 @@ pub(crate) fn draw(
     link: LinkStatus,
     shown_ap: Option<AccessPoint>,
     mac: Option<[u8; 6]>,
-    http: Option<FetchReport>,
     list_len: Option<usize>,
 ) {
     let t = move |msg: Msg| msg.bytes(lang);
@@ -79,10 +68,6 @@ pub(crate) fn draw(
     if let Some(mac) = mac {
         let mut text = [0u8; MAC_TEXT_BYTES];
         canvas.draw_text_right(mac_text(mac, &mut text), RIGHT as isize, ROW0);
-    }
-    if let Some(report) = http {
-        let mut text = [0u8; HTTP_BYTES];
-        canvas.draw_text_right(format_http(report, None, &mut text), HTTP_RIGHT, ROW0);
     }
     if link.shows_setup_box() {
         if let Some(mac) = mac {

@@ -23,7 +23,6 @@ fn header(draft: NetworkView, link: LinkStatus, shown_ap: Option<AccessPoint>) -
             link,
             shown_ap,
             Some([0x02, 1, 2, 3, 4, 5]),
-            None,
             Some(3),
         );
     }
@@ -60,39 +59,6 @@ fn panel_front() -> LinkStatus {
         },
         ..LinkStatus::default()
     }
-}
-
-fn with_http(report: FetchReport) -> Vec<u8> {
-    let mut frame = vec![0u8; PANEL_COLUMNS * CONTENT_BOTTOM * 2];
-    {
-        let mut canvas = Canvas::new(&mut frame, PANEL_COLUMNS, CONTENT_BOTTOM, None);
-        draw(
-            &mut canvas,
-            Lang::En,
-            NetworkView::default(),
-            LinkStatus::default(),
-            None,
-            Some([0x02, 1, 2, 3, 4, 5]),
-            Some(report),
-            None,
-        );
-    }
-    frame
-}
-
-#[test]
-fn the_http_badge_draws_where_the_report_lands_and_nowhere_else() {
-    let done = with_http(FetchReport::Done {
-        status: 200,
-        bytes: 1256,
-    });
-    let failed = with_http(FetchReport::Failed(
-        iot_core::drivers::http::HttpError::Connect,
-    ));
-    assert_ne!(
-        done, failed,
-        "two reports are two different badges on the title row"
-    );
 }
 
 #[test]

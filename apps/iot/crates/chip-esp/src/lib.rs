@@ -19,6 +19,12 @@ pub use boot::{BootInfo, enter_safe_mode, note_boot, park_safe_mode};
 pub use heap::{HeapError, PRODUCT_HEAP_BYTES, heap_free, init_heap, try_init_heap};
 pub use watchdog::{arm_boot_watchdog, start_watchdog};
 
+/// The part this image was built for, as the page names it.
+#[cfg(feature = "esp32s3")]
+pub const CHIP_NAME: &str = "ESP32-S3";
+#[cfg(feature = "esp32c6")]
+pub const CHIP_NAME: &str = "ESP32-C6";
+
 /// Restarts the part from a clean boot.
 pub fn reset() -> ! {
     esp_hal::system::software_reset()
@@ -71,6 +77,10 @@ impl iot_core::demand::ClockSink for Clock {
         }
         log::info!("[CLOCK] running at {} MHz", clock_mhz(reached));
         reached
+    }
+
+    fn mhz(&self, speed: iot_core::demand::Speed) -> u16 {
+        clock_mhz(speed) as u16
     }
 }
 

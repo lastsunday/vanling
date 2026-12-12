@@ -3,8 +3,8 @@ title = "Device Page Implementation Record"
 weight = 67
 sort_by = "weight"
 [extra]
-source_file_hash = "4c2860d074f711c00e06d2e04b63bed47c97357e"
-translated_at = "2026-12-12T03:12:10Z"
+source_file_hash = "16c33e7e331ec808fa53a352d4b5469ecf365d11"
+translated_at = "2026-12-12T10:11:27Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -17,7 +17,21 @@ Each judgement is tagged: **`[test]`** has a unit test, **`[measured]`** has a m
 
 ## Why the page is not painted for the browser
 
-`FrameSnapshot` and `PageSnapshot` are facts of a frame inside the device (camera frames, input drafts, repaint throttling); sending them out is remote display, not a WebUI. The page reads only `WebState`: page, link, lights, backlight, glow, audio, playback, mute and the drop counter. An action lands through the device's existing `BusinessIntent`/`NetworkCommand`, so the panel and the page share one business path. `[test]` `WebState::json` has tests for its length and fields, and the 8 route tests in `app::web` pin auth, the static fallback and action translation.
+`FrameSnapshot` and `PageSnapshot` are facts of a frame inside the device (camera frames, input drafts, repaint throttling); sending them out is remote display, not a WebUI. The page reads only `WebState`: page, link, surface roles and capabilities, lights, backlight, glow, audio, playback, mute, health counters and the drop counter. An action lands through the device's existing `BusinessIntent`/`NetworkCommand`, so the panel and the page share one business path. `[test]` `WebState::json` has tests for its length and fields, and the route tests in `app::web` pin auth, the static fallback and action translation.
+
+## The console's information architecture
+
+The page follows the device's **surfaces** (`surface_roles`) and **capabilities** (`backed` bitmask), not the product name: five tabs are Overview / Display / RGB / Network / System, and the old `#/lights` maps to `#/rgb` in the browser so bookmarks keep working.
+
+- **Display** adjusts the screen backlight only and appears only with `SurfaceRole::Screen`; a device without a screen (the C6) loses the whole tab.
+- **RGB** covers both colour surfaces: the screen's **glow** (`glow`: `scope`/`pattern`/`period`/`hue`/`peak`) and the lamp's **own light** (`lamp`: `off`/`solid`/`breath` plus brightness, hue, period and effect). The S3 has a screen only (the glow card), the C6 only `SurfaceRole::Lamp` (the lamp card).
+- Backlight and colour are separate paths: the backlight only dims the screen, the screen colour comes from the glow alone, and a lamp takes no part in screen drawing.
+- **Overview** lists the link (SSID/address/MAC/channel/RSSI/security/saved), the device (chip, firmware, uptime, CPU, current page, app heap and its sampled low), capability badges, each surface's current state, and the microphone and speaker actions.
+- **Network** shows the link card (SSID, address, MAC, saved), `forget` and `leave`; `leave` works in `connected` and `connecting` alike, matching the panel's `is_leavable()`. The title row draws no latest-HTTP-result badge and lists no "provisioning host" row: the first belongs to the HTTP test page alone, and the second is a panel diagnostic, not a link fact.
+- **System** lists free/lowest/total heap, requests served, dropped intents, key state and the language switch.
+- `[test]` `iot-ui:typecheck` covers the new contract and pages; on `web-sim` the `lamp`/`glow` verbs, an out-of-range `400` and a `state` read-back were run one by one.
+
+Absolute control is what this round adds: the panel's and page's step-wise verbs (`Cycle`/`Step`/`Bright`…) cannot carry a web slider, so `LightAction::Configure(LightConfig)` and `LightingIntent::Configure(GlowConfig)` write a whole setting at once and cannot leave a surface half applied. `Solid` lands as `LightState::Solid` (the hue at full saturation); `Breath` keeps the effect's own saturation while the page owns hue, period and peak, and `Police` falls back to its red/blue pair when `group_len != 2`. `[test]` `an_absolute_setting_lands_on_the_named_mode`, `a_lamp_setting_is_absolute_and_keeps_its_effect`, `a_glow_setting_carries_milliseconds` and `out_of_range_lamp_and_glow_values_are_refused` pin the landing and the validation.
 
 ## One server, two hosts
 
@@ -46,12 +60,12 @@ Each judgement is tagged: **`[test]`** has a unit test, **`[measured]`** has a m
 | `/` (and `/index.html`) | GET | none | LAN: console SPA entry; setup: `setup.html` (3,510 B gzip, its script inlined, one request) |
 | Unknown non-`/assets/*` GET | GET | none | setup: `302` to `BASE_URL`; LAN: falls back to the SPA entry (hash routing changes pages in the browser) |
 | `/assets/*` | GET | none | Resource table; gzip or raw copy by `Accept-Encoding` |
-| `/api/v1/hello` | GET | none | Name, MAC, `setup`, `heap`; the page picks provisioning or the console from it |
+| `/api/v1/hello` | GET | none | Name, MAC, `setup`, `key`, `fw`, `chip`, `heap` (currently free), `heapTotal` (this image's heap); the page picks provisioning or the console from it |
 | `/api/v1/session` | POST | none (setup only) | The current key; `403` on the LAN |
 | `/api/v1/key` | POST | key (setup only) | `{"key":"ABCD2345"}`, eight characters A–Z/2–7; takes effect in RAM at once, `creds` follows |
 | `/api/v1/state` | GET | key | The `WebState` document; `503` before a snapshot is published |
 | `/api/v1/scan` | GET | key (setup only) | Scan list plus `X-Scan-Generation` |
-| `/api/v1/action` | POST | key | A JSON object whose `op` is `light`/`lighting`/`page`/`audio`/`playback`/`settings`/`network` |
+| `/api/v1/action` | POST | key | A JSON object whose `op` is `light`/`lamp`/`lighting`/`glow`/`page`/`audio`/`playback`/`settings`/`network` |
 | `/portal`, `/scan`, `/rescan`, `/submit`, `/done`, `/favicon.svg` | — | — | The old no-JS provisioning page, deleted 2026-12-10; those paths now fall back to the SPA entry (a 302 in setup) and provisioning joins through `/api/v1/action` |
 
 The provisioning popup follows the other two parts of the official captive portal example (`esp-idf/examples/protocols/http_server/captive_portal`): DNS answers every `A` query with `192.168.4.1`, and in setup mode every GET the bundle does not carry gets a `302` to `BASE_URL` with a non-empty body — the example's comment says iOS will not raise the sheet for a redirect without content. **DHCP option 114 is not sent**: RFC 8908 wants the capport API to be an https address with a certificate this board cannot present; Android's `DEFAULT_REQUESTED_PARAMS` never requests it, and iOS would only read `http://192.168.4.1/` and try an endpoint that does not exist (`CAPTIVE_API = None`, `[test]` `the_setup_lease_names_no_captive_api`). The probes ask for other hosts' paths (`/generate_204`, `/hotspot-detect.html`, `/connecttest.txt`, …) and this one catch-all takes them all, so no list needs to be kept. The 302 lands on `setup.html`, its own entry at 3,510 B gzip with the script inlined in the same document, so the first load is one request. A gzip-only build would answer `406` to a probe without `Accept-Encoding`, but the 302 is decided before encoding, so the popup does not depend on gzip. Android does not open a browser by itself; it only posts the "Sign in to network" notification, which the 302/probe page raises and which does not need option 114 (Android 11 can read 114 but does not request it by default). iOS uses the CNA. `[test]` `the_setup_host_redirects_a_captive_probe` pins the status, `Location` and body, `the_setup_host_serves_the_setup_entry` pins that setup's `/` is the small page, and `the_station_serves_the_spa_for_unknown_paths` pins that the LAN host still serves the SPA.
@@ -60,32 +74,43 @@ Provisioning joins go through `POST /api/v1/action`: `web.rs` finishes the answe
 
 An unauthorised `/api` route is always `401`, and static files are never checked. A build with only the gzip copy answers `406` to a client that does not accept gzip rather than sending an unusable page. The key is eight base32 characters, compared character by character in constant time. Boot reads the one the setup page kept in `creds` and only falls back to five hardware RNG bytes; either way the serial line prints `[WEB] device key …`. The setup page replaces it with `POST /api/v1/key` (setup host only, current key required); a failed write costs the next boot, not this one. `[test]` `web::key` and `web::asset` cover encoding, comparison, gzip choice and 404/406.
 
+The `/api/v1/state` contract (an internal interface between the page and the firmware; a field change touches both sides):
+
+- `roles`: one code per surface slot, `0` absent / `1` screen / `2` lamp, in the same order as `lights`; `backed`: a capability bitmask, motion `1`, audio `2`, playback `4`, camera `8`, network `16`. The page decides what to draw from these two alone, never from the chip name.
+- `link` gains `channel` / `rssi` / `secured`; all three are `null` without an AP.
+- `glow` is an object `{scope, pattern, period, hue, peak}` rather than a number (scope `0` off / `1` this page / `2` every page; pattern is an effect code).
+- `lights[]` gains `effect` and `period` (meaningful while breathing, `0` otherwise).
+- `health` is `{heapFree, heapMin, clock, uptime, served}`: `clock` is the MHz the governor actually applied (`ClockSink::mhz`, default `0` meaning the sink cannot say); `uptime` in seconds never enters `DeviceState` and is written into the published copy by the coordinator each frame as `now_ms / 1000`; `heapMin` is the **minimum over the reports** (`0` means unset), not an allocator watermark.
+- `STATE_BYTES = 1024` bounds the document buffer; the worst case (a 32-byte all-quotes SSID, every number at its maximum, both surfaces full) measured 668 B. `[test]` `the_worst_case_state_still_fits_the_buffer` and `a_document_that_does_not_fit_is_refused_rather_than_truncated` pin the bound and the refusal.
+
+`lamp` and `glow` are the web sliders' absolute writes: `lamp` carries `mode` (`off`/`solid`/`breath`), `brightness`, `hue`, `period` (500–5000 ms) and `effect` (effect code 0–11) in one request; `glow` carries `scope`, `pattern`, `period`, `hue`, `peak`. Anything out of range is `400` rather than clamped — what a slider can send is the contract. `[test]` `out_of_range_lamp_and_glow_values_are_refused` covers brightness 256, period 499/5001, an unknown mode, effect code 12 and scope 3.
+
 ## How the static files enter the firmware
 
 `apps/iot-ui/` is its own moon project (React + Mantine, bundled i18n, hash routing, two entries):
 
 - `vite.config.ts` builds two entries: `index.html` (the console) and `setup.html` (the provisioning page, whose `src/setup/main.ts` uses plain DOM and imports no React/Mantine/zod/i18next). The console's files carry a content hash (`assets/app-<hash>.js`, `assets/app-<hash>.css`); the setup page's entry script is written into a `<script type="module">` by the `inline-setup` plugin in `generateBundle`, and that chunk is dropped — the page has to arrive whole, and a document whose script was lost is a blank page. Both HTML files lose `crossorigin` (without CORS a browser will not fetch the file with it). `cssCodeSplit` must stay on, or the setup page would pull in the console's 15 KB of Mantine CSS; `modulePreload.polyfill = false` keeps the request count down.
 - `scripts/gzip-dist.mjs` uses `node:zlib` only to make the `.gz` files; `scripts/check-dist.mjs` checks the console's references, that the setup page names no `/assets/*` at all (its inline script may not `import` a shared chunk), no source maps, the whole setup document under 8 KiB gzip, exactly one script left in the output, and a gzip total under `IOT_WEB_BUDGET` (240 KiB by default), and verifies that `src/mantine.css` covers every `@mantine/core` component imported under `src/` — a missing per-component stylesheet fails nothing else, it just draws less.
-- `src/mantine.css` imports only the components in use (`@mantine/core/styles.css` pulls in all of them). Dependencies come before dependants (`UnstyledButton` before `Button`, `Input` before `PasswordInput`); `TextInput` has no stylesheet of its own, its styles live in `Input`.
+- `src/mantine.css` imports only the components in use (`@mantine/core/styles.css` pulls in all of them). Dependencies come before dependants (`UnstyledButton` before `Button`, `Input` before `PasswordInput`); `TextInput` has no stylesheet of its own, its styles live in `Input`. The hue strip uses `HueSlider`, whose styles live in `ColorPicker.css` (there is no separate `ColorSlider.css`); without it only a plain track is drawn, and `check-dist`'s component scan names it.
 - `components/LanguageSwitch.tsx` is the one language control, shared by the key gate, the setup page, the console header and the System page; the choice goes to `localStorage['vanling.lang']` and the first visit follows `navigator.language`, so a language can be picked before entering the key. It changes the browser page only, not the device panel language (that goes through the `settings` intent).
 - `build.rs` scans `dist/`, generates `OUT_DIR/web_assets.rs` and `include_bytes!`es it into the firmware. `IOT_WEB_ENCODING=gzip` (default) takes only `.gz`, `both` takes the raw and gzip copies, and `none` takes raw only. Without a `dist/`, `WEB = None` and page paths answer `503`; product builds set `IOT_WEB_REQUIRED=1` and fail outright when `dist/` is missing.
 - `IOT_WEB_ENCODING` is in `FORWARDED_ENV` in `scripts/iot-xtensa.sh`; otherwise a Docker build would silently fall back to the default.
 - `[measured]` Docker mounts only `apps/iot`, so `dist/` is not in the container. `scripts/iot-xtensa.sh` therefore mounts `apps/iot-ui/dist` at `/iot-ui/dist`; without that, `build.rs` finds no output, `WEB = None`, and the image **silently falls back to the old `/portal`** (hit once in this round); since 2026-12-10 product builds set `IOT_WEB_REQUIRED=1`, so the same missing mount fails the build. `strings <elf> | grep /assets/app-` is how to confirm the SPA is really in the image.
 
-`[measured]` `moon run iot-ui:build` (2026-12-11, after the setup page became its own entry with an inlined script):
+`[measured]` `moon run iot-ui:build` (2026-12-12, after the five tabs and the glow/lamp split):
 
 ```text
-dist/index.html              414 B -> gzip   277 B
-dist/setup.html            8,030 B -> gzip 3,510 B
-dist/assets/app-<hash>.css 126,751 B -> gzip 15,356 B
-dist/assets/app-<hash>.js  535,197 B -> gzip 159,658 B
-4 gzip files, 178,800 B (budget 245,760 B)
-iot-ui: setup entry 3,510 B gzip (budget 8,192 B)
+dist/index.html              414 B -> gzip   274 B
+dist/setup.html            9,609 B -> gzip 4,026 B
+dist/assets/app-<hash>.css 131,624 B -> gzip 16,020 B
+dist/assets/app-<hash>.js  544,814 B -> gzip 162,441 B
+4 gzip files, 182,761 B (budget 245,760 B)
+iot-ui: setup entry 4,026 B gzip (budget 8,192 B)
 ```
 
-The setup page went from "index + CSS + a 160 KB JS" to "3,510 B in one document", 1/50 of the 175,589 B it used to take; at 2 KB/s the first paint drops from 90 s to 2 s, and to 0.2 s at 16 dBm. The console's copy stays at 175,290 B and is only fetched on the LAN. The full `@mantine/core/styles.css` build was `363,448 B -> gzip 40,023 B`, `200,226 B` in total; per-component styles save 24,652 B gzipped on the first load. The SPA therefore costs about 174 KiB of flash; the raw copies are about 663 KiB, which is why both are not stored by default.
+The setup page went from "index + CSS + a 160 KB JS" to "4,026 B in one document", 1/45 of the console's 182,761 B; at 2 KB/s the first paint drops from 90 s to 2 s, and to 0.2 s at 16 dBm. The console's copy is 178,735 B and is only fetched on the LAN. The full `@mantine/core/styles.css` build was `363,448 B -> gzip 40,023 B`, `200,226 B` in total; per-component styles save 24,626 B gzipped on the first load. The SPA therefore costs about 177 KiB of flash; the raw copies are about 679 KB, which is why both are not stored by default.
 
-The setup page's own order is `hello` -> `POST /session` -> `POST /api/v1/key` (keeping the current key in `creds`) -> `GET /scan`: the list is scanned before the AP comes up and parked in `Network::scan`, so opening the page no longer scans. Only the button rescans (three retries) and polls `GET /scan` (25 x 600 ms). A scan borrows the radio for 0.65-1.0 s, so a poll can fail at the network layer, not only with `503`: the page retries both and reports "the device did not answer" only after all 25 rounds.
+The setup page's own order is `hello` -> `POST /session` -> `POST /api/v1/key` (keeping the current key in `creds`) -> `GET /scan`: the list is scanned before the AP comes up and parked in `Network::scan`, so opening the page no longer scans. Only the button rescans: the page records `X-Scan-Generation` first, then takes `GET /scan` every 600 ms (up to 25 times) and swaps the list only when the generation **advances** — the first 200 is the previous round. A scan borrows the radio for 0.65-1.0 s, so a poll can fail at the network layer, not only with `503`: the page retries both and reports "the device did not answer" only after all 25 rounds. After submitting a join it reads `GET /state` once a second for `link.setup` and `link.phase`: it stops as soon as the device leaves the access point (a failed request or `setup` turning false), and when the device is still hosting and the phase is `failed`, or 20 s pass, it drops the "joining" alert and points at the passphrase.
 
 `/assets/*` answers `Cache-Control: public, max-age=31536000, immutable`: the names carry a content hash, so a firmware update only changes the URL and the browser need not ask again. The entry `/` (and the unknown paths that fall back to it) still answers `no-store`, so `index.html` is refetched every time and cannot point at a hash that no longer exists. `[test]` `web::asset` asserts `/assets/` is `Immutable` and the entry is `NoStore`; `/favicon.ico` answers `204`.
 
@@ -100,6 +125,11 @@ The setup page's own order is `hello` -> `POST /session` -> `POST /api/v1/key` (
 - `[test]` the `services/server` page and service tests cover the reveal latch, the leave reset, the inverted switch and the absolute `Stats`; the golden table in `services/tests.rs` gained the two `server` rows in `ALL` order (the menu rows were recomputed because it gained one entry).
 
 The first panel pass fixed four things: the button now walks the pages in the order the menu shows them (`Http` / `Server` sit after `Network` and before `Env` in both the enum and `ALL`, with `Splash` still a skipped transient; `the_grid_and_the_button_walk_one_order` pins it); the title went from `WEB SERVER` to `SERVER` (Chinese `服务器` / `伺服器`); the `KEY` box widened from 16 to 24 characters; and `KEY` plus the start/stop button used to draw without answering a tap. The root cause was that a plain page has no `ScrollPage` default `on_target`; with it the tap goes through `gesture::claim` into `handle_event`, and the repaint predicate now includes `pages.server_page` so the reveal latch repaints. `[test]` `the_services_path_flips_the_switch_and_shows_the_key` walks `Services::on_input → apply → snapshot`, and `the_server_page_paints_the_key_it_is_given_and_the_switch_it_offers` asserts that revealing the key and stopping the server each change pixels.
+
+## The two blocks on the panel's GLOW page
+
+The lighting page lives in `services/lighting/mod.rs`: one page now splits with `Section` headings into **Display** (the glow: scope, pattern, period, hue, peak, plus a note on the pattern) and **Backlight** (the backlight slider), matching the page's Display / RGB split. Both headings reuse the existing `Msg::SectionGlow` / `Msg::SectionBacklight`; no new copy. The glow comes first and the backlight second: the backlight slider used to sit between the peak and the note, which made the note read as if it were about the backlight.
+`[test]` The gesture tests find controls through `layout.rect`/`center_on` without hard-coded y, so the split does not break them; the two `lighting` rows in the golden table were recomputed for the intended pixel change (`PAGE_GOLDEN_UPDATE=1`).
 
 ## Host simulator
 
@@ -125,6 +155,19 @@ POST /api/v1/action {"op":"lighting","control":7,"pct":80}        -> 200 (state 
 ```
 
 Note: the `GET /portal` line was measured before the route was deleted on 2026-12-10; it now falls back to the SPA entry.
+
+`[measured]` Flashed both boards after the console refactor on 2026-12-12 (S3 through `IOT_PORT=` + `iot:flash-s3`, C6 through `espflash flash --chip esp32c6 --flash-size 8mb --partition-table partitions/esp32c6-devkitc-1.csv -a hard-reset`): the S3 app partition is `2,606,480/6,291,456 B` (41.43%) and the C6's `1,196,176/6,291,456 B` (19.01%). Key serial lines: both print `[WEB] device key …`; the S3 prints `[CLOCK] running at 240 MHz`; the C6 prints `[CLOCK] asked for Fast, this part reached Normal` + `running at 160 MHz` — which is exactly what `health.clock` reports. Both served `/` on the LAN (gzip 200, `text/html; charset=utf-8`) and `app-<hash>.js` (161,330 B gzip):
+
+```text
+GET /api/v1/hello -> {"name":"vanling-cdef","mac":"02:1F:88:AB:CD:EF","setup":false,"key":true,"fw":"0.1.0","chip":"ESP32-S3","heap":356128,"heapTotal":524288}
+GET /api/v1/state -> 200 (with X-Device-Key): roles=[1,0], backed=31, glow={"scope":1,"pattern":1,"period":3000,"hue":28,"peak":255}, health={"heapFree":356128,"heapMin":356080,"clock":240,"uptime":18,"served":8}
+POST /api/v1/action {"op":"glow","scope":1,"pattern":1,"period":2600,"hue":40,"peak":210} -> 200 (state's glow follows)
+POST /api/v1/action {"op":"lighting","control":7,"pct":55} -> 200 (state shows backlight=55)
+```
+
+The same image on the C6: `hello` reports `"chip":"ESP32-C6"`, `"heapTotal":131072`; `state` has `roles=[2,0]`, `backed=16`, `clock=160`; a `lamp` write of `instance=0`, `mode=2/brightness=180/hue=170` answers 200 and `state` shows `mode=2/brightness=180/hue=170`. The C6 has no screen, so the page shows only RGB (the lamp card) and Overview, never Display — which is what the `roles`/`backed` filter looks like on a real board.
+
+`[measured]` With both boards attached the port names move on every replug: this round the C6 was `cu.usbmodem14201` and the S3 `cu.usbmodem1442301`, so identify the chip with `espflash board-info --port …` before flashing. `moon run iot:flash-s3` leaves the monitor off and resets after the write; `moon run iot:flash` on the C6 attaches `--monitor`, so reading the serial line used `espflash monitor --non-interactive` ended after 14 s instead.
 
 ## What bench acceptance costs
 

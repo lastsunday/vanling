@@ -12,6 +12,8 @@ pub struct ServerState {
     pub served: u32,
     /// Free heap when the worker last reported.
     pub heap_free: u32,
+    /// The lowest free heap a report has seen since boot; `0` until the first one.
+    pub heap_min: u32,
 }
 
 impl Default for ServerState {
@@ -21,6 +23,7 @@ impl Default for ServerState {
             serving: true,
             served: 0,
             heap_free: 0,
+            heap_min: 0,
         }
     }
 }

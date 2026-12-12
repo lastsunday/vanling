@@ -13,7 +13,7 @@ use crate::shared::intent::{BusinessIntent, InputIntent, LightingControl, Lighti
 use crate::shared::model::{
     Command, DeviceState, Effects, GlassBreath, GlowPattern, GlowScope, PEAK_FLOOR, trough,
 };
-use crate::shared::page::{self, Body, Caption, Scroller, Title};
+use crate::shared::page::{self, Body, Caption, Scroller, Section, Title};
 use crate::shared::snapshot::PageContext;
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::tag::Tag;
@@ -119,6 +119,14 @@ impl super::Service for LightingBody {
                 self.grip.clear();
                 self.slid = false;
             }
+            LightingIntent::Configure(config) => {
+                state.glow.scope = config.scope;
+                state.glow.breath.pattern = config.pattern;
+                state.glow.breath.period_ms = config.period_ms;
+                state.glow.breath.hue = config.hue;
+                state.glow.breath.max_value = config.peak;
+                state.glow.breath.min_value = trough(config.peak);
+            }
             LightingIntent::LetGo => {
                 self.grip.clear();
                 self.slid = false;
@@ -160,6 +168,7 @@ fn declare(ctx: &PageContext<'_>) -> impl Children {
         Scroller::new(
             snapshot.pages.scroll.first(),
             (
+                Section::new(t(Msg::SectionGlow)),
                 Segmented::new(
                     [t(Msg::ScopeOff), t(Msg::ScopePage), t(Msg::ScopeAll)],
                     [
@@ -201,6 +210,8 @@ fn declare(ctx: &PageContext<'_>) -> impl Children {
                     false,
                     theme,
                 ),
+                Caption::new(note(breath.pattern, lang)),
+                Section::new(t(Msg::SectionBacklight)),
                 slider_row(
                     t(Msg::Backlight),
                     number(u16::from(backlight.pct()), b"%"),
@@ -209,7 +220,6 @@ fn declare(ctx: &PageContext<'_>) -> impl Children {
                     false,
                     theme,
                 ),
-                Caption::new(note(breath.pattern, lang)),
             ),
         ),
     ))

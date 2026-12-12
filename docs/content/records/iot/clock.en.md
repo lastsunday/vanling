@@ -5,8 +5,8 @@ weight = 72
 sort_by = "weight"
 
 [extra]
-source_file_hash = "bc9eaf29a3836490443521e4fe07a0603221df79"
-translated_at = "2026-12-03T14:46:49Z"
+source_file_hash = "aef047954c726e5c9520d950d2cc6c9f0c8405f7"
+translated_at = "2026-12-12T06:36:14Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -88,6 +88,8 @@ IOT_DEMAND="display=continuous,audio=continuous,speed=slow"
 ```
 
 `[measured]` Product firmware: `[CLOCK] a page asked for Slow, but motion is running and needs Fast` + `running at _80MHz` — **an explicit setting is not arbitrated away, and the device it undercuts is named.**
+
+The page wants to read "how fast is it running now": `ClockSink::mhz(speed)` defaults to `0` (when the sink cannot say), and `iot-chip-esp`'s `Clock` reports the reached preset through `clock_mhz()`; when `apply` returns `Some(applied)`, `GovernorSystem` writes `applied.running` through the sink into `DeviceManager::note_clock` → `DeviceState.clock_mhz` (only on a change), which `WebState.health.clock` publishes to `state`. The number on the page is therefore the one the registers got, and the C6's "asked Fast, got Normal" shows the reached preset rather than the request.
 
 The cost is in the same run: `@240` gives 49–50 repaints per 2 s / 48% / worst render 4 ms; `@80` gives 19–27 / 24% / 10 ms. **Downclocking does not manufacture idle; it spreads the same work over more wall clock** — and every frame has a deadline.
 

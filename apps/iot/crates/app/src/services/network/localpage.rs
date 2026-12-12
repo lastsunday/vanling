@@ -19,7 +19,9 @@ impl NetworkService {
         match intent {
             LinkIntent::Status(status) => self.draft.on_link(status),
             LinkIntent::Mac(_) => {}
-            LinkIntent::Scan => self.draft.clamp_top(state.network.len()),
+            LinkIntent::Scan => self
+                .draft
+                .note_scan(state.network.link.phase, state.network.len()),
         }
     }
 
@@ -56,7 +58,6 @@ impl LocalPage for NetworkService {
         let draft = snapshot.pages.network;
         let aps = snapshot.aps;
         let mac = snapshot.mac;
-        let http = snapshot.http.last.map(|answer| answer.outcome);
         let lang = snapshot.lang;
         let bottom = if draft.keyboard {
             CONTENT_BOTTOM
@@ -74,7 +75,7 @@ impl LocalPage for NetworkService {
             Style::new().size(PANEL_COLUMNS as i16, CONTENT_BOTTOM as i16),
             (
                 page::band(0, shape::LIST_TOP as i16, move |canvas, _, _| {
-                    view::header::draw(canvas, lang, draft, link, shown_ap, mac, http, list_len);
+                    view::header::draw(canvas, lang, draft, link, shown_ap, mac, list_len);
                 }),
                 shape::Band::Content.showing(draft, link).then(|| {
                     page::band(
@@ -116,5 +117,4 @@ fn network_moved(prev: &FrameSnapshot, next: &FrameSnapshot) -> bool {
         || prev.aps != next.aps
         || prev.pages != next.pages
         || prev.mac != next.mac
-        || prev.http != next.http
 }

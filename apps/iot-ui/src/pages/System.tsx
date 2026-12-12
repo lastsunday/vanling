@@ -3,7 +3,6 @@ import { useTranslation } from 'react-i18next';
 import { getDeviceKey, setDeviceKey } from '../api';
 import { LanguageSwitch } from '../components/LanguageSwitch';
 import type { DeviceState, Hello } from '../schemas';
-
 const endpoints = [
   ['GET', '/api/v1/hello'],
   ['POST', '/api/v1/session'],
@@ -48,6 +47,31 @@ export function System({ info, state }: { info: Hello; state: DeviceState | null
 
       <Card withBorder padding="md" radius="md">
         <Text size="xs" c="dimmed" tt="uppercase" mb="xs">
+          {t('system.device')}
+        </Text>
+        <Stack gap={4}>
+          <Row label={t('system.chip')} value={info.chip} />
+          <Row label={t('system.firmware')} value={info.fw} />
+          {state ? (
+            <>
+              <Row label={t('system.uptime')} value={duration(state.health.uptime)} />
+              <Row
+                label={t('system.cpu')}
+                value={state.health.clock ? `${state.health.clock} MHz` : t('common.unknown')}
+              />
+              <Row label={t('system.heapFree')} value={kib(state.health.heapFree)} />
+              <Row label={t('system.heapMin')} value={kib(state.health.heapMin)} />
+              <Row label={t('system.heapTotal')} value={kib(info.heapTotal)} />
+              <Row label={t('system.served')} value={String(state.health.served)} />
+              <Row label={t('overview.dropped')} value={String(state.dropped)} />
+              <Row label={t('overview.page')} value={state.page.name || t('common.none')} />
+            </>
+          ) : null}
+        </Stack>
+      </Card>
+
+      <Card withBorder padding="md" radius="md">
+        <Text size="xs" c="dimmed" tt="uppercase" mb="xs">
           {t('system.language')}
         </Text>
         <LanguageSwitch size="sm" />
@@ -88,4 +112,28 @@ export function System({ info, state }: { info: Hello; state: DeviceState | null
       </Card>
     </Stack>
   );
+}
+
+function Row({ label, value }: { label: string; value: string }) {
+  return (
+    <Group justify="space-between">
+      <Text size="sm" c="dimmed">
+        {label}
+      </Text>
+      <Text size="sm" className="mono">
+        {value}
+      </Text>
+    </Group>
+  );
+}
+
+function kib(bytes: number): string {
+  return `${Math.round(bytes / 1024)} KiB`;
+}
+
+function duration(seconds: number): string {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = seconds % 60;
+  return hours > 0 ? `${hours}h ${minutes}m` : minutes > 0 ? `${minutes}m ${rest}s` : `${rest}s`;
 }

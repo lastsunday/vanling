@@ -372,7 +372,7 @@ where
         );
         loop {
             let showing = watch.page().shows(PageId::Network);
-            if showing && !shown {
+            if showing && !shown && watch.scan().peek().is_none() {
                 let marks = saved.as_deref().map(|store| store.networks());
                 round(watch, station, history, marks, NetworkMode::Link).await;
             }
@@ -435,6 +435,12 @@ where
             watch.note_gateway(stack_gateway(stack));
             station.note_address(address);
             let status = station.status();
+            if status.phase == LinkPhase::Connected && !station.is_connected() {
+                log::warn!("[WIFI] the driver no longer holds the station; associating again");
+                station.note_address(None);
+                report(watch, station, saved.as_deref()).await;
+                break;
+            }
             report(watch, station, saved.as_deref()).await;
             let seen = (status.phase, address);
             let level = if last_seen == Some(seen) {

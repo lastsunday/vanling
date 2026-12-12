@@ -128,6 +128,13 @@ impl DeviceManager {
     pub fn notice_active(&self) -> bool {
         self.state.notice.is_some()
     }
+
+    /// The governor's answer for the page, written only when it moves.
+    pub fn note_clock(&mut self, mhz: u16) {
+        if self.state.clock_mhz != mhz {
+            self.state.clock_mhz = mhz;
+        }
+    }
 }
 
 impl Default for DeviceManager {

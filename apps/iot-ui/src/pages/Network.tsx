@@ -41,7 +41,6 @@ export function Network({
           <Row label={t('link.ip')} value={link.address ?? t('common.none')} />
           <Row label={t('link.mac')} value={link.mac ?? t('common.unknown')} />
           <Row label={t('link.saved')} value={link.saved ? t('link.saved') : t('link.unsaved')} />
-          <Row label={t('link.host')} value={link.setup ? t('link.hostAp') : t('link.hostPanel')} />
         </Stack>
         <Group gap="xs" mt="md">
           <Button
@@ -56,7 +55,7 @@ export function Network({
           <Button
             size="xs"
             variant="light"
-            disabled={phase !== 'connected'}
+            disabled={phase !== 'connected' && phase !== 'connecting'}
             onClick={() => setConfirm('leave')}
           >
             {t('network.leave')}

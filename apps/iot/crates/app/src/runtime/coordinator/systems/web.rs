@@ -18,8 +18,9 @@ impl WebSystem {
 }
 
 impl System for WebSystem {
-    fn tick(&mut self, manager: &mut DeviceManager, _now_ms: u32) {
-        let state = WebState::snapshot(manager.state_ref());
+    fn tick(&mut self, manager: &mut DeviceManager, now_ms: u32) {
+        let mut state = WebState::snapshot(manager.state_ref());
+        state.health.uptime = now_ms / 1_000;
         if self.seen != Some(state) {
             self.web.state.publish(&state);
             self.seen = Some(state);

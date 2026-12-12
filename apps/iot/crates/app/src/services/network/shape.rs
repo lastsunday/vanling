@@ -46,8 +46,12 @@ impl Band {
     }
 }
 
+/// Whether the page is showing the join it handed over: the radio is associating, or the join is
+/// still unanswered and the page has not settled into setup meanwhile.
 pub fn joining(draft: NetworkView, link: LinkStatus) -> bool {
-    !draft.keyboard && (link.phase == LinkPhase::Connecting || draft.join_wait)
+    !draft.keyboard
+        && !link.mode.is_setup()
+        && (link.phase == LinkPhase::Connecting || draft.join_wait)
 }
 
 pub fn each_band<F: FnMut(Band)>(draft: NetworkView, link: LinkStatus, mut draw: F) {

@@ -6,6 +6,9 @@ export const helloSchema = z.object({
   setup: z.boolean(),
   key: z.boolean(),
   heap: z.number(),
+  heapTotal: z.number(),
+  chip: z.string(),
+  fw: z.string(),
 });
 
 export const sessionSchema = z.object({ key: z.string() });
@@ -32,24 +35,48 @@ export const linkSchema = z.object({
   mac: z.string().nullable(),
   saved: z.boolean(),
   setup: z.boolean(),
+  channel: z.number().nullable(),
+  rssi: z.number().nullable(),
+  secured: z.boolean().nullable(),
 });
 
 export const lightSchema = z.object({
   mode: z.number(),
   brightness: z.number(),
   hue: z.number(),
+  effect: z.number(),
+  period: z.number(),
+});
+
+export const glowSchema = z.object({
+  scope: z.number(),
+  pattern: z.number(),
+  period: z.number(),
+  hue: z.number(),
+  peak: z.number(),
+});
+
+export const healthSchema = z.object({
+  heapFree: z.number(),
+  heapMin: z.number(),
+  clock: z.number(),
+  uptime: z.number(),
+  served: z.number(),
 });
 
 export const stateSchema = z.object({
   page: z.object({ code: z.number(), name: z.string() }),
   link: linkSchema,
+  roles: z.array(z.number()),
+  backed: z.number(),
   lights: z.array(lightSchema),
   backlight: z.number(),
-  glow: z.number(),
+  glow: glowSchema,
   audio: z.number(),
   playback: z.number(),
   muted: z.boolean(),
   dropped: z.number(),
+  health: healthSchema,
 });
 
 export type Hello = z.infer<typeof helloSchema>;
@@ -58,10 +85,29 @@ export type ScanRow = z.infer<typeof scanRowSchema>;
 export type DeviceState = z.infer<typeof stateSchema>;
 export type Link = z.infer<typeof linkSchema>;
 export type Light = z.infer<typeof lightSchema>;
+export type Glow = z.infer<typeof glowSchema>;
+export type Health = z.infer<typeof healthSchema>;
 
 export type Action =
   | { op: 'light'; instance: number; action: LightAction }
   | { op: 'lighting'; control: number; pct: number }
+  | {
+      op: 'lamp';
+      instance: number;
+      mode: 'off' | 'solid' | 'breath';
+      brightness: number;
+      hue: number;
+      period: number;
+      effect: number;
+    }
+  | {
+      op: 'glow';
+      scope: number;
+      pattern: number;
+      period: number;
+      hue: number;
+      peak: number;
+    }
   | { op: 'audio'; action: 'start' | 'stop' }
   | { op: 'playback'; action: 'next' }
   | { op: 'playback'; action: 'mute'; muted: boolean }
@@ -111,3 +157,32 @@ export const AUDIO_PHASES = ['idle', 'recording', 'stopped'] as const;
 export const PLAYBACK_PHASES = ['idle', 'playing'] as const;
 export const LIGHT_MODES = ['off', 'breath', 'solid'] as const;
 export const GLOW_SCOPES = ['off', 'page', 'all'] as const;
+
+/** Effect codes 0..11, in the order the firmware's `EFFECTS` list walks. */
+export const EFFECT_NAMES = [
+  'steady',
+  'breath',
+  'cycle',
+  'aurora',
+  'candle',
+  'pulse',
+  'heartbeat',
+  'lightning',
+  'sparkle',
+  'strobe',
+  'police',
+  'sos',
+] as const;
+export const EFFECT_STEADY = 0;
+
+export const ROLE_ABSENT = 0;
+export const ROLE_SCREEN = 1;
+export const ROLE_LAMP = 2;
+
+export const BACKED = {
+  motion: 1,
+  audio: 2,
+  playback: 4,
+  camera: 8,
+  network: 16,
+} as const;

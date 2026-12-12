@@ -55,12 +55,16 @@ impl NetworkView {
         self.rescan_wait || self.join_wait || self.setup_wait.is_some()
     }
 
-    /// Leaving the page puts the edit presentation away, and keeps what the user chose: the
-    /// picked row, the draft, and the refusal that explains it.
+    /// Leaving the page puts the edit presentation away and drops the waits — a report that
+    /// never came would otherwise keep the page busy for good — while the picked row, the draft
+    /// and the refusal stay.
     pub(crate) fn collapse(&mut self) {
         self.keyboard = false;
         self.revealed = false;
         self.confirm = None;
+        self.rescan_wait = false;
+        self.join_wait = false;
+        self.setup_wait = None;
     }
 
     /// Whether the box the page is about to draw is the access point's.
@@ -148,6 +152,16 @@ impl NetworkView {
         self.rescan_wait = false;
     }
 
+    /// A scan round landed: the strip stops waiting for it, and a join the page handed over is
+    /// not in flight while the radio looks around instead.
+    pub(crate) fn note_scan(&mut self, phase: LinkPhase, rows: usize) {
+        self.rescan_wait = false;
+        if phase != LinkPhase::Connecting {
+            self.join_wait = false;
+        }
+        self.clamp_top(rows);
+    }
+
     /// A new list can be shorter than the row the page was scrolled to.
     pub(crate) fn clamp_top(&mut self, rows: usize) {
         self.list_top = self.list_top.min(Self::last_list_top(rows));
@@ -203,6 +217,7 @@ impl NetworkView {
             return None;
         }
         let index = link.index_of(ap)?;
+        self.refused = None;
         if ap.secured && link.is_saved(index) {
             self.selected = Some(ap);
             self.entry = None;
@@ -255,6 +270,8 @@ impl NetworkView {
         if !link.link.is_leavable() {
             return None;
         }
+        self.refused = None;
+        self.join_wait = false;
         if has_screen {
             self.confirm = Some(Confirm::Leave);
             None
@@ -267,6 +284,7 @@ impl NetworkView {
         if !has_screen || self.join_wait || self.setup_wait.is_some() {
             return None;
         }
+        self.refused = None;
         let from = link.setup_host()?;
         let to = match from {
             SetupHost::Panel => SetupHost::AccessPoint,
@@ -287,6 +305,7 @@ impl NetworkView {
         else {
             return None;
         };
+        self.refused = None;
         Some(Command::Network(NetworkCommand::LeaveSetup { from: host }))
     }
 
@@ -294,6 +313,7 @@ impl NetworkView {
         if self.busy() || link.link.is_leavable() {
             return None;
         }
+        self.refused = None;
         self.rescan_wait = true;
         Some(Command::Network(NetworkCommand::ScanNow))
     }
@@ -314,6 +334,7 @@ impl NetworkView {
         self.confirm = None;
         match question {
             Confirm::Leave if link.link.is_leavable() => {
+                self.join_wait = false;
                 Some(Command::Network(NetworkCommand::Leave))
             }
             Confirm::Leave => None,

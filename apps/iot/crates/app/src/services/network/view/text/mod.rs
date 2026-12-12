@@ -22,8 +22,6 @@ pub(super) const NAME_BYTES: usize = SSID_BYTES + 1;
 /// The text is ASCII, but the name it names is not.
 pub(super) const DIALOG_BYTES: usize = SSID_BYTES + 16;
 
-pub use crate::shared::ui::widgets::http_report::{HTTP_BYTES, format_http};
-
 pub(super) const NETWORK_NAME_W: usize = 24 * GLYPH;
 
 pub fn key_label(key: Key, layer: Layer) -> &'static [u8] {

@@ -39,6 +39,8 @@ pub struct DeviceState {
     pub network: NetworkState,
     pub http: HttpState,
     pub server: ServerState,
+    /// The clock the governor last put the part at, in MHz; `0` until it reports.
+    pub clock_mhz: u16,
     pub touch: TouchState,
     /// Intents the ring had no room for; folded in once per frame from the input worker's handle.
     pub dropped_intents: u32,

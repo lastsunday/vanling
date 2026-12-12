@@ -52,9 +52,11 @@ export function usePoll<T>(load: () => Promise<T>, intervalMs: number, active = 
 }
 
 export function useHashView<T extends string>(fallback: T, views: readonly T[]): [T, (view: T) => void] {
+  // `lights` was the old tab; a bookmarked hash still lands on RGB.
   const read = (): T => {
     const hash = window.location.hash.replace('#', '');
-    return (views as readonly string[]).includes(hash) ? (hash as T) : fallback;
+    const name = hash === 'lights' ? 'rgb' : hash;
+    return (views as readonly string[]).includes(name) ? (name as T) : fallback;
   };
   const [view, setView] = useState<T>(read);
 

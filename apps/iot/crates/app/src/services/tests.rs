@@ -181,8 +181,8 @@ const GOLDEN: [(&str, bool, u32); 46] = [
     ("list", true, 0xb6a03d90),
     ("scroll", false, 0x4817029a),
     ("scroll", true, 0xa086bc4a),
-    ("lighting", false, 0xcd06f3f0),
-    ("lighting", true, 0xe2738ba0),
+    ("lighting", false, 0x2370d879),
+    ("lighting", true, 0xec617c29),
 ];
 
 #[test]
@@ -193,6 +193,7 @@ fn the_server_page_paints_the_key_it_is_given_and_the_switch_it_offers() {
         serving: true,
         served: 7,
         heap_free: 51_200,
+        heap_min: 0,
     };
     let masked = fingerprint(&render_snapshot(&base, false));
 

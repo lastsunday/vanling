@@ -14,7 +14,21 @@ sort_by = "weight"
 
 ## 为什么不把页面画给浏览器
 
-`FrameSnapshot` 与 `PageSnapshot` 是设备内的帧事实（相机帧、输入草稿、重绘节流），发出去就是远程显示，不是 WebUI。网页只读 `WebState`：页面、链路、灯、背光、glow、音频、播放、静音与丢弃计数；动作按设备已有的 `BusinessIntent`/`NetworkCommand` 落地，所以面板与网页走同一条业务路径。`[测试]` `WebState::json` 的长度与字段有单测，`app::web` 的 8 条路由测试钉住鉴权、静态回退与动作翻译。
+`FrameSnapshot` 与 `PageSnapshot` 是设备内的帧事实（相机帧、输入草稿、重绘节流），发出去就是远程显示，不是 WebUI。网页只读 `WebState`：页面、链路、表面角色与能力、灯、背光、glow、音频、播放、静音、健康计数与丢弃计数；动作按设备已有的 `BusinessIntent`/`NetworkCommand` 落地，所以面板与网页走同一条业务路径。`[测试]` `WebState::json` 的长度与字段有单测，`app::web` 的路由测试钉住鉴权、静态回退与动作翻译。
+
+## 控制台的信息架构
+
+网页按设备**表面**（`surface_roles`）与**能力**（`backed` 位掩码）显示，而不是按产品名：五个标签是概览 / 显示 / RGB / 网络 / 系统；旧的 `#/lights` 在浏览器里映射到 `#/rgb`，书签不会失效。
+
+- **显示**（`Display`）只调屏幕背光，只有 `SurfaceRole::Screen` 才出现；没有屏幕的设备（C6）整个标签消失。
+- **RGB** 管两种颜色表面：屏幕的**辉光**（`glow`，`scope`/`pattern`/`period`/`hue`/`peak`）与灯珠的**自身光**（`lamp`，`off`/`solid`/`breath` 加亮度、色相、周期、效果）。`S3` 只有屏幕（只出辉光卡），`C6` 只有 `SurfaceRole::Lamp`（只出灯珠卡）。
+- 背光与颜色是两条独立路径：背光只改屏幕亮度，屏幕颜色只由辉光决定；灯珠不参与屏幕绘制。
+- **概览**列链路（SSID/地址/MAC/信道/RSSI/加密/已保存）、设备（芯片、固件、运行时间、CPU、当前页面、应用堆及采样最低值）、能力徽章、各表面当前状态，以及麦克风与扬声器的动作。
+- **网络**列链路卡片（SSID、地址、MAC、是否已保存）、`forget` 与 `leave`；`leave` 在 `connected` 与 `connecting` 都能点，与面板 `is_leavable()` 一致。标题行不画最近一次 HTTP 结果，也不列「配网宿主」行：前者只属于 HTTP 测试页，后者是面板的诊断信息，不是链路事实。
+- **系统**列堆的空闲/最低/总量、已答请求、丢弃意图、密钥状态与语言开关。
+- `[测试]` `iot-ui:typecheck` 覆盖新契约与新页面；`web-sim` 上 `lamp`/`glow`/越界 `400` 与 `state` 回读逐条跑过。
+
+绝对控制是这一轮新增的：面板与网页的步进动作（`Cycle`/`Step`/`Bright`…）没法承载网页滑块，所以 `LightAction::Configure(LightConfig)` 与 `LightingIntent::Configure(GlowConfig)` 一次写完整组值，避免半套生效。`Solid` 落地为 `LightState::Solid`（色相取满饱和）；`Breath` 保留效果自己的饱和度，由页面给色相、周期与峰值，`Police` 在 `group_len != 2` 时回退到红蓝两组。`[测试]` `an_absolute_setting_lands_on_the_named_mode`、`a_lamp_setting_is_absolute_and_keeps_its_effect`、`a_glow_setting_carries_milliseconds` 与 `out_of_range_lamp_and_glow_values_are_refused` 钉住落地与校验。
 
 ## 一个服务器，两种宿主
 
@@ -43,12 +57,12 @@ sort_by = "weight"
 | `/`（含 `/index.html`） | GET | 无 | LAN：控制台 SPA 入口；setup：`setup.html`（3,510 B gzip，脚本内联，一个请求） |
 | 未知的非 `/assets/*` GET | GET | 无 | setup：`302` 到 `BASE_URL`；LAN：回落到 SPA 入口（hash 路由在浏览器里换页） |
 | `/assets/*` | GET | 无 | 资源表查找；按 `Accept-Encoding` 选 gzip 或原始副本 |
-| `/api/v1/hello` | GET | 无 | 名字、MAC、`setup`、`heap`；页面据此决定进配网还是控制台 |
+| `/api/v1/hello` | GET | 无 | 名字、MAC、`setup`、`key`、`fw`、`chip`、`heap`（当前空闲）、`heapTotal`（本镜像堆总量）；页面据此决定进配网还是控制台 |
 | `/api/v1/session` | POST | 无（仅 setup） | 返回当前 key；LAN 上 `403` |
 | `/api/v1/key` | POST | key（仅 setup） | `{"key":"ABCD2345"}`，8 位 A–Z/2–7；内存立即生效、`creds` 随后写 |
 | `/api/v1/state` | GET | key | `WebState` 文档；快照未发布时 `503` |
 | `/api/v1/scan` | GET | key（仅 setup） | 扫描列表 + `X-Scan-Generation` |
-| `/api/v1/action` | POST | key | JSON 对象，`op` 为 `light`/`lighting`/`page`/`audio`/`playback`/`settings`/`network` |
+| `/api/v1/action` | POST | key | JSON 对象，`op` 为 `light`/`lamp`/`lighting`/`glow`/`page`/`audio`/`playback`/`settings`/`network` |
 | `/portal`、`/scan`、`/rescan`、`/submit`、`/done`、`/favicon.svg` | — | — | 旧无 JS 配网页，2026-12-10 删除；这些路径现在落到 SPA 入口（setup 下走 302），配网 join 走 `/api/v1/action` |
 
 配网弹窗按官方 captive portal 示例（`esp-idf/examples/protocols/http_server/captive_portal`）的其余两件：DNS 把任何 A 查询答成 `192.168.4.1`，setup 模式对 bundle 未命中的 GET 一律 `302` 到 `BASE_URL`，且 body 非空——示例注释写明 iOS 只给跳转、不带内容不会弹。**DHCP option 114 不发**：RFC 8908 要求 capport API 是带可信证书的 https，本机给不出；Android 的 `DEFAULT_REQUESTED_PARAMS` 也不请求它，iOS 收到 `http://192.168.4.1/` 只会拿去试一个不存在的接口（`CAPTIVE_API = None`，`[测试]` `the_setup_lease_names_no_captive_api`）。探测的是别人的地址（`/generate_204`、`/hotspot-detect.html`、`/connecttest.txt` …），由这条 catch-all 一并接住，不必逐个枚举。302 落在 `setup.html` 上：那是独立入口，3,510 B gzip，脚本内联在同一个文档里，首屏一个请求。只有 gzip 副本的构建对不带 `Accept-Encoding` 的探测本会回 `406`，但 302 在编码判定之前，所以弹窗不依赖 gzip。Android 不自动开浏览器，只发「登录到网络」通知；通知由 302/探测页触发，不依赖 option 114（Android 11 起能读 114，但默认不请求）。iOS 由 CNA 打开。`[测试]` `the_setup_host_redirects_a_captive_probe` 钉住状态、`Location` 与 body，`the_setup_host_serves_the_setup_entry` 钉住 setup 的 `/` 就是小页，`the_station_serves_the_spa_for_unknown_paths` 钉住 LAN 侧仍回 SPA。
@@ -57,32 +71,43 @@ sort_by = "weight"
 
 未授权的 `/api` 一律 `401`，静态文件从不校验；只有 gzip 副本的构建对不接受 gzip 的客户端答 `406`，不发送不可用的页面。key 是 8 个 base32 字符，比较按字符常量时间。开机先读 `creds` 里配网页存的那把，没有才用 5 字节硬件随机数；两种都打 `[WEB] device key …`。配网页用 `POST /api/v1/key` 换一把（仅 setup 主机、要带当前 key），写盘失败只影响下次开机。`[测试]` `web::key` 与 `web::asset` 各自覆盖编码、比较、gzip 选择与 404/406。
 
+`/api/v1/state` 的契约（网页与固件之间的内部接口，字段改动要两边一起改）：
+
+- `roles`：每个表面槽一位，`0` 未接 / `1` 屏幕 / `2` 灯珠，与 `lights` 同序；`backed`：能力位掩码，motion `1`、audio `2`、playback `4`、camera `8`、network `16`。网页只看这两位决定画什么，不看芯片名。
+- `link` 增加 `channel` / `rssi` / `secured`，无 AP 时三者都是 `null`。
+- `glow` 从数字变成对象 `{scope, pattern, period, hue, peak}`（scope `0` 关 / `1` 本页 / `2` 所有页；pattern 是效果码）。
+- `lights[]` 增加 `effect` 与 `period`（呼吸时有效，其余为 `0`）。
+- `health` 是 `{heapFree, heapMin, clock, uptime, served}`：`clock` 来自 Governor 实际落下的 MHz（`ClockSink::mhz`，默认 `0` 表示不会报），`uptime` 秒数不进 `DeviceState`，由协调器每帧用 `now_ms / 1000` 写进发布副本；`heapMin` 是**每次上报取最小**的采样值（`0` 视为未设置），不是分配器水位。
+- `STATE_BYTES = 1024` 是文档缓冲上限；最坏情况（32 字节全引号 SSID、所有数字取最大、两个表面满字段）实测 668 B。`[测试]` `the_worst_case_state_still_fits_the_buffer` 与 `a_document_that_does_not_fit_is_refused_rather_than_truncated` 钉住上限与拒绝语义。
+
+`lamp` 与 `glow` 是网页滑块的绝对写：`lamp` 一次带 `mode`（`off`/`solid`/`breath`）、`brightness`、`hue`、`period`（500–5000 ms）与 `effect`（效果码 0–11）；`glow` 带 `scope`、`pattern`、`period`、`hue`、`peak`。越界一律 `400`，不做夹取——滑块能发出来的值就是契约。`[测试]` `out_of_range_lamp_and_glow_values_are_refused` 覆盖亮度 256、周期 499/5001、未知模式、效果码 12、scope 3。
+
 ## 静态资源怎么进固件
 
 `apps/iot-ui/` 是独立 moon 项目（React + Mantine，i18n 内置，hash 路由，双入口）：
 
 - `vite.config.ts` 有两个入口：`index.html`（控制台）与 `setup.html`（配网页，`src/setup/main.ts` 只用原生 DOM，不引 React/Mantine/zod/i18next）。控制台的产物名带内容哈希（`assets/app-<hash>.js`、`assets/app-<hash>.css`）；配网页的入口脚本由 `inline-setup` 插件在 `generateBundle` 里写进 `<script type="module">` 并删掉那个 chunk——配网页必须一次到齐，文档到了而脚本丢了就是空白页。两个 HTML 里的 `crossorigin` 都去掉（无 CORS 时浏览器不会带它取同源文件）。`cssCodeSplit` 必须开着，否则配网页会带上控制台的 15 KB Mantine CSS；`modulePreload.polyfill = false` 避免多出请求。
 - `scripts/gzip-dist.mjs` 只用 `node:zlib` 生成 `.gz`；`scripts/check-dist.mjs` 检查控制台的引用、配网页不引任何 `/assets/*`（内联脚本里也不许有 `import`，否则它会去取一个共享 chunk）、无 sourcemap、配网页整个文档不超过 8 KiB gzip、产物里只剩一个 script、gzip 总量不超过 `IOT_WEB_BUDGET`（默认 240 KiB），并核对 `src/mantine.css` 覆盖 `src/` 里每个 `@mantine/core` 组件——按组件引样式时漏一个不会报错，只会少画。
-- `src/mantine.css` 只 `@import` 在用的组件（`@mantine/core/styles.css` 会把全部组件打进来）。依赖要先于被依赖者（`UnstyledButton` 在 `Button` 前、`Input` 在 `PasswordInput` 前）；`TextInput` 自身没有样式文件，样式全在 `Input`。
+- `src/mantine.css` 只 `@import` 在用的组件（`@mantine/core/styles.css` 会把全部组件打进来）。依赖要先于被依赖者（`UnstyledButton` 在 `Button` 前、`Input` 在 `PasswordInput` 前）；`TextInput` 自身没有样式文件，样式全在 `Input`。色相条用 `HueSlider`，样式在 `ColorPicker.css`（没有独立的 `ColorSlider.css`）——漏引时只剩一根没有彩虹的滑轨，`check-dist` 的组件扫描会把它点出来。
 - 语言开关由 `components/LanguageSwitch.tsx` 提供，密钥页、配网页、控制台头部与 System 页共用同一组件；选中项写 `localStorage['vanling.lang']`，首次访问按 `navigator.language` 决定，所以不必先输 key 才能换语言。它只改浏览器页面，不改设备面板语言（面板语言走 `settings` intent）。
 - `build.rs` 扫 `dist/` 生成 `OUT_DIR/web_assets.rs`，`include_bytes!` 进固件；`IOT_WEB_ENCODING=gzip`（默认）只收 `.gz`，`both` 同时收原始与 gzip，`none` 只收原始。没有 `dist/` 时 `WEB = None`，页面路径答 `503`；产品构建设 `IOT_WEB_REQUIRED=1`，缺 `dist/` 直接编译失败。
 - `IOT_WEB_ENCODING` 已加入 `scripts/iot-xtensa.sh` 的 `FORWARDED_ENV`，否则 Docker 构建会静默退回默认值。
 - `[实测]` Docker 只挂载 `apps/iot`，`dist/` 不在其中。`scripts/iot-xtensa.sh` 因此另把 `apps/iot-ui/dist` 挂到 `/iot-ui/dist`；漏掉这条时 `build.rs` 找不到产物、`WEB = None`，镜像会**静默退回旧 `/portal`**（本轮已踩一次）；2026-12-10 起产品构建设 `IOT_WEB_REQUIRED=1`，同样的漏挂会让构建直接失败。`strings <elf> | grep /assets/app-` 是确认 SPA 真在镜像里的办法。
 
-`[实测]` `moon run iot-ui:build`（2026-12-11，配网页拆成独立入口、脚本内联后）：
+`[实测]` `moon run iot-ui:build`（2026-12-12，五个标签、辉光/灯珠分页后）：
 
 ```text
-dist/index.html              414 B -> gzip   277 B
-dist/setup.html            8,030 B -> gzip 3,510 B
-dist/assets/app-<hash>.css 126,751 B -> gzip 15,356 B
-dist/assets/app-<hash>.js  535,197 B -> gzip 159,658 B
-4 gzip files, 178,800 B (budget 245,760 B)
-iot-ui: setup entry 3,510 B gzip (budget 8,192 B)
+dist/index.html              414 B -> gzip   274 B
+dist/setup.html            9,609 B -> gzip 4,026 B
+dist/assets/app-<hash>.css 131,624 B -> gzip 16,020 B
+dist/assets/app-<hash>.js  544,814 B -> gzip 162,441 B
+4 gzip files, 182,761 B (budget 245,760 B)
+iot-ui: setup entry 4,026 B gzip (budget 8,192 B)
 ```
 
-配网页从「index + CSS + 160 KB JS」变成「3,510 B 一个文档」，是 175,589 B 的 1/50；2 KB/s 的首屏从 90 s 降到 2 s，16 dBm 下 0.2 s。控制台那份仍是 175,290 B，只在 LAN 上取。全量 `@mantine/core/styles.css` 那一版是 `363,448 B -> gzip 40,023 B`、合计 `200,226 B`；按组件引后首屏少 24,652 B（gzip）。也就是 SPA 在 flash 里约 174 KiB；未压缩副本约 663 KiB，所以默认不双份存放。
+配网页从「index + CSS + 160 KB JS」变成「4,026 B 一个文档」，是 182,761 B 的 1/45；2 KB/s 的首屏从 90 s 降到 2 s，16 dBm 下 0.2 s。控制台那份是 178,735 B，只在 LAN 上取。全量 `@mantine/core/styles.css` 那一版是 `363,448 B -> gzip 40,023 B`、合计 `200,226 B`；按组件引后首屏少 24,626 B（gzip）。也就是 SPA 在 flash 里约 177 KiB；未压缩副本约 679 KB，所以默认不双份存放。
 
-配网页自己的顺序是 `hello` → `POST /session` → `POST /api/v1/key`（把当前 key 存进 `creds`）→ `GET /scan`：列表在 AP 起来之前就扫好并发在 `Network::scan` 槽里，打开页面不再扫描。只有按钮才 `rescan`（3 次重试）并轮询 `GET /scan`（25 × 600 ms）。一次扫描会把电台借走 0.65–1.0 s，所以轮询可能拿到网络层失败而不只是 `503`：页面把两种都当重试，用尽 25 轮才报「设备没有响应」。
+配网页自己的顺序是 `hello` → `POST /session` → `POST /api/v1/key`（把当前 key 存进 `creds`）→ `GET /scan`：列表在 AP 起来之前就扫好并发在 `Network::scan` 槽里，打开页面不再扫描。只有按钮才 `rescan`：页面先记下 `X-Scan-Generation`，发完命令每 600 ms 取 `GET /scan`（至多 25 次），代次**前进**才换列表——只看第一次 200 会拿到上一轮。一次扫描会把电台借走 0.65–1.0 s，所以轮询可能拿到网络层失败而不只是 `503`：页面把两种都当重试，用尽 25 轮才报「设备没有响应」。提交 join 后页面每秒读一次 `GET /state` 看 `link.setup` 与 `link.phase`：设备离开热点（请求失败或 `setup` 变假）就停，仍在热点且相位 `failed`、或 20 s 仍守着热点，就把「正在加入」清掉并提示口令。
 
 `/assets/*` 答 `Cache-Control: public, max-age=31536000, immutable`：名字带内容哈希，升级固件只会换 URL，浏览器不必回问。入口 `/`（以及回退到它的未知路径）仍答 `no-store`，`index.html` 每次都重新取，才不会让旧 HTML 指向已不存在的旧哈希。`[测试]` `web::asset` 断言 `/assets/` 是 `Immutable`、入口是 `NoStore`；`/favicon.ico` 答 `204`。
 
@@ -97,6 +122,11 @@ iot-ui: setup entry 3,510 B gzip (budget 8,192 B)
 - `[测试]` `services/server` 的页面/服务测试覆盖显形锁存、离页复位、开关取反与 `Stats` 覆盖；`services/tests.rs` 的黄金表按 `ALL` 顺序加了 `server` 两行（菜单因多一个入口两行也重算）。
 
 面板第一轮反馈修了四处：按钮换页顺序改为与菜单展示一致（`Http` / `Server` 在 `ALL` 和枚举里都排在 `Network` 之后、`Env` 之前，`Splash` 仍是跳过的瞬态，新增 `the_grid_and_the_button_walk_one_order` 钉住）；标题从 `WEB SERVER` 改成 `SERVER`（中文 `服务器` / `伺服器`）；`KEY` 框从 16 个字符加宽到 24 个字符；`KEY` 与启停按钮原来只画不收点击，根因是普通页没有 `ScrollPage` 的默认 `on_target`，补上后 tap 才经 `gesture::claim` 进 `handle_event`，同时重绘判据补 `pages.server_page`，否则显形锁存变了也不会重绘。`[测试]` `the_services_path_flips_the_switch_and_shows_the_key` 走 `Services::on_input → apply → snapshot` 全链，`the_server_page_paints_the_key_it_is_given_and_the_switch_it_offers` 断言显形和关服务各改变像素。
+
+## 面板 GLOW 页的两块
+
+灯页面在 `services/lighting/mod.rs`：同一页现在用 `Section` 标题分成 **Display**（辉光：范围、图案、周期、色相、峰值，加一句图案说明）与 **Backlight**（背光滑块）两块，与网页的「显示 / RGB」对应。两张标题都用已有的 `Msg::SectionGlow` / `Msg::SectionBacklight`，没有新增文案。顺序是辉光在前、背光在后：背光滑块原来夹在峰值之后、说明之上，说明一度读起来像在讲背光。
+`[测试]` 手势测试按 `layout.rect`/`center_on` 找控件，不写死 y，所以分块后不破；黄金表里 `lighting` 两行按预期像素变化重算（`PAGE_GOLDEN_UPDATE=1`）。
 
 ## 宿主模拟器
 
@@ -122,6 +152,19 @@ POST /api/v1/action {"op":"lighting","control":7,"pct":80}        -> 200（state
 ```
 
 注：`GET /portal` 一行是 2026-12-10 删除前的实测，该路由现在回 SPA 入口。
+
+`[实测]` 2026-12-12 控制台重构后双板烧录（S3 `IOT_PORT=` + `iot:flash-s3`，C6 `espflash flash --chip esp32c6 --flash-size 8mb --partition-table partitions/esp32c6-devkitc-1.csv -a hard-reset`）：S3 应用区 `2,606,480/6,291,456 B`（41.43%），C6 `1,196,176/6,291,456 B`（19.01%）。串口关键行：两块都打印 `[WEB] device key …`；S3 `[CLOCK] running at 240 MHz`；C6 `[CLOCK] asked for Fast, this part reached Normal` + `running at 160 MHz`——`health.clock` 报的就是这个实际档位。两块都在 LAN 上取到 `/`（gzip 200、`text/html; charset=utf-8`）与 `app-<hash>.js`（161,330 B gzip）：
+
+```text
+GET /api/v1/hello -> {"name":"vanling-cdef","mac":"02:1F:88:AB:CD:EF","setup":false,"key":true,"fw":"0.1.0","chip":"ESP32-S3","heap":356128,"heapTotal":524288}
+GET /api/v1/state -> 200（带 X-Device-Key）：roles=[1,0]、backed=31、glow={"scope":1,"pattern":1,"period":3000,"hue":28,"peak":255}、health={"heapFree":356128,"heapMin":356080,"clock":240,"uptime":18,"served":8}
+POST /api/v1/action {"op":"glow","scope":1,"pattern":1,"period":2600,"hue":40,"peak":210} -> 200（state 里 glow 同步）
+POST /api/v1/action {"op":"lighting","control":7,"pct":55} -> 200（state 里 backlight=55）
+```
+
+C6 同一版：`hello` 报 `chip":"ESP32-C6"`、`heapTotal":131072`；`state` 的 `roles=[2,0]`、`backed=16`、`clock=160`；`lamp` 写 `instance=0`、`mode=2/brightness=180/hue=170` 得 200，`state` 里 `mode=2/brightness=180/hue=170`。C6 没有屏幕，所以网页只出 RGB 页（灯珠卡）与概览，没有 Display 页；这正是 `roles`/`backed` 过滤在真机上的样子。
+
+`[实测]` 台架两块板都连着时端口号随插拔变化：本轮 C6 是 `cu.usbmodem14201`、S3 是 `cu.usbmodem1442301`，先用 `espflash board-info --port …` 认芯片再烧。S3 的 `moon run iot:flash-s3` 不挂 monitor，烧完直接复位；C6 的 `moon run iot:flash` 带 `--monitor`，验串口时改用 `espflash monitor --non-interactive` 并在 14 s 后手动结束。
 
 ## 台架验收的成本
 

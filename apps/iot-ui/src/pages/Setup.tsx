@@ -14,11 +14,13 @@ import {
   Title,
 } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
-import { fetchScan, openSession, sendAction, setDeviceKey, Unavailable } from '../api';
+import { fetchScan, fetchState, openSession, sendAction, setDeviceKey, Unavailable } from '../api';
 import { LanguageSwitch } from '../components/LanguageSwitch';
-import type { Hello, Scan, ScanRow } from '../schemas';
+import { PHASES, type Hello, type Scan, type ScanRow } from '../schemas';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const FAILED = PHASES.indexOf('failed');
 
 export function Setup({ info }: { info: Hello }) {
   const { t } = useTranslation();
@@ -47,13 +49,22 @@ export function Setup({ info }: { info: Hello }) {
     setBusy(true);
     setError(null);
     try {
+      let before = -1;
+      try {
+        before = (await fetchScan()).generation;
+      } catch {
+        // The first round this page ever waits for is the one the rescan asks for.
+      }
       await sendAction({ op: 'network', action: 'rescan' });
       for (let attempt = 0; attempt < 25; attempt += 1) {
         await sleep(600);
         try {
-          setScan(await fetchScan());
-          setBusy(false);
-          return;
+          const next = await fetchScan();
+          if (next.generation > before) {
+            setScan(next);
+            setBusy(false);
+            return;
+          }
         } catch (reason) {
           if (!(reason instanceof Unavailable)) {
             throw reason;
@@ -99,7 +110,27 @@ export function Setup({ info }: { info: Hello }) {
     } catch (reason) {
       setJoining(null);
       setError(describe(reason));
+      return;
     }
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      await sleep(1000);
+      try {
+        const next = await fetchState();
+        if (next.link.phase === FAILED) {
+          setJoining(null);
+          setError(t('setup.rejected', { ssid: row.ssid }));
+          return;
+        }
+        if (!next.link.setup) {
+          return;
+        }
+      } catch {
+        // The access point is gone: the device took the join and left.
+        return;
+      }
+    }
+    setJoining(null);
+    setError(t('setup.rejected', { ssid: row.ssid }));
   };
 
   return (

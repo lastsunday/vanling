@@ -157,6 +157,8 @@ fn build_wiring(
                 network: &RUNTIME.network,
                 readiness: &RUNTIME.readiness,
                 heap_free: iot_chip_esp::heap_free,
+                heap_total: iot_chip_esp::PRODUCT_HEAP_BYTES,
+                chip: iot_chip_esp::CHIP_NAME,
                 key: key.expect("a taken station comes with a key"),
                 web: &RUNTIME.web,
             },

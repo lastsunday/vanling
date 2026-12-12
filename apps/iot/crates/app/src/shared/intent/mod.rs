@@ -10,10 +10,12 @@ pub use self::keyboard::{CHARS, Cycling, Key, Layer, MAX_CANDIDATES, MULTITAP_WI
 pub const CLIP_BYTES: usize = 192;
 
 use crate::shared::i18n::Lang;
+use crate::shared::model::GlowScope;
 use crate::shared::ui::foundation::tag::Tag;
 use iot_core::drivers::http::Url;
 use iot_core::drivers::input::{ClickPattern, GestureEvent, InputEvent, SwipeDirection};
 use iot_core::drivers::network::{AccessPoint, LinkStatus, Ssid};
+use iot_core::light::Effect;
 use iot_core::ui::{Rect, ThemeId};
 use iot_core::web::key::DeviceKey;
 
@@ -264,6 +266,18 @@ pub enum LightingIntent {
         pct: u8,
     },
     LetGo,
+    /// An absolute setting from the page; it replaces the step-wise verbs.
+    Configure(GlowConfig),
+}
+
+/// The glass glow as one absolute write, mirroring the sliders on the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GlowConfig {
+    pub scope: GlowScope,
+    pub pattern: Effect,
+    pub period_ms: u16,
+    pub hue: u8,
+    pub peak: u8,
 }
 
 /// A gesture the page has already resolved against its own tags and scroll box.
@@ -365,6 +379,26 @@ pub enum LightAction {
     NextEffect,
     /// Off ↔ the last lit state's boot default.
     TogglePower,
+    /// An absolute setting: what a web slider names instead of stepping.
+    Configure(LightConfig),
+}
+
+/// The light modes a page names; `Steady` is a solid colour, not a breathing one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LightMode {
+    Off,
+    Solid,
+    Breath,
+}
+
+/// A whole light setting, so one request cannot leave the surface half applied.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LightConfig {
+    pub mode: LightMode,
+    pub brightness: u8,
+    pub hue: u8,
+    pub period_ms: u32,
+    pub effect: Effect,
 }
 
 impl LightAction {

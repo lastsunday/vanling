@@ -3,8 +3,8 @@ title = "HTTP Client and HTTP Test Page Record"
 weight = 66
 sort_by = "weight"
 [extra]
-source_file_hash = "1ad8a95de84f67279f7fa93a2b08cec320830559"
-translated_at = "2026-12-12T02:46:33Z"
+source_file_hash = "c654b7823b46eb4e17c449a340c4ea9594a3dd44"
+translated_at = "2026-12-12T10:11:27Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -60,7 +60,7 @@ Each lane's connection slot (`TcpClientState<1, 1024, 1024>`, about 2 KB) and it
 - `STOP` sets the state's `cancel`; `HttpSystem` sends one `Cancel` to each of the four lanes. The worker drops the current future and reports `Failed(Cancelled)`, drawn as `ERR STOP`, and the lane can take the next request immediately. A lane with nothing in flight ignores the cancel.
 - Elapsed time is measured per request in the worker: an `Instant` is taken before sending and the answer (or cancel) writes milliseconds into `Report.answer.ms`, so the state layer no longer subtracts frames. Under one second prints whole `ms`, otherwise one decimal of a second (`1.2s`, `5.0s`). The result line and the table carry it; the header badge does not, so it cannot push the board address aside.
 - Leaving the page does not cancel a run; results keep arriving and are there on return.
-- The header badge still shows the newest report: success `HTTP 200 1256B`, failure `HTTP ERR CONN` (`LINK`/`URL`/`DNS`/`CONN`/`IO`/`BUF`/`TIME`/`TLS`/`STOP`). `[test]` `format_http` / `format_http_row` / `format_elapsed` pin the formats, the golden pins the whole page; `HttpState`'s tests pin gateway adoption and deduplication, removal shifting, four-lane dispatch and the fifth row waiting, the success tally and its retention after a run, a single request clearing the old tally, out-of-order landing, no re-send after a cancel, a gateway queued mid-run, and the empty-gateway refusal, while `HttpSystem`'s tests pin one frame filling every free lane and STOP broadcasting once.
+- The header badge still shows the newest report: success `HTTP 200 1256B`, failure `HTTP ERR CONN` (`LINK`/`URL`/`DNS`/`CONN`/`IO`/`BUF`/`TIME`/`TLS`/`STOP`). **This badge lives on the HTTP page only**; the Network page's header used to draw the same report, so a `CHECK` with no address ended in `NoLink` and left `ERR LINK` hanging there. Since 2026-12-12 it is gone from that page (and the Network page's `TEST` appears only when there is an address). `[test]` `format_http` / `format_http_row` / `format_elapsed` pin the formats, the golden pins the whole page; `HttpState`'s tests pin gateway adoption and deduplication, removal shifting, four-lane dispatch and the fifth row waiting, the success tally and its retention after a run, a single request clearing the old tally, out-of-order landing, no re-send after a cancel, a gateway queued mid-run, and the empty-gateway refusal, while `HttpSystem`'s tests pin one frame filling every free lane and STOP broadcasting once.
 
 ## Reproduction and measurements
 

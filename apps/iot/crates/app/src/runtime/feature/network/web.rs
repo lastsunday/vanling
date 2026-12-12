@@ -306,10 +306,12 @@ async fn answer(
         key: watch.key(),
         name: name.as_bytes(),
         mac,
+        chip: watch.chip(),
         state: state.as_ref(),
         scan: scanned.as_ref(),
         scan_generation: generation,
         heap_free: watch.heap_free(),
+        heap_total: watch.heap_total(),
     };
     let (keep, command, status, size) = match route(&request, &mut scratch, &context) {
         Action::Reply(reply) => {

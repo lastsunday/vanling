@@ -23,16 +23,17 @@ impl<'a, C: ClockSink> GovernorSystem<'a, C> {
 
 impl<C: ClockSink> System for GovernorSystem<'_, C> {
     fn tick(&mut self, manager: &mut DeviceManager, _now_ms: u32) {
-        if let Some(applied) = self.governor.apply(manager.demand(), self.sink)
-            && let Some(short) = applied.undercuts
-        {
-            log::warn!(
-                "[CLOCK] a page asked for {:?}, but {} is running and needs {:?} \
-                 — applying the page's choice",
-                applied.asked,
-                short.key,
-                short.needed,
-            );
+        if let Some(applied) = self.governor.apply(manager.demand(), self.sink) {
+            manager.note_clock(self.sink.mhz(applied.running));
+            if let Some(short) = applied.undercuts {
+                log::warn!(
+                    "[CLOCK] a page asked for {:?}, but {} is running and needs {:?} \
+                     — applying the page's choice",
+                    applied.asked,
+                    short.key,
+                    short.needed,
+                );
+            }
         }
     }
 }

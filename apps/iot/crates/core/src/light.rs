@@ -32,6 +32,44 @@ pub enum Effect {
     Sos,
 }
 
+impl Effect {
+    /// The stable code the page and the wire share; it follows this list's order.
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Steady => 0,
+            Self::Breath => 1,
+            Self::Cycle => 2,
+            Self::Aurora => 3,
+            Self::Candle => 4,
+            Self::Pulse => 5,
+            Self::Heartbeat => 6,
+            Self::Lightning => 7,
+            Self::Sparkle => 8,
+            Self::Strobe => 9,
+            Self::Police => 10,
+            Self::Sos => 11,
+        }
+    }
+
+    pub const fn from_code(code: u8) -> Option<Self> {
+        Some(match code {
+            0 => Self::Steady,
+            1 => Self::Breath,
+            2 => Self::Cycle,
+            3 => Self::Aurora,
+            4 => Self::Candle,
+            5 => Self::Pulse,
+            6 => Self::Heartbeat,
+            7 => Self::Lightning,
+            8 => Self::Sparkle,
+            9 => Self::Strobe,
+            10 => Self::Police,
+            11 => Self::Sos,
+            _ => return None,
+        })
+    }
+}
+
 /// The parameters every effect shares: an envelope, a hue path and a colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EffectParams {
@@ -1039,6 +1077,31 @@ mod tests {
         assert_eq!(brightness_of(params.sample(Effect::Sos, 800).color), 200);
         assert_eq!(params.sample(Effect::Sos, 1_100).color, Rgb(0, 0, 0));
         assert_eq!(params.sample(Effect::Sos, 2_500).color, Rgb(0, 0, 0));
+    }
+
+    #[test]
+    fn every_effect_code_round_trips() {
+        for (index, effect) in [
+            Effect::Steady,
+            Effect::Breath,
+            Effect::Cycle,
+            Effect::Aurora,
+            Effect::Candle,
+            Effect::Pulse,
+            Effect::Heartbeat,
+            Effect::Lightning,
+            Effect::Sparkle,
+            Effect::Strobe,
+            Effect::Police,
+            Effect::Sos,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(effect.code(), index as u8);
+            assert_eq!(Effect::from_code(index as u8), Some(effect));
+        }
+        assert_eq!(Effect::from_code(12), None);
     }
 
     #[test]

@@ -10,7 +10,7 @@ use crate::shared::intent::{BusinessIntent, InputIntent, NavigationIntent, Netwo
 use crate::shared::model::{DeviceState, NetworkView};
 use crate::shared::route::PageId;
 use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
-use iot_core::drivers::network::{AccessPoint, LinkStatus, NetworkMode, SetupHost};
+use iot_core::drivers::network::{AccessPoint, LinkPhase, LinkStatus, NetworkMode, SetupHost};
 
 pub(crate) fn bind(
     op: &InputIntent,
@@ -59,7 +59,7 @@ fn tap(
         return Some(answer);
     }
     if let Some(cell) = shape::toolbar_cell_at(x, y) {
-        return Some(strip(draft, current.network.link).command(cell));
+        return strip(draft, current.network.link).command(cell);
     }
     if !Band::Content.showing(draft, current.network.link) {
         return None;
@@ -134,12 +134,14 @@ pub struct Strip {
 }
 
 impl Strip {
-    /// The command a tap on `cell` sends.
-    pub fn command(self, cell: ToolbarCell) -> BusinessIntent {
-        match (cell, self.left) {
-            (ToolbarCell::Left, Some(left)) => left.command,
-            _ => self.right.command,
-        }
+    /// The command a tap on `cell` sends; a waiting cell names none, so a tap on it does
+    /// nothing rather than resignalling the ask it is waiting for.
+    pub fn command(self, cell: ToolbarCell) -> Option<BusinessIntent> {
+        let control = match (cell, self.left) {
+            (ToolbarCell::Left, Some(left)) => left,
+            _ => self.right,
+        };
+        (control.kind != ControlKind::Wait).then_some(control.command)
     }
 
     /// What `cell` does.
@@ -219,8 +221,14 @@ pub fn strip(draft: NetworkView, link: LinkStatus) -> Strip {
             kind: ControlKind::Leave,
             command: BusinessIntent::Network(NetworkIntent::Leave),
         };
+        // A test page needs an address to reach; until the link has one, the cell waits.
+        let reachable = link.phase == LinkPhase::Connected && link.address.is_some();
         let right = Control {
-            kind: ControlKind::Test,
+            kind: if reachable {
+                ControlKind::Test
+            } else {
+                ControlKind::Wait
+            },
             command: BusinessIntent::Navigation(NavigationIntent::Go(PageId::Http.code())),
         };
         return Strip {

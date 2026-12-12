@@ -17,6 +17,7 @@ fn state(serving: bool) -> DeviceState {
         serving,
         served: 7,
         heap_free: 51_200,
+        heap_min: 0,
     };
     state
 }

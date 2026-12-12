@@ -28,6 +28,10 @@ impl super::Service for ServerService {
             BusinessIntent::Web(WebIntent::Stats { served, heap_free }) => {
                 state.server.served = *served;
                 state.server.heap_free = *heap_free;
+                state.server.heap_min = match state.server.heap_min {
+                    0 => *heap_free,
+                    low => low.min(*heap_free),
+                };
             }
             BusinessIntent::Web(WebIntent::Key(key)) => state.server.key = Some(*key),
             _ => (),

@@ -8,13 +8,15 @@ use iot_core::web::key::DeviceKey;
 use iot_core::web::wire::{Bounded, Sink, push_usize};
 
 use crate::shared::intent::{
-    AudioIntent, BusinessIntent, LightAction, LightingControl, LightingIntent, NavigationIntent,
-    PlaybackAction, SettingsIntent,
+    AudioIntent, BusinessIntent, GlowConfig, LightAction, LightConfig, LightMode, LightingControl,
+    LightingIntent, NavigationIntent, PlaybackAction, SettingsIntent,
 };
+use crate::shared::model::GlowScope;
 use crate::shared::route::PageId;
 use crate::shared::snapshot::WebState;
 use crate::shared::ui::foundation::tag::Tag;
 use crate::state::NetworkCommand;
+use iot_core::light::Effect;
 
 pub struct Reply<'a> {
     pub response: Response<'a>,
@@ -37,10 +39,12 @@ pub struct RequestFacts<'a> {
     pub key: DeviceKey,
     pub name: &'a [u8],
     pub mac: [u8; 6],
+    pub chip: &'a [u8],
     pub state: Option<&'a WebState>,
     pub scan: Option<&'a ApList>,
     pub scan_generation: u32,
     pub heap_free: usize,
+    pub heap_total: usize,
 }
 
 const API: &str = "/api/v1/";
@@ -226,8 +230,14 @@ fn hello(out: &mut Bounded<'_>, context: &RequestFacts<'_>) -> usize {
         && out.write(if context.setup { b"true" } else { b"false" })
         && push_field(out, &mut comma, "key")
         && out.write(b"true")
+        && push_field(out, &mut comma, "fw")
+        && push_string(out, env!("CARGO_PKG_VERSION").as_bytes())
+        && push_field(out, &mut comma, "chip")
+        && push_string(out, context.chip)
         && push_field(out, &mut comma, "heap")
         && push_usize(out, context.heap_free)
+        && push_field(out, &mut comma, "heapTotal")
+        && push_usize(out, context.heap_total)
         && out.write(b"}");
     if written { out.written() } else { 0 }
 }
@@ -263,12 +273,12 @@ fn action<'a>(request: &Request<'a>, context: &RequestFacts<'_>) -> Action<'a> {
     }
 }
 
-struct Effect {
+struct Verb {
     intent: Option<BusinessIntent>,
     network: Option<NetworkCommand>,
 }
 
-fn dispatch(op: &str, object: &Object, context: &RequestFacts<'_>) -> Result<Effect, &'static str> {
+fn dispatch(op: &str, object: &Object, context: &RequestFacts<'_>) -> Result<Verb, &'static str> {
     match op {
         "light" => {
             let instance = instance(object)?;
@@ -283,7 +293,7 @@ fn dispatch(op: &str, object: &Object, context: &RequestFacts<'_>) -> Result<Eff
                 Some("next_effect") => LightAction::NextEffect,
                 _ => return Err("no light action"),
             };
-            Ok(Effect {
+            Ok(Verb {
                 intent: Some(BusinessIntent::Light { instance, action }),
                 network: None,
             })
@@ -293,7 +303,7 @@ fn dispatch(op: &str, object: &Object, context: &RequestFacts<'_>) -> Result<Eff
             let control =
                 LightingControl::from_tag(tag as u16).ok_or("that control does not exist")?;
             let pct = percent(object)?;
-            Ok(Effect {
+            Ok(Verb {
                 intent: Some(BusinessIntent::Lighting(LightingIntent::Tap {
                     control,
                     pct,
@@ -301,10 +311,12 @@ fn dispatch(op: &str, object: &Object, context: &RequestFacts<'_>) -> Result<Eff
                 network: None,
             })
         }
+        "lamp" => lamp(object),
+        "glow" => glow(object),
         "page" => {
             let path = object.str("path").ok_or("no page path")?;
             let page = PageId::from_path(path).ok_or("that page does not exist")?;
-            Ok(Effect {
+            Ok(Verb {
                 intent: Some(BusinessIntent::Navigation(NavigationIntent::Go(
                     page.code(),
                 ))),
@@ -317,17 +329,17 @@ fn dispatch(op: &str, object: &Object, context: &RequestFacts<'_>) -> Result<Eff
                 Some("stop") => AudioIntent::Stop,
                 _ => return Err("no audio action"),
             };
-            Ok(Effect {
+            Ok(Verb {
                 intent: Some(BusinessIntent::Audio(intent)),
                 network: None,
             })
         }
         "playback" => match object.str("action") {
-            Some("next") => Ok(Effect {
+            Some("next") => Ok(Verb {
                 intent: Some(BusinessIntent::Playback(PlaybackAction::Next)),
                 network: None,
             }),
-            Some("mute") => Ok(Effect {
+            Some("mute") => Ok(Verb {
                 intent: Some(BusinessIntent::Playback(PlaybackAction::SetMuted(
                     object.bool("muted").ok_or("no muted value")?,
                 ))),
@@ -349,7 +361,7 @@ fn dispatch(op: &str, object: &Object, context: &RequestFacts<'_>) -> Result<Eff
                 };
                 intent = Some(BusinessIntent::Settings(SettingsIntent::SetTheme { theme }));
             }
-            Ok(Effect {
+            Ok(Verb {
                 intent,
                 network: None,
             })
@@ -359,7 +371,7 @@ fn dispatch(op: &str, object: &Object, context: &RequestFacts<'_>) -> Result<Eff
     }
 }
 
-fn network(object: &Object, _context: &RequestFacts<'_>) -> Result<Effect, &'static str> {
+fn network(object: &Object, _context: &RequestFacts<'_>) -> Result<Verb, &'static str> {
     let action = object.str("action").ok_or("no network action")?;
     let command = match action {
         "join" => {
@@ -377,7 +389,7 @@ fn network(object: &Object, _context: &RequestFacts<'_>) -> Result<Effect, &'sta
         "rescan" => NetworkCommand::ScanNow,
         _ => return Err("no such network action"),
     };
-    Ok(Effect {
+    Ok(Verb {
         intent: None,
         network: Some(command),
     })
@@ -389,6 +401,83 @@ fn instance(object: &Object) -> Result<u8, &'static str> {
         .ok()
         .filter(|instance| usize::from(*instance) < crate::shared::model::MAX_LIGHTS)
         .ok_or("no such light")
+}
+
+/// A light as one absolute setting; the page sends every field it owns.
+fn lamp(object: &Object) -> Result<Verb, &'static str> {
+    let instance = instance(object)?;
+    let mode = match object.str("mode") {
+        Some("off") => LightMode::Off,
+        Some("solid") => LightMode::Solid,
+        Some("breath") => LightMode::Breath,
+        Some(_) => return Err("mode is off, solid or breath"),
+        None => return Err("no mode"),
+    };
+    let effect = match object.int("effect") {
+        Some(code) => u8::try_from(code)
+            .ok()
+            .and_then(Effect::from_code)
+            .ok_or("no such effect")?,
+        None => Effect::Breath,
+    };
+    Ok(Verb {
+        intent: Some(BusinessIntent::Light {
+            instance,
+            action: LightAction::Configure(LightConfig {
+                mode,
+                brightness: byte(object, "brightness", 255)?,
+                hue: byte(object, "hue", 0)?,
+                period_ms: u32::from(period(object, 3_000)?),
+                effect,
+            }),
+        }),
+        network: None,
+    })
+}
+
+/// The glass glow as one absolute setting; milliseconds are sent, not a slider percentage.
+fn glow(object: &Object) -> Result<Verb, &'static str> {
+    let scope = match object.int("scope") {
+        Some(0) => GlowScope::Off,
+        Some(1) => GlowScope::Page,
+        Some(2) => GlowScope::Everywhere,
+        _ => return Err("scope is 0..2"),
+    };
+    let pattern = object.int("pattern").ok_or("no pattern").and_then(|code| {
+        u8::try_from(code)
+            .ok()
+            .and_then(Effect::from_code)
+            .ok_or("no such pattern")
+    })?;
+    Ok(Verb {
+        intent: Some(BusinessIntent::Lighting(LightingIntent::Configure(
+            GlowConfig {
+                scope,
+                pattern,
+                period_ms: period(object, 3_000)?,
+                hue: byte(object, "hue", 0)?,
+                peak: byte(object, "peak", 255)?,
+            },
+        ))),
+        network: None,
+    })
+}
+
+fn byte(object: &Object, name: &str, default: u8) -> Result<u8, &'static str> {
+    match object.int(name) {
+        None => Ok(default),
+        Some(value) => u8::try_from(value).map_err(|_| "value is 0..255"),
+    }
+}
+
+fn period(object: &Object, default: u16) -> Result<u16, &'static str> {
+    match object.int("period") {
+        None => Ok(default),
+        Some(value) => u16::try_from(value)
+            .ok()
+            .filter(|value| (500..=5_000).contains(value))
+            .ok_or("period is 500..5000"),
+    }
 }
 
 fn percent(object: &Object) -> Result<u8, &'static str> {
@@ -419,10 +508,12 @@ mod tests {
             key: KEY,
             name: b"vanling-1fc2",
             mac: [0x02, 0x1f, 0x88, 0xab, 0xcd, 0xef],
+            chip: b"ESP32-S3",
             state,
             scan: None,
             scan_generation: 7,
             heap_free: 12_345,
+            heap_total: 512 * 1024,
         }
     }
 
@@ -447,7 +538,7 @@ mod tests {
 
     #[test]
     fn hello_is_open_and_names_the_setup_host() {
-        let mut scratch = [0u8; 512];
+        let mut scratch = [0u8; 1_024];
         let ctx = context(true, None);
         let Action::Reply(reply) = get("/api/v1/hello", &mut scratch, &ctx) else {
             panic!("hello is not a list");
@@ -456,11 +547,14 @@ mod tests {
         assert!(text.contains("\"name\":\"vanling-1fc2\""), "{text}");
         assert!(text.contains("\"setup\":true"), "{text}");
         assert!(text.contains("\"mac\":\"02:1F:88:AB:CD:EF\""), "{text}");
+        assert!(text.contains("\"chip\":\"ESP32-S3\""), "{text}");
+        assert!(text.contains("\"fw\":\""), "{text}");
+        assert!(text.contains("\"heapTotal\":524288"), "{text}");
     }
 
     #[test]
     fn a_session_opens_only_on_the_access_point() {
-        let mut scratch = [0u8; 512];
+        let mut scratch = [0u8; 1_024];
         let request = Request::parse(b"POST /api/v1/session HTTP/1.1\r\nContent-Length: 0\r\n\r\n")
             .expect("a request");
         let setup = context(true, None);
@@ -490,7 +584,7 @@ mod tests {
         let request = Request::parse(raw).expect("a request");
         assert_eq!(request.body, BODY);
 
-        let mut scratch = [0u8; 512];
+        let mut scratch = [0u8; 1_024];
         let setup = context(true, None);
         match route(&request, &mut scratch, &setup) {
             Action::Reply(reply) => {
@@ -520,7 +614,7 @@ mod tests {
 
     #[test]
     fn the_state_needs_the_key_and_a_published_snapshot() {
-        let mut scratch = [0u8; 512];
+        let mut scratch = [0u8; 1_024];
         let ctx = context(false, None);
         assert_eq!(
             status_of(get("/api/v1/state", &mut scratch, &ctx)),
@@ -544,7 +638,7 @@ mod tests {
 
     #[test]
     fn a_wrong_key_is_refused_and_the_scan_needs_the_setup_host() {
-        let mut scratch = [0u8; 512];
+        let mut scratch = [0u8; 1_024];
         let state = WebState::default();
         let ctx = context(false, Some(&state));
         let request =
@@ -601,8 +695,83 @@ mod tests {
     }
 
     #[test]
+    fn a_lamp_setting_is_absolute_and_keeps_its_effect() {
+        let ctx = context(false, None);
+        let object = Object::parse(
+            br#"{"op":"lamp","instance":0,"mode":"breath","effect":3,"brightness":180,"hue":128,"period":2400}"#,
+        )
+        .expect("an object");
+        assert_eq!(
+            dispatch("lamp", &object, &ctx).expect("a lamp verb").intent,
+            Some(BusinessIntent::Light {
+                instance: 0,
+                action: LightAction::Configure(LightConfig {
+                    mode: LightMode::Breath,
+                    brightness: 180,
+                    hue: 128,
+                    period_ms: 2_400,
+                    effect: Effect::Aurora,
+                }),
+            })
+        );
+    }
+
+    #[test]
+    fn a_glow_setting_carries_milliseconds() {
+        let ctx = context(false, None);
+        let object = Object::parse(
+            br#"{"op":"glow","scope":2,"pattern":5,"period":3000,"hue":28,"peak":200}"#,
+        )
+        .expect("an object");
+        assert_eq!(
+            dispatch("glow", &object, &ctx).expect("a glow verb").intent,
+            Some(BusinessIntent::Lighting(LightingIntent::Configure(
+                GlowConfig {
+                    scope: GlowScope::Everywhere,
+                    pattern: Effect::Pulse,
+                    period_ms: 3_000,
+                    hue: 28,
+                    peak: 200,
+                },
+            )))
+        );
+    }
+
+    #[test]
+    fn out_of_range_lamp_and_glow_values_are_refused() {
+        let ctx = context(false, None);
+        for (op, body) in [
+            (
+                "lamp",
+                br#"{"op":"lamp","mode":"solid","brightness":256}"#.as_slice(),
+            ),
+            (
+                "lamp",
+                br#"{"op":"lamp","mode":"breath","period":499}"#.as_slice(),
+            ),
+            ("lamp", br#"{"op":"lamp","mode":"spin"}"#.as_slice()),
+            (
+                "lamp",
+                br#"{"op":"lamp","mode":"breath","effect":12}"#.as_slice(),
+            ),
+            ("glow", br#"{"op":"glow","scope":3,"pattern":1}"#.as_slice()),
+            (
+                "glow",
+                br#"{"op":"glow","scope":1,"pattern":12}"#.as_slice(),
+            ),
+            (
+                "glow",
+                br#"{"op":"glow","scope":1,"pattern":1,"period":5001}"#.as_slice(),
+            ),
+        ] {
+            let object = Object::parse(body).expect("an object");
+            assert!(dispatch(op, &object, &ctx).is_err(), "{body:?} was taken");
+        }
+    }
+
+    #[test]
     fn the_setup_host_redirects_a_captive_probe() {
-        let mut scratch = [0u8; 512];
+        let mut scratch = [0u8; 1_024];
         let ctx = context(true, None);
         if crate::assets::WEB.is_none() {
             return;
@@ -629,7 +798,7 @@ mod tests {
         let Some(setup) = bundle.file("/setup.html") else {
             panic!("the setup entry is missing; rebuild iot-ui");
         };
-        let mut scratch = [0u8; 512];
+        let mut scratch = [0u8; 1_024];
         let ctx = context(true, None);
         let Action::Reply(reply) = get("/", &mut scratch, &ctx) else {
             panic!("the root is an answer");
@@ -645,7 +814,7 @@ mod tests {
 
     #[test]
     fn the_station_serves_the_spa_for_unknown_paths() {
-        let mut scratch = [0u8; 512];
+        let mut scratch = [0u8; 1_024];
         let ctx = context(false, None);
         if crate::assets::WEB.is_some() {
             for path in ["/", "/deep/route", "/no-such-page"] {
@@ -676,7 +845,7 @@ mod tests {
 
     #[test]
     fn every_api_answer_head_fits_the_piece_buffer() {
-        let mut scratch = [0u8; 512];
+        let mut scratch = [0u8; 1_024];
         let state = WebState::default();
         let ctx = context(true, Some(&state));
         for path in ["/api/v1/hello", "/api/v1/state", "/api/v1/scan"] {

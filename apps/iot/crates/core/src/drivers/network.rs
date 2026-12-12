@@ -864,6 +864,11 @@ pub trait Station {
 
     fn status(&self) -> LinkStatus;
 
+    /// Whether the driver still holds the station. `status` is the last report the worker drew;
+    /// this is the radio's own word, so a drop the driver takes on its own shows up before the
+    /// address watchdog has counted its windows.
+    fn is_connected(&self) -> bool;
+
     fn note_address(&mut self, address: Option<Ipv4>);
 
     fn take_device(&mut self) -> Option<Self::Device>;

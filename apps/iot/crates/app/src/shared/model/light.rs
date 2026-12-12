@@ -1,9 +1,9 @@
 //! The light surfaces as the render loop reads them: breathing, page behavior, and the verb tables.
 
 use iot_core::drivers::network::NetworkError;
-use iot_core::light::{Effect, EffectParams, GROUP_CAPACITY, Rgb, Sample};
+use iot_core::light::{Effect, EffectParams, GROUP_CAPACITY, Rgb, Sample, hsv_to_rgb};
 
-use crate::shared::intent::LightAction;
+use crate::shared::intent::{LightAction, LightConfig, LightMode};
 
 pub use iot_core::light::Effect as GlowPattern;
 
@@ -317,6 +317,38 @@ impl LightState {
             LightAction::Brightness { up } => swipe_brightness(self, up),
             LightAction::NextEffect => advance_effect(self),
             LightAction::TogglePower => Some(toggle_power(self)),
+            LightAction::Configure(config) => Some(self.configure(config)),
+        }
+    }
+
+    /// An absolute setting, used by the page's sliders. `Steady` lands on a solid colour rather
+    /// than a flat breath, and a breathing effect keeps its own saturation while the page owns
+    /// the hue, pace and peak.
+    pub fn configure(self, config: LightConfig) -> Self {
+        match config.mode {
+            LightMode::Off => Self::Off,
+            LightMode::Solid => Self::Solid {
+                color: hsv_to_rgb(config.hue, 255, 255),
+                brightness: config.brightness,
+            },
+            LightMode::Breath => {
+                let LightState::Breath(base) = Self::boot() else {
+                    unreachable!("boot is a breath");
+                };
+                let saturation = tone(config.effect, base).saturation;
+                Self::Breath(Breath {
+                    effect: config.effect,
+                    period_ms: config.period_ms.max(1),
+                    hue_period_ms: 0,
+                    hue_span: 0,
+                    min_brightness: trough(config.brightness),
+                    max_brightness: config.brightness,
+                    saturation,
+                    hue: config.hue,
+                    group: [0; Breath::MAX_GROUP],
+                    group_len: 0,
+                })
+            }
         }
     }
 
@@ -1168,6 +1200,42 @@ mod actions {
         assert_eq!(
             LightState::Off.apply(LightAction::TogglePower),
             Some(LightState::boot())
+        );
+    }
+
+    #[test]
+    fn an_absolute_setting_lands_on_the_named_mode() {
+        use crate::shared::intent::{LightConfig, LightMode};
+        let config = |mode, brightness, hue, period_ms, effect| LightConfig {
+            mode,
+            brightness,
+            hue,
+            period_ms,
+            effect,
+        };
+        assert_eq!(
+            LightState::Off.configure(config(LightMode::Solid, 120, 85, 1_000, Effect::Steady)),
+            LightState::Solid {
+                color: hsv_to_rgb(85, 255, 255),
+                brightness: 120,
+            },
+            "a solid setting takes the hue at full saturation"
+        );
+        let LightState::Breath(breath) =
+            LightState::Off.configure(config(LightMode::Breath, 200, 28, 2_400, Effect::Candle))
+        else {
+            panic!("a breath setting is a breath");
+        };
+        assert_eq!(breath.effect, Effect::Candle);
+        assert_eq!(breath.period_ms, 2_400);
+        assert_eq!(breath.hue, 28);
+        assert_eq!(breath.max_brightness, 200);
+        assert_eq!(breath.min_brightness, trough(200));
+        assert_eq!(breath.saturation, 200, "candle keeps its own saturation");
+        assert_eq!(breath.group_len, 0, "the page owns one hue");
+        assert_eq!(
+            LightState::boot().configure(config(LightMode::Off, 200, 0, 1_000, Effect::Sos)),
+            LightState::Off
         );
     }
 

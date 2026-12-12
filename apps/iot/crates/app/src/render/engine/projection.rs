@@ -236,6 +236,7 @@ mod tests {
                 network: _,
                 http: _,
                 server: _,
+                clock_mhz: _,
                 touch: _,
                 dropped_intents: _,
                 lang: _,

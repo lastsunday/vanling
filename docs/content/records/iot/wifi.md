@@ -122,7 +122,7 @@ C6 上这个 arm 是**空函数**：`init_clocks()` 注释写着 `// done in esp
 - **AP host 先扫一轮再起热点**：`scans_on_entry(mode)` 让 `SetupHost::AccessPoint` 的 `pick` 只等命令；列表由 `setup_session` 在 `begin_setup` 之前扫好并发布，配网页打开时直接 `GET /scan` 拿到它。扫描期间电台不在 AP 信道上，压在 DHCP 或首个探测上就是一次连接超时，所以不能等热点起来再扫。`[测试]` `the_access_point_waits_for_the_page_before_its_first_scan`、`every_other_face_scans_on_entry`。
 - **不发 DHCP option 114**：RFC 8910 要求 capport URI 是带可信证书的 https；原先的 `http://192.168.4.1/` 对 iOS 是一个不可用地址，而 Android 的 `DEFAULT_REQUESTED_PARAMS` 根本不请求 114。探测仍由 DNS + `302` 接住（`CAPTIVE_API = None`）。`[测试]` `the_setup_lease_names_no_captive_api`。
 - **`[WIFI] DHCP:` 行**：`edge_dhcp` 的服务器一条日志都不打，谁没拿到地址就查不出来。`provision::leases` 用一层薄包装把收到的每个报文（字节数 + 来源）与每条租约（`yiaddr` + 目的地）报到 `debug`；`[实测]` 2026-12-11 手机报 `ERR_ADDRESS_UNREACHABLE` 时设备侧只有播放/输入噪声，`没关联`、`没请求`、`有请求没租约` 三者分不开。
-- **已连接时也回答列表请求**：`hold` 的连接循环原先把 `ScanNow` 丢掉，而面板的 Network 页在 Link 相位画列表带、`snapshot.aps` 一直是 `None`，于是永远显示 `NOT SCANNED`。现在 Network 页每次打开（边沿）扫一轮，`ScanNow` 也扫；`EspStation::scan` 在扫描前后保留原 phase，连接态不会被改回 `Off`。
+- **已连接时也回答列表请求**：`hold` 的连接循环原先把 `ScanNow` 丢掉，而面板的 Network 页在 Link 相位画列表带、`snapshot.aps` 一直是 `None`，于是永远显示 `NOT SCANNED`。现在 Network 页只在列表槽还从未有过列表（`Scan::peek().is_none()`）时于打开边沿扫一轮——连接态每次进页都扫会把电台借走 0.6–1.6 s，是可疑的 deauth 成因；`ScanNow`（网页 `rescan`、面板 `SCAN`）仍然显式扫，`EspStation::scan` 在扫描前后保留原 phase，连接态不会被改回 `Off`。
 - **`begin_setup` 失败不再 `park()`**：失败后回到面板 host、投递 `Failed` 状态，1 s 后允许重试；原先页面停在最后一次状态（通常正是 `NOT SCANNED`）且永不再更新。
 - **面板的档位可等，不该丢**：`deliver` / `flush_mac` 原走 `IntentBus::try_send`，总线满时这一帧的 `LinkStatus` 就丢，而 AP 档不扫描、没有下一轮重投；现在走 `IntentBus::send` 等空位，MAC 先于状态发出，因为页面画接入点名用的正是这条地址。`[测试]` `a_full_ring_delays_a_send_instead_of_losing_it`。
 
@@ -156,6 +156,11 @@ C6 上这个 arm 是**空函数**：`init_clocks()` 注释写着 `// done in esp
 认证只有一个产品决定：有口令 → `Wpa2Personal`，没口令 → `Open`。**空口令不能塞进 `Wpa2Personal`**：空口令的 WPA2 配置是 AP 会拒绝的请求，不是它忽略的字段；`OPEN` 行免键盘直连在 bsp 层会走不通。`[未实测]` 台架上没有开放网络，这一支只有状态机测试与代码审读。
 
 **WPA3-only 与 WPA(1)-only 不在支持范围**：`esp-radio 1.0.0-beta.1` 的 `AuthenticationMethodConfig` 只有 `Open` / `Wep` / `Wpa` / `Wpa2Personal` / `WpaWpa2Personal`，没有 WPA3 变体；WPA2/WPA3 混合模式协商到 WPA2。
+
+## 掉线与重连
+
+- **驱动的连接位要单独问**：`Station::status()` 是报告窗口写下的快照，驱动自己掉线时它仍写着 `Connected`，`embassy-net` 的地址在接口被判 Down 之前也还在。连接循环每个 `WINDOW_MS = 2 s` 窗口读一次 `WifiController::is_connected()`（`Station::is_connected`，由 `EspStation` 实现）；相位为 `Connected` 而驱动已不认时打 `[WIFI] the driver no longer holds the station; associating again`、把地址撤掉、立刻断开重连。原先只有 `AddressWatch` 连续 3 个窗口（≥6 s）才发现没地址，再加 `RETRY_MS`，真掉线到重新关联有 10 s 以上空窗。
+- **掉线原因仍拿不到**：`esp-radio` 只暴露 `is_connected()`，断开原因只能经 `event::EventSubscriber`（占 pubsub 静态预算）。本节的探活回答「掉了没有」，不回答「为什么掉」；要归因再看 `[WIFI]` 行前后有没有扫描或写盘。
 
 ## 分区表
 
@@ -231,6 +236,11 @@ X  0  OK | SHOW
 
 状态层有四条不变量：`keyboard ⇒ entry.is_some()`（否则键盘画在空草稿上，整页点不到东西）、`entry.is_some() ⇒ selected.is_some()`、`confirm == Some(Leave) ⇒ link.is_leavable()`、`rescan_wait ⇒ !link.is_leavable()`。`state::tests::reachable::every_state_the_page_can_reach_keeps_its_invariants` 从开机态出发，用页面真收得到的动作做广度优先（上限 `SWEEP_CAP = 20_000`），对每个新状态查这四条。
 
+工具条的 `WAIT` 是不可点的格子（`Strip::command` 对 `ControlKind::Wait` 返回 `None`），它等的三件事各有清零点：worker 每轮扫描结束都发 `LinkIntent::Scan`（列表变没变都发，`LinkWatch::note_round`），页面在 `note_scan` 里清 `rescan_wait`、不在 `Connecting` 时清 `join_wait`；状态变化仍由 `on_link` 清；离开页面（`collapse`）把三个 wait 全部复位。只靠 `LinkStatus` 变化清 `rescan_wait` 不够：浏览态每轮报告的状态完全相同，会被 `deliver` 的去重吞掉，`SCAN` 就永远停在 `WAIT`。`[测试]` `a_scan_round_ends_the_strips_wait`、`a_scan_round_ends_a_join_the_radio_never_reported`。
+
+`TEST` 只在 `Connected` 且拿到地址时出现，`Connecting` 时右格是 `WAIT`：那时 `stack.config_v4()` 还是 `None`，进去只会得到 `ERR LINK`。`refused` 在新尝试开始时清（`pick_row` / `scan_now` / `switch_host` / `close_setup` / `leave_link`），离开页面保留，它仍是那条失败的解释；`joining()` 在 setup 档不出覆盖层，交出去的 join 不会把配网页遮住。
+
+## 没有面板的板子：开放 AP + 配置页
 **触摸事件只有 `Press` / `Drag` / `Tap`（抬指即发） / `Swipe` / `LongPress` / `Ghost`**：旧版把一次短抬存进 `chamber`，等 `DOUBLE_CLICK_WINDOW_MS = 250` 过期才发布，于是每一次点击都晚 250 ms 才被看见。多击窗口只留给硬件按钮（切页唯一的入口是硬件三连击）。`Tap` 带 `at_ms`，位置报**按下沿**而不是抬指坐标（面板粗糙，抬指会漂）。
 
 **不用手指的验法**：`IOT_PANEL_BENCH` 构建（`bench/replay/mod.rs` 的 `PanelBench`，`state::env` 的 `BENCH` 让 `build_credentials()` 返回 `None`）在渲染循环里每 pass 发一个 tap，走真实的 `intent::translate` 与 `INTENT_BUS` 环，按面板自己的坐标把整条「点一行 → 输口令 → OK → 关联 → 断开 → 点回已存行 → 忘记 → 重扫」走完。复现：

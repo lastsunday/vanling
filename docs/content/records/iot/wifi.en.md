@@ -3,8 +3,8 @@ title = "Wi-Fi Implementation Record"
 weight = 45
 sort_by = "weight"
 [extra]
-source_file_hash = "b6ae0373e631bbc9a817c6fe5d3bbb795a908bdc"
-translated_at = "2026-12-12T03:12:10Z"
+source_file_hash = "665e72aed735e32540da775d302fe75ac362f45b"
+translated_at = "2026-12-12T10:11:27Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -125,7 +125,7 @@ The only thing this side can shorten is packet loss during the join:
 - **One scan before the access point comes up**: `scans_on_entry(mode)` makes `SetupHost::AccessPoint`'s `pick` wait for a command; `setup_session` scans and publishes the list before `begin_setup`, so the page's first `GET /scan` has it. A scan takes the radio off the AP's channel, so it cannot wait until the hotspot is up: landing on DHCP or the first probe costs a connection timeout. `[test]` `the_access_point_waits_for_the_page_before_its_first_scan`, `every_other_face_scans_on_entry`.
 - **No DHCP option 114**: RFC 8910 wants the capport URI to be an https address with a certificate this board cannot present. The old `http://192.168.4.1/` gave iOS an address it could not use, and Android's `DEFAULT_REQUESTED_PARAMS` never requests 114 at all. DNS plus the `302` still catch the probe (`CAPTIVE_API = None`). `[test]` `the_setup_lease_names_no_captive_api`.
 - **`[WIFI] DHCP:` lines**: `edge_dhcp`'s server logs nothing at all, so a client that never gets an address leaves no trace. `provision::leases` wraps the socket and reports every datagram received (size + source) and every lease handed out (`yiaddr` + destination) at `debug`; `[measured]` on 2026-12-11 a phone reporting `ERR_ADDRESS_UNREACHABLE` left only playback/input noise on the device side, which cannot separate "never associated", "never asked" and "asked, no lease".
-- **Answer list requests while connected too**: `hold`'s connected loop used to drop `ScanNow`, and the panel's Network page draws the list band in the Link phase with `snapshot.aps` always `None`, so it read `NOT SCANNED` forever. It now scans each time the Network page opens (an edge) and on `ScanNow`; `EspStation::scan` keeps the phase it found, so a connected link is not reset to `Off`.
+- **Answer list requests while connected too**: `hold`'s connected loop used to drop `ScanNow`, and the panel's Network page draws the list band in the Link phase with `snapshot.aps` always `None`, so it read `NOT SCANNED` forever. It now scans on the opening edge only while the list slot has never held a list (`Scan::peek().is_none()`) — scanning on every entry to a connected page borrows the radio for 0.6–1.6 s, a suspect cause of deauths; `ScanNow` (the page's `rescan`, the panel's `SCAN`) still scans explicitly, and `EspStation::scan` keeps the phase it found, so a connected link is not reset to `Off`.
 - **A failed `begin_setup` no longer parks**: it returns to the panel host, delivers a `Failed` status and allows a retry after 1 s. The page used to keep the last status (usually `NOT SCANNED`) and never change again.
 - **The panel's mode is waited for, not dropped**: `deliver` / `flush_mac` used `IntentBus::try_send`, so a full bus lost that frame's `LinkStatus`, and the access-point host does not scan, so no later round re-sent it. They now use `IntentBus::send` and wait for room; the MAC goes before the status because the page draws the access point's name from that address. `[test]` `a_full_ring_delays_a_send_instead_of_losing_it`.
 
@@ -159,6 +159,11 @@ The only thing this side can shorten is packet loss during the join:
 Authentication has only one product decision: with a passphrase → `Wpa2Personal`, without → `Open`. **An empty passphrase must not be stuffed into `Wpa2Personal`**: a WPA2 config with an empty passphrase is a request the AP rejects, not a field it ignores; and the `OPEN` row's keyboard-free direct connect does not work at the bsp layer. `[unmeasured]` There is no open network on the bench; this branch has only state-machine tests and code reading.
 
 **WPA3-only and WPA(1)-only are out of scope**: `esp-radio 1.0.0-beta.1`'s `AuthenticationMethodConfig` only has `Open` / `Wep` / `Wpa` / `Wpa2Personal` / `WpaWpa2Personal`, with no WPA3 variant; WPA2/WPA3 mixed mode negotiates down to WPA2.
+
+## Dropping and reconnecting
+
+- **The driver's own connection bit must be asked separately**: `Station::status()` is the snapshot a report window wrote down, so a drop taken by the driver still reads `Connected`, and `embassy-net` keeps the address until the interface is judged Down. The connect loop reads `WifiController::is_connected()` once per `WINDOW_MS = 2 s` window (`Station::is_connected`, implemented by `EspStation`); when the phase is `Connected` but the driver no longer agrees, it logs `[WIFI] the driver no longer holds the station; associating again`, clears the address and reconnects at once. Previously only `AddressWatch` noticed after 3 windows (≥6 s) without an address, plus `RETRY_MS`, so a real drop left 10 s or more before association restarted.
+- **The reason is still unavailable**: `esp-radio` exposes only `is_connected()`; a disconnect reason needs `event::EventSubscriber` (which spends pubsub static budget). This probe answers "did it drop", not "why"; for attribution, read whether a scan or a disk write sits around the `[WIFI]` lines.
 
 ## Partition table
 
@@ -234,6 +239,11 @@ Geometry writes no magic numbers, it is derived from `core/ui/panel.rs`'s footer
 
 The state layer has four invariants: `keyboard ⇒ entry.is_some()` (otherwise the keyboard draws on an empty draft and the whole page hits nothing), `entry.is_some() ⇒ selected.is_some()`, `confirm == Some(Leave) ⇒ link.is_leavable()`, `rescan_wait ⇒ !link.is_leavable()`. `state::tests::reachable::every_state_the_page_can_reach_keeps_its_invariants` starts from the boot state and does a breadth-first walk with the actions the page can really receive (capped at `SWEEP_CAP = 20_000`), checking all four on every new state.
 
+The toolbar's `WAIT` is a cell that cannot be pressed (`Strip::command` returns `None` for `ControlKind::Wait`), and each of the three things it waits on has a clearing point: the worker sends `LinkIntent::Scan` after every scan round whether or not the list changed (`LinkWatch::note_round`), and the page clears `rescan_wait` and, outside `Connecting`, `join_wait` in `note_scan`; a status change still clears through `on_link`; leaving the page (`collapse`) resets all three waits. Clearing `rescan_wait` only on a changed `LinkStatus` is not enough: in browse state every round reports exactly the same status, `deliver`'s dedupe swallows it, and `SCAN` stays on `WAIT` forever. `[test]` `a_scan_round_ends_the_strips_wait`, `a_scan_round_ends_a_join_the_radio_never_reported`.
+
+`TEST` appears only when `Connected` with an address; while `Connecting` the right cell is `WAIT`, because `stack.config_v4()` is still `None` and the page would only get `ERR LINK`. `refused` clears when a new attempt starts (`pick_row` / `scan_now` / `switch_host` / `close_setup` / `leave_link`) and survives leaving the page, since it is still that failure's explanation; `joining()` draws no overlay in setup mode, so a handed-over join cannot cover the setup page.
+
+## A board with no panel: an open AP + a config page
 **Touch events are only `Press` / `Drag` / `Tap` (fires on lift) / `Swipe` / `LongPress` / `Ghost`**: the old version stored a short lift in `chamber` and published only after `DOUBLE_CLICK_WINDOW_MS = 250` expired, so every tap was seen 250 ms late. The multi-tap window is left to hardware buttons only (the only way to change pages is a hardware triple-tap). `Tap` carries `at_ms`, and the position is reported at **the press edge**, not the lift coordinates (the panel is coarse and the lift drifts).
 
 **A way to verify without a finger**: the `IOT_PANEL_BENCH` build (`PanelBench` in `bench/replay/mod.rs`, with `state::env`'s `BENCH` making `build_credentials()` return `None`) fires one tap per pass from the render loop, goes through the real `intent::translate` and `INTENT_BUS` ring, and at the panel's own coordinates walks the whole "tap a row → type the passphrase → OK → associate → disconnect → tap back into the saved row → forget → rescan". Reproduce:

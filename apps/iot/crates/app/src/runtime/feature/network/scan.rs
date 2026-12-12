@@ -46,6 +46,7 @@ where
                 log::debug!("[WIFI] {} access points, unchanged", ranked.len());
             }
             watch.scan().complete();
+            watch.note_round().await;
             empty
         }
         Err(error) => {
@@ -53,6 +54,7 @@ where
             watch
                 .deliver(station.status().with_mode(mode), any_marked(saved))
                 .await;
+            watch.note_round().await;
             false
         }
     }

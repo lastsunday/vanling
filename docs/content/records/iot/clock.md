@@ -85,6 +85,8 @@ IOT_DEMAND="display=continuous,audio=continuous,speed=slow"
 
 `[实测]` 产品固件：`[CLOCK] a page asked for Slow, but motion is running and needs Fast` + `running at _80MHz`——**显式档位不被仲裁改写，被压过的设备被指名报出**。
 
+网页要读「现在跑多少」：`ClockSink::mhz(speed)` 带默认实现 `0`（sink 说不出来时），`iot-chip-esp` 的 `Clock` 用 `clock_mhz()` 报实际档位；`GovernorSystem` 在 `apply` 返回 `Some(applied)` 时把 `applied.running` 经 sink 写成 `DeviceManager::note_clock` → `DeviceState.clock_mhz`（只在变化时写），`WebState.health.clock` 再发布给 `state`。所以页面上的 CPU 数字与实际寄存器一致，C6 那种「问 Fast 得 Normal」也显示达成档而不是请求档。
+
 代价同一次运行就有：`@240` 每 2 s 49–50 repaint / 48% / worst render 4 ms；`@80` 19–27 / 24% / 10 ms。**降频不制造空闲，它把同样的活摊到更长的墙钟上**，而每帧都有 deadline。
 
 ## 表第一次真的会做选择
