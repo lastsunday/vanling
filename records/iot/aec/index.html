@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vanling</title>
+<meta name="description" content="Vanling 文档">
+<link rel="icon" href="https://lastsunday.github.io/vanling/logo.svg">
+<link rel="stylesheet" href="https://lastsunday.github.io/vanling/main.css">
+<link rel="stylesheet" href="https://lastsunday.github.io/vanling/giallo.css">
+
+</head>
+<body>
+<header class="header">
+  <div class="header-inner">
+    <a href="https://lastsunday.github.io/vanling" class="logo">Vanling</a>
+    <nav class="header-nav">
+      
+    </nav>
+    <div class="header-right">
+      
+      <div class="lang-switcher">
+        
+          <a href="https://lastsunday.github.io/vanling/en/records/iot/aec">English</a>
+        
+      </div>
+    </div>
+  </div>
+</header>
+<div class="container">
+  <aside class="sidebar">
+    
+    <nav class="sidebar-nav">
+    
+    
+    
+      
+      <div class="sidebar-section">
+        <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;guide&#x2F;" class="sidebar-section-title">用户指南</a>
+        
+        <ul class="sidebar-pages">
+          
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;guide&#x2F;quickstart&#x2F;" class="sidebar-link">快速开始</a></li>
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;guide&#x2F;installation&#x2F;" class="sidebar-link">安装部署</a></li>
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;guide&#x2F;user-manual&#x2F;" class="sidebar-link">用户手册</a></li>
+          
+        </ul>
+        
+      </div>
+    
+      
+      <div class="sidebar-section">
+        <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;roadmap&#x2F;" class="sidebar-section-title">路线图</a>
+        
+        <ul class="sidebar-pages">
+          
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;roadmap&#x2F;worksheet&#x2F;" class="sidebar-link">工作项</a></li>
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;roadmap&#x2F;cheatsheet&#x2F;" class="sidebar-link">速查</a></li>
+          
+        </ul>
+        
+      </div>
+    
+      
+      <div class="sidebar-section">
+        <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;" class="sidebar-section-title">开发文档</a>
+        
+        <ul class="sidebar-pages">
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;" class="sidebar-link">服务端</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;architecture&#x2F;" class="sidebar-link">核心架构</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;components&#x2F;" class="sidebar-link">组件与模块结构</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;pipeline&#x2F;" class="sidebar-link">统一管道</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;vad&#x2F;" class="sidebar-link">VAD 与回合判定</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;dialogue-flow&#x2F;" class="sidebar-link">对话流程</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;websocket-protocol&#x2F;" class="sidebar-link">WebSocket 通信协议</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;models-and-deployment&#x2F;" class="sidebar-link">模型与部署</a></li>
+                
+              </ul>
+              
+            </li>
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;clients&#x2F;" class="sidebar-link">客户端</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;clients&#x2F;app&#x2F;" class="sidebar-link">Flutter App</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;clients&#x2F;server-ui&#x2F;" class="sidebar-link">管理后台</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;clients&#x2F;shared-protocol&#x2F;" class="sidebar-link">共享客户端协议</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;clients&#x2F;pages&#x2F;" class="sidebar-link">页面实现</a></li>
+                
+              </ul>
+              
+            </li>
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;" class="sidebar-link">IoT 固件</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;architecture&#x2F;" class="sidebar-link">架构</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;features&#x2F;" class="sidebar-link">Cargo Feature 判据与内聚</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;flashing&#x2F;" class="sidebar-link">固件安装</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;emulation&#x2F;" class="sidebar-link">无硬件仿真与回归冒烟</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;audio&#x2F;" class="sidebar-link">音频计量语义</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;motion&#x2F;" class="sidebar-link">运动语义框架</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;playback&#x2F;" class="sidebar-link">放音语义</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;widgets&#x2F;" class="sidebar-link">UI 组件</a></li>
+                
+              </ul>
+              
+            </li>
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;debugging&#x2F;" class="sidebar-link">调试</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;debugging&#x2F;tts-tools&#x2F;" class="sidebar-link">TTS 音频质量评估</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;debugging&#x2F;asr-debug&#x2F;" class="sidebar-link">ASR 语音识别</a></li>
+                
+              </ul>
+              
+            </li>
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;related-project&#x2F;" class="sidebar-link">相关项目</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;related-project&#x2F;xiaozhi-esp32-server&#x2F;" class="sidebar-link">xiaozhi-esp32-server</a></li>
+                
+              </ul>
+              
+            </li>
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;resource&#x2F;" class="sidebar-link">资源</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;resource&#x2F;samples-jfk-wav&#x2F;" class="sidebar-link">资源文件</a></li>
+                
+              </ul>
+              
+            </li>
+          
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;downloader&#x2F;" class="sidebar-link">模型下载器</a></li>
+          
+        </ul>
+        
+      </div>
+    
+      
+      <div class="sidebar-section">
+        <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;discussions&#x2F;" class="sidebar-section-title">设计讨论</a>
+        
+        <ul class="sidebar-pages">
+          
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;discussions&#x2F;documentation-style&#x2F;" class="sidebar-link">协议文档三层模型与人机分工</a></li>
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;discussions&#x2F;positioning&#x2F;" class="sidebar-link">定位与取舍参考</a></li>
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;discussions&#x2F;dependency-candidates&#x2F;" class="sidebar-link">依赖候选</a></li>
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;discussions&#x2F;telemetry-uplink&#x2F;" class="sidebar-link">遥测上行（对外发布）</a></li>
+          
+        </ul>
+        
+      </div>
+    
+      
+      <div class="sidebar-section">
+        <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;" class="sidebar-section-title active">开发记录</a>
+        
+        <ul class="sidebar-pages">
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;" class="sidebar-link active">IoT 实现记录</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;playback&#x2F;" class="sidebar-link">放音实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;hardware-constraints&#x2F;" class="sidebar-link">硬件约束记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;panel-buffering&#x2F;" class="sidebar-link">面板双缓冲：测过，否决</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;camera&#x2F;" class="sidebar-link">摄像头实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;audio&#x2F;" class="sidebar-link">音频实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;wifi&#x2F;" class="sidebar-link">Wi-Fi 实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;motion&#x2F;" class="sidebar-link">运动实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;input&#x2F;" class="sidebar-link">输入与触摸实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;scroll-bar&#x2F;" class="sidebar-link">滚动条三态、淡出与越界缩短记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;http&#x2F;" class="sidebar-link">HTTP 客户端与 HTTP 测试页记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;webui&#x2F;" class="sidebar-link">设备网页实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;aec&#x2F;" class="sidebar-link active leaf">回声消除实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;widgets&#x2F;" class="sidebar-link">高级组件与 Feed</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;clock&#x2F;" class="sidebar-link">运行期改 CPU 频率</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;tasks&#x2F;" class="sidebar-link">检查任务与缓存记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;logging&#x2F;" class="sidebar-link">日志实现记录</a></li>
+                
+              </ul>
+              
+            </li>
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;server&#x2F;" class="sidebar-link">服务端实现记录</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;server&#x2F;todo-triage&#x2F;" class="sidebar-link">TODO 分流记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;server&#x2F;audio-debug&#x2F;" class="sidebar-link">TTS 播放卡顿与音量归一化</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;server&#x2F;pipeline-evolution&#x2F;" class="sidebar-link">管道演进记录</a></li>
+                
+              </ul>
+              
+            </li>
+          
+          
+        </ul>
+        
+      </div>
+    
+    
+      <div class="sidebar-section">
+        <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;faq&#x2F;" class="sidebar-section-title">常见问题</a>
+      </div>
+    
+    </nav>
+    
+  </aside>
+  <main class="content">
+    
+<article class="page">
+  
+  <ul class="toc">
+    
+    <li><a href="https://lastsunday.github.io/vanling/records/iot/aec/#回声消除实现记录">回声消除实现记录</a></li>
+    
+  </ul>
+  
+  <!-- doc-audience: ai -->
+<h1 id="回声消除实现记录">回声消除实现记录</h1>
+<p><code>apps/iot/crates/core/src/drivers/aec/</code> 的当前结论、陷阱与被否方案。<strong>AI 产出，未经人类审阅</strong>，见<a href="https://lastsunday.github.io/vanling/records/">上级说明</a>。</p>
+<p>每条判断标注依据：<strong><code>[测试]</code></strong> 有对应单元测试，<strong><code>[实测]</code></strong> 有测量并附复现方式，<strong><code>[据称]</code></strong> 未复现、仅留痕。</p>
+<p>线性 AEC 只做一件事：把扬声器送出的样本所经声学路径建模出来，从麦克风里减掉。非线性抑制（NLP）不在其中。</p>
+<h2 id="板上第一批数字：配对成立，消除为零">板上第一批数字：配对成立，消除为零</h2>
+<p><code>[实测]</code> <code>moon run iot:probe-echo-s3</code> → <code>flash-probe-echo-s3</code>（两块板同时插着时这个任务没有 <code>--port</code>，会自己挑一个），抓 30 秒：</p>
+<table><thead><tr><th>读数</th><th>实测</th><th>判断</th></tr></thead><tbody>
+<tr><td>paired / unpaired</td><td>160–200 / <strong>0</strong></td><td>✅ 两路同步成立</td></tr>
+<tr><td>worst single poll</td><td>15.3–16.6 ms / 30 ms</td><td>✅ 占掉一半预算</td></tr>
+<tr><td>feed</td><td>200 次/s，0 late</td><td>✅</td></tr>
+<tr><td><strong>ERLE</strong></td><td><strong>60 秒恒为 0 dB</strong></td><td>❌</td></tr>
+<tr><td>delay</td><td><code>None → 16 → 50 → 6</code> 在 64 样本窗口里乱跳</td><td>❌</td></tr>
+</tbody></table>
+<p><strong>延迟乱跳是重点，不是 ERLE 为零。</strong> 真实路径有固定延迟，会收敛并停住；每秒换一个值说明参考与麦克风之间不存在稳定关系，滤波器永远收敛不到任何东西，而它收敛得<strong>很安静</strong>。</p>
+<h3 id="A/B：麦克风确实听得见喇叭">A/B：麦克风确实听得见喇叭</h3>
+<p><code>[实测]</code> ERLE 为 0 有两种含义：参考配错，或根本没有回声。探针用<strong>每 6 秒翻转功放静音</strong>来分。</p>
+<p>第一版 A/B 说功放 on 时 −76…−90 dBFS、off 时 −43 dBFS，差 45 dB，判为「没有可测路径」。<strong>那条结论是错的，是测量设计的产物</strong>：包络电平是 200 列 × 20 ms = <strong>4 秒滚动窗口</strong>，而第一版每 1 秒翻转一次，两种状态被平均成拍频。改成 6 秒并在窗口完全落进一种状态后打印，同一读数不再复现。</p>
+<p>把<strong>每次 poll 的峰值</strong>（20 ms，不受窗口影响）逐次打印，它和参考峰值<strong>同步起伏</strong>（参考 22971/17100/9178 LSB 对麦克风 2180/2220/1413），麦克风比参考低约 15 dB。<strong>声学路径是通的，ERLE = 0 与延迟乱跳是 AEC 自身的问题。</strong></p>
+<h3 id="采集只交出一半音频">采集只交出一半音频</h3>
+<p><code>[实测]</code> 探针报 <code>capture rate</code>：</p>
+<pre class="giallo z-code"><code data-lang="plain"><span class="giallo-l"><span>41 polls in 1007 ms, 8424 paired = 8365 samples/s of the 16000 the canceller runs, 205 per poll</span></span></code></pre>
+<p>poll 周期 24.6 ms，按 16 kHz 本该 394 个，实得 52%。延迟搜索要跨 256 ms 历史做相关，而麦克风每 poll 只交一半：<strong>两条流覆盖的时间跨度不成比例</strong>，相关峰不在任何格点上，<code>best_lag</code> 每次挑噪声。</p>
+<p>根因：<strong>RX 每帧一个样本，驱动按两个算。</strong> 4 字节组两半相同的比例实测 4‰/16‰（实质为零）。esp-hal 1.2.2 的 <code>Channels</code> 文档：<code>Inactive channels do not consume or write data in the DMA buffer</code>；<code>fill</code> 在接收单元被忽略。<code>MONO = new_impl(2, 0b01, None)</code>——槽 0 有效、槽 1 在 <strong>RX 侧不占 DMA 缓冲</strong>：</p>
+<table><thead><tr><th>方向</th><th>每帧</th><th>机制</th></tr></thead><tbody>
+<tr><td>TX</td><td>2 样本 = 4 B</td><td><code>fill=None</code> → 非活动槽<strong>重复</strong>上一个活动槽</td></tr>
+<tr><td>RX</td><td><strong>1 样本 = 2 B</strong></td><td>非活动槽<strong>不消费</strong> DMA 数据</td></tr>
+</tbody></table>
+<p><code>48000 ÷ 2 ÷ 3 = 8000</code>，与修前实测分毫不差。错误模型的出处是 <code>core</code> 里 <code>SLOTS_PER_FRAME</code> 的注释（断言两槽都进 DMA），driver 只是照抄——<strong>修的是模型本身</strong>。</p>
+<p>修后 capture rate 15,561 samples/s、paired/poll 442、delay 不再出现 <code>None</code>，但 <strong>ERLE 仍是 0</strong>：对齐是另一个独立问题。</p>
+<h3 id="二次故障与根常量">二次故障与根常量</h3>
+<p>改对帧宽后探针立刻 panic（<code>LoadProhibited</code>，崩在 <code>Es8311Tx::new</code>），与帧宽无关：<code>BYTES_PER_POLL</code> 同样用 <code>SLOTS_PER_FRAME</code> 算采集字节数，采集侧每个派生缓冲都大了一倍，配对 scratch 从 1601 涨到 3201 个 i16，<code>Board::new</code> 按值返回撑爆主栈。</p>
+<p><strong><code>BYTES_PER_POLL</code> 才是根常量</strong>：采集环深度、poll 排空预算、lag 换算、scratch 全从它来。改成 <code>SAMPLE_RATE_HZ × CAPTURE_BYTES_PER_FRAME × CAPTURE_MS</code>（3840 → 1920）后 panic 消失。两个按旧常量写的测试改为<strong>按 poll 计</strong>（<code>BYTES_PER_POLL * 2 + 偏移</code>），让下一次帧宽修正不再静默作废它们。</p>
+<p><code>[实测]</code> <code>SAMPLES_PER_COLUMN</code> 同样用了 <code>SLOTS_PER_FRAME</code>，而 <code>push_bytes</code> 每 2 字节解一个样本——<strong>包络每一列实际样本数只有自称时长的一半</strong>，Audio 页在所有既往版本里都是半速绘制。</p>
+<h3 id="延迟搜索不是测偏了，是根本没有峰">延迟搜索不是测偏了，是根本没有峰</h3>
+<p><code>[实测]</code> 把 <code>MAX_DELAY</code> 从 64 放宽到 256（诊断用，8 倍成本会撑爆预算），delay 立刻变成 223–255：<strong>放宽到哪就贴到哪</strong>。<code>best_lag</code> 取分数最大的格点，而分数随 lag 单调爬升到边缘——没有相关峰，只有斜坡。</p>
+<p><code>[实测]</code> 报出最大分数 <code>delay_peak</code> 后，一串症状一次说清：</p>
+<pre class="giallo z-code"><code data-lang="plain"><span class="giallo-l"><span>delay None     peak 215 per mille</span></span>
+<span class="giallo-l"><span>delay Some(53) peak  89</span></span>
+<span class="giallo-l"><span>delay Some(64) peak 271</span></span>
+<span class="giallo-l"><span>delay Some(60) peak  78</span></span>
+<span class="giallo-l"><span>delay Some(55) peak 193</span></span></code></pre>
+<p><strong>门限 <code>MIN_CORRELATION = 300</code> 一次都没被跨过</strong>，<code>estimate</code> 从未更新，报出的 delay 全是陈旧值；修好帧宽后「稳定贴着 64」不是收敛，是残留。DC 偏置假设同时证伪（那会让每个 lag 都 ~1000，实测最高 271）。</p>
+<p><strong>真正的事实：麦克风与参考在 ±64 样本内基本不相关。</strong> 延迟搜索没坏，它在正确回答「这里测不到相关」。门限注释原本就写着「0.3 是留了余量的猜测，想要一个台架数字」——现在有了：这块板的路径只到 78–271‰。</p>
+<h2 id="没有可用的公开录音做验证">没有可用的公开录音做验证</h2>
+<p><code>[实测]</code> 计划要求「用官方测试向量量出定点线性 AEC 能压下多少 dB」。找遍之后：<strong>不存在一份干净的、含真实线性声学回声路径的 (参考, 麦克风) 公开录音。</strong></p>
+<ul>
+<li><strong>乐鑫 <code>aec_in_far.wav</code> / <code>aec_in_near.wav</code></strong>：两者不同步，53 s 全程最大归一化互相关 <strong>0.137</strong>，单抽头拟合只解释 0.08 dB。本实现在这对上得到 −14.4 dB——正是「减掉一个不相关信号」的结果。</li>
+<li><strong>乐鑫 <code>audio_mic_file</code> / <code>audio_ref_file</code></strong>：同步（相关 0.743），<strong>但里面没有回声路径</strong>。离线最小二乘 32/64/128/256 抽的上界是 −1.04/+0.04/+0.42/−4.97 dB，核峰全落在<strong>最后一抽</strong>，无衰减结构、无体延迟。</li>
+<li><strong>Microsoft ICASSP AEC-Challenge <code>real_doubled</code></strong>：10,000 个真实环境，扫 40 个 GUID 没有一个有线性回声关系（128 抽 Wiener 上界最好 −0.42 dB，最大相关 0.137）。Cutler 等 §4.1：消费级音频栈可能<strong>已经跑了它自己的 AEC 与降噪</strong>；同一节说明 ERLE 也不是这份数据集的指标（与主观质量 PCC 仅 0.31）。</li>
+<li><strong>ITU-T G.168 (04/2015)</strong> 方向完全正确：Annex D 给出 8 个路径的显式冲激响应表，不需要音频文件。<strong>但誊录无法验证</strong>：表格首列被文本抽取吞掉、读取顺序有歧义，两种读法都违反标准自己的「缩放后幅度响应不得超过 0 dB」（超 1–11 dB）。验证不了的表格不是测试该建立其上的数据。G.168 Test 12 注记反而盖章：真实声学回声测试向量 <strong>for further study</strong>。</li>
+</ul>
+<h3 id="参考基准改为「同一条路径上的离线最优」">参考基准改为「同一条路径上的离线最优」</h3>
+<p>不借外部路径，而是对每条路径<strong>当场解最小二乘</strong>，报出同长度任何滤波器能达到的最好结果。复现：</p>
+<pre class="giallo z-code"><code data-lang="shellscript"><span class="giallo-l"><span class="z-support z-function z-builtin">cd</span><span class="z-string"> apps/iot</span><span class="z-punctuation"> &amp;&amp;</span><span class="z-entity z-name z-function"> cargo</span><span class="z-string"> test -p iot-core --test aec_erle -- --nocapture</span></span></code></pre><table><thead><tr><th>路径</th><th style="text-align: right">抽头</th><th style="text-align: right">离线最优</th><th style="text-align: right">本实现</th><th style="text-align: right">差距</th></tr></thead><tbody>
+<tr><td>短，快衰减</td><td style="text-align: right">16</td><td style="text-align: right">62.9</td><td style="text-align: right">61.0</td><td style="text-align: right">1.9</td></tr>
+<tr><td>中等</td><td style="text-align: right">48</td><td style="text-align: right">58.8</td><td style="text-align: right">57.2</td><td style="text-align: right">1.6</td></tr>
+<tr><td>长尾，慢衰减</td><td style="text-align: right">192</td><td style="text-align: right">38.9</td><td style="text-align: right">38.8</td><td style="text-align: right"><strong>0.1</strong></td></tr>
+<tr><td><strong>尾长于滤波器</strong></td><td style="text-align: right">256</td><td style="text-align: right"><strong>14.4</strong></td><td style="text-align: right">13.2</td><td style="text-align: right">1.2</td></tr>
+</tbody></table>
+<h3 id="15_dB_那道闸是对路径说的，不是对算法说的">15 dB 那道闸是对路径说的，不是对算法说的</h3>
+<p>尾长于滤波器时离线最优本身只有 14.4 dB——任何 128 抽线性滤波器都到不了 15 dB。所以验收判据从「固定 dB」改成「<strong>与离线最优差距 ≤3 dB</strong>」，15 dB 只施加在滤波器能完整容纳的路径上。</p>
+<p>保留两条限制：<strong>过 15 dB 是必要不充分</strong>（PCC 0.31）；<strong>这些路径是生成的，测的是模型不是房间</strong>，本板回路增益、体延迟、门限仍需板子。</p>
+<h2 id="生成路径必须有直达反射">生成路径必须有直达反射</h2>
+<p><code>[实测]</code> 第一版每个抽头都是同量级随机值，没有「起点」，每个 lag 的相关都差不多，延迟搜索锁不住：12 抽路径报 15、4 抽报 22，滤波器瞄错地方只拿 <strong>0.4 dB</strong>。</p>
+<p>真实房间冲激响应有<strong>一个明确的直达反射</strong>压过其后所有反射。补上（直达 30,000、其后 ±8,000）后，四条路径的互相关峰<strong>精确落在真值上</strong>（8/12/6/4），ERLE 从 0.4 dB 变成 61 dB。</p>
+<p>同类错误在断言里也出现过：测「说话人没被学成回声」不能用<strong>路径外能量占比</strong>（48 抽路径配 128 抽滤波器，路径外本来就有 46% 能量）——<strong>该测增长量</strong>。</p>
+<h2 id="冻结拦得住持续损伤，拦不住起始半秒">冻结拦得住持续损伤，拦不住起始半秒</h2>
+<p><code>[实测]</code> 相干度计量器时间常数约 512 样本，说话人开口后滤波器仍以全速自适应约 543 个样本才冻结：</p>
+<table><thead><tr><th></th><th>值</th></tr></thead><tbody>
+<tr><td>冻结覆盖</td><td>31,457 / 32,000 样本（98%）</td></tr>
+<tr><td>路径外能量，静默时</td><td>3.203e10</td></tr>
+<tr><td>冻结生效时</td><td><strong>1.176e17（3.7e6 倍）</strong></td></tr>
+<tr><td>结束时</td><td>1.176e17（冻结之后不再增长）</td></tr>
+</tbody></table>
+<p>设计<strong>部分</strong>有效：冻结止住损伤增长，止不住第一段（约 3.6% 增益被学进本该为零的抽头）。<strong>根因是计量器滞后，不是门限</strong>；缩短保持窗口解决不了，需要一条更短的冻结决策专用计量器。<code>[据称]</code> 听感上这半秒多糟没测。</p>
+<h2 id="步长不能按残余电平缩放">步长不能按残余电平缩放</h2>
+<p><code>[实测]</code> Valin 的变步长在收敛前把残余（就是麦克风本身）当反馈，12,000 LSB 合成房间上起始步长被压到全速 1/48，得到 <strong>−0.5 dB</strong>；固定全速 20 dB。所以 <code>gate.rs</code> 的步长是常数：全速，或冻结时为零。残余只用于它能唯一回答的判断。</p>
+<p>「全速」是选出来的：NLMS 在 <code>(0, 2)</code> 内稳定，<code>1 &lt;&lt; 29</code>（Q30 的 0.5）是常规选择，下面还有余量。</p>
+<h2 id="冻结不能只看残余电平">冻结不能只看残余电平</h2>
+<p><code>[测试]</code> 绝对门限作用在残余上，会在滤波器启动过程中把它冻住。分开两者的量是<strong>相干度</strong>：收敛中误差主要是没解释掉的回声（与参考高度相关 ≈1）；有人说话时误差是语音（≈0）。</p>
+<p>这是 Gänsler 的相干度双讲检测（门限依赖背景噪声与说话人音量）。放在滤波器旁边，因为滤波器本来就要算三个滑动均值，每样本多一次乘法。</p>
+<p><code>gate.rs</code> 两个门限都标 <code>[据称]</code>：<code>LEAKAGE_FREEZE = 1&lt;&lt;24</code>（约 4096 LSB RMS，取自 30 cm 语音峰值 80 dB SPL 的标定）、<code>MAX_COHERENCE = 0.6</code>。都要在台架上用真人重测。</p>
+<p><strong><code>has_path</code> 这一层被删掉了</strong>：它用「预测量够不够大」代替相干度，而一个把麦克风整个预测出来的滤波器预测量也很大——它其实什么都没学到。相干度一个量就够。</p>
+<h2 id="相干度的分子是带符号均值">相干度的分子是带符号均值</h2>
+<p><code>[测试]</code> <code>coherence = |E[e·x]| / (rms_e · rms_x)</code>。第一版把 <code>e·x</code> 平方后再进滑动均值，得到<strong>幅度平方相干</strong>，分不出「路径反相」和「路径不存在」。代价一样一个乘法，收益是分得开。</p>
+<p><code>power.rs</code> 因此多一个 <code>SignedMeter</code>：<strong>截断时补 ±1 的下限</strong>是它能真的收敛到目标而不是停在半步之外的唯一办法，对带符号量重要两倍——到不了零的均值不是均值。</p>
+<h2 id="Noise::new(seed_|_1)_把相邻种子折叠成同一个序列"><code>Noise::new(seed | 1)</code> 把相邻种子折叠成同一个序列</h2>
+<p><code>[测试]</code> xorshift 状态为零会永久卡死，所以需要换掉；但<strong>只需要非零，不需要奇数</strong>。<code>seed | 1</code> 把 2 和 3 都折成 3，于是「两个独立噪声源」其实是同一个信号，相干度读 1.0（正确值 0），而测试照跑、只是断言了假数。</p>
+<p>同一次重写还发现测试生成器用 <code>i32</code> LCG 配 <code>n &gt;&gt; 16</code> 做均匀噪声是错的：算术右移让一半值变负，样本范围变成 [−24000, −1]，均值平方大 6.8 倍。现在统一用 <code>signal::Noise</code>。</p>
+<h2 id="延迟搜索的几条硬约束">延迟搜索的几条硬约束</h2>
+<ul>
+<li><strong>必须有置信度门限</strong>：比窗更远的路径在窗内每个滞后相关都约等于零，搜索返回噪声里的最大值；没有门限时超出范围的路径被答成窗内随机数（实测报 2，真值 84）。加 <code>MIN_CORRELATION = 300</code> 后回答「没找到」，<code>settled()</code> 保持 false。窗外返回 <code>None</code>，不返回窗边缘那个「看起来很确定」的错数。</li>
+<li><strong>必须限频</strong>：一次搜索 <code>(2·SEARCH+1)·WINDOW = 65 × 256 = 16,640</code> 次乘加，约等于自适应滤波同量工作的三分之二；每样本跑，找到延迟比用它抵消更贵。延迟是板子放在哪里的属性，按 40 ms 一次（<code>REFRESH_SAMPLES = 16 × WINDOW</code>）；首次在历史攒满时立即发生。加之前 <code>cargo test -p iot-core aec</code> 45 s，加之后 0.14 s。<code>DelayEstimator::searches()</code> 报告实际次数。</li>
+<li><strong>栅格抽稀已否</strong>：延迟 1 时连相邻 lag 0 和 4 都相关不到——宽带参考下相关峰只有一个样本宽。<code>LAG_STEP = 1</code> 与一条编译期断言让下一个想抽稀的人必须先删掉一句写着为什么不能的声明。</li>
+</ul>
+<h2 id="ERLE_的稳态值与全程值">ERLE 的稳态值与全程值</h2>
+<p><code>[实测]</code> 同一段音频、同一套滤波器，两个数回答不同问题。AEC Challenge 规则一致（Cutler §7）：远端单讲只评<strong>后半段</strong>，避开初始化、收敛与初始延迟估计。所以<strong>只报后半程是标准做法</strong>，全程数降级为附带。</p>
+<p>第一版把「全程求和」和「末态瞬时读数」放一起比，差 51 dB，然后去怀疑仪表。<strong>收敛过程和稳态必须分开报</strong>。逐秒曲线（16 → 19 → 21 dB）是收敛多快的证据。计量器读数（63.0 dB）与样本求和（57.2 dB）差 6 dB，在容差内（窗口不同）。</p>
+<h2 id="数字上踩过的几处">数字上踩过的几处</h2>
+<p><code>[测试]</code> 都是先错、后被测量推翻：</p>
+<ul>
+<li><strong><code>PowerMeter</code> 的步长下限不能用 <code>max</code></strong>：<code>max</code> 取较大值，电平下降时每样本走 1 LSB 而不是 2⁹，计量器把电平多保持约 1000 倍。只在移位结果为零时取 ±1。</li>
+<li><strong>环形缓冲要先推进再写入</strong>，否则 <code>tap(0)</code> 错位一格，每个峰晚一抽落地。</li>
+<li><strong>整数 <code>log2</code> 的尾数提取</strong>：平方尾数时进位用 <code>squared &gt;&gt; 1</code>，不是 <code>&gt;&gt; (LOG_FRACTION+1)</code>。</li>
+<li><strong><code>ErleMeter</code> 的比值不要用 Q 缩放</strong>：分子乘 2¹⁶ 会多出 16 个八度。</li>
+<li><strong>保持计数器必须封顶</strong>：<code>above</code> 自由增长会饱和到 <code>u32::MAX</code>，之后每样本只减 1，滤波器永久冻结。</li>
+</ul>
+<h2 id="CPU：先量时钟，再谈结论">CPU：先量时钟，再谈结论</h2>
+<p><code>[实测]</code> 第一版贴了一张站不住的表（L=128 要 74.7 ms/tick、219 cycles/MAC），<strong>两处都错在同一个根：从没读过这颗芯片实际被配成多少。</strong></p>
+<p>参照循环（256 系数 × 1024 样本整数 FIR，无边界检查、不走 <code>&amp;mut self</code>，就是 Espressif <code>dsps_fir_f32</code> 的原题）实测 <strong>12 cycles/MAC</strong>，而预期 1.7。<code>esp_hal::clock::cpu_clock()</code> 读回 <strong>80 MHz</strong>：<code>CpuClock</code> 的默认臂就是 <code>_80MHz</code>，<code>Config::default()</code> 给的是 80 MHz——先前引用的「会设到最高频率」来自 Arduino-ESP32 博客，不是 esp-hal。</p>
+<p>修正后：参照 FIR 12 cycles/MAC、AEC 卷积 31.6、系数更新 <strong>119</strong>（不是 219）。「5.4 倍来自边界检查和栈重装」的归因也是错的。</p>
+<h3 id="分块自适应：过了">分块自适应：过了</h3>
+<p>系数更新是最大单项（L=16 的 7.7 ms、L=128 的 49 ms），改成每 4 个样本一次（<code>UPDATE_STRIDE</code>，用 <code>head % 4</code> 计数）：</p>
+<table><thead><tr><th></th><th style="text-align: right">逐样本</th><th style="text-align: right">stride 4</th></tr></thead><tbody>
+<tr><td>L=16 系数更新</td><td style="text-align: right">7,699 µs</td><td style="text-align: right"><strong>1,880 µs</strong>（−76%）</td></tr>
+<tr><td>L=16 滤波器整体</td><td style="text-align: right">9,803</td><td style="text-align: right"><strong>3,945</strong>（−60%）</td></tr>
+<tr><td><strong>L=16 整体</strong></td><td style="text-align: right">15,531</td><td style="text-align: right"><strong>9,680 µs</strong></td></tr>
+<tr><td>L=128</td><td style="text-align: right">70,945</td><td style="text-align: right"><strong>34,911 µs</strong>（−51%）</td></tr>
+</tbody></table>
+<p>代价：<strong>稳态 ERLE 逐位不变</strong>（gap 仍 1.9/1.6/0.1/1.2），<strong>whole-file 从 20.9 掉到 16.2 dB</strong>——慢的是收敛，不是收敛之后。</p>
+<h3 id="频域路线：写完_FFT，量出来是否">频域路线：写完 FFT，量出来是否</h3>
+<p><code>[已删]</code> 512 点 radix-2 定点 FFT（旋转因子用二进制幂生成，7 个测试，含 f64 DFT 对拍）量完删掉，产品路径零引用。</p>
+<table><thead><tr><th></th><th style="text-align: right"></th></tr></thead><tbody>
+<tr><td>512 点正变换</td><td style="text-align: right"><strong>3,046 µs</strong></td></tr>
+<tr><td>cycles/蝶形</td><td style="text-align: right"><strong>105.8</strong></td></tr>
+<tr><td>一个 320 样本 tick 需 6 次</td><td style="text-align: right"><strong>18,276 µs = AEC 全部预算的 182%</strong></td></tr>
+</tbody></table>
+<p><strong>变换一项就超预算 1.8 倍</strong>，分区卷积、更新、延迟搜索一分钱没花。改小帧长救不回来：每样本代价 ∝ <code>15·log(2M)</code>，渐近常数；实数打包砍一半仍 91%。RAM 从 3,064 B 涨到 6 KB。</p>
+<h3 id="第二核：数字逐位相同">第二核：数字逐位相同</h3>
+<p><code>[实测]</code> 探针两个核先后跑同一份测量（不重叠，否则抢总线）：FFT、参照 FIR、L=128 整体、系数更新 20 多项<strong>全部逐位相同</strong>。<strong>双核一分钱都不值</strong>——两个 LX7 核撞在同一个共享资源上，不是「core 0 太忙」。</p>
+<h3 id="IRAM：也不是">IRAM：也不是</h3>
+<p><code>[实测]</code> 蝶形放进 <code>.rwtext</code>（确认映射到 IRAM）：3,046 → <strong>3,235 µs</strong>，<strong>反而慢 6%。取指不是瓶颈。</strong></p>
+<h3 id="四条循环_IPC_全在_0.1–0.33">四条循环 IPC 全在 0.1–0.33</h3>
+<table><thead><tr><th>循环</th><th style="text-align: right">cycles</th><th style="text-align: right">指令数</th><th style="text-align: right">IPC</th></tr></thead><tbody>
+<tr><td>参照 FIR</td><td style="text-align: right">12/MAC</td><td style="text-align: right">4</td><td style="text-align: right">0.33</td></tr>
+<tr><td>卷积</td><td style="text-align: right">31.6/MAC</td><td style="text-align: right">5</td><td style="text-align: right">0.16</td></tr>
+<tr><td>系数更新</td><td style="text-align: right">119/MAC</td><td style="text-align: right">12</td><td style="text-align: right">0.10</td></tr>
+<tr><td><strong>FFT 蝶形</strong></td><td style="text-align: right"><strong>105.8</strong></td><td style="text-align: right"><strong>10</strong></td><td style="text-align: right"><strong>0.09</strong></td></tr>
+</tbody></table>
+<p>FFT 蝶形是最干净的代码（无钳位、无 <code>&amp;mut self</code>、无 64 位累加链），<strong>IPC 最低</strong>。取指否了、双核否了，剩下只能是内存系统。<code>[据称]</code> 是 flash 控制器、缺数据缓存、还是乘法未流水，未测。</p>
+<h3 id="延迟搜索：最后的固定成本">延迟搜索：最后的固定成本</h3>
+<p><code>[实测]</code> 一次搜索约 <strong>32 ms</strong>，每 256 ms 一次，摊到每 tick <strong>3.0 ms</strong>——L=16 的 9,680 µs 的 31%，<strong>单独就能撑爆 30 ms 的 <code>MAX_SINGLE_HOLD_MS</code></strong>。</p>
+<p>剩下的两个旋钮 <code>SEARCH</code>（范围）和 <code>WINDOW</code>（基频结构）<strong>都要拿能力换时间</strong>，不是白捡。</p>
+<h3 id="时钟_80_→_240_MHz">时钟 80 → 240 MHz</h3>
+<p><code>[实测]</code> 240 MHz 跑通，USB Serial/JTAG 控制台全程正常（只测过一次）。</p>
+<table><thead><tr><th></th><th style="text-align: right">@80 MHz</th><th style="text-align: right">@240 MHz</th></tr></thead><tbody>
+<tr><td>L=16 整体</td><td style="text-align: right">9,735 µs</td><td style="text-align: right"><strong>3,248 µs</strong></td></tr>
+<tr><td><strong>L=16 最坏 tick</strong></td><td style="text-align: right"><strong>39,594 µs（破界）</strong></td><td style="text-align: right"><strong>13,287 µs</strong></td></tr>
+<tr><td><strong>延迟搜索最坏</strong></td><td style="text-align: right"><strong>32,870 µs（单独破界）</strong></td><td style="text-align: right"><strong>10,957 µs</strong></td></tr>
+<tr><td>L=128 整体</td><td style="text-align: right">34,911</td><td style="text-align: right"><strong>11,639 µs</strong></td></tr>
+<tr><td><strong>cycles/蝶形</strong></td><td style="text-align: right">112</td><td style="text-align: right"><strong>112（没变）</strong></td></tr>
+<tr><td><strong>参照 FIR cycles/MAC</strong></td><td style="text-align: right">12</td><td style="text-align: right"><strong>12（没变）</strong></td></tr>
+</tbody></table>
+<p><strong>最坏 tick 的问题自己消失了，而 cycles 一个没变</strong>——时钟纯粹是除数。<code>chip_init_at(CpuClock)</code> 加进 <code>iot-chip-esp</code>。</p>
+<h3 id="数据缓存与_FPU">数据缓存与 FPU</h3>
+<p>ESPHome 的 AEC sdkconfig 是 240 MHz + 64 KB 数据缓存 + 64 B cache line，后两条与 ESP-SR 性能表脚注逐字相同，ESP-SR 没有它们直接拒绝启动。<strong>但 esp-hal 1.2 没有 S3 缓存配置 API</strong>，esp-metadata 也没暴露 eFuse 字段——ESP-SR「拒绝启动」而不是「去配它」，说明大小是启动时属性。</p>
+<p>IPC 谜题不靠它解释：工作集最小的参照 FIR（5.2 KB）最快，<strong>只读比读写快</strong>；S3 数据缓存是 write-back，每样本每抽头回写同一位置是写回缓存最差模式——这也解释 stride 4 为什么直接省 76%（写次数除以 4）。</p>
+<p><code>[实测]</code> 同形状 f32 参照循环跑 <strong>&gt;120 秒</strong>，i32 孪生 140 ms，二进制带着 libgcc 软浮点助手：<strong><code>xtensa-esp32s3-none-elf</code> 的 FPU 是关的，浮点走软件模拟。</strong></p>
+<h2 id="计时器标定被删掉">计时器标定被删掉</h2>
+<p><code>[测试]</code> 三版标定都被否决：<code>acc += 1</code> 被强度削减成 <code>acc += 64</code>（读出 85 GHz）；LCG 正是 InstCombine 的 pop idiom（251 MHz）；加 <code>black_box</code> 不折叠了但每个屏障 ~100 周期（2.34 MHz）。</p>
+<p><strong>最终 cycles/MAC 的软件标定被删掉</strong>，替代品是参照循环：不猜时钟，在同一个镜像、同一块板、同一套构建下跑一条已知的活，拿比值回来。时钟直接用 <code>cpu_clock()</code> 读回。微秒可靠：systimer 跑在 XTAL（40 MHz × 0.4 = 16 MHz，<code>ticks &gt;&gt; 4</code>），与 CPU 时钟无关。</p>
+<h2 id="文献对齐：三条被否，一条不该改">文献对齐：三条被否，一条不该改</h2>
+<ul>
+<li><strong>PNLMS / IPNLMS：否。</strong> 收益只在回声路径<strong>稀疏</strong>时出现，主要应用是线路/网络回声消除器；声学环境的弥散路径几乎没有收益。</li>
+<li><strong>子集轮转部分更新：否，而且是降级。</strong> 「每 P 次迭代更新一次」与「每步更新 P 次」收敛性完全相同；子集版反而有损失，要把步长从 0.004 压到 0.001 才追平。当前实现已是更好的那个。</li>
+<li><strong>混合式开环/闭环双讲检测：改了又撤。</strong> 三种统计量在同一条房间路径上逐样本对比，<strong>每个电平逐位相同</strong>；绑定约束是 <code>loud</code> 电平门，不是相关性——说话人峰值 4000 时残余均方低于门限 43%，相关性根本没被读到。撤回，<code>update</code> 保持两参数；留下 <code>a_talker_below_the_level_gate_is_not_detected</code> 钉住盲区。</li>
+<li><strong>双滤波器 Bi-LMSM：暂缓。</strong> 乘加翻倍，而稳态 ERLE 61.0 dB 对 15 dB 门槛，没有需要它解决的问题。</li>
+<li><strong>频域 / 多延时滤波器：维持否决。</strong></li>
+</ul>
+<h2 id="内存核算曾是一个谎">内存核算曾是一个谎</h2>
+<p><code>state_bytes()</code> 数的是 <code>ring + taps</code>，<strong>只覆盖滤波器</strong>：</p>
+<table><thead><tr><th></th><th style="text-align: right">旧函数报的</th><th style="text-align: right">板上实测</th><th style="text-align: right">host 实测</th><th style="text-align: right">低报</th></tr></thead><tbody>
+<tr><td>L=16</td><td style="text-align: right">450 B</td><td style="text-align: right"><strong>2,592 B</strong></td><td style="text-align: right">2,616 B</td><td style="text-align: right">5.8×</td></tr>
+<tr><td>L=128</td><td style="text-align: right">898 B</td><td style="text-align: right"><strong>3,040 B</strong></td><td style="text-align: right">3,064 B</td><td style="text-align: right">3.4×</td></tr>
+</tbody></table>
+<p>板上比 host 少 24 B（xtensa <code>usize</code> 4 字节）——<strong>引用这个数必须说清在哪个目标上量的</strong>。漏掉的是 <code>DelayEstimator</code> 的 2,096 B（两个 <code>[i16; 512]</code>）。两条测试让它活下来，因为断言正是错误函数的定义（<code>assert_eq!(bytes, ring + taps)</code> 恒真；<code>assert!(bytes &lt; 1024)</code> 在谎上通过）。</p>
+<p>现在 <code>state_bytes&lt;L&gt;()</code> 就是 <code>size_of::&lt;Canceller&lt;L&gt;&gt;()</code>，L 是 const 泛型——<strong>运行时参数让调用方能传一个编译器无法核对的数字，那正是它漂移的原因</strong>。</p>
+<h2 id="参考源：写入侧太早，读侧走播放游标">参考源：写入侧太早，读侧走播放游标</h2>
+<p><code>[实测]</code> 「数字抽头取自 <code>render_slice</code>」走不通，原因是<strong>量对了，接错了位置</strong>：<code>render_slice</code> 是写入侧，发送环 24 × 960 B = 5,760 帧，48 kHz 下是 <strong>120 ms 还在路上的音频</strong>；而延迟搜索只覆盖 <code>MAX_DELAY = 64</code> 样本 = 4 ms，<strong>三十倍在窗外</strong>，搜索会答「没找到」。</p>
+<p><code>[测试]</code> 这条差异钉的是阈值：偏移 0 帧正常抵消、<strong>1 帧仍抵消</strong>、<code>MAX_DELAY + 1</code> 帧基本原样留下。<strong>不可恢复的分界在搜索窗之外，不在一帧。</strong></p>
+<p>接入形状：</p>
+<ul>
+<li><strong>写入侧照旧抽</strong>（<code>render_slice</code> 每个<strong>帧</strong>一个样本——两个槽载同一个流，按槽抽会让抽取率减半），<strong>读取侧走播放游标</strong>：<code>Es8311Tx::advance_play_cursor</code> 从 DMA free space 反推线缆走到哪儿，把增量喂给 <code>ReferenceLog::played</code>。<strong>不给 <code>Speaker</code> 加方法</strong>，而是加一条从扬声器单向下游发布的共享单元。</li>
+<li><strong>共享单元跨两个 executor</strong>：喂数在 Priority2 中断、折叠在协作 <code>input_task</code>，所以是 <code>CriticalSectionRawMutex</code> 的 cell（<code>bsp-esp/virtual_components/reference.rs</code>），<strong>每次喂数取一次、每次 poll 取一次，绝不每样本一次</strong>。</li>
+<li><strong>落位</strong>：降采样器在 core（<code>drivers/audio/decimator.rs</code>，按帧号而非自由计数器取相位，否则两流失相是静默失效），参考影子缓冲在 core（<code>drivers/aec/reference.rs</code>），抽头在 bsp 播出侧，配对在 bsp 采集侧，连线在 <code>Board::new</code>。</li>
+<li><strong>尺寸从几何算</strong>：<code>REFERENCE_SAMPLES = ⌈(5 760 + 2 880 + 192) / 3⌉ = 2 944</code>，<code>const _: () = assert!</code> 钉住「装得下整个跑道」；采集侧另有一条断言钉住环是三趟 poll 深。</li>
+</ul>
+<p><code>[测试]</code> <code>at_play_cursor</code> 的<strong>索引单位</strong>：环按<strong>保留样本</strong>编址，计数器数的是<strong>帧</strong>。第一版用 <code>written % N</code> 而 <code>written</code> 每帧自增，三个槽只有一个被写过——<strong>测试全绿，采样全是零</strong>。现在断言具体样本值（<code>frames(n) = n × 97</code>）而不是下标。</p>
+<h3 id="三个「读起来完全正常、结果全是垃圾」的错">三个「读起来完全正常、结果全是垃圾」的错</h3>
+<ol>
+<li><strong>「空闲空间」是占用量不是位置</strong>：DMA 释放环字节、CPU 立刻补回，所以空闲量的是<strong>环里排队的量</strong>，不是线缆位置。当成位置，开机时环里装着整整一环预填静音、一个字节没发，读数却说线缆已在一环之后——<code>played</code> 一上来就是 5,760，每次配对都是垃圾而日志正常。修法把算术搬进 core（<code>wire_position</code>）并计入预填：<code>wire_position = pushed_frames − (ring_frames − free_bytes / frame_bytes)</code>。两条测试：开机必须读 0 而不是 5,760；释放量超过推过量时永远不许报在推过量之前。<strong>两个数必须取自同一瞬间。</strong></li>
+<li><strong>两路方向相反，直接 zip 会把整段配错</strong>：麦克风正着走（<code>scratch_mic[0]</code> 是最老一帧），参考日志只能倒着读（<code>out[0]</code> 是此刻线缆上最新一帧）。直接 zip 会把最老麦克风配最新参考，每对都错整段，而滤波器照样收敛到某个东西。修法在 <code>pair</code> 里把参考<strong>反转回时间序</strong>。<code>a_reference_run_read_newest_first_pairs_once_reversed</code> 钉住。</li>
+<li><strong>麦克风环的延迟没算进去，差 60 ms</strong>：排空时环里最新一帧是 3 趟 poll = 60 ms 之前采的，而 <code>far[0]</code> 是此刻线缆上的。直接配对等于每对配到新 60 ms 的参考——<strong>十五倍在搜索窗外</strong>。修法把排空前测到的环深作为 lag 传进配对，参考从 <code>play_cursor − lag</code> 开始读；换算成保留样本时<strong>向上取整</strong>（向下取整会把配对错开不到一个样本）。尺寸本来就为它留够了：<code>2 944 − 960 = 1 984</code> 个样本余量。</li>
+</ol>
+<p><strong>L 定在 16</strong>：240 MHz 下 L=128 最坏 tick 21.6 ms，而 input tick 已占 17–25 ms、界是 30 ms——128 抽塞不下。要更大就是设计改动。</p>
+<h3 id="产品固件里默认不开">产品固件里默认不开</h3>
+<p><code>[实测]</code> 接完后自己引入的问题：<strong>包络折的仍是原始麦克风，取消器输出被丢掉</strong>，而取消器每 poll 都在跑——正是「低保真 + 高成本」。</p>
+<p>根因是速率对不上：取消器 16 kHz，包络按 48 kHz 两槽一帧定；要把残余折回包络就得重采样，而<strong>为一个电平表重采样是一次没人做过的测量决定</strong>（A 计权 6 阶 IIR 会看到阶梯波）。所以给编译期开关，默认 false（不是 Cargo feature：一次测量不是一个产品档）。<code>echo-probe</code> 显式打开；状态仍常驻 2.6 KB，换的是时间不是闪一个分支。面板<strong>没有</strong>新增 ERLE 行。</p>
+<h3 id="新增常驻内存_12.7_KB">新增常驻内存 12.7 KB</h3>
+<table><thead><tr><th>件</th><th style="text-align: right">字节</th></tr></thead><tbody>
+<tr><td>参考日志</td><td style="text-align: right">5,888（2,944 个 i16，<code>&amp;'static</code> cell）</td></tr>
+<tr><td>取消器 L=16</td><td style="text-align: right">2,592</td></tr>
+<tr><td>麦克风 scratch</td><td style="text-align: right">1,282</td></tr>
+<tr><td>参考 scratch</td><td style="text-align: right">3,202（环延迟 960 + 本次 641）</td></tr>
+<tr><td><strong>合计</strong></td><td style="text-align: right"><strong>12,964（12.7 KB）</strong></td></tr>
+</tbody></table>
+<p>一次性常驻且不进堆——<code>feed</code> 不得分配，所以日志不能是 <code>Vec</code>，尺寸写死。PSRAM 仍未开启，这 12.7 KB 也不需要它。</p>
+<h2 id="MIC3_作为硬件参考：寄存器查对了，链路仍然不出数">MIC3 作为硬件参考：寄存器查对了，链路仍然不出数</h2>
+<p><code>es7210.rs</code> 原注释说「<code>REG_SDP_INTERFACE2</code> bit1 选择 TDM」，常量名 <code>SDP2_NO_TDM</code> 固化了误解。手册原文：<strong>0x12 bit1 是 <code>TDMIN_PDN_OFF</code>——TDMIN 引脚内部下拉电阻开关，与串行格式无关</strong>；写 <code>0x02</code> 关掉下拉，codec 停止驱动数据线，采集全零。格式在 <strong>0x11 的 <code>SP_PROTOCAL</code>（11 = DSP）</strong>，通道数在 <strong>0x08 的 <code>LRCK_RATE_MODE</code>（2 = 四通道，仅 <code>SP_PROTOCAL = 11</code> 时有意义）</strong>。原代码写 <code>0x00</code> 恰好保住下拉：<strong>结果对、理由错</strong>。</p>
+<p><code>[实测]</code> TDM 打开后芯片持有 <code>mode 0x20</code>、<code>serial 0x63</code>、<code>interface 0x00</code>——与手册完全一致，而采集在四个槽上全部读到 0，时钟表与双通道那条一样。<strong>嫌疑落在接收端</strong>（esp-hal 槽数与 MCLK 分频是否让 ES7210 采样率检测失锁），这条路封住，<code>USE_MIC3_REFERENCE</code> 保持关闭。</p>
+<p>附带的诊断价值：双槽配置下四槽读数几乎逐位相等（2557/2558、946/949），<strong>峰值分不出「复制」与「分道」</strong>，所以排空多报一个<strong>两槽之差的峰值</strong>（复制必为 0）。</p>
+<h2 id="延迟第一次被测出来，A/B_默认改成开">延迟第一次被测出来，A/B 默认改成开</h2>
+<p><code>A_B_RUN</code> 原本关着，理由是「关掉才能量麦克风没有回声时的本底」。但它掩盖了：<strong>喇叭整个 run 静音时，取消器拿到静音参考，相关度无从算起，延迟搜索永远返回 <code>None</code></strong>——和「板子没有回声路径」读起来一模一样。</p>
+<p><code>[实测]</code> 开着 A/B：</p>
+<pre class="giallo z-code"><code data-lang="plain"><span class="giallo-l"><span>[amplifier on — reference peaked 22876 LSB, microphone peaked 936 LSB]</span></span>
+<span class="giallo-l"><span>321 paired this poll | ERLE 0 dB, delay Some(17), tap 13 ..., adapting</span></span></code></pre>
+<p><strong>延迟稳定在 17 个样本 = 1.06 ms</strong>，正是桌面到喇叭加编解码器往返的量级，相关度越过门限。<strong>路径存在、配对是通的</strong>。所以 A/B 默认改成开：静音本底每窗口仍报，延迟不再被静音参考挡掉。</p>
+<h2 id="宽扫描与路径剖面">宽扫描与路径剖面</h2>
+<p><code>SEARCH</code> 只有 64 样本（4 ms），原先无法区分「房间没有回声」与「回声在 4 ms 之外」。<code>DelayEstimator::scan_wide(reach)</code> 扫到 256 样本（16 ms），<strong>网格必须每样本一步</strong>（相关峰只有一个样本宽）。</p>
+<p><code>PROFILE_BANDS = 8</code>、<code>PROFILE_BAND = 32</code>（每带 2 ms）把每个 lag 的归一化互相关按延迟分带累加，<code>unreachable_by(taps)</code> 给出一个 <code>taps</code> 抽滤波器够不着的相关能量占比。<code>echo-probe</code> 打：</p>
+<pre class="giallo z-code"><code data-lang="plain"><span class="giallo-l"><span>[PATH] out of reach of a filter of — 16 taps N%, 64 taps N%, 128 taps N%, 256 taps N%.</span></span></code></pre>
+<p><strong>不落盘所以没有洞，不反卷积所以没有重建误差，就在产生互相关的模块旁边所以有 79 个单测。</strong> 它比冲激响应粗：</p>
+<ul>
+<li><strong>不是冲激响应</strong>，是按 lag 累加的相关值，被 <code>WINDOW</code> 抹开又量化到一带；用处是「多少路径落在够不着的地方」，一带就够分辨。</li>
+<li><strong>不能按每 lag 门限累加</strong>：门限 300‰ 只收主瓣，任何房间都会报「尾巴为零」；现在整体累加、读时把最安静一带当底噪减掉。</li>
+<li><strong>底部只分辨到百分之几</strong>，<code>接近 0</code> 是「低于下限」不是「没有」；能分辨的是两个房间的差别。</li>
+<li><strong>数的是相关的那一份</strong>；与参考不相关的能量线性滤波器本来也留不住。</li>
+<li><strong>分辨到一带（2 ms）为止。</strong></li>
+</ul>
+<p><code>[测试]</code> 钉住：抽头越多够不着的一定不更多；湿房间比活房间留下的少得多；没有路径和没扫过都返回 −1 而不是 0；最响的一带就是直达反射那一带。</p>
+<p><strong>四个数还没在板上跑出来</strong>：<code>PATH_RUN</code> 默认关。<strong>它回答「这个房间要几抽」，不是「冲激响应长什么样」</strong>——后者仍然没有，前者已足够决定 L。</p>
+<h2 id="「测脉冲响应」这条路本身走不通">「测脉冲响应」这条路本身走不通</h2>
+<p><code>[实测]</code> 把麦克风落盘、host 反卷积，两次都翻车，两次的错都不是代码。</p>
+<ol>
+<li><strong>削顶，而当时结论是「扫频时钟不可靠」</strong>：<code>SWEEP_PEAK_LSB</code> 原 11,500，麦克风录到 <strong>32,767</strong>，ADC 削顶，四种分析给四个矛盾答案。给出的「两路独立晶振要对齐」理由在本板不成立：两片 codec 都是 slave、共用一条 MCLK、从同一个 <code>I2S0</code> handle 建出，送进 DAC 与 ADC 返回的是<strong>同一时钟下的同一序号</strong>。正弦是测不了路径的激励（只给一个频率的传递函数）。真正的修法是 <code>SWEEP_PEAK_LSB</code> 降到 <strong>2,500</strong>——削顶谐波反卷积消不掉。</li>
+<li><strong>控制口传不动 16 kHz</strong>：<code>B115200</code>、无流控、每样本一行 64 个十六进制字符，<code>log::info!</code> 写 USB FIFO 要等，主机读得慢固件就阻塞，而阻塞的是还要 poll 采集的执行器；采集环只有 60 ms 深。第一版甚至没报丢失，而带洞信号反卷积出来是「房间形状被洞抹开」——像一个普通的、稍错的答案。</li>
+</ol>
+<p><strong>结论</strong>：这条路唯一能交付的数字必须先自证没有洞，而证据恰恰要靠那条已经很勉强的串口。所以测量搬回板上（路径剖面）。</p>
+<h2 id="延迟锁上之后：锁住了，ERLE_仍然没有数">延迟锁上之后：锁住了，ERLE 仍然没有数</h2>
+<p><code>[实测]</code> 给延迟加锁（首个搜索结果为锁，此后只允许被拖动 <code>DRIFT_SAMPLES</code> 样本，连续 <code>MISSES_BEFORE_MOVING</code> 次不同意才让位）：</p>
+<table><thead><tr><th>读数</th><th>之前</th><th>之后</th></tr></thead><tbody>
+<tr><td>delay</td><td><code>None → 16 → 50 → 6</code> 乱跳</td><td><strong>26，一次没动</strong>；换位置 53 → 42，只动一次</td></tr>
+</tbody></table>
+<p>复现：<code>probe-echo-s3</code> → <code>flash-probe-echo-s3</code> → 复位后挂串口 30 秒以上，数 delay 出现过几个取值。两次实测共 28 次 poll，只出现两个取值。<strong>「延迟搜索乱跳」结案了，ERLE 那条没有。</strong></p>
+<p><code>[实测]</code> 中途一版固件 dump 三通道各 512 点，PC 端算得 12.3 dB（<code>mic_rms 20.7</code>、<code>res_rms 5.0</code>）。<strong>但探针 ERLE 列当时读的是 <code>--</code></strong>，dump 代码已删、日志没留，<strong>不可复现</strong>；固件 ERLE 计量器至今<strong>没在板上出过非零读数</strong>（复验 36 次 poll 全 0，包括功放 on）。残差波形思路本身对，但需要可复现的测量。</p>
+<h2 id="能说与不能说">能说与不能说</h2>
+<ul>
+<li><strong>能说</strong>：这块板延迟锁得住——两次实测、两个摆放，delay 全程只动一次。</li>
+<li><strong>不能说</strong>：线性 AEC 在板上消掉了多少。12 dB 够不够取决于听感，听感没测；这台设备安静，安静房间里这点差距最容易被听见。</li>
+<li><strong>仍然没有</strong>：非线性抑制。class-D 功放削顶产生的谐波不在线性模型预测范围内，线性部分收敛再好，残差里仍有它。</li>
+<li><strong>下一步该量的是 ERLE 计量器本身</strong>，不是滤波器：它一次都没出过数，先查为什么不累计。</li>
+</ul>
+<h2 id="未决与边界">未决与边界</h2>
+<ul>
+<li><strong>CPU 全线过了</strong>：<code>@80 MHz</code> + stride 4 的 L=16 是 9,680 µs；240 MHz 下 L=16 3,248 µs、L=128 11,639 µs、最坏 tick 21.6 ms，全在 30 ms 界内。USB 控制台实测没坏。代价是收敛变慢。</li>
+<li><strong>时钟已改成 240 MHz，产品固件也换过去了</strong>（<code>app/src/main.rs</code> 走 <code>chip_init_at(_240MHz)</code>）；<code>17–25 ms</code> 那个 input tick 是 80 MHz 测的，读它要带 3 倍余量。240 MHz 的长期稳定性只实测过一次。</li>
+<li><strong>系数更新的 119 cycles/MAC 没解释</strong>：降频绕开了它，根子还在。取指、双核都否了，剩下内存系统。</li>
+<li><strong>起始半秒的冻结缺陷未修</strong>；<code>LEAKAGE_FREEZE</code> 与 <code>MAX_COHERENCE</code> 未在本板标定。</li>
+<li><strong>RAM 板上实测 3,040 B</strong>（L=128），L=16 是 2,592 B，预算 4 KB。</li>
+<li><strong>参考源已接入但尚未在真实房间里跑过</strong>；<code>echo-probe</code> 为此而建。</li>
+<li><strong>LTO 是整个 workspace 的 release 默认</strong>，让 AEC 快 9.6%，代价是探针计时括号会被优化掉，所以 <code>AdaptiveFilter::process</code> 带 <code>#[inline(never)]</code>——<strong>谁去掉它，下一份 CPU 数字就是假的</strong>。</li>
+<li><strong>固定地板未攻</strong>：L=16 的 9,680 µs 里滤波器只占 3,945，其余是延迟搜索 3,059 + 计量器 1,839 + 未归因 2,731。</li>
+<li><strong>降采样相位</strong>目前两路都取 0（发端先 arm，帧 0 对帧 0）；换一块先 arm 麦克风的板必须同时把偏移报给参考日志相位与采集侧抽取器，<strong>这不是自动的</strong>。</li>
+<li><strong><code>echo-probe</code> 会报「ERLE 好看但配对是坏的」</strong>：配对为零时 ERLE 恒为 0（日志不动就不测量），日志 lap 过时 ERLE 可以看着正常。<code>EchoReport</code> 把它们捆在一起就是不让拆开读。</li>
+</ul>
+
+</article>
+
+  </main>
+</div>
+<script src="https://lastsunday.github.io/vanling/mermaid.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  document.querySelectorAll('pre code[data-lang="mermaid"]').forEach(function(block) {
+    var pre = block.parentElement;
+    var div = document.createElement('div');
+    div.className = 'mermaid';
+    div.textContent = block.textContent;
+    pre.parentElement.replaceChild(div, pre);
+  });
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: true });
+  }
+});
+</script>
+<script>
+
+</script>
+</body>
+</html>

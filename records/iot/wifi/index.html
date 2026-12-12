@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vanling</title>
+<meta name="description" content="Vanling 文档">
+<link rel="icon" href="https://lastsunday.github.io/vanling/logo.svg">
+<link rel="stylesheet" href="https://lastsunday.github.io/vanling/main.css">
+<link rel="stylesheet" href="https://lastsunday.github.io/vanling/giallo.css">
+
+</head>
+<body>
+<header class="header">
+  <div class="header-inner">
+    <a href="https://lastsunday.github.io/vanling" class="logo">Vanling</a>
+    <nav class="header-nav">
+      
+    </nav>
+    <div class="header-right">
+      
+      <div class="lang-switcher">
+        
+          <a href="https://lastsunday.github.io/vanling/en/records/iot/wifi">English</a>
+        
+      </div>
+    </div>
+  </div>
+</header>
+<div class="container">
+  <aside class="sidebar">
+    
+    <nav class="sidebar-nav">
+    
+    
+    
+      
+      <div class="sidebar-section">
+        <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;guide&#x2F;" class="sidebar-section-title">用户指南</a>
+        
+        <ul class="sidebar-pages">
+          
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;guide&#x2F;quickstart&#x2F;" class="sidebar-link">快速开始</a></li>
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;guide&#x2F;installation&#x2F;" class="sidebar-link">安装部署</a></li>
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;guide&#x2F;user-manual&#x2F;" class="sidebar-link">用户手册</a></li>
+          
+        </ul>
+        
+      </div>
+    
+      
+      <div class="sidebar-section">
+        <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;roadmap&#x2F;" class="sidebar-section-title">路线图</a>
+        
+        <ul class="sidebar-pages">
+          
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;roadmap&#x2F;worksheet&#x2F;" class="sidebar-link">工作项</a></li>
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;roadmap&#x2F;cheatsheet&#x2F;" class="sidebar-link">速查</a></li>
+          
+        </ul>
+        
+      </div>
+    
+      
+      <div class="sidebar-section">
+        <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;" class="sidebar-section-title">开发文档</a>
+        
+        <ul class="sidebar-pages">
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;" class="sidebar-link">服务端</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;architecture&#x2F;" class="sidebar-link">核心架构</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;components&#x2F;" class="sidebar-link">组件与模块结构</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;pipeline&#x2F;" class="sidebar-link">统一管道</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;vad&#x2F;" class="sidebar-link">VAD 与回合判定</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;dialogue-flow&#x2F;" class="sidebar-link">对话流程</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;websocket-protocol&#x2F;" class="sidebar-link">WebSocket 通信协议</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;models-and-deployment&#x2F;" class="sidebar-link">模型与部署</a></li>
+                
+              </ul>
+              
+            </li>
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;clients&#x2F;" class="sidebar-link">客户端</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;clients&#x2F;app&#x2F;" class="sidebar-link">Flutter App</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;clients&#x2F;server-ui&#x2F;" class="sidebar-link">管理后台</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;clients&#x2F;shared-protocol&#x2F;" class="sidebar-link">共享客户端协议</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;clients&#x2F;pages&#x2F;" class="sidebar-link">页面实现</a></li>
+                
+              </ul>
+              
+            </li>
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;" class="sidebar-link">IoT 固件</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;architecture&#x2F;" class="sidebar-link">架构</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;features&#x2F;" class="sidebar-link">Cargo Feature 判据与内聚</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;flashing&#x2F;" class="sidebar-link">固件安装</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;emulation&#x2F;" class="sidebar-link">无硬件仿真与回归冒烟</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;audio&#x2F;" class="sidebar-link">音频计量语义</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;motion&#x2F;" class="sidebar-link">运动语义框架</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;playback&#x2F;" class="sidebar-link">放音语义</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;widgets&#x2F;" class="sidebar-link">UI 组件</a></li>
+                
+              </ul>
+              
+            </li>
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;debugging&#x2F;" class="sidebar-link">调试</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;debugging&#x2F;tts-tools&#x2F;" class="sidebar-link">TTS 音频质量评估</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;debugging&#x2F;asr-debug&#x2F;" class="sidebar-link">ASR 语音识别</a></li>
+                
+              </ul>
+              
+            </li>
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;related-project&#x2F;" class="sidebar-link">相关项目</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;related-project&#x2F;xiaozhi-esp32-server&#x2F;" class="sidebar-link">xiaozhi-esp32-server</a></li>
+                
+              </ul>
+              
+            </li>
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;resource&#x2F;" class="sidebar-link">资源</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;resource&#x2F;samples-jfk-wav&#x2F;" class="sidebar-link">资源文件</a></li>
+                
+              </ul>
+              
+            </li>
+          
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;downloader&#x2F;" class="sidebar-link">模型下载器</a></li>
+          
+        </ul>
+        
+      </div>
+    
+      
+      <div class="sidebar-section">
+        <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;discussions&#x2F;" class="sidebar-section-title">设计讨论</a>
+        
+        <ul class="sidebar-pages">
+          
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;discussions&#x2F;documentation-style&#x2F;" class="sidebar-link">协议文档三层模型与人机分工</a></li>
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;discussions&#x2F;positioning&#x2F;" class="sidebar-link">定位与取舍参考</a></li>
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;discussions&#x2F;dependency-candidates&#x2F;" class="sidebar-link">依赖候选</a></li>
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;discussions&#x2F;telemetry-uplink&#x2F;" class="sidebar-link">遥测上行（对外发布）</a></li>
+          
+        </ul>
+        
+      </div>
+    
+      
+      <div class="sidebar-section">
+        <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;" class="sidebar-section-title active">开发记录</a>
+        
+        <ul class="sidebar-pages">
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;" class="sidebar-link active">IoT 实现记录</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;playback&#x2F;" class="sidebar-link">放音实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;hardware-constraints&#x2F;" class="sidebar-link">硬件约束记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;panel-buffering&#x2F;" class="sidebar-link">面板双缓冲：测过，否决</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;camera&#x2F;" class="sidebar-link">摄像头实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;audio&#x2F;" class="sidebar-link">音频实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;wifi&#x2F;" class="sidebar-link active leaf">Wi-Fi 实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;motion&#x2F;" class="sidebar-link">运动实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;input&#x2F;" class="sidebar-link">输入与触摸实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;scroll-bar&#x2F;" class="sidebar-link">滚动条三态、淡出与越界缩短记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;http&#x2F;" class="sidebar-link">HTTP 客户端与 HTTP 测试页记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;webui&#x2F;" class="sidebar-link">设备网页实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;aec&#x2F;" class="sidebar-link">回声消除实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;widgets&#x2F;" class="sidebar-link">高级组件与 Feed</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;clock&#x2F;" class="sidebar-link">运行期改 CPU 频率</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;tasks&#x2F;" class="sidebar-link">检查任务与缓存记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;logging&#x2F;" class="sidebar-link">日志实现记录</a></li>
+                
+              </ul>
+              
+            </li>
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;server&#x2F;" class="sidebar-link">服务端实现记录</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;server&#x2F;todo-triage&#x2F;" class="sidebar-link">TODO 分流记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;server&#x2F;audio-debug&#x2F;" class="sidebar-link">TTS 播放卡顿与音量归一化</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;server&#x2F;pipeline-evolution&#x2F;" class="sidebar-link">管道演进记录</a></li>
+                
+              </ul>
+              
+            </li>
+          
+          
+        </ul>
+        
+      </div>
+    
+    
+      <div class="sidebar-section">
+        <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;faq&#x2F;" class="sidebar-section-title">常见问题</a>
+      </div>
+    
+    </nav>
+    
+  </aside>
+  <main class="content">
+    
+<article class="page">
+  
+  <ul class="toc">
+    
+    <li><a href="https://lastsunday.github.io/vanling/records/iot/wifi/#Wi-Fi_实现记录">Wi-Fi 实现记录</a></li>
+    
+  </ul>
+  
+  <!-- doc-audience: ai -->
+<h1 id="Wi-Fi_实现记录">Wi-Fi 实现记录</h1>
+<p><code>apps/iot</code> 的 Wi-Fi 链路：从「扫到哪些网络」到「拿到一个地址」。<strong>AI 产出，未经人类审阅</strong>，见<a href="https://lastsunday.github.io/vanling/records/">上级说明</a>。</p>
+<p>每条判断标注依据：<strong><code>[测试]</code></strong> 有对应单元测试，<strong><code>[实测]</code></strong> 有硬件测量并附复现方式，<strong><code>[据称]</code></strong> 未复现、仅留痕。</p>
+<h2 id="这个世代没有_lwIP">这个世代没有 lwIP</h2>
+<p><code>[据称，用两条独立途径查证]</code> esp-hal 1.2 / esp-rtos 0.4 这一代<strong>没有 TCP/IP 栈 crate</strong>：crates.io 上 <code>esp-netif</code>、<code>esp-lwip</code>、<code>esp-network</code> 都返回 404，<code>esp-hal</code> 仓库与 <code>CHANGELOG.md</code> 里没有 <code>netif</code> / <code>lwip</code>，示例全走 <code>embassy-net</code>。</p>
+<table><thead><tr><th>层</th><th>crate</th><th>做什么</th></tr></thead><tbody>
+<tr><td>射频</td><td><code>esp-radio</code></td><td>Wi-Fi 驱动（L2），<code>esp-wifi-sys-&lt;chip&gt;</code> 装预编译 blob</td></tr>
+<tr><td>协议</td><td><code>embassy-net</code></td><td>smoltcp：DHCPv4 / IPv4 / TCP / UDP / DNS</td></tr>
+</tbody></table>
+<p><code>esp-radio</code> 的 <code>wifi</code> feature 自带 <code>embassy_net_driver::Driver</code> 实现，所以「拿到地址」是把两层接起来，不是写协议。版本钉死 <code>=1.0.0-beta.1</code>：唯一与 <code>esp-hal 1.2.2</code> / <code>esp-rtos 0.4.0</code> / <code>esp-config 0.8.0</code> / <code>esp-sync 0.3.0</code> 逐条对上的版本；beta.2 的 S3 源码逐字节相同。</p>
+<h2 id="内存：S3_三笔，C6_一笔">内存：S3 三笔，C6 一笔</h2>
+<h3 id="驱动的堆">驱动的堆</h3>
+<p><code>[实测]</code> <code>esp-radio</code> 是闭源 blob，通过 <code>malloc</code> 分配，符号必须落进最终镜像。两颗芯片<strong>总数不同、分法不同</strong>：</p>
+<table><thead><tr><th>芯片</th><th>驱动堆</th><th>峰值用量</th><th>余量</th></tr></thead><tbody>
+<tr><td>S3</td><td><strong>40,960 B</strong> = 8 KiB <code>dram_seg</code> + 32 KiB reclaimed</td><td>33,332 B</td><td>~7.6 KiB</td></tr>
+<tr><td>C6</td><td><strong>49,152 B</strong> = 一块 <code>dram_seg</code></td><td>35,028 B</td><td>14,124 B</td></tr>
+</tbody></table>
+<p><code>esp-radio</code> 文档的 station 堆需求是 <strong>47–57 KiB</strong>（默认 <code>ControllerConfig</code>，6 个动态 RX buffer 正是本仓取值）；32 KiB 会让 <code>esp_wifi_init</code> 直接 <code>OutOfMemory</code>。调大 <code>DYNAMIC_RX_BUFFERS</code> 或 <code>STATIC_RX_BUFFERS</code> 是两颗板一起付账。</p>
+<ul>
+<li><strong>reclaimed 区</strong>（<code>0x3FCF0000</code> 以上）是二段 bootloader 留给 flash cache 的 DRAM，esp-hal 把它留给堆；大小 = 64 KiB − 数据缓存，默认 64 KiB 缓存时<strong>这段是空的</strong>。<code>scripts/iot-xtensa.sh</code> 把缓存压到 <code>32KB</code>，换来 32 KiB。<code>ESP_HAL_CONFIG_DATA_CACHE_SIZE</code> <strong>不能</strong>进 <code>.cargo/config.toml</code>：esp-config 把对该芯片不生效的选项当未知选项直接失败，会把 C6 构建炸掉；它放在脚本里并<strong>按 <code>--target</code> 判定</strong>。</li>
+<li><strong><code>dram_seg</code> 那一半只剩 8 KiB</strong>：blob 的 IRAM 代码（31,980 B）要在 <code>dram_seg</code> 里照它的大小再留一份镜像；静态量越过 <code>RWDATA</code> 时链接报 <code>stack.x:13 cannot move location counter backwards</code>。把 <code>INTERNAL_BYTES</code> 改回 32 KiB 可一行复现。</li>
+<li>两块都标 <code>MemoryCapability::Internal</code>：驱动的 pbuf 池要走 MAC 的 DMA，那条路到不了 PSRAM。</li>
+<li><strong>代价</strong>：面板与相机 DMA 在没有一半数据缓存的情况下跑。面板整帧是 DMA 写、渲染工作集在内部 DRAM，量过的路径不读它；但 <code>[INPUT]</code> 的 17–25 ms 与 AEC 数字是 64 KiB 缓存时代量的，换缓存后要重测。</li>
+</ul>
+<h3 id="app_的堆">app 的堆</h3>
+<p><code>[实测]</code> S3 的 64 KiB Rust 堆搬进 <strong>8 MB octal PSRAM</strong>，否则装不下 Wi-Fi。<code>chip_init_at</code> 顺带映射 PSRAM（<code>Psram::new(PSRAM::steal(), PsramConfig::default())</code>；<code>steal()</code> 拿到的是同一个 handle，绕开 partial move），<code>main</code> 再把堆指过去。映射完<strong>必须自己验</strong>：步长 7 的图案写读两端各 4 KiB。PSRAM 时序错了不 panic，是「十分钟后随机崩」；三种结果分开报（没有窗口 / 有窗口但读不回 / 可用），产品在第二种报错复位。<code>PsramConfig::default()</code> <strong>不填 core clock</strong>：S3 的 SPI0/SPI1 挂在 APB 上，钉一个不是源的时钟只会算错。</p>
+<p>C6 <strong>没有 PSRAM</strong>（esp-hal 的 <code>psram</code> 按 <code>soc_has_psram</code> 编译），app 堆是芯片层一块 128 KiB <code>dram_seg</code> 静态量（2026-12-12 由 64 KiB 提上来：STA 页面服务器一笔 37,760 B 的分配在 64 KiB 下失败；主栈仍有 ~155 KiB，下限 57,344 B）。入口点只有一句 <code>init_heap</code>，窗口从哪来、<code>bytes</code> 是否超出、要不到时复位并留原因，都在芯片层。</p>
+<h3 id="ungate_radio"><code>ungate_radio</code></h3>
+<p><code>[实测]</code> esp-radio 1.0.0-beta.1 的 <code>pub(crate) fn init()</code> 负责开 modem 时钟、给 WiFi 域上电、脉冲复位、取 RTC 唤醒锁，<strong>全 crate 没有调用者</strong>。本板实测停在 <code>APB_CTRL.wifi_clk_en = 0xfffce030</code>、<code>dig_pwc</code> bit 17（<code>wifi_force_pd</code>）= 1。<code>chip-esp::ungate_radio()</code> 代做这几条写，<code>take_wifi()</code> 之前调用，实测 <code>0xfffce030 → 0xffffdfdf</code>、<code>0x20000 → 0</code>。</p>
+<p><strong>它没有让扫描变稳</strong>（改前 0/0/1，改后 0/1/1/1/1/1 与 1/1/0/1/0/1），所以射频电源/时钟不是扫描抖动的成因。保留是因为谁也不该让驱动跑在上电状态没人设的射频上。</p>
+<p>C6 上这个 arm 是<strong>空函数</strong>：<code>init_clocks()</code> 注释写着 <code>// done in esp-hal</code>、<code>reset_wifi_mac()</code> 空、<code>enable_wifi_power_domain()</code> 整段被 <code>cfg(not(any(soc_has_pmu, …)))</code> 去掉，而 C6 有 <code>soc_has_pmu</code>。剩下真正要写的时钟位由驱动自己写。</p>
+<h2 id="静态墙：装箱的是按值携带的大件">静态墙：装箱的是按值携带的大件</h2>
+<p><code>[实测]</code> 主栈跨度 <code>_stack_start_cpu0 − _stack_end_cpu0</code>，下限由 <code>ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM</code> 钉住；当前 <strong>91,960 B，下限 57,344 B，余量 34,616 B</strong>，实测峰值 38,152 B。量它认 <code>_stack_end</code>，不认符号和（节对齐会让逐符号求和与位置计数器差几百字节）。细节见<a href="https://lastsunday.github.io/vanling/records/iot/hardware-constraints/">硬件约束记录</a>的「主任务栈容量」。</p>
+<p>会撞墙的三类大件，修法都是<strong>装箱一次</strong>：</p>
+<ul>
+<li><code>Store</code> 约 1 KB，被 <code>link</code> / <code>safe::run</code> 这些同一个任务的 <code>async fn</code> 按值携带时，每个帧都变成 <code>__embassy_main::POOL</code> 的静态量；改成 <code>Option&lt;Box&lt;Store&lt;R&gt;&gt;&gt;</code> 后只涨 976 B。</li>
+<li>设置页四个循环的 future 连 socket 缓冲共 7,432 B，<code>Box::pin</code> 把它搬去堆。</li>
+<li><code>ScanHistory</code> 约 700 B 同理。列表槽（<code>Retained&lt;ApList&gt;</code>）一度装箱，台架上以每轮一次的分配打死过 S3，现已回到静态量。</li>
+</ul>
+<h2 id="扫描：一次不是测量">扫描：一次不是测量</h2>
+<p><code>[实测]</code> 同一个镜像连刷三次，第一次扫描分别返回 0 / 0 / 1 个 AP；连扫 6 轮：开机 A <code>0,1,1,2,2,1</code>，开机 B <code>1,1,1,2,0,0</code>。<strong>条数在同一次开机里就来回跳</strong>，附近最强 AP 稳定在 −50 dBm，所以不是信号余量。曾写成「第一次扫描永远为空」，被开机 B 直接推翻。</p>
+<table><thead><tr><th></th><th>每信道驻留</th><th>一轮耗时</th><th>12 轮结果</th></tr></thead><tbody>
+<tr><td>驱动默认</td><td>10–20 ms</td><td>135–160 ms</td><td>1–2 个</td></tr>
+<tr><td><code>CHANNEL_DWELL</code> 50–120 ms</td><td>50–120 ms</td><td>0.65–1.0 s</td><td>1–6 个</td></tr>
+<tr><td>同上，相机不启动</td><td>50–120 ms</td><td>0.73–0.88 s</td><td>无一为空</td></tr>
+<tr><td>同上，相机在跑</td><td>50–120 ms</td><td>0.65–1.0 s</td><td>1 轮为空</td></tr>
+</tbody></table>
+<p><strong>驻留时间决定扫得全不全</strong>；<strong>相机决定会不会整轮为空</strong>，机制未知（持续 DVP DMA 与 WiFi 任务同核，抢总线/中断是最可能嫌疑）。产品按「空结果就继续扫」处理。</p>
+<h3 id="扫描节奏">扫描节奏</h3>
+<p>产品<strong>只在扫描列表真的在屏上时才问射频</strong>（<code>PageId::Network</code>）。节奏放在 <code>iot-core::drivers::network</code>，因为它是「怎么问射频」的政策，不是循环细节：</p>
+<table><thead><tr><th>常量</th><th>值</th><th>规则</th></tr></thead><tbody>
+<tr><td><code>SCAN_PAUSE_MS</code></td><td>5,000</td><td>找到东西就歇满 5 s</td></tr>
+<tr><td><code>SCAN_EMPTY_PAUSE_MS</code></td><td>1,000</td><td>空轮 1 s 后重试</td></tr>
+<tr><td><code>SCAN_EMPTY_RETRIES</code></td><td>3</td><td>连续三个空轮之后不再加急</td></tr>
+<tr><td><code>SCAN_IDLE_PAUSE_MS</code></td><td>15,000</td><td>连续三轮没人碰面板，退到 15 s</td></tr>
+<tr><td><code>SCAN_IDLE_MAX_PAUSE_MS</code></td><td>30,000</td><td>再连续三次，退到 30 s</td></tr>
+<tr><td><code>SCAN_IDLE_ROUNDS</code></td><td>3</td><td>上述退避的步长</td></tr>
+</tbody></table>
+<p>判据是 <code>scan_pause_after(empty_rounds, idle_rounds)</code>；<code>idle_rounds</code> 只被点击/滑动/换页清零。三条测试：<code>a_scan_that_found_something_rests_the_whole_pause</code>、<code>an_empty_place_stops_being_retried_every_second</code>、<code>a_room_nobody_acts_on_is_read_less_and_less_often</code>。上板抓到过的错：判据写成 <code>&lt;= SCAN_EMPTY_RETRIES</code> 时，<strong>非空</strong>轮也落进快重试，日志变成每 1.8 s 一轮。</p>
+<h3 id="列表为什么不跳">列表为什么不跳</h3>
+<p><code>[实测]</code> 同一张列表相邻两轮会换行序：信道 11 的读数 σ≈3.1 dB（−81..−51），信道 1 是 2.4、信道 6 是 2.1。<code>rank_aps</code> 本来就按信号从强到弱排，所以「跳」不是排序错了，是<strong>每轮拿一次性读数重排</strong>。</p>
+<p><code>ScanHistory</code>（<code>core/src/drivers/network.rs</code>）：</p>
+<table><thead><tr><th>规则</th><th>取值</th><th>为什么</th></tr></thead><tbody>
+<tr><td>迟滞</td><td>越过 <strong>4 dB</strong> 才动位置（<code>LIST_HYSTERESIS_DB</code>）</td><td><code>bars_for</code> 每格 10 dB，半格之内换位置在页面上看不出来</td></tr>
+<tr><td>掉轮保留</td><td>留 <strong>2 轮</strong>（<code>LIST_MISSED_ROUNDS</code>）</td><td>单次扫描不是测量；连两轮没扫到才当它走了</td></tr>
+<tr><td>只在画出来变了才 publish</td><td><code>observe()</code> 返回 <code>Some(list)</code> 才交给通道</td><td>读数一样就不该重画</td></tr>
+<tr><td>满员顶掉最弱</td><td><code>MAX_LISTED_APS = 8</code>，新行要强过最弱行 4 dB</td><td>新行挤掉旧行和行序抖动是同一件事</td></tr>
+<tr><td>换网络就重来</td><td><code>setup</code> 每次关联前 <code>history.clear()</code></td><td>上一次的列表与这次链路无关</td></tr>
+</tbody></table>
+<h3 id="页面何时扫">页面何时扫</h3>
+<p><code>PageWatch</code>（<code>app/src/runtime/workers/network.rs</code> 的 <code>PAGE</code>）是页面状态的唯一共享读数：渲染循环每 pass 发布 <code>manager.state().page</code>，网络任务用 <code>wait_for(PageId::Network)</code> 等「列表在屏上」。</p>
+<p><strong>「回到列表」必须是边沿，不能是电平</strong>：第一版把 <code>wait_for_list()</code> 放在扫描间隔那个分支上，而列表本来就在屏上，电平检查第一次 poll 就满足，5 s 歇息被整段跳过——120 s 里 152 轮、相邻两轮相差 790 ms，退避一次没生效。修法是 <code>wait_for_return()</code>：先读当前页，再等它<strong>变化</strong>成列表页。<code>wait_for(PageId::Network)</code> 仍是电平，两个都在用；<code>a_rest_on_the_list_is_not_cut_short_by_the_list_being_up</code> 钉住区别。</p>
+<h3 id="热点模式与手机的入网探测">热点模式与手机的入网探测</h3>
+<p><code>[实测]</code> 2026-12-11 Android：面板切到热点 host、手机接入后，「登录到网络」约 19 s 才出现（前一轮记录 12 s，同一路径，量级随重试轮次）；配网页本身已是 3,495 B gzip、脚本内联的一个请求（见 <code>@/records/iot/webui.md</code>）。19 s 主要来自手机侧的判定预算，不是页面渲染：AOSP <code>NetworkMonitor</code> 的 <code>PROBE_TIMEOUT_MS = 3000</code>、<code>SOCKET_TIMEOUT_MS = 10000</code>，失败后按 <code>INITIAL_REEVALUATE_DELAY_MS = 1000</code> 翻倍重试，且只有收到 <code>302</code>/portal 页才弹通知，超时一律当「无互联网」；一轮落空约 13 s，加一次退避就是 13–21 s。Android 12+ 还有 <code>mPrivateIpNoInternetEnabled</code>：HTTP 探测的 DNS 结果若是私有地址，整轮判失败而不认成 captive portal——本机 DNS 把所有 <code>A</code> 答成 <code>192.168.4.1</code>，所以不同机型表现为「根本不弹」或「更晚才弹」。</p>
+<p>能缩短窗口的只有「别在手机入网时丢包」：</p>
+<ul>
+<li><strong>AP host 先扫一轮再起热点</strong>：<code>scans_on_entry(mode)</code> 让 <code>SetupHost::AccessPoint</code> 的 <code>pick</code> 只等命令；列表由 <code>setup_session</code> 在 <code>begin_setup</code> 之前扫好并发布，配网页打开时直接 <code>GET /scan</code> 拿到它。扫描期间电台不在 AP 信道上，压在 DHCP 或首个探测上就是一次连接超时，所以不能等热点起来再扫。<code>[测试]</code> <code>the_access_point_waits_for_the_page_before_its_first_scan</code>、<code>every_other_face_scans_on_entry</code>。</li>
+<li><strong>不发 DHCP option 114</strong>：RFC 8910 要求 capport URI 是带可信证书的 https；原先的 <code>http://192.168.4.1/</code> 对 iOS 是一个不可用地址，而 Android 的 <code>DEFAULT_REQUESTED_PARAMS</code> 根本不请求 114。探测仍由 DNS + <code>302</code> 接住（<code>CAPTIVE_API = None</code>）。<code>[测试]</code> <code>the_setup_lease_names_no_captive_api</code>。</li>
+<li><strong><code>[WIFI] DHCP:</code> 行</strong>：<code>edge_dhcp</code> 的服务器一条日志都不打，谁没拿到地址就查不出来。<code>provision::leases</code> 用一层薄包装把收到的每个报文（字节数 + 来源）与每条租约（<code>yiaddr</code> + 目的地）报到 <code>debug</code>；<code>[实测]</code> 2026-12-11 手机报 <code>ERR_ADDRESS_UNREACHABLE</code> 时设备侧只有播放/输入噪声，<code>没关联</code>、<code>没请求</code>、<code>有请求没租约</code> 三者分不开。</li>
+<li><strong>已连接时也回答列表请求</strong>：<code>hold</code> 的连接循环原先把 <code>ScanNow</code> 丢掉，而面板的 Network 页在 Link 相位画列表带、<code>snapshot.aps</code> 一直是 <code>None</code>，于是永远显示 <code>NOT SCANNED</code>。现在 Network 页只在列表槽还从未有过列表（<code>Scan::peek().is_none()</code>）时于打开边沿扫一轮——连接态每次进页都扫会把电台借走 0.6–1.6 s，是可疑的 deauth 成因；<code>ScanNow</code>（网页 <code>rescan</code>、面板 <code>SCAN</code>）仍然显式扫，<code>EspStation::scan</code> 在扫描前后保留原 phase，连接态不会被改回 <code>Off</code>。</li>
+<li><strong><code>begin_setup</code> 失败不再 <code>park()</code></strong>：失败后回到面板 host、投递 <code>Failed</code> 状态，1 s 后允许重试；原先页面停在最后一次状态（通常正是 <code>NOT SCANNED</code>）且永不再更新。</li>
+<li><strong>面板的档位可等，不该丢</strong>：<code>deliver</code> / <code>flush_mac</code> 原走 <code>IntentBus::try_send</code>，总线满时这一帧的 <code>LinkStatus</code> 就丢，而 AP 档不扫描、没有下一轮重投；现在走 <code>IntentBus::send</code> 等空位，MAC 先于状态发出，因为页面画接入点名用的正是这条地址。<code>[测试]</code> <code>a_full_ring_delays_a_send_instead_of_losing_it</code>。</li>
+</ul>
+<p><code>[实测]</code> 2026-12-11 启动页长按 Boot：面板停在 setup 之前的 Network 列表（<code>SCAN | AP</code>），手机也看不到接入点。boot-hold 不经过页面——<code>splash_setup</code> 收到 <code>SplashOver { setup: true }</code> 就把 <code>setup.host</code> 置成 <code>AccessPoint</code> 并直接 <code>begin_setup</code>——所以这不是「档位没投到」；旧代码 <code>park()</code> 把页面钉在前一档。</p>
+<p><code>[实测]</code> 同日用 C6 做见证者，排除「接入点没发 beacon」：两块板用同一个 <code>begin_setup</code> 各起一个接入点（S3 WPA2、C6 开放），上电后同时互扫，各自都在列表里看到对端 <code>vanling-probe-*</code>（约 -21 dBm）；AP 起后自扫看不到自己（S3 扫到 4 个 AP、自身不可见，C6 看到对端、看不到自身），所以「自扫 0 个 / 自身不可见」只是扫描口径，不能当成 AP 没起来。剩下未定的只有输入侧那一次按住：串口是否出现 <code>[WIFI] the splash asked for setup mode</code>，决定 <code>begin_setup</code> 有没有被调用（<code>[据称]</code>，未抓）。</p>
+<h2 id="「已连接」=_关联_且_拿到地址">「已连接」= 关联 <strong>且</strong> 拿到地址</h2>
+<p><code>[据称，来自参考固件]</code> xiaozhi-esp32 的 <code>WIFI_EVENT_STA_CONNECTED</code> 处理函数是空的，连接位在 <code>IP_EVENT_STA_GOT_IP</code> 里置。本仓照这个口径：关联成功而没有地址的链路，产品做不了任何事。</p>
+<p><code>[实测]</code> 联上、拿到地址、40 秒报告全写 <code>phase Connecting</code>——<strong><code>Connected</code> 分支全仓没有赋值</strong>。地址归 embassy-net 的 stack 所有，而 <code>Station</code> 上只有 <code>status()</code>，拿到地址的那层没有回说的接口。规则因此放进 core：<code>LinkStatus::with_address(Option&lt;Ipv4&gt;)</code>（有地址即 <code>Connected</code>；地址没了退回 <code>Connecting</code>；<code>Failed</code> 不被地址复活）+ <code>Station::note_address</code>，调用点是<strong>每个报告窗口一次</strong>，不只第一次——租约失效只有那个循环看得见。</p>
+<h2 id="连接策略">连接策略</h2>
+<p><code>[据称，来自 xiaozhi-esp32]</code> 本板是 ESP32-S3-WROOM-1-N16R8，与参考固件同一颗模组：</p>
+<table><thead><tr><th>设置</th><th>参考固件的理由</th><th>本仓取值</th></tr></thead><tbody>
+<tr><td><code>ScanMethod</code></td><td>默认 <code>Fast</code> 取第一个匹配，最强的同名 AP 一次认证失败就被换成弱的（实测连上 −79 dBm，而 −73 dBm 的同名 AP 就在范围内）</td><td><code>AllChannels</code>；已存 hint 可走 <code>Fast</code></td></tr>
+<tr><td><code>STRONGEST_RETRIES</code></td><td>重试够了才退到弱 AP</td><td>3（默认 1），<code>.with_failure_retry_cnt</code></td></tr>
+<tr><td><code>LISTEN_INTERVAL</code></td><td>AP 可以在这多个信标间隔里跳过我们</td><td>1（原 10，默认 3），<code>.with_listen_interval</code>；本板市电供电，省电无收益</td></tr>
+<tr><td>发射功率</td><td><code>esp-radio</code> 默认只发 5 dBm，本台上每个回复都丢</td><td>STA 关联后与 setup AP 起来后都 <code>set_max_tx_power(16 dBm)</code>；驱动注释说约 65 以上会认证失败</td></tr>
+</tbody></table>
+<p><code>[实测]</code> 2026-12-11：没连过路由器、直接进 setup AP 的 S3，手机取配网页只有 1–2 KB/s。<code>esp-radio</code> 启动时把功率压到 5 dBm，抬功率原先只写在 <code>await_connected</code> 里，<code>begin_setup</code> 的 AP 路径没有调用，于是这一启动从未离开过默认值。现在两条路径共用 <code>tune_link()</code>（关省电 + 16 dBm），AP 起点的串口同样打印 <code>transmit power set</code>。</p>
+<p><code>[实测]</code> 上述两项都不是稳定性的证明：同一版固件在同一信道会从「ping 40/40、<code>state</code> 40/40」摆到「ping 0/30、160 KB 传到一半停」，RSSI 始终 −48…−58 dBm，设备连在路由器自己的 BSSID 上，Mac↔路由器全程 0 % 丢包。台架信道与邻居环境会变，复现时先看同一时刻的 ping 与 <code>ap_info().signal_strength</code>，不要把摆动记到固件头上。</p>
+<p><code>[查证：ESP-IDF Wi-Fi driver guide]</code> <strong>连接进行中不能扫</strong>：<code>esp_wifi_scan_start()</code> 在连接时立即失败（连接优先级更高）。本仓结构天然满足：扫与连在同一个任务里，凭据一到手就离开扫描循环去 <code>hold</code>/<code>join</code>。</p>
+<p>认证只有一个产品决定：有口令 → <code>Wpa2Personal</code>，没口令 → <code>Open</code>。<strong>空口令不能塞进 <code>Wpa2Personal</code></strong>：空口令的 WPA2 配置是 AP 会拒绝的请求，不是它忽略的字段；<code>OPEN</code> 行免键盘直连在 bsp 层会走不通。<code>[未实测]</code> 台架上没有开放网络，这一支只有状态机测试与代码审读。</p>
+<p><strong>WPA3-only 与 WPA(1)-only 不在支持范围</strong>：<code>esp-radio 1.0.0-beta.1</code> 的 <code>AuthenticationMethodConfig</code> 只有 <code>Open</code> / <code>Wep</code> / <code>Wpa</code> / <code>Wpa2Personal</code> / <code>WpaWpa2Personal</code>，没有 WPA3 变体；WPA2/WPA3 混合模式协商到 WPA2。</p>
+<h2 id="掉线与重连">掉线与重连</h2>
+<ul>
+<li><strong>驱动的连接位要单独问</strong>：<code>Station::status()</code> 是报告窗口写下的快照，驱动自己掉线时它仍写着 <code>Connected</code>，<code>embassy-net</code> 的地址在接口被判 Down 之前也还在。连接循环每个 <code>WINDOW_MS = 2 s</code> 窗口读一次 <code>WifiController::is_connected()</code>（<code>Station::is_connected</code>，由 <code>EspStation</code> 实现）；相位为 <code>Connected</code> 而驱动已不认时打 <code>[WIFI] the driver no longer holds the station; associating again</code>、把地址撤掉、立刻断开重连。原先只有 <code>AddressWatch</code> 连续 3 个窗口（≥6 s）才发现没地址，再加 <code>RETRY_MS</code>，真掉线到重新关联有 10 s 以上空窗。</li>
+<li><strong>掉线原因仍拿不到</strong>：<code>esp-radio</code> 只暴露 <code>is_connected()</code>，断开原因只能经 <code>event::EventSubscriber</code>（占 pubsub 静态预算）。本节的探活回答「掉了没有」，不回答「为什么掉」；要归因再看 <code>[WIFI]</code> 行前后有没有扫描或写盘。</li>
+</ul>
+<h2 id="分区表">分区表</h2>
+<p><code>[实测]</code> espflash 默认给 S3 factory 1 MB，不够；两张板的表现在都是 <strong>factory 6 MB</strong>，带 4 KiB <code>phy_init</code> 与 8 KiB <code>creds</code>（紧跟 factory 之后）。表按<strong>板子</strong>命名，<code>scripts/iot-image.sh</code> 按板名找 <code>partitions/&lt;board&gt;.csv</code>；6 MB 槽装不进 espflash 默认的 4 MB，所以 S3 烧录/镜像任务带 <code>--flash-size 16mb</code>。C6 的 8 MB flash 同样放得下。</p>
+<p><strong><code>phy_init</code> 保留</strong>（曾故意不写）：esp-radio 的 Xtensa 构建把标定恢复钩子实现成 <code>todo!()</code>，而驱动看得见标定分区就会走那条路。<code>[实测]</code> <strong>这条路走不到</strong>——分区在场时 <code>esp_wifi_init</code> 不 panic、扫描正常；分区保留，它是驱动第一次开机写下标定数据的地方。C6 同用途。</p>
+<h2 id="凭据：creds_分区与双槽">凭据：<code>creds</code> 分区与双槽</h2>
+<p><code>esp-storage 0.10</code> + 自控槽格式，不引 NVS：这一处要存的是<strong>一个定长列表</strong>，格式自己拿得住、能一行行读。</p>
+<p><strong>分区</strong>：<code>creds,data,undefined,,0x2000,</code>。<code>[实测]</code> 离线复验（<code>espflash partition-table --to-binary &lt;csv&gt; -o pt.bin</code> 再 <code>--to-csv pt.bin</code>）。两个 4 KiB 槽（8 KiB）是<strong>双槽轮写</strong>要的：一次保存只写「上次没写的那一槽」，读时取 <code>sequence</code> 大的那条；写到一半掉电留下的是另一条旧副本。子类型必须写<strong>名字</strong>（<code>undefined</code> = <code>DATA_UNDEFINED</code> 0x06）：写十六进制会让 <code>esp-idf-part</code> 在 <code>unwrap()</code> 上 panic。</p>
+<p><strong>格式</strong>（<code>core/src/drivers/credentials.rs</code>）：记录 = 20 B 头（magic <code>VLNC</code> + 版本 + 条数 + 体长 + <code>sequence</code> + 8 B 设备 key）+ 每条 <code>1 + 32 + 1 + 64 + 2 + 8</code> B + 4 B CRC；<code>VERSION = 3</code>、最多 10 条、<code>RECORD_BYTES = 1104</code>，<code>const _: () = assert!(...)</code> 钉住装得进一个扇区。<strong>v2 照读</strong>：网络全保留、key 读成「没存过」，下一次写自动升到 v3（<code>a_version_two_record_keeps_its_networks_and_loads_without_a_key</code>）；<strong>v1 仍读成 <code>Opened::Blank</code></strong>，要重新配一次（<code>a_version_one_record_is_read_as_nothing</code>）。key 全 0 表示没存；<code>Store::set_key</code> 同值不写盘（<code>a_kept_key_survives_a_reset_and_only_a_change_writes</code>）。</p>
+<p><strong>读与写</strong>：</p>
+<table><thead><tr><th>时机</th><th>在哪</th><th>规则</th></tr></thead><tbody>
+<tr><td>开机读表</td><td><code>Board::new</code>，<strong>在射频之前</strong></td><td>读表要一帧 3 KiB 缓冲；读不到或没有 <code>creds</code> 只记日志并交 <code>None</code>（<strong>读不到就不保存</strong>，设备照常联网）</td></tr>
+<tr><td>开机试哪条</td><td><code>link</code>：先构建输入，再已存列表<strong>第一条</strong>，都没有才 <code>setup</code></td><td>已存那条被拒是 <code>GiveBack</code> 而不是 <code>Retry</code>：面板就在一次点击之外</td></tr>
+<tr><td>写</td><td><code>hold</code>：<strong>关联成功那一刻</strong>，每条凭据一次</td><td>只写 <code>Origin::Build</code> / <code>Origin::Typed</code>；等 DHCP 会把「口令能不能用」和「下次开机能不能用」绑在一起</td></tr>
+<tr><td>擦</td><td><code>Store::forget</code>：长按已存行、确认框答「忘记」那一刻，整条记录重写</td><td>不可逆，所以只有它问人</td></tr>
+<tr><td>写 key</td><td>配网页 <code>POST /api/v1/key</code> → <code>NetworkCommand::SetKey</code> → <code>setup::pick</code> / <code>link::hold</code></td><td>内存 key 在答复前已换；盘上写失败只影响下次开机</td></tr>
+</tbody></table>
+<p><strong>库自己交出来的那份不写</strong>（<code>Origin::Stored</code>：开机自读的第一条、点已存行那一条）：那份副本就是盘上这一条，写回去只是白烧一个扇区。代价是点已存行连上<strong>不会</strong>把它顶到最前（<code>remember</code> 的置顶只发生在面板重新打了一次口令那种场合）。</p>
+<p><strong><code>multicore_auto_park()</code> 在 esp-rtos 下会把两颗核一起卡死</strong>（<code>[实测]</code>）：第一次保存凭据后几毫秒，<code>[PLAY]</code> / <code>[INPUT]</code> / <code>[DISPLAY]</code> 全部停在同一毫秒，无 panic、无看门狗复位，而 <code>creds</code> 里是一条完整有效的记录——写盘成功了，死的是写完之后。根因是 esp-rs/esp-hal#6438：它在每次 ROM 调用前后停/放另一颗核，两次停核之间本核中断开着；挂起的中断要拿 APP 核持有的东西时两边互等。修法是把整个 span 包进 <code>critical_section</code>（<code>iot-chip-esp::with_other_core_parked</code>，S3 用 <code>CpuControl::{park_core, unpark_core}</code>，C6 单核直接执行 <code>f</code>）；<code>bsp-esp</code> 的 <code>CredentialRegion::{erase, write}</code> 是唯一调用点。代价是本核关中断约 10 ms（4 KiB 擦除 3,939 µs、124 B 写入 6,392 µs），同一轮 <code>[PLAY]</code> 仍是 400 feeds / 2 s。板级 <code>.multicore_auto_park()</code> 保留为兜底。</p>
+<p><strong>保存后列表的已存标记是旧的</strong>：从面板打字那条路是 <code>browse()</code> 拿到的凭据，<code>hold()</code> 在 browse 返回之后调用，手里的 <code>history</code> 是 <code>None</code>；写盘成功后若只按 <code>history.marked()</code> 发布，页面要等下一轮扫描才纠正（实测 0.8 s，浏览态最长 5 s）。点回那一行会读到 <code>saved = false</code> → 升键盘问口令。修法是 <code>Scan::remark</code> 把页面正在显示的那份列表按库重标再发；<code>a_save_marks_the_list_the_page_is_already_showing</code> 钉住。</p>
+<p><strong>列表通道不能「满了就丢」</strong>：<code>SCAN</code> 是容量 1 的槽，一轮扫描先发一次列表，紧接着「忘记后重标」再发一次；旧的 <code>try_send</code> 会丢掉<strong>新的那一条</strong>，页面留着已不存在的 <code>*</code>，而 <code>ScanHistory</code> 下一轮会说「列表没变」，永不纠正。现在是新值覆盖旧值的槽 + 独立唤醒信号；唤醒<strong>不能取走列表</strong>（渲染循环停泊在唤醒上，<code>take()</code> 是下一趟开头的事）。两条测试：<code>a_value_published_before_the_last_is_taken_replaces_it_rather_than_being_refused</code>、<code>the_wake_a_park_waits_on_does_not_take_the_value_it_woke_for</code>。</p>
+<h3 id="fast_connect">fast_connect</h3>
+<p>每个存盘网络带 <code>LinkHint { bssid: [u8; 6], channel: u8 }</code>（<code>NONE</code> = 未知）。关联时 <code>Station::begin_connect_hinted</code> 把它交给驱动：<code>EspStation</code> 覆盖成 <code>config_for(credentials, hint)</code>，<code>ScanMethod::Fast</code> + <code>with_bssid</code>/<code>with_channel</code>，只去那个信道找那个 BSSID。<strong>失败回退并重学</strong>：hint 那轮失败就 <code>hint.take()</code> 并继续，下一次全扫；成功关联后用 <code>status().ap</code> 写回新的 BSSID/信道，只在值变了才写盘。AP 换信道、同名 mesh 换 BSSID 时，hint 是一次尝试而不是硬约束。</p>
+<h2 id="产品页：扫描列表_+_4×4_键盘">产品页：扫描列表 + 4×4 键盘</h2>
+<p><code>PageId::Network</code> 四个互斥状态，由 <code>NetworkSetup.keyboard</code>、<code>LinkStatus.phase</code>、「有没有确认框」以及 <code>join_wait</code> / <code>setup_wait</code> 决定：</p>
+<table><thead><tr><th>状态</th><th>画什么</th><th>手势</th></tr></thead><tbody>
+<tr><td>列表态</td><td>三行表头：<code>NETWORK</code> + 本机 MAC / <code>AP &lt;名字&gt; ST &lt;phase&gt;</code> + 信号条 / <code>IP &lt;addr&gt;</code> + 所连 AP 的 MAC；列表 <code>n-m/8</code> 在工具条左角，下面 3 行 × 45 px（每行两行字：名字在上、该网络自己的 BSSID 在下；不是 UTF-8 时名字行就是地址；开放网络名右端 <code>OPEN</code>；已存网络名后 <code>*</code>；信号条右端；选中行整条反色），最下是工具条（有链路 <code>LEAVE</code>，否则 <code>SCAN</code>）</td><td>点行 = 选中；<strong>已存行不弹键盘</strong>，交名字给网络任务用库里的口令；<strong>开放行</strong>空口令直交；其余升键盘。上/下滑 = 滑一行；长按 = 问是否忘记；点工具条 = 断开（问一次）或重扫（不问）。<strong>有链路可离开时点行一律不接</strong>，长按与滑动照旧（确认框挂着时也不接）</td></tr>
+<tr><td>打字态</td><td>同样三行表头（<code>PSK &lt;草稿&gt;</code> 占整行，不画本机 MAC）+ 4 列 × 4 行键盘（键 80 × 45 px）</td><td>只有键：多击换候选、<code>123</code>/<code>#&amp;?</code> 换层、Shift、退格、OK、X、SHOW/HIDE</td></tr>
+<tr><td>确认框</td><td>列表与工具条都不画，只画 256 × 118 px 模态框：<code>LEAVE "&lt;name&gt;"?</code> / <code>FORGET "&lt;name&gt;"?</code>，正文 <code>THE LINK GOES DOWN</code> / <code>THE SAVED KEY IS ERASED</code>，两答 <code>KEEP</code> / 动词</td><td>只有两个答案键；其余一切手势与点击都是取消</td></tr>
+<tr><td>连接框</td><td>列表不画、工具条照画：同一条框，没有答案键，标题 <code>JOINING</code>/<code>JOINED</code> + 名字，正文 <code>WAIT FOR THE NETWORK</code> / <code>WAIT FOR AN ADDRESS</code></td><td>只有工具条；<code>LEAVE</code> 仍是唯一出口。问题与它同时在场时画问题；键盘升起时不画</td></tr>
+</tbody></table>
+<p>键位（<code>apps/iot/crates/app/src/services/network/shape.rs</code> 的 <code>CELLS</code> 表，不是算出来的下标）：</p>
+<pre class="giallo z-code"><code data-lang="plain"><span class="giallo-l"><span>1  2  3  | SH</span></span>
+<span class="giallo-l"><span>4  5  6  | 123</span></span>
+<span class="giallo-l"><span>7  8  9  | &lt;-</span></span>
+<span class="giallo-l"><span>X  0  OK | SHOW</span></span></code></pre>
+<p><code>1 2 3 / 4 5 6 / 7 8 9</code> 是拇指记住的块，为此右列两个格子空着也值。右列四个键在<strong>三层上是同一批 cell</strong>（只有标签随层变）。</p>
+<p>几何不写魔数，从 <code>core/ui/panel.rs</code> 的页脚推：<code>FOOTER_ROWS = 12</code>、<code>CONTENT_BOTTOM = PANEL_ROWS − FOOTER_ROWS = 228</code>，于是 <code>KEYBOARD_TOP = LIST_TOP = 47</code>、<code>KEY_H = (228 − 47)/4 = 45</code>、<code>KEY_W = 320/4 = 80</code>、<code>LIST_ROW_H = (184 − 47)/3 = 45</code>、<code>TOOLBAR_TOP = 184</code>、<code>TOOLBAR_H = 44</code>。列表态与打字态从同一个 y 起，键盘升起时上面的字不动。各控件的 <code>const _: () = assert!(...)</code> 把「页面到哪为止」钉在同一个数上。</p>
+<table><thead><tr><th>决定</th><th>取值</th><th>为什么</th></tr></thead><tbody>
+<tr><td>口令怎么显示</td><td>掩码全星、<strong>尾部窗口</strong>上限 30 字形（超长左侧 <code>+</code>）；回显态画原字符；<code>SHOW</code> 兼 <code>HIDE</code></td><td>刚敲的字符在末尾，要改的字符就近在末尾。一个写着 <code>SHOW</code> 而正在显示口令的键，字和做的不一致</td></tr>
+<tr><td>多击</td><td>第一击立刻上屏；同键、候选数 &gt; 1、<code>MULTITAP_WINDOW_MS = 800</code> 内再点 = 换候选；另一键/退格/层/Shift/过期 = 新字符；单候选重复点 = 新字符</td><td>第一击立刻上屏，打字没有等待；<code>00</code> 靠「单候选重复点」打得出来</td></tr>
+<tr><td>Shift</td><td>单击一次性大写、窗口内双击锁定、锁定后再点解除；<strong>属于整段多击 run，而不是第一次 push</strong></td><td><code>Z</code> 是 <code>9</code> 的第四击、<code>S</code> 是 <code>7</code> 的第四击；只随首击落下时 3–4 击的字母永远打不出大写</td></tr>
+<tr><td>已存行点一下就按库里的连</td><td><code>pick_row</code> 读到「<code>secured</code> 且掩码已存」就把 <code>JoinRequest::Held(name)</code> 落进 <code>DeviceState.join</code>（不升键盘、口令不经过页面）；网络任务用 <code>SavedNetworks::copy_of(name)</code> 查库，查到就用，查不到发 <code>NetworkIntent::NoCopy(name)</code> 让页面升键盘</td><td>库只有网络任务一个所有者；页面能说「哪个网络」而说不出「口令是什么」。掩码旧了的最坏结果是「又打了一遍」，不是「连错了网络」</td></tr>
+<tr><td>断开从哪发起</td><td>工具条 <code>LEAVE</code>，点它弹确认框，答动词才置 <code>leave</code> 闩锁；<code>LinkStatus::is_leavable()</code> = <code>Connecting</code>/<code>Connected</code></td><td>点已连接行同时是「这个网络」和「离开它」，点错没有退路；工具条动作唯一且执行前问一次。<code>is_leavable()</code> 只看相位，<code>ap</code> 要关联成功才置上</td></tr>
+<tr><td>打字态不画工具条</td><td><code>shape::Band::hidden</code> 里 <code>Controls</code> 多一个 `</td><td></td></tr>
+<tr><td>连上时点行不接</td><td><code>pick_row</code> 开头 <code>link.is_leavable()</code> 就直接返回（含 <code>OPEN</code> 行）；长按与滑动不过这道门</td><td>链路在飞时点一行有两个意思，而断开已经收了工具条一个入口</td></tr>
+<tr><td>弹窗盖住列表</td><td><code>shape::Band</code>（<code>Header</code>/<code>Content</code>/<code>Controls</code>/<code>Overlay</code>，顺序 = 绘制顺序）+ <code>page::band</code>；<code>view::overlay</code> 的框用 <code>canvas.fill_rect</code> <strong>写</strong>实心</td><td>面板只有一种纸 = 地面翻过来的颜色，反色填充会把底下的字翻成地面色，缺的是实心而不是 z 序</td></tr>
+<tr><td>失败分档</td><td><code>NetworkError</code> → <code>NOAP</code> / <code>AUTH</code> / <code>BUSY</code> / <code>NAME</code> / <code>MEM</code> / <code>DRV</code>；失败自动重开键盘并保留草稿</td><td>只认驱动枚举里能辩护的几种，其余落 <code>Driver</code>。错口令实测 <code>FourWayHandshakeTimeout</code> → <code>AUTH</code>，从交出凭据到被拒 <strong>37.6 s</strong>（驱动自己的四步握手机超时）</td></tr>
+</tbody></table>
+<p>状态层有四条不变量：<code>keyboard ⇒ entry.is_some()</code>（否则键盘画在空草稿上，整页点不到东西）、<code>entry.is_some() ⇒ selected.is_some()</code>、<code>confirm == Some(Leave) ⇒ link.is_leavable()</code>、<code>rescan_wait ⇒ !link.is_leavable()</code>。<code>state::tests::reachable::every_state_the_page_can_reach_keeps_its_invariants</code> 从开机态出发，用页面真收得到的动作做广度优先（上限 <code>SWEEP_CAP = 20_000</code>），对每个新状态查这四条。</p>
+<p>工具条的 <code>WAIT</code> 是不可点的格子（<code>Strip::command</code> 对 <code>ControlKind::Wait</code> 返回 <code>None</code>），它等的三件事各有清零点：worker 每轮扫描结束都发 <code>LinkIntent::Scan</code>（列表变没变都发，<code>LinkWatch::note_round</code>），页面在 <code>note_scan</code> 里清 <code>rescan_wait</code>、不在 <code>Connecting</code> 时清 <code>join_wait</code>；状态变化仍由 <code>on_link</code> 清；离开页面（<code>collapse</code>）把三个 wait 全部复位。只靠 <code>LinkStatus</code> 变化清 <code>rescan_wait</code> 不够：浏览态每轮报告的状态完全相同，会被 <code>deliver</code> 的去重吞掉，<code>SCAN</code> 就永远停在 <code>WAIT</code>。<code>[测试]</code> <code>a_scan_round_ends_the_strips_wait</code>、<code>a_scan_round_ends_a_join_the_radio_never_reported</code>。</p>
+<p><code>TEST</code> 只在 <code>Connected</code> 且拿到地址时出现，<code>Connecting</code> 时右格是 <code>WAIT</code>：那时 <code>stack.config_v4()</code> 还是 <code>None</code>，进去只会得到 <code>ERR LINK</code>。<code>refused</code> 在新尝试开始时清（<code>pick_row</code> / <code>scan_now</code> / <code>switch_host</code> / <code>close_setup</code> / <code>leave_link</code>），离开页面保留，它仍是那条失败的解释；<code>joining()</code> 在 setup 档不出覆盖层，交出去的 join 不会把配网页遮住。</p>
+<h2 id="没有面板的板子：开放_AP_+_配置页">没有面板的板子：开放 AP + 配置页</h2>
+<p><strong>触摸事件只有 <code>Press</code> / <code>Drag</code> / <code>Tap</code>（抬指即发） / <code>Swipe</code> / <code>LongPress</code> / <code>Ghost</code></strong>：旧版把一次短抬存进 <code>chamber</code>，等 <code>DOUBLE_CLICK_WINDOW_MS = 250</code> 过期才发布，于是每一次点击都晚 250 ms 才被看见。多击窗口只留给硬件按钮（切页唯一的入口是硬件三连击）。<code>Tap</code> 带 <code>at_ms</code>，位置报<strong>按下沿</strong>而不是抬指坐标（面板粗糙，抬指会漂）。</p>
+<p><strong>不用手指的验法</strong>：<code>IOT_PANEL_BENCH</code> 构建（<code>bench/replay/mod.rs</code> 的 <code>PanelBench</code>，<code>state::env</code> 的 <code>BENCH</code> 让 <code>build_credentials()</code> 返回 <code>None</code>）在渲染循环里每 pass 发一个 tap，走真实的 <code>intent::translate</code> 与 <code>INTENT_BUS</code> 环，按面板自己的坐标把整条「点一行 → 输口令 → OK → 关联 → 断开 → 点回已存行 → 忘记 → 重扫」走完。复现：</p>
+<pre class="giallo z-code"><code data-lang="shellscript"><span class="giallo-l"><span class="z-source">IOT_WIFI_SSID</span><span class="z-keyword z-operator">=</span><span class="z-string">home</span><span class="z-source"> IOT_WIFI_PSK</span><span class="z-keyword z-operator">=</span><span class="z-string">secret</span><span class="z-source"> IOT_PORT</span><span class="z-keyword z-operator">=</span><span class="z-string">/dev/cu.usbmodem1422301</span><span class="z-entity z-name z-function"> \</span></span>
+<span class="giallo-l"><span class="z-string">  moon run iot:flash-panel-typing-s3</span></span></code></pre>
+<p>它证明的是状态机与几何；<strong>触摸手感与纯黑/背光仍要人点一次</strong>。</p>
+<h2 id="没有面板的板子：开放_AP_+_配置页-1">没有面板的板子：开放 AP + 配置页</h2>
+<p>C6 只有 WS2812 与 Boot 键，<code>PageId::Network</code> 在这块板上既看不见也按不到。补上的是一扇前门：设备起<strong>开放</strong>接入点、DHCP 发地址、DNS 把<strong>任何</strong>名字都答成自己（手机「此网络无互联网」探测因此自己跳到配置页），HTTP 上放一张配置页。面板那扇门不动：S3 仍是「面板为主、页面同时在」。</p>
+<blockquote>
+<p>2026-12-10：旧无 JS 配网页（<code>route</code> 模块与两张 <code>include_str!</code> HTML、<code>/scan</code>、<code>/rescan</code>、<code>/submit</code>、<code>/done</code>、<code>/favicon.svg</code>）已删除，页面改由设备 SPA（<code>apps/iot-ui</code>）提供；AP、DNS、扫描与结束 setup 的语义不变。下面「协议」行与路由段保留为删除前的记录，现行路由表见 <code>webui.md</code>。</p>
+</blockquote>
+<table><thead><tr><th>层</th><th>位置</th><th>是什么</th></tr></thead><tbody>
+<tr><td>协议</td><td><code>iot-core::provision</code>（<code>http</code> / <code>dns</code> / <code>route</code> / <code>scan</code> / <code>wire</code> + 两张 <code>include_str!</code> HTML 与图标）</td><td>请求解析、路由、答复、名字怎么答、列表 JSON；<strong>全程不分配</strong>（表单解码进调用者的栈缓冲）。宿主机 53 条测试</td></tr>
+<tr><td>设备</td><td><code>iot-app::provision</code></td><td>DHCP 服务器 / 名字服务器 / 页面 / <code>embassy-net</code> runner 四个循环</td></tr>
+<tr><td>接线</td><td><code>iot-app::network</code> 的 <code>setup_session</code></td><td>起 AP、把页面与面板 <code>select</code> 在一起、凭据交回 <code>JOIN</code> 通道</td></tr>
+</tbody></table>
+<p>路由：<code>GET /</code>（与 <code>/index.html</code>）给页面（<strong>带内嵌列表</strong>）；<code>GET /scan</code> 给 JSON，第一轮完成前答 <code>503</code> + <code>Retry-After: 1</code>，完成后即使没有网络也是 <code>200 []</code>，两种完成答复都带 <code>X-Scan-Generation</code>；<code>GET</code>/<code>POST /rescan</code> 答 <code>202</code> 并带当前代次、唤醒一轮扫描，<strong>不回答上一轮列表</strong>；<code>POST /submit</code> 收凭据并<strong>内联</strong>回完成页；<code>GET /done</code> 给完成页；<code>GET /favicon.svg</code> 给图标、<code>/favicon.ico</code> 答 <code>204</code>；其余一律 302 回 <code>BASE_URL</code>——手机探测路径拿到的跳转正是把用户送到页面的那个答案。</p>
+<p>射频：<code>Station</code> 的 <code>begin_setup</code>/<code>end_setup</code> 落成 <code>Config::AccessPointStation(StationConfig::default(), ap)</code>（<strong>APSTA</strong>，接入点开着时扫描照跑）与 <code>Config::Station(...)</code>。接入点名字来自板子地址（<code>vanling-&lt;MAC 后两字节&gt;</code>）而不是构建常量：同一个镜像刷两块板，一个屋子就是两个网络。<strong>有屏板恒为 WPA2 + 随机 10 位</strong>（<code>NO PASS</code> 可把这一轮改回开放），判据只有「这块板能不能把口令显示给人」；C6 无屏永远开放，那是它唯一的配网入口。</p>
+<p><strong><code>NO PASS</code> 拆掉 AP 再重起，不在位改安全档</strong>：<code>[实测]</code> 2026-12-11 同一版固件两轮，热点起来 5.2 s 后才改开放的那轮页面能开；0.6 s 后改的那轮手机显示「已连接」却报 <code>ERR_ADDRESS_UNREACHABLE</code>，设备侧一条 HTTP 请求都没有。读作软 AP 在位重启正好吃掉手机那一侧正在进行的接入（关联或第一条 DHCP Discover），手机只能按退避重试，于是挂着「已连接」而没有可用地址。拆掉重起走的是首次进入的同一条路（<code>end_setup</code> 回站点、扫一轮、再 <code>begin_setup</code>）：热点先消失再出现，手机要么重新接入、要么看不到，不会停在半连状态。<code>Station::retune_setup</code> 因此保留但面板不用它。</p>
+<h3 id="答复先到手机，再结束设置模式">答复先到手机，再结束设置模式</h3>
+<p><code>provision::serve</code> 返回 <code>Infallible</code>，在 <code>setup_session</code> 里与面板那一路 <code>select</code> 竞争：<strong>谁先说出一个凭据谁结束设置模式</strong>，页面那一路随 <code>select</code> 一起被丢掉，AP 与 <code>Runner</code> 一起下线。凭据经已有 <code>JOIN</code> 通道走，<code>hold</code>、落盘、<code>Origin</code> 全部复用。</p>
+<p>页面必须在<strong>写答复并等到对端 ACK</strong>（<code>TcpSocket::flush</code>）之后才把凭据投上 <code>JOIN</code>。投上 <code>JOIN</code> 就意味着 <code>select</code> 立刻解析、页面 future 与 AP 的 <code>Runner</code> 一起被丢掉，<strong>没有下一次 <code>interface.poll</code></strong>——写进 socket 缓冲、还没上介质的字节会随栈消失，手机看到永不回的请求。<code>/submit</code> 因此把完成页内联在 200 里而不是 302 到 <code>/done</code>：跳转要第二个请求，而第二个请求要等的栈已经不在了。</p>
+<p><strong>空闲退出</strong>：<code>SETUP_IDLE_MS = 180_000</code>，从 AP 档起来时计时，页面每答一次请求就重置。有屏板到期回面板档；无屏板到期回已存网络；无屏且无存量网络的板子也收 AP，回离线 <code>browsing</code>。<strong><code>/exit</code> 不做</strong>：页面上没有它的位置，面板的 <code>LEAVE</code>/<code>CLOSE</code>/<code>CANCEL</code> 是同一件事更完整的说法；C6 的入口是启动页上那一下。</p>
+<p><strong>设置模式下扫描不再等面板</strong>：设置模式的 <code>scan</code> 照常扫（节奏不变），暂停的第三个分支在 <code>mode.is_setup()</code> 时用 <code>wait_for_return</code> 而不是 <code>wait_until_away</code>，所以面板停在列表上不会把歇息吃掉。列表只有一个槽（<code>Network::scan</code> 的 <code>Scan</code>：<code>Retained&lt;ApList&gt;</code> + 代次），但有两个读者：渲染循环 <code>take()</code>，配置页 <code>peek()</code> / <code>generation()</code>；<code>/rescan</code> 等到代次前进，列表本身说不出这一轮跑没跑。</p>
+<h3 id="连接与缓冲：四个会静默失败的陷阱">连接与缓冲：四个会静默失败的陷阱</h3>
+<ul>
+<li><strong>一个 socket 就是一条连接，而手机不止一条</strong>：<code>Connection: close</code> 时每次 fetch 都是新连接，手机后台还有连通性探测、<code>mmtls</code> 与预连接。设备网页的 S3 档 <code>PAGE_SOCKETS = 13</code>（esp-idf 的 captive portal 示例同数）、<code>STA_PAGE_SOCKETS = 6</code>（浏览器同 host 的上限）；C6 的通用堆 128 KiB、每条 socket 约 14 KB（4 段），取 3/3；<code>SETUP_SOCKETS = 3 + PAGE_SOCKETS</code>。第 N+1 条 SYN 找不到监听者时栈直接回 RST，应用层看不到。</li>
+<li><strong>一个 socket 一条 accept → answer 循环</strong>（<code>join_array</code>）：一个在答复时，其余仍在 listen。旧串行实现用 <code>armable</code>/<code>can_recv</code> 在持有 socket 里挑一条处理，答复期间没有监听者，新 SYN 被丢。</li>
+<li><strong>读超时只有 <code>with_timeout</code> 能兑现，socket 超时不能用</strong>：<code>embassy-net</code> 的 <code>read</code> 不带超时；<code>smoltcp::set_timeout</code> 按「收到任何报文」的 <code>remote_last_ts</code> 计时，空闲 keep-alive 到期也会 abort，并给对端发 RST。<code>[实测]</code> 13 条预连接在 accept 后 9,997 ms 全被自己置 <code>Closed</code>；慢窗口里 3,687 B 的答复走不完 10 s 就断成 <code>ERR_CONNECTION_RESET</code>。所以请求读取用 <code>embassy_time::with_timeout</code> 包住：AP 档首请求 10 s（<code>[实测]</code> Chrome 打字时预连接、2.9 s 后才发请求，3 s 关掉的正是它，手机报 <code>ERR_EMPTY_RESPONSE</code>）、STA 档 3 s（1 s 会在并发突发时关掉已连上的请求）、后续空闲 2 s（长于 SPA 的 1.2 s <code>/state</code> 轮询），到期走 <code>close()</code> + <code>flush()</code> 的 FIN 而不是 RST；对端停 ACK 由整段答复外的 <code>ANSWER_BUDGET = 30 s</code> 兜住。<code>KEEP_ALIVE_REQUESTS = 8</code> 只防「永远在问」的客户端，回收交给空闲超时。<strong>不支持 pipelining</strong>：同一段里多出来的第二个请求随缓冲丢掉。</li>
+<li><strong>答完就 <code>abort()</code> 会用 RST 丢掉手机还没读走的字节</strong>：<code>close()</code> + <code>flush()</code> 只等到自己的 FIN 被 ACK；紧接着 <code>abort()</code> 时若 <code>remote_endpoint</code> 还在，栈发 RST，对端内核丢弃接收队列里未被应用读走的字节，浏览器报 <code>ERR_CONNECTION_RESET</code>。<code>close::settle</code> 现在给 <code>flush</code> 留 <code>DRAIN_BUDGET = 1 s</code>（还有未 ACK 字节时 abort 就是截断；10 s 让一条完不成的连接占住槽位太久），再等对端 FIN <code>FIN_BUDGET = 500 ms</code>，仍停在 FIN 交换中间才 <code>abort</code> 并留 debug 日志。<code>send</code> 的 <code>Ok(0)</code> 要记 <code>an answer stopped N B short</code>，否则对端中途 reset 是无声的。</li>
+</ul>
+<p><strong><code>REQUEST_BYTES = 2,048</code></strong>：Chrome Android 的请求头（UA + client hints + <code>sec-fetch-*</code>）700–1000 B；768 B 时装不下的请求被静默关掉，手机侧看到「转一下、白一页、再刷又好」。这块缓冲在设置模式的 future 里（堆），不占主栈。</p>
+<p><strong>一次刷新只开一条连接</strong>：图标内联成 <code>data:</code> URI、首屏列表内嵌进文档（<code>route::SEED_AT</code> 槽，发送时把 <code>network.scan.peek()</code> 的 JSON 写进去，<code>Content-Length</code> 由 <code>page_len(aps)</code> 现算，头与体两半都有测试）。页面不再对每次 <code>/scan</code> 都唤醒扫描：设置模式的 AP 是 APSTA，逐信道扫描会打断客户端；只在按下「重新扫描」时走 <code>POST /rescan</code>。<strong>现行 SPA 沿用这条</strong>：2026-12-11 它一度在挂载时 <code>rescan</code>，导致打开页面就把电台从 AP 信道带走；现在列表在 AP 起来前扫好，页面打开只 <code>GET /scan</code>。</p>
+<p><strong>提交后 AP 要多留 2 秒</strong>（<code>LEAVE_GRACE</code>）：答复到 AP 拆掉原本只有 68 ms，而 ACK 只是手机内核收下字节，不是浏览器画出来了。<code>page()</code> 在 <code>JOIN.publish</code> 之前停 2 s，之后 <code>pending().await</code>，这 2 秒里再点提交不会再塞第二个凭据。</p>
+<h3 id="与_ESP-IDF_的_provisioning_对照">与 ESP-IDF 的 provisioning 对照</h3>
+<table><thead><tr><th>事</th><th>ESP-IDF</th><th>本设备</th><th>代价</th></tr></thead><tbody>
+<tr><td>什么时候停服务</td><td><strong>连上之后</strong>才停，并让客户端读状态</td><td><strong>收到凭据就停</strong>（<code>select</code> 先到者胜）</td><td>口令错时手机被踢下 AP，靠设备自己重回设置模式</td></tr>
+<tr><td>SoftAP 下怎么扫</td><td>文档提醒逐信道扫描会打断客户端，提供按信道分组的扫法（<code>[据称]</code>，未复现差别）</td><td>逐信道扫（APSTA）</td><td>台架几轮里手机没掉线；页面不再自己按扫描</td></tr>
+<tr><td>凭据怎么传</td><td>protocomm 会话 + PoP + 加密</td><td>明文表单；有屏板 AP 带 WPA2</td><td>同一 AP 下的客户端仍能读表单、替设备改一条；无屏板只能开放</td></tr>
+</tbody></table>
+<h2 id="设置模式：两档前端，一次只开一档">设置模式：两档前端，一次只开一档</h2>
+<p>设置模式是面板上一档看得见、也退得出来的模式。<strong>两档前端</strong>是 <code>SetupHost::Panel</code> 与 <code>SetupHost::AccessPoint</code>，一次只开一档；<code>setup_session</code> 两档共用 <code>pick</code>、<code>ScanHistory</code>、列表、页面、<code>JOIN</code>/<code>FORGET</code>/<code>CANCEL</code>，<code>SetupHost</code> 只决定现在开着哪一档——拆成两条路径会让「切回来」变成第二次实现。</p>
+<table><thead><tr><th>事</th><th>规则</th></tr></thead><tbody>
+<tr><td>有屏板进设置模式</td><td>先上面板档（<code>SetupHost::Panel</code>），AP 不开</td></tr>
+<tr><td>想改用手机</td><td>工具条右格 <code>AP</code>：AP 起来，列表被框盖住；<code>CLOSE</code> 或 <code>PANEL</code> 回面板档</td></tr>
+<tr><td>无屏板（C6）</td><td>复位 + 启动页按住 BOOT 进 <code>SetupHost::AccessPoint</code>；无凭据开机是<strong>离线</strong>，不扫描、不广播 AP</td></tr>
+<tr><td>AP 口令</td><td>有屏板每次进档 WPA2 + 随机 10 位（不记住），启动页入口也一样；<code>NO PASS</code> 拆掉 AP 按开放重起，只改这一轮；C6 永远开放</td></tr>
+<tr><td>没人看页面</td><td>3 分钟没有页面请求就拆 AP、回面板</td></tr>
+<tr><td>触摸坏了</td><td>设置模式下任意页 Boot 长按 = 切档</td></tr>
+</tbody></table>
+<ul>
+<li><strong>口令由站点生成并持有</strong>：<code>begin_setup(ssid, secured)</code> 一次说清开哪一种，<code>status()</code> 读回 <code>setup_password</code>；日志只记位数不记值。<code>SetupPass</code> 是定长窄类型（<code>[u8; 10]</code>），不是 <code>Ssid</code>——链路状态每窗口都拷一份。字母表去掉 <code>0/o/1/l</code>（31 符号 × 10 位 ≈ 49.5 bit）。</li>
+<li><strong><code>CLOSE</code> 与 <code>CANCEL</code> 不是一回事</strong>：<code>CLOSE</code> 只把 AP 拆掉回面板档；<code>CANCEL</code> 是退出设置模式、回去连已存网络，只在有回头路（<code>NetworkMode::is_cancellable()</code>）时画。没有回头路时面板档左格换成 <code>SCAN</code>，接入点档整条只有 <code>PANEL</code>。</li>
+<li><strong>请求带上它是在哪一档发的</strong>：<code>NetworkCommand::{LeaveSetup, SwitchHost, SetupOpen} { from: SetupHost }</code>，两档循环各自只接 <code>applies_to(自己的档)</code>。<code>NetworkCommand</code> 是 <code>Signal</code>，起 AP 要约 1 s，这期间再点一下会让陈旧请求被下一档读到——通道本身不记得对哪一档发的。</li>
+<li><strong>每轮扫描必须把档位写回</strong>：<code>scan</code> 发布 <code>station.status().with_mode(mode)</code>。只发 <code>LinkStatus { setup: true, ..station.status() }</code> 时站点状态不知道自己在哪一档，<code>front</code> 回默认 <code>Panel</code>，框每轮扫描自己关一次。四处发布都走 <code>with_mode(front, cancellable)</code>。</li>
+<li><strong>离开链路回面板档，不是回手机档</strong>：面板 <code>LEAVE</code> 回 build 的起始档（有屏 = 面板；无屏 = AP），被拒的凭据留当前档。</li>
+<li><strong><code>LEAVE</code> 不写目的地</strong>：有链路时那格上一轮写成 <code>SETUP</code>，藏起了「进设置模式就等于离开这条链路」的代价；现在写 <code>LEAVE</code>，框问 <code>LEAVE "&lt;name&gt;"?</code>，正文 <code>THE LINK GOES DOWN</code>。切档仍写目的地（<code>AP</code>/<code>PANEL</code>）。</li>
+</ul>
+<p><strong>无屏板的灯语</strong>（<code>DeviceState::link_notice</code>，闪烁曲线在 <code>NoticeKind::light_at</code>，只在「有射频、无屏幕」的板上生效）：优先级是<strong>一次性通知 &gt; AP 配网模式 &gt; 未存盘凭据的连接尝试 &gt; 页面灯</strong>。</p>
+<table><thead><tr><th>状态</th><th>灯</th></tr></thead><tbody>
+<tr><td>从未配网（启动页结束后）</td><td>琥珀闪 3 下（160/160 ms），随后页面灯</td></tr>
+<tr><td>AP 已开，等待手机</td><td>蓝色慢呼吸（2 s）</td></tr>
+<tr><td>未存盘凭据正在关联/等地址</td><td>蓝色快呼吸（0.8 s）</td></tr>
+<tr><td>关联成功</td><td>绿色闪 3 下（100/100 ms）</td></tr>
+<tr><td>失败：找不到 AP（<code>NotFound</code>）</td><td>琥珀闪 3 下</td></tr>
+<tr><td>失败：口令被拒等</td><td>红色闪 3 下（120/120 ms）</td></tr>
+<tr><td>已配网在线/暂时掉线</td><td>不改，页面灯；一次断网只公告一次</td></tr>
+</tbody></table>
+<p>成功/失败只在相位跳变那拍触发；<code>outage_announced</code> 幂等地锁住一次断网，<code>Connected</code> 时解锁。已存凭据的自动重连（<code>saved == true</code>）从不显示蓝色「连接中」。<strong>灯语按墙上时钟计时，不按帧计数</strong>：关联那一下会占住执行器几百毫秒，补帧曾把三下 100 ms 绿闪压成 19 ms。</p>
+<h2 id="启动页与入口">启动页与入口</h2>
+<p>两块板开机先画 <strong>1.5 s</strong> 启动页，按住 Boot 才进设置模式。<code>SPLASH_MS = 1_500</code>（长按阈值 600 ms，仍容得下一次完整按住）；窗口是「在 1.5 s 内<strong>开始</strong>按住」，不是按完。判据是按下时刻在窗口内：时钟到期时手指还按着（<code>InputSource::held()</code>）就等松手再关。<code>Splash</code> 不在循环里，<code>next_page(Splash)</code> 回 <code>Ambient</code>，唯一出口是 <code>BusinessIntent::Navigation(NavigationIntent::SplashOver)</code>。</p>
+<ul>
+<li><strong>启动页期间一条链路都不建</strong>：<code>link()</code> 先等 <code>NetworkCommand::SplashOver</code>，窗口里不会出现 <code>joining</code>/<code>leaving</code>。请求过就直接 <code>SetupHost::AccessPoint</code> 进设置模式，一次关联也不做。</li>
+<li><strong>落点是 <code>boot_page</code>，除非请求过</strong>：<code>SplashOver</code> 读 <code>setup_requested</code>；请求过且这块板开着网络就落 <code>Network</code>，否则落 <code>boot_page</code>。启动页本身不改 <code>state.page</code>。</li>
+<li><strong>无凭据 = 离线可用</strong>：<code>first_saved()</code> 为空时 <code>browsing()</code> 接住设备——只在 <code>PAGE.shows(PageId::Network)</code> 时扫描，页离开就停，<code>JOIN</code> 来了才 <code>hold</code>（此时才写盘）。不自动进设置模式、不起 AP；面板页两格仍在（<code>SCAN | AP</code>），点 <code>AP</code> 才拉 AP。C6 没有面板，配网仍要复位后在启动页按住 BOOT。</li>
+</ul>
+<h2 id="特征与分层">特征与分层</h2>
+<p><code>wifi</code> 是<strong>元件 feature（模块轴）</strong>，<code>iot-bsp-esp</code> 里一个文件一个模块，门控只在 <code>components/mod.rs</code> 一处；两块板的板 feature 都聚合它。<code>iot-core</code> 零 cfg，能力经组合点注入（<code>HasWifi</code>）。<code>components/wifi.rs</code> 只拿 <code>peripherals::WIFI</code> 与驱动类型，两颗芯片各编译过。</p>
+<ul>
+<li><strong><code>take_wifi()</code> 不能在 <code>Board::new</code> 里做</strong>：驱动启动需要调度器已经跑起来（<code>esp_rtos::start()</code> 在 app 入口里），所以板子交出的是<strong>外设</strong>而不是 station。</li>
+<li><strong><code>Station</code> 的方法用 RPITIT 返回 <code>impl Future</code>，不要 <code>+ Send</code></strong>：网络工作者是 core 0 执行器上的任务，由本地 <code>Spawner</code> 启动（接受非 <code>Send</code> future）。<code>Speaker</code> 需要 <code>Send</code> 是因为它的 feed 在独立高优先级 executor 上。</li>
+<li><strong><code>take_wifi()</code> 在两块板的板模块里各写一份</strong>，<code>esp-radio</code> blob 由板特征选（<code>esp-radio/esp32s3</code> / <code>esp-radio/esp32c6</code>）；<code>esp-alloc</code> 的芯片特征从 <code>radio</code> 组件 feature 挪到芯片 feature（<code>esp-alloc?/&lt;chip&gt;</code>），因为「哪个 part 在编译」只有芯片 feature 知道。<code>scripts/iot-feature-check.sh</code> 把这套组合在两颗芯片上各编译一遍。</li>
+<li><code>iot-chip-esp</code> 的两个芯片 feature 各带五个芯片 feature 转发（<code>esp-hal</code> / <code>esp-rtos</code> / <code>esp-println</code> / <code>esp-backtrace</code> / <code>esp-bootloader-esp-idf</code>），console 另是一条轴（<code>console-auto</code> / <code>console-uart</code>）。任何<strong>没有 app 在场</strong>的构建必须自己写全这些，否则死在别人的 build script 上。</li>
+</ul>
+<h2 id="探针与复现">探针与复现</h2>
+<p><code>wifi-probe</code> 两个芯片都有，凭据是<strong>构建期输入</strong>（<code>option_env!</code> 读 <code>IOT_WIFI_SSID</code> / <code>IOT_WIFI_PSK</code>，两个名字在 <code>scripts/iot-xtensa.sh</code> 的 <code>FORWARDED_ENV</code> 里；宿主测试 <code>build_env.rs</code> 会在「读了却没转发」时失败）：</p>
+<pre class="giallo z-code"><code data-lang="shellscript"><span class="giallo-l"><span class="z-source">IOT_WIFI_SSID</span><span class="z-keyword z-operator">=</span><span class="z-string">home</span><span class="z-source"> IOT_WIFI_PSK</span><span class="z-keyword z-operator">=</span><span class="z-string">secret</span><span class="z-entity z-name z-function"> moon</span><span class="z-string"> run iot:probe-wifi-s3</span></span>
+<span class="giallo-l"><span class="z-source">IOT_PORT</span><span class="z-keyword z-operator">=</span><span class="z-string">/dev/cu.usbmodem1422301</span><span class="z-entity z-name z-function"> moon</span><span class="z-string"> run iot:flash-probe-wifi-s3</span></span></code></pre>
+<p>不设变量照样能跑，只是会说「这个构建没有让我连任何东西」——那是「扫描本身通不通」的答案，不会假装是一次连接测试。C6 那条用<strong>普通复位</strong>而不是 <code>-a watchdog-reset</code>（原因见 <code>@/development/iot/flashing.md</code>）。</p>
+
+</article>
+
+  </main>
+</div>
+<script src="https://lastsunday.github.io/vanling/mermaid.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  document.querySelectorAll('pre code[data-lang="mermaid"]').forEach(function(block) {
+    var pre = block.parentElement;
+    var div = document.createElement('div');
+    div.className = 'mermaid';
+    div.textContent = block.textContent;
+    pre.parentElement.replaceChild(div, pre);
+  });
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: true });
+  }
+});
+</script>
+<script>
+
+</script>
+</body>
+</html>
