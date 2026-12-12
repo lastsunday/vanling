@@ -3,8 +3,8 @@ title = "HTTP Client and HTTP Test Page Record"
 weight = 66
 sort_by = "weight"
 [extra]
-source_file_hash = "ea350567636f1e59c3a2406bde9402eb37b110e4"
-translated_at = "2026-12-08T15:19:35Z"
+source_file_hash = "1ad8a95de84f67279f7fa93a2b08cec320830559"
+translated_at = "2026-12-12T02:46:33Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -33,7 +33,7 @@ The field is `Field<URL_BYTES>`. `Keyboard` and `keyboard::draw` were hard-wired
 
 With `embassy-net`'s `dns` feature on, building the stack itself takes one DNS socket, DHCP takes another, and HTTP takes one TCP connection per lane: `SOCKETS = 2 + HTTP_LANES` (6 with four lanes). It was 1 when only DHCP was on. `SETUP_SOCKETS` (2 + page TCP) is unchanged; provisioning builds its own stack.
 
-Each lane's connection slot (`TcpClientState<1, 1024, 1024>`, about 2 KB) and its 1536 B response buffer are leaked on the first command: a board with no page never sends GET, so four lanes cost nothing (the C6's 64 KB heap is untouched). With all four open the S3 pays about 8 KB of slots plus 6 KB of buffers.
+Each lane's connection slot (`TcpClientState<1, 1024, 1024>`, about 2 KB) and its 1536 B response buffer are leaked on the first command: a board with no page never sends GET, so four lanes cost nothing (the C6's 128 KB heap is untouched). With all four open the S3 pays about 8 KB of slots plus 6 KB of buffers.
 
 `Inbox::publish` gives up the oldest entry when full and counts it; `NetworkSystem` and `HttpSystem` read that count once a frame and log `[WIFI] the worker was behind …` / `[HTTP] …` when it moves. That is the only trace of a command a queue dropped silently.
 
@@ -85,6 +85,6 @@ Both boards were flashed with their own `target/.../release/vanling` via `espfla
 
 The S3 main stack: boot reports `main stack 82456 B`, matching `nm` (`_stack_end_cpu0 0x3fcd54f8`, `_stack_start_cpu0 0x3fce9710`); floor `ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM = 57,344`, headroom **25,112 B**; this boot reported `[DISPLAY] stack peak 20632 B of 82456 B`, and core 1 peaked at `3136 B of 12288 B`.
 
-Heap: the S3 reports `[HEAP] 524288 B in PSRAM`; the C6 reports `[HEAP] 65536 B in internal DRAM`. The C6 has no page and never sends GET, so none of the four lanes' slots or buffers were allocated.
+Heap: the S3 reports `[HEAP] 524288 B in PSRAM`; the C6 reports `[HEAP] 131072 B in internal DRAM`. The C6 has no page and never sends GET, so none of the four lanes' slots or buffers were allocated.
 
 `[claimed]` The on-device request was still not run: nobody tapped the panel. The S3 is online, so `Network` → `TEST`, pick a candidate or type an address and tap `GET`, then `CHECK`, would turn four-way concurrency, the fifth row waiting, a real `STOP` and the elapsed times from host tests into a measurement.

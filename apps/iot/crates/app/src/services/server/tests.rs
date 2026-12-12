@@ -48,6 +48,15 @@ fn stats_carry_absolute_values_so_a_lost_message_costs_one_frame() {
 }
 
 #[test]
+fn a_replaced_key_reaches_the_panel_line() {
+    let mut state = DeviceState::default();
+    let mut service = ServerService;
+    let key = iot_core::web::key::DeviceKey::literal(b"WXYZ2345");
+    let _ = service.apply(&BusinessIntent::Web(WebIntent::Key(key)), &mut state);
+    assert_eq!(state.server.key, Some(key));
+}
+
+#[test]
 fn another_page_intent_leaves_the_server_alone() {
     let mut state = DeviceState::default();
     let before = state.server;

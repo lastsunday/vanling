@@ -15,7 +15,7 @@ use iot_core::drivers::network::{
 
 use super::link::{Origin, Outcome, hold};
 use super::scan::{Rest, round, scan, wait};
-use super::store::{any, forget};
+use super::store::{any, forget, remember_key};
 use super::{LinkWatch, SETUP_SOCKETS, discard_setup, mac_of, provision, seed_from};
 
 /// One value, because a session on the panel and one on the access point are the same session.
@@ -343,6 +343,7 @@ where
                 NetworkCommand::Forget(ssid) => {
                     forget(watch.scan(), saved.as_deref_mut(), Some(history), &ssid);
                 }
+                NetworkCommand::SetKey(key) => remember_key(saved.as_deref_mut(), key),
                 NetworkCommand::SwitchHost { from } if mode.host() == Some(from) => {
                     return Choice::SwitchHost;
                 }

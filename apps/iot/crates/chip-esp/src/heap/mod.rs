@@ -19,7 +19,7 @@ mod esp32s3;
 #[cfg(feature = "esp32s3")]
 pub const PRODUCT_HEAP_BYTES: usize = 512 * 1024;
 #[cfg(feature = "esp32c6")]
-pub const PRODUCT_HEAP_BYTES: usize = 64 * 1024;
+pub const PRODUCT_HEAP_BYTES: usize = 128 * 1024;
 
 #[cfg(feature = "esp32c6")]
 use esp32c6::try_window;

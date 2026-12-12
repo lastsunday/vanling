@@ -3,8 +3,8 @@ title = "Wi-Fi Implementation Record"
 weight = 45
 sort_by = "weight"
 [extra]
-source_file_hash = "2abd2a4300a27ab324d21fe3ddff8909e576e556"
-translated_at = "2026-12-11T18:41:47Z"
+source_file_hash = "b6ae0373e631bbc9a817c6fe5d3bbb795a908bdc"
+translated_at = "2026-12-12T03:12:10Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -48,7 +48,7 @@ Each judgement is marked with its basis: **`[test]`** a matching unit test exist
 
 `[measured]` S3's 64 KiB Rust heap moves into **8 MB octal PSRAM**, otherwise Wi-Fi will not fit. `chip_init_at` maps PSRAM along the way (`Psram::new(PSRAM::steal(), PsramConfig::default())`; `steal()` gets the same handle, sidestepping the partial move), and `main` then points the heap at it. After mapping it **must verify itself**: write and read a stride-7 pattern, 4 KiB at each end. Wrong PSRAM timing does not panic, it "crashes randomly ten minutes later"; the three outcomes are reported separately (no window / window but cannot read back / usable), and the product errors out and resets on the second. `PsramConfig::default()` **does not fill in the core clock**: S3's SPI0/SPI1 hang off APB, and pinning a clock that is not the source only computes wrong.
 
-C6 **has no PSRAM** (esp-hal's `psram` is compiled by `soc_has_psram`), and the app heap is a 64 KiB `dram_seg` static in the chip layer. The entry point is a single `init_heap`; where the window comes from, whether `bytes` exceeds it, and resetting with a reason when it cannot be had all live in the chip layer.
+C6 **has no PSRAM** (esp-hal's `psram` is compiled by `soc_has_psram`), and the app heap is a 128 KiB `dram_seg` static in the chip layer (raised from 64 KiB on 2026-12-12: the station page server's 37,760 B allocation failed under 64 KiB; the main stack keeps ~155 KiB against the 57,344 B floor). The entry point is a single `init_heap`; where the window comes from, whether `bytes` exceeds it, and resetting with a reason when it cannot be had all live in the chip layer.
 
 ### `ungate_radio`
 
@@ -172,7 +172,7 @@ Authentication has only one product decision: with a passphrase → `Wpa2Persona
 
 **Partition**: `creds,data,undefined,,0x2000,`. `[measured]` Offline recheck (`espflash partition-table --to-binary <csv> -o pt.bin` then `--to-csv pt.bin`). The two 4 KiB slots (8 KiB) exist for **alternating two-slot writes**: one save writes only "the slot not written last time", and a read takes the one with the larger `sequence`; a power cut halfway leaves the other old copy. The subtype must be written as a **name** (`undefined` = `DATA_UNDEFINED` 0x06): writing hex makes `esp-idf-part` panic on `unwrap()`.
 
-**Format** (`core/src/drivers/credentials.rs`): a record = a 12 B header (magic `VLNC` + version + count + body length) + `1 + 32 + 1 + 64 + 2 + 8` B per entry + 4 B CRC; `VERSION = 2`, at most 10 entries, `RECORD_BYTES = 1096`, and a `const _: () = assert!(...)` pins that it fits in one sector. **No v1 compatibility**: a v1 record reads as `Opened::Blank` (the same as no network saved) and has to be configured again; `a_version_one_record_is_read_as_nothing` pins it.
+**Format** (`core/src/drivers/credentials.rs`): a record = a 20 B header (magic `VLNC` + version + count + body length + `sequence` + an 8 B device key) + `1 + 32 + 1 + 64 + 2 + 8` B per entry + 4 B CRC; `VERSION = 3`, at most 10 entries, `RECORD_BYTES = 1104`, and a `const _: () = assert!(...)` pins that it fits in one sector. **v2 still loads**: every network survives and the key reads as "never set", then the next write upgrades to v3 (`a_version_two_record_keeps_its_networks_and_loads_without_a_key`); **v1 still reads as `Opened::Blank`** and has to be configured again (`a_version_one_record_is_read_as_nothing`). An all-zero key means none was stored; `Store::set_key` skips the write when the value is unchanged (`a_kept_key_survives_a_reset_and_only_a_change_writes`).
 
 **Read and write**:
 
@@ -182,6 +182,7 @@ Authentication has only one product decision: with a passphrase → `Wpa2Persona
 | Which entry to try at boot | `link`: build the input first, then the **first** saved entry, and only then `setup` | a rejected saved entry is `GiveBack`, not `Retry`: the panel is one tap away |
 | Write | `hold`: **the moment association succeeds**, one write per credential | only writes `Origin::Build` / `Origin::Typed`; waiting for DHCP would tie "whether the passphrase works" to "whether it works next boot" |
 | Erase | `Store::forget`: the moment the confirmation box answers "forget" on a saved row, the whole record is rewritten | irreversible, so it is the only one that asks |
+| Key | `POST /api/v1/key` on the setup page → `NetworkCommand::SetKey` → `setup::pick` / `link::hold` | the running key changes before the answer; a failed flash write costs the next boot |
 
 **The copy the library hands back is not written** (`Origin::Stored`: the first entry read at boot, the one from tapping a saved row): that copy is the one on disk, and writing it back just burns a sector. The cost is that tapping a saved row and connecting does **not** move it to the front (`remember`'s move-to-front only happens when the panel has entered the passphrase again).
 
@@ -274,7 +275,7 @@ The page must publish the credential to `JOIN` only **after writing the answer a
 
 ### Connections and buffers: four traps that fail silently
 
-- **One socket is one connection, and a phone has more than one**: with `Connection: close` every fetch is a new connection, and the phone also has connectivity probes, `mmtls` and preconnects in the background. On the S3 the device page runs `PAGE_SOCKETS = 13` (esp-idf's captive portal example uses the same) and `STA_PAGE_SOCKETS = 6` (the browser's per-host limit); the C6 takes 3/3 because its general-purpose heap is only 64 KiB and a socket costs about 10 KB; `SETUP_SOCKETS = 3 + PAGE_SOCKETS`. When the (N+1)-th SYN finds no listener the stack replies RST outright and the application layer never sees it.
+- **One socket is one connection, and a phone has more than one**: with `Connection: close` every fetch is a new connection, and the phone also has connectivity probes, `mmtls` and preconnects in the background. On the S3 the device page runs `PAGE_SOCKETS = 13` (esp-idf's captive portal example uses the same) and `STA_PAGE_SOCKETS = 6` (the browser's per-host limit); the C6 takes 3/3 with a 128 KiB heap and a socket at about 14 KB (four segments); `SETUP_SOCKETS = 3 + PAGE_SOCKETS`. When the (N+1)-th SYN finds no listener the stack replies RST outright and the application layer never sees it.
 - **One accept → answer loop per socket** (`join_array`): while one answers, the others keep listening. The old serial implementation used `armable`/`can_recv` to pick among held sockets, so nothing was listening while it answered and new SYNs were dropped.
 - **Only `with_timeout` can deliver a read timeout, and a socket timeout must not be used**: `embassy-net`'s `read` has none, and `smoltcp::set_timeout` counts from `remote_last_ts`, which every received packet refreshes, so an idle keep-alive expires, aborts and RSTs the peer. `[measured]` thirteen preconnects were put into `Closed` 9,997 ms after the accept, and in a slow window a 3,687 B answer could not finish 10 s and became `ERR_CONNECTION_RESET`. Request reads are therefore wrapped in `embassy_time::with_timeout`: 10 s for the first request on the AP host (`[measured]` Chrome preconnects while the address is typed and sent the request 2.9 s later; the 3 s close killed that socket and the phone reported `ERR_EMPTY_RESPONSE`), 3 s on the station (`[measured]` 1 s closed requests that had already connected during a burst) and 2 s idle afterwards (longer than the SPA's 1.2 s `/state` poll); expiry ends through `close()` + `flush()`'s FIN rather than a RST, and a peer that stops ACKing is bounded by `ANSWER_BUDGET = 30 s` around the whole answer. `KEEP_ALIVE_REQUESTS = 8` only stops a client that never stops asking; recycling belongs to the idle timeout. **No pipelining support**: a second request in the same segment is dropped with the buffer.
 - **`abort()` right after answering loses bytes the phone has not read yet via RST**: `close()` + `flush()` only waits until its own FIN is ACKed; if `abort()` follows immediately while `remote_endpoint` is still set, the stack sends RST, the peer kernel discards bytes in the receive queue the application has not read, and the browser reports `ERR_CONNECTION_RESET`. `close::settle` now gives `flush` `DRAIN_BUDGET = 1 s` (aborting with unacknowledged bytes is a truncation, and the old 10 s let a connection that could not finish own its slot too long), then waits `FIN_BUDGET = 500 ms` for the peer's FIN, and only aborts a socket still mid-FIN-exchange, leaving a debug log. `send` returning `Ok(0)` must log `an answer stopped N B short`, otherwise a peer reset mid-flight is silent.

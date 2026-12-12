@@ -16,7 +16,7 @@ use iot_core::drivers::network::{
 
 use super::scan::round;
 use super::setup::{Choice, Join, SetupMode, await_network, pick, resolve_join};
-use super::store::{any, first_saved, forget, remark_and_publish, save};
+use super::store::{any, first_saved, forget, remark_and_publish, remember_key, save};
 use super::{LinkWatch, discard_setup, park, web};
 use crate::runtime::workers::NetworkInbox;
 use crate::state::env::build_credentials;
@@ -357,6 +357,10 @@ where
         let mut shown = watch.page().shows(PageId::Network);
         // Boxed: the socket buffers would otherwise sit in the network task's static pool.
         // Kept across the link's checks so a load is not cut by the clock.
+        log::info!(
+            "[WIFI] {} B of heap free before the page server mounts",
+            watch.heap_free()
+        );
         let mut page = Box::pin(
             web::serve::<{ web::STA_PAGE_SOCKETS }, { web::STA_TX_BYTES }>(
                 *stack,
@@ -409,6 +413,10 @@ where
                         Some(&mut *history),
                         &ssid,
                     );
+                    continue;
+                }
+                Either3::Second(NetworkCommand::SetKey(key)) => {
+                    remember_key(saved.as_deref_mut(), key);
                     continue;
                 }
                 // The page asks for a list even while the link holds: a connected station had

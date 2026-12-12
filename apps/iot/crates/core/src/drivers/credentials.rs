@@ -5,6 +5,7 @@ use crate::drivers::network::{
     Credentials, LinkHint, MAX_SAVED_NETWORKS, PASSWORD_BYTES, Password, SSID_BYTES, SavedNetworks,
     Ssid,
 };
+use crate::web::key::DeviceKey;
 
 /// The erase granularity of the parts this product is built for, and so the size of one
 /// slot: a slot is written by erasing it whole and writing the record, never in place.
@@ -19,13 +20,20 @@ pub const REGION_BYTES: u32 = SLOT_BYTES * SLOTS as u32;
 
 const ENTRY_BYTES: usize = 1 + SSID_BYTES + 1 + PASSWORD_BYTES + 2 + 8;
 
-const HEADER_BYTES: usize = 12;
+/// The version 2 header, whose entries start right after it.
+const V2_HEADER_BYTES: usize = 12;
+
+/// Header for the current version: the version 2 fields plus the device key.
+const HEADER_BYTES: usize = 20;
+
+const KEY_BYTES: usize = 8;
 
 const CRC_BYTES: usize = 4;
 
 const MAGIC: [u8; 4] = *b"VLNC";
 
-const VERSION: u8 = 2;
+/// 3 adds the key; a version 2 record still loads, with no key.
+const VERSION: u8 = 3;
 
 /// The most a record can occupy.
 pub const RECORD_BYTES: usize = HEADER_BYTES + MAX_SAVED_NETWORKS * ENTRY_BYTES + CRC_BYTES;
@@ -64,6 +72,8 @@ pub enum Opened {
 pub struct Store<R> {
     region: R,
     networks: SavedNetworks,
+    /// Written by the setup page; `None` means a random key per boot.
+    key: Option<DeviceKey>,
     sequence: u32,
     next: usize,
 }
@@ -71,13 +81,16 @@ pub struct Store<R> {
 impl<R: FlashRegion> Store<R> {
     /// Read the region and keep the newest record in it.
     pub fn open(mut region: R) -> (Self, Opened) {
-        let mut newest: Option<(usize, u32, SavedNetworks)> = None;
+        let mut newest: Option<(usize, u32, SavedNetworks, Option<DeviceKey>)> = None;
         let mut unreadable = None;
         for slot in 0..SLOTS {
             match read_slot(&mut region, slot) {
-                Ok(Some((sequence, networks))) => {
-                    if newest.as_ref().is_none_or(|(_, best, _)| sequence > *best) {
-                        newest = Some((slot, sequence, networks));
+                Ok(Some((sequence, networks, key))) => {
+                    if newest
+                        .as_ref()
+                        .is_none_or(|(_, best, _, _)| sequence > *best)
+                    {
+                        newest = Some((slot, sequence, networks, key));
                     }
                 }
                 Ok(None) => {}
@@ -85,10 +98,11 @@ impl<R: FlashRegion> Store<R> {
             }
         }
         let (store, opened) = match newest {
-            Some((slot, sequence, networks)) => (
+            Some((slot, sequence, networks, key)) => (
                 Self {
                     region,
                     networks,
+                    key,
                     sequence,
                     next: (slot + 1) % SLOTS,
                 },
@@ -98,6 +112,7 @@ impl<R: FlashRegion> Store<R> {
                 Self {
                     region,
                     networks: SavedNetworks::empty(),
+                    key: None,
                     sequence: 0,
                     next: 0,
                 },
@@ -114,6 +129,21 @@ impl<R: FlashRegion> Store<R> {
     /// it in.
     pub fn networks(&self) -> &SavedNetworks {
         &self.networks
+    }
+
+    /// The key the setup page kept, if any.
+    pub fn key(&self) -> Option<DeviceKey> {
+        self.key
+    }
+
+    /// Keep this key in the record; `Ok(false)` when the record already names it.
+    pub fn set_key(&mut self, key: Option<DeviceKey>) -> Result<bool, RegionError> {
+        if self.key == key {
+            return Ok(false);
+        }
+        self.key = key;
+        self.write_out()?;
+        Ok(true)
     }
 
     /// Add a network and write the whole list to the slot the last save did not use.
@@ -159,7 +189,7 @@ impl<R: FlashRegion> Store<R> {
     fn write_out(&mut self) -> Result<(), RegionError> {
         self.sequence = self.sequence.wrapping_add(1);
         let mut record = [0u8; RECORD_BYTES];
-        let written = encode(&self.networks, self.sequence, &mut record);
+        let written = encode(&self.networks, self.key, self.sequence, &mut record);
         let at = self.next as u32 * SLOT_BYTES;
         self.region.erase(at, SLOT_BYTES)?;
         self.region.write(at, &record[..written])?;
@@ -171,31 +201,50 @@ impl<R: FlashRegion> Store<R> {
 fn read_slot<R: FlashRegion>(
     region: &mut R,
     slot: usize,
-) -> Result<Option<(u32, SavedNetworks)>, RegionError> {
+) -> Result<Option<(u32, SavedNetworks, Option<DeviceKey>)>, RegionError> {
     let at = slot as u32 * SLOT_BYTES;
     let mut header = [0u8; HEADER_BYTES];
     region.read(at, &mut header)?;
-    if header[..MAGIC.len()] != MAGIC || header[4] != VERSION {
+    if header[..MAGIC.len()] != MAGIC {
         return Ok(None);
     }
+    let Some(header_bytes) = header_bytes(header[4]) else {
+        return Ok(None);
+    };
     let count = header[5] as usize;
     let body = u16::from_le_bytes([header[6], header[7]]) as usize;
     if count > MAX_SAVED_NETWORKS || body != count * ENTRY_BYTES {
         return Ok(None);
     }
     let mut record = [0u8; RECORD_BYTES];
-    let total = HEADER_BYTES + body + CRC_BYTES;
+    let total = header_bytes + body + CRC_BYTES;
     region.read(at, &mut record[..total])?;
     Ok(decode(&record[..total]))
 }
 
-fn encode(networks: &SavedNetworks, sequence: u32, record: &mut [u8; RECORD_BYTES]) -> usize {
+/// Where a record's entries start, or `None` for a version this build does not know.
+const fn header_bytes(version: u8) -> Option<usize> {
+    match version {
+        2 => Some(V2_HEADER_BYTES),
+        VERSION => Some(HEADER_BYTES),
+        _ => None,
+    }
+}
+
+fn encode(
+    networks: &SavedNetworks,
+    key: Option<DeviceKey>,
+    sequence: u32,
+    record: &mut [u8; RECORD_BYTES],
+) -> usize {
     let body = networks.len() * ENTRY_BYTES;
     record[..MAGIC.len()].copy_from_slice(&MAGIC);
     record[4] = VERSION;
     record[5] = networks.len() as u8;
     record[6..8].copy_from_slice(&(body as u16).to_le_bytes());
     record[8..12].copy_from_slice(&sequence.to_le_bytes());
+    let key = key.map_or([0u8; KEY_BYTES], DeviceKey::to_stored);
+    record[V2_HEADER_BYTES..HEADER_BYTES].copy_from_slice(&key);
     for index in 0..networks.len() {
         let Some(credentials) = networks.get(index) else {
             continue;
@@ -219,11 +268,12 @@ fn encode(networks: &SavedNetworks, sequence: u32, record: &mut [u8; RECORD_BYTE
     end + CRC_BYTES
 }
 
-fn decode(record: &[u8]) -> Option<(u32, SavedNetworks)> {
-    if record.len() < HEADER_BYTES + CRC_BYTES
-        || record[..MAGIC.len()] != MAGIC
-        || record[4] != VERSION
-    {
+fn decode(record: &[u8]) -> Option<(u32, SavedNetworks, Option<DeviceKey>)> {
+    if record.len() < V2_HEADER_BYTES + CRC_BYTES || record[..MAGIC.len()] != MAGIC {
+        return None;
+    }
+    let header_bytes = header_bytes(record[4])?;
+    if record.len() < header_bytes + CRC_BYTES {
         return None;
     }
     let count = record[5] as usize;
@@ -231,7 +281,7 @@ fn decode(record: &[u8]) -> Option<(u32, SavedNetworks)> {
     if count > MAX_SAVED_NETWORKS || body != count * ENTRY_BYTES {
         return None;
     }
-    let end = HEADER_BYTES + body;
+    let end = header_bytes + body;
     if end + CRC_BYTES > record.len() {
         return None;
     }
@@ -240,9 +290,14 @@ fn decode(record: &[u8]) -> Option<(u32, SavedNetworks)> {
         return None;
     }
     let sequence = u32::from_le_bytes(record[8..12].try_into().ok()?);
+    let key = if header_bytes == HEADER_BYTES {
+        DeviceKey::from_stored(record[V2_HEADER_BYTES..HEADER_BYTES].try_into().ok()?)
+    } else {
+        None
+    };
     let mut networks = SavedNetworks::empty();
     for index in 0..count {
-        let entry = HEADER_BYTES + index * ENTRY_BYTES;
+        let entry = header_bytes + index * ENTRY_BYTES;
         let ssid_len = record[entry] as usize;
         let password_len = record[entry + 1 + SSID_BYTES] as usize;
         if ssid_len > SSID_BYTES || password_len > PASSWORD_BYTES {
@@ -266,7 +321,7 @@ fn decode(record: &[u8]) -> Option<(u32, SavedNetworks)> {
             },
         );
     }
-    Some((sequence, networks))
+    Some((sequence, networks, key))
 }
 
 fn crc32(bytes: &[u8]) -> u32 {
@@ -416,7 +471,7 @@ mod tests {
         let mut networks = SavedNetworks::empty();
         networks.remember(&network);
         let mut record = [0u8; RECORD_BYTES];
-        let written = encode(&networks, 1, &mut record);
+        let written = encode(&networks, None, 1, &mut record);
         record[4] = 1;
         let end = HEADER_BYTES + networks.len() * ENTRY_BYTES;
         let checksum = crc32(&record[..end]).to_le_bytes();
@@ -426,6 +481,60 @@ mod tests {
         let (store, opened) = Store::open(&mut fake);
         assert_eq!(opened, Opened::Blank);
         assert!(store.networks().is_empty());
+    }
+
+    #[test]
+    fn a_version_two_record_keeps_its_networks_and_loads_without_a_key() {
+        let mut fake = Fake::blank();
+        let network = Fake::network("neighbour", "hunter2");
+        let mut networks = SavedNetworks::empty();
+        networks.remember(&network);
+        let mut record = [0u8; RECORD_BYTES];
+        encode(
+            &networks,
+            Some(DeviceKey::literal(b"ABCD2345")),
+            4,
+            &mut record,
+        );
+        // Version 2 has an eight-byte shorter header and no key, so the body moves down.
+        let body = networks.len() * ENTRY_BYTES;
+        record.copy_within(HEADER_BYTES..HEADER_BYTES + body, V2_HEADER_BYTES);
+        record[4] = 2;
+        let end = V2_HEADER_BYTES + body;
+        let checksum = crc32(&record[..end]).to_le_bytes();
+        record[end..end + CRC_BYTES].copy_from_slice(&checksum);
+        fake.bytes[..end + CRC_BYTES].copy_from_slice(&record[..end + CRC_BYTES]);
+
+        let (store, opened) = Store::open(&mut fake);
+        assert_eq!(opened, Opened::Loaded);
+        assert_eq!(store.networks().get(0), Some(network));
+        assert_eq!(store.key(), None);
+    }
+
+    #[test]
+    fn a_kept_key_survives_a_reset_and_only_a_change_writes() {
+        let mut fake = Fake::blank();
+        let first = DeviceKey::literal(b"ABCD2345");
+        let second = DeviceKey::literal(b"WXYZ2345");
+        {
+            let (mut store, _) = Store::open(&mut fake);
+            assert_eq!(store.key(), None);
+            assert_eq!(store.set_key(Some(first)), Ok(true));
+            assert_eq!(store.set_key(Some(first)), Ok(false), "no second write");
+        }
+
+        let (mut store, opened) = Store::open(&mut fake);
+        assert_eq!(opened, Opened::Loaded);
+        assert_eq!(store.key(), Some(first));
+        assert_eq!(store.set_key(Some(second)), Ok(true));
+        assert_eq!(store.set_key(None), Ok(true));
+
+        let (store, _) = Store::open(&mut fake);
+        assert_eq!(
+            store.key(),
+            None,
+            "clearing is a write, not a forgotten field"
+        );
     }
 
     #[test]

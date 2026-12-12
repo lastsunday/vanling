@@ -26,6 +26,11 @@ interface Words {
   failed: string;
   timeout: string;
   left: string;
+  keyTitle: string;
+  keyHint: string;
+  keySave: string;
+  keySaved: string;
+  keyInvalid: string;
 }
 
 const WORDS: Record<Lang, Words> = {
@@ -46,6 +51,11 @@ const WORDS: Record<Lang, Words> = {
     failed: '失败：{message}',
     timeout: '设备没有响应，请再试一次。',
     left: '设备已退出配网模式，请到它的局域网地址继续。',
+    keyTitle: '设备密钥',
+    keyHint: '局域网控制台用它登录；保存在设备上，重启后不变。',
+    keySave: '保存密钥',
+    keySaved: '密钥已保存到设备',
+    keyInvalid: '密钥要 8 位，只用 A–Z 和 2–7。',
   },
   en: {
     setup: 'setup mode',
@@ -64,6 +74,11 @@ const WORDS: Record<Lang, Words> = {
     failed: 'Failed: {message}',
     timeout: 'The device did not answer; try again.',
     left: 'The device has left setup mode; continue at its LAN address.',
+    keyTitle: 'Device key',
+    keyHint: 'The LAN console logs in with it; it is kept on the device and survives a reset.',
+    keySave: 'Save key',
+    keySaved: 'Key saved on the device',
+    keyInvalid: 'A key is eight characters from A–Z and 2–7.',
   },
 };
 
@@ -97,6 +112,8 @@ interface View {
   notice: Notice | null;
   asking: Row | null;
   joined: string | null;
+  key: string;
+  keyNotice: Notice | null;
 }
 
 class Unavailable extends Error {}
@@ -169,6 +186,17 @@ async function sendAction(action: object): Promise<void> {
   });
 }
 
+/// Eight characters, base32: the same rule the firmware applies.
+const KEY = /^[A-Z2-7]{8}$/;
+
+async function putKey(key: string): Promise<void> {
+  await call('/api/v1/key', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ key }),
+  });
+}
+
 function storedLanguage(): Lang {
   const stored = localStorage.getItem(LANG_STORAGE);
   if (stored === 'en' || stored === 'zh') {
@@ -225,6 +253,7 @@ function render(view: View) {
   if (view.notice) {
     body.push(element('p', view.notice.text, `notice ${view.notice.kind}`));
   }
+  body.push(keyField(view));
   if (view.rows === null && view.busy) {
     body.push(element('p', word(view, 'scanning'), 'intro'));
   }
@@ -249,6 +278,58 @@ function render(view: View) {
     body.push(rescan);
   }
   root.replaceChildren(...body);
+}
+
+/// Opens with the key the device is running, and saves it as soon as the page loads, so a
+/// fresh device keeps it across a reset without the user doing anything.
+function keyField(view: View): HTMLElement {
+  const section = element('section', undefined, 'ask');
+  section.append(element('p', word(view, 'keyTitle'), 'sub'));
+  const form = element('form');
+  const input = element('input');
+  input.value = view.key;
+  input.maxLength = 8;
+  input.autocomplete = 'off';
+  input.autocapitalize = 'characters';
+  input.spellcheck = false;
+  input.addEventListener('input', () => {
+    view.key = input.value.toUpperCase();
+    input.value = view.key;
+  });
+  const save = element('button', word(view, 'keySave'), 'action');
+  save.type = 'submit';
+  save.disabled = view.busy;
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void saveKey(view);
+  });
+  form.append(input, save);
+  section.append(form, element('p', word(view, 'keyHint'), 'intro'));
+  if (view.keyNotice) {
+    section.append(element('p', view.keyNotice.text, `notice ${view.keyNotice.kind}`));
+  }
+  return section;
+}
+
+async function saveKey(view: View) {
+  const key = view.key.trim().toUpperCase();
+  if (!KEY.test(key)) {
+    view.keyNotice = { kind: 'error', text: word(view, 'keyInvalid') };
+    render(view);
+    return;
+  }
+  view.busy = true;
+  render(view);
+  try {
+    await putKey(key);
+    setDeviceKey(key);
+    view.key = key;
+    view.keyNotice = { kind: 'info', text: word(view, 'keySaved') };
+  } catch (reason) {
+    view.keyNotice = { kind: 'error', text: fill(word(view, 'failed'), 'message', describe(reason)) };
+  }
+  view.busy = false;
+  render(view);
 }
 
 function networkRow(view: View, row: Row): HTMLElement {
@@ -385,6 +466,8 @@ async function main() {
     notice: null,
     asking: null,
     joined: null,
+    key: '',
+    keyNotice: null,
   };
   render(view);
   try {
@@ -402,7 +485,11 @@ async function main() {
     return;
   }
   try {
-    setDeviceKey(await openSession());
+    const key = await openSession();
+    setDeviceKey(key);
+    view.key = key;
+    await putKey(key);
+    view.keyNotice = { kind: 'info', text: word(view, 'keySaved') };
   } catch (reason) {
     view.notice = { kind: 'error', text: fill(word(view, 'failed'), 'message', describe(reason)) };
     view.busy = false;

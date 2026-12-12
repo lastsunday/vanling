@@ -34,8 +34,8 @@ static RUNTIME: Runtime = Runtime::new();
 #[global_allocator]
 static HEAP: embedded_alloc::LlffHeap = embedded_alloc::LlffHeap::empty();
 
-/// Five RNG bytes, eight characters; never written to flash, so a leaked key dies with the
-/// power.
+/// Five RNG bytes, eight characters, rebuilt every boot unless the setup page kept one in the
+/// credential record.
 fn new_device_key() -> DeviceKey {
     let rng = esp_hal::rng::Rng::new();
     let [first, second, third, fourth] = rng.random().to_le_bytes();
@@ -136,14 +136,20 @@ fn build_wiring(
     // The board owns the station and the store, so the worker is built here; the library's
     // frame loop never learns what the radio is.
     let station = board.take_wifi();
-    let key = station.as_ref().map(|_| new_device_key());
+    let saved = board.take_credentials();
+    let key = station.as_ref().map(|_| {
+        saved
+            .as_ref()
+            .and_then(|store| store.key())
+            .unwrap_or_else(new_device_key)
+    });
     if let Some(key) = key {
         log::info!("[WEB] device key {key}");
     }
     let wifi = match station {
         Some(station) => Wifi::Worker(iot_app::runtime::feature::network::worker(
             station,
-            board.take_credentials(),
+            saved,
             iot_bsp_esp::SETUP_HOST,
             has_screen,
             NetCtx {

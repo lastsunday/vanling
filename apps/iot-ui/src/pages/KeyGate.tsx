@@ -20,7 +20,7 @@ export function KeyGate({
   const [error, setError] = useState(refused);
 
   const submit = async () => {
-    const key = value.trim();
+    const key = value.trim().toUpperCase();
     if (!key) {
       return;
     }

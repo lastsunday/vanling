@@ -27,7 +27,7 @@ const zh = {
   },
   key: {
     title: '设备密钥',
-    hint: '密钥每次启动重新生成，串口日志里有一行 [WEB] device key。',
+    hint: '密钥在配网页设定并保存在设备上；面板 SERVER 页的 KEY 行显示同一把。',
     placeholder: '8 位密钥',
     submit: '连接',
     refused: '密钥不正确，或设备已重启。',
@@ -197,7 +197,7 @@ const en = {
   },
   key: {
     title: 'Device key',
-    hint: 'The key is generated on every boot; the serial log prints [WEB] device key.',
+    hint: 'The setup page sets it and the device keeps it; the panel SERVER page shows the same key.',
     placeholder: '8-character key',
     submit: 'Connect',
     refused: 'Wrong key, or the device rebooted.',

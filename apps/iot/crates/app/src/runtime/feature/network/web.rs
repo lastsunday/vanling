@@ -44,8 +44,8 @@ const SCRATCH_BYTES: usize = 1_024;
 /// esp-idf's captive portal example runs.
 #[cfg(feature = "esp32s3")]
 pub(super) const PAGE_SOCKETS: usize = 13;
-/// The C6's whole general-purpose heap is 64 KiB and each socket costs about 10 KB of it
-/// (buffers plus the request scratch its future carries), so it gets three.
+/// The C6's whole general-purpose heap is 128 KiB and each socket costs about 14 KB of it
+/// (buffers plus the request scratch its future carries, four segments), so it gets three.
 #[cfg(feature = "esp32c6")]
 pub(super) const PAGE_SOCKETS: usize = 3;
 /// The console needs six for a first load; the setup page has its own count.
@@ -313,6 +313,9 @@ async fn answer(
     };
     let (keep, command, status, size) = match route(&request, &mut scratch, &context) {
         Action::Reply(reply) => {
+            if let Some(NetworkCommand::SetKey(key)) = &reply.network {
+                watch.note_key(*key);
+            }
             if let Some(intent) = reply.intent {
                 watch.bus().send(Intent::Business(intent)).await;
             }

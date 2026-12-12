@@ -477,6 +477,7 @@ fn carry_out(manager: &mut DeviceManager, command: NetworkCommand) {
         NetworkCommand::LeaveSetup { .. }
         | NetworkCommand::SwitchHost { .. }
         | NetworkCommand::SetupOpen { .. }
+        | NetworkCommand::SetKey(_)
         | NetworkCommand::SplashOver { .. } => {}
     }
 }

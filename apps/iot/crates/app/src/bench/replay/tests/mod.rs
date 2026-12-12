@@ -253,6 +253,7 @@ fn the_walk_asks_before_it_leaves_forgets_and_looks_around() {
                 | NetworkCommand::LeaveSetup { .. }
                 | NetworkCommand::SwitchHost { .. }
                 | NetworkCommand::SetupOpen { .. }
+                | NetworkCommand::SetKey(_)
                 | NetworkCommand::SplashOver { .. } => {}
             }
         }

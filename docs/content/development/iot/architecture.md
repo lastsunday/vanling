@@ -222,7 +222,7 @@ WebUI 的传输是适配层：语义 API（资源 + 动作）定一次，传输�
 - **`runtime/feature/network/web.rs`** 是唯一的服务循环：AP 与 STA 只是 socket 数与 `setup` 真假不同；STA 的服务 future 在 `link::hold` 里随关联存活，被 `Box::pin` 到堆上。
 - **`shared/snapshot/web.rs`** 把页面/链路/灯/背光/音频/播放压成 `WebState`，`WebSystem` 只在变化时发布；JSON 每个请求序列化进 1024 B 暂存，装不下就 `503`，不截断。
 
-设备 key 每次启动由硬件 RNG 生成 8 个 base32 字符，只存 RAM（断电即失效），串口打印 `[WEB] device key …`。setup AP 上 `POST /api/v1/session` 免 key 发放，LAN 上所有 `/api`（除 `hello`）都要 `X-Device-Key`；静态资源不校验。setup AP 的开放是配网设计，不是 UI 授权。
+设备 key 是 8 个 base32 字符：配网页在首次打开时把当前那把存进 `creds`（`VERSION 3`，也可改成用户自选的 8 位），之后每次启动先用存下的，没有才由硬件 RNG 生成，串口打印 `[WEB] device key …`。setup AP 上 `POST /api/v1/session` 免 key 发放、`POST /api/v1/key` 换 key（要带当前 key），LAN 上所有 `/api`（除 `hello`）都要 `X-Device-Key`；静态资源不校验。因此 key 从「断电即失效」变成可选的口令：不配网就仍然每次随机，配过网就随 `creds` 一起留在板上。
 
 `IOT_WEB_ENCODING` 决定固件里放哪份静态资源：`gzip`（默认，单份 gzip）、`both`（调试对照）、`none`（未压缩）。只带 gzip 时，不送 `Accept-Encoding: gzip` 的客户端得到 `406`，而不是一份不可用的页面。
 
@@ -233,7 +233,7 @@ WebUI 的传输是适配层：语义 API（资源 + 动作）定一次，传输�
 - **组合点 = bin 板清单**：能力 move 注入、对能力泛型、同能力板共享一份；启用缺能力的模块 = 编译错，不静默
 - **产品档 = feature 别名**：档定模块集、板定支持集，交点编译期裁剪校验
 - **模块可配置** = feature 开关 + const 参数
-- **渲染层运行时可插拔**：app 里一个零分配的中央 `Differ` 做 diff（闭包回调；先按 topic 选出各自该显示什么，只对选中项变化的 topic 通知，最后一次性写回快照），以及一个堆上的 `RenderSet` 注册表（`embedded-alloc` 堆：S3 512 KiB PSRAM，C6 64 KiB 内部 DRAM）。renderer 在启动时随各自 surface 注册，之后一起进入 render task；没有跨任务总线。每个 renderer 只声明它认领的 `Topic`（`Surface(instance)` / `Frame` / `Demand`），灯带因此从不接触约 2 KB 的帧；`Appearance` 借用帧，只有屏幕留副本
+- **渲染层运行时可插拔**：app 里一个零分配的中央 `Differ` 做 diff（闭包回调；先按 topic 选出各自该显示什么，只对选中项变化的 topic 通知，最后一次性写回快照），以及一个堆上的 `RenderSet` 注册表（`embedded-alloc` 堆：S3 512 KiB PSRAM，C6 128 KiB 内部 DRAM）。renderer 在启动时随各自 surface 注册，之后一起进入 render task；没有跨任务总线。每个 renderer 只声明它认领的 `Topic`（`Surface(instance)` / `Frame` / `Demand`），灯带因此从不接触约 2 KB 的帧；`Appearance` 借用帧，只有屏幕留副本
 - **稳态页的光不参与呼吸**：`FrameSnapshot::steady` 来自 `PageId::steady()`（见上文），`LampRenderer` 因此在相位 0 答 `Idle`，页面自己的动画仍由 `animating()` 驱动 `TimeDriven`
 
 ## 需求模型（要什么 / 多频繁 / 多敏感）

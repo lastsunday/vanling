@@ -125,6 +125,33 @@ fn api<'a>(
         _ if !authorized(request, context) => {
             reply(Response::plain(Status::Unauthorized, "send X-Device-Key"))
         }
+        // Kept behind the current key and the setup host: whoever can name the network can
+        // also name the key, and no further window exists on the LAN.
+        (Method::Post, "key") => {
+            if !context.setup {
+                return reply(Response::plain(
+                    Status::Forbidden,
+                    "the key is only set on the setup access point",
+                ));
+            }
+            let Some(object) = Object::parse(request.body) else {
+                return reply(Response::plain(
+                    Status::BadRequest,
+                    "a JSON object is required",
+                ));
+            };
+            let Some(key) = object.str("key").and_then(DeviceKey::from_text) else {
+                return reply(Response::plain(
+                    Status::BadRequest,
+                    "the key is eight characters A-Z and 2-7",
+                ));
+            };
+            Action::Reply(Reply {
+                response: Response::json(b"{\"ok\":true}"),
+                intent: None,
+                network: Some(NetworkCommand::SetKey(key)),
+            })
+        }
         (Method::Get, "state") => {
             let Some(state) = context.state else {
                 return reply(Response::unavailable());
@@ -452,6 +479,42 @@ mod tests {
         assert_eq!(
             status_of(route(&request, &mut scratch, &lan)),
             Status::Forbidden
+        );
+    }
+
+    #[test]
+    fn a_typed_key_is_taken_only_on_the_setup_host_and_only_from_the_key_holder() {
+        const BODY: &[u8] = b"{\"key\":\"abcd2345\"}";
+        let raw: &'static [u8] =
+            b"POST /api/v1/key HTTP/1.1\r\nX-Device-Key: ABCD1234\r\nContent-Length: 18\r\n\r\n{\"key\":\"abcd2345\"}";
+        let request = Request::parse(raw).expect("a request");
+        assert_eq!(request.body, BODY);
+
+        let mut scratch = [0u8; 512];
+        let setup = context(true, None);
+        match route(&request, &mut scratch, &setup) {
+            Action::Reply(reply) => {
+                assert_eq!(reply.response.status, Status::Ok);
+                assert_eq!(
+                    reply.network,
+                    Some(NetworkCommand::SetKey(DeviceKey::literal(b"ABCD2345")))
+                );
+            }
+            _ => panic!("a key is an answer"),
+        }
+
+        let lan = context(false, None);
+        assert_eq!(
+            status_of(route(&request, &mut scratch, &lan)),
+            Status::Forbidden
+        );
+
+        let raw: &'static [u8] =
+            b"POST /api/v1/key HTTP/1.1\r\nContent-Length: 18\r\n\r\n{\"key\":\"abcd2345\"}";
+        let request = Request::parse(raw).expect("a request");
+        assert_eq!(
+            status_of(route(&request, &mut scratch, &setup)),
+            Status::Unauthorized
         );
     }
 

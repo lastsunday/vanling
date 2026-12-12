@@ -48,7 +48,7 @@ pub struct NetCtx {
     pub network: &'static Network,
     pub readiness: &'static Readiness,
     pub heap_free: fn() -> usize,
-    /// Typed by the phone; rebuilt on every reset.
+    /// The key this boot started with; the setup page persists what it replaces it with.
     pub key: DeviceKey,
     pub web: &'static Web,
 }
@@ -146,6 +146,8 @@ pub(super) struct LinkWatch {
     hardware: Cell<[u8; 6]>,
     /// Counted here because the page cannot see the worker.
     served: Cell<u32>,
+    /// This boot's key; the setup page may replace the one it was born with.
+    key: Cell<DeviceKey>,
 }
 
 impl LinkWatch {
@@ -156,6 +158,7 @@ impl LinkWatch {
             mac: Cell::new(None),
             hardware: Cell::new([0; 6]),
             served: Cell::new(0),
+            key: Cell::new(ctx.key),
         }
     }
 
@@ -179,8 +182,20 @@ impl LinkWatch {
         self.ctx.bus
     }
 
-    fn key(&self) -> iot_core::web::DeviceKey {
-        self.ctx.key
+    fn key(&self) -> DeviceKey {
+        self.key.get()
+    }
+
+    /// Takes effect for the next request; the record write follows as a command.
+    fn note_key(&self, key: DeviceKey) {
+        if self.key.replace(key) == key {
+            return;
+        }
+        let intent = WebIntent::Key(key);
+        let _ = self
+            .ctx
+            .bus
+            .try_send(Intent::Business(BusinessIntent::Web(intent)));
     }
 
     fn state(&self) -> Option<crate::shared::snapshot::WebState> {

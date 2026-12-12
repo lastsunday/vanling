@@ -2,8 +2,8 @@
 title = "Architecture"
 weight = 10
 [extra]
-source_file_hash = "6962db9a59ce91e668a98642d78655d1181bc9b6"
-translated_at = "2026-12-10T19:58:00Z"
+source_file_hash = "344252e8239aea755107c18f63a705eecf50ef94"
+translated_at = "2026-12-12T03:12:10Z"
 +++
 
 # Architecture
@@ -231,7 +231,7 @@ The implementation has four parts:
 - **`runtime/feature/network/web.rs`** is the one serve loop: the AP and a station differ only in socket count and `setup`; the station's serve future lives inside `link::hold` and is `Box::pin`-ed onto the heap.
 - **`shared/snapshot/web.rs`** folds page, link, lights, backlight, audio and playback into `WebState`, and `WebSystem` publishes it only on change; each request serialises into a 1024 B scratch, and a document that does not fit answers `503` rather than truncating.
 
-The device key is eight base32 characters from the hardware RNG every boot, RAM only (it dies with the power), printed on the serial line as `[WEB] device key …`. On the setup AP `POST /api/v1/session` hands it out without a key, while every LAN `/api` route except `hello` requires `X-Device-Key`; static files are never checked. The open setup AP is a provisioning design, not UI authorisation.
+The device key is eight base32 characters: the setup page keeps the current one in `creds` on first load (`VERSION 3`, and the user may type their own eight), and each boot prefers that copy, falling back to the hardware RNG only when none is stored; either way the serial line prints `[WEB] device key …`. On the setup AP `POST /api/v1/session` hands it out without a key and `POST /api/v1/key` replaces it (current key required), while every LAN `/api` route except `hello` requires `X-Device-Key`; static files are never checked. The key is therefore an optional stored secret: never provisioned, it still dies with the power; provisioned, it lives in `creds` alongside the networks.
 
 `IOT_WEB_ENCODING` chooses which static copy the firmware carries: `gzip` (the default, one compressed copy), `both` (for comparison) or `none`. With only gzip, a client that does not send `Accept-Encoding: gzip` gets `406` instead of an unusable page.
 
@@ -242,7 +242,7 @@ Hardware (board feature) ⊥ module (module feature) ⊥ capability (`iot-core` 
 - **Composition point = bin board manifest**: capabilities injected by move, generic over capabilities, shared by boards with the same capability set; enabling a module that lacks a capability is a compile error, never silent.
 - **Product tier = feature alias**: the tier fixes the module set, the board fixes the supported set, and the intersection is trimmed and checked at compile time.
 - **Module configurability** = feature switch + const parameters.
-- **Runtime-pluggable render layer**: `iot-app`'s allocation-free central `Differ` (diff closure callback; selections are computed per topic first, only the ones that moved are notified, and the snapshot is written once at the end) plus a heap `RenderSet` registry in the same crate (`embedded-alloc` heap: 512 KiB PSRAM on the S3, 64 KiB internal DRAM on the C6). Each renderer is registered beside its surface at start-up, and all live in the same render task; there is no cross-task bus. Each renderer declares only the `Topic`s it claims (`Surface(instance)` / `Frame` / `Demand`), so a lamp never touches the ~2 KB frame; `Appearance` borrows the frame and only the screen keeps a copy.
+- **Runtime-pluggable render layer**: `iot-app`'s allocation-free central `Differ` (diff closure callback; selections are computed per topic first, only the ones that moved are notified, and the snapshot is written once at the end) plus a heap `RenderSet` registry in the same crate (`embedded-alloc` heap: 512 KiB PSRAM on the S3, 128 KiB internal DRAM on the C6). Each renderer is registered beside its surface at start-up, and all live in the same render task; there is no cross-task bus. Each renderer declares only the `Topic`s it claims (`Surface(instance)` / `Frame` / `Demand`), so a lamp never touches the ~2 KB frame; `Appearance` borrows the frame and only the screen keeps a copy.
 - **A steady page's light does not breathe**: `FrameSnapshot::steady` comes from `PageId::steady()` (above), so `LampRenderer` holds the declared colour at phase 0 and answers `Idle`; a page's own animation still drives `TimeDriven` through `animating()`
 
 ## The demand model (what / how often / how sensitive)

@@ -15,6 +15,7 @@ use iot_core::drivers::http::Url;
 use iot_core::drivers::input::{ClickPattern, GestureEvent, InputEvent, SwipeDirection};
 use iot_core::drivers::network::{AccessPoint, LinkStatus, Ssid};
 use iot_core::ui::{Rect, ThemeId};
+use iot_core::web::key::DeviceKey;
 
 /// Kept here because its answer is an intent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,6 +129,8 @@ pub enum WebIntent {
         served: u32,
         heap_free: u32,
     },
+    /// The setup page replaced the key; the panel's KEY line follows.
+    Key(DeviceKey),
 }
 
 /// What the radio reports, and nothing the page decides.

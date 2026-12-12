@@ -23,7 +23,7 @@ sort_by = "weight"
 - AP：`PAGE_SOCKETS = 13`（S3；C6 为 3），`setup = true`，可开 session、可读扫描列表。setup 服务在配网页所在的生命周期里。
 - STA：`STA_PAGE_SOCKETS = 6`（S3；C6 为 3），`setup = false`，扫描接口答 `503`。服务 future 在 `link::hold` 里随关联存活，用 `Box::pin` 压到堆上；关联结束即 drop，不常驻。
 - 两个数都按「同时有几条连接要接」定：Chrome 对同一 host 最多开 6 条 HTTP/1.1 连接，手机再加连通性探测与 portal WebView，而 smoltcp 没有 accept backlog——没有 socket 接 SYN 时接口层直接 `rst_reply`。`[实测]` 旧版链路干净时 6 条并发取入口 6/6、8 条 6/8、12 条 5/12（失败均为 `Could not connect`）。2026-12-11 手机连上 AP 后 Chrome 报 `ERR_EMPTY_RESPONSE`：除了把连接寿命缩回旧版量级（见下），AP 档提到 13（esp-idf 的 captive portal 示例同为 13，默认 `httpd` 是 7）；STA 档仍取 6。
-- **C6 不跟着加**：它的通用堆只有 64 KiB（`PRODUCT_HEAP_BYTES`），每条 page socket 连同 future 里的请求缓冲约 10 KB（发送 1 段），3 条约 30 KB，给无屏启动态与 DHCP/DNS 留 34 KB；S3 的 512 KiB PSRAM 撑 13 条约 125 KB 没有压力（按 4 段实测每条 14 KB 减去 3 段估算，未复测）。
+- **C6 的堆在片内，S3 的在 PSRAM**：C6 的 `PRODUCT_HEAP_BYTES` 是 128 KiB（`DRAM_HEAP_BYTES` 同值），3 条 STA page socket 连同请求缓冲约 38 KB；S3 的 512 KiB 在 8 MB PSRAM 里，13 条约 125 KB 不占片内（按 4 段实测每条 14 KB 减去 3 段估算，未复测）。C6 的堆与主栈同抢片内 SRAM：主栈因此只有 ~155 KiB，靠 `ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM = 57,344 B` 的链接期下限兜住。`[实测]` 64 KiB 时 C6 一关联 Wi-Fi 就复位：`Box::pin(web::serve::<3, 4 段>)` 的收发缓冲 21,900 B 加三条连接的请求缓冲，一笔 37,760 B，`memory allocation of 37760 bytes failed`；128 KiB 后同一笔成功——挂载前自报 99,456 B 空闲，挂载后 `/api/v1/hello` 的 `heap` 是 61,840 B，同一块板经 LAN 取 159,658 B 的 `app.js` 用 3.4 s（46.6 KB/s）。
 - 加 socket 不修链路：`[实测]` 连续几轮 6 条并发取 160 KB，链路变差时会把设备踢下线（串口 `[WIFI] no address for 3 windows; leaving and associating again`、`left "bench-net": NoAccessPointFound at -128 dBm`，SSID 为合成名），页面侧只剩 `an answer overran` / `an answer stopped … ConnectionReset`；并发大文件先查 `ping` 与 AP，再怀疑上限。
 - `[实测]` 2026-12-12 同一镜像两次配网页：好窗口首屏 3,687 B 用 641 ms（≈5.7 KB/s），27 s 内只有 1 条 DHCP；坏窗口 10 s 只走 1,460–2,920 B（≈0.15–0.3 KB/s），手机每 25–40 s 重发 DHCP REQUEST。同一版固件在两个窗口差 20–40 倍，所以页面失败先量吞吐与 DHCP 间隔，不要先改并发数。
 - 每个 socket 各有自己的 accept → answer 循环，`join_array` 合在一起：一个在答复时，其余仍在 listen。一个连接最多答 `KEEP_ALIVE_REQUESTS = 8` 条请求（`Request::keep_alive`），回收靠读超时而不是 cap；客户端要求 `close`、扫描流与提交页只答一条。`embassy-net` 的 `read`/`write` 自身没有超时，所以读用 `embassy_time::with_timeout` 包住：AP 档首请求 10 s，STA 档 3 s（`[实测]` 1 s 会在并发突发时把已经连上的请求关掉，`curl` 报 `Empty reply from server`），后续空闲 2 s（长于 SPA 的 1.2 s `/state` 轮询，轮询复用自己的 socket）；到期走 `close::settle` 的 FIN，不发 RST。AP 档放宽是因为 Chrome 在地址栏打字时就预连接、导航时才复用那条 socket：`[实测]` 请求在 accept 后 2.9 s 才到，3 s 到期关掉的正是它，手机随后报 `ERR_EMPTY_RESPONSE`。**socket 不设 `smoltcp::set_timeout`**：它按「收到任何报文」的 `remote_last_ts` 计时，空闲连接同样到期 abort 并发 RST；`[实测]` 预连接在 accept 后 9,997 ms 被自己置 `Closed`，慢窗口里 3,687 B 的答复走不完 10 s 就变成 `ERR_CONNECTION_RESET`。对端停 ACK 由整段答复外的 `ANSWER_BUDGET` 兜住。发送缓冲按宿主给：AP `PAGE_TX_BYTES = 1 × 1,460`（配网页只有 3,510 B），STA `STA_TX_BYTES = 4 × 1,460`（160 KB bundle）；接收 `PAGE_RX_BYTES = 1,460`。扫描仍是流式写出（`PIECE_BYTES` 行缓冲），JSON 暂存在 `SCRATCH_BYTES = 1024`。`[实测]` 页面开着时 `/state` 轮询 1.2 s 一次；旧实现每答一条就关，一分钟约 50 次握手，现在同一条连接用到空闲超时或 8 条上限。
@@ -44,7 +44,8 @@ sort_by = "weight"
 | 未知的非 `/assets/*` GET | GET | 无 | setup：`302` 到 `BASE_URL`；LAN：回落到 SPA 入口（hash 路由在浏览器里换页） |
 | `/assets/*` | GET | 无 | 资源表查找；按 `Accept-Encoding` 选 gzip 或原始副本 |
 | `/api/v1/hello` | GET | 无 | 名字、MAC、`setup`、`heap`；页面据此决定进配网还是控制台 |
-| `/api/v1/session` | POST | 无（仅 setup） | 返回本次启动的 key；LAN 上 `403` |
+| `/api/v1/session` | POST | 无（仅 setup） | 返回当前 key；LAN 上 `403` |
+| `/api/v1/key` | POST | key（仅 setup） | `{"key":"ABCD2345"}`，8 位 A–Z/2–7；内存立即生效、`creds` 随后写 |
 | `/api/v1/state` | GET | key | `WebState` 文档；快照未发布时 `503` |
 | `/api/v1/scan` | GET | key（仅 setup） | 扫描列表 + `X-Scan-Generation` |
 | `/api/v1/action` | POST | key | JSON 对象，`op` 为 `light`/`lighting`/`page`/`audio`/`playback`/`settings`/`network` |
@@ -54,7 +55,7 @@ sort_by = "weight"
 
 配网 join 走 `POST /api/v1/action`：`web.rs` 先写完答复并 `close::settle`，再投 `NetworkCommand::Join`，等 2 s 后 park。命令若在答复前投，`select` 立刻解析、AP 栈与页面 future 一起消失，socket 里还没上介质的字节随之丢失，手机只看到半截 200。
 
-未授权的 `/api` 一律 `401`，静态文件从不校验；只有 gzip 副本的构建对不接受 gzip 的客户端答 `406`，不发送不可用的页面。key 是 8 个 base32 字符（5 字节硬件随机数），比较按字符常量时间；每次启动重新生成，只存 RAM，串口打印 `[WEB] device key …`。`[测试]` `web::key` 与 `web::asset` 各自覆盖编码、比较、gzip 选择与 404/406。
+未授权的 `/api` 一律 `401`，静态文件从不校验；只有 gzip 副本的构建对不接受 gzip 的客户端答 `406`，不发送不可用的页面。key 是 8 个 base32 字符，比较按字符常量时间。开机先读 `creds` 里配网页存的那把，没有才用 5 字节硬件随机数；两种都打 `[WEB] device key …`。配网页用 `POST /api/v1/key` 换一把（仅 setup 主机、要带当前 key），写盘失败只影响下次开机。`[测试]` `web::key` 与 `web::asset` 各自覆盖编码、比较、gzip 选择与 404/406。
 
 ## 静态资源怎么进固件
 
@@ -81,7 +82,7 @@ iot-ui: setup entry 3,510 B gzip (budget 8,192 B)
 
 配网页从「index + CSS + 160 KB JS」变成「3,510 B 一个文档」，是 175,589 B 的 1/50；2 KB/s 的首屏从 90 s 降到 2 s，16 dBm 下 0.2 s。控制台那份仍是 175,290 B，只在 LAN 上取。全量 `@mantine/core/styles.css` 那一版是 `363,448 B -> gzip 40,023 B`、合计 `200,226 B`；按组件引后首屏少 24,652 B（gzip）。也就是 SPA 在 flash 里约 174 KiB；未压缩副本约 663 KiB，所以默认不双份存放。
 
-配网页自己的顺序是 `hello` → `POST /session` → `GET /scan`：列表在 AP 起来之前就扫好并发在 `Network::scan` 槽里，打开页面不再扫描。只有按钮才 `rescan`（3 次重试）并轮询 `GET /scan`（25 × 600 ms）。一次扫描会把电台借走 0.65–1.0 s，所以轮询可能拿到网络层失败而不只是 `503`：页面把两种都当重试，用尽 25 轮才报「设备没有响应」。
+配网页自己的顺序是 `hello` → `POST /session` → `POST /api/v1/key`（把当前 key 存进 `creds`）→ `GET /scan`：列表在 AP 起来之前就扫好并发在 `Network::scan` 槽里，打开页面不再扫描。只有按钮才 `rescan`（3 次重试）并轮询 `GET /scan`（25 × 600 ms）。一次扫描会把电台借走 0.65–1.0 s，所以轮询可能拿到网络层失败而不只是 `503`：页面把两种都当重试，用尽 25 轮才报「设备没有响应」。
 
 `/assets/*` 答 `Cache-Control: public, max-age=31536000, immutable`：名字带内容哈希，升级固件只会换 URL，浏览器不必回问。入口 `/`（以及回退到它的未知路径）仍答 `no-store`，`index.html` 每次都重新取，才不会让旧 HTML 指向已不存在的旧哈希。`[测试]` `web::asset` 断言 `/assets/` 是 `Immutable`、入口是 `NoStore`；`/favicon.ico` 答 `204`。
 
@@ -90,7 +91,7 @@ iot-ui: setup entry 3,510 B gzip (budget 8,192 B)
 `PageId::Server`（`ALL[8]`，菜单 Devices 组、`Http` 之后；`ALL` 现在与菜单展示顺序一致，`Splash` 仍是跳过的瞬态）是本机服务的状态面板，不走 `ScrollPage`：`ScrollPage::descriptor()` 固定 `Repaint::PageOrOverlay`，而 `page_moved` 不比较 `server`/`link`，统计和地址变了不会重绘。它用 `PageDescriptor::with_repaints(Repaint::When(server_moved))`，判据是 `page` / `lang` / `theme` / `server` / `link` / `pages.server_page`。普通页没有 `ScrollPage` 的代答，必须自己实现 `on_target`：用 `gesture::claim` 把命中的 tag 翻成 `GestureIntent` 再交给 `handle_event`，否则按钮和密钥框只画不收点击。
 
 - 行：`IP`、`PORT`（`iot_core::web::HTTP_PORT`）、`MODE`（`STA` / `AP` / `OFF`）、`MAC`、`KEY`、`REQ`、`HEAP`、`WEB`。没有地址或 MAC 时打 `-`。
-- `KEY` 与串口打印的是同一把：`new_device_key()` → `Wiring.key` → `Boot.key` → `DeviceState.server.key`。仍是每次启动用硬件随机数重建、只存 RAM、不写 flash。`PasswordField` 默认 8 颗弹点，框宽 24 个字符，点一下显形，离开页面复位；显形开关是页面私有状态，经 `PageSnapshot.server_page.revealed` 给绘制层。
+- `KEY` 与串口打印的是同一把：开机先用 `Store::key()`，没有再 `new_device_key()`；`Wiring.key` → `Boot.key` → `DeviceState.server.key`。配网页换 key 后 worker 发 `WebIntent::Key`，这一行当场改。`PasswordField` 默认 8 颗弹点，框宽 24 个字符，点一下显形，离开页面复位；显形开关是页面私有状态，经 `PageSnapshot.server_page.revealed` 给绘制层。
 - `WEB` 是开/关加一个按钮：`WebIntent::SetServing(!serving)` → `DeviceState.server.serving` → 协调器每帧发布的 `WebState.serving`。worker 在 `serve_socket` 循环顶读到关，就 abort 非 `Closed` 的 socket 并每 250 ms 轮询；正在回答的那一题会先答完。重新打开后恢复 listen，不需要重启。
 - `REQ` 是自开机累计的已答请求数（一条请求一条：keep-alive 下同一连接可有多条，含 malformed 的 `400`）；`HEAP` 是**上次回答或上次链路报告时**的空闲堆字节，STA 关联存续时链路每 2 s 报告一次，所以空闲时它也会刷新。worker 用 `WebIntent::Stats { served, heap_free }` 发绝对值，满总线丢一条只会让面板老一帧。
 - `[测试]` `services/server` 的页面/服务测试覆盖显形锁存、离页复位、开关取反与 `Stats` 覆盖；`services/tests.rs` 的黄金表按 `ALL` 顺序加了 `server` 两行（菜单因多一个入口两行也重算）。

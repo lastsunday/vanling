@@ -45,7 +45,7 @@ sort_by = "weight"
 
 `[实测]` S3 的 64 KiB Rust 堆搬进 **8 MB octal PSRAM**，否则装不下 Wi-Fi。`chip_init_at` 顺带映射 PSRAM（`Psram::new(PSRAM::steal(), PsramConfig::default())`；`steal()` 拿到的是同一个 handle，绕开 partial move），`main` 再把堆指过去。映射完**必须自己验**：步长 7 的图案写读两端各 4 KiB。PSRAM 时序错了不 panic，是「十分钟后随机崩」；三种结果分开报（没有窗口 / 有窗口但读不回 / 可用），产品在第二种报错复位。`PsramConfig::default()` **不填 core clock**：S3 的 SPI0/SPI1 挂在 APB 上，钉一个不是源的时钟只会算错。
 
-C6 **没有 PSRAM**（esp-hal 的 `psram` 按 `soc_has_psram` 编译），app 堆是芯片层一块 64 KiB `dram_seg` 静态量。入口点只有一句 `init_heap`，窗口从哪来、`bytes` 是否超出、要不到时复位并留原因，都在芯片层。
+C6 **没有 PSRAM**（esp-hal 的 `psram` 按 `soc_has_psram` 编译），app 堆是芯片层一块 128 KiB `dram_seg` 静态量（2026-12-12 由 64 KiB 提上来：STA 页面服务器一笔 37,760 B 的分配在 64 KiB 下失败；主栈仍有 ~155 KiB，下限 57,344 B）。入口点只有一句 `init_heap`，窗口从哪来、`bytes` 是否超出、要不到时复位并留原因，都在芯片层。
 
 ### `ungate_radio`
 
@@ -169,7 +169,7 @@ C6 上这个 arm 是**空函数**：`init_clocks()` 注释写着 `// done in esp
 
 **分区**：`creds,data,undefined,,0x2000,`。`[实测]` 离线复验（`espflash partition-table --to-binary <csv> -o pt.bin` 再 `--to-csv pt.bin`）。两个 4 KiB 槽（8 KiB）是**双槽轮写**要的：一次保存只写「上次没写的那一槽」，读时取 `sequence` 大的那条；写到一半掉电留下的是另一条旧副本。子类型必须写**名字**（`undefined` = `DATA_UNDEFINED` 0x06）：写十六进制会让 `esp-idf-part` 在 `unwrap()` 上 panic。
 
-**格式**（`core/src/drivers/credentials.rs`）：记录 = 12 B 头（magic `VLNC` + 版本 + 条数 + 体长）+ 每条 `1 + 32 + 1 + 64 + 2 + 8` B + 4 B CRC；`VERSION = 2`、最多 10 条、`RECORD_BYTES = 1096`，`const _: () = assert!(...)` 钉住装得进一个扇区。**不做 v1 兼容**：v1 记录读成 `Opened::Blank`（等于没存网络），要重新配一次；`a_version_one_record_is_read_as_nothing` 钉住。
+**格式**（`core/src/drivers/credentials.rs`）：记录 = 20 B 头（magic `VLNC` + 版本 + 条数 + 体长 + `sequence` + 8 B 设备 key）+ 每条 `1 + 32 + 1 + 64 + 2 + 8` B + 4 B CRC；`VERSION = 3`、最多 10 条、`RECORD_BYTES = 1104`，`const _: () = assert!(...)` 钉住装得进一个扇区。**v2 照读**：网络全保留、key 读成「没存过」，下一次写自动升到 v3（`a_version_two_record_keeps_its_networks_and_loads_without_a_key`）；**v1 仍读成 `Opened::Blank`**，要重新配一次（`a_version_one_record_is_read_as_nothing`）。key 全 0 表示没存；`Store::set_key` 同值不写盘（`a_kept_key_survives_a_reset_and_only_a_change_writes`）。
 
 **读与写**：
 
@@ -179,6 +179,7 @@ C6 上这个 arm 是**空函数**：`init_clocks()` 注释写着 `// done in esp
 | 开机试哪条 | `link`：先构建输入，再已存列表**第一条**，都没有才 `setup` | 已存那条被拒是 `GiveBack` 而不是 `Retry`：面板就在一次点击之外 |
 | 写 | `hold`：**关联成功那一刻**，每条凭据一次 | 只写 `Origin::Build` / `Origin::Typed`；等 DHCP 会把「口令能不能用」和「下次开机能不能用」绑在一起 |
 | 擦 | `Store::forget`：长按已存行、确认框答「忘记」那一刻，整条记录重写 | 不可逆，所以只有它问人 |
+| 写 key | 配网页 `POST /api/v1/key` → `NetworkCommand::SetKey` → `setup::pick` / `link::hold` | 内存 key 在答复前已换；盘上写失败只影响下次开机 |
 
 **库自己交出来的那份不写**（`Origin::Stored`：开机自读的第一条、点已存行那一条）：那份副本就是盘上这一条，写回去只是白烧一个扇区。代价是点已存行连上**不会**把它顶到最前（`remember` 的置顶只发生在面板重新打了一次口令那种场合）。
 
@@ -271,7 +272,7 @@ C6 只有 WS2812 与 Boot 键，`PageId::Network` 在这块板上既看不见也
 
 ### 连接与缓冲：四个会静默失败的陷阱
 
-- **一个 socket 就是一条连接，而手机不止一条**：`Connection: close` 时每次 fetch 都是新连接，手机后台还有连通性探测、`mmtls` 与预连接。设备网页的 S3 档 `PAGE_SOCKETS = 13`（esp-idf 的 captive portal 示例同数）、`STA_PAGE_SOCKETS = 6`（浏览器同 host 的上限）；C6 因通用堆只有 64 KiB、每条 socket 约 10 KB，取 3/3；`SETUP_SOCKETS = 3 + PAGE_SOCKETS`。第 N+1 条 SYN 找不到监听者时栈直接回 RST，应用层看不到。
+- **一个 socket 就是一条连接，而手机不止一条**：`Connection: close` 时每次 fetch 都是新连接，手机后台还有连通性探测、`mmtls` 与预连接。设备网页的 S3 档 `PAGE_SOCKETS = 13`（esp-idf 的 captive portal 示例同数）、`STA_PAGE_SOCKETS = 6`（浏览器同 host 的上限）；C6 的通用堆 128 KiB、每条 socket 约 14 KB（4 段），取 3/3；`SETUP_SOCKETS = 3 + PAGE_SOCKETS`。第 N+1 条 SYN 找不到监听者时栈直接回 RST，应用层看不到。
 - **一个 socket 一条 accept → answer 循环**（`join_array`）：一个在答复时，其余仍在 listen。旧串行实现用 `armable`/`can_recv` 在持有 socket 里挑一条处理，答复期间没有监听者，新 SYN 被丢。
 - **读超时只有 `with_timeout` 能兑现，socket 超时不能用**：`embassy-net` 的 `read` 不带超时；`smoltcp::set_timeout` 按「收到任何报文」的 `remote_last_ts` 计时，空闲 keep-alive 到期也会 abort，并给对端发 RST。`[实测]` 13 条预连接在 accept 后 9,997 ms 全被自己置 `Closed`；慢窗口里 3,687 B 的答复走不完 10 s 就断成 `ERR_CONNECTION_RESET`。所以请求读取用 `embassy_time::with_timeout` 包住：AP 档首请求 10 s（`[实测]` Chrome 打字时预连接、2.9 s 后才发请求，3 s 关掉的正是它，手机报 `ERR_EMPTY_RESPONSE`）、STA 档 3 s（1 s 会在并发突发时关掉已连上的请求）、后续空闲 2 s（长于 SPA 的 1.2 s `/state` 轮询），到期走 `close()` + `flush()` 的 FIN 而不是 RST；对端停 ACK 由整段答复外的 `ANSWER_BUDGET = 30 s` 兜住。`KEEP_ALIVE_REQUESTS = 8` 只防「永远在问」的客户端，回收交给空闲超时。**不支持 pipelining**：同一段里多出来的第二个请求随缓冲丢掉。
 - **答完就 `abort()` 会用 RST 丢掉手机还没读走的字节**：`close()` + `flush()` 只等到自己的 FIN 被 ACK；紧接着 `abort()` 时若 `remote_endpoint` 还在，栈发 RST，对端内核丢弃接收队列里未被应用读走的字节，浏览器报 `ERR_CONNECTION_RESET`。`close::settle` 现在给 `flush` 留 `DRAIN_BUDGET = 1 s`（还有未 ACK 字节时 abort 就是截断；10 s 让一条完不成的连接占住槽位太久），再等对端 FIN `FIN_BUDGET = 500 ms`，仍停在 FIN 交换中间才 `abort` 并留 debug 日志。`send` 的 `Ok(0)` 要记 `an answer stopped N B short`，否则对端中途 reset 是无声的。

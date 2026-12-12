@@ -29,6 +29,7 @@ impl super::Service for ServerService {
                 state.server.served = *served;
                 state.server.heap_free = *heap_free;
             }
+            BusinessIntent::Web(WebIntent::Key(key)) => state.server.key = Some(*key),
             _ => (),
         }
         (None, Effects::NONE)

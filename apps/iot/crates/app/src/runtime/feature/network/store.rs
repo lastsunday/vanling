@@ -5,6 +5,7 @@ use alloc::boxed::Box;
 
 use iot_core::drivers::credentials::{FlashRegion, Store};
 use iot_core::drivers::network::{Credentials, LinkHint, SavedNetworks, ScanHistory, Ssid};
+use iot_core::web::key::DeviceKey;
 
 use super::link::Origin;
 use crate::runtime::workers::Scan;
@@ -43,6 +44,23 @@ pub(super) fn save<R: FlashRegion>(
         Err(error) => {
             log::warn!("[WIFI] the part would not keep the network ({error:?}); this session only")
         }
+    }
+}
+
+/// Keeps the key the setup page chose. The page already switched the running key, so a part
+/// that refuses the write costs the next boot, not this one.
+pub(super) fn remember_key<R: FlashRegion>(saved: Option<&mut Store<R>>, key: DeviceKey) {
+    match saved {
+        Some(store) => match store.set_key(Some(key)) {
+            Ok(true) => log::info!("[WEB] the device key is kept across resets"),
+            Ok(false) => {}
+            Err(error) => log::warn!(
+                "[WEB] the part would not keep the device key ({error:?}); this boot only"
+            ),
+        },
+        None => log::warn!(
+            "[WEB] this board keeps no credential store, so the device key dies with the power"
+        ),
     }
 }
 

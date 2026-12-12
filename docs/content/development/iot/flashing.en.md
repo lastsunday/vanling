@@ -2,8 +2,8 @@
 title = "Firmware Installation"
 weight = 30
 [extra]
-source_file_hash = "e4c0c736d2b029d4786c9cdfe24efd31b00491cc"
-translated_at = "2026-12-10T19:58:00Z"
+source_file_hash = "3882c5c32a49a98661b61c4133dd52ff0ecbf46e"
+translated_at = "2026-12-12T03:12:10Z"
 +++
 
 # Firmware Installation
@@ -220,15 +220,15 @@ IOT_BOOT_PAGE=network bash ../../scripts/iot-xtensa.sh build --release \
 The firmware carries a static SPA (source in `apps/iot-ui/`, embedded into the image at build time). There are two ways in:
 
 - **LAN**: once the device has joined a network, the server lives as long as the association. The serial log `[WIFI] Connected, address a.b.c.d` gives the address (the panel's Network page shows it too); open `http://a.b.c.d/`. Every `/api/v1/*` route except `GET /api/v1/hello` needs `X-Device-Key`, and the SPA prompts for it.
-- **Setup AP**: the S3 product profile provisions from the panel by default (`SetupHost::Panel`), so switch it to AP on the Network page to raise the hotspot; the C6 starts on AP. The hotspot is `http://192.168.4.1/`, the page opens the provisioning wizard, and `POST /api/v1/session` hands out this boot's key without asking for one.
+- **Setup AP**: the S3 product profile provisions from the panel by default (`SetupHost::Panel`), so switch it to AP on the Network page to raise the hotspot; the C6 starts on AP. The hotspot is `http://192.168.4.1/`, the page opens the provisioning wizard, and `POST /api/v1/session` hands out the current key without asking for one; the setup page then keeps it on the device.
 
-The key is regenerated every boot, RAM only, and gone with the power; the boot log has one line:
+The key is written to the device's `creds` the first time the setup page opens (you may replace it with your own eight characters, A–Z / 2–7) and survives a reset; only a never-provisioned device still draws a random key per boot, RAM only. The boot log always has one line:
 
 ```text
 [WEB] device key ABCD2345
 ```
 
-If the key is lost, reset and read the line again, or open a session on the setup AP. The old no-JS provisioning page is gone and the SPA is the only page; a product build fails outright when `apps/iot-ui/dist` is missing (`IOT_WEB_REQUIRED`), while a bare `cargo check` and `web-sim` still compile without the SPA and answer `503` on page paths.
+If the key is lost, open the setup page on the access point to read or change it, or reset and read the serial line; the S3 panel's Server page shows the same key. The old no-JS provisioning page is gone and the SPA is the only page; a product build fails outright when `apps/iot-ui/dist` is missing (`IOT_WEB_REQUIRED`), while a bare `cargo check` and `web-sim` still compile without the SPA and answer `503` on page paths.
 
 A client that does not send `Accept-Encoding: gzip` gets `406` for static files: the default build carries gzip only, to save flash. Set `IOT_WEB_ENCODING=both` at build time to carry the raw copies as well, or `none` for uncompressed only; `build.rs` reads it as a build input.
 

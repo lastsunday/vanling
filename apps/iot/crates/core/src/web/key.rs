@@ -1,18 +1,22 @@
-//! A device key as the phone types it: five random bytes, eight base32 characters.
+//! A device key as the phone types it: eight base32 characters.
 
 use core::fmt;
 
 const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 
-/// The key is RAM only and rebuilt on every boot, so a leaked key dies with the power.
+/// Long enough to carry five random bytes, short enough to type off a panel.
+const TEXT_BYTES: usize = 8;
+
+/// The setup page may keep one in the credential record; without one the key is rebuilt from
+/// five RNG bytes on every boot.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct DeviceKey {
-    text: [u8; 8],
+    text: [u8; TEXT_BYTES],
 }
 
 impl DeviceKey {
     pub fn from_bytes(bytes: [u8; 5]) -> Self {
-        let mut text = [0u8; 8];
+        let mut text = [0u8; TEXT_BYTES];
         let mut buffer = 0u32;
         let mut bits = 0u32;
         let mut at = 0;
@@ -29,6 +33,32 @@ impl DeviceKey {
             text[at] = ALPHABET[((buffer << (5 - bits)) & 0x1f) as usize];
         }
         Self { text }
+    }
+
+    /// Eight characters from the alphabet; typed case is folded, anything else is refused.
+    pub fn from_text(text: &str) -> Option<Self> {
+        let text = text.as_bytes();
+        if text.len() != TEXT_BYTES {
+            return None;
+        }
+        let mut folded = [0u8; TEXT_BYTES];
+        for (slot, byte) in folded.iter_mut().zip(text) {
+            let byte = byte.to_ascii_uppercase();
+            if !ALPHABET.contains(&byte) {
+                return None;
+            }
+            *slot = byte;
+        }
+        Some(Self { text: folded })
+    }
+
+    /// A key read back from the record; zeros are "not set" rather than a key.
+    pub fn from_stored(bytes: [u8; TEXT_BYTES]) -> Option<Self> {
+        core::str::from_utf8(&bytes).ok().and_then(Self::from_text)
+    }
+
+    pub fn to_stored(self) -> [u8; TEXT_BYTES] {
+        self.text
     }
 
     /// A fixed key, for the host simulator and tests.
@@ -88,5 +118,28 @@ mod tests {
         assert!(!key.matches("AAAAAAAA"));
         assert!(!key.matches(""));
         assert!(!key.matches("AAAAAAA"));
+    }
+
+    #[test]
+    fn typed_text_folds_case_and_refuses_anything_off_the_alphabet() {
+        let key = DeviceKey::from_text("abcd2345").expect("lowercase folds");
+        assert_eq!(key.as_str(), "ABCD2345");
+        assert_eq!(DeviceKey::from_text(" ABCD2345"), None);
+        assert_eq!(DeviceKey::from_text("ABCD234"), None);
+        assert_eq!(DeviceKey::from_text("ABCD23456"), None);
+        assert_eq!(DeviceKey::from_text("ABCD2340"), None, "0 is not in base32");
+        assert_eq!(DeviceKey::from_text("ABCD23-5"), None);
+    }
+
+    #[test]
+    fn a_stored_key_round_trips_and_zeros_are_not_a_key() {
+        let key = DeviceKey::literal(b"WXYZ2345");
+        assert_eq!(DeviceKey::from_stored(key.to_stored()), Some(key));
+        assert_eq!(DeviceKey::from_stored([0; TEXT_BYTES]), None);
+        assert_eq!(
+            DeviceKey::from_stored([0xFF; TEXT_BYTES]),
+            None,
+            "erased flash is not a key either"
+        );
     }
 }

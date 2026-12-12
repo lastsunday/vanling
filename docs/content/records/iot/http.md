@@ -30,7 +30,7 @@ sort_by = "weight"
 
 `embassy-net` 打开 `dns` feature 后，建栈本身占一个 DNS socket，DHCP 再占一个，HTTP 每条通道一个 TCP 连接：`SOCKETS = 2 + HTTP_LANES`（4 路时 6）。此前只有 DHCP 时是 1。`SETUP_SOCKETS`（2 + 页面 TCP）不变，配网期间另建一个栈。
 
-每条通道的连接槽（`TcpClientState<1, 1024, 1024>`，约 2 KB）与 1536 B 响应缓冲在收到第一条命令时才 `Box::leak`：没有页面的板不会发 GET，四条通道一分钱不花（C6 的 64 KB 堆因此不参与）。四路全开后 S3 侧约 8 KB 连接槽 + 6 KB 缓冲。
+每条通道的连接槽（`TcpClientState<1, 1024, 1024>`，约 2 KB）与 1536 B 响应缓冲在收到第一条命令时才 `Box::leak`：没有页面的板不会发 GET，四条通道一分钱不花（C6 的 128 KB 堆因此不参与）。四路全开后 S3 侧约 8 KB 连接槽 + 6 KB 缓冲。
 
 `Inbox::publish` 满了会给最旧的一条让路并计数；`NetworkSystem` 与 `HttpSystem` 每帧读一次，变化时打 `[WIFI] the worker was behind …` / `[HTTP] …`。这是“队列静默丢命令”的唯一痕迹。
 
@@ -82,6 +82,6 @@ IOT_HTTP_URL=http://192.168.1.10:3000/ IOT_PORT=<s3> moon run iot:flash-s3
 
 S3 主栈：启动日志自报 `main stack 82456 B`，与 `nm` 一致（`_stack_end_cpu0 0x3fcd54f8`、`_stack_start_cpu0 0x3fce9710`）；下限 `ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM = 57,344`，余量 **25,112 B**；本次启动 `[DISPLAY] stack peak 20632 B of 82456 B`，core 1 峰值 `3136 B of 12288 B`。
 
-堆：S3 启动报 `[HEAP] 524288 B in PSRAM`；C6 报 `[HEAP] 65536 B in internal DRAM`。C6 没有页面、不发 GET，四条通道的连接槽与响应缓冲都没有分配。
+堆：S3 启动报 `[HEAP] 524288 B in PSRAM`；C6 报 `[HEAP] 131072 B in internal DRAM`。C6 没有页面、不发 GET，四条通道的连接槽与响应缓冲都没有分配。
 
 `[据称]` 真机发请求这一环仍未跑：台架没有人点屏。S3 已在线，进 `Network` 点 `TEST`，选候选或手输地址点 `GET`、点 `CHECK`，即可把 4 路并发、第 5 行等待、`STOP` 真取消与耗时从 host 测试补成实测。
