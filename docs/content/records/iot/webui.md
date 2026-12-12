@@ -107,6 +107,8 @@ iot-ui: setup entry 4,026 B gzip (budget 8,192 B)
 
 配网页从「index + CSS + 160 KB JS」变成「4,026 B 一个文档」，是 182,761 B 的 1/45；2 KB/s 的首屏从 90 s 降到 2 s，16 dBm 下 0.2 s。控制台那份是 178,735 B，只在 LAN 上取。全量 `@mantine/core/styles.css` 那一版是 `363,448 B -> gzip 40,023 B`、合计 `200,226 B`；按组件引后首屏少 24,626 B（gzip）。也就是 SPA 在 flash 里约 177 KiB；未压缩副本约 679 KB，所以默认不双份存放。
 
+`[实测]` 2026-12-12 两条入口都有启动测试：`moon run iot-ui:test`（vitest + jsdom，3 个文件 7 个用例）覆盖控制台入口登录门与五个标签、配网页入口的扫描列表，以及 `api` 的 401/503/`X-Device-Key`/畸形响应；`moon run iot-ui-e2e:e2e` 在 `vite preview` 上用 Chromium 跑同两条入口，2/2 通过且 `pageerror` 为空。`iot-ui:test` 随 `moon ci` 的 affected 任务执行；只改 `apps/iot-ui/**` 的合入也会命中 `iot-dev-release.yml` 的 filter 并发布 dev 固件。
+
 配网页自己的顺序是 `hello` → `POST /session` → `POST /api/v1/key`（把当前 key 存进 `creds`）→ `GET /scan`：列表在 AP 起来之前就扫好并发在 `Network::scan` 槽里，打开页面不再扫描。只有按钮才 `rescan`：页面先记下 `X-Scan-Generation`，发完命令每 600 ms 取 `GET /scan`（至多 25 次），代次**前进**才换列表——只看第一次 200 会拿到上一轮。一次扫描会把电台借走 0.65–1.0 s，所以轮询可能拿到网络层失败而不只是 `503`：页面把两种都当重试，用尽 25 轮才报「设备没有响应」。提交 join 后页面每秒读一次 `GET /state` 看 `link.setup` 与 `link.phase`：设备离开热点（请求失败或 `setup` 变假）就停，仍在热点且相位 `failed`、或 20 s 仍守着热点，就把「正在加入」清掉并提示口令。
 
 `/assets/*` 答 `Cache-Control: public, max-age=31536000, immutable`：名字带内容哈希，升级固件只会换 URL，浏览器不必回问。入口 `/`（以及回退到它的未知路径）仍答 `no-store`，`index.html` 每次都重新取，才不会让旧 HTML 指向已不存在的旧哈希。`[测试]` `web::asset` 断言 `/assets/` 是 `Immutable`、入口是 `NoStore`；`/favicon.ico` 答 `204`。

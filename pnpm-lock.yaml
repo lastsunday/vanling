@@ -201,6 +201,8 @@ importers:
 
   apps/iot-ui: {}
 
+  apps/iot-ui-e2e: {}
+
   apps/server-ui:
     dependencies:
       recharts:

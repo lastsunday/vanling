@@ -207,6 +207,8 @@ key 在配网页首次打开时就写进设备的 `creds`（也可以改成自�
 
 改页面时另开 `moon run iot-ui:dev`（Vite，`localhost:4201`，`/api` 代理到 `web-sim`）。`apps/iot-ui/dist` 是构建产物，由根 `.gitignore` 排除；固件构建前 `iot-ui:build` 会自动生成它。
 
+页面自己的测试：`moon run iot-ui:test`（vitest + jsdom，两条入口的启动）与 `moon run iot-ui-e2e:e2e`（Playwright，首次下载 Chromium，在 `vite preview` 上跑同一组启动）。
+
 无屏且没有保存过网络的板子（例如 C6）不会自己开配网热点，链路直接停在离线等待，所以页面打不开；给它编译期凭据（`IOT_WIFI_SSID` / `IOT_WIFI_PSK`），或先在带屏设备上配好网络。
 
 ## 固件构成

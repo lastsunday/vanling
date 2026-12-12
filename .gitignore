@@ -42,7 +42,7 @@ Thumbs.db
 .moon/cache
 .moon/workspace-data
 apps/extension/package-lock.json
-apps/server-ui-e2e/test-results
+apps/*-e2e/test-results
 
 vite.config.*.timestamp*
 vitest.config.*.timestamp*
@@ -68,7 +68,7 @@ application-dev.toml
 logs/
 /apps/server/data/
 /data/
-/apps/server-ui-e2e/playwright-report/
+/apps/*-e2e/playwright-report/
 /apps/server/api/test_data
 /apps/app/android/build/
 

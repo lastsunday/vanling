@@ -43,11 +43,19 @@ jobs:
           filters: |
             iot:
               - 'apps/iot/**'
+            iot-ui:
+              - 'apps/iot-ui/**'
+            workspace:
+              - 'package.json'
+              - 'pnpm-lock.yaml'
+              - 'pnpm-workspace.yaml'
 
       - id: gen
         if: |
           github.event_name == 'workflow_dispatch' ||
-          steps.filter.outputs.iot == 'true'
+          steps.filter.outputs.iot == 'true' ||
+          steps.filter.outputs.iot-ui == 'true' ||
+          steps.filter.outputs.workspace == 'true'
         run: |
           dev_version=$(bash scripts/version.sh apps/iot/Cargo.toml)
           echo "DEV_VERSION=$dev_version" >> "$GITHUB_ENV"

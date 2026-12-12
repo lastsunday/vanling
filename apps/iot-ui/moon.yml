@@ -15,6 +15,11 @@ tasks:
     args: ['run', 'typecheck']
     deps:
       - ~:ensure-deps
+  test:
+    command: 'pnpm'
+    args: ['run', 'test']
+    deps:
+      - ~:ensure-deps
   dev:
     command: 'pnpm'
     args: ['run', 'dev']

@@ -500,3 +500,6 @@ async function main() {
 }
 
 void main();
+
+// Marked a module so tests can import the entry.
+export {};

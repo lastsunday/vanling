@@ -3,8 +3,8 @@ title = "Device Page Implementation Record"
 weight = 67
 sort_by = "weight"
 [extra]
-source_file_hash = "16c33e7e331ec808fa53a352d4b5469ecf365d11"
-translated_at = "2026-12-12T10:11:27Z"
+source_file_hash = "46d11ab4e0872f332a5284694fb418d146d03933"
+translated_at = "2026-12-12T12:25:23Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -109,6 +109,8 @@ iot-ui: setup entry 4,026 B gzip (budget 8,192 B)
 ```
 
 The setup page went from "index + CSS + a 160 KB JS" to "4,026 B in one document", 1/45 of the console's 182,761 B; at 2 KB/s the first paint drops from 90 s to 2 s, and to 0.2 s at 16 dBm. The console's copy is 178,735 B and is only fetched on the LAN. The full `@mantine/core/styles.css` build was `363,448 B -> gzip 40,023 B`, `200,226 B` in total; per-component styles save 24,626 B gzipped on the first load. The SPA therefore costs about 177 KiB of flash; the raw copies are about 679 KB, which is why both are not stored by default.
+
+`[measured]` On 2026-12-12 both entries have startup tests: `moon run iot-ui:test` (vitest + jsdom, 3 files and 7 cases) covers the console entry's key gate and five tabs, the setup entry's scan list, and the `api` 401/503/`X-Device-Key`/malformed-response paths; `moon run iot-ui-e2e:e2e` repeats both entries in Chromium against `vite preview`, 2/2 passing with no `pageerror`. `iot-ui:test` runs as an affected task in `moon ci`; a merge touching only `apps/iot-ui/**` also hits the `iot-dev-release.yml` filter and publishes a dev firmware.
 
 The setup page's own order is `hello` -> `POST /session` -> `POST /api/v1/key` (keeping the current key in `creds`) -> `GET /scan`: the list is scanned before the AP comes up and parked in `Network::scan`, so opening the page no longer scans. Only the button rescans: the page records `X-Scan-Generation` first, then takes `GET /scan` every 600 ms (up to 25 times) and swaps the list only when the generation **advances** — the first 200 is the previous round. A scan borrows the radio for 0.65-1.0 s, so a poll can fail at the network layer, not only with `503`: the page retries both and reports "the device did not answer" only after all 25 rounds. After submitting a join it reads `GET /state` once a second for `link.setup` and `link.phase`: it stops as soon as the device leaves the access point (a failed request or `setup` turning false), and when the device is still hosting and the phase is `failed`, or 20 s pass, it drops the "joining" alert and points at the passphrase.
 

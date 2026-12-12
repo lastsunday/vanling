@@ -90,7 +90,7 @@ jobs:
           -k HOME
           -k ACTIONS_CACHE_URL
           -k ACTIONS_RUNTIME_TOKEN
-          --command moon run iot:check iot:lint iot:lint-smoke iot:smoke-host
+          --command moon run iot:check iot:lint iot:lint-smoke iot:smoke-host iot-ui:typecheck iot-ui:test
         env:
           MOON_OUTPUT_STYLE: buffer-only-failure
           MOON_LOG: error

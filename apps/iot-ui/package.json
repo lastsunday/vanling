@@ -6,6 +6,7 @@
     "dev": "vite",
     "build": "vite build && node scripts/gzip-dist.mjs && node scripts/check-dist.mjs",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit --project tsconfig.app.json"
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit --project tsconfig.app.json && tsc --noEmit --project tsconfig.spec.json"
   }
 }

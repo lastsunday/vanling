@@ -2,8 +2,8 @@
 title = "Firmware Installation"
 weight = 30
 [extra]
-source_file_hash = "3882c5c32a49a98661b61c4133dd52ff0ecbf46e"
-translated_at = "2026-12-12T03:12:10Z"
+source_file_hash = "35d53ecbd944dcf876a63725b7a84e94f0845292"
+translated_at = "2026-12-12T12:10:22Z"
 +++
 
 # Firmware Installation
@@ -235,6 +235,8 @@ A client that does not send `Accept-Encoding: gzip` gets `406` for static files:
 The same routes run without a board: `moon run iot:web-sim` serves `127.0.0.1:8099` with key `DEMO1234` by default (`IOT_WEB_KEY` overrides it), `IOT_WEB_SETUP=1` simulates the setup AP, and the scan list is synthetic. It reuses the firmware's `web::route` and `DeviceManager`, so pages, auth and actions can be exercised in a browser first.
 
 For page work, run `moon run iot-ui:dev` alongside it (Vite on `localhost:4201`, proxying `/api` to `web-sim`). `apps/iot-ui/dist` is a build artifact excluded by the root `.gitignore`; `iot-ui:build` generates it before a firmware build.
+
+The pages' own tests: `moon run iot-ui:test` (vitest + jsdom, both entries boot) and `moon run iot-ui-e2e:e2e` (Playwright, downloads Chromium on first run, repeats the boots against `vite preview`).
 
 A board with no screen and no saved network (the C6, for instance) does not open the setup access point by itself: the link parks offline, so the page cannot be reached. Give it build-time credentials (`IOT_WIFI_SSID` / `IOT_WIFI_PSK`) or provision it from a board with a screen first.
 

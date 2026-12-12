@@ -7,6 +7,9 @@
       "path": "./apps/iot-ui"
     },
     {
+      "path": "./apps/iot-ui-e2e"
+    },
+    {
       "path": "./apps/server-ui"
     },
     {
