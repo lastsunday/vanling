@@ -3,8 +3,8 @@ title = "Check tasks and caching record"
 weight = 80
 sort_by = "weight"
 [extra]
-source_file_hash = "05bbf60153d62383007fe9a38a5c2229d458b93d"
-translated_at = "2026-12-03T14:46:49Z"
+source_file_hash = "7d416e8ae82664810b4830874a152ed30af9799c"
+translated_at = "2026-12-12T10:59:15Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -50,5 +50,5 @@ In `iot-xtensa.sh`, `ESP_HAL_CONFIG_DATA_CACHE_SIZE` is S3-only, and exporting i
 ## Open, and the machine side
 
 - **Splitting `check-s3` into product/probe tasks**: the gain is unmeasured, and it would shake the anti-rot line "all five bins are compiled on every `check-s3`" (see the "Probes" section of the [directory index](@/records/iot/_index.en.md)).
-- **`smoke-host` has caching on** (15 s → 0.084 s replay): its output is a log, and a replay carries the `cached` marker; use `moon run --force` to actually run it.
+- **`smoke-host` has caching on** (15 s → 0.084 s replay): its output is a log, and a replay carries the `cached` marker; use `moon run --force` to actually run it. **A tap must not borrow a button**: `HostBoard` used its second button as the Speaker-page tap; once a click meant "turn the page on every page" (`a_button_click_turns_every_page_that_has_one`), the page could never see a tap; the board now carries a synthetic touch source (down → release through `TouchGestures`), the same path as the real panel.
 - Eight S3 subsets in parallel would need their own target directories (cargo locks one directory), which does not fit on disk — that is the machine-side reason the matrix cannot go faster.

@@ -1,6 +1,6 @@
 //! Host smoke for the app composition: boots [`iot_app::run`] on a fake board under the std
-//! backend and asserts the real intent → render pipeline paints a click target on the surface
-//! its source drives, with two surfaces and two buttons so multi-instance routing is exercised.
+//! backend and asserts the real intent → render pipeline, with two surfaces, two buttons and a
+//! touch panel so multi-instance routing is exercised from both a button and a finger.
 
 mod board;
 mod scenario;

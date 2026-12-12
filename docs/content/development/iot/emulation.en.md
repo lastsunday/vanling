@@ -2,15 +2,15 @@
 title = "Hardware-free Emulation and Regression Smoke"
 weight = 40
 [extra]
-source_file_hash = "9e83e7d3c3e611a0ec2a03e202428d585b28b910"
-translated_at = "2026-10-24T15:16:46Z"
+source_file_hash = "1f85951db1fe2a3d62055f7fffa4301eddc624b9"
+translated_at = "2026-12-12T10:58:56Z"
 +++
 
 # Hardware-free Emulation and Regression Smoke
 
 Hardware-free CI regression smoke testing works on two layers, prioritizing behavior coverage with optional silicon-layer smoke:
 
-- **Host harness** (mainline): iot-app runs on the host machine with the std backend; a fake `HostBoard` drives the real `run<B>` pipeline and asserts intent → state → render. C6 and S3 share the same logic, so behavior coverage and architecture consistency are validated here.
+- **Host harness** (mainline): iot-app runs on the host machine with the std backend; a fake `HostBoard` drives the real `run<B>` pipeline and asserts intent → state → render. `HostBoard` wires two synthetic screens, two buttons and a synthetic touch panel (down → release read as a tap by `TouchGestures`), so input follows the same path as the real panel. C6 and S3 share the same logic, so behavior coverage and architecture consistency are validated here.
 - **esp-emu silicon smoke** (optional enhancement, esp32c6 only): the real firmware image boots in the esp-emu emulator up to `[IOT] boot complete`. esp-emu does not support Xtensa, so S3 behavior relies on the host harness and the driver loop relies on real hardware.
 
 Real-device HIL (espflash flashing + on-device smoke) stays on the roadmap (P1) and is not a CI gate.

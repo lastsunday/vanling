@@ -168,7 +168,7 @@ pub(super) async fn scenario(bus: &'static IntentBus, network: &'static Network)
 
     go_to(bus, PageId::Speaker).await;
 
-    click(1).await;
+    tap();
 
     attempts = 0;
     while !phase_playing() && attempts < 100 {
@@ -205,7 +205,7 @@ pub(super) async fn scenario(bus: &'static IntentBus, network: &'static Network)
         "the panel's play count did not follow the worker's confirmation"
     );
 
-    click(1).await;
+    tap();
 
     attempts = 0;
     while PLAYBACK_DROPPED.load(Ordering::SeqCst) == 0 && attempts < 100 {

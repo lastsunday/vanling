@@ -1,5 +1,5 @@
-//! The fake board the smoke runs on: two surfaces, two buttons, and a recorder for
-//! everything the real pipeline paints.
+//! The fake board the smoke runs on: two surfaces, two buttons, one synthetic touch panel, and a
+//! recorder for everything the real pipeline paints.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicUsize, Ordering};
@@ -20,7 +20,10 @@ use iot_core::drivers::board::{
 use iot_core::drivers::camera::{
     CameraCounters, CameraTarget, FrameAdvance, FrameOwner, FrameSource, WindowGeometry,
 };
-use iot_core::drivers::input::{Button, PassThrough, PollEntry};
+use iot_core::drivers::input::{
+    Button, InputEvent, InputSource, MAX_TOUCH_POINTS, PassThrough, PollEntry, TOUCH_SCAN_MS,
+    TouchEvent, TouchPoint, TouchStatus,
+};
 use iot_core::drivers::motion::{
     MOTION_SCAN_MS, MotionCapabilities, MotionError, MotionEvents, MotionInput, MotionReading,
     MotionSample, MotionScale, MotionSource,
@@ -35,6 +38,8 @@ pub(super) static CAMERA_PAINTED: AtomicUsize = AtomicUsize::new(0);
 pub(super) static RELEASED: AtomicUsize = AtomicUsize::new(0);
 
 pub(super) static PRESSED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+/// Arms one synthetic finger; [`HostTouch`] turns it into a down/release pair.
+pub(super) static TAPPED: AtomicBool = AtomicBool::new(false);
 pub(super) static PAGES: Mutex<Vec<PageId>> = Mutex::new(Vec::new());
 
 pub(super) static GLOW_ALL: AtomicBool = AtomicBool::new(false);
@@ -175,6 +180,37 @@ struct HostButton(u8);
 impl Button for HostButton {
     fn is_pressed(&self) -> bool {
         PRESSED[self.0 as usize].load(Ordering::SeqCst)
+    }
+}
+
+/// One synthetic finger. The recognizer needs a down sample followed by a release, so a tap
+/// spans two scans rather than arriving as a finished gesture.
+struct HostTouch {
+    down: bool,
+}
+
+impl InputSource for HostTouch {
+    fn name(&self) -> &'static str {
+        "touch"
+    }
+
+    fn poll(&mut self, _now_ms: u64) -> Option<InputEvent> {
+        let status = if self.down {
+            self.down = false;
+            TouchStatus::Release
+        } else if TAPPED.swap(false, Ordering::SeqCst) {
+            self.down = true;
+            TouchStatus::Down
+        } else {
+            return None;
+        };
+        let points = [TouchPoint {
+            id: 0,
+            x: 160,
+            y: 120,
+            status,
+        }; MAX_TOUCH_POINTS];
+        Some(InputEvent::Touch(TouchEvent { points, len: 1 }))
     }
 }
 
@@ -398,7 +434,16 @@ impl HasSurface for HostBoard {
 
 impl HasInput for HostBoard {
     fn take_input(&mut self) -> Option<Vec<PollEntry>> {
-        self.input.take()
+        self.input.take().map(|mut entries| {
+            entries.push(PollEntry::new(
+                4,
+                DemandKey::INTERACTION,
+                Box::new(HostTouch { down: false }),
+                Box::new(PassThrough),
+                TOUCH_SCAN_MS,
+            ));
+            entries
+        })
     }
 }
 
@@ -444,6 +489,11 @@ pub(super) async fn click(button: usize) {
     PRESSED[button].store(true, Ordering::SeqCst);
     Timer::after(Duration::from_millis(120)).await;
     PRESSED[button].store(false, Ordering::SeqCst);
+}
+
+/// A finger on the glass; the panel turns the arm into the down/release pair a tap needs.
+pub(super) fn tap() {
+    TAPPED.store(true, Ordering::SeqCst);
 }
 
 pub(super) fn page_seen(page: PageId) -> bool {

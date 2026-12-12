@@ -47,5 +47,5 @@ sort_by = "weight"
 ## 未决与机器侧
 
 - **`check-s3` 拆产品／探针两条**：收益未量，且会动摇「五个 bin 每次 `check-s3` 都编一遍」这条防腐线（见[本目录首页](@/records/iot/_index.md)「探针」节）。
-- **`smoke-host` 开了缓存**（15 s → 0.084 s 重放）：产物是一段日志，重放带 `cached` 标记；要真跑用 `moon run --force`。
+- **`smoke-host` 开了缓存**（15 s → 0.084 s 重放）：产物是一段日志，重放带 `cached` 标记；要真跑用 `moon run --force`。**tap 不能借按钮**：`HostBoard` 曾用第二颗按钮冒充 Speaker 页的 tap；按钮改成「任何页面都翻页」（`a_button_click_turns_every_page_that_has_one`）后，页面永远收不到 tap；现在假板带合成触摸源（Down→Release 走 `TouchGestures`），与真机面板同一条路径。
 - 八套 S3 子集并行需要各自的 target 目录（cargo 对同一目录加锁），磁盘放不下——这是矩阵不能再快的机器侧原因。
