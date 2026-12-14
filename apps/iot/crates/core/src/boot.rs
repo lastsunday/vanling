@@ -3,7 +3,8 @@
 //!
 //! The chip layer stores the record in a register the reset does not clear; this module decides
 //! what that word means. A boot crashed when the previous boot panicked or this reset was a
-//! watchdog; a power cycle, manual reset or reflash starts the count at zero.
+//! watchdog; only a power cycle starts the count at zero. Resetting or reflashing over USB
+//! leaves the register as it was, so safe mode survives both.
 
 /// The mark that separates a record this product wrote from whatever a cold register holds.
 const MAGIC: u32 = 0x5642;

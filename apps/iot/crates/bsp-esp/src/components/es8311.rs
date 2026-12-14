@@ -128,7 +128,9 @@ const SDP_I2S: u8 = 0x00;
 /// DAC volume: 0x00 is −95.5 dB, 0xBF is 0 dB, 0xFF is +32 dB, in 0.5 dB steps. Sixty per
 /// cent is −20 dB per the esp_codec_dev convention (percent maps linearly onto dB from −50 at
 /// 0 to 0 at 100): unity drives the small power amp into clipping at full-scale tones.
-pub const DAC_VOLUME_60: u8 = 0x97;
+pub const DAC_VOLUME_60: u8 = DAC_VOLUME_MIN + 60;
+/// The bottom of the usable range: −50 dB, the quietest the board is asked to play.
+pub const DAC_VOLUME_MIN: u8 = 0x5B;
 
 const DAC_MUTE_FIELD: u8 = 0x60;
 const DAC_MUTED: u8 = 0x60;
@@ -249,6 +251,12 @@ pub trait StartableCodec: Mute {
 
     /// The board's words for why the part is not running, when it is not.
     fn fault(&self) -> Option<&'static str>;
+
+    /// Sets the output level in percent; a part with no level control keeps its own.
+    fn set_volume(&mut self, percent: u8) -> Result<(), &'static str> {
+        let _ = percent;
+        Ok(())
+    }
 }
 
 impl<D: I2c> StartableCodec for Es8311<D> {
@@ -296,6 +304,10 @@ impl<D: I2c> StartableCodec for Es8311<D> {
 
     fn fault(&self) -> Option<&'static str> {
         self.fault
+    }
+
+    fn set_volume(&mut self, percent: u8) -> Result<(), &'static str> {
+        Es8311::write_volume(self, percent).map_err(|_| "the codec stopped answering on I2C")
     }
 }
 
@@ -366,6 +378,16 @@ impl<D: I2c> Es8311<D> {
     /// Releases the DAC out of reset, at unity volume and unmuted.
     pub fn start(&mut self) -> Result<(), Es8311Error<D::Error>> {
         Ok(register_seq::run(&mut self.i2c, self.addr, &[START])?)
+    }
+
+    /// Sets the DAC level as a percentage of the codec's usable range.
+    pub fn write_volume(&mut self, percent: u8) -> Result<(), Es8311Error<D::Error>> {
+        let level = DAC_VOLUME_MIN.saturating_add(percent.min(100));
+        Ok(register_seq::run(
+            &mut self.i2c,
+            self.addr,
+            &[&[write(REG_DAC_VOLUME, level)]],
+        )?)
     }
 
     /// Latches the DAC output quiet, or audible again.
@@ -530,6 +552,35 @@ mod tests {
             "the DAC port was left at a word width that swallows the host's 16-bit frames"
         );
         assert_eq!(port & SDP_RUN_MASK, 0x00, "the DAC port was left in reset");
+    }
+
+    #[test]
+    fn a_volume_percentage_slides_inside_the_usable_range() {
+        let mut codec = settle();
+        codec.write_volume(0).expect("volume");
+        assert_eq!(
+            codec.i2c.writes_of(REG_DAC_VOLUME).last().copied(),
+            Some(DAC_VOLUME_MIN)
+        );
+        codec.write_volume(60).expect("volume");
+        assert_eq!(
+            codec.i2c.writes_of(REG_DAC_VOLUME).last().copied(),
+            Some(DAC_VOLUME_60)
+        );
+        codec.write_volume(100).expect("volume");
+        // Percent maps onto −50 dB … 0 dB, so full scale is the codec's unity step and nothing
+        // above it: the small power amp clips at unity, which is why the default is 60 and not
+        // 100, but a slider at the top must still be able to ask for it.
+        assert_eq!(
+            codec.i2c.writes_of(REG_DAC_VOLUME).last().copied(),
+            Some(0xBF)
+        );
+        codec.write_volume(200).expect("volume");
+        assert_eq!(
+            codec.i2c.writes_of(REG_DAC_VOLUME).last().copied(),
+            Some(0xBF),
+            "anything past 100% has to clamp at unity, not step into the +32 dB region"
+        );
     }
 
     #[test]

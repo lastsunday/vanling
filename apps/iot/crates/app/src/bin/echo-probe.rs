@@ -38,7 +38,7 @@ async fn main(spawner: Spawner) -> ! {
     iot_chip_esp::init_logging();
     log::info!("[ECHO] room probe: speaker and microphone together, no panel or motion");
 
-    let (mut board, timer, tick, feed, panel) = match Board::new(peripherals) {
+    let (mut board, timer, feed, panel) = match Board::new(peripherals) {
         Ok(startup) => startup,
         Err(error) => {
             log::error!("[ECHO] bring-up failed, resetting: {error:?}");
@@ -46,7 +46,7 @@ async fn main(spawner: Spawner) -> ! {
         }
     };
 
-    iot_chip_esp::start_rtos(timer.timer0, tick);
+    iot_chip_esp::start_rtos(timer.timer0);
     // Inline, on the coordinator's core: this probe is about the room, not about where the
     // panel's transfer runs.
     if let Some(panel) = panel {

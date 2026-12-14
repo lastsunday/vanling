@@ -1,7 +1,6 @@
 use esp_hal::Blocking;
 use esp_hal::gpio::interconnect::PeripheralOutput;
-use esp_hal::rmt::TxChannelCreator;
-use esp_hal::time::Rate;
+use esp_hal::rmt::TxChannel;
 use esp_hal_smartled::{RmtSmartLeds, WS2812_TIMING, color_order};
 use iot_core::drivers::surface::RgbLight;
 use iot_core::light::Rgb;
@@ -20,17 +19,15 @@ pub struct Ws2812RgbLed<'d, const BUFFER_SIZE: usize> {
 }
 
 impl<'d, const BUFFER_SIZE: usize> Ws2812RgbLed<'d, BUFFER_SIZE> {
-    pub fn new<Ch, P>(
-        channel: Ch,
+    pub fn new<P>(
+        channel: TxChannel<'d, Blocking>,
         pin: P,
         led_count: usize,
     ) -> Result<Self, esp_hal_smartled::Error>
     where
-        Ch: TxChannelCreator<'d, Blocking>,
         P: PeripheralOutput<'d>,
     {
-        let clock = Rate::from_hz(RMT_FREQ_HZ);
-        let driver = RmtSmartLeds::new_with_memsize(WS2812_TIMING, channel, pin, 2, clock)?;
+        let driver = RmtSmartLeds::new(WS2812_TIMING, channel, pin)?;
         Ok(Self {
             driver,
             led_count,

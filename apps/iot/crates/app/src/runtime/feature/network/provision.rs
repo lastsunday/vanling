@@ -18,7 +18,7 @@ use iot_core::provision::{ADDRESS, BASE_URL, CAPTIVE_API};
 use super::LinkWatch;
 use super::web::serve as serve_page;
 
-pub(super) use super::web::{PAGE_SOCKETS, PAGE_TX_BYTES, PageRead};
+pub(super) use super::web::{PAGE_RX_BYTES, PAGE_SOCKETS, PAGE_TX_BYTES, PageRead};
 
 const DNS_PORT: u16 = 53;
 
@@ -46,11 +46,19 @@ where
         "[WIFI] setup mode: an access point, a lease for whoever joins it, and the page at \
          {BASE_URL}"
     );
+    let mut buffers = super::web::PageBuffers::<PAGE_SOCKETS, PAGE_RX_BYTES, PAGE_TX_BYTES>::new();
     match join4(
         runner.run(),
         leases(stack),
         names(stack),
-        serve_page::<PAGE_SOCKETS, PAGE_TX_BYTES>(stack, mac, watch, Some(page_read), true),
+        serve_page::<PAGE_SOCKETS, PAGE_RX_BYTES, PAGE_TX_BYTES>(
+            &mut buffers,
+            stack,
+            mac,
+            watch,
+            Some(page_read),
+            true,
+        ),
     )
     .await {}
 }

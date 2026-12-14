@@ -113,3 +113,56 @@ pub(super) fn remark_and_publish<R: FlashRegion>(
         None => scan.remark(marks),
     }
 }
+
+/// The CA the record holds, made and written once when this part has none. A board with no
+/// store keeps the CA for this boot only.
+#[cfg(feature = "tls")]
+pub(super) fn ensure_ca<R: FlashRegion>(
+    saved: Option<&mut Store<R>>,
+) -> Option<iot_core::web::cert::Ca> {
+    let store = saved?;
+    if let Some(scalar) = store.ca().copied()
+        && let Some(ca) = iot_core::web::cert::Ca::from_scalar(&scalar, *store.names())
+    {
+        return Some(ca);
+    }
+    let (ca, scalar) = iot_core::web::cert::Ca::generate(super::tls::entropy, *store.names())?;
+    match store.set_ca(Some(scalar)) {
+        Ok(_) => {
+            log::info!("[TLS] this part has a new certificate authority; install its anchor once")
+        }
+        Err(error) => log::warn!(
+            "[TLS] the part would not keep the CA ({error:?}); the anchor changes next boot"
+        ),
+    }
+    Some(ca)
+}
+
+/// Rebuilds the CA with the names the page just named.
+#[cfg(feature = "tls")]
+pub(super) fn set_cert_names<R: FlashRegion>(
+    saved: Option<&mut Store<R>>,
+    names: iot_core::drivers::credentials::CertNames,
+) -> Option<iot_core::web::cert::Ca> {
+    let store = saved?;
+    match store.set_names(names) {
+        Ok(true) => log::info!("[TLS] the leaf will carry the names this page named"),
+        Ok(false) => {}
+        Err(error) => log::warn!("[TLS] the part would not keep the certificate names ({error:?})"),
+    }
+    iot_core::web::cert::Ca::from_scalar(store.ca()?, names)
+}
+
+/// Replaces the CA: the old anchor stops matching, and every browser installs the new one.
+#[cfg(feature = "tls")]
+pub(super) fn regenerate_ca<R: FlashRegion>(
+    saved: Option<&mut Store<R>>,
+) -> Option<iot_core::web::cert::Ca> {
+    let store = saved?;
+    let (ca, scalar) = iot_core::web::cert::Ca::generate(super::tls::entropy, *store.names())?;
+    match store.set_ca(Some(scalar)) {
+        Ok(_) => log::info!("[TLS] the page replaced the certificate authority"),
+        Err(error) => log::warn!("[TLS] the part would not keep the new CA ({error:?})"),
+    }
+    Some(ca)
+}

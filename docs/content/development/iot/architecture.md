@@ -52,7 +52,7 @@ weight = 10
 - **命名约定**：板层用板名、应用层用产品名，不重复
 - **纯逻辑但只有 bsp 内部用的模块留在 bsp**：`hardware.rs`（启动清单）不认板也不认芯片，宿主机可测。声音目录（哪个 `Sound` 是哪个 `.mid`、以及它怎么变成一帧）在 `iot-app`：板子的 `Speaker::play` 收的是 `Box<dyn SampleSource>`，帧而不是名字。字模、排版与布局在 `iot-core::ui`；页面壳、视图层与网络词在 `iot-app`。`core` 里留下 `geometry`/`light`（含 RGB565 打包与反色），因为页面与 `intent` 两边都要读；键盘属于 Network 页，术语在 `app::shared::intent`、几何在 `app::services::network::shape`
 - **main 入口**：产品二进制入口（`bin/*-probe.rs` 是各自的探针入口）；芯片 init、堆、执行器与 `Wiring` 都在 `main.rs`，芯片族分支留在 `start_executors`。产品与面板 bench 共用这条启动路径，`panel-bench` feature 只决定最后调 `lib::run` 还是 `bench::run`
-- **iot-tool 在这条链之外**：唯一不属于设备的 crate，读写本仓的源文件（目前只有 `midi`，生成声音目录的 `.mid`）。**零依赖**——固件一改不该把生成固件资产的那个东西改坏。裸金属的 `--workspace` 只剩 `lefthook.yml` 里那一条，已 `--exclude iot-tool`；`moon` 各任务都显式带 `-p`，本来就不碰它。入口是 `moon run iot:test-tool` 与 `moon run iot:gen-midi-assets`
+- **iot-tool 在这条链之外**：唯一不属于设备的 crate，生成固件资产（`font`、`midi`、`pinyin`），也替宿主编排板子（`flash`、`reset`、`log`）与镜像查询（`elf stack|symbol|addr|disasm`），只调 `espflash`、`nm` 和 `scripts/iot-xtensa.sh --image` 里的工具链。**零依赖**——固件一改不该把生成固件资产、烧板子的那个东西改坏。裸金属的 `--workspace` 只剩 `lefthook.yml` 里那一条，已 `--exclude iot-tool`；`moon` 各任务都显式带 `-p`，本来就不碰它。入口是 `moon run iot:tool -- <命令>`、`iot:test-tool` 与 `iot:gen-midi-assets`
 
 ### 状态词汇：四道问题，各归一处
 
@@ -561,7 +561,7 @@ audio 的 codec 那一半仍未接。`Off` 在消费端已接（`set_collecting`
 1. `bsp-esp/` 增板模块（Board + HasXxx traits）+ feature 门控；选框上的芯片先在 `components/` 建实际元件（已有则直接复用，并为新元件声明独立 feature），板 feature 聚合元件清单，板模块内装配
 2. 板模块导出该板的 `SETUP_HOST`（芯片内存不同再加 `HEAP_BYTES`）；`app/src/main.rs` 按芯片分支读取，feed 落点已按芯片分好
 3. app feature 透传 `iot-bsp-esp/<board>`
-4. `reusable-iot-build.yml` 的 `platforms` 默认 JSON 与 `iot-dev-release.yml` 的 `platforms` 输入里加该板（xtensa 板需标 `use-xtensa-toolchain: true`，经 `build-s3` 任务构建：CI/发布用 espup 原生 `esp` 1.98.1.0 工具链，macOS Intel 本地用同版本 Docker 镜像）
+4. `reusable-iot-build.yml` 的 `platforms` 默认 JSON 与 `iot-dev-release.yml` 的 `platforms` 输入里加该板（xtensa 板需标 `use-xtensa-toolchain: true`，经 `build-s3` 任务构建：CI/发布用 espup 原生 `esp` 1.100.0.0 工具链，macOS Intel 本地用同版本 Docker 镜像）
 5. 验证：`cargo build -p iot-app --bin vanling --target riscv32imac-unknown-none-elf --no-default-features --features <board>`
 
 ## 新增芯片家族

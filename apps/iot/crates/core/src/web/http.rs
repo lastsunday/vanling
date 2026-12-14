@@ -163,6 +163,7 @@ pub enum Status {
     Accepted,
     NoContent,
     Redirect,
+    MovedPermanently,
     BadRequest,
     Unauthorized,
     Forbidden,
@@ -178,6 +179,7 @@ impl Status {
             Self::Accepted => "202 Accepted",
             Self::NoContent => "204 No Content",
             Self::Redirect => "302 Found",
+            Self::MovedPermanently => "301 Moved Permanently",
             Self::BadRequest => "400 Bad Request",
             Self::Unauthorized => "401 Unauthorized",
             Self::Forbidden => "403 Forbidden",
@@ -224,7 +226,7 @@ impl Body<'_> {
 #[derive(Debug)]
 pub struct Response<'a> {
     pub status: Status,
-    pub location: Option<&'static str>,
+    pub location: Option<&'a str>,
     pub content_type: &'static str,
     pub content_length: usize,
     /// `None` keeps the header off, so an unrelated answer cannot pass for a scan snapshot.
@@ -267,6 +269,11 @@ impl<'a> Response<'a> {
 
     pub fn asset_bytes(content_type: &'static str, body: &'static [u8]) -> Self {
         Self::new(Status::Ok, content_type, Body::Static(body))
+    }
+
+    /// A body built at request time; it lives as long as the caller's copy.
+    pub fn bytes(content_type: &'static str, body: &'a [u8]) -> Self {
+        Self::new(Status::Ok, content_type, Body::Bytes(body))
     }
 
     pub fn no_content() -> Self {

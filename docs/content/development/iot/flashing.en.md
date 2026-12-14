@@ -2,8 +2,8 @@
 title = "Firmware Installation"
 weight = 30
 [extra]
-source_file_hash = "35d53ecbd944dcf876a63725b7a84e94f0845292"
-translated_at = "2026-12-12T12:10:22Z"
+source_file_hash = "86cd0a2317b9b0180134213cae571af285a997dd"
+translated_at = "2026-12-14T04:24:27Z"
 +++
 
 # Firmware Installation
@@ -63,7 +63,7 @@ moon run iot:image-c6        # esp32c6-devkitc-1 only
 moon run iot:image-s3        # lckfb-szpi-esp32s3 only
 ```
 
-> s3 builds dispatch via `scripts/iot-xtensa.sh`: a fully installed espup `esp` 1.98.1.0 toolchain (CI/release) compiles natively; otherwise the local `vanling/xtensa:esp32s3_1.98.1.0` image is used, built once by `moon run iot:xtensa-image` (10–20 min, then reused). Both use the same toolchain version, so artifacts are byte-identical. Intel Macs have no `x86_64-apple-darwin` asset at 1.98.1.0, so `espup install` can only 404 there; the devShell skips it.
+> s3 builds dispatch via `scripts/iot-xtensa.sh`: a fully installed espup `esp` 1.100.0.0 toolchain (CI/release) compiles natively; otherwise the local `vanling/xtensa:esp32s3_1.100.0.0` image is used, built once by `moon run iot:xtensa-image` (10–20 min, then reused). Both use the same toolchain version, so artifacts are byte-identical. Intel Macs have no `x86_64-apple-darwin` asset at 1.100.0.0, so `espup install` can only 404 there; the devShell skips it.
 >
 > 1.99.0.0 does not work yet: `check` passes, but linking fails in `__pre_init` with `dangerous relocation: l32r` (reproduced with GCC 15.2 and 16.2); esp-hal 1.2.2 / xtensa-lx-rt 0.23.0 have not caught up with that codegen change.
 
@@ -176,6 +176,24 @@ espflash monitor   # press enter in console to restart
 > terminal, so the log file holds nothing but espflash's own few lines. When the old recipe
 > yields a ten-line file, suspect this before suspecting the board.
 
+> `[measured, 2026-12-14]` Both recipes now live in `iot-tool`: it owns the port, resets, and
+> stops at whichever comes first — `--until <text>` (case-insensitive; not seeing it fails the
+> command), `--idle <n>` (5 s by default) without output, or `--secs` as the hard cap. Catching
+> one crash therefore costs 2 s instead of the full 20: `moon run iot:tool -- log s3 --until
+> panic`; a boot log uses `--until "boot page"`. `--grep <text>` narrows the console to matching
+> lines (the `--until` line still shows) while the file keeps everything, so there is no second
+> pass over the log with `grep`. So there is no `cat` holding the port, no
+> `espflash reset` left hanging and no reset falling into the downloader. It picks the board's
+> reset (watchdog on the S3, DTR on the C6). For **live traffic plus logs** still use `cat`;
+> the reason is the next note.
+
+> `[measured, 2026-12-13]` **To watch the log while traffic runs, do not use `espflash
+> monitor`**: after `Using flash stub` it sometimes parks the application there (not another
+> serial line, and the network entirely down), so "this board loses 100% of its packets" is
+> really the chip not running. Read the same console directly with `cat
+> /dev/cu.usbmodem1442301 > /tmp/live.log`; it does not touch the chip, and logs and network
+> arrive at the same time.
+
 `[measured]` **The C6 is the other way round**: it does **not** want `-a watchdog-reset` — a
 plain DTR reset boots it, and the ROM prints `rst:0x15 (USB_UART_HPSYS),boot:0x1c
 (SPI_FAST_FLASH_BOOT)`. espflash refuses the option outright (`The esp32c6 does not support
@@ -186,7 +204,7 @@ image and then fail on its last step.
 
 S3 builds go through `scripts/iot-xtensa.sh`: it tries the machine's esp toolchain first and falls back to a container when that one is incomplete. The local toolchain usually *is* incomplete — `~/.espressif` has `xtensa-esp-elf`'s gcc but neither `bin/cargo` nor `lib/rustlib/src/rust/library`, so `has_native_esp` says no — which means **building depends on the Docker daemon being up.**
 
-> `[measured]` When the daemon is down the message is `docker: request returned 500 Internal Server Error ... /docker.sock/_ping` with exit code 125, and **not** any compile error. `open -a Docker` does not start it from a shell with no GUI session; run `/Applications/Docker.app/Contents/MacOS/Docker` directly and wait for `com.docker.backend`.
+> `[measured]` When the daemon is down the message is `docker: request returned 500 Internal Server Error ... /docker.sock/_ping` with exit code 125, and **not** any compile error. `open -a Docker` often does not start it from such a shell (no process appears at all); `docker desktop start` is the reliable route, and when `open` does work, wait for `com.docker.backend`.
 >
 > The dangerous part is that **the stale binary survives a failed build**, so `espflash flash` cheerfully writes the previous image to the board. Filtering the output through `grep '^error'` hides that completely, which cost three rounds of measuring nothing. **Before every flash, confirm the artefact is new with `strings <elf> | grep <a log literal only the new code emits>`** — never trust the exit code alone.
 

@@ -135,6 +135,7 @@ fn serve(
         scan_generation: 1,
         heap_free: 64 * 1024,
         heap_total: 64 * 1024,
+        cert: None,
     };
     let mut scratch = [0u8; SCRATCH_BYTES];
     let action = route(&request, &mut scratch, &context);

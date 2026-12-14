@@ -1,11 +1,10 @@
 use crate::hardware;
 use alloc::{boxed::Box, vec, vec::Vec};
-use esp_hal::peripherals::{FROM_CPU_INTR0, Peripherals, WIFI};
-use esp_hal::rmt::Rmt;
+use esp_hal::peripherals::{Peripherals, WIFI};
+use esp_hal::rmt::{Rmt, RmtConfig, TxConfig};
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal_smartled::buffer_size;
-use esp_storage::FlashStorage;
 
 use crate::components::credentials::CredentialStore;
 use iot_core::drivers::board::{Board as BoardTrait, HasWifi};
@@ -20,6 +19,11 @@ pub use crate::components::button::PullButton;
 pub use crate::components::ws2812::{RMT_FREQ_HZ, Ws2812RgbLed};
 
 const LEDS: usize = 1;
+
+// The driver is borrowed for the channel's whole life, and the `Board` outlives `new`.
+static RMT_HANDLE: esp_hal::__macro_implementation::static_cell::StaticCell<
+    Rmt<'static, esp_hal::Blocking>,
+> = esp_hal::__macro_implementation::static_cell::StaticCell::new();
 
 pub const SETUP_HOST: SetupHost = SetupHost::AccessPoint;
 
@@ -37,7 +41,6 @@ pub struct Board<'d> {
 pub type Startup<'a> = (
     Board<'a>,
     TimerGroup<'static, esp_hal::peripherals::TIMG0<'static>>,
-    FROM_CPU_INTR0<'static>,
 );
 
 impl Board<'static> {
@@ -46,20 +49,28 @@ impl Board<'static> {
         #[allow(non_snake_case)]
         let Peripherals {
             RMT,
+            RMT_CH0,
             GPIO8,
             GPIO9,
             TIMG0,
-            FROM_CPU_INTR0,
             WIFI,
             FLASH,
             ..
         } = peripherals;
 
-        let credentials =
-            crate::components::credentials::load(FlashStorage::new(FLASH)).map(Box::new);
+        let credentials = crate::components::credentials::load(FLASH).map(Box::new);
 
-        let rmt = Rmt::new(RMT, Rate::from_hz(RMT_FREQ_HZ)).expect("failed to initialize RMT");
-        let mut light = Ws2812RgbLed::new(rmt.channel0, GPIO8, LEDS)?;
+        let rmt = RMT_HANDLE.init(
+            Rmt::new(
+                RMT,
+                RmtConfig::default().with_frequency(Rate::from_hz(RMT_FREQ_HZ)),
+            )
+            .expect("failed to initialize RMT"),
+        );
+        let channel = rmt
+            .tx_channel(RMT_CH0, TxConfig::default())
+            .expect("failed to claim RMT channel 0");
+        let mut light = Ws2812RgbLed::new(channel, GPIO8, LEDS)?;
         let mut button = PullButton::new(GPIO9);
         let timg0 = TimerGroup::new(TIMG0);
 
@@ -74,7 +85,6 @@ impl Board<'static> {
                 credentials,
             },
             timg0,
-            FROM_CPU_INTR0,
         ))
     }
 

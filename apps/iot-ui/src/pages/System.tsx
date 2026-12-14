@@ -1,8 +1,19 @@
-import { Badge, Button, Card, Group, Stack, Text } from '@mantine/core';
+import { useEffect, useState } from 'react';
+import {
+  Anchor,
+  Badge,
+  Button,
+  Card,
+  Group,
+  Modal,
+  Stack,
+  Text,
+  TextInput,
+} from '@mantine/core';
 import { useTranslation } from 'react-i18next';
-import { getDeviceKey, setDeviceKey } from '../api';
+import { fetchCert, getDeviceKey, setDeviceKey } from '../api';
 import { LanguageSwitch } from '../components/LanguageSwitch';
-import type { DeviceState, Hello } from '../schemas';
+import type { Action, Cert, DeviceState, Hello } from '../schemas';
 const endpoints = [
   ['GET', '/api/v1/hello'],
   ['POST', '/api/v1/session'],
@@ -11,9 +22,35 @@ const endpoints = [
   ['POST', '/api/v1/action'],
 ];
 
-export function System({ info, state }: { info: Hello; state: DeviceState | null }) {
+export function System({
+  info,
+  state,
+  send,
+}: {
+  info: Hello;
+  state: DeviceState | null;
+  send: (action: Action) => Promise<void>;
+}) {
   const { t } = useTranslation();
   const key = getDeviceKey();
+  const [cert, setCert] = useState<Cert | null>(null);
+  const [names, setNames] = useState('');
+  const [regenerate, setRegenerate] = useState(false);
+
+  const load = () =>
+    fetchCert()
+      .then((next) => {
+        setCert(next);
+        setNames(next.names.join(', '));
+      })
+      .catch(() => setCert(null));
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  // The page's verbs reach the link over the state stream; the record is written there.
+  const refreshSoon = () => window.setTimeout(() => void load(), 1_200);
 
   return (
     <Stack gap="md">
@@ -69,6 +106,86 @@ export function System({ info, state }: { info: Hello; state: DeviceState | null
           ) : null}
         </Stack>
       </Card>
+
+      <Card withBorder padding="md" radius="md">
+        <Text size="xs" c="dimmed" tt="uppercase" mb="xs">
+          {t('system.cert')}
+        </Text>
+        <Text size="xs" c="dimmed" mb="sm">
+          {t('system.certHint')}
+        </Text>
+        {cert ? (
+          <>
+            <Text size="xs" c="dimmed">
+              {t('system.fingerprint')}
+            </Text>
+            <Text size="xs" className="mono" style={{ wordBreak: 'break-all' }}>
+              {cert.fingerprint}
+            </Text>
+            <Anchor
+              size="xs"
+              href={`http://${window.location.hostname}/ca.der`}
+              download="vanling-ca.der"
+              mt="xs"
+            >
+              {t('system.anchor')}
+            </Anchor>
+            <TextInput
+              mt="sm"
+              label={t('system.certNames')}
+              description={t('system.certNamesHint')}
+              value={names}
+              onChange={(event) => setNames(event.currentTarget.value)}
+            />
+            <Group mt="sm" gap="xs">
+              <Button
+                size="xs"
+                variant="light"
+                onClick={async () => {
+                  await send({ op: 'cert', action: 'names', names });
+                  refreshSoon();
+                }}
+              >
+                {t('system.saveNames')}
+              </Button>
+              <Button
+                size="xs"
+                variant="light"
+                color="red"
+                onClick={() => setRegenerate(true)}
+              >
+                {t('system.regenerate')}
+              </Button>
+            </Group>
+          </>
+        ) : (
+          <Text size="sm">{t('common.none')}</Text>
+        )}
+      </Card>
+
+      <Modal
+        opened={regenerate}
+        onClose={() => setRegenerate(false)}
+        title={t('system.regenerate')}
+        centered
+      >
+        <Text size="sm">{t('system.regenerateHint')}</Text>
+        <Group justify="flex-end" mt="md">
+          <Button variant="default" onClick={() => setRegenerate(false)}>
+            {t('common.cancel')}
+          </Button>
+          <Button
+            color="red"
+            onClick={async () => {
+              await send({ op: 'cert', action: 'regenerate' });
+              setRegenerate(false);
+              refreshSoon();
+            }}
+          >
+            {t('common.confirm')}
+          </Button>
+        </Group>
+      </Modal>
 
       <Card withBorder padding="md" radius="md">
         <Text size="xs" c="dimmed" tt="uppercase" mb="xs">

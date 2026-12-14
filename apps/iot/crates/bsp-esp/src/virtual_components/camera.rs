@@ -3,10 +3,10 @@
 
 use esp_hal::dma::aligned::{DmaAlignedMut, DmaAlignedRef};
 use esp_hal::dma::{
-    BurstConfig, DmaBufError, DmaDescriptor, DmaError, DmaRxBuffer, InternalBurstConfig, Owner,
-    Preparation,
+    BurstSize, DmaBufError, DmaDescriptor, DmaError, DmaRxBuffer, Owner, Preparation,
 };
 use esp_hal::dma_descriptors_chunk_size;
+use esp_hal::gpio::{Output, OutputSignal};
 use esp_hal::lcd_cam::cam::{self, Camera, CameraTransfer, EofMode, VhdeMode};
 use esp_hal::time::Rate;
 use iot_core::drivers::camera::{CameraCounters, FrameAdvance, FrameSource, WindowGeometry};
@@ -290,9 +290,9 @@ unsafe impl DmaRxBuffer for FrameRing {
         Preparation {
             start: self.descriptors.as_mut_ptr(),
             accesses_psram: false,
-            // Burst on, 32 bytes; the HAL picks internal vs external by `accesses_psram`. Not
-            // the 64 the peripheral also takes: at 64 frames arrive complete but scrambled inside.
-            burst_transfer: BurstConfig::from(InternalBurstConfig::Enabled),
+            // 32-byte burst and alignment; the HAL picks internal vs external by `accesses_psram`.
+            // Not the 64 the peripheral also takes: at 64 frames arrive complete but scrambled inside.
+            burst_align: Some(BurstSize::Size32),
             check_owner: None,
             auto_write_back: true,
         }
@@ -329,12 +329,53 @@ pub fn report_peripheral_config(label: &str) {
     );
 }
 
+/// The sensor's master clock, routed from LCD_CAM only while frames are wanted.
+///
+/// A 24 MHz square wave on a GPIO is a comb of harmonics that reaches every 2.4 GHz channel.
+/// Left running it cost the station link a fifth of its packets and most of its latency.
+/// `@/records/iot/camera.md`.
+pub struct MasterClock {
+    pin: Output<'static>,
+    running: bool,
+}
+
+impl MasterClock {
+    /// Takes the clock pin, already an output held low and unrouted.
+    pub const fn new(pin: Output<'static>) -> Self {
+        Self {
+            pin,
+            running: false,
+        }
+    }
+
+    pub fn start(&mut self) {
+        if self.running {
+            return;
+        }
+        OutputSignal::CAM_CLK.connect_to(&self.pin);
+        self.running = true;
+        log::info!("[CAM] sensor clock routed");
+    }
+
+    pub fn stop(&mut self) {
+        if !self.running {
+            return;
+        }
+        // Disconnecting restores the GPIO output register, which holds the pin low.
+        OutputSignal::CAM_CLK.disconnect_from(&self.pin);
+        self.pin.set_low();
+        self.running = false;
+        log::info!("[CAM] sensor clock gated");
+    }
+}
+
 /// What one poll of the capture reports.
 pub struct Gc2145Capture<S> {
     // `None` once a re-arm failed: a transfer that does not take has no ring to put back, so a
     // failed repair reports no frames instead of panicking on the next poll.
     transfer: Option<Transfer>,
     parked: Option<(esp_hal::lcd_cam::cam::Camera<'static>, FrameRing)>,
+    clock: MasterClock,
     sensor: S,
     frames: u32,
     repeated: u32,
@@ -354,7 +395,7 @@ pub struct Gc2145Capture<S> {
 
 impl<S> Gc2145Capture<S> {
     /// Takes a transfer armed on a ring built by [`FrameRing::new`], and a sensor already up.
-    pub fn new(transfer: Transfer, sensor: S) -> Self {
+    pub fn new(transfer: Transfer, sensor: S, clock: MasterClock) -> Self {
         log::info!(
             "[CAM] {FRAME_WIDTH}x{FRAME_HEIGHT} RGB565, ring {RING_FRAMES} frames \
              ({RING_BYTES} B) over {DESCRIPTOR_COUNT} descriptors, {DESCRIPTORS_PER_FRAME} per \
@@ -363,6 +404,7 @@ impl<S> Gc2145Capture<S> {
         Self {
             transfer: Some(transfer),
             parked: None,
+            clock,
             sensor,
             frames: 0,
             repeated: 0,
@@ -383,10 +425,12 @@ impl<S> Gc2145Capture<S> {
     pub fn pending(
         start: Result<Transfer, (DmaError, Camera<'static>, FrameRing)>,
         sensor: S,
+        clock: MasterClock,
     ) -> Self {
         let mut capture = Self {
             transfer: None,
             parked: None,
+            clock,
             sensor,
             frames: 0,
             repeated: 0,
@@ -415,11 +459,12 @@ impl<S> Gc2145Capture<S> {
 
     /// A capture whose frame path could not be laid out: the page stays and names the reason,
     /// though no retry can bring the path back.
-    pub fn without_path(sensor: S) -> Self {
+    pub fn without_path(sensor: S, clock: MasterClock) -> Self {
         log::error!("[CAM] the frame ring could not be laid out, the Camera page stays up empty");
         Self {
             transfer: None,
             parked: None,
+            clock,
             sensor,
             frames: 0,
             repeated: 0,
@@ -451,6 +496,8 @@ impl<S> Gc2145Capture<S> {
     where
         S: SensorStart,
     {
+        // Before anything is armed or written: the part and its I2C sequence both need the clock.
+        self.clock.start();
         if self.ready && self.transfer.is_some() {
             self.fault = None;
             return;
@@ -626,20 +673,26 @@ impl<S: WindowReadable + SensorStart> FrameSource for Gc2145Capture<S> {
     }
 
     fn pause(&mut self) {
-        let Some(transfer) = self.transfer.take() else {
-            return;
-        };
-        // Keeps the ring: `FrameRing::new` cannot run twice (the descriptor list is a
-        // `ConstStaticCell`), so dropping it would leave `resume` no buffer to hand the chain.
-        let (camera, ring) = transfer.stop();
-        self.parked = Some((camera, ring));
-        self.advanced_at = None;
-        self.finished = 0;
-        self.latest = None;
-        self.rearm_pending = false;
+        // The DMA first, so the chain is not mid-frame when the clock leaves.
+        if let Some(transfer) = self.transfer.take() {
+            // Keeps the ring: `FrameRing::new` cannot run twice (the descriptor list is a
+            // `ConstStaticCell`), so dropping it would leave `resume` no buffer to hand the chain.
+            let (camera, ring) = transfer.stop();
+            self.parked = Some((camera, ring));
+            self.advanced_at = None;
+            self.finished = 0;
+            self.latest = None;
+            self.rearm_pending = false;
+        }
+        self.clock.stop();
+        // A part whose clock stopped resumes from wherever its sequencer froze, so the next
+        // bring-up writes the window again and the readout starts at a known boundary.
+        self.ready = false;
+        self.geometry = None;
     }
 
     fn resume(&mut self, _frame: &mut [u8]) {
+        self.clock.start();
         let Some((camera, ring)) = self.parked.take() else {
             return;
         };

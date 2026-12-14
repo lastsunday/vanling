@@ -5,7 +5,8 @@ members = [
   "crates/chip-esp",
   "crates/bsp-esp",
   "crates/app",
-  # Host-side: reads and writes this repository's source files, not the device.
+  # Host-side: builds this repository's assets and drives the boards; never linked into the
+  # firmware.
   "crates/tool",
 ]
 
@@ -13,46 +14,45 @@ members = [
 version = "0.1.0"
 edition = "2024"
 
-# The AEC cost is measured in this profile, so LTO and one codegen unit are part of the
+# The AEC cost is measured in this profile, so LTO and the codegen-unit count are part of the
 # measurement: `aec-probe` calls the filter across `iot-core` -> `iot-app`.
+#
+# Sixteen, not one: one miscompiles the camera bring-up's DMA `info` pointer.
+# `@/records/iot/camera.md` has the disassembly and the boot counts.
 [profile.release]
 lto = true
-codegen-units = 1
+codegen-units = 16
 
 [workspace.dependencies]
 critical-section = { version = "1.2.0", default-features = false }
 embedded-alloc = { version = "0.7.0", default-features = false, features = ["llff"] }
-embedded-graphics-core = { version = "0.4.1", default-features = false }
 embedded-hal = { version = "1.0.0", default-features = false }
 # `compat` only: the Wi-Fi driver's prebuilt C allocates through `malloc`. The app's own
 # allocator stays `embedded-alloc`.
-esp-alloc = { version = "0.11.0", default-features = false, features = ["compat"] }
+esp-alloc = { version = "0.12.0", default-features = false, features = ["compat"] }
 # `custom-halt` turns a panic into a reset; without it the core parks in an interrupt-free
 # loop. The halt itself is defined by the chip layer.
-esp-backtrace = { version = "0.20.0", features = [
+esp-backtrace = { version = "0.21.0", features = [
   "panic-handler",
   "println",
   "custom-halt",
 ] }
-esp-bootloader-esp-idf = "0.6.0"
-esp-hal = { version = "1.2.2", default-features = false, features = [
+esp-bootloader-esp-idf = { version = "0.7.0", features = ["unstable-hal"] }
+esp-hal = { version = "1.3.0", default-features = false, features = [
   "rt",
   "unstable",
 ] }
 esp-hal-smartled = "0.18.0"
-esp-println = { version = "0.18.0", default-features = false, features = [
+esp-println = { version = "0.19.0", default-features = false, features = [
   "log-04",
 ] }
-# Pinned exactly: the only release whose `esp-hal ~1.2.0` / `esp-rtos ^0.4.0` /
-# `esp-config ^0.8.0` requirements match this tree (1.0.0-beta.2 is yanked). The chip
-# feature comes from the board.
-esp-radio = { version = "=1.0.0-beta.1", default-features = false, features = [
+# Pinned exactly: rc.0 is the first release whose defaults match ESP-IDF and whose
+# `TX_RETRY` keeps a frame the driver cannot buffer. The chip feature comes from the board.
+esp-radio = { version = "=1.0.0-rc.0", default-features = false, features = [
   "unstable",
   "wifi",
 ] }
-esp-rtos = { version = "0.4.0", features = ["embassy"] }
-# The credential store's side of flash; the board adds the chip feature.
-esp-storage = "0.10.0"
+esp-rtos = { version = "0.5.0", features = ["embassy"] }
 embassy-executor = { version = "0.10.0", default-features = false }
 embassy-futures = "0.1.2"
 # `dhcpv4` turns "associated" into "has an address"; `tcp`/`udp` serve the setup portal and
@@ -61,6 +61,7 @@ embassy-futures = "0.1.2"
 embassy-net = { version = "0.9.1", default-features = false, features = [
   "dhcpv4",
   "dns",
+  "multicast",
   "tcp",
   "udp",
   "auto-icmp-echo-reply",
@@ -82,6 +83,29 @@ embassy-time = "0.5.1"
 # Plain HTTP only: `embedded-tls` stays off, and the TLS path's curve crates are dropped by
 # LTO when nothing calls them. `log` puts its diagnostics on the family's logger.
 reqwless = { version = "0.14.0", default-features = false, features = ["log"] }
+# `no_std` + alloc. The default crypto providers are C; `custom-provider` is what lets the
+# RustCrypto provider below take their place.
+rustls = { version = "0.23.49", default-features = false, features = [
+  "custom-provider",
+  "hashbrown",
+] }
+# The pure-Rust provider. Pre-release: see `docs/content/records/iot/https-ws.md`.
+rustls-rustcrypto = { version = "0.1.0-pre.0", default-features = false, features = [
+  "alloc",
+  "zeroize",
+] }
+# The WebSocket handshake's `Sec-WebSocket-Accept`; reuses `digest 0.11` already in the tree.
+sha1 = { version = "0.11.0", default-features = false }
+# The device's own CA and leaf are written and signed on the part. Both are already in the
+# tree through `rustls-rustcrypto`; naming them directly is what lets `iot-core` call them.
+p256 = { version = "0.14.0", default-features = false, features = [
+  "alloc",
+  "ecdsa",
+  "pkcs8",
+] }
+sha2 = { version = "0.11.0", default-features = false }
+# Only to name the custom backend's error type on the S3; already pulled in by the provider.
+getrandom = { version = "0.4", default-features = false }
 log = "0.4.34"
 libm = { version = "0.2.16", default-features = false }
 mipidsi = "0.10.0"
@@ -89,3 +113,8 @@ smart-leds = "0.4.0"
 iot-core = { path = "crates/core" }
 iot-chip-esp = { path = "crates/chip-esp", default-features = false }
 iot-bsp-esp = { path = "crates/bsp-esp", default-features = false }
+
+# The upstream esp-hal 1.3 update is on main (2026-12-11) but 0.19.0 is not released; the
+# crate version is still 0.18.0, so the patch shadows the crates.io copy.
+[patch.crates-io]
+esp-hal-smartled = { git = "https://github.com/esp-rs/esp-hal-community", rev = "0bac6e5b5410369d6bd63e7a270efdd834670db4" }

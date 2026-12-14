@@ -94,11 +94,7 @@ async fn main(spawner: Spawner) -> ! {
 
     #[allow(non_snake_case)]
     let esp_hal::peripherals::Peripherals {
-        TIMG0,
-        FROM_CPU_INTR0,
-        FROM_CPU_INTR1,
-        CPU_CTRL,
-        ..
+        TIMG0, CPU_CTRL, ..
     } = iot_chip_esp::chip_init();
     iot_chip_esp::init_logging();
     log::info!(
@@ -115,16 +111,11 @@ async fn main(spawner: Spawner) -> ! {
         _ => None,
     };
 
-    iot_chip_esp::start_rtos(TimerGroup::new(TIMG0).timer0, FROM_CPU_INTR0);
-    iot_chip_esp::start_second_core(
-        CPU_CTRL,
-        FROM_CPU_INTR1,
-        CORE1_STACK.init(Stack::new()),
-        |spawner| {
-            log::info!("[MC] second core closure running");
-            spawner.spawn(core1_echo().expect("a task of this shape fits its pool slot"));
-        },
-    );
+    iot_chip_esp::start_rtos(TimerGroup::new(TIMG0).timer0);
+    iot_chip_esp::start_second_core(CPU_CTRL, CORE1_STACK.init(Stack::new()), |spawner| {
+        log::info!("[MC] second core closure running");
+        spawner.spawn(core1_echo().expect("a task of this shape fits its pool slot"));
+    });
     log::info!("[MC] second core started");
     spawner.spawn(core0_echo(board).expect("a task of this shape fits its pool slot"));
     park().await

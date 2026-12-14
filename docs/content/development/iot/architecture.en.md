@@ -2,8 +2,8 @@
 title = "Architecture"
 weight = 10
 [extra]
-source_file_hash = "344252e8239aea755107c18f63a705eecf50ef94"
-translated_at = "2026-12-12T03:12:10Z"
+source_file_hash = "ee3fd8dce72f4711ab8067ae8ad3620ff16d71ee"
+translated_at = "2026-12-14T04:20:00Z"
 +++
 
 # Architecture
@@ -56,7 +56,7 @@ A state machine whose trigger points are intents, advanced one frame at a time.
 - **Naming convention**: board layer uses board names, application layer uses the product name `vanling`; never duplicate.
 - **Pure-logic modules used only inside bsp stay in bsp**: `hardware.rs` (the boot inventory) knows neither board nor chip and is host-testable. The sound catalogue (which `Sound` is which `.mid`, and how it becomes a frame) lives in `iot-app`: a board's `Speaker::play` takes a `Box<dyn SampleSource>`, frames rather than a name. The face, line breaking and layout live in `iot-core::ui`; the page shell, view layers and network words live in `iot-app`. The peers left in `core` (`geometry`/`light`, including RGB565 packing and inversion) are there because both the pages and `intent` read them; the key grid belongs to the Network page: its vocabulary is in `app::shared::intent` and its geometry in `app::services::network::shape`.
 - **main entry**: the product binary entry (`bin/*-probe.rs` are their own probe entries); chip init, the heap, the executors and `Wiring` all live in `main.rs`, with the per-family branch in `start_executors`. The product and the panel bench share that path; the `panel-bench` feature only decides whether the entry finally calls `lib::run` or `bench::run`.
-- **`iot-tool` sits outside that chain**: the only crate that is not device code, reading and writing this repository's source files (currently just `midi`, which builds the sound catalogue's `.mid` files). **No dependencies** — a change on the device side must not be able to break the thing that builds the device side's assets. The only bare-metal `--workspace` left is the one in `lefthook.yml`, which excludes it; every `moon` task names `-p` and never reached it anyway. Its entry points are `moon run iot:test-tool` and `moon run iot:gen-midi-assets`.
+- **`iot-tool` sits outside that chain**: the only crate that is not device code; it builds the firmware's assets (`font`, `midi`, `pinyin`) and drives the boards from the host (`flash`, `reset`, `log`, plus `elf stack|symbol|addr|disasm`), calling only `espflash`, `nm` and the toolchain behind `scripts/iot-xtensa.sh --image`. **No dependencies** — a change on the device side must not be able to break the thing that builds the device side's assets or flashes it. The only bare-metal `--workspace` left is the one in `lefthook.yml`, which excludes it; every `moon` task names `-p` and never reached it anyway. Its entry points are `moon run iot:tool -- <command>`, `iot:test-tool` and `iot:gen-midi-assets`.
 
 ### Status vocabulary: four questions, one owner each
 
@@ -590,7 +590,7 @@ A log reporting a configuration nothing is running is worse than no log.
 1. Add the board module to `bsp-esp/` (Board + HasXxx traits) with feature gating. For a chip the board selects, first build the real component under `components/` (reuse an existing one, and give each new component its own feature); the board feature aggregates the component list, and the board module only assembles them.
 2. Export the board's `SETUP_HOST` from the board module (and `HEAP_BYTES` where the part's memory differs); `app/src/main.rs` reads both, and the feed's arm is already there per part.
 3. Forward the app feature `iot-bsp-esp/<board>`.
-4. Add the board to the `platforms` default JSON in `reusable-iot-build.yml` and the `platforms` input of `iot-dev-release.yml`. Xtensa boards need `use-xtensa-toolchain: true` and go through the `build-s3` task: the espup native `esp` 1.98.1.0 toolchain on CI/release, with a same-version Docker image locally on macOS Intel
+4. Add the board to the `platforms` default JSON in `reusable-iot-build.yml` and the `platforms` input of `iot-dev-release.yml`. Xtensa boards need `use-xtensa-toolchain: true` and go through the `build-s3` task: the espup native `esp` 1.100.0.0 toolchain on CI/release, with a same-version Docker image locally on macOS Intel
 5. Verify: `cargo build -p iot-app --bin vanling --target riscv32imac-unknown-none-elf --no-default-features --features <board>`
 
 ## Adding a chip family

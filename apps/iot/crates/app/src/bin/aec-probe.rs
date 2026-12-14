@@ -41,22 +41,13 @@ async fn main(_spawner: Spawner) -> ! {
 
     #[allow(non_snake_case)]
     let esp_hal::peripherals::Peripherals {
-        TIMG0,
-        FROM_CPU_INTR0,
-        FROM_CPU_INTR1,
-        CPU_CTRL,
-        ..
+        TIMG0, CPU_CTRL, ..
     } = iot_chip_esp::chip_init_at(CLOCK);
     iot_chip_esp::init_logging();
-    iot_chip_esp::start_rtos(TimerGroup::new(TIMG0).timer0, FROM_CPU_INTR0);
-    iot_chip_esp::start_second_core(
-        CPU_CTRL,
-        FROM_CPU_INTR1,
-        CORE1_STACK.init(Stack::new()),
-        |spawner| {
-            spawner.spawn(core1_measure().expect("a task of this shape fits its pool slot"));
-        },
-    );
+    iot_chip_esp::start_rtos(TimerGroup::new(TIMG0).timer0);
+    iot_chip_esp::start_second_core(CPU_CTRL, CORE1_STACK.init(Stack::new()), |spawner| {
+        spawner.spawn(core1_measure().expect("a task of this shape fits its pool slot"));
+    });
     log::info!("[ECHO] brought up at {CLOCK:?}");
 
     let cpu_hz = u64::from(esp_hal::clock::cpu_clock().as_hz());

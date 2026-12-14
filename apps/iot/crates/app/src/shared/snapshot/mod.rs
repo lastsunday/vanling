@@ -115,7 +115,7 @@ mod page;
 mod web;
 
 pub use self::page::*;
-pub use self::web::{STATE_BYTES, WebLight, WebState};
+pub use self::web::{FIELD_ALL, STATE_BYTES, WebLight, WebState, field_mask};
 
 /// Extracted so a renderer holds no reference into the state. `demand` stays because the
 /// screen gates repaint and camera cadence on it.

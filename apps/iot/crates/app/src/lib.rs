@@ -74,15 +74,19 @@ pub struct Io {
 }
 
 /// The board's own closure, so `run` names neither the radio nor its driver.
-pub struct NetworkWorker(Box<dyn FnOnce(Spawner)>);
+pub struct NetworkWorker(
+    Box<dyn FnOnce(Spawner, Option<&'static runtime::feature::playback::Shared>)>,
+);
 
 impl NetworkWorker {
-    pub fn new(start: impl FnOnce(Spawner) + 'static) -> Self {
+    pub fn new(
+        start: impl FnOnce(Spawner, Option<&'static runtime::feature::playback::Shared>) + 'static,
+    ) -> Self {
         Self(Box::new(start))
     }
 
-    fn spawn(self, spawner: Spawner) {
-        (self.0)(spawner);
+    fn spawn(self, spawner: Spawner, speaker: Option<&'static runtime::feature::playback::Shared>) {
+        (self.0)(spawner, speaker);
     }
 }
 
@@ -273,7 +277,7 @@ where
     }
 
     if let Wifi::Worker(worker) = wifi {
-        worker.spawn(spawner);
+        worker.spawn(spawner, shared);
     }
 
     let state = manager.state_ref();

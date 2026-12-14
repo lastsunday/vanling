@@ -48,6 +48,19 @@ fn second_core_peak() -> Option<(usize, usize)> {
     iot_chip_esp::panel_core_stack_peak()
 }
 
+/// getrandom's custom backend: the chip's RNG, so no C entropy source is linked.
+#[cfg(all(feature = "tls", feature = "esp32s3"))]
+#[unsafe(no_mangle)]
+unsafe extern "Rust" fn __getrandom_v03_custom(
+    dest: *mut u8,
+    len: usize,
+) -> Result<(), getrandom::Error> {
+    // SAFETY: getrandom hands over a destination valid for `len` bytes.
+    let dest = unsafe { core::slice::from_raw_parts_mut(dest, len) };
+    esp_hal::rng::Rng::new().read(dest);
+    Ok(())
+}
+
 #[cfg(feature = "esp32c6")]
 fn second_core_peak() -> Option<(usize, usize)> {
     None
@@ -81,18 +94,13 @@ async fn boot_board() -> (Board, Feed, IoPlacement) {
 
         #[allow(non_snake_case)]
         let Peripherals {
-            WIFI,
-            FLASH,
-            TIMG0,
-            FROM_CPU_INTR0,
-            ..
+            WIFI, FLASH, TIMG0, ..
         } = peripherals;
         let timer = TimerGroup::new(TIMG0);
-        iot_chip_esp::start_rtos(timer.timer0, FROM_CPU_INTR0);
+        iot_chip_esp::start_rtos(timer.timer0);
         iot_chip_esp::ungate_radio();
         let station = iot_bsp_esp::components::wifi::start(WIFI);
-        let saved = iot_bsp_esp::components::credentials::load_from_peripherals(FLASH)
-            .map(alloc::boxed::Box::new);
+        let saved = iot_bsp_esp::components::credentials::load(FLASH).map(alloc::boxed::Box::new);
         iot_app::runtime::feature::network::safe::run(
             station,
             saved,
@@ -184,14 +192,14 @@ fn build_wiring(
 
 #[cfg(feature = "esp32s3")]
 fn start_executors(startup: iot_bsp_esp::Startup<'static>) -> (Board, Feed, IoPlacement) {
-    let (board, timer, tick, feed, panel) = startup;
-    iot_chip_esp::start_rtos(timer.timer0, tick);
+    let (board, timer, feed, panel) = startup;
+    iot_chip_esp::start_rtos(timer.timer0);
     let feed = iot_chip_esp::start_feed_executor(feed);
     // Without a panel the board hands out no way to start the second core, so nothing waits
     // for a pickup that never comes.
     let mut placement = iot_app::IoPlacement::Inline;
     if let Some(panel) = panel {
-        iot_chip_esp::start_panel_core(panel.cpu_control, panel.intr, move |spawner| {
+        iot_chip_esp::start_panel_core(panel.cpu_control, move |spawner| {
             spawner.spawn(
                 iot_bsp_esp::panel_service(panel.bus).expect("the panel task fits its slot"),
             );
@@ -204,7 +212,7 @@ fn start_executors(startup: iot_bsp_esp::Startup<'static>) -> (Board, Feed, IoPl
 
 #[cfg(feature = "esp32c6")]
 fn start_executors(startup: iot_bsp_esp::Startup<'static>) -> (Board, Feed, IoPlacement) {
-    let (board, timg0, from_cpu_intr) = startup;
-    iot_chip_esp::start_rtos(timg0.timer0, from_cpu_intr);
+    let (board, timg0) = startup;
+    iot_chip_esp::start_rtos(timg0.timer0);
     (board, iot_app::Feed::Inline, iot_app::IoPlacement::Inline)
 }

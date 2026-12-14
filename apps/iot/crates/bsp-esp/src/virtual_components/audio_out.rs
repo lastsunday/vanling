@@ -45,9 +45,10 @@ const _: () = assert!(
 // Bytes per DMA descriptor: a 5 ms slice of the wire at [`SAMPLE_RATE_HZ`], one feed cadence.
 const CHUNK_BYTES: usize = 960;
 
-// Twenty-four descriptors, a generous runway that absorbs the sub-120 ms delay a shared
-// executor can occasionally hand the feed loop.
-const RING_CHUNKS: usize = 24;
+// Twenty-one descriptors, a runway that still spans the sub-105 ms delay a shared executor
+// can occasionally hand the feed loop. Three descriptors' worth of `dram_seg` went to the
+// radio's heap: three fewer KiB there and the four-way handshake times out at -51 dBm.
+const RING_CHUNKS: usize = 21;
 
 const RING_BYTES: usize = CHUNK_BYTES * RING_CHUNKS;
 
@@ -208,6 +209,12 @@ where
         self.codec.set_muted(muted).map_err(|_| {
             SpeakerFault::new(SpeakerOp::SetMuted, "the codec stopped answering on I2C")
         })
+    }
+
+    fn set_volume(&mut self, percent: u8) -> Result<(), SpeakerFault> {
+        self.codec
+            .set_volume(percent)
+            .map_err(|reason| SpeakerFault::new(SpeakerOp::SetVolume, reason))
     }
 
     fn online(&self) -> bool {

@@ -5,6 +5,7 @@ pub mod camera;
 pub mod credentials;
 pub mod http;
 pub mod input;
+pub mod media;
 pub mod motion;
 pub mod network;
 pub mod playback;

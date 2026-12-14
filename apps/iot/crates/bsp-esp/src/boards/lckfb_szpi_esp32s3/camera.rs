@@ -93,13 +93,11 @@ pub(crate) fn frame_arena() -> &'static mut FrameArena {
     unsafe { &mut *core::ptr::addr_of_mut!(FRAME_ARENA) }
 }
 
-/// What the probe is handed: its own panel, the capture, and the timer and interrupt
-/// `start_rtos` takes.
+/// What the probe is handed: its own panel, the capture, and the timer `start_rtos` takes.
 pub type CameraOnly = (
     St7789,
     BoardCamera,
     TimerGroup<'static, esp_hal::peripherals::TIMG0<'static>>,
-    FROM_CPU_INTR0<'static>,
 );
 
 /// Bring-up failure.
@@ -143,14 +141,20 @@ impl Board<'static> {
     #[inline(never)]
     pub(super) fn new_dvp(
         pins: CameraPins,
-    ) -> Result<esp_hal::lcd_cam::cam::Camera<'static>, BoardError> {
-        Ok(esp_hal::lcd_cam::cam::Camera::new(
+    ) -> Result<(esp_hal::lcd_cam::cam::Camera<'static>, dvp::MasterClock), BoardError> {
+        // 5 mA is ample for a clock input and the quietest the pad offers: this square wave's
+        // harmonics are what lands on 2.4 GHz. `@/records/iot/camera.md`.
+        let clock = dvp::MasterClock::new(Output::new(
+            pins.GPIO5,
+            Level::Low,
+            OutputConfig::default().with_drive_strength(DriveStrength::_5mA),
+        ));
+        let camera = esp_hal::lcd_cam::cam::Camera::new(
             esp_hal::lcd_cam::LcdCam::new(pins.LCD_CAM).cam,
             pins.DMA_CH2,
             dvp::config(),
         )
         .map_err(BoardError::CameraConfig)?
-        .with_master_clock(pins.GPIO5)
         .with_pixel_clock(pins.GPIO7)
         .with_vsync(pins.GPIO3)
         .with_h_enable(pins.GPIO46)
@@ -161,11 +165,13 @@ impl Board<'static> {
         .with_data4(pins.GPIO15)
         .with_data5(pins.GPIO6)
         .with_data6(pins.GPIO4)
-        .with_data7(pins.GPIO9))
+        .with_data7(pins.GPIO9);
+        Ok((camera, clock))
     }
 
     pub(super) fn new_sensor_capture(
         dvp_peripheral: esp_hal::lcd_cam::cam::Camera<'static>,
+        clock: dvp::MasterClock,
         bus: &'static SharedI2cBus,
         arena: &mut [u8],
     ) -> BoardCamera {
@@ -177,25 +183,26 @@ impl Board<'static> {
             Ok(ring) => dvp_peripheral.receive(ring),
             Err(error) => {
                 log::error!("[CAM] frame ring could not be laid out: {error:?}");
-                return Gc2145Capture::without_path(sensor);
+                return Gc2145Capture::without_path(sensor, clock);
             }
         };
         // `receive` is reported into the capture rather than returned: a path that did not
         // start keeps its page and is tried again from there.
         dvp::report_peripheral_config("after receive");
-        Gc2145Capture::pending(start, sensor)
+        Gc2145Capture::pending(start, sensor, clock)
     }
 
     pub(super) fn new_camera(
         pca9557: &mut Pca9557<SharedI2cDevice>,
         bus: &'static SharedI2cBus,
         dvp_peripheral: esp_hal::lcd_cam::cam::Camera<'static>,
+        clock: dvp::MasterClock,
         arena: &mut [u8],
     ) -> BoardCamera {
         if let Err(error) = pca9557.set_output(0) {
             log::warn!("[CAM] the power pin did not answer, retrying from the page: {error:?}");
         }
-        Self::new_sensor_capture(dvp_peripheral, bus, arena)
+        Self::new_sensor_capture(dvp_peripheral, clock, bus, arena)
     }
 
     /// Brings up the DVP peripheral, the sensor on the shared I²C bus, and the panel — and
@@ -213,7 +220,6 @@ impl Board<'static> {
             GPIO41,
             GPIO42,
             TIMG0,
-            FROM_CPU_INTR0,
             DMA_CH0,
             LCD_CAM,
             DMA_CH2,
@@ -245,7 +251,7 @@ impl Board<'static> {
             .map_err(BoardError::from)?;
         let _backlight = panel_backlight(LEDC, GPIO42)?;
 
-        let dvp_peripheral = Self::new_dvp(CameraPins {
+        let (dvp_peripheral, clock) = Self::new_dvp(CameraPins {
             LCD_CAM,
             DMA_CH2,
             GPIO3,
@@ -262,7 +268,7 @@ impl Board<'static> {
             GPIO46,
         })?;
 
-        let capture = Self::new_sensor_capture(dvp_peripheral, bus, &mut frame_arena().0);
-        Ok((panel, capture, TimerGroup::new(TIMG0), FROM_CPU_INTR0))
+        let capture = Self::new_sensor_capture(dvp_peripheral, clock, bus, &mut frame_arena().0);
+        Ok((panel, capture, TimerGroup::new(TIMG0)))
     }
 }

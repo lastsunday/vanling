@@ -3,7 +3,7 @@ title = "IoT Implementation Records"
 weight = 10
 sort_by = "weight"
 [extra]
-source_file_hash = "5734f5a12369222b51b25b25045f576e35b94b83"
+source_file_hash = "30741e73cff74588e8ac9e4bb77e8d795030f0dd"
 translated_at = "2026-12-09T04:06:23Z"
 +++
 
@@ -118,6 +118,15 @@ Conclusions first; numbers stay only when the number is the conclusion. Basis ta
 | **PHY calibration restore** | It is `todo!()` on the S3, but measurement says this path is never reached; the `phy_init` partition is **kept**, and the driver writes calibration there on first boot |
 | Partition table | espflash's default 1 MB factory is not enough; both boards' factory is **6 MB** |
 
+### HTTPS, WebSocket and media
+
+| Finding | Conclusion |
+| --- | --- |
+| Why `vanling.local` | `getUserMedia` needs a secure context; a certificate cannot name a DHCP address, so the page uses a name and the firmware answers A over mDNS |
+| Media lanes | `0x11`–`0x14` ride the same WebSocket; the default 80×60 4-bit 10 fps is ≈ 24 KB/s and μ-law audio 8 KB/s |
+| When the device camera frames | **Only while the Camera page is drawn**; turning on video also sends `page`, while audio is never page-bound |
+| Certificate key | One key for every build, LAN-only; upstream `rustls-rustcrypto` says it is not for production |
+
 ### Logging
 
 | Finding | Conclusion |
@@ -180,6 +189,7 @@ Without those two variables it still runs, it just says "this build was not told
 | [Scroll bar modes, fade and overscroll shrink record](@/records/iot/scroll-bar.en.md) | Three modes, the 600 ms hold + 300 ms fade, overscroll shrink, the Scroll demo page |
 | [HTTP client and HTTP test page record](@/records/iot/http.en.md) | Vocabulary in core, fixed-size URL, four lanes in parallel and the socket budget, header badge |
 | [Device page implementation record](@/records/iot/webui.en.md) | SPA build and gzip sizes, per-boot key, AP/STA serving, static stack and route table |
+| [HTTPS, WebSocket and live media record](@/records/iot/https-ws.en.md) | Certificates and mDNS, rustls unbuffered, state diffs, media frames, volume mapping |
 | [Echo cancellation record](@/records/iot/aec.en.md) | Acceptance reference, delay search, CPU budget, rejected approaches |
 | [Runtime CPU clock record](@/records/iot/clock.en.md) | Out-of-range register writes, switch cost, the table following the chip |
 | [Advanced widgets and Feed](@/records/iot/widgets.en.md) | Component/page layering, `LocalPage`, gestures and scrolling, rejected abstractions |

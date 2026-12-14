@@ -64,18 +64,18 @@ sort_by = "weight"
 
 ## 主任务栈容量
 
-`[实测]` 当前值（`vanling`，`moon run iot:build-s3` 后读 ELF 符号）：
+`[实测，2026-12-14，esp-hal 1.3 + esp-bootloader-esp-idf 0.7.0]` 当前值（`moon run iot:build-s3` 后 `moon run iot:tool -- elf stack`）：
 
 ```
-_stack_end_cpu0   = 0x3fcd2ff8
-_stack_start_cpu0 = 0x3fce9710   →  91,928 B
+_stack_end_cpu0   = 0x3fcd97e0
+_stack_start_cpu0 = 0x3fce9710   →  65,328 B
 ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM = 57,344
 ```
 
-**余量 34,584 B；实测峰值 38,152 B**（`[DISPLAY] stack peak`，每涨 1,024 B 在 info 印一次，取最深值，不是估算）。Audio 页曾在这个栈上崩溃（异常的 `A1` 落在 `_stack_end` 之下）。
+**余量 7,984 B；引导路径实测峰值 29,336 B**（`[DISPLAY] stack peak`，每涨 1,024 B 在 info 印一次，取最深值，不是估算）。Audio 页曾在这个栈上崩溃（异常的 `A1` 落在 `_stack_end` 之下），旧跨度下的峰值是 38,152 B，换跨度后没重测——**Audio 页是下一处要盯的**。
 
 - `esp-hal` 的 `stack.x` 把栈顶设在 `dram_seg` 末尾，`dram2_seg` 无人认领，`crates/app/linker/esp32s3-main-stack.x` 把它接上，栈跨两块连续。
-- `_stack_start_cpu0` 比 `dram2_seg` 上沿低 `ROM_BOOT_STACKS = 0x4000`：ROM 的 PRO/APP 引导栈不能被主栈顶到。漏算这 16 KB 会得出「ring 进 `vanling` 必然 region overflow」的错误结论。
+- `_stack_start_cpu0` 比 `dram2_seg` 上沿低 `ROM_BOOT_STACKS`：ROM 的 PRO/APP 引导栈不能被主栈顶到。漏算这块会得出「ring 进 `vanling` 必然 region overflow」的错误结论。`esp-bootloader-esp-idf 0.7.0` 把 `dram2_seg` 上沿从 `0x3FCED710` 收到 `0x3FCEB710`，`ROM_BOOT_STACKS` 由 `0x4000` 改为 `0x2000`，跨度因此从 91,928 B 掉到 65,328 B（`_stack_start_cpu0` 未动）。
 - `check-s3` 只 type-check、不链接，**静态量撞主栈断言只有 `build-s3` / `iot:image` 看得见**。
 
 ### 大件按值进 future 会被搬三份
@@ -194,13 +194,14 @@ host 数出 `wrap` 每帧 2,394 次，Attitude 只有 45 个文本节点（约 5
 - **panic 默认只是停住**：esp-backtrace 的 `panic-handler` 打完回溯后把本核停在关中断空循环里。本仓给依赖打开 `custom-halt`，`custom_halt()` 先置崩溃标志再 `software_reset()`。**永远不要开 `halt-cores`**：它与 `custom-halt` 同时开启时后者不执行，而且编译不报错。
 - **RWDT 被 esp-hal 的 `init` 关掉**，只能在芯片层重新武装：`watchdog.rs` 用 `Rtc::new(steal())` 取 `RTC_TIMER`，`Rwdt` 存进 `critical_section::Mutex<RefCell<Option<_>>>`。
 - **分两次武装**：`arm_boot_watchdog()` 在堆与 `Board::new` 之前以 **30 s** 武装；`start_watchdog()` 拿到 coordinator 执行器后收紧到 **5 s** 并起喂狗任务。Stage0 用 `ResetCore` 而非 `ResetSystem`——后者复位 RTC 域，而崩溃计数在 `store0` 里。
-- **崩溃计数与安全模式**：`store0` 一个字，高 16 位 magic `0x5642`、bit 15 是「上次 panic 过」、低 15 位是连续次数。panic、堆/PSRAM/板级失败都走 `crashed_reset()`；干净启动（上电、手动复位、重烧）回到 0。**第 5 次**连续崩溃复位后进安全模式（之前 4 次正常重试）。
+- **崩溃计数与安全模式**：`store0` 一个字，高 16 位 magic `0x5642`、bit 15 是「上次 panic 过」、低 15 位是连续次数。panic、堆/PSRAM/板级失败都走 `crashed_reset()`；只有上电把 RTC 域清零，复位键与重烧都**不清** `store0`。**第 5 次**连续崩溃复位后进安全模式（之前 4 次正常重试）。`[实测，2026-12-14]` 计数停在 5 之后，`espflash` 的 watchdog 复位与重烧各试一次，仍进安全模式；要回到产品路径只能拔掉 USB 重新上电，或在代码里先写 `mark_healthy()` 再烧一次。
 - **开机是否健康不按时间算**：`Readiness` 要两半都到——第一帧在每块有线屏上 `flush` 完成，且网络 worker 建好 IP 栈、或这个构建本来没有 radio。两半都到，喂狗任务才 `mark_healthy()` 清零。关联失败或 DHCP 拿不到地址**不算**崩溃。
 - **安全模式仍保留 Wi-Fi 与只读诊断面**：不走 `Board::new`，只取 `WIFI`/`FLASH`/`TIMG0`/`FROM_CPU_INTR0`，用 `try_init_heap()` 和 `EspStation` 起栈。先用已存网络做一次 station 尝试，20 s 内拿到地址就以 station 地址提供诊断；否则拉开放 AP `vanling-safe-xxxx`（192.168.4.1），页面是 `GET /`、`/status`、`/health` 的只读文本，其它方法/路径 400。
-- **安全模式锁存**：`enter_safe_mode()` 置位后，panic、`crashed_reset()`、堆/板级失败一律 `park_forever()`，不武装看门狗；复位键/断电/重烧回到一次正常启动。诊断路径自己 panic 时证据也还在。
+- **安全模式锁存**：`enter_safe_mode()` 置位后，panic、`crashed_reset()`、堆/板级失败一律 `park_forever()`，不武装看门狗；只有断电回到一次正常启动（复位键与重烧不改 `store0`）。诊断路径自己 panic 时证据也还在。
 - **喂狗是 coordinator 上的普通任务**，每 1 s 醒一次；`1 s × 3 ≤ 5 s` 是编译期断言。它**不覆盖**独立执行器或另一颗核单独卡住而 coordinator 照跑的情况。
 - **WS2812 不再 panic**：C6 的灯是唯一面板，写失败原来每帧 `expect`，会变成 5 s 重启环；现在只记一次 `[RGB]` 警告，成功后清标志。
-- `[据称]` 四件台架读数还没做：panic → `custom_halt` → 复位；RWDT 到期保留 `store0`；连续崩溃真的进安全模式；安全模式 AP 在真机浏览器可读。
+- `[实测，2026-12-14]` panic → `custom_halt` → 复位、连续 5 次崩溃真的进安全模式、复位与重烧保留 `store0` 三项都已复现（见上）。
+- `[据称]` 安全模式的开放 AP（`vanling-safe-xxxx`）还没在真机浏览器上读过：每次进安全模式时已存网络都连上了。
 
 ## 面板尺寸是编译期常量
 

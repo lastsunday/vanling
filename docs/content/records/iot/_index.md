@@ -115,6 +115,15 @@ Vanling 自有 ESP32 固件（`apps/iot`）的当前约束、陷阱与被否方�
 | **PHY 标定恢复** | S3 上是 `todo!()`，但实测这条路走不到；`phy_init` 分区**保留**，驱动首次开机在此写标定 |
 | 分区表 | espflash 默认 factory 1 MB 不够；两块板的 factory **都是 6 MB** |
 
+### HTTPS、WebSocket 与媒体
+
+| 发现 | 结论 |
+| --- | --- |
+| 为什么是 `vanling.local` | `getUserMedia` 只认 secure context；证书签不了 DHCP 地址，所以站点用域名，固件自带 mDNS 回答 A |
+| 媒体通道 | 同一 WebSocket 上 `0x11`–`0x14` 四条二进制 lane；默认 80×60 4 bit 10 fps ≈ 24 KB/s，μ-law 音频 8 KB/s |
+| 设备摄像头何时出帧 | **只有 Camera 页在绘制时**；UI 打开视频会同时发 `page` 切页，音频不受页面约束 |
+| 证书私钥 | 所有构建共用一把，仅限局域网；上游 `rustls-rustcrypto` 自己声明不能用于生产 |
+
 ### 日志
 
 | 发现 | 结论 |
@@ -177,6 +186,7 @@ IOT_PORT=/dev/cu.usbmodem1422301 moon run iot:flash-probe-wifi-s3
 | [滚动条三态、淡出与越界缩短记录](@/records/iot/scroll-bar.md) | 三态、600 ms 保持 + 300 ms 淡出、越界缩短、Scroll 演示页 |
 | [HTTP 客户端与 HTTP 测试页记录](@/records/iot/http.md) | 词汇在 core、定长 URL、4 路并行与 socket 预算、标题行徽标 |
 | [设备网页实现记录](@/records/iot/webui.md) | SPA 构建与 gzip 体积、动态 key、AP/STA 服务、静态栈与路由表 |
+| [HTTPS、WebSocket 与实时媒体记录](@/records/iot/https-ws.md) | 证书与 mDNS、rustls unbuffered、状态 diff、媒体帧、音量映射 |
 | [回声消除实现记录](@/records/iot/aec.md) | 验收基准、延迟搜索、CPU 预算、被否方案 |
 | [运行期改 CPU 频率记录](@/records/iot/clock.md) | 越界写寄存器、切频代价、表跟着芯片走 |
 | [高级组件与 Feed](@/records/iot/widgets.md) | 组件/页面分层、`LocalPage`、手势与滚动、被否抽象 |

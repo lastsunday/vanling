@@ -65,16 +65,15 @@ async fn main(_spawner: Spawner) -> ! {
     iot_chip_esp::init_logging();
     log::warn!("[PROBE] camera on panel: no audio, touch, motion or buttons");
 
-    let (panel, mut capture, timg0, from_cpu_intr) =
-        match iot_bsp_esp::Board::new_camera_only(peripherals) {
-            Ok(startup) => startup,
-            Err(error) => {
-                log::error!("[PROBE] camera bring-up failed, resetting: {error:?}");
-                esp_hal::system::software_reset();
-            }
-        };
+    let (panel, mut capture, timg0) = match iot_bsp_esp::Board::new_camera_only(peripherals) {
+        Ok(startup) => startup,
+        Err(error) => {
+            log::error!("[PROBE] camera bring-up failed, resetting: {error:?}");
+            esp_hal::system::software_reset();
+        }
+    };
 
-    iot_chip_esp::start_rtos(timg0.timer0, from_cpu_intr);
+    iot_chip_esp::start_rtos(timg0.timer0);
     run(panel, &mut capture).await
 }
 

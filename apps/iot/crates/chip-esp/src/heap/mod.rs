@@ -13,11 +13,11 @@ mod esp32s3;
 /// driver buffers, while the frame buffer is the board's own static shared with the camera DMA.
 /// The S3's is PSRAM and the C6's internal DRAM (`@/records/iot/hardware-constraints.md`).
 ///
-/// The S3's number is a slice of the 8 MiB PSRAM window, so it costs no internal DRAM. It is
-/// sized well past the boot peak: the earlier 96 KiB left ~1.6 KB free and turned the next `Box`
-/// into an allocation failure rather than a slow frame.
+/// The S3 takes most of the 8 MiB window: the page server keeps a socket and a TLS record per
+/// connection, and 16 of them are the product's whole burst allowance. The last 2 MiB stay out
+/// of the heap for media buffers.
 #[cfg(feature = "esp32s3")]
-pub const PRODUCT_HEAP_BYTES: usize = 512 * 1024;
+pub const PRODUCT_HEAP_BYTES: usize = 6 * 1024 * 1024;
 #[cfg(feature = "esp32c6")]
 pub const PRODUCT_HEAP_BYTES: usize = 128 * 1024;
 
@@ -79,6 +79,16 @@ pub fn init_heap(allocator: &Heap, bytes: usize) {
         log::error!("[HEAP] {error:?}, resetting");
         crate::crashed_reset();
     }
+}
+
+/// The window [`try_init_heap`] would hand out.
+///
+/// For a probe that has to touch this part's bulk memory — the S3's PSRAM — without taking the
+/// product's allocator over and changing everything else it measures.
+pub fn heap_window() -> Option<(usize, usize)> {
+    try_window()
+        .ok()
+        .map(|(window, _source)| (window.start, window.len))
 }
 
 /// What is left of the general-purpose heap.

@@ -687,6 +687,7 @@ impl PlayStreamWatchdog {
 pub enum SpeakerOp {
     Play,
     SetMuted,
+    SetVolume,
 }
 
 impl core::fmt::Display for SpeakerOp {
@@ -694,6 +695,7 @@ impl core::fmt::Display for SpeakerOp {
         f.write_str(match self {
             Self::Play => "play",
             Self::SetMuted => "set_muted",
+            Self::SetVolume => "set_volume",
         })
     }
 }
@@ -743,6 +745,12 @@ pub trait Speaker: Send + 'static {
     fn play(&mut self, source: Box<dyn SampleSource>) -> Result<(), SpeakerFault>;
 
     fn set_muted(&mut self, muted: bool) -> Result<(), SpeakerFault>;
+
+    /// Sets the output level, `0..=100` of the codec's usable range. A board that cannot
+    /// change it answers `Ok`.
+    fn set_volume(&mut self, _percent: u8) -> Result<(), SpeakerFault> {
+        Ok(())
+    }
 
     /// Whether the output is answering right now; a failed bring-up reports false and its page
     /// shows the reason.

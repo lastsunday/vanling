@@ -60,7 +60,7 @@ moon run iot:image-c6        # 仅 esp32c6-devkitc-1
 moon run iot:image-s3        # 仅 lckfb-szpi-esp32s3
 ```
 
-> s3 的 Xtensa 构建经 `scripts/iot-xtensa.sh` 按环境分发：espup `esp` 1.98.1.0 工具链齐备（CI/发布）时原生编译；否则用本地 `vanling/xtensa:esp32s3_1.98.1.0` 镜像，首次由 `moon run iot:xtensa-image` 构建（10–20 分钟，之后复用）。同一版本工具链，产物字节一致。Intel Mac 上 1.98.1.0 没有 `x86_64-apple-darwin` 资产，espup 必然 404，devShell 会跳过它。
+> s3 的 Xtensa 构建经 `scripts/iot-xtensa.sh` 按环境分发：espup `esp` 1.100.0.0 工具链齐备（CI/发布）时原生编译；否则用本地 `vanling/xtensa:esp32s3_1.100.0.0` 镜像，首次由 `moon run iot:xtensa-image` 构建（10–20 分钟，之后复用）。同一版本工具链，产物字节一致。Intel Mac 上 1.100.0.0 没有 `x86_64-apple-darwin` 资产，espup 必然 404，devShell 会跳过它。
 >
 > 1.99.0.0 目前不可用：`check` 能过，但链接时 `__pre_init` 报 `dangerous relocation: l32r`（GCC 15.2 与 16.2 都复现），esp-hal 1.2.2 / xtensa-lx-rt 0.23.0 尚未跟上这次 codegen 变化。
 
@@ -151,13 +151,17 @@ espflash monitor   # console 内带回车重启
 >
 > `script -q <log> <cmd>` 这条路在 **stdout 不是 tty** 时一个串口字节都不落盘：monitor 收得到（进程一直读写着串口），但只往真正的终端里画，于是日志文件里只剩 espflash 自己的几行元信息。照上面那条旧配方抓日志时若看到文件只有 10 行，先怀疑这一点，不是板子没启动。
 
+> `[实测，2026-12-14]` 上面两条收进 `iot-tool`：自己持有端口、复位、三种条件先到先收——`--until <文本>` 见到即退（大小写不敏感，没见到算失败）、`--idle <n>`（默认 5 s）静默即退、`--secs` 只是硬上限。所以抓一次崩溃是 2 s 而不是等满 20 s：`moon run iot:tool -- log s3 --until panic`；抓开机用 `--until "boot page"`。`--grep <文本>` 再把控制台压到匹配行（`--until` 命中的那行仍会显示），文件里始终是全量——要看的东西别用 `grep` 二次翻文件。到点一定收掉——不会再有 `cat` 占着端口、`espflash reset` 挂住、复位落进下载模式这一串。它按板子选复位（S3 watchdog、C6 DTR）。要**一边跑流量一边看日志**仍用 `cat`，原因见下一条。
+
+> `[实测，2026-12-13]` **要一边跑流量一边看日志，就别用 `espflash monitor`**：它进 `Using flash stub` 之后有时把应用停在那里（串口再没有任何一行、网络也整个不通），于是"这个板子丢包 100%"其实是芯片没在跑。同一个 console 用 `cat /dev/cu.usbmodem1442301 > /tmp/live.log` 直接读，不碰芯片，日志与网络可以同时要。
+
 `[实测]` **C6 是反过来的**：它**不需要** `-a watchdog-reset`，普通 DTR 复位就正常启动，ROM 打 `rst:0x15 (USB_UART_HPSYS),boot:0x1c (SPI_FAST_FLASH_BOOT)`。espflash 会直接拒绝这个选项（`The esp32c6 does not support watchdog reset`），所以 `flash-probe-*-c6` 的任务里不能带它 —— 带了会在最后一步失败，前面的烧录照样写完。
 
 ## 构建失败先看 Docker，再看别的
 
 S3 的构建走 `scripts/iot-xtensa.sh`：先试本机 esp 工具链，不全则回退容器。本机那份通常是不全的（`~/.espressif` 下只有 `xtensa-esp-elf` 的 gcc，缺 `bin/cargo` 与 `lib/rustlib/src/rust/library`，`has_native_esp` 因此判否），所以实际构建**依赖 Docker 守护进程**。
 
-> `[实测]` 守护进程挂掉时的报错是 `docker: request returned 500 Internal Server Error ... /docker.sock/_ping`，退出码 125，**不是**任何编译错误。`open -a Docker` 在无 GUI 会话的 shell 里起不来；要直接跑 `/Applications/Docker.app/Contents/MacOS/Docker`，等 `com.docker.backend` 出现。
+> `[实测]` 守护进程挂掉时的报错是 `docker: request returned 500 Internal Server Error ... /docker.sock/_ping`，退出码 125，**不是**任何编译错误。`open -a Docker` 在这种 shell 里经常起不来（进程都没有），`docker desktop start` 才是可靠的那条；`open` 成功时等 `com.docker.backend` 出现即可。
 >
 > 它的危险之处在于**构建失败后旧二进制仍在**，`espflash flash` 会若无其事地把上一次的镜像刷进板子。退出码被 `grep '^error'` 一过滤就什么都看不见，于是连测三轮才发现。**每次烧录前用 `strings <elf> | grep <新加的日志字面量>` 确认产物是新的**，不要只看命令退出码。
 

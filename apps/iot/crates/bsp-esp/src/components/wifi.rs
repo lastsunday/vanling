@@ -4,10 +4,10 @@
 
 use alloc::{boxed::Box, vec::Vec};
 use esp_radio::wifi::{
-    AuthenticationMethod, AuthenticationMethodConfig, Config, ControllerConfig, DisconnectReason,
-    Interface, Password, PowerSaveMode, Ssid, WifiController, WifiError,
-    ap::{AccessPointConfig, AccessPointInfo},
-    scan::{ScanConfig, ScanTypeConfig},
+    AuthenticationMethod, AuthenticationMethodConfig, Config, ControllerConfig, CountryInfo,
+    DisconnectReason, Interface, Password, PowerSaveMode, Ssid, WifiController, WifiError,
+    ap::AccessPointConfig,
+    scan::{AccessPointInfo, ScanConfig, ScanTypeConfig},
     sta::{DisconnectedInfo, ScanMethod, StationConfig},
 };
 use iot_core::drivers::network::{
@@ -20,19 +20,30 @@ pub type EspInterface = Interface;
 
 const SCAN_REQUESTS: usize = MAX_LISTED_APS * 2;
 
-const STATIC_RX_BUFFERS: u8 = 3;
-const DYNAMIC_RX_BUFFERS: u16 = 6;
-const BLOCK_ACK_WINDOW: u8 = 3;
+/// Every 802.11 frame lands in one of these before the driver copies it up; a full set is a
+/// frame the hardware cannot ACK. Four plus four dynamic leave the rest of the 48 KiB driver
+/// heap to TX (`@/records/iot/wifi.md`).
+const STATIC_RX_BUFFERS: u8 = 4;
+const DYNAMIC_RX_BUFFERS: u16 = 4;
+const BLOCK_ACK_WINDOW: u8 = 4;
+/// Slots hold pointers rather than buffers, so the depth is cheap; the eight RX buffers are
+/// what bound it.
+const RX_QUEUE: usize = 8;
+/// Each queued frame holds a ~1.5 KB copy in the driver heap. A refused frame waits for the
+/// next poll (`WIFI_TX_RETRY`) instead of being dropped (`@/records/iot/wifi.md`).
+const DYNAMIC_TX_BUFFERS: u16 = 4;
+const TX_QUEUE: usize = 4;
 
 const STRONGEST_RETRIES: u8 = 3;
-
 // Beacons between wake-ups. Mains-powered, so nothing is won by sleeping; `[实测]` the station
 // answered for minutes at 1 and not at 10, though the link also went bad at 1
 // (`@/records/iot/wifi.md`).
 const LISTEN_INTERVAL: u16 = 1;
 
 // 16 dBm in the driver's 0.25 dBm units: 5 dBm lost every reply on this bench, and 20 dBm is
-// where `esp-radio`'s own notes report authentication failures.
+// where `esp-radio`'s own notes report authentication failures. 8.5 dBm measured worse here
+// (335–903 ms average RTT against 20–280 ms at 16), so the `esphome` report that a lower
+// setting fixed an S3 does not carry over (`iot/wifi.md`).
 const TX_POWER: i8 = 64;
 
 // **Do not drop this to the driver's 10–20 ms default**: a sweep then reports one or two APs,
@@ -62,11 +73,20 @@ impl EspStation {
         let controller = WifiController::new(
             wifi,
             ControllerConfig::default()
+                .with_country_info(CountryInfo::from(*b"CN"))
                 .with_static_rx_buf_num(STATIC_RX_BUFFERS)
                 .with_dynamic_rx_buf_num(DYNAMIC_RX_BUFFERS)
-                .with_rx_ba_win(BLOCK_ACK_WINDOW),
+                .with_dynamic_tx_buf_num(DYNAMIC_TX_BUFFERS)
+                .with_rx_ba_win(BLOCK_ACK_WINDOW)
+                .with_rx_queue_size(RX_QUEUE)
+                .with_tx_queue_size(TX_QUEUE),
         )
         .map_err(Self::kind_of)?;
+        log::info!(
+            "[WIFI] driver heap {} B of {} B left after init",
+            iot_chip_esp::radio_heap_free(),
+            iot_chip_esp::radio_heap_total()
+        );
 
         Ok(Self {
             controller,
@@ -233,11 +253,15 @@ impl Station for EspStation {
         self.status = self.status.with_address(None);
         self.status.ap = None;
         self.status.phase = LinkPhase::Connecting;
+        log::info!(
+            "[WIFI] {} B of the radio's heap free before the attempt",
+            iot_chip_esp::radio_heap_free()
+        );
         Ok(())
     }
 
     async fn await_connected(&mut self) -> Result<(), NetworkError> {
-        match self.controller.connect_async().await {
+        let outcome = match self.controller.connect_async().await {
             Ok(connected) => {
                 let rssi = match self.controller.ap_info() {
                     Ok(info) => info.signal_strength,
@@ -282,7 +306,16 @@ impl Station for EspStation {
                 self.status.phase = LinkPhase::Failed(NetworkError::Driver);
                 Err(NetworkError::Driver)
             }
-        }
+        };
+        log::info!(
+            "[WIFI] {} B of the radio's heap left after the attempt ({})",
+            iot_chip_esp::radio_heap_free(),
+            match outcome {
+                Ok(()) => "associated",
+                Err(_) => "failed",
+            }
+        );
+        outcome
     }
 
     async fn disconnect(&mut self) -> Result<(), NetworkError> {

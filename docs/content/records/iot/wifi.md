@@ -21,7 +21,7 @@ sort_by = "weight"
 | 射频 | `esp-radio` | Wi-Fi 驱动（L2），`esp-wifi-sys-<chip>` 装预编译 blob |
 | 协议 | `embassy-net` | smoltcp：DHCPv4 / IPv4 / TCP / UDP / DNS |
 
-`esp-radio` 的 `wifi` feature 自带 `embassy_net_driver::Driver` 实现，所以「拿到地址」是把两层接起来，不是写协议。版本钉死 `=1.0.0-beta.1`：唯一与 `esp-hal 1.2.2` / `esp-rtos 0.4.0` / `esp-config 0.8.0` / `esp-sync 0.3.0` 逐条对上的版本；beta.2 的 S3 源码逐字节相同。
+`esp-radio` 的 `wifi` feature 自带 `embassy_net_driver::Driver` 实现，所以「拿到地址」是把两层接起来，不是写协议。版本钉死 `=1.0.0-rc.0`（2026-12-09），配 `esp-hal 1.3.0` / `esp-rtos 0.5.0`；rc.0 的默认 `ControllerConfig` 才与 ESP-IDF 对齐，并新增 `WIFI_TX_RETRY`（见下）。
 
 ## 内存：S3 三笔，C6 一笔
 
@@ -31,15 +31,18 @@ sort_by = "weight"
 
 | 芯片 | 驱动堆 | 峰值用量 | 余量 |
 | --- | --- | --- | --- |
-| S3 | **40,960 B** = 8 KiB `dram_seg` + 32 KiB reclaimed | 33,332 B | ~7.6 KiB |
+| S3 | **48,640 B** = 15.5 KiB `dram_seg`（16 KiB − 512）+ 32 KiB reclaimed | 34,340 B | 14,300 B |
 | C6 | **49,152 B** = 一块 `dram_seg` | 35,028 B | 14,124 B |
+
+`[实测，2026-12-14，esp-radio rc.0]` S3 上 `driver heap 14300 B of 48640 B left after init`——峰值 34,340 B，比 beta.1 时代的 33,332 B 只多约 1 KiB，余量却从 7.6 KiB 翻到 14.3 KiB，靠的是把 `dram_seg` 那一半从 8 KiB 提到 15.5 KiB。
 
 `esp-radio` 文档的 station 堆需求是 **47–57 KiB**（默认 `ControllerConfig`，6 个动态 RX buffer 正是本仓取值）；32 KiB 会让 `esp_wifi_init` 直接 `OutOfMemory`。调大 `DYNAMIC_RX_BUFFERS` 或 `STATIC_RX_BUFFERS` 是两颗板一起付账。
 
 - **reclaimed 区**（`0x3FCF0000` 以上）是二段 bootloader 留给 flash cache 的 DRAM，esp-hal 把它留给堆；大小 = 64 KiB − 数据缓存，默认 64 KiB 缓存时**这段是空的**。`scripts/iot-xtensa.sh` 把缓存压到 `32KB`，换来 32 KiB。`ESP_HAL_CONFIG_DATA_CACHE_SIZE` **不能**进 `.cargo/config.toml`：esp-config 把对该芯片不生效的选项当未知选项直接失败，会把 C6 构建炸掉；它放在脚本里并**按 `--target` 判定**。
-- **`dram_seg` 那一半只剩 8 KiB**：blob 的 IRAM 代码（31,980 B）要在 `dram_seg` 里照它的大小再留一份镜像；静态量越过 `RWDATA` 时链接报 `stack.x:13 cannot move location counter backwards`。把 `INTERNAL_BYTES` 改回 32 KiB 可一行复现。
+- **`dram_seg` 那一半只有 15.5 KiB**：blob 的 IRAM 代码（31,980 B）要在 `dram_seg` 里照它的大小再留一份镜像；静态量越过 `RWDATA` 时链接报 `stack.x:13 cannot move location counter backwards`。把 `INTERNAL_BYTES` 改回 32 KiB 可一行复现。`[实测，2026-12-14]` 15.5 KiB 是 rc.0 下能链接的上限：再往上 `esp-bootloader-esp-idf 0.7.0` 的 `dram2_seg` 起点下移，主栈被压到下限以下。
 - 两块都标 `MemoryCapability::Internal`：驱动的 pbuf 池要走 MAC 的 DMA，那条路到不了 PSRAM。
 - **代价**：面板与相机 DMA 在没有一半数据缓存的情况下跑。面板整帧是 DMA 写、渲染工作集在内部 DRAM，量过的路径不读它；但 `[INPUT]` 的 17–25 ms 与 AEC 数字是 64 KiB 缓存时代量的，换缓存后要重测。
+- **`TX_QUEUE` 仍由这 48 KiB 决定**：一帧在驱动里要占一份约 1.5 KiB 的拷贝。rc.0 的 `WIFI_TX_RETRY`（默认开，`.cargo/config.toml` 显式钉住）把被拒的帧留在队列里等下次轮询，不再静默丢；beta.1 下同样的堆压力表现为「帧交出去了、线上没有」，只能靠 TCP RTO 重传，190 KB 的资源 60 s 只走 26 KB。`log-04` 对这条拒绝只多一句 `warn!`，但要 4.1 KB 静态 RAM，本板 `stack.x` 当场报 location counter 倒退，所以它是关的。`DYNAMIC_RX_BUFFERS` 同理：24 个按 1.6 KiB 一只要 38 KiB，正好把这 48 KiB 吃干，本仓保持 4。
 
 ### app 的堆
 
@@ -49,7 +52,7 @@ C6 **没有 PSRAM**（esp-hal 的 `psram` 按 `soc_has_psram` 编译），app �
 
 ### `ungate_radio`
 
-`[实测]` esp-radio 1.0.0-beta.1 的 `pub(crate) fn init()` 负责开 modem 时钟、给 WiFi 域上电、脉冲复位、取 RTC 唤醒锁，**全 crate 没有调用者**。本板实测停在 `APB_CTRL.wifi_clk_en = 0xfffce030`、`dig_pwc` bit 17（`wifi_force_pd`）= 1。`chip-esp::ungate_radio()` 代做这几条写，`take_wifi()` 之前调用，实测 `0xfffce030 → 0xffffdfdf`、`0x20000 → 0`。
+`[实测]` esp-radio 1.0.0-rc.0 的射频初始化负责开 modem 时钟、给 WiFi 域上电、脉冲复位、取 RTC 唤醒锁，**全 crate 没有调用者**。本板实测停在 `APB_CTRL.wifi_clk_en = 0xfffce030`、`dig_pwc` bit 17（`wifi_force_pd`）= 1。`chip-esp::ungate_radio()` 代做这几条写，`take_wifi()` 之前调用，实测 `0xfffce030 → 0xffffdfdf`、`0x20000 → 0`。
 
 **它没有让扫描变稳**（改前 0/0/1，改后 0/1/1/1/1/1 与 1/1/0/1/0/1），所以射频电源/时钟不是扫描抖动的成因。保留是因为谁也不该让驱动跑在上电状态没人设的射频上。
 
@@ -57,7 +60,7 @@ C6 上这个 arm 是**空函数**：`init_clocks()` 注释写着 `// done in esp
 
 ## 静态墙：装箱的是按值携带的大件
 
-`[实测]` 主栈跨度 `_stack_start_cpu0 − _stack_end_cpu0`，下限由 `ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM` 钉住；当前 **91,960 B，下限 57,344 B，余量 34,616 B**，实测峰值 38,152 B。量它认 `_stack_end`，不认符号和（节对齐会让逐符号求和与位置计数器差几百字节）。细节见[硬件约束记录](@/records/iot/hardware-constraints.md)的「主任务栈容量」。
+`[实测，2026-12-14，rc.0 + 新链接脚本]` 主栈跨度 `_stack_start_cpu0 − _stack_end_cpu0`，下限由 `ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM` 钉住；当前 **65,328 B（`0x3fcd97e0..0x3fce9710`），下限 57,344 B，余量 7,984 B**，引导路径实测峰值 29,336 B。`esp-bootloader-esp-idf 0.7.0` 把 `dram2_seg` 上沿从 `0x3FCED710` 收到 `0x3FCEB710`，`ROM_BOOT_STACKS` 从 `0x4000` 改为 `0x2000`，跨度因此从 91,960 B 掉到 65,328 B；`_stack_start_cpu0` 未动。量它认 `_stack_end`，不认符号和（节对齐会让逐符号求和与位置计数器差几百字节）。Audio 页在旧跨度下的峰值是 38,152 B，换跨度后还没重测。细节见[硬件约束记录](@/records/iot/hardware-constraints.md)的「主任务栈容量」。
 
 会撞墙的三类大件，修法都是**装箱一次**：
 
@@ -151,6 +154,8 @@ C6 上这个 arm 是**空函数**：`init_clocks()` 注释写着 `// done in esp
 
 `[实测]` 上述两项都不是稳定性的证明：同一版固件在同一信道会从「ping 40/40、`state` 40/40」摆到「ping 0/30、160 KB 传到一半停」，RSSI 始终 −48…−58 dBm，设备连在路由器自己的 BSSID 上，Mac↔路由器全程 0 % 丢包。台架信道与邻居环境会变，复现时先看同一时刻的 ping 与 `ap_info().signal_strength`，不要把摆动记到固件头上。
 
+`[实测]` 上面那种摆动里最大的一份不在链路，而在板上：摄像头 XCLK 的 24 MHz 方波（GPIO5）一直在辐射，产品空闲丢包 20%、RTT 200–900 ms；把它改成只在 Camera 页取帧时路由后，同一位置变成 0–5%、13–40 ms。排「链路差」时先确认有没有板载时钟/屏幕在跑，见 [`camera.md`](@/records/iot/camera.md)。
+
 `[查证：ESP-IDF Wi-Fi driver guide]` **连接进行中不能扫**：`esp_wifi_scan_start()` 在连接时立即失败（连接优先级更高）。本仓结构天然满足：扫与连在同一个任务里，凭据一到手就离开扫描循环去 `hold`/`join`。
 
 认证只有一个产品决定：有口令 → `Wpa2Personal`，没口令 → `Open`。**空口令不能塞进 `Wpa2Personal`**：空口令的 WPA2 配置是 AP 会拒绝的请求，不是它忽略的字段；`OPEN` 行免键盘直连在 bsp 层会走不通。`[未实测]` 台架上没有开放网络，这一支只有状态机测试与代码审读。
@@ -170,7 +175,7 @@ C6 上这个 arm 是**空函数**：`init_clocks()` 注释写着 `// done in esp
 
 ## 凭据：`creds` 分区与双槽
 
-`esp-storage 0.10` + 自控槽格式，不引 NVS：这一处要存的是**一个定长列表**，格式自己拿得住、能一行行读。
+`esp-hal` 的 `Flash` + 自控槽格式，不引 NVS：这一处要存的是**一个定长列表**，格式自己拿得住、能一行行读。
 
 **分区**：`creds,data,undefined,,0x2000,`。`[实测]` 离线复验（`espflash partition-table --to-binary <csv> -o pt.bin` 再 `--to-csv pt.bin`）。两个 4 KiB 槽（8 KiB）是**双槽轮写**要的：一次保存只写「上次没写的那一槽」，读时取 `sequence` 大的那条；写到一半掉电留下的是另一条旧副本。子类型必须写**名字**（`undefined` = `DATA_UNDEFINED` 0x06）：写十六进制会让 `esp-idf-part` 在 `unwrap()` 上 panic。
 
@@ -188,7 +193,7 @@ C6 上这个 arm 是**空函数**：`init_clocks()` 注释写着 `// done in esp
 
 **库自己交出来的那份不写**（`Origin::Stored`：开机自读的第一条、点已存行那一条）：那份副本就是盘上这一条，写回去只是白烧一个扇区。代价是点已存行连上**不会**把它顶到最前（`remember` 的置顶只发生在面板重新打了一次口令那种场合）。
 
-**`multicore_auto_park()` 在 esp-rtos 下会把两颗核一起卡死**（`[实测]`）：第一次保存凭据后几毫秒，`[PLAY]` / `[INPUT]` / `[DISPLAY]` 全部停在同一毫秒，无 panic、无看门狗复位，而 `creds` 里是一条完整有效的记录——写盘成功了，死的是写完之后。根因是 esp-rs/esp-hal#6438：它在每次 ROM 调用前后停/放另一颗核，两次停核之间本核中断开着；挂起的中断要拿 APP 核持有的东西时两边互等。修法是把整个 span 包进 `critical_section`（`iot-chip-esp::with_other_core_parked`，S3 用 `CpuControl::{park_core, unpark_core}`，C6 单核直接执行 `f`）；`bsp-esp` 的 `CredentialRegion::{erase, write}` 是唯一调用点。代价是本核关中断约 10 ms（4 KiB 擦除 3,939 µs、124 B 写入 6,392 µs），同一轮 `[PLAY]` 仍是 400 feeds / 2 s。板级 `.multicore_auto_park()` 保留为兜底。
+**`esp-storage` 的 `multicore_auto_park()` 在 esp-rtos 下会把两颗核一起卡死**（`[实测]`）：第一次保存凭据后几毫秒，`[PLAY]` / `[INPUT]` / `[DISPLAY]` 全部停在同一毫秒，无 panic、无看门狗复位，而 `creds` 里是一条完整有效的记录——写盘成功了，死的是写完之后。根因是 esp-rs/esp-hal#6438：它在每次 ROM 调用前后停/放另一颗核，两次停核之间本核中断开着；挂起的中断要拿 APP 核持有的东西时两边互等。esp-hal 1.3 的 `Flash`（`Config::default()` = `MultiCoreStrategy::AutoPark`）不再有这个窗口：`park_other_masked` 在停核的同时屏蔽本核中断，`ParkGuard` 退出时才放回。`bsp-esp` 的 `CredentialRegion::{erase, write}` 直接调它，自写的 `with_other_core_parked` 与 `esp-storage` 一并删除。代价是写入期间本核关中断约 10 ms（4 KiB 擦除 3,939 µs、124 B 写入 6,392 µs，旧包裹下量的）。
 
 **保存后列表的已存标记是旧的**：从面板打字那条路是 `browse()` 拿到的凭据，`hold()` 在 browse 返回之后调用，手里的 `history` 是 `None`；写盘成功后若只按 `history.marked()` 发布，页面要等下一轮扫描才纠正（实测 0.8 s，浏览态最长 5 s）。点回那一行会读到 `saved = false` → 升键盘问口令。修法是 `Scan::remark` 把页面正在显示的那份列表按库重标再发；`a_save_marks_the_list_the_page_is_already_showing` 钉住。
 

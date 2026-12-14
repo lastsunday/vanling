@@ -30,7 +30,7 @@ async fn main(_spawner: Spawner) -> ! {
     iot_chip_esp::init_logging();
     log::info!("[PROBE] audio-only build: no panel, touch, motion or capture");
 
-    let (board, timer, tick, _feed, _panel) = match Board::new_audio_only(peripherals) {
+    let (board, timer, _feed, _panel) = match Board::new_audio_only(peripherals) {
         Ok(startup) => startup,
         Err(error) => {
             log::error!("[PROBE] audio bring-up failed, resetting: {error:?}");
@@ -38,6 +38,6 @@ async fn main(_spawner: Spawner) -> ! {
         }
     };
 
-    iot_chip_esp::start_rtos(timer.timer0, tick);
+    iot_chip_esp::start_rtos(timer.timer0);
     iot_app::bench::probe::audio::run(board).await
 }

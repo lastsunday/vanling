@@ -12,6 +12,40 @@ use crate::shared::route::PageId;
 /// The largest state document this build can write. A worst-case test pins the real one under it.
 pub const STATE_BYTES: usize = 1_024;
 
+/// One bit per top-level group, so a page can subscribe to the parts it draws.
+pub const FIELD_PAGE: u16 = 1 << 0;
+pub const FIELD_LINK: u16 = 1 << 1;
+pub const FIELD_ROLES: u16 = 1 << 2;
+pub const FIELD_BACKED: u16 = 1 << 3;
+pub const FIELD_LIGHTS: u16 = 1 << 4;
+pub const FIELD_BACKLIGHT: u16 = 1 << 5;
+pub const FIELD_GLOW: u16 = 1 << 6;
+pub const FIELD_AUDIO: u16 = 1 << 7;
+pub const FIELD_PLAYBACK: u16 = 1 << 8;
+pub const FIELD_MUTED: u16 = 1 << 9;
+pub const FIELD_DROPPED: u16 = 1 << 10;
+pub const FIELD_HEALTH: u16 = 1 << 11;
+pub const FIELD_ALL: u16 = (1 << 12) - 1;
+
+/// A group's name as the page names it; `None` for a name this build has no group for.
+pub fn field_mask(name: &str) -> Option<u16> {
+    Some(match name {
+        "page" => FIELD_PAGE,
+        "link" => FIELD_LINK,
+        "roles" => FIELD_ROLES,
+        "backed" => FIELD_BACKED,
+        "lights" => FIELD_LIGHTS,
+        "backlight" => FIELD_BACKLIGHT,
+        "glow" => FIELD_GLOW,
+        "audio" => FIELD_AUDIO,
+        "playback" => FIELD_PLAYBACK,
+        "muted" => FIELD_MUTED,
+        "dropped" => FIELD_DROPPED,
+        "health" => FIELD_HEALTH,
+        _ => return None,
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WebLight {
     /// `0` off, `1` breathing, `2` solid.
@@ -150,150 +184,246 @@ impl WebState {
 
     /// The state document, written into `out`; `None` when it does not fit.
     pub fn json(&self, out: &mut [u8]) -> Option<usize> {
-        let page = PageId::from_code(self.page).map_or("", |page| page.path());
+        self.json_fields(out, FIELD_ALL)
+    }
+
+    /// Only the groups in `mask`; an empty mask writes `{}`.
+    pub fn json_fields(&self, out: &mut [u8], mask: u16) -> Option<usize> {
+        let mut sink = Bounded::new(out);
+        let mut comma = false;
+        let ok =
+            sink.write(b"{") && self.write_fields(&mut sink, &mut comma, mask) && sink.write(b"}");
+        ok.then(|| sink.written())
+    }
+
+    /// The groups in `mask` whose value differs from `prev`; nothing changed writes `{}`.
+    pub fn diff_fields(&self, prev: &Self, out: &mut [u8], mask: u16) -> Option<usize> {
         let mut sink = Bounded::new(out);
         let mut comma = false;
         let ok = sink.write(b"{")
-            && push_field(&mut sink, &mut comma, "page")
-            && sink.write(b"{\"code\":")
-            && push_usize(&mut sink, usize::from(self.page))
-            && sink.write(b",\"name\":")
-            && write_string(&mut sink, page.as_bytes())
-            && sink.write(b"}")
-            && push_field(&mut sink, &mut comma, "link")
-            && sink.write(b"{")
+            && self.write_diff(&mut sink, &mut comma, prev, mask)
+            && sink.write(b"}");
+        ok.then(|| sink.written())
+    }
+
+    fn write_fields(&self, out: &mut impl Sink, comma: &mut bool, mask: u16) -> bool {
+        (mask & FIELD_PAGE == 0 || self.write_page(out, comma))
+            && (mask & FIELD_LINK == 0 || self.write_link(out, comma))
+            && (mask & FIELD_ROLES == 0 || self.write_roles(out, comma))
+            && (mask & FIELD_BACKED == 0
+                || push_number(out, comma, "backed", i64::from(self.backed)))
+            && (mask & FIELD_LIGHTS == 0 || self.write_lights(out, comma))
+            && (mask & FIELD_BACKLIGHT == 0
+                || push_number(out, comma, "backlight", i64::from(self.backlight)))
+            && (mask & FIELD_GLOW == 0 || self.write_glow(out, comma))
+            && (mask & FIELD_AUDIO == 0 || push_number(out, comma, "audio", i64::from(self.audio)))
+            && (mask & FIELD_PLAYBACK == 0
+                || push_number(out, comma, "playback", i64::from(self.playback)))
+            && (mask & FIELD_MUTED == 0 || push_bool(out, comma, "muted", self.muted))
+            && (mask & FIELD_DROPPED == 0
+                || push_count(out, comma, "dropped", self.dropped as usize))
+            && (mask & FIELD_HEALTH == 0 || self.write_health(out, comma))
+    }
+
+    fn write_diff(&self, out: &mut impl Sink, comma: &mut bool, prev: &Self, mask: u16) -> bool {
+        if mask & FIELD_PAGE != 0 && self.page != prev.page && !self.write_page(out, comma) {
+            return false;
+        }
+        if mask & FIELD_LINK != 0 && self.link_differs(prev) && !self.write_link(out, comma) {
+            return false;
+        }
+        if mask & FIELD_ROLES != 0 && self.roles != prev.roles && !self.write_roles(out, comma) {
+            return false;
+        }
+        if mask & FIELD_BACKED != 0
+            && self.backed != prev.backed
+            && !push_number(out, comma, "backed", i64::from(self.backed))
+        {
+            return false;
+        }
+        if mask & FIELD_LIGHTS != 0 && self.lights != prev.lights && !self.write_lights(out, comma)
+        {
+            return false;
+        }
+        if mask & FIELD_BACKLIGHT != 0
+            && self.backlight != prev.backlight
+            && !push_number(out, comma, "backlight", i64::from(self.backlight))
+        {
+            return false;
+        }
+        if mask & FIELD_GLOW != 0 && self.glow != prev.glow && !self.write_glow(out, comma) {
+            return false;
+        }
+        if mask & FIELD_AUDIO != 0
+            && self.audio != prev.audio
+            && !push_number(out, comma, "audio", i64::from(self.audio))
+        {
+            return false;
+        }
+        if mask & FIELD_PLAYBACK != 0
+            && self.playback != prev.playback
+            && !push_number(out, comma, "playback", i64::from(self.playback))
+        {
+            return false;
+        }
+        if mask & FIELD_MUTED != 0
+            && self.muted != prev.muted
+            && !push_bool(out, comma, "muted", self.muted)
+        {
+            return false;
+        }
+        if mask & FIELD_DROPPED != 0
+            && self.dropped != prev.dropped
+            && !push_count(out, comma, "dropped", self.dropped as usize)
+        {
+            return false;
+        }
+        if mask & FIELD_HEALTH != 0 && self.health != prev.health && !self.write_health(out, comma)
+        {
+            return false;
+        }
+        true
+    }
+
+    fn link_differs(&self, prev: &Self) -> bool {
+        self.phase != prev.phase
+            || self.error != prev.error
+            || self.ssid != prev.ssid
+            || self.ssid_len != prev.ssid_len
+            || self.address != prev.address
+            || self.mac != prev.mac
+            || self.saved != prev.saved
+            || self.setup != prev.setup
+            || self.channel != prev.channel
+            || self.rssi != prev.rssi
+            || self.secured != prev.secured
+    }
+
+    fn write_page(&self, out: &mut impl Sink, comma: &mut bool) -> bool {
+        let page = PageId::from_code(self.page).map_or("", |page| page.path());
+        push_field(out, comma, "page")
+            && out.write(b"{\"code\":")
+            && push_usize(out, usize::from(self.page))
+            && out.write(b",\"name\":")
+            && write_string(out, page.as_bytes())
+            && out.write(b"}")
+    }
+
+    fn write_link(&self, out: &mut impl Sink, comma: &mut bool) -> bool {
+        push_field(out, comma, "link")
+            && out.write(b"{")
             && {
                 let mut inner = false;
-                push_number(&mut sink, &mut inner, "phase", i64::from(self.phase))
-                    && push_number(&mut sink, &mut inner, "error", i64::from(self.error))
+                push_number(out, &mut inner, "phase", i64::from(self.phase))
+                    && push_number(out, &mut inner, "error", i64::from(self.error))
                     && push_text(
-                        &mut sink,
+                        out,
                         &mut inner,
                         "ssid",
                         &self.ssid[..usize::from(self.ssid_len)],
                     )
                     && match self.address {
                         Some(address) => {
-                            push_field(&mut sink, &mut inner, "address")
-                                && write_ipv4(&mut sink, address)
+                            push_field(out, &mut inner, "address") && write_ipv4(out, address)
                         }
-                        None => push_field(&mut sink, &mut inner, "address") && sink.write(b"null"),
+                        None => push_field(out, &mut inner, "address") && out.write(b"null"),
                     }
                     && match self.mac {
                         Some(mac) => {
-                            push_field(&mut sink, &mut inner, "mac")
-                                && sink.write(b"\"")
-                                && push_bssid(&mut sink, mac)
-                                && sink.write(b"\"")
+                            push_field(out, &mut inner, "mac")
+                                && out.write(b"\"")
+                                && push_bssid(out, mac)
+                                && out.write(b"\"")
                         }
-                        None => push_field(&mut sink, &mut inner, "mac") && sink.write(b"null"),
+                        None => push_field(out, &mut inner, "mac") && out.write(b"null"),
                     }
-                    && push_bool(&mut sink, &mut inner, "saved", self.saved)
-                    && push_bool(&mut sink, &mut inner, "setup", self.setup)
+                    && push_bool(out, &mut inner, "saved", self.saved)
+                    && push_bool(out, &mut inner, "setup", self.setup)
                     && match self.channel {
                         Some(channel) => {
-                            push_number(&mut sink, &mut inner, "channel", i64::from(channel))
+                            push_number(out, &mut inner, "channel", i64::from(channel))
                         }
-                        None => push_field(&mut sink, &mut inner, "channel") && sink.write(b"null"),
+                        None => push_field(out, &mut inner, "channel") && out.write(b"null"),
                     }
                     && match self.rssi {
-                        Some(rssi) => push_number(&mut sink, &mut inner, "rssi", i64::from(rssi)),
-                        None => push_field(&mut sink, &mut inner, "rssi") && sink.write(b"null"),
+                        Some(rssi) => push_number(out, &mut inner, "rssi", i64::from(rssi)),
+                        None => push_field(out, &mut inner, "rssi") && out.write(b"null"),
                     }
                     && match self.secured {
-                        Some(secured) => push_bool(&mut sink, &mut inner, "secured", secured),
-                        None => push_field(&mut sink, &mut inner, "secured") && sink.write(b"null"),
+                        Some(secured) => push_bool(out, &mut inner, "secured", secured),
+                        None => push_field(out, &mut inner, "secured") && out.write(b"null"),
                     }
             }
-            && sink.write(b"}")
-            && push_field(&mut sink, &mut comma, "roles")
-            && sink.write(b"[")
+            && out.write(b"}")
+    }
+
+    fn write_roles(&self, out: &mut impl Sink, comma: &mut bool) -> bool {
+        push_field(out, comma, "roles")
+            && out.write(b"[")
             && {
                 let mut inner = false;
                 self.roles.iter().all(|role| {
-                    sink.write(if inner { &b","[..] } else { &b""[..] })
+                    out.write(if inner { &b","[..] } else { &b""[..] })
                         && {
                             inner = true;
                             true
                         }
-                        && push_usize(&mut sink, usize::from(*role))
+                        && push_usize(out, usize::from(*role))
                 })
             }
-            && sink.write(b"]")
-            && push_number(&mut sink, &mut comma, "backed", i64::from(self.backed))
-            && push_field(&mut sink, &mut comma, "lights")
-            && sink.write(b"[")
+            && out.write(b"]")
+    }
+
+    fn write_lights(&self, out: &mut impl Sink, comma: &mut bool) -> bool {
+        push_field(out, comma, "lights")
+            && out.write(b"[")
             && {
                 let mut inner = false;
                 self.lights.iter().all(|light| {
                     let mut field = false;
-                    sink.write(if inner { &b","[..] } else { &b""[..] })
+                    out.write(if inner { &b","[..] } else { &b""[..] })
                         && {
                             inner = true;
                             true
                         }
-                        && sink.write(b"{")
-                        && push_number(&mut sink, &mut field, "mode", i64::from(light.mode))
-                        && push_number(
-                            &mut sink,
-                            &mut field,
-                            "brightness",
-                            i64::from(light.brightness),
-                        )
-                        && push_number(&mut sink, &mut field, "hue", i64::from(light.hue))
-                        && push_number(&mut sink, &mut field, "effect", i64::from(light.effect))
-                        && push_number(&mut sink, &mut field, "period", i64::from(light.period))
-                        && sink.write(b"}")
+                        && out.write(b"{")
+                        && push_number(out, &mut field, "mode", i64::from(light.mode))
+                        && push_number(out, &mut field, "brightness", i64::from(light.brightness))
+                        && push_number(out, &mut field, "hue", i64::from(light.hue))
+                        && push_number(out, &mut field, "effect", i64::from(light.effect))
+                        && push_number(out, &mut field, "period", i64::from(light.period))
+                        && out.write(b"}")
                 })
             }
-            && sink.write(b"]")
-            && push_number(
-                &mut sink,
-                &mut comma,
-                "backlight",
-                i64::from(self.backlight),
-            )
-            && push_field(&mut sink, &mut comma, "glow")
-            && sink.write(b"{")
+            && out.write(b"]")
+    }
+
+    fn write_glow(&self, out: &mut impl Sink, comma: &mut bool) -> bool {
+        push_field(out, comma, "glow")
+            && out.write(b"{")
             && {
                 let mut inner = false;
-                push_number(&mut sink, &mut inner, "scope", i64::from(self.glow.scope))
-                    && push_number(
-                        &mut sink,
-                        &mut inner,
-                        "pattern",
-                        i64::from(self.glow.pattern),
-                    )
-                    && push_number(&mut sink, &mut inner, "period", i64::from(self.glow.period))
-                    && push_number(&mut sink, &mut inner, "hue", i64::from(self.glow.hue))
-                    && push_number(&mut sink, &mut inner, "peak", i64::from(self.glow.peak))
+                push_number(out, &mut inner, "scope", i64::from(self.glow.scope))
+                    && push_number(out, &mut inner, "pattern", i64::from(self.glow.pattern))
+                    && push_number(out, &mut inner, "period", i64::from(self.glow.period))
+                    && push_number(out, &mut inner, "hue", i64::from(self.glow.hue))
+                    && push_number(out, &mut inner, "peak", i64::from(self.glow.peak))
             }
-            && sink.write(b"}")
-            && push_number(&mut sink, &mut comma, "audio", i64::from(self.audio))
-            && push_number(&mut sink, &mut comma, "playback", i64::from(self.playback))
-            && push_bool(&mut sink, &mut comma, "muted", self.muted)
-            && push_count(&mut sink, &mut comma, "dropped", self.dropped as usize)
-            && push_field(&mut sink, &mut comma, "health")
-            && sink.write(b"{")
+            && out.write(b"}")
+    }
+
+    fn write_health(&self, out: &mut impl Sink, comma: &mut bool) -> bool {
+        push_field(out, comma, "health")
+            && out.write(b"{")
             && {
                 let mut inner = false;
-                push_count(
-                    &mut sink,
-                    &mut inner,
-                    "heapFree",
-                    self.health.heap_free as usize,
-                ) && push_count(
-                    &mut sink,
-                    &mut inner,
-                    "heapMin",
-                    self.health.heap_min as usize,
-                ) && push_number(&mut sink, &mut inner, "clock", i64::from(self.health.clock))
-                    && push_count(&mut sink, &mut inner, "uptime", self.health.uptime as usize)
-                    && push_count(&mut sink, &mut inner, "served", self.health.served as usize)
+                push_count(out, &mut inner, "heapFree", self.health.heap_free as usize)
+                    && push_count(out, &mut inner, "heapMin", self.health.heap_min as usize)
+                    && push_number(out, &mut inner, "clock", i64::from(self.health.clock))
+                    && push_count(out, &mut inner, "uptime", self.health.uptime as usize)
+                    && push_count(out, &mut inner, "served", self.health.served as usize)
             }
-            && sink.write(b"}")
-            && sink.write(b"}");
-        ok.then(|| sink.written())
+            && out.write(b"}")
     }
 }
 

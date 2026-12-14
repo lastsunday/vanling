@@ -151,14 +151,11 @@ fn without_tests(text: &str) -> String {
     const MARKS: [&str; 2] = ["#[cfg(test)]", "#[cfg(all(test,"];
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    loop {
-        let Some((at, mark)) = MARKS
-            .iter()
-            .filter_map(|mark| rest.find(mark).map(|at| (at, *mark)))
-            .min_by_key(|(at, _)| *at)
-        else {
-            break;
-        };
+    while let Some((at, mark)) = MARKS
+        .iter()
+        .filter_map(|mark| rest.find(mark).map(|at| (at, *mark)))
+        .min_by_key(|(at, _)| *at)
+    {
         out.push_str(&rest[..at]);
         match item_end(&rest[at + mark.len()..]) {
             Some(end) => rest = &rest[at + mark.len() + end..],

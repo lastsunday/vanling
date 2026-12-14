@@ -66,9 +66,20 @@ tasks:
     deps:
       - ~:check
 
-  # The sound catalogue's files are build products of `iot-tool`'s table.
+  # The sound catalogue's files are build products of `iot-tool`'s table; the device half
+  # of the tool is host-only, so nothing else lints it.
   test-tool:
-    command: 'cargo test -p iot-tool'
+    script: |
+      set -e
+      cargo clippy -p iot-tool --all-targets -- -D warnings
+      cargo test -p iot-tool
+
+  # Host-side commands, arguments after `--` forwarded: `moon run iot:tool -- log s3 --until panic`.
+  tool:
+    command: 'cargo run --quiet -p iot-tool --'
+    options:
+      cache: false
+      runInCI: false
 
   # Rebuild `sounds/*.mid` from the recipes. Writes the source tree, so never in CI.
   gen-midi-assets:
@@ -145,16 +156,13 @@ tasks:
       runInCI: false
 
   # The partition table carries `creds` and `phy_init`; espflash's default has neither, so
-  # the device would boot with no saved networks. An explicit `espflash` because the cargo
-  # runner cannot receive `--partition-table`. `--flash-size 8mb` is the part's size.
+  # the device would boot with no saved networks. `--flash-size 8mb` is the part's size.
   flash:
     script: |
-      espflash flash --chip esp32c6 \
+      cargo run --quiet -p iot-tool -- flash c6 \
         --flash-size 8mb \
         --partition-table partitions/esp32c6-devkitc-1.csv \
-        -a hard-reset \
         --monitor \
-        ${IOT_PORT:+--port $IOT_PORT} \
         target/$CARGO_ESP_TARGET/release/vanling
     deps:
       - ~:build
@@ -171,7 +179,7 @@ tasks:
       runInCI: false
 
   # s3 (xtensa-esp32s3): dispatched by scripts/iot-xtensa.sh, which uses the espup
-  # toolchain (pinned 1.98.1.0) or the local image. Every bin is named so each probe is
+  # toolchain (pinned 1.100.0.0) or the local image. Every bin is named so each probe is
   # type-checked; `wifi-probe` is named for its own `required-features`. `check-s3` does not
   # link, so the camera's 150 KB frame arena only shows up in `build-s3` / `image-s3`.
   check-s3:
@@ -179,7 +187,7 @@ tasks:
       bash ../../scripts/iot-xtensa.sh check -p iot-app \
         --bin vanling --bin audio-probe --bin camera-probe --bin multicore-s3 \
         --bin demand-probe --bin aec-probe --bin clock-probe --bin echo-probe \
-        --bin wifi-probe \
+        --bin wifi-probe --bin net-probe \
         --target xtensa-esp32s3-none-elf \
         -Z build-std=core,alloc \
         --no-default-features --features lckfb-szpi-esp32s3,console-auto
@@ -197,7 +205,7 @@ tasks:
   # `wifi-probe`, whose `required-features` are `wifi`.
   check-c6:
     command: >-
-      cargo check -p iot-app --bin vanling --bin wifi-probe
+      cargo check -p iot-app --bin vanling --bin wifi-probe --bin net-probe
       --no-default-features --features esp32c6-devkitc-1,console-auto
       --target $CARGO_ESP_TARGET
     inputs:
@@ -279,11 +287,9 @@ tasks:
   # `-a watchdog-reset`: a plain DTR reset does not re-sample strapping on native USB.
   flash-s3:
     script: |
-      espflash flash --chip esp32s3 \
+      cargo run --quiet -p iot-tool -- flash s3 \
         --flash-size 16mb \
         --partition-table partitions/lckfb-szpi-esp32s3.csv \
-        -a watchdog-reset \
-        ${IOT_PORT:+--port $IOT_PORT} \
         target/xtensa-esp32s3-none-elf/release/vanling
     deps:
       - ~:build-s3
@@ -294,11 +300,9 @@ tasks:
 
   flash-s3-camera:
     script: |
-      espflash flash --chip esp32s3 \
+      cargo run --quiet -p iot-tool -- flash s3 \
         --flash-size 16mb \
         --partition-table partitions/lckfb-szpi-esp32s3.csv \
-        -a watchdog-reset \
-        ${IOT_PORT:+--port $IOT_PORT} \
         target/xtensa-esp32s3-none-elf/release/vanling-camera
     deps:
       - ~:build-s3-camera
@@ -311,9 +315,7 @@ tasks:
   # the application without unplugging.
   reset-s3:
     script: |
-      espflash reset --chip esp32s3 \
-        ${IOT_PORT:+--port $IOT_PORT} \
-        -a watchdog-reset
+      cargo run --quiet -p iot-tool -- reset s3
     options:
       cache: false
       runInCI: false
@@ -345,11 +347,9 @@ tasks:
 
   flash-panel-typing-s3:
     script: |
-      espflash flash --chip esp32s3 \
+      cargo run --quiet -p iot-tool -- flash s3 \
         --flash-size 16mb \
         --partition-table partitions/lckfb-szpi-esp32s3.csv \
-        -a watchdog-reset \
-        ${IOT_PORT:+--port $IOT_PORT} \
         target/xtensa-esp32s3-none-elf/release/vanling-panel
     deps:
       - ~:panel-typing-s3
@@ -414,7 +414,7 @@ tasks:
 
   flash-probe-aec-s3:
     script: |
-      espflash flash --chip esp32s3 -a watchdog-reset ${IOT_PORT:+--port $IOT_PORT} target/xtensa-esp32s3-none-elf/release/aec-probe
+      cargo run --quiet -p iot-tool -- flash s3 target/xtensa-esp32s3-none-elf/release/aec-probe
     deps:
       - ~:probe-aec-s3
     options:
@@ -439,9 +439,41 @@ tasks:
 
   flash-probe-echo-s3:
     script: |
-      espflash flash --chip esp32s3 -a watchdog-reset ${IOT_PORT:+--port $IOT_PORT} target/xtensa-esp32s3-none-elf/release/echo-probe
+      cargo run --quiet -p iot-tool -- flash s3 target/xtensa-esp32s3-none-elf/release/echo-probe
     deps:
       - ~:probe-echo-s3
+    options:
+      persistent: true
+      cache: false
+      runInCI: false
+
+  # The radio and the IP stack with one fixed answer, and no other task. Times the same 341 B
+  # against the same probe as the product, so a link that is clean here and slow in `vanling`
+  # is the product's tasks rather than the radio. Reads the saved networks from `creds`, so
+  # the partition table below is the product's, not the default one.
+  probe-net-s3:
+    script: |
+      bash ../../scripts/iot-xtensa.sh build --release -p iot-app --bin net-probe \
+        --target xtensa-esp32s3-none-elf \
+        -Z build-std=core,alloc \
+        --no-default-features --features lckfb-szpi-esp32s3,console-auto
+    inputs:
+      - '@group(build-inputs)'
+    outputs:
+      - 'target/xtensa-esp32s3-none-elf/release/net-probe'
+    deps:
+      - ~:check-s3
+    options:
+      runInCI: false
+
+  flash-probe-net-s3:
+    script: |
+      cargo run --quiet -p iot-tool -- flash s3 \
+        --flash-size 16mb \
+        --partition-table partitions/lckfb-szpi-esp32s3.csv \
+        target/xtensa-esp32s3-none-elf/release/net-probe
+    deps:
+      - ~:probe-net-s3
     options:
       persistent: true
       cache: false
@@ -487,15 +519,13 @@ tasks:
       cache: false
       runInCI: false
 
-  # `-a watchdog-reset` on the S3 only: its native-USB reset path does not re-sample
-  # strapping. The C6 boots on a plain DTR reset and espflash refuses it there.
+  # The reset is the board's: the S3's native-USB path does not re-sample strapping, so it
+  # takes a watchdog reset; the C6 boots on the plain DTR reset.
   flash-probe-wifi-s3:
     script: |
-      espflash flash --chip esp32s3 \
+      cargo run --quiet -p iot-tool -- flash s3 \
         --flash-size 16mb \
         --partition-table partitions/lckfb-szpi-esp32s3.csv \
-        -a watchdog-reset \
-        ${IOT_PORT:+--port $IOT_PORT} \
         target/xtensa-esp32s3-none-elf/release/wifi-probe
     deps:
       - ~:probe-wifi-s3
@@ -506,9 +536,8 @@ tasks:
 
   flash-probe-wifi-c6:
     script: |
-      espflash flash --chip esp32c6 \
+      cargo run --quiet -p iot-tool -- flash c6 \
         --partition-table partitions/esp32c6-devkitc-1.csv \
-        ${IOT_PORT:+--port $IOT_PORT} \
         target/riscv32imac-unknown-none-elf/release/wifi-probe
     deps:
       - ~:probe-wifi-c6
@@ -519,7 +548,7 @@ tasks:
 
   flash-probe-clock-s3:
     script: |
-      espflash flash --chip esp32s3 -a watchdog-reset ${IOT_PORT:+--port $IOT_PORT} target/xtensa-esp32s3-none-elf/release/clock-probe
+      cargo run --quiet -p iot-tool -- flash s3 target/xtensa-esp32s3-none-elf/release/clock-probe
     deps:
       - ~:probe-clock-s3
     options:
@@ -529,7 +558,7 @@ tasks:
 
   flash-probe-audio-s3:
     script: |
-      espflash flash --chip esp32s3 -a watchdog-reset ${IOT_PORT:+--port $IOT_PORT} target/xtensa-esp32s3-none-elf/release/audio-probe
+      cargo run --quiet -p iot-tool -- flash s3 target/xtensa-esp32s3-none-elf/release/audio-probe
     deps:
       - ~:probe-audio-s3
     options:
@@ -539,7 +568,7 @@ tasks:
 
   flash-probe-camera-s3:
     script: |
-      espflash flash --chip esp32s3 -a watchdog-reset ${IOT_PORT:+--port $IOT_PORT} target/xtensa-esp32s3-none-elf/release/camera-probe
+      cargo run --quiet -p iot-tool -- flash s3 target/xtensa-esp32s3-none-elf/release/camera-probe
     deps:
       - ~:probe-camera-s3
     options:
@@ -562,7 +591,7 @@ tasks:
 
   flash-probe-multicore-s3:
     script: |
-      espflash flash --chip esp32s3 -a watchdog-reset ${IOT_PORT:+--port $IOT_PORT} target/xtensa-esp32s3-none-elf/release/multicore-s3
+      cargo run --quiet -p iot-tool -- flash s3 target/xtensa-esp32s3-none-elf/release/multicore-s3
     deps:
       - ~:probe-multicore-s3
     options:
@@ -572,11 +601,9 @@ tasks:
 
   flash-s3-thrift:
     script: |
-      espflash flash --chip esp32s3 \
+      cargo run --quiet -p iot-tool -- flash s3 \
         --flash-size 16mb \
         --partition-table partitions/lckfb-szpi-esp32s3.csv \
-        -a watchdog-reset \
-        ${IOT_PORT:+--port $IOT_PORT} \
         target/xtensa-esp32s3-none-elf/release/vanling-thrift
     deps:
       - ~:build-s3-thrift
@@ -587,7 +614,7 @@ tasks:
 
   flash-probe-demand-s3:
     script: |
-      espflash flash --chip esp32s3 -a watchdog-reset ${IOT_PORT:+--port $IOT_PORT} target/xtensa-esp32s3-none-elf/release/demand-probe
+      cargo run --quiet -p iot-tool -- flash s3 target/xtensa-esp32s3-none-elf/release/demand-probe
     deps:
       - ~:probe-demand-s3
     options:

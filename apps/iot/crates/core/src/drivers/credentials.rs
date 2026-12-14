@@ -23,8 +23,26 @@ const ENTRY_BYTES: usize = 1 + SSID_BYTES + 1 + PASSWORD_BYTES + 2 + 8;
 /// The version 2 header, whose entries start right after it.
 const V2_HEADER_BYTES: usize = 12;
 
-/// Header for the current version: the version 2 fields plus the device key.
-const HEADER_BYTES: usize = 20;
+/// Version 3 adds the device key; version 4 appends the certificate authority.
+const V3_HEADER_BYTES: usize = 20;
+
+/// The CA key is the only secret in this record and never leaves the part.
+pub const CA_KEY_BYTES: usize = 32;
+
+/// One extra SAN, enough for a hostname and a few labels.
+pub const CERT_NAME_BYTES: usize = 48;
+
+pub const MAX_CERT_NAMES: usize = 4;
+
+const NAME_COUNT_BYTES: usize = 1;
+
+const NAME_SLOT_BYTES: usize = 1 + CERT_NAME_BYTES;
+
+const V4_HEADER_BYTES: usize =
+    V3_HEADER_BYTES + CA_KEY_BYTES + NAME_COUNT_BYTES + MAX_CERT_NAMES * NAME_SLOT_BYTES;
+
+/// The current header, whose entries start right after it.
+const HEADER_BYTES: usize = V4_HEADER_BYTES;
 
 const KEY_BYTES: usize = 8;
 
@@ -32,15 +50,108 @@ const CRC_BYTES: usize = 4;
 
 const MAGIC: [u8; 4] = *b"VLNC";
 
-/// 3 adds the key; a version 2 record still loads, with no key.
-const VERSION: u8 = 3;
+/// 4 adds the CA; older records still load, with no CA of their own.
+const VERSION: u8 = 4;
 
 /// The most a record can occupy.
 pub const RECORD_BYTES: usize = HEADER_BYTES + MAX_SAVED_NETWORKS * ENTRY_BYTES + CRC_BYTES;
 
 const _: () = assert!(ENTRY_BYTES.is_multiple_of(4));
-const _: () = assert!(RECORD_BYTES.is_multiple_of(4));
 const _: () = assert!(RECORD_BYTES as u32 <= SLOT_BYTES);
+
+/// A name the page typed is not a DNS hostname this leaf can carry.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct InvalidName;
+
+/// The extra DNS names the leaf certificate carries beside the built-in ones.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct CertNames {
+    entries: [[u8; CERT_NAME_BYTES]; MAX_CERT_NAMES],
+    lengths: [u8; MAX_CERT_NAMES],
+    len: u8,
+}
+
+impl CertNames {
+    pub const EMPTY: Self = Self {
+        entries: [[0; CERT_NAME_BYTES]; MAX_CERT_NAMES],
+        lengths: [0; MAX_CERT_NAMES],
+        len: 0,
+    };
+
+    pub const fn empty() -> Self {
+        Self::EMPTY
+    }
+
+    pub fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn get(&self, index: usize) -> Option<&[u8]> {
+        let length = usize::from(*self.lengths.get(index)?);
+        (index < self.len()).then(|| &self.entries[index][..length])
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &[u8]> + '_ {
+        (0..self.len()).filter_map(|index| self.get(index))
+    }
+
+    /// Replace the list from a comma- or space-separated string. A name is a DNS hostname:
+    /// ASCII letters, digits, dots and hyphens, at most [`CERT_NAME_BYTES`].
+    pub fn set_from_text(&mut self, text: &str) -> Result<(), InvalidName> {
+        *self = Self::EMPTY;
+        for name in text.split(|character: char| character == ',' || character.is_whitespace()) {
+            if name.is_empty() {
+                continue;
+            }
+            self.push(name.as_bytes())?;
+        }
+        Ok(())
+    }
+
+    fn push(&mut self, name: &[u8]) -> Result<(), InvalidName> {
+        if self.len() == MAX_CERT_NAMES || !is_dns_name(name) {
+            return Err(InvalidName);
+        }
+        let slot = self.len();
+        let length = name.len();
+        for (to, from) in self.entries[slot][..length].iter_mut().zip(name) {
+            *to = from.to_ascii_lowercase();
+        }
+        self.lengths[slot] = length as u8;
+        self.len += 1;
+        Ok(())
+    }
+}
+
+fn is_dns_name(name: &[u8]) -> bool {
+    if name.is_empty()
+        || name.len() > CERT_NAME_BYTES
+        || name[0] == b'.'
+        || name[name.len() - 1] == b'.'
+    {
+        return false;
+    }
+    let mut last = 0;
+    for &byte in name {
+        if !(byte.is_ascii_lowercase()
+            || byte.is_ascii_uppercase()
+            || byte.is_ascii_digit()
+            || byte == b'.'
+            || byte == b'-')
+        {
+            return false;
+        }
+        if byte == b'.' && last == b'.' {
+            return false;
+        }
+        last = byte;
+    }
+    true
+}
 
 /// A region of flash the store can keep its records in: whole sectors, erased before they
 /// are written, addressed from the region's own start.
@@ -74,6 +185,9 @@ pub struct Store<R> {
     networks: SavedNetworks,
     /// Written by the setup page; `None` means a random key per boot.
     key: Option<DeviceKey>,
+    /// The certificate authority's scalar; `None` until the first boot makes one.
+    ca: Option<[u8; CA_KEY_BYTES]>,
+    names: CertNames,
     sequence: u32,
     next: usize,
 }
@@ -81,16 +195,13 @@ pub struct Store<R> {
 impl<R: FlashRegion> Store<R> {
     /// Read the region and keep the newest record in it.
     pub fn open(mut region: R) -> (Self, Opened) {
-        let mut newest: Option<(usize, u32, SavedNetworks, Option<DeviceKey>)> = None;
+        let mut newest: Option<(usize, u32, Record)> = None;
         let mut unreadable = None;
         for slot in 0..SLOTS {
             match read_slot(&mut region, slot) {
-                Ok(Some((sequence, networks, key))) => {
-                    if newest
-                        .as_ref()
-                        .is_none_or(|(_, best, _, _)| sequence > *best)
-                    {
-                        newest = Some((slot, sequence, networks, key));
+                Ok(Some((sequence, record))) => {
+                    if newest.as_ref().is_none_or(|(_, best, _)| sequence > *best) {
+                        newest = Some((slot, sequence, record));
                     }
                 }
                 Ok(None) => {}
@@ -98,11 +209,13 @@ impl<R: FlashRegion> Store<R> {
             }
         }
         let (store, opened) = match newest {
-            Some((slot, sequence, networks, key)) => (
+            Some((slot, sequence, record)) => (
                 Self {
                     region,
-                    networks,
-                    key,
+                    networks: record.networks,
+                    key: record.key,
+                    ca: record.ca,
+                    names: record.names,
                     sequence,
                     next: (slot + 1) % SLOTS,
                 },
@@ -113,6 +226,8 @@ impl<R: FlashRegion> Store<R> {
                     region,
                     networks: SavedNetworks::empty(),
                     key: None,
+                    ca: None,
+                    names: CertNames::EMPTY,
                     sequence: 0,
                     next: 0,
                 },
@@ -134,6 +249,36 @@ impl<R: FlashRegion> Store<R> {
     /// The key the setup page kept, if any.
     pub fn key(&self) -> Option<DeviceKey> {
         self.key
+    }
+
+    /// The certificate authority's scalar, if this part has made one.
+    pub fn ca(&self) -> Option<&[u8; CA_KEY_BYTES]> {
+        self.ca.as_ref()
+    }
+
+    /// Keep a CA scalar; `Ok(false)` when the record already holds it.
+    pub fn set_ca(&mut self, ca: Option<[u8; CA_KEY_BYTES]>) -> Result<bool, RegionError> {
+        if self.ca == ca {
+            return Ok(false);
+        }
+        self.ca = ca;
+        self.write_out()?;
+        Ok(true)
+    }
+
+    /// The extra leaf SANs the setup page kept.
+    pub fn names(&self) -> &CertNames {
+        &self.names
+    }
+
+    /// Replace the extra SANs; `Ok(false)` when they did not move.
+    pub fn set_names(&mut self, names: CertNames) -> Result<bool, RegionError> {
+        if self.names == names {
+            return Ok(false);
+        }
+        self.names = names;
+        self.write_out()?;
+        Ok(true)
     }
 
     /// Keep this key in the record; `Ok(false)` when the record already names it.
@@ -189,7 +334,15 @@ impl<R: FlashRegion> Store<R> {
     fn write_out(&mut self) -> Result<(), RegionError> {
         self.sequence = self.sequence.wrapping_add(1);
         let mut record = [0u8; RECORD_BYTES];
-        let written = encode(&self.networks, self.key, self.sequence, &mut record);
+        let written = encode(
+            VERSION,
+            &self.networks,
+            self.key,
+            self.ca,
+            self.names,
+            self.sequence,
+            &mut record,
+        );
         let at = self.next as u32 * SLOT_BYTES;
         self.region.erase(at, SLOT_BYTES)?;
         self.region.write(at, &record[..written])?;
@@ -198,10 +351,17 @@ impl<R: FlashRegion> Store<R> {
     }
 }
 
+struct Record {
+    networks: SavedNetworks,
+    key: Option<DeviceKey>,
+    ca: Option<[u8; CA_KEY_BYTES]>,
+    names: CertNames,
+}
+
 fn read_slot<R: FlashRegion>(
     region: &mut R,
     slot: usize,
-) -> Result<Option<(u32, SavedNetworks, Option<DeviceKey>)>, RegionError> {
+) -> Result<Option<(u32, Record)>, RegionError> {
     let at = slot as u32 * SLOT_BYTES;
     let mut header = [0u8; HEADER_BYTES];
     region.read(at, &mut header)?;
@@ -226,31 +386,50 @@ fn read_slot<R: FlashRegion>(
 const fn header_bytes(version: u8) -> Option<usize> {
     match version {
         2 => Some(V2_HEADER_BYTES),
+        3 => Some(V3_HEADER_BYTES),
         VERSION => Some(HEADER_BYTES),
         _ => None,
     }
 }
 
 fn encode(
+    version: u8,
     networks: &SavedNetworks,
     key: Option<DeviceKey>,
+    ca: Option<[u8; CA_KEY_BYTES]>,
+    names: CertNames,
     sequence: u32,
     record: &mut [u8; RECORD_BYTES],
 ) -> usize {
+    let header = header_bytes(version).expect("the caller names a version this build writes");
     let body = networks.len() * ENTRY_BYTES;
     record[..MAGIC.len()].copy_from_slice(&MAGIC);
-    record[4] = VERSION;
+    record[4] = version;
     record[5] = networks.len() as u8;
     record[6..8].copy_from_slice(&(body as u16).to_le_bytes());
     record[8..12].copy_from_slice(&sequence.to_le_bytes());
-    let key = key.map_or([0u8; KEY_BYTES], DeviceKey::to_stored);
-    record[V2_HEADER_BYTES..HEADER_BYTES].copy_from_slice(&key);
+    let stored_key = key.map_or([0u8; KEY_BYTES], DeviceKey::to_stored);
+    record[V2_HEADER_BYTES..V3_HEADER_BYTES].copy_from_slice(&stored_key);
+    if header == HEADER_BYTES {
+        record[V3_HEADER_BYTES..V3_HEADER_BYTES + CA_KEY_BYTES]
+            .copy_from_slice(&ca.unwrap_or([0; CA_KEY_BYTES]));
+        let names_at = V3_HEADER_BYTES + CA_KEY_BYTES;
+        record[names_at] = names.len() as u8;
+        for index in 0..MAX_CERT_NAMES {
+            let at = names_at + NAME_COUNT_BYTES + index * NAME_SLOT_BYTES;
+            let Some(name) = names.get(index) else {
+                continue;
+            };
+            record[at] = name.len() as u8;
+            record[at + 1..at + 1 + name.len()].copy_from_slice(name);
+        }
+    }
     for index in 0..networks.len() {
         let Some(credentials) = networks.get(index) else {
             continue;
         };
         let hint = networks.hint(index);
-        let entry = HEADER_BYTES + index * ENTRY_BYTES;
+        let entry = header + index * ENTRY_BYTES;
         let ssid = credentials.ssid.as_bytes();
         let password = credentials.password.as_bytes();
         record[entry] = ssid.len() as u8;
@@ -262,18 +441,18 @@ fn encode(
         record[hint_at..hint_at + 6].copy_from_slice(&hint.bssid);
         record[hint_at + 6] = hint.channel;
     }
-    let end = HEADER_BYTES + body;
+    let end = header + body;
     let checksum = crc32(&record[..end]).to_le_bytes();
     record[end..end + CRC_BYTES].copy_from_slice(&checksum);
     end + CRC_BYTES
 }
 
-fn decode(record: &[u8]) -> Option<(u32, SavedNetworks, Option<DeviceKey>)> {
+fn decode(record: &[u8]) -> Option<(u32, Record)> {
     if record.len() < V2_HEADER_BYTES + CRC_BYTES || record[..MAGIC.len()] != MAGIC {
         return None;
     }
-    let header_bytes = header_bytes(record[4])?;
-    if record.len() < header_bytes + CRC_BYTES {
+    let header = header_bytes(record[4])?;
+    if record.len() < header + CRC_BYTES {
         return None;
     }
     let count = record[5] as usize;
@@ -281,7 +460,7 @@ fn decode(record: &[u8]) -> Option<(u32, SavedNetworks, Option<DeviceKey>)> {
     if count > MAX_SAVED_NETWORKS || body != count * ENTRY_BYTES {
         return None;
     }
-    let end = header_bytes + body;
+    let end = header + body;
     if end + CRC_BYTES > record.len() {
         return None;
     }
@@ -290,14 +469,36 @@ fn decode(record: &[u8]) -> Option<(u32, SavedNetworks, Option<DeviceKey>)> {
         return None;
     }
     let sequence = u32::from_le_bytes(record[8..12].try_into().ok()?);
-    let key = if header_bytes == HEADER_BYTES {
-        DeviceKey::from_stored(record[V2_HEADER_BYTES..HEADER_BYTES].try_into().ok()?)
+    let key = (header >= V3_HEADER_BYTES)
+        .then(|| DeviceKey::from_stored(record[V2_HEADER_BYTES..V3_HEADER_BYTES].try_into().ok()?))
+        .flatten();
+    let (ca, names) = if header == HEADER_BYTES {
+        let ca = record[V3_HEADER_BYTES..V3_HEADER_BYTES + CA_KEY_BYTES]
+            .try_into()
+            .ok()?;
+        let names_at = V3_HEADER_BYTES + CA_KEY_BYTES;
+        let count = record[names_at] as usize;
+        if count > MAX_CERT_NAMES {
+            return None;
+        }
+        let mut names = CertNames::EMPTY;
+        for index in 0..count {
+            let at = names_at + NAME_COUNT_BYTES + index * NAME_SLOT_BYTES;
+            let length = record[at] as usize;
+            if length > CERT_NAME_BYTES {
+                return None;
+            }
+            names.entries[index][..length].copy_from_slice(&record[at + 1..at + 1 + length]);
+            names.lengths[index] = length as u8;
+        }
+        names.len = count as u8;
+        (Some(ca), names)
     } else {
-        None
+        (None, CertNames::EMPTY)
     };
     let mut networks = SavedNetworks::empty();
     for index in 0..count {
-        let entry = header_bytes + index * ENTRY_BYTES;
+        let entry = header + index * ENTRY_BYTES;
         let ssid_len = record[entry] as usize;
         let password_len = record[entry + 1 + SSID_BYTES] as usize;
         if ssid_len > SSID_BYTES || password_len > PASSWORD_BYTES {
@@ -321,7 +522,15 @@ fn decode(record: &[u8]) -> Option<(u32, SavedNetworks, Option<DeviceKey>)> {
             },
         );
     }
-    Some((sequence, networks, key))
+    Some((
+        sequence,
+        Record {
+            networks,
+            key,
+            ca,
+            names,
+        },
+    ))
 }
 
 fn crc32(bytes: &[u8]) -> u32 {
@@ -471,7 +680,15 @@ mod tests {
         let mut networks = SavedNetworks::empty();
         networks.remember(&network);
         let mut record = [0u8; RECORD_BYTES];
-        let written = encode(&networks, None, 1, &mut record);
+        let written = encode(
+            VERSION,
+            &networks,
+            None,
+            None,
+            CertNames::EMPTY,
+            1,
+            &mut record,
+        );
         record[4] = 1;
         let end = HEADER_BYTES + networks.len() * ENTRY_BYTES;
         let checksum = crc32(&record[..end]).to_le_bytes();
@@ -490,25 +707,90 @@ mod tests {
         let mut networks = SavedNetworks::empty();
         networks.remember(&network);
         let mut record = [0u8; RECORD_BYTES];
-        encode(
+        let written = encode(
+            2,
             &networks,
             Some(DeviceKey::literal(b"ABCD2345")),
+            None,
+            CertNames::EMPTY,
             4,
             &mut record,
         );
-        // Version 2 has an eight-byte shorter header and no key, so the body moves down.
-        let body = networks.len() * ENTRY_BYTES;
-        record.copy_within(HEADER_BYTES..HEADER_BYTES + body, V2_HEADER_BYTES);
-        record[4] = 2;
-        let end = V2_HEADER_BYTES + body;
-        let checksum = crc32(&record[..end]).to_le_bytes();
-        record[end..end + CRC_BYTES].copy_from_slice(&checksum);
-        fake.bytes[..end + CRC_BYTES].copy_from_slice(&record[..end + CRC_BYTES]);
+        fake.bytes[..written].copy_from_slice(&record[..written]);
 
         let (store, opened) = Store::open(&mut fake);
         assert_eq!(opened, Opened::Loaded);
         assert_eq!(store.networks().get(0), Some(network));
         assert_eq!(store.key(), None);
+    }
+
+    #[test]
+    fn a_version_three_record_loads_without_a_ca() {
+        let mut fake = Fake::blank();
+        let network = Fake::network("neighbour", "hunter2");
+        let mut networks = SavedNetworks::empty();
+        networks.remember(&network);
+        let mut record = [0u8; RECORD_BYTES];
+        let written = encode(
+            3,
+            &networks,
+            Some(DeviceKey::literal(b"ABCD2345")),
+            None,
+            CertNames::EMPTY,
+            7,
+            &mut record,
+        );
+        fake.bytes[..written].copy_from_slice(&record[..written]);
+
+        let (store, opened) = Store::open(&mut fake);
+        assert_eq!(opened, Opened::Loaded);
+        assert_eq!(store.networks().get(0), Some(network));
+        assert_eq!(store.key(), Some(DeviceKey::literal(b"ABCD2345")));
+        assert_eq!(store.ca(), None);
+        assert!(store.names().is_empty());
+    }
+
+    #[test]
+    fn the_ca_and_the_extra_names_survive_a_reset() {
+        let mut fake = Fake::blank();
+        let ca = [0x5a; CA_KEY_BYTES];
+        let mut names = CertNames::empty();
+        names
+            .set_from_text("console.test, desk.example")
+            .expect("two DNS names");
+        {
+            let (mut store, _) = Store::open(&mut fake);
+            assert_eq!(store.ca(), None);
+            assert_eq!(store.set_ca(Some(ca)), Ok(true));
+            assert_eq!(store.set_names(names), Ok(true));
+            assert_eq!(store.set_names(names), Ok(false), "no second write");
+        }
+
+        let (store, opened) = Store::open(&mut fake);
+        assert_eq!(opened, Opened::Loaded);
+        assert_eq!(store.ca(), Some(&ca));
+        assert_eq!(store.names(), &names);
+        assert_eq!(store.names().get(0), Some(&b"console.test"[..]));
+    }
+
+    #[test]
+    fn a_name_that_is_not_a_dns_label_is_refused() {
+        let mut names = CertNames::empty();
+        assert!(names.set_from_text("ok.local").is_ok());
+        assert!(names.set_from_text("../bad").is_err());
+        assert!(
+            names.set_from_text("has space").is_ok(),
+            "two names, both plain"
+        );
+        assert!(names.set_from_text("a.b.c.d.e.f").is_ok());
+        assert!(names.set_from_text("bad_underscore").is_err());
+        assert!(names.set_from_text("1.2.3.4").is_ok());
+        assert!(
+            names
+                .set_from_text(&"a".repeat(CERT_NAME_BYTES + 1))
+                .is_err()
+        );
+        assert!(names.set_from_text("one,two,three,four,five").is_err());
     }
 
     #[test]

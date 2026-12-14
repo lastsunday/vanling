@@ -1,6 +1,7 @@
 //! Safe mode's read-only diagnostic surface. Deliberately not the SPA's setup page: a phone can
 //! read what failed, and nothing on the page can change the device or write credentials.
-//! Power-cycling or reflashing is the way out.
+//! Power-cycling is the way out: the crash count lives in an RTC register that a reset or a
+//! reflash does not clear.
 
 use core::fmt::{self, Write};
 
@@ -69,7 +70,7 @@ pub fn write_status(out: &mut [u8], facts: &Facts) -> Option<usize> {
     }
     writeln!(
         &mut writer,
-        "mode: {}\nread-only: power-cycle or reflash to leave safe mode",
+        "mode: {}\nread-only: power-cycle to leave safe mode (a reset does not clear the count)",
         if facts.station {
             "station"
         } else {

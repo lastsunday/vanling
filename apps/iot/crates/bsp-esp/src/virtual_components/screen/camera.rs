@@ -17,6 +17,7 @@ const THUMBNAIL_INTERVAL_MS: u64 = CAMERA_THUMBNAIL_PERIOD_MS as u64;
 pub(super) struct CameraFeed {
     source: Option<Box<dyn FrameSource + Send>>,
     thumbnail_last_ms: Option<u64>,
+    tap_last_ms: Option<u64>,
 }
 
 impl CameraFeed {
@@ -24,6 +25,7 @@ impl CameraFeed {
         Self {
             source: None,
             thumbnail_last_ms: None,
+            tap_last_ms: None,
         }
     }
 
@@ -43,6 +45,26 @@ impl CameraFeed {
         };
         source.resume(frame);
         true
+    }
+
+    /// Hands the finished picture to the network lanes, at the page's pace rather than the
+    /// panel's.
+    pub(super) fn tap(&mut self, frame: &mut [u8], width: usize, height: usize, now_ms: u64) {
+        use iot_core::drivers::media;
+        let wanted = media::wanted();
+        if wanted & media::WANT_VIDEO != 0 {
+            let due = self
+                .tap_last_ms
+                .is_none_or(|last| now_ms.saturating_sub(last) >= u64::from(media::frame_ms()));
+            if due {
+                media::camera()
+                    .publish_with(|out| media::pack_gray565(frame, width, height, 4, out));
+                self.tap_last_ms = Some(now_ms);
+            }
+        }
+        if wanted & media::WANT_REMOTE != 0 {
+            media::blit_remote(frame, width, height);
+        }
     }
 
     pub(super) fn advance(
@@ -121,6 +143,7 @@ impl Screen {
         let Some(readout) = self.camera.advance(frame, now_ms, period_ms) else {
             return false;
         };
+        self.camera.tap(frame, width, height, now_ms);
 
         let render_start = Instant::now();
         painter.paint_camera(

@@ -8,7 +8,7 @@ FROM debian:bookworm-slim@sha256:7ff6ba31527b9e336162fa061746c366c4b2032f4d2cff2
 
 ARG CONTAINER_USER=esp
 ARG ESP_BOARD=esp32s3
-ARG XTENSA_VERSION=1.98.1.0
+ARG XTENSA_VERSION=1.100.0.0
 # 0.18.0 is yanked on crates.io; 0.17.1 is the last release upstream kept.
 ARG ESPUP_VERSION=0.17.1
 

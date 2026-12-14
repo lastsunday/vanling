@@ -3,6 +3,8 @@
 use crate::runtime::system::System;
 use crate::runtime::workers::Input;
 use crate::state::DeviceManager;
+use iot_core::demand::{Claim, DemandKey, Mode, Priority};
+use iot_core::drivers::media;
 
 pub(crate) struct DemandSystem<'a> {
     input: Input<'a>,
@@ -16,6 +18,17 @@ impl<'a> DemandSystem<'a> {
 
 impl System for DemandSystem<'_> {
     fn tick(&mut self, manager: &mut DeviceManager, _now_ms: u32) {
-        self.input.publish(manager.demand());
+        let mut demand = *manager.demand();
+        // A call records no matter which page the panel shows; the Audio page's own demand
+        // only covers its own recording.
+        if media::wanted() & media::WANT_MIC != 0
+            && !demand.claim(DemandKey::AUDIO).mode.is_collecting()
+        {
+            demand.set(
+                DemandKey::AUDIO,
+                Claim::new(Mode::Continuous, 0, Priority::Primary),
+            );
+        }
+        self.input.publish(&demand);
     }
 }

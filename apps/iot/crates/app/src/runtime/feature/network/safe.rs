@@ -362,7 +362,7 @@ async fn serial_park(reason: &str) -> ! {
     log::error!("[SAFE] {reason}; the product is not started and no watchdog is armed");
     loop {
         Timer::after(Duration::from_secs(10)).await;
-        log::error!("[SAFE] still parked; press reset, reflash over USB, or power-cycle");
+        log::error!("[SAFE] still parked; unplug the board to leave safe mode");
     }
 }
 

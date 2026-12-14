@@ -3,8 +3,8 @@ title = "Camera Implementation Record"
 weight = 30
 sort_by = "weight"
 [extra]
-source_file_hash = "2c8db32c2612a8c6c9be337551278c3a28dbc0b7"
-translated_at = "2026-12-03T15:07:32Z"
+source_file_hash = "c482576bbf1b0d7421394cd6b8c279ec4a003fa4"
+translated_at = "2026-12-14T06:44:08Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -187,3 +187,57 @@ The panel is the opposite: **no MISO**, so any register readback is `0x00` (what
 A DMA chain that fails in `rearm`/`resume` takes the same route: it goes back into `parked` with the reason recorded, and the next page pass retries, rather than only logging a single "going dark" line and staying silent for good.
 
 `[measured]` A temporary patch made the first sensor bring-up fail, with `IOT_BOOT_PAGE=camera`: at 2.17 s it printed `sensor deferred, retrying while the page is open`, and at 8.25 s `sensor id 0x2145`, `sensor answered, capture running`, `first frame arrived`.
+
+## The master clock is a 2.4 GHz interferer; route it only while capturing
+
+`[measured]` The sensor's XCLK is a 24 MHz square wave on GPIO5, driven by LCD_CAM's `CAM_CLK`. While it was routed from boot onwards, the S3 station link lost **20%** of its idle pings with RTTs of 200–900 ms; the C6 and the gateway were at 0% at the same moment, RSSI −51…−56 dBm. Taking that clock off the pin changed the same link to **0–5%** and 13–40 ms. This is why the product link was worse than the probe's: **the probe has no camera**.
+
+`[measured]` A 24 MHz square wave puts a harmonic every 24 MHz across 2.4 GHz, and channel 11 (2462 MHz) sits between the 102nd and 103rd. The old `Camera::with_master_clock` drove it at the default **20 mA**, and never turned it off.
+
+What the fix does:
+
+- `MasterClock` owns the pin (`Output`, 5 mA drive, initially low): it calls `connect_to(CAM_CLK)` only while frames are wanted, and `disconnect_from` plus a low level in `pause()`. After disconnecting, the GPIO output register drives the pin low instead of leaving it floating.
+- A clock that stopped and starts again resumes the sensor from wherever it froze, so `pause()` clears `ready`: the next `resume` re-runs `bring_up` (`init` is idempotent and rewrites the window and mirror), putting the readout back on a known boundary. The cost is two extra I²C sequences when entering the Camera page, the same as boot.
+
+`[measured]` `camera-probe` with a 5 s stop every 15 s (temporary patch, reverted after the check): `sensor clock gated` → no polling for 5 s → `sensor clock routed` → `sensor id 0x2145`, `sensor answered, capture running`, and frames returned within the same second (5 frames in the 6 s window, then 10–11 per 2 s as before the stop).
+
+`[measured]` Product firmware (clock routed only while capturing): the boot log has no `sensor clock routed`; `settle.sh 192.168.1.136 8` shows eight blocks at 0% loss, avg 19–31 ms (the first two blocks right after boot once showed 10%, then stayed at 0%).
+
+
+## A DMA channel index out of bounds inside `Camera::receive` at boot
+
+`[measured, 2026-12-14]` After moving to esp-hal 1.3 / esp-radio rc.0 the product image panicked here on every boot with `codegen-units = 1` (five in a row, the fifth entry being safe mode):
+
+```
+[00:00:01.265] INFO - [CAM] chain verified: 40 descriptors, ending at null
+panicked at esp32s3-0.38.0/src/dma.rs:25:10:
+index out of bounds: the len is 5 but the index is 116
+```
+
+`n` is `ChannelInfo::channel` (`l8ui a10, [info], 28`), while `&DMA_CH2::INFO` is a constant in flash whose byte 28 is always `0x02`; `AhbGdmaRxChannel` starts with `[info, state]`, so an out-of-range `n` means **the `info` pointer in the `Camera` is not `&DMA_CH2::INFO`**. The `.noinit` probe read `0x3c016834` — the low 16 bits of the correct `0x3c066834` with `0x3c01` in the high half, so `[bad + 28]` lands inside a string and reads as `'n'` (110) / `'c'` (99) / `'u'` (116).
+
+`[measured]` The damage is in `new_dvp`'s **return value**, not around `receive`: three probes (top of `new_camera`, top of `new_sensor_capture`, just before `receive`) all read the same bad word, at consistent addresses (`0x3fce0b20` in `new_camera`, `0x3fce06d8` in the parameter copy). `new_dvp`'s epilogue writes the 20 B `Camera` field by field into the return slot, and the `info` word is lowered into two `s8i` plus one `s16i`:
+
+```
+4227eac1:  l32r   a8, <lit>          ; a8 = 0x3c066834 (&DMA_CH2::INFO)
+4227eac4:  s8i    a8, a10, 0         ; [0] = 0x34
+4227eac7:  srli   a8, a8, 8
+4227eaca:  s8i    a8, a10, 1         ; [1] = 0x68
+4227eacd:  retw.n
+4227ea61:  s16i   a4, a10, 2         ; [2..4] = a4
+4227ea68:  l16ui  a4, a8, 2          ; a4 = *(u16 *)(INFO + 2) = 0x3c01
+```
+
+What should have been one `s32i` became "low 16 bits from the literal, high 16 bits read from `INFO + 2`", and `INFO + 0` points at `0x3c0143a0`, whose high half is also `0x3c01` — the compiler applied a same-64 KiB-page assumption to two objects that are not on the same page. This is a layout-sensitive bug in the Xtensa backend; the `s16i`-where-`s32i`-belongs family is also recorded in `esp-rs/rust#278`.
+
+`[measured]` Verdict and handling:
+
+- `codegen-units = 1` crashed on 3 of 3 boots with the same bad word `0x3c016834`; `codegen-units = 16` (LTO still on) booted clean 3 of 3 on the same source, and again 3 of 3 after every probe was removed.
+- Marking only `new_sensor_capture` as `#[inline(never)]` did not help (3 of 3 still crashed), so the trigger is the codegen-unit split itself, not "a big function got inlined".
+- The cost is the app partition going from 3,822,896 B to 3,969,056 B, 60.76% -> 63.09% (what `iot:image` prints).
+- **Recurrence test**: any source change can move the layout back. If `receive` ever reports `index out of bounds` with an index outside 0-4, bracket the window with those three probes instead of reasoning back from the panic.
+- The CPU numbers in `@/records/iot/aec.md` were measured at cgu=1 and were not re-run after the switch, so `aec-probe` absolutes may move by a point or two.
+
+`[measured]` `camera-probe` never reproduced it on the same dependency set: its `Camera` reads `[3c005400, 3fcc5908, 00050001, 00000000, 00000001]` (`info`, `state`, config, two niche bytes), so whether it hits depends on the layout of the whole image, not on the camera code.
+
+Safe mode blocks the product path: once five crashes are recorded, neither a reset nor a reflash clears `store0` (`@/records/iot/hardware-constraints.md`); during the probing a single `store0 = 0` in the report block kept boots normal, and it has been removed together with the probes.

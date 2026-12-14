@@ -26,7 +26,7 @@
           # Xtensa Rust toolchain for ESP32-S3; must match XTENSA_VERSION in
           # scripts/iot-xtensa.sh so CI (native espup) and macOS Intel (the image
           # scripts/iot-xtensa-image.sh builds) use the same compiler.
-          xtensaRust = "1.98.1.0";
+          xtensaRust = "1.100.0.0";
           android = {
             buildTools = "36.0.0";
             ndk = "28.2.13676358";

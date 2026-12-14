@@ -2,8 +2,8 @@
 title = "Cheat Sheet"
 weight = 22
 [extra]
-source_file_hash = "cf2e359b1433d76db0983732c8f2322cce9805e8"
-translated_at = "2026-11-23T00:00:00Z"
+source_file_hash = "2773ef5a79af766795d273d264c9fad8515ff687"
+translated_at = "2026-12-14T06:44:09Z"
 +++
 
 # Cheat Sheet
@@ -242,7 +242,10 @@ cd apps/server && cargo run -p vanling-server --features cuda -- \
 | `moon run iot:lint-smoke` | Clippy for `host-smoke` | — |
 | `moon run iot:test` | core and app (host backend) tests | — |
 | `moon run iot:test-bsp` | Board-level tests with every component feature | — |
-| `moon run iot:test-tool` | Check the sound catalogue against its generated table | — |
+| `moon run iot:test-tool` | `iot-tool`'s clippy and tests (host-side flash/log/ELF subcommands) | — |
+| `moon run iot:tool -- log s3 --until panic` | Reset and capture; stops at the `--until` line, after `--idle` 5 quiet seconds, or at the `--secs` cap; `--grep` keeps matching lines, `--out` still gets everything | Goes through `espflash monitor`, so no traffic at the same time |
+| `moon run iot:tool -- tail /tmp/build.log --until "Finished"` | The same `--until`/`--idle`/`--secs`/`--grep`, pointed at a file: shows the last `--lines` (default 10), and `--until` scans what is already there too | Watch build output or a log someone else appends to instead of `sleep` + `tail -f` |
+| `moon run iot:tool -- elf stack` | Main-stack span, floor and headroom | Reads the S3 product ELF |
 | `moon run iot:smoke-host` | Host smoke run | Hits the cache; replay with `--force` |
 | `moon run iot:emu-smoke` | Boot the merged C6 image through `esp-emu` | Not cached; rebuilds and boots on every run |
 | `moon run iot:build-s3` | Build the S3 product image | Builds without flashing; memory exhaustion shows up here |
@@ -273,6 +276,7 @@ cd apps/server && cargo run -p vanling-server --features cuda -- \
 | `moon run docs:dev` | Serve locally and open a browser | Live reload |
 | `moon run docs:build` | Build into `public/` | Reports broken internal links and orphan pages |
 | `moon run docs:check-translation` | Verify `source_file_hash` in `.en.md` | Walks existing `.en.md` files only; a missing translation is not an error |
+| `moon run iot:tool -- docs translation --write` | Recompute stale `source_file_hash` and stamp `translated_at` | Writes the source tree, so never in CI |
 
 ## Release and maintenance {#release}
 
@@ -349,10 +353,11 @@ The `[DISPLAY] stack peak …`, `[PLAY] … feeds …`, and `[WIFI] … address 
 # Live log: read the port directly, not through the flash stub
 timeout 5 cat <port>
 
-# Full boot log: monitor needs a pty, and CTRL+R (0x12) only counts once it has connected.
-# The full recipe is in flashing.md.
-({ sleep 6; printf '\x12'; sleep 10; } | script -q -t 1 /tmp/boot.log \
-  espflash monitor --chip esp32s3 --port <port> -a no-reset) >/dev/null 2>&1
+# Full boot log: owns the port, resets, stops at "boot page" (or after 5 quiet seconds); the pty recipe is in flashing.md
+moon run iot:tool -- log s3 --until "boot page" --out /tmp/boot.log
+
+# Asserted replacement: zero hits or (without --all) several are errors; multi-line via --old @file, --dry-run first
+moon run iot:tool -- text replace --file <path> --old @/tmp/old.txt --new @/tmp/new.txt
 
 # Forget the saved network without reflashing; espflash does not read the device's table, so pass the csv
 espflash erase-parts --chip esp32s3 --port <port> \
@@ -377,7 +382,7 @@ nm <elf> | grep -E '_stack_(start|end)_cpu0'
 | server-ui sources | `moon run server-ui:typecheck`; add `server-ui:build` when the backend must embed it |
 | An IoT component feature or a `Cargo.toml` | `moon run iot:check-features` |
 | `scripts/iot-xtensa.sh` | `moon run iot:check-s3`, `iot:check-c6`, `iot:build-s3` |
-| A Chinese docs page | Recompute `source_file_hash` (`git hash-object <zh-page>.md`), then run `docs:check-translation` |
+| A Chinese docs page | `moon run iot:tool -- docs translation --write` (recomputes `source_file_hash` and `translated_at`), then `docs:check-translation` |
 | An English docs page, a template, or `zola.toml` | `moon run docs:build` |
 | Any `moon.yml` | The matching command table on this page |
 

@@ -16,6 +16,8 @@ use iot_core::drivers::network::{
 
 use super::scan::round;
 use super::setup::{Choice, Join, SetupMode, await_network, pick, resolve_join};
+#[cfg(feature = "tls")]
+use super::store;
 use super::store::{any, first_saved, forget, remark_and_publish, remember_key, save};
 use super::{LinkWatch, discard_setup, park, web};
 use crate::runtime::workers::NetworkInbox;
@@ -262,6 +264,11 @@ where
             &mut *own
         }
     };
+    // One allocation per association, reused by every mount in this hold: the page server is
+    // rebuilt each turn, and a fresh socket buffer each time would leak a page's worth. It is
+    // taken *after* the link is up: 576 KiB of PSRAM zeroed before an association was enough to
+    // cost the four-way handshake every attempt.
+    let mut page_buffers: Option<Box<web::StationBuffers>> = None;
     let mut written = false;
     let mut hint = saved
         .as_ref()
@@ -347,6 +354,7 @@ where
         };
         watch.note_gateway(stack_gateway(stack));
         station.note_address(address);
+        watch.note_address(address.map(|address| address.octets()));
         report(watch, station, saved.as_deref()).await;
         if address.is_none() {
             log::error!("[WIFI] no address within {ADDRESS_BUDGET_MS} ms");
@@ -361,15 +369,22 @@ where
             "[WIFI] {} B of heap free before the page server mounts",
             watch.heap_free()
         );
-        let mut page = Box::pin(
-            web::serve::<{ web::STA_PAGE_SOCKETS }, { web::STA_TX_BYTES }>(
+        let page =
+            web::serve::<{ web::STA_PAGE_SOCKETS }, { web::STA_RX_BYTES }, { web::STA_TX_BYTES }>(
+                &mut *page_buffers.get_or_insert_with(|| Box::new(web::StationBuffers::new())),
                 *stack,
                 watch.hardware(),
                 watch,
                 None,
                 false,
-            ),
-        );
+            );
+        #[cfg(feature = "tls")]
+        let mut page = Box::pin(embassy_futures::join::join(
+            page,
+            web::redirect(*stack, watch),
+        ));
+        #[cfg(not(feature = "tls"))]
+        let mut page = Box::pin(page);
         loop {
             let showing = watch.page().shows(PageId::Network);
             if showing && !shown && watch.scan().peek().is_none() {
@@ -419,6 +434,22 @@ where
                     remember_key(saved.as_deref_mut(), key);
                     continue;
                 }
+                Either3::Second(NetworkCommand::SetCertNames(names)) => {
+                    #[cfg(feature = "tls")]
+                    if let Some(ca) = store::set_cert_names(saved.as_deref_mut(), names) {
+                        watch.set_ca(ca);
+                    }
+                    #[cfg(not(feature = "tls"))]
+                    let _ = names;
+                    continue;
+                }
+                Either3::Second(NetworkCommand::RegenerateCa) => {
+                    #[cfg(feature = "tls")]
+                    if let Some(ca) = store::regenerate_ca(saved.as_deref_mut()) {
+                        watch.set_ca(ca);
+                    }
+                    continue;
+                }
                 // The page asks for a list even while the link holds: a connected station had
                 // nothing to scan, so it drew an empty band forever.
                 Either3::Second(NetworkCommand::ScanNow) => {
@@ -434,6 +465,7 @@ where
             let address = stack_address(stack);
             watch.note_gateway(stack_gateway(stack));
             station.note_address(address);
+            watch.note_address(address.map(|address| address.octets()));
             let status = station.status();
             if status.phase == LinkPhase::Connected && !station.is_connected() {
                 log::warn!("[WIFI] the driver no longer holds the station; associating again");

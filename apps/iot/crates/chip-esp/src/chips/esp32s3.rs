@@ -4,9 +4,7 @@ use crate::heap::Window;
 use embassy_executor::{SendSpawner, Spawner};
 use esp_bootloader_esp_idf::esp_app_desc;
 use esp_hal::clock::CpuClock;
-use esp_hal::peripherals::{
-    CPU_CTRL, FROM_CPU_INTR0, FROM_CPU_INTR1, FROM_CPU_INTR2, LPWR, PSRAM, Peripherals, SYSTEM,
-};
+use esp_hal::peripherals::{CPU_CTRL, FROM_CPU_INTR2, LPWR, PSRAM, Peripherals, SYSTEM};
 use esp_hal::psram::{Psram, PsramConfig};
 use esp_hal::rom::ets_update_cpu_frequency_rom;
 use esp_hal::system::Stack;
@@ -200,8 +198,8 @@ pub unsafe fn set_cpu_clock(clock: CpuClock) {
     })
 }
 
-pub fn start_rtos(timer: impl esp_rtos::TimerSource, int0: FROM_CPU_INTR0<'static>) {
-    esp_rtos::start(timer, int0);
+pub fn start_rtos(timer: impl esp_rtos::TimerSource) {
+    esp_rtos::start(timer);
 }
 
 static FEED_EXECUTOR: esp_hal::__macro_implementation::static_cell::StaticCell<
@@ -214,8 +212,8 @@ static FEED_EXECUTOR: esp_hal::__macro_implementation::static_cell::StaticCell<
 /// panel write (up to 16 ms), and the capture clock is slaved to the transmit unit, so a late
 /// feed is both a gap in the sound and a stalled microphone.
 ///
-/// `FROM_CPU_INTR1` is what `esp_rtos::start_second_core` uses, so this takes INTR2. Priority 2
-/// is one level above the thread; higher would starve input and render.
+/// esp-hal's inter-core IPC takes `FROM_CPU_INTR0` and `FROM_CPU_INTR1`, so this takes INTR2.
+/// Priority 2 is one level above the thread; higher would starve input and render.
 pub fn start_feed_executor(intr2: FROM_CPU_INTR2<'static>) -> SendSpawner {
     let executor = FEED_EXECUTOR.init(esp_rtos::embassy::InterruptExecutor::new(intr2));
     executor.start(esp_hal::interrupt::Priority::Priority2)
@@ -228,42 +226,18 @@ static SECOND_CORE_EXECUTOR: esp_hal::__macro_implementation::static_cell::Stati
 /// Boots the second APP core and runs `init` on a thread-mode executor there.
 pub fn start_second_core<const STACK_SIZE: usize>(
     cpu_control: CPU_CTRL<'static>,
-    intr1: FROM_CPU_INTR1<'static>,
     stack: &'static mut Stack<STACK_SIZE>,
     init: impl FnOnce(Spawner) + Send + 'static,
 ) {
-    esp_rtos::start_second_core(cpu_control, intr1, stack, move || {
+    esp_rtos::start_second_core(cpu_control, stack, move || {
         let executor = SECOND_CORE_EXECUTOR.init(esp_rtos::embassy::Executor::new());
         executor.run(init);
     });
 }
 
-/// Holds the other core still, with this core's interrupts masked, across a flash write.
-///
-/// `esp-storage`'s `multicore_auto_park` lets interrupts back on between ROM calls, so a
-/// pending scheduler interrupt can run while the other core is still parked and both wait
-/// on each other forever (esp-rs/esp-hal#6438; this board stops dead milliseconds after a
-/// credential is first saved).
-pub fn with_other_core_parked<R>(f: impl FnOnce() -> R) -> R {
-    critical_section::with(|_| {
-        // SAFETY: `esp_rtos::start_second_core` consumed `CPU_CTRL`, and nothing else writes
-        // the park registers after boot. `Cpu::other` names the core that is not running this
-        // one, which is what `park_core` requires.
-        let mut control = esp_hal::system::CpuControl::new(unsafe { CPU_CTRL::steal() });
-        let held = esp_hal::system::Cpu::other().find(|core| esp_hal::system::is_running(*core));
-        if let Some(core) = held {
-            unsafe { control.park_core(core) };
-        }
-        let out = f();
-        if let Some(core) = held {
-            control.unpark_core(core);
-        }
-        out
-    })
-}
-
-/// Twice the deepest reading [`panel_core_stack_peak`] has taken (4,780 B, Audio page).
-const PANEL_CORE_STACK_BYTES: usize = 12 * 1024;
+/// 1.7× the deepest reading [`panel_core_stack_peak`] has taken (4,780 B, Audio page): the
+/// other 4 KiB went to the radio's thread stacks, which live in the same `dram_seg`.
+const PANEL_CORE_STACK_BYTES: usize = 8 * 1024;
 
 /// What the second core's stack is filled with before it starts, so the deepest word it ever
 /// wrote can be found afterwards. A whole word rather than a byte, because `0xA5` turns up in
@@ -312,7 +286,6 @@ pub fn panel_core_stack_peak() -> Option<(usize, usize)> {
 /// chosen for.
 pub fn start_panel_core(
     cpu_control: CPU_CTRL<'static>,
-    intr1: FROM_CPU_INTR1<'static>,
     init: impl FnOnce(Spawner) + Send + 'static,
 ) {
     let stack = PANEL_CORE_STACK.init(Stack::new());
@@ -326,5 +299,5 @@ pub fn start_panel_core(
         );
     }
     PANEL_CORE_STACK_BOTTOM.store(stack.bottom() as usize, Ordering::Relaxed);
-    start_second_core(cpu_control, intr1, stack, init);
+    start_second_core(cpu_control, stack, init);
 }

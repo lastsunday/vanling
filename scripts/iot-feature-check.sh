@@ -49,7 +49,7 @@ CHIP_COMPONENTS=(
   # component to reach a crate (`iot-chip-esp`) that pulls in `esp-println`, whose
   # build script fails unless both a chip and a console are named — which an image
   # normally does on the app's behalf.
-  "wifi,esp-hal/esp32s3,esp-radio/esp32s3,esp-storage/esp32s3,iot-chip-esp/esp32s3,iot-chip-esp/console-auto"
+  "wifi,esp-hal/esp32s3,esp-radio/esp32s3,esp-bootloader-esp-idf/esp32s3,iot-chip-esp/esp32s3,iot-chip-esp/console-auto"
 )
 
 # The radio is the one component that reaches a part's memory layout as well as its
@@ -57,7 +57,7 @@ CHIP_COMPONENTS=(
 # build that checks one part's wiring has checked half of what the component assumes.
 # Named per chip rather than per feature because only this one is per chip.
 C6_COMPONENTS=(
-  "wifi,esp-hal/esp32c6,esp-radio/esp32c6,esp-storage/esp32c6,iot-chip-esp/esp32c6,iot-chip-esp/console-auto"
+  "wifi,esp-hal/esp32c6,esp-radio/esp32c6,esp-bootloader-esp-idf/esp32c6,iot-chip-esp/esp32c6,iot-chip-esp/console-auto"
 )
 
 failed=()

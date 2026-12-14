@@ -1,5 +1,10 @@
 import { z } from 'zod';
 
+export const certSchema = z.object({
+  fingerprint: z.string(),
+  names: z.array(z.string()),
+});
+
 export const helloSchema = z.object({
   name: z.string(),
   mac: z.string(),
@@ -80,6 +85,7 @@ export const stateSchema = z.object({
 });
 
 export type Hello = z.infer<typeof helloSchema>;
+export type Cert = z.infer<typeof certSchema>;
 export type Scan = z.infer<typeof scanSchema>;
 export type ScanRow = z.infer<typeof scanRowSchema>;
 export type DeviceState = z.infer<typeof stateSchema>;
@@ -113,6 +119,8 @@ export type Action =
   | { op: 'playback'; action: 'mute'; muted: boolean }
   | { op: 'page'; path: string }
   | { op: 'settings'; lang?: 'en' | 'zh'; theme?: 'dark' | 'light' }
+  | { op: 'cert'; action: 'names'; names: string }
+  | { op: 'cert'; action: 'regenerate' }
   | {
       op: 'network';
       action: 'rescan' | 'join' | 'forget' | 'leave';

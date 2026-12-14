@@ -239,7 +239,10 @@ cd apps/server && cargo run -p vanling-server --features cuda -- \
 | `moon run iot:lint-smoke` | 对 `host-smoke` 执行 clippy | — |
 | `moon run iot:test` | core 与 app（host 后端）测试 | — |
 | `moon run iot:test-bsp` | 板级测试，启用全部组件 feature | — |
-| `moon run iot:test-tool` | 音效目录与生成表的一致性测试 | — |
+| `moon run iot:test-tool` | `iot-tool` 的 clippy 与测试（宿主侧烧录/日志/ELF 子命令） | — |
+| `moon run iot:tool -- log s3 --until panic` | 复位抓串口；见到 `--until`、静默 `--idle` 5 s、或到 `--secs` 即收；`--grep` 只留匹配行，`--out` 仍写全量 | 走 espflash monitor，不能同时跑流量 |
+| `moon run iot:tool -- tail /tmp/build.log --until "Finished"` | 同一个 `--until`/`--idle`/`--secs`/`--grep`，改成看文件：先显示末尾 `--lines` 行（默认 10），`--until` 连既有内容一起扫 | 盯构建输出/别人在写的日志，代替 `sleep` + `tail -f` |
+| `moon run iot:tool -- elf stack` | 主栈跨度、下限与余量 | 读 S3 产品 ELF |
 | `moon run iot:smoke-host` | 宿主冒烟 | 命中缓存，`--force` 重放 |
 | `moon run iot:emu-smoke` | `esp-emu` 启动 C6 合并镜像 | 不缓存，每次重新构建与启动 |
 | `moon run iot:build-s3` | 编译 S3 产品镜像 | 只编不烧；内存超限在此暴露 |
@@ -270,6 +273,7 @@ cd apps/server && cargo run -p vanling-server --features cuda -- \
 | `moon run docs:dev` | 本地预览并打开浏览器 | 热更新 |
 | `moon run docs:build` | 构建至 `public/` | 报告内链与孤立页问题 |
 | `moon run docs:check-translation` | 校验 `.en.md` 的 `source_file_hash` | 只遍历已存在的 `.en.md`，缺译不报错 |
+| `moon run iot:tool -- docs translation --write` | 重算过期的 `source_file_hash` 并盖 `translated_at` | 写源树，不在 CI 里跑 |
 
 ## 发布与维护 {#release}
 
@@ -343,12 +347,14 @@ IOT_LOG_LEVEL=debug IOT_PORT=<port> moon run iot:flash-s3
 ### 便利命令 {#handy-commands}
 
 ```sh
-# 实时日志：直接读串口，不经 flash stub
+# 实时日志：直接读串口，不经 flash stub（要同时看网络就走这条）
 timeout 5 cat <port>
 
-# 完整开机日志：monitor 需要 pty，CTRL+R（0x12）须在其连接后发送。完整配方见 flashing.md
-({ sleep 6; printf '\x12'; sleep 10; } | script -q -t 1 /tmp/boot.log \
-  espflash monitor --chip esp32s3 --port <port> -a no-reset) >/dev/null 2>&1
+# 完整开机日志：自己持有端口、复位、见到 boot page 就收（静默 5 s 也会收）；无 tty 的旧配方见 flashing.md
+moon run iot:tool -- log s3 --until "boot page" --out /tmp/boot.log
+
+# 断言式替换：0 处或（不带 --all）多处都报错；多行用 --old @文件，先 --dry-run
+moon run iot:tool -- text replace --file <path> --old @/tmp/old.txt --new @/tmp/new.txt
 
 # 清除已保存的网络，无需重烧；espflash 不读设备上的表，须显式给出 csv
 espflash erase-parts --chip esp32s3 --port <port> \
@@ -373,7 +379,7 @@ nm <elf> | grep -E '_stack_(start|end)_cpu0'
 | server-ui 源码 | `moon run server-ui:typecheck`；后端需内嵌时另跑 `server-ui:build` |
 | IoT 组件 feature 或 `Cargo.toml` | `moon run iot:check-features` |
 | `scripts/iot-xtensa.sh` | `moon run iot:check-s3`、`iot:check-c6`、`iot:build-s3` |
-| 文档中文页 | 重算 `source_file_hash`（`git hash-object <中文页>.md`），再跑 `docs:check-translation` |
+| 文档中文页 | `moon run iot:tool -- docs translation --write`（重算 `source_file_hash` 与 `translated_at`），再跑 `docs:check-translation` |
 | 文档英文页、模板或 `zola.toml` | `moon run docs:build` |
 | 任一 `moon.yml` | 本页对应的命令表 |
 

@@ -525,6 +525,16 @@ impl<C, const R: usize> Es7210Rx<C, R> {
         if cancelling {
             self.cancel_pairing();
         }
+        // The page's own recording reads the same samples; a call taps them for the network.
+        let media = iot_core::drivers::media::wanted();
+        if media & iot_core::drivers::media::WANT_MIC != 0 {
+            let kept = if cancelling {
+                self.paired_run
+            } else {
+                self.frames_this_pass
+            };
+            iot_core::drivers::media::mic().push(&self.scratch_mic[..kept]);
+        }
         taken
     }
 

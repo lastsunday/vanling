@@ -3,8 +3,8 @@ title = "Hardware Constraint Record"
 weight = 20
 sort_by = "weight"
 [extra]
-source_file_hash = "45b02c168d22f4a7884383e821200af511bf98fd"
-translated_at = "2026-12-04T14:26:32Z"
+source_file_hash = "1461dd9244354fd0e27e509380506ae6aa58ec80"
+translated_at = "2026-12-14T04:20:00Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -69,16 +69,18 @@ Derivation chain: ES7210 full scale is AVDD/3.3 Vrms, which under `ANALOG_POWER_
 
 `[measured]` Current values (`vanling`, reading ELF symbols after `moon run iot:build-s3`):
 
+`[measured, 2026-12-14, esp-hal 1.3 + esp-bootloader-esp-idf 0.7.0]` Current values (after `moon run iot:build-s3`, read with `moon run iot:tool -- elf stack`):
+
 ```
-_stack_end_cpu0   = 0x3fcd2ff8
-_stack_start_cpu0 = 0x3fce9710   →  91,928 B
+_stack_end_cpu0   = 0x3fcd97e0
+_stack_start_cpu0 = 0x3fce9710   →  65,328 B
 ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM = 57,344
 ```
 
-**Headroom 34,584 B; measured peak 38,152 B** (`[DISPLAY] stack peak`, printed at info every 1,024 B rise, taking the deepest value, not an estimate). The Audio page once crashed on this stack (the exception's `A1` fell below `_stack_end`).
+**Headroom 7,984 B; boot-path measured peak 29,336 B** (`[DISPLAY] stack peak`, printed at info every 1,024 B rise, taking the deepest value, not an estimate). The Audio page once crashed on this stack (the exception's `A1` fell below `_stack_end`) and its peak under the old span was 38,152 B; it has not been re-measured since, so **the Audio page is the next thing to watch**.
 
 - `esp-hal`'s `stack.x` puts the stack top at the end of `dram_seg`, `dram2_seg` is unclaimed, and `crates/app/linker/esp32s3-main-stack.x` joins it up, so the stack spans two contiguous blocks.
-- `_stack_start_cpu0` is `ROM_BOOT_STACKS = 0x4000` below the upper edge of `dram2_seg`: the ROM's PRO/APP boot stack must not be pushed into by the main stack. Missing this 16 KB yields the wrong conclusion that "ring in `vanling` must region-overflow".
+- `_stack_start_cpu0` sits `ROM_BOOT_STACKS` below the upper edge of `dram2_seg`: the ROM's PRO/APP boot stack must not be pushed into by the main stack. Missing this block yields the wrong conclusion that "ring in `vanling` must region-overflow". `esp-bootloader-esp-idf 0.7.0` moved the upper edge of `dram2_seg` from `0x3FCED710` down to `0x3FCEB710` and changed `ROM_BOOT_STACKS` from `0x4000` to `0x2000`, which is why the span fell from 91,928 B to 65,328 B (`_stack_start_cpu0` unchanged).
 - `check-s3` only type-checks and does not link; **a static quantity hitting the main-stack assertion is only visible to `build-s3` / `iot:image`**.
 
 ### A large value carried by value into a future is copied three times
@@ -197,13 +199,14 @@ The pixel layer was tightened at the same time (the 16-row full-page golden hash
 - **By default a panic only halts**: esp-backtrace's `panic-handler` prints the backtrace and then parks the core in an interrupt-off spin loop. This repo enables `custom-halt` for the dependency, and `custom_halt()` first sets the crash flag and then calls `software_reset()`. **Never enable `halt-cores`**: with both `halt-cores` and `custom-halt` on, the latter does not run, and it does not fail the build.
 - **The RWDT is turned off by esp-hal's `init`**, and can only be re-armed at the chip layer: `watchdog.rs` takes `RTC_TIMER` with `Rtc::new(steal())`, and `Rwdt` is stored in a `critical_section::Mutex<RefCell<Option<_>>>`.
 - **Armed twice**: `arm_boot_watchdog()` arms at **30 s** before the heap and `Board::new`; `start_watchdog()` tightens it to **5 s** once the coordinator executor is available and starts the feed task. Stage0 uses `ResetCore` rather than `ResetSystem` — the latter resets the RTC domain, and the crash count lives in `store0`.
-- **Crash count and safe mode**: one word in `store0`, high 16 bits magic `0x5642`, bit 15 "panicked last time", low 15 bits the consecutive count. Panic, heap/PSRAM/board failures all go through `crashed_reset()`; a clean boot (power-on, manual reset, reflash) returns to 0. **The 5th** consecutive crash reset enters safe mode (the previous 4 retry normally).
+- **Crash count and safe mode**: one word in `store0`, high 16 bits magic `0x5642`, bit 15 "panicked last time", low 15 bits the consecutive count. Panic, heap/PSRAM/board failures all go through `crashed_reset()`; only a power-on clears the RTC domain, and neither the reset button nor a reflash clears `store0`. **The 5th** consecutive crash reset enters safe mode (the previous 4 retry normally). `[measured, 2026-12-14]` With the count stuck at 5, one `espflash` watchdog reset and one reflash both still entered safe mode; the only ways back to the product path are unplugging the USB cable, or writing `mark_healthy()` before `note_boot()` and flashing once.
 - **Whether a boot is healthy is not judged by time**: `Readiness` needs both halves — the first frame `flush`ed on every wired panel, and the network worker building the IP stack, or this build having no radio at all. Only when both arrive does the feed task `mark_healthy()` and zero it. An association failure or DHCP not getting an address **does not** count as a crash.
 - **Safe mode still keeps Wi-Fi and a read-only diagnostic surface**: it skips `Board::new`, takes only `WIFI`/`FLASH`/`TIMG0`/`FROM_CPU_INTR0`, and brings the stack up with `try_init_heap()` and `EspStation`. It first tries one station attempt with the stored network; if it gets an address within 20 s it serves diagnostics at the station address; otherwise it opens AP `vanling-safe-xxxx` (192.168.4.1), with read-only text pages at `GET /`, `/status`, `/health`, and 400 for other methods/paths.
-- **Safe mode latches**: once `enter_safe_mode()` is set, panic, `crashed_reset()` and heap/board failures all `park_forever()` without arming the watchdog; the reset button/power cycle/reflash returns to one normal boot. When the diagnostic path itself panics, the evidence is still there.
+- **Safe mode latches**: once `enter_safe_mode()` is set, panic, `crashed_reset()` and heap/board failures all `park_forever()` without arming the watchdog; only a power cycle returns to one normal boot (the reset button and a reflash leave `store0` alone). When the diagnostic path itself panics, the evidence is still there.
 - **The feed is an ordinary task on the coordinator**, waking every 1 s; `1 s × 3 ≤ 5 s` is a compile-time assertion. It does **not** cover an independent executor or the other core stuck on its own while the coordinator keeps running.
 - **WS2812 no longer panics**: the C6's lamp is its only panel, and a write failure used to `expect` every frame, becoming a 5 s reboot loop; now it logs one `[RGB]` warning and clears the flag on success.
-- `[as-reported]` Four bench readings have not been done: panic → `custom_halt` → reset; RWDT expiry preserving `store0`; consecutive crashes really entering safe mode; the safe-mode AP readable from a real browser.
+- `[measured, 2026-12-14]` Panic → `custom_halt` → reset, five consecutive crashes really entering safe mode, and a reset or a reflash preserving `store0` are all reproduced (see above).
+- `[as-reported]` The safe-mode open AP (`vanling-safe-xxxx`) has not been read from a real browser yet: every entry so far had the stored network associate.
 
 ## Panel dimensions are compile-time constants
 

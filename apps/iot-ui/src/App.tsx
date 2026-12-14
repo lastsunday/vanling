@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Badge,
@@ -12,14 +12,14 @@ import {
 } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import {
-  fetchState,
+  DeviceStream,
   getDeviceKey,
   hello as fetchHello,
   sendAction,
   setDeviceKey,
   Unauthorized,
 } from './api';
-import { ROLE_LAMP, ROLE_SCREEN, type Action, type DeviceState, type Hello } from './schemas';
+import { BACKED, ROLE_LAMP, ROLE_SCREEN, type Action, type DeviceState, type Hello } from './schemas';
 import { useHashView } from './hooks';
 import { LanguageSwitch } from './components/LanguageSwitch';
 import { KeyGate } from './pages/KeyGate';
@@ -29,8 +29,9 @@ import { Rgb } from './pages/Rgb';
 import { Network } from './pages/Network';
 import { System } from './pages/System';
 import { Setup } from './pages/Setup';
+import { Media } from './pages/Media';
 
-const views = ['overview', 'display', 'rgb', 'network', 'system'] as const;
+const views = ['overview', 'media', 'display', 'rgb', 'network', 'system'] as const;
 type View = (typeof views)[number];
 
 export function App() {
@@ -69,41 +70,46 @@ function Console({ info }: { info: Hello }) {
   const [refused, setRefused] = useState(false);
   const [state, setState] = useState<DeviceState | null>(null);
   const [view, select] = useHashView<View>('overview', views);
+  const [live, setLive] = useState<DeviceStream | null>(null);
+  const [connected, setConnected] = useState(false);
+
+  const stream = useRef<DeviceStream | null>(null);
 
   useEffect(() => {
     if (!key) {
       return;
     }
-    let cancelled = false;
-    let timer: number | undefined;
-    const run = async () => {
-      try {
-        const next = await fetchState();
-        if (!cancelled) {
-          setState(next);
-        }
-      } catch (error) {
-        if (!cancelled && error instanceof Unauthorized) {
-          setDeviceKey(null);
-          setKey(null);
-          setState(null);
-          setRefused(true);
-        }
-      }
-      if (!cancelled) {
-        timer = window.setTimeout(run, 1200);
-      }
-    };
-    void run();
+    const socket = new DeviceStream(
+      key,
+      setState,
+      () => {
+        setRefused(false);
+        setConnected(true);
+      },
+      () => {
+        setDeviceKey(null);
+        setKey(null);
+        setState(null);
+        setRefused(true);
+        setConnected(false);
+      },
+      () => setConnected(false),
+    );
+    stream.current = socket;
+    setLive(socket);
+    socket.connect();
     return () => {
-      cancelled = true;
-      if (timer !== undefined) {
-        window.clearTimeout(timer);
-      }
+      socket.close();
+      stream.current = null;
+      setLive(null);
+      setConnected(false);
     };
   }, [key]);
 
   const send = async (action: Action) => {
+    if (stream.current?.send(action)) {
+      return;
+    }
     try {
       await sendAction(action);
     } catch (error) {
@@ -121,12 +127,19 @@ function Console({ info }: { info: Hello }) {
   const hasScreen = state === null || state.roles.includes(ROLE_SCREEN);
   const hasLamp = state === null || state.roles.includes(ROLE_LAMP);
   const hasRgb = hasScreen || hasLamp;
+  const hasMedia =
+    state === null || (state.backed & (BACKED.audio | BACKED.camera)) !== 0;
 
   useEffect(() => {
-    if (state && ((view === 'display' && !hasScreen) || (view === 'rgb' && !hasRgb))) {
+    if (
+      state &&
+      ((view === 'display' && !hasScreen) ||
+        (view === 'rgb' && !hasRgb) ||
+        (view === 'media' && !hasMedia))
+    ) {
       select('overview');
     }
-  }, [state, view, hasScreen, hasRgb, select]);
+  }, [state, view, hasScreen, hasRgb, hasMedia, select]);
 
   if (!key || refused) {
     return (
@@ -159,6 +172,7 @@ function Console({ info }: { info: Hello }) {
       <Tabs value={view} onChange={(next) => next && select(next as View)}>
         <Tabs.List grow mb="md">
           <Tabs.Tab value="overview">{t('nav.overview')}</Tabs.Tab>
+          {hasMedia ? <Tabs.Tab value="media">{t('nav.media')}</Tabs.Tab> : null}
           {hasScreen ? <Tabs.Tab value="display">{t('nav.display')}</Tabs.Tab> : null}
           {hasRgb ? <Tabs.Tab value="rgb">{t('nav.rgb')}</Tabs.Tab> : null}
           <Tabs.Tab value="network">{t('nav.network')}</Tabs.Tab>
@@ -173,13 +187,16 @@ function Console({ info }: { info: Hello }) {
             </Center>
           )}
         </Tabs.Panel>
+        <Tabs.Panel value="media">
+          {state ? <Media stream={live} connected={connected} send={send} /> : null}
+        </Tabs.Panel>
         <Tabs.Panel value="display">{state ? <Display state={state} send={send} /> : null}</Tabs.Panel>
         <Tabs.Panel value="rgb">{state ? <Rgb state={state} send={send} /> : null}</Tabs.Panel>
         <Tabs.Panel value="network">
           {state ? <Network state={state} send={send} /> : null}
         </Tabs.Panel>
         <Tabs.Panel value="system">
-          <System info={info} state={state} />
+          <System info={info} state={state} send={send} />
         </Tabs.Panel>
       </Tabs>
     </div>

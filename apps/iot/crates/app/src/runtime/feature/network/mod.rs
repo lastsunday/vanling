@@ -3,39 +3,49 @@
 
 use alloc::boxed::Box;
 use core::cell::Cell;
+#[cfg(feature = "tls")]
+use core::cell::RefCell;
 
 use crate::shared::intent::{BusinessIntent, Intent, LinkIntent, NetworkIntent, WebIntent};
-use embassy_futures::join::join3;
+use embassy_futures::join::join4;
 use embassy_net::driver::{Driver, HardwareAddress};
 use embassy_net::{Config, StackResources};
 use embassy_time::Instant;
 use iot_bsp_esp::components::credentials::CredentialStore;
 use iot_bsp_esp::components::wifi::EspStation;
 use iot_core::boot::Readiness;
+#[cfg(feature = "tls")]
+use iot_core::drivers::credentials::CertNames;
 use iot_core::drivers::credentials::{FlashRegion, Store};
 use iot_core::drivers::network::{Ipv4, LinkStatus, SetupHost, Ssid, Station};
 use iot_core::web::DeviceKey;
 
 use crate::NetworkWorker;
 use crate::runtime::feature::input::IntentBus;
+use crate::runtime::feature::playback::Shared;
 use crate::runtime::workers::{Network, NetworkInbox, PageWatch, Scan, Web};
 use crate::shared::model::HTTP_LANES;
 
 mod close;
 mod http;
 mod link;
+mod mdns;
 mod provision;
 pub mod safe;
 mod scan;
 mod setup;
 mod store;
+#[cfg(feature = "tls")]
+mod tls;
 mod watch;
 mod web;
+mod ws;
 
 pub(crate) use watch::discard_setup;
 
-/// The link's own stack: DHCP, DNS, and one TCP socket per HTTP lane.
-const SOCKETS: usize = 2 + HTTP_LANES + web::STA_PAGE_SOCKETS;
+/// The link's own stack: DHCP, DNS, one TCP socket per HTTP lane, and one plain listener on
+/// port 80 that only redirects (`web::redirect`).
+const SOCKETS: usize = 4 + HTTP_LANES + web::STA_PAGE_SOCKETS;
 
 /// The setup stack: DHCP, DNS, the UDP listener, and the page's TCP sockets.
 const SETUP_SOCKETS: usize = 3 + provision::PAGE_SOCKETS;
@@ -66,8 +76,9 @@ pub async fn task(
     host: SetupHost,
     has_screen: bool,
     ctx: NetCtx,
+    speaker: Option<&'static Shared>,
 ) -> ! {
-    serve(station, saved, host, has_screen, ctx).await
+    serve(station, saved, host, has_screen, ctx, speaker).await
 }
 
 pub fn worker(
@@ -77,10 +88,11 @@ pub fn worker(
     has_screen: bool,
     ctx: NetCtx,
 ) -> NetworkWorker {
-    NetworkWorker::new(move |spawner| {
+    NetworkWorker::new(move |spawner, speaker| {
         log::info!("[WIFI] starting the network worker");
         spawner.spawn(
-            task(station, saved, host, has_screen, ctx).expect("the network task fits its slot"),
+            task(station, saved, host, has_screen, ctx, speaker)
+                .expect("the network task fits its slot"),
         );
     })
 }
@@ -91,19 +103,33 @@ pub async fn serve<S, R>(
     host: SetupHost,
     has_screen: bool,
     ctx: NetCtx,
+    speaker: Option<&'static Shared>,
 ) -> !
 where
     S: Station,
     S::Device: Driver,
     R: FlashRegion,
 {
+    #[cfg(feature = "tls")]
+    let mut saved = saved;
     let device = station
         .take_device()
         .expect("the station hands its interface over on the first ask");
     let mac = mac_of(&device);
     let seed = seed_from(mac);
-    let watch = LinkWatch::new(ctx);
+    let watch = LinkWatch::new(ctx, speaker);
     watch.note_mac(mac).await;
+    #[cfg(feature = "tls")]
+    if let Some(ca) = store::ensure_ca(saved.as_deref_mut()) {
+        let mut fingerprint = alloc::string::String::new();
+        for byte in ca.fingerprint() {
+            fingerprint.push_str(&alloc::format!("{byte:02X}"));
+        }
+        log::info!(
+            "[TLS] the page serves the certificate this part keeps; anchor SHA-256 {fingerprint}"
+        );
+        watch.set_ca(ca);
+    }
     let name = iot_core::provision::setup_ap_ssid(crate::assets::AP_PREFIX, mac);
     let setup = setup::SetupMode {
         name: &name,
@@ -125,10 +151,11 @@ where
     // not answer is a live device.
     ctx.readiness.note_network();
 
-    match join3(
+    match join4(
         runner.run(),
         link::link(&mut *station, &stack, saved, setup, &watch),
         Box::pin(http::serve(stack, ctx.network)),
+        mdns::serve(stack),
     )
     .await {}
 }
@@ -140,10 +167,19 @@ pub(super) fn mac_of<D: Driver>(device: &D) -> [u8; 6] {
     }
 }
 
+/// The config built for one address; a renewing lease or a new network changes it.
+#[cfg(feature = "tls")]
+struct BuiltConfig {
+    address: Option<[u8; 4]>,
+    config: alloc::sync::Arc<rustls::ServerConfig>,
+}
+
 /// The last status the panel was told, and the address it has not been told yet. A full bus
 /// costs a retry, not the news.
 pub(super) struct LinkWatch {
     ctx: NetCtx,
+    /// The speaker the browser's voice takes; `None` on a board without one.
+    speaker: Option<&'static Shared>,
     last: Cell<Option<LinkStatus>>,
     mac: Cell<Option<[u8; 6]>>,
     /// Kept after the panel was told once: the hello answer needs it on every request.
@@ -152,18 +188,88 @@ pub(super) struct LinkWatch {
     served: Cell<u32>,
     /// This boot's key; the setup page may replace the one it was born with.
     key: Cell<DeviceKey>,
+    /// The address the page is reached at; the leaf's SAN follows it.
+    address: Cell<Option<[u8; 4]>>,
+    #[cfg(feature = "tls")]
+    /// The device's CA, made on the first boot that finds no scalar in the record.
+    ca: RefCell<Option<iot_core::web::cert::Ca>>,
+    #[cfg(feature = "tls")]
+    /// The config built for the address above; `None` until an accept asks or the CA moves.
+    secure: RefCell<Option<BuiltConfig>>,
 }
 
 impl LinkWatch {
-    fn new(ctx: NetCtx) -> Self {
+    fn new(ctx: NetCtx, speaker: Option<&'static Shared>) -> Self {
         Self {
             ctx,
+            speaker,
             last: Cell::new(None),
             mac: Cell::new(None),
             hardware: Cell::new([0; 6]),
             served: Cell::new(0),
             key: Cell::new(ctx.key),
+            address: Cell::new(None),
+            #[cfg(feature = "tls")]
+            ca: RefCell::new(None),
+            #[cfg(feature = "tls")]
+            secure: RefCell::new(None),
         }
+    }
+
+    /// The speaker the browser's voice takes; `None` on a board without one.
+    pub(super) fn speaker(&self) -> Option<&'static Shared> {
+        self.speaker
+    }
+
+    /// The last address the link held, so the leaf can name it.
+    pub(super) fn note_address(&self, address: Option<[u8; 4]>) {
+        self.address.set(address);
+    }
+
+    #[cfg(feature = "tls")]
+    pub(super) fn address(&self) -> Option<[u8; 4]> {
+        self.address.get()
+    }
+
+    #[cfg(feature = "tls")]
+    pub(super) fn set_ca(&self, ca: iot_core::web::cert::Ca) {
+        self.ca.replace(Some(ca));
+        self.secure.replace(None);
+    }
+
+    /// The anchor's fingerprint and the extra names, for the page.
+    #[cfg(feature = "tls")]
+    pub(super) fn cert(&self) -> Option<([u8; 32], CertNames)> {
+        self.ca
+            .borrow()
+            .as_ref()
+            .map(|ca| (ca.fingerprint(), *ca.names()))
+    }
+
+    /// The DER a browser installs, copied so the answer outlives this borrow.
+    #[cfg(feature = "tls")]
+    pub(super) fn anchor(&self) -> Option<alloc::vec::Vec<u8>> {
+        self.ca.borrow().as_ref().map(|ca| ca.der().to_vec())
+    }
+
+    /// Built once per address; a renewing lease or a new network rebuilds it against the same
+    /// CA, so the anchor a browser installed keeps working.
+    #[cfg(feature = "tls")]
+    pub(super) fn secure(&self) -> Option<alloc::sync::Arc<rustls::ServerConfig>> {
+        let address = self.address.get();
+        let mut secure = self.secure.borrow_mut();
+        if let Some(built) = secure.as_ref()
+            && built.address == address
+        {
+            return Some(built.config.clone());
+        }
+        let ca = self.ca.borrow();
+        let config = tls::config(ca.as_ref()?, address)?;
+        *secure = Some(BuiltConfig {
+            address,
+            config: config.clone(),
+        });
+        Some(config)
     }
 
     fn commands(&self) -> &'static NetworkInbox {

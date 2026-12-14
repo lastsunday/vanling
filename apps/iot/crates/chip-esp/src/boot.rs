@@ -84,7 +84,7 @@ pub fn park_forever(reason: &str) -> ! {
     let delay = Delay::new();
     loop {
         delay.delay_millis(10_000);
-        log::error!("[BOOT] still parked; press reset, reflash over USB, or power-cycle");
+        log::error!("[BOOT] still parked; unplug the board to leave safe mode");
     }
 }
 
@@ -98,7 +98,8 @@ pub fn park_safe_mode(info: &BootInfo) -> ! {
         info.reason,
     );
     log::error!(
-        "[BOOT] press reset, power-cycle, or reflash over USB. Safe mode suppresses resets"
+        "[BOOT] unplug the board: a reset or a reflash leaves the count in the RTC register, so \
+         only a power cycle leaves safe mode. Resets stay suppressed"
     );
     park_forever("safe mode parked")
 }

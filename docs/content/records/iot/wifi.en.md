@@ -3,8 +3,8 @@ title = "Wi-Fi Implementation Record"
 weight = 45
 sort_by = "weight"
 [extra]
-source_file_hash = "665e72aed735e32540da775d302fe75ac362f45b"
-translated_at = "2026-12-12T10:11:27Z"
+source_file_hash = "33b76eff70912dcd12a15cb8a57f631939a82a80"
+translated_at = "2026-12-14T04:20:00Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -24,7 +24,7 @@ Each judgement is marked with its basis: **`[test]`** a matching unit test exist
 | RF | `esp-radio` | Wi-Fi driver (L2), `esp-wifi-sys-<chip>` installs the prebuilt blob |
 | Protocol | `embassy-net` | smoltcp: DHCPv4 / IPv4 / TCP / UDP / DNS |
 
-`esp-radio`'s `wifi` feature ships its own `embassy_net_driver::Driver` implementation, so "getting an address" is connecting the two layers, not writing a protocol. The version is pinned to `=1.0.0-beta.1`: the only one that lines up item by item with `esp-hal 1.2.2` / `esp-rtos 0.4.0` / `esp-config 0.8.0` / `esp-sync 0.3.0`; beta.2's S3 source is byte-for-byte identical.
+`esp-radio`'s `wifi` feature ships its own `embassy_net_driver::Driver` implementation, so "getting an address" is connecting the two layers, not writing a protocol. Pinned to `=1.0.0-rc.0` (2026-12-09) with `esp-hal 1.3.0` / `esp-rtos 0.5.0`: rc.0 is the first release whose default `ControllerConfig` matches ESP-IDF, and it adds `WIFI_TX_RETRY` (below).
 
 ## Memory: three entries on S3, one on C6
 
@@ -34,13 +34,15 @@ Each judgement is marked with its basis: **`[test]`** a matching unit test exist
 
 | Chip | Driver heap | Peak usage | Headroom |
 | --- | --- | --- | --- |
-| S3 | **40,960 B** = 8 KiB `dram_seg` + 32 KiB reclaimed | 33,332 B | ~7.6 KiB |
+| S3 | **48,640 B** = 15.5 KiB `dram_seg` (16 KiB − 512) + 32 KiB reclaimed | 34,340 B | 14,300 B |
 | C6 | **49,152 B** = one `dram_seg` block | 35,028 B | 14,124 B |
+
+`[measured, 2026-12-14, esp-radio rc.0]` On S3 the boot line is `driver heap 14300 B of 48640 B left after init` — a 34,340 B peak, only ~1 KiB above the beta.1-era 33,332 B, while headroom doubled from 7.6 KiB to 14.3 KiB by raising the `dram_seg` half from 8 KiB to 15.5 KiB.
 
 `esp-radio`'s documentation puts the station heap requirement at **47–57 KiB** (default `ControllerConfig`; the 6 dynamic RX buffers are this repo's value); 32 KiB makes `esp_wifi_init` fail outright with `OutOfMemory`. Raising `DYNAMIC_RX_BUFFERS` or `STATIC_RX_BUFFERS` is a bill both boards pay.
 
 - **The reclaimed region** (above `0x3FCF0000`) is the DRAM the second-stage bootloader reserves for the flash cache, which esp-hal leaves to the heap; its size is 64 KiB − the data cache, so with the default 64 KiB cache **this region is empty**. `scripts/iot-xtensa.sh` drops the cache to `32KB` and buys 32 KiB. `ESP_HAL_CONFIG_DATA_CACHE_SIZE` **cannot** go into `.cargo/config.toml`: esp-config treats an option that has no effect on the chip as unknown and fails outright, which would break the C6 build; it lives in the script and is **decided by `--target`**.
-- **Only 8 KiB of `dram_seg` is left**: the blob's IRAM code (31,980 B) needs a second copy of its size in `dram_seg`; when statics cross `RWDATA` the link fails with `stack.x:13 cannot move location counter backwards`. Changing `INTERNAL_BYTES` back to 32 KiB reproduces it in one line.
+- **Only 15.5 KiB of `dram_seg` is left**: the blob's IRAM code (31,980 B) needs a second copy of its size in `dram_seg`; when statics cross `RWDATA` the link fails with `stack.x:13 cannot move location counter backwards`. Changing `INTERNAL_BYTES` back to 32 KiB reproduces it in one line. `[measured, 2026-12-14]` 15.5 KiB is the link-time ceiling under rc.0: any higher and `esp-bootloader-esp-idf 0.7.0` lowers the `dram2_seg` start, pushing the main stack below its floor.
 - Both are marked `MemoryCapability::Internal`: the driver's pbuf pool has to go through the MAC's DMA, and that road cannot reach PSRAM.
 - **The cost**: the panel and camera DMA run without half the data cache. A whole panel frame is DMA writes and the render working set is in internal DRAM, so the measured paths do not read it; but the `[INPUT]` 17–25 ms and the AEC numbers were measured in the 64 KiB cache era and need re-measuring after the change.
 
@@ -52,7 +54,7 @@ C6 **has no PSRAM** (esp-hal's `psram` is compiled by `soc_has_psram`), and the 
 
 ### `ungate_radio`
 
-`[measured]` esp-radio 1.0.0-beta.1's `pub(crate) fn init()` turns on the modem clock, powers the WiFi domain, pulses reset and takes the RTC wake lock, **and has no caller in the whole crate**. On this board the measurement stopped at `APB_CTRL.wifi_clk_en = 0xfffce030` and `dig_pwc` bit 17 (`wifi_force_pd`)= 1. `chip-esp::ungate_radio()` does those writes on its behalf, called before `take_wifi()`; measured `0xfffce030 → 0xffffdfdf`, `0x20000 → 0`.
+`[measured]` esp-radio 1.0.0-rc.0's radio initialisation turns on the modem clock, powers the WiFi domain, pulses reset and takes the RTC wake lock, **and has no caller in the whole crate**. On this board the measurement stopped at `APB_CTRL.wifi_clk_en = 0xfffce030` and `dig_pwc` bit 17 (`wifi_force_pd`)= 1. `chip-esp::ungate_radio()` does those writes on its behalf, called before `take_wifi()`; measured `0xfffce030 → 0xffffdfdf`, `0x20000 → 0`.
 
 **It did not make scanning stable** (0/0/1 before; 0/1/1/1/1/1 and 1/1/0/1/0/1 after), so RF power/clock is not the cause of the scan jitter. It stays because nobody should run the driver on an RF section whose power state nobody set.
 
@@ -60,7 +62,7 @@ On C6 this arm is an **empty function**: `init_clocks()` says `// done in esp-ha
 
 ## The static wall: what gets boxed is the large items carried by value
 
-`[measured]` The main stack span is `_stack_start_cpu0 − _stack_end_cpu0`, with the floor pinned by `ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM`; currently **91,960 B, floor 57,344 B, headroom 34,616 B**, measured peak 38,152 B. Measuring it means `_stack_end`, not a sum of symbols (section alignment makes a per-symbol sum differ from the location counter by a few hundred bytes). Details are in [the hardware constraint record](@/records/iot/hardware-constraints.en.md)'s "main task stack capacity".
+`[measured, 2026-12-14, rc.0 + new linker script]` The main stack span is `_stack_start_cpu0 − _stack_end_cpu0`, with the floor pinned by `ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM`; currently **65,328 B (`0x3fcd97e0..0x3fce9710`), floor 57,344 B, headroom 7,984 B**, with a boot-path measured peak of 29,336 B. `esp-bootloader-esp-idf 0.7.0` moved the upper edge of `dram2_seg` from `0x3FCED710` to `0x3FCEB710` and `ROM_BOOT_STACKS` from `0x4000` to `0x2000`, which is why the span fell from 91,960 B to 65,328 B; `_stack_start_cpu0` did not move. Measuring it means `_stack_end`, not a sum of symbols (section alignment makes a per-symbol sum differ from the location counter by a few hundred bytes). The Audio page peak under the old span was 38,152 B and has not been re-measured. Details are in [the hardware constraint record](@/records/iot/hardware-constraints.en.md)'s "main task stack capacity".
 
 Three classes of large item hit the wall, and the fix for each is **box once**:
 
@@ -154,6 +156,8 @@ The only thing this side can shorten is packet loss during the join:
 
 `[measured]` Neither setting proves stability: the same firmware on the same channel swings from "ping 40/40, `state` 40/40" to "ping 0/30, a 160 KB transfer stalling halfway" while RSSI stays at −48…−58 dBm, the device stays on the router's own BSSID, and Mac↔router ping keeps 0 % loss throughout. The bench channel and neighbours change; when reproducing, read ping and `ap_info().signal_strength` at the same moment instead of blaming the firmware for the swing.
 
+`[measured]` The largest part of that swing was not the link but the board: the camera's 24 MHz XCLK square wave on GPIO5 was radiating whenever the device was on, costing the product 20% of idle pings and 200–900 ms RTTs. Routing it only while the Camera page collects frames turned the same spot into 0–5% and 13–40 ms. Before blaming the link, check whether an on-board clock or display is running — see [`camera.md`](@/records/iot/camera.en.md).
+
 `[verified: ESP-IDF Wi-Fi driver guide]` **You cannot scan while a connection is in progress**: `esp_wifi_scan_start()` fails immediately during a connection (connection has higher priority). This repo's structure satisfies that naturally: scanning and connecting are in the same task, and as soon as credentials arrive it leaves the scan loop for `hold`/`join`.
 
 Authentication has only one product decision: with a passphrase → `Wpa2Personal`, without → `Open`. **An empty passphrase must not be stuffed into `Wpa2Personal`**: a WPA2 config with an empty passphrase is a request the AP rejects, not a field it ignores; and the `OPEN` row's keyboard-free direct connect does not work at the bsp layer. `[unmeasured]` There is no open network on the bench; this branch has only state-machine tests and code reading.
@@ -173,7 +177,7 @@ Authentication has only one product decision: with a passphrase → `Wpa2Persona
 
 ## Credentials: the `creds` partition and two slots
 
-`esp-storage 0.10` + a slot format of our own, no NVS: what has to be stored here is **one fixed-length list**, and we can hold the format ourselves and read it line by line.
+`esp-hal`'s `Flash` + a slot format of our own, no NVS: what has to be stored here is **one fixed-length list**, and we can hold the format ourselves and read it line by line.
 
 **Partition**: `creds,data,undefined,,0x2000,`. `[measured]` Offline recheck (`espflash partition-table --to-binary <csv> -o pt.bin` then `--to-csv pt.bin`). The two 4 KiB slots (8 KiB) exist for **alternating two-slot writes**: one save writes only "the slot not written last time", and a read takes the one with the larger `sequence`; a power cut halfway leaves the other old copy. The subtype must be written as a **name** (`undefined` = `DATA_UNDEFINED` 0x06): writing hex makes `esp-idf-part` panic on `unwrap()`.
 
@@ -191,7 +195,7 @@ Authentication has only one product decision: with a passphrase → `Wpa2Persona
 
 **The copy the library hands back is not written** (`Origin::Stored`: the first entry read at boot, the one from tapping a saved row): that copy is the one on disk, and writing it back just burns a sector. The cost is that tapping a saved row and connecting does **not** move it to the front (`remember`'s move-to-front only happens when the panel has entered the passphrase again).
 
-**`multicore_auto_park()` deadlocks both cores under esp-rtos** (`[measured]`): a few milliseconds after the first credential save, `[PLAY]` / `[INPUT]` / `[DISPLAY]` all stop in the same millisecond, with no panic and no watchdog reset, while `creds` holds one complete valid record — the disk write succeeded, and what died came after it. Root cause is esp-rs/esp-hal#6438: it stops and releases the other core around each ROM call, with this core's interrupts open between the two stops; a pending interrupt that wants something the APP core holds leaves both waiting. The fix wraps the whole span in a `critical_section` (`iot-chip-esp::with_other_core_parked`, S3 using `CpuControl::{park_core, unpark_core}`, C6 single-core executing `f` directly); `bsp-esp`'s `CredentialRegion::{erase, write}` is the only call site. The cost is about 10 ms with this core's interrupts off (4 KiB erase 3,939 µs, 124 B write 6,392 µs), and `[PLAY]` in the same round is still 400 feeds / 2 s. The board-level `.multicore_auto_park()` stays as a fallback.
+**`esp-storage`'s `multicore_auto_park()` deadlocks both cores under esp-rtos** (`[measured]`): a few milliseconds after the first credential save, `[PLAY]` / `[INPUT]` / `[DISPLAY]` all stop in the same millisecond, with no panic and no watchdog reset, while `creds` holds one complete valid record — the disk write succeeded, and what died came after it. Root cause is esp-rs/esp-hal#6438: it stops and releases the other core around each ROM call, with this core's interrupts open between the two stops; a pending interrupt that wants something the APP core holds leaves both waiting. esp-hal 1.3's `Flash` (`Config::default()` = `MultiCoreStrategy::AutoPark`) has no such window: `park_other_masked` masks this core's interrupts as it parks the other, and `ParkGuard` restores them on exit. `bsp-esp`'s `CredentialRegion::{erase, write}` calls it directly; the hand-written `with_other_core_parked` and `esp-storage` are gone. The cost is about 10 ms with this core's interrupts off during a write (4 KiB erase 3,939 µs, 124 B write 6,392 µs, measured under the old wrapper).
 
 **The saved mark on the list is stale after a save**: the path that types on the panel gets its credential from `browse()`, and `hold()` runs after browse returns, with `history` at hand being `None`; if it publishes only `history.marked()` after the disk write, the page needs the next scan round to correct itself (measured 0.8 s, up to 5 s in browse state). Tapping back into that row would read `saved = false` → raise the keyboard and ask for the passphrase. The fix is `Scan::remark`, which re-marks the list the page is currently showing from the store and publishes it; `a_save_marks_the_list_the_page_is_already_showing` pins it.
 

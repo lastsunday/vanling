@@ -1,5 +1,6 @@
 //! Playback task: the one place a sound actually happens.
 
+pub mod live;
 pub mod sounds;
 
 use crate::runtime::feature::input::IntentBus;
@@ -88,6 +89,18 @@ pub fn start_source(
         }
         accepted
     })
+}
+
+/// Whether the ring still carries a sound, so one more frame knows where to start.
+#[cfg(feature = "wifi")]
+pub fn sounding(shared: &Shared) -> bool {
+    shared.lock(|output| output.sounding.load(Ordering::Relaxed))
+}
+
+/// Sets the speaker level from the page, `0..=100`.
+#[cfg(feature = "wifi")]
+pub fn set_volume(shared: &Shared, percent: u8) -> Result<(), SpeakerFault> {
+    shared.lock(|output| output.speaker.borrow_mut().set_volume(percent))
 }
 
 /// Records one feed's outcome and answers whether the control side must be woken. Only an

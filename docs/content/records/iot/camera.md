@@ -184,3 +184,57 @@ ratio 5 作用在整个 1600×1200 上，`1600÷5` 与 `1200÷5` 都整除，所
 DMA 链在 `rearm`/`resume` 失败也走同一条路：留回 `parked`、记下原因，下一轮从页面重试，不再只打一行 "going dark" 然后永久静默。
 
 `[实测]` 临时让第一次传感器 bring-up 失败、`IOT_BOOT_PAGE=camera`：2.17 s 打 `sensor deferred, retrying while the page is open`，8.25 s 打 `sensor id 0x2145`、`sensor answered, capture running`、`first frame arrived`。
+
+## 主时钟是 2.4 GHz 的干扰源，只在取帧时路由
+
+`[实测]` 传感器的 XCLK 是 GPIO5 上由 LCD_CAM `CAM_CLK` 输出的 24 MHz 方波。它从开机起一直被路由时，S3 站点链路空闲丢包 **20%**、RTT 200–900 ms；同一时刻 C6 与网关都是 0%，RSSI −51…−56 dBm。把这根时钟从引脚上摘掉，链路立刻变成 **0–5%**、13–40 ms。产品链路比探针差一截的根因就在这里：**探针没有摄像头**。
+
+`[实测]` 24 MHz 方波在 2.4 GHz 上每 24 MHz 一枚谐波，ch11（2462 MHz）正落在第 102 与第 103 枚之间。原来的 `Camera::with_master_clock` 用默认 **20 mA** 驱动，且从不关断。
+
+处置：
+
+- `MasterClock` 持有这个引脚（`Output`，5 mA 驱动、初始低电平）：只在取帧时 `connect_to(CAM_CLK)`，`pause()` 时 `disconnect_from` 再拉低。断开后 GPIO 输出寄存器接管，引脚保持低而不是浮空。
+- 时钟停过再起，传感器从冻结处继续，所以 `pause()` 清掉 `ready`：下次 `resume` 后重新 `bring_up`（`init` 幂等，重写窗口与镜像），读出行起点回到已知边界。代价是进 Camera 页多两条 I²C 序列，与开机那次相同。
+
+`[实测]` `camera-probe` 每 15 s 停 5 s 的对照（临时改动，验完已回滚）：`sensor clock gated` → 5 s 内无轮询 → `sensor clock routed` → `sensor id 0x2145`、`sensor answered, capture running`，同一秒内恢复出帧（5 帧/6 s 窗口，之后 10–11 帧/2 s，与停前一致）。
+
+`[实测]` 产品固件（时钟仅取帧时路由）：开机日志没有 `sensor clock routed`；`settle.sh 192.168.1.136 8` 八块 0% 丢包、avg 19–31 ms（刚开机头两块曾见 10%，之后稳定 0%）。
+
+
+## 开机在 `Camera::receive` 里读到越界的 DMA 通道号
+
+`[实测，2026-12-14]` 升到 esp-hal 1.3 / esp-radio rc.0 之后，`codegen-units = 1` 的产品镜像每次开机都在同一处 panic（崩满 5 次进安全模式）：
+
+```
+[00:00:01.265] INFO - [CAM] chain verified: 40 descriptors, ending at null
+panicked at esp32s3-0.38.0/src/dma.rs:25:10:
+index out of bounds: the len is 5 but the index is 116
+```
+
+`n` 来自 `ChannelInfo::channel`（`l8ui a10, [info], 28`），而 `&DMA_CH2::INFO` 是 flash 里的常量、`INFO+28` 的字节恒为 `0x02`；`AhbGdmaRxChannel` 的两个字正好是 `[info, state]`，所以 `n` 越界说明 **`Camera` 里存的 `info` 指针不是 `&DMA_CH2::INFO`**。`.noinit` 探针读到的坏值是 `0x3c016834`——正确值 `0x3c066834` 的低 16 位、配上 `0x3c01` 的高 16 位，于是 `[坏值+28]` 落在某条字符串里，读成 `'n'`(110) / `'c'`(99) / `'u'`(116)。
+
+`[实测]` 坏在 `new_dvp` 的**返回值**，不在 `receive` 前后：`new_camera` 入口、`new_sensor_capture` 入口、`receive` 之前三个探针读到同一份坏值，连地址都一致（`new_camera` 的 `0x3fce0b20`、参数拷贝的 `0x3fce06d8`）。`new_dvp` 的收尾把 20 B 的 `Camera` 按字段写进返回槽，`info` 那 4 字节被拆成两次 `s8i` 加一次 `s16i`：
+
+```
+4227eac1:  l32r   a8, <lit>          ; a8 = 0x3c066834 (&DMA_CH2::INFO)
+4227eac4:  s8i    a8, a10, 0         ; [0] = 0x34
+4227eac7:  srli   a8, a8, 8
+4227eaca:  s8i    a8, a10, 1         ; [1] = 0x68
+4227eacd:  retw.n
+4227ea61:  s16i   a4, a10, 2         ; [2..4] = a4
+4227ea68:  l16ui  a4, a8, 2          ; a4 = *(u16 *)(INFO + 2) = 0x3c01
+```
+
+即 `s32i` 该写的那一个字被拆成「低 16 位来自字面量、高 16 位从 `INFO + 2` 读」，而 `INFO + 0` 指向 `0x3c0143a0`、高半字也是 `0x3c01`——编译器把「同一页」的假设套到了两个不同页的对象上。这是 xtensa 后端的代码布局敏感 bug，同族的 `s16i`/`s32i` 混用在 `esp-rs/rust#278` 里也记着。
+
+`[实测]` 判据与处置：
+
+- `codegen-units = 1` → 连续 3 次开机 3 次崩、坏值恒为 `0x3c016834`；`codegen-units = 16`（LTO 仍开）→ 同一份源码连续 3 次开机全干净，去掉全部探针再编一次仍是 3/3。
+- 只把 `new_sensor_capture` 标 `#[inline(never)]` 无效（3/3 照崩），所以触发点不在「大函数被内联」上，就是 CGU 划分本身。
+- 代价是 app 分区占用 3,822,896 B → 3,969,056 B、60.76% → 63.09%（`iot:image` 报的数）。
+- **复发判据**：任何源码改动都可能把布局挪回去。再见到 `receive` 里 `index out of bounds` 且 index 不是 0–4，先按上面的三个探针夹区间，不要从 panic 反推。
+- `@/records/iot/aec.md` 的 CPU 数字是在 cgu=1 下测的；换档后没重测，`aec-probe` 的绝对值可能差一两个百分点。
+
+`[实测]` `camera-probe` 在同一套依赖下从来不复现：它的 `Camera` 五个字是 `[3c005400, 3fcc5908, 00050001, 00000000, 00000001]`（`info`、`state`、config、两个 niche 字节），说明踩不踩中取决于整个镜像的布局，与相机代码本身无关。
+
+安全模式会挡住产品路径：崩满 5 次后，复位与重烧都不清 `store0`（`@/records/iot/hardware-constraints.md`），探针期间靠在报告块里写一次 `store0 = 0` 维持正常启动，验完全部删掉。

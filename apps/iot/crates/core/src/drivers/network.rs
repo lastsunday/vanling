@@ -903,6 +903,10 @@ pub enum NetworkCommand {
     Forget(Ssid),
     /// The setup page chose the key; the worker keeps it in the credential record.
     SetKey(crate::web::key::DeviceKey),
+    /// The page replaced the extra DNS names the leaf certificate carries.
+    SetCertNames(crate::drivers::credentials::CertNames),
+    /// The page asked for a new CA; the old anchor stops matching immediately.
+    RegenerateCa,
     /// The splash is over, and this is whether the hold asked for setup mode. A boot decision
     /// the page made; the worker takes it as a command rather than watching the page.
     SplashOver {

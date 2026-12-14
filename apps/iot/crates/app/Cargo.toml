@@ -62,6 +62,13 @@ name = "wifi-probe"
 path = "src/bin/wifi-probe.rs"
 required-features = ["wifi"]
 
+# The same radio with one fixed answer on port 80, so the product's own probe can time it.
+# Credentials come from the saved networks, and the heap is internal DRAM rather than PSRAM.
+[[bin]]
+name = "net-probe"
+path = "src/bin/net-probe.rs"
+required-features = ["wifi"]
+
 [features]
 default = ["esp32c6-devkitc-1", "console-auto"]
 # Selects `bench::run` over `lib::run` for the panel-typing replay; same bin and boot.
@@ -108,6 +115,7 @@ lckfb-szpi-esp32s3 = [
   "iot-bsp-esp/lckfb-szpi-esp32s3",
   "wifi",
   "localpage",
+  "tls",
 ]
 # The camera alone, for `check-features` and a board that mounts a sensor the product does
 # not draw. Not a product tier: the panel allocates the buffer either way.
@@ -122,6 +130,7 @@ wifi = [
   "dep:edge-nal",
   "dep:edge-nal-embassy",
   "dep:reqwless",
+  "dep:sha1",
 ]
 
 # `console-auto` mirrors the device: USB-Serial/JTAG when a host is attached, UART
@@ -141,7 +150,11 @@ host = [
   "embassy-time/std",
   "dep:critical-section",
   "critical-section/std",
+  "tls",
 ]
+
+# The pure-Rust HTTPS/WSS endpoint. Only parts with a heap and a network product turn it on.
+tls = ["dep:rustls", "dep:rustls-rustcrypto", "dep:getrandom"]
 
 [dependencies]
 critical-section = { workspace = true, optional = true }
@@ -164,3 +177,7 @@ iot-chip-esp = { workspace = true, optional = true }
 iot-core = { workspace = true }
 log = { workspace = true }
 reqwless = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+rustls-rustcrypto = { workspace = true, optional = true }
+sha1 = { workspace = true, optional = true }
+getrandom = { workspace = true, optional = true }

@@ -12,6 +12,8 @@ runner = "espflash flash --monitor"
 rustflags = [
   "-C", "link-arg=-Tlinkall.x",
   "-C", "link-arg=-Tesp32s3-main-stack.x",
+  # The TLS provider asks getrandom for entropy; the backend is the chip RNG in `main.rs`.
+  "--cfg", 'getrandom_backend="custom"',
 ]
 
 [env]
@@ -27,6 +29,18 @@ ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM = "57344"
 ESP_RTOS_CONFIG_HW_TASK_OVERFLOW_DETECTION = "false"
 ESP_HAL_CONFIG_STACK_GUARD_MONITORING = "false"
 ESP_RTOS_CONFIG_SW_TASK_OVERFLOW_DETECTION = "true"
+
+# Three segments is 3xMSS of advertised window, which is what the driver heap can hold;
+# rc.0's default (0, the whole socket buffer) needs an RX queue this part cannot afford.
+ESP_RADIO_CONFIG_WIFI_MAX_BURST_SIZE = "3"
+# Refused TX frames wait for the next poll instead of being dropped; measured as the difference
+# between a stalled 190 KB asset and a finished one (`@/records/iot/wifi.md`).
+ESP_RADIO_CONFIG_WIFI_TX_RETRY = "true"
+
+# `ESP_HAL_CONFIG_DATA_CACHE_SIZE` is absent on purpose: esp-config fails the build when a
+# variable names an option that is not active for the chip being compiled, and it is active
+# only on the S2/S3. `scripts/iot-xtensa.sh` sets it for S3 arguments instead; the C6 and
+# host checks go through plain cargo. `@/records/iot/wifi.md` has the budget it buys.
 
 # `IOT_BOOT_PAGE` and `IOT_DEMAND` are deliberately absent: both are read with `option_env!`
 # and their defaults live in the firmware, which reports at boot which one it used. A default

@@ -482,7 +482,7 @@ impl<'a, 's> Ui<'a, 's> {
     fn record(&self, next: &mut FramePrint) {
         let mut structure = 0x811C_9DC5 ^ self.tree.len() as u32;
         next.len = self.tree.len() as u16;
-        for index in 0..self.tree.len() {
+        for (index, slot) in next.content.iter_mut().enumerate().take(self.tree.len()) {
             let info = self.tree.info(NodeId(index as u16));
             let kind = match info.kind {
                 NodeKind::Box => 0,
@@ -497,7 +497,7 @@ impl<'a, 's> Ui<'a, 's> {
                 structure = mix(structure, value as u32);
             }
             structure = mix(structure, u32::from(info.clipped));
-            next.content[index] = self.content(&info);
+            *slot = self.content(&info);
         }
         next.structure = structure;
     }

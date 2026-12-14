@@ -20,7 +20,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT="$ROOT/apps/iot"
-XTENSA_VERSION="${IOT_XTENSA_VERSION:-1.98.1.0}"
+XTENSA_VERSION="${IOT_XTENSA_VERSION:-1.100.0.0}"
 IMAGE="${IOT_XTENSA_IMAGE:-vanling/xtensa:esp32s3_$XTENSA_VERSION}"
 ESP_DIR="${ESPUP_TOOLCHAIN_DIR:-$HOME/.rustup/toolchains/esp}"
 
@@ -147,6 +147,7 @@ run_docker() {
     -v "$PROJECT:/project" \
     -v "$ROOT/apps/iot-ui/dist:/iot-ui/dist:ro" \
     -v "$HOME/.cargo/registry:/home/esp/.cargo/registry" \
+    -v "$HOME/.cargo/git:/home/esp/.cargo/git" \
     -w /project \
     $(docker_env_args "$@") \
     "$IMAGE" \
@@ -170,6 +171,7 @@ run_docker() {
     -v "$PROJECT:/project" \
     -v "$ROOT/apps/iot-ui/dist:/iot-ui/dist:ro" \
     -v "$HOME/.cargo/registry:/home/esp/.cargo/registry" \
+    -v "$HOME/.cargo/git:/home/esp/.cargo/git" \
     -w /project \
     $(docker_env_args "$@") \
     "$IMAGE" \

@@ -9,7 +9,7 @@ use embedded_hal::spi::SpiBus;
 use esp_hal::Blocking;
 use esp_hal::delay::Delay;
 use esp_hal::dma::DmaBufError;
-use esp_hal::gpio::{DriveMode, Level, Output, OutputConfig};
+use esp_hal::gpio::{DriveMode, DriveStrength, Level, Output, OutputConfig};
 use esp_hal::i2c::master as i2c_master;
 use esp_hal::i2s::master as i2s_master;
 use esp_hal::i2s::master::I2sTx;
@@ -19,14 +19,13 @@ use esp_hal::ledc::timer as ledc_timer;
 use esp_hal::ledc::timer::TimerIFace as _;
 use esp_hal::ledc::{LSGlobalClkSource, Ledc, LowSpeed};
 use esp_hal::peripherals::{
-    CPU_CTRL, DMA_CH0, FROM_CPU_INTR0, FROM_CPU_INTR1, FROM_CPU_INTR2, GPIO1, GPIO2, GPIO39,
-    GPIO40, GPIO41, GPIO42, I2C0, LEDC, Peripherals, SPI3, TIMG0, WIFI,
+    CPU_CTRL, DMA_CH0, FROM_CPU_INTR2, GPIO1, GPIO2, GPIO39, GPIO40, GPIO41, GPIO42, I2C0, LEDC,
+    Peripherals, SPI3, TIMG0, WIFI,
 };
 use esp_hal::spi::master as spi_master;
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::{dma_rx_buffer, dma_tx_buffer};
-use esp_storage::FlashStorage;
 use iot_core::config::MotionConfig;
 use iot_core::demand::DemandKey;
 use iot_core::drivers::audio::{AudioInput, CAPTURE_MS, CaptureSink};
@@ -262,11 +261,10 @@ fn start_speaker(
 fn startup(
     board: Board<'static>,
     timg0: TIMG0<'static>,
-    intr0: FROM_CPU_INTR0<'static>,
     intr2: FROM_CPU_INTR2<'static>,
     panel: Option<PanelBoot<'static>>,
 ) -> Startup<'static> {
-    (board, TimerGroup::new(timg0), intr0, intr2, panel)
+    (board, TimerGroup::new(timg0), intr2, panel)
 }
 
 /// Brings the codec up, and hands it back either way: a part that did not answer keeps its
@@ -305,7 +303,6 @@ pub struct Board<'d> {
 pub type Startup<'a> = (
     Board<'a>,
     TimerGroup<'static, esp_hal::peripherals::TIMG0<'static>>,
-    FROM_CPU_INTR0<'static>,
     FROM_CPU_INTR2<'static>,
     Option<PanelBoot<'a>>,
 );
@@ -315,7 +312,6 @@ pub type Startup<'a> = (
 pub struct PanelBoot<'a> {
     pub bus: PanelBus,
     pub cpu_control: CPU_CTRL<'a>,
-    pub intr: FROM_CPU_INTR1<'a>,
 }
 
 impl Board<'static> {
@@ -339,8 +335,6 @@ impl Board<'static> {
             GPIO45,
             GPIO0,
             TIMG0,
-            FROM_CPU_INTR0,
-            FROM_CPU_INTR1,
             FROM_CPU_INTR2,
             CPU_CTRL,
             DMA_CH0,
@@ -364,9 +358,7 @@ impl Board<'static> {
             ..
         } = peripherals;
 
-        let credentials =
-            crate::components::credentials::load(FlashStorage::new(FLASH).multicore_auto_park())
-                .map(Box::new);
+        let credentials = crate::components::credentials::load(FLASH).map(Box::new);
 
         let mut backlight = panel_backlight(LEDC, GPIO42)?;
         backlight.set_level_pct(0);
@@ -376,7 +368,7 @@ impl Board<'static> {
 
         let (block_spi, dc) = panel_spi(SPI3, DMA_CH0, GPIO41, GPIO40, GPIO39)?;
 
-        let dvp_peripheral = Board::new_dvp(camera::CameraPins {
+        let (dvp_peripheral, clock) = Board::new_dvp(camera::CameraPins {
             LCD_CAM,
             DMA_CH2,
             GPIO3,
@@ -399,7 +391,13 @@ impl Board<'static> {
         let (screen, panel_bus) = Screen::new(0, panel, backlight, &mut frame_arena().0);
         let mut screen = Box::new(screen);
         let frame = screen.frame();
-        let mut camera = Some(Board::new_camera(&mut pca9557, bus, dvp_peripheral, frame));
+        let mut camera = Some(Board::new_camera(
+            &mut pca9557,
+            bus,
+            dvp_peripheral,
+            clock,
+            frame,
+        ));
         let mut button = PullButton::new(GPIO0);
         let mut touch = Ft6336::new(
             I2cDevice::new(bus),
@@ -476,12 +474,10 @@ impl Board<'static> {
                 credentials,
             },
             TIMG0,
-            FROM_CPU_INTR0,
             FROM_CPU_INTR2,
             Some(PanelBoot {
                 bus: panel_bus,
                 cpu_control: CPU_CTRL,
-                intr: FROM_CPU_INTR1,
             }),
         ))
     }
@@ -493,7 +489,6 @@ impl Board<'static> {
             GPIO1,
             GPIO2,
             TIMG0,
-            FROM_CPU_INTR0,
             FROM_CPU_INTR2,
             ..
         } = peripherals;
@@ -515,7 +510,6 @@ impl Board<'static> {
                 credentials: None,
             },
             TIMG0,
-            FROM_CPU_INTR0,
             FROM_CPU_INTR2,
             None,
         ))
@@ -533,7 +527,6 @@ impl Board<'static> {
             GPIO38,
             GPIO45,
             TIMG0,
-            FROM_CPU_INTR0,
             FROM_CPU_INTR2,
             DMA_CH1,
             ..
@@ -572,7 +565,6 @@ impl Board<'static> {
                 credentials: None,
             },
             TIMG0,
-            FROM_CPU_INTR0,
             FROM_CPU_INTR2,
             None,
         ))

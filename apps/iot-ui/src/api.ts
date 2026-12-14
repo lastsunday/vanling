@@ -1,9 +1,11 @@
 import {
+  certSchema,
   helloSchema,
   scanSchema,
   sessionSchema,
   stateSchema,
   type Action,
+  type Cert,
   type DeviceState,
   type Hello,
   type Scan,
@@ -71,6 +73,11 @@ export async function fetchState(): Promise<DeviceState> {
   return stateSchema.parse(await response.json());
 }
 
+export async function fetchCert(): Promise<Cert> {
+  const response = await request('/api/v1/cert');
+  return certSchema.parse(await response.json());
+}
+
 export async function fetchScan(): Promise<Scan> {
   const response = await request('/api/v1/scan');
   const generation = Number(response.headers.get('X-Scan-Generation') ?? 0);
@@ -83,4 +90,128 @@ export async function sendAction(action: Action): Promise<void> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(action),
   });
+}
+
+export interface MediaOptions {
+  audio?: boolean;
+  video?: boolean;
+  remote?: boolean;
+  fps?: number;
+  volume?: number;
+}
+
+/** The device's own state stream: one socket per tab, authenticated once. */
+export class DeviceStream {
+  private socket: WebSocket | null = null;
+  private stopped = false;
+  private attempt = 0;
+  private timer: number | undefined;
+  private nextId = 1;
+  private latest: DeviceState | null = null;
+  private readonly binary = new Set<(payload: ArrayBuffer) => void>();
+
+  constructor(
+    private readonly key: string,
+    private readonly onState: (state: DeviceState) => void,
+    private readonly onOpen: () => void,
+    private readonly onRefused: () => void,
+    private readonly onLost: () => void,
+  ) {}
+
+  connect() {
+    this.stopped = false;
+    this.open();
+  }
+
+  send(action: Action): boolean {
+    if (this.socket?.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    this.socket.send(JSON.stringify({ t: 'op', id: this.nextId++, ...action }));
+    return true;
+  }
+
+  sendMedia(options: MediaOptions): boolean {
+    if (this.socket?.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    this.socket.send(JSON.stringify({ t: 'media', id: this.nextId++, ...options }));
+    return true;
+  }
+
+  sendBinary(frame: Uint8Array): boolean {
+    if (this.socket?.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    this.socket.send(Uint8Array.from(frame));
+    return true;
+  }
+
+  /** Frames from the device's media lanes; returns the unsubscribe. */
+  onBinary(handler: (payload: ArrayBuffer) => void): () => void {
+    this.binary.add(handler);
+    return () => this.binary.delete(handler);
+  }
+
+  close() {
+    this.stopped = true;
+    window.clearTimeout(this.timer);
+    this.socket?.close();
+    this.socket = null;
+  }
+
+  private open() {
+    const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
+    const socket = new WebSocket(`${scheme}://${window.location.host}/ws`);
+    socket.binaryType = 'arraybuffer';
+    this.socket = socket;
+    socket.onopen = () => {
+      this.attempt = 0;
+      this.latest = null;
+      socket.send(JSON.stringify({ t: 'hello', key: this.key }));
+      this.onOpen();
+    };
+    socket.onmessage = (event) => {
+      if (typeof event.data !== 'string') {
+        for (const handler of this.binary) {
+          handler(event.data as ArrayBuffer);
+        }
+        return;
+      }
+      try {
+        const message = JSON.parse(event.data) as {
+          t?: string;
+          state?: unknown;
+          d?: Record<string, unknown>;
+        };
+        if (message.t === 'state') {
+          const state = stateSchema.parse(message.state);
+          this.latest = state;
+          this.onState(state);
+        } else if (message.t === 'diff' && this.latest !== null) {
+          // The device sends only the groups that changed; the page keeps the last full one.
+          const state = stateSchema.parse({ ...this.latest, ...message.d });
+          this.latest = state;
+          this.onState(state);
+        }
+      } catch {
+        // A frame the page does not understand is dropped; the next one is a whole state.
+      }
+    };
+    socket.onclose = (event) => {
+      this.socket = null;
+      if (event.code === 1008) {
+        this.stopped = true;
+        this.onRefused();
+        return;
+      }
+      if (this.stopped) {
+        return;
+      }
+      this.onLost();
+      const wait = Math.min(400 * 2 ** this.attempt++, 4000);
+      this.timer = window.setTimeout(() => this.open(), wait);
+    };
+    socket.onerror = () => socket.close();
+  }
 }

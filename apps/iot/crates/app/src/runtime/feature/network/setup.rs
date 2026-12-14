@@ -16,6 +16,8 @@ use iot_core::drivers::network::{
 use super::link::{Origin, Outcome, hold};
 use super::scan::{Rest, round, scan, wait};
 use super::store::{any, forget, remember_key};
+#[cfg(feature = "tls")]
+use super::store::{regenerate_ca, set_cert_names};
 use super::{LinkWatch, SETUP_SOCKETS, discard_setup, mac_of, provision, seed_from};
 
 /// One value, because a session on the panel and one on the access point are the same session.
@@ -344,6 +346,20 @@ where
                     forget(watch.scan(), saved.as_deref_mut(), Some(history), &ssid);
                 }
                 NetworkCommand::SetKey(key) => remember_key(saved.as_deref_mut(), key),
+                NetworkCommand::SetCertNames(names) => {
+                    #[cfg(feature = "tls")]
+                    if let Some(ca) = set_cert_names(saved.as_deref_mut(), names) {
+                        watch.set_ca(ca);
+                    }
+                    #[cfg(not(feature = "tls"))]
+                    let _ = names;
+                }
+                NetworkCommand::RegenerateCa => {
+                    #[cfg(feature = "tls")]
+                    if let Some(ca) = regenerate_ca(saved.as_deref_mut()) {
+                        watch.set_ca(ca);
+                    }
+                }
                 NetworkCommand::SwitchHost { from } if mode.host() == Some(from) => {
                     return Choice::SwitchHost;
                 }

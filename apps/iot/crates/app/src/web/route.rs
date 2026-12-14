@@ -1,5 +1,6 @@
 //! What a request means: the SPA's files and the API the page polls.
 
+use iot_core::drivers::credentials::CertNames;
 use iot_core::drivers::network::{ApList, Credentials, Ssid};
 use iot_core::web::asset;
 use iot_core::web::http::{Method, Request, Response, Status};
@@ -34,6 +35,14 @@ pub enum Action<'a> {
     Scan(Response<'static>),
 }
 
+/// What the page shows about the anchor; the CA itself stays in the network task.
+#[derive(Clone, Copy)]
+pub struct CertInfo {
+    pub fingerprint: [u8; 32],
+    pub names: CertNames,
+}
+
+#[derive(Clone, Copy)]
 pub struct RequestFacts<'a> {
     pub setup: bool,
     pub key: DeviceKey,
@@ -45,6 +54,7 @@ pub struct RequestFacts<'a> {
     pub scan_generation: u32,
     pub heap_free: usize,
     pub heap_total: usize,
+    pub cert: Option<CertInfo>,
 }
 
 const API: &str = "/api/v1/";
@@ -187,6 +197,13 @@ fn api<'a>(
                 None => reply(Response::unavailable()),
             }
         }
+        (Method::Get, "cert") => match context.cert {
+            Some(cert) => json(scratch, |out| cert_json(out, &cert)),
+            None => reply(Response::plain(
+                Status::ServiceUnavailable,
+                "no certificate on this build",
+            )),
+        },
         (Method::Post, "action") => action(request, context),
         _ => reply(Response::plain(Status::NotFound, "no such route")),
     }
@@ -253,6 +270,44 @@ fn session(out: &mut Bounded<'_>, context: &RequestFacts<'_>) -> usize {
     if written { out.written() } else { 0 }
 }
 
+fn cert_json(out: &mut Bounded<'_>, cert: &CertInfo) -> usize {
+    let mut comma = false;
+    let written = out.write(b"{")
+        && push_field(out, &mut comma, "fingerprint")
+        && push_string(out, &fingerprint_text(&cert.fingerprint))
+        && push_field(out, &mut comma, "names")
+        && out.write(b"[");
+    if !written {
+        return 0;
+    }
+    let mut first = true;
+    for name in cert.names.iter() {
+        if !first && !out.write(b",") {
+            return 0;
+        }
+        first = false;
+        if !push_string(out, name) {
+            return 0;
+        }
+    }
+    if out.write(b"]}") { out.written() } else { 0 }
+}
+
+/// `AA:BB:...`, the form every browser's certificate view shows.
+fn fingerprint_text(fingerprint: &[u8; 32]) -> [u8; 95] {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut text = [0u8; 95];
+    for (index, byte) in fingerprint.iter().enumerate() {
+        let at = index * 3;
+        text[at] = HEX[usize::from(byte >> 4)];
+        text[at + 1] = HEX[usize::from(byte & 0xf)];
+        if index + 1 < fingerprint.len() {
+            text[at + 2] = b':';
+        }
+    }
+    text
+}
+
 fn action<'a>(request: &Request<'a>, context: &RequestFacts<'_>) -> Action<'a> {
     let Some(object) = Object::parse(request.body) else {
         return reply(Response::plain(
@@ -273,12 +328,16 @@ fn action<'a>(request: &Request<'a>, context: &RequestFacts<'_>) -> Action<'a> {
     }
 }
 
-struct Verb {
-    intent: Option<BusinessIntent>,
-    network: Option<NetworkCommand>,
+pub(crate) struct Verb {
+    pub intent: Option<BusinessIntent>,
+    pub network: Option<NetworkCommand>,
 }
 
-fn dispatch(op: &str, object: &Object, context: &RequestFacts<'_>) -> Result<Verb, &'static str> {
+pub(crate) fn dispatch(
+    op: &str,
+    object: &Object,
+    context: &RequestFacts<'_>,
+) -> Result<Verb, &'static str> {
     match op {
         "light" => {
             let instance = instance(object)?;
@@ -367,8 +426,27 @@ fn dispatch(op: &str, object: &Object, context: &RequestFacts<'_>) -> Result<Ver
             })
         }
         "network" => network(object, context),
+        "cert" => cert(object),
         _ => Err("no such op"),
     }
+}
+
+fn cert(object: &Object) -> Result<Verb, &'static str> {
+    let command = match object.str("action") {
+        Some("names") => {
+            let mut names = CertNames::empty();
+            names
+                .set_from_text(object.str("names").unwrap_or(""))
+                .map_err(|_| "a name is a DNS hostname of at most 48 bytes")?;
+            NetworkCommand::SetCertNames(names)
+        }
+        Some("regenerate") => NetworkCommand::RegenerateCa,
+        _ => return Err("no cert action"),
+    };
+    Ok(Verb {
+        intent: None,
+        network: Some(command),
+    })
 }
 
 fn network(object: &Object, _context: &RequestFacts<'_>) -> Result<Verb, &'static str> {
@@ -514,6 +592,7 @@ mod tests {
             scan_generation: 7,
             heap_free: 12_345,
             heap_total: 512 * 1024,
+            cert: None,
         }
     }
 
