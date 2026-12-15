@@ -1,0 +1,24 @@
+language: 'rust'
+tags: ['tooling']
+
+tasks:
+  format:
+    command: 'cargo fmt --check'
+
+  check:
+    command: 'cargo check -p devtool'
+
+  lint:
+    command: 'cargo clippy -p devtool --all-targets -- -D warnings'
+    deps:
+      - ~:check
+
+  test:
+    command: 'cargo test -p devtool'
+
+  # Arguments after `--` are forwarded: `moon run devtool:tool -- wait http <url>`.
+  tool:
+    command: 'cargo run --quiet -p devtool --'
+    options:
+      cache: false
+      runInCI: false

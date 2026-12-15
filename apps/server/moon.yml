@@ -93,6 +93,13 @@ tasks:
       persistent: true
       cache: false
 
+  # Once `dev` is up, agents wait here instead of polling with `sleep` + `curl`.
+  wait:
+    command: 'cargo run --quiet -p devtool -- wait tcp 127.0.0.1:3000 --timeout 120s'
+    options:
+      cache: false
+      runInCI: false
+
   downloader:
     command: 'cargo run --package vanling-server -- downloader'
     deps:

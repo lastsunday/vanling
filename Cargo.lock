@@ -2822,6 +2822,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "devtool"
+version = "0.1.0"
+dependencies = [
+ "clap 4.6.7",
+ "nix 0.31.3",
+ "serde_json",
+]
+
+[[package]]
 name = "dialoguer"
 version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

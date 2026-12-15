@@ -6,6 +6,12 @@ pre-commit:
     clippy:
       glob: "apps/server/**/*.rs"
       run: cargo clippy -- -D warnings
+    devtool-fmt:
+      glob: "apps/devtool/**/*.rs"
+      run: cargo fmt --check
+    devtool-clippy:
+      glob: "apps/devtool/**/*.rs"
+      run: cargo clippy -p devtool --all-targets -- -D warnings
     iot-fmt:
       glob: "**/*.rs"
       root: apps/iot/

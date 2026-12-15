@@ -1,19 +1,34 @@
-//! The `source_file_hash` in every `.en.md` frontmatter: the check that a translation is not
-//! silently behind its Chinese page.
-//!
-//! The hash is `git hash-object` of the source page, so this shells out to git rather than
-//! growing a SHA-1 here — same bytes in, same hash as `docs/scripts/check-translation.sh`.
+//! The `source_file_hash` in every `.en.md` frontmatter: the check that a translation is
+//! not silently behind its Chinese page.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Verifies every translated page; `write` recomputes the ones whose source moved on.
-pub fn translation(write: bool) -> Result<(), String> {
+use crate::Failure;
+
+#[derive(clap::Subcommand)]
+pub enum What {
+    /// Verify every translated page; --write recomputes the ones whose source moved on.
+    ///
+    /// `devtool docs translation --write`
+    Translation {
+        #[arg(long)]
+        write: bool,
+    },
+}
+
+pub fn run(what: What) -> Result<u8, Failure> {
+    match what {
+        What::Translation { write } => translation(write),
+    }
+}
+
+fn translation(write: bool) -> Result<u8, Failure> {
     let root = repo_root()?;
     let pages = english_pages(&root.join("docs/content"))?;
     if pages.is_empty() {
-        return Err("no .en.md pages under docs/content".into());
+        return Err(Failure::missing("no .en.md pages under docs/content"));
     }
     let mut pending = 0;
     let mut blocked = 0;
@@ -30,7 +45,8 @@ pub fn translation(write: bool) -> Result<(), String> {
             continue;
         }
         let hash = hash_object(&source)?;
-        let text = std::fs::read_to_string(page).map_err(|e| format!("{}: {e}", page.display()))?;
+        let text = std::fs::read_to_string(page)
+            .map_err(|error| Failure::missing(format!("{}: {error}", page.display())))?;
         match stored_hash(&text) {
             None => {
                 println!("untranslated: {name}");
@@ -39,10 +55,12 @@ pub fn translation(write: bool) -> Result<(), String> {
             Some(stored) if stored == hash => {}
             Some(stored) => {
                 if write {
-                    let updated = rewrite(&text, &hash, &utc_now())
-                        .ok_or_else(|| format!("{name}: no source_file_hash line to rewrite"))?;
-                    std::fs::write(page, updated)
-                        .map_err(|e| format!("{}: {e}", page.display()))?;
+                    let updated = rewrite(&text, &hash, &utc_now()).ok_or_else(|| {
+                        Failure::missing(format!("{name}: no source_file_hash line to rewrite"))
+                    })?;
+                    std::fs::write(page, updated).map_err(|error| {
+                        Failure::missing(format!("{}: {error}", page.display()))
+                    })?;
                     println!(
                         "rewrote: {name} {} -> {hash}",
                         &stored[..8.min(stored.len())]
@@ -55,55 +73,62 @@ pub fn translation(write: bool) -> Result<(), String> {
         }
     }
     if blocked > 0 {
-        return Err(format!("{blocked} page(s) the writer cannot fix"));
+        return Err(Failure::missing(format!(
+            "{blocked} page(s) the writer cannot fix"
+        )));
     }
     match (pending, write) {
         (0, _) => {
             println!("{} translated pages up to date", pages.len());
-            Ok(())
+            Ok(0)
         }
-        (n, true) => {
-            println!("{n} of {} rewritten", pages.len());
-            Ok(())
+        (count, true) => {
+            println!("{count} of {} rewritten", pages.len());
+            Ok(0)
         }
-        (n, false) => Err(format!(
-            "{n} of {} pages stale; run `iot-tool docs translation --write`",
+        (count, false) => Err(Failure::missing(format!(
+            "{count} of {} pages stale; run `devtool docs translation --write`",
             pages.len()
-        )),
+        ))),
     }
 }
 
-fn repo_root() -> Result<PathBuf, String> {
+fn repo_root() -> Result<PathBuf, Failure> {
     let output = Command::new("git")
         .args(["rev-parse", "--show-toplevel"])
         .output()
-        .map_err(|e| format!("git: {e}"))?;
+        .map_err(|error| Failure::missing(format!("git: {error}")))?;
     if !output.status.success() {
-        return Err("not inside a git checkout".into());
+        return Err(Failure::missing("not inside a git checkout"));
     }
     let root = String::from_utf8_lossy(&output.stdout).trim().to_string();
     Ok(PathBuf::from(root))
 }
 
-fn hash_object(path: &Path) -> Result<String, String> {
+fn hash_object(path: &Path) -> Result<String, Failure> {
     let output = Command::new("git")
         .arg("hash-object")
         .arg(path)
         .output()
-        .map_err(|e| format!("git: {e}"))?;
+        .map_err(|error| Failure::missing(format!("git: {error}")))?;
     if !output.status.success() {
-        return Err(format!("git hash-object {}", path.display()));
+        return Err(Failure::missing(format!(
+            "git hash-object {}",
+            path.display()
+        )));
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-fn english_pages(dir: &Path) -> Result<Vec<PathBuf>, String> {
+fn english_pages(dir: &Path) -> Result<Vec<PathBuf>, Failure> {
     let mut found = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(path) = stack.pop() {
-        let entries = std::fs::read_dir(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let entries = std::fs::read_dir(&path)
+            .map_err(|error| Failure::missing(format!("{}: {error}", path.display())))?;
         for entry in entries {
-            let entry = entry.map_err(|e| format!("{}: {e}", path.display()))?;
+            let entry =
+                entry.map_err(|error| Failure::missing(format!("{}: {error}", path.display())))?;
             let path = entry.path();
             if path.is_dir() {
                 stack.push(path);

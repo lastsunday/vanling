@@ -32,7 +32,8 @@ tasks:
       runInCI: false
 
   check-translation:
-    command: "scripts/check-translation.sh"
+    command: "cargo run --quiet -p devtool -- docs translation"
     inputs:
       - "content/**/*.en.md"
       - "content/**/*.md"
+      - "/apps/devtool/src/**/*"

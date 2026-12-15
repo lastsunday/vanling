@@ -223,6 +223,19 @@ cd apps/server && cargo run -p vanling-server --features cuda -- \
 | `moon run app:build-linux` | 构建 release Linux | 仅 Linux |
 | `moon run app:build-windows` | 构建 release Windows | 仅 Windows |
 
+### devtool {#devtool}
+
+`apps/devtool`，宿主通用命令：等条件、有界执行、跟文件、断言替换、文档哈希。`--json` 输出 JSONL 摘要。
+
+| 命令 | 用途 | 注意事项 |
+| --- | --- | --- |
+| `moon run devtool:tool -- wait tcp 127.0.0.1:3000 --timeout 120s` | 条件成立才返回；另有 `wait http <url>`（默认 GET、200–399）、`wait file <path>`、`wait cmd -- <cmd>` | 代替 `sleep` + 轮询；超时退出 124 |
+| `moon run devtool:tool -- run --timeout 300s -- cargo test` | 有界执行：超时杀整个进程组，`--until`/`--idle`/`--grep` 可提前收 | 全量落盘，超过 `--max-bytes` 时自报截断并给路径 |
+| `moon run devtool:tool -- tail /tmp/build.log --until "Finished"` | 先显示末尾 `--lines` 行（默认 10），再跟随；`--until` 连既有内容一起扫 | 盯构建输出/别人在写的日志，代替 `sleep` + `tail -f` |
+| `moon run devtool:tool -- replace --file <path> --old @/tmp/old.txt --new @/tmp/new.txt` | 断言式替换：0 处或（不带 `--all`）多处都报错 | 多行用 `@文件`，先 `--dry-run` |
+
+退出码：`0` 满足、`1` 跑完但条件为假、`2` 用法、`3` 前置失败、`124` 超时。
+
 ### iot {#iot}
 
 `apps/iot`。`check-s3` 与 `build-s3` 经 `scripts/iot-xtensa.sh` 分发：装有 espup 工具链时直接使用，否则回退到 `iot:xtensa-image` 构建的镜像。
@@ -241,7 +254,6 @@ cd apps/server && cargo run -p vanling-server --features cuda -- \
 | `moon run iot:test-bsp` | 板级测试，启用全部组件 feature | — |
 | `moon run iot:test-tool` | `iot-tool` 的 clippy 与测试（宿主侧烧录/日志/ELF 子命令） | — |
 | `moon run iot:tool -- log s3 --until panic` | 复位抓串口；见到 `--until`、静默 `--idle` 5 s、或到 `--secs` 即收；`--grep` 只留匹配行，`--out` 仍写全量 | 走 espflash monitor，不能同时跑流量 |
-| `moon run iot:tool -- tail /tmp/build.log --until "Finished"` | 同一个 `--until`/`--idle`/`--secs`/`--grep`，改成看文件：先显示末尾 `--lines` 行（默认 10），`--until` 连既有内容一起扫 | 盯构建输出/别人在写的日志，代替 `sleep` + `tail -f` |
 | `moon run iot:tool -- media audio\|video\|page --host <ip> --key <key> --ca <pem>` | 端到端查音频速率/间隔/电平、视频几何/色彩/块缝、以及“不在 Camera 页也出帧” | 需 `--secs`；失败给非零退出码 |
 | `moon run iot:tool -- elf stack` | 主栈跨度、下限与余量 | 读 S3 产品 ELF |
 | `moon run iot:smoke-host` | 宿主冒烟 | 命中缓存，`--force` 重放 |
@@ -274,7 +286,7 @@ cd apps/server && cargo run -p vanling-server --features cuda -- \
 | `moon run docs:dev` | 本地预览并打开浏览器 | 热更新 |
 | `moon run docs:build` | 构建至 `public/` | 报告内链与孤立页问题 |
 | `moon run docs:check-translation` | 校验 `.en.md` 的 `source_file_hash` | 只遍历已存在的 `.en.md`，缺译不报错 |
-| `moon run iot:tool -- docs translation --write` | 重算过期的 `source_file_hash` 并盖 `translated_at` | 写源树，不在 CI 里跑 |
+| `moon run devtool:tool -- docs translation --write` | 重算过期的 `source_file_hash` 并盖 `translated_at` | 写源树，不在 CI 里跑 |
 
 ## 发布与维护 {#release}
 
@@ -355,7 +367,7 @@ timeout 5 cat <port>
 moon run iot:tool -- log s3 --until "boot page" --out /tmp/boot.log
 
 # 断言式替换：0 处或（不带 --all）多处都报错；多行用 --old @文件，先 --dry-run
-moon run iot:tool -- text replace --file <path> --old @/tmp/old.txt --new @/tmp/new.txt
+moon run devtool:tool -- replace --file <path> --old @/tmp/old.txt --new @/tmp/new.txt
 
 # 清除已保存的网络，无需重烧；espflash 不读设备上的表，须显式给出 csv
 espflash erase-parts --chip esp32s3 --port <port> \
@@ -380,7 +392,7 @@ nm <elf> | grep -E '_stack_(start|end)_cpu0'
 | server-ui 源码 | `moon run server-ui:typecheck`；后端需内嵌时另跑 `server-ui:build` |
 | IoT 组件 feature 或 `Cargo.toml` | `moon run iot:check-features` |
 | `scripts/iot-xtensa.sh` | `moon run iot:check-s3`、`iot:check-c6`、`iot:build-s3` |
-| 文档中文页 | `moon run iot:tool -- docs translation --write`（重算 `source_file_hash` 与 `translated_at`），再跑 `docs:check-translation` |
+| 文档中文页 | `moon run devtool:tool -- docs translation --write`（重算 `source_file_hash` 与 `translated_at`），再跑 `docs:check-translation` |
 | 文档英文页、模板或 `zola.toml` | `moon run docs:build` |
 | 任一 `moon.yml` | 本页对应的命令表 |
 

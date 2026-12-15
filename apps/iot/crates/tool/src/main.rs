@@ -1,9 +1,9 @@
-//! Entry point for the repository's tools.
+//! Host-side tool for the IoT firmware.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use iot_tool::{device, docs, elf, font, media, midi, pinyin, text};
+use iot_tool::{device, elf, font, media, midi, pinyin};
 
 fn usage() -> String {
     format!(
@@ -24,12 +24,6 @@ fn usage() -> String {
          \x20     --grep keeps only matching lines on the console, --out keeps everything;\n\
          \x20     --no-reset reads the port without the chip noticing, so traffic keeps flowing\n\
          \n\
-         files:\n\
-         \x20 tail <path> [--secs <n>] [--idle <n>] [--until <text>] [--grep <text>]\n\
-         \x20     [--lines <n>]\n\
-         \x20     the last --lines lines (default 10, 0 for none), then follows the file; the same\n\
-         \x20     three stops as `log`, and --until also matches what was already there\n\
-         \n\
          media (renders the real lanes; exits non-zero on a defect):\n\
          \x20 audio|video|page|tone --host <ip> --key <key> [--port 443] [--ca <pem>]\n\
          \x20     [--secs <n>] [--out <dir>] [--page <path>]\n\
@@ -37,13 +31,6 @@ fn usage() -> String {
          \x20     seams; page: switches away from Camera, then requires frames anyway; tone:\n\
          \x20     the speaker's byte rate against the wire's 16 kHz. --page holds a page of\n\
          \x20     your choosing; --key also reads $IOT_DEVICE_KEY\n\
-         \n\
-         docs:\n\
-         \x20 translation [--write]      every .en.md source hash; --write recomputes the stale ones\n\
-         \n\
-         text:\n\
-         \x20 replace --file <path> --old <text|@file> --new <text|@file> [--all] [--dry-run] [--backup]\n\
-         \x20     the exact text, once — refusing when it is absent or (without --all) ambiguous\n\
          \n\
          images ([--elf <file>], defaulting to the S3 product image):\n\
          \x20 elf stack                  main stack span, its floor and the headroom\n\
@@ -69,9 +56,6 @@ fn main() -> ExitCode {
         "flash" => flash_command(args),
         "reset" => reset_command(args),
         "log" => log_command(args),
-        "tail" => tail_command(args),
-        "docs" => docs_command(args),
-        "text" => text_command(args),
         "elf" => elf_command(args),
         "media" => media_command(args),
         _ => {
@@ -220,110 +204,6 @@ fn log_command(mut args: impl Iterator<Item = String>) -> Result<(), String> {
         }
     }
     device::log(&log, port.as_deref())
-}
-
-fn tail_command(mut args: impl Iterator<Item = String>) -> Result<(), String> {
-    let Some(path) = args.next().filter(|path| !path.starts_with("--")) else {
-        return Err("tail needs a file".into());
-    };
-    let mut tail = device::Tail {
-        path: PathBuf::from(path),
-        lines: 10,
-        secs: 1800,
-        idle_secs: 30,
-        until: None,
-        grep: None,
-    };
-    while let Some(flag) = args.next() {
-        match flag.as_str() {
-            "--secs" => {
-                let secs = value(&mut args, &flag)?;
-                tail.secs = secs.parse().map_err(|e| format!("--secs {secs}: {e}"))?;
-            }
-            "--idle" => {
-                let secs = value(&mut args, &flag)?;
-                tail.idle_secs = secs.parse().map_err(|e| format!("--idle {secs}: {e}"))?;
-            }
-            "--lines" => {
-                let lines = value(&mut args, &flag)?;
-                tail.lines = lines.parse().map_err(|e| format!("--lines {lines}: {e}"))?;
-            }
-            "--until" => {
-                let text = value(&mut args, &flag)?;
-                if text.is_empty() {
-                    return Err("--until needs a pattern".into());
-                }
-                tail.until = Some(text);
-            }
-            "--grep" => {
-                let text = value(&mut args, &flag)?;
-                if text.is_empty() {
-                    return Err("--grep needs a pattern".into());
-                }
-                tail.grep = Some(text);
-            }
-            other => return Err(format!("unknown argument {other}")),
-        }
-    }
-    device::tail(&tail)
-}
-
-fn docs_command(mut args: impl Iterator<Item = String>) -> Result<(), String> {
-    match args.next().as_deref() {
-        Some("translation") => match args.next().as_deref() {
-            None => docs::translation(false),
-            Some("--write") => docs::translation(true),
-            Some(other) => Err(format!("unknown argument {other}")),
-        },
-        None => Err("needs translation".into()),
-        Some(other) => Err(format!("unknown command {other}")),
-    }
-}
-
-fn text_command(mut args: impl Iterator<Item = String>) -> Result<(), String> {
-    match args.next().as_deref() {
-        Some("replace") => replace_command(args),
-        None => Err("needs replace".into()),
-        Some(other) => Err(format!("unknown command {other}")),
-    }
-}
-
-fn replace_command(mut args: impl Iterator<Item = String>) -> Result<(), String> {
-    let mut edit = text::Replace {
-        file: PathBuf::new(),
-        old: String::new(),
-        new: String::new(),
-        all: false,
-        dry_run: false,
-        backup: false,
-    };
-    let mut file = None;
-    let mut old = None;
-    let mut new = None;
-    while let Some(flag) = args.next() {
-        match flag.as_str() {
-            "--file" => file = Some(PathBuf::from(value(&mut args, &flag)?)),
-            "--old" => old = Some(text_value(&mut args, &flag)?),
-            "--new" => new = Some(text_value(&mut args, &flag)?),
-            "--all" => edit.all = true,
-            "--dry-run" => edit.dry_run = true,
-            "--backup" => edit.backup = true,
-            other => return Err(format!("unknown argument {other}")),
-        }
-    }
-    edit.file = file.ok_or("--file is required")?;
-    edit.old = old.ok_or("--old is required")?;
-    edit.new = new.ok_or("--new is required")?;
-    text::replace(&edit)
-}
-
-/// `@path` reads the text from a file, so a block edit needs no shell quoting.
-fn text_value(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
-    let raw = value(args, flag)?;
-    match raw.strip_prefix('@') {
-        Some(path) => std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}")),
-        None => Ok(raw),
-    }
 }
 
 fn elf_command(mut args: impl Iterator<Item = String>) -> Result<(), String> {

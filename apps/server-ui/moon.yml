@@ -30,3 +30,9 @@ tasks:
     options:
       persistent: true
       runInCI: false
+  # Vite listens on 4200; GET, since HEAD is not what a dev server reliably answers.
+  wait:
+    command: 'cargo run --quiet -p devtool -- wait http http://127.0.0.1:4200/ --timeout 120s'
+    options:
+      cache: false
+      runInCI: false

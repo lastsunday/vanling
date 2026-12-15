@@ -5,6 +5,7 @@ dist
 /target
 tmp
 out-tsc
+.devtool/
 
 # dependencies
 node_modules

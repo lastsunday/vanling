@@ -2,8 +2,8 @@
 title = "Cheat Sheet"
 weight = 22
 [extra]
-source_file_hash = "6fdc388346bc25c38f8edf81be94a9e252b4a001"
-translated_at = "2026-12-15T03:06:20Z"
+source_file_hash = "e56277f7231b30c8974276b4820e7de543c039f9"
+translated_at = "2026-12-15T06:51:03Z"
 +++
 
 # Cheat Sheet
@@ -226,6 +226,19 @@ cd apps/server && cargo run -p vanling-server --features cuda -- \
 | `moon run app:build-linux` | Build release Linux | Linux only |
 | `moon run app:build-windows` | Build release Windows | Windows only |
 
+### devtool {#devtool}
+
+`apps/devtool`, generic host commands: wait for a condition, bounded execution, follow a file, asserted replacement, doc hashes. `--json` emits a JSONL summary.
+
+| Command | Purpose | Notes |
+| --- | --- | --- |
+| `moon run devtool:tool -- wait tcp 127.0.0.1:3000 --timeout 120s` | Returns once the condition holds; also `wait http <url>` (GET, 200–399), `wait file <path>`, `wait cmd -- <cmd>` | Replaces `sleep` + polling; a timeout exits 124 |
+| `moon run devtool:tool -- run --timeout 300s -- cargo test` | Bounded execution: a timeout kills the whole process group; `--until`/`--idle`/`--grep` can stop it early | Everything lands on disk; past `--max-bytes` it reports the truncation and the path |
+| `moon run devtool:tool -- tail /tmp/build.log --until "Finished"` | Shows the last `--lines` (default 10), then follows; `--until` scans what is already there too | Watch build output or a log someone else appends to instead of `sleep` + `tail -f` |
+| `moon run devtool:tool -- replace --file <path> --old @/tmp/old.txt --new @/tmp/new.txt` | Asserted replacement: absent or (without `--all`) ambiguous patterns fail | Multi-line patterns go in an `@file`; try `--dry-run` first |
+
+Exit codes: `0` satisfied, `1` ran but the condition was false, `2` usage, `3` prerequisite, `124` timeout.
+
 ### iot {#iot}
 
 `apps/iot`. `check-s3` and `build-s3` are dispatched by `scripts/iot-xtensa.sh`: a complete espup toolchain is used directly, otherwise the image built by `iot:xtensa-image` is used.
@@ -244,7 +257,6 @@ cd apps/server && cargo run -p vanling-server --features cuda -- \
 | `moon run iot:test-bsp` | Board-level tests with every component feature | — |
 | `moon run iot:test-tool` | `iot-tool`'s clippy and tests (host-side flash/log/ELF subcommands) | — |
 | `moon run iot:tool -- log s3 --until panic` | Reset and capture; stops at the `--until` line, after `--idle` 5 quiet seconds, or at the `--secs` cap; `--grep` keeps matching lines, `--out` still gets everything | Goes through `espflash monitor`, so no traffic at the same time |
-| `moon run iot:tool -- tail /tmp/build.log --until "Finished"` | The same `--until`/`--idle`/`--secs`/`--grep`, pointed at a file: shows the last `--lines` (default 10), and `--until` scans what is already there too | Watch build output or a log someone else appends to instead of `sleep` + `tail -f` |
 | `moon run iot:tool -- media audio\|video\|page --host <ip> --key <key> --ca <pem>` | End-to-end checks of audio rate/gap/level, video geometry/colour/block seam, and "frames even away from the Camera page" | Takes `--secs`; a failure exits non-zero |
 | `moon run iot:tool -- elf stack` | Main-stack span, floor and headroom | Reads the S3 product ELF |
 | `moon run iot:smoke-host` | Host smoke run | Hits the cache; replay with `--force` |
@@ -277,7 +289,7 @@ cd apps/server && cargo run -p vanling-server --features cuda -- \
 | `moon run docs:dev` | Serve locally and open a browser | Live reload |
 | `moon run docs:build` | Build into `public/` | Reports broken internal links and orphan pages |
 | `moon run docs:check-translation` | Verify `source_file_hash` in `.en.md` | Walks existing `.en.md` files only; a missing translation is not an error |
-| `moon run iot:tool -- docs translation --write` | Recompute stale `source_file_hash` and stamp `translated_at` | Writes the source tree, so never in CI |
+| `moon run devtool:tool -- docs translation --write` | Recompute stale `source_file_hash` and stamp `translated_at` | Writes the source tree, so never in CI |
 
 ## Release and maintenance {#release}
 
@@ -358,7 +370,7 @@ timeout 5 cat <port>
 moon run iot:tool -- log s3 --until "boot page" --out /tmp/boot.log
 
 # Asserted replacement: zero hits or (without --all) several are errors; multi-line via --old @file, --dry-run first
-moon run iot:tool -- text replace --file <path> --old @/tmp/old.txt --new @/tmp/new.txt
+moon run devtool:tool -- replace --file <path> --old @/tmp/old.txt --new @/tmp/new.txt
 
 # Forget the saved network without reflashing; espflash does not read the device's table, so pass the csv
 espflash erase-parts --chip esp32s3 --port <port> \
@@ -383,7 +395,7 @@ nm <elf> | grep -E '_stack_(start|end)_cpu0'
 | server-ui sources | `moon run server-ui:typecheck`; add `server-ui:build` when the backend must embed it |
 | An IoT component feature or a `Cargo.toml` | `moon run iot:check-features` |
 | `scripts/iot-xtensa.sh` | `moon run iot:check-s3`, `iot:check-c6`, `iot:build-s3` |
-| A Chinese docs page | `moon run iot:tool -- docs translation --write` (recomputes `source_file_hash` and `translated_at`), then `docs:check-translation` |
+| A Chinese docs page | `moon run devtool:tool -- docs translation --write` (recomputes `source_file_hash` and `translated_at`), then `docs:check-translation` |
 | An English docs page, a template, or `zola.toml` | `moon run docs:build` |
 | Any `moon.yml` | The matching command table on this page |
 

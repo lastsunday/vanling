@@ -4,7 +4,7 @@
 //! the only port espflash can see. Two attached boards are an error rather than a guess —
 //! flashing the S3 image at the C6 (or the reverse) is the failure this exists to prevent.
 
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -322,125 +322,6 @@ pub fn log(log: &Log, port: Option<&str>) -> Result<(), String> {
     }
 }
 
-/// A file being watched — a build's output, a log someone else is appending to. Same three
-/// stops as a serial capture, and `--until` also matches the lines that were already there, so
-/// a finished run answers immediately instead of waiting out `--idle`.
-#[derive(Debug)]
-pub struct Tail {
-    pub path: PathBuf,
-    pub lines: usize,
-    pub secs: u64,
-    pub idle_secs: u64,
-    pub until: Option<String>,
-    pub grep: Option<String>,
-}
-
-pub fn tail(tail: &Tail) -> Result<(), String> {
-    let lowered = |text: &Option<String>| {
-        text.as_ref()
-            .map(|text| text.to_ascii_lowercase().into_bytes())
-    };
-    let needle = lowered(&tail.until);
-    let filter = lowered(&tail.grep);
-    let watch = Watch::default();
-    let started = Instant::now();
-    let deadline = started + Duration::from_secs(tail.secs);
-    let idle = Duration::from_secs(tail.idle_secs);
-
-    // Only the last `--lines` of what the file already holds reach the console; every one of
-    // them is still scanned for `--until`.
-    let mut offset = 0;
-    if let Ok(existing) = std::fs::read(&tail.path) {
-        offset = existing.len() as u64;
-        let pieces: Vec<&[u8]> = existing.split(|byte| *byte == b'\n').collect();
-        let total = if existing.ends_with(b"\n") {
-            pieces.len() - 1
-        } else {
-            pieces.len()
-        };
-        let shown_from = total.saturating_sub(tail.lines);
-        for (index, line) in pieces[..total].iter().enumerate() {
-            emit(
-                line,
-                &watch,
-                needle.as_deref(),
-                filter.as_deref(),
-                index >= shown_from,
-            );
-        }
-        if watch.matched.load(Ordering::Relaxed) {
-            eprintln!(
-                "tail: saw {:?} in what was already there",
-                tail.until.as_deref().unwrap_or("")
-            );
-            return Ok(());
-        }
-    }
-
-    let mut quiet_since = Instant::now();
-    let mut pending = Vec::new();
-    let stop = loop {
-        let mut grew = false;
-        if let Ok(mut file) = std::fs::File::open(&tail.path) {
-            let len = file.metadata().map(|meta| meta.len()).unwrap_or(0);
-            if len > offset && file.seek(SeekFrom::Start(offset)).is_ok() {
-                let mut chunk = Vec::new();
-                if file.read_to_end(&mut chunk).is_ok() {
-                    offset += chunk.len() as u64;
-                    pending.extend_from_slice(&chunk);
-                    grew = true;
-                }
-            }
-        }
-        if grew {
-            quiet_since = Instant::now();
-        }
-        while let Some(end) = pending.iter().position(|byte| *byte == b'\n') {
-            let line: Vec<u8> = pending.drain(..=end).collect();
-            emit(
-                &line[..line.len() - 1],
-                &watch,
-                needle.as_deref(),
-                filter.as_deref(),
-                true,
-            );
-        }
-        if watch.matched.load(Ordering::Relaxed) {
-            break Stop::Matched;
-        }
-        if !idle.is_zero() && quiet_since.elapsed() >= idle {
-            break Stop::Quiet;
-        }
-        if Instant::now() >= deadline {
-            break Stop::Deadline;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    };
-    if !pending.is_empty() {
-        emit(&pending, &watch, needle.as_deref(), filter.as_deref(), true);
-    }
-
-    let elapsed = started.elapsed().as_secs_f64();
-    match stop {
-        Stop::Matched => {
-            eprintln!(
-                "tail: saw {:?} after {elapsed:.1} s",
-                tail.until.as_deref().unwrap_or("")
-            );
-            Ok(())
-        }
-        Stop::Quiet => {
-            eprintln!("tail: quiet for {} s after {elapsed:.1} s", tail.idle_secs);
-            unanswered(tail.until.as_deref())
-        }
-        Stop::Exited | Stop::Deadline => {
-            eprintln!("tail: reached {} s", tail.secs);
-            unanswered(tail.until.as_deref())
-        }
-    }
-}
-
-/// A `--until` that never showed is a failed capture: the answer was not in the output.
 fn unanswered(until: Option<&str>) -> Result<(), String> {
     match until {
         Some(text) => Err(format!("nothing matched {text:?}")),
@@ -522,74 +403,6 @@ fn espflash(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn spare_path(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("iot-tool-{}-{name}", std::process::id()))
-    }
-
-    #[test]
-    fn a_tail_matches_a_line_it_did_not_print() {
-        let path = spare_path("whole");
-        std::fs::write(&path, "first\nsecond\nthird\n").unwrap();
-        let run = Tail {
-            path: path.clone(),
-            lines: 1,
-            secs: 5,
-            idle_secs: 5,
-            until: Some("FIRST".into()),
-            grep: None,
-        };
-        // The wanted line is two lines above the window, and `--until` is case-insensitive.
-        let result = tail(&run);
-        let _ = std::fs::remove_file(&path);
-        assert!(result.is_ok(), "{result:?}");
-    }
-
-    #[test]
-    fn a_tail_follows_a_file_that_grows_after_it_starts() {
-        let path = spare_path("grows");
-        std::fs::write(&path, "compiling\n").unwrap();
-        let writer = {
-            let path = path.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(300));
-                let mut file = std::fs::OpenOptions::new()
-                    .append(true)
-                    .open(&path)
-                    .unwrap();
-                file.write_all(b"flashing has completed\n").unwrap();
-            })
-        };
-        let run = Tail {
-            path: path.clone(),
-            lines: 0,
-            secs: 10,
-            idle_secs: 5,
-            until: Some("Flashing has completed".into()),
-            grep: None,
-        };
-        let result = tail(&run);
-        writer.join().unwrap();
-        let _ = std::fs::remove_file(&path);
-        assert!(result.is_ok(), "{result:?}");
-    }
-
-    #[test]
-    fn a_tail_without_its_wanted_line_fails() {
-        let path = spare_path("miss");
-        std::fs::write(&path, "nothing to see\n").unwrap();
-        let run = Tail {
-            path: path.clone(),
-            lines: 10,
-            secs: 0,
-            idle_secs: 5,
-            until: Some("Flashing has completed".into()),
-            grep: None,
-        };
-        let error = tail(&run).unwrap_err();
-        let _ = std::fs::remove_file(&path);
-        assert!(error.contains("Flashing has completed"), "{error}");
-    }
 
     fn ports(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| name.to_string()).collect()
