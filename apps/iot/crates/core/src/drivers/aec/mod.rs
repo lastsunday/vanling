@@ -25,11 +25,9 @@ pub use stage::{EchoOutcome, EchoStage};
 /// the board's codec runs at 48 kHz, so a caller has to decimate first.
 pub const SAMPLE_RATE_HZ: u32 = 16_000;
 
-/// The three pieces in the order they depend on each other.
-///
-/// `delay` is fed from the same call so that a caller does not have to keep two
-/// streams of each signal in step by hand, which is the one way this arrangement
-/// can silently cancel the wrong thing.
+/// The three pieces in the order they depend on each other. `delay` is fed from the same call so a
+/// caller does not have to keep two streams in step by hand — the one way this arrangement can
+/// silently cancel the wrong thing.
 #[derive(Debug, Clone)]
 pub struct Canceller<const L: usize> {
     filter: AdaptiveFilter<L>,
@@ -116,10 +114,8 @@ impl<const L: usize> Default for Canceller<L> {
     }
 }
 
-/// What the whole canceller costs to hold, so a board that has to fit it knows before asking.
-/// `L` is the tap count rather than a runtime argument so this cannot drift from the type it
-/// describes — the earlier runtime-`taps` version reported 898 B for a 3064 B structure,
-/// counting the filter and none of the rest.
+/// What the whole canceller costs to hold, so a board that has to fit it knows before asking. `L` is
+/// the tap count rather than a runtime argument so this cannot drift from the type it describes.
 pub const fn state_bytes<const L: usize>() -> usize {
     size_of::<Canceller<L>>()
 }

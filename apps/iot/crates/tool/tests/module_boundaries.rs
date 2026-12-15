@@ -1,8 +1,6 @@
-//! The module graph the compiler will not enforce.
-//!
-//! Rust checks that crates do not form cycles; modules in one crate may. So the directions the
-//! app's codemap relies on are asserted here, where a stray `use` fails the build instead of
-//! quietly reversing an edge the next reader has to rediscover.
+//! The module graph the compiler will not enforce: Rust checks that crates do not form cycles, modules in
+//! one crate may. The directions the app's codemap relies on are asserted here, where a stray `use` fails
+//! the build instead of quietly reversing an edge the next reader has to rediscover.
 
 use std::path::{Path, PathBuf};
 
@@ -82,10 +80,9 @@ fn assert_no_reference(files: Vec<(PathBuf, String)>, forbidden: &[&str]) {
     }
 }
 
-/// The same sources, shipping code only: every test-only item (plain `cfg(test)` or an
-/// `all(test, ...)` gate) and every comment is removed. A test may name whatever it likes to
-/// build a fixture, and a doc comment may link anywhere; the graph asserted here is the one
-/// the compiler sees.
+/// The same sources, shipping code only: every test-only item and every comment is removed. A test may
+/// name whatever it likes to build a fixture, and a doc comment may link anywhere; the graph asserted
+/// here is the one the compiler sees.
 fn shipping_sources(dir: &Path) -> Vec<(PathBuf, String)> {
     sources(dir)
         .into_iter()
@@ -372,11 +369,9 @@ fn probes_stay_out_of_the_product_path() {
     assert_no_reference(product, &["bench::probe", "probe::"]);
 }
 
-/// The bench is a harness, not a layer: only the product entry names `bench::run`, and only
-/// under the `panel-bench` feature; nothing else in the crate reaches it. It used to be the other
-/// way round as well — `lib` registered the replay's system and the network worker asked it for a
-/// build credential — which put `runtime ↔ bench` in the product path. The gate itself is proven
-/// by `check-s3`, which compiles the entry without the feature.
+/// The bench is a harness, not a layer: only the product entry names `bench::run`, and only under the
+/// `panel-bench` feature. It used to be the other way round too — `lib` registered the replay's system
+/// and the network worker asked it for a build credential — which put it in the product path.
 #[test]
 fn the_bench_is_reached_only_by_its_own_entry() {
     let src = app_src();

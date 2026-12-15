@@ -1,7 +1,6 @@
-//! What the speaker played, held far enough back for the canceller to see the sample
-//! leaving the codec. The play cursor follows the DMA's free-space reading; the write
-//! pointer is 120 ms ahead of the wire, outside the 4 ms search window. The log spans that
-//! runway and the receive latency; see [`required_frames`].
+//! What the speaker played, held far enough back for the canceller to see the sample leaving the
+//! codec. The play cursor follows the DMA's free-space reading; the write pointer is 120 ms ahead of
+//! the wire, outside the 4 ms search window.
 use crate::drivers::audio::decimator::{DECIMATION, Decimator};
 
 /// The canceller's search window in frames, at the codec's rate: how far ahead of the play
@@ -14,18 +13,15 @@ pub const fn required_frames(transmit_runway: usize, receive_latency: usize) -> 
     transmit_runway + receive_latency + SEARCH_FRAMES
 }
 
-/// How many kept samples to reach back across a capture ring that was `lag_frames` deep
-/// when it was read.  **Rounds up, and the direction matters.** The lag is measured in
-/// frames at the codec's rate and the run is decimated, so the lag has to be converted to
-/// whole kept samples.
+/// How many kept samples to reach back across a capture ring that was `lag_frames` deep when it was
+/// read. **Rounds up, and the direction matters**: the lag is in codec frames, the run is decimated.
 pub const fn lag_in_samples(lag_frames: usize, decimation: usize) -> usize {
     lag_frames.div_ceil(decimation)
 }
 
-/// Where the wire is, in frames, from what the CPU has pushed and how much of the ring the
-/// DMA has freed.  **Occupancy is not position.** The free space is the run of audio the
-/// DMA has finished sending *and that has not yet been overwritten*, so it is `ring −
-/// (pushed − played)` — the queue depth, not how far along the stream the wire is.
+/// Where the wire is, in frames, from what the CPU has pushed and how much of the ring the DMA has
+/// freed. **Occupancy is not position**: the free space is `ring − (pushed − played)`, the queue
+/// depth, not how far along the stream the wire is.
 pub const fn wire_position(
     pushed_frames: usize,
     ring_frames: usize,
@@ -256,10 +252,9 @@ mod tests {
 
     #[test]
     fn a_capture_ring_s_lag_rounds_up_into_whole_samples() {
-        // The lag is measured in frames and the run is decimated, so it has to be
-        // converted. Rounding down would reach back less far than the ring was
-        // deep — a fraction of a sample out, in the direction that silently
-        // decorrelates the pair from its own echo.
+        // The lag is in codec frames and the run is decimated, so it has to be converted: rounding
+        // down reaches back less far than the ring was deep, the direction that silently decorrelates
+        // the pair from its own echo.
         let decimation = 3;
         assert_eq!(
             lag_in_samples(0, decimation),

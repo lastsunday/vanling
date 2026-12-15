@@ -1,9 +1,6 @@
-//! The radio and IP stack, and no other task, so a fault belongs to the network path.
-//!
-//! It reports scan, association and DHCP as three budgets, prints the driver's heap every few
-//! seconds, and answers whether esp-radio's PHY-calibration restore hook is reachable (it is
-//! `todo!()` under `cfg(xtensa)`; whether it runs depends on a `phy_init` partition).
-//! Credentials come from the build, so the probe measures the link rather than a typing protocol.
+//! The radio and IP stack, and no other task, so a fault belongs to the network path. It reports scan,
+//! association and DHCP as three budgets, prints the driver's heap every few seconds, and answers whether
+//! esp-radio's PHY-calibration restore hook is reachable (`todo!()` under `cfg(xtensa)`).
 
 #![no_std]
 #![no_main]

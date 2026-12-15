@@ -1,10 +1,6 @@
 //! What the linear AEC costs per audio tick, on this chip, at this image's clock.
 //!
-//! **No peripheral**: the canceller is arithmetic on two streams, so the cost belongs to the
-//! tap count and the clock. Per tap count it reports the first tick, the worst tick (the
-//! bound is a worst tick), the share of a 20 ms tick, and where the time goes. **Frozen** is
-//! what barge-in costs, **adapting** what far-end-only playback costs; the budget covers the
-//! larger. Ticks run back to back after a warm-up pass, so this is the work and nothing else.
+//! No peripheral, so the cost belongs to the tap count and the clock. Frozen is what barge-in costs, adapting what far-end-only playback costs; the budget covers the larger.
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 

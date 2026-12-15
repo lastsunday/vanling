@@ -1,12 +1,6 @@
-//! The component feature matrix is written twice: once as `[features]` in
-//! `bsp-esp/Cargo.toml` and once as the arrays in `scripts/iot-feature-check.sh`.
-//!
-//! `moon run iot:check-features` only builds what the script names, so a component left out
-//! of the script is never built on its own — and a board feature is by construction the union
-//! of what that board wires, so nothing else notices. That is the blind spot the script was
-//! written to close (`screen` importing the backlight). This test keeps the two lists equal:
-//! adding a component feature without listing it fails here, before the matrix silently
-//! stops covering it.
+//! The component feature matrix is written twice: `[features]` in `bsp-esp/Cargo.toml` and the arrays in
+//! `scripts/iot-feature-check.sh`. `check-features` only builds what the script names, and a board feature
+//! is the union of what that board wires, so nothing else notices a component left out.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

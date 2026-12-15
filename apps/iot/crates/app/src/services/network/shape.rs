@@ -1,7 +1,6 @@
-//! The Network page's boxes: the one geometry its drawing and its hit tests both read.
-//!
-//! The bands are the page's layers in the order they are drawn: the header's three rows, the
-//! scan list or key grid, the action strip under them, and whatever box is over them.
+//! The Network page's boxes: the one geometry its drawing and its hit tests both read. The bands
+//! are the page's layers in draw order — the header's three rows, the scan list or key grid, the
+//! action strip under them, and whatever box is over them.
 
 use iot_core::drivers::network::{LinkPhase, LinkStatus};
 use iot_core::geometry::ControlRect;
@@ -124,11 +123,9 @@ pub fn toolbar_at(y: u16) -> bool {
     (TOOLBAR_TOP..CONTENT_BOTTOM).contains(&usize::from(y))
 }
 
-/// Which cell of the strip a point is on, if it is on the strip at all.
-///
-/// The seam counts as both halves' edge rather than as a dead gap: a finger aiming at two 152 px
-/// cells does not have to miss an 8 px seam, and the two verbs the split strip carries are never
-/// both destructive. A strip with one verb is still one box, and either cell means it.
+/// Which cell of the strip a point is on, if it is on the strip at all. The seam counts as both
+/// halves' edge rather than a dead gap: a finger aiming at two 152 px cells does not have to miss
+/// an 8 px seam, and the two verbs the split strip carries are never both destructive.
 pub fn toolbar_cell_at(x: u16, y: u16) -> Option<ToolbarCell> {
     if !toolbar_at(y) {
         return None;

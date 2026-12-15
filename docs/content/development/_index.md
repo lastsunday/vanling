@@ -16,6 +16,7 @@ sort_by = "weight"
 
 按需查阅：
 
+- [测量与证据](@/development/measurement.md) — 一个数字什么时候能当前提：三种失效、硬规则、记录模板
 - [调试](@/development/debugging/_index.md) — ASR 的基准与调试入口、TTS 音质评估
 - [模型下载器](@/development/downloader.md) — manifest、下载与校验
 - [相关项目](@/development/related-project/_index.md) — 上游实现里值得对照的调用链

@@ -264,9 +264,8 @@ where
         }
     };
     // One allocation per association, reused by every mount in this hold: the page server is
-    // rebuilt each turn, and a fresh socket buffer each time would leak a page's worth. It is
-    // taken *after* the link is up: 576 KiB of PSRAM zeroed before an association was enough to
-    // cost the four-way handshake every attempt.
+    // rebuilt each turn. Taken *after* the link is up — 576 KiB of PSRAM zeroed before an
+    // association cost the four-way handshake every attempt.
     let mut page_buffers: Option<Box<web::StationBuffers>> = None;
     let mut written = false;
     let mut hint = saved
@@ -274,11 +273,9 @@ where
         .map(|store| store.networks().hint_of(&credentials.ssid))
         .filter(|hint| hint.is_known());
     loop {
-        // The deepest frame on this task: the page server and the connect future are built as
-        // temporaries here. Sixteen inline socket lanes in `web::serve` once made this frame
-        // 125,344 B and overflowed the 68 KiB main stack before the first association; the lanes
-        // are boxed now, which puts 16,304 B under the ceiling. Tracked so a regression shows up
-        // in `[DISPLAY] stack peak` before it panics.
+        // The deepest frame on this task. Sixteen inline socket lanes once made it 125,344 B and
+        // overflowed the 68 KiB main stack; the lanes are boxed now, 16,304 B under the ceiling.
+        // A regression shows up in `[DISPLAY] stack peak` before it panics.
         iot_bsp_esp::stack::note_stack_high_water();
         let began = match hint {
             Some(hint) => station.begin_connect_hinted(credentials, hint),

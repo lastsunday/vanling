@@ -1,9 +1,6 @@
-//! The panel's glyphs: the subset BDF as the source, the binary table as the device's copy.
-//!
-//! `font` rebuilds the table from the committed BDF; `font --from <release bdf>` re-cuts the
-//! subset first, keeping the coverage the committed one has; `font --merge <bdf> --chars <list>`
-//! adds the listed code points from another release. The table format is read by
-//! `iot-core/src/ui/font.rs`.
+//! The panel's glyphs: the subset BDF as the source, the binary table as the device's copy. `font`
+//! rebuilds the table from the committed BDF, `--from <release bdf>` re-cuts the subset first, and
+//! `--merge <bdf> --chars <list>` adds the listed code points; `iot-core/src/ui/font.rs` reads it.
 
 use std::path::{Path, PathBuf};
 

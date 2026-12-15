@@ -6,12 +6,9 @@ use super::{MOTION_SCAN_MS, MotionSample};
 pub const TILT_ENTER_DEG_X10: i16 = 150;
 pub const TILT_EXIT_DEG_X10: i16 = 100;
 
-/// W3C's reference shake threshold is 2.5 g on a 60 Hz single-axis magnitude;
-/// this detector compares the vector residual instead and counts crossings. Two
-/// things move the number: the recognizer only sees a sample every 20 ms, so a
-/// crest-level threshold is missed between polls, and a 3 g shake leaves only
-/// ~2.5 g of residual at 5 Hz. 2.0 g keeps two or three samples above the line
-/// per reversal. Unverified on hardware; set from `SR`.
+/// W3C's reference shake threshold is 2.5 g on a 60 Hz single-axis magnitude; this compares the vector
+/// residual and counts crossings. A 20 ms sample can miss a crest and a 3 g shake leaves ~2.5 g at 5 Hz,
+/// so 2.0 g keeps two or three samples above the line. Unverified on hardware, set from `SR`.
 pub const SHAKE_ON_MG: i32 = 2_000;
 
 /// One impulse is exactly what a desk knock looks like, so repetition is the discriminator:
@@ -47,11 +44,9 @@ pub const DWELL_MS: u16 = 150;
 /// mG clears the noise ~7x while reaching everyday tapping.
 pub const TAP_PEAK_MAG_MG2: i64 = 62_500;
 
-/// The level a peak must fall under and a tap's tail must stay under while the
-/// gesture resolves, from the same probe: resting noise is 9-38 mG and a
-/// knock's ringing tail reaches ~110-140 mG. At 150 the bar clears the noise 9x
-/// while a pick-up's sustained hold crosses any 80 ms conformance window. Set
-/// from the bench, like the shake's `SR`.
+/// The level a peak must fall under and a tap's tail must stay under while the gesture resolves:
+/// resting noise is 9-38 mG and a knock's ringing tail reaches ~110-140 mG. At 150 the bar clears the
+/// noise 9x while a pick-up's sustained hold crosses any 80 ms conformance window. Set from the bench.
 pub const TAP_QUIET_MG2: i64 = 22_500;
 
 /// A knock is a transient, an excursion that lasts longer is a press or a turn, so the peak
@@ -276,10 +271,9 @@ impl MotionRecognizer {
         now_ms: u64,
         events: &mut MotionEvents,
     ) {
-        // The gravity corner only runs at rest. A blow is a gravity-independent
-        // transient, so absorbing it leaves an overshoot that lingers over the
-        // quiet bar and starves a later blow's peak window; the blend is frozen
-        // for the whole gesture and resumes after.
+        // The gravity corner only runs at rest. A blow is a gravity-independent transient, so absorbing
+        // it leaves an overshoot that lingers over the quiet bar and starves a later blow's peak window;
+        // the blend is frozen for the whole gesture and resumes after.
         if matches!(self.tap_phase, TapPhase::Idle) {
             blend_gravity(
                 &mut self.tap_baseline_mg,

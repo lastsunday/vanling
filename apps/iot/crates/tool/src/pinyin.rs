@@ -17,11 +17,9 @@ pub fn table_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/assets/pinyin.bin")
 }
 
-/// Joins `kMandarin.txt` (one reading per character) to the font's coverage, keeping two
-/// candidate rails: characters a simplified field can hold, and those a traditional one can.
-/// The optional frequency list only puts common characters ahead of rare ones inside a syllable;
-/// the OpenCC maps decide which rail a character belongs to and give the character-for-character
-/// conversions the script key applies to a whole field.
+/// Joins `kMandarin.txt` (one reading per character) to the font's coverage, keeping two candidate rails:
+/// characters a simplified field can hold, and those a traditional one can. The frequency list only puts
+/// common characters ahead of rare ones inside a syllable; the OpenCC maps decide the rail.
 pub fn write(
     from: &Path,
     freq: Option<&Path>,

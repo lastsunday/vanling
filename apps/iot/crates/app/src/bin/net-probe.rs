@@ -1,13 +1,6 @@
-//! The radio and the IP stack, and no other task.
-//!
-//! The product runs the Wi-Fi driver's own tasks and every application task on core 0 —
-//! `esp_rtos::start` starts one scheduler there, and core 1 belongs to the panel. This image
-//! keeps the radio, the stack and one 341-byte answer, so a fault that shows up here is the
-//! radio path and a fault that disappears here is the product's tasks.
-//!
-//! Credentials come from the device's own `creds` partition, like safe mode reads them: a
-//! probe that needs a passphrase at build time cannot measure a bench that already has one.
-//! The heap is a static in internal DRAM; PSRAM is touched only when a request asks for it.
+//! The radio and the IP stack, and no other task: a fault that shows up here is the radio path,
+//! one that disappears here is the product's tasks. Credentials come from the device's own
+//! `creds` partition, and the heap is a static in internal DRAM.
 
 #![no_std]
 #![no_main]

@@ -1,12 +1,6 @@
-//! Which frame a finger belongs to: the one it landed on, not the one now under it.
-//!
-//! A lift carries the coordinates of the touch-down, but the picture under those coordinates
-//! has moved if the finger flung or dragged a box in between. Re-hitting at the lift would name
-//! the row that slid under the finger, so the whole gesture is read against the frame it
-//! landed on. A page turn takes every held finger with it: the lifts still owed die here.
-//!
-//! A finger first seen while moving takes the frame it is first seen on; that is the only
-//! geometry the framework can honestly attribute to it, and it keeps the lift consistent.
+//! Which frame a finger belongs to: the one it landed on, not the one now under it. A lift carries
+//! the touch-down's coordinates, but the picture under them has moved if the finger flung or dragged
+//! in between, so the whole gesture is read against the frame it landed on. A page turn drops them.
 
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::Layout;

@@ -1,8 +1,6 @@
 //! What changing the CPU clock costs, and what it leaves behind.
 //!
-//! Outside what esp-hal supports, so the switch writes registers directly. It works because the
-//! chip boots at 240 MHz and that voltage bias is never lowered; the second core is up because
-//! the ROM's tick calibration is per-core.
+//! Outside what esp-hal supports, so the switch writes registers directly; it works because the chip boots at 240 MHz and that bias is never lowered.
 
 #![no_std]
 #![no_main]

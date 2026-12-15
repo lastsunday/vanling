@@ -1,10 +1,6 @@
 //! What changing the CPU clock costs, and what it leaves behind.
 //!
-//! **Outside what esp-hal supports**: its docs say the frequencies "become frozen and cannot
-//! be changed" after `esp_hal::init`, so this writes the registers through
-//! [`iot_chip_esp::set_cpu_clock`]. It never reads `cpu_clock()`, which reports the
-//! configuration tree rather than the hardware, and it never lowers the voltage bias, so
-//! **no figure here is a power figure**. Limits and results: `docs/content/records/iot/`.
+//! Outside what esp-hal supports: writes the registers directly and never lowers the voltage bias, so **no figure here is a power figure**.
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
@@ -146,9 +142,8 @@ pub async fn core1_task() {
 // No logging: [`cost`] times this call, and a log line's USB-serial write costs more the
 // higher the frequency being measured.
 fn switch(clock: CpuClock) {
-    // SAFETY: interrupts are disabled inside the call across the register
-    // writes. The bias it declines to lower is whichever one esp-hal set at
-    // bring-up; that is the conservative side at every frequency below 240 and
-    // measured to hold at 240 as well.
+    // SAFETY: the call disables interrupts across the register writes, and the bias it
+    // declines to lower is whatever esp-hal set at bring-up — conservative at every
+    // frequency below 240, and measured to hold at 240.
     unsafe { iot_chip_esp::set_cpu_clock(clock) }
 }

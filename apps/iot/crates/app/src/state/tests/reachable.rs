@@ -1,6 +1,5 @@
-//! The page's moves, walked exhaustively rather than along one test's path: a breadth-first
-//! sweep over every move from a booted state, with `broken`'s invariants checked on each state
-//! a move lands on. Reports are only ones the radio really makes, and states compare through
+//! The page's moves, walked exhaustively: a breadth-first sweep over every move from a booted
+//! state, with `broken`'s invariants checked on each state a move lands on. States compare through
 //! `key`, so the sweep cannot call an unreachable state reachable.
 
 use super::*;
@@ -88,12 +87,9 @@ fn encode_ap(bytes: &mut Vec<u8>, ap: Option<AccessPoint>) {
     }
 }
 
-// The invariants the page's own drawing and hit rules rest on, read off a state some move
-// reached: `None` when they all hold.
-//
-// Each one is the negation of a state that draws nothing, offers nothing, or offers
-// something that is not there — the failures this page has no way to be loud about, because
-// what breaks is what the panel puts on the glass.
+// The invariants the page's drawing and hit rules rest on, read off a state some move reached:
+// `None` when they all hold. Each is the negation of a state that draws nothing, offers nothing,
+// or offers something that is not there — failures this page cannot be loud about.
 fn broken(state: &DeviceState, view: &NetworkView) -> Option<&'static str> {
     if view.keyboard && view.entry.is_none() {
         return Some(

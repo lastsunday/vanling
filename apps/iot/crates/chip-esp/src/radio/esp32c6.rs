@@ -8,10 +8,9 @@ static mut INTERNAL_MEM: [core::mem::MaybeUninit<u8>; INTERNAL_BYTES] =
 pub(crate) const TOTAL_BYTES: usize = INTERNAL_BYTES;
 
 pub(crate) fn add_regions() -> (usize, Option<usize>) {
-    // SAFETY: called exactly once, before anything allocates — the region is a private static
-    // that nothing else names, and `esp-alloc`'s heap is the one the driver's `malloc`
-    // resolves to. Its contents are uninitialised on purpose, which is what the allocator is
-    // for.
+    // SAFETY: called exactly once, before anything allocates — the region is a private static that
+    // nothing else names, and `esp-alloc`'s heap is the one the driver's `malloc` resolves to. Its
+    // contents are uninitialised on purpose, which is what the allocator is for.
     unsafe {
         esp_alloc::HEAP.add_region(HeapRegion::new(
             core::ptr::addr_of_mut!(INTERNAL_MEM) as *mut u8,
@@ -22,9 +21,7 @@ pub(crate) fn add_regions() -> (usize, Option<usize>) {
     (INTERNAL_BYTES, None)
 }
 
-/// Nothing to do on this part, and that is the whole arm.  esp-radio's `init()` on the C6
-/// is three calls that are all empty here: `init_clocks()` says "done in esp-hal",
-/// `reset_wifi_mac()` is empty, and `enable_wifi_power_domain()` is
-/// `#[cfg(not(any(soc_has_pmu, esp32c2)))]` while this part has `soc_has_pmu` and no
-/// `APB_CTRL` to write.
+/// Nothing to do on this part: esp-radio's `init()` here is three calls that are all empty —
+/// `init_clocks()` says "done in esp-hal", `reset_wifi_mac()` is empty, and the power domain is
+/// already on for a part with `soc_has_pmu` and no `APB_CTRL` to write.
 pub fn ungate_radio() {}

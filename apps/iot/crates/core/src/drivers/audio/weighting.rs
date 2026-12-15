@@ -1,16 +1,12 @@
-//! A-weighting for the acoustic readout.
-//!
-//! The capture is unweighted, so a 60 Hz hum scores far higher than a phone app's dB(A). This
-//! applies IEC 61672-1 A-weighting (analog zeros and poles, prewarped and bilinearly
-//! transformed at [`SAMPLE_RATE_HZ`](super::SAMPLE_RATE_HZ)) as a fixed-point IIR, because the
-//! capture path has no floating point.
+//! A-weighting for the acoustic readout: the capture is unweighted, so a 60 Hz hum scores far higher
+//! than a phone app's dB(A). IEC 61672-1 (analog zeros and poles, prewarped and bilinearly
+//! transformed at [`SAMPLE_RATE_HZ`]) as a fixed-point IIR, because the capture path has no floats.
 
 const COEFFICIENT_SHIFT: u32 = 30;
 
-// Extra fractional bits the signal carries between stages. The near-unit-circle
-// poles (the 20.6 Hz pair maps to a radius of ~0.999) recycle a state step's
-// quantization error into a floor the poles amplify; carrying the signal eight
-// bits finer shrinks that amplifier by 2⁸ with the coefficients untouched.
+// Extra fractional bits the signal carries between stages: the near-unit-circle poles (the 20.6 Hz
+// pair maps to a radius of ~0.999) recycle a state step's quantization error into a floor they
+// amplify, and carrying the signal eight bits finer shrinks that amplifier by 2⁸.
 const STATE_FRACTION: u32 = 8;
 
 /// One second-order section of the cascade, in direct form one.
@@ -66,10 +62,9 @@ pub struct AWeight {
 }
 
 impl AWeight {
-    // Coefficients computed with a bilinear transform of the analog poles and
-    // zeros, gain-normalized so 0 dB lands on 1 kHz. Prewarping the 12.194 kHz
-    // pole pair keeps the mid-band shelf where IEC puts it instead of letting
-    // the transform's frequency-axis compression drag it below 10 kHz.
+    // Coefficients from a bilinear transform of the analog poles and zeros, gain-normalized so 0 dB
+    // lands on 1 kHz. Prewarping the 12.194 kHz pole pair keeps the mid-band shelf where IEC puts it
+    // instead of letting the transform's frequency-axis compression drag it below 10 kHz.
     pub(crate) const fn new() -> Self {
         Self {
             hum_shelf: Biquad::new(
@@ -144,11 +139,9 @@ mod tests {
     use super::*;
     use crate::drivers::audio::AudioEnvelope;
 
-    // A full cycle of a 125 Hz sine at [`SAMPLE_RATE_HZ`](super::SAMPLE_RATE_HZ),
-    // one 384-sample period at full scale, in 16-bit LSB. Every other test
-    // frequency divides 48 kHz over this table: reading every nth entry walks
-    // the same waveform at an exact multiple — no interpolation, no floating
-    // point, nothing a host-test can drift on.
+    // A full cycle of a 125 Hz sine at [`SAMPLE_RATE_HZ`], one 384-sample period at full scale, in
+    // 16-bit LSB. Every other test frequency divides 48 kHz over this table, so reading every nth
+    // entry walks the same waveform at an exact multiple — no interpolation, nothing to drift on.
     const SINE_384: [i16; 384] = [
         0, 536, 1072, 1608, 2143, 2678, 3212, 3745, 4277, 4808, 5338, 5866, 6393, 6917, 7441, 7962,
         8481, 8997, 9512, 10024, 10533, 11039, 11542, 12042, 12539, 13033, 13523, 14010, 14492,
@@ -184,12 +177,9 @@ mod tests {
         -2143, -1608, -1072, -536,
     ];
 
-    // The gain a steady full-scale tone at each frequency should produce, as
-    // the RMS of the filtered output, in LSB. An exact integer copy of this
-    // module produced these, so they pin the implementation within one LSB
-    // instead of letting either drift.
-    //
-    // `(table stride, expected RMS)` with stride 1 at 125 Hz up to 64 at 8 kHz.
+    // The gain a steady full-scale tone at each frequency should produce, as the RMS of the filtered
+    // output in LSB. An exact integer copy of this module produced these, so they pin the
+    // implementation within one LSB. `(table stride, expected RMS)`, 1 at 125 Hz to 64 at 8 kHz.
     const EXPECTED_OUTPUTS: [(usize, u16); 7] = [
         (1, 3_589),
         (2, 8_523),
@@ -237,10 +227,9 @@ mod tests {
         }
     }
 
-    // The filter is the IEC 61672-1 A-weighting curve, within the band an
-    // unclaimed household meter would be embarrassed to miss. Bounds are the
-    // IEC table value with ±0.75 dB of slack, converted to RMS LSB against
-    // [`INPUT_RMS`].
+    // The filter is IEC 61672-1 A-weighting, within the band an unclaimed household meter would be
+    // embarrassed to miss. Bounds are the table value with ±0.75 dB of slack, converted to RMS LSB
+    // against [`INPUT_RMS`].
     #[test]
     fn cascade_sits_in_the_iec_frequency_band() {
         // (stride, lower, upper) in RMS LSB, IEC ± 0.75 dB.

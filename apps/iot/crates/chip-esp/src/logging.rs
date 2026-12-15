@@ -1,7 +1,6 @@
-//! Uptime-timestamped `log` logger. esp-println's built-in logger prints bare `<level> -
-//! <msg>`; the stall diagnostics need wall-clock correlation with a human watching the
-//! panel, so every line gets an `hh:mm:ss.mmm` prefix from the HAL's system timer since
-//! boot (no RTC on the boards — "now" is uptime).
+//! Uptime-timestamped `log` logger. esp-println's built-in prints bare `<level> - <msg>`; the stall
+//! diagnostics need wall-clock correlation with a human watching the panel, so every line gets an
+//! `hh:mm:ss.mmm` prefix from the system timer since boot (no RTC — "now" is uptime).
 
 use log::{Level, LevelFilter, Log, Metadata, Record};
 

@@ -1,8 +1,6 @@
-//! The media lanes as a browser sees them: connect, ask, and judge what comes back. A frame is
-//! held to what can be decided from pixels alone: the geometry, that the picture is there, and
-//! that its colour moves where its brightness moves.
-//! Frames drive through `openssl s_client`, so the crate needs no TLS stack, and every
-//! check exits non-zero rather than asking someone to look at a screen.
+//! The media lanes as a browser sees them: connect, ask, and judge what comes back. A frame is held to
+//! what pixels alone can decide — geometry, that the picture is there, and that its colour moves where
+//! its brightness does. Every check exits non-zero rather than asking someone to look at a screen.
 
 use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
@@ -207,11 +205,9 @@ impl Session {
         send_frame(&mut self.stdin, 0x02, payload).map_err(|error| error.to_string())
     }
 
-    /// Asks how many μ-law bytes the speaker has taken so far.
-    ///
-    /// The firmware's count is monotone, so two reads give the playback rate: the wire is
-    /// 16 kHz and a byte is 62.5 µs of it, so an *N* byte-per-second figure is the speed the
-    /// file is actually played at. Nothing here depends on hearing the tone.
+    /// Asks how many μ-law bytes the speaker has taken so far. The firmware's count is monotone, so two
+    /// reads give the playback rate: the wire is 16 kHz and a byte is 62.5 µs of it, so an *N*
+    /// byte-per-second figure is the speed the file is actually played at.
     fn speaker_taken(&mut self) -> Result<u32, String> {
         self.send_text(br#"{"t":"speaker","id":9001,"query":true}"#)?;
         let deadline = Instant::now() + Duration::from_secs(3);
@@ -451,12 +447,9 @@ fn check_audio(session: &mut Session, options: &Options) -> Result<(), String> {
     Ok(())
 }
 
-/// Sends a 1 kHz μ-law tone to the speaker and judges the rate the device plays it at.
-///
-/// The browser's voice path is three output samples per wire byte at the ring's rate, so the
-/// number of bytes the speaker consumes per second *is* both the playback duration and the
-/// pitch: half the bytes means every voice is twice as long and an octave down. The check
-/// needs no ear and no microphone — the device reports its own count.
+/// Sends a 1 kHz μ-law tone to the speaker and judges the rate the device plays it at. The browser's
+/// voice path is three output samples per wire byte at the ring's rate, so bytes per second *is* both
+/// the playback duration and the pitch: half the bytes means a voice twice as long, an octave down.
 fn check_tone(session: &mut Session, options: &Options) -> Result<(), String> {
     let seconds = options.secs.max(1.0);
     // A second of lead-in fills the speaker's 128 ms backlog, so the measured window is
@@ -705,11 +698,9 @@ fn decode(width: usize, height: usize, jpeg: &[u8]) -> Result<Stats, String> {
     })
 }
 
-/// Share of neighbouring pixels whose colour steps where their brightness does not. A byte swap
-/// mixes the halves of two samples, so the hue moves between pixels the picture holds flat; a
-/// real image moves its chroma where it moves its brightness, and 4:2:0 makes it smoother still.
-/// `[实测]` a swapped capture read 9.5–13.7% of pairs and every correct one 0.0%
-/// (`@/records/iot/camera.md`).
+/// Share of neighbouring pixels whose colour steps where their brightness does not. A byte swap mixes
+/// the halves of two samples, so the hue moves between pixels the picture holds flat; a real image moves
+/// its chroma where its brightness does. `[实测]` swapped: 9.5–13.7% of pairs, correct: 0.0%.
 fn chroma_over_brightness(pixels: &[u8], width: usize, height: usize) -> f64 {
     let (mut over, mut pairs) = (0usize, 0usize);
     let luma = |p: usize| {

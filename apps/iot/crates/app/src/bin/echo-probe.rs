@@ -10,11 +10,9 @@ use embedded_alloc::LlffHeap as Heap;
 
 type Board = iot_bsp_esp::Board<'static>;
 
-// The probe's own heap, in internal DRAM — not the product's: `main` gets its 512 KiB from the
-// S3's PSRAM (`iot_chip_esp::init_heap`), and a static here cannot. `Board::new` brings up panel
-// and camera whether or not this probe paints them, and 32 KB died there with `memory
-// allocation of 9048 bytes failed` (8 KB SPI scratch + the boxed camera), so 64 KB is what this
-// path needs, not what the product runs with.
+// The probe's own heap, in internal DRAM — not the product's, which comes from the S3's PSRAM.
+// `Board::new` died at 32 KB with `allocation of 9048 bytes failed` (SPI scratch + boxed camera),
+// so 64 KB is what this path needs, not what the product runs with.
 const HEAP_BYTES: usize = 64 * 1024;
 
 static mut HEAP_MEM: [u8; HEAP_BYTES] = [0; HEAP_BYTES];

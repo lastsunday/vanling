@@ -74,10 +74,9 @@ impl PlaybackState {
         Self::BOOT
     }
 
-    /// What the Speaker page asks, refused when the board wired no output part. A tap while
-    /// the part is down still leaves the state as `Playing`, so the worker gets the request
-    /// and can retry the part: `Started` confirms it, `Refused` takes the page back to idle
-    /// and records the reason.
+    /// What the Speaker page asks, refused when the board wired no output part. A tap while the
+    /// part is down still leaves the state as `Playing`, so the worker gets the request and can
+    /// retry the part: `Started` confirms it, `Refused` takes the page back to idle with a reason.
     pub(crate) fn apply(&mut self, action: PlaybackAction, wired: bool) {
         if !wired {
             return;

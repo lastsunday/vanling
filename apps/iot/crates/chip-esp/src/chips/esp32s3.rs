@@ -10,12 +10,9 @@ use esp_hal::rom::ets_update_cpu_frequency_rom;
 use esp_hal::system::Stack;
 use iot_core::demand::{DemandKind, Speed, SpeedTable};
 
-/// Brings the chip up at `clock`.
-///
-/// esp-hal's default is 80 MHz on a part rated for 240; every cost in this tree inherits
-/// that. The presets pin `pll_clk` to 480 and differ only in the divider, so they do not
-/// touch the PLL that USB Serial/JTAG depends on (`clock-probe` measured 240 MHz with the
-/// console intact).
+/// Brings the chip up at `clock`. esp-hal's default is 80 MHz on a part rated for 240 and every cost
+/// in this tree inherits that; the presets pin `pll_clk` to 480 and differ only in the divider, so
+/// they do not touch the PLL that USB Serial/JTAG depends on (`clock-probe` measured 240 MHz intact).
 pub fn chip_init_at(clock: CpuClock) -> Peripherals {
     esp_app_desc!();
     let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(clock));
@@ -27,10 +24,8 @@ pub fn chip_init() -> Peripherals {
     chip_init_at(CpuClock::_80MHz)
 }
 
-/// The clock the product boots at: 240 MHz, not the part's 80 MHz default.
-///
-/// The AEC's delay search already busts the 30 ms audio tick at 80 MHz, and the governor
-/// only lowers from here.
+/// The clock the product boots at: 240 MHz, not the part's 80 MHz default. The AEC's delay search
+/// already busts the 30 ms audio tick at 80 MHz, and the governor only lowers from here.
 pub fn chip_init_for_product() -> Peripherals {
     chip_init_at(CpuClock::_240MHz)
 }
@@ -65,13 +60,9 @@ pub(crate) fn psram_window() -> PsramWindow {
 }
 
 fn init_psram() {
-    // `Psram::new` needs the PSRAM peripheral, which is one field of the `Peripherals` this
-    // module returns: taking it out would be a partial move. esp-hal's `init` builds
-    // `Peripherals` by stealing these singletons, so stealing it again yields the same handle.
-    //
-    // SAFETY: nothing downstream of `chip_init_at` reaches for PSRAM — every board
-    // destructures with a `..` catch-all — so this handle is the only one touching those
-    // registers.
+    // `Psram::new` needs the PSRAM peripheral, one field of the returned `Peripherals`, so taking it out
+    // would be a partial move. SAFETY: nothing downstream of `chip_init_at` reaches for PSRAM — every
+    // board destructures with a `..` catch-all — so this handle is the only one touching those registers.
     let psram = PSRAM_HANDLE.init(Psram::new(
         unsafe { PSRAM::steal() },
         PsramConfig::default(),
@@ -160,18 +151,13 @@ pub(crate) const fn clock_mhz(speed: Speed) -> u32 {
     preset_for(speed).1
 }
 
-/// Moves the CPU to another preset while running.
-///
-/// Outside what esp-hal supports: it seals the clock, so this writes the frequency, the LDO
-/// divider and the ROM tick calibration directly, and leaves the voltage bias at init's 240 MHz
-/// value (over-biased below it, the conservative direction). The PLL, APB and system timer are
-/// untouched. Measured in `docs/content/records/iot/clock.md`.
+/// Moves the CPU to another preset while running: outside what esp-hal supports, so this writes the
+/// frequency, the LDO divider and the ROM tick calibration directly, leaving the bias at 240 MHz.
 ///
 /// # Safety
 ///
-/// Interrupts must be disabled across the register writes, or a handler can see the LDO divider
-/// and the frequency divider disagree. Only the calling core's ROM tick calibration is updated,
-/// so a second core's `ets_delay_us` is mis-scaled afterwards.
+/// Interrupts must be disabled across the writes, or a handler can see the LDO divider and the
+/// frequency divider disagree. Only the calling core's ROM tick calibration is updated.
 pub unsafe fn set_cpu_clock(clock: CpuClock) {
     // esp-hal's mapping: `pll_clk` stays at 480 and the source is PLL, so only
     // `cpuperiod_sel` differs.
@@ -206,14 +192,9 @@ static FEED_EXECUTOR: esp_hal::__macro_implementation::static_cell::StaticCell<
     esp_rtos::embassy::InterruptExecutor<2>,
 > = esp_hal::__macro_implementation::static_cell::StaticCell::new();
 
-/// Starts the executor the speaker's feed loop runs on.
-///
-/// Not on the cooperative scheduler: a task there is held by the capture envelope (~17 ms) or a
-/// panel write (up to 16 ms), and the capture clock is slaved to the transmit unit, so a late
-/// feed is both a gap in the sound and a stalled microphone.
-///
-/// esp-hal's inter-core IPC takes `FROM_CPU_INTR0` and `FROM_CPU_INTR1`, so this takes INTR2.
-/// Priority 2 is one level above the thread; higher would starve input and render.
+/// Starts the executor the speaker's feed loop runs on: not the cooperative scheduler, where a task
+/// is held by the capture envelope (~17 ms) or a panel write (16 ms), and the capture clock is
+/// slaved to the transmit unit. INTR2, priority 2 — one above the thread; higher starves input.
 pub fn start_feed_executor(intr2: FROM_CPU_INTR2<'static>) -> SendSpawner {
     let executor = FEED_EXECUTOR.init(esp_rtos::embassy::InterruptExecutor::new(intr2));
     executor.start(esp_hal::interrupt::Priority::Priority2)
@@ -254,11 +235,9 @@ static PANEL_CORE_STACK: esp_hal::__macro_implementation::static_cell::StaticCel
 
 static PANEL_CORE_STACK_BOTTOM: AtomicUsize = AtomicUsize::new(0);
 
-/// How deep the second core's stack has been, in bytes, and how big it is.
-///
-/// `None` until [`start_panel_core`] has painted the stack. The reading is the historical
-/// maximum and only meaningful from an executor on that core. The firmware's own guard is
-/// `ESP_RTOS_CONFIG_SW_TASK_OVERFLOW_DETECTION`; this is headroom accounting.
+/// How deep the second core's stack has been, in bytes, and how big it is. `None` until
+/// [`start_panel_core`] has painted the stack; the reading is the historical maximum and only
+/// meaningful from an executor on that core.
 pub fn panel_core_stack_peak() -> Option<(usize, usize)> {
     let bottom = PANEL_CORE_STACK_BOTTOM.load(Ordering::Relaxed);
     if bottom == 0 {
@@ -280,10 +259,9 @@ pub fn panel_core_stack_peak() -> Option<(usize, usize)> {
     Some((size - deepest, size))
 }
 
-/// Boots the second core with its own stack for the panel's transfers and every blocking
-/// driver. That memory comes out of the main stack's wall — `.stack` fills what is left — so
-/// this is a trade, not an addition. [`panel_core_stack_peak`] reports the depth it was
-/// chosen for.
+/// Boots the second core with its own stack for the panel's transfers and every blocking driver.
+/// That memory comes out of the main stack's wall — `.stack` fills what is left — so this is a
+/// trade, not an addition; [`panel_core_stack_peak`] reports the depth it was chosen for.
 pub fn start_panel_core(
     cpu_control: CPU_CTRL<'static>,
     init: impl FnOnce(Spawner) + Send + 'static,

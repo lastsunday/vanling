@@ -18,9 +18,8 @@ pub const VIDEO_WIDTH: usize = 80;
 pub const VIDEO_HEIGHT: usize = 60;
 pub const VIDEO_BYTES: usize = VIDEO_WIDTH * VIDEO_HEIGHT / 2;
 /// The device camera sends a colour 4:2:2 JPEG of half the panel's window, keeping every
-/// [`CAMERA_STEP`]-th pixel of each row and column. `[实测]` one 320x240 gray frame is 16,822 B
-/// at quality 40 and did not drain inside the socket's 2 s budget, so the link cannot carry the
-/// full window at a pace worth showing (`@/records/iot/https-ws.md`).
+/// [`CAMERA_STEP`]-th pixel. `[实测]` one 320x240 gray frame is 16,822 B at quality 40 and did not
+/// drain inside the socket's 2 s budget (`@/records/iot/https-ws.md`).
 pub const CAMERA_WIDTH: usize = 160;
 pub const CAMERA_HEIGHT: usize = 120;
 pub const CAMERA_STEP: usize = 2;
@@ -302,11 +301,9 @@ pub fn camera_due(last_ms: Option<u64>, now_ms: u64) -> bool {
     last_ms.is_none_or(|last| now_ms.saturating_sub(last) >= u64::from(camera_ms()))
 }
 
-/// Widens one RGB565 pixel to eight bits per channel.
-///
-/// The sensor's DVP bus hands over the high byte first (GC2145 datasheet, RGB565 output), the
-/// same order the panel takes, so a little-endian read scrambles R and B into chroma noise
-/// while the brightness survives — a picture that is "there" but all wrong colours.
+/// Widens one RGB565 pixel to eight bits per channel. The sensor's DVP bus hands over the high byte
+/// first — the same order the panel takes — so a little-endian read scrambles R and B into chroma
+/// noise while the brightness survives.
 fn rgb565(src: &[u8], offset: usize) -> (u8, u8, u8) {
     let pixel = u16::from_be_bytes([src[offset], src[offset + 1]]);
     let r = ((pixel >> 11) & 0x1f) as u32;

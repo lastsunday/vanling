@@ -1,10 +1,6 @@
-//! Probes whether the second core survives the main stack under it: the ROM's APP-core
-//! prologue runs on its own boot stack at the top of `dram2_seg`, so an unreserved main stack
-//! has its top — where the executor keeps its `ThreadFlag` — overwritten. The reservation is
-//! `crates/app/linker/esp32s3-main-stack.x`.
-//!
-//! [`CASE`] picks the shape; case 2 holds a board-sized value on `main`'s stack and fails
-//! without the reservation. Both cores run [`ROUNDS`] round trips.
+//! Probes whether the second core survives the main stack under it: the ROM's APP-core prologue
+//! runs on its own boot stack at the top of `dram2_seg`, so an unreserved main stack has its top
+//! — where the executor keeps its `ThreadFlag` — overwritten. Case 2 fails without the reservation.
 
 #![no_std]
 #![no_main]

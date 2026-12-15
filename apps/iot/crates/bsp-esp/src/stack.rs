@@ -2,10 +2,9 @@
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
-// Deepest main-stack use observed so far, in bytes below the stack ceiling.
-// A path that can walk tens of kilobytes down the stack is the kind of thing that overflows
-// silently after an innocent refactor, so the peak is measured rather than assumed; see
-// [`note_stack_high_water`].
+// Deepest main-stack use observed so far, in bytes below the ceiling: a path that can walk tens of
+// kilobytes down the stack overflows silently after an innocent refactor, so the peak is measured
+// rather than assumed. See [`note_stack_high_water`].
 static STACK_HIGH_WATER: AtomicU32 = AtomicU32::new(0);
 
 pub fn main_stack_bytes() -> usize {

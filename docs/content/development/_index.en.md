@@ -3,8 +3,8 @@ title = "Development Documentation"
 weight = 30
 sort_by = "weight"
 [extra]
-source_file_hash = "8b3543f7c59b7f5c79e42f26ba37e13c24f607cc"
-translated_at = "2026-10-25T00:00:00Z"
+source_file_hash = "c20c921ce1509201cf757268c1a0b1956e6a7321"
+translated_at = "2026-12-15T08:20:35Z"
 +++
 
 # Development Documentation
@@ -19,6 +19,7 @@ Reading path:
 
 As needed:
 
+- [Measurement and Evidence](@/development/measurement.en.md) — when a number may be used as a premise: three failure modes, hard rules, record template
 - [Debugging](@/development/debugging/_index.en.md) — ASR benchmarks and debugging entry points, TTS audio quality evaluation
 - [Model Downloader](@/development/downloader.en.md) — manifests, downloads, verification
 - [Related Projects](@/development/related-project/_index.en.md) — call chains in upstream implementations worth comparing against

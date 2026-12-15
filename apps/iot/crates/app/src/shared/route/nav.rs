@@ -1,7 +1,6 @@
 //! Where the device is: the route table plus a fixed-depth stack. A page is a destination, not a
-//! picture — a board with no panel still lands on one.
-//! A transient is pushed over the shown page and popped at the end of its lifetime; the button
-//! replaces the top (a tab, not a growing history).
+//! picture — a board with no panel still lands on one. A transient is pushed over the shown page
+//! and popped at the end of its lifetime; the button replaces the top (a tab, not a history).
 
 use super::PageId;
 use iot_core::drivers::board::Backed;

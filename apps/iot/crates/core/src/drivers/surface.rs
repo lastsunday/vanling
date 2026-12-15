@@ -56,11 +56,9 @@ impl DamageRect {
     }
 }
 
-/// The pixels one paint wrote: a few disjoint rectangles, or the whole frame.
-///
-/// The surface ships only these, so a scroll of two text regions costs a few kilobytes on the
-/// wire instead of the frame's 153 600. `FULL` is the safe answer a painter that does not
-/// describe its pixels gets; `NONE` says nothing was drawn.
+/// The pixels one paint wrote: a few disjoint rectangles, or the whole frame. The surface ships only
+/// these, so a scroll of two text regions costs a few kilobytes instead of 153 600. `FULL` is the safe
+/// answer a painter that does not describe its pixels gets; `NONE` says nothing was drawn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameDamage {
     rects: [DamageRect; MAX_DAMAGE_RECTS],
@@ -93,10 +91,9 @@ impl FrameDamage {
         &self.rects[..usize::from(self.len)]
     }
 
-    /// Adds one rectangle, taking its union with every one it overlaps so the set stays
-    /// disjoint. A leaf draws once per window, and a translucent fill laid down twice would
-    /// come out stronger than one laid down once. More than [`MAX_DAMAGE_RECTS`] disjoint
-    /// rectangles degrade to the whole frame, which is slower but never wrong.
+    /// Adds one rectangle, taking its union with every one it overlaps so the set stays disjoint: a leaf
+    /// draws once per window, and a translucent fill laid down twice would come out stronger. More than
+    /// [`MAX_DAMAGE_RECTS`] degrade to the whole frame, which is slower but never wrong.
     pub fn add(&mut self, rect: DamageRect) {
         if self.full || rect.w == 0 || rect.h == 0 {
             return;
@@ -209,29 +206,23 @@ pub trait ScreenSurface: RgbLight + CameraTarget {
         0
     }
 
-    /// Draws the frame the snapshot describes over the colour the last fill left. The board
-    /// supplies its buffer and the app's painter decides what is drawn. `force` redraws even when no
-    /// colour moved — the product's repaint gate asks for that. Answers whether a frame is now
-    /// pending for [`Self::flush`].
-    ///
-    /// Required rather than defaulted: a screen surface that cannot draw a frame is a wiring
-    /// mistake, and a `false` default would hide it behind a screen that never fills.
+    /// Draws the frame the snapshot describes over the colour the last fill left; `force` redraws even
+    /// when no colour moved, and the answer says whether a frame is pending for [`Self::flush`]. Required
+    /// rather than defaulted: a screen surface that cannot draw a frame is a wiring mistake.
     fn repaint(&mut self, painter: &mut dyn ScreenPainter, snapshot: &dyn Any, force: bool)
     -> bool;
 
-    /// Ships whatever the last paint left in the buffer, if anything. Separate from painting
-    /// because the screen's transfer is a DMA operation: awaiting it lets the executor run
-    /// between chunks instead of holding it for the whole frame. Surfaces without a bus, and
-    /// surfaces with nothing to send, answer `None` rather than a future that does nothing.
+    /// Ships whatever the last paint left in the buffer, if anything. Separate from painting because the
+    /// screen's transfer is a DMA operation: awaiting it lets the executor run between chunks instead of
+    /// holding it for the whole frame. Nothing to send answers `None`.
     fn flush<'a>(&'a mut self) -> Option<Pin<Box<dyn Future<Output = ()> + 'a>>> {
         None
     }
 }
 
-/// One surface as the board hands it over, with the role the wiring gave it.
-///
-/// A lamp is only asked for colour; nothing here can be mistaken for a screen, so an LED
-/// never has to answer for a backlight or a camera it does not have.
+/// One surface as the board hands it over, with the role the wiring gave it. A lamp is only asked for
+/// colour; nothing here can be mistaken for a screen, so an LED never answers for a backlight or a
+/// camera it does not have.
 pub enum WiredSurface {
     Screen(Box<dyn ScreenSurface>),
     Lamp(Box<dyn RgbLight>),

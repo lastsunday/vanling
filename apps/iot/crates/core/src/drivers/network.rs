@@ -875,10 +875,9 @@ pub trait Station {
 
     fn begin_setup(&mut self, ssid: &Ssid, secured: bool) -> Result<Self::Device, NetworkError>;
 
-    /// Changes the access point's security without taking it down, so the interface the stack
-    /// holds stays valid. The panel's toggle does not use it: the driver restarts the softap in
-    /// place, and `[实测]` the phone then read as connected while no request reached the stack
-    /// (`@/records/iot/wifi.md`).
+    /// Changes the access point's security without taking it down, so the interface the stack holds
+    /// stays valid. The panel's toggle does not use it: `[实测]` the phone then read as connected while
+    /// no request reached the stack (`@/records/iot/wifi.md`).
     fn retune_setup(&mut self, ssid: &Ssid, secured: bool) -> Result<(), NetworkError>;
 
     fn end_setup(&mut self) -> Result<(), NetworkError>;

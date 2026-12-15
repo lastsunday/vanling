@@ -6,11 +6,9 @@ pub use self::number::*;
 
 use super::font::Face;
 
-/// `text` cut to at most `width` pixels on a character boundary, marked with `~` when cut.
-///
-/// A byte buffer cannot stand in for a glyph count once names are not ASCII: a hanzi is three
-/// bytes and two cells. The mark earns its own cell before the text does, so a name that only
-/// narrowly overflows still says it was cut.
+/// `text` cut to at most `width` pixels on a character boundary, marked with `~` when cut. A byte
+/// buffer cannot stand in for a glyph count once names are not ASCII: a hanzi is three bytes and two
+/// cells. The mark earns its own cell first, so a name that narrowly overflows still says it was cut.
 pub fn fit<'a>(text: &str, width: usize, buf: &'a mut [u8]) -> &'a [u8] {
     let face = Face::new();
     let bytes = text.as_bytes();

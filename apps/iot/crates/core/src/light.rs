@@ -1,7 +1,5 @@
-//! Colour primitives and the maths that shapes them.
-//!
-//! Shared by the drivers that show a colour and by the pages that draw on one: nothing here
-//! knows which of the two is asking.
+//! Colour primitives and the maths that shapes them, shared by the drivers that show a colour and the
+//! pages that draw on one: nothing here knows which of the two is asking.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Rgb(pub u8, pub u8, pub u8);
@@ -494,10 +492,9 @@ fn sos(elapsed_ms: u32, period_ms: u32, min: u8, max: u8) -> u8 {
     min.min(max)
 }
 
-/// Hue at `elapsed_ms` along the configured path: `group_len == 0` walks the
-/// `hue`/`hue_span` sweep (`0` span holds `base_hue`); `group_len == 1` holds `group[0]`;
-/// `group_len >= 2` rotates through the waypoints, walking each adjacent pair over
-/// `hue_period_ms / group_len` and wrapping the last back to the first.
+/// Hue at `elapsed_ms` along the configured path: `group_len == 0` walks the `hue`/`hue_span` sweep
+/// (`0` span holds `base_hue`); `group_len == 1` holds `group[0]`; `group_len >= 2` rotates through the
+/// waypoints, walking each adjacent pair over `hue_period_ms / group_len` and wrapping the last.
 pub fn group_hue(
     elapsed_ms: u32,
     hue_period_ms: u32,

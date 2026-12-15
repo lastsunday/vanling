@@ -371,10 +371,9 @@ impl<'a, 's> Ui<'a, 's> {
         self.draw_all();
     }
 
-    /// Lays the declaration out, records its fingerprints in `next`, and draws only what
-    /// `source` still needs. `extra` is pixels the caller draws outside the tree (the debug
-    /// badge), repainted with every partial frame. Answers the rectangle set the canvas was
-    /// narrowed to, which the caller ships to the panel.
+    /// Lays the declaration out, records its fingerprints in `next`, and draws only what `source` still
+    /// needs. `extra` is pixels the caller draws outside the tree (the debug badge), repainted with every
+    /// partial frame. Answers the rectangle set the canvas was narrowed to.
     pub fn paint_measured(
         &mut self,
         constraints: BoxConstraints,

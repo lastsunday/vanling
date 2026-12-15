@@ -1,8 +1,6 @@
-//! A capture stream and a reference stream, paired and cancelled.
-//!
-//! The two transfers are drained on their own cadences and the reference is held back by
-//! the transmit ring's 120 ms runway. A mispaired stream still converges and reports a
-//! lower ERLE, so the pairing is tested on the residual.
+//! A capture stream and a reference stream, paired and cancelled. The two transfers are drained on
+//! their own cadences and the reference is held back by the transmit ring's 120 ms runway; a mispaired
+//! stream still converges and reports a lower ERLE, so the pairing is tested on the residual.
 use super::{Cancelled, Canceller};
 
 /// What one stage did with a run of capture samples.
@@ -83,11 +81,9 @@ impl<const L: usize> EchoStage<L> {
         outcome
     }
 
-    /// Where the echo path sits over the whole history, and how strongly it matches there.
-    /// **A caller runs this when `delay` is `None`, not on every poll**: it is four times
-    /// the search's work, and the question it answers — is there no path, or is the path
-    /// further back than [`super::MAX_DELAY`] — is worth asking once and then again slowly,
-    /// not per buffer.
+    /// Where the echo path sits over the whole history, and how strongly it matches there. **A caller
+    /// runs this when `delay` is `None`, not on every poll**: it is four times the search's work, and
+    /// the question is worth asking once and then slowly.
     pub fn scan_wide(&mut self) -> (usize, i64) {
         self.canceller.scan_wide()
     }
@@ -171,10 +167,9 @@ mod tests {
 
     #[test]
     fn a_small_misalignment_is_absorbed_and_a_large_one_is_not() {
-        // Measured: a reference one frame out is recoverable, because the delay search slides
-        // the filter's window onto it. What matters is a misalignment the search cannot reach —
-        // the 120 ms the transmit ring's write pointer sits ahead of the wire. This pins both
-        // sides of that threshold.
+        // Measured: a reference one frame out is recoverable, because the delay search slides the
+        // filter's window onto it. What matters is a misalignment the search cannot reach — the 120 ms
+        // the transmit ring's write pointer sits ahead of the wire.
         let played = reference(SAMPLES, AMPLITUDE, 0x5150_1001);
         let heard = echo(&played, DELAY);
         let settled = SAMPLES / 2;

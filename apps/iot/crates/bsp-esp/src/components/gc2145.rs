@@ -819,9 +819,8 @@ impl<D: I2c> Gc2145<D> {
     }
 
     /// Emits `width` x `height` by decimating a `ratio`-times-larger read window centred in the
-    /// array. The read window (`0x09`–`0x10`) sets line timing, the output window (`0x91`–`0x98`)
-    /// is what leaves the part, and `0x99` connects them; the `+8`/`+16` margins are
-    /// `esp32-camera`'s.
+    /// array: `0x09`–`0x10` sets line timing, `0x91`–`0x98` is what leaves the part, `0x99` connects
+    /// them. The `+8`/`+16` margins are `esp32-camera`'s.
     pub fn set_window(
         &mut self,
         width: u16,

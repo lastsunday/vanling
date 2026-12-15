@@ -1,7 +1,5 @@
-//! The colour path: a fill, the page's rows over it, and the frame that ships.
-//!
-//! PageId drawing belongs to the product: this module only decides whether a frame is worth
-//! painting (`FrameOwner`, which also remembers what the CPU last painted) and hands the
+//! The colour path: a fill, the page's rows over it, and the frame that ships. PageId drawing belongs to
+//! the product: this module only decides whether a frame is worth painting (`FrameOwner`) and hands the
 //! buffer to the painter the app injected.
 
 use core::any::Any;
@@ -102,10 +100,9 @@ impl Screen {
             snapshot,
         );
 
-        // The render and the transfer are timed apart rather than together: "the frame cost
-        // 20 ms" does not say which of the two has to be made cheaper, so they are reported as
-        // separate peaks. `worst_chunk` is the transfer's longest single hold, which is the
-        // number the chunking moves; `worst write` stays the whole frame's wire time.
+        // The render and the transfer are timed apart: "the frame cost 20 ms" does not say which of
+        // the two has to be made cheaper. `worst_chunk` is the transfer's longest single hold, which
+        // is the number the chunking moves; `worst write` stays the whole frame's wire time.
         self.pending = Some(Pending {
             camera: false,
             color: Some(color),

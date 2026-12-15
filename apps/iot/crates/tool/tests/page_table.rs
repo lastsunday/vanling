@@ -1,10 +1,6 @@
-//! The route table is written by hand, and this test holds the parts the compiler cannot.
-//!
-//! `route()` is an exhaustive match, so a variant without a row does not compile, and so are
-//! the answers a page gives in `app/src/services/`. What is *not* compiler-checked is that
-//! `ALL` lists every variant, that a page is either bootable or transient, and that a page
-//! still has a view module. This test reads the table as source and checks those edges, so a
-//! half-added page fails here rather than on a bench.
+//! The route table is written by hand, and this test holds what the compiler cannot: `ALL` lists every
+//! variant, a page is either bootable or transient, and a page still has a view module. A half-added page
+//! fails here rather than on a bench.
 
 use std::path::{Path, PathBuf};
 

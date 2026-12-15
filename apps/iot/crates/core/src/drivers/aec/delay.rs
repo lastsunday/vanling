@@ -1,13 +1,11 @@
 //! Bulk delay: how far the microphone's copy of the speaker trails the one that was sent.
-//!
 //! Normalized cross-correlation over a fixed history, then a lock that follows it slowly.
 //! `[实测]` one search is 11 ms at 240 MHz.
 use super::power::PowerMeter;
 
-// Half-width of the search, in samples: 4 ms either way at
-// [`SAMPLE_RATE_HZ`](super::SAMPLE_RATE_HZ). The desk-to-speaker distance a
-// microphone actually sits at is about a millisecond, so most of this window
-// is headroom for the pipeline between the two.
+// Half-width of the search, in samples: 4 ms either way at [`SAMPLE_RATE_HZ`]. The desk-to-speaker
+// distance a microphone sits at is about a millisecond, so most of this window is headroom for the
+// pipeline between the two.
 const SEARCH: usize = super::MAX_DELAY;
 
 // Samples of history the correlation runs over: 32 ms, long enough that a
@@ -120,11 +118,9 @@ impl DelayEstimator {
         self.searches
     }
 
-    /// Where the strongest match sits over a range far wider than `SEARCH`, found on a
-    /// coarse grid, and how strong it is.  **The fine search answers "can I cancel this?";
-    /// this answers "where is the path at all?"** A delay past what the filter can hold is
-    /// not a marginal result from the fine search — it is no peak anywhere inside it, which
-    /// is indistinguishable from a room with no echo until something looks further out.
+    /// Where the strongest match sits over a range far wider than `SEARCH`, found on a coarse grid,
+    /// and how strong it is: **the fine search answers "can I cancel this?", this "where is the path
+    /// at all?"** A delay past what the filter can hold is no peak anywhere inside it.
     pub fn scan_wide(&mut self, reach: usize) -> (usize, i64) {
         let mut best = 0usize;
         let mut best_score = i64::MIN;
@@ -169,10 +165,9 @@ impl DelayEstimator {
         &self.profile
     }
 
-    /// The share of the path a filter of `taps`, placed at the estimated delay, cannot
-    /// reach — in hundredths.  **The number the tap budget is decided by.** A filter models
-    /// the path from the delay onward and nothing before it, so whatever lies past its last
-    /// tap is what survives however well the rest converges.
+    /// The share of the path a filter of `taps`, placed at the estimated delay, cannot reach — in
+    /// hundredths. **The number the tap budget is decided by**: a filter models the path from the delay
+    /// onward, so whatever lies past its last tap survives however well the rest converges.
     pub fn unreachable_by(&self, taps: usize) -> i32 {
         if !self.settled || self.peak.abs() < MIN_CORRELATION {
             return -1;
@@ -509,10 +504,9 @@ mod tests {
                         let ppm = if tap == 0 {
                             700_000i32
                         } else {
-                            // The shift is clamped because a tail long enough to halve
-                            // it more than the width of an `i32` is a shift that panics
-                            // in a test — and a test that panics on a long room is a test
-                            // that cannot check a long room.
+                            // The shift is clamped because a tail long enough to halve it more than
+                            // the width of an `i32` panics in a test — and a test that panics on a
+                            // long room cannot check a long room.
                             tail_ppm >> (tap / halve_every).min(30)
                         };
                         i64::from(reference[n - delay - tap]) * i64::from(ppm) / 1_000_000
@@ -563,11 +557,9 @@ mod tests {
 
     #[test]
     fn a_damped_room_leaves_far_less_over_than_a_live_one() {
-        // The comparison the tap budget turns on. **Not** "a short room leaves none
-        // over": it cannot, because the correlation behind a band is `WINDOW` long and
-        // smears a few percent of itself into the bands beyond. Asserting zero would be
-        // asserting a resolution this measure does not have; the honest claim is the
-        // contrast between the two rooms.
+        // The comparison the tap budget turns on. **Not** "a short room leaves none over": the
+        // correlation behind a band is `WINDOW` long and smears a few percent into the bands beyond,
+        // so the honest claim is the contrast between the two rooms.
         let reference = reference(HISTORY + 400, 8_000, 0x7000_0002);
         let shares_of = |room: Vec<i16>| {
             let (mut estimator, _) = settle(&reference, &room);

@@ -625,13 +625,9 @@ enum Act {
     },
 }
 
-/// A page's `N` scroll boxes and the fingers working them: the page composes this field and
-/// hands it each input, so the runtime owns no offsets and no page changes its face for one.
-///
-/// A press over a control is remembered rather than claimed. The first sample past
-/// [`DRAG_SLOP`] decides the axis: mostly vertical claims the region under the press and
-/// replays the travel already made; mostly horizontal over a slide control is handed to the
-/// page, which owns the live offset.
+/// A page's `N` scroll boxes and the fingers working them: the page composes this field and hands
+/// it each input. A press over a control is remembered rather than claimed; the first sample past
+/// [`DRAG_SLOP`] decides the axis.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Scroll<const N: usize = 1> {
     state: ScrollState<N>,

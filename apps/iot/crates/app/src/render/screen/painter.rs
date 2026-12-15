@@ -1,7 +1,6 @@
-//! Paints the product's pages into a board-owned frame. The snapshot arrives with each call,
-//! so the screen never holds a product type; the only thing kept between calls is the last
-//! snapshot, which is what lets a scroll move the pixels it already has instead of drawing
-//! them again.
+//! Paints the product's pages into a board-owned frame. The snapshot arrives with each call, so
+//! the screen never holds a product type; only the last snapshot is kept, which is what lets a
+//! scroll move the pixels it already has instead of drawing them again.
 
 use core::any::Any;
 

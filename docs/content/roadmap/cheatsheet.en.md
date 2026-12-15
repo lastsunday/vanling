@@ -2,8 +2,8 @@
 title = "Cheat Sheet"
 weight = 22
 [extra]
-source_file_hash = "e56277f7231b30c8974276b4820e7de543c039f9"
-translated_at = "2026-12-15T06:51:03Z"
+source_file_hash = "20d2c52cb300f2f7d95dedc4e63e19ada814235b"
+translated_at = "2026-12-15T08:26:43Z"
 +++
 
 # Cheat Sheet
@@ -411,6 +411,7 @@ nm <elf> | grep -E '_stack_(start|end)_cpu0'
 | Link-time main-stack assertion | `.bss` grew; `check-s3` does not link, so it cannot see this |
 | A probe runs, but the product no longer knows its saved network | Probe flash tasks pass no `--partition-table`, so the device holds espflash's default table; reflash the product image |
 | `server:test` sits in a download for a long time | The first run installs model assets (`test-download-resources`, `cache: false`) |
+| An IoT build says `… requires rustc 1.100.0` while `rustc --version` is lower | The shell is a stale devshell; the repo pins `rust-toolchain.toml`, so re-enter with `nix develop -c moon run …`, or check that `rustc --version` matches it |
 
 ## What the checks do not cover {#blind-spots}
 

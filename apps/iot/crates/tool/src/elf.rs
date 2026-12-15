@@ -1,8 +1,6 @@
-//! Reading a built image: the main stack's span, a symbol, an address, a disassembly.
-//!
-//! The numbers come from `nm` on the host. Only the disassembly and `--line` need the esp
-//! toolchain, which lives in the Docker image the build already uses; its name is asked of
-//! `scripts/iot-xtensa.sh` so the toolchain version has one home.
+//! Reading a built image: the main stack's span, a symbol, an address, a disassembly. The numbers come
+//! from `nm` on the host; only the disassembly and `--line` need the esp toolchain, whose image name is
+//! asked of `scripts/iot-xtensa.sh` so the version has one home.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

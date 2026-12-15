@@ -21,9 +21,8 @@ const MAX_FRAGMENT: usize = 16 * 1024;
 #[cfg(feature = "esp32c6")]
 const MAX_FRAGMENT: usize = 4 * 1024;
 /// One whole TLS record must fit: browsers coalesce several WebSocket messages into a single
-/// record, so this is the protocol's ceiling, not the size of the panel's own frames. All
-/// three buffers are heap-backed, so a build with three page sockets does not carry them as
-/// `.bss`.
+/// record, so this is the protocol's ceiling, not the size of the panel's own frames. All three
+/// buffers are heap-backed, so page sockets do not carry them as `.bss`.
 #[cfg(feature = "esp32s3")]
 const IN_BYTES: usize = 16 * 1024 + 256;
 /// rustls 0.23 has no RFC 8449 `record_size_limit` and `max_fragment_size` bounds only what
@@ -187,10 +186,9 @@ impl<'s, 'b> TlsStream<'s, 'b> {
             loop {
                 match self.queue_fragment(&rest[..len])? {
                     Queued::Fragment => break,
-                    // Reading the peer's backlog is progress too: the caller's own frames
-                    // wait while rustls first hands over what already arrived, and counting
-                    // that against a small retry budget killed live sessions the moment a
-                    // camera frame made the write long enough for a burst to land.
+                    // Reading the peer's backlog is progress too: counting it against a small
+                    // retry budget killed live sessions the moment a camera frame made the write
+                    // long enough for a burst to land.
                     Queued::Progress => stalled = 0,
                     Queued::Stuck => {
                         stalled += 1;

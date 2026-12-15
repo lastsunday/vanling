@@ -332,10 +332,9 @@ impl<C, const R: usize> Es7210Rx<C, R> {
         }
     }
 
-    // Pairs this pass's drained frames against the speaker's play cursor. `lag_frames` is how
-    // deep the capture ring was at drain time: the newest frame was captured that long ago, and
-    // reading the cursor at poll time would pair against samples up to 60 ms newer, outside the
-    // delay search. Fewer pairs than asked means the log lapped or the wire has not started.
+    // Pairs this pass's drained frames against the speaker's play cursor. `lag_frames` is how deep
+    // the capture ring was at drain time; reading the cursor at poll time would pair against
+    // samples up to 60 ms newer, outside the delay search.
     fn pair(&mut self, lag_frames: usize, reference: &dyn Reference) {
         self.pair_lag = 0;
         self.paired_run = 0;

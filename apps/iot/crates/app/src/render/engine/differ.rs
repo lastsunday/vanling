@@ -27,11 +27,8 @@ impl Differ {
     }
 
     /// Diff `state` against the last snapshot, invoking `notify` per changed topic; the first
-    /// call reports every known topic.
-    ///
-    /// Each topic's selection is taken from the state first, and only topics whose selection
-    /// moved are notified, so a renderer never receives an appearance it would have to throw
-    /// away. The state is written once at the end, after the selections are compared.
+    /// call reports every known topic. Only topics whose selection moved are notified, so a
+    /// renderer never receives an appearance it would have to throw away.
     pub fn diff(
         &mut self,
         state: &DeviceState,

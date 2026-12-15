@@ -72,11 +72,8 @@ fn affordable_polls(cadence_ms: u64) -> Option<u32> {
     }
 }
 
-/// Walks the (configuration × cadence) matrix and reports what each cell costs.
-///
-/// 200 ms is measured, so the per-poll-cost × cadence assumption is tested; 30 s would take
-/// minutes and is reported as derived. Occupancy is wall time inside the poll, transactions the
-/// driver's own counter; a configuration with no register encoding is printed unreachable.
+/// Walks the (configuration × cadence) matrix and reports what each cell costs: 200 ms is
+/// measured, 30 s is derived, and occupancy is wall time inside the poll.
 pub async fn run(mut driver: Qmi8658<MotionDevice>) -> ! {
     log::info!(
         "[PROBE] motion demand matrix: configurations {CONFIGS:?}, driver configures {SUPPORTED_CONFIGS:?}"

@@ -1,7 +1,6 @@
-//! Safe mode's read-only diagnostic surface. Deliberately not the SPA's setup page: a phone can
-//! read what failed, and nothing on the page can change the device or write credentials.
-//! Power-cycling is the way out: the crash count lives in an RTC register that a reset or a
-//! reflash does not clear.
+//! Safe mode's read-only diagnostic surface. Deliberately not the SPA's setup page: a phone can read
+//! what failed, and nothing on the page can change the device or write credentials. Power-cycling is
+//! the way out: the crash count lives in an RTC register that a reset or a reflash does not clear.
 
 use core::fmt::{self, Write};
 

@@ -1,9 +1,6 @@
-//! Features a workspace dependency has to carry for the firmware to work, checked where the
-//! manifest is a file rather than something a `#[cfg]` can see.
-//!
-//! `edge-nal-embassy`'s own `proto-ipv4` is what lets the DHCP server address a reply. Dropping
-//! it compiles clean and only fails on the device — the same shape as the environment inputs
-//! `build_env.rs` guards, so the check lives beside it rather than in the crate that calls it.
+//! Features a workspace dependency has to carry for the firmware to work, checked where the manifest is
+//! a file rather than something a `#[cfg]` can see. `edge-nal-embassy`'s own `proto-ipv4` is what lets
+//! the DHCP server address a reply; dropping it compiles clean and only fails on the device.
 
 use std::path::{Path, PathBuf};
 

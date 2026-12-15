@@ -1,8 +1,6 @@
-//! The glass: one controller, one backlight, and the write that reaches them.
-//!
-//! The controller does not run on the coordinator's core. Its transfer is a blocking DMA
-//! call, so it holds whatever executor it runs on for the frame's ~16 ms; the coordinator
-//! posts a frame and awaits the answer instead, and the second core spends the 16 ms.
+//! The glass: one controller, one backlight, and the write that reaches them. The controller does
+//! not run on the coordinator's core: its transfer is a blocking DMA call that holds whatever
+//! executor it runs on for the frame's ~16 ms, so the coordinator posts and awaits instead.
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
@@ -21,10 +19,9 @@ struct Ticket {
     damage: FrameDamage,
 }
 
-// SAFETY: the bytes are the `'static` frame arena the screen draws into, and the handshake
-// is strict: [`Panel::write`] posts one ticket and then parks in `SHIPPED.wait()` until it
-// answers, so the coordinator is not touching them for the ticket's whole life and the bus
-// only reads through the pointer. One screen, one request in flight.
+// SAFETY: the bytes are the `'static` frame arena the screen draws into, and the handshake is
+// strict: [`Panel::write`] posts one ticket and parks in `SHIPPED.wait()` until it answers, so the
+// coordinator is not touching them and the bus only reads through the pointer.
 unsafe impl Send for Ticket {}
 
 static REQUESTS: Channel<CriticalSectionRawMutex, Ticket, 1> = Channel::new();

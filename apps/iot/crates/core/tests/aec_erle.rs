@@ -1,9 +1,6 @@
-//! What the linear canceller achieves against the best linear answer for each path.
-//!
-//! The public vectors are unusable for a linear model — asynchronous, no echo path, or
-//! not transcribable; the measurements are in `@/records/iot/aec.md`. Each path is
-//! generated and its least-squares optimum computed here, so the test measures
-//! convergence rather than a room. The 15 dB bar is necessary, not sufficient.
+//! What the linear canceller achieves against the best linear answer for each path. The public vectors
+//! are unusable for a linear model — asynchronous, no echo path, or not transcribable — so each path is
+//! generated and its least-squares optimum computed here. The 15 dB bar is necessary, not sufficient.
 
 use iot_core::drivers::aec::{Canceller, Coef, MAX_TAPS, SAMPLE_RATE_HZ};
 
@@ -50,10 +47,9 @@ struct Path {
 }
 
 impl Path {
-    // The path as a tap sequence: a direct reflection first, then random reflections.
-    // Without a dominant onset the delay search has nothing to lock onto — measured: a
-    // 12-sample path reported 15 and a 4-sample one 22, and the filter reached 0.4 dB
-    // because it aimed at the wrong place.
+    // The path as a tap sequence: a direct reflection first, then random reflections. Without a dominant
+    // onset the delay search has nothing to lock onto — measured: a 12-sample path reported 15 and a
+    // 4-sample one 22, and the filter reached 0.4 dB because it aimed at the wrong place.
     fn taps(&self) -> Vec<f64> {
         let mut noise = Noise::new(self.seed);
         (0..self.length)
@@ -149,12 +145,9 @@ fn far_active(reference: &[i16]) -> Vec<bool> {
         .collect()
 }
 
-// The enhancement the best possible linear filter could reach on this room.
-//
-// Solves the normal equations for an `order`-tap FIR by ordinary elimination
-// with a ridge term, so the answer is the offline optimum rather than a bound on
-// it. Returns `None` when the system is too ill-conditioned to mean anything,
-// because a reference that silently returns a wrong number is worse than none.
+// The enhancement the best possible linear filter could reach on this room: the normal equations for an
+// `order`-tap FIR by ordinary elimination with a ridge term, so the answer is the offline optimum rather
+// than a bound. `None` when the system is too ill-conditioned to mean anything.
 fn offline_bound(room: &Room, order: usize) -> Option<f64> {
     let samples = order + 1;
     let n = room
@@ -452,11 +445,9 @@ fn the_canceller_tracks_a_path_that_moves() {
 
 #[test]
 fn a_talker_over_the_speaker_does_not_get_learned_as_echo() {
-    // Barge-in: with a near end present the error is speech, and a filter adapting at full
-    // speed would model it as a room. The freeze engages and holds, but not cleanly — for
-    // ~0.5 s the coherence estimate still describes the room, and that damage is measured
-    // here. Growth, not share: a converged filter carries coefficients past the path, 46%
-    // of the energy on this one before anyone speaks.
+    // Barge-in: with a near end present the error is speech, and a filter adapting at full speed would
+    // model it as a room. The freeze engages and holds, but not cleanly — for ~0.5 s the coherence
+    // estimate still describes the room, and that damage is measured here.
     let path = &PATHS[1];
     let near_end_from = 32_000;
     let room = path.room(64_000, near_end_from, NEAR_END_ABOVE_FREEZE);
@@ -536,11 +527,9 @@ fn silence_produces_no_echo_and_no_filter() {
 
 #[test]
 fn the_meter_reads_what_the_samples_say() {
-    // The meter folds an exponential average over a ~30 ms window; the measurement
-    // sums whole windows. Two accountings of the same stream, and a meter that
-    // disagrees with its own instrument is worse than no meter. The comparison is
-    // against the steady state, because that is the stretch the meter's window is
-    // looking at.
+    // The meter folds an exponential average over a ~30 ms window; the measurement sums whole windows.
+    // A meter that disagrees with its own instrument is worse than no meter, so the comparison is
+    // against the steady state, the stretch the meter's window is looking at.
     let room = PATHS[1].room(48_000, usize::MAX, 0);
     let report = measure(&room);
     println!(

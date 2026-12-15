@@ -171,15 +171,12 @@ impl FrameRing {
         log::info!("[CAM] chain verified: {walked} descriptors, ending at null");
     }
 
-    /// Lays the ring out over `arena`: [`RING_BYTES`] of internal DRAM the caller owns.
-    ///
-    /// **Once per run.** The descriptor list comes from a `ConstStaticCell`, and taking one twice
-    /// panics; later rebuilds go through [`DmaRxBuffer::prepare`].
+    /// Lays the ring out over `arena`: [`RING_BYTES`] of internal DRAM the caller owns, once per run.
     ///
     /// # Safety
     ///
-    /// `arena` must address [`RING_BYTES`] bytes of RAM the DMA can write and the CPU can read,
-    /// that nothing else aliases, and stay valid as long as this ring is used.
+    /// `arena` must address [`RING_BYTES`] bytes of RAM the DMA can write and the CPU can read, that
+    /// nothing else aliases, and stay valid as long as this ring is used.
     pub unsafe fn new(arena: *mut u8) -> Result<Self, DmaBufError> {
         // SAFETY: the caller guarantees the extent, ownership and lifetime, which is
         // what this reference asserts.
@@ -334,11 +331,9 @@ pub fn report_peripheral_config(label: &str) {
     );
 }
 
-/// The sensor's master clock, routed from LCD_CAM only while frames are wanted.
-///
-/// A 24 MHz square wave on a GPIO is a comb of harmonics that reaches every 2.4 GHz channel.
-/// Left running it cost the station link a fifth of its packets and most of its latency.
-/// `@/records/iot/camera.md`.
+/// The sensor's master clock, routed from LCD_CAM only while frames are wanted: a 24 MHz square
+/// wave on a GPIO is a comb of harmonics that reaches every 2.4 GHz channel, and left running it
+/// cost the station link a fifth of its packets and most of its latency (`@/records/iot/camera.md`).
 pub struct MasterClock {
     pin: Output<'static>,
     running: bool,

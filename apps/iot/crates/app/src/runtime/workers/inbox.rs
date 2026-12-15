@@ -11,9 +11,8 @@ use embassy_sync::channel::{Channel, TrySendError};
 use embassy_sync::signal::Signal;
 
 /// One worker's arrival queue: entries keep their order, and the verb says what a full queue
-/// does — [`Inbox::publish`] gives up the oldest entry, [`Inbox::send`] waits for room. One
-/// queue per consumer, so the overflow policy belongs to the queue rather than to each call
-/// site.
+/// does — [`Inbox::publish`] gives up the oldest entry, [`Inbox::send`] waits for room. One queue
+/// per consumer, so the overflow policy belongs to the queue rather than to each call site.
 pub struct Inbox<T, const DEPTH: usize> {
     ring: Channel<CriticalSectionRawMutex, T, DEPTH>,
     /// What [`Inbox::publish`] gave up: the intent ring counts its refusals, and a worker's
@@ -29,10 +28,9 @@ impl<T: Send, const DEPTH: usize> Inbox<T, DEPTH> {
         }
     }
 
-    /// Never blocks and never fails: a full ring gives up its oldest entry to make room, which
-    /// is the `keep last` history of DDS. The eviction and the retry are one synchronous step,
-    /// so one publisher per inbox keeps the second `try_send` unreachable; a producer that
-    /// cannot lose its message waits with [`Self::send`] instead.
+    /// Never blocks and never fails: a full ring gives up its oldest entry to make room, which is
+    /// the `keep last` history of DDS. A producer that cannot lose its message waits with
+    /// [`Self::send`] instead.
     pub fn publish(&self, message: T) {
         if let Err(TrySendError::Full(message)) = self.ring.try_send(message) {
             let _ = self.ring.try_receive();
@@ -81,10 +79,9 @@ impl<T: Send, const DEPTH: usize> Inbox<T, DEPTH> {
     }
 }
 
-/// The newest value only: the panel draws one list, so a burst of scans is one list plus the
-/// news that it changed. Reading does not consume it, which is what makes it a retained value
-/// rather than a message: the panel and the phone's page both read the same list. Exactly one
-/// reader takes; any number may peek.
+/// The newest value only: the panel draws one list, so a burst of scans is one list plus the news
+/// that it changed. Reading does not consume it — the panel and the phone's page read the same
+/// list — and exactly one reader takes while any number may peek.
 pub struct Retained<T> {
     value: Mutex<CriticalSectionRawMutex, Cell<Option<T>>>,
     fresh: Mutex<CriticalSectionRawMutex, Cell<bool>>,

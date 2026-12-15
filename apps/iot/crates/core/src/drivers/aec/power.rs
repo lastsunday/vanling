@@ -1,10 +1,8 @@
 //! Smoothed power, and the ratio that reads as "how much echo is left".
 
-// How many bits the exponential average shifts toward the newest square per
-// sample. At [`SAMPLE_RATE_HZ`](super::SAMPLE_RATE_HZ) this is a ~30 ms time
-// constant: long enough that one talker syllable does not move the reading,
-// short enough that a filter converging over a few hundred milliseconds is
-// followed rather than averaged flat.
+// How many bits the exponential average shifts toward the newest square per sample: at
+// [`SAMPLE_RATE_HZ`] a ~30 ms time constant, long enough that one syllable does not move the
+// reading and short enough to follow a filter converging over a few hundred milliseconds.
 const AVERAGE_SHIFT: u32 = 9;
 
 const LOG_FRACTION: u32 = 16;
@@ -14,12 +12,9 @@ pub const MAX_DECIBELS: i32 = 90;
 
 const MILLIDECIBELS_PER_OCTAVE: i64 = 3_010;
 
-// `log2` of a value of at least one, in Q[`LOG_FRACTION`].
-//
-// Digit-at-a-time by repeated squaring: squaring the mantissa doubles its
-// exponent, so a mantissa that passes two has spent a binary digit. Sixteen
-// rounds cost thirty-two multiplies and land inside 0.003 dB — finer than the
-// whole decibel the caller rounds to, and with no table to get wrong.
+// `log2` of a value of at least one, in Q[`LOG_FRACTION`]. Digit-at-a-time by repeated squaring:
+// sixteen rounds cost thirty-two multiplies and land inside 0.003 dB, finer than the whole decibel
+// the caller rounds to and with no table to get wrong.
 fn log2_q16(value: u64) -> u32 {
     debug_assert!(value > 0);
     let integer = 63 - value.leading_zeros();
@@ -74,10 +69,9 @@ impl Default for PowerMeter {
     }
 }
 
-/// A continuously running mean of a signed quantity, at the same shift as [`PowerMeter`]
-/// and for the same reason: the truncation floor is what lets it reach its target rather
-/// than stopping half a step short of it, and on a signed value that matters twice over — a
-/// mean that cannot cross zero is not a mean.
+/// A continuously running mean of a signed quantity, at the same shift as [`PowerMeter`] and for the
+/// same reason: the truncation floor is what lets it reach its target, and on a signed value a mean
+/// that cannot cross zero is not a mean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SignedMeter {
     avg: i64,

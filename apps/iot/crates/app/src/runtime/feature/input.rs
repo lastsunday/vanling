@@ -20,10 +20,8 @@ pub const INTENT_SLOTS: usize = 8;
 /// four the aggregator may still hold.
 const EVENT_BATCH: usize = 5;
 
-/// The ring between the workers and the coordinator, and the count of what it refused.
-///
-/// The count lives here because the ring is what turns an intent away: a full ring cannot
-/// refuse silently, and a test sees only the drops it caused.
+/// The ring between the workers and the coordinator, and the count of what it refused: a full
+/// ring cannot refuse silently, and a test sees only the drops it caused.
 pub struct IntentBus {
     ring: Channel<CriticalSectionRawMutex, Intent, INTENT_SLOTS>,
     /// Refused intents since boot, saturating at [`u32::MAX`].

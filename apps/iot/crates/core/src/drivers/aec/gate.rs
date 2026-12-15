@@ -1,8 +1,6 @@
-//! How fast the adaptive filter may move, and when it stops.
-//!
-//! A full-speed filter trained during barge-in learns the talker. The step is not scaled
-//! by the residual, because a slow start costs the whole convergence, so double-talk is
-//! detected by coherence: echo is coherent with the reference, speech is not.
+//! How fast the adaptive filter may move, and when it stops. A full-speed filter trained during
+//! barge-in learns the talker; the step is not scaled by the residual because a slow start costs the
+//! whole convergence, so double-talk is detected by coherence: echo is coherent, speech is not.
 
 use super::nlms::COEFFICIENT_SHIFT;
 use super::power::{PowerMeter, SignedMeter};
@@ -15,11 +13,9 @@ const LEAKAGE_FREEZE: i64 = 1 << 24;
 // measurement with a person in the room.
 const MAX_COHERENCE: u32 = (3 << COHERENCE_FRACTION) / 5;
 
-// Samples the residual must stay loud *and* incoherent before the filter stops,
-// and back below the loudness before it resumes. At
-// [`SAMPLE_RATE_HZ`](super::SAMPLE_RATE_HZ) this is 8 ms either way: long
-// enough that a single onset does not stop adaptation, short enough that a
-// pause in the talk brings it back.
+// Samples the residual must stay loud *and* incoherent before the filter stops, and back below the
+// loudness before it resumes. At [`SAMPLE_RATE_HZ`] that is 8 ms either way: long enough that a single
+// onset does not stop adaptation, short enough that a pause brings it back.
 const HOLD_SAMPLES: u32 = 128;
 
 /// Largest step the filter ever takes, in the coefficient scale.

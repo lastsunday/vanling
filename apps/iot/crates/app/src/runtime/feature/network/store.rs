@@ -91,13 +91,9 @@ pub(super) fn forget<R: FlashRegion>(
     remark_and_publish(scan, history, saved.as_deref());
 }
 
-/// Hands the re-marked list to both consumers at once. A refresh that reached one and not the
-/// other would leave the phone and the panel showing different lists.
-///
-/// The session's own history is the better source while it exists: it keeps the round's
-/// bookkeeping in step with the marks. Outside a session — the browse pass that named the
-/// network a moment before it was written — there is no history left, and the list the page is
-/// already drawing is the one to mark.
+/// Hands the re-marked list to both consumers at once: a refresh that reached one and not the
+/// other would leave the phone and the panel showing different lists. The session's own history
+/// is the better source while it exists; outside one, the list the page already draws is.
 pub(super) fn remark_and_publish<R: FlashRegion>(
     scan: &'static Scan,
     history: Option<&mut ScanHistory>,

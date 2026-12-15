@@ -4,10 +4,9 @@
 use super::node::MAX_NODES;
 use crate::drivers::surface::FrameDamage;
 
-/// One frame's fingerprint: a hash of the tree's shape, and one of each node's content.
-///
-/// The structure hash covers what layout decides (kind, rectangle, clip), so a different tree
-/// cannot be patched. A node whose content hash moved is repainted inside its own rectangle.
+/// One frame's fingerprint: a hash of the tree's shape, and one of each node's content. The structure
+/// hash covers what layout decides (kind, rectangle, clip), so a different tree cannot be patched; a
+/// node whose content hash moved is repainted inside its own rectangle.
 #[derive(Clone, Copy, Debug)]
 pub struct FramePrint {
     pub(crate) structure: u32,

@@ -1,7 +1,6 @@
 //! A script of taps that types a passphrase on the panel's own key grid.
 //!
-//! Only the bench replays one: the product is handed its credential, a bench build has to
-//! press the keys a person would.
+//! Only the bench replays one: the product is handed its credential.
 
 use alloc::vec::Vec;
 

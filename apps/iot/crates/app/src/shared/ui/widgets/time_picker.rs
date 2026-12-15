@@ -1,7 +1,5 @@
-//! Two or three wheel columns: hour, minute, and optionally second.
-//!
-//! Every column is a [`wheel`] slice of the same rect, so a screen that changes size only
-//! changes the rect the dialog hands in.
+//! Two or three wheel columns: hour, minute, and optionally second. Every column is a [`wheel`]
+//! slice of the same rect, so a screen that changes size only changes the rect the dialog hands in.
 
 use iot_core::ui::{Canvas, Rect};
 

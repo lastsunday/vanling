@@ -438,10 +438,9 @@ impl Board<'static> {
             .with_dout(GPIO45)
             .build();
         let rx = i2s.i2s_rx.with_din(GPIO12).build();
-        // One cell both audio paths reach: the speaker fills it and the microphone reads it.
-        // Made here because this is the only place both drivers are visible — see
-        // `virtual_components::reference` for why it has to be shared rather than owned by
-        // either.
+        // One cell both audio paths reach: the speaker fills it and the microphone reads it. Made
+        // here because this is the only place both drivers are visible — see
+        // `virtual_components::reference` for why it has to be shared.
         let reference = reference::share::<{ playback::REFERENCE_SAMPLES }>();
         let transfer = rx
             .read(capture::stream())

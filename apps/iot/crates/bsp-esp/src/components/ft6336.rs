@@ -13,12 +13,9 @@ pub const LANDSCAPE_MAP: TouchMap = TouchMap {
     mirror_y: true,
 };
 
-// Raw `GESTURE_ID` register of the FT5x06 family, read verbatim for the
-// overlay so the chip's built-in slide engine and the software classifier stay
-// comparable. Never used for classification. The reported codes are `0x10` up /
-// `0x14` left / `0x18` down / `0x1C` right [据称] — the register only carries the
-// code, the tests pin that it passes through unmodified and never check the
-// directions themselves.
+// Raw `GESTURE_ID` register of the FT5x06 family, read verbatim for the overlay so the chip's slide
+// engine and the software classifier stay comparable; never used for classification. Codes are
+// `0x10` up / `0x14` left / `0x18` down / `0x1C` right [据称] — the tests only pin the pass-through.
 const REG_GESTURE_ID: u8 = 0x01;
 const REG_TD_STATUS: u8 = 0x02;
 const POINT_BYTES: usize = 6;

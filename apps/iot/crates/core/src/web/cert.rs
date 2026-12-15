@@ -1,8 +1,6 @@
-//! The device's own certificate authority: a CA made once and kept, a leaf made for the
-//! address the link has now, and the X.509 DER both need.
-//!
-//! There is no clock and no openssl on the part. Validity is fixed, ECDSA nonces are
-//! deterministic (RFC 6979), and a stored scalar therefore always describes the same CA.
+//! The device's own certificate authority: a CA made once and kept, a leaf made for the address the
+//! link has now, and the X.509 DER both need. There is no clock and no openssl on the part: validity is
+//! fixed and ECDSA nonces are deterministic (RFC 6979), so a stored scalar always describes the same CA.
 
 use alloc::vec::Vec;
 

@@ -1,7 +1,6 @@
-//! One vertical wheel: arbitrary labels, drag, momentum, snap, optional wrap.
-//!
-//! Every geometry comes from the rect the parent hands in; drawing and hit testing share
-//! [`Metrics`], so the row a finger lands on is the row drawn under it.
+//! One vertical wheel: arbitrary labels, drag, momentum, snap, optional wrap. Every geometry comes
+//! from the rect the parent hands in; drawing and hit testing share [`Metrics`], so the row a
+//! finger lands on is the row drawn under it.
 
 use core::hash::Hash;
 

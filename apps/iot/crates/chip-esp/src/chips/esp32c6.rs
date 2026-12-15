@@ -26,13 +26,9 @@ impl SpeedTable for Speeds {
     }
 }
 
-/// Accepts the request and does not move the clock: esp-hal offers no runtime
-/// clock change on this part.
-///
-/// [`esp_hal::clock::CpuClock`] here is `_80MHz` and `_160MHz`, so [`Speed::Fast`] and
-/// [`Speed::Normal`] are the same clock and [`Speed::Slow`] is the only other one.
-/// Every arm answers `Normal` — the clock stays where [`chip_init`] left it, and
-/// the caller is told which of the two it would have had.
+/// Accepts the request and does not move the clock: esp-hal offers no runtime clock change on this
+/// part, so [`Speed::Fast`] and [`Speed::Normal`] are the same 160 MHz and [`Speed::Slow`] is the
+/// only other one. Every arm answers `Normal` — the caller is told which of the two it would have had.
 pub fn set_speed(_speed: Speed) -> Speed {
     Speed::Normal
 }

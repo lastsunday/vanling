@@ -1,5 +1,4 @@
 //! The HTTP record: the gateway row, the candidates, their results, and the run in the air.
-//!
 //! Requests are keyed by row and carried by a fixed set of lanes, so a check-all goes out
 //! [`HTTP_LANES`] at a time rather than one after another.
 

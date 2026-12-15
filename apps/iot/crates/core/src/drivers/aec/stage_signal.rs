@@ -1,9 +1,6 @@
-//! The room the pairing tests share: broadband, with a dominant direct reflection.
-//!
-//! A near-periodic reference gives an adaptive filter more than one correct answer, and a path
-//! with equal taps gives the delay search no peak — adding a dominant reflection took a
-//! generated room from 0.4 dB to 61 dB. Only the room is local; [`super::signal`] owns the
-//! source and the sum of squares.
+//! The room the pairing tests share: broadband, with a dominant direct reflection. A near-periodic
+//! reference gives an adaptive filter more than one correct answer, and a flat path gives the delay
+//! search no peak — a dominant reflection took a generated room from 0.4 dB to 61 dB.
 use alloc::vec::Vec;
 
 /// The echo path, in ppm per tap: a dominant direct reflection then a decaying tail, which

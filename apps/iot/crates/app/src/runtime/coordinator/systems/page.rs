@@ -8,10 +8,8 @@ use crate::state::DeviceManager;
 /// because that is a jump rather than the flight the finger started.
 const MAX_PAGE_STEP_MS: u32 = STEP_MS * 5;
 
-/// Drives page physics on wall time, not on a fixed step per loop pass.
-///
-/// A pass that spent 52 ms rasterizing would otherwise advance a glide by 20 ms, so a
-/// scroll ran at a third of its speed on exactly the pages that could least afford it.
+/// Drives page physics on wall time, not on a fixed step per loop pass: a pass that spent 52 ms
+/// rasterizing would otherwise advance a glide by 20 ms, so a scroll ran at a third of its speed.
 pub(crate) struct PageSystem {
     last_ms: Option<u32>,
 }

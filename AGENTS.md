@@ -6,6 +6,18 @@
 2. 首选已有的 crate/packages，不引入新依赖
 3. 所有修改必须通过对应目标的检查：server/UI `cargo check` + `moon run server-ui:typecheck`；IoT `moon run iot:check-s3` + `moon run iot:check-c6` + `moon run iot:check-host`
 
+## 证据纪律
+
+坏读数比没有读数贵：它会变成前提，后面的方案全建在上面。
+
+- **仪器与语境**：先说清这条命令覆盖哪条路径，一次只放一个变量。设备吞吐必须同时报窗口大小、TLS 开关、并发任务、RTT 分布；缺一项只能写 `[据称]`，换了 TLS、时钟或页面的两组数不是对比。
+- **时效**：引用 records 前看构建指纹与日期，过期先重测；`[实测]` 不随代码保鲜。
+- **量级服从硬界**：与物理或架构界差一个量级（PHY 72 Mbps 读成 1.3 Mbps、240 MHz 上 P-256 签名读成 1.4 s）先怀疑仪器，不写结论。
+- **独立仪器**：设备对主机参考（`iperf3`/`ping`），实现对第二个实现（`opus1` 对 `opus-pure`）。可重复 ≠ 有效。
+- **机制优先**：代码里读得出的结构缺陷直接修，量级只用来排优先级、定参数；被推翻两次就停下解释，去查上游 issue / release notes / 默认值（静默丢帧常只写在那里，如 esp-hal #6698）。
+
+判据：每个设计决策要能指出它引用的数字过了上面哪几条；过不了就先测。
+
 ## 关键命令
 
 | 用途      | 命令                                                                                              |
@@ -35,13 +47,10 @@ Edition 2024 / Mantine v9 / zod v4 / `@vitejs/plugin-react-oxc` / sherpa-onnx / 
 
 ## 工作方式
 
-- **验证覆盖改动**: 投入与改动成比例——用前先确认命令真的编译/检查了改动的模块，查证规模随交付物走，不随主题走。IoT 单组件 feature 的 `cargo build -p iot-bsp-esp --features gc2145` 编不到 `virtual_components`、`lckfb_szpi_esp32s3`；S3 目标以 `moon run iot:check-s3` 为准（**只 type-check、不链接**：静态量撞主栈断言只有 `moon run iot:build-s3`/`iot:image` 看得见）。构建期取值（`IOT_BOOT_PAGE`、`IOT_DEMAND`）与文档复现命令不在任何 check 覆盖内——`option_env!` 漏改只会静默退回默认值，`parse_override` 认不出的项只丢自己那项而构建照过——改完 grep 调用方、验 `strings` 里的字面量，并钉一条测试；**只有被验证的是像素或驱动时才请人上手，其余一律写测试**——把验证甩回手指同时丢掉可重复性与证据。IoT 的静态预算同样是硬墙（`_stack_start_cpu0 − _stack_end_cpu0 − ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM`，2026-11-27 余 37,048 B）：量它认 `_stack_end`（`nm`）不认符号和，`async fn` 按值携带的大值（凭据库、扫描历史、整段 future）都算进那一个任务的 `POOL`，**装箱一次**即可 —— 细节见 `docs/content/records/iot/wifi.md`
-- **反复推翻去查证**: 同一结论被数据推翻两次以上就去查文档、依赖源码或寄存器手册，不要继续推理；**调两轮仍没定位，先查上游 issue / release notes / 默认值**——静默丢帧与失效的默认值都写在上游文档里（esp-hal #6698），照代码猜只会越加诊断层；**抄来的机制先问「这块板子能不能兑现」**——本板 IMU 无 FIFO，「晚点报」只能换成「少采样」，于是任何按 class 换算延迟的查表层恒等于直接写节奏，却多一层间接和一处仲裁错向（`max` 让最不急的赢，页面说了不算）。这类层默认惰性、只在测试里出现过，就是该删的信号；**但「产品当前没调用」不是删 API 的理由**——字段、方法、枚举变体按「是否常规能力 + 未来是否需要」判，盒模型的 min/max、flex 的 shrink、命中测试的 tag、文本装饰、单位都算常规，调用计数只说明还没走到；预算紧时压「每节点各存一份」的副本（打包、驻留），不砍能力
-- **汇报附证据**: 报结论时附实际执行的命令与结果；没跑过的检查不写成通过，本轮交付内跳过的步骤写明阻碍，不把没做的事写成「建议」。**未测清单不进汇报**——状态归 `docs/content/records/`，报告末尾不再清点「仍未实测/未做」：那等于把活派回给人类。只有当场阻塞、或需要人决定/动手（含只能手指验的像素与手感）才提，一次说完并附默认项
-- **宿主工具分两处**: `apps/devtool`（`moon run devtool:tool -- …`）放通用命令——`wait`（http/tcp/file/cmd）、`run`（超时杀进程组）、`tail`、`replace`、`docs translation`；IoT 专属（抓串口/复位、烧录、查 ELF、font/midi/pinyin/media）留在 `apps/iot/crates/tool`（`moon run iot:tool -- …`）。**抓日志先想 `iot-tool log`**（`--until` 见到即收、`--idle` 静默即收、`--grep` 只留匹配行、`--out` 仍留全量），**读文件尾巴先想 `devtool tail`**（同一组停表条件，`--until` 连文件既有内容一起扫），**等端口/HTTP/文件先想 `devtool wait`**，不要 `sleep` + `tail`/`curl` 轮询。临时 python/shell 不提交、也不留在仓库，一次性分析只在会话里跑、结论进 `docs/content/records/`。两个 crate 只编排已有命令（espflash / nm / git / curl），加依赖先问
-- **只问阻塞问题**: 请求、规则或证据已解决的直接做；只有阻塞且代价高的选择才问，一次问完并附默认选项
-- **写完更新本文件**: 同一错误**复发**时才补（第一次踩坑只记在 `docs/content/records/`）。补之前先看能否改写已有条目或删掉过时条目——净行数不增。不要只在对话里说「下次注意」
-- **批量改先备份**: 改文件前先备份，每次替换带断言，改完立刻编译
+- **验证与汇报**: 先确认命令真的检查了改动的模块（S3 以 `check-s3` 为准）；静态量与构建期取值不在任何 check 内，见 `roadmap/cheatsheet.md#blind-spots`。报结论附实际执行的命令与结果，没跑过的不写成通过，未测项归 `docs/content/records/`。
+- **宿主工具两处**: 通用命令在 `apps/devtool`，IoT 专属在 `apps/iot/crates/tool`——抓日志 `iot-tool log`、读尾 `devtool tail`、等端口/HTTP/文件 `devtool wait`；不写 `sleep` 轮询，临时脚本不留在仓库。
+- **只问阻塞问题**: 规则或证据已解决的直接做；只有阻塞且代价高的选择才问，一次问完并附默认项。
+- **写完更新本文件**: 同一错误**复发**时才补，补前删掉过时条目，净行数不增；批量改先备份、每次替换带断言、改完立刻编译。
 
 ## 边界
 
@@ -49,18 +58,13 @@ Edition 2024 / Mantine v9 / zod v4 / `@vitejs/plugin-react-oxc` / sherpa-onnx / 
 
 - **路由**: `create_routes(state)` → `OpenApiRouter`，经 `create_router` 的 `setup_*` 注册；禁止直接挂载主路由
 - **AI 模块**: `XxxManager::init(config).await` 初始化 → `global().default()` 取用；禁止 `new()` 直接实例化
-- **日志**: tracing 必带 `component` + `event`，格式 `tracing::info!(component = "x", event = "y", key = %v, "msg")`；行格式 `[<组件> msg] component=x event=y [session_id=…]`、组件名大写；console→`FmtSpan::NONE`、file→`FmtSpan::CLOSE`；禁 `#[instrument]`/`println!()`
+- **日志**: tracing 必带 `component` + `event`，格式 `tracing::info!(component = "x", event = "y", key = %v, "msg")`；行格式 `[<组件> msg] component=x event=y [session_id=…]`；console→`FmtSpan::NONE`、file→`FmtSpan::CLOSE`；禁 `#[instrument]`/`println!()`
 - **测试**: `apps/server/api/tests/` 按功能分类；每次修改增/改对应测试
-- **注释默认不写**: 判据是 reviewer 会不会在此提问；不会就不写——不复述名字/类型/值/文件名，不写「在哪被用到」与逐步注释。`//!` ≤3 行、`///` 一句话、`//` 单行且只写 Why 与当前硬约束；超 3 行的论证先搬 `docs/content/records/` 再留指路，hazard 与实测锚点不可删。密度、行数、比例都不是目标，也没有阈值
-- **安全与证据不可删**: `# Safety`、`// SAFETY:`、hazard 与已知限制任何清理都不得删除，只可收紧措辞。注释中的断言须有测试或实测支撑，否则标「据称」并注明未复现；不写历史叙事（曾经做错、对比旧实现），此类内容归 `docs/content/records/`（带 `<!-- doc-audience: ai -->`）
-- **下载器**: `--data-dir ../../data`，从 `apps/server/` 执行
-- **重命名**: 确认旧名无残留后再收工
-- **IoT 分层**: `iot-core → iot-chip-esp → iot-bsp-esp → iot-app`；接线只在 bsp 板模块（`Board::new` 固定引脚、业务零引脚号）；板层用板名、应用层用产品名 `vanling`；状态一域一文件（`state/mod.rs` 只做 barrel，领域文件禁 `use super::*`，测试除外），意图按域分组、域内穷尽 `apply`。新增板/多芯片流程见 `iot/architecture.md`
-- **IoT 服务**: `services/` 只有 Page（`impl LocalPage`：版式、组件、手势翻译）与 Service（`impl Service`：业务），两者互不调用，跨页只走 `BusinessIntent`；跨页输入骨架不许建在这一层（手势顺序在 `shared/gesture.rs` 的 `GestureLayers`），分派只写 `services/mod.rs`；`apply` 不碰版式，盒子在 `remeasure` 里量
-- **IoT 组合**: 组合点 = bin 板清单（能力 move 注入，缺能力即编译错）；产品档 = feature 别名；渲染层运行时可插拔（`RenderController` + renderer 注册表）。详见 architecture.md
-- **IoT 日志**: 只用 `log` façade，输出通道由家族 `iot-chip-esp` 初始化（esp 为 `esp_println::logger`）；业务代码禁止 `println!` / `esp_println::println!`
-- **IoT 软 feature**: 一个 feature = 一个模块（`mod` 处门控一次、off 即文件不存在）；消费者文件禁 `#[cfg(feature=...)]`（能力经 trait 注入）；新增须每子集独立编译过测；判据与六规则见 `iot/features.md`
-- **IoT 产物**: `moon run iot:image` 生成的 ELF + merged.bin 与 CI 同名同版本；s3 的 Xtensa 构建在 espup 工具链缺失时用同版本镜像（`moon run iot:xtensa-image` 建一次）。详见 `iot/flashing.md`
+- **注释与证据**: 判据是 reviewer 会不会在此提问；不复述名字/类型/值/文件名。`//!` ≤3 行、`///` 一句话、`//` 只写 Why 与当前硬约束，超 3 行的论证搬 `records/`。`# Safety`、`// SAFETY:`、hazard 与已知限制只可收紧、不可删除；不写历史叙事。
+- **IoT 分层与服务**: `iot-core → iot-chip-esp → iot-bsp-esp → iot-app`，接线只在 bsp 板模块（`Board::new` 固定引脚、业务零引脚号）；`services/` 只有 Page 与 Service，跨页只走 `BusinessIntent`。见 `iot/architecture.md`
+- **IoT 组合与 feature**: 组合点 = bin 板清单（能力 move 注入，缺能力即编译错）；一个软 feature = 一个模块，消费者禁 `#[cfg(feature=...)]`，能力经 trait 注入。见 `iot/features.md`
+- **IoT 日志与产物**: 只用 `log` façade，通道由 `iot-chip-esp` 初始化（业务代码禁 `println!`）；`iot:image` 的 ELF + merged.bin 与 CI 同名同版本。见 `iot/flashing.md`
+- **API 删除与重命名**: 删除按「是否常规能力 + 未来是否需要」判，调用计数只说明还没走到；下载器加 `--data-dir ../../data` 并从 `apps/server/` 执行，重命名确认旧名无残留再收工
 
 ### ⚠️ Ask First
 
@@ -81,13 +85,7 @@ Edition 2024 / Mantine v9 / zod v4 / `@vitejs/plugin-react-oxc` / sherpa-onnx / 
 
 ## 硬件
 
-台架上一直接着两块板，**不要假设没有硬件**。`lckfb-szpi-esp32s3`（S3）是产品靶，`esp32c6-devkitc-1`（C6）只有 WS2812 和 Boot 键、产品路径在它上面不存在，两者不可互相代替。**端口名每次插拔都会变，两块都插着时烧录必须带 `IOT_PORT=`**，否则 `espflash` 自己挑一个、可能挑到 C6：
-
-```sh
-IOT_PORT=/dev/cu.usbmodem1422301 moon run iot:flash-s3
-```
-
-认板、定位、实测事实与抓串口见 `docs/content/development/iot/flashing.md`；结论与复现见 `docs/content/records/iot/`。
+台架上一直接着两块板，**不要假设没有硬件**：`lckfb-szpi-esp32s3` 是产品靶，`esp32c6-devkitc-1` 只有 WS2812 和 Boot 键、产品路径在它上面不存在，两者不可互相代替。**端口名每次插拔都会变，两块都插着时烧录必须带 `IOT_PORT=`**（`IOT_PORT=/dev/cu.usbmodem1422301 moon run iot:flash-s3`），否则 `espflash` 自己挑一个、可能挑到 C6。认板、定位与抓串口见 `docs/content/development/iot/flashing.md`。
 
 ## 环境
 

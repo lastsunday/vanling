@@ -132,9 +132,8 @@ fn draw_keyboard(canvas: &mut Canvas<'_>, entry: Entry, revealed: bool) {
         };
         let Key::Char(face) = key else {
             // The two controls whose state the page has to show say it on themselves: the shift
-            // because a latch that showed up nowhere but in the letters would be a capital the
-            // user has to guess at, and the reveal because a key that both shows and hides a
-            // passphrase has to say which it would do.
+            // because a latch shown only in the letters is a capital the user has to guess at,
+            // and the reveal because a key that both shows and hides must say which it would do.
             let mark = if key == Key::Shift && shift {
                 Mark::Face
             } else {

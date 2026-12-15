@@ -18,10 +18,9 @@ pub use recognizer::{
 
 pub const MOTION_SCAN_MS: u64 = 20;
 
-// A quiet device must still refresh the readout, but a moving one need not
-// publish every intermediate frame. Emitting only past these deltas keeps a
-// 50 Hz stream from saturating the intent bus while the recognizer below still
-// sees every poll.
+// A quiet device must still refresh the readout, but a moving one need not publish every intermediate
+// frame: emitting only past these deltas keeps a 50 Hz stream from saturating the intent bus while the
+// recognizer below still sees every poll.
 const EMIT_DELTA_MG: i32 = 20;
 const EMIT_DELTA_DPS_X10: i32 = 50;
 
@@ -166,11 +165,9 @@ impl MotionReading {
 pub trait MotionSource {
     fn sample(&mut self, now_ms: u64) -> Result<Option<MotionReading>, MotionError>;
 
-    // Leaves the part in `wanted` and answers what it is now in, or the configuration it
-    // cannot enter. No delay: waiting out a reset is the driver's business, so a driver that
-    // cannot wait answers `Err` rather than silently skipping the switch. A switch that has to
-    // reset loses whatever was in flight and any accumulated baseline; already being in
-    // `wanted` is success, not work.
+    // Leaves the part in `wanted` and answers what it is now in, or the configuration it cannot enter.
+    // No delay: waiting out a reset is the driver's business, so a driver that cannot wait answers
+    // `Err` rather than silently skipping the switch. Already being in `wanted` is success, not work.
     fn configure_for(
         &mut self,
         wanted: Option<MotionConfig>,

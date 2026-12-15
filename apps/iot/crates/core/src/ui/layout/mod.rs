@@ -212,10 +212,9 @@ impl Tree {
             })
     }
 
-    /// Keeps what one scroll box reported, named or not. A box measured twice in one layout —
-    /// loose by its parent, then at its allotted size — is recorded by its placement, so the
-    /// slot is found by node rather than appended. A hit test needs the unnamed boxes too: they
-    /// clip their content all the same.
+    /// Keeps what one scroll box reported, named or not. A box measured twice in one layout is recorded
+    /// by its placement, so the slot is found by node rather than appended. A hit test needs the unnamed
+    /// boxes too: they clip their content all the same.
     fn record_scroll(&mut self, id: NodeId, area: ScrollId, content: Subpx, viewport: Subpx) {
         let node = self.nodes[usize::from(id.0)];
         let slot = ScrollSlot {
@@ -397,12 +396,9 @@ impl Tree {
                         max_h: INFINITY,
                     }
                 };
-                // A child with an explicit basis discards whatever its natural main size would
-                // have been, so measuring it here is a full text pass thrown away — and a scroll
-                // box with `basis(0)` would be measured at the unbounded width the loose
-                // constraints hand it. The placement pass below measures it once, at the size it
-                // was actually given. A wrapping flex still needs every natural size to break
-                // its runs.
+                // A child with an explicit basis discards its natural main size, so measuring it here is a
+                // full text pass thrown away — and a scroll box with `basis(0)` would be measured at the
+                // unbounded width the loose constraints hand it. The placement pass measures it once.
                 let explicit = if wraps {
                     None
                 } else {

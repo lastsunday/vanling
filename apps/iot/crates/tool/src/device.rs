@@ -1,8 +1,6 @@
-//! The boards on the bench: which serial port, and the espflash commands that use it.
-//!
-//! Every device command funnels through one port decision: `--port`, then `$IOT_PORT`, then
-//! the only port espflash can see. Two attached boards are an error rather than a guess —
-//! flashing the S3 image at the C6 (or the reverse) is the failure this exists to prevent.
+//! The boards on the bench: which serial port, and the espflash commands that use it. Every command
+//! funnels through one decision — `--port`, then `$IOT_PORT`, then the only port visible. Two attached
+//! boards are an error rather than a guess: flashing the S3 image at the C6 is what this prevents.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -168,10 +166,9 @@ pub fn monitor_args(log: &Log, port: &str) -> Vec<String> {
     ]
 }
 
-/// The passive reader `--no-reset` uses. espflash's monitor loads its stub even with
-/// `--no-reset`, and that stub stops the application: the console goes silent *and* the network
-/// stops answering (`@/records/iot/logging.md`). Opening the callout device reads the same
-/// bytes without touching the chip.
+/// The passive reader `--no-reset` uses. espflash's monitor loads its stub even with `--no-reset`, and
+/// that stub stops the application: the console goes silent *and* the network stops answering
+/// (`@/records/iot/logging.md`). Opening the callout device reads the bytes without touching the chip.
 pub fn plain_args(port: &str) -> Vec<String> {
     vec![port.to_string()]
 }

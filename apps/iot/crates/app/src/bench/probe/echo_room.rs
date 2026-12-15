@@ -22,10 +22,9 @@ const SWEEP_TO_HZ: u32 = 6_000;
 /// 630 whole cycles of the band, so consecutive sweeps join without a step.
 const SWEEP_MS: u32 = 200;
 
-// Off measures the microphone's floor and nothing else — `[实测]` a muted-speaker run sat at
-// `delay None` throughout, indistinguishable from a board with no echo path. Alternating keeps
-// that floor beside the audible level, so "weak path" and "the speaker disturbs the mic" stay
-// separable. Off is the deliberate run.
+// Off measures the microphone's floor alone: `[实测]` a muted-speaker run sat at `delay None`
+// throughout, so alternating keeps that floor beside the audible level and "weak path" stays
+// separable from "the speaker disturbs the mic". Off is the deliberate run.
 const A_B_RUN: bool = true;
 
 const PATH_RUN: bool = false;

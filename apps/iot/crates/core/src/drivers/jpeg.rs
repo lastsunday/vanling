@@ -1,7 +1,6 @@
-//! Baseline colour JPEG for the camera lane: three components, the standard luminance and
-//! chrominance Huffman tables, and an integer DCT, so the encoder needs no dependency and no
-//! floating point. Chroma is sampled 2:1 horizontally (4:2:2): the browser gets colour without
-//! a third full-size plane's bytes.
+//! Baseline colour JPEG for the camera lane: three components, the standard Huffman tables and an
+//! integer DCT, so the encoder needs no dependency and no floating point. Chroma is sampled 2:1
+//! horizontally (4:2:2): colour without a third full-size plane's bytes.
 
 /// The order a block's coefficients travel in: natural index per zigzag position.
 const ZIGZAG: [usize; 64] = [

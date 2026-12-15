@@ -1,11 +1,6 @@
-//! The liveness watchdog: the one reset a hung executor cannot suppress.
-//!
-//! esp-hal's `init` disables the RWDT, so this arms it: a boot-sized timeout before board
-//! bring-up, then the product timeout once the coordinator can feed it. The feeder is a task
-//! on that executor, so anything that stops yielding also stops feeding.
-//!
-//! `ResetCore`, not `ResetSystem`: the RTC domain holds [`crate::boot`]'s crash count, and
-//! both this and the panic path must leave it intact for safe mode.
+//! The liveness watchdog: the one reset a hung executor cannot suppress. esp-hal's `init` disables
+//! the RWDT, so this arms it; the feeder is a task on that executor, so anything that stops yielding
+//! also stops feeding. `ResetCore`, not `ResetSystem`: the RTC domain holds [`crate::boot`]'s count.
 
 use core::cell::RefCell;
 
@@ -35,10 +30,9 @@ const _: () = assert!(
 
 static WATCHDOG: Mutex<RefCell<Option<Rwdt>>> = Mutex::new(RefCell::new(None));
 
-/// Arms the RWDT before board bring-up, with a timeout sized for the whole boot.
-///
-/// Call once after `esp_hal::init` (which disables the watchdog) and before any driver that
-/// can block for its own timeout. No task feeds it yet; the timeout is the budget.
+/// Arms the RWDT before board bring-up, with a timeout sized for the whole boot. Call once after
+/// `esp_hal::init` (which disables it) and before any driver that can block for its own timeout; no
+/// task feeds it yet, so the timeout is the budget.
 pub fn arm_boot_watchdog() {
     let mut rwdt = take_rwdt();
     configure(&mut rwdt, BOOT_TIMEOUT_MS);

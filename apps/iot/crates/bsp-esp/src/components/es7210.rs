@@ -81,14 +81,9 @@ const GAIN_FIELD: u8 = 0x0F;
 const GAIN_30DB: u8 = 0x0A;
 const MIC_POWER: u8 = 0x08;
 
-/// How far this microphone's full scale sits above 0 dB SPL: 0 dBFS is 102 dB SPL.
-///
-/// ES7210: full scale is AVDD/3.3 Vrms, so 1.0 Vrms at `ANALOG_POWER_RUN`, not the 2 Vrms
-/// headroom suggests. ZTS6216: −38 dBV/Pa through `GAIN_30DB` is 397.8 mV/Pa at the converter,
-/// so full scale is 2.51 Pa, or 101.98 dB against 20 µPa.
-///
-/// Anchored against speech at 30 cm on 2026-09-28: a 66 dB SPL floor, peaks to 80. To
-/// re-anchor, set `CAL_SPL_LOG` in the capture driver and speak at the same distance.
+/// How far this microphone's full scale sits above 0 dB SPL: 0 dBFS is 102 dB SPL (ES7210 full
+/// scale AVDD/3.3 Vrms at `ANALOG_POWER_RUN`; ZTS6216 through `GAIN_30DB` is 397.8 mV/Pa, so 2.51
+/// Pa). Anchored against speech at 30 cm on 2026-09-28; re-anchor with `CAL_SPL_LOG`.
 pub const SPL_OFFSET_DECIBELS: i16 = 102;
 
 const SDP_FRAME_MASK: u8 = 0x03;
@@ -381,12 +376,9 @@ mod tests {
 
     #[test]
     fn the_serial_port_ends_up_in_standard_i2s_at_16_bits() {
-        // **Standard framing, and this is the one thing standing between this
-        // board and a hardware echo reference.** MIC3 is a TDM slot, so reading
-        // it needs TDM — but flipping `REG_SDP_INTERFACE2`'s TDM bit on its own
-        // stops the part driving the data line, and the capture goes silent.
-        // `[实测]` The reference therefore stays dark until TDM can be enabled
-        // properly; see [`USE_MIC3_REFERENCE`].
+        // **Standard framing is the one thing standing between this board and a hardware echo
+        // reference.** MIC3 is a TDM slot, but flipping `REG_SDP_INTERFACE2`'s TDM bit alone stops
+        // the part driving the data line, so the reference stays dark; see [`USE_MIC3_REFERENCE`].
         let codec = settle();
         let sdp = codec.i2c.registers[REG_SDP_INTERFACE1 as usize];
         assert_eq!(sdp & SDP_FRAME_MASK, SDP_I2S, "standard I2S framing");

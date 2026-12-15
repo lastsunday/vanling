@@ -408,6 +408,7 @@ nm <elf> | grep -E '_stack_(start|end)_cpu0'
 | 链接期主栈断言失败 | `.bss` 增长；`check-s3` 不链接，无法发现 |
 | 探针可运行，产品却不识别已保存的网络 | 探针烧录任务不传 `--partition-table`，设备上是 espflash 的默认表；重烧产品镜像恢复 |
 | `server:test` 长时间停在下载 | 首次运行需下载模型资产（`test-download-resources`，`cache: false`） |
+| IoT 构建报 `… requires rustc 1.100.0`，而 `rustc --version` 更低 | 会话 shell 是旧 devshell；仓库钉在 `rust-toolchain.toml`，用 `nix develop -c moon run …` 重进或确认 `rustc --version` 与之一致 |
 
 ## 检查无法覆盖的内容 {#blind-spots}
 

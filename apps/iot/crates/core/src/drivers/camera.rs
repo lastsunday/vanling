@@ -89,12 +89,8 @@ impl CameraSnapshot {
 
 /// A surface a [`FrameSource`] can be bound to.
 pub trait CameraTarget {
-    /// Pulls one frame, if one has arrived. `period_ms` is the cadence the demand asked
-    /// for: a surface at or slower than the thumbnail period reports less often, and the
-    /// rate is the caller's policy rather than the screen's.
-    ///
-    /// The painter is the product's; the surface hands it the buffer and the reading and
-    /// names neither the page nor the snapshot type.
+    /// Pulls one frame, if one has arrived. `period_ms` is the cadence the demand asked for: a surface
+    /// at or slower than the thumbnail period reports less often, and the rate is the caller's policy.
     fn paint_camera(
         &mut self,
         now_ms: u64,

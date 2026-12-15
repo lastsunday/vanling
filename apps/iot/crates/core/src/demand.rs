@@ -149,10 +149,9 @@ impl DemandKey {
     pub const INTERACTION: Self = Self::of(DemandKind::Interaction);
 }
 
-/// A demand holds at most this many claims: the four devices plus the interaction path, and
-/// room for a second unit of any one of them. Fixed capacity keeps the record `Copy`, and it
-/// rides in the frame snapshot, which is rebuilt and compared every frame — a map here
-/// allocated on every proposal, every snapshot and every appearance.
+/// A demand holds at most this many claims: the four devices plus the interaction path, and room for a
+/// second unit of any one. Fixed capacity keeps the record `Copy` and lets it ride in the frame
+/// snapshot; a map here allocated on every proposal, every snapshot and every appearance.
 const CLAIM_CAPACITY: usize = 8;
 
 const EMPTY_CLAIM: (DemandKey, Claim) = (DemandKey::INTERACTION, Claim::off());
@@ -392,11 +391,8 @@ impl ClockGovernor {
         Self { asked: None }
     }
 
-    /// Puts `sink` at the speed this demand resolves to, and reports what it did.
-    ///
-    /// `None` when the answer has not moved: the switch itself is cheap every frame, but the
-    /// line announcing it is not. Returns what happened rather than logging it, leaving the
-    /// output channel to the layer that owns one.
+    /// Puts `sink` at the speed this demand resolves to, and reports what it did. `None` when the
+    /// answer has not moved: the switch itself is cheap every frame, but the line announcing it is not.
     pub fn apply<C: ClockSink>(
         &mut self,
         demand: &EffectiveDemand,

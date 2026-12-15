@@ -46,10 +46,9 @@ impl Network {
     }
 }
 
-/// The scan worker's published snapshot: the newest list, plus a counter that advances once
-/// per completed round even when the list did not change. The page asks `/rescan`, reads the
-/// counter from that answer, and polls until it moves — a list alone cannot say whether the
-/// round it asked for has run or is still the one from before.
+/// The scan worker's published snapshot: the newest list, plus a counter that advances once per
+/// completed round even when the list did not change. The page reads the counter from `/rescan`
+/// and polls until it moves — a list alone cannot say whether the round it asked for has run.
 pub struct Scan {
     list: Retained<ApList>,
     generation: AtomicU32,
@@ -80,9 +79,8 @@ impl Scan {
     }
 
     /// Re-marks the list the page is already showing against the store, without waiting for the
-    /// next scan round: a save the panel made is the page's own row, and a tap on it seconds
-    /// later must join with the copy the part now holds rather than ask for a passphrase again.
-    /// A list that is not up says nothing to re-mark.
+    /// next scan round: a tap seconds later must join with the copy the part now holds rather than
+    /// ask for a passphrase again. A list that is not up says nothing to re-mark.
     pub fn remark(&self, saved: Option<&SavedNetworks>) {
         let Some(mut list) = self.list.peek() else {
             return;
@@ -103,10 +101,9 @@ impl Scan {
     }
 }
 
-/// The panel's page, for the network worker, which cannot reach device state. A retained value
-/// the worker reads rather than a message it receives: the worker asks whether the list is on
-/// screen, and the end of the splash reaches it as a command like everything else the panel
-/// asks for.
+/// The panel's page, for the network worker, which cannot reach device state: a retained value it
+/// reads rather than a message it receives. The end of the splash reaches it as a command like
+/// everything else the panel asks for.
 pub struct PageWatch {
     pub(crate) page: AtomicU8,
     pub(crate) changed: Signal<CriticalSectionRawMutex, ()>,

@@ -9,13 +9,9 @@ mod esp32c6;
 #[cfg(feature = "esp32s3")]
 mod esp32s3;
 
-/// The general-purpose heap a product image starts with: the renderer registry, device state and
-/// driver buffers, while the frame buffer is the board's own static shared with the camera DMA.
-/// The S3's is PSRAM and the C6's internal DRAM (`@/records/iot/hardware-constraints.md`).
-///
-/// The S3 takes most of the 8 MiB window: the page server keeps a socket and a TLS record per
-/// connection, and 16 of them are the product's whole burst allowance. The last 2 MiB stay out
-/// of the heap for media buffers.
+/// The general-purpose heap a product image starts with: renderer registry, device state and driver
+/// buffers, while the frame buffer is the board's own static shared with the camera DMA. The S3's is
+/// PSRAM — most of the 8 MiB window, the last 2 MiB kept out for media — and the C6's internal DRAM.
 #[cfg(feature = "esp32s3")]
 pub const PRODUCT_HEAP_BYTES: usize = 6 * 1024 * 1024;
 #[cfg(feature = "esp32c6")]
@@ -47,10 +43,9 @@ pub enum HeapError {
     },
 }
 
-/// Give `allocator` this part's memory for `bytes` of a general-purpose heap.
-///
-/// Returns the reason instead of resetting, so safe mode can keep its serial console after a
-/// heap window this boot cannot use. The product path is [`init_heap`], which resets.
+/// Give `allocator` this part's memory for `bytes` of a general-purpose heap. Returns the reason
+/// instead of resetting, so safe mode can keep its serial console after a heap window this boot
+/// cannot use; the product path is [`init_heap`], which resets.
 pub fn try_init_heap(allocator: &Heap, bytes: usize) -> Result<(), HeapError> {
     let (window, source) = try_window()?;
     if bytes > window.len {
@@ -81,10 +76,9 @@ pub fn init_heap(allocator: &Heap, bytes: usize) {
     }
 }
 
-/// The window [`try_init_heap`] would hand out.
-///
-/// For a probe that has to touch this part's bulk memory — the S3's PSRAM — without taking the
-/// product's allocator over and changing everything else it measures.
+/// The window [`try_init_heap`] would hand out, for a probe that has to touch this part's bulk memory
+/// — the S3's PSRAM — without taking the product's allocator over and changing everything else it
+/// measures.
 pub fn heap_window() -> Option<(usize, usize)> {
     try_window()
         .ok()

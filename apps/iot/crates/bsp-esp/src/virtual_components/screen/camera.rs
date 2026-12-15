@@ -221,10 +221,9 @@ impl Screen {
         let wanted = media::wanted();
         let remote = wanted & media::WANT_REMOTE != 0;
         let readout = if wanted & media::WANT_VIDEO != 0 {
-            // A session streams to the browser: the sensor's clock is the lane's to open, and
-            // the glass keeps the page the user was on. Painting the feed here would spend
-            // the executor and the panel's wire on a picture nobody at the board is looking
-            // at (`@/records/iot/camera.md`).
+            // A session streams to the browser: the sensor's clock is the lane's to open, and the
+            // glass keeps the page the user was on. Painting here would spend the executor and the
+            // panel's wire on a picture nobody at the board is looking at (`@/records/iot/camera.md`).
             let readout = self.camera.capture(frame, width, height);
             // The DMA writes into this very buffer, so a capture that timed out may still
             // have touched rows: the page must refill the ground before it draws again.
@@ -270,9 +269,8 @@ impl Screen {
             damage: iot_core::drivers::surface::FrameDamage::FULL,
         });
         // Sampled here because the camera page reaches the panel through this path and nowhere
-        // else: without it the reading is `0 B` on this page for the whole run, which says
-        // nothing about the stack. `repaint` covers the light pages and the audio page samples
-        // its own working set through the surface's probe.
+        // else: without it the reading is `0 B` for the whole run, which says nothing about the
+        // stack. `repaint` covers the light pages and the audio page samples its own working set.
         note_stack_high_water();
         true
     }

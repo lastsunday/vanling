@@ -58,14 +58,9 @@ const _: () = assert!(
 
 const PUSH_FRAMES: usize = RING_BYTES / BYTES_PER_FRAME;
 
-/// The capture's wire format, with its clock shared from the transmit unit.
-///
-/// `Channels::MONO` keeps one active slot per frame and the transmit unit repeats it into the
-/// idle one, so a frame still spans two 16-bit slots on the wire while the DMA buffer moves a
-/// single sample. `[实测]` the ring drained 8,000 B/s of a 16,000 B/s lane while it was written
-/// two slots wide: the peripheral read the second slot as frames of their own, so every sample
-/// played twice — half speed, an octave down, and the ring overran every 105 ms once the tail
-/// it could not play was dropped (`@/records/iot/playback.md`).
+/// The capture's wire format, with its clock shared from the transmit unit: `Channels::MONO` keeps
+/// one slot per frame and the unit repeats it, so a frame spans two 16-bit slots. `[实测]` writing
+/// both played every sample twice — half speed, an octave down (`@/records/iot/playback.md`).
 pub fn shared_tdm_config() -> TdmConfig {
     TdmConfig::new_tdm_philips()
         .with_sample_rate(Rate::from_hz(SAMPLE_RATE_HZ))

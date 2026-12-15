@@ -1,9 +1,6 @@
-//! Capture-rate frames down to the canceller's 16 kHz.
-//!
-//! Two of every three frames are dropped, and which two is not free: the microphone and the
-//! reference are numbered by their own transfers, and pairing different frames of the two
-//! groups leaves a shift the correlation peak cannot sit on. [`Decimator::with_phase`] pins
-//! them to the same frame. The failure is silent, which is why this lives in `core`.
+//! Capture-rate frames down to the canceller's 16 kHz. Two of every three frames are dropped, and
+//! which two is not free: pairing different frames leaves a shift the correlation peak cannot sit on,
+//! so [`Decimator::with_phase`] pins them. The failure is silent, which is why this lives in `core`.
 use super::SAMPLE_RATE_HZ;
 use crate::drivers::aec::SAMPLE_RATE_HZ as CANCELLER_HZ;
 
@@ -158,12 +155,9 @@ mod tests {
 
     #[test]
     fn a_count_holds_at_every_point_in_the_cycle() {
-        // The drain is bounded by bytes rather than by frames, so a poll can ask
-        // for a window that starts anywhere in the group. Walk the whole cycle
-        // and check the prediction against what folding the same window
-        // actually keeps, from whatever state the decimator is in at that point
-        // — a check against a freshly reset decimator would only ever test
-        // phase 0.
+        // The drain is bounded by bytes rather than frames, so a poll can ask for a window that starts
+        // anywhere in the group. Walk the whole cycle and check the prediction against what folding
+        // the same window keeps, from whatever state the decimator is in.
         let total = 300usize;
         let mut walker = Decimator::new();
         for frame in 0..total {

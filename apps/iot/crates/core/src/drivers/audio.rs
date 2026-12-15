@@ -116,11 +116,9 @@ pub fn spl(dbfs: i16, offset_decibels: i16) -> i16 {
     dbfs + offset_decibels
 }
 
-/// How much of its height a bar may lose per column, as a shift: 1/16 is 0.561 dB per
-/// column, 56 dB/s at [`COLUMN_MS`]. A needle-slow release would leave every transient
-/// 30 dB above the floor for the whole sweep; 1/16 crosses [`SCOPE_FLOOR_DECIBELS`] in
-/// four-fifths of [`ENVELOPE_COLUMNS`]. Tied to the column rate, so a dropped frame costs
-/// a column of history.
+/// How much of its height a bar may lose per column, as a shift: 1/16 is 0.561 dB per column, 56 dB/s
+/// at [`COLUMN_MS`]. A needle-slow release would leave every transient 30 dB above the floor for the
+/// whole sweep; 1/16 crosses [`SCOPE_FLOOR_DECIBELS`] in four-fifths of [`ENVELOPE_COLUMNS`].
 pub const RELEASE_SHIFT: u32 = 4;
 
 /// The peak a bar is drawn at this column: its own, or the one before it after one step of

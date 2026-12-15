@@ -1,8 +1,6 @@
-//! The Espressif-family runtime layer: chip bring-up, logging, the RTOS entry point, the
-//! radio heap, and the per-part panic handler.
-//!
-//! The only layer that names a chip. Above it `iot-bsp-esp` wires boards and `iot-app`
-//! holds the product; below it there is nothing of ours.
+//! The Espressif-family runtime layer: chip bring-up, logging, the RTOS entry point, the radio heap,
+//! and the per-part panic handler. The only layer that names a chip: above it `iot-bsp-esp` wires
+//! boards and `iot-app` holds the product; below it there is nothing of ours.
 
 #![no_std]
 
@@ -30,10 +28,9 @@ pub fn reset() -> ! {
     esp_hal::system::software_reset()
 }
 
-/// Restarts after a fault: the next boot counts this one as a crashed boot.
-///
-/// Safe mode suppresses the reset. If that path panics, rebooting only re-enters safe mode and
-/// destroys the console evidence, so the boot parks where it can still be read.
+/// Restarts after a fault: the next boot counts this one as a crashed boot. Safe mode suppresses the
+/// reset — if that path panics, rebooting only re-enters safe mode and destroys the console evidence,
+/// so the boot parks where it can still be read.
 pub fn crashed_reset() -> ! {
     if boot::is_safe_mode() {
         boot::park_forever("a fault in safe mode");

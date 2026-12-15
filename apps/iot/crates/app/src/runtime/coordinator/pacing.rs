@@ -13,11 +13,9 @@ pub enum Wait {
     Park,
 }
 
-/// The loop's timing: the frame clock renderers read, and the deadline it sleeps to.
-///
-/// A pass advances frame time by one [`STEP_MS`] however long its work took. With something
-/// active the pacer is periodic at that step; with nothing to animate it parks, and the loop
-/// waits for an intent or a worker's wake instead.
+/// The loop's timing: the frame clock renderers read, and the deadline it sleeps to. A pass
+/// advances frame time by one [`STEP_MS`]; with nothing to animate the loop parks and waits for
+/// an intent or a worker's wake instead.
 pub struct FramePacer {
     frame_ms: u32,
     deadline: Instant,
@@ -35,15 +33,9 @@ impl FramePacer {
         self.frame_ms
     }
 
-    /// Ends the frame that just ran and answers when the next one is due.
-    ///
-    /// The deadline is always at least one step ahead of `now`. A deadline already behind it
-    /// returns `Ready` on its first poll, so awaiting it would not hand the executor to any
-    /// other task: a camera frame costs ~200 ms of work against a 20 ms step, and with the
-    /// page repainting the sockets, the audio ring and HTTP all waited for it — measured as a
-    /// 30 s HTTP stall on the page port (`@/records/iot/https-ws.md`). A late pass therefore
-    /// drops the steps it missed, and frame time moves to the wall clock with them so
-    /// animation does not run slow for the rest of the boot.
+    /// Ends the frame that just ran and answers when the next one is due. A deadline already
+    /// behind `now` would hand the executor nothing, so a late pass drops the steps it missed —
+    /// a camera frame costing ~200 ms once stalled HTTP for 30 s (`@/records/iot/https-ws.md`).
     pub fn end_frame(&mut self, active: bool, now: Instant) -> Wait {
         if !active {
             self.frame_ms = self.frame_ms.wrapping_add(STEP_MS);

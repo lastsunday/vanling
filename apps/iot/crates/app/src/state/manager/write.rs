@@ -11,12 +11,9 @@ use iot_core::drivers::input::clicks;
 use iot_core::drivers::network::{ApList, Ipv4};
 
 impl DeviceManager {
-    /// Route one intent all the way to the state it moves, and answer with what the model
-    /// cannot do itself.
-    ///
-    /// The two halves touch different fields: the write lands in `touch`/`motion`, which only
-    /// renderers and the frame snapshot read, while the binding reads the page, the lights and
-    /// the link. Their order is a reading order, not a dependency.
+    /// Route one intent all the way to the state it moves, and answer with what the model cannot do
+    /// itself. The two halves touch different fields — the write lands in `touch`/`motion`, the
+    /// binding reads page, lights and link — and their order is a reading order, not a dependency.
     pub fn apply_intent(
         &mut self,
         intent: Intent,

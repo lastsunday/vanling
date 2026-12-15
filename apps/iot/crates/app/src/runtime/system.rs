@@ -1,7 +1,6 @@
-//! The contract a coordinated system implements.
-//!
-//! A system owns one boundary: the worker handle it reads and writes, and the state that has
-//! to survive a frame. The loop hands it the shared manager and the clock.
+//! The contract a coordinated system implements: it owns one boundary — the worker handle it
+//! reads and writes, and the state that has to survive a frame. The loop hands it the shared
+//! manager and the clock.
 
 use core::any::TypeId;
 

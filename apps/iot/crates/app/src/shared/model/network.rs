@@ -23,11 +23,9 @@ pub struct NetworkState {
 }
 
 impl NetworkState {
-    /// The link's intents, matched here rather than in the manager: the group is this
-    /// domain's, so a new variant cannot be left unanswered without this file failing to
-    /// build. What the rest of the device must do about it comes back as [`Effects`].
-    /// `outage_announced` is the device's announcement bit, not this record's: the landing
-    /// writes it too, so it belongs to whoever holds the device state.
+    /// The link's intents, matched here rather than in the manager: a new variant cannot be left
+    /// unanswered without this file failing to build. `outage_announced` is the device's bit, not
+    /// this record's, so it comes in by reference; what the device must do returns as [`Effects`].
     pub(crate) fn apply(&mut self, intent: LinkIntent, outage_announced: &mut bool) -> Effects {
         match intent {
             LinkIntent::Status(status) => self.report(status, outage_announced),

@@ -18,10 +18,9 @@ pub mod components;
 
 pub mod hardware;
 
-// Abstract components assembled from real ones. Each carries its own gate below, so a board
-// wiring only the speaker still gets its transport. Every virtual component's feature has to
-// appear here: a component left out compiles under a sibling's board and under none of its own,
-// so `check-features` would never build it alone.
+// Abstract components assembled from real ones, each gated below so a board wiring only the speaker
+// still gets its transport. Every virtual component's feature has to appear here: left out, it
+// compiles under a sibling's board and under none of its own, so `check-features` never builds it.
 #[cfg(any(
     feature = "screen",
     feature = "audio",

@@ -1,10 +1,6 @@
-//! What this boot inherited and what it has proved: the crash record the reset handed over,
-//! and the readiness the running boot reports.
-//!
-//! The chip layer stores the record in a register the reset does not clear; this module decides
-//! what that word means. A boot crashed when the previous boot panicked or this reset was a
-//! watchdog; only a power cycle starts the count at zero. Resetting or reflashing over USB
-//! leaves the register as it was, so safe mode survives both.
+//! What this boot inherited and what it has proved: the crash record the reset handed over, and the
+//! readiness the running boot reports. This module decides what that word means — a boot crashed when
+//! the previous one panicked or this reset was a watchdog; only a power cycle resets the count.
 
 /// The mark that separates a record this product wrote from whatever a cold register holds.
 const MAGIC: u32 = 0x5642;
@@ -76,10 +72,9 @@ pub enum BootMode {
     Safe,
 }
 
-/// Fold this boot's reset into the record the previous boot left.
-///
-/// `crashed` is true when the previous boot ended in a panic or this reset was a watchdog.
-/// Anything else is a fresh start, so the count goes back to zero even if it had climbed.
+/// Fold this boot's reset into the record the previous boot left. `crashed` is true when the previous
+/// boot ended in a panic or this reset was a watchdog; anything else is a fresh start, so the count
+/// goes back to zero even if it had climbed.
 pub const fn record_boot(previous: ResetRecord, crashed: bool) -> (ResetRecord, BootMode) {
     let crashed_boots = if crashed {
         let raised = previous.crashed_boots.saturating_add(1);

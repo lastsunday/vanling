@@ -40,10 +40,9 @@ const STRONGEST_RETRIES: u8 = 3;
 // (`@/records/iot/wifi.md`).
 const LISTEN_INTERVAL: u16 = 1;
 
-// 16 dBm in the driver's 0.25 dBm units: 5 dBm lost every reply on this bench, and 20 dBm is
-// where `esp-radio`'s own notes report authentication failures. 8.5 dBm measured worse here
-// (335–903 ms average RTT against 20–280 ms at 16), so the `esphome` report that a lower
-// setting fixed an S3 does not carry over (`iot/wifi.md`).
+// 16 dBm in the driver's 0.25 dBm units: 5 dBm lost every reply on this bench, 20 dBm is where
+// `esp-radio`'s notes report authentication failures, and 8.5 dBm measured worse (335–903 ms RTT
+// against 20–280 ms), so the `esphome` report that a lower setting fixed an S3 does not carry over.
 const TX_POWER: i8 = 64;
 
 // **Do not drop this to the driver's 10–20 ms default**: a sweep then reports one or two APs,

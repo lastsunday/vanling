@@ -482,9 +482,8 @@ impl Tone {
     }
 
     // Integer end to end: this runs in the feed interrupt, where an FPU instruction raises
-    // `Cp0Disabled` and stops the board with no handler to survive it. Gains are shifted off
-    // before the envelope: `peak × 256` times a 16-bit envelope overflows `i32`, and dividing
-    // first lands a lone partial back on the oscillator.
+    // `Cp0Disabled` and stops the board with no handler. Gains are shifted off before the envelope:
+    // `peak × 256` times a 16-bit envelope overflows `i32`.
     fn next_sample(&mut self) -> i16 {
         let envelope = self.envelope();
         let mut sum = 0i32;
@@ -507,10 +506,9 @@ impl Tone {
     }
 }
 
-/// A linear chirp: the excitation a room is measured with. Its inverse is itself up to a
-/// scale, and the sweep rate — not the length — sets how far apart two reflections can be
-/// told apart. Both codecs slave one MCLK, so the sweep does not decorrelate. Phase lives in
-/// a [`u64`] because the step is far below one table entry per sample.
+/// A linear chirp: the excitation a room is measured with. Its inverse is itself up to a scale, and
+/// the sweep rate — not the length — sets how far apart two reflections can be told apart. Phase lives
+/// in a [`u64`] because the step is far below one table entry per sample.
 pub struct Chirp {
     phase: u64,
     step: u64,

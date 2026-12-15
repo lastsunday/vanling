@@ -114,11 +114,9 @@ impl Coeff {
     }
 }
 
-// The serial ports: bit 6 is the run bit, bits 3-2 the word width (0b11 = 16 bit, what the
-// host emits), bits 1-0 the frame (0b00 = standard I2S, Philips mode). A width left at its
-// power-on value is not to be trusted: a DAC told 24 bit treats each 16-bit host frame as a
-// different word and holds its output silent. Writes are masked because the DAC is the only
-// port this board runs, and a whole-byte write would carry the ADC's power-on bits into it.
+// The serial ports: bit 6 is the run bit, bits 3-2 the word width (0b11 = 16 bit), bits 1-0 the
+// frame (0b00 = standard I2S). A width left at its power-on value is not to be trusted: a DAC told
+// 24 bit treats each 16-bit host frame as a different word and holds its output silent.
 const SDP_RUN_MASK: u8 = 0x40;
 const SDP_WIDTH_MASK: u8 = 0x0C;
 const SDP_16_BIT: u8 = 0x0C;

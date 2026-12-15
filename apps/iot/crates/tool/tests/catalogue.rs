@@ -80,10 +80,9 @@ fn the_recipes_are_told_apart_on_several_dimensions_at_once() {
     );
 }
 
-// Every millisecond survives the trip out to ticks and back. A tick is 25/24
-// ms, so a value landing between the two rounding directions comes back a
-// millisecond short — and a recipe that disagrees with its own file by 1 ms is
-// one nobody can reason about.
+// Every millisecond survives the trip out to ticks and back. A tick is 25/24 ms, so a value landing
+// between the two rounding directions comes back a millisecond short — and a recipe that disagrees with
+// its own file by 1 ms is one nobody can reason about.
 #[test]
 fn every_duration_survives_the_trip_to_ticks_and_back() {
     const DIV: u32 = 480;
