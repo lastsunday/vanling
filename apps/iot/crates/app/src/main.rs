@@ -49,7 +49,7 @@ fn second_core_peak() -> Option<(usize, usize)> {
 }
 
 /// getrandom's custom backend: the chip's RNG, so no C entropy source is linked.
-#[cfg(all(feature = "tls", feature = "esp32s3"))]
+#[cfg(all(feature = "tls", any(feature = "esp32s3", feature = "esp32c6")))]
 #[unsafe(no_mangle)]
 unsafe extern "Rust" fn __getrandom_v03_custom(
     dest: *mut u8,
@@ -169,6 +169,7 @@ fn build_wiring(
                 chip: iot_chip_esp::CHIP_NAME,
                 key: key.expect("a taken station comes with a key"),
                 web: &RUNTIME.web,
+                media_wake: &RUNTIME.media_wake,
             },
         )),
         None => {

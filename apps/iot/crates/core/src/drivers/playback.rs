@@ -50,14 +50,12 @@ pub trait SampleSource: Send {
     fn done(&self) -> bool;
 }
 
-/// Widens mono frames into I2S bytes, repeating each sample in every slot so the codec sees
-/// the stereo it expects.
-pub fn interleave_mono(frames: &[i16], out: &mut [u8]) -> usize {
+/// Packs mono samples into an I2S buffer, one active slot per frame: the peripheral repeats
+/// that slot into the idle one on the wire.
+pub fn pack_mono(samples: &[i16], out: &mut [u8]) -> usize {
     let mut written = 0;
-    for (&frame, slots) in frames.iter().zip(out.as_chunks_mut::<BYTES_PER_FRAME>().0) {
-        for slot in slots.as_chunks_mut::<2>().0 {
-            slot.copy_from_slice(&frame.to_le_bytes());
-        }
+    for (&sample, frame) in samples.iter().zip(out.as_chunks_mut::<BYTES_PER_FRAME>().0) {
+        frame.copy_from_slice(&sample.to_le_bytes());
         written += BYTES_PER_FRAME;
     }
     written
@@ -629,10 +627,11 @@ pub const fn still_sounding(source_done: bool, arm_sounded: bool, arm_in_flight:
 /// How often a streaming ring is fed.
 pub const FEED_MS: u32 = 5;
 
-const WIRE_BYTES_PER_SEC: usize = BYTES_PER_FRAME * SAMPLE_RATE_HZ as usize;
+/// What the DMA takes out of a ring: one active slot per frame at the frame rate.
+const BUFFER_BYTES_PER_SEC: usize = BYTES_PER_FRAME * SAMPLE_RATE_HZ as usize;
 
 const fn ring_play_ms(ring_bytes: usize) -> u64 {
-    ring_bytes as u64 * 1_000 / WIRE_BYTES_PER_SEC as u64
+    ring_bytes as u64 * 1_000 / BUFFER_BYTES_PER_SEC as u64
 }
 
 /// Notices a transmit stream the DMA has genuinely run dry, by the clock rather than by the
@@ -848,7 +847,7 @@ impl Speaker for SilentOutput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::drivers::audio::SLOTS_PER_FRAME;
+    use crate::drivers::audio::{BYTES_PER_SAMPLE, SLOTS_PER_FRAME};
     use alloc::vec;
     use alloc::vec::Vec;
     use libm::sinf;
@@ -1308,27 +1307,25 @@ mod tests {
     const FRAMES: [i16; 4] = [i16::MIN, 0, i16::MAX, -1];
 
     #[test]
-    fn every_frame_reaches_both_slots_little_endian() {
+    fn every_sample_reaches_the_buffer_little_endian() {
         let frames = FRAMES;
         let mut bytes = [0_u8; BYTES_PER_FRAME * FRAMES.len()];
-        let written = interleave_mono(&frames, &mut bytes);
+        let written = pack_mono(&frames, &mut bytes);
         assert_eq!(written, bytes.len());
         for (index, &frame) in frames.iter().enumerate() {
             let frame_bytes = &bytes[index * BYTES_PER_FRAME..][..BYTES_PER_FRAME];
-            for slot in frame_bytes.as_chunks::<2>().0 {
-                assert_eq!(
-                    i16::from_le_bytes([slot[0], slot[1]]),
-                    frame,
-                    "a mono frame has to arrive whole in every slot"
-                );
-            }
+            assert_eq!(
+                i16::from_le_bytes([frame_bytes[0], frame_bytes[1]]),
+                frame,
+                "a mono sample has to arrive whole in its slot"
+            );
         }
     }
 
     #[test]
     fn a_buffer_that_cannot_hold_a_whole_frame_takes_nothing() {
         let mut bytes = [0xAA_u8; BYTES_PER_FRAME - 1];
-        assert_eq!(interleave_mono(&[1, 2, 3], &mut bytes), 0);
+        assert_eq!(pack_mono(&[1, 2, 3], &mut bytes), 0);
         assert!(
             bytes.iter().all(|&b| b == 0xAA),
             "half a frame on the wire is a click, so nothing is written"
@@ -1338,7 +1335,7 @@ mod tests {
     #[test]
     fn interleaving_stops_at_the_buffer_edge() {
         let mut bytes = [0_u8; BYTES_PER_FRAME * 2];
-        let written = interleave_mono(&[7, 8, 9], &mut bytes);
+        let written = pack_mono(&[7, 8, 9], &mut bytes);
         assert_eq!(written, BYTES_PER_FRAME * 2, "two frames of three");
         assert_eq!(i16::from_le_bytes([bytes[0], bytes[1]]), 7);
         assert_eq!(
@@ -1348,9 +1345,13 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_is_as_wide_as_the_capture_takes_it_to_be() {
-        assert_eq!(BYTES_PER_FRAME, 4);
-        assert_eq!(BYTES_PER_FRAME, SLOTS_PER_FRAME as usize * 2);
+    fn a_frame_is_one_active_slot_so_the_rate_is_the_frame_rate() {
+        assert_eq!(BYTES_PER_FRAME, 2);
+        assert_eq!(BYTES_PER_FRAME, usize::from(BYTES_PER_SAMPLE));
+        assert_eq!(
+            SLOTS_PER_FRAME, 2,
+            "the wire still carries both slots; the idle one is not in the buffer"
+        );
     }
 
     #[test]
@@ -1401,13 +1402,13 @@ mod tests {
         assert!(!still_sounding(true, true, false));
     }
 
-    const RING_BYTES: usize = 960 * 24;
+    const RING_BYTES: usize = 480 * 24;
 
     #[test]
     fn a_ring_of_runway_is_a_hundred_and_twenty_milliseconds() {
-        // 960 B is one feed of wire at 48 kHz two slots wide, and 24 of them is
-        // the ring. Everything the watchdog decides is "is the idle longer than
-        // this", so the number itself is the test.
+        // 480 B is one feed of the buffer at 48 kHz, one active slot per frame, and
+        // 24 of them is the ring. Everything the watchdog decides is "is the idle
+        // longer than this", so the number itself is the test.
         assert_eq!(ring_play_ms(RING_BYTES), 120);
         assert_eq!(
             ring_play_ms(RING_BYTES / 2),

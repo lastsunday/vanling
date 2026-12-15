@@ -6,7 +6,7 @@ use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SCRIPTS: &[&str] = &["esp32s3-main-stack.x"];
+const SCRIPTS: &[&str] = &["esp32s3-main-stack.x", "esp32c6-main-stack.x"];
 
 fn main() {
     println!("cargo:rerun-if-changed=linker");
@@ -19,7 +19,10 @@ fn main() {
 
     write_web_assets(env::var_os("IOT_WEB_REQUIRED").is_some());
 
-    if env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("xtensa") {
+    if !matches!(
+        env::var("CARGO_CFG_TARGET_ARCH").as_deref(),
+        Ok("xtensa" | "riscv32")
+    ) {
         return;
     }
 

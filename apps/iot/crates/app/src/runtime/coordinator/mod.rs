@@ -5,12 +5,12 @@ mod pacing;
 mod systems;
 
 use crate::state::DeviceManager;
-use embassy_futures::select::select4;
+use embassy_futures::select::select5;
 use embassy_time::{Instant, Timer};
 
 use crate::render::RenderSet;
 use crate::runtime::feature::input::IntentBus;
-use crate::runtime::workers::{CaptureWindow, Http, Scan};
+use crate::runtime::workers::{CaptureWindow, Http, MediaWake, Scan};
 use iot_core::boot::Readiness;
 
 use self::pacing::{FramePacer, Wait};
@@ -25,6 +25,7 @@ pub async fn run_loop(
     capture: &'static CaptureWindow,
     scan: &'static Scan,
     http: &'static Http,
+    media_wake: &'static MediaWake,
     readiness: &'static Readiness,
     mut renderers: RenderSet,
     manager: &mut DeviceManager,
@@ -52,13 +53,17 @@ pub async fn run_loop(
         match pacing.end_frame(active, Instant::now()) {
             Wait::Until(deadline) => Timer::at(deadline).await,
             Wait::Park => {
-                select4(
+                select5(
                     bus.ready_to_receive(),
                     capture.ready(),
                     scan.ready(),
                     http.ready(),
+                    media_wake.wait(),
                 )
                 .await;
+                // The wake may have been a media request that no appearance carried; every
+                // renderer gets one step to answer it.
+                renderers.wake();
                 pacing.reanchor(Instant::now());
             }
         }

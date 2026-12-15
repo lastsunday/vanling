@@ -3,8 +3,8 @@ title = "Playback Implementation Record"
 weight = 10
 sort_by = "weight"
 [extra]
-source_file_hash = "41ee2c4879f02017614567d44704a5ea0feab4de"
-translated_at = "2026-12-03T14:46:34Z"
+source_file_hash = "c70fc8b760d815d50de51bb8e6f22c485c4b36a5"
+translated_at = "2026-12-15T06:10:00Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -65,6 +65,12 @@ Three orderings that are counter-intuitive and easiest to get wrong:
 The watchdog's version of the same error costs more: `tx_idle` goes high the moment the FIFO is momentarily empty, which is the normal state between two feeds; treated as a fault it tears down and rebuilds the DMA mid-sound, restarting the codec clocks and replaying a whole ring of stale audio.
 
 `[test]` `a_spent_source_never_reports_playing_again` and `a_brief_idle_between_feeds_is_not_a_drained_stream` pin the two directions respectively; the latter walks a whole ring's play duration one cadence at a time.
+
+## Cues add to a call
+
+`[test]` `a_cue_adds_to_the_call_instead_of_cutting_it`: `Mix` sums the `CUE` and the playing `Live` source sample by sample with saturation, and `Finished` is reported only after both run out.
+
+Before the change `start()` handed the page cue straight to the speaker: triggering a cue during a call left the page phase at `Playing`, the trigger was counted as a `dropped`, and the speaker kept playing the browser voice. With the mix the cue is heard during a call without cutting the voice; a cue on its own is still an ordinary single source, because `start()` brings up a `Mix` at once when the speaker is idle.
 
 ## Sound recipes
 
@@ -185,3 +191,25 @@ The fix:
 `[test]` `a_codec_that_nacked_its_bring_up_starts_on_a_later_attempt`, `a_silent_part_is_named_as_not_answering`, the Speaker page refusal/retry tests, the Audio/Camera fault readout tests.
 
 `[measured]` Temporarily made `ensure_started` fail the first 3 times and booted with `IOT_BOOT_PAGE=speaker`: the serial log showed `ES8311 deferred, retrying on the first tap`, `[HW] speaker 0x18 degraded: not running`, `[IOT] boot page is Speaker` (the page did not disappear); 3.16 s later, at the first `[PLAY] Tap`, it printed `codec answered after retry`.
+
+## The volume slider did nothing: the default implementation swallowed the write
+
+`[measured]` Sliding the UI to 0 and to 100 sounded the same, while the log claimed success. The cause was that `BoardSpeaker` forwarded `Speaker`'s playback methods but not `set_volume`, so the call fell through to the trait default `Ok(())` and `Es8311::write_volume` was never called.
+
+The fix forwards `BoardSpeaker::set_volume` to `Codec` explicitly; `Silent` keeps returning `Ok` (a board with no codec should not report an error). `[test]` `the_board_output_passes_a_volume_to_its_codec` asserts the percentage really reaches the codec, `a_volume_percentage_slides_inside_the_usable_range` asserts it becomes a `REG_DAC_VOLUME(0x32)` value between 0x5B and 0xB3, and `a_board_with_no_codec_accepts_a_volume_without_one` pins the no-codec path.
+
+## A call underrun holds the last sample
+
+`[test]` `Live` no longer fills with 0 when there are no new bytes: the samples are contiguous, so a jump to 0 is an audible click. It holds the last sample until the three-second silence exit, and `pull` on the `ws` side follows the same rule. `a_gap_holds_the_last_sample_instead_of_dropping_to_silence` pins it.
+
+## Half speed, an octave down, and a pop: one slot too many under MONO
+
+`[measured]` A file played from the browser sounded twice as slow, turned a female voice into a low male one, and added a periodic pop. The byte rate on the wire was right (≈16 kB/s), so the problem was not the network but the speaker's DMA ring: `Channels::MONO` puts **one** active slot into the buffer (`BYTES_PER_FRAME` = 2 B), while the TX ring wrote two slots = 4 B per frame, and the DMA played the second slot as frames of its own — **every sample played twice**, hence half speed and an octave down. The ring then took in 16 kB/s and gave out 8 kB/s, overflowing every 105 ms, which is exactly the pop you hear (`[measured]` ring 8,000 B/s against a 16,000 B/s lane).
+
+The fix sets `BYTES_PER_FRAME` to 2 B, makes `pack_mono` write only the active slot, takes `CHUNK_BYTES` from 960 to 480 (still a multiple of `BYTES_PER_FRAME`, so a descriptor holds whole frames) and deletes the now-redundant `CAPTURE_BYTES_PER_FRAME`. `[measured, S3 2026-12-15]` afterwards `media tone` reports `47760 bytes taken in 3.03 s = 15773 B/s, 0.99x real time` and `media audio` reports `63255 samples over 4.01 s = 15947 Hz, 98 frames, longest gap 93 ms`.
+
+## Playback controls: progress, pause and stop live in the browser
+
+The device only knows "a byte stream plus one clear signal", so progress, pause, stop and seeking are all computed in the browser: a file is cut into 50 ms frames on the `0x12` lane, the bar reads the bytes sent (the percentage only calls `setState` when it changes, so a 50 ms cadence does not repaint React every frame), pause stops sending, and stop stops sending and then sends `{"t":"speaker"}` so the device flushes what the speaker lane has not played yet (`media::flush_speaker()` / `take_speaker_flush()`). Without the flush a pause leaves up to a lane's worth (128 ms) behind, and a stop has to drain the whole queue.
+
+`[test]` `a_flush_skips_the_old_position_but_keeps_what_came_after` pins that a flush only drops what sits before the position already written; the UI `media.spec.ts` covers the send cadence after pause, resume, stop and seek.

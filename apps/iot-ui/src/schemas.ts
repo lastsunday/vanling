@@ -69,6 +69,18 @@ export const healthSchema = z.object({
   served: z.number(),
 });
 
+export const inputSchema = z.object({
+  down: z.boolean(),
+  x: z.number(),
+  y: z.number(),
+});
+
+export const motionSchema = z.object({
+  accel: z.array(z.number()),
+  gyro: z.array(z.number()),
+  valid: z.boolean(),
+});
+
 export const stateSchema = z.object({
   page: z.object({ code: z.number(), name: z.string() }),
   link: linkSchema,
@@ -82,6 +94,9 @@ export const stateSchema = z.object({
   muted: z.boolean(),
   dropped: z.number(),
   health: healthSchema,
+  input: inputSchema,
+  motion: motionSchema,
+  level: z.number(),
 });
 
 export type Hello = z.infer<typeof helloSchema>;
@@ -93,6 +108,8 @@ export type Link = z.infer<typeof linkSchema>;
 export type Light = z.infer<typeof lightSchema>;
 export type Glow = z.infer<typeof glowSchema>;
 export type Health = z.infer<typeof healthSchema>;
+export type Input = z.infer<typeof inputSchema>;
+export type Motion = z.infer<typeof motionSchema>;
 
 export type Action =
   | { op: 'light'; instance: number; action: LightAction }

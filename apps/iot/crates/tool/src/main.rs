@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use iot_tool::{device, docs, elf, font, midi, pinyin, text};
+use iot_tool::{device, docs, elf, font, media, midi, pinyin, text};
 
 fn usage() -> String {
     format!(
@@ -21,13 +21,22 @@ fn usage() -> String {
          \x20     [--after <reset>|--no-reset]\n\
          \x20     stops at the first of: --secs (hard cap), --idle quiet seconds (0 waits it out),\n\
          \x20     or a line containing --until (case-insensitive; missing it fails the command);\n\
-         \x20     --grep keeps only matching lines on the console, --out keeps everything\n\
+         \x20     --grep keeps only matching lines on the console, --out keeps everything;\n\
+         \x20     --no-reset reads the port without the chip noticing, so traffic keeps flowing\n\
          \n\
          files:\n\
          \x20 tail <path> [--secs <n>] [--idle <n>] [--until <text>] [--grep <text>]\n\
          \x20     [--lines <n>]\n\
          \x20     the last --lines lines (default 10, 0 for none), then follows the file; the same\n\
          \x20     three stops as `log`, and --until also matches what was already there\n\
+         \n\
+         media (renders the real lanes; exits non-zero on a defect):\n\
+         \x20 audio|video|page|tone --host <ip> --key <key> [--port 443] [--ca <pem>]\n\
+         \x20     [--secs <n>] [--out <dir>] [--page <path>]\n\
+         \x20     audio: wire rate, gaps and level; video: decode, geometry, colour and block\n\
+         \x20     seams; page: switches away from Camera, then requires frames anyway; tone:\n\
+         \x20     the speaker's byte rate against the wire's 16 kHz. --page holds a page of\n\
+         \x20     your choosing; --key also reads $IOT_DEVICE_KEY\n\
          \n\
          docs:\n\
          \x20 translation [--write]      every .en.md source hash; --write recomputes the stale ones\n\
@@ -64,6 +73,7 @@ fn main() -> ExitCode {
         "docs" => docs_command(args),
         "text" => text_command(args),
         "elf" => elf_command(args),
+        "media" => media_command(args),
         _ => {
             eprint!("{}", usage());
             return ExitCode::FAILURE;
@@ -390,6 +400,62 @@ fn optional_flag(
 
 fn value(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
     args.next().ok_or_else(|| format!("{flag} needs a value"))
+}
+
+fn media_command(mut args: impl Iterator<Item = String>) -> Result<(), String> {
+    let check = args
+        .next()
+        .ok_or("media needs audio, video, page or tone")?;
+    let mut host = None;
+    let mut port = 443u16;
+    let mut key = std::env::var("IOT_DEVICE_KEY").ok();
+    let mut ca = None;
+    let mut secs = None;
+    let mut out = None;
+    let mut page = None;
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "--host" => host = Some(value(&mut args, &flag)?),
+            "--port" => {
+                port = value(&mut args, &flag)?
+                    .parse()
+                    .map_err(|error| format!("--port: {error}"))?
+            }
+            "--key" => key = Some(value(&mut args, &flag)?),
+            "--ca" => ca = Some(PathBuf::from(value(&mut args, &flag)?)),
+            "--secs" => {
+                secs = Some(
+                    value(&mut args, &flag)?
+                        .parse()
+                        .map_err(|error| format!("--secs: {error}"))?,
+                )
+            }
+            "--out" => out = Some(PathBuf::from(value(&mut args, &flag)?)),
+            "--page" => page = Some(value(&mut args, &flag)?),
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    let key = key.ok_or("media needs --key or $IOT_DEVICE_KEY")?;
+    if ca.is_none() {
+        eprintln!("media: no --ca, so the device certificate is not verified (the key still is)");
+    }
+    let secs = secs.unwrap_or(match check.as_str() {
+        "audio" => 5.0,
+        "tone" => 3.0,
+        _ => 10.0,
+    });
+    media::run(
+        &check,
+        media::Options {
+            host: host.unwrap_or_else(|| "vanling.local".into()),
+            port,
+            key,
+            ca,
+            secs,
+            out,
+            page,
+        },
+    )
 }
 
 fn parse_pc(field: &str) -> Result<u64, String> {

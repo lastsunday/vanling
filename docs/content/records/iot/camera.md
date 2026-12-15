@@ -194,7 +194,18 @@ DMA 链在 `rearm`/`resume` 失败也走同一条路：留回 `parked`、记下�
 处置：
 
 - `MasterClock` 持有这个引脚（`Output`，5 mA 驱动、初始低电平）：只在取帧时 `connect_to(CAM_CLK)`，`pause()` 时 `disconnect_from` 再拉低。断开后 GPIO 输出寄存器接管，引脚保持低而不是浮空。
-- 时钟停过再起，传感器从冻结处继续，所以 `pause()` 清掉 `ready`：下次 `resume` 后重新 `bring_up`（`init` 幂等，重写窗口与镜像），读出行起点回到已知边界。代价是进 Camera 页多两条 I²C 序列，与开机那次相同。
+- 开流后每取到一帧就 `gate()`：先停 DMA 再停 XCLK，帧与帧之间时钟是关的；下一条到期的帧 `wake()` 重开。Camera 页自己的预览仍按面板节奏跑，离开该页或没有拍照需求时才关钟。
+- 时钟停过再起，传感器从冻结处继续：`wake()` 只重写窗口寄存器（`restart`，不 settle），不重跑复位与上电表，也不重写镜像；`pause()` 仍清 `ready`，下次预览走完整 `bring_up`。`set_window` 的 100 ms settle 只服务于 `bring_up` 的读回，不跟在每条流帧后面。
+
+`[实测，2026-12-14]` 产品固件按流取帧、帧间关钟（3 fps 请求，160×120 彩色 4:2:2 JPEG，质量 40；彩色改动之后同一路径仍按此节奏，色度 2:1 横采样只让单帧多约一成字节）：
+
+- 一次取帧从 `sensor clock routed` 到 `sensor clock gated` 实测 160–260 ms；`wake()` 时传感器若已推完一帧，首帧 20–26 ms 就出。
+- 三次独立会话 18–19 帧 / 16.2–16.7 s = 1.11–1.14 fps，音频 9.2–9.4 kB/s；期间每次 7 个 HTTP 探测全 200（1.9–7.4 s），没有 `no descriptor completed`，也没有视频帧被发送门限丢掉。
+- 空闲（Menu 页）ping 0% 丢包、avg 15.7–17.9 ms；停在 Camera 页预览时 avg 273 ms（预览必须开钟）；切回 Menu 后回到 17.9 ms。
+- 停钟恢复失败的兜底：`restart` 写窗口失败就清 `ready` 并记原因，下一次轮询走完整 `bring_up`，不再每 500 ms 开满 1 s 钟把链路打死。
+- 流式期间本地面板不画面面：`WANT_VIDEO && !WANT_REMOTE` 时 `paint_camera` 只 `capture()` 编码、不 `present`，用户在板子前的眼睛看到的是自己那一页；采集与编码照常。浏览器画面叠加（`WANT_REMOTE`，浏览器自己的摄像头）才逐帧画。
+
+`[实测]` 取帧的时间账必须用真实时钟：协调器的帧时钟在迟到的一趟里会跳过 `STEP_MS` 直接补到墙钟，`capture` 开始 31 ms 后就被算成 1500 ms，触发一次假的 `no descriptor completed` 并丢掉那一帧。`CameraFeed` 因此自己持有 `Instant` 起点，`camera_due`、捕获预算与 DMA stall 判定都读它，不读帧时钟。
 
 `[实测]` `camera-probe` 每 15 s 停 5 s 的对照（临时改动，验完已回滚）：`sensor clock gated` → 5 s 内无轮询 → `sensor clock routed` → `sensor id 0x2145`、`sensor answered, capture running`，同一秒内恢复出帧（5 帧/6 s 窗口，之后 10–11 帧/2 s，与停前一致）。
 
@@ -238,3 +249,21 @@ index out of bounds: the len is 5 but the index is 116
 `[实测]` `camera-probe` 在同一套依赖下从来不复现：它的 `Camera` 五个字是 `[3c005400, 3fcc5908, 00050001, 00000000, 00000001]`（`info`、`state`、config、两个 niche 字节），说明踩不踩中取决于整个镜像的布局，与相机代码本身无关。
 
 安全模式会挡住产品路径：崩满 5 次后，复位与重烧都不清 `store0`（`@/records/iot/hardware-constraints.md`），探针期间靠在报告块里写一次 `store0 = 0` 维持正常启动，验完全部删掉。
+
+## 画面与 Camera 页解耦
+
+旧规则是“Camera 页在绘制才开流”，于是浏览器看到的画面依赖用户停在哪个页；UI 只能打开视频时顺手发一条 `page` 把用户强行切过去，离开后设备又停在最后一帧摄像画面上。
+
+现在的判据是媒体 lane，不是页面：`ScreenRenderer` 用 `media::WANT_VIDEO | WANT_REMOTE` 判断“相机占用画面”，`on_frame` 只有在 `!camera.mode.is_collecting() && !live` 时才 `release_camera`，`step` 见到 `live` 变假时 `forget_color` + `present` + `paint_due(force)`，把用户所在页画回去。页面静止时协调器本会 park，`WS` 的 `media` 消息因此调 `wake_render()`，经 `Signal` 让这一 tick 走 `RenderSet::wake()`。
+
+`[测试]` `the_lane_pulls_frames_on_a_page_that_is_not_the_camera`（Input 页 + `WANT_VIDEO` 仍出帧）、`a_lane_that_ends_puts_the_users_page_back`（`want(0)` 后重画用户页）。
+
+`[实测，S3 2026-12-15]` `iot-tool media video` 在 Menu 页得 4 帧、1.8–2.2 fps、`160×120`、色度离群 0%；`media page` 先切 Menu 再开流，2 帧、state 报 `page menu`。C6 无摄像头，命令以非零退出。
+
+## 色度错的是字节序，灰的是场景
+
+`[实测，S3 2026-12-15]` 花屏（整幅椒盐色块、看不出物体）的根因是 RGB565 的两个字节顺序：`rgb565` 用 `from_be_bytes` 解传感器送来的高字节在前，而浏览器上行回面板的 `blit_gray565` 用 `to_be_bytes` 写，两处看着对称、实际把高低字节对调，颜色就成了噪声。`[测试]` `the_sensors_high_byte_is_the_red_half`（`0xf8 0x00` 必须是纯红，反读是暗蓝绿）、`the_browser_picture_reaches_the_glass_in_the_panels_byte_order`（`0x11` 半字节展宽后高字节在前）、`a_five_six_five_picture_decodes_to_the_colour_it_carried`（左红右蓝半幅各自解码出 `>120` 且压过对方 60）。
+
+修好之后画面有真实结构，但仍可能是灰的——那是场景，不是链路。`[实测，S3 2026-12-15]` 同一场会话里 `[CAM] colour: gain 0x55, awb r/g/b 0x4f/0x40/0x7d, saturation auto 0x40 cb/cr 0x30/0x30`：全局增益 `0x55` 离开单位值 `0x40`（AEC 在动）、蓝增益 `0x7d` ≈ 1.95×（灯是暖光，AWB 在补）、饱和 `0x30` 对单位值 `0x20` 是 1.5×（没被自动压掉）。所以“灰”是这块暗场景本身近乎无彩，不是 AEC/饱和被关。读回走 `read_colour()`：page 2 取自动饱和与 Cb/Cr、page 0 取增益与 AWB，读完必须回 page 0，窗口写入在那里；`[测试]` `the_colour_registers_read_back_across_their_two_pages` 钉住这两页往返。
+
+`iot-tool media video` 的判据随之换掉：`colour`（平均色度）与 `seam`（块缝）在暗场景里会误判，只作为数字打印；判失败的是 `colour-over-brightness`——近邻像素**色度步进大于亮度步进而亮度几乎不动**的比例，正常画面里颜色跟着明暗走，字节序错时每个像素都在跳色。`[实测]` 坏帧 9.5–13.7%、好帧（含极暗帧）0.0%，阈值 `> 0.04` 判失败；`[测试]` `a_picture_moves_its_colour_where_it_moves_its_brightness` / `colour_that_steps_at_every_pixel_reads_as_a_swapped_sample`。`luma < 24` 时明确打出“太暗无法判色”，不再拿亮度低当缺点。

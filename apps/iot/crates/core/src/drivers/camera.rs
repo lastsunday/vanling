@@ -166,6 +166,13 @@ pub trait FrameSource {
 
     fn resume(&mut self, frame: &mut [u8]);
 
+    /// Stops frames without a sensor bring-up, so a stream can leave its clock off between
+    /// pictures instead of degrading the link for every one of them (`@/records/iot/camera.md`).
+    fn gate(&mut self) {}
+
+    /// Routes the clock again after [`Self::gate`].
+    fn wake(&mut self) {}
+
     fn counters(&self) -> CameraCounters;
 
     fn geometry(&mut self) -> Option<WindowGeometry>;
@@ -272,6 +279,16 @@ mod tests {
         source.resume(&mut frame);
         assert_eq!(source.advance(&mut frame, 40), FrameAdvance::Fresh);
         assert_eq!(source.counters().frames, 2);
+    }
+
+    #[test]
+    fn a_source_without_a_clock_is_unchanged_by_gating() {
+        let mut source = Stub::new();
+        let mut frame = vec![0u8; 64];
+        source.resume(&mut frame);
+        source.gate();
+        source.wake();
+        assert_eq!(source.advance(&mut frame, 0), FrameAdvance::Fresh);
     }
 
     #[test]

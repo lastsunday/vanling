@@ -8,9 +8,9 @@ use esp_hal::i2s::master::{Channels, DataFormat, TdmConfig};
 use esp_hal::time::Rate;
 use iot_core::drivers::aec::{EchoOutcome, EchoStage, lag_in_samples};
 use iot_core::drivers::audio::{
-    Armed, AudioEnvelope, AudioSample, AudioSource, BYTES_PER_POLL, BYTES_PER_SAMPLE,
-    CAPTURE_BYTES_PER_FRAME, CaptureBacklog, CaptureWatchdog, Chain, CornerStep, CornerSweep,
-    DECIMATION, Decimator, SAMPLE_RATE_HZ, SampleStream, dbfs, spl,
+    Armed, AudioEnvelope, AudioSample, AudioSource, BYTES_PER_FRAME, BYTES_PER_POLL,
+    BYTES_PER_SAMPLE, CaptureBacklog, CaptureWatchdog, Chain, CornerStep, CornerSweep, DECIMATION,
+    Decimator, SAMPLE_RATE_HZ, SampleStream, dbfs, spl,
 };
 
 use crate::components::es7210::{
@@ -43,18 +43,17 @@ const _: () = assert!(
 
 const DRAIN_BYTES_PER_POLL: usize = BYTES_PER_POLL * 2;
 
-const DECIMATED_PER_POLL: usize =
-    DRAIN_BYTES_PER_POLL / CAPTURE_BYTES_PER_FRAME / DECIMATION as usize + 1;
+const DECIMATED_PER_POLL: usize = DRAIN_BYTES_PER_POLL / BYTES_PER_FRAME / DECIMATION as usize + 1;
 
 // A short scratch drops a poll's tail with no counter and no log; the assertion is the only
 // thing that says so.
 const _: () = assert!(
-    DECIMATED_PER_POLL > DRAIN_BYTES_PER_POLL / CAPTURE_BYTES_PER_FRAME / DECIMATION as usize,
+    DECIMATED_PER_POLL > DRAIN_BYTES_PER_POLL / BYTES_PER_FRAME / DECIMATION as usize,
     "a poll's drain budget produces more decimated samples than the scratch holds"
 );
 
 // Decimated microphone latency the reference must reach back across: one capture ring.
-const DECIMATED_RING_LATENCY: usize = STREAM_BYTES / CAPTURE_BYTES_PER_FRAME / DECIMATION as usize;
+const DECIMATED_RING_LATENCY: usize = STREAM_BYTES / BYTES_PER_FRAME / DECIMATION as usize;
 
 const REFERENCE_SCRATCH: usize = DECIMATED_RING_LATENCY + DECIMATED_PER_POLL;
 
@@ -633,7 +632,7 @@ where
                 "[AUDIO] capture ring {produced} B deep, the input loop is behind the codec"
             );
         }
-        let taken = self.drain(produced / CAPTURE_BYTES_PER_FRAME, reference);
+        let taken = self.drain(produced / BYTES_PER_FRAME, reference);
         self.arrived = produced;
         self.drained = taken;
         if self.watchdog.stalled(now_ms, produced) {

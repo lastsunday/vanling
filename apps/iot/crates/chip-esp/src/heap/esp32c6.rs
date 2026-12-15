@@ -13,7 +13,7 @@ pub(crate) fn try_window() -> Result<(Window, &'static str), super::HeapError> {
 static mut DRAM_HEAP: [core::mem::MaybeUninit<u8>; DRAM_HEAP_BYTES] =
     [const { core::mem::MaybeUninit::uninit() }; DRAM_HEAP_BYTES];
 
-/// The station page server asks for 37,760 B in one block and 64 KiB could not carry it with
-/// the boot state already up; the rest of the SRAM keeps the main stack at ~155 KiB, above
-/// `ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM`.
-const DRAM_HEAP_BYTES: usize = 128 * 1024;
+/// Includes the 56 KiB `dram2_seg` hands the stack top (`@/records/iot/https-ws.md`): three
+/// TLS page sockets need ~110 KiB beside the drivers, and the whole window is one `.bss`
+/// array below the 142 KiB main stack.
+const DRAM_HEAP_BYTES: usize = 184 * 1024;

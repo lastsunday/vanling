@@ -11,15 +11,18 @@ export const LANE_AUDIO_IN = 0x12;
 export const LANE_VIDEO_OUT = 0x13;
 export const LANE_VIDEO_IN = 0x14;
 
-/** What the firmware packs and expects: 80 x 60, four bits per pixel, one byte every two. */
+/** What the browser camera packs and the firmware expects: 80 x 60, four bits per pixel. */
 export const VIDEO_WIDTH = 80;
 export const VIDEO_HEIGHT = 60;
 export const VIDEO_BYTES = (VIDEO_WIDTH * VIDEO_HEIGHT) / 2;
+/** What the device camera sends: a baseline colour JPEG at half the sensor window. */
+export const CAMERA_WIDTH = 160;
+export const CAMERA_HEIGHT = 120;
 
-/** The wire rate; the device's capture runs at 16 kHz and halves on the way out. */
-const AUDIO_RATE = 8_000;
+/** The wire rate; both ends capture and play at 16 kHz. */
+const AUDIO_RATE = 16_000;
 /** 50 ms of μ-law: the file's frame size, and the speaker lane's drain granularity. */
-const AUDIO_CHUNK = 400;
+const AUDIO_CHUNK = 800;
 
 const ULAW_BIAS = 0x84;
 const ULAW_CLIP = 32_635;
@@ -73,27 +76,112 @@ class Ring {
     }
   }
 
-  pull(out: Float32Array) {
-    for (let index = 0; index < out.length; index += 1) {
-      if (this.count === 0) {
-        out[index] = 0;
-        continue;
-      }
-      out[index] = this.data[this.read];
-      this.read = (this.read + 1) % this.data.length;
-      this.count -= 1;
+  shift(): number | null {
+    if (this.count === 0) {
+      return null;
     }
+    const value = this.data[this.read];
+    this.read = (this.read + 1) % this.data.length;
+    this.count -= 1;
+    return value;
+  }
+}
+
+/** A resampler's fractional position and last source sample, carried across callbacks. */
+export interface ChunkState {
+  previous: number;
+  phase: number;
+}
+
+/**
+ * Resamples an already low-passed microphone chunk from its context rate to the wire's
+ * 16 kHz. A fixed integer divisor plays every rate that is not a multiple of 16 kHz slowly
+ * (`Math.round(44_100 / 16_000) = 3` turns 44.1 kHz into a 14.7 kHz wire), so the position is
+ * fractional and continuous across callbacks.
+ */
+export function downsampleChunk(
+  input: Float32Array,
+  rate: number,
+  state: ChunkState,
+): Float32Array {
+  if (input.length === 0) {
+    return input;
+  }
+  const step = rate / AUDIO_RATE;
+  const out = new Float32Array(Math.ceil(input.length / step) + 1);
+  const at = (index: number) =>
+    index === 0 ? state.previous : input[Math.min(index - 1, input.length - 1)];
+  let phase = state.phase;
+  let count = 0;
+  while (phase < input.length && count < out.length) {
+    const whole = Math.floor(phase);
+    const fraction = phase - whole;
+    const a = at(whole);
+    const b = at(whole + 1);
+    out[count] = a + (b - a) * fraction;
+    count += 1;
+    phase += step;
+  }
+  state.phase = phase - input.length;
+  state.previous = input[input.length - 1];
+  return out.subarray(0, count);
+}
+
+/** The speaker's fractional position, carried across callbacks like [`ChunkState`]. */
+export interface PlaybackState {
+  previous: number;
+  next: number | null;
+  phase: number;
+}
+
+/**
+ * Plays the wire's 16 kHz lane into an output buffer at whatever rate the context runs,
+ * interpolating between samples. A gap holds the last sample instead of falling to zero,
+ * which is a step discontinuity — the click a slow device or a jittery link would otherwise
+ * inject into every word.
+ */
+export function upsampleChunk(
+  out: Float32Array,
+  rate: number,
+  state: PlaybackState,
+  read: () => number | undefined,
+) {
+  const step = AUDIO_RATE / rate;
+  for (let index = 0; index < out.length; index += 1) {
+    if (state.phase >= 1) {
+      state.previous = state.next ?? state.previous;
+      state.next = null;
+      state.phase -= 1;
+    }
+    if (state.next === null) {
+      state.next = read() ?? state.previous;
+    }
+    out[index] = state.previous + (state.next - state.previous) * state.phase;
+    state.phase += step;
   }
 }
 
 export interface MediaHandlers {
   sendBinary: (frame: Uint8Array) => boolean;
-  /** One packed device picture; the page paints it whenever it arrives. */
-  onDeviceFrame: (packed: Uint8Array) => void;
+  /** One device JPEG and its declared size; the page paints it whenever it arrives. */
+  onDeviceFrame: (jpeg: Uint8Array, width: number, height: number) => void;
   /** Whether the socket is up; toggles disable themselves while it is not. */
   connected: boolean;
   /** A file the page started streaming has reached its last frame. */
   onFileEnded?: () => void;
+  /** How much of the file has gone out; the page draws it as a progress bar. */
+  onFileProgress?: (status: FileStatus) => void;
+  /** Tells the device to drop what it already holds — a pause, a seek, a stop. */
+  flushSpeaker?: () => void;
+}
+
+/** What the page needs to draw the file's progress bar and its transport buttons. */
+export interface FileStatus {
+  /** μ-law bytes handed to the device so far. */
+  sent: number;
+  /** The whole file, as bytes at the wire rate. */
+  total: number;
+  playing: boolean;
 }
 
 export interface MediaOptions {
@@ -108,6 +196,10 @@ export class MediaSession {
   private context: AudioContext | null = null;
   private ring = new Ring(AUDIO_RATE * 2);
   private output: ScriptProcessorNode | null = null;
+  private playbackGain: GainNode | null = null;
+  private playbackLevel = 1;
+  private play: PlaybackState = { previous: 0, next: null, phase: 0 };
+  private micState: ChunkState = { previous: 0, phase: 0 };
   private micStream: MediaStream | null = null;
   private micNode: ScriptProcessorNode | null = null;
   private cameraStream: MediaStream | null = null;
@@ -148,14 +240,41 @@ export class MediaSession {
       const mute = context.createGain();
       mute.gain.value = 0;
       const output = context.createScriptProcessor(2_048, 1, 1);
+      const gain = context.createGain();
+      gain.gain.value = this.playbackLevel;
       output.onaudioprocess = (event) => {
         const out = event.outputBuffer.getChannelData(0);
-        this.ring.pull(out);
+        this.pull(out, context.sampleRate);
       };
-      silent.connect(mute).connect(output).connect(context.destination);
+      silent.connect(mute).connect(output);
+      output.connect(gain).connect(context.destination);
       silent.start();
       this.output = output;
+      this.playbackGain = gain;
     });
+  }
+
+  /** The browser's own listening level; the device's speaker has a separate control. */
+  setPlaybackVolume(percent: number) {
+    const level = Math.max(0, Math.min(100, percent)) / 100;
+    this.playbackLevel = level * level;
+    if (this.playbackGain) {
+      this.playbackGain.gain.value = this.playbackLevel;
+    }
+  }
+
+  /** Stops playing the device microphone; the context and the lane's controller stay. */
+  stopPlayback() {
+    this.output?.disconnect();
+    this.output = null;
+    this.playbackGain = null;
+    this.ring = new Ring(AUDIO_RATE * 2);
+    this.play = { previous: 0, next: null, phase: 0 };
+  }
+
+  /** Plays the wire's 16 kHz lane at whatever rate this context actually runs. */
+  private pull(out: Float32Array, rate: number) {
+    upsampleChunk(out, rate, this.play, () => this.ring.shift() ?? undefined);
   }
 
   handleBinary(bytes: Uint8Array) {
@@ -164,17 +283,18 @@ export class MediaSession {
     }
     switch (bytes[0]) {
       case LANE_AUDIO_OUT: {
-        const samples = new Float32Array((bytes.length - 1) * 6);
+        const samples = new Float32Array(bytes.length - 1);
         for (let index = 1; index < bytes.length; index += 1) {
-          const sample = decodeUlaw(bytes[index]) / 32_768;
-          samples.fill(sample, (index - 1) * 6, index * 6);
+          samples[index - 1] = decodeUlaw(bytes[index]) / 32_768;
         }
         this.ring.push(samples);
         break;
       }
       case LANE_VIDEO_OUT: {
-        if (bytes.length >= 3 + VIDEO_BYTES) {
-          this.handlers.onDeviceFrame(bytes.subarray(3, 3 + VIDEO_BYTES));
+        if (bytes.length > 5) {
+          const width = (bytes[1] << 8) | bytes[2];
+          const height = (bytes[3] << 8) | bytes[4];
+          this.handlers.onDeviceFrame(bytes.subarray(5), width, height);
         }
         break;
       }
@@ -188,26 +308,34 @@ export class MediaSession {
       return;
     }
     const stream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      // AGC pumped quiet rooms up and clipped loud speech into a crack; the wire keeps the
+      // microphone's own level and a fixed headroom instead.
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false },
     });
     const context = await this.context_();
     const source = context.createMediaStreamSource(stream);
+    // The wire is 16 kHz, so everything above its 8 kHz Nyquist has to leave before the
+    // fractional decimation, or it folds back as hiss.
+    const antiAlias = context.createBiquadFilter();
+    antiAlias.type = 'lowpass';
+    antiAlias.frequency.value = 7_000;
+    antiAlias.Q.value = 0.707;
     const node = context.createScriptProcessor(2_048, 1, 1);
     node.onaudioprocess = (event) => {
       const input = event.inputBuffer.getChannelData(0);
-      const frame = this.downsample(input, context.sampleRate);
+      const frame = downsampleChunk(input, context.sampleRate, this.micState);
       if (frame.length === 0) {
         return;
       }
       const packet = new Uint8Array(frame.length + 1);
       packet[0] = LANE_AUDIO_IN;
       for (let index = 0; index < frame.length; index += 1) {
-        packet[index + 1] = encodeUlaw(frame[index]);
+        packet[index + 1] = encodeUlaw(Math.max(-1, Math.min(1, frame[index])) * 32_767);
       }
       this.handlers.sendBinary(packet);
     };
     // The processor only runs while it is part of the graph; its output is unused.
-    source.connect(node).connect(context.destination);
+    source.connect(antiAlias).connect(node).connect(context.destination);
     this.micStream = stream;
     this.micNode = node;
   }
@@ -217,19 +345,7 @@ export class MediaSession {
     this.micNode = null;
     this.micStream?.getTracks().forEach((track) => track.stop());
     this.micStream = null;
-  }
-
-  private downsample(input: Float32Array, rate: number): Float32Array {
-    const step = Math.max(1, Math.round(rate / AUDIO_RATE));
-    const out = new Float32Array(Math.floor(input.length / step));
-    for (let index = 0; index < out.length; index += 1) {
-      let sum = 0;
-      for (let at = 0; at < step; at += 1) {
-        sum += input[index * step + at];
-      }
-      out[index] = (sum / step) * 32_768;
-    }
-    return out;
+    this.micState = { previous: 0, phase: 0 };
   }
 
   async playFile(file: File): Promise<void> {
@@ -250,10 +366,75 @@ export class MediaSession {
     for (let index = 0; index < samples.length; index += 1) {
       encoded[index] = encodeUlaw(Math.round(samples[index] * 32_767));
     }
+    this.loadFile(encoded);
+  }
+
+  /** Hands an encoded wire buffer to the transport; [`playFile`] is the decoding half. */
+  loadFile(encoded: Uint8Array) {
+    this.stopFile();
     this.fileBuffer = encoded;
     this.fileAt = 0;
+    this.startFileTimer();
+  }
+
+  /** The progress bar's numbers, or `null` before a file is loaded. */
+  get fileStatus(): FileStatus | null {
+    const buffer = this.fileBuffer;
+    if (!buffer) {
+      return null;
+    }
+    return {
+      sent: this.fileAt,
+      total: buffer.length,
+      playing: this.fileTimer !== undefined,
+    };
+  }
+
+  private startFileTimer() {
     // Real time: one 50 ms frame every 50 ms, so the lane holds a call-sized backlog.
     this.fileTimer = window.setInterval(() => this.pumpFile(), 50);
+    this.reportFile();
+  }
+
+  private reportFile() {
+    const status = this.fileStatus;
+    if (status) {
+      this.handlers.onFileProgress?.(status);
+    }
+  }
+
+  /** Holds the file where it is; the device drops its own backlog so nothing plays on. */
+  pauseFile() {
+    if (this.fileTimer === undefined) {
+      return;
+    }
+    window.clearInterval(this.fileTimer);
+    this.fileTimer = undefined;
+    this.handlers.flushSpeaker?.();
+    this.reportFile();
+  }
+
+  resumeFile() {
+    if (!this.fileBuffer || this.fileTimer !== undefined) {
+      return;
+    }
+    if (this.fileAt >= this.fileBuffer.length) {
+      this.fileAt = 0;
+    }
+    this.handlers.flushSpeaker?.();
+    this.startFileTimer();
+  }
+
+  /** Moves the file to `ratio` of its length; a paused file stays paused there. */
+  seekFile(ratio: number) {
+    const buffer = this.fileBuffer;
+    if (!buffer) {
+      return;
+    }
+    const at = Math.round(Math.max(0, Math.min(1, ratio)) * buffer.length);
+    this.fileAt = Math.min(at, buffer.length);
+    this.handlers.flushSpeaker?.();
+    this.reportFile();
   }
 
   private pumpFile() {
@@ -269,13 +450,18 @@ export class MediaSession {
     packet.set(buffer.subarray(this.fileAt, end), 1);
     this.fileAt = end;
     this.handlers.sendBinary(packet);
+    this.reportFile();
   }
 
+  /** Stops and rewinds; the file stays loaded so the page can play it again. */
   stopFile() {
     window.clearInterval(this.fileTimer);
     this.fileTimer = undefined;
-    this.fileBuffer = null;
     this.fileAt = 0;
+    if (this.fileBuffer) {
+      this.handlers.flushSpeaker?.();
+    }
+    this.reportFile();
   }
 
   get playingFile(): boolean {
@@ -354,40 +540,42 @@ export class MediaSession {
     this.stopMicrophone();
     this.stopFile();
     this.stopCamera();
-    this.output?.disconnect();
-    this.output = null;
+    this.stopPlayback();
     void this.context?.close();
     this.context = null;
   }
 }
 
-/** Paints one packed 80 x 60 picture into a canvas, scaled by the browser. */
-export function paintDeviceFrame(canvas: HTMLCanvasElement | null, packed: Uint8Array) {
+const deviceFrames = new WeakMap<HTMLCanvasElement, number>();
+
+/** Decodes one device JPEG into the canvas; a slower older frame is dropped, not painted over. */
+export function paintDeviceFrame(
+  canvas: HTMLCanvasElement | null,
+  jpeg: Uint8Array,
+  width: number,
+  height: number,
+) {
   if (!canvas) {
     return;
   }
-  const context = canvas.getContext('2d');
-  if (!context) {
-    return;
-  }
-  const width = VIDEO_WIDTH;
-  const height = VIDEO_HEIGHT;
-  if (canvas.width !== width) {
-    canvas.width = width;
-  }
-  if (canvas.height !== height) {
-    canvas.height = height;
-  }
-  const image = context.createImageData(width, height);
-  for (let index = 0; index < width * height; index += 1) {
-    const nibble = index % 2 === 0 ? packed[index >> 1] >> 4 : packed[index >> 1] & 0x0f;
-    const value = nibble * 0x11;
-    image.data[index * 4] = value;
-    image.data[index * 4 + 1] = value;
-    image.data[index * 4 + 2] = value;
-    image.data[index * 4 + 3] = 255;
-  }
-  context.putImageData(image, 0, 0);
+  const frame = (deviceFrames.get(canvas) ?? 0) + 1;
+  deviceFrames.set(canvas, frame);
+  void createImageBitmap(new Blob([jpeg.slice()], { type: 'image/jpeg' }))
+    .then((bitmap) => {
+      if (deviceFrames.get(canvas) !== frame) {
+        bitmap.close();
+        return;
+      }
+      if (canvas.width !== width) {
+        canvas.width = width;
+      }
+      if (canvas.height !== height) {
+        canvas.height = height;
+      }
+      canvas.getContext('2d')?.drawImage(bitmap, 0, 0);
+      bitmap.close();
+    })
+    .catch(() => undefined);
 }
 
 /** Keeps one `MediaSession` alive across renders, with the device picture painted on a ref. */
@@ -399,9 +587,9 @@ export function useMedia(handlers: MediaHandlers, canvas: RefObject<HTMLCanvasEl
   const live = session.current;
   live.handlers = {
     ...handlers,
-    onDeviceFrame: (packed) => {
-      paintDeviceFrame(canvas.current, packed);
-      handlers.onDeviceFrame(packed);
+    onDeviceFrame: (jpeg, width, height) => {
+      paintDeviceFrame(canvas.current, jpeg, width, height);
+      handlers.onDeviceFrame(jpeg, width, height);
     },
   };
   useEffect(() => () => session.current?.close(), []);

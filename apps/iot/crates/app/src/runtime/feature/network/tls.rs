@@ -16,16 +16,28 @@ use rustls::time_provider::TimeProvider;
 use rustls::unbuffered::ConnectionState;
 
 /// One outgoing fragment; a larger record would need a bigger buffer, not truncation.
+#[cfg(feature = "esp32s3")]
 const MAX_FRAGMENT: usize = 16 * 1024;
+#[cfg(feature = "esp32c6")]
+const MAX_FRAGMENT: usize = 4 * 1024;
 /// One whole TLS record must fit: browsers coalesce several WebSocket messages into a single
-/// record, so this is the protocol's 16 KiB ceiling, not the size of the panel's own frames.
-/// All three buffers are heap-backed, so a build with three page sockets does not carry them
-/// as `.bss`.
+/// record, so this is the protocol's ceiling, not the size of the panel's own frames. All
+/// three buffers are heap-backed, so a build with three page sockets does not carry them as
+/// `.bss`.
+#[cfg(feature = "esp32s3")]
 const IN_BYTES: usize = 16 * 1024 + 256;
+/// rustls 0.23 has no RFC 8449 `record_size_limit` and `max_fragment_size` bounds only what
+/// this side sends, so an 8 KiB inbound buffer is a hazard the peer decides: browsers stay far
+/// under it here because every request and WS frame this page sends is small.
+#[cfg(feature = "esp32c6")]
+const IN_BYTES: usize = 8 * 1024 + 256;
 const OUT_BYTES: usize = MAX_FRAGMENT + 512;
-/// Decrypted but unread application data. A single record can decrypt to the same 16 KiB the
-/// browser coalesced, and `drain` must hold all of it before `read` hands it out in pieces.
+/// Decrypted but unread application data. `drain` must hold a whole record before `read`
+/// hands it out in pieces.
+#[cfg(feature = "esp32s3")]
 const PLAIN_BYTES: usize = 16 * 1024 + 256;
+#[cfg(feature = "esp32c6")]
+const PLAIN_BYTES: usize = 8 * 1024 + 256;
 
 /// A fixed wall clock: the server signs, it does not validate its own chain. Tickets are off,
 /// so nothing downstream of this value ages.
@@ -427,5 +439,13 @@ impl<'s, 'b> TlsStream<'s, 'b> {
 
     pub(super) fn remote_endpoint(&self) -> Option<embassy_net::IpEndpoint> {
         self.socket.remote_endpoint()
+    }
+
+    pub(super) fn send_queue(&self) -> usize {
+        self.socket.send_queue()
+    }
+
+    pub(super) fn send_capacity(&self) -> usize {
+        self.socket.send_capacity()
     }
 }

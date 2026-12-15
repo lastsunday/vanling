@@ -154,7 +154,7 @@ where
                         .unwrap_or("<unprintable>"),
                 );
             }
-            match hold(
+            let held = hold(
                 watch,
                 station,
                 stack,
@@ -162,9 +162,8 @@ where
                 origin,
                 saved.as_deref_mut(),
                 None,
-            )
-            .await
-            {
+            );
+            match held.await {
                 Outcome::Next(next, next_origin) => {
                     credentials = next;
                     origin = next_origin;
@@ -275,6 +274,12 @@ where
         .map(|store| store.networks().hint_of(&credentials.ssid))
         .filter(|hint| hint.is_known());
     loop {
+        // The deepest frame on this task: the page server and the connect future are built as
+        // temporaries here. Sixteen inline socket lanes in `web::serve` once made this frame
+        // 125,344 B and overflowed the 68 KiB main stack before the first association; the lanes
+        // are boxed now, which puts 16,304 B under the ceiling. Tracked so a regression shows up
+        // in `[DISPLAY] stack peak` before it panics.
+        iot_bsp_esp::stack::note_stack_high_water();
         let began = match hint {
             Some(hint) => station.begin_connect_hinted(credentials, hint),
             None => station.begin_connect(credentials),

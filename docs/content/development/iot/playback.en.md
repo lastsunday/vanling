@@ -3,8 +3,8 @@ title = "Playback Semantics"
 weight = 70
 sort_by = "weight"
 [extra]
-source_file_hash = "b92d1f8f149008d2c325be68b4e1d1350057ab14"
-translated_at = "2026-12-01T17:38:30Z"
+source_file_hash = "994bbfcf8aab149bdcc3d09c2c85235463bea0fb"
+translated_at = "2026-12-15T06:09:59Z"
 +++
 
 # Playback Semantics
@@ -18,6 +18,8 @@ The capture side is in [Audio Metering Semantics](@/development/iot/audio.en.md)
 ## Semantics
 
 A sound is a one-shot: one tap plays one sound, it reports completion when it runs out, and there is no "pause" or "progress" in between.
+
+There is one exception, and it is not on the panel: when the browser plays a local file, progress, pause, resume, stop and seeking are all computed in the browser — the file is cut into 50 ms frames on the `0x12` lane, while the device still only knows "a byte stream plus one clear signal". The device therefore still has no progress state; pause and stop mean "stop sending", plus a `{"t":"speaker"}` that drains what the speaker lane already holds (see the [playback implementation record](@/records/iot/playback.md)).
 
 So the `Speaker` driver is three steps rather than one — `play()` starts it, `feed()` moves it along, and the driver says it is `done()`.
 
@@ -40,6 +42,8 @@ The C6 and the host have no second software interrupt, so they take `Feed::Inlin
 The phase leaves `Playing` only when the driver itself says so. Letting the page and the driver each tell their own story produces "it still looks like it is playing, but it finished ages ago", and every later tap is then dropped as a replay of a sound that had already ended.
 
 A trigger that lands on `Playing` only increments `dropped`; it does not interrupt the current sound.
+
+The browser voice from the WebSocket does not go through the page phase: it holds the speaker directly as a `Live` source. A page cue now goes into the `CUE` slot and `Mix` adds it sample by sample with saturation on top of the voice already playing, so a cue no longer cuts a call; `Finished` is reported only once both sources have run out.
 
 Interrupting leaves a step between two stretches of audio — that is a click, and a click is much harder to explain than "that tap went unheard". The drop has to be visible, so it gets a readout of its own (`DRP`) instead of being quietly folded into another number.
 

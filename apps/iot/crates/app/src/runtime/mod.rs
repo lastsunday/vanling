@@ -7,7 +7,7 @@ pub(crate) mod system;
 pub mod workers;
 
 use crate::runtime::feature::input::IntentBus;
-use crate::runtime::workers::{CaptureWindow, FeedWake, Network, Playback, Web};
+use crate::runtime::workers::{CaptureWindow, FeedWake, MediaWake, Network, Playback, Web};
 use iot_core::boot::Readiness;
 
 /// Built once by the entry and passed down: held in its own `static`, never reached through a
@@ -24,6 +24,8 @@ pub struct Runtime {
     /// The state the browser reads, published by the coordinator.
     pub web: Web,
     pub feed_wake: FeedWake,
+    /// A browser turned a media lane on or off; the frame loop draws the stream it asked for.
+    pub media_wake: MediaWake,
     /// What this boot has proved; the watchdog feeder reads it.
     pub readiness: Readiness,
 }
@@ -37,6 +39,7 @@ impl Runtime {
             playback: Playback::new(),
             web: Web::new(),
             feed_wake: FeedWake::new(),
+            media_wake: MediaWake::new(),
             readiness: Readiness::new(),
         }
     }

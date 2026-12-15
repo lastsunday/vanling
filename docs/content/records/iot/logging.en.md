@@ -3,8 +3,8 @@ title = "Logging Implementation Record"
 weight = 82
 sort_by = "weight"
 [extra]
-source_file_hash = "56b4aab297c3ddc3005c20f1fdad538024cdf538"
-translated_at = "2026-12-03T14:46:49Z"
+source_file_hash = "4f0b227b6658f130fcef44cf394204453391e396"
+translated_at = "2026-12-15T06:10:00Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -73,6 +73,12 @@ The comparison now sits outside the `match`, shared by both entry points. **Quie
 `[MIC]` → `[AUDIO]`, `[SPEAKER]` → `[PLAY]`, `[TOUCH]` → `[INPUT]`, `[RADIO]` → `[WIFI]`, `[PSRAM]` → `[HEAP]`, `[BACKLIGHT]` → `[DISPLAY]`.
 
 The rule is **one tag per module**, not one per peripheral: the microphone and the speaker are two ends of the same capture/playback path, touch and the button are two ends of one input path, PSRAM is the heap, the backlight is part of the panel, and the radio serves only Wi-Fi.
+
+## `--no-reset` uses a passive read and never touches the chip
+
+`[measured, 2026-12-15]` `iot-tool log --no-reset` used to run `espflash monitor --no-reset`, which still goes through `Using flash stub` and leaves the application stopped: not one more serial line, and `https://<ip>/` and ping both stop answering — it looks like a firmware hang, while the monitor is in fact holding the chip. At the same moment `cat /dev/cu.<port>` disturbs nothing and the network keeps running.
+
+So `--no-reset` now runs `cat <port>` to read the same bytes (`[test]` `a_capture_resets_by_default_and_does_not_ask_espflash_when_it_must_not` asserts this path never reaches espflash), while the resetting path still runs `espflash monitor --after <reset>`. Watching the log while traffic flows needs nothing else.
 
 ## Known gaps
 

@@ -93,6 +93,7 @@ esp32c6-devkitc-1 = [
   "dep:iot-bsp-esp",
   "iot-bsp-esp/esp32c6-devkitc-1",
   "wifi",
+  "tls",
 ]
 esp32s3 = [
   "dep:iot-chip-esp",

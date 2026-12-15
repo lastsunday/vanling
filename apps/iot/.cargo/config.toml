@@ -3,7 +3,14 @@ target-dir = "target"
 
 [target.riscv32imac-unknown-none-elf]
 runner = "espflash flash --monitor"
-rustflags = ["-C", "link-arg=-Tlinkall.x"]
+rustflags = [
+  "-C", "link-arg=-Tlinkall.x",
+  # The second script lands after linkall.x and lifts the main stack into dram2_seg, which
+  # is where the heap's extra 56 KiB comes from. See crates/app/linker/esp32c6-main-stack.x.
+  "-C", "link-arg=-Tesp32c6-main-stack.x",
+  # The TLS provider asks getrandom for entropy; the backend is the chip RNG in `main.rs`.
+  "--cfg", 'getrandom_backend="custom"',
+]
 
 [target.xtensa-esp32s3-none-elf]
 runner = "espflash flash --monitor"
@@ -30,9 +37,10 @@ ESP_RTOS_CONFIG_HW_TASK_OVERFLOW_DETECTION = "false"
 ESP_HAL_CONFIG_STACK_GUARD_MONITORING = "false"
 ESP_RTOS_CONFIG_SW_TASK_OVERFLOW_DETECTION = "true"
 
-# Three segments is 3xMSS of advertised window, which is what the driver heap can hold;
-# rc.0's default (0, the whole socket buffer) needs an RX queue this part cannot afford.
-ESP_RADIO_CONFIG_WIFI_MAX_BURST_SIZE = "3"
+# One block-ack window and all four dynamic RX buffers: a larger advertised window would
+# only drop frames the driver has no buffer for. rc.0's default (0) advertises the whole
+# 12 KiB socket buffer, which needs an RX queue this part cannot afford.
+ESP_RADIO_CONFIG_WIFI_MAX_BURST_SIZE = "4"
 # Refused TX frames wait for the next poll instead of being dropped; measured as the difference
 # between a stalled 190 KB asset and a finished one (`@/records/iot/wifi.md`).
 ESP_RADIO_CONFIG_WIFI_TX_RETRY = "true"

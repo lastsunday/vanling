@@ -1,8 +1,12 @@
 //! The current page's own clock: motion the snapshot cannot carry by itself.
 
-use super::super::pacing::MAX_CATCH_UP_MS;
+use super::super::pacing::STEP_MS;
 use crate::runtime::system::System;
 use crate::state::DeviceManager;
+
+/// How far one pass may move a scroll: five steps. A longer stall is not replayed whole,
+/// because that is a jump rather than the flight the finger started.
+const MAX_PAGE_STEP_MS: u32 = STEP_MS * 5;
 
 /// Drives page physics on wall time, not on a fixed step per loop pass.
 ///
@@ -28,7 +32,7 @@ impl Default for PageSystem {
 /// replay a scroll's whole flight at once. The first pass has no previous stamp and moves 0.
 fn page_step(last_ms: &mut Option<u32>, now_ms: u32) -> u16 {
     match last_ms.replace(now_ms) {
-        Some(previous) => now_ms.wrapping_sub(previous).min(MAX_CATCH_UP_MS) as u16,
+        Some(previous) => now_ms.wrapping_sub(previous).min(MAX_PAGE_STEP_MS) as u16,
         None => 0,
     }
 }
@@ -56,11 +60,11 @@ mod tests {
             52,
             "a 52 ms pass advances 52 ms"
         );
-        assert_eq!(page_step(&mut last, 5_000), MAX_CATCH_UP_MS as u16);
+        assert_eq!(page_step(&mut last, 5_000), MAX_PAGE_STEP_MS as u16);
         assert_eq!(page_step(&mut last, 5_020), 20);
         assert_eq!(
             page_step(&mut last, 5_000),
-            MAX_CATCH_UP_MS as u16,
+            MAX_PAGE_STEP_MS as u16,
             "a counter that wrapped is a stall, not a negative step"
         );
     }

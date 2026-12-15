@@ -7,3 +7,6 @@ edition.workspace = true
 libm = { workspace = true }
 p256 = { workspace = true }
 sha2 = { workspace = true }
+
+[dev-dependencies]
+zune-jpeg = "0.5"

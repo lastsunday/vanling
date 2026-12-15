@@ -47,6 +47,14 @@ impl RenderSet {
         self.slots.push(slot);
     }
 
+    /// A lane changed outside the state diff (a browser asked for a stream): the next tick
+    /// must step every renderer, because none of them saw an appearance.
+    pub fn wake(&mut self) {
+        for slot in &mut self.slots {
+            slot.drive = Drive::TimeDriven;
+        }
+    }
+
     /// Diffs the state, fans the changed appearances out to the renderers that claim those
     /// topics, and steps the ones that asked for time. Answers whether any still wants frames.
     pub fn tick(

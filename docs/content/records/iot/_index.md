@@ -120,8 +120,8 @@ Vanling 自有 ESP32 固件（`apps/iot`）的当前约束、陷阱与被否方�
 | 发现 | 结论 |
 | --- | --- |
 | 为什么是 `vanling.local` | `getUserMedia` 只认 secure context；证书签不了 DHCP 地址，所以站点用域名，固件自带 mDNS 回答 A |
-| 媒体通道 | 同一 WebSocket 上 `0x11`–`0x14` 四条二进制 lane；默认 80×60 4 bit 10 fps ≈ 24 KB/s，μ-law 音频 8 KB/s |
-| 设备摄像头何时出帧 | **只有 Camera 页在绘制时**；UI 打开视频会同时发 `page` 切页，音频不受页面约束 |
+| 媒体通道 | 同一 WebSocket 上 `0x11`–`0x14` 四条二进制 lane；设备视频是 320×240 灰度 JPEG（实测 5 fps ≈ 97 KB/s），浏览器上行 80×60 4 bit ≈ 24 KB/s，16 kHz μ-law 音频 16 KB/s |
+| 设备摄像头何时出帧 | **由 `WANT_VIDEO`/`WANT_REMOTE` 决定，与当前页无关**；流结束重画用户页，音频也不受页面约束；`iot-tool media page` 在 Menu 页实测出帧 |
 | 证书私钥 | 所有构建共用一把，仅限局域网；上游 `rustls-rustcrypto` 自己声明不能用于生产 |
 
 ### 日志

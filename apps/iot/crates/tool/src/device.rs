@@ -156,23 +156,24 @@ pub fn flash_args(flash: &Flash, port: &str) -> Vec<String> {
 }
 
 pub fn monitor_args(log: &Log, port: &str) -> Vec<String> {
-    let mut args = vec![
+    vec![
         "monitor".to_string(),
         "--non-interactive".to_string(),
         "--port".to_string(),
         port.to_string(),
-    ];
-    if log.no_reset {
-        args.push("--no-reset".to_string());
-    } else {
-        args.extend([
-            "--after".to_string(),
-            log.after
-                .clone()
-                .unwrap_or_else(|| log.board.reset().to_string()),
-        ]);
-    }
-    args
+        "--after".to_string(),
+        log.after
+            .clone()
+            .unwrap_or_else(|| log.board.reset().to_string()),
+    ]
+}
+
+/// The passive reader `--no-reset` uses. espflash's monitor loads its stub even with
+/// `--no-reset`, and that stub stops the application: the console goes silent *and* the network
+/// stops answering (`@/records/iot/logging.md`). Opening the callout device reads the same
+/// bytes without touching the chip.
+pub fn plain_args(port: &str) -> Vec<String> {
+    vec![port.to_string()]
 }
 
 pub fn reset_args(board: Board, port: &str) -> Vec<String> {
@@ -224,12 +225,17 @@ struct Watch {
 /// left hanging.
 pub fn log(log: &Log, port: Option<&str>) -> Result<(), String> {
     let port = resolve_port(port)?;
-    let mut child = Command::new("espflash")
-        .args(monitor_args(log, &port))
+    let (program, args) = if log.no_reset {
+        ("cat", plain_args(&port))
+    } else {
+        ("espflash", monitor_args(log, &port))
+    };
+    let mut child = Command::new(program)
+        .args(&args)
         .env("ESPFLASH_SKIP_UPDATE_CHECK", "true")
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("espflash: {e}"))?;
+        .map_err(|e| format!("{program}: {e}"))?;
     let mut sink = match &log.out {
         Some(path) => {
             Some(std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?)
@@ -266,13 +272,13 @@ pub fn log(log: &Log, port: Option<&str>) -> Result<(), String> {
         match child.try_wait() {
             Ok(Some(status)) if !status.success() => {
                 let _ = reader.join();
-                return Err(format!("espflash monitor exited with {status}"));
+                return Err(format!("{program} exited with {status}"));
             }
             Ok(Some(_)) => break Stop::Exited,
             Ok(None) => {}
             Err(e) => {
                 let _ = reader.join();
-                return Err(format!("espflash monitor: {e}"));
+                return Err(format!("{program}: {e}"));
             }
         }
         if watch.matched.load(Ordering::Relaxed) {
@@ -671,7 +677,7 @@ mod tests {
     }
 
     #[test]
-    fn a_capture_resets_by_default_and_says_so_when_it_does_not() {
+    fn a_capture_resets_by_default_and_does_not_ask_espflash_when_it_must_not() {
         let log = Log {
             board: Board::S3,
             secs: 20,
@@ -688,14 +694,10 @@ mod tests {
             args.windows(2)
                 .any(|pair| pair == ["--after", "watchdog-reset"])
         );
+        assert!(!args.contains(&"--no-reset".to_string()));
 
-        let quiet = Log {
-            no_reset: true,
-            ..log
-        };
-        let args = monitor_args(&quiet, "p");
-        assert!(args.contains(&"--no-reset".to_string()));
-        assert!(!args.contains(&"--after".to_string()));
+        // A passive capture must never reach espflash: its stub stops the application.
+        assert_eq!(plain_args("/dev/cu.usbmodem1"), ["/dev/cu.usbmodem1"]);
     }
 
     #[test]

@@ -30,8 +30,9 @@ import { Network } from './pages/Network';
 import { System } from './pages/System';
 import { Setup } from './pages/Setup';
 import { Media } from './pages/Media';
+import { State } from './pages/State';
 
-const views = ['overview', 'media', 'display', 'rgb', 'network', 'system'] as const;
+const views = ['overview', 'media', 'state', 'display', 'rgb', 'network', 'system'] as const;
 type View = (typeof views)[number];
 
 export function App() {
@@ -173,6 +174,7 @@ function Console({ info }: { info: Hello }) {
         <Tabs.List grow mb="md">
           <Tabs.Tab value="overview">{t('nav.overview')}</Tabs.Tab>
           {hasMedia ? <Tabs.Tab value="media">{t('nav.media')}</Tabs.Tab> : null}
+          <Tabs.Tab value="state">{t('nav.state')}</Tabs.Tab>
           {hasScreen ? <Tabs.Tab value="display">{t('nav.display')}</Tabs.Tab> : null}
           {hasRgb ? <Tabs.Tab value="rgb">{t('nav.rgb')}</Tabs.Tab> : null}
           <Tabs.Tab value="network">{t('nav.network')}</Tabs.Tab>
@@ -188,8 +190,9 @@ function Console({ info }: { info: Hello }) {
           )}
         </Tabs.Panel>
         <Tabs.Panel value="media">
-          {state ? <Media stream={live} connected={connected} send={send} /> : null}
+          {state ? <Media stream={live} connected={connected} /> : null}
         </Tabs.Panel>
+        <Tabs.Panel value="state">{state ? <State state={state} /> : null}</Tabs.Panel>
         <Tabs.Panel value="display">{state ? <Display state={state} send={send} /> : null}</Tabs.Panel>
         <Tabs.Panel value="rgb">{state ? <Rgb state={state} send={send} /> : null}</Tabs.Panel>
         <Tabs.Panel value="network">

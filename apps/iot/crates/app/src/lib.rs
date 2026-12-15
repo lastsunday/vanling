@@ -300,6 +300,7 @@ where
         capture,
         scan,
         http,
+        &runtime.media_wake,
         readiness,
         renderers,
         &mut manager,

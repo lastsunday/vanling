@@ -13,11 +13,20 @@ use crate::stack::note_stack_high_water;
 use super::*;
 
 const THUMBNAIL_INTERVAL_MS: u64 = CAMERA_THUMBNAIL_PERIOD_MS as u64;
+/// How long a stream capture may hold the clock open for one frame. A sensor that is not
+/// answering must not keep the interference on: the page retries on the next due tick.
+const CAPTURE_BUDGET_MS: u64 = 1_000;
 
 pub(super) struct CameraFeed {
     source: Option<Box<dyn FrameSource + Send>>,
     thumbnail_last_ms: Option<u64>,
     tap_last_ms: Option<u64>,
+    /// A stream capture has the clock open and is waiting for the sensor's frame.
+    capturing: bool,
+    capture_since_ms: u64,
+    /// Real time. The pacer's frame clock skips the steps a late pass missed, and a sensor
+    /// timeout or the stream's pace must not inherit that jump.
+    started: Instant,
 }
 
 impl CameraFeed {
@@ -26,7 +35,14 @@ impl CameraFeed {
             source: None,
             thumbnail_last_ms: None,
             tap_last_ms: None,
+            capturing: false,
+            capture_since_ms: 0,
+            started: Instant::now(),
         }
+    }
+
+    fn now_ms(&self) -> u64 {
+        self.started.elapsed().as_millis()
     }
 
     pub(super) fn attach(&mut self, camera: Box<dyn FrameSource + Send>) {
@@ -47,33 +63,100 @@ impl CameraFeed {
         true
     }
 
-    /// Hands the finished picture to the network lanes, at the page's pace rather than the
-    /// panel's.
-    pub(super) fn tap(&mut self, frame: &mut [u8], width: usize, height: usize, now_ms: u64) {
+    /// One pass of the video stream: opens the clock only when a picture is due and the last
+    /// one has left, encodes the first whole frame, and gates the clock again. Answers the
+    /// reading to paint when a new picture is in the buffer.
+    pub(super) fn capture(
+        &mut self,
+        frame: &mut [u8],
+        width: usize,
+        height: usize,
+    ) -> Option<CameraSnapshot> {
         use iot_core::drivers::media;
-        let wanted = media::wanted();
-        if wanted & media::WANT_VIDEO != 0 {
-            let due = self
-                .tap_last_ms
-                .is_none_or(|last| now_ms.saturating_sub(last) >= u64::from(media::frame_ms()));
-            if due {
-                media::camera()
-                    .publish_with(|out| media::pack_gray565(frame, width, height, 4, out));
-                self.tap_last_ms = Some(now_ms);
+        let now_ms = self.now_ms();
+        let due = media::wanted() & media::WANT_VIDEO != 0
+            && !media::camera().waiting()
+            && media::camera_due(self.tap_last_ms, now_ms);
+        let source = self.source.as_mut()?;
+        if !self.capturing {
+            if !due {
+                source.gate();
+                return None;
             }
+            source.wake();
+            self.capturing = true;
+            self.capture_since_ms = now_ms;
         }
-        if wanted & media::WANT_REMOTE != 0 {
+        let advance = source.advance(frame, now_ms);
+        if advance != FrameAdvance::Fresh {
+            if now_ms.saturating_sub(self.capture_since_ms) < CAPTURE_BUDGET_MS {
+                return None;
+            }
+            log::debug!(
+                "[CAM] no frame in {} ms, clock gated",
+                now_ms.saturating_sub(self.capture_since_ms)
+            );
+            source.gate();
+            self.capturing = false;
+            self.tap_last_ms = Some(now_ms);
+            return None;
+        }
+        let started = Instant::now();
+        let mut encoded = 0;
+        media::camera().publish_with(|out| {
+            let len = media::encode_jpeg565(
+                frame,
+                width,
+                height,
+                media::CAMERA_STEP,
+                media::CAMERA_QUALITY,
+                out,
+            );
+            encoded = len.unwrap_or(0);
+            len
+        });
+        if encoded == 0 {
+            // Nothing was published, so the lane is released rather than left waiting.
+            media::camera().delivered();
+            log::debug!("[CAM] the frame did not encode");
+        } else if self.tap_last_ms.is_none() {
+            log::info!(
+                "[CAM] streaming {}x{} jpegs, first {encoded} B in {} ms, clock gated between \
+                 frames",
+                media::CAMERA_WIDTH,
+                media::CAMERA_HEIGHT,
+                started.elapsed().as_millis()
+            );
+        }
+        source.gate();
+        self.capturing = false;
+        self.tap_last_ms = Some(now_ms);
+        Some(CameraSnapshot {
+            counters: source.counters(),
+            geometry: source.geometry(),
+            starting: false,
+            fault: source.fault(),
+        })
+    }
+
+    /// Draws the browser's picture into the frame, under the page's own ink.
+    pub(super) fn overlay_remote(&mut self, frame: &mut [u8], width: usize, height: usize) {
+        use iot_core::drivers::media;
+        if media::wanted() & media::WANT_REMOTE != 0 {
             media::blit_remote(frame, width, height);
         }
     }
 
-    pub(super) fn advance(
-        &mut self,
-        frame: &mut [u8],
-        now_ms: u64,
-        period_ms: u32,
-    ) -> Option<CameraSnapshot> {
+    pub(super) fn advance(&mut self, frame: &mut [u8], period_ms: u32) -> Option<CameraSnapshot> {
+        let now_ms = self.now_ms();
         let source = self.source.as_mut()?;
+        if self.capturing {
+            // The lane closed with the clock still gated: hand the page back a preview path
+            // that brings the part up again instead of polling a clock-less ring.
+            self.capturing = false;
+            source.pause();
+            source.resume(frame);
+        }
         let advance = source.advance(frame, now_ms);
         let fault = source.fault();
         if fault.is_none() && advance != FrameAdvance::Fresh {
@@ -123,7 +206,7 @@ impl CameraTarget for Screen {
 impl Screen {
     fn paint_camera(
         &mut self,
-        now_ms: u64,
+        _now_ms: u64,
         period_ms: u32,
         painter: &mut dyn ScreenPainter,
         snapshot: &dyn Any,
@@ -134,16 +217,37 @@ impl Screen {
         let context = self.context();
         let frame = &mut self.frame[..bytes];
 
-        if !self.owner.is_camera() {
-            if !self.camera.resume(frame) {
+        use iot_core::drivers::media;
+        let wanted = media::wanted();
+        let remote = wanted & media::WANT_REMOTE != 0;
+        let readout = if wanted & media::WANT_VIDEO != 0 {
+            // A session streams to the browser: the sensor's clock is the lane's to open, and
+            // the glass keeps the page the user was on. Painting the feed here would spend
+            // the executor and the panel's wire on a picture nobody at the board is looking
+            // at (`@/records/iot/camera.md`).
+            let readout = self.camera.capture(frame, width, height);
+            // The DMA writes into this very buffer, so a capture that timed out may still
+            // have touched rows: the page must refill the ground before it draws again.
+            if !self.owner.is_camera() {
+                self.owner.taken();
+            }
+            if !remote {
                 return false;
             }
-            self.owner.taken();
-        }
-        let Some(readout) = self.camera.advance(frame, now_ms, period_ms) else {
+            readout
+        } else {
+            if !self.owner.is_camera() {
+                if !self.camera.resume(frame) {
+                    return false;
+                }
+                self.owner.taken();
+            }
+            self.camera.advance(frame, period_ms)
+        };
+        let Some(readout) = readout else {
             return false;
         };
-        self.camera.tap(frame, width, height, now_ms);
+        self.camera.overlay_remote(frame, width, height);
 
         let render_start = Instant::now();
         painter.paint_camera(

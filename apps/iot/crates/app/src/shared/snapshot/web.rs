@@ -10,7 +10,7 @@ use crate::shared::model::{DeviceState, GlowScope, LightState, MAX_LIGHTS, Surfa
 use crate::shared::route::PageId;
 
 /// The largest state document this build can write. A worst-case test pins the real one under it.
-pub const STATE_BYTES: usize = 1_024;
+pub const STATE_BYTES: usize = 1_280;
 
 /// One bit per top-level group, so a page can subscribe to the parts it draws.
 pub const FIELD_PAGE: u16 = 1 << 0;
@@ -25,7 +25,10 @@ pub const FIELD_PLAYBACK: u16 = 1 << 8;
 pub const FIELD_MUTED: u16 = 1 << 9;
 pub const FIELD_DROPPED: u16 = 1 << 10;
 pub const FIELD_HEALTH: u16 = 1 << 11;
-pub const FIELD_ALL: u16 = (1 << 12) - 1;
+pub const FIELD_INPUT: u16 = 1 << 12;
+pub const FIELD_MOTION: u16 = 1 << 13;
+pub const FIELD_LEVEL: u16 = 1 << 14;
+pub const FIELD_ALL: u16 = (1 << 15) - 1;
 
 /// A group's name as the page names it; `None` for a name this build has no group for.
 pub fn field_mask(name: &str) -> Option<u16> {
@@ -42,6 +45,9 @@ pub fn field_mask(name: &str) -> Option<u16> {
         "muted" => FIELD_MUTED,
         "dropped" => FIELD_DROPPED,
         "health" => FIELD_HEALTH,
+        "input" => FIELD_INPUT,
+        "motion" => FIELD_MOTION,
+        "level" => FIELD_LEVEL,
         _ => return None,
     })
 }
@@ -67,6 +73,14 @@ pub struct WebGlow {
     pub period: u16,
     pub hue: u8,
     pub peak: u8,
+}
+
+/// The glass's last contact, as the input card reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WebInput {
+    pub down: bool,
+    pub x: u16,
+    pub y: u16,
 }
 
 /// The counters the system page shows.
@@ -110,6 +124,12 @@ pub struct WebState {
     pub muted: bool,
     pub dropped: u32,
     pub health: WebHealth,
+    pub input: WebInput,
+    /// Accelerometer mG then gyroscope tenths of a degree, per axis.
+    pub motion: [i32; 6],
+    pub motion_valid: bool,
+    /// A-weighted microphone RMS in LSB; `0` while no capture runs.
+    pub level: u16,
 }
 
 impl WebState {
@@ -179,6 +199,26 @@ impl WebState {
                 uptime: 0,
                 served: state.server.served,
             },
+            input: match state.touch.last {
+                Some(event) if event.len > 0 => WebInput {
+                    down: true,
+                    x: event.points[0].x,
+                    y: event.points[0].y,
+                },
+                _ => WebInput::default(),
+            },
+            motion: state.motion.sample.map_or([0; 6], |sample| {
+                [
+                    sample.accel_mg[0],
+                    sample.accel_mg[1],
+                    sample.accel_mg[2],
+                    sample.gyro_dps_x10[0],
+                    sample.gyro_dps_x10[1],
+                    sample.gyro_dps_x10[2],
+                ]
+            }),
+            motion_valid: state.motion.sample.is_some_and(|sample| sample.valid),
+            level: state.audio.view.live.dba_lsb,
         }
     }
 
@@ -223,6 +263,9 @@ impl WebState {
             && (mask & FIELD_DROPPED == 0
                 || push_count(out, comma, "dropped", self.dropped as usize))
             && (mask & FIELD_HEALTH == 0 || self.write_health(out, comma))
+            && (mask & FIELD_INPUT == 0 || self.write_input(out, comma))
+            && (mask & FIELD_MOTION == 0 || self.write_motion(out, comma))
+            && (mask & FIELD_LEVEL == 0 || push_number(out, comma, "level", i64::from(self.level)))
     }
 
     fn write_diff(&self, out: &mut impl Sink, comma: &mut bool, prev: &Self, mask: u16) -> bool {
@@ -279,6 +322,21 @@ impl WebState {
             return false;
         }
         if mask & FIELD_HEALTH != 0 && self.health != prev.health && !self.write_health(out, comma)
+        {
+            return false;
+        }
+        if mask & FIELD_INPUT != 0 && self.input != prev.input && !self.write_input(out, comma) {
+            return false;
+        }
+        if mask & FIELD_MOTION != 0
+            && (self.motion != prev.motion || self.motion_valid != prev.motion_valid)
+            && !self.write_motion(out, comma)
+        {
+            return false;
+        }
+        if mask & FIELD_LEVEL != 0
+            && self.level != prev.level
+            && !push_number(out, comma, "level", i64::from(self.level))
         {
             return false;
         }
@@ -412,6 +470,32 @@ impl WebState {
             && out.write(b"}")
     }
 
+    fn write_input(&self, out: &mut impl Sink, comma: &mut bool) -> bool {
+        push_field(out, comma, "input")
+            && out.write(b"{")
+            && {
+                let mut inner = false;
+                push_bool(out, &mut inner, "down", self.input.down)
+                    && push_count(out, &mut inner, "x", usize::from(self.input.x))
+                    && push_count(out, &mut inner, "y", usize::from(self.input.y))
+            }
+            && out.write(b"}")
+    }
+
+    fn write_motion(&self, out: &mut impl Sink, comma: &mut bool) -> bool {
+        push_field(out, comma, "motion")
+            && out.write(b"{")
+            && {
+                let mut inner = false;
+                push_field(out, &mut inner, "accel")
+                    && write_numbers(out, &self.motion[..3])
+                    && push_field(out, &mut inner, "gyro")
+                    && write_numbers(out, &self.motion[3..])
+                    && push_bool(out, &mut inner, "valid", self.motion_valid)
+            }
+            && out.write(b"}")
+    }
+
     fn write_health(&self, out: &mut impl Sink, comma: &mut bool) -> bool {
         push_field(out, comma, "health")
             && out.write(b"{")
@@ -484,6 +568,14 @@ fn error_code(error: NetworkError) -> u8 {
     }
 }
 
+fn write_numbers(out: &mut impl Sink, values: &[i32]) -> bool {
+    out.write(b"[")
+        && values.iter().enumerate().all(|(index, value)| {
+            (index == 0 || out.write(b",")) && iot_core::web::wire::push_i64(out, i64::from(*value))
+        })
+        && out.write(b"]")
+}
+
 fn write_string(out: &mut impl Sink, bytes: &[u8]) -> bool {
     iot_core::web::json::push_string(out, bytes)
 }
@@ -511,6 +603,9 @@ mod tests {
         assert!(text.contains("\"address\":null"), "{text}");
         assert!(text.contains("\"glow\":{"), "{text}");
         assert!(text.contains("\"health\":{"), "{text}");
+        assert!(text.contains("\"input\":{"), "{text}");
+        assert!(text.contains("\"motion\":{"), "{text}");
+        assert!(text.contains("\"level\":0"), "{text}");
         assert_eq!(text.matches("\"mode\":").count(), MAX_LIGHTS, "{text}");
     }
 
@@ -558,6 +653,14 @@ mod tests {
                 uptime: u32::MAX,
                 served: u32::MAX,
             },
+            input: WebInput {
+                down: true,
+                x: u16::MAX,
+                y: u16::MAX,
+            },
+            motion: [i32::MIN; 6],
+            motion_valid: true,
+            level: u16::MAX,
         };
         // Quotes escape to two bytes each, so a hostile SSID is the widest form.
         state.ssid = [b'"'; 32];

@@ -125,12 +125,20 @@ const SDP_16_BIT: u8 = 0x0C;
 const SDP_FRAME_MASK: u8 = 0x03;
 const SDP_I2S: u8 = 0x00;
 
-/// DAC volume: 0x00 is −95.5 dB, 0xBF is 0 dB, 0xFF is +32 dB, in 0.5 dB steps. Sixty per
-/// cent is −20 dB per the esp_codec_dev convention (percent maps linearly onto dB from −50 at
-/// 0 to 0 at 100): unity drives the small power amp into clipping at full-scale tones.
-pub const DAC_VOLUME_60: u8 = DAC_VOLUME_MIN + 60;
-/// The bottom of the usable range: −50 dB, the quietest the board is asked to play.
+/// DAC volume: 0x00 is −95.5 dB, 0xBF is 0 dB, 0xFF is +32 dB, in 0.5 dB steps. The page's
+/// top stops at −6 dB because the DAC's unity step drives the small power amp into clipping on
+/// full-scale tones; the bring-up's audible default sits inside that range.
 pub const DAC_VOLUME_MIN: u8 = 0x5B;
+pub const DAC_VOLUME_MAX: u8 = 0xB3;
+/// Sixty per cent: −23.5 dB on the −50…−6 dB segment, the level the bring-up keeps until the
+/// page moves the slider.
+pub const DAC_VOLUME_60: u8 = volume_level(60);
+
+const fn volume_level(percent: u8) -> u8 {
+    let percent = if percent > 100 { 100 } else { percent } as u32;
+    let span = (DAC_VOLUME_MAX - DAC_VOLUME_MIN) as u32;
+    (DAC_VOLUME_MIN as u32 + (percent * span + 50) / 100) as u8
+}
 
 const DAC_MUTE_FIELD: u8 = 0x60;
 const DAC_MUTED: u8 = 0x60;
@@ -221,7 +229,6 @@ const START: &[Step] = &[
     write(REG_DAC_RAMP, 0x08),
     write(REG_GP, 0x00),
     write(REG_GPIO, 0x58),
-    write(REG_DAC_VOLUME, DAC_VOLUME_60),
     merge(REG_DAC_MUTE, DAC_MUTE_FIELD, 0x00),
 ];
 
@@ -329,6 +336,8 @@ pub struct Es8311<D> {
     /// know which strap it got until one of them answers.
     alternate: Option<u8>,
     running: bool,
+    /// The page's level, kept so a bring-up or retry restores it instead of the default.
+    volume: u8,
     /// Why the last bring-up attempt failed, kept so a page can name it without trying again.
     fault: Option<&'static str>,
 }
@@ -340,6 +349,7 @@ impl<D: I2c> Es8311<D> {
             addr,
             alternate: None,
             running: false,
+            volume: 60,
             fault: None,
         }
     }
@@ -352,6 +362,7 @@ impl<D: I2c> Es8311<D> {
             addr,
             alternate: Some(alternate),
             running: false,
+            volume: 60,
             fault: None,
         }
     }
@@ -375,14 +386,19 @@ impl<D: I2c> Es8311<D> {
         Ok(())
     }
 
-    /// Releases the DAC out of reset, at unity volume and unmuted.
+    /// Releases the DAC out of reset at the page's saved level, unmuted.
     pub fn start(&mut self) -> Result<(), Es8311Error<D::Error>> {
-        Ok(register_seq::run(&mut self.i2c, self.addr, &[START])?)
+        register_seq::run(&mut self.i2c, self.addr, &[START])?;
+        let volume = self.volume;
+        self.write_volume(volume)
     }
 
-    /// Sets the DAC level as a percentage of the codec's usable range.
+    /// Sets the DAC level as a percentage of the codec's usable range, and keeps it so the
+    /// next bring-up or retry comes back at the same level.
     pub fn write_volume(&mut self, percent: u8) -> Result<(), Es8311Error<D::Error>> {
-        let level = DAC_VOLUME_MIN.saturating_add(percent.min(100));
+        let percent = percent.min(100);
+        self.volume = percent;
+        let level = volume_level(percent);
         Ok(register_seq::run(
             &mut self.i2c,
             self.addr,
@@ -568,18 +584,30 @@ mod tests {
             Some(DAC_VOLUME_60)
         );
         codec.write_volume(100).expect("volume");
-        // Percent maps onto −50 dB … 0 dB, so full scale is the codec's unity step and nothing
-        // above it: the small power amp clips at unity, which is why the default is 60 and not
-        // 100, but a slider at the top must still be able to ask for it.
+        // Percent maps onto −50 dB … −6 dB: the top leaves the power amp its headroom, so the
+        // slider's last step is loud without asking the codec for unity.
         assert_eq!(
             codec.i2c.writes_of(REG_DAC_VOLUME).last().copied(),
-            Some(0xBF)
+            Some(DAC_VOLUME_MAX)
         );
+        assert!(DAC_VOLUME_MAX < 0xBF, "the top of the slider reached unity");
         codec.write_volume(200).expect("volume");
         assert_eq!(
             codec.i2c.writes_of(REG_DAC_VOLUME).last().copied(),
-            Some(0xBF),
-            "anything past 100% has to clamp at unity, not step into the +32 dB region"
+            Some(DAC_VOLUME_MAX),
+            "anything past 100% has to clamp at the top of the usable range"
+        );
+    }
+
+    #[test]
+    fn a_level_set_before_a_bring_up_survives_it() {
+        let mut codec = codec();
+        codec.write_volume(30).expect("volume");
+        codec.init().expect("init");
+        assert_eq!(
+            codec.i2c.writes_of(REG_DAC_VOLUME).last().copied(),
+            Some(volume_level(30)),
+            "the bring-up reset the page's level to the default"
         );
     }
 

@@ -3,8 +3,8 @@ title = "IoT Implementation Records"
 weight = 10
 sort_by = "weight"
 [extra]
-source_file_hash = "30741e73cff74588e8ac9e4bb77e8d795030f0dd"
-translated_at = "2026-12-09T04:06:23Z"
+source_file_hash = "8cf847bb517b74363ecda9f1c14f904d5abb8580"
+translated_at = "2026-12-15T03:06:20Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -123,8 +123,8 @@ Conclusions first; numbers stay only when the number is the conclusion. Basis ta
 | Finding | Conclusion |
 | --- | --- |
 | Why `vanling.local` | `getUserMedia` needs a secure context; a certificate cannot name a DHCP address, so the page uses a name and the firmware answers A over mDNS |
-| Media lanes | `0x11`–`0x14` ride the same WebSocket; the default 80×60 4-bit 10 fps is ≈ 24 KB/s and μ-law audio 8 KB/s |
-| When the device camera frames | **Only while the Camera page is drawn**; turning on video also sends `page`, while audio is never page-bound |
+| Media lanes | `0x11`–`0x14` ride the same WebSocket; device video is 320×240 greyscale JPEG (measured 5 fps ≈ 97 kB/s), browser upstream is 80×60 4-bit ≈ 24 kB/s, 16 kHz μ-law audio is 16 kB/s |
+| When the device camera frames | **Decided by `WANT_VIDEO`/`WANT_REMOTE`, not by the page**; ending the stream repaints the user's page, and audio is never page-bound either; `iot-tool media page` measured frames on the Menu page |
 | Certificate key | One key for every build, LAN-only; upstream `rustls-rustcrypto` says it is not for production |
 
 ### Logging

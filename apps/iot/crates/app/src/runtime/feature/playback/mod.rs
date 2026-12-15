@@ -8,6 +8,7 @@ use crate::runtime::workers::{self, FeedWake};
 use crate::shared::intent::{BusinessIntent, Intent, PlaybackAction};
 use crate::state::PlaybackCommand;
 use alloc::boxed::Box;
+use alloc::vec::Vec;
 use core::cell::RefCell;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use embassy_futures::join::join;
@@ -29,6 +30,9 @@ struct FeedStats {
     worst_work_us: AtomicU32,
 }
 
+/// A cue the page asked for while the speaker may already be carrying a call.
+type Cue = Mutex<CriticalSectionRawMutex, RefCell<Option<Box<dyn SampleSource>>>>;
+
 /// The driver plus what the two sides need to agree on without a lock: whether a sound is
 /// still on the ring, whether the feed side has drained one, and how the ring has been kept.
 pub struct Output {
@@ -38,6 +42,8 @@ pub struct Output {
     /// Whether the control side believes a sound is on the ring. The feed side reads this
     /// to decide whether a drained ring means a sound ended or just idle silence.
     sounding: AtomicBool,
+    /// Built once with the output and passed to every mix, so there is one global per entry.
+    cue: &'static Cue,
 }
 
 impl Output {
@@ -47,6 +53,7 @@ impl Output {
             stats: FeedStats::default(),
             done: AtomicBool::new(false),
             sounding: AtomicBool::new(false),
+            cue: &*Box::leak(Box::new(Mutex::new(RefCell::new(None)))),
         }
     }
 }
@@ -68,14 +75,35 @@ pub(crate) fn take_stats(shared: &Shared) -> (u32, u32, u32, u32) {
     })
 }
 
-/// Starts a sound. Parsing and allocating stay outside the lock the feed interrupt takes;
-/// the lock covers one `play` and the bookkeeping it implies.
+/// Starts a sound. A page's tone must not cut a live call: it waits in the cue slot and is
+/// mixed on top. Parsing and allocating stay outside the lock the feed interrupt takes.
 pub fn start(shared: &'static Shared, sound: Sound) -> Result<(), SpeakerFault> {
-    start_source(shared, sounds::source_of(sound)?)
+    let source = sounds::source_of(sound)?;
+    let cue = shared.lock(|shared| shared.cue);
+    cue.lock(|slot| slot.borrow_mut().replace(source));
+    if shared.lock(|s| s.sounding.load(Ordering::Relaxed)) {
+        return Ok(());
+    }
+    start_mix(shared, None)
 }
 
-/// Starts a source the caller prepared, for an excitation no catalogue entry names.
+#[cfg_attr(not(feature = "wifi"), allow(dead_code))]
 pub fn start_source(
+    shared: &'static Shared,
+    source: Box<dyn SampleSource>,
+) -> Result<(), SpeakerFault> {
+    start_mix(shared, Some(source))
+}
+
+fn start_mix(
+    shared: &'static Shared,
+    voice: Option<Box<dyn SampleSource>>,
+) -> Result<(), SpeakerFault> {
+    let cue = shared.lock(|shared| shared.cue);
+    start_playing(shared, Box::new(Mix::new(voice, cue)))
+}
+
+fn start_playing(
     shared: &'static Shared,
     source: Box<dyn SampleSource>,
 ) -> Result<(), SpeakerFault> {
@@ -89,6 +117,62 @@ pub fn start_source(
         }
         accepted
     })
+}
+
+/// The one source the speaker sees: the call, the waiting cue, or both summed.
+struct Mix {
+    voice: Option<Box<dyn SampleSource>>,
+    cue: &'static Cue,
+    scratch: Vec<i16>,
+}
+
+impl Mix {
+    fn new(voice: Option<Box<dyn SampleSource>>, cue: &'static Cue) -> Self {
+        Self {
+            voice,
+            cue,
+            scratch: Vec::new(),
+        }
+    }
+}
+
+impl SampleSource for Mix {
+    fn fill(&mut self, out: &mut [i16]) -> usize {
+        if self.scratch.len() < out.len() {
+            self.scratch.resize(out.len(), 0);
+        }
+        let heard = match self.voice.as_mut() {
+            Some(voice) => {
+                let filled = voice.fill(out);
+                out[filled..].fill(0);
+                filled
+            }
+            None => {
+                out.fill(0);
+                0
+            }
+        };
+        let tone = self.cue.lock(|slot| {
+            let mut slot = slot.borrow_mut();
+            let Some(source) = slot.as_mut() else {
+                return 0;
+            };
+            let filled = source.fill(&mut self.scratch[..out.len()]);
+            if source.done() {
+                *slot = None;
+            }
+            filled
+        });
+        for (sample, tone) in out.iter_mut().zip(&self.scratch[..tone]) {
+            *sample = sample.saturating_add(*tone);
+        }
+        heard.max(tone)
+    }
+
+    fn done(&self) -> bool {
+        self.voice.as_ref().is_none_or(|voice| voice.done())
+            && self.cue.lock(|slot| slot.borrow().is_none())
+    }
 }
 
 /// Whether the ring still carries a sound, so one more frame knows where to start.
@@ -342,6 +426,33 @@ mod tests {
             !feed_edge(&output, false, false),
             "the same ended sound woke the control side twice"
         );
+    }
+
+    #[test]
+    fn a_cue_adds_to_the_call_instead_of_cutting_it() {
+        struct Flat(i16, u32);
+
+        impl SampleSource for Flat {
+            fn fill(&mut self, out: &mut [i16]) -> usize {
+                out.fill(self.0);
+                self.1 -= 1;
+                out.len()
+            }
+
+            fn done(&self) -> bool {
+                self.1 == 0
+            }
+        }
+
+        let cue: &'static Cue = Box::leak(Box::new(Mutex::new(RefCell::new(None))));
+        cue.lock(|slot| slot.borrow_mut().replace(Box::new(Flat(32_000, 1))));
+        let mut mix = Mix::new(Some(Box::new(Flat(1_000, 3))), cue);
+        let mut out = [0i16; 4];
+        assert_eq!(mix.fill(&mut out), 4);
+        assert_eq!(out, [32_767; 4], "the cue did not sound over the call");
+        assert_eq!(mix.fill(&mut out), 4);
+        assert_eq!(out, [1_000; 4], "the call stopped with the cue");
+        assert!(!mix.done(), "the call still had a fill left");
     }
 
     #[test]

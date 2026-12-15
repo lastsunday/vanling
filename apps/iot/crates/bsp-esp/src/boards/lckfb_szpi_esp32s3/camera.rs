@@ -46,7 +46,28 @@ impl SensorStart for Gc2145<SharedI2cDevice> {
                 u8::from(geometry.crop_enabled),
             );
         }
+        if let Ok(colour) = self.read_colour() {
+            log::info!(
+                "[CAM] colour: gain 0x{:02x}, awb r/g/b 0x{:02x}/0x{:02x}/0x{:02x}, \
+                 saturation auto 0x{:02x} cb/cr 0x{:02x}/0x{:02x}",
+                colour.global,
+                colour.red,
+                colour.green,
+                colour.blue,
+                colour.auto_saturation,
+                colour.cb,
+                colour.cr,
+            );
+        }
         Ok(())
+    }
+
+    fn restart(&mut self) -> Result<(), &'static str> {
+        // The reset, the power-on table and the mirror stay in the part; the window is what
+        // has to be written before it streams again. No settle: the read-back in `bring_up`
+        // is the only caller that needs one.
+        self.restart_window(dvp::FRAME_WIDTH, dvp::FRAME_HEIGHT, EXTRACT_RATIO)
+            .map_err(|_| "the sensor would not set its window")
     }
 }
 

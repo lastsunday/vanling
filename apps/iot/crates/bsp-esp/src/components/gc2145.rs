@@ -64,6 +64,17 @@ const SUBSAMPLE_MODE_PLAIN: u8 = 0x06;
 
 const SUBSAMPLE_BINS: [u8; 8] = [0x00; 8];
 
+const REG_GLOBAL_GAIN: u8 = 0xb0;
+const REG_AWB_R_GAIN: u8 = 0xb3;
+const REG_AWB_G_GAIN: u8 = 0xb4;
+const REG_AWB_B_GAIN: u8 = 0xb5;
+
+/// Page 2's saturation stage: `0xd0` is what auto-saturation settled on, `0xd1`/`0xd2` its
+/// per-plane gains (`0x20` is unity).
+const REG_AUTO_SATURATION: u8 = 0xd0;
+const REG_SATURATION_CB: u8 = 0xd1;
+const REG_SATURATION_CR: u8 = 0xd2;
+
 const REG_EXPOSURE_HIGH: u8 = 0x03;
 const REG_EXPOSURE_LOW: u8 = 0x04;
 
@@ -716,6 +727,23 @@ pub struct WindowGeometry {
     pub crop_enabled: bool,
 }
 
+/// What the part's colour processing has settled on. A neutral picture cannot be told from a
+/// desaturated one in the pixels alone; these registers say which it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ColourGain {
+    /// `0xb0`, the AEC-independent global gain; `0x40` is unity.
+    pub global: u8,
+    /// `0xb3`–`0xb5`, the AWB's per-channel gains; `0x40` is unity.
+    pub red: u8,
+    pub green: u8,
+    pub blue: u8,
+    /// `P2:0xd0`, the saturation the auto stage chose; `0x40` is unity.
+    pub auto_saturation: u8,
+    /// `P2:0xd1`/`P2:0xd2`, per-plane saturation; `0x20` is unity.
+    pub cb: u8,
+    pub cr: u8,
+}
+
 impl<E> From<E> for Gc2145Error<E> {
     fn from(error: E) -> Self {
         Self::Bus(error)
@@ -801,6 +829,27 @@ impl<D: I2c> Gc2145<D> {
         ratio: u16,
         delay: &mut impl DelayNs,
     ) -> Result<(), Gc2145Error<D::Error>> {
+        self.write_window(width, height, ratio, Some(delay))
+    }
+
+    /// The same window without the settle: the part needs the writes, not the pause, to leave
+    /// a gated clock, and the settle is 100 ms of the master clock on the pin.
+    pub fn restart_window(
+        &mut self,
+        width: u16,
+        height: u16,
+        ratio: u16,
+    ) -> Result<(), Gc2145Error<D::Error>> {
+        self.write_window(width, height, ratio, None)
+    }
+
+    fn write_window(
+        &mut self,
+        width: u16,
+        height: u16,
+        ratio: u16,
+        delay: Option<&mut dyn DelayNs>,
+    ) -> Result<(), Gc2145Error<D::Error>> {
         if width == 0 || height == 0 || ratio == 0 {
             return Err(Gc2145Error::WindowOutOfRange);
         }
@@ -843,7 +892,7 @@ impl<D: I2c> Gc2145<D> {
     pub fn write_decimation(
         &mut self,
         ratio: u8,
-        delay: &mut impl DelayNs,
+        delay: Option<&mut dyn DelayNs>,
     ) -> Result<(), Gc2145Error<D::Error>> {
         self.select_page(PAGE_0)?;
         self.write_reg(REG_SUBSAMPLE, (ratio << 4) | ratio)?;
@@ -851,7 +900,9 @@ impl<D: I2c> Gc2145<D> {
         for (index, value) in SUBSAMPLE_BINS.iter().enumerate() {
             self.write_reg(REG_SUB_ROW_N1 + index as u8, *value)?;
         }
-        delay.delay_ms(WINDOW_SETTLE_MS);
+        if let Some(delay) = delay {
+            delay.delay_ms(WINDOW_SETTLE_MS);
+        }
         Ok(())
     }
 
@@ -911,6 +962,24 @@ impl<D: I2c> Gc2145<D> {
     pub fn read_format(&mut self) -> Result<u8, Gc2145Error<D::Error>> {
         self.select_page(PAGE_0)?;
         Ok(self.read_reg(REG_OUTPUT_FORMAT)? & OUTPUT_FORMAT_FIELD)
+    }
+
+    /// Reads the gain and saturation registers, leaving the part on page 0.
+    pub fn read_colour(&mut self) -> Result<ColourGain, Gc2145Error<D::Error>> {
+        self.select_page(PAGE_2)?;
+        let auto_saturation = self.read_reg(REG_AUTO_SATURATION)?;
+        let cb = self.read_reg(REG_SATURATION_CB)?;
+        let cr = self.read_reg(REG_SATURATION_CR)?;
+        self.select_page(PAGE_0)?;
+        Ok(ColourGain {
+            global: self.read_reg(REG_GLOBAL_GAIN)?,
+            red: self.read_reg(REG_AWB_R_GAIN)?,
+            green: self.read_reg(REG_AWB_G_GAIN)?,
+            blue: self.read_reg(REG_AWB_B_GAIN)?,
+            auto_saturation,
+            cb,
+            cr,
+        })
     }
 
     fn select_page(&mut self, page: u8) -> Result<(), Gc2145Error<D::Error>> {
@@ -1209,6 +1278,42 @@ mod tests {
     }
 
     #[test]
+    fn the_colour_registers_read_back_across_their_two_pages() {
+        let mut sensor = sensor();
+        let mut delay = MockDelay::new();
+        sensor.init(&mut delay).expect("init");
+        {
+            let part = &mut sensor.i2c.part;
+            part.page = PAGE_0;
+            part.set(REG_GLOBAL_GAIN, 0x55);
+            part.set(REG_AWB_R_GAIN, 0x4a);
+            part.set(REG_AWB_G_GAIN, 0x40);
+            part.set(REG_AWB_B_GAIN, 0x36);
+            part.page = PAGE_2;
+            part.set(REG_AUTO_SATURATION, 0x40);
+            part.set(REG_SATURATION_CB, 0x30);
+            part.set(REG_SATURATION_CR, 0x2a);
+        }
+
+        let colour = sensor.read_colour().expect("reads");
+        assert_eq!(
+            colour,
+            ColourGain {
+                global: 0x55,
+                red: 0x4a,
+                green: 0x40,
+                blue: 0x36,
+                auto_saturation: 0x40,
+                cb: 0x30,
+                cr: 0x2a,
+            }
+        );
+        assert_eq!(
+            sensor.i2c.part.page, PAGE_0,
+            "the read must hand the part back on page 0, where the window writes land"
+        );
+    }
+    #[test]
     fn set_window_programs_the_registers_the_picture_depends_on() {
         let mut sensor = sensor();
         let mut delay = MockDelay::new();
@@ -1248,6 +1353,22 @@ mod tests {
         }
         assert_eq!(part.get(REG_SCALAR_MODE), 0x00);
         assert_eq!(delay.waited_ms, vec![WINDOW_SETTLE_MS]);
+    }
+
+    #[test]
+    fn a_restart_writes_the_window_without_holding_the_clock() {
+        let mut sensor = sensor();
+        sensor
+            .restart_window(POWER_ON_OUT_WIDTH, POWER_ON_OUT_HEIGHT, EXTRACT_RATIO)
+            .expect("restart_window");
+
+        let part = &sensor.i2c.part;
+        assert_eq!(
+            part.pair(REG_OUT_WIN_WIDTH_HIGH, REG_OUT_WIN_WIDTH_LOW),
+            POWER_ON_OUT_WIDTH
+        );
+        assert_eq!(part.get(REG_SUBSAMPLE), 0x55);
+        assert_eq!(part.get(REG_CROP_ENABLE), 0x01);
     }
 
     #[test]

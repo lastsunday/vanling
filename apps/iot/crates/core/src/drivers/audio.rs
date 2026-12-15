@@ -20,20 +20,18 @@ pub enum AudioPhase {
 /// against.
 pub const SAMPLE_RATE_HZ: u32 = 48_000;
 
-/// 16-bit slots one I2S frame carries **on the transmit side**. The receive ring carries
-/// one sample per frame: `Channels::MONO` selects a slot, it does not shorten the frame.
-/// `[实测]` 8000 samples/s against the 16000 two slots would predict.
+/// 16-bit slots one I2S frame carries on the wire. Both rings run `Channels::MONO`, whose
+/// inactive slot is not in the DMA buffer at all: the transmit unit repeats the active slot
+/// into it, so a frame still spans two slots while a buffer moves one.
 pub const SLOTS_PER_FRAME: u32 = 2;
 
 /// Bytes one 16-bit sample occupies, little-endian like the wire.
 pub const BYTES_PER_SAMPLE: u16 = 2;
 
-/// Bytes one captured frame occupies: one sample. Not [`BYTES_PER_FRAME`], which is the
-/// transmit side; see [`SLOTS_PER_FRAME`].
-pub const CAPTURE_BYTES_PER_FRAME: usize = BYTES_PER_SAMPLE as usize;
-
-/// Bytes one whole I2S frame occupies on the wire: its slots, each one sample wide.
-pub const BYTES_PER_FRAME: usize = SLOTS_PER_FRAME as usize * BYTES_PER_SAMPLE as usize;
+/// Bytes one frame occupies in a DMA buffer: the one active slot. Writing both slots, as the
+/// transmit ring once did, has the peripheral read the second half as frames of their own —
+/// half speed, an octave down, and a ring that then overruns (`@/records/iot/playback.md`).
+pub const BYTES_PER_FRAME: usize = BYTES_PER_SAMPLE as usize;
 
 /// Capture cadence: how often the input loop polls the capture, and so how much audio can
 /// be waiting when it gets there.
@@ -51,7 +49,7 @@ pub const SAMPLES_PER_COLUMN: u16 = (SAMPLE_RATE_HZ as u64 * COLUMN_MS / 1_000) 
 
 /// Audio one capture poll hands over, in bytes.
 pub const BYTES_PER_POLL: usize =
-    SAMPLE_RATE_HZ as usize * CAPTURE_BYTES_PER_FRAME * CAPTURE_MS as usize / 1_000;
+    SAMPLE_RATE_HZ as usize * BYTES_PER_FRAME * CAPTURE_MS as usize / 1_000;
 
 /// Envelope columns kept, sized to the pixel columns the panel's sweep is given, so one
 /// column is one pixel column and nothing has to be decimated to draw it.

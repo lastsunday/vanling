@@ -4,13 +4,6 @@ use embassy_time::{Duration, Instant};
 
 pub const STEP_MS: u32 = 20;
 
-/// How far behind its deadline a frame may fall before the backlog is dropped.
-///
-/// Five steps. Catching up is drawing, so replaying more than this is itself a visible freeze;
-/// inside the bound every missed step is replayed, past it the rest are skipped and frame time
-/// jumps with them.
-pub const MAX_CATCH_UP_MS: u32 = STEP_MS * 5;
-
 /// What the loop does after a frame: sleep to the next deadline, or wait for a wake.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wait {
@@ -42,26 +35,31 @@ impl FramePacer {
         self.frame_ms
     }
 
-    /// Ends the frame that just ran and answers what the loop waits for next.
+    /// Ends the frame that just ran and answers when the next one is due.
     ///
-    /// `now` is read after the frame's work, so it is the moment the pacer fell behind. Lateness
-    /// inside [`MAX_CATCH_UP_MS`] replays every step, so a short overrun keeps its intermediate
-    /// frames; past the bound the rest is skipped and frame time advances by what was skipped,
-    /// keeping animation on the wall clock instead of running slow for the rest of the boot.
+    /// The deadline is always at least one step ahead of `now`. A deadline already behind it
+    /// returns `Ready` on its first poll, so awaiting it would not hand the executor to any
+    /// other task: a camera frame costs ~200 ms of work against a 20 ms step, and with the
+    /// page repainting the sockets, the audio ring and HTTP all waited for it — measured as a
+    /// 30 s HTTP stall on the page port (`@/records/iot/https-ws.md`). A late pass therefore
+    /// drops the steps it missed, and frame time moves to the wall clock with them so
+    /// animation does not run slow for the rest of the boot.
     pub fn end_frame(&mut self, active: bool, now: Instant) -> Wait {
-        self.frame_ms = self.frame_ms.wrapping_add(STEP_MS);
         if !active {
+            self.frame_ms = self.frame_ms.wrapping_add(STEP_MS);
             return Wait::Park;
         }
-        let late_ms = now.saturating_duration_since(self.deadline).as_millis() as u32;
-        if late_ms > MAX_CATCH_UP_MS {
-            let skipped_ms = late_ms - MAX_CATCH_UP_MS;
-            self.frame_ms = self.frame_ms.wrapping_add((skipped_ms / STEP_MS) * STEP_MS);
-            self.deadline = now
-                .checked_sub(Duration::from_millis(u64::from(MAX_CATCH_UP_MS)))
-                .unwrap_or(now);
+        let step = Duration::from_millis(STEP_MS.into());
+        let next = self.deadline + step;
+        if now < next {
+            self.frame_ms = self.frame_ms.wrapping_add(STEP_MS);
+            self.deadline = next;
+        } else {
+            let late_ms = now.saturating_duration_since(self.deadline).as_millis() as u32;
+            let dropped_ms = (late_ms / STEP_MS) * STEP_MS;
+            self.frame_ms = self.frame_ms.wrapping_add(STEP_MS + dropped_ms);
+            self.deadline = now + step;
         }
-        self.deadline += Duration::from_millis(STEP_MS.into());
         Wait::Until(self.deadline)
     }
 
@@ -105,21 +103,21 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_within_the_bound_still_replays_its_skipped_steps() {
+    fn a_late_frame_never_hands_the_loop_a_deadline_in_the_past() {
         let mut pacer = FramePacer::new(at(1_000));
         let _ = pacer.end_frame(true, at(1_000));
         let _ = pacer.end_frame(true, at(1_000));
-        let now = at(1_100);
-        assert!(
-            now > at(1_040),
-            "the deadline this pass inherited is behind"
+        // The third pass starts at 1_040 and finishes 60 ms later, which is past its own step.
+        assert_eq!(
+            pacer.end_frame(true, at(1_100)),
+            Wait::Until(at(1_120)),
+            "a deadline at 1_060 would be ready on the first poll"
         );
         assert_eq!(
-            pacer.end_frame(true, now),
-            Wait::Until(at(1_060)),
-            "one step past the inherited deadline, so the skipped steps replay"
+            pacer.frame_ms(),
+            3 * STEP_MS + 60,
+            "frame time moves to the wall clock instead of replaying the dropped steps"
         );
-        assert_eq!(pacer.frame_ms(), 3 * STEP_MS);
     }
 
     #[test]
@@ -131,24 +129,18 @@ mod tests {
 
         assert_eq!(
             pacer.end_frame(true, stalled_at),
-            Wait::Until(at(8_920)),
-            "only the bound's worth of backlog is left to replay"
+            Wait::Until(at(9_020)),
+            "the next frame is one step from the moment the stall ended"
         );
-        assert_eq!(pacer.frame_ms(), 7_920);
+        assert_eq!(pacer.frame_ms(), 8_020);
 
-        let mut wait = Wait::Park;
-        for _ in 0..(MAX_CATCH_UP_MS / STEP_MS - 1) {
-            wait = pacer.end_frame(true, stalled_at);
+        for _ in 0..4 {
+            let wait = pacer.end_frame(true, stalled_at);
+            assert!(
+                matches!(wait, Wait::Until(deadline) if deadline > stalled_at),
+                "a wait behind `now` is what starved the executor"
+            );
         }
-        assert_eq!(
-            pacer.frame_ms(),
-            8_000,
-            "the dropped steps advanced frame time, so animation does not run slow"
-        );
-        assert_eq!(
-            wait,
-            Wait::Until(at(9_000)),
-            "the next frame is the one the wall clock is on"
-        );
+        assert_eq!(pacer.frame_ms(), 8_100);
     }
 }

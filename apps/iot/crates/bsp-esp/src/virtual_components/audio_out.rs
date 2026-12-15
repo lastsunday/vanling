@@ -9,12 +9,10 @@ use esp_hal::i2s::master::{
 };
 use esp_hal::time::Rate;
 use iot_core::drivers::aec::wire_position;
-use iot_core::drivers::audio::{
-    BYTES_PER_FRAME, CAPTURE_BYTES_PER_FRAME, DECIMATION, SAMPLE_RATE_HZ,
-};
+use iot_core::drivers::audio::{BYTES_PER_FRAME, DECIMATION, SAMPLE_RATE_HZ};
 use iot_core::drivers::playback::{
     PlayStreamWatchdog, Recovery, SampleSource, SilentOutput, Speaker, SpeakerFault, SpeakerOp,
-    interleave_mono,
+    pack_mono,
 };
 
 use crate::components::es8311::StartableCodec;
@@ -27,7 +25,7 @@ const TRANSMIT_RUNWAY_FRAMES: usize = RING_BYTES / BYTES_PER_FRAME;
 // Frames of microphone latency the reference must reach back across: this board's capture
 // ring, three poll periods, asserted against the real ring in both drivers so neither depends
 // on the other. Counted in capture frames, half the size of transmit ones.
-const RECEIVE_LATENCY_FRAMES: usize = 3 * 1_920 / CAPTURE_BYTES_PER_FRAME;
+const RECEIVE_LATENCY_FRAMES: usize = 3 * 1_920 / BYTES_PER_FRAME;
 
 const _: () = assert!(
     RECEIVE_LATENCY_FRAMES <= TRANSMIT_RUNWAY_FRAMES,
@@ -42,8 +40,9 @@ const _: () = assert!(
     "the reference log cannot hold this ring's runway"
 );
 
-// Bytes per DMA descriptor: a 5 ms slice of the wire at [`SAMPLE_RATE_HZ`], one feed cadence.
-const CHUNK_BYTES: usize = 960;
+// Bytes per DMA descriptor: a 5 ms slice of the buffer at [`SAMPLE_RATE_HZ`], one feed
+// cadence.
+const CHUNK_BYTES: usize = 480;
 
 // Twenty-one descriptors, a runway that still spans the sub-105 ms delay a shared executor
 // can occasionally hand the feed loop. Three descriptors' worth of `dram_seg` went to the
@@ -52,9 +51,21 @@ const RING_CHUNKS: usize = 21;
 
 const RING_BYTES: usize = CHUNK_BYTES * RING_CHUNKS;
 
+const _: () = assert!(
+    CHUNK_BYTES.is_multiple_of(BYTES_PER_FRAME),
+    "a descriptor that cannot hold whole frames drops the tail of every slice"
+);
+
 const PUSH_FRAMES: usize = RING_BYTES / BYTES_PER_FRAME;
 
 /// The capture's wire format, with its clock shared from the transmit unit.
+///
+/// `Channels::MONO` keeps one active slot per frame and the transmit unit repeats it into the
+/// idle one, so a frame still spans two 16-bit slots on the wire while the DMA buffer moves a
+/// single sample. `[实测]` the ring drained 8,000 B/s of a 16,000 B/s lane while it was written
+/// two slots wide: the peripheral read the second slot as frames of their own, so every sample
+/// played twice — half speed, an octave down, and the ring overran every 105 ms once the tail
+/// it could not play was dropped (`@/records/iot/playback.md`).
 pub fn shared_tdm_config() -> TdmConfig {
     TdmConfig::new_tdm_philips()
         .with_sample_rate(Rate::from_hz(SAMPLE_RATE_HZ))
@@ -85,7 +96,7 @@ fn render_slice(
     *produced_sound |= produced != 0;
     rendered[produced..frames].fill(0);
 
-    interleave_mono(&rendered[..frames], buf)
+    pack_mono(&rendered[..frames], buf)
 }
 
 /// What playback needs from a codec driver: the mute latch.
@@ -311,6 +322,13 @@ impl<C: StartableCodec + Send + 'static> Speaker for BoardSpeaker<C> {
         }
     }
 
+    fn set_volume(&mut self, percent: u8) -> Result<(), SpeakerFault> {
+        match self {
+            Self::Codec(speaker) => speaker.set_volume(percent),
+            Self::Silent(_) => Ok(()),
+        }
+    }
+
     fn online(&self) -> bool {
         match self {
             Self::Codec(speaker) => speaker.online(),
@@ -372,4 +390,86 @@ impl<C: crate::hardware::SelfCheck> crate::hardware::SelfCheck for BoardSpeaker<
 
 impl<C: crate::hardware::Named> crate::hardware::Named for BoardSpeaker<C> {
     const NAME: &'static str = C::NAME;
+}
+
+#[cfg(test)]
+impl<C> Es8311Tx<C> {
+    /// A transmit side with no DMA transfer: the codec's own answers, nothing on the wire.
+    fn with_codec(codec: C) -> Self {
+        Self {
+            codec,
+            transfer: None,
+            voice: None,
+            tail: false,
+            watchdog: PlayStreamWatchdog::new(RING_BYTES),
+            restarts: 0,
+            pending: None,
+            reference: Writer::new(crate::virtual_components::reference::share::<
+                REFERENCE_SAMPLES,
+            >()),
+            rendered: [0; PUSH_FRAMES],
+            pushed_frames: 0,
+            played_frames: 0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::components::es8311::Mute;
+
+    #[derive(Default)]
+    struct RecordingCodec {
+        volume: Option<u8>,
+    }
+
+    impl Mute for RecordingCodec {
+        type MuteError = ();
+
+        fn set_muted(&mut self, _muted: bool) -> Result<(), ()> {
+            Ok(())
+        }
+    }
+
+    impl StartableCodec for RecordingCodec {
+        fn ensure_started(&mut self) -> Result<(), &'static str> {
+            Ok(())
+        }
+
+        fn online(&self) -> bool {
+            true
+        }
+
+        fn fault(&self) -> Option<&'static str> {
+            None
+        }
+
+        fn set_volume(&mut self, percent: u8) -> Result<(), &'static str> {
+            self.volume = Some(percent);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn the_board_output_passes_a_volume_to_its_codec() {
+        let mut speaker =
+            BoardSpeaker::Codec(Box::new(Es8311Tx::with_codec(RecordingCodec::default())));
+        assert_eq!(speaker.set_volume(55), Ok(()));
+        match &speaker {
+            BoardSpeaker::Codec(tx) => assert_eq!(
+                tx.codec.volume,
+                Some(55),
+                "the trait's default silently accepted the volume"
+            ),
+            BoardSpeaker::Silent(_) => panic!("the codec arm is the one under test"),
+        }
+    }
+
+    #[test]
+    fn a_board_with_no_codec_accepts_a_volume_without_one() {
+        let mut speaker: BoardSpeaker<RecordingCodec> =
+            BoardSpeaker::Silent(SilentOutput::new("no codec"));
+        assert_eq!(speaker.set_volume(55), Ok(()));
+    }
 }

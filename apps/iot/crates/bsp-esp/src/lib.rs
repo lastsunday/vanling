@@ -30,5 +30,4 @@ pub mod hardware;
 ))]
 pub mod virtual_components;
 
-#[cfg(feature = "screen")]
-pub(crate) mod stack;
+pub mod stack;

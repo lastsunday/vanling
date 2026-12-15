@@ -63,6 +63,12 @@ watchdog 的同类错法更贵：`tx_idle` 在 FIFO 瞬时空的那一刻就拉�
 
 `[测试]` `a_spent_source_never_reports_playing_again` 与 `a_brief_idle_between_feeds_is_not_a_drained_stream` 分别钉住两个方向；后者按一个整环的播放时长逐节拍走完。
 
+## 提示音叠加到通话上
+
+`[测试]` `a_cue_adds_to_the_call_instead_of_cutting_it`：`Mix` 把 `CUE` 和正在放的 `Live` 源逐样本饱和相加，两支源都放完才报 `Finished`。
+
+改之前 `start()` 直接把页面提示音交给喇叭：通话期间触发提示音，页面相位是 `Playing`，触发被记成 `dropped`，喇叭仍放浏览器语音。改成叠加后，提示音在通话中也能听见，且不打断语音；单独的提示音仍是普通一支源，`start()` 在喇叭空闲时立即起 `Mix`。
+
 ## 音效配方
 
 配方现在是**文件本身**：`assets/*.mid` 五个文件共 488 字节，任何 DAW 都能打开。**事实来源是 `crates/tool/src/midi.rs` 的 `RECIPES` 表**，`.mid` 是它生成的构建产物（虽然入库）。改音效是改表里一行 + `moon run iot:gen-midi-assets`；DAW 改了文件而表没改，`the_files_are_what_the_recipes_generate` 会让构建变红。
@@ -182,3 +188,25 @@ MIDI 不解决合成能力（不带音色，逐音符包络两版都没有），
 `[测试]` `a_codec_that_nacked_its_bring_up_starts_on_a_later_attempt`、`a_silent_part_is_named_as_not_answering`、Speaker 页拒绝/重试测试、Audio/Camera fault 读数测试。
 
 `[实测]` 临时让 `ensure_started` 前 3 次失败、`IOT_BOOT_PAGE=speaker`：串口 `ES8311 deferred, retrying on the first tap`、`[HW] speaker 0x18 degraded: not running`、`[IOT] boot page is Speaker`（页面没消失）；3.16 s 后第一声 `[PLAY] Tap` 时打出 `codec answered after retry`。
+
+## 音量滑块没反应：默认实现吞掉了写入
+
+`[实测]` UI 滑到 0 和 100 声音一样大，日志却报“设置成功”。根因是 `BoardSpeaker` 只转发了 `Speaker` 的播放方法，没转发 `set_volume`，调用落到 trait 的默认实现 `Ok(())`；`Es8311::write_volume` 从未被调用。
+
+修法：`BoardSpeaker::set_volume` 显式转发到 `Codec`，`Silent` 保持 `Ok`（无声卡板子不该报错）。`[测试]` `the_board_output_passes_a_volume_to_its_codec` 断言百分比确实到达 codec；`a_volume_percentage_slides_inside_the_usable_range` 断言它被换算成 `REG_DAC_VOLUME(0x32)` 的 0x5B…0xB3；`a_board_with_no_codec_accepts_a_volume_without_one` 钉住无声卡路径。
+
+## 通话欠载保持上一样本
+
+`[测试]` `Live` 源在没有新字节时不再补 0：样本本该连续，跳 0 是一次可听的 click。保持上一样本直到 3 秒静音退出，`ws` 侧的 `pull` 同规则。`a_gap_holds_the_last_sample_instead_of_dropping_to_silence` 钉住这一点。
+
+## 半速、降八度、爆音：MONO 下多写了一槽
+
+`[实测]` 浏览器播放的文件听起来慢一倍、女声变低音男声，还夹着周期性爆音。线上的字节率却是对的（≈16 kB/s），所以问题不在网络，在喇叭的 DMA 环：`Channels::MONO` 只把**一个** active slot 放进缓冲（`BYTES_PER_FRAME` = 2 B），而 TX 环按 2 slot = 4 B/帧写入，DMA 把第二槽当成独立帧播出去——**每个样本播两遍**，于是半速、降八度；环按 16 kB/s 进、8 kB/s 出，每 105 ms 溢出一次，丢掉的正是听得到的那声爆音（`[实测]` ring 8,000 B/s 对 16,000 B/s 的 lane）。
+
+修法：`BYTES_PER_FRAME` 改 2 B、`pack_mono` 只写 active slot、`CHUNK_BYTES` 960→480（仍是 `BYTES_PER_FRAME` 的整数倍，描述符才切得整帧），删掉多余的 `CAPTURE_BYTES_PER_FRAME`。`[实测，S3 2026-12-15]` 修完 `media tone` 得 `47760 bytes taken in 3.03 s = 15773 B/s, 0.99x real time`；`media audio` 得 `63255 samples over 4.01 s = 15947 Hz, 98 frames, longest gap 93 ms`。
+
+## 播放控件：进度、暂停、停止在浏览器侧管节奏
+
+设备只认“字节流 + 一个清空信号”，所以进度/暂停/停止/拖动都由浏览器算：文件按 50 ms 一帧切（`0x12`），进度条读发送字节数（`percent` 只在变化时 setState，50 ms 一帧也不会让 React 每帧重画），暂停即停发，停止则停发 + `{"t":"speaker"}` 让设备 flush 掉喇叭 lane 里还没播的部分（`media::flush_speaker()` / `take_speaker_flush()`）。不 flush 的话，暂停后还能听到最多一个 lane 长度（128 ms）的残音，停止更是要把整段排空。
+
+`[测试]` `a_flush_skips_the_old_position_but_keeps_what_came_after` 钉住 flush 只丢已经写出去的位置之前的部分；前端 `media.spec.ts` 覆盖暂停/继续/停止/拖动后的发送节奏。

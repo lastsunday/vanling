@@ -11,6 +11,13 @@ mod network;
 mod playback;
 mod web;
 
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
+
+/// A media request turned a lane on or off from outside the state diff: the frame loop would
+/// otherwise stay parked and never draw the stream the browser just asked for.
+pub type MediaWake = Signal<CriticalSectionRawMutex, ()>;
+
 pub use self::http::{Http, HttpLane};
 pub use self::inbox::{Inbox, Retained};
 pub use self::input::{CaptureWindow, Input, SharedDemand};

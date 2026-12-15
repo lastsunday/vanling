@@ -139,6 +139,15 @@ export class DeviceStream {
     return true;
   }
 
+  /** Drops what the device already holds: a pause, a seek, a stop of a file. */
+  flushSpeaker(): boolean {
+    if (this.socket?.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    this.socket.send(JSON.stringify({ t: 'speaker', id: this.nextId++ }));
+    return true;
+  }
+
   sendBinary(frame: Uint8Array): boolean {
     if (this.socket?.readyState !== WebSocket.OPEN) {
       return false;

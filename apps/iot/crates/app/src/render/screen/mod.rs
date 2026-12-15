@@ -23,6 +23,7 @@ use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::ui::foundation::theme::Theme;
 use iot_core::demand::{DemandKey, Mode};
 use iot_core::drivers::camera::FrameSource;
+use iot_core::drivers::media;
 use iot_core::drivers::surface::{ScreenPainter, ScreenSurface};
 
 /// One wired screen: the page renderer, with the camera attached when there is one.
@@ -61,6 +62,11 @@ pub struct ScreenRenderer {
     /// The cadence the last snapshot's camera claim asked for, passed through to the
     /// surface rather than read there.
     camera_period_ms: u32,
+    /// The media lane held the surface on the previous pass; its release owes the page a paint.
+    camera_live: bool,
+    /// Test seam: the wanted bits the lane reports, instead of the process-global one.
+    #[cfg(test)]
+    wanted: Option<u8>,
 }
 
 impl ScreenRenderer {
@@ -82,6 +88,9 @@ impl ScreenRenderer {
             shown: None,
             last_repaint_ms: 0,
             camera_period_ms: 0,
+            camera_live: false,
+            #[cfg(test)]
+            wanted: None,
         }
     }
 
@@ -159,6 +168,22 @@ impl ScreenRenderer {
             .is_some_and(|page| descriptor(page).camera_frames())
     }
 
+    /// Whether a browser session owns the surface. The lane, not the product's page, decides
+    /// whether frames are produced and shown.
+    fn media_live(&self) -> bool {
+        #[cfg(test)]
+        let bits = self.wanted.unwrap_or_else(media::wanted);
+        #[cfg(not(test))]
+        let bits = media::wanted();
+        bits & (media::WANT_VIDEO | media::WANT_REMOTE) != 0
+    }
+
+    /// Test seam: makes the lane read as `bits` without touching the process-global state.
+    #[cfg(test)]
+    fn set_wanted(&mut self, bits: u8) {
+        self.wanted = Some(bits);
+    }
+
     fn on_frame(&mut self, frame: &FrameSnapshot, now_ms: u32) -> Drive {
         let page_changed = self.page != Some(frame.page);
         let breath_changed = self.breath != frame.glass_breath;
@@ -171,10 +196,11 @@ impl ScreenRenderer {
         self.breath = frame.glass_breath;
         let camera = frame.demand.claim(DemandKey::CAMERA);
         self.camera_period_ms = camera.period_ms;
+        let live = self.media_live();
         // Handing the buffer back belongs to this side of the boundary: a chain left
         // running would overwrite every fill after it a row at a time, and the surface
         // cannot tell a demand the page withdrew from one an application never made.
-        if !camera.mode.is_collecting() {
+        if !camera.mode.is_collecting() && !live {
             self.surface.release_camera();
         }
         self.last_snapshot = Some(*frame);
@@ -199,8 +225,10 @@ impl ScreenRenderer {
             self.color.forget_color();
             self.present(now_ms);
         }
-        self.paint_due(now_ms, page_changed || theme_changed);
-        if self.is_camera_page() || frame.animating() || self.owed() {
+        if !live && !self.is_camera_page() {
+            self.paint_due(now_ms, page_changed || theme_changed);
+        }
+        if self.is_camera_page() || live || frame.animating() || self.owed() {
             return Drive::TimeDriven;
         }
         self.drive()
@@ -235,7 +263,10 @@ impl Renderer for ScreenRenderer {
     }
 
     fn step(&mut self, now_ms: u32) -> Drive {
-        if self.is_camera_page() {
+        let live = self.media_live();
+        let released = self.camera_live && !live;
+        self.camera_live = live;
+        if self.is_camera_page() || live {
             let Some(snapshot) = self.last_snapshot.as_ref() else {
                 return Drive::TimeDriven;
             };
@@ -246,6 +277,14 @@ impl Renderer for ScreenRenderer {
                 snapshot,
             );
             return Drive::TimeDriven;
+        }
+        if released {
+            // The lane had the buffer: hand it back before the page's fill, or the surface
+            // refuses the colour and the page is never drawn.
+            self.surface.release_camera();
+            self.color.forget_color();
+            self.present(now_ms);
+            self.paint_due(now_ms, true);
         }
         // A frame the floor turned away is owed to the glass, and no later diff will offer it.
         self.paint_due(now_ms, false);
@@ -311,6 +350,8 @@ mod tests {
         camera_releases: u32,
         camera_period: u32,
         camera: bool,
+        /// The camera owns the frame, so a fill and a page repaint are both refused.
+        owner_camera: bool,
         paints: u32,
         painted: Option<FrameSnapshot>,
     }
@@ -328,6 +369,7 @@ mod tests {
                 camera_releases: 0,
                 camera_period: 0,
                 camera: false,
+                owner_camera: false,
                 paints: 0,
                 painted: None,
             })))
@@ -341,6 +383,9 @@ mod tests {
     impl RgbLight for FakeScreen {
         fn set_rgb(&mut self, color: Rgb) {
             let mut screen = self.0.borrow_mut();
+            if screen.owner_camera {
+                return;
+            }
             screen.fills += 1;
             screen.color = color;
         }
@@ -369,6 +414,9 @@ mod tests {
             _force: bool,
         ) -> bool {
             let mut screen = self.0.borrow_mut();
+            if screen.owner_camera {
+                return false;
+            }
             screen.paints += 1;
             screen.painted = snapshot.downcast_ref::<FrameSnapshot>().copied();
             true
@@ -386,6 +434,7 @@ mod tests {
             let mut screen = self.0.borrow_mut();
             screen.camera_paints += 1;
             screen.camera_period = period_ms;
+            screen.owner_camera = true;
             true
         }
 
@@ -394,7 +443,9 @@ mod tests {
         }
 
         fn release_camera(&mut self) {
-            self.0.borrow_mut().camera_releases += 1;
+            let mut screen = self.0.borrow_mut();
+            screen.camera_releases += 1;
+            screen.owner_camera = false;
         }
     }
 
@@ -799,6 +850,36 @@ mod tests {
             "a page surface is what a camera can write into"
         );
         assert_eq!(r.topics(), &[Topic::Frame]);
+    }
+
+    /// The wanted bits are process-global in production; these tests inject them through
+    /// [`ScreenRenderer::set_wanted`] so a running test can never leak them into another.
+    #[test]
+    fn the_lane_pulls_frames_on_a_page_that_is_not_the_camera() {
+        let (mut r, screen) = renderer();
+        r.on_appearance(Appearance::Frame(&frame_asked(Mode::Continuous)), 0);
+        r.set_wanted(iot_core::drivers::media::WANT_VIDEO);
+        assert_eq!(r.step(1), Drive::TimeDriven);
+        assert_eq!(
+            screen.borrow().camera_paints,
+            1,
+            "the media lane, not the product's page, decides whether a frame is produced"
+        );
+    }
+
+    #[test]
+    fn a_lane_that_ends_puts_the_users_page_back() {
+        let (mut r, screen) = renderer();
+        r.on_appearance(Appearance::Frame(&frame_asked(Mode::Continuous)), 0);
+        r.set_wanted(iot_core::drivers::media::WANT_VIDEO);
+        r.step(1);
+        let paints = screen.borrow().paints;
+        r.set_wanted(0);
+        r.step(2);
+        assert!(
+            screen.borrow().paints > paints,
+            "the page the user was on was overwritten by the lane and must be drawn again"
+        );
     }
 
     struct NullCamera;

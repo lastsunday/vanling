@@ -18,6 +18,15 @@ vi.mock('../src/api', () => ({
   Unauthorized: class Unauthorized extends Error {},
   Unavailable: class Unavailable extends Error {},
   ApiError: class ApiError extends Error {},
+  DeviceStream: class DeviceStream {
+    connect() {}
+    close() {}
+    onBinary() {}
+    send() {
+      return true;
+    }
+    sendMedia() {}
+  },
 }));
 
 const info = {

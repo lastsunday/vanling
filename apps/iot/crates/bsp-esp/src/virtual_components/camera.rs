@@ -23,6 +23,11 @@ pub trait WindowReadable {
 pub trait SensorStart {
     /// Configures the capture window and starts the part; the error is the page's words.
     fn bring_up(&mut self) -> Result<(), &'static str>;
+
+    /// Writes the window again after the master clock was gated: the part freezes with the
+    /// clock and does not stream again until its output registers are written, while the reset
+    /// and the power-on table are still in place (`@/records/iot/camera.md`).
+    fn restart(&mut self) -> Result<(), &'static str>;
 }
 
 impl<D: embedded_hal::i2c::I2c> WindowReadable for crate::components::gc2145::Gc2145<D> {
@@ -348,13 +353,18 @@ impl MasterClock {
         }
     }
 
+    /// Whether the clock is on the pin now.
+    pub fn running(&self) -> bool {
+        self.running
+    }
+
     pub fn start(&mut self) {
         if self.running {
             return;
         }
         OutputSignal::CAM_CLK.connect_to(&self.pin);
         self.running = true;
-        log::info!("[CAM] sensor clock routed");
+        log::debug!("[CAM] sensor clock routed");
     }
 
     pub fn stop(&mut self) {
@@ -365,7 +375,7 @@ impl MasterClock {
         OutputSignal::CAM_CLK.disconnect_from(&self.pin);
         self.pin.set_low();
         self.running = false;
-        log::info!("[CAM] sensor clock gated");
+        log::debug!("[CAM] sensor clock gated");
     }
 }
 
@@ -673,22 +683,61 @@ impl<S: WindowReadable + SensorStart> FrameSource for Gc2145Capture<S> {
     }
 
     fn pause(&mut self) {
-        // The DMA first, so the chain is not mid-frame when the clock leaves.
-        if let Some(transfer) = self.transfer.take() {
-            // Keeps the ring: `FrameRing::new` cannot run twice (the descriptor list is a
-            // `ConstStaticCell`), so dropping it would leave `resume` no buffer to hand the chain.
-            let (camera, ring) = transfer.stop();
-            self.parked = Some((camera, ring));
-            self.advanced_at = None;
-            self.finished = 0;
-            self.latest = None;
-            self.rearm_pending = false;
-        }
-        self.clock.stop();
+        self.gate();
         // A part whose clock stopped resumes from wherever its sequencer froze, so the next
         // bring-up writes the window again and the readout starts at a known boundary.
         self.ready = false;
         self.geometry = None;
+    }
+
+    fn gate(&mut self) {
+        // The DMA first, so the chain is not mid-frame when the clock leaves.
+        if let Some(transfer) = self.transfer.take() {
+            // Keeps the ring: `FrameRing::new` cannot run twice (the descriptor list is a
+            // `ConstStaticCell`), so dropping it would leave `wake` no buffer to hand the chain.
+            let (camera, ring) = transfer.stop();
+            self.parked = Some((camera, ring));
+        }
+        self.advanced_at = None;
+        self.finished = 0;
+        self.latest = None;
+        self.rearm_pending = false;
+        self.clock.stop();
+    }
+
+    fn wake(&mut self) {
+        if self.clock.running() {
+            return;
+        }
+        self.clock.start();
+        if self.ready {
+            if let Err(reason) = self.sensor.restart() {
+                // The part did not leave its gated state; the page's retry runs the full
+                // bring-up from the next poll.
+                self.ready = false;
+                self.fault = Some(reason);
+                self.retried_at_ms = None;
+                return;
+            }
+        } else {
+            // `ensure_ready` retries the sensor and re-arms the ring itself.
+            return;
+        }
+        let Some((camera, ring)) = self.parked.take() else {
+            return;
+        };
+        match camera.receive(ring) {
+            Ok(transfer) => self.transfer = Some(transfer),
+            Err((error, camera, ring)) => {
+                log::warn!("[CAM] the capture would not re-arm between pictures: {error:?}");
+                self.parked = Some((camera, ring));
+                self.fault = Some(START_FAULT);
+                self.retried_at_ms = None;
+            }
+        }
+        self.advanced_at = None;
+        self.finished = 0;
+        self.latest = None;
     }
 
     fn resume(&mut self, _frame: &mut [u8]) {
@@ -732,7 +781,18 @@ impl<S: crate::hardware::SelfCheck> crate::hardware::SelfCheck for Gc2145Capture
     }
 
     fn check(&mut self) -> crate::hardware::Status {
-        self.sensor.check()
+        // The part does not answer its address while the master clock is gated, and the product
+        // routes that clock only while frames are taken. This runs before the radio associates,
+        // so the clock goes out for the two register reads and is gated again.
+        let gated = !self.clock.running();
+        if gated {
+            self.clock.start();
+        }
+        let status = self.sensor.check();
+        if gated {
+            self.clock.stop();
+        }
+        status
     }
 }
 

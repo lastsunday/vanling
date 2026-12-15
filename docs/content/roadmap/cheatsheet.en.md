@@ -2,8 +2,8 @@
 title = "Cheat Sheet"
 weight = 22
 [extra]
-source_file_hash = "2773ef5a79af766795d273d264c9fad8515ff687"
-translated_at = "2026-12-14T06:44:09Z"
+source_file_hash = "6fdc388346bc25c38f8edf81be94a9e252b4a001"
+translated_at = "2026-12-15T03:06:20Z"
 +++
 
 # Cheat Sheet
@@ -245,6 +245,7 @@ cd apps/server && cargo run -p vanling-server --features cuda -- \
 | `moon run iot:test-tool` | `iot-tool`'s clippy and tests (host-side flash/log/ELF subcommands) | — |
 | `moon run iot:tool -- log s3 --until panic` | Reset and capture; stops at the `--until` line, after `--idle` 5 quiet seconds, or at the `--secs` cap; `--grep` keeps matching lines, `--out` still gets everything | Goes through `espflash monitor`, so no traffic at the same time |
 | `moon run iot:tool -- tail /tmp/build.log --until "Finished"` | The same `--until`/`--idle`/`--secs`/`--grep`, pointed at a file: shows the last `--lines` (default 10), and `--until` scans what is already there too | Watch build output or a log someone else appends to instead of `sleep` + `tail -f` |
+| `moon run iot:tool -- media audio\|video\|page --host <ip> --key <key> --ca <pem>` | End-to-end checks of audio rate/gap/level, video geometry/colour/block seam, and "frames even away from the Camera page" | Takes `--secs`; a failure exits non-zero |
 | `moon run iot:tool -- elf stack` | Main-stack span, floor and headroom | Reads the S3 product ELF |
 | `moon run iot:smoke-host` | Host smoke run | Hits the cache; replay with `--force` |
 | `moon run iot:emu-smoke` | Boot the merged C6 image through `esp-emu` | Not cached; rebuilds and boots on every run |

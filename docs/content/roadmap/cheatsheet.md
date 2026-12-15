@@ -242,6 +242,7 @@ cd apps/server && cargo run -p vanling-server --features cuda -- \
 | `moon run iot:test-tool` | `iot-tool` 的 clippy 与测试（宿主侧烧录/日志/ELF 子命令） | — |
 | `moon run iot:tool -- log s3 --until panic` | 复位抓串口；见到 `--until`、静默 `--idle` 5 s、或到 `--secs` 即收；`--grep` 只留匹配行，`--out` 仍写全量 | 走 espflash monitor，不能同时跑流量 |
 | `moon run iot:tool -- tail /tmp/build.log --until "Finished"` | 同一个 `--until`/`--idle`/`--secs`/`--grep`，改成看文件：先显示末尾 `--lines` 行（默认 10），`--until` 连既有内容一起扫 | 盯构建输出/别人在写的日志，代替 `sleep` + `tail -f` |
+| `moon run iot:tool -- media audio\|video\|page --host <ip> --key <key> --ca <pem>` | 端到端查音频速率/间隔/电平、视频几何/色彩/块缝、以及“不在 Camera 页也出帧” | 需 `--secs`；失败给非零退出码 |
 | `moon run iot:tool -- elf stack` | 主栈跨度、下限与余量 | 读 S3 产品 ELF |
 | `moon run iot:smoke-host` | 宿主冒烟 | 命中缓存，`--force` 重放 |
 | `moon run iot:emu-smoke` | `esp-emu` 启动 C6 合并镜像 | 不缓存，每次重新构建与启动 |

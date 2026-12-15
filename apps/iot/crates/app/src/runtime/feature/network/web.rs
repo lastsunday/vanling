@@ -6,6 +6,9 @@ use crate::state::NetworkCommand;
 #[cfg(feature = "tls")]
 use crate::web::route::CertInfo;
 use crate::web::route::{Action, RequestFacts, route};
+use alloc::boxed::Box;
+use core::future::Future;
+use core::pin::Pin;
 use embassy_futures::join::join_array;
 use embassy_futures::select::{Either, select};
 use embassy_net::Stack;
@@ -53,32 +56,35 @@ const SCRATCH_BYTES: usize = 1_024;
 /// esp-idf's captive portal example runs.
 #[cfg(feature = "esp32s3")]
 pub(super) const PAGE_SOCKETS: usize = 13;
-/// The C6's whole general-purpose heap is 128 KiB and each socket costs about 14 KB of it
-/// (buffers plus the request scratch its future carries, four segments), so it gets three.
+/// Three TLS connections is what the C6's 184 KiB heap carries beside the drivers.
 #[cfg(feature = "esp32c6")]
 pub(super) const PAGE_SOCKETS: usize = 3;
 /// Sixteen sockets are the S3's burst allowance: every buffer comes from the 6 MiB PSRAM heap,
 /// and a console load plus its state stream never needs more than a handful at once.
 #[cfg(feature = "esp32s3")]
 pub(super) const STA_PAGE_SOCKETS: usize = 16;
-/// The C6's whole general-purpose heap is 128 KiB and each socket costs about 14 KB of it
-/// (buffers plus the request scratch its future carries, four segments), so it gets three.
+/// Three TLS connections is what the C6's 184 KiB heap carries beside the drivers.
 #[cfg(feature = "esp32c6")]
 pub(super) const STA_PAGE_SOCKETS: usize = 3;
 pub(super) const PAGE_RX_BYTES: usize = 1_460;
 /// The setup entry is one 3.5 KB document with its script inlined, so one segment is enough.
 pub(super) const PAGE_TX_BYTES: usize = 1_460;
-/// A TLS record may be up to one fragment, so the socket buffer has to hold a whole one.
-/// A record is 16 KiB now, so the socket must hold one: the page's own answer and the peer's
-/// ACK window both ride on this size (`@/records/iot/https-ws.md`).
-#[cfg(feature = "tls")]
+/// A TLS record may be up to one fragment, so the socket buffer has to hold a whole one: the
+/// page's own answer and the peer's ACK window both ride on this size
+/// (`@/records/iot/https-ws.md`).
+#[cfg(all(feature = "tls", feature = "esp32s3"))]
 pub(super) const STA_RX_BYTES: usize = 12 * 1_024;
+/// The C6's records are 4 KiB and its heap is DRAM, so the socket keeps only a record's worth.
+#[cfg(all(feature = "tls", feature = "esp32c6"))]
+pub(super) const STA_RX_BYTES: usize = 4 * 1_024;
 #[cfg(not(feature = "tls"))]
 pub(super) const STA_RX_BYTES: usize = 1_460;
 /// Both the delayed-ACK stall and the record count scale with this: four 4 KiB buffers gave
 /// 35-46 KB/s, and a TLS record does not fit one 4 KiB buffer at all.
-#[cfg(feature = "tls")]
+#[cfg(all(feature = "tls", feature = "esp32s3"))]
 pub(super) const STA_TX_BYTES: usize = 24 * 1_024;
+#[cfg(all(feature = "tls", feature = "esp32c6"))]
+pub(super) const STA_TX_BYTES: usize = 6 * 1_024;
 #[cfg(not(feature = "tls"))]
 pub(super) const STA_TX_BYTES: usize = 4 * 1_460;
 
@@ -162,6 +168,25 @@ impl<'s, 'b> Stream<'s, 'b> {
         }
     }
 
+    /// Bytes the peer has not acknowledged yet.
+    pub(super) fn send_queue(&self) -> usize {
+        match self {
+            Self::Plain(socket) => socket.send_queue(),
+            #[cfg(feature = "tls")]
+            Self::Tls(stream) => stream.send_queue(),
+        }
+    }
+
+    /// Free room in the socket's send buffer, which is what a write can enqueue without
+    /// waiting for an acknowledgement.
+    pub(super) fn send_capacity(&self) -> usize {
+        match self {
+            Self::Plain(socket) => socket.send_capacity(),
+            #[cfg(feature = "tls")]
+            Self::Tls(stream) => stream.send_capacity(),
+        }
+    }
+
     /// Only a TLS stream has one; a plain connection is past its handshake by definition.
     fn is_handshaking(&self) -> bool {
         match self {
@@ -227,13 +252,13 @@ pub(super) async fn serve<const N: usize, const RX: usize, const TX: usize>(
     };
 
     // One future per socket: a serial loop lets smoltcp reset the SYNs that arrive while the
-    // only listener answers.
-    let _ = join_array(
-        sockets
-            .each_mut()
-            .map(|socket| serve_socket(socket, mac, watch, &name, page_read, setup)),
-    )
-    .await;
+    // only listener answers. Each is boxed: sixteen of them inline are ~125 KB of the main
+    // stack in the caller's frame, which is more than this part has.
+    let lanes: [Pin<Box<dyn Future<Output = ()> + '_>>; N] = sockets.each_mut().map(|socket| {
+        Box::pin(serve_socket(socket, mac, watch, &name, page_read, setup))
+            as Pin<Box<dyn Future<Output = ()> + '_>>
+    });
+    let _ = join_array(lanes).await;
     unreachable!("a page server only ends when the caller drops it")
 }
 

@@ -3,7 +3,7 @@
 
 use alloc::boxed::Box;
 use embassy_futures::select::{Either, select};
-use embassy_time::{Duration, Timer};
+use embassy_time::{Duration, Timer, with_timeout};
 use iot_core::drivers::media;
 use iot_core::web::json::Object;
 use iot_core::web::wire::{Bounded, Sink, push_i64};
@@ -31,7 +31,7 @@ const LANE_AUDIO_OUT: u8 = 0x11;
 const LANE_AUDIO_IN: u8 = 0x12;
 const LANE_VIDEO_OUT: u8 = 0x13;
 const LANE_VIDEO_IN: u8 = 0x14;
-/// 8 kHz μ-law, one frame per loop tick. A tick that runs late takes everything the lane
+/// 16 kHz μ-law, one frame per loop tick. A tick that runs late takes everything the lane
 /// buffered instead of dropping the excess, so the wire keeps real time even when the display
 /// holds the executor for a whole repaint.
 const AUDIO_PERIOD: Duration = Duration::from_millis(25);
@@ -39,6 +39,15 @@ const AUDIO_PERIOD: Duration = Duration::from_millis(25);
 const AUDIO_SAMPLES: usize = 16_000 / 1_000 * 128;
 /// How often the loop looks at the media lanes and the state.
 const TICK: Duration = Duration::from_millis(25);
+/// A client that stops reading a ~20 KB camera frame must not hold the network task that
+/// also serves HTTP: without this bound the whole page went unreachable after one session.
+const WRITE_BUDGET: Duration = Duration::from_secs(2);
+/// A TLS record header and its AEAD tag ride beside the payload in the socket.
+const RECORD_OVERHEAD: usize = 64;
+/// Half the send buffer. Audio alone keeps a few kB in flight at this link's RTT, so a lower
+/// limit drops nearly every picture; above this the queue outlasts the microphone's write
+/// budget (`@/records/iot/https-ws.md`).
+const SEND_QUEUE_LIMIT: usize = 12 * 1024;
 
 pub(super) async fn serve(
     stream: &mut Stream<'_, '_>,
@@ -63,7 +72,9 @@ pub(super) async fn serve(
     let mut rx_len = 0;
     let mut msg = alloc::vec![0u8; MSG_BYTES];
     let mut scratch = alloc::vec![0u8; STATE_MSG_BYTES];
-    let mut media_frame = alloc::vec![0u8; 4 + media::VIDEO_BYTES];
+    // Audio-sized at boot; the camera buffer is grown when a page first asks for video, so a
+    // board without a camera (the C6) never reserves a JPEG-width frame per session.
+    let mut media_frame = alloc::vec![0u8; 1 + AUDIO_SAMPLES];
     let mut mic_samples = alloc::vec![0i16; AUDIO_SAMPLES];
     let mut authed = false;
     let mut mask = FIELD_ALL;
@@ -318,12 +329,29 @@ async fn handle_text(
                 }
             }
             media::want(bits);
-            if bits & media::WANT_MIC != 0 {
-                watch
-                    .bus()
-                    .send(Intent::Business(BusinessIntent::Audio(AudioIntent::Start)))
-                    .await;
+            watch.wake_render();
+            let action = if bits & media::WANT_MIC != 0 {
+                AudioIntent::Start
+            } else {
+                // The device's own Audio page would otherwise say "recording" for the rest of
+                // the session: the lane stops either way, and the page has to show that.
+                AudioIntent::Stop
+            };
+            watch
+                .bus()
+                .send(Intent::Business(BusinessIntent::Audio(action)))
+                .await;
+            write_ack(stream, id).await
+        }
+        // The browser drops what it already handed over: a pause, a seek, a stop.
+        "speaker" => {
+            if object.bool("query") == Some(true) {
+                // How fast the speaker is eating the wire, as a running byte count: sampled
+                // twice, it answers "why is the file slow" without anyone listening.
+                return write_bytes(stream, id, media::speaker_taken()).await;
             }
+            media::flush_speaker();
+            watch.wake_render();
             write_ack(stream, id).await
         }
         _ => send_text(stream, b"{\"t\":\"err\",\"msg\":\"unknown t\"}").await,
@@ -338,20 +366,23 @@ async fn stream_media(
     video_at: &mut embassy_time::Instant,
     mic_last: &mut u32,
     video_gen: &mut u32,
-    frame: &mut [u8],
+    frame: &mut alloc::vec::Vec<u8>,
     samples: &mut [i16],
 ) -> bool {
     let now = embassy_time::Instant::now();
     let wanted = media::wanted();
+    // Sampled before this tick's first write: the microphone frame below would otherwise make
+    // the queue look busy and drop the camera for the whole session.
+    let backlog_ok = stream.send_queue() <= SEND_QUEUE_LIMIT;
 
     if wanted & media::WANT_MIC != 0 && now >= *audio_at {
         *audio_at = now + AUDIO_PERIOD;
         let got = media::mic().take(samples, mic_last);
-        // 16 kHz capture to 8 kHz on the wire: every other sample, and every sample the lane
-        // buffered since the last tick travels, so a late tick does not shorten the audio.
+        // Every sample the lane buffered since the last tick travels, so a late tick does
+        // not shorten the audio.
         let mut len = 1;
         frame[0] = LANE_AUDIO_OUT;
-        for sample in samples[..got].iter().step_by(2) {
+        for sample in &samples[..got] {
             frame[len] = live::encode(*sample);
             len += 1;
         }
@@ -367,16 +398,38 @@ async fn stream_media(
         let generation = media::camera().generation();
         if generation != *video_gen {
             *video_gen = generation;
-            *video_at = now + Duration::from_millis(u64::from(media::frame_ms()));
-            if let Some(len) = media::camera().copy(&mut frame[3..]) {
+            *video_at = now + Duration::from_millis(u64::from(media::camera_ms()));
+            if frame.len() < 5 + media::CAMERA_MAX_BYTES {
+                frame.resize(5 + media::CAMERA_MAX_BYTES, 0);
+            }
+            // A picture a racing publish tore is nobody's to retry, so the lane is released in
+            // both arms: leaving it waiting would stop the producer encoding from now on.
+            let copied = media::camera().copy(&mut frame[5..]);
+            if let Some(len) = copied {
                 frame[0] = LANE_VIDEO_OUT;
-                frame[1] = media::VIDEO_WIDTH as u8;
-                frame[2] = media::VIDEO_HEIGHT as u8;
-                if send_frame(stream, 0x02, &frame[..3 + len]).await.is_err() {
-                    log::warn!("[WS] the camera frame could not be sent");
-                    return false;
+                frame[1] = (media::CAMERA_WIDTH >> 8) as u8;
+                frame[2] = media::CAMERA_WIDTH as u8;
+                frame[3] = (media::CAMERA_HEIGHT >> 8) as u8;
+                frame[4] = media::CAMERA_HEIGHT as u8;
+                let total = 5 + len;
+                // The backlog is bounded at half the socket's buffer: past that a picture
+                // outlasts the microphone's write budget and takes the page with it
+                // (`@/records/iot/https-ws.md`).
+                if backlog_ok && stream.send_capacity() >= total + RECORD_OVERHEAD {
+                    if send_frame(stream, 0x02, &frame[..total]).await.is_err() {
+                        log::warn!("[WS] the camera frame could not be sent");
+                        return false;
+                    }
+                } else {
+                    log::debug!(
+                        "[WS] a camera frame was dropped: queue {} B, room {} B, need {} B",
+                        stream.send_queue(),
+                        stream.send_capacity(),
+                        total + RECORD_OVERHEAD
+                    );
                 }
             }
+            media::camera().delivered();
         }
     }
     true
@@ -414,6 +467,19 @@ async fn write_ack(stream: &mut Stream<'_, '_>, id: Option<i64>) -> bool {
     let mut out = [0u8; 48];
     let mut sink = Bounded::new(&mut out);
     let ok = sink.write(b"{\"t\":\"ack\"") && push_id(&mut sink, id) && sink.write(b"}");
+    let len = sink.written();
+    ok && send_text(stream, &out[..len]).await
+}
+
+/// An ack that also carries one running count, for a caller measuring a rate across two reads.
+async fn write_bytes(stream: &mut Stream<'_, '_>, id: Option<i64>, bytes: u32) -> bool {
+    let mut out = [0u8; 64];
+    let mut sink = Bounded::new(&mut out);
+    let ok = sink.write(b"{\"t\":\"ack\"")
+        && push_id(&mut sink, id)
+        && sink.write(b",\"bytes\":")
+        && push_i64(&mut sink, i64::from(bytes))
+        && sink.write(b"}");
     let len = sink.written();
     ok && send_text(stream, &out[..len]).await
 }
@@ -563,8 +629,18 @@ async fn send_frame(stream: &mut Stream<'_, '_>, opcode: u8, payload: &[u8]) -> 
     } else {
         return Err(());
     };
-    write_all(stream, &head[..used]).await?;
-    write_all(stream, payload).await
+    let wrote = with_timeout(WRITE_BUDGET, async {
+        write_all(stream, &head[..used]).await?;
+        write_all(stream, payload).await
+    })
+    .await;
+    match wrote {
+        Ok(result) => result,
+        Err(_) => {
+            log::warn!("[WS] a frame did not drain within {WRITE_BUDGET:?}");
+            Err(())
+        }
+    }
 }
 
 /// A socket write may take fewer bytes than it was handed; the frame parser on the other end

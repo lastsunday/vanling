@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
-import { Alert, Anchor, Button, Card, FileButton, Group, Select, Stack, Switch, Text } from '@mantine/core';
+import { Alert, Anchor, Button, Card, FileButton, Group, Select, Slider, Stack, Switch, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import { RemoteSlider } from '../components/RemoteSlider';
 import type { DeviceStream } from '../api';
-import { VIDEO_HEIGHT, VIDEO_WIDTH, useMedia } from '../media';
-import type { Action } from '../schemas';
+import { CAMERA_HEIGHT, CAMERA_WIDTH, useMedia } from '../media';
 
 /**
  * The call bench: the device's microphone and camera, the browser's microphone and camera,
@@ -13,20 +12,22 @@ import type { Action } from '../schemas';
 export function Media({
   stream,
   connected,
-  send,
 }: {
   stream: DeviceStream | null;
   connected: boolean;
-  send: (action: Action) => Promise<void>;
 }) {
   const { t } = useTranslation();
-  const [audio, setAudio] = useState(false);
+  const [listening, setListening] = useState(false);
+  const [talking, setTalking] = useState(false);
   const [deviceVideo, setDeviceVideo] = useState(false);
   const [remote, setRemote] = useState(false);
   const [fps, setFps] = useState('10');
-  const [volume, setVolume] = useState(60);
+  const [deviceVolume, setDeviceVolume] = useState(60);
+  const [playVolume, setPlayVolume] = useState(80);
   const [file, setFile] = useState<File | null>(null);
   const [filePlaying, setFilePlaying] = useState(false);
+  const [position, setPosition] = useState(0);
+  const [dragging, setDragging] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const preview = useRef<HTMLVideoElement>(null);
@@ -36,7 +37,17 @@ export function Media({
       sendBinary: (frame) => stream?.sendBinary(frame) ?? false,
       onDeviceFrame: () => undefined,
       connected,
-      onFileEnded: () => setFilePlaying(false),
+      onFileEnded: () => {
+        setFilePlaying(false);
+        setPosition(0);
+      },
+      // The bar only has to move when its percentage does: a file frame lands every 50 ms.
+      onFileProgress: (status) => {
+        setFilePlaying(status.playing);
+        const percent = status.total === 0 ? 0 : Math.round((status.sent / status.total) * 100);
+        setPosition((previous) => (previous === percent ? previous : percent));
+      },
+      flushSpeaker: () => stream?.flushSpeaker(),
     },
     canvas,
   );
@@ -53,13 +64,17 @@ export function Media({
       return;
     }
     stream?.sendMedia({
-      audio,
+      audio: listening,
       video: deviceVideo,
       remote,
       fps: Number(fps),
-      volume,
+      volume: deviceVolume,
     });
-  }, [stream, connected, audio, deviceVideo, remote, fps, volume]);
+  }, [stream, connected, listening, deviceVideo, remote, fps, deviceVolume]);
+
+  useEffect(() => {
+    session.setPlaybackVolume(playVolume);
+  }, [session, playVolume]);
 
   useEffect(() => {
     if (remote && connected) {
@@ -76,10 +91,13 @@ export function Media({
     session.stopMicrophone();
     session.stopFile();
     session.stopCamera();
-    setAudio(false);
+    session.stopPlayback();
+    setListening(false);
+    setTalking(false);
     setRemote(false);
     setDeviceVideo(false);
     setFilePlaying(false);
+    setPosition(0);
   }, [connected, session]);
 
   useEffect(
@@ -91,29 +109,35 @@ export function Media({
 
   const fail = (problem: unknown) => setError(problem instanceof Error ? problem.message : String(problem));
 
-  const toggleAudio = async (next: boolean) => {
+  const toggleListen = (next: boolean) => {
+    setError(null);
+    if (!next) {
+      session.stopPlayback();
+      setListening(false);
+      return;
+    }
+    // One context serves both directions; it must be created from this gesture.
+    session.startPlayback();
+    setListening(true);
+  };
+
+  const toggleTalk = async (next: boolean) => {
     setError(null);
     if (!next) {
       session.stopMicrophone();
-      setAudio(false);
+      setTalking(false);
       return;
     }
     try {
-      // One context for both directions; it must be created from this gesture.
-      session.startPlayback();
       await session.startMicrophone();
-      setAudio(true);
+      setTalking(true);
     } catch (problem) {
       fail(problem);
     }
   };
 
-  const toggleDeviceVideo = async (next: boolean) => {
+  const toggleDeviceVideo = (next: boolean) => {
     setDeviceVideo(next);
-    if (next) {
-      // The camera's frames only exist while its page is the one being drawn.
-      await send({ op: 'page', path: 'camera' });
-    }
   };
 
   const toggleRemote = async (next: boolean) => {
@@ -131,7 +155,6 @@ export function Media({
       }
       session.startCameraFrames(Number(fps));
       setRemote(true);
-      await send({ op: 'page', path: 'camera' });
     } catch (problem) {
       fail(problem);
     }
@@ -149,6 +172,20 @@ export function Media({
     } catch (problem) {
       fail(problem);
     }
+  };
+
+  const toggleFile = async () => {
+    setError(null);
+    if (filePlaying) {
+      session.pauseFile();
+      return;
+    }
+    // A stopped file is back at zero, so this starts it over; a paused one continues.
+    if (position > 0 && position < 100) {
+      session.resumeFile();
+      return;
+    }
+    await playFile();
   };
 
   return (
@@ -177,17 +214,27 @@ export function Media({
         </Text>
         <Stack gap="sm">
           <Switch
-            checked={audio}
+            checked={listening}
             disabled={!connected}
-            onChange={(event) => void toggleAudio(event.currentTarget.checked)}
-            label={t('media.microphone')}
-            description={t('media.microphoneHint')}
+            onChange={(event) => toggleListen(event.currentTarget.checked)}
+            label={t('media.listen')}
+            description={t('media.listenHint')}
+          />
+          <Switch
+            checked={talking}
+            disabled={!connected}
+            onChange={(event) => void toggleTalk(event.currentTarget.checked)}
+            label={t('media.talk')}
+            description={t('media.talkHint')}
           />
           <RemoteSlider
-            label={t('media.volume')}
-            value={volume}
-            onCommit={(next) => setVolume(next)}
+            label={t('media.playbackVolume')}
+            value={playVolume}
+            onCommit={(next) => setPlayVolume(next)}
           />
+          <Text size="xs" c="dimmed">
+            {t('media.playbackVolumeHint')}
+          </Text>
           <Switch
             checked={deviceVideo}
             disabled={!connected}
@@ -214,14 +261,14 @@ export function Media({
         </Group>
         <canvas
           ref={canvas}
-          width={VIDEO_WIDTH}
-          height={VIDEO_HEIGHT}
+          width={CAMERA_WIDTH}
+          height={CAMERA_HEIGHT}
           style={{
             width: '100%',
             maxWidth: 480,
             aspectRatio: '4 / 3',
             background: '#111',
-            imageRendering: 'pixelated',
+            imageRendering: 'auto',
           }}
         />
         <Text size="xs" c="dimmed" mt="sm">
@@ -256,6 +303,16 @@ export function Media({
         <Text size="xs" c="dimmed" mb="sm">
           {t('media.speakerHint')}
         </Text>
+        <Stack gap="xs" mb="sm">
+          <RemoteSlider
+            label={t('media.deviceVolume')}
+            value={deviceVolume}
+            onCommit={(next) => setDeviceVolume(next)}
+          />
+          <Text size="xs" c="dimmed">
+            {t('media.deviceVolumeHint')}
+          </Text>
+        </Stack>
         <Group>
           <FileButton onChange={setFile} accept="audio/*">
             {(props) => (
@@ -264,28 +321,33 @@ export function Media({
               </Button>
             )}
           </FileButton>
-          <Button
-            size="xs"
-            disabled={!file || !connected || filePlaying}
-            onClick={() => void playFile()}
-          >
-            {t('media.playFile')}
+          <Button size="xs" disabled={!file || !connected} onClick={() => void toggleFile()}>
+            {filePlaying ? t('media.pauseFile') : t('media.playFile')}
           </Button>
           <Button
             size="xs"
             variant="light"
-            disabled={!filePlaying}
-            onClick={() => {
-              session.stopFile();
-              setFilePlaying(false);
-            }}
+            disabled={position === 0 && !filePlaying}
+            onClick={() => session.stopFile()}
           >
             {t('media.stopFile')}
           </Button>
-          <Text size="xs" c="dimmed" truncate>
-            {file?.name ?? t('common.none')}
-          </Text>
         </Group>
+        <Slider
+          mt="sm"
+          value={dragging ?? position}
+          disabled={!file || !connected}
+          onChange={(next) => setDragging(next)}
+          onChangeEnd={(next) => {
+            setDragging(null);
+            session.seekFile(next / 100);
+          }}
+          label={(value) => `${value}%`}
+          marks={[{ value: 0 }, { value: 50 }, { value: 100 }]}
+        />
+        <Text size="xs" c="dimmed" truncate mt="xs">
+          {file?.name ?? t('common.none')}
+        </Text>
       </Card>
     </Stack>
   );

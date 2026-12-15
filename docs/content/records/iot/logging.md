@@ -71,6 +71,12 @@ sort_by = "weight"
 
 判据是**一个模块一个标签**，不是一种外设一个标签：麦克风与喇叭是同一条采集/放音路径的两端，触摸与按键是同一条输入路径的两端，PSRAM 就是堆，背光是面板的一部分，射频只服务 Wi-Fi。
 
+## `--no-reset` 用一个被动读，不碰芯片
+
+`[实测，2026-12-15]` `iot-tool log --no-reset` 原先走 `espflash monitor --no-reset`，它仍然进 `Using flash stub`，把应用停在那里：串口再无一行，`https://<ip>/` 与 ping 也一起不通——看上去像固件挂死，实际是芯片被监视器按住了。同一时刻 `cat /dev/cu.<port>` 一个字节不打扰，网络照跑。
+
+所以 `--no-reset` 现在起 `cat <port>` 读同一路字节（`[测试]` `a_capture_resets_by_default_and_does_not_ask_espflash_when_it_must_not` 断言这条路不经过 espflash），复位那条仍走 `espflash monitor --after <reset>`。要一边跑流量一边看日志就不要再想别的办法。
+
 ## 已知缺口
 
 - **没有 post-mortem 环形缓冲**：日志只走 USB CDC，panic 或复位后最后几行是否到达取决于主机是否还在读。要看复位前现场只能抓串口。

@@ -3,8 +3,8 @@ title = "Camera Implementation Record"
 weight = 30
 sort_by = "weight"
 [extra]
-source_file_hash = "c482576bbf1b0d7421394cd6b8c279ec4a003fa4"
-translated_at = "2026-12-14T06:44:08Z"
+source_file_hash = "9ac0ee0e4392125792f1cc39bbbfe432e239cded"
+translated_at = "2026-12-15T06:17:14Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -197,7 +197,18 @@ A DMA chain that fails in `rearm`/`resume` takes the same route: it goes back in
 What the fix does:
 
 - `MasterClock` owns the pin (`Output`, 5 mA drive, initially low): it calls `connect_to(CAM_CLK)` only while frames are wanted, and `disconnect_from` plus a low level in `pause()`. After disconnecting, the GPIO output register drives the pin low instead of leaving it floating.
-- A clock that stopped and starts again resumes the sensor from wherever it froze, so `pause()` clears `ready`: the next `resume` re-runs `bring_up` (`init` is idempotent and rewrites the window and mirror), putting the readout back on a known boundary. The cost is two extra I²C sequences when entering the Camera page, the same as boot.
+- Once streaming, every captured frame is followed by `gate()`: the DMA stops first, then the XCLK, so the clock is off between frames; the next due frame `wake()`s it. The Camera page's own preview still runs at the panel's pace and only gates when the page is left or nothing wants a picture.
+- A clock that stopped and starts again resumes the sensor from wherever it froze: `wake()` only rewrites the window registers (`restart`, no settle) — not the reset, the power-on table or the mirror. `pause()` still clears `ready`, so the next preview runs the full `bring_up`. `set_window`'s 100 ms settle serves the read-back in `bring_up` only and is not paid per stream frame.
+
+`[measured, 2026-12-14]` Product firmware streaming with the clock gated between frames (3 fps requested, 160×120 colour 4:2:2 JPEG, quality 40; the colour change keeps this pace on the same path, and 2:1 horizontal chroma costs only about a tenth more bytes per frame):
+
+- One capture from `sensor clock routed` to `sensor clock gated` measured 160–260 ms; if the sensor had already finished a frame at `wake()`, the first one left after 20–26 ms.
+- Three independent sessions gave 18–19 frames / 16.2–16.7 s = 1.11–1.14 fps and 9.2–9.4 kB/s of audio; every 7-probe HTTP batch in those windows answered 200 (1.9–7.4 s), with no `no descriptor completed` and no video frame dropped by the send gate.
+- Idle (Menu page) ping was 0% loss, avg 15.7–17.9 ms; sitting on the Camera page preview measured avg 273 ms (the preview needs the clock); back on Menu it returned to 17.9 ms.
+- Fallback when the part will not leave the gated state: a failed window rewrite clears `ready` and keeps the reason, so the next poll runs the full `bring_up` instead of opening a full second of clock every 500 ms and killing the link.
+- While streaming, the local panel does not show the feed at all: with `WANT_VIDEO && !WANT_REMOTE`, `paint_camera` only `capture()`s and encodes without `present`, so the person at the board keeps seeing their own page while capture and encoding carry on. Only a browser overlay (`WANT_REMOTE`, the browser's own camera) paints every frame.
+
+`[measured]` The capture's time budget must come from a real clock: on a late pass the coordinator's frame clock skips its steps to catch up with the wall clock, so 31 ms after `capture` opened it read 1500 ms, fired a false `no descriptor completed` and threw that frame away. `CameraFeed` therefore owns an `Instant` origin, and `camera_due`, the capture budget and the DMA stall check all read it rather than the frame clock.
 
 `[measured]` `camera-probe` with a 5 s stop every 15 s (temporary patch, reverted after the check): `sensor clock gated` → no polling for 5 s → `sensor clock routed` → `sensor id 0x2145`, `sensor answered, capture running`, and frames returned within the same second (5 frames in the 6 s window, then 10–11 per 2 s as before the stop).
 
@@ -241,3 +252,21 @@ What should have been one `s32i` became "low 16 bits from the literal, high 16 b
 `[measured]` `camera-probe` never reproduced it on the same dependency set: its `Camera` reads `[3c005400, 3fcc5908, 00050001, 00000000, 00000001]` (`info`, `state`, config, two niche bytes), so whether it hits depends on the layout of the whole image, not on the camera code.
 
 Safe mode blocks the product path: once five crashes are recorded, neither a reset nor a reflash clears `store0` (`@/records/iot/hardware-constraints.md`); during the probing a single `store0 = 0` in the report block kept boots normal, and it has been removed together with the probes.
+
+## The picture is decoupled from the Camera page
+
+The old rule was "stream only while the Camera page is being drawn", so what the browser saw depended on which page the user stood on; the UI could only turn on video and also send `page` to force the user there, and after leaving, the device stayed on the last camera frame.
+
+The verdict now comes from the media lane, not the page: `ScreenRenderer` treats `media::WANT_VIDEO | WANT_REMOTE` as "the camera owns the picture", `on_frame` calls `release_camera` only when `!camera.mode.is_collecting() && !live`, and `step` sees `live` go false and runs `forget_color` + `present` + `paint_due(force)` to put the user's page back. A still page parks the coordinator, so the WS `media` message calls `wake_render()`, which lets that tick run `RenderSet::wake()` through a `Signal`.
+
+`[test]` `the_lane_pulls_frames_on_a_page_that_is_not_the_camera` (Input page plus `WANT_VIDEO` still produces a frame), `a_lane_that_ends_puts_the_users_page_back` (`want(0)` repaints the user's page).
+
+`[measured, S3 2026-12-15]` `iot-tool media video` on the Menu page: 4 frames, 1.8–2.2 fps, `160×120`, 0% chroma outliers; `media page` switched to Menu first and then streamed: 2 frames, state reporting `page menu`. C6 has no camera, so the command exits non-zero.
+
+## The chroma bug was byte order; the grey picture is the room
+
+`[measured, S3 2026-12-15]` The garble (salt-and-pepper colour blocks with no objects in them) came from the two bytes of RGB565: `rgb565` used `from_be_bytes` for the high-byte-first sensor output, while `blit_gray565`, which sends the browser's frame back to the panel, used `to_be_bytes`. The pair looks symmetric and is not: it swaps the high and low bytes, which turns colour into noise. `[test]` `the_sensors_high_byte_is_the_red_half` (`0xf8 0x00` must be pure red; read the other way it is dark blue-green), `the_browser_picture_reaches_the_glass_in_the_panels_byte_order` (a `0x11` nibble widened with the high byte first), `a_five_six_five_picture_decodes_to_the_colour_it_carried` (red left, blue right, each decoded above `120` and beating the other channel by 60).
+
+With that fixed the picture has real structure and can still be grey — that is the scene, not the chain. `[measured, S3 2026-12-15]` In one session, `[CAM] colour: gain 0x55, awb r/g/b 0x4f/0x40/0x7d, saturation auto 0x40 cb/cr 0x30/0x30`: the global gain `0x55` has left the unity value `0x40` (the AEC is moving), the blue gain `0x7d` is ≈1.95× (warm light, the AWB is compensating), and saturation `0x30` against a unity of `0x20` is 1.5× (it has not been turned down automatically). So "grey" is this dark, nearly colourless scene, not an AEC or saturation that is off. The read goes through `read_colour()`: page 2 for the auto saturation and Cb/Cr, page 0 for the gain and AWB, and it has to hand the part back on page 0 because the window writes live there; `[test]` `the_colour_registers_read_back_across_their_two_pages` pins that round trip.
+
+The `iot-tool media video` verdict changed with it: `colour` (mean chroma) and `seam` (block seams) misjudge a dark scene, so they are printed as numbers only. What fails the run is `colour-over-brightness` — the share of neighbouring pixels whose chroma steps while their brightness barely moves. In a normal picture colour follows the light; with the byte order wrong every pixel walks through colour. `[measured]` bad frames 9.5–13.7%, good frames (including very dark ones) 0.0%, and anything above `0.04` fails; `[test]` `a_picture_moves_its_colour_where_it_moves_its_brightness` / `colour_that_steps_at_every_pixel_reads_as_a_swapped_sample`. At `luma < 24` the tool says in so many words that the picture is too dark to judge colour, instead of treating low brightness as a defect.

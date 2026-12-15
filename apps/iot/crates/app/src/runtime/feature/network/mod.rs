@@ -23,7 +23,7 @@ use iot_core::web::DeviceKey;
 use crate::NetworkWorker;
 use crate::runtime::feature::input::IntentBus;
 use crate::runtime::feature::playback::Shared;
-use crate::runtime::workers::{Network, NetworkInbox, PageWatch, Scan, Web};
+use crate::runtime::workers::{MediaWake, Network, NetworkInbox, PageWatch, Scan, Web};
 use crate::shared::model::HTTP_LANES;
 
 mod close;
@@ -65,6 +65,8 @@ pub struct NetCtx {
     /// The key this boot started with; the setup page persists what it replaces it with.
     pub key: DeviceKey,
     pub web: &'static Web,
+    /// A media lane changed: poke the frame loop so it draws what the browser asked for.
+    pub media_wake: &'static MediaWake,
 }
 
 /// `serve` is generic over the driver and a task may not be, so the concrete station and flash
@@ -219,6 +221,11 @@ impl LinkWatch {
     /// The speaker the browser's voice takes; `None` on a board without one.
     pub(super) fn speaker(&self) -> Option<&'static Shared> {
         self.speaker
+    }
+
+    /// A media request changed a lane: start the frame loop drawing it.
+    pub(super) fn wake_render(&self) {
+        self.ctx.media_wake.signal(());
     }
 
     /// The last address the link held, so the leaf can name it.
