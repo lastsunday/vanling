@@ -3,13 +3,13 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::drivers::camera::CameraSnapshot;
+use iot_core::drivers::camera::{CameraSnapshot, WindowGeometry};
 use iot_core::light::Rgb;
 use iot_core::ui::text::{format_pair, format_u32, write_ratio};
 use iot_core::ui::{Children, Either, Row, Style, Text, Ui};
 
-use crate::shared::i18n::Msg;
 use crate::shared::i18n::words::light_mode_word;
+use crate::shared::i18n::{Lang, Msg};
 use crate::shared::page::{self, Body, Title};
 use crate::shared::snapshot::{FrameSnapshot, PageContext};
 
@@ -49,118 +49,132 @@ impl CameraPage {
     fn frame_root(ctx: &PageContext<'_>, readout: CameraSnapshot) -> impl Children {
         let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
-        let t = move |msg: Msg| msg.bytes(lang);
         let fault = readout.fault;
         let fingerprint = (!readout.starting && fault.is_none())
             .then_some(ctx.frame)
             .flatten();
-        let geometry = readout.geometry;
-        let counters = readout.counters;
-
         Body((
-            Row::new(
-                Style::new().between(),
-                (
-                    Title(t(Msg::CameraTitle)),
-                    Text::new(
-                        match (fault, readout.starting) {
-                            (Some(_), _) => t(Msg::NoCam),
-                            (None, true) => t(Msg::Wait),
-                            (None, false) => b"",
-                        },
-                        Style::new().nowrap(),
-                    ),
-                ),
-            ),
+            header(lang, fault, readout.starting),
             Either::new(
                 fault.is_some(),
-                (
-                    fault.map(|reason| Text::new(reason.as_bytes(), Style::new().nowrap())),
-                    Text::new(t(Msg::Retrying), Style::new().nowrap()),
-                ),
-                (
-                    Either::new(
-                        geometry.is_some(),
-                        (
-                            geometry.map(|g| {
-                                Row::new(
-                                    page::FIELD,
-                                    (
-                                        Text::new(b"WIN", page::RUN),
-                                        Text::new(write_ratio(g.subsample), page::RUN),
-                                    ),
-                                )
-                            }),
-                            geometry.map(|g| {
-                                Row::new(
-                                    page::FIELD,
-                                    (
-                                        Text::new(b"OUT", page::RUN),
-                                        Text::new(
-                                            format_pair(Some((g.out_width, g.out_height))),
-                                            page::RUN,
-                                        ),
-                                    ),
-                                )
-                            }),
-                            geometry.map(|g| {
-                                Row::new(
-                                    page::FIELD,
-                                    (
-                                        Text::new(b"RD", page::RUN),
-                                        Text::new(
-                                            format_pair(Some((g.win_width, g.win_height))),
-                                            page::RUN,
-                                        ),
-                                    ),
-                                )
-                            }),
-                        ),
-                        Either::new(
-                            readout.starting,
-                            Row::new(
-                                page::FIELD,
-                                (Text::new(b"BUS", page::RUN), Text::new(b"----", page::RUN)),
-                            ),
-                            Row::new(
-                                page::FIELD,
-                                (Text::new(b"BUS", page::RUN), Text::new(b"NOBUS", page::RUN)),
-                            ),
-                        ),
-                    ),
-                    Text::new(b"", Style::new()),
-                    Row::new(
-                        page::FIELD,
-                        (
-                            Text::new(b"FRM", page::RUN),
-                            Text::new(format_u32(counters.frames), page::RUN),
-                        ),
-                    ),
-                    Row::new(
-                        page::FIELD,
-                        (
-                            Text::new(b"RM", page::RUN),
-                            Text::new(format_u32(counters.restarts), page::RUN),
-                        ),
-                    ),
-                    Row::new(
-                        page::FIELD,
-                        (
-                            Text::new(b"MOD", page::RUN),
-                            Text::new(light_mode_word(snapshot.lights[0].mode), page::RUN),
-                        ),
-                    ),
-                    fingerprint.map(|fingerprint| {
-                        Row::new(
-                            page::FIELD,
-                            (
-                                Text::new(b"FP", page::RUN),
-                                Text::new(format_u32(fingerprint), page::RUN),
-                            ),
-                        )
-                    }),
-                ),
+                fault_body(fault, lang),
+                live_body(snapshot.lights[0].mode, readout, fingerprint),
             ),
         ))
     }
+}
+
+fn header(lang: Lang, fault: Option<&'static str>, starting: bool) -> impl Children {
+    let t = move |msg: Msg| msg.bytes(lang);
+    Row::new(
+        Style::new().between(),
+        (
+            Title(t(Msg::CameraTitle)),
+            Text::new(
+                match (fault, starting) {
+                    (Some(_), _) => t(Msg::NoCam),
+                    (None, true) => t(Msg::Wait),
+                    (None, false) => b"",
+                },
+                Style::new().nowrap(),
+            ),
+        ),
+    )
+}
+
+fn fault_body(fault: Option<&'static str>, lang: Lang) -> impl Children {
+    let t = move |msg: Msg| msg.bytes(lang);
+    (
+        fault.map(|reason| Text::new(reason.as_bytes(), Style::new().nowrap())),
+        Text::new(t(Msg::Retrying), Style::new().nowrap()),
+    )
+}
+
+fn live_body(light_mode: u8, readout: CameraSnapshot, fingerprint: Option<u32>) -> impl Children {
+    let geometry = readout.geometry;
+    let counters = readout.counters;
+    (
+        Either::new(
+            geometry.is_some(),
+            geometry_rows(geometry),
+            bus_row(readout.starting),
+        ),
+        Text::new(b"", Style::new()),
+        Row::new(
+            page::FIELD,
+            (
+                Text::new(b"FRM", page::RUN),
+                Text::new(format_u32(counters.frames), page::RUN),
+            ),
+        ),
+        Row::new(
+            page::FIELD,
+            (
+                Text::new(b"RM", page::RUN),
+                Text::new(format_u32(counters.restarts), page::RUN),
+            ),
+        ),
+        Row::new(
+            page::FIELD,
+            (
+                Text::new(b"MOD", page::RUN),
+                Text::new(light_mode_word(light_mode), page::RUN),
+            ),
+        ),
+        fingerprint.map(|fingerprint| {
+            Row::new(
+                page::FIELD,
+                (
+                    Text::new(b"FP", page::RUN),
+                    Text::new(format_u32(fingerprint), page::RUN),
+                ),
+            )
+        }),
+    )
+}
+
+fn geometry_rows(geometry: Option<WindowGeometry>) -> impl Children {
+    (
+        geometry.map(|g| {
+            Row::new(
+                page::FIELD,
+                (
+                    Text::new(b"WIN", page::RUN),
+                    Text::new(write_ratio(g.subsample), page::RUN),
+                ),
+            )
+        }),
+        geometry.map(|g| {
+            Row::new(
+                page::FIELD,
+                (
+                    Text::new(b"OUT", page::RUN),
+                    Text::new(format_pair(Some((g.out_width, g.out_height))), page::RUN),
+                ),
+            )
+        }),
+        geometry.map(|g| {
+            Row::new(
+                page::FIELD,
+                (
+                    Text::new(b"RD", page::RUN),
+                    Text::new(format_pair(Some((g.win_width, g.win_height))), page::RUN),
+                ),
+            )
+        }),
+    )
+}
+
+fn bus_row(starting: bool) -> impl Children {
+    Either::new(
+        starting,
+        Row::new(
+            page::FIELD,
+            (Text::new(b"BUS", page::RUN), Text::new(b"----", page::RUN)),
+        ),
+        Row::new(
+            page::FIELD,
+            (Text::new(b"BUS", page::RUN), Text::new(b"NOBUS", page::RUN)),
+        ),
+    )
 }

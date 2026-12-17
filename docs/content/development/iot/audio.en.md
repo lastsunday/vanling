@@ -3,8 +3,8 @@ title = "Audio Metering Semantics"
 weight = 50
 sort_by = "weight"
 [extra]
-source_file_hash = "a78acf48a17cc44ee4870f7f48e50dd7452d05d2"
-translated_at = "2026-11-26T09:55:45Z"
+source_file_hash = "8b988ec84ae55987f2630cfe399c26e2b55f01b4"
+translated_at = "2026-12-17T14:04:10Z"
 +++
 
 # Audio Metering Semantics
@@ -29,7 +29,7 @@ The side that makes sound is in [Playback Semantics](@/development/iot/playback.
 
 ## Parameter lookup
 
-Work the bench against these two tables. Every metering parameter lives in core (`drivers/audio.rs`, `overlay.rs`) and is independent of the hardware; the board only decides how many bytes to feed it, and how many decibels this microphone's full scale is worth.
+Work the bench against these two tables. Every metering parameter lives in core (`drivers/audio/mod.rs` root plus `drivers/audio/{metrics,envelope,stream,capture,corner}.rs`, and `overlay.rs`) and is independent of the hardware; the board only decides how many bytes to feed it, and how many decibels this microphone's full scale is worth.
 
 ### `AUDIO` readout rows
 

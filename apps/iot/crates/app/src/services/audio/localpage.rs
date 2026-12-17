@@ -5,11 +5,11 @@ use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::text::{format_dba, format_i32, format_u16};
 use iot_core::ui::{Children, Column, Either, Row, Style, Text, Widget};
 
-use crate::shared::i18n::Msg;
+use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{AudioIntent, BusinessIntent, InputIntent};
 use crate::shared::model::{AudioPhase, DeviceState};
 use crate::shared::page::{self, Body, Title};
-use crate::shared::snapshot::{FrameSnapshot, PageContext};
+use crate::shared::snapshot::{AudioSnapshot, FrameSnapshot, PageContext};
 use crate::shared::ui::widgets::Paint;
 
 use super::super::{LocalPage, PageDescriptor, REPAINT_FLOOR_MS, Repaint};
@@ -39,107 +39,15 @@ impl LocalPage for AudioService {
     fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
-        let t = move |msg: Msg| msg.bytes(lang);
-        let audio = &snapshot.audio;
+        let audio = snapshot.audio;
         let fault = audio.health.fault();
         let offset = ctx.screen.spl_offset_db;
-        let status = match (fault, audio.phase) {
-            (Some(_), _) => t(Msg::NoIn),
-            (None, AudioPhase::Idle) => t(Msg::Idle),
-            (None, AudioPhase::Recording) => t(Msg::Recording),
-            (None, AudioPhase::Stopped) => t(Msg::Stopped),
-        };
-        let state = snapshot.audio;
         Body((
-            Row::new(
-                Style::new().between(),
-                (
-                    Title(t(Msg::AudioTitle)),
-                    Text::new(
-                        format_dba(spl(dbfs(audio.dba_lsb), offset)),
-                        Style::new().nowrap(),
-                    ),
-                ),
-            ),
-            (
-                level(b"PK", dbfs(audio.envelope.loudest()), offset),
-                level(b"RMS", dbfs(audio.envelope.loudest_rms()), offset),
-            ),
-            Row::new(
-                Style::new().gap(12),
-                (
-                    Row::new(
-                        page::FIELD,
-                        (Text::new(b"ST", page::RUN), Text::new(status, page::RUN)),
-                    ),
-                    Row::new(
-                        page::FIELD,
-                        (
-                            Text::new(b"MS", page::RUN),
-                            Text::new(
-                                format_i32(i32::try_from(audio.elapsed_ms).unwrap_or(i32::MAX)),
-                                page::RUN,
-                            ),
-                        ),
-                    ),
-                ),
-            ),
-            Row::new(
-                Style::new().gap(12),
-                (
-                    Column::new(
-                        Style::new(),
-                        (
-                            Row::new(
-                                page::FIELD,
-                                (
-                                    Text::new(b"COL", page::RUN),
-                                    Text::new(
-                                        format_u16(u16::from(audio.envelope.committed())),
-                                        page::RUN,
-                                    ),
-                                ),
-                            ),
-                            Row::new(
-                                page::FIELD,
-                                (
-                                    Text::new(b"RST", page::RUN),
-                                    Text::new(format_u16(audio.restarts), page::RUN),
-                                ),
-                            ),
-                        ),
-                    ),
-                    audio
-                        .envelope
-                        .clipped()
-                        .then(|| Text::new(t(Msg::Clip), Style::new().nowrap())),
-                ),
-            ),
-            Either::new(
-                fault.is_some(),
-                (
-                    fault.map(|reason| Text::new(reason.as_bytes(), Style::new().nowrap())),
-                    Text::new(t(Msg::TapRetry), Style::new().nowrap()),
-                ),
-                Either::new(
-                    audio.phase == AudioPhase::Idle,
-                    Text::new(t(Msg::TapToRec), Style::new().nowrap()),
-                    Paint::new(
-                        Style::new().grow(1).stretch(),
-                        move |canvas, rect, screen| {
-                            let envelope = &state.envelope;
-                            sweep::draw(
-                                canvas,
-                                rect,
-                                &envelope.weighted_released_peaks(),
-                                &envelope.weighted_rms_columns(),
-                                envelope.clipped_age(),
-                                screen.probe,
-                            );
-                        },
-                    ),
-                ),
-            ),
+            header(audio, offset, lang),
+            levels(audio, offset),
+            status_rows(audio, fault, lang),
+            envelope_rows(audio, lang),
+            outcome(audio, lang),
         ))
     }
 
@@ -150,6 +58,118 @@ impl LocalPage for AudioService {
             .with_repaint_ms(REPAINT_FLOOR_MS * 2)
             .with_repaints(Repaint::When(audio_moved))
     }
+}
+
+fn header(audio: AudioSnapshot, offset: i16, lang: Lang) -> impl Children {
+    let t = move |msg: Msg| msg.bytes(lang);
+    Row::new(
+        Style::new().between(),
+        (
+            Title(t(Msg::AudioTitle)),
+            Text::new(
+                format_dba(spl(dbfs(audio.dba_lsb), offset)),
+                Style::new().nowrap(),
+            ),
+        ),
+    )
+}
+
+fn levels(audio: AudioSnapshot, offset: i16) -> impl Children {
+    (
+        level(b"PK", dbfs(audio.envelope.loudest()), offset),
+        level(b"RMS", dbfs(audio.envelope.loudest_rms()), offset),
+    )
+}
+
+fn status_rows(audio: AudioSnapshot, fault: Option<&'static str>, lang: Lang) -> impl Children {
+    let t = move |msg: Msg| msg.bytes(lang);
+    let status = match (fault, audio.phase) {
+        (Some(_), _) => t(Msg::NoIn),
+        (None, AudioPhase::Idle) => t(Msg::Idle),
+        (None, AudioPhase::Recording) => t(Msg::Recording),
+        (None, AudioPhase::Stopped) => t(Msg::Stopped),
+    };
+    Row::new(
+        Style::new().gap(12),
+        (
+            Row::new(
+                page::FIELD,
+                (Text::new(b"ST", page::RUN), Text::new(status, page::RUN)),
+            ),
+            Row::new(
+                page::FIELD,
+                (
+                    Text::new(b"MS", page::RUN),
+                    Text::new(
+                        format_i32(i32::try_from(audio.elapsed_ms).unwrap_or(i32::MAX)),
+                        page::RUN,
+                    ),
+                ),
+            ),
+        ),
+    )
+}
+
+fn envelope_rows(audio: AudioSnapshot, lang: Lang) -> impl Children {
+    let t = move |msg: Msg| msg.bytes(lang);
+    Row::new(
+        Style::new().gap(12),
+        (
+            Column::new(
+                Style::new(),
+                (
+                    Row::new(
+                        page::FIELD,
+                        (
+                            Text::new(b"COL", page::RUN),
+                            Text::new(format_u16(u16::from(audio.envelope.committed())), page::RUN),
+                        ),
+                    ),
+                    Row::new(
+                        page::FIELD,
+                        (
+                            Text::new(b"RST", page::RUN),
+                            Text::new(format_u16(audio.restarts), page::RUN),
+                        ),
+                    ),
+                ),
+            ),
+            audio
+                .envelope
+                .clipped()
+                .then(|| Text::new(t(Msg::Clip), Style::new().nowrap())),
+        ),
+    )
+}
+
+fn outcome(audio: AudioSnapshot, lang: Lang) -> impl Children {
+    let t = move |msg: Msg| msg.bytes(lang);
+    let fault = audio.health.fault();
+    Either::new(
+        fault.is_some(),
+        (
+            fault.map(|reason| Text::new(reason.as_bytes(), Style::new().nowrap())),
+            Text::new(t(Msg::TapRetry), Style::new().nowrap()),
+        ),
+        Either::new(
+            audio.phase == AudioPhase::Idle,
+            Text::new(t(Msg::TapToRec), Style::new().nowrap()),
+            Paint::new(
+                Style::new().grow(1).stretch(),
+                move |canvas, rect, screen| {
+                    let envelope = &audio.envelope;
+                    sweep::draw(
+                        canvas,
+                        rect,
+                        &envelope.weighted_released_peaks(),
+                        &envelope.weighted_rms_columns(),
+                        envelope.clipped_age(),
+                        screen.probe,
+                    );
+                },
+            ),
+        ),
+    )
 }
 
 fn audio_moved(prev: &FrameSnapshot, next: &FrameSnapshot) -> bool {

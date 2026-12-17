@@ -2,7 +2,7 @@
 
 use crate::shared::i18n::words::light_mode_word;
 use crate::shared::page::{self, Body};
-use crate::shared::snapshot::{FrameSnapshot, PageContext};
+use crate::shared::snapshot::{FrameSnapshot, LightSnapshot, PageContext, TouchSnapshot};
 use iot_core::drivers::input::{FINGER_LONG_PRESS, FINGER_SWIPE, FINGER_TAP};
 use iot_core::light::{MODE_BREATH, MODE_SOLID, Rgb, brightness_of, rgb_hue};
 use iot_core::ui::text::{Fmt, format_pair, format_u16};
@@ -60,216 +60,219 @@ fn overlay(snapshot: &FrameSnapshot, live: (u8, u8), instance: u8) -> impl Child
     Row::new(
         Style::new().gap(8),
         (
-            Column::new(
-                Style::new().grow(1),
+            touch_column(touch),
+            fingers_column(touch),
+            light_column(touch, light, live),
+        ),
+    )
+}
+
+fn touch_column(touch: TouchSnapshot) -> impl Children {
+    Column::new(
+        Style::new().grow(1),
+        (
+            Each::new(
+                [
+                    (b"GST".as_slice(), u16::from(touch.ghost)),
+                    (b"2F".as_slice(), u16::from(touch.two_finger_runs)),
+                    (b"PRS".as_slice(), u16::from(touch.presses)),
+                    (b"TAP".as_slice(), u16::from(touch.taps)),
+                    (b"LNG".as_slice(), u16::from(touch.long_presses)),
+                    (b"SWP".as_slice(), u16::from(touch.swipes)),
+                ],
+                |(label, value)| {
+                    Row::new(
+                        page::FIELD,
+                        (
+                            Text::new(label, page::RUN),
+                            Text::new(format_u16(value), page::RUN),
+                        ),
+                    )
+                },
+            ),
+            Row::new(
+                page::FIELD,
                 (
-                    Each::new(
-                        [
-                            (b"GST".as_slice(), u16::from(touch.ghost)),
-                            (b"2F".as_slice(), u16::from(touch.two_finger_runs)),
-                            (b"PRS".as_slice(), u16::from(touch.presses)),
-                            (b"TAP".as_slice(), u16::from(touch.taps)),
-                            (b"LNG".as_slice(), u16::from(touch.long_presses)),
-                            (b"SWP".as_slice(), u16::from(touch.swipes)),
-                        ],
-                        |(label, value)| {
-                            Row::new(
-                                page::FIELD,
-                                (
-                                    Text::new(label, page::RUN),
-                                    Text::new(format_u16(value), page::RUN),
-                                ),
-                            )
-                        },
-                    ),
+                    Text::new(b"DIR", page::RUN),
                     Row::new(
-                        page::FIELD,
+                        Style::new().gap(2),
                         (
-                            Text::new(b"DIR", page::RUN),
-                            Row::new(
-                                Style::new().gap(2),
-                                (
-                                    Text::new([direction_arrow(touch.last_swipe_dir)], page::RUN),
-                                    Text::new(format_u16(touch.last_swipe_dist), page::RUN),
-                                ),
-                            ),
-                        ),
-                    ),
-                    Row::new(
-                        page::FIELD,
-                        (
-                            Text::new(b"XY", page::RUN),
-                            Text::new(format_pair(touch.last_gesture_origin), page::RUN),
-                        ),
-                    ),
-                    Row::new(
-                        page::FIELD,
-                        (
-                            Text::new(b"XY2", page::RUN),
-                            Text::new(format_pair(touch.last_gesture_end), page::RUN),
+                            Text::new([direction_arrow(touch.last_swipe_dir)], page::RUN),
+                            Text::new(format_u16(touch.last_swipe_dist), page::RUN),
                         ),
                     ),
                 ),
             ),
-            Column::new(
-                Style::new().grow(1),
-                Each::new(
-                    [["P0", "P0G", "P0D", "P0V"], ["P1", "P1G", "P1D", "P1V"]]
-                        .into_iter()
-                        .enumerate(),
-                    move |(slot, labels): (usize, [&'static str; 4])| {
-                        let last = touch.finger[slot];
-                        let value = if last.kind == 0 {
-                            Fmt::from_run(b"-")
-                        } else {
-                            format_u16(last.value)
-                        };
-                        (
-                            Row::new(
-                                page::FIELD,
-                                (
-                                    Text::new(labels[0].as_bytes(), page::RUN),
-                                    Text::new(format_pair(touch.points[slot]), page::RUN),
-                                ),
-                            ),
-                            Row::new(
-                                page::FIELD,
-                                (
-                                    Text::new(labels[1].as_bytes(), page::RUN),
-                                    Text::new([gesture_glyph(last.kind)], page::RUN),
-                                ),
-                            ),
-                            Row::new(
-                                page::FIELD,
-                                (
-                                    Text::new(labels[2].as_bytes(), page::RUN),
-                                    Text::new(value, page::RUN),
-                                ),
-                            ),
-                            Row::new(
-                                page::FIELD,
-                                (
-                                    Text::new(labels[3].as_bytes(), page::RUN),
-                                    Text::new([direction_arrow(touch.live_dir[slot])], page::RUN),
-                                ),
-                            ),
-                        )
-                    },
-                ),
-            ),
-            Column::new(
-                Style::new().grow(1),
+            Row::new(
+                page::FIELD,
                 (
-                    Row::new(
-                        page::FIELD,
-                        (
-                            Text::new(b"CHP", page::RUN),
-                            Text::new(format_u16(u16::from(touch.chip_gesture_id)), page::RUN),
-                        ),
-                    ),
-                    Row::new(
-                        page::FIELD,
-                        (
-                            Text::new(b"FRM", page::RUN),
-                            Text::new(format_u16(touch.frames), page::RUN),
-                        ),
-                    ),
-                    Row::new(
-                        page::FIELD,
-                        (
-                            Text::new(b"MOD", page::RUN),
-                            Text::new(light_mode_word(light.mode), page::RUN),
-                        ),
-                    ),
-                    Row::new(
-                        page::FIELD,
-                        (
-                            Text::new(b"BRI", page::RUN),
-                            Text::new(format_u16(u16::from(live.0)), page::RUN),
-                        ),
-                    ),
-                    Either::new(
-                        light.mode == MODE_BREATH,
-                        (
-                            Row::new(
-                                page::FIELD,
-                                (
-                                    Text::new(b"LOHI", page::RUN),
-                                    Text::new(
-                                        format_pair(Some((
-                                            u16::from(light.breath.min_brightness),
-                                            u16::from(light.breath.max_brightness),
-                                        ))),
-                                        page::RUN,
-                                    ),
-                                ),
-                            ),
-                            Row::new(
-                                page::FIELD,
-                                (
-                                    Text::new(b"PER", page::RUN),
-                                    Text::new(format_u16(light.breath.period_ms), page::RUN),
-                                ),
-                            ),
-                            Row::new(
-                                page::FIELD,
-                                (
-                                    Text::new(b"HUE", page::RUN),
-                                    Text::new(format_u16(u16::from(live.1)), page::RUN),
-                                ),
-                            ),
-                            Row::new(
-                                page::FIELD,
-                                (
-                                    Text::new(b"HPR", page::RUN),
-                                    Text::new(format_u16(light.breath.hue_period_ms), page::RUN),
-                                ),
-                            ),
-                            Row::new(
-                                page::FIELD,
-                                (
-                                    Text::new(b"SPN", page::RUN),
-                                    Text::new(
-                                        format_u16(u16::from(light.breath.hue_span)),
-                                        page::RUN,
-                                    ),
-                                ),
-                            ),
-                            Row::new(
-                                page::FIELD,
-                                (
-                                    Text::new(b"GRP", page::RUN),
-                                    Text::new(
-                                        format_u16(u16::from(light.breath.group_len)),
-                                        page::RUN,
-                                    ),
-                                ),
-                            ),
-                            Row::new(
-                                page::FIELD,
-                                (
-                                    Text::new(b"SAT", page::RUN),
-                                    Text::new(
-                                        format_u16(u16::from(light.breath.saturation)),
-                                        page::RUN,
-                                    ),
-                                ),
-                            ),
-                        ),
-                        Either::new(
-                            light.mode == MODE_SOLID,
-                            Row::new(
-                                page::FIELD,
-                                (
-                                    Text::new(b"HUE", page::RUN),
-                                    Text::new(format_u16(u16::from(live.1)), page::RUN),
-                                ),
-                            ),
-                            (),
-                        ),
-                    ),
+                    Text::new(b"XY", page::RUN),
+                    Text::new(format_pair(touch.last_gesture_origin), page::RUN),
                 ),
             ),
+            Row::new(
+                page::FIELD,
+                (
+                    Text::new(b"XY2", page::RUN),
+                    Text::new(format_pair(touch.last_gesture_end), page::RUN),
+                ),
+            ),
+        ),
+    )
+}
+
+fn fingers_column(touch: TouchSnapshot) -> impl Children {
+    Column::new(
+        Style::new().grow(1),
+        Each::new(
+            [["P0", "P0G", "P0D", "P0V"], ["P1", "P1G", "P1D", "P1V"]]
+                .into_iter()
+                .enumerate(),
+            move |(slot, labels): (usize, [&'static str; 4])| finger_rows(touch, slot, labels),
+        ),
+    )
+}
+
+fn finger_rows(touch: TouchSnapshot, slot: usize, labels: [&'static str; 4]) -> impl Children {
+    let last = touch.finger[slot];
+    let value = if last.kind == 0 {
+        Fmt::from_run(b"-")
+    } else {
+        format_u16(last.value)
+    };
+    (
+        Row::new(
+            page::FIELD,
+            (
+                Text::new(labels[0].as_bytes(), page::RUN),
+                Text::new(format_pair(touch.points[slot]), page::RUN),
+            ),
+        ),
+        Row::new(
+            page::FIELD,
+            (
+                Text::new(labels[1].as_bytes(), page::RUN),
+                Text::new([gesture_glyph(last.kind)], page::RUN),
+            ),
+        ),
+        Row::new(
+            page::FIELD,
+            (
+                Text::new(labels[2].as_bytes(), page::RUN),
+                Text::new(value, page::RUN),
+            ),
+        ),
+        Row::new(
+            page::FIELD,
+            (
+                Text::new(labels[3].as_bytes(), page::RUN),
+                Text::new([direction_arrow(touch.live_dir[slot])], page::RUN),
+            ),
+        ),
+    )
+}
+
+fn light_column(touch: TouchSnapshot, light: LightSnapshot, live: (u8, u8)) -> impl Children {
+    Column::new(
+        Style::new().grow(1),
+        (
+            Row::new(
+                page::FIELD,
+                (
+                    Text::new(b"CHP", page::RUN),
+                    Text::new(format_u16(u16::from(touch.chip_gesture_id)), page::RUN),
+                ),
+            ),
+            Row::new(
+                page::FIELD,
+                (
+                    Text::new(b"FRM", page::RUN),
+                    Text::new(format_u16(touch.frames), page::RUN),
+                ),
+            ),
+            Row::new(
+                page::FIELD,
+                (
+                    Text::new(b"MOD", page::RUN),
+                    Text::new(light_mode_word(light.mode), page::RUN),
+                ),
+            ),
+            Row::new(
+                page::FIELD,
+                (
+                    Text::new(b"BRI", page::RUN),
+                    Text::new(format_u16(u16::from(live.0)), page::RUN),
+                ),
+            ),
+            Either::new(
+                light.mode == MODE_BREATH,
+                breath_rows(light, live),
+                Either::new(light.mode == MODE_SOLID, hue_row(live.1), ()),
+            ),
+        ),
+    )
+}
+
+fn breath_rows(light: LightSnapshot, live: (u8, u8)) -> impl Children {
+    (
+        Row::new(
+            page::FIELD,
+            (
+                Text::new(b"LOHI", page::RUN),
+                Text::new(
+                    format_pair(Some((
+                        u16::from(light.breath.min_brightness),
+                        u16::from(light.breath.max_brightness),
+                    ))),
+                    page::RUN,
+                ),
+            ),
+        ),
+        Row::new(
+            page::FIELD,
+            (
+                Text::new(b"PER", page::RUN),
+                Text::new(format_u16(light.breath.period_ms), page::RUN),
+            ),
+        ),
+        hue_row(live.1),
+        Row::new(
+            page::FIELD,
+            (
+                Text::new(b"HPR", page::RUN),
+                Text::new(format_u16(light.breath.hue_period_ms), page::RUN),
+            ),
+        ),
+        Row::new(
+            page::FIELD,
+            (
+                Text::new(b"SPN", page::RUN),
+                Text::new(format_u16(u16::from(light.breath.hue_span)), page::RUN),
+            ),
+        ),
+        Row::new(
+            page::FIELD,
+            (
+                Text::new(b"GRP", page::RUN),
+                Text::new(format_u16(u16::from(light.breath.group_len)), page::RUN),
+            ),
+        ),
+        Row::new(
+            page::FIELD,
+            (
+                Text::new(b"SAT", page::RUN),
+                Text::new(format_u16(u16::from(light.breath.saturation)), page::RUN),
+            ),
+        ),
+    )
+}
+
+fn hue_row(hue: u8) -> impl Children {
+    Row::new(
+        page::FIELD,
+        (
+            Text::new(b"HUE", page::RUN),
+            Text::new(format_u16(u16::from(hue)), page::RUN),
         ),
     )
 }

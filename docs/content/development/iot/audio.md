@@ -22,7 +22,7 @@ ES7210 只是一个来源。页面对外暴露的是**电平**——这一刻多
 
 ## 参数速查
 
-台架对着这两张表走。计量参数全在 core（`drivers/audio.rs`、`overlay.rs`），与硬件无关；板级只决定往里送多少字节，以及这只麦的满刻度对应多少分贝。
+台架对着这两张表走。计量参数全在 core（`drivers/audio/mod.rs` 根文件与 `drivers/audio/{metrics,envelope,stream,capture,corner}.rs`、`overlay.rs`），与硬件无关；板级只决定往里送多少字节，以及这只麦的满刻度对应多少分贝。
 
 ### `AUDIO` 读数列
 

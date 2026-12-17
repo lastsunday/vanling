@@ -13,7 +13,7 @@ pca9557 = ["dep:embedded-hal"]
 qmi8658 = ["dep:embedded-hal"]
 es7210 = ["dep:embedded-hal"]
 es8311 = ["dep:embedded-hal"]
-ft6336 = ["dep:embassy-embedded-hal", "dep:embassy-sync", "dep:embedded-hal"]
+ft6336 = ["dep:embedded-hal"]
 gc2145 = ["dep:embedded-hal"]
 ws2812 = ["dep:esp-hal", "dep:esp-hal-smartled", "dep:smart-leds"]
 st7789 = ["dep:esp-hal", "dep:embedded-hal", "dep:mipidsi", "dep:embassy-futures"]
@@ -42,7 +42,7 @@ wifi = [
 
 esp32c6-devkitc-1 = ["button", "ws2812", "wifi", "esp-radio/esp32c6", "esp-bootloader-esp-idf/esp32c6"]
 # Board features are the hardware axis, so they contribute each component's chip feature.
-lckfb-szpi-esp32s3 = ["button", "pca9557", "qmi8658", "st7789", "screen", "backlight", "ft6336", "audio", "audio-out", "camera", "wifi", "esp-radio/esp32s3", "esp-bootloader-esp-idf/esp32s3"]
+lckfb-szpi-esp32s3 = ["button", "pca9557", "qmi8658", "st7789", "screen", "backlight", "ft6336", "audio", "audio-out", "camera", "wifi", "dep:embassy-embedded-hal", "esp-radio/esp32s3", "esp-bootloader-esp-idf/esp32s3"]
 
 [dependencies]
 embedded-hal = { workspace = true, optional = true }

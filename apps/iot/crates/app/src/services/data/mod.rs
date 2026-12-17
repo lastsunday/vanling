@@ -246,98 +246,7 @@ impl LocalPage for DataBody {
             Scaffold::new(
                 t(Msg::DataTitle),
                 snapshot.pages.scroll.first(),
-                (
-                    Caption::new(t(Msg::CapTable)),
-                    Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W),
-                    Caption::new(t(Msg::CapDataTable)),
-                    DataTable::new(CELLS, &ROWS)
-                        .selected(w.data)
-                        .tag(Action::DataTable.tag())
-                        .width(CONTENT_W),
-                    Caption::new(t(Msg::CapTreeTable)),
-                    TreeTable::new(&TREE)
-                        .selected(w.tree)
-                        .tag(Action::Tree.tag())
-                        .width(CONTENT_W),
-                    Caption::new(t(Msg::CapCascader)),
-                    Cascader::new(
-                        COLUMNS,
-                        &PICKS[(w.picks[0] & 1) as usize | ((w.picks[1] & 1) as usize * 2)],
-                    )
-                    .tags(&CASCADE)
-                    .width(CONTENT_W),
-                    Caption::new(t(Msg::CapCode)),
-                    CodeBlock::new(&CODE).width(CONTENT_W),
-                    Caption::new(t(Msg::CapMarkdown)),
-                    Markdown::new(COPY).width(CONTENT_W),
-                    Caption::new(t(Msg::CapContext)),
-                    Button::new(t(Msg::MenuTitle))
-                        .kind(ButtonKind::Outlined)
-                        .width(CONTENT_W)
-                        .tag(Action::ContextOpen.tag()),
-                    Row::new(
-                        page::FIELD,
-                        (
-                            Text::new(t(Msg::MenuTitle), page::RUN),
-                            Text::new(menu_item(w.context_item, lang), page::RUN),
-                        ),
-                    ),
-                    Caption::new(b"Grid"),
-                    Grid::new(4, 76, &GRID, Chip::new),
-                    Caption::new(t(Msg::CapSwipe)),
-                    SwipeRow::new(t(Msg::Row), t(Msg::Detail), '#')
-                        .reveal(w.reveal)
-                        .action(t(Msg::Delete))
-                        .width(CONTENT_W)
-                        .tag(Action::Swipe.tag()),
-                    Caption::new(t(Msg::CapEmpty)),
-                    EmptyState::new(t(Msg::Empty), t(Msg::TapRetry))
-                        .tone(w.empty)
-                        .action(t(Msg::Ok), Action::Retry.tag())
-                        .width(CONTENT_W)
-                        .tag(Action::Empty.tag()),
-                    Caption::new(t(Msg::CapCard)),
-                    Card::new(
-                        t(Msg::Details),
-                        Descriptions::new([
-                            (t(Msg::Name), b"VANLING"),
-                            (t(Msg::Mail), b"PANEL"),
-                            (t(Msg::Date), b"12-06"),
-                        ]),
-                    )
-                    .width(CONTENT_W),
-                    (
-                        Section::new(t(Msg::SectionOverlay)),
-                        Caption::new(t(Msg::CapDialog)),
-                        Button::new(t(Msg::Dialog))
-                            .width(CONTENT_W)
-                            .tag(Action::DialogOpen.tag()),
-                        Caption::new(t(Msg::CapMenu)),
-                        Button::new(t(Msg::MenuTitle))
-                            .kind(ButtonKind::Outlined)
-                            .width(CONTENT_W)
-                            .tag(Action::MenuOpen.tag()),
-                        Row::new(
-                            page::FIELD,
-                            (
-                                Text::new(t(Msg::MenuTitle), page::RUN),
-                                Text::new(menu_item(w.menu, lang), page::RUN),
-                            ),
-                        ),
-                        Caption::new(t(Msg::CapSheet)),
-                        Button::new(t(Msg::SortBy))
-                            .kind(ButtonKind::Outlined)
-                            .width(CONTENT_W)
-                            .tag(Action::SheetOpen.tag()),
-                        Row::new(
-                            page::FIELD,
-                            (
-                                Text::new(t(Msg::SortBy), page::RUN),
-                                Text::new(sheet_row(w.sheet, lang), page::RUN),
-                            ),
-                        ),
-                    ),
-                ),
+                page_body(w, lang),
             ),
             PopupMenu::new(MENU_ITEMS.map(t), w.menu)
                 .open(w.menu_open)
@@ -363,4 +272,125 @@ impl LocalPage for DataBody {
                 .dismiss(Action::Dismiss.tag()),
         )
     }
+}
+
+fn page_body(w: DataSnapshot, lang: Lang) -> impl Children {
+    (
+        tables(w, lang),
+        content(w, lang),
+        states(w, lang),
+        overlay_triggers(w, lang),
+    )
+}
+
+fn tables(w: DataSnapshot, lang: Lang) -> impl Children {
+    let t = move |msg: Msg| msg.bytes(lang);
+    (
+        Caption::new(t(Msg::CapTable)),
+        Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W),
+        Caption::new(t(Msg::CapDataTable)),
+        DataTable::new(CELLS, &ROWS)
+            .selected(w.data)
+            .tag(Action::DataTable.tag())
+            .width(CONTENT_W),
+        Caption::new(t(Msg::CapTreeTable)),
+        TreeTable::new(&TREE)
+            .selected(w.tree)
+            .tag(Action::Tree.tag())
+            .width(CONTENT_W),
+        Caption::new(t(Msg::CapCascader)),
+        Cascader::new(
+            COLUMNS,
+            &PICKS[(w.picks[0] & 1) as usize | ((w.picks[1] & 1) as usize * 2)],
+        )
+        .tags(&CASCADE)
+        .width(CONTENT_W),
+    )
+}
+
+fn content(w: DataSnapshot, lang: Lang) -> impl Children {
+    let t = move |msg: Msg| msg.bytes(lang);
+    (
+        Caption::new(t(Msg::CapCode)),
+        CodeBlock::new(&CODE).width(CONTENT_W),
+        Caption::new(t(Msg::CapMarkdown)),
+        Markdown::new(COPY).width(CONTENT_W),
+        Caption::new(t(Msg::CapContext)),
+        Button::new(t(Msg::MenuTitle))
+            .kind(ButtonKind::Outlined)
+            .width(CONTENT_W)
+            .tag(Action::ContextOpen.tag()),
+        Row::new(
+            page::FIELD,
+            (
+                Text::new(t(Msg::MenuTitle), page::RUN),
+                Text::new(menu_item(w.context_item, lang), page::RUN),
+            ),
+        ),
+        Caption::new(b"Grid"),
+        Grid::new(4, 76, &GRID, Chip::new),
+    )
+}
+
+fn states(w: DataSnapshot, lang: Lang) -> impl Children {
+    let t = move |msg: Msg| msg.bytes(lang);
+    (
+        Caption::new(t(Msg::CapSwipe)),
+        SwipeRow::new(t(Msg::Row), t(Msg::Detail), '#')
+            .reveal(w.reveal)
+            .action(t(Msg::Delete))
+            .width(CONTENT_W)
+            .tag(Action::Swipe.tag()),
+        Caption::new(t(Msg::CapEmpty)),
+        EmptyState::new(t(Msg::Empty), t(Msg::TapRetry))
+            .tone(w.empty)
+            .action(t(Msg::Ok), Action::Retry.tag())
+            .width(CONTENT_W)
+            .tag(Action::Empty.tag()),
+        Caption::new(t(Msg::CapCard)),
+        Card::new(
+            t(Msg::Details),
+            Descriptions::new([
+                (t(Msg::Name), b"VANLING"),
+                (t(Msg::Mail), b"PANEL"),
+                (t(Msg::Date), b"12-06"),
+            ]),
+        )
+        .width(CONTENT_W),
+    )
+}
+
+fn overlay_triggers(w: DataSnapshot, lang: Lang) -> impl Children {
+    let t = move |msg: Msg| msg.bytes(lang);
+    (
+        Section::new(t(Msg::SectionOverlay)),
+        Caption::new(t(Msg::CapDialog)),
+        Button::new(t(Msg::Dialog))
+            .width(CONTENT_W)
+            .tag(Action::DialogOpen.tag()),
+        Caption::new(t(Msg::CapMenu)),
+        Button::new(t(Msg::MenuTitle))
+            .kind(ButtonKind::Outlined)
+            .width(CONTENT_W)
+            .tag(Action::MenuOpen.tag()),
+        Row::new(
+            page::FIELD,
+            (
+                Text::new(t(Msg::MenuTitle), page::RUN),
+                Text::new(menu_item(w.menu, lang), page::RUN),
+            ),
+        ),
+        Caption::new(t(Msg::CapSheet)),
+        Button::new(t(Msg::SortBy))
+            .kind(ButtonKind::Outlined)
+            .width(CONTENT_W)
+            .tag(Action::SheetOpen.tag()),
+        Row::new(
+            page::FIELD,
+            (
+                Text::new(t(Msg::SortBy), page::RUN),
+                Text::new(sheet_row(w.sheet, lang), page::RUN),
+            ),
+        ),
+    )
 }

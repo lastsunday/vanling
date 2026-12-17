@@ -248,7 +248,7 @@ fn start_speaker(
     tx: I2sTx<'static, Blocking>,
     codec: Es8311<SharedI2cDevice>,
     reference: &'static reference::Shared<{ playback::REFERENCE_SAMPLES }>,
-) -> playback::BoardSpeaker<Es8311<SharedI2cDevice>> {
+) -> BoardSpeaker {
     match playback::Es8311Tx::new(tx, codec, reference::Writer::new(reference)) {
         Ok(speaker) => playback::BoardSpeaker::Codec(Box::new(speaker)),
         Err(error) => {
@@ -256,6 +256,98 @@ fn start_speaker(
             playback::BoardSpeaker::Silent(SilentOutput::new("the output stream would not start"))
         }
     }
+}
+
+/// Wraps the panel driver in its screen and hands back the bus it moves to the other core.
+fn new_screen(
+    block_spi: spi_master::SpiDma<'static, Blocking>,
+    dc: Output<'static>,
+    backlight: Backlight,
+) -> Result<(Box<Screen>, PanelBus), BoardError> {
+    let panel = St7789::new(block_spi, dc, LCD_WIDTH, LCD_HEIGHT)?;
+    let (screen, panel_bus) = Screen::new(0, panel, backlight, &mut frame_arena().0);
+    Ok((Box::new(screen), panel_bus))
+}
+
+/// Builds the button, touch and motion parts and tries the motion bring-up once here.
+fn new_inputs(
+    bus: &'static SharedI2cBus,
+    button_pin: esp_hal::peripherals::GPIO0<'static>,
+    delay: &mut Delay,
+) -> (
+    PullButton<'static>,
+    Ft6336<SharedI2cDevice>,
+    Qmi8658<SharedI2cDevice>,
+) {
+    let button = PullButton::new(button_pin);
+    let touch = Ft6336::new(
+        I2cDevice::new(bus),
+        FT6336_I2C_ADDR,
+        ft6336::LANDSCAPE_MAP,
+        LCD_WIDTH,
+        LCD_HEIGHT,
+    );
+    let mut motion = Qmi8658::new(I2cDevice::new(bus), QMI8658_I2C_ADDR);
+    if let Some(error) = retry(MOTION_RETRY_ATTEMPTS, MOTION_RETRY_MS, delay, |delay| {
+        motion.init(delay)
+    }) {
+        log::warn!("[MOTION] QMI8658 init deferred, retrying from the first poll: {error:?}");
+    }
+    (button, touch, motion)
+}
+
+/// Attempts the capture codec once; a part that did not answer retries from the first poll.
+fn init_capture_codec(es7210: &mut Es7210<SharedI2cDevice>, delay: &mut Delay) {
+    if let Some(error) = retry(CODEC_RETRY_ATTEMPTS, CODEC_RETRY_MS, delay, |_| {
+        es7210.init()
+    }) {
+        log::warn!("[AUDIO] ES7210 deferred, retrying from the first poll: {error:?}");
+    }
+}
+
+/// The I²S pins the codec clock and both data lanes land on.
+struct AudioPins {
+    i2s0: esp_hal::peripherals::I2S0<'static>,
+    dma_ch1: esp_hal::peripherals::DMA_CH1<'static>,
+    mclk: esp_hal::peripherals::GPIO38<'static>,
+    bclk: esp_hal::peripherals::GPIO14<'static>,
+    ws: esp_hal::peripherals::GPIO13<'static>,
+    dout: esp_hal::peripherals::GPIO45<'static>,
+    din: esp_hal::peripherals::GPIO12<'static>,
+}
+
+/// Wires both audio directions to the one reference cell they share and enables the amplifier.
+fn new_audio(
+    pins: AudioPins,
+    pca9557: &mut Pca9557<SharedI2cDevice>,
+    es7210: Es7210<SharedI2cDevice>,
+    speaker_codec: Es8311<SharedI2cDevice>,
+) -> Result<(Option<Box<BoardAudio>>, Option<BoardSpeaker>), BoardError> {
+    let i2s = i2s_master::I2s::new(pins.i2s0, pins.dma_ch1, playback::shared_tdm_config())
+        .map_err(BoardError::I2sConfig)?
+        .with_mclk(pins.mclk);
+    let tx = i2s
+        .i2s_tx
+        .with_bclk(pins.bclk)
+        .with_ws(pins.ws)
+        .with_dout(pins.dout)
+        .build();
+    let rx = i2s.i2s_rx.with_din(pins.din).build();
+    // One cell both audio paths reach: the speaker fills it and the microphone reads it. Made
+    // here because this is the only place both drivers are visible — see
+    // `virtual_components::reference` for why it has to be shared.
+    let reference = reference::share::<{ playback::REFERENCE_SAMPLES }>();
+    let transfer = rx
+        .read(capture::stream())
+        .map_err(|(error, _, _)| BoardError::I2sStart(error))?;
+    let audio = Some(Box::new(Es7210Rx::new(
+        transfer,
+        es7210,
+        reference::Side::wired(reference),
+    )));
+    pca9557.set_output_bit(PA_EN_PIN, true)?;
+    let speaker = Some(start_speaker(tx, speaker_codec, reference));
+    Ok((audio, speaker))
 }
 
 fn startup(
@@ -284,14 +376,17 @@ fn probe_es8311(bus: &'static SharedI2cBus) -> Es8311<SharedI2cDevice> {
 /// configures it.
 pub const SETUP_HOST: SetupHost = SetupHost::Panel;
 
+type BoardAudio = Es7210Rx<Es7210<SharedI2cDevice>, { playback::REFERENCE_SAMPLES }>;
+type BoardSpeaker = playback::BoardSpeaker<Es8311<SharedI2cDevice>>;
+
 /// Board-level support for the LCKFB SZPI ESP32-S3 display board.
 pub struct Board<'d> {
     screen: Option<Box<Screen>>,
     button: Option<PullButton<'d>>,
     touch: Option<Ft6336<SharedI2cDevice>>,
     motion: Option<Qmi8658<SharedI2cDevice>>,
-    audio: Option<Box<Es7210Rx<Es7210<SharedI2cDevice>, { playback::REFERENCE_SAMPLES }>>>,
-    speaker: Option<playback::BoardSpeaker<Es8311<SharedI2cDevice>>>,
+    audio: Option<Box<BoardAudio>>,
+    speaker: Option<BoardSpeaker>,
     camera: Option<Box<dyn FrameSource + Send>>,
     radio: Option<WIFI<'static>>,
     credentials: Option<Box<CredentialStore>>,
@@ -387,9 +482,7 @@ impl Board<'static> {
 
         pca9557.set_output(DVP_PWDN_BIT)?;
 
-        let panel = St7789::new(block_spi, dc, LCD_WIDTH, LCD_HEIGHT)?;
-        let (screen, panel_bus) = Screen::new(0, panel, backlight, &mut frame_arena().0);
-        let mut screen = Box::new(screen);
+        let (mut screen, panel_bus) = new_screen(block_spi, dc, backlight)?;
         let frame = screen.frame();
         let mut camera = Some(Board::new_camera(
             &mut pca9557,
@@ -398,60 +491,30 @@ impl Board<'static> {
             clock,
             frame,
         ));
-        let mut button = PullButton::new(GPIO0);
-        let mut touch = Ft6336::new(
-            I2cDevice::new(bus),
-            FT6336_I2C_ADDR,
-            ft6336::LANDSCAPE_MAP,
-            LCD_WIDTH,
-            LCD_HEIGHT,
-        );
-        let mut motion = Qmi8658::new(I2cDevice::new(bus), QMI8658_I2C_ADDR);
-        if let Some(error) = retry(
-            MOTION_RETRY_ATTEMPTS,
-            MOTION_RETRY_MS,
-            &mut delay,
-            |delay| motion.init(delay),
-        ) {
-            log::warn!("[MOTION] QMI8658 init deferred, retrying from the first poll: {error:?}");
-        }
+        let (mut button, mut touch, mut motion) = new_inputs(bus, GPIO0, &mut delay);
 
         let mut es7210 = Es7210::new(I2cDevice::new(bus), ES7210_I2C_ADDR);
-        if let Some(error) = retry(CODEC_RETRY_ATTEMPTS, CODEC_RETRY_MS, &mut delay, |_| {
-            es7210.init()
-        }) {
-            log::warn!("[AUDIO] ES7210 deferred, retrying from the first poll: {error:?}");
-        }
+        init_capture_codec(&mut es7210, &mut delay);
 
         let speaker_codec = probe_es8311(bus);
 
         // The product always wires one codec clock pair; the probe decides only whether the
         // codec is answering, not which I2S direction exists. A part that failed its probe
         // still gets its stream, so the first tap can retry it.
-        let i2s = i2s_master::I2s::new(I2S0, DMA_CH1, playback::shared_tdm_config())
-            .map_err(BoardError::I2sConfig)?
-            .with_mclk(GPIO38);
-        let tx = i2s
-            .i2s_tx
-            .with_bclk(GPIO14)
-            .with_ws(GPIO13)
-            .with_dout(GPIO45)
-            .build();
-        let rx = i2s.i2s_rx.with_din(GPIO12).build();
-        // One cell both audio paths reach: the speaker fills it and the microphone reads it. Made
-        // here because this is the only place both drivers are visible — see
-        // `virtual_components::reference` for why it has to be shared.
-        let reference = reference::share::<{ playback::REFERENCE_SAMPLES }>();
-        let transfer = rx
-            .read(capture::stream())
-            .map_err(|(error, _, _)| BoardError::I2sStart(error))?;
-        let mut audio = Some(Box::new(Es7210Rx::new(
-            transfer,
+        let (mut audio, mut speaker) = new_audio(
+            AudioPins {
+                i2s0: I2S0,
+                dma_ch1: DMA_CH1,
+                mclk: GPIO38,
+                bclk: GPIO14,
+                ws: GPIO13,
+                dout: GPIO45,
+                din: GPIO12,
+            },
+            &mut pca9557,
             es7210,
-            reference::Side::wired(reference),
-        )));
-        pca9557.set_output_bit(PA_EN_PIN, true)?;
-        let mut speaker = Some(start_speaker(tx, speaker_codec, reference));
+            speaker_codec,
+        )?;
 
         hardware::identity();
         hardware::Report::of([&mut *screen, &mut button, &mut touch, &mut motion])

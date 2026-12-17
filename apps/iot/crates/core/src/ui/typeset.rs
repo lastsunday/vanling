@@ -69,59 +69,11 @@ pub fn wrap(text: &[u8], width: usize, max_lines: usize, metrics: Metrics) -> Pa
     let mut paragraph = Paragraph::default();
     let mut at = 0usize;
     while paragraph.count < max_lines {
-        let mut pen = 0usize;
-        let mut used = 0usize;
-        let mut gaps = 0u16;
-        let mut last_break: Option<(usize, usize, usize, u16)> = None;
-        let mut end = at;
-        let mut cursor = at;
-        let mut broke = None;
-        let mut previous = None;
-        let mut first = true;
-        while let Some(cluster) = Cluster::next(text, cursor, metrics) {
-            if let Some(next) = hard_break(text, cluster) {
-                broke = Some((next, end, used, gaps, false));
-                break;
-            }
-            let break_before =
-                previous.is_none_or(|previous: Class| cluster.breaks_after(previous));
-            if break_before {
-                last_break = Some((cluster.start, end, pen, gaps));
-            }
-            if pen + cluster.width > width && !first {
-                broke = Some(match last_break {
-                    Some((start, glyph_end, glyph_width, glyph_gaps)) if start > at => {
-                        (start, glyph_end, glyph_width, glyph_gaps, false)
-                    }
-                    _ => (cluster.start, end, pen, gaps, true),
-                });
-                break;
-            }
-            pen += cluster.width;
-            cursor = cluster.end;
-            if !cluster.is_space() {
-                end = cluster.end;
-                used = pen;
-                if !first && break_before {
-                    gaps += 1;
-                }
-            }
-            previous = Some(cluster.class);
-            first = false;
-        }
-        let (next, glyph_end, glyph_width, glyph_gaps, hard) = match broke {
-            Some((next, glyph_end, glyph_width, glyph_gaps, hard)) => {
-                (next, glyph_end, glyph_width, glyph_gaps, hard)
-            }
-            None => {
-                if end > at {
-                    (cursor, end, used, gaps, false)
-                } else {
-                    break;
-                }
-            }
+        let Some((next, glyph_end, glyph_width, glyph_gaps)) =
+            measure_line(text, at, width, metrics)
+        else {
+            break;
         };
-        let _ = hard;
         paragraph.lines[paragraph.count] = Line {
             start: at,
             end: glyph_end,
@@ -141,28 +93,98 @@ pub fn wrap(text: &[u8], width: usize, max_lines: usize, metrics: Metrics) -> Pa
         paragraph.count = 1;
     }
     if at < text.len() && paragraph.count > 0 {
-        paragraph.truncated = true;
-        let last = &mut paragraph.lines[paragraph.count - 1];
-        while last.end > last.start && last.width + ellipsis > width {
-            let previous = previous_cluster(text, last.start, last.end, metrics);
-            match previous {
-                Some(cluster) => {
-                    last.end = cluster.start;
-                    last.width = last.width.saturating_sub(cluster.width);
-                    if cluster.is_space() {
-                        last.gaps = last.gaps.saturating_sub(1);
-                    }
-                }
-                None => break,
-            }
-        }
-        if last.width + ellipsis > width {
-            last.end = last.start;
-            last.width = 0;
-            last.gaps = 0;
-        }
+        ellipsise(text, width, ellipsis, metrics, &mut paragraph);
     }
     paragraph
+}
+
+fn measure_line(
+    text: &[u8],
+    at: usize,
+    width: usize,
+    metrics: Metrics,
+) -> Option<(usize, usize, usize, u16)> {
+    let mut pen = 0usize;
+    let mut used = 0usize;
+    let mut gaps = 0u16;
+    let mut last_break: Option<(usize, usize, usize, u16)> = None;
+    let mut end = at;
+    let mut cursor = at;
+    let mut broke = None;
+    let mut previous = None;
+    let mut first = true;
+    while let Some(cluster) = Cluster::next(text, cursor, metrics) {
+        if let Some(next) = hard_break(text, cluster) {
+            broke = Some((next, end, used, gaps, false));
+            break;
+        }
+        let break_before = previous.is_none_or(|previous: Class| cluster.breaks_after(previous));
+        if break_before {
+            last_break = Some((cluster.start, end, pen, gaps));
+        }
+        if pen + cluster.width > width && !first {
+            broke = Some(match last_break {
+                Some((start, glyph_end, glyph_width, glyph_gaps)) if start > at => {
+                    (start, glyph_end, glyph_width, glyph_gaps, false)
+                }
+                _ => (cluster.start, end, pen, gaps, true),
+            });
+            break;
+        }
+        pen += cluster.width;
+        cursor = cluster.end;
+        if !cluster.is_space() {
+            end = cluster.end;
+            used = pen;
+            if !first && break_before {
+                gaps += 1;
+            }
+        }
+        previous = Some(cluster.class);
+        first = false;
+    }
+    let (next, glyph_end, glyph_width, glyph_gaps) = match broke {
+        Some((next, glyph_end, glyph_width, glyph_gaps, _)) => {
+            (next, glyph_end, glyph_width, glyph_gaps)
+        }
+        None => {
+            if end > at {
+                (cursor, end, used, gaps)
+            } else {
+                return None;
+            }
+        }
+    };
+    Some((next, glyph_end, glyph_width, glyph_gaps))
+}
+
+fn ellipsise(
+    text: &[u8],
+    width: usize,
+    ellipsis: usize,
+    metrics: Metrics,
+    paragraph: &mut Paragraph,
+) {
+    paragraph.truncated = true;
+    let last = &mut paragraph.lines[paragraph.count - 1];
+    while last.end > last.start && last.width + ellipsis > width {
+        let previous = previous_cluster(text, last.start, last.end, metrics);
+        match previous {
+            Some(cluster) => {
+                last.end = cluster.start;
+                last.width = last.width.saturating_sub(cluster.width);
+                if cluster.is_space() {
+                    last.gaps = last.gaps.saturating_sub(1);
+                }
+            }
+            None => break,
+        }
+    }
+    if last.width + ellipsis > width {
+        last.end = last.start;
+        last.width = 0;
+        last.gaps = 0;
+    }
 }
 
 /// Where a hard line break ends, or `None` when `cluster` is not one. `\r\n` is one break.

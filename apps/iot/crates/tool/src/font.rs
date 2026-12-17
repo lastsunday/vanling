@@ -246,77 +246,105 @@ pub fn parse(bdf: &str) -> Result<Vec<Glyph>, String> {
             continue;
         }
         if let Some(rest) = line.strip_prefix("ENCODING ") {
-            let code: i32 = rest
-                .trim()
-                .parse()
-                .map_err(|_| format!("encoding {rest:?} is not a number"))?;
-            pending = u16::try_from(code)
-                .ok()
-                .filter(|_| code >= 0x20)
-                .map(|code| {
-                    rows.clear();
-                    Glyph {
-                        code,
-                        advance: 0,
-                        width: 0,
-                        height: 0,
-                        left: 0,
-                        top: 0,
-                        bits: Vec::new(),
-                    }
-                });
+            pending = begin_glyph(rest, &mut rows)?;
             continue;
         }
         let Some(glyph) = pending.as_mut() else {
             continue;
         };
         if let Some(rest) = line.strip_prefix("DWIDTH ") {
-            glyph.advance = rest
-                .split_whitespace()
-                .next()
-                .and_then(|n| n.parse().ok())
-                .ok_or_else(|| format!("dwidth {rest:?}"))?;
+            glyph.advance = parse_advance(rest)?;
         } else if let Some(rest) = line.strip_prefix("BBX ") {
-            let numbers: Vec<i32> = rest
-                .split_whitespace()
-                .map(|n| n.parse().unwrap_or(i32::MIN))
-                .collect();
-            let [w, h, left, top] = numbers[..] else {
-                return Err(format!("bbx {rest:?}"));
-            };
-            glyph.width = u8::try_from(w).map_err(|_| format!("width {w}"))?;
-            glyph.height = u8::try_from(h).map_err(|_| format!("height {h}"))?;
-            glyph.left = i8::try_from(left).map_err(|_| format!("left {left}"))?;
-            glyph.top = i8::try_from(top).map_err(|_| format!("top {top}"))?;
+            parse_box(glyph, rest)?;
         } else if line == "BITMAP" {
             in_bitmap = true;
             rows.clear();
         } else if line == "ENDCHAR" {
             let glyph = pending.take().expect("a glyph ends only after it starts");
-            if glyph.advance == 0 || glyph.advance > 31 {
-                // Zero-advance marks cannot be placed by this renderer, and nothing wider
-                // than two cells belongs in a table cut for one panel.
-                continue;
+            if let Some(glyph) = finish_glyph(glyph, &rows)? {
+                glyphs.push(glyph);
             }
-            let stride = glyph.stride();
-            if usize::from(glyph.height) * stride != rows.len() {
-                return Err(format!(
-                    "U+{:04X} has {} bitmap bytes for {stride}x{}",
-                    glyph.code,
-                    rows.len(),
-                    glyph.height
-                ));
-            }
-            let mut glyph = glyph;
-            glyph.bits = rows.clone();
-            glyphs.push(glyph);
         } else if in_bitmap {
-            for byte in line.as_bytes().chunks(2) {
-                let text = std::str::from_utf8(byte).map_err(|_| "bitmap row")?;
-                rows.push(u8::from_str_radix(text, 16).map_err(|_| format!("row {text:?}"))?);
-            }
+            parse_rows(&mut rows, line)?;
         }
     }
+    sort_and_check(&mut glyphs)?;
+    Ok(glyphs)
+}
+
+fn begin_glyph(rest: &str, rows: &mut Vec<u8>) -> Result<Option<Glyph>, String> {
+    let code: i32 = rest
+        .trim()
+        .parse()
+        .map_err(|_| format!("encoding {rest:?} is not a number"))?;
+    Ok(u16::try_from(code)
+        .ok()
+        .filter(|_| code >= 0x20)
+        .map(|code| {
+            rows.clear();
+            Glyph {
+                code,
+                advance: 0,
+                width: 0,
+                height: 0,
+                left: 0,
+                top: 0,
+                bits: Vec::new(),
+            }
+        }))
+}
+
+fn parse_advance(rest: &str) -> Result<u8, String> {
+    rest.split_whitespace()
+        .next()
+        .and_then(|n| n.parse().ok())
+        .ok_or_else(|| format!("dwidth {rest:?}"))
+}
+
+fn parse_box(glyph: &mut Glyph, rest: &str) -> Result<(), String> {
+    let numbers: Vec<i32> = rest
+        .split_whitespace()
+        .map(|n| n.parse().unwrap_or(i32::MIN))
+        .collect();
+    let [w, h, left, top] = numbers[..] else {
+        return Err(format!("bbx {rest:?}"));
+    };
+    glyph.width = u8::try_from(w).map_err(|_| format!("width {w}"))?;
+    glyph.height = u8::try_from(h).map_err(|_| format!("height {h}"))?;
+    glyph.left = i8::try_from(left).map_err(|_| format!("left {left}"))?;
+    glyph.top = i8::try_from(top).map_err(|_| format!("top {top}"))?;
+    Ok(())
+}
+
+fn finish_glyph(glyph: Glyph, rows: &[u8]) -> Result<Option<Glyph>, String> {
+    if glyph.advance == 0 || glyph.advance > 31 {
+        // Zero-advance marks cannot be placed by this renderer, and nothing wider
+        // than two cells belongs in a table cut for one panel.
+        return Ok(None);
+    }
+    let stride = glyph.stride();
+    if usize::from(glyph.height) * stride != rows.len() {
+        return Err(format!(
+            "U+{:04X} has {} bitmap bytes for {stride}x{}",
+            glyph.code,
+            rows.len(),
+            glyph.height
+        ));
+    }
+    let mut glyph = glyph;
+    glyph.bits = rows.to_vec();
+    Ok(Some(glyph))
+}
+
+fn parse_rows(rows: &mut Vec<u8>, line: &str) -> Result<(), String> {
+    for byte in line.as_bytes().chunks(2) {
+        let text = std::str::from_utf8(byte).map_err(|_| "bitmap row")?;
+        rows.push(u8::from_str_radix(text, 16).map_err(|_| format!("row {text:?}"))?);
+    }
+    Ok(())
+}
+
+fn sort_and_check(glyphs: &mut [Glyph]) -> Result<(), String> {
     glyphs.sort_by_key(|glyph| glyph.code);
     if glyphs.is_empty() {
         return Err("the BDF has no glyphs".into());
@@ -326,7 +354,7 @@ pub fn parse(bdf: &str) -> Result<Vec<Glyph>, String> {
             return Err(format!("U+{:04X} appears twice", pair[0].code));
         }
     }
-    Ok(glyphs)
+    Ok(())
 }
 
 /// The device's copy: a fixed header, then code points, packed metrics, offsets and bit-planes.

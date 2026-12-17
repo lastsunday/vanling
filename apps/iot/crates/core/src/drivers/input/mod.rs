@@ -751,6 +751,17 @@ impl TouchContinuity {
             event.len += 1;
         }
 
+        self.confirm_releases(&mut event, &consumed, &mut changed);
+
+        changed.then_some(event)
+    }
+
+    fn confirm_releases(
+        &mut self,
+        event: &mut TouchEvent,
+        consumed: &[bool; MAX_TRACKED_POINTS],
+        changed: &mut bool,
+    ) {
         let pending = self
             .points
             .iter()
@@ -782,12 +793,10 @@ impl TouchContinuity {
                         event.len += 1;
                     }
                     tracker.active = false;
-                    changed = true;
+                    *changed = true;
                 }
             }
         }
-
-        changed.then_some(event)
     }
 
     /// Pairs each raw point with at most one live tracker, nearest first, so a new finger landing

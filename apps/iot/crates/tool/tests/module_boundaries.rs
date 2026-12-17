@@ -348,7 +348,7 @@ fn the_presentation_never_reaches_the_radio() {
     files.extend(sources(&src.join("runtime/feature/playback")));
     files.extend(sources(&src.join("runtime/coordinator")));
     files.extend(sources(&src.join("runtime/workers")));
-    for name in ["runtime/feature/input.rs", "state/env.rs"] {
+    for name in ["runtime/feature/input/mod.rs", "state/env.rs"] {
         let path = src.join(name);
         let text = std::fs::read_to_string(&path).expect("the file is part of the app");
         files.push((path, text));
@@ -668,7 +668,7 @@ fn the_board_reports_contacts_and_the_product_names_gestures() {
             path.display()
         );
     }
-    let input = std::fs::read_to_string(app_src().join("runtime/feature/input.rs"))
+    let input = std::fs::read_to_string(app_src().join("runtime/feature/input/mod.rs"))
         .expect("the input task is readable");
     assert!(
         without_comments(&without_tests(&input)).contains("TouchGestures"),
@@ -680,8 +680,9 @@ fn the_board_reports_contacts_and_the_product_names_gestures() {
         !without_comments(&without_tests(&core)).contains("struct TouchGestures"),
         "the recognizer is back in core; it belongs to the product"
     );
-    let recognize = std::fs::read_to_string(app_src().join("shared/ui/interaction/recognize.rs"))
-        .expect("the recognizer is readable");
+    let recognize =
+        std::fs::read_to_string(app_src().join("shared/ui/interaction/recognize/mod.rs"))
+            .expect("the recognizer is readable");
     assert!(
         without_comments(&without_tests(&recognize)).contains("pub struct TouchGestures"),
         "the product no longer owns the recognizer"
@@ -785,7 +786,7 @@ fn a_hosted_page_takes_its_boxes_from_the_intent() {
 fn a_controller_reads_no_page_state() {
     let mut files = shipping_sources(&app_src().join("shared/ui/widgets"));
     files.extend(shipping_source(
-        app_src().join("shared/ui/widgets/keyboard.rs"),
+        app_src().join("shared/ui/widgets/keyboard/mod.rs"),
     ));
     files.extend(shipping_source(
         app_src().join("shared/ui/interaction/controller.rs"),
@@ -1048,7 +1049,7 @@ fn the_refusal_count_is_read_where_the_ring_is_drained() {
         vec![
             "bin/host-smoke/scenario.rs".to_string(),
             "runtime/coordinator/systems/mod.rs".to_string(),
-            "runtime/feature/input.rs".to_string(),
+            "runtime/feature/input/mod.rs".to_string(),
         ],
         "the refusal count belongs to the ring and is folded once per frame"
     );

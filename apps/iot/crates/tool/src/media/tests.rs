@@ -1,0 +1,173 @@
+use super::audio::{
+    BITRATE_BPS, COMPLEXITY, FILE_BATCH_BYTES, FILE_BATCH_PACKETS, FRAME_MS, FRAME_SAMPLES,
+    MAX_PACKET_BYTES, new_decoder, new_encoder, pack_file_batch, tone_pcm,
+};
+use super::checks::{UPLINK_FPS_MAX, uplink_fps};
+use super::session::{frame_bytes, parse_speaker_ack};
+use super::video::{UPLINK_HEIGHT, UPLINK_WIDTH, chroma_over_brightness, remote_frame};
+use super::{LANE_AUDIO_FILE, LANE_VIDEO_IN, MIC_HZ, Options};
+use opus_pure::{
+    Application as PureApplication, OpusDecoder as PureDecoder, OpusEncoder as PureEncoder,
+    RateControl,
+};
+
+#[test]
+fn opus1_and_opus_pure_interoperate_both_ways() {
+    let pcm = tone_pcm(FRAME_MS as f64 / 1_000.0);
+    let mut packet = vec![0u8; MAX_PACKET_BYTES];
+    let mut decoded = [0i16; FRAME_SAMPLES];
+
+    let mut encoder = new_encoder(BITRATE_BPS).expect("opus1 encoder");
+    let len = encoder
+        .encode_i16(&pcm, FRAME_SAMPLES, &mut packet)
+        .expect("opus1 encode");
+    let mut pure_decoder = PureDecoder::new(MIC_HZ as i32, 1).expect("opus-pure decoder");
+    let count = pure_decoder
+        .decode_s16(&packet[..len], FRAME_SAMPLES, &mut decoded)
+        .expect("opus-pure decode");
+    assert_eq!(count, FRAME_SAMPLES);
+    assert!(decoded.iter().any(|&sample| sample != 0));
+
+    let mut pure_encoder =
+        PureEncoder::new(MIC_HZ as i32, 1, PureApplication::Voip).expect("opus-pure encoder");
+    pure_encoder.bitrate_bps = BITRATE_BPS as i32;
+    pure_encoder.complexity = i32::from(COMPLEXITY);
+    pure_encoder.rate_control = RateControl::ConstrainedVbr;
+    pure_encoder.use_inband_fec = false;
+    pure_encoder.use_dtx = false;
+    let len = pure_encoder
+        .encode_s16(&pcm, FRAME_SAMPLES, &mut packet)
+        .expect("opus-pure encode");
+    let mut decoder = new_decoder().expect("opus1 decoder");
+    let count = decoder
+        .decode_i16(&packet[..len], FRAME_SAMPLES, &mut decoded)
+        .expect("opus1 decode");
+    assert_eq!(count, FRAME_SAMPLES);
+    assert!(decoded.iter().any(|&sample| sample != 0));
+}
+
+fn asking(fps: Option<u32>) -> Options {
+    Options {
+        host: "192.0.2.10".into(),
+        port: 443,
+        key: "TEST".into(),
+        ca: None,
+        secs: 2.0,
+        out: None,
+        page: None,
+        fps,
+    }
+}
+
+/// The page's camera never sends faster than `UPLINK_FPS_MAX`, so a higher request would
+/// only measure the tool's own pipe.
+#[test]
+fn the_uplink_pace_is_capped_where_the_page_caps_it() {
+    assert_eq!(uplink_fps(&asking(None)), 2);
+    assert_eq!(uplink_fps(&asking(Some(1))), 1);
+    assert_eq!(uplink_fps(&asking(Some(9))), UPLINK_FPS_MAX);
+}
+
+/// A picture is one masked frame in the 16-bit length form, which is what makes the device
+/// parse a whole RGB565 payload instead of a control-sized message.
+#[test]
+fn a_picture_frame_carries_its_length_and_mask() {
+    let payload: Vec<u8> = (0..5 + UPLINK_WIDTH * UPLINK_HEIGHT * 2)
+        .map(|index| (index % 251) as u8)
+        .collect();
+    let frame = frame_bytes(0x02, &payload);
+    assert_eq!(frame[0], 0x82);
+    assert_eq!(frame[1], 0x80 | 126);
+    assert_eq!(
+        usize::from(u16::from_be_bytes(frame[2..4].try_into().unwrap())),
+        payload.len()
+    );
+    let mask = &frame[4..8];
+    for (index, byte) in frame[8..].iter().enumerate() {
+        assert_eq!(*byte ^ mask[index & 3], payload[index]);
+    }
+    assert_eq!(frame.len(), payload.len() + 8);
+}
+
+/// The firmware drops a picture whose header and payload disagree, so the tool's own frame
+/// has to carry the geometry the device expects.
+#[test]
+fn the_remote_frame_declares_the_geometry_and_moves() {
+    let first = remote_frame(0);
+    assert_eq!(first.len(), 5 + UPLINK_WIDTH * UPLINK_HEIGHT * 2);
+    assert_eq!(first[0], LANE_VIDEO_IN);
+    let mut header = Vec::new();
+    header.extend_from_slice(&(UPLINK_WIDTH as u16).to_be_bytes());
+    header.extend_from_slice(&(UPLINK_HEIGHT as u16).to_be_bytes());
+    assert_eq!(&first[1..5], &header[..]);
+    assert_ne!(
+        first,
+        remote_frame(16),
+        "the bar has to move between frames"
+    );
+}
+
+#[test]
+fn a_file_batch_carries_fifty_packets_inside_the_seven_kib_cap() {
+    let packets = vec![vec![7u8; 120]; FILE_BATCH_PACKETS];
+    let frame = pack_file_batch(&packets).expect("fits");
+    assert_eq!(frame[0], LANE_AUDIO_FILE);
+    assert_eq!(usize::from(frame[1]), FILE_BATCH_PACKETS);
+    assert!(frame.len() <= FILE_BATCH_BYTES);
+    assert!(pack_file_batch(&packets[..1]).is_ok());
+    assert!(pack_file_batch(&[]).is_err());
+    assert!(pack_file_batch(&vec![vec![0u8; 1_000]; FILE_BATCH_PACKETS]).is_err());
+}
+
+#[test]
+fn the_speaker_answer_parses_all_three_counters() {
+    let counts = parse_speaker_ack(
+        r#"{"t":"ack","id":9001,"samples":32000,"dropped":2,"flushes":3,"ms":4500}"#,
+    )
+    .expect("parses");
+    assert_eq!(counts.samples, 32_000);
+    assert_eq!(counts.dropped, 2);
+    assert_eq!(counts.flushes, 3);
+    assert!(parse_speaker_ack(r#"{"t":"ack","samples":1}"#).is_err());
+    assert!(parse_speaker_ack(r#"{"t":"ack","samples":1,"dropped":0,"flushes":0}"#).is_err());
+}
+
+/// A grey ramp with one blue band: the hue changes at the band's edge and nowhere else.
+#[test]
+fn a_picture_moves_its_colour_where_it_moves_its_brightness() {
+    let (width, height) = (16, 16);
+    let mut pixels = vec![0u8; width * height * 3];
+    for y in 0..height {
+        for x in 0..width {
+            let at = (y * width + x) * 3;
+            let value = if y < 8 { (x * 16) as u8 } else { (x * 8) as u8 };
+            let band = (8..12).contains(&x);
+            pixels[at] = value;
+            pixels[at + 1] = value;
+            pixels[at + 2] = if band { 200 } else { value };
+        }
+    }
+    assert!(chroma_over_brightness(&pixels, width, height) < 0.04);
+}
+
+/// Two hues of the same brightness, alternating pixel by pixel: what a swapped 16-bit sample
+/// looks like once the picture around it is flat.
+#[test]
+fn colour_that_steps_at_every_pixel_reads_as_a_swapped_sample() {
+    let (width, height) = (16, 16);
+    let mut pixels = vec![0u8; width * height * 3];
+    for y in 0..height {
+        for x in 0..width {
+            let at = (y * width + x) * 3;
+            let (r, g, b) = if (x + y) % 2 == 0 {
+                (80, 100, 80)
+            } else {
+                (100, 80, 100)
+            };
+            pixels[at] = r;
+            pixels[at + 1] = g;
+            pixels[at + 2] = b;
+        }
+    }
+    assert!(chroma_over_brightness(&pixels, width, height) > 0.6);
+}

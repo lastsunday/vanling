@@ -1,0 +1,356 @@
+use super::*;
+
+const KEY: DeviceKey = DeviceKey::literal(b"ABCD1234");
+
+fn context<'a>(setup: bool, state: Option<&'a WebState>) -> RequestFacts<'a> {
+    RequestFacts {
+        setup,
+        key: KEY,
+        name: b"vanling-1fc2",
+        mac: [0x02, 0x1f, 0x88, 0xab, 0xcd, 0xef],
+        chip: b"ESP32-S3",
+        state,
+        scan: None,
+        scan_generation: 7,
+        heap_free: 12_345,
+        heap_total: 512 * 1024,
+        cert: None,
+    }
+}
+
+fn get<'a>(path: &str, scratch: &'a mut [u8], context: &RequestFacts<'_>) -> Action<'a> {
+    let raw: &'static [u8] = alloc::boxed::Box::leak(
+        alloc::format!("GET {path} HTTP/1.1\r\nHost: 192.168.4.1\r\nAccept-Encoding: gzip\r\n\r\n")
+            .into_bytes()
+            .into_boxed_slice(),
+    );
+    let request = Request::parse(raw).expect("a request");
+    route(&request, scratch, context)
+}
+
+fn status_of(action: Action<'_>) -> Status {
+    match action {
+        Action::Reply(reply) => reply.response.status,
+        Action::Scan(response) => response.status,
+    }
+}
+
+#[test]
+fn hello_is_open_and_names_the_setup_host() {
+    let mut scratch = [0u8; 1_024];
+    let ctx = context(true, None);
+    let Action::Reply(reply) = get("/api/v1/hello", &mut scratch, &ctx) else {
+        panic!("hello is not a list");
+    };
+    let text = core::str::from_utf8(reply.response.body()).expect("ascii");
+    assert!(text.contains("\"name\":\"vanling-1fc2\""), "{text}");
+    assert!(text.contains("\"setup\":true"), "{text}");
+    assert!(text.contains("\"mac\":\"02:1F:88:AB:CD:EF\""), "{text}");
+    assert!(text.contains("\"chip\":\"ESP32-S3\""), "{text}");
+    assert!(text.contains("\"fw\":\""), "{text}");
+    assert!(text.contains("\"heapTotal\":524288"), "{text}");
+}
+
+#[test]
+fn a_session_opens_only_on_the_access_point() {
+    let mut scratch = [0u8; 1_024];
+    let request = Request::parse(b"POST /api/v1/session HTTP/1.1\r\nContent-Length: 0\r\n\r\n")
+        .expect("a request");
+    let setup = context(true, None);
+    match route(&request, &mut scratch, &setup) {
+        Action::Reply(reply) => {
+            assert_eq!(reply.response.status, Status::Ok);
+            assert_eq!(
+                core::str::from_utf8(reply.response.body()).expect("ascii"),
+                "{\"key\":\"ABCD1234\"}"
+            );
+        }
+        _ => panic!("a session is an answer"),
+    }
+
+    let lan = context(false, None);
+    assert_eq!(
+        status_of(route(&request, &mut scratch, &lan)),
+        Status::Forbidden
+    );
+}
+
+#[test]
+fn a_typed_key_is_taken_only_on_the_setup_host_and_only_from_the_key_holder() {
+    const BODY: &[u8] = b"{\"key\":\"abcd2345\"}";
+    let raw: &'static [u8] =
+        b"POST /api/v1/key HTTP/1.1\r\nX-Device-Key: ABCD1234\r\nContent-Length: 18\r\n\r\n{\"key\":\"abcd2345\"}";
+    let request = Request::parse(raw).expect("a request");
+    assert_eq!(request.body, BODY);
+
+    let mut scratch = [0u8; 1_024];
+    let setup = context(true, None);
+    match route(&request, &mut scratch, &setup) {
+        Action::Reply(reply) => {
+            assert_eq!(reply.response.status, Status::Ok);
+            assert_eq!(
+                reply.network,
+                Some(NetworkCommand::SetKey(DeviceKey::literal(b"ABCD2345")))
+            );
+        }
+        _ => panic!("a key is an answer"),
+    }
+
+    let lan = context(false, None);
+    assert_eq!(
+        status_of(route(&request, &mut scratch, &lan)),
+        Status::Forbidden
+    );
+
+    let raw: &'static [u8] =
+        b"POST /api/v1/key HTTP/1.1\r\nContent-Length: 18\r\n\r\n{\"key\":\"abcd2345\"}";
+    let request = Request::parse(raw).expect("a request");
+    assert_eq!(
+        status_of(route(&request, &mut scratch, &setup)),
+        Status::Unauthorized
+    );
+}
+
+#[test]
+fn the_state_needs_the_key_and_a_published_snapshot() {
+    let mut scratch = [0u8; 1_024];
+    let ctx = context(false, None);
+    assert_eq!(
+        status_of(get("/api/v1/state", &mut scratch, &ctx)),
+        Status::Unauthorized
+    );
+
+    let state = WebState::default();
+    let ctx = context(false, Some(&state));
+    let request = Request::parse(b"GET /api/v1/state HTTP/1.1\r\nX-Device-Key: ABCD1234\r\n\r\n")
+        .expect("a request");
+    match route(&request, &mut scratch, &ctx) {
+        Action::Reply(reply) => {
+            assert_eq!(reply.response.status, Status::Ok);
+            let text = core::str::from_utf8(reply.response.body()).expect("ascii");
+            assert!(text.starts_with('{'), "{text}");
+        }
+        _ => panic!("the state is an answer"),
+    }
+}
+
+#[test]
+fn a_wrong_key_is_refused_and_the_scan_needs_the_setup_host() {
+    let mut scratch = [0u8; 1_024];
+    let state = WebState::default();
+    let ctx = context(false, Some(&state));
+    let request = Request::parse(b"GET /api/v1/state HTTP/1.1\r\nX-Device-Key: WRONG999\r\n\r\n")
+        .expect("a request");
+    assert_eq!(
+        status_of(route(&request, &mut scratch, &ctx)),
+        Status::Unauthorized
+    );
+
+    let request = Request::parse(b"GET /api/v1/scan HTTP/1.1\r\nX-Device-Key: ABCD1234\r\n\r\n")
+        .expect("a request");
+    assert_eq!(
+        status_of(route(&request, &mut scratch, &ctx)),
+        Status::ServiceUnavailable
+    );
+}
+
+#[test]
+fn an_action_body_becomes_the_device_verb_it_names() {
+    let object =
+        Object::parse(br#"{"op":"light","instance":1,"action":"toggle"}"#).expect("an object");
+    let ctx = context(false, None);
+    let effect = dispatch("light", &object, &ctx).expect("a light verb");
+    assert_eq!(
+        effect.intent,
+        Some(BusinessIntent::Light {
+            instance: 1,
+            action: LightAction::TogglePower
+        })
+    );
+
+    let object =
+        Object::parse(br#"{"op":"network","action":"forget","ssid":"home"}"#).expect("an object");
+    let effect = dispatch("network", &object, &ctx).expect("a network verb");
+    assert!(matches!(effect.network, Some(NetworkCommand::Forget(_))));
+}
+
+#[test]
+fn a_broken_action_is_refused_by_name() {
+    let ctx = context(false, None);
+    for (op, body) in [
+        ("light", br#"{"op":"light","action":"spin"}"#.as_slice()),
+        ("playback", br#"{"op":"playback","action":"mute"}"#.as_slice()),
+        (
+            "network",
+            br#"{"op":"network","action":"join","ssid":"this-ssid-is-far-too-long-for-the-radio","password":""}"#.as_slice(),
+        ),
+    ] {
+        let object = Object::parse(body).expect("an object");
+        assert!(dispatch(op, &object, &ctx).is_err(), "{body:?} was taken");
+    }
+}
+
+#[test]
+fn a_lamp_setting_is_absolute_and_keeps_its_effect() {
+    let ctx = context(false, None);
+    let object = Object::parse(
+        br#"{"op":"lamp","instance":0,"mode":"breath","effect":3,"brightness":180,"hue":128,"period":2400}"#,
+    )
+    .expect("an object");
+    assert_eq!(
+        dispatch("lamp", &object, &ctx).expect("a lamp verb").intent,
+        Some(BusinessIntent::Light {
+            instance: 0,
+            action: LightAction::Configure(LightConfig {
+                mode: LightMode::Breath,
+                brightness: 180,
+                hue: 128,
+                period_ms: 2_400,
+                effect: Effect::Aurora,
+            }),
+        })
+    );
+}
+
+#[test]
+fn a_glow_setting_carries_milliseconds() {
+    let ctx = context(false, None);
+    let object =
+        Object::parse(br#"{"op":"glow","scope":2,"pattern":5,"period":3000,"hue":28,"peak":200}"#)
+            .expect("an object");
+    assert_eq!(
+        dispatch("glow", &object, &ctx).expect("a glow verb").intent,
+        Some(BusinessIntent::Lighting(LightingIntent::Configure(
+            GlowConfig {
+                scope: GlowScope::Everywhere,
+                pattern: Effect::Pulse,
+                period_ms: 3_000,
+                hue: 28,
+                peak: 200,
+            },
+        )))
+    );
+}
+
+#[test]
+fn out_of_range_lamp_and_glow_values_are_refused() {
+    let ctx = context(false, None);
+    for (op, body) in [
+        (
+            "lamp",
+            br#"{"op":"lamp","mode":"solid","brightness":256}"#.as_slice(),
+        ),
+        (
+            "lamp",
+            br#"{"op":"lamp","mode":"breath","period":499}"#.as_slice(),
+        ),
+        ("lamp", br#"{"op":"lamp","mode":"spin"}"#.as_slice()),
+        (
+            "lamp",
+            br#"{"op":"lamp","mode":"breath","effect":12}"#.as_slice(),
+        ),
+        ("glow", br#"{"op":"glow","scope":3,"pattern":1}"#.as_slice()),
+        (
+            "glow",
+            br#"{"op":"glow","scope":1,"pattern":12}"#.as_slice(),
+        ),
+        (
+            "glow",
+            br#"{"op":"glow","scope":1,"pattern":1,"period":5001}"#.as_slice(),
+        ),
+    ] {
+        let object = Object::parse(body).expect("an object");
+        assert!(dispatch(op, &object, &ctx).is_err(), "{body:?} was taken");
+    }
+}
+
+#[test]
+fn the_setup_host_redirects_a_captive_probe() {
+    let mut scratch = [0u8; 1_024];
+    let ctx = context(true, None);
+    if crate::assets::WEB.is_none() {
+        return;
+    }
+    for path in ["/generate_204", "/hotspot-detect.html", "/deep/route"] {
+        let Action::Reply(reply) = get(path, &mut scratch, &ctx) else {
+            panic!("{path} is an answer");
+        };
+        assert_eq!(reply.response.status, Status::Redirect, "{path}");
+        assert_eq!(
+            reply.response.location,
+            Some(iot_core::provision::BASE_URL),
+            "{path}"
+        );
+        assert!(!reply.response.body().is_empty(), "{path}");
+    }
+}
+
+#[test]
+fn the_setup_host_serves_the_setup_entry() {
+    let Some(bundle) = crate::assets::WEB.as_ref() else {
+        return;
+    };
+    let Some(setup) = bundle.file("/setup.html") else {
+        panic!("the setup entry is missing; rebuild iot-ui");
+    };
+    let mut scratch = [0u8; 1_024];
+    let ctx = context(true, None);
+    let Action::Reply(reply) = get("/", &mut scratch, &ctx) else {
+        panic!("the root is an answer");
+    };
+    assert_eq!(reply.response.status, Status::Ok);
+    assert_eq!(reply.response.content_type, "text/html; charset=utf-8");
+    assert_eq!(reply.response.content_encoding, Some("gzip"));
+    assert_eq!(
+        reply.response.body(),
+        setup.gzip.expect("the setup entry is gzip")
+    );
+}
+
+#[test]
+fn the_station_serves_the_spa_for_unknown_paths() {
+    let mut scratch = [0u8; 1_024];
+    let ctx = context(false, None);
+    if crate::assets::WEB.is_some() {
+        for path in ["/", "/deep/route", "/no-such-page"] {
+            let Action::Reply(reply) = get(path, &mut scratch, &ctx) else {
+                panic!("{path} is an answer");
+            };
+            assert_eq!(reply.response.status, Status::Ok, "{path}");
+            assert_eq!(reply.response.content_type, "text/html; charset=utf-8");
+            assert_eq!(reply.response.content_encoding, Some("gzip"));
+            assert!(!reply.response.body().is_empty());
+        }
+        let Action::Reply(reply) = get("/assets/nope.js", &mut scratch, &ctx) else {
+            panic!("a missing asset is an answer");
+        };
+        assert_eq!(reply.response.status, Status::NotFound);
+    } else {
+        let Action::Reply(reply) = get("/", &mut scratch, &ctx) else {
+            panic!("the root is an answer");
+        };
+        assert_eq!(reply.response.status, Status::ServiceUnavailable);
+    }
+
+    let Action::Reply(reply) = get("/favicon.ico", &mut scratch, &ctx) else {
+        panic!("the icon is an answer");
+    };
+    assert_eq!(reply.response.status, Status::NoContent);
+}
+
+#[test]
+fn every_api_answer_head_fits_the_piece_buffer() {
+    let mut scratch = [0u8; 1_024];
+    let state = WebState::default();
+    let ctx = context(true, Some(&state));
+    for path in ["/api/v1/hello", "/api/v1/state", "/api/v1/scan"] {
+        let Action::Reply(reply) = get(path, &mut scratch, &ctx) else {
+            continue;
+        };
+        let mut head = [0u8; iot_core::provision::PIECE_BYTES];
+        assert!(
+            reply.response.write_head(&mut head, false).is_some(),
+            "{path} does not fit"
+        );
+    }
+}

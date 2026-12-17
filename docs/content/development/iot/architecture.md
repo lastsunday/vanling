@@ -90,10 +90,10 @@ weight = 10
 | `shared/route/{mod,nav}.rs` | 路由表与 `Navigator`：`PageId` 是目的地，`route()` 是穷尽 `match`，`ALL` 是唯一次序（按钮也照它走） |
 | `shared/intent/` | 入站消息：`InputIntent`/`BusinessIntent` 与各页问句，含跨页的 `Confirm`；灯光动词 `LightAction` 与 `BusinessIntent::Light { instance, action }` 在这里定义；`keyboard.rs` 是 Network 页敲字用的键位词汇（`Key`/`Layer`/`Cycling`、多击窗口、每层候选字符表） |
 | `services/gesture.rs` | 手势层：`gesture::claim` 沿 `Layout::path` 按帧的堆叠序取最上层带 tag 的命中，按节点上的角色换成采样，页面没认领的输入由页面的 `Scroll::feed` 兜底；角色常量在 `shared/ui/foundation/role.rs`，含义只在这里解开 |
-| `shared/model/light.rs` | 灯光记录：模式、时间类效果表与调色板；`LightState::apply` 把 `LightAction` 落到新模式，`can` 说明该模式认不认这个动词；`Effect`（`Steady` / `Breath` / `Cycle` / `Aurora` / `Candle` / `Pulse` / `Heartbeat` / `Lightning` / `Sparkle` / `Strobe` / `Police` / `Sos`）由 `iot-core::light` 的同一个采样器画，`Glow { scope, breath }` 定呼吸能铺到哪些页、怎么呼吸，`Backlight` 是屏幕背光的唯一来源 |
+| `shared/model/light/mod.rs` | 灯光记录：模式、时间类效果表与调色板；`LightState::apply` 把 `LightAction` 落到新模式，`can` 说明该模式认不认这个动词；`Effect`（`Steady` / `Breath` / `Cycle` / `Aurora` / `Candle` / `Pulse` / `Heartbeat` / `Lightning` / `Sparkle` / `Strobe` / `Police` / `Sos`）由 `iot-core::light` 的同一个采样器画，`Glow { scope, breath }` 定呼吸能铺到哪些页、怎么呼吸，`Backlight` 是屏幕背光的唯一来源（实现拆在 `light/{state,tables,actions,breath,notice}.rs`，根文件只做 `pub use`） |
 | `shared/snapshot/{mod,page,none}.rs` | 产品快照：`mod.rs` 融合每个子系统的状态（含音频/播放快照）；`page.rs` 持页面发布的记录、`PageSnapshot`/`PageContext` 与页面专用的 `PageSnapshot::animating(page)`，关闭 `localpage` 时由 `none.rs` 顶替，只留空 `PageSnapshot` |
 | `shared/i18n/` | 面板文案：`Lang`、`Msg` 与不翻译的固定词；叶子，只依赖 `core` |
-| `shared/ui/` | 组件与交互词汇：`foundation/` 放 `State`/`Theme`/`Slot` 与角色、tag，`layout/` 放页面版式（值组件，加 `reading` / `band` 绘制），`widgets/` 放全部可复用组件（平铺、一文件一个），`interaction/` 放 controller、滚动、`grip.rs`、`target.rs`、`pointer.rs` 与手势识别；`draw.rs` 是自绘画布共用的方框与文字图元；不读快照 |
+| `shared/ui/` | 组件与交互词汇：`foundation/` 放 `State`/`Theme`/`Slot` 与角色、tag，`layout/` 放页面版式（值组件，加 `reading` / `band` 绘制），`widgets/` 放全部可复用组件（平铺、一文件一个，大组件 `keyboard/` 按 `grid`/`text`/`typing`/`selection`/`field`/`render` 拆），`interaction/` 放 controller、滚动（`scroll/` 按 `state`/`drag`/`controller`/`sample` 拆）、`grip.rs`、`target.rs`、`pointer.rs` 与手势识别；`draw.rs` 是自绘画布共用的方框与文字图元；不读快照 |
 | `shared/page.rs` | 页面骨架：`Scroller`、`Scaffold`（标题加一个滚动区的 gallery 页壳），以及 `typing`、`theme`；纯版式从 `shared/ui/layout` 重导出；随 `localpage` 门控 |
 | `shared/surface.rs` | 落墨面 `Panel`：声明 → 布局 → 绘制的调度；只认快照；随 `localpage` 门控 |
 | `state/manager/mod.rs` | 读侧：`DeviceState` 的所有权与构造（`Boot`、`DeviceManager::boot`）、持有 `Services`、按页派生的 `DemandPolicy`，以及协调者与渲染循环读的口 |
@@ -107,7 +107,7 @@ weight = 10
 | `runtime/system.rs` | `System` 契约：`tick` 收 `&mut DeviceManager` 与时钟，`intent` 只读意图已写入的状态；worker 句柄由系统自己持有 |
 | `runtime/coordinator/{mod,pacing}.rs`、`coordinator/systems/*.rs` | 协调者 `run_loop`：一帧四段（取意图 → 走系统 → 呈现 → 等待）；`pacing.rs` 持帧时间与下一帧截止点 |
 | `runtime/workers/{mod,inbox,input,playback,network,http,http_lane}.rs` | 协调者 ↔ 工作者的全部句柄与协议；`http_lane` 是 `wifi`/测试才编译的请求循环；`mod.rs` 只有再导出，句柄唯一的家是 `runtime/mod.rs` 的 `Runtime`；网络命令词汇表在 `shared/model/network.rs` |
-| `runtime/feature/{mod,input}.rs` | 功能工作者；`mod.rs` 是唯一的 `wifi` 门控点。输入工作者：轮询、demand 调度；板层只装 `PassThrough` 上报接触，`shared/ui/interaction/recognize.rs` 的 `TouchGestures` 被工作者装箱一次，把接触折成 Tap/Drag/Swipe |
+| `runtime/feature/{mod,input}.rs` | 功能工作者；`mod.rs` 是唯一的 `wifi` 门控点。输入工作者：轮询、demand 调度；板层只装 `PassThrough` 上报接触，`shared/ui/interaction/recognize/mod.rs` 的 `TouchGestures` 被工作者装箱一次，把接触折成 Tap/Drag/Swipe |
 | `runtime/feature/playback/{mod,sounds/}` | 播放工作者与声音目录；状态→命令在 `coordinator/systems/playback.rs` |
 | `runtime/feature/network/{mod,link,setup,provision,scan,store,watch,http,web}.rs` | `#[cfg(feature = "wifi")]`：网络工作者，协议栈、链路、面板侧 setup、AP 服务、扫描、凭据；`web.rs` 是 AP 与 STA 共用的页面服务（`serve<const N>`），`http.rs` 是外发请求的客户端；`limits.rs` 集中按芯片区分的 socket 与缓冲大小；TLS 只在 `tls.rs`/`tls_off.rs` 的 `mod` 声明处二选一，消费者无 `tls` 门控 |
 | `web/` | 设备网页的路由：SPA 静态文件与回退、`/api/v1/*`；动作只翻译成 `BusinessIntent`/`NetworkCommand`，不直接写状态 |
@@ -220,7 +220,7 @@ WebUI 的传输是适配层：语义 API（资源 + 动作）定一次，传输�
 - **`core::web`** 是传输：`http`（请求/响应、`Accept-Encoding`、常量时间 key 比较在 `key.rs`）、`wire`（有界 sink）、`json`（手写序列化与最小对象解析）、`asset`（路径查找、gzip 选择、`406`）。`provision` 只留配网自己的 DNS、扫描与 MAC 文本，并重新导出这层词汇。
 - **`app::web::route`** 决定一个请求是什么：`/` 与未知路径回 SPA 入口（hash 路由），`/assets/*` 查资源表，`/api/v1/*` 是 API，`/favicon.ico` 答 `204`；构建里没有 SPA（`WEB = None`）时页面路径答 `503`，产品构建（`IOT_WEB_REQUIRED=1`）缺 `dist/` 直接编译失败。
 - **`runtime/feature/network/web.rs`** 是唯一的服务循环：AP 与 STA 只是 socket 数与 `setup` 真假不同；STA 的服务 future 在 `link::hold` 里随关联存活，被 `Box::pin` 到堆上。
-- **`shared/snapshot/web.rs`** 把页面/链路/灯/背光/音频/播放压成 `WebState`，`WebSystem` 只在变化时发布；JSON 每个请求序列化进 1024 B 暂存，装不下就 `503`，不截断。
+- **`shared/snapshot/web/mod.rs`** 把页面/链路/灯/背光/音频/播放压成 `WebState`，`WebSystem` 只在变化时发布；JSON 每个请求序列化进 1024 B 暂存，装不下就 `503`，不截断。
 
 设备 key 是 8 个 base32 字符：配网页在首次打开时把当前那把存进 `creds`（`VERSION 3`，也可改成用户自选的 8 位），之后每次启动先用存下的，没有才由硬件 RNG 生成，串口打印 `[WEB] device key …`。setup AP 上 `POST /api/v1/session` 免 key 发放、`POST /api/v1/key` 换 key（要带当前 key），LAN 上所有 `/api`（除 `hello`）都要 `X-Device-Key`；静态资源不校验。因此 key 从「断电即失效」变成可选的口令：不配网就仍然每次随机，配过网就随 `creds` 一起留在板上。
 

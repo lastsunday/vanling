@@ -1,0 +1,36 @@
+//! The media lanes as a browser sees them: connect, ask, and judge what comes back. A frame is held to
+//! what pixels alone can decide — geometry, that the picture is there, and that its colour moves where
+//! its brightness does. Every check exits non-zero rather than asking someone to look at a screen.
+
+use std::path::PathBuf;
+
+mod audio;
+mod checks;
+mod session;
+mod video;
+
+#[cfg(test)]
+mod tests;
+
+pub use checks::run;
+
+const LANE_AUDIO_OUT: u8 = 0x11;
+const LANE_AUDIO_IN: u8 = 0x12;
+const LANE_VIDEO_OUT: u8 = 0x13;
+const LANE_VIDEO_IN: u8 = 0x14;
+const LANE_AUDIO_FILE: u8 = 0x15;
+const MIC_HZ: f64 = 16_000.0;
+
+pub struct Options {
+    pub host: String,
+    pub port: u16,
+    pub key: String,
+    pub ca: Option<PathBuf>,
+    pub secs: f64,
+    pub out: Option<PathBuf>,
+    /// Page to put the device on before asking, so a run can hold the Camera page or any other.
+    pub page: Option<String>,
+    /// Pace asked of the device (video) or used for the browser's direction (`remote`). Left
+    /// out, the device keeps the pace its own page last asked for.
+    pub fps: Option<u32>,
+}

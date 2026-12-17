@@ -3,8 +3,8 @@
 //! boards are an error rather than a guess: flashing the S3 image at the C6 is what this prevents.
 
 use std::io::{Read, Write};
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -222,45 +222,78 @@ struct Watch {
 /// left hanging.
 pub fn log(log: &Log, port: Option<&str>) -> Result<(), String> {
     let port = resolve_port(port)?;
-    let (program, args) = if log.no_reset {
-        ("cat", plain_args(&port))
-    } else {
-        ("espflash", monitor_args(log, &port))
-    };
+    let (program, args) = capture_command(log, &port);
     let mut child = Command::new(program)
         .args(&args)
         .env("ESPFLASH_SKIP_UPDATE_CHECK", "true")
         .stdout(Stdio::piped())
         .spawn()
         .map_err(|e| format!("{program}: {e}"))?;
-    let mut sink = match &log.out {
-        Some(path) => {
-            Some(std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?)
-        }
-        None => None,
-    };
+    let sink = open_sink(log.out.as_deref())?;
     let source = child.stdout.take().expect("monitor stdout is piped");
     let watch = Arc::new(Watch::default());
+    let reader = spawn_reader(source, sink, Arc::clone(&watch), log);
+    let started = Instant::now();
+    let stop = match await_stop(&mut child, &watch, log, program, started) {
+        Ok(stop) => stop,
+        Err(error) => {
+            let _ = reader.join();
+            return Err(error);
+        }
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    let _ = reader.join();
+    report(stop, log, started)
+}
+
+fn capture_command(log: &Log, port: &str) -> (&'static str, Vec<String>) {
+    if log.no_reset {
+        ("cat", plain_args(port))
+    } else {
+        ("espflash", monitor_args(log, port))
+    }
+}
+
+fn open_sink(path: Option<&Path>) -> Result<Option<std::fs::File>, String> {
+    match path {
+        Some(path) => Ok(Some(
+            std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?,
+        )),
+        None => Ok(None),
+    }
+}
+
+fn spawn_reader(
+    source: impl Read + Send + 'static,
+    mut sink: Option<std::fs::File>,
+    watch: Arc<Watch>,
+    log: &Log,
+) -> std::thread::JoinHandle<()> {
     let lowered = |text: &Option<String>| {
         text.as_ref()
             .map(|text| text.to_ascii_lowercase().into_bytes())
     };
     let needle = lowered(&log.until);
     let filter = lowered(&log.grep);
-    let reader = {
-        let watch = Arc::clone(&watch);
-        std::thread::spawn(move || {
-            tee(
-                source,
-                &mut sink,
-                &watch,
-                needle.as_deref(),
-                filter.as_deref(),
-            )
-        })
-    };
+    std::thread::spawn(move || {
+        tee(
+            source,
+            &mut sink,
+            &watch,
+            needle.as_deref(),
+            filter.as_deref(),
+        )
+    })
+}
 
-    let started = Instant::now();
+fn await_stop(
+    child: &mut Child,
+    watch: &Watch,
+    log: &Log,
+    program: &str,
+    started: Instant,
+) -> Result<Stop, String> {
     let deadline = started + Duration::from_secs(log.secs);
     let idle = Duration::from_secs(log.idle_secs);
     let mut seen = 0;
@@ -268,15 +301,11 @@ pub fn log(log: &Log, port: Option<&str>) -> Result<(), String> {
     let stop = loop {
         match child.try_wait() {
             Ok(Some(status)) if !status.success() => {
-                let _ = reader.join();
                 return Err(format!("{program} exited with {status}"));
             }
             Ok(Some(_)) => break Stop::Exited,
             Ok(None) => {}
-            Err(e) => {
-                let _ = reader.join();
-                return Err(format!("{program}: {e}"));
-            }
+            Err(e) => return Err(format!("{program}: {e}")),
         }
         if watch.matched.load(Ordering::Relaxed) {
             break Stop::Matched;
@@ -294,10 +323,10 @@ pub fn log(log: &Log, port: Option<&str>) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(50));
     };
-    let _ = child.kill();
-    let _ = child.wait();
-    let _ = reader.join();
+    Ok(stop)
+}
 
+fn report(stop: Stop, log: &Log, started: Instant) -> Result<(), String> {
     let elapsed = started.elapsed().as_secs_f64();
     match stop {
         Stop::Matched => {

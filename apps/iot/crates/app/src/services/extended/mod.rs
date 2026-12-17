@@ -6,7 +6,7 @@ mod tests;
 
 use iot_core::ui::{Children, Either, Row, Text};
 
-use crate::shared::i18n::Msg;
+use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, copy_intent};
 use crate::shared::model::DeviceState;
 use crate::shared::page::{self, Body, CONTENT_W, Caption, Scroller, Title};
@@ -207,120 +207,9 @@ impl LocalPage for ExtendedBody {
             !w.focus,
             (
                 Title(t(Msg::ExtendedTitle)),
-                Scroller::new(
-                    snapshot.pages.scroll.first(),
-                    (
-                        Caption::new(t(Msg::CapSearch)),
-                        SearchField::new(w.text.as_bytes(), t(Msg::Search))
-                            .width(CONTENT_W)
-                            .tag(Action::Search.tag()),
-                        Caption::new(t(Msg::CapChips)),
-                        FilterChips::new(
-                            [t(Msg::Filled), t(Msg::Outlined), t(Msg::Bare)],
-                            [
-                                Action::Chip0.tag(),
-                                Action::Chip1.tag(),
-                                Action::Chip2.tag(),
-                            ],
-                            w.chips,
-                        ),
-                        Caption::new(t(Msg::CapForm)),
-                        FormField::new(t(Msg::Name), w.text.as_bytes(), t(Msg::Mail))
-                            .state(State::NONE.then(State::ERROR, w.form_error))
-                            .width(CONTENT_W)
-                            .tag(Action::Form.tag()),
-                        Caption::new(t(Msg::CapNumber)),
-                        NumberField::new(w.number, [Action::Dec.tag(), Action::Inc.tag()]),
-                        Caption::new(t(Msg::CapKeypad)),
-                        Keypad::new(w.key).width(CONTENT_W).height(KEYPAD_H),
-                        Row::new(
-                            page::FIELD,
-                            (Text::new(t(Msg::Key), page::RUN), Text::new(key, page::RUN)),
-                        ),
-                        Caption::new(t(Msg::CapRange)),
-                        RangeSlider::new(w.range_low, w.range_high)
-                            .width(CONTENT_W)
-                            .tag(Action::Range.tag()),
-                        Caption::new(t(Msg::CapPassword)),
-                        PasswordField::new(b"secret")
-                            .reveal(w.reveal)
-                            .width(CONTENT_W)
-                            .tag(Action::Password.tag()),
-                        Caption::new(t(Msg::CapOtp)),
-                        OtpInput::new([b'1', 0, b'3', 0])
-                            .focus(w.otp_focus.map_or(4, usize::from))
-                            .tags([
-                                Action::Otp0.tag(),
-                                Action::Otp1.tag(),
-                                Action::Otp2.tag(),
-                                Action::Otp3.tag(),
-                            ])
-                            .width(CONTENT_W),
-                        Caption::new(t(Msg::CapTextArea)),
-                        TextArea::new(b"one\ntwo").width(CONTENT_W),
-                        Caption::new(t(Msg::CapCombobox)),
-                        Combobox::new(
-                            combo_query(w.combo, lang),
-                            [t(Msg::On), t(Msg::Off), t(Msg::Choose)],
-                        )
-                        .selected(w.combo)
-                        .open(w.combo_open)
-                        .field_tag(Action::ComboField.tag())
-                        .tags([
-                            Action::Combo0.tag(),
-                            Action::Combo1.tag(),
-                            Action::Combo2.tag(),
-                        ])
-                        .width(CONTENT_W),
-                    ),
-                ),
+                Scroller::new(snapshot.pages.scroll.first(), fields(w, lang, key)),
             ),
-            Either::new(
-                mode == Mode::Selecting,
-                (
-                    SearchField::new(w.text.as_bytes(), t(Msg::Search))
-                        .width(CONTENT_W)
-                        .tag(Action::Search.tag())
-                        .selection(w.text.selection()),
-                    SelectionBar::new(
-                        [
-                            t(Msg::Copy),
-                            t(Msg::Cut),
-                            t(Msg::Paste),
-                            t(Msg::SelectAll),
-                            t(Msg::Cancel),
-                        ],
-                        copy,
-                        paste,
-                        CONTENT_W,
-                    ),
-                ),
-                Either::new(
-                    mode == Mode::Composing,
-                    (
-                        CandidateStrip::new(
-                            w.text.compose(),
-                            w.text.candidates(),
-                            w.text.strip_shift(),
-                            CONTENT_W,
-                        ),
-                        keyboard::Keyboard::new(w.text)
-                            .width(CONTENT_W)
-                            .z(10)
-                            .docked(),
-                    ),
-                    (
-                        SearchField::new(w.text.as_bytes(), t(Msg::Search))
-                            .width(CONTENT_W)
-                            .tag(Action::Search.tag())
-                            .caret(w.text.cursor()),
-                        keyboard::Keyboard::new(w.text)
-                            .width(CONTENT_W)
-                            .z(10)
-                            .docked(),
-                    ),
-                ),
-            ),
+            editor(w, lang, mode, copy, paste),
         ))
     }
 
@@ -330,7 +219,165 @@ impl LocalPage for ExtendedBody {
     }
 }
 
-fn combo_query(row: Option<u8>, lang: crate::shared::i18n::Lang) -> &'static [u8] {
+fn fields(w: &ExtendedSnapshot, lang: Lang, key: &'static [u8]) -> impl Children {
+    (
+        entry_fields(w, lang),
+        keypad_fields(w, lang, key),
+        picker_fields(w, lang),
+        combobox_field(w, lang),
+    )
+}
+
+fn entry_fields(w: &ExtendedSnapshot, lang: Lang) -> impl Children {
+    let t = move |msg: Msg| msg.bytes(lang);
+    (
+        Caption::new(t(Msg::CapSearch)),
+        SearchField::new(w.text.as_bytes(), t(Msg::Search))
+            .width(CONTENT_W)
+            .tag(Action::Search.tag()),
+        Caption::new(t(Msg::CapChips)),
+        FilterChips::new(
+            [t(Msg::Filled), t(Msg::Outlined), t(Msg::Bare)],
+            [
+                Action::Chip0.tag(),
+                Action::Chip1.tag(),
+                Action::Chip2.tag(),
+            ],
+            w.chips,
+        ),
+        Caption::new(t(Msg::CapForm)),
+        FormField::new(t(Msg::Name), w.text.as_bytes(), t(Msg::Mail))
+            .state(State::NONE.then(State::ERROR, w.form_error))
+            .width(CONTENT_W)
+            .tag(Action::Form.tag()),
+        Caption::new(t(Msg::CapNumber)),
+        NumberField::new(w.number, [Action::Dec.tag(), Action::Inc.tag()]),
+    )
+}
+
+fn keypad_fields(w: &ExtendedSnapshot, lang: Lang, key: &'static [u8]) -> impl Children {
+    let t = move |msg: Msg| msg.bytes(lang);
+    (
+        Caption::new(t(Msg::CapKeypad)),
+        Keypad::new(w.key).width(CONTENT_W).height(KEYPAD_H),
+        Row::new(
+            page::FIELD,
+            (Text::new(t(Msg::Key), page::RUN), Text::new(key, page::RUN)),
+        ),
+    )
+}
+
+fn picker_fields(w: &ExtendedSnapshot, lang: Lang) -> impl Children {
+    let t = move |msg: Msg| msg.bytes(lang);
+    (
+        Caption::new(t(Msg::CapRange)),
+        RangeSlider::new(w.range_low, w.range_high)
+            .width(CONTENT_W)
+            .tag(Action::Range.tag()),
+        Caption::new(t(Msg::CapPassword)),
+        PasswordField::new(b"secret")
+            .reveal(w.reveal)
+            .width(CONTENT_W)
+            .tag(Action::Password.tag()),
+        Caption::new(t(Msg::CapOtp)),
+        OtpInput::new([b'1', 0, b'3', 0])
+            .focus(w.otp_focus.map_or(4, usize::from))
+            .tags([
+                Action::Otp0.tag(),
+                Action::Otp1.tag(),
+                Action::Otp2.tag(),
+                Action::Otp3.tag(),
+            ])
+            .width(CONTENT_W),
+        Caption::new(t(Msg::CapTextArea)),
+        TextArea::new(b"one\ntwo").width(CONTENT_W),
+    )
+}
+
+fn combobox_field(w: &ExtendedSnapshot, lang: Lang) -> impl Children {
+    let t = move |msg: Msg| msg.bytes(lang);
+    (
+        Caption::new(t(Msg::CapCombobox)),
+        Combobox::new(
+            combo_query(w.combo, lang),
+            [t(Msg::On), t(Msg::Off), t(Msg::Choose)],
+        )
+        .selected(w.combo)
+        .open(w.combo_open)
+        .field_tag(Action::ComboField.tag())
+        .tags([
+            Action::Combo0.tag(),
+            Action::Combo1.tag(),
+            Action::Combo2.tag(),
+        ])
+        .width(CONTENT_W),
+    )
+}
+
+fn editor(w: &ExtendedSnapshot, lang: Lang, mode: Mode, copy: bool, paste: bool) -> impl Children {
+    Either::new(
+        mode == Mode::Selecting,
+        selection_editor(w, lang, copy, paste),
+        Either::new(
+            mode == Mode::Composing,
+            composing_editor(w),
+            typing_editor(w, lang),
+        ),
+    )
+}
+
+fn selection_editor(w: &ExtendedSnapshot, lang: Lang, copy: bool, paste: bool) -> impl Children {
+    let t = move |msg: Msg| msg.bytes(lang);
+    (
+        SearchField::new(w.text.as_bytes(), t(Msg::Search))
+            .width(CONTENT_W)
+            .tag(Action::Search.tag())
+            .selection(w.text.selection()),
+        SelectionBar::new(
+            [
+                t(Msg::Copy),
+                t(Msg::Cut),
+                t(Msg::Paste),
+                t(Msg::SelectAll),
+                t(Msg::Cancel),
+            ],
+            copy,
+            paste,
+            CONTENT_W,
+        ),
+    )
+}
+
+fn composing_editor(w: &ExtendedSnapshot) -> impl Children {
+    (
+        CandidateStrip::new(
+            w.text.compose(),
+            w.text.candidates(),
+            w.text.strip_shift(),
+            CONTENT_W,
+        ),
+        keyboard::Keyboard::new(w.text)
+            .width(CONTENT_W)
+            .z(10)
+            .docked(),
+    )
+}
+
+fn typing_editor(w: &ExtendedSnapshot, lang: Lang) -> impl Children {
+    let t = move |msg: Msg| msg.bytes(lang);
+    (
+        SearchField::new(w.text.as_bytes(), t(Msg::Search))
+            .width(CONTENT_W)
+            .tag(Action::Search.tag())
+            .caret(w.text.cursor()),
+        keyboard::Keyboard::new(w.text)
+            .width(CONTENT_W)
+            .z(10)
+            .docked(),
+    )
+}
+
+fn combo_query(row: Option<u8>, lang: Lang) -> &'static [u8] {
     match row {
         Some(0) => Msg::On.bytes(lang),
         Some(1) => Msg::Off.bytes(lang),
