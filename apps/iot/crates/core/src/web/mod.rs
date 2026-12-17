@@ -12,6 +12,7 @@ pub mod http;
 pub mod json;
 pub mod key;
 pub mod mdns;
+pub mod session;
 pub mod wire;
 
 pub use asset::{Asset, Bundle};

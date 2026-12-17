@@ -48,6 +48,11 @@ pub trait SampleSource: Send {
     fn fill(&mut self, out: &mut [i16]) -> usize;
 
     fn done(&self) -> bool;
+
+    /// Whether the driver keeps this source attached after it reports [`Self::done`].
+    fn persistent(&self) -> bool {
+        false
+    }
 }
 
 /// Packs mono samples into an I2S buffer, one active slot per frame: the peripheral repeats

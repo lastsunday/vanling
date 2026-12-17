@@ -6,21 +6,49 @@ use std::io::{Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use core::num::NonZeroU32;
+use opus1::{Application, Bitrate, Channels, InbandFec, OpusDecoder, OpusEncoder, SampleRate};
 use zune_jpeg::JpegDecoder;
 use zune_jpeg::zune_core::bytestream::ZCursor;
 
 const LANE_AUDIO_OUT: u8 = 0x11;
 const LANE_AUDIO_IN: u8 = 0x12;
 const LANE_VIDEO_OUT: u8 = 0x13;
+const LANE_VIDEO_IN: u8 = 0x14;
+const LANE_AUDIO_FILE: u8 = 0x15;
 const MIC_HZ: f64 = 16_000.0;
-/// 50 ms of μ-law at the wire rate: the browser's own chunk size.
-const AUDIO_CHUNK: usize = 800;
-const CAMERA_WIDTH: usize = 160;
-const CAMERA_HEIGHT: usize = 120;
+/// One Opus frame either way: 20 ms at 16 kHz mono; live packets are one message each and
+/// file packets ride `0x15` batches.
+const FRAME_SAMPLES: usize = 320;
+const FRAME_MS: u64 = 20;
+const MAX_PACKET_BYTES: usize = 1_276;
+const BITRATE_BPS: u32 = 24_000;
+const FILE_BITRATE_BPS: u32 = 48_000;
+const FILE_BATCH_PACKETS: usize = 50;
+/// Keep in step with `apps/iot-ui/src/media.ts`: two seconds of prefill fills the device ring.
+const FILE_PREFILL_PACKETS: usize = 100;
+/// Keep in step with `apps/iot-ui/src/media.ts` and the firmware's 8 KiB control RX.
+const FILE_BATCH_BYTES: usize = 7 * 1_024;
+const COMPLEXITY: u8 = 0;
+/// Keep in step with the firmware's `MIC_SAMPLES`/`AUDIO_SAMPLES`.
+const AUDIO_LANE_MS: u64 = 512;
+const CAMERA_WIDTH: usize = 320;
+const CAMERA_HEIGHT: usize = 240;
+/// What the browser camera packs; keep in step with `iot-ui/src/media.ts`.
+const UPLINK_WIDTH: usize = 160;
+const UPLINK_HEIGHT: usize = 120;
+/// Keep in step with `iot-ui/src/media.ts`'s `UPLINK_FPS_MAX`.
+const UPLINK_FPS_MAX: u32 = 2;
+/// One stdin piece; `s_client` closes the lane when a single read returns its whole 16 KiB.
+const STDIN_PIECE: usize = 4 * 1024;
+/// Room for the pipe to drain between pieces, well under a frame period at 2 fps.
+const STDIN_GAP: Duration = Duration::from_millis(15);
 
 pub struct Options {
     pub host: String,
@@ -31,6 +59,9 @@ pub struct Options {
     pub out: Option<PathBuf>,
     /// Page to put the device on before asking, so a run can hold the Camera page or any other.
     pub page: Option<String>,
+    /// Pace asked of the device (video) or used for the browser's direction (`remote`). Left
+    /// out, the device keeps the pace its own page last asked for.
+    pub fps: Option<u32>,
 }
 
 /// What one session asked the firmware for.
@@ -42,6 +73,11 @@ enum Ask {
     Page,
     /// A tone into the speaker, judged by how fast the device consumes the wire.
     Tone,
+    /// The browser's picture into the device: judged by the lane staying open.
+    Remote,
+    /// Bulk file playback: 48 kbit/s Opus in 50-packet `0x15` batches, judged by the
+    /// speaker's sample rate and the dropped/flush counters.
+    File,
 }
 
 pub fn run(check: &str, options: Options) -> Result<(), String> {
@@ -50,16 +86,18 @@ pub fn run(check: &str, options: Options) -> Result<(), String> {
         "video" => Ask::Video,
         "page" => Ask::Page,
         "tone" => Ask::Tone,
+        "remote" => Ask::Remote,
+        "file" => Ask::File,
         other => {
             return Err(format!(
-                "unknown media check {other} (audio, video, page or tone)"
+                "unknown media check {other} (audio, video, page, tone, remote or file)"
             ));
         }
     };
-    let mut session = Session::open(&options)?;
+    let mut control = Session::open(&options, "/ws")?;
     let auth = format!("{{\"key\":\"{}\"}}", escape(&options.key));
-    session.send_text(auth.as_bytes())?;
-    session.await_ready()?;
+    control.send_text(auth.as_bytes())?;
+    control.await_ready()?;
     // Leave whatever page the device was left on, so a frame that arrives proves the lane does
     // not need the Camera page rather than that the page happened to be it.
     let page = options.page.clone().or_else(|| match ask {
@@ -67,21 +105,52 @@ pub fn run(check: &str, options: Options) -> Result<(), String> {
         _ => None,
     });
     if let Some(page) = &page {
-        session.send_text(format!(r#"{{"t":"op","op":"page","path":"{page}"}}"#).as_bytes())?;
-        session.await_page(page, Duration::from_secs(3))?;
+        control.send_text(format!(r#"{{"t":"op","op":"page","path":"{page}"}}"#).as_bytes())?;
+        control.await_page(page, Duration::from_secs(3))?;
     }
-    let request = match ask {
-        Ask::Audio => "{\"t\":\"media\",\"audio\":true}".to_string(),
-        Ask::Video | Ask::Page => "{\"t\":\"media\",\"video\":true}".to_string(),
+    match ask {
+        Ask::Audio => {
+            control.send_text(br#"{"t":"media","audio":true}"#)?;
+            check_audio(&mut control, &options)
+        }
         // The tone needs the device's mic, so the lane it drains is visible in the log; the
         // browser's audio is the only thing this check measures, so the mic stays off.
-        Ask::Tone => "{\"t\":\"media\",\"volume\":60}".to_string(),
-    };
-    session.send_text(request.as_bytes())?;
-    match ask {
-        Ask::Audio => check_audio(&mut session, &options),
-        Ask::Video | Ask::Page => check_video(&mut session, &options, matches!(ask, Ask::Page)),
-        Ask::Tone => check_tone(&mut session, &options),
+        Ask::Tone => {
+            control.send_text(br#"{"t":"media","volume":60}"#)?;
+            check_tone(&mut control, &options)
+        }
+        Ask::File => {
+            control.send_text(br#"{"t":"media","volume":60}"#)?;
+            check_file(&mut control, &options)
+        }
+        // The camera rides `/ws/video`: the picture is the only thing this lane carries.
+        Ask::Video | Ask::Page => {
+            let mut video = Session::open(&options, "/ws/video")?;
+            video.send_text(auth.as_bytes())?;
+            video.await_ready()?;
+            let request = match options.fps {
+                Some(fps) => format!(r#"{{"t":"media","video":true,"fps":{}}}"#, fps.clamp(1, 10)),
+                None => r#"{"t":"media","video":true}"#.to_string(),
+            };
+            video.send_text(request.as_bytes())?;
+            check_video(
+                &mut video,
+                &options,
+                matches!(ask, Ask::Page),
+                control.last_page.clone(),
+            )
+        }
+        // The browser's direction: the same lane, one whole RGB565 picture per interval.
+        Ask::Remote => {
+            let mut video = Session::open(&options, "/ws/video")?;
+            video.send_text(auth.as_bytes())?;
+            video.await_ready()?;
+            let fps = uplink_fps(&options);
+            video.send_text(
+                format!(r#"{{"t":"media","video":false,"remote":true,"fps":{fps}}}"#).as_bytes(),
+            )?;
+            check_remote(&mut video, &options)
+        }
     }
 }
 
@@ -106,10 +175,12 @@ struct Session {
     frames: Receiver<(u8, Vec<u8>)>,
     /// The page the device last reported in a state frame, so `page` can prove it was elsewhere.
     last_page: Option<String>,
+    /// Set once the check has its verdict: the reader then sees `s_client`'s exit as teardown.
+    finished: Arc<AtomicBool>,
 }
 
 impl Session {
-    fn open(options: &Options) -> Result<Self, String> {
+    fn open(options: &Options, path: &str) -> Result<Self, String> {
         // `s_client` has no connect timeout; a board that is resetting answers the SYN with
         // nothing and the read would wait forever. Prove the port is open first, briefly.
         let target = (options.host.as_str(), options.port)
@@ -142,12 +213,26 @@ impl Session {
             .map_err(|error| format!("could not start openssl s_client: {error}"))?;
         let mut stdin = child.stdin.take().ok_or("the TLS client has no stdin")?;
         let mut stdout = child.stdout.take().ok_or("the TLS client has no stdout")?;
-        handshake(&mut stdin, &mut stdout, options)?;
+        handshake(&mut stdin, &mut stdout, options, path)?;
         let (sender, frames) = mpsc::channel();
+        let finished = Arc::new(AtomicBool::new(false));
+        let seen = Arc::clone(&finished);
         thread::spawn(move || {
-            while let Ok((opcode, payload)) = read_frame(&mut stdout) {
-                if sender.send((opcode, payload)).is_err() {
-                    break;
+            loop {
+                match read_frame(&mut stdout) {
+                    Ok((opcode, payload)) => {
+                        if sender.send((opcode, payload)).is_err() {
+                            return;
+                        }
+                    }
+                    Err(error) => {
+                        // A silent exit here used to read as "the device closed": the reader
+                        // dropping `stdout` is what actually ends `s_client`.
+                        if !seen.load(Ordering::SeqCst) {
+                            eprintln!("media: the lane reader stopped: {error}");
+                        }
+                        return;
+                    }
                 }
             }
         });
@@ -156,6 +241,7 @@ impl Session {
             stdin,
             frames,
             last_page: None,
+            finished,
         })
     }
 
@@ -201,14 +287,24 @@ impl Session {
         send_frame(&mut self.stdin, 0x01, text).map_err(|error| error.to_string())
     }
 
+    /// A picture goes out in pieces: `s_client` hands each stdin read to one `SSL_write` and
+    /// drops the connection when such a read returns its whole 16 KiB buffer `[实测]`.
     fn send_binary(&mut self, payload: &[u8]) -> Result<(), String> {
-        send_frame(&mut self.stdin, 0x02, payload).map_err(|error| error.to_string())
+        let frame = frame_bytes(0x02, payload);
+        for (at, piece) in frame.chunks(STDIN_PIECE).enumerate() {
+            if at > 0 {
+                thread::sleep(STDIN_GAP);
+            }
+            self.stdin
+                .write_all(piece)
+                .and_then(|()| self.stdin.flush())
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
     }
 
-    /// Asks how many μ-law bytes the speaker has taken so far. The firmware's count is monotone, so two
-    /// reads give the playback rate: the wire is 16 kHz and a byte is 62.5 µs of it, so an *N*
-    /// byte-per-second figure is the speed the file is actually played at.
-    fn speaker_taken(&mut self) -> Result<u32, String> {
+    /// Asks for the speaker's sample and refusal counters.
+    fn speaker_counts(&mut self) -> Result<SpeakerCounts, String> {
         self.send_text(br#"{"t":"speaker","id":9001,"query":true}"#)?;
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
@@ -219,21 +315,24 @@ impl Session {
             match self.frames.recv_timeout(left) {
                 Ok((0x01, payload)) => {
                     let text = String::from_utf8_lossy(&payload);
-                    if !text.contains("\"bytes\":") {
+                    if !text.contains("\"samples\":") {
                         self.note_page(&payload);
                         continue;
                     }
-                    let rest = &text[text.find("\"bytes\":").expect("just found") + 8..];
-                    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
-                    return digits
-                        .parse()
-                        .map_err(|error| format!("the speaker count did not parse: {error}"));
+                    return parse_speaker_ack(&text);
                 }
                 Ok((0x09, ping)) => self.pong(&ping)?,
                 Ok(_) => {}
                 Err(_) => return Err("the speaker query lost the socket".into()),
             }
         }
+    }
+
+    /// Asks how many PCM samples the speaker's reader has consumed so far. The firmware's
+    /// count is monotone, so two reads give the playback rate: the wire is 16 kHz, so 16,000
+    /// samples per second is real time.
+    fn speaker_taken(&mut self) -> Result<u32, String> {
+        self.speaker_counts().map(|counts| counts.samples)
     }
 
     /// The first text frame authenticated the session; the firmware answers `{"t":"ready"}`.
@@ -280,24 +379,64 @@ impl Session {
             }
         }
     }
+
+    /// One frame, whatever it is: a close code has to reach the caller unchanged.
+    fn poll(&mut self, timeout: Duration) -> Option<(u8, Vec<u8>)> {
+        self.frames.recv_timeout(timeout).ok()
+    }
 }
 
 impl Drop for Session {
     fn drop(&mut self) {
+        self.finished.store(true, Ordering::SeqCst);
         let _ = send_frame(&mut self.stdin, 0x08, &1000u16.to_be_bytes());
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
 }
 
+/// The speaker query's monotone counters. `dropped` is voice-lane/mixer refusals; `flushes`
+/// is file-channel resets requested by this or another control session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct SpeakerCounts {
+    samples: u32,
+    dropped: u32,
+    flushes: u32,
+    ms: u32,
+}
+
+fn parse_speaker_ack(text: &str) -> Result<SpeakerCounts, String> {
+    let field = |name: &str| -> Result<u32, String> {
+        let key = format!("\"{name}\":");
+        let at = text
+            .find(&key)
+            .ok_or_else(|| format!("the speaker answer has no {name} field: {text}"))?
+            + key.len();
+        let digits: String = text[at..]
+            .chars()
+            .take_while(char::is_ascii_digit)
+            .collect();
+        digits
+            .parse()
+            .map_err(|error| format!("the speaker {name} did not parse: {error}"))
+    };
+    Ok(SpeakerCounts {
+        samples: field("samples")?,
+        dropped: field("dropped")?,
+        flushes: field("flushes")?,
+        ms: field("ms")?,
+    })
+}
+
 fn handshake(
     stdin: &mut ChildStdin,
     stdout: &mut ChildStdout,
     options: &Options,
+    path: &str,
 ) -> Result<(), String> {
     // Any 16-byte key works; the firmware only echoes its digest back.
     let request = format!(
-        "GET /ws HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
+        "GET {path} HTTP/1.1\r\nHost: {}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
          Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n",
         options.host
     );
@@ -357,6 +496,12 @@ fn read_frame(stdout: &mut ChildStdout) -> std::io::Result<(u8, Vec<u8>)> {
 }
 
 fn send_frame(stdin: &mut ChildStdin, opcode: u8, payload: &[u8]) -> std::io::Result<()> {
+    stdin.write_all(&frame_bytes(opcode, payload))?;
+    stdin.flush()
+}
+
+/// One whole WebSocket frame, masked as a browser masks it.
+fn frame_bytes(opcode: u8, payload: &[u8]) -> Vec<u8> {
     let mask = [0x12u8, 0x34, 0x56, 0x78];
     let mut frame = Vec::with_capacity(payload.len() + 14);
     frame.push(0x80 | opcode);
@@ -367,7 +512,8 @@ fn send_frame(stdin: &mut ChildStdin, opcode: u8, payload: &[u8]) -> std::io::Re
         frame.push(0x80 | 126);
         frame.extend_from_slice(&(length as u16).to_be_bytes());
     } else {
-        return Err(std::io::Error::other("frame too large"));
+        frame.push(0x80 | 127);
+        frame.extend_from_slice(&(length as u64).to_be_bytes());
     }
     frame.extend_from_slice(&mask);
     frame.extend(
@@ -376,13 +522,14 @@ fn send_frame(stdin: &mut ChildStdin, opcode: u8, payload: &[u8]) -> std::io::Re
             .enumerate()
             .map(|(index, byte)| byte ^ mask[index & 3]),
     );
-    stdin.write_all(&frame)?;
-    stdin.flush()
+    frame
 }
 
 fn check_audio(session: &mut Session, options: &Options) -> Result<(), String> {
     let started = Instant::now();
     let deadline = started + Duration::from_secs_f64(options.secs.max(1.0));
+    let mut decoder = new_decoder()?;
+    let mut pcm = vec![0i16; FRAME_SAMPLES];
     let mut samples = 0usize;
     let mut frames = 0usize;
     let mut last: Option<Instant> = None;
@@ -393,28 +540,32 @@ fn check_audio(session: &mut Session, options: &Options) -> Result<(), String> {
         let Some(payload) = session.next_binary(Duration::from_millis(250)) else {
             continue;
         };
-        if payload.first() != Some(&LANE_AUDIO_OUT) {
+        if payload.first() != Some(&LANE_AUDIO_OUT) || payload.len() < 2 {
             continue;
         }
+        let count = decoder
+            .decode_i16(&payload[1..], FRAME_SAMPLES, &mut pcm)
+            .map_err(|error| format!("a voice packet did not decode: {error}"))?
+            .min(FRAME_SAMPLES);
         frames += 1;
         let now = Instant::now();
         // Startup latency is not a dropout: the first frame only starts the clock.
         if let Some(prev) = last {
             gap = gap.max(now - prev);
         }
-        first.get_or_insert((now, payload.len() - 1));
+        first.get_or_insert((now, count));
         last = Some(now);
-        samples += payload.len() - 1;
-        for byte in &payload[1..] {
-            energy += f64::from(ulaw(*byte)).abs();
+        samples += count;
+        for sample in &pcm[..count] {
+            energy += f64::from(*sample).abs();
         }
     }
     let elapsed = started.elapsed().as_secs_f64();
     // The steady rate runs from the first frame to the last: a slow first tick is not a slow
     // stream, and counting it would fail a board that is merely still joining.
     let rate = match (first, last) {
-        (Some((first_at, first_samples)), Some(last_at)) if frames > 1 && last_at > first_at => {
-            (samples - first_samples) as f64 / (last_at - first_at).as_secs_f64()
+        (Some((first_at, first_count)), Some(last_at)) if frames > 1 && last_at > first_at => {
+            (samples - first_count) as f64 / (last_at - first_at).as_secs_f64()
         }
         _ => samples as f64 / elapsed,
     };
@@ -436,68 +587,203 @@ fn check_audio(session: &mut Session, options: &Options) -> Result<(), String> {
             "the wire runs at {rate:.0} Hz, not {MIC_HZ:.0}: a slow or fast play follows"
         ));
     }
-    // The lane holds 3072 samples = 192 ms; a longer arrival gap means the oldest samples
-    // were overwritten before they could be sent, which is the dropout the browser can hear.
-    if gap > Duration::from_millis(190) {
+    // The firmware's microphone lane holds 512 ms (`MIC_SAMPLES`/`AUDIO_SAMPLES`); a longer
+    // arrival gap means the oldest samples were overwritten before they could be sent, which
+    // is the dropout the browser can hear.
+    if gap > Duration::from_millis(AUDIO_LANE_MS) {
         return Err(format!(
-            "a {} ms gap outlasts the 192 ms audio lane: samples were dropped",
+            "a {} ms gap outlasts the {AUDIO_LANE_MS} ms audio lane: samples were dropped",
             gap.as_millis()
         ));
     }
     Ok(())
 }
 
-/// Sends a 1 kHz μ-law tone to the speaker and judges the rate the device plays it at. The browser's
-/// voice path is three output samples per wire byte at the ring's rate, so bytes per second *is* both
-/// the playback duration and the pitch: half the bytes means a voice twice as long, an octave down.
+/// Sends a 1 kHz Opus tone to the speaker and judges the rate the device plays it at: the
+/// speaker's reader consumes 16 kHz PCM, so samples per second is the playback speed and pitch.
 fn check_tone(session: &mut Session, options: &Options) -> Result<(), String> {
     let seconds = options.secs.max(1.0);
+    let mut encoder = new_encoder(BITRATE_BPS)?;
     // A second of lead-in fills the speaker's 128 ms backlog, so the measured window is
     // steady state; counting from a cold ring would read the start-up as a rate.
-    push_wire(session, &[0xff; 16_000])?;
+    let silence = vec![0i16; MIC_HZ as usize];
+    push_packets(session, &encode_pcm(&mut encoder, &silence)?)?;
     let before = session.speaker_taken()?;
+    // Encoding on the host costs a millisecond a frame; only the wire and the speaker are
+    // what this rate measures.
+    let packets = encode_pcm(&mut encoder, &tone_pcm(seconds))?;
     let started = Instant::now();
-    push_wire(session, &tone_wire(seconds))?;
+    push_packets(session, &packets)?;
     let after = session.speaker_taken()?;
     let elapsed = started.elapsed().as_secs_f64();
-    let bytes = after.wrapping_sub(before);
-    let rate = f64::from(bytes) / elapsed;
+    let samples = after.wrapping_sub(before);
+    let rate = f64::from(samples) / elapsed;
     let speed = rate / MIC_HZ;
-    println!("tone: {bytes} bytes taken in {elapsed:.2} s = {rate:.0} B/s, {speed:.2}x real time");
+    println!(
+        "tone: {samples} samples taken in {elapsed:.2} s = {rate:.0} Hz, {speed:.2}x real time"
+    );
     if !(0.97..=1.03).contains(&speed) {
-        let ratio = if speed > 0.0 { 1.0 / speed } else { 0.0 };
         return Err(format!(
-            "the speaker runs the wire at {rate:.0} B/s instead of {MIC_HZ:.0}: playback is \
-             {ratio:.2}x slower than real time, so pitches drop by the same factor and the \
-             lane overflows ({bytes} bytes in {elapsed:.2} s)"
+            "the speaker runs the wire at {rate:.0} Hz instead of {MIC_HZ:.0}: playback is \
+             {speed:.2}x real time, not 1.00x ({samples} samples in {elapsed:.2} s)"
         ));
     }
     Ok(())
 }
 
-/// `seconds` of a 1 kHz sine at the wire rate, μ-law encoded as the browser's worklet does.
-fn tone_wire(seconds: f64) -> Vec<u8> {
+/// Sends 48 kbit/s Opus in the browser's 50-packet `0x15` batches and judges the speaker's
+/// input-sample rate and refusal counters.
+fn check_file(session: &mut Session, options: &Options) -> Result<(), String> {
+    let seconds = options.secs.max(2.0);
+    let mut encoder = new_encoder(FILE_BITRATE_BPS)?;
+    // Two seconds of prefill plus the measured window, one 1 s batch per second.
+    let packets = encode_pcm(&mut encoder, &tone_pcm(seconds + 2.0))?;
+    let prefill = packets.len().min(FILE_PREFILL_PACKETS);
+    let mut at = 0usize;
+    let mut batches = 0usize;
+    let mut bytes = 0usize;
+    while at < prefill {
+        let end = (at + FILE_BATCH_PACKETS).min(prefill);
+        let frame = pack_file_batch(&packets[at..end])?;
+        session.send_binary(&frame)?;
+        bytes += frame.len();
+        batches += 1;
+        at = end;
+    }
+    let before = session.speaker_counts()?;
+    let started = Instant::now();
+    let mut next = Duration::from_secs(1);
+    while at < packets.len() {
+        let wait = (started + next).saturating_duration_since(Instant::now());
+        if !wait.is_zero() {
+            thread::sleep(wait);
+        }
+        let end = (at + FILE_BATCH_PACKETS).min(packets.len());
+        let frame = pack_file_batch(&packets[at..end])?;
+        bytes += frame.len();
+        session.send_binary(&frame)?;
+        batches += 1;
+        at = end;
+        next += Duration::from_secs(1);
+    }
+    let after = session.speaker_counts()?;
+    let elapsed = f64::from(after.ms.wrapping_sub(before.ms)) / 1_000.0;
+    let samples = after.samples.wrapping_sub(before.samples);
+    let dropped = after.dropped.wrapping_sub(before.dropped);
+    let flushes = after.flushes.wrapping_sub(before.flushes);
+    let rate = f64::from(samples) / elapsed;
+    let speed = rate / MIC_HZ;
+    println!(
+        "file: {samples} samples taken in {elapsed:.2} s = {rate:.0} Hz, {batches} batches \
+         ({bytes} B, {:.0} B/frame), dropped {dropped}, flushes {flushes}",
+        bytes as f64 / batches.max(1) as f64
+    );
+    if dropped > 0 {
+        return Err(format!(
+            "{dropped} audio packets or PCM pushes were refused during file playback"
+        ));
+    }
+    if flushes > 0 {
+        return Err(format!(
+            "{flushes} file-channel flushes happened without the tool asking for one"
+        ));
+    }
+    if !(0.97..=1.03).contains(&speed) {
+        return Err(format!(
+            "the file path runs at {rate:.0} Hz instead of {MIC_HZ:.0}: playback is {speed:.2}x \
+             real time ({samples} samples in {elapsed:.2} s)"
+        ));
+    }
+    Ok(())
+}
+
+/// One browser file frame: `[lane][count][u16 BE len + opus]...`, capped at 7 KiB.
+fn pack_file_batch(packets: &[Vec<u8>]) -> Result<Vec<u8>, String> {
+    if packets.is_empty() || packets.len() > FILE_BATCH_PACKETS {
+        return Err(format!(
+            "a file batch needs 1..={FILE_BATCH_PACKETS} packets, got {}",
+            packets.len()
+        ));
+    }
+    let length = 2 + packets.iter().map(|packet| 2 + packet.len()).sum::<usize>();
+    if length > FILE_BATCH_BYTES {
+        return Err(format!(
+            "a file batch of {} B exceeds the {FILE_BATCH_BYTES} B cap",
+            length
+        ));
+    }
+    let mut frame = Vec::with_capacity(length);
+    frame.push(LANE_AUDIO_FILE);
+    frame.push(packets.len() as u8);
+    for packet in packets {
+        frame.extend_from_slice(&(packet.len() as u16).to_be_bytes());
+        frame.extend_from_slice(packet);
+    }
+    Ok(frame)
+}
+
+/// `seconds` of a 1 kHz sine at the wire rate as 16 kHz mono PCM.
+fn tone_pcm(seconds: f64) -> Vec<i16> {
     let count = (seconds * MIC_HZ) as usize;
     (0..count)
         .map(|index| {
             let phase = 2.0 * std::f64::consts::PI * 1_000.0 * index as f64 / MIC_HZ;
-            encode_ulaw((phase.sin() * 12_000.0) as i16)
+            (phase.sin() * 12_000.0) as i16
         })
         .collect()
 }
 
-/// Hands `bytes` over in the browser's cadence: one 50 ms chunk every 50 ms.
-fn push_wire(session: &mut Session, bytes: &[u8]) -> Result<(), String> {
-    let mut at = 0usize;
+fn new_decoder() -> Result<Box<OpusDecoder>, String> {
+    let decoder = OpusDecoder::new(SampleRate::Hz16000, Channels::Mono)
+        .map_err(|error| format!("the Opus decoder did not start: {error}"))?;
+    Ok(Box::new(decoder))
+}
+
+fn new_encoder(bitrate: u32) -> Result<Box<OpusEncoder>, String> {
+    let mut encoder = OpusEncoder::new(SampleRate::Hz16000, Channels::Mono, Application::Voip)
+        .map_err(|error| format!("the Opus encoder did not start: {error}"))?;
+    let bitrate =
+        NonZeroU32::new(bitrate).ok_or_else(|| "the Opus bitrate cannot be zero".to_string())?;
+    encoder.set_bitrate(Bitrate::BitsPerSecond(bitrate));
+    encoder
+        .set_complexity(COMPLEXITY)
+        .map_err(|error| format!("the Opus complexity was refused: {error}"))?;
+    encoder
+        .set_lsb_depth(16)
+        .map_err(|error| format!("the Opus LSB depth was refused: {error}"))?;
+    encoder.set_inband_fec(InbandFec::Off);
+    encoder.set_vbr(true);
+    encoder.set_vbr_constraint(true);
+    encoder.set_dtx(false);
+    Ok(Box::new(encoder))
+}
+
+/// Encodes 16 kHz mono PCM into one packet per 20 ms frame, padding the tail with silence.
+fn encode_pcm(encoder: &mut OpusEncoder, samples: &[i16]) -> Result<Vec<Vec<u8>>, String> {
+    let mut packets = Vec::with_capacity(samples.len().div_ceil(FRAME_SAMPLES));
+    let mut packet = vec![0u8; MAX_PACKET_BYTES];
+    let mut pcm = [0i16; FRAME_SAMPLES];
+    for chunk in samples.chunks(FRAME_SAMPLES) {
+        pcm.fill(0);
+        pcm[..chunk.len()].copy_from_slice(chunk);
+        let len = encoder
+            .encode_i16(&pcm, FRAME_SAMPLES, &mut packet)
+            .map_err(|error| format!("the tone did not encode: {error}"))?;
+        packets.push(packet[..len].to_vec());
+    }
+    Ok(packets)
+}
+
+/// Hands packets over in the browser's cadence: one 20 ms packet every 20 ms.
+fn push_packets(session: &mut Session, packets: &[Vec<u8>]) -> Result<(), String> {
     let mut next = Instant::now();
-    while at < bytes.len() {
-        let end = (at + AUDIO_CHUNK).min(bytes.len());
-        let mut packet = Vec::with_capacity(end - at + 1);
-        packet.push(LANE_AUDIO_IN);
-        packet.extend_from_slice(&bytes[at..end]);
-        session.send_binary(&packet)?;
-        at = end;
-        next += Duration::from_millis(50);
+    let mut frame = Vec::with_capacity(MAX_PACKET_BYTES + 1);
+    for payload in packets {
+        frame.clear();
+        frame.push(LANE_AUDIO_IN);
+        frame.extend_from_slice(payload);
+        session.send_binary(&frame)?;
+        next += Duration::from_millis(FRAME_MS);
         let wait = next.saturating_duration_since(Instant::now());
         if !wait.is_zero() {
             thread::sleep(wait);
@@ -506,37 +792,12 @@ fn push_wire(session: &mut Session, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-/// G.711 μ-law, the encoder the browser's worklet uses.
-fn encode_ulaw(sample: i16) -> u8 {
-    const CLIP: i32 = 32_635;
-    const BIAS: i32 = 0x84;
-    let mut value = i32::from(sample);
-    let sign = if value < 0 {
-        value = -value;
-        0x80
-    } else {
-        0
-    };
-    let value = value.min(CLIP) + BIAS;
-    let exponent = ((31 - value.leading_zeros()) as u8)
-        .saturating_sub(7)
-        .min(7);
-    let mantissa = ((value >> (u32::from(exponent) + 3)) & 0x0f) as u8;
-    !(sign | (exponent << 4) | mantissa)
-}
-
-fn ulaw(byte: u8) -> i16 {
-    let value = !byte;
-    let magnitude = ((((value & 0x0f) as u32) << 3) + 0x84) << ((value & 0x70) >> 4);
-    let magnitude = magnitude as i32;
-    if value & 0x80 != 0 {
-        (0x84 - magnitude) as i16
-    } else {
-        (magnitude - 0x84) as i16
-    }
-}
-
-fn check_video(session: &mut Session, options: &Options, page: bool) -> Result<(), String> {
+fn check_video(
+    session: &mut Session,
+    options: &Options,
+    page: bool,
+    page_name: Option<String>,
+) -> Result<(), String> {
     let started = Instant::now();
     let deadline = started + Duration::from_secs_f64(options.secs.max(2.0));
     let mut frames = 0usize;
@@ -578,13 +839,12 @@ fn check_video(session: &mut Session, options: &Options, page: bool) -> Result<(
         stats.colour,
         stats.seam,
         stats.chroma_over * 100.0,
-        session
-            .last_page
+        page_name
             .as_deref()
             .map(|page| format!(", page {page}"))
             .unwrap_or_default()
     );
-    if page && session.last_page.as_deref() == Some("camera") {
+    if page && page_name.as_deref() == Some("camera") {
         return Err(
             "the device was still on the Camera page, so this run does not prove the lane is \
              page-independent"
@@ -726,6 +986,122 @@ fn chroma_over_brightness(pixels: &[u8], width: usize, height: usize) -> f64 {
     over as f64 / pairs.max(1) as f64
 }
 
+/// The page's camera sends at most two pictures a second, so a check above that pace would
+/// measure the tool's own pipe rather than the lane.
+fn uplink_fps(options: &Options) -> u32 {
+    options.fps.unwrap_or(2).clamp(1, UPLINK_FPS_MAX)
+}
+
+/// Sends the browser's picture at the chosen pace; the verdict is that the device kept the
+/// lane, and a close is reported with the code the page's own reconnect loop swallows.
+fn check_remote(session: &mut Session, options: &Options) -> Result<(), String> {
+    let fps = uplink_fps(options);
+    let period = Duration::from_millis(1_000 / u64::from(fps));
+    // The sensor starts when the lane asks, and it blocks the frame loop for ~400 ms; writing
+    // during that stall fills the pipe and takes `s_client` down with it `[实测]`.
+    thread::sleep(Duration::from_millis(600));
+    let started = Instant::now();
+    let deadline = started + Duration::from_secs_f64(options.secs.max(2.0));
+    let mut sent = 0usize;
+    let mut bytes = 0usize;
+    let mut next = Instant::now();
+    while Instant::now() < deadline {
+        let frame = remote_frame(sent);
+        bytes += frame.len();
+        // A device-side close arrives as a close frame; a pipe that breaks without one is the
+        // tool's own TLS client leaving, so the verdict must not blame the lane.
+        session.send_binary(&frame).map_err(|error| {
+            format!(
+                "the tool's TLS pipe broke after {sent} frames and {bytes} B ({error}); \
+                 no close frame came from the device, so this is `openssl s_client`, not the lane"
+            )
+        })?;
+        if let Some(out) = &options.out {
+            save_raw(out, sent, &frame[5..])?;
+        }
+        sent += 1;
+        next += period;
+        let until = next.min(deadline);
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            match session.poll(left) {
+                Some((0x08, payload)) => {
+                    return Err(format!(
+                        "the device closed /ws/video after {sent} frames: {}",
+                        close_reason(&payload)
+                    ));
+                }
+                Some((0x09, ping)) => session.pong(&ping)?,
+                Some(_) => {}
+                None => break,
+            }
+        }
+    }
+    // A close that landed after the last send still disqualifies the run.
+    while let Some((opcode, payload)) = session.poll(Duration::ZERO) {
+        if opcode == 0x08 {
+            return Err(format!(
+                "the device closed /ws/video after {sent} frames: {}",
+                close_reason(&payload)
+            ));
+        }
+        if opcode == 0x09 {
+            session.pong(&payload)?;
+        }
+    }
+    let elapsed = started.elapsed().as_secs_f64();
+    let kib = bytes as f64 / 1_024.0;
+    println!(
+        "remote: {sent} frames in {elapsed:.2} s = {:.2} fps, {kib:.0} KiB up, lane still open",
+        sent as f64 / elapsed
+    );
+    Ok(())
+}
+
+/// A moving bar over a colour ramp: a still scene cannot prove that a stale frame is not what
+/// the device is showing.
+fn remote_frame(index: usize) -> Vec<u8> {
+    let mut packet = vec![0u8; 5 + UPLINK_WIDTH * UPLINK_HEIGHT * 2];
+    packet[0] = LANE_VIDEO_IN;
+    packet[1..3].copy_from_slice(&(UPLINK_WIDTH as u16).to_be_bytes());
+    packet[3..5].copy_from_slice(&(UPLINK_HEIGHT as u16).to_be_bytes());
+    let bar = index % UPLINK_WIDTH;
+    for y in 0..UPLINK_HEIGHT {
+        for x in 0..UPLINK_WIDTH {
+            let near = x.abs_diff(bar) < 8;
+            let red = if near {
+                0x1f
+            } else {
+                ((x * 31) / UPLINK_WIDTH) as u16
+            };
+            let green = ((y * 63) / UPLINK_HEIGHT) as u16;
+            let blue = if near { 0x1f } else { 0x08 };
+            let pixel = (red << 11) | (green << 5) | blue;
+            let at = 5 + (y * UPLINK_WIDTH + x) * 2;
+            packet[at..at + 2].copy_from_slice(&pixel.to_be_bytes());
+        }
+    }
+    packet
+}
+
+fn close_reason(payload: &[u8]) -> String {
+    let code = payload
+        .get(..2)
+        .map(|bytes| u16::from_be_bytes([bytes[0], bytes[1]]))
+        .unwrap_or(0);
+    let reason = payload
+        .get(2..)
+        .map(String::from_utf8_lossy)
+        .unwrap_or_default();
+    format!("{code} {reason}")
+}
+
+fn save_raw(directory: &PathBuf, index: usize, pixels: &[u8]) -> Result<(), String> {
+    std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
+    let path = directory.join(format!("remote-{index}.rgb"));
+    std::fs::write(&path, pixels).map_err(|error| format!("{}: {error}", path.display()))
+}
+
 fn save(directory: &PathBuf, index: usize, jpeg: &[u8]) -> Result<(), String> {
     std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
     let path = directory.join(format!("frame-{index}.jpg"));
@@ -734,7 +1110,137 @@ fn save(directory: &PathBuf, index: usize, jpeg: &[u8]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::chroma_over_brightness;
+    use super::{
+        BITRATE_BPS, COMPLEXITY, FILE_BATCH_BYTES, FILE_BATCH_PACKETS, FRAME_MS, FRAME_SAMPLES,
+        LANE_AUDIO_FILE, LANE_VIDEO_IN, MAX_PACKET_BYTES, MIC_HZ, Options, UPLINK_FPS_MAX,
+        UPLINK_HEIGHT, UPLINK_WIDTH, chroma_over_brightness, frame_bytes, new_decoder, new_encoder,
+        pack_file_batch, parse_speaker_ack, remote_frame, tone_pcm, uplink_fps,
+    };
+    use opus_pure::{
+        Application as PureApplication, OpusDecoder as PureDecoder, OpusEncoder as PureEncoder,
+        RateControl,
+    };
+
+    #[test]
+    fn opus1_and_opus_pure_interoperate_both_ways() {
+        let pcm = tone_pcm(FRAME_MS as f64 / 1_000.0);
+        let mut packet = vec![0u8; MAX_PACKET_BYTES];
+        let mut decoded = [0i16; FRAME_SAMPLES];
+
+        let mut encoder = new_encoder(BITRATE_BPS).expect("opus1 encoder");
+        let len = encoder
+            .encode_i16(&pcm, FRAME_SAMPLES, &mut packet)
+            .expect("opus1 encode");
+        let mut pure_decoder = PureDecoder::new(MIC_HZ as i32, 1).expect("opus-pure decoder");
+        let count = pure_decoder
+            .decode_s16(&packet[..len], FRAME_SAMPLES, &mut decoded)
+            .expect("opus-pure decode");
+        assert_eq!(count, FRAME_SAMPLES);
+        assert!(decoded.iter().any(|&sample| sample != 0));
+
+        let mut pure_encoder =
+            PureEncoder::new(MIC_HZ as i32, 1, PureApplication::Voip).expect("opus-pure encoder");
+        pure_encoder.bitrate_bps = BITRATE_BPS as i32;
+        pure_encoder.complexity = i32::from(COMPLEXITY);
+        pure_encoder.rate_control = RateControl::ConstrainedVbr;
+        pure_encoder.use_inband_fec = false;
+        pure_encoder.use_dtx = false;
+        let len = pure_encoder
+            .encode_s16(&pcm, FRAME_SAMPLES, &mut packet)
+            .expect("opus-pure encode");
+        let mut decoder = new_decoder().expect("opus1 decoder");
+        let count = decoder
+            .decode_i16(&packet[..len], FRAME_SAMPLES, &mut decoded)
+            .expect("opus1 decode");
+        assert_eq!(count, FRAME_SAMPLES);
+        assert!(decoded.iter().any(|&sample| sample != 0));
+    }
+
+    fn asking(fps: Option<u32>) -> Options {
+        Options {
+            host: "192.0.2.10".into(),
+            port: 443,
+            key: "TEST".into(),
+            ca: None,
+            secs: 2.0,
+            out: None,
+            page: None,
+            fps,
+        }
+    }
+
+    /// The page's camera never sends faster than `UPLINK_FPS_MAX`, so a higher request would
+    /// only measure the tool's own pipe.
+    #[test]
+    fn the_uplink_pace_is_capped_where_the_page_caps_it() {
+        assert_eq!(uplink_fps(&asking(None)), 2);
+        assert_eq!(uplink_fps(&asking(Some(1))), 1);
+        assert_eq!(uplink_fps(&asking(Some(9))), UPLINK_FPS_MAX);
+    }
+
+    /// A picture is one masked frame in the 16-bit length form, which is what makes the device
+    /// parse a whole RGB565 payload instead of a control-sized message.
+    #[test]
+    fn a_picture_frame_carries_its_length_and_mask() {
+        let payload: Vec<u8> = (0..5 + UPLINK_WIDTH * UPLINK_HEIGHT * 2)
+            .map(|index| (index % 251) as u8)
+            .collect();
+        let frame = frame_bytes(0x02, &payload);
+        assert_eq!(frame[0], 0x82);
+        assert_eq!(frame[1], 0x80 | 126);
+        assert_eq!(
+            usize::from(u16::from_be_bytes(frame[2..4].try_into().unwrap())),
+            payload.len()
+        );
+        let mask = &frame[4..8];
+        for (index, byte) in frame[8..].iter().enumerate() {
+            assert_eq!(*byte ^ mask[index & 3], payload[index]);
+        }
+        assert_eq!(frame.len(), payload.len() + 8);
+    }
+
+    /// The firmware drops a picture whose header and payload disagree, so the tool's own frame
+    /// has to carry the geometry the device expects.
+    #[test]
+    fn the_remote_frame_declares_the_geometry_and_moves() {
+        let first = remote_frame(0);
+        assert_eq!(first.len(), 5 + UPLINK_WIDTH * UPLINK_HEIGHT * 2);
+        assert_eq!(first[0], LANE_VIDEO_IN);
+        let mut header = Vec::new();
+        header.extend_from_slice(&(UPLINK_WIDTH as u16).to_be_bytes());
+        header.extend_from_slice(&(UPLINK_HEIGHT as u16).to_be_bytes());
+        assert_eq!(&first[1..5], &header[..]);
+        assert_ne!(
+            first,
+            remote_frame(16),
+            "the bar has to move between frames"
+        );
+    }
+
+    #[test]
+    fn a_file_batch_carries_fifty_packets_inside_the_seven_kib_cap() {
+        let packets = vec![vec![7u8; 120]; FILE_BATCH_PACKETS];
+        let frame = pack_file_batch(&packets).expect("fits");
+        assert_eq!(frame[0], LANE_AUDIO_FILE);
+        assert_eq!(usize::from(frame[1]), FILE_BATCH_PACKETS);
+        assert!(frame.len() <= FILE_BATCH_BYTES);
+        assert!(pack_file_batch(&packets[..1]).is_ok());
+        assert!(pack_file_batch(&[]).is_err());
+        assert!(pack_file_batch(&vec![vec![0u8; 1_000]; FILE_BATCH_PACKETS]).is_err());
+    }
+
+    #[test]
+    fn the_speaker_answer_parses_all_three_counters() {
+        let counts = parse_speaker_ack(
+            r#"{"t":"ack","id":9001,"samples":32000,"dropped":2,"flushes":3,"ms":4500}"#,
+        )
+        .expect("parses");
+        assert_eq!(counts.samples, 32_000);
+        assert_eq!(counts.dropped, 2);
+        assert_eq!(counts.flushes, 3);
+        assert!(parse_speaker_ack(r#"{"t":"ack","samples":1}"#).is_err());
+        assert!(parse_speaker_ack(r#"{"t":"ack","samples":1,"dropped":0,"flushes":0}"#).is_err());
+    }
 
     /// A grey ramp with one blue band: the hue changes at the band's edge and nowhere else.
     #[test]

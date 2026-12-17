@@ -69,6 +69,22 @@ async fn go_to(bus: &'static IntentBus, page: PageId) {
     panic!("never reached {page:?}");
 }
 
+/// Camera pages paint live frames straight to the surface, not through a page repaint.
+async fn go_to_camera(bus: &'static IntentBus) {
+    send(
+        bus,
+        BusinessIntent::Navigation(NavigationIntent::Go(PageId::Camera.code())),
+    )
+    .await;
+    for _ in 0..200 {
+        if CAMERA_PAINTED.load(Ordering::SeqCst) > 0 {
+            return;
+        }
+        Timer::after(Duration::from_millis(10)).await;
+    }
+    panic!("never reached {:?}", PageId::Camera);
+}
+
 /// Takes everything the coordinator handed the network worker. Nothing consumes these
 /// commands on the host, so this is where a command is read rather than acted on.
 fn take_commands(network: &Network) -> Vec<NetworkCommand> {
@@ -275,7 +291,7 @@ pub(super) async fn scenario(bus: &'static IntentBus, network: &'static Network)
         "a hold on the Speaker page did not go home"
     );
 
-    go_to(bus, PageId::Camera).await;
+    go_to_camera(bus).await;
 
     attempts = 0;
     while CAMERA_PAINTED.load(Ordering::SeqCst) == 0 && attempts < 100 {

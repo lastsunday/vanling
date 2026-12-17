@@ -28,7 +28,8 @@ pub const FIELD_HEALTH: u16 = 1 << 11;
 pub const FIELD_INPUT: u16 = 1 << 12;
 pub const FIELD_MOTION: u16 = 1 << 13;
 pub const FIELD_LEVEL: u16 = 1 << 14;
-pub const FIELD_ALL: u16 = (1 << 15) - 1;
+pub const FIELD_VOLUME: u16 = 1 << 15;
+pub const FIELD_ALL: u16 = u16::MAX;
 
 /// A group's name as the page names it; `None` for a name this build has no group for.
 pub fn field_mask(name: &str) -> Option<u16> {
@@ -48,8 +49,20 @@ pub fn field_mask(name: &str) -> Option<u16> {
         "input" => FIELD_INPUT,
         "motion" => FIELD_MOTION,
         "level" => FIELD_LEVEL,
+        "volume" => FIELD_VOLUME,
         _ => return None,
     })
+}
+
+/// The mask a `sub` message asks for; `None` keeps every group.
+pub fn fields_mask(fields: Option<&str>) -> u16 {
+    match fields {
+        None => FIELD_ALL,
+        Some(text) => text
+            .split([',', ' '])
+            .filter(|name| !name.is_empty())
+            .fold(0, |mask, name| mask | field_mask(name).unwrap_or(0)),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -121,6 +134,8 @@ pub struct WebState {
     pub glow: WebGlow,
     pub audio: u8,
     pub playback: u8,
+    /// Last speaker level accepted from the page, `0..=100`.
+    pub volume: u8,
     pub muted: bool,
     pub dropped: u32,
     pub health: WebHealth,
@@ -190,6 +205,7 @@ impl WebState {
                 PlaybackPhase::Idle => 0,
                 PlaybackPhase::Playing => 1,
             },
+            volume: 0,
             muted: state.playback.muted,
             dropped: state.dropped_intents,
             health: WebHealth {
@@ -259,6 +275,8 @@ impl WebState {
             && (mask & FIELD_AUDIO == 0 || push_number(out, comma, "audio", i64::from(self.audio)))
             && (mask & FIELD_PLAYBACK == 0
                 || push_number(out, comma, "playback", i64::from(self.playback)))
+            && (mask & FIELD_VOLUME == 0
+                || push_number(out, comma, "volume", i64::from(self.volume)))
             && (mask & FIELD_MUTED == 0 || push_bool(out, comma, "muted", self.muted))
             && (mask & FIELD_DROPPED == 0
                 || push_count(out, comma, "dropped", self.dropped as usize))
@@ -306,6 +324,12 @@ impl WebState {
         if mask & FIELD_PLAYBACK != 0
             && self.playback != prev.playback
             && !push_number(out, comma, "playback", i64::from(self.playback))
+        {
+            return false;
+        }
+        if mask & FIELD_VOLUME != 0
+            && self.volume != prev.volume
+            && !push_number(out, comma, "volume", i64::from(self.volume))
         {
             return false;
         }
@@ -606,6 +630,7 @@ mod tests {
         assert!(text.contains("\"input\":{"), "{text}");
         assert!(text.contains("\"motion\":{"), "{text}");
         assert!(text.contains("\"level\":0"), "{text}");
+        assert!(text.contains("\"volume\":0"), "{text}");
         assert_eq!(text.matches("\"mode\":").count(), MAX_LIGHTS, "{text}");
     }
 
@@ -644,6 +669,7 @@ mod tests {
             },
             audio: 2,
             playback: 1,
+            volume: u8::MAX,
             muted: true,
             dropped: u32::MAX,
             health: WebHealth {
@@ -698,5 +724,68 @@ mod tests {
     fn a_document_that_does_not_fit_is_refused_rather_than_truncated() {
         let mut out = [0u8; 8];
         assert!(WebState::default().json(&mut out).is_none());
+    }
+
+    #[test]
+    fn a_subscription_names_fields_and_ignores_unknown_ones() {
+        assert_eq!(fields_mask(None), FIELD_ALL);
+        assert_eq!(fields_mask(Some("page, level")), FIELD_PAGE | FIELD_LEVEL);
+        assert_eq!(fields_mask(Some("volume")), FIELD_VOLUME);
+        assert_eq!(fields_mask(Some("page,bogus")), FIELD_PAGE);
+        assert_eq!(fields_mask(Some("bogus")), 0);
+        assert_eq!(fields_mask(Some("")), 0);
+    }
+
+    #[test]
+    fn a_full_document_carries_every_group_while_a_diff_honours_the_mask() {
+        let previous = WebState::default();
+        let current = WebState {
+            page: 1,
+            level: 42,
+            ..WebState::default()
+        };
+        let mut out = [0u8; STATE_BYTES];
+        let len = current.json(&mut out).expect("the full document fits");
+        let text = core::str::from_utf8(&out[..len]).expect("ascii");
+        assert!(text.contains("\"page\":"), "{text}");
+        assert!(text.contains("\"level\":42"), "{text}");
+        assert!(text.contains("\"health\":"), "{text}");
+
+        let len = current
+            .diff_fields(&previous, &mut out, FIELD_PAGE)
+            .expect("page fits");
+        let text = core::str::from_utf8(&out[..len]).expect("ascii");
+        assert!(text.contains("\"page\":"), "{text}");
+        assert!(!text.contains("\"level\""), "{text}");
+
+        let len = current
+            .diff_fields(&previous, &mut out, FIELD_LEVEL)
+            .expect("level fits");
+        let text = core::str::from_utf8(&out[..len]).expect("ascii");
+        assert!(text.contains("\"level\":42"), "{text}");
+        assert!(!text.contains("\"page\""), "{text}");
+
+        let len = current
+            .diff_fields(&previous, &mut out, FIELD_INPUT)
+            .expect("an untouched group writes an empty object");
+        assert_eq!(&out[..len], b"{}");
+        let same = WebState {
+            level: 42,
+            ..current
+        };
+        let len = same
+            .diff_fields(&current, &mut out, FIELD_LEVEL)
+            .expect("an unchanged value writes an empty object");
+        assert_eq!(&out[..len], b"{}");
+
+        let louder = WebState {
+            volume: 75,
+            ..previous
+        };
+        let len = louder
+            .diff_fields(&previous, &mut out, FIELD_VOLUME)
+            .expect("volume fits");
+        let text = core::str::from_utf8(&out[..len]).expect("ascii");
+        assert_eq!(text, "{\"volume\":75}");
     }
 }

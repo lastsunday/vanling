@@ -10,45 +10,191 @@ export const LANE_AUDIO_OUT = 0x11;
 export const LANE_AUDIO_IN = 0x12;
 export const LANE_VIDEO_OUT = 0x13;
 export const LANE_VIDEO_IN = 0x14;
+/** Browser file batches: `[lane][count][u16 BE len + opus]...`. */
+export const LANE_AUDIO_FILE = 0x15;
 
-/** What the browser camera packs and the firmware expects: 80 x 60, four bits per pixel. */
-export const VIDEO_WIDTH = 80;
-export const VIDEO_HEIGHT = 60;
-export const VIDEO_BYTES = (VIDEO_WIDTH * VIDEO_HEIGHT) / 2;
-/** What the device camera sends: a baseline colour JPEG at half the sensor window. */
-export const CAMERA_WIDTH = 160;
-export const CAMERA_HEIGHT = 120;
+/** What the browser camera packs: 160x120 RGB565. At 38,400 B a frame the S3's measured
+ * ~200 kB/s TLS path carries two a second; 320x240 (153,600 B) saturates it at one. */
+export const VIDEO_WIDTH = 160;
+export const VIDEO_HEIGHT = 120;
+export const VIDEO_BYTES = VIDEO_WIDTH * VIDEO_HEIGHT * 2;
+/** What the device camera sends: a baseline colour JPEG of the panel window. */
+export const CAMERA_WIDTH = 320;
+export const CAMERA_HEIGHT = 240;
+
+/** Packs RGBA pixels into the panel's RGB565, high byte first. */
+export function packRgb565(pixels: Uint8ClampedArray, width: number, height: number): Uint8Array {
+  const packed = new Uint8Array(width * height * 2);
+  for (let index = 0; index < width * height; index += 1) {
+    const at = index * 4;
+    const pixel =
+      ((pixels[at] >> 3) << 11) | ((pixels[at + 1] >> 2) << 5) | (pixels[at + 2] >> 3);
+    packed[index * 2] = pixel >> 8;
+    packed[index * 2 + 1] = pixel & 0xff;
+  }
+  return packed;
+}
+
+/** Packs up to `count` packets into one binary file batch, also capped at 7 KiB. */
+export function packFileBatch(
+  packets: Uint8Array[],
+  from: number,
+  count: number,
+): Uint8Array {
+  const limit = Math.max(0, Math.min(count, packets.length - from, FILE_BATCH_PACKETS));
+  let used = 0;
+  let length = 2;
+  while (used < limit) {
+    const packet = packets[from + used];
+    const next = length + 2 + packet.length;
+    if (next > FILE_BATCH_BYTES) {
+      break;
+    }
+    length = next;
+    used += 1;
+  }
+  const frame = new Uint8Array(length);
+  frame[0] = LANE_AUDIO_FILE;
+  frame[1] = used;
+  let at = 2;
+  for (let index = 0; index < used; index += 1) {
+    const packet = packets[from + index];
+    frame[at] = packet.length >> 8;
+    frame[at + 1] = packet.length & 0xff;
+    frame.set(packet, at + 2);
+    at += 2 + packet.length;
+  }
+  return frame;
+}
 
 /** The wire rate; both ends capture and play at 16 kHz. */
 const AUDIO_RATE = 16_000;
-/** 50 ms of μ-law: the file's frame size, and the speaker lane's drain granularity. */
-const AUDIO_CHUNK = 800;
+/** Opus frames are 20 ms: 320 samples at 16 kHz. */
+const OPUS_FRAME_SAMPLES = 320;
+export const OPUS_FRAME_MS = 20;
+export const OPUS_BITRATE = 24_000;
+export const FILE_OPUS_BITRATE = 48_000;
+/** A file is prefilled two seconds ahead (the device ring's full depth) and topped up in 200 ms batches. */
+export const FILE_PREFILL_PACKETS = 100;
+export const FILE_BATCH_PACKETS = 50;
+/** The whole binary frame stays under 7 KiB, inside the firmware's 8 KiB control RX. */
+export const FILE_BATCH_BYTES = 7 * 1_024;
+const FILE_PUMP_MS = 200;
+/** The playback context's rate: the decoder outputs at it directly, with no upsampler. */
+const OUTPUT_RATE = 48_000;
+/** 200 ms of decoded 48 kHz audio: enough to ride the link's measured 24–738 ms RTT jitter
+ * without starting on a ring that is already empty. */
+export const PLAYBACK_PRIME_SAMPLES = Math.round(OUTPUT_RATE * 0.2);
+/** Two pictures a second is what the device sustains on its TLS read path. */
+const UPLINK_FPS_MAX = 2;
 
-const ULAW_BIAS = 0x84;
-const ULAW_CLIP = 32_635;
-
-export function encodeUlaw(sample: number): number {
-  let value = sample;
-  const sign = value < 0 ? 0x80 : 0;
-  if (value < 0) {
-    value = -value;
-  }
-  value = Math.min(value, ULAW_CLIP) + ULAW_BIAS;
-  let exponent = 7;
-  for (let mask = 0x4000; mask > 0x80; mask >>= 1) {
-    if (value & mask) {
-      break;
-    }
-    exponent -= 1;
-  }
-  const mantissa = (value >> (exponent + 3)) & 0x0f;
-  return ~(sign | (exponent << 4) | mantissa) & 0xff;
+interface EncodedAudioChunkLike {
+  readonly byteLength: number;
+  copyTo(destination: Uint8Array): void;
 }
 
-export function decodeUlaw(byte: number): number {
-  const value = ~byte & 0xff;
-  const magnitude = (((value & 0x0f) << 3) + ULAW_BIAS) << ((value & 0x70) >> 4);
-  return value & 0x80 ? ULAW_BIAS - magnitude : magnitude - ULAW_BIAS;
+interface AudioDataLike {
+  readonly format: string;
+  readonly numberOfFrames: number;
+  readonly numberOfChannels: number;
+  copyTo(destination: ArrayBufferView, options?: Record<string, unknown>): void;
+  close(): void;
+}
+
+interface AudioEncoderLike {
+  configure(config: Record<string, unknown>): void;
+  encode(data: AudioDataLike): void;
+  flush(): Promise<void>;
+  close(): void;
+}
+
+interface AudioDecoderLike {
+  configure(config: Record<string, unknown>): void;
+  decode(chunk: EncodedAudioChunkLike): void;
+  close(): void;
+}
+
+interface AudioDataInitLike {
+  format: string;
+  sampleRate: number;
+  numberOfFrames: number;
+  numberOfChannels: number;
+  timestamp: number;
+  data: ArrayBufferView;
+}
+
+interface EncodedAudioChunkInitLike {
+  type: 'key' | 'delta';
+  timestamp: number;
+  duration?: number;
+  data: ArrayBufferView;
+}
+
+interface WebCodecs {
+  AudioEncoder?: {
+    new (init: {
+      output: (chunk: EncodedAudioChunkLike) => void;
+      error: (error: unknown) => void;
+    }): AudioEncoderLike;
+    isConfigSupported?: (config: Record<string, unknown>) => Promise<{ supported: boolean }>;
+  };
+  AudioDecoder?: {
+    new (init: {
+      output: (data: AudioDataLike) => void;
+      error: (error: unknown) => void;
+    }): AudioDecoderLike;
+    isConfigSupported?: (config: Record<string, unknown>) => Promise<{ supported: boolean }>;
+  };
+  AudioData?: new (init: AudioDataInitLike) => AudioDataLike;
+  EncodedAudioChunk?: new (init: EncodedAudioChunkInitLike) => EncodedAudioChunkLike;
+}
+
+const AUDIO_ENCODER_CONFIG: Record<string, unknown> = {
+  codec: 'opus',
+  sampleRate: AUDIO_RATE,
+  numberOfChannels: 1,
+  bitrate: OPUS_BITRATE,
+};
+
+const FILE_ENCODER_CONFIG: Record<string, unknown> = {
+  ...AUDIO_ENCODER_CONFIG,
+  bitrate: FILE_OPUS_BITRATE,
+};
+
+const AUDIO_DECODER_CONFIG: Record<string, unknown> = {
+  codec: 'opus',
+  sampleRate: OUTPUT_RATE,
+  numberOfChannels: 1,
+};
+
+/** WebCodecs is the codec, not a dependency: a browser without it says so instead of sending
+ * μ-law that no longer has a receiver. */
+function webCodecs(): Required<WebCodecs> {
+  const codecs = globalThis as unknown as WebCodecs;
+  if (
+    !codecs.AudioEncoder ||
+    !codecs.AudioDecoder ||
+    !codecs.AudioData ||
+    !codecs.EncodedAudioChunk
+  ) {
+    throw new Error(
+      'this browser has no WebCodecs audio (AudioEncoder/AudioDecoder); use Chrome or Edge over HTTPS',
+    );
+  }
+  return codecs as Required<WebCodecs>;
+}
+
+async function ensureEncoderSupported(
+  Encoder: NonNullable<WebCodecs['AudioEncoder']>,
+  config: Record<string, unknown>,
+) {
+  if (!Encoder.isConfigSupported) {
+    return;
+  }
+  const support = await Encoder.isConfigSupported(config);
+  if (!support.supported) {
+    throw new Error('this browser cannot encode Opus audio');
+  }
 }
 
 /** A fixed ring of mono floats; a slow consumer drops the oldest samples, never the newest. */
@@ -85,6 +231,26 @@ class Ring {
     this.count -= 1;
     return value;
   }
+}
+
+/** Formats milliseconds as `m:ss`, or `h:mm:ss` from an hour up. */
+export function formatClock(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1_000));
+  const hours = Math.floor(total / 3_600);
+  const minutes = Math.floor((total % 3_600) / 60);
+  const seconds = String(total % 60).padStart(2, '0');
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}`
+    : `${minutes}:${seconds}`;
+}
+
+/** Whether the playout ring holds enough to start; a run that went dry re-primes instead of
+ * clicking through the gap sample by sample. */
+export function playoutReady(filled: number, primed: boolean): boolean {
+  if (filled === 0) {
+    return false;
+  }
+  return primed || filled >= PLAYBACK_PRIME_SAMPLES;
 }
 
 /** A resampler's fractional position and last source sample, carried across callbacks. */
@@ -127,59 +293,30 @@ export function downsampleChunk(
   return out.subarray(0, count);
 }
 
-/** The speaker's fractional position, carried across callbacks like [`ChunkState`]. */
-export interface PlaybackState {
-  previous: number;
-  next: number | null;
-  phase: number;
-}
-
-/**
- * Plays the wire's 16 kHz lane into an output buffer at whatever rate the context runs,
- * interpolating between samples. A gap holds the last sample instead of falling to zero,
- * which is a step discontinuity — the click a slow device or a jittery link would otherwise
- * inject into every word.
- */
-export function upsampleChunk(
-  out: Float32Array,
-  rate: number,
-  state: PlaybackState,
-  read: () => number | undefined,
-) {
-  const step = AUDIO_RATE / rate;
-  for (let index = 0; index < out.length; index += 1) {
-    if (state.phase >= 1) {
-      state.previous = state.next ?? state.previous;
-      state.next = null;
-      state.phase -= 1;
-    }
-    if (state.next === null) {
-      state.next = read() ?? state.previous;
-    }
-    out[index] = state.previous + (state.next - state.previous) * state.phase;
-    state.phase += step;
-  }
-}
-
 export interface MediaHandlers {
+  /** A frame for `/ws`: the browser's voice rides the control lane. */
   sendBinary: (frame: Uint8Array) => boolean;
+  /** A frame for `/ws/video`: the browser's picture has its own connection. */
+  sendVideo: (frame: Uint8Array) => boolean;
   /** One device JPEG and its declared size; the page paints it whenever it arrives. */
   onDeviceFrame: (jpeg: Uint8Array, width: number, height: number) => void;
   /** Whether the socket is up; toggles disable themselves while it is not. */
   connected: boolean;
   /** A file the page started streaming has reached its last frame. */
   onFileEnded?: () => void;
-  /** How much of the file has gone out; the page draws it as a progress bar. */
+  /** How much of the file has played; the page draws it as a progress bar. */
   onFileProgress?: (status: FileStatus) => void;
   /** Tells the device to drop what it already holds — a pause, a seek, a stop. */
-  flushSpeaker?: () => void;
+  flushSpeaker?: () => boolean;
+  /** A codec error the caller can show next to the other media errors. */
+  onError?: (message: string) => void;
 }
 
 /** What the page needs to draw the file's progress bar and its transport buttons. */
 export interface FileStatus {
-  /** μ-law bytes handed to the device so far. */
+  /** Where playback is estimated to have reached, in packets. */
   sent: number;
-  /** The whole file, as bytes at the wire rate. */
+  /** The whole file, as packets at the wire rate. */
   total: number;
   playing: boolean;
 }
@@ -192,14 +329,78 @@ export interface MediaOptions {
   volume: number;
 }
 
+/** Encodes one mono float buffer into 20 ms Opus packets, padding the tail to a whole frame. */
+async function encodeOpus(
+  samples: Float32Array,
+  config: Record<string, unknown>,
+): Promise<Uint8Array[]> {
+  const codecs = webCodecs();
+  await ensureEncoderSupported(codecs.AudioEncoder, config);
+  const packets: Uint8Array[] = [];
+  let failure: unknown = null;
+  const encoder = new codecs.AudioEncoder({
+    output: (chunk) => {
+      const packet = new Uint8Array(chunk.byteLength);
+      chunk.copyTo(packet);
+      packets.push(packet);
+    },
+    error: (error) => {
+      failure = error;
+    },
+  });
+  try {
+    encoder.configure(config);
+    const frames = Math.max(1, Math.ceil(samples.length / OPUS_FRAME_SAMPLES));
+    for (let frame = 0; frame < frames; frame += 1) {
+      const block = new Float32Array(OPUS_FRAME_SAMPLES);
+      const at = frame * OPUS_FRAME_SAMPLES;
+      const take = Math.min(OPUS_FRAME_SAMPLES, samples.length - at);
+      if (take > 0) {
+        block.set(samples.subarray(at, at + take));
+      }
+      const audio = new codecs.AudioData({
+        format: 'f32-planar',
+        sampleRate: AUDIO_RATE,
+        numberOfFrames: OPUS_FRAME_SAMPLES,
+        numberOfChannels: 1,
+        timestamp: frame * OPUS_FRAME_MS * 1_000,
+        data: block,
+      });
+      try {
+        encoder.encode(audio);
+      } finally {
+        audio.close();
+      }
+    }
+    await encoder.flush();
+    if (failure) {
+      throw failure;
+    }
+    return packets;
+  } finally {
+    try {
+      encoder.close();
+    } catch {
+      // already closed after an encoder error
+    }
+  }
+}
+
 export class MediaSession {
   private context: AudioContext | null = null;
-  private ring = new Ring(AUDIO_RATE * 2);
+  private ring = new Ring(OUTPUT_RATE * 2);
   private output: ScriptProcessorNode | null = null;
   private playbackGain: GainNode | null = null;
   private playbackLevel = 1;
-  private play: PlaybackState = { previous: 0, next: null, phase: 0 };
+  private playbackLast = 0;
+  private primed = false;
+  private wantedPlayback = false;
+  private decoder: AudioDecoderLike | null = null;
+  private decoderAt = 0;
   private micState: ChunkState = { previous: 0, phase: 0 };
+  private micPending = new Float32Array(0);
+  private micFrame = 0;
+  private micEncoder: AudioEncoderLike | null = null;
   private micStream: MediaStream | null = null;
   private micNode: ScriptProcessorNode | null = null;
   private cameraStream: MediaStream | null = null;
@@ -207,8 +408,10 @@ export class MediaSession {
   private cameraCanvas: HTMLCanvasElement | null = null;
   private cameraTimer: number | undefined;
   private fileTimer: number | undefined;
-  private fileBuffer: Uint8Array | null = null;
+  private filePackets: Uint8Array[] | null = null;
   private fileAt = 0;
+  private fileOrigin = 0;
+  private fileStartedAt: number | null = null;
 
   /** Replaced every render so the session always calls the current closures. */
   handlers: MediaHandlers;
@@ -217,9 +420,14 @@ export class MediaSession {
     this.handlers = handlers;
   }
 
+  private fail(error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    this.handlers.onError?.(message);
+  }
+
   private async context_(): Promise<AudioContext> {
     if (!this.context) {
-      this.context = new AudioContext({ sampleRate: 48_000 });
+      this.context = new AudioContext({ sampleRate: OUTPUT_RATE });
     }
     if (this.context.state === 'suspended') {
       await this.context.resume();
@@ -228,11 +436,26 @@ export class MediaSession {
   }
 
   startPlayback() {
-    if (this.output) {
+    if (this.output || this.wantedPlayback) {
       return;
     }
+    const codecs = webCodecs();
+    const decoder = new codecs.AudioDecoder({
+      output: (data) => this.onDecoded(data),
+      error: (error) => this.fail(error),
+    });
+    try {
+      decoder.configure(AUDIO_DECODER_CONFIG);
+    } catch (error) {
+      decoder.close();
+      throw error;
+    }
+    this.decoder = decoder;
+    this.decoderAt = 0;
+    this.primed = false;
+    this.wantedPlayback = true;
     void this.context_().then((context) => {
-      if (this.output) {
+      if (!this.wantedPlayback || this.output) {
         return;
       }
       // One silent source keeps the processor scheduled; its own output stays that silence.
@@ -244,7 +467,7 @@ export class MediaSession {
       gain.gain.value = this.playbackLevel;
       output.onaudioprocess = (event) => {
         const out = event.outputBuffer.getChannelData(0);
-        this.pull(out, context.sampleRate);
+        this.pull(out);
       };
       silent.connect(mute).connect(output);
       output.connect(gain).connect(context.destination);
@@ -265,16 +488,49 @@ export class MediaSession {
 
   /** Stops playing the device microphone; the context and the lane's controller stay. */
   stopPlayback() {
+    this.wantedPlayback = false;
     this.output?.disconnect();
     this.output = null;
     this.playbackGain = null;
-    this.ring = new Ring(AUDIO_RATE * 2);
-    this.play = { previous: 0, next: null, phase: 0 };
+    try {
+      this.decoder?.close();
+    } catch {
+      // already closed by a decoder error
+    }
+    this.decoder = null;
+    this.decoderAt = 0;
+    this.ring = new Ring(OUTPUT_RATE * 2);
+    this.playbackLast = 0;
+    this.primed = false;
   }
 
-  /** Plays the wire's 16 kHz lane at whatever rate this context actually runs. */
-  private pull(out: Float32Array, rate: number) {
-    upsampleChunk(out, rate, this.play, () => this.ring.shift() ?? undefined);
+  /** Plays the decoder's 48 kHz PCM directly; a gap holds the last sample instead of clicking. */
+  private pull(out: Float32Array) {
+    if (!playoutReady(this.ring.filled, this.primed)) {
+      this.primed = false;
+      out.fill(this.playbackLast);
+      return;
+    }
+    this.primed = true;
+    for (let index = 0; index < out.length; index += 1) {
+      const sample = this.ring.shift();
+      if (sample !== null) {
+        this.playbackLast = sample;
+      }
+      out[index] = this.playbackLast;
+    }
+  }
+
+  private onDecoded(data: AudioDataLike) {
+    try {
+      const samples = new Float32Array(data.numberOfFrames);
+      data.copyTo(samples, { planeIndex: 0, format: 'f32-planar' });
+      this.ring.push(samples);
+    } catch (error) {
+      this.fail(error);
+    } finally {
+      data.close();
+    }
   }
 
   handleBinary(bytes: Uint8Array) {
@@ -283,11 +539,22 @@ export class MediaSession {
     }
     switch (bytes[0]) {
       case LANE_AUDIO_OUT: {
-        const samples = new Float32Array(bytes.length - 1);
-        for (let index = 1; index < bytes.length; index += 1) {
-          samples[index - 1] = decodeUlaw(bytes[index]) / 32_768;
+        if (bytes.length <= 1 || !this.decoder) {
+          return;
         }
-        this.ring.push(samples);
+        try {
+          const codecs = webCodecs();
+          const chunk = new codecs.EncodedAudioChunk({
+            type: 'key',
+            timestamp: this.decoderAt,
+            duration: OPUS_FRAME_MS * 1_000,
+            data: bytes.subarray(1),
+          });
+          this.decoderAt += OPUS_FRAME_MS * 1_000;
+          this.decoder.decode(chunk);
+        } catch (error) {
+          this.fail(error);
+        }
         break;
       }
       case LANE_VIDEO_OUT: {
@@ -307,6 +574,8 @@ export class MediaSession {
     if (this.micStream) {
       return;
     }
+    const codecs = webCodecs();
+    await ensureEncoderSupported(codecs.AudioEncoder, AUDIO_ENCODER_CONFIG);
     const stream = await navigator.mediaDevices.getUserMedia({
       // AGC pumped quiet rooms up and clipped loud speech into a crack; the wire keeps the
       // microphone's own level and a fixed headroom instead.
@@ -320,19 +589,69 @@ export class MediaSession {
     antiAlias.type = 'lowpass';
     antiAlias.frequency.value = 7_000;
     antiAlias.Q.value = 0.707;
+    const encoder = new codecs.AudioEncoder({
+      output: (chunk) => {
+        if (this.micEncoder !== encoder) {
+          return;
+        }
+        const packet = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(packet);
+        const frame = new Uint8Array(packet.length + 1);
+        frame[0] = LANE_AUDIO_IN;
+        frame.set(packet, 1);
+        this.handlers.sendBinary(frame);
+      },
+      error: (error) => this.fail(error),
+    });
+    try {
+      encoder.configure(AUDIO_ENCODER_CONFIG);
+    } catch (error) {
+      try {
+        encoder.close();
+      } catch {
+        // configure failed before the encoder opened
+      }
+      throw error;
+    }
+    this.micEncoder = encoder;
+    this.micPending = new Float32Array(0);
+    this.micFrame = 0;
+    this.micState = { previous: 0, phase: 0 };
     const node = context.createScriptProcessor(2_048, 1, 1);
     node.onaudioprocess = (event) => {
+      if (this.micEncoder !== encoder) {
+        return;
+      }
       const input = event.inputBuffer.getChannelData(0);
       const frame = downsampleChunk(input, context.sampleRate, this.micState);
       if (frame.length === 0) {
         return;
       }
-      const packet = new Uint8Array(frame.length + 1);
-      packet[0] = LANE_AUDIO_IN;
-      for (let index = 0; index < frame.length; index += 1) {
-        packet[index + 1] = encodeUlaw(Math.max(-1, Math.min(1, frame[index])) * 32_767);
+      const combined = new Float32Array(this.micPending.length + frame.length);
+      combined.set(this.micPending);
+      combined.set(frame, this.micPending.length);
+      let offset = 0;
+      while (combined.length - offset >= OPUS_FRAME_SAMPLES) {
+        const block = combined.slice(offset, offset + OPUS_FRAME_SAMPLES);
+        const audio = new codecs.AudioData({
+          format: 'f32-planar',
+          sampleRate: AUDIO_RATE,
+          numberOfFrames: OPUS_FRAME_SAMPLES,
+          numberOfChannels: 1,
+          timestamp: this.micFrame * OPUS_FRAME_MS * 1_000,
+          data: block,
+        });
+        this.micFrame += 1;
+        try {
+          encoder.encode(audio);
+        } catch (error) {
+          this.fail(error);
+        } finally {
+          audio.close();
+        }
+        offset += OPUS_FRAME_SAMPLES;
       }
-      this.handlers.sendBinary(packet);
+      this.micPending = combined.slice(offset);
     };
     // The processor only runs while it is part of the graph; its output is unused.
     source.connect(antiAlias).connect(node).connect(context.destination);
@@ -345,6 +664,14 @@ export class MediaSession {
     this.micNode = null;
     this.micStream?.getTracks().forEach((track) => track.stop());
     this.micStream = null;
+    try {
+      this.micEncoder?.close();
+    } catch {
+      // already closed by an encoder error
+    }
+    this.micEncoder = null;
+    this.micPending = new Float32Array(0);
+    this.micFrame = 0;
     this.micState = { previous: 0, phase: 0 };
   }
 
@@ -362,38 +689,75 @@ export class MediaSession {
     source.start();
     const rendered = await offline.startRendering();
     const samples = rendered.getChannelData(0);
-    const encoded = new Uint8Array(samples.length);
-    for (let index = 0; index < samples.length; index += 1) {
-      encoded[index] = encodeUlaw(Math.round(samples[index] * 32_767));
-    }
-    this.loadFile(encoded);
+    const packets = await encodeOpus(samples, FILE_ENCODER_CONFIG);
+    this.loadFile(packets);
   }
 
-  /** Hands an encoded wire buffer to the transport; [`playFile`] is the decoding half. */
-  loadFile(encoded: Uint8Array) {
+  /** Hands an encoded packet list to the transport; [`playFile`] is the decoding half. */
+  loadFile(packets: Uint8Array[]) {
     this.stopFile();
-    this.fileBuffer = encoded;
+    this.filePackets = packets;
     this.fileAt = 0;
     this.startFileTimer();
   }
 
   /** The progress bar's numbers, or `null` before a file is loaded. */
   get fileStatus(): FileStatus | null {
-    const buffer = this.fileBuffer;
-    if (!buffer) {
+    const packets = this.filePackets;
+    if (!packets) {
       return null;
     }
     return {
-      sent: this.fileAt,
-      total: buffer.length,
+      sent: this.fileStartedAt === null ? this.fileAt : this.filePlayed(),
+      total: packets.length,
       playing: this.fileTimer !== undefined,
     };
   }
 
+  private filePlayed(now = Date.now()): number {
+    if (this.fileStartedAt === null || !this.filePackets) {
+      return this.fileAt;
+    }
+    const heard = Math.floor(Math.max(0, now - this.fileStartedAt) / OPUS_FRAME_MS);
+    return Math.min(this.filePackets.length, this.fileOrigin + heard);
+  }
+
   private startFileTimer() {
-    // Real time: one 50 ms frame every 50 ms, so the lane holds a call-sized backlog.
-    this.fileTimer = window.setInterval(() => this.pumpFile(), 50);
+    const packets = this.filePackets;
+    if (!packets) {
+      return;
+    }
+    if (this.fileAt >= packets.length) {
+      this.finishFile();
+      return;
+    }
+    this.fileOrigin = this.fileAt;
+    this.fileStartedAt = Date.now();
+    this.fileTimer = window.setInterval(() => this.pumpFile(), FILE_PUMP_MS);
+    this.sendFile(this.fileOrigin + FILE_PREFILL_PACKETS);
     this.reportFile();
+  }
+
+  private flushDevice(): boolean {
+    return this.handlers.flushSpeaker ? this.handlers.flushSpeaker() : true;
+  }
+
+  private sendFile(upTo: number): boolean {
+    const packets = this.filePackets;
+    if (!packets) {
+      return false;
+    }
+    const target = Math.min(packets.length, upTo);
+    while (this.fileAt < target) {
+      const wanted = Math.min(FILE_BATCH_PACKETS, target - this.fileAt);
+      const frame = packFileBatch(packets, this.fileAt, wanted);
+      const count = frame[1];
+      if (count === 0 || !this.handlers.sendBinary(frame)) {
+        return false;
+      }
+      this.fileAt += count;
+    }
+    return true;
   }
 
   private reportFile() {
@@ -408,49 +772,90 @@ export class MediaSession {
     if (this.fileTimer === undefined) {
       return;
     }
+    const position = this.filePlayed();
     window.clearInterval(this.fileTimer);
     this.fileTimer = undefined;
-    this.handlers.flushSpeaker?.();
+    this.fileAt = position;
+    this.fileOrigin = position;
+    this.fileStartedAt = null;
+    // A failed flush means the socket is gone; the transport still pauses locally.
+    this.flushDevice();
     this.reportFile();
   }
 
   resumeFile() {
-    if (!this.fileBuffer || this.fileTimer !== undefined) {
+    if (!this.filePackets || this.fileTimer !== undefined) {
       return;
     }
-    if (this.fileAt >= this.fileBuffer.length) {
+    if (this.fileAt >= this.filePackets.length) {
       this.fileAt = 0;
     }
-    this.handlers.flushSpeaker?.();
+    if (!this.flushDevice()) {
+      this.reportFile();
+      return;
+    }
     this.startFileTimer();
   }
 
   /** Moves the file to `ratio` of its length; a paused file stays paused there. */
   seekFile(ratio: number) {
-    const buffer = this.fileBuffer;
-    if (!buffer) {
+    const packets = this.filePackets;
+    if (!packets) {
       return;
     }
-    const at = Math.round(Math.max(0, Math.min(1, ratio)) * buffer.length);
-    this.fileAt = Math.min(at, buffer.length);
-    this.handlers.flushSpeaker?.();
+    const wasPlaying = this.fileTimer !== undefined;
+    if (wasPlaying) {
+      window.clearInterval(this.fileTimer);
+      this.fileTimer = undefined;
+    }
+    this.fileAt = Math.min(
+      Math.round(Math.max(0, Math.min(1, ratio)) * packets.length),
+      packets.length,
+    );
+    this.fileOrigin = this.fileAt;
+    this.fileStartedAt = null;
+    const flushed = this.flushDevice();
+    if (wasPlaying && flushed) {
+      this.startFileTimer();
+      return;
+    }
     this.reportFile();
   }
 
   private pumpFile() {
-    const buffer = this.fileBuffer;
-    if (!buffer || this.fileAt >= buffer.length) {
-      this.stopFile();
-      this.handlers.onFileEnded?.();
+    const packets = this.filePackets;
+    if (!packets || this.fileStartedAt === null) {
       return;
     }
-    const end = Math.min(this.fileAt + AUDIO_CHUNK, buffer.length);
-    const packet = new Uint8Array(end - this.fileAt + 1);
-    packet[0] = LANE_AUDIO_IN;
-    packet.set(buffer.subarray(this.fileAt, end), 1);
-    this.fileAt = end;
-    this.handlers.sendBinary(packet);
+    const now = Date.now();
+    const elapsed = Math.max(0, now - this.fileStartedAt);
+    const played = this.fileOrigin + Math.floor(elapsed / OPUS_FRAME_MS);
+    if (played >= packets.length) {
+      this.finishFile();
+      return;
+    }
+    if (played - this.fileAt > FILE_PREFILL_PACKETS) {
+      if (!this.flushDevice()) {
+        this.reportFile();
+        return;
+      }
+      this.fileOrigin = played;
+      this.fileStartedAt = now;
+      this.fileAt = played;
+    }
+    // Within the prefill window of playback, sending to played + prefill is a bounded catch-up.
+    this.sendFile(played + FILE_PREFILL_PACKETS);
     this.reportFile();
+  }
+
+  private finishFile() {
+    window.clearInterval(this.fileTimer);
+    this.fileTimer = undefined;
+    this.fileAt = 0;
+    this.fileOrigin = 0;
+    this.fileStartedAt = null;
+    this.reportFile();
+    this.handlers.onFileEnded?.();
   }
 
   /** Stops and rewinds; the file stays loaded so the page can play it again. */
@@ -458,8 +863,10 @@ export class MediaSession {
     window.clearInterval(this.fileTimer);
     this.fileTimer = undefined;
     this.fileAt = 0;
-    if (this.fileBuffer) {
-      this.handlers.flushSpeaker?.();
+    this.fileOrigin = 0;
+    this.fileStartedAt = null;
+    if (this.filePackets) {
+      this.flushDevice();
     }
     this.reportFile();
   }
@@ -492,8 +899,8 @@ export class MediaSession {
 
   startCameraFrames(fps: number) {
     this.stopCameraFrames();
-    const period = Math.round(1_000 / Math.max(1, Math.min(10, fps)));
-    this.cameraTimer = window.setInterval(() => this.pumpCamera(), period);
+    const pace = Math.max(1, Math.min(UPLINK_FPS_MAX, fps));
+    this.cameraTimer = window.setInterval(() => this.pumpCamera(), Math.round(1_000 / pace));
   }
 
   stopCameraFrames() {
@@ -513,19 +920,14 @@ export class MediaSession {
     }
     context.drawImage(video, 0, 0, VIDEO_WIDTH, VIDEO_HEIGHT);
     const pixels = context.getImageData(0, 0, VIDEO_WIDTH, VIDEO_HEIGHT).data;
-    const packed = new Uint8Array(VIDEO_BYTES);
-    for (let index = 0; index < VIDEO_WIDTH * VIDEO_HEIGHT; index += 1) {
-      const at = index * 4;
-      const luma = (pixels[at] * 77 + pixels[at + 1] * 150 + pixels[at + 2] * 29) >> 8;
-      const nibble = (luma >> 4) & 0x0f;
-      packed[index >> 1] |= index % 2 === 0 ? nibble << 4 : nibble;
-    }
-    const packet = new Uint8Array(3 + VIDEO_BYTES);
+    const packet = new Uint8Array(5 + VIDEO_BYTES);
     packet[0] = LANE_VIDEO_IN;
-    packet[1] = VIDEO_WIDTH;
-    packet[2] = VIDEO_HEIGHT;
-    packet.set(packed, 3);
-    this.handlers.sendBinary(packet);
+    packet[1] = VIDEO_WIDTH >> 8;
+    packet[2] = VIDEO_WIDTH & 0xff;
+    packet[3] = VIDEO_HEIGHT >> 8;
+    packet[4] = VIDEO_HEIGHT & 0xff;
+    packet.set(packRgb565(pixels, VIDEO_WIDTH, VIDEO_HEIGHT), 5);
+    this.handlers.sendVideo(packet);
   }
 
   stopCamera() {

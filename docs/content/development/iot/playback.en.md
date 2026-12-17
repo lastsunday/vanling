@@ -3,8 +3,8 @@ title = "Playback Semantics"
 weight = 70
 sort_by = "weight"
 [extra]
-source_file_hash = "994bbfcf8aab149bdcc3d09c2c85235463bea0fb"
-translated_at = "2026-12-15T06:09:59Z"
+source_file_hash = "92675989f00c527aebf6cb782564ed13faa12460"
+translated_at = "2026-12-17T10:38:10Z"
 +++
 
 # Playback Semantics
@@ -19,7 +19,7 @@ The capture side is in [Audio Metering Semantics](@/development/iot/audio.en.md)
 
 A sound is a one-shot: one tap plays one sound, it reports completion when it runs out, and there is no "pause" or "progress" in between.
 
-There is one exception, and it is not on the panel: when the browser plays a local file, progress, pause, resume, stop and seeking are all computed in the browser — the file is cut into 50 ms frames on the `0x12` lane, while the device still only knows "a byte stream plus one clear signal". The device therefore still has no progress state; pause and stop mean "stop sending", plus a `{"t":"speaker"}` that drains what the speaker lane already holds (see the [playback implementation record](@/records/iot/playback.md)).
+There is one exception, and it is not on the panel: when the browser plays a local file, progress, pause, resume, stop and seeking are all computed in the browser — the file is encoded into 20 ms 48 kbit/s Opus packets on the `0x15` batch lane (live voice stays at 24 kbit/s on `0x12`), while the device still only knows "a run of packets plus one clear signal" per session. The device therefore still has no progress state; pause and stop mean "stop sending", plus a `{"t":"speaker"}` that flushes only the sender session's file channel (see the [playback implementation record](@/records/iot/playback.md)).
 
 So the `Speaker` driver is three steps rather than one — `play()` starts it, `feed()` moves it along, and the driver says it is `done()`.
 
@@ -43,7 +43,16 @@ The phase leaves `Playing` only when the driver itself says so. Letting the page
 
 A trigger that lands on `Playing` only increments `dropped`; it does not interrupt the current sound.
 
-The browser voice from the WebSocket does not go through the page phase: it holds the speaker directly as a `Live` source. A page cue now goes into the `CUE` slot and `Mix` adds it sample by sample with saturation on top of the voice already playing, so a cue no longer cuts a call; `Finished` is reported only once both sources have run out.
+The browser voice from the WebSocket does not go through the page phase: it enters its own session's mixer channel. A page cue enters a one-shot source slot, and the master mixer adds it sample by sample with saturation on top of every playing stream; a cue and any stream finish independently without cutting each other, and `Finished` is reported only once every source and channel has ended.
+
+## Master mixer and channels
+
+The master mixer lives in `crates/core/src/drivers/mixer.rs` and knows audio concepts only: 8 stream channels (`MAX_STREAMS`, each fed 16 kHz mono i16 through a `MixHandle`, independently flushable, with a Q16 gain), 4 one-shot source slots (`MAX_SOURCES`, page cues and probes), and one 48 kHz mono output. It knows no WebSocket, session, file or cue roles; the app layer binds those.
+
+- Each stream interpolates one input sample to three output samples with integers (16 kHz → 48 kHz); every channel has its own `Gain` for 10 ms (`RAMP_SAMPLES = 480`) linear fades. Channels and source slots sum in saturating i32, then clamp to ±23,000 (`DEFAULT_PEAK`) for the power amp's headroom.
+- A control WebSocket session opens two channels from the pool when it authenticates: `0x12` goes to live and `0x15` to file. Each session owns its packet lanes, Opus decoders and PCM channels; when input stops a channel holds the last sample (a step to zero is an audible click), and after three seconds (`SILENCE_RELEASE_SAMPLES = 48_000` input intervals) without data it fades out over the ramp and releases; packets arriving during the fade restore it. Closing a connection closes its channels, fading first before reuse.
+- Decoding checks PCM-ring room first and leaves a packet queued until the whole frame (320 samples) fits; each coordinator tick decodes a bounded budget (`AUDIO_BURST_FRAMES = 10` packets), rotating across sessions and alternating each session's live and file lanes so no lane starves another. A full PCM ring makes `MixHandle::push` refuse and count instead of silently overwriting old samples; a full packet lane rejects the whole batch and counts it. Flush fades the old position to zero over the ramp before fading in the new one. The `speaker` query returns `dropped` (lane/batch refusals plus mixer refusals) and `flushes` beside `samples`.
+- Packet lanes and decoders are zero-filled onto the heap when the first packet arrives on that lane, and a PCM ring is zero-filled onto the heap when its channel opens at authentication; a board with no speaker (C6) opens no channels and allocates none of it. Mixing runs only in the feed interrupt, with integer arithmetic only, no allocation, no logging and no long lock (the `Cp0Disabled` constraint).
 
 Interrupting leaves a step between two stretches of audio — that is a click, and a click is much harder to explain than "that tap went unheard". The drop has to be visible, so it gets a readout of its own (`DRP`) instead of being quietly folded into another number.
 
@@ -171,6 +180,19 @@ Capture still took 17 ms and the panel still took 16 ms throughout. They just ca
 
 `play()` does not cut what is already on the ring either: the step where two sounds meet is a click. The cost is up to one descriptor = 5 ms from tap to sound.
 
+## From the network to the DMA: four buffers, four jobs
+
+A stretch of browser voice crosses four layers, each with its own duration; running dry in any one of them is an audible break at the speaker:
+
+| Stage | Capacity | What it absorbs |
+| --- | --- | --- |
+| Browser-side buffer | live 200 ms; file prefill 2 s (100 packets, batches of ≤50 packets / 7 KiB) | ordinary TLS jitter; a measured 300–700 ms stall still drains the live buffer (it re-primes afterwards); a file more than 2 s behind flushes the device and re-anchors |
+| Session packet lanes | live 32 packets = 640 ms; file 128 packets = 2.56 s | the coordinator tick pushed late by a panel repaint or one 320×240 encode (~380 ms) |
+| Per-channel PCM ring (`STREAM_RING_SAMPLES`) | 32,768 samples = 2.048 s | skew between per-session decoding and the 5 ms feed cadence; up to 8 channels |
+| DMA ring | 120 ms | `feed_loop` itself being scheduled late |
+
+The prefill is built once at the start and playback then runs on; after running dry it builds again before restarting, rather than filling the gap sample by sample — the latter is a run of clicks. Session packet lanes and decoders are zero-filled onto the heap on first use, and each per-channel PCM ring is zero-filled onto the heap when its channel opens; when a channel closes its ring stays in the small pool of 8 for reuse.
+
 ## Clocks: one MCLK, RX hung off the TX's clocks
 
 Both codecs share a 12.288 MHz MCLK and 48 kHz (`MCLK_HZ = 12_288_000` in `components/audio_clock.rs`, with `const _: ()` pinning `MCLK_HZ / 256 == SAMPLE_RATE_HZ`).
@@ -249,7 +271,7 @@ The amplifier is not in `Speaker`: it is board wiring, not the driver's interfac
 ## Tests
 
 ```bash
-moon run iot:test        # core: MIDI parsing, additive synthesis, the state machine, UnwiredSpeaker
+moon run iot:test        # core: mixer, MIDI parsing, additive synthesis, the state machine, UnwiredSpeaker
 moon run iot:test-bsp    # board: the sound catalogue (what note each file holds), the ES8311 register rows (MockI2c)
 moon run iot:smoke-host  # end to end: the catalogue, a drop, completion, mute
 ```

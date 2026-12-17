@@ -8,6 +8,8 @@ mod network;
 mod notice;
 mod page;
 mod playback;
+#[cfg(feature = "wifi")]
+mod voice;
 mod web;
 
 use alloc::boxed::Box;
@@ -27,6 +29,8 @@ pub(crate) use self::network::NetworkSystem;
 pub(crate) use self::notice::NoticeSystem;
 pub(crate) use self::page::PageSystem;
 pub(crate) use self::playback::PlaybackSystem;
+#[cfg(feature = "wifi")]
+pub(crate) use self::voice::VoiceSystem;
 pub(crate) use self::web::WebSystem;
 
 /// One pass can carry a command per intent, so the network inbox must be at least that deep:

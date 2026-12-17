@@ -1,10 +1,29 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { downsampleChunk, LANE_VIDEO_OUT, MediaSession, upsampleChunk } from '../src/media';
+import {
+  downsampleChunk,
+  FILE_BATCH_BYTES,
+  FILE_BATCH_PACKETS,
+  FILE_OPUS_BITRATE,
+  FILE_PREFILL_PACKETS,
+  formatClock,
+  LANE_AUDIO_FILE,
+  LANE_VIDEO_OUT,
+  MediaSession,
+  OPUS_BITRATE,
+  PLAYBACK_PRIME_SAMPLES,
+  packFileBatch,
+  packRgb565,
+  playoutReady,
+  VIDEO_BYTES,
+  VIDEO_HEIGHT,
+  VIDEO_WIDTH,
+} from '../src/media';
 
 function session(onDeviceFrame: (jpeg: Uint8Array, width: number, height: number) => void) {
   return new MediaSession({
     sendBinary: () => true,
+    sendVideo: () => true,
     onDeviceFrame,
     connected: true,
   });
@@ -27,6 +46,27 @@ describe('the device video lane', () => {
     session(frame).handleBinary(new Uint8Array([LANE_VIDEO_OUT, 0x01, 0x40, 0x00, 0xf0]));
 
     expect(frame).not.toHaveBeenCalled();
+  });
+});
+
+describe('the browser camera packer', () => {
+  it('writes RGB565 high byte first, as the panel reads it', () => {
+    const pixels = new Uint8ClampedArray([255, 0, 0, 255, 0, 0, 255, 255]);
+    expect([...packRgb565(pixels, 2, 1)]).toEqual([0xf8, 0x00, 0x00, 0x1f]);
+  });
+
+  it('packs the size the device TLS read path sustains twice a second', () => {
+    expect([VIDEO_WIDTH, VIDEO_HEIGHT, VIDEO_BYTES]).toEqual([160, 120, 38_400]);
+  });
+});
+
+describe('the playout buffer', () => {
+  it('waits for 200 ms before the first sample and re-primes after running dry', () => {
+    expect(playoutReady(0, false)).toBe(false);
+    expect(playoutReady(PLAYBACK_PRIME_SAMPLES - 1, false)).toBe(false);
+    expect(playoutReady(PLAYBACK_PRIME_SAMPLES, false)).toBe(true);
+    expect(playoutReady(1, true)).toBe(true);
+    expect(playoutReady(0, true)).toBe(false);
   });
 });
 
@@ -55,86 +95,325 @@ describe('the microphone resampler', () => {
   });
 });
 
+describe('the progress clock', () => {
+  it('formats elapsed and total time as minutes and seconds', () => {
+    expect(formatClock(0)).toBe('0:00');
+    expect(formatClock(20)).toBe('0:00');
+    expect(formatClock(65_000)).toBe('1:05');
+    expect(formatClock(3_600_000)).toBe('1:00:00');
+    expect(formatClock(3_725_000)).toBe('1:02:05');
+    expect(formatClock(-500)).toBe('0:00');
+  });
+});
+
 describe('the file transport', () => {
+  afterEach(() => vi.useRealTimers());
+
   const handlers = () => ({
-    sendBinary: vi.fn(() => true),
+    sendBinary: vi.fn((_frame: Uint8Array) => true),
+    sendVideo: vi.fn((_frame: Uint8Array) => true),
     onDeviceFrame: () => undefined,
     connected: true,
-    flushSpeaker: vi.fn(),
+    flushSpeaker: vi.fn(() => true),
+    onFileEnded: vi.fn(),
   });
 
-  it('sends the file at the wire rate and reports how much went out', () => {
+  const packets = (count: number, size = 1) =>
+    Array.from({ length: count }, (_, index) => {
+      const packet = new Uint8Array(size);
+      packet[0] = index & 0xff;
+      return packet;
+    });
+
+  const decoded = (frame: Uint8Array) => {
+    expect(frame[0]).toBe(LANE_AUDIO_FILE);
+    expect(frame.length).toBeLessThanOrEqual(FILE_BATCH_BYTES);
+    const count = frame[1];
+    expect(count).toBeLessThanOrEqual(FILE_BATCH_PACKETS);
+    const out: number[] = [];
+    let at = 2;
+    for (let index = 0; index < count; index += 1) {
+      const len = (frame[at] << 8) | frame[at + 1];
+      out.push(frame[at + 2]);
+      at += 2 + len;
+    }
+    expect(at).toBe(frame.length);
+    return out;
+  };
+
+  const batches = (sent: ReturnType<typeof handlers>) =>
+    sent.sendBinary.mock.calls.map(([frame]) => decoded(frame));
+
+  it('packs packets behind a count and big-endian lengths', () => {
+    const source = [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5]), new Uint8Array([6])];
+    expect([...packFileBatch(source, 0, 2)]).toEqual([
+      LANE_AUDIO_FILE,
+      2,
+      0,
+      3,
+      1,
+      2,
+      3,
+      0,
+      2,
+      4,
+      5,
+    ]);
+  });
+
+  it('caps a batch at 50 packets and 7 KiB', () => {
+    const small = packets(120);
+    const packed = packFileBatch(small, 0, FILE_BATCH_PACKETS);
+    expect(packed[1]).toBe(FILE_BATCH_PACKETS);
+
+    const big = packets(20, 1_000);
+    const capped = packFileBatch(big, 0, FILE_BATCH_PACKETS);
+    expect(capped.length).toBeLessThanOrEqual(FILE_BATCH_BYTES);
+    expect(capped[1]).toBe(7);
+    expect(decoded(capped)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(decoded(packFileBatch(big, 7, FILE_BATCH_PACKETS))).toEqual([
+      7, 8, 9, 10, 11, 12, 13,
+    ]);
+  });
+
+  it('keeps the file encoder at 48 kbit/s while live voice stays at 24 kbit/s', () => {
+    expect(OPUS_BITRATE).toBe(24_000);
+    expect(FILE_OPUS_BITRATE).toBe(48_000);
+  });
+
+  it('prefills two seconds in two batches and tops up every 200 ms', () => {
     vi.useFakeTimers();
     const sent = handlers();
-    const session = new MediaSession(sent);
-    session.loadFile(new Uint8Array(4 * 800));
+    const media = new MediaSession(sent);
+    const total = 130;
+    media.loadFile(packets(total));
+
+    expect(batches(sent).flat()).toEqual(
+      Array.from({ length: FILE_PREFILL_PACKETS }, (_, index) => index),
+    );
+    expect(batches(sent)).toHaveLength(2);
+    expect(media.fileStatus).toEqual({ sent: 0, total, playing: true });
+
     vi.advanceTimersByTime(100);
+    expect(media.fileStatus?.sent).toBe(5);
+    expect(batches(sent)).toHaveLength(2);
+
+    vi.advanceTimersByTime(100);
+    expect(batches(sent).flat()).toEqual(
+      Array.from({ length: FILE_PREFILL_PACKETS + 10 }, (_, index) => index),
+    );
+    expect(batches(sent)).toHaveLength(3);
+    expect(media.fileStatus?.sent).toBe(10);
+  });
+
+  it('splits a byte-capped prefill across frames without holes', () => {
+    vi.useFakeTimers();
+    const sent = handlers();
+    const media = new MediaSession(sent);
+    const big = packets(120, 1_000);
+    media.loadFile(big);
+    const frames = sent.sendBinary.mock.calls.map(([frame]) => frame);
+    expect(frames.length).toBeGreaterThan(1);
+    for (const frame of frames) {
+      expect(frame.length).toBeLessThanOrEqual(FILE_BATCH_BYTES);
+    }
+    expect(batches(sent).flat()).toEqual(
+      Array.from({ length: FILE_PREFILL_PACKETS }, (_, index) => index),
+    );
+    expect(media.fileStatus?.sent).toBe(0);
+  });
+
+  it('catches up a stalled timer without exceeding a 2 s lead', () => {
+    vi.useFakeTimers();
+    const sent = handlers();
+    const media = new MediaSession(sent);
+    const total = 200;
+    media.loadFile(packets(total));
+    vi.setSystemTime(Date.now() + 1_800);
+    vi.advanceTimersByTime(200);
+    const flat = batches(sent).flat();
+    expect(flat).toEqual(Array.from({ length: flat.length }, (_, index) => index));
+    expect(flat.length).toBe(FILE_PREFILL_PACKETS + 100);
+    expect(sent.flushSpeaker).not.toHaveBeenCalled();
+    expect(media.fileStatus?.sent).toBe(100);
+  });
+
+  it('flushes and re-anchors when the timer falls more than two seconds behind', () => {
+    vi.useFakeTimers();
+    const sent = handlers();
+    const media = new MediaSession(sent);
+    const total = 400;
+    media.loadFile(packets(total));
+    vi.setSystemTime(Date.now() + 4_200);
+    vi.advanceTimersByTime(200);
+
+    expect(sent.flushSpeaker).toHaveBeenCalledTimes(1);
+    const frames = batches(sent);
+    expect(frames).toHaveLength(4);
+    expect(frames[0]).toEqual(Array.from({ length: 50 }, (_, index) => index));
+    expect(frames[1]).toEqual(Array.from({ length: 50 }, (_, index) => 50 + index));
+    expect(frames[2]).toEqual(
+      Array.from({ length: 50 }, (_, index) => (220 + index) & 0xff),
+    );
+    expect(frames[3]).toEqual(
+      Array.from({ length: FILE_PREFILL_PACKETS - 50 }, (_, index) => (270 + index) & 0xff),
+    );
+    expect(media.fileStatus).toEqual({ sent: 220, total, playing: true });
+
+    vi.advanceTimersByTime(200);
+    expect(batches(sent)).toHaveLength(5);
+    expect(batches(sent)[4][0]).toBe(320 & 0xff);
+    expect(media.fileStatus?.sent).toBe(230);
+    expect(sent.flushSpeaker).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not advance on a failed send and retries the same batch next tick', () => {
+    vi.useFakeTimers();
+    const sent = handlers();
+    sent.sendBinary.mockReturnValue(false);
+    const media = new MediaSession(sent);
+    media.loadFile(packets(130));
+    expect(batches(sent)).toHaveLength(1);
+    expect(batches(sent)[0][0]).toBe(0);
+    expect(media.fileStatus?.sent).toBe(0);
+
+    vi.advanceTimersByTime(200);
+    expect(batches(sent)).toHaveLength(2);
+    expect(batches(sent)[1][0]).toBe(0);
+    expect(media.fileStatus?.sent).toBe(10);
+
+    sent.sendBinary.mockClear();
+    sent.sendBinary.mockReturnValue(true);
+    vi.advanceTimersByTime(200);
+    expect(batches(sent)[0][0]).toBe(0);
+    expect(batches(sent).flat()).toEqual(
+      Array.from({ length: FILE_PREFILL_PACKETS + 20 }, (_, index) => index),
+    );
+  });
+
+  it('keeps the already-sent prefix when a later frame in the burst fails', () => {
+    vi.useFakeTimers();
+    const sent = handlers();
+    sent.sendBinary.mockReturnValueOnce(true).mockReturnValue(false);
+    const media = new MediaSession(sent);
+    media.loadFile(packets(120, 1_000));
+    const frames = batches(sent);
+    expect(frames).toHaveLength(2);
+    expect(frames[0]).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(frames[1]).toEqual([7, 8, 9, 10, 11, 12, 13]);
+
+    sent.sendBinary.mockReturnValue(true);
+    vi.advanceTimersByTime(200);
+    expect(batches(sent)[2]).toEqual([7, 8, 9, 10, 11, 12, 13]);
+  });
+
+  it('rolls a pause back to the played position and re-primes on resume', () => {
+    vi.useFakeTimers();
+    const sent = handlers();
+    const media = new MediaSession(sent);
+    const total = 130;
+    media.loadFile(packets(total));
+    vi.advanceTimersByTime(100);
+    media.pauseFile();
+    expect(sent.flushSpeaker).toHaveBeenCalledTimes(1);
+    expect(media.fileStatus).toEqual({ sent: 5, total, playing: false });
     expect(sent.sendBinary).toHaveBeenCalledTimes(2);
-    expect(session.fileStatus).toEqual({ sent: 1_600, total: 3_200, playing: true });
-    vi.useRealTimers();
+
+    vi.advanceTimersByTime(1_000);
+    expect(media.fileStatus?.sent).toBe(5);
+    expect(sent.sendBinary).toHaveBeenCalledTimes(2);
+
+    media.resumeFile();
+    expect(sent.flushSpeaker).toHaveBeenCalledTimes(2);
+    expect(sent.sendBinary).toHaveBeenCalledTimes(4);
+    const resumed = batches(sent).slice(2).flat();
+    expect(resumed[0]).toBe(5);
+    expect(resumed).toEqual(
+      Array.from({ length: FILE_PREFILL_PACKETS }, (_, index) => 5 + index),
+    );
+    vi.advanceTimersByTime(200);
+    expect(media.fileStatus?.sent).toBe(15);
   });
 
-  it('holds the position on a pause and drops the device backlog', () => {
+  it('seeks a paused file and restarts a playing one from the new position', () => {
     vi.useFakeTimers();
     const sent = handlers();
-    const session = new MediaSession(sent);
-    session.loadFile(new Uint8Array(4 * 800));
-    vi.advanceTimersByTime(50);
-    session.pauseFile();
-    expect(sent.flushSpeaker).toHaveBeenCalled();
-    expect(session.fileStatus).toEqual({ sent: 800, total: 3_200, playing: false });
-    vi.advanceTimersByTime(500);
-    expect(session.fileStatus?.sent).toBe(800);
-    vi.useRealTimers();
+    const media = new MediaSession(sent);
+    const total = 130;
+    media.loadFile(packets(total));
+    vi.advanceTimersByTime(100);
+    media.seekFile(0.5);
+    expect(sent.flushSpeaker).toHaveBeenCalledTimes(1);
+    expect(media.fileStatus).toEqual({ sent: 65, total, playing: true });
+    const seeked = batches(sent).slice(2).flat();
+    expect(seeked[0]).toBe(65);
+    vi.advanceTimersByTime(200);
+    expect(media.fileStatus?.sent).toBe(75);
+
+    media.pauseFile();
+    expect(media.fileStatus).toEqual({ sent: 75, total, playing: false });
+    const calls = sent.sendBinary.mock.calls.length;
+    media.seekFile(0.25);
+    expect(sent.sendBinary).toHaveBeenCalledTimes(calls);
+    expect(media.fileStatus).toEqual({ sent: 33, total, playing: false });
+    media.resumeFile();
+    const resumed = batches(sent).slice(calls).flat();
+    expect(resumed[0]).toBe(33);
   });
 
-  it('moves to a seeked position and plays on from there', () => {
+  it('stops when the flush is refused before resuming or seeking playback', () => {
     vi.useFakeTimers();
     const sent = handlers();
-    const session = new MediaSession(sent);
-    session.loadFile(new Uint8Array(4 * 800));
-    session.seekFile(0.5);
-    expect(session.fileStatus?.sent).toBe(1_600);
-    vi.advanceTimersByTime(50);
-    expect(session.fileStatus?.sent).toBe(2_400);
-    vi.useRealTimers();
+    sent.flushSpeaker.mockReturnValue(false);
+    const media = new MediaSession(sent);
+    media.loadFile(packets(130));
+    vi.advanceTimersByTime(100);
+    media.pauseFile();
+    expect(media.fileStatus).toEqual({ sent: 5, total: 130, playing: false });
+    const calls = sent.sendBinary.mock.calls.length;
+    media.resumeFile();
+    expect(media.fileStatus?.playing).toBe(false);
+    expect(sent.sendBinary).toHaveBeenCalledTimes(calls);
+
+    sent.flushSpeaker.mockReturnValue(true);
+    media.resumeFile();
+    expect(media.fileStatus?.playing).toBe(true);
+    sent.flushSpeaker.mockReturnValue(false);
+    media.seekFile(0.5);
+    expect(media.fileStatus).toEqual({ sent: 65, total: 130, playing: false });
+    expect(sent.sendBinary).toHaveBeenCalledTimes(calls + 2);
+  });
+
+  it('waits for the device to drain before ending and does not flush the tail', () => {
+    vi.useFakeTimers();
+    const sent = handlers();
+    const media = new MediaSession(sent);
+    const total = 20;
+    media.loadFile(packets(total));
+    expect(sent.sendBinary).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(380);
+    expect(sent.onFileEnded).not.toHaveBeenCalled();
+    expect(media.fileStatus).toEqual({ sent: 19, total, playing: true });
+    expect(sent.flushSpeaker).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(20);
+    expect(sent.onFileEnded).toHaveBeenCalledTimes(1);
+    expect(sent.flushSpeaker).not.toHaveBeenCalled();
+    expect(media.fileStatus).toEqual({ sent: 0, total, playing: false });
   });
 
   it('rewinds on a stop and can play the same file again', () => {
     vi.useFakeTimers();
     const sent = handlers();
-    const session = new MediaSession(sent);
-    session.loadFile(new Uint8Array(4 * 800));
-    vi.advanceTimersByTime(100);
-    session.stopFile();
-    expect(session.fileStatus).toEqual({ sent: 0, total: 3_200, playing: false });
-    session.resumeFile();
-    expect(session.fileStatus?.playing).toBe(true);
-    vi.advanceTimersByTime(50);
-    expect(session.fileStatus?.sent).toBe(800);
-    vi.useRealTimers();
-  });
-});
-
-describe('the speaker resampler', () => {
-  it('plays the wire at 16 kHz into a 48 kHz context without slowing it', () => {
-    const state = { previous: 0, next: null, phase: 0 };
-    let read = 0;
-    const out = new Float32Array(48_000);
-    upsampleChunk(out, 48_000, state, () => {
-      read += 1;
-      return 0.5;
-    });
-    expect(read).toBe(16_000);
-  });
-
-  it('holds the last sample across a gap instead of dropping to zero', () => {
-    const state = { previous: 0, next: null, phase: 0 };
-    const source = [0.5];
-    const out = new Float32Array(6);
-    upsampleChunk(out, 48_000, state, () => source.shift());
-    expect(out[3]).toBeCloseTo(0.5, 5);
-    expect(out[4]).toBeCloseTo(0.5, 5);
-    expect(out[5]).toBeCloseTo(0.5, 5);
+    const media = new MediaSession(sent);
+    media.loadFile(packets(130));
+    vi.advanceTimersByTime(80);
+    media.stopFile();
+    expect(media.fileStatus).toEqual({ sent: 0, total: 130, playing: false });
+    expect(sent.flushSpeaker).toHaveBeenCalledTimes(1);
+    media.resumeFile();
+    expect(media.fileStatus?.playing).toBe(true);
+    expect(sent.flushSpeaker).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(200);
+    expect(media.fileStatus?.sent).toBe(10);
   });
 });

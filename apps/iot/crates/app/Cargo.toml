@@ -177,6 +177,7 @@ iot-bsp-esp = { workspace = true, optional = true }
 iot-chip-esp = { workspace = true, optional = true }
 iot-core = { workspace = true }
 log = { workspace = true }
+opus1 = { workspace = true }
 reqwless = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }
 rustls-rustcrypto = { workspace = true, optional = true }

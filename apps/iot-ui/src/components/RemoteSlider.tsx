@@ -9,6 +9,7 @@ export function RemoteSlider({
   max = 100,
   step = 1,
   unit = '',
+  disabled = false,
   onCommit,
 }: {
   label: string;
@@ -17,6 +18,7 @@ export function RemoteSlider({
   max?: number;
   step?: number;
   unit?: string;
+  disabled?: boolean;
   onCommit: (value: number) => void;
 }) {
   const [local, setLocal] = useState(value);
@@ -45,6 +47,7 @@ export function RemoteSlider({
         max={max}
         step={step}
         value={local}
+        disabled={disabled}
         onChange={(next) => {
           held.current = true;
           setLocal(next);

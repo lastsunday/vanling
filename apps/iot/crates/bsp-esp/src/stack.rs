@@ -20,12 +20,17 @@ fn frame_address() -> usize {
     core::ptr::addr_of!(probe) as usize
 }
 
+/// Main-stack bytes in use at the caller's frame: a lower bound on that path's depth, since
+/// the frames below this one are not counted.
+pub fn depth() -> usize {
+    main_stack_bytes() - (frame_address() - main_stack_floor())
+}
+
 /// Records how far down the main stack the caller's frame sits. Call it from the deepest
 /// frames that are expected: the caller's prologue may already have moved the stack pointer
 /// past everything the assertions at link time can see.
 pub fn note_stack_high_water() {
-    let used = (main_stack_bytes() - (frame_address() - main_stack_floor())) as u32;
-    STACK_HIGH_WATER.fetch_max(used, Ordering::Relaxed);
+    STACK_HIGH_WATER.fetch_max(depth() as u32, Ordering::Relaxed);
 }
 
 pub fn high_water() -> usize {

@@ -3,7 +3,7 @@ import { Alert, Anchor, Button, Card, FileButton, Group, Select, Slider, Stack, 
 import { useTranslation } from 'react-i18next';
 import { RemoteSlider } from '../components/RemoteSlider';
 import type { DeviceStream } from '../api';
-import { CAMERA_HEIGHT, CAMERA_WIDTH, useMedia } from '../media';
+import { CAMERA_HEIGHT, CAMERA_WIDTH, OPUS_FRAME_MS, formatClock, useMedia } from '../media';
 
 /**
  * The call bench: the device's microphone and camera, the browser's microphone and camera,
@@ -12,22 +12,27 @@ import { CAMERA_HEIGHT, CAMERA_WIDTH, useMedia } from '../media';
 export function Media({
   stream,
   connected,
+  volume,
+  speaker,
 }: {
   stream: DeviceStream | null;
   connected: boolean;
+  volume: number;
+  speaker: boolean;
 }) {
   const { t } = useTranslation();
   const [listening, setListening] = useState(false);
   const [talking, setTalking] = useState(false);
   const [deviceVideo, setDeviceVideo] = useState(false);
   const [remote, setRemote] = useState(false);
-  const [fps, setFps] = useState('10');
-  const [deviceVolume, setDeviceVolume] = useState(60);
+  const [fps, setFps] = useState('1');
   const [playVolume, setPlayVolume] = useState(80);
   const [file, setFile] = useState<File | null>(null);
   const [filePlaying, setFilePlaying] = useState(false);
   const [position, setPosition] = useState(0);
+  const [clock, setClock] = useState({ elapsed: 0, total: 0 });
   const [dragging, setDragging] = useState<number | null>(null);
+  const askedAudio = useRef(false);
   const [error, setError] = useState<string | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const preview = useRef<HTMLVideoElement>(null);
@@ -35,19 +40,25 @@ export function Media({
   const session = useMedia(
     {
       sendBinary: (frame) => stream?.sendBinary(frame) ?? false,
+      sendVideo: (frame) => stream?.sendVideo(frame) ?? false,
       onDeviceFrame: () => undefined,
       connected,
       onFileEnded: () => {
         setFilePlaying(false);
         setPosition(0);
+        setClock((previous) => ({ ...previous, elapsed: 0 }));
       },
-      // The bar only has to move when its percentage does: a file frame lands every 50 ms.
+      // A batch lands every 200 ms, so the clock advances in 0.2 s steps.
       onFileProgress: (status) => {
         setFilePlaying(status.playing);
         const percent = status.total === 0 ? 0 : Math.round((status.sent / status.total) * 100);
         setPosition((previous) => (previous === percent ? previous : percent));
+        setClock({
+          elapsed: status.sent * OPUS_FRAME_MS,
+          total: status.total * OPUS_FRAME_MS,
+        });
       },
-      flushSpeaker: () => stream?.flushSpeaker(),
+      flushSpeaker: () => stream?.flushSpeaker() ?? false,
     },
     canvas,
   );
@@ -56,21 +67,39 @@ export function Media({
     if (!stream || !connected) {
       return;
     }
-    return stream.onBinary((payload) => session.handleBinary(new Uint8Array(payload)));
+    const stopControl = stream.onBinary((payload) => session.handleBinary(new Uint8Array(payload)));
+    const stopVideo = stream.onVideoBinary((payload) =>
+      session.handleBinary(new Uint8Array(payload)),
+    );
+    return () => {
+      stopControl();
+      stopVideo();
+    };
   }, [stream, connected, session]);
 
+  // `/ws` carries mic demand; volume is sent only when the user moves the slider.
+  useEffect(() => {
+    if (!stream || !connected) {
+      return;
+    }
+    if (!askedAudio.current && !listening) {
+      return;
+    }
+    askedAudio.current = listening;
+    stream.sendMedia({ audio: listening });
+  }, [stream, connected, listening]);
+
+  // Keep the camera lane open only while one of its two switches is on.
   useEffect(() => {
     if (!connected) {
       return;
     }
-    stream?.sendMedia({
-      audio: listening,
-      video: deviceVideo,
-      remote,
-      fps: Number(fps),
-      volume: deviceVolume,
-    });
-  }, [stream, connected, listening, deviceVideo, remote, fps, deviceVolume]);
+    if (!deviceVideo && !remote) {
+      stream?.closeVideo();
+      return;
+    }
+    stream?.openVideo({ video: deviceVideo, remote, fps: Number(fps) });
+  }, [stream, connected, deviceVideo, remote, fps]);
 
   useEffect(() => {
     session.setPlaybackVolume(playVolume);
@@ -92,6 +121,7 @@ export function Media({
     session.stopFile();
     session.stopCamera();
     session.stopPlayback();
+    stream?.closeVideo();
     setListening(false);
     setTalking(false);
     setRemote(false);
@@ -102,7 +132,8 @@ export function Media({
 
   useEffect(
     () => () => {
-      stream?.sendMedia({ audio: false, video: false, remote: false });
+      stream?.sendMedia({ audio: false });
+      stream?.closeVideo();
     },
     [stream],
   );
@@ -254,9 +285,10 @@ export function Media({
             size="xs"
             w={110}
             value={fps}
-            onChange={(next) => setFps(next ?? '10')}
-            data={['5', '10']}
+            onChange={(next) => setFps(next ?? '1')}
+            data={['1', '2', '3'].map((value) => ({ value, label: `${value} fps` }))}
             allowDeselect={false}
+            aria-label={t('media.rate')}
           />
         </Group>
         <canvas
@@ -294,6 +326,9 @@ export function Media({
             label={t('media.sendCamera')}
           />
         </Group>
+        <Text size="xs" c="dimmed" mt="xs">
+          {t('media.sendCameraHint')}
+        </Text>
       </Card>
 
       <Card withBorder padding="md" radius="md">
@@ -306,8 +341,9 @@ export function Media({
         <Stack gap="xs" mb="sm">
           <RemoteSlider
             label={t('media.deviceVolume')}
-            value={deviceVolume}
-            onCommit={(next) => setDeviceVolume(next)}
+            value={volume}
+            disabled={!connected || !speaker}
+            onCommit={(next) => stream?.sendMedia({ volume: next })}
           />
           <Text size="xs" c="dimmed">
             {t('media.deviceVolumeHint')}
@@ -342,9 +378,17 @@ export function Media({
             setDragging(null);
             session.seekFile(next / 100);
           }}
-          label={(value) => `${value}%`}
+          label={(value) => formatClock((value / 100) * clock.total)}
           marks={[{ value: 0 }, { value: 50 }, { value: 100 }]}
         />
+        <Group justify="space-between" mt="xs">
+          <Text size="xs" className="mono">
+            {formatClock(dragging === null ? clock.elapsed : (dragging / 100) * clock.total)}
+          </Text>
+          <Text size="xs" c="dimmed" className="mono">
+            {formatClock(clock.total)}
+          </Text>
+        </Group>
         <Text size="xs" c="dimmed" truncate mt="xs">
           {file?.name ?? t('common.none')}
         </Text>

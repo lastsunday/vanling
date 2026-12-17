@@ -170,7 +170,7 @@ function Console({ info }: { info: Hello }) {
         </Group>
       </Group>
 
-      <Tabs value={view} onChange={(next) => next && select(next as View)}>
+      <Tabs value={view} onChange={(next) => next && select(next as View)} keepMountedMode="display-none">
         <Tabs.List grow mb="md">
           <Tabs.Tab value="overview">{t('nav.overview')}</Tabs.Tab>
           {hasMedia ? <Tabs.Tab value="media">{t('nav.media')}</Tabs.Tab> : null}
@@ -190,7 +190,14 @@ function Console({ info }: { info: Hello }) {
           )}
         </Tabs.Panel>
         <Tabs.Panel value="media">
-          {state ? <Media stream={live} connected={connected} /> : null}
+          {state ? (
+            <Media
+              stream={live}
+              connected={connected}
+              volume={state.volume}
+              speaker={(state.backed & BACKED.playback) !== 0}
+            />
+          ) : null}
         </Tabs.Panel>
         <Tabs.Panel value="state">{state ? <State state={state} /> : null}</Tabs.Panel>
         <Tabs.Panel value="display">{state ? <Display state={state} send={send} /> : null}</Tabs.Panel>

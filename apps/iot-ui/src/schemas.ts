@@ -91,6 +91,7 @@ export const stateSchema = z.object({
   glow: glowSchema,
   audio: z.number(),
   playback: z.number(),
+  volume: z.number(),
   muted: z.boolean(),
   dropped: z.number(),
   health: healthSchema,

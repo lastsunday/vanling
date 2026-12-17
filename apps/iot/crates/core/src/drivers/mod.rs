@@ -7,6 +7,7 @@ pub mod http;
 pub mod input;
 pub mod jpeg;
 pub mod media;
+pub mod mixer;
 pub mod motion;
 pub mod network;
 pub mod playback;

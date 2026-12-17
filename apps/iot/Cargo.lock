@@ -1876,6 +1876,7 @@ dependencies = [
  "iot-chip-esp",
  "iot-core",
  "log",
+ "opus1",
  "reqwless",
  "rustls",
  "rustls-rustcrypto",
@@ -1934,6 +1935,8 @@ dependencies = [
 name = "iot-tool"
 version = "0.1.0"
 dependencies = [
+ "opus-pure",
+ "opus1",
  "zune-jpeg",
 ]
 
@@ -2150,6 +2153,20 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
+
+[[package]]
+name = "opus-pure"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5698f600b1e6ade6b0122e8de6f94c30cb2d15cd74df2e0e34ebaeca3c6ba7f7"
+
+[[package]]
+name = "opus1"
+version = "0.3.0"
+source = "git+https://github.com/lastsunday/opus1.git?branch=xtensa#3a5d03357df6cd93a76b8f8ea31ce4f29be29371"
+dependencies = [
+ "libm",
+]
 
 [[package]]
 name = "p256"

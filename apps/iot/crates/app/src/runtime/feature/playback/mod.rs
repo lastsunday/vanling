@@ -1,6 +1,5 @@
 //! Playback task: the one place a sound actually happens.
 
-pub mod live;
 pub mod sounds;
 
 use crate::runtime::feature::input::IntentBus;
@@ -8,17 +7,21 @@ use crate::runtime::workers::{self, FeedWake};
 use crate::shared::intent::{BusinessIntent, Intent, PlaybackAction};
 use crate::state::PlaybackCommand;
 use alloc::boxed::Box;
-use alloc::vec::Vec;
-use core::cell::RefCell;
-use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use core::cell::{Cell, RefCell};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use embassy_futures::join::join;
 use embassy_futures::select::select3;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::{Duration, Instant, Timer};
-use iot_core::drivers::playback::{FEED_MS, Recovery, SampleSource, Sound, Speaker, SpeakerFault};
+use iot_core::drivers::mixer::{MixHandle, Mixer};
+use iot_core::drivers::playback::{
+    FEED_MS, Recovery, SampleSource, Sound, Speaker, SpeakerFault, SpeakerOp,
+};
 
 const CADENCE_REPORT_MS: u64 = 2_000;
+/// The codec starts at 60 %; the state mirrors the last value the speaker accepted.
+const DEFAULT_VOLUME: u8 = 60;
 
 pub(crate) const FEED_LATE_MS: u64 = 20;
 
@@ -30,31 +33,81 @@ struct FeedStats {
     worst_work_us: AtomicU32,
 }
 
-/// A cue the page asked for while the speaker may already be carrying a call.
-type Cue = Mutex<CriticalSectionRawMutex, RefCell<Option<Box<dyn SampleSource>>>>;
-
 /// The driver plus what the two sides need to agree on without a lock: whether a sound is
 /// still on the ring, whether the feed side has drained one, and how the ring has been kept.
 pub struct Output {
     pub(crate) speaker: RefCell<Box<dyn Speaker>>,
+    mixer: &'static Mixer,
+    attached: Cell<bool>,
     stats: FeedStats,
     pub(crate) done: AtomicBool,
     /// Whether the control side believes a sound is on the ring. The feed side reads this
     /// to decide whether a drained ring means a sound ended or just idle silence.
     sounding: AtomicBool,
-    /// Built once with the output and passed to every mix, so there is one global per entry.
-    cue: &'static Cue,
+    /// Last level the speaker accepted, so the page slider follows the device.
+    volume: AtomicU8,
+}
+
+struct MixSource(&'static Mixer);
+
+impl SampleSource for MixSource {
+    fn fill(&mut self, out: &mut [i16]) -> usize {
+        self.0.fill(out)
+    }
+
+    fn done(&self) -> bool {
+        self.0.done()
+    }
+
+    fn persistent(&self) -> bool {
+        true
+    }
 }
 
 impl Output {
     fn new(speaker: Box<dyn Speaker>) -> Self {
+        let mixer = Box::leak(Box::new(Mixer::new()));
         Self {
             speaker: RefCell::new(speaker),
+            mixer,
+            attached: Cell::new(false),
             stats: FeedStats::default(),
             done: AtomicBool::new(false),
             sounding: AtomicBool::new(false),
-            cue: &*Box::leak(Box::new(Mutex::new(RefCell::new(None)))),
+            volume: AtomicU8::new(DEFAULT_VOLUME),
         }
+    }
+
+    fn attach(&self) -> Result<(), SpeakerFault> {
+        if self.attached.get() {
+            return Ok(());
+        }
+        self.speaker
+            .borrow_mut()
+            .play(Box::new(MixSource(self.mixer)))?;
+        self.attached.set(true);
+        Ok(())
+    }
+
+    fn activate(&self) -> Result<(), SpeakerFault> {
+        self.attach()?;
+        self.done.store(false, Ordering::Relaxed);
+        self.sounding.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn start_source(&self, source: Box<dyn SampleSource>) -> Result<(), SpeakerFault> {
+        let Some(slot) = self.mixer.add_source(source) else {
+            return Err(SpeakerFault::new(
+                SpeakerOp::Play,
+                "every source slot is already sounding",
+            ));
+        };
+        if let Err(error) = self.activate() {
+            self.mixer.remove_source(slot);
+            return Err(error);
+        }
+        Ok(())
     }
 }
 
@@ -75,116 +128,79 @@ pub(crate) fn take_stats(shared: &Shared) -> (u32, u32, u32, u32) {
     })
 }
 
-/// Starts a sound. A page's tone must not cut a live call: it waits in the cue slot and is
+/// Starts a sound. A page's tone must not cut a live call: it enters a cue slot and is
 /// mixed on top. Parsing and allocating stay outside the lock the feed interrupt takes.
 pub fn start(shared: &'static Shared, sound: Sound) -> Result<(), SpeakerFault> {
     let source = sounds::source_of(sound)?;
-    let cue = shared.lock(|shared| shared.cue);
-    cue.lock(|slot| slot.borrow_mut().replace(source));
-    if shared.lock(|s| s.sounding.load(Ordering::Relaxed)) {
-        return Ok(());
-    }
-    start_mix(shared, None)
+    shared.lock(|output| output.start_source(source))
 }
 
-#[cfg_attr(not(feature = "wifi"), allow(dead_code))]
+/// Adds a caller-built one-shot source, for probes and generated sounds.
+#[cfg_attr(not(feature = "lckfb-szpi-esp32s3"), allow(dead_code))]
 pub fn start_source(
     shared: &'static Shared,
     source: Box<dyn SampleSource>,
 ) -> Result<(), SpeakerFault> {
-    start_mix(shared, Some(source))
+    shared.lock(|output| output.start_source(source))
 }
 
-fn start_mix(
-    shared: &'static Shared,
-    voice: Option<Box<dyn SampleSource>>,
-) -> Result<(), SpeakerFault> {
-    let cue = shared.lock(|shared| shared.cue);
-    start_playing(shared, Box::new(Mix::new(voice, cue)))
-}
-
-fn start_playing(
-    shared: &'static Shared,
-    source: Box<dyn SampleSource>,
-) -> Result<(), SpeakerFault> {
-    shared.lock(|s| {
-        let accepted = s.speaker.borrow_mut().play(source);
-        if accepted.is_ok() {
-            s.done.store(false, Ordering::Relaxed);
-            s.sounding.store(true, Ordering::Relaxed);
-        } else {
-            s.sounding.store(false, Ordering::Relaxed);
+/// Opens the live and file channels a control session owns.
+#[cfg_attr(not(feature = "wifi"), allow(dead_code))]
+pub fn open_channels(shared: &Shared) -> Option<(MixHandle, MixHandle)> {
+    shared.lock(|output| {
+        let live = output.mixer.open()?;
+        match output.mixer.open() {
+            Some(file) => Some((live, file)),
+            None => {
+                output.mixer.close(live);
+                None
+            }
         }
-        accepted
     })
 }
 
-/// The one source the speaker sees: the call, the waiting cue, or both summed.
-struct Mix {
-    voice: Option<Box<dyn SampleSource>>,
-    cue: &'static Cue,
-    scratch: Vec<i16>,
+#[cfg_attr(not(feature = "wifi"), allow(dead_code))]
+pub fn close_channel(shared: &Shared, handle: MixHandle) {
+    shared.lock(|output| output.mixer.close(handle));
 }
 
-impl Mix {
-    fn new(voice: Option<Box<dyn SampleSource>>, cue: &'static Cue) -> Self {
-        Self {
-            voice,
-            cue,
-            scratch: Vec::new(),
-        }
-    }
+/// Input samples consumed across all channels, for the wire-rate query.
+#[cfg_attr(not(feature = "wifi"), allow(dead_code))]
+pub fn samples_taken(shared: &Shared) -> u32 {
+    shared.lock(|output| output.mixer.taken())
 }
 
-impl SampleSource for Mix {
-    fn fill(&mut self, out: &mut [i16]) -> usize {
-        if self.scratch.len() < out.len() {
-            self.scratch.resize(out.len(), 0);
-        }
-        let heard = match self.voice.as_mut() {
-            Some(voice) => {
-                let filled = voice.fill(out);
-                out[filled..].fill(0);
-                filled
-            }
-            None => {
-                out.fill(0);
-                0
-            }
-        };
-        let tone = self.cue.lock(|slot| {
-            let mut slot = slot.borrow_mut();
-            let Some(source) = slot.as_mut() else {
-                return 0;
-            };
-            let filled = source.fill(&mut self.scratch[..out.len()]);
-            if source.done() {
-                *slot = None;
-            }
-            filled
-        });
-        for (sample, tone) in out.iter_mut().zip(&self.scratch[..tone]) {
-            *sample = sample.saturating_add(*tone);
-        }
-        heard.max(tone)
-    }
-
-    fn done(&self) -> bool {
-        self.voice.as_ref().is_none_or(|voice| voice.done())
-            && self.cue.lock(|slot| slot.borrow().is_none())
-    }
+/// PCM pushes the stream rings refused because they were full.
+#[cfg_attr(not(feature = "wifi"), allow(dead_code))]
+pub fn mixer_rejected(shared: &Shared) -> u32 {
+    shared.lock(|output| output.mixer.rejected())
 }
 
-/// Whether the ring still carries a sound, so one more frame knows where to start.
-#[cfg(feature = "wifi")]
-pub fn sounding(shared: &Shared) -> bool {
-    shared.lock(|output| output.sounding.load(Ordering::Relaxed))
+/// Whether the attached mixer still has samples or a fade to output.
+#[cfg_attr(not(feature = "wifi"), allow(dead_code))]
+pub fn output_active(shared: &Shared) -> bool {
+    shared.lock(|output| output.attached.get() && !output.mixer.done())
+}
+
+/// Attaches the persistent mixer and marks a stream active when it has PCM to play.
+#[cfg_attr(not(feature = "wifi"), allow(dead_code))]
+pub fn ensure_attached(shared: &'static Shared) -> Result<(), SpeakerFault> {
+    shared.lock(|output| output.activate())
 }
 
 /// Sets the speaker level from the page, `0..=100`.
-#[cfg(feature = "wifi")]
+#[cfg_attr(not(feature = "wifi"), allow(dead_code))]
 pub fn set_volume(shared: &Shared, percent: u8) -> Result<(), SpeakerFault> {
-    shared.lock(|output| output.speaker.borrow_mut().set_volume(percent))
+    shared.lock(|output| {
+        output.speaker.borrow_mut().set_volume(percent)?;
+        output.volume.store(percent, Ordering::Relaxed);
+        Ok(())
+    })
+}
+
+/// The last level the speaker accepted, `0..=100`.
+pub fn volume(shared: &Shared) -> u8 {
+    shared.lock(|output| output.volume.load(Ordering::Relaxed))
 }
 
 /// Records one feed's outcome and answers whether the control side must be woken. Only an
@@ -386,7 +402,6 @@ async fn report(intent_bus: &'static IntentBus, action: PlaybackAction) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iot_core::drivers::playback::SampleSource;
 
     struct Silent;
 
@@ -429,30 +444,11 @@ mod tests {
     }
 
     #[test]
-    fn a_cue_adds_to_the_call_instead_of_cutting_it() {
-        struct Flat(i16, u32);
-
-        impl SampleSource for Flat {
-            fn fill(&mut self, out: &mut [i16]) -> usize {
-                out.fill(self.0);
-                self.1 -= 1;
-                out.len()
-            }
-
-            fn done(&self) -> bool {
-                self.1 == 0
-            }
-        }
-
-        let cue: &'static Cue = Box::leak(Box::new(Mutex::new(RefCell::new(None))));
-        cue.lock(|slot| slot.borrow_mut().replace(Box::new(Flat(32_000, 1))));
-        let mut mix = Mix::new(Some(Box::new(Flat(1_000, 3))), cue);
-        let mut out = [0i16; 4];
-        assert_eq!(mix.fill(&mut out), 4);
-        assert_eq!(out, [32_767; 4], "the cue did not sound over the call");
-        assert_eq!(mix.fill(&mut out), 4);
-        assert_eq!(out, [1_000; 4], "the call stopped with the cue");
-        assert!(!mix.done(), "the call still had a fill left");
+    fn a_volume_change_is_remembered_for_the_page() {
+        let shared = share(Box::new(Silent));
+        assert_eq!(volume(shared), 60);
+        assert_eq!(set_volume(shared, 35), Ok(()));
+        assert_eq!(volume(shared), 35);
     }
 
     #[test]
@@ -463,6 +459,27 @@ mod tests {
             feed_edge(&output, true, true),
             "a drain waiting to be repaired did not wake the control side"
         );
+    }
+
+    #[test]
+    fn a_stream_attachment_marks_the_bus_active() {
+        let shared = share(Box::new(Silent));
+        let (_live, _file) = open_channels(shared).expect("two channels");
+        assert_eq!(ensure_attached(shared), Ok(()));
+        shared.lock(|output| {
+            assert!(output.sounding.load(Ordering::Relaxed));
+            assert!(!output.done.load(Ordering::Relaxed));
+        });
+    }
+
+    #[test]
+    fn a_channel_gets_its_own_ring_and_releases_it() {
+        let shared = share(Box::new(Silent));
+        let (live, file) = open_channels(shared).expect("two channels");
+        while open_channels(shared).is_some() {}
+        close_channel(shared, live);
+        close_channel(shared, file);
+        assert!(open_channels(shared).is_some(), "closed slots are reusable");
     }
 
     #[test]

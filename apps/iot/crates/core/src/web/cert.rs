@@ -346,6 +346,37 @@ mod tests {
         );
     }
 
+    /// A leaf whose key is not the one it lists fails every handshake at the certificate check, so
+    /// pin the public half the certificate carries to the key rustls signs with.
+    #[test]
+    fn the_leaf_lists_the_key_it_signs_with() {
+        use p256::elliptic_curve::sec1::ToSec1Point;
+        use p256::pkcs8::DecodePrivateKey;
+
+        let (ca, _) = Ca::generate(seeded(), CertNames::EMPTY).expect("a key");
+        let (leaf, pkcs8) = ca.leaf(None, seeded()).expect("a leaf");
+        let (body, _) = split(&leaf);
+        let (tbs, _) = split(body);
+        let mut rest = tbs;
+        // version, serial, signature algorithm, issuer, validity, subject, then the key.
+        for _ in 0..6 {
+            let (_, after) = split(rest);
+            rest = after;
+        }
+        let (spki, _) = split(rest);
+        let (algorithm, bits) = split(spki);
+        assert!(algorithm.ends_with(OID_PRIME256V1), "the leaf key is P-256");
+        let (bits, _) = split(bits);
+        assert_eq!(bits[0], 0, "no unused bits");
+        let stored = p256::SecretKey::from_pkcs8_der(&pkcs8).expect("the key rustls loads");
+        let listed = stored.public_key().to_sec1_point(false);
+        assert_eq!(
+            listed.as_bytes(),
+            &bits[1..],
+            "the certificate lists the key rustls signs with"
+        );
+    }
+
     #[test]
     fn a_stored_name_reaches_the_leaf() {
         let mut names = CertNames::empty();

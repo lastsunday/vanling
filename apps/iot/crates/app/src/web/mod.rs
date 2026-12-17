@@ -2,3 +2,5 @@
 //! answer them.
 
 pub mod route;
+#[cfg(any(feature = "wifi", test))]
+pub(crate) mod ws;

@@ -120,7 +120,7 @@ Vanling 自有 ESP32 固件（`apps/iot`）的当前约束、陷阱与被否方�
 | 发现 | 结论 |
 | --- | --- |
 | 为什么是 `vanling.local` | `getUserMedia` 只认 secure context；证书签不了 DHCP 地址，所以站点用域名，固件自带 mDNS 回答 A |
-| 媒体通道 | 同一 WebSocket 上 `0x11`–`0x14` 四条二进制 lane；设备视频是 320×240 灰度 JPEG（实测 5 fps ≈ 97 KB/s），浏览器上行 80×60 4 bit ≈ 24 KB/s，16 kHz μ-law 音频 16 KB/s |
+| 媒体通道 | 两条 WebSocket 上 `0x11`–`0x15` 五条二进制 lane；设备视频是 320×240 彩色基线 JPEG（质量 65，40 KiB 上限，1.8–2.8 fps），浏览器上行是 160×120 RGB565（每帧 38,400 B，1–2 fps，设备 2× 放大），音频是 16 kHz Opus（实时 24 kbit/s，20 ms 一包约 61 B ≈ 3 KB/s），文件播放走 `0x15` 批量（文件 48 kbit/s、每批 ≤50 包且整帧 ≤7 KiB）；每控制连接有独立 live/file 混音通道 |
 | 设备摄像头何时出帧 | **由 `WANT_VIDEO`/`WANT_REMOTE` 决定，与当前页无关**；流结束重画用户页，音频也不受页面约束；`iot-tool media page` 在 Menu 页实测出帧 |
 | 证书私钥 | 所有构建共用一把，仅限局域网；上游 `rustls-rustcrypto` 自己声明不能用于生产 |
 
@@ -175,7 +175,7 @@ IOT_PORT=/dev/cu.usbmodem1422301 moon run iot:flash-probe-wifi-s3
 
 | 章节 | 内容 |
 | --- | --- |
-| [放音实现记录](@/records/iot/playback.md) | `Cp0Disabled`、被否方案、feed 节拍归属、ISR/协作侧拆分、音效配方 |
+| [放音实现记录](@/records/iot/playback.md) | `Cp0Disabled`、总混音器通道与 3 秒淡出、被否方案、feed 节拍归属、ISR/协作侧拆分、音效配方 |
 | [硬件约束记录](@/records/iot/hardware-constraints.md) | 共享 MCLK、栈容量、看门狗与安全模式、字模与面板度量 |
 | [摄像头实现记录](@/records/iot/camera.md) | 视野算术、bins、PSRAM 不可用、面板接线、链重建 |
 | [面板双缓冲记录](@/records/iot/panel-buffering.md) | 双缓冲实测与否决、呼吸重绘解耦 |

@@ -9,7 +9,6 @@ members = [
   # firmware.
   "crates/tool",
 ]
-
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
@@ -104,6 +103,10 @@ p256 = { version = "0.14.0", default-features = false, features = [
   "pkcs8",
 ] }
 sha2 = { version = "0.11.0", default-features = false }
+# Pure-Rust Opus (RFC 6716). `heap` keeps the large codec state out of the task stack;
+# `libm` supplies the transcendentals the `no_std` build needs.
+# The fork's `xtensa` branch carries the S3 codegen and mode-table fixes.
+opus1 = { git = "https://github.com/lastsunday/opus1.git", branch = "xtensa", default-features = false, features = ["heap", "libm"] }
 # Only to name the custom backend's error type on the S3; already pulled in by the provider.
 getrandom = { version = "0.4", default-features = false }
 log = "0.4.34"

@@ -23,6 +23,7 @@ use iot_core::web::DeviceKey;
 use crate::NetworkWorker;
 use crate::runtime::feature::input::IntentBus;
 use crate::runtime::feature::playback::Shared;
+use crate::runtime::feature::voice::VoiceHub;
 use crate::runtime::workers::{MediaWake, Network, NetworkInbox, PageWatch, Scan, Web};
 use crate::shared::model::HTTP_LANES;
 
@@ -79,8 +80,9 @@ pub async fn task(
     has_screen: bool,
     ctx: NetCtx,
     speaker: Option<&'static Shared>,
+    voice: &'static VoiceHub,
 ) -> ! {
-    serve(station, saved, host, has_screen, ctx, speaker).await
+    serve(station, saved, host, has_screen, ctx, speaker, voice).await
 }
 
 pub fn worker(
@@ -90,10 +92,10 @@ pub fn worker(
     has_screen: bool,
     ctx: NetCtx,
 ) -> NetworkWorker {
-    NetworkWorker::new(move |spawner, speaker| {
+    NetworkWorker::new(move |spawner, speaker, voice| {
         log::info!("[WIFI] starting the network worker");
         spawner.spawn(
-            task(station, saved, host, has_screen, ctx, speaker)
+            task(station, saved, host, has_screen, ctx, speaker, voice)
                 .expect("the network task fits its slot"),
         );
     })
@@ -106,6 +108,7 @@ pub async fn serve<S, R>(
     has_screen: bool,
     ctx: NetCtx,
     speaker: Option<&'static Shared>,
+    voice: &'static VoiceHub,
 ) -> !
 where
     S: Station,
@@ -119,7 +122,7 @@ where
         .expect("the station hands its interface over on the first ask");
     let mac = mac_of(&device);
     let seed = seed_from(mac);
-    let watch = LinkWatch::new(ctx, speaker);
+    let watch = LinkWatch::new(ctx, speaker, voice);
     watch.note_mac(mac).await;
     #[cfg(feature = "tls")]
     if let Some(ca) = store::ensure_ca(saved.as_deref_mut()) {
@@ -182,6 +185,8 @@ pub(super) struct LinkWatch {
     ctx: NetCtx,
     /// The speaker the browser's voice takes; `None` on a board without one.
     speaker: Option<&'static Shared>,
+    /// The outgoing ring and per-session lanes between the codec and every control session.
+    voice: &'static VoiceHub,
     last: Cell<Option<LinkStatus>>,
     mac: Cell<Option<[u8; 6]>>,
     /// Kept after the panel was told once: the hello answer needs it on every request.
@@ -201,10 +206,11 @@ pub(super) struct LinkWatch {
 }
 
 impl LinkWatch {
-    fn new(ctx: NetCtx, speaker: Option<&'static Shared>) -> Self {
+    fn new(ctx: NetCtx, speaker: Option<&'static Shared>, voice: &'static VoiceHub) -> Self {
         Self {
             ctx,
             speaker,
+            voice,
             last: Cell::new(None),
             mac: Cell::new(None),
             hardware: Cell::new([0; 6]),
@@ -223,6 +229,11 @@ impl LinkWatch {
         self.speaker
     }
 
+    /// The voice hub the codec and every session share.
+    pub(super) fn voice(&self) -> &'static VoiceHub {
+        self.voice
+    }
+
     /// A media request changed a lane: start the frame loop drawing it.
     pub(super) fn wake_render(&self) {
         self.ctx.media_wake.signal(());
@@ -231,6 +242,10 @@ impl LinkWatch {
     /// The last address the link held, so the leaf can name it.
     pub(super) fn note_address(&self, address: Option<[u8; 4]>) {
         self.address.set(address);
+        // Build the leaf now, while no audio is running: the first page load otherwise pays the
+        // key generation and its CA signature (~360 ms) on top of the handshake.
+        #[cfg(feature = "tls")]
+        let _ = self.secure();
     }
 
     #[cfg(feature = "tls")]

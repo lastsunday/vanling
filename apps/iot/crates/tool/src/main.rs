@@ -25,12 +25,14 @@ fn usage() -> String {
          \x20     --no-reset reads the port without the chip noticing, so traffic keeps flowing\n\
          \n\
          media (renders the real lanes; exits non-zero on a defect):\n\
-         \x20 audio|video|page|tone --host <ip> --key <key> [--port 443] [--ca <pem>]\n\
-         \x20     [--secs <n>] [--out <dir>] [--page <path>]\n\
+         \x20 audio|video|page|tone|remote|file --host <ip> --key <key> [--port 443] [--ca <pem>]\n\
+         \x20     [--secs <n>] [--out <dir>] [--page <path>] [--fps <n>]\n\
          \x20     audio: wire rate, gaps and level; video: decode, geometry, colour and block\n\
          \x20     seams; page: switches away from Camera, then requires frames anyway; tone:\n\
-         \x20     the speaker's byte rate against the wire's 16 kHz. --page holds a page of\n\
-         \x20     your choosing; --key also reads $IOT_DEVICE_KEY\n\
+         \x20     the speaker's byte rate against the wire's 16 kHz; remote: sends 160x120\n\
+         \x20     RGB565 up /ws/video and fails if the device closes the lane; file: 48 kbit/s\n\
+         \x20     Opus in 50-packet 0x15 batches, checking the speaker rate and counters.\n\
+         \x20     --page holds a page of your choosing; --key also reads $IOT_DEVICE_KEY\n\
          \n\
          images ([--elf <file>], defaulting to the S3 product image):\n\
          \x20 elf stack                  main stack span, its floor and the headroom\n\
@@ -285,7 +287,7 @@ fn value(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, 
 fn media_command(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     let check = args
         .next()
-        .ok_or("media needs audio, video, page or tone")?;
+        .ok_or("media needs audio, video, page, tone, remote or file")?;
     let mut host = None;
     let mut port = 443u16;
     let mut key = std::env::var("IOT_DEVICE_KEY").ok();
@@ -293,6 +295,7 @@ fn media_command(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     let mut secs = None;
     let mut out = None;
     let mut page = None;
+    let mut fps = None;
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--host" => host = Some(value(&mut args, &flag)?),
@@ -312,6 +315,13 @@ fn media_command(mut args: impl Iterator<Item = String>) -> Result<(), String> {
             }
             "--out" => out = Some(PathBuf::from(value(&mut args, &flag)?)),
             "--page" => page = Some(value(&mut args, &flag)?),
+            "--fps" => {
+                fps = Some(
+                    value(&mut args, &flag)?
+                        .parse()
+                        .map_err(|error| format!("--fps: {error}"))?,
+                )
+            }
             other => return Err(format!("unknown argument {other}")),
         }
     }
@@ -321,7 +331,7 @@ fn media_command(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     }
     let secs = secs.unwrap_or(match check.as_str() {
         "audio" => 5.0,
-        "tone" => 3.0,
+        "tone" | "file" => 3.0,
         _ => 10.0,
     });
     media::run(
@@ -334,6 +344,7 @@ fn media_command(mut args: impl Iterator<Item = String>) -> Result<(), String> {
             secs,
             out,
             page,
+            fps,
         },
     )
 }

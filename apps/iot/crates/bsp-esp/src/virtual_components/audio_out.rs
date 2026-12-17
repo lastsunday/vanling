@@ -233,6 +233,7 @@ where
 
     fn feed(&mut self, now_ms: u64) -> bool {
         self.advance_play_cursor();
+        let playing = self.voice.as_ref().is_some_and(|voice| !voice.done());
         let drained = match self.transfer.as_mut() {
             Some(transfer) => {
                 let drained = self.watchdog.report_drained(now_ms, transfer.is_done());
@@ -241,7 +242,7 @@ where
                         free_bytes: transfer.available_bytes(),
                         ring_bytes: RING_BYTES,
                         runway_ms: self.watchdog.idle_limit_ms(),
-                        playing: self.voice.is_some(),
+                        playing,
                         repaired: false,
                         restarts: self.restarts,
                     });
@@ -254,10 +255,16 @@ where
         if drained {
             debug_assert!(self.pending.is_some());
         }
-        if self.voice.as_ref().is_some_and(|voice| voice.done()) {
+        // A persistent source stays attached across idle gaps; the mixer tells when it is done.
+        if self
+            .voice
+            .as_ref()
+            .is_some_and(|voice| voice.done() && !voice.persistent())
+        {
             self.voice = None;
         }
-        let still = self.voice.is_some() || self.tail || pushed_sound;
+        let active = self.voice.as_ref().is_some_and(|voice| !voice.done());
+        let still = active || self.tail || pushed_sound;
         self.tail = pushed_sound;
         still
     }

@@ -10,10 +10,15 @@ use embassy_time::{Instant, Timer};
 
 use crate::render::RenderSet;
 use crate::runtime::feature::input::IntentBus;
+use crate::runtime::feature::playback::{self, Shared};
+use crate::runtime::feature::voice::VoiceHub;
 use crate::runtime::workers::{CaptureWindow, Http, MediaWake, Scan};
 use iot_core::boot::Readiness;
+use iot_core::drivers::media;
 
 use self::pacing::{FramePacer, Wait};
+#[cfg(feature = "wifi")]
+pub(crate) use self::systems::VoiceSystem;
 pub(crate) use self::systems::{
     CaptureSystem, DemandSystem, GovernorSystem, HttpSystem, NetworkSystem, NoticeSystem,
     PageSystem, PlaybackSystem, Schedule, WebSystem,
@@ -27,6 +32,8 @@ pub async fn run_loop(
     http: &'static Http,
     media_wake: &'static MediaWake,
     readiness: &'static Readiness,
+    voice: &'static VoiceHub,
+    speaker: Option<&'static Shared>,
     mut renderers: RenderSet,
     manager: &mut DeviceManager,
     schedule: &mut Schedule<'_>,
@@ -39,12 +46,18 @@ pub async fn run_loop(
         manager.remeasure(&layout);
         schedule.process_intents(bus, manager, &layout);
         schedule.tick(manager, wall_ms);
+        // The voice codec runs from this loop, so a page streaming the microphone must keep
+        // it awake: parking would leave its 512 ms lane to the next unrelated event.
+        let streaming = media::wanted() & media::WANT_MIC != 0;
+        let speaking = voice.pending() || speaker.is_some_and(playback::output_active);
         let active = renderers.tick(
             manager.state_ref(),
             manager.services().snapshot(manager.state_ref().page()),
             manager.demand(),
             pacing.frame_ms(),
-        ) || manager.notice_active();
+        ) || manager.notice_active()
+            || streaming
+            || speaking;
         renderers.flush().await;
         if !first_frame_reported {
             first_frame_reported = true;

@@ -336,6 +336,8 @@ non-wake-up 语义下允许丢样本（Android："The non wake-up sensors need t
 
 `panel_service` 与驱动半边（`input_task`、`control_loop`）跑在第二个核上：帧传输是阻塞 DMA，采集折叠每 20 ms 忙等 7 ms，两者都会整段占住所在执行器。协调者把画完的帧投成票据等回执；驱动半边整体交给 `IoPlacement::Elsewhere` 的槽位，由核上的 `run_io_from` 取走。只有核上确实起了第二个执行器时才走这条路——没起（单核 C6、S3 无面板）时是 `IoPlacement::Inline`，同一份任务照旧跑在协调者的执行器上，所以 placement 由 `start_executors` 决定，那是有没有第二个核这件事唯一的知情处。`esp_rtos::start_second_core` 固定用 `FROM_CPU_INTR1`，因此 `feed_task` 用 `FROM_CPU_INTR2`。
 
+**codec 不进第二核。** Opus 编码链要 ~20 KiB 栈，而第二核线程只有 8 KiB 静态栈、内部堆又要不到（`ThreadSpawner::try_new` 返回 `None`，`.stack` 被 esp-hal 的 57,344 B 主栈下限卡住），所以 `VoiceSystem` 是协调者的一个 system，和落墨、相机编码同挤 core 0；代价与读数见 `records/iot/playback.md`。
+
 **工作者由拥有其驱动的组合点启动。** 驱动半边由 `run` 用 `Wiring.spawner` 起（`IoPlacement::Inline`）或交给第二核（`Elsewhere`）。网络工作者的驱动类型只有入口认识，所以入口把 station 与 store 取走后就地建出 `Wifi::Worker(NetworkWorker)`——一个只接收 `Spawner` 的闭包；`run` 在 `run_loop` 之前执行它，既不认识射频，也不持有 worker 清单。加一个工作者仍是组合点的一行闭包，而不是多一种交给 `run` 的形状。`main` 因此不 `join` 任何工作者，`run_loop` 是它唯一 `await` 的协调者。`feed_task` 与 `panel_service` 仍由 `start_executors` 起——只有那里知道中断执行器与第二个核。`network::serve` 用本地 `Spawner` 起成任务，future 不必 `Send`：它留在 core 0 的执行器上，跨核的只有 `Io` 束。
 
 句柄由各自的系统持有，组合根在 `register` 时交给它：一个工作者一个系统，加第二个协议只加一个文件与一行 `register`，不改共享结构体。方向名只用角色（`to` 给工作者、`from` 给协调者），peer 名留在 peer 结构体里。停帧时等三条就绪线（意图环、采集窗口、扫描列表），谁发布了谁自然叫醒循环，主循环因此不点名任何 worker。

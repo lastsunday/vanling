@@ -1,31 +1,28 @@
-//! The live lanes: microphone, speaker and the two camera directions cross between the board's
-//! tasks and the network without a lock. Each lane has one writer and one reader; a read that
-//! races a write is detected by a sequence counter and dropped rather than delivered torn.
+//! The live lanes: microphone and both camera directions cross between the board's tasks and the
+//! network without a lock. Each lane has one writer and one reader; a read that races a write is
+//! detected by a sequence counter and dropped rather than delivered torn.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicUsize, Ordering};
+use core::sync::atomic::{AtomicPtr, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
-/// 192 ms of 16 kHz mono samples: a video write can hold the network loop for most of a TLS
-/// round, so the lane has to outlast several 25 ms ticks. Sized against the S3's static
-/// budget — these lanes are `.bss`, and the main stack is what pays for them.
-pub const MIC_SAMPLES: usize = 3_072;
-/// One 128 ms network tick of 16 kHz μ-law, so a tick that lands late still has a whole
-/// frame to hand over while the browser's own ring absorbs the jitter either side.
-pub const SPEAKER_BYTES: usize = 2_048;
-/// The browser camera's picture: 80 x 60 at four bits per pixel.
-pub const VIDEO_WIDTH: usize = 80;
-pub const VIDEO_HEIGHT: usize = 60;
-pub const VIDEO_BYTES: usize = VIDEO_WIDTH * VIDEO_HEIGHT / 2;
-/// The device camera sends a colour 4:2:2 JPEG of half the panel's window, keeping every
-/// [`CAMERA_STEP`]-th pixel. `[实测]` one 320x240 gray frame is 16,822 B at quality 40 and did not
-/// drain inside the socket's 2 s budget (`@/records/iot/https-ws.md`).
-pub const CAMERA_WIDTH: usize = 160;
-pub const CAMERA_HEIGHT: usize = 120;
-pub const CAMERA_STEP: usize = 2;
-pub const CAMERA_QUALITY: u8 = 40;
+/// 512 ms of 16 kHz mono samples: one 320x240 encode holds the executor for up to ~380 ms
+/// (measured), so the lane has to outlast it. `.bss`: the main stack pays for every sample.
+pub const MIC_SAMPLES: usize = 8_192;
+/// The browser's picture, 160x120 in the panel's byte order. `[实测]` this TLS path carries
+/// ~200 kB/s: 38,400 B fits twice a second, while 320x240 (153,600 B) saturates it at 1 fps.
+pub const VIDEO_WIDTH: usize = 160;
+pub const VIDEO_HEIGHT: usize = 120;
+pub const VIDEO_BYTES: usize = VIDEO_WIDTH * VIDEO_HEIGHT * 2;
+/// The device camera encodes the panel window itself; see `records/iot/https-ws.md`.
+pub const CAMERA_WIDTH: usize = 320;
+pub const CAMERA_HEIGHT: usize = 240;
+pub const CAMERA_STEP: usize = 1;
+/// The 40 KiB cap holds a colour frame at this quality; `camera_ms` paces the stream, not size.
+pub const CAMERA_QUALITY: u8 = 65;
 /// The sensor's window is the panel's, and both axes divide by any step this cap allows.
-pub const CAMERA_MAX_BYTES: usize = 16 * 1_024;
+pub const CAMERA_MAX_BYTES: usize = 40 * 1_024;
 
 /// A single-producer, single-consumer lane of fixed-size items.
 pub struct Lane<T: Copy, const N: usize> {
@@ -33,6 +30,8 @@ pub struct Lane<T: Copy, const N: usize> {
     /// Total items ever pushed; the reader keeps its own cursor. Wrapping is intentional:
     /// at 16 kHz a `u32` turns over in days, and every comparison below is modulo 2^32.
     head: AtomicU32,
+    /// Reader cursor, published so a producer can see free room without a lock.
+    read: AtomicU32,
     /// Odd while a push is in flight.
     seq: AtomicU32,
     dropped: AtomicU32,
@@ -46,11 +45,27 @@ impl<T: Copy, const N: usize> Lane<T, N> {
         Self {
             buf: UnsafeCell::new([zero; N]),
             head: AtomicU32::new(0),
+            read: AtomicU32::new(0),
             seq: AtomicU32::new(0),
             dropped: AtomicU32::new(0),
         }
     }
 
+    /// Zero-filled lane directly on the heap, avoiding a stack-sized temporary.
+    ///
+    /// # Safety
+    /// All-zero bytes must be the intended initial value of `T`.
+    pub unsafe fn alloc_zeroed() -> *mut Self {
+        let layout = core::alloc::Layout::new::<Self>();
+        // SAFETY: caller warrants zero is a valid value of `T`; Lane adds only atomics.
+        let raw = unsafe { alloc::alloc::alloc_zeroed(layout) }.cast::<Self>();
+        if raw.is_null() {
+            alloc::alloc::handle_alloc_error(layout);
+        }
+        raw
+    }
+
+    /// Writes without checking room: an unread item is overwritten and later skipped.
     pub fn push(&self, items: &[T]) {
         if items.is_empty() {
             return;
@@ -65,6 +80,19 @@ impl<T: Copy, const N: usize> Lane<T, N> {
         self.head
             .store(at.wrapping_add(items.len() as u32), Ordering::Release);
         self.seq.fetch_add(1, Ordering::Release);
+    }
+
+    /// Enqueues only what fits; a full lane rejects the whole call instead of overwriting.
+    pub fn try_push(&self, items: &[T]) -> bool {
+        if items.is_empty() {
+            return true;
+        }
+        if self.pending().saturating_add(items.len()) > N {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+            return false;
+        }
+        self.push(items);
+        true
     }
 
     /// Copies what arrived since `last`, dropping the oldest items when the reader fell more
@@ -95,11 +123,100 @@ impl<T: Copy, const N: usize> Lane<T, N> {
             return 0;
         }
         *last = head;
+        self.read.store(head, Ordering::Release);
+        count
+    }
+
+    /// Copies the oldest unread items in order for a producer that never overwrites unread
+    /// items (`try_push` or a room-checked append). Unlike [`take_next`](Self::take_next), a
+    /// concurrent append does not make the whole read return zero.
+    pub fn take_next_committed(&self, out: &mut [T], last: &mut u32) -> usize {
+        let head = self.head.load(Ordering::Acquire);
+        let behind = head.wrapping_sub(*last);
+        if behind == 0 {
+            return 0;
+        }
+        let count = behind.min(out.len() as u32) as usize;
+        let start = *last;
+        // SAFETY: the producer only appends and publishes `head` after the copy; items in
+        // `[*last, head)` are immutable until the reader advances past them.
+        let buf = unsafe { &*self.buf.get() };
+        for (index, item) in out[..count].iter_mut().enumerate() {
+            *item = buf[start.wrapping_add(index as u32) as usize % N];
+        }
+        let next = start.wrapping_add(count as u32);
+        *last = next;
+        self.read.store(next, Ordering::Release);
+        count
+    }
+
+    /// Copies the oldest unread items in order, advancing the cursor; items overwritten
+    /// while the reader fell behind are skipped.
+    pub fn take_next(&self, out: &mut [T], last: &mut u32) -> usize {
+        let head = self.head.load(Ordering::Acquire);
+        let behind = head.wrapping_sub(*last);
+        if behind == 0 {
+            return 0;
+        }
+        let skipped = behind.saturating_sub(N as u32);
+        let start = last.wrapping_add(skipped);
+        let count = (behind - skipped).min(out.len() as u32) as usize;
+        if count == 0 {
+            return 0;
+        }
+        if skipped > 0 {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+        }
+        let seq = self.seq.load(Ordering::Acquire);
+        if seq & 1 == 1 {
+            return 0;
+        }
+        // SAFETY: the copy is checked against `seq` afterwards; a racing push makes it torn
+        // and the copy is discarded.
+        let buf = unsafe { &*self.buf.get() };
+        for (index, item) in out[..count].iter_mut().enumerate() {
+            *item = buf[start.wrapping_add(index as u32) as usize % N];
+        }
+        if self.seq.load(Ordering::Acquire) != seq {
+            return 0;
+        }
+        let next = start.wrapping_add(count as u32);
+        *last = next;
+        self.read.store(next, Ordering::Release);
         count
     }
 
     pub fn behind(&self, last: u32) -> usize {
         self.head.load(Ordering::Acquire).wrapping_sub(last) as usize
+    }
+
+    /// Items pushed but not yet taken.
+    pub fn pending(&self) -> usize {
+        self.head
+            .load(Ordering::Acquire)
+            .wrapping_sub(self.read.load(Ordering::Acquire)) as usize
+    }
+
+    /// Items pushed since `floor` or the reader cursor, whichever is newer; a flush sets
+    /// `floor` to its cut point without writing the reader's cursor.
+    pub fn pending_since(&self, floor: u32) -> usize {
+        let head = self.head.load(Ordering::Acquire);
+        let read = self.read.load(Ordering::Acquire);
+        let base = if (floor.wrapping_sub(read) as i32) > 0 {
+            floor
+        } else {
+            read
+        };
+        head.wrapping_sub(base) as usize
+    }
+
+    pub fn room(&self) -> usize {
+        N.saturating_sub(self.pending())
+    }
+
+    /// Moves the consumer cursor to `last` without copying; used when a lane is flushed.
+    pub fn advance(&self, last: u32) {
+        self.read.store(last, Ordering::Release);
     }
 
     /// Total items ever pushed: the cursor a reader starts from to skip everything.
@@ -203,22 +320,13 @@ impl Frame {
 }
 
 static MIC: Lane<i16, MIC_SAMPLES> = Lane::new(0);
-static SPEAKER: Lane<u8, SPEAKER_BYTES> = Lane::new(0);
 static CAMERA: Frame = Frame::new(CAMERA_MAX_BYTES);
-static REMOTE: Frame = Frame::new(VIDEO_BYTES);
+/// The browser's picture is allocated on first use: in `.bss` its 37.5 KiB would land beside
+/// the camera's DMA arena, where the main stack pays for both.
+static REMOTE: AtomicPtr<Frame> = AtomicPtr::new(core::ptr::null_mut());
 /// What the page asked the board to stream, and at what pace.
 static WANTED: AtomicU8 = AtomicU8::new(0);
 static FRAME_MS: AtomicU32 = AtomicU32::new(250);
-/// A pause, a seek or a stop: whatever the browser sent and does not want played any more.
-/// The lane's cursor belongs to the speaker's reader, so this is how the network side asks it
-/// to let go — without it a seek plays out the old position for its whole 128 ms backlog.
-static SPEAKER_FLUSH: AtomicBool = AtomicBool::new(false);
-/// The head at the moment of that request: bytes pushed afterwards are the new position.
-static SPEAKER_CUT: AtomicU32 = AtomicU32::new(0);
-/// μ-law bytes the speaker's reader has decoded since boot. Divided by the seconds it took,
-/// this is the playback rate: the wire is 16 kHz and each byte is worth 62.5 µs, so a rate of
-/// 8,000 B/s means every byte is being played twice.
-static SPEAKER_TAKEN: AtomicU32 = AtomicU32::new(0);
 
 pub const WANT_MIC: u8 = 1;
 pub const WANT_VIDEO: u8 = 2;
@@ -228,52 +336,55 @@ pub fn mic() -> &'static Lane<i16, MIC_SAMPLES> {
     &MIC
 }
 
-pub fn speaker() -> &'static Lane<u8, SPEAKER_BYTES> {
-    &SPEAKER
-}
-
-/// Drops whatever the browser already handed over: a pause, a seek, a stop.
-pub fn flush_speaker() {
-    SPEAKER_CUT.store(SPEAKER.head(), Ordering::Relaxed);
-    SPEAKER_FLUSH.store(true, Ordering::Release);
-}
-
-/// The reader's new cursor when a flush was asked for since the last call: everything pushed
-/// up to then is skipped, and anything pushed after is the browser's new position.
-pub fn take_speaker_flush() -> Option<u32> {
-    if !SPEAKER_FLUSH.swap(false, Ordering::AcqRel) {
-        return None;
-    }
-    Some(SPEAKER_CUT.load(Ordering::Acquire))
-}
-
-/// Counts bytes the speaker's reader has decoded; see [`SPEAKER_TAKEN`].
-pub fn note_speaker_taken(count: u32) {
-    SPEAKER_TAKEN.fetch_add(count, Ordering::Relaxed);
-}
-
-/// Total μ-law bytes decoded on the speaker lane: sample it twice to read the playback rate.
-pub fn speaker_taken() -> u32 {
-    SPEAKER_TAKEN.load(Ordering::Relaxed)
-}
-
 pub fn camera() -> &'static Frame {
     &CAMERA
 }
 
-pub fn remote() -> &'static Frame {
-    &REMOTE
+pub fn remote() -> Option<&'static Frame> {
+    let pointer = REMOTE.load(Ordering::Acquire);
+    // SAFETY: a non-null pointer is a leaked allocation that is never freed.
+    (!pointer.is_null()).then(|| unsafe { &*pointer })
+}
+
+/// Allocates the browser's picture on first use, so a board that never opens the camera page
+/// never pays for it.
+pub fn remote_frame() -> &'static Frame {
+    let mut pointer = REMOTE.load(Ordering::Acquire);
+    if pointer.is_null() {
+        let fresh = Box::into_raw(Box::new(Frame::new(VIDEO_BYTES)));
+        pointer = match REMOTE.compare_exchange(
+            core::ptr::null_mut(),
+            fresh,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => fresh,
+            Err(existing) => {
+                // SAFETY: the loser was never published, so only this branch can hold it.
+                drop(unsafe { Box::from_raw(fresh) });
+                existing
+            }
+        };
+    }
+    // SAFETY: a non-null pointer is a leaked allocation that is never freed.
+    unsafe { &*pointer }
 }
 
 pub fn wanted() -> u8 {
     WANTED.load(Ordering::Relaxed)
 }
 
-pub fn want(bits: u8) {
-    WANTED.store(bits, Ordering::Relaxed);
+/// Asks for what one session streams; the two lanes own different bits.
+pub fn demand(bits: u8) {
+    WANTED.fetch_or(bits, Ordering::Relaxed);
+}
+
+/// Lets go of the bits a closing session owned.
+pub fn release(bits: u8) {
+    WANTED.fetch_and(!bits, Ordering::Relaxed);
     // A lane nobody drains any more must not hold the producer back: the next session's first
     // frame is owed an encode, not a wait for the one the old one left behind.
-    if bits & WANT_VIDEO == 0 {
+    if bits & WANT_VIDEO != 0 {
         CAMERA.delivered();
     }
 }
@@ -286,10 +397,10 @@ pub fn set_frame_ms(ms: u32) {
     FRAME_MS.store(ms.clamp(100, 2_000), Ordering::Relaxed);
 }
 
-/// The stream's own floor: a capture holds the sensor clock on for ~200 ms, so a faster
-/// request would leave the radio no idle gap and put the link back where it started
+/// The stream's own floor: a capture holds the sensor clock on for ~200 ms plus an ~89 ms
+/// encode, so 350 ms leaves the radio an idle gap without halving the stream
 /// (`@/records/iot/camera.md`).
-pub const CAMERA_MIN_MS: u32 = 500;
+pub const CAMERA_MIN_MS: u32 = 350;
 
 pub fn camera_ms() -> u32 {
     frame_ms().max(CAMERA_MIN_MS)
@@ -316,40 +427,6 @@ fn rgb565(src: &[u8], offset: usize) -> (u8, u8, u8) {
     )
 }
 
-/// Packs an RGB565 frame down to four bits per pixel, one sample every `step` pixels.
-pub fn pack_gray565(
-    src: &[u8],
-    width: usize,
-    height: usize,
-    step: usize,
-    out: &mut [u8],
-) -> Option<usize> {
-    let step = step.max(1);
-    let out_w = width / step;
-    let out_h = height / step;
-    let bytes = out_w.div_ceil(2) * out_h;
-    if out_w == 0 || out_h == 0 || out.len() < bytes || src.len() < width * height * 2 {
-        return None;
-    }
-    out[..bytes].fill(0);
-    for row in 0..out_h {
-        for column in 0..out_w {
-            let offset = ((row * step) * width + column * step) * 2;
-            let (r8, g8, b8) = rgb565(src, offset);
-            let gray = ((u32::from(r8) * 77 + u32::from(g8) * 150 + u32::from(b8) * 29) >> 8) as u8;
-            let luma = gray >> 4;
-            let index = row * out_w + column;
-            let slot = &mut out[index / 2];
-            *slot |= if index.is_multiple_of(2) {
-                luma << 4
-            } else {
-                luma
-            };
-        }
-    }
-    Some(bytes)
-}
-
 /// Encodes an RGB565 picture as a baseline colour JPEG for the browser lane, taking every
 /// `step`-th pixel of both axes.
 pub fn encode_jpeg565(
@@ -370,36 +447,33 @@ pub fn encode_jpeg565(
 
 /// Paints the browser's picture into a panel frame; `false` while a publish races the read.
 pub fn blit_remote(dst: &mut [u8], dst_width: usize, dst_height: usize) -> bool {
-    let seq = REMOTE.seq.load(Ordering::Acquire);
-    if seq & 1 == 1 || REMOTE.len.load(Ordering::Acquire) < VIDEO_BYTES {
+    let Some(remote) = remote() else {
+        return false;
+    };
+    let seq = remote.seq.load(Ordering::Acquire);
+    if seq & 1 == 1 || remote.len.load(Ordering::Acquire) < VIDEO_BYTES {
         return false;
     }
     // SAFETY: the copy is checked against `seq` afterwards; a racing publish can only tear
     // this frame, which the next one replaces.
-    let packed = unsafe { &*REMOTE.buf.get() };
-    blit_gray565(packed, dst, dst_width, dst_height);
-    REMOTE.seq.load(Ordering::Acquire) == seq
+    let src = unsafe { &*remote.buf.get() };
+    blit_rgb565(src, dst, dst_width, dst_height);
+    remote.seq.load(Ordering::Acquire) == seq
 }
 
-/// Blits a packed four-bit picture into an RGB565 frame, pixel for pixel of the output.
-fn blit_gray565(packed: &[u8], dst: &mut [u8], dst_width: usize, dst_height: usize) {
-    let src_width = VIDEO_WIDTH;
-    if packed.len() < VIDEO_BYTES || dst.len() < dst_width * dst_height * 2 {
+/// Copies the picture into an RGB565 frame by nearest neighbour. Both sides carry the high
+/// byte first ([`rgb565`]), so the two bytes travel as they are.
+fn blit_rgb565(src: &[u8], dst: &mut [u8], dst_width: usize, dst_height: usize) {
+    if src.len() < VIDEO_BYTES || dst.len() < dst_width * dst_height * 2 {
         return;
     }
     for y in 0..dst_height {
         let src_row = y * VIDEO_HEIGHT / dst_height;
         for x in 0..dst_width {
-            let src_column = x * src_width / dst_width;
-            let index = src_row * src_width + src_column;
-            let shift = if index.is_multiple_of(2) { 4 } else { 0 };
-            let nibble = (packed[index / 2] >> shift) & 0x0f;
-            let value = u32::from(nibble) * 0x11;
-            let pixel = ((value >> 3) << 11) | ((value >> 2) << 5) | (value >> 3);
-            let offset = (y * dst_width + x) * 2;
-            // The panel and the sensor both take the high byte first ([`rgb565`]); a
-            // little-endian write here put every browser picture on the glass as a colour block.
-            dst[offset..offset + 2].copy_from_slice(&(pixel as u16).to_be_bytes());
+            let src_column = x * VIDEO_WIDTH / dst_width;
+            let from = (src_row * VIDEO_WIDTH + src_column) * 2;
+            let at = (y * dst_width + x) * 2;
+            dst[at..at + 2].copy_from_slice(&src[from..from + 2]);
         }
     }
 }
@@ -409,11 +483,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_lane_publishes_room_and_refuses_a_full_push_whole() {
+        let lane = Lane::<u16, 4>::new(0);
+        assert_eq!(lane.room(), 4);
+        assert!(lane.try_push(&[1, 2, 3]));
+        assert_eq!(lane.pending(), 3);
+        assert_eq!(lane.room(), 1);
+        assert!(!lane.try_push(&[4, 5]), "a batch that does not fit entered");
+        assert_eq!(lane.pending(), 3, "the refused batch partly entered");
+        assert_eq!(lane.dropped(), 1);
+        let mut out = [0u16; 2];
+        let mut last = 0;
+        assert_eq!(lane.take_next(&mut out, &mut last), 2);
+        assert_eq!(out, [1, 2]);
+        assert_eq!(lane.room(), 3);
+        assert!(lane.try_push(&[4, 5, 6]));
+        let head = lane.head();
+        lane.advance(head);
+        assert_eq!(lane.pending(), 0);
+        assert_eq!(lane.pending_since(2), 0);
+    }
+
+    #[test]
     fn the_camera_never_outruns_its_share_of_the_link() {
         set_frame_ms(100);
-        assert_eq!(camera_ms(), 500);
-        set_frame_ms(500);
-        assert_eq!(camera_ms(), 500);
+        assert_eq!(camera_ms(), 350);
+        set_frame_ms(350);
+        assert_eq!(camera_ms(), 350);
         set_frame_ms(800);
         assert_eq!(camera_ms(), 800);
         set_frame_ms(250);
@@ -423,8 +519,8 @@ mod tests {
     fn a_picture_is_due_on_the_first_pass_and_not_again_inside_the_floor() {
         set_frame_ms(100);
         assert!(camera_due(None, 0), "the first picture is always due");
-        assert!(!camera_due(Some(0), 499));
-        assert!(camera_due(Some(0), 500));
+        assert!(!camera_due(Some(0), 349));
+        assert!(camera_due(Some(0), 350));
         assert!(
             !camera_due(Some(10_000), 5_000),
             "a stamp ahead of now is not a reason to encode"
@@ -443,6 +539,39 @@ mod tests {
         assert_eq!(lane.take(&mut out, &mut last), 4);
         assert_eq!(&out[..4], &[9, 10, 11, 12]);
         assert!(lane.dropped() > 0);
+    }
+
+    #[test]
+    fn a_fifo_take_reads_in_order_and_skips_overwritten_items() {
+        let lane: Lane<u8, 8> = Lane::new(0);
+        lane.push(&[1, 2, 3, 4, 5, 6]);
+        let mut out = [0u8; 3];
+        let mut last = 0;
+        assert_eq!(lane.take_next(&mut out, &mut last), 3);
+        assert_eq!(&out[..3], &[1, 2, 3]);
+        assert_eq!(lane.take_next(&mut out, &mut last), 3);
+        assert_eq!(&out[..3], &[4, 5, 6]);
+        assert_eq!(lane.take_next(&mut out, &mut last), 0);
+        lane.push(&[7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]);
+        assert_eq!(lane.take_next(&mut out, &mut last), 3);
+        assert_eq!(&out[..3], &[10, 11, 12], "oldest overwritten items skipped");
+        assert!(lane.dropped() > 0);
+    }
+
+    #[test]
+    fn a_committed_fifo_take_reads_checked_appends_in_order() {
+        let lane: Lane<u8, 8> = Lane::new(0);
+        assert!(lane.try_push(&[1, 2, 3]));
+        let mut out = [0u8; 2];
+        let mut last = 0;
+        assert_eq!(lane.take_next_committed(&mut out, &mut last), 2);
+        assert_eq!(&out, &[1, 2]);
+        assert!(lane.try_push(&[4, 5]));
+        assert_eq!(lane.take_next_committed(&mut out, &mut last), 2);
+        assert_eq!(&out, &[3, 4]);
+        assert_eq!(lane.take_next_committed(&mut out, &mut last), 1);
+        assert_eq!(out[0], 5);
+        assert_eq!(lane.pending(), 0);
     }
 
     #[test]
@@ -472,7 +601,7 @@ mod tests {
         let frame = camera();
         frame.publish(&[1]);
         assert!(frame.waiting());
-        want(0);
+        release(WANT_VIDEO);
         assert!(
             !frame.waiting(),
             "the next session must not inherit the wait"
@@ -533,15 +662,6 @@ mod tests {
     }
 
     #[test]
-    fn a_black_picture_packs_to_zero_nibbles() {
-        let src = [0u8; 8 * 4 * 2];
-        let mut out = [0xffu8; 8];
-        let bytes = pack_gray565(&src, 8, 4, 2, &mut out).expect("fits");
-        assert_eq!(bytes, 2 * 2 / 2 * 2);
-        assert!(out[..bytes].iter().all(|byte| *byte == 0));
-    }
-
-    #[test]
     fn the_sensors_high_byte_is_the_red_half() {
         // The DVP bus sends 0xf8 first for pure red. Read the other way round the same two
         // bytes are a dark blue-green, which is what turned every picture into chroma noise.
@@ -551,45 +671,16 @@ mod tests {
 
     #[test]
     fn the_browser_picture_reaches_the_glass_in_the_panels_byte_order() {
-        // One nibble repeated is symmetric under a byte swap; 0x11 in both halves is not.
-        let mut packed = [0u8; VIDEO_BYTES];
-        packed[0] = 0x11;
+        // A grey pixel repeated is symmetric under a byte swap; 0x1082 is not.
+        let mut src = [0u8; VIDEO_BYTES];
+        src[..2].copy_from_slice(&[0x10, 0x82]);
         let mut frame = [0u8; 2 * 2 * 2];
-        blit_gray565(&packed, &mut frame, 2, 2);
-        assert_eq!(
-            &frame[..2],
-            &[0x10, 0x82],
-            "a 0x11 nibble widened to RGB565"
-        );
+        blit_rgb565(&src, &mut frame, 2, 2);
+        assert_eq!(&frame[..2], &[0x10, 0x82], "the picture reaches the glass");
         assert_ne!(
             &frame[..2],
             &[0x82, 0x10],
             "the panel takes the high byte first"
-        );
-    }
-
-    #[test]
-    fn a_flush_skips_the_old_position_but_keeps_what_came_after() {
-        let lane = speaker();
-        let mut out = [0u8; 8];
-        let mut last = lane.head();
-        assert_eq!(
-            take_speaker_flush(),
-            None,
-            "nothing asked before the first pause"
-        );
-        lane.push(&[1, 2, 3, 4]);
-        assert_eq!(lane.take(&mut out, &mut last), 4);
-        lane.push(&[5, 6]);
-        flush_speaker();
-        lane.push(&[7, 8]);
-        last = take_speaker_flush().expect("a pause is answered once");
-        assert_eq!(take_speaker_flush(), None, "one pause answers one flush");
-        assert_eq!(lane.take(&mut out, &mut last), 2);
-        assert_eq!(
-            &out[..2],
-            &[7, 8],
-            "the queued tail of the old position is gone"
         );
     }
 }

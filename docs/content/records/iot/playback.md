@@ -63,11 +63,15 @@ watchdog 的同类错法更贵：`tx_idle` 在 FIFO 瞬时空的那一刻就拉�
 
 `[测试]` `a_spent_source_never_reports_playing_again` 与 `a_brief_idle_between_feeds_is_not_a_drained_stream` 分别钉住两个方向；后者按一个整环的播放时长逐节拍走完。
 
-## 提示音叠加到通话上
+## 总混音器：独立通道、one-shot 源槽与饱和总线
 
-`[测试]` `a_cue_adds_to_the_call_instead_of_cutting_it`：`Mix` 把 `CUE` 和正在放的 `Live` 源逐样本饱和相加，两支源都放完才报 `Finished`。
+核心在 `crates/core/src/drivers/mixer.rs`，只认音频域概念：固定 8 条流通道（`MAX_STREAMS`）与 4 个 one-shot 源槽（`MAX_SOURCES`）。每条流由 `MixHandle` 推 16 kHz 单声道 i16；填充时按整数 3× 插值到 48 kHz，每通道 Q16 `Gain` 做 10 ms 线性淡入淡出；各通道与源槽用 i32 饱和累加，再限幅到 `DEFAULT_PEAK = 23_000`。`Mixer::fill` 在 feed 中断里只做整数算术、无分配、无日志、无长锁（见 `Cp0Disabled`）。
 
-改之前 `start()` 直接把页面提示音交给喇叭：通话期间触发提示音，页面相位是 `Playing`，触发被记成 `dropped`，喇叭仍放浏览器语音。改成叠加后，提示音在通话中也能听见，且不打断语音；单独的提示音仍是普通一支源，`start()` 在喇叭空闲时立即起 `Mix`。
+通道只在 `Mixer::open` 时从池里取，首次使用通过 `alloc_zeroed` 直接零填到堆（`StreamRing::alloc_zeroed`）；关闭时先按 ramp 淡出，淡出完成后回收环入池复用，池满时新连接可复用仍在淡出的通道（截掉剩余尾音）。`idle()` 要求 `!stopping && !flowing && !releasing && current == 0 && previous == 0` 且没有排队样本（`at == len && ring.behind(last) == 0`），所以 `done()`/`Finished` 会等 3 秒保持与淡出走完。
+
+断流保持上一样本；空 `SILENCE_RELEASE_SAMPLES = 48_000` 个输入间隔（3 秒）后进入 `releasing`，按 ramp 淡到 0 再释放（`flowing=false`，状态清零）；淡出期间来新包恢复电平。对应测试：`a_gap_holds_the_last_sample_until_three_seconds_pass`；开始/结束淡入淡出见 `a_stream_fades_in_on_start_and_fades_out_on_close`；增益斜坡见 `gain_ramps_to_the_requested_level`；插值见 `a_stream_is_interpolated_three_to_one`；双源相加与余量见 `two_sources_sum_and_the_bus_holds_its_headroom`；源槽叠加与满池拒绝见 `sources_stack_and_a_full_pool_refuses_without_dropping_the_rest`；单通道 flush 不影响其他路见 `a_flush_cuts_one_stream_and_leaves_the_other_alone` 与 `a_flushed_stream_fades_out_then_in_at_its_new_position`；满环拒绝整次写入并计数见 `a_full_ring_refuses_pushes_and_counts_them`；通道复用不播放旧尾音见 `a_closed_channel_can_be_reused_without_hearing_the_old_cut`。
+
+`[测试]` 业务层：每个控制 WS 会话认证后各拿一条 live 与 file 通道（8 通道池即最多 4 个会话），`sessions_allocate_lanes_per_packet_kind_and_flush_only_the_file_lane` 钉住每条会话的 live/file 包 lane 懒分配、`flush_file` 只重设 file 解码器与 file 游标而保留 live lane 包、关闭后槽位释放；`a_file_batch_yields_each_packet_and_rejects_malformed_bytes` 钉住 1–50 包/7 KiB 校验，`full_packet_lanes_reject_a_whole_batch_and_count_it` 钉住 lane 满整批拒绝，`decode_leaves_a_packet_queued_when_the_mixer_ring_is_full` 与 `decode_rotates_sessions_and_alternates_live_and_file` 钉住 PCM 环余量节流与轮转公平；`a_stream_attachment_marks_the_bus_active` 与 `a_channel_gets_its_own_ring_and_releases_it` 钉住持久混音的附着/声明的活动与通道池释放。旧 `Mix`/`Live`/`CUE` 类型与全局喇叭 lane 已删除。
 
 ## 音效配方
 
@@ -195,9 +199,11 @@ MIDI 不解决合成能力（不带音色，逐音符包络两版都没有），
 
 修法：`BoardSpeaker::set_volume` 显式转发到 `Codec`，`Silent` 保持 `Ok`（无声卡板子不该报错）。`[测试]` `the_board_output_passes_a_volume_to_its_codec` 断言百分比确实到达 codec；`a_volume_percentage_slides_inside_the_usable_range` 断言它被换算成 `REG_DAC_VOLUME(0x32)` 的 0x5B…0xB3；`a_board_with_no_codec_accepts_a_volume_without_one` 钉住无声卡路径。
 
-## 通话欠载保持上一样本
+`[测试，2026-12-17]` 进入 Media 页曾把音量重置回 60%：页面 effect 挂载就发 `{audio, volume:60}`，设备 `media` 又无条件 `set_volume`；切页还会因 React Activity 重挂载而重发命令。现在 `playback::Output` 记住成功电平并写进 `WebState.volume`，页面滑块只跟随设备状态、仅在用户提交时发 `{volume}`；`control_media` 只处理出现的字段，只发 `volume` 不动麦克风；`Tabs` 用 `keepMountedMode="display-none"` 避免切页卸载 Media 的 effect/会话。单测：`a_volume_change_is_remembered_for_the_page`、`a_volume_only_media_message_does_not_touch_the_microphone`、`boot.spec.tsx` 的 `does not send media commands merely by booting or switching tabs`。
 
-`[测试]` `Live` 源在没有新字节时不再补 0：样本本该连续，跳 0 是一次可听的 click。保持上一样本直到 3 秒静音退出，`ws` 侧的 `pull` 同规则。`a_gap_holds_the_last_sample_instead_of_dropping_to_silence` 钉住这一点。
+## 断流保持上一样本然后淡出
+
+`[测试]` `a_gap_holds_the_last_sample_until_three_seconds_pass`：流断流时保持上一样本，不跳 0（click）；3 秒无输入后按 ramp 淡出释放；淡出期间来包把增益拉回电平，完全释放后重新从 0 淡入。实现见上一节。
 
 ## 半速、降八度、爆音：MONO 下多写了一槽
 
@@ -205,8 +211,68 @@ MIDI 不解决合成能力（不带音色，逐音符包络两版都没有），
 
 修法：`BYTES_PER_FRAME` 改 2 B、`pack_mono` 只写 active slot、`CHUNK_BYTES` 960→480（仍是 `BYTES_PER_FRAME` 的整数倍，描述符才切得整帧），删掉多余的 `CAPTURE_BYTES_PER_FRAME`。`[实测，S3 2026-12-15]` 修完 `media tone` 得 `47760 bytes taken in 3.03 s = 15773 B/s, 0.99x real time`；`media audio` 得 `63255 samples over 4.01 s = 15947 Hz, 98 frames, longest gap 93 ms`。
 
-## 播放控件：进度、暂停、停止在浏览器侧管节奏
+## 播放控件：预填 2 s、200 ms 批量追发、进度按估计播放位置
 
-设备只认“字节流 + 一个清空信号”，所以进度/暂停/停止/拖动都由浏览器算：文件按 50 ms 一帧切（`0x12`），进度条读发送字节数（`percent` 只在变化时 setState，50 ms 一帧也不会让 React 每帧重画），暂停即停发，停止则停发 + `{"t":"speaker"}` 让设备 flush 掉喇叭 lane 里还没播的部分（`media::flush_speaker()` / `take_speaker_flush()`）。不 flush 的话，暂停后还能听到最多一个 lane 长度（128 ms）的残音，停止更是要把整段排空。
+设备只认“字节流 + 一个清空信号”，文件播放由浏览器按 20 ms、48 kbit/s Opus 包切好（实时语音仍是 24 kbit/s），经 `0x15` 批量消息发送（`[0x15][count u8][u16 BE len + opus]...`，`count` 1–50，整帧含 lane 字节 ≤7 KiB，见 `@/records/iot/https-ws.md`）。浏览器一次预填 100 包（2 s，两批 50 包），随后每 200 ms 按 `起点 + 已过时间` 追发到“估计已播 + 2 s”：落后不超过 2 s（100 包）时在有界范围内补发；落后更远时先发 `{"t":"speaker"}` flush 设备 file 通道，再把起点与墙钟重锚到当前估计播放位置并重新预填。`sendBinary` 失败不推进 `fileAt` 并停住本轮追发等下一拍；`flushSpeaker` 返回成功与否，暂停、播放中拖动、继续和停止都一致处理。`FileStatus.sent` 和进度条因此是**按墙钟估计的播放进度**，不再是已发送字节/包数。暂停把位置回卷到 `min(total, 起点 + floor(已过时间 / 20 ms))` 再 flush；继续从该位置重新预填并 flush；播放中 seek 从新位置重启定时器和预填并 flush；停止归零、停表并 flush。全部包已发完后不提前 flush 尾音，而是等估计播放位置走完整段文件才清状态并回调 `onFileEnded`；这条结束判据依赖设备按 16 kHz 实时消费，不读设备回执。`[测试]` `media.spec.ts` 覆盖 50 包/7 KiB 封顶、立即预填、200 ms 补发、有界追发、远距 flush 重同步、发送失败不推进、暂停/seek/停止/resume 与 flush 失败分支。进度条另外显示已播/总时长 `mm:ss / mm:ss`（超过 1 小时用 `h:mm:ss`，拖动时预览目标时刻），由 `formatClock` 格式化 `FileStatus.sent/total × 20 ms`；`formatClock` 覆盖 0 秒、分钟与小时边界。
 
-`[测试]` `a_flush_skips_the_old_position_but_keeps_what_came_after` 钉住 flush 只丢已经写出去的位置之前的部分；前端 `media.spec.ts` 覆盖暂停/继续/停止/拖动后的发送节奏。
+设备侧 `0x15` 由发送方会话的 `push_file_batch` 先整批校验（`file_batch`：`count` 1–50、单包非空且 ≤1,276 B、整帧含 lane ≤7 KiB、无尾随字节；畸形/截断/超限整批丢弃，不部分入队），再推进该会话懒分配的 128 槽 file 包 lane（约 2.56 s）；lane 放不下整批时整批拒绝并计数。`0x12` 一包一条消息推进 32 槽 live 包 lane。每个控制 WS 会话认证成功后从混音器 8 通道池开 live + file 两条通道，各自有 Opus 解码器与 32,768 样本（2.048 s）的 PCM 环；解码前先确认 PCM 环能容下整帧 320 样本，放不下就不消费包、留待下一拍；协调器每拍以 `AUDIO_BURST_FRAMES = 10` 的有界预算在各会话间轮转，并在同会话 live/file 间逐包交替，解码 inbox 压到 1 包（省约 11 KiB 堆）。`MixHandle::push` 在环满时拒绝并计数，不再覆盖旧样本；`{"t":"speaker"}` flush 只作用于发送方会话的 file 通道（清 PCM 通道并重置 file 解码器/游标），混音器先按 ramp 把旧位置淡出到 0 再在新位置淡入，保留 i32 饱和累加与 `DEFAULT_PEAK = 23_000` 限幅。`query:true` 返回混音器跨所有通道消费的输入样本累计数 `samples`、拒绝计数 `dropped`（包 lane/批次拒绝 + 混音器 PCM 拒绝）与 `flushes`；`VoiceHub` 暴露 dropped/flushes。无喇叭的板子（C6）不打开通道、不分配包 lane/PCM 环；PCM 环随通道打开零填充到堆，包 lane 与解码器在首次用时通过零填充堆分配懒创建。有排队包或静音/淡出输出待处理时协调器保持 awake。
+
+`[实测，S3 2026-12-16]` **必须显式零填充堆分配**：早先懒分配若用 `Box::new(Lane::new(Packet::ZERO))`，123,276 B 的 `Lane` 临时对象先落主栈，溢出后破坏分配器状态，串口报 `memory allocation of 123276 bytes failed` 并复位；`speaker()` 的 65,536 B `Lane` 同理。现在包 lane（file 128 槽约 164 KB、live 32 槽约 41 KB）与混音器每通道 PCM 环（32,768 样本≈64 KiB）都走 `alloc_zeroed` / `Lane::alloc_zeroed()` 直接零填到堆，不在栈上造同尺寸临时量。`StreamChannel` 的 scratch 压到 `MIX_FRAME.div_ceil(3) = 80` 个输入样本（每输出块 240 帧最多消费 80 输入样本），减小 `MixerState` 构造时的栈峰值。
+
+## 通话的 1.2 s 断音不在 codec：一次 TLS 握手停住 core 0
+
+`[实测，S3 2026-12-16]` `media audio --secs 8` 两次都是 13,732 / 13,825 Hz、单次 1,222 / 1,274 ms 断音，位置不固定。断音窗口里串口恰好有 `[TLS] the handshake refused the client: AlertReceived(CertificateUnknown)`；带 `[WS] voice relay resumed after …` 探针的那次是 1,182 ms，紧跟在同一对 TLS 行前面——也就是握手结束的那一刻。
+
+`[实测]` 空载 32 s 串口：没有客户端在跑，仍有 4 次握手失败，间隔 6.0–9.3 s（链路上有一个反复连上又拒掉证书的客户端，浏览器标签页的自动重连就能做到）。从宿主发起一次握手，Node `tls.connect` 记到 1.48 / 1.77 / 2.98 s。
+
+结论：断音不是编码超预算（单帧 5.7 ms，512 ms lane 加 10 帧突发只够 200 ms 级），而是握手把 core 0 的执行器整段占住——握手、WebSocket 会话、协调者、codec、落墨在同一个核上。连带读数：`media video --fps 2` 4 帧 / 2.91 s = 1.37 fps（基线 1.8–2.2 fps），`media remote --fps 2` 6 帧 / 6.5 s 后管道断开。
+
+`[实测，同一天收尾]` 修的是握手本身而不是搬 codec：套件从 `*_SHA384` 收到 `*_SHA256`（SHA-384 在这颗核上 82 ms/3 KiB，SHA-256 1 ms）、密钥交换只留 X25519、打开 TLS 1.3 会话恢复；Ed25519 叶子试过但浏览器不提供 `ed25519`（握手直接 `NoSignatureSchemesInCommon`），叶子保持 P-256（推导见 `records/iot/https-ws.md`）。最终构建的音窗口：空载 15,893–16,132 Hz / 88–89 ms，流中一次全新握手 15,905–15,971 Hz / 285–397 ms，一次恢复握手 16,117–16,154 Hz / 152–215 ms，模拟页面加载（1 新 + 6 并行恢复）15,635 Hz / 324 ms，每 1.4 s 重连一次 16,077 Hz / 252 ms（改前 619–770 ms、9.5–11.5 kHz）。`media video --fps 2` 回到 1.82 fps，`media remote --fps 2` 2.00 fps，复位后 `media tone` 1.02x。
+
+`[实测]` 一条与它无关但会误导读数的：接在浏览器语音后面立刻跑 `media tone` 得 0.68x（当时浏览器会话的通道还占着总混音器、有残留播放），复位后同一命令 1.02x。播放速率要在干净启动后测。
+
+`[实测，Round 11 同日]` 同 socket 队头的四处修正合入后（控制 tick 先发音频再发状态、`diff` 限速 100 ms、每条消息整帧一次写作一条 TLS 记录、媒体页缩小 diff 订阅；全量 `state` 仍完整），S3 `media audio --secs 8` 三次为 15,392 / 15,680 / 16,028 Hz，最长间隔 344–379 ms（期间 ping 最大 RTT 117–220 ms；另一次抖动下 2,105 ms 失败），`media remote --fps 2` 2.00 fps、lane 保持打开；浏览器侧由用户确认声音和画面正常。`media tone` 在链路抖动时读到 0.80–0.92x（工具按 20 ms 节拍发包，WiFi 停顿让喇叭环干涸），安静时 1.00x；量播放速率仍要先排除链路抖动。
+
+## codec 没有第二核可放：内栈要不到，`.stack` 也长不动
+
+`[实测，S3 2026-12-16]` 想把 `VoiceSystem` 挪到 core 1，三条路都堵：
+
+- `esp_rtos::thread::ThreadSpawner::try_new(32 KiB)` 失败：6 MB 的通用堆是 PSRAM，线程栈要内部 DRAM，串口只剩 `[IOT] no 32768 B internal stack for a second-core thread`，`try_new` 返回 `None`，codec 留在协调者。
+- 把栈加进 `.stack`：esp-hal 的链接断言要求主栈不小于 57,344 B，19 KiB 时报 `stack.x cannot move location counter backwards`，能挪的上限约 17 KiB。
+- 做成 core 1 执行器上的异步任务（16 KiB）：`LoadProhibited`，落在 `esp_rtos::embassy::handle_interrupt::<2>`，随后堆损坏。
+
+`[实测]` 留在协调者里并不挤：`[VOICE] encode base 20036 B of 69960 B`，主栈余量约 50 KB。所以 `VoiceSystem` 是协调者的一个 system，不再有「第二个栈」这条分支。
+
+`[实测]` 同轮撤掉的另一个仪器：`esp_rtos::start_with_idle_hook` 的回调在 S3 与 C6 上 5 s 内一次都没进，而 `start_second_core` 给 core 1 装了自己的默认 hook，所以「空闲时间」这条读数不可得，`[CPU]` 报表整体删掉。
+
+## Round 14 总混音器真机验证（2026-12-17）
+
+`[实测，S3 + C6 最终构建，改动未提交]` S3 与 C6 重新构建并按各自分区表烧录，启动无 panic：S3 `[VOICE] encode base 19304 B of 69936 B`、`[STACK] core 1 peak 4668 B of 8192 B`；C6 `[PLAY] no speaker wired`。
+
+- S3 三路并发（Node WSS `/ws`）：会话 A 连发 50 个 `0x12` 静音 Opus 帧（每帧 20 ms / 320 输入样本），会话 B 连发 5 个 `0x15` 十包批次（共 50 帧），会话 C 在发包中途发 `{"t":"op","op":"playback","action":"next"}`。`{"t":"speaker","query":true}` 在 1.8 s 后读数为 0 → 32,000 输入样本，正好等于两路各 50 × 320（设备 cue 不占输入样本）；先只发 file 批次 250 ms 后读数为 4,480，说明文件通道先独立消费；随后在 file 会话发 `{"t":"speaker"}` 清空该会话文件通道，live 会话再发 10 包后累计再增长 2,560，live 通道未受其他会话 flush 影响。串口无 panic/警告。
+- C6（无喇叭）：同一 `media`/`0x12`/`0x15`/`speaker` 查询序列返回 `samples: 0`，串口无 panic/警告。
+
+限制：探针用静音 Opus 帧，只验证通道同时消费与 flush 隔离，不证明混音听感/音色；未测多流下的 feed 最坏耗时（需 `audio`/`echo_room` 探针）。
+
+## Round 15 混音器加固与 6 KiB 文件帧真机验证（2026-12-17）
+
+`[实测，S3 + C6 最终构建，改动未提交]` 两块板按各自分区表烧录成功（S3 app 4,669,968 / 6,291,456 B，C6 3,054,880 / 6,291,456 B），启动无 panic：S3 开机后页面服务挂载前堆余 6,186,352 B、core 1 栈峰值 3,020 B of 8,192 B；C6 `[PLAY] no speaker wired`，页面服务挂载前堆余 150,988 B（控制 WS RX 提到 8 KiB 后无喇叭路径仍不分配通道/PCM 环/包 lane）。
+
+- S3 `media file --secs 4`（48 kbit/s Opus，每批 50 包、整帧含 lane ≤7 KiB，走 8 KiB 控制 RX）：63,680 样本 / 4.04 s = 15,775 Hz（0.99× 实时），5 批共 22,629 B，平均 4,526 B/帧，`dropped 0`、`flushes 0`。
+- S3 单发畸形 `0x15`（仅 lane 字节）后 `speaker` 查询 `dropped` 0 → 1、`samples` 不变（64,640）；再发 `{"t":"speaker"}` 后 `flushes` 0 → 1、`samples` 不变。串口无 panic/警告。
+- C6 同一畸形批次与 `speaker` flush 序列查询返回 `samples 0, dropped 0, flushes 0`，串口无 panic/警告。
+
+限制：`media file` 发的是 1 kHz 音调 Opus，只证明 48 kbit/s 50 包批量经 8 KiB RX 的消费速率与计数；未在本轮验证多路并发下混音听感、浏览器真实网络停顿/突发重同步，也未测多流 feed ISR 最坏耗时。C6 无通道分配由无喇叭路径与堆余读数支撑，未做逐项堆差分。探针脚本与日志已删除，双板已复位，改动保持未提交。
+
+## Round 16 文件通道欠载修复（2026-12-17）
+
+`[实测，S3 临时探针，改动未提交]` 用户复现卡顿时串口只有 `starve file`，没有 `starve live`；一次会话累计 `gaps=57 total_ms=1215 max_ms=420`，5 ms 缺口与 TLS `CertificateUnknown` 握手告警（每次约 350 ms）造成的大缺口并存。临时探针（按角色统计混音环欠载、批间隔/队列深度、协调器超 100 ms 帧）把原因分成两个结构缺陷：
+
+- 文件预填只有 50 包（1 s），而一次 TLS 握手会占住设备执行器约 350–420 ms；`media file --secs 4` 对照测得 `64000 samples in 4.43 s = 14444 Hz`（0.90×），串口记录下一批晚到 `gap_ms=1389` 后出现 `starve file gaps=3 total_ms=380 max_ms=365`，说明 1 s 预填挡不住握手停顿。
+- 混音器与包 lane 读路径用 `take_next` 的 `seq` 偶奇校验；生产端用 `try_push`/余量检查只追加、不覆盖未读数据，但并发写入让 `take_next` 在整段读取中返回 0，空转出 5–10 ms 缺口。对照串口在 `ring=2320`、`ring=9120` 仍有数据时分别记录 `aborts=1`、`aborts=2`。
+
+修法：给只追加、不覆盖未读项的 lane 增加无 `seq` 中止的 `take_next_committed`（`StreamRing` 与 live/file 包 lane 使用；`MIC`/`Outgoing` 等仍用未检查 `push` 的 lane 保留 `seq` 保护）；flush 后未读旧样本保留到 feed 观察到 cut 并推进读游标，避免生产端覆盖 feed 可能还在拷贝的切片。浏览器文件预填改为 100 包（2 s，两批 50 包），追发/重锚阈值改为 2 s；`media file` 同步预填 100 包。
+
+`[实测，修复后 S3，临时探针]` `media file --secs 4` 得 `65120 samples in 4.07 s = 16008 Hz`（6 批、27361 B、4560 B/帧、`dropped 0`、`flushes 0`），串口无 `starve`/`aborts`；同时制造 TLS 握手告警（重复 `CertificateUnknown`）再测仍得 `64800 samples in 4.05 s = 16004 Hz`，串口只有 TLS 告警、无欠载记录。移除探针后的最终 S3 构建复测得 `65040 samples in 4.06 s = 16004 Hz`，与 TLS 告警并发时得 `65120 samples in 4.07 s = 15996 Hz`，两次均为 6 批、27361 B、4560 B/帧、`dropped 0`、`flushes 0`，串口无 panic/欠载日志；C6 最终构建启动 `[PLAY] no speaker wired`，无 panic。
+
+限制：修复后未再用浏览器做端到端听感复测；`media file` 仍是 1 kHz 音调，只证明文件通道消费速率与计数。临时探针与日志已删除，改动保持未提交。

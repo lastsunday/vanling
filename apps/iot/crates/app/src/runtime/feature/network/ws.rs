@@ -1,9 +1,8 @@
-//! One WebSocket session on the page's port: the state stream, the panel's verbs, and the
-//! binary media lanes that ride the same socket.
+//! The page's two WebSocket lanes: `/ws` carries the state stream and the voice, `/ws/video`
+//! carries the camera both ways, so a picture never queues in front of a sample.
 
-use alloc::boxed::Box;
 use embassy_futures::select::{Either, select};
-use embassy_time::{Duration, Timer, with_timeout};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 use iot_core::drivers::media;
 use iot_core::web::json::Object;
 use iot_core::web::wire::{Bounded, Sink, push_i64};
@@ -12,48 +11,101 @@ use sha1::{Digest, Sha1};
 
 use super::LinkWatch;
 use super::web::Stream;
-use crate::runtime::feature::playback::{self, live};
+use crate::runtime::feature::playback;
+use crate::runtime::feature::voice;
 use crate::shared::intent::{AudioIntent, BusinessIntent, Intent};
-use crate::shared::snapshot::{FIELD_ALL, STATE_BYTES, WebState, field_mask};
+use crate::shared::snapshot::{FIELD_ALL, STATE_BYTES, WebState, fields_mask};
 use crate::web::route::{RequestFacts, dispatch};
+use crate::web::ws::{Event, FRAME_HEAD, frame_in_place, next_frame};
 
 const GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-/// One client frame; the panel's own sends stay far under this.
-const RX_BYTES: usize = 4 * 1_024;
-const MSG_BYTES: usize = 4 * 1_024;
+/// One control frame: a masked 7 KiB file batch plus the frame header.
+const CONTROL_RX_BYTES: usize = 8 * 1_024;
+const _: () = assert!(CONTROL_RX_BYTES >= crate::web::ws::FRAME_HEADROOM + voice::FILE_BATCH_BYTES);
+/// One video message: the headroom, the lane byte, the geometry and a whole RGB565 picture.
+/// The C6 has no camera and only 184 KiB of DRAM, so it keeps the control-sized buffers there.
+#[cfg(feature = "esp32s3")]
+const VIDEO_RX_BYTES: usize = crate::web::ws::FRAME_HEADROOM + 5 + media::VIDEO_BYTES + 64;
+#[cfg(not(feature = "esp32s3"))]
+const VIDEO_RX_BYTES: usize = CONTROL_RX_BYTES;
+#[cfg(feature = "esp32s3")]
+const _: () = assert!(VIDEO_RX_BYTES >= crate::web::ws::FRAME_HEADROOM + 5 + media::VIDEO_BYTES);
+#[cfg(feature = "esp32s3")]
+const VIDEO_FRAME_BYTES: usize = 5 + media::CAMERA_MAX_BYTES;
+#[cfg(not(feature = "esp32s3"))]
+const VIDEO_FRAME_BYTES: usize = 5;
 const AUTH_WINDOW: Duration = Duration::from_secs(5);
 /// The state document plus its wrapper and closing brace.
 const STATE_MSG_BYTES: usize = STATE_BYTES + 64;
 /// An empty diff's body, `{}`.
 const EMPTY: usize = 2;
-/// The binary lane byte that says what follows it.
-const LANE_AUDIO_OUT: u8 = 0x11;
-const LANE_AUDIO_IN: u8 = 0x12;
+/// Picture lane bytes; the voice lanes live in `voice`.
 const LANE_VIDEO_OUT: u8 = 0x13;
 const LANE_VIDEO_IN: u8 = 0x14;
-/// 16 kHz μ-law, one frame per loop tick. A tick that runs late takes everything the lane
-/// buffered instead of dropping the excess, so the wire keeps real time even when the display
-/// holds the executor for a whole repaint.
-const AUDIO_PERIOD: Duration = Duration::from_millis(25);
-/// 128 ms of 16 kHz capture: twice the longest stall a late tick has been seen to hand us.
-const AUDIO_SAMPLES: usize = 16_000 / 1_000 * 128;
 /// How often the loop looks at the media lanes and the state.
 const TICK: Duration = Duration::from_millis(25);
-/// A client that stops reading a ~20 KB camera frame must not hold the network task that
-/// also serves HTTP: without this bound the whole page went unreachable after one session.
+/// Longest a diff may wait after the last state message.
+const DIFF_INTERVAL: Duration = Duration::from_millis(100);
+/// The largest control payload copied beside its header; state and audio reuse the heap buffer.
+const SMALL_FRAME: usize = 256;
+/// A client that stops reading a picture must not hold its own lane open forever.
 const WRITE_BUDGET: Duration = Duration::from_secs(2);
-/// A TLS record header and its AEAD tag ride beside the payload in the socket.
-const RECORD_OVERHEAD: usize = 64;
-/// Half the send buffer. Audio alone keeps a few kB in flight at this link's RTT, so a lower
-/// limit drops nearly every picture; above this the queue outlasts the microphone's write
-/// budget (`@/records/iot/https-ws.md`).
-const SEND_QUEUE_LIMIT: usize = 12 * 1024;
+/// An audio frame older than this is already stale on a live call.
+const AUDIO_WRITE_BUDGET: Duration = Duration::from_millis(250);
+/// Total time one tick may spend writing a microphone burst before a diff or read gets a turn.
+const AUDIO_BURST_BUDGET: Duration = Duration::from_millis(20);
+const _: () = assert!(STATE_MSG_BYTES >= voice::PACKET_BYTES);
+const _: () = assert!(AUDIO_WRITE_BUDGET.as_ticks() <= WRITE_BUDGET.as_ticks());
+const _: () = assert!(AUDIO_BURST_BUDGET.as_ticks() < TICK.as_ticks());
 
+/// Which half of the media a session owns; each lane asks for its own bits and releases them.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum Lane {
+    Control,
+    Video,
+}
+
+/// Serves one lane and lets go of what it asked the board for, however the session ends.
 pub(super) async fn serve(
     stream: &mut Stream<'_, '_>,
     request: &Request<'_>,
     watch: &LinkWatch,
     context: &RequestFacts<'_>,
+    lane: Lane,
+) -> bool {
+    let owned = match lane {
+        Lane::Control => media::WANT_MIC,
+        Lane::Video => media::WANT_VIDEO | media::WANT_REMOTE,
+    };
+    let started = Instant::now();
+    let mut voice_session = None;
+    let ended = session(stream, request, watch, context, lane, &mut voice_session).await;
+    if let Some(id) = voice_session
+        && let Some((live, file)) = watch.voice().close(id)
+        && let Some(shared) = watch.speaker()
+    {
+        playback::close_channel(shared, live);
+        playback::close_channel(shared, file);
+    }
+    media::release(owned);
+    if lane == Lane::Video {
+        // DevTools shows the page's reconnects as sockets piling up; this says how long the
+        // device kept each one, and the warnings above say why it ended.
+        log::info!(
+            "[WS] video session ended after {} ms",
+            started.elapsed().as_millis()
+        );
+    }
+    ended
+}
+
+async fn session(
+    stream: &mut Stream<'_, '_>,
+    request: &Request<'_>,
+    watch: &LinkWatch,
+    context: &RequestFacts<'_>,
+    lane: Lane,
+    voice_session: &mut Option<voice::SessionId>,
 ) -> bool {
     let Some(key) = request.header("sec-websocket-key") else {
         let _ = write_http(
@@ -67,157 +119,175 @@ pub(super) async fn serve(
         return true;
     }
 
-    // Heap-backed: a page server reserves its buffers per open session, not in `.bss`.
-    let mut rx = alloc::vec![0u8; RX_BYTES];
+    // Heap-backed: a page server reserves its buffers per open session, not in `.bss`. The
+    // video lane's picture is the only large one, and only while the camera page is open.
+    let (rx_bytes, frame_bytes) = match lane {
+        Lane::Control => (CONTROL_RX_BYTES, 0),
+        Lane::Video => (VIDEO_RX_BYTES, FRAME_HEAD + VIDEO_FRAME_BYTES),
+    };
+    let mut rx = alloc::vec![0u8; rx_bytes];
     let mut rx_len = 0;
-    let mut msg = alloc::vec![0u8; MSG_BYTES];
-    let mut scratch = alloc::vec![0u8; STATE_MSG_BYTES];
-    // Audio-sized at boot; the camera buffer is grown when a page first asks for video, so a
-    // board without a camera (the C6) never reserves a JPEG-width frame per session.
-    let mut media_frame = alloc::vec![0u8; 1 + AUDIO_SAMPLES];
-    let mut mic_samples = alloc::vec![0i16; AUDIO_SAMPLES];
+    let mut frame = alloc::vec![0u8; frame_bytes];
+    let mut scratch =
+        alloc::vec![0u8; if lane == Lane::Control { FRAME_HEAD + STATE_MSG_BYTES } else { 0 }];
     let mut authed = false;
-    let mut mask = FIELD_ALL;
-    let mut last: Option<WebState> = None;
-    let mut audio_at = embassy_time::Instant::now();
-    let mut video_at = embassy_time::Instant::now();
-    let mut mic_last = 0u32;
+    let mut pager = Pager {
+        last: None,
+        mask: FIELD_ALL,
+        voice: None,
+    };
+    let mut state_at = Instant::now();
+    let mut video_at = Instant::now();
+    // The encoded frames this session has not written yet; the codec owned them elsewhere.
+    let mut packets = [voice::Packet::ZERO; voice::AUDIO_BURST_FRAMES];
+    let mut audio_last = 0u32;
     let mut video_gen = 0;
-    let deadline = embassy_time::Instant::now() + AUTH_WINDOW;
+    let deadline = Instant::now() + AUTH_WINDOW;
 
     loop {
         // Complete frames first: a read is only ever cancelled before it takes bytes.
-        loop {
-            match next_frame(&rx[..rx_len], &mut msg) {
-                None => break,
-                Some(Err(code)) => {
+        while let Some(parsed) = next_frame(&mut rx[..rx_len]) {
+            let (used, payload, event) = match parsed {
+                Ok(parsed) => parsed,
+                Err(code) => {
+                    log::warn!("[WS] the client frame was refused ({code})");
                     let _ = close(stream, code).await;
                     return true;
                 }
-                Some(Ok((used, event))) => {
-                    rx.copy_within(used..rx_len, 0);
-                    rx_len -= used;
-                    match event {
-                        Event::Close => {
-                            let _ = close(stream, 1000).await;
+            };
+            match event {
+                Event::Close => {
+                    let _ = close(stream, 1000).await;
+                    return true;
+                }
+                Event::Ping => {
+                    if send_frame(stream, 0x0a, &rx[payload]).await != Written::Sent {
+                        log::debug!("[WS] a pong could not be sent");
+                        return true;
+                    }
+                }
+                Event::Pong | Event::Ignore => {}
+                Event::Text => {
+                    if !authed {
+                        authed = authenticate(&rx[payload], watch.key());
+                        if !authed {
+                            let _ = close(stream, 1008).await;
                             return true;
                         }
-                        Event::Ping(len) => {
-                            if send_frame(stream, 0x0a, &msg[..len]).await.is_err() {
-                                return true;
-                            }
+                        if lane == Lane::Control
+                            && voice_session.is_none()
+                            && let Some(shared) = watch.speaker()
+                            && let Some((live, file)) = playback::open_channels(shared)
+                        {
+                            let id = watch.voice().open(live, file);
+                            *voice_session = Some(id);
+                            pager.voice = Some(id);
                         }
-                        Event::Pong | Event::Ignore => {}
-                        Event::Text(len) => {
-                            if !authed {
-                                authed = authenticate(&msg[..len], watch.key());
-                                if !authed {
-                                    let _ = close(stream, 1008).await;
-                                    return true;
-                                }
-                                if !send_text(stream, b"{\"t\":\"ready\"}").await {
-                                    return true;
-                                }
-                                last = None;
-                                continue;
-                            }
-                            if !handle_text(
-                                stream,
-                                &msg[..len],
-                                watch,
-                                context,
-                                &mut last,
-                                &mut mask,
-                            )
-                            .await
-                            {
-                                return true;
-                            }
+                        if !send_text(stream, b"{\"t\":\"ready\"}").await {
+                            log::debug!("[WS] the ready frame could not be sent");
+                            return true;
                         }
-                        Event::Binary(len) => {
-                            if !authed {
-                                let _ = close(stream, 1008).await;
-                                return true;
-                            }
-                            match &msg[..len] {
-                                [LANE_AUDIO_IN, audio @ ..] => {
-                                    media::speaker().push(audio);
-                                    // Three seconds of silence ends the source; the next frame
-                                    // that finds the ring idle starts a fresh one.
-                                    if let Some(shared) = watch.speaker()
-                                        && !playback::sounding(shared)
-                                    {
-                                        match playback::start_source(
-                                            shared,
-                                            Box::new(live::Live::new()),
-                                        ) {
-                                            Ok(()) => log::info!(
-                                                "[WS] the browser's voice took the speaker"
-                                            ),
-                                            Err(error) => log::warn!(
-                                                "[WS] the speaker refused the browser: {error}"
-                                            ),
-                                        }
-                                    }
-                                }
-                                [LANE_VIDEO_IN, _, _, video @ ..] => {
-                                    media::remote().publish(video);
-                                }
-                                _ => {}
-                            }
+                        pager.last = None;
+                    } else if !handle_text(stream, &rx[payload], watch, context, lane, &mut pager)
+                        .await
+                    {
+                        log::debug!("[WS] the answer to a command did not finish");
+                        return true;
+                    }
+                }
+                Event::Binary => {
+                    if !authed {
+                        let _ = close(stream, 1008).await;
+                        return true;
+                    }
+                    handle_binary(watch, lane, &rx[payload], *voice_session);
+                }
+            }
+            rx.copy_within(used..rx_len, 0);
+            rx_len -= used;
+        }
+
+        // No whole frame could be parsed and there is no room to finish one: this client sent
+        // something the lane cannot hold, so close instead of reading nothing forever.
+        if rx_len == rx.len() {
+            log::warn!("[WS] the lane's buffer is full at {} B", rx_len);
+            let _ = close(stream, 1009).await;
+            return true;
+        }
+
+        if authed {
+            // Audio goes before the state diff: a slow diff write must not hold a fresh packet.
+            let alive = match lane {
+                Lane::Control => {
+                    relay_voice(
+                        watch.voice(),
+                        stream,
+                        &mut packets,
+                        &mut audio_last,
+                        &mut scratch,
+                    )
+                    .await
+                }
+                Lane::Video => {
+                    stream_video(stream, &mut video_at, &mut video_gen, &mut frame).await
+                }
+            };
+            if !alive {
+                log::debug!("[WS] the {lane:?} lane could not write");
+                return true;
+            }
+            if lane == Lane::Control
+                && let Some(state) = watch.state()
+            {
+                let now = Instant::now();
+                if pager.last != Some(state) && (pager.last.is_none() || now >= state_at) {
+                    let previous = pager.last;
+                    let len = {
+                        let body = &mut scratch[FRAME_HEAD..];
+                        match previous {
+                            None => full_message(&state, body),
+                            Some(prev) => diff_message(&state, &prev, pager.mask, body),
                         }
+                    };
+                    match len {
+                        None => pager.last = Some(state),
+                        Some(len) => match send_state(stream, &mut scratch, len).await {
+                            Written::Sent => {
+                                pager.last = Some(state);
+                                state_at = now + DIFF_INTERVAL;
+                            }
+                            // Without advancing `last` the next tick recomputes the whole change.
+                            Written::TimedOut => state_at = now + DIFF_INTERVAL,
+                            Written::Lost => return true,
+                        },
                     }
                 }
             }
         }
 
-        if authed {
-            if let Some(now) = watch.state() {
-                let sent = match last {
-                    None => full_message(&now, mask, &mut scratch),
-                    Some(prev) if prev != now => diff_message(&now, &prev, mask, &mut scratch),
-                    _ => None,
-                };
-                if let Some(len) = sent
-                    && !send_text(stream, &scratch[..len]).await
-                {
-                    return true;
-                }
-                // Recorded even when nothing was sent, so the same change is not re-sent.
-                last = Some(now);
-            }
-            if !stream_media(
-                stream,
-                &mut audio_at,
-                &mut video_at,
-                &mut mic_last,
-                &mut video_gen,
-                &mut media_frame,
-                &mut mic_samples,
-            )
-            .await
-            {
-                media::want(0);
-                return true;
-            }
-        }
-
         if rx_len == rx.len() {
-            log::warn!("[WS] a frame did not fit {RX_BYTES} B");
+            log::warn!("[WS] a {lane:?} frame did not fit {rx_bytes} B");
             let _ = close(stream, 1009).await;
             return true;
         }
         let wait = if authed {
             TICK
         } else {
-            deadline.saturating_duration_since(embassy_time::Instant::now())
+            deadline.saturating_duration_since(Instant::now())
         };
         if wait.as_ticks() == 0 {
             let _ = close(stream, 1008).await;
             return true;
         }
         match select(stream.read(&mut rx[rx_len..]), Timer::after(wait)).await {
-            Either::First(Ok(0)) | Either::First(Err(())) => return true,
+            Either::First(Ok(0)) => {
+                log::debug!("[WS] the client closed the {lane:?} lane");
+                return true;
+            }
+            Either::First(Err(())) => {
+                log::warn!("[WS] the lane read failed");
+                return true;
+            }
             Either::First(Ok(n)) => rx_len += n,
             Either::Second(()) => {
                 if !authed {
@@ -229,14 +299,72 @@ pub(super) async fn serve(
     }
 }
 
+/// One binary message on the lane it arrived on; nothing a lane does not own is accepted.
+fn handle_binary(watch: &LinkWatch, lane: Lane, bytes: &[u8], session: Option<voice::SessionId>) {
+    match (lane, bytes) {
+        (Lane::Control, [voice::LANE_IN, opus @ ..]) => {
+            if watch.speaker().is_none() {
+                return;
+            }
+            let Some(session) = session else {
+                return;
+            };
+            let Some(packet) = voice::Packet::new(voice::LANE_IN, opus) else {
+                return;
+            };
+            watch.voice().push_live(session, &packet);
+            // The codec lives in the frame loop; wake it so the packet does not wait for an
+            // unrelated event before it reaches the speaker.
+            watch.wake_render();
+        }
+        (Lane::Control, [voice::LANE_FILE_IN, batch @ ..]) => {
+            if watch.speaker().is_none() {
+                return;
+            }
+            let Some(session) = session else {
+                return;
+            };
+            watch.voice().push_file_batch(session, batch);
+            watch.wake_render();
+        }
+        (Lane::Video, [LANE_VIDEO_IN, w_hi, w_lo, h_hi, h_lo, pixels @ ..])
+            if usize::from(u16::from_be_bytes([*w_hi, *w_lo])) == media::VIDEO_WIDTH
+                && usize::from(u16::from_be_bytes([*h_hi, *h_lo])) == media::VIDEO_HEIGHT
+                && pixels.len() == media::VIDEO_BYTES =>
+        {
+            media::remote_frame().publish(pixels);
+            log::debug!(
+                "[WS] the browser's {} B picture reached the lane",
+                pixels.len()
+            );
+            watch.wake_render();
+        }
+        _ => {}
+    }
+}
+
+/// The two independent knobs in a control `media` message: mic demand and speaker volume.
+fn control_media(object: &Object) -> (Option<bool>, Option<u8>) {
+    (
+        object.bool("audio"),
+        object.int("volume").map(|value| value.clamp(0, 100) as u8),
+    )
+}
+
+struct Pager {
+    last: Option<WebState>,
+    mask: u16,
+    voice: Option<voice::SessionId>,
+}
+
 /// Reads one JSON message and answers it. `false` means the connection is gone.
 async fn handle_text(
     stream: &mut Stream<'_, '_>,
     bytes: &[u8],
     watch: &LinkWatch,
     context: &RequestFacts<'_>,
-    last: &mut Option<WebState>,
-    mask: &mut u16,
+    lane: Lane,
+    pager: &mut Pager,
 ) -> bool {
     let Some(object) = Object::parse(bytes) else {
         return send_text(stream, b"{\"t\":\"err\",\"msg\":\"bad json\"}").await;
@@ -245,29 +373,27 @@ async fn handle_text(
     let Some(kind) = object.str("t") else {
         return send_text(stream, b"{\"t\":\"err\",\"msg\":\"no t\"}").await;
     };
+    // The video lane is only for the camera; the state and the verbs belong to `/ws`.
+    if lane == Lane::Video && !matches!(kind, "hello" | "media") {
+        return write_err(stream, id, "not this lane").await;
+    }
     match kind {
         "hello" => {
-            *last = None;
+            pager.last = None;
             send_text(stream, b"{\"t\":\"ready\"}").await
         }
         // The loop sends a whole state next time round.
         "state" => {
-            *last = None;
+            pager.last = None;
             true
         }
         "sub" => {
-            let next = match object.str("fields") {
-                None => FIELD_ALL,
-                Some(text) => text
-                    .split([',', ' '])
-                    .filter(|name| !name.is_empty())
-                    .fold(0, |mask, name| mask | field_mask(name).unwrap_or(0)),
-            };
+            let next = fields_mask(object.str("fields"));
             if next == 0 {
                 return write_err(stream, id, "no such field").await;
             }
-            *mask = next;
-            *last = None;
+            pager.mask = next;
+            pager.last = None;
             write_ack(stream, id).await
         }
         "op" => {
@@ -306,51 +432,75 @@ async fn handle_text(
             }
         }
         "media" => {
-            let mut bits = 0;
-            if object.bool("audio") == Some(true) {
-                bits |= media::WANT_MIC;
-            }
-            if object.bool("video") == Some(true) {
-                bits |= media::WANT_VIDEO;
-            }
-            if object.bool("remote") == Some(true) {
-                bits |= media::WANT_REMOTE;
-            }
-            if let Some(fps) = object.int("fps") {
-                media::set_frame_ms(1_000 / (fps.clamp(1, 10) as u32));
-            }
-            if let Some(volume) = object.int("volume") {
-                let percent = volume.clamp(0, 100) as u8;
-                if let Some(shared) = watch.speaker() {
-                    match playback::set_volume(shared, percent) {
-                        Ok(()) => log::debug!("[WS] speaker volume {percent}%"),
-                        Err(error) => log::warn!("[WS] volume refused: {error}"),
+            match lane {
+                Lane::Control => {
+                    let (audio, volume) = control_media(&object);
+                    if let Some(audio) = audio {
+                        if audio {
+                            media::demand(media::WANT_MIC);
+                        } else {
+                            media::release(media::WANT_MIC);
+                        }
+                        // The device's own Audio page would otherwise say "recording" for the
+                        // rest of the session: the lane stops either way, and the page has to
+                        // show that.
+                        let action = if audio {
+                            AudioIntent::Start
+                        } else {
+                            AudioIntent::Stop
+                        };
+                        watch
+                            .bus()
+                            .send(Intent::Business(BusinessIntent::Audio(action)))
+                            .await;
+                    }
+                    if let Some(percent) = volume
+                        && let Some(shared) = watch.speaker()
+                    {
+                        match playback::set_volume(shared, percent) {
+                            Ok(()) => {
+                                log::debug!("[WS] speaker volume {percent}%");
+                                watch.wake_render();
+                            }
+                            Err(error) => log::warn!("[WS] volume refused: {error}"),
+                        }
                     }
                 }
+                Lane::Video => {
+                    for (name, bit) in
+                        [("video", media::WANT_VIDEO), ("remote", media::WANT_REMOTE)]
+                    {
+                        if object.bool(name) == Some(true) {
+                            media::demand(bit);
+                        } else {
+                            media::release(bit);
+                        }
+                    }
+                    if let Some(fps) = object.int("fps") {
+                        media::set_frame_ms(1_000 / (fps.clamp(1, 10) as u32));
+                    }
+                    watch.wake_render();
+                }
             }
-            media::want(bits);
-            watch.wake_render();
-            let action = if bits & media::WANT_MIC != 0 {
-                AudioIntent::Start
-            } else {
-                // The device's own Audio page would otherwise say "recording" for the rest of
-                // the session: the lane stops either way, and the page has to show that.
-                AudioIntent::Stop
-            };
-            watch
-                .bus()
-                .send(Intent::Business(BusinessIntent::Audio(action)))
-                .await;
             write_ack(stream, id).await
         }
-        // The browser drops what it already handed over: a pause, a seek, a stop.
+        // The browser dropped its queued file audio: a pause, a seek or a stop.
         "speaker" => {
             if object.bool("query") == Some(true) {
-                // How fast the speaker is eating the wire, as a running byte count: sampled
-                // twice, it answers "why is the file slow" without anyone listening.
-                return write_bytes(stream, id, media::speaker_taken()).await;
+                // Input samples consumed by the mixer plus rejected audio: sampled twice, it
+                // answers "why is the file slow" without anyone listening.
+                let samples = watch.speaker().map_or(0, playback::samples_taken);
+                let dropped = watch
+                    .speaker()
+                    .map_or(0, playback::mixer_rejected)
+                    .saturating_add(watch.voice().dropped());
+                let flushes = watch.voice().flushes();
+                let ms = Instant::now().as_millis() as u32;
+                return write_speaker(stream, id, samples, dropped, flushes, ms).await;
             }
-            media::flush_speaker();
+            if let Some(session) = pager.voice {
+                watch.voice().flush_file(session);
+            }
             watch.wake_render();
             write_ack(stream, id).await
         }
@@ -358,87 +508,92 @@ async fn handle_text(
     }
 }
 
-/// Sends whatever the media lanes have for this tick: the microphone every 25 ms (whatever
-/// the lane gathered, so a late tick loses nothing), one camera frame per selected pace.
-async fn stream_media(
+/// Writes the microphone frames the frame loop encoded since the last tick, dropping the
+/// oldest when the socket fell more than a ring behind. A board with no mic request never
+/// opens the ring, which would otherwise cost its heap on every page server.
+async fn relay_voice(
+    voice: &voice::VoiceHub,
     stream: &mut Stream<'_, '_>,
-    audio_at: &mut embassy_time::Instant,
-    video_at: &mut embassy_time::Instant,
-    mic_last: &mut u32,
-    video_gen: &mut u32,
-    frame: &mut alloc::vec::Vec<u8>,
-    samples: &mut [i16],
+    packets: &mut [voice::Packet; voice::AUDIO_BURST_FRAMES],
+    last: &mut u32,
+    out: &mut [u8],
 ) -> bool {
-    let now = embassy_time::Instant::now();
-    let wanted = media::wanted();
-    // Sampled before this tick's first write: the microphone frame below would otherwise make
-    // the queue look busy and drop the camera for the whole session.
-    let backlog_ok = stream.send_queue() <= SEND_QUEUE_LIMIT;
-
-    if wanted & media::WANT_MIC != 0 && now >= *audio_at {
-        *audio_at = now + AUDIO_PERIOD;
-        let got = media::mic().take(samples, mic_last);
-        // Every sample the lane buffered since the last tick travels, so a late tick does
-        // not shorten the audio.
-        let mut len = 1;
-        frame[0] = LANE_AUDIO_OUT;
-        for sample in &samples[..got] {
-            frame[len] = live::encode(*sample);
-            len += 1;
-        }
-        // A board with no microphone wired has nothing to say; the lane byte alone would be
-        // a frame per period that reads as silence at the other end.
-        if len > 1 && send_frame(stream, 0x02, &frame[..len]).await.is_err() {
-            log::warn!("[WS] the microphone frame could not be sent");
-            return false;
-        }
+    if media::wanted() & media::WANT_MIC == 0 {
+        return true;
     }
-
-    if wanted & media::WANT_VIDEO != 0 && now >= *video_at {
-        let generation = media::camera().generation();
-        if generation != *video_gen {
-            *video_gen = generation;
-            *video_at = now + Duration::from_millis(u64::from(media::camera_ms()));
-            if frame.len() < 5 + media::CAMERA_MAX_BYTES {
-                frame.resize(5 + media::CAMERA_MAX_BYTES, 0);
+    let count = voice.outgoing().take(packets, last);
+    let started = Instant::now();
+    for packet in &packets[..count] {
+        // A stalled link drops the rest of the burst rather than holding state and reads.
+        if started.elapsed() >= AUDIO_BURST_BUDGET {
+            break;
+        }
+        let message = packet.message();
+        out[FRAME_HEAD..FRAME_HEAD + message.len()].copy_from_slice(message);
+        let Some(wire) = frame_in_place(out, 0x02, message.len()) else {
+            continue;
+        };
+        match send_framed_within(stream, wire, AUDIO_WRITE_BUDGET).await {
+            Written::Sent => {}
+            Written::TimedOut => break,
+            Written::Lost => {
+                log::warn!("[WS] the microphone frame could not be sent");
+                return false;
             }
-            // A picture a racing publish tore is nobody's to retry, so the lane is released in
-            // both arms: leaving it waiting would stop the producer encoding from now on.
-            let copied = media::camera().copy(&mut frame[5..]);
-            if let Some(len) = copied {
-                frame[0] = LANE_VIDEO_OUT;
-                frame[1] = (media::CAMERA_WIDTH >> 8) as u8;
-                frame[2] = media::CAMERA_WIDTH as u8;
-                frame[3] = (media::CAMERA_HEIGHT >> 8) as u8;
-                frame[4] = media::CAMERA_HEIGHT as u8;
-                let total = 5 + len;
-                // The backlog is bounded at half the socket's buffer: past that a picture
-                // outlasts the microphone's write budget and takes the page with it
-                // (`@/records/iot/https-ws.md`).
-                if backlog_ok && stream.send_capacity() >= total + RECORD_OVERHEAD {
-                    if send_frame(stream, 0x02, &frame[..total]).await.is_err() {
-                        log::warn!("[WS] the camera frame could not be sent");
-                        return false;
-                    }
-                } else {
-                    log::debug!(
-                        "[WS] a camera frame was dropped: queue {} B, room {} B, need {} B",
-                        stream.send_queue(),
-                        stream.send_capacity(),
-                        total + RECORD_OVERHEAD
-                    );
-                }
-            }
-            media::camera().delivered();
         }
     }
     true
 }
 
-fn full_message(state: &WebState, mask: u16, out: &mut [u8]) -> Option<usize> {
-    wrap(b"{\"t\":\"state\",\"state\":", out, |body| {
-        state.json_fields(body, mask)
-    })
+/// Sends the newest camera picture once per selected pace; the sensor paces the producer.
+async fn stream_video(
+    stream: &mut Stream<'_, '_>,
+    video_at: &mut Instant,
+    video_gen: &mut u32,
+    frame: &mut [u8],
+) -> bool {
+    if media::wanted() & media::WANT_VIDEO == 0 {
+        return true;
+    }
+    let now = Instant::now();
+    if now < *video_at {
+        return true;
+    }
+    let generation = media::camera().generation();
+    if generation == *video_gen {
+        return true;
+    }
+    *video_gen = generation;
+    *video_at = now + Duration::from_millis(u64::from(media::camera_ms()));
+    // A picture a racing publish tore is nobody's to retry, so the lane is released in both
+    // arms: leaving it waiting would stop the producer encoding from now on.
+    let sent = match media::camera().copy(&mut frame[FRAME_HEAD + 5..]) {
+        Some(len) => {
+            frame[FRAME_HEAD] = LANE_VIDEO_OUT;
+            frame[FRAME_HEAD + 1] = (media::CAMERA_WIDTH >> 8) as u8;
+            frame[FRAME_HEAD + 2] = media::CAMERA_WIDTH as u8;
+            frame[FRAME_HEAD + 3] = (media::CAMERA_HEIGHT >> 8) as u8;
+            frame[FRAME_HEAD + 4] = media::CAMERA_HEIGHT as u8;
+            match frame_in_place(frame, 0x02, 5 + len) {
+                Some(wire) => match send_framed(stream, wire).await {
+                    Written::Sent => true,
+                    Written::TimedOut => false,
+                    Written::Lost => {
+                        log::warn!("[WS] the camera frame could not be sent");
+                        false
+                    }
+                },
+                None => false,
+            }
+        }
+        None => true,
+    };
+    media::camera().delivered();
+    sent
+}
+
+fn full_message(state: &WebState, out: &mut [u8]) -> Option<usize> {
+    wrap(b"{\"t\":\"state\",\"state\":", out, |body| state.json(body))
 }
 
 fn diff_message(state: &WebState, prev: &WebState, mask: u16, out: &mut [u8]) -> Option<usize> {
@@ -471,17 +626,44 @@ async fn write_ack(stream: &mut Stream<'_, '_>, id: Option<i64>) -> bool {
     ok && send_text(stream, &out[..len]).await
 }
 
-/// An ack that also carries one running count, for a caller measuring a rate across two reads.
-async fn write_bytes(stream: &mut Stream<'_, '_>, id: Option<i64>, bytes: u32) -> bool {
-    let mut out = [0u8; 64];
-    let mut sink = Bounded::new(&mut out);
+/// An ack that carries the speaker counters, for a caller measuring a rate across two reads.
+async fn write_speaker(
+    stream: &mut Stream<'_, '_>,
+    id: Option<i64>,
+    samples: u32,
+    dropped: u32,
+    flushes: u32,
+    ms: u32,
+) -> bool {
+    let mut out = [0u8; 128];
+    let Some(len) = speaker_ack(&mut out, id, samples, dropped, flushes, ms) else {
+        return false;
+    };
+    send_text(stream, &out[..len]).await
+}
+
+fn speaker_ack(
+    out: &mut [u8],
+    id: Option<i64>,
+    samples: u32,
+    dropped: u32,
+    flushes: u32,
+    ms: u32,
+) -> Option<usize> {
+    let mut sink = Bounded::new(out);
     let ok = sink.write(b"{\"t\":\"ack\"")
         && push_id(&mut sink, id)
-        && sink.write(b",\"bytes\":")
-        && push_i64(&mut sink, i64::from(bytes))
+        && sink.write(b",\"samples\":")
+        && push_i64(&mut sink, i64::from(samples))
+        && sink.write(b",\"dropped\":")
+        && push_i64(&mut sink, i64::from(dropped))
+        && sink.write(b",\"flushes\":")
+        && push_i64(&mut sink, i64::from(flushes))
+        && sink.write(b",\"ms\":")
+        && push_i64(&mut sink, i64::from(ms))
         && sink.write(b"}");
     let len = sink.written();
-    ok && send_text(stream, &out[..len]).await
+    ok.then_some(len)
 }
 
 async fn write_err(stream: &mut Stream<'_, '_>, id: Option<i64>, reason: &str) -> bool {
@@ -556,66 +738,54 @@ fn base64(input: &[u8], out: &mut [u8]) -> usize {
     at
 }
 
-enum Event {
-    Text(usize),
-    Binary(usize),
-    Ping(usize),
-    Pong,
-    Close,
-    Ignore,
-}
-
-/// Parses one whole client frame; `None` means the buffer holds only part of it.
-fn next_frame(rx: &[u8], msg: &mut [u8]) -> Option<Result<(usize, Event), u16>> {
-    if rx.len() < 2 {
-        return None;
-    }
-    let fin = rx[0] & 0x80 != 0;
-    let opcode = rx[0] & 0x0f;
-    let masked = rx[1] & 0x80 != 0;
-    let mut len = usize::from(rx[1] & 0x7f);
-    let mut at = 2;
-    match len {
-        126 => {
-            if rx.len() < 4 {
-                return None;
-            }
-            len = usize::from(u16::from_be_bytes([rx[2], rx[3]]));
-            at = 4;
-        }
-        127 => return Some(Err(1009)),
-        _ => {}
-    }
-    if !masked || !fin {
-        return Some(Err(1002));
-    }
-    if len > msg.len() {
-        return Some(Err(1009));
-    }
-    if rx.len() < at + 4 + len {
-        return None;
-    }
-    let mask = [rx[at], rx[at + 1], rx[at + 2], rx[at + 3]];
-    at += 4;
-    for (index, byte) in rx[at..at + len].iter().enumerate() {
-        msg[index] = byte ^ mask[index & 3];
-    }
-    let event = match opcode {
-        0x1 => Event::Text(len),
-        0x2 => Event::Binary(len),
-        0x8 => Event::Close,
-        0x9 => Event::Ping(len),
-        0xa => Event::Pong,
-        _ => Event::Ignore,
-    };
-    Some(Ok((at + len, event)))
+/// What one frame write did: a timeout leaves the session usable, an I/O error does not.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Written {
+    Sent,
+    TimedOut,
+    Lost,
 }
 
 async fn send_text(stream: &mut Stream<'_, '_>, text: &[u8]) -> bool {
-    send_frame(stream, 0x01, text).await.is_ok()
+    send_frame(stream, 0x01, text).await == Written::Sent
 }
 
-async fn send_frame(stream: &mut Stream<'_, '_>, opcode: u8, payload: &[u8]) -> Result<(), ()> {
+async fn send_state(stream: &mut Stream<'_, '_>, buf: &mut [u8], body_len: usize) -> Written {
+    let Some(wire) = frame_in_place(buf, 0x01, body_len) else {
+        return Written::Lost;
+    };
+    send_framed(stream, wire).await
+}
+
+/// One whole message; small payloads are copied beside their header so TLS emits one record.
+async fn send_frame(stream: &mut Stream<'_, '_>, opcode: u8, payload: &[u8]) -> Written {
+    if payload.len() <= SMALL_FRAME {
+        let mut buf = [0u8; FRAME_HEAD + SMALL_FRAME];
+        buf[FRAME_HEAD..FRAME_HEAD + payload.len()].copy_from_slice(payload);
+        if let Some(wire) = frame_in_place(&mut buf, opcode, payload.len()) {
+            return send_framed(stream, wire).await;
+        }
+    }
+    send_split(stream, opcode, payload).await
+}
+
+async fn send_framed(stream: &mut Stream<'_, '_>, wire: &[u8]) -> Written {
+    send_framed_within(stream, wire, WRITE_BUDGET).await
+}
+
+async fn send_framed_within(stream: &mut Stream<'_, '_>, wire: &[u8], budget: Duration) -> Written {
+    match with_timeout(budget, write_all(stream, wire)).await {
+        Ok(Ok(())) => Written::Sent,
+        Ok(Err(())) => Written::Lost,
+        Err(_) => {
+            log::warn!("[WS] a frame did not drain within {budget:?}");
+            Written::TimedOut
+        }
+    }
+}
+
+/// Only an oversized control frame, such as a large ping echo, takes two writes.
+async fn send_split(stream: &mut Stream<'_, '_>, opcode: u8, payload: &[u8]) -> Written {
     let mut head = [0u8; 4];
     head[0] = 0x80 | opcode;
     let len = payload.len();
@@ -627,18 +797,19 @@ async fn send_frame(stream: &mut Stream<'_, '_>, opcode: u8, payload: &[u8]) -> 
         head[2..4].copy_from_slice(&(len as u16).to_be_bytes());
         4
     } else {
-        return Err(());
+        return Written::Lost;
     };
-    let wrote = with_timeout(WRITE_BUDGET, async {
+    match with_timeout(WRITE_BUDGET, async {
         write_all(stream, &head[..used]).await?;
         write_all(stream, payload).await
     })
-    .await;
-    match wrote {
-        Ok(result) => result,
+    .await
+    {
+        Ok(Ok(())) => Written::Sent,
+        Ok(Err(())) => Written::Lost,
         Err(_) => {
             log::warn!("[WS] a frame did not drain within {WRITE_BUDGET:?}");
-            Err(())
+            Written::TimedOut
         }
     }
 }
@@ -655,7 +826,7 @@ async fn write_all(stream: &mut Stream<'_, '_>, mut bytes: &[u8]) -> Result<(), 
     Ok(())
 }
 
-async fn close(stream: &mut Stream<'_, '_>, code: u16) -> Result<(), ()> {
+async fn close(stream: &mut Stream<'_, '_>, code: u16) -> Written {
     send_frame(stream, 0x08, &code.to_be_bytes()).await
 }
 
@@ -664,4 +835,30 @@ async fn write_http(stream: &mut Stream<'_, '_>, response: Response<'_>) -> Resu
     let len = response.write_head(&mut head, true).ok_or(())?;
     write_all(stream, &head[..len]).await?;
     write_all(stream, response.body()).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_speaker_query_carries_samples_dropped_and_flushes() {
+        let mut out = [0u8; 128];
+        let len = speaker_ack(&mut out, Some(9001), 32_000, 2, 3, 4_500).expect("fits");
+        assert_eq!(
+            &out[..len],
+            br#"{"t":"ack","id":9001,"samples":32000,"dropped":2,"flushes":3,"ms":4500}"#
+        );
+        assert!(speaker_ack(&mut [0u8; 8], None, u32::MAX, u32::MAX, u32::MAX, 0).is_none());
+    }
+
+    #[test]
+    fn a_volume_only_media_message_does_not_touch_the_microphone() {
+        let parsed = Object::parse(br#"{"t":"media","volume":70}"#).expect("json");
+        assert_eq!(control_media(&parsed), (None, Some(70)));
+        let clamped = Object::parse(br#"{"t":"media","volume":140}"#).expect("json");
+        assert_eq!(control_media(&clamped), (None, Some(100)));
+        let audio = Object::parse(br#"{"t":"media","audio":false}"#).expect("json");
+        assert_eq!(control_media(&audio), (Some(false), None));
+    }
 }

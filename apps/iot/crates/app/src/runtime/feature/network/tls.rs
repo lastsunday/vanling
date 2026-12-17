@@ -6,12 +6,16 @@ use alloc::boxed::Box;
 use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 use core::time::Duration as CoreDuration;
 
 use embassy_net::tcp::TcpSocket;
+use embassy_sync::blocking_mutex::Mutex;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use iot_core::web::cert::Ca;
+use iot_core::web::session::Sessions;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, UnixTime};
-use rustls::server::{ServerConfig, UnbufferedServerConnection};
+use rustls::server::{ServerConfig, StoresServerSessions, UnbufferedServerConnection};
 use rustls::time_provider::TimeProvider;
 use rustls::unbuffered::ConnectionState;
 
@@ -38,33 +42,95 @@ const PLAIN_BYTES: usize = 16 * 1024 + 256;
 #[cfg(feature = "esp32c6")]
 const PLAIN_BYTES: usize = 8 * 1024 + 256;
 
-/// A fixed wall clock: the server signs, it does not validate its own chain. Tickets are off,
-/// so nothing downstream of this value ages.
+/// A fixed wall clock: the server signs, it does not validate its own chain. Ticket age only
+/// gates early data, which is off.
 const NOW: CoreDuration = CoreDuration::from_secs(1_767_225_600);
+/// Resumption secrets kept at once: a browser's parallel burst spends one ticket per socket and
+/// each resumed socket issues six more, so a page load and the reload after it both fit.
+const SESSIONS: usize = 64;
 
 /// The leaf covers the address the page is reached at; a renewing DHCP lease or a move to
 /// another network changes it, and the caller rebuilds rather than serving a stale SAN.
 pub(super) fn config(ca: &Ca, address: Option<[u8; 4]>) -> Option<Arc<ServerConfig>> {
     let (leaf, key) = ca.leaf(address, entropy)?;
     let time: Arc<dyn TimeProvider> = Arc::new(FixedTime);
-    let mut config =
-        ServerConfig::builder_with_details(Arc::new(rustls_rustcrypto::provider()), time)
-            .with_safe_default_protocol_versions()
-            .ok()?
-            .with_no_client_auth()
-            .with_single_cert(
-                alloc::vec![
-                    CertificateDer::from(leaf),
-                    CertificateDer::from(ca.der().to_vec())
-                ],
-                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)),
-            )
-            .ok()?;
+    let provider = {
+        // X25519 costs ~30 M cycles here against ~220 M for P-384, and a client that offers
+        // only a NIST curve is asked again for X25519 (`records/iot/https-ws.md`).
+        let mut provider = rustls_rustcrypto::provider();
+        provider
+            .kx_groups
+            .retain(|group| group.name() == rustls::NamedGroup::X25519);
+        // SHA-384 runs at ~6,400 cycles a byte on this core against ~120 for SHA-256, and every
+        // handshake hashes its transcript with the suite's hash (`records/iot/https-ws.md`).
+        provider.cipher_suites.retain(|suite| {
+            suite.suite() == rustls::CipherSuite::TLS13_AES_128_GCM_SHA256
+                || suite.suite() == rustls::CipherSuite::TLS13_CHACHA20_POLY1305_SHA256
+        });
+        provider
+    };
+    let mut config = ServerConfig::builder_with_details(Arc::new(provider), time)
+        .with_safe_default_protocol_versions()
+        .ok()?
+        .with_no_client_auth()
+        .with_single_cert(
+            alloc::vec![
+                CertificateDer::from(leaf),
+                CertificateDer::from(ca.der().to_vec())
+            ],
+            PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(key)),
+        )
+        .ok()?;
     config.max_fragment_size = Some(MAX_FRAGMENT);
-    // Fixed time would make ticket ages nonsense; the browser reconnects often anyway.
-    config.send_tls13_tickets = 0;
+    // A reload or a re-established lane resumes with a stored secret, skipping the key
+    // exchange and the certificate signature: ~90 ms against ~240 on this core
+    // (`records/iot/https-ws.md`).
+    config.session_storage = Arc::new(SessionStore::new());
+    // A browser opens about six sockets to one origin at once, and each spends one ticket: issue
+    // that many, or the extra sockets pay a fresh handshake and stop audio for ~350 ms each
+    // (`records/iot/https-ws.md`).
+    config.send_tls13_tickets = 6;
     config.alpn_protocols = alloc::vec![b"http/1.1".to_vec()];
     Some(Arc::new(config))
+}
+
+/// The resumption store rustls consults between tickets. It lives on the one network task, so a
+/// critical section around the slots is enough; no thread ever waits on another.
+struct SessionStore {
+    slots: Mutex<CriticalSectionRawMutex, RefCell<Sessions<SESSIONS>>>,
+}
+
+impl SessionStore {
+    fn new() -> Self {
+        Self {
+            slots: Mutex::new(RefCell::new(Sessions::new())),
+        }
+    }
+}
+
+impl core::fmt::Debug for SessionStore {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("SessionStore")
+    }
+}
+
+impl StoresServerSessions for SessionStore {
+    fn put(&self, key: Vec<u8>, value: Vec<u8>) -> bool {
+        self.slots.lock(|slots| slots.borrow_mut().put(key, value));
+        true
+    }
+
+    fn get(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.slots.lock(|slots| slots.borrow().get(key))
+    }
+
+    fn take(&self, key: &[u8]) -> Option<Vec<u8>> {
+        self.slots.lock(|slots| slots.borrow_mut().take(key))
+    }
+
+    fn can_cache(&self) -> bool {
+        true
+    }
 }
 
 pub(super) fn entropy(buffer: &mut [u8]) {
@@ -168,7 +234,10 @@ impl<'s, 'b> TlsStream<'s, 'b> {
                     }
                 }
                 Step::Closed => return Ok(0),
-                Step::Error(error) => return Err(error),
+                Step::Error(error) => {
+                    log::warn!("[TLS] the record failed: {error:?}");
+                    return Err(error);
+                }
             }
         }
     }
@@ -232,6 +301,7 @@ impl<'s, 'b> TlsStream<'s, 'b> {
 
     async fn fill(&mut self) -> Result<usize, TlsError> {
         if self.in_len == self.incoming.len() {
+            log::warn!("[TLS] the inbound buffer is full at {} B", self.in_len);
             return Err(TlsError::Oversize);
         }
         match self.socket.read(&mut self.incoming[self.in_len..]).await {
@@ -337,6 +407,10 @@ impl<'s, 'b> TlsStream<'s, 'b> {
             let record = record.map_err(|_| TlsError::Tls)?;
             let room = plain.len() - *plain_end;
             if record.payload.len() > room {
+                log::warn!(
+                    "[TLS] a {} B record does not fit {room} B of plaintext room",
+                    record.payload.len()
+                );
                 return Err(TlsError::Oversize);
             }
             plain[*plain_end..*plain_end + record.payload.len()].copy_from_slice(record.payload);
@@ -437,13 +511,5 @@ impl<'s, 'b> TlsStream<'s, 'b> {
 
     pub(super) fn remote_endpoint(&self) -> Option<embassy_net::IpEndpoint> {
         self.socket.remote_endpoint()
-    }
-
-    pub(super) fn send_queue(&self) -> usize {
-        self.socket.send_queue()
-    }
-
-    pub(super) fn send_capacity(&self) -> usize {
-        self.socket.send_capacity()
     }
 }

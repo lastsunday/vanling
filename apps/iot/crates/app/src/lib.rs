@@ -28,6 +28,8 @@ pub mod web;
 
 use render::wire;
 use runtime::Runtime;
+#[cfg(feature = "wifi")]
+use runtime::coordinator::VoiceSystem;
 use runtime::coordinator::{
     CaptureSystem, DemandSystem, GovernorSystem, HttpSystem, NetworkSystem, NoticeSystem,
     PageSystem, PlaybackSystem, Schedule, WebSystem, run_loop,
@@ -75,18 +77,33 @@ pub struct Io {
 
 /// The board's own closure, so `run` names neither the radio nor its driver.
 pub struct NetworkWorker(
-    Box<dyn FnOnce(Spawner, Option<&'static runtime::feature::playback::Shared>)>,
+    Box<
+        dyn FnOnce(
+            Spawner,
+            Option<&'static runtime::feature::playback::Shared>,
+            &'static runtime::feature::voice::VoiceHub,
+        ),
+    >,
 );
 
 impl NetworkWorker {
     pub fn new(
-        start: impl FnOnce(Spawner, Option<&'static runtime::feature::playback::Shared>) + 'static,
+        start: impl FnOnce(
+            Spawner,
+            Option<&'static runtime::feature::playback::Shared>,
+            &'static runtime::feature::voice::VoiceHub,
+        ) + 'static,
     ) -> Self {
         Self(Box::new(start))
     }
 
-    fn spawn(self, spawner: Spawner, speaker: Option<&'static runtime::feature::playback::Shared>) {
-        (self.0)(spawner, speaker);
+    fn spawn(
+        self,
+        spawner: Spawner,
+        speaker: Option<&'static runtime::feature::playback::Shared>,
+        voice: &'static runtime::feature::voice::VoiceHub,
+    ) {
+        (self.0)(spawner, speaker, voice);
     }
 }
 
@@ -256,6 +273,8 @@ where
     // Leaked because the driver half outlives this future and cannot borrow the coordinator's stack.
     let demand: &'static SharedDemand =
         Box::leak(Box::new(SharedDemand::new(Cell::new(*manager.demand()))));
+    // The voice hub stays lazy: the outgoing lane and each session allocate on first use.
+    let voice = Box::leak(Box::new(runtime::feature::voice::VoiceHub::new()));
     log::info!("[IOT] demand {}", manager.demand());
 
     let drivers = Io {
@@ -277,7 +296,7 @@ where
     }
 
     if let Wifi::Worker(worker) = wifi {
-        worker.spawn(spawner, shared);
+        worker.spawn(spawner, shared, voice);
     }
 
     let state = manager.state_ref();
@@ -285,8 +304,14 @@ where
     schedule.register(CaptureSystem::new(capture));
     schedule.register(NetworkSystem::new(state, network));
     schedule.register(HttpSystem::new(http));
-    schedule.register(WebSystem::new(web));
+    schedule.register(WebSystem::new(web, shared));
     schedule.register(PlaybackSystem::new(state.playback, playback));
+    #[cfg(feature = "wifi")]
+    if backed.audio || backed.playback {
+        // A board with neither has no voice path to run; registering it would only add dead
+        // heap to the C6's page server.
+        schedule.register(VoiceSystem::new(shared, voice));
+    }
     schedule.register(NoticeSystem);
     schedule.register(PageSystem::new());
     schedule.register(DemandSystem::new(Input::new(demand, capture)));
@@ -302,6 +327,8 @@ where
         http,
         &runtime.media_wake,
         readiness,
+        voice,
+        shared,
         renderers,
         &mut manager,
         &mut schedule,

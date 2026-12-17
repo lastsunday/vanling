@@ -3,8 +3,8 @@ title = "IoT Implementation Records"
 weight = 10
 sort_by = "weight"
 [extra]
-source_file_hash = "8cf847bb517b74363ecda9f1c14f904d5abb8580"
-translated_at = "2026-12-15T03:06:20Z"
+source_file_hash = "db1a954d5d30ab36a25672fb77d005cd43b79394"
+translated_at = "2026-12-17T09:01:23Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -123,7 +123,7 @@ Conclusions first; numbers stay only when the number is the conclusion. Basis ta
 | Finding | Conclusion |
 | --- | --- |
 | Why `vanling.local` | `getUserMedia` needs a secure context; a certificate cannot name a DHCP address, so the page uses a name and the firmware answers A over mDNS |
-| Media lanes | `0x11`–`0x14` ride the same WebSocket; device video is 320×240 greyscale JPEG (measured 5 fps ≈ 97 kB/s), browser upstream is 80×60 4-bit ≈ 24 kB/s, 16 kHz μ-law audio is 16 kB/s |
+| Media lanes | `0x11`–`0x15` ride two WebSockets; device video is 320×240 colour baseline JPEG (quality 65, 40 KiB ceiling, 1.8–2.8 fps), browser upstream is 160×120 RGB565 (38,400 B per frame, 1–2 fps, upscaled 2× on the device), audio is 16 kHz Opus (live at 24 kbit/s, a 20 ms packet ≈ 61 B ≈ 3 kB/s), file playback uses `0x15` batches (48 kbit/s file audio, ≤50 packets and whole frame ≤7 KiB), and each control connection has independent live/file mixer channels |
 | When the device camera frames | **Decided by `WANT_VIDEO`/`WANT_REMOTE`, not by the page**; ending the stream repaints the user's page, and audio is never page-bound either; `iot-tool media page` measured frames on the Menu page |
 | Certificate key | One key for every build, LAN-only; upstream `rustls-rustcrypto` says it is not for production |
 
@@ -178,7 +178,7 @@ Without those two variables it still runs, it just says "this build was not told
 
 | Chapter | Contents |
 | --- | --- |
-| [Playback record](@/records/iot/playback.en.md) | `Cp0Disabled`, rejected approaches, feed-tick ownership, the ISR/cooperative split, sound recipes |
+| [Playback record](@/records/iot/playback.en.md) | `Cp0Disabled`, master mixer channels and the three-second fade, rejected approaches, feed-tick ownership, the ISR/cooperative split, sound recipes |
 | [Hardware constraints record](@/records/iot/hardware-constraints.en.md) | Shared MCLK, stack capacity, watchdog and safe mode, the face and panel metrics |
 | [Camera record](@/records/iot/camera.en.md) | Field-of-view arithmetic, bins, PSRAM unusable, panel wiring, chain rebuilds |
 | [Panel double-buffering record](@/records/iot/panel-buffering.en.md) | The double-buffering measurement and rejection, breath repaint decoupling |

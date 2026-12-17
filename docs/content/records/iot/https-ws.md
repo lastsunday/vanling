@@ -8,7 +8,7 @@ sort_by = "weight"
 
 # HTTPS、WebSocket 与实时媒体记录
 
-控制台现在同时承载页面、设备状态和双向音视频：443 上的 TLS、`/ws` 上的 WebSocket，以及挂在同一 socket 上的四个二进制媒体通道。**AI 产出，未经人类审阅**，见[上级说明](@/records/_index.md)。
+控制台现在同时承载页面、设备状态和双向音视频：443 上的 TLS，`/ws` 上的状态与语音，以及 `/ws/video` 上的相机——两条 WebSocket，各自一条连接。**AI 产出，未经人类审阅**，见[上级说明](@/records/_index.md)。
 
 每条判断标注依据：**`[测试]`** 有对应单元测试，**`[实测]`** 有硬件测量并附复现方式，**`[据称]`** 未复现、仅留痕。
 
@@ -26,7 +26,8 @@ HTTPS 只解决 scheme，浏览器还要验证 **URL 的主机名与证书 SAN �
 
 设备自己签：首启（`creds` 记录里没有 CA 标量）生成 P-256 CA，私钥 32 B 存进 `creds` v4；叶密钥每次开机重新生成、不落盘；两者都在片上用 `p256` 做 ECDSA-SHA256。仓库里的 `apps/iot/crates/app/certs/` 和 `include_bytes!` 已经删除。
 
-- CA 与叶证书的有效期都固定为 2026-01-01 到 2036-01-01。服务器只签名，不验证自己的链；`TimeProvider` 固定为 2026-01-01，TLS 1.3 ticket 关闭，固定时钟才不会让 ticket 年龄失真。
+- CA 与叶证书的有效期都固定为 2026-01-01 到 2036-01-01。服务器只签名，不验证自己的链；`TimeProvider` 固定为 2026-01-01。固定时钟只让会话恢复的 `freshness` 判假（那是 0-RTT 的门槛，0-RTT 关着），恢复本身照常。
+- 叶密钥同样是 P-256。`[实测]` 试过 Ed25519 叶子（CA 仍 P-256）：Chrome headless 与只报 `ECDSA+SHA256` 的 openssl 都进不了握手（设备日志 `PeerIncompatible(NoSignatureSchemesInCommon)`），浏览器的 `signature_algorithms` 里没有 `ed25519`。P-256 签名比 Ed25519 贵约 70 ms（ClientHello 一趟 196–203 ms 对 129 ms），但断浏览器换不值；`ed25519-dalek` 依赖已删。证书显示 `EC (prime256v1)`，仍由 P-256 CA 签出。
 - 叶证书 SAN：`vanling.local`、当前 DHCP 地址、`192.168.4.1`、`127.0.0.1`，再加页面上最多 4 个自定义域名（`creds` 里 48 B/个，DNS 字符校验）。
 - 地址变了（换网、续租）就按同一 CA 重签叶证书，已安装的锚继续有效。`LinkWatch` 缓存 `ServerConfig`，地址或名字变化时重建。
 - 锚的 DER 只在内存里拼接；`http://<ip>/ca.der` 与 `https://<ip>/ca.der` 从同一份字节发出。配网页显示 SHA-256 指纹，支持改名字和重新生成 CA（旧锚立即失效）。
@@ -59,57 +60,76 @@ HTTPS 只解决 scheme，浏览器还要验证 **URL 的主机名与证书 SAN �
 
 ## WebSocket 会话
 
-握手由 `ws.rs` 自己完成：`Sec-WebSocket-Accept = base64(SHA-1(key + GUID))`，`sha1` 是为此新增的唯一哈希依赖，base64 约 20 行手写，避免再引一个 crate。客户端收到的第一条文本必须是 `{"t":"hello","key":"<本次开机的 key>"}`，5 秒内不通过就 `1008` 关闭；通过后回 `{"t":"ready"}`。
+握手由 `ws.rs` 自己完成：`Sec-WebSocket-Accept = base64(SHA-1(key + GUID))`，`sha1` 是为此新增的唯一哈希依赖，base64 约 20 行手写，避免再引一个 crate。客户端收到的第一条文本必须是 `{"t":"hello","key":"<本次开机的 key>"}`，5 秒内不通过就 `1008` 关闭；通过后回 `{"t":"ready"}`。`/ws` 与 `/ws/video` 各自握手、各自认证；`/ws` 只收 `hello/state/sub/op/media(音频)/speaker`，`/ws/video` 只收 `hello/media(相机)`，别的 `t` 回 `err not this lane`。
 
 服务端消息：
 
 | 消息 | 语义 |
 | --- | --- |
-| `state` | 完整状态，顶层 12 组：page/link/roles/backed/lights/backlight/glow/audio/playback/muted/dropped/health |
+| `state` | 完整状态：page/link/roles/backed/lights/backlight/glow/audio/playback/volume/muted/dropped/health/input/motion/level |
 | `diff` | 只带变化且被订阅的组；空 diff 不发 |
 | `sub` | `{"t":"sub","fields":"link,health"}` 设订阅；字段名用逗号或空格分隔，未知名字忽略；全空返回 `err` |
 | `op` | 复用 HTTP 的动作分派：`{"t":"op","op":"light",...}` |
-| `media` | `{"t":"media","audio":bool,"video":bool,"remote":bool,"fps":1..10,"volume":0..100}` |
+| `media` | `/ws`：`{"t":"media","audio":bool,"volume":0..100}`，两字段独立、只处理出现的字段（只发 `volume` 不动麦克风需求）；`/ws/video`：`{"t":"media","video":bool,"remote":bool,"fps":1..10}` |
 | `ack` / `err` | 带客户端给的 `id`（有则回） |
 
-- 状态在 25 ms 的 tick 上比较；只有变化才发送。首次 `state` 与 `sub` 后都会重发全量，避免客户端拿旧缓存做 diff 合并。
+- 状态在 25 ms 的 tick 上比较；只有变化才发送。首次 `state` 与 `sub` 后都会重发全量，避免客户端拿旧缓存做 diff 合并。控制 tick 先搬麦克风包再比较状态，`diff` 最小间隔 100 ms（`DIFF_INTERVAL`）；一次 tick 的音频 burst 最多占 20 ms（`AUDIO_BURST_BUDGET`）、单帧写入超时 250 ms（`AUDIO_WRITE_BUDGET`），超时丢掉剩余包，避免抖动链路上音频长期饿死状态与读取。
+- `sub` 只过滤 `diff`；全量 `state` 始终带全部字段，客户端仍可按完整 schema 解析。空 diff 不发。控制台页面 2026-12-17 起不再收窄订阅（移除 Media 页的局部 `sub`），所有状态变化都进 `diff`；`sub` 仅保留为协议能力。
+- 一条消息整帧只做一次 `Stream::write`：`frame_in_place` 把帧头写在正文前；小控制帧栈上合并，状态与音频复用带 `FRAME_HEAD` 的堆缓冲，视频帧在缓冲前留 4 B。只有超长控制帧（如大 ping 回显）退回两次写；一条 TLS 记录只装一条消息，头和体不再各占一条记录。
+- 写结果分 `Sent / TimedOut / Lost`：`diff` 超时不推进 `last`，100 ms 后重算重发；音频超时丢掉当前 burst 剩余包，不断会话；I/O 错误断开。
 - 会话不受 `ANSWER_BUDGET`（30 s）约束：那是 HTTP 写入和扫描流的上限，长连接只受写超时与 socket 错误约束。
-- 连接结束（任何路径）都会 `media::want(0)`，板子停止打包没人看的帧；UI 断线时也会停麦、停摄像头并复位开关。
+- 连接结束（任何路径）只释放本 lane 占的位：`/ws` 还 `WANT_MIC`，`/ws/video` 还 `WANT_VIDEO | WANT_REMOTE`；关闭相机 lane 时给相机帧补一次 `delivered()`，下一场会话才不会继承上一场留下的“未送达”。UI 断线时也会停麦、停摄像头并复位开关。
 - 帧解析拒绝分片、未掩码和超长帧；`ping` 原样回 `pong`；正常关闭回 `1000`。
-- **写循环按“有没有进展”计数，不按尝试次数**：摄像头一帧约 20 KB，要分两条 TLS 记录；加密下一条之前 rustls 会先把对端已经到达的记录交出来（`ReadTraffic`），这些交接同样是进展。早先按固定 4 次重试判定 `Busy`，视频一开就把会话踢掉（串口 `[TLS] the write stayed blocked ... state read`）。现在把“读出了字节 / 产生了记录”都算进展，只有连续 8 次毫无进展才断开；一帧写入超过 `WRITE_BUDGET`（2 s）视为对端不读，直接断会话，否则同一个任务上的 HTTP 会跟着卡死。`[实测]` 修复后同一场景会话不再中断。
+- **写循环按“有没有进展”计数，不按尝试次数**：摄像头一帧约 20 KB，要分两条 TLS 记录；加密下一条之前 rustls 会先把对端已经到达的记录交出来（`ReadTraffic`），这些交接同样是进展。早先按固定 4 次重试判定 `Busy`，视频一开就把会话踢掉（串口 `[TLS] the write stayed blocked ... state read`）。现在把“读出了字节 / 产生了记录”都算进展，只有连续 8 次毫无进展才断开；一帧写入超过 `WRITE_BUDGET`（2 s）记为 `TimedOut`：视频 lane 视为对端不读直接断开，控制 lane 的 `diff` 不推进 `last`、音频丢本 burst，I/O 错误仍断会话，否则同一个任务上的 HTTP 会跟着卡死。`[实测]` 修复后同一场景会话不再中断。
 
 ## 状态文档
 
-`/api/v1/state` 与 WS 的 `state`/`diff` 是同一个 `WebState`；2026-12-14 补了三组：`input`（`down`/`x`/`y`，屏幕坐标）、`motion`（`accel` 三个 mG、`gyro` 三个 0.1 °/s、`valid`）、`level`（A 加权麦克风 RMS，LSB）。三组各有 `FIELD_*` 掩码并参与 diff；没接运动部件的板子上 `motion` 全零、`valid=false`。
+`/api/v1/state` 与 WS 的 `state`/`diff` 是同一个 `WebState`；2026-12-14 补了三组：`input`（`down`/`x`/`y`，屏幕坐标）、`motion`（`accel` 三个 mG、`gyro` 三个 0.1 °/s、`valid`）、`level`（A 加权麦克风 RMS，LSB）。三组各有 `FIELD_*` 掩码并参与 diff；没接运动部件的板子上 `motion` 全零、`valid=false`。2026-12-17 补了 `volume`（0–100，设备最近一次成功应用的喇叭电平，无喇叭板为 0），掩码 `FIELD_VOLUME = 1 << 15`，`FIELD_ALL = u16::MAX`。
 
 ## 媒体帧
 
-四个二进制通道共用一个 WebSocket，首字节是 lane：
+四个二进制通道分两条 WebSocket，首字节是 lane：
 
 | lane | 方向 | 载荷 |
 | --- | --- | --- |
-| `0x11` | 设备 → 浏览器 | 16 kHz μ-law 采样；每 25 ms 一个 tick，把 lane 里攒的样本一次发完（每帧约 400 B，均值 ≈ 16 kB/s） |
-| `0x12` | 浏览器 → 设备 | 16 kHz μ-law；麦克风按音频回调、文件按 50 ms 一帧，两条都进同一 lane |
-| `0x13` | 设备 → 浏览器 | `[0x13,w_hi,w_lo,h_hi,h_lo,jpeg]`，`w=160`、`h=120`，baseline 彩色 JPEG（4:2:2，质量 40，单帧上限 16 KiB） |
-| `0x14` | 浏览器 → 设备 | `[0x14,w,h,packed]`，`w=80`、`h=60`，4 bit/像素，每字节两个像素，高 nibble 在前 |
+| `0x11` | 设备 → 浏览器 | `/ws` 上一包 20 ms 单声道 Opus（16 kHz、24 kbit/s、CELT-only），一个二进制消息一包 |
+| `0x12` | 浏览器 → 设备 | `/ws` 上一包 20 ms Opus；浏览器每 20 ms 编一包，实时语音一包一条消息 |
+| `0x13` | 设备 → 浏览器 | `/ws/video` 上 `[0x13,w_hi,w_lo,h_hi,h_lo,jpeg]`，`w=320`、`h=240`，baseline 彩色 JPEG（4:2:2，质量 65，单帧上限 40 KiB） |
+| `0x14` | 浏览器 → 设备 | `/ws/video` 上 `[0x14,w_hi,w_lo,h_hi,h_lo,pixels]`，`w=160`、`h=120`，RGB565，高字节在前；设备 2× 最近邻放大到面板 |
+| `0x15` | 浏览器 → 设备 | `/ws` 上文件播放批次 `[0x15,count u8,(len u16 BE,opus)...]`，`count` 1–50、整帧含 lane ≤7 KiB、单包非空且 ≤1,276 B；文件 Opus 48 kbit/s |
 
 设计取舍：
 
-- **设备上行 160×120 彩色 JPEG**（4:2:2，质量 40，单帧上限 16 KiB）：色度按 2:1 横采样，两个亮度块配一个色度块，颜色回来只多约一成字节；实测 1.3–4.5 kB/帧，`CAMERA_MIN_MS` 把流的不求快于 500 ms 一帧（一次采集含唤醒、整帧读出与编码约 160–260 ms，时钟只在采集时开）。页面请求的 10 fps 也被 `camera_ms()` 夹到 500 ms。编码走堆缓冲，不占主栈；流式期间本地面板不画面面（`WANT_VIDEO && !WANT_REMOTE` 只采集与编码），浏览器自己的摄像头（`WANT_REMOTE`）才逐帧画。浏览器上行仍是 80×60、4 bit、5/10 fps ≈ 24 KB/s；音频 16 KB/s。
-- 设备麦本来就是 16 kHz，线上不再降采样；`AUDIO_SAMPLES`（128 ms）只是每次取样的上限。
+- **设备上行 320×240 彩色 JPEG**（4:2:2，质量 65，单帧上限 40 KiB，`CAMERA_STEP = 1`）：色度按 2:1 横采样，两个亮度块配一个色度块，颜色回来只多约一成字节；`CAMERA_MIN_MS` 把流的不求快于 350 ms 一帧（一次采集含唤醒、整帧读出约 200 ms 与编码约 89 ms，时钟只在采集时开），页面请求再快也被 `camera_ms()` 夹到 350 ms。编码走堆缓冲，不占主栈；流式期间本地面板不画面面（`WANT_VIDEO && !WANT_REMOTE` 只采集与编码），浏览器自己的摄像头（`WANT_REMOTE`）才逐帧画。浏览器上行是 160×120 RGB565、每帧 38,400 B：这条 TLS 读路径实测约 200 kB/s，320×240（153,600 B）在 1 fps 就吃满并让 socket 堆积，160×120 才容得下 2 fps；设备按 2× 最近邻放大到 320×240 面板。音频仍是 16 KB/s。
+- **音频走 Opus，两端同一套设置**：16 kHz 单声道、实时语音 24 kbit/s、文件播放 48 kbit/s、complexity 0、VBR，DTX 与 FEC 关；设备用 `opus1` 的 `Application::RestrictedCelt`，浏览器用 WebCodecs 的 `AudioEncoder`/`AudioDecoder`，宿主工具也用 `opus1`（`opus-pure` 只在双向互操作测试里作第二实现），三方对同一包不转码。`[实测，S3 240 MHz]` CELT-only 一帧编码 5.7 ms（最大 5.9 ms），同一帧走 VoIP/SILK 是 12.2 ms——这是编码能留在协调器 tick 里的前提。一包 61 B 均值。
 - 视频“最新帧优先”：`Frame` 用奇偶 `seq` 检测撕裂，慢读者拿到的不是半帧；lane 落后超过缓冲时丢最旧并记 `dropped`。
-- **视频帧不占音频的坑**：每个 tick 先发麦，再在 tick 起点检查发送队列——队列不超过 `SEND_QUEUE_LIMIT`（12 KiB，半个 TX 缓冲）且剩余容量装得下整帧加 64 B 记录开销才发，否则本帧丢弃并 `delivered()` 让采集翻页。队列读数在 tick 的麦帧写入之前取，否则麦本身就会把队列看成忙、整场丢掉视频。丢一帧只少一张图，不关会话，也不把 HTTP/音频排在它后面。
-- **设备摄像头由媒体 lane 决定，不由当前页决定**。`ScreenRenderer` 用 `media::WANT_VIDEO | WANT_REMOTE` 判断“相机占用画面”，UI 打开视频或浏览器摄像头上行即可出帧，用户可以停在任何页；流结束（`want(0)`）时强制重画用户所在页，把摄像头画面换回去。旧实现看当前页，导致“必须先进 Camera 页才有画面”，且离开页面后停在最后一帧摄像画面上。
+- **图片不再和样本抢同一条队列**：相机有自己的 `/ws/video`，一帧 25–40 KB 的 JPEG 要分十几条 TLS 记录，只排在自己的 socket 上；`/ws` 的麦每 25 ms 一帧，不再被图片推后。原先的 `SEND_QUEUE_LIMIT` 与 `backlog_ok` 是给一条 socket 上两种时延类打的补丁，已删除；每条 lane 只受自己的 `WRITE_BUDGET`（2 s）约束，画面发不完只断视频 lane，HTTP 与音频不受牵连。视频 lane 仍按 generation 只发最新帧，慢读者不会拿到半帧。
+- **设备摄像头由媒体 lane 决定，不由当前页决定**。`ScreenRenderer` 用 `media::WANT_VIDEO | WANT_REMOTE` 判断“相机占用画面”，UI 打开视频或浏览器摄像头上行即可出帧，用户可以停在任何页；流结束（`/ws/video` 释放位）时强制重画用户所在页，把摄像头画面换回去。旧实现看当前页，导致“必须先进 Camera 页才有画面”，且离开页面后停在最后一帧摄像画面上。
 - **停驻的帧循环由 `MediaWake` 拉起**：`media` 消息写入后 `wake_render()` 触发 `Signal`，协调器用 `select5` 把 `RenderSet::wake()` 插进这次 tick，否则页面静止时 renderer drive 是 `Idle`，新帧只能等下一次页面交互。
 - 通话录音不受页面约束：`DemandSystem` 在 `media::wanted() & WANT_MIC` 时把 AUDIO 的 claim 强制为 `Continuous`，否则页面的需求会把采集停掉。
-- **发送跟着 25 ms 的循环 tick 走，不按固定 50 ms 切**：绘制会周期性占住 executor（实测每 2 s 有 0.7–0.8 s），固定周期的定时器只能补上开头一帧，余下的样本被 lane 丢掉，线上就低于 16 kB/s（8 kHz 档实测曾只有 5.9 kB/s）。改成“每个 tick 把 lane 里攒下的全发”，迟到的 tick 由 `MIC_SAMPLES`(192 ms) 和 `SPEAKER_BYTES`(128 ms) 两个 lane 兜住。
-- 喇叭端 `Live` 源把 μ-law 解成 48 kHz：相邻两个 16 kHz 样本之间线性插值，输出限幅到 ±23,000 LSB 给小功放留余量；3 秒没有新字节就静音退出，把喇叭还给页面提示音。欠载时不补 0 而保持上一样本：样本本该连续，跳 0 就是一次可听的 click。
+- **编码跟着 25 ms 的协调器 tick 走，不在 WS 会话里**：会话 future 自己已坐在主栈 36,684 B 处（TLS 记录缓冲加会话状态），Opus 的编码链再叠上来就溢出（真机触发过 `Stack overflow detected`）。现在 `VoiceSystem` 在协调器里持有编码器：麦 lane 由它按 tick 编码成堆上的 16 槽出站包环（320 ms），所有控制会话共享读这一只环；每个控制会话认证时从总混音器的 8 通道池开 live + file 两条通道，并各带一条 32,768 样本（2.048 s、约 64 KB）零填到堆的 PCM 环；包 lane（32 / 128 槽，640 ms / 2.56 s）与 Opus 解码器在该路首个包到来时才零填到堆，`VoiceSystem` 按 tick 以有界预算（每拍最多 10 包）在各会话及每会话 live/file 间轮转解码进这些通道，解码前确认 PCM 环能容下整帧，放不下就把包留在 lane；`MixHandle::push` 满时拒绝并计数。会话只搬成品包，不碰 codec。`VoiceHub` / `VoiceSystem` 由组合根建出并注入（`runtime/` 里不留模块级 `static`，`module_boundaries` 钉住这条）；没开过语音或没喇叭的板子（C6）不付这笔堆。实测协调器里编码前的基线是 20,036 B，主栈 69,960 B，连续 295–1,005 帧（6–20 s）无溢出、最长间隔 93–130 ms。迟到 tick 一次最多编十帧（200 ms），更旧的整帧丢掉；`AUDIO_SAMPLES`（512 ms）按 320×240 编码一次约 380 ms 定。浏览器侧文件播放先预填 100 包（2 s），随后每 200 ms 按估计播放位置追发到“已播 + 2 s”，每批最多 50 包且整帧含 lane ≤7 KiB（`0x15` 批量）；落后超过 2 s 时 flush 设备并重锚起点，控制 WS RX 提到 8 KiB（含 masked frame 头余量断言）。
+- 喇叭端是 `core::drivers::mixer` 总混音器：每条流把解码出的 16 kHz PCM 按整数 3× 插值到 48 kHz，过 Q16 增益与 10 ms 淡入淡出；各通道与 one-shot 源槽用 i32 饱和累加再限幅到 ±23,000 LSB 给小功放留余量。短欠载保持上一样本，3 秒无输入后按 ramp 淡出并释放，不跳 0（click）；提示音进 4 个源槽，与所有流同时混音、互不打断。通道池固定 8 条，`fill` 在 feed 中断里只做整数运算、无分配、无日志、无长锁。
 
 ## 16 条 socket 的 future 会撑爆主栈
 
 `[实测，S3 2026-12-15]` 页面服务器把 16 条 `serve_socket` 直接 `join_array` 进调用者的帧：进 Camera 页开流的那个 tick 里这一帧量到 **125,344 B**，而主栈只有 68 KiB，于是复位/假死（串口没有一行，网络整个不通，像是板子挂了）。把每个 lane 先 `Box::pin` 成 `[Pin<Box<dyn Future + '_>>; N]` 再 `join_array` 之后，同一路径降到 **14,744 B**（`begin_connect` 从 130,784 B 到 16,736 B），`[DISPLAY] stack peak 22416 B of 78720 B`。
 
 守卫不新增 state：`hold` 每轮调 `note_stack_high_water()`，网络帧因而并进同一条高水位统计，回到旧形状就会在日志里看到峰值跳回六位数。
+
+`[实测，S3 2026-12-16]` **语音 codec 也不留在会话里**：编码器一度在 WS 会话里启动，那一帧的基线是 36,684 B，编码一进来就触发 `esp-rtos` 的 canary。移到协调器的 `VoiceSystem` 后同一块板基线降到 34,844 B（主栈 65,824 B），`media audio` 491 帧 / 10 s 无溢出。编码链的大帧是 `OpusEncoder::encode` 8.8 KB、`encode_frame` 5.8 KB、`CeltEncoder::encode` 6.0 KB；`opus1` 的 `xtensa` 分支（`heap` feature）把 32 KB 的 CELT 模式表放到堆上，`.bss` 让出来的空间才把主栈从 57,344 B 的地板抬到 65,824 B。
+
+`[实测，S3/C6 2026-12-17]` 切到 fork 的 `xtensa` 分支后重新构建、烧录：S3 启动主栈 69,936 B，`media audio` 110,720 样本 / 10.16 s = 15,691 Hz（346 帧，最长间隔 266 ms，均值 1,309 LSB），`media file` 98,640 样本 / 6.18 s = 15,966 Hz（8 批，dropped 0、flushes 0）；C6 启动 `[PLAY] no speaker wired`，页面挂载前堆 150,984 B，未分配 codec、无 panic。宿主工具与 `opus-pure` 的双向互操作测试通过。
+
+`[实测，S3 2026-12-16]` **喇叭侧的样本缓冲也上堆**：当轮共享喇叭 lane 的 `SPEAKER_SAMPLES` 提到 4,096（256 ms）后主栈又掉进 WiFi 的 `.bss`，真机 panic。把 `Lane` 本体放到 `AtomicPtr` 后面（首次用时分配，`_stack_end_cpu0` 之外）之后主栈回到 69,960 B，比崩溃那版大 8,208 B，`g_pm` 等 WiFi 符号整体下移、和主栈不再重叠。修法是让 `.bss` 变薄，不是把音频缓冲改小；Round 14 改为每通道 PCM 环按需堆分配。
+
+## 文件播放：`0x15` 批量、2 s 预填、每会话独立通道
+
+`[实测，S3 2026-12-16]` 浏览器文件播放从逐包 `0x12` 改走 `0x15`：单条二进制消息最多 50 包、整帧含 lane ≤7 KiB，设备由发送方会话整批校验（`file_batch`：畸形、截断、零包、超限或尾随字节整批丢弃）再推进该会话懒分配的 128 槽 file 包 lane；`0x12` 一包一条消息推进 32 槽 live 包 lane。无喇叭的板子直接返回，不打开通道也不分配包 lane。浏览器预填 100 包（2 s，两批 50 包），每 200 ms 追发到“估计已播 + 2 s”；暂停、seek、恢复、停止都发 `{"t":"speaker"}`，设备只 flush 发送方会话的 file 通道（清其 PCM 通道并重置 file 解码器/游标）并唤醒渲染，其他会话与提示音不受影响；`{"t":"speaker","query":true}` 返回混音器跨所有通道消费的输入样本累计数 `samples`、拒绝计数 `dropped`、flush 计数 `flushes` 与设备时间 `ms`（工具里的 `speaker_taken` 读 `samples`）。进度条按墙钟估计播放位置而不是已发包数；落后超过 2 s 时先 flush 再重锚。每个控制 WS 会话认证后从 8 通道池开 live + file 两条通道，各持一条 32,768 样本（2.048 s，约 64 KiB）PCM 环，PCM 环随通道打开零填到堆（`alloc_zeroed`）；包 lane 与解码器在首个包到来时才零填到堆。
+
+- **懒分配曾用栈临时量触发分配器损坏**：早先共享包环写成 `Box::new(Lane::new(...))`，123,276 B 的 `Lane` 先落在 worker 主栈上再搬到堆，串口报 `memory allocation of 123276 bytes failed` 并复位。现在包 lane 与 `StreamRing` 都直接走 `alloc_zeroed`（失败才 `handle_alloc_error`），不在栈上造同尺寸临时量；S3 当轮烧录后启动正常：`[STACK] core 1 peak 2908 B of 8192 B`、页面挂载前堆 6,178,728 B；C6 页面挂载前堆 151,016 B（`[PLAY] no speaker wired`，不建通道与环）。`StreamChannel` 的 scratch 压到 `MIX_FRAME.div_ceil(3) = 80` 个输入样本，减小 `MixerState` 构造时的栈峰值。
+- **批量探针**（当轮共享 lane 模型）：Node WSS 连 `/ws`，发 5 批 × 10 包（10 ms TOC 包）后每 200 ms 查 `speaker` 查询累计样本：0 → 7,520 → 8,000 → 8,000 → 8,000，恰好等于 50 × 160 样本，无 panic。
+- **浏览器文件播放**（当轮共享 lane 模型）：headless Chrome 打开 `https://<ip>/` Media 页，选 6.0 s 16 kHz WAV 并点 Play on device；进度条在约 2 s 内走 3→7→10→13→20→23→27→30%，`speaker` 查询累计样本从 8,000 单调升到 112,320（前 6.3 s 累计 15.3–15.7 kHz，标称 16 kHz），随后约 4 s 持平，捕获窗内无 panic。
+- 该轮 Wi-Fi 链路仍有抖动与丢包，`speaker_taken` 的墙面时间速率只作量级读数；实际听感（有无卡顿、音色）未由人耳确认。
 
 ## 麦克风默认不录
 
@@ -123,16 +143,19 @@ HTTPS 只解决 scheme，浏览器还要验证 **URL 的主机名与证书 SAN �
 moon run iot:tool -- media audio --host 192.168.1.136 --key <key> --ca <ca.pem> --secs 4
 moon run iot:tool -- media video  ...   # 至少一帧；几何、亮度、色度、块缝、色度离群
 moon run iot:tool -- media page   ...   # 先切到 Menu，再要求仍出帧且 state 不在 Camera 页
+moon run iot:tool -- media remote ...   # 浏览器方向：每拍 38,400 B RGB565，判据是设备没关 lane
 ```
 
 - 走 `openssl s_client -quiet` 加手写 WS 帧，不引第三方 WS 依赖；`zune-jpeg` 独立解码 `0x13` 帧，避免用自家编码器自证。
-- 音频判据：稳态速率用“首帧到末帧”计算，启动慢 tick 不算慢放；单帧间隔超过 192 ms（lane 长度）判丢样本；均值电平只报告不设阈值。
-- 视频判据：`160×120`，以及 `colour-over-brightness`（近邻像素色度步进大于亮度步进而亮度几乎不动的比例）不超过 4%；`colour` 平均值与块缝只报告——暗场景里它们会误判，字节序错时 `colour-over-brightness` 却是 9.5–13.7%（好帧 0.0%）。`page` 还会读 state 的 `"page":{"name":...}`，停在 Camera 页即失败，因为那证明不了解耦。
+- **上行的判据只认 close 帧**：设备关 lane 会带 0x08；管道断了却没有 close 帧，是工具自己的 `s_client` 掉了——它一次 stdin 读满 16 KiB 就静默 `close_notify`（12,000 B 能过，16,384 B 必掉）。所以图片按 4 KiB / 15 ms 分片写、首帧前等 600 ms 让传感器起完，报错时明说“这是 `s_client`，不是 lane”。`--fps` 夹到 `UPLINK_FPS_MAX`（2），与页面一致。
+- 音频判据：稳态速率用“首帧到末帧”计算，启动慢 tick 不算慢放；单帧间隔超过 512 ms（lane 长度）判丢样本；均值电平只报告不设阈值。
+- 视频判据：`320×240`，以及 `colour-over-brightness`（近邻像素色度步进大于亮度步进而亮度几乎不动的比例）不超过 4%；`colour` 平均值与块缝只报告——暗场景里它们会误判，字节序错时 `colour-over-brightness` 却是 9.5–13.7%（好帧 0.0%）。`page` 还会读 state 的 `"page":{"name":...}`，停在 Camera 页即失败，因为那证明不了解耦。
+- 探针跟着 lane 走：`audio`/`tone` 连 `/ws`，`video`/`page` 另开一条 `/ws/video`；两条都自己握手、自己 `hello`。
 - 连接前先 `TcpStream::connect_timeout` 探端口：`s_client` 没有连接超时，板子正在复位时旧实现会一直挂住。
 
-`[实测，S3 2026-12-15]` `media audio` 多次得 15.7–16.0 kHz、最长间隔 68–139 ms；`media video` 在 Menu 页得 1.8–2.2 fps、`160×120`、色度离群 0%；`media page` 先切 Menu 后得 2 帧、`page menu`。C6 没有摄像头与麦克风，两条都以非零退出，属于正确判失败。
+`[实测，S3 2026-12-16，Opus]` `media audio`：15,860–16,050 Hz、295–1,005 帧 / 6–20 s、最长间隔 93–130 ms（同批一次 1,329 ms 的运行没有日志，按不可复现计）；`media video --fps 3`：2.78 fps、320×240 彩色 JPEG、色度离群 0%（`--fps 2` 与页面默认一致，1.98 fps）；`media page` 先切 Menu 后仍得帧、`page menu`，4.45 fps；`media remote --fps 2`：10–16 帧 / 5–8 s、2.00 fps、375–600 KiB 上行、连续 5 次 lane 都还在（同一镜像后来又断过两次，第 7 / 9 帧处管道先断，设备侧无 close 帧、无 panic，见上面的 `s_client` 上限）；`media tone`：15,864 Hz = 0.99× 实时。C6 没有摄像头与麦克风，两条都以非零退出，属于正确判失败。
 
-`[实测，S3 2026-12-15]` **停在 Camera 页时麦克风会丢样本**：预览每帧都要整屏采集与重绘，采集 lane 被饿住 207–562 ms（超过 192 ms 的 lane 长度就是丢）。同一块板在 Menu 页同一条命令 65–90 ms、0 丢。所以 `media audio` 前先 `media page` 把设备从 Camera 页带走；这不是判据放宽，是那条路径的真实读数（视频开着时的分辨率与代价见上文 hazard）。
+`[实测，S3 2026-12-15]` **停在 Camera 页时麦克风会丢样本**：预览每帧都要整屏采集与重绘，采集 lane 被饿住 207–562 ms（当时 lane 只有 192 ms，超过就是丢）。同一块板在 Menu 页同一条命令 65–90 ms、0 丢。所以 `media audio` 前先 `media page` 把设备从 Camera 页带走；这不是判据放宽，是那条路径的真实读数（视频开着时的分辨率与代价见上文 hazard）。
 
 ## 音量
 
@@ -142,17 +165,19 @@ moon run iot:tool -- media page   ...   # 先切到 Menu，再要求仍出帧且
 REG_DAC_VOLUME(0x32) = DAC_VOLUME_MIN(0x5B) … DAC_VOLUME_MAX(0xB3)    // 0 → −50 dB，100 → −6 dB
 ```
 
-上电默认仍是 60%（`DAC_VOLUME_60 = 0x97`）；百分比只在这个 −50…−6 dB 档上滑动，顶端不给 0 dB，因为小功放在满幅时会削顶。`Es8311` 缓存百分比，`start()` 与重试之后重新写入，避免被 START 表里的默认值盖掉。页面滑块提交时才发 `media.volume`，拖动过程不刷寄存器。浏览器里听到的设备麦另有一个本地 `GainNode` 音量，与设备喇叭互不影响。
+上电默认仍是 60%（`DAC_VOLUME_60 = 0x97`）；百分比只在这个 −50…−6 dB 档上滑动，顶端不给 0 dB，因为小功放在满幅时会削顶。`Es8311` 缓存百分比，`start()` 与重试之后重新写入，避免被 START 表里的默认值盖掉。页面滑块提交时才发 `media.volume`，拖动过程不刷寄存器。浏览器里听到的设备麦另有一个本地 `GainNode` 音量，与设备喇叭互不影响。`playback::Output` 记住成功设置的电平并由 `WebSystem` 写进 `WebState.volume`，滑块跟随设备状态；只发 `volume` 的 `media` 消息不改 `WANT_MIC`/`AudioIntent`（`control_media` 单测），进入或切换页面也不发送默认音量或 `audio:false`。
 
 `[实测]` 滑块一度完全无效：`BoardSpeaker` 没有转发 `Speaker::set_volume`，调用落到 trait 默认实现直接 `Ok(())`，日志说“接受”，`REG_DAC_VOLUME` 从未被写。转发到 `Codec` 之后，`RecordingCodec` 测试钉住“百分比确实换成寄存器值”，`Silent` 仍返回 `Ok` 让无声卡板子不报错。
 
 ## 浏览器一侧
 
-- `MediaSession` 用 `AudioContext` + `ScriptProcessorNode`，不引入音频库；μ-law 编解码手写，环形缓冲丢最旧样本，播放侧按 `context.sampleRate` 做分数步长线性插值（44.1 kHz 不再按取整的 ÷3 放慢）。
-- 浏览器麦克风先过 7 kHz 低通再按真实比率分数步长降到 16 kHz，相位跨回调保留；`autoGainControl` 关闭，静音房间不再被 AGC 抽上来削顶。
-- 文件先 `decodeAudioData`，再用 `OfflineAudioContext(1, n, 16000)` 重采样到 16 kHz，按 50 ms 定时发 `0x12`（每帧 800 B）；文件播完停表并回调 UI。
-- 浏览器摄像头画到 80×60 的离屏 canvas，取亮度高 4 位打包，按 UI 的 5/10 fps 发 `0x14`。
-- 设备画面画到 canvas 上，浏览器负责放大显示（`image-rendering: pixelated`）。
+- 编解码用 WebCodecs：`AudioEncoder`（`opus`，16 kHz 单声道，实时 24 kbit/s、文件 48 kbit/s）与 `AudioDecoder`（48 kHz 输出），没有音频库；采集与播放仍用 `ScriptProcessorNode`，环形缓冲丢最旧样本。
+- 浏览器麦克风按 20 ms（320 样本）切包交给编码器；`autoGainControl` 关闭，静音房间不再被 AGC 抽上来削顶。没有 WebCodecs 的浏览器在媒体页直接禁用通话并说明原因，不再发 μ-law。
+- 文件先 `decodeAudioData`，按 20 ms 连续编成 48 kbit/s Opus 包；预填 2 s 后每 200 ms 以最多 50 包 / 整帧 ≤7 KiB 的 `0x15` 批量追发，落后超过 2 s 时先 flush 并重锚，按估计播放位置走完整段才清状态并回调 UI；暂停/seek/继续/停止先发 `speaker` flush。进度条显示 `mm:ss / mm:ss`（≥1 小时用 `h:mm:ss`），拖动时预览目标时刻，时间由 `FileStatus.sent/total × 20 ms` 按 `formatClock` 格式化。
+- 控制台 `Tabs` 用 `keepMountedMode="display-none"`：切页不卸载 Media 的 effect 与会话，正在进行的播放、监听和摄像头流保持，也不再触发 `sub`/`media`/`closeVideo`；停止由页面按钮负责。
+- 浏览器摄像头画到 160×120 的离屏 canvas，按面板的 RGB565（高字节在前）打包，按 UI 的 1–2 fps 发 `0x14`；设备 2× 最近邻放大。上限是实测的 TLS 上行带宽，不是面板分辨率。
+- 上行不走 JPEG（本轮明确不做）：`0x14` 是裸 RGB565，38,400 B 一帧在 2 fps 只占 75 kB/s，而上行 TLS 实测约 200 kB/s；换 JPEG 要在设备侧加解码器和一条 lane，换来的是带宽，而带宽现在不是瓶颈。
+- 设备画面以 320×240 画到 canvas 上，1:1 显示（`image-rendering: auto`）。
 - 非 secure context 时媒体页顶部给一条黄色提示，并链到 `/ca.der`：固件把证书锚当静态字节发出去，浏览器不必回仓库找文件。
 
 ## C6 产品档：同一套 HTTPS 页面
@@ -163,13 +188,13 @@ REG_DAC_VOLUME(0x32) = DAC_VOLUME_MIN(0x5B) … DAC_VOLUME_MAX(0xB3)    // 0 →
 - **堆 128 → 184 KiB**（`DRAM_HEAP_BYTES` 与 `PRODUCT_HEAP_BYTES` 同步）。
 - **按芯片分档的 TLS 与 socket 缓冲**：S3 仍是 16 KiB 记录、12/24 KiB socket；C6 是出站 4 KiB、入站与明文 8 KiB、socket 4/6 KiB，3 条页面 socket。riscv 目标补了 `--cfg getrandom_backend="custom"`，`main.rs` 的 RNG 后端同时覆盖 `esp32c6`。
 
-`[实测，2026-12-14]` C6 开机：`[HEAP] 188416 B at 0x40823470 in internal DRAM`、`[TLS] the page serves the certificate this part keeps`、关联后 `153808 B of heap free before the page server mounts`；`_stack_end 0x4085A680` → `_stack_start 0x4087C610`，主栈 139,152 B（下限 57,344）。本次镜像应用区 `2,414,080/6,291,456 B`（38.37%）。`https://192.168.1.158/` 200（274 B，须 `--compressed`）、`http://192.168.1.158/ca.der` 200（340 B）、`/api/v1/state` 带 `X-Device-Key` 返回完整文档、`/ws` 握手后 `hello`→`ready`。
+`[实测，2026-12-16]` C6 开机：`[HEAP] 188416 B at 0x40823470 in internal DRAM`、`[TLS] the page serves the certificate this part keeps`、关联后 `153800 B of heap free before the page server mounts`（语音两环只在有麦或喇叭时才注册，省下 33 KB）；`_stack_end 0x4085A680` → `_stack_start 0x4087C610`，主栈 139,152 B（下限 57,344）。`https://192.168.1.158/` 200（274 B gzip，1.33 s）、`http://192.168.1.158/ca.der` 200（340 B）、`/api/v1/state` 带 `X-Device-Key` 返回完整文档、`/ws` 握手后 `hello`→`ready`、`openssl s_client` 验证 `Verify return code: 0`（TLS1.3 / AES-256-GCM）。**宿主 shell 里的 `https_proxy` 会让 `curl` 报 `error 35`**：那是代理不是板子，设备侧 `curl` 一律加 `--noproxy '*'`。
 
 烧 C6 必须带 `--partition-table partitions/esp32c6-devkitc-1.csv`：不回传这张表时 espflash 写默认布局，设备会报 ``this board's table has no `creds` partition``，已存网络看得到、用不上。
 
 **摄像头不应答时 Camera 页会把整机拖死是 hazard**：这块板的传感器偶发在开机探针里读不到（`[HW] camera absent`），页面按 `SENSOR_RETRY_MS`（5 s）重试 bring-up，而每次重试都在单线程 executor 上阻塞数秒。实测切到 Camera 页后 HTTP 连续 30 s 以上无响应、只能复位（当时的 320×240 会话）。与 JPEG 改动无直接关系，但长会话更容易撞上。
 
-**视频期间音频被 page repaint 饿住是 hazard**：面板重绘一次可占住 executor 数秒，`MIC_SAMPLES` 只有 192 ms，超出的采集样本被 lane 丢掉；320×240 视频开着时音频实测只剩 0.6–3.0 kB/s。160×120 档、3 fps 请求下实测 9.4 kB/s（视频同时在传），仍不到 16 kB/s；再往上要靠给 lane 扩容或把重绘让出 CPU，两者都要先量主栈余量。
+**视频期间音频被 page repaint 饿住仍是 hazard**：面板重绘一次可占住 executor 数秒；`MIC_SAMPLES`/`AUDIO_SAMPLES` 现在都是 512 ms，320×240 编码一次约 380 ms 能兜住。旧的单 socket 时代，320×240 视频开着时音频实测只剩 0.6–3.0 kB/s（160×120 档 9.4 kB/s），其中既有重绘也有图片排队；lane 拆分 + 512 ms 后同分辨率实测 15.6 kHz（见下），重绘再长仍会丢，进一步要靠让重绘让出 CPU。
 
 **入站 8 KiB 是 hazard**：rustls 0.23 没有 RFC 8449 的 `record_size_limit`，`max_fragment_size` 只限出站，对端仍可发 16 KiB 记录把这条连接打错。这个页面发出的请求与 WS 帧都很小，实测没触发；接大 POST 或别的客户端前先量一遍。
 
@@ -179,29 +204,86 @@ REG_DAC_VOLUME(0x32) = DAC_VOLUME_MIN(0x5B) … DAC_VOLUME_MAX(0xB3)    // 0 →
 
 - `[实测]` TLS 1.3 握手与校验：`curl --noproxy '*' -o ca.der http://<ip>/ca.der && openssl x509 -inform DER -in ca.der -out ca.pem`，再 `curl --noproxy '*' --cacert ca.pem --compressed https://<ip>/` 得到 200；不带 `--compressed` 回 `406 this build carries only gzip`。`/ca.der` 返回运行时拼出的 CA DER（341 B），与串口打出的 SHA-256 指纹一致。仓库里不再有任何证书文件，锚只从设备取。
 - `[实测]` WS over TLS：101 与 `Sec-WebSocket-Accept` 正确；`hello`→`ready`、全量 `state`、`sub`→`ack` 且只发订阅组的 `diff`、`op page camera`→`ack` 加 page diff。
-- `[实测，8 kHz 档]` 设备麦：`media audio` 后 `0x11` 稳定 ≈ 8 kB/s；迟到的 tick 把攒下的样本一次发完，单帧实测 120–1024 B。16 kHz 档的字节数按 2 倍计。
+- `[实测，2026-12-16]` 设备麦：`media audio` 后 `0x11` 是 20 ms 一包、均值 61 B，10 s 内 491 帧、速率 15,795 Hz；迟到的 tick 一次补最多十包。
 - `[实测，2026-12-14]` 设备摄像头：进 Camera 页并开 `video` 后 `0x13` 为 160×120 JPEG，单帧 1.3–4.5 kB（质量 40），`djpeg`/`identify` 认作 8-bit 灰度 baseline（本轮之前）；改为彩色 4:2:2 后同尺寸单帧约 1.5–4.5 kB，`identify` 认作 8-bit sRGB，纯色块回读的 RGB 与输入相差 < 10。按 3 fps 请求、时钟只在取帧时开，三次独立会话 18–19 帧 / 16.2–16.7 s = 1.11–1.14 fps，音频 9.2–9.4 kB/s，期间每次 7 个 HTTP 探测全 200（1.9–7.4 s）；没有视频帧被发送门限丢弃，也没有 `no descriptor completed`。此前 320×240 / 质量 60（19,402–22,196 B/帧）时同样负载只有 0.37–1.4 fps、音频 0.6–3.0 kB/s，会话结束后 HTTP 还有约 10 s 不应答。
 - `[实测，2026-12-15]` 彩色 4:2:2 流（S3，5 fps 请求）：单帧 3243–4628 B（均值 3763 B），`identify` 认 160×120 sRGB TrueColor；26 帧 / 16.76 s = 1.55 fps，音频 13.6 kB/s，会话结束后 HTTP 200 用 2.2 s；没有 `no descriptor completed`，也没有视频帧被发送门限丢弃。首帧编码 37 ms（`[CAM] streaming 160x120 jpegs, first 3698 B in 37 ms`）。
-- `[实测，2026-12-15]` 设备喇叭音量：`media.volume` 依次 100/0/100 时串口 DEBUG 日志出现 `[WS] speaker volume 100%` / `0%` / `100%`（无 `volume refused`），同一会话 `[WS] the browser's voice took the speaker`；`Live` 的 800 B 整帧不再被截断由单测 `a_whole_800_byte_wire_frame_is_taken_before_the_next_feed` 钉住。
-- `[实测]` 音量与 `Live` 源：串口可见音量写入和“浏览器声音接管喇叭”，放音期间麦克风 RMS 从 ≈ 80 抬到 ≈ 250，持续时长与发送时长一致。
-- `[实测]` **上行音高**：Mac 扬声器放 440 Hz，设备麦回采峰值 438 Hz（Goertzel，1.6 s 窗）。μ-law 编解码不变调。
+- `[实测，2026-12-15，两条 lane]` 320×240 彩色 4:2:2（质量 40，Menu 页静态场景）：单帧 4,214–4,357 B，`identify` 认 320×240 sRGB；`media video` 连 `/ws/video` 得 1.1–1.8 fps、色度离群 0%。同分辨率视频开着时 `media audio` 在 `/ws` 上四次得 15.6 / 15.8 / 15.8 / 16.1 kHz（旧单 socket 同分辨率只有 0.6–3.0 kB/s），最长间隔 303–714 ms；只开麦时 16.0 kHz、最长 180 ms。`AUDIO_SAMPLES` 512 ms 覆盖编码一次的 ~380 ms，700 ms 级的停顿偶尔仍丢一点，浏览器 2 s 的环吸收。
+- `[实测，2026-12-16]` 浏览器上行：`media remote --fps 2` 每拍一张完整 160×120 RGB565 帧（载荷 38,400 B，线上 38,419 B），5–8 s 得 10–16 帧、2.00 fps，连续 5 次跑完 lane 都还开着。先用 Node 的 WebSocket（undici，走和浏览器同样的 TLS 1.3 路径）复现：三张图逐张打 `[WS] the browser's 38400 B picture reached the lane`，会话撑到 7.4 s。头部几何不匹配的帧整帧丢弃，不做半帧 blit。
+- `[实测，2026-12-16]` 文件播放走 `0x15` 批量（≤10 包/条）：Node 探针 50 包消费 8,000 样本；浏览器 6 s WAV 预填 1 s、200 ms 追发，进度 3→30%，`speaker` 查询累计样本 15.3–15.7 kHz 升至 112,320 后持平，无 panic（当轮共享 lane 模型）。
+- `[实测，2026-12-15]` 设备喇叭音量：`media.volume` 依次 100/0/100 时串口 DEBUG 日志出现 `[WS] speaker volume 100%` / `0%` / `100%`（无 `volume refused`）。
+- `[实测]` 音量与浏览器语音通道：串口可见音量写入，放音期间麦克风 RMS 从 ≈ 80 抬到 ≈ 250，持续时长与发送时长一致。
+- `[实测，μ-law 时代]` **上行音高**：Mac 扬声器放 440 Hz，设备麦回采峰值 438 Hz（Goertzel，1.6 s 窗）。Opus 这一轮没有重测音高，只测了速率与电平。
 - `[实测，纯 HTTP 档]` C6（当时未带 `tls`）：`/` 200、`/ws` 101、`hello`→`ready`、`media` 被接受；无麦无摄像头所以 0 帧，连发 2 s `0x12` 不崩也不刷日志。
-- `[实测，8 kHz 档]` 音频与视频各自的速率：只开麦时 162 帧 / 6.84 s = 7.8 kB/s（接近当时 8 kB/s 的上限）；摄像头页在画并同时推视频时，麦掉到 ≈ 4.3 kB/s、视频 ≈ 2 fps。会话本身不中断，掉的是采集 lane 在上游被占住时溢出的样本——`MIC_SAMPLES` 只有 192 ms，而这台板子在这条路径上会整段地不给 WS 任务时间。
+- `[实测，8 kHz 档]` 音频与视频各自的速率：只开麦时 162 帧 / 6.84 s = 7.8 kB/s（接近当时 8 kB/s 的上限）；摄像头页在画并同时推视频时，麦掉到 ≈ 4.3 kB/s、视频 ≈ 2 fps。会话本身不中断，掉的是采集 lane 在上游被占住时溢出的样本——当时 `MIC_SAMPLES` 只有 192 ms，而这台板子在这条路径上会整段地不给 WS 任务时间。
 - `[实测]` 打开摄像头页不会再把媒体会话踢掉；这一点由上面的写循环修复保证。
-- **两个方向都是 16 kHz μ-law**（2026-12-14）：设备麦本来就是 16 kHz；浏览器播放按 `context.sampleRate / 16 kHz` 的分数步长插值，设备 `Live` 按 48 kHz/16 kHz = 3 线性插值。
-- **提示音叠加**：`playback::start` 把提示音放进 `CUE`，`Mix` 逐样本饱和相加，不再抢占正在播的浏览器语音；单独响的提示音仍按一支源结束上报 `Finished`。
+- **两个方向都是 16 kHz Opus**（2026-12-16）：浏览器解码出 48 kHz 交给 `AudioContext`，设备总混音器按 48 kHz/16 kHz = 3 做整数插值。
+- **提示音叠加**：`playback::start` 把提示音放进 4 个 one-shot 源槽之一，混音器逐样本饱和相加到所有流上，不再抢占正在播的浏览器语音；单独响的提示音仍按一支源结束上报 `Finished`。每个控制会话的 live/file 通道独立，`{"t":"speaker"}` 只 flush 发送方会话的 file 通道。
 
 ### 判音高不要用设备自己的喇叭
 
 设备放音时麦克风看到的是 AEC 之后的残余：既有回声抵消留下的失真，也有这块板固定的 ≈ 3.78 kHz 杂散（逐点交替，看起来像 220 Hz 的包络）。在这个窗口里做 Goertzel 会读出 220 Hz（发的是 440）或 880 Hz（1760 的提示音），**不等于喇叭降了八度**。要有外部基准：Mac 放一段正弦、设备麦回采，或者人耳。
 
+## 一次握手停 1.2 s：SHA-384 在这颗核上是 82 ms/3 KiB
+
+`[实测，S3 2026-12-16]` 现象：`media audio --secs 8` 13,732–13,825 Hz、单次 1,222–1,305 ms 断音，位置不固定，断音窗口里恰好有一次 TLS 握手；空载 32 s 也有 4 次握手（间隔 6.0–9.3 s）；宿主侧一次握手 1.48–2.98 s。
+
+假设依次量过去，前两刀都被数据否掉：
+
+| 假设 | 改法 | 结果 |
+| --- | --- | --- |
+| 叶子签名是瓶颈 | leaf 换 Ed25519（CA 仍 P-256） | 宿主握手 1.43–1.77 s，没变——否掉；且浏览器与只报 ECDSA 的客户端直接 `NoSignatureSchemesInCommon`，最终退回 P-256 |
+| 曲线是瓶颈 | 只留 X25519 | 暖机单次 963 → 167 ms；会话恢复后仍 ~600 ms——不是全部 |
+| 套件哈希 | 只留 `*_SHA256` | 见下，这是主项 |
+
+`[实测]` 设备内 CCOUNT 把一次握手拆成两趟 `process_tls_records`：ClientHello 一趟 **142 M 周期（593 ms）**，客户端 Finished 一趟 35 M（145 ms），8 个字节的 close_notify 也要 21 M（90 ms）——量级和数据量无关。而密码学原语都填不满：X25519 `complete()` 20 ms、P-256 62 ms、P-384 253 ms，Ed25519 签名 33 ms，AES-256-GCM 加/解密 1.6 KiB 各 2–3 ms，`getrandom` 96 B < 1 ms。
+
+`[实测]` 同一颗核上的哈希吞吐：SHA-256 3 KiB **1 ms**，SHA-384 3 KiB **82 ms**（连测两轮都是 82），约 6,400 周期/字节。`rustls-rustcrypto` 的默认套件把 `*_SHA384` 排在最前，Node/OpenSSL 协商到的正是 `TLS_AES_256_GCM_SHA384`；一次握手的 transcript 与 HKDF 要过几 KiB 的 SHA-384，账全在这里。
+
+修法四处，三处在 `tls.rs::config`，一处在 `LinkWatch`：
+
+- `provider.cipher_suites` 只留 `TLS13_AES_128_GCM_SHA256` 与 `TLS13_CHACHA20_POLY1305_SHA256`（RFC 8446 要求每个客户端都实现 AES-128-GCM）。
+- `provider.kx_groups` 只留 X25519：Node 默认选 P-384，其 `complete()` 要 253 ms；只剩 X25519 时它走 HelloRetryRequest，仍比 P-384 便宜。
+- 打开 TLS 1.3 会话恢复：状态化 `session_storage` 64 槽（`iot_core::web::session::Sessions`）+ `send_tls13_tickets = 6`。六张票是浏览器对一个源并行开的 socket 数；槽位要容下「这次加载的 6 个连 + 它们各自新发的 6 张票 + 上一次加载正在拆的连接」——16 槽时并发恢复会互相挤掉（实测 6 并行只成 3/6），64 槽 6/6。
+- 地址一拿到就预建 `ServerConfig`（`LinkWatch::note_address` 调 `secure()`）：P-256 叶密钥生成加 CA 签名实测 363 ms，不预热就叠在启动后第一次页面加载上（首连 1.04 s → 0.43 s）。
+
+`[实测，最终构建：设备 [TLS] pass 探针 + 宿主 tls.connect]`（叶子 P-256）：
+
+| 场景 | 改前 | 最终 |
+| --- | --- | --- |
+| 全新握手（宿主 `tls.connect`） | 1.42–2.98 s | 248–382 ms |
+| 恢复握手（同一客户端重连） | —（tickets 当时关着） | 88–111 ms |
+| 设备内 ClientHello 一趟 | 142 M 周期 / 593 ms | 196–203 ms（Ed25519 叶子时 129 ms） |
+| 设备内客户端 Finished 趟 | 35 M / 145 ms | 11 ms |
+| 页面 6 个并行 socket 的恢复 | — | 6/6 reused |
+
+`[实测]` 音频窗口（最终构建，`media audio --secs 8–9`）：空载 15,893–16,132 Hz / 88–89 ms；流中一次全新握手 15,905–15,971 Hz / 285–397 ms；流中一次恢复握手 16,117–16,154 Hz / 152–215 ms；模拟页面加载（1 新 + 6 并行恢复）15,635 Hz / 324 ms；每 1.4 s 重连一次 16,077 Hz / 252 ms（改前 9.5–11.5 kHz / 619–770 ms）。同轮 `media video --fps 2` 1.82 fps、`media remote --fps 2` 2.00 fps、复位后 `media tone` 1.02x。一次全新握手的 P-256 签名本身约 200 ms，落在 512 ms 采集 lane 内；P-256 叶子的试跑里十余次见过一次 1,450 ms 的断口（设备侧那次的握手只有 367 ms），未能归因。
+
+## 同 socket 队头收尾（2026-12-16）
+
+`[实测，S3 + C6 最终构建，改动未提交]` 四处修正同一条控制 socket：音频先于状态 diff、`diff` 限速 100 ms、每条 WebSocket 消息整帧一次写（一条 TLS 记录）、媒体页只订阅 `roles,backed,audio,playback`（全量 `state` 仍完整；该局部订阅在 2026-12-17 已移除，见下节）。`DeviceStream.subscribe` 记住订阅并在每次重连 `hello` 后重发，媒体页卸载恢复全量；`frame_in_place`/`fields_mask` 与订阅重连各有单测。S3 与 C6 均已重建、烧录，启动日志无 panic/TLS 会话错误：S3 `[STACK] core 1 peak 2908 B of 8192 B`、页面挂载前堆 6,178,724 B；C6 页面挂载前堆 151,016 B。
+
+同轮读数（期间链路有抖动：40 包 ping 最大 RTT 117 ms，更早一轮慢包 105–220 ms）：
+
+- `media audio --secs 8` 三次：15,392 / 15,680 / 16,028 Hz，最长间隔 364 / 379 / 344 ms（低于 512 ms lane）；另有一次在 tone 失败后读到 2,105 ms 并因此退出非零。
+- `media video --fps 2` 1.66–2.14 fps；`media page` 3.45–3.53 fps；`media remote --fps 2` 20 帧 / 10.01 s = 2.00 fps、上行 750 KiB、lane 保持打开。
+- 复位后 `media tone` 0.80–1.00x：链路安静时 1.00x（16,069 Hz），抖动读数偏低是宿主按 20 ms 节拍发包时 WiFi 停顿让喇叭环干涸；浏览器一侧由用户确认声音与画面正常。
+
+## 页面生命周期、设备音量与状态送达（2026-12-17）
+
+`[实测，S3 + C6 最终构建，改动未提交]` S3 与 C6 重新构建并按各自分区表烧录；启动无 panic：S3 页面挂载前堆 6,178,720 B、core 1 栈峰值 2,908 B / 8,192 B；C6 `[PLAY] no speaker wired`、页面挂载前堆 151,012 B，`/api/v1/state` 返回 `volume=0`、`backed` 不含 playback。
+
+- 浏览器（headless Chrome 打开控制台，注入记录 `WebSocket.send`）：启动与在「多媒体」/「系统」之间切页期间只发送 `hello`，没有 `media`/`sub`/`speaker` 命令；进 Media 页不再重置音量或发 `audio:false`。选 6.0 s WAV 点播后进度读数为 `0:01 / 0:06`，切到系统页 1.8 s 再切回为 `0:04 / 0:06`，播放不中断；期间收到 8 条 `diff`（`health`、`motion`）。停止只发 `{"t":"speaker"}` flush，时钟回到 `0:00 / 0:06`。
+- Node WSS `/ws`（S3）：只发 `volume=43` 得 `{"volume":43}`（111 ms），diff 不带 `audio`；重连后全量 `state` 仍是上次设备接受的电平，说明音量归设备所有。开麦克风后 0.5 s 收到 25 帧、再 0.5 s 11 帧 `0x11`，其间只发 `volume=47` 的 diff 74 ms 到达并与 `level` 同帧；`0x15` 文件批次流中发 `volume=52` 的 diff 63 ms 到达，同时每秒 `health` diff 照常到达。该轮链路仍有抖动，单次延迟不是稳定基线。
+- 听感与实播音色仍需人耳确认，见下面的限制。
+
 ## 未验证与已知限制
 
 - `[据称]` 浏览器在 `https://vanling.local` 下的 `getUserMedia`、`AudioWorklet` 与自签警告的点击路径；本轮的真机验证都来自 curl 与 Node 客户端，浏览器这一侧要人手点一次。
 - `[据称]` macOS 对 `vanling.local` 的解析：`dns-sd`/`ping` 没有结果、`dig @224.0.0.251` 超时。mDNS 报文本身有单元测试，但“系统能解析”没有证据；解析不了时只能按证书 SAN 用 IP 直连，浏览器会警告。
+- `[据称]` 设备面板上浏览器摄像头的实际颜色（人眼）：整帧已被 `/ws/video` 接受且 lane 保持打开，`blit_rgb565` 有单测，但“玻璃上的红蓝分屏看起来对”只能由人确认。
 - `[据称]` 喇叭实际出声与音色（人耳）：RMS 与时长只能证明“有声音按计划播出”，证明不了听起来正常。
 - mDNS 响应器**不做探测与冲突处理**，也不回答 AAAA/NSEC 之外的服务发现；同一链路已有 `vanling.local` 时行为未定义。
-- 不含 IPv6、TLS 1.2、客户端证书；TLS 1.3 套件由 rustls-rustcrypto 决定。
+- 不含 IPv6、TLS 1.2、客户端证书；TLS 1.3 套件只有 AES-128-GCM-SHA256 与 ChaCha20-Poly1305-SHA256，密钥交换只有 X25519（理由见上）。
 - 固件只带 gzip 的 SPA；测吞吐要 `curl --compressed`。
 
 ## 复现

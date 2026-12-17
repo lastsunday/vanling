@@ -138,21 +138,16 @@ impl MotionSource for HostMotion {
 const HOST_FEEDS: usize = 220;
 
 pub(super) struct HostSpeaker {
+    voice: Option<Box<dyn SampleSource>>,
     feeds_left: usize,
 }
 
 impl Speaker for HostSpeaker {
     fn play(&mut self, mut source: Box<dyn SampleSource>) -> Result<(), SpeakerFault> {
         let mut buf = [0_i16; 256];
-        let mut frames = 0;
-        while !source.done() {
-            let produced = source.fill(&mut buf);
-            if produced == 0 {
-                break;
-            }
-            frames += produced;
-        }
+        let frames = source.fill(&mut buf);
         PLAYED.lock().unwrap().push(frames);
+        self.voice = Some(source);
         self.feeds_left = HOST_FEEDS;
         Ok(())
     }
@@ -163,6 +158,13 @@ impl Speaker for HostSpeaker {
     }
 
     fn feed(&mut self, _now_ms: u64) -> bool {
+        if let Some(voice) = self.voice.as_mut() {
+            let mut buf = [0_i16; 256];
+            voice.fill(&mut buf);
+            if voice.done() && !voice.persistent() {
+                self.voice = None;
+            }
+        }
         if self.feeds_left == 0 {
             return false;
         }
@@ -413,7 +415,10 @@ impl HostBoard {
                 stream: SampleStream::new(),
                 phase: 0,
             }),
-            playback: Some(HostSpeaker { feeds_left: 0 }),
+            playback: Some(HostSpeaker {
+                voice: None,
+                feeds_left: 0,
+            }),
             camera: Some(Box::new(HostCamera { frames: 0 })),
         }
     }

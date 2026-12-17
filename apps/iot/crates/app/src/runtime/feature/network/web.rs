@@ -44,7 +44,7 @@ const KEEP_ALIVE_IDLE: Duration = Duration::from_secs(2);
 const ANSWER_BUDGET: Duration = Duration::from_secs(30);
 /// A handshake that misses this window is dropped so the listener comes back.
 const ARM_WINDOW: Duration = Duration::from_secs(4);
-/// The TLS handshake is two round trips and an ECDSA signature on the part; the request that
+/// The TLS handshake is two round trips and a P-256 signature on the part; the request that
 /// follows it keeps the short guard.
 const HANDSHAKE_BUDGET: Duration = Duration::from_secs(10);
 const SUSPEND_POLL: Duration = Duration::from_millis(250);
@@ -165,25 +165,6 @@ impl<'s, 'b> Stream<'s, 'b> {
             Self::Plain(socket) => socket.remote_endpoint(),
             #[cfg(feature = "tls")]
             Self::Tls(stream) => stream.remote_endpoint(),
-        }
-    }
-
-    /// Bytes the peer has not acknowledged yet.
-    pub(super) fn send_queue(&self) -> usize {
-        match self {
-            Self::Plain(socket) => socket.send_queue(),
-            #[cfg(feature = "tls")]
-            Self::Tls(stream) => stream.send_queue(),
-        }
-    }
-
-    /// Free room in the socket's send buffer, which is what a write can enqueue without
-    /// waiting for an acknowledgement.
-    pub(super) fn send_capacity(&self) -> usize {
-        match self {
-            Self::Plain(socket) => socket.send_capacity(),
-            #[cfg(feature = "tls")]
-            Self::Tls(stream) => stream.send_capacity(),
         }
     }
 
@@ -577,9 +558,13 @@ async fn answer(
     };
     if request.method == iot_core::web::Method::Get && request.path == "/ws" {
         watch.note_served();
-        super::ws::serve(stream, &request, watch, &context).await;
-        // The board stops packing frames nobody is watching.
-        iot_core::drivers::media::want(0);
+        super::ws::serve(stream, &request, watch, &context, super::ws::Lane::Control).await;
+        return None;
+    }
+    // The camera rides its own connection: a JPEG write must never queue in front of a sample.
+    if request.method == iot_core::web::Method::Get && request.path == "/ws/video" {
+        watch.note_served();
+        super::ws::serve(stream, &request, watch, &context, super::ws::Lane::Video).await;
         return None;
     }
     #[cfg(feature = "tls")]

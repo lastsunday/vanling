@@ -4,4 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+opus1 = { workspace = true }
 zune-jpeg = "0.5"
+
+[dev-dependencies]
+opus-pure = "0.2.6"

@@ -2,8 +2,8 @@
 title = "Architecture"
 weight = 10
 [extra]
-source_file_hash = "ee3fd8dce72f4711ab8067ae8ad3620ff16d71ee"
-translated_at = "2026-12-14T04:20:00Z"
+source_file_hash = "b658c49bfa4216d3df44a8c05782f31ec32a4735"
+translated_at = "2026-12-16T09:33:11Z"
 +++
 
 # Architecture
@@ -348,6 +348,8 @@ Which form a crossing takes follows the meaning — two forms per direction:
 | `panel_service`        | the panel bus (frame transfers)     | **the second APP core**                    | no handle: `Screen` holds only the channel (`Panel::write`) |
 
 `panel_service` and the driver half (`input_task`, `control_loop`) run on the second core: a frame transfer is a blocking DMA call, and the capture fold busy-waits 7 ms out of every 20, so each would hold its executor in one piece. The coordinator posts the finished frame as a ticket and parks for the answer; the driver half goes over as one bundle into the `IoPlacement::Elsewhere` slot, where `run_io_from` picks it up. That path exists only when a second executor was actually started — a single-core C6, or an S3 with no panel, gets `IoPlacement::Inline` and the very same task runs on the coordinator's executor, which is why the placement is decided in `start_executors`: that is the only place that knows about the second core. `esp_rtos::start_second_core` takes `FROM_CPU_INTR1` by signature, which is why `feed_task` uses `FROM_CPU_INTR2`.
+
+**The codec does not move to the second core.** The Opus encode chain needs ~20 KiB of stack, while a second-core thread gets an 8 KiB static stack and internal memory refuses more (`ThreadSpawner::try_new` returns `None`, and `.stack` is capped by esp-hal's 57,344 B main-stack floor), so `VoiceSystem` is a coordinator system and shares core 0 with the paint and the camera encode; the cost and the readings are in `records/iot/playback.md`.
 
 **A worker is started by the composition point that owns its drivers.** The driver half is spawned by `run` through `Wiring.spawner` (`IoPlacement::Inline`) or handed to the second core (`Elsewhere`). The network worker's driver types are only known to the entry point, so the entry point takes the station and store off the board and builds `Wifi::Worker(NetworkWorker)` right there — a closure that takes only a `Spawner`; `run` runs it before `run_loop`, knowing neither what the radio is nor any worker list. Adding a worker is still one closure at the composition point, not another shape handed to `run`. `main` therefore joins no worker at all, and `run_loop` is the only future it awaits. `feed_task` and `panel_service` stay with `start_executors` — that is the only place that knows the interrupt executor and the second core. `network::serve` is spawned with the local `Spawner`, so its future need not be `Send`: it stays on core 0's executor, and the only thing that crosses a core is the `Io` bundle.
 

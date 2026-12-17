@@ -100,6 +100,13 @@ export interface MediaOptions {
   volume?: number;
 }
 
+/** What the camera lane streams; repeated on every open so a reconnect lands in the right state. */
+export interface VideoAsk {
+  video: boolean;
+  remote: boolean;
+  fps: number;
+}
+
 /** The device's own state stream: one socket per tab, authenticated once. */
 export class DeviceStream {
   private socket: WebSocket | null = null;
@@ -108,7 +115,14 @@ export class DeviceStream {
   private timer: number | undefined;
   private nextId = 1;
   private latest: DeviceState | null = null;
+  private fields: string | null = null;
   private readonly binary = new Set<(payload: ArrayBuffer) => void>();
+  private video: WebSocket | null = null;
+  private videoWanted = false;
+  private videoAttempt = 0;
+  private videoAsk: VideoAsk = { video: false, remote: false, fps: 1 };
+  private videoTimer: number | undefined;
+  private readonly videoBinary = new Set<(payload: ArrayBuffer) => void>();
 
   constructor(
     private readonly key: string,
@@ -139,6 +153,21 @@ export class DeviceStream {
     return true;
   }
 
+  /** Restricts the state stream to the named groups; `null` subscribes to all of them. */
+  subscribe(fields: string | null): boolean {
+    this.fields = fields;
+    return this.sendSubscription();
+  }
+
+  private sendSubscription(): boolean {
+    const socket = this.socket;
+    if (socket?.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    socket.send(JSON.stringify({ t: 'sub', ...(this.fields === null ? {} : { fields: this.fields }) }));
+    return true;
+  }
+
   /** Drops what the device already holds: a pause, a seek, a stop of a file. */
   flushSpeaker(): boolean {
     if (this.socket?.readyState !== WebSocket.OPEN) {
@@ -162,9 +191,93 @@ export class DeviceStream {
     return () => this.binary.delete(handler);
   }
 
+  /** The camera's own connection: a picture never queues in front of a sample. */
+  openVideo(ask: VideoAsk) {
+    this.videoAsk = ask;
+    this.videoWanted = true;
+    // A socket that is still connecting sends the freshest ask from `onopen`.
+    if (this.video === null) {
+      this.openVideoSocket();
+    } else {
+      this.sendVideoMedia(ask);
+    }
+  }
+
+  closeVideo() {
+    this.videoWanted = false;
+    window.clearTimeout(this.videoTimer);
+    this.video?.close();
+    this.video = null;
+  }
+
+  sendVideoMedia(ask: VideoAsk): boolean {
+    this.videoAsk = ask;
+    if (this.video?.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    this.video.send(JSON.stringify({ t: 'media', ...ask }));
+    return true;
+  }
+
+  sendVideo(frame: Uint8Array): boolean {
+    if (this.video?.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+    this.video.send(Uint8Array.from(frame));
+    return true;
+  }
+
+  /** Frames from the camera lane; returns the unsubscribe. */
+  onVideoBinary(handler: (payload: ArrayBuffer) => void): () => void {
+    this.videoBinary.add(handler);
+    return () => this.videoBinary.delete(handler);
+  }
+
+  private openVideoSocket() {
+    const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
+    const socket = new WebSocket(`${scheme}://${window.location.host}/ws/video`);
+    socket.binaryType = 'arraybuffer';
+    this.video = socket;
+    socket.onopen = () => {
+      if (this.video !== socket) {
+        socket.close();
+        return;
+      }
+      this.videoAttempt = 0;
+      socket.send(JSON.stringify({ t: 'hello', key: this.key }));
+      socket.send(JSON.stringify({ t: 'media', ...this.videoAsk }));
+    };
+    socket.onmessage = (event) => {
+      if (this.video !== socket) {
+        return;
+      }
+      // The lane only acks; the camera itself arrives as binary.
+      if (typeof event.data === 'string') {
+        return;
+      }
+      for (const handler of this.videoBinary) {
+        handler(event.data as ArrayBuffer);
+      }
+    };
+    socket.onclose = () => {
+      // A socket the page already replaced must not orphan its successor.
+      if (this.video !== socket) {
+        return;
+      }
+      this.video = null;
+      if (!this.videoWanted || this.stopped) {
+        return;
+      }
+      const wait = Math.min(400 * 2 ** this.videoAttempt++, 4_000);
+      this.videoTimer = window.setTimeout(() => this.openVideoSocket(), wait);
+    };
+    socket.onerror = () => socket.close();
+  }
+
   close() {
     this.stopped = true;
     window.clearTimeout(this.timer);
+    this.closeVideo();
     this.socket?.close();
     this.socket = null;
   }
@@ -178,6 +291,9 @@ export class DeviceStream {
       this.attempt = 0;
       this.latest = null;
       socket.send(JSON.stringify({ t: 'hello', key: this.key }));
+      if (this.fields !== null) {
+        this.sendSubscription();
+      }
       this.onOpen();
     };
     socket.onmessage = (event) => {
