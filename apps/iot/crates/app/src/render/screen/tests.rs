@@ -6,8 +6,9 @@ use core::any::Any;
 use core::cell::RefCell;
 use iot_core::demand::{Claim, EffectiveDemand, Priority};
 use iot_core::drivers::camera::{
-    CameraCounters, CameraSnapshot, FrameAdvance, FrameSource, WindowGeometry,
+    CameraCounters, CameraSnapshot, CameraTarget, FrameAdvance, FrameSource, WindowGeometry,
 };
+use iot_core::drivers::media::WANT_VIDEO;
 use iot_core::drivers::surface::{RgbLight, ScreenContext, ScreenTarget};
 use iot_core::light::Rgb;
 use iot_core::ui::ThemeId;
@@ -109,7 +110,7 @@ impl ScreenSurface for FakeScreen {
     }
 }
 
-impl iot_core::drivers::camera::CameraTarget for FakeScreen {
+impl CameraTarget for FakeScreen {
     fn paint_camera(
         &mut self,
         _now_ms: u64,
@@ -544,7 +545,7 @@ fn the_camera_is_attached_only_to_a_page_surface() {
 fn the_lane_pulls_frames_on_a_page_that_is_not_the_camera() {
     let (mut r, screen) = renderer();
     r.on_appearance(Appearance::Frame(&frame_asked(Mode::Continuous)), 0);
-    r.set_wanted(iot_core::drivers::media::WANT_VIDEO);
+    r.set_wanted(WANT_VIDEO);
     assert_eq!(r.step(1), Drive::TimeDriven);
     assert_eq!(
         screen.borrow().camera_paints,
@@ -557,7 +558,7 @@ fn the_lane_pulls_frames_on_a_page_that_is_not_the_camera() {
 fn a_lane_that_ends_puts_the_users_page_back() {
     let (mut r, screen) = renderer();
     r.on_appearance(Appearance::Frame(&frame_asked(Mode::Continuous)), 0);
-    r.set_wanted(iot_core::drivers::media::WANT_VIDEO);
+    r.set_wanted(WANT_VIDEO);
     r.step(1);
     let paints = screen.borrow().paints;
     r.set_wanted(0);

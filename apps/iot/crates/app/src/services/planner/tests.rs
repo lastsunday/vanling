@@ -1,20 +1,22 @@
 use super::*;
 use crate::services::LocalPage;
+use crate::services::testkit;
 use crate::shared::intent::{GestureIntent, InputIntent};
+use crate::shared::model::first_weekday;
 use crate::shared::route::PageId;
-use crate::shared::snapshot::FrameSnapshot;
+use crate::shared::snapshot::{FrameSnapshot, ScrollFrame, shift};
 use crate::shared::surface::headless;
 use crate::shared::ui::widgets::WheelViewData;
 use crate::shared::ui::widgets::date_picker;
 use crate::shared::ui::widgets::picker::PickerOpen;
 use alloc::vec::Vec;
-use iot_core::drivers::input::{GestureEvent, InputEvent};
+use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
 use iot_core::drivers::surface::{DamageRect, FrameDamage};
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
 use iot_core::ui::{BoxConstraints, FramePrint, Layout, PX, Rect, Source};
 
 fn layout(page: &PlannerPage) -> Layout {
-    crate::services::testkit::layout(page, PageId::Planner)
+    testkit::layout(page, PageId::Planner)
 }
 
 fn tap(page: &mut PlannerPage, tag: u16) {
@@ -84,7 +86,7 @@ fn press_drag_swipe(page: &mut PlannerPage, x: u16, start: u16, end: u16) {
         page,
         GestureEvent::Swipe {
             id: 0,
-            direction: iot_core::drivers::input::SwipeDirection::Up,
+            direction: SwipeDirection::Up,
             x,
             y: start,
             end_x: x,
@@ -98,7 +100,7 @@ fn press_drag_swipe(page: &mut PlannerPage, x: u16, start: u16, end: u16) {
 
 #[test]
 fn the_whole_page_fits_one_declaration() {
-    crate::services::testkit::assert_single_declaration::<PlannerPage>(PageId::Planner);
+    testkit::assert_single_declaration::<PlannerPage>(PageId::Planner);
 }
 
 #[test]
@@ -176,13 +178,8 @@ fn a_tap_on_the_grid_picks_the_day_it_covers() {
     let target = calendar.y + calendar.h / 2 - (area.rect.y + area.rect.h / 2);
     page.scroll.park(i16::try_from(target.max(0)).unwrap_or(0));
     let calendar = layout(&page).rect(calendar::TAG).expect("a grid");
-    let index = u8::try_from(
-        i32::from(crate::shared::model::first_weekday(
-            page.date.year,
-            page.date.month,
-        )) + 14,
-    )
-    .unwrap();
+    let index =
+        u8::try_from(i32::from(first_weekday(page.date.year, page.date.month)) + 14).unwrap();
     let cell = calendar::cell_rect(calendar, index);
     let (x, y) = (
         u16::try_from(cell.x + 4).unwrap(),
@@ -299,7 +296,7 @@ fn a_wheel_frame_repaints_only_what_moved() {
             moving: false,
         };
         let mut pages = PageSnapshot::default();
-        pages.scroll = crate::shared::snapshot::ScrollFrame::of(&page.scroll);
+        pages.scroll = ScrollFrame::of(&page.scroll);
         pages.planner = planner;
         FrameSnapshot {
             page: PageId::Planner,
@@ -330,9 +327,7 @@ fn a_wheel_frame_repaints_only_what_moved() {
         &frame(PickerOpen::None, 5, 10),
     );
     assert_eq!(inline.rects().len(), 2, "the wheel and the reading line");
-    let area = crate::shared::snapshot::ScrollFrame::of(&page.scroll)
-        .first()
-        .rect;
+    let area = ScrollFrame::of(&page.scroll).first().rect;
     for rect in inline.rects() {
         assert!(
             area.contains(i32::from(rect.x), i32::from(rect.y)),
@@ -482,7 +477,7 @@ fn a_scroll_frame_moves_only_the_page() {
     let before = FrameSnapshot {
         page: PageId::Planner,
         pages: PageSnapshot {
-            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
+            scroll: ScrollFrame::of(&page.scroll),
             planner: page.snapshot(),
             ..PageSnapshot::default()
         },
@@ -492,7 +487,7 @@ fn a_scroll_frame_moves_only_the_page() {
     let after = FrameSnapshot {
         page: PageId::Planner,
         pages: PageSnapshot {
-            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
+            scroll: ScrollFrame::of(&page.scroll),
             planner: page.snapshot(),
             ..PageSnapshot::default()
         },
@@ -500,7 +495,7 @@ fn a_scroll_frame_moves_only_the_page() {
     };
     let moved = after.pages.scroll.first().offset - before.pages.scroll.first().offset;
     assert!(moved > 0);
-    let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
+    let shift = shift(&before, &after).expect("a pure scroll");
     assert_eq!(shift.shifts()[0], moved);
 }
 

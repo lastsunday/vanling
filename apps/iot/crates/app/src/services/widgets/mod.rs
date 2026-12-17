@@ -28,7 +28,7 @@ use crate::shared::ui::widgets::{
     Trend, Typewriter, Variant, slider,
 };
 
-use super::{LocalPage, Service};
+use super::{LocalPage, ScrollPage, Service};
 
 /// The gallery's column is the page's own; these are the gaps between its tiles.
 const GAP: i16 = 6;
@@ -160,7 +160,7 @@ pub struct WidgetsBody {
     marquee_ms: u16,
 }
 
-pub type WidgetsPage = crate::services::ScrollPage<WidgetsBody, 1>;
+pub type WidgetsPage = ScrollPage<WidgetsBody, 1>;
 
 impl Default for WidgetsBody {
     fn default() -> Self {

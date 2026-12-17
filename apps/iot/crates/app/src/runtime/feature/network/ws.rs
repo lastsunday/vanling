@@ -6,7 +6,7 @@ use embassy_time::{Duration, Instant, Timer, with_timeout};
 use iot_core::drivers::media;
 use iot_core::web::json::Object;
 use iot_core::web::wire::{Bounded, Sink, push_i64};
-use iot_core::web::{Request, Response};
+use iot_core::web::{DeviceKey, Request, Response, Status};
 use sha1::{Digest, Sha1};
 
 use super::LinkWatch;
@@ -16,11 +16,12 @@ use crate::runtime::feature::playback;
 use crate::runtime::feature::voice;
 use crate::shared::intent::{AudioIntent, BusinessIntent, Intent};
 use crate::shared::snapshot::{FIELD_ALL, STATE_BYTES, WebState, fields_mask};
+use crate::state::NetworkCommand;
 use crate::web::route::{RequestFacts, dispatch};
-use crate::web::ws::{Event, FRAME_HEAD, frame_in_place, next_frame};
+use crate::web::ws::{Event, FRAME_HEAD, FRAME_HEADROOM, frame_in_place, next_frame};
 
 const GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-const _: () = assert!(CONTROL_RX_BYTES >= crate::web::ws::FRAME_HEADROOM + voice::FILE_BATCH_BYTES);
+const _: () = assert!(CONTROL_RX_BYTES >= FRAME_HEADROOM + voice::FILE_BATCH_BYTES);
 const AUTH_WINDOW: Duration = Duration::from_secs(5);
 /// The state document plus its wrapper and closing brace.
 const STATE_MSG_BYTES: usize = STATE_BYTES + 64;
@@ -95,11 +96,7 @@ async fn session(
     voice_session: &mut Option<voice::SessionId>,
 ) -> bool {
     let Some(key) = request.header("sec-websocket-key") else {
-        let _ = write_http(
-            stream,
-            Response::text(iot_core::web::Status::BadRequest, "no key"),
-        )
-        .await;
+        let _ = write_http(stream, Response::text(Status::BadRequest, "no key")).await;
         return true;
     };
     if !handshake(stream, key).await {
@@ -395,19 +392,16 @@ async fn handle_text(
             match dispatch(op, &object, &facts) {
                 Ok(verb) => {
                     if let Some(key) = verb.network.as_ref().and_then(|command| match command {
-                        crate::state::NetworkCommand::SetKey(key) => Some(*key),
+                        NetworkCommand::SetKey(key) => Some(*key),
                         _ => None,
                     }) {
                         watch.note_key(key);
                     }
                     if let Some(intent) = verb.intent {
-                        watch
-                            .bus()
-                            .send(crate::shared::intent::Intent::Business(intent))
-                            .await;
+                        watch.bus().send(Intent::Business(intent)).await;
                     }
                     if let Some(command) = verb.network {
-                        let join = matches!(command, crate::state::NetworkCommand::Join(_));
+                        let join = matches!(command, NetworkCommand::Join(_));
                         watch.network().commands.send(command).await;
                         if join {
                             return true;
@@ -676,7 +670,7 @@ fn write_json_string(out: &mut impl Sink, bytes: &[u8]) -> bool {
     out.write(b"\"") && bytes.iter().all(|byte| out.write(&[*byte])) && out.write(b"\"")
 }
 
-fn authenticate(bytes: &[u8], key: iot_core::web::DeviceKey) -> bool {
+fn authenticate(bytes: &[u8], key: DeviceKey) -> bool {
     Object::parse(bytes)
         .and_then(|object| object.str("key").map(|text| key.matches(text)))
         .unwrap_or(false)

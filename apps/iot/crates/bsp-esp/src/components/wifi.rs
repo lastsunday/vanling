@@ -3,6 +3,10 @@
 //! scan connected at −79 dBm while a −73 dBm AP of the same name was in range.
 
 use alloc::{boxed::Box, vec::Vec};
+use esp_hal::peripherals::WIFI;
+use esp_hal::rng::Rng;
+use esp_hal::time::Duration;
+use esp_radio::wifi::ConnectionError;
 use esp_radio::wifi::{
     AuthenticationMethod, AuthenticationMethodConfig, Config, ControllerConfig, CountryInfo,
     DisconnectReason, Interface, Password, PowerSaveMode, Ssid, WifiController, WifiError,
@@ -10,6 +14,7 @@ use esp_radio::wifi::{
     scan::{AccessPointInfo, ScanConfig, ScanTypeConfig},
     sta::{DisconnectedInfo, ScanMethod, StationConfig},
 };
+use iot_chip_esp::{radio_heap_free, radio_heap_total};
 use iot_core::drivers::network::{
     AccessPoint, Credentials, Ipv4, LinkHint, LinkPhase, LinkStatus, MAX_LISTED_APS, NetworkError,
     SetupPass, Ssid as NetSsid, Station, rank_aps,
@@ -48,8 +53,8 @@ const TX_POWER: i8 = 64;
 // **Do not drop this to the driver's 10–20 ms default**: a sweep then reports one or two APs,
 // where 50–120 ms takes ~0.8 s and reports three to six. See `@/records/iot/wifi.md`.
 const CHANNEL_DWELL: ScanTypeConfig = ScanTypeConfig::Active {
-    min: esp_hal::time::Duration::from_millis(50),
-    max: esp_hal::time::Duration::from_millis(120),
+    min: Duration::from_millis(50),
+    max: Duration::from_millis(120),
 };
 
 pub struct EspStation {
@@ -64,7 +69,7 @@ pub struct EspStation {
 const SETUP_PASS_ALPHABET: &[u8] = b"23456789abcdefghjkmnpqrstuvwxyz";
 
 impl EspStation {
-    pub fn new(wifi: esp_hal::peripherals::WIFI<'static>) -> Result<Self, NetworkError> {
+    pub fn new(wifi: WIFI<'static>) -> Result<Self, NetworkError> {
         let interface = Interface::try_station().ok_or_else(|| {
             log::error!("[WIFI] the station interface is already taken");
             NetworkError::Driver
@@ -83,8 +88,8 @@ impl EspStation {
         .map_err(Self::kind_of)?;
         log::info!(
             "[WIFI] driver heap {} B of {} B left after init",
-            iot_chip_esp::radio_heap_free(),
-            iot_chip_esp::radio_heap_total()
+            radio_heap_free(),
+            radio_heap_total()
         );
 
         Ok(Self {
@@ -96,7 +101,7 @@ impl EspStation {
     }
 
     fn make_setup_pass() -> SetupPass {
-        let rng = esp_hal::rng::Rng::new();
+        let rng = Rng::new();
         let mut text = [0u8; SETUP_PASS_LEN];
         for slot in &mut text {
             *slot = SETUP_PASS_ALPHABET[rng.random() as usize % SETUP_PASS_ALPHABET.len()];
@@ -254,7 +259,7 @@ impl Station for EspStation {
         self.status.phase = LinkPhase::Connecting;
         log::info!(
             "[WIFI] {} B of the radio's heap free before the attempt",
-            iot_chip_esp::radio_heap_free()
+            radio_heap_free()
         );
         Ok(())
     }
@@ -290,12 +295,12 @@ impl Station for EspStation {
                 self.tune_link();
                 Ok(())
             }
-            Err(esp_radio::wifi::ConnectionError::Failed(disconnected)) => {
+            Err(ConnectionError::Failed(disconnected)) => {
                 let kind = Self::kind_of_disconnect(&disconnected);
                 self.status.phase = LinkPhase::Failed(kind);
                 Err(kind)
             }
-            Err(esp_radio::wifi::ConnectionError::WifiError(error)) => {
+            Err(ConnectionError::WifiError(error)) => {
                 let kind = Self::kind_of(error);
                 self.status.phase = LinkPhase::Failed(kind);
                 Err(kind)
@@ -308,7 +313,7 @@ impl Station for EspStation {
         };
         log::info!(
             "[WIFI] {} B of the radio's heap left after the attempt ({})",
-            iot_chip_esp::radio_heap_free(),
+            radio_heap_free(),
             match outcome {
                 Ok(()) => "associated",
                 Err(_) => "failed",
@@ -371,7 +376,7 @@ impl Station for EspStation {
     }
 }
 
-pub fn start(radio: esp_hal::peripherals::WIFI<'static>) -> Option<Box<EspStation>> {
+pub fn start(radio: WIFI<'static>) -> Option<Box<EspStation>> {
     match EspStation::new(radio) {
         Ok(station) => Some(Box::new(station)),
         Err(error) => {

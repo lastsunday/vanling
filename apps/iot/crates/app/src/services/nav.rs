@@ -5,10 +5,12 @@ use crate::shared::intent::{BusinessIntent, NavigationIntent};
 use crate::shared::model::{Command, DeviceState, Effects, NetworkCommand, NoticeKind};
 use crate::shared::route::PageId;
 
+use super::Service;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NavService;
 
-impl super::Service for NavService {
+impl Service for NavService {
     fn apply(
         &mut self,
         intent: &BusinessIntent,

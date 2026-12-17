@@ -2,6 +2,7 @@
 
 pub mod sounds;
 
+use crate::Feed;
 use crate::runtime::feature::input::IntentBus;
 use crate::runtime::workers::{self, FeedWake};
 use crate::shared::intent::{BusinessIntent, Intent, PlaybackAction};
@@ -267,14 +268,14 @@ async fn silent() -> ! {
 /// Owns the playback-side task topology: who feeds the ring, and on which executor.
 pub async fn playback_tasks(
     shared: Option<&'static Shared>,
-    feed: crate::Feed,
+    feed: Feed,
     playback: &'static workers::Playback,
     intent_bus: &'static IntentBus,
     feed_wake: &'static FeedWake,
 ) -> ! {
     let Some(shared) = shared else { silent().await };
     match feed {
-        crate::Feed::Interrupt(spawner) => {
+        Feed::Interrupt(spawner) => {
             // Spawned, not joined: joining a future on the executor this one does not run
             // waits for ever.
             spawner.spawn(
@@ -283,7 +284,7 @@ pub async fn playback_tasks(
             );
             control_loop(shared, playback, intent_bus, feed_wake).await
         }
-        crate::Feed::Inline => {
+        Feed::Inline => {
             match join(
                 control_loop(shared, playback, intent_bus, feed_wake),
                 feed_loop(shared, feed_wake),

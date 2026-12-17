@@ -1,7 +1,8 @@
 use super::*;
 use crate::services::Service;
-use crate::shared::intent::WebIntent;
+use crate::shared::intent::{HttpIntent, WebIntent};
 use crate::shared::model::DeviceState;
+use iot_core::web::key::DeviceKey;
 
 #[test]
 fn the_switch_writes_the_flag_the_worker_reads() {
@@ -51,7 +52,7 @@ fn stats_carry_absolute_values_so_a_lost_message_costs_one_frame() {
 fn a_replaced_key_reaches_the_panel_line() {
     let mut state = DeviceState::default();
     let mut service = ServerService;
-    let key = iot_core::web::key::DeviceKey::literal(b"WXYZ2345");
+    let key = DeviceKey::literal(b"WXYZ2345");
     let _ = service.apply(&BusinessIntent::Web(WebIntent::Key(key)), &mut state);
     assert_eq!(state.server.key, Some(key));
 }
@@ -61,9 +62,6 @@ fn another_page_intent_leaves_the_server_alone() {
     let mut state = DeviceState::default();
     let before = state.server;
     let mut service = ServerService;
-    let _ = service.apply(
-        &BusinessIntent::Http(crate::shared::intent::HttpIntent::Stop),
-        &mut state,
-    );
+    let _ = service.apply(&BusinessIntent::Http(HttpIntent::Stop), &mut state);
     assert_eq!(state.server, before);
 }

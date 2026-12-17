@@ -288,7 +288,7 @@ mod tests {
     fn a_full_height_grid_gives_every_cell_a_touch_target() {
         let rect = Rect::new(0, 0, MIN_WIDTH as i32, HEIGHT as i32);
         let metrics = metrics(rect);
-        assert_eq!(metrics.cell_h, iot_core::ui::panel::TOUCH_MIN as i16);
+        assert_eq!(metrics.cell_h, TOUCH_MIN as i16);
         assert!(metrics.cell_w >= MIN_CELL);
     }
 }

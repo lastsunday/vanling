@@ -12,6 +12,7 @@ use super::layout::{
 };
 use super::paint::{self, Paint};
 use super::screen::Screen;
+use super::widget::Widget;
 use crate::drivers::surface::{DamageRect, FrameDamage};
 
 /// Bytes of run a single declaration may hold. Enough for a full debug page and two screens of
@@ -185,7 +186,7 @@ impl<'a, 's> Ui<'a, 's> {
     }
 
     /// Declares `widget` and returns its root.
-    pub fn add<W: super::widget::Widget>(&mut self, widget: W) -> NodeId {
+    pub fn add<W: Widget>(&mut self, widget: W) -> NodeId {
         widget.build(self)
     }
 
@@ -534,7 +535,7 @@ impl<'a, 's> Ui<'a, 's> {
         for index in 0..self.tree.len() {
             let info = self.tree.info(NodeId(index as u16));
             let unknown = moved
-                && matches!(info.kind, NodeKind::Paint { state, .. } if state == super::layout::UNKNOWN_PAINT);
+                && matches!(info.kind, NodeKind::Paint { state, .. } if state == UNKNOWN_PAINT);
             if prev.content[index] != next.content[index] || unknown {
                 // `clip` only means something for a node inside a scroll box; an unclipped
                 // node's clip is the empty default.
@@ -573,7 +574,7 @@ impl<'a, 's> Ui<'a, 's> {
         self.tree.layout(constraints, &self.text[..self.used]);
     }
 
-    fn draw(&mut self, info: super::layout::NodeInfo) {
+    fn draw(&mut self, info: NodeInfo) {
         let Self {
             canvas,
             text,
@@ -614,7 +615,7 @@ fn mix(seed: u32, value: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::drivers::surface::DamageRect;
+    use crate::light::{self, Rgb};
     use crate::ui::layout::PX;
     use crate::ui::{DecorationStyle, FontWeight, Length, Overflow, TextAlign};
 
@@ -715,7 +716,7 @@ mod tests {
         let mut frame = [0u8; W * H * 2];
         let mut canvas = Canvas::new(&mut frame, W, H, None);
         let mut ui = Ui::new(&mut canvas, Screen::default());
-        let paper = ui.color(super::super::color::Color::rgb(0xFF, 0xFF, 0xFF));
+        let paper = ui.color(Color::rgb(0xFF, 0xFF, 0xFF));
         ui.text(
             b"X",
             Style::new()
@@ -828,7 +829,7 @@ mod tests {
         ui.paint(BoxConstraints::tight(40 * PX, 24 * PX));
         let canvas = ui.into_canvas().expect("a canvas was handed in");
         let frame = canvas.frame();
-        let red = crate::light::rgb565(crate::light::Rgb(0xFF, 0, 0)).to_be_bytes();
+        let red = light::rgb565(Rgb(0xFF, 0, 0)).to_be_bytes();
         assert!(
             frame.as_chunks::<2>().0.contains(&red),
             "the run is in the declared colour"
@@ -879,7 +880,7 @@ mod tests {
     #[test]
     fn a_span_recolours_only_its_own_bytes() {
         let frame = raster(b"AB", Style::new(), &[(0, 1, RunStyle::default())]);
-        let red = crate::light::rgb565(crate::light::Rgb(0xF0, 0x20, 0x20)).to_be_bytes();
+        let red = light::rgb565(Rgb(0xF0, 0x20, 0x20)).to_be_bytes();
         let red_in = |from: usize, to: usize| {
             (from..to).any(|x| {
                 (0..H).any(|y| {

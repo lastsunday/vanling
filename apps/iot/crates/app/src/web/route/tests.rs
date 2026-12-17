@@ -1,4 +1,6 @@
 use super::*;
+use crate::assets::WEB;
+use iot_core::provision::PIECE_BYTES;
 
 const KEY: DeviceKey = DeviceKey::literal(b"ABCD1234");
 
@@ -268,7 +270,7 @@ fn out_of_range_lamp_and_glow_values_are_refused() {
 fn the_setup_host_redirects_a_captive_probe() {
     let mut scratch = [0u8; 1_024];
     let ctx = context(true, None);
-    if crate::assets::WEB.is_none() {
+    if WEB.is_none() {
         return;
     }
     for path in ["/generate_204", "/hotspot-detect.html", "/deep/route"] {
@@ -276,18 +278,14 @@ fn the_setup_host_redirects_a_captive_probe() {
             panic!("{path} is an answer");
         };
         assert_eq!(reply.response.status, Status::Redirect, "{path}");
-        assert_eq!(
-            reply.response.location,
-            Some(iot_core::provision::BASE_URL),
-            "{path}"
-        );
+        assert_eq!(reply.response.location, Some(BASE_URL), "{path}");
         assert!(!reply.response.body().is_empty(), "{path}");
     }
 }
 
 #[test]
 fn the_setup_host_serves_the_setup_entry() {
-    let Some(bundle) = crate::assets::WEB.as_ref() else {
+    let Some(bundle) = WEB.as_ref() else {
         return;
     };
     let Some(setup) = bundle.file("/setup.html") else {
@@ -311,7 +309,7 @@ fn the_setup_host_serves_the_setup_entry() {
 fn the_station_serves_the_spa_for_unknown_paths() {
     let mut scratch = [0u8; 1_024];
     let ctx = context(false, None);
-    if crate::assets::WEB.is_some() {
+    if WEB.is_some() {
         for path in ["/", "/deep/route", "/no-such-page"] {
             let Action::Reply(reply) = get(path, &mut scratch, &ctx) else {
                 panic!("{path} is an answer");
@@ -347,7 +345,7 @@ fn every_api_answer_head_fits_the_piece_buffer() {
         let Action::Reply(reply) = get(path, &mut scratch, &ctx) else {
             continue;
         };
-        let mut head = [0u8; iot_core::provision::PIECE_BYTES];
+        let mut head = [0u8; PIECE_BYTES];
         assert!(
             reply.response.write_head(&mut head, false).is_some(),
             "{path} does not fit"

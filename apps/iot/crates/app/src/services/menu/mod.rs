@@ -18,7 +18,7 @@ use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::tag::Tag;
 use crate::shared::ui::widgets::{Button, Chip};
 
-use super::{LocalPage, Service};
+use super::{LocalPage, ScrollPage, Service};
 
 const COLUMNS: usize = 3;
 const GAP: i16 = 6;
@@ -101,7 +101,7 @@ impl Tag for Action {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct MenuBody;
 
-pub type MenuPage = crate::services::ScrollPage<MenuBody, 1>;
+pub type MenuPage = ScrollPage<MenuBody, 1>;
 
 impl MenuBody {
     #[cfg(test)]

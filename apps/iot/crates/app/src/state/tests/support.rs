@@ -19,7 +19,7 @@ pub(crate) fn translate(
     state: &DeviceState,
     services: &mut Services,
 ) -> Option<BusinessIntent> {
-    services.on_input(op, state, &iot_core::ui::Layout::EMPTY)
+    services.on_input(op, state, &Layout::EMPTY)
 }
 
 pub(crate) use iot_core::demand::EffectiveDemand;
@@ -31,6 +31,8 @@ pub(crate) use iot_core::drivers::motion::{
     MotionCapabilities, MotionCounts, MotionSample, MotionScale,
 };
 pub(crate) use iot_core::drivers::network::{Ipv4, SavedNetworks};
+use iot_core::light::Effect;
+use iot_core::ui::Layout;
 
 impl DeviceManager {
     pub(crate) fn state(&self) -> DeviceState {
@@ -89,7 +91,7 @@ impl DeviceManager {
 pub(crate) const TEST_SCALE: MotionScale = MotionScale::from_ranges(8_192, 64);
 
 pub(crate) const BREATH: LightState = LightState::Breath(Breath {
-    effect: iot_core::light::Effect::Breath,
+    effect: Effect::Breath,
     period_ms: 3_000,
     hue_period_ms: 60_000,
     hue_span: 255,
@@ -162,6 +164,8 @@ pub(crate) fn press(id: u8, x: u16, y: u16) -> InputIntent {
 #[cfg(feature = "localpage")]
 pub(crate) mod page_input {
     use super::*;
+    use crate::services::descriptor;
+    use crate::shared::surface::{finish, headless};
 
     pub(crate) fn feed_input(manager: &mut DeviceManager, operation: InputIntent) {
         let layout = layout_of(manager);
@@ -170,7 +174,7 @@ pub(crate) mod page_input {
 
     /// The geometry the page on screen declares for the manager's own state, as a paint would
     /// have handed it to the next input.
-    fn layout_of(manager: &DeviceManager) -> iot_core::ui::Layout {
+    fn layout_of(manager: &DeviceManager) -> Layout {
         use crate::shared::snapshot::FrameSnapshot;
         let state = manager.state();
         let id = state.page();
@@ -184,9 +188,9 @@ pub(crate) mod page_input {
             pages: manager.services().snapshot(id),
             ..FrameSnapshot::default()
         };
-        let mut ui = crate::shared::surface::headless();
-        crate::services::descriptor(id).view()(&snapshot, &mut ui);
-        crate::shared::surface::finish(&mut ui);
+        let mut ui = headless();
+        descriptor(id).view()(&snapshot, &mut ui);
+        finish(&mut ui);
         let mut layout = ui.geometry();
         layout.set_page(id.code());
         layout

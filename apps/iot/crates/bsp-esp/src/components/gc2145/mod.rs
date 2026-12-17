@@ -5,6 +5,8 @@ use embedded_hal::i2c::I2c;
 
 use registers::PAGE_SELECT;
 
+use crate::hardware::{Address, Named, SelfCheck, Status};
+
 mod format;
 mod registers;
 mod window;
@@ -102,21 +104,20 @@ impl<D: I2c> Gc2145<D> {
     }
 }
 
-impl<D: I2c> crate::hardware::Named for Gc2145<D> {
+impl<D: I2c> Named for Gc2145<D> {
     const NAME: &'static str = "camera";
 }
 
-impl<D: I2c> crate::hardware::SelfCheck for Gc2145<D> {
+impl<D: I2c> SelfCheck for Gc2145<D> {
     fn name(&self) -> &'static str {
         "camera"
     }
 
-    fn id(&self) -> Option<crate::hardware::Address> {
-        Some(crate::hardware::Address::new(self.addr))
+    fn id(&self) -> Option<Address> {
+        Some(Address::new(self.addr))
     }
 
-    fn check(&mut self) -> crate::hardware::Status {
-        use crate::hardware::Status;
+    fn check(&mut self) -> Status {
         match self.probe() {
             Ok(()) => Status::answered(),
             Err(Gc2145Error::WrongChip { .. }) => Status::refused("not a GC2145"),

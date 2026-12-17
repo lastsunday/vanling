@@ -8,13 +8,15 @@ use iot_core::light::{MODE_BREATH, MODE_SOLID, Rgb, brightness_of, rgb_hue};
 use iot_core::ui::text::{Fmt, format_pair, format_u16};
 use iot_core::ui::{Children, Column, Each, Either, Row, Style, Text};
 
+use super::{LocalPage, PageDescriptor, Repaint, Service};
+
 /// The Input page owns no state: the debug overlay is its whole view, and it answers no gesture.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct InputPage;
 
-impl super::Service for InputPage {}
+impl Service for InputPage {}
 
-impl super::LocalPage for InputPage {
+impl LocalPage for InputPage {
     fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let instance = ctx.screen.instance;
@@ -32,8 +34,8 @@ impl super::LocalPage for InputPage {
         )
     }
 
-    fn descriptor() -> super::PageDescriptor {
-        super::PageDescriptor::new(Self::view).with_repaints(super::Repaint::Overlay)
+    fn descriptor() -> PageDescriptor {
+        PageDescriptor::new(Self::view).with_repaints(Repaint::Overlay)
     }
 }
 

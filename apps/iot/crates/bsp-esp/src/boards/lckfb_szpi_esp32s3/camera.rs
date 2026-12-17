@@ -3,6 +3,13 @@
 
 use super::*;
 
+use esp_hal::lcd_cam::LcdCam;
+use esp_hal::lcd_cam::cam::{Camera, ConfigError};
+use esp_hal::peripherals::{
+    DMA_CH2, GPIO3, GPIO4, GPIO5, GPIO6, GPIO7, GPIO8, GPIO9, GPIO15, GPIO16, GPIO17, GPIO18,
+    GPIO46, LCD_CAM, TIMG0,
+};
+
 use crate::components::gc2145::{EXTRACT_RATIO, FORMAT_RGB565, GC2145_I2C_ADDR, Gc2145};
 use crate::virtual_components::camera::{self as dvp, FrameRing, Gc2145Capture, SensorStart};
 
@@ -114,17 +121,13 @@ pub(crate) fn frame_arena() -> &'static mut FrameArena {
 }
 
 /// What the probe is handed: its own panel, the capture, and the timer `start_rtos` takes.
-pub type CameraOnly = (
-    St7789,
-    BoardCamera,
-    TimerGroup<'static, esp_hal::peripherals::TIMG0<'static>>,
-);
+pub type CameraOnly = (St7789, BoardCamera, TimerGroup<'static, TIMG0<'static>>);
 
 /// Bring-up failure.
 #[derive(Debug)]
 pub enum CameraError {
     Board(BoardError),
-    CameraConfig(esp_hal::lcd_cam::cam::ConfigError),
+    CameraConfig(ConfigError),
 }
 
 impl From<BoardError> for CameraError {
@@ -133,35 +136,35 @@ impl From<BoardError> for CameraError {
     }
 }
 
-impl From<esp_hal::lcd_cam::cam::ConfigError> for CameraError {
-    fn from(error: esp_hal::lcd_cam::cam::ConfigError) -> Self {
+impl From<ConfigError> for CameraError {
+    fn from(error: ConfigError) -> Self {
         Self::CameraConfig(error)
     }
 }
 
 #[allow(non_snake_case)]
 pub(super) struct CameraPins {
-    pub LCD_CAM: esp_hal::peripherals::LCD_CAM<'static>,
-    pub DMA_CH2: esp_hal::peripherals::DMA_CH2<'static>,
-    pub GPIO3: esp_hal::peripherals::GPIO3<'static>,
-    pub GPIO4: esp_hal::peripherals::GPIO4<'static>,
-    pub GPIO5: esp_hal::peripherals::GPIO5<'static>,
-    pub GPIO6: esp_hal::peripherals::GPIO6<'static>,
-    pub GPIO7: esp_hal::peripherals::GPIO7<'static>,
-    pub GPIO8: esp_hal::peripherals::GPIO8<'static>,
-    pub GPIO9: esp_hal::peripherals::GPIO9<'static>,
-    pub GPIO15: esp_hal::peripherals::GPIO15<'static>,
-    pub GPIO16: esp_hal::peripherals::GPIO16<'static>,
-    pub GPIO17: esp_hal::peripherals::GPIO17<'static>,
-    pub GPIO18: esp_hal::peripherals::GPIO18<'static>,
-    pub GPIO46: esp_hal::peripherals::GPIO46<'static>,
+    pub LCD_CAM: LCD_CAM<'static>,
+    pub DMA_CH2: DMA_CH2<'static>,
+    pub GPIO3: GPIO3<'static>,
+    pub GPIO4: GPIO4<'static>,
+    pub GPIO5: GPIO5<'static>,
+    pub GPIO6: GPIO6<'static>,
+    pub GPIO7: GPIO7<'static>,
+    pub GPIO8: GPIO8<'static>,
+    pub GPIO9: GPIO9<'static>,
+    pub GPIO15: GPIO15<'static>,
+    pub GPIO16: GPIO16<'static>,
+    pub GPIO17: GPIO17<'static>,
+    pub GPIO18: GPIO18<'static>,
+    pub GPIO46: GPIO46<'static>,
 }
 
 impl Board<'static> {
     #[inline(never)]
     pub(super) fn new_dvp(
         pins: CameraPins,
-    ) -> Result<(esp_hal::lcd_cam::cam::Camera<'static>, dvp::MasterClock), BoardError> {
+    ) -> Result<(Camera<'static>, dvp::MasterClock), BoardError> {
         // 5 mA is ample for a clock input and the quietest the pad offers: this square wave's
         // harmonics are what lands on 2.4 GHz. `@/records/iot/camera.md`.
         let clock = dvp::MasterClock::new(Output::new(
@@ -169,28 +172,24 @@ impl Board<'static> {
             Level::Low,
             OutputConfig::default().with_drive_strength(DriveStrength::_5mA),
         ));
-        let camera = esp_hal::lcd_cam::cam::Camera::new(
-            esp_hal::lcd_cam::LcdCam::new(pins.LCD_CAM).cam,
-            pins.DMA_CH2,
-            dvp::config(),
-        )
-        .map_err(BoardError::CameraConfig)?
-        .with_pixel_clock(pins.GPIO7)
-        .with_vsync(pins.GPIO3)
-        .with_h_enable(pins.GPIO46)
-        .with_data0(pins.GPIO16)
-        .with_data1(pins.GPIO18)
-        .with_data2(pins.GPIO8)
-        .with_data3(pins.GPIO17)
-        .with_data4(pins.GPIO15)
-        .with_data5(pins.GPIO6)
-        .with_data6(pins.GPIO4)
-        .with_data7(pins.GPIO9);
+        let camera = Camera::new(LcdCam::new(pins.LCD_CAM).cam, pins.DMA_CH2, dvp::config())
+            .map_err(BoardError::CameraConfig)?
+            .with_pixel_clock(pins.GPIO7)
+            .with_vsync(pins.GPIO3)
+            .with_h_enable(pins.GPIO46)
+            .with_data0(pins.GPIO16)
+            .with_data1(pins.GPIO18)
+            .with_data2(pins.GPIO8)
+            .with_data3(pins.GPIO17)
+            .with_data4(pins.GPIO15)
+            .with_data5(pins.GPIO6)
+            .with_data6(pins.GPIO4)
+            .with_data7(pins.GPIO9);
         Ok((camera, clock))
     }
 
     pub(super) fn new_sensor_capture(
-        dvp_peripheral: esp_hal::lcd_cam::cam::Camera<'static>,
+        dvp_peripheral: Camera<'static>,
         clock: dvp::MasterClock,
         bus: &'static SharedI2cBus,
         arena: &mut [u8],
@@ -215,7 +214,7 @@ impl Board<'static> {
     pub(super) fn new_camera(
         pca9557: &mut Pca9557<SharedI2cDevice>,
         bus: &'static SharedI2cBus,
-        dvp_peripheral: esp_hal::lcd_cam::cam::Camera<'static>,
+        dvp_peripheral: Camera<'static>,
         clock: dvp::MasterClock,
         arena: &mut [u8],
     ) -> BoardCamera {

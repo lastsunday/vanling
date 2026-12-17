@@ -10,6 +10,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use crate::Wiring;
+use crate::run_with;
 use crate::services::network::shape;
 use crate::services::network::shape::Band;
 use crate::services::network::shape::DialogChoice;
@@ -18,7 +19,7 @@ use crate::shared::intent::Confirm;
 use crate::shared::intent::Key;
 use crate::shared::intent::{Intent, recognize};
 use crate::shared::model::NetworkView;
-use crate::state::{DeviceManager, DeviceState, PageId};
+use crate::state::{DeviceManager, DeviceState, PageId, env};
 use iot_core::demand::ClockSink;
 use iot_core::drivers::board::{HasAudio, HasCamera, HasInput, HasMotion, HasPlayback};
 use iot_core::drivers::input::{FINGER_LONG_PRESS, GestureEvent, InputEvent, SwipeDirection};
@@ -37,7 +38,7 @@ where
     C: ClockSink,
 {
     let bus = &wiring.runtime.bus;
-    crate::run_with(board, wiring, Some(Box::new(Slot::new(bus)))).await
+    run_with(board, wiring, Some(Box::new(Slot::new(bus)))).await
 }
 
 const BAND_X: u16 = 4;
@@ -612,7 +613,7 @@ impl Default for PanelBench {
 }
 
 fn credentials() -> Option<(&'static str, &'static str)> {
-    crate::state::env::build_wifi_credentials()
+    env::build_wifi_credentials()
 }
 
 fn ssid() -> Option<&'static str> {

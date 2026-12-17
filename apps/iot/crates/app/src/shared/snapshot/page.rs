@@ -2,6 +2,8 @@
 
 use crate::shared::model::{MonthDay, NetworkView, ScrollBarMode, TimeOfDay};
 use crate::shared::route::PageId;
+use crate::shared::ui::foundation::selection::Selection;
+use crate::shared::ui::interaction::scroll::{BAR, Scroll};
 use crate::shared::ui::widgets::EmptyTone;
 use crate::shared::ui::widgets::keyboard::{FIELD_BYTES, Text};
 use crate::shared::ui::widgets::list;
@@ -9,7 +11,8 @@ use crate::shared::ui::widgets::toast::Tone as ToastTone;
 use crate::shared::ui::widgets::wheel::WheelViewData;
 use iot_core::drivers::http::URL_BYTES;
 use iot_core::light::Rgb;
-use iot_core::ui::{MAX_SCROLL_AREAS, Rect, Screen, Ui};
+use iot_core::ui::text::frame_fingerprint;
+use iot_core::ui::{MAX_SCROLL_AREAS, Rect, Screen, ScrollInfo, Ui};
 
 use super::FrameSnapshot;
 
@@ -42,15 +45,15 @@ pub struct ScrollAreaViewData {
 }
 
 impl ScrollAreaViewData {
-    pub fn of(area: iot_core::ui::ScrollInfo, bar_alpha: u8) -> Self {
+    pub fn of(area: ScrollInfo, bar_alpha: u8) -> Self {
         let max = area.max();
         Self {
             rect: area.rect,
             header: Rect::default(),
             gutter: Rect::new(
-                area.rect.right() + i32::from(crate::shared::ui::interaction::scroll::BAR),
+                area.rect.right() + i32::from(BAR),
                 area.rect.y,
-                i32::from(crate::shared::ui::interaction::scroll::BAR),
+                i32::from(BAR),
                 area.rect.h,
             ),
             offset: area.offset,
@@ -61,12 +64,7 @@ impl ScrollAreaViewData {
 
     /// The header takes the gutter beside it into its width, since its reading includes the
     /// offset.
-    pub fn with_header(
-        area: iot_core::ui::ScrollInfo,
-        bar_alpha: u8,
-        header_px: i32,
-        gutter_px: i32,
-    ) -> Self {
+    pub fn with_header(area: ScrollInfo, bar_alpha: u8, header_px: i32, gutter_px: i32) -> Self {
         let mut view = Self::of(area, bar_alpha);
         view.header = Rect::new(
             area.rect.x,
@@ -136,14 +134,11 @@ impl Default for ScrollFrame {
 }
 
 impl ScrollFrame {
-    pub fn of<const N: usize>(scroll: &crate::shared::ui::interaction::scroll::Scroll<N>) -> Self {
+    pub fn of<const N: usize>(scroll: &Scroll<N>) -> Self {
         Self::of_with(scroll, None)
     }
 
-    pub fn of_with<const N: usize>(
-        scroll: &crate::shared::ui::interaction::scroll::Scroll<N>,
-        mode: Option<ScrollBarMode>,
-    ) -> Self {
+    pub fn of_with<const N: usize>(scroll: &Scroll<N>, mode: Option<ScrollBarMode>) -> Self {
         let mode = mode.unwrap_or(scroll.config().bar);
         let views: [ScrollAreaViewData; N] = core::array::from_fn(|index| {
             ScrollAreaViewData::of(scroll.areas()[index], scroll.bar_alpha(index, mode))
@@ -212,7 +207,7 @@ pub struct TextSnapshot {
     /// Computed once: the face never changes.
     pub missing: u16,
     pub ascii: bool,
-    pub selection: Option<crate::shared::ui::foundation::selection::Selection>,
+    pub selection: Option<Selection>,
     /// 0 is the paragraph, 1 the glyph rows.
     pub active: u8,
 }
@@ -495,7 +490,7 @@ impl<'a> PageContext<'a> {
         let mut ctx = Self::new(snapshot, ui.screen());
         ctx.ground = canvas.and_then(|canvas| canvas.ground());
         if camera_frames {
-            ctx.frame = canvas.map(|canvas| iot_core::ui::text::frame_fingerprint(canvas.frame()));
+            ctx.frame = canvas.map(|canvas| frame_fingerprint(canvas.frame()));
         }
         ctx
     }

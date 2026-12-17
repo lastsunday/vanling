@@ -6,11 +6,12 @@ use alloc::vec::Vec;
 use crate::services::Services;
 use crate::shared::i18n::Lang;
 use crate::shared::model::{
-    Backed, DeviceState, HttpState, MAX_LIGHTS, PlaybackState, SurfaceRole,
+    Backed, DeviceState, HttpState, MAX_LIGHTS, PlaybackState, ServerState, SurfaceRole,
 };
 use crate::shared::route::{Navigator, PageId};
 use iot_core::demand::{DemandKey, EffectiveDemand, Override};
-use iot_core::ui::ThemeId;
+use iot_core::ui::{Layout, ThemeId};
+use iot_core::web::DeviceKey;
 
 mod write;
 
@@ -28,7 +29,7 @@ pub struct Boot {
     pub lang: Lang,
     pub theme: ThemeId,
     pub overrides: Override,
-    pub key: Option<iot_core::web::DeviceKey>,
+    pub key: Option<DeviceKey>,
 }
 
 #[cfg_attr(test, derive(Clone))]
@@ -37,7 +38,7 @@ pub struct DeviceManager {
     pub(super) services: Services,
     pub(super) demand: DemandPolicy,
     /// The last frame's geometry, for the input that answers it.
-    pub(super) layout: iot_core::ui::Layout,
+    pub(super) layout: Layout,
 }
 
 impl DeviceManager {
@@ -69,7 +70,7 @@ impl DeviceManager {
             lang: boot.lang,
             theme: boot.theme,
             http,
-            server: crate::shared::model::ServerState {
+            server: ServerState {
                 key: boot.key,
                 ..Default::default()
             },
@@ -81,7 +82,7 @@ impl DeviceManager {
             demand: DemandPolicy::boot(&state, boot.demand_keys, boot.overrides),
             state,
             services,
-            layout: iot_core::ui::Layout::default(),
+            layout: Layout::default(),
         }
     }
 
@@ -108,7 +109,7 @@ impl DeviceManager {
     }
 
     /// So the next declaration measures the content the page actually has.
-    pub fn remeasure(&mut self, layout: &iot_core::ui::Layout) {
+    pub fn remeasure(&mut self, layout: &Layout) {
         self.services.remeasure(self.state.page(), layout);
     }
 

@@ -1,7 +1,7 @@
 //! A capture stream and a reference stream, paired and cancelled. The two transfers are drained on
 //! their own cadences and the reference is held back by the transmit ring's 120 ms runway; a mispaired
 //! stream still converges and reports a lower ERLE, so the pairing is tested on the residual.
-use super::{Cancelled, Canceller};
+use super::{Cancelled, Canceller, state_bytes};
 
 /// What one stage did with a run of capture samples.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -119,7 +119,7 @@ impl<const L: usize> EchoStage<L> {
     /// How much the whole stage costs to hold, so a board that has to fit it knows before
     /// asking.
     pub const fn state_bytes() -> usize {
-        super::state_bytes::<L>()
+        state_bytes::<L>()
     }
 }
 
@@ -308,7 +308,7 @@ mod tests {
     #[test]
     fn the_state_the_stage_reports_covers_the_whole_canceller() {
         let whole = EchoStage::<64>::state_bytes();
-        let canceller = super::super::state_bytes::<64>();
+        let canceller = state_bytes::<64>();
         assert_eq!(
             whole, canceller,
             "the stage holds a canceller and nothing else"

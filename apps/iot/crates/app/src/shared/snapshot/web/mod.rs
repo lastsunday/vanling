@@ -3,8 +3,11 @@
 use iot_core::drivers::audio::AudioPhase;
 use iot_core::drivers::network::{LinkPhase, NetworkError, SetupHost};
 use iot_core::drivers::playback::PlaybackPhase;
-use iot_core::web::json::{push_bool, push_bssid, push_count, push_field, push_number, push_text};
-use iot_core::web::wire::{Bounded, Sink, push_usize};
+use iot_core::light::rgb_hue;
+use iot_core::web::json::{
+    push_bool, push_bssid, push_count, push_field, push_number, push_string, push_text,
+};
+use iot_core::web::wire::{Bounded, Sink, push_i64, push_usize};
 
 use crate::shared::model::{DeviceState, GlowScope, LightState, MAX_LIGHTS, SurfaceRole};
 use crate::shared::route::PageId;
@@ -541,7 +544,7 @@ fn light(state: LightState) -> WebLight {
         LightState::Solid { color, brightness } => WebLight {
             mode: 2,
             brightness,
-            hue: iot_core::light::rgb_hue(color),
+            hue: rgb_hue(color),
             ..WebLight::default()
         },
         LightState::Breath(breath) => WebLight {
@@ -595,13 +598,13 @@ fn error_code(error: NetworkError) -> u8 {
 fn write_numbers(out: &mut impl Sink, values: &[i32]) -> bool {
     out.write(b"[")
         && values.iter().enumerate().all(|(index, value)| {
-            (index == 0 || out.write(b",")) && iot_core::web::wire::push_i64(out, i64::from(*value))
+            (index == 0 || out.write(b",")) && push_i64(out, i64::from(*value))
         })
         && out.write(b"]")
 }
 
 fn write_string(out: &mut impl Sink, bytes: &[u8]) -> bool {
-    iot_core::web::json::push_string(out, bytes)
+    push_string(out, bytes)
 }
 
 fn write_ipv4(out: &mut impl Sink, octets: [u8; 4]) -> bool {

@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod tests;
 
+use crate::assets::AP_PREFIX;
 use crate::services::network::controller::{ControlKind, confirm_verb};
 use crate::services::network::shape::{DIALOG_GLYPHS, LIST_ROWS};
 use crate::shared::i18n::{Lang, Msg};
@@ -12,6 +13,7 @@ use crate::shared::model::Entry;
 use iot_core::drivers::network::{
     AccessPoint, Ipv4, LinkPhase, LinkStatus, NetworkError, SSID_BYTES, SetupPass,
 };
+use iot_core::provision::setup_ap_ssid;
 use iot_core::ui::font::Face;
 use iot_core::ui::panel::GLYPH;
 use iot_core::ui::text::{fit, write_u16, write_u64};
@@ -164,7 +166,7 @@ pub fn format_setup_name(mac: Option<[u8; 6]>, buf: &mut [u8; NAME_BYTES]) -> &[
     let Some(mac) = mac else {
         return b"";
     };
-    let name = iot_core::provision::setup_ap_ssid(crate::assets::AP_PREFIX, mac);
+    let name = setup_ap_ssid(AP_PREFIX, mac);
     let Some(text) = name.as_display_text() else {
         return b"";
     };

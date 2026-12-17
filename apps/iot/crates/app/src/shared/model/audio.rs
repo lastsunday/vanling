@@ -86,6 +86,7 @@ mod tests {
     use crate::state::test_support::*;
     use iot_core::drivers::audio::{AudioEnvelope, SAMPLES_PER_COLUMN};
     use iot_core::drivers::motion::MotionCapabilities;
+    use iot_core::ui::Layout;
 
     const ALL_CAPS: MotionCapabilities = MotionCapabilities::TAP;
 
@@ -104,7 +105,7 @@ mod tests {
     }
 
     fn apply(manager: &mut DeviceManager, operation: InputIntent) {
-        manager.apply_intent(Intent::Input(operation), &iot_core::ui::Layout::EMPTY);
+        manager.apply_intent(Intent::Input(operation), &Layout::EMPTY);
     }
 
     fn on_audio_page() -> DeviceManager {

@@ -42,16 +42,18 @@ pub(super) const CONTROL_RX_BYTES: usize = 8 * 1_024;
 /// One video message: the headroom, the lane byte, the geometry and a whole RGB565 picture.
 /// The C6 has no camera and only 184 KiB of DRAM, so it keeps the control-sized buffers there.
 #[cfg(feature = "esp32s3")]
-pub(super) const VIDEO_RX_BYTES: usize =
-    crate::web::ws::FRAME_HEADROOM + 5 + iot_core::drivers::media::VIDEO_BYTES + 64;
+use crate::web::ws::FRAME_HEADROOM;
 #[cfg(feature = "esp32s3")]
-const _: () = assert!(
-    VIDEO_RX_BYTES >= crate::web::ws::FRAME_HEADROOM + 5 + iot_core::drivers::media::VIDEO_BYTES
-);
+use iot_core::drivers::media::{CAMERA_MAX_BYTES, VIDEO_BYTES};
+
+#[cfg(feature = "esp32s3")]
+pub(super) const VIDEO_RX_BYTES: usize = FRAME_HEADROOM + 5 + VIDEO_BYTES + 64;
+#[cfg(feature = "esp32s3")]
+const _: () = assert!(VIDEO_RX_BYTES >= FRAME_HEADROOM + 5 + VIDEO_BYTES);
 #[cfg(not(feature = "esp32s3"))]
 pub(super) const VIDEO_RX_BYTES: usize = CONTROL_RX_BYTES;
 #[cfg(feature = "esp32s3")]
-pub(super) const VIDEO_FRAME_BYTES: usize = 5 + iot_core::drivers::media::CAMERA_MAX_BYTES;
+pub(super) const VIDEO_FRAME_BYTES: usize = 5 + CAMERA_MAX_BYTES;
 #[cfg(not(feature = "esp32s3"))]
 pub(super) const VIDEO_FRAME_BYTES: usize = 5;
 

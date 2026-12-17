@@ -1,10 +1,11 @@
 use esp_bootloader_esp_idf::esp_app_desc;
 use esp_hal::peripherals::Peripherals;
+use esp_hal::{Config, init};
 use iot_core::demand::{DemandKind, Speed, SpeedTable};
 
 pub fn chip_init() -> Peripherals {
     esp_app_desc!();
-    esp_hal::init(esp_hal::Config::default())
+    init(Config::default())
 }
 
 /// The same bring-up every image on this part uses: the product and its probes share one

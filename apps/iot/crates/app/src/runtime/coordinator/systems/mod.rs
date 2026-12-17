@@ -17,9 +17,11 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::any::TypeId;
 
-use crate::runtime::feature::input::IntentBus;
+use crate::runtime::feature::input::{INTENT_SLOTS, IntentBus};
 use crate::runtime::system::System;
+use crate::runtime::workers::COMMAND_SLOTS;
 use crate::state::{Command, DeviceManager};
+use iot_core::ui::Layout;
 
 pub(crate) use self::capture::CaptureSystem;
 pub(crate) use self::demand::DemandSystem;
@@ -35,8 +37,7 @@ pub(crate) use self::web::WebSystem;
 
 /// One pass can carry a command per intent, so the network inbox must be at least that deep:
 /// on the normal path nothing is given up.
-const _: () =
-    assert!(crate::runtime::workers::COMMAND_SLOTS >= crate::runtime::feature::input::INTENT_SLOTS);
+const _: () = assert!(COMMAND_SLOTS >= INTENT_SLOTS);
 
 /// Registration order is execution order, so the composition root decides a frame's sequence.
 pub(crate) struct Schedule<'a> {
@@ -76,7 +77,7 @@ impl<'a> Schedule<'a> {
         &mut self,
         bus: &IntentBus,
         manager: &mut DeviceManager,
-        layout: &iot_core::ui::Layout,
+        layout: &Layout,
     ) {
         manager.observe_dropped(bus.dropped_count());
         while let Ok(intent) = bus.try_receive() {
@@ -171,7 +172,7 @@ mod tests {
         let _ = bus.try_send(Intent::Business(BusinessIntent::Navigation(
             NavigationIntent::NextPage,
         )));
-        schedule.process_intents(&bus, &mut manager, &iot_core::ui::Layout::EMPTY);
+        schedule.process_intents(&bus, &mut manager, &Layout::EMPTY);
         schedule.tick(&mut manager, 0);
 
         assert_eq!(
@@ -199,7 +200,7 @@ mod tests {
             instance: 0,
             action: LightAction::Cycle,
         }));
-        schedule.process_intents(&bus, &mut manager, &iot_core::ui::Layout::EMPTY);
+        schedule.process_intents(&bus, &mut manager, &Layout::EMPTY);
 
         let after = manager.state_ref().lights[0];
         assert_ne!(after, before);
@@ -224,7 +225,7 @@ mod tests {
         let bus = IntentBus::new();
         let mut manager = manager();
         let mut schedule = Schedule::new();
-        for _ in 0..crate::runtime::feature::input::INTENT_SLOTS {
+        for _ in 0..INTENT_SLOTS {
             assert!(
                 bus.try_send(Intent::Business(BusinessIntent::Navigation(
                     NavigationIntent::NextPage
@@ -241,7 +242,7 @@ mod tests {
             "the full ring refuses the next one"
         );
 
-        schedule.process_intents(&bus, &mut manager, &iot_core::ui::Layout::EMPTY);
+        schedule.process_intents(&bus, &mut manager, &Layout::EMPTY);
 
         assert_eq!(
             manager.state_ref().dropped_intents,
@@ -283,7 +284,7 @@ mod tests {
             ))));
             let _ = bus.try_send(leave());
             let _ = bus.try_send(leave());
-            schedule.process_intents(&bus, &mut manager, &iot_core::ui::Layout::EMPTY);
+            schedule.process_intents(&bus, &mut manager, &Layout::EMPTY);
 
             assert_eq!(network.commands.try_receive(), Some(NetworkCommand::Leave));
             assert_eq!(network.commands.try_receive(), Some(NetworkCommand::Leave));
@@ -303,7 +304,7 @@ mod tests {
             let mut schedule = Schedule::new();
 
             let _ = bus.try_send(scan());
-            schedule.process_intents(&bus, &mut manager, &iot_core::ui::Layout::EMPTY);
+            schedule.process_intents(&bus, &mut manager, &Layout::EMPTY);
         }
     }
 }

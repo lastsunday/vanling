@@ -66,6 +66,7 @@ mod tests {
     use crate::shared::model::{Answer, FetchReport, HTTP_CANDIDATES, HTTP_LANES, Report};
     use alloc::boxed::Box;
     use alloc::vec::Vec;
+    use iot_core::drivers::http::HttpError;
     use iot_core::drivers::http::Url;
     use iot_core::drivers::network::Ipv4;
 
@@ -225,10 +226,7 @@ mod tests {
 
         http.lanes[usize::from(lane)].report.publish(&Report {
             row,
-            answer: Answer::new(
-                FetchReport::Failed(iot_core::drivers::http::HttpError::Cancelled),
-                1,
-            ),
+            answer: Answer::new(FetchReport::Failed(HttpError::Cancelled), 1),
         });
         system.tick(&mut manager, 3);
         assert!(

@@ -6,20 +6,22 @@ use crate::shared::model::DeviceState;
 use crate::shared::snapshot::PageContext;
 use iot_core::drivers::input::{ButtonEvent, InputEvent};
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
-use iot_core::ui::{Children, Column, Each, Style, Text, TextAlign};
+use iot_core::ui::{Children, Column, Each, Layout, Style, Text, TextAlign};
+
+use super::{LocalPage, PageDescriptor, Service};
 
 /// The splash holds one question — a boot hold asks for setup — and the product's name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SplashPage;
 
-impl super::Service for SplashPage {}
+impl Service for SplashPage {}
 
-impl super::LocalPage for SplashPage {
+impl LocalPage for SplashPage {
     fn on_input(
         &mut self,
         op: &InputIntent,
         _state: &DeviceState,
-        _layout: &iot_core::ui::Layout,
+        _layout: &Layout,
     ) -> Option<BusinessIntent> {
         match op.event {
             InputEvent::Button(ButtonEvent::LongPress) => {
@@ -45,7 +47,7 @@ impl super::LocalPage for SplashPage {
         )
     }
 
-    fn descriptor() -> super::PageDescriptor {
-        super::PageDescriptor::new(Self::view)
+    fn descriptor() -> PageDescriptor {
+        PageDescriptor::new(Self::view)
     }
 }

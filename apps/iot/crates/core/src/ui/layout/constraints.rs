@@ -4,6 +4,8 @@
 
 use super::style::{Edges, Style};
 
+use crate::ui::panel::LINE;
+
 /// Subpixels per pixel.
 pub const PX: i32 = 64;
 
@@ -12,7 +14,7 @@ pub const PX: i32 = 64;
 pub const DP: i32 = PX * 5 / 4;
 
 /// Subpixels in one rem: the root text size, today the bitmap face's line box.
-pub const REM: i32 = PX * crate::ui::panel::LINE as i32;
+pub const REM: i32 = PX * LINE as i32;
 
 /// A finite stand-in for "no limit", far enough from overflow for a 320 px panel.
 pub const INFINITY: i32 = 1 << 24;

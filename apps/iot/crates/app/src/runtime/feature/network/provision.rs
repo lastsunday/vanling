@@ -13,13 +13,13 @@ use embassy_net::driver::Driver;
 use embassy_net::udp::{PacketMetadata, UdpSocket};
 use embassy_net::{Config, Ipv4Cidr, Runner, Stack, StaticConfigV4};
 use embassy_time::{Duration, Timer};
-use iot_core::provision::{ADDRESS, BASE_URL, CAPTIVE_API};
+use iot_core::provision::{ADDRESS, BASE_URL, CAPTIVE_API, answer};
 
 use super::LinkWatch;
 pub(super) use super::limits::PAGE_SOCKETS;
 use super::limits::{PAGE_RX_BYTES, PAGE_TX_BYTES};
 pub(super) use super::web::PageRead;
-use super::web::serve as serve_page;
+use super::web::{PageBuffers, serve as serve_page};
 
 const DNS_PORT: u16 = 53;
 
@@ -47,7 +47,7 @@ where
         "[WIFI] setup mode: an access point, a lease for whoever joins it, and the page at \
          {BASE_URL}"
     );
-    let mut buffers = super::web::PageBuffers::<PAGE_SOCKETS, PAGE_RX_BYTES, PAGE_TX_BYTES>::new();
+    let mut buffers = PageBuffers::<PAGE_SOCKETS, PAGE_RX_BYTES, PAGE_TX_BYTES>::new();
     match join4(
         runner.run(),
         leases(stack),
@@ -154,8 +154,7 @@ pub(super) async fn names(stack: Stack<'_>) {
                 continue;
             }
         };
-        let Some(answer_len) = iot_core::provision::answer(&query[..len], ADDRESS, &mut reply)
-        else {
+        let Some(answer_len) = answer(&query[..len], ADDRESS, &mut reply) else {
             continue;
         };
         if let Err(error) = socket.send_to(&reply[..answer_len], from.endpoint).await {

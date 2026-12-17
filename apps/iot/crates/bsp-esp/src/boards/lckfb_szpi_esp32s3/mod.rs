@@ -13,34 +13,41 @@ use esp_hal::gpio::{DriveMode, DriveStrength, Level, Output, OutputConfig};
 use esp_hal::i2c::master as i2c_master;
 use esp_hal::i2s::master as i2s_master;
 use esp_hal::i2s::master::I2sTx;
+use esp_hal::lcd_cam::cam::ConfigError as CameraConfigError;
 use esp_hal::ledc::channel as ledc_channel;
 use esp_hal::ledc::channel::ChannelIFace as _;
 use esp_hal::ledc::timer as ledc_timer;
 use esp_hal::ledc::timer::TimerIFace as _;
 use esp_hal::ledc::{LSGlobalClkSource, Ledc, LowSpeed};
 use esp_hal::peripherals::{
-    CPU_CTRL, DMA_CH0, FROM_CPU_INTR2, GPIO1, GPIO2, GPIO39, GPIO40, GPIO41, GPIO42, I2C0, LEDC,
-    Peripherals, SPI3, TIMG0, WIFI,
+    CPU_CTRL, DMA_CH0, DMA_CH1, FROM_CPU_INTR2, GPIO0, GPIO1, GPIO2, GPIO12, GPIO13, GPIO14,
+    GPIO38, GPIO39, GPIO40, GPIO41, GPIO42, GPIO45, I2C0, I2S0, LEDC, Peripherals, SPI3, TIMG0,
+    WIFI,
 };
+use esp_hal::spi::Error as SpiError;
 use esp_hal::spi::master as spi_master;
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal::{dma_rx_buffer, dma_tx_buffer};
+use iot_chip_esp::ungate_radio;
 use iot_core::config::MotionConfig;
 use iot_core::demand::DemandKey;
 use iot_core::drivers::audio::{AudioInput, CAPTURE_MS, CaptureSink};
 use iot_core::drivers::board::Board as BoardTrait;
-use iot_core::drivers::board::{HasAudio, HasCamera, HasPlayback, HasWifi};
+use iot_core::drivers::board::{
+    HasAudio, HasCamera, HasInput, HasMotion, HasPlayback, HasSurface, HasWifi,
+};
 use iot_core::drivers::camera::FrameSource;
 use iot_core::drivers::input::{PassThrough, PollEntry, TOUCH_SCAN_MS};
 use iot_core::drivers::motion::{MOTION_SCAN_MS, MotionCapabilities, MotionInput};
 use iot_core::drivers::network::SetupHost;
 use iot_core::drivers::playback::SilentOutput;
 use iot_core::drivers::surface::WiredSurface;
+use iot_core::ui::panel::{PANEL_COLUMNS, PANEL_ROWS};
 
 use crate::components::backlight::Backlight;
 pub use crate::components::button::PullButton;
-use crate::components::credentials::CredentialStore;
+use crate::components::credentials::{self, CredentialStore};
 use crate::components::es7210::{ES7210_I2C_ADDR, Es7210};
 use crate::components::es8311::{ES8311_I2C_ADDR, ES8311_I2C_ADDR_ALT, Es8311, StartableCodec};
 use crate::components::ft6336::{self, FT6336_I2C_ADDR, Ft6336};
@@ -49,6 +56,8 @@ use crate::components::qmi8658::{
     MOTION_CAPABILITIES, QMI8658_I2C_ADDR, Qmi8658, RecoverableQmi, SUPPORTED_CONFIGS,
 };
 use crate::components::st7789::{SPI_FREQ_HZ, SPI_MODE, St7789, St7789Error};
+use crate::components::wifi;
+use crate::virtual_components::EchoCapture;
 use crate::virtual_components::Es7210Rx;
 use crate::virtual_components::audio as capture;
 use crate::virtual_components::audio_out as playback;
@@ -68,8 +77,7 @@ const LCD_WIDTH: u16 = 320;
 const LCD_HEIGHT: u16 = 240;
 
 const _: () = assert!(
-    LCD_WIDTH as usize == iot_core::ui::panel::PANEL_COLUMNS
-        && LCD_HEIGHT as usize == iot_core::ui::panel::PANEL_ROWS,
+    LCD_WIDTH as usize == PANEL_COLUMNS && LCD_HEIGHT as usize == PANEL_ROWS,
     "the panel this board mounts is not the shape the overlay layout is written for"
 );
 
@@ -106,10 +114,10 @@ pub type SharedI2cDevice =
 #[derive(Debug)]
 pub enum BoardError {
     I2cConfig(i2c_master::ConfigError),
-    CameraConfig(esp_hal::lcd_cam::cam::ConfigError),
+    CameraConfig(CameraConfigError),
     I2c(I2cDeviceError<i2c_master::Error>),
     SpiConfig(spi_master::ConfigError),
-    Spi(esp_hal::spi::Error),
+    Spi(SpiError),
     Dma(DmaBufError),
     DisplayConfig,
     LedcTimer(ledc_timer::Error),
@@ -272,7 +280,7 @@ fn new_screen(
 /// Builds the button, touch and motion parts and tries the motion bring-up once here.
 fn new_inputs(
     bus: &'static SharedI2cBus,
-    button_pin: esp_hal::peripherals::GPIO0<'static>,
+    button_pin: GPIO0<'static>,
     delay: &mut Delay,
 ) -> (
     PullButton<'static>,
@@ -307,13 +315,13 @@ fn init_capture_codec(es7210: &mut Es7210<SharedI2cDevice>, delay: &mut Delay) {
 
 /// The I²S pins the codec clock and both data lanes land on.
 struct AudioPins {
-    i2s0: esp_hal::peripherals::I2S0<'static>,
-    dma_ch1: esp_hal::peripherals::DMA_CH1<'static>,
-    mclk: esp_hal::peripherals::GPIO38<'static>,
-    bclk: esp_hal::peripherals::GPIO14<'static>,
-    ws: esp_hal::peripherals::GPIO13<'static>,
-    dout: esp_hal::peripherals::GPIO45<'static>,
-    din: esp_hal::peripherals::GPIO12<'static>,
+    i2s0: I2S0<'static>,
+    dma_ch1: DMA_CH1<'static>,
+    mclk: GPIO38<'static>,
+    bclk: GPIO14<'static>,
+    ws: GPIO13<'static>,
+    dout: GPIO45<'static>,
+    din: GPIO12<'static>,
 }
 
 /// Wires both audio directions to the one reference cell they share and enables the amplifier.
@@ -397,7 +405,7 @@ pub struct Board<'d> {
 /// a screen — the panel's bus with the second core it runs on.
 pub type Startup<'a> = (
     Board<'a>,
-    TimerGroup<'static, esp_hal::peripherals::TIMG0<'static>>,
+    TimerGroup<'static, TIMG0<'static>>,
     FROM_CPU_INTR2<'static>,
     Option<PanelBoot<'a>>,
 );
@@ -453,7 +461,7 @@ impl Board<'static> {
             ..
         } = peripherals;
 
-        let credentials = crate::components::credentials::load(FLASH).map(Box::new);
+        let credentials = credentials::load(FLASH).map(Box::new);
 
         let mut backlight = panel_backlight(LEDC, GPIO42)?;
         backlight.set_level_pct(0);
@@ -645,16 +653,14 @@ impl Board<'static> {
     }
 
     /// The capture driver itself, for a probe that has to read the canceller's own numbers.
-    pub fn take_capture(&mut self) -> Option<Box<dyn crate::virtual_components::EchoCapture>> {
-        self.audio
-            .take()
-            .map(|audio| audio as Box<dyn crate::virtual_components::EchoCapture>)
+    pub fn take_capture(&mut self) -> Option<Box<dyn EchoCapture>> {
+        self.audio.take().map(|audio| audio as Box<dyn EchoCapture>)
     }
 }
 
 impl BoardTrait for Board<'static> {}
 
-impl iot_core::drivers::board::HasSurface for Board<'static> {
+impl HasSurface for Board<'static> {
     fn take_surfaces(&mut self) -> Option<Vec<WiredSurface>> {
         self.screen
             .take()
@@ -662,7 +668,7 @@ impl iot_core::drivers::board::HasSurface for Board<'static> {
     }
 }
 
-impl iot_core::drivers::board::HasInput for Board<'static> {
+impl HasInput for Board<'static> {
     fn take_input(&mut self) -> Option<Vec<PollEntry>> {
         let mut entries = Vec::new();
         if let Some(button) = self.button.take() {
@@ -681,7 +687,7 @@ impl iot_core::drivers::board::HasInput for Board<'static> {
     }
 }
 
-impl iot_core::drivers::board::HasMotion for Board<'static> {
+impl HasMotion for Board<'static> {
     fn take_motion(&mut self) -> Option<PollEntry> {
         self.motion.take().map(|motion| {
             PollEntry::new(
@@ -732,10 +738,10 @@ impl HasCamera for Board<'static> {
 }
 
 impl HasWifi for Board<'static> {
-    type Station = crate::components::wifi::EspStation;
+    type Station = wifi::EspStation;
 
     fn take_wifi(&mut self) -> Option<Box<Self::Station>> {
-        iot_chip_esp::ungate_radio();
-        self.radio.take().and_then(crate::components::wifi::start)
+        ungate_radio();
+        self.radio.take().and_then(wifi::start)
     }
 }

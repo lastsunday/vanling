@@ -19,7 +19,7 @@ use crate::shared::ui::interaction::scroll::ScrollConfig;
 use crate::shared::ui::widgets::Paint;
 use crate::shared::ui::widgets::list::{self, Edge, ListEvent, ListRow, ListSource, ListState};
 
-use super::PageDescriptor;
+use super::{LocalPage, PageDescriptor, Service};
 
 const FEED_TAG: u16 = 1;
 const TOTAL: u16 = 34;
@@ -154,9 +154,9 @@ impl ListPage {
     }
 }
 
-impl super::Service for ListPage {}
+impl Service for ListPage {}
 
-impl super::LocalPage for ListPage {
+impl LocalPage for ListPage {
     fn on_input(
         &mut self,
         op: &InputIntent,

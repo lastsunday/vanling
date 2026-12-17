@@ -3,11 +3,11 @@ use crate::shared::snapshot::FrameSnapshot;
 use crate::state::PageId;
 use alloc::vec;
 use iot_core::drivers::camera::CameraCounters;
-use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
+use iot_core::ui::panel::{CONTENT_BOTTOM, FOOTER_ROWS, PANEL_COLUMNS};
 use iot_core::ui::{BoxConstraints, Canvas, PX, Screen, Ui};
 
 const WIDTH: usize = PANEL_COLUMNS;
-const HEIGHT: usize = CONTENT_BOTTOM + iot_core::ui::panel::FOOTER_ROWS;
+const HEIGHT: usize = CONTENT_BOTTOM + FOOTER_ROWS;
 
 fn render(frame: &mut [u8], snapshot: &FrameSnapshot, readout: CameraSnapshot) -> Vec<u8> {
     {

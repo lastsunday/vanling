@@ -2,6 +2,7 @@
 //! network without a lock. Each lane has one writer and one reader; a read that races a write is
 //! detected by a sequence counter and dropped rather than delivered torn.
 
+use super::jpeg;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::cell::UnsafeCell;
@@ -440,7 +441,7 @@ pub fn encode_jpeg565(
     if step == 0 || src.len() < src_width * src_height * 2 {
         return None;
     }
-    super::jpeg::encode(src_width / step, src_height / step, quality, out, |x, y| {
+    jpeg::encode(src_width / step, src_height / step, quality, out, |x, y| {
         rgb565(src, ((y * step) * src_width + x * step) * 2)
     })
 }

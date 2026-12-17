@@ -5,6 +5,7 @@ use crate::shared::ui::widgets::http_report::{
     HTTP_BYTES, format_batch, format_elapsed, format_http, format_http_row,
 };
 use iot_core::drivers::http::HttpError;
+use iot_core::drivers::network::Ssid;
 use iot_core::provision::SETUP_PASS_LEN;
 use iot_core::ui::font::Metrics;
 
@@ -195,7 +196,7 @@ fn a_control_key_carries_its_own_word_and_a_character_has_none() {
 #[test]
 fn a_chinese_name_is_drawn_whole_and_cut_by_pixels() {
     let ap = AccessPoint {
-        ssid: iot_core::drivers::network::Ssid::from_octets("网络设置".as_bytes()),
+        ssid: Ssid::from_octets("网络设置".as_bytes()),
         bssid: [0xaa; 6],
         ..AccessPoint::default()
     };
@@ -219,7 +220,7 @@ fn a_chinese_name_is_drawn_whole_and_cut_by_pixels() {
 #[test]
 fn a_name_that_is_not_text_falls_back_to_its_bssid() {
     let ap = AccessPoint {
-        ssid: iot_core::drivers::network::Ssid::from_octets(b"Caf\xe9"),
+        ssid: Ssid::from_octets(b"Caf\xe9"),
         bssid: [0x01, 0x23, 0x45, 0x67, 0x89, 0xab],
         ..AccessPoint::default()
     };
@@ -233,7 +234,7 @@ fn a_name_that_is_not_text_falls_back_to_its_bssid() {
 #[test]
 fn the_join_box_names_the_row_the_page_handed_over() {
     let ap = AccessPoint {
-        ssid: iot_core::drivers::network::Ssid::from_octets(b"neighbour"),
+        ssid: Ssid::from_octets(b"neighbour"),
         ..AccessPoint::default()
     };
     let mut buf = [0u8; DIALOG_BYTES];
@@ -247,7 +248,7 @@ fn the_join_box_names_the_row_the_page_handed_over() {
 #[test]
 fn the_join_boxes_word_follows_the_radio_and_its_body_says_what_it_waits_on() {
     let ap = AccessPoint {
-        ssid: iot_core::drivers::network::Ssid::from_octets(b"cafe"),
+        ssid: Ssid::from_octets(b"cafe"),
         ..AccessPoint::default()
     };
     let mut buf = [0u8; DIALOG_BYTES];

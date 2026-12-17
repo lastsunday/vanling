@@ -7,7 +7,10 @@ use crate::services::network::shape;
 use crate::shared::intent::{BusinessIntent, Confirm, Key, NetworkIntent};
 use crate::shared::model::{DeviceState, Entry, NetworkView};
 use crate::state::test_support::*;
-use iot_core::drivers::network::{AccessPoint, ApList, LinkStatus, SetupHost, Ssid};
+use iot_core::drivers::input::FINGER_LONG_PRESS;
+use iot_core::drivers::network::{
+    AccessPoint, ApList, LinkStatus, NetworkMode, SetupHost, SetupPass, Ssid,
+};
 
 fn ap(ssid: &[u8], rssi: i8) -> AccessPoint {
     ap_with(ssid, rssi, 6)
@@ -86,7 +89,7 @@ fn long_press_at(x: u16, y: u16) -> InputEvent {
         id: 0,
         x,
         y,
-        held_ms: u16::from(iot_core::drivers::input::FINGER_LONG_PRESS) + 100,
+        held_ms: u16::from(FINGER_LONG_PRESS) + 100,
     })
 }
 
@@ -208,13 +211,11 @@ fn the_button_turns_the_page_and_the_setup_box_asks_about_its_passphrase() {
 
     let mut announcing = on_network();
     announcing.state.network.link = LinkStatus {
-        mode: iot_core::drivers::network::NetworkMode::Setup {
+        mode: NetworkMode::Setup {
             host: SetupHost::AccessPoint,
             cancellable: false,
         },
-        setup_password: Some(iot_core::drivers::network::SetupPass::from_array(
-            *b"k3mq9t7w2x",
-        )),
+        setup_password: Some(SetupPass::from_array(*b"k3mq9t7w2x")),
         ..Default::default()
     };
     let keep = shape::dialog_answer_box(shape::DialogChoice::Keep);

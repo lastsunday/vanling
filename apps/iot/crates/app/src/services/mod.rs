@@ -32,6 +32,7 @@ use self::audio::AudioService;
 use self::headless::HeadlessService;
 use self::http::HttpService;
 use self::light::LightService;
+use self::localpage::Pages;
 use self::nav::NavService;
 use self::network::NetworkService;
 use self::server::ServerService;
@@ -65,7 +66,7 @@ pub struct Services {
     http: HttpService,
     server: ServerService,
     headless: HeadlessService,
-    pages: localpage::Pages,
+    pages: Pages,
 }
 
 impl Services {

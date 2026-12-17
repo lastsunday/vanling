@@ -1,8 +1,10 @@
 use super::*;
 use crate::shared::intent::*;
+use crate::shared::model::{Command, NetworkCommand};
 use crate::state::test_support::*;
-use iot_core::drivers::network::{LinkPhase, LinkStatus, NetworkError, SetupHost};
+use iot_core::drivers::network::{LinkPhase, LinkStatus, NetworkError, NetworkMode, SetupHost};
 use iot_core::light::Rgb;
+use iot_core::ui::Layout;
 
 fn lamp_only() -> DeviceManager {
     DeviceManager::boot(Boot {
@@ -23,7 +25,7 @@ fn setup(manager: &mut DeviceManager) {
     report(
         manager,
         LinkStatus {
-            mode: iot_core::drivers::network::NetworkMode::Setup {
+            mode: NetworkMode::Setup {
                 host: SetupHost::AccessPoint,
                 cancellable: false,
             },
@@ -278,12 +280,10 @@ fn a_hold_through_the_splash_of_a_lamp_only_board_opens_provisioning() {
         translate(&hold, &manager.state(), &mut Services::default()),
         Some(BusinessIntent::Navigation(NavigationIntent::RequestSetup))
     );
-    manager.apply_intent(Intent::Input(hold), &iot_core::ui::Layout::EMPTY);
+    manager.apply_intent(Intent::Input(hold), &Layout::EMPTY);
     assert_eq!(
         manager.apply_business(BusinessIntent::Navigation(NavigationIntent::SplashOver)),
-        Some(crate::shared::model::Command::Network(
-            crate::shared::model::NetworkCommand::SplashOver { setup: true }
-        ))
+        Some(Command::Network(NetworkCommand::SplashOver { setup: true }))
     );
     assert_eq!(manager.state().page(), PageId::Network);
 }

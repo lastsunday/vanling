@@ -9,6 +9,7 @@ use super::renderer::{Drive, Renderer};
 use crate::shared::model::DeviceState;
 use crate::shared::snapshot::PageSnapshot;
 use iot_core::demand::EffectiveDemand;
+use iot_core::ui::Layout;
 
 struct Slot {
     drive: Drive,
@@ -89,7 +90,7 @@ impl RenderSet {
     }
 
     /// The panel's last geometry, so input can name what it touched.
-    pub fn layout(&self) -> iot_core::ui::Layout {
+    pub fn layout(&self) -> Layout {
         self.slots
             .iter()
             .find_map(|slot| slot.renderer.layout())

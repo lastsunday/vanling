@@ -15,10 +15,12 @@ pub use self::page::HttpPage;
 use crate::shared::intent::{BusinessIntent, HttpIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
 
+use super::Service;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HttpService;
 
-impl super::Service for HttpService {
+impl Service for HttpService {
     fn apply(
         &mut self,
         intent: &BusinessIntent,

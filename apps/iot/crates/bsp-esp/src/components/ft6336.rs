@@ -4,6 +4,8 @@ use iot_core::drivers::input::{
     ft6x06_point_is_live,
 };
 
+use crate::hardware::{Address, SelfCheck, Status};
+
 pub const FT6336_I2C_ADDR: u8 = 0x38;
 
 /// The frame this digitizer reports in on the 2.0" module it is fitted to.
@@ -203,19 +205,19 @@ where
     }
 }
 
-impl<D: I2c> crate::hardware::SelfCheck for Ft6336<D> {
+impl<D: I2c> SelfCheck for Ft6336<D> {
     fn name(&self) -> &'static str {
         "touch"
     }
 
-    fn id(&self) -> Option<crate::hardware::Address> {
-        Some(crate::hardware::Address::new(self.addr))
+    fn id(&self) -> Option<Address> {
+        Some(Address::new(self.addr))
     }
 
-    fn check(&mut self) -> crate::hardware::Status {
+    fn check(&mut self) -> Status {
         match self.read_gesture_id() {
-            Some(_) => crate::hardware::Status::answered(),
-            None => crate::hardware::Status::silent(),
+            Some(_) => Status::answered(),
+            None => Status::silent(),
         }
     }
 }
@@ -330,17 +332,14 @@ mod tests {
 
     #[test]
     fn a_self_check_names_the_part_and_the_address_it_answers_on() {
-        use crate::hardware::{Address, SelfCheck};
-
         let touch = touching((96, 133));
-        assert_eq!(iot_core::drivers::input::InputSource::name(&touch), "touch");
+        assert_eq!(InputSource::name(&touch), "touch");
         assert_eq!(touch.id(), Some(Address::new(FT6336_I2C_ADDR)));
     }
 
     #[test]
     fn a_self_check_reads_one_register_and_calls_silence_absent() {
         use crate::components::mock_i2c::Unresponsive;
-        use crate::hardware::{SelfCheck, Status};
 
         let mut touch = touching((96, 133));
         assert_eq!(touch.check(), Status::answered());

@@ -8,7 +8,9 @@ use iot_core::provision::{MAC_TEXT_BYTES, mac_text};
 use iot_core::ui::panel::GLYPH;
 use iot_core::ui::text::{Fmt, format_ipv4, format_u32};
 use iot_core::ui::{Children, Row, Style, Text};
+use iot_core::web::HTTP_PORT;
 
+use crate::services::gesture;
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, InputIntent, WebIntent};
 use crate::shared::model::DeviceState;
@@ -76,10 +78,7 @@ impl LocalPage for ServerPage {
                 b"IP",
                 Text::new(format_ipv4(link.address.map(|a| a.octets())), RUN),
             ),
-            reading(
-                b"PORT",
-                Text::new(format_u32(u32::from(iot_core::web::HTTP_PORT)), RUN),
-            ),
+            reading(b"PORT", Text::new(format_u32(u32::from(HTTP_PORT)), RUN)),
             reading(b"MODE", Text::new(mode, RUN)),
             reading(b"MAC", Text::new(format_mac(snapshot.mac), RUN)),
             reading(
@@ -122,7 +121,7 @@ impl LocalPage for ServerPage {
         state: &DeviceState,
         target: &Target,
     ) -> Option<BusinessIntent> {
-        self.handle_event(super::super::gesture::claim(op, target)?, state)
+        self.handle_event(gesture::claim(op, target)?, state)
     }
 
     fn on_leave(&mut self) {

@@ -4,17 +4,20 @@
 use alloc::boxed::Box;
 use core::cell::Cell;
 
+use crate::assets::AP_PREFIX;
 use crate::shared::intent::{BusinessIntent, Intent, LinkIntent, NetworkIntent, WebIntent};
 use embassy_futures::join::join4;
 use embassy_net::driver::{Driver, HardwareAddress};
-use embassy_net::{Config, StackResources};
+use embassy_net::{Config, StackResources, new};
 use embassy_time::Instant;
 use iot_bsp_esp::components::credentials::CredentialStore;
 use iot_bsp_esp::components::wifi::EspStation;
 use iot_core::boot::Readiness;
-use iot_core::drivers::credentials::{FlashRegion, Store};
+use iot_core::drivers::credentials::{CertNames, FlashRegion, Store};
 use iot_core::drivers::network::{Ipv4, LinkStatus, SetupHost, Ssid, Station};
+use iot_core::provision::setup_ap_ssid;
 use iot_core::web::DeviceKey;
+use iot_core::web::cert::Ca;
 
 use crate::NetworkWorker;
 use crate::runtime::feature::input::IntentBus;
@@ -22,6 +25,7 @@ use crate::runtime::feature::playback::Shared;
 use crate::runtime::feature::voice::VoiceHub;
 use crate::runtime::workers::{MediaWake, Network, NetworkInbox, PageWatch, Scan, Web};
 use crate::shared::model::HTTP_LANES;
+use crate::shared::snapshot::WebState;
 
 mod close;
 mod http;
@@ -132,7 +136,7 @@ where
         );
         watch.set_ca(ca);
     }
-    let name = iot_core::provision::setup_ap_ssid(crate::assets::AP_PREFIX, mac);
+    let name = setup_ap_ssid(AP_PREFIX, mac);
     let setup = setup::SetupMode {
         name: &name,
         mac,
@@ -146,8 +150,7 @@ where
         .deliver(station.status(), store::any(saved.as_deref()))
         .await;
     let resources = Box::leak(Box::new(StackResources::<SOCKETS>::new()));
-    let (stack, mut runner) =
-        embassy_net::new(device, Config::dhcpv4(Default::default()), resources, seed);
+    let (stack, mut runner) = new(device, Config::dhcpv4(Default::default()), resources, seed);
     log::info!("[WIFI] network stack up, DHCP requested");
     // The stack, not association or DHCP, is what the network half can prove: an AP that will
     // not answer is a live device.
@@ -224,11 +227,11 @@ impl LinkWatch {
         self.tls.note_address(address);
     }
 
-    pub(super) fn set_ca(&self, ca: iot_core::web::cert::Ca) {
+    pub(super) fn set_ca(&self, ca: Ca) {
         self.tls.set_ca(ca);
     }
 
-    pub(super) fn cert(&self) -> Option<([u8; 32], iot_core::drivers::credentials::CertNames)> {
+    pub(super) fn cert(&self) -> Option<([u8; 32], CertNames)> {
         self.tls.cert()
     }
 
@@ -272,7 +275,7 @@ impl LinkWatch {
             .try_send(Intent::Business(BusinessIntent::Web(intent)));
     }
 
-    fn state(&self) -> Option<crate::shared::snapshot::WebState> {
+    fn state(&self) -> Option<WebState> {
         self.ctx.web.state.peek()
     }
 

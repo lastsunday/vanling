@@ -1,7 +1,7 @@
 //! The fg: what each laid-out node puts on the canvas.
 
 use super::canvas::Canvas;
-use super::color::{Color, Palette};
+use super::color::{Color, ColorId, Palette};
 use super::font::Metrics;
 use super::geometry::Rect;
 use super::layout::{
@@ -316,10 +316,10 @@ fn same(a: Style, b: Style) -> bool {
 }
 
 fn has_paper(style: Style, spans: &[Span]) -> bool {
-    style.background_color != super::color::ColorId::NONE
+    style.background_color != ColorId::NONE
         || spans
             .iter()
-            .any(|span| span.style.background_color != super::color::ColorId::NONE)
+            .any(|span| span.style.background_color != ColorId::NONE)
 }
 
 /// One glyph, widened once over itself when the weight is heavy.

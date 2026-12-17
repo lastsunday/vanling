@@ -1,4 +1,4 @@
-use iot_core::ui::panel::GLYPH;
+use iot_core::ui::panel::{GLYPH, LINE};
 use iot_core::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::Key;
@@ -94,7 +94,7 @@ pub fn draw<const N: usize>(canvas: &mut Canvas<'_>, rect: Rect, text: Text<N>, 
         if run.is_empty() {
             continue;
         }
-        let run_top = top + iot_core::ui::panel::LINE;
+        let run_top = top + LINE;
         canvas.set_color(Some(theme.muted));
         let left = centre(canvas, run, key_rect);
         canvas.draw_text(run, left, run_top);

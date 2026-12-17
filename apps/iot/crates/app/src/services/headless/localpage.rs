@@ -1,7 +1,7 @@
 //! The headless service's page face: the same button bindings, declared as the one page a
 //! panel-less board can show.
 
-use iot_core::ui::Children;
+use iot_core::ui::{Children, Layout};
 
 use crate::shared::intent::{BusinessIntent, InputIntent};
 use crate::shared::model::DeviceState;
@@ -15,7 +15,7 @@ impl LocalPage for HeadlessService {
         &mut self,
         op: &InputIntent,
         state: &DeviceState,
-        _layout: &iot_core::ui::Layout,
+        _layout: &Layout,
     ) -> Option<BusinessIntent> {
         self.buttons(op, state)
     }

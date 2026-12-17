@@ -1,5 +1,7 @@
-use esp_alloc::{HeapRegion, MemoryCapability};
+use esp_alloc::{HEAP, HeapRegion, MemoryCapability};
 use esp_hal::ram;
+use esp_hal::rom::ets_delay_us;
+use esp_hal::rtc_cntl::WakeLock;
 
 const RECLAIMED_BYTES: usize = 32 * 1024;
 
@@ -22,12 +24,12 @@ pub(crate) fn add_regions() -> (usize, Option<usize>) {
     // nothing else names, and `esp-alloc`'s heap is the one the driver's `malloc` resolves to. Their
     // contents are uninitialised on purpose, which is what the allocator is for.
     unsafe {
-        esp_alloc::HEAP.add_region(HeapRegion::new(
+        HEAP.add_region(HeapRegion::new(
             core::ptr::addr_of_mut!(INTERNAL_MEM) as *mut u8,
             INTERNAL_BYTES,
             MemoryCapability::Internal.into(),
         ));
-        esp_alloc::HEAP.add_region(HeapRegion::new(
+        HEAP.add_region(HeapRegion::new(
             core::ptr::addr_of_mut!(RECLAIMED_MEM) as *mut u8,
             RECLAIMED_BYTES,
             MemoryCapability::Internal.into(),
@@ -58,7 +60,7 @@ pub fn ungate_radio() {
     RTC_CNTL::regs()
         .dig_pwc()
         .modify(|_, w| w.wifi_force_pd().clear_bit());
-    esp_hal::rom::ets_delay_us(10);
+    ets_delay_us(10);
     APB_CTRL::regs()
         .wifi_rst_en()
         .modify(|r, w| unsafe { w.bits(r.bits() | MODEM_RESET_FIELD_WHEN_PU) });
@@ -68,7 +70,7 @@ pub fn ungate_radio() {
     RTC_CNTL::regs()
         .dig_iso()
         .modify(|_, w| w.wifi_force_iso().clear_bit());
-    esp_hal::rtc_cntl::WakeLock::acquire();
+    WakeLock::acquire();
 
     log::debug!(
         "[WIFI] modem clocks {clocks_before:#010x} -> {:#010x}, dig_pwc {pwc_before:#010x} -> {:#010x} \

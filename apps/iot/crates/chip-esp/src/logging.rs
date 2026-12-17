@@ -2,6 +2,7 @@
 //! diagnostics need wall-clock correlation with a human watching the panel, so every line gets an
 //! `hh:mm:ss.mmm` prefix from the system timer since boot (no RTC — "now" is uptime).
 
+use esp_hal::time::Instant;
 use log::{Level, LevelFilter, Log, Metadata, Record};
 
 pub static LOGGER: UptimeLogger = UptimeLogger;
@@ -24,9 +25,7 @@ impl Log for UptimeLogger {
         if !self.enabled(record.metadata()) {
             return;
         }
-        let total_ms = esp_hal::time::Instant::now()
-            .duration_since_epoch()
-            .as_millis();
+        let total_ms = Instant::now().duration_since_epoch().as_millis();
         let (hours, rem) = (total_ms / 3_600_000, total_ms % 3_600_000);
         let (minutes, rem) = (rem / 60_000, rem % 60_000);
         let (seconds, millis) = (rem / 1_000, rem % 1_000);

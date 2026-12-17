@@ -1,5 +1,6 @@
 //! The selection bar: what a field offers once a long press has selected its text.
 
+use iot_core::ui::panel::TOUCH_MIN;
 use iot_core::ui::{Color, NodeId, Style, Ui, Widget};
 
 use crate::shared::ui::foundation::state::State;
@@ -8,7 +9,7 @@ use crate::shared::ui::foundation::theme::{ButtonKind, Theme};
 use crate::shared::ui::widgets::Button;
 
 const GAP: i16 = 3;
-const ROW: i16 = iot_core::ui::panel::TOUCH_MIN as i16;
+const ROW: i16 = TOUCH_MIN as i16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]

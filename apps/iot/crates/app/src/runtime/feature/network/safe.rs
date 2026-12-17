@@ -9,18 +9,20 @@ use embassy_futures::join::{join, join4};
 use embassy_futures::select::{Either, select};
 use embassy_net::driver::Driver;
 use embassy_net::tcp::TcpSocket;
-use embassy_net::{Config, Stack, StackResources};
+use embassy_net::{Config, Stack, StackResources, new};
 use embassy_time::{Duration, Instant, Timer};
 use iot_core::drivers::credentials::{FlashRegion, Store};
 use iot_core::drivers::network::{Credentials, Ipv4, LinkPhase, Station};
-use iot_core::provision::{ParseError, Request, Response, Status, setup_ap_ssid};
-use iot_core::safe::{Facts, STATUS_BYTES, write_status};
+use iot_core::provision::{BASE_URL, ParseError, Request, Response, Status, setup_ap_ssid};
+use iot_core::safe::{Action, Facts, STATUS_BYTES, route, write_status};
 use iot_core::web::HTTP_PORT;
 
 use super::close;
 use super::link::wait_for_address;
 use super::provision;
 use super::{mac_of, seed_from};
+use crate::assets::SAFE_AP_PREFIX;
+use crate::state::env::build_credentials;
 
 /// Socket resources for the access point: one HTTP listener plus DHCP and DNS.
 const SAFE_SOCKETS: usize = 3;
@@ -84,7 +86,7 @@ where
 }
 
 fn credentials_for<R: FlashRegion>(saved: &Option<Box<Store<R>>>) -> Option<Credentials> {
-    crate::state::env::build_credentials()
+    build_credentials()
         .and_then(|(ssid, password)| Credentials::from_text(ssid, password).ok())
         .or_else(|| {
             saved
@@ -106,8 +108,7 @@ async fn station_session<S>(
 {
     let resources = Box::leak(Box::new(StackResources::<SAFE_SOCKETS>::new()));
     let seed = seed_from(boot.mac);
-    let (stack, mut runner) =
-        embassy_net::new(device, Config::dhcpv4(Default::default()), resources, seed);
+    let (stack, mut runner) = new(device, Config::dhcpv4(Default::default()), resources, seed);
     let report = Report {
         boot,
         started: Instant::now(),
@@ -175,7 +176,7 @@ where
     S: Station,
     S::Device: Driver,
 {
-    let name = setup_ap_ssid(crate::assets::SAFE_AP_PREFIX, boot.mac);
+    let name = setup_ap_ssid(SAFE_AP_PREFIX, boot.mac);
     let device = match station.begin_setup(&name, false) {
         Ok(device) => device,
         Err(error) => {
@@ -185,7 +186,7 @@ where
     };
     let resources = Box::leak(Box::new(StackResources::<SAFE_SOCKETS>::new()));
     let seed = seed_from(boot.mac);
-    let (stack, mut runner) = embassy_net::new(device, provision::setup_config(), resources, seed);
+    let (stack, mut runner) = new(device, provision::setup_config(), resources, seed);
 
     let report = Report {
         boot,
@@ -197,7 +198,7 @@ where
     log::error!(
         "[SAFE] diagnostics are open on \"{}\" at {}",
         name.as_display_text().unwrap_or("<not drawable>"),
-        iot_core::provision::BASE_URL,
+        BASE_URL,
     );
     match join4(
         runner.run(),
@@ -297,8 +298,8 @@ async fn answer(
     body: &mut [u8; STATUS_BYTES],
     head: &mut [u8; HEAD_BYTES],
 ) {
-    match iot_core::safe::route(request) {
-        iot_core::safe::Action::Status => {
+    match route(request) {
+        Action::Status => {
             let Some(len) = write_status(body, &report.facts()) else {
                 let response =
                     Response::text(Status::ServiceUnavailable, "diagnostics did not fit");
@@ -310,10 +311,10 @@ async fn answer(
             };
             send_response(socket, &response, &body[..len], head).await;
         }
-        iot_core::safe::Action::NoContent => {
+        Action::NoContent => {
             send_response(socket, &Response::no_content(), &[], head).await;
         }
-        iot_core::safe::Action::BadRequest => {
+        Action::BadRequest => {
             refuse(socket, head, "read-only diagnostics").await;
         }
     }

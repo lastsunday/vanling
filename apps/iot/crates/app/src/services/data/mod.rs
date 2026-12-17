@@ -20,7 +20,7 @@ use crate::shared::ui::widgets::{
     dialog, popup_menu, sheet, table,
 };
 
-use super::{LocalPage, Service};
+use super::{LocalPage, ScrollPage, Service};
 
 /// The page's own controls; the marks and overlay rows name their own slots.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,7 +121,7 @@ pub struct DataBody {
     view: DataSnapshot,
 }
 
-pub type DataPage = crate::services::ScrollPage<DataBody, 1>;
+pub type DataPage = ScrollPage<DataBody, 1>;
 
 impl Default for DataBody {
     fn default() -> Self {

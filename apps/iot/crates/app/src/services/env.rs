@@ -5,17 +5,19 @@ use crate::shared::page::{Body, Title};
 use crate::shared::snapshot::PageContext;
 use iot_core::ui::Children;
 
+use super::{LocalPage, PageDescriptor, Repaint, Service};
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct EnvPage;
 
-impl super::Service for EnvPage {}
+impl Service for EnvPage {}
 
-impl super::LocalPage for EnvPage {
+impl LocalPage for EnvPage {
     fn root(ctx: &PageContext<'_>) -> impl Children {
         Body(Title(Msg::EnvTitle.bytes(ctx.snapshot.lang)))
     }
 
-    fn descriptor() -> super::PageDescriptor {
-        super::PageDescriptor::new(Self::view).with_repaints(super::Repaint::Overlay)
+    fn descriptor() -> PageDescriptor {
+        PageDescriptor::new(Self::view).with_repaints(Repaint::Overlay)
     }
 }

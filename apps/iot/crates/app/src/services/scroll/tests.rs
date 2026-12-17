@@ -1,5 +1,6 @@
 use super::*;
 use crate::services::LocalPage;
+use crate::services::testkit;
 use crate::shared::route::PageId;
 use crate::shared::snapshot::PageSnapshot;
 use crate::shared::ui::interaction::scroll::{BAR_FADE_MS, BAR_HOLD_MS};
@@ -7,16 +8,16 @@ use alloc::vec::Vec;
 use iot_core::ui::Layout;
 
 fn layout(page: &ScrollDemoPage) -> Layout {
-    crate::services::testkit::layout(page, PageId::Scroll)
+    testkit::layout(page, PageId::Scroll)
 }
 
 fn tap(page: &mut ScrollDemoPage, action: Action) {
-    crate::services::testkit::tap(page, PageId::Scroll, action.tag());
+    testkit::tap(page, PageId::Scroll, action.tag());
 }
 
 #[test]
 fn the_whole_page_fits_one_declaration() {
-    crate::services::testkit::assert_single_declaration::<ScrollDemoPage>(PageId::Scroll);
+    testkit::assert_single_declaration::<ScrollDemoPage>(PageId::Scroll);
 }
 
 #[test]

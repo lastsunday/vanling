@@ -5,13 +5,15 @@ use crate::shared::model::DeviceState;
 use crate::shared::route::PageId;
 use iot_core::drivers::input::{ButtonEvent, GestureEvent, InputEvent};
 
+use super::Service;
+
 #[cfg(feature = "localpage")]
 mod localpage;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HeadlessService;
 
-impl super::Service for HeadlessService {}
+impl Service for HeadlessService {}
 
 impl HeadlessService {
     /// The button's meaning when no page view owns it.

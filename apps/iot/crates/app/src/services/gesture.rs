@@ -8,7 +8,7 @@ use iot_core::ui::Hit;
 use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::ui::foundation::role;
 use crate::shared::ui::interaction::input::{id, tap};
-use crate::shared::ui::interaction::target::Target;
+use crate::shared::ui::interaction::target::{self, Target};
 use crate::shared::ui::widgets::keyboard;
 use crate::shared::ui::widgets::{
     calendar, candidates, carousel, chart, color_picker, context_menu, dialog, dots, field,
@@ -22,7 +22,7 @@ pub fn claim(op: &InputIntent, target: &Target) -> Option<GestureIntent> {
     if let Some(hit) = target.held() {
         return resolve(hit, &op.event);
     }
-    let (x, y) = crate::shared::ui::interaction::target::point(&op.event)?;
+    let (x, y) = target::point(&op.event)?;
     for hit in target.path(x, y) {
         if hit.tag == 0 {
             if hit.z_index > 0 {
@@ -94,14 +94,16 @@ fn resolve(hit: Hit, event: &InputEvent) -> Option<GestureIntent> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::surface::{finish, headless};
     use crate::shared::ui::foundation::role;
     use crate::shared::ui::interaction::target::Target;
-    use iot_core::ui::{Rect, Style, Ui};
+    use iot_core::drivers::input::SwipeDirection;
+    use iot_core::ui::{Layout, Rect, Style, Ui};
 
-    fn frame(style: Style) -> iot_core::ui::Layout {
-        let mut ui = crate::shared::surface::headless();
+    fn frame(style: Style) -> Layout {
+        let mut ui = headless();
         ui.node(style);
-        crate::shared::surface::finish(&mut ui);
+        finish(&mut ui);
         ui.geometry()
     }
 
@@ -196,7 +198,7 @@ mod tests {
 
     #[test]
     fn a_modal_layer_swallows_a_tap_it_does_not_answer() {
-        let mut ui = crate::shared::surface::headless();
+        let mut ui = headless();
         ui.node(Style::new().width(100).height(100).tag(7));
         ui.node(
             Style::new()
@@ -205,7 +207,7 @@ mod tests {
                 .tag(8)
                 .interact(role::TABLE, 0, 0),
         );
-        crate::shared::surface::finish(&mut ui);
+        finish(&mut ui);
         let layout = ui.geometry();
         let op = tap(2, 2);
         let target = Target::new(&layout);
@@ -229,7 +231,7 @@ mod tests {
             source: 0,
             event: InputEvent::Gesture(GestureEvent::Swipe {
                 id: 0,
-                direction: iot_core::drivers::input::SwipeDirection::Left,
+                direction: SwipeDirection::Left,
                 x: 10,
                 y: 10,
                 end_x: 80,

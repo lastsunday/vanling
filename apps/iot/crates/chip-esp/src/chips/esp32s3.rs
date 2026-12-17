@@ -4,10 +4,12 @@ use crate::heap::Window;
 use embassy_executor::{SendSpawner, Spawner};
 use esp_bootloader_esp_idf::esp_app_desc;
 use esp_hal::clock::CpuClock;
+use esp_hal::interrupt::Priority;
 use esp_hal::peripherals::{CPU_CTRL, FROM_CPU_INTR2, LPWR, PSRAM, Peripherals, SYSTEM};
 use esp_hal::psram::{Psram, PsramConfig};
 use esp_hal::rom::ets_update_cpu_frequency_rom;
 use esp_hal::system::Stack;
+use esp_hal::{Config, init};
 use iot_core::demand::{DemandKind, Speed, SpeedTable};
 
 /// Brings the chip up at `clock`. esp-hal's default is 80 MHz on a part rated for 240 and every cost
@@ -15,7 +17,7 @@ use iot_core::demand::{DemandKind, Speed, SpeedTable};
 /// they do not touch the PLL that USB Serial/JTAG depends on (`clock-probe` measured 240 MHz intact).
 pub fn chip_init_at(clock: CpuClock) -> Peripherals {
     esp_app_desc!();
-    let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(clock));
+    let peripherals = init(Config::default().with_cpu_clock(clock));
     init_psram();
     peripherals
 }
@@ -197,7 +199,7 @@ static FEED_EXECUTOR: esp_hal::__macro_implementation::static_cell::StaticCell<
 /// slaved to the transmit unit. INTR2, priority 2 — one above the thread; higher starves input.
 pub fn start_feed_executor(intr2: FROM_CPU_INTR2<'static>) -> SendSpawner {
     let executor = FEED_EXECUTOR.init(esp_rtos::embassy::InterruptExecutor::new(intr2));
-    executor.start(esp_hal::interrupt::Priority::Priority2)
+    executor.start(Priority::Priority2)
 }
 
 static SECOND_CORE_EXECUTOR: esp_hal::__macro_implementation::static_cell::StaticCell<

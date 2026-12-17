@@ -271,6 +271,8 @@ fn point(event: &InputEvent) -> Option<(u16, u16)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::surface::{finish, headless};
+    use iot_core::ui::Style;
 
     fn at(page: u8) -> Layout {
         let mut layout = Layout::EMPTY;
@@ -389,9 +391,9 @@ mod tests {
 
     /// A page-sized frame with one tagged control over its top-left corner.
     fn tagged() -> Layout {
-        let mut ui = crate::shared::surface::headless();
-        ui.node(iot_core::ui::Style::new().width(180).height(100).tag(7));
-        crate::shared::surface::finish(&mut ui);
+        let mut ui = headless();
+        ui.node(Style::new().width(180).height(100).tag(7));
+        finish(&mut ui);
         let mut layout = ui.geometry();
         layout.set_page(1);
         layout

@@ -6,6 +6,8 @@ use iot_core::drivers::surface::RgbLight;
 use iot_core::light::Rgb;
 use smart_leds::{RGB8, SmartLedsWrite};
 
+use crate::hardware::{SelfCheck, Status};
+
 /// RMT base clock the WS2812 timing table is calibrated against; the RMT peripheral on the
 /// board must be initialized at the same frequency.
 pub const RMT_FREQ_HZ: u32 = 80_000_000;
@@ -54,12 +56,12 @@ impl<const BUFFER_SIZE: usize> RgbLight for Ws2812RgbLed<'_, BUFFER_SIZE> {
     }
 }
 
-impl<const BUFFER_SIZE: usize> crate::hardware::SelfCheck for Ws2812RgbLed<'_, BUFFER_SIZE> {
+impl<const BUFFER_SIZE: usize> SelfCheck for Ws2812RgbLed<'_, BUFFER_SIZE> {
     fn name(&self) -> &'static str {
         "rgb-led"
     }
 
-    fn check(&mut self) -> crate::hardware::Status {
-        crate::hardware::Status::declared()
+    fn check(&mut self) -> Status {
+        Status::declared()
     }
 }

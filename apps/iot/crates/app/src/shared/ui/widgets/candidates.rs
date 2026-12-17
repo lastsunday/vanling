@@ -2,7 +2,7 @@
 //! owns the offset and the snap; this widget paints the window and turns a tap into its cell.
 
 use iot_core::drivers::input::GestureEvent;
-use iot_core::ui::panel::LINE;
+use iot_core::ui::panel::{LINE, TOUCH_MIN};
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::ime::{COMPOSE, Candidates, WINDOW};
@@ -17,7 +17,7 @@ use crate::shared::ui::widgets::keyboard;
 use super::paint;
 
 /// One candidate's touch target and the strip's height.
-pub const CELL: i16 = iot_core::ui::panel::TOUCH_MIN as i16;
+pub const CELL: i16 = TOUCH_MIN as i16;
 /// The composed letters' own cell, fixed while the candidates scroll under the finger.
 pub const COMPOSE_W: i16 = 52;
 /// The strip's content width when a page names none: the page column, less its gutter.

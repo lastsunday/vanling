@@ -1,5 +1,7 @@
-use esp_hal::gpio::{Input, InputConfig, Pull};
+use esp_hal::gpio::{Input, InputConfig, InputPin, Pull};
 use iot_core::drivers::input::Button;
+
+use crate::hardware::{SelfCheck, Status};
 
 /// Momentary push button, active-low with an internal pull-up.
 pub struct PullButton<'d> {
@@ -7,7 +9,7 @@ pub struct PullButton<'d> {
 }
 
 impl PullButton<'static> {
-    pub fn new(pin: impl esp_hal::gpio::InputPin + 'static) -> Self {
+    pub fn new(pin: impl InputPin + 'static) -> Self {
         let config = InputConfig::default().with_pull(Pull::Up);
         Self {
             input: Input::new(pin, config),
@@ -21,12 +23,12 @@ impl Button for PullButton<'_> {
     }
 }
 
-impl crate::hardware::SelfCheck for PullButton<'_> {
+impl SelfCheck for PullButton<'_> {
     fn name(&self) -> &'static str {
         "button"
     }
 
-    fn check(&mut self) -> crate::hardware::Status {
-        crate::hardware::Status::declared()
+    fn check(&mut self) -> Status {
+        Status::declared()
     }
 }

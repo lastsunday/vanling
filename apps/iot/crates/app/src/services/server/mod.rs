@@ -12,10 +12,12 @@ pub use self::page::ServerPage;
 use crate::shared::intent::{BusinessIntent, WebIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
 
+use super::Service;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ServerService;
 
-impl super::Service for ServerService {
+impl Service for ServerService {
     fn apply(
         &mut self,
         intent: &BusinessIntent,

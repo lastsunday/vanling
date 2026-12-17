@@ -9,7 +9,7 @@ use crate::shared::page;
 use crate::shared::snapshot::PageSnapshot;
 use crate::shared::snapshot::{FrameSnapshot, PageContext};
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
-use iot_core::ui::{Children, Stack, Style};
+use iot_core::ui::{Children, Layout, Stack, Style};
 
 use super::super::{LocalPage, PageDescriptor, Repaint};
 use super::{NetworkService, controller, shape, view};
@@ -43,7 +43,7 @@ impl LocalPage for NetworkService {
         &mut self,
         op: &InputIntent,
         state: &DeviceState,
-        _layout: &iot_core::ui::Layout,
+        _layout: &Layout,
     ) -> Option<BusinessIntent> {
         controller::bind(op, state, self.draft)
     }

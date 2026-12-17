@@ -6,7 +6,7 @@ mod tests;
 
 use iot_core::ui::{Children, Each, Row, Style, Text, Ui, Widget};
 
-use crate::shared::i18n::Msg;
+use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::{DeviceState, MonthDay, TimeOfDay};
 use crate::shared::page::{self, CONTENT_W, Caption, OVERLAY, Scaffold};
@@ -19,7 +19,7 @@ use crate::shared::ui::widgets::{
     Button, Picker, calendar, color_picker, rating, time_picker, wheel,
 };
 
-use super::{LocalPage, Service};
+use super::{LocalPage, ScrollPage, Service};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlannerBody {
@@ -54,7 +54,7 @@ impl Tag for Action {
     }
 }
 
-pub type PlannerPage = crate::services::ScrollPage<PlannerBody, 1>;
+pub type PlannerPage = ScrollPage<PlannerBody, 1>;
 
 impl Default for PlannerBody {
     fn default() -> Self {
@@ -233,7 +233,7 @@ impl LocalPage for PlannerBody {
 /// The picker dialog paints its own leaves; `Children` lets it ride in the page's value tree.
 struct DialogView {
     dialog: picker::PickerViewData,
-    lang: crate::shared::i18n::Lang,
+    lang: Lang,
 }
 
 impl Children for DialogView {

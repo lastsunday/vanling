@@ -4,10 +4,11 @@ use super::*;
 use crate::shared::intent::Layer;
 use crate::shared::intent::{BusinessIntent, LinkIntent, NavigationIntent, NetworkIntent};
 use crate::shared::model::NetworkView;
-use crate::state::{Backed, Boot, Command, NetworkCommand};
+use crate::state::{Backed, Boot, Command, Navigator, NetworkCommand, NetworkState};
 use iot_core::drivers::network::{
-    AccessPoint, ApList, Credentials, LinkPhase, LinkStatus, SavedNetworks,
+    AccessPoint, ApList, Credentials, JoinRequest, LinkPhase, LinkStatus, SavedNetworks,
 };
+use iot_core::ui::Layout;
 
 fn ap(name: &str) -> AccessPoint {
     AccessPoint {
@@ -33,8 +34,8 @@ fn marked(names: &[&str], saved: &[&str]) -> ApList {
 fn showing(names: &[&str]) -> DeviceState {
     let rows: Vec<AccessPoint> = names.iter().map(|name| ap(name)).collect();
     DeviceState {
-        nav: crate::state::Navigator::new(PageId::Network),
-        network: crate::state::NetworkState {
+        nav: Navigator::new(PageId::Network),
+        network: NetworkState {
             aps: Some(ApList::from_ranked(&rows)),
             ..Default::default()
         },
@@ -95,8 +96,8 @@ fn every_row_a_scan_can_carry_is_reachable_by_the_bench() {
         })
         .collect();
     let state = DeviceState {
-        nav: crate::state::Navigator::new(PageId::Network),
-        network: crate::state::NetworkState {
+        nav: Navigator::new(PageId::Network),
+        network: NetworkState {
             aps: Some(ApList::from_ranked(&rows)),
             ..Default::default()
         },
@@ -132,8 +133,8 @@ fn the_row_the_page_keeps_picked_is_the_band_its_own_tap_lands_on() {
         })
         .collect();
     let state = DeviceState {
-        nav: crate::state::Navigator::new(PageId::Network),
-        network: crate::state::NetworkState {
+        nav: Navigator::new(PageId::Network),
+        network: NetworkState {
             aps: Some(ApList::from_ranked(&rows)),
             ..Default::default()
         },
@@ -212,7 +213,7 @@ fn the_walk_asks_before_it_leaves_forgets_and_looks_around() {
         }
         let mut asked: Vec<Command> = Vec::new();
         while let Ok(intent) = bus.try_receive() {
-            if let Some(command) = manager.apply_intent(intent, &iot_core::ui::Layout::EMPTY) {
+            if let Some(command) = manager.apply_intent(intent, &Layout::EMPTY) {
                 asked.push(command);
             }
         }
@@ -229,7 +230,7 @@ fn the_walk_asks_before_it_leaves_forgets_and_looks_around() {
                     forgets += 1;
                     manager.apply_scan(marked(&["target"], &[]));
                 }
-                NetworkCommand::Join(iot_core::drivers::network::JoinRequest::Held(ssid)) => {
+                NetworkCommand::Join(JoinRequest::Held(ssid)) => {
                     joins += 1;
                     assert_eq!(
                         ssid,
@@ -380,7 +381,7 @@ fn an_open_network_is_refused_rather_than_typed_into() {
 #[test]
 fn no_run_is_built_before_the_list_is_there() {
     let mut state = DeviceState {
-        nav: crate::state::Navigator::new(PageId::Network),
+        nav: Navigator::new(PageId::Network),
         ..DeviceState::default()
     };
     let mut bench = PanelBench::new();

@@ -1,13 +1,20 @@
 use crate::hardware;
 use alloc::{boxed::Box, vec, vec::Vec};
-use esp_hal::peripherals::{Peripherals, WIFI};
+use esp_hal::Blocking;
+use esp_hal::peripherals::{Peripherals, TIMG0, WIFI};
 use esp_hal::rmt::{Rmt, RmtConfig, TxConfig};
 use esp_hal::time::Rate;
 use esp_hal::timer::timg::TimerGroup;
 use esp_hal_smartled::buffer_size;
 
-use crate::components::credentials::CredentialStore;
-use iot_core::drivers::board::{Board as BoardTrait, HasWifi};
+use crate::components::credentials::{self, CredentialStore};
+use crate::components::wifi;
+use iot_chip_esp::ungate_radio;
+use iot_core::drivers::audio::CaptureSink;
+use iot_core::drivers::board::{
+    Board as BoardTrait, HasAudio, HasCamera, HasInput, HasMotion, HasPlayback, HasSurface, HasWifi,
+};
+use iot_core::drivers::camera::FrameSource;
 use iot_core::drivers::input::PollEntry;
 use iot_core::drivers::motion::MotionCapabilities;
 use iot_core::drivers::network::SetupHost;
@@ -22,7 +29,7 @@ const LEDS: usize = 1;
 
 // The driver is borrowed for the channel's whole life, and the `Board` outlives `new`.
 static RMT_HANDLE: esp_hal::__macro_implementation::static_cell::StaticCell<
-    Rmt<'static, esp_hal::Blocking>,
+    Rmt<'static, Blocking>,
 > = esp_hal::__macro_implementation::static_cell::StaticCell::new();
 
 pub const SETUP_HOST: SetupHost = SetupHost::AccessPoint;
@@ -38,10 +45,7 @@ pub struct Board<'d> {
 }
 
 /// Completion of the chip-level wiring, handed to the application entry point.
-pub type Startup<'a> = (
-    Board<'a>,
-    TimerGroup<'static, esp_hal::peripherals::TIMG0<'static>>,
-);
+pub type Startup<'a> = (Board<'a>, TimerGroup<'static, TIMG0<'static>>);
 
 impl Board<'static> {
     /// Wire up the board from the chip's remaining `Peripherals`.
@@ -58,7 +62,7 @@ impl Board<'static> {
             ..
         } = peripherals;
 
-        let credentials = crate::components::credentials::load(FLASH).map(Box::new);
+        let credentials = credentials::load(FLASH).map(Box::new);
 
         let rmt = RMT_HANDLE.init(
             Rmt::new(
@@ -96,7 +100,7 @@ impl Board<'static> {
 
 impl BoardTrait for Board<'static> {}
 
-impl iot_core::drivers::board::HasSurface for Board<'static> {
+impl HasSurface for Board<'static> {
     fn take_surfaces(&mut self) -> Option<Vec<WiredSurface>> {
         self.light
             .take()
@@ -104,7 +108,7 @@ impl iot_core::drivers::board::HasSurface for Board<'static> {
     }
 }
 
-impl iot_core::drivers::board::HasInput for Board<'static> {
+impl HasInput for Board<'static> {
     fn take_input(&mut self) -> Option<Vec<PollEntry>> {
         self.button
             .take()
@@ -112,7 +116,7 @@ impl iot_core::drivers::board::HasInput for Board<'static> {
     }
 }
 
-impl iot_core::drivers::board::HasMotion for Board<'static> {
+impl HasMotion for Board<'static> {
     fn take_motion(&mut self) -> Option<PollEntry> {
         None
     }
@@ -122,16 +126,13 @@ impl iot_core::drivers::board::HasMotion for Board<'static> {
     }
 }
 
-impl iot_core::drivers::board::HasAudio for Board<'static> {
-    fn take_audio(
-        &mut self,
-        _sink: &'static dyn iot_core::drivers::audio::CaptureSink,
-    ) -> Option<PollEntry> {
+impl HasAudio for Board<'static> {
+    fn take_audio(&mut self, _sink: &'static dyn CaptureSink) -> Option<PollEntry> {
         None
     }
 }
 
-impl iot_core::drivers::board::HasPlayback for Board<'static> {
+impl HasPlayback for Board<'static> {
     type Speaker = UnwiredSpeaker;
 
     fn take_playback(&mut self) -> Option<Box<Self::Speaker>> {
@@ -139,17 +140,17 @@ impl iot_core::drivers::board::HasPlayback for Board<'static> {
     }
 }
 
-impl iot_core::drivers::board::HasCamera for Board<'static> {
-    fn take_camera(&mut self) -> Option<Box<dyn iot_core::drivers::camera::FrameSource + Send>> {
+impl HasCamera for Board<'static> {
+    fn take_camera(&mut self) -> Option<Box<dyn FrameSource + Send>> {
         None
     }
 }
 
 impl HasWifi for Board<'static> {
-    type Station = crate::components::wifi::EspStation;
+    type Station = wifi::EspStation;
 
     fn take_wifi(&mut self) -> Option<Box<Self::Station>> {
-        iot_chip_esp::ungate_radio();
-        self.radio.take().and_then(crate::components::wifi::start)
+        ungate_radio();
+        self.radio.take().and_then(wifi::start)
     }
 }

@@ -1,14 +1,19 @@
 use super::*;
 use crate::services::LocalPage;
+use crate::services::testkit;
+use crate::services::tests::render_snapshot;
 use crate::shared::intent::{BusinessIntent, ClipboardIntent};
 use crate::shared::route::PageId;
-use crate::shared::snapshot::ScrollFrame;
+use crate::shared::snapshot::{ScrollFrame, shift};
 use crate::shared::ui::foundation::selection::word_at;
+use crate::shared::ui::interaction::recognize::TouchGestures;
 use crate::shared::ui::interaction::scroll::{LINE_PX, STEP_LINES};
-use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
-use iot_core::ui::{Layout, MAX_NODES, Rect, TEXT_BYTES};
+use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection, TouchStatus};
+use iot_core::ui::font::Face;
+use iot_core::ui::typeset;
+use iot_core::ui::{Layout, MAX_NODES, Rect, ScrollInfo, TEXT_BYTES};
 
-fn sample(points: &[(iot_core::drivers::input::TouchStatus, u8, u16, u16)]) -> InputEvent {
+fn sample(points: &[(TouchStatus, u8, u16, u16)]) -> InputEvent {
     use iot_core::drivers::input::{MAX_TOUCH_POINTS, TouchEvent, TouchPoint, TouchStatus};
     let mut event = TouchEvent {
         points: [TouchPoint {
@@ -27,12 +32,7 @@ fn sample(points: &[(iot_core::drivers::input::TouchStatus, u8, u16, u16)]) -> I
 
 /// Feeds one raw sample and routes every folded gesture, including the ones the
 /// aggregator buffered behind the first.
-fn drive(
-    agg: &mut crate::shared::ui::interaction::recognize::TouchGestures,
-    page: &mut TextPage,
-    event: InputEvent,
-    now_ms: u64,
-) {
+fn drive(agg: &mut TouchGestures, page: &mut TextPage, event: InputEvent, now_ms: u64) {
     use iot_core::drivers::input::EventAggregator;
     let mut next = agg.feed(event, now_ms);
     while let Some(event) = next {
@@ -88,7 +88,7 @@ fn swipe(direction: SwipeDirection, x: u16, y: u16) -> GestureEvent {
     }
 }
 
-fn center(area: &iot_core::ui::ScrollInfo) -> (u16, u16) {
+fn center(area: &ScrollInfo) -> (u16, u16) {
     (
         u16::try_from(area.rect.x + area.rect.w / 2).expect("a panel x"),
         u16::try_from(area.rect.y + area.rect.h / 2).expect("a panel y"),
@@ -123,10 +123,10 @@ fn a_lone_feed_and_a_carriage_pair_both_break_at_the_same_width() {
     const RUN: &[u8] = b"one\r\ntwo\nthree";
     let page = TextPage::default();
     let width = usize::try_from(page.scroll.areas()[0].rect.w).expect("a panel width");
-    let paragraph = iot_core::ui::typeset::wrap(
+    let paragraph = typeset::wrap(
         RUN,
         width,
-        iot_core::ui::typeset::MAX_LINES,
+        typeset::MAX_LINES,
         FontMetrics::at(u16::from(WRAP_PX)),
     );
     let lines = &paragraph.lines[..paragraph.count];
@@ -147,7 +147,7 @@ fn a_lone_feed_and_a_carriage_pair_both_break_at_the_same_width() {
 
 #[test]
 fn the_wrap_paragraph_is_covered_by_the_bitmap_face() {
-    let face = iot_core::ui::font::Face::new();
+    let face = Face::new();
     let missing: alloc::string::String = core::str::from_utf8(WRAP_RUN)
         .expect("the sample is UTF-8")
         .chars()
@@ -1204,7 +1204,7 @@ fn the_copy_bar_acts_on_a_real_press_and_tap() {
     let area = page.scroll.areas()[0];
     let at = page.offset_at(0, area.rect.x + 2, area.rect.y + 2);
     page.session.select_word(WRAP_RUN, at);
-    let layout = crate::services::testkit::layout(&page, PageId::Text);
+    let layout = testkit::layout(&page, PageId::Text);
     let point = |action: SelectionAction| {
         let rect = layout.rect(action.tag()).expect("the bar is up");
         (
@@ -1249,7 +1249,7 @@ fn the_copy_bar_acts_on_a_real_press_and_tap() {
         None,
         "a read-only copy closes the bar"
     );
-    let layout = crate::services::testkit::layout(&page, PageId::Text);
+    let layout = testkit::layout(&page, PageId::Text);
     assert!(layout.rect(SelectionAction::Copy.tag()).is_none());
 }
 
@@ -1260,7 +1260,7 @@ fn a_press_between_the_bar_buttons_keeps_the_selection() {
     let area = page.scroll.areas()[0];
     let at = page.offset_at(0, area.rect.x + 2, area.rect.y + 2);
     assert!(page.session.select_word(WRAP_RUN, at));
-    let layout = crate::services::testkit::layout(&page, PageId::Text);
+    let layout = testkit::layout(&page, PageId::Text);
     let copy = layout
         .rect(SelectionAction::Copy.tag())
         .expect("the bar is up");
@@ -1333,7 +1333,7 @@ fn the_copy_bar_paints_its_own_paper_behind_the_buttons() {
     let area = page.scroll.areas()[0];
     let at = page.offset_at(0, area.rect.x + 2, area.rect.y + 2);
     assert!(page.session.select_word(WRAP_RUN, at));
-    let layout = crate::services::testkit::layout(&page, PageId::Text);
+    let layout = testkit::layout(&page, PageId::Text);
     let copy = layout
         .rect(SelectionAction::Copy.tag())
         .expect("the bar is up");
@@ -1348,7 +1348,7 @@ fn the_copy_bar_paints_its_own_paper_behind_the_buttons() {
     snapshot.page = PageId::Text;
     page.publish(&mut snapshot.pages);
     snapshot.pages.scroll = page.frame();
-    let frame = crate::services::tests::render_snapshot(&snapshot, false);
+    let frame = render_snapshot(&snapshot, false);
     let at = (y as usize * PANEL_COLUMNS + x as usize) * 2;
     assert_eq!(
         u16::from_be_bytes([frame[at], frame[at + 1]]),
@@ -1411,8 +1411,7 @@ fn the_bars_land_on_the_same_column() {
 
 #[test]
 fn a_pure_scroll_shifts_by_the_offset_delta() {
-    let shift =
-        crate::shared::snapshot::shift(&scroll_frame(10), &scroll_frame(16)).expect("a scroll");
+    let shift = shift(&scroll_frame(10), &scroll_frame(16)).expect("a scroll");
     assert_eq!(shift.shifts(), [6, 6]);
 }
 
@@ -1421,10 +1420,10 @@ fn a_change_beyond_the_offset_is_not_a_scroll() {
     let before = scroll_frame(10);
     let mut after = scroll_frame(16);
     after.pages.text.line_count = 3;
-    assert_eq!(crate::shared::snapshot::shift(&before, &after), None);
+    assert_eq!(shift(&before, &after), None);
     let mut after = scroll_frame(16);
     after.page = PageId::Network;
-    assert_eq!(crate::shared::snapshot::shift(&before, &after), None);
+    assert_eq!(shift(&before, &after), None);
 }
 
 #[test]
@@ -1432,8 +1431,7 @@ fn the_frame_that_ends_a_fling_moves_nothing() {
     let before = scroll_frame(10);
     let mut after = scroll_frame(10);
     after.pages.scroll.moving = false;
-    let shift =
-        crate::shared::snapshot::shift(&before, &after).expect("the frame that ends a fling");
+    let shift = shift(&before, &after).expect("the frame that ends a fling");
     assert_eq!(shift.shifts(), [0, 0]);
 }
 

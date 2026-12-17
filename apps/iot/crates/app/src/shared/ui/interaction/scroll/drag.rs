@@ -1,4 +1,5 @@
 use iot_core::drivers::input::SwipeDirection;
+use iot_core::ui::panel::GLYPH;
 
 use super::state::{FLING_MAX_PX_S, STEP_LINES};
 
@@ -15,7 +16,7 @@ pub const STILL_GAP_MS: u32 = 30;
 
 /// How far a contact may travel before the arena decides between a tap and a drag: one glyph
 /// cell less a pixel, so the decision follows the face rather than a copied number.
-pub const DRAG_SLOP: i16 = iot_core::ui::panel::GLYPH as i16 - 1;
+pub const DRAG_SLOP: i16 = GLYPH as i16 - 1;
 
 /// Where a contact landed before the arena knows whether it is a tap or a drag. A tagged
 /// control keeps its press here so the first drag sample can claim the region underneath and

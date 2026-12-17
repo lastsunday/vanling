@@ -159,9 +159,10 @@ impl<const N: usize> ContextMenu<'_, N> {
 mod tests {
     use super::*;
     use crate::shared::surface::{finish, headless};
+    use iot_core::ui::Layout;
     const PANEL: Rect = Rect::new(0, 0, 320, 228);
 
-    fn show() -> iot_core::ui::Layout {
+    fn show() -> Layout {
         let mut ui = headless();
         ui.open(Style::new().width(PANEL.w as i16).height(PANEL.h as i16));
         // A box with only absolute children measures zero and never places them.

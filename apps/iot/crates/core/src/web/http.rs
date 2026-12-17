@@ -381,7 +381,7 @@ impl<'a> Response<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::provision::PIECE_BYTES;
+    use crate::provision::{BASE_URL, PIECE_BYTES};
     use alloc::vec::Vec;
 
     fn composed(response: &Response<'_>) -> Vec<u8> {
@@ -481,7 +481,7 @@ mod tests {
 
     #[test]
     fn a_redirect_carries_the_location_and_a_body() {
-        let response = Response::redirect(crate::provision::BASE_URL);
+        let response = Response::redirect(BASE_URL);
         let written = composed(&response);
         let text = core::str::from_utf8(&written).expect("ascii");
         assert!(text.starts_with("HTTP/1.1 302 Found\r\n"), "{text}");
@@ -564,7 +564,7 @@ mod tests {
             Response::html("<html></html>"),
             Response::text(Status::Ok, "no"),
             Response::text(Status::BadRequest, "no"),
-            Response::redirect(crate::provision::BASE_URL),
+            Response::redirect(BASE_URL),
             Response::no_content(),
             Response::accepted(),
             Response::unavailable(),
@@ -623,7 +623,7 @@ mod tests {
     fn a_head_that_does_not_fit_is_refused_rather_than_truncated() {
         let mut out = [0u8; 8];
         assert_eq!(
-            Response::redirect(crate::provision::BASE_URL).write_head(&mut out, false),
+            Response::redirect(BASE_URL).write_head(&mut out, false),
             None
         );
     }

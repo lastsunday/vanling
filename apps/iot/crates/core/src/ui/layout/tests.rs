@@ -1,6 +1,6 @@
 use super::*;
 use crate::ui::font::Metrics;
-use crate::ui::{Screen, Ui};
+use crate::ui::{Rect, Screen, Ui};
 
 fn page(width: i16, height: i16) -> Ui<'static, 'static> {
     Ui::headless(width as usize, height as usize, Screen::default())
@@ -22,7 +22,7 @@ fn a_growing_child_takes_the_space_the_other_leaves() {
         right = ui.text(b"B", Style::new().grow(1));
     });
     finish(&mut ui, 100, 20);
-    assert_eq!(ui.rect(right), crate::ui::Rect::new(10, 0, 90, 12));
+    assert_eq!(ui.rect(right), Rect::new(10, 0, 90, 12));
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn an_absolute_child_is_placed_by_its_insets() {
         id = ui.node(Style::new().absolute().left(10).top(5).size(20, 10));
     });
     finish(&mut ui, 100, 100);
-    assert_eq!(ui.rect(id), crate::ui::Rect::new(10, 5, 20, 10));
+    assert_eq!(ui.rect(id), Rect::new(10, 5, 20, 10));
 }
 
 #[test]
@@ -194,7 +194,7 @@ fn an_absolute_child_of_a_row_or_a_scroll_is_placed_too() {
         });
     });
     finish(&mut ui, 100, 100);
-    assert_eq!(ui.rect(in_row), crate::ui::Rect::new(10, 5, 20, 10));
+    assert_eq!(ui.rect(in_row), Rect::new(10, 5, 20, 10));
     assert_eq!(
         ui.rect(in_scroll).y,
         30,
@@ -212,7 +212,7 @@ fn a_stretched_stack_reaches_its_parents_edge() {
         });
     });
     finish(&mut ui, 100, 40);
-    assert_eq!(ui.rect(id), crate::ui::Rect::new(80, 30, 20, 10));
+    assert_eq!(ui.rect(id), Rect::new(80, 30, 20, 10));
 }
 
 #[test]
@@ -225,8 +225,8 @@ fn an_inset_of_zero_means_the_edge_not_an_unset_side() {
         offset = ui.node(Style::new().absolute().left(5).top(5).size(10, 10));
     });
     finish(&mut ui, 100, 100);
-    assert_eq!(ui.rect(corner), crate::ui::Rect::new(0, 0, 10, 10));
-    assert_eq!(ui.rect(offset), crate::ui::Rect::new(5, 5, 10, 10));
+    assert_eq!(ui.rect(corner), Rect::new(0, 0, 10, 10));
+    assert_eq!(ui.rect(offset), Rect::new(5, 5, 10, 10));
 }
 
 #[test]
@@ -371,7 +371,7 @@ fn a_named_scroll_box_reports_where_it_sits_and_how_far_it_goes() {
     );
     finish(&mut ui, 100, 20);
     let info = ui.scroll_info(ScrollId::new(1)).expect("the area is named");
-    assert_eq!(info.rect, crate::ui::Rect::new(0, 0, 100, 20));
+    assert_eq!(info.rect, Rect::new(0, 0, 100, 20));
     assert_eq!(info.offset, 10);
     assert_eq!(info.viewport, 20);
     assert_eq!(info.content, 100);
@@ -406,7 +406,7 @@ fn a_named_scroll_box_in_a_stretched_row_takes_the_rows_height() {
     });
     finish(&mut ui, 100, 40);
     let info = ui.scroll_info(ScrollId::new(2)).expect("the area is named");
-    assert_eq!(info.rect, crate::ui::Rect::new(0, 0, 96, 40));
+    assert_eq!(info.rect, Rect::new(0, 0, 96, 40));
     assert_eq!(info.viewport, 40);
     assert_eq!(info.max(), 60);
 }
@@ -597,7 +597,7 @@ fn a_padded_column_centres_its_child_in_the_content_box() {
         id = ui.node(Style::new().size(10, 10));
     });
     finish(&mut ui, 100, 100);
-    assert_eq!(ui.rect(id), crate::ui::Rect::new(15, 15, 10, 10));
+    assert_eq!(ui.rect(id), Rect::new(15, 15, 10, 10));
 }
 
 #[test]

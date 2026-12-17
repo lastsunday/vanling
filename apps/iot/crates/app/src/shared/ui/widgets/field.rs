@@ -1,6 +1,7 @@
 //! A one-line value with a border, and the same box with a choice arrow.
 
 use iot_core::drivers::input::GestureEvent;
+use iot_core::ui::font::Face;
 use iot_core::ui::panel::{LINE, TOUCH_MIN};
 use iot_core::ui::{ColorId, Hit, NodeId, Style, Ui, Widget};
 
@@ -127,7 +128,7 @@ pub(crate) fn handles_of(
 /// The content x a byte offset sits at, for the handles that straddle a selection's ends.
 fn handle_x(value: &[u8], offset: usize) -> i16 {
     let offset = offset.min(value.len());
-    let face = iot_core::ui::font::Face::new();
+    let face = Face::new();
     let mut x = 0i16;
     for ch in core::str::from_utf8(&value[..offset]).unwrap_or("").chars() {
         x += face.advance(ch) as i16;

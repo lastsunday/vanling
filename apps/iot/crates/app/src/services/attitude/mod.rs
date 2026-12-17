@@ -5,6 +5,7 @@ mod tests;
 
 use iot_core::drivers::motion::{MotionCapabilities, MotionSample};
 use iot_core::horizon::{SCALE, horizon};
+use iot_core::ui::panel::LINE;
 use iot_core::ui::text::{Fmt, format_i32, format_tenths, format_u16};
 use iot_core::ui::{Canvas, Children, Column, Each, Either, Rect, Row, Stack, Style, Text};
 
@@ -14,8 +15,10 @@ use crate::shared::page::{self, Body, Title};
 use crate::shared::snapshot::{FrameSnapshot, PageContext};
 use crate::shared::ui::widgets::Paint;
 
+use super::{LocalPage, PageDescriptor, Repaint, Service};
+
 /// The dial's box in the page's bottom-right corner: eight line boxes square.
-const DIAL: i16 = 8 * iot_core::ui::panel::LINE as i16;
+const DIAL: i16 = 8 * LINE as i16;
 
 const _: () = assert!(DIAL == 96);
 const DIAL_TAG: u16 = 1;
@@ -24,9 +27,9 @@ const DIAL_TAG: u16 = 1;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AttitudePage;
 
-impl super::Service for AttitudePage {}
+impl Service for AttitudePage {}
 
-impl super::LocalPage for AttitudePage {
+impl LocalPage for AttitudePage {
     fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
@@ -85,8 +88,8 @@ impl super::LocalPage for AttitudePage {
             ),
         ))
     }
-    fn descriptor() -> super::PageDescriptor {
-        super::PageDescriptor::new(Self::view).with_repaints(super::Repaint::Always)
+    fn descriptor() -> PageDescriptor {
+        PageDescriptor::new(Self::view).with_repaints(Repaint::Always)
     }
 }
 

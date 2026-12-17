@@ -318,6 +318,7 @@ impl<const N: usize> ReorderableList<'_, N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::surface::{finish, headless};
 
     const BOX: Rect = Rect::new(10, 20, 300, height(5) as i32);
 
@@ -338,7 +339,7 @@ mod tests {
 
     #[test]
     fn the_handle_is_its_own_box_at_the_right_edge() {
-        let mut ui = crate::shared::surface::headless();
+        let mut ui = headless();
         ui.add(
             ReorderableList::new(
                 [Row {
@@ -348,7 +349,7 @@ mod tests {
             )
             .width(300),
         );
-        crate::shared::surface::finish(&mut ui);
+        finish(&mut ui);
         let layout = ui.geometry();
         let list = layout.rect(TAG).expect("a list");
         let handle = layout.rect(HANDLE_TAG).expect("a handle");

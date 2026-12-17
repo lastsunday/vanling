@@ -6,10 +6,12 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use iot_core::config::MotionConfig;
 use iot_core::demand::{Claim, DemandKey, EffectiveDemand, Mode, Priority};
+use iot_core::drivers::audio::CAPTURE_MS;
 use iot_core::drivers::input::{
     ButtonEvent, GestureEvent, InputEvent, InputSource, MAX_TOUCH_POINTS, PassThrough, TouchEvent,
     TouchPoint, TouchStatus,
 };
+use iot_core::drivers::motion::MOTION_SCAN_MS;
 
 /// The shared cell a double needs now that `InputSource` carries `Send`: an `Rc`/`RefCell`
 /// pair would make the stand-in ineligible for the same bundle as a real driver.
@@ -46,7 +48,7 @@ impl InputSource for Recording {
         "recording"
     }
 
-    fn poll(&mut self, _now_ms: u64) -> Option<iot_core::drivers::input::InputEvent> {
+    fn poll(&mut self, _now_ms: u64) -> Option<InputEvent> {
         self.polls += 1;
         None
     }
@@ -407,7 +409,7 @@ fn a_transition_waits_for_room_while_a_position_may_be_refused() {
             x: 0,
             y: 0,
             status: TouchStatus::Contact,
-        }; iot_core::drivers::input::MAX_TOUCH_POINTS],
+        }; MAX_TOUCH_POINTS],
         len: 1,
     };
     for event in [
@@ -428,9 +430,9 @@ fn a_transition_waits_for_room_while_a_position_may_be_refused() {
     }
 }
 
-const MOTION_CADENCE_MS: u64 = iot_core::drivers::motion::MOTION_SCAN_MS;
+const MOTION_CADENCE_MS: u64 = MOTION_SCAN_MS;
 
-const CAPTURE_CADENCE_MS: u64 = iot_core::drivers::audio::CAPTURE_MS;
+const CAPTURE_CADENCE_MS: u64 = CAPTURE_MS;
 
 /// A full ring delays the hand-over rather than refusing it: a panel question is asked once,
 /// and a refusal would leave it unanswered.

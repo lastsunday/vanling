@@ -1,8 +1,10 @@
 use super::*;
 use crate::services::LocalPage;
 use crate::services::Services;
-use crate::shared::intent::{ClipboardIntent, InputIntent, Key};
+use crate::services::testkit;
+use crate::shared::intent::{ClipboardIntent, InputIntent, Key, Layer};
 use crate::shared::route::PageId;
+use crate::shared::snapshot::{ScrollFrame, WidgetsSnapshot, shift};
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::foundation::theme;
 use crate::shared::ui::interaction::recognize::TouchGestures;
@@ -13,7 +15,8 @@ use iot_core::drivers::input::{
 };
 use iot_core::ui::Layout;
 use iot_core::ui::Rect;
-use iot_core::ui::panel::CONTENT_BOTTOM;
+use iot_core::ui::font::{Face, Metrics};
+use iot_core::ui::panel::{CONTENT_BOTTOM, LINE};
 
 fn op(event: GestureEvent) -> InputIntent {
     InputIntent {
@@ -33,7 +36,7 @@ fn tap(x: u16, y: u16) -> InputIntent {
 }
 
 fn layout(page: &WidgetsPage) -> Layout {
-    crate::services::testkit::layout(page, PageId::Widgets)
+    testkit::layout(page, PageId::Widgets)
 }
 
 fn send(page: &mut WidgetsPage, intent: InputIntent) -> Option<BusinessIntent> {
@@ -173,7 +176,7 @@ fn a_tap_right_after_a_slide_reaches_the_control_it_lands_on() {
 
 #[test]
 fn the_whole_page_fits_one_declaration() {
-    crate::services::testkit::assert_single_declaration::<WidgetsPage>(PageId::Widgets);
+    testkit::assert_single_declaration::<WidgetsPage>(PageId::Widgets);
 }
 
 #[test]
@@ -347,8 +350,7 @@ fn an_empty_field_hold_leaves_a_caret_and_offers_paste() {
 fn the_gallery_field_prints_what_was_typed() {
     let mut page = WidgetsPage::default();
     assert_eq!(field_text(&page.field.text(), Lang::En), b"VALUE");
-    page.field
-        .key(Key::Char(crate::shared::intent::Layer::Abc.face(1)), 0);
+    page.field.key(Key::Char(Layer::Abc.face(1)), 0);
     assert_eq!(field_text(&page.field.text(), Lang::En), b"a");
 }
 
@@ -611,7 +613,7 @@ fn a_scroll_frame_moves_only_the_page() {
     let before = FrameSnapshot {
         page: PageId::Widgets,
         pages: PageSnapshot {
-            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
+            scroll: ScrollFrame::of(&page.scroll),
             widgets: page.view,
             ..PageSnapshot::default()
         },
@@ -621,7 +623,7 @@ fn a_scroll_frame_moves_only_the_page() {
     let after = FrameSnapshot {
         page: PageId::Widgets,
         pages: PageSnapshot {
-            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
+            scroll: ScrollFrame::of(&page.scroll),
             widgets: page.view,
             ..PageSnapshot::default()
         },
@@ -629,7 +631,7 @@ fn a_scroll_frame_moves_only_the_page() {
     };
     let moved = after.pages.scroll.first().offset - before.pages.scroll.first().offset;
     assert!(moved > 0);
-    let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
+    let shift = shift(&before, &after).expect("a pure scroll");
     assert_eq!(shift.shifts()[0], moved);
 }
 
@@ -676,7 +678,7 @@ fn the_marquee_runs_until_a_tap_holds_it() {
 
 #[test]
 fn the_marquee_sample_is_wider_than_its_box_in_every_language() {
-    let metrics = iot_core::ui::font::Metrics::default();
+    let metrics = Metrics::default();
     let box_width = usize::try_from(CONTENT_W).expect("the gallery has a positive width");
     for &lang in Lang::ALL {
         let width = metrics.measure(Msg::MarqueeSample.bytes(lang));
@@ -796,7 +798,7 @@ fn the_candidate_strip_replaces_the_field_while_a_syllable_is_open() {
         text.edit(Key::Char(face), 0);
     }
     let mut snapshot = FrameSnapshot::default();
-    snapshot.pages.widgets = crate::shared::snapshot::WidgetsSnapshot {
+    snapshot.pages.widgets = WidgetsSnapshot {
         focus: true,
         text,
         ..Default::default()
@@ -820,7 +822,7 @@ fn a_selection_draws_the_bar_where_the_keyboard_was() {
     text.select_all();
     let mut snapshot = FrameSnapshot::default();
     snapshot.clipboard.set(b"ok");
-    snapshot.pages.widgets = crate::shared::snapshot::WidgetsSnapshot {
+    snapshot.pages.widgets = WidgetsSnapshot {
         focus: true,
         text,
         ..Default::default()
@@ -851,7 +853,7 @@ fn paste_drawn(field: &[u8], clip: &[u8], select: bool) -> bool {
     }
     let mut snapshot = FrameSnapshot::default();
     snapshot.clipboard.set(clip);
-    snapshot.pages.widgets = crate::shared::snapshot::WidgetsSnapshot {
+    snapshot.pages.widgets = WidgetsSnapshot {
         focus: true,
         text,
         ..Default::default()
@@ -898,7 +900,7 @@ fn a_focused_caret_is_drawn_where_the_cursor_sits() {
     let mut text = keyboard::Text::<FIELD_BYTES>::default();
     text.paste(b"ab");
     let mut snapshot = FrameSnapshot::default();
-    snapshot.pages.widgets = crate::shared::snapshot::WidgetsSnapshot {
+    snapshot.pages.widgets = WidgetsSnapshot {
         focus: true,
         text,
         ..Default::default()
@@ -910,11 +912,11 @@ fn a_focused_caret_is_drawn_where_the_cursor_sits() {
         .geometry()
         .rect(WidgetsAction::Field.tag())
         .expect("a field");
-    let face = iot_core::ui::font::Face::new();
+    let face = Face::new();
     let x = field.x + i32::from(theme::FIELD_PAD) + face.measure(b"ab") as i32;
     let caret = ui
         .rects()
-        .find(|rect| rect.w == 1 && rect.h == iot_core::ui::panel::LINE as i32 && rect.x == x)
+        .find(|rect| rect.w == 1 && rect.h == LINE as i32 && rect.x == x)
         .expect("a caret at the cursor");
     assert!(caret.y >= field.y && caret.y < field.bottom());
 }
@@ -928,7 +930,7 @@ fn a_tap_in_the_value_puts_the_caret_where_the_next_key_types() {
     let rect = layout(&page)
         .rect(WidgetsAction::Field.tag())
         .expect("a field");
-    let face = iot_core::ui::font::Face::new();
+    let face = Face::new();
     let x = u16::try_from(rect.x + i32::from(theme::FIELD_PAD) + face.measure(b"a") as i32)
         .expect("a panel x");
     let y = u16::try_from(rect.y + rect.h / 2).expect("a panel y");

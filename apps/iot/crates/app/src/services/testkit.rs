@@ -7,7 +7,7 @@ use crate::shared::route::PageId;
 use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::surface::{finish, headless};
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
-use iot_core::ui::{Layout, PX};
+use iot_core::ui::{Layout, MAX_NODES, PX};
 
 use super::{LocalPage, layout_of};
 
@@ -49,7 +49,7 @@ pub fn assert_single_declaration<P: LocalPage>(id: PageId) {
             &mut ui,
         );
         assert!(
-            ui.node_count() <= iot_core::ui::MAX_NODES,
+            ui.node_count() <= MAX_NODES,
             "{lang:?}: {} nodes",
             ui.node_count()
         );

@@ -25,6 +25,7 @@ use iot_core::demand::{DemandKey, Mode};
 use iot_core::drivers::camera::FrameSource;
 use iot_core::drivers::media;
 use iot_core::drivers::surface::{ScreenPainter, ScreenSurface};
+use iot_core::ui::Layout;
 
 /// One wired screen: the page renderer, with the camera attached when there is one.
 pub(crate) fn build(
@@ -240,7 +241,7 @@ impl Renderer for ScreenRenderer {
         &self.topics
     }
 
-    fn layout(&self) -> Option<iot_core::ui::Layout> {
+    fn layout(&self) -> Option<Layout> {
         self.painter.layout()
     }
 

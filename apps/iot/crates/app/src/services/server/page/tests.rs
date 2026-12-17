@@ -1,4 +1,5 @@
 use super::*;
+use crate::services::testkit;
 use crate::services::{LocalPage, Services};
 use crate::shared::intent::{InputIntent, WebIntent};
 use crate::shared::model::{DeviceState, ServerState};
@@ -8,6 +9,7 @@ use crate::shared::ui::interaction::target::Target;
 use crate::state::LightState;
 use crate::state::test_support::state_on;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
+use iot_core::drivers::network::Ipv4;
 use iot_core::web::DeviceKey;
 
 fn state(serving: bool) -> DeviceState {
@@ -28,7 +30,7 @@ fn press(page: &mut ServerPage, action: Action, state: &DeviceState) -> Option<B
 
 /// The path a real finger takes: the frame's hit answer, then the page.
 fn touch(page: &mut ServerPage, action: Action, state: &DeviceState) -> Option<BusinessIntent> {
-    let layout = crate::services::testkit::layout(page, PageId::Server);
+    let layout = testkit::layout(page, PageId::Server);
     let rect = layout.rect(action.tag()).expect("the control is drawn");
     let op = InputIntent {
         source: 0,
@@ -49,7 +51,7 @@ fn touch_services(
     action: Action,
     state: &DeviceState,
 ) -> Option<BusinessIntent> {
-    let layout = crate::services::testkit::layout(&ServerPage::default(), PageId::Server);
+    let layout = testkit::layout(&ServerPage::default(), PageId::Server);
     let rect = layout.rect(action.tag()).expect("the control is drawn");
     let op = InputIntent {
         source: 0,
@@ -66,7 +68,7 @@ fn touch_services(
 
 #[test]
 fn the_whole_page_fits_one_declaration() {
-    crate::services::testkit::assert_single_declaration::<ServerPage>(PageId::Server);
+    testkit::assert_single_declaration::<ServerPage>(PageId::Server);
 }
 
 #[test]
@@ -171,9 +173,7 @@ fn a_counter_address_or_switch_move_repaints_the_page() {
     assert!(server_moved(&base, &switched), "the switch shows");
 
     let mut addressed = base;
-    addressed.link.address = Some(iot_core::drivers::network::Ipv4::from_octets([
-        192, 168, 4, 1,
-    ]));
+    addressed.link.address = Some(Ipv4::from_octets([192, 168, 4, 1]));
     assert!(server_moved(&base, &addressed), "the address shows");
 
     let mut elsewhere = base;
@@ -190,12 +190,9 @@ fn a_counter_address_or_switch_move_repaints_the_page() {
 
 #[test]
 fn both_controls_are_reachable_targets() {
-    let layout = crate::services::testkit::layout(&ServerPage::default(), PageId::Server);
+    let layout = testkit::layout(&ServerPage::default(), PageId::Server);
     let key = layout.rect(Action::Key.tag()).expect("the key is a target");
-    assert!(
-        key.w >= 24 * iot_core::ui::panel::GLYPH as i32,
-        "the whole key fits the box"
-    );
+    assert!(key.w >= 24 * GLYPH as i32, "the whole key fits the box");
     assert!(
         layout.rect(Action::Serve.tag()).is_some(),
         "the switch is a target"

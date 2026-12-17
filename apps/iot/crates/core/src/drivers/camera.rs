@@ -2,6 +2,7 @@
 
 use alloc::boxed::Box;
 
+use crate::drivers::surface::ScreenPainter;
 use crate::light::Rgb;
 
 /// What one call to [`FrameSource::advance`] found.
@@ -95,7 +96,7 @@ pub trait CameraTarget {
         &mut self,
         now_ms: u64,
         period_ms: u32,
-        painter: &mut dyn crate::drivers::surface::ScreenPainter,
+        painter: &mut dyn ScreenPainter,
         snapshot: &dyn core::any::Any,
     ) -> bool;
 

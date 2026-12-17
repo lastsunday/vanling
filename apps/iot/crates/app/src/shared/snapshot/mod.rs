@@ -4,10 +4,12 @@
 use crate::shared::i18n::Lang;
 use crate::shared::model::DeviceState;
 use crate::shared::model::{
-    AudioPhase, Backed, Backlight, GlassBreath, Glow, Health, HttpState, PlaybackPhase, ServerState,
+    AudioPhase, Backed, Backlight, Clipboard, GlassBreath, Glow, Health, HttpState, PlaybackPhase,
+    ServerState,
 };
 use crate::shared::route::PageId;
 use iot_core::demand::EffectiveDemand;
+use iot_core::drivers::audio::AudioEnvelope;
 use iot_core::drivers::input::{FingerLast, MAX_TRACKED_POINTS};
 use iot_core::drivers::motion::{MotionCapabilities, MotionCounts, MotionSample};
 use iot_core::drivers::network::{ApList, LinkStatus};
@@ -18,7 +20,7 @@ use iot_core::ui::ThemeId;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AudioSnapshot {
     pub phase: AudioPhase,
-    pub envelope: iot_core::drivers::audio::AudioEnvelope,
+    pub envelope: AudioEnvelope,
     pub elapsed_ms: u32,
     pub restarts: u16,
     /// A-weighted, in LSB, slow-tracked.
@@ -144,7 +146,7 @@ pub struct FrameSnapshot {
     pub motion_caps: MotionCapabilities,
     pub audio: AudioSnapshot,
     pub playback: PlaybackSnapshot,
-    pub clipboard: crate::shared::model::Clipboard,
+    pub clipboard: Clipboard,
 }
 
 impl FrameSnapshot {

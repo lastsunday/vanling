@@ -8,7 +8,7 @@ use crate::shared::page::{self, Body, Title};
 use crate::shared::snapshot::{FrameSnapshot, PageContext};
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::text::format_u16;
-use iot_core::ui::{Children, Either, Row, Style, Text};
+use iot_core::ui::{Children, Either, Layout, Row, Style, Text};
 
 use super::super::{LocalPage, PageDescriptor, Repaint};
 use super::SpeakerService;
@@ -18,7 +18,7 @@ impl LocalPage for SpeakerService {
         &mut self,
         op: &InputIntent,
         state: &DeviceState,
-        _layout: &iot_core::ui::Layout,
+        _layout: &Layout,
     ) -> Option<BusinessIntent> {
         match op.event {
             InputEvent::Gesture(GestureEvent::Tap { .. }) => {

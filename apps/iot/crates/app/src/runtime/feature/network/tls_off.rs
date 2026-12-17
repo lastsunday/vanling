@@ -3,8 +3,8 @@
 
 use core::future::Future;
 
-use embassy_net::Stack;
 use embassy_net::tcp::TcpSocket;
+use embassy_net::{IpEndpoint, Stack};
 use iot_core::drivers::credentials::{CertNames, FlashRegion, Store};
 use iot_core::web::HTTP_PORT;
 use iot_core::web::cert::Ca;
@@ -77,7 +77,7 @@ impl<'s, 'b> Stream<'s, 'b> {
         self.0.abort();
     }
 
-    pub(super) fn remote(&self) -> Option<embassy_net::IpEndpoint> {
+    pub(super) fn remote(&self) -> Option<IpEndpoint> {
         self.0.remote_endpoint()
     }
 

@@ -1,4 +1,4 @@
-use esp_alloc::{HeapRegion, MemoryCapability};
+use esp_alloc::{HEAP, HeapRegion, MemoryCapability};
 
 const INTERNAL_BYTES: usize = 48 * 1024;
 
@@ -12,7 +12,7 @@ pub(crate) fn add_regions() -> (usize, Option<usize>) {
     // nothing else names, and `esp-alloc`'s heap is the one the driver's `malloc` resolves to. Its
     // contents are uninitialised on purpose, which is what the allocator is for.
     unsafe {
-        esp_alloc::HEAP.add_region(HeapRegion::new(
+        HEAP.add_region(HeapRegion::new(
             core::ptr::addr_of_mut!(INTERNAL_MEM) as *mut u8,
             INTERNAL_BYTES,
             MemoryCapability::Internal.into(),

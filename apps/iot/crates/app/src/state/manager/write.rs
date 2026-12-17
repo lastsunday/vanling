@@ -9,16 +9,13 @@ use iot_core::drivers::audio::AudioSample;
 use iot_core::drivers::input::InputEvent;
 use iot_core::drivers::input::clicks;
 use iot_core::drivers::network::{ApList, Ipv4};
+use iot_core::ui::Layout;
 
 impl DeviceManager {
     /// Route one intent all the way to the state it moves, and answer with what the model cannot do
     /// itself. The two halves touch different fields — the write lands in `touch`/`motion`, the
     /// binding reads page, lights and link — and their order is a reading order, not a dependency.
-    pub fn apply_intent(
-        &mut self,
-        intent: Intent,
-        layout: &iot_core::ui::Layout,
-    ) -> Option<Command> {
+    pub fn apply_intent(&mut self, intent: Intent, layout: &Layout) -> Option<Command> {
         let business = match intent {
             Intent::Input(op) => {
                 self.apply_input(op);

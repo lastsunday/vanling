@@ -5,6 +5,8 @@
 #![no_std]
 
 use esp_backtrace as _;
+use esp_hal::system::software_reset;
+use iot_core::demand::{ClockSink, Speed};
 
 mod boot;
 mod heap;
@@ -25,7 +27,7 @@ pub const CHIP_NAME: &str = "ESP32-C6";
 
 /// Restarts the part from a clean boot.
 pub fn reset() -> ! {
-    esp_hal::system::software_reset()
+    software_reset()
 }
 
 /// Restarts after a fault: the next boot counts this one as a crashed boot. Safe mode suppresses the
@@ -64,10 +66,10 @@ pub fn init_logging() {
 /// vocabulary logs the mismatch instead of silently running at another speed.
 pub struct Clock;
 
-impl iot_core::demand::ClockSink for Clock {
+impl ClockSink for Clock {
     type Table = Speeds;
 
-    fn set_speed(&mut self, speed: iot_core::demand::Speed) -> iot_core::demand::Speed {
+    fn set_speed(&mut self, speed: Speed) -> Speed {
         let reached = set_speed(speed);
         if reached != speed {
             log::warn!("[CLOCK] asked for {speed:?}, this part reached {reached:?}");
@@ -76,7 +78,7 @@ impl iot_core::demand::ClockSink for Clock {
         reached
     }
 
-    fn mhz(&self, speed: iot_core::demand::Speed) -> u16 {
+    fn mhz(&self, speed: Speed) -> u16 {
         clock_mhz(speed) as u16
     }
 }

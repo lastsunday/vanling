@@ -9,12 +9,15 @@ use core::cell::Cell;
 use crate::state::{Backed, Boot, DeviceManager, PageId};
 use embassy_executor::{SendSpawner, Spawner};
 use embassy_futures::join::join;
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::channel::Channel;
 use iot_core::config::Configurator;
 use iot_core::demand::ClockSink;
 use iot_core::drivers::board::{HasAudio, HasCamera, HasInput, HasMotion, HasPlayback};
 use iot_core::drivers::input::PollEntry;
 use iot_core::drivers::playback::Speaker;
 use iot_core::drivers::surface::WiredSurface;
+use iot_core::web::DeviceKey;
 
 mod assets;
 pub mod bench;
@@ -53,11 +56,7 @@ pub enum IoPlacement {
 }
 
 /// One slot: the driver half is sent exactly once, at boot.
-pub type IoQueue = embassy_sync::channel::Channel<
-    embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
-    Io,
-    1,
->;
+pub type IoQueue = Channel<CriticalSectionRawMutex, Io, 1>;
 
 /// The half that touches drivers and blocks, so it must not share the coordinator's executor.
 pub struct Io {
@@ -135,7 +134,7 @@ pub struct Wiring<C> {
     /// `None` when the part has no second core. Injected by the family entry point, like the
     /// clock.
     pub second_core_peak: fn() -> Option<(usize, usize)>,
-    pub key: Option<iot_core::web::DeviceKey>,
+    pub key: Option<DeviceKey>,
 }
 
 async fn io_loop(io: Io) {

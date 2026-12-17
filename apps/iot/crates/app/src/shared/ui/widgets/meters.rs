@@ -346,8 +346,8 @@ mod tests {
 
     #[test]
     fn a_compass_needle_follows_its_heading() {
-        assert_eq!(super::super::charts::point(10, 90), (0, -10));
-        assert_eq!(super::super::charts::point(10, 0), (10, 0));
+        assert_eq!(point(10, 90), (0, -10));
+        assert_eq!(point(10, 0), (10, 0));
     }
 
     #[test]

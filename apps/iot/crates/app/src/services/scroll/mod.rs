@@ -13,7 +13,7 @@ use crate::shared::snapshot::{PageContext, PageSnapshot, ScrollDemoSnapshot};
 use crate::shared::ui::foundation::tag::Tag;
 use crate::shared::ui::widgets::Segmented;
 
-use super::{LocalPage, Service};
+use super::{LocalPage, ScrollPage, Service};
 
 /// One control on the page; the discriminant is the tag the strip draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,7 +47,7 @@ pub struct ScrollDemoBody {
     mode: ScrollBarMode,
 }
 
-pub type ScrollDemoPage = crate::services::ScrollPage<ScrollDemoBody, 1>;
+pub type ScrollDemoPage = ScrollPage<ScrollDemoBody, 1>;
 
 impl Service for ScrollDemoBody {}
 

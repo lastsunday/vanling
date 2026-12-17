@@ -1,11 +1,12 @@
 //! The fixed words a page prints that no language translates.
 
+use iot_core::drivers::playback::Sound;
+
 /// What a page prints for a reading the hardware does not provide.
 pub const NOT_AVAILABLE: &[u8] = b"N/A";
 
 /// The label the Speaker page prints for a sound.
-pub const fn sound_label(sound: iot_core::drivers::playback::Sound) -> &'static [u8] {
-    use iot_core::drivers::playback::Sound;
+pub const fn sound_label(sound: Sound) -> &'static [u8] {
     match sound {
         Sound::Tap => b"TAP",
         Sound::Notice => b"NOTICE",

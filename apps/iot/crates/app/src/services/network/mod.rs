@@ -18,6 +18,8 @@ use crate::shared::intent::BusinessIntent;
 use crate::shared::model::NetworkView;
 use crate::shared::model::{Command, DeviceState, Effects};
 
+use super::Service;
+
 /// The page owns the one edit session the link never writes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NetworkService {
@@ -25,7 +27,7 @@ pub struct NetworkService {
     draft: NetworkView,
 }
 
-impl super::Service for NetworkService {
+impl Service for NetworkService {
     fn apply(
         &mut self,
         intent: &BusinessIntent,

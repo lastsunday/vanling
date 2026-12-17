@@ -1,4 +1,5 @@
 use iot_core::ui::Rect;
+use iot_core::ui::font::Face;
 
 use crate::shared::ui::foundation::selection::{Selection, Side, word_at};
 use crate::shared::ui::foundation::theme::FIELD_PAD;
@@ -173,7 +174,7 @@ impl<const N: usize> Text<N> {
         if x <= pen {
             return 0;
         }
-        let face = iot_core::ui::font::Face::new();
+        let face = Face::new();
         let mut at = 0usize;
         for ch in core::str::from_utf8(self.as_bytes()).unwrap_or("").chars() {
             let advance = face.advance(ch) as i32;
@@ -191,7 +192,7 @@ impl<const N: usize> Text<N> {
         let bytes = self.as_bytes();
         let offset = offset.min(bytes.len());
         let mut pen = rect.x + i32::from(FIELD_PAD);
-        let face = iot_core::ui::font::Face::new();
+        let face = Face::new();
         for ch in core::str::from_utf8(&bytes[..offset]).unwrap_or("").chars() {
             pen += face.advance(ch) as i32;
         }

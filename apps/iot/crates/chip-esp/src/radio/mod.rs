@@ -1,7 +1,7 @@
 //! The heap the Wi-Fi driver links against, where that memory comes from, and the register
 //! state the driver expects to find before it starts.
 
-use esp_alloc::MemoryCapability;
+use esp_alloc::{HEAP, MemoryCapability};
 
 #[cfg(feature = "esp32c6")]
 mod esp32c6;
@@ -33,7 +33,7 @@ pub fn init_radio_heap() {
 /// What the driver's heap has left, for the report that decides whether this build's memory
 /// budget was right.
 pub fn radio_heap_free() -> usize {
-    esp_alloc::HEAP.free_caps(MemoryCapability::Internal.into())
+    HEAP.free_caps(MemoryCapability::Internal.into())
 }
 
 /// What the driver's heap was given, so a free-bytes line can be read as a fraction.

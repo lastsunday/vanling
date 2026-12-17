@@ -1,12 +1,15 @@
 use super::*;
+use crate::shared::i18n::Lang;
 use crate::state::{AudioPhase, PlaybackPhase};
-use iot_core::drivers::audio::AudioEnvelope;
+use iot_core::demand::{Claim, Priority};
+use iot_core::drivers::audio::{AudioEnvelope, SAMPLES_PER_COLUMN};
 use iot_core::drivers::network::{AccessPoint, ApList, Ipv4, LinkPhase, Ssid};
 use iot_core::drivers::playback::Sound;
+use iot_core::ui::ThemeId;
 
 fn live_envelope() -> AudioEnvelope {
     let mut envelope = AudioEnvelope::default();
-    let mut samples = [0_i16; iot_core::drivers::audio::SAMPLES_PER_COLUMN as usize];
+    let mut samples = [0_i16; SAMPLES_PER_COLUMN as usize];
     samples[0] = 0x7F;
     envelope.push(&samples);
     envelope
@@ -22,7 +25,7 @@ fn audio_step() -> u64 {
 fn a_language_switch_repaints_a_page_that_only_prints_words() {
     let base = FrameSnapshot::default();
     let mut moved = base;
-    moved.lang = crate::shared::i18n::Lang::ZhHans;
+    moved.lang = Lang::ZhHans;
     assert!(repaint_due(PageId::Env, &base, &moved, 0, true));
     assert!(repaint_due(PageId::Speaker, &base, &moved, 0, true));
 }
@@ -31,7 +34,7 @@ fn a_language_switch_repaints_a_page_that_only_prints_words() {
 fn a_theme_switch_repaints_a_page_that_only_prints_words() {
     let base = FrameSnapshot::default();
     let mut moved = base;
-    moved.theme = iot_core::ui::ThemeId::Light;
+    moved.theme = ThemeId::Light;
     assert!(repaint_due(PageId::Env, &base, &moved, 0, true));
     assert!(repaint_wanted(PageId::Env, &base, &moved, true));
 }
@@ -227,7 +230,7 @@ fn an_unlit_screen_never_repaints_and_a_dim_one_only_on_a_change() {
     let mut unlit = base;
     unlit.demand.set(
         DemandKey::DISPLAY,
-        iot_core::demand::Claim::new(Mode::Off, 0, iot_core::demand::Priority::Primary),
+        Claim::new(Mode::Off, 0, Priority::Primary),
     );
     let mut wobble = unlit;
     wobble.audio.phase = AudioPhase::Recording;
@@ -240,7 +243,7 @@ fn an_unlit_screen_never_repaints_and_a_dim_one_only_on_a_change() {
     let mut dim = base;
     dim.demand.set(
         DemandKey::DISPLAY,
-        iot_core::demand::Claim::new(Mode::OnChange, 0, iot_core::demand::Priority::Primary),
+        Claim::new(Mode::OnChange, 0, Priority::Primary),
     );
     assert!(
         !repaint_due(PageId::Audio, &dim, &dim, 10 * REPAINT_FLOOR_MS, false),

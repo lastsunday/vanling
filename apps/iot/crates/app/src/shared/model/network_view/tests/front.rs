@@ -1,6 +1,7 @@
 //! Setup mode, the front switch, and the marks the panel draws from.
 
 use super::*;
+use iot_core::drivers::network::SetupPass;
 
 #[test]
 fn the_stores_marks_ride_the_snapshot_the_panel_draws_from() {
@@ -283,9 +284,7 @@ fn a_passphrase_switch_waits_for_the_access_point_to_report_it() {
             host: SetupHost::AccessPoint,
             cancellable: false,
         },
-        setup_password: Some(iot_core::drivers::network::SetupPass::from_array(
-            *b"k3mq9t7w2x",
-        )),
+        setup_password: Some(SetupPass::from_array(*b"k3mq9t7w2x")),
         ..LinkStatus::default()
     })));
     assert_eq!(

@@ -11,8 +11,8 @@ use core::future::Future;
 use core::time::Duration as CoreDuration;
 
 use embassy_futures::select::{Either, select};
-use embassy_net::Stack;
 use embassy_net::tcp::TcpSocket;
+use embassy_net::{IpEndpoint, Stack};
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::{Instant, Timer, with_timeout};
@@ -20,7 +20,7 @@ use iot_core::drivers::credentials::{CertNames, FlashRegion, Store};
 use iot_core::provision::{PIECE_BYTES, ParseError, Request, Response, Status};
 use iot_core::web::cert::Ca;
 use iot_core::web::session::Sessions;
-use iot_core::web::{HTTP_PORT, HTTPS_PORT};
+use iot_core::web::{HTTP_PORT, HTTPS_PORT, Method};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, UnixTime};
 use rustls::server::{ServerConfig, StoresServerSessions, UnbufferedServerConnection};
 use rustls::time_provider::TimeProvider;
@@ -307,7 +307,7 @@ impl<'s, 'b> Stream<'s, 'b> {
         }
     }
 
-    pub(super) fn remote(&self) -> Option<embassy_net::IpEndpoint> {
+    pub(super) fn remote(&self) -> Option<IpEndpoint> {
         match self {
             Self::Plain(socket) => socket.remote_endpoint(),
             Self::Tls(stream) => stream.remote_endpoint(),
@@ -384,7 +384,7 @@ enum PlainAnswer {
 }
 
 fn plain_answer(request: &Request<'_>, watch: &LinkWatch) -> PlainAnswer {
-    if request.method == iot_core::web::Method::Get
+    if request.method == Method::Get
         && request.path == "/ca.der"
         && let Some(anchor) = watch.anchor()
     {
@@ -787,7 +787,7 @@ impl<'s, 'b> TlsStream<'s, 'b> {
         self.socket.abort();
     }
 
-    pub(super) fn remote_endpoint(&self) -> Option<embassy_net::IpEndpoint> {
+    pub(super) fn remote_endpoint(&self) -> Option<IpEndpoint> {
         self.socket.remote_endpoint()
     }
 }

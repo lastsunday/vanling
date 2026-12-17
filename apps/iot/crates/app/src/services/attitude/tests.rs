@@ -3,7 +3,7 @@ use super::*;
 use crate::shared::route::PageId;
 use alloc::vec::Vec;
 use iot_core::ui::panel::{CONTENT_BOTTOM, MARGIN as EDGE, PANEL_COLUMNS};
-use iot_core::ui::{BoxConstraints, PX, Rect, Screen, Ui};
+use iot_core::ui::{BoxConstraints, MAX_NODES, PX, Rect, Screen, Ui};
 
 fn sample(tilt_deg_x10: i16) -> MotionSample {
     let mg = i32::from(tilt_deg_x10);
@@ -45,7 +45,7 @@ fn the_numbers_do_not_move_the_layout() {
     let quiet = page(sample(0));
     let busy = page(sample(-1799));
     assert!(
-        quiet.node_count() <= iot_core::ui::MAX_NODES,
+        quiet.node_count() <= MAX_NODES,
         "the page outgrew one declaration"
     );
     assert_eq!(

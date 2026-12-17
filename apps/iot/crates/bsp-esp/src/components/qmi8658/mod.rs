@@ -4,6 +4,8 @@ use iot_core::drivers::motion::{MotionSample, MotionScale};
 
 use registers::{SCALE, config_for};
 
+use crate::hardware::{Address, SelfCheck, Status};
+
 mod init;
 mod registers;
 mod sampling;
@@ -95,17 +97,16 @@ impl<D: I2c> Qmi8658<D> {
     }
 }
 
-impl<D: I2c> crate::hardware::SelfCheck for Qmi8658<D> {
+impl<D: I2c> SelfCheck for Qmi8658<D> {
     fn name(&self) -> &'static str {
         "motion"
     }
 
-    fn id(&self) -> Option<crate::hardware::Address> {
-        Some(crate::hardware::Address::new(self.addr))
+    fn id(&self) -> Option<Address> {
+        Some(Address::new(self.addr))
     }
 
-    fn check(&mut self) -> crate::hardware::Status {
-        use crate::hardware::Status;
+    fn check(&mut self) -> Status {
         match self.validate_id() {
             Err(Qmi8658Error::Bus(_)) => Status::silent(),
             Err(Qmi8658Error::Identity(_)) => Status::refused("not a QMI8658"),

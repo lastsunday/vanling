@@ -19,7 +19,7 @@ use crate::shared::ui::widgets::{
     carousel,
 };
 
-use super::{LocalPage, Service};
+use super::{LocalPage, ScrollPage, Service};
 
 const PAGER_COUNT: u8 = 3;
 /// A card tall enough for a title, a mark and a detail line, with air around it.
@@ -94,7 +94,7 @@ pub struct AdvancedBody {
     view: AdvancedSnapshot,
 }
 
-pub type AdvancedPage = crate::services::ScrollPage<AdvancedBody, 1>;
+pub type AdvancedPage = ScrollPage<AdvancedBody, 1>;
 
 impl Default for AdvancedBody {
     fn default() -> Self {

@@ -16,6 +16,9 @@ use iot_core::drivers::playback::{
 };
 
 use crate::components::es8311::StartableCodec;
+use crate::hardware::{Address, Named, SelfCheck, Status};
+#[cfg(test)]
+use crate::virtual_components::reference::share;
 use crate::virtual_components::reference::{Writer, samples_for};
 
 // Distance from a sample's place on the ring to the wire — 120 ms on this board — hence the
@@ -284,21 +287,21 @@ where
     }
 }
 
-impl<C: crate::hardware::SelfCheck> crate::hardware::SelfCheck for Es8311Tx<C> {
+impl<C: SelfCheck> SelfCheck for Es8311Tx<C> {
     fn name(&self) -> &'static str {
         self.codec.name()
     }
 
-    fn id(&self) -> Option<crate::hardware::Address> {
+    fn id(&self) -> Option<Address> {
         self.codec.id()
     }
 
-    fn check(&mut self) -> crate::hardware::Status {
+    fn check(&mut self) -> Status {
         self.codec.check()
     }
 }
 
-impl<C: crate::hardware::Named> crate::hardware::Named for Es8311Tx<C> {
+impl<C: Named> Named for Es8311Tx<C> {
     const NAME: &'static str = C::NAME;
 }
 
@@ -367,7 +370,7 @@ impl<C: StartableCodec + Send + 'static> Speaker for BoardSpeaker<C> {
     }
 }
 
-impl<C: crate::hardware::SelfCheck> crate::hardware::SelfCheck for BoardSpeaker<C> {
+impl<C: SelfCheck> SelfCheck for BoardSpeaker<C> {
     fn name(&self) -> &'static str {
         match self {
             Self::Codec(speaker) => speaker.name(),
@@ -375,22 +378,22 @@ impl<C: crate::hardware::SelfCheck> crate::hardware::SelfCheck for BoardSpeaker<
         }
     }
 
-    fn id(&self) -> Option<crate::hardware::Address> {
+    fn id(&self) -> Option<Address> {
         match self {
             Self::Codec(speaker) => speaker.id(),
             Self::Silent(_) => None,
         }
     }
 
-    fn check(&mut self) -> crate::hardware::Status {
+    fn check(&mut self) -> Status {
         match self {
             Self::Codec(speaker) => speaker.check(),
-            Self::Silent(speaker) => crate::hardware::Status::refused(speaker.reason),
+            Self::Silent(speaker) => Status::refused(speaker.reason),
         }
     }
 }
 
-impl<C: crate::hardware::Named> crate::hardware::Named for BoardSpeaker<C> {
+impl<C: Named> Named for BoardSpeaker<C> {
     const NAME: &'static str = C::NAME;
 }
 
@@ -406,9 +409,7 @@ impl<C> Es8311Tx<C> {
             watchdog: PlayStreamWatchdog::new(RING_BYTES),
             restarts: 0,
             pending: None,
-            reference: Writer::new(crate::virtual_components::reference::share::<
-                REFERENCE_SAMPLES,
-            >()),
+            reference: Writer::new(share::<REFERENCE_SAMPLES>()),
             rendered: [0; PUSH_FRAMES],
             pushed_frames: 0,
             played_frames: 0,

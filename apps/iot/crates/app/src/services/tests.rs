@@ -4,22 +4,26 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::services::{LocalPage, Services, descriptor, paint};
+use crate::services::{LocalPage, Services, descriptor, layout_of, paint};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{
     BusinessIntent, InputIntent, LightAction, MenuIntent, NavigationIntent, SettingsIntent,
 };
-use crate::shared::model::{DeviceState, HttpState};
+use crate::shared::model::{DeviceState, HttpState, ServerState};
+use crate::shared::page::AREA;
 use crate::shared::route::PageId;
 use crate::shared::snapshot::FrameSnapshot;
-use crate::shared::surface::Panel;
+use crate::shared::surface::{Panel, finish, headless};
+use crate::shared::ui::foundation::theme::Theme;
 use crate::state::test_support::{BREATH, cycled, op, state_on, translate};
 use iot_core::drivers::board::Backed;
 use iot_core::drivers::input::{ButtonEvent, GestureEvent, InputEvent, SwipeDirection};
 use iot_core::drivers::motion::{MotionCapabilities, MotionSample};
 use iot_core::light::{Rgb, rgb565};
+use iot_core::ui::font::Face;
 use iot_core::ui::panel::{PANEL_COLUMNS, PANEL_ROWS};
-use iot_core::ui::{Canvas, FramePrint, Screen, Source, ThemeId};
+use iot_core::ui::{Canvas, FramePrint, Layout, Screen, Source, ThemeId};
+use iot_core::web::DeviceKey;
 
 const WIDTH: usize = PANEL_COLUMNS;
 const HEIGHT: usize = PANEL_ROWS;
@@ -55,11 +59,9 @@ pub(crate) fn render_snapshot(snapshot: &FrameSnapshot, debug: bool) -> Vec<u8> 
     let page = snapshot.page;
     let mut frame = vec![0u8; WIDTH * HEIGHT * 2];
     // The device fills the ground before painting; a light page is paper, not a black frame.
-    let ground = descriptor(page).ground().unwrap_or_else(|| {
-        crate::shared::ui::foundation::theme::Theme::of(snapshot.theme)
-            .ground
-            .rgb888()
-    });
+    let ground = descriptor(page)
+        .ground()
+        .unwrap_or_else(|| Theme::of(snapshot.theme).ground.rgb888());
     let packed = rgb565(ground).to_be_bytes();
     for pixel in frame.chunks_exact_mut(2) {
         pixel.copy_from_slice(&packed);
@@ -86,11 +88,9 @@ pub(crate) fn render_snapshot(snapshot: &FrameSnapshot, debug: bool) -> Vec<u8> 
 /// does it: the diff's damage names the pixels, the canvas clears and redraws them.
 fn diff_snapshot(before: &FrameSnapshot, after: &FrameSnapshot) -> Vec<u8> {
     let mut frame = vec![0u8; WIDTH * HEIGHT * 2];
-    let ground = descriptor(after.page).ground().unwrap_or_else(|| {
-        crate::shared::ui::foundation::theme::Theme::of(after.theme)
-            .ground
-            .rgb888()
-    });
+    let ground = descriptor(after.page)
+        .ground()
+        .unwrap_or_else(|| Theme::of(after.theme).ground.rgb888());
     let packed = rgb565(ground).to_be_bytes();
     for pixel in frame.chunks_exact_mut(2) {
         pixel.copy_from_slice(&packed);
@@ -188,8 +188,8 @@ const GOLDEN: [(&str, bool, u32); 46] = [
 #[test]
 fn the_server_page_paints_the_key_it_is_given_and_the_switch_it_offers() {
     let mut base = page_snapshot(PageId::Server);
-    base.server = crate::shared::model::ServerState {
-        key: Some(iot_core::web::DeviceKey::literal(b"ABCD2345")),
+    base.server = ServerState {
+        key: Some(DeviceKey::literal(b"ABCD2345")),
         serving: true,
         served: 7,
         heap_free: 51_200,
@@ -340,7 +340,7 @@ fn a_language_switch_reaches_the_pixels() {
 #[test]
 fn every_page_reports_all_its_tags() {
     for id in PageId::ALL {
-        let mut ui = crate::shared::surface::headless();
+        let mut ui = headless();
         descriptor(id).view()(
             &FrameSnapshot {
                 page: id,
@@ -348,7 +348,7 @@ fn every_page_reports_all_its_tags() {
             },
             &mut ui,
         );
-        crate::shared::surface::finish(&mut ui);
+        finish(&mut ui);
         let declared = ui.tags().count();
         let mut layout = ui.geometry();
         layout.set_page(id.code());
@@ -361,7 +361,7 @@ fn every_page_reports_all_its_tags() {
 #[test]
 fn a_page_never_draws_one_tag_twice() {
     for id in PageId::ALL {
-        let mut ui = crate::shared::surface::headless();
+        let mut ui = headless();
         descriptor(id).view()(
             &FrameSnapshot {
                 page: id,
@@ -369,7 +369,7 @@ fn a_page_never_draws_one_tag_twice() {
             },
             &mut ui,
         );
-        crate::shared::surface::finish(&mut ui);
+        finish(&mut ui);
         let mut seen = Vec::new();
         for (tag, _) in ui.geometry().tags() {
             assert!(!seen.contains(&tag), "{id:?} draws tag {tag} twice");
@@ -404,7 +404,7 @@ fn a_menu_choice_opens_its_page_without_geometry() {
 
 #[test]
 fn every_word_the_panel_prints_has_a_bitmap_glyph() {
-    let face = iot_core::ui::font::Face::new();
+    let face = Face::new();
     for msg in Msg::ALL {
         for lang in Lang::ALL {
             let run = msg.bytes(*lang);
@@ -443,7 +443,7 @@ fn a_text_scroll_moves_one_region_and_its_thumb() {
                 }),
             },
             &DeviceState::default(),
-            &iot_core::ui::Layout::default(),
+            &Layout::default(),
         );
     };
     swipe(&mut services);
@@ -732,7 +732,7 @@ fn the_framework_supplies_the_pressed_control() {
     use crate::services::widgets::WidgetsPage;
     use crate::state::LightState;
 
-    let layout = crate::services::layout_of(&WidgetsPage::default(), PageId::Widgets);
+    let layout = layout_of(&WidgetsPage::default(), PageId::Widgets);
     let state = state_on(PageId::Widgets, LightState::Off);
     let (tag, rect) = layout
         .tags()
@@ -785,8 +785,8 @@ fn a_page_turn_drops_the_finger_that_was_still_down() {
     use crate::services::widgets::WidgetsPage;
     use crate::state::LightState;
 
-    let widgets = crate::services::layout_of(&WidgetsPage::default(), PageId::Widgets);
-    let planner = crate::services::layout_of(&PlannerPage::default(), PageId::Planner);
+    let widgets = layout_of(&WidgetsPage::default(), PageId::Widgets);
+    let planner = layout_of(&PlannerPage::default(), PageId::Planner);
     let on_widgets = state_on(PageId::Widgets, LightState::Off);
     let on_planner = state_on(PageId::Planner, LightState::Off);
 
@@ -861,11 +861,11 @@ fn a_lift_is_read_against_the_frame_the_finger_landed_on() {
 
     let state = state_on(PageId::Planner, LightState::Off);
     let mut page = PlannerPage::default();
-    let down = crate::services::layout_of(&page, PageId::Planner);
+    let down = layout_of(&page, PageId::Planner);
     page.scroll.park(300);
-    let lifted = crate::services::layout_of(&page, PageId::Planner);
+    let lifted = layout_of(&page, PageId::Planner);
 
-    let tap_at = |layout: &iot_core::ui::Layout, x: u16, y: u16| {
+    let tap_at = |layout: &Layout, x: u16, y: u16| {
         let mut services = Services::default();
         services.on_input(
             &InputIntent {
@@ -932,14 +932,14 @@ fn a_tap_that_stops_a_glide_taps_what_it_landed_on() {
 
     let state = state_on(PageId::Planner, LightState::Off);
     let page = PlannerPage::default();
-    let layout = crate::services::layout_of(&page, PageId::Planner);
+    let layout = layout_of(&page, PageId::Planner);
     let area = layout
-        .scroll(crate::shared::page::AREA)
+        .scroll(AREA)
         .expect("the planner declares a scroll box");
     let x = u16::try_from(area.rect.x + area.rect.w / 2).unwrap();
     let y = u16::try_from(area.rect.y + area.rect.h - 10).unwrap();
 
-    let tap_at = |layout: &iot_core::ui::Layout, x: u16, y: u16| {
+    let tap_at = |layout: &Layout, x: u16, y: u16| {
         let mut services = Services::default();
         services.on_input(
             &InputIntent {

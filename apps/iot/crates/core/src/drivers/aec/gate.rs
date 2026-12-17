@@ -103,7 +103,7 @@ const _: () = assert!(MAX_STEP_Q30 < (1 << COEFFICIENT_SHIFT));
 #[cfg(test)]
 mod tests {
     use super::super::nlms::AdaptiveFilter;
-    use super::super::signal::Noise;
+    use super::super::signal::{Noise, echo, reference};
     use super::*;
 
     const LOUD: i32 = 8_000;
@@ -279,8 +279,8 @@ mod tests {
         const SAMPLES: usize = 48_000;
         const NEAR_FROM: usize = 16_000;
 
-        let played = super::super::signal::reference(SAMPLES, LOUD, 0x5150_1001);
-        let heard = super::super::signal::echo(&played, DELAY, 500_000);
+        let played = reference(SAMPLES, LOUD, 0x5150_1001);
+        let heard = echo(&played, DELAY, 500_000);
         let mut near = Noise::new(0x4ea2_5001);
 
         let mut filter = AdaptiveFilter::<L>::new();

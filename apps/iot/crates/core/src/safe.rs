@@ -100,6 +100,7 @@ impl Write for Buffer<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::drivers::network::NetworkError;
     use alloc::string::String;
 
     fn facts() -> Facts {
@@ -142,7 +143,7 @@ mod tests {
     #[test]
     fn an_unconnected_access_point_says_so() {
         let facts = Facts {
-            phase: LinkPhase::Failed(crate::drivers::network::NetworkError::NotFound),
+            phase: LinkPhase::Failed(NetworkError::NotFound),
             address: None,
             station: false,
             ..facts()

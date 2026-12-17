@@ -1,8 +1,10 @@
 use super::super::test_support::*;
 use super::*;
 use crate::render::LightAppearance;
+use crate::state::Breath;
 use iot_core::demand::Mode;
-use iot_core::light::Rgb;
+use iot_core::drivers::input::{MAX_TOUCH_POINTS, TouchEvent, TouchPoint, TouchStatus};
+use iot_core::light::{Effect, Rgb};
 
 #[test]
 fn first_diff_reports_boot_then_silence() {
@@ -91,13 +93,13 @@ fn a_state_change_no_renderer_can_see_stays_silent() {
     let boot = state(LightState::boot());
     collect(&mut ctl, &boot);
     let mut moved = boot.clone();
-    moved.touch.last = Some(iot_core::drivers::input::TouchEvent {
-        points: [iot_core::drivers::input::TouchPoint {
+    moved.touch.last = Some(TouchEvent {
+        points: [TouchPoint {
             id: 0,
             x: 7,
             y: 8,
-            status: iot_core::drivers::input::TouchStatus::Down,
-        }; iot_core::drivers::input::MAX_TOUCH_POINTS],
+            status: TouchStatus::Down,
+        }; MAX_TOUCH_POINTS],
         len: 1,
     });
     assert!(collect(&mut ctl, &moved).is_empty());
@@ -143,8 +145,8 @@ fn light_changes_emit_new_appearances() {
             },
         ]
     );
-    let second = state(LightState::Breath(crate::state::Breath {
-        effect: iot_core::light::Effect::Breath,
+    let second = state(LightState::Breath(Breath {
+        effect: Effect::Breath,
         period_ms: 1_000,
         hue_period_ms: 3_000,
         hue_span: 80,

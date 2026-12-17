@@ -4,10 +4,12 @@
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::{Command, DeviceState, Effects};
 
+use super::Service;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LightService;
 
-impl super::Service for LightService {
+impl Service for LightService {
     fn apply(
         &mut self,
         intent: &BusinessIntent,

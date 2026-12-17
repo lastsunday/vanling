@@ -282,6 +282,7 @@ impl Iterator for Chars<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::typeset;
 
     #[test]
     fn the_table_is_the_one_this_reader_understands() {
@@ -344,7 +345,7 @@ mod tests {
     #[test]
     fn the_grid_face_keeps_its_cell() {
         assert_eq!(Metrics::at(12).height(), 12);
-        assert_eq!(crate::ui::typeset::line_height(Metrics::at(12)), 12);
+        assert_eq!(typeset::line_height(Metrics::at(12)), 12);
     }
 
     #[test]

@@ -1,15 +1,16 @@
 use super::*;
 use crate::services::LocalPage;
+use crate::services::testkit;
 use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::route::PageId;
-use crate::shared::snapshot::FrameSnapshot;
+use crate::shared::snapshot::{FrameSnapshot, ScrollFrame, shift};
 use crate::shared::ui::widgets::{dots, pager};
 use alloc::vec::Vec;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::Layout;
 
 fn layout(page: &AdvancedPage) -> Layout {
-    crate::services::testkit::layout(page, PageId::Advanced)
+    testkit::layout(page, PageId::Advanced)
 }
 
 fn tap(page: &mut AdvancedPage, action: Action) {
@@ -17,16 +18,16 @@ fn tap(page: &mut AdvancedPage, action: Action) {
 }
 
 fn tap_tag(page: &mut AdvancedPage, tag: u16) {
-    crate::services::testkit::tap(page, PageId::Advanced, tag);
+    testkit::tap(page, PageId::Advanced, tag);
 }
 
 fn tap_value(page: &mut AdvancedPage, tag: u16, value: u16) {
-    crate::services::testkit::tap_value(page, PageId::Advanced, tag, value);
+    testkit::tap_value(page, PageId::Advanced, tag, value);
 }
 
 #[test]
 fn the_whole_page_fits_one_declaration() {
-    crate::services::testkit::assert_single_declaration::<AdvancedPage>(PageId::Advanced);
+    testkit::assert_single_declaration::<AdvancedPage>(PageId::Advanced);
 }
 
 #[test]
@@ -395,7 +396,7 @@ fn a_scroll_frame_moves_only_the_page() {
     let before = FrameSnapshot {
         page: PageId::Advanced,
         pages: PageSnapshot {
-            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
+            scroll: ScrollFrame::of(&page.scroll),
             advanced: page.snapshot(),
             ..PageSnapshot::default()
         },
@@ -405,7 +406,7 @@ fn a_scroll_frame_moves_only_the_page() {
     let after = FrameSnapshot {
         page: PageId::Advanced,
         pages: PageSnapshot {
-            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
+            scroll: ScrollFrame::of(&page.scroll),
             advanced: page.snapshot(),
             ..PageSnapshot::default()
         },
@@ -413,7 +414,7 @@ fn a_scroll_frame_moves_only_the_page() {
     };
     let moved = after.pages.scroll.first().offset - before.pages.scroll.first().offset;
     assert!(moved > 0);
-    let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
+    let shift = shift(&before, &after).expect("a pure scroll");
     assert_eq!(shift.shifts()[0], moved);
 }
 

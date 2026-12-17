@@ -3,6 +3,7 @@
 use esp_bootloader_esp_idf::partitions::{PARTITION_TABLE_MAX_LEN, read_partition_table};
 use esp_hal::Blocking;
 use esp_hal::flash::{Config as FlashConfig, Error as FlashError, Flash};
+use esp_hal::peripherals::FLASH;
 use iot_core::drivers::credentials::{FlashRegion, Opened, RegionError, Store};
 
 const PARTITION_LABEL: &str = "creds";
@@ -21,7 +22,7 @@ pub struct CredentialRegion<'d> {
 }
 
 /// Read the partition table and open the store in the partition it names.
-pub fn load(flash: esp_hal::peripherals::FLASH<'static>) -> Option<CredentialStore> {
+pub fn load(flash: FLASH<'static>) -> Option<CredentialStore> {
     let mut flash = match Flash::new(flash, FlashConfig::default()) {
         Ok(flash) => flash,
         Err(error) => {

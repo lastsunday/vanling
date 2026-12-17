@@ -1,15 +1,17 @@
-use super::Window;
+use super::{HeapError, Window};
 
-pub(crate) fn try_window() -> Result<(Window, &'static str), super::HeapError> {
-    match crate::chips::esp32s3::psram_window() {
-        crate::chips::esp32s3::PsramWindow::Ready(window) => Ok((window, "PSRAM")),
-        crate::chips::esp32s3::PsramWindow::Unusable => {
+use crate::chips::esp32s3::{self, PsramWindow};
+
+pub(crate) fn try_window() -> Result<(Window, &'static str), HeapError> {
+    match esp32s3::psram_window() {
+        PsramWindow::Ready(window) => Ok((window, "PSRAM")),
+        PsramWindow::Unusable => {
             log::error!("[HEAP] PSRAM mapped and did not read back");
-            Err(super::HeapError::Unavailable { source: "PSRAM" })
+            Err(HeapError::Unavailable { source: "PSRAM" })
         }
-        crate::chips::esp32s3::PsramWindow::Absent => {
+        PsramWindow::Absent => {
             log::error!("[HEAP] this module has no PSRAM to map");
-            Err(super::HeapError::Unavailable { source: "PSRAM" })
+            Err(HeapError::Unavailable { source: "PSRAM" })
         }
     }
 }

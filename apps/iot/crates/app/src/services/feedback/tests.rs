@@ -1,14 +1,18 @@
 use super::*;
 use crate::services::LocalPage;
+use crate::services::testkit;
 use crate::shared::intent::{GestureIntent, InputIntent};
+use crate::shared::page::AREA;
 use crate::shared::route::PageId;
-use crate::shared::snapshot::FrameSnapshot;
+use crate::shared::snapshot::{FrameSnapshot, ScrollFrame, shift};
 use alloc::vec::Vec;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::Layout;
+use iot_core::ui::Rect;
+use iot_core::ui::panel::{CONTENT_BOTTOM, MARGIN};
 
 fn layout(page: &FeedbackPage) -> Layout {
-    crate::services::testkit::layout(page, PageId::Feedback)
+    testkit::layout(page, PageId::Feedback)
 }
 
 fn tap(page: &mut FeedbackPage, action: Action) {
@@ -21,7 +25,7 @@ fn tap_tag(page: &mut FeedbackPage, tag: u16) {
             id: 0,
             tag,
             value: 0,
-            rect: iot_core::ui::Rect::default(),
+            rect: Rect::default(),
         },
         &DeviceState::default(),
     );
@@ -29,7 +33,7 @@ fn tap_tag(page: &mut FeedbackPage, tag: u16) {
 
 #[test]
 fn the_whole_page_fits_one_declaration() {
-    crate::services::testkit::assert_single_declaration::<FeedbackPage>(PageId::Feedback);
+    testkit::assert_single_declaration::<FeedbackPage>(PageId::Feedback);
 }
 
 #[test]
@@ -58,7 +62,7 @@ fn an_open_toast_draws_its_box_and_action() {
     assert!(boxed.w > 0 && boxed.h > 0, "the notice is laid out");
     assert_eq!(
         boxed.bottom(),
-        iot_core::ui::panel::CONTENT_BOTTOM as i32 - iot_core::ui::panel::MARGIN as i32,
+        CONTENT_BOTTOM as i32 - MARGIN as i32,
         "the notice sits on the bottom margin"
     );
 }
@@ -146,7 +150,7 @@ fn a_scroll_frame_moves_only_the_page() {
     let before = FrameSnapshot {
         page: PageId::Feedback,
         pages: PageSnapshot {
-            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
+            scroll: ScrollFrame::of(&page.scroll),
             feedback: page.view,
             ..PageSnapshot::default()
         },
@@ -156,7 +160,7 @@ fn a_scroll_frame_moves_only_the_page() {
     let after = FrameSnapshot {
         page: PageId::Feedback,
         pages: PageSnapshot {
-            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
+            scroll: ScrollFrame::of(&page.scroll),
             feedback: page.view,
             ..PageSnapshot::default()
         },
@@ -164,7 +168,7 @@ fn a_scroll_frame_moves_only_the_page() {
     };
     let moved = after.pages.scroll.first().offset - before.pages.scroll.first().offset;
     assert!(moved > 0);
-    let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
+    let shift = shift(&before, &after).expect("a pure scroll");
     assert_eq!(shift.shifts()[0], moved);
 }
 
@@ -197,7 +201,7 @@ fn the_button_and_the_overlay_it_raises_answer_by_their_pixels() {
     let mut page = FeedbackPage::default();
     // Scroll to the last control the way the board does: park at the real max.
     let first = layout(&page);
-    let info = first.scroll(crate::shared::page::AREA).unwrap();
+    let info = first.scroll(AREA).unwrap();
     page.scroll.park(info.max());
     let second = layout(&page);
     let button = second.rect(Action::Overlay.tag()).expect("the button");

@@ -16,7 +16,7 @@ use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::interaction::toast::{Notice, ToastHost};
 use crate::shared::ui::widgets::{Banner, Button, LoadingOverlay, Skeleton, Toast, ToastTone};
 
-use super::{LocalPage, Service};
+use super::{LocalPage, ScrollPage, Service};
 
 /// One control on the page. The discriminant is the tag the declaration draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,7 +67,7 @@ impl Default for FeedbackBody {
     }
 }
 
-pub type FeedbackPage = crate::services::ScrollPage<FeedbackBody, 1>;
+pub type FeedbackPage = ScrollPage<FeedbackBody, 1>;
 
 impl FeedbackBody {
     fn tap(&mut self, action: Action, lang: Lang) {

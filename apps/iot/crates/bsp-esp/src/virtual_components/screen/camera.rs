@@ -6,7 +6,7 @@ use core::any::Any;
 use esp_hal::time::Instant;
 use iot_core::demand::CAMERA_THUMBNAIL_PERIOD_MS;
 use iot_core::drivers::camera::{CameraSnapshot, CameraTarget, FrameAdvance, FrameSource};
-use iot_core::drivers::surface::{ScreenPainter, ScreenTarget};
+use iot_core::drivers::surface::{FrameDamage, ScreenPainter, ScreenTarget};
 
 use crate::stack::note_stack_high_water;
 
@@ -266,7 +266,7 @@ impl Screen {
             color: None,
             render,
             fill: Duration::ZERO,
-            damage: iot_core::drivers::surface::FrameDamage::FULL,
+            damage: FrameDamage::FULL,
         });
         // Sampled here because the camera page reaches the panel through this path and nowhere
         // else: without it the reading is `0 B` for the whole run, which says nothing about the

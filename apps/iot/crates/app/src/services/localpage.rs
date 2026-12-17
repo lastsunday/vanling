@@ -4,15 +4,17 @@
 use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent, NavigationIntent};
 use crate::shared::model::{Command, DeviceState, Effects, ScrollBarMode};
 use crate::shared::route::PageId;
-use crate::shared::snapshot::{FrameSnapshot, PageContext, PageSnapshot, ScrollFrame, ScrollShift};
-use crate::shared::surface::{Panel, View};
+use crate::shared::snapshot::{
+    FrameSnapshot, PageContext, PageSnapshot, ScrollFrame, ScrollShift, shift,
+};
+use crate::shared::surface::{Panel, View, finish, headless};
 use crate::shared::ui::interaction::controller::Controller;
-use crate::shared::ui::interaction::pointer::Pointers;
-use crate::shared::ui::interaction::scroll::Scroll;
+use crate::shared::ui::interaction::pointer::{Picture, Pointers};
+use crate::shared::ui::interaction::scroll::{REPAINT_MS, Scroll};
 use crate::shared::ui::interaction::target::Target;
 use iot_core::drivers::input::{ButtonEvent, GestureEvent, InputEvent};
 use iot_core::light::Rgb;
-use iot_core::ui::{Children, Ui};
+use iot_core::ui::{Children, Layout, Ui};
 
 #[path = "advanced/mod.rs"]
 pub mod advanced;
@@ -83,10 +85,10 @@ use self::text::TextPage;
 use self::widgets::WidgetsPage;
 
 /// Measured from the default declaration, so the first frame already has regions.
-pub(crate) fn scroll_of<const N: usize>(view: crate::shared::surface::View) -> Scroll<N> {
-    let mut ui = crate::shared::surface::headless();
+pub(crate) fn scroll_of<const N: usize>(view: View) -> Scroll<N> {
+    let mut ui = headless();
     view(&FrameSnapshot::default(), &mut ui);
-    crate::shared::surface::finish(&mut ui);
+    finish(&mut ui);
     let mut scroll = Scroll::default();
     scroll.measure_declared(&ui);
     scroll
@@ -163,7 +165,7 @@ pub trait LocalPage: Service {
         &mut self,
         _op: &InputIntent,
         _state: &DeviceState,
-        _layout: &iot_core::ui::Layout,
+        _layout: &Layout,
     ) -> Option<BusinessIntent> {
         None
     }
@@ -187,7 +189,7 @@ pub trait LocalPage: Service {
     }
 
     /// The frame the painter just laid out: the scroll host takes its regions here.
-    fn remeasure(&mut self, _layout: &iot_core::ui::Layout) {}
+    fn remeasure(&mut self, _layout: &Layout) {}
 
     fn descriptor() -> PageDescriptor
     where
@@ -283,7 +285,7 @@ impl<B: LocalPage, const N: usize> LocalPage for ScrollPage<B, N> {
         &mut self,
         input: &InputIntent,
         state: &DeviceState,
-        layout: &iot_core::ui::Layout,
+        layout: &Layout,
     ) -> Option<BusinessIntent> {
         let target = Target::new(layout);
         self.on_target(input, state, &target)
@@ -311,7 +313,7 @@ impl<B: LocalPage, const N: usize> LocalPage for ScrollPage<B, N> {
         ScrollFrame::of_with(&self.scroll, self.body.scroll_bar())
     }
 
-    fn remeasure(&mut self, layout: &iot_core::ui::Layout) {
+    fn remeasure(&mut self, layout: &Layout) {
         self.scroll.remeasure(layout);
     }
 
@@ -328,16 +330,16 @@ impl<B: LocalPage, const N: usize> LocalPage for ScrollPage<B, N> {
 
 /// Test-only: what the painter would hand the next input.
 #[cfg(test)]
-pub(crate) fn layout_of(page: &dyn LocalPage, id: PageId) -> iot_core::ui::Layout {
+pub(crate) fn layout_of(page: &dyn LocalPage, id: PageId) -> Layout {
     let mut snapshot = FrameSnapshot {
         page: id,
         ..FrameSnapshot::default()
     };
     page.publish(&mut snapshot.pages);
     snapshot.pages.scroll = page.frame();
-    let mut ui = crate::shared::surface::headless();
+    let mut ui = headless();
     descriptor(id).view()(&snapshot, &mut ui);
-    crate::shared::surface::finish(&mut ui);
+    finish(&mut ui);
     let mut layout = ui.geometry();
     layout.set_page(id.code());
     layout
@@ -412,7 +414,7 @@ impl PageDescriptor {
     /// A page whose scroll host is the only thing a frame can move.
     pub(super) fn scrolling(view: View) -> Self {
         Self::new(view)
-            .with_repaint_ms(crate::shared::ui::interaction::scroll::REPAINT_MS)
+            .with_repaint_ms(REPAINT_MS)
             .with_repaints(Repaint::PageOrOverlay)
             .with_scroll()
     }
@@ -460,11 +462,7 @@ impl PageDescriptor {
     }
 
     pub fn scroll_shift(self, prev: &FrameSnapshot, next: &FrameSnapshot) -> Option<ScrollShift> {
-        if self.scroll {
-            crate::shared::snapshot::shift(prev, next)
-        } else {
-            None
-        }
+        if self.scroll { shift(prev, next) } else { None }
     }
 
     pub fn view(self) -> View {
@@ -549,14 +547,14 @@ impl Services {
         &mut self,
         op: &InputIntent,
         state: &DeviceState,
-        layout: &iot_core::ui::Layout,
+        layout: &Layout,
     ) -> Option<BusinessIntent> {
         let here = state.page();
         // A layout from another page is as good as none: the finger touched the old picture.
         let current = if layout.page() == here.code() {
             layout
         } else {
-            &iot_core::ui::Layout::EMPTY
+            &Layout::EMPTY
         };
         // The lift consumes the lease, so the control the finger landed on is read first.
         let held = op
@@ -568,8 +566,8 @@ impl Services {
                 .pointers
                 .observe(op.surface(), here.code(), &op.event, current)
             {
-                crate::shared::ui::interaction::pointer::Picture::At(picture) => picture,
-                crate::shared::ui::interaction::pointer::Picture::Gone => return None,
+                Picture::At(picture) => picture,
+                Picture::Gone => return None,
             };
         let target = Target::with_held(&picture, held);
         let page = self.get_mut(here);
@@ -668,7 +666,7 @@ impl Services {
         self.get_mut(page).tick(step_ms);
     }
 
-    pub fn remeasure(&mut self, page: PageId, layout: &iot_core::ui::Layout) {
+    pub fn remeasure(&mut self, page: PageId, layout: &Layout) {
         if layout.page() == page.code() {
             self.get_mut(page).remeasure(layout);
         }

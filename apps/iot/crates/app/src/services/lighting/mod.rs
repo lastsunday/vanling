@@ -5,6 +5,7 @@ mod controller;
 #[cfg(test)]
 mod tests;
 
+use iot_core::ui::panel::{GLYPH, TOUCH_MIN};
 use iot_core::ui::text::{Fmt, format_u16};
 use iot_core::ui::{Children, Each, Layout, NodeId, Row, Style, TextAlign, Ui, Widget};
 
@@ -22,15 +23,15 @@ use crate::shared::ui::interaction::grip::Grip;
 use crate::shared::ui::widgets::Slider;
 use crate::shared::ui::widgets::segmented::Segmented;
 
-use super::{PageDescriptor, Repaint};
+use super::{LocalPage, PageDescriptor, Repaint, ScrollPage, Service};
 
 const CONTENT_W: i16 = page::CONTENT_W;
 const GAP: i16 = 6;
-const LABEL_W: i16 = 6 * iot_core::ui::panel::GLYPH as i16;
-const VALUE_W: i16 = 6 * iot_core::ui::panel::GLYPH as i16;
+const LABEL_W: i16 = 6 * GLYPH as i16;
+const VALUE_W: i16 = 6 * GLYPH as i16;
 const SLIDER_W: i16 = CONTENT_W - LABEL_W - VALUE_W - 2 * GAP;
 const ROW: i16 = 20;
-const SLIDER_ROW: i16 = iot_core::ui::panel::TOUCH_MIN as i16;
+const SLIDER_ROW: i16 = TOUCH_MIN as i16;
 const PERIOD_STEP_MS: u16 = 45;
 
 const _: () = assert!(LABEL_W + SLIDER_W + VALUE_W + 2 * GAP == CONTENT_W);
@@ -43,7 +44,7 @@ pub struct LightingBody {
     slid: bool,
 }
 
-pub type LightingPage = crate::services::ScrollPage<LightingBody, 1>;
+pub type LightingPage = ScrollPage<LightingBody, 1>;
 
 impl LightingBody {
     fn set(control: LightingControl, pct: u8, state: &mut DeviceState) {
@@ -92,7 +93,7 @@ impl LightingBody {
     }
 }
 
-impl super::Service for LightingBody {
+impl Service for LightingBody {
     fn apply(
         &mut self,
         intent: &BusinessIntent,
@@ -136,7 +137,7 @@ impl super::Service for LightingBody {
     }
 }
 
-impl super::LocalPage for LightingBody {
+impl LocalPage for LightingBody {
     fn on_input(
         &mut self,
         op: &InputIntent,

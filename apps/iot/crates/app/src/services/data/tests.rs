@@ -1,14 +1,18 @@
 use super::*;
-use crate::services::LocalPage;
+use crate::services::testkit;
+use crate::services::tests::render_snapshot;
+use crate::services::{LocalPage, descriptor};
 use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::page::OVERLAY;
 use crate::shared::route::PageId;
-use crate::shared::snapshot::FrameSnapshot;
+use crate::shared::snapshot::{FrameSnapshot, ScrollFrame, shift};
 use crate::shared::surface::{finish, headless};
+use crate::shared::ui::foundation::theme::Theme;
 use crate::shared::ui::interaction::scroll::LINE_PX as SCROLL_LINE;
 use crate::shared::ui::widgets::REVEAL_MAX;
 use crate::shared::ui::widgets::SheetEdge;
 use crate::shared::ui::widgets::context_menu;
+use crate::shared::ui::widgets::tables;
 use alloc::vec::Vec;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::light::rgb565;
@@ -16,20 +20,20 @@ use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
 use iot_core::ui::{Layout, PX, Rect};
 
 fn layout(page: &DataPage) -> Layout {
-    crate::services::testkit::layout(page, PageId::Data)
+    testkit::layout(page, PageId::Data)
 }
 
 fn tap(page: &mut DataPage, tag: u16) {
-    crate::services::testkit::tap(page, PageId::Data, tag);
+    testkit::tap(page, PageId::Data, tag);
 }
 
 fn tap_value(page: &mut DataPage, tag: u16, value: u16) {
-    crate::services::testkit::tap_value(page, PageId::Data, tag, value);
+    testkit::tap_value(page, PageId::Data, tag, value);
 }
 
 #[test]
 fn the_whole_page_fits_one_declaration() {
-    crate::services::testkit::assert_single_declaration::<DataPage>(PageId::Data);
+    testkit::assert_single_declaration::<DataPage>(PageId::Data);
 }
 
 #[test]
@@ -227,15 +231,13 @@ fn each_table_and_the_cascader_pick_their_own() {
         .rect(Action::DataTable.tag())
         .expect("a data table");
     let row = data.y + i32::from(table::HEADER_H) + i32::from(table::ROW_H) * 2 + 4;
-    let picked = crate::shared::ui::widgets::tables::row_at(data, ROWS.len(), data.x + 4, row)
-        .expect("a data row");
+    let picked = tables::row_at(data, ROWS.len(), data.x + 4, row).expect("a data row");
     tap_value(&mut page, Action::DataTable.tag(), u16::from(picked));
     assert_eq!(page.view.data, Some(2));
 
     let tree = layout(&page).rect(Action::Tree.tag()).expect("a tree");
     let row = tree.y + i32::from(table::ROW_H) + 2;
-    let picked = crate::shared::ui::widgets::tables::tree_row_at(tree, TREE.len(), tree.x + 4, row)
-        .expect("a tree row");
+    let picked = tables::tree_row_at(tree, TREE.len(), tree.x + 4, row).expect("a tree row");
     tap_value(&mut page, Action::Tree.tag(), u16::from(picked));
     assert_eq!(page.view.tree, Some(1));
 
@@ -302,14 +304,10 @@ fn an_unveiled_row_keeps_the_page_ground_behind_it() {
         },
         ..FrameSnapshot::default()
     };
-    let frame = crate::services::tests::render_snapshot(&snapshot, false);
-    let ground = crate::services::descriptor(PageId::Data)
+    let frame = render_snapshot(&snapshot, false);
+    let ground = descriptor(PageId::Data)
         .ground()
-        .unwrap_or_else(|| {
-            crate::shared::ui::foundation::theme::Theme::of(snapshot.theme)
-                .ground
-                .rgb888()
-        });
+        .unwrap_or_else(|| Theme::of(snapshot.theme).ground.rgb888());
     let packed = rgb565(ground).to_be_bytes();
     let x = (rect.x + 2 * PX) / PX;
     let y = (rect.y + rect.h / 2) / PX;
@@ -451,7 +449,7 @@ fn a_scroll_frame_moves_only_the_page() {
     let before = FrameSnapshot {
         page: PageId::Data,
         pages: PageSnapshot {
-            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
+            scroll: ScrollFrame::of(&page.scroll),
             data: page.snapshot(),
             ..PageSnapshot::default()
         },
@@ -461,7 +459,7 @@ fn a_scroll_frame_moves_only_the_page() {
     let after = FrameSnapshot {
         page: PageId::Data,
         pages: PageSnapshot {
-            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
+            scroll: ScrollFrame::of(&page.scroll),
             data: page.snapshot(),
             ..PageSnapshot::default()
         },
@@ -469,6 +467,6 @@ fn a_scroll_frame_moves_only_the_page() {
     };
     let moved = after.pages.scroll.first().offset - before.pages.scroll.first().offset;
     assert!(moved > 0);
-    let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
+    let shift = shift(&before, &after).expect("a pure scroll");
     assert_eq!(shift.shifts()[0], moved);
 }

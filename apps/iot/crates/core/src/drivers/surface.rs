@@ -7,6 +7,7 @@ use core::pin::Pin;
 
 use crate::drivers::camera::{CameraSnapshot, CameraTarget};
 use crate::light::Rgb;
+use crate::ui::Layout;
 
 /// The frame a board hands to the product's painter: the bytes it owns, and the colour the
 /// light already put under them. Nothing here names a page or a snapshot type.
@@ -166,7 +167,7 @@ pub trait ScreenPainter {
 
     /// The panel's rectangles from this painter's last frame, for the hit test that runs before
     /// the next one. A painter that does not keep them answers `None`.
-    fn layout(&self) -> Option<crate::ui::Layout> {
+    fn layout(&self) -> Option<Layout> {
         None
     }
 

@@ -6,6 +6,7 @@ use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::widgets::candidates::CELL as STRIP_CELL;
 use alloc::vec::Vec;
 use iot_core::ui::Rect;
+use iot_core::ui::panel::TOUCH_MIN;
 
 #[test]
 fn the_grid_holds_every_character_key_and_the_controls() {
@@ -107,7 +108,7 @@ fn a_panel_point_reads_back_the_key_it_landed_on() {
 
 #[test]
 fn every_key_is_a_full_touch_target() {
-    assert!(KEY_H >= iot_core::ui::panel::TOUCH_MIN as i32);
+    assert!(KEY_H >= TOUCH_MIN as i32);
     assert_eq!(H, (KEY_H * ROWS as i32) as i16);
 }
 

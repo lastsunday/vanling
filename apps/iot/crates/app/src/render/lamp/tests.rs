@@ -1,5 +1,6 @@
 use super::*;
 use crate::render::light_appearance;
+use crate::shared::snapshot::FrameSnapshot;
 use crate::state::LightState;
 use alloc::rc::Rc;
 use core::cell::RefCell;
@@ -75,7 +76,7 @@ fn a_breathing_lamp_keeps_stepping() {
 fn a_steady_frame_stops_the_breath() {
     let (mut r, lamp) = renderer();
     r.on_appearance(gate(Mode::Continuous), 0);
-    let frame = crate::shared::snapshot::FrameSnapshot {
+    let frame = FrameSnapshot {
         steady: true,
         ..Default::default()
     };

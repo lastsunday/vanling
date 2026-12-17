@@ -5,7 +5,7 @@ use alloc::boxed::Box;
 use crate::state::{NetworkCommand, PageId};
 use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_net::driver::Driver;
-use embassy_net::{Stack, StackResources};
+use embassy_net::{Stack, StackResources, new};
 use embassy_time::{Duration, Timer};
 use iot_core::drivers::credentials::{FlashRegion, Store};
 use iot_core::drivers::network::{
@@ -164,7 +164,7 @@ where
                     }
                 };
                 let seed = seed_from(mac_of(&device));
-                let (stack, runner) = embassy_net::new(
+                let (stack, runner) = new(
                     device,
                     provision::setup_config(),
                     &mut *setup.resources,

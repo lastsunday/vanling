@@ -1,11 +1,13 @@
 //! The HTTP page on either host: one serve loop, one socket count, and the routes the SPA uses.
 //! The station's sockets speak TLS; the setup access point's stay plain.
 
+use crate::assets::AP_PREFIX;
 use crate::shared::intent::Intent;
 use crate::state::NetworkCommand;
 use crate::web::route::CertInfo;
 use crate::web::route::{Action, RequestFacts, route};
 use alloc::boxed::Box;
+use alloc::vec::Vec;
 use core::future::Future;
 use core::pin::Pin;
 use embassy_futures::join::join_array;
@@ -15,15 +17,18 @@ use embassy_net::tcp::TcpSocket;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
-use iot_core::drivers::network::ApList;
+use iot_core::drivers::network::{ApList, Ssid};
 use iot_core::provision::{
     PIECE_BYTES, ParseError, Piece, Request, Response, ScanJson, Status, scan_json_row,
+    setup_ap_ssid,
 };
+use iot_core::web::Method;
 
 use super::LinkWatch;
 use super::close::{self, settled};
 use super::limits::{STA_PAGE_SOCKETS, STA_RX_BYTES, STA_TX_BYTES};
 use super::tls::{self, Stream};
+use super::ws::{self, Lane};
 
 pub(super) const REQUEST_BYTES: usize = 2_048;
 /// A probe that sends nothing must not own a socket for long; closing at 1 s cut real requests
@@ -76,8 +81,8 @@ impl Default for PageRead {
 /// The socket buffers outlive one mount: a link that re-associates rebuilds the page server,
 /// and allocating them again would leak a socket's worth per reconnect.
 pub(super) struct PageBuffers<const N: usize, const RX: usize, const TX: usize> {
-    rx: alloc::vec::Vec<alloc::boxed::Box<[u8]>>,
-    tx: alloc::vec::Vec<alloc::boxed::Box<[u8]>>,
+    rx: Vec<Box<[u8]>>,
+    tx: Vec<Box<[u8]>>,
 }
 
 pub(super) type StationBuffers =
@@ -105,11 +110,11 @@ pub(super) async fn serve<const N: usize, const RX: usize, const TX: usize>(
     page_read: Option<&PageRead>,
     setup: bool,
 ) -> ! {
-    let name = iot_core::provision::setup_ap_ssid(crate::assets::AP_PREFIX, mac);
+    let name = setup_ap_ssid(AP_PREFIX, mac);
     // Every buffer is heap-backed: sixteen sockets of this size would otherwise sit in the
     // network task's static pool, which is counted against the main stack.
     let mut sockets: [TcpSocket<'_>; N] = {
-        let slots: alloc::vec::Vec<TcpSocket<'_>> = buffers
+        let slots: Vec<TcpSocket<'_>> = buffers
             .rx
             .iter_mut()
             .zip(buffers.tx.iter_mut())
@@ -142,7 +147,7 @@ async fn serve_socket(
     socket: &mut TcpSocket<'_>,
     mac: [u8; 6],
     watch: &LinkWatch,
-    name: &iot_core::drivers::network::Ssid,
+    name: &Ssid,
     page_read: Option<&PageRead>,
     setup: bool,
 ) {
@@ -228,7 +233,7 @@ async fn answer(
     stream: &mut Stream<'_, '_>,
     mac: [u8; 6],
     watch: &LinkWatch,
-    name: &iot_core::drivers::network::Ssid,
+    name: &Ssid,
     page_read: Option<&PageRead>,
     setup: bool,
     served: usize,
@@ -337,18 +342,18 @@ async fn answer(
         heap_total: watch.heap_total(),
         cert,
     };
-    if request.method == iot_core::web::Method::Get && request.path == "/ws" {
+    if request.method == Method::Get && request.path == "/ws" {
         watch.note_served();
-        super::ws::serve(stream, &request, watch, &context, super::ws::Lane::Control).await;
+        ws::serve(stream, &request, watch, &context, Lane::Control).await;
         return None;
     }
     // The camera rides its own connection: a JPEG write must never queue in front of a sample.
-    if request.method == iot_core::web::Method::Get && request.path == "/ws/video" {
+    if request.method == Method::Get && request.path == "/ws/video" {
         watch.note_served();
-        super::ws::serve(stream, &request, watch, &context, super::ws::Lane::Video).await;
+        ws::serve(stream, &request, watch, &context, Lane::Video).await;
         return None;
     }
-    if request.method == iot_core::web::Method::Get
+    if request.method == Method::Get
         && request.path == "/ca.der"
         && let Some(anchor) = watch.anchor()
     {

@@ -273,6 +273,7 @@ pub fn day_at(body: Rect, view: MonthDay, x: i32, y: i32) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::model::first_weekday;
 
     const PANEL: Rect = Rect::new(0, 0, 320, 228);
     const MEDIUM: Rect = Rect::new(0, 0, 480, 320);
@@ -334,10 +335,7 @@ mod tests {
             day: 26,
         };
         let layout = month_layout(body);
-        let index = u8::try_from(
-            i32::from(crate::shared::model::first_weekday(view.year, view.month)) + 14,
-        )
-        .unwrap();
+        let index = u8::try_from(i32::from(first_weekday(view.year, view.month)) + 14).unwrap();
         let cell = calendar::cell_rect(layout.grid, index);
         assert_eq!(
             day_at(body, view, cell.x + cell.w / 2, cell.y + cell.h / 2),

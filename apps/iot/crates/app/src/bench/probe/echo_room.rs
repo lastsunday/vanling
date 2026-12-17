@@ -3,15 +3,18 @@ use alloc::boxed::Box;
 use core::sync::atomic::{AtomicBool, Ordering};
 
 use embassy_executor::SendSpawner;
+use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer};
 use iot_bsp_esp::virtual_components::EchoCapture;
+use iot_bsp_esp::virtual_components::EchoReport;
 use iot_core::demand::MAX_SINGLE_HOLD_MS;
 use iot_core::drivers::aec::SAMPLE_RATE_HZ;
 use iot_core::drivers::audio::{AudioSample, CAPTURE_MS, ENVELOPE_COLUMNS, dbfs};
 use iot_core::drivers::board::HasPlayback;
 use iot_core::drivers::playback::{Chirp, FEED_MS, Sound, Speaker};
 
-use crate::runtime::feature::playback::{Shared, feed_task, share, take_stats};
+use crate::runtime::feature::playback::{self, Shared, feed_task, share, take_stats};
+use crate::runtime::workers::FeedWake;
 
 // The excitation is the bench's, not the catalogue's: a sweep is what measures a room, and
 // the product never plays one. 300 Hz–6 kHz keeps the codec's settling filters out of the
@@ -77,7 +80,7 @@ where
              the microphone on its own with no echo present"
         );
     }
-    static FEED_WAKE: crate::runtime::workers::FeedWake = embassy_sync::signal::Signal::new();
+    static FEED_WAKE: FeedWake = Signal::new();
     feed.spawn(
         feed_task(shared, &FEED_WAKE).expect("the feed executor has room for the one task on it"),
     );
@@ -103,7 +106,7 @@ async fn keep_sounding(shared: &'static Shared) -> ! {
     let mut last_report = Instant::now();
     let mut held_since = Instant::now();
     if PATH_RUN {
-        if let Err(error) = crate::runtime::feature::playback::start_source(
+        if let Err(error) = playback::start_source(
             shared,
             Box::new(Chirp::new(SWEEP_FROM_HZ, SWEEP_TO_HZ, SWEEP_MS)),
         ) {
@@ -116,7 +119,7 @@ async fn keep_sounding(shared: &'static Shared) -> ! {
         );
     }
     loop {
-        if !PATH_RUN && let Err(error) = crate::runtime::feature::playback::start(shared, sound) {
+        if !PATH_RUN && let Err(error) = playback::start(shared, sound) {
             log::error!("[ECHO] {sound:?} refused: {error}");
         }
         Timer::after(Duration::from_millis(if PATH_RUN {
@@ -284,7 +287,7 @@ async fn poll_cancellers(capture: &mut dyn EchoCapture) -> ! {
 // An ERLE of 0 dB is ambiguous (mispaired reference, or no echo at all); the microphone's own
 // level beside it is what separates the two.
 fn report_line(
-    report: &iot_bsp_esp::virtual_components::EchoReport,
+    report: &EchoReport,
     worst_hold_us: u32,
     sample: &AudioSample,
     audible: bool,

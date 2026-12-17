@@ -5,6 +5,7 @@ use crate::shared::snapshot::FrameSnapshot;
 use alloc::boxed::Box;
 use iot_core::drivers::surface::{DamageRect, FrameDamage};
 use iot_core::ui::panel::{CONTENT_BOTTOM, FOOTER_ROWS, PANEL_COLUMNS, RIGHT};
+use iot_core::ui::text::format_u16;
 use iot_core::ui::{BoxConstraints, Canvas, FramePrint, Layout, PX, Screen, Source, Ui};
 
 /// What a page declares: its picture, as the boxes and runs it wants at the screen's size.
@@ -118,7 +119,7 @@ impl<'a> Panel<'a> {
     }
 
     fn draw_fps(&mut self) {
-        let digits = iot_core::ui::text::format_u16(u16::from(self.screen.fps));
+        let digits = format_u16(u16::from(self.screen.fps));
         let mut run = [0u8; 10];
         run[..3].copy_from_slice(b"FPS");
         run[3] = b' ';

@@ -1,4 +1,5 @@
 use super::*;
+use iot_core::drivers::playback::Recovery;
 
 struct Silent;
 
@@ -15,7 +16,7 @@ impl Speaker for Silent {
         false
     }
 
-    fn recover(&mut self) -> Option<iot_core::drivers::playback::Recovery> {
+    fn recover(&mut self) -> Option<Recovery> {
         None
     }
 }

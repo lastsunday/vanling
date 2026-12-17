@@ -7,7 +7,7 @@ use crate::state::test_support::*;
 use crate::state::{Boot, DeviceManager, PageId};
 use iot_core::drivers::input::FINGER_LONG_PRESS;
 use iot_core::drivers::input::{GestureEvent, InputEvent, SwipeDirection};
-use iot_core::drivers::network::{ApList, Credentials, PASSWORD_BYTES, SetupHost};
+use iot_core::drivers::network::{ApList, Credentials, PASSWORD_BYTES, SetupHost, SetupPass};
 use iot_core::drivers::playback::Sound;
 
 fn ap_named(ssid: &[u8], rssi: i8, secured: bool) -> AccessPoint {
@@ -218,9 +218,7 @@ fn setup_mode(manager: &mut DeviceManager, cancellable: bool) {
             host: SetupHost::AccessPoint,
             cancellable,
         },
-        setup_password: Some(iot_core::drivers::network::SetupPass::from_array(
-            *b"k3mq9t7w2x",
-        )),
+        setup_password: Some(SetupPass::from_array(*b"k3mq9t7w2x")),
         ..LinkStatus::default()
     })));
 }

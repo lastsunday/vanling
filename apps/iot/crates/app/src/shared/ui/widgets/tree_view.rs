@@ -2,6 +2,7 @@
 //! open. Drawing and hit testing share the row pitch, so a finger lands on the row it sees.
 
 use iot_core::drivers::input::GestureEvent;
+use iot_core::ui::panel::TOUCH_MIN;
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
@@ -12,7 +13,7 @@ use crate::shared::ui::interaction::input::{id, tap};
 
 use super::paint;
 
-pub const ROW_H: i16 = iot_core::ui::panel::TOUCH_MIN as i16;
+pub const ROW_H: i16 = TOUCH_MIN as i16;
 pub const INDENT: i16 = 10;
 pub const MARK: i16 = 12;
 pub const PAD: i16 = 4;
@@ -167,6 +168,7 @@ impl<const N: usize> TreeView<'_, N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::surface::{finish, headless};
 
     const BOX: Rect = Rect::new(10, 20, 300, height(6) as i32);
 
@@ -182,7 +184,7 @@ mod tests {
 
     #[test]
     fn six_rows_fit_the_page() {
-        assert_eq!(height(6), 6 * iot_core::ui::panel::TOUCH_MIN as i16);
+        assert_eq!(height(6), 6 * TOUCH_MIN as i16);
         assert!(height(6) <= 306);
     }
 
@@ -194,9 +196,9 @@ mod tests {
             open: true,
             leaf: false,
         }; 6];
-        let mut ui = crate::shared::surface::headless();
+        let mut ui = headless();
         ui.add(TreeView::new(rows).count(2));
-        crate::shared::surface::finish(&mut ui);
+        finish(&mut ui);
         let rect = ui.geometry().rect(TAG).expect("a tree");
         assert_eq!(rect.h, 2 * i32::from(ROW_H));
         let last = rect.y + 2 * i32::from(ROW_H) + 2;

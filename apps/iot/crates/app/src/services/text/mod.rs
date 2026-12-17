@@ -21,12 +21,15 @@ use crate::shared::ui::interaction::scroll::{BAR, DRAG_SLOP, LINE_PX, Scroll, Sc
 use crate::shared::ui::widgets::{CopyBar, SelectableText, SelectionAction, SelectionHandles};
 use iot_core::drivers::input::{GestureEvent, InputEvent, LONG_PRESS_MS};
 use iot_core::ui::font::{Face, Metrics as FontMetrics};
+use iot_core::ui::panel::{LINE, ROW_PITCH};
 use iot_core::ui::text::format_u16;
+use iot_core::ui::typeset;
 use iot_core::ui::{
-    Children, Color, Each, FontWeight, Length, NodeId, Rect, Screen, ScrollId, Style, Ui, Widget,
+    Children, Color, Each, FontWeight, Layout, Length, NodeId, Rect, Screen, ScrollId, Style, Ui,
+    Widget,
 };
 
-use super::PageDescriptor;
+use super::{LocalPage, PageDescriptor, Service};
 
 /// The wrap region is the vector face's sample: outlines at this size, the standing rows and
 /// the coverage line stay in the 12 px bitmap table.
@@ -55,14 +58,14 @@ const SCROLL: ScrollConfig = ScrollConfig {
 };
 
 /// The region header above a box: one 12 px line and the row gap under it.
-const HEADER_PX: i32 = iot_core::ui::panel::ROW_PITCH as i32;
+const HEADER_PX: i32 = ROW_PITCH as i32;
 
 const _: () = assert!(HEADER_PX == 13);
 /// The gutter beside a box: the air and the thumb.
 const GUTTER_PX: i32 = 2 * BAR as i32;
 
 /// The glyph rows' pitch: the 12 px face the standing rows are drawn in.
-const GLYPH_PX: u8 = iot_core::ui::panel::LINE as u8;
+const GLYPH_PX: u8 = LINE as u8;
 const _: () = assert!(LINE_PX == GLYPH_PX as i16);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -143,14 +146,14 @@ impl Default for TextPage {
     }
 }
 
-impl super::Service for TextPage {}
+impl Service for TextPage {}
 
-impl super::LocalPage for TextPage {
+impl LocalPage for TextPage {
     fn on_input(
         &mut self,
         op: &InputIntent,
         _state: &DeviceState,
-        layout: &iot_core::ui::Layout,
+        layout: &Layout,
     ) -> Option<BusinessIntent> {
         let InputEvent::Gesture(gesture) = op.event else {
             self.scroll.feed(op, layout, None);
@@ -459,7 +462,7 @@ impl TextPage {
 
     /// The action bar's whole strip: its three buttons and the gaps between them, so a press
     /// that lands between two buttons still belongs to the bar.
-    fn bar_rect(&self, layout: &iot_core::ui::Layout) -> Option<Rect> {
+    fn bar_rect(&self, layout: &Layout) -> Option<Rect> {
         [
             SelectionAction::Copy,
             SelectionAction::SelectAll,
@@ -547,7 +550,7 @@ fn release_id(event: GestureEvent) -> Option<u8> {
 }
 
 fn wrap_line_px() -> i16 {
-    let height = iot_core::ui::typeset::line_height(FontMetrics::at(u16::from(WRAP_PX)));
+    let height = typeset::line_height(FontMetrics::at(u16::from(WRAP_PX)));
     i16::try_from(height).unwrap_or(i16::MAX)
 }
 
@@ -608,7 +611,7 @@ fn glyph_points(sel: Selection) -> [(i16, i16); 2] {
 fn text_layout(width: i32) -> TextContent {
     let face = Face::new();
     let width = usize::try_from(width.max(1)).unwrap_or(1);
-    let paragraph = iot_core::ui::typeset::wrap(
+    let paragraph = typeset::wrap(
         WRAP_RUN,
         width,
         TEXT_LINES,

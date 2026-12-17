@@ -4,18 +4,20 @@ use esp_hal::Blocking;
 use esp_hal::dma::DmaRxStreamBuf;
 use esp_hal::dma_rx_stream_buffer;
 use esp_hal::i2s::master::I2sRxDmaTransfer;
-use esp_hal::i2s::master::{Channels, DataFormat, TdmConfig};
+use esp_hal::i2s::master::{Channels, DataFormat, I2sRx, TdmConfig};
 use esp_hal::time::Rate;
-use iot_core::drivers::aec::{EchoOutcome, EchoStage, lag_in_samples};
+use iot_core::drivers::aec::{EchoOutcome, EchoStage, MAX_TAPS, lag_in_samples};
 use iot_core::drivers::audio::{
     Armed, AudioEnvelope, AudioSample, AudioSource, BYTES_PER_FRAME, BYTES_PER_POLL,
-    BYTES_PER_SAMPLE, CaptureBacklog, CaptureWatchdog, Chain, CornerStep, CornerSweep, DECIMATION,
-    Decimator, SAMPLE_RATE_HZ, SampleStream, dbfs, spl,
+    BYTES_PER_SAMPLE, CORNER_SETTLE_MS, CaptureBacklog, CaptureWatchdog, Chain, CornerStep,
+    CornerSweep, DECIMATION, Decimator, SAMPLE_RATE_HZ, SampleStream, dbfs, spl,
 };
+use iot_core::drivers::media::{self, WANT_MIC};
 
 use crate::components::es7210::{
     CaptureCodec, HPF_CORNER, HPF_CORNER_CODES, HpfCorner, SPL_OFFSET_DECIBELS,
 };
+use crate::hardware::{Address, Named, SelfCheck, Status};
 use crate::virtual_components::reference::{Reference, Side};
 
 const HPF_CORNER_WALK: bool = true;
@@ -70,7 +72,7 @@ const RECEIVE_RING_BYTES: usize = 3 * BYTES_PER_POLL;
 const AEC_TAPS: usize = 16;
 
 const _: () = assert!(
-    AEC_TAPS <= iot_core::drivers::aec::MAX_TAPS,
+    AEC_TAPS <= MAX_TAPS,
     "a tap count above the module's own maximum is not a choice"
 );
 
@@ -116,10 +118,7 @@ impl Chainable {
     }
 }
 
-type Parked = (
-    esp_hal::i2s::master::I2sRx<'static, Blocking>,
-    DmaRxStreamBuf,
-);
+type Parked = (I2sRx<'static, Blocking>, DmaRxStreamBuf);
 
 impl Armed for Chainable {
     type Parked = Parked;
@@ -299,7 +298,7 @@ impl<C, const R: usize> Es7210Rx<C, R> {
             log::info!(
                 "[AUDIO] HPF corner walk starting: {HPF_CORNER_CODES} codes, \
                  {} ms each, back on corner {HPF_CORNER} after",
-                iot_core::drivers::audio::CORNER_SETTLE_MS
+                CORNER_SETTLE_MS
             );
         }
         Self {
@@ -524,14 +523,14 @@ impl<C, const R: usize> Es7210Rx<C, R> {
             self.cancel_pairing();
         }
         // The page's own recording reads the same samples; a call taps them for the network.
-        let media = iot_core::drivers::media::wanted();
-        if media & iot_core::drivers::media::WANT_MIC != 0 {
+        let media = media::wanted();
+        if media & WANT_MIC != 0 {
             let kept = if cancelling {
                 self.paired_run
             } else {
                 self.frames_this_pass
             };
-            iot_core::drivers::media::mic().push(&self.scratch_mic[..kept]);
+            media::mic().push(&self.scratch_mic[..kept]);
         }
         taken
     }
@@ -720,20 +719,20 @@ where
     }
 }
 
-impl<C: crate::hardware::SelfCheck, const R: usize> crate::hardware::SelfCheck for Es7210Rx<C, R> {
+impl<C: SelfCheck, const R: usize> SelfCheck for Es7210Rx<C, R> {
     fn name(&self) -> &'static str {
         self.codec.name()
     }
 
-    fn id(&self) -> Option<crate::hardware::Address> {
+    fn id(&self) -> Option<Address> {
         self.codec.id()
     }
 
-    fn check(&mut self) -> crate::hardware::Status {
+    fn check(&mut self) -> Status {
         self.codec.check()
     }
 }
 
-impl<C: crate::hardware::Named, const R: usize> crate::hardware::Named for Es7210Rx<C, R> {
+impl<C: Named, const R: usize> Named for Es7210Rx<C, R> {
     const NAME: &'static str = C::NAME;
 }

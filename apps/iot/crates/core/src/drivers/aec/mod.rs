@@ -146,7 +146,7 @@ mod tests {
             near_amplitude,
             0xfeed_0000 + near_end_from as u32,
         );
-        let echo = super::signal::echo(played, delay, 600_000);
+        let echo = echo(played, delay, 600_000);
         (0..played.len())
             .map(|n| {
                 let near = if n >= near_end_from {

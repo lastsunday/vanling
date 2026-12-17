@@ -1,26 +1,29 @@
 use super::*;
 use crate::services::LocalPage;
+use crate::services::testkit;
 use crate::shared::intent::{GestureIntent, InputIntent};
 use crate::shared::route::PageId;
+use crate::shared::snapshot::{FrameSnapshot, ScrollFrame, shift};
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::foundation::theme;
 use crate::shared::ui::interaction::scroll::LINE_PX as SCROLL_LINE;
 use alloc::vec::Vec;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::Layout;
-use iot_core::ui::panel::CONTENT_BOTTOM;
+use iot_core::ui::font::Face;
+use iot_core::ui::panel::{CONTENT_BOTTOM, LINE};
 
 fn layout(page: &ExtendedPage) -> Layout {
-    crate::services::testkit::layout(page, PageId::Extended)
+    testkit::layout(page, PageId::Extended)
 }
 
 fn tap(page: &mut ExtendedPage, tag: u16) {
-    crate::services::testkit::tap(page, PageId::Extended, tag);
+    testkit::tap(page, PageId::Extended, tag);
 }
 
 #[test]
 fn the_whole_page_fits_one_declaration() {
-    crate::services::testkit::assert_single_declaration::<ExtendedPage>(PageId::Extended);
+    testkit::assert_single_declaration::<ExtendedPage>(PageId::Extended);
 }
 
 #[test]
@@ -50,7 +53,7 @@ fn a_hold_on_the_search_value_selects_the_word_under_the_finger() {
     tap(&mut page, Action::Search.tag());
     page.field.text_mut().paste(b"alpha beta");
     let rect = layout(&page).rect(Action::Search.tag()).expect("a field");
-    let face = iot_core::ui::font::Face::new();
+    let face = Face::new();
     let lead = i32::from(search_field::lead()) + i32::from(theme::FIELD_PAD);
     let x = rect.x + lead + face.measure(b"alpha ") as i32 + 2;
     let (x, y) = (
@@ -88,14 +91,14 @@ fn the_search_caret_starts_past_the_mark_and_follows_the_cursor() {
     ExtendedPage::view(&snapshot, &mut ui);
     finish(&mut ui);
     let field = ui.geometry().rect(Action::Search.tag()).expect("a field");
-    let face = iot_core::ui::font::Face::new();
+    let face = Face::new();
     let x = field.x
         + i32::from(theme::FIELD_PAD)
         + i32::from(search_field::lead())
         + face.measure(b"ab") as i32;
     let caret = ui
         .rects()
-        .find(|rect| rect.w == 1 && rect.h == iot_core::ui::panel::LINE as i32 && rect.x == x)
+        .find(|rect| rect.w == 1 && rect.h == LINE as i32 && rect.x == x)
         .expect("a caret past the mark at the cursor");
     assert!(caret.y >= field.y && caret.y < field.bottom());
 }
@@ -348,7 +351,7 @@ fn a_scroll_frame_moves_only_the_page() {
     let before = FrameSnapshot {
         page: PageId::Extended,
         pages: PageSnapshot {
-            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
+            scroll: ScrollFrame::of(&page.scroll),
             extended: page.view,
             ..PageSnapshot::default()
         },
@@ -358,7 +361,7 @@ fn a_scroll_frame_moves_only_the_page() {
     let after = FrameSnapshot {
         page: PageId::Extended,
         pages: PageSnapshot {
-            scroll: crate::shared::snapshot::ScrollFrame::of(&page.scroll),
+            scroll: ScrollFrame::of(&page.scroll),
             extended: page.view,
             ..PageSnapshot::default()
         },
@@ -366,7 +369,7 @@ fn a_scroll_frame_moves_only_the_page() {
     };
     let moved = after.pages.scroll.first().offset - before.pages.scroll.first().offset;
     assert!(moved > 0);
-    let shift = crate::shared::snapshot::shift(&before, &after).expect("a pure scroll");
+    let shift = shift(&before, &after).expect("a pure scroll");
     assert_eq!(shift.shifts()[0], moved);
 }
 

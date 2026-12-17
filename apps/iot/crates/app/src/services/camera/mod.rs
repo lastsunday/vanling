@@ -13,13 +13,15 @@ use crate::shared::i18n::{Lang, Msg};
 use crate::shared::page::{self, Body, Title};
 use crate::shared::snapshot::{FrameSnapshot, PageContext};
 
+use super::{LocalPage, PageDescriptor, Service};
+
 /// The camera page draws the sensor's frames and its own readout over them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CameraPage;
 
-impl super::Service for CameraPage {}
+impl Service for CameraPage {}
 
-impl super::LocalPage for CameraPage {
+impl LocalPage for CameraPage {
     fn root(ctx: &PageContext<'_>) -> impl Children {
         Self::frame_root(ctx, CameraSnapshot::STARTING)
     }
@@ -27,8 +29,8 @@ impl super::LocalPage for CameraPage {
     /// A frame arriving is a data event and not anything a snapshot diff can see. Forcing a
     /// repaint here would ship a full frame that is a copy of the last one — ~15 ms of
     /// blocking SPI.
-    fn descriptor() -> super::PageDescriptor {
-        super::PageDescriptor::new(Self::view)
+    fn descriptor() -> PageDescriptor {
+        PageDescriptor::new(Self::view)
             .with_ground(Some(Rgb(0, 0, 0)))
             .with_camera_frames()
     }

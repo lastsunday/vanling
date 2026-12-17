@@ -1,6 +1,7 @@
 use crate::config::MotionConfig;
 use crate::demand::{DemandKey, DemandKind};
 use crate::drivers::audio::CaptureSink;
+use crate::drivers::camera::FrameSource;
 use crate::drivers::input::PollEntry;
 use crate::drivers::motion::MotionCapabilities;
 use crate::drivers::network::Station;
@@ -97,7 +98,7 @@ pub trait HasAudio: Board {
 
 /// Board providing a camera.
 pub trait HasCamera: Board {
-    fn take_camera(&mut self) -> Option<Box<dyn crate::drivers::camera::FrameSource + Send>>;
+    fn take_camera(&mut self) -> Option<Box<dyn FrameSource + Send>>;
 }
 
 /// Board providing a speaker.
@@ -117,11 +118,13 @@ pub trait HasWifi: Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::drivers::camera::CameraTarget;
     use crate::drivers::input::{BUTTON_SCAN_MS, Button};
-    use crate::drivers::playback::{Recovery, SpeakerFault, Tone};
-    use crate::drivers::surface::{RgbLight, ScreenSurface, SurfaceRole};
+    use crate::drivers::playback::{Recovery, SampleSource, SpeakerFault, Tone};
+    use crate::drivers::surface::{RgbLight, ScreenPainter, ScreenSurface, SurfaceRole};
     use crate::light::Rgb;
     use alloc::{boxed::Box, vec};
+    use core::any::Any;
 
     struct FakeLight;
 
@@ -135,25 +138,25 @@ mod tests {
         fn set_rgb(&mut self, _color: Rgb) {}
     }
 
-    impl crate::drivers::camera::CameraTarget for FakePage {
+    impl CameraTarget for FakePage {
         fn paint_camera(
             &mut self,
             _now_ms: u64,
             _period_ms: u32,
-            _painter: &mut dyn crate::drivers::surface::ScreenPainter,
-            _snapshot: &dyn core::any::Any,
+            _painter: &mut dyn ScreenPainter,
+            _snapshot: &dyn Any,
         ) -> bool {
             false
         }
 
-        fn attach_camera(&mut self, _camera: Box<dyn crate::drivers::camera::FrameSource + Send>) {}
+        fn attach_camera(&mut self, _camera: Box<dyn FrameSource + Send>) {}
     }
 
     impl ScreenSurface for FakePage {
         fn repaint(
             &mut self,
-            _painter: &mut dyn crate::drivers::surface::ScreenPainter,
-            _snapshot: &dyn core::any::Any,
+            _painter: &mut dyn ScreenPainter,
+            _snapshot: &dyn Any,
             _force: bool,
         ) -> bool {
             false
@@ -171,10 +174,7 @@ mod tests {
     struct FakeSpeaker;
 
     impl Speaker for FakeSpeaker {
-        fn play(
-            &mut self,
-            _source: Box<dyn crate::drivers::playback::SampleSource>,
-        ) -> Result<(), SpeakerFault> {
+        fn play(&mut self, _source: Box<dyn SampleSource>) -> Result<(), SpeakerFault> {
             Ok(())
         }
 

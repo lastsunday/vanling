@@ -1,4 +1,5 @@
 use super::*;
+use iot_core::ui::Layout;
 
 fn landing() -> DeviceManager {
     DeviceManager::boot(Boot {
@@ -16,7 +17,7 @@ fn one_input_intent_is_the_two_steps_it_replaces() {
     let mut manual = direct.clone();
 
     let operation = tap();
-    let command = direct.apply_intent(Intent::Input(operation), &iot_core::ui::Layout::EMPTY);
+    let command = direct.apply_intent(Intent::Input(operation), &Layout::EMPTY);
 
     manual.apply_input(operation);
     let action = manual.translate(&operation);
@@ -40,7 +41,7 @@ fn one_business_intent_answers_like_apply_business() {
 
     let intent = Intent::Business(BusinessIntent::Navigation(NavigationIntent::SplashOver));
     assert_eq!(
-        direct.apply_intent(intent, &iot_core::ui::Layout::EMPTY),
+        direct.apply_intent(intent, &Layout::EMPTY),
         manual.apply_business(BusinessIntent::Navigation(NavigationIntent::SplashOver)),
         "a business intent is apply_business and nothing else"
     );

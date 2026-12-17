@@ -4,7 +4,7 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
-use crate::render::{LampRenderer, RenderSet, Renderer};
+use crate::render::{LampRenderer, RenderSet, Renderer, screen};
 use crate::shared::model::{MAX_LIGHTS, SurfaceRole};
 use iot_core::drivers::camera::FrameSource;
 use iot_core::drivers::surface::WiredSurface;
@@ -27,9 +27,7 @@ pub fn wire(
     for (instance, surface) in surfaces.into_iter().enumerate() {
         let instance = instance as u8;
         let renderer: Option<Box<dyn Renderer>> = match surface {
-            WiredSurface::Screen(surface) => {
-                crate::render::screen::build(instance, surface, &mut camera)
-            }
+            WiredSurface::Screen(surface) => screen::build(instance, surface, &mut camera),
             WiredSurface::Lamp(light) => Some(Box::new(LampRenderer::new(instance, light))),
         };
         if let Some(renderer) = renderer {

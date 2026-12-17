@@ -1,4 +1,5 @@
 use super::*;
+use crate::services::testkit;
 use crate::shared::intent::HttpIntent;
 use crate::shared::model::{DeviceState, HttpState};
 use crate::shared::route::PageId;
@@ -17,7 +18,7 @@ fn press(page: &mut HttpBody, action: Action, state: &DeviceState) -> Option<Bus
 
 #[test]
 fn the_whole_page_fits_one_declaration() {
-    crate::services::testkit::assert_single_declaration::<HttpPage>(PageId::Http);
+    testkit::assert_single_declaration::<HttpPage>(PageId::Http);
 }
 
 #[test]

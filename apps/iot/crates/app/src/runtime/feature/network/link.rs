@@ -8,6 +8,7 @@ use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_net::Stack;
 use embassy_net::driver::Driver;
 use embassy_time::{Duration, Timer};
+use iot_bsp_esp::stack;
 use iot_core::drivers::credentials::{FlashRegion, Store};
 use iot_core::drivers::network::{
     ADDRESS_LOST_WINDOWS, AddressWatch, Credentials, Ipv4, LinkHint, LinkPhase, NetworkMode,
@@ -276,7 +277,7 @@ where
         // The deepest frame on this task. Sixteen inline socket lanes once made it 125,344 B and
         // overflowed the 68 KiB main stack; the lanes are boxed now, 16,304 B under the ceiling.
         // A regression shows up in `[DISPLAY] stack peak` before it panics.
-        iot_bsp_esp::stack::note_stack_high_water();
+        stack::note_stack_high_water();
         let began = match hint {
             Some(hint) => station.begin_connect_hinted(credentials, hint),
             None => station.begin_connect(credentials),

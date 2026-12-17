@@ -1,22 +1,24 @@
 use super::*;
+use crate::services::testkit;
 use crate::shared::route::PageId;
 use alloc::vec::Vec;
+use iot_core::ui::Layout;
 
-fn layout(page: &ChartPage) -> iot_core::ui::Layout {
-    crate::services::testkit::layout(page, PageId::Chart)
+fn layout(page: &ChartPage) -> Layout {
+    testkit::layout(page, PageId::Chart)
 }
 
 fn tap(page: &mut ChartPage, tag: u16) {
-    crate::services::testkit::tap(page, PageId::Chart, tag);
+    testkit::tap(page, PageId::Chart, tag);
 }
 
 fn tap_value(page: &mut ChartPage, tag: u16, value: u16) {
-    crate::services::testkit::tap_value(page, PageId::Chart, tag, value);
+    testkit::tap_value(page, PageId::Chart, tag, value);
 }
 
 #[test]
 fn the_whole_page_fits_one_declaration() {
-    crate::services::testkit::assert_single_declaration::<ChartPage>(PageId::Chart);
+    testkit::assert_single_declaration::<ChartPage>(PageId::Chart);
 }
 
 #[test]

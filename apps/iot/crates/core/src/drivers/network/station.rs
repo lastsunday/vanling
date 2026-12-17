@@ -4,6 +4,9 @@ use super::access::{AccessPoint, Ssid};
 use super::credentials::{Credentials, JoinRequest, LinkHint};
 use super::link::{Ipv4, LinkStatus, NetworkError, SetupHost};
 
+use crate::drivers::credentials::CertNames;
+use crate::web::key::DeviceKey;
+
 /// A Wi-Fi station a board wired.
 pub trait Station {
     type Device: Send;
@@ -64,9 +67,9 @@ pub enum NetworkCommand {
     ScanNow,
     Forget(Ssid),
     /// The setup page chose the key; the worker keeps it in the credential record.
-    SetKey(crate::web::key::DeviceKey),
+    SetKey(DeviceKey),
     /// The page replaced the extra DNS names the leaf certificate carries.
-    SetCertNames(crate::drivers::credentials::CertNames),
+    SetCertNames(CertNames),
     /// The page asked for a new CA; the old anchor stops matching immediately.
     RegenerateCa,
     /// The splash is over, and this is whether the hold asked for setup mode. A boot decision

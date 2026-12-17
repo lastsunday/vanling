@@ -4,6 +4,7 @@
 
 use core::cell::RefCell;
 
+use crate::boot::mark_healthy;
 use critical_section::Mutex;
 use embassy_executor::Spawner;
 use embassy_time::{Duration, Timer};
@@ -84,7 +85,7 @@ async fn feed_watchdog(readiness: &'static Readiness) -> ! {
         feed();
         if !health_reported && readiness.is_ready() {
             health_reported = true;
-            crate::boot::mark_healthy();
+            mark_healthy();
             log::info!(
                 "[WATCHDOG] the first frame was shown and the network path settled; this boot \
                  is healthy"

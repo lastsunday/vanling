@@ -92,9 +92,10 @@ fn reachable(page: PageId, backed: Backed) -> PageId {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iot_core::drivers::motion::MotionCapabilities;
 
     const ALL_BACKED: Backed = Backed {
-        motion: Some(iot_core::drivers::motion::MotionCapabilities::EMPTY),
+        motion: Some(MotionCapabilities::EMPTY),
         audio: true,
         playback: true,
         camera: true,

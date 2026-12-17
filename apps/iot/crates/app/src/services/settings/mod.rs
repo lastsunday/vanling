@@ -7,10 +7,12 @@ mod tests;
 use crate::shared::intent::{BusinessIntent, ClipboardIntent, SettingsIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
 
+use super::Service;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SettingsService;
 
-impl super::Service for SettingsService {
+impl Service for SettingsService {
     fn apply(
         &mut self,
         intent: &BusinessIntent,

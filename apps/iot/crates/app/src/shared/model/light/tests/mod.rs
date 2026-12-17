@@ -1,7 +1,7 @@
 use super::notice::{FLASHES, JOINED_FLASH_MS, OFFLINE_FLASH_MS, REFUSED_FLASH_MS};
 use super::*;
 use iot_core::drivers::network::NetworkError;
-use iot_core::light::{Effect, Rgb};
+use iot_core::light::{Effect, Rgb, brightness_of};
 
 #[test]
 fn a_glass_breath_rides_its_own_envelope_and_holds_one_hue() {
@@ -10,10 +10,7 @@ fn a_glass_breath_rides_its_own_envelope_and_holds_one_hue() {
         assert_eq!(breath.at(0).phase, 0, "the period starts at the trough");
         assert_eq!(breath.at(period / 2).phase, 255, "and peaks halfway");
         assert_eq!(breath.at(period / 2).color, breath.at(period * 3 / 2).color);
-        assert_eq!(
-            iot_core::light::brightness_of(breath.at(period / 2).color),
-            breath.max_value
-        );
+        assert_eq!(brightness_of(breath.at(period / 2).color), breath.max_value);
     }
 }
 
@@ -24,10 +21,7 @@ fn a_steady_glow_holds_one_colour_at_the_peak() {
     let first = breath.at(0);
     let later = breath.at(u32::from(breath.period_ms) * 3 / 2);
     assert_eq!(first.color, later.color);
-    assert_eq!(
-        iot_core::light::brightness_of(first.color),
-        breath.max_value
-    );
+    assert_eq!(brightness_of(first.color), breath.max_value);
 }
 
 #[test]
@@ -37,14 +31,8 @@ fn a_cycle_holds_brightness_and_turns_the_hue() {
     breath.hue = 0;
     let first = breath.at(0);
     let quarter = breath.at(u32::from(breath.period_ms) / 4);
-    assert_eq!(
-        iot_core::light::brightness_of(first.color),
-        breath.max_value
-    );
-    assert_eq!(
-        iot_core::light::brightness_of(quarter.color),
-        breath.max_value
-    );
+    assert_eq!(brightness_of(first.color), breath.max_value);
+    assert_eq!(brightness_of(quarter.color), breath.max_value);
     assert_ne!(first.color, quarter.color);
 }
 
@@ -83,7 +71,7 @@ fn every_pattern_is_deterministic_and_stays_in_its_envelope() {
         for t in [0, 13, period / 3, period / 2, period] {
             let first = breath.at(t);
             assert_eq!(first, breath.at(t), "{pattern:?} at {t} is deterministic");
-            let value = iot_core::light::brightness_of(first.color);
+            let value = brightness_of(first.color);
             assert!(
                 value >= floor && value <= breath.max_value,
                 "{pattern:?} at {t}: {value} outside {floor}..={}",

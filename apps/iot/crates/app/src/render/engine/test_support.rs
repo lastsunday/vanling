@@ -2,14 +2,14 @@
 
 use crate::render::{Appearance, Differ, LightAppearance};
 use crate::shared::intent::{BusinessIntent, NavigationIntent};
-use crate::shared::model::{DeviceState, LightState, MAX_LIGHTS};
+use crate::shared::model::{DeviceState, HttpState, LightState, MAX_LIGHTS};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot};
-use crate::state::DeviceManager;
+use crate::state::{Breath, DeviceManager};
 use iot_core::demand::{EffectiveDemand, Mode};
 
 use super::projection::frame_snapshot;
 
-pub(super) const BOOT_BREATH: crate::state::Breath = match LightState::boot() {
+pub(super) const BOOT_BREATH: Breath = match LightState::boot() {
     LightState::Breath(breath) => breath,
     _ => panic!("the boot light breathes"),
 };
@@ -38,7 +38,7 @@ impl Seen {
 pub(super) fn state(light: LightState) -> DeviceState {
     DeviceState {
         lights: [light; MAX_LIGHTS],
-        http: crate::shared::model::HttpState::seeded(),
+        http: HttpState::seeded(),
         ..DeviceState::default()
     }
 }

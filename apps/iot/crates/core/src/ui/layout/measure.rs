@@ -2,7 +2,8 @@
 //! after the frame that produced them is gone.
 
 use super::MAX_SCROLL_AREAS;
-use super::node::NodeId;
+use super::Tree;
+use super::node::{NONE, NodeId};
 use super::scroll::{ScrollId, ScrollInfo};
 use super::style::Interaction;
 use crate::ui::Rect;
@@ -174,7 +175,7 @@ impl Layout {
     }
 }
 
-impl super::Tree {
+impl Tree {
     /// Reads a laid-out tree's rectangles back out for the next hit test.
     pub(crate) fn geometry(&self) -> Layout {
         let mut layout = Layout::default();
@@ -200,7 +201,7 @@ impl super::Tree {
             }
         }
         for (index, slot) in self.scrolls.iter().enumerate() {
-            if slot.node == super::node::NONE {
+            if slot.node == NONE {
                 continue;
             }
             layout.scrolls[index] = ScrollInfo {
@@ -218,7 +219,7 @@ impl super::Tree {
     fn clip_of(&self, clip: Rect) -> u8 {
         self.scrolls
             .iter()
-            .position(|slot| slot.node != super::node::NONE && self.rect(NodeId(slot.node)) == clip)
+            .position(|slot| slot.node != NONE && self.rect(NodeId(slot.node)) == clip)
             .and_then(|index| u8::try_from(index + 1).ok())
             .unwrap_or(0)
     }

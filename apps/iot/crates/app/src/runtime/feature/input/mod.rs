@@ -2,6 +2,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::runtime::workers::Input;
 use crate::shared::intent::{BusinessIntent, Intent, NavigationIntent, recognize};
 use crate::shared::ui::interaction::recognize::TouchGestures;
 use crate::state::PageId;
@@ -149,7 +150,7 @@ fn apply_decision(
     }
     if moved {
         use core::fmt::Write;
-        let mut report = alloc::string::String::new();
+        let mut report = String::new();
         for (index, entry) in sources.iter().enumerate() {
             let separator = if index == 0 { "" } else { ", " };
             let name = entry.name();
@@ -185,7 +186,7 @@ pub async fn input_task(
     intent_bus: &'static IntentBus,
     mut sources: Vec<PollEntry>,
     configurator: &Configurator,
-    input: crate::runtime::workers::Input<'_>,
+    input: Input<'_>,
     second_core_peak: fn() -> Option<(usize, usize)>,
 ) -> ! {
     let mut ticker = Ticker::every(Duration::from_millis(INPUT_BASE_MS));
@@ -276,7 +277,7 @@ pub async fn input_task(
         let now = Instant::now();
         let window_ms = now.saturating_duration_since(last_report).as_millis();
         if window_ms >= HOLD_REPORT_MS {
-            let mut parts = alloc::string::String::new();
+            let mut parts = String::new();
             use core::fmt::Write;
             for (entry, (seen, worst)) in sources.iter().zip(polled.iter().zip(worst_us.iter())) {
                 if !seen {

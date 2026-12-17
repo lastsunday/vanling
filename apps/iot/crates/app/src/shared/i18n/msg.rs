@@ -1,6 +1,6 @@
 //! The panel's copy keys, and the one place a language picks a catalog.
 
-use super::Lang;
+use super::{Lang, en, zh_hans, zh_hant};
 
 macro_rules! messages {
     ($($name:ident),+ $(,)?) => {
@@ -281,9 +281,9 @@ messages! {
 impl Msg {
     pub const fn text(self, lang: Lang) -> &'static str {
         match lang {
-            Lang::En => super::en::text(self),
-            Lang::ZhHans => super::zh_hans::text(self),
-            Lang::ZhHant => super::zh_hant::text(self),
+            Lang::En => en::text(self),
+            Lang::ZhHans => zh_hans::text(self),
+            Lang::ZhHant => zh_hant::text(self),
         }
     }
 

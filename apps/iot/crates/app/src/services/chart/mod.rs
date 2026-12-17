@@ -19,7 +19,7 @@ use crate::shared::ui::widgets::{
     PieChart, ProgressRing, SignalBars, Sparkline, Spectrum, Waveform,
 };
 
-use super::{LocalPage, Service};
+use super::{LocalPage, ScrollPage, Service};
 
 const BARS: [u8; 6] = [30, 55, 20, 80, 45, 65];
 const WAVE: [i8; 12] = [0, 24, -32, 48, -16, 12, -40, 30, 0, -20, 36, -8];
@@ -47,7 +47,7 @@ pub struct ChartBody {
     view: ChartSnapshot,
 }
 
-pub type ChartPage = crate::services::ScrollPage<ChartBody, 1>;
+pub type ChartPage = ScrollPage<ChartBody, 1>;
 
 impl Default for ChartBody {
     fn default() -> Self {

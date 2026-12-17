@@ -3,6 +3,8 @@ use embedded_hal::i2c::I2c;
 use super::register_seq;
 use register_seq::{Step, merge, write};
 
+use crate::hardware::{Address, Named, SelfCheck, Status};
+
 /// Datasheet 2.1: the seven-bit write address.
 pub const ES8311_I2C_ADDR: u8 = 0x18;
 /// The same part with its address pin strapped high.
@@ -415,21 +417,20 @@ impl<D: I2c> Es8311<D> {
     }
 }
 
-impl<D: I2c> crate::hardware::Named for Es8311<D> {
+impl<D: I2c> Named for Es8311<D> {
     const NAME: &'static str = "speaker";
 }
 
-impl<D: I2c> crate::hardware::SelfCheck for Es8311<D> {
+impl<D: I2c> SelfCheck for Es8311<D> {
     fn name(&self) -> &'static str {
         "speaker"
     }
 
-    fn id(&self) -> Option<crate::hardware::Address> {
-        Some(crate::hardware::Address::new(self.addr))
+    fn id(&self) -> Option<Address> {
+        Some(Address::new(self.addr))
     }
 
-    fn check(&mut self) -> crate::hardware::Status {
-        use crate::hardware::Status;
+    fn check(&mut self) -> Status {
         match self.chip_id() {
             Err(_) => Status::silent(),
             Ok(id) if !id.is_expected() => Status::refused("not an ES8311"),
@@ -698,8 +699,6 @@ mod tests {
 
     #[test]
     fn a_self_check_names_the_part_and_the_address_it_answers_on() {
-        use crate::hardware::{Address, SelfCheck};
-
         let codec = codec();
         assert_eq!(codec.name(), "speaker");
         assert_eq!(codec.id(), Some(Address::new(ES8311_I2C_ADDR)));
@@ -707,8 +706,6 @@ mod tests {
 
     #[test]
     fn a_self_check_tells_a_wrong_chip_from_a_silent_one() {
-        use crate::hardware::{SelfCheck, Status};
-
         assert_eq!(codec().check(), Status::refused("not running"));
         assert_eq!(settle().check(), Status::answered());
 

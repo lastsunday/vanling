@@ -5,6 +5,8 @@ use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::PageSnapshot;
 
+use iot_core::ui::Layout;
+
 use super::Services;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -25,7 +27,7 @@ impl Services {
         &mut self,
         op: &InputIntent,
         state: &DeviceState,
-        _layout: &iot_core::ui::Layout,
+        _layout: &Layout,
     ) -> Option<BusinessIntent> {
         self.headless.buttons(op, state)
     }
@@ -40,5 +42,5 @@ impl Services {
 
     pub fn tick(&mut self, _page: PageId, _step_ms: u16) {}
 
-    pub fn remeasure(&mut self, _page: PageId, _layout: &iot_core::ui::Layout) {}
+    pub fn remeasure(&mut self, _page: PageId, _layout: &Layout) {}
 }

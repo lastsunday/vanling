@@ -1,11 +1,12 @@
 //! What the speaker played, held far enough back for the canceller to see the sample leaving the
 //! codec. The play cursor follows the DMA's free-space reading; the write pointer is 120 ms ahead of
 //! the wire, outside the 4 ms search window.
+use super::MAX_DELAY;
 use crate::drivers::audio::decimator::{DECIMATION, Decimator};
 
 /// The canceller's search window in frames, at the codec's rate: how far ahead of the play
 /// cursor a caller may legitimately ask for.
-pub const SEARCH_FRAMES: usize = super::MAX_DELAY * DECIMATION as usize;
+pub const SEARCH_FRAMES: usize = MAX_DELAY * DECIMATION as usize;
 
 /// Frames of log the worst case needs: everything the transmit ring can still be holding,
 /// plus everything the receive ring can still be holding undrained, plus the search window.

@@ -1,4 +1,5 @@
 use iot_core::drivers::input::GestureEvent;
+use iot_core::ui::panel::TOUCH_MIN;
 use iot_core::ui::{Hit, Rect};
 
 use crate::shared::intent::{GestureIntent, Key, Layer};
@@ -11,7 +12,7 @@ pub const ROWS: usize = 4;
 pub const KEYS: usize = COLUMNS * ROWS;
 
 /// One key's height: four rows plus a field fit the page body.
-pub const KEY_H: i32 = iot_core::ui::panel::TOUCH_MIN as i32;
+pub const KEY_H: i32 = TOUCH_MIN as i32;
 pub const H: i16 = (KEY_H * ROWS as i32) as i16;
 
 /// The keyboard's slot in the laid-out declaration.

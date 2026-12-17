@@ -10,6 +10,7 @@ use iot_core::light::Rgb;
 
 use crate::components::backlight::Backlight;
 use crate::components::st7789::St7789;
+use crate::hardware::{Address, SelfCheck, Status};
 use crate::stack::main_stack_bytes;
 
 mod camera;
@@ -101,16 +102,16 @@ impl RgbLight for Screen {
     }
 }
 
-impl crate::hardware::SelfCheck for Screen {
+impl SelfCheck for Screen {
     fn name(&self) -> &'static str {
         self.panel.name()
     }
 
-    fn id(&self) -> Option<crate::hardware::Address> {
+    fn id(&self) -> Option<Address> {
         self.panel.id()
     }
 
-    fn check(&mut self) -> crate::hardware::Status {
+    fn check(&mut self) -> Status {
         self.panel.check()
     }
 }

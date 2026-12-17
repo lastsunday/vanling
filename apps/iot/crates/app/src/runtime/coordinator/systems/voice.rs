@@ -4,6 +4,7 @@
 
 use alloc::vec::Vec;
 
+use iot_bsp_esp::stack;
 use iot_core::drivers::media;
 
 use crate::runtime::feature::playback::{self, Shared};
@@ -72,8 +73,8 @@ impl VoiceSystem {
             self.reported = true;
             log::info!(
                 "[VOICE] encode base {} B of {} B",
-                iot_bsp_esp::stack::depth(),
-                iot_bsp_esp::stack::main_stack_bytes()
+                stack::depth(),
+                stack::main_stack_bytes()
             );
         }
         if self.samples.len() < voice::AUDIO_SAMPLES {

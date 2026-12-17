@@ -1,6 +1,7 @@
 //! One frame of internal DRAM: the descriptor chain is a line, not a circle, so it returns
 //! only by rebuilding, dropping what the sensor sends meanwhile.
 
+use embedded_hal::i2c::I2c;
 use esp_hal::dma::aligned::{DmaAlignedMut, DmaAlignedRef};
 use esp_hal::dma::{
     BurstSize, DmaBufError, DmaDescriptor, DmaError, DmaRxBuffer, Owner, Preparation,
@@ -8,10 +9,12 @@ use esp_hal::dma::{
 use esp_hal::dma_descriptors_chunk_size;
 use esp_hal::gpio::{Output, OutputSignal};
 use esp_hal::lcd_cam::cam::{self, Camera, CameraTransfer, EofMode, VhdeMode};
+use esp_hal::peripherals::LCD_CAM;
 use esp_hal::time::Rate;
 use iot_core::drivers::camera::{CameraCounters, FrameAdvance, FrameSource, WindowGeometry};
 
-use crate::components::gc2145::WindowGeometry as SensorGeometry;
+use crate::components::gc2145::{Gc2145, WindowGeometry as SensorGeometry};
+use crate::hardware::{Address, Named, SelfCheck, Status};
 
 /// A sensor that reports the readout window.
 pub trait WindowReadable {
@@ -30,7 +33,7 @@ pub trait SensorStart {
     fn restart(&mut self) -> Result<(), &'static str>;
 }
 
-impl<D: embedded_hal::i2c::I2c> WindowReadable for crate::components::gc2145::Gc2145<D> {
+impl<D: I2c> WindowReadable for Gc2145<D> {
     fn window(&mut self) -> Option<SensorGeometry> {
         self.read_window_geometry().ok()
     }
@@ -149,7 +152,7 @@ impl FrameRing {
             };
             let expected_buffer = self.buffer.as_ptr() as usize + walked * CHUNK_BYTES;
             let expected_next = if walked + 1 < DESCRIPTOR_COUNT {
-                base + (walked + 1) * core::mem::size_of::<DmaDescriptor>()
+                base + (walked + 1) * size_of::<DmaDescriptor>()
             } else {
                 0
             };
@@ -317,8 +320,8 @@ type Transfer = CameraTransfer<'static, FrameRing>;
 /// Logs the peripheral's configuration registers against what the HAL asked for: esp-hal
 /// programs them before requesting the module clock, so a write that lands first is dropped.
 pub fn report_peripheral_config(label: &str) {
-    let ctrl1 = esp_hal::peripherals::LCD_CAM::regs().cam_ctrl1().read();
-    let ctrl = esp_hal::peripherals::LCD_CAM::regs().cam_ctrl().read();
+    let ctrl1 = LCD_CAM::regs().cam_ctrl1().read();
+    let ctrl = LCD_CAM::regs().cam_ctrl().read();
     log::debug!(
         "[CAM] {label}: bytelen={} (want {EOF_BYTE_LEN}) stop_en={} vs_eof_en={} two_byte={} \
          vh_de={} start={}",
@@ -379,7 +382,7 @@ pub struct Gc2145Capture<S> {
     // `None` once a re-arm failed: a transfer that does not take has no ring to put back, so a
     // failed repair reports no frames instead of panicking on the next poll.
     transfer: Option<Transfer>,
-    parked: Option<(esp_hal::lcd_cam::cam::Camera<'static>, FrameRing)>,
+    parked: Option<(Camera<'static>, FrameRing)>,
     clock: MasterClock,
     sensor: S,
     frames: u32,
@@ -615,11 +618,7 @@ impl<S: WindowReadable + SensorStart> Gc2145Capture<S> {
         if now_ms.saturating_sub(advanced_at) <= STALL_MS {
             return self.counters();
         }
-        let running = esp_hal::peripherals::LCD_CAM::regs()
-            .cam_ctrl1()
-            .read()
-            .cam_start()
-            .bit_is_set();
+        let running = LCD_CAM::regs().cam_ctrl1().read().cam_start().bit_is_set();
         log::warn!(
             "[CAM] no descriptor completed in {} ms, stalled at {} of {}, peripheral {} (re-arm {})",
             now_ms.saturating_sub(advanced_at),
@@ -766,16 +765,16 @@ impl<S: WindowReadable + SensorStart> FrameSource for Gc2145Capture<S> {
     }
 }
 
-impl<S: crate::hardware::SelfCheck> crate::hardware::SelfCheck for Gc2145Capture<S> {
+impl<S: SelfCheck> SelfCheck for Gc2145Capture<S> {
     fn name(&self) -> &'static str {
         self.sensor.name()
     }
 
-    fn id(&self) -> Option<crate::hardware::Address> {
+    fn id(&self) -> Option<Address> {
         self.sensor.id()
     }
 
-    fn check(&mut self) -> crate::hardware::Status {
+    fn check(&mut self) -> Status {
         // The part does not answer its address while the master clock is gated, and the product
         // routes that clock only while frames are taken. This runs before the radio associates,
         // so the clock goes out for the two register reads and is gated again.
@@ -791,6 +790,6 @@ impl<S: crate::hardware::SelfCheck> crate::hardware::SelfCheck for Gc2145Capture
     }
 }
 
-impl<S: crate::hardware::Named> crate::hardware::Named for Gc2145Capture<S> {
+impl<S: Named> Named for Gc2145Capture<S> {
     const NAME: &'static str = S::NAME;
 }

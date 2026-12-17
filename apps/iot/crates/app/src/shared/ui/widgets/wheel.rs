@@ -7,7 +7,7 @@ use core::hash::Hash;
 use iot_core::drivers::input::GestureEvent;
 use iot_core::ui::panel::{LINE, TOUCH_MIN};
 use iot_core::ui::text::format_u16;
-use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget};
+use iot_core::ui::{Canvas, Hit, NodeId, Rect, Style, Ui, Widget, hash_of};
 
 use crate::shared::intent::GestureIntent;
 use crate::shared::ui::foundation::role;
@@ -27,7 +27,7 @@ const _: () = assert!(WIDTH == 56 && HEIGHT == 132);
 /// The inline wheel's slot in the laid-out declaration.
 pub const TAG: u16 = Slot::Wheel as u16;
 
-pub const MIN_ROW_H: i16 = iot_core::ui::panel::TOUCH_MIN as i16;
+pub const MIN_ROW_H: i16 = TOUCH_MIN as i16;
 
 /// The wheel gesture, read against the wheel's own box and column count.
 pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
@@ -199,7 +199,7 @@ impl WheelViewData {
 
     /// A fingerprint of the rows this wheel draws.
     pub fn state(self) -> u32 {
-        iot_core::ui::hash_of(&self)
+        hash_of(&self)
     }
 }
 

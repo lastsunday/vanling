@@ -1,12 +1,13 @@
 //! Bulk delay: how far the microphone's copy of the speaker trails the one that was sent.
 //! Normalized cross-correlation over a fixed history, then a lock that follows it slowly.
 //! `[实测]` one search is 11 ms at 240 MHz.
+use super::MAX_DELAY;
 use super::power::PowerMeter;
 
 // Half-width of the search, in samples: 4 ms either way at [`SAMPLE_RATE_HZ`]. The desk-to-speaker
 // distance a microphone sits at is about a millisecond, so most of this window is headroom for the
 // pipeline between the two.
-const SEARCH: usize = super::MAX_DELAY;
+const SEARCH: usize = MAX_DELAY;
 
 // Samples of history the correlation runs over: 32 ms, long enough that a
 // talker's pitch gives the correlation something to lock onto rather than
@@ -42,7 +43,7 @@ const DRIFT_SAMPLES: usize = 2;
 const MISSES_BEFORE_MOVING: u32 = 4;
 
 const _: () = assert!(WINDOW + SEARCH <= HISTORY);
-const _: () = assert!(SEARCH == super::MAX_DELAY);
+const _: () = assert!(SEARCH == MAX_DELAY);
 
 /// Bands the wide scan's path energy is accumulated into: two milliseconds each. This is
 /// not an impulse response and must not be read as one.

@@ -17,7 +17,7 @@ use crate::shared::ui::widgets::{
     reorderable_list, timeline, tree_view,
 };
 
-use super::{LocalPage, Service};
+use super::{LocalPage, ScrollPage, Service};
 
 const TREE_ROWS: usize = 6;
 const ENTRY_ROWS: usize = 4;
@@ -159,7 +159,7 @@ pub struct RecordsBody {
     view: RecordsSnapshot,
 }
 
-pub type RecordsPage = crate::services::ScrollPage<RecordsBody, 1>;
+pub type RecordsPage = ScrollPage<RecordsBody, 1>;
 
 impl RecordsBody {
     fn snapshot(&self) -> RecordsSnapshot {

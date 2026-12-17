@@ -1,18 +1,23 @@
 //! What a request means: the SPA's files and the API the page polls.
 
 use iot_core::drivers::credentials::CertNames;
-use iot_core::drivers::network::{ApList, Credentials, Ssid};
+use iot_core::drivers::network::{ApList, Credentials, JoinRequest, Ssid};
+use iot_core::provision::BASE_URL;
+use iot_core::provision::scan::scan_json_len;
+use iot_core::ui::ThemeId;
 use iot_core::web::asset;
 use iot_core::web::http::{Method, Request, Response, Status};
-use iot_core::web::json::{Object, push_field, push_string};
+use iot_core::web::json::{Object, push_bssid, push_field, push_string};
 use iot_core::web::key::DeviceKey;
 use iot_core::web::wire::{Bounded, Sink, push_usize};
 
+use crate::assets::WEB;
+use crate::shared::i18n::Lang;
 use crate::shared::intent::{
     AudioIntent, BusinessIntent, GlowConfig, LightAction, LightConfig, LightMode, LightingControl,
     LightingIntent, NavigationIntent, PlaybackAction, SettingsIntent,
 };
-use crate::shared::model::GlowScope;
+use crate::shared::model::{GlowScope, MAX_LIGHTS};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::WebState;
 use crate::shared::ui::foundation::tag::Tag;
@@ -71,7 +76,7 @@ pub fn route<'a>(
         return reply(Response::no_content());
     }
 
-    match &crate::assets::WEB {
+    match &WEB {
         Some(bundle) => {
             // The access point's entry is the small setup page; the LAN keeps the console.
             let entry = if context.setup {
@@ -95,7 +100,7 @@ pub fn route<'a>(
                     && !request.path.starts_with("/assets/")
                     && context.setup =>
                 {
-                    reply(Response::redirect(iot_core::provision::BASE_URL))
+                    reply(Response::redirect(BASE_URL))
                 }
                 // Hash routing needs the entry document for any path the bundle does not carry.
                 None if request.method == Method::Get && !request.path.starts_with("/assets/") => {
@@ -192,7 +197,7 @@ fn api<'a>(
             match context.scan {
                 Some(list) => Action::Scan(Response {
                     generation: Some(context.scan_generation),
-                    ..Response::json_list(iot_core::provision::scan::scan_json_len(list))
+                    ..Response::json_list(scan_json_len(list))
                 }),
                 None => reply(Response::unavailable()),
             }
@@ -241,7 +246,7 @@ fn hello(out: &mut Bounded<'_>, context: &RequestFacts<'_>) -> usize {
         && push_string(out, context.name)
         && push_field(out, &mut comma, "mac")
         && out.write(b"\"")
-        && iot_core::web::json::push_bssid(out, context.mac)
+        && push_bssid(out, context.mac)
         && out.write(b"\"")
         && push_field(out, &mut comma, "setup")
         && out.write(if context.setup { b"true" } else { b"false" })
@@ -409,13 +414,13 @@ pub(crate) fn dispatch(
         "settings" => {
             let mut intent = None;
             if let Some(lang) = object.str("lang") {
-                let lang = crate::shared::i18n::Lang::from_name(lang).ok_or("no such language")?;
+                let lang = Lang::from_name(lang).ok_or("no such language")?;
                 intent = Some(BusinessIntent::Settings(SettingsIntent::SetLang { lang }));
             }
             if let Some(theme) = object.str("theme") {
                 let theme = match theme {
-                    "dark" => iot_core::ui::ThemeId::Dark,
-                    "light" => iot_core::ui::ThemeId::Light,
+                    "dark" => ThemeId::Dark,
+                    "light" => ThemeId::Light,
                     _ => return Err("no such theme"),
                 };
                 intent = Some(BusinessIntent::Settings(SettingsIntent::SetTheme { theme }));
@@ -457,7 +462,7 @@ fn network(object: &Object, _context: &RequestFacts<'_>) -> Result<Verb, &'stati
             let password = object.str("password").unwrap_or("");
             let credentials = Credentials::from_text(ssid, password)
                 .map_err(|_| "the radio refuses that network")?;
-            NetworkCommand::Join(iot_core::drivers::network::JoinRequest::Typed(credentials))
+            NetworkCommand::Join(JoinRequest::Typed(credentials))
         }
         "leave" => NetworkCommand::Leave,
         "forget" => {
@@ -477,7 +482,7 @@ fn instance(object: &Object) -> Result<u8, &'static str> {
     let instance = object.int("instance").unwrap_or(0);
     u8::try_from(instance)
         .ok()
-        .filter(|instance| usize::from(*instance) < crate::shared::model::MAX_LIGHTS)
+        .filter(|instance| usize::from(*instance) < MAX_LIGHTS)
         .ok_or("no such light")
 }
 

@@ -6,6 +6,7 @@ use crate::shared::model::EFFECTS;
 use crate::shared::route::PageId;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::font::Metrics;
+use iot_core::ui::typeset;
 
 fn layout(page: &LightingPage) -> Layout {
     testkit::layout(page, PageId::Lighting)
@@ -85,13 +86,13 @@ fn every_effect_has_one_cell_in_exactly_one_row() {
 
 #[test]
 fn every_pattern_label_fits_its_cell() {
-    let metrics = iot_core::ui::font::Metrics::at(iot_core::ui::font::Metrics::ROOT as u16);
+    let metrics = Metrics::at(Metrics::ROOT as u16);
     let cell = (CONTENT_W / PATTERN_ROWS[0].len() as i16) as usize;
     for lang in Lang::ALL {
         for pattern in EFFECTS {
             let label = pattern_msg(pattern).bytes(*lang);
             assert!(
-                iot_core::ui::typeset::max_content(label, metrics) <= cell,
+                typeset::max_content(label, metrics) <= cell,
                 "{pattern:?} {lang:?} label overflows its cell"
             );
         }

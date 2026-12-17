@@ -546,6 +546,7 @@ fn centered(canvas: &mut Canvas<'_>, rect: Rect, run: &[u8], fg: Color) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::intent::recognize;
     use crate::shared::model::ScrollBarMode;
 
     const CONFIG: ScrollConfig = ScrollConfig {
@@ -653,7 +654,7 @@ mod tests {
         host.drag_to(0, 30, y, 40);
         assert!(host.view().reveal.is_some());
         assert_eq!(
-            host.consume(&crate::shared::intent::recognize(tap_event(90, y), 0)),
+            host.consume(&recognize(tap_event(90, y), 0)),
             Some(ListEvent::Delete(0))
         );
     }

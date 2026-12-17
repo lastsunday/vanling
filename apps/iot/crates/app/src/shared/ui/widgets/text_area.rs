@@ -88,6 +88,7 @@ fn split(run: &[u8]) -> (&[u8], &[u8]) {
 mod tests {
     use super::*;
     use crate::shared::surface::{finish, headless};
+    use iot_core::ui::panel::LINE;
 
     #[test]
     fn every_row_is_a_line_even_when_the_run_is_short() {
@@ -101,7 +102,7 @@ mod tests {
         };
         finish(&mut ui);
         let rect = ui.rect(id);
-        assert!(rect.h >= i32::from(iot_core::ui::panel::LINE as i16) * 4);
+        assert!(rect.h >= i32::from(LINE as i16) * 4);
     }
 
     #[test]

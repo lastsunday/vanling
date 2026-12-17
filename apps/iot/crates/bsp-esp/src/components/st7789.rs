@@ -5,6 +5,7 @@ use embedded_hal::spi::SpiBus;
 use esp_hal::Blocking;
 use esp_hal::delay::Delay;
 use esp_hal::gpio::Output;
+use esp_hal::spi::Error as SpiError;
 use esp_hal::spi::Mode;
 use esp_hal::spi::master as spi_master;
 use esp_hal::time::{Duration, Instant};
@@ -15,6 +16,8 @@ use mipidsi::{Builder, InitError};
 
 use iot_core::drivers::surface::{DamageRect, FrameDamage};
 
+use crate::hardware::{SelfCheck, Status};
+
 pub const SPI_FREQ_HZ: u32 = 80_000_000;
 pub const SPI_MODE: Mode = Mode::_2;
 
@@ -23,7 +26,7 @@ const SPI_SCRATCH_BYTES: usize = 8192;
 /// Panel bring-up failure.
 #[derive(Debug)]
 pub enum St7789Error {
-    Spi(esp_hal::spi::Error),
+    Spi(SpiError),
     Config,
 }
 
@@ -90,7 +93,7 @@ impl Spi4 {
         &mut self,
         word: &[u8; N],
         used: &mut usize,
-    ) -> Result<(), esp_hal::spi::Error> {
+    ) -> Result<(), SpiError> {
         if *used + N > self.buffer.len() {
             SpiBus::write(&mut self.spi, &self.buffer[..*used])?;
             *used = 0;
@@ -100,13 +103,13 @@ impl Spi4 {
         Ok(())
     }
 
-    fn write_data(&mut self, data: &[u8]) -> Result<(), esp_hal::spi::Error> {
+    fn write_data(&mut self, data: &[u8]) -> Result<(), SpiError> {
         self.dc.set_high();
         SpiBus::write(&mut self.spi, data)
     }
 
     /// Sets the write window and opens the pixel stream.
-    fn window(&mut self, x0: u16, y0: u16, x1: u16, y1: u16) -> Result<(), esp_hal::spi::Error> {
+    fn window(&mut self, x0: u16, y0: u16, x1: u16, y1: u16) -> Result<(), SpiError> {
         self.emit_command(0x2A, &[])?;
         self.write_data(&[(x0 >> 8) as u8, x0 as u8, (x1 >> 8) as u8, x1 as u8])?;
         self.emit_command(0x2B, &[])?;
@@ -114,7 +117,7 @@ impl Spi4 {
         self.emit_command(0x2C, &[])
     }
 
-    fn emit_command(&mut self, command: u8, args: &[u8]) -> Result<(), esp_hal::spi::Error> {
+    fn emit_command(&mut self, command: u8, args: &[u8]) -> Result<(), SpiError> {
         self.dc.set_low();
         SpiBus::write(&mut self.spi, &[command])?;
         if !args.is_empty() {
@@ -127,7 +130,7 @@ impl Spi4 {
     /// Sends the frame a chunk at a time, yielding between chunks. One transfer for the whole
     /// frame holds the cooperative executor for the ~15 ms the pixels take on the wire; a
     /// chunk is ~1.5 ms, so the feed and the capture poll keep their turns.
-    async fn write_pixels(&mut self, data: &[u8]) -> Result<Wire, esp_hal::spi::Error> {
+    async fn write_pixels(&mut self, data: &[u8]) -> Result<Wire, SpiError> {
         let mut wire = Wire::ZERO;
         let mut chunks = data.chunks(FRAME_CHUNK_BYTES);
         if let Some(first) = chunks.next() {
@@ -143,7 +146,7 @@ impl Spi4 {
     /// A chunk is always pixel data, so this owns the DC level: leaving it low sends the
     /// bytes as commands, and a stray `0x01`/`0x28` in the pixels resets the panel or blanks
     /// it until the next full bring-up.
-    fn write_chunk(&mut self, chunk: &[u8]) -> Result<Duration, esp_hal::spi::Error> {
+    fn write_chunk(&mut self, chunk: &[u8]) -> Result<Duration, SpiError> {
         self.dc.set_high();
         let started = Instant::now();
         SpiBus::write(&mut self.spi, chunk)?;
@@ -153,7 +156,7 @@ impl Spi4 {
 
 impl Interface for Spi4 {
     type Word = u8;
-    type Error = esp_hal::spi::Error;
+    type Error = SpiError;
 
     const KIND: InterfaceKind = InterfaceKind::Serial4Line;
 
@@ -284,7 +287,7 @@ impl St7789 {
         &mut self,
         frame: &[u8],
         damage: FrameDamage,
-    ) -> Result<Wire, esp_hal::spi::Error> {
+    ) -> Result<Wire, SpiError> {
         if damage.is_full() {
             self.spi.window(0, 0, self.width - 1, self.height - 1)?;
             return self.spi.write_pixels(frame).await;
@@ -297,11 +300,7 @@ impl St7789 {
     }
 
     /// One window: the rows of `rect`, each taken from its own place in the frame.
-    async fn write_rect(
-        &mut self,
-        frame: &[u8],
-        rect: DamageRect,
-    ) -> Result<Wire, esp_hal::spi::Error> {
+    async fn write_rect(&mut self, frame: &[u8], rect: DamageRect) -> Result<Wire, SpiError> {
         let (x0, y0) = (usize::from(rect.x), usize::from(rect.y));
         let x1 = usize::from(rect.right()).min(usize::from(self.width));
         let y1 = usize::from(rect.bottom()).min(usize::from(self.height));
@@ -324,12 +323,12 @@ impl St7789 {
     }
 }
 
-impl crate::hardware::SelfCheck for St7789 {
+impl SelfCheck for St7789 {
     fn name(&self) -> &'static str {
         "panel"
     }
 
-    fn check(&mut self) -> crate::hardware::Status {
-        crate::hardware::Status::declared()
+    fn check(&mut self) -> Status {
+        Status::declared()
     }
 }

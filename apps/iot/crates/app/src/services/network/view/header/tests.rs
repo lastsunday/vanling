@@ -3,6 +3,7 @@ use crate::shared::model::Entry;
 use alloc::vec;
 use alloc::vec::Vec;
 use iot_core::drivers::network::{NetworkMode, SetupHost, Ssid};
+use iot_core::ui::font::Metrics;
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
 
 fn ap(ssid: &[u8]) -> AccessPoint {
@@ -63,7 +64,7 @@ fn panel_front() -> LinkStatus {
 
 #[test]
 fn the_page_title_fits_the_column_before_the_window() {
-    let metrics = iot_core::ui::font::Metrics::at(iot_core::ui::font::Metrics::ROOT as u16);
+    let metrics = Metrics::at(Metrics::ROOT as u16);
     for lang in Lang::ALL {
         let width = metrics.measure(Msg::PageNetwork.bytes(*lang));
         assert!(

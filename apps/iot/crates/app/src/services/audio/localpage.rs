@@ -3,7 +3,7 @@
 use iot_core::drivers::audio::{dbfs, spl};
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::text::{format_dba, format_i32, format_u16};
-use iot_core::ui::{Children, Column, Either, Row, Style, Text, Widget};
+use iot_core::ui::{Children, Column, Either, Layout, Row, Style, Text, Widget};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{AudioIntent, BusinessIntent, InputIntent};
@@ -21,7 +21,7 @@ impl LocalPage for AudioService {
         &mut self,
         op: &InputIntent,
         state: &DeviceState,
-        _layout: &iot_core::ui::Layout,
+        _layout: &Layout,
     ) -> Option<BusinessIntent> {
         match op.event {
             InputEvent::Gesture(GestureEvent::Tap { .. }) => {

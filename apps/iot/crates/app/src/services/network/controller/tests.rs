@@ -1,6 +1,6 @@
 use super::*;
 use crate::shared::model::SetupWait;
-use iot_core::drivers::network::{Ipv4, LinkPhase, SetupPass};
+use iot_core::drivers::network::{AccessPoint, Ipv4, LinkPhase, SetupPass};
 
 fn in_setup(host: SetupHost, cancellable: bool) -> LinkStatus {
     LinkStatus {
@@ -184,9 +184,7 @@ fn the_passphrase_answer_names_the_state_it_moves_to() {
 fn a_confirmation_is_named_by_what_it_does() {
     assert_eq!(confirm_verb(Confirm::Leave), ControlKind::Leave);
     assert_eq!(
-        confirm_verb(Confirm::Forget(
-            iot_core::drivers::network::AccessPoint::default()
-        )),
+        confirm_verb(Confirm::Forget(AccessPoint::default())),
         ControlKind::Forget
     );
 }

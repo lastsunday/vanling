@@ -4,6 +4,8 @@ use core::sync::atomic::{AtomicPtr, Ordering};
 
 use embedded_alloc::LlffHeap as Heap;
 
+use crate::crashed_reset;
+
 #[cfg(feature = "esp32c6")]
 mod esp32c6;
 #[cfg(feature = "esp32s3")]
@@ -72,7 +74,7 @@ pub fn try_init_heap(allocator: &Heap, bytes: usize) -> Result<(), HeapError> {
 pub fn init_heap(allocator: &Heap, bytes: usize) {
     if let Err(error) = try_init_heap(allocator, bytes) {
         log::error!("[HEAP] {error:?}, resetting");
-        crate::crashed_reset();
+        crashed_reset();
     }
 }
 

@@ -5,7 +5,8 @@
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::Instant;
-use esp_hal::clock::CpuClock;
+use esp_hal::clock::{CpuClock, cpu_clock};
+use iot_chip_esp::set_cpu_clock;
 
 const PRESETS: [CpuClock; 3] = [CpuClock::_80MHz, CpuClock::_160MHz, CpuClock::_240MHz];
 
@@ -24,7 +25,7 @@ pub async fn measure() {
 }
 
 fn current() -> u32 {
-    esp_hal::clock::cpu_clock().as_mhz()
+    cpu_clock().as_mhz()
 }
 
 #[inline(never)]
@@ -145,5 +146,5 @@ fn switch(clock: CpuClock) {
     // SAFETY: the call disables interrupts across the register writes, and the bias it
     // declines to lower is whatever esp-hal set at bring-up — conservative at every
     // frequency below 240, and measured to hold at 240.
-    unsafe { iot_chip_esp::set_cpu_clock(clock) }
+    unsafe { set_cpu_clock(clock) }
 }

@@ -1,5 +1,6 @@
 //! A search box: a mark, the query, and the border a focused field takes.
 
+use iot_core::ui::font::Face;
 use iot_core::ui::{NodeId, Style, Ui, Widget};
 
 use crate::shared::ui::foundation::role;
@@ -14,7 +15,7 @@ const GAP: i16 = 4;
 /// Where the query starts inside the box: the mark's advance and the gap. The field that reads
 /// presses hands the same lead to its text, so a tap lands on the glyph under the finger.
 pub fn lead() -> i16 {
-    iot_core::ui::font::Face::new().advance('?') as i16 + GAP
+    Face::new().advance('?') as i16 + GAP
 }
 
 #[derive(Clone, Copy, Debug)]

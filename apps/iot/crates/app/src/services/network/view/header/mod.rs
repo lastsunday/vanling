@@ -11,7 +11,7 @@ use crate::shared::i18n::{Lang, Msg};
 use crate::shared::model::NetworkView;
 use crate::shared::ui::draw;
 use iot_core::drivers::network::{AccessPoint, Ipv4, LinkStatus};
-use iot_core::provision::{MAC_TEXT_BYTES, mac_text};
+use iot_core::provision::{ADDRESS, MAC_TEXT_BYTES, mac_text};
 use iot_core::ui::Canvas;
 use iot_core::ui::panel::{GLYPH, MARGIN, RIGHT, ROW_PITCH};
 
@@ -114,7 +114,7 @@ pub(crate) fn draw(
     }
     let address = if link.mode.is_setup() {
         if link.shows_setup_box() {
-            Some(Ipv4::from_octets(iot_core::provision::ADDRESS))
+            Some(Ipv4::from_octets(ADDRESS))
         } else {
             None
         }

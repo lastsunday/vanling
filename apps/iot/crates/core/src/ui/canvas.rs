@@ -568,6 +568,7 @@ fn in_damage(damage: Option<FrameDamage>, x: usize, y: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::drivers::surface::DamageRect;
     use alloc::vec;
     const WIDTH: usize = 32;
     const HEIGHT: usize = 24;
@@ -673,7 +674,7 @@ mod tests {
     fn damage_keeps_every_mark_inside_its_rectangles() {
         let mut bytes = frame();
         let mut damage = FrameDamage::NONE;
-        damage.add(crate::drivers::surface::DamageRect::new(8, 8, 8, 8));
+        damage.add(DamageRect::new(8, 8, 8, 8));
         {
             let mut canvas =
                 Canvas::new(&mut bytes, WIDTH, HEIGHT, Some(GROUND)).with_damage(damage);
@@ -697,12 +698,7 @@ mod tests {
     fn a_glyph_only_draws_the_damaged_rows() {
         let mut bytes = frame();
         let mut damage = FrameDamage::NONE;
-        damage.add(crate::drivers::surface::DamageRect::new(
-            0,
-            10,
-            WIDTH as u16,
-            4,
-        ));
+        damage.add(DamageRect::new(0, 10, WIDTH as u16, 4));
         {
             let mut canvas =
                 Canvas::new(&mut bytes, WIDTH, HEIGHT, Some(GROUND)).with_damage(damage);

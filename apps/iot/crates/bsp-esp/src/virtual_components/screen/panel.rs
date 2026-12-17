@@ -9,6 +9,7 @@ use esp_hal::spi::Error;
 
 use crate::components::backlight::Backlight;
 use crate::components::st7789::{St7789, Wire};
+use crate::hardware::{SelfCheck, Status};
 use iot_core::drivers::surface::FrameDamage;
 
 /// The frame the coordinator has just finished painting, handed over without a borrow.
@@ -119,13 +120,13 @@ impl Panel {
     }
 }
 
-impl crate::hardware::SelfCheck for Panel {
+impl SelfCheck for Panel {
     fn name(&self) -> &'static str {
         "panel"
     }
 
-    fn check(&mut self) -> crate::hardware::Status {
-        crate::hardware::Status::declared()
+    fn check(&mut self) -> Status {
+        Status::declared()
     }
 }
 

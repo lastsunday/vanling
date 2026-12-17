@@ -1,3 +1,4 @@
+use iot_core::ui::panel::LINE;
 use iot_core::ui::{Rect, ScrollId, ScrollInfo, Ui};
 
 use crate::shared::model::ScrollBarMode;
@@ -20,7 +21,7 @@ pub const STOP_PX_S: i16 = 150;
 pub const STEP_LINES: i8 = 3;
 
 /// Pixels one line of the panel's default face occupies; a taller face says so with `set_line_px`.
-pub const LINE_PX: i16 = iot_core::ui::panel::LINE as i16;
+pub const LINE_PX: i16 = LINE as i16;
 
 /// The layout-neutral switches a page sets for all its regions: edge bounce, the bar's mode,
 /// and the pull threshold.

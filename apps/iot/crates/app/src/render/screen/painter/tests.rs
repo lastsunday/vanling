@@ -1,8 +1,14 @@
 use super::*;
-use crate::services::{Services, descriptor};
+use crate::services::feedback::FeedbackPage;
+use crate::services::planner::PlannerPage;
+use crate::services::{Services, descriptor, layout_of};
+use crate::shared::page::AREA;
 use crate::shared::route::PageId;
-use crate::shared::snapshot::{PageSnapshot, ScrollAreaViewData, ScrollFrame, TEXT_AREAS};
+use crate::shared::snapshot::{
+    PageSnapshot, PickerOpen, ScrollAreaViewData, ScrollFrame, TEXT_AREAS, ToastSnapshot,
+};
 use crate::shared::ui::foundation::theme::Theme;
+use crate::shared::ui::widgets::{self, ToastTone, WheelViewData};
 use alloc::vec;
 use iot_core::light::{Rgb, rgb565};
 use iot_core::ui::Rect;
@@ -89,13 +95,12 @@ fn boxes(damage: FrameDamage, x: u16) -> Vec<(u16, u16)> {
 }
 
 fn dialog_frame(minute: u16) -> FrameSnapshot {
-    use crate::shared::snapshot::PickerOpen;
     use crate::shared::ui::widgets::time_picker::TimeViewData;
     let mut frame = FrameSnapshot {
         page: PageId::Planner,
         ..FrameSnapshot::default()
     };
-    let wheel = |position: i32| crate::shared::ui::widgets::WheelViewData {
+    let wheel = |position: i32| WheelViewData {
         position,
         count: 60,
         wrap: true,
@@ -115,8 +120,8 @@ fn dialog_frame(minute: u16) -> FrameSnapshot {
 
 /// The minute column of the dialog the planner page declares over the whole panel.
 fn minute_column() -> DamageRect {
-    let body = crate::shared::ui::widgets::picker::frame(Rect::new(0, 0, 320, 228)).body;
-    let column = crate::shared::ui::widgets::time_picker::column_rect(body, 3, 1);
+    let body = widgets::picker::frame(Rect::new(0, 0, 320, 228)).body;
+    let column = widgets::time_picker::column_rect(body, 3, 1);
     DamageRect::new(
         column.x as u16,
         column.y as u16,
@@ -215,11 +220,11 @@ fn a_partial_column_matches_the_same_frame_painted_whole() {
 
 /// The planner page scrolled down to the inline hour wheel, at `hour`.
 fn inline_frame(hour: u8) -> FrameSnapshot {
-    let mut page = crate::services::planner::PlannerPage::default();
+    let mut page = PlannerPage::default();
     page.scroll.park(300);
     let mut planner = page.snapshot();
     planner.time.hour = hour;
-    planner.inline = crate::shared::ui::widgets::WheelViewData {
+    planner.inline = WheelViewData {
         position: i32::from(hour) * 256,
         count: 24,
         wrap: true,
@@ -310,7 +315,7 @@ fn a_dialog_opening_repaints_every_pixel() {
     let mut painter = AppPainter::new(false);
     seed(&mut painter, &dialog_frame(5));
     let mut opened = dialog_frame(5);
-    opened.pages.planner.dialog.open = crate::shared::snapshot::PickerOpen::None;
+    opened.pages.planner.dialog.open = PickerOpen::None;
     assert!(painter.keeps_frame(&opened), "the plan is still a diff");
     let mut frame = vec![0xABu8; WIDTH * HEIGHT * 2];
     painter.paint(
@@ -547,12 +552,12 @@ const TOAST: u16 = 4000;
 /// The Feedback page with its notice up and, when given, its real box at `offset`.
 fn toast_frame(offset: i16, box_rect: Option<Rect>) -> FrameSnapshot {
     let mut pages = PageSnapshot {
-        toast: crate::shared::snapshot::ToastSnapshot {
+        toast: ToastSnapshot {
             open: true,
             text: b"SAVED",
-            tone: crate::shared::ui::widgets::ToastTone::Success,
+            tone: ToastTone::Success,
             tag: TOAST,
-            ..crate::shared::snapshot::ToastSnapshot::default()
+            ..ToastSnapshot::default()
         },
         ..PageSnapshot::default()
     };
@@ -575,14 +580,8 @@ fn toast_frame(offset: i16, box_rect: Option<Rect>) -> FrameSnapshot {
 
 #[test]
 fn a_scroll_repaints_the_toast_the_blit_carried_along() {
-    let layout = crate::services::layout_of(
-        &crate::services::feedback::FeedbackPage::default(),
-        PageId::Feedback,
-    );
-    let area = layout
-        .scroll(crate::shared::page::AREA)
-        .expect("the page's box")
-        .rect;
+    let layout = layout_of(&FeedbackPage::default(), PageId::Feedback);
+    let area = layout.scroll(AREA).expect("the page's box").rect;
     let mut painter = AppPainter::new(false);
     let mut scrolled = vec![0u8; WIDTH * HEIGHT * 2];
     let ground = Some(Rgb(0, 0, 0));

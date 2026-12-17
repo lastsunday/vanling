@@ -21,7 +21,7 @@ use crate::shared::ui::widgets::{
     RangeSlider, RangeState, SearchField, SelectionAction, SelectionBar, TextArea, search_field,
 };
 
-use super::{LocalPage, Service};
+use super::{LocalPage, ScrollPage, Service};
 
 /// Four pad rows, each a full touch target.
 const KEYPAD_H: i16 = page::TOUCH * 4;
@@ -83,7 +83,7 @@ pub struct ExtendedBody {
     range: RangeState,
 }
 
-pub type ExtendedPage = crate::services::ScrollPage<ExtendedBody, 1>;
+pub type ExtendedPage = ScrollPage<ExtendedBody, 1>;
 
 impl Default for ExtendedBody {
     fn default() -> Self {

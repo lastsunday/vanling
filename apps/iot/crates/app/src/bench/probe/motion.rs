@@ -1,12 +1,14 @@
 //! The motion demand matrix, in its own module so the board that wires the IMU gates it once.
 
 use embassy_time::{Duration, Instant, Timer};
+use esp_hal::delay::Delay;
+use iot_bsp_esp::SharedI2cDevice;
 use iot_bsp_esp::components::qmi8658::{Qmi8658, SUPPORTED_CONFIGS};
 use iot_core::config::MotionConfig;
 use iot_core::demand::{Claim, DemandKey, EffectiveDemand, Mode, Priority, poll_plan_of};
 use iot_core::drivers::motion::{MOTION_SCAN_MS, MotionSource};
 
-pub type MotionDevice = iot_bsp_esp::SharedI2cDevice;
+pub type MotionDevice = SharedI2cDevice;
 
 const BOARD_CADENCE_MS: u64 = MOTION_SCAN_MS;
 
@@ -85,7 +87,7 @@ pub async fn run(mut driver: Qmi8658<MotionDevice>) -> ! {
     );
 
     let boot = Instant::now();
-    let mut delay = esp_hal::delay::Delay::new();
+    let mut delay = Delay::new();
     for config in CONFIGS {
         if let Err(refused) = driver.enter(config, &mut delay) {
             for cadence_ms in CADENCES_MS {

@@ -5,11 +5,13 @@ use alloc::boxed::Box;
 use core::sync::atomic::Ordering;
 
 use embassy_futures::join::join;
+use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer};
 use iot_core::drivers::board::HasPlayback;
 use iot_core::drivers::playback::{FEED_MS, Sound, Speaker};
 
-use crate::runtime::feature::playback::{FEED_LATE_MS, Shared, feed_loop, share, take_stats};
+use crate::runtime::feature::playback::{self, FEED_LATE_MS, Shared, feed_loop, share, take_stats};
+use crate::runtime::workers::FeedWake;
 
 pub async fn run<B>(mut board: B) -> !
 where
@@ -23,7 +25,7 @@ where
     };
 
     let shared = share(speaker as Box<dyn Speaker>);
-    static FEED_WAKE: crate::runtime::workers::FeedWake = embassy_sync::signal::Signal::new();
+    static FEED_WAKE: FeedWake = Signal::new();
     // Both halves are `!`; parking keeps the signature honest without a panic the compiler sees is dead.
     join(feed_loop(shared, &FEED_WAKE), walk_catalogue(shared)).await;
     loop {
@@ -37,7 +39,7 @@ async fn walk_catalogue(shared: &'static Shared) -> ! {
     let mut last_report = Instant::now();
 
     loop {
-        match crate::runtime::feature::playback::start(shared, sound) {
+        match playback::start(shared, sound) {
             Ok(()) => {
                 plays += 1;
                 log::info!("[PROBE] playing {sound:?}, play {plays}");
@@ -54,7 +56,7 @@ async fn walk_catalogue(shared: &'static Shared) -> ! {
         }
 
         if let Some(recovery) = shared.lock(|shared| shared.speaker.borrow_mut().recover()) {
-            crate::runtime::feature::playback::report_recovery("PROBE", &recovery);
+            playback::report_recovery("PROBE", &recovery);
         }
 
         let now = Instant::now();

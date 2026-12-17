@@ -3,6 +3,8 @@ use embedded_hal::i2c::I2c;
 use super::register_seq::{self, Step};
 use register_seq::{merge, write};
 
+use crate::hardware::{Address, Named, SelfCheck, Status};
+
 /// Datasheet 2.2: the seven-bit write address.
 pub const ES7210_I2C_ADDR: u8 = 0x41;
 
@@ -297,21 +299,20 @@ impl<D: I2c> Es7210<D> {
     }
 }
 
-impl<D: I2c> crate::hardware::Named for Es7210<D> {
+impl<D: I2c> Named for Es7210<D> {
     const NAME: &'static str = "mic";
 }
 
-impl<D: I2c> crate::hardware::SelfCheck for Es7210<D> {
+impl<D: I2c> SelfCheck for Es7210<D> {
     fn name(&self) -> &'static str {
         "mic"
     }
 
-    fn id(&self) -> Option<crate::hardware::Address> {
-        Some(crate::hardware::Address::new(self.addr))
+    fn id(&self) -> Option<Address> {
+        Some(Address::new(self.addr))
     }
 
-    fn check(&mut self) -> crate::hardware::Status {
-        use crate::hardware::Status;
+    fn check(&mut self) -> Status {
         match register_seq::read_reg(&mut self.i2c, self.addr, REG_MODE_CONFIG) {
             Err(_) => Status::silent(),
             Ok(_) if self.running => Status::answered(),
@@ -638,8 +639,6 @@ mod tests {
 
     #[test]
     fn a_self_check_names_the_part_and_the_address_it_answers_on() {
-        use crate::hardware::{Address, SelfCheck};
-
         let codec = Es7210::new(mock(), ES7210_I2C_ADDR);
         assert_eq!(codec.name(), "mic");
         assert_eq!(codec.id(), Some(Address::new(ES7210_I2C_ADDR)));
@@ -648,7 +647,6 @@ mod tests {
     #[test]
     fn a_self_check_reports_a_part_it_cannot_configure_and_a_bus_nobody_answers_on() {
         use crate::components::mock_i2c::Unresponsive;
-        use crate::hardware::{SelfCheck, Status};
 
         assert_eq!(
             Es7210::new(mock(), ES7210_I2C_ADDR).check(),

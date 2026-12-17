@@ -1,13 +1,16 @@
 use super::*;
 use crate::services::LocalPage;
+use crate::services::layout_of;
+use crate::shared::i18n::Lang;
 use crate::shared::intent::InputIntent;
 use crate::shared::snapshot::FrameSnapshot;
-use crate::shared::surface::{finish, headless};
+use crate::shared::surface::{Panel, finish, headless};
 use iot_core::drivers::board::Backed;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::drivers::motion::MotionCapabilities;
+use iot_core::ui::font::Metrics;
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
-use iot_core::ui::{Layout, PX, Screen};
+use iot_core::ui::{Canvas, Layout, MAX_NODES, PX, Screen};
 
 const COUNT: usize = {
     let mut count = 0;
@@ -27,7 +30,7 @@ fn entries() -> impl Iterator<Item = PageId> {
 }
 
 fn layout(page: &MenuPage) -> Layout {
-    crate::services::layout_of(page, PageId::Menu)
+    layout_of(page, PageId::Menu)
 }
 
 const ALL: Backed = Backed {
@@ -106,9 +109,9 @@ fn the_grid_and_the_button_walk_one_order() {
 
 #[test]
 fn every_section_name_fits_the_grid() {
-    let metrics = iot_core::ui::font::Metrics::at(12);
+    let metrics = Metrics::at(12);
     for section in &SECTIONS {
-        for lang in crate::shared::i18n::Lang::ALL {
+        for lang in Lang::ALL {
             let width = metrics.measure(section.name.bytes(*lang));
             assert!(
                 width <= usize::try_from(page::CONTENT_W).unwrap(),
@@ -298,9 +301,9 @@ fn a_page_the_board_cannot_back_is_listed_but_does_not_navigate() {
 
 #[test]
 fn every_name_fits_a_button() {
-    let metrics = iot_core::ui::font::Metrics::at(12);
+    let metrics = Metrics::at(12);
     for page in PageId::ALL {
-        for lang in crate::shared::i18n::Lang::ALL {
+        for lang in Lang::ALL {
             let name = page_name(page).bytes(*lang);
             let width = metrics.measure(name);
             assert!(
@@ -313,9 +316,9 @@ fn every_name_fits_a_button() {
 
 #[test]
 fn the_header_title_fits_beside_every_chip() {
-    let metrics = iot_core::ui::font::Metrics::at(24);
+    let metrics = Metrics::at(24);
     let chips = Action::ALL.len() * TOUCH_MIN + Action::ALL.len() * GAP as usize + GAP as usize;
-    for lang in crate::shared::i18n::Lang::ALL {
+    for lang in Lang::ALL {
         let width = metrics.measure(Msg::MenuTitle.bytes(*lang));
         assert!(
             width + chips <= usize::try_from(page::CONTENT_W).unwrap(),
@@ -327,7 +330,7 @@ fn the_header_title_fits_beside_every_chip() {
 #[test]
 fn every_page_has_a_name() {
     for page in PageId::ALL {
-        for lang in crate::shared::i18n::Lang::ALL {
+        for lang in Lang::ALL {
             assert!(!page_name(page).bytes(*lang).is_empty(), "{page:?}");
         }
     }
@@ -338,8 +341,8 @@ fn a_backed_board_prints_its_pages_and_a_bare_one_does_not() {
     let draw = |backed| {
         let mut frame = alloc::vec![0u8; PANEL_COLUMNS * CONTENT_BOTTOM * 2];
         {
-            let canvas = iot_core::ui::Canvas::new(&mut frame, PANEL_COLUMNS, CONTENT_BOTTOM, None);
-            let mut panel = crate::shared::surface::Panel::new(canvas, Screen::default());
+            let canvas = Canvas::new(&mut frame, PANEL_COLUMNS, CONTENT_BOTTOM, None);
+            let mut panel = Panel::new(canvas, Screen::default());
             let snapshot = FrameSnapshot {
                 backed,
                 ..FrameSnapshot::default()
@@ -357,7 +360,7 @@ fn a_backed_board_prints_its_pages_and_a_bare_one_does_not() {
 
 #[test]
 fn the_menu_fits_one_declaration() {
-    for lang in crate::shared::i18n::Lang::ALL {
+    for lang in Lang::ALL {
         let mut ui = headless();
         MenuPage::view(
             &FrameSnapshot {
@@ -367,7 +370,7 @@ fn the_menu_fits_one_declaration() {
             &mut ui,
         );
         assert!(
-            ui.node_count() <= iot_core::ui::MAX_NODES,
+            ui.node_count() <= MAX_NODES,
             "{lang:?}: {} nodes",
             ui.node_count()
         );
