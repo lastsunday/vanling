@@ -14,34 +14,73 @@ use iot_core::drivers::input::{ButtonEvent, GestureEvent, InputEvent};
 use iot_core::light::Rgb;
 use iot_core::ui::{Children, Ui};
 
+#[path = "advanced/mod.rs"]
+pub mod advanced;
+#[path = "attitude/mod.rs"]
+pub mod attitude;
+#[path = "camera/mod.rs"]
+pub mod camera;
+#[path = "chart/mod.rs"]
+pub mod chart;
+#[path = "data/mod.rs"]
+pub mod data;
+#[path = "env.rs"]
+pub mod env;
+#[path = "extended/mod.rs"]
+pub mod extended;
+#[path = "feedback/mod.rs"]
+pub mod feedback;
+#[path = "gesture.rs"]
+pub mod gesture;
+#[path = "input.rs"]
+pub mod input;
+#[path = "lighting/mod.rs"]
+pub mod lighting;
+#[path = "list/mod.rs"]
+pub mod list;
+#[path = "menu/mod.rs"]
+pub mod menu;
+#[path = "planner/mod.rs"]
+pub mod planner;
+#[path = "records/mod.rs"]
+pub mod records;
+#[path = "scroll/mod.rs"]
+pub mod scroll;
+#[path = "splash.rs"]
+pub mod splash;
+#[path = "text/mod.rs"]
+pub mod text;
+#[path = "widgets/mod.rs"]
+pub mod widgets;
+
 use super::Service;
 use super::Services;
-use super::advanced::AdvancedPage;
-use super::attitude::AttitudePage;
 use super::audio::AudioService;
-use super::camera::CameraPage;
-use super::chart::ChartPage;
-use super::data::DataPage;
-use super::env::EnvPage;
-use super::extended::ExtendedPage;
-use super::feedback::FeedbackPage;
-use super::gesture;
 use super::headless::HeadlessService;
 use super::http::HttpPage;
-use super::input::InputPage;
-use super::lighting::LightingPage;
-use super::list::ListPage;
-use super::menu::MenuPage;
 use super::nav::NavService;
 use super::network::NetworkService;
-use super::planner::PlannerPage;
-use super::records::RecordsPage;
-use super::scroll::ScrollDemoPage;
 use super::server::ServerPage;
 use super::speaker::SpeakerService;
-use super::splash::SplashPage;
-use super::text::TextPage;
-use super::widgets::WidgetsPage;
+
+use self::advanced::AdvancedPage;
+use self::attitude::AttitudePage;
+use self::camera::CameraPage;
+use self::chart::ChartPage;
+use self::data::DataPage;
+use self::env::EnvPage;
+use self::extended::ExtendedPage;
+use self::feedback::FeedbackPage;
+use self::input::InputPage;
+use self::lighting::LightingPage;
+use self::list::ListPage;
+use self::menu::MenuPage;
+use self::planner::PlannerPage;
+use self::records::RecordsPage;
+use self::scroll::ScrollDemoPage;
+use self::splash::SplashPage;
+use self::text::TextPage;
+use self::widgets::WidgetsPage;
 
 /// Measured from the default declaration, so the first frame already has regions.
 pub(crate) fn scroll_of<const N: usize>(view: crate::shared::surface::View) -> Scroll<N> {

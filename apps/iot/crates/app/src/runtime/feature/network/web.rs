@@ -3,7 +3,6 @@
 
 use crate::shared::intent::Intent;
 use crate::state::NetworkCommand;
-#[cfg(feature = "tls")]
 use crate::web::route::CertInfo;
 use crate::web::route::{Action, RequestFacts, route};
 use alloc::boxed::Box;
@@ -20,18 +19,16 @@ use iot_core::drivers::network::ApList;
 use iot_core::provision::{
     PIECE_BYTES, ParseError, Piece, Request, Response, ScanJson, Status, scan_json_row,
 };
-use iot_core::web::HTTP_PORT;
 
 use super::LinkWatch;
 use super::close::{self, settled};
+use super::limits::{STA_PAGE_SOCKETS, STA_RX_BYTES, STA_TX_BYTES};
+use super::tls::{self, Stream};
 
-#[cfg(feature = "tls")]
-use super::tls;
-
-const REQUEST_BYTES: usize = 2_048;
+pub(super) const REQUEST_BYTES: usize = 2_048;
 /// A probe that sends nothing must not own a socket for long; closing at 1 s cut real requests
 /// under a burst (`curl`: `Empty reply from server`).
-const FIRST_REQUEST: Duration = Duration::from_secs(3);
+pub(super) const FIRST_REQUEST: Duration = Duration::from_secs(3);
 /// Chrome preconnects while the address is typed and reuses that socket for the navigation, so
 /// a first request can land seconds after the accept (`[实测]` 2.9 s; the 3 s close left the
 /// phone with `ERR_EMPTY_RESPONSE`). The access point has the sockets to hold them.
@@ -43,56 +40,14 @@ const KEEP_ALIVE_IDLE: Duration = Duration::from_secs(2);
 /// socket timeout would also abort idle connections and RST them (`@/records/iot/webui.md`).
 const ANSWER_BUDGET: Duration = Duration::from_secs(30);
 /// A handshake that misses this window is dropped so the listener comes back.
-const ARM_WINDOW: Duration = Duration::from_secs(4);
+pub(super) const ARM_WINDOW: Duration = Duration::from_secs(4);
 /// The TLS handshake is two round trips and a P-256 signature on the part; the request that
 /// follows it keeps the short guard.
 const HANDSHAKE_BUDGET: Duration = Duration::from_secs(10);
-const SUSPEND_POLL: Duration = Duration::from_millis(250);
+pub(super) const SUSPEND_POLL: Duration = Duration::from_millis(250);
 const LEAVE_GRACE: Duration = Duration::from_secs(2);
 /// The state document plus the hello and session bodies.
 const SCRATCH_BYTES: usize = 1_024;
-/// Chrome opens six connections per host, and the phone's captive probe lands here too;
-/// smoltcp has no accept backlog, so a SYN without a free listener is an RST. Thirteen is what
-/// esp-idf's captive portal example runs.
-#[cfg(feature = "esp32s3")]
-pub(super) const PAGE_SOCKETS: usize = 13;
-/// Three TLS connections is what the C6's 184 KiB heap carries beside the drivers.
-#[cfg(feature = "esp32c6")]
-pub(super) const PAGE_SOCKETS: usize = 3;
-/// Sixteen sockets are the S3's burst allowance: every buffer comes from the 6 MiB PSRAM heap,
-/// and a console load plus its state stream never needs more than a handful at once.
-#[cfg(feature = "esp32s3")]
-pub(super) const STA_PAGE_SOCKETS: usize = 16;
-/// Three TLS connections is what the C6's 184 KiB heap carries beside the drivers.
-#[cfg(feature = "esp32c6")]
-pub(super) const STA_PAGE_SOCKETS: usize = 3;
-pub(super) const PAGE_RX_BYTES: usize = 1_460;
-/// The setup entry is one 3.5 KB document with its script inlined, so one segment is enough.
-pub(super) const PAGE_TX_BYTES: usize = 1_460;
-/// A TLS record may be up to one fragment, so the socket buffer has to hold a whole one: the
-/// page's own answer and the peer's ACK window both ride on this size
-/// (`@/records/iot/https-ws.md`).
-#[cfg(all(feature = "tls", feature = "esp32s3"))]
-pub(super) const STA_RX_BYTES: usize = 12 * 1_024;
-/// The C6's records are 4 KiB and its heap is DRAM, so the socket keeps only a record's worth.
-#[cfg(all(feature = "tls", feature = "esp32c6"))]
-pub(super) const STA_RX_BYTES: usize = 4 * 1_024;
-#[cfg(not(feature = "tls"))]
-pub(super) const STA_RX_BYTES: usize = 1_460;
-/// Both the delayed-ACK stall and the record count scale with this: four 4 KiB buffers gave
-/// 35-46 KB/s, and a TLS record does not fit one 4 KiB buffer at all.
-#[cfg(all(feature = "tls", feature = "esp32s3"))]
-pub(super) const STA_TX_BYTES: usize = 24 * 1_024;
-#[cfg(all(feature = "tls", feature = "esp32c6"))]
-pub(super) const STA_TX_BYTES: usize = 6 * 1_024;
-#[cfg(not(feature = "tls"))]
-pub(super) const STA_TX_BYTES: usize = 4 * 1_460;
-
-#[cfg(feature = "tls")]
-type SecureConfig = alloc::sync::Arc<rustls::ServerConfig>;
-/// A build with no TLS has nothing to hand the stream, but the serve loop stays one shape.
-#[cfg(not(feature = "tls"))]
-type SecureConfig = ();
 
 /// Created per mount: a read from an earlier access point must not fire the next one's idle
 /// timeout.
@@ -115,66 +70,6 @@ impl PageRead {
 impl Default for PageRead {
     fn default() -> Self {
         Self::new()
-    }
-}
-
-/// One accepted connection, before and after the TLS handshake.
-pub(super) enum Stream<'s, 'b> {
-    Plain(&'s mut TcpSocket<'b>),
-    #[cfg(feature = "tls")]
-    Tls(tls::TlsStream<'s, 'b>),
-}
-
-impl<'s, 'b> Stream<'s, 'b> {
-    fn new(socket: &'s mut TcpSocket<'b>, secure: Option<&SecureConfig>) -> Option<Self> {
-        #[cfg(feature = "tls")]
-        if let Some(config) = secure {
-            return tls::TlsStream::new(socket, config).ok().map(Stream::Tls);
-        }
-        #[cfg(not(feature = "tls"))]
-        let _ = secure;
-        Some(Stream::Plain(socket))
-    }
-
-    pub(super) async fn read(&mut self, out: &mut [u8]) -> Result<usize, ()> {
-        match self {
-            Self::Plain(socket) => socket.read(out).await.map_err(|_| ()),
-            #[cfg(feature = "tls")]
-            Self::Tls(stream) => stream.read(out).await.map_err(|_| ()),
-        }
-    }
-
-    pub(super) async fn write(&mut self, bytes: &[u8]) -> Result<usize, ()> {
-        match self {
-            Self::Plain(socket) => socket.write(bytes).await.map_err(|_| ()),
-            #[cfg(feature = "tls")]
-            Self::Tls(stream) => stream.write(bytes).await.map_err(|_| ()),
-        }
-    }
-
-    fn abort(&mut self) {
-        match self {
-            Self::Plain(socket) => socket.abort(),
-            #[cfg(feature = "tls")]
-            Self::Tls(stream) => stream.abort(),
-        }
-    }
-
-    fn remote(&self) -> Option<embassy_net::IpEndpoint> {
-        match self {
-            Self::Plain(socket) => socket.remote_endpoint(),
-            #[cfg(feature = "tls")]
-            Self::Tls(stream) => stream.remote_endpoint(),
-        }
-    }
-
-    /// Only a TLS stream has one; a plain connection is past its handshake by definition.
-    fn is_handshaking(&self) -> bool {
-        match self {
-            Self::Plain(_) => false,
-            #[cfg(feature = "tls")]
-            Self::Tls(stream) => stream.is_handshaking(),
-        }
     }
 }
 
@@ -243,122 +138,6 @@ pub(super) async fn serve<const N: usize, const RX: usize, const TX: usize>(
     unreachable!("a page server only ends when the caller drops it")
 }
 
-#[cfg(feature = "tls")]
-fn secure_config(watch: &LinkWatch, setup: bool) -> Option<alloc::sync::Arc<rustls::ServerConfig>> {
-    if setup { None } else { watch.secure() }
-}
-
-#[cfg(not(feature = "tls"))]
-fn secure_config(_watch: &LinkWatch, _setup: bool) -> Option<()> {
-    None
-}
-
-/// Port 80 on the station: every request but `/ca.der` is a 301 to the HTTPS page, so a typed
-/// bare address and a captive probe both land somewhere useful.
-#[cfg(feature = "tls")]
-pub(super) async fn redirect(stack: Stack<'_>, watch: &LinkWatch) -> ! {
-    let mut rx = [0u8; PAGE_RX_BYTES];
-    let mut tx = [0u8; PAGE_TX_BYTES];
-    let mut socket = TcpSocket::new(stack, &mut rx, &mut tx);
-    socket.set_nagle_enabled(false);
-    let mut bytes = alloc::vec![0u8; REQUEST_BYTES];
-    let mut piece = alloc::vec![0u8; PIECE_BYTES];
-    loop {
-        if !settled(socket.state()) {
-            socket.abort();
-        }
-        match select(Timer::after(ARM_WINDOW), socket.accept(HTTP_PORT)).await {
-            Either::First(()) | Either::Second(Err(_)) => continue,
-            Either::Second(Ok(())) => {
-                log::debug!("[WEB] a plain request from {:?}", socket.remote_endpoint())
-            }
-        }
-        if let Some(request) = read_plain(&mut socket, &mut bytes).await {
-            let mut stream = Stream::Plain(&mut socket);
-            let sent = match plain_answer(&request, watch) {
-                PlainAnswer::Anchor(anchor) => {
-                    let response = Response::bytes("application/x-x509-ca-cert", &anchor);
-                    send_answer(&mut stream, &response, &mut piece, true).await
-                }
-                PlainAnswer::Redirect(location) => {
-                    let response = Response {
-                        location: Some(&location),
-                        ..Response::text(Status::MovedPermanently, "use https")
-                    };
-                    send_answer(&mut stream, &response, &mut piece, true).await
-                }
-            };
-            log::debug!("[WEB] a plain request answered with {sent} B");
-        }
-        let _ = close::settle(&mut socket).await;
-        if !watch.serving() {
-            Timer::after(SUSPEND_POLL).await;
-        }
-    }
-}
-
-#[cfg(feature = "tls")]
-enum PlainAnswer {
-    /// The CA's DER, for the browser that is fetching the anchor.
-    Anchor(alloc::vec::Vec<u8>),
-    /// The HTTPS URL of the same path.
-    Redirect(alloc::string::String),
-}
-
-#[cfg(feature = "tls")]
-fn plain_answer(request: &Request<'_>, watch: &LinkWatch) -> PlainAnswer {
-    if request.method == iot_core::web::Method::Get
-        && request.path == "/ca.der"
-        && let Some(anchor) = watch.anchor()
-    {
-        return PlainAnswer::Anchor(anchor);
-    }
-    let host = request
-        .header("host")
-        .and_then(|host| host.split(':').next())
-        .filter(|host| !host.is_empty())
-        .map(alloc::string::ToString::to_string)
-        .or_else(|| {
-            watch
-                .address()
-                .map(|[a, b, c, d]| alloc::format!("{a}.{b}.{c}.{d}"))
-        })
-        .unwrap_or_default();
-    PlainAnswer::Redirect(alloc::format!("https://{host}{}", request.path))
-}
-
-#[cfg(feature = "tls")]
-async fn read_plain<'a>(socket: &mut TcpSocket<'_>, bytes: &'a mut [u8]) -> Option<Request<'a>> {
-    let mut filled = 0;
-    let deadline = Instant::now() + FIRST_REQUEST;
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.as_ticks() == 0 {
-            return None;
-        }
-        match with_timeout(left, socket.read(&mut bytes[filled..])).await {
-            Ok(Ok(0)) | Ok(Err(_)) | Err(_) => return None,
-            Ok(Ok(read)) => filled += read,
-        }
-        match Request::parse(&bytes[..filled]) {
-            Ok(_) => break,
-            Err(ParseError::Incomplete) if filled < bytes.len() => {}
-            Err(_) => return None,
-        }
-    }
-    Request::parse(&bytes[..filled]).ok()
-}
-
-/// The port a socket's listener is bound to: the station's page is TLS-only.
-fn port(setup: bool) -> u16 {
-    #[cfg(feature = "tls")]
-    if !setup {
-        return iot_core::web::HTTPS_PORT;
-    }
-    let _ = setup;
-    HTTP_PORT
-}
-
 async fn serve_socket(
     socket: &mut TcpSocket<'_>,
     mac: [u8; 6],
@@ -386,7 +165,12 @@ async fn serve_socket(
             );
             socket.abort();
         }
-        match select(Timer::after(ARM_WINDOW), socket.accept(port(setup))).await {
+        match select(
+            Timer::after(ARM_WINDOW),
+            socket.accept(tls::page_port(setup)),
+        )
+        .await
+        {
             Either::First(()) | Either::Second(Err(_)) => continue,
             Either::Second(Ok(())) => {
                 log::debug!("[WEB] accepted from {:?}", socket.remote_endpoint());
@@ -396,7 +180,7 @@ async fn serve_socket(
         // reaches `ANSWER_BUDGET`.
         let mut served = 0;
         let mut command = None;
-        let secure = secure_config(watch, setup);
+        let secure = tls::secure_config(watch, setup);
         let Some(mut stream) = Stream::new(socket, secure.as_ref()) else {
             log::warn!("[WEB] a TLS session would not start; the socket is dropped");
             socket.abort();
@@ -537,12 +321,9 @@ async fn answer(
     let aps = scanned.unwrap_or_default();
     let state = watch.state();
     let keep_open = request.keep_alive(served);
-    #[cfg(feature = "tls")]
     let cert = watch
         .cert()
         .map(|(fingerprint, names)| CertInfo { fingerprint, names });
-    #[cfg(not(feature = "tls"))]
-    let cert = None;
     let context = RequestFacts {
         setup,
         key: watch.key(),
@@ -567,16 +348,12 @@ async fn answer(
         super::ws::serve(stream, &request, watch, &context, super::ws::Lane::Video).await;
         return None;
     }
-    #[cfg(feature = "tls")]
-    if request.method == iot_core::web::Method::Get && request.path == "/ca.der" {
+    if request.method == iot_core::web::Method::Get
+        && request.path == "/ca.der"
+        && let Some(anchor) = watch.anchor()
+    {
         // The page explains that `getUserMedia` needs the anchor; the bytes are the CA this
         // boot is serving, so a regenerated anchor downloads without a rebuild.
-        let Some(anchor) = watch.anchor() else {
-            return Some(Answered {
-                keep: false,
-                command: None,
-            });
-        };
         let response = Response::bytes("application/x-x509-ca-cert", &anchor);
         let size = send_answer(stream, &response, &mut piece, !keep_open).await;
         log::debug!(
@@ -649,7 +426,7 @@ async fn answer(
     Some(Answered { keep, command })
 }
 
-async fn send_answer(
+pub(super) async fn send_answer(
     stream: &mut Stream<'_, '_>,
     response: &Response<'_>,
     piece: &mut [u8],

@@ -16,9 +16,10 @@ use embassy_time::{Duration, Timer};
 use iot_core::provision::{ADDRESS, BASE_URL, CAPTIVE_API};
 
 use super::LinkWatch;
+pub(super) use super::limits::PAGE_SOCKETS;
+use super::limits::{PAGE_RX_BYTES, PAGE_TX_BYTES};
+pub(super) use super::web::PageRead;
 use super::web::serve as serve_page;
-
-pub(super) use super::web::{PAGE_RX_BYTES, PAGE_SOCKETS, PAGE_TX_BYTES, PageRead};
 
 const DNS_PORT: u16 = 53;
 

@@ -14,11 +14,11 @@ use iot_core::drivers::network::{
     ScanHistory, SetupHost, Station, same_network, setup_ap_starts_secured,
 };
 
+use super::limits;
 use super::scan::round;
 use super::setup::{Choice, Join, SetupMode, await_network, pick, resolve_join};
-#[cfg(feature = "tls")]
-use super::store;
 use super::store::{any, first_saved, forget, remark_and_publish, remember_key, save};
+use super::tls;
 use super::{LinkWatch, discard_setup, park, web};
 use crate::runtime::workers::NetworkInbox;
 use crate::state::env::build_credentials;
@@ -371,22 +371,19 @@ where
             "[WIFI] {} B of heap free before the page server mounts",
             watch.heap_free()
         );
-        let page =
-            web::serve::<{ web::STA_PAGE_SOCKETS }, { web::STA_RX_BYTES }, { web::STA_TX_BYTES }>(
-                &mut *page_buffers.get_or_insert_with(|| Box::new(web::StationBuffers::new())),
-                *stack,
-                watch.hardware(),
-                watch,
-                None,
-                false,
-            );
-        #[cfg(feature = "tls")]
-        let mut page = Box::pin(embassy_futures::join::join(
-            page,
-            web::redirect(*stack, watch),
-        ));
-        #[cfg(not(feature = "tls"))]
-        let mut page = Box::pin(page);
+        let page = web::serve::<
+            { limits::STA_PAGE_SOCKETS },
+            { limits::STA_RX_BYTES },
+            { limits::STA_TX_BYTES },
+        >(
+            &mut *page_buffers.get_or_insert_with(|| Box::new(web::StationBuffers::new())),
+            *stack,
+            watch.hardware(),
+            watch,
+            None,
+            false,
+        );
+        let mut page = Box::pin(tls::station_page(page, *stack, watch));
         loop {
             let showing = watch.page().shows(PageId::Network);
             if showing && !shown && watch.scan().peek().is_none() {
@@ -437,17 +434,13 @@ where
                     continue;
                 }
                 Either3::Second(NetworkCommand::SetCertNames(names)) => {
-                    #[cfg(feature = "tls")]
-                    if let Some(ca) = store::set_cert_names(saved.as_deref_mut(), names) {
+                    if let Some(ca) = tls::set_cert_names(saved.as_deref_mut(), names) {
                         watch.set_ca(ca);
                     }
-                    #[cfg(not(feature = "tls"))]
-                    let _ = names;
                     continue;
                 }
                 Either3::Second(NetworkCommand::RegenerateCa) => {
-                    #[cfg(feature = "tls")]
-                    if let Some(ca) = store::regenerate_ca(saved.as_deref_mut()) {
+                    if let Some(ca) = tls::regenerate_ca(saved.as_deref_mut()) {
                         watch.set_ca(ca);
                     }
                     continue;

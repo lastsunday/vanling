@@ -49,7 +49,7 @@ fn second_core_peak() -> Option<(usize, usize)> {
 }
 
 /// getrandom's custom backend: the chip's RNG, so no C entropy source is linked.
-#[cfg(all(feature = "tls", any(feature = "esp32s3", feature = "esp32c6")))]
+#[cfg(feature = "tls")]
 #[unsafe(no_mangle)]
 unsafe extern "Rust" fn __getrandom_v03_custom(
     dest: *mut u8,

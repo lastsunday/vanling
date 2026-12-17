@@ -10,7 +10,8 @@ use iot_core::web::{Request, Response};
 use sha1::{Digest, Sha1};
 
 use super::LinkWatch;
-use super::web::Stream;
+use super::limits::{CONTROL_RX_BYTES, VIDEO_FRAME_BYTES, VIDEO_RX_BYTES};
+use super::tls::Stream;
 use crate::runtime::feature::playback;
 use crate::runtime::feature::voice;
 use crate::shared::intent::{AudioIntent, BusinessIntent, Intent};
@@ -19,21 +20,7 @@ use crate::web::route::{RequestFacts, dispatch};
 use crate::web::ws::{Event, FRAME_HEAD, frame_in_place, next_frame};
 
 const GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-/// One control frame: a masked 7 KiB file batch plus the frame header.
-const CONTROL_RX_BYTES: usize = 8 * 1_024;
 const _: () = assert!(CONTROL_RX_BYTES >= crate::web::ws::FRAME_HEADROOM + voice::FILE_BATCH_BYTES);
-/// One video message: the headroom, the lane byte, the geometry and a whole RGB565 picture.
-/// The C6 has no camera and only 184 KiB of DRAM, so it keeps the control-sized buffers there.
-#[cfg(feature = "esp32s3")]
-const VIDEO_RX_BYTES: usize = crate::web::ws::FRAME_HEADROOM + 5 + media::VIDEO_BYTES + 64;
-#[cfg(not(feature = "esp32s3"))]
-const VIDEO_RX_BYTES: usize = CONTROL_RX_BYTES;
-#[cfg(feature = "esp32s3")]
-const _: () = assert!(VIDEO_RX_BYTES >= crate::web::ws::FRAME_HEADROOM + 5 + media::VIDEO_BYTES);
-#[cfg(feature = "esp32s3")]
-const VIDEO_FRAME_BYTES: usize = 5 + media::CAMERA_MAX_BYTES;
-#[cfg(not(feature = "esp32s3"))]
-const VIDEO_FRAME_BYTES: usize = 5;
 const AUTH_WINDOW: Duration = Duration::from_secs(5);
 /// The state document plus its wrapper and closing brace.
 const STATE_MSG_BYTES: usize = STATE_BYTES + 64;

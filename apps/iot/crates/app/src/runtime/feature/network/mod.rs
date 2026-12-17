@@ -3,8 +3,6 @@
 
 use alloc::boxed::Box;
 use core::cell::Cell;
-#[cfg(feature = "tls")]
-use core::cell::RefCell;
 
 use crate::shared::intent::{BusinessIntent, Intent, LinkIntent, NetworkIntent, WebIntent};
 use embassy_futures::join::join4;
@@ -14,8 +12,6 @@ use embassy_time::Instant;
 use iot_bsp_esp::components::credentials::CredentialStore;
 use iot_bsp_esp::components::wifi::EspStation;
 use iot_core::boot::Readiness;
-#[cfg(feature = "tls")]
-use iot_core::drivers::credentials::CertNames;
 use iot_core::drivers::credentials::{FlashRegion, Store};
 use iot_core::drivers::network::{Ipv4, LinkStatus, SetupHost, Ssid, Station};
 use iot_core::web::DeviceKey;
@@ -29,6 +25,7 @@ use crate::shared::model::HTTP_LANES;
 
 mod close;
 mod http;
+mod limits;
 mod link;
 mod mdns;
 mod provision;
@@ -38,6 +35,9 @@ mod setup;
 mod store;
 #[cfg(feature = "tls")]
 mod tls;
+#[cfg(not(feature = "tls"))]
+#[path = "tls_off.rs"]
+mod tls;
 mod watch;
 mod web;
 mod ws;
@@ -45,11 +45,11 @@ mod ws;
 pub(crate) use watch::discard_setup;
 
 /// The link's own stack: DHCP, DNS, one TCP socket per HTTP lane, and one plain listener on
-/// port 80 that only redirects (`web::redirect`).
-const SOCKETS: usize = 4 + HTTP_LANES + web::STA_PAGE_SOCKETS;
+/// port 80 that only redirects (`tls::redirect`).
+const SOCKETS: usize = 4 + HTTP_LANES + limits::STA_PAGE_SOCKETS;
 
 /// The setup stack: DHCP, DNS, the UDP listener, and the page's TCP sockets.
-const SETUP_SOCKETS: usize = 3 + provision::PAGE_SOCKETS;
+const SETUP_SOCKETS: usize = 3 + limits::PAGE_SOCKETS;
 
 /// The entry's handles, plus the two facts only the composition root knows: readiness and the
 /// heap reader.
@@ -103,7 +103,7 @@ pub fn worker(
 
 pub async fn serve<S, R>(
     mut station: Box<S>,
-    saved: Option<Box<Store<R>>>,
+    mut saved: Option<Box<Store<R>>>,
     host: SetupHost,
     has_screen: bool,
     ctx: NetCtx,
@@ -115,8 +115,6 @@ where
     S::Device: Driver,
     R: FlashRegion,
 {
-    #[cfg(feature = "tls")]
-    let mut saved = saved;
     let device = station
         .take_device()
         .expect("the station hands its interface over on the first ask");
@@ -124,8 +122,7 @@ where
     let seed = seed_from(mac);
     let watch = LinkWatch::new(ctx, speaker, voice);
     watch.note_mac(mac).await;
-    #[cfg(feature = "tls")]
-    if let Some(ca) = store::ensure_ca(saved.as_deref_mut()) {
+    if let Some(ca) = tls::ensure_ca(saved.as_deref_mut()) {
         let mut fingerprint = alloc::string::String::new();
         for byte in ca.fingerprint() {
             fingerprint.push_str(&alloc::format!("{byte:02X}"));
@@ -172,13 +169,6 @@ pub(super) fn mac_of<D: Driver>(device: &D) -> [u8; 6] {
     }
 }
 
-/// The config built for one address; a renewing lease or a new network changes it.
-#[cfg(feature = "tls")]
-struct BuiltConfig {
-    address: Option<[u8; 4]>,
-    config: alloc::sync::Arc<rustls::ServerConfig>,
-}
-
 /// The last status the panel was told, and the address it has not been told yet. A full bus
 /// costs a retry, not the news.
 pub(super) struct LinkWatch {
@@ -195,14 +185,8 @@ pub(super) struct LinkWatch {
     served: Cell<u32>,
     /// This boot's key; the setup page may replace the one it was born with.
     key: Cell<DeviceKey>,
-    /// The address the page is reached at; the leaf's SAN follows it.
-    address: Cell<Option<[u8; 4]>>,
-    #[cfg(feature = "tls")]
-    /// The device's CA, made on the first boot that finds no scalar in the record.
-    ca: RefCell<Option<iot_core::web::cert::Ca>>,
-    #[cfg(feature = "tls")]
-    /// The config built for the address above; `None` until an accept asks or the CA moves.
-    secure: RefCell<Option<BuiltConfig>>,
+    /// The device's CA and the per-address server config; empty on a no-TLS build.
+    tls: tls::Tls,
 }
 
 impl LinkWatch {
@@ -216,11 +200,7 @@ impl LinkWatch {
             hardware: Cell::new([0; 6]),
             served: Cell::new(0),
             key: Cell::new(ctx.key),
-            address: Cell::new(None),
-            #[cfg(feature = "tls")]
-            ca: RefCell::new(None),
-            #[cfg(feature = "tls")]
-            secure: RefCell::new(None),
+            tls: tls::Tls::new(),
         }
     }
 
@@ -241,57 +221,19 @@ impl LinkWatch {
 
     /// The last address the link held, so the leaf can name it.
     pub(super) fn note_address(&self, address: Option<[u8; 4]>) {
-        self.address.set(address);
-        // Build the leaf now, while no audio is running: the first page load otherwise pays the
-        // key generation and its CA signature (~360 ms) on top of the handshake.
-        #[cfg(feature = "tls")]
-        let _ = self.secure();
+        self.tls.note_address(address);
     }
 
-    #[cfg(feature = "tls")]
-    pub(super) fn address(&self) -> Option<[u8; 4]> {
-        self.address.get()
-    }
-
-    #[cfg(feature = "tls")]
     pub(super) fn set_ca(&self, ca: iot_core::web::cert::Ca) {
-        self.ca.replace(Some(ca));
-        self.secure.replace(None);
+        self.tls.set_ca(ca);
     }
 
-    /// The anchor's fingerprint and the extra names, for the page.
-    #[cfg(feature = "tls")]
-    pub(super) fn cert(&self) -> Option<([u8; 32], CertNames)> {
-        self.ca
-            .borrow()
-            .as_ref()
-            .map(|ca| (ca.fingerprint(), *ca.names()))
+    pub(super) fn cert(&self) -> Option<([u8; 32], iot_core::drivers::credentials::CertNames)> {
+        self.tls.cert()
     }
 
-    /// The DER a browser installs, copied so the answer outlives this borrow.
-    #[cfg(feature = "tls")]
     pub(super) fn anchor(&self) -> Option<alloc::vec::Vec<u8>> {
-        self.ca.borrow().as_ref().map(|ca| ca.der().to_vec())
-    }
-
-    /// Built once per address; a renewing lease or a new network rebuilds it against the same
-    /// CA, so the anchor a browser installed keeps working.
-    #[cfg(feature = "tls")]
-    pub(super) fn secure(&self) -> Option<alloc::sync::Arc<rustls::ServerConfig>> {
-        let address = self.address.get();
-        let mut secure = self.secure.borrow_mut();
-        if let Some(built) = secure.as_ref()
-            && built.address == address
-        {
-            return Some(built.config.clone());
-        }
-        let ca = self.ca.borrow();
-        let config = tls::config(ca.as_ref()?, address)?;
-        *secure = Some(BuiltConfig {
-            address,
-            config: config.clone(),
-        });
-        Some(config)
+        self.tls.anchor()
     }
 
     fn commands(&self) -> &'static NetworkInbox {

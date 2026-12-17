@@ -20,46 +20,6 @@ pub mod server;
 pub mod settings;
 pub mod speaker;
 
-// The page layer; off, none of these modules exist.
-#[cfg(feature = "localpage")]
-pub mod advanced;
-#[cfg(feature = "localpage")]
-pub mod attitude;
-#[cfg(feature = "localpage")]
-pub mod camera;
-#[cfg(feature = "localpage")]
-pub mod chart;
-#[cfg(feature = "localpage")]
-pub mod data;
-#[cfg(feature = "localpage")]
-pub mod env;
-#[cfg(feature = "localpage")]
-pub mod extended;
-#[cfg(feature = "localpage")]
-pub mod feedback;
-#[cfg(feature = "localpage")]
-pub mod gesture;
-#[cfg(feature = "localpage")]
-pub mod input;
-#[cfg(feature = "localpage")]
-pub mod lighting;
-#[cfg(feature = "localpage")]
-pub mod list;
-#[cfg(feature = "localpage")]
-pub mod menu;
-#[cfg(feature = "localpage")]
-pub mod planner;
-#[cfg(feature = "localpage")]
-pub mod records;
-#[cfg(feature = "localpage")]
-pub mod scroll;
-#[cfg(feature = "localpage")]
-pub mod splash;
-#[cfg(feature = "localpage")]
-pub mod text;
-#[cfg(feature = "localpage")]
-pub mod widgets;
-
 #[cfg(all(test, feature = "localpage"))]
 mod testkit;
 #[cfg(all(test, feature = "localpage"))]
