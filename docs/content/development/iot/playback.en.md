@@ -3,8 +3,8 @@ title = "Playback Semantics"
 weight = 70
 sort_by = "weight"
 [extra]
-source_file_hash = "92675989f00c527aebf6cb782564ed13faa12460"
-translated_at = "2026-12-17T10:38:10Z"
+source_file_hash = "68236f3002b1e9d7f41b0052a666f7a7ea00eb4c"
+translated_at = "2026-12-17T15:34:00Z"
 +++
 
 # Playback Semantics
@@ -19,7 +19,7 @@ The capture side is in [Audio Metering Semantics](@/development/iot/audio.en.md)
 
 A sound is a one-shot: one tap plays one sound, it reports completion when it runs out, and there is no "pause" or "progress" in between.
 
-There is one exception, and it is not on the panel: when the browser plays a local file, progress, pause, resume, stop and seeking are all computed in the browser — the file is encoded into 20 ms 48 kbit/s Opus packets on the `0x15` batch lane (live voice stays at 24 kbit/s on `0x12`), while the device still only knows "a run of packets plus one clear signal" per session. The device therefore still has no progress state; pause and stop mean "stop sending", plus a `{"t":"speaker"}` that flushes only the sender session's file channel (see the [playback implementation record](@/records/iot/playback.md)).
+There is one exception, and it is not on the panel: when the browser plays a local file, progress, pause, resume, stop and seeking are all computed in the browser — by default the file is encoded into 20 ms / 48 kbit/s Opus packets on the `0x15` batch lane (live voice defaults to 20 ms / 24 kbit/s on `0x12`; the encoding parameters are adjustable at runtime on the console's Media page, see below), while the device still only knows "a run of packets plus one clear signal" per session. The device therefore still has no progress state; pause and stop mean "stop sending", plus a `{"t":"speaker"}` that flushes only the sender session's file channel (see the [playback implementation record](@/records/iot/playback.md)).
 
 So the `Speaker` driver is three steps rather than one — `play()` starts it, `feed()` moves it along, and the driver says it is `done()`.
 
@@ -51,7 +51,7 @@ The master mixer lives in `crates/core/src/drivers/mixer.rs` and knows audio con
 
 - Each stream interpolates one input sample to three output samples with integers (16 kHz → 48 kHz); every channel has its own `Gain` for 10 ms (`RAMP_SAMPLES = 480`) linear fades. Channels and source slots sum in saturating i32, then clamp to ±23,000 (`DEFAULT_PEAK`) for the power amp's headroom.
 - A control WebSocket session opens two channels from the pool when it authenticates: `0x12` goes to live and `0x15` to file. Each session owns its packet lanes, Opus decoders and PCM channels; when input stops a channel holds the last sample (a step to zero is an audible click), and after three seconds (`SILENCE_RELEASE_SAMPLES = 48_000` input intervals) without data it fades out over the ramp and releases; packets arriving during the fade restore it. Closing a connection closes its channels, fading first before reuse.
-- Decoding checks PCM-ring room first and leaves a packet queued until the whole frame (320 samples) fits; each coordinator tick decodes a bounded budget (`AUDIO_BURST_FRAMES = 10` packets), rotating across sessions and alternating each session's live and file lanes so no lane starves another. A full PCM ring makes `MixHandle::push` refuse and count instead of silently overwriting old samples; a full packet lane rejects the whole batch and counts it. Flush fades the old position to zero over the ramp before fading in the new one. The `speaker` query returns `dropped` (lane/batch refusals plus mixer refusals) and `flushes` beside `samples`.
+- Decoding checks PCM-ring room first and leaves a packet queued until the worst-case whole frame (120 ms / 1,920 samples) fits; each coordinator tick decodes a bounded budget (`AUDIO_BURST_FRAMES = 10` packets), rotating across sessions and alternating each session's live and file lanes so no lane starves another. A full PCM ring makes `MixHandle::push` refuse and count instead of silently overwriting old samples; a full packet lane rejects the whole batch and counts it. Flush fades the old position to zero over the ramp before fading in the new one. The `speaker` query returns `dropped` (lane/batch refusals plus mixer refusals) and `flushes` beside `samples`.
 - Packet lanes and decoders are zero-filled onto the heap when the first packet arrives on that lane, and a PCM ring is zero-filled onto the heap when its channel opens at authentication; a board with no speaker (C6) opens no channels and allocates none of it. Mixing runs only in the feed interrupt, with integer arithmetic only, no allocation, no logging and no long lock (the `Cp0Disabled` constraint).
 
 Interrupting leaves a step between two stretches of audio — that is a click, and a click is much harder to explain than "that tap went unheard". The drop has to be visible, so it gets a readout of its own (`DRP`) instead of being quietly folded into another number.
@@ -152,6 +152,14 @@ from intents (so both bring a fresh diagnostics).
 
 A page repainting 320×240 pixels every frame to say the same sentence is pure waste. The Audio page is the opposite — its sweep is always moving.
 
+## Runtime encoding parameters
+
+The Media page in `apps/iot-ui` changes three things on the browser sender: frame duration (20 / 40 / 60 ms), live and file bitrate, and packets per file batch. They are not device DSP parameters: the device decodes each Opus packet according to the duration carried by the packet itself.
+
+The defaults remain 20 ms / 24 kbit/s for live and 20 ms / 48 kbit/s for files. Live changes apply from the next frame and reconfigure the browser encoder in place; a file's frame duration and bitrate are encoded once with the settings at the moment playback starts, so changing them requires playing it again; packets per batch applies to later batches. File prefill is always 2 s: 20 / 40 / 60 ms correspond to 100 / 50 / 33 packets, not a fixed 100 packets. Longer frames send fewer, larger packets and add live latency; the UI caps them at 60 ms while the device decode buffer reserves Opus's 120 ms maximum.
+
+Format, wire sample rate and channel count are fixed: Opus, 16 kHz, mono. Opus always uses a 48 kHz internal clock; the device decodes to 16 kHz and interpolates to 48 kHz for output. The I2S 48 kHz clock is shared with capture through one MCLK and cannot be changed for playback at runtime alone; changing sample rate or format means rebuilding the link.
+
 ## One resident ring, 120 ms of runway
 
 The board's playback driver (`virtual_components/audio_out.rs`) builds one **streaming ring** at bring-up and never touches it again: 24 descriptors of 960 bytes, 23 040 bytes in total = **120 ms of audio on the wire**. The DMA walks that ring from end to end, and each feed tops up **the slice the DMA has already played** rather than swapping in a fresh one.
@@ -186,8 +194,8 @@ A stretch of browser voice crosses four layers, each with its own duration; runn
 
 | Stage | Capacity | What it absorbs |
 | --- | --- | --- |
-| Browser-side buffer | live 200 ms; file prefill 2 s (100 packets, batches of ≤50 packets / 7 KiB) | ordinary TLS jitter; a measured 300–700 ms stall still drains the live buffer (it re-primes afterwards); a file more than 2 s behind flushes the device and re-anchors |
-| Session packet lanes | live 32 packets = 640 ms; file 128 packets = 2.56 s | the coordinator tick pushed late by a panel repaint or one 320×240 encode (~380 ms) |
+| Browser-side buffer | live 200 ms; file prefill 2 s (packet count follows the frame duration, batches of ≤50 packets / 7 KiB) | ordinary TLS jitter; a measured 300–700 ms stall still drains the live buffer (it re-primes afterwards); a file more than 2 s behind flushes the device and re-anchors |
+| Session packet lanes | live 32 packets; file 128 packets (640 ms / 2.56 s at 20 ms, scaling with frame duration) | the coordinator tick pushed late by a panel repaint or one 320×240 encode (~380 ms) |
 | Per-channel PCM ring (`STREAM_RING_SAMPLES`) | 32,768 samples = 2.048 s | skew between per-session decoding and the 5 ms feed cadence; up to 8 channels |
 | DMA ring | 120 ms | `feed_loop` itself being scheduled late |
 

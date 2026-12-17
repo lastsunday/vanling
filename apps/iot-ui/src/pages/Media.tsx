@@ -3,7 +3,33 @@ import { Alert, Anchor, Button, Card, FileButton, Group, Select, Slider, Stack, 
 import { useTranslation } from 'react-i18next';
 import { RemoteSlider } from '../components/RemoteSlider';
 import type { DeviceStream } from '../api';
-import { CAMERA_HEIGHT, CAMERA_WIDTH, OPUS_FRAME_MS, formatClock, useMedia } from '../media';
+import {
+  CAMERA_HEIGHT,
+  CAMERA_WIDTH,
+  DEFAULT_AUDIO_CONFIG,
+  FILE_BATCH_OPTIONS,
+  FILE_BITRATES,
+  FRAME_MS_OPTIONS,
+  LIVE_BITRATES,
+  formatClock,
+  useMedia,
+  type AudioConfig,
+  type FrameMs,
+} from '../media';
+
+const FRAME_CHOICES = FRAME_MS_OPTIONS.map((value) => ({ value: String(value), label: `${value} ms` }));
+const LIVE_RATE_CHOICES = LIVE_BITRATES.map((value) => ({
+  value: String(value),
+  label: `${value / 1_000} kbit/s`,
+}));
+const FILE_RATE_CHOICES = FILE_BITRATES.map((value) => ({
+  value: String(value),
+  label: `${value / 1_000} kbit/s`,
+}));
+const BATCH_CHOICES = FILE_BATCH_OPTIONS.map((value) => ({
+  value: String(value),
+  label: String(value),
+}));
 
 /**
  * The call bench: the device's microphone and camera, the browser's microphone and camera,
@@ -26,6 +52,7 @@ export function Media({
   const [deviceVideo, setDeviceVideo] = useState(false);
   const [remote, setRemote] = useState(false);
   const [fps, setFps] = useState('1');
+  const [audioConfig, setAudioConfig] = useState<AudioConfig>(DEFAULT_AUDIO_CONFIG);
   const [playVolume, setPlayVolume] = useState(80);
   const [file, setFile] = useState<File | null>(null);
   const [filePlaying, setFilePlaying] = useState(false);
@@ -54,8 +81,8 @@ export function Media({
         const percent = status.total === 0 ? 0 : Math.round((status.sent / status.total) * 100);
         setPosition((previous) => (previous === percent ? previous : percent));
         setClock({
-          elapsed: status.sent * OPUS_FRAME_MS,
-          total: status.total * OPUS_FRAME_MS,
+          elapsed: status.sent * status.frameMs,
+          total: status.total * status.frameMs,
         });
       },
       flushSpeaker: () => stream?.flushSpeaker() ?? false,
@@ -104,6 +131,10 @@ export function Media({
   useEffect(() => {
     session.setPlaybackVolume(playVolume);
   }, [session, playVolume]);
+
+  useEffect(() => {
+    session.setAudioConfig(audioConfig);
+  }, [session, audioConfig]);
 
   useEffect(() => {
     if (remote && connected) {
@@ -328,6 +359,60 @@ export function Media({
         </Group>
         <Text size="xs" c="dimmed" mt="xs">
           {t('media.sendCameraHint')}
+        </Text>
+      </Card>
+
+      <Card withBorder padding="md" radius="md">
+        <Text size="xs" c="dimmed" tt="uppercase" mb="xs">
+          {t('media.audioParams')}
+        </Text>
+        <Stack gap="sm">
+          <Select
+            label={t('media.frameMs')}
+            value={String(audioConfig.frameMs)}
+            onChange={(next) =>
+              next &&
+              setAudioConfig((previous) => ({ ...previous, frameMs: Number(next) as FrameMs }))
+            }
+            data={FRAME_CHOICES}
+            allowDeselect={false}
+          />
+          <Select
+            label={t('media.liveBitrate')}
+            value={String(audioConfig.liveBitrate)}
+            onChange={(next) =>
+              next &&
+              setAudioConfig((previous) => ({ ...previous, liveBitrate: Number(next) }))
+            }
+            data={LIVE_RATE_CHOICES}
+            allowDeselect={false}
+          />
+          <Select
+            label={t('media.fileBitrate')}
+            value={String(audioConfig.fileBitrate)}
+            onChange={(next) =>
+              next &&
+              setAudioConfig((previous) => ({ ...previous, fileBitrate: Number(next) }))
+            }
+            data={FILE_RATE_CHOICES}
+            allowDeselect={false}
+          />
+          <Select
+            label={t('media.fileBatch')}
+            value={String(audioConfig.fileBatch)}
+            onChange={(next) =>
+              next &&
+              setAudioConfig((previous) => ({ ...previous, fileBatch: Number(next) }))
+            }
+            data={BATCH_CHOICES}
+            allowDeselect={false}
+          />
+        </Stack>
+        <Text size="xs" c="dimmed" mt="sm">
+          {t('media.audioParamsHint')}
+        </Text>
+        <Text size="xs" c="dimmed" mt="xs">
+          {t('media.fixedFormatHint')}
         </Text>
       </Card>
 

@@ -40,8 +40,12 @@ export function packFileBatch(
   packets: Uint8Array[],
   from: number,
   count: number,
+  maxPackets = FILE_BATCH_PACKETS,
 ): Uint8Array {
-  const limit = Math.max(0, Math.min(count, packets.length - from, FILE_BATCH_PACKETS));
+  const limit = Math.max(
+    0,
+    Math.min(count, packets.length - from, FILE_BATCH_PACKETS, maxPackets),
+  );
   let used = 0;
   let length = 2;
   while (used < limit) {
@@ -67,15 +71,34 @@ export function packFileBatch(
   return frame;
 }
 
-/** The wire rate; both ends capture and play at 16 kHz. */
+/** The wire rate; both ends encode and decode at 16 kHz. */
 const AUDIO_RATE = 16_000;
-/** Opus frames are 20 ms: 320 samples at 16 kHz. */
-const OPUS_FRAME_SAMPLES = 320;
+/** The device microphone's fixed uplink frame. */
 export const OPUS_FRAME_MS = 20;
+export const FRAME_MS_OPTIONS = [20, 40, 60] as const;
+export type FrameMs = (typeof FRAME_MS_OPTIONS)[number];
+export const LIVE_BITRATES = [16_000, 24_000, 32_000, 48_000] as const;
+export const FILE_BITRATES = [24_000, 48_000, 64_000, 96_000] as const;
+export const FILE_BATCH_OPTIONS = [10, 25, 50] as const;
 export const OPUS_BITRATE = 24_000;
 export const FILE_OPUS_BITRATE = 48_000;
-/** A file is prefilled two seconds ahead (the device ring's full depth) and topped up in 200 ms batches. */
-export const FILE_PREFILL_PACKETS = 100;
+export interface AudioConfig {
+  frameMs: FrameMs;
+  liveBitrate: number;
+  fileBitrate: number;
+  fileBatch: number;
+}
+export const DEFAULT_AUDIO_CONFIG: AudioConfig = {
+  frameMs: 20,
+  liveBitrate: OPUS_BITRATE,
+  fileBitrate: FILE_OPUS_BITRATE,
+  fileBatch: 50,
+};
+/** A file is prefilled two seconds ahead and topped up in 200 ms batches. */
+export function prefillPackets(frameMs: number): number {
+  return Math.max(1, Math.round(2_000 / frameMs));
+}
+export const FILE_PREFILL_PACKETS = prefillPackets(DEFAULT_AUDIO_CONFIG.frameMs);
 export const FILE_BATCH_PACKETS = 50;
 /** The whole binary frame stays under 7 KiB, inside the firmware's 8 KiB control RX. */
 export const FILE_BATCH_BYTES = 7 * 1_024;
@@ -103,6 +126,7 @@ interface AudioDataLike {
 
 interface AudioEncoderLike {
   configure(config: Record<string, unknown>): void;
+  reset?: () => void;
   encode(data: AudioDataLike): void;
   flush(): Promise<void>;
   close(): void;
@@ -149,17 +173,15 @@ interface WebCodecs {
   EncodedAudioChunk?: new (init: EncodedAudioChunkInitLike) => EncodedAudioChunkLike;
 }
 
-const AUDIO_ENCODER_CONFIG: Record<string, unknown> = {
-  codec: 'opus',
-  sampleRate: AUDIO_RATE,
-  numberOfChannels: 1,
-  bitrate: OPUS_BITRATE,
-};
-
-const FILE_ENCODER_CONFIG: Record<string, unknown> = {
-  ...AUDIO_ENCODER_CONFIG,
-  bitrate: FILE_OPUS_BITRATE,
-};
+export function audioEncoderConfig(bitrate: number, frameMs: FrameMs): Record<string, unknown> {
+  return {
+    codec: 'opus',
+    sampleRate: AUDIO_RATE,
+    numberOfChannels: 1,
+    bitrate,
+    opus: { frameDuration: frameMs * 1_000 },
+  };
+}
 
 const AUDIO_DECODER_CONFIG: Record<string, unknown> = {
   codec: 'opus',
@@ -316,8 +338,9 @@ export interface MediaHandlers {
 export interface FileStatus {
   /** Where playback is estimated to have reached, in packets. */
   sent: number;
-  /** The whole file, as packets at the wire rate. */
+  /** The whole file, as packets at its encoded frame duration. */
   total: number;
+  frameMs: FrameMs;
   playing: boolean;
 }
 
@@ -329,10 +352,12 @@ export interface MediaOptions {
   volume: number;
 }
 
-/** Encodes one mono float buffer into 20 ms Opus packets, padding the tail to a whole frame. */
+/** Encodes one mono float buffer into Opus packets, padding the tail to a whole frame. */
 async function encodeOpus(
   samples: Float32Array,
   config: Record<string, unknown>,
+  frameSamples: number,
+  frameMs: number,
 ): Promise<Uint8Array[]> {
   const codecs = webCodecs();
   await ensureEncoderSupported(codecs.AudioEncoder, config);
@@ -350,20 +375,20 @@ async function encodeOpus(
   });
   try {
     encoder.configure(config);
-    const frames = Math.max(1, Math.ceil(samples.length / OPUS_FRAME_SAMPLES));
+    const frames = Math.max(1, Math.ceil(samples.length / frameSamples));
     for (let frame = 0; frame < frames; frame += 1) {
-      const block = new Float32Array(OPUS_FRAME_SAMPLES);
-      const at = frame * OPUS_FRAME_SAMPLES;
-      const take = Math.min(OPUS_FRAME_SAMPLES, samples.length - at);
+      const block = new Float32Array(frameSamples);
+      const at = frame * frameSamples;
+      const take = Math.min(frameSamples, samples.length - at);
       if (take > 0) {
         block.set(samples.subarray(at, at + take));
       }
       const audio = new codecs.AudioData({
         format: 'f32-planar',
         sampleRate: AUDIO_RATE,
-        numberOfFrames: OPUS_FRAME_SAMPLES,
+        numberOfFrames: frameSamples,
         numberOfChannels: 1,
-        timestamp: frame * OPUS_FRAME_MS * 1_000,
+        timestamp: frame * frameMs * 1_000,
         data: block,
       });
       try {
@@ -397,9 +422,13 @@ export class MediaSession {
   private wantedPlayback = false;
   private decoder: AudioDecoderLike | null = null;
   private decoderAt = 0;
+  private frameMs: FrameMs = DEFAULT_AUDIO_CONFIG.frameMs;
+  private liveBitrate = DEFAULT_AUDIO_CONFIG.liveBitrate;
+  private fileBitrate = DEFAULT_AUDIO_CONFIG.fileBitrate;
+  private fileBatch = DEFAULT_AUDIO_CONFIG.fileBatch;
   private micState: ChunkState = { previous: 0, phase: 0 };
   private micPending = new Float32Array(0);
-  private micFrame = 0;
+  private micAt = 0;
   private micEncoder: AudioEncoderLike | null = null;
   private micStream: MediaStream | null = null;
   private micNode: ScriptProcessorNode | null = null;
@@ -412,6 +441,7 @@ export class MediaSession {
   private fileAt = 0;
   private fileOrigin = 0;
   private fileStartedAt: number | null = null;
+  private fileFrameMs: FrameMs = DEFAULT_AUDIO_CONFIG.frameMs;
 
   /** Replaced every render so the session always calls the current closures. */
   handlers: MediaHandlers;
@@ -423,6 +453,31 @@ export class MediaSession {
   private fail(error: unknown) {
     const message = error instanceof Error ? error.message : String(error);
     this.handlers.onError?.(message);
+  }
+
+  private frameSamples(): number {
+    return (AUDIO_RATE * this.frameMs) / 1_000;
+  }
+
+  /** Live changes reconfigure the microphone; file encoding uses the values at load time. */
+  setAudioConfig(config: AudioConfig) {
+    const frameChanged = config.frameMs !== this.frameMs;
+    const liveChanged = config.liveBitrate !== this.liveBitrate;
+    this.frameMs = config.frameMs;
+    this.liveBitrate = config.liveBitrate;
+    this.fileBitrate = config.fileBitrate;
+    this.fileBatch = Math.max(1, Math.min(FILE_BATCH_PACKETS, Math.round(config.fileBatch)));
+    if ((frameChanged || liveChanged) && this.micEncoder) {
+      try {
+        // Chromium keeps the previous frameDuration until reset() before configure().
+        if (frameChanged) {
+          this.micEncoder.reset?.();
+        }
+        this.micEncoder.configure(audioEncoderConfig(this.liveBitrate, this.frameMs));
+      } catch (error) {
+        this.fail(error);
+      }
+    }
   }
 
   private async context_(): Promise<AudioContext> {
@@ -575,7 +630,8 @@ export class MediaSession {
       return;
     }
     const codecs = webCodecs();
-    await ensureEncoderSupported(codecs.AudioEncoder, AUDIO_ENCODER_CONFIG);
+    const encoderConfig = audioEncoderConfig(this.liveBitrate, this.frameMs);
+    await ensureEncoderSupported(codecs.AudioEncoder, encoderConfig);
     const stream = await navigator.mediaDevices.getUserMedia({
       // AGC pumped quiet rooms up and clipped loud speech into a crack; the wire keeps the
       // microphone's own level and a fixed headroom instead.
@@ -604,7 +660,7 @@ export class MediaSession {
       error: (error) => this.fail(error),
     });
     try {
-      encoder.configure(AUDIO_ENCODER_CONFIG);
+      encoder.configure(encoderConfig);
     } catch (error) {
       try {
         encoder.close();
@@ -615,7 +671,7 @@ export class MediaSession {
     }
     this.micEncoder = encoder;
     this.micPending = new Float32Array(0);
-    this.micFrame = 0;
+    this.micAt = 0;
     this.micState = { previous: 0, phase: 0 };
     const node = context.createScriptProcessor(2_048, 1, 1);
     node.onaudioprocess = (event) => {
@@ -631,17 +687,18 @@ export class MediaSession {
       combined.set(this.micPending);
       combined.set(frame, this.micPending.length);
       let offset = 0;
-      while (combined.length - offset >= OPUS_FRAME_SAMPLES) {
-        const block = combined.slice(offset, offset + OPUS_FRAME_SAMPLES);
+      const frameSamples = this.frameSamples();
+      while (combined.length - offset >= frameSamples) {
+        const block = combined.slice(offset, offset + frameSamples);
         const audio = new codecs.AudioData({
           format: 'f32-planar',
           sampleRate: AUDIO_RATE,
-          numberOfFrames: OPUS_FRAME_SAMPLES,
+          numberOfFrames: frameSamples,
           numberOfChannels: 1,
-          timestamp: this.micFrame * OPUS_FRAME_MS * 1_000,
+          timestamp: this.micAt,
           data: block,
         });
-        this.micFrame += 1;
+        this.micAt += (frameSamples * 1_000_000) / AUDIO_RATE;
         try {
           encoder.encode(audio);
         } catch (error) {
@@ -649,7 +706,7 @@ export class MediaSession {
         } finally {
           audio.close();
         }
-        offset += OPUS_FRAME_SAMPLES;
+        offset += frameSamples;
       }
       this.micPending = combined.slice(offset);
     };
@@ -671,12 +728,15 @@ export class MediaSession {
     }
     this.micEncoder = null;
     this.micPending = new Float32Array(0);
-    this.micFrame = 0;
+    this.micAt = 0;
     this.micState = { previous: 0, phase: 0 };
   }
 
   async playFile(file: File): Promise<void> {
     this.stopFile();
+    // Snapshot the encoding settings before the awaits; changes while decoding wait for a replay.
+    const frameMs = this.frameMs;
+    const fileBitrate = this.fileBitrate;
     const data = await file.arrayBuffer();
     const context = await this.context_();
     const decoded = await context.decodeAudioData(data);
@@ -689,14 +749,20 @@ export class MediaSession {
     source.start();
     const rendered = await offline.startRendering();
     const samples = rendered.getChannelData(0);
-    const packets = await encodeOpus(samples, FILE_ENCODER_CONFIG);
-    this.loadFile(packets);
+    const packets = await encodeOpus(
+      samples,
+      audioEncoderConfig(fileBitrate, frameMs),
+      (AUDIO_RATE * frameMs) / 1_000,
+      frameMs,
+    );
+    this.loadFile(packets, frameMs);
   }
 
   /** Hands an encoded packet list to the transport; [`playFile`] is the decoding half. */
-  loadFile(packets: Uint8Array[]) {
+  loadFile(packets: Uint8Array[], frameMs: FrameMs = this.frameMs) {
     this.stopFile();
     this.filePackets = packets;
+    this.fileFrameMs = frameMs;
     this.fileAt = 0;
     this.startFileTimer();
   }
@@ -710,6 +776,7 @@ export class MediaSession {
     return {
       sent: this.fileStartedAt === null ? this.fileAt : this.filePlayed(),
       total: packets.length,
+      frameMs: this.fileFrameMs,
       playing: this.fileTimer !== undefined,
     };
   }
@@ -718,7 +785,9 @@ export class MediaSession {
     if (this.fileStartedAt === null || !this.filePackets) {
       return this.fileAt;
     }
-    const heard = Math.floor(Math.max(0, now - this.fileStartedAt) / OPUS_FRAME_MS);
+    const heard = Math.floor(
+      Math.max(0, now - this.fileStartedAt) / this.fileFrameMs,
+    );
     return Math.min(this.filePackets.length, this.fileOrigin + heard);
   }
 
@@ -734,7 +803,7 @@ export class MediaSession {
     this.fileOrigin = this.fileAt;
     this.fileStartedAt = Date.now();
     this.fileTimer = window.setInterval(() => this.pumpFile(), FILE_PUMP_MS);
-    this.sendFile(this.fileOrigin + FILE_PREFILL_PACKETS);
+    this.sendFile(this.fileOrigin + prefillPackets(this.fileFrameMs));
     this.reportFile();
   }
 
@@ -749,8 +818,8 @@ export class MediaSession {
     }
     const target = Math.min(packets.length, upTo);
     while (this.fileAt < target) {
-      const wanted = Math.min(FILE_BATCH_PACKETS, target - this.fileAt);
-      const frame = packFileBatch(packets, this.fileAt, wanted);
+      const wanted = Math.min(this.fileBatch, target - this.fileAt);
+      const frame = packFileBatch(packets, this.fileAt, wanted, this.fileBatch);
       const count = frame[1];
       if (count === 0 || !this.handlers.sendBinary(frame)) {
         return false;
@@ -829,12 +898,13 @@ export class MediaSession {
     }
     const now = Date.now();
     const elapsed = Math.max(0, now - this.fileStartedAt);
-    const played = this.fileOrigin + Math.floor(elapsed / OPUS_FRAME_MS);
+    const played = this.fileOrigin + Math.floor(elapsed / this.fileFrameMs);
+    const prefill = prefillPackets(this.fileFrameMs);
     if (played >= packets.length) {
       this.finishFile();
       return;
     }
-    if (played - this.fileAt > FILE_PREFILL_PACKETS) {
+    if (played - this.fileAt > prefill) {
       if (!this.flushDevice()) {
         this.reportFile();
         return;
@@ -844,7 +914,7 @@ export class MediaSession {
       this.fileAt = played;
     }
     // Within the prefill window of playback, sending to played + prefill is a bounded catch-up.
-    this.sendFile(played + FILE_PREFILL_PACKETS);
+    this.sendFile(played + prefill);
     this.reportFile();
   }
 

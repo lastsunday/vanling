@@ -22,7 +22,7 @@ pub(crate) struct VoiceSystem {
     carry: usize,
     mic_last: u32,
     inbox: [voice::Packet; 1],
-    pcm: [i16; voice::OPUS_FRAME_SAMPLES],
+    pcm: [i16; voice::MAX_OPUS_FRAME_SAMPLES],
     /// Whether the encode depth has been reported, so the log carries one number per boot.
     reported: bool,
 }
@@ -37,7 +37,7 @@ impl VoiceSystem {
             carry: 0,
             mic_last: 0,
             inbox: [voice::Packet::ZERO; 1],
-            pcm: [0; voice::OPUS_FRAME_SAMPLES],
+            pcm: [0; voice::MAX_OPUS_FRAME_SAMPLES],
             reported: false,
         }
     }

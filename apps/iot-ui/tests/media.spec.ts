@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  audioEncoderConfig,
+  DEFAULT_AUDIO_CONFIG,
   downsampleChunk,
   FILE_BATCH_BYTES,
   FILE_BATCH_PACKETS,
   FILE_OPUS_BITRATE,
   FILE_PREFILL_PACKETS,
+  FRAME_MS_OPTIONS,
   formatClock,
   LANE_AUDIO_FILE,
   LANE_VIDEO_OUT,
@@ -15,6 +18,7 @@ import {
   packFileBatch,
   packRgb565,
   playoutReady,
+  prefillPackets,
   VIDEO_BYTES,
   VIDEO_HEIGHT,
   VIDEO_WIDTH,
@@ -181,6 +185,72 @@ describe('the file transport', () => {
     expect(FILE_OPUS_BITRATE).toBe(48_000);
   });
 
+  it('configures the encoder frame duration for every selectable frame length', () => {
+    for (const frameMs of FRAME_MS_OPTIONS) {
+      expect(audioEncoderConfig(24_000, frameMs)).toEqual({
+        codec: 'opus',
+        sampleRate: 16_000,
+        numberOfChannels: 1,
+        bitrate: 24_000,
+        opus: { frameDuration: frameMs * 1_000 },
+      });
+    }
+  });
+
+  it('resets a live encoder only when the frame duration changes', () => {
+    const media = new MediaSession(handlers());
+    const encoder = {
+      configure: vi.fn(),
+      reset: vi.fn(),
+      encode: vi.fn(),
+      flush: vi.fn(() => Promise.resolve()),
+      close: vi.fn(),
+    };
+    (media as unknown as { micEncoder: typeof encoder }).micEncoder = encoder;
+
+    media.setAudioConfig({ ...DEFAULT_AUDIO_CONFIG, liveBitrate: 32_000 });
+    expect(encoder.reset).not.toHaveBeenCalled();
+    expect(encoder.configure).toHaveBeenLastCalledWith(
+      audioEncoderConfig(32_000, 20),
+    );
+
+    media.setAudioConfig({ ...DEFAULT_AUDIO_CONFIG, frameMs: 40, liveBitrate: 32_000 });
+    expect(encoder.reset).toHaveBeenCalledTimes(1);
+    expect(encoder.configure).toHaveBeenLastCalledWith(
+      audioEncoderConfig(32_000, 40),
+    );
+  });
+
+  it('scales the two-second prefill with the loaded frame duration', () => {
+    expect(prefillPackets(20)).toBe(100);
+    expect(prefillPackets(40)).toBe(50);
+    expect(prefillPackets(60)).toBe(33);
+  });
+
+  it('uses the loaded frame duration for prefill, progress and the clock', () => {
+    vi.useFakeTimers();
+    const sent = handlers();
+    const media = new MediaSession(sent);
+    const total = 80;
+    media.loadFile(packets(total), 40);
+    expect(batches(sent).flat()).toEqual(
+      Array.from({ length: 50 }, (_, index) => index),
+    );
+    expect(media.fileStatus).toEqual({ sent: 0, total, frameMs: 40, playing: true });
+    vi.advanceTimersByTime(200);
+    expect(media.fileStatus?.sent).toBe(5);
+  });
+
+  it('caps each file batch at the configured packet count', () => {
+    vi.useFakeTimers();
+    const sent = handlers();
+    const media = new MediaSession(sent);
+    media.setAudioConfig({ ...DEFAULT_AUDIO_CONFIG, fileBatch: 10 });
+    media.loadFile(packets(30));
+    expect(batches(sent)).toHaveLength(3);
+    expect(batches(sent).map((batch) => batch.length)).toEqual([10, 10, 10]);
+  });
+
   it('prefills two seconds in two batches and tops up every 200 ms', () => {
     vi.useFakeTimers();
     const sent = handlers();
@@ -192,7 +262,7 @@ describe('the file transport', () => {
       Array.from({ length: FILE_PREFILL_PACKETS }, (_, index) => index),
     );
     expect(batches(sent)).toHaveLength(2);
-    expect(media.fileStatus).toEqual({ sent: 0, total, playing: true });
+    expect(media.fileStatus).toEqual({ sent: 0, total, frameMs: 20, playing: true });
 
     vi.advanceTimersByTime(100);
     expect(media.fileStatus?.sent).toBe(5);
@@ -258,7 +328,7 @@ describe('the file transport', () => {
     expect(frames[3]).toEqual(
       Array.from({ length: FILE_PREFILL_PACKETS - 50 }, (_, index) => (270 + index) & 0xff),
     );
-    expect(media.fileStatus).toEqual({ sent: 220, total, playing: true });
+    expect(media.fileStatus).toEqual({ sent: 220, total, frameMs: 20, playing: true });
 
     vi.advanceTimersByTime(200);
     expect(batches(sent)).toHaveLength(5);
@@ -316,7 +386,7 @@ describe('the file transport', () => {
     vi.advanceTimersByTime(100);
     media.pauseFile();
     expect(sent.flushSpeaker).toHaveBeenCalledTimes(1);
-    expect(media.fileStatus).toEqual({ sent: 5, total, playing: false });
+    expect(media.fileStatus).toEqual({ sent: 5, total, frameMs: 20, playing: false });
     expect(sent.sendBinary).toHaveBeenCalledTimes(2);
 
     vi.advanceTimersByTime(1_000);
@@ -344,18 +414,18 @@ describe('the file transport', () => {
     vi.advanceTimersByTime(100);
     media.seekFile(0.5);
     expect(sent.flushSpeaker).toHaveBeenCalledTimes(1);
-    expect(media.fileStatus).toEqual({ sent: 65, total, playing: true });
+    expect(media.fileStatus).toEqual({ sent: 65, total, frameMs: 20, playing: true });
     const seeked = batches(sent).slice(2).flat();
     expect(seeked[0]).toBe(65);
     vi.advanceTimersByTime(200);
     expect(media.fileStatus?.sent).toBe(75);
 
     media.pauseFile();
-    expect(media.fileStatus).toEqual({ sent: 75, total, playing: false });
+    expect(media.fileStatus).toEqual({ sent: 75, total, frameMs: 20, playing: false });
     const calls = sent.sendBinary.mock.calls.length;
     media.seekFile(0.25);
     expect(sent.sendBinary).toHaveBeenCalledTimes(calls);
-    expect(media.fileStatus).toEqual({ sent: 33, total, playing: false });
+    expect(media.fileStatus).toEqual({ sent: 33, total, frameMs: 20, playing: false });
     media.resumeFile();
     const resumed = batches(sent).slice(calls).flat();
     expect(resumed[0]).toBe(33);
@@ -369,7 +439,7 @@ describe('the file transport', () => {
     media.loadFile(packets(130));
     vi.advanceTimersByTime(100);
     media.pauseFile();
-    expect(media.fileStatus).toEqual({ sent: 5, total: 130, playing: false });
+    expect(media.fileStatus).toEqual({ sent: 5, total: 130, frameMs: 20, playing: false });
     const calls = sent.sendBinary.mock.calls.length;
     media.resumeFile();
     expect(media.fileStatus?.playing).toBe(false);
@@ -380,7 +450,7 @@ describe('the file transport', () => {
     expect(media.fileStatus?.playing).toBe(true);
     sent.flushSpeaker.mockReturnValue(false);
     media.seekFile(0.5);
-    expect(media.fileStatus).toEqual({ sent: 65, total: 130, playing: false });
+    expect(media.fileStatus).toEqual({ sent: 65, total: 130, frameMs: 20, playing: false });
     expect(sent.sendBinary).toHaveBeenCalledTimes(calls + 2);
   });
 
@@ -393,12 +463,12 @@ describe('the file transport', () => {
     expect(sent.sendBinary).toHaveBeenCalledTimes(1);
     vi.advanceTimersByTime(380);
     expect(sent.onFileEnded).not.toHaveBeenCalled();
-    expect(media.fileStatus).toEqual({ sent: 19, total, playing: true });
+    expect(media.fileStatus).toEqual({ sent: 19, total, frameMs: 20, playing: true });
     expect(sent.flushSpeaker).not.toHaveBeenCalled();
     vi.advanceTimersByTime(20);
     expect(sent.onFileEnded).toHaveBeenCalledTimes(1);
     expect(sent.flushSpeaker).not.toHaveBeenCalled();
-    expect(media.fileStatus).toEqual({ sent: 0, total, playing: false });
+    expect(media.fileStatus).toEqual({ sent: 0, total, frameMs: 20, playing: false });
   });
 
   it('rewinds on a stop and can play the same file again', () => {
@@ -408,7 +478,7 @@ describe('the file transport', () => {
     media.loadFile(packets(130));
     vi.advanceTimersByTime(80);
     media.stopFile();
-    expect(media.fileStatus).toEqual({ sent: 0, total: 130, playing: false });
+    expect(media.fileStatus).toEqual({ sent: 0, total: 130, frameMs: 20, playing: false });
     expect(sent.flushSpeaker).toHaveBeenCalledTimes(1);
     media.resumeFile();
     expect(media.fileStatus?.playing).toBe(true);

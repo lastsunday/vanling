@@ -68,6 +68,14 @@ const zh = {
     playFile: '在设备播放',
     pauseFile: '暂停',
     stopFile: '停止',
+    audioParams: '音频参数',
+    frameMs: '帧时长',
+    liveBitrate: '实时语音码率',
+    fileBitrate: '文件播放码率',
+    fileBatch: '每批包数',
+    audioParamsHint:
+      '实时改动从下一帧生效；文件的帧时长与码率在开始播放时确定，改后需重新播放，每批包数作用于后续批次。帧时长越长，单包越大、发送频率越低。',
+    fixedFormatHint: '格式固定为 Opus、16 kHz 单声道；设备解码后以 48 kHz 输出。',
   },
   key: {
     title: '设备密钥',
@@ -304,6 +312,14 @@ const en = {
     playFile: 'Play on device',
     pauseFile: 'Pause',
     stopFile: 'Stop',
+    audioParams: 'Audio parameters',
+    frameMs: 'Frame duration',
+    liveBitrate: 'Live voice bitrate',
+    fileBitrate: 'File playback bitrate',
+    fileBatch: 'Packets per batch',
+    audioParamsHint:
+      "Live changes apply from the next frame; a file's frame duration and bitrate are fixed when playback starts (play again after changing them), while packets per batch applies to later batches. Longer frames mean larger packets and a lower send rate.",
+    fixedFormatHint: 'Format is fixed to Opus, 16 kHz mono; the device decodes and outputs at 48 kHz.',
   },
   key: {
     title: 'Device key',

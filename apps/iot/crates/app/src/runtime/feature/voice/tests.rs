@@ -150,6 +150,31 @@ fn a_voice_frame_round_trips_and_allocates_each_codec_lazily() {
 }
 
 #[test]
+fn longer_frames_decode_at_their_full_length() {
+    for samples_count in [640, 960] {
+        let samples: Vec<f32> = (0..samples_count)
+            .map(|index| ((index % 40) as f32 - 20.0) / 64.0)
+            .collect();
+        let mut encoder = OpusEncoder::new(
+            SampleRate::Hz16000,
+            Channels::Mono,
+            Application::RestrictedCelt,
+        )
+        .expect("encoder");
+        let mut packet = [0u8; OPUS_MAX_PACKET_BYTES];
+        let len = encoder
+            .encode(&samples, samples_count, &mut packet)
+            .expect("long frame");
+        let mut decoder = Decoder::new();
+        let mut decoded = [0i16; MAX_OPUS_FRAME_SAMPLES];
+        assert_eq!(
+            decoder.decode(&packet[..len], &mut decoded),
+            Some(samples_count)
+        );
+    }
+}
+
+#[test]
 fn sessions_allocate_lanes_per_packet_kind_and_flush_only_the_file_lane() {
     use iot_core::drivers::mixer::Mixer;
 

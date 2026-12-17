@@ -1,8 +1,8 @@
 #![cfg_attr(not(feature = "wifi"), allow(dead_code))]
 
-//! The control lanes' voice: 16 kHz mono PCM in 20 ms Opus frames, both directions.
-//! Codecs and rings are allocated on first use so a board that never opens a voice lane
-//! (or a C6 without a speaker) pays neither heap nor stack; closing a session frees them.
+//! The control lanes' voice: 16 kHz mono PCM in Opus frames, both directions.
+//! Uplink stays at 20 ms; playback accepts any Opus frame up to 120 ms.
+//! Codecs and rings are allocated on first use, so an unused lane costs nothing.
 
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -19,12 +19,16 @@ use opus1::{Application, Bitrate, Channels, InbandFec, OpusDecoder, OpusEncoder,
 /// One WS binary message carries one Opus packet behind the lane byte.
 pub(crate) const OPUS_FRAME_MS: u64 = 20;
 pub(crate) const OPUS_FRAME_SAMPLES: usize = 320;
+/// Opus allows 2.5–120 ms; the browser UI stops at 60 ms to bound live latency.
+pub(crate) const MAX_OPUS_FRAME_MS: usize = 120;
+pub(crate) const MAX_OPUS_FRAME_SAMPLES: usize = 16_000 * MAX_OPUS_FRAME_MS / 1_000;
 pub(crate) const OPUS_MAX_PACKET_BYTES: usize = 1_276;
 const OPUS_BITRATE: u32 = 24_000;
 /// CELT alone encodes a frame in 5.7 ms and needs 9.5 KiB less stack than SILK on the S3,
 /// which is what lets the codec run beside the panel (`@/records/iot/https-ws.md`).
 const OPUS_COMPLEXITY: u8 = 0;
 const _: () = assert!(OPUS_FRAME_SAMPLES == 16_000 * OPUS_FRAME_MS as usize / 1_000);
+const _: () = assert!(MAX_OPUS_FRAME_SAMPLES == 16_000 * MAX_OPUS_FRAME_MS / 1_000);
 /// A stalled executor refills the 512 ms lane. Ten 20 ms frames per tick cover the 150–200 ms
 /// gaps `[实测]`; a wider burst would spend its own 57 ms of encoding in one tick.
 pub(crate) const AUDIO_BURST_FRAMES: usize = 10;
@@ -212,8 +216,12 @@ impl Decoder {
             self.decoder = Some(Box::new(decoder));
         }
         let decoder = self.decoder.as_deref_mut()?;
-        match decoder.decode_i16(packet, OPUS_FRAME_SAMPLES, output) {
-            Ok(count) => Some(count.min(OPUS_FRAME_SAMPLES)),
+        let capacity = output.len().min(MAX_OPUS_FRAME_SAMPLES);
+        if capacity == 0 {
+            return None;
+        }
+        match decoder.decode_i16(packet, capacity, output) {
+            Ok(count) => Some(count.min(capacity)),
             Err(error) => {
                 log::warn!("[WS] the voice packet did not decode: {error}");
                 None
@@ -281,7 +289,9 @@ impl Session {
         pcm: &mut [i16],
     ) -> Option<usize> {
         let lane = lane?;
-        if inbox.is_empty() || lane.pending() == 0 || handle.room() < OPUS_FRAME_SAMPLES {
+        let capacity = pcm.len().min(MAX_OPUS_FRAME_SAMPLES);
+        // Reserve room for the largest Opus frame so a packet is never consumed without a push.
+        if inbox.is_empty() || lane.pending() == 0 || handle.room() < capacity {
             return None;
         }
         if lane.take_next_committed(&mut inbox[..1], last) == 0 {
