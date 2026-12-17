@@ -1,0 +1,564 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vanling</title>
+<meta name="description" content="Vanling 文档">
+<link rel="icon" href="https://lastsunday.github.io/vanling/logo.svg">
+<link rel="stylesheet" href="https://lastsunday.github.io/vanling/main.css">
+<link rel="stylesheet" href="https://lastsunday.github.io/vanling/giallo.css">
+
+</head>
+<body>
+<header class="header">
+  <div class="header-inner">
+    <a href="https://lastsunday.github.io/vanling" class="logo">Vanling</a>
+    <nav class="header-nav">
+      
+    </nav>
+    <div class="header-right">
+      
+      <div class="lang-switcher">
+        
+          <a href="https://lastsunday.github.io/vanling/en/records/iot/https-ws">English</a>
+        
+      </div>
+    </div>
+  </div>
+</header>
+<div class="container">
+  <aside class="sidebar">
+    
+    <nav class="sidebar-nav">
+    
+    
+    
+      
+      <div class="sidebar-section">
+        <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;guide&#x2F;" class="sidebar-section-title">用户指南</a>
+        
+        <ul class="sidebar-pages">
+          
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;guide&#x2F;quickstart&#x2F;" class="sidebar-link">快速开始</a></li>
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;guide&#x2F;installation&#x2F;" class="sidebar-link">安装部署</a></li>
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;guide&#x2F;user-manual&#x2F;" class="sidebar-link">用户手册</a></li>
+          
+        </ul>
+        
+      </div>
+    
+      
+      <div class="sidebar-section">
+        <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;roadmap&#x2F;" class="sidebar-section-title">路线图</a>
+        
+        <ul class="sidebar-pages">
+          
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;roadmap&#x2F;worksheet&#x2F;" class="sidebar-link">工作项</a></li>
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;roadmap&#x2F;cheatsheet&#x2F;" class="sidebar-link">速查</a></li>
+          
+        </ul>
+        
+      </div>
+    
+      
+      <div class="sidebar-section">
+        <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;" class="sidebar-section-title">开发文档</a>
+        
+        <ul class="sidebar-pages">
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;" class="sidebar-link">服务端</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;architecture&#x2F;" class="sidebar-link">核心架构</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;components&#x2F;" class="sidebar-link">组件与模块结构</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;pipeline&#x2F;" class="sidebar-link">统一管道</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;vad&#x2F;" class="sidebar-link">VAD 与回合判定</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;dialogue-flow&#x2F;" class="sidebar-link">对话流程</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;websocket-protocol&#x2F;" class="sidebar-link">WebSocket 通信协议</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;server&#x2F;models-and-deployment&#x2F;" class="sidebar-link">模型与部署</a></li>
+                
+              </ul>
+              
+            </li>
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;clients&#x2F;" class="sidebar-link">客户端</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;clients&#x2F;app&#x2F;" class="sidebar-link">Flutter App</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;clients&#x2F;server-ui&#x2F;" class="sidebar-link">管理后台</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;clients&#x2F;shared-protocol&#x2F;" class="sidebar-link">共享客户端协议</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;clients&#x2F;pages&#x2F;" class="sidebar-link">页面实现</a></li>
+                
+              </ul>
+              
+            </li>
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;" class="sidebar-link">IoT 固件</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;architecture&#x2F;" class="sidebar-link">架构</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;features&#x2F;" class="sidebar-link">Cargo Feature 判据与内聚</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;flashing&#x2F;" class="sidebar-link">固件安装</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;emulation&#x2F;" class="sidebar-link">无硬件仿真与回归冒烟</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;audio&#x2F;" class="sidebar-link">音频计量语义</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;motion&#x2F;" class="sidebar-link">运动语义框架</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;playback&#x2F;" class="sidebar-link">放音语义</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;iot&#x2F;widgets&#x2F;" class="sidebar-link">UI 组件</a></li>
+                
+              </ul>
+              
+            </li>
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;debugging&#x2F;" class="sidebar-link">调试</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;debugging&#x2F;tts-tools&#x2F;" class="sidebar-link">TTS 音频质量评估</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;debugging&#x2F;asr-debug&#x2F;" class="sidebar-link">ASR 语音识别</a></li>
+                
+              </ul>
+              
+            </li>
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;related-project&#x2F;" class="sidebar-link">相关项目</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;related-project&#x2F;xiaozhi-esp32-server&#x2F;" class="sidebar-link">xiaozhi-esp32-server</a></li>
+                
+              </ul>
+              
+            </li>
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;resource&#x2F;" class="sidebar-link">资源</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;resource&#x2F;samples-jfk-wav&#x2F;" class="sidebar-link">资源文件</a></li>
+                
+              </ul>
+              
+            </li>
+          
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;measurement&#x2F;" class="sidebar-link">测量与证据</a></li>
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;development&#x2F;downloader&#x2F;" class="sidebar-link">模型下载器</a></li>
+          
+        </ul>
+        
+      </div>
+    
+      
+      <div class="sidebar-section">
+        <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;discussions&#x2F;" class="sidebar-section-title">设计讨论</a>
+        
+        <ul class="sidebar-pages">
+          
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;discussions&#x2F;documentation-style&#x2F;" class="sidebar-link">协议文档三层模型与人机分工</a></li>
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;discussions&#x2F;positioning&#x2F;" class="sidebar-link">定位与取舍参考</a></li>
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;discussions&#x2F;dependency-candidates&#x2F;" class="sidebar-link">依赖候选</a></li>
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;discussions&#x2F;telemetry-uplink&#x2F;" class="sidebar-link">遥测上行（对外发布）</a></li>
+          
+        </ul>
+        
+      </div>
+    
+      
+      <div class="sidebar-section">
+        <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;" class="sidebar-section-title active">开发记录</a>
+        
+        <ul class="sidebar-pages">
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;" class="sidebar-link active">IoT 实现记录</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;playback&#x2F;" class="sidebar-link">放音实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;hardware-constraints&#x2F;" class="sidebar-link">硬件约束记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;panel-buffering&#x2F;" class="sidebar-link">面板双缓冲：测过，否决</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;camera&#x2F;" class="sidebar-link">摄像头实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;audio&#x2F;" class="sidebar-link">音频实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;wifi&#x2F;" class="sidebar-link">Wi-Fi 实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;motion&#x2F;" class="sidebar-link">运动实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;input&#x2F;" class="sidebar-link">输入与触摸实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;scroll-bar&#x2F;" class="sidebar-link">滚动条三态、淡出与越界缩短记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;http&#x2F;" class="sidebar-link">HTTP 客户端与 HTTP 测试页记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;webui&#x2F;" class="sidebar-link">设备网页实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;https-ws&#x2F;" class="sidebar-link active leaf">HTTPS、WebSocket 与实时媒体记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;aec&#x2F;" class="sidebar-link">回声消除实现记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;widgets&#x2F;" class="sidebar-link">高级组件与 Feed</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;clock&#x2F;" class="sidebar-link">运行期改 CPU 频率</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;tasks&#x2F;" class="sidebar-link">检查任务与缓存记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;iot&#x2F;logging&#x2F;" class="sidebar-link">日志实现记录</a></li>
+                
+              </ul>
+              
+            </li>
+          
+            
+            <li>
+              <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;server&#x2F;" class="sidebar-link">服务端实现记录</a>
+              
+              <ul class="sidebar-pages">
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;server&#x2F;todo-triage&#x2F;" class="sidebar-link">TODO 分流记录</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;server&#x2F;audio-debug&#x2F;" class="sidebar-link">TTS 播放卡顿与音量归一化</a></li>
+                
+                <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;server&#x2F;pipeline-evolution&#x2F;" class="sidebar-link">管道演进记录</a></li>
+                
+              </ul>
+              
+            </li>
+          
+          
+            <li><a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;records&#x2F;tooling&#x2F;" class="sidebar-link">宿主工具记录</a></li>
+          
+        </ul>
+        
+      </div>
+    
+    
+      <div class="sidebar-section">
+        <a href="https:&#x2F;&#x2F;lastsunday.github.io&#x2F;vanling&#x2F;faq&#x2F;" class="sidebar-section-title">常见问题</a>
+      </div>
+    
+    </nav>
+    
+  </aside>
+  <main class="content">
+    
+<article class="page">
+  
+  <ul class="toc">
+    
+    <li><a href="https://lastsunday.github.io/vanling/records/iot/https-ws/#HTTPS、WebSocket_与实时媒体记录">HTTPS、WebSocket 与实时媒体记录</a></li>
+    
+  </ul>
+  
+  <!-- doc-audience: ai -->
+<h1 id="HTTPS、WebSocket_与实时媒体记录">HTTPS、WebSocket 与实时媒体记录</h1>
+<p>控制台现在同时承载页面、设备状态和双向音视频：443 上的 TLS，<code>/ws</code> 上的状态与语音，以及 <code>/ws/video</code> 上的相机——两条 WebSocket，各自一条连接。<strong>AI 产出，未经人类审阅</strong>，见<a href="https://lastsunday.github.io/vanling/records/">上级说明</a>。</p>
+<p>每条判断标注依据：<strong><code>[测试]</code></strong> 有对应单元测试，<strong><code>[实测]</code></strong> 有硬件测量并附复现方式，<strong><code>[据称]</code></strong> 未复现、仅留痕。</p>
+<h2 id="为什么必须是_https://vanling.local">为什么必须是 <code>https://vanling.local</code></h2>
+<p><code>getUserMedia</code> 只在 <strong>secure context</strong> 里存在。<code>http://192.168.x.x</code> 不是，<code>http://localhost</code> 是，但设备不在 localhost 上；因此站点必须走 HTTPS，而不能只把 WebSocket 升级成 <code>wss</code>。</p>
+<p>HTTPS 只解决 scheme，浏览器还要验证 <strong>URL 的主机名与证书 SAN 一致</strong>。站点的地址由 DHCP 决定，构建期不可能写死；叶证书每次开机把<strong>当前地址</strong>写进 SAN，同时保留 <code>vanling.local</code>，固件再跑一个只回答 <code>vanling.local A</code> 的 mDNS 响应器。所以 <code>https://&lt;ip&gt;</code> 与 <code>https://vanling.local</code> 都能直接打开。</p>
+<ul>
+<li>配网 AP 仍是纯 HTTP（<code>http://192.168.4.1</code>）：它只负责把凭据交出去，不需要媒体，也就没有 secure context 的问题。</li>
+<li>不装 CA 时相当于自签，浏览器给一次可继续的警告；装锚后无警告，页面保持 secure context。锚从 <code>http://&lt;ip&gt;/ca.der</code> 下载，这是 80 端口唯一返回正文的请求。</li>
+<li>手机与桌面的警告文案和点击路径没有逐项记录。<code>[据称]</code></li>
+</ul>
+<h2 id="证书与密钥">证书与密钥</h2>
+<p>设备自己签：首启（<code>creds</code> 记录里没有 CA 标量）生成 P-256 CA，私钥 32 B 存进 <code>creds</code> v4；叶密钥每次开机重新生成、不落盘；两者都在片上用 <code>p256</code> 做 ECDSA-SHA256。仓库里的 <code>apps/iot/crates/app/certs/</code> 和 <code>include_bytes!</code> 已经删除。</p>
+<ul>
+<li>CA 与叶证书的有效期都固定为 2026-01-01 到 2036-01-01。服务器只签名，不验证自己的链；<code>TimeProvider</code> 固定为 2026-01-01。固定时钟只让会话恢复的 <code>freshness</code> 判假（那是 0-RTT 的门槛，0-RTT 关着），恢复本身照常。</li>
+<li>叶密钥同样是 P-256。<code>[实测]</code> 试过 Ed25519 叶子（CA 仍 P-256）：Chrome headless 与只报 <code>ECDSA+SHA256</code> 的 openssl 都进不了握手（设备日志 <code>PeerIncompatible(NoSignatureSchemesInCommon)</code>），浏览器的 <code>signature_algorithms</code> 里没有 <code>ed25519</code>。P-256 签名比 Ed25519 贵约 70 ms（ClientHello 一趟 196–203 ms 对 129 ms），但断浏览器换不值；<code>ed25519-dalek</code> 依赖已删。证书显示 <code>EC (prime256v1)</code>，仍由 P-256 CA 签出。</li>
+<li>叶证书 SAN：<code>vanling.local</code>、当前 DHCP 地址、<code>192.168.4.1</code>、<code>127.0.0.1</code>，再加页面上最多 4 个自定义域名（<code>creds</code> 里 48 B/个，DNS 字符校验）。</li>
+<li>地址变了（换网、续租）就按同一 CA 重签叶证书，已安装的锚继续有效。<code>LinkWatch</code> 缓存 <code>ServerConfig</code>，地址或名字变化时重建。</li>
+<li>锚的 DER 只在内存里拼接；<code>http://&lt;ip&gt;/ca.der</code> 与 <code>https://&lt;ip&gt;/ca.der</code> 从同一份字节发出。配网页显示 SHA-256 指纹，支持改名字和重新生成 CA（旧锚立即失效）。</li>
+<li><strong>CA 私钥明文存在 flash 的 <code>creds</code> 记录里</strong>：能读 flash 的人可以冒充这台设备，但拿不到别的设备。局域网控制台可接受，产品化要换安全元件或加密存储。</li>
+<li><code>rustls-rustcrypto</code> 的 README 明确写着 <strong>“USE THIS AT YOUR OWN RISK! DO NOT USE THIS IN PRODUCTION”</strong>：只实现了部分套件，rustls 与 RustCrypto 都没有 FIPS 认证。这里选它是因为纯 Rust、无 C 工具链，能在 xtensa 上直接编译。</li>
+</ul>
+<p>依赖面：<code>rustls 0.23</code> 关默认特性，开 <code>custom-provider</code>、<code>hashbrown</code>；provider 用 <code>rustls-rustcrypto</code>。<code>getrandom</code> 走自定义后端，<code>main.rs</code> 导出的 <code>__getrandom_v03_custom</code> 直接读芯片 RNG；<code>xtensa-esp32s3</code> 的 rustflags 带 <code>--cfg getrandom_backend="custom"</code>，否则链接不到熵源。<code>p256</code> 与 <code>sha2</code> 本来就在 <code>rustls-rustcrypto</code> 的依赖树里，这里只是直接命名。</p>
+<h2 id="TLS_只用_unbuffered_API">TLS 只用 unbuffered API</h2>
+<p><code>tls.rs</code> 把 <code>embassy_net::TcpSocket</code> 包成 <code>TlsStream</code>，每次读写都自己驱动状态机：</p>
+<ul>
+<li><code>process_tls_records</code> 返回的 <code>discard</code> 必须在<strong>下一次调用前</strong>从 <code>incoming</code> 前端移走；这条不做，记录会被反复解析。</li>
+<li><code>EncodeTlsData</code> 编码出的字节要 <code>flush</code>，<code>TransmitTlsData</code> 之后必须 <code>done()</code>，否则握手停在原地。</li>
+<li>写方向先 <code>WriteTraffic::encrypt(fragment, room)</code>，密文长度由它返回；这里按 <code>MAX_FRAGMENT = 16 KiB</code> 切，服务端配置的 <code>max_fragment_size</code> 同值。16 KiB 是 TLS 记录的上限，也是一条记录装进 <code>OUT_BYTES = 16 KiB + 512 B</code> 后只 flush 一次的依据。</li>
+<li>三块缓冲区都是堆 <code>Vec</code>：<code>IN_BYTES</code> 与 <code>PLAIN_BYTES</code> 是 <strong>16 KiB + 256 B</strong>，<code>OUT_BYTES</code> 16 KiB + 512 B。入站开到 16 KiB 是实测出来的：浏览器会把多条 WebSocket 消息合进一条 TLS 记录连续发，3 KiB 的 <code>incoming</code> 在音频+视频同时开时溢出，会话当场断开。<code>fill()</code> 发现 <code>incoming</code> 满了就报 <code>Oversize</code>，不静默截断。</li>
+<li><code>read</code> 在 <code>Idle</code> 时阻塞读 socket；返回 <code>Ok(0)</code> 表示对端关闭。<code>write</code> 返回 <code>bytes.len()</code>，调用方沿用 HTTP 写入的“全写成功”约定。</li>
+</ul>
+<h2 id="吞吐与并发">吞吐与并发</h2>
+<ul>
+<li>站态开 16 条页面 socket（<code>STA_PAGE_SOCKETS</code>，S3 专属；C6 的堆放不下 16 条，16 条会让它在挂载页面服务器时 <code>memory allocation of 5840 bytes failed</code> 反复重启），RX 12 KiB、TX 24 KiB，一条 TLS 记录不再被 4 KiB 缓冲截断；socket 缓冲全部堆分配，不占主栈的静态池。C6 的 socket 与记录缓冲另有一套更小的数值，见下节。</li>
+<li><code>set_nagle_enabled(false)</code>：答案按加密速度直接发出，不等一个满段。</li>
+<li>握手与首请求分开计时：握手 10 s，首请求 3 s。第一次读同时驱动 TLS 握手，所以只有它用长预算。</li>
+<li>80 端口只做两件事：<code>GET /ca.der</code> 回明文 DER，其余 301 到 <code>https://&lt;host&gt;&lt;path&gt;</code>；<code>Host</code> 头优先，没有就回落到当前 IPv4。配网 AP 仍是纯 HTTP，不加这条监听。</li>
+<li>S3 的 <code>PRODUCT_HEAP_BYTES</code> 从 512 KiB 提到 6 MiB（8 MiB PSRAM 的余量留给媒体）；16 条全忙约 1.4 MiB。</li>
+<li><strong>收尾的排空预算必须盖住一次重传</strong>：TCP 只保证字节流按序到达，而 TLS 记录要整条才能解密，所以一条 16 KiB 记录被丢掉一个段时，对端在补齐前拿到的明文是零。smoltcp 的 RTO 从 1 s 起、丢一次翻倍，<code>settle</code> 原先给 1 s 就 <code>abort</code>，正好卡在重传之前：<code>[实测]</code> CSS 16,845 B 的答案写入只用 38 ms，收尾时 <code>send_queue</code> 停在 5,633 B 一动不动，1 s 到点复位，客户端 15 s 后收到 0 字节。现在给 10 s，复位前把残余字节数打进 debug 日志。</li>
+<li>站态的 TX 缓冲 24 KiB 只是<strong>应用侧</strong>的上限；真正一次能压给电台的帧数由 <code>esp-radio</code> 的 <code>TX_QUEUE</code> 与驱动的内部堆决定。这块板给电台 48 KiB 内部堆（15.5 KiB <code>dram_seg</code> + 32 KiB 收回的 dcache），6 个动态 RX 缓冲之后实测还剩 14.3 KiB（<code>driver heap 14300 B of 48640 B left after init</code>）。<code>TX_QUEUE</code> 仍是 4：rc.0 的 <code>WIFI_TX_RETRY</code>（默认开，<code>.cargo/config.toml</code> 钉住）把被拒的帧留在队列里等下次轮询，不再像 beta.1 那样交出去就消失。<code>MAX_BURST_SIZE</code> 由 3 调到 4，等于 4 个动态 RX 缓冲：只改下行一次取多少，不多占堆，也不动 TX 队列。<code>[实测，beta.1 时代]</code> CSS 的 12 帧突发约有 11 KiB 被 ACK、其余靠重传补上，说明瓶颈在丢包，不在「突发过大」。</li>
+<li><code>[实测，2026-12-13]</code> 改完排空预算后同一条 CSS 在 S3 上 6.7–11 s 完整到达（此前 0 字节后复位），190 KB 的 JS 31 s（≈6 kB/s）；同一时刻这条链路 ping 0 % 丢包但 RTT 24–738 ms。<strong>同一份资源在 C6 上只要 0.125 s</strong>（190 KB 的 JS 0.83 s，≈230 kB/s），两颗板连同一个 AP、同为 channel 11、RSSI −52…−61，所以 S3 上剩下的慢是这块板子的射频，不是这条写入或收尾路径。</li>
+<li><code>[实测，2026-12-14]</code> <strong>rc.0 + <code>codegen-units = 16</code> 的产品镜像</strong>把这条路径跑到了头：握手 1.42 s（P-256 + <code>rustls-rustcrypto</code>，S3 上占掉整条请求的一半），190,004 B（gzip）的 JS 整条 2.57 s，扣掉握手约 160 kB/s；同一条连接上的下一个请求（CSS 16,845 B）78 ms，≈216 kB/s。落盘解压后 631,704 B，与 <code>apps/iot-ui/dist</code> 里的文件逐字节一致（TLS + gzip + 分块都没坏）。同一次开机：<code>/</code> 200（<strong>必须带 <code>Accept-Encoding: gzip</code>，否则 406</strong>——固件只带 gzip 的那一份）、<code>/ca.der</code> 200 341 B、80 端口 301 到 <code>https://192.168.1.136/</code>。C6 档不带 <code>tls</code>（<code>esp32c6-devkitc-1</code> 只有 <code>wifi</code>），所以它只有 80 端口的明文页：<code>/</code> 200（同样只带 gzip 的那份），<code>/ca.der</code> 没有这条路由、落到 SPA（开机 1.2 s 起页面、5.7 s 拿到地址）。那之后它已经带上 <code>tls</code>，见下面的 C6 产品档。</li>
+</ul>
+<h2 id="WebSocket_会话">WebSocket 会话</h2>
+<p>握手由 <code>ws.rs</code> 自己完成：<code>Sec-WebSocket-Accept = base64(SHA-1(key + GUID))</code>，<code>sha1</code> 是为此新增的唯一哈希依赖，base64 约 20 行手写，避免再引一个 crate。客户端收到的第一条文本必须是 <code>{"t":"hello","key":"&lt;本次开机的 key&gt;"}</code>，5 秒内不通过就 <code>1008</code> 关闭；通过后回 <code>{"t":"ready"}</code>。<code>/ws</code> 与 <code>/ws/video</code> 各自握手、各自认证；<code>/ws</code> 只收 <code>hello/state/sub/op/media(音频)/speaker</code>，<code>/ws/video</code> 只收 <code>hello/media(相机)</code>，别的 <code>t</code> 回 <code>err not this lane</code>。</p>
+<p>服务端消息：</p>
+<table><thead><tr><th>消息</th><th>语义</th></tr></thead><tbody>
+<tr><td><code>state</code></td><td>完整状态：page/link/roles/backed/lights/backlight/glow/audio/playback/volume/muted/dropped/health/input/motion/level</td></tr>
+<tr><td><code>diff</code></td><td>只带变化且被订阅的组；空 diff 不发</td></tr>
+<tr><td><code>sub</code></td><td><code>{"t":"sub","fields":"link,health"}</code> 设订阅；字段名用逗号或空格分隔，未知名字忽略；全空返回 <code>err</code></td></tr>
+<tr><td><code>op</code></td><td>复用 HTTP 的动作分派：<code>{"t":"op","op":"light",...}</code></td></tr>
+<tr><td><code>media</code></td><td><code>/ws</code>：<code>{"t":"media","audio":bool,"volume":0..100}</code>，两字段独立、只处理出现的字段（只发 <code>volume</code> 不动麦克风需求）；<code>/ws/video</code>：<code>{"t":"media","video":bool,"remote":bool,"fps":1..10}</code></td></tr>
+<tr><td><code>ack</code> / <code>err</code></td><td>带客户端给的 <code>id</code>（有则回）</td></tr>
+</tbody></table>
+<ul>
+<li>状态在 25 ms 的 tick 上比较；只有变化才发送。首次 <code>state</code> 与 <code>sub</code> 后都会重发全量，避免客户端拿旧缓存做 diff 合并。控制 tick 先搬麦克风包再比较状态，<code>diff</code> 最小间隔 100 ms（<code>DIFF_INTERVAL</code>）；一次 tick 的音频 burst 最多占 20 ms（<code>AUDIO_BURST_BUDGET</code>）、单帧写入超时 250 ms（<code>AUDIO_WRITE_BUDGET</code>），超时丢掉剩余包，避免抖动链路上音频长期饿死状态与读取。</li>
+<li><code>sub</code> 只过滤 <code>diff</code>；全量 <code>state</code> 始终带全部字段，客户端仍可按完整 schema 解析。空 diff 不发。控制台页面 2026-12-17 起不再收窄订阅（移除 Media 页的局部 <code>sub</code>），所有状态变化都进 <code>diff</code>；<code>sub</code> 仅保留为协议能力。</li>
+<li>一条消息整帧只做一次 <code>Stream::write</code>：<code>frame_in_place</code> 把帧头写在正文前；小控制帧栈上合并，状态与音频复用带 <code>FRAME_HEAD</code> 的堆缓冲，视频帧在缓冲前留 4 B。只有超长控制帧（如大 ping 回显）退回两次写；一条 TLS 记录只装一条消息，头和体不再各占一条记录。</li>
+<li>写结果分 <code>Sent / TimedOut / Lost</code>：<code>diff</code> 超时不推进 <code>last</code>，100 ms 后重算重发；音频超时丢掉当前 burst 剩余包，不断会话；I/O 错误断开。</li>
+<li>会话不受 <code>ANSWER_BUDGET</code>（30 s）约束：那是 HTTP 写入和扫描流的上限，长连接只受写超时与 socket 错误约束。</li>
+<li>连接结束（任何路径）只释放本 lane 占的位：<code>/ws</code> 还 <code>WANT_MIC</code>，<code>/ws/video</code> 还 <code>WANT_VIDEO | WANT_REMOTE</code>；关闭相机 lane 时给相机帧补一次 <code>delivered()</code>，下一场会话才不会继承上一场留下的“未送达”。UI 断线时也会停麦、停摄像头并复位开关。</li>
+<li>帧解析拒绝分片、未掩码和超长帧；<code>ping</code> 原样回 <code>pong</code>；正常关闭回 <code>1000</code>。</li>
+<li><strong>写循环按“有没有进展”计数，不按尝试次数</strong>：摄像头一帧约 20 KB，要分两条 TLS 记录；加密下一条之前 rustls 会先把对端已经到达的记录交出来（<code>ReadTraffic</code>），这些交接同样是进展。早先按固定 4 次重试判定 <code>Busy</code>，视频一开就把会话踢掉（串口 <code>[TLS] the write stayed blocked ... state read</code>）。现在把“读出了字节 / 产生了记录”都算进展，只有连续 8 次毫无进展才断开；一帧写入超过 <code>WRITE_BUDGET</code>（2 s）记为 <code>TimedOut</code>：视频 lane 视为对端不读直接断开，控制 lane 的 <code>diff</code> 不推进 <code>last</code>、音频丢本 burst，I/O 错误仍断会话，否则同一个任务上的 HTTP 会跟着卡死。<code>[实测]</code> 修复后同一场景会话不再中断。</li>
+</ul>
+<h2 id="状态文档">状态文档</h2>
+<p><code>/api/v1/state</code> 与 WS 的 <code>state</code>/<code>diff</code> 是同一个 <code>WebState</code>；2026-12-14 补了三组：<code>input</code>（<code>down</code>/<code>x</code>/<code>y</code>，屏幕坐标）、<code>motion</code>（<code>accel</code> 三个 mG、<code>gyro</code> 三个 0.1 °/s、<code>valid</code>）、<code>level</code>（A 加权麦克风 RMS，LSB）。三组各有 <code>FIELD_*</code> 掩码并参与 diff；没接运动部件的板子上 <code>motion</code> 全零、<code>valid=false</code>。2026-12-17 补了 <code>volume</code>（0–100，设备最近一次成功应用的喇叭电平，无喇叭板为 0），掩码 <code>FIELD_VOLUME = 1 &lt;&lt; 15</code>，<code>FIELD_ALL = u16::MAX</code>。</p>
+<h2 id="媒体帧">媒体帧</h2>
+<p>四个二进制通道分两条 WebSocket，首字节是 lane：</p>
+<table><thead><tr><th>lane</th><th>方向</th><th>载荷</th></tr></thead><tbody>
+<tr><td><code>0x11</code></td><td>设备 → 浏览器</td><td><code>/ws</code> 上一包 20 ms 单声道 Opus（16 kHz、24 kbit/s、CELT-only），一个二进制消息一包</td></tr>
+<tr><td><code>0x12</code></td><td>浏览器 → 设备</td><td><code>/ws</code> 上一包 20 ms Opus；浏览器每 20 ms 编一包，实时语音一包一条消息</td></tr>
+<tr><td><code>0x13</code></td><td>设备 → 浏览器</td><td><code>/ws/video</code> 上 <code>[0x13,w_hi,w_lo,h_hi,h_lo,jpeg]</code>，<code>w=320</code>、<code>h=240</code>，baseline 彩色 JPEG（4:2:2，质量 65，单帧上限 40 KiB）</td></tr>
+<tr><td><code>0x14</code></td><td>浏览器 → 设备</td><td><code>/ws/video</code> 上 <code>[0x14,w_hi,w_lo,h_hi,h_lo,pixels]</code>，<code>w=160</code>、<code>h=120</code>，RGB565，高字节在前；设备 2× 最近邻放大到面板</td></tr>
+<tr><td><code>0x15</code></td><td>浏览器 → 设备</td><td><code>/ws</code> 上文件播放批次 <code>[0x15,count u8,(len u16 BE,opus)...]</code>，<code>count</code> 1–50、整帧含 lane ≤7 KiB、单包非空且 ≤1,276 B；文件 Opus 48 kbit/s</td></tr>
+</tbody></table>
+<p>设计取舍：</p>
+<ul>
+<li><strong>设备上行 320×240 彩色 JPEG</strong>（4:2:2，质量 65，单帧上限 40 KiB，<code>CAMERA_STEP = 1</code>）：色度按 2:1 横采样，两个亮度块配一个色度块，颜色回来只多约一成字节；<code>CAMERA_MIN_MS</code> 把流的不求快于 350 ms 一帧（一次采集含唤醒、整帧读出约 200 ms 与编码约 89 ms，时钟只在采集时开），页面请求再快也被 <code>camera_ms()</code> 夹到 350 ms。编码走堆缓冲，不占主栈；流式期间本地面板不画面面（<code>WANT_VIDEO &amp;&amp; !WANT_REMOTE</code> 只采集与编码），浏览器自己的摄像头（<code>WANT_REMOTE</code>）才逐帧画。浏览器上行是 160×120 RGB565、每帧 38,400 B：这条 TLS 读路径实测约 200 kB/s，320×240（153,600 B）在 1 fps 就吃满并让 socket 堆积，160×120 才容得下 2 fps；设备按 2× 最近邻放大到 320×240 面板。音频仍是 16 KB/s。</li>
+<li><strong>音频走 Opus，两端同一套设置</strong>：16 kHz 单声道、实时语音 24 kbit/s、文件播放 48 kbit/s、complexity 0、VBR，DTX 与 FEC 关；设备用 <code>opus1</code> 的 <code>Application::RestrictedCelt</code>，浏览器用 WebCodecs 的 <code>AudioEncoder</code>/<code>AudioDecoder</code>，宿主工具也用 <code>opus1</code>（<code>opus-pure</code> 只在双向互操作测试里作第二实现），三方对同一包不转码。<code>[实测，S3 240 MHz]</code> CELT-only 一帧编码 5.7 ms（最大 5.9 ms），同一帧走 VoIP/SILK 是 12.2 ms——这是编码能留在协调器 tick 里的前提。一包 61 B 均值。</li>
+<li>视频“最新帧优先”：<code>Frame</code> 用奇偶 <code>seq</code> 检测撕裂，慢读者拿到的不是半帧；lane 落后超过缓冲时丢最旧并记 <code>dropped</code>。</li>
+<li><strong>图片不再和样本抢同一条队列</strong>：相机有自己的 <code>/ws/video</code>，一帧 25–40 KB 的 JPEG 要分十几条 TLS 记录，只排在自己的 socket 上；<code>/ws</code> 的麦每 25 ms 一帧，不再被图片推后。原先的 <code>SEND_QUEUE_LIMIT</code> 与 <code>backlog_ok</code> 是给一条 socket 上两种时延类打的补丁，已删除；每条 lane 只受自己的 <code>WRITE_BUDGET</code>（2 s）约束，画面发不完只断视频 lane，HTTP 与音频不受牵连。视频 lane 仍按 generation 只发最新帧，慢读者不会拿到半帧。</li>
+<li><strong>设备摄像头由媒体 lane 决定，不由当前页决定</strong>。<code>ScreenRenderer</code> 用 <code>media::WANT_VIDEO | WANT_REMOTE</code> 判断“相机占用画面”，UI 打开视频或浏览器摄像头上行即可出帧，用户可以停在任何页；流结束（<code>/ws/video</code> 释放位）时强制重画用户所在页，把摄像头画面换回去。旧实现看当前页，导致“必须先进 Camera 页才有画面”，且离开页面后停在最后一帧摄像画面上。</li>
+<li><strong>停驻的帧循环由 <code>MediaWake</code> 拉起</strong>：<code>media</code> 消息写入后 <code>wake_render()</code> 触发 <code>Signal</code>，协调器用 <code>select5</code> 把 <code>RenderSet::wake()</code> 插进这次 tick，否则页面静止时 renderer drive 是 <code>Idle</code>，新帧只能等下一次页面交互。</li>
+<li>通话录音不受页面约束：<code>DemandSystem</code> 在 <code>media::wanted() &amp; WANT_MIC</code> 时把 AUDIO 的 claim 强制为 <code>Continuous</code>，否则页面的需求会把采集停掉。</li>
+<li><strong>编码跟着 25 ms 的协调器 tick 走，不在 WS 会话里</strong>：会话 future 自己已坐在主栈 36,684 B 处（TLS 记录缓冲加会话状态），Opus 的编码链再叠上来就溢出（真机触发过 <code>Stack overflow detected</code>）。现在 <code>VoiceSystem</code> 在协调器里持有编码器：麦 lane 由它按 tick 编码成堆上的 16 槽出站包环（320 ms），所有控制会话共享读这一只环；每个控制会话认证时从总混音器的 8 通道池开 live + file 两条通道，并各带一条 32,768 样本（2.048 s、约 64 KB）零填到堆的 PCM 环；包 lane（32 / 128 槽，640 ms / 2.56 s）与 Opus 解码器在该路首个包到来时才零填到堆，<code>VoiceSystem</code> 按 tick 以有界预算（每拍最多 10 包）在各会话及每会话 live/file 间轮转解码进这些通道，解码前确认 PCM 环能容下整帧，放不下就把包留在 lane；<code>MixHandle::push</code> 满时拒绝并计数。会话只搬成品包，不碰 codec。<code>VoiceHub</code> / <code>VoiceSystem</code> 由组合根建出并注入（<code>runtime/</code> 里不留模块级 <code>static</code>，<code>module_boundaries</code> 钉住这条）；没开过语音或没喇叭的板子（C6）不付这笔堆。实测协调器里编码前的基线是 20,036 B，主栈 69,960 B，连续 295–1,005 帧（6–20 s）无溢出、最长间隔 93–130 ms。迟到 tick 一次最多编十帧（200 ms），更旧的整帧丢掉；<code>AUDIO_SAMPLES</code>（512 ms）按 320×240 编码一次约 380 ms 定。浏览器侧文件播放先预填 100 包（2 s），随后每 200 ms 按估计播放位置追发到“已播 + 2 s”，每批最多 50 包且整帧含 lane ≤7 KiB（<code>0x15</code> 批量）；落后超过 2 s 时 flush 设备并重锚起点，控制 WS RX 提到 8 KiB（含 masked frame 头余量断言）。</li>
+<li>喇叭端是 <code>core::drivers::mixer</code> 总混音器：每条流把解码出的 16 kHz PCM 按整数 3× 插值到 48 kHz，过 Q16 增益与 10 ms 淡入淡出；各通道与 one-shot 源槽用 i32 饱和累加再限幅到 ±23,000 LSB 给小功放留余量。短欠载保持上一样本，3 秒无输入后按 ramp 淡出并释放，不跳 0（click）；提示音进 4 个源槽，与所有流同时混音、互不打断。通道池固定 8 条，<code>fill</code> 在 feed 中断里只做整数运算、无分配、无日志、无长锁。</li>
+</ul>
+<h2 id="16_条_socket_的_future_会撑爆主栈">16 条 socket 的 future 会撑爆主栈</h2>
+<p><code>[实测，S3 2026-12-15]</code> 页面服务器把 16 条 <code>serve_socket</code> 直接 <code>join_array</code> 进调用者的帧：进 Camera 页开流的那个 tick 里这一帧量到 <strong>125,344 B</strong>，而主栈只有 68 KiB，于是复位/假死（串口没有一行，网络整个不通，像是板子挂了）。把每个 lane 先 <code>Box::pin</code> 成 <code>[Pin&lt;Box&lt;dyn Future + '_&gt;&gt;; N]</code> 再 <code>join_array</code> 之后，同一路径降到 <strong>14,744 B</strong>（<code>begin_connect</code> 从 130,784 B 到 16,736 B），<code>[DISPLAY] stack peak 22416 B of 78720 B</code>。</p>
+<p>守卫不新增 state：<code>hold</code> 每轮调 <code>note_stack_high_water()</code>，网络帧因而并进同一条高水位统计，回到旧形状就会在日志里看到峰值跳回六位数。</p>
+<p><code>[实测，S3 2026-12-16]</code> <strong>语音 codec 也不留在会话里</strong>：编码器一度在 WS 会话里启动，那一帧的基线是 36,684 B，编码一进来就触发 <code>esp-rtos</code> 的 canary。移到协调器的 <code>VoiceSystem</code> 后同一块板基线降到 34,844 B（主栈 65,824 B），<code>media audio</code> 491 帧 / 10 s 无溢出。编码链的大帧是 <code>OpusEncoder::encode</code> 8.8 KB、<code>encode_frame</code> 5.8 KB、<code>CeltEncoder::encode</code> 6.0 KB；<code>opus1</code> 的 <code>xtensa</code> 分支（<code>heap</code> feature）把 32 KB 的 CELT 模式表放到堆上，<code>.bss</code> 让出来的空间才把主栈从 57,344 B 的地板抬到 65,824 B。</p>
+<p><code>[实测，S3/C6 2026-12-17]</code> 切到 fork 的 <code>xtensa</code> 分支后重新构建、烧录：S3 启动主栈 69,936 B，<code>media audio</code> 110,720 样本 / 10.16 s = 15,691 Hz（346 帧，最长间隔 266 ms，均值 1,309 LSB），<code>media file</code> 98,640 样本 / 6.18 s = 15,966 Hz（8 批，dropped 0、flushes 0）；C6 启动 <code>[PLAY] no speaker wired</code>，页面挂载前堆 150,984 B，未分配 codec、无 panic。宿主工具与 <code>opus-pure</code> 的双向互操作测试通过。</p>
+<p><code>[实测，S3 2026-12-16]</code> <strong>喇叭侧的样本缓冲也上堆</strong>：当轮共享喇叭 lane 的 <code>SPEAKER_SAMPLES</code> 提到 4,096（256 ms）后主栈又掉进 WiFi 的 <code>.bss</code>，真机 panic。把 <code>Lane</code> 本体放到 <code>AtomicPtr</code> 后面（首次用时分配，<code>_stack_end_cpu0</code> 之外）之后主栈回到 69,960 B，比崩溃那版大 8,208 B，<code>g_pm</code> 等 WiFi 符号整体下移、和主栈不再重叠。修法是让 <code>.bss</code> 变薄，不是把音频缓冲改小；Round 14 改为每通道 PCM 环按需堆分配。</p>
+<h2 id="文件播放：0x15_批量、2_s_预填、每会话独立通道">文件播放：<code>0x15</code> 批量、2 s 预填、每会话独立通道</h2>
+<p><code>[实测，S3 2026-12-16]</code> 浏览器文件播放从逐包 <code>0x12</code> 改走 <code>0x15</code>：单条二进制消息最多 50 包、整帧含 lane ≤7 KiB，设备由发送方会话整批校验（<code>file_batch</code>：畸形、截断、零包、超限或尾随字节整批丢弃）再推进该会话懒分配的 128 槽 file 包 lane；<code>0x12</code> 一包一条消息推进 32 槽 live 包 lane。无喇叭的板子直接返回，不打开通道也不分配包 lane。浏览器预填 100 包（2 s，两批 50 包），每 200 ms 追发到“估计已播 + 2 s”；暂停、seek、恢复、停止都发 <code>{"t":"speaker"}</code>，设备只 flush 发送方会话的 file 通道（清其 PCM 通道并重置 file 解码器/游标）并唤醒渲染，其他会话与提示音不受影响；<code>{"t":"speaker","query":true}</code> 返回混音器跨所有通道消费的输入样本累计数 <code>samples</code>、拒绝计数 <code>dropped</code>、flush 计数 <code>flushes</code> 与设备时间 <code>ms</code>（工具里的 <code>speaker_taken</code> 读 <code>samples</code>）。进度条按墙钟估计播放位置而不是已发包数；落后超过 2 s 时先 flush 再重锚。每个控制 WS 会话认证后从 8 通道池开 live + file 两条通道，各持一条 32,768 样本（2.048 s，约 64 KiB）PCM 环，PCM 环随通道打开零填到堆（<code>alloc_zeroed</code>）；包 lane 与解码器在首个包到来时才零填到堆。</p>
+<ul>
+<li><strong>懒分配曾用栈临时量触发分配器损坏</strong>：早先共享包环写成 <code>Box::new(Lane::new(...))</code>，123,276 B 的 <code>Lane</code> 先落在 worker 主栈上再搬到堆，串口报 <code>memory allocation of 123276 bytes failed</code> 并复位。现在包 lane 与 <code>StreamRing</code> 都直接走 <code>alloc_zeroed</code>（失败才 <code>handle_alloc_error</code>），不在栈上造同尺寸临时量；S3 当轮烧录后启动正常：<code>[STACK] core 1 peak 2908 B of 8192 B</code>、页面挂载前堆 6,178,728 B；C6 页面挂载前堆 151,016 B（<code>[PLAY] no speaker wired</code>，不建通道与环）。<code>StreamChannel</code> 的 scratch 压到 <code>MIX_FRAME.div_ceil(3) = 80</code> 个输入样本，减小 <code>MixerState</code> 构造时的栈峰值。</li>
+<li><strong>批量探针</strong>（当轮共享 lane 模型）：Node WSS 连 <code>/ws</code>，发 5 批 × 10 包（10 ms TOC 包）后每 200 ms 查 <code>speaker</code> 查询累计样本：0 → 7,520 → 8,000 → 8,000 → 8,000，恰好等于 50 × 160 样本，无 panic。</li>
+<li><strong>浏览器文件播放</strong>（当轮共享 lane 模型）：headless Chrome 打开 <code>https://&lt;ip&gt;/</code> Media 页，选 6.0 s 16 kHz WAV 并点 Play on device；进度条在约 2 s 内走 3→7→10→13→20→23→27→30%，<code>speaker</code> 查询累计样本从 8,000 单调升到 112,320（前 6.3 s 累计 15.3–15.7 kHz，标称 16 kHz），随后约 4 s 持平，捕获窗内无 panic。</li>
+<li>该轮 Wi-Fi 链路仍有抖动与丢包，<code>speaker_taken</code> 的墙面时间速率只作量级读数；实际听感（有无卡顿、音色）未由人耳确认。</li>
+</ul>
+<h2 id="麦克风默认不录">麦克风默认不录</h2>
+<p>浏览器侧的媒体页 <code>talking</code> 默认 <code>false</code>，挂载时发出的 <code>media</code> 是 <code>audio:false</code>——设备麦不在 UI 里默认开录（设备自己的 Audio 页仍由它的按键决定）。<code>WANT_MIC</code> 只门控推送；关掉时 WS 发 <code>AudioIntent::Stop</code>，设备页不会继续显示“录音中”。连接断开时 <code>stopMicrophone</code> 同时停掉浏览器采集，避免 socket 掉了却还在推。</p>
+<h2 id="媒体自检（iot-tool_media）">媒体自检（<code>iot-tool media</code>）</h2>
+<p>这些缺陷原本只能靠耳朵和眼睛判，现在由宿主侧命令给出数字并以非零退出码判失败：</p>
+<pre class="giallo z-code"><code data-lang="shellscript"><span class="giallo-l"><span class="z-entity z-name z-function">moon</span><span class="z-string"> run iot:tool -- media audio --host</span><span class="z-constant z-numeric"> 192.168.1.136</span><span class="z-string"> --key</span><span class="z-keyword z-operator"> &lt;</span><span class="z-string">ke</span><span class="z-source">y</span><span class="z-keyword z-operator">&gt;</span><span class="z-string"> --ca</span><span class="z-keyword z-operator"> &lt;</span><span class="z-string">ca.pe</span><span class="z-source">m</span><span class="z-keyword z-operator">&gt;</span><span class="z-string"> --secs</span><span class="z-constant z-numeric"> 4</span></span>
+<span class="giallo-l"><span class="z-entity z-name z-function">moon</span><span class="z-string"> run iot:tool -- media video  ...</span><span class="z-punctuation z-definition z-comment z-comment">   # 至少一帧；几何、亮度、色度、块缝、色度离群</span></span>
+<span class="giallo-l"><span class="z-entity z-name z-function">moon</span><span class="z-string"> run iot:tool -- media page   ...</span><span class="z-punctuation z-definition z-comment z-comment">   # 先切到 Menu，再要求仍出帧且 state 不在 Camera 页</span></span>
+<span class="giallo-l"><span class="z-entity z-name z-function">moon</span><span class="z-string"> run iot:tool -- media remote ...</span><span class="z-punctuation z-definition z-comment z-comment">   # 浏览器方向：每拍 38,400 B RGB565，判据是设备没关 lane</span></span></code></pre>
+<ul>
+<li>走 <code>openssl s_client -quiet</code> 加手写 WS 帧，不引第三方 WS 依赖；<code>zune-jpeg</code> 独立解码 <code>0x13</code> 帧，避免用自家编码器自证。</li>
+<li><strong>上行的判据只认 close 帧</strong>：设备关 lane 会带 0x08；管道断了却没有 close 帧，是工具自己的 <code>s_client</code> 掉了——它一次 stdin 读满 16 KiB 就静默 <code>close_notify</code>（12,000 B 能过，16,384 B 必掉）。所以图片按 4 KiB / 15 ms 分片写、首帧前等 600 ms 让传感器起完，报错时明说“这是 <code>s_client</code>，不是 lane”。<code>--fps</code> 夹到 <code>UPLINK_FPS_MAX</code>（2），与页面一致。</li>
+<li>音频判据：稳态速率用“首帧到末帧”计算，启动慢 tick 不算慢放；单帧间隔超过 512 ms（lane 长度）判丢样本；均值电平只报告不设阈值。</li>
+<li>视频判据：<code>320×240</code>，以及 <code>colour-over-brightness</code>（近邻像素色度步进大于亮度步进而亮度几乎不动的比例）不超过 4%；<code>colour</code> 平均值与块缝只报告——暗场景里它们会误判，字节序错时 <code>colour-over-brightness</code> 却是 9.5–13.7%（好帧 0.0%）。<code>page</code> 还会读 state 的 <code>"page":{"name":...}</code>，停在 Camera 页即失败，因为那证明不了解耦。</li>
+<li>探针跟着 lane 走：<code>audio</code>/<code>tone</code> 连 <code>/ws</code>，<code>video</code>/<code>page</code> 另开一条 <code>/ws/video</code>；两条都自己握手、自己 <code>hello</code>。</li>
+<li>连接前先 <code>TcpStream::connect_timeout</code> 探端口：<code>s_client</code> 没有连接超时，板子正在复位时旧实现会一直挂住。</li>
+</ul>
+<p><code>[实测，S3 2026-12-16，Opus]</code> <code>media audio</code>：15,860–16,050 Hz、295–1,005 帧 / 6–20 s、最长间隔 93–130 ms（同批一次 1,329 ms 的运行没有日志，按不可复现计）；<code>media video --fps 3</code>：2.78 fps、320×240 彩色 JPEG、色度离群 0%（<code>--fps 2</code> 与页面默认一致，1.98 fps）；<code>media page</code> 先切 Menu 后仍得帧、<code>page menu</code>，4.45 fps；<code>media remote --fps 2</code>：10–16 帧 / 5–8 s、2.00 fps、375–600 KiB 上行、连续 5 次 lane 都还在（同一镜像后来又断过两次，第 7 / 9 帧处管道先断，设备侧无 close 帧、无 panic，见上面的 <code>s_client</code> 上限）；<code>media tone</code>：15,864 Hz = 0.99× 实时。C6 没有摄像头与麦克风，两条都以非零退出，属于正确判失败。</p>
+<p><code>[实测，S3 2026-12-15]</code> <strong>停在 Camera 页时麦克风会丢样本</strong>：预览每帧都要整屏采集与重绘，采集 lane 被饿住 207–562 ms（当时 lane 只有 192 ms，超过就是丢）。同一块板在 Menu 页同一条命令 65–90 ms、0 丢。所以 <code>media audio</code> 前先 <code>media page</code> 把设备从 Camera 页带走；这不是判据放宽，是那条路径的真实读数（视频开着时的分辨率与代价见上文 hazard）。</p>
+<h2 id="音量">音量</h2>
+<p><code>SpeakerOp::SetVolume</code> 一路传到 ES8311：</p>
+<pre class="giallo z-code"><code data-lang="plain"><span class="giallo-l"><span>REG_DAC_VOLUME(0x32) = DAC_VOLUME_MIN(0x5B) … DAC_VOLUME_MAX(0xB3)    // 0 → −50 dB，100 → −6 dB</span></span></code></pre>
+<p>上电默认仍是 60%（<code>DAC_VOLUME_60 = 0x97</code>）；百分比只在这个 −50…−6 dB 档上滑动，顶端不给 0 dB，因为小功放在满幅时会削顶。<code>Es8311</code> 缓存百分比，<code>start()</code> 与重试之后重新写入，避免被 START 表里的默认值盖掉。页面滑块提交时才发 <code>media.volume</code>，拖动过程不刷寄存器。浏览器里听到的设备麦另有一个本地 <code>GainNode</code> 音量，与设备喇叭互不影响。<code>playback::Output</code> 记住成功设置的电平并由 <code>WebSystem</code> 写进 <code>WebState.volume</code>，滑块跟随设备状态；只发 <code>volume</code> 的 <code>media</code> 消息不改 <code>WANT_MIC</code>/<code>AudioIntent</code>（<code>control_media</code> 单测），进入或切换页面也不发送默认音量或 <code>audio:false</code>。</p>
+<p><code>[实测]</code> 滑块一度完全无效：<code>BoardSpeaker</code> 没有转发 <code>Speaker::set_volume</code>，调用落到 trait 默认实现直接 <code>Ok(())</code>，日志说“接受”，<code>REG_DAC_VOLUME</code> 从未被写。转发到 <code>Codec</code> 之后，<code>RecordingCodec</code> 测试钉住“百分比确实换成寄存器值”，<code>Silent</code> 仍返回 <code>Ok</code> 让无声卡板子不报错。</p>
+<h2 id="浏览器一侧">浏览器一侧</h2>
+<ul>
+<li>编解码用 WebCodecs：<code>AudioEncoder</code>（<code>opus</code>，16 kHz 单声道，实时 24 kbit/s、文件 48 kbit/s）与 <code>AudioDecoder</code>（48 kHz 输出），没有音频库；采集与播放仍用 <code>ScriptProcessorNode</code>，环形缓冲丢最旧样本。</li>
+<li>浏览器麦克风按 20 ms（320 样本）切包交给编码器；<code>autoGainControl</code> 关闭，静音房间不再被 AGC 抽上来削顶。没有 WebCodecs 的浏览器在媒体页直接禁用通话并说明原因，不再发 μ-law。</li>
+<li>文件先 <code>decodeAudioData</code>，按 20 ms 连续编成 48 kbit/s Opus 包；预填 2 s 后每 200 ms 以最多 50 包 / 整帧 ≤7 KiB 的 <code>0x15</code> 批量追发，落后超过 2 s 时先 flush 并重锚，按估计播放位置走完整段才清状态并回调 UI；暂停/seek/继续/停止先发 <code>speaker</code> flush。进度条显示 <code>mm:ss / mm:ss</code>（≥1 小时用 <code>h:mm:ss</code>），拖动时预览目标时刻，时间由 <code>FileStatus.sent/total × 20 ms</code> 按 <code>formatClock</code> 格式化。</li>
+<li>控制台 <code>Tabs</code> 用 <code>keepMountedMode="display-none"</code>：切页不卸载 Media 的 effect 与会话，正在进行的播放、监听和摄像头流保持，也不再触发 <code>sub</code>/<code>media</code>/<code>closeVideo</code>；停止由页面按钮负责。</li>
+<li>浏览器摄像头画到 160×120 的离屏 canvas，按面板的 RGB565（高字节在前）打包，按 UI 的 1–2 fps 发 <code>0x14</code>；设备 2× 最近邻放大。上限是实测的 TLS 上行带宽，不是面板分辨率。</li>
+<li>上行不走 JPEG（本轮明确不做）：<code>0x14</code> 是裸 RGB565，38,400 B 一帧在 2 fps 只占 75 kB/s，而上行 TLS 实测约 200 kB/s；换 JPEG 要在设备侧加解码器和一条 lane，换来的是带宽，而带宽现在不是瓶颈。</li>
+<li>设备画面以 320×240 画到 canvas 上，1:1 显示（<code>image-rendering: auto</code>）。</li>
+<li>非 secure context 时媒体页顶部给一条黄色提示，并链到 <code>/ca.der</code>：固件把证书锚当静态字节发出去，浏览器不必回仓库找文件。</li>
+</ul>
+<h2 id="C6_产品档：同一套_HTTPS_页面">C6 产品档：同一套 HTTPS 页面</h2>
+<p><code>esp32c6-devkitc-1</code> 从 2026-12-14 起带 <code>tls</code>，与 S3 走同一条页面路径。C6 没有 PSRAM，堆只有内部 DRAM，所以这档靠三件事凑出空间：</p>
+<ul>
+<li><strong>主栈抬进 <code>dram2_seg</code></strong>：<code>crates/app/linker/esp32c6-main-stack.x</code> 把 <code>_stack_start</code>/<code>_stack_start_cpu0</code> 放到 <code>dram2_seg</code> 顶部减 8 KiB（ROM 的 boot stack），用 <code>ASSERT</code> 钉住 <code>0x4087C610</code>。数据、<code>.bss</code> 和主栈原本正好填满 <code>RAM</code> 区间，抬栈后 <code>.bss</code> 里的堆数组多出 56 KiB。</li>
+<li><strong>堆 128 → 184 KiB</strong>（<code>DRAM_HEAP_BYTES</code> 与 <code>PRODUCT_HEAP_BYTES</code> 同步）。</li>
+<li><strong>按芯片分档的 TLS 与 socket 缓冲</strong>：S3 仍是 16 KiB 记录、12/24 KiB socket；C6 是出站 4 KiB、入站与明文 8 KiB、socket 4/6 KiB，3 条页面 socket。riscv 目标补了 <code>--cfg getrandom_backend="custom"</code>，<code>main.rs</code> 的 RNG 后端同时覆盖 <code>esp32c6</code>。</li>
+</ul>
+<p><code>[实测，2026-12-16]</code> C6 开机：<code>[HEAP] 188416 B at 0x40823470 in internal DRAM</code>、<code>[TLS] the page serves the certificate this part keeps</code>、关联后 <code>153800 B of heap free before the page server mounts</code>（语音两环只在有麦或喇叭时才注册，省下 33 KB）；<code>_stack_end 0x4085A680</code> → <code>_stack_start 0x4087C610</code>，主栈 139,152 B（下限 57,344）。<code>https://192.168.1.158/</code> 200（274 B gzip，1.33 s）、<code>http://192.168.1.158/ca.der</code> 200（340 B）、<code>/api/v1/state</code> 带 <code>X-Device-Key</code> 返回完整文档、<code>/ws</code> 握手后 <code>hello</code>→<code>ready</code>、<code>openssl s_client</code> 验证 <code>Verify return code: 0</code>（TLS1.3 / AES-256-GCM）。<strong>宿主 shell 里的 <code>https_proxy</code> 会让 <code>curl</code> 报 <code>error 35</code></strong>：那是代理不是板子，设备侧 <code>curl</code> 一律加 <code>--noproxy '*'</code>。</p>
+<p>烧 C6 必须带 <code>--partition-table partitions/esp32c6-devkitc-1.csv</code>：不回传这张表时 espflash 写默认布局，设备会报 <code>this board's table has no `creds` partition</code>，已存网络看得到、用不上。</p>
+<p><strong>摄像头不应答时 Camera 页会把整机拖死是 hazard</strong>：这块板的传感器偶发在开机探针里读不到（<code>[HW] camera absent</code>），页面按 <code>SENSOR_RETRY_MS</code>（5 s）重试 bring-up，而每次重试都在单线程 executor 上阻塞数秒。实测切到 Camera 页后 HTTP 连续 30 s 以上无响应、只能复位（当时的 320×240 会话）。与 JPEG 改动无直接关系，但长会话更容易撞上。</p>
+<p><strong>视频期间音频被 page repaint 饿住仍是 hazard</strong>：面板重绘一次可占住 executor 数秒；<code>MIC_SAMPLES</code>/<code>AUDIO_SAMPLES</code> 现在都是 512 ms，320×240 编码一次约 380 ms 能兜住。旧的单 socket 时代，320×240 视频开着时音频实测只剩 0.6–3.0 kB/s（160×120 档 9.4 kB/s），其中既有重绘也有图片排队；lane 拆分 + 512 ms 后同分辨率实测 15.6 kHz（见下），重绘再长仍会丢，进一步要靠让重绘让出 CPU。</p>
+<p><strong>入站 8 KiB 是 hazard</strong>：rustls 0.23 没有 RFC 8449 的 <code>record_size_limit</code>，<code>max_fragment_size</code> 只限出站，对端仍可发 16 KiB 记录把这条连接打错。这个页面发出的请求与 WS 帧都很小，实测没触发；接大 POST 或别的客户端前先量一遍。</p>
+<p><strong>视频负载下新连接偶发直接 000 是 hazard</strong>：<code>[实测，2026-12-14]</code> 3 fps 视频 + 音频的 20 s 会话里，4 次尝试中有 1 次在约 7 s 后 curl 新连接立即 000（0.000 s），随后 1 次 8 s 超时；当时 WS 画面与音频仍在走，复位后 HTTP 恢复。另外 3 次同样负载的每批 7 个探测全 200。与之前记录的 S3 会话级卡死同型，尚未定位到视频路径还是电台侧。</p>
+<h2 id="台架实测">台架实测</h2>
+<ul>
+<li><code>[实测]</code> TLS 1.3 握手与校验：<code>curl --noproxy '*' -o ca.der http://&lt;ip&gt;/ca.der &amp;&amp; openssl x509 -inform DER -in ca.der -out ca.pem</code>，再 <code>curl --noproxy '*' --cacert ca.pem --compressed https://&lt;ip&gt;/</code> 得到 200；不带 <code>--compressed</code> 回 <code>406 this build carries only gzip</code>。<code>/ca.der</code> 返回运行时拼出的 CA DER（341 B），与串口打出的 SHA-256 指纹一致。仓库里不再有任何证书文件，锚只从设备取。</li>
+<li><code>[实测]</code> WS over TLS：101 与 <code>Sec-WebSocket-Accept</code> 正确；<code>hello</code>→<code>ready</code>、全量 <code>state</code>、<code>sub</code>→<code>ack</code> 且只发订阅组的 <code>diff</code>、<code>op page camera</code>→<code>ack</code> 加 page diff。</li>
+<li><code>[实测，2026-12-16]</code> 设备麦：<code>media audio</code> 后 <code>0x11</code> 是 20 ms 一包、均值 61 B，10 s 内 491 帧、速率 15,795 Hz；迟到的 tick 一次补最多十包。</li>
+<li><code>[实测，2026-12-14]</code> 设备摄像头：进 Camera 页并开 <code>video</code> 后 <code>0x13</code> 为 160×120 JPEG，单帧 1.3–4.5 kB（质量 40），<code>djpeg</code>/<code>identify</code> 认作 8-bit 灰度 baseline（本轮之前）；改为彩色 4:2:2 后同尺寸单帧约 1.5–4.5 kB，<code>identify</code> 认作 8-bit sRGB，纯色块回读的 RGB 与输入相差 &lt; 10。按 3 fps 请求、时钟只在取帧时开，三次独立会话 18–19 帧 / 16.2–16.7 s = 1.11–1.14 fps，音频 9.2–9.4 kB/s，期间每次 7 个 HTTP 探测全 200（1.9–7.4 s）；没有视频帧被发送门限丢弃，也没有 <code>no descriptor completed</code>。此前 320×240 / 质量 60（19,402–22,196 B/帧）时同样负载只有 0.37–1.4 fps、音频 0.6–3.0 kB/s，会话结束后 HTTP 还有约 10 s 不应答。</li>
+<li><code>[实测，2026-12-15]</code> 彩色 4:2:2 流（S3，5 fps 请求）：单帧 3243–4628 B（均值 3763 B），<code>identify</code> 认 160×120 sRGB TrueColor；26 帧 / 16.76 s = 1.55 fps，音频 13.6 kB/s，会话结束后 HTTP 200 用 2.2 s；没有 <code>no descriptor completed</code>，也没有视频帧被发送门限丢弃。首帧编码 37 ms（<code>[CAM] streaming 160x120 jpegs, first 3698 B in 37 ms</code>）。</li>
+<li><code>[实测，2026-12-15，两条 lane]</code> 320×240 彩色 4:2:2（质量 40，Menu 页静态场景）：单帧 4,214–4,357 B，<code>identify</code> 认 320×240 sRGB；<code>media video</code> 连 <code>/ws/video</code> 得 1.1–1.8 fps、色度离群 0%。同分辨率视频开着时 <code>media audio</code> 在 <code>/ws</code> 上四次得 15.6 / 15.8 / 15.8 / 16.1 kHz（旧单 socket 同分辨率只有 0.6–3.0 kB/s），最长间隔 303–714 ms；只开麦时 16.0 kHz、最长 180 ms。<code>AUDIO_SAMPLES</code> 512 ms 覆盖编码一次的 ~380 ms，700 ms 级的停顿偶尔仍丢一点，浏览器 2 s 的环吸收。</li>
+<li><code>[实测，2026-12-16]</code> 浏览器上行：<code>media remote --fps 2</code> 每拍一张完整 160×120 RGB565 帧（载荷 38,400 B，线上 38,419 B），5–8 s 得 10–16 帧、2.00 fps，连续 5 次跑完 lane 都还开着。先用 Node 的 WebSocket（undici，走和浏览器同样的 TLS 1.3 路径）复现：三张图逐张打 <code>[WS] the browser's 38400 B picture reached the lane</code>，会话撑到 7.4 s。头部几何不匹配的帧整帧丢弃，不做半帧 blit。</li>
+<li><code>[实测，2026-12-16]</code> 文件播放走 <code>0x15</code> 批量（≤10 包/条）：Node 探针 50 包消费 8,000 样本；浏览器 6 s WAV 预填 1 s、200 ms 追发，进度 3→30%，<code>speaker</code> 查询累计样本 15.3–15.7 kHz 升至 112,320 后持平，无 panic（当轮共享 lane 模型）。</li>
+<li><code>[实测，2026-12-15]</code> 设备喇叭音量：<code>media.volume</code> 依次 100/0/100 时串口 DEBUG 日志出现 <code>[WS] speaker volume 100%</code> / <code>0%</code> / <code>100%</code>（无 <code>volume refused</code>）。</li>
+<li><code>[实测]</code> 音量与浏览器语音通道：串口可见音量写入，放音期间麦克风 RMS 从 ≈ 80 抬到 ≈ 250，持续时长与发送时长一致。</li>
+<li><code>[实测，μ-law 时代]</code> <strong>上行音高</strong>：Mac 扬声器放 440 Hz，设备麦回采峰值 438 Hz（Goertzel，1.6 s 窗）。Opus 这一轮没有重测音高，只测了速率与电平。</li>
+<li><code>[实测，纯 HTTP 档]</code> C6（当时未带 <code>tls</code>）：<code>/</code> 200、<code>/ws</code> 101、<code>hello</code>→<code>ready</code>、<code>media</code> 被接受；无麦无摄像头所以 0 帧，连发 2 s <code>0x12</code> 不崩也不刷日志。</li>
+<li><code>[实测，8 kHz 档]</code> 音频与视频各自的速率：只开麦时 162 帧 / 6.84 s = 7.8 kB/s（接近当时 8 kB/s 的上限）；摄像头页在画并同时推视频时，麦掉到 ≈ 4.3 kB/s、视频 ≈ 2 fps。会话本身不中断，掉的是采集 lane 在上游被占住时溢出的样本——当时 <code>MIC_SAMPLES</code> 只有 192 ms，而这台板子在这条路径上会整段地不给 WS 任务时间。</li>
+<li><code>[实测]</code> 打开摄像头页不会再把媒体会话踢掉；这一点由上面的写循环修复保证。</li>
+<li><strong>两个方向都是 16 kHz Opus</strong>（2026-12-16）：浏览器解码出 48 kHz 交给 <code>AudioContext</code>，设备总混音器按 48 kHz/16 kHz = 3 做整数插值。</li>
+<li><strong>提示音叠加</strong>：<code>playback::start</code> 把提示音放进 4 个 one-shot 源槽之一，混音器逐样本饱和相加到所有流上，不再抢占正在播的浏览器语音；单独响的提示音仍按一支源结束上报 <code>Finished</code>。每个控制会话的 live/file 通道独立，<code>{"t":"speaker"}</code> 只 flush 发送方会话的 file 通道。</li>
+</ul>
+<h3 id="判音高不要用设备自己的喇叭">判音高不要用设备自己的喇叭</h3>
+<p>设备放音时麦克风看到的是 AEC 之后的残余：既有回声抵消留下的失真，也有这块板固定的 ≈ 3.78 kHz 杂散（逐点交替，看起来像 220 Hz 的包络）。在这个窗口里做 Goertzel 会读出 220 Hz（发的是 440）或 880 Hz（1760 的提示音），<strong>不等于喇叭降了八度</strong>。要有外部基准：Mac 放一段正弦、设备麦回采，或者人耳。</p>
+<h2 id="一次握手停_1.2_s：SHA-384_在这颗核上是_82_ms/3_KiB">一次握手停 1.2 s：SHA-384 在这颗核上是 82 ms/3 KiB</h2>
+<p><code>[实测，S3 2026-12-16]</code> 现象：<code>media audio --secs 8</code> 13,732–13,825 Hz、单次 1,222–1,305 ms 断音，位置不固定，断音窗口里恰好有一次 TLS 握手；空载 32 s 也有 4 次握手（间隔 6.0–9.3 s）；宿主侧一次握手 1.48–2.98 s。</p>
+<p>假设依次量过去，前两刀都被数据否掉：</p>
+<table><thead><tr><th>假设</th><th>改法</th><th>结果</th></tr></thead><tbody>
+<tr><td>叶子签名是瓶颈</td><td>leaf 换 Ed25519（CA 仍 P-256）</td><td>宿主握手 1.43–1.77 s，没变——否掉；且浏览器与只报 ECDSA 的客户端直接 <code>NoSignatureSchemesInCommon</code>，最终退回 P-256</td></tr>
+<tr><td>曲线是瓶颈</td><td>只留 X25519</td><td>暖机单次 963 → 167 ms；会话恢复后仍 ~600 ms——不是全部</td></tr>
+<tr><td>套件哈希</td><td>只留 <code>*_SHA256</code></td><td>见下，这是主项</td></tr>
+</tbody></table>
+<p><code>[实测]</code> 设备内 CCOUNT 把一次握手拆成两趟 <code>process_tls_records</code>：ClientHello 一趟 <strong>142 M 周期（593 ms）</strong>，客户端 Finished 一趟 35 M（145 ms），8 个字节的 close_notify 也要 21 M（90 ms）——量级和数据量无关。而密码学原语都填不满：X25519 <code>complete()</code> 20 ms、P-256 62 ms、P-384 253 ms，Ed25519 签名 33 ms，AES-256-GCM 加/解密 1.6 KiB 各 2–3 ms，<code>getrandom</code> 96 B &lt; 1 ms。</p>
+<p><code>[实测]</code> 同一颗核上的哈希吞吐：SHA-256 3 KiB <strong>1 ms</strong>，SHA-384 3 KiB <strong>82 ms</strong>（连测两轮都是 82），约 6,400 周期/字节。<code>rustls-rustcrypto</code> 的默认套件把 <code>*_SHA384</code> 排在最前，Node/OpenSSL 协商到的正是 <code>TLS_AES_256_GCM_SHA384</code>；一次握手的 transcript 与 HKDF 要过几 KiB 的 SHA-384，账全在这里。</p>
+<p>修法四处，三处在 <code>tls.rs::config</code>，一处在 <code>LinkWatch</code>：</p>
+<ul>
+<li><code>provider.cipher_suites</code> 只留 <code>TLS13_AES_128_GCM_SHA256</code> 与 <code>TLS13_CHACHA20_POLY1305_SHA256</code>（RFC 8446 要求每个客户端都实现 AES-128-GCM）。</li>
+<li><code>provider.kx_groups</code> 只留 X25519：Node 默认选 P-384，其 <code>complete()</code> 要 253 ms；只剩 X25519 时它走 HelloRetryRequest，仍比 P-384 便宜。</li>
+<li>打开 TLS 1.3 会话恢复：状态化 <code>session_storage</code> 64 槽（<code>iot_core::web::session::Sessions</code>）+ <code>send_tls13_tickets = 6</code>。六张票是浏览器对一个源并行开的 socket 数；槽位要容下「这次加载的 6 个连 + 它们各自新发的 6 张票 + 上一次加载正在拆的连接」——16 槽时并发恢复会互相挤掉（实测 6 并行只成 3/6），64 槽 6/6。</li>
+<li>地址一拿到就预建 <code>ServerConfig</code>（<code>LinkWatch::note_address</code> 调 <code>secure()</code>）：P-256 叶密钥生成加 CA 签名实测 363 ms，不预热就叠在启动后第一次页面加载上（首连 1.04 s → 0.43 s）。</li>
+</ul>
+<p><code>[实测，最终构建：设备 [TLS] pass 探针 + 宿主 tls.connect]</code>（叶子 P-256）：</p>
+<table><thead><tr><th>场景</th><th>改前</th><th>最终</th></tr></thead><tbody>
+<tr><td>全新握手（宿主 <code>tls.connect</code>）</td><td>1.42–2.98 s</td><td>248–382 ms</td></tr>
+<tr><td>恢复握手（同一客户端重连）</td><td>—（tickets 当时关着）</td><td>88–111 ms</td></tr>
+<tr><td>设备内 ClientHello 一趟</td><td>142 M 周期 / 593 ms</td><td>196–203 ms（Ed25519 叶子时 129 ms）</td></tr>
+<tr><td>设备内客户端 Finished 趟</td><td>35 M / 145 ms</td><td>11 ms</td></tr>
+<tr><td>页面 6 个并行 socket 的恢复</td><td>—</td><td>6/6 reused</td></tr>
+</tbody></table>
+<p><code>[实测]</code> 音频窗口（最终构建，<code>media audio --secs 8–9</code>）：空载 15,893–16,132 Hz / 88–89 ms；流中一次全新握手 15,905–15,971 Hz / 285–397 ms；流中一次恢复握手 16,117–16,154 Hz / 152–215 ms；模拟页面加载（1 新 + 6 并行恢复）15,635 Hz / 324 ms；每 1.4 s 重连一次 16,077 Hz / 252 ms（改前 9.5–11.5 kHz / 619–770 ms）。同轮 <code>media video --fps 2</code> 1.82 fps、<code>media remote --fps 2</code> 2.00 fps、复位后 <code>media tone</code> 1.02x。一次全新握手的 P-256 签名本身约 200 ms，落在 512 ms 采集 lane 内；P-256 叶子的试跑里十余次见过一次 1,450 ms 的断口（设备侧那次的握手只有 367 ms），未能归因。</p>
+<h2 id="同_socket_队头收尾（2026-12-16）">同 socket 队头收尾（2026-12-16）</h2>
+<p><code>[实测，S3 + C6 最终构建，改动未提交]</code> 四处修正同一条控制 socket：音频先于状态 diff、<code>diff</code> 限速 100 ms、每条 WebSocket 消息整帧一次写（一条 TLS 记录）、媒体页只订阅 <code>roles,backed,audio,playback</code>（全量 <code>state</code> 仍完整；该局部订阅在 2026-12-17 已移除，见下节）。<code>DeviceStream.subscribe</code> 记住订阅并在每次重连 <code>hello</code> 后重发，媒体页卸载恢复全量；<code>frame_in_place</code>/<code>fields_mask</code> 与订阅重连各有单测。S3 与 C6 均已重建、烧录，启动日志无 panic/TLS 会话错误：S3 <code>[STACK] core 1 peak 2908 B of 8192 B</code>、页面挂载前堆 6,178,724 B；C6 页面挂载前堆 151,016 B。</p>
+<p>同轮读数（期间链路有抖动：40 包 ping 最大 RTT 117 ms，更早一轮慢包 105–220 ms）：</p>
+<ul>
+<li><code>media audio --secs 8</code> 三次：15,392 / 15,680 / 16,028 Hz，最长间隔 364 / 379 / 344 ms（低于 512 ms lane）；另有一次在 tone 失败后读到 2,105 ms 并因此退出非零。</li>
+<li><code>media video --fps 2</code> 1.66–2.14 fps；<code>media page</code> 3.45–3.53 fps；<code>media remote --fps 2</code> 20 帧 / 10.01 s = 2.00 fps、上行 750 KiB、lane 保持打开。</li>
+<li>复位后 <code>media tone</code> 0.80–1.00x：链路安静时 1.00x（16,069 Hz），抖动读数偏低是宿主按 20 ms 节拍发包时 WiFi 停顿让喇叭环干涸；浏览器一侧由用户确认声音与画面正常。</li>
+</ul>
+<h2 id="页面生命周期、设备音量与状态送达（2026-12-17）">页面生命周期、设备音量与状态送达（2026-12-17）</h2>
+<p><code>[实测，S3 + C6 最终构建，改动未提交]</code> S3 与 C6 重新构建并按各自分区表烧录；启动无 panic：S3 页面挂载前堆 6,178,720 B、core 1 栈峰值 2,908 B / 8,192 B；C6 <code>[PLAY] no speaker wired</code>、页面挂载前堆 151,012 B，<code>/api/v1/state</code> 返回 <code>volume=0</code>、<code>backed</code> 不含 playback。</p>
+<ul>
+<li>浏览器（headless Chrome 打开控制台，注入记录 <code>WebSocket.send</code>）：启动与在「多媒体」/「系统」之间切页期间只发送 <code>hello</code>，没有 <code>media</code>/<code>sub</code>/<code>speaker</code> 命令；进 Media 页不再重置音量或发 <code>audio:false</code>。选 6.0 s WAV 点播后进度读数为 <code>0:01 / 0:06</code>，切到系统页 1.8 s 再切回为 <code>0:04 / 0:06</code>，播放不中断；期间收到 8 条 <code>diff</code>（<code>health</code>、<code>motion</code>）。停止只发 <code>{"t":"speaker"}</code> flush，时钟回到 <code>0:00 / 0:06</code>。</li>
+<li>Node WSS <code>/ws</code>（S3）：只发 <code>volume=43</code> 得 <code>{"volume":43}</code>（111 ms），diff 不带 <code>audio</code>；重连后全量 <code>state</code> 仍是上次设备接受的电平，说明音量归设备所有。开麦克风后 0.5 s 收到 25 帧、再 0.5 s 11 帧 <code>0x11</code>，其间只发 <code>volume=47</code> 的 diff 74 ms 到达并与 <code>level</code> 同帧；<code>0x15</code> 文件批次流中发 <code>volume=52</code> 的 diff 63 ms 到达，同时每秒 <code>health</code> diff 照常到达。该轮链路仍有抖动，单次延迟不是稳定基线。</li>
+<li>听感与实播音色仍需人耳确认，见下面的限制。</li>
+</ul>
+<h2 id="未验证与已知限制">未验证与已知限制</h2>
+<ul>
+<li><code>[据称]</code> 浏览器在 <code>https://vanling.local</code> 下的 <code>getUserMedia</code>、<code>AudioWorklet</code> 与自签警告的点击路径；本轮的真机验证都来自 curl 与 Node 客户端，浏览器这一侧要人手点一次。</li>
+<li><code>[据称]</code> macOS 对 <code>vanling.local</code> 的解析：<code>dns-sd</code>/<code>ping</code> 没有结果、<code>dig @224.0.0.251</code> 超时。mDNS 报文本身有单元测试，但“系统能解析”没有证据；解析不了时只能按证书 SAN 用 IP 直连，浏览器会警告。</li>
+<li><code>[据称]</code> 设备面板上浏览器摄像头的实际颜色（人眼）：整帧已被 <code>/ws/video</code> 接受且 lane 保持打开，<code>blit_rgb565</code> 有单测，但“玻璃上的红蓝分屏看起来对”只能由人确认。</li>
+<li><code>[据称]</code> 喇叭实际出声与音色（人耳）：RMS 与时长只能证明“有声音按计划播出”，证明不了听起来正常。</li>
+<li>mDNS 响应器<strong>不做探测与冲突处理</strong>，也不回答 AAAA/NSEC 之外的服务发现；同一链路已有 <code>vanling.local</code> 时行为未定义。</li>
+<li>不含 IPv6、TLS 1.2、客户端证书；TLS 1.3 套件只有 AES-128-GCM-SHA256 与 ChaCha20-Poly1305-SHA256，密钥交换只有 X25519（理由见上）。</li>
+<li>固件只带 gzip 的 SPA；测吞吐要 <code>curl --compressed</code>。</li>
+</ul>
+<h2 id="复现">复现</h2>
+<pre class="giallo z-code"><code data-lang="shellscript"><span class="giallo-l"><span class="z-punctuation z-definition z-comment z-comment"># 浏览器：先从设备下载锚，再访问域名或地址</span></span>
+<span class="giallo-l"><span class="z-entity z-name z-function">curl</span><span class="z-string z-punctuation z-definition z-string"> --noproxy &#39;*&#39; -o ca.der http://192.168.1.136/ca.der</span></span>
+<span class="giallo-l"><span class="z-entity z-name z-function">open</span><span class="z-string"> ca.der</span><span class="z-punctuation z-definition z-comment z-comment">                                    # 钥匙串：系统 → 始终信任</span></span>
+<span class="giallo-l"><span class="z-entity z-name z-function">open</span><span class="z-string"> https://vanling.local</span></span>
+<span class="giallo-l"></span>
+<span class="giallo-l"><span class="z-punctuation z-definition z-comment z-comment"># TLS、静态资源与锚</span></span>
+<span class="giallo-l"><span class="z-entity z-name z-function">curl</span><span class="z-string z-punctuation z-definition z-string"> --noproxy &#39;*&#39; --cacert ca.der --compressed</span><span class="z-constant z-character z-escape"> \</span></span>
+<span class="giallo-l"><span class="z-string z-punctuation z-definition z-string">  -o /dev/null -w &#39;%{http_code}\n&#39; https://vanling.local/</span></span>
+<span class="giallo-l"><span class="z-entity z-name z-function">curl</span><span class="z-string z-punctuation z-definition z-string"> --noproxy &#39;*&#39; --cacert ca.der</span><span class="z-constant z-character z-escape"> \</span></span>
+<span class="giallo-l"><span class="z-string">  https://192.168.1.136/ca.der</span><span class="z-keyword z-operator"> |</span><span class="z-entity z-name z-function"> cmp</span><span class="z-string"> - ca.der</span></span>
+<span class="giallo-l"></span>
+<span class="giallo-l"><span class="z-punctuation z-definition z-comment z-comment"># C6：iot:flash 带 --monitor，非交互 shell 里 espflash 会报</span></span>
+<span class="giallo-l"><span class="z-punctuation z-definition z-comment z-comment"># &quot;Failed to initialize input reader&quot;，所以直接调 espflash、不加 --monitor</span></span>
+<span class="giallo-l"><span class="z-support z-function z-builtin">cd</span><span class="z-string"> apps/iot</span><span class="z-punctuation"> &amp;&amp;</span><span class="z-entity z-name z-function"> espflash</span><span class="z-string"> flash --chip esp32c6 --flash-size 8mb</span><span class="z-constant z-character z-escape"> \</span></span>
+<span class="giallo-l"><span class="z-string">  --partition-table partitions/esp32c6-devkitc-1.csv -a hard-reset</span><span class="z-constant z-character z-escape"> \</span></span>
+<span class="giallo-l"><span class="z-string z-punctuation z-definition z-string">  --port &quot;</span><span class="z-variable z-other z-normal z-shell">$IOT_PORT</span><span class="z-punctuation z-definition z-string z-string">&quot; target/riscv32imac-unknown-none-elf/release/vanling</span></span></code></pre>
+<p>WS 与媒体的探测用 Node 24 的 <code>tls.connect</code> 加手写帧就够（系统 Python 3.9 只带 LibreSSL，没有 TLS 1.3，连不上）。设备 <code>key</code> 是一台一个、重启不变（S3 与 C6 各不相同），串口 <code>[WEB] device key</code> 会打印。</p>
+
+</article>
+
+  </main>
+</div>
+<script src="https://lastsunday.github.io/vanling/mermaid.min.js"></script>
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  document.querySelectorAll('pre code[data-lang="mermaid"]').forEach(function(block) {
+    var pre = block.parentElement;
+    var div = document.createElement('div');
+    div.className = 'mermaid';
+    div.textContent = block.textContent;
+    pre.parentElement.replaceChild(div, pre);
+  });
+  if (typeof mermaid !== 'undefined') {
+    mermaid.initialize({ startOnLoad: true });
+  }
+});
+</script>
+<script>
+
+</script>
+</body>
+</html>
