@@ -118,7 +118,7 @@ fn frame_repaint_attitude_follows_every_snapshot() {
 fn frame_repaint_input_only_for_the_overlay() {
     let base = FrameSnapshot::default();
     let mut ticked = base;
-    ticked.audio.phase = AudioPhase::Recording;
+    ticked.audio.envelope = live_envelope();
     assert!(!repaint_due(
         PageId::Input,
         &base,
@@ -291,4 +291,33 @@ fn only_audio_raises_the_step_and_only_text_lowers_it() {
             _ => assert_eq!(step, REPAINT_FLOOR_MS, "{page:?} step"),
         }
     }
+}
+
+#[test]
+fn the_footer_band_earns_a_repaint_on_any_page_and_even_without_the_overlay() {
+    let base = FrameSnapshot::default();
+    let mut recording = base;
+    recording.status.recording = true;
+    let mut playing = base;
+    playing.status.playing = true;
+    let mut muted = base;
+    muted.status.muted = true;
+    let mut camera = base;
+    camera.status.camera = true;
+    for next in [recording, playing, muted, camera] {
+        assert!(
+            repaint_wanted(PageId::Network, &base, &next, false),
+            "a footer status move is a frame the panel wants"
+        );
+        assert!(
+            repaint_due(PageId::Network, &base, &next, REPAINT_FLOOR_MS, false),
+            "the footer is drawn on every page, so no page may hold it back"
+        );
+    }
+    let mut wave = recording;
+    wave.status.waveform = [128; 32];
+    assert!(
+        repaint_wanted(PageId::Network, &recording, &wave, false),
+        "a new wave column is a footer change"
+    );
 }

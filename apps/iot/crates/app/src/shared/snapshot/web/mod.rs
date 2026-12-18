@@ -145,6 +145,8 @@ pub struct WebState {
     pub input: WebInput,
     /// Accelerometer mG then gyroscope tenths of a degree, per axis.
     pub motion: [i32; 6],
+    /// Roll, pitch, and integrated yaw, in tenths of a degree.
+    pub motion_tilt: [i32; 3],
     pub motion_valid: bool,
     /// A-weighted microphone RMS in LSB; `0` while no capture runs.
     pub level: u16,
@@ -234,6 +236,13 @@ impl WebState {
                     sample.gyro_dps_x10[0],
                     sample.gyro_dps_x10[1],
                     sample.gyro_dps_x10[2],
+                ]
+            }),
+            motion_tilt: state.motion.sample.map_or([0; 3], |sample| {
+                [
+                    i32::from(sample.tilt_deg_x10[0]),
+                    i32::from(sample.tilt_deg_x10[1]),
+                    i32::from(sample.tilt_deg_x10[2]),
                 ]
             }),
             motion_valid: state.motion.sample.is_some_and(|sample| sample.valid),
@@ -356,7 +365,9 @@ impl WebState {
             return false;
         }
         if mask & FIELD_MOTION != 0
-            && (self.motion != prev.motion || self.motion_valid != prev.motion_valid)
+            && (self.motion != prev.motion
+                || self.motion_tilt != prev.motion_tilt
+                || self.motion_valid != prev.motion_valid)
             && !self.write_motion(out, comma)
         {
             return false;
@@ -518,6 +529,8 @@ impl WebState {
                     && write_numbers(out, &self.motion[..3])
                     && push_field(out, &mut inner, "gyro")
                     && write_numbers(out, &self.motion[3..])
+                    && push_field(out, &mut inner, "tilt")
+                    && write_numbers(out, &self.motion_tilt)
                     && push_bool(out, &mut inner, "valid", self.motion_valid)
             }
             && out.write(b"}")

@@ -1,4 +1,6 @@
-use super::metrics::{ENVELOPE_COLUMNS, FULL_SCALE_LSB, SAMPLES_PER_COLUMN, released_peak};
+use super::metrics::{
+    ENVELOPE_COLUMNS, FULL_SCALE_LSB, SAMPLES_PER_COLUMN, released_peak, scope_height,
+};
 use super::weighting::{AWeight, DbaMeter};
 
 /// Peak envelope of a capture: one column per [`SAMPLES_PER_COLUMN`] samples, each the
@@ -148,6 +150,25 @@ impl AudioEnvelope {
     /// The same release ballistics over the A-weighted columns.
     pub fn weighted_released_peaks(&self) -> [u16; ENVELOPE_COLUMNS] {
         self.released_from(&self.weighted_columns)
+    }
+
+    /// The newest `N` weighted columns as compact scope heights, oldest first. The release
+    /// window before them still runs, so a transient falls off the footer as it does the sweep.
+    pub fn recent_scope<const N: usize>(&self) -> [u8; N] {
+        let mut out = [0u8; N];
+        let committed = usize::from(self.committed).min(ENVELOPE_COLUMNS);
+        let skip = committed.saturating_sub(N);
+        let mut previous = 0u16;
+        for age in 0..committed {
+            previous = released_peak(
+                self.column_by_age_from(&self.weighted_columns, age),
+                previous,
+            );
+            if age >= skip {
+                out[age - skip] = scope_height(previous);
+            }
+        }
+        out
     }
 
     fn released_from(&self, source: &[u16; ENVELOPE_COLUMNS]) -> [u16; ENVELOPE_COLUMNS] {

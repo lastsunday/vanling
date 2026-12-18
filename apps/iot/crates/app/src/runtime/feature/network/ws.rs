@@ -17,7 +17,7 @@ use crate::runtime::feature::voice;
 use crate::shared::intent::{AudioIntent, BusinessIntent, Intent};
 use crate::shared::snapshot::{FIELD_ALL, STATE_BYTES, WebState, fields_mask};
 use crate::state::NetworkCommand;
-use crate::web::route::{RequestFacts, dispatch};
+use crate::web::route::{RequestFacts, dispatch, write_device_json, write_manifest};
 use crate::web::ws::{Event, FRAME_HEAD, FRAME_HEADROOM, frame_in_place, next_frame};
 
 const GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -25,6 +25,15 @@ const _: () = assert!(CONTROL_RX_BYTES >= FRAME_HEADROOM + voice::FILE_BATCH_BYT
 const AUTH_WINDOW: Duration = Duration::from_secs(5);
 /// The state document plus its wrapper and closing brace.
 const STATE_MSG_BYTES: usize = STATE_BYTES + 64;
+/// The describe answer: device identity plus the compile-time module manifest.
+const MANIFEST_MSG_BYTES: usize = 1_536;
+/// One control scratch buffer, large enough for both the state stream and describe.
+const SCRATCH_BYTES: usize = FRAME_HEAD
+    + if STATE_MSG_BYTES > MANIFEST_MSG_BYTES {
+        STATE_MSG_BYTES
+    } else {
+        MANIFEST_MSG_BYTES
+    };
 /// An empty diff's body, `{}`.
 const EMPTY: usize = 2;
 /// Picture lane bytes; the voice lanes live in `voice`.
@@ -76,6 +85,9 @@ pub(super) async fn serve(
         playback::close_channel(shared, file);
     }
     media::release(owned);
+    // A released lane leaves the picture it drew in the buffer; the parked renderer owes the
+    // user's page a paint.
+    watch.wake_render();
     if lane == Lane::Video {
         // DevTools shows the page's reconnects as sockets piling up; this says how long the
         // device kept each one, and the warnings above say why it ended.
@@ -112,8 +124,7 @@ async fn session(
     let mut rx = alloc::vec![0u8; rx_bytes];
     let mut rx_len = 0;
     let mut frame = alloc::vec![0u8; frame_bytes];
-    let mut scratch =
-        alloc::vec![0u8; if lane == Lane::Control { FRAME_HEAD + STATE_MSG_BYTES } else { 0 }];
+    let mut scratch = alloc::vec![0u8; if lane == Lane::Control { SCRATCH_BYTES } else { 0 }];
     let mut authed = false;
     let mut pager = Pager {
         last: None,
@@ -172,8 +183,16 @@ async fn session(
                             return true;
                         }
                         pager.last = None;
-                    } else if !handle_text(stream, &rx[payload], watch, context, lane, &mut pager)
-                        .await
+                    } else if !handle_text(
+                        stream,
+                        &rx[payload],
+                        watch,
+                        context,
+                        lane,
+                        &mut pager,
+                        &mut scratch,
+                    )
+                    .await
                     {
                         log::debug!("[WS] the answer to a command did not finish");
                         return true;
@@ -349,6 +368,7 @@ async fn handle_text(
     context: &RequestFacts<'_>,
     lane: Lane,
     pager: &mut Pager,
+    scratch: &mut [u8],
 ) -> bool {
     let Some(object) = Object::parse(bytes) else {
         return send_text(stream, b"{\"t\":\"err\",\"msg\":\"bad json\"}").await;
@@ -370,6 +390,18 @@ async fn handle_text(
         "state" => {
             pager.last = None;
             true
+        }
+        "describe" | "manifest" => {
+            let fresh = watch.state();
+            let facts = RequestFacts {
+                state: fresh.as_ref(),
+                ..*context
+            };
+            let describe = kind == "describe";
+            match describe_message(scratch, id, &facts, describe) {
+                Some(len) => send_text(stream, &scratch[..len]).await,
+                None => write_err(stream, id, "the manifest did not fit").await,
+            }
         }
         "sub" => {
             let next = fields_mask(object.str("fields"));
@@ -571,6 +603,26 @@ async fn stream_video(
     };
     media::camera().delivered();
     sent
+}
+
+/// The describe/manifest answer: device identity (`describe` only) and the module manifest.
+fn describe_message(
+    out: &mut [u8],
+    id: Option<i64>,
+    context: &RequestFacts<'_>,
+    describe: bool,
+) -> Option<usize> {
+    let mut sink = Bounded::new(out);
+    let ok = sink.write(if describe {
+        b"{\"t\":\"describe\""
+    } else {
+        b"{\"t\":\"manifest\""
+    }) && push_id(&mut sink, id)
+        && (!describe || (sink.write(b",\"device\":") && write_device_json(&mut sink, context)))
+        && sink.write(b",\"manifest\":")
+        && write_manifest(&mut sink, context.state)
+        && sink.write(b"}");
+    ok.then(|| sink.written())
 }
 
 fn full_message(state: &WebState, out: &mut [u8]) -> Option<usize> {
@@ -831,6 +883,55 @@ mod tests {
             br#"{"t":"ack","id":9001,"samples":32000,"dropped":2,"flushes":3,"ms":4500}"#
         );
         assert!(speaker_ack(&mut [0u8; 8], None, u32::MAX, u32::MAX, u32::MAX, 0).is_none());
+    }
+
+    fn facts<'a>(state: Option<&'a WebState>) -> RequestFacts<'a> {
+        RequestFacts {
+            setup: false,
+            key: DeviceKey::literal(b"ABCD1234"),
+            name: b"vanling-1fc2",
+            mac: [0x02, 0x1f, 0x88, 0xab, 0xcd, 0xef],
+            chip: b"ESP32-S3",
+            state,
+            scan: None,
+            scan_generation: 0,
+            heap_free: 12_345,
+            heap_total: 512 * 1024,
+            cert: None,
+        }
+    }
+
+    #[test]
+    fn describe_carries_identity_and_the_manifest_and_manifest_alone_does_not() {
+        let mut out = [0u8; MANIFEST_MSG_BYTES];
+        let ctx = facts(None);
+        let len = describe_message(&mut out, Some(7), &ctx, true).expect("describe fits");
+        let text = core::str::from_utf8(&out[..len]).expect("ascii");
+        assert!(
+            text.starts_with(r#"{"t":"describe","id":7,"device":{"name":"vanling-1fc2""#),
+            "{text}"
+        );
+        assert!(text.contains(r#""mac":"02:1F:88:AB:CD:EF""#), "{text}");
+        assert!(
+            text.contains(r#""manifest":{"api":"/api/v1/manifest","version":1,"modules":["#),
+            "{text}"
+        );
+
+        let len = describe_message(&mut out, Some(7), &ctx, false).expect("manifest fits");
+        let text = core::str::from_utf8(&out[..len]).expect("ascii");
+        assert!(
+            text.starts_with(r#"{"t":"manifest","id":7,"manifest":{"api":"/api/v1/manifest""#),
+            "{text}"
+        );
+        assert!(!text.contains(r#""device":"#), "{text}");
+    }
+
+    #[test]
+    fn describe_reports_a_short_buffer_instead_of_truncating() {
+        let ctx = facts(None);
+        assert!(describe_message(&mut [0u8; 32], Some(1), &ctx, true).is_none());
+        assert!(describe_message(&mut [0u8; 32], Some(1), &ctx, false).is_none());
+        assert!(describe_message(&mut [0u8; MANIFEST_MSG_BYTES], None, &ctx, true).is_some());
     }
 
     #[test]

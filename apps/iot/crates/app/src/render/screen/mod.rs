@@ -65,9 +65,16 @@ pub struct ScreenRenderer {
     camera_period_ms: u32,
     /// The media lane held the surface on the previous pass; its release owes the page a paint.
     camera_live: bool,
+    /// The remote-only lane last stepped; entering it owes one paint.
+    remote_only: bool,
+    /// The browser picture generation last drawn, so each frame paints once.
+    remote_shown: Option<u32>,
     /// Test seam: the wanted bits the lane reports, instead of the process-global one.
     #[cfg(test)]
     wanted: Option<u8>,
+    /// Test seam: the browser picture generation, instead of the process-global frame.
+    #[cfg(test)]
+    remote_generation: u32,
 }
 
 impl ScreenRenderer {
@@ -90,8 +97,12 @@ impl ScreenRenderer {
             last_repaint_ms: 0,
             camera_period_ms: 0,
             camera_live: false,
+            remote_only: false,
+            remote_shown: None,
             #[cfg(test)]
             wanted: None,
+            #[cfg(test)]
+            remote_generation: 0,
         }
     }
 
@@ -169,20 +180,44 @@ impl ScreenRenderer {
             .is_some_and(|page| descriptor(page).camera_frames())
     }
 
+    fn wanted_bits(&self) -> u8 {
+        #[cfg(test)]
+        {
+            self.wanted.unwrap_or_else(media::wanted)
+        }
+        #[cfg(not(test))]
+        {
+            media::wanted()
+        }
+    }
+
     /// Whether a browser session owns the surface. The lane, not the product's page, decides
     /// whether frames are produced and shown.
     fn media_live(&self) -> bool {
+        self.wanted_bits() & (media::WANT_VIDEO | media::WANT_REMOTE) != 0
+    }
+
+    fn remote_generation(&self) -> u32 {
         #[cfg(test)]
-        let bits = self.wanted.unwrap_or_else(media::wanted);
+        {
+            self.remote_generation
+        }
         #[cfg(not(test))]
-        let bits = media::wanted();
-        bits & (media::WANT_VIDEO | media::WANT_REMOTE) != 0
+        {
+            media::remote().map(|frame| frame.generation()).unwrap_or(0)
+        }
     }
 
     /// Test seam: makes the lane read as `bits` without touching the process-global state.
     #[cfg(test)]
     fn set_wanted(&mut self, bits: u8) {
         self.wanted = Some(bits);
+    }
+
+    /// Test seam: makes the browser picture report `generation` without publishing one.
+    #[cfg(test)]
+    fn set_remote_generation(&mut self, generation: u32) {
+        self.remote_generation = generation;
     }
 
     fn on_frame(&mut self, frame: &FrameSnapshot, now_ms: u32) -> Drive {
@@ -264,10 +299,42 @@ impl Renderer for ScreenRenderer {
     }
 
     fn step(&mut self, now_ms: u32) -> Drive {
-        let live = self.media_live();
+        let bits = self.wanted_bits();
+        let live = bits & (media::WANT_VIDEO | media::WANT_REMOTE) != 0;
         let released = self.camera_live && !live;
         self.camera_live = live;
-        if self.is_camera_page() || live {
+        if bits & media::WANT_VIDEO != 0 {
+            self.remote_only = false;
+            if let Some(snapshot) = self.last_snapshot.as_ref() {
+                self.surface.paint_camera(
+                    u64::from(now_ms),
+                    self.camera_period_ms,
+                    &mut *self.painter,
+                    snapshot,
+                );
+            }
+            return Drive::TimeDriven;
+        }
+        if bits & media::WANT_REMOTE != 0 {
+            let generation = self.remote_generation();
+            let entered = !self.remote_only;
+            self.remote_only = true;
+            // The browser's picture is event-driven: one paint per frame, none between.
+            if (entered || self.remote_shown != Some(generation))
+                && let Some(snapshot) = self.last_snapshot.as_ref()
+                && self.surface.paint_camera(
+                    u64::from(now_ms),
+                    self.camera_period_ms,
+                    &mut *self.painter,
+                    snapshot,
+                )
+            {
+                self.remote_shown = Some(generation);
+            }
+            return Drive::Idle;
+        }
+        self.remote_only = false;
+        if self.is_camera_page() {
             let Some(snapshot) = self.last_snapshot.as_ref() else {
                 return Drive::TimeDriven;
             };

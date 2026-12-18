@@ -1,4 +1,5 @@
 use crate::shared::intent::PlaybackAction;
+use iot_core::drivers::mixer::PLAYBACK_PEAK_COLUMNS;
 use iot_core::drivers::playback::{PlaybackPhase, Sound};
 
 use super::Health;
@@ -28,6 +29,8 @@ pub struct PlaybackView {
     /// panel's second `PLY` figure, so a busy finger is visible as a number rather than as
     /// a sound that did not happen.
     pub dropped: u16,
+    /// Newest output peaks, oldest first, as scope heights for the footer wave.
+    pub peaks: [u8; PLAYBACK_PEAK_COLUMNS],
 }
 
 /// What the playback task must do to a speaker to follow the state.
@@ -67,6 +70,7 @@ impl PlaybackState {
         view: PlaybackView {
             plays: 0,
             dropped: 0,
+            peaks: [0; PLAYBACK_PEAK_COLUMNS],
         },
     };
 
@@ -118,6 +122,10 @@ impl PlaybackState {
         }
         self.sound = sound;
         self.phase = PlaybackPhase::Playing;
+    }
+
+    pub(crate) fn observe_peaks(&mut self, peaks: [u8; PLAYBACK_PEAK_COLUMNS]) {
+        self.view.peaks = peaks;
     }
 }
 

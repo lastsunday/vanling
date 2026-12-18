@@ -333,6 +333,42 @@ pub const WANT_MIC: u8 = 1;
 pub const WANT_VIDEO: u8 = 2;
 pub const WANT_REMOTE: u8 = 4;
 
+/// What one camera paint should do for the bits the browser asked for. The mode is decided
+/// from the lane bits, never from the product's current page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CameraPaint {
+    /// Local Camera page preview: sensor frames, no browser overlay.
+    Preview,
+    /// The browser streams the sensor; `remote` also overlays its own picture.
+    Stream { remote: bool },
+    /// Only the browser's own picture is drawn; the sensor is left untouched.
+    RemoteOnly,
+}
+
+impl CameraPaint {
+    pub fn of(wanted: u8) -> Self {
+        if wanted & WANT_VIDEO != 0 {
+            Self::Stream {
+                remote: wanted & WANT_REMOTE != 0,
+            }
+        } else if wanted & WANT_REMOTE != 0 {
+            Self::RemoteOnly
+        } else {
+            Self::Preview
+        }
+    }
+
+    /// Whether the path resumes or advances the sensor.
+    pub fn touches_sensor(self) -> bool {
+        !matches!(self, Self::RemoteOnly)
+    }
+
+    /// Whether the browser picture is blitted into the frame before painting.
+    pub fn overlays_remote(self) -> bool {
+        matches!(self, Self::RemoteOnly | Self::Stream { remote: true })
+    }
+}
+
 pub fn mic() -> &'static Lane<i16, MIC_SAMPLES> {
     &MIC
 }
@@ -668,6 +704,22 @@ mod tests {
         // bytes are a dark blue-green, which is what turned every picture into chroma noise.
         assert_eq!(rgb565(&[0xf8, 0x00], 0), (255, 0, 0));
         assert_eq!(rgb565(&[0x00, 0x1f], 0), (0, 0, 255));
+    }
+
+    #[test]
+    fn the_remote_only_lane_leaves_the_sensor_untouched() {
+        assert_eq!(CameraPaint::of(WANT_REMOTE), CameraPaint::RemoteOnly);
+        assert!(!CameraPaint::of(WANT_REMOTE).touches_sensor());
+        assert!(CameraPaint::of(WANT_REMOTE).overlays_remote());
+        assert!(CameraPaint::of(WANT_VIDEO).touches_sensor());
+        assert!(!CameraPaint::of(WANT_VIDEO).overlays_remote());
+        assert_eq!(
+            CameraPaint::of(WANT_VIDEO | WANT_REMOTE),
+            CameraPaint::Stream { remote: true }
+        );
+        assert!(CameraPaint::of(WANT_VIDEO | WANT_REMOTE).overlays_remote());
+        assert_eq!(CameraPaint::of(0), CameraPaint::Preview);
+        assert!(CameraPaint::of(WANT_MIC).touches_sensor());
     }
 
     #[test]

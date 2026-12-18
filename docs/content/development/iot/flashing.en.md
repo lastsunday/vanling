@@ -2,8 +2,8 @@
 title = "Firmware Installation"
 weight = 30
 [extra]
-source_file_hash = "86cd0a2317b9b0180134213cae571af285a997dd"
-translated_at = "2026-12-14T04:24:27Z"
+source_file_hash = "f408ce89a92935fec7f5bcaf0879ef83d337a38c"
+translated_at = "2026-12-18T03:22:01Z"
 +++
 
 # Firmware Installation
@@ -237,7 +237,7 @@ IOT_BOOT_PAGE=network bash ../../scripts/iot-xtensa.sh build --release \
 
 The firmware carries a static SPA (source in `apps/iot-ui/`, embedded into the image at build time). There are two ways in:
 
-- **LAN**: once the device has joined a network, the server lives as long as the association. The serial log `[WIFI] Connected, address a.b.c.d` gives the address (the panel's Network page shows it too); open `http://a.b.c.d/`. Every `/api/v1/*` route except `GET /api/v1/hello` needs `X-Device-Key`, and the SPA prompts for it.
+- **LAN**: once the device has joined a network, the server lives as long as the association. The serial log `[WIFI] Connected, address a.b.c.d` gives the address (the panel's Network page shows it too); open `http://a.b.c.d/`. Every `/api/v1/*` route except `GET /api/v1/hello` needs `X-Device-Key`, and the SPA prompts for it. The console is multi-device: the device list (address + key) lives in browser storage and any device can be added by hand; for remote devices, state, actions, media and `describe`/`manifest` all go over `/ws` (per-view `sub` field-name lists, a full first state then `diff`), while local Setup/KeyGate/Scan/Cert still use same-origin REST. `describe` carries the identity and a manifest generated from `roles`/`backed` and board features; the page navigates by that manifest, degrading unknown modules or mismatched versions to generic panels.
 - **Setup AP**: the S3 product profile provisions from the panel by default (`SetupHost::Panel`), so switch it to AP on the Network page to raise the hotspot; the C6 starts on AP. The hotspot is `http://192.168.4.1/`, the page opens the provisioning wizard, and `POST /api/v1/session` hands out the current key without asking for one; the setup page then keeps it on the device.
 
 The key is written to the device's `creds` the first time the setup page opens (you may replace it with your own eight characters, A–Z / 2–7) and survives a reset; only a never-provisioned device still draws a random key per boot, RAM only. The boot log always has one line:
@@ -254,7 +254,7 @@ The same routes run without a board: `moon run iot:web-sim` serves `127.0.0.1:80
 
 For page work, run `moon run iot-ui:dev` alongside it (Vite on `localhost:4201`, proxying `/api` to `web-sim`). `apps/iot-ui/dist` is a build artifact excluded by the root `.gitignore`; `iot-ui:build` generates it before a firmware build.
 
-The pages' own tests: `moon run iot-ui:test` (vitest + jsdom, both entries boot) and `moon run iot-ui-e2e:e2e` (Playwright, downloads Chromium on first run, repeats the boots against `vite preview`).
+The pages' own tests: `moon run iot-ui:test` (vitest + jsdom: both entries boot plus unit tests for multi-device storage, WS sessions, manifests, chart data and attitude, and the ring buffer) and `moon run iot-ui-e2e:e2e` (Playwright, downloads Chromium on first run, repeats the boots against `vite preview`).
 
 A board with no screen and no saved network (the C6, for instance) does not open the setup access point by itself: the link parks offline, so the page cannot be reached. Give it build-time credentials (`IOT_WIFI_SSID` / `IOT_WIFI_PSK`) or provision it from a board with a screen first.
 

@@ -1,5 +1,7 @@
-import { Badge, Button, Card, Group, SimpleGrid, Stack, Text } from '@mantine/core';
+import { Badge, Group, Stack, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
+import { Sparkline } from '../components/Sparkline';
+import type { DeviceHistory } from '../ring';
 import {
   AUDIO_PHASES,
   BACKED,
@@ -8,9 +10,8 @@ import {
   PLAYBACK_PHASES,
   ROLE_LAMP,
   ROLE_SCREEN,
-  type Action,
+  type DeviceInfo,
   type DeviceState,
-  type Hello,
 } from '../schemas';
 
 const caps = [
@@ -21,98 +22,146 @@ const caps = [
   ['network', BACKED.network],
 ] as const;
 
+/** Read-only device telemetry; every action lives on its own semantic page. */
 export function Overview({
   info,
   state,
-  send,
+  history,
 }: {
-  info: Hello;
+  info: DeviceInfo;
   state: DeviceState;
-  send: (action: Action) => Promise<void>;
+  history?: DeviceHistory;
 }) {
   const { t } = useTranslation();
   const link = state.link;
   const phase = PHASES[link.phase] ?? 'off';
   const health = state.health;
+  const samples = history?.ring.toArray() ?? [];
+  const heapValues = samples.map((sample) => sample.heapFree);
+  const rssiValues = samples
+    .map((sample) => sample.rssi)
+    .filter((value): value is number => value !== null);
+  const levelValues = samples.map((sample) => sample.level);
   const used = Math.max(info.heapTotal - health.heapFree, 0);
   const usedPct = info.heapTotal > 0 ? Math.min((used * 100) / info.heapTotal, 100) : 0;
   const audio = (state.backed & BACKED.audio) !== 0;
   const playback = (state.backed & BACKED.playback) !== 0;
+  const lastRssi = rssiValues[rssiValues.length - 1];
 
   return (
-    <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
-      <Card withBorder padding="md" radius="md">
-        <Text size="xs" c="dimmed" tt="uppercase">
-          {t('link.title')}
-        </Text>
-        <Stack gap={6} mt="xs">
-          <Group justify="space-between">
-            <Text size="sm">{t('link.phase')}</Text>
-            <Badge color={phase === 'connected' ? 'teal' : phase === 'failed' ? 'red' : 'gray'}>
-              {t(`link.phases.${phase}`)}
-            </Badge>
+    <div className="bento-grid">
+      <section className="panel span-2 overview-link">
+        <Group justify="space-between" wrap="nowrap" gap="sm">
+          <Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
+            <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+              {t('overview.link')}
+            </Text>
+            <Text size="sm" className="mono" truncate>
+              {link.ssid || t('common.none')} · {link.address ?? t('common.none')} ·{' '}
+              {link.rssi === null ? '—' : `${link.rssi} dBm`}
+            </Text>
           </Group>
-          <Row label={t('link.ssid')} value={link.ssid || t('common.none')} />
-          <Row label={t('link.ip')} value={link.address ?? t('common.none')} />
-          <Row label={t('link.mac')} value={link.mac ?? t('common.unknown')} />
-          <Row label={t('link.channel')} value={link.channel === null ? t('common.none') : String(link.channel)} />
-          <Row
-            label={t('link.signal')}
-            value={link.rssi === null ? t('common.none') : `${link.rssi} dBm`}
-          />
-          <Row
-            label={t('link.security')}
-            value={link.secured === null ? t('common.none') : link.secured ? t('link.secured') : t('link.open')}
-          />
-          <Row label={t('link.saved')} value={link.saved ? t('link.saved') : t('link.unsaved')} />
-        </Stack>
-      </Card>
+          <Badge color={phase === 'connected' ? 'teal' : phase === 'failed' ? 'red' : 'gray'} variant="light">
+            {t(`link.phases.${phase}`)}
+          </Badge>
+        </Group>
+      </section>
 
-      <Card withBorder padding="md" radius="md">
-        <Text size="xs" c="dimmed" tt="uppercase">
-          {t('overview.device')}
+      <section className="panel metric-panel">
+        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+          {t('system.heap')}
         </Text>
-        <Stack gap={6} mt="xs">
+        <Text className="metric-big mono">
+          {kib(used)}
+          <Text span size="xs" c="dimmed" className="mono">
+            {' '}
+            / {kib(info.heapTotal)}
+          </Text>
+        </Text>
+        <div className="meter">
+          <div className="meter-fill" style={{ width: `${usedPct}%` }} />
+        </div>
+        <Sparkline values={heapValues} label={t('system.heapFree')} color="var(--deck-accent)" />
+      </section>
+
+      <section className="panel metric-panel">
+        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+          {t('link.signal')}
+        </Text>
+        <Text className="metric-big mono">
+          {link.rssi === null ? '—' : `${link.rssi}`}
+          <Text span size="xs" c="dimmed">
+            {' '}
+            dBm
+          </Text>
+        </Text>
+        <Sparkline
+          values={rssiValues}
+          min={-95}
+          max={-30}
+          label={t('link.signal')}
+          color={lastRssi !== undefined && lastRssi < -70 ? 'var(--deck-warn)' : 'var(--deck-ok)'}
+        />
+      </section>
+
+      <section className="panel metric-panel">
+        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+          {t('overview.level')}
+        </Text>
+        <Text className="metric-big mono">
+          {state.level}
+          <Text span size="xs" c="dimmed">
+            {' '}
+            LSB
+          </Text>
+        </Text>
+        <Sparkline values={levelValues} label={t('overview.level')} color="var(--deck-warn)" />
+      </section>
+
+      <section className="panel metric-panel">
+        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+          {t('system.uptime')}
+        </Text>
+        <Text className="metric-big mono">{duration(health.uptime)}</Text>
+        <Text size="xs" c="dimmed" className="mono">
+          {t('overview.dropped')} {state.dropped}
+        </Text>
+      </section>
+
+      <section className="panel">
+        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
+          {t('overview.status')}
+        </Text>
+        <Stack gap={4}>
           <Row label={t('system.chip')} value={info.chip} />
           <Row label={t('system.firmware')} value={info.fw} />
-          <Row label={t('system.uptime')} value={duration(health.uptime)} />
           <Row
             label={t('system.cpu')}
             value={health.clock ? `${health.clock} MHz` : t('common.unknown')}
           />
           <Row label={t('overview.page')} value={state.page.name || t('common.none')} />
-          <Group justify="space-between">
-            <Text size="sm" c="dimmed">
-              {t('system.heap')}
-            </Text>
-            <Text size="xs" className="mono">
-              {`${kib(used)} / ${kib(info.heapTotal)}`}
-            </Text>
-          </Group>
-          <div className="meter">
-            <div className="meter-fill" style={{ width: `${usedPct}%` }} />
-          </div>
-          <Text size="xs" c="dimmed">
-            {t('overview.heapLow', { value: kib(health.heapMin) })}
-          </Text>
         </Stack>
-      </Card>
+      </section>
 
-      <Card withBorder padding="md" radius="md">
-        <Text size="xs" c="dimmed" tt="uppercase" mb="xs">
+      <section className="panel">
+        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
           {t('overview.capabilities')}
         </Text>
-        <Group gap="xs">
+        <Group gap={4}>
           {state.roles.includes(ROLE_SCREEN) ? (
-            <Badge variant="light">{t('overview.roles.screen')}</Badge>
+            <Badge size="xs" variant="light">
+              {t('overview.roles.screen')}
+            </Badge>
           ) : null}
           {state.roles.includes(ROLE_LAMP) ? (
-            <Badge variant="light">{t('overview.roles.lamp')}</Badge>
+            <Badge size="xs" variant="light">
+              {t('overview.roles.lamp')}
+            </Badge>
           ) : null}
           {caps
             .filter(([, bit]) => (state.backed & bit) !== 0)
             .map(([name]) => (
-              <Badge key={name} variant="light">
+              <Badge key={name} size="xs" variant="light">
                 {t(`overview.caps.${name}`)}
               </Badge>
             ))}
@@ -120,13 +169,13 @@ export function Overview({
         <Text size="xs" c="dimmed" mt="sm">
           {t('overview.roleHint')}
         </Text>
-      </Card>
+      </section>
 
-      <Card withBorder padding="md" radius="md">
-        <Text size="xs" c="dimmed" tt="uppercase" mb="xs">
-          {t('overview.surfaces')}
+      <section className="panel span-2">
+        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
+          {t('overview.activity')}
         </Text>
-        <Stack gap="xs">
+        <Stack gap="sm">
           {state.roles.map((role, instance) => {
             if (role === 0) {
               return null;
@@ -139,20 +188,16 @@ export function Overview({
                   {instance + 1}
                 </Text>
                 <Group gap="xs">
-                  <Badge variant="light">
+                  <Badge size="xs" variant="light">
                     {t(`lights.mode.${LIGHT_MODES[light.mode] ?? 'off'}`)}
                   </Badge>
-                  <Text size="xs" c="dimmed">
+                  <Text size="xs" c="dimmed" className="mono">
                     {light.brightness}
                   </Text>
                   <span
-                    className="swatch"
-                    style={{
-                      width: 24,
-                      height: 24,
-                      borderRadius: 6,
-                      background: `hsl(${(light.hue / 255) * 360} 70% 55%)`,
-                    }}
+                    className="color-chip"
+                    style={{ background: `hsl(${(light.hue / 255) * 360} 70% 55%)` }}
+                    aria-hidden
                   />
                 </Group>
               </Group>
@@ -163,76 +208,52 @@ export function Overview({
               {t('common.none')}
             </Text>
           ) : null}
+          <Group gap="sm" wrap="wrap">
+            <Group gap="xs">
+              <Text size="sm">{t('overview.audio')}</Text>
+              {audio ? (
+                <Badge variant="light" color={state.audio === 1 ? 'teal' : 'gray'}>
+                  {t(`phases.audio.${AUDIO_PHASES[state.audio] ?? 'idle'}`)}
+                </Badge>
+              ) : (
+                <Text size="xs" c="dimmed">
+                  {t('overview.absent')}
+                </Text>
+              )}
+            </Group>
+            <Group gap="xs">
+              <Text size="sm">{t('overview.playback')}</Text>
+              {playback ? (
+                <>
+                  <Badge variant="light" color={state.playback === 1 ? 'teal' : 'gray'}>
+                    {t(`phases.playback.${PLAYBACK_PHASES[state.playback] ?? 'idle'}`)}
+                  </Badge>
+                  {state.muted ? (
+                    <Badge variant="light" color="yellow">
+                      {t('overview.mutedBadge')}
+                    </Badge>
+                  ) : null}
+                </>
+              ) : (
+                <Text size="xs" c="dimmed">
+                  {t('overview.absent')}
+                </Text>
+              )}
+            </Group>
+          </Group>
         </Stack>
-      </Card>
-
-      <Card withBorder padding="md" radius="md">
-        <Text size="xs" c="dimmed" tt="uppercase" mb="xs">
-          {t('overview.audio')}
-        </Text>
-        {audio ? (
-          <Group gap="xs" mb="sm">
-            <Button
-              size="xs"
-              variant="light"
-              onClick={() => void send({ op: 'audio', action: 'start' })}
-              disabled={state.audio === 1}
-            >
-              {t('overview.record')}
-            </Button>
-            <Button
-              size="xs"
-              variant="light"
-              onClick={() => void send({ op: 'audio', action: 'stop' })}
-              disabled={state.audio !== 1}
-            >
-              {t('overview.stop')}
-            </Button>
-            <Badge variant="light">
-              {t(`phases.audio.${AUDIO_PHASES[state.audio] ?? 'idle'}`)}
-            </Badge>
-          </Group>
-        ) : (
-          <Text size="xs" c="dimmed" mb="sm">
-            {t('overview.absent')}
-          </Text>
-        )}
-        <Text size="xs" c="dimmed" tt="uppercase" mb="xs">
-          {t('overview.playback')}
-        </Text>
-        {playback ? (
-          <Group gap="xs">
-            <Button size="xs" variant="light" onClick={() => void send({ op: 'playback', action: 'next' })}>
-              {t('overview.play')}
-            </Button>
-            <Button
-              size="xs"
-              variant="light"
-              onClick={() => void send({ op: 'playback', action: 'mute', muted: !state.muted })}
-            >
-              {state.muted ? t('overview.unmute') : t('overview.mute')}
-            </Button>
-            <Badge variant="light">
-              {t(`phases.playback.${PLAYBACK_PHASES[state.playback] ?? 'idle'}`)}
-            </Badge>
-          </Group>
-        ) : (
-          <Text size="xs" c="dimmed">
-            {t('overview.absent')}
-          </Text>
-        )}
-      </Card>
-    </SimpleGrid>
+      </section>
+    </div>
   );
 }
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
-    <Group justify="space-between">
+    <Group justify="space-between" wrap="nowrap">
       <Text size="sm" c="dimmed">
         {label}
       </Text>
-      <Text size="sm" className="mono">
+      <Text size="sm" className="mono" truncate>
         {value}
       </Text>
     </Group>

@@ -3,8 +3,8 @@ title = "IoT Implementation Records"
 weight = 10
 sort_by = "weight"
 [extra]
-source_file_hash = "db1a954d5d30ab36a25672fb77d005cd43b79394"
-translated_at = "2026-12-17T09:01:23Z"
+source_file_hash = "806f82cc1aa862f1ec266555522f1e81a9a9206c"
+translated_at = "2026-12-18T03:22:01Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -188,8 +188,8 @@ Without those two variables it still runs, it just says "this build was not told
 | [Input and touch record](@/records/iot/input.en.md) | Page cycle, four polled sources, touch coordinate transform, pointers and scrolling |
 | [Scroll bar modes, fade and overscroll shrink record](@/records/iot/scroll-bar.en.md) | Three modes, the 600 ms hold + 300 ms fade, overscroll shrink, the Scroll demo page |
 | [HTTP client and HTTP test page record](@/records/iot/http.en.md) | Vocabulary in core, fixed-size URL, four lanes in parallel and the socket budget, header badge |
-| [Device page implementation record](@/records/iot/webui.en.md) | SPA build and gzip sizes, per-boot key, AP/STA serving, static stack and route table |
-| [HTTPS, WebSocket and live media record](@/records/iot/https-ws.en.md) | Certificates and mDNS, rustls unbuffered, state diffs, media frames, volume mapping |
+| [Device page implementation record](@/records/iot/webui.en.md) | Multi-device console and manifest navigation, lazy chunks and gzip budget, per-boot key, AP/STA serving, static stack and route table |
+| [HTTPS, WebSocket and live media record](@/records/iot/https-ws.en.md) | Certificates and mDNS, rustls unbuffered, `describe`/manifest and state diffs, media frames, volume mapping |
 | [Echo cancellation record](@/records/iot/aec.en.md) | Acceptance reference, delay search, CPU budget, rejected approaches |
 | [Runtime CPU clock record](@/records/iot/clock.en.md) | Out-of-range register writes, switch cost, the table following the chip |
 | [Advanced widgets and Feed](@/records/iot/widgets.en.md) | Component/page layering, `LocalPage`, gestures and scrolling, rejected abstractions |

@@ -242,26 +242,165 @@ fn json<'a>(scratch: &'a mut [u8], write: impl FnOnce(&mut Bounded<'_>) -> usize
 fn hello(out: &mut Bounded<'_>, context: &RequestFacts<'_>) -> usize {
     let mut comma = false;
     let written = out.write(b"{")
-        && push_field(out, &mut comma, "name")
+        && write_device_fields(out, &mut comma, context)
+        && push_field(out, &mut comma, "key")
+        && out.write(b"true")
+        && out.write(b"}");
+    if written { out.written() } else { 0 }
+}
+
+/// The device's identity and health, shared by `/api/v1/hello` and the WS describe answer.
+#[cfg(any(feature = "wifi", test))]
+#[cfg_attr(not(feature = "wifi"), allow(dead_code))]
+pub(crate) fn write_device_json(out: &mut impl Sink, context: &RequestFacts<'_>) -> bool {
+    let mut comma = false;
+    out.write(b"{") && write_device_fields(out, &mut comma, context) && out.write(b"}")
+}
+
+fn write_device_fields(out: &mut impl Sink, comma: &mut bool, context: &RequestFacts<'_>) -> bool {
+    push_field(out, comma, "name")
         && push_string(out, context.name)
-        && push_field(out, &mut comma, "mac")
+        && push_field(out, comma, "mac")
         && out.write(b"\"")
         && push_bssid(out, context.mac)
         && out.write(b"\"")
-        && push_field(out, &mut comma, "setup")
+        && push_field(out, comma, "setup")
         && out.write(if context.setup { b"true" } else { b"false" })
-        && push_field(out, &mut comma, "key")
-        && out.write(b"true")
-        && push_field(out, &mut comma, "fw")
+        && push_field(out, comma, "fw")
         && push_string(out, env!("CARGO_PKG_VERSION").as_bytes())
-        && push_field(out, &mut comma, "chip")
+        && push_field(out, comma, "chip")
         && push_string(out, context.chip)
-        && push_field(out, &mut comma, "heap")
+        && push_field(out, comma, "heap")
         && push_usize(out, context.heap_free)
-        && push_field(out, &mut comma, "heapTotal")
+        && push_field(out, comma, "heapTotal")
         && push_usize(out, context.heap_total)
-        && out.write(b"}");
-    if written { out.written() } else { 0 }
+}
+
+/// The compile-time module manifest, versioned with the WS protocol. Unknown module types and
+/// versions degrade to the generic panel in the console instead of failing the handshake.
+#[cfg(any(feature = "wifi", test))]
+pub(crate) fn write_manifest(out: &mut impl Sink, state: Option<&WebState>) -> bool {
+    let roles = state.map_or(&[0u8; MAX_LIGHTS], |state| &state.roles);
+    let has_screen = roles.contains(&1);
+    let has_lamp = roles.contains(&2);
+    let backed = state.map_or(0, |state| state.backed);
+    let default_page = state.is_none();
+    let network = backed & 16 != 0 || (default_page && cfg!(feature = "wifi"));
+    let screen = has_screen || (default_page && cfg!(feature = "localpage"));
+    let lamp = has_lamp || (default_page && cfg!(feature = "localpage"));
+    let motion = backed & 1 != 0;
+    let audio = backed & 2 != 0;
+    let playback = backed & 4 != 0;
+    let camera = backed & 8 != 0;
+
+    let mut modules = 0usize;
+    let mut sink = ManifestSink::new(out);
+    if !sink.start() {
+        return false;
+    }
+    let mut emit =
+        |ty: &str, fields: &[&str], groups: &[&str], actions: &[&str], assets: &[&str]| -> bool {
+            let first = modules == 0;
+            modules += 1;
+            sink.module(first, ty, fields, groups, actions, assets)
+        };
+    let ok = emit(
+        "system",
+        &["health", "dropped", "page"],
+        &["system"],
+        &["page", "settings", "cert"],
+        if cfg!(feature = "tls") {
+            &["/ca.der"]
+        } else {
+            &[]
+        },
+    ) && (!network
+        || emit(
+            "network",
+            &["link"],
+            &["network"],
+            &["network", "cert"],
+            &[],
+        ))
+        && (!screen || emit("display", &["page", "roles"], &["display"], &["page"], &[]))
+        && (!(screen || lamp)
+            || emit(
+                "lights",
+                &["roles", "lights", "backlight", "glow"],
+                &["rgb"],
+                &["light", "lighting", "lamp", "glow"],
+                &[],
+            ))
+        && (!motion || emit("motion", &["motion"], &["state"], &[], &[]))
+        && (!audio || emit("audio", &["audio", "level"], &["media"], &["audio"], &[]))
+        && (!playback
+            || emit(
+                "playback",
+                &["playback", "muted", "volume"],
+                &["media"],
+                &["playback", "media"],
+                &[],
+            ))
+        && (!camera
+            || emit(
+                "camera",
+                &["backed"],
+                &["media"],
+                &["media"],
+                &["/ws/video"],
+            ));
+    ok && sink.finish()
+}
+
+#[cfg(any(feature = "wifi", test))]
+struct ManifestSink<'a, S> {
+    out: &'a mut S,
+}
+
+#[cfg(any(feature = "wifi", test))]
+impl<'a, S: Sink> ManifestSink<'a, S> {
+    fn new(out: &'a mut S) -> Self {
+        Self { out }
+    }
+
+    fn start(&mut self) -> bool {
+        self.out
+            .write(b"{\"api\":\"/api/v1/manifest\",\"version\":1,\"modules\":[")
+    }
+
+    fn module(
+        &mut self,
+        first: bool,
+        ty: &str,
+        fields: &[&str],
+        groups: &[&str],
+        actions: &[&str],
+        assets: &[&str],
+    ) -> bool {
+        (first || self.out.write(b","))
+            && self.out.write(b"{\"type\":")
+            && push_string(self.out, ty.as_bytes())
+            && self.out.write(b",\"instance\":0,\"version\":\"1.0\"")
+            && self.strings("fields", fields)
+            && self.strings("groups", groups)
+            && self.strings("actions", actions)
+            && (assets.is_empty() || self.strings("assets", assets))
+            && self.out.write(b"}")
+    }
+
+    fn strings(&mut self, name: &str, items: &[&str]) -> bool {
+        self.out.write(b",\"")
+            && self.out.write(name.as_bytes())
+            && self.out.write(b"\":[")
+            && items.iter().enumerate().all(|(index, item)| {
+                (index == 0 || self.out.write(b",")) && push_string(self.out, item.as_bytes())
+            })
+            && self.out.write(b"]")
+    }
+
+    fn finish(&mut self) -> bool {
+        self.out.write(b"]}")
+    }
 }
 
 fn session(out: &mut Bounded<'_>, context: &RequestFacts<'_>) -> usize {

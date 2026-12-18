@@ -35,6 +35,8 @@ pub struct DeviceState {
     pub motion: MotionState,
     pub audio: AudioState,
     pub playback: PlaybackState,
+    /// Whether a browser session currently streams the camera lane.
+    pub camera_active: bool,
     /// Written only by the link's own reports.
     pub network: NetworkState,
     pub http: HttpState,

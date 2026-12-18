@@ -15,7 +15,7 @@ use embassy_futures::select::select3;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_time::{Duration, Instant, Timer};
-use iot_core::drivers::mixer::{MixHandle, Mixer};
+use iot_core::drivers::mixer::{MixHandle, Mixer, PLAYBACK_PEAK_COLUMNS};
 use iot_core::drivers::playback::{
     FEED_MS, Recovery, SampleSource, Sound, Speaker, SpeakerFault, SpeakerOp,
 };
@@ -202,6 +202,11 @@ pub fn set_volume(shared: &Shared, percent: u8) -> Result<(), SpeakerFault> {
 /// The last level the speaker accepted, `0..=100`.
 pub fn volume(shared: &Shared) -> u8 {
     shared.lock(|output| output.volume.load(Ordering::Relaxed))
+}
+
+/// The newest output peaks, oldest first, for the footer's playback waveform.
+pub fn peaks(shared: &Shared) -> [u8; PLAYBACK_PEAK_COLUMNS] {
+    shared.lock(|output| output.mixer.peaks())
 }
 
 /// Records one feed's outcome and answers whether the control side must be woken. Only an

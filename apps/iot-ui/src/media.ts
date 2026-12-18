@@ -1,5 +1,3 @@
-import { useEffect, useRef, type RefObject } from 'react';
-
 /**
  * The browser half of the media lanes: microphone in, speaker out, device camera in, browser
  * camera out. Frames are the same binary layout the firmware parses, so the socket carries
@@ -1048,22 +1046,4 @@ export function paintDeviceFrame(
       bitmap.close();
     })
     .catch(() => undefined);
-}
-
-/** Keeps one `MediaSession` alive across renders, with the device picture painted on a ref. */
-export function useMedia(handlers: MediaHandlers, canvas: RefObject<HTMLCanvasElement | null>) {
-  const session = useRef<MediaSession | null>(null);
-  if (!session.current) {
-    session.current = new MediaSession(handlers);
-  }
-  const live = session.current;
-  live.handlers = {
-    ...handlers,
-    onDeviceFrame: (jpeg, width, height) => {
-      paintDeviceFrame(canvas.current, jpeg, width, height);
-      handlers.onDeviceFrame(jpeg, width, height);
-    },
-  };
-  useEffect(() => () => session.current?.close(), []);
-  return live;
 }

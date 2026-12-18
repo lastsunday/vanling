@@ -139,12 +139,22 @@ impl CameraFeed {
         })
     }
 
-    /// Draws the browser's picture into the frame, under the page's own ink.
-    pub(super) fn overlay_remote(&mut self, frame: &mut [u8], width: usize, height: usize) {
+    /// The sensor's stored readings, without resuming or advancing it.
+    pub(super) fn readout(&mut self) -> Option<CameraSnapshot> {
+        let source = self.source.as_mut()?;
+        Some(CameraSnapshot {
+            counters: source.counters(),
+            geometry: source.geometry(),
+            starting: false,
+            fault: source.fault(),
+        })
+    }
+
+    /// Draws the browser's picture into the frame, under the page's own ink. Answers false
+    /// while a publish races the read or before the first picture arrived.
+    pub(super) fn overlay_remote(&mut self, frame: &mut [u8], width: usize, height: usize) -> bool {
         use iot_core::drivers::media;
-        if media::wanted() & media::WANT_REMOTE != 0 {
-            media::blit_remote(frame, width, height);
-        }
+        media::blit_remote(frame, width, height)
     }
 
     pub(super) fn advance(&mut self, frame: &mut [u8], period_ms: u32) -> Option<CameraSnapshot> {
@@ -218,35 +228,49 @@ impl Screen {
         let frame = &mut self.frame[..bytes];
 
         use iot_core::drivers::media;
-        let wanted = media::wanted();
-        let remote = wanted & media::WANT_REMOTE != 0;
-        let readout = if wanted & media::WANT_VIDEO != 0 {
-            // A session streams to the browser: the sensor's clock is the lane's to open, and the
-            // glass keeps the page the user was on. Painting here would spend the executor and the
-            // panel's wire on a picture nobody at the board is looking at (`@/records/iot/camera.md`).
-            let readout = self.camera.capture(frame, width, height);
-            // The DMA writes into this very buffer, so a capture that timed out may still
-            // have touched rows: the page must refill the ground before it draws again.
-            if !self.owner.is_camera() {
-                self.owner.taken();
-            }
-            if !remote {
-                return false;
-            }
-            readout
-        } else {
-            if !self.owner.is_camera() {
-                if !self.camera.resume(frame) {
+        let path = media::CameraPaint::of(media::wanted());
+        let readout = match path {
+            media::CameraPaint::Stream { .. } => {
+                // A session streams to the browser: the sensor's clock is the lane's to open, and
+                // the glass keeps the page the user was on. Painting here would spend the executor
+                // and the panel's wire on a picture nobody at the board is looking at
+                // (`@/records/iot/camera.md`).
+                let readout = self.camera.capture(frame, width, height);
+                // The DMA writes into this very buffer, so a capture that timed out may still
+                // have touched rows: the page must refill the ground before it draws again.
+                if !self.owner.is_camera() {
+                    self.owner.taken();
+                }
+                if !path.overlays_remote() {
                     return false;
                 }
-                self.owner.taken();
+                readout
             }
-            self.camera.advance(frame, period_ms)
+            media::CameraPaint::RemoteOnly => {
+                // The browser camera is the only source: leave the sensor gated and put the
+                // buffer back if it was still owned.
+                if self.owner.is_camera() {
+                    self.camera.pause();
+                    self.owner.released();
+                }
+                self.camera.readout()
+            }
+            media::CameraPaint::Preview => {
+                if !self.owner.is_camera() {
+                    if !self.camera.resume(frame) {
+                        return false;
+                    }
+                    self.owner.taken();
+                }
+                self.camera.advance(frame, period_ms)
+            }
         };
         let Some(readout) = readout else {
             return false;
         };
-        self.camera.overlay_remote(frame, width, height);
+        if path.overlays_remote() && !self.camera.overlay_remote(frame, width, height) {
+            return false;
+        }
 
         let render_start = Instant::now();
         painter.paint_camera(

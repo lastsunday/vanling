@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DeviceStream, fetchScan, fetchState, hello, Unauthorized, Unavailable } from '../src/api';
+import { fetchCert, fetchScan, fetchState, hello, openSession, Unauthorized, Unavailable } from '../src/api';
 
 const respond = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), {
@@ -12,7 +12,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-describe('the device api', () => {
+describe('the local device api', () => {
   it('turns 401 into Unauthorized', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => respond({}, 401)));
 
@@ -44,74 +44,28 @@ describe('the device api', () => {
 
     await expect(hello()).rejects.toThrow();
   });
-});
 
-describe('the device state stream', () => {
-  class FakeSocket {
-    static readonly CONNECTING = 0;
-    static readonly OPEN = 1;
-    static readonly CLOSING = 2;
-    static readonly CLOSED = 3;
-    readonly sent: string[] = [];
-    readyState = FakeSocket.CONNECTING;
-    binaryType = '';
-    onopen: (() => void) | null = null;
-    onmessage: ((event: { data: string }) => void) | null = null;
-    onclose: ((event: { code: number }) => void) | null = null;
-    onerror: (() => void) | null = null;
-
-    constructor(readonly url: string) {}
-
-    send(data: string | Uint8Array) {
-      this.sent.push(typeof data === 'string' ? data : 'binary');
-    }
-
-    open() {
-      this.readyState = FakeSocket.OPEN;
-      this.onopen?.();
-    }
-
-    close() {
-      this.readyState = FakeSocket.CLOSED;
-    }
-  }
-
-  const sentTypes = (socket: FakeSocket) => socket.sent.map((line) => JSON.parse(line) as Record<string, unknown>);
-
-  it('remembers a subscription made before the socket opens and resends it after reconnect', () => {
-    vi.useFakeTimers();
-    const sockets: FakeSocket[] = [];
-    vi.stubGlobal(
-      'WebSocket',
-      class extends FakeSocket {
-        constructor(url: string) {
-          super(url);
-          sockets.push(this);
-        }
-      },
+  it('reads the certificate with an explicit key for another device', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      respond({ fingerprint: 'AA', names: ['vanling.local'] }),
     );
-    const stream = new DeviceStream('ABCD2345', () => {}, () => {}, () => {}, () => {});
-    stream.connect();
-    const first = sockets[0]!;
-    expect(stream.subscribe('roles,backed')).toBe(false);
-    first.open();
-    expect(sentTypes(first)).toEqual([
-      { t: 'hello', key: 'ABCD2345' },
-      { t: 'sub', fields: 'roles,backed' },
-    ]);
+    vi.stubGlobal('fetch', fetchMock);
 
-    first.onclose?.({ code: 1006 });
-    vi.advanceTimersByTime(400);
-    const second = sockets[1]!;
-    second.open();
-    expect(sentTypes(second)).toEqual([
-      { t: 'hello', key: 'ABCD2345' },
-      { t: 'sub', fields: 'roles,backed' },
-    ]);
+    const cert = await fetchCert('WXYZ2345');
 
-    expect(stream.subscribe(null)).toBe(true);
-    expect(sentTypes(second).at(-1)).toEqual({ t: 'sub' });
-    stream.close();
-    vi.useRealTimers();
+    expect(cert.fingerprint).toBe('AA');
+    const init = fetchMock.mock.calls[0]?.[1];
+    expect(new Headers(init?.headers).get('X-Device-Key')).toBe('WXYZ2345');
+  });
+
+  it('opens a local setup session without authentication', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      respond({ key: 'ABCD2345' }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    expect(await openSession()).toBe('ABCD2345');
+    const init = fetchMock.mock.calls[0]?.[1];
+    expect(new Headers(init?.headers).get('X-Device-Key')).toBeNull();
   });
 });

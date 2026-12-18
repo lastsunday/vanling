@@ -352,3 +352,51 @@ fn every_api_answer_head_fits_the_piece_buffer() {
         );
     }
 }
+
+#[test]
+fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
+    let mut state = WebState::default();
+    state.roles[0] = 2;
+    state.backed = 1 | 2 | 4 | 8 | 16;
+    let mut out = [0u8; 2_048];
+    let mut sink = Bounded::new(&mut out);
+    assert!(write_manifest(&mut sink, Some(&state)));
+    let len = sink.written();
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert!(
+        text.starts_with(r#"{"api":"/api/v1/manifest","version":1,"modules":["#),
+        "{text}"
+    );
+    for ty in [
+        "system", "network", "lights", "motion", "audio", "playback", "camera",
+    ] {
+        assert!(
+            text.contains(&format!(r#""type":"{ty}""#)),
+            "{ty} missing from {text}"
+        );
+    }
+    assert!(!text.contains(r#""type":"display""#), "{text}");
+    assert!(text.contains(r#""assets":["/ws/video"]"#), "{text}");
+    assert!(text.contains(r#""groups":["media"]"#), "{text}");
+
+    let mut bare = [0u8; 2_048];
+    let mut sink = Bounded::new(&mut bare);
+    assert!(write_manifest(&mut sink, None));
+    let len = sink.written();
+    let text = core::str::from_utf8(&bare[..len]).expect("ascii");
+    assert!(text.contains(r#""type":"system""#), "{text}");
+    if cfg!(feature = "localpage") {
+        assert!(text.contains(r#""type":"display""#), "{text}");
+        assert!(text.contains(r#""type":"lights""#), "{text}");
+    }
+    if cfg!(feature = "wifi") {
+        assert!(text.contains(r#""type":"network""#), "{text}");
+    }
+}
+
+#[test]
+fn the_manifest_refuses_a_buffer_that_cannot_hold_it() {
+    let mut tiny = [0u8; 24];
+    let mut sink = Bounded::new(&mut tiny);
+    assert!(!write_manifest(&mut sink, None));
+}

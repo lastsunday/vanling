@@ -17,6 +17,31 @@ use iot_core::drivers::playback::Sound;
 use iot_core::drivers::surface::MAX_LIGHTS;
 use iot_core::ui::ThemeId;
 
+/// Columns the footer waveform keeps from the capture or playback ring.
+pub const STATUS_WAVE_COLUMNS: usize = 32;
+
+/// What the always-on footer band draws, copied once per frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StatusSnapshot {
+    pub recording: bool,
+    pub camera: bool,
+    pub playing: bool,
+    pub muted: bool,
+    /// Oldest to newest scope heights; capture wins while both run, otherwise playback.
+    pub waveform: [u8; STATUS_WAVE_COLUMNS],
+}
+
+impl StatusSnapshot {
+    /// Only a live capture or a sounding output animates the band.
+    pub fn animating(&self) -> bool {
+        self.recording || self.playing
+    }
+
+    pub fn is_empty(&self) -> bool {
+        !self.recording && !self.camera && !self.playing && !self.muted
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct AudioSnapshot {
     pub phase: AudioPhase,
@@ -36,6 +61,8 @@ pub struct PlaybackSnapshot {
     pub plays: u16,
     pub dropped: u16,
     pub health: Health,
+    /// Oldest to newest output peaks for the footer wave.
+    pub peaks: [u8; iot_core::drivers::mixer::PLAYBACK_PEAK_COLUMNS],
 }
 
 impl DeviceState {
@@ -62,6 +89,33 @@ impl DeviceState {
             plays: self.playback.view.plays,
             dropped: self.playback.view.dropped,
             health: self.playback.health,
+            peaks: self.playback.view.peaks,
+        }
+    }
+
+    pub(crate) fn status_snapshot(&self) -> StatusSnapshot {
+        let recording = self.audio.phase == AudioPhase::Recording;
+        let playing = self.playback.phase == PlaybackPhase::Playing;
+        let waveform = if recording {
+            self.audio
+                .view
+                .live
+                .envelope
+                .recent_scope::<STATUS_WAVE_COLUMNS>()
+        } else if playing {
+            let mut wave = [0u8; STATUS_WAVE_COLUMNS];
+            let len = self.playback.view.peaks.len().min(STATUS_WAVE_COLUMNS);
+            wave[..len].copy_from_slice(&self.playback.view.peaks[..len]);
+            wave
+        } else {
+            [0; STATUS_WAVE_COLUMNS]
+        };
+        StatusSnapshot {
+            recording,
+            camera: self.camera_active,
+            playing,
+            muted: self.playback.muted,
+            waveform,
         }
     }
 }
@@ -146,11 +200,14 @@ pub struct FrameSnapshot {
     pub motion_caps: MotionCapabilities,
     pub audio: AudioSnapshot,
     pub playback: PlaybackSnapshot,
+    pub status: StatusSnapshot,
     pub clipboard: Clipboard,
 }
 
 impl FrameSnapshot {
     pub fn animating(&self) -> bool {
-        self.pages.animating(self.page) || (self.page == PageId::Http && self.http.is_running())
+        self.pages.animating(self.page)
+            || self.status.animating()
+            || (self.page == PageId::Http && self.http.is_running())
     }
 }

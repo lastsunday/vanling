@@ -194,7 +194,7 @@ IOT_BOOT_PAGE=network bash ../../scripts/iot-xtensa.sh build --release \
 
 固件里带一份静态 SPA（源码在 `apps/iot-ui/`，`dist/` 在构建时编进镜像）。访问分两种：
 
-- **局域网**：设备连上网络后，服务随关联存活。串口日志 `[WIFI] Connected, address a.b.c.d` 给出地址（面板的 Network 页也显示），浏览器打开 `http://a.b.c.d/`。除 `GET /api/v1/hello` 外，所有 `/api/v1/*` 都要 `X-Device-Key`；SPA 会提示输入 key。
+- **局域网**：设备连上网络后，服务随关联存活。串口日志 `[WIFI] Connected, address a.b.c.d` 给出地址（面板的 Network 页也显示），浏览器打开 `http://a.b.c.d/`。除 `GET /api/v1/hello` 外，所有 `/api/v1/*` 都要 `X-Device-Key`；SPA 会提示输入 key。控制台是多设备的：设备清单（地址 + key）存浏览器本地，可手动加入任意设备；远程设备的状态、动作、媒体与 `describe`/`manifest` 全走 `/ws`（按视图 `sub` 字段名列表，首帧全量、之后 `diff`），本地 Setup/KeyGate/Scan/Cert 仍用同源 REST。设备在 `describe` 里给出身份与由 `roles`/`backed` 和板卡 feature 生成的 manifest，页面按 manifest 导航，未知模块或版本不匹配降级为通用面板。
 - **配网热点**：S3 的产品档默认在面板里配网（`SetupHost::Panel`），要在 Network 页切到 AP 才会开热点；C6 默认就是 AP。热点地址是 `http://192.168.4.1/`，页面直接进配网向导，`POST /api/v1/session` 会免 key 给出当前那把，配网页再把它存进设备。
 
 key 在配网页首次打开时就写进设备的 `creds`（也可以改成自己输的 8 位，A–Z / 2–7），重启沿用；没配过网时才每次启动随机、只存 RAM。串口开机日志始终有一行：
@@ -211,7 +211,7 @@ key 在配网页首次打开时就写进设备的 `creds`（也可以改成自�
 
 改页面时另开 `moon run iot-ui:dev`（Vite，`localhost:4201`，`/api` 代理到 `web-sim`）。`apps/iot-ui/dist` 是构建产物，由根 `.gitignore` 排除；固件构建前 `iot-ui:build` 会自动生成它。
 
-页面自己的测试：`moon run iot-ui:test`（vitest + jsdom，两条入口的启动）与 `moon run iot-ui-e2e:e2e`（Playwright，首次下载 Chromium，在 `vite preview` 上跑同一组启动）。
+页面自己的测试：`moon run iot-ui:test`（vitest + jsdom，两条入口的启动、多设备/WS 会话/manifest/图表数据与姿态/环形缓冲）与 `moon run iot-ui-e2e:e2e`（Playwright，首次下载 Chromium，在 `vite preview` 上跑同一组启动）。
 
 无屏且没有保存过网络的板子（例如 C6）不会自己开配网热点，链路直接停在离线等待，所以页面打不开；给它编译期凭据（`IOT_WIFI_SSID` / `IOT_WIFI_PSK`），或先在带屏设备上配好网络。
 

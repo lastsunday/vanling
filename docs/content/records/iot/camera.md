@@ -203,7 +203,7 @@ DMA 链在 `rearm`/`resume` 失败也走同一条路：留回 `parked`、记下�
 - 三次独立会话 18–19 帧 / 16.2–16.7 s = 1.11–1.14 fps，音频 9.2–9.4 kB/s；期间每次 7 个 HTTP 探测全 200（1.9–7.4 s），没有 `no descriptor completed`，也没有视频帧被发送门限丢掉。
 - 空闲（Menu 页）ping 0% 丢包、avg 15.7–17.9 ms；停在 Camera 页预览时 avg 273 ms（预览必须开钟）；切回 Menu 后回到 17.9 ms。
 - 停钟恢复失败的兜底：`restart` 写窗口失败就清 `ready` 并记原因，下一次轮询走完整 `bring_up`，不再每 500 ms 开满 1 s 钟把链路打死。
-- 流式期间本地面板不画面面：`WANT_VIDEO && !WANT_REMOTE` 时 `paint_camera` 只 `capture()` 编码、不 `present`，用户在板子前的眼睛看到的是自己那一页；采集与编码照常。浏览器画面叠加（`WANT_REMOTE`，浏览器自己的摄像头）才逐帧画。
+- 流式期间本地面板不画面面：`WANT_VIDEO && !WANT_REMOTE` 时 `paint_camera` 只 `capture()` 编码、不 `present`（`CameraPaint::Stream { remote: false }` 直接返回 false），用户在板子前的眼睛看到的是自己那一页；采集与编码照常。`WANT_VIDEO | WANT_REMOTE` 同时开时仍按时间节拍采集并叠浏览器画面；仅 `WANT_REMOTE`（`RemoteOnly`）不碰传感器，只按浏览器帧 generation 每帧画一次并 park，见下节。
 
 `[实测]` 取帧的时间账必须用真实时钟：协调器的帧时钟在迟到的一趟里会跳过 `STEP_MS` 直接补到墙钟，`capture` 开始 31 ms 后就被算成 1500 ms，触发一次假的 `no descriptor completed` 并丢掉那一帧。`CameraFeed` 因此自己持有 `Instant` 起点，`camera_due`、捕获预算与 DMA stall 判定都读它，不读帧时钟。
 
@@ -259,6 +259,14 @@ index out of bounds: the len is 5 but the index is 116
 `[测试]` `the_lane_pulls_frames_on_a_page_that_is_not_the_camera`（Input 页 + `WANT_VIDEO` 仍出帧）、`a_lane_that_ends_puts_the_users_page_back`（`want(0)` 后重画用户页）。
 
 `[实测，S3 2026-12-15]` `iot-tool media video` 在 Menu 页得 4 帧、1.8–2.2 fps、`160×120`、色度离群 0%；`media page` 先切 Menu 再开流，2 帧、state 报 `page menu`。C6 无摄像头，命令以非零退出。
+
+## 仅浏览器摄像头时不再逐拍重绘
+
+旧实现在只开浏览器摄像头时 `media::wanted()` 只有 `WANT_REMOTE`、没有 `WANT_VIDEO`，`Screen::paint_camera` 走预览分支 `camera.advance`；`Gc2145Capture::advance` 对缓存的 `latest` 每拍都返回 `Fresh`，于是 20 ms tick 连续整屏 `overlay_remote` + 整屏绘制 + DMA 刷新，执行器与网络被饿死，表现为打开浏览器摄像头后画面能显示但设备卡死。
+
+修复按策略落地：`iot-core::drivers::media::CameraPaint` 按 `wanted` 分 `Preview` / `Stream { remote }` / `RemoteOnly`，`touches_sensor()` 与 `overlays_remote()` 把分支写成常量供测试；`bsp-esp` 的 `CameraFeed::readout()` 只读传感器缓存、不 `resume`/`advance`，`RemoteOnly` 若发现缓冲仍归传感器先 `pause()` 并 `owner.released()`，`overlay_remote()` 返回 `blit_remote` 成功与否、暂未到达新图时放弃本帧不画；`ScreenRenderer::step` 在只有 `WANT_REMOTE` 时只于刚进入或浏览器帧 `generation` 变化时 `paint_camera` 一次并返回 `Drive::Idle`（帧间 park），`WANT_VIDEO` 仍按原时间节拍；`ws::serve()` 在 `media::release` 后补 `watch.wake_render()`，释放该 lane 时把用户页画回。`[测试]` `the_remote_only_lane_leaves_the_sensor_untouched`、`the_remote_only_lane_paints_once_per_picture_and_parks_between_them`、`releasing_the_remote_only_lane_puts_the_users_page_back`；`cargo test -p iot-core drivers::media` 14 项与 `cargo test -p iot-app --lib --no-default-features --features host,localpage render::screen` 53 项通过。
+
+`[实测，S3 2026-12-18]` Playwright 只开浏览器摄像头持续上行 `13.54 s / 13` 帧（`fps=1`）期间，独立 Node HTTPS 探针每 500 ms 取 `/api/v1/state` 得 30/30 个 200（中位 310 ms、最大 1,915 ms；探针全程 62 次里 6 次超时均在页面打开/首屏握手、该窗口之前），预览 `320×240 readyState=4`；两路同开后释放并重开设备摄像头，1.2 s 内画布收到新帧；串口无 panic/栈溢出。设备摄像头本身在 `/ws/video` 的二进制回调恢复后持续出帧（画布 `320×240`、`68,799/76,800` 合法像素、1.2 s 前后亮度总和变化）。
 
 ## 色度错的是字节序，灰的是场景
 

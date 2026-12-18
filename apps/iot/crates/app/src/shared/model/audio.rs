@@ -133,6 +133,40 @@ mod tests {
     }
 
     #[test]
+    fn the_status_snapshot_follows_capture_playback_and_camera() {
+        let mut manager = on_audio_page();
+        assert!(manager.state_ref().status_snapshot().is_empty());
+
+        tap_in_place(&mut manager);
+        manager.apply_capture(loud(8_000));
+        let status = manager.state_ref().status_snapshot();
+        assert!(status.recording && status.animating());
+        assert_eq!(
+            status.waveform,
+            manager
+                .state_ref()
+                .audio
+                .view
+                .live
+                .envelope
+                .recent_scope::<32>()
+        );
+
+        tap_in_place(&mut manager);
+        let stopped = manager.state_ref().status_snapshot();
+        assert!(!stopped.recording && !stopped.animating());
+        assert_eq!(stopped.waveform, [0; 32]);
+
+        manager.observe_playback_peaks([7; 32]);
+        manager.state_mut().playback.phase = PlaybackPhase::Playing;
+        manager.state_mut().playback.muted = true;
+        manager.observe_camera(true);
+        let playing = manager.state_ref().status_snapshot();
+        assert!(playing.playing && playing.muted && playing.camera && playing.animating());
+        assert_eq!(playing.waveform, [7; 32]);
+    }
+
+    #[test]
     fn a_capture_that_lost_its_codec_reports_it_and_clears_it_when_it_returns() {
         let mut manager = on_audio_page();
         let mut lost = loud(1_000);

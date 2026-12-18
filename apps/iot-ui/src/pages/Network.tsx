@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { Alert, Badge, Button, Card, Group, Modal, Stack, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
-import { PHASES, type Action, type DeviceState } from '../schemas';
+import type { ActionSender } from '../action';
+import { PHASES, type DeviceState } from '../schemas';
 
 export function Network({
   state,
   send,
 }: {
   state: DeviceState;
-  send: (action: Action) => Promise<void>;
+  send: ActionSender;
 }) {
   const { t } = useTranslation();
   const [confirm, setConfirm] = useState<'forget' | 'leave' | null>(null);
@@ -27,7 +28,7 @@ export function Network({
 
   return (
     <Stack gap="md">
-      <Card withBorder padding="md" radius="md">
+      <Card withBorder padding="md" radius="md" className="panel">
         <Group justify="space-between" mb="xs">
           <Text size="xs" c="dimmed" tt="uppercase">
             {t('link.title')}

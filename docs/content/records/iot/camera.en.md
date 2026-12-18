@@ -3,8 +3,8 @@ title = "Camera Implementation Record"
 weight = 30
 sort_by = "weight"
 [extra]
-source_file_hash = "9ac0ee0e4392125792f1cc39bbbfe432e239cded"
-translated_at = "2026-12-15T06:17:14Z"
+source_file_hash = "098dd610746ab001897a29cd33725ea1375d4545"
+translated_at = "2026-12-18T12:34:40Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -206,7 +206,7 @@ What the fix does:
 - Three independent sessions gave 18–19 frames / 16.2–16.7 s = 1.11–1.14 fps and 9.2–9.4 kB/s of audio; every 7-probe HTTP batch in those windows answered 200 (1.9–7.4 s), with no `no descriptor completed` and no video frame dropped by the send gate.
 - Idle (Menu page) ping was 0% loss, avg 15.7–17.9 ms; sitting on the Camera page preview measured avg 273 ms (the preview needs the clock); back on Menu it returned to 17.9 ms.
 - Fallback when the part will not leave the gated state: a failed window rewrite clears `ready` and keeps the reason, so the next poll runs the full `bring_up` instead of opening a full second of clock every 500 ms and killing the link.
-- While streaming, the local panel does not show the feed at all: with `WANT_VIDEO && !WANT_REMOTE`, `paint_camera` only `capture()`s and encodes without `present`, so the person at the board keeps seeing their own page while capture and encoding carry on. Only a browser overlay (`WANT_REMOTE`, the browser's own camera) paints every frame.
+- While streaming, the local panel does not show the feed at all: with `WANT_VIDEO && !WANT_REMOTE`, `paint_camera` only `capture()`s and encodes without `present` (`CameraPaint::Stream { remote: false }` returns false outright), so the person at the board keeps seeing their own page while capture and encoding carry on. With both `WANT_VIDEO | WANT_REMOTE`, the sensor still captures on the time-driven beat and the browser picture is overlaid; only `WANT_REMOTE` (`RemoteOnly`) leaves the sensor untouched, paints once per browser-frame generation and parks, as below.
 
 `[measured]` The capture's time budget must come from a real clock: on a late pass the coordinator's frame clock skips its steps to catch up with the wall clock, so 31 ms after `capture` opened it read 1500 ms, fired a false `no descriptor completed` and threw that frame away. `CameraFeed` therefore owns an `Instant` origin, and `camera_due`, the capture budget and the DMA stall check all read it rather than the frame clock.
 
@@ -262,6 +262,14 @@ The verdict now comes from the media lane, not the page: `ScreenRenderer` treats
 `[test]` `the_lane_pulls_frames_on_a_page_that_is_not_the_camera` (Input page plus `WANT_VIDEO` still produces a frame), `a_lane_that_ends_puts_the_users_page_back` (`want(0)` repaints the user's page).
 
 `[measured, S3 2026-12-15]` `iot-tool media video` on the Menu page: 4 frames, 1.8–2.2 fps, `160×120`, 0% chroma outliers; `media page` switched to Menu first and then streamed: 2 frames, state reporting `page menu`. C6 has no camera, so the command exits non-zero.
+
+## Browser-only camera no longer repaints every tick
+
+When only the browser camera was open, `media::wanted()` had `WANT_REMOTE` without `WANT_VIDEO`, so `Screen::paint_camera` fell into the preview branch `camera.advance`; `Gc2145Capture::advance` returned `Fresh` from the cached `latest` on every tick. The 20 ms tick then ran `overlay_remote` plus a full-screen paint and DMA flush continuously, starved the executor and network, and showed up as the picture appearing while the device froze.
+
+The fix is a policy: `iot-core::drivers::media::CameraPaint` splits `wanted` into `Preview` / `Stream { remote }` / `RemoteOnly`, with `touches_sensor()` and `overlays_remote()` as constants the tests pin; `CameraFeed::readout()` in `bsp-esp` only reads the sensor's stored snapshot without `resume`/`advance`, `RemoteOnly` pauses and calls `owner.released()` first if the buffer is still the sensor's, and `overlay_remote()` returns whether `blit_remote` succeeded so a racing or missing picture skips the frame instead of painting stale pixels. `ScreenRenderer::step` with only `WANT_REMOTE` calls `paint_camera` once when the lane is entered or the browser frame `generation` changes and returns `Drive::Idle` (parked between frames), while `WANT_VIDEO` keeps its time-driven beat; `ws::serve()` calls `watch.wake_render()` after `media::release` so releasing the lane puts the user's page back. `[test]` `the_remote_only_lane_leaves_the_sensor_untouched`, `the_remote_only_lane_paints_once_per_picture_and_parks_between_them`, `releasing_the_remote_only_lane_puts_the_users_page_back`; `cargo test -p iot-core drivers::media` (14 cases) and `cargo test -p iot-app --lib --no-default-features --features host,localpage render::screen` (53 cases) pass.
+
+`[measured, S3 2026-12-18]` With Playwright feeding only the browser camera for `13` frames over `13.54 s` (`fps=1`), an independent Node HTTPS probe polling `/api/v1/state` every 500 ms got `30/30` 200s (median 310 ms, max 1,915 ms; the probe's 6 timeouts in 62 total samples all fell during page open/first-load handshakes before that window) and the preview was `320×240 readyState=4`; after both lanes ran together and were released, reopening the device camera delivered fresh canvas frames within 1.2 s; the serial log had no panic or stack overflow. The device camera itself kept producing frames once the `/ws/video` binary callbacks were restored (`320×240` canvas, `68,799/76,800` lit pixels, brightness sum changed over 1.2 s).
 
 ## The chroma bug was byte order; the grey picture is the room
 

@@ -134,6 +134,7 @@ pub(super) fn frame_snapshot(
         motion_caps: state.backed.motion_caps(),
         audio: state.audio_snapshot(),
         playback: state.playback_snapshot(),
+        status: state.status_snapshot(),
         clipboard: state.clipboard,
     }
 }

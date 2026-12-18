@@ -152,6 +152,14 @@ pub struct Theme {
     pub accent_pressed: Color,
     pub on_accent: Color,
     pub danger: Color,
+    pub success: Color,
+    pub warning: Color,
+    pub info: Color,
+    pub recording: Color,
+    pub playing: Color,
+    pub outline: Color,
+    pub on_surface: Color,
+    pub series: [Color; 4],
     pub selection: Color,
     pub overlay: Color,
     pub surface: Color,
@@ -166,6 +174,12 @@ impl Theme {
 ```
 
 `ThemeId { Dark, Light }` 放在 `iot-core::ui::Screen`，由 `DeviceState.theme` 经 `FrameSnapshot.theme` 投影到绘制层；组件与页面版式（`Caption` / `Section`）默认 `Theme::of(ui.screen().theme)`，自绘页面用 `page::theme(snapshot)`。`.theme(&Theme)` 仍可给单个组件覆盖。切换只换常量调色板，不生成颜色：浅色页由 `ScreenRenderer::present` 用 `ground` 铺纸，屏幕背光只取 `Backlight` 的设置（0 即全黑），`Network` / `Camera` 仍用各自的黑底，`Lighting` 与玻璃呼吸期间强制深色。主题和语言一样是运行时状态，不落盘；构建期可用 `IOT_THEME=light` 改开机值。
+
+语义角色收敛到 `Theme`：`info` 给遥测与链路标记，`recording` / `playing` 区分录制、播放这类“活着”的状态，`outline` 是分隔线与边框（非文本标记），`on_surface` 是 `surface` 上的文字，`series[4]` 是图表与热力图的数据序列色。色相选择器与热力图保留直接 RGB 的数据色，只把前景、刻度与底纸走主题角色。`every_theme_holds_text_and_marks_above_wcag_after_rgb565` 先把每个角色量化成 RGB565（面板实际写出的格式）再测对比度：正文/语义文字在所有纸面上 ≥ 4.5:1，`outline`、图标、`series` 等标记 ≥ 3:1；`on_accent` 在 `accent` 与 `accent_pressed` 上都 ≥ 4.5:1。
+
+### 页脚状态带
+
+底部 12 行是常驻状态带，不是页面内容：`Panel` 在页面声明之后直接调 `surface/status.rs`，用 `plot_pixel`/`draw_text` 落墨（`fill_rect` 会被 `CONTENT_BOTTOM` 截断），每帧只读 `Copy` 的 `StatusSnapshot`（录音、相机、播放、静音、32 列波形），零分配。右侧从右往左按优先级排 debug `FPS`、`REC`、`CAM`、`MUTE`、`PLAY` 与波形，左边放不下就按优先级截断，不挤压左边原有内容；图标是 1bpp 单色位图，颜色取 `recording` / `info` / `warning` / `playing`。录音时波形来自 `AudioEnvelope::recent_scope::<32>()`，播放时来自混音器在 `fill` 每块 `MIX_FRAME` 写入的 32 列峰值环（最旧到最新）。只有录音或播放让状态带动画，相机或静音只是静态标记。`footer_damage()` 把整条 320×12 带算进 damage，`footer_changed()` 比较前后 `StatusSnapshot`，painter/repaint 因此无论当前页有没有自己的重绘判据，都会在状态带变化或 debug 开关翻转时重画这一条。
 
 同一颜色重复 intern 是幂等的；`MAX_COLORS = 16` 是整页共享的上限。新增组件先问“能不能用现有 token”，不能才加色。
 

@@ -2,8 +2,8 @@
 title = "UI Widgets"
 weight = 80
 [extra]
-source_file_hash = "ca9a2fd3d8e3507f61d71394685a6b6384aac2b7"
-translated_at = "2026-12-17T14:04:10Z"
+source_file_hash = "57e8df94ae28fc09781def1f2c081732bd214d76"
+translated_at = "2026-12-18T03:22:01Z"
 +++
 
 # UI Widgets
@@ -155,6 +155,14 @@ pub struct Theme {
     pub accent_pressed: Color,
     pub on_accent: Color,
     pub danger: Color,
+    pub success: Color,
+    pub warning: Color,
+    pub info: Color,
+    pub recording: Color,
+    pub playing: Color,
+    pub outline: Color,
+    pub on_surface: Color,
+    pub series: [Color; 4],
     pub selection: Color,
     pub overlay: Color,
     pub surface: Color,
@@ -169,6 +177,12 @@ impl Theme {
 ```
 
 `ThemeId { Dark, Light }` lives in `iot-core::ui::Screen` and travels from `DeviceState.theme` through `FrameSnapshot.theme` to the paint layer; widgets and page furniture (`Caption` / `Section`) default to `Theme::of(ui.screen().theme)`, while a self-painting page uses `page::theme(snapshot)`. `.theme(&Theme)` still overrides a single widget. A switch swaps constant palettes and generates no colours: `ScreenRenderer::present` papers a light page with `ground` and takes the panel backlight only from `Backlight` (0 is dark), `Network` / `Camera` keep their own black ground, and `Lighting` plus an active glass breath force dark. Theme, like language, is runtime state and is not persisted; a build can set the boot value with `IOT_THEME=light`.
+
+The semantic roles converge on `Theme`: `info` for telemetry and link marks, `recording` / `playing` for live capture versus playback, `outline` for rules and borders (non-text marks), `on_surface` for text on `surface`, and `series[4]` for chart and heat-map data series. The colour picker and heat map keep their direct RGB data colours and only take foreground, scale and paper from the theme roles. `every_theme_holds_text_and_marks_above_wcag_after_rgb565` first quantises every role to RGB565 (what the panel actually writes) and then measures contrast: body and semantic text ≥ 4.5:1 on every paper, and marks such as `outline`, icons and `series` ≥ 3:1; `on_accent` is ≥ 4.5:1 on both `accent` and `accent_pressed`.
+
+### The footer status band
+
+The bottom 12 rows are an always-on status band, not page content: after the page declaration `Panel` calls `surface/status.rs` directly, painting with `plot_pixel`/`draw_text` (`fill_rect` would be clipped at `CONTENT_BOTTOM`), and each frame reads only the `Copy`, allocation-free `StatusSnapshot` (recording, camera, playing, muted, a 32-column waveform). From right to left it orders debug `FPS`, `REC`, `CAM`, `MUTE`, `PLAY` and the waveform by priority; when the left side runs out it truncates by priority rather than squeezing what is already there. Icons are 1bpp monochrome bitmaps coloured from `recording` / `info` / `warning` / `playing`. While recording the waveform comes from `AudioEnvelope::recent_scope::<32>()`, while playing from the 32-column peak ring the mixer writes in `fill` for each `MIX_FRAME` block (oldest to newest). Only recording or playback animates the band; camera or mute are static marks. `footer_damage()` counts the whole 320×12 band as damage and `footer_changed()` compares the `StatusSnapshot` before and after, so the painter and repaint predicate redraw this strip whenever the band changes or the debug switch flips, whether or not the current page has a repaint predicate of its own.
 
 Interning the same colour twice is idempotent; `MAX_COLORS = 16` is shared by the whole page. A new widget first asks whether an existing token fits; only then does it add a colour.
 

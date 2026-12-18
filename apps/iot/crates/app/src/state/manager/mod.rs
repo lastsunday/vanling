@@ -126,6 +126,17 @@ impl DeviceManager {
         self.state.playback
     }
 
+    pub fn observe_playback_peaks(
+        &mut self,
+        peaks: [u8; iot_core::drivers::mixer::PLAYBACK_PEAK_COLUMNS],
+    ) {
+        self.state.playback.observe_peaks(peaks);
+    }
+
+    pub fn observe_camera(&mut self, active: bool) {
+        self.state.camera_active = active;
+    }
+
     pub fn notice_active(&self) -> bool {
         self.state.notice.is_some()
     }

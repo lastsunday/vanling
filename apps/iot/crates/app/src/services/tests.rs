@@ -110,7 +110,7 @@ fn diff_snapshot(before: &FrameSnapshot, after: &FrameSnapshot) -> Vec<u8> {
         );
         let view = descriptor(after.page).view();
         let mut print = FramePrint::new();
-        panel.view_measured(before, view, &mut print, Source::Full);
+        panel.view_measured(before, view, &mut print, Source::Full, false);
         let mut next = FramePrint::new();
         panel.view_measured(
             after,
@@ -120,6 +120,7 @@ fn diff_snapshot(before: &FrameSnapshot, after: &FrameSnapshot) -> Vec<u8> {
                 prev: Some(&print),
                 moved: true,
             },
+            before.status != after.status,
         );
     }
     frame
@@ -137,8 +138,8 @@ fn fingerprint(frame: &[u8]) -> u32 {
 
 /// One line per page and debug state. Regenerate with `PAGE_GOLDEN_UPDATE=1`.
 const GOLDEN: [(&str, bool, u32); 46] = [
-    ("menu", false, 0x9a428a23),
-    ("menu", true, 0xb69d83d3),
+    ("menu", false, 0x5c76062b),
+    ("menu", true, 0xfbc267db),
     ("input", false, 0xc18e7dc5),
     ("input", true, 0x94de64e7),
     ("attitude", false, 0xc615c1af),
@@ -151,38 +152,38 @@ const GOLDEN: [(&str, bool, u32); 46] = [
     ("camera", true, 0x55341aab),
     ("network", false, 0x216eb4b9),
     ("network", true, 0x2b62f669),
-    ("http", false, 0x58159c18),
-    ("http", true, 0x28629dc8),
+    ("http", false, 0xe69e7bbe),
+    ("http", true, 0x736a656e),
     ("server", false, 0x583c9509),
     ("server", true, 0x3460c6b9),
     ("splash", false, 0xaa0aa601),
     ("splash", true, 0x3f0b3db1),
     ("env", false, 0x1f8598cd),
     ("env", true, 0xa877747d),
-    ("text", false, 0x7848dd63),
-    ("text", true, 0x0e302513),
-    ("widgets", false, 0x5eef3f64),
-    ("widgets", true, 0x1b91d114),
-    ("advanced", false, 0x6867be9e),
-    ("advanced", true, 0xfd77ca4e),
-    ("feedback", false, 0xa13d4c28),
-    ("feedback", true, 0x154895d8),
-    ("extended", false, 0x50494d9d),
-    ("extended", true, 0x6fb1854d),
-    ("chart", false, 0xb08ae5e7),
-    ("chart", true, 0xd7cddf97),
-    ("data", false, 0xa82ef058),
-    ("data", true, 0xd019c608),
-    ("planner", false, 0x0b089198),
-    ("planner", true, 0x95ef9548),
-    ("records", false, 0x2b7daa09),
-    ("records", true, 0x07a1dbb9),
-    ("list", false, 0x2330cfe0),
-    ("list", true, 0xb6a03d90),
-    ("scroll", false, 0x4817029a),
-    ("scroll", true, 0xa086bc4a),
-    ("lighting", false, 0x2370d879),
-    ("lighting", true, 0xec617c29),
+    ("text", false, 0x515b94c3),
+    ("text", true, 0x4fd25073),
+    ("widgets", false, 0x15566af6),
+    ("widgets", true, 0x4c1518a6),
+    ("advanced", false, 0x782b6a0a),
+    ("advanced", true, 0x887615ba),
+    ("feedback", false, 0x02734926),
+    ("feedback", true, 0x7be98ad6),
+    ("extended", false, 0x3957b841),
+    ("extended", true, 0x625629f1),
+    ("chart", false, 0xb469bb03),
+    ("chart", true, 0x9ca5dcb3),
+    ("data", false, 0xfdac26ca),
+    ("data", true, 0x7d2d947a),
+    ("planner", false, 0xe27a2a3e),
+    ("planner", true, 0xd0a5dbee),
+    ("records", false, 0x933f26e5),
+    ("records", true, 0x19433895),
+    ("list", false, 0x739b99c2),
+    ("list", true, 0x7595cf72),
+    ("scroll", false, 0xfcd7f764),
+    ("scroll", true, 0xb97a8914),
+    ("lighting", false, 0xaa0fdc21),
+    ("lighting", true, 0xa4cc99d1),
 ];
 
 #[test]
@@ -267,6 +268,31 @@ fn a_diff_repaint_leaves_the_frame_a_full_paint_would() {
             "a picked table row paints the same pixels in a patch as on a fresh frame"
         );
     }
+}
+
+#[test]
+fn a_status_band_change_repaints_the_same_pixels_as_a_full_frame() {
+    let before = page_snapshot(PageId::Menu);
+    let mut after = before;
+    after.status.recording = true;
+    after.status.camera = true;
+    after.status.playing = true;
+    after.status.muted = true;
+    after.status.waveform = [200; 32];
+    assert_eq!(
+        diff_snapshot(&before, &after),
+        render_snapshot(&after, false),
+        "the footer band is cleared and redrawn as part of the diff"
+    );
+    let cleared = FrameSnapshot {
+        status: Default::default(),
+        ..after
+    };
+    assert_eq!(
+        diff_snapshot(&after, &cleared),
+        render_snapshot(&cleared, false),
+        "clearing the band leaves no trace of the old marks"
+    );
 }
 
 #[test]

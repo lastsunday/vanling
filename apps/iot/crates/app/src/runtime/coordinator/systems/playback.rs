@@ -3,6 +3,7 @@
 
 use embassy_sync::channel::TrySendError;
 
+use crate::runtime::feature::playback::{self, Shared};
 use crate::runtime::workers::{Playback, PlaybackQueue};
 use crate::state::{DeviceManager, PlaybackCommand, PlaybackState};
 
@@ -10,13 +11,19 @@ use crate::runtime::system::System;
 
 pub(crate) struct PlaybackSystem {
     playback: &'static Playback,
+    speaker: Option<&'static Shared>,
     previous: PlaybackState,
 }
 
 impl PlaybackSystem {
-    pub(crate) fn new(state: PlaybackState, playback: &'static Playback) -> Self {
+    pub(crate) fn new(
+        state: PlaybackState,
+        playback: &'static Playback,
+        speaker: Option<&'static Shared>,
+    ) -> Self {
         Self {
             playback,
+            speaker,
             previous: state,
         }
     }
@@ -38,6 +45,10 @@ impl PlaybackSystem {
 
 impl System for PlaybackSystem {
     fn tick(&mut self, manager: &mut DeviceManager, _now_ms: u32) {
+        if let Some(speaker) = self.speaker {
+            let peaks = playback::peaks(speaker);
+            manager.observe_playback_peaks(peaks);
+        }
         self.dispatch(manager.playback_state());
     }
 

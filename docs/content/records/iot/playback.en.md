@@ -3,8 +3,8 @@ title = "Playback Implementation Record"
 weight = 10
 sort_by = "weight"
 [extra]
-source_file_hash = "739b95fbc3eb867dd0cb1d1de330a0490567a9fc"
-translated_at = "2026-12-17T10:50:03Z"
+source_file_hash = "578184c78bfc7dbe28a04fe01866cdbe1a77f9b5"
+translated_at = "2026-12-18T03:22:01Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -202,7 +202,7 @@ The fix:
 
 The fix forwards `BoardSpeaker::set_volume` to `Codec` explicitly; `Silent` keeps returning `Ok` (a board with no codec should not report an error). `[test]` `the_board_output_passes_a_volume_to_its_codec` asserts the percentage really reaches the codec, `a_volume_percentage_slides_inside_the_usable_range` asserts it becomes a `REG_DAC_VOLUME(0x32)` value between 0x5B and 0xB3, and `a_board_with_no_codec_accepts_a_volume_without_one` pins the no-codec path.
 
-`[tested, 2026-12-17]` Entering the Media page used to reset the volume to 60%: the page effect sent `{audio, volume:60}` as soon as it mounted, and the device's `media` handler applied `set_volume` unconditionally; tab switches also re-sent commands because React Activity re-ran effects. Now `playback::Output` remembers the accepted level and publishes it in `WebState.volume`; the page slider follows device state and sends `{volume}` only on commit. `control_media` handles only fields that are present, so a `volume`-only message leaves the microphone alone; `Tabs` uses `keepMountedMode="display-none"` so switching tabs does not unmount Media's effects or session. Tests: `a_volume_change_is_remembered_for_the_page`, `a_volume_only_media_message_does_not_touch_the_microphone`, and `does not send media commands merely by booting or switching tabs` in `boot.spec.tsx`.
+`[tested, 2026-12-17]` Entering the Media page used to reset the volume to 60%: the page effect sent `{audio, volume:60}` as soon as it mounted, and the device's `media` handler applied `set_volume` unconditionally; tab switches also re-sent commands because React Activity re-ran effects. Now `playback::Output` remembers the accepted level and publishes it in `WebState.volume`; the page slider follows device state and sends `{volume}` only on commit. `control_media` handles only fields that are present, so a `volume`-only message leaves the microphone alone; after the multi-device console rewrite views sit on a per-device `DeviceSession`, so mounting or switching views does not resend media commands. Tests: `a_volume_change_is_remembered_for_the_page`, `a_volume_only_media_message_does_not_touch_the_microphone`, and `does not send media commands merely by booting or switching modules` in `boot.spec.tsx`.
 
 ## An underrun holds the last sample, then fades out
 

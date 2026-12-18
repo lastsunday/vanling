@@ -8,7 +8,7 @@ use iot_core::demand::{Claim, EffectiveDemand, Priority};
 use iot_core::drivers::camera::{
     CameraCounters, CameraSnapshot, CameraTarget, FrameAdvance, FrameSource, WindowGeometry,
 };
-use iot_core::drivers::media::WANT_VIDEO;
+use iot_core::drivers::media::{WANT_REMOTE, WANT_VIDEO};
 use iot_core::drivers::surface::{RgbLight, ScreenContext, ScreenTarget};
 use iot_core::light::Rgb;
 use iot_core::ui::ThemeId;
@@ -551,6 +551,55 @@ fn the_lane_pulls_frames_on_a_page_that_is_not_the_camera() {
         screen.borrow().camera_paints,
         1,
         "the media lane, not the product's page, decides whether a frame is produced"
+    );
+}
+
+#[test]
+fn the_remote_only_lane_paints_once_per_picture_and_parks_between_them() {
+    let (mut r, screen) = renderer();
+    r.on_appearance(Appearance::Frame(&frame_asked(Mode::Continuous)), 0);
+    r.set_wanted(WANT_REMOTE);
+    r.set_remote_generation(0);
+    assert_eq!(r.step(1), Drive::Idle);
+    assert_eq!(
+        screen.borrow().camera_paints,
+        1,
+        "entering the lane owes one picture"
+    );
+    assert_eq!(r.step(2), Drive::Idle);
+    assert_eq!(
+        screen.borrow().camera_paints,
+        1,
+        "no new picture between frames, no repaint"
+    );
+    r.set_remote_generation(1);
+    assert_eq!(r.step(3), Drive::Idle);
+    assert_eq!(
+        screen.borrow().camera_paints,
+        2,
+        "a new browser picture paints once"
+    );
+    assert_eq!(r.step(4), Drive::Idle);
+    assert_eq!(screen.borrow().camera_paints, 2);
+}
+
+#[test]
+fn releasing_the_remote_only_lane_puts_the_users_page_back() {
+    let (mut r, screen) = renderer();
+    r.on_appearance(Appearance::Frame(&frame_asked(Mode::Continuous)), 0);
+    r.set_wanted(WANT_REMOTE);
+    r.set_remote_generation(1);
+    assert_eq!(r.step(1), Drive::Idle);
+    assert_eq!(screen.borrow().camera_paints, 1);
+
+    let releases = screen.borrow().camera_releases;
+    let paints = screen.borrow().paints;
+    r.set_wanted(0);
+    r.step(2);
+    assert_eq!(screen.borrow().camera_releases, releases + 1);
+    assert!(
+        screen.borrow().paints > paints,
+        "the page the lane overwrote must be drawn again"
     );
 }
 

@@ -1,0 +1,203 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DeviceConnection, verifyKey } from '../src/connection';
+import { info, manifest, state } from './fixtures';
+
+class FakeSocket {
+  static readonly CONNECTING = 0;
+  static readonly OPEN = 1;
+  static readonly CLOSING = 2;
+  static readonly CLOSED = 3;
+  static readonly sockets: FakeSocket[] = [];
+  readonly sent: string[] = [];
+  readyState = FakeSocket.CONNECTING;
+  binaryType = '';
+  onopen: (() => void) | null = null;
+  onmessage: ((event: { data: string | ArrayBuffer }) => void) | null = null;
+  onclose: ((event: { code: number }) => void) | null = null;
+  onerror: (() => void) | null = null;
+
+  constructor(readonly url: string) {
+    FakeSocket.sockets.push(this);
+  }
+
+  send(data: string | Uint8Array) {
+    this.sent.push(typeof data === 'string' ? data : `binary:${data.length}`);
+  }
+
+  open() {
+    this.readyState = FakeSocket.OPEN;
+    this.onopen?.();
+  }
+
+  receive(payload: unknown) {
+    this.onmessage?.({ data: typeof payload === 'string' ? payload : JSON.stringify(payload) });
+  }
+
+  close() {
+    this.readyState = FakeSocket.CLOSED;
+  }
+}
+
+beforeEach(() => {
+  FakeSocket.sockets.length = 0;
+  vi.stubGlobal('WebSocket', FakeSocket);
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const sent = (socket: FakeSocket) =>
+  socket.sent
+    .filter((line) => line.startsWith('{'))
+    .map((line) => JSON.parse(line) as Record<string, unknown>);
+
+describe('the device WebSocket connection', () => {
+  it('authenticates, describes, remembers field subscriptions and merges diffs', () => {
+    const statuses: string[] = [];
+    const states: unknown[] = [];
+    const devices: unknown[] = [];
+    const manifests: unknown[] = [];
+    const errors: string[] = [];
+    const connection = new DeviceConnection('https://vanling.local/', 'ABCD2345', {
+      onStatus: (status) => statuses.push(status),
+      onState: (next) => states.push(next),
+      onDevice: (next) => devices.push(next),
+      onManifest: (next) => manifests.push(next),
+      onError: (message) => errors.push(message),
+    });
+
+    connection.subscribeFields(['link', 'health']);
+    connection.connect();
+    const socket = FakeSocket.sockets[0]!;
+    expect(socket.url).toBe('wss://vanling.local/ws');
+    socket.open();
+    expect(sent(socket)).toEqual([
+      { t: 'hello', key: 'ABCD2345' },
+      { t: 'describe', id: 1 },
+      { t: 'sub', fields: 'link,health' },
+    ]);
+
+    socket.receive({ t: 'ready' });
+    socket.receive({ t: 'describe', id: 1, device: info, manifest });
+    expect(statuses).toEqual(['connecting', 'open']);
+    expect(devices).toEqual([info]);
+    expect(manifests).toEqual([manifest]);
+
+    socket.receive({ t: 'diff', d: { level: 9 } });
+    expect(states).toHaveLength(0);
+    socket.receive({ t: 'state', state });
+    socket.receive({ t: 'diff', d: { level: 42 } });
+    expect(states).toHaveLength(2);
+    expect((states[1] as typeof state).level).toBe(42);
+    expect((states[1] as typeof state).motion.tilt).toEqual([10, -20, 30]);
+
+    socket.receive({ t: 'diff', d: { level: 'bad' } });
+    expect(states).toHaveLength(2);
+    socket.receive({ t: 'err', msg: 'no such field' });
+    expect(errors).toEqual(['no such field']);
+    connection.close();
+  });
+
+  it('sends actions, media, speaker and binary frames only while open', () => {
+    const connection = new DeviceConnection('192.168.1.20', 'ABCD2345', {
+      onStatus: () => undefined,
+      onState: () => undefined,
+      onDevice: () => undefined,
+      onManifest: () => undefined,
+      onError: () => undefined,
+    });
+    expect(connection.sendAction({ op: 'audio', action: 'start' })).toBe(false);
+    connection.connect();
+    const socket = FakeSocket.sockets[0]!;
+    expect(socket.url).toBe('ws://192.168.1.20/ws');
+    socket.open();
+    socket.sent.length = 0;
+    expect(connection.subscribeFields(null)).toBe(true);
+    expect(connection.sendMedia({ audio: true })).toBe(true);
+    expect(connection.sendAction({ op: 'playback', action: 'next' })).toBe(true);
+    expect(connection.flushSpeaker()).toBe(true);
+    expect(connection.sendBinary(new Uint8Array([1, 2, 3]))).toBe(true);
+    expect(socket.sent[0]).toBe(JSON.stringify({ t: 'sub' }));
+    expect(sent(socket)[1]).toMatchObject({ t: 'media', audio: true });
+    expect(sent(socket).at(-2)).toMatchObject({ t: 'op', op: 'playback', action: 'next' });
+    expect(socket.sent.at(-1)).toBe('binary:3');
+    connection.close();
+  });
+
+  it('reconnects after a drop and stops on a refused key', () => {
+    const statuses: string[] = [];
+    const connection = new DeviceConnection('192.168.1.20', 'ABCD2345', {
+      onStatus: (status) => statuses.push(status),
+      onState: () => undefined,
+      onDevice: () => undefined,
+      onManifest: () => undefined,
+      onError: () => undefined,
+    });
+    connection.connect();
+    const first = FakeSocket.sockets[0]!;
+    first.open();
+    first.receive({ t: 'ready' });
+    first.onclose?.({ code: 1006 });
+    expect(statuses).toEqual(['connecting', 'open', 'lost']);
+    vi.advanceTimersByTime(400);
+    expect(FakeSocket.sockets).toHaveLength(2);
+    const second = FakeSocket.sockets[1]!;
+    second.onclose?.({ code: 1008 });
+    expect(statuses.at(-1)).toBe('refused');
+    vi.advanceTimersByTime(2_000);
+    expect(FakeSocket.sockets).toHaveLength(2);
+    connection.close();
+  });
+
+  it('opens the video lane with its own ask and streams binary frames', () => {
+    const connection = new DeviceConnection('https://vanling.local', 'ABCD2345', {
+      onStatus: () => undefined,
+      onState: () => undefined,
+      onDevice: () => undefined,
+      onManifest: () => undefined,
+      onError: () => undefined,
+    });
+    const frames: ArrayBuffer[] = [];
+    connection.onVideoBinary((payload) => frames.push(payload));
+    connection.openVideo({ video: true, remote: false, fps: 2 });
+    const video = FakeSocket.sockets[0]!;
+    expect(video.url).toBe('wss://vanling.local/ws/video');
+    video.open();
+    expect(sent(video)).toEqual([
+      { t: 'hello', key: 'ABCD2345' },
+      { t: 'media', video: true, remote: false, fps: 2 },
+    ]);
+    const frame = new Uint8Array([7, 8]).buffer;
+    video.onmessage?.({ data: frame });
+    expect(frames).toEqual([frame]);
+    connection.openVideo({ video: true, remote: true, fps: 1 });
+    expect(sent(video).at(-1)).toEqual({ t: 'media', video: true, remote: true, fps: 1 });
+    expect(connection.sendVideo(new Uint8Array([1]))).toBe(true);
+    connection.close();
+  });
+});
+
+describe('key verification', () => {
+  it('accepts only an explicit ready over the control socket', async () => {
+    const accepted = verifyKey('192.168.1.20', 'ABCD2345');
+    const socket = FakeSocket.sockets[0]!;
+    expect(socket.url).toBe('ws://192.168.1.20/ws');
+    socket.open();
+    expect(sent(socket)).toEqual([{ t: 'hello', key: 'ABCD2345' }]);
+    socket.receive({ t: 'ready' });
+    await expect(accepted).resolves.toBe(true);
+
+    const refused = verifyKey('192.168.1.20', 'WXYZ2345');
+    FakeSocket.sockets[1]!.open();
+    FakeSocket.sockets[1]!.receive({ t: 'err', msg: 'bad key' });
+    await expect(refused).resolves.toBe(false);
+
+    const closed = verifyKey('192.168.1.20', 'QRST2345');
+    FakeSocket.sockets[2]!.open();
+    FakeSocket.sockets[2]!.onclose?.({ code: 1000 });
+    await expect(closed).resolves.toBe(false);
+  });
+});

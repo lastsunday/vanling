@@ -304,7 +304,7 @@ where
     schedule.register(NetworkSystem::new(state, network));
     schedule.register(HttpSystem::new(http));
     schedule.register(WebSystem::new(web, shared));
-    schedule.register(PlaybackSystem::new(state.playback, playback));
+    schedule.register(PlaybackSystem::new(state.playback, playback, shared));
     #[cfg(feature = "wifi")]
     if backed.audio || backed.playback {
         // A board with neither has no voice path to run; registering it would only add dead

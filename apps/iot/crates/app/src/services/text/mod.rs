@@ -641,7 +641,7 @@ fn text_layout(width: i32) -> TextContent {
 fn declare(ctx: &PageContext<'_>) -> impl Children {
     let snapshot = ctx.snapshot;
     let text = &snapshot.pages.text;
-    let accent = Color::rgb(0xE0, 0x40, 0x40);
+    let accent = crate::shared::ui::foundation::theme::Theme::of(snapshot.theme).accent;
     let selection = text.selection.filter(|sel| !sel.is_empty());
     let wrap_selection = if text.active == 0 { selection } else { None };
     let glyph_selection = if text.active == 1 { selection } else { None };

@@ -1,19 +1,38 @@
-import { z } from 'zod';
+import * as z from 'zod/mini';
 
 export const certSchema = z.object({
   fingerprint: z.string(),
   names: z.array(z.string()),
 });
 
-export const helloSchema = z.object({
+export const deviceSchema = z.object({
   name: z.string(),
   mac: z.string(),
   setup: z.boolean(),
-  key: z.boolean(),
+  fw: z.string(),
+  chip: z.string(),
   heap: z.number(),
   heapTotal: z.number(),
-  chip: z.string(),
-  fw: z.string(),
+});
+
+export const helloSchema = z.extend(deviceSchema, {
+  key: z._default(z.boolean(), false),
+});
+
+export const moduleSchema = z.object({
+  type: z.string(),
+  instance: z._default(z.int().check(z.gte(0)), 0),
+  version: z._default(z.string(), '1.0'),
+  fields: z._default(z.array(z.string()), () => []),
+  groups: z._default(z.array(z.string()), () => []),
+  actions: z._default(z.array(z.string()), () => []),
+  assets: z._default(z.array(z.string()), () => []),
+});
+
+export const manifestSchema = z.object({
+  api: z.string(),
+  version: z.number(),
+  modules: z.array(moduleSchema),
 });
 
 export const sessionSchema = z.object({ key: z.string() });
@@ -36,13 +55,13 @@ export const linkSchema = z.object({
   phase: z.number(),
   error: z.number(),
   ssid: z.string(),
-  address: z.string().nullable(),
-  mac: z.string().nullable(),
+  address: z.nullable(z.string()),
+  mac: z.nullable(z.string()),
   saved: z.boolean(),
   setup: z.boolean(),
-  channel: z.number().nullable(),
-  rssi: z.number().nullable(),
-  secured: z.boolean().nullable(),
+  channel: z.nullable(z.number()),
+  rssi: z.nullable(z.number()),
+  secured: z.nullable(z.boolean()),
 });
 
 export const lightSchema = z.object({
@@ -78,6 +97,7 @@ export const inputSchema = z.object({
 export const motionSchema = z.object({
   accel: z.array(z.number()),
   gyro: z.array(z.number()),
+  tilt: z._default(z.array(z.number()), () => [0, 0, 0]),
   valid: z.boolean(),
 });
 
@@ -100,7 +120,10 @@ export const stateSchema = z.object({
   level: z.number(),
 });
 
+export type DeviceInfo = z.infer<typeof deviceSchema>;
 export type Hello = z.infer<typeof helloSchema>;
+export type Manifest = z.infer<typeof manifestSchema>;
+export type ManifestModule = z.infer<typeof moduleSchema>;
 export type Cert = z.infer<typeof certSchema>;
 export type Scan = z.infer<typeof scanSchema>;
 export type ScanRow = z.infer<typeof scanRowSchema>;

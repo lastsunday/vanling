@@ -11,34 +11,44 @@ import {
   TextInput,
 } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
-import { fetchCert, getDeviceKey, setDeviceKey } from '../api';
-import { LanguageSwitch } from '../components/LanguageSwitch';
-import type { Action, Cert, DeviceState, Hello } from '../schemas';
+import type { ActionSender } from '../action';
+import { fetchCert } from '../api';
+import type { DeviceEntry } from '../devices';
+import type { Cert, DeviceInfo, DeviceState } from '../schemas';
+
 const endpoints = [
+  ['WS', '/ws'],
+  ['WS', '/ws/video'],
   ['GET', '/api/v1/hello'],
+  ['GET', '/api/v1/manifest'],
   ['POST', '/api/v1/session'],
-  ['GET', '/api/v1/state'],
-  ['GET', '/api/v1/scan'],
-  ['POST', '/api/v1/action'],
+  ['GET', '/api/v1/cert'],
 ];
 
 export function System({
+  entry,
   info,
   state,
   send,
+  sameOrigin,
+  onEdit,
+  onRemove,
 }: {
-  info: Hello;
+  entry: DeviceEntry;
+  info: DeviceInfo;
   state: DeviceState | null;
-  send: (action: Action) => Promise<void>;
+  send: ActionSender;
+  sameOrigin: boolean;
+  onEdit: () => void;
+  onRemove: () => void;
 }) {
   const { t } = useTranslation();
-  const key = getDeviceKey();
   const [cert, setCert] = useState<Cert | null>(null);
   const [names, setNames] = useState('');
   const [regenerate, setRegenerate] = useState(false);
 
   const load = () =>
-    fetchCert()
+    (sameOrigin ? fetchCert(entry.key) : Promise.reject(new Error('remote')))
       .then((next) => {
         setCert(next);
         setNames(next.names.join(', '));
@@ -47,43 +57,40 @@ export function System({
 
   useEffect(() => {
     void load();
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entry.address, entry.key, sameOrigin]);
 
   // The page's verbs reach the link over the state stream; the record is written there.
   const refreshSoon = () => window.setTimeout(() => void load(), 1_200);
+  const anchorHref = sameOrigin ? '/ca.der' : `${entry.address}/ca.der`;
 
   return (
-    <Stack gap="md">
-      <Card withBorder padding="md" radius="md">
-        <Text size="xs" c="dimmed" tt="uppercase" mb="xs">
+    <div className="bento-grid">
+      <Card withBorder padding="md" radius="md" className="panel span-2">
+        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
           {t('key.title')}
         </Text>
-        <Group justify="space-between">
-          <Text size="sm">{key ? t('system.keyStored') : t('system.keyMissing')}</Text>
+        <Group justify="space-between" wrap="nowrap">
+          <Text size="sm">{t('system.keyStored')}</Text>
           <Badge variant="light" className="mono">
-            {key ? `${key.slice(0, 2)}••••${key.slice(-2)}` : '—'}
+            {entry.key ? `${entry.key.slice(0, 2)}••••${entry.key.slice(-2)}` : '—'}
           </Badge>
         </Group>
         <Text size="xs" c="dimmed" mt="xs">
           {t('key.hint')}
         </Text>
-        <Button
-          size="xs"
-          variant="light"
-          color="red"
-          mt="sm"
-          disabled={!key}
-          onClick={() => {
-            setDeviceKey(null);
-            window.location.reload();
-          }}
-        >
-          {t('key.clear')}
-        </Button>
+        <Group mt="sm" gap="xs">
+          <Button size="xs" variant="light" onClick={onEdit}>
+            {t('device.edit')}
+          </Button>
+          <Button size="xs" variant="light" color="red" onClick={onRemove}>
+            {t('device.remove')}
+          </Button>
+        </Group>
       </Card>
 
-      <Card withBorder padding="md" radius="md">
-        <Text size="xs" c="dimmed" tt="uppercase" mb="xs">
+      <Card withBorder padding="md" radius="md" className="panel span-2">
+        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
           {t('system.device')}
         </Text>
         <Stack gap={4}>
@@ -107,8 +114,8 @@ export function System({
         </Stack>
       </Card>
 
-      <Card withBorder padding="md" radius="md">
-        <Text size="xs" c="dimmed" tt="uppercase" mb="xs">
+      <Card withBorder padding="md" radius="md" className="panel span-2">
+        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
           {t('system.cert')}
         </Text>
         <Text size="xs" c="dimmed" mb="sm">
@@ -122,45 +129,41 @@ export function System({
             <Text size="xs" className="mono" style={{ wordBreak: 'break-all' }}>
               {cert.fingerprint}
             </Text>
-            <Anchor
-              size="xs"
-              href={`http://${window.location.hostname}/ca.der`}
-              download="vanling-ca.der"
-              mt="xs"
-            >
-              {t('system.anchor')}
-            </Anchor>
-            <TextInput
-              mt="sm"
-              label={t('system.certNames')}
-              description={t('system.certNamesHint')}
-              value={names}
-              onChange={(event) => setNames(event.currentTarget.value)}
-            />
-            <Group mt="sm" gap="xs">
-              <Button
-                size="xs"
-                variant="light"
-                onClick={async () => {
-                  await send({ op: 'cert', action: 'names', names });
-                  refreshSoon();
-                }}
-              >
-                {t('system.saveNames')}
-              </Button>
-              <Button
-                size="xs"
-                variant="light"
-                color="red"
-                onClick={() => setRegenerate(true)}
-              >
-                {t('system.regenerate')}
-              </Button>
-            </Group>
           </>
-        ) : (
+        ) : sameOrigin ? (
           <Text size="sm">{t('common.none')}</Text>
+        ) : (
+          <Text size="xs" c="dimmed">
+            {t('system.certRemote')}
+          </Text>
         )}
+        <Anchor size="xs" href={anchorHref} download="vanling-ca.der" mt="xs" display="block">
+          {t('system.anchor')}
+        </Anchor>
+        {cert ? (
+          <TextInput
+            mt="sm"
+            label={t('system.certNames')}
+            description={t('system.certNamesHint')}
+            value={names}
+            onChange={(event) => setNames(event.currentTarget.value)}
+          />
+        ) : null}
+        <Group mt="sm" gap="xs">
+          <Button
+            size="xs"
+            variant="light"
+            onClick={async () => {
+              await send({ op: 'cert', action: 'names', names });
+              refreshSoon();
+            }}
+          >
+            {t('system.saveNames')}
+          </Button>
+          <Button size="xs" variant="light" color="red" onClick={() => setRegenerate(true)}>
+            {t('system.regenerate')}
+          </Button>
+        </Group>
       </Card>
 
       <Modal
@@ -187,15 +190,8 @@ export function System({
         </Group>
       </Modal>
 
-      <Card withBorder padding="md" radius="md">
-        <Text size="xs" c="dimmed" tt="uppercase" mb="xs">
-          {t('system.language')}
-        </Text>
-        <LanguageSwitch size="sm" />
-      </Card>
-
-      <Card withBorder padding="md" radius="md">
-        <Text size="xs" c="dimmed" tt="uppercase" mb="xs">
+      <Card withBorder padding="md" radius="md" className="panel span-2">
+        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
           {t('system.api')}
         </Text>
         <Text size="xs" c="dimmed" mb="sm">
@@ -220,6 +216,9 @@ export function System({
           <Badge size="xs" variant="light" className="mono">
             {info.mac}
           </Badge>
+          <Badge size="xs" variant="light" className="mono">
+            {entry.address}
+          </Badge>
           {state ? (
             <Badge size="xs" variant="light">
               {state.page.name}
@@ -227,7 +226,7 @@ export function System({
           ) : null}
         </Group>
       </Card>
-    </Stack>
+    </div>
   );
 }
 

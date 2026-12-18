@@ -13,6 +13,7 @@ fn a_default_state_fits_the_document_buffer() {
     assert!(text.contains("\"health\":{"), "{text}");
     assert!(text.contains("\"input\":{"), "{text}");
     assert!(text.contains("\"motion\":{"), "{text}");
+    assert!(text.contains("\"tilt\":[0,0,0]"), "{text}");
     assert!(text.contains("\"level\":0"), "{text}");
     assert!(text.contains("\"volume\":0"), "{text}");
     assert_eq!(text.matches("\"mode\":").count(), MAX_LIGHTS, "{text}");
@@ -69,6 +70,7 @@ fn the_worst_case_state_still_fits_the_buffer() {
             y: u16::MAX,
         },
         motion: [i32::MIN; 6],
+        motion_tilt: [i32::MIN; 3],
         motion_valid: true,
         level: u16::MAX,
     };

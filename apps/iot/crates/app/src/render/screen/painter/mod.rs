@@ -7,7 +7,7 @@ use core::any::Any;
 use crate::services::camera::CameraPage;
 use crate::services::descriptor;
 use crate::shared::snapshot::{FrameSnapshot, ScrollShift};
-use crate::shared::surface::{Panel, footer_damage};
+use crate::shared::surface::{Panel, footer_changed, footer_damage};
 use iot_core::drivers::camera::CameraSnapshot;
 use iot_core::drivers::surface::{
     DamageRect, FrameDamage, ScreenContext, ScreenPainter, ScreenTarget,
@@ -110,9 +110,9 @@ impl ScreenPainter for AppPainter {
                     );
                 }
             }
-            // The badge sits below every scroll box, so the blit leaves it intact; it is still
-            // damage so its fps reading keeps moving while the page scrolls.
-            if self.overlay {
+            // The footer sits below every scroll box, so the blit leaves it intact; it is still
+            // damage when its own picture moved, or while the debug fps keeps ticking.
+            if self.overlay || footer_moved(self.last.as_ref(), frame) {
                 rows.add(footer_damage());
             }
             ship = Some(rows);
@@ -123,10 +123,16 @@ impl ScreenPainter for AppPainter {
                 moved: self.last.as_ref() != Some(frame),
             }
         };
+        let footer = self.overlay || footer_moved(self.last.as_ref(), frame);
         let mut next = FramePrint::new();
         let mut panel = self.panel(target, context, frame.theme);
-        let (damage, layout) =
-            panel.view_measured(frame, descriptor(frame.page).view(), &mut next, source);
+        let (damage, layout) = panel.view_measured(
+            frame,
+            descriptor(frame.page).view(),
+            &mut next,
+            source,
+            footer,
+        );
         self.layout = layout;
         self.damage = ship.unwrap_or(damage);
         self.print = Some(next);
@@ -176,6 +182,10 @@ impl ScreenPainter for AppPainter {
         self.damage = FrameDamage::FULL;
         self.layout = Layout::EMPTY;
     }
+}
+
+fn footer_moved(prev: Option<&FrameSnapshot>, next: &FrameSnapshot) -> bool {
+    prev.is_none_or(|prev| footer_changed(prev, next))
 }
 
 /// Moves each region's pixels by its shift, in place. The rows that leave the box are dropped;

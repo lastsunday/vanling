@@ -1,20 +1,23 @@
 import { Button, Card, Group, Stack, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
+import type { ActionSender } from '../action';
 import { RemoteSlider } from '../components/RemoteSlider';
-import { LIGHTING_CONTROL, ROLE_SCREEN, type Action, type DeviceState } from '../schemas';
+import { LIGHTING_CONTROL, ROLE_SCREEN, type DeviceState } from '../schemas';
 
 /** The glass: backlight only. Colour on a screen comes from the glow, not the lamp verbs. */
 export function Display({
   state,
   send,
+  goRgb,
 }: {
   state: DeviceState;
-  send: (action: Action) => Promise<void>;
+  send: ActionSender;
+  goRgb: () => void;
 }) {
   const { t } = useTranslation();
   if (!state.roles.includes(ROLE_SCREEN)) {
     return (
-      <Card withBorder padding="md" radius="md">
+      <Card withBorder padding="md" radius="md" className="panel">
         <Text size="sm" c="dimmed">
           {t('display.absent')}
         </Text>
@@ -24,7 +27,7 @@ export function Display({
 
   return (
     <Stack gap="md">
-      <Card withBorder padding="md" radius="md">
+      <Card withBorder padding="md" radius="md" className="panel">
         <Text size="xs" c="dimmed" tt="uppercase" mb="xs">
           {t('display.backlight')}
         </Text>
@@ -39,7 +42,7 @@ export function Display({
         </Text>
       </Card>
 
-      <Card withBorder padding="md" radius="md">
+      <Card withBorder padding="md" radius="md" className="panel">
         <Group justify="space-between">
           <Stack gap={0}>
             <Text size="xs" c="dimmed" tt="uppercase">
@@ -49,7 +52,7 @@ export function Display({
               {state.page.name || t('common.none')}
             </Text>
           </Stack>
-          <Button size="xs" variant="light" component="a" href="#/rgb">
+          <Button size="xs" variant="light" onClick={goRgb}>
             {t('display.toRgb')}
           </Button>
         </Group>

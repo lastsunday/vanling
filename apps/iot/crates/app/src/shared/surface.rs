@@ -1,11 +1,13 @@
 //! The portable page surface: a `Canvas`, its screen, and the dispatch from a page's
 //! declaration to painting. Frame data arrives from `services::paint`; the surface owns no page.
 
+mod status;
+
 use crate::shared::snapshot::FrameSnapshot;
+use crate::shared::ui::foundation::theme::Theme;
 use alloc::boxed::Box;
 use iot_core::drivers::surface::{DamageRect, FrameDamage};
-use iot_core::ui::panel::{CONTENT_BOTTOM, FOOTER_ROWS, PANEL_COLUMNS, RIGHT};
-use iot_core::ui::text::format_u16;
+use iot_core::ui::panel::{CONTENT_BOTTOM, FOOTER_ROWS, PANEL_COLUMNS};
 use iot_core::ui::{BoxConstraints, Canvas, FramePrint, Layout, PX, Screen, Source, Ui};
 
 /// What a page declares: its picture, as the boxes and runs it wants at the screen's size.
@@ -17,8 +19,8 @@ pub fn headless<'s>() -> Box<Ui<'static, 's>> {
     Ui::boxed_headless(PANEL_COLUMNS, CONTENT_BOTTOM, Screen::default())
 }
 
-/// The footer band the debug badge draws in. It sits below every page, so it is damage in its
-/// own right and never part of a page's tree.
+/// The footer band the status strip and debug badge draw in. It sits below every page, so it
+/// is damage in its own right and never part of a page's tree.
 pub fn footer_damage() -> DamageRect {
     DamageRect::new(
         0,
@@ -26,6 +28,11 @@ pub fn footer_damage() -> DamageRect {
         PANEL_COLUMNS as u16,
         FOOTER_ROWS as u16,
     )
+}
+
+/// Whether the footer's own picture moved, independently of the page tree.
+pub fn footer_changed(prev: &FrameSnapshot, next: &FrameSnapshot) -> bool {
+    prev.status != next.status
 }
 
 /// Lays a declaration out at the content size [`Panel::declare`] paints with.
@@ -80,23 +87,22 @@ impl<'a> Panel<'a> {
                 CONTENT_BOTTOM as i32 * PX,
             ));
         }
-        if screen.debug {
-            self.draw_fps();
-        }
+        self.draw_footer(snapshot);
     }
 
     /// Lays the page out, records its fingerprints in `next`, and draws the pixels `source`
-    /// names. Answers the damage the panel has to receive, the debug badge included.
+    /// names. Answers the damage the panel has to receive, the footer included.
     pub fn view_measured(
         &mut self,
         snapshot: &FrameSnapshot,
         view: View,
         next: &mut FramePrint,
         source: Source<'_>,
+        footer: bool,
     ) -> (FrameDamage, Layout) {
         let screen = self.screen;
         let mut extra = FrameDamage::NONE;
-        if screen.debug {
+        if screen.debug || footer {
             extra.add(footer_damage());
         }
         let (damage, layout) = {
@@ -112,23 +118,17 @@ impl<'a> Panel<'a> {
             layout.set_page(snapshot.page.code());
             (damage, layout)
         };
-        if screen.debug {
-            self.draw_fps();
-        }
+        self.draw_footer(snapshot);
         (damage, layout)
     }
 
-    fn draw_fps(&mut self) {
-        let digits = format_u16(u16::from(self.screen.fps));
-        let mut run = [0u8; 10];
-        run[..3].copy_from_slice(b"FPS");
-        run[3] = b' ';
-        let len = digits.len().min(run.len() - 4);
-        run[4..4 + len].copy_from_slice(&digits[..len]);
-        // The page's last node may have left a colour on the canvas; the footer is the panel's
-        // own and always draws in the default.
-        self.canvas.set_color(None);
-        self.canvas
-            .draw_text_right(&run[..4 + len], RIGHT as isize, CONTENT_BOTTOM);
+    fn draw_footer(&mut self, snapshot: &FrameSnapshot) {
+        status::draw(
+            &mut self.canvas,
+            &snapshot.status,
+            Theme::of(self.screen.theme),
+            self.screen.debug,
+            self.screen.fps,
+        );
     }
 }

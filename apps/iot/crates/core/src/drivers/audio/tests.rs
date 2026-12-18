@@ -1032,3 +1032,17 @@ fn a_chunk_larger_than_a_decode_batch_still_folds() {
             .all(|&c| c == i16::MAX.unsigned_abs())
     );
 }
+
+#[test]
+fn recent_scope_keeps_only_the_newest_weighted_columns() {
+    let mut envelope = AudioEnvelope::default();
+    let samples = SAMPLES_PER_COLUMN as usize;
+    envelope.push(&vec![1_000; samples]);
+    envelope.push(&vec![10_000; samples]);
+    envelope.push(&vec![20_000; samples]);
+    let released = envelope.weighted_released_peaks();
+    let expected = [scope_height(released[1]), scope_height(released[2])];
+    assert_eq!(envelope.recent_scope::<2>(), expected);
+    assert!(expected[0] > 0 && expected[1] > 0);
+    assert_eq!(AudioEnvelope::default().recent_scope::<4>(), [0; 4]);
+}

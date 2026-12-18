@@ -1,57 +1,67 @@
 import { useState } from 'react';
 import { Alert, Button, Card, Center, Group, Stack, Text, TextInput, Title } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
-import { fetchState, setDeviceKey } from '../api';
+import { verifyKey } from '../connection';
 import { LanguageSwitch } from '../components/LanguageSwitch';
-import type { Hello } from '../schemas';
+import { validKey, normalizeKey } from '../devices';
+import type { DeviceInfo } from '../schemas';
 
 export function KeyGate({
   info,
+  address,
   refused,
   onAccepted,
+  onBrowse,
 }: {
-  info: Hello;
+  info: DeviceInfo;
+  address: string;
   refused: boolean;
   onAccepted: (key: string) => void;
+  onBrowse: () => void;
 }) {
   const { t } = useTranslation();
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(refused);
+  const [error, setError] = useState(refused ? t('key.refused') : null);
 
   const submit = async () => {
-    const key = value.trim().toUpperCase();
-    if (!key) {
+    const key = normalizeKey(value);
+    if (!validKey(key)) {
+      setError(t('device.invalidKey'));
       return;
     }
     setBusy(true);
-    setDeviceKey(key);
+    setError(null);
     try {
-      await fetchState();
-      onAccepted(key);
-    } catch {
-      setDeviceKey(null);
-      setError(true);
+      const ok = await verifyKey(address, key);
+      if (ok) {
+        onAccepted(key);
+      } else {
+        setError(t('key.refused'));
+      }
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <Center h="80vh" px="md">
-      <Card withBorder padding="lg" radius="md" w="100%" maw={380}>
+    <Center mih="100vh" px="md" className="landing-bg">
+      <Card withBorder padding="lg" radius="md" w="100%" maw={420} className="panel landing-card">
         <Stack gap="sm">
           <Group justify="space-between" align="center">
-            <Title order={4}>{t('key.title')}</Title>
+            <Title order={3}>{t('key.title')}</Title>
             <LanguageSwitch />
           </Group>
           <Text size="sm" c="dimmed">
             {t('key.hint')}
           </Text>
-          {error ? <Alert color="red">{t('key.refused')}</Alert> : null}
+          <Text size="xs" c="dimmed" className="mono">
+            {info.name} · {info.mac} · {address}
+          </Text>
+          {error ? <Alert color="red">{error}</Alert> : null}
           <TextInput
             value={value}
-            onChange={(event) => setValue(event.currentTarget.value)}
+            onChange={(event) => setValue(event.currentTarget.value.toUpperCase())}
             placeholder={t('key.placeholder')}
             maxLength={8}
             autoFocus
@@ -63,9 +73,9 @@ export function KeyGate({
             }}
           />
           <Group justify="space-between">
-            <Text size="xs" c="dimmed" className="mono">
-              {info.mac}
-            </Text>
+            <Button size="xs" variant="subtle" color="gray" onClick={onBrowse}>
+              {t('device.browse')}
+            </Button>
             <Button loading={busy} onClick={() => void submit()}>
               {t('key.submit')}
             </Button>

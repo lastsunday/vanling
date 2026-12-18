@@ -4,7 +4,8 @@ import { dirname, join, relative } from 'node:path';
 
 const root = new URL('../dist/', import.meta.url).pathname;
 const source = new URL('../src/', import.meta.url).pathname;
-const budget = Number(process.env.IOT_WEB_BUDGET ?? 240 * 1024);
+const budget = Number(process.env.IOT_WEB_BUDGET ?? 320 * 1024);
+const firstBudget = Number(process.env.IOT_WEB_FIRST_BUDGET ?? 180 * 1024);
 
 const files = [];
 function walk(dir, into = files, suffix) {
@@ -50,11 +51,18 @@ const inline = setup.match(/<script type="module">([\s\S]*?)<\/script>/);
 if (!inline) fail('the inline setup script is not one block');
 if (/(^|[;\n])import\s*[{"'*]/.test(inline[1])) fail('the inline setup script imports another file');
 
+// The console is one entry plus lazily loaded page chunks; each must be hashed, gzipped and
+// referenced from the entry graph rather than dangling in the output.
 const scripts = files.filter((path) => path.endsWith('.js'));
-if (scripts.length !== 1) fail(`expected one script, found ${scripts.length}`);
+const entry = named.find((name) => name.endsWith('.js')).slice(1);
+if (!scripts.some((path) => path.endsWith(`/${entry}`))) fail(`the named entry ${entry} is missing`);
+if (scripts.some((path) => path.includes('setup-'))) fail('the setup chunk must stay inlined in setup.html');
+if (scripts.length > 20) fail(`too many script chunks (${scripts.length}); lazy chunks should stay grouped`);
 if (files.some((path) => path.endsWith('.map'))) fail('source maps are shipped');
 if (!files.some((path) => path.endsWith('.css.gz'))) fail('no gzip css');
-if (!files.some((path) => path.endsWith('.js.gz'))) fail('no gzip script, run the gzip step first');
+for (const script of scripts) {
+  if (!files.includes(`${script}.gz`)) fail(`no gzip for ${relative(root, script)}, run the gzip step first`);
+}
 
 const setupBudget = 8 * 1024;
 const setupBytes = statSync(join(root, 'setup.html.gz')).size;
@@ -90,6 +98,18 @@ for (const path of gzip.sort()) {
 }
 console.log(`iot-ui: ${gzip.length} gzip files, ${total} B (budget ${budget} B)`);
 if (total > budget) fail(`gzip budget exceeded: ${total} > ${budget}`);
+
+// First paint is the document plus every stylesheet and the entry script it names; lazy page
+// chunks are excluded because they arrive only after a view is opened.
+const firstFiles = [
+  join(root, 'index.html.gz'),
+  ...named
+    .filter((name) => name.endsWith('.css') || name === `/${entry}`)
+    .map((name) => join(root, `${name.slice(1)}.gz`)),
+];
+const first = firstFiles.reduce((sum, path) => sum + statSync(path).size, 0);
+console.log(`iot-ui: first screen ${first} B gzip (budget ${firstBudget} B)`);
+if (first > firstBudget) fail(`first screen budget exceeded: ${first} > ${firstBudget}`);
 
 function sourceFiles() {
   const found = [];

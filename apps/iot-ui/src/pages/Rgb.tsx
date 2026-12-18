@@ -9,6 +9,7 @@ import {
   Text,
 } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
+import type { ActionSender } from '../action';
 import { RemoteHue, RemoteSlider } from '../components/RemoteSlider';
 import {
   EFFECT_NAMES,
@@ -16,7 +17,6 @@ import {
   LIGHT_MODES,
   ROLE_LAMP,
   ROLE_SCREEN,
-  type Action,
   type DeviceState,
   type Glow,
   type Light,
@@ -39,7 +39,7 @@ export function Rgb({
   send,
 }: {
   state: DeviceState;
-  send: (action: Action) => Promise<void>;
+  send: ActionSender;
 }) {
   const { t } = useTranslation();
   const lampSlots = state.roles
@@ -62,7 +62,7 @@ export function Rgb({
         </SimpleGrid>
       ) : null}
       {!state.roles.includes(ROLE_SCREEN) && lampSlots.length === 0 ? (
-        <Card withBorder padding="md" radius="md">
+        <Card withBorder padding="md" radius="md" className="panel">
           <Text size="sm" c="dimmed">
             {t('rgb.absent')}
           </Text>
@@ -72,7 +72,7 @@ export function Rgb({
   );
 }
 
-function GlowCard({ glow, send }: { glow: Glow; send: (action: Action) => Promise<void> }) {
+function GlowCard({ glow, send }: { glow: Glow; send: ActionSender }) {
   const { t } = useTranslation();
   const set = (patch: Partial<Glow>) => {
     const next = { ...glow, ...patch };
@@ -87,7 +87,7 @@ function GlowCard({ glow, send }: { glow: Glow; send: (action: Action) => Promis
   };
 
   return (
-    <Card withBorder padding="md" radius="md">
+    <Card withBorder padding="md" radius="md" className="panel">
       <Group justify="space-between" mb="xs">
         <Text size="xs" c="dimmed" tt="uppercase">
           {t('rgb.screen')}
@@ -155,7 +155,7 @@ function LampCard({
 }: {
   instance: number;
   light: Light;
-  send: (action: Action) => Promise<void>;
+  send: ActionSender;
 }) {
   const { t } = useTranslation();
   const mode: Mode = LIGHT_MODES[light.mode] ?? 'off';
@@ -175,19 +175,15 @@ function LampCard({
   };
 
   return (
-    <Card withBorder padding="md" radius="md">
+    <Card withBorder padding="md" radius="md" className="panel">
       <Group justify="space-between" mb="xs">
         <Text size="sm" fw={500}>
           {t('rgb.lamp')} {instance + 1}
         </Text>
         <span
-          className="swatch"
-          style={{
-            width: 28,
-            height: 28,
-            borderRadius: 8,
-            background: `hsl(${(light.hue / 255) * 360} 70% 55%)`,
-          }}
+          className="color-chip"
+          style={{ background: `hsl(${(light.hue / 255) * 360} 70% 55%)` }}
+          aria-hidden
         />
       </Group>
 

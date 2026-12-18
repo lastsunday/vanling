@@ -1,0 +1,601 @@
+import { useSyncExternalStore } from 'react';
+import {
+  DEFAULT_AUDIO_CONFIG,
+  MediaSession,
+  paintDeviceFrame,
+  type AudioConfig,
+  type FileStatus,
+} from './media';
+import type { DeviceSession } from './session';
+import type { DeviceState } from './schemas';
+
+/** State fields the device-level media tasks keep subscribed on their own owner. */
+export const MEDIA_FIELDS = ['backed', 'audio', 'level', 'playback', 'muted', 'volume'] as const;
+
+export type MediaTask =
+  | 'listen'
+  | 'talk'
+  | 'recording'
+  | 'deviceVideo'
+  | 'remote'
+  | 'file'
+  | 'playback';
+
+/** Active tasks for one device; the task bar and matrix both read this projection. */
+export function activeMediaTasks(
+  snapshot: MediaSnapshot,
+  state: DeviceState | null,
+): MediaTask[] {
+  const tasks: MediaTask[] = [];
+  if (snapshot.listening) {
+    tasks.push('listen');
+  }
+  if (snapshot.talking) {
+    tasks.push('talk');
+  }
+  if (state?.audio === 1) {
+    tasks.push('recording');
+  }
+  if (snapshot.deviceVideo) {
+    tasks.push('deviceVideo');
+  }
+  if (snapshot.remote) {
+    tasks.push('remote');
+  }
+  if (snapshot.filePlaying) {
+    tasks.push('file');
+  }
+  if (state?.playback === 1) {
+    tasks.push('playback');
+  }
+  return tasks;
+}
+
+export interface MediaSnapshot {
+  revision: number;
+  connected: boolean;
+  listening: boolean;
+  talking: boolean;
+  deviceVideo: boolean;
+  remote: boolean;
+  fps: string;
+  audioConfig: AudioConfig;
+  playVolume: number;
+  file: File | null;
+  fileName: string | null;
+  filePlaying: boolean;
+  filePosition: number;
+  fileElapsed: number;
+  fileTotal: number;
+  error: string | null;
+}
+
+const INITIAL: MediaSnapshot = {
+  revision: 0,
+  connected: false,
+  listening: false,
+  talking: false,
+  deviceVideo: false,
+  remote: false,
+  fps: '1',
+  audioConfig: DEFAULT_AUDIO_CONFIG,
+  playVolume: 80,
+  file: null,
+  fileName: null,
+  filePlaying: false,
+  filePosition: 0,
+  fileElapsed: 0,
+  fileTotal: 0,
+  error: null,
+};
+
+const controllers = new Map<string, MediaController>();
+let controllerList: readonly MediaController[] = [];
+const globalListeners = new Set<() => void>();
+
+function publishControllers(): void {
+  controllerList = [...controllers.values()];
+  for (const listener of globalListeners) {
+    listener();
+  }
+}
+
+function subscribeControllers(listener: () => void): () => void {
+  globalListeners.add(listener);
+  return () => {
+    globalListeners.delete(listener);
+  };
+}
+
+function getControllers(): readonly MediaController[] {
+  return controllerList;
+}
+
+export function mediaControllers(): readonly MediaController[] {
+  return controllerList;
+}
+
+/** Returns this device's resident media controller, creating it on first use. */
+export function mediaControllerFor(session: DeviceSession): MediaController {
+  const address = session.getEntry().address;
+  let controller = controllers.get(address);
+  if (!controller) {
+    controller = new MediaController(session);
+    controllers.set(address, controller);
+    publishControllers();
+  }
+  return controller;
+}
+
+/** Stops every task, releases captures and removes the controller for a removed device. */
+export function disposeMediaController(address: string): void {
+  const controller = controllers.get(address);
+  if (!controller) {
+    return;
+  }
+  controllers.delete(address);
+  controller.dispose();
+  publishControllers();
+}
+
+export function disposeMediaControllers(): void {
+  const list = [...controllers.values()];
+  controllers.clear();
+  for (const controller of list) {
+    controller.dispose();
+  }
+  publishControllers();
+}
+
+/** One device's resident media tasks; the page only binds its canvas and preview. */
+export class MediaController {
+  private readonly session: DeviceSession;
+  private readonly media: MediaSession;
+  private readonly listeners = new Set<() => void>();
+  private readonly unsubscribeSession: () => void;
+  private readonly unsubscribeBinary: () => void;
+  private readonly unsubscribeVideo: () => void;
+  private state: MediaSnapshot = INITIAL;
+  private connected = false;
+  private audioSent = false;
+  private captureSent = false;
+  private videoOpen = false;
+  private previewStream: MediaStream | null = null;
+  private canvas: HTMLCanvasElement | null = null;
+  private preview: HTMLVideoElement | null = null;
+  private disposed = false;
+
+  constructor(session: DeviceSession) {
+    this.session = session;
+    this.connected = session.getSnapshot().status === 'open';
+    this.state = { ...INITIAL, connected: this.connected };
+    this.media = new MediaSession({
+      sendBinary: (frame) => this.session.sendBinary(frame),
+      sendVideo: (frame) => this.session.sendVideo(frame),
+      onDeviceFrame: (jpeg, width, height) => {
+        paintDeviceFrame(this.canvas, jpeg, width, height);
+      },
+      get connected() {
+        return session.getSnapshot().status === 'open';
+      },
+      onFileProgress: (status) => this.onFileProgress(status),
+      onFileEnded: () => {
+        this.patch({ filePlaying: false, filePosition: 0, fileElapsed: 0 });
+      },
+      flushSpeaker: () => this.session.flushSpeaker(),
+      onError: (message) => this.patch({ error: message }),
+    });
+    this.media.setAudioConfig(this.state.audioConfig);
+    this.media.setPlaybackVolume(this.state.playVolume);
+    // Both sockets carry binary lanes the session multiplexes by lane byte.
+    this.unsubscribeBinary = session.onBinary((payload) => {
+      this.media.handleBinary(new Uint8Array(payload));
+    });
+    this.unsubscribeVideo = session.onVideoBinary((payload) => {
+      this.media.handleBinary(new Uint8Array(payload));
+    });
+    session.setFields([...MEDIA_FIELDS], 'media');
+    this.unsubscribeSession = session.subscribe(() => this.onSession());
+    window.addEventListener('pagehide', this.onPageHide);
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  getSnapshot = (): MediaSnapshot => this.state;
+
+  get address(): string {
+    return this.session.getEntry().address;
+  }
+
+  getSession(): DeviceSession {
+    return this.session;
+  }
+
+  private patch(partial: Partial<MediaSnapshot>): void {
+    if (this.disposed) {
+      return;
+    }
+    this.state = {
+      ...this.state,
+      ...partial,
+      revision: this.state.revision + 1,
+    };
+    for (const listener of this.listeners) {
+      listener();
+    }
+  }
+
+  private onSession(): void {
+    const connected = this.session.getSnapshot().status === 'open';
+    if (connected === this.connected) {
+      return;
+    }
+    const was = this.connected;
+    this.connected = connected;
+    if (!connected && was) {
+      this.stopAll(true);
+    }
+    this.patch({ connected });
+  }
+
+  private onPageHide = (): void => {
+    if (!this.disposed) {
+      this.stopAll(true);
+    }
+  };
+
+  bindCanvas(canvas: HTMLCanvasElement | null): void {
+    this.canvas = canvas;
+  }
+
+  bindPreview(preview: HTMLVideoElement | null): void {
+    this.preview = preview;
+    if (!preview) {
+      return;
+    }
+    if (this.previewStream) {
+      preview.srcObject = this.previewStream;
+      void preview.play().catch(() => undefined);
+    } else {
+      preview.srcObject = null;
+    }
+  }
+
+  private attachPreview(stream: MediaStream | null): void {
+    this.previewStream = stream;
+    if (!this.preview) {
+      return;
+    }
+    this.preview.srcObject = stream;
+    if (stream) {
+      void this.preview.play().catch(() => undefined);
+    }
+  }
+
+  setError(message: string | null): void {
+    this.patch({ error: message });
+  }
+
+  private fail(problem: unknown): void {
+    this.patch({ error: problem instanceof Error ? problem.message : String(problem) });
+  }
+
+  /** Starts local listening and the coupled device capture; closing sends `audio:false`. */
+  setListening(next: boolean): void {
+    if (next === this.state.listening) {
+      return;
+    }
+    this.setError(null);
+    if (!next) {
+      this.media.stopPlayback();
+      this.audioSent = false;
+      this.patch({ listening: false });
+      this.session.sendMedia({ audio: false });
+      return;
+    }
+    try {
+      this.media.startPlayback();
+    } catch (problem) {
+      this.fail(problem);
+      return;
+    }
+    this.audioSent = true;
+    this.patch({ listening: true });
+    this.session.sendMedia({ audio: true });
+  }
+
+  /** Device-side capture intent; `media.audio:false` also stops it on the firmware. */
+  setCapture(next: boolean): void {
+    this.setError(null);
+    this.captureSent = next;
+    void this.session.sendAction({ op: 'audio', action: next ? 'start' : 'stop' });
+  }
+
+  /** Explicit capture stop releases the microphone lane and clears device recording. */
+  stopCapture(): void {
+    this.setError(null);
+    this.captureSent = false;
+    if (this.state.listening) {
+      this.setListening(false);
+    } else {
+      this.session.sendMedia({ audio: false });
+    }
+    void this.session.sendAction({ op: 'audio', action: 'stop' });
+  }
+
+  async setTalking(next: boolean): Promise<void> {
+    if (next === this.state.talking) {
+      return;
+    }
+    this.setError(null);
+    if (!next) {
+      this.media.stopMicrophone();
+      this.patch({ talking: false });
+      return;
+    }
+    try {
+      await this.media.startMicrophone();
+      if (!this.disposed) {
+        this.patch({ talking: true });
+      }
+    } catch (problem) {
+      this.fail(problem);
+    }
+  }
+
+  setDeviceVideo(next: boolean): void {
+    if (next === this.state.deviceVideo) {
+      return;
+    }
+    this.patch({ deviceVideo: next });
+    this.applyVideoLane();
+  }
+
+  async setRemote(next: boolean): Promise<void> {
+    if (next === this.state.remote) {
+      return;
+    }
+    this.setError(null);
+    if (!next) {
+      this.media.stopCamera();
+      this.attachPreview(null);
+      this.patch({ remote: false });
+      this.applyVideoLane();
+      return;
+    }
+    try {
+      const stream = await this.media.startCamera();
+      if (this.disposed) {
+        this.media.stopCamera();
+        return;
+      }
+      this.attachPreview(stream);
+      this.media.startCameraFrames(Number(this.state.fps));
+      this.patch({ remote: true });
+      this.applyVideoLane();
+    } catch (problem) {
+      this.fail(problem);
+    }
+  }
+
+  setFps(next: string): void {
+    if (next === this.state.fps) {
+      return;
+    }
+    this.patch({ fps: next });
+    if (this.state.remote && this.connected) {
+      this.media.startCameraFrames(Number(next));
+    }
+    if (this.state.deviceVideo || this.state.remote) {
+      this.applyVideoLane();
+    }
+  }
+
+  private applyVideoLane(): void {
+    if (this.disposed) {
+      return;
+    }
+    if (this.state.deviceVideo || this.state.remote) {
+      this.videoOpen = true;
+      this.session.openVideo({
+        video: this.state.deviceVideo,
+        remote: this.state.remote,
+        fps: Number(this.state.fps),
+      });
+      return;
+    }
+    if (this.videoOpen) {
+      this.videoOpen = false;
+      this.session.closeVideo();
+    }
+  }
+
+  setAudioConfig(config: AudioConfig): void {
+    this.patch({ audioConfig: config });
+    this.media.setAudioConfig(config);
+  }
+
+  setPlayVolume(percent: number): void {
+    this.patch({ playVolume: percent });
+    this.media.setPlaybackVolume(percent);
+  }
+
+  chooseFile(file: File | null): void {
+    if (!file) {
+      return;
+    }
+    this.media.stopFile();
+    this.patch({
+      file,
+      fileName: file.name,
+      filePlaying: false,
+      filePosition: 0,
+      fileElapsed: 0,
+      fileTotal: 0,
+    });
+  }
+
+  async playFile(): Promise<void> {
+    const file = this.state.file;
+    if (!file) {
+      return;
+    }
+    this.setError(null);
+    try {
+      this.media.startPlayback();
+      await this.media.playFile(file);
+      if (!this.disposed) {
+        this.patch({ filePlaying: true });
+      }
+    } catch (problem) {
+      this.fail(problem);
+    }
+  }
+
+  async toggleFile(): Promise<void> {
+    if (this.state.filePlaying) {
+      this.media.pauseFile();
+      return;
+    }
+    if (this.state.filePosition > 0 && this.state.filePosition < 100) {
+      this.media.resumeFile();
+      return;
+    }
+    await this.playFile();
+  }
+
+  stopFile(): void {
+    this.media.stopFile();
+    this.patch({ filePlaying: false, filePosition: 0, fileElapsed: 0 });
+  }
+
+  seekFile(ratio: number): void {
+    this.media.seekFile(ratio);
+  }
+
+  setDeviceVolume(volume: number): void {
+    this.session.sendMedia({ volume });
+  }
+
+  private onFileProgress(status: FileStatus): void {
+    const percent = status.total === 0 ? 0 : Math.round((status.sent / status.total) * 100);
+    this.patch({
+      filePlaying: status.playing,
+      filePosition: percent,
+      fileElapsed: status.sent * status.frameMs,
+      fileTotal: status.total * status.frameMs,
+    });
+  }
+
+  /** Stops every local task; sends device releases only for lanes this controller opened. */
+  private stopAll(send: boolean): void {
+    this.media.stopMicrophone();
+    this.media.stopCamera();
+    this.media.stopFile();
+    this.media.stopPlayback();
+    this.attachPreview(null);
+    const hadAudio =
+      this.audioSent ||
+      this.captureSent ||
+      this.session.getSnapshot().state?.audio === 1;
+    const hadVideo = this.videoOpen;
+    this.audioSent = false;
+    this.captureSent = false;
+    this.videoOpen = false;
+    if (send) {
+      if (hadAudio) {
+        this.session.sendMedia({ audio: false });
+      }
+      if (hadVideo) {
+        this.session.closeVideo();
+      }
+    }
+    this.patch({
+      listening: false,
+      talking: false,
+      deviceVideo: false,
+      remote: false,
+      filePlaying: false,
+      filePosition: 0,
+      fileElapsed: 0,
+    });
+  }
+
+  /** Stops every task (explicit stop or device removal) and releases open device lanes. */
+  stopAllTasks(): void {
+    if (!this.disposed) {
+      this.stopAll(true);
+    }
+  }
+
+  stopTask(task: MediaTask): void {
+    if (this.disposed) {
+      return;
+    }
+    switch (task) {
+      case 'listen':
+        this.setListening(false);
+        break;
+      case 'talk':
+        void this.setTalking(false);
+        break;
+      case 'recording':
+        this.stopCapture();
+        break;
+      case 'deviceVideo':
+        this.setDeviceVideo(false);
+        break;
+      case 'remote':
+        void this.setRemote(false);
+        break;
+      case 'file':
+        this.stopFile();
+        break;
+      case 'playback':
+        // Firmware playback has no stop verb; muting silences it immediately.
+        void this.session.sendAction({ op: 'playback', action: 'mute', muted: true });
+        break;
+    }
+  }
+
+  dispose(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.stopAll(true);
+    this.disposed = true;
+    window.removeEventListener('pagehide', this.onPageHide);
+    this.unsubscribeSession();
+    this.unsubscribeBinary();
+    this.unsubscribeVideo();
+    this.session.clearFields('media');
+    this.media.close();
+    this.listeners.clear();
+  }
+}
+
+/** Resets all active tasks, keeping the resident controller available for another page. */
+export function stopMediaTasks(controller: MediaController): void {
+  controller.stopAllTasks();
+}
+
+export function useMediaController(session: DeviceSession): MediaController {
+  return mediaControllerFor(session);
+}
+
+export function useMediaSnapshot(controller: MediaController): MediaSnapshot {
+  return useSyncExternalStore(
+    controller.subscribe,
+    controller.getSnapshot,
+    controller.getSnapshot,
+  );
+}
+
+export function useMediaControllers(): readonly MediaController[] {
+  return useSyncExternalStore(subscribeControllers, getControllers, getControllers);
+}

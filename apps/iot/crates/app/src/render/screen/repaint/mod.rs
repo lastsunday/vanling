@@ -3,6 +3,7 @@
 use crate::services::descriptor;
 use crate::shared::route::PageId;
 use crate::shared::snapshot::FrameSnapshot;
+use crate::shared::surface::footer_changed;
 use iot_core::demand::{DemandKey, Mode};
 
 #[cfg(test)]
@@ -40,7 +41,7 @@ pub(super) fn repaint_due(
             return false;
         }
     }
-    descriptor(page).repaints_on(prev, next, overlay)
+    descriptor(page).repaints_on(prev, next, overlay) || footer_changed(prev, next)
 }
 
 /// The same question with the floor taken out: a frame this answers `true` for is one the page
@@ -58,6 +59,7 @@ pub(super) fn repaint_wanted(
         Mode::Continuous => {
             prev.theme != next.theme
                 || prev.lang != next.lang
+                || footer_changed(prev, next)
                 || descriptor(page).repaints_on(prev, next, overlay)
         }
     }

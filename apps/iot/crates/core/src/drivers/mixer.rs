@@ -6,6 +6,7 @@ use alloc::boxed::Box;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicU32, Ordering};
 
+use crate::drivers::audio::scope_height;
 use crate::drivers::media::Lane;
 use crate::drivers::playback::SampleSource;
 
@@ -13,6 +14,8 @@ use crate::drivers::playback::SampleSource;
 pub const STREAM_RING_SAMPLES: usize = 32_768;
 /// A fixed pool of independent PCM streams.
 pub const MAX_STREAMS: usize = 8;
+/// Peak columns the output keeps for the footer's playback waveform.
+pub const PLAYBACK_PEAK_COLUMNS: usize = 32;
 /// One-shot sources may sound over streams and each other.
 pub const MAX_SOURCES: usize = 4;
 /// One feed slice at 48 kHz.
@@ -401,6 +404,9 @@ struct MixerState {
     sum: [i32; MIX_FRAME],
     scratch: [i16; MIX_FRAME],
     taken: u32,
+    peaks: [u8; PLAYBACK_PEAK_COLUMNS],
+    peak_cursor: u8,
+    peaks_filled: u8,
 }
 
 impl MixerState {
@@ -413,6 +419,9 @@ impl MixerState {
             sum: [0; MIX_FRAME],
             scratch: [0; MIX_FRAME],
             taken: 0,
+            peaks: [0; PLAYBACK_PEAK_COLUMNS],
+            peak_cursor: 0,
+            peaks_filled: 0,
         }
     }
 
@@ -429,6 +438,9 @@ impl MixerState {
             sum,
             scratch,
             taken,
+            peaks,
+            peak_cursor,
+            peaks_filled,
         } = self;
         for chunk in out.chunks_mut(MIX_FRAME) {
             let len = chunk.len();
@@ -458,9 +470,15 @@ impl MixerState {
                 }
             }
             let peak = limits.peak.clamp(0, i32::from(i16::MAX));
+            let mut loudest = 0u16;
             for (slot, &sample) in chunk.iter_mut().zip(&sum[..len]) {
-                *slot = sample.clamp(-peak, peak) as i16;
+                let limited = sample.clamp(-peak, peak) as i16;
+                *slot = limited;
+                loudest = loudest.max(limited.unsigned_abs());
             }
+            peaks[*peak_cursor as usize] = scope_height(loudest);
+            *peak_cursor = ((usize::from(*peak_cursor) + 1) % PLAYBACK_PEAK_COLUMNS) as u8;
+            *peaks_filled = (*peaks_filled + 1).min(PLAYBACK_PEAK_COLUMNS as u8);
         }
         true
     }
@@ -604,6 +622,26 @@ impl Mixer {
         unsafe { &*self.state_ptr() }.taken
     }
 
+    /// The newest output peaks, oldest first, as scope heights for the footer wave.
+    pub fn peaks(&self) -> [u8; PLAYBACK_PEAK_COLUMNS] {
+        // SAFETY: the output lock serializes every access.
+        let state = unsafe { &*self.state_ptr() };
+        let mut out = [0u8; PLAYBACK_PEAK_COLUMNS];
+        let filled = usize::from(state.peaks_filled);
+        let oldest = if filled == PLAYBACK_PEAK_COLUMNS {
+            usize::from(state.peak_cursor)
+        } else {
+            0
+        };
+        for (index, slot) in out.iter_mut().enumerate() {
+            if index >= filled {
+                break;
+            }
+            *slot = state.peaks[(oldest + index) % PLAYBACK_PEAK_COLUMNS];
+        }
+        out
+    }
+
     /// PCM pushes refused because a stream ring was full.
     pub fn rejected(&self) -> u32 {
         // SAFETY: the output lock serializes every access.
@@ -667,6 +705,32 @@ mod tests {
         peak: DEFAULT_PEAK,
         ramp_samples: 0,
     };
+
+    #[test]
+    fn output_peaks_keep_the_newest_columns_oldest_first() {
+        let mixer = Mixer::with_limits(NO_RAMP);
+        assert_eq!(mixer.peaks(), [0u8; PLAYBACK_PEAK_COLUMNS]);
+        assert!(
+            mixer
+                .add_source(Box::new(Flat {
+                    value: 20_000,
+                    left: (MIX_FRAME * (PLAYBACK_PEAK_COLUMNS + 4)) as u32,
+                }))
+                .is_some()
+        );
+        let mut out = vec![0i16; MIX_FRAME];
+        for _ in 0..PLAYBACK_PEAK_COLUMNS + 4 {
+            assert_eq!(mixer.fill(&mut out), MIX_FRAME);
+        }
+        let peaks = mixer.peaks();
+        let expected = scope_height(20_000);
+        assert!(expected > 0);
+        assert!(
+            peaks.iter().all(|&peak| peak == expected),
+            "the ring wrapped out of order: {peaks:?}"
+        );
+        assert!(mixer.done());
+    }
 
     #[test]
     fn two_sources_sum_and_the_bus_holds_its_headroom() {

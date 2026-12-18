@@ -3,8 +3,8 @@ title = "IoT Firmware"
 weight = 250
 sort_by = "weight"
 [extra]
-source_file_hash = "4c1a46efbd54f2e377050ebd5188f66436d285b3"
-translated_at = "2026-12-02T11:20:44Z"
+source_file_hash = "85fadd206ada7d31fe95afff3bb8131ad0f220d9"
+translated_at = "2026-12-18T03:22:01Z"
 +++
 
 # IoT Firmware
@@ -20,6 +20,6 @@ Reading order: layers first (why they are cut this way), then the feature criter
 - [Audio Metering Semantics](@/development/iot/audio.en.md) — the capture semantics, screen readouts and scale, the log map's chord error, a derived release rate
 - [Motion Semantic Framework](@/development/iot/motion.en.md) — the data/semantic dual path, three-family arbitration, capability declaration, the QMI8658A register binding
 - [Playback Semantics](@/development/iot/playback.en.md) — the playback semantics, the phase of a one-shot, where the five MIDI sounds come from, the 20 ms DMA arm
-- [UI Widgets](@/development/iot/widgets.en.md) — the three Widget/Cell/Controller shapes, states and theme, the widget list, cell drawing, i18n and budgets
+- [UI Widgets](@/development/iot/widgets.en.md) — the three Widget/Cell/Controller shapes, states and theme roles/contrast, the footer status band, the widget list, cell drawing, i18n and budgets
 
 Common commands and bench operations live in the [Cheat Sheet](@/roadmap/cheatsheet.en.md).

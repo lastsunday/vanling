@@ -93,6 +93,7 @@ fn the_frame_projection_owns_every_state_domain() {
             motion: _,
             audio: _,
             playback: _,
+            camera_active: _,
             network: _,
             http: _,
             server: _,

@@ -199,7 +199,7 @@ MIDI 不解决合成能力（不带音色，逐音符包络两版都没有），
 
 修法：`BoardSpeaker::set_volume` 显式转发到 `Codec`，`Silent` 保持 `Ok`（无声卡板子不该报错）。`[测试]` `the_board_output_passes_a_volume_to_its_codec` 断言百分比确实到达 codec；`a_volume_percentage_slides_inside_the_usable_range` 断言它被换算成 `REG_DAC_VOLUME(0x32)` 的 0x5B…0xB3；`a_board_with_no_codec_accepts_a_volume_without_one` 钉住无声卡路径。
 
-`[测试，2026-12-17]` 进入 Media 页曾把音量重置回 60%：页面 effect 挂载就发 `{audio, volume:60}`，设备 `media` 又无条件 `set_volume`；切页还会因 React Activity 重挂载而重发命令。现在 `playback::Output` 记住成功电平并写进 `WebState.volume`，页面滑块只跟随设备状态、仅在用户提交时发 `{volume}`；`control_media` 只处理出现的字段，只发 `volume` 不动麦克风；`Tabs` 用 `keepMountedMode="display-none"` 避免切页卸载 Media 的 effect/会话。单测：`a_volume_change_is_remembered_for_the_page`、`a_volume_only_media_message_does_not_touch_the_microphone`、`boot.spec.tsx` 的 `does not send media commands merely by booting or switching tabs`。
+`[测试，2026-12-17]` 进入 Media 页曾把音量重置回 60%：页面 effect 挂载就发 `{audio, volume:60}`，设备 `media` 又无条件 `set_volume`；切页还会因 React Activity 重挂载而重发命令。现在 `playback::Output` 记住成功电平并写进 `WebState.volume`，页面滑块只跟随设备状态、仅在用户提交时发 `{volume}`；`control_media` 只处理出现的字段，只发 `volume` 不动麦克风；多设备控制台重构后视图挂在按设备复用的 `DeviceSession` 上，挂载/切换视图不重发媒体命令。单测：`a_volume_change_is_remembered_for_the_page`、`a_volume_only_media_message_does_not_touch_the_microphone`、`boot.spec.tsx` 的 `does not send media commands merely by booting or switching modules`。
 
 ## 断流保持上一样本然后淡出
 

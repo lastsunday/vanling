@@ -1,214 +1,417 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import {
-  Alert,
-  Badge,
+  ActionIcon,
+  AppShell,
+  Burger,
+  Button,
   Center,
+  Drawer,
   Group,
   Loader,
-  Stack,
-  Tabs,
   Text,
-  Title,
 } from '@mantine/core';
+import { useMantineColorScheme } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
-import {
-  DeviceStream,
-  getDeviceKey,
-  hello as fetchHello,
-  sendAction,
-  setDeviceKey,
-  Unauthorized,
-} from './api';
-import { BACKED, ROLE_LAMP, ROLE_SCREEN, type Action, type DeviceState, type Hello } from './schemas';
-import { useHashView } from './hooks';
-import { LanguageSwitch } from './components/LanguageSwitch';
+import { hello as fetchHello } from './api';
+import { AddDeviceModal } from './components/AddDeviceModal';
+import { DeviceCard, DevicesView } from './components/DeviceCard';
+import { MoonIcon, SunIcon } from './components/Icons';
+import { MobileNav, SidebarNav } from './components/SidebarNav';
+import { TaskBar } from './components/TaskBar';
+import { deviceStore, getLegacyKey, normalizeKey, useDevices, validKey, type DeviceEntry } from './devices';
+import { hostOrigin } from './endpoint';
+import { syncSessions } from './hub';
+import { DevicePage } from './pages/DevicePage';
 import { KeyGate } from './pages/KeyGate';
-import { Overview } from './pages/Overview';
-import { Display } from './pages/Display';
-import { Rgb } from './pages/Rgb';
-import { Network } from './pages/Network';
-import { System } from './pages/System';
 import { Setup } from './pages/Setup';
-import { Media } from './pages/Media';
-import { State } from './pages/State';
+import type { Hello } from './schemas';
 
-const views = ['overview', 'media', 'state', 'display', 'rgb', 'network', 'system'] as const;
-type View = (typeof views)[number];
+const CommandPalette = lazy(() =>
+  import('./components/CommandPalette').then((module) => ({ default: module.CommandPalette })),
+);
+const DeviceMatrix = lazy(() =>
+  import('./components/DeviceMatrix').then((module) => ({ default: module.DeviceMatrix })),
+);
+
+interface Route {
+  address: string | null;
+  selection: string;
+}
+
+function readRoute(): Route {
+  const hash = window.location.hash.replace(/^#\/?/, '');
+  if (hash.startsWith('device/')) {
+    const rest = hash.slice('device/'.length);
+    const slash = rest.indexOf('/');
+    const addressPart = slash >= 0 ? rest.slice(0, slash) : rest;
+    const selectionPart = slash >= 0 ? rest.slice(slash + 1) : '';
+    try {
+      const address = decodeURIComponent(addressPart);
+      const selection = selectionPart ? decodeURIComponent(selectionPart) : 'overview';
+      if (address) {
+        return { address, selection };
+      }
+    } catch {
+      // A malformed hash lands on the device list.
+    }
+  }
+  return { address: null, selection: 'overview' };
+}
+
+function useHashRoute(): [Route, (address: string | null, selection?: string) => void] {
+  const [route, setRoute] = useState<Route>(readRoute);
+  useEffect(() => {
+    const onChange = () => setRoute(readRoute());
+    window.addEventListener('hashchange', onChange);
+    return () => window.removeEventListener('hashchange', onChange);
+  }, []);
+  const navigate = useCallback((address: string | null, selection = 'overview') => {
+    window.location.hash = address
+      ? `#/device/${encodeURIComponent(address)}/${encodeURIComponent(selection)}`
+      : '#/';
+    setRoute({ address, selection });
+  }, []);
+  return [route, navigate];
+}
+
+export const PALETTES = ['graphite', 'catppuccin', 'nord', 'isa101', 'unifi'] as const;
+export type Palette = (typeof PALETTES)[number];
+const PALETTE_KEY = 'vanling.palette';
+
+function storedPalette(): Palette {
+  try {
+    const stored = localStorage.getItem(PALETTE_KEY);
+    return PALETTES.includes(stored as Palette) ? (stored as Palette) : 'graphite';
+  } catch {
+    return 'graphite';
+  }
+}
 
 export function App() {
   const { t } = useTranslation();
-  const [info, setInfo] = useState<Hello | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [local, setLocal] = useState<Hello | null>(null);
+  const [localChecked, setLocalChecked] = useState(false);
+  const entries = useDevices();
+  const [dismissedGate, setDismissedGate] = useState(false);
+  const [route, navigate] = useHashRoute();
+  const [addOpen, setAddOpen] = useState(false);
+  const [editEntry, setEditEntry] = useState<DeviceEntry | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [matrixOpen, setMatrixOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [palette, setPalette] = useState<Palette>(storedPalette);
+  const { colorScheme, setColorScheme } = useMantineColorScheme();
+  const dark = colorScheme !== 'light';
 
   useEffect(() => {
-    fetchHello()
-      .then(setInfo)
-      .catch((error: unknown) => setProblem(error instanceof Error ? error.message : String(error)));
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key.toLowerCase() !== 'k' || !(event.metaKey || event.ctrlKey)) {
+        return;
+      }
+      event.preventDefault();
+      setPaletteOpen((open) => !open);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  if (problem) {
+  useEffect(() => {
+    document.documentElement.dataset.deckTheme = palette;
+    try {
+      localStorage.setItem(PALETTE_KEY, palette);
+    } catch {
+      // Storage can be unavailable; the palette still applies to this page.
+    }
+  }, [palette]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const timeout = window.setTimeout(() => {
+      if (!cancelled) {
+        setLocalChecked(true);
+      }
+    }, 1_500);
+    fetchHello()
+      .then((info) => {
+        if (cancelled) {
+          return;
+        }
+        window.clearTimeout(timeout);
+        if (!info.setup) {
+          const origin = hostOrigin();
+          const legacy = getLegacyKey();
+          const normalized = legacy ? normalizeKey(legacy) : '';
+          if (origin && normalized && validKey(normalized)) {
+            deviceStore.add(origin, normalized);
+          }
+        }
+        setLocal(info);
+        setLocalChecked(true);
+      })
+      .catch(() => {
+        window.clearTimeout(timeout);
+        if (!cancelled) {
+          setLocalChecked(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timeout);
+    };
+  }, []);
+
+  useEffect(() => {
+    syncSessions(entries);
+  }, [entries]);
+
+  useEffect(() => {
+    const stored = localStorage.getItem('vanling.theme');
+    if (stored === 'light' || stored === 'dark') {
+      setColorScheme(stored);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const toggleTheme = () => {
+    const next = dark ? 'light' : 'dark';
+    setColorScheme(next);
+    try {
+      localStorage.setItem('vanling.theme', next);
+    } catch {
+      // Storage is optional.
+    }
+  };
+
+  if (!localChecked) {
     return (
-      <div className="shell">
-        <Alert color="red" title={t('common.unknown')}>
-          {problem}
-        </Alert>
-      </div>
-    );
-  }
-  if (!info) {
-    return (
-      <Center h="60vh">
+      <Center mih="100vh" className="landing-bg">
         <Loader />
       </Center>
     );
   }
-  return info.setup ? <Setup info={info} /> : <Console info={info} />;
-}
 
-function Console({ info }: { info: Hello }) {
-  const { t } = useTranslation();
-  const [key, setKey] = useState<string | null>(getDeviceKey());
-  const [refused, setRefused] = useState(false);
-  const [state, setState] = useState<DeviceState | null>(null);
-  const [view, select] = useHashView<View>('overview', views);
-  const [live, setLive] = useState<DeviceStream | null>(null);
-  const [connected, setConnected] = useState(false);
+  if (local?.setup) {
+    return <Setup info={local} />;
+  }
 
-  const stream = useRef<DeviceStream | null>(null);
-
-  useEffect(() => {
-    if (!key) {
-      return;
-    }
-    const socket = new DeviceStream(
-      key,
-      setState,
-      () => {
-        setRefused(false);
-        setConnected(true);
-      },
-      () => {
-        setDeviceKey(null);
-        setKey(null);
-        setState(null);
-        setRefused(true);
-        setConnected(false);
-      },
-      () => setConnected(false),
-    );
-    stream.current = socket;
-    setLive(socket);
-    socket.connect();
-    return () => {
-      socket.close();
-      stream.current = null;
-      setLive(null);
-      setConnected(false);
-    };
-  }, [key]);
-
-  const send = async (action: Action) => {
-    if (stream.current?.send(action)) {
-      return;
-    }
-    try {
-      await sendAction(action);
-    } catch (error) {
-      if (error instanceof Unauthorized) {
-        setDeviceKey(null);
-        setKey(null);
-        setState(null);
-        setRefused(true);
-        return;
-      }
-      throw error;
-    }
-  };
-
-  const hasScreen = state === null || state.roles.includes(ROLE_SCREEN);
-  const hasLamp = state === null || state.roles.includes(ROLE_LAMP);
-  const hasRgb = hasScreen || hasLamp;
-  const hasMedia =
-    state === null || (state.backed & (BACKED.audio | BACKED.camera)) !== 0;
-
-  useEffect(() => {
-    if (
-      state &&
-      ((view === 'display' && !hasScreen) ||
-        (view === 'rgb' && !hasRgb) ||
-        (view === 'media' && !hasMedia))
-    ) {
-      select('overview');
-    }
-  }, [state, view, hasScreen, hasRgb, hasMedia, select]);
-
-  if (!key || refused) {
+  const localAddress = local ? hostOrigin() : null;
+  if (local && localAddress && entries.length === 0 && !dismissedGate) {
     return (
       <KeyGate
-        info={info}
-        refused={refused}
-        onAccepted={(accepted) => {
-          setRefused(false);
-          setKey(accepted);
+        info={local}
+        address={localAddress}
+        refused={false}
+        onAccepted={(key) => {
+          const entry = deviceStore.add(localAddress, key);
+          navigate(entry.address, 'overview');
         }}
+        onBrowse={() => setDismissedGate(true)}
       />
     );
   }
 
-  return (
-    <div className="shell">
-      <Group justify="space-between" align="center" mb="md">
-        <Stack gap={0}>
-          <Title order={2}>{t('app.name')}</Title>
-          <Text size="xs" c="dimmed" className="mono">
-            {t('app.subtitle')} · {info.mac}
-          </Text>
-        </Stack>
-        <Group gap="xs">
-          <Badge variant="light">{t('app.lan')}</Badge>
-          <LanguageSwitch />
-        </Group>
-      </Group>
+  const selectedEntry = route.address ? entries.find((entry) => entry.address === route.address) ?? null : null;
+  const selection = selectedEntry ? route.selection : 'overview';
+  const openDevice = (entry: DeviceEntry, selection = 'overview') => {
+    navigate(entry.address, selection);
+    setDrawerOpen(false);
+  };
+  const removeDevice = (entry: DeviceEntry) => {
+    deviceStore.remove(entry.address);
+    if (editEntry?.address === entry.address) {
+      setEditEntry(null);
+    }
+    if (route.address === entry.address) {
+      navigate(null, 'overview');
+    }
+  };
+  const browseDevices = () => {
+    navigate(null, 'overview');
+    setDrawerOpen(false);
+  };
+  const openModules = () => setDrawerOpen(true);
 
-      <Tabs value={view} onChange={(next) => next && select(next as View)} keepMountedMode="display-none">
-        <Tabs.List grow mb="md">
-          <Tabs.Tab value="overview">{t('nav.overview')}</Tabs.Tab>
-          {hasMedia ? <Tabs.Tab value="media">{t('nav.media')}</Tabs.Tab> : null}
-          <Tabs.Tab value="state">{t('nav.state')}</Tabs.Tab>
-          {hasScreen ? <Tabs.Tab value="display">{t('nav.display')}</Tabs.Tab> : null}
-          {hasRgb ? <Tabs.Tab value="rgb">{t('nav.rgb')}</Tabs.Tab> : null}
-          <Tabs.Tab value="network">{t('nav.network')}</Tabs.Tab>
-          <Tabs.Tab value="system">{t('nav.system')}</Tabs.Tab>
-        </Tabs.List>
-        <Tabs.Panel value="overview">
-          {state ? (
-            <Overview info={info} state={state} send={send} />
-          ) : (
-            <Center h="40vh">
-              <Loader />
-            </Center>
-          )}
-        </Tabs.Panel>
-        <Tabs.Panel value="media">
-          {state ? (
-            <Media
-              stream={live}
-              connected={connected}
-              volume={state.volume}
-              speaker={(state.backed & BACKED.playback) !== 0}
+  return (
+    <AppShell
+      header={{ height: 56 }}
+      navbar={{ width: 272, breakpoint: 'md', collapsed: { mobile: true } }}
+      padding={0}
+      className="deck-shell"
+    >
+      <AppShell.Header className="topbar">
+        <Group h="100%" px="sm" justify="space-between" wrap="nowrap">
+          <Group gap="xs" wrap="nowrap">
+            <Burger
+              opened={drawerOpen}
+              onClick={() => setDrawerOpen((open) => !open)}
+              hiddenFrom="md"
+              size="sm"
+              aria-label={t('nav.menu')}
             />
-          ) : null}
-        </Tabs.Panel>
-        <Tabs.Panel value="state">{state ? <State state={state} /> : null}</Tabs.Panel>
-        <Tabs.Panel value="display">{state ? <Display state={state} send={send} /> : null}</Tabs.Panel>
-        <Tabs.Panel value="rgb">{state ? <Rgb state={state} send={send} /> : null}</Tabs.Panel>
-        <Tabs.Panel value="network">
-          {state ? <Network state={state} send={send} /> : null}
-        </Tabs.Panel>
-        <Tabs.Panel value="system">
-          <System info={info} state={state} send={send} />
-        </Tabs.Panel>
-      </Tabs>
-    </div>
+            <button type="button" className="brand" onClick={browseDevices}>
+              <span className="brand-mark" aria-hidden>
+                ◆
+              </span>
+              <span className="brand-copy">
+                <strong>{t('app.name')}</strong>
+                <small>{t('app.controlCenter')}</small>
+              </span>
+            </button>
+          </Group>
+          <Group gap="xs" wrap="nowrap">
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              color="gray"
+              className="topbar-action"
+              onClick={() => setPaletteOpen(true)}
+            >
+              {t('palette.open')}
+            </Button>
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              color="gray"
+              className="topbar-action"
+              onClick={() => setMatrixOpen(true)}
+            >
+              {t('matrix.open')}
+            </Button>
+            <Text size="xs" c="dimmed" visibleFrom="sm" className="mono">
+              {entries.length > 0 ? t('device.count', { count: entries.length }) : t('device.none')}
+            </Text>
+            <select
+              className="palette-select"
+              aria-label={t('nav.palette')}
+              value={palette}
+              onChange={(event) => setPalette(event.currentTarget.value as Palette)}
+            >
+              {PALETTES.map((name) => (
+                <option key={name} value={name}>
+                  {t(`themes.${name}`)}
+                </option>
+              ))}
+            </select>
+            <ActionIcon
+              variant="subtle"
+              color={dark ? 'yellow' : 'gray'}
+              onClick={toggleTheme}
+              aria-label={t('nav.theme')}
+              title={t('nav.theme')}
+            >
+              {dark ? <SunIcon size={18} /> : <MoonIcon size={18} />}
+            </ActionIcon>
+          </Group>
+        </Group>
+      </AppShell.Header>
+
+      <AppShell.Navbar className="sidebar-shell">
+        <SidebarNav
+          entries={entries}
+          selectedAddress={selectedEntry?.address ?? null}
+          selection={selection}
+          onSelectDevice={openDevice}
+          onSelectSelection={(next) => selectedEntry && navigate(selectedEntry.address, next)}
+          onAdd={() => setAddOpen(true)}
+        />
+      </AppShell.Navbar>
+
+      <AppShell.Main className="deck-main">
+        <div className="deck-content">
+          <TaskBar />
+          {selectedEntry ? (
+            <DevicePage
+              key={selectedEntry.address}
+              entry={selectedEntry}
+              selection={selection}
+              onSelect={(next) => navigate(selectedEntry.address, next)}
+              onBack={browseDevices}
+              onEdit={() => setEditEntry(selectedEntry)}
+              onRemove={() => removeDevice(selectedEntry)}
+            />
+          ) : (
+            <DevicesView
+              entries={entries}
+              onOpen={openDevice}
+              onAdd={() => setAddOpen(true)}
+              onEdit={(entry) => setEditEntry(entry)}
+              onRemove={removeDevice}
+            />
+          )}
+        </div>
+      </AppShell.Main>
+
+      <Drawer
+        opened={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        position="left"
+        size={300}
+        title={
+          <span className="brand compact">
+            <span className="brand-mark" aria-hidden>
+              ◆
+            </span>
+            <strong>{t('app.name')}</strong>
+          </span>
+        }
+        className="deck-drawer"
+      >
+        <SidebarNav
+          entries={entries}
+          selectedAddress={selectedEntry?.address ?? null}
+          selection={selection}
+          onSelectDevice={openDevice}
+          onSelectSelection={(next) => {
+            setDrawerOpen(false);
+            if (selectedEntry) {
+              navigate(selectedEntry.address, next);
+            }
+          }}
+          onAdd={() => {
+            setDrawerOpen(false);
+            setAddOpen(true);
+          }}
+        />
+      </Drawer>
+
+      <MobileNav onDevices={browseDevices} onModules={openModules} onAdd={() => setAddOpen(true)} active={selectedEntry ? 'device' : 'devices'} />
+
+      <AddDeviceModal
+        opened={addOpen || editEntry !== null}
+        initial={editEntry}
+        defaultAddress={localAddress ?? ''}
+        onClose={() => {
+          setAddOpen(false);
+          setEditEntry(null);
+        }}
+        onSaved={(entry) => {
+          if (selectedEntry && editEntry?.address === entry.address) {
+            navigate(entry.address, selection);
+          }
+        }}
+      />
+
+      {paletteOpen ? (
+        <Suspense fallback={null}>
+          <CommandPalette
+            entries={entries}
+            selectedAddress={selectedEntry?.address ?? null}
+            onNavigate={(address, next) => navigate(address, next)}
+            onOpenMatrix={() => setMatrixOpen(true)}
+            onToggleTheme={toggleTheme}
+            onAddDevice={() => setAddOpen(true)}
+            onClose={() => setPaletteOpen(false)}
+          />
+        </Suspense>
+      ) : null}
+
+      {matrixOpen ? (
+        <Suspense fallback={null}>
+          <DeviceMatrix entries={entries} onClose={() => setMatrixOpen(false)} />
+        </Suspense>
+      ) : null}
+    </AppShell>
   );
 }
+
+export { DeviceCard };
