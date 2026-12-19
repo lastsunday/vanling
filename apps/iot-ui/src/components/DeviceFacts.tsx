@@ -1,7 +1,8 @@
-import { Badge, Group, Text } from '@mantine/core';
+import { Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import type { DeviceEntry } from '../devices';
-import { BACKED, PHASES, ROLE_LAMP, ROLE_SCREEN, type DeviceInfo, type DeviceState } from '../schemas';
+import { PHASES, type DeviceInfo, type DeviceState } from '../schemas';
+import { DeviceCapabilities } from './DeviceCapabilities';
 
 function kib(bytes: number): string {
   return `${Math.round(bytes / 1024)} KiB`;
@@ -22,14 +23,6 @@ function Fact({ label, value }: { label: string; value: string }) {
     </div>
   );
 }
-
-const CAPS = [
-  ['motion', BACKED.motion],
-  ['audio', BACKED.audio],
-  ['playback', BACKED.playback],
-  ['camera', BACKED.camera],
-  ['network', BACKED.network],
-] as const;
 
 /** Structured identity, network, runtime and capability facts for overviews and detail panes. */
 export function DeviceFacts({
@@ -118,23 +111,9 @@ export function DeviceFacts({
       {state ? (
         <section className="fact-group">
           <Text className="summary-title">{t('overview.capabilities')}</Text>
-          <Group gap={4} mt="xs">
-            {state.roles.includes(ROLE_SCREEN) ? (
-              <Badge size="xs" variant="light">
-                {t('overview.roles.screen')}
-              </Badge>
-            ) : null}
-            {state.roles.includes(ROLE_LAMP) ? (
-              <Badge size="xs" variant="light">
-                {t('overview.roles.lamp')}
-              </Badge>
-            ) : null}
-            {CAPS.filter(([, bit]) => (state.backed & bit) !== 0).map(([name]) => (
-              <Badge key={name} size="xs" variant="light">
-                {t(`overview.caps.${name}`)}
-              </Badge>
-            ))}
-          </Group>
+          <section className="fact-capabilities">
+            <DeviceCapabilities state={state} />
+          </section>
         </section>
       ) : null}
     </div>

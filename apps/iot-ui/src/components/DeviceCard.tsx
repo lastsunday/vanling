@@ -1,19 +1,16 @@
-import { lazy, Suspense, useMemo, useState, type DragEvent } from 'react';
+import { useMemo, useState, type DragEvent } from 'react';
 import {
   ActionIcon,
   Affix,
   Button,
-  Center,
-  Drawer,
-  Group,
-  Loader,
   Menu,
-  Modal,
+  Popover,
   Stack,
   Text,
   Tooltip,
 } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
+import type { ActionSender } from '../action';
 import type { DeviceEntry } from '../devices';
 import { deviceStore } from '../devices';
 import { useSessionFields } from '../hooks';
@@ -23,23 +20,27 @@ import {
   activeMediaTasks,
   useMediaController,
   useMediaSnapshot,
+  type MediaTask,
 } from '../mediaController';
-import { normalizeSelection } from '../manifest';
-import { BACKED, ROLE_LAMP, ROLE_SCREEN, type Action, type DeviceInfo } from '../schemas';
-import { useDeviceSnapshot } from '../session';
-import { notify } from '../toast';
-import { useGridPrefs, type CardSize } from '../layout';
+import { BACKED, ROLE_LAMP, ROLE_SCREEN, type Action, type DeviceInfo, type DeviceState } from '../schemas';
+import { availableSections, selectionForSection, type SectionId } from '../sections';
+import { useDeviceSnapshot, type DeviceSession } from '../session';
+import { flashFeedback } from '../feedback';
+import { useCardSectionPrefs, useGridPrefs, type CardSize } from '../layout';
+import { CommandFeedback } from './CommandFeedback';
+import { DeviceCapabilities } from './DeviceCapabilities';
+import { DeviceCardSections } from './DeviceCardSections';
 import { DeviceFacts } from './DeviceFacts';
-import { DeviceMotionSummary } from './DeviceMotionSummary';
 import { DeviceSummaryActions } from './DeviceSummaryActions';
-import { DeviceTaskStatus } from './DeviceTaskStatus';
+import { DeviceTaskIndicator } from './DeviceTaskIndicator';
 import { reportFeedback } from './DeviceControls';
-import { ChevronDownIcon, DragIcon, MoreIcon, PlusIcon } from './Icons';
+import {
+  DragIcon,
+  InfoIcon,
+  MoreIcon,
+  PlusIcon,
+} from './Icons';
 import { Sparkline } from './Sparkline';
-
-const DeviceWorkspace = lazy(() =>
-  import('./DeviceWorkspace').then((module) => ({ default: module.DeviceWorkspace })),
-);
 
 const SIZES: readonly CardSize[] = ['half', 'wide', 'full', 'compact'];
 
@@ -76,301 +77,121 @@ function fallbackInfo(entry: DeviceEntry): DeviceInfo {
 
 function CardSummary({
   entry,
-  onOpenWorkspace,
+  info,
+  state,
+  session,
+  manifestVersion,
+  size,
 }: {
   entry: DeviceEntry;
-  onOpenWorkspace: (selection: string) => void;
+  info: DeviceInfo;
+  state: DeviceState;
+  session: DeviceSession;
+  manifestVersion: number;
+  size: CardSize;
 }) {
   const { t } = useTranslation();
-  const session = sessionFor(entry);
-  const snapshot = useDeviceSnapshot(session);
-  const controller = useMediaController(session);
-  const media = useMediaSnapshot(controller);
-  const resolved = useMemo(
-    () => resolveManifest(snapshot.manifest, snapshot.state),
-    [snapshot.manifest, snapshot.state],
-  );
-  const online = snapshot.status === 'open';
-  const state = snapshot.state;
   const samples = session.history.ring.toArray();
+  const link = state.link;
+  const health = state.health;
   const heapValues = samples.map((sample) => sample.heapFree);
   const rssiValues = samples
     .map((sample) => sample.rssi)
     .filter((value): value is number => value !== null);
   const levelValues = samples.map((sample) => sample.level);
-
-  if (!state) {
-    return (
-      <div className="device-card-summary">
-        <Text size="xs" c="dimmed">
-          {t('connection.connecting')}
-        </Text>
-      </div>
-    );
-  }
-
-  const info = snapshot.device ?? fallbackInfo(entry);
   const total = info.heapTotal;
-  const used = Math.max(total - state.health.heapFree, 0);
+  const used = Math.max(total - health.heapFree, 0);
   const usedPct = total > 0 ? Math.min((used * 100) / total, 100) : 0;
-  const rssi = state.link.rssi;
-  const hasMotion = (state.backed & BACKED.motion) !== 0;
-  const views = resolved.supported ? resolved.views : [];
-  const canAudio = views.includes('audio') && (state.backed & BACKED.audio) !== 0;
-  const canCamera = views.includes('camera') && (state.backed & BACKED.camera) !== 0;
-  const canRecord = (state.backed & BACKED.recording) !== 0;
-  const canBacklight =
-    views.includes('display') && state.roles.includes(ROLE_SCREEN);
-  const canBrightness = views.includes('rgb') && state.roles.includes(ROLE_LAMP);
-
-  const send = (actions: Action[]) => {
-    if (!online) {
-      reportFeedback('offline');
-      return;
-    }
-    if (actions.length === 0) {
-      reportFeedback('unsupported');
-      return;
-    }
-    let ok = true;
-    for (const action of actions) {
-      ok = session.sendAction(action) && ok;
-    }
-    reportFeedback(ok ? 'sent' : 'failed');
-  };
-
-  const stopTask = (task: Parameters<typeof controller.stopTask>[0]) => {
-    controller.stopTask(task);
-    reportFeedback('stopped');
-  };
-
-  const openCamera = () => {
-    if (online) {
-      controller.setDeviceVideo(true);
-    }
-    onOpenWorkspace('camera');
-  };
-
-  const tasks = activeMediaTasks(media, state);
-  const hasFileTask = media.filePlaying || media.filePosition > 0;
-  const hasTasks = tasks.length > 0 || hasFileTask;
-  const stopTasks = () => {
-    for (const task of tasks) {
-      if (task !== 'file') {
-        controller.stopTask(task);
-      }
-    }
-    if (hasFileTask) {
-      controller.stopFile();
-    }
-    reportFeedback('stopped');
-  };
-
-  const toggleRecording = () => {
-    if (!online) {
-      reportFeedback('offline');
-      return;
-    }
-    const ok = media.deviceRecording ? controller.stopRecording() : controller.startRecording();
-    if (!ok) {
-      reportFeedback('failed');
-      return;
-    }
-    notify(
-      media.deviceRecording ? 'media.recordingStopped' : 'media.recordingStarted',
-      'ok',
-    );
-  };
+  const rssi = link.rssi;
+  const lastRssi = rssiValues[rssiValues.length - 1];
 
   return (
-    <div className="device-card-summary">
-      <section className="summary-block summary-telemetry">
-        <Group justify="space-between" gap="xs" wrap="wrap">
-          <Text className="summary-title">{t('device.telemetry')}</Text>
-          <Text size="xs" c="dimmed" className="mono summary-page">
-            {t('overview.page')} · {state.page.name || t('common.none')}
-          </Text>
-        </Group>
-        <div className="summary-metrics">
-          <div className="summary-metric">
+    <div className="device-card-summary" data-size={size}>
+      <section className="card-overview" aria-label={t('device.telemetry')}>
+        <div className="card-overview-head">
+          <div className="card-identity mono">
+            <span>{info.chip}</span>
+            <span aria-hidden>·</span>
+            <span>{info.fw}</span>
+            <span aria-hidden>·</span>
+            <span>{state.page.name || t('common.none')}</span>
+            <span aria-hidden>·</span>
+            <span>{link.ssid || t('common.none')}</span>
+          </div>
+          <Popover position="bottom-end" offset={6} shadow="md" withinPortal hideDetached={false} width={460}>
+            <Popover.Target>
+              <ActionIcon
+                size="xs"
+                variant="subtle"
+                color="gray"
+                aria-label={t('device.info')}
+                title={t('device.info')}
+              >
+                <InfoIcon size={14} />
+              </ActionIcon>
+            </Popover.Target>
+            <Popover.Dropdown className="card-popover card-facts-popover">
+              <DeviceFacts
+                entry={entry}
+                info={info}
+                state={state}
+                manifestVersion={manifestVersion}
+              />
+            </Popover.Dropdown>
+          </Popover>
+        </div>
+        <div className="card-capabilities">
+          <DeviceCapabilities state={state} compact />
+        </div>
+        <div className="card-metrics">
+          <div className="card-metric">
             <span className="metric-label">{t('system.heap')}</span>
             <span className="metric-value mono">
-              {kib(used)} / {kib(total)}
+              {kib(used)}
+              <span className="metric-sub"> / {kib(total)}</span>
             </span>
-            <div className="meter summary-meter" aria-hidden>
+            <div className="meter card-metric-meter" aria-hidden>
               <div className="meter-fill" style={{ width: `${usedPct}%` }} />
             </div>
-            <Sparkline values={heapValues} height={20} label={t('system.heapFree')} />
+            <Sparkline
+              values={heapValues}
+              height={14}
+              label={t('system.heapFree')}
+              color="var(--deck-accent)"
+            />
           </div>
-          <div className="summary-metric">
+          <div className="card-metric">
             <span className="metric-label">{t('link.signal')}</span>
             <span className="metric-value mono">{rssi === null ? '—' : `${rssi} dBm`}</span>
             <Sparkline
               values={rssiValues}
+              height={14}
               min={-95}
               max={-30}
-              height={28}
               label={t('link.signal')}
-              color="var(--deck-ok)"
+              color={lastRssi !== undefined && lastRssi < -70 ? 'var(--deck-warn)' : 'var(--deck-ok)'}
             />
           </div>
-          <div className="summary-metric">
+          <div className="card-metric">
             <span className="metric-label">{t('overview.level')}</span>
             <span className="metric-value mono">{state.level} LSB</span>
             <Sparkline
               values={levelValues}
-              height={24}
+              height={14}
               label={t('overview.level')}
               color="var(--deck-warn)"
             />
           </div>
-          <div className="summary-metric">
+          <div className="card-metric">
             <span className="metric-label">{t('system.uptime')}</span>
-            <span className="metric-value mono">{duration(state.health.uptime)}</span>
-            <span className="summary-note mono">
-              {t('overview.dropped')} {state.dropped} · {t('system.served')} {state.health.served}
+            <span className="metric-value mono">{duration(health.uptime)}</span>
+            <span className="card-metric-note mono">
+              {t('overview.dropped')} {state.dropped} · {t('system.served')} {health.served}
             </span>
           </div>
         </div>
       </section>
 
-      <div className="summary-lower">
-        {hasMotion ? (
-          <section className="summary-block summary-motion">
-            <DeviceMotionSummary state={state} />
-          </section>
-        ) : null}
-
-        <section className="summary-block summary-tasks">
-          <Group justify="space-between" gap="xs" wrap="wrap">
-            <Text className="summary-title">{t('device.tasks')}</Text>
-            <span className={`status-pill status-${snapshot.status}`}>
-              <span className="status-dot" />
-              {t(`connection.${snapshot.status}`)}
-            </span>
-          </Group>
-          <DeviceTaskStatus
-            media={media}
-            state={state}
-            history={session.history}
-            onStopTask={stopTask}
-            onStopFile={() => {
-              controller.stopFile();
-              reportFeedback('stopped');
-            }}
-          />
-        </section>
-      </div>
-
-      <section className="summary-block summary-media-dock" aria-label={t('device.mediaDock')}>
-        <Group justify="space-between" gap="xs" wrap="nowrap">
-          <Text className="summary-title">{t('device.mediaDock')}</Text>
-          <Text size="xs" c="dimmed" truncate>
-            {media.fileName ?? t('device.mediaIdle')}
-          </Text>
-        </Group>
-        <div className="media-dock-actions">
-          {canAudio ? (
-            <Button
-              size="compact-xs"
-              variant="light"
-              onClick={() => onOpenWorkspace(normalizeSelection('audio'))}
-            >
-              {t('media.localAudio')}
-            </Button>
-          ) : null}
-          {canCamera ? (
-            <Button size="compact-xs" variant="light" onClick={openCamera}>
-              {t('media.deviceCamera')}
-            </Button>
-          ) : null}
-          {media.file ? (
-            <>
-              <Button
-                size="compact-xs"
-                variant="light"
-                disabled={!online}
-                onClick={() => void controller.toggleFile()}
-              >
-                {media.filePlaying ? t('media.pauseFile') : t('media.playFile')}
-              </Button>
-              <Button
-                size="compact-xs"
-                variant="light"
-                disabled={!online || (!media.filePlaying && media.filePosition === 0)}
-                onClick={() => controller.stopFile()}
-              >
-                {t('media.stopFile')}
-              </Button>
-            </>
-          ) : null}
-          {canRecord ? (
-            <Button
-              size="compact-xs"
-              variant={media.deviceRecording ? 'filled' : 'light'}
-              color={media.deviceRecording ? 'red' : 'gray'}
-              disabled={!online}
-              onClick={toggleRecording}
-            >
-              {media.deviceRecording ? t('media.recordStop') : t('media.recordStart')}
-            </Button>
-          ) : null}
-          {media.recordingPlayback !== null ? (
-            <Button
-              size="compact-xs"
-              variant="light"
-              disabled={!online}
-              onClick={() => controller.stopRecordingPlayback()}
-            >
-              {t('media.recordingStopPlay')}
-            </Button>
-          ) : null}
-          <Text size="xs" c="dimmed" className="mono">
-            {media.deviceRecording
-              ? t('media.recordingActive')
-              : `${t('media.deviceRecordings')} ${media.recordings.length}`}
-          </Text>
-        </div>
-        {media.file ? (
-          <input
-            type="range"
-            className="media-dock-seek"
-            min={0}
-            max={100}
-            value={Math.round(media.filePosition)}
-            disabled={!online}
-            aria-label={t('media.filePlayback')}
-            onChange={(event) => controller.seekFile(Number(event.currentTarget.value) / 100)}
-          />
-        ) : null}
-      </section>
-
-      <section className="summary-block summary-facts">
-        <Text className="summary-title">{t('device.basicInfo')}</Text>
-        <DeviceFacts
-          entry={entry}
-          info={info}
-          state={state}
-          manifestVersion={snapshot.manifest?.version ?? resolved.version}
-        />
-      </section>
-
-      <DeviceSummaryActions
-        state={state}
-        online={online}
-        canAudio={canAudio}
-        canCamera={canCamera}
-        canBacklight={canBacklight}
-        canBrightness={canBrightness}
-        canRecord={canRecord}
-        recording={media.deviceRecording}
-        hasTasks={hasTasks}
-        onSend={send}
-        onOpen={(selection) => onOpenWorkspace(normalizeSelection(selection))}
-        onCamera={openCamera}
-        onRecord={toggleRecording}
-        onStopTasks={stopTasks}
-      />
     </div>
   );
 }
@@ -412,26 +233,195 @@ export function DeviceCard({
   const session = sessionFor(entry);
   const snapshot = useDeviceSnapshot(session);
   useSessionFields(session, [...SUMMARY_FIELDS], `summary:${entry.address}`);
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [selection, setSelection] = useState('overview');
+  const controller = useMediaController(session);
+  const media = useMediaSnapshot(controller);
+  const resolved = useMemo(
+    () => resolveManifest(snapshot.manifest, snapshot.state),
+    [snapshot.manifest, snapshot.state],
+  );
+  const state = snapshot.state;
+  const available = useMemo(() => availableSections(resolved, state), [resolved, state]);
+  const { prefs, update } = useCardSectionPrefs(entry.address);
+  const [activeId, setActiveId] = useState<SectionId | null>(null);
   const title = entry.label || snapshot.device?.name || shortHost(entry.address);
   const status = snapshot.status;
-  const openDrawer = (next?: string) => {
-    if (next) {
-      setSelection(normalizeSelection(next));
+  const info = snapshot.device ?? fallbackInfo(entry);
+  const online = status === 'open';
+  const views = resolved.supported ? resolved.views : [];
+  const canAudio = Boolean(state) && views.includes('audio') && (state!.backed & BACKED.audio) !== 0;
+  const canCamera =
+    Boolean(state) && views.includes('camera') && (state!.backed & BACKED.camera) !== 0;
+  const canRecord = Boolean(state) && (state!.backed & BACKED.recording) !== 0;
+  const canBacklight =
+    Boolean(state) && views.includes('display') && state!.roles.includes(ROLE_SCREEN);
+  const canBrightness =
+    Boolean(state) && views.includes('rgb') && state!.roles.includes(ROLE_LAMP);
+  const manifestVersion = snapshot.manifest?.version ?? resolved.version;
+  const address = entry.address;
+  const send = (actions: Action[]) => {
+    if (!online) {
+      reportFeedback('offline', address);
+      return;
     }
-    setModalOpen(false);
-    setDrawerOpen(true);
+    if (actions.length === 0) {
+      reportFeedback('unsupported', address);
+      return;
+    }
+    let ok = true;
+    for (const action of actions) {
+      ok = session.sendAction(action) && ok;
+    }
+    reportFeedback(ok ? 'sent' : 'failed', address);
   };
-  const openModal = () => {
-    setDrawerOpen(false);
-    setModalOpen(true);
+  const sendAction: ActionSender = (action) => {
+    if (!online) {
+      reportFeedback('offline', address);
+      return;
+    }
+    const ok = session.sendAction(action);
+    reportFeedback(ok ? 'sent' : 'failed', address);
   };
-  const openPage = () => {
-    setDrawerOpen(false);
-    setModalOpen(false);
-    onOpen(selection);
+  const stopTask = (task: MediaTask) => {
+    controller.stopTask(task);
+    reportFeedback('stopped', address);
+  };
+  const stopFile = () => {
+    controller.stopFile();
+    reportFeedback('stopped', address);
+  };
+  const stopAllTasks = () => {
+    if (state) {
+      for (const task of activeMediaTasks(media, state)) {
+        if (task !== 'file') {
+          controller.stopTask(task);
+        }
+      }
+    }
+    if (media.filePlaying || media.filePosition > 0) {
+      controller.stopFile();
+    }
+    reportFeedback('stopped', address);
+  };
+  const setHidden = (hidden: boolean) => {
+    update((current) => ({ ...current, hidden }));
+  };
+  const openFirst = (candidates: readonly SectionId[]) => {
+    const next = candidates.find((id) => available.includes(id));
+    if (next) {
+      if (prefs.hidden) {
+        setHidden(false);
+      }
+      setActiveId(next);
+    }
+    return next;
+  };
+  const openAudio = () => openFirst(['media-playback', 'media-capture', 'media-recordings']);
+  const openCamera = () => {
+    if (online) {
+      controller.setDeviceVideo(true);
+    }
+    openFirst(['media-device-camera', 'media-browser-camera']);
+  };
+  const openDisplay = () => openFirst(['display-screen', 'display-lamps']);
+  const activateSection = (id: SectionId) => {
+    if (!available.includes(id)) {
+      return;
+    }
+    if (prefs.hidden) {
+      setHidden(false);
+    }
+    setActiveId((current) =>
+      !prefs.hidden && current === id && !prefs.pinned.includes(id) ? null : id,
+    );
+  };
+  const togglePin = (id: SectionId) => {
+    if (!available.includes(id)) {
+      return;
+    }
+    const wasPinned = prefs.pinned.includes(id);
+    update((current) => {
+      if (current.pinned.includes(id)) {
+        return {
+          ...current,
+          pinned: current.pinned.filter((item) => item !== id),
+          collapsed: current.collapsed.filter((item) => item !== id),
+        };
+      }
+      return { ...current, pinned: [...current.pinned, id] };
+    });
+    if (wasPinned) {
+      if (activeId === id) {
+        setActiveId(null);
+      }
+    } else {
+      setActiveId(id);
+    }
+  };
+  const toggleCollapse = (id: SectionId) => {
+    update((current) => ({
+      ...current,
+      collapsed: current.collapsed.includes(id)
+        ? current.collapsed.filter((item) => item !== id)
+        : [...current.collapsed, id],
+    }));
+  };
+  const movePinned = (id: SectionId, delta: number) => {
+    update((current) => {
+      const order = current.pinned.filter((item) =>
+        available.includes(item as SectionId),
+      );
+      const at = order.indexOf(id);
+      const target = at + delta;
+      if (at < 0 || target < 0 || target >= order.length) {
+        return current;
+      }
+      const next = [...order];
+      const moved = next[at]!;
+      next[at] = next[target]!;
+      next[target] = moved;
+      const stale = current.pinned.filter(
+        (item) => !available.includes(item as SectionId),
+      );
+      return { ...current, pinned: [...next, ...stale] };
+    });
+  };
+  const reorderPinned = (source: SectionId, target: SectionId) => {
+    update((current) => {
+      const order = current.pinned.filter((item) =>
+        available.includes(item as SectionId),
+      );
+      const from = order.indexOf(source);
+      const to = order.indexOf(target);
+      if (from < 0 || to < 0 || from === to) {
+        return current;
+      }
+      const next = [...order];
+      const [moved] = next.splice(from, 1);
+      if (!moved) {
+        return current;
+      }
+      next.splice(to, 0, moved);
+      const stale = current.pinned.filter(
+        (item) => !available.includes(item as SectionId),
+      );
+      return { ...current, pinned: [...next, ...stale] };
+    });
+  };
+  const toggleRecording = () => {
+    if (!online) {
+      reportFeedback('offline', address);
+      return;
+    }
+    const ok = media.deviceRecording ? controller.stopRecording() : controller.startRecording();
+    if (!ok) {
+      reportFeedback('failed', address);
+      return;
+    }
+    flashFeedback(
+      address,
+      media.deviceRecording ? 'media.recordingStopped' : 'media.recordingStarted',
+      'ok',
+    );
   };
   const classes = [
     'device-card',
@@ -464,15 +454,8 @@ export function DeviceCard({
           <DragIcon size={16} />
         </button>
 
-        <button
-          type="button"
-          className="device-card-main"
-          aria-expanded={drawerOpen}
-          aria-label={`${t('device.openDrawer')} ${title}`}
-          title={t('device.openDrawer')}
-          onClick={() => openDrawer()}
-        >
-          <span className="device-card-head">
+        <div className="device-card-main">
+          <div className="device-card-head">
             <span className={`status-pill status-${status}`}>
               <span className="status-dot" />
               {t(`connection.${status}`)}
@@ -484,11 +467,46 @@ export function DeviceCard({
             <span className="device-card-meta mono">
               {snapshot.device?.chip ?? '—'} · {snapshot.device?.fw ?? '—'}
             </span>
-            <span className="device-card-chevron" aria-hidden>
-              <ChevronDownIcon size={16} />
-            </span>
-          </span>
-        </button>
+          </div>
+        </div>
+
+        {state ? (
+          <div className="device-card-actions">
+            <CommandFeedback scope={entry.address} />
+            <DeviceTaskIndicator
+              media={media}
+              state={state}
+              history={session.history}
+              online={online}
+              onStopTask={stopTask}
+              onStopFile={stopFile}
+              onStopAll={stopAllTasks}
+            />
+            <DeviceSummaryActions
+              state={state}
+              online={online}
+              canAudio={canAudio}
+              canCamera={canCamera}
+              canBacklight={canBacklight}
+              canBrightness={canBrightness}
+              canRecord={canRecord}
+              recording={media.deviceRecording}
+              onSend={send}
+              onOpen={(selection) => {
+                if (selection === 'audio') {
+                  openAudio();
+                } else if (selection === 'camera') {
+                  openCamera();
+                } else {
+                  openDisplay();
+                }
+              }}
+              onCamera={openCamera}
+              onRecord={toggleRecording}
+              onVolume={(volume) => controller.setDeviceVolume(volume)}
+            />
+          </div>
+        ) : null}
 
         <Menu position="bottom-end" withinPortal>
           <Menu.Target>
@@ -503,9 +521,9 @@ export function DeviceCard({
             </ActionIcon>
           </Menu.Target>
           <Menu.Dropdown>
-            <Menu.Item onClick={() => openDrawer()}>{t('device.openDrawer')}</Menu.Item>
-            <Menu.Item onClick={openModal}>{t('device.openModal')}</Menu.Item>
-            <Menu.Item onClick={openPage}>{t('device.openPage')}</Menu.Item>
+            <Menu.Item onClick={() => onOpen(selectionForSection(activeId))}>
+              {t('device.openPage')}
+            </Menu.Item>
             {onSize ? (
               <>
                 <Menu.Divider />
@@ -539,8 +557,39 @@ export function DeviceCard({
         </Menu>
       </div>
 
-      {snapshot.state ? (
-        <CardSummary entry={entry} onOpenWorkspace={openDrawer} />
+      {state ? (
+        <>
+          <CardSummary
+            entry={entry}
+            info={info}
+            state={state}
+            session={session}
+            manifestVersion={manifestVersion}
+            size={size}
+          />
+          <DeviceCardSections
+            entry={entry}
+            info={info}
+            state={state}
+            history={session.history}
+            session={session}
+            online={online}
+            views={views}
+            available={available}
+            activeId={activeId}
+            prefs={prefs}
+            media={media}
+            onActivate={activateSection}
+            onTogglePin={togglePin}
+            onToggleCollapse={toggleCollapse}
+            onMovePinned={movePinned}
+            onReorderPinned={reorderPinned}
+            onSetHidden={setHidden}
+            onEdit={onEdit}
+            onRemove={onRemove}
+            send={sendAction}
+          />
+        </>
       ) : (
         <div className="device-card-summary">
           <Text size="xs" c="dimmed">
@@ -548,62 +597,6 @@ export function DeviceCard({
           </Text>
         </div>
       )}
-
-      <Drawer
-        opened={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        position="right"
-        size="min(640px, 100vw)"
-        title={t('device.drawerTitle', { name: title })}
-        className="deck-drawer"
-        classNames={{ content: 'workspace-drawer', body: 'workspace-drawer-body' }}
-      >
-        <Suspense
-          fallback={
-            <Center mih="12vh">
-              <Loader size="sm" />
-            </Center>
-          }
-        >
-          <DeviceWorkspace
-            entry={entry}
-            selection={selection}
-            onSelect={setSelection}
-            onEdit={onEdit}
-            onRemove={onRemove}
-            onExpand={openModal}
-            onOpenPage={openPage}
-          />
-        </Suspense>
-      </Drawer>
-
-      {modalOpen ? (
-        <Modal
-          opened
-          onClose={() => setModalOpen(false)}
-          title={t('device.dialogTitle', { name: title })}
-          centered
-          className="deck-modal"
-          classNames={{ content: 'workspace-modal', body: 'workspace-modal-body' }}
-        >
-          <Suspense
-            fallback={
-              <Center mih="12vh">
-                <Loader size="sm" />
-              </Center>
-            }
-          >
-            <DeviceWorkspace
-              entry={entry}
-              selection={selection}
-              onSelect={setSelection}
-              onEdit={onEdit}
-              onRemove={onRemove}
-              onOpenPage={openPage}
-            />
-          </Suspense>
-        </Modal>
-      ) : null}
     </article>
   );
 }

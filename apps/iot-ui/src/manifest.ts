@@ -43,18 +43,25 @@ export function groupViews(views: readonly View[]): NavSection[] {
   return sections;
 }
 
-/** Old hash selections keep working after the State/Media split. */
+/** Old hash selections and retired media pages land on the device overview. */
 export function normalizeSelection(selection: string): string {
   if (selection === 'state') {
     return 'attitude';
   }
-  if (selection === 'media') {
-    return 'audio';
-  }
-  if (selection === 'playback') {
-    return 'audio';
+  if (
+    selection === 'media' ||
+    selection === 'audio' ||
+    selection === 'camera' ||
+    selection === 'playback'
+  ) {
+    return 'overview';
   }
   return selection;
+}
+
+/** Views still rendered as full-console pages; media lives in card sections only. */
+export function consoleViews(views: readonly View[]): View[] {
+  return views.filter((view) => view !== 'audio' && view !== 'camera');
 }
 
 export const MANIFEST_VERSION = 1;

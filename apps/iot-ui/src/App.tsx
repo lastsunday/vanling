@@ -17,7 +17,6 @@ import { AddDeviceModal } from './components/AddDeviceModal';
 import { DeviceCard, DevicesView } from './components/DeviceCard';
 import { MoonIcon, SunIcon } from './components/Icons';
 import { MobileNav, SidebarNav } from './components/SidebarNav';
-import { TaskBar } from './components/TaskBar';
 import { ToastHost } from './components/ToastHost';
 import { deviceStore, getLegacyKey, normalizeKey, useDevices, validKey, type DeviceEntry } from './devices';
 import { hostOrigin } from './endpoint';
@@ -319,7 +318,6 @@ export function App() {
 
       <AppShell.Main className="deck-main">
         <div className="deck-content">
-          <TaskBar />
           {selectedEntry ? (
             <DevicePage
               key={selectedEntry.address}

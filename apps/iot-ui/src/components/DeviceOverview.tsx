@@ -9,22 +9,14 @@ import {
   LIGHT_MODES,
   PHASES,
   PLAYBACK_PHASES,
-  ROLE_LAMP,
   ROLE_SCREEN,
   type DeviceInfo,
   type DeviceState,
 } from '../schemas';
+import { DeviceCapabilities } from './DeviceCapabilities';
 import { DeviceControls } from './DeviceControls';
 import { DeviceFacts } from './DeviceFacts';
 import { Sparkline } from './Sparkline';
-
-const caps = [
-  ['motion', BACKED.motion],
-  ['audio', BACKED.audio],
-  ['playback', BACKED.playback],
-  ['camera', BACKED.camera],
-  ['network', BACKED.network],
-] as const;
 
 /** Live controls, telemetry history, capability readout and structured device facts. */
 export function DeviceOverview({
@@ -198,25 +190,7 @@ function Telemetry({
         <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
           {t('overview.capabilities')}
         </Text>
-        <Group gap={4}>
-          {state.roles.includes(ROLE_SCREEN) ? (
-            <Badge size="xs" variant="light">
-              {t('overview.roles.screen')}
-            </Badge>
-          ) : null}
-          {state.roles.includes(ROLE_LAMP) ? (
-            <Badge size="xs" variant="light">
-              {t('overview.roles.lamp')}
-            </Badge>
-          ) : null}
-          {caps
-            .filter(([, bit]) => (state.backed & bit) !== 0)
-            .map(([name]) => (
-              <Badge key={name} size="xs" variant="light">
-                {t(`overview.caps.${name}`)}
-              </Badge>
-            ))}
-        </Group>
+        <DeviceCapabilities state={state} />
         <Text size="xs" c="dimmed" mt="sm">
           {t('overview.roleHint')}
         </Text>

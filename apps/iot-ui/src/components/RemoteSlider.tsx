@@ -48,6 +48,7 @@ export function RemoteSlider({
         step={step}
         value={local}
         disabled={disabled}
+        thumbLabel={label}
         onChange={(next) => {
           held.current = true;
           setLocal(next);
@@ -65,10 +66,12 @@ export function RemoteSlider({
 export function RemoteHue({
   label,
   value,
+  disabled = false,
   onCommit,
 }: {
   label: string;
   value: number;
+  disabled?: boolean;
   onCommit: (hue: number) => void;
 }) {
   const degrees = Math.round((value / 255) * 360);
@@ -82,7 +85,11 @@ export function RemoteHue({
   }, [degrees]);
 
   return (
-    <Stack gap={2}>
+    <Stack
+      gap={2}
+      aria-disabled={disabled || undefined}
+      style={disabled ? { opacity: 0.55, pointerEvents: 'none' } : undefined}
+    >
       <Group justify="space-between">
         <Text size="xs" c="dimmed">
           {label}
@@ -94,11 +101,18 @@ export function RemoteHue({
       <HueSlider
         size="sm"
         value={local}
+        focusable={!disabled}
         onChange={(next) => {
+          if (disabled) {
+            return;
+          }
           held.current = true;
           setLocal(next);
         }}
         onChangeEnd={(next) => {
+          if (disabled) {
+            return;
+          }
           held.current = false;
           onCommit(Math.round((next / 360) * 255));
         }}

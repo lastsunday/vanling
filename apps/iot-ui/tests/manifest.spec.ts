@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  consoleViews,
   fieldsForModule,
   fieldsForView,
   groupViews,
@@ -142,9 +143,16 @@ describe('manifest resolution', () => {
       'camera',
     ]);
     expect(groupViews(['overview']).map((section) => section.group)).toEqual(['overview']);
+    expect(consoleViews(['overview', 'attitude', 'audio', 'camera', 'display'])).toEqual([
+      'overview',
+      'attitude',
+      'display',
+    ]);
     expect(normalizeSelection('state')).toBe('attitude');
-    expect(normalizeSelection('media')).toBe('audio');
-    expect(normalizeSelection('playback')).toBe('audio');
-    expect(normalizeSelection('camera')).toBe('camera');
+    expect(normalizeSelection('media')).toBe('overview');
+    expect(normalizeSelection('audio')).toBe('overview');
+    expect(normalizeSelection('playback')).toBe('overview');
+    expect(normalizeSelection('camera')).toBe('overview');
+    expect(normalizeSelection('attitude')).toBe('attitude');
   });
 });

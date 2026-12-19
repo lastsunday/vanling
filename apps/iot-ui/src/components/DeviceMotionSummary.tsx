@@ -1,6 +1,7 @@
 import { Badge, Group, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import { BACKED, type DeviceState } from '../schemas';
+import { AttitudeScene } from './AttitudeScene';
 
 /** Lightweight six-axis glyph for cards; the full 3D scene lives in the attitude panel. */
 function AttitudeGlyph({ tilt, label }: { tilt: readonly number[]; label: string }) {
@@ -33,9 +34,13 @@ function AttitudeGlyph({ tilt, label }: { tilt: readonly number[]; label: string
 export function DeviceMotionSummary({
   state,
   detailed = false,
+  compact = false,
+  onOpen,
 }: {
   state: DeviceState;
   detailed?: boolean;
+  compact?: boolean;
+  onOpen?: () => void;
 }) {
   const { t } = useTranslation();
   if ((state.backed & BACKED.motion) === 0) {
@@ -45,6 +50,41 @@ export function DeviceMotionSummary({
   const tilt = [0, 1, 2].map((index) => (motion.tilt[index] ?? 0) / 10);
   const accel = [0, 1, 2].map((index) => motion.accel[index] ?? 0);
   const gyro = [0, 1, 2].map((index) => motion.gyro[index] ?? 0);
+
+  if (compact) {
+    const scene = (
+      <>
+        <AttitudeScene tilt={motion.tilt} label={t('state.attitude')} compact />
+        <span
+          className="motion-model-status"
+          data-valid={motion.valid ? 'true' : 'false'}
+          title={motion.valid ? t('state.live') : t('state.stale')}
+        />
+        <span className="sr-only">{motion.valid ? t('state.live') : t('state.stale')}</span>
+      </>
+    );
+    return (
+      <section
+        className="motion-summary card-motion-model"
+        data-detailed={detailed ? 'true' : 'false'}
+        data-valid={motion.valid ? 'true' : 'false'}
+      >
+        {onOpen ? (
+          <button
+            type="button"
+            className="card-motion-open"
+            aria-label={t('device.openAttitude')}
+            title={t('device.openAttitude')}
+            onClick={onOpen}
+          >
+            {scene}
+          </button>
+        ) : (
+          scene
+        )}
+      </section>
+    );
+  }
 
   return (
     <section className="motion-summary" data-detailed={detailed ? 'true' : 'false'}>

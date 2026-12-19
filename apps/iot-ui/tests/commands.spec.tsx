@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { MantineProvider } from '@mantine/core';
 import { CommandPalette } from '../src/components/CommandPalette';
@@ -12,6 +12,7 @@ import type { DeviceEntry } from '../src/devices';
 import { SUMMARY_FIELDS } from '../src/manifest';
 import type { DeviceState } from '../src/schemas';
 import { clearToasts } from '../src/toast';
+import { clearFeedback } from '../src/feedback';
 import { info, manifest, state } from './fixtures';
 
 class FakeSocket {
@@ -81,12 +82,14 @@ beforeEach(async () => {
   FakeSocket.sockets.length = 0;
   localStorage.clear();
   clearToasts();
+  clearFeedback();
 });
 
 afterEach(() => {
   cleanup();
   closeAllSessions();
   clearToasts();
+  clearFeedback();
   vi.unstubAllGlobals();
 });
 
@@ -184,12 +187,12 @@ describe('the device matrix', () => {
     await waitFor(() => expect(selectAll.indeterminate).toBe(true));
 
     fireEvent.click(button('Mute'));
-    const toasts = () => document.querySelector<HTMLElement>('.toast-host')!;
-    await waitFor(() => expect(toasts().textContent).toContain('sent'));
-    expect(toasts().textContent).toContain('unsupported');
-    expect(toasts().textContent).not.toContain('offline');
-    expect(within(row(A.address)).queryByText('sent')).toBeNull();
-    expect(within(row(B.address)).queryByText('unsupported')).toBeNull();
+    const feedbackOf = (address: string) =>
+      row(address).querySelector('.command-feedback-slot')?.textContent ?? '';
+    await waitFor(() => expect(feedbackOf(A.address)).toContain('sent'));
+    expect(feedbackOf(B.address)).toContain('unsupported');
+    expect(feedbackOf(C.address)).toBe('');
+    expect(document.querySelector('.toast-host')).toBeNull();
     expect(sent(socketA).at(-1)).toMatchObject({
       t: 'op',
       op: 'playback',
@@ -200,13 +203,12 @@ describe('the device matrix', () => {
 
     fireEvent.click(checkbox(C.address));
     await waitFor(() => expect(screen.getByText('3 selected')).toBeTruthy());
-    expect(toasts().textContent).toContain('sent');
+    expect(feedbackOf(A.address)).toContain('sent');
     expect(selectAll.checked).toBe(true);
 
     fireEvent.click(button('Lights on'));
-    await waitFor(() => expect(toasts().textContent).toContain('offline'));
-    expect(toasts().textContent).toContain('sent');
-    expect(within(row(C.address)).queryByText('offline')).toBeNull();
+    await waitFor(() => expect(feedbackOf(C.address)).toContain('offline'));
+    expect(feedbackOf(A.address)).toContain('sent');
     expect(sent(socketA).at(-1)).toMatchObject({
       t: 'op',
       op: 'glow',
@@ -224,13 +226,13 @@ describe('the device matrix', () => {
     fireEvent.click(button('Clear selection'));
     await waitFor(() => expect(screen.getByText('0 selected')).toBeTruthy());
     expect(button('Mute').disabled).toBe(true);
-    expect(toasts().textContent).toContain('offline');
+    expect(feedbackOf(C.address)).toContain('offline');
 
     fireEvent.click(checkbox(A.address));
     fireEvent.click(checkbox(B.address));
     fireEvent.click(button('Stop tasks'));
-    await waitFor(() => expect(toasts().textContent).toContain('stopped'));
-    expect(toasts().textContent).toContain('no tasks');
+    await waitFor(() => expect(feedbackOf(A.address)).toContain('stopped'));
+    expect(feedbackOf(B.address)).toContain('no tasks');
     const tail = sent(socketA).slice(-2);
     expect(tail[0]).toMatchObject({ t: 'op', op: 'audio', action: 'stop' });
     expect(tail[1]).toMatchObject({ t: 'op', op: 'playback', action: 'mute', muted: true });
@@ -296,84 +298,118 @@ describe('the device card summary and workspace', () => {
       }
     });
     const summary = container.querySelector<HTMLElement>('.device-card-summary')!;
-    expect(summary.textContent).toContain('Telemetry');
+    expect(summary.textContent).toContain('esp32c6');
+    expect(summary.textContent).toContain('test');
+    expect(summary.textContent).toContain('home');
+    expect(summary.textContent).toContain('lab');
+    expect(summary.textContent).not.toContain('192.168.1.20');
     expect(summary.textContent).toContain('1 KiB / 2 KiB');
     expect(summary.textContent).toContain('-55 dBm');
     expect(summary.textContent).toContain('0 LSB');
+    expect(summary.textContent).toContain('Screen');
+    expect(summary.textContent).toContain('Lamp');
     expect(summary.textContent).toContain('Six axes');
-    expect(summary.textContent).toContain('1.0°');
-    expect(summary.textContent).toContain('-2.0°');
-    expect(summary.textContent).toContain('3.0°');
-    expect(summary.textContent).toContain('Device playback');
-    expect(summary.textContent).toContain('Basic info');
-    expect(summary.textContent).toContain('Identity');
-    expect(within(summary).getByRole('button', { name: 'Stop' })).toBeTruthy();
-    expect(within(summary).getByRole('button', { name: 'Play a prompt tone' })).toBeTruthy();
-    expect(within(summary).getByRole('button', { name: 'Mute' })).toBeTruthy();
-    expect(within(summary).getByRole('button', { name: 'Lights on' })).toBeTruthy();
-    expect(within(summary).getByRole('button', { name: 'Lights off' })).toBeTruthy();
-    expect(within(summary).getByRole('button', { name: 'Open audio' })).toBeTruthy();
-    expect(within(summary).getByRole('button', { name: 'Open camera' })).toBeTruthy();
-    expect(within(summary).getByRole('button', { name: 'Stop tasks' })).toBeTruthy();
-    expect(summary.textContent).toContain('Screen backlight');
-    expect(summary.textContent).toContain('Lamp 2 · Brightness');
+    expect(summary.textContent).toContain('Microphone');
+    expect(summary.textContent).toContain('Playback');
+    expect(summary.textContent).toContain('Camera');
+    expect(summary.textContent).toContain('Network');
+    expect(summary.querySelector('.card-capabilities')).toBeTruthy();
+    expect(summary.querySelector('.attitude-scene')).toBeNull();
+    expect(summary.querySelector('.card-media-row')).toBeNull();
+    expect(summary.textContent).not.toContain('1.0°');
+    expect(summary.textContent).not.toContain('-2.0°');
+    expect(summary.textContent).not.toContain('3.0°');
+    expect(summary.textContent).not.toContain('No media file selected');
+    expect(summary.textContent).not.toContain('Basic info');
+    expect(summary.textContent).not.toContain('Identity');
+
+    fireEvent.click(within(summary).getByRole('button', { name: 'Device info' }));
+    expect(await screen.findByText('Identity')).toBeTruthy();
+    expect(within(screen.getByRole('dialog')).getByText('http://192.168.1.20')).toBeTruthy();
+    fireEvent.click(within(summary).getByRole('button', { name: 'Device info' }));
+
+    const taskTrigger = screen.getByRole('button', { name: '1 active tasks' });
+    fireEvent.click(taskTrigger);
+    expect(await screen.findByRole('button', { name: 'Stop' })).toBeTruthy();
+    expect(screen.getByText('Device playback')).toBeTruthy();
+    fireEvent.click(taskTrigger);
+
+    expect(within(summary).queryByRole('button', { name: 'Choose file' })).toBeNull();
     expect(container.querySelector('.device-panel')).toBeNull();
 
-    const main = container.querySelector<HTMLButtonElement>('.device-card-main')!;
+    const main = container.querySelector<HTMLElement>('.device-card-main')!;
     fireEvent.click(main);
-    const tabs = await screen.findByRole('tablist', { name: 'Device workspace' });
-    expect(tabs).toBeTruthy();
-    const drawer = document.querySelector<HTMLElement>('.workspace-drawer')!;
-    expect(drawer).toBeTruthy();
-    expect(main.getAttribute('aria-expanded')).toBe('true');
-    expect(window.location.hash).toBe('');
+    expect(document.querySelector('.workspace-drawer')).toBeNull();
+    expect(document.querySelector('.workspace-modal')).toBeNull();
+    expect(container.querySelector('.device-workspace')).toBeNull();
     expect(onOpen).not.toHaveBeenCalled();
-    const workspace = () => drawer.querySelector<HTMLElement>('.device-workspace')!;
-    const expandedSummary = container.querySelector<HTMLElement>('.device-card-summary')!;
-    expect(expandedSummary).toBeTruthy();
-    expect(expandedSummary.contains(workspace())).toBe(false);
-    expect(await within(workspace()).findByText('Identity')).toBeTruthy();
-    expect(workspace().querySelector('.device-controls')).toBeTruthy();
-    const tab = (name: string) => within(screen.getByRole('tablist', { name: 'Device workspace' })).getByRole('tab', { name });
-    expect(tab('Overview & controls').getAttribute('aria-selected')).toBe('true');
 
-    fireEvent.click(tab('Display & lighting'));
-    await waitFor(() => expect(tab('Display & lighting').getAttribute('aria-selected')).toBe('true'));
-    expect(window.location.hash).toBe('');
-    expect(onOpen).not.toHaveBeenCalled();
-    expect(await within(workspace()).findByText('Screen glow')).toBeTruthy();
-    await waitFor(() => {
-      const sub = socket.sent
-        .map((line) => JSON.parse(line) as Record<string, unknown>)
-        .filter((line) => line.t === 'sub')
-        .at(-1);
-      const requested = String(sub?.fields).split(',');
-      for (const field of ['page', 'roles', 'backlight']) {
-        expect(requested).toContain(field);
-      }
+    const icon = (name: string) =>
+      within(container.querySelector<HTMLElement>('.card-section-bar')!).getByRole('button', { name });
+    const temp = () => container.querySelector<HTMLElement>('.card-section-temp');
+
+    fireEvent.click(icon('Capture & mic'));
+    const tempSection = await waitFor(() => {
+      const element = temp();
+      expect(element?.dataset.sectionId).toBe('media-capture');
+      return element!;
     });
-
-    fireEvent.click(within(workspace()).getByRole('button', { name: 'Enlarge workspace' }));
-    await waitFor(() => expect(document.querySelector('.workspace-modal')).toBeTruthy());
+    await waitFor(() => expect(tempSection.textContent).toContain('Hear the device microphone'));
+    expect(tempSection.querySelector('.panel')).toBeTruthy();
     expect(window.location.hash).toBe('');
     expect(onOpen).not.toHaveBeenCalled();
-    const modal = () => document.querySelector<HTMLElement>('.workspace-modal')!;
-    expect(within(modal()).getByRole('tab', { name: 'Display & lighting' }).getAttribute('aria-selected')).toBe('true');
-    expect(container.querySelector('.device-card-summary')).toBeTruthy();
 
-    const close = document.querySelector<HTMLButtonElement>('.workspace-modal .mantine-Modal-close');
-    expect(close).toBeTruthy();
-    fireEvent.click(close!);
-    await waitFor(() => expect(document.querySelector('.workspace-modal')).toBeNull());
-    expect(window.location.hash).toBe('');
-    expect(sent(socket).filter((line) => line.t === 'op')).toHaveLength(0);
+    fireEvent.click(within(tempSection).getByRole('button', { name: 'Pin Capture & mic' }));
+    const pinned = await waitFor(() => {
+      const element = container.querySelector<HTMLElement>(
+        '.card-pinned-sections .card-section-pinned[data-section-id="media-capture"]',
+      );
+      expect(element).toBeTruthy();
+      return element!;
+    });
+    expect(temp()).toBeNull();
+    expect(pinned.querySelector('.card-section-body')).toBeTruthy();
+    expect(icon('Capture & mic').getAttribute('aria-pressed')).toBe('true');
 
-    fireEvent.click(main);
-    await waitFor(() => expect(document.querySelector('.workspace-drawer .device-workspace')).toBeTruthy());
-    expect(tab('Display & lighting').getAttribute('aria-selected')).toBe('true');
-    fireEvent.click(tab('Overview & controls'));
-    await waitFor(() => expect(tab('Overview & controls').getAttribute('aria-selected')).toBe('true'));
-    fireEvent.click(screen.getByRole('button', { name: 'Open full console' }));
+    fireEvent.click(icon('Display & glow'));
+    await waitFor(() => {
+      expect(temp()?.dataset.sectionId).toBe('display-screen');
+    });
+    expect(container.querySelectorAll('.card-section-pinned[data-section-id="media-capture"]')).toHaveLength(1);
+
+    fireEvent.click(icon('Capture & mic'));
+    await waitFor(() => expect(temp()).toBeNull());
+    expect(icon('Capture & mic').getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelectorAll('.card-section-pinned[data-section-id="media-capture"]')).toHaveLength(1);
+    expect(
+      container
+        .querySelector('.card-section-pinned[data-section-id="media-capture"]')
+        ?.classList.contains('is-active'),
+    ).toBe(true);
+
+    fireEvent.click(icon('Capture & mic'));
+    await waitFor(() => expect(temp()).toBeNull());
+    expect(
+      container
+        .querySelector('.card-section-pinned[data-section-id="media-capture"]')
+        ?.classList.contains('is-active'),
+    ).toBe(true);
+
+    const stored = () =>
+      JSON.parse(localStorage.getItem('vanling.card-sections') ?? '{}') as Record<
+        string,
+        { pinned: string[]; collapsed: string[] }
+      >;
+    expect(stored()[A.address]?.pinned).toEqual(['media-capture']);
+
+    fireEvent.click(within(pinned).getByRole('button', { name: 'Collapse Capture & mic' }));
+    await waitFor(() => expect(pinned.querySelector('.card-section-body')).toBeNull());
+    expect(stored()[A.address]?.collapsed).toEqual(['media-capture']);
+    fireEvent.click(within(pinned).getByRole('button', { name: 'Expand Capture & mic' }));
+    await waitFor(() => expect(pinned.querySelector('.card-section-body')).toBeTruthy());
+
+    fireEvent.click(screen.getByRole('button', { name: 'More actions desk' }));
+    fireEvent.click(await screen.findByText('Open full page'));
     expect(onOpen).toHaveBeenCalledWith('overview');
   });
 
@@ -392,18 +428,19 @@ describe('the device card summary and workspace', () => {
     const ops = () => sent(socket).filter((line) => line.t === 'op');
     const lastOp = () => ops().at(-1);
 
-    fireEvent.click(within(summary).getByRole('button', { name: 'Play a prompt tone' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Quick controls' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Play a prompt tone' }));
     expect(lastOp()).toMatchObject({ op: 'playback', action: 'next' });
-    fireEvent.click(within(summary).getByRole('button', { name: 'Mute' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Mute' }));
     expect(lastOp()).toMatchObject({ op: 'playback', action: 'mute', muted: true });
-    fireEvent.click(within(summary).getByRole('button', { name: 'Lights off' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lights off' }));
     expect(ops()).toContainEqual(
       expect.objectContaining({ op: 'glow', scope: 0 }),
     );
     expect(ops()).toContainEqual(
       expect.objectContaining({ op: 'lamp', instance: 1, mode: 'off', brightness: 60 }),
     );
-    fireEvent.click(within(summary).getByRole('button', { name: 'Lights on' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Lights on' }));
     expect(ops()).toContainEqual(
       expect.objectContaining({ op: 'glow', scope: 2, peak: 128 }),
     );
@@ -411,8 +448,8 @@ describe('the device card summary and workspace', () => {
       expect.objectContaining({ op: 'lamp', instance: 1, mode: 'solid', brightness: 60 }),
     );
 
-    const sliders = within(summary).getAllByRole('slider');
-    expect(sliders).toHaveLength(2);
+    const sliders = screen.getAllByRole('slider');
+    expect(sliders).toHaveLength(3);
     fireEvent.keyDown(sliders[0]!, { key: 'ArrowRight' });
     await waitFor(() =>
       expect(ops()).toContainEqual(
@@ -425,16 +462,24 @@ describe('the device card summary and workspace', () => {
         expect.objectContaining({ op: 'lamp', instance: 1, mode: 'solid', brightness: 61 }),
       ),
     );
+    fireEvent.keyDown(sliders[2]!, { key: 'ArrowRight' });
+    await waitFor(() =>
+      expect(sent(socket)).toContainEqual(
+        expect.objectContaining({ t: 'media', volume: 61 }),
+      ),
+    );
 
-    fireEvent.click(within(summary).getByRole('button', { name: 'Stop tasks' }));
+    const taskTrigger = screen.getByRole('button', { name: '1 active tasks' });
+    fireEvent.click(taskTrigger);
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop tasks' }));
     expect(lastOp()).toMatchObject({ op: 'playback', action: 'mute', muted: true });
     await waitFor(() =>
-      expect(document.querySelector('.toast-host')?.textContent).toContain('stopped'),
+      expect(document.querySelector('.device-card-actions .command-feedback-slot')?.textContent).toContain('stopped'),
     );
     expect(within(summary).queryByText('stopped')).toBeNull();
   });
 
-  it('opens the media workspace from summary entries and keeps summary fields subscribed', async () => {
+  it('opens merged media card sections from summary entries and keeps summary fields subscribed', async () => {
     const socket = connect(A, state);
     render(
       <MantineProvider><ToastHost />
@@ -447,10 +492,18 @@ describe('the device card summary and workspace', () => {
       expect(element).toBeTruthy();
       return element!;
     });
-    fireEvent.click(within(summary).getByRole('button', { name: 'Open audio' }));
-    expect(await screen.findByText('Hear the device microphone')).toBeTruthy();
-    const tab = (name: string) => within(screen.getByRole('tablist', { name: 'Device workspace' })).getByRole('tab', { name });
-    await waitFor(() => expect(tab('Media').getAttribute('aria-selected')).toBe('true'));
+    expect(summary.textContent).not.toContain('No media file selected');
+    expect(summary.querySelector('.card-media-row')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Quick controls' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open audio' }));
+    expect(await screen.findByText('Local audio')).toBeTruthy();
+    expect(screen.getByText('File playback')).toBeTruthy();
+    expect(screen.getByText('Device speaker')).toBeTruthy();
+    await waitFor(() => {
+      expect(document.querySelector('.card-section-temp')?.getAttribute('data-section-id')).toBe(
+        'media-playback',
+      );
+    });
     await waitFor(() => {
       const sub = socket.sent
         .map((line) => JSON.parse(line) as Record<string, unknown>)
@@ -463,10 +516,13 @@ describe('the device card summary and workspace', () => {
       expect(requested).toContain('volume');
     });
 
-    fireEvent.click(document.querySelector<HTMLButtonElement>('.device-card-main')!);
-    await waitFor(() => expect(document.querySelector('.workspace-drawer .device-workspace')).toBeTruthy());
+    expect(document.querySelector('.workspace-drawer')).toBeNull();
+    expect(document.querySelector('.workspace-modal')).toBeNull();
     expect(document.querySelector('.device-panel')).toBeNull();
     expect(document.querySelector('.device-card-summary')).toBeTruthy();
+    fireEvent.click(document.querySelector<HTMLElement>('.device-card-main')!);
+    expect(document.querySelector('.workspace-drawer')).toBeNull();
+    expect(document.querySelector('.device-card-pinned')).toBeNull();
     await waitFor(() => {
       const sub = socket.sent
         .map((line) => JSON.parse(line) as Record<string, unknown>)
@@ -478,10 +534,332 @@ describe('the device card summary and workspace', () => {
       }
     });
 
-    fireEvent.click(within(document.querySelector<HTMLElement>('.device-card-summary')!).getByRole('button', { name: 'Open camera' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Quick controls' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open camera' }));
     expect(await screen.findByText('Device picture')).toBeTruthy();
-    await waitFor(() => expect(tab('Media').getAttribute('aria-selected')).toBe('true'));
+    await waitFor(() =>
+      expect(document.querySelector('.card-section-temp')?.getAttribute('data-section-id')).toBe(
+        'media-device-camera',
+      ),
+    );
     expect(FakeSocket.sockets.some((item) => item.url.endsWith('/ws/video'))).toBe(true);
+  });
+
+  it('shows live and file audio parameters in section popovers and updates summaries immediately', async () => {
+    connect(A, state);
+    const { container } = render(
+      <MantineProvider><ToastHost />
+        <Harness entry={A} onOpen={vi.fn()} />
+      </MantineProvider>,
+    );
+    const bar = await waitFor(() => {
+      const element = container.querySelector<HTMLElement>('.card-section-bar');
+      expect(element).toBeTruthy();
+      return element!;
+    });
+
+    fireEvent.click(within(bar).getByRole('button', { name: 'Capture & mic' }));
+    const capture = await waitFor(() => {
+      const element = container.querySelector<HTMLElement>(
+        '.card-section-temp[data-section-id="media-capture"]',
+      );
+      expect(element).toBeTruthy();
+      return element!;
+    });
+    await waitFor(() =>
+      expect(capture.textContent).toContain('Frame 20 ms · Live 24 kbit/s'),
+    );
+    fireEvent.click(within(capture).getByRole('button', { name: 'Advanced parameters' }));
+    expect(await screen.findByText(/Format is fixed to Opus/)).toBeTruthy();
+    const frame = screen.getByLabelText('Frame duration', { selector: 'input' });
+    fireEvent.click(frame);
+    fireEvent.click(await screen.findByRole('option', { name: '40 ms', hidden: true }));
+    await waitFor(() =>
+      expect(capture.textContent).toContain('Frame 40 ms · Live 24 kbit/s'),
+    );
+    const liveRate = screen.getByLabelText('Live voice bitrate', { selector: 'input' });
+    fireEvent.click(liveRate);
+    fireEvent.click(await screen.findByRole('option', { name: '32 kbit/s', hidden: true }));
+    await waitFor(() =>
+      expect(capture.textContent).toContain('Frame 40 ms · Live 32 kbit/s'),
+    );
+
+    fireEvent.click(within(bar).getByRole('button', { name: 'Media playback' }));
+    const playback = await waitFor(() => {
+      const element = container.querySelector<HTMLElement>(
+        '.card-section-temp[data-section-id="media-playback"]',
+      );
+      expect(element).toBeTruthy();
+      return element!;
+    });
+    await waitFor(() =>
+      expect(playback.textContent).toContain('File 48 kbit/s · Batch 50'),
+    );
+    fireEvent.click(within(playback).getByRole('button', { name: 'Advanced parameters' }));
+    const rate = await screen.findByLabelText('File playback bitrate', { selector: 'input' });
+    fireEvent.click(rate);
+    fireEvent.click(await screen.findByRole('option', { name: '96 kbit/s', hidden: true }));
+    await waitFor(() =>
+      expect(playback.textContent).toContain('File 96 kbit/s · Batch 50'),
+    );
+    const batch = screen.getByLabelText('Packets per batch', { selector: 'input' });
+    fireEvent.click(batch);
+    fireEvent.click(await screen.findByRole('option', { name: '25', hidden: true }));
+    await waitFor(() =>
+      expect(playback.textContent).toContain('File 96 kbit/s · Batch 25'),
+    );
+  });
+
+  it('merges display controls and puts the 3D attitude with touch and tilt history in one section', async () => {
+    connect(A, state);
+    const { container } = render(
+      <MantineProvider><ToastHost />
+        <Harness entry={A} onOpen={vi.fn()} />
+      </MantineProvider>,
+    );
+    const bar = await waitFor(() => {
+      const element = container.querySelector<HTMLElement>('.card-section-bar');
+      expect(element).toBeTruthy();
+      return element!;
+    });
+    const names = within(bar)
+      .getAllByRole('button')
+      .map((button) => button.getAttribute('aria-label'));
+    expect(names).not.toContain('Backlight');
+    expect(names).not.toContain('Screen glow');
+    expect(names).not.toContain('Touch input');
+    expect(names).not.toContain('Six axes');
+    expect(names).not.toContain('Tilt history');
+    expect(names).not.toContain('Advanced parameters');
+    expect(names).toContain('Display & glow');
+    expect(names).toContain('Attitude');
+
+    fireEvent.click(within(bar).getByRole('button', { name: 'Display & glow' }));
+    const screen = await waitFor(() => {
+      const element = container.querySelector<HTMLElement>(
+        '.card-section-temp[data-section-id="display-screen"]',
+      );
+      expect(element).toBeTruthy();
+      return element!;
+    });
+    await waitFor(() => expect(screen.textContent).toContain('Screen backlight'));
+    expect(screen.textContent).toContain('Screen glow');
+    expect(screen.querySelectorAll('.panel')).toHaveLength(2);
+
+    fireEvent.click(within(bar).getByRole('button', { name: 'Attitude' }));
+    const attitude = await waitFor(() => {
+      const element = container.querySelector<HTMLElement>(
+        '.card-section-temp[data-section-id="attitude"]',
+      );
+      expect(element).toBeTruthy();
+      return element!;
+    });
+    expect(await within(attitude).findByText('Accel')).toBeTruthy();
+    expect(attitude.querySelector('.attitude-section-grid .attitude-scene')).toBeTruthy();
+    expect(attitude.textContent).toContain('Touch');
+    expect(attitude.textContent).toContain('Attitude history');
+    expect(attitude.querySelectorAll('.panel')).toHaveLength(3);
+  });
+
+  it('keeps playback-only media sections gated to the speaker without capture or file modules', async () => {
+    connect(A, { ...state, backed: 4, audio: 0, playback: 0 });
+    const { container } = render(
+      <MantineProvider><ToastHost />
+        <Harness entry={A} onOpen={vi.fn()} />
+      </MantineProvider>,
+    );
+    const bar = await waitFor(() => {
+      const element = container.querySelector<HTMLElement>('.card-section-bar');
+      expect(element).toBeTruthy();
+      return element!;
+    });
+    expect(within(bar).getByRole('button', { name: 'Media playback' })).toBeTruthy();
+    expect(within(bar).queryByRole('button', { name: 'Capture & mic' })).toBeNull();
+    expect(within(bar).queryByRole('button', { name: 'Recordings' })).toBeNull();
+    fireEvent.click(within(bar).getByRole('button', { name: 'Media playback' }));
+    const playback = await waitFor(() => {
+      const element = container.querySelector<HTMLElement>(
+        '.card-section-temp[data-section-id="media-playback"]',
+      );
+      expect(element).toBeTruthy();
+      return element!;
+    });
+    expect(playback.textContent).toContain('Device speaker');
+    expect(playback.textContent).not.toContain('File playback');
+    expect(playback.textContent).not.toContain('Local audio');
+  });
+
+  it('pins on long press, cancels on early release or move, and reorders pinned sections', async () => {
+    connect(A, state);
+    const { container } = render(
+      <MantineProvider><ToastHost />
+        <Harness entry={A} onOpen={vi.fn()} />
+      </MantineProvider>,
+    );
+    await waitFor(() => expect(container.querySelector('.device-card-sections')).toBeTruthy());
+    const bar = container.querySelector<HTMLElement>('.card-section-bar')!;
+    const icon = (name: string) => within(bar).getByRole('button', { name });
+    const temp = () => container.querySelector<HTMLElement>('.card-section-temp');
+    const pinnedIds = () =>
+      [...container.querySelectorAll<HTMLElement>('.card-section-pinned')].map(
+        (element) => element.dataset.sectionId,
+      );
+    const storedPinned = () =>
+      (
+        JSON.parse(localStorage.getItem('vanling.card-sections') ?? '{}') as Record<
+          string,
+          { pinned: string[] }
+        >
+      )[A.address]?.pinned;
+
+    const capture = icon('Capture & mic');
+    fireEvent.pointerDown(capture, { pointerType: 'mouse', button: 0 });
+    fireEvent.pointerUp(capture, { pointerType: 'mouse', button: 0 });
+    fireEvent.click(capture);
+    await waitFor(() => expect(temp()?.dataset.sectionId).toBe('media-capture'));
+    expect(pinnedIds()).toEqual([]);
+
+    const screen = icon('Display & glow');
+    fireEvent.pointerDown(screen, { pointerType: 'touch' });
+    fireEvent.pointerMove(screen, { pointerType: 'touch' });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 550));
+    });
+    fireEvent.pointerUp(screen, { pointerType: 'touch' });
+    fireEvent.click(screen);
+    await waitFor(() => expect(temp()?.dataset.sectionId).toBe('display-screen'));
+    expect(pinnedIds()).toEqual([]);
+
+    fireEvent.pointerDown(screen, { pointerType: 'mouse', button: 0 });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 550));
+    });
+    fireEvent.pointerUp(screen, { pointerType: 'mouse', button: 0 });
+    fireEvent.click(screen);
+    await waitFor(() => expect(pinnedIds()).toEqual(['display-screen']));
+    expect(temp()).toBeNull();
+
+    fireEvent.click(icon('Capture & mic'));
+    const section = await waitFor(() => {
+      const element = container.querySelector<HTMLElement>(
+        '.card-section-temp[data-section-id="media-capture"]',
+      );
+      expect(element).toBeTruthy();
+      return element!;
+    });
+    fireEvent.click(within(section).getByRole('button', { name: 'Pin Capture & mic' }));
+    await waitFor(() => expect(pinnedIds()).toEqual(['display-screen', 'media-capture']));
+
+    const source = container.querySelector<HTMLElement>(
+      '.card-section-pinned[data-section-id="media-capture"]',
+    )!;
+    const target = container.querySelector<HTMLElement>(
+      '.card-section-pinned[data-section-id="display-screen"]',
+    )!;
+    const dataTransfer = {
+      effectAllowed: '',
+      setData: vi.fn(),
+      getData: vi.fn(() => 'media-capture'),
+    };
+    fireEvent.dragStart(
+      within(source).getByRole('button', { name: 'Drag Capture & mic to reorder' }),
+      { dataTransfer },
+    );
+    fireEvent.dragOver(target, { dataTransfer });
+    fireEvent.drop(target, { dataTransfer });
+    await waitFor(() => expect(pinnedIds()).toEqual(['media-capture', 'display-screen']));
+    expect(storedPinned()).toEqual(['media-capture', 'display-screen']);
+
+    const firstSection = container.querySelector<HTMLElement>(
+      '.card-section-pinned[data-section-id="media-capture"]',
+    )!;
+    const up = within(firstSection).getByRole('button', { name: 'Move Capture & mic up' });
+    expect((up as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(firstSection).getByRole('button', { name: 'Move Capture & mic down' }));
+    await waitFor(() => expect(pinnedIds()).toEqual(['display-screen', 'media-capture']));
+    expect(storedPinned()).toEqual(['display-screen', 'media-capture']);
+  });
+
+  it('persists pinned order and collapse state per device across remounts', async () => {
+    connect(A, state);
+    const view = render(
+      <MantineProvider><ToastHost />
+        <Harness entry={A} onOpen={vi.fn()} />
+      </MantineProvider>,
+    );
+    await waitFor(() => expect(view.container.querySelector('.card-section-bar')).toBeTruthy());
+    const bar = () => view.container.querySelector<HTMLElement>('.card-section-bar')!;
+    fireEvent.click(within(bar()).getByRole('button', { name: 'Capture & mic' }));
+    const temp = await waitFor(() => {
+      const element = view.container.querySelector<HTMLElement>('.card-section-temp');
+      expect(element).toBeTruthy();
+      return element!;
+    });
+    const pinned = within(temp).getByRole('button', { name: 'Pin Capture & mic' });
+    fireEvent.click(pinned);
+    const capture = await waitFor(() => {
+      const element = view.container.querySelector<HTMLElement>(
+        '.card-section-pinned[data-section-id="media-capture"]',
+      );
+      expect(element).toBeTruthy();
+      return element!;
+    });
+    fireEvent.click(within(capture).getByRole('button', { name: 'Collapse Capture & mic' }));
+    await waitFor(() => expect(capture.querySelector('.card-section-body')).toBeNull());
+    view.unmount();
+
+    connect(B, state);
+    const other = render(
+      <MantineProvider><ToastHost />
+        <Harness entry={B} onOpen={vi.fn()} />
+      </MantineProvider>,
+    );
+    await waitFor(() => expect(other.container.querySelector('.card-section-bar')).toBeTruthy());
+    expect(other.container.querySelector('.card-section-pinned')).toBeNull();
+    other.unmount();
+
+    const again = render(
+      <MantineProvider><ToastHost />
+        <Harness entry={A} onOpen={vi.fn()} />
+      </MantineProvider>,
+    );
+    const restored = await waitFor(() => {
+      const element = again.container.querySelector<HTMLElement>(
+        '.card-section-pinned[data-section-id="media-capture"]',
+      );
+      expect(element).toBeTruthy();
+      return element!;
+    });
+    expect(restored.querySelector('.card-section-body')).toBeNull();
+    fireEvent.click(within(restored).getByRole('button', { name: 'Expand Capture & mic' }));
+    await waitFor(() => expect(restored.querySelector('.card-section-body')).toBeTruthy());
+  });
+
+  it('keeps media sections in the icon bar without the media summary row', async () => {
+    connect(A, state);
+    render(
+      <MantineProvider><ToastHost />
+        <Harness entry={A} onOpen={vi.fn()} />
+      </MantineProvider>,
+    );
+    await waitFor(() => expect(document.querySelector('.device-card-summary')).toBeTruthy());
+    expect(document.querySelector('.card-media-row')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'More actions desk' }));
+    fireEvent.click(await screen.findByText('Compact'));
+    await waitFor(() => expect(document.querySelector('.device-card-summary')?.getAttribute('data-size')).toBe('compact'));
+    expect(document.querySelector('.card-media-row')).toBeNull();
+    const bar = document.querySelector<HTMLElement>('.card-section-bar')!;
+    fireEvent.click(within(bar).getByRole('button', { name: 'Media playback' }));
+    const temp = await waitFor(() => {
+      const element = document.querySelector<HTMLElement>(
+        '.card-section-temp[data-section-id="media-playback"]',
+      );
+      expect(element).toBeTruthy();
+      return element!;
+    });
+    expect(await within(temp).findByRole('button', { name: 'Choose file' })).toBeTruthy();
+    expect(within(temp).getByText('Local audio')).toBeTruthy();
+    expect(within(temp).getByText('Device speaker')).toBeTruthy();
   });
 
   it('maps legacy selections onto merged tabs and stacks generic modules together', async () => {
@@ -526,13 +904,18 @@ describe('the device card summary and workspace', () => {
     await waitFor(() => expect(tab('Display & lighting').getAttribute('aria-selected')).toBe('true'));
     expect(await screen.findByText('Screen glow')).toBeTruthy();
 
-    rerender(
-      <MantineProvider><ToastHost />
-        <DeviceWorkspace {...props} selection="camera" />
-      </MantineProvider>,
-    );
-    await waitFor(() => expect(tab('Media').getAttribute('aria-selected')).toBe('true'));
-    expect(await screen.findByText('Device picture')).toBeTruthy();
+    for (const legacy of ['camera', 'audio', 'media', 'playback']) {
+      rerender(
+        <MantineProvider><ToastHost />
+          <DeviceWorkspace {...props} selection={legacy} />
+        </MantineProvider>,
+      );
+      await waitFor(() =>
+        expect(tab('Overview & controls').getAttribute('aria-selected')).toBe('true'),
+      );
+      expect(screen.queryByRole('tab', { name: 'Media' })).toBeNull();
+      expect(document.querySelector('.media-tabs')).toBeNull();
+    }
 
     rerender(
       <MantineProvider><ToastHost />
@@ -549,7 +932,6 @@ describe('the device card summary and workspace', () => {
     expect(names).toEqual([
       'Overview & controls',
       'Display & lighting',
-      'Media',
       'Attitude',
       'System & network',
       'Generic modules',
@@ -595,11 +977,14 @@ describe('the enhanced matrix filtering, sorting and details', () => {
     await waitFor(() => expect(screen.getByText('2 selected')).toBeTruthy());
 
     fireEvent.click(screen.getByRole('button', { name: 'Mute desk' }));
-    await waitFor(() => expect(document.querySelector('.toast-host')?.textContent).toContain('sent'));
+    const rowFeedback = (address: string) =>
+      row(address)?.querySelector('.command-feedback-slot')?.textContent ?? '';
+    await waitFor(() => expect(rowFeedback(A.address)).toContain('sent'));
     expect(sent(socketA).at(-1)).toMatchObject({ t: 'op', op: 'playback', action: 'mute', muted: true });
     expect(sent(socketB).filter((line) => line.t === 'op')).toHaveLength(0);
     expect(document.querySelector('.matrix-feedback-summary')).toBeNull();
-    expect(within(row(A.address)!).queryByText('sent')).toBeNull();
+    expect(document.querySelector('.toast-host')).toBeNull();
+    expect(rowFeedback(B.address)).toBe('');
 
     const search = screen.getByLabelText('Search devices');
     fireEvent.change(search, { target: { value: 'lamp' } });
@@ -607,8 +992,7 @@ describe('the enhanced matrix filtering, sorting and details', () => {
     expect(row(B.address)).toBeTruthy();
     expect(row(C.address)).toBeNull();
     await waitFor(() => expect(screen.getByText('1 selected')).toBeTruthy());
-    expect(document.querySelector('.toast-host')?.textContent).toContain('sent');
-    expect(within(row(B.address)!).queryByText('sent')).toBeNull();
+    expect(rowFeedback(B.address)).toBe('');
     fireEvent.change(search, { target: { value: '' } });
     await waitFor(() => expect(row(A.address)).toBeTruthy());
     expect((within(row(A.address)!).getByRole('checkbox') as HTMLInputElement).checked).toBe(false);

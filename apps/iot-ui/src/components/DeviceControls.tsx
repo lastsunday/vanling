@@ -5,7 +5,8 @@ import type { DeviceSession } from '../session';
 import { useMediaController, useMediaSnapshot, type MediaTask } from '../mediaController';
 import { BACKED, LIGHTING_CONTROL, ROLE_LAMP, ROLE_SCREEN, type Action, type DeviceState } from '../schemas';
 import { RemoteSlider } from './RemoteSlider';
-import { notify, type ToastTone } from '../toast';
+import { flashFeedback } from '../feedback';
+import type { ToastTone } from '../toastTypes';
 import { DeviceTaskStatus } from './DeviceTaskStatus';
 
 const FEEDBACK_TONE: Record<string, ToastTone> = {
@@ -18,9 +19,9 @@ const FEEDBACK_TONE: Record<string, ToastTone> = {
   failed: 'error',
 };
 
-export function reportFeedback(feedback: string): void {
+export function reportFeedback(feedback: string, scope: string): void {
   const tone = FEEDBACK_TONE[feedback] ?? 'info';
-  notify(`matrix.feedback.${feedback}`, tone);
+  flashFeedback(scope, `matrix.feedback.${feedback}`, tone);
 }
 
 /** Live controls shared by the expanded workspace and the matrix detail pane. */
@@ -40,6 +41,7 @@ export function DeviceControls({
   showTasks?: boolean;
 }) {
   const { t } = useTranslation();
+  const address = session.getEntry().address;
   const controller = useMediaController(session);
   const media = useMediaSnapshot(controller);
   const playback = (state.backed & BACKED.playback) !== 0;
@@ -51,23 +53,23 @@ export function DeviceControls({
 
   const send = (actions: Action[]) => {
     if (!online) {
-      reportFeedback('offline');
+      reportFeedback('offline', address);
       return;
     }
     if (actions.length === 0) {
-      reportFeedback('unsupported');
+      reportFeedback('unsupported', address);
       return;
     }
     let ok = true;
     for (const action of actions) {
       ok = session.sendAction(action) && ok;
     }
-    reportFeedback(ok ? 'sent' : 'failed');
+    reportFeedback(ok ? 'sent' : 'failed', address);
   };
 
   const stopTask = (task: MediaTask) => {
     controller.stopTask(task);
-    reportFeedback('stopped');
+    reportFeedback('stopped', address);
   };
 
   const showControlBlock =
@@ -172,7 +174,7 @@ export function DeviceControls({
             onStopTask={stopTask}
             onStopFile={() => {
               controller.stopFile();
-              reportFeedback('stopped');
+              reportFeedback('stopped', address);
             }}
           />
         </section>

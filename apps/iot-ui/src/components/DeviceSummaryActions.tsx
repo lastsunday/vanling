@@ -1,4 +1,4 @@
-import { Button, Group, Text } from '@mantine/core';
+import { ActionIcon, Button, Popover, Stack, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import { lampAction, lightActions } from '../deviceActions';
 import {
@@ -9,9 +9,10 @@ import {
   type Action,
   type DeviceState,
 } from '../schemas';
+import { SlidersIcon } from './Icons';
 import { RemoteSlider } from './RemoteSlider';
 
-/** Capability-gated quick bar at the bottom of every device summary card. */
+/** Capability-gated quick controls tucked behind a header popover. */
 export function DeviceSummaryActions({
   state,
   online,
@@ -21,12 +22,11 @@ export function DeviceSummaryActions({
   canBrightness,
   canRecord = false,
   recording = false,
-  hasTasks,
   onSend,
   onOpen,
   onCamera,
   onRecord,
-  onStopTasks,
+  onVolume,
 }: {
   state: DeviceState;
   online: boolean;
@@ -36,12 +36,11 @@ export function DeviceSummaryActions({
   canBrightness: boolean;
   canRecord?: boolean;
   recording?: boolean;
-  hasTasks: boolean;
   onSend: (actions: Action[]) => void;
   onOpen: (selection: 'audio' | 'camera' | 'display') => void;
   onCamera: () => void;
   onRecord?: () => void;
-  onStopTasks: () => void;
+  onVolume: (volume: number) => void;
 }) {
   const { t } = useTranslation();
   const playback = (state.backed & BACKED.playback) !== 0;
@@ -57,128 +56,139 @@ export function DeviceSummaryActions({
     canCamera ||
     canBacklight ||
     canBrightness ||
-    canRecord ||
-    hasTasks;
+    canRecord;
   if (!visible) {
     return null;
   }
+  const hasSlider = canBacklight || (canBrightness && lampSlots.length > 0) || playback;
   return (
-    <section className="summary-quick" aria-label={t('device.controls')}>
-      <Group justify="space-between" gap="xs" wrap="wrap">
-        <Text className="summary-title">{t('device.controls')}</Text>
-      </Group>
-
-      <div className="summary-quick-actions">
-        {playback ? (
-          <>
-            <Button
-              size="compact-xs"
-              variant="light"
-              disabled={!online}
-              onClick={() => onSend([{ op: 'playback', action: 'next' }])}
-            >
-              {t('media.chime')}
-            </Button>
-            <Button
-              size="compact-xs"
-              variant="light"
-              disabled={!online}
-              onClick={() =>
-                onSend([{ op: 'playback', action: 'mute', muted: !state.muted }])
-              }
-            >
-              {state.muted ? t('media.unmute') : t('media.mute')}
-            </Button>
-          </>
-        ) : null}
-        {hasLights ? (
-          <>
-            <Button
-              size="compact-xs"
-              variant="light"
-              disabled={!online}
-              onClick={() => onSend(lightActions(state, true))}
-            >
-              {t('matrix.lightsOn')}
-            </Button>
-            <Button
-              size="compact-xs"
-              variant="light"
-              disabled={!online}
-              onClick={() => onSend(lightActions(state, false))}
-            >
-              {t('matrix.lightsOff')}
-            </Button>
-          </>
-        ) : null}
-        {canAudio ? (
-          <Button size="compact-xs" variant="light" onClick={() => onOpen('audio')}>
-            {t('device.openAudio')}
-          </Button>
-        ) : null}
-        {canCamera ? (
-          <Button size="compact-xs" variant="light" onClick={onCamera}>
-            {t('device.openCamera')}
-          </Button>
-        ) : null}
-        {canRecord ? (
-          <Button
-            size="compact-xs"
-            variant={recording ? 'filled' : 'light'}
-            color={recording ? 'red' : 'gray'}
-            disabled={!online}
-            onClick={() => onRecord?.()}
-          >
-            {recording ? t('media.recordStop') : t('media.recordStart')}
-          </Button>
-        ) : null}
-        {hasTasks ? (
-          <Button
-            size="compact-xs"
-            variant="light"
-            color="yellow"
-            disabled={!online}
-            onClick={onStopTasks}
-          >
-            {t('matrix.stopTasks')}
-          </Button>
-        ) : null}
-      </div>
-
-      {canBacklight || (canBrightness && lampSlots.length > 0) ? (
-        <div className="summary-quick-sliders">
-          {canBacklight ? (
-            <RemoteSlider
-              label={t('display.backlight')}
-              value={state.backlight}
-              unit="%"
-              disabled={!online}
-              onCommit={(pct) =>
-                onSend([{ op: 'lighting', control: LIGHTING_CONTROL.backlight, pct }])
-              }
-            />
-          ) : null}
-          {canBrightness
-            ? lampSlots.map((instance) => {
-                const light = state.lights[instance];
-                if (!light) {
-                  return null;
-                }
-                return (
-                  <RemoteSlider
-                    key={instance}
-                    label={`${t('rgb.lamp')} ${instance + 1} · ${t('rgb.brightness')}`}
-                    value={light.brightness}
-                    min={0}
-                    max={255}
+    <Popover position="bottom-end" offset={6} shadow="md" withinPortal hideDetached={false} width={280}>
+      <Popover.Target>
+        <ActionIcon
+          size="sm"
+          variant="subtle"
+          color="gray"
+          aria-label={t('device.controls')}
+          title={t('device.controls')}
+        >
+          <SlidersIcon size={16} />
+        </ActionIcon>
+      </Popover.Target>
+      <Popover.Dropdown className="card-popover quick-controls-popover">
+        <Stack gap="xs">
+          <Text className="summary-title">{t('device.controls')}</Text>
+          {playback || hasLights || canAudio || canCamera || canRecord ? (
+            <div className="card-quick-actions">
+              {playback ? (
+                <>
+                  <Button
+                    size="compact-xs"
+                    variant="light"
                     disabled={!online}
-                    onCommit={(brightness) => onSend([lampAction(instance, light, { brightness })])}
-                  />
-                );
-              })
-            : null}
-        </div>
-      ) : null}
-    </section>
+                    onClick={() => onSend([{ op: 'playback', action: 'next' }])}
+                  >
+                    {t('media.chime')}
+                  </Button>
+                  <Button
+                    size="compact-xs"
+                    variant="light"
+                    disabled={!online}
+                    onClick={() =>
+                      onSend([{ op: 'playback', action: 'mute', muted: !state.muted }])
+                    }
+                  >
+                    {state.muted ? t('media.unmute') : t('media.mute')}
+                  </Button>
+                </>
+              ) : null}
+              {hasLights ? (
+                <>
+                  <Button
+                    size="compact-xs"
+                    variant="light"
+                    disabled={!online}
+                    onClick={() => onSend(lightActions(state, true))}
+                  >
+                    {t('matrix.lightsOn')}
+                  </Button>
+                  <Button
+                    size="compact-xs"
+                    variant="light"
+                    disabled={!online}
+                    onClick={() => onSend(lightActions(state, false))}
+                  >
+                    {t('matrix.lightsOff')}
+                  </Button>
+                </>
+              ) : null}
+              {canAudio ? (
+                <Button size="compact-xs" variant="light" onClick={() => onOpen('audio')}>
+                  {t('device.openAudio')}
+                </Button>
+              ) : null}
+              {canCamera ? (
+                <Button size="compact-xs" variant="light" onClick={onCamera}>
+                  {t('device.openCamera')}
+                </Button>
+              ) : null}
+              {canRecord ? (
+                <Button
+                  size="compact-xs"
+                  variant={recording ? 'filled' : 'light'}
+                  color={recording ? 'red' : 'gray'}
+                  disabled={!online}
+                  onClick={() => onRecord?.()}
+                >
+                  {recording ? t('media.recordStop') : t('media.recordStart')}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+          {hasSlider ? (
+            <div className="card-quick-sliders">
+              {canBacklight ? (
+                <RemoteSlider
+                  label={t('display.backlight')}
+                  value={state.backlight}
+                  unit="%"
+                  disabled={!online}
+                  onCommit={(pct) =>
+                    onSend([{ op: 'lighting', control: LIGHTING_CONTROL.backlight, pct }])
+                  }
+                />
+              ) : null}
+              {canBrightness
+                ? lampSlots.map((instance) => {
+                    const light = state.lights[instance];
+                    if (!light) {
+                      return null;
+                    }
+                    return (
+                      <RemoteSlider
+                        key={instance}
+                        label={`${t('rgb.lamp')} ${instance + 1} · ${t('rgb.brightness')}`}
+                        value={light.brightness}
+                        min={0}
+                        max={255}
+                        disabled={!online}
+                        onCommit={(brightness) => onSend([lampAction(instance, light, { brightness })])}
+                      />
+                    );
+                  })
+                : null}
+              {playback ? (
+                <RemoteSlider
+                  label={t('media.deviceVolume')}
+                  value={state.volume}
+                  unit="%"
+                  disabled={!online}
+                  onCommit={onVolume}
+                />
+              ) : null}
+            </div>
+          ) : null}
+        </Stack>
+      </Popover.Dropdown>
+    </Popover>
   );
 }

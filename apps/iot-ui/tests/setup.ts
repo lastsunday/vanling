@@ -22,3 +22,8 @@ class ResizeObserver {
 
 vi.stubGlobal('ResizeObserver', ResizeObserver);
 localStorage.setItem('vanling.lang', 'en');
+
+Object.defineProperty(Element.prototype, 'scrollIntoView', {
+  writable: true,
+  value: vi.fn(),
+});

@@ -3,7 +3,7 @@ import { Modal, TextInput, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import type { DeviceEntry } from '../devices';
 import { sessionFor } from '../hub';
-import { VIEW_LABEL, resolveManifest, type View } from '../manifest';
+import { VIEW_LABEL, consoleViews, resolveManifest, type View } from '../manifest';
 
 interface Command {
   id: string;
@@ -66,7 +66,7 @@ export function CommandPalette({
       const session = sessionFor(selected);
       const snapshot = session.getSnapshot();
       const resolved = resolveManifest(snapshot.manifest, snapshot.state);
-      const views: View[] = resolved.supported ? resolved.views : [];
+      const views: View[] = resolved.supported ? consoleViews(resolved.views) : [];
       const title = selected.label || snapshot.device?.name || hostOf(selected.address);
       for (const view of views) {
         list.push({

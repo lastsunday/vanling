@@ -11,6 +11,8 @@ import {
 import { useTranslation } from 'react-i18next';
 import type { ActionSender } from '../../action';
 import { RemoteHue, RemoteSlider } from '../RemoteSlider';
+import type { SectionId } from '../../sections';
+import type { View } from '../../manifest';
 import {
   EFFECT_NAMES,
   EFFECT_STEADY,
@@ -34,76 +36,67 @@ type Mode = (typeof modes)[number];
 
 type LampPatch = Partial<Omit<Light, 'mode'>> & { mode?: Mode };
 
-/** Screen backlight, screen glow and lamp surfaces in one lazily loaded panel. */
-export default function DisplayPanel({
-  state,
-  send,
-}: {
+export interface DisplaySectionProps {
   state: DeviceState;
   send: ActionSender;
-}) {
-  const { t } = useTranslation();
-  const lampSlots = state.roles
+  online?: boolean;
+  views?: readonly View[];
+}
+
+function lampSlotsOf(state: DeviceState): number[] {
+  return state.roles
     .map((role, instance) => (role === ROLE_LAMP ? instance : -1))
     .filter((instance) => instance >= 0);
-  const hasScreen = state.roles.includes(ROLE_SCREEN);
+}
 
+export function BacklightSection({ state, send, online = true }: DisplaySectionProps) {
+  const { t } = useTranslation();
   return (
-    <Stack gap="md">
-      {hasScreen ? (
-        <Card withBorder padding="md" radius="md" className="panel">
-          <Text size="xs" c="dimmed" tt="uppercase" mb="xs">
-            {t('display.backlight')}
+    <Card withBorder padding="md" radius="md" className="panel media-section">
+      <Text size="xs" c="dimmed" tt="uppercase" mb="xs">
+        {t('display.backlight')}
+      </Text>
+      <RemoteSlider
+        label={t('display.level')}
+        value={state.backlight}
+        unit="%"
+        disabled={!online}
+        onCommit={(pct) => void send({ op: 'lighting', control: LIGHTING_CONTROL.backlight, pct })}
+      />
+      <Text size="xs" c="dimmed" mt="sm">
+        {t('display.hint')}
+      </Text>
+      <Group justify="space-between" mt="md">
+        <Stack gap={0}>
+          <Text size="xs" c="dimmed" tt="uppercase">
+            {t('display.page')}
           </Text>
-          <RemoteSlider
-            label={t('display.level')}
-            value={state.backlight}
-            unit="%"
-            onCommit={(pct) => void send({ op: 'lighting', control: LIGHTING_CONTROL.backlight, pct })}
-          />
-          <Text size="xs" c="dimmed" mt="sm">
-            {t('display.hint')}
+          <Text size="sm" className="mono">
+            {state.page.name || t('common.none')}
           </Text>
-          <Group justify="space-between" mt="md">
-            <Stack gap={0}>
-              <Text size="xs" c="dimmed" tt="uppercase">
-                {t('display.page')}
-              </Text>
-              <Text size="sm" className="mono">
-                {state.page.name || t('common.none')}
-              </Text>
-            </Stack>
-          </Group>
-        </Card>
-      ) : null}
-
-      {hasScreen ? <GlowCard glow={state.glow} send={send} /> : null}
-
-      {lampSlots.length > 0 ? (
-        <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
-          {lampSlots.map((instance) => (
-            <LampCard
-              key={instance}
-              instance={instance}
-              light={state.lights[instance]}
-              send={send}
-            />
-          ))}
-        </SimpleGrid>
-      ) : null}
-
-      {!hasScreen && lampSlots.length === 0 ? (
-        <Card withBorder padding="md" radius="md" className="panel">
-          <Text size="sm" c="dimmed">
-            {t('rgb.absent')}
-          </Text>
-        </Card>
-      ) : null}
-    </Stack>
+        </Stack>
+      </Group>
+    </Card>
   );
 }
 
-function GlowCard({ glow, send }: { glow: Glow; send: ActionSender }) {
+export function GlowSection({
+  state,
+  send,
+  online = true,
+}: DisplaySectionProps) {
+  return <GlowCard glow={state.glow} send={send} disabled={!online} />;
+}
+
+function GlowCard({
+  glow,
+  send,
+  disabled,
+}: {
+  glow: Glow;
+  send: ActionSender;
+  disabled: boolean;
+}) {
   const { t } = useTranslation();
   const set = (patch: Partial<Glow>) => {
     const next = { ...glow, ...patch };
@@ -118,7 +111,7 @@ function GlowCard({ glow, send }: { glow: Glow; send: ActionSender }) {
   };
 
   return (
-    <Card withBorder padding="md" radius="md" className="panel">
+    <Card withBorder padding="md" radius="md" className="panel media-section">
       <Group justify="space-between" mb="xs">
         <Text size="xs" c="dimmed" tt="uppercase">
           {t('rgb.screen')}
@@ -132,6 +125,7 @@ function GlowCard({ glow, send }: { glow: Glow; send: ActionSender }) {
       <SegmentedControl
         fullWidth
         size="xs"
+        disabled={disabled}
         data={scopes.map(([name, value]) => ({
           label: t(`lights.scopes.${name}`),
           value: String(value),
@@ -148,6 +142,7 @@ function GlowCard({ glow, send }: { glow: Glow; send: ActionSender }) {
           <Button
             key={name}
             size="compact-xs"
+            disabled={disabled}
             variant={glow.pattern === code ? 'filled' : 'light'}
             onClick={() => set({ pattern: code })}
           >
@@ -164,14 +159,21 @@ function GlowCard({ glow, send }: { glow: Glow; send: ActionSender }) {
           max={5000}
           step={50}
           unit=" ms"
+          disabled={disabled}
           onCommit={(period) => set({ period })}
         />
-        <RemoteHue label={t('rgb.hue')} value={glow.hue} onCommit={(hue) => set({ hue })} />
+        <RemoteHue
+          label={t('rgb.hue')}
+          value={glow.hue}
+          disabled={disabled}
+          onCommit={(hue) => set({ hue })}
+        />
         <RemoteSlider
           label={t('rgb.peak')}
           value={glow.peak}
           min={32}
           max={255}
+          disabled={disabled}
           onCommit={(peak) => set({ peak })}
         />
       </Stack>
@@ -179,14 +181,43 @@ function GlowCard({ glow, send }: { glow: Glow; send: ActionSender }) {
   );
 }
 
+export function LampsSection({ state, send, online = true }: DisplaySectionProps) {
+  const { t } = useTranslation();
+  const lampSlots = lampSlotsOf(state);
+  if (lampSlots.length === 0) {
+    return (
+      <Card withBorder padding="md" radius="md" className="panel">
+        <Text size="sm" c="dimmed">
+          {t('rgb.absent')}
+        </Text>
+      </Card>
+    );
+  }
+  return (
+    <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
+      {lampSlots.map((instance) => (
+        <LampCard
+          key={instance}
+          instance={instance}
+          light={state.lights[instance]}
+          send={send}
+          disabled={!online}
+        />
+      ))}
+    </SimpleGrid>
+  );
+}
+
 function LampCard({
   instance,
   light,
   send,
+  disabled,
 }: {
   instance: number;
   light: Light;
   send: ActionSender;
+  disabled: boolean;
 }) {
   const { t } = useTranslation();
   const mode: Mode = LIGHT_MODES[light.mode] ?? 'off';
@@ -206,7 +237,7 @@ function LampCard({
   };
 
   return (
-    <Card withBorder padding="md" radius="md" className="panel">
+    <Card withBorder padding="md" radius="md" className="panel media-section">
       <Group justify="space-between" mb="xs">
         <Text size="sm" fw={500}>
           {t('rgb.lamp')} {instance + 1}
@@ -221,6 +252,7 @@ function LampCard({
       <SegmentedControl
         fullWidth
         size="xs"
+        disabled={disabled}
         data={modes.map((name) => ({ label: t(`lights.mode.${name}`), value: name }))}
         value={mode}
         onChange={(value) => set({ mode: value as Mode })}
@@ -236,6 +268,7 @@ function LampCard({
               <Button
                 key={name}
                 size="compact-xs"
+                disabled={disabled}
                 variant={light.effect === code ? 'filled' : 'light'}
                 onClick={() =>
                   set(code === EFFECT_STEADY ? { mode: 'solid', effect: code } : { mode: 'breath', effect: code })
@@ -254,9 +287,15 @@ function LampCard({
           value={light.brightness}
           min={0}
           max={255}
+          disabled={disabled}
           onCommit={(brightness) => set({ brightness })}
         />
-        <RemoteHue label={t('rgb.hue')} value={light.hue} onCommit={(hue) => set({ hue })} />
+        <RemoteHue
+          label={t('rgb.hue')}
+          value={light.hue}
+          disabled={disabled}
+          onCommit={(hue) => set({ hue })}
+        />
         {mode === 'breath' ? (
           <RemoteSlider
             label={t('rgb.period')}
@@ -265,10 +304,68 @@ function LampCard({
             max={5000}
             step={50}
             unit=" ms"
+            disabled={disabled}
             onCommit={(period) => set({ period })}
           />
         ) : null}
       </Stack>
     </Card>
+  );
+}
+
+export function ScreenSection({ state, send, online = true, views }: DisplaySectionProps) {
+  const hasScreen = state.roles.includes(ROLE_SCREEN);
+  const showBacklight = hasScreen && (!views || views.includes('display'));
+  const showGlow = hasScreen && (!views || views.includes('rgb'));
+  if (!showBacklight && !showGlow) {
+    return null;
+  }
+  return (
+    <Stack gap="md" className="media-section">
+      {showBacklight ? (
+        <BacklightSection state={state} send={send} online={online} />
+      ) : null}
+      {showGlow ? <GlowSection state={state} send={send} online={online} /> : null}
+    </Stack>
+  );
+}
+
+export function DisplaySectionContent({
+  section,
+  ...props
+}: DisplaySectionProps & { section: SectionId }) {
+  switch (section) {
+    case 'display-screen':
+      return <ScreenSection {...props} />;
+    case 'display-lamps':
+      return <LampsSection {...props} />;
+    default:
+      return null;
+  }
+}
+
+/** Screen backlight, screen glow and lamp surfaces in one lazily loaded panel. */
+export default function DisplayPanel({
+  state,
+  send,
+  online = true,
+}: DisplaySectionProps) {
+  const { t } = useTranslation();
+  const lampSlots = lampSlotsOf(state);
+  const hasScreen = state.roles.includes(ROLE_SCREEN);
+
+  return (
+    <Stack gap="md">
+      {hasScreen ? <BacklightSection state={state} send={send} online={online} /> : null}
+      {hasScreen ? <GlowSection state={state} send={send} online={online} /> : null}
+      {lampSlots.length > 0 ? <LampsSection state={state} send={send} online={online} /> : null}
+      {!hasScreen && lampSlots.length === 0 ? (
+        <Card withBorder padding="md" radius="md" className="panel">
+          <Text size="sm" c="dimmed">
+            {t('rgb.absent')}
+          </Text>
+        </Card>
+      ) : null}
+    </Stack>
   );
 }

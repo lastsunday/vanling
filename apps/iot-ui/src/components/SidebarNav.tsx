@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import type { DeviceEntry } from '../devices';
 import { sessionFor } from '../hub';
 import {
+  consoleViews,
   groupViews,
   normalizeSelection,
   resolveManifest,
@@ -154,7 +155,7 @@ function DeviceModules({
   const active = normalizeSelection(selection);
   const views: View[] = unsupported
     ? []
-    : (['overview', ...resolved.views] as View[]).filter(
+    : (['overview', ...consoleViews(resolved.views)] as View[]).filter(
         (view, index, all) => all.indexOf(view) === index,
       );
   const sections = groupViews(views);

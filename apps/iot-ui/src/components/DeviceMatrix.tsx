@@ -32,6 +32,7 @@ import {
   type DeviceState,
 } from '../schemas';
 import type { DeviceSnapshot } from '../session';
+import { CommandFeedback } from './CommandFeedback';
 import { DeviceControls, reportFeedback } from './DeviceControls';
 import { DeviceFacts } from './DeviceFacts';
 import { DeviceMotionSummary } from './DeviceMotionSummary';
@@ -452,6 +453,7 @@ function MatrixRow({
       </Table.Td>
       <Table.Td className="matrix-actions-cell" onClick={(event) => event.stopPropagation()}>
         <div className="matrix-row-actions">
+          <CommandFeedback scope={entry.address} />
           {playback && state ? (
             <Button
               size="compact-xs"
@@ -645,8 +647,8 @@ export function DeviceMatrix({
   };
 
   const announce = (result: Record<string, MatrixFeedback>) => {
-    for (const feedback of Object.values(result)) {
-      reportFeedback(feedback);
+    for (const [address, feedback] of Object.entries(result)) {
+      reportFeedback(feedback, address);
     }
   };
 
@@ -969,6 +971,7 @@ export function DeviceMatrix({
                         {activeEntry.address}
                       </Text>
                     </div>
+                    <CommandFeedback scope={activeEntry.address} />
                     <span className={`status-pill status-${activeSnapshot.status}`}>
                       <span className="status-dot" />
                       {t(`connection.${activeSnapshot.status}`)}

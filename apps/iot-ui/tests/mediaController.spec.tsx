@@ -17,6 +17,41 @@ import { state } from './fixtures';
 
 const entry: DeviceEntry = { address: 'http://192.168.1.20', key: 'ABCD2345', addedAt: 1 };
 
+function stubUrlObject() {
+  const create = vi.fn((blob: Blob) => `blob:clip-${blob.size}`);
+  const revoke = vi.fn();
+  const snapshot = (name: 'createObjectURL' | 'revokeObjectURL') =>
+    Object.getOwnPropertyDescriptor(URL, name);
+  const savedCreate = snapshot('createObjectURL');
+  const savedRevoke = snapshot('revokeObjectURL');
+  Object.defineProperty(URL, 'createObjectURL', {
+    configurable: true,
+    writable: true,
+    value: create,
+  });
+  Object.defineProperty(URL, 'revokeObjectURL', {
+    configurable: true,
+    writable: true,
+    value: revoke,
+  });
+  return {
+    create,
+    revoke,
+    restore: () => {
+      if (savedCreate) {
+        Object.defineProperty(URL, 'createObjectURL', savedCreate);
+      } else {
+        delete (URL as unknown as Record<string, unknown>).createObjectURL;
+      }
+      if (savedRevoke) {
+        Object.defineProperty(URL, 'revokeObjectURL', savedRevoke);
+      } else {
+        delete (URL as unknown as Record<string, unknown>).revokeObjectURL;
+      }
+    },
+  };
+}
+
 class FakeSession {
   readonly fields: Array<{ fields: string[] | null; owner: string }> = [];
   readonly cleared: string[] = [];
@@ -305,6 +340,112 @@ describe('the resident media controller', () => {
     fake.setState({ ...state, audio: 0 });
     await waitFor(() => expect(screen.queryByText('Device capture')).toBeNull());
   });
+  it('keeps browser local preview state and playback in the resident controller', async () => {
+    const { device } = session();
+    const controller = mediaControllerFor(device);
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockImplementation(function (this: HTMLMediaElement) {
+        Object.defineProperty(this, 'paused', { configurable: true, value: false });
+        return Promise.resolve();
+      });
+    const pause = vi
+      .spyOn(HTMLMediaElement.prototype, 'pause')
+      .mockImplementation(function (this: HTMLMediaElement) {
+        Object.defineProperty(this, 'paused', { configurable: true, value: true });
+      });
+    const urls = stubUrlObject();
+    try {
+      const first = new File(['one'], 'one.wav', { type: 'audio/wav' });
+      controller.chooseLocal(first);
+      expect(controller.getSnapshot().localFile).toBe(first);
+      expect(controller.getSnapshot().localUrl).toBe('blob:clip-3');
+      expect(controller.getSnapshot().localPlaying).toBe(false);
+
+      controller.setPreviewVolume(35);
+      expect(controller.getSnapshot().previewVolume).toBe(35);
+      controller.toggleLocal();
+      await Promise.resolve();
+      expect(play).toHaveBeenCalledTimes(1);
+      expect(controller.getSnapshot().localPlaying).toBe(true);
+
+      controller.toggleLocal();
+      expect(pause).toHaveBeenCalledTimes(1);
+      expect(controller.getSnapshot().localPlaying).toBe(false);
+
+      controller.toggleLocal();
+      await Promise.resolve();
+      expect(controller.getSnapshot().localPlaying).toBe(true);
+      controller.stopLocal();
+      expect(controller.getSnapshot().localPlaying).toBe(false);
+
+      controller.toggleLocal();
+      await Promise.resolve();
+      const second = new File(['two-two'], 'two.wav', { type: 'audio/wav' });
+      controller.chooseLocal(second);
+      expect(urls.revoke).toHaveBeenCalledWith('blob:clip-3');
+      expect(controller.getSnapshot().localPlaying).toBe(false);
+      expect(controller.getSnapshot().localFile).toBe(second);
+
+      disposeMediaController(entry.address);
+      expect(urls.revoke).toHaveBeenCalledWith('blob:clip-3');
+    } finally {
+      urls.restore();
+    }
+  });
+
+  it('records browser camera clips without unmounting the recorder', async () => {
+    const { fake, device } = session();
+    const controller = mediaControllerFor(device);
+    const urls = stubUrlObject();
+    vi.spyOn(MediaSession.prototype, 'startCamera').mockResolvedValue({
+      getTracks: () => [],
+    } as unknown as MediaStream);
+    vi.spyOn(MediaSession.prototype, 'startCameraFrames').mockImplementation(() => {});
+    class FakeRecorder {
+      state = 'inactive';
+      mimeType = 'video/webm';
+      ondataavailable: ((event: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      start() {
+        this.state = 'recording';
+      }
+      stop() {
+        this.state = 'inactive';
+        this.ondataavailable?.({ data: new Blob(['clip']) });
+        this.onstop?.();
+      }
+    }
+    vi.stubGlobal('MediaRecorder', FakeRecorder);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    try {
+      await controller.setRemote(true);
+      expect(controller.getSnapshot().remote).toBe(true);
+      expect(fake.openVideos).toEqual([{ video: false, remote: true, fps: 1 }]);
+
+      expect(controller.startCameraRecording()).toBe(true);
+      expect(controller.getSnapshot().cameraRecording).toBe(true);
+      controller.stopCameraRecording();
+      const clip = controller.getSnapshot().cameraClip;
+      expect(controller.getSnapshot().cameraRecording).toBe(false);
+      expect(clip).toEqual({
+        url: 'blob:clip-4',
+        name: expect.stringMatching(/^vanling-camera-\d+\.webm$/),
+      });
+      controller.downloadCameraClip();
+      expect(click).toHaveBeenCalledTimes(1);
+
+      expect(controller.startCameraRecording()).toBe(true);
+      await controller.setRemote(false);
+      expect(controller.getSnapshot().remote).toBe(false);
+      expect(controller.getSnapshot().cameraRecording).toBe(false);
+      expect(controller.getSnapshot().cameraClip?.name).toMatch(/^vanling-camera-\d+\.webm$/);
+      expect(urls.revoke).toHaveBeenCalledWith('blob:clip-4');
+    } finally {
+      vi.unstubAllGlobals();
+      urls.restore();
+    }
+  });
 });
 
 describe('the media snapshot helpers', () => {
@@ -319,6 +460,12 @@ describe('the media snapshot helpers', () => {
       fps: '1',
       audioConfig: { frameMs: 20, liveBitrate: 24_000, fileBitrate: 64_000, fileBatch: 32 },
       playVolume: 80,
+      localFile: null,
+      localUrl: null,
+      localPlaying: false,
+      previewVolume: 80,
+      cameraRecording: false,
+      cameraClip: null,
       file: null,
       fileName: null,
       filePlaying: true,

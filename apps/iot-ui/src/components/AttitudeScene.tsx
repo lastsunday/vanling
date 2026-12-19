@@ -29,9 +29,11 @@ const PINS = Array.from({ length: 7 }, (_, index) => index);
 export function AttitudeScene({
   tilt,
   label,
+  compact = false,
 }: {
   tilt: readonly number[];
   label: string;
+  compact?: boolean;
 }) {
   const target = quatFromTilt([tilt[0] ?? 0, tilt[1] ?? 0, tilt[2] ?? 0]);
   const current = useRef<Quat>(target);
@@ -90,7 +92,7 @@ export function AttitudeScene({
 
   return (
     <div
-      className="attitude-scene"
+      className={`attitude-scene${compact ? ' is-compact' : ''}`}
       aria-label={label}
       role="img"
     >

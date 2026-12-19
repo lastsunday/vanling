@@ -17,27 +17,23 @@ import {
   type View,
 } from '../manifest';
 import { useDeviceSnapshot } from '../session';
-import { BACKED, type DeviceInfo } from '../schemas';
+import type { DeviceInfo } from '../schemas';
+import { CommandFeedback } from './CommandFeedback';
 import { GenericModule } from './GenericModule';
 
 const DeviceOverview = lazy(() =>
   import('./DeviceOverview').then((module) => ({ default: module.DeviceOverview })),
 );
 const DisplayPanel = lazy(() => import('./workspace/DisplayPanel'));
-const MediaPanel = lazy(() => import('./workspace/MediaPanel'));
 const AttitudePanel = lazy(() => import('./workspace/AttitudePanel'));
 const SystemPanel = lazy(() => import('./workspace/SystemPanel'));
 
-type WorkspaceTabId = 'overview' | 'display' | 'media' | 'attitude' | 'system' | 'modules';
+type WorkspaceTabId = 'overview' | 'display' | 'attitude' | 'system' | 'modules';
 
 const SELECTION_TAB: Record<string, WorkspaceTabId> = {
   overview: 'overview',
   display: 'display',
   rgb: 'display',
-  audio: 'media',
-  camera: 'media',
-  media: 'media',
-  playback: 'media',
   attitude: 'attitude',
   state: 'attitude',
   network: 'system',
@@ -85,9 +81,6 @@ function tabsOf(resolved: ResolvedManifest, t: (key: string) => string): Workspa
   if (present.has('display') || present.has('rgb')) {
     tabs.push({ id: 'display', label: t('device.tabs.display') });
   }
-  if (present.has('audio') || present.has('camera')) {
-    tabs.push({ id: 'media', label: t('device.tabs.media') });
-  }
   if (present.has('attitude')) {
     tabs.push({ id: 'attitude', label: t('device.tabs.attitude') });
   }
@@ -107,9 +100,6 @@ function selectionForTab(tab: WorkspaceTabId, resolved: ResolvedManifest): strin
   }
   if (tab === 'display') {
     return has('display') ? 'display' : 'rgb';
-  }
-  if (tab === 'media') {
-    return has('audio') ? 'audio' : 'camera';
   }
   if (tab === 'attitude') {
     return 'attitude';
@@ -152,11 +142,9 @@ function fieldsForTab(
   const group: readonly View[] =
     tab === 'display'
       ? ['display', 'rgb']
-      : tab === 'media'
-        ? ['audio', 'camera']
-        : tab === 'attitude'
-          ? ['attitude']
-          : ['network', 'system'];
+      : tab === 'attitude'
+        ? ['attitude']
+        : ['network', 'system'];
   const fields: string[] = [];
   for (const view of group) {
     if (!present.has(view)) {
@@ -224,14 +212,6 @@ export function DeviceWorkspace({
   const mappedTab = tabIdForSelection(normalized);
   const current: WorkspaceTabId =
     mappedTab && tabs.some((tab) => tab.id === mappedTab) ? mappedTab : 'overview';
-  const mediaPane: 'audio' | 'camera' =
-    normalized === 'camera' && resolved.views.includes('camera')
-      ? 'camera'
-      : resolved.views.includes('audio')
-        ? 'audio'
-        : resolved.views.includes('camera')
-          ? 'camera'
-          : 'audio';
 
   const select = (next: string) => {
     if (selection === undefined) {
@@ -285,6 +265,7 @@ export function DeviceWorkspace({
           ))}
         </div>
         <Group gap={6} wrap="nowrap" className="workspace-actions">
+          <CommandFeedback scope={entry.address} />
           {onExpand ? (
             <Button size="compact-xs" variant="light" onClick={onExpand}>
               {t('device.expandDialog')}
@@ -348,19 +329,6 @@ export function DeviceWorkspace({
         ) : current === 'display' ? (
           <Suspense fallback={<PanelFallback />}>
             <DisplayPanel state={state} send={send} />
-          </Suspense>
-        ) : current === 'media' ? (
-          <Suspense fallback={<PanelFallback />}>
-            <MediaPanel
-              session={session}
-              volume={state.volume}
-              speaker={(state.backed & BACKED.playback) !== 0}
-              state={state}
-              history={session.history}
-              view={mediaPane}
-              onSelect={(pane) => select(pane)}
-              send={send}
-            />
           </Suspense>
         ) : current === 'attitude' ? (
           <Suspense fallback={<PanelFallback />}>

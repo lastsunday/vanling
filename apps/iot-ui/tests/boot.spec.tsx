@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import type { DeviceInfo, DeviceState, Manifest } from '../src/schemas';
 
 const api = vi.hoisted(() => ({
@@ -174,19 +174,12 @@ const manifest: Manifest = {
   ],
 };
 
-const deviceCardButton = () => {
-  const button = document.querySelector<HTMLButtonElement>('.device-card-main');
-  if (!button) {
-    throw new Error('device card did not render');
-  }
-  return button;
-};
-
 const openDeviceConsole = async () => {
-  fireEvent.click(deviceCardButton());
-  fireEvent.click(
-    await screen.findByRole('button', { name: 'Open full console' }, { timeout: 4_000 }),
-  );
+  fireEvent.click(screen.getByRole('button', { name: /^More actions/ }));
+  fireEvent.click(await screen.findByText('Open full page'));
+  await waitFor(() => expect(document.querySelector('.device-page')).toBeTruthy(), {
+    timeout: 4_000,
+  });
 };
 
 const sideNavItem = (label: string) => {
@@ -217,6 +210,8 @@ afterEach(async () => {
   main.root.unmount();
   const hub = await import('../src/hub');
   hub.closeAllSessions();
+  const feedback = await import('../src/feedback');
+  feedback.clearFeedback();
   vi.useRealTimers();
 });
 
@@ -253,22 +248,18 @@ describe('the console entry', () => {
 
     await openDeviceConsole();
 
-    for (const name of [
-      'Overview',
-      'Attitude',
-      'Display',
-      'Lighting',
-      'Audio',
-      'Camera',
-      'Network',
-      'System',
-    ]) {
+    for (const name of ['Overview', 'Attitude', 'Display', 'Lighting', 'Network', 'System']) {
       await waitFor(() => expect(sideNavItem(name)).toBeTruthy());
     }
+    expect(
+      [...document.querySelectorAll<HTMLElement>('.side-navlink')].some((item) =>
+        ['Audio', 'Camera'].includes(item.textContent?.trim() ?? ''),
+      ),
+    ).toBe(false);
     const groups = [...document.querySelectorAll<HTMLElement>('.side-group-label')].map(
       (label) => label.textContent?.trim(),
     );
-    expect(groups).toEqual(['Overview', 'Sense', 'Control', 'Media', 'Link', 'System']);
+    expect(groups).toEqual(['Overview', 'Sense', 'Control', 'Link', 'System']);
     await waitFor(() => expect(document.body.textContent).toContain('lab'));
   });
 
@@ -283,21 +274,11 @@ describe('the console entry', () => {
 
     expect(connection.instances).toHaveLength(1);
     expect(connection.instances[0]?.sendMedia).toHaveLength(0);
+    expect(document.querySelector('.media-tabs')).toBeNull();
 
-    fireEvent.click(sideNavItem('Audio'));
-    expect(await screen.findByText('Hear the device microphone')).toBeTruthy();
-    const tabs = document.querySelector('.media-tabs');
-    expect(tabs).toBeTruthy();
-
-    fireEvent.click(sideNavItem('Camera'));
-    expect(await screen.findByText('Device picture')).toBeTruthy();
-    expect(document.querySelector('.media-tabs')).toBe(tabs);
-
-    fireEvent.click(sideNavItem('Audio'));
-    expect(await screen.findByText('Prompt and mute')).toBeTruthy();
-    fireEvent.click(sideNavItem('Camera'));
-    expect(document.querySelector('.media-tabs')).toBe(tabs);
-
+    fireEvent.click(sideNavItem('Attitude'));
+    expect(await screen.findByText('Six axes')).toBeTruthy();
+    expect(document.querySelector('.media-tabs')).toBeNull();
     fireEvent.click(sideNavItem('System'));
     expect(await screen.findByText('Firmware')).toBeTruthy();
     expect(document.querySelector('.deck-main .mantine-SegmentedControl-root')).toBeNull();
@@ -332,7 +313,7 @@ describe('the console entry', () => {
     expect(Number(bodyLines[1]?.getAttribute('y2'))).toBeGreaterThan(80);
   });
 
-  it('normalizes the retired playback hash onto the audio pane', async () => {
+  it('normalizes retired media hashes onto the overview pane', async () => {
     localStorage.setItem('vanling.device-key', 'ABCD2345');
     api.hello.mockResolvedValue(info);
     window.history.replaceState(
@@ -343,12 +324,15 @@ describe('the console entry', () => {
 
     await import('../src/main');
 
-    expect(await screen.findByText('Hear the device microphone')).toBeTruthy();
-    expect(document.querySelector('.media-tabs')).toBeTruthy();
-    expect(await screen.findByRole('button', { name: 'Play a prompt tone' })).toBeTruthy();
+    await waitFor(() => expect(document.querySelector('.device-workspace')).toBeTruthy());
+    const overview = screen.getByRole('tab', { name: 'Overview & controls' });
+    expect(overview.getAttribute('aria-selected')).toBe('true');
+    expect(screen.queryByRole('tab', { name: 'Media' })).toBeNull();
+    expect(document.querySelector('.media-tabs')).toBeNull();
+    await waitFor(() => expect(document.querySelector('.device-overview')).toBeTruthy());
   });
 
-  it('sends playback prompt and mute actions from the audio pane', async () => {
+  it('runs playback prompt and mute from the merged media playback card section', async () => {
     localStorage.setItem('vanling.device-key', 'ABCD2345');
     api.hello.mockResolvedValue(info);
     connection.state = { ...state, muted: false };
@@ -356,8 +340,11 @@ describe('the console entry', () => {
     await import('../src/main');
 
     await waitFor(() => expect(document.querySelector('.device-card-main')).toBeTruthy());
-    await openDeviceConsole();
-    fireEvent.click(sideNavItem('Audio'));
+    fireEvent.click(screen.getByRole('button', { name: 'Media playback' }));
+    expect(await screen.findByText('Local audio')).toBeTruthy();
+    expect(screen.getByText('File playback')).toBeTruthy();
+    expect(screen.getByText('Device speaker')).toBeTruthy();
+    expect(document.querySelector('.media-tabs')).toBeNull();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Play a prompt tone' }));
     fireEvent.click(screen.getByRole('button', { name: 'Mute' }));
@@ -384,7 +371,7 @@ describe('the console entry', () => {
     expect(screen.getAllByText('generic fallback').length).toBeGreaterThan(0);
   });
 
-  it('opens a right drawer with quick controls, tasks and the shared workspace', async () => {
+  it('opens card sections, pins them in place and routes to the full console', async () => {
     localStorage.setItem('vanling.device-key', 'ABCD2345');
     api.hello.mockResolvedValue(info);
     connection.state = { ...state, playback: 1, muted: false };
@@ -396,6 +383,7 @@ describe('the console entry', () => {
     expect(card.getAttribute('data-size')).toBe('half');
     expect(card.className).toContain('size-half');
 
+    fireEvent.click(screen.getByRole('button', { name: 'Quick controls' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Mute' }));
     await waitFor(() =>
       expect(connection.instances[0]?.sendAction.at(-1)).toEqual({
@@ -404,31 +392,199 @@ describe('the console entry', () => {
         muted: true,
       }),
     );
-    await waitFor(() => expect(document.querySelector('.toast-host')?.textContent).toContain('sent'));
+    await waitFor(() =>
+      expect(document.querySelector('.device-card-actions .command-feedback-slot')?.textContent).toContain('sent'),
+    );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
-    await waitFor(() => expect(document.querySelector('.toast-host')?.textContent).toContain('stopped'));
+    fireEvent.click(screen.getByRole('button', { name: '1 active tasks' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop' }));
+    await waitFor(() =>
+      expect(document.querySelector('.device-card-actions .command-feedback-slot')?.textContent).toContain('stopped'),
+    );
     expect(connection.instances[0]?.sendAction.at(-1)).toEqual({
       op: 'playback',
       action: 'mute',
       muted: true,
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Lights off' }));
-    await waitFor(() => expect(document.querySelector('.toast-host')?.textContent).toContain('sent'));
+    fireEvent.click(screen.getByRole('button', { name: 'Quick controls' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Lights off' }));
+    await waitFor(() =>
+      expect(document.querySelector('.device-card-actions .command-feedback-slot')?.textContent).toContain('sent'),
+    );
     const actions = connection.instances[0]?.sendAction ?? [];
     expect(actions).toContainEqual(expect.objectContaining({ op: 'glow', scope: 0 }));
     expect(actions).toContainEqual(
       expect.objectContaining({ op: 'lamp', instance: 1, mode: 'off', brightness: 60 }),
     );
 
-    fireEvent.click(deviceCardButton());
-    await waitFor(() => expect(document.querySelector('.workspace-drawer .device-workspace')).toBeTruthy());
-    expect(deviceCardButton().getAttribute('aria-expanded')).toBe('true');
-    expect(document.querySelector('.device-panel')).toBeNull();
-    expect(card.contains(document.querySelector('.device-workspace'))).toBe(false);
-    expect(await screen.findByRole('tablist', { name: 'Device workspace' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Capture & mic' }));
+    const temp = await waitFor(() => {
+      const element = card.querySelector<HTMLElement>('.card-section-temp[data-section-id="media-capture"]');
+      expect(element).toBeTruthy();
+      return element!;
+    });
+    await waitFor(() => expect(temp.textContent).toContain('Hear the device microphone'));
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Capture & mic' }));
+    await waitFor(() =>
+      expect(card.querySelector('.card-section-pinned[data-section-id="media-capture"]')).toBeTruthy(),
+    );
+    expect(card.querySelector('.card-section-temp')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Display & glow' }));
+    await waitFor(() =>
+      expect(card.querySelector('.card-section-temp[data-section-id="display-screen"]')).toBeTruthy(),
+    );
+    expect(card.querySelector('.card-section-pinned[data-section-id="media-capture"]')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Capture & mic' }));
+    await waitFor(() => expect(card.querySelector('.card-section-temp')).toBeNull());
+    expect(card.querySelectorAll('.card-section-pinned[data-section-id="media-capture"]')).toHaveLength(1);
+    expect(card.querySelector('.card-section-pinned[data-section-id="media-capture"]')?.className).toContain(
+      'is-active',
+    );
+    const stored = JSON.parse(localStorage.getItem('vanling.card-sections') ?? '{}') as Record<
+      string,
+      { pinned: string[] }
+    >;
+    expect(stored[window.location.origin]?.pinned).toEqual(['media-capture']);
+
+    expect(document.querySelector('.workspace-drawer')).toBeNull();
+    expect(document.querySelector('.workspace-modal')).toBeNull();
+    expect(card.querySelector('.device-workspace')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'More actions vanling' }));
+    fireEvent.click(await screen.findByText('Open full page'));
+    await waitFor(() => expect(document.querySelector('.device-page')).toBeTruthy());
+    expect(window.location.hash).toContain('/overview');
     expect(localStorage.getItem('vanling.device-expanded')).toBeNull();
+  });
+
+  it('hides all sections from the card bar, persists it and reveals on icon click', async () => {
+    localStorage.setItem('vanling.device-key', 'ABCD2345');
+    api.hello.mockResolvedValue(info);
+
+    await import('../src/main');
+
+    await waitFor(() => expect(document.querySelector('.device-card-main')).toBeTruthy());
+    const card = document.querySelector<HTMLElement>(`.device-card[data-address="${window.location.origin}"]`)!;
+    fireEvent.click(screen.getByRole('button', { name: 'Capture & mic' }));
+    await waitFor(() =>
+      expect(card.querySelector('.card-section-temp[data-section-id="media-capture"]')).toBeTruthy(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Capture & mic' }));
+    await waitFor(() =>
+      expect(card.querySelector('.card-section-pinned[data-section-id="media-capture"]')).toBeTruthy(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Attitude' }));
+    await waitFor(() =>
+      expect(card.querySelector('.card-section-temp[data-section-id="attitude"]')).toBeTruthy(),
+    );
+    await waitFor(() =>
+      expect(card.querySelector('.card-section-temp .attitude-section-grid .attitude-scene')).toBeTruthy(),
+    );
+    expect(card.textContent).toContain('Touch');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hide all sections' }));
+    await waitFor(() => {
+      expect(card.querySelector('.card-section-temp')).toBeNull();
+      expect(card.querySelector('.card-section-pinned')).toBeNull();
+    });
+    expect(card.querySelector('.card-section-bar')).toBeTruthy();
+    expect(card.querySelectorAll('.card-section-icon[data-section]').length).toBeGreaterThan(0);
+    const stored = () =>
+      JSON.parse(localStorage.getItem('vanling.card-sections') ?? '{}') as Record<
+        string,
+        { pinned: string[]; hidden: boolean }
+      >;
+    expect(stored()[window.location.origin]?.hidden).toBe(true);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Display & glow' }));
+    await waitFor(() =>
+      expect(card.querySelector('.card-section-temp[data-section-id="display-screen"]')?.textContent)
+        .toContain('Screen backlight'),
+    );
+    expect(stored()[window.location.origin]?.hidden).toBe(false);
+    expect(card.querySelector('.card-section-pinned[data-section-id="media-capture"]')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hide all sections' }));
+    await waitFor(() => expect(card.querySelector('.card-section-pinned')).toBeNull());
+    const attitudeIcon = within(card.querySelector<HTMLElement>('.card-section-bar')!).getByRole(
+      'button',
+      { name: 'Attitude' },
+    );
+    fireEvent.pointerDown(attitudeIcon, { pointerType: 'mouse', button: 0 });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 550));
+    });
+    fireEvent.pointerUp(attitudeIcon, { pointerType: 'mouse', button: 0 });
+    fireEvent.click(attitudeIcon);
+    await waitFor(() =>
+      expect(card.querySelector('.card-section-pinned[data-section-id="attitude"]')).toBeTruthy(),
+    );
+    expect(stored()[window.location.origin]?.hidden).toBe(false);
+  });
+
+  it('migrates legacy card section prefs and hides pinned content without losing order', async () => {
+    localStorage.setItem('vanling.device-key', 'ABCD2345');
+    localStorage.setItem(
+      'vanling.card-sections',
+      JSON.stringify({
+        [window.location.origin]: {
+          pinned: [
+            'media-file',
+            'media-speaker',
+            'media-local',
+            'display-backlight',
+            'media-advanced',
+            'media-capture',
+          ],
+          collapsed: ['attitude-motion', 'attitude-input', 'media-file'],
+          hidden: true,
+        },
+      }),
+    );
+    api.hello.mockResolvedValue(info);
+
+    await import('../src/main');
+
+    await waitFor(() => expect(document.querySelector('.device-card-main')).toBeTruthy());
+    const card = document.querySelector<HTMLElement>(`.device-card[data-address="${window.location.origin}"]`)!;
+    expect(card.querySelector('.card-section-pinned')).toBeNull();
+    const bar = card.querySelector<HTMLElement>('.card-section-bar')!;
+    expect(within(bar).getByRole('button', { name: 'Show all sections' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(within(bar).getByRole('button', { name: 'Show all sections' }));
+    const pinned = await waitFor(() => {
+      const nodes = [...card.querySelectorAll<HTMLElement>('.card-section-pinned')];
+      expect(nodes.length).toBe(3);
+      return nodes;
+    });
+    expect(pinned.map((node) => node.dataset.sectionId)).toEqual([
+      'media-playback',
+      'display-screen',
+      'media-capture',
+    ]);
+    const stored = JSON.parse(localStorage.getItem('vanling.card-sections') ?? '{}') as Record<
+      string,
+      { pinned: string[]; collapsed: string[]; hidden: boolean }
+    >;
+    expect(stored[window.location.origin]?.hidden).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: 'More actions vanling' }));
+    fireEvent.click(await screen.findByText('Compact'));
+    await waitFor(() => expect(card.getAttribute('data-size')).toBe('compact'));
+    const storedAgain = JSON.parse(localStorage.getItem('vanling.card-sections') ?? '{}') as Record<
+      string,
+      { pinned: string[]; collapsed: string[] }
+    >;
+    expect(storedAgain[window.location.origin]?.pinned).toEqual([
+      'media-playback',
+      'display-screen',
+      'media-capture',
+    ]);
+    expect(storedAgain[window.location.origin]?.collapsed).toEqual([
+      'attitude',
+      'media-playback',
+    ]);
   });
 
   it('hides edit and remove behind the card menu without leaving the list', async () => {

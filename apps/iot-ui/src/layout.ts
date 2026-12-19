@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { migrateSectionId, type SectionId } from './sections';
 
 export type CardSize = 'half' | 'wide' | 'full' | 'compact';
 export type ColumnMode = 'auto' | '1' | '2' | '3' | '4';
@@ -128,4 +129,104 @@ export function useGridPrefs(): {
   );
 
   return { prefs, setColumns, setSize };
+}
+
+
+export interface CardSectionPrefs {
+  pinned: SectionId[];
+  collapsed: SectionId[];
+  hidden: boolean;
+}
+
+const SECTION_STORAGE_KEY = 'vanling.card-sections';
+
+function normalizeSectionIds(input: unknown): SectionId[] {
+  if (!Array.isArray(input)) {
+    return [];
+  }
+  const result: SectionId[] = [];
+  for (const item of input) {
+    const id = migrateSectionId(item);
+    if (id && !result.includes(id)) {
+      result.push(id);
+    }
+  }
+  return result;
+}
+
+function normalizeSectionPrefs(value: unknown): CardSectionPrefs {
+  if (!value || typeof value !== 'object') {
+    return { pinned: [], collapsed: [], hidden: false };
+  }
+  const raw = value as { pinned?: unknown; collapsed?: unknown; hidden?: unknown };
+  return {
+    pinned: normalizeSectionIds(raw.pinned),
+    collapsed: normalizeSectionIds(raw.collapsed),
+    hidden: raw.hidden === true,
+  };
+}
+
+function readSectionStore(): Record<string, CardSectionPrefs> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SECTION_STORAGE_KEY) ?? '{}') as unknown;
+    if (!parsed || typeof parsed !== 'object') {
+      return {};
+    }
+    const store: Record<string, CardSectionPrefs> = {};
+    for (const [address, prefs] of Object.entries(parsed as Record<string, unknown>)) {
+      store[address] = normalizeSectionPrefs(prefs);
+    }
+    return store;
+  } catch {
+    return {};
+  }
+}
+
+export function loadCardSectionPrefs(address: string): CardSectionPrefs {
+  return readSectionStore()[address] ?? { pinned: [], collapsed: [], hidden: false };
+}
+
+/** Per-device pinned section prefs persisted in localStorage. */
+export function useCardSectionPrefs(address: string): {
+  prefs: CardSectionPrefs;
+  update: (mutator: (current: CardSectionPrefs) => CardSectionPrefs) => void;
+} {
+  const [prefs, setPrefs] = useState<CardSectionPrefs>(() => loadCardSectionPrefs(address));
+  useEffect(() => {
+    setPrefs(loadCardSectionPrefs(address));
+  }, [address]);
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === SECTION_STORAGE_KEY) {
+        setPrefs(loadCardSectionPrefs(address));
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [address]);
+  const update = useCallback(
+    (mutator: (current: CardSectionPrefs) => CardSectionPrefs) => {
+      setPrefs((current) => {
+        const next = mutator(current);
+        saveCardSectionPrefs(address, next);
+        return next;
+      });
+    },
+    [address],
+  );
+  return { prefs, update };
+}
+
+export function saveCardSectionPrefs(address: string, prefs: CardSectionPrefs): void {
+  try {
+    const store = readSectionStore();
+    store[address] = {
+      pinned: [...new Set(prefs.pinned)],
+      collapsed: [...new Set(prefs.collapsed)],
+      hidden: prefs.hidden,
+    };
+    localStorage.setItem(SECTION_STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // Storage may be unavailable; section state still applies to this page.
+  }
 }
