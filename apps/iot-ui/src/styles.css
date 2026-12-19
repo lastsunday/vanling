@@ -757,19 +757,6 @@ body {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
-.device-card.size-wide {
-  grid-column: span 2;
-}
-
-.device-card.size-full {
-  grid-column: 1 / -1;
-}
-
-.device-card.size-compact .device-card-summary {
-  gap: 0;
-  padding: 7px 10px 8px;
-}
-
 .device-card {
   display: flex;
   flex-direction: column;
@@ -968,25 +955,11 @@ body {
   background: var(--deck-bg-raised);
 }
 
-.device-card-summary[data-size='wide'],
-.device-card-summary[data-size='full'] {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  gap: 8px 12px;
-  align-items: start;
-}
-
-.device-card-summary[data-size='wide'] .card-overview,
-.device-card-summary[data-size='full'] .card-overview {
-  grid-column: 1;
-  grid-row: 1 / span 2;
-}
-
-.device-card-summary[data-size='wide'] .card-media-row,
-.device-card-summary[data-size='full'] .card-media-row {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  align-self: start;
+.card-basic-info {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
 }
 
 .summary-title {
@@ -1271,11 +1244,6 @@ body {
   color: var(--deck-ink);
 }
 
-.card-facts-popover {
-  max-height: 60vh;
-  overflow: auto;
-}
-
 .card-quick-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1288,6 +1256,13 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+}
+
+.card-quick-speaker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   min-width: 0;
 }
 
@@ -2814,11 +2789,6 @@ body {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .device-card.size-wide,
-  .device-card.size-full {
-    grid-column: span 1;
-  }
-
   .workspace-drawer {
     width: 100vw !important;
     max-width: 100vw;
@@ -2832,19 +2802,6 @@ body {
 
   .device-card-meta {
     max-width: 100%;
-  }
-
-  .device-card-summary[data-size='wide'],
-  .device-card-summary[data-size='full'] {
-    display: flex;
-  }
-
-  .device-card-summary[data-size='wide'] .card-overview,
-  .device-card-summary[data-size='full'] .card-overview,
-  .device-card-summary[data-size='wide'] .card-media-row,
-  .device-card-summary[data-size='full'] .card-media-row {
-    grid-column: auto;
-    grid-row: auto;
   }
 
   .card-media-row {

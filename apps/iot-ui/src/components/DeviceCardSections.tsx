@@ -36,6 +36,7 @@ import {
   DragIcon,
   EyeIcon,
   EyeOffIcon,
+  InfoIcon,
   LampIcon,
   MicIcon,
   MotionIcon,
@@ -47,6 +48,8 @@ import {
   SunIcon,
   VideoIcon,
 } from './Icons';
+import { DeviceCapabilities } from './DeviceCapabilities';
+import { Sparkline } from './Sparkline';
 
 const DisplaySectionContent = lazy(() =>
   import('./workspace/DisplayPanel').then((module) => ({ default: module.DisplaySectionContent })),
@@ -62,6 +65,7 @@ const SystemSectionContent = lazy(() =>
 );
 
 const TITLE_KEYS: Record<SectionId, string> = {
+  'basic-info': 'basicInfo',
   'display-screen': 'displayScreen',
   'display-lamps': 'displayLamps',
   'media-playback': 'mediaPlayback',
@@ -79,6 +83,8 @@ const TITLE_KEYS: Record<SectionId, string> = {
 
 function SectionGlyph({ id, size = 15 }: { id: SectionId; size?: number }) {
   switch (id) {
+    case 'basic-info':
+      return <InfoIcon size={size} />;
     case 'display-screen':
       return <SunIcon size={size} />;
     case 'display-lamps':
@@ -207,6 +213,110 @@ function SectionFallback({ label }: { label: string }) {
   );
 }
 
+function kib(bytes: number): string {
+  return `${Math.round(bytes / 1024)} KiB`;
+}
+
+function duration(seconds: number): string {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = seconds % 60;
+  return hours > 0 ? `${hours}h ${minutes}m` : minutes > 0 ? `${minutes}m ${rest}s` : `${rest}s`;
+}
+
+function BasicInfo({
+  info,
+  state,
+  session,
+}: {
+  info: DeviceInfo;
+  state: DeviceState;
+  session: DeviceSession;
+}) {
+  const { t } = useTranslation();
+  const samples = session.history.ring.toArray();
+  const link = state.link;
+  const health = state.health;
+  const heapValues = samples.map((sample) => sample.heapFree);
+  const rssiValues = samples
+    .map((sample) => sample.rssi)
+    .filter((value): value is number => value !== null);
+  const levelValues = samples.map((sample) => sample.level);
+  const total = info.heapTotal;
+  const used = Math.max(total - health.heapFree, 0);
+  const usedPct = total > 0 ? Math.min((used * 100) / total, 100) : 0;
+  const rssi = link.rssi;
+  const lastRssi = rssiValues[rssiValues.length - 1];
+
+  return (
+    <div className="card-basic-info">
+      <section className="card-overview" aria-label={t('device.telemetry')}>
+        <div className="card-overview-head">
+          <div className="card-identity mono">
+            <span>{info.chip}</span>
+            <span aria-hidden>·</span>
+            <span>{info.fw}</span>
+            <span aria-hidden>·</span>
+            <span>{state.page.name || t('common.none')}</span>
+            <span aria-hidden>·</span>
+            <span>{link.ssid || t('common.none')}</span>
+          </div>
+        </div>
+        <div className="card-capabilities">
+          <DeviceCapabilities state={state} compact />
+        </div>
+        <div className="card-metrics">
+          <div className="card-metric">
+            <span className="metric-label">{t('system.heap')}</span>
+            <span className="metric-value mono">
+              {kib(used)}
+              <span className="metric-sub"> / {kib(total)}</span>
+            </span>
+            <div className="meter card-metric-meter" aria-hidden>
+              <div className="meter-fill" style={{ width: `${usedPct}%` }} />
+            </div>
+            <Sparkline
+              values={heapValues}
+              height={14}
+              label={t('system.heapFree')}
+              color="var(--deck-accent)"
+            />
+          </div>
+          <div className="card-metric">
+            <span className="metric-label">{t('link.signal')}</span>
+            <span className="metric-value mono">{rssi === null ? '—' : `${rssi} dBm`}</span>
+            <Sparkline
+              values={rssiValues}
+              height={14}
+              min={-95}
+              max={-30}
+              label={t('link.signal')}
+              color={lastRssi !== undefined && lastRssi < -70 ? 'var(--deck-warn)' : 'var(--deck-ok)'}
+            />
+          </div>
+          <div className="card-metric">
+            <span className="metric-label">{t('overview.level')}</span>
+            <span className="metric-value mono">{state.level} LSB</span>
+            <Sparkline
+              values={levelValues}
+              height={14}
+              label={t('overview.level')}
+              color="var(--deck-warn)"
+            />
+          </div>
+          <div className="card-metric">
+            <span className="metric-label">{t('system.uptime')}</span>
+            <span className="metric-value mono">{duration(health.uptime)}</span>
+            <span className="card-metric-note mono">
+              {t('overview.dropped')} {state.dropped} · {t('system.served')} {health.served}
+            </span>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 function SectionBody({
   section,
   entry,
@@ -237,6 +347,9 @@ function SectionBody({
   const { t } = useTranslation();
   const group: SectionGroup = groupOfSection(section);
   const fallback = <SectionFallback label={t('connection.connecting')} />;
+  if (section === 'basic-info') {
+    return <BasicInfo info={info} state={state} session={session} />;
+  }
   if (group === 'display') {
     return (
       <Suspense fallback={fallback}>

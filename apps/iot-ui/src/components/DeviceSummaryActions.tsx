@@ -1,15 +1,14 @@
-import { ActionIcon, Button, Popover, Stack, Text } from '@mantine/core';
+import { ActionIcon, Button, Group, Popover, Stack, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
-import { lampAction, lightActions } from '../deviceActions';
+import { lampAction } from '../deviceActions';
 import {
   BACKED,
   LIGHTING_CONTROL,
   ROLE_LAMP,
-  ROLE_SCREEN,
   type Action,
   type DeviceState,
 } from '../schemas';
-import { SlidersIcon } from './Icons';
+import { SlidersIcon, VolumeIcon, VolumeMuteIcon } from './Icons';
 import { RemoteSlider } from './RemoteSlider';
 
 /** Capability-gated quick controls tucked behind a header popover. */
@@ -44,23 +43,21 @@ export function DeviceSummaryActions({
 }) {
   const { t } = useTranslation();
   const playback = (state.backed & BACKED.playback) !== 0;
-  const hasScreen = state.roles.includes(ROLE_SCREEN);
-  const hasLights = hasScreen || state.roles.includes(ROLE_LAMP);
   const lampSlots = state.roles
     .map((role, instance) => (role === ROLE_LAMP ? instance : -1))
     .filter((instance) => instance >= 0 && state.lights[instance]);
+  const hasLampSlider = canBrightness && lampSlots.length > 0;
   const visible =
     playback ||
-    hasLights ||
     canAudio ||
     canCamera ||
     canBacklight ||
-    canBrightness ||
+    hasLampSlider ||
     canRecord;
   if (!visible) {
     return null;
   }
-  const hasSlider = canBacklight || (canBrightness && lampSlots.length > 0) || playback;
+  const hasSlider = canBacklight || hasLampSlider || playback;
   return (
     <Popover position="bottom-end" offset={6} shadow="md" withinPortal hideDetached={false} width={280}>
       <Popover.Target>
@@ -77,49 +74,17 @@ export function DeviceSummaryActions({
       <Popover.Dropdown className="card-popover quick-controls-popover">
         <Stack gap="xs">
           <Text className="summary-title">{t('device.controls')}</Text>
-          {playback || hasLights || canAudio || canCamera || canRecord ? (
+          {playback || canAudio || canCamera || canRecord ? (
             <div className="card-quick-actions">
               {playback ? (
-                <>
-                  <Button
-                    size="compact-xs"
-                    variant="light"
-                    disabled={!online}
-                    onClick={() => onSend([{ op: 'playback', action: 'next' }])}
-                  >
-                    {t('media.chime')}
-                  </Button>
-                  <Button
-                    size="compact-xs"
-                    variant="light"
-                    disabled={!online}
-                    onClick={() =>
-                      onSend([{ op: 'playback', action: 'mute', muted: !state.muted }])
-                    }
-                  >
-                    {state.muted ? t('media.unmute') : t('media.mute')}
-                  </Button>
-                </>
-              ) : null}
-              {hasLights ? (
-                <>
-                  <Button
-                    size="compact-xs"
-                    variant="light"
-                    disabled={!online}
-                    onClick={() => onSend(lightActions(state, true))}
-                  >
-                    {t('matrix.lightsOn')}
-                  </Button>
-                  <Button
-                    size="compact-xs"
-                    variant="light"
-                    disabled={!online}
-                    onClick={() => onSend(lightActions(state, false))}
-                  >
-                    {t('matrix.lightsOff')}
-                  </Button>
-                </>
+                <Button
+                  size="compact-xs"
+                  variant="light"
+                  disabled={!online}
+                  onClick={() => onSend([{ op: 'playback', action: 'next' }])}
+                >
+                  {t('media.chime')}
+                </Button>
               ) : null}
               {canAudio ? (
                 <Button size="compact-xs" variant="light" onClick={() => onOpen('audio')}>
@@ -177,13 +142,33 @@ export function DeviceSummaryActions({
                   })
                 : null}
               {playback ? (
-                <RemoteSlider
-                  label={t('media.deviceVolume')}
-                  value={state.volume}
-                  unit="%"
-                  disabled={!online}
-                  onCommit={onVolume}
-                />
+                <div className="card-quick-speaker">
+                  <Group justify="space-between" gap="xs" wrap="nowrap">
+                    <Text size="xs" c="dimmed">
+                      {t('media.speaker')}
+                    </Text>
+                    <ActionIcon
+                      size="xs"
+                      variant={state.muted ? 'filled' : 'subtle'}
+                      color={state.muted ? 'yellow' : 'gray'}
+                      disabled={!online}
+                      aria-label={state.muted ? t('media.unmute') : t('media.mute')}
+                      title={state.muted ? t('media.unmute') : t('media.mute')}
+                      onClick={() =>
+                        onSend([{ op: 'playback', action: 'mute', muted: !state.muted }])
+                      }
+                    >
+                      {state.muted ? <VolumeMuteIcon size={13} /> : <VolumeIcon size={13} />}
+                    </ActionIcon>
+                  </Group>
+                  <RemoteSlider
+                    label={t('media.deviceVolume')}
+                    value={state.volume}
+                    unit="%"
+                    disabled={!online}
+                    onCommit={onVolume}
+                  />
+                </div>
               ) : null}
             </div>
           ) : null}

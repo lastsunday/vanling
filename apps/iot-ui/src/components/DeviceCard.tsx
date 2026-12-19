@@ -4,7 +4,6 @@ import {
   Affix,
   Button,
   Menu,
-  Popover,
   Stack,
   Text,
   Tooltip,
@@ -22,27 +21,17 @@ import {
   useMediaSnapshot,
   type MediaTask,
 } from '../mediaController';
-import { BACKED, ROLE_LAMP, ROLE_SCREEN, type Action, type DeviceInfo, type DeviceState } from '../schemas';
+import { BACKED, ROLE_LAMP, ROLE_SCREEN, type Action, type DeviceInfo } from '../schemas';
 import { availableSections, selectionForSection, type SectionId } from '../sections';
-import { useDeviceSnapshot, type DeviceSession } from '../session';
+import { useDeviceSnapshot } from '../session';
 import { flashFeedback } from '../feedback';
-import { useCardSectionPrefs, useGridPrefs, type CardSize } from '../layout';
+import { useCardSectionPrefs, useGridPrefs } from '../layout';
 import { CommandFeedback } from './CommandFeedback';
-import { DeviceCapabilities } from './DeviceCapabilities';
 import { DeviceCardSections } from './DeviceCardSections';
-import { DeviceFacts } from './DeviceFacts';
 import { DeviceSummaryActions } from './DeviceSummaryActions';
 import { DeviceTaskIndicator } from './DeviceTaskIndicator';
 import { reportFeedback } from './DeviceControls';
-import {
-  DragIcon,
-  InfoIcon,
-  MoreIcon,
-  PlusIcon,
-} from './Icons';
-import { Sparkline } from './Sparkline';
-
-const SIZES: readonly CardSize[] = ['half', 'wide', 'full', 'compact'];
+import { DragIcon, MoreIcon, PlusIcon } from './Icons';
 
 function shortHost(address: string): string {
   try {
@@ -50,17 +39,6 @@ function shortHost(address: string): string {
   } catch {
     return address;
   }
-}
-
-function kib(bytes: number): string {
-  return `${Math.round(bytes / 1024)} KiB`;
-}
-
-function duration(seconds: number): string {
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const rest = seconds % 60;
-  return hours > 0 ? `${hours}h ${minutes}m` : minutes > 0 ? `${minutes}m ${rest}s` : `${rest}s`;
 }
 
 function fallbackInfo(entry: DeviceEntry): DeviceInfo {
@@ -75,139 +53,16 @@ function fallbackInfo(entry: DeviceEntry): DeviceInfo {
   };
 }
 
-function CardSummary({
-  entry,
-  info,
-  state,
-  session,
-  manifestVersion,
-  size,
-}: {
-  entry: DeviceEntry;
-  info: DeviceInfo;
-  state: DeviceState;
-  session: DeviceSession;
-  manifestVersion: number;
-  size: CardSize;
-}) {
-  const { t } = useTranslation();
-  const samples = session.history.ring.toArray();
-  const link = state.link;
-  const health = state.health;
-  const heapValues = samples.map((sample) => sample.heapFree);
-  const rssiValues = samples
-    .map((sample) => sample.rssi)
-    .filter((value): value is number => value !== null);
-  const levelValues = samples.map((sample) => sample.level);
-  const total = info.heapTotal;
-  const used = Math.max(total - health.heapFree, 0);
-  const usedPct = total > 0 ? Math.min((used * 100) / total, 100) : 0;
-  const rssi = link.rssi;
-  const lastRssi = rssiValues[rssiValues.length - 1];
-
-  return (
-    <div className="device-card-summary" data-size={size}>
-      <section className="card-overview" aria-label={t('device.telemetry')}>
-        <div className="card-overview-head">
-          <div className="card-identity mono">
-            <span>{info.chip}</span>
-            <span aria-hidden>·</span>
-            <span>{info.fw}</span>
-            <span aria-hidden>·</span>
-            <span>{state.page.name || t('common.none')}</span>
-            <span aria-hidden>·</span>
-            <span>{link.ssid || t('common.none')}</span>
-          </div>
-          <Popover position="bottom-end" offset={6} shadow="md" withinPortal hideDetached={false} width={460}>
-            <Popover.Target>
-              <ActionIcon
-                size="xs"
-                variant="subtle"
-                color="gray"
-                aria-label={t('device.info')}
-                title={t('device.info')}
-              >
-                <InfoIcon size={14} />
-              </ActionIcon>
-            </Popover.Target>
-            <Popover.Dropdown className="card-popover card-facts-popover">
-              <DeviceFacts
-                entry={entry}
-                info={info}
-                state={state}
-                manifestVersion={manifestVersion}
-              />
-            </Popover.Dropdown>
-          </Popover>
-        </div>
-        <div className="card-capabilities">
-          <DeviceCapabilities state={state} compact />
-        </div>
-        <div className="card-metrics">
-          <div className="card-metric">
-            <span className="metric-label">{t('system.heap')}</span>
-            <span className="metric-value mono">
-              {kib(used)}
-              <span className="metric-sub"> / {kib(total)}</span>
-            </span>
-            <div className="meter card-metric-meter" aria-hidden>
-              <div className="meter-fill" style={{ width: `${usedPct}%` }} />
-            </div>
-            <Sparkline
-              values={heapValues}
-              height={14}
-              label={t('system.heapFree')}
-              color="var(--deck-accent)"
-            />
-          </div>
-          <div className="card-metric">
-            <span className="metric-label">{t('link.signal')}</span>
-            <span className="metric-value mono">{rssi === null ? '—' : `${rssi} dBm`}</span>
-            <Sparkline
-              values={rssiValues}
-              height={14}
-              min={-95}
-              max={-30}
-              label={t('link.signal')}
-              color={lastRssi !== undefined && lastRssi < -70 ? 'var(--deck-warn)' : 'var(--deck-ok)'}
-            />
-          </div>
-          <div className="card-metric">
-            <span className="metric-label">{t('overview.level')}</span>
-            <span className="metric-value mono">{state.level} LSB</span>
-            <Sparkline
-              values={levelValues}
-              height={14}
-              label={t('overview.level')}
-              color="var(--deck-warn)"
-            />
-          </div>
-          <div className="card-metric">
-            <span className="metric-label">{t('system.uptime')}</span>
-            <span className="metric-value mono">{duration(health.uptime)}</span>
-            <span className="card-metric-note mono">
-              {t('overview.dropped')} {state.dropped} · {t('system.served')} {health.served}
-            </span>
-          </div>
-        </div>
-      </section>
-
-    </div>
-  );
-}
-
 export function DeviceCard({
   entry,
   index,
   total,
-  size = 'half',
   dragging,
   dropTarget,
   onOpen,
   onEdit,
   onRemove,
   onMove,
-  onSize,
   onDragStart,
   onDragEnd,
   onDragOver,
@@ -216,14 +71,12 @@ export function DeviceCard({
   entry: DeviceEntry;
   index: number;
   total: number;
-  size?: CardSize;
   dragging: boolean;
   dropTarget: boolean;
   onOpen: (selection?: string) => void;
   onEdit: () => void;
   onRemove: () => void;
   onMove: (delta: number) => void;
-  onSize?: (size: CardSize) => void;
   onDragStart: (event: DragEvent<HTMLButtonElement>) => void;
   onDragEnd: () => void;
   onDragOver: (event: DragEvent<HTMLElement>) => void;
@@ -256,7 +109,6 @@ export function DeviceCard({
     Boolean(state) && views.includes('display') && state!.roles.includes(ROLE_SCREEN);
   const canBrightness =
     Boolean(state) && views.includes('rgb') && state!.roles.includes(ROLE_LAMP);
-  const manifestVersion = snapshot.manifest?.version ?? resolved.version;
   const address = entry.address;
   const send = (actions: Action[]) => {
     if (!online) {
@@ -426,7 +278,6 @@ export function DeviceCard({
   const classes = [
     'device-card',
     status === 'open' ? 'online' : '',
-    `size-${size}`,
     dragging ? 'dragging' : '',
     dropTarget ? 'drop-target' : '',
   ]
@@ -437,7 +288,6 @@ export function DeviceCard({
     <article
       className={classes}
       data-address={entry.address}
-      data-size={size}
       onDragOver={onDragOver}
       onDrop={onDrop}
     >
@@ -524,23 +374,6 @@ export function DeviceCard({
             <Menu.Item onClick={() => onOpen(selectionForSection(activeId))}>
               {t('device.openPage')}
             </Menu.Item>
-            {onSize ? (
-              <>
-                <Menu.Divider />
-                <Menu.Label>{t('device.sizeLabel')}</Menu.Label>
-                {SIZES.map((option) => (
-                  <Menu.Item
-                    key={option}
-                    onClick={() => onSize(option)}
-                    aria-checked={size === option}
-                    fw={size === option ? 600 : undefined}
-                  >
-                    {size === option ? '✓ ' : ''}
-                    {t(`device.size.${option}`)}
-                  </Menu.Item>
-                ))}
-              </>
-            ) : null}
             <Menu.Divider />
             <Menu.Item onClick={onEdit}>{t('device.edit')}</Menu.Item>
             <Menu.Item disabled={index === 0} onClick={() => onMove(-1)}>
@@ -558,38 +391,28 @@ export function DeviceCard({
       </div>
 
       {state ? (
-        <>
-          <CardSummary
-            entry={entry}
-            info={info}
-            state={state}
-            session={session}
-            manifestVersion={manifestVersion}
-            size={size}
-          />
-          <DeviceCardSections
-            entry={entry}
-            info={info}
-            state={state}
-            history={session.history}
-            session={session}
-            online={online}
-            views={views}
-            available={available}
-            activeId={activeId}
-            prefs={prefs}
-            media={media}
-            onActivate={activateSection}
-            onTogglePin={togglePin}
-            onToggleCollapse={toggleCollapse}
-            onMovePinned={movePinned}
-            onReorderPinned={reorderPinned}
-            onSetHidden={setHidden}
-            onEdit={onEdit}
-            onRemove={onRemove}
-            send={sendAction}
-          />
-        </>
+        <DeviceCardSections
+          entry={entry}
+          info={info}
+          state={state}
+          history={session.history}
+          session={session}
+          online={online}
+          views={views}
+          available={available}
+          activeId={activeId}
+          prefs={prefs}
+          media={media}
+          onActivate={activateSection}
+          onTogglePin={togglePin}
+          onToggleCollapse={toggleCollapse}
+          onMovePinned={movePinned}
+          onReorderPinned={reorderPinned}
+          onSetHidden={setHidden}
+          onEdit={onEdit}
+          onRemove={onRemove}
+          send={sendAction}
+        />
       ) : (
         <div className="device-card-summary">
           <Text size="xs" c="dimmed">
@@ -615,7 +438,7 @@ export function DevicesView({
   onRemove: (entry: DeviceEntry) => void;
 }) {
   const { t } = useTranslation();
-  const { prefs, setColumns, setSize } = useGridPrefs();
+  const { prefs, setColumns } = useGridPrefs();
   const [drag, setDrag] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
 
@@ -693,14 +516,12 @@ export function DevicesView({
               entry={entry}
               index={index}
               total={entries.length}
-              size={prefs.sizes[entry.address] ?? 'half'}
               dragging={drag === entry.address}
               dropTarget={over === entry.address && drag !== entry.address}
               onOpen={(selection) => onOpen(entry, selection)}
               onEdit={() => onEdit(entry)}
               onRemove={() => onRemove(entry)}
               onMove={(delta) => deviceStore.move(entry.address, delta)}
-              onSize={(size) => setSize(entry.address, size)}
               onDragStart={(event) => startDrag(event, entry)}
               onDragEnd={clearDrag}
               onDragOver={(event) => dragOver(event, entry)}

@@ -3,6 +3,7 @@ import type { ResolvedManifest } from './manifest';
 
 /** Functional sections that can be shown temporarily or pinned inside a device card. */
 export type SectionId =
+  | 'basic-info'
   | 'display-screen'
   | 'display-lamps'
   | 'media-playback'
@@ -17,9 +18,10 @@ export type SectionId =
   | 'system-cert'
   | 'system-api';
 
-export type SectionGroup = 'display' | 'media' | 'attitude' | 'system';
+export type SectionGroup = 'basic' | 'display' | 'media' | 'attitude' | 'system';
 
 const SECTION_GROUP: Record<SectionId, SectionGroup> = {
+  'basic-info': 'basic',
   'display-screen': 'display',
   'display-lamps': 'display',
   'media-playback': 'media',
@@ -80,7 +82,7 @@ export function availableSections(resolved: ResolvedManifest, state: DeviceState
   const canRecord = views.has('audio') && (state.backed & BACKED.recording) !== 0;
   const hasScreen = state.roles.includes(ROLE_SCREEN);
   const hasLamp = state.roles.includes(ROLE_LAMP);
-  const sections: SectionId[] = [];
+  const sections: SectionId[] = ['basic-info'];
 
   if (hasScreen && (views.has('display') || views.has('rgb'))) {
     sections.push('display-screen');
