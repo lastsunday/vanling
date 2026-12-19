@@ -6,4 +6,5 @@ pub mod input;
 #[cfg(feature = "wifi")]
 pub mod network;
 pub(crate) mod playback;
+pub mod recording;
 pub(crate) mod voice;

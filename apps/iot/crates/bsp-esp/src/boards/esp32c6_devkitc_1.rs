@@ -8,17 +8,21 @@ use esp_hal::timer::timg::TimerGroup;
 use esp_hal_smartled::buffer_size;
 
 use crate::components::credentials::{self, CredentialStore};
+use crate::components::flash::FlashLayout;
+use crate::components::recordings::{self, RecordingStore};
 use crate::components::wifi;
 use iot_chip_esp::ungate_radio;
 use iot_core::drivers::audio::CaptureSink;
 use iot_core::drivers::board::{
-    Board as BoardTrait, HasAudio, HasCamera, HasInput, HasMotion, HasPlayback, HasSurface, HasWifi,
+    Board as BoardTrait, HasAudio, HasCamera, HasInput, HasMotion, HasPlayback, HasRecording,
+    HasSurface, HasWifi,
 };
 use iot_core::drivers::camera::FrameSource;
 use iot_core::drivers::input::PollEntry;
 use iot_core::drivers::motion::MotionCapabilities;
 use iot_core::drivers::network::SetupHost;
 use iot_core::drivers::playback::UnwiredSpeaker;
+use iot_core::drivers::recording::Recordings;
 use iot_core::drivers::surface::WiredSurface;
 use smart_leds::RGB8;
 
@@ -42,6 +46,7 @@ pub struct Board<'d> {
     pub button: Option<PullButton<'d>>,
     radio: Option<WIFI<'static>>,
     credentials: Option<Box<CredentialStore>>,
+    recordings: Option<Box<RecordingStore>>,
 }
 
 /// Completion of the chip-level wiring, handed to the application entry point.
@@ -62,7 +67,9 @@ impl Board<'static> {
             ..
         } = peripherals;
 
-        let credentials = credentials::load(FLASH).map(Box::new);
+        let flash = FlashLayout::open(FLASH);
+        let credentials = flash.as_ref().and_then(credentials::load).map(Box::new);
+        let recordings = flash.as_ref().and_then(recordings::load).map(Box::new);
 
         let rmt = RMT_HANDLE.init(
             Rmt::new(
@@ -87,6 +94,7 @@ impl Board<'static> {
                 button: Some(button),
                 radio: Some(WIFI),
                 credentials,
+                recordings,
             },
             timg0,
         ))
@@ -95,6 +103,11 @@ impl Board<'static> {
     /// The saved networks, for the link that keeps them.
     pub fn take_credentials(&mut self) -> Option<Box<CredentialStore>> {
         self.credentials.take()
+    }
+
+    /// The saved recordings, for the voice path that writes them.
+    pub fn take_recordings(&mut self) -> Option<Box<RecordingStore>> {
+        self.recordings.take()
     }
 }
 
@@ -143,6 +156,14 @@ impl HasPlayback for Board<'static> {
 impl HasCamera for Board<'static> {
     fn take_camera(&mut self) -> Option<Box<dyn FrameSource + Send>> {
         None
+    }
+}
+
+impl HasRecording for Board<'static> {
+    fn take_recordings(&mut self) -> Option<Box<dyn Recordings>> {
+        self.recordings
+            .take()
+            .map(|store| store as Box<dyn Recordings>)
     }
 }
 

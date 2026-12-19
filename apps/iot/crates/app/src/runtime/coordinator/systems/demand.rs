@@ -21,7 +21,7 @@ impl System for DemandSystem<'_> {
         let mut demand = *manager.demand();
         // A call records no matter which page the panel shows; the Audio page's own demand
         // only covers its own recording.
-        if media::wanted() & media::WANT_MIC != 0
+        if media::wanted() & (media::WANT_MIC | media::WANT_RECORDING) != 0
             && !demand.claim(DemandKey::AUDIO).mode.is_collecting()
         {
             demand.set(

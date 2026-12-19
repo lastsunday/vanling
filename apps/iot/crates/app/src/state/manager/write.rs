@@ -4,7 +4,7 @@
 
 use super::DeviceManager;
 use crate::shared::intent::{BusinessIntent, InputIntent, Intent, LinkIntent};
-use crate::shared::model::{Command, Dispatch, Effects, Report};
+use crate::shared::model::{Command, Dispatch, Effects, RecordingSummary, Report};
 use iot_core::drivers::audio::AudioSample;
 use iot_core::drivers::input::InputEvent;
 use iot_core::drivers::input::clicks;
@@ -100,6 +100,26 @@ impl DeviceManager {
 
     pub fn apply_capture(&mut self, sample: AudioSample) {
         self.state.audio.observe(sample, self.state.backed.audio);
+    }
+
+    /// The store's completed list, newest first, as the runtime reports it after a command.
+    pub fn apply_recordings(&mut self, recordings: &[RecordingSummary]) {
+        self.state.recording.set_summaries(recordings);
+    }
+
+    /// The store refused to open a slot; the page may ask again.
+    pub fn recording_start_failed(&mut self) {
+        self.recording_stopped();
+    }
+
+    /// The store stopped without a browser stop (for example, its slot filled).
+    pub fn recording_stopped(&mut self) {
+        self.state.recording.active = false;
+    }
+
+    /// The saved recording reached its end on the fail-free path; clear the play latch.
+    pub fn recording_playback_finished(&mut self) {
+        self.state.recording.playing = None;
     }
 
     pub fn tick_notice(&mut self, now_ms: u32) {

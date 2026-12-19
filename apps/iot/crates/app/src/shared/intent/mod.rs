@@ -77,6 +77,7 @@ pub enum BusinessIntent {
     Web(WebIntent),
     Audio(AudioIntent),
     Playback(PlaybackAction),
+    Recording(RecordingIntent),
     Menu(MenuIntent),
     Settings(SettingsIntent),
     Clipboard(ClipboardIntent),
@@ -149,6 +150,16 @@ pub enum LinkIntent {
 pub enum AudioIntent {
     Start,
     Stop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordingIntent {
+    Start,
+    Stop,
+    Play(u8),
+    StopPlay,
+    Delete(u8),
+    Download(u8),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

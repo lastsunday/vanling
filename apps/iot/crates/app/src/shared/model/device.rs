@@ -11,7 +11,8 @@ use iot_core::ui::ThemeId;
 
 use super::{
     AudioState, Backed, Backlight, Clipboard, Glow, HttpState, LightState, MAX_LIGHTS, MotionState,
-    NetworkState, Notice, NoticeKind, PlaybackState, ServerState, SurfaceRole, TouchState,
+    NetworkState, Notice, NoticeKind, PlaybackState, RecordingState, ServerState, SurfaceRole,
+    TouchState,
 };
 
 /// One record per domain, each living in the module that owns its behaviour.
@@ -35,6 +36,7 @@ pub struct DeviceState {
     pub motion: MotionState,
     pub audio: AudioState,
     pub playback: PlaybackState,
+    pub recording: RecordingState,
     /// Whether a browser session currently streams the camera lane.
     pub camera_active: bool,
     /// Written only by the link's own reports.

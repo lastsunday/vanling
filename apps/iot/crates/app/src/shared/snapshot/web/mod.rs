@@ -9,33 +9,36 @@ use iot_core::web::json::{
 };
 use iot_core::web::wire::{Bounded, Sink, push_i64, push_usize};
 
-use crate::shared::model::{DeviceState, GlowScope, LightState, MAX_LIGHTS, SurfaceRole};
+use crate::shared::model::{
+    DeviceState, GlowScope, LightState, MAX_LIGHTS, MAX_RECORDINGS, SurfaceRole,
+};
 use crate::shared::route::PageId;
 
 /// The largest state document this build can write. A worst-case test pins the real one under it.
-pub const STATE_BYTES: usize = 1_280;
+pub const STATE_BYTES: usize = 1_536;
 
 /// One bit per top-level group, so a page can subscribe to the parts it draws.
-pub const FIELD_PAGE: u16 = 1 << 0;
-pub const FIELD_LINK: u16 = 1 << 1;
-pub const FIELD_ROLES: u16 = 1 << 2;
-pub const FIELD_BACKED: u16 = 1 << 3;
-pub const FIELD_LIGHTS: u16 = 1 << 4;
-pub const FIELD_BACKLIGHT: u16 = 1 << 5;
-pub const FIELD_GLOW: u16 = 1 << 6;
-pub const FIELD_AUDIO: u16 = 1 << 7;
-pub const FIELD_PLAYBACK: u16 = 1 << 8;
-pub const FIELD_MUTED: u16 = 1 << 9;
-pub const FIELD_DROPPED: u16 = 1 << 10;
-pub const FIELD_HEALTH: u16 = 1 << 11;
-pub const FIELD_INPUT: u16 = 1 << 12;
-pub const FIELD_MOTION: u16 = 1 << 13;
-pub const FIELD_LEVEL: u16 = 1 << 14;
-pub const FIELD_VOLUME: u16 = 1 << 15;
-pub const FIELD_ALL: u16 = u16::MAX;
+pub const FIELD_PAGE: u32 = 1 << 0;
+pub const FIELD_LINK: u32 = 1 << 1;
+pub const FIELD_ROLES: u32 = 1 << 2;
+pub const FIELD_BACKED: u32 = 1 << 3;
+pub const FIELD_LIGHTS: u32 = 1 << 4;
+pub const FIELD_BACKLIGHT: u32 = 1 << 5;
+pub const FIELD_GLOW: u32 = 1 << 6;
+pub const FIELD_AUDIO: u32 = 1 << 7;
+pub const FIELD_PLAYBACK: u32 = 1 << 8;
+pub const FIELD_MUTED: u32 = 1 << 9;
+pub const FIELD_DROPPED: u32 = 1 << 10;
+pub const FIELD_HEALTH: u32 = 1 << 11;
+pub const FIELD_INPUT: u32 = 1 << 12;
+pub const FIELD_MOTION: u32 = 1 << 13;
+pub const FIELD_LEVEL: u32 = 1 << 14;
+pub const FIELD_VOLUME: u32 = 1 << 15;
+pub const FIELD_RECORDINGS: u32 = 1 << 16;
+pub const FIELD_ALL: u32 = u32::MAX;
 
 /// A group's name as the page names it; `None` for a name this build has no group for.
-pub fn field_mask(name: &str) -> Option<u16> {
+pub fn field_mask(name: &str) -> Option<u32> {
     Some(match name {
         "page" => FIELD_PAGE,
         "link" => FIELD_LINK,
@@ -53,12 +56,13 @@ pub fn field_mask(name: &str) -> Option<u16> {
         "motion" => FIELD_MOTION,
         "level" => FIELD_LEVEL,
         "volume" => FIELD_VOLUME,
+        "recordings" => FIELD_RECORDINGS,
         _ => return None,
     })
 }
 
 /// The mask a `sub` message asks for; `None` keeps every group.
-pub fn fields_mask(fields: Option<&str>) -> u16 {
+pub fn fields_mask(fields: Option<&str>) -> u32 {
     match fields {
         None => FIELD_ALL,
         Some(text) => text
@@ -99,6 +103,14 @@ pub struct WebInput {
     pub y: u16,
 }
 
+/// One saved recording as the browser lists it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WebRecording {
+    pub id: u8,
+    pub ms: u32,
+    pub bytes: u32,
+}
+
 /// The counters the system page shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct WebHealth {
@@ -130,7 +142,7 @@ pub struct WebState {
     pub secured: Option<bool>,
     /// `0` absent, `1` screen, `2` lamp, one per surface slot.
     pub roles: [u8; MAX_LIGHTS],
-    /// Motion `1`, microphone `2`, speaker `4`, camera `8`, network `16`.
+    /// Motion `1`, microphone `2`, speaker `4`, camera `8`, network `16`, recording `32`.
     pub backed: u8,
     pub lights: [WebLight; MAX_LIGHTS],
     pub backlight: u8,
@@ -150,6 +162,8 @@ pub struct WebState {
     pub motion_valid: bool,
     /// A-weighted microphone RMS in LSB; `0` while no capture runs.
     pub level: u16,
+    pub recordings: [WebRecording; MAX_RECORDINGS],
+    pub recording_count: u8,
 }
 
 impl WebState {
@@ -247,6 +261,18 @@ impl WebState {
             }),
             motion_valid: state.motion.sample.is_some_and(|sample| sample.valid),
             level: state.audio.view.live.dba_lsb,
+            recordings: {
+                let mut recordings = [WebRecording::default(); MAX_RECORDINGS];
+                for (slot, item) in recordings.iter_mut().zip(state.recording.items()) {
+                    *slot = WebRecording {
+                        id: item.id,
+                        ms: item.ms,
+                        bytes: item.bytes,
+                    };
+                }
+                recordings
+            },
+            recording_count: state.recording.items().len() as u8,
         }
     }
 
@@ -256,7 +282,7 @@ impl WebState {
     }
 
     /// Only the groups in `mask`; an empty mask writes `{}`.
-    pub fn json_fields(&self, out: &mut [u8], mask: u16) -> Option<usize> {
+    pub fn json_fields(&self, out: &mut [u8], mask: u32) -> Option<usize> {
         let mut sink = Bounded::new(out);
         let mut comma = false;
         let ok =
@@ -265,7 +291,7 @@ impl WebState {
     }
 
     /// The groups in `mask` whose value differs from `prev`; nothing changed writes `{}`.
-    pub fn diff_fields(&self, prev: &Self, out: &mut [u8], mask: u16) -> Option<usize> {
+    pub fn diff_fields(&self, prev: &Self, out: &mut [u8], mask: u32) -> Option<usize> {
         let mut sink = Bounded::new(out);
         let mut comma = false;
         let ok = sink.write(b"{")
@@ -274,7 +300,7 @@ impl WebState {
         ok.then(|| sink.written())
     }
 
-    fn write_fields(&self, out: &mut impl Sink, comma: &mut bool, mask: u16) -> bool {
+    fn write_fields(&self, out: &mut impl Sink, comma: &mut bool, mask: u32) -> bool {
         (mask & FIELD_PAGE == 0 || self.write_page(out, comma))
             && (mask & FIELD_LINK == 0 || self.write_link(out, comma))
             && (mask & FIELD_ROLES == 0 || self.write_roles(out, comma))
@@ -296,9 +322,10 @@ impl WebState {
             && (mask & FIELD_INPUT == 0 || self.write_input(out, comma))
             && (mask & FIELD_MOTION == 0 || self.write_motion(out, comma))
             && (mask & FIELD_LEVEL == 0 || push_number(out, comma, "level", i64::from(self.level)))
+            && (mask & FIELD_RECORDINGS == 0 || self.write_recordings(out, comma))
     }
 
-    fn write_diff(&self, out: &mut impl Sink, comma: &mut bool, prev: &Self, mask: u16) -> bool {
+    fn write_diff(&self, out: &mut impl Sink, comma: &mut bool, prev: &Self, mask: u32) -> bool {
         if mask & FIELD_PAGE != 0 && self.page != prev.page && !self.write_page(out, comma) {
             return false;
         }
@@ -375,6 +402,12 @@ impl WebState {
         if mask & FIELD_LEVEL != 0
             && self.level != prev.level
             && !push_number(out, comma, "level", i64::from(self.level))
+        {
+            return false;
+        }
+        if mask & FIELD_RECORDINGS != 0
+            && self.recordings != prev.recordings
+            && !self.write_recordings(out, comma)
         {
             return false;
         }
@@ -536,6 +569,27 @@ impl WebState {
             && out.write(b"}")
     }
 
+    fn write_recordings(&self, out: &mut impl Sink, comma: &mut bool) -> bool {
+        push_field(out, comma, "recordings")
+            && out.write(b"[")
+            && {
+                let count = usize::from(self.recording_count).min(MAX_RECORDINGS);
+                self.recordings[..count]
+                    .iter()
+                    .enumerate()
+                    .all(|(index, item)| {
+                        let mut field = false;
+                        out.write(if index == 0 { &b""[..] } else { &b","[..] })
+                            && out.write(b"{")
+                            && push_number(out, &mut field, "id", i64::from(item.id))
+                            && push_number(out, &mut field, "ms", i64::from(item.ms))
+                            && push_number(out, &mut field, "bytes", i64::from(item.bytes))
+                            && out.write(b"}")
+                    })
+            }
+            && out.write(b"]")
+    }
+
     fn write_health(&self, out: &mut impl Sink, comma: &mut bool) -> bool {
         push_field(out, comma, "health")
             && out.write(b"{")
@@ -549,6 +603,40 @@ impl WebState {
             }
             && out.write(b"}")
     }
+}
+
+/// An empty diff body, `{}`.
+const EMPTY: usize = 2;
+
+/// Wraps a full state document for the control lane.
+pub fn full_message(state: &WebState, out: &mut [u8]) -> Option<usize> {
+    wrap(b"{\"t\":\"state\",\"state\":", out, |body| state.json(body))
+}
+
+/// Wraps a masked diff; `None` when every subscribed group stayed the same.
+pub fn diff_message(state: &WebState, prev: &WebState, mask: u32, out: &mut [u8]) -> Option<usize> {
+    let len = wrap(b"{\"t\":\"diff\",\"d\":", out, |body| {
+        state.diff_fields(prev, body, mask)
+    })?;
+    // A diff whose subscribed groups all stayed put is not worth a frame.
+    let head = b"{\"t\":\"diff\",\"d\":".len();
+    (len != head + EMPTY + 1).then_some(len)
+}
+
+fn wrap(
+    head: &[u8],
+    out: &mut [u8],
+    body: impl FnOnce(&mut [u8]) -> Option<usize>,
+) -> Option<usize> {
+    let start = head.len();
+    if out.len() <= start + 1 {
+        return None;
+    }
+    let end = out.len() - 1;
+    let len = body(&mut out[start..end])?;
+    out[..start].copy_from_slice(head);
+    out[start + len] = b'}';
+    Some(start + len + 1)
 }
 
 fn light(state: LightState) -> WebLight {
@@ -585,6 +673,7 @@ fn backed_code(state: &DeviceState) -> u8 {
         | (u8::from(backed.playback) << 2)
         | (u8::from(backed.camera) << 3)
         | (u8::from(backed.network) << 4)
+        | (u8::from(backed.recording) << 5)
 }
 
 fn phase_code(phase: LinkPhase) -> u8 {

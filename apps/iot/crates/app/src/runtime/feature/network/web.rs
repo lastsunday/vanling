@@ -3,6 +3,7 @@
 
 use crate::assets::AP_PREFIX;
 use crate::shared::intent::Intent;
+use crate::shared::snapshot::STATE_BYTES;
 use crate::state::NetworkCommand;
 use crate::web::route::CertInfo;
 use crate::web::route::{Action, RequestFacts, route};
@@ -51,8 +52,9 @@ pub(super) const ARM_WINDOW: Duration = Duration::from_secs(4);
 const HANDSHAKE_BUDGET: Duration = Duration::from_secs(10);
 pub(super) const SUSPEND_POLL: Duration = Duration::from_millis(250);
 const LEAVE_GRACE: Duration = Duration::from_secs(2);
-/// The state document plus the hello and session bodies.
-const SCRATCH_BYTES: usize = 1_024;
+/// The state document plus the hello and session bodies; recording entries can take the
+/// worst-case state up to `STATE_BYTES`.
+const SCRATCH_BYTES: usize = STATE_BYTES;
 
 /// Created per mount: a read from an earlier access point must not fire the next one's idle
 /// timeout.

@@ -79,6 +79,7 @@ fn one_lap_visits_exactly_the_pages_the_board_backs() {
         playback,
         camera,
         network,
+        recording: false,
     };
     let bare = [
         PageId::Env,
@@ -247,6 +248,7 @@ fn every_page_the_board_can_back_is_shown_on_the_way_round() {
             playback,
             camera,
             network,
+            recording: false,
         };
         let cycle: Vec<PageId> = PageId::ALL
             .into_iter()

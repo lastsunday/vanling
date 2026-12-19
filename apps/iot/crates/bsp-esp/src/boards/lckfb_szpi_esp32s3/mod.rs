@@ -35,13 +35,14 @@ use iot_core::demand::DemandKey;
 use iot_core::drivers::audio::{AudioInput, CAPTURE_MS, CaptureSink};
 use iot_core::drivers::board::Board as BoardTrait;
 use iot_core::drivers::board::{
-    HasAudio, HasCamera, HasInput, HasMotion, HasPlayback, HasSurface, HasWifi,
+    HasAudio, HasCamera, HasInput, HasMotion, HasPlayback, HasRecording, HasSurface, HasWifi,
 };
 use iot_core::drivers::camera::FrameSource;
 use iot_core::drivers::input::{PassThrough, PollEntry, TOUCH_SCAN_MS};
 use iot_core::drivers::motion::{MOTION_SCAN_MS, MotionCapabilities, MotionInput};
 use iot_core::drivers::network::SetupHost;
 use iot_core::drivers::playback::SilentOutput;
+use iot_core::drivers::recording::Recordings;
 use iot_core::drivers::surface::WiredSurface;
 use iot_core::ui::panel::{PANEL_COLUMNS, PANEL_ROWS};
 
@@ -50,11 +51,13 @@ pub use crate::components::button::PullButton;
 use crate::components::credentials::{self, CredentialStore};
 use crate::components::es7210::{ES7210_I2C_ADDR, Es7210};
 use crate::components::es8311::{ES8311_I2C_ADDR, ES8311_I2C_ADDR_ALT, Es8311, StartableCodec};
+use crate::components::flash::FlashLayout;
 use crate::components::ft6336::{self, FT6336_I2C_ADDR, Ft6336};
 use crate::components::pca9557::Pca9557;
 use crate::components::qmi8658::{
     MOTION_CAPABILITIES, QMI8658_I2C_ADDR, Qmi8658, RecoverableQmi, SUPPORTED_CONFIGS,
 };
+use crate::components::recordings::{self, RecordingStore};
 use crate::components::st7789::{SPI_FREQ_HZ, SPI_MODE, St7789, St7789Error};
 use crate::components::wifi;
 use crate::virtual_components::EchoCapture;
@@ -398,6 +401,7 @@ pub struct Board<'d> {
     camera: Option<Box<dyn FrameSource + Send>>,
     radio: Option<WIFI<'static>>,
     credentials: Option<Box<CredentialStore>>,
+    recordings: Option<Box<RecordingStore>>,
 }
 
 /// Completion of the chip-level wiring, handed to the application entry point: the board,
@@ -461,7 +465,9 @@ impl Board<'static> {
             ..
         } = peripherals;
 
-        let credentials = credentials::load(FLASH).map(Box::new);
+        let flash = FlashLayout::open(FLASH);
+        let credentials = flash.as_ref().and_then(credentials::load).map(Box::new);
+        let recordings = flash.as_ref().and_then(recordings::load).map(Box::new);
 
         let mut backlight = panel_backlight(LEDC, GPIO42)?;
         backlight.set_level_pct(0);
@@ -542,6 +548,7 @@ impl Board<'static> {
                 camera: camera.map(|camera| Box::new(camera) as Box<dyn FrameSource + Send>),
                 radio: Some(WIFI),
                 credentials,
+                recordings,
             },
             TIMG0,
             FROM_CPU_INTR2,
@@ -578,6 +585,7 @@ impl Board<'static> {
                 camera: None,
                 radio: None,
                 credentials: None,
+                recordings: None,
             },
             TIMG0,
             FROM_CPU_INTR2,
@@ -633,6 +641,7 @@ impl Board<'static> {
                 camera: None,
                 radio: None,
                 credentials: None,
+                recordings: None,
             },
             TIMG0,
             FROM_CPU_INTR2,
@@ -650,6 +659,11 @@ impl Board<'static> {
     /// The saved networks, for the link that keeps them.
     pub fn take_credentials(&mut self) -> Option<Box<CredentialStore>> {
         self.credentials.take()
+    }
+
+    /// The saved recordings, for the voice path that writes them.
+    pub fn take_recordings(&mut self) -> Option<Box<RecordingStore>> {
+        self.recordings.take()
     }
 
     /// The capture driver itself, for a probe that has to read the canceller's own numbers.
@@ -734,6 +748,14 @@ impl HasAudio for Board<'static> {
 impl HasCamera for Board<'static> {
     fn take_camera(&mut self) -> Option<Box<dyn FrameSource + Send>> {
         self.camera.take()
+    }
+}
+
+impl HasRecording for Board<'static> {
+    fn take_recordings(&mut self) -> Option<Box<dyn Recordings>> {
+        self.recordings
+            .take()
+            .map(|store| store as Box<dyn Recordings>)
     }
 }
 

@@ -1,14 +1,18 @@
 //! Bounded host commands: wait for a condition, run with a deadline, follow a file,
-//! replace exact text, and keep `.en.md` source hashes honest.
+//! replace exact text, map changes to checks, scan for forbidden patterns, and keep
+//! `.en.md` source hashes honest.
 
 use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 
+mod affected;
 mod docs;
+mod glob;
 mod replace;
 mod run;
+mod scan;
 mod tail;
 mod wait;
 
@@ -41,9 +45,17 @@ enum Command {
     ///
     /// `devtool tail /tmp/build.log --until Finished`
     Tail(tail::TailArgs),
+    /// Map the working tree's changed paths to the checks this repository requires.
+    ///
+    /// `devtool affected --run`
+    Affected(affected::AffectedArgs),
+    /// Scan files for forbidden patterns from a JSON rule file.
+    ///
+    /// `devtool scan --rules apps/devtool/rules.json`
+    Scan(scan::ScanArgs),
     /// Replace exact text, refusing absent or ambiguous patterns.
     ///
-    /// `devtool replace --file src/lib.rs --old @old.txt --new @new.txt`
+    /// `devtool replace --glob 'tests/**/*.tsx' --old @old.txt --new @new.txt --expect 3`
     Replace(replace::ReplaceArgs),
     /// Documentation bookkeeping.
     Docs {
@@ -101,6 +113,8 @@ pub fn main() -> ExitCode {
         Command::Run(args) => run::run(args),
         Command::Wait { what } => wait::run(what),
         Command::Tail(args) => tail::tail(args),
+        Command::Affected(args) => affected::run(args),
+        Command::Scan(args) => scan::run(args),
         Command::Replace(args) => replace::replace(args),
         Command::Docs { what } => docs::run(what),
     };

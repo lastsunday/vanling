@@ -325,13 +325,15 @@ static CAMERA: Frame = Frame::new(CAMERA_MAX_BYTES);
 /// The browser's picture is allocated on first use: in `.bss` its 37.5 KiB would land beside
 /// the camera's DMA arena, where the main stack pays for both.
 static REMOTE: AtomicPtr<Frame> = AtomicPtr::new(core::ptr::null_mut());
-/// What the page asked the board to stream, and at what pace.
+/// What the page asked the board to stream or capture, and at what pace.
 static WANTED: AtomicU8 = AtomicU8::new(0);
 static FRAME_MS: AtomicU32 = AtomicU32::new(250);
 
 pub const WANT_MIC: u8 = 1;
 pub const WANT_VIDEO: u8 = 2;
 pub const WANT_REMOTE: u8 = 4;
+/// A saved recording is being taken; the microphone capture stays on for it too.
+pub const WANT_RECORDING: u8 = 8;
 
 /// What one camera paint should do for the bits the browser asked for. The mode is decided
 /// from the lane bits, never from the product's current page.

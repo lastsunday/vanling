@@ -77,6 +77,7 @@ export const KNOWN_FIELDS = [
   'motion',
   'level',
   'volume',
+  'recordings',
 ] as const;
 
 const MODULE_VIEW: Record<string, View> = {
@@ -88,6 +89,7 @@ const MODULE_VIEW: Record<string, View> = {
   audio: 'audio',
   playback: 'audio',
   camera: 'camera',
+  recording: 'audio',
 };
 
 export const VIEW_LABEL: Record<View, string> = {
@@ -115,7 +117,7 @@ export const VIEW_GROUP: Record<View, NavGroup> = {
 export const VIEW_FIELDS: Record<View, string[] | null> = {
   overview: null,
   attitude: ['backed', 'input', 'motion'],
-  audio: ['backed', 'audio', 'level', 'playback', 'muted', 'volume'],
+  audio: ['backed', 'audio', 'level', 'playback', 'muted', 'volume', 'recordings'],
   camera: ['backed'],
   display: ['page', 'roles', 'backlight'],
   rgb: ['roles', 'lights', 'backlight', 'glow'],
@@ -238,6 +240,17 @@ function syntheticModules(state: DeviceState | null): ManifestModule[] {
       assets: ['/ws/video'],
     });
   }
+  if ((state.backed & BACKED.recording) !== 0) {
+    modules.push({
+      type: 'recording',
+      instance: 0,
+      version: '1.0',
+      fields: ['recordings'],
+      groups: ['media'],
+      actions: ['recording'],
+      assets: [],
+    });
+  }
   return modules;
 }
 
@@ -295,7 +308,27 @@ export function moduleNavLabelKey(module: ManifestModule): string | undefined {
   return view ? VIEW_LABEL[view] : undefined;
 }
 
-/** The largest safe field subscription for a generic module; unknown field names are dropped. */
+/** Fields a collapsed device row needs for its live summary and compact controls. */
+export const SUMMARY_FIELDS = [
+  'page',
+  'link',
+  'roles',
+  'backed',
+  'lights',
+  'backlight',
+  'glow',
+  'audio',
+  'playback',
+  'muted',
+  'dropped',
+  'health',
+  'input',
+  'motion',
+  'level',
+  'volume',
+  'recordings',
+] as const;
+
 export function fieldsForModule(module: ManifestModule): string[] | null {
   const known = new Set<string>(KNOWN_FIELDS);
   const fields = module.fields.filter((field) => known.has(field));

@@ -103,6 +103,7 @@ export class DeviceSession implements MediaBus {
   private timer: number | undefined;
   private claimTimer: number | undefined;
   private readonly fieldRequests = new Map<string, string[] | null>();
+  private fieldsRequested = false;
   private sentFields: string[] | null | undefined = undefined;
   private readonly binaryHandlers = new Set<(payload: ArrayBuffer) => void>();
   private readonly videoHandlers = new Set<(payload: ArrayBuffer) => void>();
@@ -118,7 +119,7 @@ export class DeviceSession implements MediaBus {
 
   constructor(entry: DeviceEntry) {
     this.entry = entry;
-    this.fieldRequests.set(this.tab, null);
+    this.fieldRequests.set(this.tab, []);
     this.channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(`vanling.device.${entry.address}`);
     if (!this.channel) {
       this.becomeLeader();
@@ -229,6 +230,7 @@ export class DeviceSession implements MediaBus {
 
   /** Narrows the state diffs requested by this tab+owner; the leader unions every request. */
   setFields(fields: string[] | null, owner = 'page'): void {
+    this.fieldsRequested = true;
     const key = fieldKey(this.tab, owner);
     const previous = this.fieldRequests.get(key);
     if (previous !== undefined && sameFields(previous, fields)) {
@@ -606,7 +608,7 @@ export class DeviceSession implements MediaBus {
         }
       }
     }
-    if (!all) {
+    if (!all && (union.length > 0 || this.fieldsRequested)) {
       effective = union;
     }
     if (this.sentFields !== undefined && sameFields(effective, this.sentFields)) {

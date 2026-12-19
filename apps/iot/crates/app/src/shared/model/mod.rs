@@ -27,6 +27,8 @@ mod network_view;
 
 mod playback;
 
+mod recording;
+
 mod scroll;
 
 mod server;
@@ -71,6 +73,8 @@ pub use self::network_view::{Entry, LIST_ROWS, NetworkView, SetupWait};
 pub use iot_core::drivers::network::NetworkCommand;
 
 pub use self::playback::{PlaybackCommand, PlaybackState, PlaybackView};
+
+pub use self::recording::{MAX_RECORDINGS, RecordingCommand, RecordingState, RecordingSummary};
 
 pub use self::scroll::ScrollBarMode;
 

@@ -12,7 +12,7 @@ use iot_core::drivers::audio::{
     BYTES_PER_SAMPLE, CORNER_SETTLE_MS, CaptureBacklog, CaptureWatchdog, Chain, CornerStep,
     CornerSweep, DECIMATION, Decimator, SAMPLE_RATE_HZ, SampleStream, dbfs, spl,
 };
-use iot_core::drivers::media::{self, WANT_MIC};
+use iot_core::drivers::media::{self, WANT_MIC, WANT_RECORDING};
 
 use crate::components::es7210::{
     CaptureCodec, HPF_CORNER, HPF_CORNER_CODES, HpfCorner, SPL_OFFSET_DECIBELS,
@@ -524,7 +524,7 @@ impl<C, const R: usize> Es7210Rx<C, R> {
         }
         // The page's own recording reads the same samples; a call taps them for the network.
         let media = media::wanted();
-        if media & WANT_MIC != 0 {
+        if media & (WANT_MIC | WANT_RECORDING) != 0 {
             let kept = if cancelling {
                 self.paired_run
             } else {

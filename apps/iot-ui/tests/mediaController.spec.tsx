@@ -207,6 +207,78 @@ describe('the resident media controller', () => {
     expect(fake.actions[1]).toEqual({ op: 'playback', action: 'mute', muted: true });
   });
 
+  it('records on the device and reassembles downloaded chunks in offset order', () => {
+    const { fake, device } = session();
+    const controller = mediaControllerFor(device);
+
+    expect(controller.startRecording()).toBe(true);
+    expect(controller.getSnapshot().deviceRecording).toBe(true);
+    expect(activeMediaTasks(controller.getSnapshot(), fake.getSnapshot().state)).toEqual([
+      'deviceRecording',
+    ]);
+    expect(controller.stopRecording()).toBe(true);
+    expect(controller.getSnapshot().deviceRecording).toBe(false);
+
+    const frame = (id: number, total: number, offset: number, data: number[]) =>
+      new Uint8Array([
+        0x16,
+        1,
+        id,
+        (total >>> 24) & 0xff,
+        (total >>> 16) & 0xff,
+        (total >>> 8) & 0xff,
+        total & 0xff,
+        (offset >>> 24) & 0xff,
+        (offset >>> 16) & 0xff,
+        (offset >>> 8) & 0xff,
+        offset & 0xff,
+        ...data,
+      ]).buffer;
+    expect(controller.downloadRecording(2)).toBe(true);
+    fake.emitBinary(frame(2, 5, 3, [4, 5]));
+    expect(controller.getSnapshot().recordingDownload).toEqual({ id: 2, received: 2, total: 5 });
+    fake.emitBinary(frame(2, 5, 0, [1, 2, 3]));
+    fake.emitBinary(frame(2, 5, 5, []));
+
+    expect(controller.getSnapshot().recordingDownload).toBeNull();
+    expect(controller.getSnapshot().downloadedRecording).toEqual({
+      id: 2,
+      bytes: new Uint8Array([1, 2, 3, 4, 5]),
+      total: 5,
+    });
+    controller.clearDownloadedRecording();
+    expect(controller.getSnapshot().downloadedRecording).toBeNull();
+    expect(fake.actions).toEqual([
+      { op: 'recording', action: 'start' },
+      { op: 'recording', action: 'stop' },
+      { op: 'recording', action: 'download', id: 2 },
+    ]);
+  });
+
+  it('plays, stops and releases device recordings with their verbs', () => {
+    const { fake, device } = session();
+    const controller = mediaControllerFor(device);
+
+    expect(controller.playRecording(4)).toBe(true);
+    expect(controller.getSnapshot().recordingPlayback).toBe(4);
+    expect(controller.deleteRecording(1)).toBe(true);
+    expect(controller.stopRecordingPlayback()).toBe(true);
+    expect(controller.getSnapshot().recordingPlayback).toBeNull();
+
+    controller.playRecording(5);
+    expect(controller.startRecording()).toBe(true);
+    disposeMediaController(entry.address);
+    expect(fake.actions).toEqual([
+      { op: 'recording', action: 'play', id: 4 },
+      { op: 'recording', action: 'delete', id: 1 },
+      { op: 'recording', action: 'stopPlay' },
+      { op: 'recording', action: 'play', id: 5 },
+      { op: 'recording', action: 'start' },
+      { op: 'recording', action: 'stop' },
+      { op: 'recording', action: 'stopPlay' },
+    ]);
+  });
+
   it('tracks active tasks and stops them from the global task bar', async () => {
     const { fake, device } = session();
     const controller = mediaControllerFor(device);
@@ -253,6 +325,12 @@ describe('the media snapshot helpers', () => {
       filePosition: 10,
       fileElapsed: 0,
       fileTotal: 100,
+      fileEnvelope: [],
+      recordings: [],
+      deviceRecording: false,
+      recordingPlayback: null,
+      recordingDownload: null,
+      downloadedRecording: null,
       error: null,
     };
     expect(activeMediaTasks(snapshot, { ...state, audio: 1, playback: 1 })).toEqual([

@@ -93,7 +93,7 @@ fn translation(write: bool) -> Result<u8, Failure> {
     }
 }
 
-fn repo_root() -> Result<PathBuf, Failure> {
+pub(crate) fn repo_root() -> Result<PathBuf, Failure> {
     let output = Command::new("git")
         .args(["rev-parse", "--show-toplevel"])
         .output()

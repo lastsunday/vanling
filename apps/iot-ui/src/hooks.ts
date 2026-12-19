@@ -51,6 +51,24 @@ export function usePoll<T>(load: () => Promise<T>, intervalMs: number, active = 
   };
 }
 
+/** Narrow one session's state stream per consumer; each owner registers and clears its own view. */
+export function useSessionFields(
+  session: { setFields: (fields: string[] | null, owner?: string) => void; clearFields: (owner?: string) => void },
+  fields: string[] | null,
+  owner: string,
+  active = true,
+): void {
+  const key = fields === null ? 'null' : fields.join(',');
+  useEffect(() => {
+    if (!active) {
+      return;
+    }
+    session.setFields(fields, owner);
+    return () => session.clearFields(owner);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, owner, key, active]);
+}
+
 export function useHashView<T extends string>(fallback: T, views: readonly T[]): [T, (view: T) => void] {
   // `lights` was the old tab; a bookmarked hash still lands on RGB.
   const read = (): T => {

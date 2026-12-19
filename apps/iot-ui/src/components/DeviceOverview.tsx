@@ -1,7 +1,8 @@
 import { Badge, Group, Stack, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
-import { Sparkline } from '../components/Sparkline';
+import type { DeviceEntry } from '../devices';
 import type { DeviceHistory } from '../ring';
+import type { DeviceSession } from '../session';
 import {
   AUDIO_PHASES,
   BACKED,
@@ -13,6 +14,9 @@ import {
   type DeviceInfo,
   type DeviceState,
 } from '../schemas';
+import { DeviceControls } from './DeviceControls';
+import { DeviceFacts } from './DeviceFacts';
+import { Sparkline } from './Sparkline';
 
 const caps = [
   ['motion', BACKED.motion],
@@ -22,15 +26,47 @@ const caps = [
   ['network', BACKED.network],
 ] as const;
 
-/** Read-only device telemetry; every action lives on its own semantic page. */
-export function Overview({
+/** Live controls, telemetry history, capability readout and structured device facts. */
+export function DeviceOverview({
+  entry,
+  info,
+  state,
+  session,
+  online,
+  manifestVersion,
+  summaryAbove = false,
+}: {
+  entry: DeviceEntry;
+  info: DeviceInfo;
+  state: DeviceState;
+  session: DeviceSession;
+  online: boolean;
+  manifestVersion?: number;
+  summaryAbove?: boolean;
+}) {
+  return (
+    <Stack gap="md" className="device-overview">
+      {!summaryAbove ? (
+        <DeviceControls session={session} state={state} online={online} detailed />
+      ) : null}
+      <Telemetry info={info} state={state} history={session.history} hideTelemetry={summaryAbove} />
+      <section className="panel facts-panel">
+        <DeviceFacts entry={entry} info={info} state={state} manifestVersion={manifestVersion} />
+      </section>
+    </Stack>
+  );
+}
+
+function Telemetry({
   info,
   state,
   history,
+  hideTelemetry,
 }: {
   info: DeviceInfo;
   state: DeviceState;
   history?: DeviceHistory;
+  hideTelemetry: boolean;
 }) {
   const { t } = useTranslation();
   const link = state.link;
@@ -50,83 +86,98 @@ export function Overview({
 
   return (
     <div className="bento-grid">
-      <section className="panel span-2 overview-link">
-        <Group justify="space-between" wrap="nowrap" gap="sm">
-          <Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
+      {!hideTelemetry ? (
+        <>
+          <section className="panel span-2 overview-link">
+            <Group justify="space-between" wrap="nowrap" gap="sm">
+              <Group gap="sm" wrap="nowrap" style={{ minWidth: 0 }}>
+                <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+                  {t('overview.link')}
+                </Text>
+                <Text size="sm" className="mono" truncate>
+                  {link.ssid || t('common.none')} · {link.address ?? t('common.none')} ·{' '}
+                  {link.rssi === null ? '—' : `${link.rssi} dBm`}
+                </Text>
+              </Group>
+              <Badge
+                color={phase === 'connected' ? 'teal' : phase === 'failed' ? 'red' : 'gray'}
+                variant="light"
+              >
+                {t(`link.phases.${phase}`)}
+              </Badge>
+            </Group>
+          </section>
+
+          <section className="panel metric-panel">
             <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
-              {t('overview.link')}
+              {t('system.heap')}
             </Text>
-            <Text size="sm" className="mono" truncate>
-              {link.ssid || t('common.none')} · {link.address ?? t('common.none')} ·{' '}
-              {link.rssi === null ? '—' : `${link.rssi} dBm`}
+            <Text className="metric-big mono">
+              {kib(used)}
+              <Text span size="xs" c="dimmed" className="mono">
+                {' '}
+                / {kib(info.heapTotal)}
+              </Text>
             </Text>
-          </Group>
-          <Badge color={phase === 'connected' ? 'teal' : phase === 'failed' ? 'red' : 'gray'} variant="light">
-            {t(`link.phases.${phase}`)}
-          </Badge>
-        </Group>
-      </section>
+            <div className="meter">
+              <div className="meter-fill" style={{ width: `${usedPct}%` }} />
+            </div>
+            <Sparkline
+              values={heapValues}
+              label={t('system.heapFree')}
+              color="var(--deck-accent)"
+            />
+          </section>
 
-      <section className="panel metric-panel">
-        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
-          {t('system.heap')}
-        </Text>
-        <Text className="metric-big mono">
-          {kib(used)}
-          <Text span size="xs" c="dimmed" className="mono">
-            {' '}
-            / {kib(info.heapTotal)}
-          </Text>
-        </Text>
-        <div className="meter">
-          <div className="meter-fill" style={{ width: `${usedPct}%` }} />
-        </div>
-        <Sparkline values={heapValues} label={t('system.heapFree')} color="var(--deck-accent)" />
-      </section>
+          <section className="panel metric-panel">
+            <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+              {t('link.signal')}
+            </Text>
+            <Text className="metric-big mono">
+              {link.rssi === null ? '—' : `${link.rssi}`}
+              <Text span size="xs" c="dimmed">
+                {' '}
+                dBm
+              </Text>
+            </Text>
+            <Sparkline
+              values={rssiValues}
+              min={-95}
+              max={-30}
+              label={t('link.signal')}
+              color={lastRssi !== undefined && lastRssi < -70 ? 'var(--deck-warn)' : 'var(--deck-ok)'}
+            />
+          </section>
 
-      <section className="panel metric-panel">
-        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
-          {t('link.signal')}
-        </Text>
-        <Text className="metric-big mono">
-          {link.rssi === null ? '—' : `${link.rssi}`}
-          <Text span size="xs" c="dimmed">
-            {' '}
-            dBm
-          </Text>
-        </Text>
-        <Sparkline
-          values={rssiValues}
-          min={-95}
-          max={-30}
-          label={t('link.signal')}
-          color={lastRssi !== undefined && lastRssi < -70 ? 'var(--deck-warn)' : 'var(--deck-ok)'}
-        />
-      </section>
+          <section className="panel metric-panel">
+            <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+              {t('overview.level')}
+            </Text>
+            <Text className="metric-big mono">
+              {state.level}
+              <Text span size="xs" c="dimmed">
+                {' '}
+                LSB
+              </Text>
+            </Text>
+            <Sparkline
+              values={levelValues}
+              label={t('overview.level')}
+              color="var(--deck-warn)"
+            />
+          </section>
 
-      <section className="panel metric-panel">
-        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
-          {t('overview.level')}
-        </Text>
-        <Text className="metric-big mono">
-          {state.level}
-          <Text span size="xs" c="dimmed">
-            {' '}
-            LSB
-          </Text>
-        </Text>
-        <Sparkline values={levelValues} label={t('overview.level')} color="var(--deck-warn)" />
-      </section>
-
-      <section className="panel metric-panel">
-        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
-          {t('system.uptime')}
-        </Text>
-        <Text className="metric-big mono">{duration(health.uptime)}</Text>
-        <Text size="xs" c="dimmed" className="mono">
-          {t('overview.dropped')} {state.dropped}
-        </Text>
-      </section>
+          <section className="panel metric-panel">
+            <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+              {t('system.uptime')}
+            </Text>
+            <Text className="metric-big mono">{duration(health.uptime)}</Text>
+            <Text size="xs" c="dimmed" className="mono">
+              {t('overview.dropped')} {state.dropped}
+            </Text>
+          </section>
+        </>
+      ) : null}
 
       <section className="panel">
         <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">

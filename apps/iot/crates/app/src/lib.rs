@@ -13,7 +13,9 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use iot_core::config::Configurator;
 use iot_core::demand::ClockSink;
-use iot_core::drivers::board::{HasAudio, HasCamera, HasInput, HasMotion, HasPlayback};
+use iot_core::drivers::board::{
+    HasAudio, HasCamera, HasInput, HasMotion, HasPlayback, HasRecording,
+};
 use iot_core::drivers::input::PollEntry;
 use iot_core::drivers::playback::Speaker;
 use iot_core::drivers::surface::WiredSurface;
@@ -31,11 +33,10 @@ pub mod web;
 
 use render::wire;
 use runtime::Runtime;
-#[cfg(feature = "wifi")]
 use runtime::coordinator::VoiceSystem;
 use runtime::coordinator::{
     CaptureSystem, DemandSystem, GovernorSystem, HttpSystem, NetworkSystem, NoticeSystem,
-    PageSystem, PlaybackSystem, Schedule, WebSystem, run_loop,
+    PageSystem, PlaybackSystem, RecordingSystem, Schedule, WebSystem, run_loop,
 };
 use runtime::feature::input::{IntentBus, input_task};
 use runtime::feature::playback::{playback_tasks, share};
@@ -135,6 +136,9 @@ pub struct Wiring<C> {
     /// clock.
     pub second_core_peak: fn() -> Option<(usize, usize)>,
     pub key: Option<DeviceKey>,
+    /// The saved-recording store the link and coordinator share; `None` when the board wired
+    /// no partition. Taken by the composition root before the link can be built.
+    pub recording: Option<&'static runtime::feature::recording::RecordingHub>,
 }
 
 async fn io_loop(io: Io) {
@@ -171,7 +175,7 @@ pub async fn run_io_from(queue: &'static IoQueue) {
 /// The coordinator half with no extra system.
 pub async fn run<B, C>(board: B, wiring: Wiring<C>) -> !
 where
-    B: HasInput + HasMotion + HasAudio + HasPlayback + HasCamera,
+    B: HasInput + HasMotion + HasAudio + HasPlayback + HasCamera + HasRecording,
     C: ClockSink,
 {
     run_with(board, wiring, None).await
@@ -184,7 +188,7 @@ pub(crate) async fn run_with<B, C>(
     extra: Option<Box<dyn System>>,
 ) -> !
 where
-    B: HasInput + HasMotion + HasAudio + HasPlayback + HasCamera,
+    B: HasInput + HasMotion + HasAudio + HasPlayback + HasCamera + HasRecording,
     C: ClockSink,
 {
     let Wiring {
@@ -197,6 +201,7 @@ where
         spawner,
         second_core_peak,
         key,
+        recording,
     } = wiring;
     let bus = &runtime.bus;
     let capture = &runtime.capture;
@@ -214,6 +219,11 @@ where
     let audio = board.take_audio(capture);
     let speaker = board.take_playback();
     let camera = board.take_camera();
+    let recording = recording.or_else(|| {
+        board
+            .take_recordings()
+            .map(runtime::feature::recording::RecordingHub::shared)
+    });
     let motion_caps = board.motion_capabilities();
     let backed = Backed {
         motion: motion.is_some().then_some(motion_caps),
@@ -221,6 +231,7 @@ where
         playback: speaker.is_some(),
         camera: camera.is_some(),
         network: wifi.wired(),
+        recording: recording.is_some(),
     };
     if !matches!(&wifi, Wifi::Worker(_)) {
         // No worker means no radio to wait for: the boot can finish its network half here.
@@ -305,11 +316,11 @@ where
     schedule.register(HttpSystem::new(http));
     schedule.register(WebSystem::new(web, shared));
     schedule.register(PlaybackSystem::new(state.playback, playback, shared));
-    #[cfg(feature = "wifi")]
-    if backed.audio || backed.playback {
-        // A board with neither has no voice path to run; registering it would only add dead
-        // heap to the C6's page server.
-        schedule.register(VoiceSystem::new(shared, voice));
+    schedule.register(RecordingSystem::new(recording, shared));
+    if backed.audio || backed.playback || recording.is_some() {
+        // A board with none has no voice path to run; registering it would only add dead heap
+        // to the C6's page server.
+        schedule.register(VoiceSystem::new(shared, voice, recording));
     }
     schedule.register(NoticeSystem);
     schedule.register(PageSystem::new());

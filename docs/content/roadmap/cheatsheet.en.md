@@ -2,8 +2,8 @@
 title = "Cheat Sheet"
 weight = 22
 [extra]
-source_file_hash = "20d2c52cb300f2f7d95dedc4e63e19ada814235b"
-translated_at = "2026-12-15T08:26:43Z"
+source_file_hash = "d2c417a68866ed9b445268ca6a35587268025710"
+translated_at = "2026-12-19T04:54:18Z"
 +++
 
 # Cheat Sheet
@@ -228,14 +228,16 @@ cd apps/server && cargo run -p vanling-server --features cuda -- \
 
 ### devtool {#devtool}
 
-`apps/devtool`, generic host commands: wait for a condition, bounded execution, follow a file, asserted replacement, doc hashes. `--json` emits a JSONL summary.
+`apps/devtool`, generic host commands: wait for a condition, bounded execution, follow a file, asserted replacement, change-to-check mapping, rule scanning, doc hashes. `--json` emits a JSONL summary.
 
 | Command | Purpose | Notes |
 | --- | --- | --- |
 | `moon run devtool:tool -- wait tcp 127.0.0.1:3000 --timeout 120s` | Returns once the condition holds; also `wait http <url>` (GET, 200–399), `wait file <path>`, `wait cmd -- <cmd>` | Replaces `sleep` + polling; a timeout exits 124 |
-| `moon run devtool:tool -- run --timeout 300s -- cargo test` | Bounded execution: a timeout kills the whole process group; `--until`/`--idle`/`--grep` can stop it early | Everything lands on disk; past `--max-bytes` it reports the truncation and the path |
+| `moon run devtool:tool -- run --timeout 300s -- cargo test` | Bounded execution: a timeout kills the whole process group; `--until`/`--idle`/`--grep` can stop it early, with `--context` around `--grep` hits and `--max-lines` capping console lines | Everything lands on disk; past `--max-bytes`/`--max-lines` it reports the truncation and the path |
 | `moon run devtool:tool -- tail /tmp/build.log --until "Finished"` | Shows the last `--lines` (default 10), then follows; `--until` scans what is already there too | Watch build output or a log someone else appends to instead of `sleep` + `tail -f` |
-| `moon run devtool:tool -- replace --file <path> --old @/tmp/old.txt --new @/tmp/new.txt` | Asserted replacement: absent or (without `--all`) ambiguous patterns fail | Multi-line patterns go in an `@file`; try `--dry-run` first |
+| `moon run devtool:tool -- replace --file <path> --old @/tmp/old.txt --new @/tmp/new.txt` | Asserted replacement: absent or (without `--all`) ambiguous patterns fail; `--glob` matches a file set and `--expect N` asserts the total | Multi-line patterns go in an `@file`; try `--dry-run` first |
+| `moon run devtool:tool -- affected` | Maps `git status` paths to this repository's checks; `--run` runs them in order, bounded, stopping at the first failure | The mapping lives in `apps/devtool/src/affected.rs` |
+| `moon run devtool:tool -- scan --changed` | Scans against `apps/devtool/rules.json` (style tokens, `console.log`, IoT `println!`/`#[instrument]`, etc.); hits exit 1 | Use `--root` or `--rules` for another tree or rule set |
 
 Exit codes: `0` satisfied, `1` ran but the condition was false, `2` usage, `3` prerequisite, `124` timeout.
 

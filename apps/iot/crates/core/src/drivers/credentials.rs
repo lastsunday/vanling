@@ -156,6 +156,12 @@ fn is_dns_name(name: &[u8]) -> bool {
 /// A region of flash the store can keep its records in: whole sectors, erased before they
 /// are written, addressed from the region's own start.
 pub trait FlashRegion {
+    fn len(&self) -> u32;
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
     fn read(&mut self, offset: u32, into: &mut [u8]) -> Result<(), RegionError>;
 
     fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<(), RegionError>;
@@ -570,6 +576,10 @@ mod tests {
     }
 
     impl FlashRegion for &mut Fake {
+        fn len(&self) -> u32 {
+            self.bytes.len() as u32
+        }
+
         fn read(&mut self, offset: u32, into: &mut [u8]) -> Result<(), RegionError> {
             if self.dead {
                 return Err(RegionError::Refused);

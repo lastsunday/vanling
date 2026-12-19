@@ -11,4 +11,5 @@ pub mod mixer;
 pub mod motion;
 pub mod network;
 pub mod playback;
+pub mod recording;
 pub mod surface;

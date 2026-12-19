@@ -35,6 +35,7 @@ camera = ["gc2145", "dep:esp-hal"]
 # The credential store rides along: no radio means nothing to keep.
 wifi = [
   "dep:esp-radio",
+  "dep:embassy-sync",
   "dep:esp-bootloader-esp-idf",
   "dep:iot-chip-esp",
   "iot-chip-esp?/radio",

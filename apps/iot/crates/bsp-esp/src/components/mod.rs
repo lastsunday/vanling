@@ -11,6 +11,9 @@ pub mod credentials;
 pub mod es7210;
 #[cfg(feature = "es8311")]
 pub mod es8311;
+/// The shared flash handle and its data partitions.
+#[cfg(feature = "wifi")]
+pub mod flash;
 #[cfg(feature = "ft6336")]
 pub mod ft6336;
 #[cfg(feature = "gc2145")]
@@ -21,6 +24,9 @@ pub mod mock_i2c;
 pub mod pca9557;
 #[cfg(feature = "qmi8658")]
 pub mod qmi8658;
+/// The saved microphone recordings, in the partition this board's table gives them.
+#[cfg(feature = "wifi")]
+pub mod recordings;
 /// Only the two codecs' register sequences need it, and each of those features already
 /// pulls in `embedded-hal`, so gating on either keeps the module compiling standalone per
 /// feature.

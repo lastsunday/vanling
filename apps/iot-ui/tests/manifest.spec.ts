@@ -108,6 +108,7 @@ describe('manifest resolution', () => {
       'playback',
       'muted',
       'volume',
+      'recordings',
     ]);
     expect(MANIFEST_API).toBe('/api/v1/manifest');
   });

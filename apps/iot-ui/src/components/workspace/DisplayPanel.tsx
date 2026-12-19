@@ -9,18 +9,19 @@ import {
   Text,
 } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
-import type { ActionSender } from '../action';
-import { RemoteHue, RemoteSlider } from '../components/RemoteSlider';
+import type { ActionSender } from '../../action';
+import { RemoteHue, RemoteSlider } from '../RemoteSlider';
 import {
   EFFECT_NAMES,
   EFFECT_STEADY,
+  LIGHTING_CONTROL,
   LIGHT_MODES,
   ROLE_LAMP,
   ROLE_SCREEN,
   type DeviceState,
   type Glow,
   type Light,
-} from '../schemas';
+} from '../../schemas';
 
 const scopes = [
   ['off', 0],
@@ -33,8 +34,8 @@ type Mode = (typeof modes)[number];
 
 type LampPatch = Partial<Omit<Light, 'mode'>> & { mode?: Mode };
 
-/** Both colour surfaces: the screen's glow and the lamp's own light. */
-export function Rgb({
+/** Screen backlight, screen glow and lamp surfaces in one lazily loaded panel. */
+export default function DisplayPanel({
   state,
   send,
 }: {
@@ -45,10 +46,39 @@ export function Rgb({
   const lampSlots = state.roles
     .map((role, instance) => (role === ROLE_LAMP ? instance : -1))
     .filter((instance) => instance >= 0);
+  const hasScreen = state.roles.includes(ROLE_SCREEN);
 
   return (
     <Stack gap="md">
-      {state.roles.includes(ROLE_SCREEN) ? <GlowCard glow={state.glow} send={send} /> : null}
+      {hasScreen ? (
+        <Card withBorder padding="md" radius="md" className="panel">
+          <Text size="xs" c="dimmed" tt="uppercase" mb="xs">
+            {t('display.backlight')}
+          </Text>
+          <RemoteSlider
+            label={t('display.level')}
+            value={state.backlight}
+            unit="%"
+            onCommit={(pct) => void send({ op: 'lighting', control: LIGHTING_CONTROL.backlight, pct })}
+          />
+          <Text size="xs" c="dimmed" mt="sm">
+            {t('display.hint')}
+          </Text>
+          <Group justify="space-between" mt="md">
+            <Stack gap={0}>
+              <Text size="xs" c="dimmed" tt="uppercase">
+                {t('display.page')}
+              </Text>
+              <Text size="sm" className="mono">
+                {state.page.name || t('common.none')}
+              </Text>
+            </Stack>
+          </Group>
+        </Card>
+      ) : null}
+
+      {hasScreen ? <GlowCard glow={state.glow} send={send} /> : null}
+
       {lampSlots.length > 0 ? (
         <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
           {lampSlots.map((instance) => (
@@ -61,7 +91,8 @@ export function Rgb({
           ))}
         </SimpleGrid>
       ) : null}
-      {!state.roles.includes(ROLE_SCREEN) && lampSlots.length === 0 ? (
+
+      {!hasScreen && lampSlots.length === 0 ? (
         <Card withBorder padding="md" radius="md" className="panel">
           <Text size="sm" c="dimmed">
             {t('rgb.absent')}

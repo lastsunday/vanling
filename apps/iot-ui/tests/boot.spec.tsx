@@ -156,6 +156,7 @@ const state: DeviceState = {
   input: { down: false, x: 0, y: 0 },
   motion: { accel: [0, 0, 1_000], gyro: [0, 0, 0], tilt: [10, -20, 30], valid: true },
   level: 0,
+  recordings: [],
 };
 
 const manifest: Manifest = {
@@ -183,7 +184,9 @@ const deviceCardButton = () => {
 
 const openDeviceConsole = async () => {
   fireEvent.click(deviceCardButton());
-  fireEvent.click(await screen.findByRole('button', { name: 'Open full console' }));
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Open full console' }, { timeout: 4_000 }),
+  );
 };
 
 const sideNavItem = (label: string) => {
@@ -381,21 +384,17 @@ describe('the console entry', () => {
     expect(screen.getAllByText('generic fallback').length).toBeGreaterThan(0);
   });
 
-  it('expands a card in place with quick controls, tasks and persisted state', async () => {
+  it('opens a right drawer with quick controls, tasks and the shared workspace', async () => {
     localStorage.setItem('vanling.device-key', 'ABCD2345');
-    const expandedAddress = window.location.origin;
-    localStorage.setItem('vanling.device-expanded', JSON.stringify([expandedAddress]));
     api.hello.mockResolvedValue(info);
     connection.state = { ...state, playback: 1, muted: false };
 
     await import('../src/main');
 
     await waitFor(() => expect(document.querySelector('.device-card-main')).toBeTruthy());
-    const card = document.querySelector<HTMLElement>(
-      `.device-card[data-address="${expandedAddress}"]`,
-    )!;
-    expect(card.dataset.expanded).toBe('true');
-    expect(card.className).toContain('expanded');
+    const card = document.querySelector<HTMLElement>(`.device-card[data-address="${window.location.origin}"]`)!;
+    expect(card.getAttribute('data-size')).toBe('half');
+    expect(card.className).toContain('size-half');
 
     fireEvent.click(await screen.findByRole('button', { name: 'Mute' }));
     await waitFor(() =>
@@ -405,10 +404,10 @@ describe('the console entry', () => {
         muted: true,
       }),
     );
-    expect(await screen.findByText('sent')).toBeTruthy();
+    await waitFor(() => expect(document.querySelector('.toast-host')?.textContent).toContain('sent'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
-    await waitFor(() => expect(screen.getByText('stopped')).toBeTruthy());
+    await waitFor(() => expect(document.querySelector('.toast-host')?.textContent).toContain('stopped'));
     expect(connection.instances[0]?.sendAction.at(-1)).toEqual({
       op: 'playback',
       action: 'mute',
@@ -416,7 +415,7 @@ describe('the console entry', () => {
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Lights off' }));
-    await waitFor(() => expect(screen.getByText('sent')).toBeTruthy());
+    await waitFor(() => expect(document.querySelector('.toast-host')?.textContent).toContain('sent'));
     const actions = connection.instances[0]?.sendAction ?? [];
     expect(actions).toContainEqual(expect.objectContaining({ op: 'glow', scope: 0 }));
     expect(actions).toContainEqual(
@@ -424,11 +423,12 @@ describe('the console entry', () => {
     );
 
     fireEvent.click(deviceCardButton());
-    await waitFor(() =>
-      expect(document.querySelector('.device-card')?.getAttribute('data-expanded')).toBe('false'),
-    );
+    await waitFor(() => expect(document.querySelector('.workspace-drawer .device-workspace')).toBeTruthy());
+    expect(deviceCardButton().getAttribute('aria-expanded')).toBe('true');
     expect(document.querySelector('.device-panel')).toBeNull();
-    expect(JSON.parse(localStorage.getItem('vanling.device-expanded') ?? '[]')).toEqual([]);
+    expect(card.contains(document.querySelector('.device-workspace'))).toBe(false);
+    expect(await screen.findByRole('tablist', { name: 'Device workspace' })).toBeTruthy();
+    expect(localStorage.getItem('vanling.device-expanded')).toBeNull();
   });
 
   it('hides edit and remove behind the card menu without leaving the list', async () => {

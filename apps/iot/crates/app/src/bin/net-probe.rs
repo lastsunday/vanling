@@ -78,7 +78,10 @@ async fn main(spawner: Spawner) -> ! {
     let timer = TimerGroup::new(TIMG0);
     iot_chip_esp::start_rtos(timer.timer0);
 
-    let saved = iot_bsp_esp::components::credentials::load(FLASH);
+    let flash = iot_bsp_esp::components::flash::FlashLayout::open(FLASH);
+    let saved = flash
+        .as_ref()
+        .and_then(iot_bsp_esp::components::credentials::load);
     let Some(credentials) = saved
         .as_ref()
         .and_then(|store| store.networks().iter().next())

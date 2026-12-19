@@ -41,6 +41,7 @@ export const state: DeviceState = {
   input: { down: false, x: 0, y: 0 },
   motion: { accel: [0, 0, 1_000], gyro: [0, 0, 0], tilt: [10, -20, 30], valid: true },
   level: 0,
+  recordings: [],
 };
 
 export const manifest: Manifest = {

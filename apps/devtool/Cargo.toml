@@ -7,3 +7,4 @@ edition.workspace = true
 clap = { workspace = true, features = ["derive"] }
 nix = { workspace = true }
 serde_json = { workspace = true }
+regex = { workspace = true }

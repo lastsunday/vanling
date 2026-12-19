@@ -30,12 +30,21 @@ pub struct RunArgs {
     /// Echo only lines containing this text (case-insensitive).
     #[arg(long)]
     pub grep: Option<String>,
+    /// Extra lines shown around each `--grep` match.
+    #[arg(long, default_value_t = 0)]
+    pub context: usize,
+    /// Working directory for the child command.
+    #[arg(long)]
+    pub cwd: Option<PathBuf>,
     /// Full output; defaults to `.devtool/run-<pid>.log`.
     #[arg(long)]
     pub out: Option<PathBuf>,
     /// Bytes echoed before output is truncated; the file keeps everything.
     #[arg(long, default_value_t = 65536)]
     pub max_bytes: usize,
+    /// Lines echoed before output is truncated (0 for no line cap).
+    #[arg(long, default_value_t = 0)]
+    pub max_lines: usize,
     /// Emit one JSON summary on stderr.
     #[arg(long)]
     pub json: bool,
@@ -55,12 +64,15 @@ struct Output {
     sink: std::fs::File,
     path: PathBuf,
     max_bytes: usize,
+    max_lines: usize,
     echoed: usize,
+    lines: usize,
     truncated: bool,
+    line_capped: bool,
 }
 
 impl Output {
-    fn new(out: Option<PathBuf>, max_bytes: usize) -> Result<Self, Failure> {
+    fn new(out: Option<PathBuf>, max_bytes: usize, max_lines: usize) -> Result<Self, Failure> {
         let path = out
             .unwrap_or_else(|| PathBuf::from(format!(".devtool/run-{}.log", std::process::id())));
         if let Some(parent) = path
@@ -76,8 +88,11 @@ impl Output {
             sink,
             path,
             max_bytes,
+            max_lines,
             echoed: 0,
+            lines: 0,
             truncated: false,
+            line_capped: false,
         })
     }
 
@@ -88,7 +103,11 @@ impl Output {
     }
 
     fn echo(&mut self, line: &[u8], show: bool) {
-        if !show || self.truncated {
+        if !show || self.truncated || self.line_capped {
+            return;
+        }
+        if self.max_lines > 0 && self.lines >= self.max_lines {
+            self.line_capped = true;
             return;
         }
         if self.echoed + line.len() + 1 > self.max_bytes {
@@ -100,6 +119,7 @@ impl Output {
         let _ = stdout.write_all(b"\n");
         let _ = stdout.flush();
         self.echoed += line.len() + 1;
+        self.lines += 1;
     }
 }
 
@@ -115,14 +135,21 @@ pub fn run(args: RunArgs) -> Result<u8, Failure> {
         .grep
         .as_ref()
         .map(|text| text.to_ascii_lowercase().into_bytes());
-    let mut output = Output::new(args.out.clone(), args.max_bytes)?;
+    let mut output = Output::new(args.out.clone(), args.max_bytes, args.max_lines)?;
+    let has_until = needle.is_some();
+    let mut lines = LineFilter::new(needle, filter, args.context);
 
-    let mut child = Command::new(&args.command[0])
+    let mut command = Command::new(&args.command[0]);
+    command
         .args(&args.command[1..])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .process_group(0)
+        .process_group(0);
+    if let Some(dir) = &args.cwd {
+        command.current_dir(dir);
+    }
+    let mut child = command
         .spawn()
         .map_err(|error| Failure::missing(format!("{}: {error}", args.command[0])))?;
     let pid = child.id() as i32;
@@ -144,12 +171,7 @@ pub fn run(args: RunArgs) -> Result<u8, Failure> {
                 output.write(&chunk)?;
                 last_output = Instant::now();
                 pending.extend_from_slice(&chunk);
-                matched |= drain(
-                    &mut pending,
-                    &mut output,
-                    needle.as_deref(),
-                    filter.as_deref(),
-                );
+                matched |= drain(&mut pending, &mut output, &mut lines);
                 if matched {
                     break Stop::Matched;
                 }
@@ -185,16 +207,10 @@ pub fn run(args: RunArgs) -> Result<u8, Failure> {
         terminate(&mut child, pid, kill_after);
     }
     drain_rest(&receiver, &mut output, &mut pending);
-    matched |= drain(
-        &mut pending,
-        &mut output,
-        needle.as_deref(),
-        filter.as_deref(),
-    );
+    matched |= drain(&mut pending, &mut output, &mut lines);
     if !pending.is_empty() {
         let line = std::mem::take(&mut pending);
-        let show = wanted(&line, filter.as_deref(), needle.as_deref());
-        output.echo(&line, show);
+        matched |= lines.feed(&line, |body| output.echo(body, true));
     }
     let _ = child.wait();
 
@@ -207,8 +223,15 @@ pub fn run(args: RunArgs) -> Result<u8, Failure> {
             output.path.display()
         );
     }
+    if output.line_capped {
+        eprintln!(
+            "devtool: console output stopped at {} lines; read {} or raise --max-lines",
+            output.max_lines,
+            output.path.display()
+        );
+    }
     let code = match stop {
-        Stop::Exited if needle.is_some() && !matched => {
+        Stop::Exited if has_until && !matched => {
             eprintln!(
                 "devtool: {name} exited {exit} before the --until line ({elapsed:.1}s), full log {}",
                 output.path.display()
@@ -276,28 +299,64 @@ fn pump(mut pipe: impl Read + Send + 'static, sender: Sender<Vec<u8>>) {
     });
 }
 
-fn drain(
-    pending: &mut Vec<u8>,
-    output: &mut Output,
-    until: Option<&[u8]>,
-    filter: Option<&[u8]>,
-) -> bool {
+struct LineFilter {
+    until: Option<Vec<u8>>,
+    grep: Option<Vec<u8>>,
+    context: usize,
+    recent: Vec<Vec<u8>>,
+    after: usize,
+}
+
+impl LineFilter {
+    fn new(until: Option<Vec<u8>>, grep: Option<Vec<u8>>, context: usize) -> Self {
+        Self {
+            until,
+            grep,
+            context,
+            recent: Vec::new(),
+            after: 0,
+        }
+    }
+
+    /// Emit the line (and any buffered context); true when `--until` matched it.
+    fn feed(&mut self, body: &[u8], mut emit: impl FnMut(&[u8])) -> bool {
+        let until_hit = self
+            .until
+            .as_deref()
+            .is_some_and(|needle| contains(body, needle));
+        let hit = self
+            .grep
+            .as_deref()
+            .is_none_or(|needle| contains(body, needle));
+        if until_hit || hit {
+            for pending in self.recent.drain(..) {
+                emit(&pending);
+            }
+            emit(body);
+            self.after = self.context;
+        } else if self.after > 0 {
+            emit(body);
+            self.after -= 1;
+        } else if self.context > 0 {
+            if self.recent.len() == self.context {
+                self.recent.remove(0);
+            }
+            self.recent.push(body.to_vec());
+        }
+        until_hit
+    }
+}
+
+fn drain(pending: &mut Vec<u8>, output: &mut Output, filter: &mut LineFilter) -> bool {
     let mut matched = false;
     while let Some(end) = pending.iter().position(|byte| *byte == b'\n') {
         let line: Vec<u8> = pending.drain(..=end).collect();
         let body = &line[..line.len() - 1];
-        let wanted = wanted(body, filter, until);
-        if until.is_some_and(|needle| contains(body, needle)) {
+        if filter.feed(body, |shown| output.echo(shown, true)) {
             matched = true;
         }
-        output.echo(body, wanted);
     }
     matched
-}
-
-fn wanted(line: &[u8], filter: Option<&[u8]>, until: Option<&[u8]>) -> bool {
-    until.is_some_and(|needle| contains(line, needle))
-        || filter.is_none_or(|needle| contains(line, needle))
 }
 
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
@@ -356,8 +415,11 @@ mod tests {
             idle: "0".into(),
             until: None,
             grep: None,
+            context: 0,
+            cwd: None,
             out: Some(scratch("log")),
             max_bytes: 65536,
+            max_lines: 0,
             json: false,
             command: command.iter().map(|part| part.to_string()).collect(),
         }
@@ -414,11 +476,41 @@ mod tests {
     #[test]
     fn the_console_stops_at_the_byte_cap_while_the_file_keeps_everything() {
         let path = scratch("truncate");
-        let mut output = Output::new(Some(path.clone()), 4).unwrap();
+        let mut output = Output::new(Some(path.clone()), 4, 0).unwrap();
         output.write(b"hello\n").unwrap();
         output.echo(b"hello", true);
         assert!(output.truncated);
         assert_eq!(std::fs::read(&path).unwrap(), b"hello\n");
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn the_console_stops_at_the_line_cap() {
+        let path = scratch("linecap");
+        let mut output = Output::new(Some(path.clone()), 65536, 1).unwrap();
+        output.echo(b"first", true);
+        output.echo(b"second", true);
+        assert_eq!(output.lines, 1);
+        assert!(output.line_capped);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn grep_keeps_buffered_leading_and_trailing_context() {
+        let mut filter = LineFilter::new(None, Some(b"fail".to_vec()), 1);
+        let mut shown: Vec<String> = Vec::new();
+        for line in ["a", "b", "FAIL here", "c", "d"] {
+            filter.feed(line.as_bytes(), |shown_line| {
+                shown.push(String::from_utf8_lossy(shown_line).into_owned())
+            });
+        }
+        assert_eq!(shown, ["b", "FAIL here", "c"]);
+    }
+
+    #[test]
+    fn run_uses_the_working_directory() {
+        let mut args = args(&["sh", "-c", "pwd"], "5s");
+        args.cwd = Some(std::env::temp_dir());
+        assert_eq!(run(args).unwrap(), 0);
     }
 }

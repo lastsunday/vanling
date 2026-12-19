@@ -15,11 +15,13 @@ use iot_core::drivers::audio::{
     SAMPLES_PER_COLUMN, SampleStream, dbfs,
 };
 use iot_core::drivers::board::{
-    Board as BoardTrait, HasAudio, HasCamera, HasInput, HasMotion, HasPlayback, HasSurface,
+    Board as BoardTrait, HasAudio, HasCamera, HasInput, HasMotion, HasPlayback, HasRecording,
+    HasSurface,
 };
 use iot_core::drivers::camera::{
     CameraCounters, CameraTarget, FrameAdvance, FrameOwner, FrameSource, WindowGeometry,
 };
+use iot_core::drivers::credentials::{FlashRegion, RegionError};
 use iot_core::drivers::input::{
     Button, InputEvent, InputSource, MAX_TOUCH_POINTS, PassThrough, PollEntry, TOUCH_SCAN_MS,
     TouchEvent, TouchPoint, TouchStatus,
@@ -29,6 +31,7 @@ use iot_core::drivers::motion::{
     MotionSample, MotionScale, MotionSource,
 };
 use iot_core::drivers::playback::{Recovery, SampleSource, Speaker, SpeakerFault};
+use iot_core::drivers::recording::{Recordings, SLOT_BYTES, Store};
 use iot_core::drivers::surface::{RgbLight, ScreenSurface, WiredSurface};
 use iot_core::light::Rgb;
 
@@ -373,6 +376,50 @@ impl HostLight {
     }
 }
 
+struct RamRegion {
+    bytes: Vec<u8>,
+}
+
+impl RamRegion {
+    fn range(offset: u32, bytes: u32, len: usize) -> Result<core::ops::Range<usize>, RegionError> {
+        let end = offset.checked_add(bytes).ok_or(RegionError::OutOfRange)?;
+        if end > len as u32 {
+            return Err(RegionError::OutOfRange);
+        }
+        Ok(offset as usize..end as usize)
+    }
+}
+
+impl FlashRegion for RamRegion {
+    fn len(&self) -> u32 {
+        self.bytes.len() as u32
+    }
+
+    fn read(&mut self, offset: u32, into: &mut [u8]) -> Result<(), RegionError> {
+        let range = Self::range(offset, into.len() as u32, self.bytes.len())?;
+        into.copy_from_slice(&self.bytes[range]);
+        Ok(())
+    }
+
+    fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<(), RegionError> {
+        if !offset.is_multiple_of(4) || !bytes.len().is_multiple_of(4) {
+            return Err(RegionError::Misaligned);
+        }
+        let range = Self::range(offset, bytes.len() as u32, self.bytes.len())?;
+        self.bytes[range].copy_from_slice(bytes);
+        Ok(())
+    }
+
+    fn erase(&mut self, offset: u32, bytes: u32) -> Result<(), RegionError> {
+        if !offset.is_multiple_of(4096) || !bytes.is_multiple_of(4096) {
+            return Err(RegionError::Misaligned);
+        }
+        let range = Self::range(offset, bytes, self.bytes.len())?;
+        self.bytes[range].fill(0xFF);
+        Ok(())
+    }
+}
+
 pub(super) struct HostBoard {
     lights: Option<Vec<HostLight>>,
     input: Option<Vec<PollEntry>>,
@@ -380,10 +427,14 @@ pub(super) struct HostBoard {
     audio: Option<HostAudio>,
     playback: Option<HostSpeaker>,
     camera: Option<Box<dyn FrameSource + Send>>,
+    recordings: Option<Box<dyn Recordings>>,
 }
 
 impl HostBoard {
     pub(super) fn new() -> Self {
+        let (store, _) = Store::open(RamRegion {
+            bytes: vec![0xFF; SLOT_BYTES as usize * 2],
+        });
         Self {
             lights: Some(vec![
                 HostLight {
@@ -420,6 +471,7 @@ impl HostBoard {
                 feeds_left: 0,
             }),
             camera: Some(Box::new(HostCamera { frames: 0 })),
+            recordings: Some(Box::new(store)),
         }
     }
 }
@@ -487,6 +539,12 @@ impl HasPlayback for HostBoard {
 impl HasCamera for HostBoard {
     fn take_camera(&mut self) -> Option<Box<dyn FrameSource + Send>> {
         self.camera.take()
+    }
+}
+
+impl HasRecording for HostBoard {
+    fn take_recordings(&mut self) -> Option<Box<dyn Recordings>> {
+        self.recordings.take()
     }
 }
 

@@ -22,6 +22,7 @@ use iot_core::web::cert::Ca;
 use crate::NetworkWorker;
 use crate::runtime::feature::input::IntentBus;
 use crate::runtime::feature::playback::Shared;
+use crate::runtime::feature::recording::RecordingHub;
 use crate::runtime::feature::voice::VoiceHub;
 use crate::runtime::workers::{MediaWake, Network, NetworkInbox, PageWatch, Scan, Web};
 use crate::shared::model::HTTP_LANES;
@@ -72,6 +73,8 @@ pub struct NetCtx {
     pub web: &'static Web,
     /// A media lane changed: poke the frame loop so it draws what the browser asked for.
     pub media_wake: &'static MediaWake,
+    /// The saved-recording store the link lists, downloads and plays from.
+    pub recording: Option<&'static RecordingHub>,
 }
 
 /// `serve` is generic over the driver and a task may not be, so the concrete station and flash
@@ -180,6 +183,8 @@ pub(super) struct LinkWatch {
     speaker: Option<&'static Shared>,
     /// The outgoing ring and per-session lanes between the codec and every control session.
     voice: &'static VoiceHub,
+    /// The saved-recording store the link serves.
+    recording: Option<&'static RecordingHub>,
     last: Cell<Option<LinkStatus>>,
     mac: Cell<Option<[u8; 6]>>,
     /// Kept after the panel was told once: the hello answer needs it on every request.
@@ -198,6 +203,7 @@ impl LinkWatch {
             ctx,
             speaker,
             voice,
+            recording: ctx.recording,
             last: Cell::new(None),
             mac: Cell::new(None),
             hardware: Cell::new([0; 6]),
@@ -215,6 +221,11 @@ impl LinkWatch {
     /// The voice hub the codec and every session share.
     pub(super) fn voice(&self) -> &'static VoiceHub {
         self.voice
+    }
+
+    /// The saved-recording store, when the board wired one.
+    pub(super) fn recording(&self) -> Option<&'static RecordingHub> {
+        self.recording
     }
 
     /// A media request changed a lane: start the frame loop drawing it.

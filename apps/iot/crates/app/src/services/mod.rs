@@ -16,6 +16,7 @@ pub mod http;
 pub mod light;
 pub mod nav;
 pub mod network;
+pub mod recording;
 pub mod server;
 pub mod settings;
 pub mod speaker;
@@ -35,6 +36,7 @@ use self::light::LightService;
 use self::localpage::Pages;
 use self::nav::NavService;
 use self::network::NetworkService;
+use self::recording::RecordingService;
 use self::server::ServerService;
 use self::settings::SettingsService;
 use self::speaker::SpeakerService;
@@ -62,6 +64,7 @@ pub struct Services {
     settings: SettingsService,
     audio: AudioService,
     speaker: SpeakerService,
+    recording: RecordingService,
     network: NetworkService,
     http: HttpService,
     server: ServerService,
@@ -89,6 +92,7 @@ impl Services {
             BusinessIntent::Web(_) => self.server.apply(intent, state),
             BusinessIntent::Audio(_) => self.audio.apply(intent, state),
             BusinessIntent::Playback(_) => self.speaker.apply(intent, state),
+            BusinessIntent::Recording(_) => self.recording.apply(intent, state),
             BusinessIntent::Menu(MenuIntent::Choose { page }) => self.nav.apply(
                 &BusinessIntent::Navigation(NavigationIntent::Go(*page)),
                 state,

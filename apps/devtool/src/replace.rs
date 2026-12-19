@@ -1,29 +1,47 @@
 //! Asserted text replacement: a pattern that is gone, or several hits without `--all`,
-//! fails instead of half-applying — so a stale pattern is never reported as done.
+//! fails instead of half-applying — so a stale pattern is never reported as done. A glob
+//! applies the same assertion across a set of files and checks the total with `--expect`.
 
 use std::path::PathBuf;
 
 use crate::Failure;
+use crate::glob;
 
 #[derive(clap::Args)]
 pub struct ReplaceArgs {
-    #[arg(long)]
-    pub file: PathBuf,
+    /// One file to edit.
+    #[arg(long, conflicts_with = "glob")]
+    pub file: Option<PathBuf>,
+    /// Files to edit, matched by a glob under `--root` (supports `*`, `?`, `**`).
+    #[arg(long, value_name = "GLOB")]
+    pub glob: Option<String>,
+    /// Directory `--glob` walks.
+    #[arg(long, default_value = ".")]
+    pub root: PathBuf,
     /// Text to find; `@path` reads it from a file.
     #[arg(long)]
     pub old: String,
     /// Replacement; `@path` reads it from a file.
     #[arg(long)]
     pub new: String,
-    /// Replace every occurrence instead of refusing an ambiguous one.
+    /// Replace every occurrence in a file instead of refusing an ambiguous one.
     #[arg(long)]
     pub all: bool,
-    /// Show what would change and leave the file alone.
+    /// Require this many hits in total before writing anything.
+    #[arg(long)]
+    pub expect: Option<usize>,
+    /// Show what would change and leave the files alone.
     #[arg(long)]
     pub dry_run: bool,
-    /// Keep a `.bak` copy of the original bytes.
+    /// Keep a `.bak` copy of each original.
     #[arg(long)]
     pub backup: bool,
+}
+
+struct Hit {
+    file: PathBuf,
+    text: String,
+    hits: usize,
 }
 
 pub fn replace(args: ReplaceArgs) -> Result<u8, Failure> {
@@ -35,37 +53,132 @@ pub fn replace(args: ReplaceArgs) -> Result<u8, Failure> {
     if old == new {
         return Err(Failure::usage("--old and --new are identical"));
     }
-    let file = &args.file;
-    let text = std::fs::read_to_string(file)
-        .map_err(|error| Failure::missing(format!("{}: {error}", file.display())))?;
-    let hits = text.matches(old.as_str()).count();
-    if hits == 0 {
+    let single = match (&args.file, &args.glob) {
+        (Some(_), Some(_)) => return Err(Failure::usage("pass either --file or --glob, not both")),
+        (None, None) => return Err(Failure::usage("one of --file or --glob is required")),
+        (Some(file), None) => Some(file.clone()),
+        (None, Some(pattern)) => {
+            let files = glob::walk(&args.root, glob::SKIP_DIRS).map_err(Failure::missing)?;
+            let matched: Vec<PathBuf> = files
+                .into_iter()
+                .filter(|path| glob::matches(pattern, &glob::relative(&args.root, path)))
+                .collect();
+            if matched.is_empty() {
+                return Err(Failure::missing(format!(
+                    "no files match {pattern:?} under {}",
+                    args.root.display()
+                )));
+            }
+            let mut pending = scan(&matched, &old, args.all, false)?;
+            let total: usize = pending.iter().map(|hit| hit.hits).sum();
+            if let Some(expect) = args.expect
+                && expect != total
+            {
+                return Err(Failure::missing(format!(
+                    "expected {expect} hit(s), found {total} in {} matched file(s)",
+                    matched.len()
+                )));
+            }
+            if total == 0 {
+                return Err(Failure::missing(format!(
+                    "{:?} occurs in none of the {} matched file(s)",
+                    preview(&old),
+                    matched.len()
+                )));
+            }
+            return write_hits(&mut pending, total, &old, &new, &args);
+        }
+    };
+    let file = single.expect("single file branch");
+    let mut pending = scan(&[file], &old, args.all, true)?;
+    let total: usize = pending.iter().map(|hit| hit.hits).sum();
+    if let Some(expect) = args.expect
+        && expect != total
+    {
         return Err(Failure::missing(format!(
-            "{} does not contain {:?}",
-            file.display(),
-            preview(&old)
+            "expected {expect} hit(s), found {total}"
         )));
     }
-    if hits > 1 && !args.all {
-        return Err(Failure::missing(format!(
-            "{:?} occurs {hits} times in {}; pass --all to replace every one",
-            preview(&old),
-            file.display()
-        )));
+    write_hits(&mut pending, total, &old, &new, &args)
+}
+
+fn scan(
+    files: &[PathBuf],
+    old: &str,
+    all: bool,
+    absent_is_error: bool,
+) -> Result<Vec<Hit>, Failure> {
+    let mut pending = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(file)
+            .map_err(|error| Failure::missing(format!("{}: {error}", file.display())))?;
+        let hits = text.matches(old).count();
+        if hits == 0 {
+            if absent_is_error {
+                return Err(Failure::missing(format!(
+                    "{} does not contain {:?}",
+                    file.display(),
+                    preview(old)
+                )));
+            }
+            continue;
+        }
+        if hits > 1 && !all {
+            return Err(Failure::missing(format!(
+                "{:?} occurs {hits} times in {}; pass --all to replace every one",
+                preview(old),
+                file.display()
+            )));
+        }
+        pending.push(Hit {
+            file: file.clone(),
+            text,
+            hits,
+        });
     }
+    Ok(pending)
+}
+
+fn write_hits(
+    pending: &mut [Hit],
+    total: usize,
+    old: &str,
+    new: &str,
+    args: &ReplaceArgs,
+) -> Result<u8, Failure> {
     if args.dry_run {
-        println!("{}: would replace {hits} occurrence(s)", file.display());
+        for hit in pending.iter() {
+            println!(
+                "{}: would replace {} occurrence(s)",
+                hit.file.display(),
+                hit.hits
+            );
+        }
+        println!(
+            "total: would replace {total} occurrence(s) in {} file(s)",
+            pending.len()
+        );
         return Ok(0);
     }
-    if args.backup {
-        let backup = PathBuf::from(format!("{}.bak", file.display()));
-        std::fs::copy(file, &backup)
-            .map_err(|error| Failure::missing(format!("{}: {error}", backup.display())))?;
+    for hit in pending.iter() {
+        if args.backup {
+            let backup = PathBuf::from(format!("{}.bak", hit.file.display()));
+            std::fs::copy(&hit.file, &backup)
+                .map_err(|error| Failure::missing(format!("{}: {error}", backup.display())))?;
+        }
+        let updated = hit.text.replace(old, new);
+        std::fs::write(&hit.file, updated)
+            .map_err(|error| Failure::missing(format!("{}: {error}", hit.file.display())))?;
+        println!(
+            "{}: replaced {} occurrence(s)",
+            hit.file.display(),
+            hit.hits
+        );
     }
-    let updated = text.replacen(old.as_str(), &new, if args.all { usize::MAX } else { 1 });
-    std::fs::write(file, updated)
-        .map_err(|error| Failure::missing(format!("{}: {error}", file.display())))?;
-    println!("{}: replaced {hits} occurrence(s)", file.display());
+    println!(
+        "total: replaced {total} occurrence(s) in {} file(s)",
+        pending.len()
+    );
     Ok(0)
 }
 
@@ -107,10 +220,13 @@ mod tests {
 
     fn edit(file: &Path, old: &str, new: &str) -> ReplaceArgs {
         ReplaceArgs {
-            file: file.to_path_buf(),
+            file: Some(file.to_path_buf()),
+            glob: None,
+            root: PathBuf::from("."),
             old: old.into(),
             new: new.into(),
             all: false,
+            expect: None,
             dry_run: false,
             backup: false,
         }
@@ -171,5 +287,43 @@ mod tests {
     #[test]
     fn a_multi_line_pattern_still_previews_as_one_line() {
         assert_eq!(preview("first\nsecond"), "first");
+    }
+
+    #[test]
+    fn a_glob_replaces_only_matching_files_and_expect_checks_the_total() {
+        let root = std::env::temp_dir().join(format!(
+            "devtool-replace-glob-{}-{}",
+            std::process::id(),
+            AtomicUsize::new(0).fetch_add(1, Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::create_dir_all(root.join("other")).unwrap();
+        std::fs::write(root.join("src/a.ts"), "old\n").unwrap();
+        std::fs::write(root.join("src/b.ts"), "old old\n").unwrap();
+        std::fs::write(root.join("other/c.ts"), "old\n").unwrap();
+
+        let mut args = edit(&root.join("src/a.ts"), "old", "new");
+        args.file = None;
+        args.glob = Some("src/**/*.ts".into());
+        args.root = root.clone();
+        args.all = true;
+        args.expect = Some(3);
+        replace(args).unwrap();
+
+        assert_eq!(read(&root.join("src/a.ts")), "new\n");
+        assert_eq!(read(&root.join("src/b.ts")), "new new\n");
+        assert_eq!(read(&root.join("other/c.ts")), "old\n");
+
+        let mut mismatch = edit(&root.join("src/a.ts"), "new", "x");
+        mismatch.file = None;
+        mismatch.glob = Some("src/**/*.ts".into());
+        mismatch.root = root.clone();
+        mismatch.all = true;
+        mismatch.expect = Some(9);
+        let error = replace(mismatch).unwrap_err();
+        assert!(error.to_string().contains("expected 9"), "{error}");
+        assert_eq!(read(&root.join("src/a.ts")), "new\n");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

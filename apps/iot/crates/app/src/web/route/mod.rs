@@ -15,7 +15,7 @@ use crate::assets::WEB;
 use crate::shared::i18n::Lang;
 use crate::shared::intent::{
     AudioIntent, BusinessIntent, GlowConfig, LightAction, LightConfig, LightMode, LightingControl,
-    LightingIntent, NavigationIntent, PlaybackAction, SettingsIntent,
+    LightingIntent, NavigationIntent, PlaybackAction, RecordingIntent, SettingsIntent,
 };
 use crate::shared::model::{GlowScope, MAX_LIGHTS};
 use crate::shared::route::PageId;
@@ -292,6 +292,7 @@ pub(crate) fn write_manifest(out: &mut impl Sink, state: Option<&WebState>) -> b
     let audio = backed & 2 != 0;
     let playback = backed & 4 != 0;
     let camera = backed & 8 != 0;
+    let recording = backed & 32 != 0;
 
     let mut modules = 0usize;
     let mut sink = ManifestSink::new(out);
@@ -348,6 +349,14 @@ pub(crate) fn write_manifest(out: &mut impl Sink, state: Option<&WebState>) -> b
                 &["media"],
                 &["media"],
                 &["/ws/video"],
+            ))
+        && (!recording
+            || emit(
+                "recording",
+                &["recordings"],
+                &["media"],
+                &["recording"],
+                &[],
             ));
     ok && sink.finish()
 }
@@ -475,6 +484,9 @@ fn action<'a>(request: &Request<'a>, context: &RequestFacts<'_>) -> Action<'a> {
 pub(crate) struct Verb {
     pub intent: Option<BusinessIntent>,
     pub network: Option<NetworkCommand>,
+    /// A saved recording the link should stream back as binary chunks.
+    #[cfg_attr(not(feature = "wifi"), allow(dead_code))]
+    pub download: Option<u8>,
 }
 
 pub(crate) fn dispatch(
@@ -499,6 +511,7 @@ pub(crate) fn dispatch(
             Ok(Verb {
                 intent: Some(BusinessIntent::Light { instance, action }),
                 network: None,
+                download: None,
             })
         }
         "lighting" => {
@@ -512,6 +525,7 @@ pub(crate) fn dispatch(
                     pct,
                 })),
                 network: None,
+                download: None,
             })
         }
         "lamp" => lamp(object),
@@ -524,6 +538,7 @@ pub(crate) fn dispatch(
                     page.code(),
                 ))),
                 network: None,
+                download: None,
             })
         }
         "audio" => {
@@ -535,18 +550,22 @@ pub(crate) fn dispatch(
             Ok(Verb {
                 intent: Some(BusinessIntent::Audio(intent)),
                 network: None,
+                download: None,
             })
         }
+        "recording" => recording(object),
         "playback" => match object.str("action") {
             Some("next") => Ok(Verb {
                 intent: Some(BusinessIntent::Playback(PlaybackAction::Next)),
                 network: None,
+                download: None,
             }),
             Some("mute") => Ok(Verb {
                 intent: Some(BusinessIntent::Playback(PlaybackAction::SetMuted(
                     object.bool("muted").ok_or("no muted value")?,
                 ))),
                 network: None,
+                download: None,
             }),
             _ => Err("no playback action"),
         },
@@ -567,6 +586,7 @@ pub(crate) fn dispatch(
             Ok(Verb {
                 intent,
                 network: None,
+                download: None,
             })
         }
         "network" => network(object, context),
@@ -590,6 +610,31 @@ fn cert(object: &Object) -> Result<Verb, &'static str> {
     Ok(Verb {
         intent: None,
         network: Some(command),
+        download: None,
+    })
+}
+
+fn recording(object: &Object) -> Result<Verb, &'static str> {
+    let action = object.str("action").ok_or("no recording action")?;
+    let (intent, download) = match action {
+        "start" => (RecordingIntent::Start, None),
+        "stop" => (RecordingIntent::Stop, None),
+        "stopPlay" => (RecordingIntent::StopPlay, None),
+        "play" | "delete" | "download" => {
+            let id = object.int("id").ok_or("no recording id")?;
+            let id = u8::try_from(id).map_err(|_| "recording id is 0..255")?;
+            match action {
+                "play" => (RecordingIntent::Play(id), None),
+                "delete" => (RecordingIntent::Delete(id), None),
+                _ => (RecordingIntent::Download(id), Some(id)),
+            }
+        }
+        _ => return Err("no recording action"),
+    };
+    Ok(Verb {
+        intent: Some(BusinessIntent::Recording(intent)),
+        network: None,
+        download,
     })
 }
 
@@ -614,6 +659,7 @@ fn network(object: &Object, _context: &RequestFacts<'_>) -> Result<Verb, &'stati
     Ok(Verb {
         intent: None,
         network: Some(command),
+        download: None,
     })
 }
 
@@ -654,6 +700,7 @@ fn lamp(object: &Object) -> Result<Verb, &'static str> {
             }),
         }),
         network: None,
+        download: None,
     })
 }
 
@@ -682,6 +729,7 @@ fn glow(object: &Object) -> Result<Verb, &'static str> {
             },
         ))),
         network: None,
+        download: None,
     })
 }
 

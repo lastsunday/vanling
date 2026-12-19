@@ -6,6 +6,7 @@ use crate::drivers::input::PollEntry;
 use crate::drivers::motion::MotionCapabilities;
 use crate::drivers::network::Station;
 use crate::drivers::playback::Speaker;
+use crate::drivers::recording::Recordings;
 use crate::drivers::surface::WiredSurface;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -24,6 +25,7 @@ pub struct Backed {
     pub playback: bool,
     pub camera: bool,
     pub network: bool,
+    pub recording: bool,
 }
 
 impl Backed {
@@ -33,6 +35,7 @@ impl Backed {
         playback: false,
         camera: false,
         network: false,
+        recording: false,
     };
 
     /// What the motion part declares, and nothing at all when there is no part.
@@ -44,8 +47,8 @@ impl Backed {
     }
 
     /// The keys this wiring claims, `DISPLAY` first and then the device planes in the order
-    /// [`DemandKind::ALL`] lists them. `playback` owns no key of its own, and the interaction
-    /// path is not gated.
+    /// [`DemandKind::ALL`] lists them. `playback` and `recording` own no key of their own, and
+    /// the interaction path is not gated.
     pub fn demand_keys(&self) -> Vec<DemandKey> {
         core::iter::once(DemandKind::Display)
             .chain(
@@ -106,6 +109,11 @@ pub trait HasPlayback: Board {
     type Speaker: Speaker + 'static;
 
     fn take_playback(&mut self) -> Option<Box<Self::Speaker>>;
+}
+
+/// Board providing the saved-recording partition.
+pub trait HasRecording: Board {
+    fn take_recordings(&mut self) -> Option<Box<dyn Recordings>>;
 }
 
 /// Board providing a Wi-Fi station.

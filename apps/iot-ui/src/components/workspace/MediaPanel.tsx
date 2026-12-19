@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Anchor,
@@ -14,9 +14,9 @@ import {
   Text,
 } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
-import type { ActionSender } from '../action';
-import { RemoteSlider } from '../components/RemoteSlider';
-import { TimeSeries, type ChartSeries } from '../components/TimeSeries';
+import type { ActionSender } from '../../action';
+import { RemoteSlider } from '../RemoteSlider';
+import { TimeSeries, type ChartSeries } from '../TimeSeries';
 import {
   CAMERA_HEIGHT,
   CAMERA_WIDTH,
@@ -27,11 +27,12 @@ import {
   formatClock,
   type AudioConfig,
   type FrameMs,
-} from '../media';
-import { useMediaController, useMediaSnapshot } from '../mediaController';
-import type { DeviceHistory } from '../ring';
-import { AUDIO_PHASES, BACKED, PLAYBACK_PHASES, type DeviceState } from '../schemas';
-import type { DeviceSession } from '../session';
+} from '../../media';
+import { useMediaController, useMediaSnapshot } from '../../mediaController';
+import type { DeviceHistory } from '../../ring';
+import { AUDIO_PHASES, BACKED, PLAYBACK_PHASES, type DeviceState } from '../../schemas';
+import type { DeviceSession } from '../../session';
+import { notify } from '../../toast';
 
 export type MediaPane = 'audio' | 'camera';
 
@@ -49,8 +50,12 @@ const BATCH_CHOICES = FILE_BATCH_OPTIONS.map((value) => ({
   label: String(value),
 }));
 
-/** Audio and camera panes share the device's resident media tasks; unmounting only drops DOM. */
-export function Media({
+function kib(bytes: number): string {
+  return `${Math.round(bytes / 1024)} KiB`;
+}
+
+/** Audio, local preview, camera and saved recordings share the device's media controller. */
+export default function MediaPanel({
   session,
   volume,
   speaker,
@@ -73,14 +78,72 @@ export function Media({
   const controller = useMediaController(session);
   const snapshot = useMediaSnapshot(controller);
   const [dragging, setDragging] = useState<number | null>(null);
+  const [localFile, setLocalFile] = useState<File | null>(null);
+  const [localUrl, setLocalUrl] = useState<string | null>(null);
+  const [localPlaying, setLocalPlaying] = useState(false);
+  const [previewVolume, setPreviewVolume] = useState(80);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const previewRef = useRef<HTMLVideoElement | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const [cameraRecording, setCameraRecording] = useState(false);
+  const [cameraClip, setCameraClip] = useState<{ url: string; name: string } | null>(null);
+
   const bindCanvas = useCallback(
     (node: HTMLCanvasElement | null) => controller.bindCanvas(node),
     [controller],
   );
   const bindPreview = useCallback(
-    (node: HTMLVideoElement | null) => controller.bindPreview(node),
+    (node: HTMLVideoElement | null) => {
+      previewRef.current = node;
+      controller.bindPreview(node);
+    },
     [controller],
   );
+
+  useEffect(
+    () => () => {
+      if (localUrl) {
+        URL.revokeObjectURL(localUrl);
+      }
+    },
+    [localUrl],
+  );
+
+  useEffect(
+    () => () => {
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        recorderRef.current.onstop = null;
+        recorderRef.current.stop();
+      }
+      if (cameraClip) {
+        URL.revokeObjectURL(cameraClip.url);
+      }
+    },
+    [cameraClip],
+  );
+
+  useEffect(() => {
+    const done = snapshot.downloadedRecording;
+    if (!done) {
+      return;
+    }
+    try {
+      const blob = new Blob([done.bytes.slice().buffer], { type: 'application/octet-stream' });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `vanling-recording-${done.id}.vlr`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    } catch {
+      // Automatic downloads may be blocked; the state still clears and the toast reports it.
+    }
+    notify('media.recordingDownloaded', 'ok');
+    controller.clearDownloadedRecording();
+  }, [snapshot.downloadedRecording, controller]);
 
   const {
     connected,
@@ -97,6 +160,10 @@ export function Media({
     filePosition,
     fileElapsed,
     fileTotal,
+    recordings,
+    deviceRecording,
+    recordingPlayback,
+    recordingDownload,
     error,
   } = snapshot;
 
@@ -115,6 +182,128 @@ export function Media({
     controller.setAudioConfig({ ...audioConfig, ...patch });
   const recording = state.audio === 1;
   const playbackAbsent = (state.backed & BACKED.playback) === 0;
+  const canRecord = (state.backed & BACKED.recording) !== 0;
+
+  const chooseLocal = (next: File | null) => {
+    if (!next) {
+      return;
+    }
+    setLocalFile(next);
+    setLocalUrl(URL.createObjectURL(next));
+    setLocalPlaying(false);
+  };
+
+  const toggleLocal = () => {
+    const audio = audioRef.current;
+    if (!audio) {
+      return;
+    }
+    if (audio.paused) {
+      audio.volume = previewVolume / 100;
+      void audio
+        .play()
+        .then(() => setLocalPlaying(true))
+        .catch(() => notify('media.previewUnavailable', 'error'));
+    } else {
+      audio.pause();
+      setLocalPlaying(false);
+    }
+  };
+
+  const stopLocal = () => {
+    const audio = audioRef.current;
+    if (!audio) {
+      return;
+    }
+    audio.pause();
+    audio.currentTime = 0;
+    setLocalPlaying(false);
+  };
+
+  const pushLocal = () => {
+    if (!localFile) {
+      return;
+    }
+    if (!connected) {
+      notify('matrix.feedback.offline', 'error');
+      return;
+    }
+    controller.chooseFile(localFile);
+    void controller.toggleFile();
+    notify('media.sentToDevice', 'ok');
+  };
+
+  const startCameraRecording = () => {
+    const video = previewRef.current;
+    const stream = video?.srcObject as MediaStream | null;
+    if (!stream || typeof MediaRecorder === 'undefined') {
+      notify('media.previewUnavailable', 'error');
+      return;
+    }
+    try {
+      const recorder = new MediaRecorder(stream);
+      chunksRef.current = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          chunksRef.current.push(event.data);
+        }
+      };
+      recorder.onstop = () => {
+        const blob = new Blob(chunksRef.current, {
+          type: recorder.mimeType || 'video/webm',
+        });
+        const url = URL.createObjectURL(blob);
+        setCameraClip((current) => {
+          if (current) {
+            URL.revokeObjectURL(current.url);
+          }
+          return { url, name: `vanling-camera-${Date.now()}.webm` };
+        });
+        setCameraRecording(false);
+        notify('media.cameraRecordingSaved', 'ok');
+      };
+      recorder.start();
+      recorderRef.current = recorder;
+      setCameraRecording(true);
+      notify('media.cameraRecordingStarted', 'info');
+    } catch {
+      notify('media.previewUnavailable', 'error');
+    }
+  };
+
+  const stopCameraRecording = () => {
+    const recorder = recorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      recorder.stop();
+    }
+    recorderRef.current = null;
+  };
+
+  const downloadClip = () => {
+    if (!cameraClip) {
+      return;
+    }
+    const anchor = document.createElement('a');
+    anchor.href = cameraClip.url;
+    anchor.download = cameraClip.name;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  };
+
+  const toggleDeviceRecording = () => {
+    if (!connected) {
+      notify('matrix.feedback.offline', 'error');
+      return;
+    }
+    const stopping = deviceRecording;
+    const ok = stopping ? controller.stopRecording() : controller.startRecording();
+    if (!ok) {
+      notify('matrix.feedback.failed', 'error');
+      return;
+    }
+    notify(stopping ? 'media.recordingStopped' : 'media.recordingStarted', 'ok');
+  };
 
   return (
     <Stack gap="md">
@@ -128,10 +317,6 @@ export function Media({
           { value: 'camera', label: t('media.tabs.camera') },
         ]}
       />
-      <Text size="xs" c="dimmed">
-        {t('tasks.close')}
-      </Text>
-
       {error ? (
         <Alert color="red" onClose={() => controller.setError(null)} withCloseButton>
           {error}
@@ -152,6 +337,66 @@ export function Media({
 
       {view === 'audio' ? (
         <>
+          <section className="media-group">
+            <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+              {t('media.localAudio')}
+            </Text>
+            <section className="panel">
+              <Text size="xs" c="dimmed" mb="sm">
+                {t('media.localAudioHint')}
+              </Text>
+              <Group gap="xs" wrap="wrap">
+                <FileButton onChange={chooseLocal} accept="audio/*">
+                  {(props) => (
+                    <Button {...props} size="xs" variant="light">
+                      {t('media.selectAudio')}
+                    </Button>
+                  )}
+                </FileButton>
+                <Button
+                  size="xs"
+                  disabled={!localFile}
+                  onClick={toggleLocal}
+                >
+                  {localPlaying ? t('media.pauseFile') : t('media.localPreview')}
+                </Button>
+                <Button size="xs" variant="light" disabled={!localFile} onClick={stopLocal}>
+                  {t('media.stopPreview')}
+                </Button>
+                <Button
+                  size="xs"
+                  variant="light"
+                  disabled={!localFile || !connected}
+                  onClick={pushLocal}
+                >
+                  {t('media.pushToDevice')}
+                </Button>
+              </Group>
+              <Text size="xs" c="dimmed" mt="xs" truncate>
+                {localFile?.name ?? t('media.noLocalAudio')}
+              </Text>
+              <audio
+                ref={audioRef}
+                src={localUrl ?? undefined}
+                className="local-audio-element"
+                onEnded={() => setLocalPlaying(false)}
+                onPause={() => setLocalPlaying(false)}
+              />
+              <Slider
+                mt="sm"
+                label={t('media.previewVolume')}
+                value={previewVolume}
+                onChange={(next) => {
+                  setPreviewVolume(next);
+                  if (audioRef.current) {
+                    audioRef.current.volume = next / 100;
+                  }
+                }}
+                disabled={!localFile}
+              />
+            </section>
+          </section>
+
           <section className="media-group">
             <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
               {t('media.groups.capture')}
@@ -361,6 +606,110 @@ export function Media({
             </Stack>
           </section>
 
+          {canRecord ? (
+            <section className="media-group media-recordings">
+              <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+                {t('media.deviceRecordings')}
+              </Text>
+              <section className="panel">
+                <Text size="xs" c="dimmed" mb="sm">
+                  {t('media.recordSaveHint')}
+                </Text>
+                <Group gap="xs" wrap="wrap">
+                  <Button
+                    size="xs"
+                    variant={deviceRecording ? 'filled' : 'light'}
+                    color={deviceRecording ? 'red' : 'gray'}
+                    disabled={!connected}
+                    onClick={toggleDeviceRecording}
+                  >
+                    {deviceRecording ? t('media.recordStop') : t('media.recordStart')}
+                  </Button>
+                  {deviceRecording ? (
+                    <Badge variant="light" color="red">
+                      {t('media.recordingActive')}
+                    </Badge>
+                  ) : null}
+                </Group>
+                {recordings.length === 0 ? (
+                  <Text size="xs" c="dimmed" mt="sm">
+                    {t('media.recordingsEmpty')}
+                  </Text>
+                ) : (
+                  <Stack gap="xs" mt="sm" className="recording-list">
+                    {recordings.map((item) => (
+                      <div key={item.id} className="recording-item" data-recording={item.id}>
+                        <div className="recording-meta">
+                          <Text size="xs" fw={600}>
+                            {t('media.recordingItem', { id: item.id })}
+                          </Text>
+                          <Text size="xs" c="dimmed" className="mono">
+                            {formatClock(item.ms)} · {kib(item.bytes)}
+                          </Text>
+                        </div>
+                        <Group gap={4} wrap="nowrap">
+                          <Button
+                            size="compact-xs"
+                            variant="light"
+                            disabled={!connected}
+                            onClick={() => {
+                              if (recordingPlayback === item.id) {
+                                controller.stopRecordingPlayback();
+                              } else {
+                                controller.playRecording(item.id);
+                              }
+                            }}
+                          >
+                            {recordingPlayback === item.id
+                              ? t('media.recordingStopPlay')
+                              : t('media.recordingPlay')}
+                          </Button>
+                          <Button
+                            size="compact-xs"
+                            variant="light"
+                            disabled={!connected}
+                            onClick={() => {
+                              if (controller.downloadRecording(item.id)) {
+                                notify('media.recordingDownloading', 'info');
+                              }
+                            }}
+                          >
+                            {t('media.recordingDownload')}
+                          </Button>
+                          <Button
+                            size="compact-xs"
+                            variant="light"
+                            color="red"
+                            disabled={!connected}
+                            onClick={() => {
+                              if (controller.deleteRecording(item.id)) {
+                                notify('media.recordingDeleted', 'ok');
+                              }
+                            }}
+                          >
+                            {t('media.recordingDelete')}
+                          </Button>
+                        </Group>
+                        {recordingDownload?.id === item.id ? (
+                          <Text size="xs" c="dimmed" className="mono">
+                            {t('media.recordingDownloading', {
+                              received: recordingDownload.received,
+                              total: recordingDownload.total,
+                            })}
+                          </Text>
+                        ) : null}
+                      </div>
+                    ))}
+                  </Stack>
+                )}
+              </section>
+            </section>
+          ) : (
+            <Text size="xs" c="dimmed">
+              {t('media.recordingAbsent')}
+            </Text>
+          )}
+
           <details className="panel media-advanced">
             <summary>{t('media.groups.advanced')}</summary>
             <Stack gap="sm" mt="md">
@@ -475,6 +824,40 @@ export function Media({
             <Text size="xs" c="dimmed" mt="xs">
               {t('media.sendCameraHint')}
             </Text>
+            <div className="camera-recording">
+              <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
+                {t('media.browserRecording')}
+              </Text>
+              <Text size="xs" c="dimmed" mb="sm">
+                {t('media.cameraRecordingHint')}
+              </Text>
+              <Group gap="xs" wrap="wrap">
+                {cameraRecording ? (
+                  <Button size="xs" color="red" onClick={stopCameraRecording}>
+                    {t('media.stopCameraRecording')}
+                  </Button>
+                ) : (
+                  <Button
+                    size="xs"
+                    variant="light"
+                    disabled={!remote}
+                    onClick={startCameraRecording}
+                  >
+                    {t('media.startCameraRecording')}
+                  </Button>
+                )}
+                {cameraClip ? (
+                  <Button size="xs" variant="light" onClick={downloadClip}>
+                    {t('media.downloadCameraRecording')}
+                  </Button>
+                ) : null}
+              </Group>
+              {cameraClip ? (
+                <Text size="xs" c="dimmed" mt="xs" truncate>
+                  {t('media.cameraRecordingReady')} · {cameraClip.name}
+                </Text>
+              ) : null}
+            </div>
           </section>
         </>
       ) : null}

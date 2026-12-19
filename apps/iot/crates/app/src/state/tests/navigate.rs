@@ -160,6 +160,7 @@ fn a_menu_button_opens_its_page_from_a_tap() {
             playback: true,
             camera: true,
             network: true,
+            recording: true,
         },
         surface_roles: [SurfaceRole::Screen, SurfaceRole::Absent],
         boot_page: PageId::Menu,

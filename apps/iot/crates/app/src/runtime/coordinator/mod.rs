@@ -17,11 +17,10 @@ use iot_core::boot::Readiness;
 use iot_core::drivers::media;
 
 use self::pacing::{FramePacer, Wait};
-#[cfg(feature = "wifi")]
 pub(crate) use self::systems::VoiceSystem;
 pub(crate) use self::systems::{
     CaptureSystem, DemandSystem, GovernorSystem, HttpSystem, NetworkSystem, NoticeSystem,
-    PageSystem, PlaybackSystem, Schedule, WebSystem,
+    PageSystem, PlaybackSystem, RecordingSystem, Schedule, WebSystem,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -48,8 +47,9 @@ pub async fn run_loop(
         schedule.tick(manager, wall_ms);
         // The voice codec runs from this loop, so a page streaming the microphone must keep
         // it awake: parking would leave its 512 ms lane to the next unrelated event.
-        let streaming = media::wanted() & media::WANT_MIC != 0;
+        let streaming = media::wanted() & (media::WANT_MIC | media::WANT_RECORDING) != 0;
         let speaking = voice.pending() || speaker.is_some_and(playback::output_active);
+        let recording_playback = manager.state_ref().recording.playing.is_some();
         let active = renderers.tick(
             manager.state_ref(),
             manager.services().snapshot(manager.state_ref().page()),
@@ -57,7 +57,8 @@ pub async fn run_loop(
             pacing.frame_ms(),
         ) || manager.notice_active()
             || streaming
-            || speaking;
+            || speaking
+            || recording_playback;
         renderers.flush().await;
         if !first_frame_reported {
             first_frame_reported = true;

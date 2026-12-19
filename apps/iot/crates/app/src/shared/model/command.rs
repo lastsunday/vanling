@@ -3,6 +3,7 @@
 
 use core::any::TypeId;
 
+use super::RecordingCommand;
 use iot_core::drivers::network::NetworkCommand;
 
 /// The outbound half of an applied intent: everything the model cannot do itself. HTTP is not
@@ -11,6 +12,8 @@ use iot_core::drivers::network::NetworkCommand;
 pub enum Command {
     /// The network worker has a command waiting.
     Network(NetworkCommand),
+    /// The recording store has a command waiting.
+    Recording(RecordingCommand),
 }
 
 impl Command {
@@ -19,6 +22,7 @@ impl Command {
     pub(crate) fn type_id(&self) -> TypeId {
         match self {
             Self::Network(_) => TypeId::of::<NetworkCommand>(),
+            Self::Recording(_) => TypeId::of::<RecordingCommand>(),
         }
     }
 }
@@ -32,6 +36,10 @@ mod tests {
         assert_eq!(
             Command::Network(NetworkCommand::Leave).type_id(),
             TypeId::of::<NetworkCommand>()
+        );
+        assert_eq!(
+            Command::Recording(RecordingCommand::Start).type_id(),
+            TypeId::of::<RecordingCommand>()
         );
     }
 }

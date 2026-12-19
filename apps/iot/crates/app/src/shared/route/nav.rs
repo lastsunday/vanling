@@ -100,6 +100,7 @@ mod tests {
         playback: true,
         camera: true,
         network: true,
+        recording: true,
     };
 
     #[test]

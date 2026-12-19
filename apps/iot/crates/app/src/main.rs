@@ -18,7 +18,7 @@ use iot_app::run;
 use iot_app::runtime::Runtime;
 use iot_app::runtime::feature::network::NetCtx;
 use iot_app::{Feed, Wifi, Wiring};
-use iot_core::drivers::board::{HasSurface, HasWifi};
+use iot_core::drivers::board::{HasRecording, HasSurface, HasWifi};
 use iot_core::drivers::surface::SurfaceRole;
 use iot_core::web::DeviceKey;
 
@@ -100,7 +100,11 @@ async fn boot_board() -> (Board, Feed, IoPlacement) {
         iot_chip_esp::start_rtos(timer.timer0);
         iot_chip_esp::ungate_radio();
         let station = iot_bsp_esp::components::wifi::start(WIFI);
-        let saved = iot_bsp_esp::components::credentials::load(FLASH).map(alloc::boxed::Box::new);
+        let flash = iot_bsp_esp::components::flash::FlashLayout::open(FLASH);
+        let saved = flash
+            .as_ref()
+            .and_then(iot_bsp_esp::components::credentials::load)
+            .map(alloc::boxed::Box::new);
         iot_app::runtime::feature::network::safe::run(
             station,
             saved,
@@ -145,6 +149,8 @@ fn build_wiring(
     // frame loop never learns what the radio is.
     let station = board.take_wifi();
     let saved = board.take_credentials();
+    let recording = <Board as HasRecording>::take_recordings(board)
+        .map(iot_app::runtime::feature::recording::RecordingHub::shared);
     let key = station.as_ref().map(|_| {
         saved
             .as_ref()
@@ -170,6 +176,7 @@ fn build_wiring(
                 key: key.expect("a taken station comes with a key"),
                 web: &RUNTIME.web,
                 media_wake: &RUNTIME.media_wake,
+                recording,
             },
         )),
         None => {
@@ -188,6 +195,7 @@ fn build_wiring(
         spawner,
         second_core_peak,
         key,
+        recording,
     }
 }
 

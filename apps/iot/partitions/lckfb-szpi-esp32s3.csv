@@ -41,3 +41,5 @@ factory,app,factory,,6M,
 # `core/src/drivers/credentials.rs` is built for. Last, because it is the only
 # partition the firmware writes and nothing above it depends on it.
 creds,data,undefined,,0x2000,
+# Saved microphone recordings: eight 256 KB slots, overwritten oldest first.
+recordings,data,undefined,,0x200000,

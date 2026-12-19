@@ -34,6 +34,7 @@ async fn main(_spawner: Spawner) {
                 surfaces,
                 second_core_peak: || None,
                 key: None,
+                recording: None,
             },
         ),
         scenario::scenario(&RUNTIME.bus, &RUNTIME.network),

@@ -182,6 +182,9 @@ fn a_broken_action_is_refused_by_name() {
     for (op, body) in [
         ("light", br#"{"op":"light","action":"spin"}"#.as_slice()),
         ("playback", br#"{"op":"playback","action":"mute"}"#.as_slice()),
+        ("recording", br#"{"op":"recording","action":"spin"}"#.as_slice()),
+        ("recording", br#"{"op":"recording","action":"play"}"#.as_slice()),
+        ("recording", br#"{"op":"recording","action":"delete","id":256}"#.as_slice()),
         (
             "network",
             br#"{"op":"network","action":"join","ssid":"this-ssid-is-far-too-long-for-the-radio","password":""}"#.as_slice(),
@@ -357,7 +360,7 @@ fn every_api_answer_head_fits_the_piece_buffer() {
 fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
     let mut state = WebState::default();
     state.roles[0] = 2;
-    state.backed = 1 | 2 | 4 | 8 | 16;
+    state.backed = 1 | 2 | 4 | 8 | 16 | 32;
     let mut out = [0u8; 2_048];
     let mut sink = Bounded::new(&mut out);
     assert!(write_manifest(&mut sink, Some(&state)));
@@ -368,7 +371,14 @@ fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
         "{text}"
     );
     for ty in [
-        "system", "network", "lights", "motion", "audio", "playback", "camera",
+        "system",
+        "network",
+        "lights",
+        "motion",
+        "audio",
+        "playback",
+        "camera",
+        "recording",
     ] {
         assert!(
             text.contains(&format!(r#""type":"{ty}""#)),
@@ -378,6 +388,12 @@ fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
     assert!(!text.contains(r#""type":"display""#), "{text}");
     assert!(text.contains(r#""assets":["/ws/video"]"#), "{text}");
     assert!(text.contains(r#""groups":["media"]"#), "{text}");
+    assert!(
+        text.contains(
+            r#"{"type":"recording","instance":0,"version":"1.0","fields":["recordings"],"groups":["media"],"actions":["recording"]}"#
+        ),
+        "{text}"
+    );
 
     let mut bare = [0u8; 2_048];
     let mut sink = Bounded::new(&mut bare);
@@ -399,4 +415,45 @@ fn the_manifest_refuses_a_buffer_that_cannot_hold_it() {
     let mut tiny = [0u8; 24];
     let mut sink = Bounded::new(&mut tiny);
     assert!(!write_manifest(&mut sink, None));
+}
+
+#[test]
+fn recording_actions_map_to_their_intents_and_download_id() {
+    let ctx = context(false, None);
+    for (body, expected) in [
+        (
+            r#"{"op":"recording","action":"start"}"#.as_bytes(),
+            RecordingIntent::Start,
+        ),
+        (
+            r#"{"op":"recording","action":"stop"}"#.as_bytes(),
+            RecordingIntent::Stop,
+        ),
+        (
+            r#"{"op":"recording","action":"stopPlay"}"#.as_bytes(),
+            RecordingIntent::StopPlay,
+        ),
+        (
+            r#"{"op":"recording","action":"play","id":4}"#.as_bytes(),
+            RecordingIntent::Play(4),
+        ),
+        (
+            r#"{"op":"recording","action":"delete","id":9}"#.as_bytes(),
+            RecordingIntent::Delete(9),
+        ),
+        (
+            r#"{"op":"recording","action":"download","id":7}"#.as_bytes(),
+            RecordingIntent::Download(7),
+        ),
+    ] {
+        let object = Object::parse(body).expect("an object");
+        let verb = dispatch("recording", &object, &ctx).expect("a recording verb");
+        assert_eq!(verb.intent, Some(BusinessIntent::Recording(expected)));
+        assert!(verb.network.is_none());
+        let expected_download = match expected {
+            RecordingIntent::Download(7) => Some(7),
+            _ => None,
+        };
+        assert_eq!(verb.download, expected_download);
+    }
 }

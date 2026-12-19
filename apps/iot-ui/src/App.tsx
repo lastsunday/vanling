@@ -18,6 +18,7 @@ import { DeviceCard, DevicesView } from './components/DeviceCard';
 import { MoonIcon, SunIcon } from './components/Icons';
 import { MobileNav, SidebarNav } from './components/SidebarNav';
 import { TaskBar } from './components/TaskBar';
+import { ToastHost } from './components/ToastHost';
 import { deviceStore, getLegacyKey, normalizeKey, useDevices, validKey, type DeviceEntry } from './devices';
 import { hostOrigin } from './endpoint';
 import { syncSessions } from './hub';
@@ -405,9 +406,16 @@ export function App() {
         </Suspense>
       ) : null}
 
+      <ToastHost />
+
       {matrixOpen ? (
         <Suspense fallback={null}>
-          <DeviceMatrix entries={entries} onClose={() => setMatrixOpen(false)} />
+          <DeviceMatrix
+            entries={entries}
+            onClose={() => setMatrixOpen(false)}
+            onEdit={(entry) => setEditEntry(entry)}
+            onRemove={removeDevice}
+          />
         </Suspense>
       ) : null}
     </AppShell>

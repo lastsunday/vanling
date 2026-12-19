@@ -42,6 +42,7 @@ fn page_snapshot(page: PageId) -> FrameSnapshot {
             playback: true,
             camera: true,
             network: true,
+            recording: true,
         }
     } else {
         Backed::default()

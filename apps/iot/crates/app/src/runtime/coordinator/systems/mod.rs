@@ -8,7 +8,7 @@ mod network;
 mod notice;
 mod page;
 mod playback;
-#[cfg(feature = "wifi")]
+mod recording;
 mod voice;
 mod web;
 
@@ -31,7 +31,7 @@ pub(crate) use self::network::NetworkSystem;
 pub(crate) use self::notice::NoticeSystem;
 pub(crate) use self::page::PageSystem;
 pub(crate) use self::playback::PlaybackSystem;
-#[cfg(feature = "wifi")]
+pub(crate) use self::recording::RecordingSystem;
 pub(crate) use self::voice::VoiceSystem;
 pub(crate) use self::web::WebSystem;
 
@@ -106,6 +106,207 @@ impl<'a> Schedule<'a> {
     pub(crate) fn tick(&mut self, manager: &mut DeviceManager, now_ms: u32) {
         for step in &mut self.steps {
             step.tick(manager, now_ms);
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use alloc::boxed::Box;
+    use alloc::vec;
+    use alloc::vec::Vec;
+    use core::ops::Range;
+
+    use iot_core::drivers::credentials::{FlashRegion, RegionError};
+    use iot_core::drivers::media;
+    use iot_core::drivers::recording::{RecordError, Recording, Recordings, SLOT_BYTES, Store};
+
+    use crate::runtime::feature::recording::RecordingHub;
+    use crate::runtime::feature::voice::{Encoder, OPUS_FRAME_SAMPLES, OPUS_MAX_PACKET_BYTES};
+    use crate::state::{Backed, Boot, DeviceManager};
+
+    pub(crate) struct TestRegion {
+        bytes: Vec<u8>,
+    }
+
+    impl TestRegion {
+        pub(crate) fn new(slots: usize) -> Self {
+            Self {
+                bytes: vec![0xFF; slots * SLOT_BYTES as usize],
+            }
+        }
+
+        fn range(offset: u32, bytes: u32, len: usize) -> Result<Range<usize>, RegionError> {
+            let end = offset.checked_add(bytes).ok_or(RegionError::OutOfRange)?;
+            if end > len as u32 {
+                return Err(RegionError::OutOfRange);
+            }
+            Ok(offset as usize..end as usize)
+        }
+    }
+
+    impl FlashRegion for TestRegion {
+        fn len(&self) -> u32 {
+            self.bytes.len() as u32
+        }
+
+        fn read(&mut self, offset: u32, into: &mut [u8]) -> Result<(), RegionError> {
+            let range = Self::range(offset, into.len() as u32, self.bytes.len())?;
+            into.copy_from_slice(&self.bytes[range]);
+            Ok(())
+        }
+
+        fn write(&mut self, offset: u32, bytes: &[u8]) -> Result<(), RegionError> {
+            if !offset.is_multiple_of(4) || !bytes.len().is_multiple_of(4) {
+                return Err(RegionError::Misaligned);
+            }
+            let range = Self::range(offset, bytes.len() as u32, self.bytes.len())?;
+            self.bytes[range].copy_from_slice(bytes);
+            Ok(())
+        }
+
+        fn erase(&mut self, offset: u32, bytes: u32) -> Result<(), RegionError> {
+            if !offset.is_multiple_of(4096) || !bytes.is_multiple_of(4096) {
+                return Err(RegionError::Misaligned);
+            }
+            let range = Self::range(offset, bytes, self.bytes.len())?;
+            self.bytes[range].fill(0xFF);
+            Ok(())
+        }
+    }
+
+    pub(crate) fn recording_hub(slots: usize) -> &'static RecordingHub {
+        let (store, _) = Store::open(TestRegion::new(slots));
+        RecordingHub::shared(Box::new(store))
+    }
+
+    struct FaultStore {
+        inner: Store<TestRegion>,
+        appends: usize,
+        fail_after: usize,
+    }
+
+    impl Recordings for FaultStore {
+        fn slots(&self) -> usize {
+            self.inner.slots()
+        }
+
+        fn is_recording(&self) -> bool {
+            self.inner.is_recording()
+        }
+
+        fn active_id(&self) -> Option<u8> {
+            self.inner.active_id()
+        }
+
+        fn recordings(&self) -> Vec<Recording> {
+            self.inner.recordings()
+        }
+
+        fn recording(&self, id: u8) -> Option<Recording> {
+            self.inner.recording(id)
+        }
+
+        fn start(&mut self) -> Result<u8, RecordError> {
+            self.inner.start()
+        }
+
+        fn append(&mut self, opus: &[u8], frame_ms: u32) -> Result<(), RecordError> {
+            if self.appends >= self.fail_after {
+                return Err(RecordError::Full);
+            }
+            self.inner.append(opus, frame_ms)?;
+            self.appends += 1;
+            Ok(())
+        }
+
+        fn stop(&mut self) -> Result<Option<Recording>, RecordError> {
+            self.inner.stop()
+        }
+
+        fn delete(&mut self, id: u8) -> Result<bool, RecordError> {
+            self.inner.delete(id)
+        }
+
+        fn read_payload(
+            &mut self,
+            id: u8,
+            offset: u32,
+            into: &mut [u8],
+        ) -> Result<usize, RecordError> {
+            self.inner.read_payload(id, offset, into)
+        }
+
+        fn read_frame(
+            &mut self,
+            id: u8,
+            offset: u32,
+            out: &mut [u8],
+        ) -> Result<Option<(u32, usize)>, RecordError> {
+            self.inner.read_frame(id, offset, out)
+        }
+    }
+
+    pub(crate) fn fault_hub(slots: usize, fail_after: usize) -> &'static RecordingHub {
+        let (inner, _) = Store::open(TestRegion::new(slots));
+        RecordingHub::shared(Box::new(FaultStore {
+            inner,
+            appends: 0,
+            fail_after,
+        }))
+    }
+
+    /// A deterministic tone, one packet per 20 ms frame.
+    pub(crate) fn opus_frames(count: usize) -> Vec<Vec<u8>> {
+        let mut encoder = Encoder::new();
+        let mut frames = Vec::with_capacity(count);
+        let mut packet = [0u8; OPUS_MAX_PACKET_BYTES];
+        for frame in 0..count {
+            let pcm: Vec<i16> = (0..OPUS_FRAME_SAMPLES)
+                .map(|index| {
+                    let phase = ((index + frame * 37) % 36) as i32;
+                    let triangle = if phase < 18 { phase } else { 36 - phase } - 9;
+                    (triangle * 1_300) as i16
+                })
+                .collect();
+            let len = encoder
+                .encode(&pcm, &mut packet)
+                .expect("the test tone encodes");
+            frames.push(packet[..len].to_vec());
+        }
+        frames
+    }
+
+    pub(crate) fn recording_manager() -> DeviceManager {
+        DeviceManager::boot(Boot {
+            backed: Backed {
+                audio: true,
+                playback: true,
+                recording: true,
+                ..Backed::NONE
+            },
+            ..Default::default()
+        })
+    }
+
+    pub(crate) fn media_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub(crate) struct MediaBits;
+
+    impl MediaBits {
+        pub(crate) fn grant(bits: u8) -> Self {
+            media::release(media::WANT_MIC | media::WANT_RECORDING);
+            media::demand(bits);
+            Self
+        }
+    }
+
+    impl Drop for MediaBits {
+        fn drop(&mut self) {
+            media::release(media::WANT_MIC | media::WANT_RECORDING);
         }
     }
 }

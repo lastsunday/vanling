@@ -101,6 +101,12 @@ export const motionSchema = z.object({
   valid: z.boolean(),
 });
 
+export const recordingSchema = z.object({
+  id: z.int().check(z.gte(0)),
+  ms: z.number(),
+  bytes: z.number(),
+});
+
 export const stateSchema = z.object({
   page: z.object({ code: z.number(), name: z.string() }),
   link: linkSchema,
@@ -118,6 +124,7 @@ export const stateSchema = z.object({
   input: inputSchema,
   motion: motionSchema,
   level: z.number(),
+  recordings: z._default(z.array(recordingSchema), () => []),
 });
 
 export type DeviceInfo = z.infer<typeof deviceSchema>;
@@ -134,6 +141,7 @@ export type Glow = z.infer<typeof glowSchema>;
 export type Health = z.infer<typeof healthSchema>;
 export type Input = z.infer<typeof inputSchema>;
 export type Motion = z.infer<typeof motionSchema>;
+export type Recording = z.infer<typeof recordingSchema>;
 
 export type Action =
   | { op: 'light'; instance: number; action: LightAction }
@@ -156,6 +164,9 @@ export type Action =
       peak: number;
     }
   | { op: 'audio'; action: 'start' | 'stop' }
+  | { op: 'recording'; action: 'start' | 'stop' }
+  | { op: 'recording'; action: 'stopPlay' }
+  | { op: 'recording'; action: 'delete' | 'download' | 'play'; id: number }
   | { op: 'playback'; action: 'next' }
   | { op: 'playback'; action: 'mute'; muted: boolean }
   | { op: 'page'; path: string }
@@ -234,4 +245,5 @@ export const BACKED = {
   playback: 4,
   camera: 8,
   network: 16,
+  recording: 32,
 } as const;

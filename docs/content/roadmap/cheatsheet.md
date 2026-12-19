@@ -225,14 +225,16 @@ cd apps/server && cargo run -p vanling-server --features cuda -- \
 
 ### devtool {#devtool}
 
-`apps/devtool`，宿主通用命令：等条件、有界执行、跟文件、断言替换、文档哈希。`--json` 输出 JSONL 摘要。
+`apps/devtool`，宿主通用命令：等条件、有界执行、跟文件、断言替换、变更检查映射、规则扫描、文档哈希。`--json` 输出 JSONL 摘要。
 
 | 命令 | 用途 | 注意事项 |
 | --- | --- | --- |
 | `moon run devtool:tool -- wait tcp 127.0.0.1:3000 --timeout 120s` | 条件成立才返回；另有 `wait http <url>`（默认 GET、200–399）、`wait file <path>`、`wait cmd -- <cmd>` | 代替 `sleep` + 轮询；超时退出 124 |
-| `moon run devtool:tool -- run --timeout 300s -- cargo test` | 有界执行：超时杀整个进程组，`--until`/`--idle`/`--grep` 可提前收 | 全量落盘，超过 `--max-bytes` 时自报截断并给路径 |
+| `moon run devtool:tool -- run --timeout 300s -- cargo test` | 有界执行：超时杀整个进程组，`--until`/`--idle`/`--grep` 可提前收；`--grep` 配 `--context` 带上上下文，`--max-lines` 限制屏幕行数 | 全量落盘，超过 `--max-bytes`/`--max-lines` 时自报截断并给路径 |
 | `moon run devtool:tool -- tail /tmp/build.log --until "Finished"` | 先显示末尾 `--lines` 行（默认 10），再跟随；`--until` 连既有内容一起扫 | 盯构建输出/别人在写的日志，代替 `sleep` + `tail -f` |
-| `moon run devtool:tool -- replace --file <path> --old @/tmp/old.txt --new @/tmp/new.txt` | 断言式替换：0 处或（不带 `--all`）多处都报错 | 多行用 `@文件`，先 `--dry-run` |
+| `moon run devtool:tool -- replace --file <path> --old @/tmp/old.txt --new @/tmp/new.txt` | 断言式替换：0 处或（不带 `--all`）多处都报错；`--glob` 批量匹配，`--expect N` 校验总命中数 | 多行用 `@文件`，先 `--dry-run` |
+| `moon run devtool:tool -- affected` | 按 `git status` 改动路径列出本仓库须跑的检查；加 `--run` 依次有界执行并在首个失败停下 | 检查映射集中在 `apps/devtool/src/affected.rs` |
+| `moon run devtool:tool -- scan --changed` | 按 `apps/devtool/rules.json` 扫描禁则（样式 token、`console.log`、IoT `println!`/`#[instrument]` 等），命中退出 1 | 加 `--root` 或 `--rules` 可换目录与规则 |
 
 退出码：`0` 满足、`1` 跑完但条件为假、`2` 用法、`3` 前置失败、`124` 超时。
 

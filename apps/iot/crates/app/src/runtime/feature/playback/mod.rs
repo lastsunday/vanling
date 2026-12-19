@@ -145,6 +145,23 @@ pub fn start_source(
     shared.lock(|output| output.start_source(source))
 }
 
+/// Opens and attaches one channel for saved-recording playback.
+pub fn open_playback_channel(shared: &'static Shared) -> Result<MixHandle, SpeakerFault> {
+    shared.lock(|output| {
+        let Some(handle) = output.mixer.open() else {
+            return Err(SpeakerFault::new(
+                SpeakerOp::Play,
+                "every source slot is already sounding",
+            ));
+        };
+        if let Err(error) = output.activate() {
+            output.mixer.close(handle);
+            return Err(error);
+        }
+        Ok(handle)
+    })
+}
+
 /// Opens the live and file channels a control session owns.
 #[cfg_attr(not(feature = "wifi"), allow(dead_code))]
 pub fn open_channels(shared: &Shared) -> Option<(MixHandle, MixHandle)> {

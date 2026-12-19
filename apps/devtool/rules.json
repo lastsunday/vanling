@@ -1,0 +1,83 @@
+{
+  "exclude": [
+    "apps/iot-ui/dist/**",
+    "apps/iot-ui/src/**/*.test.ts",
+    "apps/iot/crates/app/src/**/tests.rs",
+    "apps/iot/crates/app/src/bin/**"
+  ],
+  "rules": [
+    {
+      "name": "ui-legacy-token",
+      "globs": [
+        "apps/iot-ui/src/**/*.ts",
+        "apps/iot-ui/src/**/*.tsx",
+        "apps/iot-ui/src/**/*.css"
+      ],
+      "pattern": "--deck-(?:cyan|amber|mint|violet|red|glow|raised)\\b",
+      "message": "legacy deck token; use semantic --deck-* tokens"
+    },
+    {
+      "name": "ui-forbidden-style",
+      "globs": [
+        "apps/iot-ui/src/**/*.ts",
+        "apps/iot-ui/src/**/*.tsx",
+        "apps/iot-ui/src/**/*.css"
+      ],
+      "pattern": "backdrop-filter|(?:linear|radial)-gradient\\(|@keyframes\\b|\\banimation\\s*:",
+      "message": "forbidden style primitive (backdrop-filter/gradient/@keyframes/animation)"
+    },
+    {
+      "name": "ui-removed-remnant",
+      "globs": [
+        "apps/iot-ui/src/**/*.ts",
+        "apps/iot-ui/src/**/*.tsx",
+        "apps/iot-ui/src/**/*.css"
+      ],
+      "pattern": "empty-radar|className=\"swatch\"",
+      "message": "removed v2 UI remnant"
+    },
+    {
+      "name": "ui-console-log",
+      "globs": ["apps/iot-ui/src/**/*.ts", "apps/iot-ui/src/**/*.tsx"],
+      "pattern": "\\bconsole\\.log\\s*\\(",
+      "message": "leftover console.log"
+    },
+    {
+      "name": "iot-println",
+      "globs": [
+        "apps/iot/crates/app/src/runtime/**/*.rs",
+        "apps/iot/crates/app/src/shared/**/*.rs",
+        "apps/iot/crates/app/src/web/**/*.rs",
+        "apps/iot/crates/app/src/state/**/*.rs",
+        "apps/iot/crates/app/src/services/**/*.rs",
+        "apps/iot/crates/bsp-esp/src/**/*.rs",
+        "apps/iot/crates/core/src/**/*.rs",
+        "apps/iot/crates/chip-esp/src/**/*.rs"
+      ],
+      "pattern": "\\b(?:e?println)!",
+      "message": "use the log facade in product code"
+    },
+    {
+      "name": "iot-instrument",
+      "globs": [
+        "apps/iot/crates/app/src/**/*.rs",
+        "apps/iot/crates/bsp-esp/src/**/*.rs",
+        "apps/iot/crates/core/src/**/*.rs",
+        "apps/iot/crates/chip-esp/src/**/*.rs"
+      ],
+      "pattern": "#\\[(?:tracing::)?instrument\\b",
+      "message": "do not use #[instrument] in IoT code"
+    },
+    {
+      "name": "iot-span-enter",
+      "globs": [
+        "apps/iot/crates/app/src/**/*.rs",
+        "apps/iot/crates/bsp-esp/src/**/*.rs",
+        "apps/iot/crates/core/src/**/*.rs",
+        "apps/iot/crates/chip-esp/src/**/*.rs"
+      ],
+      "pattern": "\\.span\\.enter\\(\\)",
+      "message": "span.enter() in async code"
+    }
+  ]
+}

@@ -10,6 +10,28 @@ export const LANE_VIDEO_OUT = 0x13;
 export const LANE_VIDEO_IN = 0x14;
 /** Browser file batches: `[lane][count][u16 BE len + opus]...`. */
 export const LANE_AUDIO_FILE = 0x15;
+export const LANE_RECORDING = 0x16;
+
+export interface RecordingChunk {
+  id: number;
+  total: number;
+  offset: number;
+  data: Uint8Array;
+}
+
+/** Parses one `[lane, 1, id, total u32, offset u32, payload]` download frame. */
+export function parseRecordingChunk(bytes: Uint8Array): RecordingChunk | null {
+  if (bytes.length < 11 || bytes[0] !== LANE_RECORDING || bytes[1] !== 1) {
+    return null;
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return {
+    id: bytes[2] ?? 0,
+    total: view.getUint32(3),
+    offset: view.getUint32(7),
+    data: bytes.slice(11),
+  };
+}
 
 /** What the browser camera packs: 160x120 RGB565. At 38,400 B a frame the S3's measured
  * ~200 kB/s TLS path carries two a second; 320x240 (153,600 B) saturates it at one. */
@@ -326,13 +348,39 @@ export interface MediaHandlers {
   onFileEnded?: () => void;
   /** How much of the file has played; the page draws it as a progress bar. */
   onFileProgress?: (status: FileStatus) => void;
+  /** Peak-normalised PCM envelope of the decoded file for compact task previews. */
+  onFileEnvelope?: (values: number[]) => void;
   /** Tells the device to drop what it already holds — a pause, a seek, a stop. */
   flushSpeaker?: () => boolean;
   /** A codec error the caller can show next to the other media errors. */
   onError?: (message: string) => void;
+  /** One saved-recording download chunk arriving on the control lane. */
+  onRecordingChunk?: (chunk: RecordingChunk) => void;
 }
 
 /** What the page needs to draw the file's progress bar and its transport buttons. */
+/** Peak amplitude per bucket, normalised to the loudest bucket so quiet files still draw. */
+export function waveformEnvelope(samples: Float32Array, buckets = 64): number[] {
+  if (samples.length === 0 || buckets <= 0) {
+    return [];
+  }
+  const peaks: number[] = [];
+  for (let bucket = 0; bucket < buckets; bucket += 1) {
+    const from = Math.floor((bucket * samples.length) / buckets);
+    const to = Math.max(from + 1, Math.floor(((bucket + 1) * samples.length) / buckets));
+    let peak = 0;
+    for (let index = from; index < Math.min(to, samples.length); index += 1) {
+      const sample = samples[index];
+      if (sample !== undefined) {
+        peak = Math.max(peak, Math.abs(sample));
+      }
+    }
+    peaks.push(peak);
+  }
+  const top = Math.max(...peaks);
+  return top > 0 ? peaks.map((value) => Number((value / top).toFixed(3))) : peaks;
+}
+
 export interface FileStatus {
   /** Where playback is estimated to have reached, in packets. */
   sent: number;
@@ -618,6 +666,13 @@ export class MediaSession {
         }
         break;
       }
+      case LANE_RECORDING: {
+        const chunk = parseRecordingChunk(bytes);
+        if (chunk) {
+          this.handlers.onRecordingChunk?.(chunk);
+        }
+        break;
+      }
       default:
         break;
     }
@@ -747,6 +802,7 @@ export class MediaSession {
     source.start();
     const rendered = await offline.startRendering();
     const samples = rendered.getChannelData(0);
+    this.handlers.onFileEnvelope?.(waveformEnvelope(samples));
     const packets = await encodeOpus(
       samples,
       audioEncoderConfig(fileBitrate, frameMs),

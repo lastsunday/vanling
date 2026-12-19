@@ -218,7 +218,9 @@ fn the_walk_asks_before_it_leaves_forgets_and_looks_around() {
             }
         }
         for command in asked {
-            let Command::Network(command) = command;
+            let Command::Network(command) = command else {
+                continue;
+            };
             match command {
                 NetworkCommand::Leave => {
                     leaves += 1;

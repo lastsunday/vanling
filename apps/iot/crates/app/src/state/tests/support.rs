@@ -215,6 +215,7 @@ pub(crate) fn state_on(page: PageId, light: LightState) -> DeviceState {
             playback: true,
             camera: true,
             network: true,
+            recording: true,
         },
         ..DeviceState::default()
     }

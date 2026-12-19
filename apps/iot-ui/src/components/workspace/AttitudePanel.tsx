@@ -1,12 +1,18 @@
 import { Badge, Group, Stack, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
-import { Attitude } from '../components/Attitude';
-import { TimeSeries, type ChartSeries } from '../components/TimeSeries';
-import type { DeviceHistory, SeriesPoint } from '../ring';
-import { BACKED, type DeviceState } from '../schemas';
+import { Attitude } from '../Attitude';
+import { TimeSeries, type ChartSeries } from '../TimeSeries';
+import type { DeviceHistory, SeriesPoint } from '../../ring';
+import { BACKED, type DeviceState } from '../../schemas';
 
-/** Sense page: touch point, six-axis readings, 3D attitude and tilt history. */
-export function Sense({ state, history }: { state: DeviceState; history?: DeviceHistory }) {
+/** Touch point, six-axis readings, 3D attitude and tilt history. */
+export default function AttitudePanel({
+  state,
+  history,
+}: {
+  state: DeviceState;
+  history?: DeviceHistory;
+}) {
   const { t } = useTranslation();
   const motion = (state.backed & BACKED.motion) !== 0;
   const samples = history?.ring.toArray() ?? [];

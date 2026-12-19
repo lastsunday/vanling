@@ -13,9 +13,14 @@ use super::LinkWatch;
 use super::limits::{CONTROL_RX_BYTES, VIDEO_FRAME_BYTES, VIDEO_RX_BYTES};
 use super::tls::Stream;
 use crate::runtime::feature::playback;
+use crate::runtime::feature::recording::{
+    RECORDING_CHUNK_BYTES, RECORDING_HEADER, RecordingHub, recording_header,
+};
 use crate::runtime::feature::voice;
-use crate::shared::intent::{AudioIntent, BusinessIntent, Intent};
-use crate::shared::snapshot::{FIELD_ALL, STATE_BYTES, WebState, fields_mask};
+use crate::shared::intent::{AudioIntent, BusinessIntent, Intent, RecordingIntent};
+use crate::shared::snapshot::{
+    FIELD_ALL, STATE_BYTES, WebState, diff_message, fields_mask, full_message,
+};
 use crate::state::NetworkCommand;
 use crate::web::route::{RequestFacts, dispatch, write_device_json, write_manifest};
 use crate::web::ws::{Event, FRAME_HEAD, FRAME_HEADROOM, frame_in_place, next_frame};
@@ -34,11 +39,10 @@ const SCRATCH_BYTES: usize = FRAME_HEAD
     } else {
         MANIFEST_MSG_BYTES
     };
-/// An empty diff's body, `{}`.
-const EMPTY: usize = 2;
 /// Picture lane bytes; the voice lanes live in `voice`.
 const LANE_VIDEO_OUT: u8 = 0x13;
 const LANE_VIDEO_IN: u8 = 0x14;
+const _: () = assert!(SCRATCH_BYTES >= FRAME_HEAD + RECORDING_HEADER + RECORDING_CHUNK_BYTES);
 /// How often the loop looks at the media lanes and the state.
 const TICK: Duration = Duration::from_millis(25);
 /// Longest a diff may wait after the last state message.
@@ -83,6 +87,16 @@ pub(super) async fn serve(
     {
         playback::close_channel(shared, live);
         playback::close_channel(shared, file);
+    }
+    if lane == Lane::Control {
+        // The page cannot release these over a lane that is already gone; both intents are
+        // idempotent when nothing is running or playing.
+        for intent in [RecordingIntent::Stop, RecordingIntent::StopPlay] {
+            watch
+                .bus()
+                .send(Intent::Business(BusinessIntent::Recording(intent)))
+                .await;
+        }
     }
     media::release(owned);
     // A released lane leaves the picture it drew in the buffer; the parked renderer owes the
@@ -356,7 +370,7 @@ fn control_media(object: &Object) -> (Option<bool>, Option<u8>) {
 
 struct Pager {
     last: Option<WebState>,
-    mask: u16,
+    mask: u32,
     voice: Option<voice::SessionId>,
 }
 
@@ -423,6 +437,7 @@ async fn handle_text(
             };
             match dispatch(op, &object, &facts) {
                 Ok(verb) => {
+                    let download = verb.download;
                     if let Some(key) = verb.network.as_ref().and_then(|command| match command {
                         NetworkCommand::SetKey(key) => Some(*key),
                         _ => None,
@@ -438,6 +453,18 @@ async fn handle_text(
                         if join {
                             return true;
                         }
+                    }
+                    if let Some(recording) = download {
+                        let Some(hub) = watch.recording() else {
+                            return write_err(stream, id, "no recording store").await;
+                        };
+                        let Some(meta) = hub.recording(recording) else {
+                            return write_err(stream, id, "no such recording").await;
+                        };
+                        if !write_ack(stream, id).await {
+                            return false;
+                        }
+                        return stream_recording(stream, hub, meta.id, meta.bytes, scratch).await;
                     }
                     write_ack(stream, id).await
                 }
@@ -558,6 +585,47 @@ async fn relay_voice(
     true
 }
 
+/// Streams one saved recording over the control lane, ending with an empty chunk at `total`.
+async fn stream_recording(
+    stream: &mut Stream<'_, '_>,
+    hub: &'static RecordingHub,
+    id: u8,
+    total: u32,
+    scratch: &mut [u8],
+) -> bool {
+    let capacity = RECORDING_CHUNK_BYTES.min(scratch.len() - FRAME_HEAD - RECORDING_HEADER);
+    let mut offset = 0u32;
+    while offset < total {
+        let payload_at = FRAME_HEAD + RECORDING_HEADER;
+        let got =
+            match hub.read_payload(id, offset, &mut scratch[payload_at..payload_at + capacity]) {
+                Ok(0) => {
+                    log::warn!("[WS] recording {id} ended before {total} B at {offset}");
+                    return false;
+                }
+                Ok(got) => got,
+                Err(error) => {
+                    log::warn!("[WS] recording {id} read failed at {offset}: {error:?}");
+                    return false;
+                }
+            };
+        recording_header(&mut scratch[FRAME_HEAD..payload_at], id, total, offset);
+        let Some(wire) = frame_in_place(scratch, 0x02, RECORDING_HEADER + got) else {
+            return false;
+        };
+        if send_framed(stream, wire).await != Written::Sent {
+            return false;
+        }
+        offset += got as u32;
+    }
+    let header_end = FRAME_HEAD + RECORDING_HEADER;
+    recording_header(&mut scratch[FRAME_HEAD..header_end], id, total, total);
+    let Some(wire) = frame_in_place(scratch, 0x02, RECORDING_HEADER) else {
+        return false;
+    };
+    send_framed(stream, wire).await == Written::Sent
+}
+
 /// Sends the newest camera picture once per selected pace; the sensor paces the producer.
 async fn stream_video(
     stream: &mut Stream<'_, '_>,
@@ -623,32 +691,6 @@ fn describe_message(
         && write_manifest(&mut sink, context.state)
         && sink.write(b"}");
     ok.then(|| sink.written())
-}
-
-fn full_message(state: &WebState, out: &mut [u8]) -> Option<usize> {
-    wrap(b"{\"t\":\"state\",\"state\":", out, |body| state.json(body))
-}
-
-fn diff_message(state: &WebState, prev: &WebState, mask: u16, out: &mut [u8]) -> Option<usize> {
-    let len = wrap(b"{\"t\":\"diff\",\"d\":", out, |body| {
-        state.diff_fields(prev, body, mask)
-    })?;
-    // A diff whose subscribed groups all stayed put is not worth a frame.
-    let head = b"{\"t\":\"diff\",\"d\":".len();
-    (len != head + EMPTY + 1).then_some(len)
-}
-
-fn wrap(
-    head: &[u8],
-    out: &mut [u8],
-    body: impl FnOnce(&mut [u8]) -> Option<usize>,
-) -> Option<usize> {
-    let start = head.len();
-    let end = out.len() - 1;
-    let len = body(&mut out[start..end])?;
-    out[..start].copy_from_slice(head);
-    out[start + len] = b'}';
-    Some(start + len + 1)
 }
 
 async fn write_ack(stream: &mut Stream<'_, '_>, id: Option<i64>) -> bool {
@@ -942,5 +984,17 @@ mod tests {
         assert_eq!(control_media(&clamped), (None, Some(100)));
         let audio = Object::parse(br#"{"t":"media","audio":false}"#).expect("json");
         assert_eq!(control_media(&audio), (Some(false), None));
+    }
+
+    #[test]
+    fn a_recording_chunk_header_fits_in_one_wire_frame() {
+        let mut buf = [0u8; FRAME_HEAD + RECORDING_HEADER + 3];
+        let at = FRAME_HEAD + RECORDING_HEADER;
+        recording_header(&mut buf[FRAME_HEAD..at], 7, 3, 0);
+        buf[at..].copy_from_slice(&[0xaa, 0xbb, 0xcc]);
+        let wire = frame_in_place(&mut buf, 0x02, RECORDING_HEADER + 3).expect("frame");
+        assert_eq!(wire[0], 0x82);
+        assert_eq!(wire[1], 14);
+        assert_eq!(&wire[2..5], &[0x16, 1, 7]);
     }
 }

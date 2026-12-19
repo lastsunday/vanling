@@ -39,6 +39,7 @@ const ALL: Backed = Backed {
     playback: true,
     camera: true,
     network: true,
+    recording: true,
 };
 
 fn op(event: GestureEvent) -> InputIntent {

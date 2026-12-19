@@ -195,16 +195,16 @@ impl Encoder {
 }
 
 /// One channel's decoder; dropping the session drops it.
-struct Decoder {
+pub(crate) struct Decoder {
     decoder: Option<Box<OpusDecoder>>,
 }
 
 impl Decoder {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self { decoder: None }
     }
 
-    fn decode(&mut self, packet: &[u8], output: &mut [i16]) -> Option<usize> {
+    pub(crate) fn decode(&mut self, packet: &[u8], output: &mut [i16]) -> Option<usize> {
         if self.decoder.is_none() {
             let decoder = match OpusDecoder::new(SampleRate::Hz16000, Channels::Mono) {
                 Ok(decoder) => decoder,

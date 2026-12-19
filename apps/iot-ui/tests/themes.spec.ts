@@ -154,4 +154,16 @@ describe('flat console styling', () => {
       expect(text, file).not.toContain('className="swatch"');
     }
   });
+
+  it('lets enlarged modals override Mantine\'s flex modal size', () => {
+    for (const [selector, width] of [
+      ['.matrix-modal', 'min(1600px, 96vw)'],
+      ['.workspace-modal', 'min(1280px, 96vw)'],
+    ] as const) {
+      const rule = css.match(new RegExp(`\\${selector.replace('.', '')}\\s*\\{[^}]*\\}`))?.[0] ?? '';
+      expect(rule).toContain('flex: 0 0 auto');
+      expect(rule).toContain(`width: ${width} !important`);
+      expect(rule).toContain(`max-width: ${width} !important`);
+    }
+  });
 });

@@ -21,7 +21,9 @@ use crate::shared::intent::{Intent, recognize};
 use crate::shared::model::NetworkView;
 use crate::state::{DeviceManager, DeviceState, PageId, env};
 use iot_core::demand::ClockSink;
-use iot_core::drivers::board::{HasAudio, HasCamera, HasInput, HasMotion, HasPlayback};
+use iot_core::drivers::board::{
+    HasAudio, HasCamera, HasInput, HasMotion, HasPlayback, HasRecording,
+};
 use iot_core::drivers::input::{FINGER_LONG_PRESS, GestureEvent, InputEvent, SwipeDirection};
 use iot_core::drivers::network::{ApList, LinkPhase, Ssid};
 
@@ -34,7 +36,7 @@ use self::point::{
 /// The panel replay's entry: the product frame loop with [`Slot`] registered.
 pub async fn run<B, C>(board: B, wiring: Wiring<C>) -> !
 where
-    B: HasInput + HasMotion + HasAudio + HasPlayback + HasCamera,
+    B: HasInput + HasMotion + HasAudio + HasPlayback + HasCamera + HasRecording,
     C: ClockSink,
 {
     let bus = &wiring.runtime.bus;

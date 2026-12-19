@@ -11,17 +11,20 @@ import {
   FRAME_MS_OPTIONS,
   formatClock,
   LANE_AUDIO_FILE,
+  LANE_RECORDING,
   LANE_VIDEO_OUT,
   MediaSession,
   OPUS_BITRATE,
   PLAYBACK_PRIME_SAMPLES,
   packFileBatch,
   packRgb565,
+  parseRecordingChunk,
   playoutReady,
   prefillPackets,
   VIDEO_BYTES,
   VIDEO_HEIGHT,
   VIDEO_WIDTH,
+  waveformEnvelope,
 } from '../src/media';
 
 function session(onDeviceFrame: (jpeg: Uint8Array, width: number, height: number) => void) {
@@ -50,6 +53,56 @@ describe('the device video lane', () => {
     session(frame).handleBinary(new Uint8Array([LANE_VIDEO_OUT, 0x01, 0x40, 0x00, 0xf0]));
 
     expect(frame).not.toHaveBeenCalled();
+  });
+});
+
+describe('the saved-recording download lane', () => {
+  const frame = (id: number, total: number, offset: number, data: number[]) =>
+    new Uint8Array([
+      LANE_RECORDING,
+      1,
+      id,
+      (total >>> 24) & 0xff,
+      (total >>> 16) & 0xff,
+      (total >>> 8) & 0xff,
+      total & 0xff,
+      (offset >>> 24) & 0xff,
+      (offset >>> 16) & 0xff,
+      (offset >>> 8) & 0xff,
+      offset & 0xff,
+      ...data,
+    ]);
+
+  it('parses a framed chunk and rejects short or foreign frames', () => {
+    expect(parseRecordingChunk(frame(7, 300, 256, [9, 8]))).toEqual({
+      id: 7,
+      total: 300,
+      offset: 256,
+      data: new Uint8Array([9, 8]),
+    });
+    expect(parseRecordingChunk(new Uint8Array([LANE_RECORDING, 1, 7]))).toBeNull();
+    expect(parseRecordingChunk(frame(7, 3, 0, [1]).map((value, index) => (index === 1 ? 0 : value)))).toBeNull();
+    expect(parseRecordingChunk(frame(7, 3, 0, [1]).map((value, index) => (index === 0 ? LANE_VIDEO_OUT : value)))).toBeNull();
+  });
+
+  it('dispatches recording chunks through the session decoder', () => {
+    const chunks = vi.fn();
+    const media = new MediaSession({
+      sendBinary: () => true,
+      sendVideo: () => true,
+      onDeviceFrame: () => undefined,
+      connected: true,
+      onRecordingChunk: chunks,
+    });
+    const packet = frame(3, 10, 4, [5, 6]);
+    media.handleBinary(packet);
+
+    expect(chunks).toHaveBeenCalledWith({
+      id: 3,
+      total: 10,
+      offset: 4,
+      data: new Uint8Array([5, 6]),
+    });
   });
 });
 
@@ -96,6 +149,16 @@ describe('the microphone resampler', () => {
     expect(out[1]).toBeCloseTo(0.625, 5);
     expect(out[2]).toBeCloseTo(0.75, 5);
     expect(out[3]).toBeCloseTo(0.875, 5);
+  });
+});
+
+describe('the file waveform envelope', () => {
+  it('normalises bucket peaks and tolerates empty or silent audio', () => {
+    expect(waveformEnvelope(new Float32Array(), 4)).toEqual([]);
+    expect(waveformEnvelope(new Float32Array([0, 0, 0, 0]), 2)).toEqual([0, 0]);
+    expect(
+      waveformEnvelope(new Float32Array([0.1, -0.5, 0.2, -0.1, 1, -0.5]), 3),
+    ).toEqual([0.5, 0.2, 1]);
   });
 });
 

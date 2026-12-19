@@ -36,7 +36,7 @@ fn the_worst_case_state_still_fits_the_buffer() {
         rssi: Some(-128),
         secured: Some(true),
         roles: [1, 2],
-        backed: 31,
+        backed: 63,
         lights: [WebLight {
             mode: 2,
             brightness: 255,
@@ -73,6 +73,12 @@ fn the_worst_case_state_still_fits_the_buffer() {
         motion_tilt: [i32::MIN; 3],
         motion_valid: true,
         level: u16::MAX,
+        recordings: [WebRecording {
+            id: u8::MAX,
+            ms: u32::MAX,
+            bytes: u32::MAX,
+        }; MAX_RECORDINGS],
+        recording_count: MAX_RECORDINGS as u8,
     };
     // Quotes escape to two bytes each, so a hostile SSID is the widest form.
     state.ssid = [b'"'; 32];
@@ -117,6 +123,7 @@ fn a_subscription_names_fields_and_ignores_unknown_ones() {
     assert_eq!(fields_mask(None), FIELD_ALL);
     assert_eq!(fields_mask(Some("page, level")), FIELD_PAGE | FIELD_LEVEL);
     assert_eq!(fields_mask(Some("volume")), FIELD_VOLUME);
+    assert_eq!(fields_mask(Some("recordings")), FIELD_RECORDINGS);
     assert_eq!(fields_mask(Some("page,bogus")), FIELD_PAGE);
     assert_eq!(fields_mask(Some("bogus")), 0);
     assert_eq!(fields_mask(Some("")), 0);
@@ -173,4 +180,125 @@ fn a_full_document_carries_every_group_while_a_diff_honours_the_mask() {
         .expect("volume fits");
     let text = core::str::from_utf8(&out[..len]).expect("ascii");
     assert_eq!(text, "{\"volume\":75}");
+}
+
+#[test]
+fn recordings_are_written_and_diffed_as_a_group() {
+    let previous = WebState::default();
+    let current = WebState {
+        recording_count: 2,
+        recordings: [
+            WebRecording {
+                id: 3,
+                ms: 1_250,
+                bytes: 4_096,
+            },
+            WebRecording {
+                id: 1,
+                ms: 20,
+                bytes: 64,
+            },
+            WebRecording::default(),
+            WebRecording::default(),
+            WebRecording::default(),
+            WebRecording::default(),
+            WebRecording::default(),
+            WebRecording::default(),
+        ],
+        ..WebState::default()
+    };
+    let mut out = [0u8; STATE_BYTES];
+    let len = current
+        .json_fields(&mut out, FIELD_RECORDINGS)
+        .expect("recordings fit");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert_eq!(
+        text,
+        r#"{"recordings":[{"id":3,"ms":1250,"bytes":4096},{"id":1,"ms":20,"bytes":64}]}"#
+    );
+
+    let len = current
+        .diff_fields(&previous, &mut out, FIELD_RECORDINGS)
+        .expect("a changed list fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert_eq!(
+        text,
+        r#"{"recordings":[{"id":3,"ms":1250,"bytes":4096},{"id":1,"ms":20,"bytes":64}]}"#
+    );
+
+    let len = current
+        .diff_fields(&current, &mut out, FIELD_RECORDINGS)
+        .expect("an unchanged list writes an empty object");
+    assert_eq!(&out[..len], b"{}");
+    let len = current
+        .diff_fields(&previous, &mut out, FIELD_LEVEL)
+        .expect("a masked-out group writes an empty object");
+    assert_eq!(&out[..len], b"{}");
+}
+
+#[test]
+fn the_fifth_capability_bit_is_recording() {
+    let mut state = crate::shared::model::DeviceState::default();
+    assert_eq!(backed_code(&state) & 32, 0);
+    state.backed.recording = true;
+    assert_eq!(backed_code(&state) & 32, 32);
+    let snapshot = WebState::snapshot(&state);
+    assert_eq!(snapshot.backed & 32, 32);
+}
+
+#[test]
+fn a_full_state_wraps_the_document_with_the_state_message_envelope() {
+    let state = WebState {
+        level: 42,
+        ..WebState::default()
+    };
+    let mut out = [0u8; STATE_BYTES + 64];
+    let len = full_message(&state, &mut out).expect("the full message fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert!(
+        text.starts_with(r#"{"t":"state","state":{"page":"#),
+        "{text}"
+    );
+    assert!(text.ends_with('}'), "{text}");
+    assert!(text.contains(r#""level":42"#), "{text}");
+    assert_eq!(full_message(&state, &mut [0u8; 8]), None);
+}
+
+#[test]
+fn a_recordings_diff_is_only_sent_when_the_subscription_keeps_its_bit() {
+    let previous = WebState::default();
+    let current = WebState {
+        recording_count: 1,
+        recordings: [
+            WebRecording {
+                id: 2,
+                ms: 40,
+                bytes: 12,
+            },
+            WebRecording::default(),
+            WebRecording::default(),
+            WebRecording::default(),
+            WebRecording::default(),
+            WebRecording::default(),
+            WebRecording::default(),
+            WebRecording::default(),
+        ],
+        ..WebState::default()
+    };
+    let mut out = [0u8; STATE_BYTES + 64];
+    let mask = fields_mask(Some("recordings"));
+    assert_eq!(mask & (1 << 16), 1 << 16);
+    let len = diff_message(&current, &previous, mask, &mut out).expect("changed");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert_eq!(
+        text,
+        r#"{"t":"diff","d":{"recordings":[{"id":2,"ms":40,"bytes":12}]}}"#
+    );
+
+    let level_only = fields_mask(Some("level"));
+    assert!(
+        diff_message(&current, &previous, level_only, &mut out).is_none(),
+        "a changed group outside the mask must not wake the page"
+    );
+    assert_eq!(fields_mask(None) & (1 << 16), 1 << 16);
 }

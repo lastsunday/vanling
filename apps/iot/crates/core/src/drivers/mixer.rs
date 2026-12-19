@@ -138,6 +138,11 @@ impl MixHandle {
         self.ring.room()
     }
 
+    /// Samples queued and not yet consumed by the feed.
+    pub fn pending(&self) -> usize {
+        self.ring.pending()
+    }
+
     /// Refuses a write that would overtake unread samples; returns whether it was queued.
     pub fn push(&self, samples: &[i16]) -> bool {
         self.ring.push(samples)
