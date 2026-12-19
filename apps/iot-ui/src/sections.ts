@@ -6,6 +6,7 @@ export type SectionId =
   | 'display-screen'
   | 'display-lamps'
   | 'media-playback'
+  | 'media-prompt'
   | 'media-capture'
   | 'media-recordings'
   | 'media-device-camera'
@@ -22,6 +23,7 @@ const SECTION_GROUP: Record<SectionId, SectionGroup> = {
   'display-screen': 'display',
   'display-lamps': 'display',
   'media-playback': 'media',
+  'media-prompt': 'media',
   'media-capture': 'media',
   'media-recordings': 'media',
   'media-device-camera': 'media',
@@ -88,6 +90,9 @@ export function availableSections(resolved: ResolvedManifest, state: DeviceState
   }
   if (canAudio || playback) {
     sections.push('media-playback');
+  }
+  if (playback) {
+    sections.push('media-prompt');
   }
   if (canAudio) {
     sections.push('media-capture');

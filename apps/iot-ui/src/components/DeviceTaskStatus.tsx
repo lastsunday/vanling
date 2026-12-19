@@ -4,6 +4,7 @@ import { activeMediaTasks, type MediaSnapshot, type MediaTask } from '../mediaCo
 import type { DeviceHistory } from '../ring';
 import type { DeviceState } from '../schemas';
 import { Sparkline } from './Sparkline';
+import { FileWaveform } from './Waveform';
 
 function formatClock(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1_000));
@@ -13,41 +14,6 @@ function formatClock(ms: number): string {
   return hours > 0
     ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}`
     : `${minutes}:${seconds}`;
-}
-
-function FileWaveform({ values }: { values: readonly number[] }) {
-  const { t } = useTranslation();
-  if (values.length === 0) {
-    return null;
-  }
-  const width = 160;
-  const height = 28;
-  const gap = 1;
-  const bar = Math.max(1, width / values.length - gap);
-  return (
-    <svg
-      className="task-waveform"
-      viewBox={`0 0 ${width} ${height}`}
-      preserveAspectRatio="none"
-      role="img"
-      aria-label={t('tasks.waveform')}
-    >
-      {values.map((value, index) => {
-        const barHeight = Math.max(1, Math.min(1, value) * (height - 2));
-        return (
-          <rect
-            key={index}
-            x={index * (bar + gap)}
-            y={height - barHeight}
-            width={bar}
-            height={barHeight}
-            rx="0.5"
-            fill="var(--deck-accent)"
-          />
-        );
-      })}
-    </svg>
-  );
 }
 
 /** Progress, filename, real waveform and stop controls for a device's browser-side tasks. */

@@ -4,6 +4,7 @@ import {
   MediaSession,
   paintDeviceFrame,
   type AudioConfig,
+  type FileAnalysis,
   type FileStatus,
   type RecordingChunk,
 } from './media';
@@ -87,10 +88,6 @@ export interface MediaSnapshot {
   fps: string;
   audioConfig: AudioConfig;
   playVolume: number;
-  localFile: File | null;
-  localUrl: string | null;
-  localPlaying: boolean;
-  previewVolume: number;
   cameraRecording: boolean;
   cameraClip: { url: string; name: string } | null;
   file: File | null;
@@ -100,6 +97,7 @@ export interface MediaSnapshot {
   filePosition: number;
   fileElapsed: number;
   fileTotal: number;
+  fileLevel: number;
   recordings: readonly Recording[];
   deviceRecording: boolean;
   recordingPlayback: number | null;
@@ -118,10 +116,6 @@ const INITIAL: MediaSnapshot = {
   fps: '1',
   audioConfig: DEFAULT_AUDIO_CONFIG,
   playVolume: 80,
-  localFile: null,
-  localUrl: null,
-  localPlaying: false,
-  previewVolume: 80,
   cameraRecording: false,
   cameraClip: null,
   file: null,
@@ -131,6 +125,7 @@ const INITIAL: MediaSnapshot = {
   filePosition: 0,
   fileElapsed: 0,
   fileTotal: 0,
+  fileLevel: 0,
   recordings: [],
   deviceRecording: false,
   recordingPlayback: null,
@@ -197,18 +192,6 @@ export function disposeMediaControllers(): void {
   publishControllers();
 }
 
-function startAudioPlayback(audio: HTMLAudioElement): Promise<void> {
-  try {
-    const result = audio.play();
-    if (result && typeof result.then === 'function') {
-      return result;
-    }
-    return Promise.resolve();
-  } catch (problem) {
-    return Promise.reject(problem);
-  }
-}
-
 /** One device's resident media tasks; the page only binds its canvas and preview. */
 export class MediaController {
   private readonly session: DeviceSession;
@@ -225,7 +208,7 @@ export class MediaController {
   private previewStream: MediaStream | null = null;
   private canvas: HTMLCanvasElement | null = null;
   private preview: HTMLVideoElement | null = null;
-  private localAudio: HTMLAudioElement | null = null;
+  private fileToken = 0;
   private recorder: MediaRecorder | null = null;
   private recorderChunks: Blob[] = [];
   private disposed = false;
@@ -256,7 +239,7 @@ export class MediaController {
       onFileProgress: (status) => this.onFileProgress(status),
       onFileEnvelope: (values) => this.patch({ fileEnvelope: values }),
       onFileEnded: () => {
-        this.patch({ filePlaying: false, filePosition: 0, fileElapsed: 0 });
+        this.patch({ filePlaying: false, filePosition: 0, fileElapsed: 0, fileLevel: 0 });
       },
       flushSpeaker: () => this.session.flushSpeaker(),
       onError: (message) => this.patch({ error: message }),
@@ -345,101 +328,6 @@ export class MediaController {
       void Promise.resolve(preview.play()).catch(() => undefined);
     } else {
       preview.srcObject = null;
-    }
-  }
-
-  /** Owns the preview element so it keeps playing when its card section unmounts. */
-  private ensureLocalAudio(): HTMLAudioElement {
-    if (this.localAudio) {
-      return this.localAudio;
-    }
-    const audio = document.createElement('audio');
-    audio.preload = 'auto';
-    audio.volume = this.state.previewVolume / 100;
-    audio.onended = () => {
-      if (!this.disposed) {
-        this.patch({ localPlaying: false });
-      }
-    };
-    audio.onpause = () => {
-      if (!this.disposed && this.state.localPlaying) {
-        this.patch({ localPlaying: false });
-      }
-    };
-    this.localAudio = audio;
-    return audio;
-  }
-
-  /** Browser-side local preview survives switching card sections; it never touches the device. */
-  chooseLocal(file: File | null): void {
-    if (!file) {
-      return;
-    }
-    this.stopLocal();
-    if (this.state.localUrl) {
-      URL.revokeObjectURL(this.state.localUrl);
-    }
-    let url: string | null = null;
-    try {
-      url = URL.createObjectURL(file);
-    } catch {
-      url = null;
-    }
-    const audio = this.ensureLocalAudio();
-    audio.src = url ?? '';
-    try {
-      audio.currentTime = 0;
-    } catch {
-      // Preview elements in tests may not expose a seekable timeline yet.
-    }
-    this.patch({ localFile: file, localUrl: url, localPlaying: false, error: null });
-  }
-
-  toggleLocal(): void {
-    if (!this.state.localFile || !this.state.localUrl) {
-      return;
-    }
-    const audio = this.ensureLocalAudio();
-    if (audio.paused) {
-      audio.volume = this.state.previewVolume / 100;
-      void startAudioPlayback(audio)
-        .then(() => {
-          if (!this.disposed) {
-            this.patch({ localPlaying: true });
-          }
-        })
-        .catch(() => {
-          if (!this.disposed) {
-            this.patch({ localPlaying: false });
-            flashFeedback(this.address, 'media.previewUnavailable', 'error');
-          }
-        });
-    } else {
-      audio.pause();
-      this.patch({ localPlaying: false });
-    }
-  }
-
-  stopLocal(): void {
-    const audio = this.localAudio;
-    if (audio) {
-      audio.pause();
-      try {
-        audio.currentTime = 0;
-      } catch {
-        // Some test audio elements do not expose a seekable timeline.
-      }
-    }
-    if (this.state.localPlaying) {
-      this.patch({ localPlaying: false });
-    }
-  }
-
-  setPreviewVolume(percent: number): void {
-    const next = Math.max(0, Math.min(100, percent));
-    this.patch({ previewVolume: next });
-    if (this.localAudio) {
-      this.localAudio.volume = next / 100;
     }
   }
 
@@ -681,6 +569,7 @@ export class MediaController {
       return;
     }
     this.media.stopFile();
+    const token = ++this.fileToken;
     this.patch({
       file,
       fileName: file.name,
@@ -689,7 +578,16 @@ export class MediaController {
       filePosition: 0,
       fileElapsed: 0,
       fileTotal: 0,
+      fileLevel: 0,
     });
+    void this.media
+      .fileWaveform(file)
+      .then((values) => {
+        if (!this.disposed && this.fileToken === token) {
+          this.patch({ fileEnvelope: values });
+        }
+      })
+      .catch(() => undefined);
   }
 
   async playFile(): Promise<void> {
@@ -723,11 +621,15 @@ export class MediaController {
 
   stopFile(): void {
     this.media.stopFile();
-    this.patch({ filePlaying: false, filePosition: 0, fileElapsed: 0 });
+    this.patch({ filePlaying: false, filePosition: 0, fileElapsed: 0, fileLevel: 0 });
   }
 
   seekFile(ratio: number): void {
     this.media.seekFile(ratio);
+  }
+
+  fileAnalysis(): FileAnalysis | null {
+    return this.media.fileAnalysis();
   }
 
   setDeviceVolume(volume: number): void {
@@ -835,6 +737,7 @@ export class MediaController {
       filePosition: percent,
       fileElapsed: status.sent * status.frameMs,
       fileTotal: status.total * status.frameMs,
+      fileLevel: status.playing ? this.media.fileLevel : 0,
     });
   }
 
@@ -882,6 +785,7 @@ export class MediaController {
       filePlaying: false,
       filePosition: 0,
       fileElapsed: 0,
+      fileLevel: 0,
       deviceRecording: false,
       recordingPlayback: null,
       recordingDownload: null,
@@ -940,11 +844,7 @@ export class MediaController {
       this.recorder.stop();
     }
     this.recorder = null;
-    this.stopLocal();
-    this.localAudio = null;
-    if (this.state.localUrl) {
-      URL.revokeObjectURL(this.state.localUrl);
-    }
+    this.fileToken += 1;
     if (this.state.cameraClip) {
       URL.revokeObjectURL(this.state.cameraClip.url);
     }

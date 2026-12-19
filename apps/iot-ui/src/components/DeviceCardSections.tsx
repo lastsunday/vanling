@@ -27,6 +27,7 @@ import {
 import {
   ArrowDownIcon,
   ArrowUpIcon,
+  BellIcon,
   CameraIcon,
   ChevronDownIcon,
   ChevronUpIcon,
@@ -64,6 +65,7 @@ const TITLE_KEYS: Record<SectionId, string> = {
   'display-screen': 'displayScreen',
   'display-lamps': 'displayLamps',
   'media-playback': 'mediaPlayback',
+  'media-prompt': 'mediaPrompt',
   'media-capture': 'mediaCapture',
   'media-recordings': 'mediaRecordings',
   'media-device-camera': 'mediaDeviceCamera',
@@ -83,6 +85,8 @@ function SectionGlyph({ id, size = 15 }: { id: SectionId; size?: number }) {
       return <LampIcon size={size} />;
     case 'media-playback':
       return <MusicIcon size={size} />;
+    case 'media-prompt':
+      return <BellIcon size={size} />;
     case 'media-capture':
       return <MicIcon size={size} />;
     case 'media-recordings':
@@ -107,7 +111,7 @@ function SectionGlyph({ id, size = 15 }: { id: SectionId; size?: number }) {
 function sectionRunning(id: SectionId, state: DeviceState, media: MediaSnapshot): boolean {
   switch (id) {
     case 'media-playback':
-      return media.localPlaying || media.filePlaying || state.playback === 1;
+      return media.filePlaying || state.playback === 1;
     case 'media-capture':
       return media.listening || media.talking || state.audio === 1;
     case 'media-recordings':

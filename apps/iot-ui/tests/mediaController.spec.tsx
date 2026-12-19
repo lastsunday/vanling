@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
-import { MantineProvider } from '@mantine/core';
+import { cleanup } from '@testing-library/react';
 import { MediaSession } from '../src/media';
 import {
   MEDIA_FIELDS,
@@ -11,7 +10,6 @@ import {
   type MediaSnapshot,
 } from '../src/mediaController';
 import type { DeviceEntry } from '../src/devices';
-import { TaskBar } from '../src/components/TaskBar';
 import type { DeviceSession, DeviceSnapshot } from '../src/session';
 import { state } from './fixtures';
 
@@ -314,84 +312,38 @@ describe('the resident media controller', () => {
     ]);
   });
 
-  it('tracks active tasks and stops them from the global task bar', async () => {
-    const { fake, device } = session();
-    const controller = mediaControllerFor(device);
-    controller.setDeviceVideo(true);
-    fake.setState({ ...state, audio: 1 });
-    render(
-      <MantineProvider>
-        <TaskBar />
-      </MantineProvider>,
-    );
 
-    expect(await screen.findByText('Device camera')).toBeTruthy();
-    expect(screen.getByText('Device capture')).toBeTruthy();
-    expect(
-      activeMediaTasks(controller.getSnapshot(), fake.getSnapshot().state),
-    ).toEqual(['recording', 'deviceVideo']);
-
-    screen.getByRole('button', { name: 'Stop Device camera' }).click();
-    await waitFor(() => expect(screen.queryByText('Device camera')).toBeNull());
-    expect(fake.closes).toBe(1);
-
-    screen.getByRole('button', { name: 'Stop Device capture' }).click();
-    expect(fake.actions).toEqual([{ op: 'audio', action: 'stop' }]);
-    fake.setState({ ...state, audio: 0 });
-    await waitFor(() => expect(screen.queryByText('Device capture')).toBeNull());
-  });
-  it('keeps browser local preview state and playback in the resident controller', async () => {
+  it('preloads the file waveform when a file is chosen and ignores stale decodes', async () => {
     const { device } = session();
     const controller = mediaControllerFor(device);
-    const play = vi
-      .spyOn(HTMLMediaElement.prototype, 'play')
-      .mockImplementation(function (this: HTMLMediaElement) {
-        Object.defineProperty(this, 'paused', { configurable: true, value: false });
-        return Promise.resolve();
-      });
-    const pause = vi
-      .spyOn(HTMLMediaElement.prototype, 'pause')
-      .mockImplementation(function (this: HTMLMediaElement) {
-        Object.defineProperty(this, 'paused', { configurable: true, value: true });
-      });
-    const urls = stubUrlObject();
-    try {
-      const first = new File(['one'], 'one.wav', { type: 'audio/wav' });
-      controller.chooseLocal(first);
-      expect(controller.getSnapshot().localFile).toBe(first);
-      expect(controller.getSnapshot().localUrl).toBe('blob:clip-3');
-      expect(controller.getSnapshot().localPlaying).toBe(false);
+    const resolvers: Array<(values: number[]) => void> = [];
+    const waveform = vi
+      .spyOn(MediaSession.prototype, 'fileWaveform')
+      .mockImplementationOnce(
+        () =>
+          new Promise<number[]>((resolve) => {
+            resolvers.push(resolve);
+          }),
+      )
+      .mockResolvedValueOnce([0.1, 1]);
+    const first = new File(['one'], 'one.wav', { type: 'audio/wav' });
+    const second = new File(['two'], 'two.wav', { type: 'audio/wav' });
 
-      controller.setPreviewVolume(35);
-      expect(controller.getSnapshot().previewVolume).toBe(35);
-      controller.toggleLocal();
-      await Promise.resolve();
-      expect(play).toHaveBeenCalledTimes(1);
-      expect(controller.getSnapshot().localPlaying).toBe(true);
+    controller.chooseFile(first);
+    expect(waveform).toHaveBeenCalledWith(first);
+    expect(controller.getSnapshot().fileName).toBe('one.wav');
+    expect(controller.getSnapshot().fileEnvelope).toEqual([]);
 
-      controller.toggleLocal();
-      expect(pause).toHaveBeenCalledTimes(1);
-      expect(controller.getSnapshot().localPlaying).toBe(false);
+    controller.chooseFile(second);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(controller.getSnapshot().fileName).toBe('two.wav');
+    expect(controller.getSnapshot().fileEnvelope).toEqual([0.1, 1]);
 
-      controller.toggleLocal();
-      await Promise.resolve();
-      expect(controller.getSnapshot().localPlaying).toBe(true);
-      controller.stopLocal();
-      expect(controller.getSnapshot().localPlaying).toBe(false);
-
-      controller.toggleLocal();
-      await Promise.resolve();
-      const second = new File(['two-two'], 'two.wav', { type: 'audio/wav' });
-      controller.chooseLocal(second);
-      expect(urls.revoke).toHaveBeenCalledWith('blob:clip-3');
-      expect(controller.getSnapshot().localPlaying).toBe(false);
-      expect(controller.getSnapshot().localFile).toBe(second);
-
-      disposeMediaController(entry.address);
-      expect(urls.revoke).toHaveBeenCalledWith('blob:clip-3');
-    } finally {
-      urls.restore();
-    }
+    resolvers[0]?.([1, 0.5]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(controller.getSnapshot().fileEnvelope).toEqual([0.1, 1]);
   });
 
   it('records browser camera clips without unmounting the recorder', async () => {
@@ -460,10 +412,6 @@ describe('the media snapshot helpers', () => {
       fps: '1',
       audioConfig: { frameMs: 20, liveBitrate: 24_000, fileBitrate: 64_000, fileBatch: 32 },
       playVolume: 80,
-      localFile: null,
-      localUrl: null,
-      localPlaying: false,
-      previewVolume: 80,
       cameraRecording: false,
       cameraClip: null,
       file: null,
@@ -472,6 +420,7 @@ describe('the media snapshot helpers', () => {
       filePosition: 10,
       fileElapsed: 0,
       fileTotal: 100,
+      fileLevel: 0,
       fileEnvelope: [],
       recordings: [],
       deviceRecording: false,

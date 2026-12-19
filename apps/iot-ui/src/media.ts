@@ -381,6 +381,147 @@ export function waveformEnvelope(samples: Float32Array, buckets = 64): number[] 
   return top > 0 ? peaks.map((value) => Number((value / top).toFixed(3))) : peaks;
 }
 
+/** RMS of the last `span` samples ending at `to`, mapped from −60..0 dBFS onto 0..1. */
+export function pcmLevel(samples: Float32Array, to: number, span = AUDIO_RATE / 20): number {
+  if (samples.length === 0 || span <= 0) {
+    return 0;
+  }
+  const end = Math.max(0, Math.min(samples.length, Math.floor(to)));
+  const start = Math.max(0, end - Math.floor(span));
+  if (end <= start) {
+    return 0;
+  }
+  let sum = 0;
+  for (let index = start; index < end; index += 1) {
+    const sample = samples[index] ?? 0;
+    sum += sample * sample;
+  }
+  const rms = Math.sqrt(sum / (end - start));
+  if (!(rms > 0)) {
+    return 0;
+  }
+  return Math.max(0, Math.min(1, (20 * Math.log10(rms) + 60) / 60));
+}
+
+export interface FileAnalysis {
+  /** Log-spaced frequency bands (0..1) at the playback cursor. */
+  spectrum: number[];
+  /** Signed PCM samples (..1) around the cursor for the oscilloscope and ribbons. */
+  wave: number[];
+  /** Real RMS level (0..1) at the cursor. */
+  level: number;
+}
+
+/** In-place radix-2 FFT on pre-sized real/imaginary arrays. */
+function fft(re: Float32Array, im: Float32Array): void {
+  const size = re.length;
+  for (let index = 1, bit = 0; index < size; index += 1) {
+    let mask = size >> 1;
+    for (; bit & mask; mask >>= 1) {
+      bit ^= mask;
+    }
+    bit ^= mask;
+    if (index < bit) {
+      const real = re[index]!;
+      re[index] = re[bit]!;
+      re[bit] = real;
+      const imaginary = im[index]!;
+      im[index] = im[bit]!;
+      im[bit] = imaginary;
+    }
+  }
+  for (let length = 2; length <= size; length <<= 1) {
+    const angle = (-2 * Math.PI) / length;
+    const stepRe = Math.cos(angle);
+    const stepIm = Math.sin(angle);
+    for (let start = 0; start < size; start += length) {
+      let rotateRe = 1;
+      let rotateIm = 0;
+      for (let offset = 0; offset < length / 2; offset += 1) {
+        const leftRe = re[start + offset]!;
+        const leftIm = im[start + offset]!;
+        const rightRe = re[start + offset + length / 2]!;
+        const rightIm = im[start + offset + length / 2]!;
+        const turnedRe = rightRe * rotateRe - rightIm * rotateIm;
+        const turnedIm = rightRe * rotateIm + rightIm * rotateRe;
+        re[start + offset] = leftRe + turnedRe;
+        im[start + offset] = leftIm + turnedIm;
+        re[start + offset + length / 2] = leftRe - turnedRe;
+        im[start + offset + length / 2] = leftIm - turnedIm;
+        const nextRe = rotateRe * stepRe - rotateIm * stepIm;
+        const nextIm = rotateRe * stepIm + rotateIm * stepRe;
+        rotateRe = nextRe;
+        rotateIm = nextIm;
+      }
+    }
+  }
+}
+
+/** Splits the PCM window at `at` into log-spaced frequency bands mapped from −60..0 dBFS. */
+export function spectrumBands(
+  samples: Float32Array,
+  at: number,
+  bands = 32,
+  fftSize = 512,
+): number[] {
+  if (samples.length === 0 || bands <= 0) {
+    return [];
+  }
+  const size = Math.max(2, 1 << Math.floor(Math.log2(Math.max(2, fftSize))));
+  const re = new Float32Array(size);
+  const im = new Float32Array(size);
+  const start = Math.floor(at - size / 2);
+  const last = size - 1;
+  for (let index = 0; index < size; index += 1) {
+    const source = start + index;
+    const sample = source >= 0 && source < samples.length ? samples[source]! : 0;
+    const window = last > 0 ? 0.5 - 0.5 * Math.cos((2 * Math.PI * index) / last) : 1;
+    re[index] = sample * window;
+  }
+  fft(re, im);
+  const half = size / 2;
+  const magnitude = (bin: number) =>
+    (Math.hypot(re[bin] ?? 0, im[bin] ?? 0) * 4) / size;
+  const minHz = 60;
+  const maxHz = Math.min(7_600, AUDIO_RATE / 2 - 100);
+  const ratio = maxHz / minHz;
+  const values: number[] = [];
+  for (let band = 0; band < bands; band += 1) {
+    const fromHz = minHz * ratio ** (band / bands);
+    const toHz = minHz * ratio ** ((band + 1) / bands);
+    const from = Math.max(1, Math.floor((fromHz * size) / AUDIO_RATE));
+    const to = Math.min(half, Math.max(from, Math.ceil((toHz * size) / AUDIO_RATE)));
+    let peak = 0;
+    for (let bin = from; bin <= to; bin += 1) {
+      peak = Math.max(peak, magnitude(bin));
+    }
+    const db = 20 * Math.log10(peak + 1e-9);
+    values.push(Math.max(0, Math.min(1, (db + 60) / 60)));
+  }
+  return values;
+}
+
+/** Down-samples the real PCM window around `at` into signed points for an oscilloscope trace. */
+export function waveformFrame(
+  samples: Float32Array,
+  at: number,
+  points = 64,
+  span = 512,
+): number[] {
+  if (samples.length === 0 || points <= 0) {
+    return [];
+  }
+  const start = Math.floor(at - span / 2);
+  const step = points > 1 ? (span - 1) / (points - 1) : 0;
+  const values: number[] = [];
+  for (let point = 0; point < points; point += 1) {
+    const source = Math.round(start + point * step);
+    const sample = source >= 0 && source < samples.length ? samples[source]! : 0;
+    values.push(Math.max(-1, Math.min(1, sample)));
+  }
+  return values;
+}
+
 export interface FileStatus {
   /** Where playback is estimated to have reached, in packets. */
   sent: number;
@@ -484,6 +625,7 @@ export class MediaSession {
   private cameraTimer: number | undefined;
   private fileTimer: number | undefined;
   private filePackets: Uint8Array[] | null = null;
+  private fileSamples: Float32Array | null = null;
   private fileAt = 0;
   private fileOrigin = 0;
   private fileStartedAt: number | null = null;
@@ -785,15 +927,11 @@ export class MediaSession {
     this.micState = { previous: 0, phase: 0 };
   }
 
-  async playFile(file: File): Promise<void> {
-    this.stopFile();
-    // Snapshot the encoding settings before the awaits; changes while decoding wait for a replay.
-    const frameMs = this.frameMs;
-    const fileBitrate = this.fileBitrate;
+  /** Decodes a file to mono floats at the wire rate, whatever the file carried. */
+  private async decodeMono(file: File): Promise<Float32Array> {
     const data = await file.arrayBuffer();
     const context = await this.context_();
     const decoded = await context.decodeAudioData(data);
-    // One channel at the wire rate, whatever the file carried.
     const frames = Math.max(1, Math.ceil(decoded.duration * AUDIO_RATE));
     const offline = new OfflineAudioContext(1, frames, AUDIO_RATE);
     const source = offline.createBufferSource();
@@ -801,7 +939,21 @@ export class MediaSession {
     source.connect(offline.destination);
     source.start();
     const rendered = await offline.startRendering();
-    const samples = rendered.getChannelData(0);
+    return rendered.getChannelData(0);
+  }
+
+  /** Peak-normalised PCM envelope so the page can draw a waveform before playback starts. */
+  async fileWaveform(file: File): Promise<number[]> {
+    return waveformEnvelope(await this.decodeMono(file));
+  }
+
+  async playFile(file: File): Promise<void> {
+    this.stopFile();
+    // Snapshot the encoding settings before the awaits; changes while decoding wait for a replay.
+    const frameMs = this.frameMs;
+    const fileBitrate = this.fileBitrate;
+    const samples = await this.decodeMono(file);
+    this.fileSamples = samples;
     this.handlers.onFileEnvelope?.(waveformEnvelope(samples));
     const packets = await encodeOpus(
       samples,
@@ -832,6 +984,30 @@ export class MediaSession {
       total: packets.length,
       frameMs: this.fileFrameMs,
       playing: this.fileTimer !== undefined,
+    };
+  }
+
+  /** Real RMS level (0..1) of the decoded samples under the playhead; 0 unless playing. */
+  get fileLevel(): number {
+    if (this.fileTimer === undefined || !this.fileSamples) {
+      return 0;
+    }
+    const perFrame = (AUDIO_RATE * this.fileFrameMs) / 1_000;
+    return pcmLevel(this.fileSamples, this.filePlayed() * perFrame);
+  }
+
+  /** Real-time spectrum and PCM window under the playhead for live waveform styles. */
+  fileAnalysis(): FileAnalysis | null {
+    const samples = this.fileSamples;
+    if (!samples || !this.filePackets) {
+      return null;
+    }
+    const perFrame = (AUDIO_RATE * this.fileFrameMs) / 1_000;
+    const at = this.filePlayed() * perFrame;
+    return {
+      spectrum: spectrumBands(samples, at),
+      wave: waveformFrame(samples, at),
+      level: pcmLevel(samples, at),
     };
   }
 

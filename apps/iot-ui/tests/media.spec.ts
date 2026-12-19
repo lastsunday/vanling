@@ -19,12 +19,15 @@ import {
   packFileBatch,
   packRgb565,
   parseRecordingChunk,
+  pcmLevel,
   playoutReady,
   prefillPackets,
+  spectrumBands,
   VIDEO_BYTES,
   VIDEO_HEIGHT,
   VIDEO_WIDTH,
   waveformEnvelope,
+  waveformFrame,
 } from '../src/media';
 
 function session(onDeviceFrame: (jpeg: Uint8Array, width: number, height: number) => void) {
@@ -159,6 +162,88 @@ describe('the file waveform envelope', () => {
     expect(
       waveformEnvelope(new Float32Array([0.1, -0.5, 0.2, -0.1, 1, -0.5]), 3),
     ).toEqual([0.5, 0.2, 1]);
+  });
+});
+
+describe('the live spectrum and PCM window', () => {
+  it('maps real tones into matching log bands and keeps silence zero', () => {
+    const rate = 16_000;
+    const samples = (hz: number) => {
+      const buffer = new Float32Array(4096);
+      for (let index = 0; index < buffer.length; index += 1) {
+        buffer[index] = 0.5 * Math.sin((2 * Math.PI * hz * index) / rate);
+      }
+      return buffer;
+    };
+    const silence = spectrumBands(new Float32Array(4096), 2048);
+    expect(silence).toHaveLength(32);
+    expect(silence.every((value) => value === 0)).toBe(true);
+
+    const low = spectrumBands(samples(500), 2048);
+    const high = spectrumBands(samples(4_000), 2048);
+    const lowPeak = low.indexOf(Math.max(...low));
+    const highPeak = high.indexOf(Math.max(...high));
+    expect(Math.max(...low)).toBeGreaterThan(0.7);
+    expect(Math.max(...high)).toBeGreaterThan(0.7);
+    expect(lowPeak).toBeLessThan(highPeak);
+    expect(low[31]).toBeLessThan(0.2);
+    expect(high[0]).toBeLessThan(0.2);
+  });
+
+  it('returns the signed PCM window around the playback cursor', () => {
+    const samples = new Float32Array(2000);
+    for (let index = 0; index < samples.length; index += 1) {
+      samples[index] = Math.sin(index / 10);
+    }
+    const wave = waveformFrame(samples, 1000, 64, 512);
+    expect(wave).toHaveLength(64);
+    expect(Math.max(...wave)).toBeGreaterThan(0.5);
+    expect(Math.min(...wave)).toBeLessThan(-0.5);
+    expect(waveformFrame(new Float32Array(), 0)).toEqual([]);
+  });
+});
+
+describe('the live PCM level', () => {
+  it('maps RMS dBFS onto 0..1 and ignores silence', () => {
+    expect(pcmLevel(new Float32Array(), 10)).toBe(0);
+    expect(pcmLevel(new Float32Array(100), 100)).toBe(0);
+    const quiet = new Float32Array(800).fill(0.0005);
+    const loud = new Float32Array(800).fill(0.5);
+    expect(pcmLevel(quiet, 800)).toBe(0);
+    expect(pcmLevel(loud, 800)).toBeGreaterThan(0.8);
+    expect(pcmLevel(loud, 800)).toBeGreaterThan(pcmLevel(new Float32Array(800).fill(0.05), 800));
+  });
+
+  it('reads the decoded samples under the playback cursor and drops to zero when paused', () => {
+    vi.useFakeTimers();
+    const sent = {
+      sendBinary: vi.fn(() => true),
+      sendVideo: vi.fn(() => true),
+      onDeviceFrame: () => undefined,
+      connected: true,
+      flushSpeaker: vi.fn(() => true),
+    };
+    const media = new MediaSession(sent);
+    const samples = new Float32Array(32_000);
+    samples.fill(0.5, 0, 12_800);
+    (media as unknown as { fileSamples: Float32Array }).fileSamples = samples;
+    media.loadFile(
+      Array.from({ length: 100 }, () => new Uint8Array([1])),
+      20,
+    );
+    expect(media.fileLevel).toBe(0);
+
+    vi.advanceTimersByTime(600);
+    expect(media.fileLevel).toBeGreaterThan(0.8);
+    expect(media.fileAnalysis()?.spectrum).toHaveLength(32);
+    expect(media.fileAnalysis()?.wave).toHaveLength(64);
+
+    vi.advanceTimersByTime(600);
+    expect(media.fileLevel).toBe(0);
+
+    media.pauseFile();
+    expect(media.fileLevel).toBe(0);
+    vi.useRealTimers();
   });
 });
 

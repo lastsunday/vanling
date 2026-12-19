@@ -1,10 +1,10 @@
 import { useState } from 'react';
-import { ActionIcon, FileButton, Group, Popover, Slider, Text } from '@mantine/core';
+import { ActionIcon, FileButton, Group, Slider, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import { formatClock } from '../media';
 import type { MediaController, MediaSnapshot } from '../mediaController';
-import { reportFeedback } from './DeviceControls';
 import { BACKED, type DeviceState } from '../schemas';
+import { DeviceVolumePopover } from './DeviceVolumePopover';
 import {
   ExpandIcon,
   FolderIcon,
@@ -12,10 +12,7 @@ import {
   PauseIcon,
   PlayIcon,
   StopIcon,
-  VolumeIcon,
-  VolumeMuteIcon,
 } from './Icons';
-import { RemoteSlider } from './RemoteSlider';
 
 /** Single-row mini player for one device's browser-side file playback. */
 export function DeviceMiniPlayer({
@@ -52,18 +49,6 @@ export function DeviceMiniPlayer({
       : t('tasks.fileReady');
   const elapsed = dragging === null ? media.fileElapsed : (dragging / 100) * media.fileTotal;
   const openPane = canAudio || !canCamera ? 'audio' : 'camera';
-  const toggleMute = () => {
-    if (!online) {
-      reportFeedback('offline', scope);
-      return;
-    }
-    const ok = controller.getSession().sendAction({
-      op: 'playback',
-      action: 'mute',
-      muted: !state.muted,
-    });
-    reportFeedback(ok ? 'sent' : 'failed', scope);
-  };
 
   return (
     <section
@@ -142,43 +127,14 @@ export function DeviceMiniPlayer({
             </>
           ) : null}
           {playback ? (
-            <Popover position="bottom-end" offset={6} shadow="md" withinPortal hideDetached={false} width={210}>
-              <Popover.Target>
-                <ActionIcon
-                  size="sm"
-                  variant="subtle"
-                  color="gray"
-                  aria-label={t('media.deviceVolume')}
-                  title={t('media.deviceVolume')}
-                >
-                  {state.muted ? <VolumeMuteIcon size={16} /> : <VolumeIcon size={16} />}
-                </ActionIcon>
-              </Popover.Target>
-              <Popover.Dropdown className="card-popover">
-                <Group justify="space-between" gap="xs" mb="xs" wrap="nowrap">
-                  <Text size="xs" c="dimmed">
-                    {t('media.deviceVolume')}
-                  </Text>
-                  <ActionIcon
-                    size="sm"
-                    variant={state.muted ? 'filled' : 'subtle'}
-                    color={state.muted ? 'yellow' : 'gray'}
-                    disabled={!online}
-                    onClick={toggleMute}
-                    aria-label={state.muted ? t('media.unmute') : t('media.mute')}
-                    title={state.muted ? t('media.unmute') : t('media.mute')}
-                  >
-                    {state.muted ? <VolumeMuteIcon size={15} /> : <VolumeIcon size={15} />}
-                  </ActionIcon>
-                </Group>
-                <RemoteSlider
-                  label={t('media.deviceVolume')}
-                  value={state.volume}
-                  disabled={!online}
-                  onCommit={(next) => controller.setDeviceVolume(next)}
-                />
-              </Popover.Dropdown>
-            </Popover>
+            <DeviceVolumePopover
+              controller={controller}
+              state={state}
+              online={online}
+              scope={scope}
+              size="sm"
+              iconSize={16}
+            />
           ) : null}
           <ActionIcon
             size="sm"

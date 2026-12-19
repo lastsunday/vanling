@@ -118,6 +118,14 @@ export function DragIcon(props: IconProps) {
   );
 }
 
+export function ChevronLeftIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M15 6l-6 6 6 6" />
+    </svg>
+  );
+}
+
 export function ChevronUpIcon(props: IconProps) {
   return (
     <svg {...base(props)}>
@@ -200,6 +208,23 @@ export function VolumeMuteIcon(props: IconProps) {
     <svg {...base(props)}>
       <path d="M4 9v6h4l5 4V5L8 9H4z" />
       <path d="M16 9l5 6M21 9l-5 6" />
+    </svg>
+  );
+}
+
+export function BellIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M6 10a6 6 0 0 1 12 0c0 4 1.5 5 1.5 5h-15S6 14 6 10z" />
+      <path d="M10 19a2 2 0 0 0 4 0" />
+    </svg>
+  );
+}
+
+export function WaveIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M3 12h1.5l1.5-5 2 10 2-12 2 14 2-11 1.5 4H21" />
     </svg>
   );
 }

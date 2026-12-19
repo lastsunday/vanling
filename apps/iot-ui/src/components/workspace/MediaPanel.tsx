@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  ActionIcon,
   Alert,
   Anchor,
   Badge,
@@ -12,11 +13,36 @@ import {
   Stack,
   Switch,
   Text,
+  UnstyledButton,
 } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import type { ActionSender } from '../../action';
+import { DeviceVolumeControls, DeviceVolumePopover } from '../DeviceVolumePopover';
 import { RemoteSlider } from '../RemoteSlider';
 import { TimeSeries, type ChartSeries } from '../TimeSeries';
+import {
+  FileWaveform,
+  LiveFileWaveform,
+  WAVEFORM_STYLES,
+  isLiveWaveform,
+  readWaveformStyle,
+  saveWaveformStyle,
+  type WaveformStyle,
+} from '../Waveform';
+import {
+  CheckIcon,
+  ChevronLeftIcon,
+  FolderIcon,
+  MoreIcon,
+  MusicIcon,
+  PauseIcon,
+  PlayIcon,
+  SlidersIcon,
+  StopIcon,
+  VolumeIcon,
+  VolumeMuteIcon,
+  WaveIcon,
+} from '../Icons';
 import {
   CAMERA_HEIGHT,
   CAMERA_WIDTH,
@@ -34,7 +60,7 @@ import {
   useMediaSnapshot,
 } from '../../mediaController';
 import type { DeviceHistory } from '../../ring';
-import { AUDIO_PHASES, BACKED, PLAYBACK_PHASES, type DeviceState } from '../../schemas';
+import { AUDIO_PHASES, BACKED, type DeviceState } from '../../schemas';
 import type { DeviceSession } from '../../session';
 import { flashFeedback } from '../../feedback';
 import type { SectionId } from '../../sections';
@@ -65,14 +91,26 @@ function kib(bytes: number): string {
   return `${Math.round(bytes / 1024)} KiB`;
 }
 
-function AdvancedPopover({ children }: { children: ReactNode }) {
+function AdvancedPopover({ children, icon = false }: { children: ReactNode; icon?: boolean }) {
   const { t } = useTranslation();
   return (
     <Popover position="bottom-end" offset={6} shadow="md" withinPortal width={320}>
       <Popover.Target>
-        <Button size="compact-xs" variant="light">
-          {t('media.advancedParams')}
-        </Button>
+        {icon ? (
+          <ActionIcon
+            size="md"
+            variant="subtle"
+            color="gray"
+            aria-label={t('media.advancedParams')}
+            title={t('media.advancedParams')}
+          >
+            <SlidersIcon size={18} />
+          </ActionIcon>
+        ) : (
+          <Button size="compact-xs" variant="light">
+            {t('media.advancedParams')}
+          </Button>
+        )}
       </Popover.Target>
       <Popover.Dropdown className="card-popover media-advanced-popover">
         <Stack gap="sm">{children}</Stack>
@@ -81,190 +119,506 @@ function AdvancedPopover({ children }: { children: ReactNode }) {
   );
 }
 
-export function LocalAudioSection({ session }: MediaSectionProps) {
+function FileAdvancedControls({
+  audioConfig,
+  onChange,
+}: {
+  audioConfig: AudioConfig;
+  onChange: (patch: Partial<AudioConfig>) => void;
+}) {
   const { t } = useTranslation();
-  const controller = useMediaController(session);
-  const snapshot = useMediaSnapshot(controller);
-  const scope = session.getEntry().address;
-  const { localFile, localPlaying, previewVolume, connected } = snapshot;
-
-  const pushLocal = () => {
-    if (!localFile) {
-      return;
-    }
-    if (!connected) {
-      flashFeedback(scope, 'matrix.feedback.offline', 'error');
-      return;
-    }
-    controller.chooseFile(localFile);
-    void controller.toggleFile();
-    flashFeedback(scope, 'media.sentToDevice', 'ok');
-  };
-
   return (
-    <section className="panel media-section">
-      <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
-        {t('media.localAudio')}
+    <>
+      <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+        {t('media.fileTransport')}
       </Text>
-      <Text size="xs" c="dimmed" mb="sm">
-        {t('media.localAudioHint')}
-      </Text>
-      <Group gap="xs" wrap="wrap">
-        <FileButton onChange={(next) => controller.chooseLocal(next)} accept="audio/*">
-          {(props) => (
-            <Button {...props} size="xs" variant="light">
-              {t('media.selectAudio')}
-            </Button>
-          )}
-        </FileButton>
-        <Button size="xs" disabled={!localFile} onClick={() => controller.toggleLocal()}>
-          {localPlaying ? t('media.pauseFile') : t('media.localPreview')}
-        </Button>
-        <Button
-          size="xs"
-          variant="light"
-          disabled={!localFile}
-          onClick={() => controller.stopLocal()}
-        >
-          {t('media.stopPreview')}
-        </Button>
-        <Button
-          size="xs"
-          variant="light"
-          disabled={!localFile || !connected}
-          onClick={pushLocal}
-        >
-          {t('media.pushToDevice')}
-        </Button>
+      <Group grow align="flex-start">
+        <Select
+          label={t('media.fileBitrate')}
+          value={String(audioConfig.fileBitrate)}
+          onChange={(next) => next && onChange({ fileBitrate: Number(next) })}
+          data={FILE_RATE_CHOICES}
+          allowDeselect={false}
+        />
+        <Select
+          label={t('media.fileBatch')}
+          value={String(audioConfig.fileBatch)}
+          onChange={(next) => next && onChange({ fileBatch: Number(next) })}
+          data={BATCH_CHOICES}
+          allowDeselect={false}
+        />
       </Group>
-      <Text size="xs" c="dimmed" mt="xs" truncate>
-        {localFile?.name ?? t('media.noLocalAudio')}
+      <Text size="xs" c="dimmed">
+        {t('media.fileParamsHint')}
       </Text>
-      <Slider
-        mt="sm"
-        label={t('media.previewVolume')}
-        value={previewVolume}
-        disabled={!localFile}
-        onChange={(next) => controller.setPreviewVolume(next)}
-      />
-    </section>
+      <Text size="xs" c="dimmed">
+        {t('media.fixedFormatHint')}
+      </Text>
+      <Text size="xs" c="dimmed">
+        {t('media.playerHint')}
+      </Text>
+    </>
   );
 }
 
-export function MediaFileSection({ session }: MediaSectionProps) {
+function WaveformStyleChoices({
+  value,
+  onChange,
+}: {
+  value: WaveformStyle;
+  onChange: (style: WaveformStyle) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Stack gap={2}>
+      {WAVEFORM_STYLES.map((style) => (
+        <UnstyledButton
+          key={style}
+          className="waveform-style-option"
+          data-active={value === style ? 'true' : 'false'}
+          onClick={() => onChange(style)}
+        >
+          <Group justify="space-between" gap="xs" wrap="nowrap">
+            <Text size="xs">{t(`media.waveform.${style}`)}</Text>
+            {value === style ? <CheckIcon size={14} /> : null}
+          </Group>
+        </UnstyledButton>
+      ))}
+    </Stack>
+  );
+}
+
+function WaveformStylePopover({
+  value,
+  onChange,
+}: {
+  value: WaveformStyle;
+  onChange: (style: WaveformStyle) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Popover position="bottom-end" offset={6} shadow="md" withinPortal width={190}>
+      <Popover.Target>
+        <ActionIcon
+          size="md"
+          variant="subtle"
+          color="gray"
+          aria-label={t('media.waveform.label')}
+          title={t('media.waveform.label')}
+        >
+          <WaveIcon size={18} />
+        </ActionIcon>
+      </Popover.Target>
+      <Popover.Dropdown className="card-popover">
+        <Stack gap="xs">
+          <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+            {t('media.waveform.label')}
+          </Text>
+          <WaveformStyleChoices value={value} onChange={onChange} />
+        </Stack>
+      </Popover.Dropdown>
+    </Popover>
+  );
+}
+
+// Mantine `md` ActionIcon is 28px; the text copy needs at least 72px beside the 34px icon.
+const ACTION_SIZE = 28;
+const ACTION_GAP = 2;
+const ROW_BASE = 34 + 10 + 72;
+
+function actionRowWidth(count: number): number {
+  return count === 0 ? 0 : count * ACTION_SIZE + (count - 1) * ACTION_GAP;
+}
+
+/** Extrapolates the true 200 ms progress report with the wall clock while playing. */
+function useSmoothProgress(playing: boolean, position: number, total: number): number {
+  const [smooth, setSmooth] = useState(position);
+  useEffect(() => {
+    if (!playing || total <= 0) {
+      setSmooth(position);
+      return;
+    }
+    const started = performance.now();
+    const base = position;
+    let frame = 0;
+    const tick = (now: number) => {
+      const next = Math.min(100, base + ((now - started) / total) * 100);
+      setSmooth(next);
+      if (next < 100) {
+        frame = requestAnimationFrame(tick);
+      }
+    };
+    setSmooth(base);
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [playing, position, total]);
+  return playing && total > 0 ? smooth : position;
+}
+
+export function MediaPlaybackSection({ session, state, online = true }: MediaSectionProps) {
   const { t } = useTranslation();
   const controller = useMediaController(session);
   const snapshot = useMediaSnapshot(controller);
   const [dragging, setDragging] = useState<number | null>(null);
+  const [waveformStyle, setWaveformStyle] = useState<WaveformStyle>(readWaveformStyle);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [morePane, setMorePane] = useState<'menu' | 'advanced' | 'volume' | 'waveform'>('menu');
+  const [rowWidth, setRowWidth] = useState(0);
+  const rowRef = useRef<HTMLDivElement>(null);
   const {
     file,
     fileName,
+    fileEnvelope,
     filePlaying,
     filePosition,
     fileElapsed,
     fileTotal,
+    fileLevel,
     connected,
     audioConfig,
   } = snapshot;
+  const canAudio = (state.backed & BACKED.audio) !== 0;
+  const canPlayback = (state.backed & BACKED.playback) !== 0;
+  const active = connected && online;
+  const hasFile = file !== null || fileName !== null;
+  const scope = session.getEntry().address;
+  const smooth = useSmoothProgress(filePlaying, filePosition, fileTotal);
+
+  useEffect(() => {
+    const node = rowRef.current;
+    if (!node) {
+      return;
+    }
+    const measure = () => setRowWidth(node.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
+  const fullCount = (canAudio ? 5 : 0) + (canPlayback ? 1 : 0);
+  const noStyleCount = (canAudio ? 4 : 0) + (canPlayback ? 1 : 0);
+  const layout: 'full' | 'noStyle' | 'compact' =
+    rowWidth === 0 || rowWidth >= ROW_BASE + actionRowWidth(fullCount)
+      ? 'full'
+      : rowWidth >= ROW_BASE + actionRowWidth(noStyleCount)
+        ? 'noStyle'
+        : 'compact';
+  const hideAdvanced = canAudio && layout !== 'full';
+  const hideStyle = canAudio && layout !== 'full';
+  const hideVolume = canPlayback && layout === 'compact';
+  const hasMore = hideAdvanced || hideStyle || hideVolume;
+
+  useEffect(() => {
+    if (!hasMore) {
+      setMoreOpen(false);
+      setMorePane('menu');
+      return;
+    }
+    if (
+      (morePane === 'advanced' && !hideAdvanced) ||
+      (morePane === 'volume' && !hideVolume) ||
+      (morePane === 'waveform' && !hideStyle)
+    ) {
+      setMorePane('menu');
+    }
+  }, [hasMore, hideAdvanced, hideVolume, hideStyle, morePane]);
+
+  const elapsed =
+    dragging === null
+      ? fileTotal > 0
+        ? (smooth / 100) * fileTotal
+        : fileElapsed
+      : (dragging / 100) * fileTotal;
+  const status = filePlaying
+    ? t('tasks.filePlaying')
+    : fileTotal > 0
+      ? t('tasks.filePaused')
+      : t('tasks.fileReady');
+  const summary = t('media.fileSummary', {
+    bitrate: audioConfig.fileBitrate / 1_000,
+    batch: audioConfig.fileBatch,
+  });
   const setAudioConfig = (patch: Partial<AudioConfig>) =>
     controller.setAudioConfig({ ...audioConfig, ...patch });
+  const changeWaveformStyle = (style: WaveformStyle) => {
+    setWaveformStyle(style);
+    saveWaveformStyle(style);
+  };
 
   return (
-    <section className="panel media-section">
-      <Group justify="space-between" mb="xs" gap="xs" wrap="nowrap">
-        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
-          {t('media.filePlayback')}
-        </Text>
-        <AdvancedPopover>
-          <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
-            {t('media.fileTransport')}
-          </Text>
-          <Group grow align="flex-start">
-            <Select
-              label={t('media.fileBitrate')}
-              value={String(audioConfig.fileBitrate)}
-              onChange={(next) => next && setAudioConfig({ fileBitrate: Number(next) })}
-              data={FILE_RATE_CHOICES}
-              allowDeselect={false}
-            />
-            <Select
-              label={t('media.fileBatch')}
-              value={String(audioConfig.fileBatch)}
-              onChange={(next) => next && setAudioConfig({ fileBatch: Number(next) })}
-              data={BATCH_CHOICES}
-              allowDeselect={false}
-            />
+    <Stack gap="md" className="media-section">
+      <section className="panel audio-player">
+        <div ref={rowRef} className="audio-player-row">
+          <span className="audio-player-icon" aria-hidden>
+            <MusicIcon size={18} />
+          </span>
+          <div className="audio-player-copy">
+            <Text size="sm" fw={600} truncate>
+              {canAudio
+                ? hasFile
+                  ? (fileName ?? file?.name ?? t('common.none'))
+                  : t('media.noFile')
+                : t('media.speaker')}
+            </Text>
+            {canAudio ? (
+              <Text size="xs" c="dimmed" className="mono" truncate>
+                {hasFile ? `${status} · ${summary}` : summary}
+              </Text>
+            ) : null}
+          </div>
+          <Group gap={ACTION_GAP} wrap="nowrap" className="audio-player-actions">
+            {canAudio ? (
+              <>
+                <FileButton
+                  onChange={(next) => {
+                    setDragging(null);
+                    if (next) {
+                      controller.chooseFile(next);
+                    }
+                  }}
+                  accept="audio/*"
+                >
+                  {(props) => (
+                    <ActionIcon
+                      {...props}
+                      size="md"
+                      variant="subtle"
+                      color="gray"
+                      aria-label={t('media.chooseFile')}
+                      title={t('media.chooseFile')}
+                    >
+                      <FolderIcon size={18} />
+                    </ActionIcon>
+                  )}
+                </FileButton>
+                <ActionIcon
+                  size="md"
+                  variant="subtle"
+                  color="gray"
+                  disabled={!file || !active}
+                  onClick={() => void controller.toggleFile()}
+                  aria-label={filePlaying ? t('media.pauseFile') : t('media.playFile')}
+                  title={filePlaying ? t('media.pauseFile') : t('media.playFile')}
+                >
+                  {filePlaying ? <PauseIcon size={18} /> : <PlayIcon size={18} />}
+                </ActionIcon>
+                <ActionIcon
+                  size="md"
+                  variant="subtle"
+                  color="gray"
+                  disabled={!file || !active || (!filePlaying && filePosition === 0)}
+                  onClick={() => controller.stopFile()}
+                  aria-label={t('media.stopFile')}
+                  title={t('media.stopFile')}
+                >
+                  <StopIcon size={18} />
+                </ActionIcon>
+                {!hideAdvanced ? (
+                  <AdvancedPopover icon>
+                    <FileAdvancedControls audioConfig={audioConfig} onChange={setAudioConfig} />
+                  </AdvancedPopover>
+                ) : null}
+              </>
+            ) : null}
+            {canPlayback && !hideVolume ? (
+              <DeviceVolumePopover
+                controller={controller}
+                state={state}
+                online={online}
+                scope={scope}
+                disabled={!active}
+                size="md"
+                iconSize={18}
+              />
+            ) : null}
+            {canAudio && !hideStyle ? (
+              <WaveformStylePopover value={waveformStyle} onChange={changeWaveformStyle} />
+            ) : null}
+            {hasMore ? (
+              <Popover
+                opened={moreOpen}
+                onChange={(next) => {
+                  setMoreOpen(next);
+                  if (!next) {
+                    setMorePane('menu');
+                  }
+                }}
+                position="bottom-end"
+                offset={6}
+                shadow="md"
+                withinPortal
+                width={
+                  morePane === 'menu'
+                    ? 132
+                    : morePane === 'volume'
+                      ? 240
+                      : morePane === 'waveform'
+                        ? 200
+                        : 300
+                }
+              >
+                <Popover.Target>
+                  <ActionIcon
+                    size="md"
+                    variant="subtle"
+                    color="gray"
+                    onClick={() => setMoreOpen((open) => !open)}
+                    aria-label={t('media.moreActions')}
+                    title={t('media.moreActions')}
+                  >
+                    <MoreIcon size={18} />
+                  </ActionIcon>
+                </Popover.Target>
+                <Popover.Dropdown className="card-popover media-advanced-popover">
+                  {morePane === 'menu' ? (
+                    <Group gap={4} wrap="nowrap" className="media-more-menu">
+                      {hideAdvanced ? (
+                        <ActionIcon
+                          size="md"
+                          variant="subtle"
+                          color="gray"
+                          onClick={() => setMorePane('advanced')}
+                          aria-label={t('media.advancedParams')}
+                          title={t('media.advancedParams')}
+                        >
+                          <SlidersIcon size={18} />
+                        </ActionIcon>
+                      ) : null}
+                      {hideVolume ? (
+                        <ActionIcon
+                          size="md"
+                          variant="subtle"
+                          color="gray"
+                          disabled={!active}
+                          onClick={() => setMorePane('volume')}
+                          aria-label={t('media.deviceVolume')}
+                          title={t('media.deviceVolume')}
+                        >
+                          {state.muted ? (
+                            <VolumeMuteIcon size={18} />
+                          ) : (
+                            <VolumeIcon size={18} />
+                          )}
+                        </ActionIcon>
+                      ) : null}
+                      {hideStyle ? (
+                        <ActionIcon
+                          size="md"
+                          variant="subtle"
+                          color="gray"
+                          onClick={() => setMorePane('waveform')}
+                          aria-label={t('media.waveform.label')}
+                          title={t('media.waveform.label')}
+                        >
+                          <WaveIcon size={18} />
+                        </ActionIcon>
+                      ) : null}
+                    </Group>
+                  ) : (
+                    <Stack gap="xs">
+                      <Group gap={4} wrap="nowrap" className="media-more-header">
+                        <ActionIcon
+                          size="sm"
+                          variant="subtle"
+                          color="gray"
+                          onClick={() => setMorePane('menu')}
+                          aria-label={t('media.back')}
+                          title={t('media.back')}
+                        >
+                          <ChevronLeftIcon size={15} />
+                        </ActionIcon>
+                        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+                          {morePane === 'advanced'
+                            ? t('media.advancedParams')
+                            : morePane === 'volume'
+                              ? t('media.deviceVolume')
+                              : t('media.waveform.label')}
+                        </Text>
+                      </Group>
+                      {morePane === 'advanced' ? (
+                        <Stack gap="sm">
+                          <FileAdvancedControls
+                            audioConfig={audioConfig}
+                            onChange={setAudioConfig}
+                          />
+                        </Stack>
+                      ) : null}
+                      {morePane === 'volume' ? (
+                        <DeviceVolumeControls
+                          controller={controller}
+                          state={state}
+                          online={online}
+                          scope={scope}
+                        />
+                      ) : null}
+                      {morePane === 'waveform' ? (
+                        <WaveformStyleChoices
+                          value={waveformStyle}
+                          onChange={changeWaveformStyle}
+                        />
+                      ) : null}
+                    </Stack>
+                  )}
+                </Popover.Dropdown>
+              </Popover>
+            ) : null}
           </Group>
-          <Text size="xs" c="dimmed">
-            {t('media.fileParamsHint')}
-          </Text>
-          <Text size="xs" c="dimmed">
-            {t('media.fixedFormatHint')}
-          </Text>
-        </AdvancedPopover>
-      </Group>
-      <Text size="xs" c="dimmed" className="mono media-param-summary" mb="sm">
-        {t('media.fileSummary', {
-          bitrate: audioConfig.fileBitrate / 1_000,
-          batch: audioConfig.fileBatch,
-        })}
-      </Text>
-      <Group>
-        <FileButton
-          onChange={(next) => {
-            setDragging(null);
-            if (next) {
-              controller.chooseFile(next);
-            }
-          }}
-          accept="audio/*"
-        >
-          {(props) => (
-            <Button {...props} size="xs" variant="light">
-              {t('media.chooseFile')}
-            </Button>
-          )}
-        </FileButton>
-        <Button
-          size="xs"
-          disabled={!file || !connected}
-          onClick={() => void controller.toggleFile()}
-        >
-          {filePlaying ? t('media.pauseFile') : t('media.playFile')}
-        </Button>
-        <Button
-          size="xs"
-          variant="light"
-          disabled={filePosition === 0 && !filePlaying}
-          onClick={() => controller.stopFile()}
-        >
-          {t('media.stopFile')}
-        </Button>
-      </Group>
-      <Slider
-        mt="sm"
-        value={dragging ?? filePosition}
-        disabled={!file || !connected}
-        onChange={(next) => setDragging(next)}
-        onChangeEnd={(next) => {
-          setDragging(null);
-          controller.seekFile(next / 100);
-        }}
-        label={(value) => formatClock((value / 100) * fileTotal)}
-        marks={[{ value: 0 }, { value: 50 }, { value: 100 }]}
-      />
-      <Group justify="space-between" mt="xs">
-        <Text size="xs" className="mono">
-          {formatClock(dragging === null ? fileElapsed : (dragging / 100) * fileTotal)}
-        </Text>
-        <Text size="xs" c="dimmed" className="mono">
-          {formatClock(fileTotal)}
-        </Text>
-      </Group>
-      <Text size="xs" c="dimmed" truncate mt="xs">
-        {file?.name ?? fileName ?? t('common.none')}
-      </Text>
-    </section>
+        </div>
+        {canAudio ? (
+          <>
+            {waveformStyle !== 'off' ? (
+              isLiveWaveform(waveformStyle) ? (
+                hasFile ? (
+                  <LiveFileWaveform
+                    controller={controller}
+                    variant={waveformStyle}
+                    playing={filePlaying}
+                    position={filePosition}
+                    total={fileTotal}
+                    className="audio-player-waveform"
+                  />
+                ) : (
+                  <div className="audio-player-waveform is-empty" aria-hidden />
+                )
+              ) : fileEnvelope.length > 0 ? (
+                <FileWaveform
+                  variant={waveformStyle}
+                  values={fileEnvelope}
+                  progress={dragging ?? smooth}
+                  level={fileLevel}
+                  active={filePlaying}
+                  className="audio-player-waveform"
+                />
+              ) : (
+                <div className="audio-player-waveform is-empty" aria-hidden />
+              )
+            ) : null}
+            <Slider
+              mt={waveformStyle === 'off' ? 'md' : 'sm'}
+              value={dragging ?? Math.round(smooth)}
+              disabled={!file || !active}
+              thumbLabel={t('tasks.fileProgress', { name: fileName ?? '' })}
+              onChange={(next) => setDragging(next)}
+              onChangeEnd={(next) => {
+                setDragging(null);
+                controller.seekFile(next / 100);
+              }}
+              label={(value) => formatClock((value / 100) * fileTotal)}
+              marks={[{ value: 0 }, { value: 50 }, { value: 100 }]}
+            />
+            <Group justify="space-between" mt="xs">
+              <Text size="xs" className="mono">
+                {formatClock(elapsed)}
+              </Text>
+              <Text size="xs" c="dimmed" className="mono">
+                {formatClock(fileTotal)}
+              </Text>
+            </Group>
+          </>
+        ) : null}
+      </section>
+    </Stack>
   );
 }
 
@@ -397,96 +751,45 @@ export function CaptureSection({ session, state, history }: MediaSectionProps) {
   );
 }
 
-export function SpeakerSection({ session, state, send, online = true }: MediaSectionProps) {
+export function PromptSection({ session, state, send, online = true }: MediaSectionProps) {
   const { t } = useTranslation();
   const controller = useMediaController(session);
-  const snapshot = useMediaSnapshot(controller);
-  const { connected } = snapshot;
+  const { connected } = useMediaSnapshot(controller);
   const playbackAbsent = (state.backed & BACKED.playback) === 0;
+  const disabled = !connected || playbackAbsent || !online;
 
   return (
-    <Stack gap="md" className="media-section">
-      <section className="panel">
-        <Group justify="space-between" mb="xs">
-          <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
-            {t('media.speaker')}
-          </Text>
-          {playbackAbsent ? (
-            <Badge variant="light" color="gray">
-              {t('overview.absent')}
-            </Badge>
-          ) : (
-            <Badge variant="light" color={state.playback === 1 ? 'teal' : 'gray'}>
-              {t(`phases.playback.${PLAYBACK_PHASES[state.playback] ?? 'idle'}`)}
-            </Badge>
-          )}
-        </Group>
-        <Text size="xs" c="dimmed" mb="sm">
-          {t('media.speakerHint')}
-        </Text>
-        <RemoteSlider
-          label={t('media.deviceVolume')}
-          value={state.volume}
-          disabled={!connected || playbackAbsent || !online}
-          onCommit={(next) => controller.setDeviceVolume(next)}
-        />
-        <Text size="xs" c="dimmed" mt="xs">
-          {t('media.deviceVolumeHint')}
-        </Text>
-      </section>
-
-      <section className="panel">
-        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
-          {t('media.playbackControl')}
-        </Text>
-        <Group gap="xs">
-          <Button
-            size="xs"
-            variant="light"
-            disabled={!connected || playbackAbsent || !online}
-            onClick={() => void send({ op: 'playback', action: 'next' })}
-          >
-            {t('media.chime')}
-          </Button>
-          <Button
-            size="xs"
-            variant={state.muted ? 'filled' : 'light'}
-            color={state.muted ? 'yellow' : 'gray'}
-            disabled={!connected || playbackAbsent || !online}
-            onClick={() =>
-              void send({ op: 'playback', action: 'mute', muted: !state.muted })
-            }
-          >
-            {state.muted ? t('media.unmute') : t('media.mute')}
-          </Button>
-          {state.muted ? (
-            <Badge size="xs" variant="light" color="yellow">
-              {t('media.mutedBadge')}
-            </Badge>
-          ) : null}
-        </Group>
-        <Text size="xs" c="dimmed" mt="xs">
-          {t('media.chimeHint')}
-        </Text>
-      </section>
-    </Stack>
-  );
-}
-
-export function MediaPlaybackSection(props: MediaSectionProps) {
-  const canAudio = (props.state.backed & BACKED.audio) !== 0;
-  const canPlayback = (props.state.backed & BACKED.playback) !== 0;
-
-  return (
-    <Stack gap="md" className="media-section">
-      {canAudio ? (
-        <>
-          <MediaFileSection {...props} />
-          <LocalAudioSection {...props} />
-        </>
-      ) : null}
-      {canPlayback ? <SpeakerSection {...props} /> : null}
-    </Stack>
+    <section className="panel media-section">
+      <Text size="xs" c="dimmed" mb="sm">
+        {t('media.chimeHint')}
+      </Text>
+      <Group gap="xs" wrap="wrap">
+        <Button
+          size="xs"
+          variant="light"
+          disabled={disabled}
+          onClick={() => void send({ op: 'playback', action: 'next' })}
+        >
+          {t('media.chime')}
+        </Button>
+        <Button
+          size="xs"
+          variant={state.muted ? 'filled' : 'light'}
+          color={state.muted ? 'yellow' : 'gray'}
+          disabled={disabled}
+          onClick={() =>
+            void send({ op: 'playback', action: 'mute', muted: !state.muted })
+          }
+        >
+          {state.muted ? t('media.unmute') : t('media.mute')}
+        </Button>
+        {state.muted ? (
+          <Badge size="xs" variant="light" color="yellow">
+            {t('media.mutedBadge')}
+          </Badge>
+        ) : null}
+      </Group>
+    </section>
   );
 }
 
@@ -774,6 +1077,9 @@ export function MediaSectionContent({
   switch (section) {
     case 'media-playback':
       content = <MediaPlaybackSection {...props} />;
+      break;
+    case 'media-prompt':
+      content = <PromptSection {...props} />;
       break;
     case 'media-capture':
       content = <CaptureSection {...props} />;
