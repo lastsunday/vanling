@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import {
-  Alert,
   Anchor,
   Badge,
   Button,
@@ -15,6 +14,7 @@ import { useTranslation } from 'react-i18next';
 import type { ActionSender } from '../../action';
 import { fetchCert } from '../../api';
 import type { DeviceEntry } from '../../devices';
+import type { View } from '../../manifest';
 import type { Cert, DeviceInfo, DeviceState } from '../../schemas';
 import type { SectionId } from '../../sections';
 
@@ -46,6 +46,7 @@ export interface SystemSectionProps {
   onEdit: () => void;
   onRemove: () => void;
   online?: boolean;
+  views?: readonly View[];
 }
 
 export function NetworkSection({
@@ -106,10 +107,6 @@ export function NetworkSection({
         </Group>
       </Card>
 
-      <Alert variant="light" color="gray" title={t('network.scan')}>
-        {link.setup ? t('network.setupHint') : t('network.lanScan')}
-      </Alert>
-
       <Modal opened={confirm !== null} onClose={() => setConfirm(null)} title={t('common.confirm')}>
         <Text size="sm" mb="md">
           {confirm === 'leave' ? t('network.leaveHint') : link.ssid}
@@ -128,60 +125,64 @@ export function NetworkSection({
 }
 
 export function DeviceSection({
-  entry,
   info,
   state,
-  onEdit,
-  onRemove,
-}: Pick<SystemSectionProps, 'entry' | 'info' | 'state' | 'onEdit' | 'onRemove'>) {
+}: Pick<SystemSectionProps, 'info' | 'state'>) {
   const { t } = useTranslation();
   return (
-    <>
-      <Card withBorder padding="md" radius="md" className="panel media-section">
-        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
-          {t('key.title')}
-        </Text>
-        <Group justify="space-between" wrap="nowrap">
-          <Text size="sm">{t('system.keyStored')}</Text>
-          <Badge variant="light" className="mono">
-            {entry.key ? `${entry.key.slice(0, 2)}••••${entry.key.slice(-2)}` : '—'}
-          </Badge>
-        </Group>
-        <Text size="xs" c="dimmed" mt="xs">
-          {t('key.hint')}
-        </Text>
-        <Group mt="sm" gap="xs">
-          <Button size="xs" variant="light" onClick={onEdit}>
-            {t('device.edit')}
-          </Button>
-          <Button size="xs" variant="light" color="red" onClick={onRemove}>
-            {t('device.remove')}
-          </Button>
-        </Group>
-      </Card>
+    <Card withBorder padding="md" radius="md" className="panel media-section">
+      <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
+        {t('system.device')}
+      </Text>
+      <Stack gap={4}>
+        <Row label={t('system.chip')} value={info.chip} />
+        <Row label={t('system.firmware')} value={info.fw} />
+        <Row label={t('system.uptime')} value={duration(state.health.uptime)} />
+        <Row
+          label={t('system.cpu')}
+          value={state.health.clock ? `${state.health.clock} MHz` : t('common.unknown')}
+        />
+        <Row label={t('system.heapFree')} value={kib(state.health.heapFree)} />
+        <Row label={t('system.heapMin')} value={kib(state.health.heapMin)} />
+        <Row label={t('system.heapTotal')} value={kib(info.heapTotal)} />
+        <Row label={t('system.httpRequests')} value={String(state.health.served)} />
+        <Row label={t('system.actions')} value={String(state.health.actions)} />
+        <Row label={t('overview.dropped')} value={String(state.dropped)} />
+        <Row label={t('overview.page')} value={state.page.name || t('common.none')} />
+      </Stack>
+    </Card>
+  );
+}
 
-      <Card withBorder padding="md" radius="md" className="panel media-section">
-        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
-          {t('system.device')}
-        </Text>
-        <Stack gap={4}>
-          <Row label={t('system.chip')} value={info.chip} />
-          <Row label={t('system.firmware')} value={info.fw} />
-          <Row label={t('system.uptime')} value={duration(state.health.uptime)} />
-          <Row
-            label={t('system.cpu')}
-            value={state.health.clock ? `${state.health.clock} MHz` : t('common.unknown')}
-          />
-          <Row label={t('system.heapFree')} value={kib(state.health.heapFree)} />
-          <Row label={t('system.heapMin')} value={kib(state.health.heapMin)} />
-          <Row label={t('system.heapTotal')} value={kib(info.heapTotal)} />
-          <Row label={t('system.httpRequests')} value={String(state.health.served)} />
-          <Row label={t('system.actions')} value={String(state.health.actions)} />
-          <Row label={t('overview.dropped')} value={String(state.dropped)} />
-          <Row label={t('overview.page')} value={state.page.name || t('common.none')} />
-        </Stack>
-      </Card>
-    </>
+export function KeySection({
+  entry,
+  onEdit,
+  onRemove,
+}: Pick<SystemSectionProps, 'entry' | 'onEdit' | 'onRemove'>) {
+  const { t } = useTranslation();
+  return (
+    <Card withBorder padding="md" radius="md" className="panel media-section">
+      <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
+        {t('key.title')}
+      </Text>
+      <Group justify="space-between" wrap="nowrap">
+        <Text size="sm">{t('system.keyStored')}</Text>
+        <Badge variant="light" className="mono">
+          {entry.key ? `${entry.key.slice(0, 2)}••••${entry.key.slice(-2)}` : '—'}
+        </Badge>
+      </Group>
+      <Text size="xs" c="dimmed" mt="xs">
+        {t('key.hint')}
+      </Text>
+      <Group mt="sm" gap="xs">
+        <Button size="xs" variant="light" onClick={onEdit}>
+          {t('device.edit')}
+        </Button>
+        <Button size="xs" variant="light" color="red" onClick={onRemove}>
+          {t('device.remove')}
+        </Button>
+      </Group>
+    </Card>
   );
 }
 
@@ -345,40 +346,46 @@ export function SystemSectionContent({
   section,
   ...props
 }: SystemSectionProps & { section: SectionId }) {
-  switch (section) {
-    case 'system-network':
-      return <NetworkSection {...props} />;
-    case 'system-device':
-      return <DeviceSection {...props} />;
-    case 'system-cert':
-      return <CertSection {...props} />;
-    case 'system-api':
-      return <ApiSection {...props} />;
-    default:
-      return null;
+  const { entry, info, state, send, sameOrigin, onEdit, onRemove, online = true } = props;
+  if (section === 'system-network') {
+    return <NetworkSection state={state} send={send} online={online} />;
   }
+  if (section === 'system') {
+    return (
+      <Stack gap="md">
+        <DeviceSection info={info} state={state} />
+        <KeySection entry={entry} onEdit={onEdit} onRemove={onRemove} />
+        <CertSection entry={entry} send={send} sameOrigin={sameOrigin} online={online} />
+      </Stack>
+    );
+  }
+  if (section === 'system-api') {
+    return <ApiSection entry={entry} info={info} state={state} />;
+  }
+  return null;
 }
 
-/** Network link, credentials, firmware runtime and certificate controls. */
-export default function SystemPanel(props: SystemSectionProps) {
-  const { entry, info, state, send, sameOrigin, onEdit, onRemove, online = true } = props;
+/** Network link, device parameters, device key, certificate and API controls. */
+function SystemSections(props: SystemSectionProps) {
+  const { entry, info, state, send, sameOrigin, onEdit, onRemove, online = true, views } = props;
+  const hasNetwork = !views || views.includes('network');
+  const hasSystem = !views || views.includes('system');
   return (
     <Stack gap="md">
-      <NetworkSection state={state} send={send} online={online} />
-      <div className="bento-grid">
-        <Stack gap="md" className="span-2">
-          <DeviceSection entry={entry} info={info} state={state} onEdit={onEdit} onRemove={onRemove} />
-        </Stack>
-        <Stack gap="md" className="span-2">
+      {hasNetwork ? <NetworkSection state={state} send={send} online={online} /> : null}
+      {hasSystem ? (
+        <>
+          <DeviceSection info={info} state={state} />
+          <KeySection entry={entry} onEdit={onEdit} onRemove={onRemove} />
           <CertSection entry={entry} send={send} sameOrigin={sameOrigin} online={online} />
-        </Stack>
-        <div className="span-2">
           <ApiSection entry={entry} info={info} state={state} />
-        </div>
-      </div>
+        </>
+      ) : null}
     </Stack>
   );
 }
+
+export default SystemSections;
 
 function Row({ label, value }: { label: string; value: string }) {
   return (

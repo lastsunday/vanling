@@ -58,6 +58,24 @@ describe('card section prefs', () => {
       hidden: false,
     });
   });
+
+  it('migrates retired section ids and deduplicates persisted lists', () => {
+    localStorage.setItem(
+      'vanling.card-sections',
+      JSON.stringify({
+        [address]: {
+          pinned: ['system-network', 'system-device', 'system', 'system-cert', 'system-api'],
+          collapsed: ['system-device', 'system-cert', 'system-api'],
+          hidden: false,
+        },
+      }),
+    );
+    expect(loadCardSectionPrefs(address)).toEqual({
+      pinned: ['system-network', 'system', 'system-api'],
+      collapsed: ['system', 'system-api'],
+      hidden: false,
+    });
+  });
 });
 
 describe('audio source prefs', () => {

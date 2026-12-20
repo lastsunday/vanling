@@ -354,6 +354,7 @@ export function DeviceWorkspace({
               sameOrigin={isSameOrigin(entry.address)}
               onEdit={onEdit}
               onRemove={onRemove}
+              views={resolved.views}
             />
           </Suspense>
         ) : (

@@ -11,8 +11,7 @@ export type SectionId =
   | 'media-video'
   | 'attitude'
   | 'system-network'
-  | 'system-device'
-  | 'system-cert'
+  | 'system'
   | 'system-api';
 
 export type SectionGroup = 'basic' | 'display' | 'media' | 'attitude' | 'system';
@@ -26,8 +25,7 @@ const SECTION_GROUP: Record<SectionId, SectionGroup> = {
   'media-video': 'media',
   attitude: 'attitude',
   'system-network': 'system',
-  'system-device': 'system',
-  'system-cert': 'system',
+  system: 'system',
   'system-api': 'system',
 };
 
@@ -46,6 +44,8 @@ const SECTION_ALIASES: Record<string, SectionId | null> = {
   'attitude-input': 'attitude',
   'attitude-motion': 'attitude',
   'attitude-history': 'attitude',
+  'system-device': 'system',
+  'system-cert': 'system',
 };
 
 export function isSectionId(value: unknown): value is SectionId {
@@ -105,7 +105,7 @@ export function availableSections(resolved: ResolvedManifest, state: DeviceState
     sections.push('system-network');
   }
   if (views.has('system')) {
-    sections.push('system-device', 'system-cert', 'system-api');
+    sections.push('system', 'system-api');
   }
   return sections;
 }
@@ -124,7 +124,7 @@ export function selectionForSection(id: SectionId | null): string {
   if (id === 'system-network') {
     return 'network';
   }
-  if (id.startsWith('system-')) {
+  if (id === 'system' || id === 'system-api') {
     return 'system';
   }
   return 'overview';

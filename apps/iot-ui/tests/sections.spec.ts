@@ -27,6 +27,36 @@ describe('card sections', () => {
     expect(migrateSectionId('media-mic')).toBe('media-mic');
   });
 
+  it('keeps network and api sections and migrates retired system ids into system', () => {
+    expect(migrateSectionId('system-network')).toBe('system-network');
+    expect(migrateSectionId('system-api')).toBe('system-api');
+    expect(migrateSectionId('system-device')).toBe('system');
+    expect(migrateSectionId('system-cert')).toBe('system');
+    expect(migrateSectionId('system')).toBe('system');
+    expect(selectionForSection('system-network')).toBe('network');
+    expect(selectionForSection('system')).toBe('system');
+    expect(selectionForSection('system-api')).toBe('system');
+  });
+
+  it('offers network, system and api sections by available views', () => {
+    const withModules = (...types: string[]): typeof manifest => ({
+      ...manifest,
+      modules: manifest.modules.filter((module) => types.includes(module.type)),
+    });
+    const networkOnly = resolveManifest(withModules('network'), state);
+    const systemOnly = resolveManifest(withModules('system'), state);
+    const systemIds = (views: typeof networkOnly) =>
+      availableSections(views, state).filter((id) => id.startsWith('system'));
+    expect(systemIds(networkOnly)).toEqual(['system-network']);
+    expect(systemIds(systemOnly)).toEqual(['system', 'system-api']);
+    expect(systemIds(resolveManifest(withModules('network', 'system'), state))).toEqual([
+      'system-network',
+      'system',
+      'system-api',
+    ]);
+    expect(systemIds(resolveManifest(withModules(), state))).toEqual([]);
+  });
+
   it('gates merged media sections by backed capabilities', () => {
     const resolved = resolveManifest(manifest, state);
     const media = (backed: number) =>

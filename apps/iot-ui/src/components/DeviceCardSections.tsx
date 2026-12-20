@@ -42,7 +42,6 @@ import {
   MotionIcon,
   MusicIcon,
   PinIcon,
-  ShieldIcon,
   SignalIcon,
   SunIcon,
 } from './Icons';
@@ -72,8 +71,7 @@ const TITLE_KEYS: Record<SectionId, string> = {
   'media-video': 'mediaVideo',
   attitude: 'attitude',
   'system-network': 'systemNetwork',
-  'system-device': 'systemDevice',
-  'system-cert': 'systemCert',
+  system: 'system',
   'system-api': 'systemApi',
 };
 
@@ -95,10 +93,8 @@ function SectionGlyph({ id, size = 15 }: { id: SectionId; size?: number }) {
       return <MotionIcon size={size} />;
     case 'system-network':
       return <SignalIcon size={size} />;
-    case 'system-device':
+    case 'system':
       return <DevicesIcon size={size} />;
-    case 'system-cert':
-      return <ShieldIcon size={size} />;
     case 'system-api':
       return <CodeIcon size={size} />;
   }
