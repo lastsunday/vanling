@@ -118,52 +118,54 @@ export function AttitudeScene({
         <div className="attitude-face attitude-top" />
         <div className="attitude-face attitude-bottom" />
       </div>
-      <svg className="attitude-axes" viewBox="0 0 240 160" aria-hidden>
-        {BOARD_AXES.map((axis) => {
-          const [x, y] = projectVector(axis.vector);
-          return (
-            <g key={`world-${axis.id}`}>
+      {compact ? null : (
+        <svg className="attitude-axes" viewBox="0 0 240 160" aria-hidden>
+          {BOARD_AXES.map((axis) => {
+            const [x, y] = projectVector(axis.vector);
+            return (
+              <g key={`world-${axis.id}`}>
+                <line
+                  x1={cx}
+                  y1={cy}
+                  x2={cx + x * worldLength}
+                  y2={cy + y * worldLength}
+                  className="attitude-axis-world"
+                />
+                <text
+                  x={cx + x * (worldLength + 9)}
+                  y={cy + y * (worldLength + 9) + 3}
+                  textAnchor="middle"
+                  className="attitude-axis-label attitude-world-label"
+                >
+                  {axis.label}
+                </text>
+              </g>
+            );
+          })}
+          {projected.map((axis) => (
+            <g key={`body-${axis.id}`}>
               <line
                 x1={cx}
                 y1={cy}
-                x2={cx + x * worldLength}
-                y2={cy + y * worldLength}
-                className="attitude-axis-world"
+                x2={cx + axis.x * scale}
+                y2={cy + axis.y * scale}
+                stroke={axis.color}
+                className="attitude-axis-body"
               />
+              <circle cx={cx + axis.x * scale} cy={cy + axis.y * scale} r="2.5" fill={axis.color} />
               <text
-                x={cx + x * (worldLength + 9)}
-                y={cy + y * (worldLength + 9) + 3}
+                x={cx + axis.x * (scale + 9)}
+                y={cy + axis.y * (scale + 9) + 3}
                 textAnchor="middle"
-                className="attitude-axis-label attitude-world-label"
+                fill={axis.color}
+                className="attitude-axis-label"
               >
                 {axis.label}
               </text>
             </g>
-          );
-        })}
-        {projected.map((axis) => (
-          <g key={`body-${axis.id}`}>
-            <line
-              x1={cx}
-              y1={cy}
-              x2={cx + axis.x * scale}
-              y2={cy + axis.y * scale}
-              stroke={axis.color}
-              className="attitude-axis-body"
-            />
-            <circle cx={cx + axis.x * scale} cy={cy + axis.y * scale} r="2.5" fill={axis.color} />
-            <text
-              x={cx + axis.x * (scale + 9)}
-              y={cy + axis.y * (scale + 9) + 3}
-              textAnchor="middle"
-              fill={axis.color}
-              className="attitude-axis-label"
-            >
-              {axis.label}
-            </text>
-          </g>
-        ))}
-      </svg>
+          ))}
+        </svg>
+      )}
     </div>
   );
 }

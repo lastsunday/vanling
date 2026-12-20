@@ -47,6 +47,7 @@ import {
   SunIcon,
 } from './Icons';
 import { DeviceCapabilities } from './DeviceCapabilities';
+import { DeviceMotionSummary } from './DeviceMotionSummary';
 import { MiniBars, SegmentMeter, type MeterTone } from './MetricCharts';
 
 const DisplaySectionContent = lazy(() =>
@@ -407,12 +408,14 @@ export function BasicInfo({
   history,
   updatedAt,
   audioActive,
+  onOpenAttitude,
 }: {
   info: DeviceInfo;
   state: DeviceState;
   history?: DeviceHistory;
   updatedAt: number;
   audioActive: boolean;
+  onOpenAttitude?: () => void;
 }) {
   const { t } = useTranslation();
   const samples = history?.ring.toArray() ?? [];
@@ -474,8 +477,11 @@ export function BasicInfo({
           </MetricTile>
         ) : null}
       </div>
-      <div className="card-capabilities">
-        <DeviceCapabilities state={state} compact />
+      <div className="card-basic-foot">
+        <div className="card-capabilities">
+          <DeviceCapabilities state={state} compact />
+        </div>
+        <DeviceMotionSummary state={state} compact onOpen={onOpenAttitude} />
       </div>
     </section>
   );
@@ -496,6 +502,7 @@ function SectionBody({
   sameOrigin,
   onEdit,
   onRemove,
+  onOpenAttitude,
 }: {
   section: SectionId;
   entry: DeviceEntry;
@@ -511,6 +518,7 @@ function SectionBody({
   sameOrigin: boolean;
   onEdit: () => void;
   onRemove: () => void;
+  onOpenAttitude?: () => void;
 }) {
   const { t } = useTranslation();
   const group: SectionGroup = groupOfSection(section);
@@ -523,6 +531,7 @@ function SectionBody({
         history={history}
         updatedAt={updatedAt}
         audioActive={audioLevelActive(state, media)}
+        onOpenAttitude={onOpenAttitude}
       />
     );
   }
@@ -628,6 +637,7 @@ export function DeviceCardSections({
   onSetHidden,
   onEdit,
   onRemove,
+  onOpenAttitude,
   send,
 }: {
   entry: DeviceEntry;
@@ -650,6 +660,7 @@ export function DeviceCardSections({
   onSetHidden: (hidden: boolean) => void;
   onEdit: () => void;
   onRemove: () => void;
+  onOpenAttitude?: () => void;
   send: ActionSender;
 }) {
   const { t } = useTranslation();
@@ -732,6 +743,7 @@ export function DeviceCardSections({
         sameOrigin={sameOrigin}
         onEdit={onEdit}
         onRemove={onRemove}
+        onOpenAttitude={onOpenAttitude}
       />
     </div>
   );

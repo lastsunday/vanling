@@ -19,6 +19,7 @@ function renderInfo(overrides?: {
   state?: DeviceState;
   updatedAt?: number;
   audioActive?: boolean;
+  onOpenAttitude?: () => void;
 }) {
   return render(
     <MantineProvider env="test">
@@ -27,6 +28,7 @@ function renderInfo(overrides?: {
         state={overrides?.state ?? state}
         updatedAt={overrides?.updatedAt ?? Date.now()}
         audioActive={overrides?.audioActive ?? false}
+        onOpenAttitude={overrides?.onOpenAttitude}
       />
     </MantineProvider>,
   );
@@ -166,6 +168,38 @@ describe('device card basic info', () => {
     expect(tile?.classList.contains('is-warn')).toBe(true);
     expect(tile?.textContent).toContain('Dropped intents');
     expect(view.container.querySelectorAll('.metric-value').length).toBe(4);
+  });
+
+  it('places the compact attitude model at the bottom-right of the basic info footer', () => {
+    const view = renderInfo({ onOpenAttitude: () => {} });
+    const foot = view.container.querySelector('.card-basic-foot');
+    expect(foot?.querySelector('.card-capabilities')).toBeTruthy();
+    const model = foot?.querySelector('.card-motion-model');
+    expect(model).toBeTruthy();
+    expect(model?.querySelector('.attitude-scene.is-compact')).toBeTruthy();
+    expect(model?.querySelector('.attitude-axes')).toBeNull();
+    expect(model?.querySelector('.motion-model-status')?.getAttribute('data-valid')).toBe('true');
+    expect(screen.getByRole('button', { name: 'Open attitude' })).toBeTruthy();
+  });
+
+  it('omits the attitude model when the device has no motion capability', () => {
+    const view = renderInfo({ state: { ...state, backed: state.backed & ~BACKED.motion } });
+    expect(view.container.querySelector('.card-motion-model')).toBeNull();
+    expect(view.container.querySelector('.card-basic-foot .card-capabilities')).toBeTruthy();
+  });
+
+  it('marks a stale attitude model and opens attitude on click', () => {
+    const onOpenAttitude = vi.fn();
+    renderInfo({
+      state: { ...state, motion: { ...state.motion, valid: false } },
+      onOpenAttitude,
+    });
+    expect(
+      document.querySelector('.card-motion-model .motion-model-status')?.getAttribute('data-valid'),
+    ).toBe('false');
+    const button = screen.getByRole('button', { name: 'Open attitude' });
+    button.click();
+    expect(onOpenAttitude).toHaveBeenCalledTimes(1);
   });
 
   it('hides the network line when the device has no network capability', () => {

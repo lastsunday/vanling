@@ -330,6 +330,7 @@ export function DeviceCard({
           onSetHidden={setHidden}
           onEdit={onEdit}
           onRemove={onRemove}
+          onOpenAttitude={() => onOpen(selectionForSection('attitude'))}
           send={sendAction}
         />
       ) : (

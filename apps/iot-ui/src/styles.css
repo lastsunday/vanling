@@ -1166,6 +1166,18 @@ body {
   text-transform: none;
 }
 
+.card-basic-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.card-basic-foot .card-capabilities {
+  flex: 1 1 auto;
+}
+
 .card-capabilities {
   display: flex;
   justify-content: flex-start;
@@ -1446,23 +1458,32 @@ body {
 
 .card-motion-model {
   position: relative;
-  flex: 0 0 128px;
+  flex: 0 0 76px;
   display: flex;
   margin-left: auto;
-  min-width: 108px;
-  min-height: 92px;
+  min-width: 76px;
+  min-height: 48px;
 }
 
 .card-motion-model .attitude-scene.is-compact {
   flex: 1 1 auto;
   width: 100%;
-  height: auto;
-  min-height: 92px;
-  border-radius: 6px;
+  height: 48px;
+  min-height: 48px;
+  border-radius: 5px;
 }
 
 .attitude-scene.is-compact {
   padding: 2px;
+}
+
+.attitude-scene.is-compact .attitude-stage {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  margin-top: -36px;
+  margin-left: -60px;
+  scale: 0.4;
 }
 
 .motion-model-status {
@@ -3162,11 +3183,6 @@ body {
 
   .card-media-row {
     gap: 6px;
-  }
-
-  .card-motion-model {
-    flex-basis: 104px;
-    min-width: 96px;
   }
 
   .workspace-bar {
