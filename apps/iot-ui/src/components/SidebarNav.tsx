@@ -12,7 +12,6 @@ import {
 } from '../manifest';
 import { useDeviceSnapshot } from '../session';
 import { DevicesIcon, GridIcon, MotionIcon, PlusIcon, SignalIcon } from './Icons';
-import { LanguageSwitch } from './LanguageSwitch';
 
 function ViewIcon({ view, size = 16 }: { view: View; size?: number }) {
   if (view === 'overview') {
@@ -123,12 +122,6 @@ export function SidebarNav({
         </Text>
       )}
       <div className="sidebar-footer">
-        <Group justify="space-between">
-          <Text size="xs" c="dimmed">
-            {t('nav.language')}
-          </Text>
-          <LanguageSwitch />
-        </Group>
         {entries.length === 0 ? (
           <Button size="xs" variant="light" leftSection={<PlusIcon size={14} />} onClick={onAdd} fullWidth>
             {t('device.add')}

@@ -5,6 +5,7 @@ import type { DeviceEntry } from '../devices';
 import { sessionFor } from '../hub';
 import { normalizeSelection, resolveManifest } from '../manifest';
 import { useDeviceSnapshot } from '../session';
+import { ChevronLeftIcon } from '../components/Icons';
 import { LocalAccessNotice } from '../components/LocalAccessNotice';
 
 const DeviceWorkspace = lazy(() =>
@@ -54,36 +55,42 @@ export function DevicePage({
   return (
     <Stack gap="md" className="device-page">
       <header className="device-header panel">
-        <Group justify="space-between" align="flex-start" wrap="wrap" gap="sm">
-          <Stack gap={2} style={{ minWidth: 0 }}>
-            <Group gap="xs" wrap="nowrap">
-              <Button size="compact-xs" variant="subtle" color="gray" onClick={onBack} className="back-btn">
-                ← {t('nav.devices')}
-              </Button>
-              <Text size="xs" c="dimmed" className="mono">
-                {entry.address}
+        <div className="device-header-main">
+          <Button
+            size="compact-xs"
+            variant="subtle"
+            color="gray"
+            leftSection={<ChevronLeftIcon size={14} />}
+            onClick={onBack}
+            className="back-btn"
+          >
+            {t('nav.devices')}
+          </Button>
+          <div className="device-header-copy">
+            <div className="device-header-title-row">
+              <Text component="h1" className="view-title device-header-title">
+                {title}
               </Text>
-            </Group>
-            <Text className="view-title">{title}</Text>
-            <Text size="xs" c="dimmed" className="mono">
-              {info?.chip ?? '—'} · {info?.fw ?? '—'} · {info?.mac ?? '—'}
+              <span className={`status-pill status-${status}`}>
+                <span className="status-dot" />
+                {t(`connection.${status}`)}
+              </span>
+              {manifestUnsupported ? (
+                <Badge size="xs" variant="light" color="yellow">
+                  manifest v{resolved.version}
+                </Badge>
+              ) : null}
+            </div>
+            <Text size="xs" c="dimmed" className="mono device-header-address" title={entry.address}>
+              {entry.address}
             </Text>
-          </Stack>
-          <Group gap="xs">
-            <span className={`status-pill status-${status}`}>
-              <span className="status-dot" />
-              {t(`connection.${status}`)}
-            </span>
             {manifestUnsupported ? (
-              <Badge size="xs" variant="light" color="yellow">
-                manifest v{resolved.version}
-              </Badge>
+              <Text size="xs" c="dimmed" className="mono">
+                {info?.chip ?? '—'} · {info?.fw ?? '—'} · {info?.mac ?? '—'}
+              </Text>
             ) : null}
-            <Text size="xs" c="dimmed" className="mono">
-              {new Date(snapshot.updatedAt).toLocaleTimeString()}
-            </Text>
-          </Group>
-        </Group>
+          </div>
+        </div>
       </header>
 
       {snapshot.error ? (

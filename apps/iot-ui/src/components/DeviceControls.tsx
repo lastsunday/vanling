@@ -47,8 +47,6 @@ export function DeviceControls({
         <DeviceTaskStatus
           media={media}
           state={state}
-          history={session.history}
-          detailed
           onStopTask={stopTask}
           onStopFile={() => {
             controller.stopFile();

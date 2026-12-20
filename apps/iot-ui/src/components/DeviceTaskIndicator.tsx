@@ -1,16 +1,14 @@
 import { ActionIcon, Badge, Button, Group, Popover, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import { activeMediaTasks, type MediaSnapshot, type MediaTask } from '../mediaController';
-import type { DeviceHistory } from '../ring';
 import type { DeviceState } from '../schemas';
 import { DeviceTaskStatus } from './DeviceTaskStatus';
 import { TasksIcon } from './Icons';
 
-/** Header task count and popover with live progress and stop controls. */
+/** Header task count and popover with compact task rows and stop controls. */
 export function DeviceTaskIndicator({
   media,
   state,
-  history,
   online,
   onStopTask,
   onStopFile,
@@ -18,7 +16,6 @@ export function DeviceTaskIndicator({
 }: {
   media: MediaSnapshot;
   state: DeviceState;
-  history?: DeviceHistory;
   online: boolean;
   onStopTask: (task: MediaTask) => void;
   onStopFile: () => void;
@@ -29,7 +26,7 @@ export function DeviceTaskIndicator({
   const count = tasks.length;
   const empty = count === 0;
   return (
-    <Popover position="bottom-end" offset={6} shadow="md" withinPortal hideDetached={false} width={320}>
+    <Popover position="bottom-end" offset={6} shadow="md" withinPortal hideDetached={false} width={300}>
       <Popover.Target>
         <ActionIcon
           size="sm"
@@ -57,8 +54,6 @@ export function DeviceTaskIndicator({
         <DeviceTaskStatus
           media={media}
           state={state}
-          history={history}
-          detailed
           showEmpty
           onStopTask={onStopTask}
           onStopFile={onStopFile}

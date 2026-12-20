@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import { DeviceControls } from '../src/components/DeviceControls';
 import type { DeviceEntry } from '../src/devices';
-import { disposeMediaControllers } from '../src/mediaController';
+import { disposeMediaControllers, mediaControllerFor } from '../src/mediaController';
 import type { DeviceSession, DeviceSnapshot } from '../src/session';
 import { state } from './fixtures';
 
@@ -61,5 +61,25 @@ describe('device controls', () => {
     expect(screen.queryByRole('button', { name: 'Lights off' })).toBeNull();
     expect(screen.queryByText(/Screen backlight|Backlight/)).toBeNull();
     expect(screen.queryByText(/Lamp 1/)).toBeNull();
+  });
+
+  it('renders compact task rows without waveform or level charts', () => {
+    const session = new FakeSession() as unknown as DeviceSession;
+    const controller = mediaControllerFor(session);
+    controller.startRecording();
+    const { container } = render(
+      <MantineProvider env="test">
+        <DeviceControls session={session} state={state} />
+      </MantineProvider>,
+    );
+
+    const list = container.querySelector('.task-list');
+    expect(screen.getByText('Device recording')).toBeTruthy();
+    expect(list?.querySelector('.task-item')).toBeTruthy();
+    expect(list?.querySelector('svg')).toBeNull();
+    expect(list?.querySelector('.task-level, .task-waveform')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    expect(controller.getSnapshot().deviceRecording).toBe(false);
   });
 });

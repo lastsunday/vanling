@@ -3,11 +3,13 @@ import {
   ActionIcon,
   AppShell,
   Burger,
-  Button,
   Center,
   Drawer,
   Group,
   Loader,
+  Popover,
+  SegmentedControl,
+  Stack,
   Text,
 } from '@mantine/core';
 import { useMantineColorScheme } from '@mantine/core';
@@ -15,9 +17,11 @@ import { useTranslation } from 'react-i18next';
 import { hello as fetchHello } from './api';
 import { AddDeviceModal } from './components/AddDeviceModal';
 import { DeviceCard, DevicesView } from './components/DeviceCard';
-import { MoonIcon, SunIcon } from './components/Icons';
+import { SearchIcon, SlidersIcon } from './components/Icons';
+import { LanguageSwitch } from './components/LanguageSwitch';
 import { MobileNav, SidebarNav } from './components/SidebarNav';
 import { ToastHost } from './components/ToastHost';
+import { TopbarStatus } from './components/TopbarStatus';
 import { deviceStore, getLegacyKey, normalizeKey, useDevices, validKey, type DeviceEntry } from './devices';
 import { devDeviceAddress, hostOrigin, hostProbeEnabled } from './endpoint';
 import { syncSessions } from './hub';
@@ -85,6 +89,10 @@ function storedPalette(): Palette {
   } catch {
     return 'graphite';
   }
+}
+
+function searchShortcut(): string {
+  return /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘K' : 'Ctrl K';
 }
 
 export function App() {
@@ -175,8 +183,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const toggleTheme = () => {
-    const next = dark ? 'light' : 'dark';
+  const setScheme = (next: 'light' | 'dark') => {
     setColorScheme(next);
     try {
       localStorage.setItem('vanling.theme', next);
@@ -184,6 +191,7 @@ export function App() {
       // Storage is optional.
     }
   };
+  const toggleTheme = () => setScheme(dark ? 'light' : 'dark');
 
   if (!localChecked) {
     return (
@@ -261,49 +269,81 @@ export function App() {
               </span>
             </button>
           </Group>
-          <Group gap="xs" wrap="nowrap">
-            <Button
-              size="compact-xs"
-              variant="subtle"
-              color="gray"
-              className="topbar-action"
+          <Group gap="xs" wrap="nowrap" className="topbar-actions">
+            <button
+              type="button"
+              className="topbar-search"
               onClick={() => setPaletteOpen(true)}
+              aria-label={t('nav.search')}
+              title={t('palette.placeholder')}
             >
-              {t('palette.open')}
-            </Button>
-            <Button
-              size="compact-xs"
-              variant="subtle"
-              color="gray"
-              className="topbar-action"
-              onClick={() => setMatrixOpen(true)}
-            >
-              {t('matrix.open')}
-            </Button>
-            <Text size="xs" c="dimmed" visibleFrom="sm" className="mono">
-              {entries.length > 0 ? t('device.count', { count: entries.length }) : t('device.none')}
-            </Text>
-            <select
-              className="palette-select"
-              aria-label={t('nav.palette')}
-              value={palette}
-              onChange={(event) => setPalette(event.currentTarget.value as Palette)}
-            >
-              {PALETTES.map((name) => (
-                <option key={name} value={name}>
-                  {t(`themes.${name}`)}
-                </option>
-              ))}
-            </select>
-            <ActionIcon
-              variant="subtle"
-              color={dark ? 'yellow' : 'gray'}
-              onClick={toggleTheme}
-              aria-label={t('nav.theme')}
-              title={t('nav.theme')}
-            >
-              {dark ? <SunIcon size={18} /> : <MoonIcon size={18} />}
-            </ActionIcon>
+              <SearchIcon size={15} />
+              <span className="topbar-search-label">{t('palette.placeholder')}</span>
+              <kbd className="topbar-kbd">{searchShortcut()}</kbd>
+            </button>
+            <TopbarStatus entries={entries} onOpen={() => setMatrixOpen(true)} />
+            <Popover position="bottom-end" offset={6} width={260} shadow="md" withinPortal>
+              <Popover.Target>
+                <ActionIcon
+                  variant="subtle"
+                  color="gray"
+                  aria-label={t('settings.title')}
+                  title={t('settings.title')}
+                >
+                  <SlidersIcon size={18} />
+                </ActionIcon>
+              </Popover.Target>
+              <Popover.Dropdown className="card-popover settings-popover">
+                <Stack gap="sm">
+                  <div>
+                    <Text size="xs" c="dimmed" className="eyebrow">
+                      {t('settings.appearance')}
+                    </Text>
+                    <SegmentedControl
+                      mt={4}
+                      fullWidth
+                      size="xs"
+                      value={dark ? 'dark' : 'light'}
+                      onChange={(value) => setScheme(value === 'light' ? 'light' : 'dark')}
+                      data={[
+                        { label: t('settings.dark'), value: 'dark' },
+                        { label: t('settings.light'), value: 'light' },
+                      ]}
+                    />
+                  </div>
+                  <div>
+                    <Text size="xs" c="dimmed" className="eyebrow">
+                      {t('settings.palette')}
+                    </Text>
+                    <div
+                      className="settings-palettes"
+                      role="group"
+                      aria-label={t('settings.palette')}
+                    >
+                      {PALETTES.map((name) => (
+                        <button
+                          type="button"
+                          key={name}
+                          className={`settings-option${palette === name ? ' active' : ''}`}
+                          aria-pressed={palette === name}
+                          onClick={() => setPalette(name)}
+                        >
+                          {t(`themes.${name}`)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <Text size="xs" c="dimmed" className="eyebrow">
+                      {t('settings.language')}
+                    </Text>
+                    <div className="settings-language">
+                      <LanguageSwitch size="xs" fullWidth />
+                    </div>
+                  </div>
+                </Stack>
+              </Popover.Dropdown>
+            </Popover>
           </Group>
         </Group>
       </AppShell.Header>

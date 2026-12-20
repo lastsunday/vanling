@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import {
   info as deviceInfo,
   manifest as deviceManifest,
@@ -134,6 +134,78 @@ describe('console entry', () => {
     await waitFor(() => expect(document.querySelector('.device-card-main')).toBeTruthy());
     expect(api.hello).toHaveBeenCalled();
     expect(connection.instances).toHaveLength(1);
+    expect(errors).not.toHaveBeenCalled();
+    expect(document.querySelector('.card-task-trigger')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Quick controls' })).toBeNull();
+  });
+
+  it('exposes search, fleet status and grouped settings in the topbar', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await act(async () => {
+      await import('../src/main');
+    });
+    mounted = true;
+
+    await waitFor(() => expect(document.querySelector('.topbar-status')).toBeTruthy());
+    const search = document.querySelector('.topbar-search');
+    expect(search?.textContent).toContain('Search devices, pages or actions…');
+    expect(document.querySelector('.topbar-status')?.textContent).toContain('Online 1/1');
+    expect(screen.queryByText('Language')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    await waitFor(() => expect(screen.getByText('Appearance')).toBeTruthy());
+    expect(screen.getByText('Palette')).toBeTruthy();
+    expect(screen.getByText('Language')).toBeTruthy();
+    const nord = screen.getByText('Nord').closest('button');
+    expect(nord).toBeTruthy();
+    fireEvent.click(nord!);
+    expect(document.documentElement.dataset.deckTheme).toBe('nord');
+    expect(localStorage.getItem('vanling.palette')).toBe('nord');
+
+    fireEvent.click(screen.getByRole('button', { name: /Open device matrix/ }));
+    await waitFor(() => expect(document.querySelector('.matrix-modal')).toBeTruthy());
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('opens the command palette from the topbar search trigger', async () => {
+    await act(async () => {
+      await import('../src/main');
+    });
+    mounted = true;
+
+    await waitFor(() => expect(document.querySelector('.topbar-search')).toBeTruthy());
+    fireEvent.click(document.querySelector('.topbar-search')!);
+    await waitFor(() =>
+      expect(screen.getByPlaceholderText('Search devices, pages or actions…')).toBeTruthy(),
+    );
+  });
+
+  it('shows a focused device header without duplicated hardware facts', async () => {
+    vi.stubEnv('VITE_WEB_SIM', '');
+    localStorage.removeItem('vanling.device-key');
+    const address = 'http://192.168.1.20';
+    localStorage.setItem(
+      'vanling.devices',
+      JSON.stringify([{ address, key: 'ABCD2345', addedAt: 1 }]),
+    );
+    window.history.replaceState(
+      null,
+      '',
+      `/#/device/${encodeURIComponent(address)}/overview`,
+    );
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await act(async () => {
+      await import('../src/main');
+    });
+    mounted = true;
+
+    await waitFor(() => expect(document.querySelector('.device-header')).toBeTruthy());
+    const header = document.querySelector('.device-header')!;
+    expect(header.querySelector('h1')?.textContent).toBe('vanling');
+    expect(header.textContent).toContain(address);
+    expect(header.textContent).toContain('online');
+    expect(header.textContent).not.toContain('esp32c6');
+    expect(header.textContent).not.toContain('AA:BB:CC:DD:EE:FF');
     expect(errors).not.toHaveBeenCalled();
   });
 

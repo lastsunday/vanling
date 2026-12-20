@@ -1,10 +1,7 @@
 import { Badge, Button, Group, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import { activeMediaTasks, type MediaSnapshot, type MediaTask } from '../mediaController';
-import type { DeviceHistory } from '../ring';
 import type { DeviceState } from '../schemas';
-import { Sparkline } from './Sparkline';
-import { FileWaveform } from './Waveform';
 
 function formatClock(ms: number): string {
   const total = Math.max(0, Math.floor(ms / 1_000));
@@ -16,20 +13,16 @@ function formatClock(ms: number): string {
     : `${minutes}:${seconds}`;
 }
 
-/** Progress, filename, real waveform and stop controls for a device's browser-side tasks. */
+/** Compact live task rows with file progress and stop controls. */
 export function DeviceTaskStatus({
   media,
   state,
-  history,
-  detailed = false,
   showEmpty = true,
   onStopTask,
   onStopFile,
 }: {
   media: MediaSnapshot;
   state: DeviceState;
-  history?: DeviceHistory;
-  detailed?: boolean;
   showEmpty?: boolean;
   onStopTask?: (task: MediaTask) => void;
   onStopFile?: () => void;
@@ -39,7 +32,6 @@ export function DeviceTaskStatus({
   const hasFile =
     media.fileName !== null &&
     (media.filePlaying || media.filePosition > 0 || media.fileTotal > 0 || media.file !== null);
-  const levelValues = history?.ring.toArray().map((sample) => sample.level) ?? [];
   const fileStatus = media.filePlaying
     ? t('tasks.filePlaying')
     : media.fileTotal > 0
@@ -55,7 +47,7 @@ export function DeviceTaskStatus({
   }
 
   return (
-    <div className="task-list" data-detailed={detailed ? 'true' : 'false'}>
+    <div className="task-list">
       {hasFile ? (
         <div className="task-item task-file" data-task="file">
           <Group justify="space-between" gap="xs" wrap="nowrap" className="task-row">
@@ -79,7 +71,6 @@ export function DeviceTaskStatus({
               </Button>
             ) : null}
           </Group>
-          <FileWaveform values={media.fileEnvelope} />
           <div
             className="task-progress"
             role="progressbar"
@@ -104,54 +95,37 @@ export function DeviceTaskStatus({
         </div>
       ) : null}
 
-      {tasks.length > 0 ? (
-        <div className="task-items">
-          {tasks.map((task) => {
-            const levelTask = task === 'listen' || task === 'recording';
-            return (
-              <div key={task} className="task-item" data-task={task}>
-                <Group justify="space-between" gap="xs" wrap="nowrap" className="task-row">
-                  <Text size="xs" fw={detailed ? 600 : 400} truncate>
-                    {t(`tasks.names.${task}`)}
-                  </Text>
-                  <Group gap={6} wrap="nowrap">
-                    {task === 'playback' && state.muted ? (
-                      <Badge size="xs" variant="light" color="yellow">
-                        {t('media.mutedBadge')}
-                      </Badge>
-                    ) : null}
-                    {task === 'deviceVideo' ? (
-                      <Text size="xs" c="dimmed" className="mono">
-                        {media.fps} fps
-                      </Text>
-                    ) : null}
-                    {onStopTask ? (
-                      <Button
-                        size="compact-xs"
-                        variant="light"
-                        color="red"
-                        onClick={() => onStopTask(task)}
-                      >
-                        {t('tasks.stop')}
-                      </Button>
-                    ) : null}
-                  </Group>
-                </Group>
-                {levelTask && levelValues.length > 0 ? (
-                  <div className="task-level">
-                    <Sparkline
-                      values={levelValues}
-                      height={18}
-                      label={t('overview.level')}
-                      color="var(--deck-warn)"
-                    />
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
+      {tasks.map((task) => (
+        <div key={task} className="task-item" data-task={task}>
+          <Group justify="space-between" gap="xs" wrap="nowrap" className="task-row">
+            <Text size="xs" fw={600} truncate>
+              {t(`tasks.names.${task}`)}
+            </Text>
+            <Group gap={6} wrap="nowrap">
+              {task === 'playback' && state.muted ? (
+                <Badge size="xs" variant="light" color="yellow">
+                  {t('media.mutedBadge')}
+                </Badge>
+              ) : null}
+              {task === 'deviceVideo' ? (
+                <Text size="xs" c="dimmed" className="mono">
+                  {media.fps} fps
+                </Text>
+              ) : null}
+              {onStopTask ? (
+                <Button
+                  size="compact-xs"
+                  variant="light"
+                  color="red"
+                  onClick={() => onStopTask(task)}
+                >
+                  {t('tasks.stop')}
+                </Button>
+              ) : null}
+            </Group>
+          </Group>
         </div>
-      ) : null}
+      ))}
     </div>
   );
 }

@@ -21,15 +21,13 @@ import {
   useMediaSnapshot,
   type MediaTask,
 } from '../mediaController';
-import { BACKED, ROLE_LAMP, ROLE_SCREEN, type Action, type DeviceInfo } from '../schemas';
+import type { DeviceInfo } from '../schemas';
 import { availableSections, selectionForSection, type SectionId } from '../sections';
 import { useDeviceSnapshot } from '../session';
-import { flashFeedback } from '../feedback';
 import { useCardSectionPrefs, useGridPrefs } from '../layout';
 import { CommandFeedback } from './CommandFeedback';
 import { DeviceCardSections } from './DeviceCardSections';
 import { LocalAccessNotice } from './LocalAccessNotice';
-import { DeviceSummaryActions } from './DeviceSummaryActions';
 import { DeviceTaskIndicator } from './DeviceTaskIndicator';
 import { reportFeedback } from './DeviceControls';
 import { DragIcon, MoreIcon, PlusIcon } from './Icons';
@@ -102,30 +100,7 @@ export function DeviceCard({
   const info = snapshot.device ?? fallbackInfo(entry);
   const online = status === 'open';
   const views = resolved.supported ? resolved.views : [];
-  const canAudio = Boolean(state) && views.includes('audio') && (state!.backed & BACKED.audio) !== 0;
-  const canCamera =
-    Boolean(state) && views.includes('camera') && (state!.backed & BACKED.camera) !== 0;
-  const canRecord = Boolean(state) && (state!.backed & BACKED.recording) !== 0;
-  const canBacklight =
-    Boolean(state) && views.includes('display') && state!.roles.includes(ROLE_SCREEN);
-  const canBrightness =
-    Boolean(state) && views.includes('rgb') && state!.roles.includes(ROLE_LAMP);
   const address = entry.address;
-  const send = (actions: Action[]) => {
-    if (!online) {
-      reportFeedback('offline', address);
-      return;
-    }
-    if (actions.length === 0) {
-      reportFeedback('unsupported', address);
-      return;
-    }
-    let ok = true;
-    for (const action of actions) {
-      ok = session.sendAction(action) && ok;
-    }
-    reportFeedback(ok ? 'sent' : 'failed', address);
-  };
   const sendAction: ActionSender = (action) => {
     if (!online) {
       reportFeedback('offline', address);
@@ -158,24 +133,6 @@ export function DeviceCard({
   const setHidden = (hidden: boolean) => {
     update((current) => ({ ...current, hidden }));
   };
-  const openFirst = (candidates: readonly SectionId[]) => {
-    const next = candidates.find((id) => available.includes(id));
-    if (next) {
-      if (prefs.hidden) {
-        setHidden(false);
-      }
-      setActiveId(next);
-    }
-    return next;
-  };
-  const openAudio = () => openFirst(['media-playback', 'media-mic']);
-  const openCamera = () => {
-    if (online) {
-      controller.setDeviceVideo(true);
-    }
-    openFirst(['media-video']);
-  };
-  const openDisplay = () => openFirst(['display-screen', 'display-lamps']);
   const activateSection = (id: SectionId) => {
     if (!available.includes(id)) {
       return;
@@ -260,22 +217,6 @@ export function DeviceCard({
       return { ...current, pinned: [...next, ...stale] };
     });
   };
-  const toggleRecording = () => {
-    if (!online) {
-      reportFeedback('offline', address);
-      return;
-    }
-    const ok = media.deviceRecording ? controller.stopRecording() : controller.startRecording();
-    if (!ok) {
-      reportFeedback('failed', address);
-      return;
-    }
-    flashFeedback(
-      address,
-      media.deviceRecording ? 'media.recordingStopped' : 'media.recordingStarted',
-      'ok',
-    );
-  };
   const classes = [
     'device-card',
     status === 'open' ? 'online' : '',
@@ -327,33 +268,10 @@ export function DeviceCard({
             <DeviceTaskIndicator
               media={media}
               state={state}
-              history={session.history}
               online={online}
               onStopTask={stopTask}
               onStopFile={stopFile}
               onStopAll={stopAllTasks}
-            />
-            <DeviceSummaryActions
-              state={state}
-              online={online}
-              canAudio={canAudio}
-              canCamera={canCamera}
-              canBacklight={canBacklight}
-              canBrightness={canBrightness}
-              canRecord={canRecord}
-              recording={media.deviceRecording}
-              onSend={send}
-              onOpen={(selection) => {
-                if (selection === 'audio') {
-                  openAudio();
-                } else if (selection === 'camera') {
-                  openCamera();
-                } else {
-                  openDisplay();
-                }
-              }}
-              onCamera={openCamera}
-              onRecord={toggleRecording}
             />
           </div>
         ) : null}
