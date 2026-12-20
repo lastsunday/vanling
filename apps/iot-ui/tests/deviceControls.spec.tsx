@@ -18,6 +18,7 @@ class FakeSession {
     error: null,
     revision: 0,
     updatedAt: 1,
+    localPermission: null,
   };
   getEntry = () => entry;
   getSnapshot = () => this.snapshot;

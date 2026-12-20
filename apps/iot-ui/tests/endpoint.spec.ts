@@ -1,5 +1,16 @@
-import { describe, expect, it } from 'vitest';
-import { hostOrigin, isSameOrigin, normalizeAddress, wsEndpoint } from '../src/endpoint';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  devDeviceAddress,
+  hostOrigin,
+  hostProbeEnabled,
+  isSameOrigin,
+  normalizeAddress,
+  wsEndpoint,
+} from '../src/endpoint';
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 describe('device endpoints', () => {
   it('normalizes scheme-less, uppercase and trailing-slash addresses to an origin', () => {
@@ -20,10 +31,31 @@ describe('device endpoints', () => {
     expect(wsEndpoint('https://vanling.local/', 'video')).toBe('wss://vanling.local/ws/video');
   });
 
+  it('reads the dev-only VITE_DEVICE_ADDRESS as a normalized default address', () => {
+    vi.stubEnv('VITE_DEVICE_ADDRESS', ' 192.168.1.20/ ');
+    expect(devDeviceAddress()).toBe('http://192.168.1.20');
+    vi.stubEnv('VITE_DEVICE_ADDRESS', 'ftp://bad');
+    expect(devDeviceAddress()).toBe('');
+    vi.stubEnv('VITE_DEVICE_ADDRESS', '');
+    expect(devDeviceAddress()).toBe('');
+  });
+
   it('recognises the hosting origin and ignores invalid addresses', () => {
     expect(hostOrigin()).toBe('http://localhost:3000');
     expect(isSameOrigin('localhost:3000')).toBe(true);
     expect(isSameOrigin('http://192.168.1.20')).toBe(false);
     expect(isSameOrigin('not a url')).toBe(false);
+  });
+
+  it('probes the same-origin host in dev only when VITE_WEB_SIM=1', () => {
+    vi.stubEnv('VITE_WEB_SIM', '');
+    expect(hostProbeEnabled()).toBe(false);
+    vi.stubEnv('VITE_WEB_SIM', '0');
+    expect(hostProbeEnabled()).toBe(false);
+    vi.stubEnv('VITE_WEB_SIM', '1');
+    expect(hostProbeEnabled()).toBe(true);
+    vi.stubEnv('DEV', false);
+    vi.stubEnv('VITE_WEB_SIM', '');
+    expect(hostProbeEnabled()).toBe(true);
   });
 });

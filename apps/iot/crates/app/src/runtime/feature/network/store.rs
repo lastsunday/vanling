@@ -5,6 +5,7 @@ use alloc::boxed::Box;
 
 use iot_core::drivers::credentials::{FlashRegion, Store};
 use iot_core::drivers::network::{Credentials, LinkHint, SavedNetworks, ScanHistory, Ssid};
+use iot_core::web::WebConfig;
 use iot_core::web::key::DeviceKey;
 
 use super::link::Origin;
@@ -60,6 +61,27 @@ pub(super) fn remember_key<R: FlashRegion>(saved: Option<&mut Store<R>>, key: De
         },
         None => log::warn!(
             "[WEB] this board keeps no credential store, so the device key dies with the power"
+        ),
+    }
+}
+
+/// Keeps the station listeners the setup page chose for the next mount.
+pub(super) fn remember_web<R: FlashRegion>(saved: Option<&mut Store<R>>, web: WebConfig) {
+    match saved {
+        Some(store) => match store.set_web(web) {
+            Ok(true) => log::info!(
+                "[WEB] the station listeners are kept: http {}, https {}, redirect {}",
+                web.http,
+                web.https,
+                web.redirect
+            ),
+            Ok(false) => {}
+            Err(error) => log::warn!(
+                "[WEB] the part would not keep the web settings ({error:?}); this boot only"
+            ),
+        },
+        None => log::warn!(
+            "[WEB] this board keeps no credential store, so the web settings die with the power"
         ),
     }
 }

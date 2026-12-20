@@ -915,6 +915,7 @@ async fn write_http(stream: &mut Stream<'_, '_>, response: Response<'_>) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iot_core::web::WebConfig;
 
     #[test]
     fn the_speaker_query_carries_samples_dropped_and_flushes() {
@@ -940,6 +941,8 @@ mod tests {
             heap_free: 12_345,
             heap_total: 512 * 1024,
             cert: None,
+            web: WebConfig::DEFAULT,
+            tls: cfg!(feature = "tls"),
         }
     }
 

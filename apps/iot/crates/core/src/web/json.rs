@@ -87,7 +87,7 @@ pub struct Object {
     len: usize,
 }
 
-const MAX_KEYS: usize = 8;
+const MAX_KEYS: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
@@ -292,6 +292,23 @@ mod tests {
         assert_eq!(object.str("password"), Some("a\"b"));
         assert_eq!(object.int("instance"), Some(1));
         assert_eq!(object.bool("muted"), None);
+    }
+
+    #[test]
+    fn a_lamp_action_with_its_websocket_envelope_keeps_every_field() {
+        let object = Object::parse(
+            br#"{"t":"op","id":2,"op":"lamp","instance":0,"mode":"solid","brightness":77,"hue":0,"period":3000,"effect":3}"#,
+        )
+        .expect("the page's lamp op fits the parser");
+        assert_eq!(object.str("t"), Some("op"));
+        assert_eq!(object.int("id"), Some(2));
+        assert_eq!(object.str("op"), Some("lamp"));
+        assert_eq!(object.int("instance"), Some(0));
+        assert_eq!(object.str("mode"), Some("solid"));
+        assert_eq!(object.int("brightness"), Some(77));
+        assert_eq!(object.int("hue"), Some(0));
+        assert_eq!(object.int("period"), Some(3_000));
+        assert_eq!(object.int("effect"), Some(3));
     }
 
     #[test]

@@ -194,8 +194,12 @@ IOT_BOOT_PAGE=network bash ../../scripts/iot-xtensa.sh build --release \
 
 固件里带一份静态 SPA（源码在 `apps/iot-ui/`，`dist/` 在构建时编进镜像）。访问分两种：
 
-- **局域网**：设备连上网络后，服务随关联存活。串口日志 `[WIFI] Connected, address a.b.c.d` 给出地址（面板的 Network 页也显示），浏览器打开 `http://a.b.c.d/`。除 `GET /api/v1/hello` 外，所有 `/api/v1/*` 都要 `X-Device-Key`；SPA 会提示输入 key。控制台是多设备的：设备清单（地址 + key）存浏览器本地，可手动加入任意设备；远程设备的状态、动作、媒体与 `describe`/`manifest` 全走 `/ws`（按视图 `sub` 字段名列表，首帧全量、之后 `diff`），本地 Setup/KeyGate/Scan/Cert 仍用同源 REST。设备在 `describe` 里给出身份与由 `roles`/`backed` 和板卡 feature 生成的 manifest，页面按 manifest 导航，未知模块或版本不匹配降级为通用面板。
+- **局域网**：设备连上网络后，服务随关联存活。串口日志 `[WIFI] Connected, address a.b.c.d` 给出地址（面板的 Network 页也显示），浏览器打开 `http://a.b.c.d/` 或 `https://a.b.c.d/`（按下方访问配置）。除 `GET /api/v1/hello` 外，所有 `/api/v1/*` 都要 `X-Device-Key`；SPA 会提示输入 key。控制台是多设备的：设备清单（地址 + key）存浏览器本地，可手动加入任意设备；远程设备的状态、动作、媒体与 `describe`/`manifest` 全走 `/ws`（按视图 `sub` 字段名列表，首帧全量、之后 `diff`），本地 Setup/KeyGate/Scan/Cert 仍用同源 REST。设备在 `describe` 里给出身份与由 `roles`/`backed` 和板卡 feature 生成的 manifest，页面按 manifest 导航，未知模块或版本不匹配降级为通用面板。
 - **配网热点**：S3 的产品档默认在面板里配网（`SetupHost::Panel`），要在 Network 页切到 AP 才会开热点；C6 默认就是 AP。热点地址是 `http://192.168.4.1/`，页面直接进配网向导，`POST /api/v1/session` 会免 key 给出当前那把，配网页再把它存进设备。
+
+接入局域网后的访问方式在配网页设置（`GET/POST /api/v1/web`，仅 setup 且要带 key）：`http`（80 端口）、`https`（443 端口）与 `redirect`（80 自动跳转到 HTTPS），默认三者全开，HTTP 与 HTTPS 不能同时关，`redirect` 需两者都开。开启跳转时 80 只做轻量跳转器（其余 301 到 `https://<host><path>`），但仍放行明文 `GET /ca.der`；HTTP 与 HTTPS 同时开且不跳转时两端都提供完整页面；仅 HTTP 只有 80；仅 HTTPS 只有 443、不监听 80。无 TLS 构建强制 HTTP-only；配网热点本身始终是纯 HTTP。配置写进 `creds` 单版本 1 的记录，下次连接生效。
+
+浏览器信任设备 CA 前可先从 `http://<ip>/ca.der`（或跳转模式下的 80 端口）取得 CA DER，也可打开 `https://<ip>/ca.der`；80 关闭时只能从 HTTPS 或预装取得。
 
 key 在配网页首次打开时就写进设备的 `creds`（也可以改成自己输的 8 位，A–Z / 2–7），重启沿用；没配过网时才每次启动随机、只存 RAM。串口开机日志始终有一行：
 
@@ -209,9 +213,9 @@ key 在配网页首次打开时就写进设备的 `creds`（也可以改成自�
 
 不开板也能走同一套路由：`moon run iot:web-sim` 在 `127.0.0.1:8099` 起宿主服务，key 默认 `DEMO1234`（`IOT_WEB_KEY` 可改），`IOT_WEB_SETUP=1` 模拟配网热点，扫描列表是合成的。它复用固件的 `web::route` 与 `DeviceManager`，所以页面、鉴权与动作都能先在浏览器里验。
 
-改页面时另开 `moon run iot-ui:dev`（Vite，`localhost:4201`，`/api` 代理到 `web-sim`）。`apps/iot-ui/dist` 是构建产物，由根 `.gitignore` 排除；固件构建前 `iot-ui:build` 会自动生成它。
+改页面时另开 `moon run iot-ui:dev`（Vite，固定 `host: 'localhost'`、端口 4201，`/api` 代理只指向 `web-sim`）；不开放通配 CORS，也不用 proxy 绕 CORS。dev 下默认不探测同源 `/api/v1/hello`（没起 `web-sim` 时 `http://localhost:4201/api/v1/hello` 返回 502，它也不是真机接口），也不把 `localhost:4201` 当成设备；要联调模拟器或配网页，先 `moon run iot:web-sim`，再用 `VITE_WEB_SIM=1 moon run iot-ui:dev` 启动，此时启动探测与本地 Setup/KeyGate/Scan/Cert 才走 `/api` 代理。要调试真实设备，可在 dev 下设 `VITE_DEVICE_ADDRESS=<设备 IP 或域名>` 预填添加弹窗的默认地址（仅 `import.meta.env.DEV` 读取并归一化，key 仍由 UI 输入），打开 `http://localhost:4201` 后逐台手动添加多台真机，各自保存地址与 key 并建立独立的 `ws://<ip>/ws` 或 `wss://<ip>/ws` 会话（HTTPS 设备需先信任设备 CA，见上）；远程状态、动作、媒体与 `describe`/`manifest` 都走 `/ws`，同源 REST 只用于设备自带页面与本地 Setup。`http://localhost` 是 loopback 源，不触发 Local Network Access；从非 localhost 页面访问私网/回环设备时，控制台按地址空间查询 `local-network` / `loopback-network` 权限，`prompt` 需用户点击授权、`denied` 给出修复提示，并在卡片/工作台/添加弹窗提示。`VITE_DEVICE_ADDRESS` 不保存 key、不写进配置或环境变量的提交版本。`apps/iot-ui/dist` 是构建产物，由根 `.gitignore` 排除；固件构建前 `iot-ui:build` 会自动生成它。
 
-页面自己的测试：`moon run iot-ui:test`（vitest + jsdom，两条入口的启动、多设备/WS 会话/manifest/图表数据与姿态/环形缓冲）与 `moon run iot-ui-e2e:e2e`（Playwright，首次下载 Chromium，在 `vite preview` 上跑同一组启动）。
+页面自己的测试：`moon run iot-ui:test`（vitest + jsdom，两条入口的启动、多设备/WS 会话/manifest/图表数据与姿态/环形缓冲，以及 Web 配置、dev 地址与 LNA 门控）与 `moon run iot-ui-e2e:e2e`（Playwright，首次下载 Chromium，在 `vite preview` 上跑同一组启动）。
 
 无屏且没有保存过网络的板子（例如 C6）不会自己开配网热点，链路直接停在离线等待，所以页面打不开；给它编译期凭据（`IOT_WIFI_SSID` / `IOT_WIFI_PSK`），或先在带屏设备上配好网络。
 

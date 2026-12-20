@@ -18,7 +18,9 @@ use iot_core::drivers::network::{
 use super::limits;
 use super::scan::round;
 use super::setup::{Choice, Join, SetupMode, await_network, pick, resolve_join};
-use super::store::{any, first_saved, forget, remark_and_publish, remember_key, save};
+use super::store::{
+    any, first_saved, forget, remark_and_publish, remember_key, remember_web, save,
+};
 use super::tls;
 use super::{LinkWatch, discard_setup, park, web};
 use crate::runtime::workers::NetworkInbox;
@@ -382,7 +384,7 @@ where
             watch.hardware(),
             watch,
             None,
-            false,
+            web::Site::Station(tls::effective_web(watch.web())),
         );
         let mut page = Box::pin(tls::station_page(page, *stack, watch));
         loop {
@@ -432,6 +434,11 @@ where
                 }
                 Either3::Second(NetworkCommand::SetKey(key)) => {
                     remember_key(saved.as_deref_mut(), key);
+                    continue;
+                }
+                Either3::Second(NetworkCommand::SetWeb(web)) => {
+                    remember_web(saved.as_deref_mut(), web);
+                    watch.note_web(web);
                     continue;
                 }
                 Either3::Second(NetworkCommand::SetCertNames(names)) => {

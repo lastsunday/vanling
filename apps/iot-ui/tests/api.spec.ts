@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fetchCert, fetchScan, fetchState, hello, openSession, Unauthorized, Unavailable } from '../src/api';
+import {
+  fetchCert,
+  fetchScan,
+  fetchState,
+  fetchWeb,
+  hello,
+  openSession,
+  saveWeb,
+  Unauthorized,
+  Unavailable,
+} from '../src/api';
 
 const respond = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
   new Response(JSON.stringify(body), {
@@ -56,6 +66,30 @@ describe('the local device api', () => {
     expect(cert.fingerprint).toBe('AA');
     const init = fetchMock.mock.calls[0]?.[1];
     expect(new Headers(init?.headers).get('X-Device-Key')).toBe('WXYZ2345');
+  });
+
+  it('reads and saves the station web configuration with the stored key', async () => {
+    localStorage.setItem('vanling.device-key', 'ABCD2345');
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      respond({ http: true, https: false, redirect: false, tls: false }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const web = await fetchWeb();
+    expect(web).toEqual({ http: true, https: false, redirect: false, tls: false });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/web');
+    expect(new Headers(fetchMock.mock.calls[0]?.[1]?.headers).get('X-Device-Key')).toBe(
+      'ABCD2345',
+    );
+
+    await saveWeb({ http: true, https: true, redirect: true });
+    const init = fetchMock.mock.calls[1]?.[1];
+    expect(init?.method).toBe('POST');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      http: true,
+      https: true,
+      redirect: true,
+    });
   });
 
   it('opens a local setup session without authentication', async () => {

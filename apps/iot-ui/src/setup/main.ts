@@ -31,6 +31,16 @@ interface Words {
   keySave: string;
   keySaved: string;
   keyInvalid: string;
+  webTitle: string;
+  webHint: string;
+  webHttp: string;
+  webHttps: string;
+  webRedirect: string;
+  webRedirectHint: string;
+  webSave: string;
+  webSaved: string;
+  webTlsMissing: string;
+  webNeedOne: string;
 }
 
 const WORDS: Record<Lang, Words> = {
@@ -56,6 +66,16 @@ const WORDS: Record<Lang, Words> = {
     keySave: '保存密钥',
     keySaved: '密钥已保存到设备',
     keyInvalid: '密钥要 8 位，只用 A–Z 和 2–7。',
+    webTitle: '接入局域网后的访问方式',
+    webHint: '配网热点本身始终是 HTTP；下面决定设备接入 Wi-Fi 后监听的端口。',
+    webHttp: '启用 HTTP（80 端口）',
+    webHttps: '启用 HTTPS（443 端口）',
+    webRedirect: 'HTTP 自动跳转到 HTTPS',
+    webRedirectHint: '开启后 80 端口只做跳转，不提供完整页面；需同时开启 HTTP 与 HTTPS。',
+    webSave: '保存访问设置',
+    webSaved: '访问设置已保存，接入局域网后生效。',
+    webTlsMissing: '此固件不带 TLS，只能使用 HTTP。',
+    webNeedOne: 'HTTP 与 HTTPS 至少保留一个。',
   },
   en: {
     setup: 'setup mode',
@@ -79,6 +99,16 @@ const WORDS: Record<Lang, Words> = {
     keySave: 'Save key',
     keySaved: 'Key saved on the device',
     keyInvalid: 'A key is eight characters from A–Z and 2–7.',
+    webTitle: 'Web access after joining Wi-Fi',
+    webHint: 'The setup access point always stays on HTTP; these settings choose the listeners on your network.',
+    webHttp: 'Enable HTTP (port 80)',
+    webHttps: 'Enable HTTPS (port 443)',
+    webRedirect: 'Redirect HTTP to HTTPS',
+    webRedirectHint: 'Port 80 only redirects and serves no full page; requires both HTTP and HTTPS.',
+    webSave: 'Save web access',
+    webSaved: 'Web access saved; it applies after the device joins Wi-Fi.',
+    webTlsMissing: 'This firmware has no TLS; only HTTP is available.',
+    webNeedOne: 'Keep HTTP or HTTPS on.',
   },
 };
 
@@ -102,6 +132,13 @@ interface Notice {
   text: string;
 }
 
+interface WebConfig {
+  http: boolean;
+  https: boolean;
+  redirect: boolean;
+  tls: boolean;
+}
+
 interface View {
   lang: Lang;
   name: string;
@@ -114,6 +151,9 @@ interface View {
   joined: string | null;
   key: string;
   keyNotice: Notice | null;
+  web: WebConfig | null;
+  webBusy: boolean;
+  webNotice: Notice | null;
 }
 
 class Unavailable extends Error {}
@@ -197,6 +237,18 @@ async function putKey(key: string): Promise<void> {
   });
 }
 
+async function fetchWeb(): Promise<WebConfig> {
+  return (await (await call('/api/v1/web')).json()) as WebConfig;
+}
+
+async function putWeb(web: WebConfig): Promise<void> {
+  await call('/api/v1/web', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ http: web.http, https: web.https, redirect: web.redirect }),
+  });
+}
+
 function storedLanguage(): Lang {
   const stored = localStorage.getItem(LANG_STORAGE);
   if (stored === 'en' || stored === 'zh') {
@@ -254,6 +306,9 @@ function render(view: View) {
     body.push(element('p', view.notice.text, `notice ${view.notice.kind}`));
   }
   body.push(keyField(view));
+  if (view.web) {
+    body.push(webPanel(view));
+  }
   if (view.rows === null && view.busy) {
     body.push(element('p', word(view, 'scanning'), 'intro'));
   }
@@ -325,10 +380,80 @@ async function saveKey(view: View) {
     setDeviceKey(key);
     view.key = key;
     view.keyNotice = { kind: 'info', text: word(view, 'keySaved') };
+    try {
+      view.web = await fetchWeb();
+    } catch (reason) {
+      view.webNotice = { kind: 'error', text: fill(word(view, 'failed'), 'message', describe(reason)) };
+    }
   } catch (reason) {
     view.keyNotice = { kind: 'error', text: fill(word(view, 'failed'), 'message', describe(reason)) };
   }
   view.busy = false;
+  render(view);
+}
+
+
+function webPanel(view: View): HTMLElement {
+  const web = view.web!;
+  const section = element('section', undefined, 'ask web');
+  section.append(element('p', word(view, 'webTitle'), 'sub'));
+  section.append(element('p', word(view, 'webHint'), 'intro'));
+  if (!web.tls) {
+    section.append(element('p', word(view, 'webTlsMissing'), 'notice error'));
+  }
+  const check = (key: 'http' | 'https' | 'redirect', label: keyof Words, disabled: boolean) => {
+    const row = element('label', undefined, 'check');
+    const box = element('input');
+    box.type = 'checkbox';
+    box.checked = web[key];
+    box.disabled = disabled || view.webBusy;
+    box.addEventListener('change', () => {
+      web[key] = box.checked;
+      if (!web.http || !web.https) {
+        web.redirect = false;
+      }
+      view.webNotice = null;
+      render(view);
+    });
+    row.append(box, element('span', word(view, label)));
+    return row;
+  };
+  section.append(check('http', 'webHttp', !web.tls));
+  section.append(check('https', 'webHttps', !web.tls));
+  section.append(check('redirect', 'webRedirect', !web.tls || !web.http || !web.https));
+  section.append(element('p', word(view, 'webRedirectHint'), 'intro'));
+  if (view.webNotice) {
+    section.append(element('p', view.webNotice.text, `notice ${view.webNotice.kind}`));
+  }
+  const save = element('button', word(view, 'webSave'), 'action');
+  save.type = 'button';
+  save.disabled = !web.tls || view.webBusy || (!web.http && !web.https);
+  save.addEventListener('click', () => void saveWebSettings(view));
+  section.append(save);
+  return section;
+}
+
+async function saveWebSettings(view: View) {
+  const web = view.web;
+  if (!web) {
+    return;
+  }
+  if (!web.http && !web.https) {
+    view.webNotice = { kind: 'error', text: word(view, 'webNeedOne') };
+    render(view);
+    return;
+  }
+  view.webBusy = true;
+  view.webNotice = null;
+  render(view);
+  try {
+    await putWeb(web);
+    view.webBusy = false;
+    view.webNotice = { kind: 'info', text: word(view, 'webSaved') };
+  } catch (reason) {
+    view.webBusy = false;
+    view.webNotice = { kind: 'error', text: fill(word(view, 'failed'), 'message', describe(reason)) };
+  }
   render(view);
 }
 
@@ -468,6 +593,9 @@ async function main() {
     joined: null,
     key: '',
     keyNotice: null,
+    web: null,
+    webBusy: false,
+    webNotice: null,
   };
   render(view);
   try {
@@ -490,6 +618,11 @@ async function main() {
     view.key = key;
     await putKey(key);
     view.keyNotice = { kind: 'info', text: word(view, 'keySaved') };
+    try {
+      view.web = await fetchWeb();
+    } catch (reason) {
+      view.webNotice = { kind: 'error', text: fill(word(view, 'failed'), 'message', describe(reason)) };
+    }
   } catch (reason) {
     view.notice = { kind: 'error', text: fill(word(view, 'failed'), 'message', describe(reason)) };
     view.busy = false;

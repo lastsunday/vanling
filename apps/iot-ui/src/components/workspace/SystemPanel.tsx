@@ -29,6 +29,14 @@ const endpoints = [
 
 const PHASES_MAP = ['off', 'scanning', 'connecting', 'connected', 'failed'] as const;
 
+function caAnchorHref(address: string): string {
+  try {
+    return `http://${new URL(address).host}/ca.der`;
+  } catch {
+    return `${address}/ca.der`;
+  }
+}
+
 export interface SystemSectionProps {
   entry: DeviceEntry;
   info: DeviceInfo;
@@ -202,7 +210,7 @@ export function CertSection({
 
   // The page's verbs reach the link over the state stream; the record is written there.
   const refreshSoon = () => window.setTimeout(() => void load(), 1_200);
-  const anchorHref = sameOrigin ? '/ca.der' : `${entry.address}/ca.der`;
+  const anchorHref = sameOrigin ? '/ca.der' : caAnchorHref(entry.address);
 
   return (
     <>

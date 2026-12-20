@@ -1,6 +1,7 @@
 use super::*;
 use crate::assets::WEB;
 use iot_core::provision::PIECE_BYTES;
+use iot_core::web::WebConfig;
 
 const KEY: DeviceKey = DeviceKey::literal(b"ABCD1234");
 
@@ -17,6 +18,8 @@ fn context<'a>(setup: bool, state: Option<&'a WebState>) -> RequestFacts<'a> {
         heap_free: 12_345,
         heap_total: 512 * 1024,
         cert: None,
+        web: WebConfig::DEFAULT,
+        tls: true,
     }
 }
 
@@ -111,6 +114,131 @@ fn a_typed_key_is_taken_only_on_the_setup_host_and_only_from_the_key_holder() {
         status_of(route(&request, &mut scratch, &setup)),
         Status::Unauthorized
     );
+}
+
+#[test]
+fn the_web_switches_need_the_setup_host_and_the_key() {
+    let mut scratch = [0u8; 1_024];
+    let setup = context(true, None);
+    let lan = context(false, None);
+
+    assert_eq!(
+        status_of(get("/api/v1/web", &mut scratch, &setup)),
+        Status::Unauthorized
+    );
+    let raw: &'static [u8] = b"GET /api/v1/web HTTP/1.1\r\nX-Device-Key: ABCD1234\r\n\r\n";
+    let request = Request::parse(raw).expect("a request");
+    assert_eq!(
+        status_of(route(&request, &mut scratch, &lan)),
+        Status::Forbidden
+    );
+    match route(&request, &mut scratch, &setup) {
+        Action::Reply(reply) => {
+            assert_eq!(reply.response.status, Status::Ok);
+            assert_eq!(
+                core::str::from_utf8(reply.response.body()).expect("ascii"),
+                r#"{"http":true,"https":true,"redirect":true,"tls":true}"#
+            );
+        }
+        _ => panic!("the web settings are an answer"),
+    }
+
+    let post = |body: &str| -> &'static [u8] {
+        alloc::boxed::Box::leak(
+            alloc::format!(
+                "POST /api/v1/web HTTP/1.1\r\nX-Device-Key: ABCD1234\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .into_bytes()
+            .into_boxed_slice(),
+        )
+    };
+    let request =
+        Request::parse(post(r#"{"http":true,"https":false,"redirect":true}"#)).expect("a request");
+    match route(&request, &mut scratch, &setup) {
+        Action::Reply(reply) => {
+            assert_eq!(reply.response.status, Status::Ok);
+            assert_eq!(
+                reply.network,
+                Some(NetworkCommand::SetWeb(
+                    WebConfig::resolve(true, false, true).expect("http only")
+                ))
+            );
+        }
+        _ => panic!("the web settings are an answer"),
+    }
+    assert_eq!(
+        status_of(route(&request, &mut scratch, &lan)),
+        Status::Forbidden
+    );
+
+    for body in [
+        r#"{"http":false,"https":false,"redirect":false}"#,
+        r#"{"http":false,"https":false,"redirect":0}"#,
+        r#"{"http":true,"https":true}"#,
+    ] {
+        let request = Request::parse(post(body)).expect("a request");
+        assert_eq!(
+            status_of(route(&request, &mut scratch, &setup)),
+            Status::BadRequest,
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn a_no_tls_build_reports_and_accepts_http_only() {
+    let mut scratch = [0u8; 1_024];
+    let setup = RequestFacts {
+        tls: false,
+        web: WebConfig::DEFAULT,
+        ..context(true, None)
+    };
+    let raw: &'static [u8] = b"GET /api/v1/web HTTP/1.1\r\nX-Device-Key: ABCD1234\r\n\r\n";
+    let request = Request::parse(raw).expect("a request");
+    match route(&request, &mut scratch, &setup) {
+        Action::Reply(reply) => {
+            assert_eq!(reply.response.status, Status::Ok);
+            assert_eq!(
+                core::str::from_utf8(reply.response.body()).expect("ascii"),
+                r#"{"http":true,"https":false,"redirect":false,"tls":false}"#
+            );
+        }
+        _ => panic!("the web settings are an answer"),
+    }
+    for (body, status) in [
+        (
+            r#"{"http":true,"https":false,"redirect":false}"#,
+            Status::Ok,
+        ),
+        (
+            r#"{"http":true,"https":true,"redirect":false}"#,
+            Status::BadRequest,
+        ),
+        (
+            r#"{"http":true,"https":true,"redirect":true}"#,
+            Status::BadRequest,
+        ),
+        (
+            r#"{"http":false,"https":true,"redirect":false}"#,
+            Status::BadRequest,
+        ),
+    ] {
+        let post: &'static [u8] = alloc::boxed::Box::leak(
+            alloc::format!(
+                "POST /api/v1/web HTTP/1.1\r\nX-Device-Key: ABCD1234\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .into_bytes()
+            .into_boxed_slice(),
+        );
+        let request = Request::parse(post).expect("a request");
+        assert_eq!(
+            status_of(route(&request, &mut scratch, &setup)),
+            status,
+            "{body}"
+        );
+    }
 }
 
 #[test]
@@ -244,6 +372,28 @@ fn a_lamp_setting_is_absolute_and_keeps_its_effect() {
                 brightness: 180,
                 hue: 128,
                 period_ms: 2_400,
+                effect: Effect::Aurora,
+            }),
+        })
+    );
+}
+
+#[test]
+fn a_lamp_action_with_the_websocket_envelope_reaches_dispatch() {
+    let ctx = context(false, None);
+    let object = Object::parse(
+        br#"{"t":"op","id":2,"op":"lamp","instance":0,"mode":"solid","brightness":77,"hue":0,"period":3000,"effect":3}"#,
+    )
+    .expect("an object");
+    assert_eq!(
+        dispatch("lamp", &object, &ctx).expect("a lamp verb").intent,
+        Some(BusinessIntent::Light {
+            instance: 0,
+            action: LightAction::Configure(LightConfig {
+                mode: LightMode::Solid,
+                brightness: 77,
+                hue: 0,
+                period_ms: 3_000,
                 effect: Effect::Aurora,
             }),
         })

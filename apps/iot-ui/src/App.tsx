@@ -19,7 +19,7 @@ import { MoonIcon, SunIcon } from './components/Icons';
 import { MobileNav, SidebarNav } from './components/SidebarNav';
 import { ToastHost } from './components/ToastHost';
 import { deviceStore, getLegacyKey, normalizeKey, useDevices, validKey, type DeviceEntry } from './devices';
-import { hostOrigin } from './endpoint';
+import { devDeviceAddress, hostOrigin, hostProbeEnabled } from './endpoint';
 import { syncSessions } from './hub';
 import { DevicePage } from './pages/DevicePage';
 import { KeyGate } from './pages/KeyGate';
@@ -90,7 +90,7 @@ function storedPalette(): Palette {
 export function App() {
   const { t } = useTranslation();
   const [local, setLocal] = useState<Hello | null>(null);
-  const [localChecked, setLocalChecked] = useState(false);
+  const [localChecked, setLocalChecked] = useState(() => !hostProbeEnabled());
   const entries = useDevices();
   const [dismissedGate, setDismissedGate] = useState(false);
   const [route, navigate] = useHashRoute();
@@ -125,6 +125,9 @@ export function App() {
   }, [palette]);
 
   useEffect(() => {
+    if (!hostProbeEnabled()) {
+      return;
+    }
     let cancelled = false;
     const timeout = window.setTimeout(() => {
       if (!cancelled) {
@@ -378,7 +381,7 @@ export function App() {
       <AddDeviceModal
         opened={addOpen || editEntry !== null}
         initial={editEntry}
-        defaultAddress={localAddress ?? ''}
+        defaultAddress={devDeviceAddress() || localAddress || ''}
         onClose={() => {
           setAddOpen(false);
           setEditEntry(null);

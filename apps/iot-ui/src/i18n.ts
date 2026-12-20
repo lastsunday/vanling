@@ -558,7 +558,8 @@ const zh = {
     cert: '设备证书',
     certHint:
       '设备首次启动时自己签发 CA；浏览器装上这个锚，https 下的麦克风与摄像头才可用。',
-    certRemote: '远程设备的证书需要直接访问设备地址。',
+    certRemote:
+      '远程设备请直接从设备获取证书：打开 http://<设备地址>/ca.der 安装 CA；若设备关闭了 HTTP，请预装 CA 或改用 HTTPS。',
     fingerprint: 'CA 指纹（SHA-256）',
     anchor: '下载证书锚（http）',
     certNames: '额外域名',
@@ -568,6 +569,15 @@ const zh = {
     regenerate: '重新生成 CA',
     regenerateHint:
       '已安装的旧锚立即失效，所有浏览器都要重新下载并信任新的证书。',
+  },
+  permission: {
+    title: '本地网络访问',
+    prompt: '浏览器要求你明确允许后，本站才能连接局域网里的设备。',
+    allow: '授权并连接',
+    requesting: '等待浏览器允许本地网络访问…',
+    denied:
+      '浏览器已拒绝本站访问本地网络。请在浏览器站点设置里允许“本地网络访问”，再回到这里重试。',
+    addHint: '从当前页面连接该地址时，浏览器会询问是否允许访问本地网络。',
   },
   setup: {
     title: '给设备配网',
@@ -585,6 +595,16 @@ const zh = {
     failed: '提交失败：{{message}}',
     rejected: '设备仍在配网热点上，没有加入 {{ssid}}；请检查口令后重试。',
     retry: '重试',
+    webTitle: '接入局域网后的访问方式',
+    webHint: '配网热点本身始终是 HTTP；下面决定设备接入 Wi-Fi 后监听的端口。',
+    http: '启用 HTTP（80 端口）',
+    https: '启用 HTTPS（443 端口）',
+    redirect: 'HTTP 自动跳转到 HTTPS',
+    redirectHint: '开启后 80 端口只做跳转，不提供完整页面；需同时开启 HTTP 与 HTTPS。',
+    webSave: '保存访问设置',
+    webSaved: '访问设置已保存，接入局域网后生效。',
+    webTlsMissing: '此固件不带 TLS，只能使用 HTTP。',
+    webNeedOne: 'HTTP 与 HTTPS 至少保留一个。',
   },
 };
 
@@ -1154,7 +1174,7 @@ const en = {
     certHint:
       'The device signs its own CA on first boot; install this anchor so HTTPS can reach the microphone and camera.',
     certRemote:
-      'A remote device certificate must be fetched from the device address directly.',
+      'Fetch it from the device directly: open http://<host>/ca.der to install its CA; if HTTP is off, preinstall the CA or use HTTPS.',
     fingerprint: 'CA fingerprint (SHA-256)',
     anchor: 'Download the anchor (http)',
     certNames: 'Extra names',
@@ -1164,6 +1184,17 @@ const en = {
     regenerate: 'Regenerate CA',
     regenerateHint:
       'The installed anchor stops matching immediately; every browser must download and trust the new one.',
+  },
+  permission: {
+    title: 'Local network access',
+    prompt:
+      'The browser needs your explicit permission before this site can reach a device on your local network.',
+    allow: 'Allow and connect',
+    requesting: 'Waiting for local network permission…',
+    denied:
+      'The browser blocked this site from local network access. Allow “Local network” in the browser site settings, then return here to retry.',
+    addHint:
+      'Connecting to this address from this site will ask the browser for local network access.',
   },
   setup: {
     title: 'Provision this device',
@@ -1183,6 +1214,18 @@ const en = {
     rejected:
       'The device is still on its setup access point and did not join {{ssid}}; check the passphrase and try again.',
     retry: 'Retry',
+    webTitle: 'Web access after joining Wi-Fi',
+    webHint:
+      'The setup access point always stays on HTTP; these settings choose the listeners on your network.',
+    http: 'Enable HTTP (port 80)',
+    https: 'Enable HTTPS (port 443)',
+    redirect: 'Redirect HTTP to HTTPS',
+    redirectHint:
+      'Port 80 only redirects and serves no full page; requires both HTTP and HTTPS.',
+    webSave: 'Save web access',
+    webSaved: 'Web access saved; it applies after the device joins Wi-Fi.',
+    webTlsMissing: 'This firmware has no TLS; only HTTP is available.',
+    webNeedOne: 'Keep HTTP or HTTPS on.',
   },
 };
 

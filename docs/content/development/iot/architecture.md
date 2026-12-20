@@ -109,10 +109,10 @@ weight = 10
 | `runtime/workers/{mod,inbox,input,playback,network,http,http_lane}.rs` | 协调者 ↔ 工作者的全部句柄与协议；`http_lane` 是 `wifi`/测试才编译的请求循环；`mod.rs` 只有再导出，句柄唯一的家是 `runtime/mod.rs` 的 `Runtime`；网络命令词汇表在 `shared/model/network.rs` |
 | `runtime/feature/{mod,input}.rs` | 功能工作者；`mod.rs` 是唯一的 `wifi` 门控点。输入工作者：轮询、demand 调度；板层只装 `PassThrough` 上报接触，`shared/ui/interaction/recognize/mod.rs` 的 `TouchGestures` 被工作者装箱一次，把接触折成 Tap/Drag/Swipe |
 | `runtime/feature/playback/{mod,sounds/}` | 播放工作者与声音目录；状态→命令在 `coordinator/systems/playback.rs` |
-| `runtime/feature/network/{mod,link,setup,provision,scan,store,watch,http,web}.rs` | `#[cfg(feature = "wifi")]`：网络工作者，协议栈、链路、面板侧 setup、AP 服务、扫描、凭据；`web.rs` 是 AP 与 STA 共用的页面服务（`serve<const N>`），`http.rs` 是外发请求的客户端；`limits.rs` 集中按芯片区分的 socket 与缓冲大小；TLS 只在 `tls.rs`/`tls_off.rs` 的 `mod` 声明处二选一，消费者无 `tls` 门控 |
-| `web/` | 设备网页的路由：SPA 静态文件与回退、`/api/v1/*`；动作只翻译成 `BusinessIntent`/`NetworkCommand`，不直接写状态；`/ws` 认证后支持 `describe`（设备身份 + 编译期 manifest）/`manifest`（只回 manifest），模块由 `roles`/`backed` 与板卡 feature 生成，消息上限 `MANIFEST_MSG_BYTES = 1536`，装不下回 `err` |
+| `runtime/feature/network/{mod,link,setup,provision,scan,store,watch,http,web}.rs` | `#[cfg(feature = "wifi")]`：网络工作者，协议栈、链路、面板侧 setup、AP 服务、扫描、凭据；`web.rs` 是 AP 与 STA 共用的页面服务（`serve<const N>`），`http.rs` 是外发请求的客户端；`limits.rs` 集中按芯片区分的 socket 与缓冲大小；TLS 只在 `tls.rs`/`tls_off.rs` 的 `mod` 声明处二选一（无 TLS 构建 `effective_web` 强制 `HTTP_ONLY`），消费者无 `tls` 门控 |
+| `web/` | 设备网页的路由：SPA 静态文件与回退、`/api/v1/*`（含仅 setup 的 `GET/POST /api/v1/web` 读写 STA 访问配置）；动作只翻译成 `BusinessIntent`/`NetworkCommand`，不直接写状态；`/ws` 认证后支持 `describe`（设备身份 + 编译期 manifest）/`manifest`（只回 manifest），模块由 `roles`/`backed` 与板卡 feature 生成，消息上限 `MANIFEST_MSG_BYTES = 1536`，装不下回 `err` |
 | `assets/` | 设置侧自己的字节：`vanling-` 热点前缀；SPA 在 `apps/iot-ui/dist`，由 `build.rs` 编进固件（协议在 `core`） |
-| `../iot-ui/` | 多设备控制台 SPA（React + Mantine，独立 moon 项目）：内置中英文，hash 路由 `#/device/<address>/<selection>`；设备清单（地址 + key）存浏览器本地，任意设备都可手动加入；远程设备的状态、动作、媒体、`describe`/`manifest` 全部走 `/ws`（按视图 `sub` 字段名列表、首帧全量、之后 `diff.d` 浅合并），本地 Setup/KeyGate/Scan/Cert 仍用同源 REST；manifest 驱动模块导航，未知类型或版本不匹配降级为通用面板；图表（Sparkline/TimeSeries）与 6 轴 CSS 3D 姿态自写、不引新依赖；页面按需懒加载 chunk；`dist/` 只由固件构建读取，不单独发布 |
+| `../iot-ui/` | 多设备控制台 SPA（React + Mantine，独立 moon 项目）：内置中英文，hash 路由 `#/device/<address>/<selection>`；设备清单（地址 + key）存浏览器本地，任意设备都可手动加入；远程设备的状态、动作、媒体、`describe`/`manifest` 全部走 `/ws`（按视图 `sub` 字段名列表、首帧全量、之后 `diff.d` 浅合并），本地 Setup/KeyGate/Scan/Cert 仍用同源 REST；远程直连按地址空间做 Local Network Access 门控（`local-network`/`loopback-network`，不查询旧名），dev 下可用 `VITE_DEVICE_ADDRESS` 连真机而不靠 Vite proxy 绕 CORS；manifest 驱动模块导航，未知类型或版本不匹配降级为通用面板；图表（Sparkline/TimeSeries）与 6 轴 CSS 3D 姿态自写、不引新依赖；页面按需懒加载 chunk；`dist/` 只由固件构建读取，不单独发布 |
 | `bench/{probe,replay}/`、`bin/` | bench 专用驱动与入口：`probe/` 只被 `bin/*-probe.rs` 引用；`replay/` 是面板回放与把文本敲进键盘的 tap 脚本（`point.rs` 只放落点坐标），只被 `main.rs` 在 `panel-bench` feature 下经 `bench::run` 引用，宿主测试也编译它。产品入口与帧循环都不认识 `bench`；`IOT_PANEL_BENCH` 与构建凭据的取舍在 `state::env` |
 
 方向由 `iot-tool/tests/module_boundaries.rs` 的几条诚实规则守着（编译器不查 crate 内模块环），不是逐条边的地图：
@@ -213,16 +213,16 @@ bench             → { lib::run_with, services::network::{controller, shape}, s
 
 把 `FrameSnapshot` 发出去就是远程显示，不是 WebUI。`PageDescriptor`（底图、相机帧、重绘节流）与 `PageSnapshot`（例如正在输入的口令草稿）是设备内概念，任何远程形态都不该看到。
 
-WebUI 的传输是适配层：语义 API（资源 + 动作）定一次，传输按代价爬阶梯 REST + JSON → 长轮询 → SSE → WebSocket → BLE / NFC → ESP-NOW → MQTT，够用就停。当前停在第一级：浏览器每 1.2 s 轮询 `GET /api/v1/state`，动作走 `POST /api/v1/action`。SSE 要先补 chunked 响应体；WebSocket 只在双向低延迟（远程控制）时才值，握手与每连接常驻 socket 都要算栈和镜像。BLE / NFC 是配网与配对通道（浏览器侧只有 Chromium 可达），ESP-NOW 是设备间链路、浏览器永远到不了，MQTT 适合上行遥测。
+WebUI 的传输是适配层：语义 API（资源 + 动作）定一次，传输按代价爬阶梯 REST + JSON → 长轮询 → SSE → WebSocket → BLE / NFC → ESP-NOW → MQTT，够用就停。当前控制台已到 WebSocket 一级：远程设备的状态、动作、媒体与 `describe`/`manifest` 全走 `/ws` 与 `/ws/video`（首帧全量、之后 `diff.d` 浅合并、按 `sub` 字段名列表订阅），同源 REST 只留给设备自带页面与本地 Setup/KeyGate/Scan/Cert（`/api/v1/session`、`/key`、`/web`、`/scan`、`/cert`、`/action`），没有通配 CORS，也不用 Vite proxy 绕 CORS（proxy 只服务 `web-sim`）。BLE / NFC 是配网与配对通道（浏览器侧只有 Chromium 可达），ESP-NOW 是设备间链路、浏览器永远到不了，MQTT 适合上行遥测。
 
 设备上的实现分四块：
 
-- **`core::web`** 是传输：`http`（请求/响应、`Accept-Encoding`、常量时间 key 比较在 `key.rs`）、`wire`（有界 sink）、`json`（手写序列化与最小对象解析）、`asset`（路径查找、gzip 选择、`406`）。`provision` 只留配网自己的 DNS、扫描与 MAC 文本，并重新导出这层词汇。
-- **`app::web::route`** 决定一个请求是什么：`/` 与未知路径回 SPA 入口（hash 路由），`/assets/*` 查资源表，`/api/v1/*` 是 API，`/favicon.ico` 答 `204`；构建里没有 SPA（`WEB = None`）时页面路径答 `503`，产品构建（`IOT_WEB_REQUIRED=1`）缺 `dist/` 直接编译失败。
-- **`runtime/feature/network/web.rs`** 是唯一的服务循环：AP 与 STA 只是 socket 数与 `setup` 真假不同；STA 的服务 future 在 `link::hold` 里随关联存活，被 `Box::pin` 到堆上。
+- **`core::web`** 是传输：`http`（请求/响应、`Accept-Encoding`、常量时间 key 比较在 `key.rs`）、`wire`（有界 sink）、`json`（手写序列化与最小对象解析）、`asset`（路径查找、gzip 选择、`406`）与 `WebConfig`（`http`/`https`/`redirect` 的位编码与 `resolve` 合法组合校验，默认全开，`HTTP_ONLY` 供无 TLS 构建）。`provision` 只留配网自己的 DNS、扫描与 MAC 文本，并重新导出这层词汇。
+- **`app::web::route`** 决定一个请求是什么：`/` 与未知路径回 SPA 入口（hash 路由），`/assets/*` 查资源表，`/api/v1/*` 是 API（含 setup host + key 的 `GET/POST /api/v1/web`），`/favicon.ico` 答 `204`；构建里没有 SPA（`WEB = None`）时页面路径答 `503`，产品构建（`IOT_WEB_REQUIRED=1`）缺 `dist/` 直接编译失败。
+- **`runtime/feature/network/web.rs`** 是唯一的服务循环：AP 与 STA 的 socket 数与 `setup` 真假不同，STA 还按 `WebConfig` 分配端口/TLS（最多两个监听，跳转模式 80 只跑轻量跳转器并放行明文 `/ca.der`），`/ca.der` 直接返回 CA DER，`/ws`、`/ws/video` 升级后交会话处理；STA 的服务 future 在 `link::hold` 里随关联存活，被 `Box::pin` 到堆上。
 - **`shared/snapshot/web/mod.rs`** 把页面/链路/灯/背光/音频/播放压成 `WebState`，`WebSystem` 只在变化时发布；`STATE_BYTES = 1_280` 界住文档（最坏测试 897 B），HTTP 每个请求序列化进 `SCRATCH_BYTES = 1_024`，装不下就 `503`，不截断；`/ws` 控制 lane 用自算的 `FRAME_HEAD + max(STATE_MSG_BYTES, MANIFEST_MSG_BYTES)` 暂存完整状态与 diff。
 
-设备 key 是 8 个 base32 字符：配网页在首次打开时把当前那把存进 `creds`（`VERSION 3`，也可改成用户自选的 8 位），之后每次启动先用存下的，没有才由硬件 RNG 生成，串口打印 `[WEB] device key …`。setup AP 上 `POST /api/v1/session` 免 key 发放、`POST /api/v1/key` 换 key（要带当前 key），LAN 上所有 `/api`（除 `hello`）都要 `X-Device-Key`；静态资源不校验。因此 key 从「断电即失效」变成可选的口令：不配网就仍然每次随机，配过网就随 `creds` 一起留在板上。
+设备 key 是 8 个 base32 字符：配网页在首次打开时把当前那把存进 `creds`（单版本 `VERSION = 1`，同记录存 1 字节 `WebConfig` 位与 CA 私钥；用户也可改成自选 8 位），之后每次启动先用存下的，没有才由硬件 RNG 生成，串口打印 `[WEB] device key …`。setup AP 上 `POST /api/v1/session` 免 key 发放、`POST /api/v1/key` 换 key（要带当前 key）、`GET/POST /api/v1/web` 读写访问配置（同样要 key），LAN 上所有 `/api`（除 `hello`）都要 `X-Device-Key`；静态资源不校验。因此 key 从「断电即失效」变成可选的口令：不配网就仍然每次随机，配过网就随 `creds` 一起留在板上。
 
 `IOT_WEB_ENCODING` 决定固件里放哪份静态资源：`gzip`（默认，单份 gzip）、`both`（调试对照）、`none`（未压缩）。只带 gzip 时，不送 `Accept-Encoding: gzip` 的客户端得到 `406`，而不是一份不可用的页面。
 

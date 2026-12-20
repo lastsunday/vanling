@@ -6,7 +6,7 @@ use core::future::Future;
 use embassy_net::tcp::TcpSocket;
 use embassy_net::{IpEndpoint, Stack};
 use iot_core::drivers::credentials::{CertNames, FlashRegion, Store};
-use iot_core::web::HTTP_PORT;
+use iot_core::web::WebConfig;
 use iot_core::web::cert::Ca;
 
 use super::LinkWatch;
@@ -45,13 +45,12 @@ pub(super) fn regenerate_ca<R: FlashRegion>(_saved: Option<&mut Store<R>>) -> Op
 
 pub(super) type SecureConfig = ();
 
-pub(super) fn secure_config(_watch: &LinkWatch, _setup: bool) -> Option<SecureConfig> {
+pub(super) fn secure_config(_watch: &LinkWatch, _tls_on: bool) -> Option<SecureConfig> {
     None
 }
 
-/// Without TLS the station page is served on plain HTTP.
-pub(super) fn page_port(_setup: bool) -> u16 {
-    HTTP_PORT
+pub(super) fn effective_web(_web: WebConfig) -> WebConfig {
+    WebConfig::HTTP_ONLY
 }
 
 /// A plain-only accepted connection.

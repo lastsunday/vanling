@@ -5,6 +5,7 @@ import type { DeviceEntry } from '../devices';
 import { sessionFor } from '../hub';
 import { normalizeSelection, resolveManifest } from '../manifest';
 import { useDeviceSnapshot } from '../session';
+import { LocalAccessNotice } from '../components/LocalAccessNotice';
 
 const DeviceWorkspace = lazy(() =>
   import('../components/DeviceWorkspace').then((module) => ({ default: module.DeviceWorkspace })),
@@ -47,6 +48,8 @@ export function DevicePage({
   const title = entry.label || info?.name || hostOf(entry.address);
   const status = snapshot.status;
   const state = snapshot.state;
+  const awaitingPermission =
+    snapshot.localPermission !== null && snapshot.localPermission !== 'granted';
 
   return (
     <Stack gap="md" className="device-page">
@@ -105,21 +108,32 @@ export function DevicePage({
         </Alert>
       ) : null}
 
-      {status === 'lost' && !state ? (
+      {status === 'lost' && !state && !awaitingPermission ? (
         <Alert color="yellow" title={t('connection.lost')}>
           {t('device.lostHint')}
         </Alert>
       ) : null}
 
       {!state ? (
-        <Center mih="30vh">
-          <Stack align="center" gap="xs">
-            <Loader size="sm" />
-            <Text size="xs" c="dimmed">
-              {t('connection.connecting')}
-            </Text>
-          </Stack>
-        </Center>
+        snapshot.localPermission ? (
+          <Center mih="30vh">
+            <div style={{ maxWidth: 520, width: '100%' }}>
+              <LocalAccessNotice
+                permission={snapshot.localPermission}
+                onAuthorize={() => session.authorize()}
+              />
+            </div>
+          </Center>
+        ) : (
+          <Center mih="30vh">
+            <Stack align="center" gap="xs">
+              <Loader size="sm" />
+              <Text size="xs" c="dimmed">
+                {t('connection.connecting')}
+              </Text>
+            </Stack>
+          </Center>
+        )
       ) : (
         <Suspense
           fallback={

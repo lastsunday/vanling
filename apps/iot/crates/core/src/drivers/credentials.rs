@@ -5,6 +5,7 @@ use crate::drivers::network::{
     Credentials, LinkHint, MAX_SAVED_NETWORKS, PASSWORD_BYTES, Password, SSID_BYTES, SavedNetworks,
     Ssid,
 };
+use crate::web::WebConfig;
 use crate::web::key::DeviceKey;
 
 /// The erase granularity of the parts this product is built for, and so the size of one
@@ -20,12 +21,6 @@ pub const REGION_BYTES: u32 = SLOT_BYTES * SLOTS as u32;
 
 const ENTRY_BYTES: usize = 1 + SSID_BYTES + 1 + PASSWORD_BYTES + 2 + 8;
 
-/// The version 2 header, whose entries start right after it.
-const V2_HEADER_BYTES: usize = 12;
-
-/// Version 3 adds the device key; version 4 appends the certificate authority.
-const V3_HEADER_BYTES: usize = 20;
-
 /// The CA key is the only secret in this record and never leaves the part.
 pub const CA_KEY_BYTES: usize = 32;
 
@@ -34,24 +29,28 @@ pub const CERT_NAME_BYTES: usize = 48;
 
 pub const MAX_CERT_NAMES: usize = 4;
 
+const KEY_AT: usize = 12;
+
+const KEY_BYTES: usize = 8;
+
+const CA_AT: usize = KEY_AT + KEY_BYTES;
+
 const NAME_COUNT_BYTES: usize = 1;
 
 const NAME_SLOT_BYTES: usize = 1 + CERT_NAME_BYTES;
 
-const V4_HEADER_BYTES: usize =
-    V3_HEADER_BYTES + CA_KEY_BYTES + NAME_COUNT_BYTES + MAX_CERT_NAMES * NAME_SLOT_BYTES;
+const NAMES_AT: usize = CA_AT + CA_KEY_BYTES;
 
-/// The current header, whose entries start right after it.
-const HEADER_BYTES: usize = V4_HEADER_BYTES;
+const WEB_AT: usize = NAMES_AT + NAME_COUNT_BYTES + MAX_CERT_NAMES * NAME_SLOT_BYTES;
 
-const KEY_BYTES: usize = 8;
+/// The entries start right after this header.
+const HEADER_BYTES: usize = WEB_AT + 1;
 
 const CRC_BYTES: usize = 4;
 
 const MAGIC: [u8; 4] = *b"VLNC";
 
-/// 4 adds the CA; older records still load, with no CA of their own.
-const VERSION: u8 = 4;
+const VERSION: u8 = 1;
 
 /// The most a record can occupy.
 pub const RECORD_BYTES: usize = HEADER_BYTES + MAX_SAVED_NETWORKS * ENTRY_BYTES + CRC_BYTES;
@@ -194,6 +193,8 @@ pub struct Store<R> {
     /// The certificate authority's scalar; `None` until the first boot makes one.
     ca: Option<[u8; CA_KEY_BYTES]>,
     names: CertNames,
+    /// Which listeners the station runs after setup.
+    web: WebConfig,
     sequence: u32,
     next: usize,
 }
@@ -222,6 +223,7 @@ impl<R: FlashRegion> Store<R> {
                     key: record.key,
                     ca: record.ca,
                     names: record.names,
+                    web: record.web,
                     sequence,
                     next: (slot + 1) % SLOTS,
                 },
@@ -234,6 +236,7 @@ impl<R: FlashRegion> Store<R> {
                     key: None,
                     ca: None,
                     names: CertNames::EMPTY,
+                    web: WebConfig::DEFAULT,
                     sequence: 0,
                     next: 0,
                 },
@@ -297,6 +300,20 @@ impl<R: FlashRegion> Store<R> {
         Ok(true)
     }
 
+    /// Which listeners the station runs after setup.
+    pub fn web(&self) -> WebConfig {
+        self.web
+    }
+
+    pub fn set_web(&mut self, web: WebConfig) -> Result<bool, RegionError> {
+        if self.web == web {
+            return Ok(false);
+        }
+        self.web = web;
+        self.write_out()?;
+        Ok(true)
+    }
+
     /// Add a network and write the whole list to the slot the last save did not use.
     pub fn remember(&mut self, credentials: &Credentials) -> Result<bool, RegionError> {
         let replaced = self.networks.remember(credentials);
@@ -341,11 +358,11 @@ impl<R: FlashRegion> Store<R> {
         self.sequence = self.sequence.wrapping_add(1);
         let mut record = [0u8; RECORD_BYTES];
         let written = encode(
-            VERSION,
             &self.networks,
             self.key,
             self.ca,
             self.names,
+            self.web,
             self.sequence,
             &mut record,
         );
@@ -362,6 +379,7 @@ struct Record {
     key: Option<DeviceKey>,
     ca: Option<[u8; CA_KEY_BYTES]>,
     names: CertNames,
+    web: WebConfig,
 }
 
 fn read_slot<R: FlashRegion>(
@@ -371,71 +389,54 @@ fn read_slot<R: FlashRegion>(
     let at = slot as u32 * SLOT_BYTES;
     let mut header = [0u8; HEADER_BYTES];
     region.read(at, &mut header)?;
-    if header[..MAGIC.len()] != MAGIC {
+    if header[..MAGIC.len()] != MAGIC || header[4] != VERSION {
         return Ok(None);
     }
-    let Some(header_bytes) = header_bytes(header[4]) else {
-        return Ok(None);
-    };
     let count = header[5] as usize;
     let body = u16::from_le_bytes([header[6], header[7]]) as usize;
     if count > MAX_SAVED_NETWORKS || body != count * ENTRY_BYTES {
         return Ok(None);
     }
     let mut record = [0u8; RECORD_BYTES];
-    let total = header_bytes + body + CRC_BYTES;
+    let total = HEADER_BYTES + body + CRC_BYTES;
     region.read(at, &mut record[..total])?;
     Ok(decode(&record[..total]))
 }
 
-/// Where a record's entries start, or `None` for a version this build does not know.
-const fn header_bytes(version: u8) -> Option<usize> {
-    match version {
-        2 => Some(V2_HEADER_BYTES),
-        3 => Some(V3_HEADER_BYTES),
-        VERSION => Some(HEADER_BYTES),
-        _ => None,
-    }
-}
-
 fn encode(
-    version: u8,
     networks: &SavedNetworks,
     key: Option<DeviceKey>,
     ca: Option<[u8; CA_KEY_BYTES]>,
     names: CertNames,
+    web: WebConfig,
     sequence: u32,
     record: &mut [u8; RECORD_BYTES],
 ) -> usize {
-    let header = header_bytes(version).expect("the caller names a version this build writes");
     let body = networks.len() * ENTRY_BYTES;
     record[..MAGIC.len()].copy_from_slice(&MAGIC);
-    record[4] = version;
+    record[4] = VERSION;
     record[5] = networks.len() as u8;
     record[6..8].copy_from_slice(&(body as u16).to_le_bytes());
     record[8..12].copy_from_slice(&sequence.to_le_bytes());
     let stored_key = key.map_or([0u8; KEY_BYTES], DeviceKey::to_stored);
-    record[V2_HEADER_BYTES..V3_HEADER_BYTES].copy_from_slice(&stored_key);
-    if header == HEADER_BYTES {
-        record[V3_HEADER_BYTES..V3_HEADER_BYTES + CA_KEY_BYTES]
-            .copy_from_slice(&ca.unwrap_or([0; CA_KEY_BYTES]));
-        let names_at = V3_HEADER_BYTES + CA_KEY_BYTES;
-        record[names_at] = names.len() as u8;
-        for index in 0..MAX_CERT_NAMES {
-            let at = names_at + NAME_COUNT_BYTES + index * NAME_SLOT_BYTES;
-            let Some(name) = names.get(index) else {
-                continue;
-            };
-            record[at] = name.len() as u8;
-            record[at + 1..at + 1 + name.len()].copy_from_slice(name);
-        }
+    record[KEY_AT..KEY_AT + KEY_BYTES].copy_from_slice(&stored_key);
+    record[CA_AT..CA_AT + CA_KEY_BYTES].copy_from_slice(&ca.unwrap_or([0; CA_KEY_BYTES]));
+    record[NAMES_AT] = names.len() as u8;
+    for index in 0..MAX_CERT_NAMES {
+        let at = NAMES_AT + NAME_COUNT_BYTES + index * NAME_SLOT_BYTES;
+        let Some(name) = names.get(index) else {
+            continue;
+        };
+        record[at] = name.len() as u8;
+        record[at + 1..at + 1 + name.len()].copy_from_slice(name);
     }
+    record[WEB_AT] = web.bits();
     for index in 0..networks.len() {
         let Some(credentials) = networks.get(index) else {
             continue;
         };
         let hint = networks.hint(index);
-        let entry = header + index * ENTRY_BYTES;
+        let entry = HEADER_BYTES + index * ENTRY_BYTES;
         let ssid = credentials.ssid.as_bytes();
         let password = credentials.password.as_bytes();
         record[entry] = ssid.len() as u8;
@@ -447,18 +448,17 @@ fn encode(
         record[hint_at..hint_at + 6].copy_from_slice(&hint.bssid);
         record[hint_at + 6] = hint.channel;
     }
-    let end = header + body;
+    let end = HEADER_BYTES + body;
     let checksum = crc32(&record[..end]).to_le_bytes();
     record[end..end + CRC_BYTES].copy_from_slice(&checksum);
     end + CRC_BYTES
 }
 
 fn decode(record: &[u8]) -> Option<(u32, Record)> {
-    if record.len() < V2_HEADER_BYTES + CRC_BYTES || record[..MAGIC.len()] != MAGIC {
-        return None;
-    }
-    let header = header_bytes(record[4])?;
-    if record.len() < header + CRC_BYTES {
+    if record.len() < HEADER_BYTES + CRC_BYTES
+        || record[..MAGIC.len()] != MAGIC
+        || record[4] != VERSION
+    {
         return None;
     }
     let count = record[5] as usize;
@@ -466,7 +466,7 @@ fn decode(record: &[u8]) -> Option<(u32, Record)> {
     if count > MAX_SAVED_NETWORKS || body != count * ENTRY_BYTES {
         return None;
     }
-    let end = header + body;
+    let end = HEADER_BYTES + body;
     if end + CRC_BYTES > record.len() {
         return None;
     }
@@ -475,36 +475,27 @@ fn decode(record: &[u8]) -> Option<(u32, Record)> {
         return None;
     }
     let sequence = u32::from_le_bytes(record[8..12].try_into().ok()?);
-    let key = (header >= V3_HEADER_BYTES)
-        .then(|| DeviceKey::from_stored(record[V2_HEADER_BYTES..V3_HEADER_BYTES].try_into().ok()?))
-        .flatten();
-    let (ca, names) = if header == HEADER_BYTES {
-        let ca = record[V3_HEADER_BYTES..V3_HEADER_BYTES + CA_KEY_BYTES]
-            .try_into()
-            .ok()?;
-        let names_at = V3_HEADER_BYTES + CA_KEY_BYTES;
-        let count = record[names_at] as usize;
-        if count > MAX_CERT_NAMES {
+    let key = DeviceKey::from_stored(record[KEY_AT..KEY_AT + KEY_BYTES].try_into().ok()?);
+    let ca = record[CA_AT..CA_AT + CA_KEY_BYTES].try_into().ok()?;
+    let name_count = record[NAMES_AT] as usize;
+    if name_count > MAX_CERT_NAMES {
+        return None;
+    }
+    let mut names = CertNames::EMPTY;
+    for index in 0..name_count {
+        let at = NAMES_AT + NAME_COUNT_BYTES + index * NAME_SLOT_BYTES;
+        let length = record[at] as usize;
+        if length > CERT_NAME_BYTES {
             return None;
         }
-        let mut names = CertNames::EMPTY;
-        for index in 0..count {
-            let at = names_at + NAME_COUNT_BYTES + index * NAME_SLOT_BYTES;
-            let length = record[at] as usize;
-            if length > CERT_NAME_BYTES {
-                return None;
-            }
-            names.entries[index][..length].copy_from_slice(&record[at + 1..at + 1 + length]);
-            names.lengths[index] = length as u8;
-        }
-        names.len = count as u8;
-        (Some(ca), names)
-    } else {
-        (None, CertNames::EMPTY)
-    };
+        names.entries[index][..length].copy_from_slice(&record[at + 1..at + 1 + length]);
+        names.lengths[index] = length as u8;
+    }
+    names.len = name_count as u8;
+    let web = WebConfig::from_bits(record[WEB_AT])?;
     let mut networks = SavedNetworks::empty();
     for index in 0..count {
-        let entry = header + index * ENTRY_BYTES;
+        let entry = HEADER_BYTES + index * ENTRY_BYTES;
         let ssid_len = record[entry] as usize;
         let password_len = record[entry + 1 + SSID_BYTES] as usize;
         if ssid_len > SSID_BYTES || password_len > PASSWORD_BYTES {
@@ -533,8 +524,9 @@ fn decode(record: &[u8]) -> Option<(u32, Record)> {
         Record {
             networks,
             key,
-            ca,
+            ca: Some(ca),
             names,
+            web,
         },
     ))
 }
@@ -684,80 +676,64 @@ mod tests {
     }
 
     #[test]
-    fn a_version_one_record_is_read_as_nothing() {
+    fn a_record_of_another_version_is_read_as_nothing() {
         let mut fake = Fake::blank();
         let network = Fake::network("neighbour", "hunter2");
         let mut networks = SavedNetworks::empty();
         networks.remember(&network);
         let mut record = [0u8; RECORD_BYTES];
         let written = encode(
-            VERSION,
             &networks,
             None,
             None,
             CertNames::EMPTY,
+            WebConfig::DEFAULT,
             1,
             &mut record,
         );
-        record[4] = 1;
-        let end = HEADER_BYTES + networks.len() * ENTRY_BYTES;
-        let checksum = crc32(&record[..end]).to_le_bytes();
-        record[end..end + CRC_BYTES].copy_from_slice(&checksum);
-        fake.bytes[..written].copy_from_slice(&record[..written]);
+        for version in [0, 2, 4] {
+            record[4] = version;
+            let end = HEADER_BYTES + networks.len() * ENTRY_BYTES;
+            let checksum = crc32(&record[..end]).to_le_bytes();
+            record[end..end + CRC_BYTES].copy_from_slice(&checksum);
+            fake.bytes[..written].copy_from_slice(&record[..written]);
 
-        let (store, opened) = Store::open(&mut fake);
-        assert_eq!(opened, Opened::Blank);
-        assert!(store.networks().is_empty());
+            let (store, opened) = Store::open(&mut fake);
+            assert_eq!(opened, Opened::Blank, "version {version}");
+            assert!(store.networks().is_empty());
+            assert_eq!(store.web(), WebConfig::DEFAULT);
+        }
     }
 
     #[test]
-    fn a_version_two_record_keeps_its_networks_and_loads_without_a_key() {
+    fn the_web_configuration_survives_a_reset_and_only_a_change_writes() {
         let mut fake = Fake::blank();
-        let network = Fake::network("neighbour", "hunter2");
-        let mut networks = SavedNetworks::empty();
-        networks.remember(&network);
-        let mut record = [0u8; RECORD_BYTES];
-        let written = encode(
-            2,
-            &networks,
-            Some(DeviceKey::literal(b"ABCD2345")),
-            None,
-            CertNames::EMPTY,
-            4,
-            &mut record,
-        );
-        fake.bytes[..written].copy_from_slice(&record[..written]);
+        let config = WebConfig::resolve(true, true, false).expect("both listeners");
+        {
+            let (mut store, _) = Store::open(&mut fake);
+            assert_eq!(store.web(), WebConfig::DEFAULT);
+            assert_eq!(store.set_web(config), Ok(true));
+            assert_eq!(store.set_web(config), Ok(false), "no second write");
+        }
 
-        let (store, opened) = Store::open(&mut fake);
+        let (mut store, opened) = Store::open(&mut fake);
         assert_eq!(opened, Opened::Loaded);
-        assert_eq!(store.networks().get(0), Some(network));
-        assert_eq!(store.key(), None);
+        assert_eq!(store.web(), config);
+        let https_only = WebConfig::resolve(false, true, false).expect("https only");
+        assert_eq!(store.set_web(https_only), Ok(true));
+
+        let (store, _) = Store::open(&mut fake);
+        assert_eq!(store.web(), https_only);
     }
 
     #[test]
-    fn a_version_three_record_loads_without_a_ca() {
-        let mut fake = Fake::blank();
-        let network = Fake::network("neighbour", "hunter2");
-        let mut networks = SavedNetworks::empty();
-        networks.remember(&network);
-        let mut record = [0u8; RECORD_BYTES];
-        let written = encode(
-            3,
-            &networks,
-            Some(DeviceKey::literal(b"ABCD2345")),
-            None,
-            CertNames::EMPTY,
-            7,
-            &mut record,
-        );
-        fake.bytes[..written].copy_from_slice(&record[..written]);
-
-        let (store, opened) = Store::open(&mut fake);
-        assert_eq!(opened, Opened::Loaded);
-        assert_eq!(store.networks().get(0), Some(network));
-        assert_eq!(store.key(), Some(DeviceKey::literal(b"ABCD2345")));
-        assert_eq!(store.ca(), None);
-        assert!(store.names().is_empty());
+    fn a_web_configuration_with_no_listener_is_refused() {
+        assert!(WebConfig::resolve(false, false, false).is_none());
+        assert!(WebConfig::resolve(false, false, true).is_none());
+        let forced = WebConfig::resolve(true, false, true).expect("HTTP only");
+        assert!(!forced.redirect);
+        assert_eq!(WebConfig::from_bits(forced.bits()), Some(forced));
+        assert_eq!(WebConfig::from_bits(0b100), None);
     }
 
     #[test]

@@ -5,6 +5,7 @@ import {
   Button,
   Card,
   Center,
+  Checkbox,
   Group,
   Loader,
   Modal,
@@ -14,9 +15,18 @@ import {
   Title,
 } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
-import { fetchScan, fetchState, openSession, sendAction, setDeviceKey, Unavailable } from '../api';
+import {
+  fetchScan,
+  fetchState,
+  fetchWeb,
+  openSession,
+  saveWeb,
+  sendAction,
+  setDeviceKey,
+  Unavailable,
+} from '../api';
 import { LanguageSwitch } from '../components/LanguageSwitch';
-import { PHASES, type Hello, type Scan, type ScanRow } from '../schemas';
+import { PHASES, type Hello, type Scan, type ScanRow, type WebConfig } from '../schemas';
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -30,6 +40,10 @@ export function Setup({ info }: { info: Hello }) {
   const [target, setTarget] = useState<ScanRow | null>(null);
   const [password, setPassword] = useState('');
   const [joining, setJoining] = useState<string | null>(null);
+  const [web, setWeb] = useState<WebConfig | null>(null);
+  const [webError, setWebError] = useState<string | null>(null);
+  const [webBusy, setWebBusy] = useState(false);
+  const [webSaved, setWebSaved] = useState(false);
 
   const describe = (reason: unknown) => (reason instanceof Error ? reason.message : String(reason));
 
@@ -87,7 +101,19 @@ export function Setup({ info }: { info: Hello }) {
           return;
         }
         setDeviceKey(key);
-        await loadScan();
+        try {
+          const nextWeb = await fetchWeb();
+          if (!cancelled) {
+            setWeb(nextWeb);
+          }
+        } catch (reason) {
+          if (!cancelled) {
+            setWebError(describe(reason));
+          }
+        }
+        if (!cancelled) {
+          await loadScan();
+        }
       } catch (reason) {
         if (!cancelled) {
           setError(describe(reason));
@@ -99,6 +125,40 @@ export function Setup({ info }: { info: Hello }) {
       cancelled = true;
     };
   }, [loadScan]);
+
+
+  const updateWeb = (patch: Partial<WebConfig>) => {
+    setWeb((current) => {
+      if (!current) {
+        return current;
+      }
+      const next = { ...current, ...patch };
+      if (!next.http || !next.https) {
+        next.redirect = false;
+      }
+      return next;
+    });
+    setWebSaved(false);
+  };
+
+  const webValid = Boolean(web) && (web!.http || web!.https);
+
+  const submitWeb = async () => {
+    if (!web || !webValid) {
+      setWebError(t('setup.webNeedOne'));
+      return;
+    }
+    setWebBusy(true);
+    setWebError(null);
+    try {
+      await saveWeb({ http: web.http, https: web.https, redirect: web.redirect });
+      setWebSaved(true);
+    } catch (reason) {
+      setWebError(describe(reason));
+    } finally {
+      setWebBusy(false);
+    }
+  };
 
   const join = async (row: ScanRow, passphrase: string) => {
     setTarget(null);
@@ -153,6 +213,64 @@ export function Setup({ info }: { info: Hello }) {
       <Text size="sm" c="dimmed" mb="md">
         {t('setup.intro')}
       </Text>
+
+
+      {web ? (
+        <Card withBorder padding="sm" radius="md" mb="md">
+          <Stack gap="xs">
+            <Text size="sm" fw={500}>
+              {t('setup.webTitle')}
+            </Text>
+            <Text size="xs" c="dimmed">
+              {t('setup.webHint')}
+            </Text>
+            {!web.tls ? (
+              <Alert color="yellow" py="xs">
+                <Text size="xs">{t('setup.webTlsMissing')}</Text>
+              </Alert>
+            ) : null}
+            <Checkbox
+              label={t('setup.http')}
+              checked={web.http}
+              disabled={!web.tls || webBusy}
+              onChange={(event) => updateWeb({ http: event.currentTarget.checked })}
+            />
+            <Checkbox
+              label={t('setup.https')}
+              checked={web.https}
+              disabled={!web.tls || webBusy}
+              onChange={(event) => updateWeb({ https: event.currentTarget.checked })}
+            />
+            <Checkbox
+              label={t('setup.redirect')}
+              description={t('setup.redirectHint')}
+              checked={web.redirect}
+              disabled={!web.tls || !web.http || !web.https || webBusy}
+              onChange={(event) => updateWeb({ redirect: event.currentTarget.checked })}
+            />
+            {webError ? (
+              <Alert color="red" py="xs">
+                <Text size="xs">{webError}</Text>
+              </Alert>
+            ) : null}
+            {webSaved ? (
+              <Text size="xs" c="teal">
+                {t('setup.webSaved')}
+              </Text>
+            ) : null}
+            <Group justify="flex-end">
+              <Button
+                size="xs"
+                loading={webBusy}
+                disabled={!web.tls || !webValid}
+                onClick={() => void submitWeb()}
+              >
+                {t('setup.webSave')}
+              </Button>
+            </Group>
+          </Stack>
+        </Card>
+      ) : null}
 
       {joining ? (
         <Alert color="teal" title={t('setup.joining', { ssid: joining })} mb="md">

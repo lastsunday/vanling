@@ -5,6 +5,7 @@ use super::credentials::{Credentials, JoinRequest, LinkHint};
 use super::link::{Ipv4, LinkStatus, NetworkError, SetupHost};
 
 use crate::drivers::credentials::CertNames;
+use crate::web::WebConfig;
 use crate::web::key::DeviceKey;
 
 /// A Wi-Fi station a board wired.
@@ -68,6 +69,8 @@ pub enum NetworkCommand {
     Forget(Ssid),
     /// The setup page chose the key; the worker keeps it in the credential record.
     SetKey(DeviceKey),
+    /// The setup page chose which station listeners run.
+    SetWeb(WebConfig),
     /// The page replaced the extra DNS names the leaf certificate carries.
     SetCertNames(CertNames),
     /// The page asked for a new CA; the old anchor stops matching immediately.

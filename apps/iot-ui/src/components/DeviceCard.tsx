@@ -28,6 +28,7 @@ import { flashFeedback } from '../feedback';
 import { useCardSectionPrefs, useGridPrefs } from '../layout';
 import { CommandFeedback } from './CommandFeedback';
 import { DeviceCardSections } from './DeviceCardSections';
+import { LocalAccessNotice } from './LocalAccessNotice';
 import { DeviceSummaryActions } from './DeviceSummaryActions';
 import { DeviceTaskIndicator } from './DeviceTaskIndicator';
 import { reportFeedback } from './DeviceControls';
@@ -414,9 +415,17 @@ export function DeviceCard({
         />
       ) : (
         <div className="device-card-summary">
-          <Text size="xs" c="dimmed">
-            {t('connection.connecting')}
-          </Text>
+          {snapshot.localPermission ? (
+            <LocalAccessNotice
+              permission={snapshot.localPermission}
+              onAuthorize={() => session.authorize()}
+              compact
+            />
+          ) : (
+            <Text size="xs" c="dimmed">
+              {t('connection.connecting')}
+            </Text>
+          )}
         </div>
       )}
     </article>

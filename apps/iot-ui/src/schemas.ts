@@ -37,6 +37,13 @@ export const manifestSchema = z.object({
 
 export const sessionSchema = z.object({ key: z.string() });
 
+export const webConfigSchema = z.object({
+  http: z.boolean(),
+  https: z.boolean(),
+  redirect: z.boolean(),
+  tls: z._default(z.boolean(), true),
+});
+
 export const scanRowSchema = z.object({
   ssid: z.string(),
   bssid: z.string(),
@@ -132,6 +139,7 @@ export type Hello = z.infer<typeof helloSchema>;
 export type Manifest = z.infer<typeof manifestSchema>;
 export type ManifestModule = z.infer<typeof moduleSchema>;
 export type Cert = z.infer<typeof certSchema>;
+export type WebConfig = z.infer<typeof webConfigSchema>;
 export type Scan = z.infer<typeof scanSchema>;
 export type ScanRow = z.infer<typeof scanRowSchema>;
 export type DeviceState = z.infer<typeof stateSchema>;

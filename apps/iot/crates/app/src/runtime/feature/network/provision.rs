@@ -58,7 +58,7 @@ where
             mac,
             watch,
             Some(page_read),
-            true,
+            super::web::Site::Setup,
         ),
     )
     .await {}

@@ -49,6 +49,7 @@ export default defineConfig({
     port: 4201,
     host: 'localhost',
     proxy: {
+      // The console skips same-origin `/api` in dev unless VITE_WEB_SIM=1; real devices use `/ws`.
       '/api': simulator,
     },
   },

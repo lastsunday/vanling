@@ -7,6 +7,14 @@ import {
   type VideoAsk,
 } from './connection';
 import type { DeviceEntry } from './devices';
+import {
+  localPermissionFor,
+  watchLocalPermission,
+  type LocalAccess,
+  type LocalPermission,
+  type LocalPermissionName,
+  type LocalPermissionWatch,
+} from './localNetwork';
 import { DeviceHistory, type HistorySample } from './ring';
 import type { Action, DeviceInfo, DeviceState, Manifest } from './schemas';
 
@@ -19,6 +27,8 @@ export interface DeviceSnapshot {
   /** Bumps on every state/telemetry update so charts can redraw. */
   revision: number;
   updatedAt: number;
+  /** Local Network Access state when the page is more public than the device. */
+  localPermission: LocalAccess | null;
 }
 
 interface Lease {
@@ -33,6 +43,7 @@ interface SyncSnapshot {
   state: DeviceState | null;
   error: string | null;
   updatedAt: number;
+  localPermission: LocalAccess | null;
 }
 
 type ChannelMessage =
@@ -102,6 +113,11 @@ export class DeviceSession implements MediaBus {
   private connection: DeviceConnection | null = null;
   private timer: number | undefined;
   private claimTimer: number | undefined;
+  private readonly gate: LocalPermissionName | null;
+  private permissionWatch: LocalPermissionWatch | null = null;
+  private browserPermission: LocalPermission | null = null;
+  private authorized = false;
+  private leaseStarted = false;
   private readonly fieldRequests = new Map<string, string[] | null>();
   private fieldsRequested = false;
   private sentFields: string[] | null | undefined = undefined;
@@ -115,24 +131,52 @@ export class DeviceSession implements MediaBus {
     error: null,
     revision: 0,
     updatedAt: Date.now(),
+    localPermission: null,
   };
 
-  constructor(entry: DeviceEntry) {
+  constructor(entry: DeviceEntry, sourceOrigin = window.location.origin) {
     this.entry = entry;
+    this.gate = localPermissionFor(sourceOrigin, entry.address);
+    if (this.gate) {
+      this.snapshot = { ...this.snapshot, localPermission: 'prompt' };
+    }
     this.fieldRequests.set(this.tab, []);
     this.channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(`vanling.device.${entry.address}`);
-    if (!this.channel) {
-      this.becomeLeader();
-    } else {
+    if (this.channel) {
       this.channel.onmessage = (event: MessageEvent) => this.onChannel(event.data as ChannelMessage);
+    }
+    if (this.gate) {
+      this.permissionWatch = watchLocalPermission(this.gate, (state) => this.onPermission(state));
+    } else {
+      this.beginLease();
+    }
+    window.addEventListener('pagehide', this.onPageHide);
+  }
+
+  /** User gesture entry point: lets the browser prompt for local network access. */
+  authorize(): void {
+    if (this.closed || !this.gate || this.browserPermission === 'denied') {
+      return;
+    }
+    if (this.snapshot.localPermission === 'granted') {
+      return;
+    }
+    if (this.snapshot.localPermission === 'prompt') {
+      this.patch({ localPermission: 'requesting' });
+    }
+    this.authorized = true;
+    if (!this.leaseStarted) {
+      this.beginLease();
+    } else if (this.leader) {
+      if (this.snapshot.status !== 'open') {
+        this.restartConnection();
+      }
+    } else {
       const lease = this.readLease();
-      if (lease && lease.tab !== this.tab && lease.expires > Date.now()) {
-        this.follow(lease.tab);
-      } else {
+      if (!lease || lease.expires <= Date.now()) {
         this.claim();
       }
     }
-    window.addEventListener('pagehide', this.onPageHide);
   }
 
   subscribe = (listener: () => void) => {
@@ -293,6 +337,8 @@ export class DeviceSession implements MediaBus {
     window.clearInterval(this.timer);
     window.clearTimeout(this.claimTimer);
     window.removeEventListener('pagehide', this.onPageHide);
+    this.permissionWatch?.cancel();
+    this.permissionWatch = null;
     if (this.leader) {
       this.releaseLease();
       this.post({ type: 'bye', tab: this.tab });
@@ -374,8 +420,81 @@ export class DeviceSession implements MediaBus {
     }
   }
 
-  private claim(): void {
+  private canConnect(): boolean {
+    if (!this.gate) {
+      return true;
+    }
+    return this.snapshot.localPermission === 'granted' || this.authorized;
+  }
+
+  private beginLease(): void {
+    if (this.closed || this.leaseStarted || !this.canConnect()) {
+      return;
+    }
+    this.leaseStarted = true;
+    if (!this.channel) {
+      this.becomeLeader();
+      return;
+    }
+    const lease = this.readLease();
+    if (lease && lease.tab !== this.tab && lease.expires > Date.now()) {
+      this.follow(lease.tab);
+    } else {
+      this.claim();
+    }
+  }
+
+  private onPermission(state: LocalPermission): void {
     if (this.closed) {
+      return;
+    }
+    this.browserPermission = state;
+    if (state === 'granted') {
+      this.authorized = true;
+      if (this.snapshot.localPermission !== 'granted') {
+        this.patch({ localPermission: 'granted' });
+      }
+      if (!this.leaseStarted) {
+        this.beginLease();
+      } else if (this.leader) {
+        if (this.snapshot.status !== 'open') {
+          this.restartConnection();
+        }
+      } else {
+        const lease = this.readLease();
+        if (!lease || lease.expires <= Date.now()) {
+          this.claim();
+        }
+      }
+      return;
+    }
+    if (state === 'denied') {
+      this.authorized = false;
+      if (this.snapshot.localPermission !== 'denied') {
+        this.patch({ localPermission: 'denied' });
+      }
+      this.stopForDenied();
+      return;
+    }
+    if (this.snapshot.localPermission !== 'requesting' && this.snapshot.localPermission !== 'prompt') {
+      this.patch({ localPermission: 'prompt' });
+    }
+  }
+
+  private stopForDenied(): void {
+    if (!this.leader) {
+      return;
+    }
+    this.releaseLease();
+    this.post({ type: 'bye', tab: this.tab });
+    this.leader = false;
+    this.connection?.close();
+    this.connection = null;
+    this.patch({ status: 'connecting' }, false);
+  }
+
+  private claim(): void {
+    if (this.closed || !this.canConnect()) {
       return;
     }
     const lease = this.readLease();
@@ -387,7 +506,7 @@ export class DeviceSession implements MediaBus {
   }
 
   private becomeLeader(): void {
-    if (this.closed) {
+    if (this.closed || !this.canConnect()) {
       return;
     }
     this.leader = true;
@@ -619,6 +738,9 @@ export class DeviceSession implements MediaBus {
   }
 
   private startConnection(): void {
+    if (!this.canConnect()) {
+      return;
+    }
     this.connection?.close();
     this.sentFields = undefined;
     const connection = new DeviceConnection(this.entry.address, this.entry.key, {
@@ -676,7 +798,7 @@ export class DeviceSession implements MediaBus {
   }
 
   private restartConnection(): void {
-    if (this.leader) {
+    if (this.leader && this.canConnect()) {
       this.patch({ status: 'connecting', error: null });
       this.startConnection();
     }
@@ -694,6 +816,7 @@ export class DeviceSession implements MediaBus {
       state: this.snapshot.state,
       error: this.snapshot.error,
       updatedAt: this.snapshot.updatedAt,
+      localPermission: this.snapshot.localPermission,
     };
   }
 
@@ -710,6 +833,7 @@ export class DeviceSession implements MediaBus {
       error: incoming.error,
       revision: previous.revision + 1,
       updatedAt: incoming.updatedAt,
+      localPermission: incoming.localPermission,
     };
     for (const listener of this.listeners) {
       listener();

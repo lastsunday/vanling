@@ -20,6 +20,7 @@ import { useDeviceSnapshot } from '../session';
 import type { DeviceInfo } from '../schemas';
 import { CommandFeedback } from './CommandFeedback';
 import { GenericModule } from './GenericModule';
+import { LocalAccessNotice } from './LocalAccessNotice';
 
 const DeviceOverview = lazy(() =>
   import('./DeviceOverview').then((module) => ({ default: module.DeviceOverview })),
@@ -280,14 +281,25 @@ export function DeviceWorkspace({
 
       <div className="workspace-body" role="tabpanel">
         {!state ? (
-          <Center mih="20vh">
-            <Stack align="center" gap="xs">
-              <Loader size="sm" />
-              <Text size="xs" c="dimmed">
-                {t('connection.connecting')}
-              </Text>
-            </Stack>
-          </Center>
+          snapshot.localPermission ? (
+            <Center mih="20vh">
+              <div style={{ maxWidth: 520, width: '100%' }}>
+                <LocalAccessNotice
+                  permission={snapshot.localPermission}
+                  onAuthorize={() => session.authorize()}
+                />
+              </div>
+            </Center>
+          ) : (
+            <Center mih="20vh">
+              <Stack align="center" gap="xs">
+                <Loader size="sm" />
+                <Text size="xs" c="dimmed">
+                  {t('connection.connecting')}
+                </Text>
+              </Stack>
+            </Center>
+          )
         ) : !resolved.supported && current === 'overview' ? (
           <Stack gap="md">
             <Alert color="yellow" title={t('device.unsupportedManifest', { version: resolved.version })}>

@@ -179,7 +179,7 @@ C6 上这个 arm 是**空函数**：`init_clocks()` 注释写着 `// done in esp
 
 **分区**：`creds,data,undefined,,0x2000,`。`[实测]` 离线复验（`espflash partition-table --to-binary <csv> -o pt.bin` 再 `--to-csv pt.bin`）。两个 4 KiB 槽（8 KiB）是**双槽轮写**要的：一次保存只写「上次没写的那一槽」，读时取 `sequence` 大的那条；写到一半掉电留下的是另一条旧副本。子类型必须写**名字**（`undefined` = `DATA_UNDEFINED` 0x06）：写十六进制会让 `esp-idf-part` 在 `unwrap()` 上 panic。
 
-**格式**（`core/src/drivers/credentials.rs`）：记录 = 20 B 头（magic `VLNC` + 版本 + 条数 + 体长 + `sequence` + 8 B 设备 key）+ 每条 `1 + 32 + 1 + 64 + 2 + 8` B + 4 B CRC；`VERSION = 3`、最多 10 条、`RECORD_BYTES = 1104`，`const _: () = assert!(...)` 钉住装得进一个扇区。**v2 照读**：网络全保留、key 读成「没存过」，下一次写自动升到 v3（`a_version_two_record_keeps_its_networks_and_loads_without_a_key`）；**v1 仍读成 `Opened::Blank`**，要重新配一次（`a_version_one_record_is_read_as_nothing`）。key 全 0 表示没存；`Store::set_key` 同值不写盘（`a_kept_key_survives_a_reset_and_only_a_change_writes`）。
+**格式**（`core/src/drivers/credentials.rs`）：记录 = 250 B 头（`VLNC`、版本、条数、体长、`sequence`、8 B 设备 key、32 B CA 标量、名字表与 1 B `web` 位）+ 每条 `1 + 32 + 1 + 64 + 2 + 8` B + 4 B CRC；`VERSION = 1`、最多 10 条、`RECORD_BYTES = 1334`，`const _: () = assert!(...)` 钉住装得进一个扇区。旧版本记录不迁移，版本不等于 1 一律读成 `Opened::Blank`（`a_record_of_another_version_is_read_as_nothing`）。`web` 位存 STA 的 HTTP/HTTPS/跳转组合，同值不写盘（`the_web_configuration_survives_a_reset_and_only_a_change_writes`），全关或非法位被拒（`a_web_configuration_with_no_listener_is_refused`）。key 全 0 表示没存；`Store::set_key` 同值不写盘（`a_kept_key_survives_a_reset_and_only_a_change_writes`）。
 
 **读与写**：
 

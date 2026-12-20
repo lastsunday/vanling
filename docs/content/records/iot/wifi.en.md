@@ -3,8 +3,8 @@ title = "Wi-Fi Implementation Record"
 weight = 45
 sort_by = "weight"
 [extra]
-source_file_hash = "33b76eff70912dcd12a15cb8a57f631939a82a80"
-translated_at = "2026-12-14T04:20:00Z"
+source_file_hash = "a9da349f4829156f4aecfb4d22012e5622d9f022"
+translated_at = "2026-12-20T10:02:36Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -181,7 +181,7 @@ Authentication has only one product decision: with a passphrase → `Wpa2Persona
 
 **Partition**: `creds,data,undefined,,0x2000,`. `[measured]` Offline recheck (`espflash partition-table --to-binary <csv> -o pt.bin` then `--to-csv pt.bin`). The two 4 KiB slots (8 KiB) exist for **alternating two-slot writes**: one save writes only "the slot not written last time", and a read takes the one with the larger `sequence`; a power cut halfway leaves the other old copy. The subtype must be written as a **name** (`undefined` = `DATA_UNDEFINED` 0x06): writing hex makes `esp-idf-part` panic on `unwrap()`.
 
-**Format** (`core/src/drivers/credentials.rs`): a record = a 20 B header (magic `VLNC` + version + count + body length + `sequence` + an 8 B device key) + `1 + 32 + 1 + 64 + 2 + 8` B per entry + 4 B CRC; `VERSION = 3`, at most 10 entries, `RECORD_BYTES = 1104`, and a `const _: () = assert!(...)` pins that it fits in one sector. **v2 still loads**: every network survives and the key reads as "never set", then the next write upgrades to v3 (`a_version_two_record_keeps_its_networks_and_loads_without_a_key`); **v1 still reads as `Opened::Blank`** and has to be configured again (`a_version_one_record_is_read_as_nothing`). An all-zero key means none was stored; `Store::set_key` skips the write when the value is unchanged (`a_kept_key_survives_a_reset_and_only_a_change_writes`).
+**Format** (`core/src/drivers/credentials.rs`): a record = a 250 B header (`VLNC`, version, count, body length, `sequence`, an 8 B device key, a 32 B CA scalar, the name table and a 1 B `web` field) + `1 + 32 + 1 + 64 + 2 + 8` B per entry + 4 B CRC; `VERSION = 1`, at most 10 entries, `RECORD_BYTES = 1334`, and a `const _: () = assert!(...)` pins that it fits in one sector. Older records are not migrated: any version other than 1 reads as `Opened::Blank` (`a_record_of_another_version_is_read_as_nothing`). The `web` bits hold the station's HTTP/HTTPS/redirect combination and an unchanged value skips the write (`the_web_configuration_survives_a_reset_and_only_a_change_writes`); turning both listeners off or setting unknown bits is refused (`a_web_configuration_with_no_listener_is_refused`). An all-zero key means none was stored; `Store::set_key` skips the write when the value is unchanged (`a_kept_key_survives_a_reset_and_only_a_change_writes`).
 
 **Read and write**:
 

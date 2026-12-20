@@ -177,3 +177,73 @@ describe('a device session', () => {
     leader.close();
   });
 });
+
+function fakePermissions(initial: 'granted' | 'prompt' | 'denied') {
+  let listener: (() => void) | null = null;
+  const status = {
+    state: initial,
+    addEventListener: vi.fn((type: string, callback: () => void) => {
+      if (type === 'change') {
+        listener = callback;
+      }
+    }),
+    removeEventListener: vi.fn(() => {
+      listener = null;
+    }),
+  };
+  return {
+    permissions: { query: vi.fn(async () => status as unknown as PermissionStatus) },
+    status,
+    change(next: 'granted' | 'prompt' | 'denied') {
+      status.state = next;
+      listener?.();
+    },
+  };
+}
+
+describe('local network permission gating', () => {
+  it('waits for a user gesture before connecting from a more public page', async () => {
+    vi.stubGlobal('BroadcastChannel', undefined);
+    const fake = fakePermissions('prompt');
+    vi.stubGlobal('navigator', { permissions: fake.permissions });
+    const session = new DeviceSession(entry, 'https://console.example');
+
+    expect(session.getSnapshot().localPermission).toBe('prompt');
+    expect(FakeSocket.sockets).toHaveLength(0);
+    await vi.waitFor(() => expect(fake.status.addEventListener).toHaveBeenCalled());
+
+    session.authorize();
+    expect(session.getSnapshot().localPermission).toBe('requesting');
+    expect(FakeSocket.sockets).toHaveLength(1);
+    const socket = FakeSocket.sockets[0]!;
+    socket.open();
+    socket.receive({ t: 'ready' });
+    expect(session.getSnapshot().status).toBe('open');
+    session.close();
+  });
+
+  it('holds the connection while denied and retries once permission changes to granted', async () => {
+    vi.stubGlobal('BroadcastChannel', undefined);
+    const fake = fakePermissions('denied');
+    vi.stubGlobal('navigator', { permissions: fake.permissions });
+    const session = new DeviceSession(entry, 'https://console.example');
+
+    await vi.waitFor(() => expect(session.getSnapshot().localPermission).toBe('denied'));
+    expect(FakeSocket.sockets).toHaveLength(0);
+    session.authorize();
+    expect(FakeSocket.sockets).toHaveLength(0);
+
+    fake.change('granted');
+    await vi.waitFor(() => expect(FakeSocket.sockets).toHaveLength(1));
+    expect(session.getSnapshot().localPermission).toBe('granted');
+    session.close();
+  });
+
+  it('connects without a permission gate from loopback or a same-space page', () => {
+    vi.stubGlobal('BroadcastChannel', undefined);
+    const session = new DeviceSession(entry, 'http://localhost:4201');
+    expect(session.getSnapshot().localPermission).toBeNull();
+    expect(FakeSocket.sockets).toHaveLength(1);
+    session.close();
+  });
+});

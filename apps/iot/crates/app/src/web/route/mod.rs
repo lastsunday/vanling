@@ -6,9 +6,10 @@ use iot_core::drivers::playback::Sound;
 use iot_core::provision::BASE_URL;
 use iot_core::provision::scan::scan_json_len;
 use iot_core::ui::ThemeId;
+use iot_core::web::WebConfig;
 use iot_core::web::asset;
 use iot_core::web::http::{Method, Request, Response, Status};
-use iot_core::web::json::{Object, push_bssid, push_field, push_string};
+use iot_core::web::json::{Object, push_bool, push_bssid, push_field, push_string};
 use iot_core::web::key::DeviceKey;
 use iot_core::web::wire::{Bounded, Sink, push_usize};
 
@@ -61,6 +62,9 @@ pub struct RequestFacts<'a> {
     pub heap_free: usize,
     pub heap_total: usize,
     pub cert: Option<CertInfo>,
+    pub web: WebConfig,
+    /// Whether this build carries TLS; a no-TLS build forces the HTTP-only station page.
+    pub tls: bool,
 }
 
 const API: &str = "/api/v1/";
@@ -170,6 +174,56 @@ fn api<'a>(
                 response: Response::json(b"{\"ok\":true}"),
                 intent: None,
                 network: Some(NetworkCommand::SetKey(key)),
+            })
+        }
+        (Method::Get, "web") => {
+            if !context.setup {
+                return reply(Response::plain(
+                    Status::Forbidden,
+                    "the web settings are only read on the setup access point",
+                ));
+            }
+            json(scratch, |out| web_json(out, context))
+        }
+        (Method::Post, "web") => {
+            if !context.setup {
+                return reply(Response::plain(
+                    Status::Forbidden,
+                    "the web settings are only set on the setup access point",
+                ));
+            }
+            let Some(object) = Object::parse(request.body) else {
+                return reply(Response::plain(
+                    Status::BadRequest,
+                    "a JSON object is required",
+                ));
+            };
+            let (Some(http), Some(https), Some(redirect)) = (
+                object.bool("http"),
+                object.bool("https"),
+                object.bool("redirect"),
+            ) else {
+                return reply(Response::plain(
+                    Status::BadRequest,
+                    "http, https and redirect are booleans",
+                ));
+            };
+            let Some(web) = WebConfig::resolve(http, https, redirect) else {
+                return reply(Response::plain(
+                    Status::BadRequest,
+                    "at least one of http or https must stay on",
+                ));
+            };
+            if !context.tls && web != WebConfig::HTTP_ONLY {
+                return reply(Response::plain(
+                    Status::BadRequest,
+                    "this build has no TLS; only http is available",
+                ));
+            }
+            Action::Reply(Reply {
+                response: Response::json(b"{\"ok\":true}"),
+                intent: None,
+                network: Some(NetworkCommand::SetWeb(web)),
             })
         }
         (Method::Get, "state") => {
@@ -411,6 +465,22 @@ impl<'a, S: Sink> ManifestSink<'a, S> {
     fn finish(&mut self) -> bool {
         self.out.write(b"]}")
     }
+}
+
+fn web_json(out: &mut Bounded<'_>, context: &RequestFacts<'_>) -> usize {
+    let web = if context.tls {
+        context.web
+    } else {
+        WebConfig::HTTP_ONLY
+    };
+    let mut comma = false;
+    let written = out.write(b"{")
+        && push_bool(out, &mut comma, "http", web.http)
+        && push_bool(out, &mut comma, "https", web.https)
+        && push_bool(out, &mut comma, "redirect", web.redirect)
+        && push_bool(out, &mut comma, "tls", context.tls)
+        && out.write(b"}");
+    if written { out.written() } else { 0 }
 }
 
 fn session(out: &mut Bounded<'_>, context: &RequestFacts<'_>) -> usize {

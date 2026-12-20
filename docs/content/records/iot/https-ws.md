@@ -19,12 +19,12 @@ sort_by = "weight"
 HTTPS 只解决 scheme，浏览器还要验证 **URL 的主机名与证书 SAN 一致**。站点的地址由 DHCP 决定，构建期不可能写死；叶证书每次开机把**当前地址**写进 SAN，同时保留 `vanling.local`，固件再跑一个只回答 `vanling.local A` 的 mDNS 响应器。所以 `https://<ip>` 与 `https://vanling.local` 都能直接打开。
 
 - 配网 AP 仍是纯 HTTP（`http://192.168.4.1`）：它只负责把凭据交出去，不需要媒体，也就没有 secure context 的问题。
-- 不装 CA 时相当于自签，浏览器给一次可继续的警告；装锚后无警告，页面保持 secure context。锚从 `http://<ip>/ca.der` 下载，这是 80 端口唯一返回正文的请求。
+- 不装 CA 时相当于自签，浏览器给一次可继续的警告；装锚后无警告，页面保持 secure context。锚可从 `http://<ip>/ca.der` 下载（开启 HTTP 时，跳转模式下明文返回 `/ca.der` 也保留）；80 端口关闭时只能预装锚或从 `https://<ip>/ca.der` 获取。
 - 手机与桌面的警告文案和点击路径没有逐项记录。`[据称]`
 
 ## 证书与密钥
 
-设备自己签：首启（`creds` 记录里没有 CA 标量）生成 P-256 CA，私钥 32 B 存进 `creds` v4；叶密钥每次开机重新生成、不落盘；两者都在片上用 `p256` 做 ECDSA-SHA256。仓库里的 `apps/iot/crates/app/certs/` 和 `include_bytes!` 已经删除。
+设备自己签：首启（`creds` 记录里没有 CA 标量）生成 P-256 CA，私钥 32 B 存进 `creds`（单版本 1）；叶密钥每次开机重新生成、不落盘；两者都在片上用 `p256` 做 ECDSA-SHA256。仓库里的 `apps/iot/crates/app/certs/` 和 `include_bytes!` 已经删除。
 
 - CA 与叶证书的有效期都固定为 2026-01-01 到 2036-01-01。服务器只签名，不验证自己的链；`TimeProvider` 固定为 2026-01-01。固定时钟只让会话恢复的 `freshness` 判假（那是 0-RTT 的门槛，0-RTT 关着），恢复本身照常。
 - 叶密钥同样是 P-256。`[实测]` 试过 Ed25519 叶子（CA 仍 P-256）：Chrome headless 与只报 `ECDSA+SHA256` 的 openssl 都进不了握手（设备日志 `PeerIncompatible(NoSignatureSchemesInCommon)`），浏览器的 `signature_algorithms` 里没有 `ed25519`。P-256 签名比 Ed25519 贵约 70 ms（ClientHello 一趟 196–203 ms 对 129 ms），但断浏览器换不值；`ed25519-dalek` 依赖已删。证书显示 `EC (prime256v1)`，仍由 P-256 CA 签出。
@@ -51,7 +51,7 @@ HTTPS 只解决 scheme，浏览器还要验证 **URL 的主机名与证书 SAN �
 - 站态开 16 条页面 socket（`STA_PAGE_SOCKETS`，S3 专属；C6 的堆放不下 16 条，16 条会让它在挂载页面服务器时 `memory allocation of 5840 bytes failed` 反复重启），RX 12 KiB、TX 24 KiB，一条 TLS 记录不再被 4 KiB 缓冲截断；socket 缓冲全部堆分配，不占主栈的静态池。C6 的 socket 与记录缓冲另有一套更小的数值，见下节。
 - `set_nagle_enabled(false)`：答案按加密速度直接发出，不等一个满段。
 - 握手与首请求分开计时：握手 10 s，首请求 3 s。第一次读同时驱动 TLS 握手，所以只有它用长预算。
-- 80 端口只做两件事：`GET /ca.der` 回明文 DER，其余 301 到 `https://<host><path>`；`Host` 头优先，没有就回落到当前 IPv4。配网 AP 仍是纯 HTTP，不加这条监听。
+- STA 的端口按 `creds` 持久化的 `WebConfig` 分派，最多两个服务：HTTP+HTTPS+跳转时 443 跑完整页面、80 只做轻量跳转器（`GET /ca.der` 回明文 DER，其余 301 到 `https://<host><path>`，`Host` 优先、缺失回落到当前 IPv4）；HTTP+HTTPS 且不跳转时两端口都跑完整页面；仅 HTTP 时只有 80 页面；仅 HTTPS 时只有 443 页面、80 不监听。无 TLS 构建强制 HTTP-only（`effective_web()`）。配网 AP 仍是纯 HTTP，不走这套监听。
 - S3 的 `PRODUCT_HEAP_BYTES` 从 512 KiB 提到 6 MiB（8 MiB PSRAM 的余量留给媒体）；16 条全忙约 1.4 MiB。
 - **收尾的排空预算必须盖住一次重传**：TCP 只保证字节流按序到达，而 TLS 记录要整条才能解密，所以一条 16 KiB 记录被丢掉一个段时，对端在补齐前拿到的明文是零。smoltcp 的 RTO 从 1 s 起、丢一次翻倍，`settle` 原先给 1 s 就 `abort`，正好卡在重传之前：`[实测]` CSS 16,845 B 的答案写入只用 38 ms，收尾时 `send_queue` 停在 5,633 B 一动不动，1 s 到点复位，客户端 15 s 后收到 0 字节。现在给 10 s，复位前把残余字节数打进 debug 日志。
 - 站态的 TX 缓冲 24 KiB 只是**应用侧**的上限；真正一次能压给电台的帧数由 `esp-radio` 的 `TX_QUEUE` 与驱动的内部堆决定。这块板给电台 48 KiB 内部堆（15.5 KiB `dram_seg` + 32 KiB 收回的 dcache），6 个动态 RX 缓冲之后实测还剩 14.3 KiB（`driver heap 14300 B of 48640 B left after init`）。`TX_QUEUE` 仍是 4：rc.0 的 `WIFI_TX_RETRY`（默认开，`.cargo/config.toml` 钉住）把被拒的帧留在队列里等下次轮询，不再像 beta.1 那样交出去就消失。`MAX_BURST_SIZE` 由 3 调到 4，等于 4 个动态 RX 缓冲：只改下行一次取多少，不多占堆，也不动 TX 队列。`[实测，beta.1 时代]` CSS 的 12 帧突发约有 11 KiB 被 ACK、其余靠重传补上，说明瓶颈在丢包，不在「突发过大」。

@@ -20,7 +20,7 @@ use iot_core::drivers::credentials::{CertNames, FlashRegion, Store};
 use iot_core::provision::{PIECE_BYTES, ParseError, Request, Response, Status};
 use iot_core::web::cert::Ca;
 use iot_core::web::session::Sessions;
-use iot_core::web::{HTTP_PORT, HTTPS_PORT, Method};
+use iot_core::web::{HTTP_PORT, Method, WebConfig};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, UnixTime};
 use rustls::server::{ServerConfig, StoresServerSessions, UnbufferedServerConnection};
 use rustls::time_provider::TimeProvider;
@@ -260,13 +260,12 @@ pub(super) fn regenerate_ca<R: FlashRegion>(saved: Option<&mut Store<R>>) -> Opt
 
 pub(super) type SecureConfig = Arc<ServerConfig>;
 
-pub(super) fn secure_config(watch: &LinkWatch, setup: bool) -> Option<SecureConfig> {
-    if setup { None } else { watch.tls.secure() }
+pub(super) fn secure_config(watch: &LinkWatch, tls_on: bool) -> Option<SecureConfig> {
+    if tls_on { watch.tls.secure() } else { None }
 }
 
-/// The port a socket's listener is bound to: the station's page is TLS-only.
-pub(super) fn page_port(setup: bool) -> u16 {
-    if setup { HTTP_PORT } else { HTTPS_PORT }
+pub(super) fn effective_web(web: WebConfig) -> WebConfig {
+    web
 }
 
 /// One accepted connection, before and after the TLS handshake.
@@ -323,14 +322,19 @@ impl<'s, 'b> Stream<'s, 'b> {
     }
 }
 
-/// Runs the station's page server beside the port-80 redirector on a TLS build.
+/// Runs the station's page server beside the port-80 redirector when port 80 only redirects.
 pub(super) async fn station_page<P: Future<Output = !>>(
     page: P,
     stack: Stack<'_>,
     watch: &LinkWatch,
 ) -> ! {
-    let (_, never) = embassy_futures::join::join(page, redirect(stack, watch)).await;
-    match never {}
+    let web = effective_web(watch.web());
+    if web.http && web.https && web.redirect {
+        let (_, never) = embassy_futures::join::join(page, redirect(stack, watch)).await;
+        match never {}
+    } else {
+        page.await
+    }
 }
 
 /// Port 80 on the station: every request but `/ca.der` is a 301 to the HTTPS page, so a typed

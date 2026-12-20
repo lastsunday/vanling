@@ -101,6 +101,7 @@ beforeEach(() => {
   localStorage.clear();
   localStorage.setItem('vanling.lang', 'en');
   localStorage.setItem('vanling.device-key', 'ABCD2345');
+  vi.stubEnv('VITE_WEB_SIM', '1');
   document.body.innerHTML = '<div id="root"></div>';
   window.history.replaceState(null, '', '/');
   api.hello.mockReset();
@@ -119,6 +120,7 @@ afterEach(async () => {
   const feedback = await import('../src/feedback');
   feedback.clearFeedback();
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe('console entry', () => {
@@ -130,6 +132,26 @@ describe('console entry', () => {
     mounted = true;
 
     await waitFor(() => expect(document.querySelector('.device-card-main')).toBeTruthy());
+    expect(api.hello).toHaveBeenCalled();
+    expect(connection.instances).toHaveLength(1);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('skips the same-origin hello probe for real-device debugging in dev', async () => {
+    vi.stubEnv('VITE_WEB_SIM', '');
+    localStorage.removeItem('vanling.device-key');
+    localStorage.setItem(
+      'vanling.devices',
+      JSON.stringify([{ address: 'http://192.168.1.20', key: 'ABCD2345', addedAt: 1 }]),
+    );
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await act(async () => {
+      await import('../src/main');
+    });
+    mounted = true;
+
+    await waitFor(() => expect(document.querySelector('.device-card-main')).toBeTruthy());
+    expect(api.hello).not.toHaveBeenCalled();
     expect(connection.instances).toHaveLength(1);
     expect(errors).not.toHaveBeenCalled();
   });

@@ -15,7 +15,7 @@ use iot_core::drivers::network::{
 
 use super::link::{Origin, Outcome, hold};
 use super::scan::{Rest, round, scan, wait};
-use super::store::{any, forget, remember_key};
+use super::store::{any, forget, remember_key, remember_web};
 use super::tls;
 use super::{LinkWatch, SETUP_SOCKETS, discard_setup, mac_of, provision, seed_from};
 
@@ -345,6 +345,10 @@ where
                     forget(watch.scan(), saved.as_deref_mut(), Some(history), &ssid);
                 }
                 NetworkCommand::SetKey(key) => remember_key(saved.as_deref_mut(), key),
+                NetworkCommand::SetWeb(web) => {
+                    remember_web(saved.as_deref_mut(), web);
+                    watch.note_web(web);
+                }
                 NetworkCommand::SetCertNames(names) => {
                     if let Some(ca) = tls::set_cert_names(saved.as_deref_mut(), names) {
                         watch.set_ca(ca);

@@ -43,6 +43,25 @@ export function isSameOrigin(address: string): boolean {
   }
 }
 
+/**
+ * Dev-server default address from `VITE_DEVICE_ADDRESS`; only read in Vite's DEV mode.
+ * The key is still entered in the UI and never comes from the environment.
+ */
+export function devDeviceAddress(): string {
+  if (!import.meta.env.DEV) {
+    return '';
+  }
+  const raw = import.meta.env.VITE_DEVICE_ADDRESS;
+  if (typeof raw !== 'string' || !raw.trim()) {
+    return '';
+  }
+  try {
+    return normalizeAddress(raw);
+  } catch {
+    return '';
+  }
+}
+
 export function hostOrigin(): string | null {
   if (typeof window === 'undefined' || !/^https?:$/.test(window.location.protocol)) {
     return null;
@@ -52,4 +71,16 @@ export function hostOrigin(): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * Whether to probe the same-origin `/api/v1/hello` at boot.
+ * A production page is served by its device; the dev server only proxies `/api` to `web-sim`
+ * when explicitly enabled, so real-device debugging never falls onto an unused proxy.
+ */
+export function hostProbeEnabled(): boolean {
+  if (!import.meta.env.DEV) {
+    return true;
+  }
+  return import.meta.env.VITE_WEB_SIM === '1';
 }

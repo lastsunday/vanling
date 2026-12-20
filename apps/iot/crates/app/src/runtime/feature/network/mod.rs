@@ -17,6 +17,7 @@ use iot_core::drivers::credentials::{CertNames, FlashRegion, Store};
 use iot_core::drivers::network::{Ipv4, LinkStatus, SetupHost, Ssid, Station};
 use iot_core::provision::setup_ap_ssid;
 use iot_core::web::DeviceKey;
+use iot_core::web::WebConfig;
 use iot_core::web::cert::Ca;
 
 use crate::NetworkWorker;
@@ -127,7 +128,14 @@ where
         .expect("the station hands its interface over on the first ask");
     let mac = mac_of(&device);
     let seed = seed_from(mac);
-    let watch = LinkWatch::new(ctx, speaker, voice);
+    let watch = LinkWatch::new(
+        ctx,
+        speaker,
+        voice,
+        saved
+            .as_deref()
+            .map_or(WebConfig::DEFAULT, |store| store.web()),
+    );
     watch.note_mac(mac).await;
     if let Some(ca) = tls::ensure_ca(saved.as_deref_mut()) {
         let mut fingerprint = alloc::string::String::new();
@@ -193,12 +201,19 @@ pub(super) struct LinkWatch {
     served: Cell<u32>,
     /// This boot's key; the setup page may replace the one it was born with.
     key: Cell<DeviceKey>,
+    /// The station listeners the setup page chose.
+    web: Cell<WebConfig>,
     /// The device's CA and the per-address server config; empty on a no-TLS build.
     tls: tls::Tls,
 }
 
 impl LinkWatch {
-    fn new(ctx: NetCtx, speaker: Option<&'static Shared>, voice: &'static VoiceHub) -> Self {
+    fn new(
+        ctx: NetCtx,
+        speaker: Option<&'static Shared>,
+        voice: &'static VoiceHub,
+        web: WebConfig,
+    ) -> Self {
         Self {
             ctx,
             speaker,
@@ -209,6 +224,7 @@ impl LinkWatch {
             hardware: Cell::new([0; 6]),
             served: Cell::new(0),
             key: Cell::new(ctx.key),
+            web: Cell::new(web),
             tls: tls::Tls::new(),
         }
     }
@@ -284,6 +300,14 @@ impl LinkWatch {
             .ctx
             .bus
             .try_send(Intent::Business(BusinessIntent::Web(intent)));
+    }
+
+    fn web(&self) -> WebConfig {
+        self.web.get()
+    }
+
+    fn note_web(&self, web: WebConfig) {
+        self.web.set(web);
     }
 
     fn state(&self) -> Option<WebState> {

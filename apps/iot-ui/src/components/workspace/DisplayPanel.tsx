@@ -184,7 +184,7 @@ export function LampsSection({ state, send, online = true }: DisplaySectionProps
     );
   }
   return (
-    <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
+    <SimpleGrid cols={lampSlots.length === 1 ? 1 : { base: 1, sm: 2 }} spacing="md">
       {lampSlots.map((instance) => (
         <LampCard
           key={instance}

@@ -4,11 +4,13 @@ import {
   scanSchema,
   sessionSchema,
   stateSchema,
+  webConfigSchema,
   type Action,
   type Cert,
   type DeviceState,
   type Hello,
   type Scan,
+  type WebConfig,
 } from './schemas';
 
 const KEY_STORAGE = 'vanling.device-key';
@@ -94,5 +96,24 @@ export async function sendAction(action: Action): Promise<void> {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(action),
+  });
+}
+
+export async function fetchWeb(): Promise<WebConfig> {
+  const response = await request('/api/v1/web');
+  return webConfigSchema.parse(await response.json());
+}
+
+export async function saveWeb(
+  web: Pick<WebConfig, 'http' | 'https' | 'redirect'>,
+): Promise<void> {
+  await request('/api/v1/web', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      http: web.http,
+      https: web.https,
+      redirect: web.redirect,
+    }),
   });
 }

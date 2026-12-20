@@ -14,6 +14,7 @@ use iot_app::web::route::{Action, RequestFacts, route};
 use iot_core::drivers::network::{AccessPoint, ApList, Ssid};
 use iot_core::provision::{PIECE_BYTES, ParseError, Piece, Request, ScanJson, scan_json_row};
 use iot_core::ui::Layout;
+use iot_core::web::WebConfig;
 use iot_core::web::key::DeviceKey;
 
 const REQUEST_BYTES: usize = 2_048;
@@ -136,6 +137,8 @@ fn serve(
         heap_free: 64 * 1024,
         heap_total: 64 * 1024,
         cert: None,
+        web: WebConfig::DEFAULT,
+        tls: true,
     };
     let mut scratch = [0u8; SCRATCH_BYTES];
     let action = route(&request, &mut scratch, &context);

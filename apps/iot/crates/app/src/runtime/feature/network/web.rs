@@ -23,7 +23,7 @@ use iot_core::provision::{
     PIECE_BYTES, ParseError, Piece, Request, Response, ScanJson, Status, scan_json_row,
     setup_ap_ssid,
 };
-use iot_core::web::Method;
+use iot_core::web::{HTTP_PORT, HTTPS_PORT, Method, WebConfig};
 
 use super::LinkWatch;
 use super::close::{self, settled};
@@ -103,15 +103,44 @@ impl<const N: usize, const RX: usize, const TX: usize> PageBuffers<N, RX, TX> {
     }
 }
 
-/// `setup` is the access point: it may open a session and browse the scan list.
+/// Which ports and stream kinds a page pool listens on.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Site {
+    Setup,
+    Station(WebConfig),
+}
+
+impl Site {
+    fn is_setup(self) -> bool {
+        matches!(self, Self::Setup)
+    }
+
+    fn listener(self, index: usize) -> (u16, bool) {
+        match self {
+            Self::Setup => (HTTP_PORT, false),
+            Self::Station(web) if web.http && web.https && !web.redirect => {
+                if index.is_multiple_of(2) {
+                    (HTTPS_PORT, true)
+                } else {
+                    (HTTP_PORT, false)
+                }
+            }
+            Self::Station(web) if web.https => (HTTPS_PORT, true),
+            Self::Station(_) => (HTTP_PORT, false),
+        }
+    }
+}
+
+/// `site` names the setup access point or the station listeners.
 pub(super) async fn serve<const N: usize, const RX: usize, const TX: usize>(
     buffers: &mut PageBuffers<N, RX, TX>,
     stack: Stack<'_>,
     mac: [u8; 6],
     watch: &LinkWatch,
     page_read: Option<&PageRead>,
-    setup: bool,
+    site: Site,
 ) -> ! {
+    let setup = site.is_setup();
     let name = setup_ap_ssid(AP_PREFIX, mac);
     // Every buffer is heap-backed: sixteen sockets of this size would otherwise sit in the
     // network task's static pool, which is counted against the main stack.
@@ -137,14 +166,19 @@ pub(super) async fn serve<const N: usize, const RX: usize, const TX: usize>(
     // One future per socket: a serial loop lets smoltcp reset the SYNs that arrive while the
     // only listener answers. Each is boxed: sixteen of them inline are ~125 KB of the main
     // stack in the caller's frame, which is more than this part has.
+    let mut index = 0;
     let lanes: [Pin<Box<dyn Future<Output = ()> + '_>>; N] = sockets.each_mut().map(|socket| {
-        Box::pin(serve_socket(socket, mac, watch, &name, page_read, setup))
-            as Pin<Box<dyn Future<Output = ()> + '_>>
+        let (port, tls_on) = site.listener(index);
+        index += 1;
+        Box::pin(serve_socket(
+            socket, mac, watch, &name, page_read, setup, port, tls_on,
+        )) as Pin<Box<dyn Future<Output = ()> + '_>>
     });
     let _ = join_array(lanes).await;
     unreachable!("a page server only ends when the caller drops it")
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn serve_socket(
     socket: &mut TcpSocket<'_>,
     mac: [u8; 6],
@@ -152,6 +186,8 @@ async fn serve_socket(
     name: &Ssid,
     page_read: Option<&PageRead>,
     setup: bool,
+    port: u16,
+    tls_on: bool,
 ) {
     loop {
         // The page can stop the server without touching the radio; the answer in flight
@@ -172,12 +208,7 @@ async fn serve_socket(
             );
             socket.abort();
         }
-        match select(
-            Timer::after(ARM_WINDOW),
-            socket.accept(tls::page_port(setup)),
-        )
-        .await
-        {
+        match select(Timer::after(ARM_WINDOW), socket.accept(port)).await {
             Either::First(()) | Either::Second(Err(_)) => continue,
             Either::Second(Ok(())) => {
                 log::debug!("[WEB] accepted from {:?}", socket.remote_endpoint());
@@ -187,7 +218,7 @@ async fn serve_socket(
         // reaches `ANSWER_BUDGET`.
         let mut served = 0;
         let mut command = None;
-        let secure = tls::secure_config(watch, setup);
+        let secure = tls::secure_config(watch, tls_on);
         let Some(mut stream) = Stream::new(socket, secure.as_ref()) else {
             log::warn!("[WEB] a TLS session would not start; the socket is dropped");
             socket.abort();
@@ -343,6 +374,8 @@ async fn answer(
         heap_free: watch.heap_free(),
         heap_total: watch.heap_total(),
         cert,
+        web: tls::effective_web(watch.web()),
+        tls: cfg!(feature = "tls"),
     };
     if request.method == Method::Get && request.path == "/ws" {
         watch.note_served();
@@ -377,6 +410,9 @@ async fn answer(
         Action::Reply(reply) => {
             if let Some(NetworkCommand::SetKey(key)) = &reply.network {
                 watch.note_key(*key);
+            }
+            if let Some(NetworkCommand::SetWeb(web)) = &reply.network {
+                watch.note_web(*web);
             }
             if let Some(intent) = reply.intent {
                 watch.bus().send(Intent::Business(intent)).await;

@@ -3,8 +3,8 @@ title = "HTTPS, WebSocket and Live Media Record"
 weight = 68
 sort_by = "weight"
 [extra]
-source_file_hash = "a295bc4aec0becaa92a7add3bc0e7a0defca7320"
-translated_at = "2026-12-18T12:34:40Z"
+source_file_hash = "14e77cfdca03692dc3f3e4cf9bdacf08d62d395b"
+translated_at = "2026-12-20T10:02:35Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -22,12 +22,12 @@ Every claim is tagged: **`[test]`** has a unit test, **`[measured]`** has a hard
 HTTPS fixes the scheme; the browser still checks that **the URL's host matches the certificate SAN**. The station's address comes from DHCP and cannot be baked in at build time; the leaf lists **the current address** on every boot and always keeps `vanling.local`, and the firmware runs an mDNS responder that answers `vanling.local A`. Both `https://<ip>` and `https://vanling.local` open the page directly.
 
 - The setup access point stays plain HTTP (`http://192.168.4.1`): it only hands over credentials, needs no media, and has no secure-context problem.
-- Without the anchor the page is the equivalent of self-signed and gets a one-time warning; installing the anchor removes it and keeps the page a secure context. The anchor downloads from `http://<ip>/ca.der`, the only request on port 80 that returns a body.
+- Without the anchor the page is the equivalent of self-signed and gets a one-time warning; installing the anchor removes it and keeps the page a secure context. The anchor can be downloaded from `http://<ip>/ca.der` when HTTP is on (redirect mode still serves plaintext `/ca.der`); with port 80 off, trust the anchor out of band or fetch it from `https://<ip>/ca.der`.
 - Warning text and click paths on phones and desktops were not recorded per browser. `[alleged]`
 
 ## Certificates and keys
 
-The device signs for itself: on the first boot that finds no CA scalar in the `creds` record it makes a P-256 CA and stores the 32-byte scalar in `creds` v4; the leaf key is generated per boot and never persisted. Both are signed on the part with `p256` and ECDSA-SHA256. The `apps/iot/crates/app/certs/` directory and every `include_bytes!` are gone.
+The device signs for itself: on the first boot that finds no CA scalar in the `creds` record it makes a P-256 CA and stores the 32-byte scalar in `creds` (single version 1); the leaf key is generated per boot and never persisted. Both are signed on the part with `p256` and ECDSA-SHA256. The `apps/iot/crates/app/certs/` directory and every `include_bytes!` are gone.
 
 - The CA and leaf are valid from 2026-01-01 to 2036-01-01. The server signs and does not validate its own chain; the `TimeProvider` is fixed at 2026-01-01. The frozen clock only makes a resumed session's `freshness` false (that gates 0-RTT, which is off); resumption itself still works.
 - The leaf key is P-256 too. `[measured]` an Ed25519 leaf (CA still P-256) was tried: Chrome headless and an openssl that offers only `ECDSA+SHA256` cannot complete the handshake (`PeerIncompatible(NoSignatureSchemesInCommon)` in the device log), because browsers leave `ed25519` out of `signature_algorithms`. A P-256 signature costs about 70 ms more than Ed25519 (ClientHello pass 196–203 ms against 129 ms), but losing browsers is not worth it; the `ed25519-dalek` dependency is gone. The certificate says `EC (prime256v1)` and is still signed by the P-256 CA.
@@ -54,7 +54,7 @@ Dependencies: `rustls 0.23` with default features off, `custom-provider` and `ha
 - The station runs 16 page sockets (`STA_PAGE_SOCKETS`, S3 only; the C6's heap does not hold sixteen, and sixteen make it reboot in a loop with `memory allocation of 5840 bytes failed` while mounting the page server) with 12 KiB RX and 24 KiB TX, so a TLS record is no longer cut by a 4 KiB buffer; every socket buffer is heap-allocated and does not sit in the main stack's static pool. The C6's sockets and record buffers use a smaller set of their own, see below.
 - `set_nagle_enabled(false)`: answers leave as fast as they are encrypted rather than waiting for a full segment.
 - Handshake and first request are timed separately: 10 s for the handshake, 3 s for the request. The first read also drives the TLS handshake, so only it gets the long budget.
-- Port 80 does two things: `GET /ca.der` returns the plaintext DER, everything else is a 301 to `https://<host><path>`. The `Host` header wins; without one it falls back to the current IPv4. The setup access point stays plain HTTP and gets no such listener.
+- Station ports follow the persisted `WebConfig`, with at most two services: HTTP+HTTPS+redirect runs the full page on 443 and only a lightweight redirector on 80 (`GET /ca.der` returns the plaintext DER, everything else is a 301 to `https://<host><path>`, `Host` wins and falls back to the current IPv4); HTTP+HTTPS without redirect serves the full page on both; HTTP-only runs only the 80 page; HTTPS-only runs only the 443 page and does not listen on 80. No-TLS builds force HTTP-only (`effective_web()`). The setup access point stays plain HTTP and gets none of these listeners.
 - The S3's `PRODUCT_HEAP_BYTES` went from 512 KiB to 6 MiB (the other 2 MiB of PSRAM stay for media); sixteen busy sockets cost about 1.4 MiB.
 - **The drain budget after an answer must outlast one retransmission.** TCP only promises an ordered byte stream, while a TLS record has to arrive whole before anything decrypts, so one lost segment of a 16 KiB record leaves the peer with zero plaintext until it is filled in. smoltcp's RTO starts at 1 s and doubles, and `settle` used to `abort` after 1 s, exactly before the retransmission: `[measured]` the 16,845 B CSS answer took 38 ms to write, `send_queue` then sat still at 5,633 B, the budget expired, the socket was reset, and the client received 0 bytes 15 s later. It is 10 s now, and the leftover count goes to the debug log.
 - The station's 24 KiB TX buffer is only the **application-side** ceiling; how many frames can be pushed at the radio in one go is set by `esp-radio`'s `TX_QUEUE` and the driver's internal heap. This board gives the radio 48 KiB of internal heap (15.5 KiB `dram_seg` plus 32 KiB of reclaimed dcache), and six dynamic RX buffers still leave 14.3 KiB (`driver heap 14300 B of 48640 B left after init`). `TX_QUEUE` stays at 4: rc.0's `WIFI_TX_RETRY` (on by default, pinned in `.cargo/config.toml`) keeps a rejected frame queued for the next poll instead of letting it vanish after submission the way beta.1 did. `MAX_BURST_SIZE` went from 3 to 4, the four dynamic RX buffers: it only changes how much the downlink advertises at once, costs no extra heap and leaves the TX queue alone. `[measured, beta.1 era]` about 11 KiB of the CSS's 12-frame burst was acknowledged and the rest came from retransmission, so the bottleneck is loss, not "the burst is too big".

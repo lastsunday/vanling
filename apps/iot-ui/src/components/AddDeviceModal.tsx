@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Group, Modal, PasswordInput, Stack, Text, TextInput } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import { deviceStore, normalizeKey, validKey, type DeviceEntry } from '../devices';
 import { normalizeAddress } from '../endpoint';
+import { localPermissionFor } from '../localNetwork';
 
 /** Add a device by address + key, or edit the key/label of one already in the list. */
 export function AddDeviceModal({
@@ -35,6 +36,13 @@ export function AddDeviceModal({
   }, [opened, initial, defaultAddress]);
 
   const editing = Boolean(initial);
+  const requiresLocalPermission = useMemo(() => {
+    try {
+      return localPermissionFor(window.location.origin, normalizeAddress(address)) !== null;
+    } catch {
+      return false;
+    }
+  }, [address]);
 
   const submit = () => {
     setError(null);
@@ -81,6 +89,11 @@ export function AddDeviceModal({
           className="mono"
           autoFocus={!editing}
         />
+        {requiresLocalPermission ? (
+          <Text size="xs" c="dimmed">
+            {t('permission.addHint')}
+          </Text>
+        ) : null}
         <TextInput
           label={t('device.label')}
           placeholder={t('device.labelPlaceholder')}
