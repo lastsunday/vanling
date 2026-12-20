@@ -199,6 +199,72 @@ describe('the device WebSocket connection', () => {
     connection.close();
   });
 
+  it('retries a reboot with backoff until the device answers again', () => {
+    const statuses: string[] = [];
+    const connection = new DeviceConnection('http://192.168.1.20', 'ABCD2345', {
+      onStatus: (status) => statuses.push(status),
+      onState: () => undefined,
+      onDevice: () => undefined,
+      onManifest: () => undefined,
+      onError: () => undefined,
+    });
+    connection.connect();
+    const first = FakeSocket.sockets[0]!;
+    first.open();
+    first.receive({ t: 'ready' });
+    // The reboot drops the socket before the device is back; the second attempt fails too.
+    first.onclose?.({ code: 1006 });
+    vi.advanceTimersByTime(400);
+    expect(FakeSocket.sockets).toHaveLength(2);
+    const second = FakeSocket.sockets[1]!;
+    second.onclose?.({ code: 1006 });
+    vi.advanceTimersByTime(799);
+    expect(FakeSocket.sockets).toHaveLength(2);
+    vi.advanceTimersByTime(1);
+    expect(FakeSocket.sockets).toHaveLength(3);
+    const third = FakeSocket.sockets[2]!;
+    third.open();
+    third.receive({ t: 'ready' });
+    third.receive({ t: 'describe', id: 1, device: info, manifest });
+    expect(statuses).toEqual(['connecting', 'open', 'lost', 'connecting', 'lost', 'connecting', 'open']);
+    connection.close();
+  });
+
+  it('reports a reboot as lost immediately and redials after the grace delay', () => {
+    const statuses: string[] = [];
+    const connection = new DeviceConnection('http://192.168.1.20', 'ABCD2345', {
+      onStatus: (status) => statuses.push(status),
+      onState: () => undefined,
+      onDevice: () => undefined,
+      onManifest: () => undefined,
+      onError: () => undefined,
+    });
+    connection.subscribeFields(['link']);
+    connection.connect();
+    const first = FakeSocket.sockets[0]!;
+    first.open();
+    first.receive({ t: 'ready' });
+    expect(statuses).toEqual(['connecting', 'open']);
+
+    expect(connection.sendAction({ op: 'system', action: 'reboot' })).toBe(true);
+    expect(sent(first).at(-1)).toMatchObject({ t: 'op', op: 'system', action: 'reboot' });
+    expect(statuses.at(-1)).toBe('lost');
+    expect(first.readyState).toBe(FakeSocket.CLOSED);
+    expect(FakeSocket.sockets).toHaveLength(1);
+
+    vi.advanceTimersByTime(599);
+    expect(FakeSocket.sockets).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(FakeSocket.sockets).toHaveLength(2);
+    expect(statuses.at(-1)).toBe('connecting');
+    const second = FakeSocket.sockets[1]!;
+    second.open();
+    expect(sent(second).find((line) => line.t === 'sub')).toEqual({ t: 'sub', fields: 'link' });
+    second.receive({ t: 'ready' });
+    expect(statuses.at(-1)).toBe('open');
+    connection.close();
+  });
+
   it('opens the video lane with its own ask and streams binary frames', () => {
     const connection = new DeviceConnection('https://vanling.local', 'ABCD2345', {
       onStatus: () => undefined,

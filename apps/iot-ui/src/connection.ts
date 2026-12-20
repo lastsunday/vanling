@@ -11,6 +11,9 @@ import {
 
 export type ConnectionStatus = 'connecting' | 'open' | 'lost' | 'refused';
 
+/** Wait for the firmware's reboot grace before the first reconnect attempt. */
+const REBOOT_RECONNECT_MS = 600;
+
 export interface MediaOptions {
   audio?: boolean;
   video?: boolean;
@@ -128,7 +131,11 @@ export class DeviceConnection {
   }
 
   sendAction(action: Action): boolean {
-    return this.sendJson({ t: 'op', id: this.nextId++, ...action });
+    const sent = this.sendJson({ t: 'op', id: this.nextId++, ...action });
+    if (sent && action.op === 'system' && action.action === 'reboot') {
+      this.restartAfterReboot();
+    }
+    return sent;
   }
 
   sendMedia(options: MediaOptions): boolean {
@@ -279,6 +286,27 @@ export class DeviceConnection {
     this.closeVideo();
     this.socket?.close();
     this.socket = null;
+  }
+
+  /** Marks the device offline at once and redials once its reboot grace has passed. */
+  private restartAfterReboot(): void {
+    const socket = this.socket;
+    this.socket = null;
+    window.clearTimeout(this.timer);
+    this.attempt = 0;
+    this.callbacks.onStatus('lost');
+    if (socket) {
+      socket.onopen = null;
+      socket.onmessage = null;
+      socket.onclose = null;
+      socket.onerror = null;
+      socket.close();
+    }
+    this.timer = window.setTimeout(() => {
+      if (!this.stopped) {
+        this.open();
+      }
+    }, REBOOT_RECONNECT_MS);
   }
 
   private open() {

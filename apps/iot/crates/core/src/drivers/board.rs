@@ -123,6 +123,17 @@ pub trait HasWifi: Board {
     fn take_wifi(&mut self) -> Option<Box<Self::Station>>;
 }
 
+/// The part's own control surface, kept apart from the page's intent model.
+pub trait DeviceControl: Sync {
+    /// Restarts from a clean boot; a fault path has its own reset.
+    fn reboot(&self);
+}
+
+/// Board owning the part's control surface.
+pub trait HasControl: Board {
+    fn take_control(&mut self) -> Box<dyn DeviceControl>;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

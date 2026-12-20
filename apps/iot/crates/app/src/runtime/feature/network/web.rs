@@ -4,7 +4,7 @@
 use crate::assets::AP_PREFIX;
 use crate::shared::intent::Intent;
 use crate::shared::snapshot::STATE_BYTES;
-use crate::state::NetworkCommand;
+use crate::state::{ControlCommand, NetworkCommand};
 use crate::web::route::CertInfo;
 use crate::web::route::{Action, RequestFacts, route};
 use alloc::boxed::Box;
@@ -28,6 +28,7 @@ use iot_core::web::{HTTP_PORT, HTTPS_PORT, Method, WebConfig};
 use super::LinkWatch;
 use super::close::{self, settled};
 use super::limits::{STA_PAGE_SOCKETS, STA_RX_BYTES, STA_TX_BYTES};
+use super::reboot;
 use super::tls::{self, Stream};
 use super::ws::{self, Lane};
 
@@ -218,6 +219,7 @@ async fn serve_socket(
         // reaches `ANSWER_BUDGET`.
         let mut served = 0;
         let mut command = None;
+        let mut control = None;
         let secure = tls::secure_config(watch, tls_on);
         let Some(mut stream) = Stream::new(socket, secure.as_ref()) else {
             log::warn!("[WEB] a TLS session would not start; the socket is dropped");
@@ -234,7 +236,8 @@ async fn serve_socket(
             };
             served += 1;
             command = answered.command;
-            if command.is_some() || !answered.keep || !watch.serving() {
+            control = answered.control;
+            if command.is_some() || control.is_some() || !answered.keep || !watch.serving() {
                 break;
             }
         }
@@ -253,13 +256,18 @@ async fn serve_socket(
                 core::future::pending::<()>().await;
             }
         }
+        if let Some(ControlCommand::Reboot) = control {
+            reboot(watch.control()).await;
+        }
     }
 }
 
-/// `command` is the link verb the answer carried; it is sent after the answer settles.
+/// `command` and `control` are the link and board verbs the answer carried; they run after
+/// the answer settles.
 struct Answered {
     keep: bool,
     command: Option<NetworkCommand>,
+    control: Option<ControlCommand>,
 }
 
 async fn answer(
@@ -345,6 +353,7 @@ async fn answer(
                 return Some(Answered {
                     keep: false,
                     command: None,
+                    control: None,
                 });
             }
         }
@@ -404,9 +413,10 @@ async fn answer(
         return Some(Answered {
             keep: keep_open,
             command: None,
+            control: None,
         });
     }
-    let (keep, command, status, size) = match route(&request, &mut scratch, &context) {
+    let (keep, command, control, status, size) = match route(&request, &mut scratch, &context) {
         Action::Reply(reply) => {
             if let Some(NetworkCommand::SetKey(key)) = &reply.network {
                 watch.note_key(*key);
@@ -430,7 +440,13 @@ async fn answer(
                     return None;
                 }
             };
-            (keep_open, reply.network, reply.response.status, size)
+            (
+                keep_open,
+                reply.network,
+                reply.control,
+                reply.response.status,
+                size,
+            )
         }
         Action::Scan(response) => {
             let scanned = with_timeout(ANSWER_BUDGET, async {
@@ -449,7 +465,7 @@ async fn answer(
                 }
             };
             // The scan stream is written with `Connection: close`.
-            (false, None, response.status, size)
+            (false, None, None, response.status, size)
         }
     };
     log::debug!(
@@ -466,7 +482,11 @@ async fn answer(
     if let Some(page_read) = page_read {
         page_read.signal();
     }
-    Some(Answered { keep, command })
+    Some(Answered {
+        keep,
+        command,
+        control,
+    })
 }
 
 pub(super) async fn send_answer(

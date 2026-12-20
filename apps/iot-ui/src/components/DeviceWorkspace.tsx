@@ -281,7 +281,13 @@ export function DeviceWorkspace({
 
       <div className="workspace-body" role="tabpanel">
         {!state ? (
-          snapshot.localPermission ? (
+          snapshot.status === 'disconnected' ? (
+            <Center mih="20vh">
+              <Text size="sm" c="dimmed">
+                {t('device.disconnectedHint')}
+              </Text>
+            </Center>
+          ) : snapshot.localPermission ? (
             <Center mih="20vh">
               <div style={{ maxWidth: 520, width: '100%' }}>
                 <LocalAccessNotice

@@ -64,6 +64,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -184,6 +185,125 @@ describe('a device session', () => {
       fields: 'health',
     });
     leader.close();
+  });
+
+  it('pauses the console socket on disconnect until reconnect, across tabs and reloads', () => {
+    vi.stubGlobal('BroadcastChannel', FakeChannel);
+    const leader = new DeviceSession(entry);
+    const follower = new DeviceSession(entry);
+    const socket = FakeSocket.sockets[0]!;
+    socket.open();
+    socket.receive({ t: 'ready' });
+    socket.receive({ t: 'describe', id: 1, device: info, manifest });
+    socket.receive({ t: 'state', state });
+    expect(follower.getSnapshot().status).toBe('open');
+
+    follower.disconnect();
+    expect(leader.getSnapshot().status).toBe('disconnected');
+    expect(follower.getSnapshot().status).toBe('disconnected');
+    expect(socket.readyState).toBe(3);
+    expect(FakeSocket.sockets).toHaveLength(1);
+    expect(localStorage.getItem(`vanling.paused.${entry.address}`)).toBe('1');
+    leader.disconnect();
+    expect(FakeSocket.sockets).toHaveLength(1);
+
+    // A fresh tab opens paused and does not open a socket until someone reconnects.
+    const fresh = new DeviceSession(entry);
+    expect(fresh.getSnapshot().status).toBe('disconnected');
+    expect(FakeSocket.sockets).toHaveLength(1);
+
+    leader.reconnect();
+    leader.reconnect();
+    expect(leader.getSnapshot().status).toBe('connecting');
+    expect(follower.getSnapshot().status).toBe('connecting');
+    expect(fresh.getSnapshot().status).toBe('connecting');
+    expect(leader.isLeader).toBe(true);
+    expect(FakeSocket.sockets).toHaveLength(2);
+    const next = FakeSocket.sockets[1]!;
+    next.open();
+    next.receive({ t: 'ready' });
+    expect(follower.getSnapshot().status).toBe('open');
+    expect(fresh.getSnapshot().status).toBe('open');
+    fresh.close();
+    follower.close();
+    leader.close();
+  });
+
+  it('lets a resumed follower take over when the paused leader lease expired', () => {
+    vi.stubGlobal('BroadcastChannel', FakeChannel);
+    const leader = new DeviceSession(entry);
+    const follower = new DeviceSession(entry);
+    const first = FakeSocket.sockets[0]!;
+    first.open();
+    first.receive({ t: 'ready' });
+    leader.disconnect();
+    expect(leader.isLeader).toBe(true);
+    localStorage.removeItem(`vanling.session.${entry.address}`);
+
+    follower.reconnect();
+    expect(follower.isLeader).toBe(true);
+    expect(leader.isLeader).toBe(false);
+    expect(FakeSocket.sockets).toHaveLength(2);
+    const next = FakeSocket.sockets[1]!;
+    next.open();
+    next.receive({ t: 'ready' });
+    expect(follower.getSnapshot().status).toBe('open');
+    expect(leader.getSnapshot().status).toBe('open');
+    follower.close();
+    leader.close();
+  });
+
+  it('marks every tab lost on reboot and reconnects them', () => {
+    vi.stubGlobal('BroadcastChannel', FakeChannel);
+    vi.useFakeTimers();
+    const leader = new DeviceSession(entry);
+    const follower = new DeviceSession(entry);
+    const socket = FakeSocket.sockets[0]!;
+    socket.open();
+    socket.receive({ t: 'ready' });
+    socket.receive({ t: 'describe', id: 1, device: info, manifest });
+    socket.receive({ t: 'state', state });
+    expect(follower.getSnapshot().status).toBe('open');
+
+    expect(follower.sendAction({ op: 'system', action: 'reboot' })).toBe(true);
+    expect(sent(socket).at(-1)).toMatchObject({ t: 'op', op: 'system', action: 'reboot' });
+    expect(leader.getSnapshot().status).toBe('lost');
+    expect(follower.getSnapshot().status).toBe('lost');
+    expect(FakeSocket.sockets).toHaveLength(1);
+
+    vi.advanceTimersByTime(600);
+    expect(FakeSocket.sockets).toHaveLength(2);
+    expect(leader.getSnapshot().status).toBe('connecting');
+    expect(follower.getSnapshot().status).toBe('connecting');
+    const next = FakeSocket.sockets[1]!;
+    next.open();
+    next.receive({ t: 'ready' });
+    expect(leader.getSnapshot().status).toBe('open');
+    expect(follower.getSnapshot().status).toBe('open');
+    leader.close();
+    follower.close();
+  });
+
+  it('elects a new leader on reconnect when the paused leader tab is gone', () => {
+    vi.stubGlobal('BroadcastChannel', FakeChannel);
+    const leader = new DeviceSession(entry);
+    const follower = new DeviceSession(entry);
+    const socket = FakeSocket.sockets[0]!;
+    socket.open();
+    socket.receive({ t: 'ready' });
+    leader.disconnect();
+    expect(follower.getSnapshot().status).toBe('disconnected');
+    leader.close();
+
+    follower.reconnect();
+    expect(follower.isLeader).toBe(true);
+    expect(follower.getSnapshot().status).toBe('connecting');
+    expect(FakeSocket.sockets).toHaveLength(2);
+    const next = FakeSocket.sockets[1]!;
+    next.open();
+    next.receive({ t: 'ready' });
+    expect(follower.getSnapshot().status).toBe('open');
+    follower.close();
   });
 });
 

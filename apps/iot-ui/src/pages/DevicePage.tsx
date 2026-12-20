@@ -122,7 +122,13 @@ export function DevicePage({
       ) : null}
 
       {!state ? (
-        snapshot.localPermission ? (
+        status === 'disconnected' ? (
+          <Center mih="30vh">
+            <Text size="sm" c="dimmed">
+              {t('device.disconnectedHint')}
+            </Text>
+          </Center>
+        ) : snapshot.localPermission ? (
           <Center mih="30vh">
             <div style={{ maxWidth: 520, width: '100%' }}>
               <LocalAccessNotice

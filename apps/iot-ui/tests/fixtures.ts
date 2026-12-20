@@ -68,7 +68,7 @@ export const manifest: Manifest = {
       version: '1.0',
       fields: ['health', 'dropped', 'page'],
       groups: ['system'],
-      actions: ['page', 'settings', 'cert'],
+      actions: ['page', 'settings', 'cert', 'reboot'],
       assets: [],
     },
     {

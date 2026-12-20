@@ -18,8 +18,10 @@ import {
 import { DeviceHistory, type HistorySample } from './ring';
 import type { Action, DeviceInfo, DeviceState, Manifest } from './schemas';
 
+export type SessionStatus = ConnectionStatus | 'disconnected';
+
 export interface DeviceSnapshot {
-  status: ConnectionStatus;
+  status: SessionStatus;
   device: DeviceInfo | null;
   manifest: Manifest | null;
   state: DeviceState | null;
@@ -37,7 +39,7 @@ interface Lease {
 }
 
 interface SyncSnapshot {
-  status: ConnectionStatus;
+  status: SessionStatus;
   device: DeviceInfo | null;
   manifest: Manifest | null;
   state: DeviceState | null;
@@ -61,7 +63,9 @@ type ChannelMessage =
   | { type: 'speaker'; tab: string }
   | { type: 'sub'; tab: string; owner?: string; fields: string[] | null }
   | { type: 'gone'; tab: string }
-  | { type: 'key'; tab: string; key: string };
+  | { type: 'key'; tab: string; key: string }
+  | { type: 'pause'; tab: string }
+  | { type: 'resume'; tab: string };
 
 const LEASE_TTL_MS = 3_000;
 const LEASE_TICK_MS = 800;
@@ -118,6 +122,7 @@ export class DeviceSession implements MediaBus {
   private readonly channel: BroadcastChannel | null;
   private leader = false;
   private closed = false;
+  private paused = false;
   private connection: DeviceConnection | null = null;
   private timer: number | undefined;
   private claimTimer: number | undefined;
@@ -144,6 +149,10 @@ export class DeviceSession implements MediaBus {
 
   constructor(entry: DeviceEntry, sourceOrigin = window.location.origin) {
     this.entry = entry;
+    this.paused = this.readPaused();
+    if (this.paused) {
+      this.snapshot = { ...this.snapshot, status: 'disconnected' };
+    }
     this.gate = localPermissionFor(sourceOrigin, entry.address);
     if (this.gate) {
       this.snapshot = { ...this.snapshot, localPermission: 'prompt' };
@@ -159,6 +168,24 @@ export class DeviceSession implements MediaBus {
       this.beginLease();
     }
     window.addEventListener('pagehide', this.onPageHide);
+  }
+
+  /** Pauses the console connection on every tab until {@link reconnect} is called. */
+  disconnect(): void {
+    if (this.closed || this.paused) {
+      return;
+    }
+    this.applyPaused();
+    this.post({ type: 'pause', tab: this.tab });
+  }
+
+  /** Clears the pause and elects a leader to reopen the console connection. */
+  reconnect(): void {
+    if (this.closed || !this.paused) {
+      return;
+    }
+    this.applyResumed();
+    this.post({ type: 'resume', tab: this.tab });
   }
 
   /** User gesture entry point: lets the browser prompt for local network access. */
@@ -342,6 +369,7 @@ export class DeviceSession implements MediaBus {
       return;
     }
     this.closed = true;
+    this.writePaused(false);
     window.clearInterval(this.timer);
     window.clearTimeout(this.claimTimer);
     window.removeEventListener('pagehide', this.onPageHide);
@@ -379,6 +407,30 @@ export class DeviceSession implements MediaBus {
 
   private leaseKey(): string {
     return `vanling.session.${this.entry.address}`;
+  }
+
+  private pausedKey(): string {
+    return `vanling.paused.${this.entry.address}`;
+  }
+
+  private readPaused(): boolean {
+    try {
+      return localStorage.getItem(this.pausedKey()) === '1';
+    } catch {
+      return false;
+    }
+  }
+
+  private writePaused(paused: boolean): void {
+    try {
+      if (paused) {
+        localStorage.setItem(this.pausedKey(), '1');
+      } else {
+        localStorage.removeItem(this.pausedKey());
+      }
+    } catch {
+      // Private mode keeps the in-memory pause for this tab only.
+    }
   }
 
   private readLease(): Lease | null {
@@ -436,7 +488,7 @@ export class DeviceSession implements MediaBus {
   }
 
   private beginLease(): void {
-    if (this.closed || this.leaseStarted || !this.canConnect()) {
+    if (this.closed || this.leaseStarted || this.paused || !this.canConnect()) {
       return;
     }
     this.leaseStarted = true;
@@ -498,11 +550,11 @@ export class DeviceSession implements MediaBus {
     this.leader = false;
     this.connection?.close();
     this.connection = null;
-    this.patch({ status: 'connecting' }, false);
+    this.patch({ status: this.paused ? 'disconnected' : 'connecting' }, false);
   }
 
   private claim(): void {
-    if (this.closed || !this.canConnect()) {
+    if (this.closed || this.paused || !this.canConnect()) {
       return;
     }
     const lease = this.readLease();
@@ -514,7 +566,7 @@ export class DeviceSession implements MediaBus {
   }
 
   private becomeLeader(): void {
-    if (this.closed || !this.canConnect()) {
+    if (this.closed || this.paused || !this.canConnect()) {
       return;
     }
     this.leader = true;
@@ -525,6 +577,9 @@ export class DeviceSession implements MediaBus {
   }
 
   private follow(tab: string): void {
+    if (this.closed || this.paused) {
+      return;
+    }
     this.leader = false;
     this.connection?.close();
     this.connection = null;
@@ -537,7 +592,7 @@ export class DeviceSession implements MediaBus {
   }
 
   private demote(): void {
-    if (!this.leader) {
+    if (this.closed || this.paused || !this.leader) {
       return;
     }
     this.leader = false;
@@ -555,6 +610,12 @@ export class DeviceSession implements MediaBus {
 
   private tick(): void {
     if (this.closed) {
+      return;
+    }
+    if (this.paused) {
+      if (this.leader) {
+        this.writeLease();
+      }
       return;
     }
     const lease = this.readLease();
@@ -581,6 +642,9 @@ export class DeviceSession implements MediaBus {
     }
     switch (message.type) {
       case 'probe':
+        if (this.paused) {
+          break;
+        }
         if (this.leader) {
           this.post({ type: 'leader', tab: this.tab, snapshot: this.syncSnapshot() });
         } else {
@@ -588,6 +652,9 @@ export class DeviceSession implements MediaBus {
         }
         break;
       case 'claim':
+        if (this.paused) {
+          break;
+        }
         if (this.leader) {
           if (message.tab < this.tab) {
             this.demote();
@@ -600,7 +667,7 @@ export class DeviceSession implements MediaBus {
         }
         break;
       case 'leader':
-        if (message.tab === this.tab) {
+        if (this.paused || message.tab === this.tab) {
           break;
         }
         if (this.leader) {
@@ -617,6 +684,9 @@ export class DeviceSession implements MediaBus {
         }
         break;
       case 'bye':
+        if (this.paused) {
+          break;
+        }
         if (!this.leader) {
           const lease = this.readLease();
           if (lease && lease.tab === message.tab) {
@@ -697,6 +767,12 @@ export class DeviceSession implements MediaBus {
           this.restartConnection();
         }
         break;
+      case 'pause':
+        this.applyPaused();
+        break;
+      case 'resume':
+        this.applyResumed();
+        break;
       default:
         break;
     }
@@ -746,7 +822,7 @@ export class DeviceSession implements MediaBus {
   }
 
   private startConnection(): void {
-    if (!this.canConnect()) {
+    if (this.paused || !this.canConnect()) {
       return;
     }
     this.connection?.close();
@@ -806,10 +882,61 @@ export class DeviceSession implements MediaBus {
   }
 
   private restartConnection(): void {
-    if (this.leader && this.canConnect()) {
+    if (this.leader && !this.paused && this.canConnect()) {
       this.patch({ status: 'connecting', error: null });
       this.startConnection();
     }
+  }
+
+  private applyPaused(): void {
+    this.paused = true;
+    this.writePaused(true);
+    window.clearTimeout(this.claimTimer);
+    this.connection?.close();
+    this.connection = null;
+    if (this.leader) {
+      this.writeLease();
+    }
+    if (this.snapshot.status !== 'disconnected' || this.snapshot.error !== null) {
+      this.patch({ status: 'disconnected', error: null });
+    }
+  }
+
+  private applyResumed(): void {
+    if (this.closed || !this.paused) {
+      return;
+    }
+    this.paused = false;
+    this.writePaused(false);
+    if (this.snapshot.status === 'disconnected') {
+      this.patch({ status: 'connecting', error: null });
+    }
+    if (!this.canConnect()) {
+      return;
+    }
+    if (!this.leaseStarted) {
+      this.beginLease();
+      return;
+    }
+    const lease = this.readLease();
+    if (this.leader) {
+      if (lease && lease.tab !== this.tab && lease.expires > Date.now()) {
+        this.demote();
+        this.startTimer();
+        return;
+      }
+      if (!lease || lease.tab === this.tab || lease.expires <= Date.now()) {
+        this.writeLease();
+      }
+      this.startConnection();
+      this.startTimer();
+      return;
+    }
+    this.startTimer();
+    if (lease && lease.tab !== this.tab && lease.expires > Date.now()) {
+      return;
+    }
+    this.claim();
   }
 
   private recordSample(state: DeviceState): void {
@@ -834,11 +961,11 @@ export class DeviceSession implements MediaBus {
       this.recordSample(incoming.state);
     }
     this.snapshot = {
-      status: incoming.status,
+      status: this.paused ? 'disconnected' : incoming.status,
       device: incoming.device,
       manifest: incoming.manifest,
       state: incoming.state,
-      error: incoming.error,
+      error: this.paused ? null : incoming.error,
       revision: previous.revision + 1,
       updatedAt: incoming.updatedAt,
       localPermission: incoming.localPermission,

@@ -315,6 +315,17 @@ export function moduleNavLabelKey(module: ManifestModule): string | undefined {
   return view ? VIEW_LABEL[view] : undefined;
 }
 
+/** Whether the resolved modules advertise a given action on any instance of a module type. */
+export function supportsAction(
+  resolved: ResolvedManifest,
+  type: string,
+  action: string,
+): boolean {
+  return resolved.modules.some(
+    (item) => item.module.type === type && item.module.actions.includes(action),
+  );
+}
+
 /** Fields a collapsed device row needs for its live summary and compact controls. */
 export const SUMMARY_FIELDS = [
   'page',

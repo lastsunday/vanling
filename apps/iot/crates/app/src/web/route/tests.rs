@@ -305,6 +305,27 @@ fn an_action_body_becomes_the_device_verb_it_names() {
 }
 
 #[test]
+fn a_system_reboot_maps_to_the_control_command_and_bad_actions_are_refused() {
+    let ctx = context(false, None);
+    let object = Object::parse(br#"{"op":"system","action":"reboot"}"#).expect("an object");
+    let effect = dispatch("system", &object, &ctx).expect("a system verb");
+    assert_eq!(effect.control, Some(ControlCommand::Reboot));
+    assert!(effect.intent.is_none() && effect.network.is_none());
+
+    for body in [
+        br#"{"op":"system"}"#.as_slice(),
+        br#"{"op":"system","action":"shutdown"}"#.as_slice(),
+        br#"{"op":"system","action":"restart"}"#.as_slice(),
+    ] {
+        let object = Object::parse(body).expect("an object");
+        assert!(
+            dispatch("system", &object, &ctx).is_err(),
+            "{body:?} was taken"
+        );
+    }
+}
+
+#[test]
 fn a_playback_play_names_one_of_the_five_prompt_tones() {
     let ctx = context(false, None);
     for (name, sound) in [
@@ -571,6 +592,10 @@ fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
     assert!(!text.contains(r#""type":"display""#), "{text}");
     assert!(text.contains(r#""assets":["/ws/video"]"#), "{text}");
     assert!(text.contains(r#""groups":["media"]"#), "{text}");
+    assert!(
+        text.contains(r#""actions":["page","settings","cert","reboot"]"#),
+        "{text}"
+    );
     assert!(
         text.contains(
             r#"{"type":"recording","instance":0,"version":"1.0","fields":["recordings"],"groups":["media"],"actions":["recording"]}"#

@@ -13,6 +13,7 @@ use embassy_time::{Duration, Instant, Timer};
 use iot_bsp_esp::components::credentials::CredentialStore;
 use iot_bsp_esp::components::wifi::EspStation;
 use iot_core::boot::Readiness;
+use iot_core::drivers::board::DeviceControl;
 use iot_core::drivers::credentials::{CertNames, FlashRegion, Store};
 use iot_core::drivers::network::{Ipv4, LinkStatus, SetupHost, Ssid, Station};
 use iot_core::provision::setup_ap_ssid;
@@ -77,6 +78,8 @@ pub struct NetCtx {
     pub media_wake: &'static MediaWake,
     /// The saved-recording store the link lists, downloads and plays from.
     pub recording: Option<&'static RecordingHub>,
+    /// The board's own control surface; the link resets the chip through it.
+    pub control: &'static dyn DeviceControl,
 }
 
 /// `serve` is generic over the driver and a task may not be, so the concrete station and flash
@@ -185,6 +188,16 @@ where
     .await {}
 }
 
+/// Lets the last answer leave the stack before the chip resets.
+const REBOOT_GRACE: Duration = Duration::from_millis(300);
+
+pub(super) async fn reboot(control: &'static dyn DeviceControl) {
+    Timer::after(REBOOT_GRACE).await;
+    log::info!("[SYS] rebooting at the console's request");
+    control.reboot();
+    core::future::pending::<()>().await;
+}
+
 async fn report_stats(watch: &LinkWatch) -> ! {
     loop {
         Timer::after(Duration::from_secs(1)).await;
@@ -284,6 +297,10 @@ impl LinkWatch {
     /// The saved-recording store, when the board wired one.
     pub(super) fn recording(&self) -> Option<&'static RecordingHub> {
         self.recording
+    }
+
+    pub(super) fn control(&self) -> &'static dyn DeviceControl {
+        self.ctx.control
     }
 
     /// A media request changed a lane: start the frame loop drawing it.

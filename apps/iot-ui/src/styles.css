@@ -631,6 +631,11 @@ body {
   color: var(--deck-alarm) !important;
 }
 
+.status-disconnected {
+  background: var(--deck-dim) !important;
+  color: var(--deck-dim) !important;
+}
+
 .status-pill {
   display: inline-flex;
   align-items: center;
@@ -663,6 +668,12 @@ body {
   background: var(--deck-alarm-soft) !important;
   border-color: color-mix(in srgb, var(--deck-alarm) 40%, transparent);
   color: var(--deck-alarm) !important;
+}
+
+.status-pill.status-disconnected {
+  background: var(--deck-ink-soft) !important;
+  border-color: var(--deck-line);
+  color: var(--deck-dim) !important;
 }
 
 .status-pill .status-dot {

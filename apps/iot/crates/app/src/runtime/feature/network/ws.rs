@@ -11,6 +11,7 @@ use sha1::{Digest, Sha1};
 
 use super::LinkWatch;
 use super::limits::{CONTROL_RX_BYTES, VIDEO_FRAME_BYTES, VIDEO_RX_BYTES};
+use super::reboot;
 use super::tls::Stream;
 use crate::runtime::feature::playback;
 use crate::runtime::feature::recording::{
@@ -21,7 +22,7 @@ use crate::shared::intent::{AudioIntent, BusinessIntent, Intent, RecordingIntent
 use crate::shared::snapshot::{
     FIELD_ALL, STATE_BYTES, WebState, diff_message, fields_mask, full_message,
 };
-use crate::state::NetworkCommand;
+use crate::state::{ControlCommand, NetworkCommand};
 use crate::web::route::{RequestFacts, dispatch, write_device_json, write_manifest};
 use crate::web::ws::{Event, FRAME_HEAD, FRAME_HEADROOM, frame_in_place, next_frame};
 
@@ -461,6 +462,7 @@ async fn handle_text(
             match dispatch(op, &object, &facts) {
                 Ok(verb) => {
                     let download = verb.download;
+                    let control = verb.control;
                     if let Some(key) = verb.network.as_ref().and_then(|command| match command {
                         NetworkCommand::SetKey(key) => Some(*key),
                         _ => None,
@@ -490,7 +492,11 @@ async fn handle_text(
                         return stream_recording(stream, hub, meta.id, meta.bytes, scratch, watch)
                             .await;
                     }
-                    write_ack(stream, id, watch).await
+                    let acked = write_ack(stream, id, watch).await;
+                    if acked && let Some(ControlCommand::Reboot) = control {
+                        reboot(watch.control()).await;
+                    }
+                    acked
                 }
                 Err(reason) => write_err(stream, id, reason, watch).await,
             }

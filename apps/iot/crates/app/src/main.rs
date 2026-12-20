@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+use alloc::boxed::Box;
 use embassy_executor::Spawner;
 use esp_hal::peripherals::Peripherals;
 use esp_hal::timer::timg::TimerGroup;
@@ -18,7 +19,7 @@ use iot_app::run;
 use iot_app::runtime::Runtime;
 use iot_app::runtime::feature::network::NetCtx;
 use iot_app::{Feed, Wifi, Wiring};
-use iot_core::drivers::board::{HasRecording, HasSurface, HasWifi};
+use iot_core::drivers::board::{DeviceControl, HasControl, HasRecording, HasSurface, HasWifi};
 use iot_core::drivers::surface::SurfaceRole;
 use iot_core::web::DeviceKey;
 
@@ -144,6 +145,7 @@ fn build_wiring(
     let has_screen = surfaces
         .iter()
         .any(|wired| wired.role() == SurfaceRole::Screen);
+    let control: &'static dyn DeviceControl = Box::leak(board.take_control());
 
     // The board owns the station and the store, so the worker is built here; the library's
     // frame loop never learns what the radio is.
@@ -177,6 +179,7 @@ fn build_wiring(
                 web: &RUNTIME.web,
                 media_wake: &RUNTIME.media_wake,
                 recording,
+                control,
             },
         )),
         None => {

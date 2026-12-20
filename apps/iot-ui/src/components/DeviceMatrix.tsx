@@ -74,6 +74,7 @@ const STATUS_RANK: Record<string, number> = {
   connecting: 1,
   lost: 2,
   refused: 3,
+  disconnected: 4,
 };
 
 interface MatrixSources {
@@ -995,7 +996,11 @@ export function DeviceMatrix({
                     </>
                   ) : (
                     <Text size="xs" c="dimmed">
-                      {t('connection.connecting')}
+                      {t(
+                        activeSnapshot.status === 'disconnected'
+                          ? 'device.disconnectedHint'
+                          : 'connection.connecting',
+                      )}
                     </Text>
                   )}
                   <Group gap="xs" wrap="wrap" className="matrix-detail-actions">

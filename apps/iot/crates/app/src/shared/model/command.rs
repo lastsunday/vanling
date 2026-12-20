@@ -6,6 +6,12 @@ use core::any::TypeId;
 use super::RecordingCommand;
 use iot_core::drivers::network::NetworkCommand;
 
+/// A board-level action the console asked for, executed by the link after its answer leaves.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ControlCommand {
+    Reboot,
+}
+
 /// The outbound half of an applied intent: everything the model cannot do itself. HTTP is not
 /// here: its requests follow from the rows a run still wants, so the coordinator derives them.
 #[derive(Clone, PartialEq, Eq, Debug)]

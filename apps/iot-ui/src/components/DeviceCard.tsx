@@ -3,7 +3,9 @@ import {
   ActionIcon,
   Affix,
   Button,
+  Group,
   Menu,
+  Modal,
   Stack,
   Text,
   Tooltip,
@@ -14,7 +16,7 @@ import type { DeviceEntry } from '../devices';
 import { deviceStore } from '../devices';
 import { useSessionFields } from '../hooks';
 import { sessionFor } from '../hub';
-import { resolveManifest, SUMMARY_FIELDS } from '../manifest';
+import { resolveManifest, supportsAction, SUMMARY_FIELDS } from '../manifest';
 import {
   activeMediaTasks,
   useMediaController,
@@ -95,10 +97,13 @@ export function DeviceCard({
   const available = useMemo(() => availableSections(resolved, state), [resolved, state]);
   const { prefs, update } = useCardSectionPrefs(entry.address);
   const [activeId, setActiveId] = useState<SectionId | null>(null);
+  const [rebootOpen, setRebootOpen] = useState(false);
   const title = entry.label || snapshot.device?.name || shortHost(entry.address);
   const status = snapshot.status;
   const info = snapshot.device ?? fallbackInfo(entry);
   const online = status === 'open';
+  const disconnected = status === 'disconnected';
+  const canReboot = supportsAction(resolved, 'system', 'reboot');
   const views = resolved.supported ? resolved.views : [];
   const address = entry.address;
   const sendAction: ActionSender = (action) => {
@@ -293,6 +298,23 @@ export function DeviceCard({
               {t('device.openPage')}
             </Menu.Item>
             <Menu.Divider />
+            <Menu.Item
+              onClick={() => {
+                if (disconnected) {
+                  session.reconnect();
+                } else {
+                  session.disconnect();
+                }
+              }}
+            >
+              {t(disconnected ? 'device.reconnect' : 'device.disconnect')}
+            </Menu.Item>
+            {canReboot ? (
+              <Menu.Item disabled={!online} onClick={() => setRebootOpen(true)}>
+                {t('device.reboot')}
+              </Menu.Item>
+            ) : null}
+            <Menu.Divider />
             <Menu.Item onClick={onEdit}>{t('device.edit')}</Menu.Item>
             <Menu.Item disabled={index === 0} onClick={() => onMove(-1)}>
               {t('device.moveUp')}
@@ -335,7 +357,11 @@ export function DeviceCard({
         />
       ) : (
         <div className="device-card-summary">
-          {snapshot.localPermission ? (
+          {disconnected ? (
+            <Text size="xs" c="dimmed">
+              {t('device.disconnectedHint')}
+            </Text>
+          ) : snapshot.localPermission ? (
             <LocalAccessNotice
               permission={snapshot.localPermission}
               onAuthorize={() => session.authorize()}
@@ -348,6 +374,33 @@ export function DeviceCard({
           )}
         </div>
       )}
+
+      <Modal
+        opened={rebootOpen}
+        onClose={() => setRebootOpen(false)}
+        title={t('device.rebootConfirmTitle')}
+        centered
+        size="sm"
+        className="deck-modal"
+      >
+        <Stack gap="md">
+          <Text size="sm">{t('device.rebootConfirmBody')}</Text>
+          <Group justify="flex-end">
+            <Button variant="default" onClick={() => setRebootOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              color="red"
+              onClick={() => {
+                setRebootOpen(false);
+                sendAction({ op: 'system', action: 'reboot' });
+              }}
+            >
+              {t('device.rebootConfirm')}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
     </article>
   );
 }

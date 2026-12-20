@@ -195,6 +195,7 @@ export type Action =
   | { op: 'settings'; lang?: 'en' | 'zh'; theme?: 'dark' | 'light' }
   | { op: 'cert'; action: 'names'; names: string }
   | { op: 'cert'; action: 'regenerate' }
+  | { op: 'system'; action: 'reboot' }
   | {
       op: 'network';
       action: 'rescan' | 'join' | 'forget' | 'leave';

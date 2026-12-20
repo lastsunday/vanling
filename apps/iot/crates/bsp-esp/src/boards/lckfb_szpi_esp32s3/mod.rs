@@ -35,7 +35,8 @@ use iot_core::demand::DemandKey;
 use iot_core::drivers::audio::{AudioInput, CAPTURE_MS, CaptureSink};
 use iot_core::drivers::board::Board as BoardTrait;
 use iot_core::drivers::board::{
-    HasAudio, HasCamera, HasInput, HasMotion, HasPlayback, HasRecording, HasSurface, HasWifi,
+    DeviceControl, HasAudio, HasCamera, HasControl, HasInput, HasMotion, HasPlayback, HasRecording,
+    HasSurface, HasWifi,
 };
 use iot_core::drivers::camera::FrameSource;
 use iot_core::drivers::input::{PassThrough, PollEntry, TOUCH_SCAN_MS};
@@ -673,6 +674,20 @@ impl Board<'static> {
 }
 
 impl BoardTrait for Board<'static> {}
+
+struct ChipControl;
+
+impl DeviceControl for ChipControl {
+    fn reboot(&self) {
+        iot_chip_esp::reset();
+    }
+}
+
+impl HasControl for Board<'static> {
+    fn take_control(&mut self) -> Box<dyn DeviceControl> {
+        Box::new(ChipControl)
+    }
+}
 
 impl HasSurface for Board<'static> {
     fn take_surfaces(&mut self) -> Option<Vec<WiredSurface>> {

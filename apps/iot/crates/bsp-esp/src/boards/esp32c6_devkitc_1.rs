@@ -13,8 +13,8 @@ use crate::components::wifi;
 use iot_chip_esp::ungate_radio;
 use iot_core::drivers::audio::CaptureSink;
 use iot_core::drivers::board::{
-    Board as BoardTrait, HasAudio, HasCamera, HasInput, HasMotion, HasPlayback, HasRecording,
-    HasSurface, HasWifi,
+    Board as BoardTrait, DeviceControl, HasAudio, HasCamera, HasControl, HasInput, HasMotion,
+    HasPlayback, HasRecording, HasSurface, HasWifi,
 };
 use iot_core::drivers::camera::FrameSource;
 use iot_core::drivers::input::PollEntry;
@@ -103,6 +103,20 @@ impl Board<'static> {
 }
 
 impl BoardTrait for Board<'static> {}
+
+struct ChipControl;
+
+impl DeviceControl for ChipControl {
+    fn reboot(&self) {
+        iot_chip_esp::reset();
+    }
+}
+
+impl HasControl for Board<'static> {
+    fn take_control(&mut self) -> Box<dyn DeviceControl> {
+        Box::new(ChipControl)
+    }
+}
 
 impl HasSurface for Board<'static> {
     fn take_surfaces(&mut self) -> Option<Vec<WiredSurface>> {

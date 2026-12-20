@@ -43,7 +43,7 @@ pub use iot_core::drivers::audio::AudioPhase;
 
 pub use self::clipboard::Clipboard;
 
-pub use self::command::Command;
+pub use self::command::{Command, ControlCommand};
 
 pub use self::device::DeviceState;
 

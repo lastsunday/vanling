@@ -28,6 +28,7 @@ function useFleetSummary(entries: readonly DeviceEntry[]) {
 
   let online = 0;
   let attention = 0;
+  let paused = 0;
   let tasks = 0;
   for (const entry of entries) {
     const session = sessionFor(entry);
@@ -38,12 +39,15 @@ function useFleetSummary(entries: readonly DeviceEntry[]) {
     if (snapshot.status === 'lost' || snapshot.status === 'refused') {
       attention += 1;
     }
+    if (snapshot.status === 'disconnected') {
+      paused += 1;
+    }
     tasks += activeMediaTasks(
       mediaControllerFor(session).getSnapshot(),
       snapshot.state,
     ).length;
   }
-  return { total: entries.length, online, attention, tasks };
+  return { total: entries.length, online, attention, paused, tasks };
 }
 
 /** Fleet online/attention summary that opens the device matrix. */
@@ -55,11 +59,16 @@ export function TopbarStatus({
   onOpen: () => void;
 }) {
   const { t } = useTranslation();
-  const { total, online, attention, tasks } = useFleetSummary(entries);
+  const { total, online, attention, paused, tasks } = useFleetSummary(entries);
   if (total === 0) {
     return null;
   }
-  const tone = attention > 0 || online === 0 ? 'status-lost' : 'status-open';
+  const tone =
+    attention > 0 || (online === 0 && paused < total)
+      ? 'status-lost'
+      : online > 0
+        ? 'status-open'
+        : 'status-disconnected';
   return (
     <button
       type="button"
