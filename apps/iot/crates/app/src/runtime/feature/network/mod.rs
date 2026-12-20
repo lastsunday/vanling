@@ -6,10 +6,10 @@ use core::cell::Cell;
 
 use crate::assets::AP_PREFIX;
 use crate::shared::intent::{BusinessIntent, Intent, LinkIntent, NetworkIntent, WebIntent};
-use embassy_futures::join::join4;
+use embassy_futures::join::{join, join4};
 use embassy_net::driver::{Driver, HardwareAddress};
 use embassy_net::{Config, StackResources, new};
-use embassy_time::Instant;
+use embassy_time::{Duration, Instant, Timer};
 use iot_bsp_esp::components::credentials::CredentialStore;
 use iot_bsp_esp::components::wifi::EspStation;
 use iot_core::boot::Readiness;
@@ -44,6 +44,7 @@ mod tls;
 #[cfg(not(feature = "tls"))]
 #[path = "tls_off.rs"]
 mod tls;
+mod traffic;
 mod watch;
 mod web;
 mod ws;
@@ -161,19 +162,34 @@ where
         .deliver(station.status(), store::any(saved.as_deref()))
         .await;
     let resources = Box::leak(Box::new(StackResources::<SOCKETS>::new()));
-    let (stack, mut runner) = new(device, Config::dhcpv4(Default::default()), resources, seed);
+    let (stack, mut runner) = new(
+        traffic::Counting::new(device, watch.traffic()),
+        Config::dhcpv4(Default::default()),
+        resources,
+        seed,
+    );
     log::info!("[WIFI] network stack up, DHCP requested");
     // The stack, not association or DHCP, is what the network half can prove: an AP that will
     // not answer is a live device.
     ctx.readiness.note_network();
 
-    match join4(
-        runner.run(),
-        link::link(&mut *station, &stack, saved, setup, &watch),
-        Box::pin(http::serve(stack, ctx.network)),
-        mdns::serve(stack),
+    match join(
+        join4(
+            runner.run(),
+            link::link(&mut *station, &stack, saved, setup, &watch),
+            Box::pin(http::serve(stack, ctx.network)),
+            mdns::serve(stack),
+        ),
+        report_stats(&watch),
     )
     .await {}
+}
+
+async fn report_stats(watch: &LinkWatch) -> ! {
+    loop {
+        Timer::after(Duration::from_secs(1)).await;
+        watch.publish_stats();
+    }
 }
 
 pub(super) fn mac_of<D: Driver>(device: &D) -> [u8; 6] {
@@ -199,12 +215,34 @@ pub(super) struct LinkWatch {
     hardware: Cell<[u8; 6]>,
     /// Counted here because the page cannot see the worker.
     served: Cell<u32>,
+    /// Traffic both stacks' drivers have counted since boot.
+    traffic: traffic::Traffic,
+    /// Authenticated WebSocket frames and data messages since boot, both lanes.
+    ws: traffic::WsTraffic,
+    /// Authenticated WebSocket sessions open now, both lanes.
+    ws_sessions: Cell<u32>,
+    /// The last stats the bus accepted; unchanged values need no new wake.
+    last_stats: Cell<Option<WebIntent>>,
     /// This boot's key; the setup page may replace the one it was born with.
     key: Cell<DeviceKey>,
     /// The station listeners the setup page chose.
     web: Cell<WebConfig>,
     /// The device's CA and the per-address server config; empty on a no-TLS build.
     tls: tls::Tls,
+}
+
+/// Counts one authenticated WebSocket session; dropping it covers every close path.
+pub(super) struct WsSession<'a> {
+    watch: &'a LinkWatch,
+}
+
+impl Drop for WsSession<'_> {
+    fn drop(&mut self) {
+        self.watch
+            .ws_sessions
+            .set(self.watch.ws_sessions.get().saturating_sub(1));
+        self.watch.publish_stats();
+    }
 }
 
 impl LinkWatch {
@@ -223,6 +261,10 @@ impl LinkWatch {
             mac: Cell::new(None),
             hardware: Cell::new([0; 6]),
             served: Cell::new(0),
+            traffic: traffic::Traffic::new(),
+            ws: traffic::WsTraffic::new(),
+            ws_sessions: Cell::new(0),
+            last_stats: Cell::new(None),
             key: Cell::new(ctx.key),
             web: Cell::new(web),
             tls: tls::Tls::new(),
@@ -325,15 +367,49 @@ impl LinkWatch {
         self.publish_stats();
     }
 
+    pub(super) fn traffic(&self) -> &traffic::Traffic {
+        &self.traffic
+    }
+
+    fn note_ws_rx(&self, bytes: usize, message: bool) {
+        self.ws.add_rx(bytes, message);
+    }
+
+    fn note_ws_tx(&self, bytes: usize, message: bool) {
+        self.ws.add_tx(bytes, message);
+    }
+
+    /// Marks one authenticated WebSocket session open until the guard drops.
+    pub(super) fn ws_session(&self) -> WsSession<'_> {
+        self.ws_sessions
+            .set(self.ws_sessions.get().saturating_add(1));
+        self.publish_stats();
+        WsSession { watch: self }
+    }
+
     fn publish_stats(&self) {
         let stats = WebIntent::Stats {
             served: self.served.get(),
             heap_free: self.heap_free() as u32,
+            rx_bytes: self.traffic.rx_bytes(),
+            tx_bytes: self.traffic.tx_bytes(),
+            ws_sessions: self.ws_sessions.get(),
+            ws_rx_bytes: self.ws.rx_bytes(),
+            ws_tx_bytes: self.ws.tx_bytes(),
+            ws_rx_messages: self.ws.rx_messages(),
+            ws_tx_messages: self.ws.tx_messages(),
         };
-        let _ = self
+        if self.last_stats.get() == Some(stats) {
+            return;
+        }
+        if self
             .ctx
             .bus
-            .try_send(Intent::Business(BusinessIntent::Web(stats)));
+            .try_send(Intent::Business(BusinessIntent::Web(stats)))
+            .is_ok()
+        {
+            self.last_stats.set(Some(stats));
+        }
     }
 
     fn hardware(&self) -> [u8; 6] {

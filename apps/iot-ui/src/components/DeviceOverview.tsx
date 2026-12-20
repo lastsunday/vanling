@@ -1,7 +1,7 @@
 import { Badge, Group, Stack, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import type { DeviceEntry } from '../devices';
-import type { DeviceHistory } from '../ring';
+import { heapPair, type DeviceHistory } from '../ring';
 import type { DeviceSession } from '../session';
 import {
   AUDIO_PHASES,
@@ -63,13 +63,14 @@ function Telemetry({
   const phase = PHASES[link.phase] ?? 'off';
   const health = state.health;
   const samples = history?.ring.toArray() ?? [];
-  const heapValues = samples.map((sample) => sample.heapFree);
+  const heapValues = samples.map((sample) => Math.max(info.heapTotal - sample.heapFree, 0));
   const rssiValues = samples
     .map((sample) => sample.rssi)
     .filter((value): value is number => value !== null);
   const levelValues = samples.map((sample) => sample.level);
   const used = Math.max(info.heapTotal - health.heapFree, 0);
   const usedPct = info.heapTotal > 0 ? Math.min((used * 100) / info.heapTotal, 100) : 0;
+  const heapAmount = heapPair(used, info.heapTotal);
   const audio = (state.backed & BACKED.audio) !== 0;
   const playback = (state.backed & BACKED.playback) !== 0;
   const lastRssi = rssiValues[rssiValues.length - 1];
@@ -103,10 +104,10 @@ function Telemetry({
               {t('system.heap')}
             </Text>
             <Text className="metric-big mono">
-              {kib(used)}
+              {heapAmount.used}
               <Text span size="xs" c="dimmed" className="mono">
                 {' '}
-                / {kib(info.heapTotal)}
+                / {heapAmount.total}
               </Text>
             </Text>
             <div className="meter">
@@ -114,7 +115,9 @@ function Telemetry({
             </div>
             <Sparkline
               values={heapValues}
-              label={t('system.heapFree')}
+              min={0}
+              max={info.heapTotal}
+              label={t('device.heapUsed')}
               color="var(--deck-accent)"
             />
           </section>
@@ -163,7 +166,7 @@ function Telemetry({
             </Text>
             <Text className="metric-big mono">{duration(health.uptime)}</Text>
             <Text size="xs" c="dimmed" className="mono">
-              {t('overview.dropped')} {state.dropped}
+              {t('device.droppedNote', { count: state.dropped })}
             </Text>
           </section>
         </>
@@ -182,7 +185,10 @@ function Telemetry({
           />
           <Row label={t('overview.page')} value={state.page.name || t('common.none')} />
           <Row label={t('system.httpRequests')} value={String(health.served)} />
-          <Row label={t('system.actions')} value={String(health.actions)} />
+          <Row
+            label={t('system.intents')}
+            value={`${health.actions} · ${t('device.droppedNote', { count: state.dropped })}`}
+          />
         </Stack>
       </section>
 
@@ -283,10 +289,6 @@ function Row({ label, value }: { label: string; value: string }) {
       </Text>
     </Group>
   );
-}
-
-function kib(bytes: number): string {
-  return `${Math.round(bytes / 1024)} KiB`;
 }
 
 function duration(seconds: number): string {

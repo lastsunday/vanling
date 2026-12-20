@@ -101,8 +101,19 @@ describe('the device WebSocket connection', () => {
     connection.close();
   });
 
-  it('accepts a state from firmware that predates the action counter', () => {
-    const states: Array<{ health: { actions?: number } }> = [];
+  it('accepts a state from firmware that predates the action and traffic counters', () => {
+    const states: Array<{
+      health: {
+        actions?: number;
+        rxBytes?: number;
+        txBytes?: number;
+        wsSessions?: number;
+        wsRxBytes?: number;
+        wsTxBytes?: number;
+        wsRxMessages?: number;
+        wsTxMessages?: number;
+      };
+    }> = [];
     const connection = new DeviceConnection('192.168.1.20', 'ABCD2345', {
       onStatus: () => undefined,
       onState: (next) => states.push(next),
@@ -113,10 +124,27 @@ describe('the device WebSocket connection', () => {
     connection.connect();
     const socket = FakeSocket.sockets[0]!;
     socket.open();
-    const { actions: _omitted, ...oldHealth } = state.health;
+    const {
+      actions: _omitted,
+      rxBytes: _rx,
+      txBytes: _tx,
+      wsSessions: _ws,
+      wsRxBytes: _wsRx,
+      wsTxBytes: _wsTx,
+      wsRxMessages: _wsRxMsg,
+      wsTxMessages: _wsTxMsg,
+      ...oldHealth
+    } = state.health;
     socket.receive({ t: 'state', state: { ...state, health: oldHealth } });
     expect(states).toHaveLength(1);
     expect(states[0]!.health.actions).toBe(0);
+    expect(states[0]!.health.rxBytes).toBeUndefined();
+    expect(states[0]!.health.txBytes).toBeUndefined();
+    expect(states[0]!.health.wsSessions).toBeUndefined();
+    expect(states[0]!.health.wsRxBytes).toBeUndefined();
+    expect(states[0]!.health.wsTxBytes).toBeUndefined();
+    expect(states[0]!.health.wsRxMessages).toBeUndefined();
+    expect(states[0]!.health.wsTxMessages).toBeUndefined();
     connection.close();
   });
 

@@ -65,6 +65,13 @@ fn the_worst_case_state_still_fits_the_buffer() {
             uptime: u32::MAX,
             served: u32::MAX,
             actions: u32::MAX,
+            rx_bytes: u64::MAX,
+            tx_bytes: u64::MAX,
+            ws_sessions: u32::MAX,
+            ws_rx_bytes: u64::MAX,
+            ws_tx_bytes: u64::MAX,
+            ws_rx_messages: u64::MAX,
+            ws_tx_messages: u64::MAX,
         },
         input: WebInput {
             down: true,
@@ -99,6 +106,56 @@ fn the_snapshot_carries_the_action_counter_in_health() {
     let len = snapshot.json(&mut out).expect("actions fit");
     let text = core::str::from_utf8(&out[..len]).expect("ascii");
     assert!(text.contains("\"actions\":9"), "{text}");
+}
+
+#[test]
+fn health_carries_traffic_and_websocket_counters() {
+    let mut state = crate::shared::model::DeviceState::default();
+    state.server.rx_bytes = u64::from(u32::MAX) + 7;
+    state.server.tx_bytes = 9_000;
+    state.server.ws_sessions = 2;
+    state.server.ws_rx_bytes = 1_200;
+    state.server.ws_tx_bytes = 3_400;
+    state.server.ws_rx_messages = 5;
+    state.server.ws_tx_messages = 6;
+    let snapshot = WebState::snapshot(&state);
+    assert_eq!(snapshot.health.rx_bytes, u64::from(u32::MAX) + 7);
+    assert_eq!(snapshot.health.tx_bytes, 9_000);
+    assert_eq!(snapshot.health.ws_sessions, 2);
+    assert_eq!(snapshot.health.ws_rx_bytes, 1_200);
+    assert_eq!(snapshot.health.ws_tx_bytes, 3_400);
+    assert_eq!(snapshot.health.ws_rx_messages, 5);
+    assert_eq!(snapshot.health.ws_tx_messages, 6);
+    let mut out = [0u8; STATE_BYTES];
+    let len = snapshot
+        .json_fields(&mut out, FIELD_HEALTH)
+        .expect("health fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert!(text.contains("\"rxBytes\":4294967302"), "{text}");
+    assert!(text.contains("\"txBytes\":9000"), "{text}");
+    assert!(text.contains("\"wsSessions\":2"), "{text}");
+    assert!(text.contains("\"wsRxBytes\":1200"), "{text}");
+    assert!(text.contains("\"wsTxBytes\":3400"), "{text}");
+    assert!(text.contains("\"wsRxMessages\":5"), "{text}");
+    assert!(text.contains("\"wsTxMessages\":6"), "{text}");
+
+    let previous = WebState {
+        page: snapshot.page,
+        ..WebState::default()
+    };
+    let len = snapshot
+        .diff_fields(&previous, &mut out, FIELD_HEALTH)
+        .expect("a health diff fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert!(text.starts_with("{\"health\":{"), "{text}");
+    let len = snapshot
+        .diff_fields(&snapshot, &mut out, FIELD_HEALTH)
+        .expect("an unchanged health group writes an empty object");
+    assert_eq!(&out[..len], b"{}");
+    let len = snapshot
+        .diff_fields(&previous, &mut out, FIELD_PAGE)
+        .expect("a masked-out health group writes an empty object");
+    assert_eq!(&out[..len], b"{}");
 }
 
 #[test]

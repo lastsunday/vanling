@@ -3,7 +3,7 @@
 
 use alloc::string::String;
 
-use super::wire::{Sink, push_i64, push_usize};
+use super::wire::{Sink, push_i64, push_u64 as push_wire_u64, push_usize};
 
 pub fn push_string(out: &mut impl Sink, bytes: &[u8]) -> bool {
     out.write(b"\"")
@@ -67,6 +67,10 @@ pub fn push_number(out: &mut impl Sink, comma: &mut bool, name: &str, value: i64
 
 pub fn push_count(out: &mut impl Sink, comma: &mut bool, name: &str, value: usize) -> bool {
     push_field(out, comma, name) && push_usize(out, value)
+}
+
+pub fn push_u64(out: &mut impl Sink, comma: &mut bool, name: &str, value: u64) -> bool {
+    push_field(out, comma, name) && push_wire_u64(out, value)
 }
 
 pub fn push_text(out: &mut impl Sink, comma: &mut bool, name: &str, value: &[u8]) -> bool {

@@ -18,6 +18,13 @@ fn state(serving: bool) -> DeviceState {
         key: Some(DeviceKey::literal(b"ABCD2345")),
         serving,
         served: 7,
+        rx_bytes: 0,
+        tx_bytes: 0,
+        ws_sessions: 0,
+        ws_rx_bytes: 0,
+        ws_tx_bytes: 0,
+        ws_rx_messages: 0,
+        ws_tx_messages: 0,
         heap_free: 51_200,
         heap_min: 0,
     };

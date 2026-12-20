@@ -17,7 +17,7 @@ use super::link::{Origin, Outcome, hold};
 use super::scan::{Rest, round, scan, wait};
 use super::store::{any, forget, remember_key, remember_web};
 use super::tls;
-use super::{LinkWatch, SETUP_SOCKETS, discard_setup, mac_of, provision, seed_from};
+use super::{LinkWatch, SETUP_SOCKETS, discard_setup, mac_of, provision, seed_from, traffic};
 
 /// One value, because a session on the panel and one on the access point are the same session.
 pub(super) struct SetupMode<'d> {
@@ -165,7 +165,7 @@ where
                 };
                 let seed = seed_from(mac_of(&device));
                 let (stack, runner) = new(
-                    device,
+                    traffic::Counting::new(device, watch.traffic()),
                     provision::setup_config(),
                     &mut *setup.resources,
                     seed,

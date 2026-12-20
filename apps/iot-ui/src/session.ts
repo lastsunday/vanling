@@ -81,6 +81,13 @@ function sampleOf(state: DeviceState): HistorySample {
     dropped: state.dropped,
     served: state.health.served,
     actions: state.health.actions,
+    rxBytes: state.health.rxBytes ?? null,
+    txBytes: state.health.txBytes ?? null,
+    wsSessions: state.health.wsSessions ?? null,
+    wsRxBytes: state.health.wsRxBytes ?? null,
+    wsTxBytes: state.health.wsTxBytes ?? null,
+    wsRxMessages: state.health.wsRxMessages ?? null,
+    wsTxMessages: state.health.wsTxMessages ?? null,
   };
 }
 

@@ -11,12 +11,14 @@ import {
   signalTier,
 } from '../src/components/DeviceCardSections';
 import { MiniBars } from '../src/components/MetricCharts';
+import { DeviceHistory, type HistorySample } from '../src/ring';
 import { BACKED, type DeviceInfo, type DeviceState } from '../src/schemas';
 import { info, state } from './fixtures';
 
 function renderInfo(overrides?: {
   info?: DeviceInfo;
   state?: DeviceState;
+  history?: DeviceHistory;
   updatedAt?: number;
   audioActive?: boolean;
   onOpenAttitude?: () => void;
@@ -26,12 +28,46 @@ function renderInfo(overrides?: {
       <BasicInfo
         info={overrides?.info ?? info}
         state={overrides?.state ?? state}
+        history={overrides?.history}
         updatedAt={overrides?.updatedAt ?? Date.now()}
         audioActive={overrides?.audioActive ?? false}
         onOpenAttitude={overrides?.onOpenAttitude}
       />
     </MantineProvider>,
   );
+}
+
+function trafficSample(
+  t: number,
+  rxBytes: number | null,
+  txBytes: number | null,
+  ws?: {
+    rxBytes: number | null;
+    txBytes: number | null;
+    rxMessages: number | null;
+    txMessages: number | null;
+  },
+): HistorySample {
+  return {
+    t,
+    heapFree: 1_024,
+    heapMin: 1_024,
+    level: 0,
+    rssi: -55,
+    accel: [0, 0, 1_000],
+    gyro: [0, 0, 0],
+    tilt: [0, 0, 0],
+    dropped: 0,
+    served: 1,
+    actions: 3,
+    rxBytes,
+    txBytes,
+    wsSessions: 2,
+    wsRxBytes: ws?.rxBytes ?? null,
+    wsTxBytes: ws?.txBytes ?? null,
+    wsRxMessages: ws?.rxMessages ?? null,
+    wsTxMessages: ws?.txMessages ?? null,
+  };
 }
 
 beforeEach(async () => {
@@ -124,10 +160,147 @@ describe('device card basic info', () => {
     expect(network?.textContent).toContain('Good');
     expect(network?.querySelectorAll('.card-signal-meter .segment.is-on').length).toBe(4);
     const values = Array.from(view.container.querySelectorAll('.metric-value'), (node) => node.textContent);
-    expect(values).toEqual(['1 KiB / 2 KiB', '1', '3', '0']);
+    expect(values).toEqual(['1 / 2 KiB', '1', '3', '2']);
     expect(screen.getByText('HTTP requests')).toBeTruthy();
-    expect(screen.getByText('Action count')).toBeTruthy();
-    expect(screen.getByText('Dropped intents')).toBeTruthy();
+    expect(screen.getByText('Intent count')).toBeTruthy();
+    expect(screen.getByText('0 dropped')).toBeTruthy();
+    expect(screen.getByText('WebSocket connections')).toBeTruthy();
+    const traffic = network?.querySelector('.card-traffic');
+    expect(traffic?.getAttribute('aria-label')).toBe('Network traffic');
+    expect(traffic?.textContent).not.toContain('Network traffic');
+    expect(traffic?.textContent).toContain('Live');
+    expect(traffic?.textContent).toContain('Total');
+    expect(traffic?.querySelector('.is-live .card-traffic-number')?.textContent).toBe('—');
+    expect(
+      Array.from(traffic?.querySelectorAll('.is-total .card-traffic-number') ?? [], (node) => node.textContent),
+    ).toEqual(['512.00', '3.00']);
+    expect(
+      Array.from(traffic?.querySelectorAll('.is-total .card-traffic-unit') ?? [], (node) => node.textContent),
+    ).toEqual(['B', 'KiB']);
+  });
+
+  it('shows live traffic rates and dashes when firmware omits the counters', () => {
+    const history = new DeviceHistory();
+    history.push(trafficSample(1_000, 1_000, 100));
+    history.push(trafficSample(2_000, 3_048, 612));
+    const view = renderInfo({ history });
+    const traffic = view.container.querySelector('.card-traffic');
+    expect(
+      Array.from(traffic?.querySelectorAll('.is-live .card-traffic-number') ?? [], (node) => node.textContent),
+    ).toEqual(['512.00', '2.00']);
+    expect(
+      Array.from(traffic?.querySelectorAll('.is-live .card-traffic-unit') ?? [], (node) => node.textContent),
+    ).toEqual(['B/s', 'KiB/s']);
+    expect(
+      Array.from(traffic?.querySelectorAll('.is-total .card-traffic-number') ?? [], (node) => node.textContent),
+    ).toEqual(['512.00', '3.00']);
+    view.unmount();
+
+    const {
+      rxBytes: _rx,
+      txBytes: _tx,
+      wsSessions: _ws,
+      wsRxBytes: _wsRx,
+      wsTxBytes: _wsTx,
+      wsRxMessages: _wsRxMessages,
+      wsTxMessages: _wsTxMessages,
+      ...oldHealth
+    } = state.health;
+    const old = renderInfo({ state: { ...state, health: oldHealth } });
+    const totals = Array.from(
+      old.container.querySelectorAll('.is-total .card-traffic-number'),
+      (node) => node.textContent,
+    );
+    expect(totals).toEqual(['—', '—']);
+    const tile = screen.getByText('WebSocket connections').closest('.card-metric');
+    expect(tile?.classList.contains('card-ws-metric')).toBe(true);
+    expect(tile?.querySelector('.metric-value')?.textContent).toBe('—');
+    expect(
+      Array.from(tile?.querySelectorAll('.card-ws-number') ?? [], (node) => node.textContent),
+    ).toEqual(['—', '—', '—', '—', '—', '—', '—', '—']);
+    expect(
+      Array.from(tile?.querySelectorAll('.card-ws-unit') ?? [], (node) => node.textContent),
+    ).toEqual(['', '', '', '', '', '', '', '']);
+  });
+
+  it('shows WebSocket-specific traffic, message rates and totals', () => {
+    const history = new DeviceHistory();
+    history.push(
+      trafficSample(1_000, null, null, {
+        rxBytes: 1_000,
+        txBytes: 100,
+        rxMessages: 5,
+        txMessages: 2,
+      }),
+    );
+    history.push(
+      trafficSample(2_000, null, null, {
+        rxBytes: 3_048,
+        txBytes: 1_124,
+        rxMessages: 39,
+        txMessages: 14,
+      }),
+    );
+    const view = renderInfo({
+      history,
+      state: {
+        ...state,
+        health: {
+          ...state.health,
+          wsSessions: 3,
+          wsRxBytes: 3_072,
+          wsTxBytes: 1_024,
+          wsRxMessages: 456,
+          wsTxMessages: 123,
+        },
+      },
+    });
+    const tile = screen.getByText('WebSocket connections').closest('.card-metric');
+    expect(tile?.classList.contains('card-ws-metric')).toBe(true);
+    expect(tile?.querySelector('.metric-value')?.textContent).toBe('3');
+    const rowNumbers = (selector: string) =>
+      Array.from(tile?.querySelectorAll(selector) ?? [], (node) => node.textContent);
+    expect(rowNumbers('.is-live .card-ws-number')).toEqual(['1.00', '12.00', '2.00', '34.00']);
+    expect(rowNumbers('.is-live .card-ws-unit')).toEqual([
+      'KiB/s',
+      'msg/s',
+      'KiB/s',
+      'msg/s',
+    ]);
+    expect(rowNumbers('.is-total .card-ws-number')).toEqual(['1.00', '123.00', '3.00', '456.00']);
+    expect(rowNumbers('.is-total .card-ws-unit')).toEqual(['KiB', 'msg', 'KiB', 'msg']);
+    expect(tile?.querySelector('.card-ws-sep')).toBeNull();
+    expect(tile?.querySelectorAll('.card-ws-item').length).toBe(4);
+    const liveRows = tile?.querySelectorAll('.is-live .card-ws-item') ?? [];
+    expect(liveRows.length).toBe(2);
+    expect(liveRows[0]?.getAttribute('title')).toBe('Upload');
+    expect(liveRows[1]?.getAttribute('title')).toBe('Download');
+    view.unmount();
+  });
+
+  it('shows zero WebSocket rates without hiding rolled-back counters', () => {
+    const history = new DeviceHistory();
+    history.push(
+      trafficSample(1_000, null, null, {
+        rxBytes: 300,
+        txBytes: 100,
+        rxMessages: 9,
+        txMessages: 4,
+      }),
+    );
+    history.push(
+      trafficSample(2_000, null, null, {
+        rxBytes: 100,
+        txBytes: 100,
+        rxMessages: 8,
+        txMessages: 4,
+      }),
+    );
+    renderInfo({ history });
+    const tile = screen.getByText('WebSocket connections').closest('.card-metric');
+    expect(
+      Array.from(tile?.querySelectorAll('.is-live .card-ws-number') ?? [], (node) => node.textContent),
+    ).toEqual(['0.00', '0.00', '—', '—']);
   });
 
   it('exposes the heap meter as an accessible progressbar', () => {
@@ -155,18 +328,19 @@ describe('device card basic info', () => {
     });
     expect(view.container.querySelector('.card-metric.is-warn')).toBeTruthy();
     expect(screen.getByText('min 1 KiB · high')).toBeTruthy();
+    const heap = screen.getByText('App heap').closest('.card-metric');
+    expect(heap?.querySelector('.metric-value')?.textContent).toBe('9 / 10 KiB');
   });
 
-  it('shows HTTP requests and actions separately from a dropped-intent warning', () => {
+  it('combines the intent count with a dropped-intent warning', () => {
     const view = renderInfo({
       state: { ...state, dropped: 3, health: { ...state.health, served: 42, actions: 7 } },
     });
     expect(screen.getByText('42')).toBeTruthy();
     expect(screen.getByText('7')).toBeTruthy();
-    const dropped = screen.getByText('3');
-    const tile = dropped.closest('.card-metric');
+    const tile = screen.getByText('Intent count').closest('.card-metric');
     expect(tile?.classList.contains('is-warn')).toBe(true);
-    expect(tile?.textContent).toContain('Dropped intents');
+    expect(tile?.querySelector('.card-metric-note')?.textContent).toBe('3 dropped');
     expect(view.container.querySelectorAll('.metric-value').length).toBe(4);
   });
 
@@ -262,5 +436,19 @@ describe('device card basic info', () => {
     expect(filled.container.querySelector('.mini-bar.is-empty')).toBeNull();
     expect(filled.container.querySelector('.mini-bar.is-last')).toBeTruthy();
     filled.unmount();
+
+    const scaled = render(
+      <MiniBars values={[25, 50, 75, 100]} max={100} columns={4} label="heap trend" />,
+    );
+    expect(
+      Array.from(scaled.container.querySelectorAll<HTMLElement>('.mini-bar'), (bar) => bar.style.height),
+    ).toEqual(['25%', '50%', '75%', '100%']);
+    scaled.unmount();
+
+    const low = render(
+      <MiniBars values={[1]} max={100} columns={1} label="heap trend" />,
+    );
+    expect(low.container.querySelector<HTMLElement>('.mini-bar')?.style.height).toBe('4%');
+    low.unmount();
   });
 });

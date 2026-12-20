@@ -10,6 +10,20 @@ pub struct ServerState {
     pub serving: bool,
     /// Requests answered since boot.
     pub served: u32,
+    /// IP-layer bytes received since boot.
+    pub rx_bytes: u64,
+    /// IP-layer bytes sent since boot.
+    pub tx_bytes: u64,
+    /// Authenticated WebSocket sessions open now, both lanes.
+    pub ws_sessions: u32,
+    /// WebSocket frame bytes received since boot, both lanes.
+    pub ws_rx_bytes: u64,
+    /// WebSocket frame bytes sent since boot, both lanes.
+    pub ws_tx_bytes: u64,
+    /// WebSocket text/binary messages received since boot.
+    pub ws_rx_messages: u64,
+    /// WebSocket text/binary messages sent since boot.
+    pub ws_tx_messages: u64,
     /// Free heap when the worker last reported.
     pub heap_free: u32,
     /// The lowest free heap a report has seen since boot; `0` until the first one.
@@ -22,6 +36,13 @@ impl Default for ServerState {
             key: None,
             serving: true,
             served: 0,
+            rx_bytes: 0,
+            tx_bytes: 0,
+            ws_sessions: 0,
+            ws_rx_bytes: 0,
+            ws_tx_bytes: 0,
+            ws_rx_messages: 0,
+            ws_tx_messages: 0,
             heap_free: 0,
             heap_min: 0,
         }

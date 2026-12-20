@@ -16,7 +16,16 @@ import { isSameOrigin } from '../endpoint';
 import { useNow } from '../hooks';
 import type { CardSectionPrefs } from '../layout';
 import type { MediaSnapshot } from '../mediaController';
-import type { DeviceHistory } from '../ring';
+import {
+  formatMessageCount,
+  formatMessageRate,
+  heapBytes,
+  heapPair,
+  trafficParts,
+  trafficRates,
+  wsRates,
+  type DeviceHistory,
+} from '../ring';
 import type { View } from '../manifest';
 import { BACKED, PHASES, type DeviceInfo, type DeviceState } from '../schemas';
 import type { DeviceSession } from '../session';
@@ -195,10 +204,6 @@ function SectionFallback({ label }: { label: string }) {
   );
 }
 
-function kib(bytes: number): string {
-  return `${Math.round(bytes / 1024)} KiB`;
-}
-
 function duration(seconds: number): string {
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
@@ -338,7 +343,7 @@ function NowRow({ state, updatedAt }: { state: DeviceState; updatedAt: number })
   );
 }
 
-function NetworkRow({ state }: { state: DeviceState }) {
+function NetworkRow({ state, history }: { state: DeviceState; history?: DeviceHistory }) {
   const { t } = useTranslation();
   if ((state.backed & BACKED.network) === 0) {
     return null;
@@ -347,6 +352,24 @@ function NetworkRow({ state }: { state: DeviceState }) {
   const phase = PHASES[link.phase] ?? 'off';
   const rssi = link.rssi;
   const tier = signalTier(rssi);
+  const rates = trafficRates(history?.ring.toArray() ?? []);
+  const health = state.health;
+  const directions = [
+    {
+      key: 'up',
+      arrow: '↑',
+      label: t('device.upload'),
+      rate: trafficParts(rates.tx),
+      total: trafficParts(health.txBytes),
+    },
+    {
+      key: 'down',
+      arrow: '↓',
+      label: t('device.download'),
+      rate: trafficParts(rates.rx),
+      total: trafficParts(health.rxBytes),
+    },
+  ];
 
   return (
     <div className="card-network">
@@ -366,6 +389,28 @@ function NetworkRow({ state }: { state: DeviceState }) {
         label={t('link.signal')}
         className="card-signal-meter"
       />
+      <div className="card-traffic" role="group" aria-label={t('device.traffic')}>
+        <span className="card-traffic-group is-live">
+          <span className="card-traffic-label">{t('device.trafficLive')}</span>
+          {directions.map(({ key, arrow, label, rate }) => (
+            <span key={key} className="card-traffic-item mono" title={label}>
+              <span aria-hidden>{arrow}</span>
+              <span className="card-traffic-number">{rate?.number ?? '—'}</span>
+              <span className="card-traffic-unit">{rate ? `${rate.unit}/s` : ''}</span>
+            </span>
+          ))}
+        </span>
+        <span className="card-traffic-group is-total">
+          <span className="card-traffic-label">{t('device.trafficTotal')}</span>
+          {directions.map(({ key, arrow, label, total }) => (
+            <span key={key} className="card-traffic-item mono" title={label}>
+              <span aria-hidden>{arrow}</span>
+              <span className="card-traffic-number">{total?.number ?? '—'}</span>
+              <span className="card-traffic-unit">{total?.unit ?? ''}</span>
+            </span>
+          ))}
+        </span>
+      </div>
     </div>
   );
 }
@@ -376,6 +421,7 @@ function MetricTile({
   sub,
   note,
   tone,
+  className,
   children,
 }: {
   label: string;
@@ -383,10 +429,11 @@ function MetricTile({
   sub?: ReactNode;
   note?: ReactNode;
   tone?: 'warn' | 'alarm';
+  className?: string;
   children?: ReactNode;
 }) {
   return (
-    <div className={`card-metric${tone ? ` is-${tone}` : ''}`}>
+    <div className={`card-metric${tone ? ` is-${tone}` : ''}${className ? ` ${className}` : ''}`}>
       <span className="metric-label">{label}</span>
       <span className="metric-value mono">
         {value}
@@ -395,6 +442,83 @@ function MetricTile({
       {children}
       {note ? <span className="card-metric-note mono">{note}</span> : null}
     </div>
+  );
+}
+
+function WebSocketTile({ state, history }: { state: DeviceState; history?: DeviceHistory }) {
+  const { t } = useTranslation();
+  const health = state.health;
+  const rates = wsRates(history?.ring.toArray() ?? []);
+  const directions = [
+    {
+      key: 'up',
+      arrow: '↑',
+      label: t('device.upload'),
+      rate: trafficParts(rates.txBytes),
+      messageRate: formatMessageRate(rates.txMessages),
+      total: trafficParts(health.wsTxBytes),
+      messageTotal: formatMessageCount(health.wsTxMessages),
+    },
+    {
+      key: 'down',
+      arrow: '↓',
+      label: t('device.download'),
+      rate: trafficParts(rates.rxBytes),
+      messageRate: formatMessageRate(rates.rxMessages),
+      total: trafficParts(health.wsRxBytes),
+      messageTotal: formatMessageCount(health.wsRxMessages),
+    },
+  ];
+  const rows = [
+    { key: 'live', label: t('device.trafficLive') },
+    { key: 'total', label: t('device.trafficTotal') },
+  ] as const;
+
+  return (
+    <MetricTile
+      className="card-ws-metric"
+      label={t('system.wsSessions')}
+      value={health.wsSessions ?? '—'}
+    >
+      <div className="card-ws-rows" role="group" aria-label={t('device.wsStats')}>
+        {rows.map(({ key, label }) => (
+          <div key={key} className={`card-ws-row is-${key}`}>
+            <span className="card-ws-label">{label}</span>
+            <span className="card-ws-values">
+              {directions.map((direction) => {
+                const bytes = key === 'live' ? direction.rate : direction.total;
+                const messages =
+                  key === 'live' ? direction.messageRate : direction.messageTotal;
+                const bytesUnit = bytes
+                  ? key === 'live'
+                    ? `${bytes.unit}/s`
+                    : bytes.unit
+                  : '';
+                const messageUnit =
+                  messages === null
+                    ? ''
+                    : key === 'live'
+                      ? t('device.wsMessageRate')
+                      : t('device.wsMessageCount');
+                return (
+                  <span
+                    key={direction.key}
+                    className="card-ws-item mono"
+                    title={direction.label}
+                  >
+                    <span aria-hidden>{direction.arrow}</span>
+                    <span className="card-ws-number">{bytes?.number ?? '—'}</span>
+                    <span className="card-ws-unit">{bytesUnit}</span>
+                    <span className="card-ws-number">{messages ?? '—'}</span>
+                    <span className="card-ws-unit">{messageUnit}</span>
+                  </span>
+                );
+              })}
+            </span>
+          </div>
+        ))}
+      </div>
+    </MetricTile>
   );
 }
 
@@ -416,25 +540,26 @@ export function BasicInfo({
   const { t } = useTranslation();
   const samples = history?.ring.toArray() ?? [];
   const health = state.health;
-  const heapValues = samples.map((sample) => sample.heapFree);
   const levelValues = samples.map((sample) => sample.level);
   const total = info.heapTotal;
   const used = Math.max(total - health.heapFree, 0);
   const usedPct = total > 0 ? Math.min((used * 100) / total, 100) : 0;
   const heap = heapTier(usedPct);
   const heapTone = heap === 'ok' ? undefined : heap === 'tight' ? 'warn' : 'alarm';
-  const heapMin = t('device.heapMinNote', { value: kib(health.heapMin) });
+  const heapAmount = heapPair(used, total);
+  const heapValues = samples.map((sample) => Math.max(total - sample.heapFree, 0));
+  const heapMin = t('device.heapMinNote', { value: heapBytes(health.heapMin, total) });
   const heapNote = heap === 'ok' ? heapMin : `${heapMin} · ${t(`device.heapTiers.${heap}`)}`;
 
   return (
     <section className="card-basic-info" aria-label={t('device.telemetry')}>
       <NowRow state={state} updatedAt={updatedAt} />
-      <NetworkRow state={state} />
+      <NetworkRow state={state} history={history} />
       <div className="card-metrics">
         <MetricTile
           label={t('system.heap')}
-          value={kib(used)}
-          sub={` / ${kib(total)}`}
+          value={heapAmount.used}
+          sub={` / ${heapAmount.total}`}
           note={heapNote}
           tone={heapTone}
         >
@@ -450,17 +575,19 @@ export function BasicInfo({
           </div>
           <MiniBars
             values={heapValues}
-            label={t('system.heapFree')}
+            max={total}
+            label={t('device.heapUsed')}
             color="var(--deck-accent)"
           />
         </MetricTile>
         <MetricTile label={t('system.httpRequests')} value={health.served} />
-        <MetricTile label={t('system.actions')} value={health.actions} />
         <MetricTile
-          label={t('overview.dropped')}
-          value={state.dropped}
+          label={t('system.intents')}
+          value={health.actions}
+          note={t('device.droppedNote', { count: state.dropped })}
           tone={state.dropped > 0 ? 'warn' : undefined}
         />
+        <WebSocketTile state={state} history={history} />
         {audioActive ? (
           <MetricTile label={t('overview.level')} value={`${state.level} LSB`}>
             <SegmentMeter

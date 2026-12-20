@@ -7,6 +7,7 @@ export interface MiniBarsProps {
   color?: string;
   label?: string;
   className?: string;
+  max?: number;
 }
 
 /** Compact bar trend; empty columns stay as a baseline until samples arrive. */
@@ -16,6 +17,7 @@ export function MiniBars({
   color = 'var(--deck-accent)',
   label,
   className,
+  max,
 }: MiniBarsProps) {
   const buckets = useMemo(() => minMaxBuckets(values, columns), [values, columns]);
   const finite = useMemo(() => values.filter((value) => Number.isFinite(value)), [values]);
@@ -38,8 +40,16 @@ export function MiniBars({
         if (!bucket) {
           return <span key={index} className="mini-bar is-empty" />;
         }
-        const ratio = span > 0 ? (bucket.last - low) / span : 0.6;
-        const height = Math.max(18, Math.round(ratio * 100));
+        const ratio =
+          max !== undefined && max > 0
+            ? Math.min(1, Math.max(0, bucket.last / max))
+            : span > 0
+              ? (bucket.last - low) / span
+              : 0.6;
+        const height =
+          max !== undefined
+            ? Math.max(4, Math.round(ratio * 100))
+            : Math.max(18, Math.round(ratio * 100));
         return (
           <span
             key={index}

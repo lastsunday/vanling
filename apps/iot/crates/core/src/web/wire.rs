@@ -51,7 +51,11 @@ impl Sink for Counting {
     }
 }
 
-pub fn push_usize(out: &mut impl Sink, mut value: usize) -> bool {
+pub fn push_usize(out: &mut impl Sink, value: usize) -> bool {
+    push_u64(out, value as u64)
+}
+
+pub fn push_u64(out: &mut impl Sink, mut value: u64) -> bool {
     let mut digits = [0u8; 20];
     let mut index = digits.len();
     loop {
@@ -66,5 +70,5 @@ pub fn push_usize(out: &mut impl Sink, mut value: usize) -> bool {
 }
 
 pub fn push_i64(out: &mut impl Sink, value: i64) -> bool {
-    (value >= 0 || out.write(b"-")) && push_usize(out, value.unsigned_abs() as usize)
+    (value >= 0 || out.write(b"-")) && push_u64(out, value.unsigned_abs())
 }

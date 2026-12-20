@@ -143,6 +143,7 @@ async fn session(
     let mut frame = alloc::vec![0u8; frame_bytes];
     let mut scratch = alloc::vec![0u8; if lane == Lane::Control { SCRATCH_BYTES } else { 0 }];
     let mut authed = false;
+    let mut _open = None;
     let mut pager = Pager {
         last: None,
         mask: FIELD_ALL,
@@ -163,29 +164,43 @@ async fn session(
                 Ok(parsed) => parsed,
                 Err(code) => {
                     log::warn!("[WS] the client frame was refused ({code})");
-                    let _ = close(stream, code).await;
+                    let _ = close(stream, code, authed.then_some(watch)).await;
                     return true;
                 }
             };
             match event {
                 Event::Close => {
-                    let _ = close(stream, 1000).await;
+                    if authed {
+                        watch.note_ws_rx(used, false);
+                    }
+                    let _ = close(stream, 1000, authed.then_some(watch)).await;
                     return true;
                 }
                 Event::Ping => {
-                    if send_frame(stream, 0x0a, &rx[payload]).await != Written::Sent {
+                    if authed {
+                        watch.note_ws_rx(used, false);
+                    }
+                    if send_frame(stream, 0x0a, &rx[payload], authed.then_some(watch), false).await
+                        != Written::Sent
+                    {
                         log::debug!("[WS] a pong could not be sent");
                         return true;
                     }
                 }
-                Event::Pong | Event::Ignore => {}
+                Event::Pong | Event::Ignore => {
+                    if authed {
+                        watch.note_ws_rx(used, false);
+                    }
+                }
                 Event::Text => {
                     if !authed {
                         authed = authenticate(&rx[payload], watch.key());
                         if !authed {
-                            let _ = close(stream, 1008).await;
+                            let _ = close(stream, 1008, None).await;
                             return true;
                         }
+                        watch.note_ws_rx(used, true);
+                        _open = Some(watch.ws_session());
                         if lane == Lane::Control
                             && voice_session.is_none()
                             && let Some(shared) = watch.speaker()
@@ -195,31 +210,35 @@ async fn session(
                             *voice_session = Some(id);
                             pager.voice = Some(id);
                         }
-                        if !send_text(stream, b"{\"t\":\"ready\"}").await {
+                        if !send_text(stream, b"{\"t\":\"ready\"}", watch).await {
                             log::debug!("[WS] the ready frame could not be sent");
                             return true;
                         }
                         pager.last = None;
-                    } else if !handle_text(
-                        stream,
-                        &rx[payload],
-                        watch,
-                        context,
-                        lane,
-                        &mut pager,
-                        &mut scratch,
-                    )
-                    .await
-                    {
-                        log::debug!("[WS] the answer to a command did not finish");
-                        return true;
+                    } else {
+                        watch.note_ws_rx(used, true);
+                        if !handle_text(
+                            stream,
+                            &rx[payload],
+                            watch,
+                            context,
+                            lane,
+                            &mut pager,
+                            &mut scratch,
+                        )
+                        .await
+                        {
+                            log::debug!("[WS] the answer to a command did not finish");
+                            return true;
+                        }
                     }
                 }
                 Event::Binary => {
                     if !authed {
-                        let _ = close(stream, 1008).await;
+                        let _ = close(stream, 1008, None).await;
                         return true;
                     }
+                    watch.note_ws_rx(used, true);
                     handle_binary(watch, lane, &rx[payload], *voice_session);
                 }
             }
@@ -231,7 +250,7 @@ async fn session(
         // something the lane cannot hold, so close instead of reading nothing forever.
         if rx_len == rx.len() {
             log::warn!("[WS] the lane's buffer is full at {} B", rx_len);
-            let _ = close(stream, 1009).await;
+            let _ = close(stream, 1009, authed.then_some(watch)).await;
             return true;
         }
 
@@ -240,6 +259,7 @@ async fn session(
             let alive = match lane {
                 Lane::Control => {
                     relay_voice(
+                        watch,
                         watch.voice(),
                         stream,
                         &mut packets,
@@ -249,7 +269,7 @@ async fn session(
                     .await
                 }
                 Lane::Video => {
-                    stream_video(stream, &mut video_at, &mut video_gen, &mut frame).await
+                    stream_video(watch, stream, &mut video_at, &mut video_gen, &mut frame).await
                 }
             };
             if !alive {
@@ -271,7 +291,7 @@ async fn session(
                     };
                     match len {
                         None => pager.last = Some(state),
-                        Some(len) => match send_state(stream, &mut scratch, len).await {
+                        Some(len) => match send_state(stream, &mut scratch, len, watch).await {
                             Written::Sent => {
                                 pager.last = Some(state);
                                 state_at = now + DIFF_INTERVAL;
@@ -287,7 +307,7 @@ async fn session(
 
         if rx_len == rx.len() {
             log::warn!("[WS] a {lane:?} frame did not fit {rx_bytes} B");
-            let _ = close(stream, 1009).await;
+            let _ = close(stream, 1009, authed.then_some(watch)).await;
             return true;
         }
         let wait = if authed {
@@ -296,7 +316,7 @@ async fn session(
             deadline.saturating_duration_since(Instant::now())
         };
         if wait.as_ticks() == 0 {
-            let _ = close(stream, 1008).await;
+            let _ = close(stream, 1008, None).await;
             return true;
         }
         match select(stream.read(&mut rx[rx_len..]), Timer::after(wait)).await {
@@ -311,7 +331,7 @@ async fn session(
             Either::First(Ok(n)) => rx_len += n,
             Either::Second(()) => {
                 if !authed {
-                    let _ = close(stream, 1008).await;
+                    let _ = close(stream, 1008, None).await;
                     return true;
                 }
             }
@@ -388,20 +408,20 @@ async fn handle_text(
     scratch: &mut [u8],
 ) -> bool {
     let Some(object) = Object::parse(bytes) else {
-        return send_text(stream, b"{\"t\":\"err\",\"msg\":\"bad json\"}").await;
+        return send_text(stream, b"{\"t\":\"err\",\"msg\":\"bad json\"}", watch).await;
     };
     let id = object.int("id");
     let Some(kind) = object.str("t") else {
-        return send_text(stream, b"{\"t\":\"err\",\"msg\":\"no t\"}").await;
+        return send_text(stream, b"{\"t\":\"err\",\"msg\":\"no t\"}", watch).await;
     };
     // The video lane is only for the camera; the state and the verbs belong to `/ws`.
     if lane == Lane::Video && !matches!(kind, "hello" | "media") {
-        return write_err(stream, id, "not this lane").await;
+        return write_err(stream, id, "not this lane", watch).await;
     }
     match kind {
         "hello" => {
             pager.last = None;
-            send_text(stream, b"{\"t\":\"ready\"}").await
+            send_text(stream, b"{\"t\":\"ready\"}", watch).await
         }
         // The loop sends a whole state next time round.
         "state" => {
@@ -416,22 +436,22 @@ async fn handle_text(
             };
             let describe = kind == "describe";
             match describe_message(scratch, id, &facts, describe) {
-                Some(len) => send_text(stream, &scratch[..len]).await,
-                None => write_err(stream, id, "the manifest did not fit").await,
+                Some(len) => send_text(stream, &scratch[..len], watch).await,
+                None => write_err(stream, id, "the manifest did not fit", watch).await,
             }
         }
         "sub" => {
             let next = fields_mask(object.str("fields"));
             if next == 0 {
-                return write_err(stream, id, "no such field").await;
+                return write_err(stream, id, "no such field", watch).await;
             }
             pager.mask = next;
             pager.last = None;
-            write_ack(stream, id).await
+            write_ack(stream, id, watch).await
         }
         "op" => {
             let Some(op) = object.str("op") else {
-                return send_text(stream, b"{\"t\":\"err\",\"msg\":\"no op\"}").await;
+                return send_text(stream, b"{\"t\":\"err\",\"msg\":\"no op\"}", watch).await;
             };
             let fresh = watch.state();
             let facts = RequestFacts {
@@ -459,19 +479,20 @@ async fn handle_text(
                     }
                     if let Some(recording) = download {
                         let Some(hub) = watch.recording() else {
-                            return write_err(stream, id, "no recording store").await;
+                            return write_err(stream, id, "no recording store", watch).await;
                         };
                         let Some(meta) = hub.recording(recording) else {
-                            return write_err(stream, id, "no such recording").await;
+                            return write_err(stream, id, "no such recording", watch).await;
                         };
-                        if !write_ack(stream, id).await {
+                        if !write_ack(stream, id, watch).await {
                             return false;
                         }
-                        return stream_recording(stream, hub, meta.id, meta.bytes, scratch).await;
+                        return stream_recording(stream, hub, meta.id, meta.bytes, scratch, watch)
+                            .await;
                     }
-                    write_ack(stream, id).await
+                    write_ack(stream, id, watch).await
                 }
-                Err(reason) => write_err(stream, id, reason).await,
+                Err(reason) => write_err(stream, id, reason, watch).await,
             }
         }
         "media" => {
@@ -525,7 +546,7 @@ async fn handle_text(
                     watch.wake_render();
                 }
             }
-            write_ack(stream, id).await
+            write_ack(stream, id, watch).await
         }
         // The browser dropped its queued file audio: a pause, a seek or a stop.
         "speaker" => {
@@ -539,15 +560,15 @@ async fn handle_text(
                     .saturating_add(watch.voice().dropped());
                 let flushes = watch.voice().flushes();
                 let ms = Instant::now().as_millis() as u32;
-                return write_speaker(stream, id, samples, dropped, flushes, ms).await;
+                return write_speaker(stream, id, samples, dropped, flushes, ms, watch).await;
             }
             if let Some(session) = pager.voice {
                 watch.voice().flush_file(session);
             }
             watch.wake_render();
-            write_ack(stream, id).await
+            write_ack(stream, id, watch).await
         }
-        _ => send_text(stream, b"{\"t\":\"err\",\"msg\":\"unknown t\"}").await,
+        _ => send_text(stream, b"{\"t\":\"err\",\"msg\":\"unknown t\"}", watch).await,
     }
 }
 
@@ -555,6 +576,7 @@ async fn handle_text(
 /// oldest when the socket fell more than a ring behind. A board with no mic request never
 /// opens the ring, which would otherwise cost its heap on every page server.
 async fn relay_voice(
+    watch: &LinkWatch,
     voice: &voice::VoiceHub,
     stream: &mut Stream<'_, '_>,
     packets: &mut [voice::Packet; voice::AUDIO_BURST_FRAMES],
@@ -576,7 +598,7 @@ async fn relay_voice(
         let Some(wire) = frame_in_place(out, 0x02, message.len()) else {
             continue;
         };
-        match send_framed_within(stream, wire, AUDIO_WRITE_BUDGET).await {
+        match send_framed_within(stream, wire, AUDIO_WRITE_BUDGET, Some(watch), true).await {
             Written::Sent => {}
             Written::TimedOut => break,
             Written::Lost => {
@@ -595,6 +617,7 @@ async fn stream_recording(
     id: u8,
     total: u32,
     scratch: &mut [u8],
+    watch: &LinkWatch,
 ) -> bool {
     let capacity = RECORDING_CHUNK_BYTES.min(scratch.len() - FRAME_HEAD - RECORDING_HEADER);
     let mut offset = 0u32;
@@ -616,7 +639,7 @@ async fn stream_recording(
         let Some(wire) = frame_in_place(scratch, 0x02, RECORDING_HEADER + got) else {
             return false;
         };
-        if send_framed(stream, wire).await != Written::Sent {
+        if send_framed(stream, wire, Some(watch), true).await != Written::Sent {
             return false;
         }
         offset += got as u32;
@@ -626,11 +649,12 @@ async fn stream_recording(
     let Some(wire) = frame_in_place(scratch, 0x02, RECORDING_HEADER) else {
         return false;
     };
-    send_framed(stream, wire).await == Written::Sent
+    send_framed(stream, wire, Some(watch), true).await == Written::Sent
 }
 
 /// Sends the newest camera picture once per selected pace; the sensor paces the producer.
 async fn stream_video(
+    watch: &LinkWatch,
     stream: &mut Stream<'_, '_>,
     video_at: &mut Instant,
     video_gen: &mut u32,
@@ -659,7 +683,7 @@ async fn stream_video(
             frame[FRAME_HEAD + 3] = (media::CAMERA_HEIGHT >> 8) as u8;
             frame[FRAME_HEAD + 4] = media::CAMERA_HEIGHT as u8;
             match frame_in_place(frame, 0x02, 5 + len) {
-                Some(wire) => match send_framed(stream, wire).await {
+                Some(wire) => match send_framed(stream, wire, Some(watch), true).await {
                     Written::Sent => true,
                     Written::TimedOut => false,
                     Written::Lost => {
@@ -696,12 +720,12 @@ fn describe_message(
     ok.then(|| sink.written())
 }
 
-async fn write_ack(stream: &mut Stream<'_, '_>, id: Option<i64>) -> bool {
+async fn write_ack(stream: &mut Stream<'_, '_>, id: Option<i64>, watch: &LinkWatch) -> bool {
     let mut out = [0u8; 48];
     let mut sink = Bounded::new(&mut out);
     let ok = sink.write(b"{\"t\":\"ack\"") && push_id(&mut sink, id) && sink.write(b"}");
     let len = sink.written();
-    ok && send_text(stream, &out[..len]).await
+    ok && send_text(stream, &out[..len], watch).await
 }
 
 /// An ack that carries the speaker counters, for a caller measuring a rate across two reads.
@@ -712,12 +736,13 @@ async fn write_speaker(
     dropped: u32,
     flushes: u32,
     ms: u32,
+    watch: &LinkWatch,
 ) -> bool {
     let mut out = [0u8; 128];
     let Some(len) = speaker_ack(&mut out, id, samples, dropped, flushes, ms) else {
         return false;
     };
-    send_text(stream, &out[..len]).await
+    send_text(stream, &out[..len], watch).await
 }
 
 fn speaker_ack(
@@ -744,7 +769,12 @@ fn speaker_ack(
     ok.then_some(len)
 }
 
-async fn write_err(stream: &mut Stream<'_, '_>, id: Option<i64>, reason: &str) -> bool {
+async fn write_err(
+    stream: &mut Stream<'_, '_>,
+    id: Option<i64>,
+    reason: &str,
+    watch: &LinkWatch,
+) -> bool {
     let mut out = [0u8; 96];
     let mut sink = Bounded::new(&mut out);
     let ok = sink.write(b"{\"t\":\"err\"")
@@ -753,7 +783,7 @@ async fn write_err(stream: &mut Stream<'_, '_>, id: Option<i64>, reason: &str) -
         && write_json_string(&mut sink, reason.as_bytes())
         && sink.write(b"}");
     let len = sink.written();
-    ok && send_text(stream, &out[..len]).await
+    ok && send_text(stream, &out[..len], watch).await
 }
 
 fn push_id(out: &mut impl Sink, id: Option<i64>) -> bool {
@@ -824,36 +854,63 @@ enum Written {
     Lost,
 }
 
-async fn send_text(stream: &mut Stream<'_, '_>, text: &[u8]) -> bool {
-    send_frame(stream, 0x01, text).await == Written::Sent
+async fn send_text(stream: &mut Stream<'_, '_>, text: &[u8], watch: &LinkWatch) -> bool {
+    send_frame(stream, 0x01, text, Some(watch), true).await == Written::Sent
 }
 
-async fn send_state(stream: &mut Stream<'_, '_>, buf: &mut [u8], body_len: usize) -> Written {
+async fn send_state(
+    stream: &mut Stream<'_, '_>,
+    buf: &mut [u8],
+    body_len: usize,
+    watch: &LinkWatch,
+) -> Written {
     let Some(wire) = frame_in_place(buf, 0x01, body_len) else {
         return Written::Lost;
     };
-    send_framed(stream, wire).await
+    send_framed(stream, wire, Some(watch), true).await
 }
 
 /// One whole message; small payloads are copied beside their header so TLS emits one record.
-async fn send_frame(stream: &mut Stream<'_, '_>, opcode: u8, payload: &[u8]) -> Written {
+async fn send_frame(
+    stream: &mut Stream<'_, '_>,
+    opcode: u8,
+    payload: &[u8],
+    watch: Option<&LinkWatch>,
+    message: bool,
+) -> Written {
     if payload.len() <= SMALL_FRAME {
         let mut buf = [0u8; FRAME_HEAD + SMALL_FRAME];
         buf[FRAME_HEAD..FRAME_HEAD + payload.len()].copy_from_slice(payload);
         if let Some(wire) = frame_in_place(&mut buf, opcode, payload.len()) {
-            return send_framed(stream, wire).await;
+            return send_framed(stream, wire, watch, message).await;
         }
     }
-    send_split(stream, opcode, payload).await
+    send_split(stream, opcode, payload, watch, message).await
 }
 
-async fn send_framed(stream: &mut Stream<'_, '_>, wire: &[u8]) -> Written {
-    send_framed_within(stream, wire, WRITE_BUDGET).await
+async fn send_framed(
+    stream: &mut Stream<'_, '_>,
+    wire: &[u8],
+    watch: Option<&LinkWatch>,
+    message: bool,
+) -> Written {
+    send_framed_within(stream, wire, WRITE_BUDGET, watch, message).await
 }
 
-async fn send_framed_within(stream: &mut Stream<'_, '_>, wire: &[u8], budget: Duration) -> Written {
+async fn send_framed_within(
+    stream: &mut Stream<'_, '_>,
+    wire: &[u8],
+    budget: Duration,
+    watch: Option<&LinkWatch>,
+    message: bool,
+) -> Written {
     match with_timeout(budget, write_all(stream, wire)).await {
-        Ok(Ok(())) => Written::Sent,
+        Ok(Ok(())) => {
+            if let Some(watch) = watch {
+                watch.note_ws_tx(wire.len(), message);
+            }
+            Written::Sent
+        }
         Ok(Err(())) => Written::Lost,
         Err(_) => {
             log::warn!("[WS] a frame did not drain within {budget:?}");
@@ -863,7 +920,13 @@ async fn send_framed_within(stream: &mut Stream<'_, '_>, wire: &[u8], budget: Du
 }
 
 /// Only an oversized control frame, such as a large ping echo, takes two writes.
-async fn send_split(stream: &mut Stream<'_, '_>, opcode: u8, payload: &[u8]) -> Written {
+async fn send_split(
+    stream: &mut Stream<'_, '_>,
+    opcode: u8,
+    payload: &[u8],
+    watch: Option<&LinkWatch>,
+    message: bool,
+) -> Written {
     let mut head = [0u8; 4];
     head[0] = 0x80 | opcode;
     let len = payload.len();
@@ -883,7 +946,12 @@ async fn send_split(stream: &mut Stream<'_, '_>, opcode: u8, payload: &[u8]) -> 
     })
     .await
     {
-        Ok(Ok(())) => Written::Sent,
+        Ok(Ok(())) => {
+            if let Some(watch) = watch {
+                watch.note_ws_tx(used + payload.len(), message);
+            }
+            Written::Sent
+        }
         Ok(Err(())) => Written::Lost,
         Err(_) => {
             log::warn!("[WS] a frame did not drain within {WRITE_BUDGET:?}");
@@ -904,8 +972,8 @@ async fn write_all(stream: &mut Stream<'_, '_>, mut bytes: &[u8]) -> Result<(), 
     Ok(())
 }
 
-async fn close(stream: &mut Stream<'_, '_>, code: u16) -> Written {
-    send_frame(stream, 0x08, &code.to_be_bytes()).await
+async fn close(stream: &mut Stream<'_, '_>, code: u16, watch: Option<&LinkWatch>) -> Written {
+    send_frame(stream, 0x08, &code.to_be_bytes(), watch, false).await
 }
 
 async fn write_http(stream: &mut Stream<'_, '_>, response: Response<'_>) -> Result<(), ()> {

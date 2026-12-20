@@ -1,12 +1,9 @@
 import { Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import type { DeviceEntry } from '../devices';
+import { formatMessageCount, formatTraffic, heapBytes, heapPair } from '../ring';
 import { PHASES, type DeviceInfo, type DeviceState } from '../schemas';
 import { DeviceCapabilities } from './DeviceCapabilities';
-
-function kib(bytes: number): string {
-  return `${Math.round(bytes / 1024)} KiB`;
-}
 
 function duration(seconds: number): string {
   const hours = Math.floor(seconds / 3600);
@@ -41,6 +38,7 @@ export function DeviceFacts({
   const health = state?.health;
   const used = state && health ? Math.max(info.heapTotal - health.heapFree, 0) : 0;
   const usedPct = info.heapTotal > 0 ? Math.min((used * 100) / info.heapTotal, 100) : 0;
+  const heapAmount = heapPair(used, info.heapTotal);
   const phase = link ? (PHASES[link.phase] ?? 'off') : 'off';
 
   return (
@@ -85,17 +83,50 @@ export function DeviceFacts({
         {state && health ? (
           <>
             <dl className="fact-grid">
-              <Fact label={t('device.heapUsed')} value={`${kib(used)} / ${kib(info.heapTotal)}`} />
-              <Fact label={t('system.heapFree')} value={kib(health.heapFree)} />
-              <Fact label={t('system.heapMin')} value={kib(health.heapMin)} />
+              <Fact
+                label={t('device.heapUsed')}
+                value={`${heapAmount.used} / ${heapAmount.total}`}
+              />
+              <Fact
+                label={t('system.heapFree')}
+                value={heapBytes(health.heapFree, info.heapTotal)}
+              />
+              <Fact
+                label={t('system.heapMin')}
+                value={heapBytes(health.heapMin, info.heapTotal)}
+              />
               <Fact label={t('system.uptime')} value={duration(health.uptime)} />
               <Fact
                 label={t('system.cpu')}
                 value={health.clock ? `${health.clock} MHz` : t('common.unknown')}
               />
               <Fact label={t('system.httpRequests')} value={String(health.served)} />
-              <Fact label={t('system.actions')} value={String(health.actions)} />
-              <Fact label={t('overview.dropped')} value={String(state.dropped)} />
+              <Fact
+                label={t('system.intents')}
+                value={`${health.actions} · ${t('device.droppedNote', { count: state.dropped })}`}
+              />
+              <Fact
+                label={t('system.wsSessions')}
+                value={health.wsSessions === undefined ? '—' : String(health.wsSessions)}
+              />
+              <Fact
+                label={t('system.wsUploadTotal')}
+                value={formatTraffic(health.wsTxBytes)}
+              />
+              <Fact
+                label={t('system.wsDownloadTotal')}
+                value={formatTraffic(health.wsRxBytes)}
+              />
+              <Fact
+                label={t('system.wsUploadMessages')}
+                value={formatMessageCount(health.wsTxMessages) ?? '—'}
+              />
+              <Fact
+                label={t('system.wsDownloadMessages')}
+                value={formatMessageCount(health.wsRxMessages) ?? '—'}
+              />
+              <Fact label={t('system.uploadTotal')} value={formatTraffic(health.txBytes)} />
+              <Fact label={t('system.downloadTotal')} value={formatTraffic(health.rxBytes)} />
               <Fact label={t('overview.page')} value={state.page.name || t('common.none')} />
             </dl>
             <div className="meter fact-meter" aria-hidden>

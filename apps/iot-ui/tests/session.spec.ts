@@ -84,6 +84,15 @@ describe('a device session', () => {
     expect(session.getSnapshot()).toMatchObject({ status: 'open', device: info, manifest });
     expect(session.getSnapshot().state?.level).toBe(7);
     expect(session.history.ring.size).toBe(1);
+    expect(session.history.ring.latest()).toMatchObject({
+      rxBytes: 3_072,
+      txBytes: 512,
+      wsSessions: 2,
+      wsRxBytes: 2_048,
+      wsTxBytes: 1_024,
+      wsRxMessages: 34,
+      wsTxMessages: 21,
+    });
     expect(snapshots.length).toBeGreaterThan(0);
 
     expect(session.sendAction({ op: 'audio', action: 'start' })).toBe(true);

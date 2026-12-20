@@ -15,6 +15,7 @@ import type { ActionSender } from '../../action';
 import { fetchCert } from '../../api';
 import type { DeviceEntry } from '../../devices';
 import type { View } from '../../manifest';
+import { heapBytes } from '../../ring';
 import type { Cert, DeviceInfo, DeviceState } from '../../schemas';
 import type { SectionId } from '../../sections';
 
@@ -142,12 +143,23 @@ export function DeviceSection({
           label={t('system.cpu')}
           value={state.health.clock ? `${state.health.clock} MHz` : t('common.unknown')}
         />
-        <Row label={t('system.heapFree')} value={kib(state.health.heapFree)} />
-        <Row label={t('system.heapMin')} value={kib(state.health.heapMin)} />
-        <Row label={t('system.heapTotal')} value={kib(info.heapTotal)} />
+        <Row
+          label={t('system.heapFree')}
+          value={heapBytes(state.health.heapFree, info.heapTotal)}
+        />
+        <Row
+          label={t('system.heapMin')}
+          value={heapBytes(state.health.heapMin, info.heapTotal)}
+        />
+        <Row
+          label={t('system.heapTotal')}
+          value={heapBytes(info.heapTotal, info.heapTotal)}
+        />
         <Row label={t('system.httpRequests')} value={String(state.health.served)} />
-        <Row label={t('system.actions')} value={String(state.health.actions)} />
-        <Row label={t('overview.dropped')} value={String(state.dropped)} />
+        <Row
+          label={t('system.intents')}
+          value={`${state.health.actions} · ${t('device.droppedNote', { count: state.dropped })}`}
+        />
         <Row label={t('overview.page')} value={state.page.name || t('common.none')} />
       </Stack>
     </Card>
@@ -398,10 +410,6 @@ function Row({ label, value }: { label: string; value: string }) {
       </Text>
     </Group>
   );
-}
-
-function kib(bytes: number): string {
-  return `${Math.round(bytes / 1024)} KiB`;
 }
 
 function duration(seconds: number): string {

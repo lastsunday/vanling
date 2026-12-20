@@ -132,6 +132,13 @@ pub enum WebIntent {
     Stats {
         served: u32,
         heap_free: u32,
+        rx_bytes: u64,
+        tx_bytes: u64,
+        ws_sessions: u32,
+        ws_rx_bytes: u64,
+        ws_tx_bytes: u64,
+        ws_rx_messages: u64,
+        ws_tx_messages: u64,
     },
     /// The setup page replaced the key; the panel's KEY line follows.
     Key(DeviceKey),

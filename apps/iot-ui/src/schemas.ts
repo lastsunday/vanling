@@ -95,6 +95,14 @@ export const healthSchema = z.object({
   served: z.number(),
   // Firmware before the action counter omitted this field; keep older boards connectable.
   actions: z._default(z.number(), 0),
+  // Older firmware does not count traffic or WebSocket sessions; show — rather than 0.
+  rxBytes: z.optional(z.number()),
+  txBytes: z.optional(z.number()),
+  wsSessions: z.optional(z.number()),
+  wsRxBytes: z.optional(z.number()),
+  wsTxBytes: z.optional(z.number()),
+  wsRxMessages: z.optional(z.number()),
+  wsTxMessages: z.optional(z.number()),
 });
 
 export const inputSchema = z.object({

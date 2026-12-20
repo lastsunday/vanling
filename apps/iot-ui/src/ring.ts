@@ -57,6 +57,13 @@ export interface HistorySample {
   dropped: number;
   served: number;
   actions: number;
+  rxBytes: number | null;
+  txBytes: number | null;
+  wsSessions: number | null;
+  wsRxBytes: number | null;
+  wsTxBytes: number | null;
+  wsRxMessages: number | null;
+  wsTxMessages: number | null;
 }
 
 export interface SeriesPoint {
@@ -163,10 +170,148 @@ export function minMaxBuckets(values: readonly number[], columns: number): Bucke
   return buckets;
 }
 
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes)) {
+export function formatBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) {
     return '—';
   }
-  const kib = bytes / 1024;
-  return `${kib >= 100 ? kib.toFixed(0) : kib.toFixed(kib >= 10 ? 1 : 2)} KiB`;
+  if (bytes >= 1024 ** 3) {
+    return scaled(bytes / 1024 ** 3, 'GiB');
+  }
+  if (bytes >= 1024 ** 2) {
+    return scaled(bytes / 1024 ** 2, 'MiB');
+  }
+  return scaled(bytes / 1024, 'KiB');
+}
+
+function scaled(value: number, unit: string): string {
+  return `${value >= 100 ? value.toFixed(0) : value.toFixed(value >= 10 ? 1 : 2)} ${unit}`;
+}
+
+const TRAFFIC_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'] as const;
+
+export interface TrafficParts {
+  number: string;
+  unit: string;
+}
+
+export function trafficParts(bytes: number | null | undefined): TrafficParts | null {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) {
+    return null;
+  }
+  let value = Math.max(0, bytes);
+  let unit = 0;
+  while (value >= 1024 && unit < TRAFFIC_UNITS.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return { number: value.toFixed(2), unit: TRAFFIC_UNITS[unit] };
+}
+
+export function formatTraffic(bytes: number | null | undefined): string {
+  const parts = trafficParts(bytes);
+  return parts ? `${parts.number} ${parts.unit}` : '—';
+}
+
+export function formatRate(bytesPerSecond: number | null | undefined): string {
+  const parts = trafficParts(bytesPerSecond);
+  return parts ? `${parts.number} ${parts.unit}/s` : '—';
+}
+
+function heapUnit(total: number): { size: number; decimals: number; unit: string } {
+  if (total >= 1024 ** 3) {
+    return { size: 1024 ** 3, decimals: 2, unit: 'GiB' };
+  }
+  if (total >= 1024 ** 2) {
+    return { size: 1024 ** 2, decimals: 2, unit: 'MiB' };
+  }
+  return { size: 1024, decimals: 0, unit: 'KiB' };
+}
+
+export function heapPair(used: number, total: number): { used: string; total: string } {
+  const { size, decimals, unit } = heapUnit(total);
+  return {
+    used: (used / size).toFixed(decimals),
+    total: `${(total / size).toFixed(decimals)} ${unit}`,
+  };
+}
+
+export function heapBytes(bytes: number, total: number): string {
+  const { size, decimals, unit } = heapUnit(total);
+  return `${(bytes / size).toFixed(decimals)} ${unit}`;
+}
+
+/** Per-second counter growth between two samples; counter resets yield null. */
+export function counterRate(
+  previous: number | null | undefined,
+  current: number | null | undefined,
+  dtMs: number,
+): number | null {
+  if (
+    previous === null ||
+    previous === undefined ||
+    current === null ||
+    current === undefined ||
+    !Number.isFinite(previous) ||
+    !Number.isFinite(current) ||
+    dtMs <= 0 ||
+    current < previous
+  ) {
+    return null;
+  }
+  return ((current - previous) * 1000) / dtMs;
+}
+
+export interface TrafficRates {
+  rx: number | null;
+  tx: number | null;
+}
+
+export function trafficRates(samples: readonly HistorySample[]): TrafficRates {
+  const latest = samples.at(-1);
+  const previous = samples.at(-2);
+  if (!latest || !previous) {
+    return { rx: null, tx: null };
+  }
+  const dt = latest.t - previous.t;
+  return {
+    rx: counterRate(previous.rxBytes, latest.rxBytes, dt),
+    tx: counterRate(previous.txBytes, latest.txBytes, dt),
+  };
+}
+
+export interface WsRates {
+  rxBytes: number | null;
+  txBytes: number | null;
+  rxMessages: number | null;
+  txMessages: number | null;
+}
+
+export function wsRates(samples: readonly HistorySample[]): WsRates {
+  const latest = samples.at(-1);
+  const previous = samples.at(-2);
+  if (!latest || !previous) {
+    return { rxBytes: null, txBytes: null, rxMessages: null, txMessages: null };
+  }
+  const dt = latest.t - previous.t;
+  return {
+    rxBytes: counterRate(previous.wsRxBytes, latest.wsRxBytes, dt),
+    txBytes: counterRate(previous.wsTxBytes, latest.wsTxBytes, dt),
+    rxMessages: counterRate(previous.wsRxMessages, latest.wsRxMessages, dt),
+    txMessages: counterRate(previous.wsTxMessages, latest.wsTxMessages, dt),
+  };
+}
+
+/** Message rates and counts use the same two-decimal precision as traffic bytes. */
+export function formatMessageRate(value: number | null | undefined): string | null {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return null;
+  }
+  return Math.max(0, value).toFixed(2);
+}
+
+export function formatMessageCount(value: number | null | undefined): string | null {
+  if (value === null || value === undefined || !Number.isFinite(value)) {
+    return null;
+  }
+  return Math.max(0, value).toFixed(2);
 }

@@ -98,6 +98,13 @@ fn actions_count_user_and_web_requests_but_not_reports_or_cleanup() {
     manager.apply_business(BusinessIntent::Web(WebIntent::Stats {
         served: 4,
         heap_free: 1_024,
+        rx_bytes: 0,
+        tx_bytes: 0,
+        ws_sessions: 0,
+        ws_rx_bytes: 0,
+        ws_tx_bytes: 0,
+        ws_rx_messages: 0,
+        ws_tx_messages: 0,
     }));
     for report in [
         PlaybackAction::Started,

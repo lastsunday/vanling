@@ -27,8 +27,25 @@ impl Service for ServerService {
             BusinessIntent::Web(WebIntent::SetServing(serving)) => {
                 state.server.serving = *serving;
             }
-            BusinessIntent::Web(WebIntent::Stats { served, heap_free }) => {
+            BusinessIntent::Web(WebIntent::Stats {
+                served,
+                heap_free,
+                rx_bytes,
+                tx_bytes,
+                ws_sessions,
+                ws_rx_bytes,
+                ws_tx_bytes,
+                ws_rx_messages,
+                ws_tx_messages,
+            }) => {
                 state.server.served = *served;
+                state.server.rx_bytes = *rx_bytes;
+                state.server.tx_bytes = *tx_bytes;
+                state.server.ws_sessions = *ws_sessions;
+                state.server.ws_rx_bytes = *ws_rx_bytes;
+                state.server.ws_tx_bytes = *ws_tx_bytes;
+                state.server.ws_rx_messages = *ws_rx_messages;
+                state.server.ws_tx_messages = *ws_tx_messages;
                 state.server.heap_free = *heap_free;
                 state.server.heap_min = match state.server.heap_min {
                     0 => *heap_free,

@@ -5,7 +5,7 @@ use iot_core::drivers::network::{LinkPhase, NetworkError, SetupHost};
 use iot_core::drivers::playback::PlaybackPhase;
 use iot_core::light::rgb_hue;
 use iot_core::web::json::{
-    push_bool, push_bssid, push_count, push_field, push_number, push_string, push_text,
+    push_bool, push_bssid, push_count, push_field, push_number, push_string, push_text, push_u64,
 };
 use iot_core::web::wire::{Bounded, Sink, push_i64, push_usize};
 
@@ -121,6 +121,20 @@ pub struct WebHealth {
     pub uptime: u32,
     pub served: u32,
     pub actions: u32,
+    /// IP-layer bytes received since boot.
+    pub rx_bytes: u64,
+    /// IP-layer bytes sent since boot.
+    pub tx_bytes: u64,
+    /// Authenticated WebSocket sessions open now, both lanes.
+    pub ws_sessions: u32,
+    /// WebSocket frame bytes received since boot, both lanes.
+    pub ws_rx_bytes: u64,
+    /// WebSocket frame bytes sent since boot, both lanes.
+    pub ws_tx_bytes: u64,
+    /// WebSocket text/binary messages received since boot.
+    pub ws_rx_messages: u64,
+    /// WebSocket text/binary messages sent since boot.
+    pub ws_tx_messages: u64,
 }
 
 /// The device as the page reads it. Every field is a small copy, so the coordinator publishes
@@ -235,6 +249,13 @@ impl WebState {
                 uptime: 0,
                 served: state.server.served,
                 actions: state.actions,
+                rx_bytes: state.server.rx_bytes,
+                tx_bytes: state.server.tx_bytes,
+                ws_sessions: state.server.ws_sessions,
+                ws_rx_bytes: state.server.ws_rx_bytes,
+                ws_tx_bytes: state.server.ws_tx_bytes,
+                ws_rx_messages: state.server.ws_rx_messages,
+                ws_tx_messages: state.server.ws_tx_messages,
             },
             input: match state.touch.last {
                 Some(event) if event.len > 0 => WebInput {
@@ -603,6 +624,18 @@ impl WebState {
                     && push_count(out, &mut inner, "uptime", self.health.uptime as usize)
                     && push_count(out, &mut inner, "served", self.health.served as usize)
                     && push_count(out, &mut inner, "actions", self.health.actions as usize)
+                    && push_u64(out, &mut inner, "rxBytes", self.health.rx_bytes)
+                    && push_u64(out, &mut inner, "txBytes", self.health.tx_bytes)
+                    && push_count(
+                        out,
+                        &mut inner,
+                        "wsSessions",
+                        self.health.ws_sessions as usize,
+                    )
+                    && push_u64(out, &mut inner, "wsRxBytes", self.health.ws_rx_bytes)
+                    && push_u64(out, &mut inner, "wsTxBytes", self.health.ws_tx_bytes)
+                    && push_u64(out, &mut inner, "wsRxMessages", self.health.ws_rx_messages)
+                    && push_u64(out, &mut inner, "wsTxMessages", self.health.ws_tx_messages)
             }
             && out.write(b"}")
     }
