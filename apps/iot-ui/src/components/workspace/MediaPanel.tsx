@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type ReactNode,
+} from 'react';
 import {
   ActionIcon,
   Alert,
@@ -7,6 +14,7 @@ import {
   Button,
   FileButton,
   Group,
+  Menu,
   Popover,
   Select,
   Slider,
@@ -17,9 +25,8 @@ import {
 } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import type { ActionSender } from '../../action';
-import { DeviceVolumeControls, DeviceVolumePopover } from '../DeviceVolumePopover';
+import { DeviceVolumePopover } from '../DeviceVolumePopover';
 import { RemoteSlider } from '../RemoteSlider';
-import { TimeSeries, type ChartSeries } from '../TimeSeries';
 import {
   FileWaveform,
   LiveFileWaveform,
@@ -30,17 +37,32 @@ import {
   type WaveformStyle,
 } from '../Waveform';
 import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  BellIcon,
   CheckIcon,
+  ChevronDownIcon,
   ChevronLeftIcon,
+  ChevronRightIcon,
+  ChevronUpIcon,
+  CloseIcon,
+  DownloadIcon,
+  DragIcon,
   FolderIcon,
+  HeadphonesIcon,
+  HelpIcon,
+  ListIcon,
+  MicIcon,
   MoreIcon,
   MusicIcon,
   PauseIcon,
   PlayIcon,
+  PlusIcon,
+  RecordIcon,
   SlidersIcon,
+  SpeakerIcon,
   StopIcon,
-  VolumeIcon,
-  VolumeMuteIcon,
+  TrashIcon,
   WaveIcon,
 } from '../Icons';
 import {
@@ -58,9 +80,16 @@ import {
   consumeDownloadedRecording,
   useMediaController,
   useMediaSnapshot,
+  type MediaController,
+  type MediaSnapshot,
 } from '../../mediaController';
+import {
+  useAudioSourceCollapsed,
+  useAudioSourcePrefs,
+  type AudioSourceId,
+} from '../../layout';
 import type { DeviceHistory } from '../../ring';
-import { AUDIO_PHASES, BACKED, type DeviceState } from '../../schemas';
+import { BACKED, PROMPT_TONES, type DeviceState } from '../../schemas';
 import type { DeviceSession } from '../../session';
 import { flashFeedback } from '../../feedback';
 import type { SectionId } from '../../sections';
@@ -73,7 +102,10 @@ export interface MediaSectionProps {
   online?: boolean;
 }
 
-const FRAME_CHOICES = FRAME_MS_OPTIONS.map((value) => ({ value: String(value), label: `${value} ms` }));
+const FRAME_CHOICES = FRAME_MS_OPTIONS.map((value) => ({
+  value: String(value),
+  label: `${value} ms`,
+}));
 const LIVE_RATE_CHOICES = LIVE_BITRATES.map((value) => ({
   value: String(value),
   label: `${value / 1_000} kbit/s`,
@@ -86,15 +118,28 @@ const BATCH_CHOICES = FILE_BATCH_OPTIONS.map((value) => ({
   value: String(value),
   label: String(value),
 }));
+const AUDIO_SOURCES: readonly AudioSourceId[] = ['file', 'mic', 'tone'];
 
 function kib(bytes: number): string {
   return `${Math.round(bytes / 1024)} KiB`;
 }
 
-function AdvancedPopover({ children, icon = false }: { children: ReactNode; icon?: boolean }) {
+function AdvancedPopover({
+  children,
+  icon = false,
+}: {
+  children: ReactNode;
+  icon?: boolean;
+}) {
   const { t } = useTranslation();
   return (
-    <Popover position="bottom-end" offset={6} shadow="md" withinPortal width={320}>
+    <Popover
+      position="bottom-end"
+      offset={6}
+      shadow="md"
+      withinPortal
+      width={320}
+    >
       <Popover.Target>
         {icon ? (
           <ActionIcon
@@ -119,6 +164,36 @@ function AdvancedPopover({ children, icon = false }: { children: ReactNode; icon
   );
 }
 
+function LevelHelpPopover() {
+  const { t } = useTranslation();
+  return (
+    <Popover
+      position="bottom-end"
+      offset={6}
+      shadow="md"
+      withinPortal
+      width={240}
+    >
+      <Popover.Target>
+        <ActionIcon
+          size="md"
+          variant="subtle"
+          color="gray"
+          aria-label={t('media.levelHelp')}
+          title={t('media.levelHelp')}
+        >
+          <HelpIcon size={18} />
+        </ActionIcon>
+      </Popover.Target>
+      <Popover.Dropdown className="card-popover media-advanced-popover">
+        <Text size="xs" c="dimmed">
+          {t('media.levelHint')}
+        </Text>
+      </Popover.Dropdown>
+    </Popover>
+  );
+}
+
 function FileAdvancedControls({
   audioConfig,
   onChange,
@@ -134,20 +209,29 @@ function FileAdvancedControls({
       </Text>
       <Group grow align="flex-start">
         <Select
+          label={t('media.frameMs')}
+          value={String(audioConfig.frameMs)}
+          onChange={(next) =>
+            next && onChange({ frameMs: Number(next) as FrameMs })
+          }
+          data={FRAME_CHOICES}
+          allowDeselect={false}
+        />
+        <Select
           label={t('media.fileBitrate')}
           value={String(audioConfig.fileBitrate)}
           onChange={(next) => next && onChange({ fileBitrate: Number(next) })}
           data={FILE_RATE_CHOICES}
           allowDeselect={false}
         />
-        <Select
-          label={t('media.fileBatch')}
-          value={String(audioConfig.fileBatch)}
-          onChange={(next) => next && onChange({ fileBatch: Number(next) })}
-          data={BATCH_CHOICES}
-          allowDeselect={false}
-        />
       </Group>
+      <Select
+        label={t('media.fileBatch')}
+        value={String(audioConfig.fileBatch)}
+        onChange={(next) => next && onChange({ fileBatch: Number(next) })}
+        data={BATCH_CHOICES}
+        allowDeselect={false}
+      />
       <Text size="xs" c="dimmed">
         {t('media.fileParamsHint')}
       </Text>
@@ -197,7 +281,13 @@ function WaveformStylePopover({
 }) {
   const { t } = useTranslation();
   return (
-    <Popover position="bottom-end" offset={6} shadow="md" withinPortal width={190}>
+    <Popover
+      position="bottom-end"
+      offset={6}
+      shadow="md"
+      withinPortal
+      width={190}
+    >
       <Popover.Target>
         <ActionIcon
           size="md"
@@ -225,13 +315,18 @@ function WaveformStylePopover({
 const ACTION_SIZE = 28;
 const ACTION_GAP = 2;
 const ROW_BASE = 34 + 10 + 72;
+const RECORDINGS_PAGE_SIZES = ['4', '8'];
 
 function actionRowWidth(count: number): number {
   return count === 0 ? 0 : count * ACTION_SIZE + (count - 1) * ACTION_GAP;
 }
 
 /** Extrapolates the true 200 ms progress report with the wall clock while playing. */
-function useSmoothProgress(playing: boolean, position: number, total: number): number {
+function useSmoothProgress(
+  playing: boolean,
+  position: number,
+  total: number,
+): number {
   const [smooth, setSmooth] = useState(position);
   useEffect(() => {
     if (!playing || total <= 0) {
@@ -255,14 +350,134 @@ function useSmoothProgress(playing: boolean, position: number, total: number): n
   return playing && total > 0 ? smooth : position;
 }
 
-export function MediaPlaybackSection({ session, state, online = true }: MediaSectionProps) {
+interface SourceOrderProps {
+  index: number;
+  count: number;
+  collapsed: boolean;
+  title: string;
+  onToggleCollapse: () => void;
+  onDragStart: () => void;
+  onDragEnd: () => void;
+  onMove: (from: number, to: number) => void;
+  onRemove: () => void;
+}
+
+function SourceDragHandle({
+  index,
+  onDragStart,
+  onDragEnd,
+}: Pick<SourceOrderProps, 'index' | 'onDragStart' | 'onDragEnd'>) {
   const { t } = useTranslation();
-  const controller = useMediaController(session);
-  const snapshot = useMediaSnapshot(controller);
+  return (
+    <ActionIcon
+      size="sm"
+      variant="subtle"
+      color="gray"
+      draggable
+      className="media-source-drag"
+      aria-label={t('media.reorderSource')}
+      title={t('media.reorderSource')}
+      onDragStart={(event) => {
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', String(index));
+        onDragStart();
+      }}
+      onDragEnd={onDragEnd}
+    >
+      <DragIcon size={14} />
+    </ActionIcon>
+  );
+}
+
+function SourceControls({
+  order,
+  extra,
+}: {
+  order: SourceOrderProps;
+  extra?: ReactNode;
+}) {
+  const { t } = useTranslation();
+  const { index, count, collapsed, title } = order;
+  return (
+    <Group gap={2} wrap="nowrap" className="media-source-controls">
+      {extra}
+      <ActionIcon
+        size="sm"
+        variant={collapsed ? 'subtle' : 'light'}
+        color="gray"
+        aria-label={
+          collapsed
+            ? t('media.expandSource', { name: title })
+            : t('media.collapseSource', { name: title })
+        }
+        title={
+          collapsed
+            ? t('media.expandSource', { name: title })
+            : t('media.collapseSource', { name: title })
+        }
+        onClick={order.onToggleCollapse}
+      >
+        {collapsed ? (
+          <ChevronDownIcon size={14} />
+        ) : (
+          <ChevronUpIcon size={14} />
+        )}
+      </ActionIcon>
+      <ActionIcon
+        size="sm"
+        variant="subtle"
+        color="gray"
+        disabled={index === 0}
+        aria-label={t('media.moveSourceUp', { name: title })}
+        title={t('media.moveSourceUp', { name: title })}
+        onClick={() => order.onMove(index, index - 1)}
+      >
+        <ArrowUpIcon size={14} />
+      </ActionIcon>
+      <ActionIcon
+        size="sm"
+        variant="subtle"
+        color="gray"
+        disabled={index === count - 1}
+        aria-label={t('media.moveSourceDown', { name: title })}
+        title={t('media.moveSourceDown', { name: title })}
+        onClick={() => order.onMove(index, index + 1)}
+      >
+        <ArrowDownIcon size={14} />
+      </ActionIcon>
+      <ActionIcon
+        size="sm"
+        variant="subtle"
+        color="gray"
+        onClick={order.onRemove}
+        aria-label={t('media.removeSource', { name: title })}
+        title={t('media.removeSource', { name: title })}
+      >
+        <CloseIcon size={14} />
+      </ActionIcon>
+    </Group>
+  );
+}
+
+function FileSourceCard({
+  controller,
+  snapshot,
+  online,
+  order,
+}: {
+  controller: MediaController;
+  snapshot: MediaSnapshot;
+  online: boolean;
+  order: SourceOrderProps;
+}) {
+  const { t } = useTranslation();
   const [dragging, setDragging] = useState<number | null>(null);
-  const [waveformStyle, setWaveformStyle] = useState<WaveformStyle>(readWaveformStyle);
+  const [waveformStyle, setWaveformStyle] =
+    useState<WaveformStyle>(readWaveformStyle);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [morePane, setMorePane] = useState<'menu' | 'advanced' | 'volume' | 'waveform'>('menu');
+  const [morePane, setMorePane] = useState<'menu' | 'advanced' | 'waveform'>(
+    'menu',
+  );
   const [rowWidth, setRowWidth] = useState(0);
   const rowRef = useRef<HTMLDivElement>(null);
   const {
@@ -277,11 +492,8 @@ export function MediaPlaybackSection({ session, state, online = true }: MediaSec
     connected,
     audioConfig,
   } = snapshot;
-  const canAudio = (state.backed & BACKED.audio) !== 0;
-  const canPlayback = (state.backed & BACKED.playback) !== 0;
   const active = connected && online;
   const hasFile = file !== null || fileName !== null;
-  const scope = session.getEntry().address;
   const smooth = useSmoothProgress(filePlaying, filePosition, fileTotal);
 
   useEffect(() => {
@@ -296,18 +508,17 @@ export function MediaPlaybackSection({ session, state, online = true }: MediaSec
     return () => observer.disconnect();
   }, []);
 
-  const fullCount = (canAudio ? 5 : 0) + (canPlayback ? 1 : 0);
-  const noStyleCount = (canAudio ? 4 : 0) + (canPlayback ? 1 : 0);
+  const fullCount = 5;
+  const noStyleCount = 4;
   const layout: 'full' | 'noStyle' | 'compact' =
     rowWidth === 0 || rowWidth >= ROW_BASE + actionRowWidth(fullCount)
       ? 'full'
       : rowWidth >= ROW_BASE + actionRowWidth(noStyleCount)
         ? 'noStyle'
         : 'compact';
-  const hideAdvanced = canAudio && layout !== 'full';
-  const hideStyle = canAudio && layout !== 'full';
-  const hideVolume = canPlayback && layout === 'compact';
-  const hasMore = hideAdvanced || hideStyle || hideVolume;
+  const hideAdvanced = layout !== 'full';
+  const hideStyle = layout !== 'full';
+  const hasMore = hideAdvanced || hideStyle;
 
   useEffect(() => {
     if (!hasMore) {
@@ -317,12 +528,11 @@ export function MediaPlaybackSection({ session, state, online = true }: MediaSec
     }
     if (
       (morePane === 'advanced' && !hideAdvanced) ||
-      (morePane === 'volume' && !hideVolume) ||
       (morePane === 'waveform' && !hideStyle)
     ) {
       setMorePane('menu');
     }
-  }, [hasMore, hideAdvanced, hideVolume, hideStyle, morePane]);
+  }, [hasMore, hideAdvanced, hideStyle, morePane]);
 
   const elapsed =
     dragging === null
@@ -347,312 +557,314 @@ export function MediaPlaybackSection({ session, state, online = true }: MediaSec
   };
 
   return (
-    <Stack gap="md" className="media-section">
-      <section className="panel audio-player">
-        <div ref={rowRef} className="audio-player-row">
-          <span className="audio-player-icon" aria-hidden>
-            <MusicIcon size={18} />
-          </span>
-          <div className="audio-player-copy">
-            <Text size="sm" fw={600} truncate>
-              {canAudio
-                ? hasFile
+    <section
+      className="panel audio-player media-source-card"
+      data-source="file"
+    >
+      <Group justify="space-between" gap="xs" mb="xs" wrap="nowrap">
+        <Group gap={4} wrap="nowrap" className="media-source-title">
+          <SourceDragHandle
+            index={order.index}
+            onDragStart={order.onDragStart}
+            onDragEnd={order.onDragEnd}
+          />
+          <MusicIcon size={15} />
+          <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+            {t('media.fileSource')}
+          </Text>
+        </Group>
+        <SourceControls order={order} />
+      </Group>
+      {order.collapsed ? null : (
+        <>
+          <div ref={rowRef} className="audio-player-row">
+            <span className="audio-player-icon" aria-hidden>
+              <MusicIcon size={18} />
+            </span>
+            <div className="audio-player-copy">
+              <Text size="sm" fw={600} truncate>
+                {hasFile
                   ? (fileName ?? file?.name ?? t('common.none'))
-                  : t('media.noFile')
-                : t('media.speaker')}
-            </Text>
-            {canAudio ? (
+                  : t('media.noFile')}
+              </Text>
               <Text size="xs" c="dimmed" className="mono" truncate>
                 {hasFile ? `${status} · ${summary}` : summary}
               </Text>
-            ) : null}
-          </div>
-          <Group gap={ACTION_GAP} wrap="nowrap" className="audio-player-actions">
-            {canAudio ? (
-              <>
-                <FileButton
-                  onChange={(next) => {
-                    setDragging(null);
-                    if (next) {
-                      controller.chooseFile(next);
-                    }
-                  }}
-                  accept="audio/*"
-                >
-                  {(props) => (
-                    <ActionIcon
-                      {...props}
-                      size="md"
-                      variant="subtle"
-                      color="gray"
-                      aria-label={t('media.chooseFile')}
-                      title={t('media.chooseFile')}
-                    >
-                      <FolderIcon size={18} />
-                    </ActionIcon>
-                  )}
-                </FileButton>
-                <ActionIcon
-                  size="md"
-                  variant="subtle"
-                  color="gray"
-                  disabled={!file || !active}
-                  onClick={() => void controller.toggleFile()}
-                  aria-label={filePlaying ? t('media.pauseFile') : t('media.playFile')}
-                  title={filePlaying ? t('media.pauseFile') : t('media.playFile')}
-                >
-                  {filePlaying ? <PauseIcon size={18} /> : <PlayIcon size={18} />}
-                </ActionIcon>
-                <ActionIcon
-                  size="md"
-                  variant="subtle"
-                  color="gray"
-                  disabled={!file || !active || (!filePlaying && filePosition === 0)}
-                  onClick={() => controller.stopFile()}
-                  aria-label={t('media.stopFile')}
-                  title={t('media.stopFile')}
-                >
-                  <StopIcon size={18} />
-                </ActionIcon>
-                {!hideAdvanced ? (
-                  <AdvancedPopover icon>
-                    <FileAdvancedControls audioConfig={audioConfig} onChange={setAudioConfig} />
-                  </AdvancedPopover>
-                ) : null}
-              </>
-            ) : null}
-            {canPlayback && !hideVolume ? (
-              <DeviceVolumePopover
-                controller={controller}
-                state={state}
-                online={online}
-                scope={scope}
-                disabled={!active}
-                size="md"
-                iconSize={18}
-              />
-            ) : null}
-            {canAudio && !hideStyle ? (
-              <WaveformStylePopover value={waveformStyle} onChange={changeWaveformStyle} />
-            ) : null}
-            {hasMore ? (
-              <Popover
-                opened={moreOpen}
+            </div>
+            <Group
+              gap={ACTION_GAP}
+              wrap="nowrap"
+              className="audio-player-actions"
+            >
+              <FileButton
                 onChange={(next) => {
-                  setMoreOpen(next);
-                  if (!next) {
-                    setMorePane('menu');
+                  setDragging(null);
+                  if (next) {
+                    controller.chooseFile(next);
                   }
                 }}
-                position="bottom-end"
-                offset={6}
-                shadow="md"
-                withinPortal
-                width={
-                  morePane === 'menu'
-                    ? 132
-                    : morePane === 'volume'
-                      ? 240
-                      : morePane === 'waveform'
-                        ? 200
-                        : 300
-                }
+                accept="audio/*"
               >
-                <Popover.Target>
+                {(props) => (
                   <ActionIcon
+                    {...props}
                     size="md"
                     variant="subtle"
                     color="gray"
-                    onClick={() => setMoreOpen((open) => !open)}
-                    aria-label={t('media.moreActions')}
-                    title={t('media.moreActions')}
+                    aria-label={t('media.chooseFile')}
+                    title={t('media.chooseFile')}
                   >
-                    <MoreIcon size={18} />
+                    <FolderIcon size={18} />
                   </ActionIcon>
-                </Popover.Target>
-                <Popover.Dropdown className="card-popover media-advanced-popover">
-                  {morePane === 'menu' ? (
-                    <Group gap={4} wrap="nowrap" className="media-more-menu">
-                      {hideAdvanced ? (
-                        <ActionIcon
-                          size="md"
-                          variant="subtle"
-                          color="gray"
-                          onClick={() => setMorePane('advanced')}
-                          aria-label={t('media.advancedParams')}
-                          title={t('media.advancedParams')}
-                        >
-                          <SlidersIcon size={18} />
-                        </ActionIcon>
-                      ) : null}
-                      {hideVolume ? (
-                        <ActionIcon
-                          size="md"
-                          variant="subtle"
-                          color="gray"
-                          disabled={!active}
-                          onClick={() => setMorePane('volume')}
-                          aria-label={t('media.deviceVolume')}
-                          title={t('media.deviceVolume')}
-                        >
-                          {state.muted ? (
-                            <VolumeMuteIcon size={18} />
-                          ) : (
-                            <VolumeIcon size={18} />
-                          )}
-                        </ActionIcon>
-                      ) : null}
-                      {hideStyle ? (
-                        <ActionIcon
-                          size="md"
-                          variant="subtle"
-                          color="gray"
-                          onClick={() => setMorePane('waveform')}
-                          aria-label={t('media.waveform.label')}
-                          title={t('media.waveform.label')}
-                        >
-                          <WaveIcon size={18} />
-                        </ActionIcon>
-                      ) : null}
-                    </Group>
-                  ) : (
-                    <Stack gap="xs">
-                      <Group gap={4} wrap="nowrap" className="media-more-header">
-                        <ActionIcon
-                          size="sm"
-                          variant="subtle"
-                          color="gray"
-                          onClick={() => setMorePane('menu')}
-                          aria-label={t('media.back')}
-                          title={t('media.back')}
-                        >
-                          <ChevronLeftIcon size={15} />
-                        </ActionIcon>
-                        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
-                          {morePane === 'advanced'
-                            ? t('media.advancedParams')
-                            : morePane === 'volume'
-                              ? t('media.deviceVolume')
-                              : t('media.waveform.label')}
-                        </Text>
-                      </Group>
-                      {morePane === 'advanced' ? (
-                        <Stack gap="sm">
-                          <FileAdvancedControls
-                            audioConfig={audioConfig}
-                            onChange={setAudioConfig}
-                          />
-                        </Stack>
-                      ) : null}
-                      {morePane === 'volume' ? (
-                        <DeviceVolumeControls
-                          controller={controller}
-                          state={state}
-                          online={online}
-                          scope={scope}
-                        />
-                      ) : null}
-                      {morePane === 'waveform' ? (
-                        <WaveformStyleChoices
-                          value={waveformStyle}
-                          onChange={changeWaveformStyle}
-                        />
-                      ) : null}
-                    </Stack>
-                  )}
-                </Popover.Dropdown>
-              </Popover>
-            ) : null}
-          </Group>
-        </div>
-        {canAudio ? (
-          <>
-            {waveformStyle !== 'off' ? (
-              isLiveWaveform(waveformStyle) ? (
-                hasFile ? (
-                  <LiveFileWaveform
-                    controller={controller}
-                    variant={waveformStyle}
-                    playing={filePlaying}
-                    position={filePosition}
-                    total={fileTotal}
-                    className="audio-player-waveform"
+                )}
+              </FileButton>
+              <ActionIcon
+                size="md"
+                variant="subtle"
+                color="gray"
+                disabled={!file || !active}
+                onClick={() => void controller.toggleFile()}
+                aria-label={
+                  filePlaying ? t('media.pauseFile') : t('media.playFile')
+                }
+                title={filePlaying ? t('media.pauseFile') : t('media.playFile')}
+              >
+                {filePlaying ? <PauseIcon size={18} /> : <PlayIcon size={18} />}
+              </ActionIcon>
+              <ActionIcon
+                size="md"
+                variant="subtle"
+                color="gray"
+                disabled={
+                  !file || !active || (!filePlaying && filePosition === 0)
+                }
+                onClick={() => controller.stopFile()}
+                aria-label={t('media.stopFile')}
+                title={t('media.stopFile')}
+              >
+                <StopIcon size={18} />
+              </ActionIcon>
+              {!hideAdvanced ? (
+                <AdvancedPopover icon>
+                  <FileAdvancedControls
+                    audioConfig={audioConfig}
+                    onChange={setAudioConfig}
                   />
-                ) : (
-                  <div className="audio-player-waveform is-empty" aria-hidden />
-                )
-              ) : fileEnvelope.length > 0 ? (
-                <FileWaveform
+                </AdvancedPopover>
+              ) : null}
+              {!hideStyle ? (
+                <WaveformStylePopover
+                  value={waveformStyle}
+                  onChange={changeWaveformStyle}
+                />
+              ) : null}
+              {hasMore ? (
+                <Popover
+                  opened={moreOpen}
+                  onChange={(next) => {
+                    setMoreOpen(next);
+                    if (!next) {
+                      setMorePane('menu');
+                    }
+                  }}
+                  position="bottom-end"
+                  offset={6}
+                  shadow="md"
+                  withinPortal
+                  width={
+                    morePane === 'menu'
+                      ? 132
+                      : morePane === 'waveform'
+                        ? 200
+                        : 300
+                  }
+                >
+                  <Popover.Target>
+                    <ActionIcon
+                      size="md"
+                      variant="subtle"
+                      color="gray"
+                      onClick={() => setMoreOpen((open) => !open)}
+                      aria-label={t('media.moreActions')}
+                      title={t('media.moreActions')}
+                    >
+                      <MoreIcon size={18} />
+                    </ActionIcon>
+                  </Popover.Target>
+                  <Popover.Dropdown className="card-popover media-advanced-popover">
+                    {morePane === 'menu' ? (
+                      <Group gap={4} wrap="nowrap" className="media-more-menu">
+                        {hideAdvanced ? (
+                          <ActionIcon
+                            size="md"
+                            variant="subtle"
+                            color="gray"
+                            onClick={() => setMorePane('advanced')}
+                            aria-label={t('media.advancedParams')}
+                            title={t('media.advancedParams')}
+                          >
+                            <SlidersIcon size={18} />
+                          </ActionIcon>
+                        ) : null}
+                        {hideStyle ? (
+                          <ActionIcon
+                            size="md"
+                            variant="subtle"
+                            color="gray"
+                            onClick={() => setMorePane('waveform')}
+                            aria-label={t('media.waveform.label')}
+                            title={t('media.waveform.label')}
+                          >
+                            <WaveIcon size={18} />
+                          </ActionIcon>
+                        ) : null}
+                      </Group>
+                    ) : (
+                      <Stack gap="xs">
+                        <Group
+                          gap={4}
+                          wrap="nowrap"
+                          className="media-more-header"
+                        >
+                          <ActionIcon
+                            size="sm"
+                            variant="subtle"
+                            color="gray"
+                            onClick={() => setMorePane('menu')}
+                            aria-label={t('media.back')}
+                            title={t('media.back')}
+                          >
+                            <ChevronLeftIcon size={15} />
+                          </ActionIcon>
+                          <Text
+                            size="xs"
+                            c="dimmed"
+                            tt="uppercase"
+                            className="eyebrow"
+                          >
+                            {morePane === 'advanced'
+                              ? t('media.advancedParams')
+                              : t('media.waveform.label')}
+                          </Text>
+                        </Group>
+                        {morePane === 'advanced' ? (
+                          <Stack gap="sm">
+                            <FileAdvancedControls
+                              audioConfig={audioConfig}
+                              onChange={setAudioConfig}
+                            />
+                          </Stack>
+                        ) : null}
+                        {morePane === 'waveform' ? (
+                          <WaveformStyleChoices
+                            value={waveformStyle}
+                            onChange={changeWaveformStyle}
+                          />
+                        ) : null}
+                      </Stack>
+                    )}
+                  </Popover.Dropdown>
+                </Popover>
+              ) : null}
+            </Group>
+          </div>
+          {waveformStyle !== 'off' ? (
+            isLiveWaveform(waveformStyle) ? (
+              hasFile ? (
+                <LiveFileWaveform
+                  controller={controller}
                   variant={waveformStyle}
-                  values={fileEnvelope}
-                  progress={dragging ?? smooth}
-                  level={fileLevel}
-                  active={filePlaying}
+                  playing={filePlaying}
+                  position={filePosition}
+                  total={fileTotal}
                   className="audio-player-waveform"
                 />
               ) : (
                 <div className="audio-player-waveform is-empty" aria-hidden />
               )
-            ) : null}
-            <Slider
-              mt={waveformStyle === 'off' ? 'md' : 'sm'}
-              value={dragging ?? Math.round(smooth)}
-              disabled={!file || !active}
-              thumbLabel={t('tasks.fileProgress', { name: fileName ?? '' })}
-              onChange={(next) => setDragging(next)}
-              onChangeEnd={(next) => {
-                setDragging(null);
-                controller.seekFile(next / 100);
-              }}
-              label={(value) => formatClock((value / 100) * fileTotal)}
-              marks={[{ value: 0 }, { value: 50 }, { value: 100 }]}
-            />
-            <Group justify="space-between" mt="xs">
-              <Text size="xs" className="mono">
-                {formatClock(elapsed)}
-              </Text>
-              <Text size="xs" c="dimmed" className="mono">
-                {formatClock(fileTotal)}
-              </Text>
-            </Group>
-          </>
-        ) : null}
-      </section>
-    </Stack>
+            ) : fileEnvelope.length > 0 ? (
+              <FileWaveform
+                variant={waveformStyle}
+                values={fileEnvelope}
+                progress={dragging ?? smooth}
+                level={fileLevel}
+                active={filePlaying}
+                className="audio-player-waveform"
+              />
+            ) : (
+              <div className="audio-player-waveform is-empty" aria-hidden />
+            )
+          ) : null}
+          <Slider
+            mt={waveformStyle === 'off' ? 'md' : 'sm'}
+            value={dragging ?? Math.round(smooth)}
+            disabled={!file || !active}
+            thumbLabel={t('tasks.fileProgress', { name: fileName ?? '' })}
+            onChange={(next) => setDragging(next)}
+            onChangeEnd={(next) => {
+              setDragging(null);
+              controller.seekFile(next / 100);
+            }}
+            label={(value) => formatClock((value / 100) * fileTotal)}
+            marks={[{ value: 0 }, { value: 50 }, { value: 100 }]}
+          />
+          <Group justify="space-between" mt="xs">
+            <Text size="xs" className="mono">
+              {formatClock(elapsed)}
+            </Text>
+            <Text size="xs" c="dimmed" className="mono">
+              {formatClock(fileTotal)}
+            </Text>
+          </Group>
+        </>
+      )}
+    </section>
   );
 }
 
-export function CaptureSection({ session, state, history }: MediaSectionProps) {
+function MicSourceCard({
+  controller,
+  snapshot,
+  online,
+  order,
+}: {
+  controller: MediaController;
+  snapshot: MediaSnapshot;
+  online: boolean;
+  order: SourceOrderProps;
+}) {
   const { t } = useTranslation();
-  const controller = useMediaController(session);
-  const snapshot = useMediaSnapshot(controller);
-  const { connected, listening, talking, playVolume, audioConfig } = snapshot;
-  const samples = history?.ring.toArray() ?? [];
-  const now = Date.now();
-  const levelSeries: ChartSeries[] = [
-    {
-      id: 'level',
-      label: t('media.level'),
-      color: 'var(--deck-warn)',
-      points: samples.map((sample) => ({ t: sample.t, v: sample.level })),
-    },
-  ];
-  const recording = state.audio === 1;
+  const { connected, talking, audioConfig } = snapshot;
+  const active = connected && online;
   const setAudioConfig = (patch: Partial<AudioConfig>) =>
     controller.setAudioConfig({ ...audioConfig, ...patch });
-
+  const title = t('media.micSource');
   return (
-    <Stack gap="md" className="media-section">
-      <section className="panel">
-        <Group justify="space-between" mb="sm" wrap="wrap" gap="xs">
+    <section
+      className="panel media-section media-source-card"
+      data-source="mic"
+    >
+      <Group
+        justify="space-between"
+        gap="xs"
+        mb={order.collapsed ? 0 : 'sm'}
+        wrap="nowrap"
+      >
+        <Group gap={4} wrap="nowrap" className="media-source-title">
+          <SourceDragHandle
+            index={order.index}
+            onDragStart={order.onDragStart}
+            onDragEnd={order.onDragEnd}
+          />
+          <MicIcon size={15} />
           <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
-            {t('media.deviceMic')}
+            {title}
           </Text>
-          <Group gap={6} wrap="nowrap">
-            <Badge variant="light" color={recording ? 'teal' : 'gray'}>
-              {t(`phases.audio.${AUDIO_PHASES[state.audio] ?? 'idle'}`)}
-            </Badge>
-            <AdvancedPopover>
+        </Group>
+        <SourceControls
+          order={order}
+          extra={
+            <AdvancedPopover icon>
               <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
                 {t('media.liveLink')}
               </Text>
@@ -669,7 +881,9 @@ export function CaptureSection({ session, state, history }: MediaSectionProps) {
                 <Select
                   label={t('media.liveBitrate')}
                   value={String(audioConfig.liveBitrate)}
-                  onChange={(next) => next && setAudioConfig({ liveBitrate: Number(next) })}
+                  onChange={(next) =>
+                    next && setAudioConfig({ liveBitrate: Number(next) })
+                  }
                   data={LIVE_RATE_CHOICES}
                   allowDeselect={false}
                 />
@@ -681,302 +895,1183 @@ export function CaptureSection({ session, state, history }: MediaSectionProps) {
                 {t('media.fixedFormatHint')}
               </Text>
             </AdvancedPopover>
-          </Group>
-        </Group>
-        <Text size="xs" c="dimmed" className="mono media-param-summary" mb="sm">
-          {t('media.liveSummary', {
-            frameMs: audioConfig.frameMs,
-            bitrate: audioConfig.liveBitrate / 1_000,
-          })}
-        </Text>
-        <Stack gap="sm">
-          <Switch
-            checked={listening}
-            disabled={!connected}
-            onChange={(event) => controller.setListening(event.currentTarget.checked)}
-            label={t('media.listen')}
-            description={t('media.listenHint')}
-          />
+          }
+        />
+      </Group>
+      {order.collapsed ? null : (
+        <>
+          <Text
+            size="xs"
+            c="dimmed"
+            className="mono media-param-summary"
+            mb="sm"
+          >
+            {t('media.liveSummary', {
+              frameMs: audioConfig.frameMs,
+              bitrate: audioConfig.liveBitrate / 1_000,
+            })}
+          </Text>
           <Switch
             checked={talking}
-            disabled={!connected}
-            onChange={(event) => void controller.setTalking(event.currentTarget.checked)}
+            disabled={!active}
+            onChange={(event) =>
+              void controller.setTalking(event.currentTarget.checked)
+            }
             label={t('media.talk')}
             description={t('media.talkHint')}
           />
-          <Switch
-            checked={recording}
-            disabled={!connected || listening}
-            onChange={(event) => controller.setCapture(event.currentTarget.checked)}
-            label={
-              listening
-                ? t('media.captureCoupled')
-                : recording
-                  ? t('media.stopRecord')
-                  : t('media.record')
-            }
-            description={t('media.recordHint')}
-          />
-          <RemoteSlider
-            label={t('media.playbackVolume')}
-            value={playVolume}
-            onCommit={(next) => controller.setPlayVolume(next)}
-          />
-          <Text size="xs" c="dimmed">
-            {t('media.playbackVolumeHint')}
-          </Text>
-        </Stack>
-      </section>
+        </>
+      )}
+    </section>
+  );
+}
 
-      <section className="panel">
-        <Group justify="space-between" mb="xs">
+function ToneSourceCard({
+  snapshot,
+  send,
+  online,
+  playbackAbsent,
+  order,
+}: {
+  snapshot: MediaSnapshot;
+  send: ActionSender;
+  online: boolean;
+  playbackAbsent: boolean;
+  order: SourceOrderProps;
+}) {
+  const { t } = useTranslation();
+  const disabled = !snapshot.connected || playbackAbsent || !online;
+  return (
+    <section
+      className="panel media-section media-source-card"
+      data-source="tone"
+    >
+      <Group
+        justify="space-between"
+        gap="xs"
+        mb={order.collapsed ? 0 : 'sm'}
+        wrap="nowrap"
+      >
+        <Group gap={4} wrap="nowrap" className="media-source-title">
+          <SourceDragHandle
+            index={order.index}
+            onDragStart={order.onDragStart}
+            onDragEnd={order.onDragEnd}
+          />
+          <BellIcon size={15} />
           <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
-            {t('media.level')}
+            {t('media.promptTones')}
           </Text>
-          <Badge variant="light" color="yellow" className="mono">
-            {state.level} LSB
-          </Badge>
         </Group>
-        <TimeSeries
-          series={levelSeries}
-          now={now}
-          yMin={0}
-          formatValue={(value) => value.toFixed(0)}
-        />
-        <Text size="xs" c="dimmed" mt="xs">
-          {t('media.levelHint')}
-        </Text>
+        <SourceControls order={order} />
+      </Group>
+      {order.collapsed ? null : (
+        <Group gap="xs" wrap="wrap" className="media-tone-row">
+          {PROMPT_TONES.map((tone) => (
+            <Button
+              key={tone}
+              size="compact-sm"
+              variant="light"
+              disabled={disabled}
+              onClick={() =>
+                void send({ op: 'playback', action: 'play', sound: tone })
+              }
+            >
+              <Group gap={6} wrap="nowrap">
+                <BellIcon size={14} />
+                <span>{t(`media.tone.${tone}`)}</span>
+              </Group>
+            </Button>
+          ))}
+        </Group>
+      )}
+    </section>
+  );
+}
+
+export function MediaPlaybackSection({
+  session,
+  state,
+  send,
+  online = true,
+}: MediaSectionProps) {
+  const { t } = useTranslation();
+  const controller = useMediaController(session);
+  const snapshot = useMediaSnapshot(controller);
+  const { sources, update } = useAudioSourcePrefs(controller.address);
+  const {
+    collapsed,
+    toggle: toggleCollapsed,
+    prune: pruneCollapsed,
+  } = useAudioSourceCollapsed(controller.address);
+  const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const [dragOver, setDragOver] = useState<number | null>(null);
+  const missing = AUDIO_SOURCES.filter((id) => !sources.includes(id));
+  const playbackAbsent = (state.backed & BACKED.playback) === 0;
+  const addable = missing.filter((id) => id !== 'tone' || !playbackAbsent);
+  const sourceTitle = (id: AudioSourceId) =>
+    id === 'file'
+      ? t('media.fileSource')
+      : id === 'mic'
+        ? t('media.micSource')
+        : t('media.promptTones');
+  const addSource = (id: AudioSourceId) => {
+    update((current) => (current.includes(id) ? current : [...current, id]));
+  };
+  const removeSource = (id: AudioSourceId) => {
+    if (id === 'file') {
+      controller.clearFile();
+    } else if (id === 'mic') {
+      void controller.setTalking(false);
+    }
+    const remaining = sources.filter((item) => item !== id);
+    update(() => remaining);
+    pruneCollapsed(remaining);
+  };
+  const moveSource = (from: number, to: number) => {
+    update((current) => {
+      if (
+        from === to ||
+        from < 0 ||
+        to < 0 ||
+        from >= current.length ||
+        to >= current.length
+      ) {
+        return current;
+      }
+      const next = [...current];
+      const [item] = next.splice(from, 1);
+      if (!item) {
+        return current;
+      }
+      next.splice(to, 0, item);
+      return next;
+    });
+  };
+  const orderProps = (
+    index: number,
+    source: AudioSourceId,
+  ): SourceOrderProps => ({
+    index,
+    count: sources.length,
+    collapsed: collapsed.includes(source),
+    title: sourceTitle(source),
+    onToggleCollapse: () => toggleCollapsed(source),
+    onDragStart: () => setDragFrom(index),
+    onDragEnd: () => {
+      setDragFrom(null);
+      setDragOver(null);
+    },
+    onMove: moveSource,
+    onRemove: () => removeSource(source),
+  });
+  const dropSource = (event: DragEvent<HTMLDivElement>, target: number) => {
+    event.preventDefault();
+    const from = dragFrom ?? Number(event.dataTransfer.getData('text/plain'));
+    if (Number.isInteger(from)) {
+      moveSource(from, target);
+    }
+    setDragFrom(null);
+    setDragOver(null);
+  };
+
+  return (
+    <Stack gap="md" className="media-section">
+      <section className="panel media-section media-source-list">
+        <Group
+          justify="space-between"
+          gap="xs"
+          wrap="nowrap"
+          className="media-source-list-head"
+        >
+          <Group gap={6} wrap="nowrap">
+            <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+              {t('media.sources')}
+            </Text>
+            {state.muted ? (
+              <Badge size="xs" variant="light" color="yellow">
+                {t('media.mutedBadge')}
+              </Badge>
+            ) : null}
+          </Group>
+          <Group gap={4} wrap="nowrap">
+            <DeviceVolumePopover
+              controller={controller}
+              state={state}
+              online={online}
+              scope={controller.address}
+              disabled={!snapshot.connected || !online}
+              size="md"
+              iconSize={18}
+            />
+            {addable.length > 0 ? (
+              <Menu position="bottom-end" withinPortal>
+                <Menu.Target>
+                  <ActionIcon
+                    size="sm"
+                    variant="subtle"
+                    color="gray"
+                    aria-label={t('media.addSource')}
+                    title={t('media.addSource')}
+                  >
+                    <PlusIcon size={16} />
+                  </ActionIcon>
+                </Menu.Target>
+                <Menu.Dropdown>
+                  {addable.includes('file') ? (
+                    <Menu.Item
+                      leftSection={<MusicIcon size={14} />}
+                      onClick={() => addSource('file')}
+                    >
+                      {t('media.fileSource')}
+                    </Menu.Item>
+                  ) : null}
+                  {addable.includes('mic') ? (
+                    <Menu.Item
+                      leftSection={<MicIcon size={14} />}
+                      onClick={() => addSource('mic')}
+                    >
+                      {t('media.micSource')}
+                    </Menu.Item>
+                  ) : null}
+                  {addable.includes('tone') ? (
+                    <Menu.Item
+                      leftSection={<BellIcon size={14} />}
+                      onClick={() => addSource('tone')}
+                    >
+                      {t('media.promptTones')}
+                    </Menu.Item>
+                  ) : null}
+                </Menu.Dropdown>
+              </Menu>
+            ) : null}
+          </Group>
+        </Group>
+        {sources.length === 0 ? (
+          <Text size="xs" c="dimmed" py="xs">
+            {t('media.sourcesEmpty')}
+          </Text>
+        ) : (
+          sources.map((source, index) => (
+            <div
+              key={source}
+              className={[
+                'media-source-slot',
+                dragFrom === index ? 'dragging' : '',
+                dragOver === index && dragFrom !== index ? 'drop-target' : '',
+              ]
+                .filter(Boolean)
+                .join(' ')}
+              onDragOver={(event) => {
+                if (dragFrom === null) {
+                  return;
+                }
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+                if (dragOver !== index) {
+                  setDragOver(index);
+                }
+              }}
+              onDragLeave={() =>
+                setDragOver((current) => (current === index ? null : current))
+              }
+              onDrop={(event) => dropSource(event, index)}
+            >
+              {source === 'file' ? (
+                <FileSourceCard
+                  controller={controller}
+                  snapshot={snapshot}
+                  online={online}
+                  order={orderProps(index, source)}
+                />
+              ) : source === 'mic' ? (
+                <MicSourceCard
+                  controller={controller}
+                  snapshot={snapshot}
+                  online={online}
+                  order={orderProps(index, source)}
+                />
+              ) : (
+                <ToneSourceCard
+                  snapshot={snapshot}
+                  send={send}
+                  online={online}
+                  playbackAbsent={playbackAbsent}
+                  order={orderProps(index, source)}
+                />
+              )}
+            </div>
+          ))
+        )}
       </section>
     </Stack>
   );
 }
 
-export function PromptSection({ session, state, send, online = true }: MediaSectionProps) {
-  const { t } = useTranslation();
-  const controller = useMediaController(session);
-  const { connected } = useMediaSnapshot(controller);
-  const playbackAbsent = (state.backed & BACKED.playback) === 0;
-  const disabled = !connected || playbackAbsent || !online;
+const SPECTRUM_BANDS = 24;
 
+function MicSpectrum({
+  controller,
+  listening,
+}: {
+  controller: MediaController;
+  listening: boolean;
+}) {
+  const [bands, setBands] = useState<number[]>([]);
+
+  useEffect(() => {
+    if (!listening || typeof requestAnimationFrame !== 'function') {
+      setBands([]);
+      return;
+    }
+    let frame = 0;
+    const tick = () => {
+      setBands(controller.readSpectrum(SPECTRUM_BANDS));
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [controller, listening]);
+
+  const values =
+    bands.length === SPECTRUM_BANDS
+      ? bands
+      : new Array<number>(SPECTRUM_BANDS).fill(0);
   return (
-    <section className="panel media-section">
-      <Text size="xs" c="dimmed" mb="sm">
-        {t('media.chimeHint')}
-      </Text>
-      <Group gap="xs" wrap="wrap">
-        <Button
-          size="xs"
-          variant="light"
-          disabled={disabled}
-          onClick={() => void send({ op: 'playback', action: 'next' })}
-        >
-          {t('media.chime')}
-        </Button>
-        <Button
-          size="xs"
-          variant={state.muted ? 'filled' : 'light'}
-          color={state.muted ? 'yellow' : 'gray'}
-          disabled={disabled}
-          onClick={() =>
-            void send({ op: 'playback', action: 'mute', muted: !state.muted })
-          }
-        >
-          {state.muted ? t('media.unmute') : t('media.mute')}
-        </Button>
-        {state.muted ? (
-          <Badge size="xs" variant="light" color="yellow">
-            {t('media.mutedBadge')}
-          </Badge>
-        ) : null}
-      </Group>
-    </section>
+    <div
+      className="mic-spectrum audio-player-waveform"
+      data-live={listening ? 'true' : 'false'}
+      aria-hidden
+    >
+      {values.map((value, index) => (
+        <span
+          key={index}
+          className="mic-spectrum-bar"
+          style={{
+            height: listening
+              ? `${Math.max(4, Math.round(value * 100))}%`
+              : '6%',
+          }}
+        />
+      ))}
+    </div>
   );
 }
 
-export function RecordingsSection({ session, online = true }: MediaSectionProps) {
+export function MicSection({
+  session,
+  state,
+  online = true,
+}: MediaSectionProps) {
   const { t } = useTranslation();
   const controller = useMediaController(session);
   const snapshot = useMediaSnapshot(controller);
-  const scope = session.getEntry().address;
   const {
     connected,
+    listening,
+    playVolume,
+    audioConfig,
     deviceRecording,
-    recordings,
     recordingPlayback,
-    recordingDownload,
+    localRecordingPlayback,
   } = snapshot;
+  const canAudio = (state.backed & BACKED.audio) !== 0;
+  const canRecord = (state.backed & BACKED.recording) !== 0;
+  const scope = session.getEntry().address;
+  const [recordingsOpen, setRecordingsOpen] = useState(false);
+  const [recordingsPage, setRecordingsPage] = useState(0);
+  const [recordingsPageSize, setRecordingsPageSize] = useState(4);
+  const [rowWidth, setRowWidth] = useState(0);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [morePane, setMorePane] = useState<'menu' | 'volume' | 'level'>('menu');
+  const recordingsPageCount = Math.max(
+    1,
+    Math.ceil(snapshot.recordings.length / recordingsPageSize),
+  );
+  const fullCount = canRecord ? 5 : 3;
+  const micCompact =
+    canAudio && rowWidth > 0 && rowWidth < ROW_BASE + actionRowWidth(fullCount);
 
   useEffect(() => {
     consumeDownloadedRecording(controller, scope);
   });
 
+  useEffect(() => {
+    const node = rowRef.current;
+    if (!node) {
+      return;
+    }
+    const measure = () => setRowWidth(node.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [canAudio]);
+
+  useEffect(() => {
+    if (!micCompact) {
+      setMoreOpen(false);
+      setMorePane('menu');
+    }
+  }, [micCompact]);
+
+  useEffect(() => {
+    setRecordingsPage((page) =>
+      Math.min(page, recordingsPageCount - 1),
+    );
+  }, [recordingsPageCount]);
+
+  const toggleRecordings = () => {
+    if (!recordingsOpen) {
+      controller.refreshRecordings();
+    }
+    setRecordingsOpen(!recordingsOpen);
+  };
+
+  const changeRecordingsPageSize = (size: number) => {
+    setRecordingsPageSize(size);
+    setRecordingsPage(0);
+  };
+
+  if (!canAudio && !canRecord) {
+    return null;
+  }
+  const active = connected && online;
+  const live = listening && active;
+  const summary = canAudio
+    ? `${live ? t('media.listening') : t('media.idle')} · ${t(
+        'media.liveSummary',
+        {
+          frameMs: audioConfig.frameMs,
+          bitrate: audioConfig.liveBitrate / 1_000,
+        },
+      )} · ${t('media.levelValue', { level: state.level })}`
+    : t('media.recordSaveHint');
+  const recordingsColor =
+    localRecordingPlayback !== null
+      ? 'blue'
+      : recordingPlayback !== null
+        ? 'teal'
+        : 'gray';
   const toggleDeviceRecording = () => {
     if (!connected || !online) {
       flashFeedback(scope, 'matrix.feedback.offline', 'error');
       return;
     }
     const stopping = deviceRecording;
-    const ok = stopping ? controller.stopRecording() : controller.startRecording();
+    const ok = stopping
+      ? controller.stopRecording()
+      : controller.startRecording();
     if (!ok) {
       flashFeedback(scope, 'matrix.feedback.failed', 'error');
       return;
     }
-    flashFeedback(scope, stopping ? 'media.recordingStopped' : 'media.recordingStarted', 'ok');
+    flashFeedback(
+      scope,
+      stopping ? 'media.recordingStopped' : 'media.recordingStarted',
+      'ok',
+    );
   };
 
   return (
-    <section className="panel media-section">
-      <Text size="xs" c="dimmed" mb="sm">
-        {t('media.recordSaveHint')}
-      </Text>
-      <Group gap="xs" wrap="wrap">
-        <Button
-          size="xs"
-          variant={deviceRecording ? 'filled' : 'light'}
-          color={deviceRecording ? 'red' : 'gray'}
-          disabled={!connected || !online}
-          onClick={toggleDeviceRecording}
-        >
-          {deviceRecording ? t('media.recordStop') : t('media.recordStart')}
-        </Button>
-        {deviceRecording ? (
-          <Badge variant="light" color="red">
-            {t('media.recordingActive')}
-          </Badge>
-        ) : null}
-      </Group>
-      {recordings.length === 0 ? (
-        <Text size="xs" c="dimmed" mt="sm">
-          {t('media.recordingsEmpty')}
-        </Text>
-      ) : (
-        <Stack gap="xs" mt="sm" className="recording-list">
-          {recordings.map((item) => (
-            <div key={item.id} className="recording-item" data-recording={item.id}>
-              <div className="recording-meta">
-                <Text size="xs" fw={600}>
-                  {t('media.recordingItem', { id: item.id })}
-                </Text>
-                <Text size="xs" c="dimmed" className="mono">
-                  {formatClock(item.ms)} · {kib(item.bytes)}
-                </Text>
-              </div>
-              <Group gap={4} wrap="nowrap">
-                <Button
-                  size="compact-xs"
-                  variant="light"
-                  disabled={!connected || !online}
-                  onClick={() => {
-                    if (recordingPlayback === item.id) {
-                      controller.stopRecordingPlayback();
-                    } else {
-                      controller.playRecording(item.id);
-                    }
-                  }}
-                >
-                  {recordingPlayback === item.id
-                    ? t('media.recordingStopPlay')
-                    : t('media.recordingPlay')}
-                </Button>
-                <Button
-                  size="compact-xs"
-                  variant="light"
-                  disabled={!connected || !online}
-                  onClick={() => {
-                    if (controller.downloadRecording(item.id)) {
-                      flashFeedback(scope, 'media.recordingDownloading', 'info');
-                    }
-                  }}
-                >
-                  {t('media.recordingDownload')}
-                </Button>
-                <Button
-                  size="compact-xs"
-                  variant="light"
-                  color="red"
-                  disabled={!connected || !online}
-                  onClick={() => {
-                    if (controller.deleteRecording(item.id)) {
-                      flashFeedback(scope, 'media.recordingDeleted', 'ok');
-                    }
-                  }}
-                >
-                  {t('media.recordingDelete')}
-                </Button>
-              </Group>
-              {recordingDownload?.id === item.id ? (
-                <Text size="xs" c="dimmed" className="mono">
-                  {t('media.recordingDownloading', {
-                    received: recordingDownload.received,
-                    total: recordingDownload.total,
-                  })}
-                </Text>
-              ) : null}
+    <section
+      className="panel audio-player media-section media-source-card media-recorder"
+      data-source="device-mic"
+    >
+      {canAudio ? (
+        <>
+          <div ref={rowRef} className="audio-player-row">
+            <span className="audio-player-icon" aria-hidden>
+              <MicIcon size={18} />
+            </span>
+            <div className="audio-player-copy">
+              <Text size="sm" fw={600} truncate>
+                {t('media.deviceMic')}
+              </Text>
+              <Text size="xs" c="dimmed" className="mono" truncate>
+                {summary}
+              </Text>
             </div>
-          ))}
-        </Stack>
-      )}
+            <Group
+              gap={ACTION_GAP}
+              wrap="nowrap"
+              className="audio-player-actions"
+            >
+              <ActionIcon
+                size="md"
+                variant="subtle"
+                color="gray"
+                disabled={!active}
+                onClick={() => controller.setListening(!listening)}
+                aria-label={
+                  listening ? t('media.stopListening') : t('media.listen')
+                }
+                title={listening ? t('media.stopListening') : t('media.listen')}
+              >
+                {listening ? <StopIcon size={18} /> : <PlayIcon size={18} />}
+              </ActionIcon>
+              {canRecord ? (
+                <ActionIcon
+                  size="md"
+                  variant="subtle"
+                  color={deviceRecording ? 'red' : 'gray'}
+                  disabled={!active}
+                  onClick={toggleDeviceRecording}
+                  aria-label={
+                    deviceRecording
+                      ? t('media.recordStop')
+                      : t('media.recordStart')
+                  }
+                  title={
+                    deviceRecording
+                      ? t('media.recordStop')
+                      : t('media.recordStart')
+                  }
+                >
+                  {deviceRecording ? (
+                    <StopIcon size={18} />
+                  ) : (
+                    <RecordIcon size={18} />
+                  )}
+                </ActionIcon>
+              ) : null}
+              {canRecord ? (
+                <RecordingsToggle
+                  open={recordingsOpen}
+                  color={recordingsColor}
+                  onToggle={toggleRecordings}
+                />
+              ) : null}
+              {micCompact ? (
+                <MicMorePopover
+                  playVolume={playVolume}
+                  onPlayVolume={(next) => controller.setPlayVolume(next)}
+                  opened={moreOpen}
+                  onOpenedChange={setMoreOpen}
+                  pane={morePane}
+                  onPaneChange={setMorePane}
+                />
+              ) : (
+                <>
+                  <AdvancedPopover icon>
+                    <Text
+                      size="xs"
+                      c="dimmed"
+                      tt="uppercase"
+                      className="eyebrow"
+                    >
+                      {t('media.playbackVolume')}
+                    </Text>
+                    <RemoteSlider
+                      label={t('media.playbackVolume')}
+                      value={playVolume}
+                      onCommit={(next) => controller.setPlayVolume(next)}
+                    />
+                    <Text size="xs" c="dimmed">
+                      {t('media.playbackVolumeHint')}
+                    </Text>
+                  </AdvancedPopover>
+                  <LevelHelpPopover />
+                </>
+              )}
+            </Group>
+          </div>
+          <MicSpectrum controller={controller} listening={live} />
+          {canRecord && recordingsOpen ? (
+            <RecordingsList
+              controller={controller}
+              snapshot={snapshot}
+              online={online}
+              scope={scope}
+              page={recordingsPage}
+              onPageChange={setRecordingsPage}
+              pageSize={recordingsPageSize}
+              onPageSizeChange={changeRecordingsPageSize}
+            />
+          ) : null}
+        </>
+      ) : null}
+      {canRecord && !canAudio ? (
+        <RecordOnlyRecordings
+          controller={controller}
+          snapshot={snapshot}
+          online={online}
+          open={recordingsOpen}
+          onToggle={toggleRecordings}
+          onToggleRecord={toggleDeviceRecording}
+          page={recordingsPage}
+          onPageChange={setRecordingsPage}
+          pageSize={recordingsPageSize}
+          onPageSizeChange={changeRecordingsPageSize}
+          scope={scope}
+        />
+      ) : null}
     </section>
   );
 }
 
-export function DeviceCameraSection({ session, online = true }: MediaSectionProps) {
+function RecordingsToggle({
+  open,
+  color,
+  onToggle,
+}: {
+  open: boolean;
+  color: string;
+  onToggle: () => void;
+}) {
   const { t } = useTranslation();
-  const controller = useMediaController(session);
-  const snapshot = useMediaSnapshot(controller);
-  const { connected, deviceVideo, fps } = snapshot;
+  const label = open ? t('media.recordingsClose') : t('media.recordingsOpen');
+  return (
+    <ActionIcon
+      size="md"
+      variant={open ? 'light' : 'subtle'}
+      color={color}
+      onClick={onToggle}
+      aria-label={label}
+      title={label}
+      aria-expanded={open}
+    >
+      <ListIcon size={18} />
+    </ActionIcon>
+  );
+}
+
+function MicMorePopover({
+  playVolume,
+  onPlayVolume,
+  opened,
+  onOpenedChange,
+  pane,
+  onPaneChange,
+}: {
+  playVolume: number;
+  onPlayVolume: (value: number) => void;
+  opened: boolean;
+  onOpenedChange: (open: boolean) => void;
+  pane: 'menu' | 'volume' | 'level';
+  onPaneChange: (pane: 'menu' | 'volume' | 'level') => void;
+}) {
+  const { t } = useTranslation();
+  const width = pane === 'menu' ? 132 : pane === 'volume' ? 300 : 240;
+  return (
+    <Popover
+      opened={opened}
+      onChange={(next) => {
+        onOpenedChange(next);
+        if (!next) {
+          onPaneChange('menu');
+        }
+      }}
+      position="bottom-end"
+      offset={6}
+      shadow="md"
+      withinPortal
+      width={width}
+    >
+      <Popover.Target>
+        <ActionIcon
+          size="md"
+          variant="subtle"
+          color="gray"
+          onClick={() => onOpenedChange(!opened)}
+          aria-label={t('media.moreActions')}
+          title={t('media.moreActions')}
+        >
+          <MoreIcon size={18} />
+        </ActionIcon>
+      </Popover.Target>
+      <Popover.Dropdown className="card-popover media-advanced-popover">
+        {pane === 'menu' ? (
+          <Group gap={4} wrap="nowrap" className="media-more-menu">
+            <ActionIcon
+              size="md"
+              variant="subtle"
+              color="gray"
+              onClick={() => onPaneChange('volume')}
+              aria-label={t('media.playbackVolume')}
+              title={t('media.playbackVolume')}
+            >
+              <SlidersIcon size={18} />
+            </ActionIcon>
+            <ActionIcon
+              size="md"
+              variant="subtle"
+              color="gray"
+              onClick={() => onPaneChange('level')}
+              aria-label={t('media.levelHelp')}
+              title={t('media.levelHelp')}
+            >
+              <HelpIcon size={18} />
+            </ActionIcon>
+          </Group>
+        ) : (
+          <Stack gap="xs">
+            <Group gap={4} wrap="nowrap" className="media-more-header">
+              <ActionIcon
+                size="sm"
+                variant="subtle"
+                color="gray"
+                onClick={() => onPaneChange('menu')}
+                aria-label={t('media.back')}
+                title={t('media.back')}
+              >
+                <ChevronLeftIcon size={15} />
+              </ActionIcon>
+              <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+                {pane === 'volume'
+                  ? t('media.playbackVolume')
+                  : t('media.levelHelp')}
+              </Text>
+            </Group>
+            {pane === 'volume' ? (
+              <Stack gap="sm">
+                <RemoteSlider
+                  label={t('media.playbackVolume')}
+                  value={playVolume}
+                  onCommit={onPlayVolume}
+                />
+                <Text size="xs" c="dimmed">
+                  {t('media.playbackVolumeHint')}
+                </Text>
+              </Stack>
+            ) : (
+              <Text size="xs" c="dimmed">
+                {t('media.levelHint')}
+              </Text>
+            )}
+          </Stack>
+        )}
+      </Popover.Dropdown>
+    </Popover>
+  );
+}
+
+function RecordingsList({
+  controller,
+  snapshot,
+  online,
+  scope,
+  page,
+  onPageChange,
+  pageSize,
+  onPageSizeChange,
+}: {
+  controller: MediaController;
+  snapshot: MediaSnapshot;
+  online: boolean;
+  scope: string;
+  page: number;
+  onPageChange: (page: number) => void;
+  pageSize: number;
+  onPageSizeChange: (size: number) => void;
+}) {
+  const { t } = useTranslation();
+  const {
+    connected,
+    deviceRecording,
+    recordings,
+    recordingPlayback,
+    localRecordingPlayback,
+    recordingDownload,
+  } = snapshot;
+  const pageCount = Math.max(1, Math.ceil(recordings.length / pageSize));
+  const currentPage = Math.min(Math.max(page, 0), pageCount - 1);
+  const pageItems = recordings.slice(
+    currentPage * pageSize,
+    (currentPage + 1) * pageSize,
+  );
+  return (
+    <div className="recordings-inline">
+      <Group
+        justify="space-between"
+        gap="xs"
+        className="recording-pager"
+      >
+        <Text size="xs" c="dimmed" className="mono">
+          {recordings.length > 0
+            ? t('media.recordingsPage', {
+                total: recordings.length,
+                page: currentPage + 1,
+                pages: pageCount,
+              })
+            : t('media.recordingsTotal', { total: 0 })}
+        </Text>
+        <Group gap={6} wrap="nowrap">
+          <Group gap={2} wrap="nowrap">
+            <ActionIcon
+              size="sm"
+              variant="subtle"
+              color="gray"
+              disabled={currentPage === 0 || recordings.length === 0}
+              onClick={() => onPageChange(currentPage - 1)}
+              aria-label={t('media.recordingsPrevPage')}
+              title={t('media.recordingsPrevPage')}
+            >
+              <ChevronLeftIcon size={15} />
+            </ActionIcon>
+            <ActionIcon
+              size="sm"
+              variant="subtle"
+              color="gray"
+              disabled={
+                currentPage >= pageCount - 1 || recordings.length === 0
+              }
+              onClick={() => onPageChange(currentPage + 1)}
+              aria-label={t('media.recordingsNextPage')}
+              title={t('media.recordingsNextPage')}
+            >
+              <ChevronRightIcon size={15} />
+            </ActionIcon>
+          </Group>
+          <Group gap={4} wrap="nowrap">
+            <Text size="xs" c="dimmed">
+              {t('media.recordingsPerPage')}
+            </Text>
+            <Select
+              size="xs"
+              w={64}
+              value={String(pageSize)}
+              onChange={(next) => next && onPageSizeChange(Number(next))}
+              data={RECORDINGS_PAGE_SIZES}
+              allowDeselect={false}
+              aria-label={t('media.recordingsPerPage')}
+            />
+          </Group>
+        </Group>
+      </Group>
+      <Stack gap="xs">
+        <Text size="xs" c="dimmed">
+          {t('media.recordSaveHint')}
+        </Text>
+        {deviceRecording && recordings.length > 0 ? (
+          <Text size="xs" c="dimmed">
+            {t('media.recordingPlayLockedHint')}
+          </Text>
+        ) : null}
+        {recordings.length === 0 ? (
+          <Text size="xs" c="dimmed">
+            {t('media.recordingsEmpty')}
+          </Text>
+        ) : (
+          <Stack gap="xs" className="recording-list">
+            {pageItems.map((item) => {
+              const devicePlaying = recordingPlayback === item.id;
+              const localPlaying = localRecordingPlayback === item.id;
+              const target = localPlaying
+                ? 'local'
+                : devicePlaying
+                  ? 'device'
+                  : undefined;
+              return (
+                <div
+                  key={item.id}
+                  className="recording-item"
+                  data-recording={item.id}
+                  data-playing={target}
+                >
+                  <div className="audio-player-row">
+                    <span className="audio-player-icon" aria-hidden>
+                      <RecordIcon size={18} />
+                    </span>
+                    <div className="audio-player-copy">
+                      <Text size="sm" fw={600} truncate>
+                        {t('media.recordingItem', { id: item.id })}
+                      </Text>
+                      <Text size="xs" c="dimmed" className="mono" truncate>
+                        {formatClock(item.ms)} · {kib(item.bytes)}
+                      </Text>
+                    </div>
+                    <Group
+                      gap={ACTION_GAP}
+                      wrap="nowrap"
+                      className="audio-player-actions"
+                    >
+                      <ActionIcon
+                        size="md"
+                        variant="subtle"
+                        color={localPlaying ? 'blue' : 'gray'}
+                        disabled={!connected || !online}
+                        aria-label={
+                          localPlaying
+                            ? t('media.recordingStopLocal')
+                            : t('media.recordingPlayLocal')
+                        }
+                        title={
+                          localPlaying
+                            ? t('media.recordingStopLocal')
+                            : t('media.recordingPlayLocal')
+                        }
+                        onClick={() => {
+                          if (localPlaying) {
+                            controller.stopRecordingLocalPlayback();
+                          } else if (!controller.playRecordingLocal(item.id)) {
+                            flashFeedback(
+                              scope,
+                              'matrix.feedback.failed',
+                              'error',
+                            );
+                          }
+                        }}
+                      >
+                        {localPlaying ? (
+                          <StopIcon size={18} />
+                        ) : (
+                          <HeadphonesIcon size={18} />
+                        )}
+                      </ActionIcon>
+                      <ActionIcon
+                        size="md"
+                        variant="subtle"
+                        color={devicePlaying ? 'teal' : 'gray'}
+                        disabled={!connected || !online || deviceRecording}
+                        aria-label={
+                          devicePlaying
+                            ? t('media.recordingStopPlay')
+                            : t('media.recordingPlay')
+                        }
+                        title={
+                          deviceRecording
+                            ? t('media.recordingPlayLockedHint')
+                            : devicePlaying
+                              ? t('media.recordingStopPlay')
+                              : t('media.recordingPlay')
+                        }
+                        onClick={() => {
+                          if (devicePlaying) {
+                            controller.stopRecordingPlayback();
+                          } else if (!controller.playRecording(item.id)) {
+                            flashFeedback(
+                              scope,
+                              'matrix.feedback.failed',
+                              'error',
+                            );
+                          }
+                        }}
+                      >
+                        {devicePlaying ? (
+                          <StopIcon size={18} />
+                        ) : (
+                          <SpeakerIcon size={18} />
+                        )}
+                      </ActionIcon>
+                      <ActionIcon
+                        size="md"
+                        variant="subtle"
+                        color="gray"
+                        disabled={!connected || !online}
+                        aria-label={t('media.recordingDownload')}
+                        title={t('media.recordingDownload')}
+                        onClick={() => {
+                          if (controller.downloadRecording(item.id)) {
+                            flashFeedback(
+                              scope,
+                              'media.recordingDownloading',
+                              'info',
+                            );
+                          }
+                        }}
+                      >
+                        <DownloadIcon size={18} />
+                      </ActionIcon>
+                      <ActionIcon
+                        size="md"
+                        variant="subtle"
+                        color="red"
+                        disabled={!connected || !online}
+                        aria-label={t('media.recordingDelete')}
+                        title={t('media.recordingDelete')}
+                        onClick={() => {
+                          if (controller.deleteRecording(item.id)) {
+                            flashFeedback(
+                              scope,
+                              'media.recordingDeleted',
+                              'ok',
+                            );
+                          }
+                        }}
+                      >
+                        <TrashIcon size={18} />
+                      </ActionIcon>
+                    </Group>
+                  </div>
+                  {recordingDownload?.id === item.id ? (
+                    <Text
+                      size="xs"
+                      c="dimmed"
+                      className="mono recording-download"
+                    >
+                      {t('media.recordingDownloading', {
+                        received: recordingDownload.received,
+                        total: recordingDownload.total,
+                      })}
+                    </Text>
+                  ) : null}
+                </div>
+              );
+            })}
+          </Stack>
+        )}
+      </Stack>
+    </div>
+  );
+}
+
+function RecordOnlyRecordings({
+  controller,
+  snapshot,
+  online,
+  open,
+  onToggle,
+  onToggleRecord,
+  page,
+  onPageChange,
+  pageSize,
+  onPageSizeChange,
+  scope,
+}: {
+  controller: MediaController;
+  snapshot: MediaSnapshot;
+  online: boolean;
+  open: boolean;
+  onToggle: () => void;
+  onToggleRecord: () => void;
+  page: number;
+  onPageChange: (page: number) => void;
+  pageSize: number;
+  onPageSizeChange: (size: number) => void;
+  scope: string;
+}) {
+  const { t } = useTranslation();
+  const {
+    connected,
+    deviceRecording,
+    recordingPlayback,
+    localRecordingPlayback,
+  } = snapshot;
+  const recordingsColor =
+    localRecordingPlayback !== null
+      ? 'blue'
+      : recordingPlayback !== null
+        ? 'teal'
+        : 'gray';
+  return (
+    <div className="media-recordings-block">
+      <Group justify="space-between" gap="xs" wrap="nowrap">
+        <Group gap={6} wrap="nowrap">
+          <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+            {t('media.deviceRecordings')}
+          </Text>
+          {deviceRecording ? (
+            <Badge size="xs" variant="light" color="red">
+              {t('media.recordingActive')}
+            </Badge>
+          ) : null}
+        </Group>
+        <Group gap={ACTION_GAP} wrap="nowrap">
+          <RecordingsToggle
+            open={open}
+            color={recordingsColor}
+            onToggle={onToggle}
+          />
+          <ActionIcon
+            size="md"
+            variant="subtle"
+            color={deviceRecording ? 'red' : 'gray'}
+            disabled={!connected || !online}
+            onClick={onToggleRecord}
+            aria-label={
+              deviceRecording ? t('media.recordStop') : t('media.recordStart')
+            }
+            title={
+              deviceRecording ? t('media.recordStop') : t('media.recordStart')
+            }
+          >
+            {deviceRecording ? (
+              <StopIcon size={18} />
+            ) : (
+              <RecordIcon size={18} />
+            )}
+          </ActionIcon>
+        </Group>
+      </Group>
+      {open ? (
+        <RecordingsList
+          controller={controller}
+          snapshot={snapshot}
+          online={online}
+          scope={scope}
+          page={page}
+          onPageChange={onPageChange}
+          pageSize={pageSize}
+          onPageSizeChange={onPageSizeChange}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function DeviceCameraCard({
+  controller,
+  snapshot,
+  online,
+}: {
+  controller: MediaController;
+  snapshot: MediaSnapshot;
+  online: boolean;
+}) {
+  const { t } = useTranslation();
+  const { connected, deviceVideo } = snapshot;
   const bindCanvas = useCallback(
     (node: HTMLCanvasElement | null) => controller.bindCanvas(node),
     [controller],
   );
 
   return (
-    <section className="panel media-section">
-      <Group justify="space-between" mb="xs">
-        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
-          {t('media.deviceCamera')}
-        </Text>
+    <section
+      className="panel media-section media-source-card media-video-source"
+      data-source="device-camera"
+    >
+      <Group justify="space-between" gap="xs" wrap="nowrap">
+        <Group gap={6} wrap="nowrap" className="media-source-title">
+          <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+            {t('media.deviceCamera')}
+          </Text>
+          <Badge size="xs" variant="light" color="blue">
+            {t('media.directionReceive')}
+          </Badge>
+        </Group>
         <Switch
           checked={deviceVideo}
           disabled={!connected || !online}
-          onChange={(event) => controller.setDeviceVideo(event.currentTarget.checked)}
-          label={t('media.watchDeviceCamera')}
+          onChange={(event) =>
+            controller.setDeviceVideo(event.currentTarget.checked)
+          }
+          aria-label={t('media.watchDeviceCamera')}
         />
       </Group>
-      <Text size="xs" c="dimmed" mb="sm">
-        {t('media.deviceCameraHint')}
-      </Text>
-      <Group justify="space-between" mb="xs">
-        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
-          {t('media.deviceView')}
-        </Text>
-        <Select
-          size="xs"
-          w={110}
-          value={fps}
-          onChange={(next) => controller.setFps(next ?? '1')}
-          data={['1', '2', '3'].map((value) => ({ value, label: `${value} fps` }))}
-          allowDeselect={false}
-          aria-label={t('media.rate')}
+      {deviceVideo ? (
+        <canvas
+          ref={bindCanvas}
+          width={CAMERA_WIDTH}
+          height={CAMERA_HEIGHT}
+          className="camera-canvas"
         />
-      </Group>
-      <canvas
-        ref={bindCanvas}
-        width={CAMERA_WIDTH}
-        height={CAMERA_HEIGHT}
-        className="camera-canvas"
-      />
-      <Text size="xs" c="dimmed" mt="sm">
-        {t('media.deviceViewHint')}
-      </Text>
+      ) : null}
     </section>
   );
 }
 
-export function BrowserCameraSection({ session, online = true }: MediaSectionProps) {
+function BrowserCameraCard({
+  controller,
+  snapshot,
+  online,
+}: {
+  controller: MediaController;
+  snapshot: MediaSnapshot;
+  online: boolean;
+}) {
   const { t } = useTranslation();
-  const controller = useMediaController(session);
-  const snapshot = useMediaSnapshot(controller);
   const { connected, remote, cameraRecording, cameraClip } = snapshot;
   const bindPreview = useCallback(
     (node: HTMLVideoElement | null) => controller.bindPreview(node),
@@ -984,57 +2079,137 @@ export function BrowserCameraSection({ session, online = true }: MediaSectionPro
   );
 
   return (
-    <section className="panel media-section">
-      <Group justify="space-between" mb="xs">
-        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
-          {t('media.browserCamera')}
-        </Text>
+    <section
+      className="panel media-section media-source-card media-video-source"
+      data-source="browser-camera"
+    >
+      <Group justify="space-between" gap="xs" wrap="nowrap">
+        <Group gap={6} wrap="nowrap" className="media-source-title">
+          <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+            {t('media.browserCamera')}
+          </Text>
+          <Badge size="xs" variant="light" color="violet">
+            {t('media.directionSend')}
+          </Badge>
+        </Group>
         <Switch
           checked={remote}
           disabled={!connected || !online}
-          onChange={(event) => void controller.setRemote(event.currentTarget.checked)}
-          label={t('media.sendCamera')}
+          onChange={(event) =>
+            void controller.setRemote(event.currentTarget.checked)
+          }
+          aria-label={t('media.sendCamera')}
         />
       </Group>
-      <video ref={bindPreview} muted playsInline className="camera-preview" />
-      <Text size="xs" c="dimmed" mt="xs">
-        {t('media.sendCameraHint')}
-      </Text>
-      <div className="camera-recording">
-        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
-          {t('media.browserRecording')}
-        </Text>
-        <Text size="xs" c="dimmed" mb="sm">
-          {t('media.cameraRecordingHint')}
-        </Text>
-        <Group gap="xs" wrap="wrap">
-          {cameraRecording ? (
-            <Button size="xs" color="red" onClick={() => controller.stopCameraRecording()}>
-              {t('media.stopCameraRecording')}
-            </Button>
-          ) : (
-            <Button
+      {remote ? (
+        <>
+          <video
+            ref={bindPreview}
+            muted
+            playsInline
+            className="camera-preview"
+          />
+          <div className="camera-recording">
+            <Text
               size="xs"
-              variant="light"
-              disabled={!remote || !online}
-              onClick={() => controller.startCameraRecording()}
+              c="dimmed"
+              tt="uppercase"
+              className="eyebrow"
+              mb="xs"
             >
-              {t('media.startCameraRecording')}
-            </Button>
-          )}
-          {cameraClip ? (
-            <Button size="xs" variant="light" onClick={() => controller.downloadCameraClip()}>
-              {t('media.downloadCameraRecording')}
-            </Button>
-          ) : null}
-        </Group>
-        {cameraClip ? (
-          <Text size="xs" c="dimmed" mt="xs" truncate>
-            {t('media.cameraRecordingReady')} · {cameraClip.name}
-          </Text>
-        ) : null}
-      </div>
+              {t('media.browserRecording')}
+            </Text>
+            <Group gap="xs" wrap="wrap">
+              {cameraRecording ? (
+                <Button
+                  size="xs"
+                  color="red"
+                  onClick={() => controller.stopCameraRecording()}
+                >
+                  {t('media.stopCameraRecording')}
+                </Button>
+              ) : (
+                <Button
+                  size="xs"
+                  variant="light"
+                  disabled={!online}
+                  onClick={() => controller.startCameraRecording()}
+                >
+                  {t('media.startCameraRecording')}
+                </Button>
+              )}
+              {cameraClip ? (
+                <Button
+                  size="xs"
+                  variant="light"
+                  onClick={() => controller.downloadCameraClip()}
+                >
+                  {t('media.downloadCameraRecording')}
+                </Button>
+              ) : null}
+            </Group>
+            {cameraClip ? (
+              <Text size="xs" c="dimmed" mt="xs" truncate>
+                {t('media.cameraRecordingReady')} · {cameraClip.name}
+              </Text>
+            ) : null}
+          </div>
+        </>
+      ) : null}
     </section>
+  );
+}
+
+export function MediaVideoSection({
+  session,
+  online = true,
+}: MediaSectionProps) {
+  const { t } = useTranslation();
+  const controller = useMediaController(session);
+  const snapshot = useMediaSnapshot(controller);
+  const { connected, fps, deviceVideo, remote } = snapshot;
+  const active = connected && online;
+  const anyOpen = deviceVideo || remote;
+
+  return (
+    <Stack gap="md" className="media-section">
+      {anyOpen ? (
+        <Group
+          justify="flex-end"
+          align="center"
+          gap="xs"
+          wrap="nowrap"
+          className="media-video-rate"
+        >
+          <Text size="xs" c="dimmed">
+            {t('media.rate')}
+          </Text>
+          <Select
+            size="xs"
+            w={106}
+            value={fps}
+            disabled={!active}
+            onChange={(next) => controller.setFps(next ?? '1')}
+            data={['1', '2', '3'].map((value) => ({
+              value,
+              label: `${value} fps`,
+            }))}
+            allowDeselect={false}
+            aria-label={t('media.rate')}
+          />
+        </Group>
+      ) : null}
+      <DeviceCameraCard
+        controller={controller}
+        snapshot={snapshot}
+        online={online}
+      />
+      <BrowserCameraCard
+        controller={controller}
+        snapshot={snapshot}
+        online={online}
+      />
+    </Stack>
   );
 }
 
@@ -1049,7 +2224,11 @@ function MediaAlerts({ session }: { session: DeviceSession }) {
   return (
     <>
       {snapshot.error ? (
-        <Alert color="red" onClose={() => controller.setError(null)} withCloseButton>
+        <Alert
+          color="red"
+          onClose={() => controller.setError(null)}
+          withCloseButton
+        >
           {snapshot.error}
         </Alert>
       ) : null}
@@ -1078,20 +2257,11 @@ export function MediaSectionContent({
     case 'media-playback':
       content = <MediaPlaybackSection {...props} />;
       break;
-    case 'media-prompt':
-      content = <PromptSection {...props} />;
+    case 'media-mic':
+      content = <MicSection {...props} />;
       break;
-    case 'media-capture':
-      content = <CaptureSection {...props} />;
-      break;
-    case 'media-recordings':
-      content = <RecordingsSection {...props} />;
-      break;
-    case 'media-device-camera':
-      content = <DeviceCameraSection {...props} />;
-      break;
-    case 'media-browser-camera':
-      content = <BrowserCameraSection {...props} />;
+    case 'media-video':
+      content = <MediaVideoSection {...props} />;
       break;
   }
   if (!content) {

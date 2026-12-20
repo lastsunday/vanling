@@ -206,3 +206,188 @@ export function saveCardSectionPrefs(address: string, prefs: CardSectionPrefs): 
     // Storage may be unavailable; section state still applies to this page.
   }
 }
+
+export type AudioSourceId = 'file' | 'mic' | 'tone';
+
+const AUDIO_SOURCE_IDS: readonly AudioSourceId[] = ['file', 'mic', 'tone'];
+const DEFAULT_AUDIO_SOURCES: readonly AudioSourceId[] = ['file'];
+const AUDIO_SOURCES_STORAGE_KEY = 'vanling.media-sources';
+const AUDIO_SOURCE_COLLAPSED_STORAGE_KEY = 'vanling.media-source-collapsed';
+
+function normalizeAudioSourceIds(value: unknown): AudioSourceId[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const result: AudioSourceId[] = [];
+  for (const item of value) {
+    if (
+      typeof item === 'string' &&
+      (AUDIO_SOURCE_IDS as readonly string[]).includes(item)
+    ) {
+      const id = item as AudioSourceId;
+      if (!result.includes(id)) {
+        result.push(id);
+      }
+    }
+  }
+  return result;
+}
+
+function normalizeAudioSources(value: unknown): AudioSourceId[] {
+  if (!Array.isArray(value)) {
+    return [...DEFAULT_AUDIO_SOURCES];
+  }
+  const result = normalizeAudioSourceIds(value);
+  if (result.length === 0 && value.length > 0) {
+    return [...DEFAULT_AUDIO_SOURCES];
+  }
+  return result;
+}
+
+function readAudioSourceStore(): Record<string, AudioSourceId[]> {
+  try {
+    const parsed = JSON.parse(
+      localStorage.getItem(AUDIO_SOURCES_STORAGE_KEY) ?? '{}',
+    ) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    const store: Record<string, AudioSourceId[]> = {};
+    for (const [address, sources] of Object.entries(parsed as Record<string, unknown>)) {
+      store[address] = normalizeAudioSources(sources);
+    }
+    return store;
+  } catch {
+    return {};
+  }
+}
+
+export function loadAudioSourcePrefs(address: string): AudioSourceId[] {
+  const saved = readAudioSourceStore()[address];
+  return saved ? [...saved] : [...DEFAULT_AUDIO_SOURCES];
+}
+
+export function saveAudioSourcePrefs(address: string, sources: readonly AudioSourceId[]): void {
+  try {
+    const store = readAudioSourceStore();
+    store[address] = normalizeAudioSources(sources);
+    localStorage.setItem(AUDIO_SOURCES_STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // Storage may be unavailable; the source list still applies to this page.
+  }
+}
+
+/** Per-device audio source cards shown inside the playback section. */
+export function useAudioSourcePrefs(address: string): {
+  sources: AudioSourceId[];
+  update: (mutator: (current: AudioSourceId[]) => AudioSourceId[]) => void;
+} {
+  const [sources, setSources] = useState<AudioSourceId[]>(() => loadAudioSourcePrefs(address));
+  useEffect(() => {
+    setSources(loadAudioSourcePrefs(address));
+  }, [address]);
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === AUDIO_SOURCES_STORAGE_KEY) {
+        setSources(loadAudioSourcePrefs(address));
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [address]);
+  const update = useCallback(
+    (mutator: (current: AudioSourceId[]) => AudioSourceId[]) => {
+      setSources((current) => {
+        const next = normalizeAudioSources(mutator(current));
+        saveAudioSourcePrefs(address, next);
+        return next;
+      });
+    },
+    [address],
+  );
+  return { sources, update };
+}
+
+function readAudioSourceCollapsedStore(): Record<string, AudioSourceId[]> {
+  try {
+    const parsed = JSON.parse(
+      localStorage.getItem(AUDIO_SOURCE_COLLAPSED_STORAGE_KEY) ?? '{}',
+    ) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    const store: Record<string, AudioSourceId[]> = {};
+    for (const [address, collapsed] of Object.entries(parsed as Record<string, unknown>)) {
+      store[address] = normalizeAudioSourceIds(collapsed);
+    }
+    return store;
+  } catch {
+    return {};
+  }
+}
+
+export function loadAudioSourceCollapsed(address: string): AudioSourceId[] {
+  return readAudioSourceCollapsedStore()[address] ?? [];
+}
+
+export function saveAudioSourceCollapsed(
+  address: string,
+  collapsed: readonly AudioSourceId[],
+): void {
+  try {
+    const store = readAudioSourceCollapsedStore();
+    store[address] = normalizeAudioSourceIds(collapsed);
+    localStorage.setItem(AUDIO_SOURCE_COLLAPSED_STORAGE_KEY, JSON.stringify(store));
+  } catch {
+    // Storage may be unavailable; collapse state still applies to this page.
+  }
+}
+
+/** Per-device collapsed state for audio source cards, independent from their order. */
+export function useAudioSourceCollapsed(address: string): {
+  collapsed: AudioSourceId[];
+  toggle: (id: AudioSourceId) => void;
+  prune: (sources: readonly AudioSourceId[]) => void;
+} {
+  const [collapsed, setCollapsed] = useState<AudioSourceId[]>(() =>
+    loadAudioSourceCollapsed(address),
+  );
+  useEffect(() => {
+    setCollapsed(loadAudioSourceCollapsed(address));
+  }, [address]);
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === AUDIO_SOURCE_COLLAPSED_STORAGE_KEY) {
+        setCollapsed(loadAudioSourceCollapsed(address));
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [address]);
+  const toggle = useCallback(
+    (id: AudioSourceId) => {
+      setCollapsed((current) => {
+        const next = current.includes(id)
+          ? current.filter((item) => item !== id)
+          : [...current, id];
+        saveAudioSourceCollapsed(address, next);
+        return next;
+      });
+    },
+    [address],
+  );
+  const prune = useCallback(
+    (sources: readonly AudioSourceId[]) => {
+      setCollapsed((current) => {
+        const next = current.filter((id) => sources.includes(id));
+        if (next.length === current.length) {
+          return current;
+        }
+        saveAudioSourceCollapsed(address, next);
+        return next;
+      });
+    },
+    [address],
+  );
+  return { collapsed, toggle, prune };
+}

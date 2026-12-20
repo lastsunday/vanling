@@ -18,6 +18,20 @@ describe('the browser device list', () => {
     expect(() => deviceStore.add('192.168.1.21', 'NOPE')).toThrow();
   });
 
+  it('clears a label when an existing device is saved with an empty one', () => {
+    deviceStore.add('http://192.168.1.20', 'ABCD2345', 'Desk');
+    const updated = deviceStore.add('192.168.1.20/', 'WXYZ2345', '   ');
+    expect(updated).toMatchObject({ address: 'http://192.168.1.20', key: 'WXYZ2345' });
+    expect(updated.label).toBeUndefined();
+    expect(deviceStore.get('http://192.168.1.20')?.label).toBeUndefined();
+    const saved = JSON.parse(localStorage.getItem('vanling.devices') ?? '[]') as Array<{
+      label?: string;
+      key?: string;
+    }>;
+    expect(saved[0]?.label).toBeUndefined();
+    expect(saved[0]?.key).toBe('WXYZ2345');
+  });
+
   it('updates one device in place and removes it', () => {
     deviceStore.add('http://192.168.1.20', 'ABCD2345', 'One');
     deviceStore.add('http://192.168.1.21', 'WXYZ2345');

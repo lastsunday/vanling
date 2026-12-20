@@ -8,7 +8,7 @@ use super::Health;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlaybackState {
     pub phase: PlaybackPhase,
-    /// The sound a tap plays, and the page's `SRC` row.
+    /// The sound last selected, and the page's `SRC` row.
     pub sound: Sound,
     /// The output latch.
     pub muted: bool,
@@ -78,20 +78,20 @@ impl PlaybackState {
         Self::BOOT
     }
 
-    /// What the Speaker page asks, refused when the board wired no output part. A tap while the
-    /// part is down still leaves the state as `Playing`, so the worker gets the request and can
-    /// retry the part: `Started` confirms it, `Refused` takes the page back to idle with a reason.
+    /// What the Speaker page asks, refused when the board wired no output part. A request while
+    /// the part is down still leaves the state as `Playing`, so the worker gets it and can retry
+    /// the part: `Started` confirms it, `Refused` takes the page back to idle with a reason.
     pub(crate) fn apply(&mut self, action: PlaybackAction, wired: bool) {
         if !wired {
             return;
         }
         match action {
-            PlaybackAction::Next => match self.phase {
+            PlaybackAction::Play(sound) => match self.phase {
                 PlaybackPhase::Playing => {
                     self.view.dropped = self.view.dropped.saturating_add(1);
                 }
                 PlaybackPhase::Idle => {
-                    self.sound = self.sound.next();
+                    self.sound = sound;
                     self.phase = PlaybackPhase::Playing;
                 }
             },

@@ -43,18 +43,19 @@ pub enum Sound {
 }
 
 impl Sound {
-    /// The order a tap walks; a sweep is never reached this way.
+    /// The five prompt tones the Speaker page offers and the web API can play; a sweep
+    /// stays on the bench.
     pub const CYCLE: [Self; 5] = [Self::Tap, Self::Notice, Self::Warn, Self::Error, Self::Rise];
 
-    /// The next sound in the catalogue, wrapping: what one tap on the Speaker page plays.
-    pub const fn next(self) -> Self {
-        match self {
-            Self::Tap => Self::Notice,
-            Self::Notice => Self::Warn,
-            Self::Warn => Self::Error,
-            Self::Error => Self::Rise,
-            Self::Rise => Self::Tap,
-            Self::Sweep => Self::Tap,
+    /// The wire name of a playable prompt tone, refusing anything outside [`Self::CYCLE`].
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "tap" => Some(Self::Tap),
+            "notice" => Some(Self::Notice),
+            "warn" => Some(Self::Warn),
+            "error" => Some(Self::Error),
+            "rise" => Some(Self::Rise),
+            _ => None,
         }
     }
 }

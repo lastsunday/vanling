@@ -3,8 +3,8 @@ title = "Playback Semantics"
 weight = 70
 sort_by = "weight"
 [extra]
-source_file_hash = "68236f3002b1e9d7f41b0052a666f7a7ea00eb4c"
-translated_at = "2026-12-17T15:34:00Z"
+source_file_hash = "acf5d2f30a3e41026ce1fa78583856a199acfdf0"
+translated_at = "2026-12-20T05:23:02Z"
 +++
 
 # Playback Semantics
@@ -17,7 +17,7 @@ The capture side is in [Audio Metering Semantics](@/development/iot/audio.en.md)
 
 ## Semantics
 
-A sound is a one-shot: one tap plays one sound, it reports completion when it runs out, and there is no "pause" or "progress" in between.
+A sound is a one-shot: tapping a tone button or sending one `play` plays that named sound, it reports completion when it runs out, and there is no "pause" or "progress" in between; there is no tap-to-cycle-next loop.
 
 There is one exception, and it is not on the panel: when the browser plays a local file, progress, pause, resume, stop and seeking are all computed in the browser — by default the file is encoded into 20 ms / 48 kbit/s Opus packets on the `0x15` batch lane (live voice defaults to 20 ms / 24 kbit/s on `0x12`; the encoding parameters are adjustable at runtime on the console's Media page, see below), while the device still only knows "a run of packets plus one clear signal" per session. The device therefore still has no progress state; pause and stop mean "stop sending", plus a `{"t":"speaker"}` that flushes only the sender session's file channel (see the [playback implementation record](@/records/iot/playback.md)).
 
@@ -41,7 +41,7 @@ The C6 and the host have no second software interrupt, so they take `Feed::Inlin
 
 The phase leaves `Playing` only when the driver itself says so. Letting the page and the driver each tell their own story produces "it still looks like it is playing, but it finished ages ago", and every later tap is then dropped as a replay of a sound that had already ended.
 
-A trigger that lands on `Playing` only increments `dropped`; it does not interrupt the current sound.
+A `Play(Sound)` request that lands on `Playing` only increments `dropped`; it does not interrupt the current sound and does not switch the sound — the request names the sound it asks for.
 
 The browser voice from the WebSocket does not go through the page phase: it enters its own session's mixer channel. A page cue enters a one-shot source slot, and the master mixer adds it sample by sample with saturation on top of every playing stream; a cue and any stream finish independently without cutting each other, and `Finished` is reported only once every source and channel has ended.
 
@@ -58,9 +58,11 @@ Interrupting leaves a step between two stretches of audio — that is a click, a
 
 `PlaybackAction::SetMuted` latches the output; it does not stop playback.
 
-A trigger while muted still plays to the end and still reports completion: muting is the ear's business, not the sound's. Conflating the two makes `ST` read `IDLE` while the sound is still going.
+A request while muted still plays to the end and still reports completion: muting is the ear's business, not the sound's. Conflating the two makes `ST` read `IDLE` while the sound is still going.
 
 The Speaker page and the Audio page are two pages.
+
+The Speaker page draws the five prompt tones as two rows of clickable buttons (3 + 2, 98×44 each) tagged in `Sound::CYCLE` order: tapping one sends `PlaybackAction::Play(that sound)` (the sound is looked up from the tag; a tap outside the buttons plays nothing), a long press anywhere toggles mute, and the hardware button still clicks to the next page and holds to open `Menu`, unrelated to tones. The Web API names the sound too: `{"t":"op","op":"playback","action":"play","sound":"tap"}`, where `sound` is `tap`/`notice`/`warn`/`error`/`rise`; a missing `sound`, an unknown name, `sweep` or the old `next` is refused with `400`. `Sound::CYCLE` is the shared playable set for page and API; `Sweep` does not enter it.
 
 With no ES8311 found, `Backed::playback` is false and the page does not enter the page loop (`PageId::next_page` skips pages no capability backs); capture and every other page carry on. Making sound is an addition, not a precondition for capture.
 
@@ -88,7 +90,7 @@ Moving `TAP` from two notes to three is the largest concession in this version: 
 
 `D#4` is the note this speaker reproduces worst, so `RISE` is carried by its 2.76 partial at 765 Hz rather than by its fundamental. That one is **not measured** — it follows from how a small speaker rolls off, and it wants a listen on the board.
 
-`Sweep` is a sixth sound but is **not in the tap cycle**: it is the bench excitation, generated from a band of frequencies rather than played from a file.
+`Sweep` is a sixth sound but is **not among the five prompt tones**: the page buttons and the Web API both refuse it; it is the bench excitation, generated from a band of frequencies rather than played from a file.
 
 Parsing runs through `from_midi` inside `play()`, which is on the cooperative side and can allocate; the feed interrupt walks the parsed note table and never touches a byte of the file.
 
@@ -139,10 +141,10 @@ Fidelity is pinned by tests, not by this comment: every entry and every interpol
 | Label | Field | Unit | Meaning |
 | --- | --- | --- | --- |
 | `ST` | `playback.phase` | — | `IDLE` nothing playing / `PLAY` playing; only the driver pushes it back to `IDLE` |
-| `SRC` | `playback.sound` | — | The sound the next tap will play, `TAP` / `NOTICE` / `WARN` / `ERROR` / `RISE`, cycled by a tap |
+| `SRC` | `playback.sound` | — | The most recently selected prompt tone (default `TAP`), `TAP` / `NOTICE` / `WARN` / `ERROR` / `RISE`; the page highlights its button |
 | `MUTE` | `playback.muted` | — | Stamped only while latched, the same way `CLIP` appears: it is a state, not an event |
 | `PLY` | `playback.plays` | times | How many sounds actually made it out |
-| `DRP` | `playback.dropped` | times | Taps that landed on `PLAY` and were dropped |
+| `DRP` | `playback.dropped` | times | Play requests that landed on `PLAY` and were dropped |
 
 `PLY` and `DRP` are two numbers because they answer two questions — "did it make a sound" and "did it hear me". A page that combined them into one tally could not tell a quiet speaker from a busy finger.
 

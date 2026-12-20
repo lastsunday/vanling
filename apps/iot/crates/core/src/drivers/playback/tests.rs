@@ -133,27 +133,18 @@ fn every_partial_stays_inside_the_table_it_indexes() {
 }
 
 #[test]
-fn the_catalogue_cycles_and_wraps() {
-    let mut lap = [Sound::Tap; Sound::CYCLE.len()];
-    let mut walked = Sound::CYCLE[0];
-    for slot in lap.iter_mut() {
-        walked = walked.next();
-        *slot = walked;
-    }
-    let mut expected = Sound::CYCLE;
-    expected.rotate_left(1);
-    assert_eq!(lap, expected, "a lap visits the catalogue in order");
-    assert_eq!(walked, Sound::CYCLE[0], "and comes back to the head of it",);
-    for sound in Sound::CYCLE {
-        assert!(
-            lap.contains(&sound),
-            "{sound:?} is catalogued but unreachable",
-        );
+fn the_playable_catalogue_has_wire_names_and_leaves_the_sweep_out() {
+    let names = ["tap", "notice", "warn", "error", "rise"];
+    for (sound, name) in Sound::CYCLE.into_iter().zip(names) {
+        assert_eq!(Sound::from_name(name), Some(sound), "{name}");
     }
     assert!(
         !Sound::CYCLE.contains(&Sound::Sweep),
-        "the bench excitation stays off the tap cycle",
+        "the bench excitation stays off the playable list",
     );
+    for name in ["sweep", "SWEEP", "Tap", "", "unknown"] {
+        assert_eq!(Sound::from_name(name), None, "{name}");
+    }
 }
 
 #[test]

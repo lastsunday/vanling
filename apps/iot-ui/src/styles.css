@@ -27,7 +27,8 @@
   --deck-alarm-fill: #dc2626;
   --deck-alarm-fill-hover: #b91c1c;
   --deck-panel-shadow: 0 1px 2px rgba(0, 0, 0, 0.24);
-  --mantine-font-family-monospace: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Menlo, Consolas, monospace;
+  --mantine-font-family-monospace:
+    ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Menlo, Consolas, monospace;
 }
 
 html[data-mantine-color-scheme='light'] {
@@ -250,13 +251,25 @@ html[data-deck-theme='unifi'][data-mantine-color-scheme='light'] {
 html {
   color-scheme: dark;
   --deck-accent-soft: color-mix(in srgb, var(--deck-accent) 16%, transparent);
-  --deck-accent-soft-hover: color-mix(in srgb, var(--deck-accent) 24%, transparent);
-  --deck-accent-fill-hover: color-mix(in srgb, var(--deck-accent-fill) 86%, white);
+  --deck-accent-soft-hover: color-mix(
+    in srgb,
+    var(--deck-accent) 24%,
+    transparent
+  );
+  --deck-accent-fill-hover: color-mix(
+    in srgb,
+    var(--deck-accent-fill) 86%,
+    white
+  );
   --deck-ok-soft: color-mix(in srgb, var(--deck-ok) 16%, transparent);
   --deck-warn-soft: color-mix(in srgb, var(--deck-warn) 16%, transparent);
   --deck-warn-soft-hover: color-mix(in srgb, var(--deck-warn) 24%, transparent);
   --deck-alarm-soft: color-mix(in srgb, var(--deck-alarm) 16%, transparent);
-  --deck-alarm-soft-hover: color-mix(in srgb, var(--deck-alarm) 24%, transparent);
+  --deck-alarm-soft-hover: color-mix(
+    in srgb,
+    var(--deck-alarm) 24%,
+    transparent
+  );
   --deck-ink-soft: color-mix(in srgb, var(--deck-ink) 6%, transparent);
   --deck-nav-active: color-mix(in srgb, var(--deck-accent) 14%, transparent);
 }
@@ -424,7 +437,9 @@ body {
 .side-navlink {
   border-radius: 6px;
   padding: 6px 8px;
-  transition: background 140ms ease, color 140ms ease;
+  transition:
+    background 140ms ease,
+    color 140ms ease;
 }
 
 .side-navlink:hover {
@@ -1259,13 +1274,6 @@ body {
   min-width: 0;
 }
 
-.card-quick-speaker {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-
 .card-task-trigger {
   position: relative;
   overflow: visible;
@@ -1436,7 +1444,6 @@ body {
   padding-left: 8px;
   border-left: 1px solid var(--deck-line);
 }
-
 
 .matrix-body {
   flex: 1 1 auto;
@@ -1611,7 +1618,6 @@ body {
   max-width: 180px;
 }
 
-
 .matrix-actions-cell {
   min-width: 180px;
 }
@@ -1660,7 +1666,6 @@ body {
   padding: 40px 24px !important;
   text-align: center;
 }
-
 
 /* ---------- Card sections ---------- */
 .device-card-sections {
@@ -2298,28 +2303,57 @@ body {
   min-width: 0;
 }
 
+.recording-pager {
+  min-height: 26px;
+  margin-bottom: 8px;
+}
+
 .recording-item {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   min-width: 0;
-  padding: 8px;
-  border: 1px solid var(--deck-line);
-  border-radius: 6px;
-  background: var(--deck-panel);
 }
 
-.recording-meta {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 8px;
+.recording-item + .recording-item {
+  padding-top: 8px;
+  border-top: 1px solid var(--deck-line);
+}
+
+.recording-item[data-playing] {
+  margin: 0 -6px;
+  padding: 5px 6px;
+  border-radius: 7px;
+  background: var(--deck-ink-soft);
+}
+
+.recording-item[data-playing] + .recording-item {
+  border-top-color: transparent;
+}
+
+.recording-download {
+  padding-left: 44px;
+}
+
+.media-recordings-block {
   min-width: 0;
+}
+
+.media-recorder > .media-recordings-block:not(:first-child) {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--deck-line);
 }
 
 .media-advanced-popover {
   max-width: min(340px, 92vw);
+}
+
+.recordings-inline {
+  min-width: 0;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--deck-line);
 }
 
 .waveform-style-option {
@@ -2352,6 +2386,78 @@ body {
 
 .media-param-summary {
   letter-spacing: 0.01em;
+}
+
+.media-source-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.media-source-list-head {
+  min-height: 24px;
+  padding: 0 2px;
+}
+
+.media-source-card {
+  min-width: 0;
+}
+
+.media-source-slot {
+  min-width: 0;
+  border-radius: 8px;
+}
+
+.media-source-slot.dragging {
+  opacity: 0.5;
+}
+
+.media-source-slot.drop-target {
+  outline: 1px dashed var(--deck-accent);
+  outline-offset: 2px;
+}
+
+.media-source-drag {
+  cursor: grab;
+}
+
+.media-source-drag:active {
+  cursor: grabbing;
+}
+
+.mic-spectrum {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  width: 100%;
+  height: 48px;
+  min-width: 0;
+}
+
+.mic-spectrum-bar {
+  flex: 1 1 0;
+  min-width: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--deck-accent);
+  transition: height 90ms linear;
+}
+
+.mic-spectrum[data-live='false'] .mic-spectrum-bar {
+  background: var(--deck-line-strong);
+  opacity: 0.6;
+}
+
+.media-tone-row {
+  padding-top: 2px;
+}
+
+.media-source-controls {
+  flex: none;
+}
+
+.media-source-title {
+  min-width: 0;
 }
 
 /* ---------- Device page ---------- */
@@ -2455,14 +2561,13 @@ body {
   position: relative;
   display: grid;
   place-items: center;
-  height: 280px;
+  height: 190px;
   border-radius: 8px;
   border: 1px solid var(--deck-line);
   background: var(--deck-plot);
   perspective: 900px;
   overflow: hidden;
 }
-
 
 .attitude-stage {
   position: relative;
@@ -2492,7 +2597,11 @@ body {
   padding: 3px;
   transform: translateZ(7px);
   border-color: var(--deck-accent);
-  background: color-mix(in srgb, var(--deck-accent) 8%, var(--deck-panel-strong));
+  background: color-mix(
+    in srgb,
+    var(--deck-accent) 8%,
+    var(--deck-panel-strong)
+  );
   color: var(--deck-ink);
 }
 
@@ -2664,7 +2773,7 @@ body {
 }
 
 .attitude-section-grid .attitude-scene {
-  height: 190px;
+  height: 150px;
 }
 
 /* ---------- Generic / modals / mobile ---------- */

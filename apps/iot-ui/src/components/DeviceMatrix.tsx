@@ -982,8 +982,6 @@ export function DeviceMatrix({
                       <DeviceControls
                         session={sessionFor(activeEntry)}
                         state={activeSnapshot.state}
-                        online={activeSnapshot.status === 'open'}
-                        detailed
                       />
                       <DeviceMotionSummary state={activeSnapshot.state} detailed />
                       <section className="matrix-detail-facts">

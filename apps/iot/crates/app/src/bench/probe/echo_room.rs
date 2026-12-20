@@ -98,11 +98,8 @@ where
 // Alternates the synthesised pair with the stored PCM; each lasts longer than the delay
 // estimator's 256 ms correlation window, or the reported delay chases.
 async fn keep_sounding(shared: &'static Shared) -> ! {
-    let mut sound = if PATH_RUN {
-        Sound::Sweep
-    } else {
-        Sound::CYCLE[0]
-    };
+    let mut slot = 0usize;
+    let mut sound = Sound::CYCLE[slot];
     let mut last_report = Instant::now();
     let mut held_since = Instant::now();
     if PATH_RUN {
@@ -155,7 +152,8 @@ async fn keep_sounding(shared: &'static Shared) -> ! {
             if PATH_RUN {
                 log::info!("[PATH] amplifier now {}", if next { "on" } else { "off" });
             } else {
-                sound = sound.next();
+                slot = (slot + 1) % Sound::CYCLE.len();
+                sound = Sound::CYCLE[slot];
                 log::info!(
                     "[ECHO] amplifier now {}, {sound:?} playing, holding for {A_B_MS} ms",
                     if next { "on" } else { "off" }

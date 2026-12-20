@@ -98,6 +98,7 @@ impl RecordingState {
                 self.active = false;
                 Some(RecordingCommand::Stop)
             }
+            RecordingIntent::Refresh => Some(RecordingCommand::Refresh),
             RecordingIntent::Play(id) => {
                 if !self.contains(id) || self.playing == Some(id) {
                     return None;
@@ -129,6 +130,7 @@ impl RecordingState {
 pub enum RecordingCommand {
     Start,
     Stop,
+    Refresh,
     Play(u8),
     StopPlay,
     Delete(u8),
@@ -169,6 +171,16 @@ mod tests {
                 bytes: 1_024,
             },
         ]
+    }
+
+    #[test]
+    fn refresh_asks_the_store_for_its_list_without_changing_capture() {
+        let mut manager = manager();
+        assert_eq!(
+            apply(&mut manager, RecordingIntent::Refresh),
+            Some(Command::Recording(RecordingCommand::Refresh))
+        );
+        assert!(!manager.state().recording.active);
     }
 
     #[test]

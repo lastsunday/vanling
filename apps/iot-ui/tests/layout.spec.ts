@@ -1,5 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { loadGridPrefs } from '../src/layout';
+import {
+  loadAudioSourceCollapsed,
+  loadAudioSourcePrefs,
+  loadGridPrefs,
+  saveAudioSourceCollapsed,
+  saveAudioSourcePrefs,
+} from '../src/layout';
 
 describe('grid prefs', () => {
   beforeEach(() => {
@@ -19,5 +25,54 @@ describe('grid prefs', () => {
     expect(loadGridPrefs()).toEqual({ columns: 'auto' });
     localStorage.removeItem('vanling.device-grid');
     expect(loadGridPrefs()).toEqual({ columns: 'auto' });
+  });
+});
+
+describe('audio source prefs', () => {
+  const address = 'http://192.168.4.1';
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('defaults to the file source and persists per-device source cards', () => {
+    expect(loadAudioSourcePrefs(address)).toEqual(['file']);
+    saveAudioSourcePrefs(address, ['file', 'mic', 'tone']);
+    expect(loadAudioSourcePrefs(address)).toEqual(['file', 'mic', 'tone']);
+    saveAudioSourcePrefs(address, []);
+    expect(loadAudioSourcePrefs(address)).toEqual([]);
+    expect(loadAudioSourcePrefs('http://192.168.4.2')).toEqual(['file']);
+  });
+
+  it('persists collapsed source cards independently from source order', () => {
+    expect(loadAudioSourceCollapsed(address)).toEqual([]);
+    saveAudioSourceCollapsed(address, ['file', 'tone']);
+    expect(loadAudioSourceCollapsed(address)).toEqual(['file', 'tone']);
+    expect(loadAudioSourceCollapsed('http://192.168.4.2')).toEqual([]);
+    saveAudioSourceCollapsed(address, ['bogus' as never]);
+    expect(loadAudioSourceCollapsed(address)).toEqual([]);
+  });
+
+  it('deduplicates and drops unknown or corrupt source ids', () => {
+    localStorage.setItem(
+      'vanling.media-sources',
+      JSON.stringify({ [address]: ['mic', 'mic', 'bogus'] }),
+    );
+    expect(loadAudioSourcePrefs(address)).toEqual(['mic']);
+
+    localStorage.setItem(
+      'vanling.media-sources',
+      JSON.stringify({ [address]: ['bogus'] }),
+    );
+    expect(loadAudioSourcePrefs(address)).toEqual(['file']);
+
+    localStorage.setItem(
+      'vanling.media-sources',
+      JSON.stringify({ [address]: 'mic' }),
+    );
+    expect(loadAudioSourcePrefs(address)).toEqual(['file']);
+
+    localStorage.setItem('vanling.media-sources', '{not-json');
+    expect(loadAudioSourcePrefs(address)).toEqual(['file']);
   });
 });

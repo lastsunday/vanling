@@ -96,6 +96,10 @@ impl RecordingSystem {
                     self.start_failed = true;
                 }
             },
+            RecordingCommand::Refresh => {
+                self.sync_store = true;
+                log::info!("[REC] refreshing the saved list");
+            }
             RecordingCommand::Stop => {
                 match hub.stop() {
                     Ok(Some(recording)) => log::info!(
@@ -377,6 +381,28 @@ mod tests {
         system.tick(&mut manager, 0);
         assert!(manager.state_ref().recording.items().is_empty());
         assert!(hub.recordings().is_empty());
+    }
+
+    #[test]
+    fn refresh_syncs_saved_recordings_into_state() {
+        let _media = media_lock();
+        let _bits = MediaBits::grant(0);
+        let hub = recording_hub(2);
+        let meta = seed(hub, &opus_frames(2));
+        let mut manager = recording_manager();
+        let mut system = RecordingSystem::new(Some(hub), None);
+        assert!(manager.state_ref().recording.items().is_empty());
+
+        let command = apply(&mut manager, RecordingIntent::Refresh);
+        assert_eq!(command, Some(Command::Recording(RecordingCommand::Refresh)));
+        deliver(&mut system, command);
+        system.tick(&mut manager, 0);
+
+        let listed = manager.state_ref().recording.items();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, meta.id);
+        assert_eq!(listed[0].bytes, meta.bytes);
+        assert!(!manager.state_ref().recording.active);
     }
 
     #[test]

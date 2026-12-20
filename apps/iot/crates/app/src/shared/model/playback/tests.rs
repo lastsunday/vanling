@@ -25,20 +25,20 @@ fn on_speaker() -> DeviceManager {
     manager
 }
 
-fn play(manager: &mut DeviceManager) {
+fn play(manager: &mut DeviceManager, sound: Sound) {
     let before = manager.playback_state();
-    feed_input(manager, tap());
+    manager.apply_business(BusinessIntent::Playback(PlaybackAction::Play(sound)));
     if before.phase == PlaybackPhase::Playing {
         assert_eq!(
             manager.playback_state().sound,
             before.sound,
-            "a dropped tap must not walk the catalogue"
+            "a dropped request must not change the current sound"
         );
     } else {
-        assert_ne!(
+        assert_eq!(
             manager.playback_state().sound,
-            before.sound,
-            "a heard tap advances to the next sound"
+            sound,
+            "an idle request plays the sound it selected"
         );
         manager.apply_business(BusinessIntent::Playback(PlaybackAction::Started));
     }
@@ -55,41 +55,36 @@ fn mute(manager: &mut DeviceManager) {
 }
 
 #[test]
-fn a_tap_plays_the_next_sound_and_a_replay_is_counted_not_heard() {
+fn selecting_a_sound_plays_it_and_a_request_while_playing_is_counted_not_heard() {
     let mut manager = on_speaker();
     let boot = manager.playback_state();
     assert_eq!(boot.phase, PlaybackPhase::Idle);
     assert_eq!(boot.sound, Sound::Tap);
     assert!(!boot.muted, "a boot that is silent reads as dead");
 
-    let second = Sound::Tap.next();
-    play(&mut manager);
+    play(&mut manager, Sound::Warn);
     let played = manager.playback_state();
     assert_eq!(played.phase, PlaybackPhase::Playing);
-    assert_eq!(played.sound, second, "the tap advanced the catalogue");
+    assert_eq!(played.sound, Sound::Warn, "the selected sound plays");
     assert_eq!(played.view.plays, 1);
     assert_eq!(played.view.dropped, 0);
 
-    play(&mut manager);
+    play(&mut manager, Sound::Error);
     let dropped = manager.playback_state();
     assert_eq!(
         dropped.phase,
         PlaybackPhase::Playing,
         "still the same sound"
     );
-    assert_eq!(dropped.sound, second, "and not the next one");
+    assert_eq!(dropped.sound, Sound::Warn, "and not the newly selected one");
     assert_eq!(dropped.view.plays, 1, "so no second sound started");
     assert_eq!(dropped.view.dropped, 1);
 
     manager.apply_business(BusinessIntent::Playback(PlaybackAction::Finished));
     assert_eq!(manager.playback_state().phase, PlaybackPhase::Idle);
-    play(&mut manager);
+    play(&mut manager, Sound::Rise);
     let second_play = manager.playback_state();
-    assert_eq!(
-        second_play.sound,
-        second.next(),
-        "the catalogue kept walking",
-    );
+    assert_eq!(second_play.sound, Sound::Rise, "selection is honored next");
     assert_eq!(second_play.view.plays, 2);
     assert_eq!(
         second_play.view.dropped, 1,
@@ -98,11 +93,23 @@ fn a_tap_plays_the_next_sound_and_a_replay_is_counted_not_heard() {
 }
 
 #[test]
+fn every_prompt_tone_can_be_selected() {
+    for sound in Sound::CYCLE {
+        let mut manager = on_speaker();
+        play(&mut manager, sound);
+        assert_eq!(manager.playback_state().sound, sound);
+        assert_eq!(manager.playback_state().phase, PlaybackPhase::Playing);
+        manager.apply_business(BusinessIntent::Playback(PlaybackAction::Finished));
+        assert_eq!(manager.playback_state().phase, PlaybackPhase::Idle);
+    }
+}
+
+#[test]
 fn a_finish_arriving_with_nothing_playing_is_ignored() {
     let mut manager = on_speaker();
     manager.apply_business(BusinessIntent::Playback(PlaybackAction::Finished));
     assert_eq!(manager.playback_state().phase, PlaybackPhase::Idle);
-    play(&mut manager);
+    play(&mut manager, Sound::Tap);
     manager.apply_business(BusinessIntent::Playback(PlaybackAction::Finished));
     manager.apply_business(BusinessIntent::Playback(PlaybackAction::Finished));
     assert_eq!(
@@ -117,7 +124,7 @@ fn the_mute_latch_stands_until_it_is_flipped_back() {
     let mut manager = on_speaker();
     mute(&mut manager);
     assert!(manager.playback_state().muted);
-    play(&mut manager);
+    play(&mut manager, Sound::Tap);
     let muted = manager.playback_state();
     assert!(muted.muted, "still latched while playing");
     assert_eq!(muted.phase, PlaybackPhase::Playing, "a play still starts");
@@ -139,13 +146,16 @@ fn muting_twice_does_not_cancel_itself_out() {
 #[test]
 fn a_refused_play_leaves_the_page_idle_and_names_the_reason() {
     let mut manager = on_speaker();
-    feed_input(&mut manager, tap());
+    manager.apply_business(BusinessIntent::Playback(PlaybackAction::Play(
+        Sound::Notice,
+    )));
     let asked = manager.playback_state();
     assert_eq!(
         asked.phase,
         PlaybackPhase::Playing,
-        "the tap still reaches the worker, which is the recovery attempt"
+        "the request still reaches the worker, which is the recovery attempt"
     );
+    assert_eq!(asked.sound, Sound::Notice);
     assert_eq!(asked.view.plays, 0, "nothing is counted before it started");
 
     manager.apply_business(BusinessIntent::Playback(PlaybackAction::Refused(
@@ -159,7 +169,9 @@ fn a_refused_play_leaves_the_page_idle_and_names_the_reason() {
     );
     assert_eq!(refused.view.plays, 0);
 
-    feed_input(&mut manager, tap());
+    manager.apply_business(BusinessIntent::Playback(PlaybackAction::Play(
+        Sound::Notice,
+    )));
     manager.apply_business(BusinessIntent::Playback(PlaybackAction::Started));
     let recovered = manager.playback_state();
     assert_eq!(recovered.health, Health::Ready);
@@ -234,7 +246,7 @@ fn a_board_without_a_speaker_plays_nothing() {
         PageId::Env,
         "no speaker page either"
     );
-    manager.apply_business(BusinessIntent::Playback(PlaybackAction::Next));
+    manager.apply_business(BusinessIntent::Playback(PlaybackAction::Play(Sound::Warn)));
     assert_eq!(manager.playback_state(), PlaybackState::boot());
     manager.apply_business(BusinessIntent::Playback(PlaybackAction::SetMuted(true)));
     assert!(
@@ -248,7 +260,7 @@ fn the_tallies_saturate_rather_than_wrap() {
     let mut manager = on_speaker();
     manager.state_mut().playback.view.plays = u16::MAX;
     manager.state_mut().playback.view.dropped = u16::MAX;
-    play(&mut manager);
+    play(&mut manager, Sound::Tap);
     manager.apply_business(BusinessIntent::Playback(PlaybackAction::Finished));
     let saturated = manager.playback_state();
     assert_eq!(saturated.view.plays, u16::MAX);

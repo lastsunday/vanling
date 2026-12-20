@@ -177,6 +177,39 @@ fn an_action_body_becomes_the_device_verb_it_names() {
 }
 
 #[test]
+fn a_playback_play_names_one_of_the_five_prompt_tones() {
+    let ctx = context(false, None);
+    for (name, sound) in [
+        ("tap", Sound::Tap),
+        ("notice", Sound::Notice),
+        ("warn", Sound::Warn),
+        ("error", Sound::Error),
+        ("rise", Sound::Rise),
+    ] {
+        let body = alloc::format!(r#"{{"op":"playback","action":"play","sound":"{name}"}}"#);
+        let object = Object::parse(body.as_bytes()).expect("an object");
+        assert_eq!(
+            dispatch("playback", &object, &ctx).expect(name).intent,
+            Some(BusinessIntent::Playback(PlaybackAction::Play(sound))),
+            "{name}"
+        );
+    }
+    for body in [
+        br#"{"op":"playback","action":"play"}"#.as_slice(),
+        br#"{"op":"playback","action":"play","sound":"sweep"}"#.as_slice(),
+        br#"{"op":"playback","action":"play","sound":"Tap"}"#.as_slice(),
+        br#"{"op":"playback","action":"play","sound":"unknown"}"#.as_slice(),
+        br#"{"op":"playback","action":"next"}"#.as_slice(),
+    ] {
+        let object = Object::parse(body).expect("an object");
+        assert!(
+            dispatch("playback", &object, &ctx).is_err(),
+            "{body:?} was taken"
+        );
+    }
+}
+
+#[test]
 fn a_broken_action_is_refused_by_name() {
     let ctx = context(false, None);
     for (op, body) in [
@@ -428,6 +461,10 @@ fn recording_actions_map_to_their_intents_and_download_id() {
         (
             r#"{"op":"recording","action":"stop"}"#.as_bytes(),
             RecordingIntent::Stop,
+        ),
+        (
+            r#"{"op":"recording","action":"refresh"}"#.as_bytes(),
+            RecordingIntent::Refresh,
         ),
         (
             r#"{"op":"recording","action":"stopPlay"}"#.as_bytes(),

@@ -34,11 +34,13 @@ where
 }
 
 async fn walk_catalogue(shared: &'static Shared) -> ! {
-    let mut sound = Sound::CYCLE[0];
+    let mut slot = 0usize;
     let mut plays: u32 = 0;
     let mut last_report = Instant::now();
 
     loop {
+        let sound = Sound::CYCLE[slot];
+        slot = (slot + 1) % Sound::CYCLE.len();
         match playback::start(shared, sound) {
             Ok(()) => {
                 plays += 1;
@@ -49,7 +51,6 @@ async fn walk_catalogue(shared: &'static Shared) -> ! {
                 shared.lock(|shared| shared.done.store(true, Ordering::Relaxed));
             }
         }
-        sound = sound.next();
 
         while !shared.lock(|shared| shared.done.swap(false, Ordering::Relaxed)) {
             Timer::after(Duration::from_millis(FEED_MS.into())).await;

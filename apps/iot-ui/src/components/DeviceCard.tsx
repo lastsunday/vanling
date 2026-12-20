@@ -167,12 +167,12 @@ export function DeviceCard({
     }
     return next;
   };
-  const openAudio = () => openFirst(['media-playback', 'media-capture', 'media-recordings']);
+  const openAudio = () => openFirst(['media-playback', 'media-mic']);
   const openCamera = () => {
     if (online) {
       controller.setDeviceVideo(true);
     }
-    openFirst(['media-device-camera', 'media-browser-camera']);
+    openFirst(['media-video']);
   };
   const openDisplay = () => openFirst(['display-screen', 'display-lamps']);
   const activateSection = (id: SectionId) => {
@@ -353,7 +353,6 @@ export function DeviceCard({
               }}
               onCamera={openCamera}
               onRecord={toggleRecording}
-              onVolume={(volume) => controller.setDeviceVolume(volume)}
             />
           </div>
         ) : null}

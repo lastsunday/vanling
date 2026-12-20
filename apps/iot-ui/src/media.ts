@@ -19,6 +19,28 @@ export interface RecordingChunk {
   data: Uint8Array;
 }
 
+/** Splits the flash payload into the Opus packets it stores: `[u16 BE len][packet][pad to 4]`. */
+export function parseRecordingPackets(bytes: Uint8Array): Uint8Array[] {
+  const packets: Uint8Array[] = [];
+  let at = 0;
+  while (at < bytes.length) {
+    if (at + 2 > bytes.length) {
+      throw new Error('recording payload ends inside a frame header');
+    }
+    const length = (bytes[at]! << 8) | bytes[at + 1]!;
+    const aligned = (2 + length + 3) & ~3;
+    if (length === 0 || at + aligned > bytes.length) {
+      throw new Error('recording payload carries an invalid Opus frame');
+    }
+    packets.push(bytes.slice(at + 2, at + 2 + length));
+    at += aligned;
+  }
+  if (packets.length === 0) {
+    throw new Error('recording payload has no Opus frames');
+  }
+  return packets;
+}
+
 /** Parses one `[lane, 1, id, total u32, offset u32, payload]` download frame. */
 export function parseRecordingChunk(bytes: Uint8Array): RecordingChunk | null {
   if (bytes.length < 11 || bytes[0] !== LANE_RECORDING || bytes[1] !== 1) {
@@ -43,12 +65,18 @@ export const CAMERA_WIDTH = 320;
 export const CAMERA_HEIGHT = 240;
 
 /** Packs RGBA pixels into the panel's RGB565, high byte first. */
-export function packRgb565(pixels: Uint8ClampedArray, width: number, height: number): Uint8Array {
+export function packRgb565(
+  pixels: Uint8ClampedArray,
+  width: number,
+  height: number,
+): Uint8Array {
   const packed = new Uint8Array(width * height * 2);
   for (let index = 0; index < width * height; index += 1) {
     const at = index * 4;
     const pixel =
-      ((pixels[at] >> 3) << 11) | ((pixels[at + 1] >> 2) << 5) | (pixels[at + 2] >> 3);
+      ((pixels[at] >> 3) << 11) |
+      ((pixels[at + 1] >> 2) << 5) |
+      (pixels[at + 2] >> 3);
     packed[index * 2] = pixel >> 8;
     packed[index * 2 + 1] = pixel & 0xff;
   }
@@ -118,7 +146,9 @@ export const DEFAULT_AUDIO_CONFIG: AudioConfig = {
 export function prefillPackets(frameMs: number): number {
   return Math.max(1, Math.round(2_000 / frameMs));
 }
-export const FILE_PREFILL_PACKETS = prefillPackets(DEFAULT_AUDIO_CONFIG.frameMs);
+export const FILE_PREFILL_PACKETS = prefillPackets(
+  DEFAULT_AUDIO_CONFIG.frameMs,
+);
 export const FILE_BATCH_PACKETS = 50;
 /** The whole binary frame stays under 7 KiB, inside the firmware's 8 KiB control RX. */
 export const FILE_BATCH_BYTES = 7 * 1_024;
@@ -155,6 +185,7 @@ interface AudioEncoderLike {
 interface AudioDecoderLike {
   configure(config: Record<string, unknown>): void;
   decode(chunk: EncodedAudioChunkLike): void;
+  flush?: () => Promise<void>;
   close(): void;
 }
 
@@ -180,20 +211,29 @@ interface WebCodecs {
       output: (chunk: EncodedAudioChunkLike) => void;
       error: (error: unknown) => void;
     }): AudioEncoderLike;
-    isConfigSupported?: (config: Record<string, unknown>) => Promise<{ supported: boolean }>;
+    isConfigSupported?: (
+      config: Record<string, unknown>,
+    ) => Promise<{ supported: boolean }>;
   };
   AudioDecoder?: {
     new (init: {
       output: (data: AudioDataLike) => void;
       error: (error: unknown) => void;
     }): AudioDecoderLike;
-    isConfigSupported?: (config: Record<string, unknown>) => Promise<{ supported: boolean }>;
+    isConfigSupported?: (
+      config: Record<string, unknown>,
+    ) => Promise<{ supported: boolean }>;
   };
   AudioData?: new (init: AudioDataInitLike) => AudioDataLike;
-  EncodedAudioChunk?: new (init: EncodedAudioChunkInitLike) => EncodedAudioChunkLike;
+  EncodedAudioChunk?: new (
+    init: EncodedAudioChunkInitLike,
+  ) => EncodedAudioChunkLike;
 }
 
-export function audioEncoderConfig(bitrate: number, frameMs: FrameMs): Record<string, unknown> {
+export function audioEncoderConfig(
+  bitrate: number,
+  frameMs: FrameMs,
+): Record<string, unknown> {
   return {
     codec: 'opus',
     sampleRate: AUDIO_RATE,
@@ -356,18 +396,26 @@ export interface MediaHandlers {
   onError?: (message: string) => void;
   /** One saved-recording download chunk arriving on the control lane. */
   onRecordingChunk?: (chunk: RecordingChunk) => void;
+  /** The local playback of a saved recording reached its end. */
+  onLocalRecordingEnded?: () => void;
 }
 
 /** What the page needs to draw the file's progress bar and its transport buttons. */
 /** Peak amplitude per bucket, normalised to the loudest bucket so quiet files still draw. */
-export function waveformEnvelope(samples: Float32Array, buckets = 64): number[] {
+export function waveformEnvelope(
+  samples: Float32Array,
+  buckets = 64,
+): number[] {
   if (samples.length === 0 || buckets <= 0) {
     return [];
   }
   const peaks: number[] = [];
   for (let bucket = 0; bucket < buckets; bucket += 1) {
     const from = Math.floor((bucket * samples.length) / buckets);
-    const to = Math.max(from + 1, Math.floor(((bucket + 1) * samples.length) / buckets));
+    const to = Math.max(
+      from + 1,
+      Math.floor(((bucket + 1) * samples.length) / buckets),
+    );
     let peak = 0;
     for (let index = from; index < Math.min(to, samples.length); index += 1) {
       const sample = samples[index];
@@ -378,11 +426,46 @@ export function waveformEnvelope(samples: Float32Array, buckets = 64): number[] 
     peaks.push(peak);
   }
   const top = Math.max(...peaks);
-  return top > 0 ? peaks.map((value) => Number((value / top).toFixed(3))) : peaks;
+  return top > 0
+    ? peaks.map((value) => Number((value / top).toFixed(3)))
+    : peaks;
+}
+
+/** Log-spaced magnitude bands (0..1) of what an analyser is currently hearing. */
+export function analyserSpectrum(analyser: AnalyserNode, bands = 24): number[] {
+  if (bands <= 0) {
+    return [];
+  }
+  const bins = new Uint8Array(analyser.frequencyBinCount);
+  analyser.getByteFrequencyData(bins);
+  const rate = analyser.context.sampleRate;
+  const minHz = 60;
+  const maxHz = Math.min(7_600, rate / 2);
+  const ratio = maxHz / minHz;
+  const values: number[] = [];
+  for (let band = 0; band < bands; band += 1) {
+    const fromHz = minHz * ratio ** (band / bands);
+    const toHz = minHz * ratio ** ((band + 1) / bands);
+    const from = Math.max(1, Math.floor((fromHz * bins.length * 2) / rate));
+    const to = Math.min(
+      bins.length - 1,
+      Math.max(from, Math.ceil((toHz * bins.length * 2) / rate)),
+    );
+    let peak = 0;
+    for (let bin = from; bin <= to; bin += 1) {
+      peak = Math.max(peak, bins[bin] ?? 0);
+    }
+    values.push(peak / 255);
+  }
+  return values;
 }
 
 /** RMS of the last `span` samples ending at `to`, mapped from −60..0 dBFS onto 0..1. */
-export function pcmLevel(samples: Float32Array, to: number, span = AUDIO_RATE / 20): number {
+export function pcmLevel(
+  samples: Float32Array,
+  to: number,
+  span = AUDIO_RATE / 20,
+): number {
   if (samples.length === 0 || span <= 0) {
     return 0;
   }
@@ -474,8 +557,10 @@ export function spectrumBands(
   const last = size - 1;
   for (let index = 0; index < size; index += 1) {
     const source = start + index;
-    const sample = source >= 0 && source < samples.length ? samples[source]! : 0;
-    const window = last > 0 ? 0.5 - 0.5 * Math.cos((2 * Math.PI * index) / last) : 1;
+    const sample =
+      source >= 0 && source < samples.length ? samples[source]! : 0;
+    const window =
+      last > 0 ? 0.5 - 0.5 * Math.cos((2 * Math.PI * index) / last) : 1;
     re[index] = sample * window;
   }
   fft(re, im);
@@ -490,7 +575,10 @@ export function spectrumBands(
     const fromHz = minHz * ratio ** (band / bands);
     const toHz = minHz * ratio ** ((band + 1) / bands);
     const from = Math.max(1, Math.floor((fromHz * size) / AUDIO_RATE));
-    const to = Math.min(half, Math.max(from, Math.ceil((toHz * size) / AUDIO_RATE)));
+    const to = Math.min(
+      half,
+      Math.max(from, Math.ceil((toHz * size) / AUDIO_RATE)),
+    );
     let peak = 0;
     for (let bin = from; bin <= to; bin += 1) {
       peak = Math.max(peak, magnitude(bin));
@@ -516,7 +604,8 @@ export function waveformFrame(
   const values: number[] = [];
   for (let point = 0; point < points; point += 1) {
     const source = Math.round(start + point * step);
-    const sample = source >= 0 && source < samples.length ? samples[source]! : 0;
+    const sample =
+      source >= 0 && source < samples.length ? samples[source]! : 0;
     values.push(Math.max(-1, Math.min(1, sample)));
   }
   return values;
@@ -603,12 +692,17 @@ export class MediaSession {
   private ring = new Ring(OUTPUT_RATE * 2);
   private output: ScriptProcessorNode | null = null;
   private playbackGain: GainNode | null = null;
+  private analyser: AnalyserNode | null = null;
   private playbackLevel = 1;
   private playbackLast = 0;
   private primed = false;
   private wantedPlayback = false;
   private decoder: AudioDecoderLike | null = null;
   private decoderAt = 0;
+  private localDecoder: AudioDecoderLike | null = null;
+  private localSource: AudioBufferSourceNode | null = null;
+  private localGain: GainNode | null = null;
+  private localToken = 0;
   private frameMs: FrameMs = DEFAULT_AUDIO_CONFIG.frameMs;
   private liveBitrate = DEFAULT_AUDIO_CONFIG.liveBitrate;
   private fileBitrate = DEFAULT_AUDIO_CONFIG.fileBitrate;
@@ -654,14 +748,19 @@ export class MediaSession {
     this.frameMs = config.frameMs;
     this.liveBitrate = config.liveBitrate;
     this.fileBitrate = config.fileBitrate;
-    this.fileBatch = Math.max(1, Math.min(FILE_BATCH_PACKETS, Math.round(config.fileBatch)));
+    this.fileBatch = Math.max(
+      1,
+      Math.min(FILE_BATCH_PACKETS, Math.round(config.fileBatch)),
+    );
     if ((frameChanged || liveChanged) && this.micEncoder) {
       try {
         // Chromium keeps the previous frameDuration until reset() before configure().
         if (frameChanged) {
           this.micEncoder.reset?.();
         }
-        this.micEncoder.configure(audioEncoderConfig(this.liveBitrate, this.frameMs));
+        this.micEncoder.configure(
+          audioEncoderConfig(this.liveBitrate, this.frameMs),
+        );
       } catch (error) {
         this.fail(error);
       }
@@ -712,12 +811,21 @@ export class MediaSession {
         const out = event.outputBuffer.getChannelData(0);
         this.pull(out);
       };
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.55;
       silent.connect(mute).connect(output);
-      output.connect(gain).connect(context.destination);
+      output.connect(gain).connect(analyser).connect(context.destination);
       silent.start();
       this.output = output;
       this.playbackGain = gain;
+      this.analyser = analyser;
     });
+  }
+
+  /** Live speaker spectrum while listening; empty once playback stops. */
+  readSpectrum(bands = 24): number[] {
+    return this.analyser ? analyserSpectrum(this.analyser, bands) : [];
   }
 
   /** The browser's own listening level; the device's speaker has a separate control. */
@@ -727,6 +835,9 @@ export class MediaSession {
     if (this.playbackGain) {
       this.playbackGain.gain.value = this.playbackLevel;
     }
+    if (this.localGain) {
+      this.localGain.gain.value = this.playbackLevel;
+    }
   }
 
   /** Stops playing the device microphone; the context and the lane's controller stay. */
@@ -735,6 +846,7 @@ export class MediaSession {
     this.output?.disconnect();
     this.output = null;
     this.playbackGain = null;
+    this.analyser = null;
     try {
       this.decoder?.close();
     } catch {
@@ -745,6 +857,135 @@ export class MediaSession {
     this.ring = new Ring(OUTPUT_RATE * 2);
     this.playbackLast = 0;
     this.primed = false;
+  }
+
+  /** Stops a saved recording playing in this browser; device playback is untouched. */
+  stopLocalRecording() {
+    this.localToken += 1;
+    if (this.localSource) {
+      this.localSource.onended = null;
+      try {
+        this.localSource.stop();
+      } catch {
+        // already ended or never started
+      }
+      this.localSource.disconnect();
+      this.localSource = null;
+    }
+    this.localGain?.disconnect();
+    this.localGain = null;
+    try {
+      this.localDecoder?.close();
+    } catch {
+      // already closed by a decoder error
+    }
+    this.localDecoder = null;
+  }
+
+  /** Decodes one downloaded flash payload and starts playback in this browser. */
+  async playLocalRecording(bytes: Uint8Array): Promise<void> {
+    this.stopLocalRecording();
+    const token = this.localToken;
+    const packets = parseRecordingPackets(bytes);
+    const codecs = webCodecs();
+    const outputs: Float32Array[] = [];
+    let sampleCount = 0;
+    let failure: unknown = null;
+    const decoder = new codecs.AudioDecoder({
+      output: (data) => {
+        try {
+          if (token !== this.localToken) {
+            return;
+          }
+          const samples = new Float32Array(data.numberOfFrames);
+          data.copyTo(samples, { planeIndex: 0, format: 'f32-planar' });
+          outputs.push(samples);
+          sampleCount += samples.length;
+        } catch (error) {
+          failure = error;
+        } finally {
+          data.close();
+        }
+      },
+      error: (error) => {
+        failure = error;
+      },
+    });
+    this.localDecoder = decoder;
+    try {
+      decoder.configure(AUDIO_DECODER_CONFIG);
+      let timestamp = 0;
+      for (const packet of packets) {
+        if (token !== this.localToken) {
+          return;
+        }
+        const chunk = new codecs.EncodedAudioChunk({
+          type: 'key',
+          timestamp,
+          duration: OPUS_FRAME_MS * 1_000,
+          data: packet,
+        });
+        timestamp += OPUS_FRAME_MS * 1_000;
+        decoder.decode(chunk);
+      }
+      if (decoder.flush) {
+        await decoder.flush();
+      }
+      if (token !== this.localToken) {
+        return;
+      }
+      if (failure) {
+        throw failure;
+      }
+      if (sampleCount === 0) {
+        throw new Error('the recording decoded to no audio');
+      }
+      const samples = new Float32Array(sampleCount);
+      let at = 0;
+      for (const part of outputs) {
+        samples.set(part, at);
+        at += part.length;
+      }
+      const context = await this.context_();
+      if (token !== this.localToken) {
+        return;
+      }
+      const buffer = context.createBuffer(1, samples.length, OUTPUT_RATE);
+      buffer.copyToChannel(samples, 0);
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      const gain = context.createGain();
+      gain.gain.value = this.playbackLevel;
+      source.connect(gain).connect(context.destination);
+      source.onended = () => {
+        if (this.localSource !== source) {
+          return;
+        }
+        this.localSource = null;
+        if (this.localGain === gain) {
+          this.localGain = null;
+        }
+        source.disconnect();
+        gain.disconnect();
+        this.handlers.onLocalRecordingEnded?.();
+      };
+      this.localSource = source;
+      this.localGain = gain;
+      source.start();
+    } catch (error) {
+      if (token === this.localToken) {
+        throw error;
+      }
+    } finally {
+      if (this.localDecoder === decoder) {
+        this.localDecoder = null;
+      }
+      try {
+        decoder.close();
+      } catch {
+        // already closed after a decoder error
+      }
+    }
   }
 
   /** Plays the decoder's 48 kHz PCM directly; a gap holds the last sample instead of clicking. */
@@ -830,7 +1071,11 @@ export class MediaSession {
     const stream = await navigator.mediaDevices.getUserMedia({
       // AGC pumped quiet rooms up and clipped loud speech into a crack; the wire keeps the
       // microphone's own level and a fixed headroom instead.
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: false },
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: false,
+      },
     });
     const context = await this.context_();
     const source = context.createMediaStreamSource(stream);
@@ -1200,7 +1445,10 @@ export class MediaSession {
   startCameraFrames(fps: number) {
     this.stopCameraFrames();
     const pace = Math.max(1, Math.min(UPLINK_FPS_MAX, fps));
-    this.cameraTimer = window.setInterval(() => this.pumpCamera(), Math.round(1_000 / pace));
+    this.cameraTimer = window.setInterval(
+      () => this.pumpCamera(),
+      Math.round(1_000 / pace),
+    );
   }
 
   stopCameraFrames() {
@@ -1243,6 +1491,7 @@ export class MediaSession {
     this.stopFile();
     this.stopCamera();
     this.stopPlayback();
+    this.stopLocalRecording();
     void this.context?.close();
     this.context = null;
   }

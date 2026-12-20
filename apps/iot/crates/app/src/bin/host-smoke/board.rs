@@ -32,8 +32,11 @@ use iot_core::drivers::motion::{
 };
 use iot_core::drivers::playback::{Recovery, SampleSource, Speaker, SpeakerFault};
 use iot_core::drivers::recording::{Recordings, SLOT_BYTES, Store};
-use iot_core::drivers::surface::{RgbLight, ScreenSurface, WiredSurface};
+use iot_core::drivers::surface::{
+    RgbLight, ScreenContext, ScreenPainter, ScreenSurface, ScreenTarget, WiredSurface,
+};
 use iot_core::light::Rgb;
+use iot_core::ui::panel::{PANEL_COLUMNS, PANEL_ROWS};
 
 pub(super) static PAINTED: Mutex<Vec<(u8, Rgb)>> = Mutex::new(Vec::new());
 
@@ -225,6 +228,7 @@ struct HostLight {
     // The panel's ownership rule, so a page change that would deadlock there is shown to survive here.
     owner: FrameOwner,
     page: Option<PageId>,
+    frame: Vec<u8>,
 }
 
 impl HostLight {
@@ -246,7 +250,7 @@ impl RgbLight for HostLight {
 impl ScreenSurface for HostLight {
     fn repaint(
         &mut self,
-        _painter: &mut dyn iot_core::drivers::surface::ScreenPainter,
+        painter: &mut dyn ScreenPainter,
         snapshot: &dyn core::any::Any,
         _force: bool,
     ) -> bool {
@@ -254,6 +258,21 @@ impl ScreenSurface for HostLight {
             return false;
         };
         self.consume(frame);
+        painter.paint(
+            ScreenTarget {
+                frame: &mut self.frame,
+                width: PANEL_COLUMNS,
+                height: PANEL_ROWS,
+                ground: None,
+            },
+            ScreenContext {
+                instance: self.instance,
+                fps: 0,
+                spl_offset_db: 0,
+                stack_probe: None,
+            },
+            snapshot,
+        );
         false
     }
 }
@@ -442,12 +461,14 @@ impl HostBoard {
                     camera: Some(Box::new(HostCamera { frames: 0 })),
                     owner: FrameOwner::NeedsPaint,
                     page: None,
+                    frame: vec![0; PANEL_COLUMNS * PANEL_ROWS * 2],
                 },
                 HostLight {
                     instance: 1,
                     camera: None,
                     owner: FrameOwner::NeedsPaint,
                     page: None,
+                    frame: vec![0; PANEL_COLUMNS * PANEL_ROWS * 2],
                 },
             ]),
             input: Some(vec![

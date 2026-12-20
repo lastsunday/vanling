@@ -24,7 +24,6 @@ export function DeviceOverview({
   info,
   state,
   session,
-  online,
   manifestVersion,
   summaryAbove = false,
 }: {
@@ -32,14 +31,13 @@ export function DeviceOverview({
   info: DeviceInfo;
   state: DeviceState;
   session: DeviceSession;
-  online: boolean;
   manifestVersion?: number;
   summaryAbove?: boolean;
 }) {
   return (
     <Stack gap="md" className="device-overview">
       {!summaryAbove ? (
-        <DeviceControls session={session} state={state} online={online} detailed />
+        <DeviceControls session={session} state={state} />
       ) : null}
       <Telemetry info={info} state={state} history={session.history} hideTelemetry={summaryAbove} />
       <section className="panel facts-panel">

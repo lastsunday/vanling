@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Group, Modal, Stack, Text, TextInput } from '@mantine/core';
+import { Alert, Button, Group, Modal, PasswordInput, Stack, Text, TextInput } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import { deviceStore, normalizeKey, validKey, type DeviceEntry } from '../devices';
 import { normalizeAddress } from '../endpoint';
@@ -87,13 +87,15 @@ export function AddDeviceModal({
           value={label}
           onChange={(event) => setLabel(event.currentTarget.value)}
         />
-        <TextInput
+        <PasswordInput
           label={t('device.key')}
           placeholder={t('key.placeholder')}
           value={key}
           maxLength={8}
           onChange={(event) => setKey(event.currentTarget.value.toUpperCase())}
           className="mono"
+          autoComplete="off"
+          visibilityToggleButtonProps={{ 'aria-label': t('device.toggleKey') }}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
               submit();

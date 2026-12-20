@@ -2,6 +2,7 @@
 
 use iot_core::drivers::credentials::CertNames;
 use iot_core::drivers::network::{ApList, Credentials, JoinRequest, Ssid};
+use iot_core::drivers::playback::Sound;
 use iot_core::provision::BASE_URL;
 use iot_core::provision::scan::scan_json_len;
 use iot_core::ui::ThemeId;
@@ -555,11 +556,17 @@ pub(crate) fn dispatch(
         }
         "recording" => recording(object),
         "playback" => match object.str("action") {
-            Some("next") => Ok(Verb {
-                intent: Some(BusinessIntent::Playback(PlaybackAction::Next)),
-                network: None,
-                download: None,
-            }),
+            Some("play") => {
+                let sound = object
+                    .str("sound")
+                    .and_then(Sound::from_name)
+                    .ok_or("no playable sound")?;
+                Ok(Verb {
+                    intent: Some(BusinessIntent::Playback(PlaybackAction::Play(sound))),
+                    network: None,
+                    download: None,
+                })
+            }
             Some("mute") => Ok(Verb {
                 intent: Some(BusinessIntent::Playback(PlaybackAction::SetMuted(
                     object.bool("muted").ok_or("no muted value")?,
@@ -619,6 +626,7 @@ fn recording(object: &Object) -> Result<Verb, &'static str> {
     let (intent, download) = match action {
         "start" => (RecordingIntent::Start, None),
         "stop" => (RecordingIntent::Stop, None),
+        "refresh" => (RecordingIntent::Refresh, None),
         "stopPlay" => (RecordingIntent::StopPlay, None),
         "play" | "delete" | "download" => {
             let id = object.int("id").ok_or("no recording id")?;

@@ -117,12 +117,12 @@ describe('the device WebSocket connection', () => {
     socket.sent.length = 0;
     expect(connection.subscribeFields(null)).toBe(true);
     expect(connection.sendMedia({ audio: true })).toBe(true);
-    expect(connection.sendAction({ op: 'playback', action: 'next' })).toBe(true);
+    expect(connection.sendAction({ op: 'playback', action: 'play', sound: 'tap' })).toBe(true);
     expect(connection.flushSpeaker()).toBe(true);
     expect(connection.sendBinary(new Uint8Array([1, 2, 3]))).toBe(true);
     expect(socket.sent[0]).toBe(JSON.stringify({ t: 'sub' }));
     expect(sent(socket)[1]).toMatchObject({ t: 'media', audio: true });
-    expect(sent(socket).at(-2)).toMatchObject({ t: 'op', op: 'playback', action: 'next' });
+    expect(sent(socket).at(-2)).toMatchObject({ t: 'op', op: 'playback', action: 'play', sound: 'tap' });
     expect(socket.sent.at(-1)).toBe('binary:3');
     connection.close();
   });

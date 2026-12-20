@@ -27,7 +27,6 @@ import {
 import {
   ArrowDownIcon,
   ArrowUpIcon,
-  BellIcon,
   CameraIcon,
   ChevronDownIcon,
   ChevronUpIcon,
@@ -42,11 +41,9 @@ import {
   MotionIcon,
   MusicIcon,
   PinIcon,
-  RecordIcon,
   ShieldIcon,
   SignalIcon,
   SunIcon,
-  VideoIcon,
 } from './Icons';
 import { DeviceCapabilities } from './DeviceCapabilities';
 import { Sparkline } from './Sparkline';
@@ -69,11 +66,8 @@ const TITLE_KEYS: Record<SectionId, string> = {
   'display-screen': 'displayScreen',
   'display-lamps': 'displayLamps',
   'media-playback': 'mediaPlayback',
-  'media-prompt': 'mediaPrompt',
-  'media-capture': 'mediaCapture',
-  'media-recordings': 'mediaRecordings',
-  'media-device-camera': 'mediaDeviceCamera',
-  'media-browser-camera': 'mediaBrowserCamera',
+  'media-mic': 'mediaMic',
+  'media-video': 'mediaVideo',
   attitude: 'attitude',
   'system-network': 'systemNetwork',
   'system-device': 'systemDevice',
@@ -91,16 +85,10 @@ function SectionGlyph({ id, size = 15 }: { id: SectionId; size?: number }) {
       return <LampIcon size={size} />;
     case 'media-playback':
       return <MusicIcon size={size} />;
-    case 'media-prompt':
-      return <BellIcon size={size} />;
-    case 'media-capture':
+    case 'media-mic':
       return <MicIcon size={size} />;
-    case 'media-recordings':
-      return <RecordIcon size={size} />;
-    case 'media-device-camera':
+    case 'media-video':
       return <CameraIcon size={size} />;
-    case 'media-browser-camera':
-      return <VideoIcon size={size} />;
     case 'attitude':
       return <MotionIcon size={size} />;
     case 'system-network':
@@ -117,15 +105,11 @@ function SectionGlyph({ id, size = 15 }: { id: SectionId; size?: number }) {
 function sectionRunning(id: SectionId, state: DeviceState, media: MediaSnapshot): boolean {
   switch (id) {
     case 'media-playback':
-      return media.filePlaying || state.playback === 1;
-    case 'media-capture':
-      return media.listening || media.talking || state.audio === 1;
-    case 'media-recordings':
-      return media.deviceRecording;
-    case 'media-device-camera':
-      return media.deviceVideo;
-    case 'media-browser-camera':
-      return media.remote || media.cameraRecording;
+      return media.filePlaying || media.talking || state.playback === 1;
+    case 'media-mic':
+      return media.listening || media.deviceRecording || state.audio === 1;
+    case 'media-video':
+      return media.deviceVideo || media.remote || media.cameraRecording;
     default:
       return false;
   }

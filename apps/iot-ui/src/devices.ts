@@ -134,8 +134,12 @@ class DeviceStore {
       const updated: DeviceEntry = {
         ...existing,
         key: upper,
-        ...(cleanLabel ? { label: cleanLabel } : {}),
       };
+      if (cleanLabel) {
+        updated.label = cleanLabel;
+      } else {
+        delete updated.label;
+      }
       this.commit(this.entries.map((entry) => (entry.address === normalized ? updated : entry)));
       return updated;
     }

@@ -124,8 +124,8 @@ describe('a device session', () => {
       fields: 'health,dropped,link',
     });
 
-    expect(follower.sendAction({ op: 'playback', action: 'next' })).toBe(true);
-    expect(sent(socket).at(-1)).toMatchObject({ t: 'op', op: 'playback', action: 'next' });
+    expect(follower.sendAction({ op: 'playback', action: 'play', sound: 'tap' })).toBe(true);
+    expect(sent(socket).at(-1)).toMatchObject({ t: 'op', op: 'playback', action: 'play', sound: 'tap' });
 
     const followerState = follower.getSnapshot();
     follower.close();

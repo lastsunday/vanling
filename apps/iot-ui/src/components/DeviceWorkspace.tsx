@@ -245,7 +245,6 @@ export function DeviceWorkspace({
   };
   const info = snapshot.device ?? fallbackInfo(entry);
   const state = snapshot.state;
-  const online = snapshot.status === 'open';
 
   return (
     <div className="device-workspace">
@@ -310,7 +309,6 @@ export function DeviceWorkspace({
               info={info}
               state={state}
               session={session}
-              online={online}
               manifestVersion={snapshot.manifest?.version ?? resolved.version}
               summaryAbove={summaryAbove}
             />
@@ -353,7 +351,6 @@ export function DeviceWorkspace({
               info={info}
               state={state}
               session={session}
-              online={online}
               manifestVersion={snapshot.manifest?.version ?? resolved.version}
               summaryAbove={summaryAbove}
             />

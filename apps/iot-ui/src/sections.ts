@@ -7,11 +7,8 @@ export type SectionId =
   | 'display-screen'
   | 'display-lamps'
   | 'media-playback'
-  | 'media-prompt'
-  | 'media-capture'
-  | 'media-recordings'
-  | 'media-device-camera'
-  | 'media-browser-camera'
+  | 'media-mic'
+  | 'media-video'
   | 'attitude'
   | 'system-network'
   | 'system-device'
@@ -25,11 +22,8 @@ const SECTION_GROUP: Record<SectionId, SectionGroup> = {
   'display-screen': 'display',
   'display-lamps': 'display',
   'media-playback': 'media',
-  'media-prompt': 'media',
-  'media-capture': 'media',
-  'media-recordings': 'media',
-  'media-device-camera': 'media',
-  'media-browser-camera': 'media',
+  'media-mic': 'media',
+  'media-video': 'media',
   attitude: 'attitude',
   'system-network': 'system',
   'system-device': 'system',
@@ -43,6 +37,11 @@ const SECTION_ALIASES: Record<string, SectionId | null> = {
   'media-local': 'media-playback',
   'media-file': 'media-playback',
   'media-speaker': 'media-playback',
+  'media-prompt': 'media-playback',
+  'media-capture': 'media-mic',
+  'media-recordings': 'media-mic',
+  'media-device-camera': 'media-video',
+  'media-browser-camera': 'media-video',
   'media-advanced': null,
   'attitude-input': 'attitude',
   'attitude-motion': 'attitude',
@@ -90,20 +89,14 @@ export function availableSections(resolved: ResolvedManifest, state: DeviceState
   if (views.has('rgb') && hasLamp) {
     sections.push('display-lamps');
   }
-  if (canAudio || playback) {
+  if (playback) {
     sections.push('media-playback');
   }
-  if (playback) {
-    sections.push('media-prompt');
-  }
-  if (canAudio) {
-    sections.push('media-capture');
-  }
-  if (canRecord) {
-    sections.push('media-recordings');
+  if (canAudio || canRecord) {
+    sections.push('media-mic');
   }
   if (canCamera) {
-    sections.push('media-device-camera', 'media-browser-camera');
+    sections.push('media-video');
   }
   if (views.has('attitude')) {
     sections.push('attitude');

@@ -143,6 +143,9 @@ export type Input = z.infer<typeof inputSchema>;
 export type Motion = z.infer<typeof motionSchema>;
 export type Recording = z.infer<typeof recordingSchema>;
 
+export const PROMPT_TONES = ['tap', 'notice', 'warn', 'error', 'rise'] as const;
+export type PromptTone = (typeof PROMPT_TONES)[number];
+
 export type Action =
   | { op: 'light'; instance: number; action: LightAction }
   | { op: 'lighting'; control: number; pct: number }
@@ -165,9 +168,10 @@ export type Action =
     }
   | { op: 'audio'; action: 'start' | 'stop' }
   | { op: 'recording'; action: 'start' | 'stop' }
+  | { op: 'recording'; action: 'refresh' }
   | { op: 'recording'; action: 'stopPlay' }
   | { op: 'recording'; action: 'delete' | 'download' | 'play'; id: number }
-  | { op: 'playback'; action: 'next' }
+  | { op: 'playback'; action: 'play'; sound: PromptTone }
   | { op: 'playback'; action: 'mute'; muted: boolean }
   | { op: 'page'; path: string }
   | { op: 'settings'; lang?: 'en' | 'zh'; theme?: 'dark' | 'light' }

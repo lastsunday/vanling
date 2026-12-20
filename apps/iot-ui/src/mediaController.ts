@@ -31,7 +31,9 @@ export type MediaTask =
   | 'remote'
   | 'file'
   | 'playback'
-  | 'deviceRecording';
+  | 'deviceRecording'
+  | 'deviceRecordingPlayback'
+  | 'localRecordingPlayback';
 
 /** Active tasks for one device; the task bar and matrix both read this projection. */
 export function activeMediaTasks(
@@ -45,7 +47,7 @@ export function activeMediaTasks(
   if (snapshot.talking) {
     tasks.push('talk');
   }
-  if (state?.audio === 1) {
+  if (state?.audio === 1 && !snapshot.listening) {
     tasks.push('recording');
   }
   if (snapshot.deviceVideo) {
@@ -62,6 +64,12 @@ export function activeMediaTasks(
   }
   if (snapshot.deviceRecording) {
     tasks.push('deviceRecording');
+  }
+  if (snapshot.recordingPlayback !== null) {
+    tasks.push('deviceRecordingPlayback');
+  }
+  if (snapshot.localRecordingPlayback !== null) {
+    tasks.push('localRecordingPlayback');
   }
   return tasks;
 }
@@ -101,6 +109,7 @@ export interface MediaSnapshot {
   recordings: readonly Recording[];
   deviceRecording: boolean;
   recordingPlayback: number | null;
+  localRecordingPlayback: number | null;
   recordingDownload: RecordingDownload | null;
   downloadedRecording: DownloadedRecording | null;
   error: string | null;
@@ -129,6 +138,7 @@ const INITIAL: MediaSnapshot = {
   recordings: [],
   deviceRecording: false,
   recordingPlayback: null,
+  localRecordingPlayback: null,
   recordingDownload: null,
   downloadedRecording: null,
   error: null,
@@ -209,15 +219,21 @@ export class MediaController {
   private canvas: HTMLCanvasElement | null = null;
   private preview: HTMLVideoElement | null = null;
   private fileToken = 0;
+  private talkToken = 0;
+  private talkPending = false;
   private recorder: MediaRecorder | null = null;
   private recorderChunks: Blob[] = [];
   private disposed = false;
   private pendingDownload: {
     id: number;
+    purpose: 'download' | 'local';
+    playOnComplete: boolean;
     total: number;
     received: number;
     chunks: Map<number, Uint8Array>;
   } | null = null;
+  private recordingBytes = new Map<number, Uint8Array>();
+  private localToken = 0;
 
   constructor(session: DeviceSession) {
     this.session = session;
@@ -239,11 +255,17 @@ export class MediaController {
       onFileProgress: (status) => this.onFileProgress(status),
       onFileEnvelope: (values) => this.patch({ fileEnvelope: values }),
       onFileEnded: () => {
-        this.patch({ filePlaying: false, filePosition: 0, fileElapsed: 0, fileLevel: 0 });
+        this.patch({
+          filePlaying: false,
+          filePosition: 0,
+          fileElapsed: 0,
+          fileLevel: 0,
+        });
       },
       flushSpeaker: () => this.session.flushSpeaker(),
       onError: (message) => this.patch({ error: message }),
       onRecordingChunk: (chunk) => this.onRecordingChunk(chunk),
+      onLocalRecordingEnded: () => this.onLocalRecordingEnded(),
     });
     this.media.setAudioConfig(this.state.audioConfig);
     this.media.setPlaybackVolume(this.state.playVolume);
@@ -296,6 +318,7 @@ export class MediaController {
     const recordings = snapshot.state?.recordings ?? [];
     if (connected === this.connected) {
       if (!sameRecordings(recordings, this.state.recordings)) {
+        this.pruneRecordings(recordings);
         this.patch({ recordings });
       }
       return;
@@ -305,7 +328,32 @@ export class MediaController {
     if (!connected && was) {
       this.stopAll(true);
     }
+    if (connected) {
+      this.pruneRecordings(recordings);
+    }
     this.patch({ connected, recordings });
+  }
+
+  /** Drops cached audio and playback state for recordings the device no longer lists. */
+  private pruneRecordings(recordings: readonly Recording[]): void {
+    const live = new Set(recordings.map((item) => item.id));
+    for (const id of this.recordingBytes.keys()) {
+      if (!live.has(id)) {
+        this.recordingBytes.delete(id);
+      }
+    }
+    if (
+      this.state.localRecordingPlayback !== null &&
+      !live.has(this.state.localRecordingPlayback)
+    ) {
+      this.stopRecordingLocalPlayback();
+    }
+    if (
+      this.state.recordingPlayback !== null &&
+      !live.has(this.state.recordingPlayback)
+    ) {
+      this.patch({ recordingPlayback: null });
+    }
   }
 
   private onPageHide = (): void => {
@@ -418,7 +466,9 @@ export class MediaController {
   }
 
   private fail(problem: unknown): void {
-    this.patch({ error: problem instanceof Error ? problem.message : String(problem) });
+    this.patch({
+      error: problem instanceof Error ? problem.message : String(problem),
+    });
   }
 
   /** Starts local listening and the coupled device capture; closing sends `audio:false`. */
@@ -432,6 +482,12 @@ export class MediaController {
       this.audioSent = false;
       this.patch({ listening: false });
       this.session.sendMedia({ audio: false });
+      return;
+    }
+    if (
+      this.state.recordingPlayback !== null &&
+      !this.stopRecordingPlayback()
+    ) {
       return;
     }
     try {
@@ -449,7 +505,10 @@ export class MediaController {
   setCapture(next: boolean): void {
     this.setError(null);
     this.captureSent = next;
-    void this.session.sendAction({ op: 'audio', action: next ? 'start' : 'stop' });
+    void this.session.sendAction({
+      op: 'audio',
+      action: next ? 'start' : 'stop',
+    });
   }
 
   /** Explicit capture stop releases the microphone lane and clears device recording. */
@@ -466,21 +525,45 @@ export class MediaController {
 
   async setTalking(next: boolean): Promise<void> {
     if (next === this.state.talking) {
+      if (next || !this.talkPending) {
+        return;
+      }
+    }
+    if (next && this.talkPending) {
       return;
     }
     this.setError(null);
     if (!next) {
+      this.talkToken += 1;
+      this.talkPending = false;
       this.media.stopMicrophone();
       this.patch({ talking: false });
       return;
     }
+    const token = ++this.talkToken;
+    this.talkPending = true;
     try {
       await this.media.startMicrophone();
-      if (!this.disposed) {
-        this.patch({ talking: true });
+      if (this.disposed) {
+        this.talkPending = false;
+        this.media.stopMicrophone();
+        return;
       }
+      if (token !== this.talkToken) {
+        if (!this.state.talking) {
+          this.media.stopMicrophone();
+        }
+        return;
+      }
+      this.talkPending = false;
+      this.patch({ talking: true });
     } catch (problem) {
-      this.fail(problem);
+      if (token === this.talkToken) {
+        this.talkPending = false;
+        if (!this.disposed) {
+          this.fail(problem);
+        }
+      }
     }
   }
 
@@ -564,6 +647,11 @@ export class MediaController {
     this.media.setPlaybackVolume(percent);
   }
 
+  /** Live speaker spectrum while listening; empty when no audio is playing. */
+  readSpectrum(bands = 24): number[] {
+    return this.media.readSpectrum(bands);
+  }
+
   chooseFile(file: File | null): void {
     if (!file) {
       return;
@@ -621,7 +709,28 @@ export class MediaController {
 
   stopFile(): void {
     this.media.stopFile();
-    this.patch({ filePlaying: false, filePosition: 0, fileElapsed: 0, fileLevel: 0 });
+    this.patch({
+      filePlaying: false,
+      filePosition: 0,
+      fileElapsed: 0,
+      fileLevel: 0,
+    });
+  }
+
+  /** Stops file playback and drops the chosen file when its source card is removed. */
+  clearFile(): void {
+    this.fileToken += 1;
+    this.media.stopFile();
+    this.patch({
+      file: null,
+      fileName: null,
+      fileEnvelope: [],
+      filePlaying: false,
+      filePosition: 0,
+      fileElapsed: 0,
+      fileTotal: 0,
+      fileLevel: 0,
+    });
   }
 
   seekFile(ratio: number): void {
@@ -638,6 +747,9 @@ export class MediaController {
 
   startRecording(): boolean {
     this.setError(null);
+    if (this.state.recordingPlayback !== null) {
+      this.stopRecordingPlayback();
+    }
     const ok = this.session.sendAction({ op: 'recording', action: 'start' });
     if (ok) {
       this.patch({ deviceRecording: true });
@@ -653,16 +765,51 @@ export class MediaController {
   }
 
   toggleRecording(): boolean {
-    return this.state.deviceRecording ? this.stopRecording() : this.startRecording();
+    return this.state.deviceRecording
+      ? this.stopRecording()
+      : this.startRecording();
   }
 
   deleteRecording(id: number): boolean {
     this.setError(null);
-    return this.session.sendAction({ op: 'recording', action: 'delete', id });
+    const ok = this.session.sendAction({
+      op: 'recording',
+      action: 'delete',
+      id,
+    });
+    if (!ok) {
+      return false;
+    }
+    this.recordingBytes.delete(id);
+    if (this.state.localRecordingPlayback === id) {
+      this.stopRecordingLocalPlayback();
+    }
+    if (this.pendingDownload?.id === id) {
+      this.pendingDownload = null;
+      this.patch({ recordingDownload: null });
+    }
+    if (this.state.recordingPlayback === id) {
+      this.patch({ recordingPlayback: null });
+    }
+    return true;
   }
 
+  /** Asks the device to rescan its recording store and publish the latest list. */
+  refreshRecordings(): boolean {
+    this.setError(null);
+    return this.session.sendAction({ op: 'recording', action: 'refresh' });
+  }
+
+  /** Plays a saved recording through the device speaker; an active recording blocks it. */
   playRecording(id: number): boolean {
     this.setError(null);
+    if (this.state.deviceRecording) {
+      return false;
+    }
+    if (this.state.listening) {
+      this.setListening(false);
+    }
+    this.stopRecordingLocalPlayback();
     const ok = this.session.sendAction({ op: 'recording', action: 'play', id });
     if (ok) {
       this.patch({ recordingPlayback: id });
@@ -677,11 +824,128 @@ export class MediaController {
     return ok;
   }
 
+  /** Plays a saved recording in this browser, fetching it first when not cached yet. */
+  playRecordingLocal(id: number): boolean {
+    this.setError(null);
+    if (this.state.localRecordingPlayback === id) {
+      return true;
+    }
+    if (
+      this.state.recordingPlayback !== null &&
+      !this.stopRecordingPlayback()
+    ) {
+      return false;
+    }
+    this.localToken += 1;
+    const token = this.localToken;
+    this.media.stopLocalRecording();
+    this.patch({ localRecordingPlayback: id });
+    const cached = this.recordingBytes.get(id);
+    if (cached) {
+      this.startLocalRecording(id, cached, token);
+      return true;
+    }
+    if (this.pendingDownload?.id === id) {
+      // Reuse the stream already in flight; completion starts playback if still requested.
+      this.pendingDownload.playOnComplete = true;
+      if (this.pendingDownload.purpose === 'local') {
+        this.patch({
+          recordingDownload: {
+            id,
+            received: this.pendingDownload.received,
+            total: this.pendingDownload.total,
+          },
+        });
+      }
+      return true;
+    }
+    const ok = this.session.sendAction({
+      op: 'recording',
+      action: 'download',
+      id,
+    });
+    if (!ok) {
+      this.localToken += 1;
+      this.patch({ localRecordingPlayback: null });
+      return false;
+    }
+    this.pendingDownload = {
+      id,
+      purpose: 'local',
+      playOnComplete: true,
+      total: 0,
+      received: 0,
+      chunks: new Map(),
+    };
+    this.patch({ recordingDownload: { id, received: 0, total: 0 } });
+    return true;
+  }
+
+  stopRecordingLocalPlayback(): void {
+    this.setError(null);
+    this.localToken += 1;
+    this.media.stopLocalRecording();
+    if (this.pendingDownload?.purpose === 'local') {
+      this.patch({ recordingDownload: null });
+    }
+    if (this.state.localRecordingPlayback !== null) {
+      this.patch({ localRecordingPlayback: null });
+    }
+  }
+
+  private startLocalRecording(
+    id: number,
+    bytes: Uint8Array,
+    token: number,
+  ): void {
+    if (
+      this.disposed ||
+      token !== this.localToken ||
+      this.state.localRecordingPlayback !== id
+    ) {
+      return;
+    }
+    void this.media.playLocalRecording(bytes).catch((problem) => {
+      if (
+        this.disposed ||
+        token !== this.localToken ||
+        this.state.localRecordingPlayback !== id
+      ) {
+        return;
+      }
+      this.localToken += 1;
+      this.media.stopLocalRecording();
+      this.patch({ localRecordingPlayback: null });
+      this.fail(problem);
+    });
+  }
+
+  private onLocalRecordingEnded(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.localToken += 1;
+    if (this.state.localRecordingPlayback !== null) {
+      this.patch({ localRecordingPlayback: null });
+    }
+  }
+
   downloadRecording(id: number): boolean {
     this.setError(null);
-    const ok = this.session.sendAction({ op: 'recording', action: 'download', id });
+    const ok = this.session.sendAction({
+      op: 'recording',
+      action: 'download',
+      id,
+    });
     if (ok) {
-      this.pendingDownload = { id, total: 0, received: 0, chunks: new Map() };
+      this.pendingDownload = {
+        id,
+        purpose: 'download',
+        playOnComplete: false,
+        total: 0,
+        received: 0,
+        chunks: new Map(),
+      };
       this.patch({
         recordingDownload: { id, received: 0, total: 0 },
         downloadedRecording: null,
@@ -701,6 +965,9 @@ export class MediaController {
     if (!pending || chunk.id !== pending.id) {
       return;
     }
+    const showProgress =
+      pending.purpose === 'download' ||
+      this.state.localRecordingPlayback === pending.id;
     if (chunk.data.length > 0) {
       pending.chunks.set(chunk.offset, chunk.data);
       pending.received += chunk.data.length;
@@ -719,19 +986,35 @@ export class MediaController {
         at += part.length;
       }
       this.pendingDownload = null;
+      this.recordingBytes.set(pending.id, bytes);
       this.patch({
         recordingDownload: null,
-        downloadedRecording: { id: pending.id, bytes, total: size },
+        ...(pending.purpose === 'download'
+          ? { downloadedRecording: { id: pending.id, bytes, total: size } }
+          : {}),
       });
+      if (
+        pending.playOnComplete &&
+        this.state.localRecordingPlayback === pending.id
+      ) {
+        this.startLocalRecording(pending.id, bytes, this.localToken);
+      }
       return;
     }
-    this.patch({
-      recordingDownload: { id: pending.id, received: pending.received, total },
-    });
+    if (showProgress) {
+      this.patch({
+        recordingDownload: {
+          id: pending.id,
+          received: pending.received,
+          total,
+        },
+      });
+    }
   }
 
   private onFileProgress(status: FileStatus): void {
-    const percent = status.total === 0 ? 0 : Math.round((status.sent / status.total) * 100);
+    const percent =
+      status.total === 0 ? 0 : Math.round((status.sent / status.total) * 100);
     this.patch({
       filePlaying: status.playing,
       filePosition: percent,
@@ -746,10 +1029,14 @@ export class MediaController {
     if (this.recorder && this.recorder.state !== 'inactive') {
       this.stopCameraRecording();
     }
+    this.talkToken += 1;
+    this.talkPending = false;
     this.media.stopMicrophone();
     this.media.stopCamera();
     this.media.stopFile();
     this.media.stopPlayback();
+    this.media.stopLocalRecording();
+    this.localToken += 1;
     this.attachPreview(null);
     const hadAudio =
       this.audioSent ||
@@ -788,6 +1075,7 @@ export class MediaController {
       fileLevel: 0,
       deviceRecording: false,
       recordingPlayback: null,
+      localRecordingPlayback: null,
       recordingDownload: null,
       downloadedRecording: null,
     });
@@ -825,10 +1113,20 @@ export class MediaController {
         break;
       case 'playback':
         // Firmware playback has no stop verb; muting silences it immediately.
-        void this.session.sendAction({ op: 'playback', action: 'mute', muted: true });
+        void this.session.sendAction({
+          op: 'playback',
+          action: 'mute',
+          muted: true,
+        });
         break;
       case 'deviceRecording':
         this.stopRecording();
+        break;
+      case 'deviceRecordingPlayback':
+        this.stopRecordingPlayback();
+        break;
+      case 'localRecordingPlayback':
+        this.stopRecordingLocalPlayback();
         break;
     }
   }
@@ -845,6 +1143,7 @@ export class MediaController {
     }
     this.recorder = null;
     this.fileToken += 1;
+    this.recordingBytes.clear();
     if (this.state.cameraClip) {
       URL.revokeObjectURL(this.state.cameraClip.url);
     }
@@ -858,7 +1157,10 @@ export class MediaController {
   }
 }
 
-function sameRecordings(left: readonly Recording[], right: readonly Recording[]): boolean {
+function sameRecordings(
+  left: readonly Recording[],
+  right: readonly Recording[],
+): boolean {
   return (
     left.length === right.length &&
     left.every(
@@ -870,20 +1172,24 @@ function sameRecordings(left: readonly Recording[], right: readonly Recording[])
   );
 }
 
-
 /** Resets all active tasks, keeping the resident controller available for another page. */
 export function stopMediaTasks(controller: MediaController): void {
   controller.stopAllTasks();
 }
 
 /** Saves a completed device-recording download and clears it from the resident snapshot. */
-export function consumeDownloadedRecording(controller: MediaController, scope: string): void {
+export function consumeDownloadedRecording(
+  controller: MediaController,
+  scope: string,
+): void {
   const done = controller.getSnapshot().downloadedRecording;
   if (!done) {
     return;
   }
   try {
-    const blob = new Blob([done.bytes.slice().buffer], { type: 'application/octet-stream' });
+    const blob = new Blob([done.bytes.slice().buffer], {
+      type: 'application/octet-stream',
+    });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
@@ -912,5 +1218,9 @@ export function useMediaSnapshot(controller: MediaController): MediaSnapshot {
 }
 
 export function useMediaControllers(): readonly MediaController[] {
-  return useSyncExternalStore(subscribeControllers, getControllers, getControllers);
+  return useSyncExternalStore(
+    subscribeControllers,
+    getControllers,
+    getControllers,
+  );
 }

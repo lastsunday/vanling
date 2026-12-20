@@ -15,6 +15,7 @@ use crate::shared::ui::foundation::tag::Tag;
 use iot_core::drivers::http::Url;
 use iot_core::drivers::input::{ClickPattern, GestureEvent, InputEvent, SwipeDirection};
 use iot_core::drivers::network::{AccessPoint, LinkStatus, Ssid};
+use iot_core::drivers::playback::Sound;
 use iot_core::light::Effect;
 use iot_core::ui::{Rect, ThemeId};
 use iot_core::web::key::DeviceKey;
@@ -156,6 +157,7 @@ pub enum AudioIntent {
 pub enum RecordingIntent {
     Start,
     Stop,
+    Refresh,
     Play(u8),
     StopPlay,
     Delete(u8),
@@ -428,11 +430,11 @@ impl LightAction {
     }
 }
 
-/// The page asks with `Next`/`SetMuted`; the worker answers with the rest. A tap while the part
-/// is down is the recovery attempt.
+/// The page and web API ask with `Play`/`SetMuted`; the worker answers with the rest. A request
+/// while the part is down is the recovery attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackAction {
-    Next,
+    Play(Sound),
     SetMuted(bool),
     Finished,
     Started,

@@ -66,16 +66,6 @@ export function BacklightSection({ state, send, online = true }: DisplaySectionP
       <Text size="xs" c="dimmed" mt="sm">
         {t('display.hint')}
       </Text>
-      <Group justify="space-between" mt="md">
-        <Stack gap={0}>
-          <Text size="xs" c="dimmed" tt="uppercase">
-            {t('display.page')}
-          </Text>
-          <Text size="sm" className="mono">
-            {state.page.name || t('common.none')}
-          </Text>
-        </Stack>
-      </Group>
     </Card>
   );
 }

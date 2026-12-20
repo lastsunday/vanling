@@ -1,34 +1,70 @@
-//! The Speaker page: what a tap plays, the mute latch, and the readout the output reports.
+//! The Speaker page: the five playable tones, the mute latch, and the report the output gives.
 
+use crate::services::gesture;
 use crate::shared::i18n::Msg;
 use crate::shared::i18n::words::sound_label;
 use crate::shared::intent::{BusinessIntent, InputIntent, PlaybackAction};
 use crate::shared::model::{DeviceState, PlaybackPhase};
 use crate::shared::page::{self, Body, Title};
 use crate::shared::snapshot::{FrameSnapshot, PageContext};
+use crate::shared::ui::interaction::target::Target;
+use crate::shared::ui::widgets::Chip;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
+use iot_core::drivers::playback::Sound;
 use iot_core::ui::text::format_u16;
-use iot_core::ui::{Children, Either, Layout, Row, Style, Text};
+use iot_core::ui::{Children, Column, Either, Row, Style, Text};
 
 use super::super::{LocalPage, PageDescriptor, Repaint};
 use super::SpeakerService;
 
+const COLUMNS: usize = 3;
+const GAP: i16 = 6;
+const BUTTON_W: i16 = (page::CONTENT_W - GAP * (COLUMNS as i16 - 1)) / COLUMNS as i16;
+const BUTTON_H: i16 = page::TOUCH;
+
+const _: () = assert!(BUTTON_W == 98);
+
+/// The tag a playable tone answers on; zero means no playable sound (the bench sweep).
+pub(super) fn sound_tag(sound: Sound) -> u16 {
+    Sound::CYCLE
+        .iter()
+        .position(|&candidate| candidate == sound)
+        .map_or(0, |index| index as u16 + 1)
+}
+
+fn sound_from_tag(tag: u16) -> Option<Sound> {
+    let index = usize::from(tag.checked_sub(1)?);
+    Sound::CYCLE.get(index).copied()
+}
+
+fn tone(sound: Sound, current: Sound) -> Chip<'static> {
+    Chip::new(sound_label(sound))
+        .width(BUTTON_W)
+        .height(BUTTON_H)
+        .tag(sound_tag(sound))
+        .selected(sound == current)
+}
+
 impl LocalPage for SpeakerService {
-    fn on_input(
+    fn on_action(&mut self, tag: u16, _value: u16, _state: &DeviceState) -> Option<BusinessIntent> {
+        sound_from_tag(tag).map(|sound| BusinessIntent::Playback(PlaybackAction::Play(sound)))
+    }
+
+    fn on_target(
         &mut self,
         op: &InputIntent,
         state: &DeviceState,
-        _layout: &Layout,
+        target: &Target,
     ) -> Option<BusinessIntent> {
-        match op.event {
-            InputEvent::Gesture(GestureEvent::Tap { .. }) => {
-                Some(BusinessIntent::Playback(PlaybackAction::Next))
-            }
-            InputEvent::Gesture(GestureEvent::LongPress { .. }) => Some(BusinessIntent::Playback(
-                PlaybackAction::SetMuted(!state.playback.muted),
-            )),
-            _ => None,
+        if matches!(
+            op.event,
+            InputEvent::Gesture(GestureEvent::LongPress { .. })
+        ) {
+            return Some(BusinessIntent::Playback(PlaybackAction::SetMuted(
+                !state.playback.muted,
+            )));
         }
+        self.handle_event(gesture::claim(op, target)?, state)
     }
 
     fn root(ctx: &PageContext<'_>) -> impl Children {
@@ -77,7 +113,26 @@ impl LocalPage for SpeakerService {
                     Text::new(format_u16(playback.dropped), page::RUN),
                 ),
             ),
-            Text::new(b"", Style::new()),
+            Column::new(
+                Style::new().gap(GAP),
+                (
+                    Row::new(
+                        Style::new().gap(GAP),
+                        (
+                            tone(Sound::CYCLE[0], playback.sound),
+                            tone(Sound::CYCLE[1], playback.sound),
+                            tone(Sound::CYCLE[2], playback.sound),
+                        ),
+                    ),
+                    Row::new(
+                        Style::new().gap(GAP),
+                        (
+                            tone(Sound::CYCLE[3], playback.sound),
+                            tone(Sound::CYCLE[4], playback.sound),
+                        ),
+                    ),
+                ),
+            ),
             Either::new(
                 fault.is_some(),
                 (

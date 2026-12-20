@@ -13,7 +13,11 @@ import type { DeviceEntry } from '../src/devices';
 import type { DeviceSession, DeviceSnapshot } from '../src/session';
 import { state } from './fixtures';
 
-const entry: DeviceEntry = { address: 'http://192.168.1.20', key: 'ABCD2345', addedAt: 1 };
+const entry: DeviceEntry = {
+  address: 'http://192.168.1.20',
+  key: 'ABCD2345',
+  addedAt: 1,
+};
 
 function stubUrlObject() {
   const create = vi.fn((blob: Blob) => `blob:clip-${blob.size}`);
@@ -128,14 +132,22 @@ class FakeSession {
   }
 
   setStatus(status: DeviceSnapshot['status']) {
-    this.snapshot = { ...this.snapshot, status, revision: this.snapshot.revision + 1 };
+    this.snapshot = {
+      ...this.snapshot,
+      status,
+      revision: this.snapshot.revision + 1,
+    };
     for (const listener of this.listeners) {
       listener();
     }
   }
 
   setState(next: DeviceSnapshot['state']) {
-    this.snapshot = { ...this.snapshot, state: next, revision: this.snapshot.revision + 1 };
+    this.snapshot = {
+      ...this.snapshot,
+      state: next,
+      revision: this.snapshot.revision + 1,
+    };
     for (const listener of this.listeners) {
       listener();
     }
@@ -162,7 +174,9 @@ describe('the resident media controller', () => {
   it('subscribes its own owner and releases only that owner on dispose', () => {
     const { fake, device } = session();
     const controller = mediaControllerFor(device);
-    expect(fake.fields).toEqual([{ fields: [...MEDIA_FIELDS], owner: 'media' }]);
+    expect(fake.fields).toEqual([
+      { fields: [...MEDIA_FIELDS], owner: 'media' },
+    ]);
     expect(controller.getSnapshot().connected).toBe(true);
 
     disposeMediaController(entry.address);
@@ -173,8 +187,12 @@ describe('the resident media controller', () => {
   });
 
   it('keeps listening and video tasks across page unmount and stops them explicitly', () => {
-    const start = vi.spyOn(MediaSession.prototype, 'startPlayback').mockImplementation(() => {});
-    const stop = vi.spyOn(MediaSession.prototype, 'stopPlayback').mockImplementation(() => {});
+    const start = vi
+      .spyOn(MediaSession.prototype, 'startPlayback')
+      .mockImplementation(() => {});
+    const stop = vi
+      .spyOn(MediaSession.prototype, 'stopPlayback')
+      .mockImplementation(() => {});
     const { fake, device } = session();
     const controller = mediaControllerFor(device);
 
@@ -187,6 +205,31 @@ describe('the resident media controller', () => {
     expect(stop).toHaveBeenCalledTimes(1);
     expect(fake.media).toEqual([{ audio: true }, { audio: false }]);
     expect(controller.getSnapshot().listening).toBe(false);
+  });
+
+  it('cancels a pending microphone start when its source is removed', async () => {
+    let release!: () => void;
+    const start = vi
+      .spyOn(MediaSession.prototype, 'startMicrophone')
+      .mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+      );
+    const stop = vi
+      .spyOn(MediaSession.prototype, 'stopMicrophone')
+      .mockImplementation(() => {});
+    const { device } = session();
+    const controller = mediaControllerFor(device);
+
+    const pending = controller.setTalking(true);
+    expect(start).toHaveBeenCalledTimes(1);
+    await controller.setTalking(false);
+    release();
+    await pending;
+    expect(controller.getSnapshot().talking).toBe(false);
+    expect(stop).toHaveBeenCalled();
   });
 
   it('opens the video lane and releases it on disconnect and pagehide', () => {
@@ -209,7 +252,9 @@ describe('the resident media controller', () => {
   });
 
   it('routes both socket lanes into the session decoder until dispose', () => {
-    const handle = vi.spyOn(MediaSession.prototype, 'handleBinary').mockImplementation(() => {});
+    const handle = vi
+      .spyOn(MediaSession.prototype, 'handleBinary')
+      .mockImplementation(() => {});
     const { fake, device } = session();
     mediaControllerFor(device);
 
@@ -237,7 +282,11 @@ describe('the resident media controller', () => {
     expect(fake.media).toEqual([{ audio: false }]);
 
     controller.stopTask('playback');
-    expect(fake.actions[1]).toEqual({ op: 'playback', action: 'mute', muted: true });
+    expect(fake.actions[1]).toEqual({
+      op: 'playback',
+      action: 'mute',
+      muted: true,
+    });
   });
 
   it('records on the device and reassembles downloaded chunks in offset order', () => {
@@ -246,9 +295,9 @@ describe('the resident media controller', () => {
 
     expect(controller.startRecording()).toBe(true);
     expect(controller.getSnapshot().deviceRecording).toBe(true);
-    expect(activeMediaTasks(controller.getSnapshot(), fake.getSnapshot().state)).toEqual([
-      'deviceRecording',
-    ]);
+    expect(
+      activeMediaTasks(controller.getSnapshot(), fake.getSnapshot().state),
+    ).toEqual(['deviceRecording']);
     expect(controller.stopRecording()).toBe(true);
     expect(controller.getSnapshot().deviceRecording).toBe(false);
 
@@ -269,7 +318,11 @@ describe('the resident media controller', () => {
       ]).buffer;
     expect(controller.downloadRecording(2)).toBe(true);
     fake.emitBinary(frame(2, 5, 3, [4, 5]));
-    expect(controller.getSnapshot().recordingDownload).toEqual({ id: 2, received: 2, total: 5 });
+    expect(controller.getSnapshot().recordingDownload).toEqual({
+      id: 2,
+      received: 2,
+      total: 5,
+    });
     fake.emitBinary(frame(2, 5, 0, [1, 2, 3]));
     fake.emitBinary(frame(2, 5, 5, []));
 
@@ -306,12 +359,129 @@ describe('the resident media controller', () => {
       { op: 'recording', action: 'delete', id: 1 },
       { op: 'recording', action: 'stopPlay' },
       { op: 'recording', action: 'play', id: 5 },
+      { op: 'recording', action: 'stopPlay' },
       { op: 'recording', action: 'start' },
       { op: 'recording', action: 'stop' },
-      { op: 'recording', action: 'stopPlay' },
     ]);
   });
 
+  it('asks the device to refresh saved recordings', () => {
+    const { fake, device } = session();
+    const controller = mediaControllerFor(device);
+
+    expect(controller.refreshRecordings()).toBe(true);
+    expect(fake.actions).toEqual([
+      { op: 'recording', action: 'refresh' },
+    ]);
+  });
+
+  it('keeps listening and recording together while device playback stays exclusive', () => {
+    vi.spyOn(MediaSession.prototype, 'startPlayback').mockImplementation(
+      () => {},
+    );
+    vi.spyOn(MediaSession.prototype, 'stopPlayback').mockImplementation(
+      () => {},
+    );
+    const { fake, device } = session();
+    const controller = mediaControllerFor(device);
+
+    controller.setListening(true);
+    expect(controller.startRecording()).toBe(true);
+    expect(controller.getSnapshot().listening).toBe(true);
+    expect(controller.getSnapshot().deviceRecording).toBe(true);
+    expect(fake.actions).toEqual([{ op: 'recording', action: 'start' }]);
+    expect(controller.playRecording(2)).toBe(false);
+
+    controller.stopRecording();
+    expect(controller.getSnapshot().listening).toBe(true);
+    expect(controller.playRecording(2)).toBe(true);
+    expect(controller.getSnapshot().listening).toBe(false);
+    expect(controller.getSnapshot().recordingPlayback).toBe(2);
+    expect(controller.startRecording()).toBe(true);
+    expect(controller.getSnapshot().recordingPlayback).toBeNull();
+    expect(fake.actions).toEqual([
+      { op: 'recording', action: 'start' },
+      { op: 'recording', action: 'stop' },
+      { op: 'recording', action: 'play', id: 2 },
+      { op: 'recording', action: 'stopPlay' },
+      { op: 'recording', action: 'start' },
+    ]);
+  });
+
+  it('stops device playback when listening starts', () => {
+    vi.spyOn(MediaSession.prototype, 'startPlayback').mockImplementation(
+      () => {},
+    );
+    const { fake, device } = session();
+    const controller = mediaControllerFor(device);
+
+    controller.playRecording(2);
+    controller.setListening(true);
+    expect(controller.getSnapshot().listening).toBe(true);
+    expect(controller.getSnapshot().recordingPlayback).toBeNull();
+    expect(fake.actions).toEqual([
+      { op: 'recording', action: 'play', id: 2 },
+      { op: 'recording', action: 'stopPlay' },
+    ]);
+    expect(fake.media).toEqual([{ audio: true }]);
+  });
+
+  it('plays a recording locally after downloading it, without touching listening', async () => {
+    vi.spyOn(MediaSession.prototype, 'startPlayback').mockImplementation(
+      () => {},
+    );
+    const playLocal = vi
+      .spyOn(MediaSession.prototype, 'playLocalRecording')
+      .mockResolvedValue();
+    const stopLocal = vi
+      .spyOn(MediaSession.prototype, 'stopLocalRecording')
+      .mockImplementation(() => {});
+    const { fake, device } = session();
+    const controller = mediaControllerFor(device);
+    fake.setState({ ...state, audio: 1 });
+    const frame = (id: number, total: number, offset: number, data: number[]) =>
+      new Uint8Array([
+        0x16,
+        1,
+        id,
+        (total >>> 24) & 0xff,
+        (total >>> 16) & 0xff,
+        (total >>> 8) & 0xff,
+        total & 0xff,
+        (offset >>> 24) & 0xff,
+        (offset >>> 16) & 0xff,
+        (offset >>> 8) & 0xff,
+        offset & 0xff,
+        ...data,
+      ]).buffer;
+
+    controller.setListening(true);
+    controller.startRecording();
+    expect(controller.playRecordingLocal(3)).toBe(true);
+    expect(controller.getSnapshot().localRecordingPlayback).toBe(3);
+    expect(
+      activeMediaTasks(controller.getSnapshot(), fake.getSnapshot().state),
+    ).toContain('localRecordingPlayback');
+    fake.emitBinary(frame(3, 4, 0, [0, 0, 0, 1]));
+    fake.emitBinary(frame(3, 4, 4, []));
+    await Promise.resolve();
+    expect(playLocal).toHaveBeenCalledWith(new Uint8Array([0, 0, 0, 1]));
+    expect(fake.actions).toEqual([
+      { op: 'recording', action: 'start' },
+      { op: 'recording', action: 'download', id: 3 },
+    ]);
+    expect(controller.getSnapshot().listening).toBe(true);
+
+    controller.stopTask('localRecordingPlayback');
+    expect(stopLocal).toHaveBeenCalled();
+    expect(controller.getSnapshot().localRecordingPlayback).toBeNull();
+
+    controller.stopRecording();
+    expect(controller.playRecording(4)).toBe(true);
+    expect(controller.playRecordingLocal(3)).toBe(true);
+    expect(controller.getSnapshot().recordingPlayback).toBeNull();
+    expect(controller.getSnapshot().localRecordingPlayback).toBe(3);
+  });
 
   it('preloads the file waveform when a file is chosen and ignores stale decodes', async () => {
     const { device } = session();
@@ -353,7 +523,9 @@ describe('the resident media controller', () => {
     vi.spyOn(MediaSession.prototype, 'startCamera').mockResolvedValue({
       getTracks: () => [],
     } as unknown as MediaStream);
-    vi.spyOn(MediaSession.prototype, 'startCameraFrames').mockImplementation(() => {});
+    vi.spyOn(MediaSession.prototype, 'startCameraFrames').mockImplementation(
+      () => {},
+    );
     class FakeRecorder {
       state = 'inactive';
       mimeType = 'video/webm';
@@ -369,7 +541,9 @@ describe('the resident media controller', () => {
       }
     }
     vi.stubGlobal('MediaRecorder', FakeRecorder);
-    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {});
     try {
       await controller.setRemote(true);
       expect(controller.getSnapshot().remote).toBe(true);
@@ -391,7 +565,9 @@ describe('the resident media controller', () => {
       await controller.setRemote(false);
       expect(controller.getSnapshot().remote).toBe(false);
       expect(controller.getSnapshot().cameraRecording).toBe(false);
-      expect(controller.getSnapshot().cameraClip?.name).toMatch(/^vanling-camera-\d+\.webm$/);
+      expect(controller.getSnapshot().cameraClip?.name).toMatch(
+        /^vanling-camera-\d+\.webm$/,
+      );
       expect(urls.revoke).toHaveBeenCalledWith('blob:clip-4');
     } finally {
       vi.unstubAllGlobals();
@@ -410,7 +586,12 @@ describe('the media snapshot helpers', () => {
       deviceVideo: true,
       remote: true,
       fps: '1',
-      audioConfig: { frameMs: 20, liveBitrate: 24_000, fileBitrate: 64_000, fileBatch: 32 },
+      audioConfig: {
+        frameMs: 20,
+        liveBitrate: 24_000,
+        fileBitrate: 64_000,
+        fileBatch: 32,
+      },
       playVolume: 80,
       cameraRecording: false,
       cameraClip: null,
@@ -425,18 +606,42 @@ describe('the media snapshot helpers', () => {
       recordings: [],
       deviceRecording: false,
       recordingPlayback: null,
+      localRecordingPlayback: null,
       recordingDownload: null,
       downloadedRecording: null,
       error: null,
     };
-    expect(activeMediaTasks(snapshot, { ...state, audio: 1, playback: 1 })).toEqual([
-      'listen',
-      'talk',
-      'recording',
-      'deviceVideo',
-      'remote',
-      'file',
-      'playback',
+    expect(
+      activeMediaTasks(snapshot, { ...state, audio: 1, playback: 1 }),
+    ).toEqual(['listen', 'talk', 'deviceVideo', 'remote', 'file', 'playback']);
+    expect(
+      activeMediaTasks(
+        { ...snapshot, listening: false },
+        { ...state, audio: 1 },
+      ),
+    ).toEqual(['talk', 'recording', 'deviceVideo', 'remote', 'file']);
+  });
+
+  it('clears the chosen file when its audio source card is removed', () => {
+    const { device } = session();
+    const controller = mediaControllerFor(device);
+    vi.spyOn(MediaSession.prototype, 'fileWaveform').mockResolvedValue([
+      0.5, 1,
     ]);
+    vi.spyOn(MediaSession.prototype, 'stopFile').mockImplementation(() => {});
+    controller.chooseFile(new File(['one'], 'one.wav', { type: 'audio/wav' }));
+    expect(controller.getSnapshot().fileName).toBe('one.wav');
+
+    controller.clearFile();
+    expect(controller.getSnapshot()).toMatchObject({
+      file: null,
+      fileName: null,
+      fileEnvelope: [],
+      filePlaying: false,
+      filePosition: 0,
+      fileElapsed: 0,
+      fileTotal: 0,
+      fileLevel: 0,
+    });
   });
 });
