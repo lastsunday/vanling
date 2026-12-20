@@ -101,6 +101,25 @@ describe('the device WebSocket connection', () => {
     connection.close();
   });
 
+  it('accepts a state from firmware that predates the action counter', () => {
+    const states: Array<{ health: { actions?: number } }> = [];
+    const connection = new DeviceConnection('192.168.1.20', 'ABCD2345', {
+      onStatus: () => undefined,
+      onState: (next) => states.push(next),
+      onDevice: () => undefined,
+      onManifest: () => undefined,
+      onError: () => undefined,
+    });
+    connection.connect();
+    const socket = FakeSocket.sockets[0]!;
+    socket.open();
+    const { actions: _omitted, ...oldHealth } = state.health;
+    socket.receive({ t: 'state', state: { ...state, health: oldHealth } });
+    expect(states).toHaveLength(1);
+    expect(states[0]!.health.actions).toBe(0);
+    connection.close();
+  });
+
   it('sends actions, media, speaker and binary frames only while open', () => {
     const connection = new DeviceConnection('192.168.1.20', 'ABCD2345', {
       onStatus: () => undefined,

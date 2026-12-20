@@ -181,6 +181,8 @@ function Telemetry({
             value={health.clock ? `${health.clock} MHz` : t('common.unknown')}
           />
           <Row label={t('overview.page')} value={state.page.name || t('common.none')} />
+          <Row label={t('system.httpRequests')} value={String(health.served)} />
+          <Row label={t('system.actions')} value={String(health.actions)} />
         </Stack>
       </section>
 

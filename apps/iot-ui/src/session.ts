@@ -80,6 +80,7 @@ function sampleOf(state: DeviceState): HistorySample {
     tilt: [tilt[0], tilt[1], tilt[2]],
     dropped: state.dropped,
     served: state.health.served,
+    actions: state.health.actions,
   };
 }
 

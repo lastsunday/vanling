@@ -116,6 +116,11 @@ export interface CardSectionPrefs {
 
 const SECTION_STORAGE_KEY = 'vanling.card-sections';
 
+/** New cards start with the health summary pinned; explicit empty prefs still win. */
+function defaultSectionPrefs(): CardSectionPrefs {
+  return { pinned: ['basic-info'], collapsed: [], hidden: false };
+}
+
 function normalizeSectionIds(input: unknown): SectionId[] {
   if (!Array.isArray(input)) {
     return [];
@@ -132,7 +137,7 @@ function normalizeSectionIds(input: unknown): SectionId[] {
 
 function normalizeSectionPrefs(value: unknown): CardSectionPrefs {
   if (!value || typeof value !== 'object') {
-    return { pinned: [], collapsed: [], hidden: false };
+    return defaultSectionPrefs();
   }
   const raw = value as { pinned?: unknown; collapsed?: unknown; hidden?: unknown };
   return {
@@ -159,7 +164,7 @@ function readSectionStore(): Record<string, CardSectionPrefs> {
 }
 
 export function loadCardSectionPrefs(address: string): CardSectionPrefs {
-  return readSectionStore()[address] ?? { pinned: [], collapsed: [], hidden: false };
+  return readSectionStore()[address] ?? defaultSectionPrefs();
 }
 
 /** Per-device pinned section prefs persisted in localStorage. */

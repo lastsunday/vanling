@@ -162,6 +162,38 @@ pub enum RecordingIntent {
     StopPlay,
     Delete(u8),
     Download(u8),
+    /// The control socket closed; stops capture without counting as a user action.
+    SessionStop,
+    /// The control socket closed; stops saved-recording playback without counting as an action.
+    SessionStopPlay,
+}
+
+impl BusinessIntent {
+    /// Whether this intent is a user, page or web action rather than a worker report or
+    /// session cleanup; the health counter only advances for these.
+    pub fn is_action(&self) -> bool {
+        match self {
+            Self::Navigation(intent) => !matches!(intent, NavigationIntent::SplashOver),
+            Self::Link(_) => false,
+            Self::Network(intent) => !matches!(intent, NetworkIntent::NoCopy(_)),
+            Self::Http(_) => true,
+            Self::Web(intent) => matches!(intent, WebIntent::SetServing(_) | WebIntent::Key(_)),
+            Self::Audio(_) => true,
+            Self::Playback(action) => matches!(
+                action,
+                PlaybackAction::Play(_) | PlaybackAction::SetMuted(_)
+            ),
+            Self::Recording(intent) => !matches!(
+                intent,
+                RecordingIntent::SessionStop | RecordingIntent::SessionStopPlay
+            ),
+            Self::Menu(_)
+            | Self::Settings(_)
+            | Self::Clipboard(_)
+            | Self::Lighting(_)
+            | Self::Light { .. } => true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

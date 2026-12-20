@@ -56,6 +56,9 @@ impl DeviceManager {
     /// still owes. The page turn and the demand stay here — they read the stack the owner just
     /// moved, which is the manager's to hold.
     pub(crate) fn apply_business(&mut self, intent: BusinessIntent) -> Option<Command> {
+        if intent.is_action() {
+            self.state.actions = self.state.actions.wrapping_add(1);
+        }
         let leaving = self.state.page();
         let (command, effects) = self.services.apply(&intent, &mut self.state);
         self.apply_effects(effects);

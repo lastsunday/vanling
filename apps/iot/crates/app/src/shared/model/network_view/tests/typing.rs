@@ -58,7 +58,11 @@ fn a_key_with_no_keyboard_up_types_nothing() {
     let before = manager.state();
     assert_eq!(key(&mut manager, Key::Char(b'2')), None);
     assert_eq!(key(&mut manager, Key::Connect), None);
-    assert_eq!(manager.state(), before);
+    let after = manager.state();
+    assert_eq!(after.actions, before.actions + 2);
+    let mut untouched = after;
+    untouched.actions = before.actions;
+    assert_eq!(untouched, before);
 }
 
 #[test]

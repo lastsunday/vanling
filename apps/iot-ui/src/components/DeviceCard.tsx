@@ -315,12 +315,13 @@ export function DeviceCard({
           state={state}
           history={session.history}
           session={session}
+          media={media}
+          updatedAt={snapshot.updatedAt}
           online={online}
           views={views}
           available={available}
           activeId={activeId}
           prefs={prefs}
-          media={media}
           onActivate={activateSection}
           onTogglePin={togglePin}
           onToggleCollapse={toggleCollapse}

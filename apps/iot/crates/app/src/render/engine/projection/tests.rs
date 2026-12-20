@@ -101,6 +101,7 @@ fn the_frame_projection_owns_every_state_domain() {
             clock_mhz: _,
             touch: _,
             dropped_intents: _,
+            actions: _,
             lang: _,
             theme: _,
             clipboard: _,

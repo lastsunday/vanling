@@ -13,11 +13,12 @@ import { useTranslation } from 'react-i18next';
 import type { ActionSender } from '../action';
 import type { DeviceEntry } from '../devices';
 import { isSameOrigin } from '../endpoint';
+import { useNow } from '../hooks';
 import type { CardSectionPrefs } from '../layout';
 import type { MediaSnapshot } from '../mediaController';
 import type { DeviceHistory } from '../ring';
 import type { View } from '../manifest';
-import type { DeviceInfo, DeviceState } from '../schemas';
+import { BACKED, PHASES, type DeviceInfo, type DeviceState } from '../schemas';
 import type { DeviceSession } from '../session';
 import {
   groupOfSection,
@@ -46,7 +47,7 @@ import {
   SunIcon,
 } from './Icons';
 import { DeviceCapabilities } from './DeviceCapabilities';
-import { Sparkline } from './Sparkline';
+import { MiniBars, SegmentMeter, type MeterTone } from './MetricCharts';
 
 const DisplaySectionContent = lazy(() =>
   import('./workspace/DisplayPanel').then((module) => ({ default: module.DisplaySectionContent })),
@@ -208,96 +209,275 @@ function duration(seconds: number): string {
   return hours > 0 ? `${hours}h ${minutes}m` : minutes > 0 ? `${minutes}m ${rest}s` : `${rest}s`;
 }
 
-function BasicInfo({
+const RSSI_GOOD = -60;
+const RSSI_FAIR = -75;
+const HEAP_TIGHT = 85;
+const HEAP_CRITICAL = 95;
+const AGE_FRESH_SECONDS = 5;
+
+const UPDATED_KEYS = {
+  now: 'device.updatedNow',
+  seconds: 'device.updatedSeconds',
+  minutes: 'device.updatedMinutes',
+  hours: 'device.updatedHours',
+} as const;
+
+export type SignalTier = 'good' | 'fair' | 'poor' | 'unknown';
+export type HeapTier = 'ok' | 'tight' | 'critical';
+
+export function signalTier(rssi: number | null): SignalTier {
+  if (rssi === null) {
+    return 'unknown';
+  }
+  if (rssi >= RSSI_GOOD) {
+    return 'good';
+  }
+  return rssi >= RSSI_FAIR ? 'fair' : 'poor';
+}
+
+export function signalBars(rssi: number | null): number {
+  if (rssi === null) {
+    return 0;
+  }
+  if (rssi >= -50) {
+    return 5;
+  }
+  if (rssi >= -60) {
+    return 4;
+  }
+  if (rssi >= -70) {
+    return 3;
+  }
+  if (rssi >= -80) {
+    return 2;
+  }
+  return 1;
+}
+
+function signalTone(tier: SignalTier): MeterTone {
+  if (tier === 'good') {
+    return 'ok';
+  }
+  if (tier === 'fair') {
+    return 'warn';
+  }
+  return tier === 'poor' ? 'alarm' : 'muted';
+}
+
+const LEVEL_SEGMENTS = 10;
+
+export function levelSegments(
+  level: number,
+  history: readonly number[],
+  segments = LEVEL_SEGMENTS,
+): number {
+  if (!Number.isFinite(level) || level <= 0) {
+    return 0;
+  }
+  let peak = level;
+  for (const value of history) {
+    if (Number.isFinite(value) && value > peak) {
+      peak = value;
+    }
+  }
+  const ratio = peak > 0 ? level / peak : 0;
+  return Math.max(1, Math.min(segments, Math.ceil(ratio * segments)));
+}
+
+export function audioLevelActive(
+  state: Pick<DeviceState, 'audio'>,
+  media: Pick<MediaSnapshot, 'listening' | 'deviceRecording'>,
+): boolean {
+  return media.listening || media.deviceRecording || state.audio === 1;
+}
+
+export function heapTier(percent: number): HeapTier {
+  if (percent >= HEAP_CRITICAL) {
+    return 'critical';
+  }
+  return percent >= HEAP_TIGHT ? 'tight' : 'ok';
+}
+
+export function ageOf(
+  now: number,
+  updatedAt: number,
+): { unit: keyof typeof UPDATED_KEYS; value: number } {
+  const seconds = Math.max(0, Math.floor((now - updatedAt) / 1000));
+  if (seconds < AGE_FRESH_SECONDS) {
+    return { unit: 'now', value: 0 };
+  }
+  if (seconds < 60) {
+    return { unit: 'seconds', value: seconds };
+  }
+  if (seconds < 3600) {
+    return { unit: 'minutes', value: Math.floor(seconds / 60) };
+  }
+  return { unit: 'hours', value: Math.floor(seconds / 3600) };
+}
+
+function NowRow({ state, updatedAt }: { state: DeviceState; updatedAt: number }) {
+  const { t } = useTranslation();
+  const now = useNow();
+  const age = ageOf(now, updatedAt);
+  const updated =
+    age.unit === 'now'
+      ? t(UPDATED_KEYS.now)
+      : t(UPDATED_KEYS[age.unit], { count: age.value });
+
+  return (
+    <div className="card-now">
+      <span className="card-now-item card-now-page">
+        <span className="card-now-label">{t('overview.page')}</span>
+        <span className="card-now-value mono">{state.page.name || t('common.none')}</span>
+      </span>
+      <span className="card-now-item card-now-uptime">
+        <span className="card-now-label">{t('device.uptimeShort')}</span>
+        <span className="card-now-value mono">{duration(state.health.uptime)}</span>
+      </span>
+      <span className="card-updated mono" title={updated}>
+        {updated}
+      </span>
+    </div>
+  );
+}
+
+function NetworkRow({ state }: { state: DeviceState }) {
+  const { t } = useTranslation();
+  if ((state.backed & BACKED.network) === 0) {
+    return null;
+  }
+  const link = state.link;
+  const phase = PHASES[link.phase] ?? 'off';
+  const rssi = link.rssi;
+  const tier = signalTier(rssi);
+
+  return (
+    <div className="card-network">
+      <span className="card-network-label">{t('device.networkInfo')}</span>
+      <span className="card-network-value mono">{link.ssid || t('common.none')}</span>
+      <span className={`card-phase phase-${phase}`}>{t(`link.phases.${phase}`)}</span>
+      <span className="card-network-rssi mono">
+        {rssi === null ? '—' : `${rssi} dBm`}
+        {tier === 'unknown' ? null : (
+          <span className={`card-network-tier tier-${tier}`}> {t(`device.signalTiers.${tier}`)}</span>
+        )}
+      </span>
+      <SegmentMeter
+        segments={5}
+        filled={signalBars(rssi)}
+        tone={signalTone(tier)}
+        label={t('link.signal')}
+        className="card-signal-meter"
+      />
+    </div>
+  );
+}
+
+function MetricTile({
+  label,
+  value,
+  sub,
+  note,
+  tone,
+  children,
+}: {
+  label: string;
+  value: ReactNode;
+  sub?: ReactNode;
+  note?: ReactNode;
+  tone?: 'warn' | 'alarm';
+  children?: ReactNode;
+}) {
+  return (
+    <div className={`card-metric${tone ? ` is-${tone}` : ''}`}>
+      <span className="metric-label">{label}</span>
+      <span className="metric-value mono">
+        {value}
+        {sub ? <span className="metric-sub">{sub}</span> : null}
+      </span>
+      {children}
+      {note ? <span className="card-metric-note mono">{note}</span> : null}
+    </div>
+  );
+}
+
+export function BasicInfo({
   info,
   state,
-  session,
+  history,
+  updatedAt,
+  audioActive,
 }: {
   info: DeviceInfo;
   state: DeviceState;
-  session: DeviceSession;
+  history?: DeviceHistory;
+  updatedAt: number;
+  audioActive: boolean;
 }) {
   const { t } = useTranslation();
-  const samples = session.history.ring.toArray();
-  const link = state.link;
+  const samples = history?.ring.toArray() ?? [];
   const health = state.health;
   const heapValues = samples.map((sample) => sample.heapFree);
-  const rssiValues = samples
-    .map((sample) => sample.rssi)
-    .filter((value): value is number => value !== null);
   const levelValues = samples.map((sample) => sample.level);
   const total = info.heapTotal;
   const used = Math.max(total - health.heapFree, 0);
   const usedPct = total > 0 ? Math.min((used * 100) / total, 100) : 0;
-  const rssi = link.rssi;
-  const lastRssi = rssiValues[rssiValues.length - 1];
+  const heap = heapTier(usedPct);
+  const heapTone = heap === 'ok' ? undefined : heap === 'tight' ? 'warn' : 'alarm';
+  const heapMin = t('device.heapMinNote', { value: kib(health.heapMin) });
+  const heapNote = heap === 'ok' ? heapMin : `${heapMin} · ${t(`device.heapTiers.${heap}`)}`;
 
   return (
-    <div className="card-basic-info">
-      <section className="card-overview" aria-label={t('device.telemetry')}>
-        <div className="card-overview-head">
-          <div className="card-identity mono">
-            <span>{info.chip}</span>
-            <span aria-hidden>·</span>
-            <span>{info.fw}</span>
-            <span aria-hidden>·</span>
-            <span>{state.page.name || t('common.none')}</span>
-            <span aria-hidden>·</span>
-            <span>{link.ssid || t('common.none')}</span>
+    <section className="card-basic-info" aria-label={t('device.telemetry')}>
+      <NowRow state={state} updatedAt={updatedAt} />
+      <NetworkRow state={state} />
+      <div className="card-metrics">
+        <MetricTile
+          label={t('system.heap')}
+          value={kib(used)}
+          sub={` / ${kib(total)}`}
+          note={heapNote}
+          tone={heapTone}
+        >
+          <div
+            className="meter card-metric-meter"
+            role="progressbar"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(usedPct)}
+            aria-label={t('device.heapUsage', { pct: Math.round(usedPct) })}
+          >
+            <div className="meter-fill" style={{ width: `${usedPct}%` }} />
           </div>
-        </div>
-        <div className="card-capabilities">
-          <DeviceCapabilities state={state} compact />
-        </div>
-        <div className="card-metrics">
-          <div className="card-metric">
-            <span className="metric-label">{t('system.heap')}</span>
-            <span className="metric-value mono">
-              {kib(used)}
-              <span className="metric-sub"> / {kib(total)}</span>
-            </span>
-            <div className="meter card-metric-meter" aria-hidden>
-              <div className="meter-fill" style={{ width: `${usedPct}%` }} />
-            </div>
-            <Sparkline
-              values={heapValues}
-              height={14}
-              label={t('system.heapFree')}
-              color="var(--deck-accent)"
-            />
-          </div>
-          <div className="card-metric">
-            <span className="metric-label">{t('link.signal')}</span>
-            <span className="metric-value mono">{rssi === null ? '—' : `${rssi} dBm`}</span>
-            <Sparkline
-              values={rssiValues}
-              height={14}
-              min={-95}
-              max={-30}
-              label={t('link.signal')}
-              color={lastRssi !== undefined && lastRssi < -70 ? 'var(--deck-warn)' : 'var(--deck-ok)'}
-            />
-          </div>
-          <div className="card-metric">
-            <span className="metric-label">{t('overview.level')}</span>
-            <span className="metric-value mono">{state.level} LSB</span>
-            <Sparkline
-              values={levelValues}
-              height={14}
+          <MiniBars
+            values={heapValues}
+            label={t('system.heapFree')}
+            color="var(--deck-accent)"
+          />
+        </MetricTile>
+        <MetricTile label={t('system.httpRequests')} value={health.served} />
+        <MetricTile label={t('system.actions')} value={health.actions} />
+        <MetricTile
+          label={t('overview.dropped')}
+          value={state.dropped}
+          tone={state.dropped > 0 ? 'warn' : undefined}
+        />
+        {audioActive ? (
+          <MetricTile label={t('overview.level')} value={`${state.level} LSB`}>
+            <SegmentMeter
+              segments={LEVEL_SEGMENTS}
+              filled={levelSegments(state.level, levelValues)}
+              tone="warn"
               label={t('overview.level')}
-              color="var(--deck-warn)"
+              className="card-vu-meter"
             />
-          </div>
-          <div className="card-metric">
-            <span className="metric-label">{t('system.uptime')}</span>
-            <span className="metric-value mono">{duration(health.uptime)}</span>
-            <span className="card-metric-note mono">
-              {t('overview.dropped')} {state.dropped} · {t('system.served')} {health.served}
-            </span>
-          </div>
-        </div>
-      </section>
-    </div>
+          </MetricTile>
+        ) : null}
+      </div>
+      <div className="card-capabilities">
+        <DeviceCapabilities state={state} compact />
+      </div>
+    </section>
   );
 }
 
@@ -308,6 +488,8 @@ function SectionBody({
   state,
   history,
   session,
+  media,
+  updatedAt,
   online,
   views,
   send,
@@ -321,6 +503,8 @@ function SectionBody({
   state: DeviceState;
   history?: DeviceHistory;
   session: DeviceSession;
+  media: MediaSnapshot;
+  updatedAt: number;
   online: boolean;
   views?: readonly View[];
   send: ActionSender;
@@ -332,7 +516,15 @@ function SectionBody({
   const group: SectionGroup = groupOfSection(section);
   const fallback = <SectionFallback label={t('connection.connecting')} />;
   if (section === 'basic-info') {
-    return <BasicInfo info={info} state={state} session={session} />;
+    return (
+      <BasicInfo
+        info={info}
+        state={state}
+        history={history}
+        updatedAt={updatedAt}
+        audioActive={audioLevelActive(state, media)}
+      />
+    );
   }
   if (group === 'display') {
     return (
@@ -421,12 +613,13 @@ export function DeviceCardSections({
   state,
   history,
   session,
+  media,
+  updatedAt,
   online,
   views,
   available,
   activeId,
   prefs,
-  media,
   onActivate,
   onTogglePin,
   onToggleCollapse,
@@ -442,12 +635,13 @@ export function DeviceCardSections({
   state: DeviceState;
   history?: DeviceHistory;
   session: DeviceSession;
+  media: MediaSnapshot;
+  updatedAt: number;
   online: boolean;
   views?: readonly View[];
   available: readonly SectionId[];
   activeId: SectionId | null;
   prefs: CardSectionPrefs;
-  media: MediaSnapshot;
   onActivate: (id: SectionId) => void;
   onTogglePin: (id: SectionId) => void;
   onToggleCollapse: (id: SectionId) => void;
@@ -530,6 +724,8 @@ export function DeviceCardSections({
         state={state}
         history={history}
         session={session}
+        media={media}
+        updatedAt={updatedAt}
         online={online}
         views={views}
         send={send}

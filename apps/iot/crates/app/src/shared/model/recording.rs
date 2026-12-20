@@ -91,7 +91,7 @@ impl RecordingState {
                 self.active = true;
                 Some(RecordingCommand::Start)
             }
-            RecordingIntent::Stop => {
+            RecordingIntent::Stop | RecordingIntent::SessionStop => {
                 if !self.active {
                     return None;
                 }
@@ -106,7 +106,7 @@ impl RecordingState {
                 self.playing = Some(id);
                 Some(RecordingCommand::Play(id))
             }
-            RecordingIntent::StopPlay => {
+            RecordingIntent::StopPlay | RecordingIntent::SessionStopPlay => {
                 self.playing?;
                 self.playing = None;
                 Some(RecordingCommand::StopPlay)
@@ -246,21 +246,21 @@ mod tests {
         let mut manager = manager();
         let list = summaries();
         manager.apply_recordings(&list);
-        assert_eq!(apply(&mut manager, RecordingIntent::Stop), None);
-        assert_eq!(apply(&mut manager, RecordingIntent::StopPlay), None);
+        assert_eq!(apply(&mut manager, RecordingIntent::SessionStop), None);
+        assert_eq!(apply(&mut manager, RecordingIntent::SessionStopPlay), None);
 
         apply(&mut manager, RecordingIntent::Start);
         apply(&mut manager, RecordingIntent::Play(2));
         assert_eq!(
-            apply(&mut manager, RecordingIntent::Stop),
+            apply(&mut manager, RecordingIntent::SessionStop),
             Some(Command::Recording(RecordingCommand::Stop))
         );
         assert_eq!(
-            apply(&mut manager, RecordingIntent::StopPlay),
+            apply(&mut manager, RecordingIntent::SessionStopPlay),
             Some(Command::Recording(RecordingCommand::StopPlay))
         );
-        assert_eq!(apply(&mut manager, RecordingIntent::Stop), None);
-        assert_eq!(apply(&mut manager, RecordingIntent::StopPlay), None);
+        assert_eq!(apply(&mut manager, RecordingIntent::SessionStop), None);
+        assert_eq!(apply(&mut manager, RecordingIntent::SessionStopPlay), None);
         assert!(!manager.state().recording.active);
         assert_eq!(manager.state().recording.playing, None);
     }

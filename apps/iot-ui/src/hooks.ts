@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 
 export function usePoll<T>(load: () => Promise<T>, intervalMs: number, active = true) {
   const [data, setData] = useState<T | null>(null);
@@ -67,6 +67,40 @@ export function useSessionFields(
     return () => session.clearFields(owner);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session, owner, key, active]);
+}
+
+const NOW_TICK_MS = 5_000;
+const nowListeners = new Set<() => void>();
+let nowValue = Date.now();
+let nowTimer: number | null = null;
+
+function subscribeNow(listener: () => void): () => void {
+  nowListeners.add(listener);
+  if (nowTimer === null) {
+    nowValue = Date.now();
+    nowTimer = window.setInterval(() => {
+      nowValue = Date.now();
+      for (const item of nowListeners) {
+        item();
+      }
+    }, NOW_TICK_MS);
+  }
+  return () => {
+    nowListeners.delete(listener);
+    if (nowListeners.size === 0 && nowTimer !== null) {
+      window.clearInterval(nowTimer);
+      nowTimer = null;
+    }
+  };
+}
+
+function nowSnapshot(): number {
+  return nowValue;
+}
+
+/** One shared clock for relative timestamps; cards do not each own a timer. */
+export function useNow(): number {
+  return useSyncExternalStore(subscribeNow, nowSnapshot, nowSnapshot);
 }
 
 export function useHashView<T extends string>(fallback: T, views: readonly T[]): [T, (view: T) => void] {

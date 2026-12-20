@@ -86,6 +86,62 @@ fn a_link_report_lands_whole_and_an_unwired_board_reads_off() {
 }
 
 #[test]
+fn actions_count_user_and_web_requests_but_not_reports_or_cleanup() {
+    let mut manager = DeviceManager::new();
+    assert_eq!(manager.state().actions, 0);
+
+    manager.apply_business(BusinessIntent::Navigation(NavigationIntent::SplashOver));
+    manager.apply_business(BusinessIntent::Link(LinkIntent::Mac([0; 6])));
+    manager.apply_business(BusinessIntent::Network(NetworkIntent::NoCopy(
+        Ssid::from_octets(b"neighbour"),
+    )));
+    manager.apply_business(BusinessIntent::Web(WebIntent::Stats {
+        served: 4,
+        heap_free: 1_024,
+    }));
+    for report in [
+        PlaybackAction::Started,
+        PlaybackAction::Finished,
+        PlaybackAction::Ready,
+        PlaybackAction::Refused("test"),
+    ] {
+        manager.apply_business(BusinessIntent::Playback(report));
+    }
+    manager.apply_business(BusinessIntent::Recording(RecordingIntent::SessionStop));
+    manager.apply_business(BusinessIntent::Recording(RecordingIntent::SessionStopPlay));
+    assert_eq!(
+        manager.state().actions,
+        0,
+        "boot, worker reports and socket cleanup are not user actions"
+    );
+
+    manager.apply_business(BusinessIntent::Navigation(NavigationIntent::NextPage));
+    manager.apply_business(BusinessIntent::Network(NetworkIntent::ScanNow));
+    manager.apply_business(BusinessIntent::Http(HttpIntent::CheckAll));
+    manager.apply_business(BusinessIntent::Web(WebIntent::SetServing(true)));
+    manager.apply_business(BusinessIntent::Audio(AudioIntent::Start));
+    manager.apply_business(BusinessIntent::Playback(PlaybackAction::Play(
+        iot_core::drivers::playback::Sound::Notice,
+    )));
+    manager.apply_business(BusinessIntent::Playback(PlaybackAction::SetMuted(true)));
+    manager.apply_business(BusinessIntent::Recording(RecordingIntent::Start));
+    manager.apply_business(BusinessIntent::Menu(MenuIntent::Choose { page: 0 }));
+    manager.apply_business(BusinessIntent::Settings(SettingsIntent::SetLang {
+        lang: crate::shared::i18n::Lang::En,
+    }));
+    manager.apply_business(BusinessIntent::Clipboard(ClipboardIntent::Copy {
+        bytes: [0; CLIP_BYTES],
+        len: 0,
+    }));
+    manager.apply_business(BusinessIntent::Lighting(LightingIntent::LetGo));
+    manager.apply_business(BusinessIntent::Light {
+        instance: 0,
+        action: LightAction::Cycle,
+    });
+    assert_eq!(manager.state().actions, 13);
+}
+
+#[test]
 fn a_copied_value_reaches_the_device_clipboard_and_never_a_log() {
     let mut manager = DeviceManager::new();
     let mut bytes = [0u8; CLIP_BYTES];

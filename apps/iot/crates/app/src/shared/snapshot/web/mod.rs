@@ -120,6 +120,7 @@ pub struct WebHealth {
     pub clock: u16,
     pub uptime: u32,
     pub served: u32,
+    pub actions: u32,
 }
 
 /// The device as the page reads it. Every field is a small copy, so the coordinator publishes
@@ -233,6 +234,7 @@ impl WebState {
                 clock: state.clock_mhz,
                 uptime: 0,
                 served: state.server.served,
+                actions: state.actions,
             },
             input: match state.touch.last {
                 Some(event) if event.len > 0 => WebInput {
@@ -600,6 +602,7 @@ impl WebState {
                     && push_number(out, &mut inner, "clock", i64::from(self.health.clock))
                     && push_count(out, &mut inner, "uptime", self.health.uptime as usize)
                     && push_count(out, &mut inner, "served", self.health.served as usize)
+                    && push_count(out, &mut inner, "actions", self.health.actions as usize)
             }
             && out.write(b"}")
     }

@@ -483,6 +483,13 @@ body {
   font-weight: 600;
 }
 
+.topbar-task-count.is-empty {
+  border-color: var(--deck-line);
+  background: transparent;
+  color: var(--deck-dim);
+  font-weight: 500;
+}
+
 .settings-popover {
   padding: 12px !important;
 }
@@ -1050,38 +1057,101 @@ body {
   text-transform: uppercase;
 }
 
-.card-overview {
+.card-now {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 12px;
   min-width: 0;
 }
 
-.card-overview-head {
-  display: flex;
-  align-items: center;
+.card-now-item {
+  display: inline-flex;
+  align-items: baseline;
   gap: 4px;
   min-width: 0;
 }
 
-.card-identity {
-  flex: 1 1 auto;
-  display: block;
-  min-width: 0;
-  overflow: hidden;
+.card-now-page {
+  flex: 0 1 auto;
+}
+
+.card-now-label,
+.card-network-label {
   color: var(--deck-dim);
   font-size: 10px;
-  line-height: 1.3;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.card-now-value,
+.card-network-value {
+  overflow: hidden;
+  color: var(--deck-ink);
+  font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.card-identity > span + span {
-  margin-left: 4px;
+.card-network {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  min-width: 0;
 }
 
-.card-capabilities {
-  min-width: 0;
+.card-network-rssi {
+  color: var(--deck-dim);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.card-network-tier {
+  font-weight: 600;
+}
+
+.card-network-tier.tier-good {
+  color: var(--deck-ok);
+}
+
+.card-network-tier.tier-fair {
+  color: var(--deck-warn);
+}
+
+.card-network-tier.tier-poor {
+  color: var(--deck-alarm);
+}
+
+.card-phase {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--deck-line);
+  border-radius: 999px;
+  color: var(--deck-dim);
+  font-size: 9px;
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.card-phase.phase-connected {
+  background: var(--deck-ok-soft);
+  border-color: color-mix(in srgb, var(--deck-ok) 40%, transparent);
+  color: var(--deck-ok);
+}
+
+.card-phase.phase-failed {
+  background: var(--deck-alarm-soft);
+  border-color: color-mix(in srgb, var(--deck-alarm) 40%, transparent);
+  color: var(--deck-alarm);
+}
+
+.card-updated {
+  margin-left: auto;
+  color: var(--deck-dim);
+  font-size: 10px;
+  white-space: nowrap;
 }
 
 .device-capabilities.compact {
@@ -1096,17 +1166,17 @@ body {
   text-transform: none;
 }
 
-.card-capabilities .mantine-Badge-root {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.card-capabilities {
+  display: flex;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .card-metrics {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px 10px;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 6px 10px;
   min-width: 0;
 }
 
@@ -1120,7 +1190,7 @@ body {
 .card-metric .metric-label {
   overflow: hidden;
   color: var(--deck-dim);
-  font-size: 9px;
+  font-size: 10px;
   letter-spacing: 0.04em;
   text-overflow: ellipsis;
   text-transform: uppercase;
@@ -1141,23 +1211,115 @@ body {
   font-weight: 400;
 }
 
-.card-metric .sparkline {
-  display: block;
-  width: 100%;
-  height: 14px;
-}
-
 .card-metric-meter {
   height: 3px;
   margin: 1px 0 2px;
 }
 
+.card-metric .mini-bars {
+  height: 16px;
+  margin-top: 2px;
+}
+
+.mini-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  width: 100%;
+  min-width: 0;
+}
+
+.mini-bar {
+  flex: 1 1 0;
+  min-width: 0;
+  border-radius: 1px 1px 0 0;
+  background: var(--mini-bar-color, var(--deck-accent));
+  opacity: 0.45;
+}
+
+.mini-bar.is-last {
+  opacity: 1;
+}
+
+.mini-bar.is-empty {
+  height: 1px;
+  opacity: 0.25;
+}
+
+.segment-meter {
+  display: inline-flex;
+  align-items: flex-end;
+  flex: none;
+  gap: 2px;
+  height: 12px;
+}
+
+.segment-meter .segment {
+  display: block;
+  width: 3px;
+  height: 100%;
+  border-radius: 1px;
+  background: var(--deck-line);
+}
+
+.segment-meter.tone-ok .segment.is-on {
+  background: var(--deck-ok);
+}
+
+.segment-meter.tone-warn .segment.is-on {
+  background: var(--deck-warn);
+}
+
+.segment-meter.tone-alarm .segment.is-on {
+  background: var(--deck-alarm);
+}
+
+.segment-meter.tone-muted .segment.is-on {
+  background: var(--deck-dim);
+}
+
+.card-signal-meter .segment:nth-child(1) {
+  height: 30%;
+}
+
+.card-signal-meter .segment:nth-child(2) {
+  height: 47%;
+}
+
+.card-signal-meter .segment:nth-child(3) {
+  height: 64%;
+}
+
+.card-signal-meter .segment:nth-child(4) {
+  height: 81%;
+}
+
+.card-signal-meter .segment:nth-child(5) {
+  height: 100%;
+}
+
+.card-vu-meter {
+  margin-top: 2px;
+}
+
 .card-metric-note {
   overflow: hidden;
   color: var(--deck-muted);
-  font-size: 9px;
+  font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.card-metric.is-warn .metric-value,
+.card-metric.is-warn .metric-sub,
+.card-metric.is-warn .card-metric-note {
+  color: var(--deck-warn);
+}
+
+.card-metric.is-alarm .metric-value,
+.card-metric.is-alarm .metric-sub,
+.card-metric.is-alarm .card-metric-note {
+  color: var(--deck-alarm);
 }
 
 .mini-player {
@@ -3005,10 +3167,6 @@ body {
   .card-motion-model {
     flex-basis: 104px;
     min-width: 96px;
-  }
-
-  .card-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .workspace-bar {

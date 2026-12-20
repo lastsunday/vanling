@@ -11,6 +11,7 @@ fn a_default_state_fits_the_document_buffer() {
     assert!(text.contains("\"address\":null"), "{text}");
     assert!(text.contains("\"glow\":{"), "{text}");
     assert!(text.contains("\"health\":{"), "{text}");
+    assert!(text.contains("\"actions\":0"), "{text}");
     assert!(text.contains("\"input\":{"), "{text}");
     assert!(text.contains("\"motion\":{"), "{text}");
     assert!(text.contains("\"tilt\":[0,0,0]"), "{text}");
@@ -63,6 +64,7 @@ fn the_worst_case_state_still_fits_the_buffer() {
             clock: u16::MAX,
             uptime: u32::MAX,
             served: u32::MAX,
+            actions: u32::MAX,
         },
         input: WebInput {
             down: true,
@@ -85,6 +87,18 @@ fn the_worst_case_state_still_fits_the_buffer() {
     let mut out = [0u8; STATE_BYTES];
     let len = state.json(&mut out).expect("the worst case fits");
     assert!(len < STATE_BYTES, "state took {len} of {STATE_BYTES} B");
+}
+
+#[test]
+fn the_snapshot_carries_the_action_counter_in_health() {
+    let mut state = crate::shared::model::DeviceState::default();
+    state.actions = 9;
+    let snapshot = WebState::snapshot(&state);
+    assert_eq!(snapshot.health.actions, 9);
+    let mut out = [0u8; STATE_BYTES];
+    let len = snapshot.json(&mut out).expect("actions fit");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert!(text.contains("\"actions\":9"), "{text}");
 }
 
 #[test]

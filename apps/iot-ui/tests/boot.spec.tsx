@@ -150,6 +150,9 @@ describe('console entry', () => {
     const search = document.querySelector('.topbar-search');
     expect(search?.textContent).toContain('Search devices, pages or actions…');
     expect(document.querySelector('.topbar-status')?.textContent).toContain('Online 1/1');
+    const taskCount = document.querySelector('.topbar-task-count');
+    expect(taskCount?.textContent).toContain('0');
+    expect(taskCount?.classList.contains('is-empty')).toBe(true);
     expect(screen.queryByText('Language')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));

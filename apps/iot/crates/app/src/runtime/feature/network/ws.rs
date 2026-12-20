@@ -90,8 +90,11 @@ pub(super) async fn serve(
     }
     if lane == Lane::Control {
         // The page cannot release these over a lane that is already gone; both intents are
-        // idempotent when nothing is running or playing.
-        for intent in [RecordingIntent::Stop, RecordingIntent::StopPlay] {
+        // idempotent when nothing is running or playing and neither counts as a user action.
+        for intent in [
+            RecordingIntent::SessionStop,
+            RecordingIntent::SessionStopPlay,
+        ] {
             watch
                 .bus()
                 .send(Intent::Business(BusinessIntent::Recording(intent)))

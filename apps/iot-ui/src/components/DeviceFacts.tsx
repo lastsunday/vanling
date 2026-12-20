@@ -93,7 +93,8 @@ export function DeviceFacts({
                 label={t('system.cpu')}
                 value={health.clock ? `${health.clock} MHz` : t('common.unknown')}
               />
-              <Fact label={t('system.served')} value={String(health.served)} />
+              <Fact label={t('system.httpRequests')} value={String(health.served)} />
+              <Fact label={t('system.actions')} value={String(health.actions)} />
               <Fact label={t('overview.dropped')} value={String(state.dropped)} />
               <Fact label={t('overview.page')} value={state.page.name || t('common.none')} />
             </dl>

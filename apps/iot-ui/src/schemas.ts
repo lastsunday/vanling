@@ -93,6 +93,8 @@ export const healthSchema = z.object({
   clock: z.number(),
   uptime: z.number(),
   served: z.number(),
+  // Firmware before the action counter omitted this field; keep older boards connectable.
+  actions: z._default(z.number(), 0),
 });
 
 export const inputSchema = z.object({

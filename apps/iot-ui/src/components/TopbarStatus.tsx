@@ -77,16 +77,14 @@ export function TopbarStatus({
           {t('device.attentionCount', { count: attention })}
         </span>
       ) : null}
-      {tasks > 0 ? (
-        <span
-          className="topbar-task-count mono"
-          aria-label={t('device.activeTasks', { count: tasks })}
-          title={t('device.activeTasks', { count: tasks })}
-        >
-          <TasksIcon size={12} />
-          {tasks}
-        </span>
-      ) : null}
+      <span
+        className={`topbar-task-count mono${tasks === 0 ? ' is-empty' : ''}`}
+        aria-label={t('device.activeTasks', { count: tasks })}
+        title={t('device.activeTasks', { count: tasks })}
+      >
+        <TasksIcon size={12} />
+        {tasks}
+      </span>
     </button>
   );
 }

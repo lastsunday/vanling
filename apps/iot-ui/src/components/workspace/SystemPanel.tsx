@@ -175,7 +175,8 @@ export function DeviceSection({
           <Row label={t('system.heapFree')} value={kib(state.health.heapFree)} />
           <Row label={t('system.heapMin')} value={kib(state.health.heapMin)} />
           <Row label={t('system.heapTotal')} value={kib(info.heapTotal)} />
-          <Row label={t('system.served')} value={String(state.health.served)} />
+          <Row label={t('system.httpRequests')} value={String(state.health.served)} />
+          <Row label={t('system.actions')} value={String(state.health.actions)} />
           <Row label={t('overview.dropped')} value={String(state.dropped)} />
           <Row label={t('overview.page')} value={state.page.name || t('common.none')} />
         </Stack>

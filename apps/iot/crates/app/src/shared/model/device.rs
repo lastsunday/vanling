@@ -48,6 +48,8 @@ pub struct DeviceState {
     pub touch: TouchState,
     /// Intents the ring had no room for; folded in once per frame from the input worker's handle.
     pub dropped_intents: u32,
+    /// User, page and web actions applied since boot; worker reports and session cleanup excluded.
+    pub actions: u32,
     pub lang: Lang,
     pub theme: ThemeId,
     /// RAM only; never written to flash.

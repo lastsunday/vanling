@@ -19,6 +19,7 @@ const sample = (t: number, v: number): HistorySample => ({
   tilt: [0, 0, 0],
   dropped: 0,
   served: 0,
+  actions: 0,
 });
 
 describe('the device ring buffer', () => {

@@ -2,9 +2,11 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   loadAudioSourceCollapsed,
   loadAudioSourcePrefs,
+  loadCardSectionPrefs,
   loadGridPrefs,
   saveAudioSourceCollapsed,
   saveAudioSourcePrefs,
+  saveCardSectionPrefs,
 } from '../src/layout';
 
 describe('grid prefs', () => {
@@ -25,6 +27,36 @@ describe('grid prefs', () => {
     expect(loadGridPrefs()).toEqual({ columns: 'auto' });
     localStorage.removeItem('vanling.device-grid');
     expect(loadGridPrefs()).toEqual({ columns: 'auto' });
+  });
+});
+
+describe('card section prefs', () => {
+  const address = 'http://192.168.4.1';
+
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('pins basic info for new devices', () => {
+    expect(loadCardSectionPrefs(address)).toEqual({
+      pinned: ['basic-info'],
+      collapsed: [],
+      hidden: false,
+    });
+  });
+
+  it('keeps an explicit empty pin list', () => {
+    saveCardSectionPrefs(address, { pinned: [], collapsed: [], hidden: false });
+    expect(loadCardSectionPrefs(address)).toEqual({ pinned: [], collapsed: [], hidden: false });
+  });
+
+  it('falls back to the default for corrupt entries', () => {
+    localStorage.setItem('vanling.card-sections', JSON.stringify({ [address]: 'bogus' }));
+    expect(loadCardSectionPrefs(address)).toEqual({
+      pinned: ['basic-info'],
+      collapsed: [],
+      hidden: false,
+    });
   });
 });
 

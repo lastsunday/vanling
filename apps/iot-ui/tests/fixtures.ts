@@ -37,7 +37,7 @@ export const state: DeviceState = {
   volume: 60,
   muted: false,
   dropped: 0,
-  health: { heapFree: 1_024, heapMin: 1_024, clock: 160, uptime: 1, served: 1 },
+  health: { heapFree: 1_024, heapMin: 1_024, clock: 160, uptime: 1, served: 1, actions: 3 },
   input: { down: false, x: 0, y: 0 },
   motion: { accel: [0, 0, 1_000], gyro: [0, 0, 0], tilt: [10, -20, 30], valid: true },
   level: 0,

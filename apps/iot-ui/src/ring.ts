@@ -56,6 +56,7 @@ export interface HistorySample {
   tilt: [number, number, number];
   dropped: number;
   served: number;
+  actions: number;
 }
 
 export interface SeriesPoint {
