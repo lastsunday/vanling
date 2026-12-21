@@ -3,6 +3,8 @@ import {
   DEFAULT_AUDIO_CONFIG,
   MediaSession,
   paintDeviceFrame,
+  recordingOgg,
+  recordingWav,
   type AudioConfig,
   type FileAnalysis,
   type FileStatus,
@@ -108,10 +110,13 @@ export interface RecordingDownload {
   total: number;
 }
 
+export type RecordingFormat = 'wav' | 'opus';
+
 export interface DownloadedRecording {
   id: number;
   bytes: Uint8Array;
   total: number;
+  format: RecordingFormat;
 }
 
 /** One queued file: the browser keeps the handle, so a folder costs no reads until play. */
@@ -343,6 +348,7 @@ export class MediaController {
   private pendingDownload: {
     id: number;
     purpose: 'download' | 'local';
+    format?: RecordingFormat;
     playOnComplete: boolean;
     total: number;
     received: number;
@@ -1463,7 +1469,7 @@ export class MediaController {
     }
   }
 
-  downloadRecording(id: number): boolean {
+  downloadRecording(id: number, format: RecordingFormat = 'wav'): boolean {
     this.setError(null);
     const ok = this.session.sendAction({
       op: 'recording',
@@ -1474,6 +1480,7 @@ export class MediaController {
       this.pendingDownload = {
         id,
         purpose: 'download',
+        format,
         playOnComplete: false,
         total: 0,
         received: 0,
@@ -1523,7 +1530,14 @@ export class MediaController {
       this.patch({
         recordingDownload: null,
         ...(pending.purpose === 'download'
-          ? { downloadedRecording: { id: pending.id, bytes, total: size } }
+          ? {
+              downloadedRecording: {
+                id: pending.id,
+                bytes,
+                total: size,
+                format: pending.format ?? 'wav',
+              },
+            }
           : {}),
       });
       if (
@@ -1746,23 +1760,44 @@ export function stopMediaTasks(controller: MediaController): void {
   controller.stopAllTasks();
 }
 
-/** Saves a completed device-recording download and clears it from the resident snapshot. */
-export function consumeDownloadedRecording(
+/** Saves a completed device-recording download as a playable file and clears it from the snapshot. */
+export async function consumeDownloadedRecording(
   controller: MediaController,
   scope: string,
-): void {
+): Promise<void> {
   const done = controller.getSnapshot().downloadedRecording;
   if (!done) {
     return;
   }
+  // Clear first: the panel effect calls this on every render.
+  controller.clearDownloadedRecording();
+  const make = (data: Uint8Array, type: string, extension: string) => ({
+    blob: new Blob([data.slice().buffer], { type }),
+    name: `vanling-recording-${done.id}.${extension}`,
+  });
+  let saved: { blob: Blob; name: string } | null = null;
+  let feedback = 'media.recordingDownloaded';
+  if (done.format === 'wav') {
+    try {
+      saved = make(await recordingWav(done.bytes), 'audio/wav', 'wav');
+    } catch {
+      feedback = 'media.recordingWavUnavailable';
+    }
+  }
+  if (saved === null) {
+    try {
+      saved = make(recordingOgg(done.bytes), 'audio/ogg', 'opus');
+    } catch {
+      feedback = 'media.recordingDownloadRaw';
+      saved = make(done.bytes, 'application/octet-stream', 'vlr');
+    }
+  }
+  const { blob, name } = saved;
   try {
-    const blob = new Blob([done.bytes.slice().buffer], {
-      type: 'application/octet-stream',
-    });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement('a');
     anchor.href = url;
-    anchor.download = `vanling-recording-${done.id}.vlr`;
+    anchor.download = name;
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
@@ -1770,8 +1805,11 @@ export function consumeDownloadedRecording(
   } catch {
     // Automatic downloads may be blocked; the state still clears and the inline status reports it.
   }
-  flashFeedback(scope, 'media.recordingDownloaded', 'ok');
-  controller.clearDownloadedRecording();
+  flashFeedback(
+    scope,
+    feedback,
+    feedback === 'media.recordingDownloaded' ? 'ok' : 'info',
+  );
 }
 
 export function useMediaController(session: DeviceSession): MediaController {

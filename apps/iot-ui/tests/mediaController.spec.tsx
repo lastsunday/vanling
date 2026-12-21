@@ -4,6 +4,7 @@ import { MediaSession } from '../src/media';
 import {
   MEDIA_FIELDS,
   activeMediaTasks,
+  consumeDownloadedRecording,
   disposeMediaController,
   disposeMediaControllers,
   mediaControllerFor,
@@ -469,6 +470,7 @@ describe('the resident media controller', () => {
       id: 2,
       bytes: new Uint8Array([1, 2, 3, 4, 5]),
       total: 5,
+      format: 'wav',
     });
     controller.clearDownloadedRecording();
     expect(controller.getSnapshot().downloadedRecording).toBeNull();
@@ -477,6 +479,128 @@ describe('the resident media controller', () => {
       { op: 'recording', action: 'stop' },
       { op: 'recording', action: 'download', id: 2 },
     ]);
+  });
+
+  it('exports a downloaded recording as WAV or Ogg Opus with its fallbacks', async () => {
+    const deliver = (
+      fake: FakeSession,
+      id: number,
+      bytes: Uint8Array,
+    ) => {
+      const header = (offset: number, data: number[]) =>
+        new Uint8Array([
+          0x16,
+          1,
+          id,
+          (bytes.length >>> 24) & 0xff,
+          (bytes.length >>> 16) & 0xff,
+          (bytes.length >>> 8) & 0xff,
+          bytes.length & 0xff,
+          (offset >>> 24) & 0xff,
+          (offset >>> 16) & 0xff,
+          (offset >>> 8) & 0xff,
+          offset & 0xff,
+          ...data,
+        ]).buffer;
+      fake.emitBinary(header(0, [...bytes]));
+      fake.emitBinary(header(bytes.length, []));
+    };
+    const payload = new Uint8Array([
+      0, 2, 0xf8, 1, 0, 2, 0xf8, 2, 0, 2, 0xf8, 3,
+    ]);
+    const downloads: Array<{ name: string; href: string }> = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(
+      function (this: HTMLAnchorElement) {
+        downloads.push({ name: this.download, href: this.href });
+      },
+    );
+    const urls = stubUrlObject();
+    const { fake, device } = session();
+    const controller = mediaControllerFor(device);
+    const scope = controller.address;
+    type DecoderOutput = (data: {
+      numberOfFrames: number;
+      copyTo: (samples: Float32Array, options?: unknown) => void;
+      close: () => void;
+    }) => void;
+    class FakeDecoder {
+      private readonly output: DecoderOutput;
+      constructor(init: { output: DecoderOutput }) {
+        this.output = init.output;
+      }
+      configure() {}
+      decode() {
+        const samples = new Float32Array([0.5, 0.5, 0.5]);
+        this.output({
+          numberOfFrames: samples.length,
+          copyTo: (into: Float32Array) => into.set(samples, 0),
+          close: () => undefined,
+        });
+      }
+      async flush() {}
+      close() {}
+    }
+    class FakeChunk {
+      constructor(_init: unknown) {}
+    }
+    const stubCodecs = () => {
+      vi.stubGlobal('AudioEncoder', class {});
+      vi.stubGlobal('AudioDecoder', FakeDecoder);
+      vi.stubGlobal('AudioData', class {});
+      vi.stubGlobal('EncodedAudioChunk', FakeChunk);
+    };
+    try {
+      stubCodecs();
+      expect(controller.downloadRecording(3, 'wav')).toBe(true);
+      deliver(fake, 3, payload);
+      const wav = consumeDownloadedRecording(controller, scope);
+      expect(controller.getSnapshot().downloadedRecording).toBeNull();
+      await wav;
+      expect(getFeedback(scope)).toMatchObject({
+        message: 'media.recordingDownloaded',
+        tone: 'ok',
+      });
+      expect(downloads.at(-1)).toEqual({
+        name: 'vanling-recording-3.wav',
+        href: 'blob:clip-50',
+      });
+      expect(urls.create.mock.calls.at(-1)?.[0].type).toBe('audio/wav');
+
+      expect(controller.downloadRecording(4, 'opus')).toBe(true);
+      deliver(fake, 4, payload);
+      await consumeDownloadedRecording(controller, scope);
+      expect(downloads.at(-1)).toEqual({
+        name: 'vanling-recording-4.opus',
+        href: expect.stringMatching(/^blob:clip-/),
+      });
+      expect(urls.create.mock.calls.at(-1)?.[0].type).toBe('audio/ogg');
+      expect(await urls.create.mock.calls.at(-1)?.[0].text()).toContain('OggS');
+
+      vi.unstubAllGlobals();
+      expect(controller.downloadRecording(5, 'wav')).toBe(true);
+      deliver(fake, 5, payload);
+      await consumeDownloadedRecording(controller, scope);
+      expect(downloads.at(-1)?.name).toBe('vanling-recording-5.opus');
+      expect(getFeedback(scope)).toMatchObject({
+        message: 'media.recordingWavUnavailable',
+        tone: 'info',
+      });
+
+      expect(controller.downloadRecording(6, 'wav')).toBe(true);
+      deliver(fake, 6, new Uint8Array([0, 9, 1]));
+      await consumeDownloadedRecording(controller, scope);
+      expect(downloads.at(-1)?.name).toBe('vanling-recording-6.vlr');
+      expect(urls.create.mock.calls.at(-1)?.[0].type).toBe(
+        'application/octet-stream',
+      );
+      expect(getFeedback(scope)).toMatchObject({
+        message: 'media.recordingDownloadRaw',
+        tone: 'info',
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      urls.restore();
+    }
   });
 
   it('plays, stops and releases device recordings with their verbs', () => {

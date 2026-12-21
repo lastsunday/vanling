@@ -266,6 +266,282 @@ function webCodecs(): Required<WebCodecs> {
   return codecs as Required<WebCodecs>;
 }
 
+const RECORDING_RATE = 16_000;
+const OPUS_GRANULE_RATE = 48_000;
+const OPUS_GRANULE_SAMPLES = (OPUS_GRANULE_RATE * OPUS_FRAME_MS) / 1_000;
+/** One logical stream per file, so a fixed serial is unambiguous. */
+const OGG_SERIAL = 0x564c_5200;
+const OGG_HEADER_BYTES = 27;
+
+/** Ogg CRC-32: poly 0x04c11db7, MSB-first, init and final 0. */
+const OGG_CRC = (() => {
+  const table = new Uint32Array(256);
+  for (let index = 0; index < 256; index += 1) {
+    let value = index << 24;
+    for (let bit = 0; bit < 8; bit += 1) {
+      value =
+        value & 0x8000_0000
+          ? ((value << 1) ^ 0x04c1_1db7) >>> 0
+          : (value << 1) >>> 0;
+    }
+    table[index] = value;
+  }
+  return table;
+})();
+
+function oggCrc(bytes: Uint8Array): number {
+  let crc = 0;
+  for (const byte of bytes) {
+    crc = ((crc << 8) ^ OGG_CRC[((crc >>> 24) ^ byte) & 0xff]!) >>> 0;
+  }
+  return crc;
+}
+
+/** Lacing values for one packet; a length that ends on 255 keeps a final 0 segment. */
+function oggLacing(length: number): number[] {
+  const segments: number[] = [];
+  let left = length;
+  while (left >= 255) {
+    segments.push(255);
+    left -= 255;
+  }
+  segments.push(left);
+  return segments;
+}
+
+function oggPage(
+  flags: number,
+  granule: number,
+  sequence: number,
+  lacing: number[],
+  payload: Uint8Array,
+): Uint8Array {
+  const page = new Uint8Array(
+    OGG_HEADER_BYTES + lacing.length + payload.length,
+  );
+  page.set([0x4f, 0x67, 0x67, 0x53], 0);
+  page[5] = flags;
+  const view = new DataView(page.buffer);
+  view.setUint32(6, granule, true);
+  view.setUint32(14, OGG_SERIAL, true);
+  view.setUint32(18, sequence, true);
+  page[26] = lacing.length;
+  page.set(lacing, OGG_HEADER_BYTES);
+  page.set(payload, OGG_HEADER_BYTES + lacing.length);
+  view.setUint32(22, oggCrc(page), true);
+  return page;
+}
+
+/** Mono 16 kHz OpusHead; pre-skip stays 0 because the download stream carries no encoder
+ * lookahead, and trimming the usual 80 ms would cut real audio. */
+function opusHead(): Uint8Array {
+  const head = new Uint8Array(19);
+  head.set([0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64], 0);
+  head[8] = 1;
+  head[9] = 1;
+  new DataView(head.buffer).setUint32(12, RECORDING_RATE, true);
+  return head;
+}
+
+function opusTags(): Uint8Array {
+  const vendor = new TextEncoder().encode('vanling-iot');
+  const tags = new Uint8Array(8 + 4 + vendor.length + 4);
+  tags.set([0x4f, 0x70, 0x75, 0x73, 0x54, 0x61, 0x67, 0x73], 0);
+  new DataView(tags.buffer).setUint32(8, vendor.length, true);
+  tags.set(vendor, 12);
+  return tags;
+}
+
+function concatBytes(parts: Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (const part of parts) {
+    total += part.length;
+  }
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+/** Muxes the flash payload into an Ogg Opus file; Opus packets are copied, never re-encoded. */
+export function recordingOgg(bytes: Uint8Array): Uint8Array {
+  const packets = parseRecordingPackets(bytes);
+  const pages: Uint8Array[] = [];
+  let sequence = 0;
+  const emit = (
+    flags: number,
+    granule: number,
+    lacing: number[],
+    payload: Uint8Array,
+  ) => {
+    pages.push(oggPage(flags, granule, sequence, lacing, payload));
+    sequence += 1;
+  };
+  const head = opusHead();
+  emit(0x02, 0, oggLacing(head.length), head);
+  const tags = opusTags();
+  emit(0, 0, oggLacing(tags.length), tags);
+  let lacing: number[] = [];
+  let chunks: Uint8Array[] = [];
+  let payloadBytes = 0;
+  let granule = 0;
+  let pageGranule = 0;
+  const flush = (eos: boolean) => {
+    if (lacing.length === 0) {
+      return;
+    }
+    const payload = new Uint8Array(payloadBytes);
+    let at = 0;
+    for (const chunk of chunks) {
+      payload.set(chunk, at);
+      at += chunk.length;
+    }
+    emit(eos ? 0x04 : 0, pageGranule, lacing, payload);
+    lacing = [];
+    chunks = [];
+    payloadBytes = 0;
+  };
+  packets.forEach((packet, index) => {
+    const segments = oggLacing(packet.length);
+    if (lacing.length + segments.length > 255) {
+      flush(false);
+    }
+    lacing.push(...segments);
+    chunks.push(packet);
+    payloadBytes += packet.length;
+    granule += OPUS_GRANULE_SAMPLES;
+    pageGranule = granule;
+    if (index === packets.length - 1) {
+      flush(true);
+    }
+  });
+  return concatBytes(pages);
+}
+
+const WAV_RATE = 16_000;
+const WAV_DECIMATE = OUTPUT_RATE / WAV_RATE;
+
+/** Decodes the flash payload into a 16 kHz mono 16-bit WAV; averaging three 48 kHz samples
+ * restores the 16 kHz capture rate without aliasing the band-limited Opus output. */
+export async function recordingWav(bytes: Uint8Array): Promise<Uint8Array> {
+  const packets = parseRecordingPackets(bytes);
+  const codecs = webCodecs();
+  const chunks: Int16Array[] = [];
+  let frames = 0;
+  let carry = new Float32Array(0);
+  let failure: unknown = null;
+  const append = (samples: Float32Array) => {
+    const joined = new Float32Array(carry.length + samples.length);
+    joined.set(carry, 0);
+    joined.set(samples, carry.length);
+    const groups = Math.floor(joined.length / WAV_DECIMATE);
+    const pcm = new Int16Array(groups);
+    for (let group = 0; group < groups; group += 1) {
+      const at = group * WAV_DECIMATE;
+      const value =
+        (joined[at]! + joined[at + 1]! + joined[at + 2]!) / WAV_DECIMATE;
+      pcm[group] = Math.max(
+        -0x8000,
+        Math.min(0x7fff, Math.round(value * 0x8000)),
+      );
+    }
+    carry = joined.slice(groups * WAV_DECIMATE);
+    if (groups > 0) {
+      chunks.push(pcm);
+      frames += groups;
+    }
+  };
+  const decoder = new codecs.AudioDecoder({
+    output: (data) => {
+      try {
+        if (failure) {
+          return;
+        }
+        const samples = new Float32Array(data.numberOfFrames);
+        data.copyTo(samples, { planeIndex: 0, format: 'f32-planar' });
+        append(samples);
+      } catch (error) {
+        failure = error;
+      } finally {
+        data.close();
+      }
+    },
+    error: (error) => {
+      failure = error;
+    },
+  });
+  try {
+    decoder.configure(AUDIO_DECODER_CONFIG);
+    let timestamp = 0;
+    for (const packet of packets) {
+      if (failure) {
+        break;
+      }
+      decoder.decode(
+        new codecs.EncodedAudioChunk({
+          type: 'key',
+          timestamp,
+          duration: OPUS_FRAME_MS * 1_000,
+          data: packet,
+        }),
+      );
+      timestamp += OPUS_FRAME_MS * 1_000;
+    }
+    if (decoder.flush) {
+      await decoder.flush();
+    }
+  } finally {
+    try {
+      decoder.close();
+    } catch {
+      // already closed by a decoder error
+    }
+  }
+  if (failure) {
+    throw failure;
+  }
+  if (frames === 0) {
+    throw new Error('the recording decoded to no audio');
+  }
+  return wavFile(chunks, frames);
+}
+
+function wavFile(chunks: Int16Array[], frames: number): Uint8Array {
+  const dataBytes = frames * 2;
+  const out = new Uint8Array(44 + dataBytes);
+  const view = new DataView(out.buffer);
+  const tag = (at: number, text: string) => {
+    for (let index = 0; index < text.length; index += 1) {
+      out[at + index] = text.charCodeAt(index);
+    }
+  };
+  tag(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  tag(8, 'WAVE');
+  tag(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, WAV_RATE, true);
+  view.setUint32(28, WAV_RATE * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  tag(36, 'data');
+  view.setUint32(40, dataBytes, true);
+  let at = 44;
+  for (const chunk of chunks) {
+    for (const sample of chunk) {
+      out[at] = sample & 0xff;
+      out[at + 1] = (sample >> 8) & 0xff;
+      at += 2;
+    }
+  }
+  return out;
+}
+
 async function ensureEncoderSupported(
   Encoder: NonNullable<WebCodecs['AudioEncoder']>,
   config: Record<string, unknown>,

@@ -23,6 +23,8 @@ import {
   pcmLevel,
   playoutReady,
   prefillPackets,
+  recordingOgg,
+  recordingWav,
   spectrumBands,
   VIDEO_BYTES,
   VIDEO_HEIGHT,
@@ -141,6 +143,235 @@ describe('the saved-recording download lane', () => {
     expect(() => parseRecordingPackets(new Uint8Array())).toThrow();
     expect(() => parseRecordingPackets(new Uint8Array([0, 0, 0, 0]))).toThrow();
     expect(() => parseRecordingPackets(new Uint8Array([0, 4, 1, 2]))).toThrow();
+  });
+});
+
+describe('saved-recording export', () => {
+  const flash = (packets: Uint8Array[]): Uint8Array => {
+    const out: number[] = [];
+    for (const packet of packets) {
+      out.push(packet.length >> 8, packet.length & 0xff, ...packet);
+      while (out.length % 4 !== 0) {
+        out.push(0);
+      }
+    }
+    return new Uint8Array(out);
+  };
+
+  /** Bitwise Ogg CRC, independent of the table the exporter builds. */
+  const oggCrc = (bytes: Uint8Array): number => {
+    let crc = 0;
+    for (const byte of bytes) {
+      crc = (crc ^ (byte << 24)) >>> 0;
+      for (let bit = 0; bit < 8; bit += 1) {
+        crc =
+          crc & 0x8000_0000
+            ? ((crc << 1) ^ 0x04c1_1db7) >>> 0
+            : (crc << 1) >>> 0;
+      }
+    }
+    return crc >>> 0;
+  };
+
+  interface OggPage {
+    flags: number;
+    granule: number;
+    serial: number;
+    sequence: number;
+    lacing: number[];
+    data: Uint8Array;
+  }
+
+  const readOgg = (file: Uint8Array): OggPage[] => {
+    const pages: OggPage[] = [];
+    let at = 0;
+    while (at < file.length) {
+      const rest = file.slice(at);
+      expect([...rest.slice(0, 4)]).toEqual([0x4f, 0x67, 0x67, 0x53]);
+      expect(rest[4]).toBe(0);
+      const count = rest[26]!;
+      const lacing = [...rest.slice(27, 27 + count)];
+      const size = lacing.reduce((sum, value) => sum + value, 0);
+      const page = rest.slice(0, 27 + count + size);
+      const view = new DataView(page.buffer);
+      const zeroed = page.slice();
+      zeroed.fill(0, 22, 26);
+      expect(view.getUint32(22, true)).toBe(oggCrc(zeroed));
+      pages.push({
+        flags: page[5]!,
+        granule: view.getUint32(6, true),
+        serial: view.getUint32(14, true),
+        sequence: view.getUint32(18, true),
+        lacing,
+        data: page.slice(27 + count),
+      });
+      at += page.length;
+    }
+    return pages;
+  };
+
+  const extractedPackets = (pages: OggPage[]): Uint8Array[] => {
+    const packets: Uint8Array[] = [];
+    for (const page of pages) {
+      const parts: number[] = [];
+      let offset = 0;
+      for (const segment of page.lacing) {
+        parts.push(...page.data.subarray(offset, offset + segment));
+        offset += segment;
+        if (segment < 255) {
+          packets.push(new Uint8Array(parts));
+          parts.length = 0;
+        }
+      }
+    }
+    return packets;
+  };
+
+  it('muxes the flash payload into Ogg Opus without re-encoding packets', () => {
+    const packets = [
+      new Uint8Array([0xf8, 1, 2, 3]),
+      new Uint8Array(255).fill(7),
+      new Uint8Array([0xf8, 9]),
+    ];
+    const pages = readOgg(recordingOgg(flash(packets)));
+    expect(pages.map((page) => page.flags)).toEqual([0x02, 0, 0x04]);
+    expect(pages.map((page) => page.sequence)).toEqual([0, 1, 2]);
+    expect(new Set(pages.map((page) => page.serial)).size).toBe(1);
+    expect(pages.map((page) => page.granule)).toEqual([0, 0, 2_880]);
+    expect([...pages[0]!.data]).toEqual([
+      0x4f, 0x70, 0x75, 0x73, 0x48, 0x65, 0x61, 0x64, 1, 1, 0, 0, 0x80, 0x3e, 0, 0,
+      0, 0, 0,
+    ]);
+    const tags = pages[1]!.data;
+    expect(new TextDecoder().decode(tags.slice(0, 8))).toBe('OpusTags');
+    const tagView = new DataView(tags.buffer);
+    const vendorLength = tagView.getUint32(8, true);
+    expect(new TextDecoder().decode(tags.slice(12, 12 + vendorLength))).toBe(
+      'vanling-iot',
+    );
+    expect(tagView.getUint32(12 + vendorLength, true)).toBe(0);
+    expect(tags.length).toBe(12 + vendorLength + 4);
+    expect(pages[2]!.lacing).toEqual([4, 255, 0, 2]);
+    expect(extractedPackets(pages.slice(2)).map((packet) => [...packet])).toEqual(
+      packets.map((packet) => [...packet]),
+    );
+  });
+
+  it('starts a new audio page when 255 lacing values fill up', () => {
+    const packets = Array.from(
+      { length: 260 },
+      (_, index) => new Uint8Array([index & 0xff]),
+    );
+    const pages = readOgg(recordingOgg(flash(packets)));
+    expect(pages.map((page) => page.flags)).toEqual([0x02, 0, 0, 0x04]);
+    expect(pages.map((page) => page.granule)).toEqual([
+      0, 0, 255 * 960, 260 * 960,
+    ]);
+    expect(pages[2]!.lacing.length).toBe(255);
+    expect(pages[3]!.lacing.length).toBe(5);
+    expect(extractedPackets(pages.slice(2)).length).toBe(260);
+  });
+
+  it('writes a 16 kHz mono 16-bit WAV by averaging three decoded samples', async () => {
+    const emissions = [
+      new Float32Array([0.5, 0.5, 0.5, 0.25]),
+      new Float32Array([0.25, 0.25, 0.5, 0.5, 0.5, 1.5, 1.5]),
+      new Float32Array([1.5]),
+    ];
+    const timestamps: number[] = [];
+    let decodeIndex = 0;
+    type DecoderOutput = (data: {
+      numberOfFrames: number;
+      copyTo: (samples: Float32Array, options?: unknown) => void;
+      close: () => void;
+    }) => void;
+    class FakeDecoder {
+      private readonly output: DecoderOutput;
+      constructor(init: { output: DecoderOutput }) {
+        this.output = init.output;
+      }
+      configure() {}
+      decode(chunk: { timestamp: number }) {
+        timestamps.push(chunk.timestamp);
+        const samples = emissions[decodeIndex]!;
+        decodeIndex += 1;
+        this.output({
+          numberOfFrames: samples.length,
+          copyTo: (into: Float32Array) => into.set(samples, 0),
+          close: () => undefined,
+        });
+      }
+      async flush() {}
+      close() {}
+    }
+    class FakeChunk {
+      readonly timestamp: number;
+      constructor(init: { timestamp: number }) {
+        this.timestamp = init.timestamp;
+      }
+    }
+    vi.stubGlobal('AudioEncoder', class {});
+    vi.stubGlobal('AudioDecoder', FakeDecoder);
+    vi.stubGlobal('AudioData', class {});
+    vi.stubGlobal('EncodedAudioChunk', FakeChunk);
+    try {
+      const packets = [
+        new Uint8Array([0xf8]),
+        new Uint8Array([0xf8, 1]),
+        new Uint8Array([0xf8, 2]),
+      ];
+      const wav = await recordingWav(flash(packets));
+      expect(timestamps).toEqual([0, 20_000, 40_000]);
+      expect(wav.length).toBe(44 + 8);
+      const view = new DataView(wav.buffer);
+      const text = (at: number, length: number) =>
+        new TextDecoder().decode(wav.slice(at, at + length));
+      expect(text(0, 4)).toBe('RIFF');
+      expect(view.getUint32(4, true)).toBe(44);
+      expect(text(8, 4)).toBe('WAVE');
+      expect(text(12, 4)).toBe('fmt ');
+      expect(view.getUint32(16, true)).toBe(16);
+      expect(view.getUint16(20, true)).toBe(1);
+      expect(view.getUint16(22, true)).toBe(1);
+      expect(view.getUint32(24, true)).toBe(16_000);
+      expect(view.getUint32(28, true)).toBe(32_000);
+      expect(view.getUint16(32, true)).toBe(2);
+      expect(view.getUint16(34, true)).toBe(16);
+      expect(text(36, 4)).toBe('data');
+      expect(view.getUint32(40, true)).toBe(8);
+      expect([
+        view.getInt16(44, true),
+        view.getInt16(46, true),
+        view.getInt16(48, true),
+        view.getInt16(50, true),
+      ]).toEqual([16_384, 8_192, 16_384, 32_767]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('rejects WAV export when nothing decodes or WebCodecs is missing', async () => {
+    class SilentDecoder {
+      constructor(_init: unknown) {}
+      configure() {}
+      decode() {}
+      async flush() {}
+      close() {}
+    }
+    class FakeChunk {
+      constructor(_init: unknown) {}
+    }
+    const payload = flash([new Uint8Array([1])]);
+    vi.stubGlobal('AudioEncoder', class {});
+    vi.stubGlobal('AudioDecoder', SilentDecoder);
+    vi.stubGlobal('AudioData', class {});
+    vi.stubGlobal('EncodedAudioChunk', FakeChunk);
+    try {
+      await expect(recordingWav(payload)).rejects.toThrow('no audio');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    await expect(recordingWav(payload)).rejects.toThrow('WebCodecs');
   });
 });
 

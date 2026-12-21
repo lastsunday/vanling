@@ -1714,7 +1714,7 @@ export function MicSection({
     canAudio && rowWidth > 0 && rowWidth < ROW_BASE + actionRowWidth(fullCount);
 
   useEffect(() => {
-    consumeDownloadedRecording(controller, scope);
+    void consumeDownloadedRecording(controller, scope);
   });
 
   useEffect(() => {
@@ -2275,25 +2275,52 @@ function RecordingsList({
                           <SpeakerIcon size={18} />
                         )}
                       </ActionIcon>
-                      <ActionIcon
-                        size="md"
-                        variant="subtle"
-                        color="gray"
-                        disabled={!connected || !online}
-                        aria-label={t('media.recordingDownload')}
-                        title={t('media.recordingDownload')}
-                        onClick={() => {
-                          if (controller.downloadRecording(item.id)) {
-                            flashFeedback(
-                              scope,
-                              'media.recordingDownloading',
-                              'info',
-                            );
-                          }
-                        }}
-                      >
-                        <DownloadIcon size={18} />
-                      </ActionIcon>
+                      <Menu position="bottom-end" withinPortal>
+                        <Menu.Target>
+                          <ActionIcon
+                            size="md"
+                            variant="subtle"
+                            color="gray"
+                            disabled={!connected || !online}
+                            aria-label={t('media.recordingDownload')}
+                            title={t('media.recordingDownload')}
+                          >
+                            <DownloadIcon size={18} />
+                          </ActionIcon>
+                        </Menu.Target>
+                        <Menu.Dropdown>
+                          <Menu.Item
+                            onClick={() => {
+                              if (
+                                controller.downloadRecording(item.id, 'wav')
+                              ) {
+                                flashFeedback(
+                                  scope,
+                                  'media.recordingDownloading',
+                                  'info',
+                                );
+                              }
+                            }}
+                          >
+                            {t('media.recordingDownloadWav')}
+                          </Menu.Item>
+                          <Menu.Item
+                            onClick={() => {
+                              if (
+                                controller.downloadRecording(item.id, 'opus')
+                              ) {
+                                flashFeedback(
+                                  scope,
+                                  'media.recordingDownloading',
+                                  'info',
+                                );
+                              }
+                            }}
+                          >
+                            {t('media.recordingDownloadOpus')}
+                          </Menu.Item>
+                        </Menu.Dropdown>
+                      </Menu>
                       <ActionIcon
                         size="md"
                         variant="subtle"
