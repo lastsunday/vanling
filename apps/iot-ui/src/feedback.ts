@@ -4,6 +4,7 @@ export interface InlineFeedback {
   id: number;
   message: string;
   tone: ToastTone;
+  params?: Record<string, string | number>;
 }
 
 const entries = new Map<string, InlineFeedback>();
@@ -34,10 +35,11 @@ export function flashFeedback(
   message: string,
   tone: ToastTone = 'info',
   durationMs?: number,
+  params?: Record<string, string | number>,
 ): number {
   const id = nextId;
   nextId += 1;
-  entries.set(scope, { id, message, tone });
+  entries.set(scope, { id, message, tone, params });
   const previous = timers.get(scope);
   if (previous !== undefined) {
     window.clearTimeout(previous);

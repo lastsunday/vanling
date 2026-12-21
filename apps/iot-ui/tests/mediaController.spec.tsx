@@ -10,6 +10,7 @@ import {
   type MediaSnapshot,
 } from '../src/mediaController';
 import type { DeviceEntry } from '../src/devices';
+import { clearFeedback, getFeedback } from '../src/feedback';
 import type { DeviceSession, DeviceSnapshot } from '../src/session';
 import { state } from './fixtures';
 
@@ -160,6 +161,27 @@ function session(): { fake: FakeSession; device: DeviceSession } {
   return { fake, device: fake as unknown as DeviceSession };
 }
 
+function stubFilePlayback() {
+  vi.spyOn(MediaSession.prototype, 'startPlayback').mockImplementation(() => {});
+  vi.spyOn(MediaSession.prototype, 'stopFile').mockImplementation(() => {});
+  vi.spyOn(MediaSession.prototype, 'fileWaveform').mockResolvedValue([1]);
+  return vi.spyOn(MediaSession.prototype, 'playFile').mockResolvedValue();
+}
+
+function emitFileEnded(controller: ReturnType<typeof mediaControllerFor>) {
+  const media = (
+    controller as unknown as {
+      media: { handlers: { onFileEnded?: () => void } };
+    }
+  ).media;
+  media.handlers.onFileEnded?.();
+}
+
+async function settle() {
+  await Promise.resolve();
+  await Promise.resolve();
+}
+
 beforeEach(async () => {
   await import('../src/i18n');
   localStorage.clear();
@@ -168,6 +190,7 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   disposeMediaControllers();
+  clearFeedback();
   vi.restoreAllMocks();
 });
 
@@ -598,7 +621,7 @@ describe('the resident media controller', () => {
     expect(controller.getSnapshot().localRecordingPlayback).toBe(3);
   });
 
-  it('preloads the file waveform when a file is chosen and ignores stale decodes', async () => {
+  it('appends files without replacing the current track or restarting its decode', async () => {
     const { device } = session();
     const controller = mediaControllerFor(device);
     const resolvers: Array<(values: number[]) => void> = [];
@@ -609,26 +632,505 @@ describe('the resident media controller', () => {
           new Promise<number[]>((resolve) => {
             resolvers.push(resolve);
           }),
-      )
-      .mockResolvedValueOnce([0.1, 1]);
+      );
+    const stopFile = vi
+      .spyOn(MediaSession.prototype, 'stopFile')
+      .mockImplementation(() => {});
     const first = new File(['one'], 'one.wav', { type: 'audio/wav' });
     const second = new File(['two'], 'two.wav', { type: 'audio/wav' });
 
     controller.chooseFile(first);
+    const firstId = controller.getSnapshot().playlist[0]?.id;
     expect(waveform).toHaveBeenCalledWith(first);
-    expect(controller.getSnapshot().fileName).toBe('one.wav');
-    expect(controller.getSnapshot().fileEnvelope).toEqual([]);
+    expect(controller.getSnapshot()).toMatchObject({
+      fileName: 'one.wav',
+      currentTrackId: firstId,
+      selectedTrackId: firstId,
+      fileEnvelope: [],
+    });
 
     controller.chooseFile(second);
+    expect(waveform).toHaveBeenCalledTimes(1);
+    expect(stopFile).not.toHaveBeenCalled();
+    expect(controller.getSnapshot()).toMatchObject({
+      fileName: 'one.wav',
+      currentTrackId: firstId,
+      selectedTrackId: firstId,
+    });
+    expect(controller.getSnapshot().playlist.map((track) => track.name)).toEqual(
+      ['one.wav', 'two.wav'],
+    );
+    expect(getFeedback(controller.address)).toMatchObject({
+      message: 'media.addedTracks',
+      params: { added: 1, ignored: 0 },
+    });
+
+    resolvers[0]?.([0.1, 1]);
+    await settle();
+    expect(controller.getSnapshot().fileEnvelope).toEqual([0.1, 1]);
+  });
+
+  it('ignores a stale waveform decode after the current track changes', async () => {
+    const { device } = session();
+    const controller = mediaControllerFor(device);
+    stubFilePlayback();
+    const resolvers: Array<(values: number[]) => void> = [];
+    vi.spyOn(MediaSession.prototype, 'fileWaveform').mockImplementationOnce(
+      () =>
+        new Promise<number[]>((resolve) => {
+          resolvers.push(resolve);
+        }),
+    );
+    const first = new File(['one'], 'one.wav', { type: 'audio/wav' });
+    const second = new File(['two'], 'two.wav', { type: 'audio/wav' });
+    controller.chooseFiles([first, second]);
+
+    controller.playTrack(controller.getSnapshot().playlist[1]!.id);
+    await settle();
+    resolvers[0]?.([1, 0.5]);
+    await settle();
+    expect(controller.getSnapshot().fileEnvelope).toEqual([]);
+  });
+
+  it('queues folder audio in natural path order and drops non-audio files', () => {
+    const { device } = session();
+    const controller = mediaControllerFor(device);
+    const waveform = vi
+      .spyOn(MediaSession.prototype, 'fileWaveform')
+      .mockResolvedValue([0.5, 1]);
+    const relative = (file: File, path: string) => {
+      Object.defineProperty(file, 'webkitRelativePath', { value: path });
+      return file;
+    };
+    const ten = relative(
+      new File(['ten'], '10.mp3', { type: '' }),
+      'Mix/10.mp3',
+    );
+    const two = relative(new File(['two'], '2.mp3', { type: '' }), 'Mix/2.mp3');
+    const notes = new File(['x'], 'notes.txt', { type: 'text/plain' });
+
+    expect(controller.chooseFiles([ten, notes, two])).toBe(2);
+    const snapshot = controller.getSnapshot();
+    expect(snapshot.playlist.map((track) => track.name)).toEqual([
+      '2.mp3',
+      '10.mp3',
+    ]);
+    expect(snapshot.playlist[0]?.path).toBe('Mix/2.mp3');
+    expect(snapshot.fileName).toBe('2.mp3');
+    expect(snapshot.currentTrackId).toBe(snapshot.playlist[0]?.id);
+    expect(snapshot.selectedTrackId).toBe(snapshot.playlist[0]?.id);
+    expect(waveform).toHaveBeenCalledWith(two);
+    expect(getFeedback(controller.address)).toMatchObject({
+      message: 'media.addedTracks',
+      params: { added: 2, ignored: 1 },
+    });
+  });
+
+  it('appends duplicates and leaves the queue untouched for empty or non-audio folders', () => {
+    const { device } = session();
+    const controller = mediaControllerFor(device);
+    vi.spyOn(MediaSession.prototype, 'fileWaveform').mockResolvedValue([1]);
+    const one = new File(['one'], 'one.wav', { type: 'audio/wav' });
+    const two = new File(['two'], 'two.mp3', { type: 'audio/mpeg' });
+
+    expect(controller.addFiles([one, new File(['x'], 'readme.txt')])).toEqual({
+      added: 1,
+      ignored: 1,
+    });
+    const firstId = controller.getSnapshot().currentTrackId;
+    expect(
+      controller.addFiles([one, two, new File(['y'], 'cover.png')]),
+    ).toEqual({ added: 2, ignored: 1 });
+    const snapshot = controller.getSnapshot();
+    expect(snapshot.playlist.map((track) => track.name)).toEqual([
+      'one.wav',
+      'one.wav',
+      'two.mp3',
+    ]);
+    expect(new Set(snapshot.playlist.map((track) => track.id)).size).toBe(3);
+    expect(snapshot.currentTrackId).toBe(firstId);
+    expect(snapshot.selectedTrackId).toBe(firstId);
+    expect(getFeedback(controller.address)).toMatchObject({
+      message: 'media.addedTracks',
+      params: { added: 2, ignored: 1 },
+    });
+
+    expect(
+      controller.addFiles([new File(['z'], 'notes.txt', { type: 'text/plain' })]),
+    ).toEqual({ added: 0, ignored: 1 });
+    expect(controller.getSnapshot().playlist).toEqual(snapshot.playlist);
+    expect(getFeedback(controller.address)).toMatchObject({
+      message: 'media.noAudioFiles',
+      params: { ignored: 1 },
+    });
+
+    expect(controller.addFiles([])).toEqual({ added: 0, ignored: 0 });
+    expect(controller.getSnapshot().playlist).toEqual(snapshot.playlist);
+    expect(getFeedback(controller.address)?.message).toBe('media.emptyFolder');
+  });
+
+  it('appends while a track is preparing without invalidating it', async () => {
+    const { device } = session();
+    const controller = mediaControllerFor(device);
+    vi.spyOn(MediaSession.prototype, 'startPlayback').mockImplementation(
+      () => {},
+    );
+    const stopFile = vi
+      .spyOn(MediaSession.prototype, 'stopFile')
+      .mockImplementation(() => {});
+    vi.spyOn(MediaSession.prototype, 'fileWaveform').mockResolvedValue([1]);
+    let finish: (() => void) | undefined;
+    const playFile = vi
+      .spyOn(MediaSession.prototype, 'playFile')
+      .mockImplementation(
+        () =>
+          new Promise<void>((resolve) => {
+            finish = resolve;
+          }),
+      );
+    const first = new File(['one'], '01.wav', { type: 'audio/wav' });
+    controller.chooseFile(first);
+    const playing = controller.playFile();
+    expect(controller.getSnapshot().filePreparing).toBe(true);
+
+    controller.addFiles([
+      new File(['two'], '02.wav', { type: 'audio/wav' }),
+      new File(['notes'], 'notes.txt', { type: 'text/plain' }),
+    ]);
+    expect(stopFile).not.toHaveBeenCalled();
+    expect(controller.getSnapshot()).toMatchObject({
+      fileName: '01.wav',
+      filePreparing: true,
+      filePlaying: false,
+      selectedTrackId: controller.getSnapshot().currentTrackId,
+    });
+    expect(controller.getSnapshot().playlist.map((track) => track.name)).toEqual(
+      ['01.wav', '02.wav'],
+    );
+
+    finish?.();
+    await playing;
+    expect(controller.getSnapshot()).toMatchObject({
+      fileName: '01.wav',
+      filePreparing: false,
+      filePlaying: true,
+    });
+    expect(playFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('appends to a playing queue without restarting or changing selection', async () => {
+    const { device } = session();
+    const controller = mediaControllerFor(device);
+    const playFile = stubFilePlayback();
+    const stopFile = vi.mocked(MediaSession.prototype.stopFile);
+    controller.chooseFile(new File(['one'], '01.wav', { type: 'audio/wav' }));
+    await controller.playFile();
+    const before = controller.getSnapshot();
+    stopFile.mockClear();
+    playFile.mockClear();
+
+    const result = controller.addFiles([
+      new File(['two'], '02.wav', { type: 'audio/wav' }),
+      new File(['one'], '01.wav', { type: 'audio/wav' }),
+    ]);
+    expect(result).toEqual({ added: 2, ignored: 0 });
+    expect(stopFile).not.toHaveBeenCalled();
+    expect(playFile).not.toHaveBeenCalled();
+    expect(controller.getSnapshot()).toMatchObject({
+      fileName: '01.wav',
+      currentTrackId: before.currentTrackId,
+      selectedTrackId: before.selectedTrackId,
+      filePlaying: true,
+    });
+    expect(controller.getSnapshot().playlist.map((track) => track.name)).toEqual(
+      ['01.wav', '01.wav', '02.wav'],
+    );
+    expect(new Set(controller.getSnapshot().playlist.map((track) => track.id)).size).toBe(3);
+  });
+
+  it('repeats a single track in repeat-one mode', async () => {
+    const { device } = session();
+    const controller = mediaControllerFor(device);
+    const playFile = stubFilePlayback();
+    controller.chooseFile(new File(['one'], 'one.wav', { type: 'audio/wav' }));
+    controller.setPlayMode('repeat-one');
+    await controller.playFile();
+    expect(controller.canStepTrack(-1)).toBe(false);
+    expect(controller.canStepTrack(1)).toBe(false);
+
+    emitFileEnded(controller);
+    await settle();
+    expect(controller.getSnapshot()).toMatchObject({
+      fileName: 'one.wav',
+      filePlaying: true,
+    });
+    expect(playFile).toHaveBeenCalledTimes(2);
+  });
+
+  it('auto-advances on file end and stops at the last track', async () => {
+    const { device } = session();
+    const controller = mediaControllerFor(device);
+    vi.spyOn(MediaSession.prototype, 'startPlayback').mockImplementation(
+      () => {},
+    );
+    vi.spyOn(MediaSession.prototype, 'stopFile').mockImplementation(() => {});
+    vi.spyOn(MediaSession.prototype, 'fileWaveform').mockResolvedValue([1]);
+    const playFile = vi
+      .spyOn(MediaSession.prototype, 'playFile')
+      .mockResolvedValue();
+    controller.chooseFiles([
+      new File(['one'], 'one.wav', { type: 'audio/wav' }),
+      new File(['two'], 'two.wav', { type: 'audio/wav' }),
+    ]);
+
+    await controller.playFile();
+    expect(controller.getSnapshot().filePlaying).toBe(true);
+    const media = (
+      controller as unknown as { media: MediaSession }
+    ).media;
+    media.handlers.onFileEnded?.();
     await Promise.resolve();
     await Promise.resolve();
     expect(controller.getSnapshot().fileName).toBe('two.wav');
-    expect(controller.getSnapshot().fileEnvelope).toEqual([0.1, 1]);
+    expect(controller.getSnapshot().filePlaying).toBe(true);
 
-    resolvers[0]?.([1, 0.5]);
+    media.handlers.onFileEnded?.();
+    await Promise.resolve();
+    expect(controller.getSnapshot().fileName).toBe('two.wav');
+    expect(controller.getSnapshot().filePlaying).toBe(false);
+    expect(playFile).toHaveBeenCalledTimes(2);
+  });
+
+  it('ignores a decode that finishes after the track was switched', async () => {
+    const { device } = session();
+    const controller = mediaControllerFor(device);
+    vi.spyOn(MediaSession.prototype, 'startPlayback').mockImplementation(
+      () => {},
+    );
+    vi.spyOn(MediaSession.prototype, 'stopFile').mockImplementation(() => {});
+    vi.spyOn(MediaSession.prototype, 'fileWaveform').mockResolvedValue([1]);
+    let finish: (() => void) | undefined;
+    vi.spyOn(MediaSession.prototype, 'playFile').mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    controller.chooseFiles([
+      new File(['one'], 'one.wav', { type: 'audio/wav' }),
+      new File(['two'], 'two.wav', { type: 'audio/wav' }),
+    ]);
+
+    const playing = controller.playFile();
+    expect(controller.getSnapshot().filePreparing).toBe(true);
+    controller.stepTrack(1);
+    finish?.();
+    await playing;
+    expect(controller.getSnapshot().fileName).toBe('two.wav');
+    expect(controller.getSnapshot().filePlaying).toBe(false);
+    expect(controller.getSnapshot().filePreparing).toBe(false);
+  });
+
+  it('steps and removes queued tracks without leaving a stale selection', async () => {
+    const { device } = session();
+    const controller = mediaControllerFor(device);
+    vi.spyOn(MediaSession.prototype, 'startPlayback').mockImplementation(
+      () => {},
+    );
+    vi.spyOn(MediaSession.prototype, 'stopFile').mockImplementation(() => {});
+    vi.spyOn(MediaSession.prototype, 'fileWaveform').mockResolvedValue([1]);
+    const playFile = vi
+      .spyOn(MediaSession.prototype, 'playFile')
+      .mockResolvedValue();
+    controller.chooseFiles([
+      new File(['01'], '01.wav', { type: 'audio/wav' }),
+      new File(['02'], '02.wav', { type: 'audio/wav' }),
+      new File(['03'], '03.wav', { type: 'audio/wav' }),
+    ]);
+    await controller.playFile();
+    controller.stepTrack(1);
     await Promise.resolve();
     await Promise.resolve();
-    expect(controller.getSnapshot().fileEnvelope).toEqual([0.1, 1]);
+    expect(controller.getSnapshot().fileName).toBe('02.wav');
+    expect(controller.getSnapshot().filePlaying).toBe(true);
+
+    controller.stepTrack(-1);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(controller.getSnapshot().fileName).toBe('01.wav');
+    expect(controller.getSnapshot().filePlaying).toBe(true);
+
+    const [first, second] = controller.getSnapshot().playlist;
+    controller.removeTrack(first!.id);
+    expect(controller.getSnapshot().fileName).toBe('02.wav');
+    expect(controller.getSnapshot().filePlaying).toBe(false);
+    controller.removeTrack(second!.id);
+    expect(controller.getSnapshot().fileName).toBe('03.wav');
+    controller.removeTrack(controller.getSnapshot().playlist[0]!.id);
+    expect(controller.getSnapshot()).toMatchObject({
+      playlist: [],
+      currentTrackId: null,
+      file: null,
+      fileName: null,
+    });
+    expect(playFile).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps row selection separate from playback until a row is played', async () => {
+    const { device } = session();
+    const controller = mediaControllerFor(device);
+    const playFile = stubFilePlayback();
+    controller.chooseFiles([
+      new File(['01'], '01.wav', { type: 'audio/wav' }),
+      new File(['02'], '02.wav', { type: 'audio/wav' }),
+      new File(['03'], '03.wav', { type: 'audio/wav' }),
+    ]);
+    const [first, second, third] = controller.getSnapshot().playlist;
+    await controller.playFile();
+    expect(controller.getSnapshot()).toMatchObject({
+      fileName: '01.wav',
+      currentTrackId: first!.id,
+      selectedTrackId: first!.id,
+      filePlaying: true,
+    });
+
+    controller.selectTrack(second!.id);
+    expect(controller.getSnapshot()).toMatchObject({
+      fileName: '01.wav',
+      currentTrackId: first!.id,
+      selectedTrackId: second!.id,
+      filePlaying: true,
+    });
+    expect(playFile).toHaveBeenCalledTimes(1);
+
+    controller.playTrack(third!.id);
+    await settle();
+    expect(controller.getSnapshot()).toMatchObject({
+      fileName: '03.wav',
+      currentTrackId: third!.id,
+      selectedTrackId: third!.id,
+      filePlaying: true,
+    });
+    expect(playFile).toHaveBeenCalledTimes(2);
+
+    controller.stopFile();
+    controller.playTrack(third!.id);
+    await settle();
+    expect(controller.getSnapshot().filePlaying).toBe(true);
+    expect(playFile).toHaveBeenCalledTimes(3);
+  });
+
+  it('handles order, repeat-all and repeat-one playback modes', async () => {
+    const { device } = session();
+    const controller = mediaControllerFor(device);
+    const playFile = stubFilePlayback();
+    controller.chooseFiles([
+      new File(['one'], 'one.wav', { type: 'audio/wav' }),
+      new File(['two'], 'two.wav', { type: 'audio/wav' }),
+    ]);
+    await controller.playFile();
+    expect(controller.getSnapshot().filePlaying).toBe(true);
+
+    emitFileEnded(controller);
+    await settle();
+    expect(controller.getSnapshot()).toMatchObject({
+      fileName: 'two.wav',
+      filePlaying: true,
+    });
+    expect(controller.canStepTrack(-1)).toBe(true);
+    expect(controller.canStepTrack(1)).toBe(false);
+    emitFileEnded(controller);
+    await settle();
+    expect(controller.getSnapshot()).toMatchObject({
+      fileName: 'two.wav',
+      filePlaying: false,
+    });
+
+    controller.setPlayMode('repeat-all');
+    controller.stepTrack(1);
+    await settle();
+    expect(controller.getSnapshot().fileName).toBe('one.wav');
+    await controller.playFile();
+    controller.stepTrack(-1);
+    await settle();
+    expect(controller.getSnapshot()).toMatchObject({
+      fileName: 'two.wav',
+      filePlaying: true,
+    });
+    emitFileEnded(controller);
+    await settle();
+    expect(controller.getSnapshot()).toMatchObject({
+      fileName: 'one.wav',
+      filePlaying: true,
+    });
+
+    controller.setPlayMode('repeat-one');
+    controller.clearFile();
+    controller.addFiles([
+      new File(['one'], 'one.wav', { type: 'audio/wav' }),
+      new File(['two'], 'two.wav', { type: 'audio/wav' }),
+    ]);
+    await controller.playFile();
+    const calls = playFile.mock.calls.length;
+    emitFileEnded(controller);
+    await settle();
+    expect(controller.getSnapshot()).toMatchObject({
+      fileName: 'one.wav',
+      filePlaying: true,
+    });
+    expect(playFile).toHaveBeenCalledTimes(calls + 1);
+    controller.stepTrack(1);
+    await settle();
+    expect(controller.getSnapshot()).toMatchObject({
+      fileName: 'two.wav',
+      filePlaying: true,
+    });
+  });
+
+  it('shuffles in rounds, preserves pending order on append and steps back through history', async () => {
+    const { device } = session();
+    const controller = mediaControllerFor(device);
+    stubFilePlayback();
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    controller.chooseFiles([
+      new File(['a'], 'a.wav', { type: 'audio/wav' }),
+      new File(['b'], 'b.wav', { type: 'audio/wav' }),
+      new File(['c'], 'c.wav', { type: 'audio/wav' }),
+    ]);
+    const [a] = controller.getSnapshot().playlist;
+    controller.setPlayMode('shuffle');
+    controller.addFiles([new File(['d'], 'd.wav', { type: 'audio/wav' })]);
+    expect(controller.getSnapshot()).toMatchObject({
+      fileName: 'a.wav',
+      currentTrackId: a!.id,
+      selectedTrackId: a!.id,
+      playMode: 'shuffle',
+    });
+
+    await controller.playFile();
+    const order = [controller.getSnapshot().fileName];
+    for (let index = 0; index < 3; index += 1) {
+      emitFileEnded(controller);
+      await settle();
+      order.push(controller.getSnapshot().fileName);
+    }
+    expect(order).toEqual(['a.wav', 'c.wav', 'b.wav', 'd.wav']);
+    expect(controller.canStepTrack(-1)).toBe(true);
+
+    controller.stepTrack(-1);
+    await settle();
+    expect(controller.getSnapshot().fileName).toBe('b.wav');
+    controller.stepTrack(1);
+    await settle();
+    expect(controller.getSnapshot().fileName).toBe('d.wav');
+
+    const nextRound = [];
+    for (let index = 0; index < 4; index += 1) {
+      emitFileEnded(controller);
+      await settle();
+      nextRound.push(controller.getSnapshot().fileName);
+    }
+    expect(nextRound).toEqual(['b.wav', 'c.wav', 'd.wav', 'a.wav']);
   });
 
   it('records browser camera clips without unmounting the recorder', async () => {
@@ -713,11 +1215,16 @@ describe('the media snapshot helpers', () => {
       file: null,
       fileName: null,
       filePlaying: true,
+      filePreparing: false,
       filePosition: 10,
       fileElapsed: 0,
       fileTotal: 100,
       fileLevel: 0,
       fileEnvelope: [],
+      playlist: [],
+      currentTrackId: null,
+      selectedTrackId: null,
+      playMode: 'order',
       recordings: [],
       deviceRecording: false,
       recordingPlayback: null,

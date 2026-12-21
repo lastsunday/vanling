@@ -20,6 +20,8 @@ import {
   disposeMediaControllers,
   mediaControllerFor,
 } from '../src/mediaController';
+import { MediaSession } from '../src/media';
+import { clearFeedback, getFeedback } from '../src/feedback';
 import { BACKED } from '../src/schemas';
 import type { DeviceSession, DeviceSnapshot } from '../src/session';
 import { state } from './fixtures';
@@ -95,6 +97,7 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   disposeMediaControllers();
+  clearFeedback();
   vi.restoreAllMocks();
 });
 
@@ -106,6 +109,494 @@ describe('device card media sections', () => {
     expect(screen.getByText('Screen backlight')).toBeTruthy();
     expect(screen.queryByText('Current page')).toBeNull();
     expect(screen.queryByText('home')).toBeNull();
+  });
+
+  it('queues multiple files and a folder from the file source card', async () => {
+    const device = session();
+    const controller = mediaControllerFor(device);
+    vi.spyOn(MediaSession.prototype, 'fileWaveform').mockResolvedValue([0.5, 1]);
+    renderWithMantine(
+      <MediaPlaybackSection
+        session={device}
+        state={state}
+        send={() => {}}
+        online
+      />,
+    );
+    const card = document.querySelector('[data-source="file"]') as HTMLElement;
+    const inputs = card.querySelectorAll<HTMLInputElement>(
+      'input[type="file"]',
+    );
+    expect(inputs).toHaveLength(2);
+    expect(inputs[0]?.multiple).toBe(true);
+    expect(inputs[0]?.accept).toBe('audio/*');
+    expect(inputs[1]?.multiple).toBe(true);
+    expect(
+      (inputs[1] as (HTMLInputElement & { webkitdirectory: boolean }) | undefined)
+        ?.webkitdirectory,
+    ).toBe(true);
+
+    const relative = (name: string, path: string) => {
+      const file = new File([name], name, { type: 'audio/mpeg' });
+      Object.defineProperty(file, 'webkitRelativePath', { value: path });
+      return file;
+    };
+    const files = [
+      relative('03.mp3', 'Set/03.mp3'),
+      relative('01.mp3', 'Set/01.mp3'),
+      relative('02.mp3', 'Set/02.mp3'),
+    ];
+    fireEvent.change(inputs[1]!, { target: { files } });
+    await waitFor(() =>
+      expect(card.querySelectorAll('.audio-playlist-item')).toHaveLength(3),
+    );
+    expect(card.querySelector('.audio-player-copy')?.textContent).toContain(
+      '01.mp3',
+    );
+    expect(card.querySelector('.audio-player-copy')?.textContent).toContain(
+      '1 / 3',
+    );
+    expect(controller.getSnapshot().playlist.map((track) => track.path)).toEqual(
+      ['Set/01.mp3', 'Set/02.mp3', 'Set/03.mp3'],
+    );
+
+    fireEvent.click(screen.getByLabelText('Next track'));
+    await waitFor(() =>
+      expect(card.querySelector('.audio-player-copy')?.textContent).toContain(
+        '02.mp3',
+      ),
+    );
+    expect(card.querySelector('.is-current')?.textContent).toContain('02.mp3');
+
+    fireEvent.click(screen.getByLabelText('Remove 01.mp3'));
+    await waitFor(() =>
+      expect(card.querySelectorAll('.audio-playlist-item')).toHaveLength(2),
+    );
+    expect(controller.getSnapshot().playlist.map((track) => track.name)).toEqual(
+      ['02.mp3', '03.mp3'],
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Clear playlist' }),
+    );
+    await waitFor(() =>
+      expect(card.querySelector('.audio-playlist')).toBeNull(),
+    );
+    expect(card.querySelector('.audio-player-copy')?.textContent).toContain(
+      'No file selected',
+    );
+  });
+
+  it('keeps the file header reorder controls and shows playback actions in the main row', async () => {
+    const device = session();
+    renderWithMantine(
+      <MediaPlaybackSection
+        session={device}
+        state={state}
+        send={() => {}}
+        online
+      />,
+    );
+    const card = document.querySelector('[data-source="file"]') as HTMLElement;
+    expect(
+      Array.from(
+        card.querySelectorAll('.media-source-controls button'),
+        (button) => button.getAttribute('aria-label'),
+      ),
+    ).toEqual([
+      'Collapse File playback',
+      'Move File playback up',
+      'Move File playback down',
+    ]);
+    expect(
+      Array.from(
+        card.querySelectorAll('.audio-player-actions > button'),
+        (button) => button.getAttribute('aria-label'),
+      ),
+    ).toEqual([
+      'Add audio',
+      'Previous track',
+      'Play on device',
+      'Next track',
+      'Stop',
+      'Advanced parameters',
+      'Waveform style',
+      'More actions',
+    ]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add audio' }));
+    expect(
+      await screen.findByRole('menuitem', { name: 'Add files' }),
+    ).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Add folder' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    const menu = document.querySelector('.media-more-list') as HTMLElement;
+    expect(
+      Array.from(menu.querySelectorAll('button'), (button) =>
+        button.getAttribute('aria-label'),
+      ),
+    ).toEqual(['Remove File playback', 'Clear playlist']);
+  });
+
+  it('keeps only add, play and more on a narrow card and folds navigation into the menu', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'clientWidth',
+    );
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      // A 4-column card at the 1320px workspace width yields a 253px row.
+      get: () => 253,
+    });
+    try {
+      const device = session();
+      renderWithMantine(
+        <MediaPlaybackSection
+          session={device}
+          state={state}
+          send={() => {}}
+          online
+        />,
+      );
+      const card = document.querySelector('[data-source="file"]') as HTMLElement;
+      await waitFor(() =>
+        expect(card.querySelector('.audio-player-row.is-narrow')).toBeTruthy(),
+      );
+      expect(
+        Array.from(
+          card.querySelectorAll('.audio-player-actions > button'),
+          (button) => button.getAttribute('aria-label'),
+        ),
+      ).toEqual(['Add audio', 'Play on device', 'More actions']);
+
+      fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+      const menu = document.querySelector('.media-more-list') as HTMLElement;
+      expect(
+        Array.from(menu.querySelectorAll('button'), (button) =>
+          button.getAttribute('aria-label'),
+        ),
+      ).toEqual([
+        'Previous track',
+        'Next track',
+        'Stop',
+        'Advanced parameters',
+        'Waveform style',
+        'Remove File playback',
+        'Clear playlist',
+      ]);
+      expect(
+        screen
+          .getByRole('button', { name: 'Next track' })
+          .hasAttribute('disabled'),
+      ).toBe(true);
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Advanced parameters' }),
+      );
+      expect(
+        await screen.findByRole('button', { name: 'Back' }),
+      ).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      fireEvent.click(
+        await screen.findByRole('button', { name: 'Waveform style' }),
+      );
+      expect(
+        await screen.findByRole('button', { name: 'Back' }),
+      ).toBeTruthy();
+      expect(document.querySelector('.waveform-style-option')).toBeTruthy();
+    } finally {
+      if (descriptor) {
+        Object.defineProperty(HTMLElement.prototype, 'clientWidth', descriptor);
+      } else {
+        delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+      }
+    }
+  });
+
+  it('keeps six row actions on a medium card and truncates status lines with titles', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(
+      HTMLElement.prototype,
+      'clientWidth',
+    );
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get: () => 340,
+    });
+    try {
+      const device = session();
+      const controller = mediaControllerFor(device);
+      vi.spyOn(MediaSession.prototype, 'fileWaveform').mockResolvedValue([1]);
+      renderWithMantine(
+        <MediaPlaybackSection
+          session={device}
+          state={state}
+          send={() => {}}
+          online
+        />,
+      );
+      const card = document.querySelector('[data-source="file"]') as HTMLElement;
+      await waitFor(() =>
+        expect(card.querySelector('.audio-player-row.is-medium')).toBeTruthy(),
+      );
+      const input = card.querySelector<HTMLInputElement>(
+        'input[type="file"]',
+      )!;
+      fireEvent.change(input, {
+        target: {
+          files: [new File(['one'], '01.wav', { type: 'audio/wav' })],
+        },
+      });
+      await waitFor(() =>
+        expect(card.querySelectorAll('.audio-playlist-item')).toHaveLength(1),
+      );
+      expect(controller.getSnapshot().playlist).toHaveLength(1);
+      expect(
+        Array.from(
+          card.querySelectorAll('.audio-player-actions > button'),
+          (button) => button.getAttribute('aria-label'),
+        ),
+      ).toEqual([
+        'Add audio',
+        'Previous track',
+        'Play on device',
+        'Next track',
+        'Stop',
+        'More actions',
+      ]);
+      const statuses = Array.from(
+        card.querySelectorAll('.audio-player-status'),
+        (node) => ({ text: node.textContent, title: node.getAttribute('title') }),
+      );
+      expect(statuses).toEqual([
+        { text: 'ready · 1 / 1', title: 'ready · 1 / 1' },
+        {
+          text: 'File 48 kbit/s · Batch 50',
+          title: 'File 48 kbit/s · Batch 50',
+        },
+      ]);
+
+      fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+      const menu = document.querySelector('.media-more-list') as HTMLElement;
+      expect(
+        Array.from(menu.querySelectorAll('button'), (button) =>
+          button.getAttribute('aria-label'),
+        ),
+      ).toEqual([
+        'Advanced parameters',
+        'Waveform style',
+        'Remove File playback',
+        'Clear playlist',
+      ]);
+    } finally {
+      if (descriptor) {
+        Object.defineProperty(HTMLElement.prototype, 'clientWidth', descriptor);
+      } else {
+        delete (HTMLElement.prototype as { clientWidth?: number }).clientWidth;
+      }
+    }
+  });
+
+  it('selects on click, plays on double click or the row play button, and shows two status lines', async () => {
+    const device = session();
+    const controller = mediaControllerFor(device);
+    vi.spyOn(MediaSession.prototype, 'startPlayback').mockImplementation(
+      () => {},
+    );
+    vi.spyOn(MediaSession.prototype, 'stopFile').mockImplementation(() => {});
+    vi.spyOn(MediaSession.prototype, 'fileWaveform').mockResolvedValue([0.5, 1]);
+    const playFile = vi
+      .spyOn(MediaSession.prototype, 'playFile')
+      .mockResolvedValue();
+    renderWithMantine(
+      <MediaPlaybackSection
+        session={device}
+        state={state}
+        send={() => {}}
+        online
+      />,
+    );
+    const card = document.querySelector('[data-source="file"]') as HTMLElement;
+    const inputs = card.querySelectorAll<HTMLInputElement>(
+      'input[type="file"]',
+    );
+    fireEvent.change(inputs[0]!, {
+      target: {
+        files: [
+          new File(['one'], '01.wav', { type: 'audio/wav' }),
+          new File(['two'], '02.wav', { type: 'audio/wav' }),
+          new File(['three'], '03.wav', { type: 'audio/wav' }),
+        ],
+      },
+    });
+    await waitFor(() =>
+      expect(card.querySelectorAll('.audio-playlist-item')).toHaveLength(3),
+    );
+    const statuses = Array.from(
+      card.querySelectorAll('.audio-player-status'),
+      (node) => node.textContent,
+    );
+    expect(statuses).toEqual([
+      'ready · 1 / 3',
+      'File 48 kbit/s · Batch 50',
+    ]);
+
+    fireEvent.click(screen.getByLabelText('Select 02.wav'));
+    expect(controller.getSnapshot()).toMatchObject({
+      selectedTrackId: controller.getSnapshot().playlist[1]?.id,
+      currentTrackId: controller.getSnapshot().playlist[0]?.id,
+      filePlaying: false,
+    });
+    expect(playFile).not.toHaveBeenCalled();
+    expect(card.querySelector('.is-selected')?.textContent).toContain('02.wav');
+    expect(card.querySelector('.is-current')?.textContent).toContain('01.wav');
+
+    fireEvent.doubleClick(screen.getByLabelText('Select 02.wav'));
+    await waitFor(() =>
+      expect(controller.getSnapshot()).toMatchObject({
+        fileName: '02.wav',
+        filePlaying: true,
+      }),
+    );
+    expect(playFile).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByLabelText('Play 03.wav'));
+    await waitFor(() =>
+      expect(controller.getSnapshot()).toMatchObject({
+        fileName: '03.wav',
+        filePlaying: true,
+      }),
+    );
+    expect(playFile).toHaveBeenCalledTimes(2);
+    await waitFor(() =>
+      expect(card.querySelector('.is-current')?.textContent).toContain(
+        '03.wav',
+      ),
+    );
+  });
+
+  it('collapses the playlist title, switches modes from the mode menu and scrolls rows into view', async () => {
+    const device = session();
+    const controller = mediaControllerFor(device);
+    vi.spyOn(MediaSession.prototype, 'fileWaveform').mockResolvedValue([1]);
+    renderWithMantine(
+      <MediaPlaybackSection
+        session={device}
+        state={state}
+        send={() => {}}
+        online
+      />,
+    );
+    const card = document.querySelector('[data-source="file"]') as HTMLElement;
+    const inputs = card.querySelectorAll<HTMLInputElement>(
+      'input[type="file"]',
+    );
+    fireEvent.change(inputs[0]!, {
+      target: {
+        files: [
+          new File(['one'], '01.wav', { type: 'audio/wav' }),
+          new File(['two'], '02.wav', { type: 'audio/wav' }),
+        ],
+      },
+    });
+    await waitFor(() =>
+      expect(card.querySelectorAll('.audio-playlist-item')).toHaveLength(2),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse playlist' }));
+    await waitFor(() =>
+      expect(card.querySelector('.audio-playlist-items')).toBeNull(),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Expand playlist' }));
+    await waitFor(() =>
+      expect(card.querySelectorAll('.audio-playlist-item')).toHaveLength(2),
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Play mode' }));
+    for (const name of ['In order', 'Repeat all', 'Repeat one', 'Shuffle']) {
+      expect(
+        await screen.findByRole('menuitem', { name }),
+      ).toBeTruthy();
+    }
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Shuffle' }));
+    expect(controller.getSnapshot().playMode).toBe('shuffle');
+
+    const scrollIntoView = vi.mocked(Element.prototype.scrollIntoView);
+    scrollIntoView.mockClear();
+    fireEvent.click(screen.getByLabelText('Select 02.wav'));
+    await waitFor(() =>
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' }),
+    );
+  });
+
+  it('appends files while playing without interrupting and updates the queue status', async () => {
+    const device = session();
+    const controller = mediaControllerFor(device);
+    vi.spyOn(MediaSession.prototype, 'startPlayback').mockImplementation(
+      () => {},
+    );
+    vi.spyOn(MediaSession.prototype, 'stopFile').mockImplementation(() => {});
+    vi.spyOn(MediaSession.prototype, 'fileWaveform').mockResolvedValue([1]);
+    const playFile = vi
+      .spyOn(MediaSession.prototype, 'playFile')
+      .mockResolvedValue();
+    renderWithMantine(
+      <MediaPlaybackSection
+        session={device}
+        state={state}
+        send={() => {}}
+        online
+      />,
+    );
+    const card = document.querySelector('[data-source="file"]') as HTMLElement;
+    const input = card.querySelector<HTMLInputElement>(
+      'input[type="file"]',
+    )!;
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File(['one'], '01.wav', { type: 'audio/wav' }),
+          new File(['two'], '02.wav', { type: 'audio/wav' }),
+        ],
+      },
+    });
+    await waitFor(() =>
+      expect(card.querySelectorAll('.audio-playlist-item')).toHaveLength(2),
+    );
+    fireEvent.click(screen.getByLabelText('Play on device'));
+    await waitFor(() =>
+      expect(controller.getSnapshot()).toMatchObject({
+        fileName: '01.wav',
+        filePlaying: true,
+      }),
+    );
+
+    fireEvent.change(input, {
+      target: {
+        files: [
+          new File(['three'], '03.wav', { type: 'audio/wav' }),
+          new File(['notes'], 'notes.txt', { type: 'text/plain' }),
+        ],
+      },
+    });
+    await waitFor(() =>
+      expect(card.querySelectorAll('.audio-playlist-item')).toHaveLength(3),
+    );
+    expect(controller.getSnapshot()).toMatchObject({
+      fileName: '01.wav',
+      filePlaying: true,
+    });
+    expect(playFile).toHaveBeenCalledTimes(1);
+    expect(
+      Array.from(
+        card.querySelectorAll('.audio-player-status'),
+        (node) => node.textContent,
+      ),
+    ).toEqual(['playing · 1 / 3', 'File 48 kbit/s · Batch 50']);
+    expect(getFeedback(controller.address)).toMatchObject({
+      message: 'media.addedTracks',
+      params: { added: 1, ignored: 1 },
+    });
   });
 
   it('adds the microphone source on demand and stops it when its card is removed', async () => {
@@ -147,7 +638,10 @@ describe('device card media sections', () => {
     );
     expect(talk).toHaveBeenCalledWith(false);
 
-    fireEvent.click(screen.getByLabelText('Remove File playback'));
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Remove File playback' }),
+    );
     await waitFor(() =>
       expect(
         screen.getByText('No sources yet; use + above to add one.'),

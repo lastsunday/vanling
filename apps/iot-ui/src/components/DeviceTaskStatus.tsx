@@ -32,11 +32,13 @@ export function DeviceTaskStatus({
   const hasFile =
     media.fileName !== null &&
     (media.filePlaying || media.filePosition > 0 || media.fileTotal > 0 || media.file !== null);
-  const fileStatus = media.filePlaying
-    ? t('tasks.filePlaying')
-    : media.fileTotal > 0
-      ? t('tasks.filePaused')
-      : t('tasks.fileReady');
+  const fileStatus = media.filePreparing
+    ? t('media.filePreparing')
+    : media.filePlaying
+      ? t('tasks.filePlaying')
+      : media.fileTotal > 0
+        ? t('tasks.filePaused')
+        : t('tasks.fileReady');
 
   if (!hasFile && tasks.length === 0) {
     return showEmpty ? (
@@ -65,7 +67,11 @@ export function DeviceTaskStatus({
                 variant="light"
                 color="red"
                 onClick={onStopFile}
-                disabled={!media.filePlaying && media.filePosition === 0}
+                disabled={
+                  !media.filePreparing &&
+                  !media.filePlaying &&
+                  media.filePosition === 0
+                }
               >
                 {t('tasks.stop')}
               </Button>

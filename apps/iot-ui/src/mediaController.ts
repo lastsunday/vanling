@@ -73,7 +73,7 @@ export function activeMediaTasks(
   if (snapshot.remote) {
     tasks.push('remote');
   }
-  if (snapshot.filePlaying) {
+  if (snapshot.filePlaying || snapshot.filePreparing) {
     tasks.push('file');
   }
   if (state?.playback === 1) {
@@ -114,6 +114,22 @@ export interface DownloadedRecording {
   total: number;
 }
 
+/** One queued file: the browser keeps the handle, so a folder costs no reads until play. */
+export interface PlaylistTrack {
+  id: number;
+  name: string;
+  path: string;
+}
+
+export type PlayMode = 'order' | 'repeat-all' | 'repeat-one' | 'shuffle';
+
+export interface AddFilesResult {
+  added: number;
+  ignored: number;
+}
+
+type QueuedTrack = PlaylistTrack & { file: File };
+
 export interface MediaSnapshot {
   revision: number;
   connected: boolean;
@@ -130,10 +146,15 @@ export interface MediaSnapshot {
   fileName: string | null;
   fileEnvelope: readonly number[];
   filePlaying: boolean;
+  filePreparing: boolean;
   filePosition: number;
   fileElapsed: number;
   fileTotal: number;
   fileLevel: number;
+  playlist: readonly PlaylistTrack[];
+  currentTrackId: number | null;
+  selectedTrackId: number | null;
+  playMode: PlayMode;
   recordings: readonly Recording[];
   deviceRecording: boolean;
   recordingPlayback: number | null;
@@ -142,6 +163,20 @@ export interface MediaSnapshot {
   downloadedRecording: DownloadedRecording | null;
   error: string | null;
 }
+
+const FILE_HALTED = {
+  filePlaying: false,
+  filePreparing: false,
+  filePosition: 0,
+  fileElapsed: 0,
+  fileLevel: 0,
+} as const satisfies Partial<MediaSnapshot>;
+
+const FILE_CLEARED = {
+  ...FILE_HALTED,
+  fileEnvelope: [],
+  fileTotal: 0,
+} as const satisfies Partial<MediaSnapshot>;
 
 const INITIAL: MediaSnapshot = {
   revision: 0,
@@ -159,10 +194,15 @@ const INITIAL: MediaSnapshot = {
   fileName: null,
   fileEnvelope: [],
   filePlaying: false,
+  filePreparing: false,
   filePosition: 0,
   fileElapsed: 0,
   fileTotal: 0,
   fileLevel: 0,
+  playlist: [],
+  currentTrackId: null,
+  selectedTrackId: null,
+  playMode: 'order',
   recordings: [],
   deviceRecording: false,
   recordingPlayback: null,
@@ -171,6 +211,48 @@ const INITIAL: MediaSnapshot = {
   downloadedRecording: null,
   error: null,
 };
+
+const AUDIO_EXTENSIONS = new Set([
+  'aac',
+  'aif',
+  'aiff',
+  'caf',
+  'flac',
+  'm4a',
+  'm4b',
+  'mp3',
+  'oga',
+  'ogg',
+  'opus',
+  'wav',
+  'weba',
+  'webm',
+]);
+
+/** Folder pickers may leave `type` empty, so the extension is the second signal. */
+function isAudioFile(file: File): boolean {
+  if (file.type.startsWith('audio/')) {
+    return true;
+  }
+  const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
+  return AUDIO_EXTENSIONS.has(extension);
+}
+
+function trackPath(file: File): string {
+  const relative = (file as File & { webkitRelativePath?: string })
+    .webkitRelativePath;
+  return relative || file.name;
+}
+
+function compareTracks(
+  left: { path: string },
+  right: { path: string },
+): number {
+  return left.path.localeCompare(right.path, undefined, {
+    numeric: true,
+    sensitivity: 'base',
+  });
+}
 
 const controllers = new Map<string, MediaController>();
 let controllerList: readonly MediaController[] = [];
@@ -247,6 +329,12 @@ export class MediaController {
   private canvas: HTMLCanvasElement | null = null;
   private preview: HTMLVideoElement | null = null;
   private fileToken = 0;
+  private tracks: QueuedTrack[] = [];
+  private nextTrackId = 1;
+  private shuffleQueue: number[] = [];
+  private shuffleHistory: number[] = [];
+  private shuffleFuture: number[] = [];
+  private preparing: { id: number; token: number } | null = null;
   private talkToken = 0;
   private talkPending = false;
   private recorder: MediaRecorder | null = null;
@@ -281,15 +369,16 @@ export class MediaController {
         return session.getSnapshot().status === 'open';
       },
       onFileProgress: (status) => this.onFileProgress(status),
-      onFileEnvelope: (values) => this.patch({ fileEnvelope: values }),
-      onFileEnded: () => {
-        this.patch({
-          filePlaying: false,
-          filePosition: 0,
-          fileElapsed: 0,
-          fileLevel: 0,
-        });
+      onFileEnvelope: (values) => {
+        if (
+          this.preparing !== null &&
+          this.preparing.token === this.fileToken &&
+          this.preparing.id === this.state.currentTrackId
+        ) {
+          this.patch({ fileEnvelope: values });
+        }
       },
+      onFileEnded: () => this.onFileEnded(),
       flushSpeaker: () => this.session.flushSpeaker(),
       onError: (message) => this.patch({ error: message }),
       onRecordingChunk: (chunk) => this.onRecordingChunk(chunk),
@@ -680,50 +769,291 @@ export class MediaController {
     return this.media.readSpectrum(bands);
   }
 
+  /** Appends the audio files in `files` to the queue, reporting ignored non-audio files. */
+  addFiles(files: readonly File[] | FileList | null): AddFilesResult {
+    const list = Array.from(files ?? []);
+    const audio = list.filter(isAudioFile);
+    const ignored = list.length - audio.length;
+    if (audio.length === 0) {
+      if (list.length === 0) {
+        flashFeedback(this.address, 'media.emptyFolder', 'info');
+      } else {
+        flashFeedback(this.address, 'media.noAudioFiles', 'warn', undefined, {
+          ignored,
+        });
+      }
+      return { added: 0, ignored };
+    }
+    const hadTracks = this.tracks.length > 0;
+    const picked: QueuedTrack[] = audio
+      .map((file) => ({ file, name: file.name, path: trackPath(file) }))
+      .sort(compareTracks)
+      .map(({ file, name, path }) => ({
+        id: this.nextTrackId++,
+        file,
+        name,
+        path,
+      }));
+    this.tracks.push(...picked);
+    if (!hadTracks) {
+      const first = picked[0]!;
+      if (this.state.playMode === 'shuffle') {
+        this.shuffleQueue = this.shuffleIds(
+          picked.slice(1).map((track) => track.id),
+        );
+        this.shuffleHistory = [];
+        this.shuffleFuture = [];
+      }
+      this.patch({
+        ...FILE_CLEARED,
+        playlist: this.playlistMeta(),
+        currentTrackId: first.id,
+        selectedTrackId: first.id,
+        file: first.file,
+        fileName: first.name,
+      });
+      this.previewWaveform(first);
+    } else {
+      if (this.state.playMode === 'shuffle') {
+        this.shuffleQueue.push(
+          ...this.shuffleIds(picked.map((track) => track.id)),
+        );
+      }
+      this.patch({ playlist: this.playlistMeta() });
+    }
+    flashFeedback(this.address, 'media.addedTracks', 'ok', 3200, {
+      added: picked.length,
+      ignored,
+    });
+    return { added: picked.length, ignored };
+  }
+
+  /** Backwards-compatible count for callers that do not need the ignored tally. */
+  chooseFiles(files: readonly File[] | FileList | null): number {
+    return this.addFiles(files).added;
+  }
+
+  /** Keeps the old single-file callers working without a second playlist code path. */
   chooseFile(file: File | null): void {
-    if (!file) {
+    this.addFiles(file ? [file] : null);
+  }
+
+  /** Highlights one row without changing playback, progress or the loaded track. */
+  selectTrack(id: number): void {
+    if (!this.tracks.some((item) => item.id === id)) {
+      return;
+    }
+    if (this.state.selectedTrackId === id) {
+      return;
+    }
+    this.patch({ selectedTrackId: id });
+  }
+
+  /** Double-click or the row play button: switches immediately and starts playback. */
+  playTrack(id: number): void {
+    const track = this.tracks.find((item) => item.id === id);
+    if (!track) {
+      return;
+    }
+    if (this.state.currentTrackId === id) {
+      if (this.state.selectedTrackId !== id) {
+        this.patch({ selectedTrackId: id });
+      }
+      if (this.state.filePlaying || this.state.filePreparing) {
+        return;
+      }
+      if (
+        this.state.file &&
+        this.state.filePosition > 0 &&
+        this.state.filePosition < 100
+      ) {
+        void this.toggleFile();
+        return;
+      }
+      void this.playFile();
+      return;
+    }
+    if (this.state.playMode === 'shuffle') {
+      const current = this.state.currentTrackId;
+      this.removeFromShuffleQueues(id);
+      this.shuffleFuture = [];
+      if (current !== null) {
+        this.pushShuffleHistory(current);
+      }
+    }
+    this.switchTrack(track, true);
+  }
+
+  setPlayMode(mode: PlayMode): void {
+    if (this.state.playMode === mode) {
+      return;
+    }
+    this.shuffleQueue = [];
+    this.shuffleHistory = [];
+    this.shuffleFuture = [];
+    if (mode === 'shuffle') {
+      const current = this.state.currentTrackId;
+      const ids = this.tracks
+        .map((track) => track.id)
+        .filter((id) => id !== current);
+      this.shuffleQueue = this.shuffleIds(ids);
+    }
+    this.patch({ playMode: mode });
+  }
+
+  /** Whether the previous/next control has somewhere to go in the current mode. */
+  canStepTrack(delta: -1 | 1): boolean {
+    const { playlist, currentTrackId, playMode } = this.state;
+    if (playlist.length === 0) {
+      return false;
+    }
+    if (playMode === 'shuffle') {
+      if (delta === 1) {
+        return true;
+      }
+      const alive = new Set(this.tracks.map((track) => track.id));
+      return this.shuffleHistory.some(
+        (id) => alive.has(id) && id !== currentTrackId,
+      );
+    }
+    const index =
+      currentTrackId === null
+        ? -1
+        : playlist.findIndex((track) => track.id === currentTrackId);
+    if (index < 0) {
+      return false;
+    }
+    if (playMode === 'repeat-all') {
+      return true;
+    }
+    return delta < 0 ? index > 0 : index < playlist.length - 1;
+  }
+
+  stepTrack(delta: -1 | 1): void {
+    if (this.tracks.length === 0) {
+      return;
+    }
+    const play = this.state.filePlaying;
+    const currentId = this.state.currentTrackId;
+    if (this.state.playMode === 'shuffle') {
+      const nextId =
+        delta === 1
+          ? this.takeShuffleNext(currentId)
+          : this.previousShuffleId(currentId);
+      const next = nextId === null ? undefined : this.trackById(nextId);
+      if (next) {
+        this.switchTrack(next, play);
+      }
+      return;
+    }
+    const index = this.currentTrackIndex();
+    if (index < 0) {
+      return;
+    }
+    let nextIndex = index + delta;
+    if (this.state.playMode === 'repeat-all') {
+      nextIndex = (nextIndex + this.tracks.length) % this.tracks.length;
+    }
+    if (nextIndex < 0 || nextIndex >= this.tracks.length) {
+      return;
+    }
+    const next = this.tracks[nextIndex];
+    if (next) {
+      this.switchTrack(next, play);
+    }
+  }
+
+  /** Removes one queued file; removing the current one stops and picks a neighbour. */
+  removeTrack(id: number): void {
+    const index = this.tracks.findIndex((item) => item.id === id);
+    if (index < 0) {
+      return;
+    }
+    const current = this.state.currentTrackId === id;
+    const selected = this.state.selectedTrackId === id;
+    this.tracks.splice(index, 1);
+    this.removeFromShuffleQueues(id);
+    if (!current) {
+      const patch: Partial<MediaSnapshot> = { playlist: this.playlistMeta() };
+      if (selected) {
+        patch.selectedTrackId = this.state.currentTrackId;
+      }
+      this.patch(patch);
       return;
     }
     this.media.stopFile();
-    const token = ++this.fileToken;
+    this.fileToken += 1;
+    this.preparing = null;
+    let next: QueuedTrack | undefined;
+    if (this.state.playMode === 'shuffle') {
+      const nextId = this.takeShuffleNext(id, false);
+      next = nextId === null ? undefined : this.trackById(nextId);
+    }
+    if (!next) {
+      next = this.tracks[Math.min(index, this.tracks.length - 1)];
+    }
+    if (!next) {
+      this.patch({
+        ...FILE_CLEARED,
+        playlist: [],
+        currentTrackId: null,
+        selectedTrackId: null,
+        file: null,
+        fileName: null,
+      });
+      return;
+    }
     this.patch({
-      file,
-      fileName: file.name,
-      fileEnvelope: [],
-      filePlaying: false,
-      filePosition: 0,
-      fileElapsed: 0,
-      fileTotal: 0,
-      fileLevel: 0,
+      ...FILE_CLEARED,
+      playlist: this.playlistMeta(),
+      currentTrackId: next.id,
+      selectedTrackId: next.id,
+      file: next.file,
+      fileName: next.name,
     });
-    void this.media
-      .fileWaveform(file)
-      .then((values) => {
-        if (!this.disposed && this.fileToken === token) {
-          this.patch({ fileEnvelope: values });
-        }
-      })
-      .catch(() => undefined);
+    this.previewWaveform(next);
   }
 
   async playFile(): Promise<void> {
     const file = this.state.file;
-    if (!file) {
+    const id = this.state.currentTrackId;
+    if (!file || id === null) {
       return;
     }
+    const token = ++this.fileToken;
+    this.preparing = { id, token };
     this.setError(null);
+    this.patch({ filePreparing: true });
     try {
       this.media.startPlayback();
       await this.media.playFile(file);
-      if (!this.disposed) {
-        this.patch({ filePlaying: true });
+      if (
+        this.disposed ||
+        token !== this.fileToken ||
+        this.state.currentTrackId !== id
+      ) {
+        return;
       }
+      this.preparing = null;
+      this.patch({ filePlaying: true, filePreparing: false });
     } catch (problem) {
+      if (
+        this.disposed ||
+        token !== this.fileToken ||
+        this.state.currentTrackId !== id
+      ) {
+        return;
+      }
+      this.preparing = null;
+      this.patch({ filePreparing: false });
       this.fail(problem);
     }
   }
 
   async toggleFile(): Promise<void> {
+    if (this.state.filePreparing) {
+      return;
+    }
     if (this.state.filePlaying) {
       this.media.pauseFile();
       return;
@@ -736,29 +1066,204 @@ export class MediaController {
   }
 
   stopFile(): void {
+    this.fileToken += 1;
+    this.preparing = null;
+    this.media.stopFile();
+    this.patch({ ...FILE_HALTED });
+  }
+
+  /** Stops file playback and drops the whole playlist when its source card is removed. */
+  clearFile(): void {
+    this.fileToken += 1;
+    this.preparing = null;
+    this.tracks = [];
+    this.shuffleQueue = [];
+    this.shuffleHistory = [];
+    this.shuffleFuture = [];
     this.media.stopFile();
     this.patch({
-      filePlaying: false,
-      filePosition: 0,
-      fileElapsed: 0,
-      fileLevel: 0,
+      ...FILE_CLEARED,
+      playlist: [],
+      currentTrackId: null,
+      selectedTrackId: null,
+      file: null,
+      fileName: null,
     });
   }
 
-  /** Stops file playback and drops the chosen file when its source card is removed. */
-  clearFile(): void {
-    this.fileToken += 1;
+  private switchTrack(track: QueuedTrack, play: boolean): void {
     this.media.stopFile();
+    this.fileToken += 1;
+    this.preparing = null;
     this.patch({
-      file: null,
-      fileName: null,
-      fileEnvelope: [],
-      filePlaying: false,
-      filePosition: 0,
-      fileElapsed: 0,
-      fileTotal: 0,
-      fileLevel: 0,
+      ...FILE_CLEARED,
+      currentTrackId: track.id,
+      selectedTrackId: track.id,
+      file: track.file,
+      fileName: track.name,
     });
+    if (play) {
+      void this.playFile();
+    } else {
+      this.previewWaveform(track);
+    }
+  }
+
+  private trackById(id: number): QueuedTrack | undefined {
+    return this.tracks.find((track) => track.id === id);
+  }
+
+  private currentTrackIndex(): number {
+    const id = this.state.currentTrackId;
+    return id === null ? -1 : this.tracks.findIndex((item) => item.id === id);
+  }
+
+  private playlistMeta(): PlaylistTrack[] {
+    return this.tracks.map(({ id, name, path }) => ({ id, name, path }));
+  }
+
+  private shuffleIds(ids: readonly number[]): number[] {
+    const next = [...ids];
+    for (let index = next.length - 1; index > 0; index -= 1) {
+      const swap = Math.floor(Math.random() * (index + 1));
+      [next[index], next[swap]] = [next[swap]!, next[index]!];
+    }
+    return next;
+  }
+
+  private pushShuffleHistory(id: number): void {
+    if (this.shuffleHistory[this.shuffleHistory.length - 1] === id) {
+      return;
+    }
+    this.shuffleHistory.push(id);
+    if (this.shuffleHistory.length > 200) {
+      this.shuffleHistory.splice(0, this.shuffleHistory.length - 200);
+    }
+  }
+
+  private removeFromShuffleHistory(id: number): void {
+    this.shuffleHistory = this.shuffleHistory.filter((item) => item !== id);
+  }
+
+  private removeFromShuffleQueues(id: number): void {
+    this.shuffleQueue = this.shuffleQueue.filter((item) => item !== id);
+    this.shuffleFuture = this.shuffleFuture.filter((item) => item !== id);
+    this.removeFromShuffleHistory(id);
+  }
+
+  private takeShuffleNext(
+    currentId: number | null,
+    recordHistory = true,
+  ): number | null {
+    const alive = new Set(this.tracks.map((track) => track.id));
+    while (this.shuffleFuture.length > 0) {
+      const id = this.shuffleFuture.pop()!;
+      if (alive.has(id) && id !== currentId) {
+        if (recordHistory && currentId !== null) {
+          this.pushShuffleHistory(currentId);
+        }
+        return id;
+      }
+    }
+    while (this.shuffleQueue.length > 0) {
+      const id = this.shuffleQueue.shift()!;
+      if (alive.has(id) && id !== currentId) {
+        if (recordHistory && currentId !== null) {
+          this.pushShuffleHistory(currentId);
+        }
+        return id;
+      }
+    }
+    if (alive.size === 0) {
+      return null;
+    }
+    const ids = this.shuffleIds([...alive]);
+    if (ids.length > 1 && ids[0] === currentId) {
+      const swap = 1 + Math.floor(Math.random() * (ids.length - 1));
+      [ids[0], ids[swap]] = [ids[swap]!, ids[0]!];
+    }
+    this.shuffleQueue = ids;
+    this.shuffleFuture = [];
+    if (recordHistory && currentId !== null) {
+      this.pushShuffleHistory(currentId);
+    }
+    return this.shuffleQueue.shift() ?? null;
+  }
+
+  private previousShuffleId(currentId: number | null): number | null {
+    const alive = new Set(this.tracks.map((track) => track.id));
+    while (this.shuffleHistory.length > 0) {
+      const id = this.shuffleHistory.pop()!;
+      if (alive.has(id) && id !== currentId) {
+        if (currentId !== null) {
+          this.shuffleFuture.push(currentId);
+        }
+        return id;
+      }
+    }
+    return null;
+  }
+
+  /** Envelope for a selected but not playing track; playback supplies its own later. */
+  private previewWaveform(track: QueuedTrack): void {
+    const token = this.fileToken;
+    void this.media
+      .fileWaveform(track.file)
+      .then((values) => {
+        if (
+          !this.disposed &&
+          token === this.fileToken &&
+          this.state.currentTrackId === track.id
+        ) {
+          this.patch({ fileEnvelope: values });
+        }
+      })
+      .catch(() => undefined);
+  }
+
+  private onFileEnded(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.preparing = null;
+    this.patch({ ...FILE_HALTED });
+    if (!this.connected) {
+      return;
+    }
+    const currentId = this.state.currentTrackId;
+    if (currentId === null) {
+      return;
+    }
+    const mode = this.state.playMode;
+    if (mode === 'repeat-one') {
+      if (this.trackById(currentId)) {
+        void this.playFile();
+      }
+      return;
+    }
+    if (mode === 'shuffle') {
+      const nextId = this.takeShuffleNext(currentId);
+      const next = nextId === null ? undefined : this.trackById(nextId);
+      if (next) {
+        this.switchTrack(next, true);
+      }
+      return;
+    }
+    const index = this.currentTrackIndex();
+    if (index < 0) {
+      return;
+    }
+    if (mode === 'repeat-all') {
+      const next = this.tracks[(index + 1) % this.tracks.length];
+      if (next) {
+        this.switchTrack(next, true);
+      }
+      return;
+    }
+    const next = this.tracks[index + 1];
+    if (next) {
+      this.switchTrack(next, true);
+    }
   }
 
   seekFile(ratio: number): void {
@@ -1061,6 +1566,8 @@ export class MediaController {
     this.talkPending = false;
     this.media.stopMicrophone();
     this.media.stopCamera();
+    this.fileToken += 1;
+    this.preparing = null;
     this.media.stopFile();
     this.media.stopPlayback();
     this.media.stopLocalRecording();
@@ -1097,10 +1604,7 @@ export class MediaController {
       deviceVideo: false,
       remote: false,
       cameraRecording: false,
-      filePlaying: false,
-      filePosition: 0,
-      fileElapsed: 0,
-      fileLevel: 0,
+      ...FILE_HALTED,
       deviceRecording: false,
       recordingPlayback: null,
       localRecordingPlayback: null,
@@ -1203,6 +1707,11 @@ export class MediaController {
     }
     this.recorder = null;
     this.fileToken += 1;
+    this.preparing = null;
+    this.tracks = [];
+    this.shuffleQueue = [];
+    this.shuffleHistory = [];
+    this.shuffleFuture = [];
     this.recordingBytes.clear();
     if (this.state.cameraClip) {
       URL.revokeObjectURL(this.state.cameraClip.url);

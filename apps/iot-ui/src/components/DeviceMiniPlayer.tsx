@@ -42,11 +42,23 @@ export function DeviceMiniPlayer({
   }
   const hasFile = media.file !== null || media.fileName !== null;
   const prepared = media.file !== null;
-  const status = media.filePlaying
-    ? t('tasks.filePlaying')
-    : media.fileTotal > 0
-      ? t('tasks.filePaused')
-      : t('tasks.fileReady');
+  const trackIndex = media.playlist.findIndex(
+    (track) => track.id === media.currentTrackId,
+  );
+  const trackLabel =
+    trackIndex >= 0
+      ? ` · ${t('media.trackOf', {
+          current: trackIndex + 1,
+          total: media.playlist.length,
+        })}`
+      : '';
+  const status = media.filePreparing
+    ? t('media.filePreparing')
+    : media.filePlaying
+      ? t('tasks.filePlaying')
+      : media.fileTotal > 0
+        ? t('tasks.filePaused')
+        : t('tasks.fileReady');
   const elapsed = dragging === null ? media.fileElapsed : (dragging / 100) * media.fileTotal;
   const openPane = canAudio || !canCamera ? 'audio' : 'camera';
 
@@ -68,6 +80,7 @@ export function DeviceMiniPlayer({
               </Text>
               <Text size="xs" c="dimmed" className="mono" truncate>
                 {status}
+                {trackLabel}
               </Text>
             </>
           ) : (
@@ -79,9 +92,10 @@ export function DeviceMiniPlayer({
         <Group gap={2} wrap="nowrap" className="mini-player-actions">
           {canAudio ? (
             <FileButton
+              multiple
               onChange={(next) => {
-                if (next) {
-                  controller.chooseFile(next);
+                if (next.length > 0) {
+                  controller.addFiles(next);
                 }
               }}
               accept="audio/*"
@@ -92,8 +106,8 @@ export function DeviceMiniPlayer({
                   size="sm"
                   variant="subtle"
                   color="gray"
-                  aria-label={t('media.chooseFile')}
-                  title={t('media.chooseFile')}
+                  aria-label={t('media.addAudio')}
+                  title={t('media.addAudio')}
                 >
                   <FolderIcon size={16} />
                 </ActionIcon>
@@ -106,7 +120,7 @@ export function DeviceMiniPlayer({
                 size="sm"
                 variant="subtle"
                 color="gray"
-                disabled={!online || !prepared}
+                disabled={!online || !prepared || media.filePreparing}
                 onClick={() => void controller.toggleFile()}
                 aria-label={media.filePlaying ? t('media.pauseFile') : t('media.playFile')}
                 title={media.filePlaying ? t('media.pauseFile') : t('media.playFile')}
@@ -117,7 +131,12 @@ export function DeviceMiniPlayer({
                 size="sm"
                 variant="subtle"
                 color="gray"
-                disabled={!prepared || (!media.filePlaying && media.filePosition === 0)}
+                disabled={
+                  !prepared ||
+                  (!media.filePreparing &&
+                    !media.filePlaying &&
+                    media.filePosition === 0)
+                }
                 onClick={() => controller.stopFile()}
                 aria-label={t('media.stopFile')}
                 title={t('media.stopFile')}

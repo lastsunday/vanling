@@ -17,7 +17,7 @@ export function CommandFeedback({
     () => getFeedback(scope),
     () => null,
   );
-  const label = feedback ? t(feedback.message) : '';
+  const label = feedback ? t(feedback.message, feedback.params) : '';
   return (
     <span
       className={`command-feedback-slot${className ? ` ${className}` : ''}`}

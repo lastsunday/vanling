@@ -3,6 +3,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type ChangeEvent,
   type DragEvent,
   type ReactNode,
 } from 'react';
@@ -12,7 +13,6 @@ import {
   Anchor,
   Badge,
   Button,
-  FileButton,
   Group,
   Menu,
   Popover,
@@ -59,6 +59,9 @@ import {
   PlayIcon,
   PlusIcon,
   RecordIcon,
+  RepeatIcon,
+  RepeatOneIcon,
+  ShuffleIcon,
   SlidersIcon,
   SpeakerIcon,
   StopIcon,
@@ -315,10 +318,28 @@ function WaveformStylePopover({
 const ACTION_SIZE = 28;
 const ACTION_GAP = 2;
 const ROW_BASE = 34 + 10 + 72;
+const ROW_GAPS = 10 * 2;
+const COMPACT_COPY = 96;
 const RECORDINGS_PAGE_SIZES = ['4', '8'];
 
 function actionRowWidth(count: number): number {
   return count === 0 ? 0 : count * ACTION_SIZE + (count - 1) * ACTION_GAP;
+}
+
+type FileRowLayout = 'wide' | 'medium' | 'narrow';
+
+// Narrow cards keep only add/play/more so copy stays readable at 4-column widths.
+function fileRowLayout(width: number): FileRowLayout {
+  if (width === 0) {
+    return 'wide';
+  }
+  if (width >= ROW_BASE + actionRowWidth(8)) {
+    return 'wide';
+  }
+  if (width >= 34 + ROW_GAPS + actionRowWidth(6) + COMPACT_COPY) {
+    return 'medium';
+  }
+  return 'narrow';
 }
 
 /** Extrapolates the true 200 ms progress report with the wall clock while playing. */
@@ -392,9 +413,11 @@ function SourceDragHandle({
 function SourceControls({
   order,
   extra,
+  hideRemove = false,
 }: {
   order: SourceOrderProps;
   extra?: ReactNode;
+  hideRemove?: boolean;
 }) {
   const { t } = useTranslation();
   const { index, count, collapsed, title } = order;
@@ -445,16 +468,18 @@ function SourceControls({
       >
         <ArrowDownIcon size={14} />
       </ActionIcon>
-      <ActionIcon
-        size="sm"
-        variant="subtle"
-        color="gray"
-        onClick={order.onRemove}
-        aria-label={t('media.removeSource', { name: title })}
-        title={t('media.removeSource', { name: title })}
-      >
-        <CloseIcon size={14} />
-      </ActionIcon>
+      {hideRemove ? null : (
+        <ActionIcon
+          size="sm"
+          variant="subtle"
+          color="gray"
+          onClick={order.onRemove}
+          aria-label={t('media.removeSource', { name: title })}
+          title={t('media.removeSource', { name: title })}
+        >
+          <CloseIcon size={14} />
+        </ActionIcon>
+      )}
     </Group>
   );
 }
@@ -478,23 +503,40 @@ function FileSourceCard({
   const [morePane, setMorePane] = useState<'menu' | 'advanced' | 'waveform'>(
     'menu',
   );
+  const [playlistOpen, setPlaylistOpen] = useState(true);
   const [rowWidth, setRowWidth] = useState(0);
   const rowRef = useRef<HTMLDivElement>(null);
+  const playlistRef = useRef<HTMLDivElement>(null);
+  const filesRef = useRef<HTMLInputElement>(null);
+  const folderRef = useRef<HTMLInputElement>(null);
   const {
     file,
     fileName,
     fileEnvelope,
     filePlaying,
+    filePreparing,
     filePosition,
     fileElapsed,
     fileTotal,
     fileLevel,
+    playlist,
+    currentTrackId,
+    selectedTrackId,
+    playMode,
     connected,
     audioConfig,
   } = snapshot;
   const active = connected && online;
   const hasFile = file !== null || fileName !== null;
+  const currentIndex = playlist.findIndex((track) => track.id === currentTrackId);
+  const canPrevious = controller.canStepTrack(-1);
+  const canNext = controller.canStepTrack(1);
   const smooth = useSmoothProgress(filePlaying, filePosition, fileTotal);
+  const layout = fileRowLayout(rowWidth);
+  const compact = layout !== 'wide';
+  const displayName = hasFile
+    ? (fileName ?? file?.name ?? t('common.none'))
+    : t('media.noFile');
 
   useEffect(() => {
     const node = rowRef.current;
@@ -508,31 +550,46 @@ function FileSourceCard({
     return () => observer.disconnect();
   }, []);
 
-  const fullCount = 5;
-  const noStyleCount = 4;
-  const layout: 'full' | 'noStyle' | 'compact' =
-    rowWidth === 0 || rowWidth >= ROW_BASE + actionRowWidth(fullCount)
-      ? 'full'
-      : rowWidth >= ROW_BASE + actionRowWidth(noStyleCount)
-        ? 'noStyle'
-        : 'compact';
-  const hideAdvanced = layout !== 'full';
-  const hideStyle = layout !== 'full';
-  const hasMore = hideAdvanced || hideStyle;
+  useEffect(() => {
+    if (!compact && morePane !== 'menu') {
+      setMorePane('menu');
+    }
+  }, [compact, morePane]);
 
   useEffect(() => {
-    if (!hasMore) {
-      setMoreOpen(false);
-      setMorePane('menu');
+    const input = folderRef.current as
+      | (HTMLInputElement & { webkitdirectory: boolean })
+      | null;
+    if (input) {
+      input.webkitdirectory = true;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!playlistOpen) {
       return;
     }
-    if (
-      (morePane === 'advanced' && !hideAdvanced) ||
-      (morePane === 'waveform' && !hideStyle)
-    ) {
-      setMorePane('menu');
+    const list = playlistRef.current;
+    const focusId = selectedTrackId ?? currentTrackId;
+    if (!list || focusId === null) {
+      return;
     }
-  }, [hasMore, hideAdvanced, hideStyle, morePane]);
+    const node = list.querySelector<HTMLElement>(
+      `[data-track-id="${focusId}"]`,
+    );
+    if (node && typeof node.scrollIntoView === 'function') {
+      node.scrollIntoView({ block: 'nearest' });
+    }
+  }, [currentTrackId, selectedTrackId, playlistOpen, playlist.length]);
+
+  const choose = (event: ChangeEvent<HTMLInputElement>) => {
+    const files = event.currentTarget.files;
+    if (files) {
+      setDragging(null);
+      controller.addFiles(files);
+    }
+    event.currentTarget.value = '';
+  };
 
   const elapsed =
     dragging === null
@@ -540,28 +597,53 @@ function FileSourceCard({
         ? (smooth / 100) * fileTotal
         : fileElapsed
       : (dragging / 100) * fileTotal;
-  const status = filePlaying
-    ? t('tasks.filePlaying')
-    : fileTotal > 0
-      ? t('tasks.filePaused')
-      : t('tasks.fileReady');
+  const status = filePreparing
+    ? t('media.filePreparing')
+    : filePlaying
+      ? t('tasks.filePlaying')
+      : fileTotal > 0
+        ? t('tasks.filePaused')
+        : t('tasks.fileReady');
   const summary = t('media.fileSummary', {
     bitrate: audioConfig.fileBitrate / 1_000,
     batch: audioConfig.fileBatch,
   });
+  const statusLine = hasFile
+    ? currentIndex >= 0
+      ? `${status} · ${t('media.trackOf', {
+          current: currentIndex + 1,
+          total: playlist.length,
+        })}`
+      : status
+    : null;
   const setAudioConfig = (patch: Partial<AudioConfig>) =>
     controller.setAudioConfig({ ...audioConfig, ...patch });
   const changeWaveformStyle = (style: WaveformStyle) => {
     setWaveformStyle(style);
     saveWaveformStyle(style);
   };
+  const closeMore = () => {
+    setMoreOpen(false);
+    setMorePane('menu');
+  };
+  const modeIcon =
+    playMode === 'repeat-all' ? (
+      <RepeatIcon size={14} />
+    ) : playMode === 'repeat-one' ? (
+      <RepeatOneIcon size={14} />
+    ) : playMode === 'shuffle' ? (
+      <ShuffleIcon size={14} />
+    ) : (
+      <ListIcon size={14} />
+    );
+  const PLAY_MODES = ['order', 'repeat-all', 'repeat-one', 'shuffle'] as const;
 
   return (
     <section
       className="panel audio-player media-source-card"
       data-source="file"
     >
-      <Group justify="space-between" gap="xs" mb="xs" wrap="nowrap">
+      <Group justify="space-between" gap="xs" wrap="nowrap">
         <Group gap={4} wrap="nowrap" className="media-source-title">
           <SourceDragHandle
             index={order.index}
@@ -573,22 +655,50 @@ function FileSourceCard({
             {t('media.fileSource')}
           </Text>
         </Group>
-        <SourceControls order={order} />
+        <SourceControls order={order} hideRemove />
       </Group>
       {order.collapsed ? null : (
         <>
-          <div ref={rowRef} className="audio-player-row">
+          <input
+            ref={filesRef}
+            type="file"
+            accept="audio/*"
+            multiple
+            hidden
+            onChange={choose}
+          />
+          <input
+            ref={folderRef}
+            type="file"
+            multiple
+            hidden
+            onChange={choose}
+          />
+          <div ref={rowRef} className={`audio-player-row is-${layout}`}>
             <span className="audio-player-icon" aria-hidden>
               <MusicIcon size={18} />
             </span>
             <div className="audio-player-copy">
-              <Text size="sm" fw={600} truncate>
-                {hasFile
-                  ? (fileName ?? file?.name ?? t('common.none'))
-                  : t('media.noFile')}
+              <Text size="sm" fw={600} truncate title={displayName}>
+                {displayName}
               </Text>
-              <Text size="xs" c="dimmed" className="mono" truncate>
-                {hasFile ? `${status} · ${summary}` : summary}
+              {statusLine !== null ? (
+                <Text
+                  size="xs"
+                  c="dimmed"
+                  className="mono audio-player-status"
+                  title={statusLine}
+                >
+                  {statusLine}
+                </Text>
+              ) : null}
+              <Text
+                size="xs"
+                c="dimmed"
+                className="mono audio-player-status"
+                title={summary}
+              >
+                {summary}
               </Text>
             </div>
             <Group
@@ -596,33 +706,51 @@ function FileSourceCard({
               wrap="nowrap"
               className="audio-player-actions"
             >
-              <FileButton
-                onChange={(next) => {
-                  setDragging(null);
-                  if (next) {
-                    controller.chooseFile(next);
-                  }
-                }}
-                accept="audio/*"
-              >
-                {(props) => (
+              <Menu position="bottom-end" withinPortal>
+                <Menu.Target>
                   <ActionIcon
-                    {...props}
                     size="md"
                     variant="subtle"
                     color="gray"
-                    aria-label={t('media.chooseFile')}
-                    title={t('media.chooseFile')}
+                    aria-label={t('media.addAudio')}
+                    title={t('media.addAudio')}
                   >
-                    <FolderIcon size={18} />
+                    <PlusIcon size={18} />
                   </ActionIcon>
-                )}
-              </FileButton>
+                </Menu.Target>
+                <Menu.Dropdown>
+                  <Menu.Item
+                    leftSection={<MusicIcon size={14} />}
+                    onClick={() => filesRef.current?.click()}
+                  >
+                    {t('media.addFiles')}
+                  </Menu.Item>
+                  <Menu.Item
+                    leftSection={<FolderIcon size={14} />}
+                    onClick={() => folderRef.current?.click()}
+                  >
+                    {t('media.addDirectory')}
+                  </Menu.Item>
+                </Menu.Dropdown>
+              </Menu>
+              {layout === 'narrow' ? null : (
+                <ActionIcon
+                  size="md"
+                  variant="subtle"
+                  color="gray"
+                  disabled={!active || !canPrevious}
+                  onClick={() => controller.stepTrack(-1)}
+                  aria-label={t('media.previousTrack')}
+                  title={t('media.previousTrack')}
+                >
+                  <ChevronLeftIcon size={18} />
+                </ActionIcon>
+              )}
               <ActionIcon
                 size="md"
                 variant="subtle"
                 color="gray"
-                disabled={!file || !active}
+                disabled={!file || !active || filePreparing}
                 onClick={() => void controller.toggleFile()}
                 aria-label={
                   filePlaying ? t('media.pauseFile') : t('media.playFile')
@@ -631,141 +759,263 @@ function FileSourceCard({
               >
                 {filePlaying ? <PauseIcon size={18} /> : <PlayIcon size={18} />}
               </ActionIcon>
-              <ActionIcon
-                size="md"
-                variant="subtle"
-                color="gray"
-                disabled={
-                  !file || !active || (!filePlaying && filePosition === 0)
-                }
-                onClick={() => controller.stopFile()}
-                aria-label={t('media.stopFile')}
-                title={t('media.stopFile')}
-              >
-                <StopIcon size={18} />
-              </ActionIcon>
-              {!hideAdvanced ? (
-                <AdvancedPopover icon>
-                  <FileAdvancedControls
-                    audioConfig={audioConfig}
-                    onChange={setAudioConfig}
-                  />
-                </AdvancedPopover>
-              ) : null}
-              {!hideStyle ? (
-                <WaveformStylePopover
-                  value={waveformStyle}
-                  onChange={changeWaveformStyle}
-                />
-              ) : null}
-              {hasMore ? (
-                <Popover
-                  opened={moreOpen}
-                  onChange={(next) => {
-                    setMoreOpen(next);
-                    if (!next) {
-                      setMorePane('menu');
+              {layout === 'narrow' ? null : (
+                <>
+                  <ActionIcon
+                    size="md"
+                    variant="subtle"
+                    color="gray"
+                    disabled={!active || !canNext}
+                    onClick={() => controller.stepTrack(1)}
+                    aria-label={t('media.nextTrack')}
+                    title={t('media.nextTrack')}
+                  >
+                    <ChevronRightIcon size={18} />
+                  </ActionIcon>
+                  <ActionIcon
+                    size="md"
+                    variant="subtle"
+                    color="gray"
+                    disabled={
+                      !file ||
+                      !active ||
+                      (!filePreparing && !filePlaying && filePosition === 0)
                     }
-                  }}
-                  position="bottom-end"
-                  offset={6}
-                  shadow="md"
-                  withinPortal
-                  width={
-                    morePane === 'menu'
-                      ? 132
-                      : morePane === 'waveform'
-                        ? 200
-                        : 300
-                  }
-                >
-                  <Popover.Target>
-                    <ActionIcon
-                      size="md"
-                      variant="subtle"
-                      color="gray"
-                      onClick={() => setMoreOpen((open) => !open)}
-                      aria-label={t('media.moreActions')}
-                      title={t('media.moreActions')}
-                    >
-                      <MoreIcon size={18} />
-                    </ActionIcon>
-                  </Popover.Target>
-                  <Popover.Dropdown className="card-popover media-advanced-popover">
-                    {morePane === 'menu' ? (
-                      <Group gap={4} wrap="nowrap" className="media-more-menu">
-                        {hideAdvanced ? (
-                          <ActionIcon
-                            size="md"
-                            variant="subtle"
-                            color="gray"
-                            onClick={() => setMorePane('advanced')}
-                            aria-label={t('media.advancedParams')}
-                            title={t('media.advancedParams')}
-                          >
-                            <SlidersIcon size={18} />
-                          </ActionIcon>
-                        ) : null}
-                        {hideStyle ? (
-                          <ActionIcon
-                            size="md"
-                            variant="subtle"
-                            color="gray"
-                            onClick={() => setMorePane('waveform')}
-                            aria-label={t('media.waveform.label')}
-                            title={t('media.waveform.label')}
-                          >
-                            <WaveIcon size={18} />
-                          </ActionIcon>
-                        ) : null}
-                      </Group>
-                    ) : (
-                      <Stack gap="xs">
-                        <Group
-                          gap={4}
-                          wrap="nowrap"
-                          className="media-more-header"
-                        >
-                          <ActionIcon
-                            size="sm"
-                            variant="subtle"
-                            color="gray"
-                            onClick={() => setMorePane('menu')}
-                            aria-label={t('media.back')}
-                            title={t('media.back')}
-                          >
-                            <ChevronLeftIcon size={15} />
-                          </ActionIcon>
-                          <Text
-                            size="xs"
-                            c="dimmed"
-                            tt="uppercase"
-                            className="eyebrow"
-                          >
-                            {morePane === 'advanced'
-                              ? t('media.advancedParams')
-                              : t('media.waveform.label')}
-                          </Text>
-                        </Group>
-                        {morePane === 'advanced' ? (
-                          <Stack gap="sm">
-                            <FileAdvancedControls
-                              audioConfig={audioConfig}
-                              onChange={setAudioConfig}
-                            />
-                          </Stack>
-                        ) : null}
-                        {morePane === 'waveform' ? (
-                          <WaveformStyleChoices
-                            value={waveformStyle}
-                            onChange={changeWaveformStyle}
-                          />
-                        ) : null}
-                      </Stack>
-                    )}
-                  </Popover.Dropdown>
-                </Popover>
+                    onClick={() => controller.stopFile()}
+                    aria-label={t('media.stopFile')}
+                    title={t('media.stopFile')}
+                  >
+                    <StopIcon size={18} />
+                  </ActionIcon>
+                </>
+              )}
+              {layout === 'wide' ? (
+                <>
+                  <AdvancedPopover icon>
+                    <FileAdvancedControls
+                      audioConfig={audioConfig}
+                      onChange={setAudioConfig}
+                    />
+                  </AdvancedPopover>
+                  <WaveformStylePopover
+                    value={waveformStyle}
+                    onChange={changeWaveformStyle}
+                  />
+                </>
               ) : null}
+              <Popover
+                opened={moreOpen}
+                onChange={(next) => {
+                  setMoreOpen(next);
+                  if (!next) {
+                    setMorePane('menu');
+                  }
+                }}
+                position="bottom-end"
+                offset={6}
+                shadow="md"
+                withinPortal
+                width={
+                  morePane === 'menu'
+                    ? 220
+                    : morePane === 'waveform'
+                      ? 200
+                      : 300
+                }
+              >
+                <Popover.Target>
+                  <ActionIcon
+                    size="md"
+                    variant="subtle"
+                    color="gray"
+                    onClick={() => setMoreOpen((open) => !open)}
+                    aria-label={t('media.moreActions')}
+                    title={t('media.moreActions')}
+                  >
+                    <MoreIcon size={18} />
+                  </ActionIcon>
+                </Popover.Target>
+                <Popover.Dropdown className="card-popover media-advanced-popover">
+                  {morePane === 'menu' ? (
+                    <Stack gap={2} className="media-more-list">
+                      {layout === 'narrow' ? (
+                        <>
+                          <Button
+                            size="compact-sm"
+                            variant="subtle"
+                            color="gray"
+                            justify="flex-start"
+                            fullWidth
+                            leftSection={<ChevronLeftIcon size={14} />}
+                            disabled={!active || !canPrevious}
+                            aria-label={t('media.previousTrack')}
+                            onClick={() => {
+                              controller.stepTrack(-1);
+                              closeMore();
+                            }}
+                          >
+                            {t('media.previousTrack')}
+                          </Button>
+                          <Button
+                            size="compact-sm"
+                            variant="subtle"
+                            color="gray"
+                            justify="flex-start"
+                            fullWidth
+                            leftSection={<ChevronRightIcon size={14} />}
+                            disabled={!active || !canNext}
+                            aria-label={t('media.nextTrack')}
+                            onClick={() => {
+                              controller.stepTrack(1);
+                              closeMore();
+                            }}
+                          >
+                            {t('media.nextTrack')}
+                          </Button>
+                          <Button
+                            size="compact-sm"
+                            variant="subtle"
+                            color="gray"
+                            justify="flex-start"
+                            fullWidth
+                            leftSection={<StopIcon size={14} />}
+                            disabled={
+                              !file ||
+                              !active ||
+                              (!filePreparing &&
+                                !filePlaying &&
+                                filePosition === 0)
+                            }
+                            aria-label={t('media.stopFile')}
+                            onClick={() => {
+                              controller.stopFile();
+                              closeMore();
+                            }}
+                          >
+                            {t('media.stopFile')}
+                          </Button>
+                          <div
+                            className="media-more-divider"
+                            role="separator"
+                          />
+                        </>
+                      ) : null}
+                      {compact ? (
+                        <>
+                          <Button
+                            size="compact-sm"
+                            variant="subtle"
+                            color="gray"
+                            justify="flex-start"
+                            fullWidth
+                            leftSection={<SlidersIcon size={14} />}
+                            aria-label={t('media.advancedParams')}
+                            onClick={() => setMorePane('advanced')}
+                          >
+                            {t('media.advancedParams')}
+                          </Button>
+                          <Button
+                            size="compact-sm"
+                            variant="subtle"
+                            color="gray"
+                            justify="flex-start"
+                            fullWidth
+                            leftSection={<WaveIcon size={14} />}
+                            aria-label={t('media.waveform.label')}
+                            onClick={() => setMorePane('waveform')}
+                          >
+                            {t('media.waveform.label')}
+                          </Button>
+                          <div
+                            className="media-more-divider"
+                            role="separator"
+                          />
+                        </>
+                      ) : null}
+                      <Button
+                        size="compact-sm"
+                        variant="subtle"
+                        color="red"
+                        justify="flex-start"
+                        fullWidth
+                        leftSection={<CloseIcon size={14} />}
+                        aria-label={t('media.removeSource', {
+                          name: order.title,
+                        })}
+                        onClick={() => {
+                          closeMore();
+                          order.onRemove();
+                        }}
+                      >
+                        {t('media.removeSource', { name: order.title })}
+                      </Button>
+                      <div
+                        className="media-more-divider"
+                        role="separator"
+                      />
+                      <Button
+                        size="compact-sm"
+                        variant="subtle"
+                        color="red"
+                        justify="flex-start"
+                        fullWidth
+                        leftSection={<TrashIcon size={14} />}
+                        disabled={playlist.length === 0}
+                        aria-label={t('media.clearPlaylist')}
+                        onClick={() => {
+                          controller.clearFile();
+                          closeMore();
+                        }}
+                      >
+                        {t('media.clearPlaylist')}
+                      </Button>
+                    </Stack>
+                  ) : (
+                    <Stack gap="xs">
+                      <Group
+                        gap={4}
+                        wrap="nowrap"
+                        className="media-more-header"
+                      >
+                        <ActionIcon
+                          size="sm"
+                          variant="subtle"
+                          color="gray"
+                          onClick={() => setMorePane('menu')}
+                          aria-label={t('media.back')}
+                          title={t('media.back')}
+                        >
+                          <ChevronLeftIcon size={15} />
+                        </ActionIcon>
+                        <Text
+                          size="xs"
+                          c="dimmed"
+                          tt="uppercase"
+                          className="eyebrow"
+                        >
+                          {morePane === 'advanced'
+                            ? t('media.advancedParams')
+                            : t('media.waveform.label')}
+                        </Text>
+                      </Group>
+                      {morePane === 'advanced' ? (
+                        <Stack gap="sm">
+                          <FileAdvancedControls
+                            audioConfig={audioConfig}
+                            onChange={setAudioConfig}
+                          />
+                        </Stack>
+                      ) : null}
+                      {morePane === 'waveform' ? (
+                        <WaveformStyleChoices
+                          value={waveformStyle}
+                          onChange={changeWaveformStyle}
+                        />
+                      ) : null}
+                    </Stack>
+                  )}
+                </Popover.Dropdown>
+              </Popover>
             </Group>
           </div>
           {waveformStyle !== 'off' ? (
@@ -816,6 +1066,176 @@ function FileSourceCard({
               {formatClock(fileTotal)}
             </Text>
           </Group>
+          {playlist.length > 0 ? (
+            <div className="audio-playlist">
+              <Group justify="space-between" gap="xs" wrap="nowrap">
+                <UnstyledButton
+                  className="audio-playlist-toggle"
+                  onClick={() => setPlaylistOpen((open) => !open)}
+                  aria-expanded={playlistOpen}
+                  aria-label={
+                    playlistOpen
+                      ? t('media.playlistCollapse')
+                      : t('media.playlistExpand')
+                  }
+                  title={
+                    playlistOpen
+                      ? t('media.playlistCollapse')
+                      : t('media.playlistExpand')
+                  }
+                >
+                  <Group gap={4} wrap="nowrap">
+                    {playlistOpen ? (
+                      <ChevronUpIcon size={14} />
+                    ) : (
+                      <ChevronDownIcon size={14} />
+                    )}
+                    <Text size="xs" c="dimmed" className="eyebrow">
+                      {t('media.playlist')} ·{' '}
+                      {t('media.trackOf', {
+                        current: Math.max(0, currentIndex + 1),
+                        total: playlist.length,
+                      })}
+                    </Text>
+                  </Group>
+                </UnstyledButton>
+                <Menu position="bottom-end" withinPortal>
+                  <Menu.Target>
+                    <ActionIcon
+                      size="sm"
+                      variant="subtle"
+                      color="gray"
+                      aria-label={t('media.playMode')}
+                      title={`${t('media.playMode')} · ${t(
+                        `media.playModes.${playMode}`,
+                      )}`}
+                    >
+                      {modeIcon}
+                    </ActionIcon>
+                  </Menu.Target>
+                  <Menu.Dropdown>
+                    {PLAY_MODES.map((mode) => (
+                      <Menu.Item
+                        key={mode}
+                        leftSection={
+                          mode === 'repeat-all' ? (
+                            <RepeatIcon size={14} />
+                          ) : mode === 'repeat-one' ? (
+                            <RepeatOneIcon size={14} />
+                          ) : mode === 'shuffle' ? (
+                            <ShuffleIcon size={14} />
+                          ) : (
+                            <ListIcon size={14} />
+                          )
+                        }
+                        rightSection={
+                          playMode === mode ? <CheckIcon size={14} /> : null
+                        }
+                        onClick={() => controller.setPlayMode(mode)}
+                      >
+                        {t(`media.playModes.${mode}`)}
+                      </Menu.Item>
+                    ))}
+                  </Menu.Dropdown>
+                </Menu>
+              </Group>
+              {playlistOpen ? (
+                <div
+                  ref={playlistRef}
+                  className="audio-playlist-items"
+                  role="list"
+                >
+                  {playlist.map((track, index) => {
+                    const isCurrent = track.id === currentTrackId;
+                    const isSelected = track.id === selectedTrackId;
+                    const rowPlaying = isCurrent && filePlaying;
+                    return (
+                      <div
+                        key={track.id}
+                        role="listitem"
+                        data-track-id={track.id}
+                        className={`audio-playlist-item${
+                          isCurrent ? ' is-current' : ''
+                        }${isSelected ? ' is-selected' : ''}`}
+                      >
+                        <UnstyledButton
+                          className="audio-playlist-track"
+                          onClick={() => controller.selectTrack(track.id)}
+                          onDoubleClick={() => {
+                            if (active) {
+                              controller.playTrack(track.id);
+                            }
+                          }}
+                          aria-label={t('media.selectTrack', {
+                            name: track.name,
+                          })}
+                          aria-pressed={isSelected}
+                        >
+                          <Text size="xs" className="mono audio-playlist-index">
+                            {index + 1}
+                          </Text>
+                          <span className="audio-playlist-name">
+                            <Text size="xs" truncate>
+                              {track.name}
+                            </Text>
+                            {track.path !== track.name ? (
+                              <Text size="xs" c="dimmed" truncate>
+                                {track.path}
+                              </Text>
+                            ) : null}
+                          </span>
+                        </UnstyledButton>
+                        <ActionIcon
+                          size="sm"
+                          variant="subtle"
+                          color={rowPlaying ? 'teal' : 'gray'}
+                          disabled={
+                            !active || (isCurrent && filePreparing)
+                          }
+                          onClick={() => {
+                            if (isCurrent) {
+                              void controller.toggleFile();
+                            } else {
+                              controller.playTrack(track.id);
+                            }
+                          }}
+                          aria-label={
+                            rowPlaying
+                              ? t('media.pauseFile')
+                              : t('media.playTrack', { name: track.name })
+                          }
+                          title={
+                            rowPlaying
+                              ? t('media.pauseFile')
+                              : t('media.playTrack', { name: track.name })
+                          }
+                        >
+                          {rowPlaying ? (
+                            <PauseIcon size={14} />
+                          ) : (
+                            <PlayIcon size={14} />
+                          )}
+                        </ActionIcon>
+                        <ActionIcon
+                          size="sm"
+                          variant="subtle"
+                          color="gray"
+                          className="audio-playlist-remove"
+                          onClick={() => controller.removeTrack(track.id)}
+                          aria-label={t('media.removeTrack', {
+                            name: track.name,
+                          })}
+                          title={t('media.removeTrack', { name: track.name })}
+                        >
+                          <CloseIcon size={14} />
+                        </ActionIcon>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </>
       )}
     </section>

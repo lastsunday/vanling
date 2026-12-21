@@ -1622,6 +1622,119 @@ body {
   margin-left: auto;
 }
 
+.audio-player-status {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+
+.audio-player-row.is-medium .audio-player-status,
+.audio-player-row.is-narrow .audio-player-status {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  overflow-wrap: normal;
+}
+
+
+.audio-playlist {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--deck-line);
+}
+
+.audio-playlist-toggle {
+  min-width: 0;
+  padding: 2px 4px;
+  border-radius: 4px;
+  text-align: left;
+}
+
+.audio-playlist-toggle:hover {
+  background: var(--deck-ink-soft);
+}
+
+.audio-playlist-items {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 160px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.audio-playlist-item {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+}
+
+.audio-playlist-item:hover {
+  background: var(--deck-ink-soft);
+}
+
+.audio-playlist-item.is-current {
+  background: var(--deck-ink-soft);
+  box-shadow: inset 2px 0 0 var(--deck-accent);
+}
+
+.audio-playlist-item.is-selected {
+  border-color: var(--deck-accent);
+}
+
+.audio-playlist-item.is-current .audio-playlist-index {
+  color: var(--deck-accent);
+}
+
+.audio-playlist-track {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 4px;
+  text-align: left;
+}
+
+.audio-playlist-remove {
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.audio-playlist-item:hover .audio-playlist-remove,
+.audio-playlist-item:focus-within .audio-playlist-remove,
+.audio-playlist-item.is-selected .audio-playlist-remove {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .audio-playlist-remove {
+    opacity: 1;
+  }
+}
+
+.audio-playlist-index {
+  flex: none;
+  width: 18px;
+  color: var(--deck-muted);
+  text-align: right;
+}
+
+.audio-playlist-name {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.2;
+}
+
 .audio-player-waveform {
   display: block;
   width: 100%;
@@ -2796,6 +2909,16 @@ body {
 .media-more-menu {
   display: flex;
   align-items: center;
+}
+
+.media-more-list {
+  min-width: 0;
+}
+
+.media-more-divider {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--deck-line);
 }
 
 .media-more-header {

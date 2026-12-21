@@ -318,6 +318,31 @@ export function ListIcon(props: IconProps) {
   );
 }
 
+export function RepeatIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3" />
+    </svg>
+  );
+}
+
+export function RepeatOneIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3" />
+      <path d="M11 10.5h1.5V15" />
+    </svg>
+  );
+}
+
+export function ShuffleIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M3 7h3c5 0 7 10 12 10h3M18 14l3 3-3 3M3 17h3c1.7 0 3.1-1.1 4.4-2.7M13.7 8.7C15 7.1 16.4 7 18 7h3M18 4l3 3-3 3" />
+    </svg>
+  );
+}
+
 export function ExpandIcon(props: IconProps) {
   return (
     <svg {...base(props)}>
