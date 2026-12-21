@@ -52,6 +52,13 @@ Edition 2024 / Mantine v9 / zod v4 / `@vitejs/plugin-react-oxc` / sherpa-onnx / 
 - **只问阻塞问题**: 规则或证据已解决的直接做；只有阻塞且代价高的选择才问，一次问完并附默认项。
 - **写完更新本文件**: 同一错误**复发**时才补，补前删掉过时条目，净行数不增；批量改先备份、每次替换带断言、改完立刻编译。
 
+## 上下文纪律
+
+- **最小读取**: 先用 `rg -n`/`--max-count` 定位再按行读取片段；禁止整文件 `cat`、宽范围 `sed`/`git show`；压缩后信任 checkpoint 摘要，只重读要改的片段。
+- **最小输出**: 构建/测试/搜索输出必须过滤或截断（如 `2>&1 | tail -n 80`、只跑相关目标或单个测试）；不把完整日志倒进上下文；大输出落盘只留路径。
+- **降档**: 发现上下文异常快速消耗时立即切到上述最小输出模式，并在汇报中说明。
+- **压缩计数**: 会话首个动作向 `$HOME/.local/share/opencode/context-compactions.log` 追加 `start <UTC ISO8601> session=<id>`；每次收到 `<conversation-checkpoint>` 后在动作前追加 `<UTC ISO8601> session=<id> compact=<n> since_prev=<duration|first> actions=<工具轮次|?> fast_fill=<yes|no>`（`compact` 从同 session 上一条记录累加，读取只用 `grep 'session=<id>' "$LOG" | tail -n 1`）。首次或间隔 `<10 分钟`、或 `actions ≤ 10` 时记 `fast_fill=yes` 并按降档工作；目录不存在先 `mkdir -p`，只追加不提交。
+
 ## 边界
 
 ### ✅ Always
