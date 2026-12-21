@@ -263,7 +263,7 @@ fn breath_rows(light: LightSnapshot, live: (u8, u8)) -> impl Children {
             page::FIELD,
             (
                 Text::new(b"SAT", page::RUN),
-                Text::new(format_u16(u16::from(light.breath.saturation)), page::RUN),
+                Text::new(format_u16(u16::from(light.saturation)), page::RUN),
             ),
         ),
     )

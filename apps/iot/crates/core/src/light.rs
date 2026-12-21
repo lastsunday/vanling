@@ -142,10 +142,22 @@ pub fn hsv_to_rgb(hue: u8, saturation: u8, value: u8) -> Rgb {
 
 /// Hue of an RGB color on the same 256-step wheel `hsv_to_rgb` consumes, for a debug
 /// readout of a solid color.
-pub fn rgb_hue(Rgb(r, g, b): Rgb) -> u8 {
-    let (r, g, b) = (i32::from(r), i32::from(g), i32::from(b));
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
+pub const fn rgb_hue(Rgb(r, g, b): Rgb) -> u8 {
+    let (r, g, b) = (r as i32, g as i32, b as i32);
+    let max = if r > g {
+        if r > b { r } else { b }
+    } else if g > b {
+        g
+    } else {
+        b
+    };
+    let min = if r < g {
+        if r < b { r } else { b }
+    } else if g < b {
+        g
+    } else {
+        b
+    };
     let span = max - min;
     if span == 0 {
         return 0;
@@ -159,6 +171,29 @@ pub fn rgb_hue(Rgb(r, g, b): Rgb) -> u8 {
     };
     let hue = (raw * 256 * 2 + 6 * span) / (12 * span);
     if hue > 255 { 255 } else { hue as u8 }
+}
+
+/// Saturation of an RGB color as HSV's 0..=255 channel; `0` is white or black.
+pub const fn rgb_saturation(Rgb(r, g, b): Rgb) -> u8 {
+    let (r, g, b) = (r as i32, g as i32, b as i32);
+    let max = if r > g {
+        if r > b { r } else { b }
+    } else if g > b {
+        g
+    } else {
+        b
+    };
+    let min = if r < g {
+        if r < b { r } else { b }
+    } else if g < b {
+        g
+    } else {
+        b
+    };
+    if max == 0 {
+        return 0;
+    }
+    (((max - min) * 255 + max / 2) / max) as u8
 }
 
 /// The brightest channel: how much a colour is on, independent of its hue.
@@ -669,6 +704,24 @@ mod tests {
         assert_eq!(rgb_hue(Rgb(255, 0, 255)), 213); // magenta
         assert_eq!(rgb_hue(Rgb(120, 120, 120)), 0);
         assert_eq!(rgb_hue(Rgb(0, 0, 0)), 0);
+    }
+
+    #[test]
+    fn rgb_saturation_separates_white_black_and_colour() {
+        assert_eq!(rgb_saturation(Rgb(255, 255, 255)), 0);
+        assert_eq!(rgb_saturation(Rgb(0, 0, 0)), 0);
+        assert_eq!(rgb_saturation(Rgb(120, 120, 120)), 0);
+        assert_eq!(rgb_saturation(Rgb(255, 0, 0)), 255);
+        assert_eq!(rgb_saturation(Rgb(255, 128, 0)), 255);
+        for saturation in [0u8, 40, 120, 200, 255] {
+            let rgb = hsv_to_rgb(85, saturation, 255);
+            assert!(
+                u8::abs_diff(rgb_saturation(rgb), saturation) <= 1,
+                "saturation {saturation} -> {:?} -> {}",
+                rgb,
+                rgb_saturation(rgb)
+            );
+        }
     }
 
     #[test]

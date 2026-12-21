@@ -4,7 +4,7 @@ use crate::render::LightAppearance;
 use crate::state::Breath;
 use iot_core::demand::Mode;
 use iot_core::drivers::input::{MAX_TOUCH_POINTS, TouchEvent, TouchPoint, TouchStatus};
-use iot_core::light::{Effect, Rgb};
+use iot_core::light::{Effect, Rgb, hsv_to_rgb};
 
 #[test]
 fn first_diff_reports_boot_then_silence() {
@@ -110,7 +110,8 @@ fn light_changes_emit_new_appearances() {
     let mut ctl = Differ::new();
     collect(&mut ctl, &state(LightState::boot()));
     let target = state(LightState::Solid {
-        color: Rgb(1, 2, 3),
+        hue: 0,
+        saturation: 255,
         brightness: 255,
     });
     assert_eq!(
@@ -119,16 +120,17 @@ fn light_changes_emit_new_appearances() {
             Seen::Frame(frame_for(target.lights[0])),
             Seen::Surface {
                 instance: 0,
-                light: LightAppearance::Color(Rgb(1, 2, 3))
+                light: LightAppearance::Color(hsv_to_rgb(0, 255, 255))
             },
             Seen::Surface {
                 instance: 1,
-                light: LightAppearance::Color(Rgb(1, 2, 3))
+                light: LightAppearance::Color(hsv_to_rgb(0, 255, 255))
             },
         ]
     );
     let recolored = state(LightState::Solid {
-        color: Rgb(9, 9, 9),
+        hue: 128,
+        saturation: 255,
         brightness: 255,
     });
     assert_eq!(
@@ -137,11 +139,11 @@ fn light_changes_emit_new_appearances() {
             Seen::Frame(frame_for(recolored.lights[0])),
             Seen::Surface {
                 instance: 0,
-                light: LightAppearance::Color(Rgb(9, 9, 9))
+                light: LightAppearance::Color(Rgb(0, 255, 255))
             },
             Seen::Surface {
                 instance: 1,
-                light: LightAppearance::Color(Rgb(9, 9, 9))
+                light: LightAppearance::Color(Rgb(0, 255, 255))
             },
         ]
     );
@@ -184,7 +186,8 @@ fn current_reports_last_synced_appearance_per_topic() {
     let mut ctl = Differ::new();
     assert_eq!(ctl.latest(Topic::Surface(0)), None, "nothing synced yet");
     let plain = state(LightState::Solid {
-        color: Rgb(7, 6, 5),
+        hue: 0,
+        saturation: 255,
         brightness: 255,
     });
     collect(&mut ctl, &plain);
@@ -192,14 +195,15 @@ fn current_reports_last_synced_appearance_per_topic() {
         ctl.latest(Topic::Surface(0)),
         Some(Appearance::Surface {
             instance: 0,
-            light: LightAppearance::Color(Rgb(7, 6, 5))
+            light: LightAppearance::Color(hsv_to_rgb(0, 255, 255))
         })
     );
     let two = DeviceState {
         lights: [
             LightState::Off,
             LightState::Solid {
-                color: Rgb(4, 4, 4),
+                hue: 0,
+                saturation: 255,
                 brightness: 200,
             },
         ],
@@ -217,7 +221,7 @@ fn current_reports_last_synced_appearance_per_topic() {
         ctl.latest(Topic::Surface(1)),
         Some(Appearance::Surface {
             instance: 1,
-            light: LightAppearance::Color(Rgb(3, 3, 3))
+            light: LightAppearance::Color(Rgb(200, 0, 0))
         })
     );
     assert!(matches!(
@@ -232,7 +236,7 @@ fn current_reports_last_synced_appearance_per_topic() {
         ctl.latest(Topic::Surface(9)),
         Some(Appearance::Surface {
             instance: 9,
-            light: LightAppearance::Color(Rgb(3, 3, 3))
+            light: LightAppearance::Color(Rgb(200, 0, 0))
         })
     );
 }
@@ -244,7 +248,8 @@ fn diff_carries_the_frame_before_surfaces_in_wiring_order() {
         lights: [
             LightState::Off,
             LightState::Solid {
-                color: Rgb(5, 5, 5),
+                hue: 0,
+                saturation: 255,
                 brightness: 255,
             },
         ],
@@ -266,7 +271,7 @@ fn diff_carries_the_frame_before_surfaces_in_wiring_order() {
             },
             Seen::Surface {
                 instance: 1,
-                light: LightAppearance::Color(Rgb(5, 5, 5)),
+                light: LightAppearance::Color(hsv_to_rgb(0, 255, 255)),
             },
         ]
     );
@@ -281,7 +286,8 @@ fn diff_carries_the_frame_before_surfaces_in_wiring_order() {
     let changed = DeviceState {
         lights: [
             LightState::Solid {
-                color: Rgb(1, 2, 3),
+                hue: 0,
+                saturation: 255,
                 brightness: 255,
             },
             LightState::boot(),
@@ -298,7 +304,7 @@ fn diff_carries_the_frame_before_surfaces_in_wiring_order() {
             )),
             Seen::Surface {
                 instance: 0,
-                light: LightAppearance::Color(Rgb(1, 2, 3)),
+                light: LightAppearance::Color(hsv_to_rgb(0, 255, 255)),
             },
         ],
         "only the moved surface and the frame it carries are emitted"

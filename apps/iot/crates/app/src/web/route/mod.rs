@@ -786,6 +786,7 @@ fn lamp(object: &Object) -> Result<Verb, &'static str> {
                 mode,
                 brightness: byte(object, "brightness", 255)?,
                 hue: byte(object, "hue", 0)?,
+                saturation: optional_byte(object, "saturation")?,
                 period_ms: u32::from(period(object, 3_000)?),
                 effect,
             }),
@@ -816,6 +817,7 @@ fn glow(object: &Object) -> Result<Verb, &'static str> {
                 pattern,
                 period_ms: period(object, 3_000)?,
                 hue: byte(object, "hue", 0)?,
+                saturation: optional_byte(object, "saturation")?,
                 peak: byte(object, "peak", 255)?,
             },
         ))),
@@ -828,6 +830,13 @@ fn byte(object: &Object, name: &str, default: u8) -> Result<u8, &'static str> {
     match object.int(name) {
         None => Ok(default),
         Some(value) => u8::try_from(value).map_err(|_| "value is 0..255"),
+    }
+}
+
+fn optional_byte(object: &Object, name: &str) -> Result<Option<u8>, &'static str> {
+    match object.int(name) {
+        None => Ok(None),
+        Some(value) => u8::try_from(value).map(Some).map_err(|_| "value is 0..255"),
     }
 }
 

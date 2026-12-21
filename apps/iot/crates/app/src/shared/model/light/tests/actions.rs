@@ -28,10 +28,7 @@ fn breathe() -> Breath {
 }
 
 fn solid(brightness: u8) -> LightState {
-    LightState::Solid {
-        color: PALETTE[0],
-        brightness,
-    }
+    LightState::solid_rgb(PALETTE[0], brightness)
 }
 
 #[test]
@@ -65,17 +62,11 @@ fn next_color_walks_the_group_in_breath_and_the_palette_in_solid() {
     );
     assert_eq!(
         solid(140).apply(LightAction::NextColor { forward: true }),
-        Some(LightState::Solid {
-            color: PALETTE[1],
-            brightness: 140,
-        })
+        Some(LightState::solid_rgb(PALETTE[1], 140))
     );
     assert_eq!(
         solid(60).apply(LightAction::NextColor { forward: false }),
-        Some(LightState::Solid {
-            color: *PALETTE.last().unwrap(),
-            brightness: 60,
-        })
+        Some(LightState::solid_rgb(*PALETTE.last().unwrap(), 60))
     );
 }
 
@@ -267,24 +258,70 @@ fn next_effect_walks_the_list_and_stops_at_off() {
 #[test]
 fn an_absolute_setting_lands_on_the_named_mode() {
     use crate::shared::intent::{LightConfig, LightMode};
-    let config = |mode, brightness, hue, period_ms, effect| LightConfig {
+    let config = |mode, brightness, hue, saturation, period_ms, effect| LightConfig {
         mode,
         brightness,
         hue,
+        saturation,
         period_ms,
         effect,
     };
     assert_eq!(
-        LightState::Off.configure(config(LightMode::Solid, 120, 85, 1_000, Effect::Steady)),
+        LightState::Off.configure(config(
+            LightMode::Solid,
+            120,
+            85,
+            None,
+            1_000,
+            Effect::Steady
+        )),
         LightState::Solid {
-            color: hsv_to_rgb(85, 255, 255),
+            hue: 85,
+            saturation: 255,
             brightness: 120,
         },
         "a solid setting takes the hue at full saturation"
     );
-    let LightState::Breath(breath) =
-        LightState::Off.configure(config(LightMode::Breath, 200, 28, 2_400, Effect::Candle))
-    else {
+    assert_eq!(
+        LightState::Off.configure(config(
+            LightMode::Solid,
+            200,
+            85,
+            Some(0),
+            1_000,
+            Effect::Steady
+        )),
+        LightState::Solid {
+            hue: 85,
+            saturation: 0,
+            brightness: 200,
+        },
+        "zero saturation keeps the hue and paints white"
+    );
+    assert_eq!(
+        LightState::Off.configure(config(
+            LightMode::Solid,
+            0,
+            85,
+            Some(255),
+            1_000,
+            Effect::Steady
+        )),
+        LightState::Solid {
+            hue: 85,
+            saturation: 255,
+            brightness: 0,
+        },
+        "zero brightness is black without losing the hue"
+    );
+    let LightState::Breath(breath) = LightState::Off.configure(config(
+        LightMode::Breath,
+        200,
+        28,
+        None,
+        2_400,
+        Effect::Candle,
+    )) else {
         panic!("a breath setting is a breath");
     };
     assert_eq!(breath.effect, Effect::Candle);
@@ -295,8 +332,24 @@ fn an_absolute_setting_lands_on_the_named_mode() {
     assert_eq!(breath.saturation, 200, "candle keeps its own saturation");
     assert_eq!(breath.group_len, 0, "the page owns one hue");
     assert_eq!(
-        LightState::boot().configure(config(LightMode::Off, 200, 0, 1_000, Effect::Sos)),
+        LightState::boot().configure(config(LightMode::Off, 200, 0, None, 1_000, Effect::Sos)),
         LightState::Off
+    );
+    let LightState::Breath(colored) = LightState::Off.configure(config(
+        LightMode::Breath,
+        200,
+        28,
+        Some(0),
+        2_400,
+        Effect::Steady,
+    )) else {
+        panic!("a breath setting is a breath");
+    };
+    assert_eq!(colored.saturation, 0, "an explicit saturation wins");
+    assert_eq!(
+        colored.sample(0).color,
+        hsv_to_rgb(28, 0, 200),
+        "zero saturation paints white at the peak"
     );
 }
 

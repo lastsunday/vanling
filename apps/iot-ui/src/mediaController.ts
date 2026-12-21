@@ -9,12 +9,26 @@ import {
   type RecordingChunk,
 } from './media';
 import type { DeviceSession } from './session';
+import {
+  anyLampActive,
+  backlightAction,
+  lampOffActions,
+  lightActions,
+  screenBacklightActive,
+  screenGlowActive,
+  screenGlowOffAction,
+} from './deviceActions';
 import type { DeviceState, Recording } from './schemas';
 import { flashFeedback } from './feedback';
 
 /** State fields the device-level media tasks keep subscribed on their own owner. */
 export const MEDIA_FIELDS = [
   'backed',
+  'roles',
+  'lights',
+  'backlight',
+  'glow',
+  'page',
   'audio',
   'level',
   'playback',
@@ -33,7 +47,10 @@ export type MediaTask =
   | 'playback'
   | 'deviceRecording'
   | 'deviceRecordingPlayback'
-  | 'localRecordingPlayback';
+  | 'localRecordingPlayback'
+  | 'lamp'
+  | 'glow'
+  | 'backlight';
 
 /** Active tasks for one device; the task bar and matrix both read this projection. */
 export function activeMediaTasks(
@@ -70,6 +87,17 @@ export function activeMediaTasks(
   }
   if (snapshot.localRecordingPlayback !== null) {
     tasks.push('localRecordingPlayback');
+  }
+  if (state) {
+    if (anyLampActive(state)) {
+      tasks.push('lamp');
+    }
+    if (screenGlowActive(state)) {
+      tasks.push('glow');
+    }
+    if (screenBacklightActive(state)) {
+      tasks.push('backlight');
+    }
   }
   return tasks;
 }
@@ -1081,10 +1109,18 @@ export class MediaController {
     });
   }
 
-  /** Stops every task (explicit stop or device removal) and releases open device lanes. */
+  /** Stops every task explicitly, releases open device lanes and turns the lights off. */
   stopAllTasks(): void {
-    if (!this.disposed) {
-      this.stopAll(true);
+    if (this.disposed) {
+      return;
+    }
+    this.stopAll(true);
+    const state = this.session.getSnapshot().state;
+    if (!state) {
+      return;
+    }
+    for (const action of lightActions(state, false)) {
+      this.session.sendAction(action);
     }
   }
 
@@ -1128,6 +1164,30 @@ export class MediaController {
       case 'localRecordingPlayback':
         this.stopRecordingLocalPlayback();
         break;
+      case 'lamp': {
+        const state = this.session.getSnapshot().state;
+        if (state) {
+          for (const action of lampOffActions(state)) {
+            this.session.sendAction(action);
+          }
+        }
+        break;
+      }
+      case 'glow': {
+        const state = this.session.getSnapshot().state;
+        const action = state ? screenGlowOffAction(state) : null;
+        if (action) {
+          this.session.sendAction(action);
+        }
+        break;
+      }
+      case 'backlight': {
+        const state = this.session.getSnapshot().state;
+        if (state && screenBacklightActive(state)) {
+          this.session.sendAction(backlightAction(0));
+        }
+        break;
+      }
     }
   }
 

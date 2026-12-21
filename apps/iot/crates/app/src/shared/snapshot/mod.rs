@@ -129,7 +129,6 @@ pub struct BreathSnapshot {
     pub group_len: u8,
     pub min_brightness: u8,
     pub max_brightness: u8,
-    pub saturation: u8,
 }
 
 /// Mode `0` off, `1` breathing, `2` solid.
@@ -138,6 +137,7 @@ pub struct LightSnapshot {
     pub mode: u8,
     pub brightness: u8,
     pub hue: u8,
+    pub saturation: u8,
     pub breath: BreathSnapshot,
 }
 

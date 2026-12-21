@@ -3,7 +3,6 @@
 use iot_core::drivers::audio::AudioPhase;
 use iot_core::drivers::network::{LinkPhase, NetworkError, SetupHost};
 use iot_core::drivers::playback::PlaybackPhase;
-use iot_core::light::rgb_hue;
 use iot_core::web::json::{
     push_bool, push_bssid, push_count, push_field, push_number, push_string, push_text, push_u64,
 };
@@ -15,7 +14,7 @@ use crate::shared::model::{
 use crate::shared::route::PageId;
 
 /// The largest state document this build can write. A worst-case test pins the real one under it.
-pub const STATE_BYTES: usize = 1_536;
+pub const STATE_BYTES: usize = 1_600;
 
 /// One bit per top-level group, so a page can subscribe to the parts it draws.
 pub const FIELD_PAGE: u32 = 1 << 0;
@@ -78,6 +77,7 @@ pub struct WebLight {
     pub mode: u8,
     pub brightness: u8,
     pub hue: u8,
+    pub saturation: u8,
     /// The breathing effect's code; `0` outside breathing.
     pub effect: u8,
     /// The breathing period in milliseconds; `0` outside breathing.
@@ -92,6 +92,7 @@ pub struct WebGlow {
     pub pattern: u8,
     pub period: u16,
     pub hue: u8,
+    pub saturation: u8,
     pub peak: u8,
 }
 
@@ -217,7 +218,7 @@ impl WebState {
             secured,
             roles: state.surface_roles.map(role_code),
             backed: backed_code(state),
-            lights: state.lights.map(light),
+            lights: state.shown_lights().map(light),
             backlight: state.backlight.pct(),
             glow: WebGlow {
                 scope: match state.glow.scope {
@@ -228,6 +229,7 @@ impl WebState {
                 pattern: state.glow.breath.pattern.code(),
                 period: state.glow.breath.period_ms,
                 hue: state.glow.breath.hue,
+                saturation: state.glow.breath.saturation,
                 peak: state.glow.breath.max_value,
             },
             audio: match state.audio.phase {
@@ -542,6 +544,7 @@ impl WebState {
                         && push_number(out, &mut field, "mode", i64::from(light.mode))
                         && push_number(out, &mut field, "brightness", i64::from(light.brightness))
                         && push_number(out, &mut field, "hue", i64::from(light.hue))
+                        && push_number(out, &mut field, "saturation", i64::from(light.saturation))
                         && push_number(out, &mut field, "effect", i64::from(light.effect))
                         && push_number(out, &mut field, "period", i64::from(light.period))
                         && out.write(b"}")
@@ -559,6 +562,12 @@ impl WebState {
                     && push_number(out, &mut inner, "pattern", i64::from(self.glow.pattern))
                     && push_number(out, &mut inner, "period", i64::from(self.glow.period))
                     && push_number(out, &mut inner, "hue", i64::from(self.glow.hue))
+                    && push_number(
+                        out,
+                        &mut inner,
+                        "saturation",
+                        i64::from(self.glow.saturation),
+                    )
                     && push_number(out, &mut inner, "peak", i64::from(self.glow.peak))
             }
             && out.write(b"}")
@@ -678,16 +687,22 @@ fn wrap(
 fn light(state: LightState) -> WebLight {
     match state {
         LightState::Off => WebLight::default(),
-        LightState::Solid { color, brightness } => WebLight {
+        LightState::Solid {
+            hue,
+            saturation,
+            brightness,
+        } => WebLight {
             mode: 2,
             brightness,
-            hue: rgb_hue(color),
+            hue,
+            saturation,
             ..WebLight::default()
         },
         LightState::Breath(breath) => WebLight {
             mode: 1,
             brightness: breath.max_brightness,
             hue: breath.hue,
+            saturation: breath.saturation,
             effect: breath.effect.code(),
             period: breath.period_ms.min(u32::from(u16::MAX)) as u16,
         },

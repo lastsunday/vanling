@@ -1,4 +1,4 @@
-use iot_core::light::{Effect, Rgb};
+use iot_core::light::{Effect, Rgb, rgb_hue, rgb_saturation};
 
 use super::breath::Breath;
 use super::tables::trough;
@@ -7,7 +7,11 @@ use super::tables::trough;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LightState {
     Off,
-    Solid { color: Rgb, brightness: u8 },
+    Solid {
+        hue: u8,
+        saturation: u8,
+        brightness: u8,
+    },
     Breath(Breath),
 }
 
@@ -18,10 +22,13 @@ impl core::fmt::Display for LampLine {
         match self.0 {
             None => f.write_str("[LAMP] the page's own light"),
             Some(LightState::Off) => f.write_str("[LAMP] dark"),
-            Some(LightState::Solid { color, brightness }) => write!(
+            Some(LightState::Solid {
+                hue,
+                saturation,
+                brightness,
+            }) => write!(
                 f,
-                "[LAMP] solid rgb({}, {}, {}), brightness {brightness} of 255",
-                color.0, color.1, color.2
+                "[LAMP] solid hue {hue}, saturation {saturation}, brightness {brightness} of 255"
             ),
             Some(LightState::Breath(breath)) => write!(
                 f,
@@ -33,6 +40,13 @@ impl core::fmt::Display for LampLine {
 }
 
 impl LightState {
+    pub const fn solid_rgb(color: Rgb, brightness: u8) -> Self {
+        Self::Solid {
+            hue: rgb_hue(color),
+            saturation: rgb_saturation(color),
+            brightness,
+        }
+    }
     pub const DEFAULT_PERIOD_MS: u32 = 3_000;
     pub const DEFAULT_HUE_PERIOD_MS: u32 = 60_000;
     pub const DEFAULT_HUE_SPAN: u8 = 255;

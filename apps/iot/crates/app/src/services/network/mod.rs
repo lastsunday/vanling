@@ -13,7 +13,7 @@ pub mod shape;
 #[cfg(feature = "localpage")]
 pub(crate) mod view;
 
-use crate::shared::intent::BusinessIntent;
+use crate::shared::intent::{BusinessIntent, LinkIntent};
 #[cfg(feature = "localpage")]
 use crate::shared::model::NetworkView;
 use crate::shared::model::{Command, DeviceState, Effects};
@@ -35,7 +35,12 @@ impl Service for NetworkService {
     ) -> (Option<Command>, Effects) {
         match intent {
             BusinessIntent::Link(intent) => {
+                let moved =
+                    matches!(intent, LinkIntent::Status(status) if *status != state.network.link);
                 let effects = state.network.apply(*intent, &mut state.outage_announced);
+                if moved {
+                    state.release_lamp_control();
+                }
                 self.page_link(*intent, state);
                 (None, effects)
             }

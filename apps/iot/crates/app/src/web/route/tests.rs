@@ -384,7 +384,7 @@ fn a_broken_action_is_refused_by_name() {
 fn a_lamp_setting_is_absolute_and_keeps_its_effect() {
     let ctx = context(false, None);
     let object = Object::parse(
-        br#"{"op":"lamp","instance":0,"mode":"breath","effect":3,"brightness":180,"hue":128,"period":2400}"#,
+        br#"{"op":"lamp","instance":0,"mode":"breath","effect":3,"brightness":180,"hue":128,"saturation":0,"period":2400}"#,
     )
     .expect("an object");
     assert_eq!(
@@ -395,6 +395,7 @@ fn a_lamp_setting_is_absolute_and_keeps_its_effect() {
                 mode: LightMode::Breath,
                 brightness: 180,
                 hue: 128,
+                saturation: Some(0),
                 period_ms: 2_400,
                 effect: Effect::Aurora,
             }),
@@ -417,6 +418,7 @@ fn a_lamp_action_with_the_websocket_envelope_reaches_dispatch() {
                 mode: LightMode::Solid,
                 brightness: 77,
                 hue: 0,
+                saturation: None,
                 period_ms: 3_000,
                 effect: Effect::Aurora,
             }),
@@ -427,9 +429,10 @@ fn a_lamp_action_with_the_websocket_envelope_reaches_dispatch() {
 #[test]
 fn a_glow_setting_carries_milliseconds() {
     let ctx = context(false, None);
-    let object =
-        Object::parse(br#"{"op":"glow","scope":2,"pattern":5,"period":3000,"hue":28,"peak":200}"#)
-            .expect("an object");
+    let object = Object::parse(
+        br#"{"op":"glow","scope":2,"pattern":5,"period":3000,"hue":28,"saturation":0,"peak":0}"#,
+    )
+    .expect("an object");
     assert_eq!(
         dispatch("glow", &object, &ctx).expect("a glow verb").intent,
         Some(BusinessIntent::Lighting(LightingIntent::Configure(
@@ -438,7 +441,8 @@ fn a_glow_setting_carries_milliseconds() {
                 pattern: Effect::Pulse,
                 period_ms: 3_000,
                 hue: 28,
-                peak: 200,
+                saturation: Some(0),
+                peak: 0,
             },
         )))
     );
@@ -461,6 +465,10 @@ fn out_of_range_lamp_and_glow_values_are_refused() {
             "lamp",
             br#"{"op":"lamp","mode":"breath","effect":12}"#.as_slice(),
         ),
+        (
+            "lamp",
+            br#"{"op":"lamp","mode":"solid","saturation":256}"#.as_slice(),
+        ),
         ("glow", br#"{"op":"glow","scope":3,"pattern":1}"#.as_slice()),
         (
             "glow",
@@ -469,6 +477,10 @@ fn out_of_range_lamp_and_glow_values_are_refused() {
         (
             "glow",
             br#"{"op":"glow","scope":1,"pattern":1,"period":5001}"#.as_slice(),
+        ),
+        (
+            "glow",
+            br#"{"op":"glow","scope":1,"pattern":1,"saturation":256}"#.as_slice(),
         ),
     ] {
         let object = Object::parse(body).expect("an object");

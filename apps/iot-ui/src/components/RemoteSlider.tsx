@@ -1,6 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import { Group, HueSlider, Slider, Stack, Text } from '@mantine/core';
 
+type CommitResult = void | boolean | Promise<void | boolean>;
+
+function settle(
+  result: CommitResult,
+  onDone: (failed: boolean) => void,
+): void {
+  if (result === undefined) {
+    onDone(false);
+    return;
+  }
+  Promise.resolve(result).then(
+    (ok) => onDone(ok === false),
+    () => onDone(true),
+  );
+}
+
 /** A slider the device owns: it follows polls until the finger takes it. */
 export function RemoteSlider({
   label,
@@ -19,10 +35,12 @@ export function RemoteSlider({
   step?: number;
   unit?: string;
   disabled?: boolean;
-  onCommit: (value: number) => void;
+  onCommit: (value: number) => CommitResult;
 }) {
   const [local, setLocal] = useState(value);
   const held = useRef(false);
+  const latest = useRef(value);
+  latest.current = value;
 
   useEffect(() => {
     if (!held.current) {
@@ -54,8 +72,20 @@ export function RemoteSlider({
           setLocal(next);
         }}
         onChangeEnd={(next) => {
-          held.current = false;
-          onCommit(next);
+          let result: CommitResult;
+          try {
+            result = onCommit(next);
+          } catch {
+            held.current = false;
+            setLocal(latest.current);
+            return;
+          }
+          settle(result, (failed) => {
+            held.current = false;
+            if (failed) {
+              setLocal(latest.current);
+            }
+          });
         }}
       />
     </Stack>
@@ -72,11 +102,13 @@ export function RemoteHue({
   label: string;
   value: number;
   disabled?: boolean;
-  onCommit: (hue: number) => void;
+  onCommit: (hue: number) => CommitResult;
 }) {
   const degrees = Math.round((value / 255) * 360);
   const [local, setLocal] = useState(degrees);
   const held = useRef(false);
+  const latest = useRef(degrees);
+  latest.current = degrees;
 
   useEffect(() => {
     if (!held.current) {
@@ -113,8 +145,20 @@ export function RemoteHue({
           if (disabled) {
             return;
           }
-          held.current = false;
-          onCommit(Math.round((next / 360) * 255));
+          let result: CommitResult;
+          try {
+            result = onCommit(Math.round((next / 360) * 255));
+          } catch {
+            held.current = false;
+            setLocal(latest.current);
+            return;
+          }
+          settle(result, (failed) => {
+            held.current = false;
+            if (failed) {
+              setLocal(latest.current);
+            }
+          });
         }}
       />
     </Stack>

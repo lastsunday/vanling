@@ -1,11 +1,13 @@
 import { Badge, Group, Stack, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import type { DeviceEntry } from '../devices';
+import { screenLit, hsvColor } from '../deviceActions';
 import { heapPair, type DeviceHistory } from '../ring';
 import type { DeviceSession } from '../session';
 import {
   AUDIO_PHASES,
   BACKED,
+  EFFECT_NAMES,
   LIGHT_MODES,
   PHASES,
   PLAYBACK_PHASES,
@@ -211,12 +213,46 @@ function Telemetry({
             if (role === 0) {
               return null;
             }
+            const label =
+              role === ROLE_SCREEN ? t('overview.roles.screen') : t('overview.roles.lamp');
+            if (role === ROLE_SCREEN) {
+              const lit = screenLit(state);
+              const pattern = EFFECT_NAMES[state.glow.pattern] ?? 'breath';
+              return (
+                <Group key={instance} justify="space-between">
+                  <Text size="sm">
+                    {label} {instance + 1}
+                  </Text>
+                  <Group gap="xs">
+                    <Badge size="xs" variant="light" color={lit ? 'teal' : 'gray'}>
+                      {t(lit ? 'overview.lit' : 'overview.dark')}
+                    </Badge>
+                    <Text size="xs" c="dimmed" className="mono">
+                      {state.backlight}%
+                    </Text>
+                    <Badge size="xs" variant="light">
+                      {t(`lights.patterns.${pattern}`)}
+                    </Badge>
+                    <span
+                      className="color-chip"
+                      style={{
+                        background: hsvColor(
+                          state.glow.hue,
+                          state.glow.saturation,
+                          state.glow.peak,
+                        ),
+                      }}
+                      aria-hidden
+                    />
+                  </Group>
+                </Group>
+              );
+            }
             const light = state.lights[instance];
             return (
               <Group key={instance} justify="space-between">
                 <Text size="sm">
-                  {role === ROLE_SCREEN ? t('overview.roles.screen') : t('overview.roles.lamp')}{' '}
-                  {instance + 1}
+                  {label} {instance + 1}
                 </Text>
                 <Group gap="xs">
                   <Badge size="xs" variant="light">
@@ -227,7 +263,13 @@ function Telemetry({
                   </Text>
                   <span
                     className="color-chip"
-                    style={{ background: `hsl(${(light.hue / 255) * 360} 70% 55%)` }}
+                    style={{
+                      background: hsvColor(
+                        light.hue,
+                        light.saturation,
+                        light.brightness,
+                      ),
+                    }}
                     aria-hidden
                   />
                 </Group>

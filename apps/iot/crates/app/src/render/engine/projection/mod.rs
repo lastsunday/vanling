@@ -1,36 +1,33 @@
 //! State → the values a renderer draws from.
 
-use crate::shared::model::{Breath, DeviceState, GlowScope, LightState, MAX_LIGHTS, SurfaceRole};
+use crate::shared::model::{Breath, DeviceState, GlowScope, LightState, MAX_LIGHTS};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::{
     BreathSnapshot, FrameSnapshot, LightSnapshot, PageSnapshot, TouchSnapshot,
 };
 use iot_core::demand::EffectiveDemand;
-use iot_core::light::{MODE_BREATH, MODE_OFF, MODE_SOLID, rgb_hue, scale_brightness};
+use iot_core::light::{MODE_BREATH, MODE_OFF, MODE_SOLID, hsv_to_rgb, scale_brightness};
 use iot_core::ui::ThemeId;
 
 use super::appearance::LightAppearance;
 
 /// The lights as the device shows them: a lamp carries the link's news instead of its own
-/// state, because a device with no page has nowhere else to put it.
+/// state unless the user has taken control.
 pub(super) fn status_lights(state: &DeviceState) -> [LightState; MAX_LIGHTS] {
-    let mut lights = state.lights;
-    if let Some(status) = state.link_notice() {
-        for (light, role) in lights.iter_mut().zip(state.surface_roles) {
-            if role == SurfaceRole::Lamp {
-                *light = status;
-            }
-        }
-    }
-    lights
+    state.shown_lights()
 }
 
 pub fn light_appearance(state: LightState) -> LightAppearance {
     match state {
         LightState::Off => LightAppearance::Off,
-        LightState::Solid { color, brightness } => {
-            LightAppearance::Color(scale_brightness(color, brightness))
-        }
+        LightState::Solid {
+            hue,
+            saturation,
+            brightness,
+        } => LightAppearance::Color(scale_brightness(
+            hsv_to_rgb(hue, saturation, 255),
+            brightness,
+        )),
         LightState::Breath(breath) => LightAppearance::Breathing(breath),
     }
 }
@@ -41,12 +38,18 @@ fn light_snapshot(state: LightState) -> LightSnapshot {
             mode: MODE_OFF,
             brightness: 0,
             hue: 0,
+            saturation: 0,
             breath: BreathSnapshot::default(),
         },
-        LightState::Solid { color, brightness } => LightSnapshot {
+        LightState::Solid {
+            hue,
+            saturation,
+            brightness,
+        } => LightSnapshot {
             mode: MODE_SOLID,
             brightness,
-            hue: rgb_hue(color),
+            hue,
+            saturation,
             breath: BreathSnapshot::default(),
         },
         LightState::Breath(Breath {
@@ -64,6 +67,7 @@ fn light_snapshot(state: LightState) -> LightSnapshot {
             mode: MODE_BREATH,
             brightness: max_brightness,
             hue: if group_len > 0 { group[0] } else { hue },
+            saturation,
             breath: BreathSnapshot {
                 period_ms: period_ms.try_into().unwrap_or(u16::MAX),
                 hue_period_ms: hue_period_ms.try_into().unwrap_or(u16::MAX),
@@ -71,7 +75,6 @@ fn light_snapshot(state: LightState) -> LightSnapshot {
                 group_len,
                 min_brightness,
                 max_brightness,
-                saturation,
             },
         },
     }
@@ -114,7 +117,7 @@ pub(super) fn frame_snapshot(
             finger: state.touch.view.finger,
             held_ms: state.touch.view.held_ms,
         },
-        lights: state.lights.map(light_snapshot),
+        lights: state.shown_lights().map(light_snapshot),
         glass_breath: page_glow,
         backlight: state.backlight,
         glow: state.glow,

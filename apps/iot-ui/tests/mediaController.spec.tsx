@@ -178,6 +178,7 @@ describe('the resident media controller', () => {
     expect(fake.fields).toEqual([
       { fields: [...MEDIA_FIELDS], owner: 'media' },
     ]);
+    expect(MEDIA_FIELDS).toContain('page');
     expect(controller.getSnapshot().connected).toBe(true);
 
     disposeMediaController(entry.address);
@@ -206,6 +207,119 @@ describe('the resident media controller', () => {
     expect(stop).toHaveBeenCalledTimes(1);
     expect(fake.media).toEqual([{ audio: true }, { audio: false }]);
     expect(controller.getSnapshot().listening).toBe(false);
+  });
+
+  it('counts lamps and screen glow as tasks and stops lights only on explicit stop', () => {
+    const { fake, device } = session();
+    const controller = mediaControllerFor(device);
+    const lit = {
+      ...state,
+      roles: [1, 2],
+      lights: [
+        state.lights[0],
+        {
+          ...state.lights[1],
+          mode: 2,
+          brightness: 80,
+          hue: 90,
+          saturation: 200,
+          effect: 0,
+          period: 3000,
+        },
+      ],
+      backlight: 70,
+      glow: {
+        scope: 2,
+        pattern: 0,
+        period: 1000,
+        hue: 10,
+        saturation: 200,
+        peak: 128,
+      },
+    };
+    fake.setState(lit);
+    expect(activeMediaTasks(controller.getSnapshot(), lit)).toEqual([
+      'lamp',
+      'glow',
+      'backlight',
+    ]);
+
+    controller.stopTask('lamp');
+    expect(fake.actions).toEqual([
+      {
+        op: 'lamp',
+        instance: 1,
+        mode: 'off',
+        brightness: 80,
+        hue: 90,
+        saturation: 200,
+        period: 3000,
+        effect: 0,
+      },
+    ]);
+    fake.actions.length = 0;
+
+    controller.stopTask('glow');
+    expect(fake.actions).toEqual([
+      {
+        op: 'glow',
+        scope: 0,
+        pattern: 0,
+        period: 1000,
+        hue: 10,
+        saturation: 200,
+        peak: 128,
+      },
+    ]);
+    fake.actions.length = 0;
+
+    controller.stopTask('backlight');
+    expect(fake.actions).toEqual([{ op: 'lighting', control: 7, pct: 0 }]);
+    fake.actions.length = 0;
+
+    window.dispatchEvent(new Event('pagehide'));
+    expect(fake.actions).toEqual([]);
+
+    controller.stopAllTasks();
+    expect(fake.actions).toEqual([
+      {
+        op: 'glow',
+        scope: 0,
+        pattern: 0,
+        period: 1000,
+        hue: 10,
+        saturation: 200,
+        peak: 128,
+      },
+      { op: 'lighting', control: 7, pct: 0 },
+      {
+        op: 'lamp',
+        instance: 1,
+        mode: 'off',
+        brightness: 80,
+        hue: 90,
+        saturation: 200,
+        period: 3000,
+        effect: 0,
+      },
+    ]);
+  });
+
+  it('does not count a brightness-zero lamp as an active task', () => {
+    const { fake, device } = session();
+    const controller = mediaControllerFor(device);
+    const black = {
+      ...state,
+      roles: [2, 0],
+      lights: [
+        { ...state.lights[0], mode: 2, brightness: 0, hue: 90, saturation: 200 },
+        state.lights[1],
+      ],
+      backlight: 0,
+      glow: { ...state.glow, scope: 0, peak: 0 },
+    };
+    fake.setState(black);
+    expect(activeMediaTasks(controller.getSnapshot(), black)).toEqual([]);
   });
 
   it('cancels a pending microphone start when its source is removed', async () => {
@@ -621,6 +735,50 @@ describe('the media snapshot helpers', () => {
         { ...state, audio: 1 },
       ),
     ).toEqual(['talk', 'recording', 'deviceVideo', 'remote', 'file']);
+    expect(
+      activeMediaTasks(
+        { ...snapshot, listening: false, talking: false, deviceVideo: false, remote: false, filePlaying: false },
+        {
+          ...state,
+          lights: [{ ...state.lights[0], mode: 0 }, { ...state.lights[1], mode: 2, brightness: 180 }],
+          glow: { ...state.glow, scope: 2, peak: 128 },
+        },
+      ),
+    ).toEqual(['lamp', 'glow']);
+    expect(
+      activeMediaTasks(snapshot, {
+        ...state,
+        glow: { ...state.glow, scope: 2, peak: 0 },
+      }),
+    ).toEqual(['listen', 'talk', 'deviceVideo', 'remote', 'file', 'glow']);
+  });
+
+  it('projects page-scoped glow only while the lighting page is current', () => {
+    const { device } = session();
+    const controller = mediaControllerFor(device);
+    const base = {
+      ...state,
+      roles: [1, 0],
+      page: { code: 0, name: 'home' },
+      backlight: 0,
+      glow: { ...state.glow, scope: 1, peak: 0 },
+    };
+    expect(activeMediaTasks(controller.getSnapshot(), base)).toEqual([]);
+    expect(
+      activeMediaTasks(controller.getSnapshot(), {
+        ...base,
+        page: { code: 23, name: 'lighting' },
+      }),
+    ).toEqual(['glow']);
+    expect(
+      activeMediaTasks(controller.getSnapshot(), {
+        ...base,
+        glow: { ...base.glow, scope: 2 },
+      }),
+    ).toEqual(['glow']);
+    expect(
+      activeMediaTasks(controller.getSnapshot(), { ...base, backlight: 40 }),
+    ).toEqual(['backlight']);
   });
 
   it('clears the chosen file when its audio source card is removed', () => {

@@ -33,18 +33,9 @@ impl NoticeKind {
     /// The colour this news shows while its flash is lit.
     pub const fn color(self) -> LightState {
         match self {
-            Self::Joined => LightState::Solid {
-                color: Rgb(0, 255, 0),
-                brightness: 64,
-            },
-            Self::Offline => LightState::Solid {
-                color: Rgb(255, 155, 0),
-                brightness: 96,
-            },
-            Self::Refused => LightState::Solid {
-                color: Rgb(255, 0, 0),
-                brightness: 96,
-            },
+            Self::Joined => LightState::solid_rgb(Rgb(0, 255, 0), 64),
+            Self::Offline => LightState::solid_rgb(Rgb(255, 155, 0), 96),
+            Self::Refused => LightState::solid_rgb(Rgb(255, 0, 0), 96),
         }
     }
 

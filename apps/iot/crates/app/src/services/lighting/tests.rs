@@ -1,7 +1,7 @@
 use super::*;
 use crate::services::testkit;
 use crate::services::{LocalPage, Service};
-use crate::shared::intent::{BusinessIntent, InputIntent};
+use crate::shared::intent::{BusinessIntent, GlowConfig, InputIntent};
 use crate::shared::model::EFFECTS;
 use crate::shared::route::PageId;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
@@ -100,6 +100,37 @@ fn every_pattern_label_fits_its_cell() {
 }
 
 #[test]
+fn glow_can_be_white_and_black() {
+    let mut state = DeviceState::default();
+    LightingBody::set(LightingControl::Saturation, 0, &mut state);
+    assert_eq!(state.glow.breath.saturation, 0);
+    LightingBody::set(LightingControl::Peak, 0, &mut state);
+    assert_eq!(state.glow.breath.max_value, 0);
+    assert_eq!(state.glow.breath.min_value, 0);
+}
+
+#[test]
+fn a_glow_configuration_keeps_saturation_when_omitted() {
+    let mut body = LightingBody::default();
+    let mut state = DeviceState::default();
+    let original = state.glow.breath.saturation;
+    let (_, _) = body.apply(
+        &BusinessIntent::Lighting(LightingIntent::Configure(GlowConfig {
+            scope: GlowScope::Everywhere,
+            pattern: GlowPattern::Steady,
+            period_ms: 1_000,
+            hue: 42,
+            saturation: None,
+            peak: 128,
+        })),
+        &mut state,
+    );
+    assert_eq!(state.glow.breath.saturation, original);
+    assert_eq!(state.glow.breath.hue, 42);
+    assert_eq!(state.glow.breath.max_value, 128);
+}
+
+#[test]
 fn a_steady_glow_ignores_the_period_slider() {
     let mut state = DeviceState::default();
     LightingBody::set(LightingControl::PatternSteady, 0, &mut state);
@@ -189,6 +220,7 @@ fn every_slider_row_ends_at_the_scroller_edge() {
     for control in [
         LightingControl::Period,
         LightingControl::Hue,
+        LightingControl::Saturation,
         LightingControl::Peak,
         LightingControl::Backlight,
     ] {

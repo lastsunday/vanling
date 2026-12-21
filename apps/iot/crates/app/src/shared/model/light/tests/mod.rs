@@ -146,10 +146,7 @@ fn a_join_that_worked_is_three_green_flashes_and_then_over() {
     flashes(
         NoticeKind::Joined,
         JOINED_FLASH_MS,
-        LightState::Solid {
-            color: Rgb(0, 255, 0),
-            brightness: 64,
-        },
+        LightState::solid_rgb(Rgb(0, 255, 0), 64),
     );
 }
 
@@ -158,10 +155,7 @@ fn an_offline_link_is_three_amber_flashes_and_then_over() {
     flashes(
         NoticeKind::Offline,
         OFFLINE_FLASH_MS,
-        LightState::Solid {
-            color: Rgb(255, 155, 0),
-            brightness: 96,
-        },
+        LightState::solid_rgb(Rgb(255, 155, 0), 96),
     );
 }
 
@@ -170,10 +164,7 @@ fn a_refusal_is_three_red_flashes_and_then_over() {
     flashes(
         NoticeKind::Refused,
         REFUSED_FLASH_MS,
-        LightState::Solid {
-            color: Rgb(255, 0, 0),
-            brightness: 96,
-        },
+        LightState::solid_rgb(Rgb(255, 0, 0), 96),
     );
 }
 
@@ -207,10 +198,11 @@ fn the_lamp_line_says_what_the_board_was_handed() {
         (Some(LightState::Off), "[LAMP] dark"),
         (
             Some(LightState::Solid {
-                color: Rgb(1, 2, 3),
+                hue: 1,
+                saturation: 2,
                 brightness: 42,
             }),
-            "[LAMP] solid rgb(1, 2, 3), brightness 42 of 255",
+            "[LAMP] solid hue 1, saturation 2, brightness 42 of 255",
         ),
         (
             Some(LightState::Breath(Breath {

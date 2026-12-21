@@ -35,14 +35,17 @@ impl LightState {
         match config.mode {
             LightMode::Off => Self::Off,
             LightMode::Solid => Self::Solid {
-                color: hsv_to_rgb(config.hue, 255, 255),
+                hue: config.hue,
+                saturation: config.saturation.unwrap_or(255),
                 brightness: config.brightness,
             },
             LightMode::Breath => {
                 let LightState::Breath(base) = Self::boot() else {
                     unreachable!("boot is a breath");
                 };
-                let saturation = tone(config.effect, base).saturation;
+                let saturation = config
+                    .saturation
+                    .unwrap_or_else(|| tone(config.effect, base).saturation);
                 Self::Breath(Breath {
                     effect: config.effect,
                     period_ms: config.period_ms.max(1),
@@ -128,10 +131,9 @@ pub(super) fn lit() -> LightState {
 fn cycle_mode(current: LightState) -> LightState {
     match current {
         LightState::Off => LightState::default(),
-        LightState::Breath { .. } => LightState::Solid {
-            color: PALETTE[0],
-            brightness: LightState::SOLID_DEFAULT_BRIGHTNESS,
-        },
+        LightState::Breath { .. } => {
+            LightState::solid_rgb(PALETTE[0], LightState::SOLID_DEFAULT_BRIGHTNESS)
+        }
         LightState::Solid { .. } => LightState::Off,
     }
 }
@@ -143,12 +145,14 @@ fn advance_color(current: LightState, forward: bool) -> Option<LightState> {
             let next_group = color_group_step(&breath, forward);
             Some(LightState::Breath(next_group.into_breath(breath)))
         }
-        LightState::Solid { color, brightness } => {
-            let next_color = table_step(&PALETTE, color, if forward { 1 } else { -1 });
-            Some(LightState::Solid {
-                color: next_color,
-                brightness,
-            })
+        LightState::Solid {
+            hue,
+            saturation,
+            brightness,
+        } => {
+            let current = hsv_to_rgb(hue, saturation, 255);
+            let next = table_step(&PALETTE, current, if forward { 1 } else { -1 });
+            Some(LightState::solid_rgb(next, brightness))
         }
     }
 }
@@ -163,10 +167,15 @@ fn advance_step(current: LightState) -> Option<LightState> {
                 ..breath
             }))
         }
-        LightState::Solid { color, brightness } => {
+        LightState::Solid {
+            hue,
+            saturation,
+            brightness,
+        } => {
             let next = brightness_step(brightness, true);
             Some(LightState::Solid {
-                color,
+                hue,
+                saturation,
                 brightness: next,
             })
         }
@@ -189,12 +198,17 @@ fn swipe_brightness(current: LightState, up: bool) -> Option<LightState> {
                 ..breath
             }))
         }
-        LightState::Solid { color, brightness } => {
+        LightState::Solid {
+            hue,
+            saturation,
+            brightness,
+        } => {
             if up && brightness >= BRIGHTNESS_STEPS[BRIGHTNESS_STEPS.len() - 1] {
                 return Some(LightState::Off);
             }
             Some(LightState::Solid {
-                color,
+                hue,
+                saturation,
                 brightness: brightness_step(brightness, up),
             })
         }

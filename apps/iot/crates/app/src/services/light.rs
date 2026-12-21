@@ -19,6 +19,7 @@ impl Service for LightService {
             let index = usize::from(DeviceState::light_index(*instance));
             if let Some(next) = state.lights[index].apply(*action) {
                 state.lights[index] = next;
+                state.take_lamp_control();
             }
         }
         (None, Effects::NONE)

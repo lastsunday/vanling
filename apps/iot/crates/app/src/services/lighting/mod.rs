@@ -12,7 +12,7 @@ use iot_core::ui::{Children, Each, Layout, NodeId, Row, Style, TextAlign, Ui, Wi
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, InputIntent, LightingControl, LightingIntent};
 use crate::shared::model::{
-    Command, DeviceState, Effects, GlassBreath, GlowPattern, GlowScope, PEAK_FLOOR, trough,
+    Command, DeviceState, Effects, GlassBreath, GlowPattern, GlowScope, trough,
 };
 use crate::shared::page::{self, Body, Caption, Scroller, Section, Title};
 use crate::shared::snapshot::PageContext;
@@ -70,6 +70,7 @@ impl LightingBody {
             LightingControl::PatternSos => state.glow.breath.pattern = GlowPattern::Sos,
             LightingControl::Period
             | LightingControl::Hue
+            | LightingControl::Saturation
             | LightingControl::Peak
             | LightingControl::Backlight => {
                 // A steady glow has no envelope, so the period keeps its value for the next mode.
@@ -81,6 +82,9 @@ impl LightingBody {
                 match control {
                     LightingControl::Period => state.glow.breath.period_ms = period_at(pct),
                     LightingControl::Hue => state.glow.breath.hue = hue_at(pct),
+                    LightingControl::Saturation => {
+                        state.glow.breath.saturation = saturation_at(pct)
+                    }
                     LightingControl::Peak => {
                         state.glow.breath.max_value = peak_at(pct);
                         state.glow.breath.min_value = trough(state.glow.breath.max_value);
@@ -125,6 +129,8 @@ impl Service for LightingBody {
                 state.glow.breath.pattern = config.pattern;
                 state.glow.breath.period_ms = config.period_ms;
                 state.glow.breath.hue = config.hue;
+                state.glow.breath.saturation =
+                    config.saturation.unwrap_or(state.glow.breath.saturation);
                 state.glow.breath.max_value = config.peak;
                 state.glow.breath.min_value = trough(config.peak);
             }
@@ -200,6 +206,14 @@ fn declare(ctx: &PageContext<'_>) -> impl Children {
                     number(u16::from(breath.hue), b""),
                     LightingControl::Hue,
                     hue_pct(breath.hue),
+                    false,
+                    theme,
+                ),
+                slider_row(
+                    t(Msg::Saturation),
+                    number(u16::from(breath.saturation), b""),
+                    LightingControl::Saturation,
+                    saturation_pct(breath.saturation),
                     false,
                     theme,
                 ),
@@ -394,8 +408,12 @@ fn hue_at(pct: u8) -> u8 {
     (u16::from(pct) * 255 / 100) as u8
 }
 
+fn saturation_at(pct: u8) -> u8 {
+    (u16::from(pct) * 255 / 100) as u8
+}
+
 fn peak_at(pct: u8) -> u8 {
-    (u16::from(PEAK_FLOOR) + u16::from(pct) * (255 - u16::from(PEAK_FLOOR)) / 100) as u8
+    (u16::from(pct) * 255 / 100) as u8
 }
 
 fn period_pct(ms: u16) -> u8 {
@@ -406,7 +424,10 @@ fn hue_pct(hue: u8) -> u8 {
     (u16::from(hue) * 100 / 255) as u8
 }
 
+fn saturation_pct(saturation: u8) -> u8 {
+    (u16::from(saturation) * 100 / 255) as u8
+}
+
 fn peak_pct(peak: u8) -> u8 {
-    (u16::from(peak).saturating_sub(u16::from(PEAK_FLOOR)) * 100 / (255 - u16::from(PEAK_FLOOR)))
-        as u8
+    (u16::from(peak) * 100 / 255) as u8
 }

@@ -78,18 +78,9 @@ fn drain(manager: &mut DeviceManager, budget_ms: u32) {
     }
 }
 
-const GREEN: LightState = LightState::Solid {
-    color: Rgb(0, 255, 0),
-    brightness: 64,
-};
-const AMBER: LightState = LightState::Solid {
-    color: Rgb(255, 155, 0),
-    brightness: 96,
-};
-const RED: LightState = LightState::Solid {
-    color: Rgb(255, 0, 0),
-    brightness: 96,
-};
+const GREEN: LightState = LightState::solid_rgb(Rgb(0, 255, 0), 64);
+const AMBER: LightState = LightState::solid_rgb(Rgb(255, 155, 0), 96);
+const RED: LightState = LightState::solid_rgb(Rgb(255, 0, 0), 96);
 
 #[test]
 fn the_link_notice_belongs_to_a_board_with_a_radio_and_a_lamp() {
@@ -160,6 +151,73 @@ fn the_lamp_tells_the_mode_from_the_attempt_and_from_the_resting_state() {
         },
     );
     assert_eq!(manager.state().link_notice(), None);
+}
+
+#[test]
+fn a_user_lamp_action_outranks_the_link_notice_until_the_link_changes() {
+    let mut manager = lamp_only();
+    setup(&mut manager);
+    assert_eq!(manager.state().link_notice(), Some(LightState::SETUP));
+    assert_eq!(manager.state().shown_lights()[0], LightState::SETUP);
+
+    manager.apply_business(BusinessIntent::Light {
+        instance: 0,
+        action: LightAction::TogglePower,
+    });
+    assert_eq!(manager.state().lights[0], LightState::Off);
+    assert_eq!(
+        manager.state().link_notice(),
+        None,
+        "the user's off action takes the lamp from setup"
+    );
+    assert_eq!(manager.state().shown_lights()[0], LightState::Off);
+
+    setup(&mut manager);
+    assert_eq!(
+        manager.state().link_notice(),
+        None,
+        "an unchanged report keeps the user's control"
+    );
+
+    connecting(&mut manager, false);
+    assert_eq!(
+        manager.state().link_notice(),
+        Some(LightState::JOINING),
+        "the next link change returns the lamp to the link"
+    );
+}
+
+#[test]
+fn a_user_lamp_action_clears_one_shot_news_until_the_link_changes() {
+    let mut manager = lamp_only();
+    failed(&mut manager, NetworkError::NotFound, true);
+    assert_eq!(manager.state().link_notice(), Some(AMBER));
+
+    manager.apply_business(BusinessIntent::Light {
+        instance: 0,
+        action: LightAction::TogglePower,
+    });
+    assert_eq!(
+        manager.state().notice,
+        None,
+        "the user's action stops the news"
+    );
+    assert_eq!(manager.state().link_notice(), None);
+
+    failed(&mut manager, NetworkError::NotFound, true);
+    assert_eq!(
+        manager.state().notice,
+        None,
+        "the same failure is not new news"
+    );
+
+    connected(&mut manager);
+    assert_eq!(
+        manager.state().notice.map(|notice| notice.kind),
+        Some(NoticeKind::Joined),
+        "a later link change resumes the light language"
+    );
+    assert_eq!(manager.state().link_notice(), Some(GREEN));
 }
 
 #[test]

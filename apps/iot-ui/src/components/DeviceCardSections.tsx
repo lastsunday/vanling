@@ -15,6 +15,7 @@ import type { DeviceEntry } from '../devices';
 import { isSameOrigin } from '../endpoint';
 import { useNow } from '../hooks';
 import type { CardSectionPrefs } from '../layout';
+import { anyLampActive, screenLit } from '../deviceActions';
 import type { MediaSnapshot } from '../mediaController';
 import {
   formatMessageCount,
@@ -109,8 +110,16 @@ function SectionGlyph({ id, size = 15 }: { id: SectionId; size?: number }) {
   }
 }
 
-function sectionRunning(id: SectionId, state: DeviceState, media: MediaSnapshot): boolean {
+export function sectionRunning(
+  id: SectionId,
+  state: DeviceState,
+  media: MediaSnapshot,
+): boolean {
   switch (id) {
+    case 'display-screen':
+      return screenLit(state);
+    case 'display-lamps':
+      return anyLampActive(state);
     case 'media-playback':
       return media.filePlaying || media.talking || state.playback === 1;
     case 'media-mic':

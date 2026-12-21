@@ -1,7 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
-import { LampsSection } from '../src/components/workspace/DisplayPanel';
+import {
+  GlowSection,
+  LampsSection,
+} from '../src/components/workspace/DisplayPanel';
 import type { DeviceState } from '../src/schemas';
 import { state } from './fixtures';
 
@@ -44,5 +47,253 @@ describe('lamps section', () => {
     expect(screen.getByText('Lamp 1')).toBeTruthy();
     expect(screen.getByText('Lamp 2')).toBeTruthy();
     expect(rules).toContain('--sg-cols:2');
+  });
+
+  it('keeps lamp brightness when switching modes', () => {
+    const send = vi.fn();
+    render(
+      <MantineProvider env="test">
+        <LampsSection
+          state={{
+            ...state,
+            roles: [2, 0],
+            lights: [
+              { ...state.lights[0], mode: 0, brightness: 77, hue: 120, saturation: 200 },
+              state.lights[1],
+            ],
+          }}
+          send={send}
+        />
+      </MantineProvider>,
+    );
+    fireEvent.click(screen.getByText('solid'));
+    expect(send).toHaveBeenLastCalledWith({
+      op: 'lamp',
+      instance: 0,
+      mode: 'solid',
+      brightness: 77,
+      hue: 120,
+      saturation: 200,
+      period: 3000,
+      effect: 0,
+    });
+    fireEvent.click(screen.getByText('breathing'));
+    expect(send).toHaveBeenLastCalledWith({
+      op: 'lamp',
+      instance: 0,
+      mode: 'breath',
+      brightness: 77,
+      hue: 120,
+      saturation: 200,
+      period: 3000,
+      effect: 1,
+    });
+  });
+
+  it('changes lamp brightness only from the brightness slider', () => {
+    const send = vi.fn();
+    render(
+      <MantineProvider env="test">
+        <LampsSection
+          state={{
+            ...state,
+            roles: [2, 0],
+            lights: [
+              { ...state.lights[0], mode: 2, brightness: 0, hue: 120, saturation: 200 },
+              state.lights[1],
+            ],
+          }}
+          send={send}
+        />
+      </MantineProvider>,
+    );
+    const brightness = screen.getByRole('slider', { name: 'Brightness' });
+    expect(brightness.getAttribute('aria-valuenow')).toBe('0');
+    fireEvent.keyDown(brightness, { key: 'ArrowRight' });
+    expect(send).toHaveBeenLastCalledWith({
+      op: 'lamp',
+      instance: 0,
+      mode: 'solid',
+      brightness: 1,
+      hue: 120,
+      saturation: 200,
+      period: 3000,
+      effect: 0,
+    });
+  });
+
+  it('lights a switched-off lamp from the brightness slider', () => {
+    const send = vi.fn();
+    render(
+      <MantineProvider env="test">
+        <LampsSection
+          state={{
+            ...state,
+            roles: [2, 0],
+            lights: [
+              { ...state.lights[0], mode: 0, brightness: 0, hue: 120, saturation: 200 },
+              state.lights[1],
+            ],
+          }}
+          send={send}
+        />
+      </MantineProvider>,
+    );
+    const brightness = screen.getByRole('slider', { name: 'Brightness' });
+    fireEvent.keyDown(brightness, { key: 'ArrowRight' });
+    expect(send).toHaveBeenLastCalledWith({
+      op: 'lamp',
+      instance: 0,
+      mode: 'solid',
+      brightness: 1,
+      hue: 120,
+      saturation: 200,
+      period: 3000,
+      effect: 0,
+    });
+  });
+
+  it('keeps breathing mode when its brightness changes', () => {
+    const send = vi.fn();
+    render(
+      <MantineProvider env="test">
+        <LampsSection
+          state={{
+            ...state,
+            roles: [2, 0],
+            lights: [
+              { ...state.lights[0], mode: 1, brightness: 77, hue: 120, saturation: 200, effect: 1 },
+              state.lights[1],
+            ],
+          }}
+          send={send}
+        />
+      </MantineProvider>,
+    );
+    const brightness = screen.getByRole('slider', { name: 'Brightness' });
+    fireEvent.keyDown(brightness, { key: 'ArrowRight' });
+    expect(send).toHaveBeenLastCalledWith({
+      op: 'lamp',
+      instance: 0,
+      mode: 'breath',
+      brightness: 78,
+      hue: 120,
+      saturation: 200,
+      period: 3000,
+      effect: 1,
+    });
+  });
+
+  it('rolls a slider back when the action cannot be sent', async () => {
+    const send = vi.fn(() => false);
+    render(
+      <MantineProvider env="test">
+        <LampsSection
+          state={{
+            ...state,
+            roles: [2, 0],
+            lights: [
+              { ...state.lights[0], mode: 2, brightness: 50, hue: 120, saturation: 200 },
+              state.lights[1],
+            ],
+          }}
+          send={send}
+        />
+      </MantineProvider>,
+    );
+    const brightness = screen.getByRole('slider', { name: 'Brightness' });
+    fireEvent.keyDown(brightness, { key: 'ArrowRight' });
+    expect(send).toHaveBeenCalled();
+    await waitFor(() => {
+      expect(brightness.getAttribute('aria-valuenow')).toBe('50');
+    });
+  });
+
+  it('disables lamp sliders while offline', () => {
+    const send = vi.fn();
+    render(
+      <MantineProvider env="test">
+        <LampsSection
+          state={{
+            ...state,
+            roles: [2, 0],
+            lights: [
+              { ...state.lights[0], mode: 2, brightness: 50, hue: 120, saturation: 200 },
+              state.lights[1],
+            ],
+          }}
+          send={send}
+          online={false}
+        />
+      </MantineProvider>,
+    );
+    const brightness = screen.getByRole('slider', { name: 'Brightness' });
+    fireEvent.keyDown(brightness, { key: 'ArrowRight' });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('sends lamp saturation including zero for white', () => {
+    const send = vi.fn();
+    render(
+      <MantineProvider env="test">
+        <LampsSection
+          state={{
+            ...state,
+            roles: [2, 0],
+            lights: [
+              { ...state.lights[0], mode: 2, brightness: 255, hue: 120, saturation: 0 },
+              state.lights[1],
+            ],
+          }}
+          send={send}
+        />
+      </MantineProvider>,
+    );
+    const saturation = screen.getByRole('slider', { name: 'Saturation' });
+    expect(saturation.getAttribute('aria-valuenow')).toBe('0');
+    fireEvent.keyDown(saturation, { key: 'ArrowRight' });
+    expect(send).toHaveBeenLastCalledWith({
+      op: 'lamp',
+      instance: 0,
+      mode: 'solid',
+      brightness: 255,
+      hue: 120,
+      saturation: 1,
+      period: 3000,
+      effect: 0,
+    });
+  });
+});
+
+describe('glow section', () => {
+  it('sends glow saturation and allows a zero peak (black)', () => {
+    const send = vi.fn();
+    render(
+      <MantineProvider env="test">
+        <GlowSection
+          state={{
+            ...state,
+            roles: [1, 0],
+            glow: { ...state.glow, scope: 2, pattern: 0, period: 1000, hue: 40, saturation: 0, peak: 0 },
+          }}
+          send={send}
+        />
+      </MantineProvider>,
+    );
+    const peak = screen.getByRole('slider', { name: 'Peak' });
+    expect(peak.getAttribute('aria-valuemin')).toBe('0');
+    expect(peak.getAttribute('aria-valuenow')).toBe('0');
+    const saturation = screen.getByRole('slider', { name: 'Saturation' });
+    expect(saturation.getAttribute('aria-valuenow')).toBe('0');
+    fireEvent.keyDown(saturation, { key: 'ArrowRight' });
+    expect(send).toHaveBeenLastCalledWith({
+      op: 'glow',
+      scope: 2,
+      pattern: 0,
+      period: 1000,
+      hue: 40,
+      saturation: 1,
+      peak: 0,
+    });
   });
 });

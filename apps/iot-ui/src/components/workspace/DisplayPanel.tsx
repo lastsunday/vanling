@@ -10,6 +10,7 @@ import {
 } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import type { ActionSender } from '../../action';
+import { hsvColor, lampAction, type LampPatch } from '../../deviceActions';
 import { RemoteHue, RemoteSlider } from '../RemoteSlider';
 import type { SectionId } from '../../sections';
 import type { View } from '../../manifest';
@@ -33,8 +34,6 @@ const scopes = [
 
 const modes = ['off', 'breath', 'solid'] as const;
 type Mode = (typeof modes)[number];
-
-type LampPatch = Partial<Omit<Light, 'mode'>> & { mode?: Mode };
 
 export interface DisplaySectionProps {
   state: DeviceState;
@@ -61,7 +60,7 @@ export function BacklightSection({ state, send, online = true }: DisplaySectionP
         value={state.backlight}
         unit="%"
         disabled={!online}
-        onCommit={(pct) => void send({ op: 'lighting', control: LIGHTING_CONTROL.backlight, pct })}
+        onCommit={(pct) => send({ op: 'lighting', control: LIGHTING_CONTROL.backlight, pct })}
       />
       <Text size="xs" c="dimmed" mt="sm">
         {t('display.hint')}
@@ -96,6 +95,7 @@ function GlowCard({
       pattern: next.pattern,
       period: next.period,
       hue: next.hue,
+      saturation: next.saturation,
       peak: next.peak,
     });
   };
@@ -106,7 +106,14 @@ function GlowCard({
         <Text size="xs" c="dimmed" tt="uppercase">
           {t('rgb.screen')}
         </Text>
-        <Badge variant="light">{t(`lights.patterns.${EFFECT_NAMES[glow.pattern] ?? 'breath'}`)}</Badge>
+        <Group gap="xs">
+          <Badge variant="light">{t(`lights.patterns.${EFFECT_NAMES[glow.pattern] ?? 'breath'}`)}</Badge>
+          <span
+            className="color-chip"
+            style={{ background: hsvColor(glow.hue, glow.saturation, glow.peak) }}
+            aria-hidden
+          />
+        </Group>
       </Group>
 
       <Text size="xs" c="dimmed" mb={4}>
@@ -159,9 +166,17 @@ function GlowCard({
           onCommit={(hue) => set({ hue })}
         />
         <RemoteSlider
+          label={t('rgb.saturation')}
+          value={glow.saturation}
+          min={0}
+          max={255}
+          disabled={disabled}
+          onCommit={(saturation) => set({ saturation })}
+        />
+        <RemoteSlider
           label={t('rgb.peak')}
           value={glow.peak}
-          min={32}
+          min={0}
           max={255}
           disabled={disabled}
           onCommit={(peak) => set({ peak })}
@@ -211,20 +226,8 @@ function LampCard({
 }) {
   const { t } = useTranslation();
   const mode: Mode = LIGHT_MODES[light.mode] ?? 'off';
-  const set = (patch: LampPatch) => {
-    const next = { ...light, ...patch };
-    const target = patch.mode ?? mode;
-    void send({
-      op: 'lamp',
-      instance,
-      mode: target,
-      brightness: next.brightness,
-      hue: next.hue,
-      period: next.period || 3000,
-      // A breath needs an effect that actually moves; `Steady` is its own mode.
-      effect: target === 'breath' && next.effect === EFFECT_STEADY ? 1 : next.effect,
-    });
-  };
+  const set = (patch: LampPatch) =>
+    send(lampAction(instance, light, patch));
 
   return (
     <Card withBorder padding="md" radius="md" className="panel media-section">
@@ -234,7 +237,7 @@ function LampCard({
         </Text>
         <span
           className="color-chip"
-          style={{ background: `hsl(${(light.hue / 255) * 360} 70% 55%)` }}
+          style={{ background: hsvColor(light.hue, light.saturation, light.brightness) }}
           aria-hidden
         />
       </Group>
@@ -278,13 +281,23 @@ function LampCard({
           min={0}
           max={255}
           disabled={disabled}
-          onCommit={(brightness) => set({ brightness })}
+          onCommit={(brightness) =>
+            set(mode === 'off' ? { mode: 'solid', brightness } : { brightness })
+          }
         />
         <RemoteHue
           label={t('rgb.hue')}
           value={light.hue}
           disabled={disabled}
           onCommit={(hue) => set({ hue })}
+        />
+        <RemoteSlider
+          label={t('rgb.saturation')}
+          value={light.saturation}
+          min={0}
+          max={255}
+          disabled={disabled}
+          onCommit={(saturation) => set({ saturation })}
         />
         {mode === 'breath' ? (
           <RemoteSlider

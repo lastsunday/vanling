@@ -270,6 +270,7 @@ pub enum LightingControl {
     PatternStrobe,
     PatternPolice,
     PatternSos,
+    Saturation,
 }
 
 impl Tag for LightingControl {
@@ -293,6 +294,7 @@ impl Tag for LightingControl {
         Self::PatternStrobe,
         Self::PatternPolice,
         Self::PatternSos,
+        Self::Saturation,
     ];
 
     fn tag(self) -> u16 {
@@ -304,7 +306,7 @@ impl LightingControl {
     pub const fn slider(self) -> bool {
         matches!(
             self,
-            Self::Period | Self::Hue | Self::Peak | Self::Backlight
+            Self::Period | Self::Hue | Self::Saturation | Self::Peak | Self::Backlight
         )
     }
 }
@@ -336,6 +338,7 @@ pub struct GlowConfig {
     pub pattern: Effect,
     pub period_ms: u16,
     pub hue: u8,
+    pub saturation: Option<u8>,
     pub peak: u8,
 }
 
@@ -456,6 +459,7 @@ pub struct LightConfig {
     pub mode: LightMode,
     pub brightness: u8,
     pub hue: u8,
+    pub saturation: Option<u8>,
     pub period_ms: u32,
     pub effect: Effect,
 }
@@ -528,6 +532,7 @@ mod tests {
                     control,
                     LightingControl::Period
                         | LightingControl::Hue
+                        | LightingControl::Saturation
                         | LightingControl::Peak
                         | LightingControl::Backlight
                 ),

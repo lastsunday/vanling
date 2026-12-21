@@ -2,6 +2,7 @@ use super::super::Differ;
 use super::super::test_support::*;
 use super::*;
 use crate::shared::intent::{AudioIntent, BusinessIntent, NavigationIntent, recognize};
+use crate::shared::model::SurfaceRole;
 use crate::shared::snapshot::{BreathSnapshot, LightSnapshot};
 use crate::state::{AudioPhase, Backed, Boot, Breath, DeviceManager, LightState, NetworkState};
 use iot_core::drivers::audio::{AudioEnvelope, AudioSample, SAMPLES_PER_COLUMN};
@@ -9,7 +10,7 @@ use iot_core::drivers::input::{
     GestureEvent, InputEvent, MAX_TOUCH_POINTS, SwipeDirection, TouchEvent, TouchPoint, TouchStatus,
 };
 use iot_core::drivers::network::{LinkStatus, NetworkMode, SetupHost};
-use iot_core::light::{Effect, Rgb};
+use iot_core::light::{Effect, Rgb, hsv_to_rgb, scale_brightness};
 
 #[test]
 fn the_board_address_reaches_the_screen_with_the_rest_of_the_header() {
@@ -90,6 +91,7 @@ fn the_frame_projection_owns_every_state_domain() {
             glow: _,
             surface_roles: _,
             notice: _,
+            lamp_override: _,
             motion: _,
             audio: _,
             playback: _,
@@ -232,21 +234,24 @@ fn light_snapshot_maps_every_mode() {
             mode: MODE_OFF,
             brightness: 0,
             hue: 0,
+            saturation: 0,
             breath: BreathSnapshot::default(),
         }
     );
     assert_eq!(
         light_snapshot(LightState::Solid {
-            color: Rgb(255, 0, 0),
+            hue: 0,
+            saturation: 255,
             brightness: 140,
         }),
         LightSnapshot {
             mode: MODE_SOLID,
             brightness: 140,
             hue: 0,
+            saturation: 255,
             breath: BreathSnapshot::default(),
         },
-        "solid reports its brightness and hue, no breathing dimensions"
+        "solid reports its brightness, hue and saturation, no breathing dimensions"
     );
     assert_eq!(
         light_snapshot(LightState::Breath(Breath {
@@ -275,9 +280,13 @@ fn light_snapshot_maps_every_mode() {
             group_len: LightState::DEFAULT_GROUP_LEN,
             min_brightness: LightState::DEFAULT_MIN_BRIGHTNESS,
             max_brightness: LightState::DEFAULT_MAX_BRIGHTNESS,
-            saturation: LightState::DEFAULT_SATURATION,
         },
-        "breathing carries every dimension the overlay prints"
+        "breathing carries every envelope dimension the overlay prints"
+    );
+    assert_eq!(
+        breath.saturation,
+        LightState::DEFAULT_SATURATION,
+        "breathing carries its saturation at the top level"
     );
 }
 
@@ -286,18 +295,38 @@ fn light_appearance_maps_every_state() {
     assert_eq!(light_appearance(LightState::Off), LightAppearance::Off);
     assert_eq!(
         light_appearance(LightState::Solid {
-            color: Rgb(1, 2, 3),
+            hue: 0,
+            saturation: 255,
             brightness: 255,
         }),
-        LightAppearance::Color(Rgb(1, 2, 3))
+        LightAppearance::Color(hsv_to_rgb(0, 255, 255))
     );
     assert_eq!(
         light_appearance(LightState::Solid {
-            color: Rgb(200, 100, 50),
+            hue: 0,
+            saturation: 255,
             brightness: 128,
         }),
-        LightAppearance::Color(Rgb(100, 50, 25)),
+        LightAppearance::Color(scale_brightness(hsv_to_rgb(0, 255, 255), 128)),
         "solid brightness scales the color down toward black"
+    );
+    assert_eq!(
+        light_appearance(LightState::Solid {
+            hue: 85,
+            saturation: 0,
+            brightness: 255,
+        }),
+        LightAppearance::Color(Rgb(255, 255, 255)),
+        "zero saturation keeps the hue and shows white"
+    );
+    assert_eq!(
+        light_appearance(LightState::Solid {
+            hue: 85,
+            saturation: 255,
+            brightness: 0,
+        }),
+        LightAppearance::Color(Rgb(0, 0, 0)),
+        "zero brightness is black"
     );
     assert!(matches!(
         light_appearance(LightState::Breath(Breath {

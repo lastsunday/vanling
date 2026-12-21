@@ -6,13 +6,7 @@ use crate::shared::model::PALETTE;
 
 fn two_lights() -> DeviceState {
     DeviceState {
-        lights: [
-            LightState::Off,
-            LightState::Solid {
-                color: PALETTE[0],
-                brightness: 140,
-            },
-        ],
+        lights: [LightState::Off, LightState::solid_rgb(PALETTE[0], 140)],
         ..state_on(PageId::Headless, BREATH)
     }
 }

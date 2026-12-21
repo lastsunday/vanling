@@ -40,10 +40,7 @@ fn a_light_write_replaces_state_and_snapshot() {
     let mut manager = DeviceManager::new();
     manager.apply_to(0, LightState::Off);
     assert_eq!(manager.light_state(), LightState::Off);
-    let solid = LightState::Solid {
-        color: Rgb(3, 4, 5),
-        brightness: LightState::SOLID_DEFAULT_BRIGHTNESS,
-    };
+    let solid = LightState::solid_rgb(Rgb(3, 4, 5), LightState::SOLID_DEFAULT_BRIGHTNESS);
     manager.apply_to(0, solid);
     assert_eq!(manager.light_state(), solid);
     assert_eq!(

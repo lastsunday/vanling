@@ -42,6 +42,7 @@ fn the_worst_case_state_still_fits_the_buffer() {
             mode: 2,
             brightness: 255,
             hue: 255,
+            saturation: 255,
             effect: 11,
             period: 5_000,
         }; MAX_LIGHTS],
@@ -51,6 +52,7 @@ fn the_worst_case_state_still_fits_the_buffer() {
             pattern: 11,
             period: 5_000,
             hue: 255,
+            saturation: 255,
             peak: 255,
         },
         audio: 2,
@@ -94,6 +96,46 @@ fn the_worst_case_state_still_fits_the_buffer() {
     let mut out = [0u8; STATE_BYTES];
     let len = state.json(&mut out).expect("the worst case fits");
     assert!(len < STATE_BYTES, "state took {len} of {STATE_BYTES} B");
+}
+
+#[test]
+fn the_snapshot_shows_the_lamp_the_device_actually_renders() {
+    use crate::shared::model::{Backed, NetworkState};
+    use iot_core::drivers::network::{LinkStatus, NetworkMode};
+
+    let mut state = DeviceState {
+        lights: [LightState::boot(), LightState::Off],
+        surface_roles: [SurfaceRole::Lamp, SurfaceRole::Absent],
+        backed: Backed {
+            network: true,
+            ..Backed::NONE
+        },
+        network: NetworkState {
+            link: LinkStatus {
+                mode: NetworkMode::Setup {
+                    host: SetupHost::AccessPoint,
+                    cancellable: false,
+                },
+                ..LinkStatus::default()
+            },
+            ..Default::default()
+        },
+        ..DeviceState::default()
+    };
+    let snapshot = WebState::snapshot(&state);
+    assert_eq!(
+        snapshot.lights[0],
+        light(LightState::SETUP),
+        "the page reads the lamp the renderer shows, not the raw page light"
+    );
+    assert_ne!(snapshot.lights[0], light(LightState::boot()));
+
+    state.take_lamp_control();
+    assert_eq!(
+        WebState::snapshot(&state).lights[0],
+        light(LightState::boot()),
+        "a user action releases the notice and shows the page light again"
+    );
 }
 
 #[test]

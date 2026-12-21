@@ -117,6 +117,7 @@ messages! {
     HintAll,
     Period,
     Hue,
+    Saturation,
     Peak,
     Backlight,
     PeakNote,

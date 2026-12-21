@@ -75,6 +75,7 @@ export const lightSchema = z.object({
   mode: z.number(),
   brightness: z.number(),
   hue: z.number(),
+  saturation: z.number(),
   effect: z.number(),
   period: z.number(),
 });
@@ -84,6 +85,7 @@ export const glowSchema = z.object({
   pattern: z.number(),
   period: z.number(),
   hue: z.number(),
+  saturation: z.number(),
   peak: z.number(),
 });
 
@@ -173,6 +175,7 @@ export type Action =
       mode: 'off' | 'solid' | 'breath';
       brightness: number;
       hue: number;
+      saturation: number;
       period: number;
       effect: number;
     }
@@ -182,6 +185,7 @@ export type Action =
       pattern: number;
       period: number;
       hue: number;
+      saturation: number;
       peak: number;
     }
   | { op: 'audio'; action: 'start' | 'stop' }
@@ -233,6 +237,7 @@ export const LIGHTING_CONTROL = {
   strobe: 17,
   police: 18,
   sos: 19,
+  saturation: 20,
 } as const;
 
 export const PHASES = ['off', 'scanning', 'connecting', 'connected', 'failed'] as const;

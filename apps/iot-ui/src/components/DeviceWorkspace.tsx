@@ -19,6 +19,7 @@ import {
 import { useDeviceSnapshot } from '../session';
 import type { DeviceInfo } from '../schemas';
 import { CommandFeedback } from './CommandFeedback';
+import { reportFeedback } from './DeviceControls';
 import { GenericModule } from './GenericModule';
 import { LocalAccessNotice } from './LocalAccessNotice';
 
@@ -241,8 +242,15 @@ export function DeviceWorkspace({
   const fields = fieldsForTab(current, resolved, normalized, generics);
   useSessionFields(session, fields, `workspace:${owner}`);
 
+  const online = snapshot.status === 'open';
   const send: ActionSender = (action) => {
-    session.sendAction(action);
+    if (!online) {
+      reportFeedback('offline', entry.address);
+      return false;
+    }
+    const ok = session.sendAction(action);
+    reportFeedback(ok ? 'sent' : 'failed', entry.address);
+    return ok;
   };
   const info = snapshot.device ?? fallbackInfo(entry);
   const state = snapshot.state;
@@ -344,7 +352,7 @@ export function DeviceWorkspace({
           </Stack>
         ) : current === 'display' ? (
           <Suspense fallback={<PanelFallback />}>
-            <DisplayPanel state={state} send={send} />
+            <DisplayPanel state={state} send={send} online={online} />
           </Suspense>
         ) : current === 'attitude' ? (
           <Suspense fallback={<PanelFallback />}>

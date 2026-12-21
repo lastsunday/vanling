@@ -16,10 +16,7 @@ fn input_alone_never_moves_the_light() {
         1,
         "only a classifier press pulse earns a press tally, never a raw frame"
     );
-    let target = LightState::Solid {
-        color: Rgb(1, 2, 3),
-        brightness: LightState::SOLID_DEFAULT_BRIGHTNESS,
-    };
+    let target = LightState::solid_rgb(Rgb(1, 2, 3), LightState::SOLID_DEFAULT_BRIGHTNESS);
     manager.apply_to(0, target);
     assert_eq!(manager.light_state(), target);
     manager.apply_business(BusinessIntent::Navigation(NavigationIntent::NextPage));

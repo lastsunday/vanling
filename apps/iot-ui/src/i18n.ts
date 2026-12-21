@@ -364,6 +364,9 @@ const zh = {
       remote: '浏览器摄像头',
       file: '文件播放',
       playback: '设备播放',
+      lamp: '灯珠',
+      glow: '屏幕辉光',
+      backlight: '屏幕背光',
     },
   },
   matrix: {
@@ -513,6 +516,8 @@ const zh = {
     activity: '活动',
     absent: '本设备没有此项',
     mutedBadge: '已静音',
+    lit: '亮',
+    dark: '灭',
   },
   display: {
     backlight: '屏幕背光',
@@ -528,6 +533,7 @@ const zh = {
     effect: '效果',
     period: '周期',
     hue: '色相',
+    saturation: '饱和度',
     peak: '峰值',
     brightness: '亮度',
     absent: '本设备没有可调的灯光表面。',
@@ -1009,6 +1015,9 @@ const en = {
       remote: 'Browser camera',
       file: 'File playback',
       playback: 'Device playback',
+      lamp: 'Lamp light',
+      glow: 'Screen glow',
+      backlight: 'Screen backlight',
     },
   },
   matrix: {
@@ -1159,6 +1168,8 @@ const en = {
     activity: 'Activity',
     absent: 'this device has none',
     mutedBadge: 'muted',
+    lit: 'lit',
+    dark: 'dark',
   },
   display: {
     backlight: 'Screen backlight',
@@ -1174,6 +1185,7 @@ const en = {
     effect: 'Effect',
     period: 'Period',
     hue: 'Hue',
+    saturation: 'Saturation',
     peak: 'Peak',
     brightness: 'Brightness',
     absent: 'This device has no adjustable light surface.',

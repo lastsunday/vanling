@@ -18,7 +18,6 @@ import { useSessionFields } from '../hooks';
 import { sessionFor } from '../hub';
 import { resolveManifest, supportsAction, SUMMARY_FIELDS } from '../manifest';
 import {
-  activeMediaTasks,
   useMediaController,
   useMediaSnapshot,
   type MediaTask,
@@ -109,10 +108,11 @@ export function DeviceCard({
   const sendAction: ActionSender = (action) => {
     if (!online) {
       reportFeedback('offline', address);
-      return;
+      return false;
     }
     const ok = session.sendAction(action);
     reportFeedback(ok ? 'sent' : 'failed', address);
+    return ok;
   };
   const stopTask = (task: MediaTask) => {
     controller.stopTask(task);
@@ -123,16 +123,7 @@ export function DeviceCard({
     reportFeedback('stopped', address);
   };
   const stopAllTasks = () => {
-    if (state) {
-      for (const task of activeMediaTasks(media, state)) {
-        if (task !== 'file') {
-          controller.stopTask(task);
-        }
-      }
-    }
-    if (media.filePlaying || media.filePosition > 0) {
-      controller.stopFile();
-    }
+    controller.stopAllTasks();
     reportFeedback('stopped', address);
   };
   const setHidden = (hidden: boolean) => {

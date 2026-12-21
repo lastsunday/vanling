@@ -10,6 +10,7 @@ import { state } from './fixtures';
 const entry: DeviceEntry = { address: 'http://192.168.1.20', key: 'ABCD2345', addedAt: 1 };
 
 class FakeSession {
+  readonly actions: unknown[] = [];
   snapshot: DeviceSnapshot = {
     status: 'open',
     device: null,
@@ -24,7 +25,10 @@ class FakeSession {
   getSnapshot = () => this.snapshot;
   subscribe = () => () => {};
   sendMedia = () => true;
-  sendAction = () => true;
+  sendAction = (action: unknown) => {
+    this.actions.push(action);
+    return true;
+  };
   setFields = () => {};
   clearFields = () => {};
   openVideo = () => {};
@@ -51,15 +55,15 @@ describe('device controls', () => {
     const session = new FakeSession() as unknown as DeviceSession;
     render(
       <MantineProvider env="test">
-        <DeviceControls session={session} state={state} />
+        <DeviceControls session={session} state={{ ...state, backlight: 50 }} />
       </MantineProvider>,
     );
 
     expect(screen.getByText('Active tasks')).toBeTruthy();
+    expect(screen.getByText('Screen backlight')).toBeTruthy();
     expect(screen.queryByText('Quick controls')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Lights on' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Lights off' })).toBeNull();
-    expect(screen.queryByText(/Screen backlight|Backlight/)).toBeNull();
     expect(screen.queryByText(/Lamp 1/)).toBeNull();
   });
 
@@ -67,9 +71,10 @@ describe('device controls', () => {
     const session = new FakeSession() as unknown as DeviceSession;
     const controller = mediaControllerFor(session);
     controller.startRecording();
+    const offState = { ...state, backlight: 0 };
     const { container } = render(
       <MantineProvider env="test">
-        <DeviceControls session={session} state={state} />
+        <DeviceControls session={session} state={offState} />
       </MantineProvider>,
     );
 
@@ -81,5 +86,23 @@ describe('device controls', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
     expect(controller.getSnapshot().deviceRecording).toBe(false);
+  });
+
+  it('stops only the backlight from its active task row', () => {
+    const active = { ...state, backlight: 50 };
+    const fake = new FakeSession();
+    fake.snapshot = { ...fake.snapshot, state: active };
+    const session = fake as unknown as DeviceSession;
+    mediaControllerFor(session);
+    const { container } = render(
+      <MantineProvider env="test">
+        <DeviceControls session={session} state={active} />
+      </MantineProvider>,
+    );
+
+    const row = container.querySelector('[data-task="backlight"]');
+    expect(row).toBeTruthy();
+    fireEvent.click(row!.querySelector('button')!);
+    expect(fake.actions).toEqual([{ op: 'lighting', control: 7, pct: 0 }]);
   });
 });

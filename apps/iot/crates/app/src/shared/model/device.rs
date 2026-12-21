@@ -33,6 +33,8 @@ pub struct DeviceState {
     pub surface_roles: [SurfaceRole; MAX_LIGHTS],
     /// The news a lamp says instead of a page: a join, a missing link, a refusal.
     pub notice: Option<Notice>,
+    /// A user lamp action outranks the link notice until the link next changes.
+    pub lamp_override: bool,
     pub motion: MotionState,
     pub audio: AudioState,
     pub playback: PlaybackState,
@@ -91,7 +93,7 @@ impl DeviceState {
     }
 
     pub fn link_notice(&self) -> Option<LightState> {
-        if !self.has_lamp() || !self.backed.network {
+        if self.lamp_override || !self.has_lamp() || !self.backed.network {
             return None;
         }
         if let Some(notice) = self.notice {
@@ -104,6 +106,33 @@ impl DeviceState {
             return Some(LightState::JOINING);
         }
         None
+    }
+
+    /// The lights as the device shows them, with a lamp carrying the link's news instead of
+    /// its own state unless the user has taken control.
+    pub fn shown_lights(&self) -> [LightState; MAX_LIGHTS] {
+        let mut lights = self.lights;
+        if let Some(status) = self.link_notice() {
+            for (light, role) in lights.iter_mut().zip(self.surface_roles) {
+                if role == SurfaceRole::Lamp {
+                    *light = status;
+                }
+            }
+        }
+        lights
+    }
+
+    /// A user's explicit lamp action clears one-shot news and outranks the link's lamp notice.
+    pub fn take_lamp_control(&mut self) {
+        if self.has_lamp() {
+            self.notice = None;
+            self.lamp_override = true;
+        }
+    }
+
+    /// The link moved, so its lamp notice takes the lamp back.
+    pub fn release_lamp_control(&mut self) {
+        self.lamp_override = false;
     }
 
     pub fn demand(&self, keys: &[DemandKey]) -> EffectiveDemand {

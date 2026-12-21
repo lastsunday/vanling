@@ -13,7 +13,11 @@ import {
   TextInput,
 } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
-import { lightActions, type ActionFeedback } from '../deviceActions';
+import {
+  lightActions,
+  lightsLit,
+  type ActionFeedback,
+} from '../deviceActions';
 import type { DeviceEntry } from '../devices';
 import { useSessionFields } from '../hooks';
 import { sessionFor } from '../hub';
@@ -120,12 +124,7 @@ function titleOf(entry: DeviceEntry, snapshot: DeviceSnapshot | undefined): stri
 }
 
 function isLit(state: DeviceState): boolean {
-  if (state.roles.includes(ROLE_SCREEN) && state.glow.scope > 0) {
-    return true;
-  }
-  return state.roles.some(
-    (role, instance) => role === ROLE_LAMP && (state.lights[instance]?.mode ?? 0) !== 0,
-  );
+  return lightsLit(state);
 }
 
 function matchesCapability(state: DeviceState | null, capability: CapabilityFilter): boolean {
@@ -190,9 +189,7 @@ function applyBatch(
       feedback[entry.address] = 'none';
       continue;
     }
-    for (const task of tasks) {
-      controller.stopTask(task);
-    }
+    controller.stopAllTasks();
     feedback[entry.address] = 'stopped';
   }
   return feedback;
