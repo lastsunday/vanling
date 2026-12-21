@@ -31,13 +31,13 @@ export function DeviceControls({
   state: DeviceState;
 }) {
   const { t } = useTranslation();
-  const address = session.getEntry().address;
+  const deviceId = session.getEntry().id;
   const controller = useMediaController(session);
   const media = useMediaSnapshot(controller);
 
   const stopTask = (task: MediaTask) => {
     controller.stopTask(task);
-    reportFeedback('stopped', address);
+    reportFeedback('stopped', deviceId);
   };
 
   return (
@@ -50,7 +50,7 @@ export function DeviceControls({
           onStopTask={stopTask}
           onStopFile={() => {
             controller.stopFile();
-            reportFeedback('stopped', address);
+            reportFeedback('stopped', deviceId);
           }}
         />
       </section>

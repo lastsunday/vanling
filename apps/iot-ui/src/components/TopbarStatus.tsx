@@ -7,7 +7,7 @@ import { TasksIcon } from './Icons';
 
 function useFleetSummary(entries: readonly DeviceEntry[]) {
   const [, setTick] = useState(0);
-  const ids = entries.map((entry) => entry.address).join('\n');
+  const ids = entries.map((entry) => entry.id).join('\n');
   useEffect(() => {
     const notify = () => setTick((tick) => tick + 1);
     const unsubs: Array<() => void> = [];
@@ -22,7 +22,7 @@ function useFleetSummary(entries: readonly DeviceEntry[]) {
         off();
       }
     };
-    // Session and controller per address stay alive across list reorders.
+    // Session and controller per device id stay alive across list reorders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ids]);
 

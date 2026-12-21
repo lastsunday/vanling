@@ -22,6 +22,22 @@ import {
 } from './deviceActions';
 import type { DeviceState, Recording } from './schemas';
 import { flashFeedback } from './feedback';
+import {
+  compareTracks,
+  isAudioFile,
+  pickedPath,
+  trackPath,
+  type PickedSelection,
+} from './playlistFiles';
+import {
+  PlaylistConflictError,
+  defaultPlaylistPersistence,
+  type LoadedPlaylist,
+  type PlaylistAddInput,
+  type PlaylistMetaInput,
+  type PlaylistPersistence,
+  type TrackAvailability,
+} from './playlistStore';
 
 /** State fields the device-level media tasks keep subscribed on their own owner. */
 export const MEDIA_FIELDS = [
@@ -133,7 +149,24 @@ export interface AddFilesResult {
   ignored: number;
 }
 
-type QueuedTrack = PlaylistTrack & { file: File };
+type PlaylistError = 'storage' | 'conflict';
+
+type QueuedTrack = PlaylistTrack & {
+  file: File | null;
+  availability: TrackAvailability;
+};
+
+interface AppendEntry {
+  file: File;
+  name: string;
+  path: string;
+  handle?: FileSystemFileHandle;
+  root?: { handle: FileSystemDirectoryHandle; relativePath: string };
+}
+
+export interface MediaControllerOptions {
+  persistence?: PlaylistPersistence;
+}
 
 export interface MediaSnapshot {
   revision: number;
@@ -157,6 +190,9 @@ export interface MediaSnapshot {
   fileTotal: number;
   fileLevel: number;
   playlist: readonly PlaylistTrack[];
+  playlistReady: boolean;
+  playlistAvailability: Readonly<Record<number, TrackAvailability>>;
+  playlistError: PlaylistError | null;
   currentTrackId: number | null;
   selectedTrackId: number | null;
   playMode: PlayMode;
@@ -205,6 +241,9 @@ const INITIAL: MediaSnapshot = {
   fileTotal: 0,
   fileLevel: 0,
   playlist: [],
+  playlistReady: true,
+  playlistAvailability: {},
+  playlistError: null,
   currentTrackId: null,
   selectedTrackId: null,
   playMode: 'order',
@@ -216,48 +255,6 @@ const INITIAL: MediaSnapshot = {
   downloadedRecording: null,
   error: null,
 };
-
-const AUDIO_EXTENSIONS = new Set([
-  'aac',
-  'aif',
-  'aiff',
-  'caf',
-  'flac',
-  'm4a',
-  'm4b',
-  'mp3',
-  'oga',
-  'ogg',
-  'opus',
-  'wav',
-  'weba',
-  'webm',
-]);
-
-/** Folder pickers may leave `type` empty, so the extension is the second signal. */
-function isAudioFile(file: File): boolean {
-  if (file.type.startsWith('audio/')) {
-    return true;
-  }
-  const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
-  return AUDIO_EXTENSIONS.has(extension);
-}
-
-function trackPath(file: File): string {
-  const relative = (file as File & { webkitRelativePath?: string })
-    .webkitRelativePath;
-  return relative || file.name;
-}
-
-function compareTracks(
-  left: { path: string },
-  right: { path: string },
-): number {
-  return left.path.localeCompare(right.path, undefined, {
-    numeric: true,
-    sensitivity: 'base',
-  });
-}
 
 const controllers = new Map<string, MediaController>();
 let controllerList: readonly MediaController[] = [];
@@ -286,24 +283,41 @@ export function mediaControllers(): readonly MediaController[] {
 }
 
 /** Returns this device's resident media controller, creating it on first use. */
-export function mediaControllerFor(session: DeviceSession): MediaController {
-  const address = session.getEntry().address;
-  let controller = controllers.get(address);
+export function mediaControllerFor(
+  session: DeviceSession,
+  options?: MediaControllerOptions,
+): MediaController {
+  const deviceId = session.getEntry().id;
+  let controller = controllers.get(deviceId);
   if (!controller) {
-    controller = new MediaController(session);
-    controllers.set(address, controller);
+    controller = new MediaController(session, options);
+    controllers.set(deviceId, controller);
     publishControllers();
   }
   return controller;
 }
 
+/** Clears the persisted playlist for a removed device without touching other open tabs' tasks. */
+export function forgetMediaPlaylist(deviceId: string): void {
+  const controller = controllers.get(deviceId);
+  if (controller) {
+    controller.forgetPlaylist();
+    return;
+  }
+  const persistence = defaultPlaylistPersistence();
+  if (!persistence.available) {
+    return;
+  }
+  void persistence.clear(deviceId, null).catch(() => undefined);
+}
+
 /** Stops every task, releases captures and removes the controller for a removed device. */
-export function disposeMediaController(address: string): void {
-  const controller = controllers.get(address);
+export function disposeMediaController(deviceId: string): void {
+  const controller = controllers.get(deviceId);
   if (!controller) {
     return;
   }
-  controllers.delete(address);
+  controllers.delete(deviceId);
   controller.dispose();
   publishControllers();
 }
@@ -321,6 +335,7 @@ export function disposeMediaControllers(): void {
 export class MediaController {
   private readonly session: DeviceSession;
   private readonly media: MediaSession;
+  private readonly persistence: PlaylistPersistence;
   private readonly listeners = new Set<() => void>();
   private readonly unsubscribeSession: () => void;
   private readonly unsubscribeBinary: () => void;
@@ -356,13 +371,22 @@ export class MediaController {
   } | null = null;
   private recordingBytes = new Map<number, Uint8Array>();
   private localToken = 0;
+  private playlistRevision = 0;
+  private playlistGeneration = 0;
+  private persistQueue: Promise<void> = Promise.resolve();
+  private forgotten = false;
+  private pendingClear = false;
+  private authorizing = new Set<number>();
 
-  constructor(session: DeviceSession) {
+  constructor(session: DeviceSession, options?: MediaControllerOptions) {
     this.session = session;
+    this.persistence =
+      options?.persistence ?? defaultPlaylistPersistence();
     this.connected = session.getSnapshot().status === 'open';
     this.state = {
       ...INITIAL,
       connected: this.connected,
+      playlistReady: !this.persistence.available,
       recordings: session.getSnapshot().state?.recordings ?? [],
     };
     this.media = new MediaSession({
@@ -402,6 +426,9 @@ export class MediaController {
     session.setFields([...MEDIA_FIELDS], 'media');
     this.unsubscribeSession = session.subscribe(() => this.onSession());
     window.addEventListener('pagehide', this.onPageHide);
+    if (this.persistence.available) {
+      void this.hydrate();
+    }
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -413,8 +440,8 @@ export class MediaController {
 
   getSnapshot = (): MediaSnapshot => this.state;
 
-  get address(): string {
-    return this.session.getEntry().address;
+  get deviceId(): string {
+    return this.session.getEntry().id;
   }
 
   getSession(): DeviceSession {
@@ -504,7 +531,7 @@ export class MediaController {
 
   startCameraRecording(): boolean {
     if (typeof MediaRecorder === 'undefined' || !this.previewStream) {
-      flashFeedback(this.address, 'media.previewUnavailable', 'error');
+      flashFeedback(this.deviceId, 'media.previewUnavailable', 'error');
       return false;
     }
     if (this.recorder && this.recorder.state !== 'inactive') {
@@ -536,15 +563,15 @@ export class MediaController {
           cameraRecording: false,
           cameraClip: { url, name: `vanling-camera-${Date.now()}.webm` },
         });
-        flashFeedback(this.address, 'media.cameraRecordingSaved', 'ok');
+        flashFeedback(this.deviceId, 'media.cameraRecordingSaved', 'ok');
       };
       recorder.start();
       this.recorder = recorder;
       this.patch({ cameraRecording: true });
-      flashFeedback(this.address, 'media.cameraRecordingStarted', 'info');
+      flashFeedback(this.deviceId, 'media.cameraRecordingStarted', 'info');
       return true;
     } catch {
-      flashFeedback(this.address, 'media.previewUnavailable', 'error');
+      flashFeedback(this.deviceId, 'media.previewUnavailable', 'error');
       return false;
     }
   }
@@ -775,31 +802,342 @@ export class MediaController {
     return this.media.readSpectrum(bands);
   }
 
-  /** Appends the audio files in `files` to the queue, reporting ignored non-audio files. */
-  addFiles(files: readonly File[] | FileList | null): AddFilesResult {
-    const list = Array.from(files ?? []);
-    const audio = list.filter(isAudioFile);
-    const ignored = list.length - audio.length;
-    if (audio.length === 0) {
-      if (list.length === 0) {
-        flashFeedback(this.address, 'media.emptyFolder', 'info');
-      } else {
-        flashFeedback(this.address, 'media.noAudioFiles', 'warn', undefined, {
-          ignored,
-        });
+  private metaSnapshot(): PlaylistMetaInput {
+    return {
+      nextTrackId: this.nextTrackId,
+      playMode: this.state.playMode,
+      currentTrackId: this.state.currentTrackId,
+      selectedTrackId: this.state.selectedTrackId,
+    };
+  }
+
+  private availabilityMap(): Record<number, TrackAvailability> {
+    const map: Record<number, TrackAvailability> = {};
+    for (const track of this.tracks) {
+      if (track.availability !== 'ready') {
+        map[track.id] = track.availability;
       }
+    }
+    return map;
+  }
+
+  private persistReady(): boolean {
+    return (
+      this.persistence.available &&
+      this.state.playlistReady &&
+      !this.forgotten
+    );
+  }
+
+  private enqueuePersist(work: () => Promise<number>): void {
+    const generation = this.playlistGeneration;
+    this.persistQueue = this.persistQueue.then(async () => {
+      if (
+        this.forgotten ||
+        !this.persistence.available ||
+        generation !== this.playlistGeneration
+      ) {
+        return;
+      }
+      try {
+        const revision = await work();
+        if (generation !== this.playlistGeneration || this.forgotten) {
+          return;
+        }
+        this.playlistRevision = revision;
+        if (this.state.playlistError !== null) {
+          this.patch({ playlistError: null });
+        }
+      } catch (error) {
+        if (generation !== this.playlistGeneration || this.forgotten) {
+          return;
+        }
+        if (error instanceof PlaylistConflictError) {
+          this.playlistGeneration += 1;
+          await this.reloadAfterConflict();
+          if (!this.disposed && !this.forgotten) {
+            flashFeedback(this.deviceId, 'media.playlistConflict', 'warn');
+          }
+          return;
+        }
+        if (!this.disposed) {
+          this.patch({ playlistError: 'storage' });
+          flashFeedback(this.deviceId, 'media.playlistSaveFailed', 'warn');
+        }
+      }
+    });
+  }
+
+  private async hydrate(): Promise<void> {
+    const generation = this.playlistGeneration;
+    try {
+      const loaded = await this.persistence.load(this.deviceId);
+      if (
+        this.disposed ||
+        this.forgotten ||
+        generation !== this.playlistGeneration
+      ) {
+        return;
+      }
+      if (this.pendingClear) {
+        this.pendingClear = false;
+        this.playlistRevision = loaded.revision;
+        const revision = loaded.revision;
+        this.patch({ playlistReady: true });
+        this.enqueuePersist(() =>
+          this.persistence.clear(this.deviceId, revision),
+        );
+        return;
+      }
+      this.restoreLoaded(loaded);
+    } catch {
+      if (
+        this.disposed ||
+        this.forgotten ||
+        generation !== this.playlistGeneration
+      ) {
+        return;
+      }
+      this.patch({ playlistReady: true, playlistError: 'storage' });
+      flashFeedback(this.deviceId, 'media.playlistLoadFailed', 'warn');
+      if (this.pendingClear) {
+        this.pendingClear = false;
+        this.enqueuePersist(() =>
+          this.persistence.clear(this.deviceId, null),
+        );
+      }
+    }
+  }
+
+  private restoreLoaded(loaded: LoadedPlaylist): void {
+    this.media.stopFile();
+    this.fileToken += 1;
+    this.preparing = null;
+    this.tracks = loaded.tracks.map((track) => ({
+      id: track.id,
+      name: track.name,
+      path: track.path,
+      file: track.availability === 'ready' ? track.file : null,
+      availability: track.availability,
+    }));
+    this.playlistRevision = loaded.revision;
+    this.nextTrackId = Math.max(
+      loaded.nextTrackId,
+      ...this.tracks.map((track) => track.id + 1),
+      1,
+    );
+    this.shuffleQueue = [];
+    this.shuffleHistory = [];
+    this.shuffleFuture = [];
+    const validId = (id: number | null) =>
+      id !== null && this.tracks.some((track) => track.id === id) ? id : null;
+    const currentTrackId = validId(loaded.currentTrackId);
+    const selectedTrackId = validId(loaded.selectedTrackId) ?? currentTrackId;
+    const current =
+      currentTrackId === null ? undefined : this.trackById(currentTrackId);
+    const file =
+      current && current.availability === 'ready' ? current.file : null;
+    this.patch({
+      ...FILE_CLEARED,
+      playlist: this.playlistMeta(),
+      playlistAvailability: this.availabilityMap(),
+      playlistReady: true,
+      playlistError: null,
+      currentTrackId,
+      selectedTrackId,
+      playMode: loaded.playMode,
+      file,
+      fileName: current ? current.name : null,
+    });
+    if (current && file) {
+      this.previewWaveform(current);
+    }
+  }
+
+  private async reloadAfterConflict(): Promise<void> {
+    try {
+      const loaded = await this.persistence.load(this.deviceId);
+      if (this.disposed || this.forgotten) {
+        return;
+      }
+      this.restoreLoaded(loaded);
+    } catch {
+      if (!this.disposed) {
+        this.patch({ playlistError: 'storage' });
+      }
+    }
+  }
+
+  /** Queues forced removal of the stored playlist when this device leaves the list. */
+  forgetPlaylist(): void {
+    if (this.forgotten) {
+      return;
+    }
+    this.forgotten = true;
+    this.playlistGeneration += 1;
+    if (!this.persistence.available) {
+      return;
+    }
+    const clear = async () => {
+      try {
+        await this.persistence.clear(this.deviceId, null);
+      } catch {
+        // Device removal still proceeds; storage stays best-effort.
+      }
+    };
+    this.persistQueue = this.persistQueue.then(clear, clear);
+  }
+
+  private persistMetaChange(): void {
+    if (!this.persistReady()) {
+      return;
+    }
+    const meta = this.metaSnapshot();
+    this.enqueuePersist(() =>
+      this.persistence.updateMeta(
+        this.deviceId,
+        this.playlistRevision,
+        meta,
+      ),
+    );
+  }
+
+  private persistAdd(
+    inputs: readonly PlaylistAddInput[],
+    meta: PlaylistMetaInput,
+  ): void {
+    if (!this.persistReady()) {
+      return;
+    }
+    this.enqueuePersist(() =>
+      this.persistence.add(
+        this.deviceId,
+        this.playlistRevision,
+        meta,
+        inputs,
+      ),
+    );
+  }
+
+  private persistRemove(id: number, meta: PlaylistMetaInput): void {
+    if (!this.persistReady()) {
+      return;
+    }
+    this.enqueuePersist(() =>
+      this.persistence.removeTrack(
+        this.deviceId,
+        this.playlistRevision,
+        id,
+        meta,
+      ),
+    );
+  }
+
+  /** Asks the browser to re-grant read access for one stored handle track. */
+  async authorizeTrack(id: number): Promise<boolean> {
+    const track = this.tracks.find((item) => item.id === id);
+    if (!track) {
+      return false;
+    }
+    if (track.availability === 'ready') {
+      return true;
+    }
+    if (
+      track.availability !== 'needs-permission' ||
+      !this.persistence.available ||
+      this.authorizing.has(id)
+    ) {
+      return false;
+    }
+    this.authorizing.add(id);
+    try {
+      const resolved = await this.persistence.authorize(this.deviceId, id);
+      if (this.disposed || this.forgotten) {
+        return false;
+      }
+      const live = this.tracks.find((item) => item.id === id);
+      if (!live) {
+        return false;
+      }
+      live.availability = resolved.availability;
+      live.file =
+        resolved.availability === 'ready' ? resolved.file : null;
+      const patch: Partial<MediaSnapshot> = {
+        playlistAvailability: this.availabilityMap(),
+      };
+      if (
+        this.state.currentTrackId === id &&
+        live.availability === 'ready' &&
+        live.file
+      ) {
+        patch.file = live.file;
+        patch.fileName = live.name;
+      }
+      this.patch(patch);
+      if (live.availability === 'ready' && live.file) {
+        if (this.state.currentTrackId === id) {
+          this.previewWaveform(live);
+        }
+        return true;
+      }
+      flashFeedback(
+        this.deviceId,
+        live.availability === 'missing'
+          ? 'media.trackMissing'
+          : 'media.permissionDenied',
+        'warn',
+        undefined,
+        { name: live.name },
+      );
+      return false;
+    } catch {
+      if (!this.disposed) {
+        flashFeedback(
+          this.deviceId,
+          'media.permissionDenied',
+          'warn',
+          undefined,
+          { name: track.name },
+        );
+      }
+      return false;
+    } finally {
+      this.authorizing.delete(id);
+    }
+  }
+
+  private appendEntries(
+    entries: readonly AppendEntry[],
+    ignored: number,
+  ): AddFilesResult {
+    if (!this.state.playlistReady) {
+      flashFeedback(this.deviceId, 'media.playlistRestoring', 'info');
+      return { added: 0, ignored };
+    }
+    if (entries.length === 0) {
       return { added: 0, ignored };
     }
     const hadTracks = this.tracks.length > 0;
-    const picked: QueuedTrack[] = audio
-      .map((file) => ({ file, name: file.name, path: trackPath(file) }))
-      .sort(compareTracks)
-      .map(({ file, name, path }) => ({
-        id: this.nextTrackId++,
-        file,
-        name,
-        path,
-      }));
+    const picked: QueuedTrack[] = [];
+    const inputs: PlaylistAddInput[] = [];
+    for (const entry of [...entries].sort(compareTracks)) {
+      const id = this.nextTrackId++;
+      picked.push({
+        id,
+        name: entry.name,
+        path: entry.path,
+        file: entry.file,
+        availability: 'ready',
+      });
+      inputs.push({
+        id,
+        name: entry.name,
+        path: entry.path,
+        file: entry.file,
+        ...(entry.handle ? { handle: entry.handle } : {}),
+        ...(entry.root ? { root: entry.root } : {}),
+      });
+    }
     this.tracks.push(...picked);
     if (!hadTracks) {
       const first = picked[0]!;
@@ -813,12 +1151,15 @@ export class MediaController {
       this.patch({
         ...FILE_CLEARED,
         playlist: this.playlistMeta(),
+        playlistAvailability: this.availabilityMap(),
         currentTrackId: first.id,
         selectedTrackId: first.id,
         file: first.file,
         fileName: first.name,
       });
-      this.previewWaveform(first);
+      if (first.file) {
+        this.previewWaveform(first);
+      }
     } else {
       if (this.state.playMode === 'shuffle') {
         this.shuffleQueue.push(
@@ -827,11 +1168,73 @@ export class MediaController {
       }
       this.patch({ playlist: this.playlistMeta() });
     }
-    flashFeedback(this.address, 'media.addedTracks', 'ok', 3200, {
+    this.persistAdd(inputs, this.metaSnapshot());
+    flashFeedback(this.deviceId, 'media.addedTracks', 'ok', 3200, {
       added: picked.length,
       ignored,
     });
     return { added: picked.length, ignored };
+  }
+
+  /** Appends files that came from `<input>` or drag/drop and keeps only metadata + Blob. */
+  addFiles(files: readonly File[] | FileList | null): AddFilesResult {
+    const list = Array.from(files ?? []);
+    const audio = list.filter(isAudioFile);
+    const ignored = list.length - audio.length;
+    if (audio.length === 0) {
+      if (list.length === 0) {
+        flashFeedback(this.deviceId, 'media.emptyFolder', 'info');
+      } else {
+        flashFeedback(this.deviceId, 'media.noAudioFiles', 'warn', undefined, {
+          ignored,
+        });
+      }
+      return { added: 0, ignored };
+    }
+    if (!this.state.playlistReady) {
+      flashFeedback(this.deviceId, 'media.playlistRestoring', 'info');
+      return { added: 0, ignored };
+    }
+    return this.appendEntries(
+      audio.map((file) => ({
+        file,
+        name: file.name,
+        path: trackPath(file),
+      })),
+      ignored,
+    );
+  }
+
+  /** Appends picked File System Access handles, falling back per file when unsupported. */
+  addPickedSelection(
+    selection: PickedSelection,
+    kind: 'files' | 'folder' = 'files',
+  ): AddFilesResult {
+    const ignored = selection.ignored;
+    if (!this.state.playlistReady) {
+      flashFeedback(this.deviceId, 'media.playlistRestoring', 'info');
+      return { added: 0, ignored };
+    }
+    if (selection.files.length === 0) {
+      if (ignored > 0) {
+        flashFeedback(this.deviceId, 'media.noAudioFiles', 'warn', undefined, {
+          ignored,
+        });
+      } else if (kind === 'folder') {
+        flashFeedback(this.deviceId, 'media.emptyFolder', 'info');
+      }
+      return { added: 0, ignored };
+    }
+    return this.appendEntries(
+      selection.files.map((entry) => ({
+        file: entry.file,
+        name: entry.file.name,
+        path: pickedPath(entry),
+        handle: entry.handle,
+        ...(entry.root ? { root: entry.root } : {}),
+      })),
+      ignored,
+    );
   }
 
   /** Backwards-compatible count for callers that do not need the ignored tally. */
@@ -853,17 +1256,19 @@ export class MediaController {
       return;
     }
     this.patch({ selectedTrackId: id });
+    this.persistMetaChange();
   }
 
   /** Double-click or the row play button: switches immediately and starts playback. */
   playTrack(id: number): void {
     const track = this.tracks.find((item) => item.id === id);
-    if (!track) {
+    if (!track || track.availability !== 'ready' || !track.file) {
       return;
     }
     if (this.state.currentTrackId === id) {
       if (this.state.selectedTrackId !== id) {
         this.patch({ selectedTrackId: id });
+        this.persistMetaChange();
       }
       if (this.state.filePlaying || this.state.filePreparing) {
         return;
@@ -900,39 +1305,75 @@ export class MediaController {
     if (mode === 'shuffle') {
       const current = this.state.currentTrackId;
       const ids = this.tracks
+        .filter((track) => this.isPlayable(track))
         .map((track) => track.id)
         .filter((id) => id !== current);
       this.shuffleQueue = this.shuffleIds(ids);
     }
     this.patch({ playMode: mode });
+    this.persistMetaChange();
+  }
+
+  private isPlayable(track: QueuedTrack): boolean {
+    return track.availability === 'ready' && track.file !== null;
+  }
+
+  private playableIds(): Set<number> {
+    return new Set(
+      this.tracks
+        .filter((track) => this.isPlayable(track))
+        .map((track) => track.id),
+    );
+  }
+
+  /** Linear previous/next target, skipping unavailable tracks and wrapping only in repeat-all. */
+  private linearStepTarget(delta: -1 | 1): QueuedTrack | null {
+    const total = this.tracks.length;
+    if (total === 0) {
+      return null;
+    }
+    const currentId = this.state.currentTrackId;
+    const index =
+      currentId === null
+        ? -1
+        : this.tracks.findIndex((track) => track.id === currentId);
+    if (index < 0) {
+      return null;
+    }
+    const wrap = this.state.playMode === 'repeat-all';
+    for (let step = 1; step <= total; step += 1) {
+      let nextIndex = index + delta * step;
+      if (wrap) {
+        nextIndex = ((nextIndex % total) + total) % total;
+      } else if (nextIndex < 0 || nextIndex >= total) {
+        return null;
+      }
+      const candidate = this.tracks[nextIndex];
+      if (candidate && this.isPlayable(candidate)) {
+        return candidate;
+      }
+    }
+    return null;
   }
 
   /** Whether the previous/next control has somewhere to go in the current mode. */
   canStepTrack(delta: -1 | 1): boolean {
-    const { playlist, currentTrackId, playMode } = this.state;
-    if (playlist.length === 0) {
+    if (this.tracks.length === 0) {
       return false;
     }
-    if (playMode === 'shuffle') {
+    if (this.state.playMode === 'shuffle') {
+      const alive = this.playableIds();
+      if (alive.size === 0) {
+        return false;
+      }
       if (delta === 1) {
         return true;
       }
-      const alive = new Set(this.tracks.map((track) => track.id));
       return this.shuffleHistory.some(
-        (id) => alive.has(id) && id !== currentTrackId,
+        (id) => alive.has(id) && id !== this.state.currentTrackId,
       );
     }
-    const index =
-      currentTrackId === null
-        ? -1
-        : playlist.findIndex((track) => track.id === currentTrackId);
-    if (index < 0) {
-      return false;
-    }
-    if (playMode === 'repeat-all') {
-      return true;
-    }
-    return delta < 0 ? index > 0 : index < playlist.length - 1;
+    return this.linearStepTarget(delta) !== null;
   }
 
   stepTrack(delta: -1 | 1): void {
@@ -947,23 +1388,12 @@ export class MediaController {
           ? this.takeShuffleNext(currentId)
           : this.previousShuffleId(currentId);
       const next = nextId === null ? undefined : this.trackById(nextId);
-      if (next) {
+      if (next && this.isPlayable(next)) {
         this.switchTrack(next, play);
       }
       return;
     }
-    const index = this.currentTrackIndex();
-    if (index < 0) {
-      return;
-    }
-    let nextIndex = index + delta;
-    if (this.state.playMode === 'repeat-all') {
-      nextIndex = (nextIndex + this.tracks.length) % this.tracks.length;
-    }
-    if (nextIndex < 0 || nextIndex >= this.tracks.length) {
-      return;
-    }
-    const next = this.tracks[nextIndex];
+    const next = this.linearStepTarget(delta);
     if (next) {
       this.switchTrack(next, play);
     }
@@ -980,11 +1410,15 @@ export class MediaController {
     this.tracks.splice(index, 1);
     this.removeFromShuffleQueues(id);
     if (!current) {
-      const patch: Partial<MediaSnapshot> = { playlist: this.playlistMeta() };
+      const patch: Partial<MediaSnapshot> = {
+        playlist: this.playlistMeta(),
+        playlistAvailability: this.availabilityMap(),
+      };
       if (selected) {
         patch.selectedTrackId = this.state.currentTrackId;
       }
       this.patch(patch);
+      this.persistRemove(id, this.metaSnapshot());
       return;
     }
     this.media.stopFile();
@@ -993,31 +1427,53 @@ export class MediaController {
     let next: QueuedTrack | undefined;
     if (this.state.playMode === 'shuffle') {
       const nextId = this.takeShuffleNext(id, false);
-      next = nextId === null ? undefined : this.trackById(nextId);
+      const candidate = nextId === null ? undefined : this.trackById(nextId);
+      if (candidate && this.isPlayable(candidate)) {
+        next = candidate;
+      }
     }
     if (!next) {
-      next = this.tracks[Math.min(index, this.tracks.length - 1)];
+      for (let step = 0; step < this.tracks.length && !next; step += 1) {
+        const right = this.tracks[index + step];
+        if (right && this.isPlayable(right)) {
+          next = right;
+          break;
+        }
+        if (step > 0) {
+          const left = this.tracks[index - step];
+          if (left && this.isPlayable(left)) {
+            next = left;
+          }
+        }
+      }
     }
     if (!next) {
-      this.patch({
+      const patch: Partial<MediaSnapshot> = {
         ...FILE_CLEARED,
-        playlist: [],
+        playlist: this.playlistMeta(),
+        playlistAvailability: this.availabilityMap(),
         currentTrackId: null,
         selectedTrackId: null,
         file: null,
         fileName: null,
-      });
+      };
+      this.patch(patch);
+      this.persistRemove(id, this.metaSnapshot());
       return;
     }
     this.patch({
       ...FILE_CLEARED,
       playlist: this.playlistMeta(),
+      playlistAvailability: this.availabilityMap(),
       currentTrackId: next.id,
       selectedTrackId: next.id,
       file: next.file,
       fileName: next.name,
     });
-    this.previewWaveform(next);
+    if (next.file) {
+      this.previewWaveform(next);
+    }
+    this.persistRemove(id, this.metaSnapshot());
   }
 
   async playFile(): Promise<void> {
@@ -1086,18 +1542,33 @@ export class MediaController {
     this.shuffleQueue = [];
     this.shuffleHistory = [];
     this.shuffleFuture = [];
+    this.authorizing.clear();
     this.media.stopFile();
     this.patch({
       ...FILE_CLEARED,
       playlist: [],
+      playlistAvailability: {},
       currentTrackId: null,
       selectedTrackId: null,
       file: null,
       fileName: null,
     });
+    if (!this.persistence.available || this.forgotten) {
+      return;
+    }
+    if (!this.state.playlistReady) {
+      this.pendingClear = true;
+      return;
+    }
+    this.enqueuePersist(() =>
+      this.persistence.clear(this.deviceId, this.playlistRevision),
+    );
   }
 
   private switchTrack(track: QueuedTrack, play: boolean): void {
+    if (!track.file) {
+      return;
+    }
     this.media.stopFile();
     this.fileToken += 1;
     this.preparing = null;
@@ -1108,6 +1579,7 @@ export class MediaController {
       file: track.file,
       fileName: track.name,
     });
+    this.persistMetaChange();
     if (play) {
       void this.playFile();
     } else {
@@ -1117,11 +1589,6 @@ export class MediaController {
 
   private trackById(id: number): QueuedTrack | undefined {
     return this.tracks.find((track) => track.id === id);
-  }
-
-  private currentTrackIndex(): number {
-    const id = this.state.currentTrackId;
-    return id === null ? -1 : this.tracks.findIndex((item) => item.id === id);
   }
 
   private playlistMeta(): PlaylistTrack[] {
@@ -1161,7 +1628,7 @@ export class MediaController {
     currentId: number | null,
     recordHistory = true,
   ): number | null {
-    const alive = new Set(this.tracks.map((track) => track.id));
+    const alive = this.playableIds();
     while (this.shuffleFuture.length > 0) {
       const id = this.shuffleFuture.pop()!;
       if (alive.has(id) && id !== currentId) {
@@ -1197,7 +1664,7 @@ export class MediaController {
   }
 
   private previousShuffleId(currentId: number | null): number | null {
-    const alive = new Set(this.tracks.map((track) => track.id));
+    const alive = this.playableIds();
     while (this.shuffleHistory.length > 0) {
       const id = this.shuffleHistory.pop()!;
       if (alive.has(id) && id !== currentId) {
@@ -1212,9 +1679,13 @@ export class MediaController {
 
   /** Envelope for a selected but not playing track; playback supplies its own later. */
   private previewWaveform(track: QueuedTrack): void {
+    const file = track.file;
+    if (!file) {
+      return;
+    }
     const token = this.fileToken;
     void this.media
-      .fileWaveform(track.file)
+      .fileWaveform(file)
       .then((values) => {
         if (
           !this.disposed &&
@@ -1250,25 +1721,16 @@ export class MediaController {
     if (mode === 'shuffle') {
       const nextId = this.takeShuffleNext(currentId);
       const next = nextId === null ? undefined : this.trackById(nextId);
-      if (next) {
+      if (next && this.isPlayable(next)) {
         this.switchTrack(next, true);
       }
       return;
     }
-    const index = this.currentTrackIndex();
-    if (index < 0) {
-      return;
-    }
-    if (mode === 'repeat-all') {
-      const next = this.tracks[(index + 1) % this.tracks.length];
+    if (mode === 'repeat-all' || mode === 'order') {
+      const next = this.linearStepTarget(1);
       if (next) {
         this.switchTrack(next, true);
       }
-      return;
-    }
-    const next = this.tracks[index + 1];
-    if (next) {
-      this.switchTrack(next, true);
     }
   }
 

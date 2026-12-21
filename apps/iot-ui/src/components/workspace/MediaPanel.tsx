@@ -87,6 +87,13 @@ import {
   type MediaSnapshot,
 } from '../../mediaController';
 import {
+  isPickerAbort,
+  pickAudioDirectory,
+  pickAudioFiles,
+  supportsDirectoryPicker,
+  supportsFilePicker,
+} from '../../playlistFiles';
+import {
   useAudioSourceCollapsed,
   useAudioSourcePrefs,
   type AudioSourceId,
@@ -504,6 +511,7 @@ function FileSourceCard({
     'menu',
   );
   const [playlistOpen, setPlaylistOpen] = useState(true);
+  const [authorizingId, setAuthorizingId] = useState<number | null>(null);
   const [rowWidth, setRowWidth] = useState(0);
   const rowRef = useRef<HTMLDivElement>(null);
   const playlistRef = useRef<HTMLDivElement>(null);
@@ -520,6 +528,9 @@ function FileSourceCard({
     fileTotal,
     fileLevel,
     playlist,
+    playlistReady,
+    playlistAvailability,
+    playlistError,
     currentTrackId,
     selectedTrackId,
     playMode,
@@ -528,6 +539,8 @@ function FileSourceCard({
   } = snapshot;
   const active = connected && online;
   const hasFile = file !== null || fileName !== null;
+  const currentAvailability =
+    currentTrackId === null ? undefined : playlistAvailability[currentTrackId];
   const currentIndex = playlist.findIndex((track) => track.id === currentTrackId);
   const canPrevious = controller.canStepTrack(-1);
   const canNext = controller.canStepTrack(1);
@@ -591,31 +604,69 @@ function FileSourceCard({
     event.currentTarget.value = '';
   };
 
+  const pickFiles = async () => {
+    try {
+      const selection = await pickAudioFiles();
+      if (selection) {
+        controller.addPickedSelection(selection, 'files');
+      }
+    } catch (error) {
+      if (!isPickerAbort(error)) {
+        flashFeedback(controller.deviceId, 'media.filePickerFailed', 'warn');
+        filesRef.current?.click();
+      }
+    }
+  };
+
+  const pickFolder = async () => {
+    try {
+      const selection = await pickAudioDirectory();
+      if (selection) {
+        controller.addPickedSelection(selection, 'folder');
+      }
+    } catch (error) {
+      if (!isPickerAbort(error)) {
+        flashFeedback(controller.deviceId, 'media.filePickerFailed', 'warn');
+        folderRef.current?.click();
+      }
+    }
+  };
+
   const elapsed =
     dragging === null
       ? fileTotal > 0
         ? (smooth / 100) * fileTotal
         : fileElapsed
       : (dragging / 100) * fileTotal;
-  const status = filePreparing
-    ? t('media.filePreparing')
-    : filePlaying
-      ? t('tasks.filePlaying')
-      : fileTotal > 0
-        ? t('tasks.filePaused')
-        : t('tasks.fileReady');
+  const status = !playlistReady
+    ? t('media.playlistRestoring')
+    : currentAvailability === 'needs-permission'
+      ? t('media.needsPermission')
+      : currentAvailability === 'missing'
+        ? t('media.missingTrack')
+        : filePreparing
+          ? t('media.filePreparing')
+          : filePlaying
+            ? t('tasks.filePlaying')
+            : fileTotal > 0
+              ? t('tasks.filePaused')
+              : t('tasks.fileReady');
   const summary = t('media.fileSummary', {
     bitrate: audioConfig.fileBitrate / 1_000,
     batch: audioConfig.fileBatch,
   });
-  const statusLine = hasFile
-    ? currentIndex >= 0
-      ? `${status} · ${t('media.trackOf', {
-          current: currentIndex + 1,
-          total: playlist.length,
-        })}`
-      : status
-    : null;
+  const statusLine = !playlistReady
+    ? t('media.playlistRestoring')
+    : playlistError !== null
+      ? `${status} · ${t('media.playlistStorageError')}`
+      : hasFile
+        ? currentIndex >= 0
+          ? `${status} · ${t('media.trackOf', {
+              current: currentIndex + 1,
+              total: playlist.length,
+            })}`
+          : status
+        : null;
   const setAudioConfig = (patch: Partial<AudioConfig>) =>
     controller.setAudioConfig({ ...audioConfig, ...patch });
   const changeWaveformStyle = (style: WaveformStyle) => {
@@ -712,6 +763,7 @@ function FileSourceCard({
                     size="md"
                     variant="subtle"
                     color="gray"
+                    disabled={!playlistReady}
                     aria-label={t('media.addAudio')}
                     title={t('media.addAudio')}
                   >
@@ -721,13 +773,25 @@ function FileSourceCard({
                 <Menu.Dropdown>
                   <Menu.Item
                     leftSection={<MusicIcon size={14} />}
-                    onClick={() => filesRef.current?.click()}
+                    onClick={() => {
+                      if (supportsFilePicker()) {
+                        void pickFiles();
+                      } else {
+                        filesRef.current?.click();
+                      }
+                    }}
                   >
                     {t('media.addFiles')}
                   </Menu.Item>
                   <Menu.Item
                     leftSection={<FolderIcon size={14} />}
-                    onClick={() => folderRef.current?.click()}
+                    onClick={() => {
+                      if (supportsDirectoryPicker()) {
+                        void pickFolder();
+                      } else {
+                        folderRef.current?.click();
+                      }
+                    }}
                   >
                     {t('media.addDirectory')}
                   </Menu.Item>
@@ -960,7 +1024,7 @@ function FileSourceCard({
                         justify="flex-start"
                         fullWidth
                         leftSection={<TrashIcon size={14} />}
-                        disabled={playlist.length === 0}
+                        disabled={playlist.length === 0 || !playlistReady}
                         aria-label={t('media.clearPlaylist')}
                         onClick={() => {
                           controller.clearFile();
@@ -1149,6 +1213,8 @@ function FileSourceCard({
                     const isCurrent = track.id === currentTrackId;
                     const isSelected = track.id === selectedTrackId;
                     const rowPlaying = isCurrent && filePlaying;
+                    const availability = playlistAvailability[track.id];
+                    const unavailable = availability !== undefined;
                     return (
                       <div
                         key={track.id}
@@ -1156,7 +1222,9 @@ function FileSourceCard({
                         data-track-id={track.id}
                         className={`audio-playlist-item${
                           isCurrent ? ' is-current' : ''
-                        }${isSelected ? ' is-selected' : ''}`}
+                        }${isSelected ? ' is-selected' : ''}${
+                          unavailable ? ' is-unavailable' : ''
+                        }`}
                       >
                         <UnstyledButton
                           className="audio-playlist-track"
@@ -1183,14 +1251,47 @@ function FileSourceCard({
                                 {track.path}
                               </Text>
                             ) : null}
+                            {availability === 'needs-permission' ? (
+                              <Text size="xs" c="yellow" truncate>
+                                {t('media.needsPermission')}
+                              </Text>
+                            ) : availability === 'missing' ? (
+                              <Text size="xs" c="red" truncate>
+                                {t('media.missingTrack')}
+                              </Text>
+                            ) : null}
                           </span>
                         </UnstyledButton>
+                        {availability === 'needs-permission' ? (
+                          <ActionIcon
+                            size="sm"
+                            variant="light"
+                            color="yellow"
+                            disabled={authorizingId === track.id}
+                            onClick={() => {
+                              setAuthorizingId(track.id);
+                              void controller
+                                .authorizeTrack(track.id)
+                                .finally(() => setAuthorizingId(null));
+                            }}
+                            aria-label={t('media.authorizeTrack', {
+                              name: track.name,
+                            })}
+                            title={t('media.authorizeTrack', {
+                              name: track.name,
+                            })}
+                          >
+                            <CheckIcon size={14} />
+                          </ActionIcon>
+                        ) : null}
                         <ActionIcon
                           size="sm"
                           variant="subtle"
                           color={rowPlaying ? 'teal' : 'gray'}
                           disabled={
-                            !active || (isCurrent && filePreparing)
+                            !active ||
+                            unavailable ||
+                            (isCurrent && filePreparing)
                           }
                           onClick={() => {
                             if (isCurrent) {
@@ -1418,12 +1519,12 @@ export function MediaPlaybackSection({
   const { t } = useTranslation();
   const controller = useMediaController(session);
   const snapshot = useMediaSnapshot(controller);
-  const { sources, update } = useAudioSourcePrefs(controller.address);
+  const { sources, update } = useAudioSourcePrefs(controller.deviceId);
   const {
     collapsed,
     toggle: toggleCollapsed,
     prune: pruneCollapsed,
-  } = useAudioSourceCollapsed(controller.address);
+  } = useAudioSourceCollapsed(controller.deviceId);
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
   const missing = AUDIO_SOURCES.filter((id) => !sources.includes(id));
@@ -1519,7 +1620,7 @@ export function MediaPlaybackSection({
               controller={controller}
               state={state}
               online={online}
-              scope={controller.address}
+              scope={controller.deviceId}
               disabled={!snapshot.connected || !online}
               size="md"
               iconSize={18}
@@ -1697,7 +1798,7 @@ export function MicSection({
   } = snapshot;
   const canAudio = (state.backed & BACKED.audio) !== 0;
   const canRecord = (state.backed & BACKED.recording) !== 0;
-  const scope = session.getEntry().address;
+  const scope = session.getEntry().id;
   const [recordingsOpen, setRecordingsOpen] = useState(false);
   const [recordingsPage, setRecordingsPage] = useState(0);
   const [recordingsPageSize, setRecordingsPageSize] = useState(4);

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DeviceConnection, verifyKey } from '../src/connection';
-import { info, manifest, state } from './fixtures';
+import { DeviceConnection, probeDevice } from '../src/connection';
+import { deviceId, info, manifest, state } from './fixtures';
 
 class FakeSocket {
   static readonly CONNECTING = 0;
@@ -61,7 +61,7 @@ describe('the device WebSocket connection', () => {
     const devices: unknown[] = [];
     const manifests: unknown[] = [];
     const errors: string[] = [];
-    const connection = new DeviceConnection('https://vanling.local/', 'ABCD2345', {
+    const connection = new DeviceConnection('https://vanling.local/', 'ABCD2345', deviceId, {
       onStatus: (status) => statuses.push(status),
       onState: (next) => states.push(next),
       onDevice: (next) => devices.push(next),
@@ -114,7 +114,7 @@ describe('the device WebSocket connection', () => {
         wsTxMessages?: number;
       };
     }> = [];
-    const connection = new DeviceConnection('192.168.1.20', 'ABCD2345', {
+    const connection = new DeviceConnection('192.168.1.20', 'ABCD2345', deviceId, {
       onStatus: () => undefined,
       onState: (next) => states.push(next),
       onDevice: () => undefined,
@@ -124,6 +124,8 @@ describe('the device WebSocket connection', () => {
     connection.connect();
     const socket = FakeSocket.sockets[0]!;
     socket.open();
+    socket.receive({ t: 'ready' });
+    socket.receive({ t: 'describe', id: 1, device: info });
     const {
       actions: _omitted,
       rxBytes: _rx,
@@ -149,7 +151,7 @@ describe('the device WebSocket connection', () => {
   });
 
   it('sends actions, media, speaker and binary frames only while open', () => {
-    const connection = new DeviceConnection('192.168.1.20', 'ABCD2345', {
+    const connection = new DeviceConnection('192.168.1.20', 'ABCD2345', deviceId, {
       onStatus: () => undefined,
       onState: () => undefined,
       onDevice: () => undefined,
@@ -161,6 +163,8 @@ describe('the device WebSocket connection', () => {
     const socket = FakeSocket.sockets[0]!;
     expect(socket.url).toBe('ws://192.168.1.20/ws');
     socket.open();
+    socket.receive({ t: 'ready' });
+    socket.receive({ t: 'describe', id: 1, device: info });
     socket.sent.length = 0;
     expect(connection.subscribeFields(null)).toBe(true);
     expect(connection.sendMedia({ audio: true })).toBe(true);
@@ -176,7 +180,7 @@ describe('the device WebSocket connection', () => {
 
   it('reconnects after a drop and stops on a refused key', () => {
     const statuses: string[] = [];
-    const connection = new DeviceConnection('192.168.1.20', 'ABCD2345', {
+    const connection = new DeviceConnection('192.168.1.20', 'ABCD2345', deviceId, {
       onStatus: (status) => statuses.push(status),
       onState: () => undefined,
       onDevice: () => undefined,
@@ -187,6 +191,7 @@ describe('the device WebSocket connection', () => {
     const first = FakeSocket.sockets[0]!;
     first.open();
     first.receive({ t: 'ready' });
+    first.receive({ t: 'describe', id: 1, device: info });
     first.onclose?.({ code: 1006 });
     expect(statuses).toEqual(['connecting', 'open', 'lost']);
     vi.advanceTimersByTime(400);
@@ -201,7 +206,7 @@ describe('the device WebSocket connection', () => {
 
   it('retries a reboot with backoff until the device answers again', () => {
     const statuses: string[] = [];
-    const connection = new DeviceConnection('http://192.168.1.20', 'ABCD2345', {
+    const connection = new DeviceConnection('http://192.168.1.20', 'ABCD2345', deviceId, {
       onStatus: (status) => statuses.push(status),
       onState: () => undefined,
       onDevice: () => undefined,
@@ -212,6 +217,7 @@ describe('the device WebSocket connection', () => {
     const first = FakeSocket.sockets[0]!;
     first.open();
     first.receive({ t: 'ready' });
+    first.receive({ t: 'describe', id: 1, device: info });
     // The reboot drops the socket before the device is back; the second attempt fails too.
     first.onclose?.({ code: 1006 });
     vi.advanceTimersByTime(400);
@@ -232,7 +238,7 @@ describe('the device WebSocket connection', () => {
 
   it('reports a reboot as lost immediately and redials after the grace delay', () => {
     const statuses: string[] = [];
-    const connection = new DeviceConnection('http://192.168.1.20', 'ABCD2345', {
+    const connection = new DeviceConnection('http://192.168.1.20', 'ABCD2345', deviceId, {
       onStatus: (status) => statuses.push(status),
       onState: () => undefined,
       onDevice: () => undefined,
@@ -244,6 +250,7 @@ describe('the device WebSocket connection', () => {
     const first = FakeSocket.sockets[0]!;
     first.open();
     first.receive({ t: 'ready' });
+    first.receive({ t: 'describe', id: 1, device: info });
     expect(statuses).toEqual(['connecting', 'open']);
 
     expect(connection.sendAction({ op: 'system', action: 'reboot' })).toBe(true);
@@ -261,22 +268,28 @@ describe('the device WebSocket connection', () => {
     second.open();
     expect(sent(second).find((line) => line.t === 'sub')).toEqual({ t: 'sub', fields: 'link' });
     second.receive({ t: 'ready' });
+    second.receive({ t: 'describe', id: 1, device: info });
     expect(statuses.at(-1)).toBe('open');
     connection.close();
   });
 
   it('opens the video lane with its own ask and streams binary frames', () => {
-    const connection = new DeviceConnection('https://vanling.local', 'ABCD2345', {
+    const connection = new DeviceConnection('https://vanling.local', 'ABCD2345', deviceId, {
       onStatus: () => undefined,
       onState: () => undefined,
       onDevice: () => undefined,
       onManifest: () => undefined,
       onError: () => undefined,
     });
+    connection.connect();
+    const control = FakeSocket.sockets[0]!;
+    control.open();
+    control.receive({ t: 'ready' });
+    control.receive({ t: 'describe', id: 1, device: info });
     const frames: ArrayBuffer[] = [];
     connection.onVideoBinary((payload) => frames.push(payload));
     connection.openVideo({ video: true, remote: false, fps: 2 });
-    const video = FakeSocket.sockets[0]!;
+    const video = FakeSocket.sockets[1]!;
     expect(video.url).toBe('wss://vanling.local/ws/video');
     video.open();
     expect(sent(video)).toEqual([
@@ -293,24 +306,120 @@ describe('the device WebSocket connection', () => {
   });
 });
 
-describe('key verification', () => {
-  it('accepts only an explicit ready over the control socket', async () => {
-    const accepted = verifyKey('192.168.1.20', 'ABCD2345');
+describe('device probing', () => {
+  it('reads the MAC over hello and describe and returns its derived id', async () => {
+    const pending = probeDevice('192.168.1.20', 'ABCD2345');
     const socket = FakeSocket.sockets[0]!;
     expect(socket.url).toBe('ws://192.168.1.20/ws');
     socket.open();
     expect(sent(socket)).toEqual([{ t: 'hello', key: 'ABCD2345' }]);
     socket.receive({ t: 'ready' });
-    await expect(accepted).resolves.toBe(true);
+    expect(sent(socket)).toEqual([
+      { t: 'hello', key: 'ABCD2345' },
+      { t: 'describe', id: 1 },
+    ]);
+    socket.receive({ t: 'describe', id: 1, device: { ...info, mac: 'aa-bb-cc-dd-ee-ff' } });
+    await expect(pending).resolves.toMatchObject({
+      ok: true,
+      probe: { mac: 'AA:BB:CC:DD:EE:FF', id: deviceId, info: { mac: 'AA:BB:CC:DD:EE:FF' } },
+    });
+  });
 
-    const refused = verifyKey('192.168.1.20', 'WXYZ2345');
+  it('rejects a key the device refuses', async () => {
+    const refused = probeDevice('192.168.1.20', 'WXYZ2345');
+    FakeSocket.sockets[0]!.open();
+    FakeSocket.sockets[0]!.receive({ t: 'err', msg: 'bad key' });
+    await expect(refused).resolves.toEqual({ ok: false, reason: 'refused' });
+
+    const closed = probeDevice('192.168.1.20', 'QRST2345');
     FakeSocket.sockets[1]!.open();
-    FakeSocket.sockets[1]!.receive({ t: 'err', msg: 'bad key' });
-    await expect(refused).resolves.toBe(false);
+    FakeSocket.sockets[1]!.onclose?.({ code: 1008 });
+    await expect(closed).resolves.toEqual({ ok: false, reason: 'refused' });
+  });
 
-    const closed = verifyKey('192.168.1.20', 'QRST2345');
-    FakeSocket.sockets[2]!.open();
-    FakeSocket.sockets[2]!.onclose?.({ code: 1000 });
-    await expect(closed).resolves.toBe(false);
+  it('reports unreachable endpoints without waiting forever', async () => {
+    const unreachable = probeDevice('192.168.1.20', 'ABCD2345');
+    FakeSocket.sockets[0]!.onerror?.();
+    await expect(unreachable).resolves.toEqual({ ok: false, reason: 'unreachable' });
+
+    const timedOut = probeDevice('192.168.1.20', 'ABCD2345');
+    vi.advanceTimersByTime(4_000);
+    await expect(timedOut).resolves.toEqual({ ok: false, reason: 'unreachable' });
+  });
+
+  it('rejects malformed or mismatched MACs', async () => {
+    const malformed = probeDevice('192.168.1.20', 'ABCD2345');
+    FakeSocket.sockets[0]!.open();
+    FakeSocket.sockets[0]!.receive({ t: 'ready' });
+    FakeSocket.sockets[0]!.receive({ t: 'describe', id: 1, device: { ...info, mac: '00:00:00:00:00:00' } });
+    await expect(malformed).resolves.toEqual({ ok: false, reason: 'identity' });
+
+    const mismatch = probeDevice('192.168.1.20', 'ABCD2345', deviceId);
+    FakeSocket.sockets[1]!.open();
+    FakeSocket.sockets[1]!.receive({ t: 'ready' });
+    FakeSocket.sockets[1]!.receive({ t: 'describe', id: 1, device: { ...info, mac: '11:22:33:44:55:66' } });
+    await expect(mismatch).resolves.toEqual({ ok: false, reason: 'identity' });
+  });
+});
+
+describe('connection identity verification', () => {
+  it('buffers state and rejects actions until describe proves the saved MAC hash', () => {
+    const errors: string[] = [];
+    const events: string[] = [];
+    const live = new DeviceConnection(['http://192.168.1.20'], 'ABCD2345', deviceId, {
+      onStatus: () => undefined,
+      onState: (next) => events.push(`state:${next.level}`),
+      onDevice: () => undefined,
+      onManifest: () => undefined,
+      onError: (message) => errors.push(message),
+    });
+    live.connect();
+    const socket = FakeSocket.sockets.at(-1)!;
+    socket.open();
+    socket.receive({ t: 'ready' });
+    socket.receive({ t: 'state', state: { ...state, level: 9 } });
+    expect(events).toEqual([]);
+    expect(live.sendAction({ op: 'audio', action: 'start' })).toBe(false);
+    socket.receive({ t: 'describe', id: 1, device: info });
+    expect(events).toEqual(['state:9']);
+    expect(live.sendAction({ op: 'audio', action: 'start' })).toBe(true);
+
+    socket.receive({ t: 'state', state: { ...state, level: 10 } });
+    expect(events).toEqual(['state:9', 'state:10']);
+    live.close();
+  });
+
+  it('skips an endpoint whose MAC does not match and retries the next address', () => {
+    const errors: string[] = [];
+    const statuses: string[] = [];
+    const live = new DeviceConnection(
+      ['http://192.168.1.20', 'http://192.168.1.21'],
+      'ABCD2345',
+      deviceId,
+      {
+        onStatus: (status) => statuses.push(status),
+        onState: () => undefined,
+        onDevice: () => undefined,
+        onManifest: () => undefined,
+        onError: (message) => errors.push(message),
+      },
+    );
+    live.connect();
+    const first = FakeSocket.sockets.at(-1)!;
+    expect(first.url).toBe('ws://192.168.1.20/ws');
+    first.open();
+    first.receive({ t: 'ready' });
+    first.receive({ t: 'describe', id: 1, device: { ...info, mac: '11:22:33:44:55:66' } });
+    expect(errors).toEqual(['the device identity does not match the saved ID']);
+    expect(statuses.at(-1)).toBe('lost');
+    expect(live.sendAction({ op: 'audio', action: 'start' })).toBe(false);
+    vi.advanceTimersByTime(400);
+    const second = FakeSocket.sockets.at(-1)!;
+    expect(second.url).toBe('ws://192.168.1.21/ws');
+    second.open();
+    second.receive({ t: 'ready' });
+    second.receive({ t: 'describe', id: 1, device: info });
+    expect(statuses.at(-1)).toBe('open');
+    live.close();
   });
 });

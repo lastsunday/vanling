@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import { DeviceCard } from '../src/components/DeviceCard';
 import type { DeviceSnapshot } from '../src/session';
-import { info, manifest, state } from './fixtures';
+import { shortDeviceId } from '../src/identity';
+import { info, makeEntry, manifest, state } from './fixtures';
 
 const host = vi.hoisted(() => ({
   snapshot: null as unknown,
@@ -40,7 +41,7 @@ vi.mock('../src/components/DeviceControls', () => ({
   reportFeedback: vi.fn(),
 }));
 
-const entry = { address: 'http://192.168.1.20', key: 'ABCD2345', addedAt: 1 };
+const entry = makeEntry({ addresses: ['http://192.168.1.20'], addedAt: 1 });
 
 function openSnapshot(overrides: Partial<DeviceSnapshot> = {}): DeviceSnapshot {
   return {
@@ -95,9 +96,45 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
 });
 
 describe('device card actions', () => {
+
+  it('shows the short id with the full id in title and aria instead of an endpoint', () => {
+    renderCard();
+    const id = screen.getByText(shortDeviceId(entry.id));
+    expect(id.getAttribute('title')).toBe(entry.id);
+    expect(id.getAttribute('aria-label')).toBe(`Device ID ${entry.id}`);
+    expect(document.querySelector('.device-card')?.getAttribute('data-id')).toBe(entry.id);
+    expect(screen.queryByText(/192\.168\.1\.20/)).toBeNull();
+  });
+
+  it('copies the full device id from the card header', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    const view = renderCard();
+    const button = view.container.querySelector('.device-card-id-row .copy-value-button');
+    expect(button?.getAttribute('aria-label')).toBe('Copy full device ID');
+
+    await act(async () => {
+      fireEvent.click(button!);
+    });
+
+    expect(writeText).toHaveBeenCalledWith(entry.id);
+    expect(writeText).not.toHaveBeenCalledWith(shortDeviceId(entry.id));
+  });
+
+  it('falls back to the short id as the title when there is no label or live name', () => {
+    host.snapshot = openSnapshot({ device: null });
+    renderCard();
+    expect(
+      screen.getByText(shortDeviceId(entry.id), { selector: '.device-card-name' }),
+    ).toBeTruthy();
+  });
   it('confirms a reboot before sending the system action', async () => {
     renderCard();
     await openMenu();

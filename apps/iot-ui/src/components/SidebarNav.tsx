@@ -1,6 +1,7 @@
 import { ActionIcon, Badge, Button, Divider, Group, NavLink, Stack, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import type { DeviceEntry } from '../devices';
+import { displayDeviceTitle, shortDeviceId } from '../identity';
 import { sessionFor } from '../hub';
 import {
   consoleViews,
@@ -26,14 +27,6 @@ function ViewIcon({ view, size = 16 }: { view: View; size?: number }) {
   return <MotionIcon size={size} />;
 }
 
-function hostOf(address: string): string {
-  try {
-    return new URL(address).host;
-  } catch {
-    return address;
-  }
-}
-
 function DeviceNavItem({
   entry,
   active,
@@ -45,7 +38,7 @@ function DeviceNavItem({
 }) {
   const { t } = useTranslation();
   const snapshot = useDeviceSnapshot(sessionFor(entry));
-  const title = entry.label || snapshot.device?.name || hostOf(entry.address);
+  const title = displayDeviceTitle(entry.id, entry.label, snapshot.device?.name);
   return (
     <NavLink
       component="button"
@@ -56,7 +49,9 @@ function DeviceNavItem({
       description={
         <span className="nav-device-desc">
           <span className={`status-dot status-${snapshot.status}`} />
-          <span className="mono">{hostOf(entry.address)}</span>
+          <span className="mono" title={entry.id}>
+            {shortDeviceId(entry.id)}
+          </span>
         </span>
       }
       leftSection={<span className={`status-beacon status-${snapshot.status}`} aria-label={t(`connection.${snapshot.status}`)} />}
@@ -67,21 +62,21 @@ function DeviceNavItem({
 
 export function SidebarNav({
   entries,
-  selectedAddress,
+  selectedId,
   selection,
   onSelectDevice,
   onSelectSelection,
   onAdd,
 }: {
   entries: readonly DeviceEntry[];
-  selectedAddress: string | null;
+  selectedId: string | null;
   selection: string;
   onSelectDevice: (entry: DeviceEntry) => void;
   onSelectSelection: (selection: string) => void;
   onAdd: () => void;
 }) {
   const { t } = useTranslation();
-  const selected = entries.find((entry) => entry.address === selectedAddress) ?? null;
+  const selected = entries.find((entry) => entry.id === selectedId) ?? null;
   return (
     <Stack gap="sm" className="sidebar-nav">
       <div>
@@ -96,9 +91,9 @@ export function SidebarNav({
         <Stack gap={2}>
           {entries.map((entry) => (
             <DeviceNavItem
-              key={entry.address}
+              key={entry.id}
               entry={entry}
-              active={entry.address === selectedAddress}
+              active={entry.id === selectedId}
               onSelect={() => onSelectDevice(entry)}
             />
           ))}

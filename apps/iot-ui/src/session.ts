@@ -63,12 +63,29 @@ type ChannelMessage =
   | { type: 'speaker'; tab: string }
   | { type: 'sub'; tab: string; owner?: string; fields: string[] | null }
   | { type: 'gone'; tab: string }
-  | { type: 'key'; tab: string; key: string }
+  | { type: 'key'; tab: string; key: string; addresses: string[] }
   | { type: 'pause'; tab: string }
   | { type: 'resume'; tab: string };
 
 const LEASE_TTL_MS = 3_000;
 const LEASE_TICK_MS = 800;
+
+function permissionGateFor(
+  sourceOrigin: string,
+  addresses: readonly string[],
+): LocalPermissionName | null {
+  for (const address of addresses) {
+    const gate = localPermissionFor(sourceOrigin, address);
+    if (gate) {
+      return gate;
+    }
+  }
+  return null;
+}
+
+function sameAddresses(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((address, index) => address === right[index]);
+}
 
 function sampleOf(state: DeviceState): HistorySample {
   const axis = (values: number[], at: number) => (Number.isFinite(values[at]) ? values[at] : 0);
@@ -153,12 +170,12 @@ export class DeviceSession implements MediaBus {
     if (this.paused) {
       this.snapshot = { ...this.snapshot, status: 'disconnected' };
     }
-    this.gate = localPermissionFor(sourceOrigin, entry.address);
+    this.gate = permissionGateFor(sourceOrigin, entry.addresses);
     if (this.gate) {
       this.snapshot = { ...this.snapshot, localPermission: 'prompt' };
     }
     this.fieldRequests.set(this.tab, []);
-    this.channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(`vanling.device.${entry.address}`);
+    this.channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(`vanling.device.${entry.id}`);
     if (this.channel) {
       this.channel.onmessage = (event: MessageEvent) => this.onChannel(event.data as ChannelMessage);
     }
@@ -232,15 +249,21 @@ export class DeviceSession implements MediaBus {
   }
 
   updateEntry(entry: DeviceEntry): void {
-    const keyChanged = entry.key !== this.entry.key;
+    const changed =
+      entry.key !== this.entry.key || !sameAddresses(entry.addresses, this.entry.addresses);
     this.entry = entry;
-    if (!keyChanged) {
+    if (!changed) {
       return;
     }
     if (this.leader) {
       this.restartConnection();
     } else {
-      this.post({ type: 'key', tab: this.tab, key: entry.key });
+      this.post({
+        type: 'key',
+        tab: this.tab,
+        key: entry.key,
+        addresses: [...entry.addresses],
+      });
     }
   }
 
@@ -406,11 +429,11 @@ export class DeviceSession implements MediaBus {
   };
 
   private leaseKey(): string {
-    return `vanling.session.${this.entry.address}`;
+    return `vanling.session.${this.entry.id}`;
   }
 
   private pausedKey(): string {
-    return `vanling.paused.${this.entry.address}`;
+    return `vanling.paused.${this.entry.id}`;
   }
 
   private readPaused(): boolean {
@@ -762,8 +785,15 @@ export class DeviceSession implements MediaBus {
         }
         break;
       case 'key':
-        if (this.leader && message.key !== this.entry.key) {
-          this.entry = { ...this.entry, key: message.key };
+        if (
+          this.leader &&
+          (message.key !== this.entry.key || !sameAddresses(message.addresses, this.entry.addresses))
+        ) {
+          this.entry = {
+            ...this.entry,
+            key: message.key,
+            addresses: [...message.addresses],
+          };
           this.restartConnection();
         }
         break;
@@ -827,7 +857,11 @@ export class DeviceSession implements MediaBus {
     }
     this.connection?.close();
     this.sentFields = undefined;
-    const connection = new DeviceConnection(this.entry.address, this.entry.key, {
+    const connection = new DeviceConnection(
+      this.entry.addresses,
+      this.entry.key,
+      this.entry.id,
+      {
       onStatus: (status) => {
         if (this.connection !== connection) {
           return;

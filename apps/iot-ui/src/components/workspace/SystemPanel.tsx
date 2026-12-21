@@ -14,6 +14,7 @@ import { useTranslation } from 'react-i18next';
 import type { ActionSender } from '../../action';
 import { fetchCert } from '../../api';
 import type { DeviceEntry } from '../../devices';
+import { shortDeviceId } from '../../identity';
 import type { View } from '../../manifest';
 import { heapBytes } from '../../ring';
 import type { Cert, DeviceInfo, DeviceState } from '../../schemas';
@@ -220,11 +221,11 @@ export function CertSection({
   useEffect(() => {
     void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entry.address, entry.key, sameOrigin]);
+  }, [entry.id, entry.key, sameOrigin]);
 
   // The page's verbs reach the link over the state stream; the record is written there.
   const refreshSoon = () => window.setTimeout(() => void load(), 1_200);
-  const anchorHref = sameOrigin ? '/ca.der' : caAnchorHref(entry.address);
+  const anchorHref = sameOrigin ? '/ca.der' : caAnchorHref(entry.addresses[0] ?? '');
 
   return (
     <>
@@ -343,8 +344,8 @@ export function ApiSection({ entry, info, state }: Pick<SystemSectionProps, 'ent
         <Badge size="xs" variant="light" className="mono">
           {info.mac}
         </Badge>
-        <Badge size="xs" variant="light" className="mono">
-          {entry.address}
+        <Badge size="xs" variant="light" className="mono" title={entry.id}>
+          {shortDeviceId(entry.id)}
         </Badge>
         <Badge size="xs" variant="light">
           {state.page.name}

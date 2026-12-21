@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import {
   ageOf,
@@ -13,7 +13,9 @@ import {
 import { MiniBars } from '../src/components/MetricCharts';
 import { DeviceHistory, type HistorySample } from '../src/ring';
 import { BACKED, type DeviceInfo, type DeviceState } from '../src/schemas';
-import { info, state } from './fixtures';
+import { shortDeviceId } from '../src/identity';
+import type { SessionStatus } from '../src/session';
+import { deviceId, info, makeEntry, state } from './fixtures';
 
 function renderInfo(overrides?: {
   info?: DeviceInfo;
@@ -21,16 +23,21 @@ function renderInfo(overrides?: {
   history?: DeviceHistory;
   updatedAt?: number;
   audioActive?: boolean;
+  status?: SessionStatus;
+  provisional?: boolean;
   onOpenAttitude?: () => void;
 }) {
   return render(
     <MantineProvider env="test">
       <BasicInfo
+        entry={makeEntry({ id: deviceId, addresses: ['http://192.168.1.20'] })}
         info={overrides?.info ?? info}
         state={overrides?.state ?? state}
         history={overrides?.history}
         updatedAt={overrides?.updatedAt ?? Date.now()}
         audioActive={overrides?.audioActive ?? false}
+        status={overrides?.status}
+        provisional={overrides?.provisional}
         onOpenAttitude={overrides?.onOpenAttitude}
       />
     </MantineProvider>,
@@ -77,6 +84,7 @@ beforeEach(async () => {
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
 });
 
 describe('basic info helpers', () => {
@@ -137,6 +145,56 @@ describe('basic info helpers', () => {
 });
 
 describe('device card basic info', () => {
+
+  it('renders the device id, MAC and connection status in basic info', () => {
+    const { container } = renderInfo({ status: 'lost', provisional: true });
+    const identity = container.querySelector('.card-identity');
+    expect(identity?.textContent).toContain(`Device ID ${shortDeviceId(deviceId)}`);
+    expect(identity?.querySelector('.card-identity-id')?.getAttribute('title')).toBe(deviceId);
+    expect(identity?.querySelector('.card-identity-id')?.getAttribute('aria-label')).toBe(
+      `Device ID ${deviceId}`,
+    );
+    expect(identity?.textContent).toContain(`MAC ${info.mac}`);
+    expect(identity?.querySelector('.card-identity-status')?.textContent).toContain('lost');
+    expect(identity?.querySelector('.card-identity-status')?.textContent).toContain('Provisional');
+    expect(identity?.querySelector('.card-identity-id')).toBeTruthy();
+    expect(identity?.querySelector('.card-identity-mac')).toBeTruthy();
+    expect(identity?.querySelector('.card-identity-status')).toBeTruthy();
+    expect(identity?.children[1]?.classList.contains('card-identity-mac')).toBe(true);
+  });
+
+  it('copies the full device id from the identity row', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    const view = renderInfo();
+    const button = view.container.querySelector('.card-identity-id .copy-value-button');
+    expect(button?.getAttribute('aria-label')).toBe('Copy full device ID');
+
+    await act(async () => {
+      fireEvent.click(button!);
+    });
+
+    expect(writeText).toHaveBeenCalledWith(deviceId);
+    expect(writeText).not.toHaveBeenCalledWith(shortDeviceId(deviceId));
+  });
+
+  it('shows the current link IP and falls back to a dash when missing', () => {
+    const view = renderInfo();
+    const ip = view.container.querySelector('.card-network-ip .card-network-value');
+    expect(screen.getByText('Current IP')).toBeTruthy();
+    expect(ip?.textContent).toBe('192.168.1.20');
+    view.unmount();
+
+    const missing = renderInfo({
+      state: { ...state, link: { ...state.link, address: null } },
+    });
+    expect(missing.container.querySelector('.card-network-ip .card-network-value')?.textContent).toBe(
+      '—',
+    );
+  });
   it('shows the page, uptime, network line, health tiles and bottom-left capabilities', () => {
     const view = renderInfo();
     expect(screen.getByText('Page')).toBeTruthy();
@@ -153,12 +211,17 @@ describe('device card basic info', () => {
         Node.DOCUMENT_POSITION_PRECEDING,
     ).toBeGreaterThan(0);
     const network = view.container.querySelector('.card-network');
-    expect(network?.textContent).toContain('Network');
-    expect(network?.textContent).toContain('lab');
-    expect(network?.textContent).toContain('connected');
-    expect(network?.textContent).toContain('-55 dBm');
-    expect(network?.textContent).toContain('Good');
-    expect(network?.querySelectorAll('.card-signal-meter .segment.is-on').length).toBe(4);
+    const primary = network?.querySelector('.card-network-primary');
+    expect(primary?.textContent).toContain('Network');
+    expect(primary?.textContent).toContain('lab');
+    expect(primary?.textContent).toContain('connected');
+    expect(primary?.textContent).toContain('Current IP');
+    expect(primary?.querySelector('.card-network-ip .card-network-value')?.textContent).toBe(
+      '192.168.1.20',
+    );
+    expect(primary?.textContent).toContain('-55 dBm');
+    expect(primary?.textContent).toContain('Good');
+    expect(primary?.querySelectorAll('.card-signal-meter .segment.is-on').length).toBe(4);
     const values = Array.from(view.container.querySelectorAll('.metric-value'), (node) => node.textContent);
     expect(values).toEqual(['1 / 2 KiB', '1', '3', '2']);
     expect(screen.getByText('HTTP requests')).toBeTruthy();

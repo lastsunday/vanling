@@ -154,8 +154,8 @@ function readSectionStore(): Record<string, CardSectionPrefs> {
       return {};
     }
     const store: Record<string, CardSectionPrefs> = {};
-    for (const [address, prefs] of Object.entries(parsed as Record<string, unknown>)) {
-      store[address] = normalizeSectionPrefs(prefs);
+    for (const [deviceId, prefs] of Object.entries(parsed as Record<string, unknown>)) {
+      store[deviceId] = normalizeSectionPrefs(prefs);
     }
     return store;
   } catch {
@@ -163,45 +163,45 @@ function readSectionStore(): Record<string, CardSectionPrefs> {
   }
 }
 
-export function loadCardSectionPrefs(address: string): CardSectionPrefs {
-  return readSectionStore()[address] ?? defaultSectionPrefs();
+export function loadCardSectionPrefs(deviceId: string): CardSectionPrefs {
+  return readSectionStore()[deviceId] ?? defaultSectionPrefs();
 }
 
 /** Per-device pinned section prefs persisted in localStorage. */
-export function useCardSectionPrefs(address: string): {
+export function useCardSectionPrefs(deviceId: string): {
   prefs: CardSectionPrefs;
   update: (mutator: (current: CardSectionPrefs) => CardSectionPrefs) => void;
 } {
-  const [prefs, setPrefs] = useState<CardSectionPrefs>(() => loadCardSectionPrefs(address));
+  const [prefs, setPrefs] = useState<CardSectionPrefs>(() => loadCardSectionPrefs(deviceId));
   useEffect(() => {
-    setPrefs(loadCardSectionPrefs(address));
-  }, [address]);
+    setPrefs(loadCardSectionPrefs(deviceId));
+  }, [deviceId]);
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key === SECTION_STORAGE_KEY) {
-        setPrefs(loadCardSectionPrefs(address));
+        setPrefs(loadCardSectionPrefs(deviceId));
       }
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, [address]);
+  }, [deviceId]);
   const update = useCallback(
     (mutator: (current: CardSectionPrefs) => CardSectionPrefs) => {
       setPrefs((current) => {
         const next = mutator(current);
-        saveCardSectionPrefs(address, next);
+        saveCardSectionPrefs(deviceId, next);
         return next;
       });
     },
-    [address],
+    [deviceId],
   );
   return { prefs, update };
 }
 
-export function saveCardSectionPrefs(address: string, prefs: CardSectionPrefs): void {
+export function saveCardSectionPrefs(deviceId: string, prefs: CardSectionPrefs): void {
   try {
     const store = readSectionStore();
-    store[address] = {
+    store[deviceId] = {
       pinned: [...new Set(prefs.pinned)],
       collapsed: [...new Set(prefs.collapsed)],
       hidden: prefs.hidden,
@@ -258,8 +258,8 @@ function readAudioSourceStore(): Record<string, AudioSourceId[]> {
       return {};
     }
     const store: Record<string, AudioSourceId[]> = {};
-    for (const [address, sources] of Object.entries(parsed as Record<string, unknown>)) {
-      store[address] = normalizeAudioSources(sources);
+    for (const [deviceId, sources] of Object.entries(parsed as Record<string, unknown>)) {
+      store[deviceId] = normalizeAudioSources(sources);
     }
     return store;
   } catch {
@@ -267,15 +267,15 @@ function readAudioSourceStore(): Record<string, AudioSourceId[]> {
   }
 }
 
-export function loadAudioSourcePrefs(address: string): AudioSourceId[] {
-  const saved = readAudioSourceStore()[address];
+export function loadAudioSourcePrefs(deviceId: string): AudioSourceId[] {
+  const saved = readAudioSourceStore()[deviceId];
   return saved ? [...saved] : [...DEFAULT_AUDIO_SOURCES];
 }
 
-export function saveAudioSourcePrefs(address: string, sources: readonly AudioSourceId[]): void {
+export function saveAudioSourcePrefs(deviceId: string, sources: readonly AudioSourceId[]): void {
   try {
     const store = readAudioSourceStore();
-    store[address] = normalizeAudioSources(sources);
+    store[deviceId] = normalizeAudioSources(sources);
     localStorage.setItem(AUDIO_SOURCES_STORAGE_KEY, JSON.stringify(store));
   } catch {
     // Storage may be unavailable; the source list still applies to this page.
@@ -283,32 +283,32 @@ export function saveAudioSourcePrefs(address: string, sources: readonly AudioSou
 }
 
 /** Per-device audio source cards shown inside the playback section. */
-export function useAudioSourcePrefs(address: string): {
+export function useAudioSourcePrefs(deviceId: string): {
   sources: AudioSourceId[];
   update: (mutator: (current: AudioSourceId[]) => AudioSourceId[]) => void;
 } {
-  const [sources, setSources] = useState<AudioSourceId[]>(() => loadAudioSourcePrefs(address));
+  const [sources, setSources] = useState<AudioSourceId[]>(() => loadAudioSourcePrefs(deviceId));
   useEffect(() => {
-    setSources(loadAudioSourcePrefs(address));
-  }, [address]);
+    setSources(loadAudioSourcePrefs(deviceId));
+  }, [deviceId]);
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key === AUDIO_SOURCES_STORAGE_KEY) {
-        setSources(loadAudioSourcePrefs(address));
+        setSources(loadAudioSourcePrefs(deviceId));
       }
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, [address]);
+  }, [deviceId]);
   const update = useCallback(
     (mutator: (current: AudioSourceId[]) => AudioSourceId[]) => {
       setSources((current) => {
         const next = normalizeAudioSources(mutator(current));
-        saveAudioSourcePrefs(address, next);
+        saveAudioSourcePrefs(deviceId, next);
         return next;
       });
     },
-    [address],
+    [deviceId],
   );
   return { sources, update };
 }
@@ -322,8 +322,8 @@ function readAudioSourceCollapsedStore(): Record<string, AudioSourceId[]> {
       return {};
     }
     const store: Record<string, AudioSourceId[]> = {};
-    for (const [address, collapsed] of Object.entries(parsed as Record<string, unknown>)) {
-      store[address] = normalizeAudioSourceIds(collapsed);
+    for (const [deviceId, collapsed] of Object.entries(parsed as Record<string, unknown>)) {
+      store[deviceId] = normalizeAudioSourceIds(collapsed);
     }
     return store;
   } catch {
@@ -331,17 +331,17 @@ function readAudioSourceCollapsedStore(): Record<string, AudioSourceId[]> {
   }
 }
 
-export function loadAudioSourceCollapsed(address: string): AudioSourceId[] {
-  return readAudioSourceCollapsedStore()[address] ?? [];
+export function loadAudioSourceCollapsed(deviceId: string): AudioSourceId[] {
+  return readAudioSourceCollapsedStore()[deviceId] ?? [];
 }
 
 export function saveAudioSourceCollapsed(
-  address: string,
+  deviceId: string,
   collapsed: readonly AudioSourceId[],
 ): void {
   try {
     const store = readAudioSourceCollapsedStore();
-    store[address] = normalizeAudioSourceIds(collapsed);
+    store[deviceId] = normalizeAudioSourceIds(collapsed);
     localStorage.setItem(AUDIO_SOURCE_COLLAPSED_STORAGE_KEY, JSON.stringify(store));
   } catch {
     // Storage may be unavailable; collapse state still applies to this page.
@@ -349,37 +349,37 @@ export function saveAudioSourceCollapsed(
 }
 
 /** Per-device collapsed state for audio source cards, independent from their order. */
-export function useAudioSourceCollapsed(address: string): {
+export function useAudioSourceCollapsed(deviceId: string): {
   collapsed: AudioSourceId[];
   toggle: (id: AudioSourceId) => void;
   prune: (sources: readonly AudioSourceId[]) => void;
 } {
   const [collapsed, setCollapsed] = useState<AudioSourceId[]>(() =>
-    loadAudioSourceCollapsed(address),
+    loadAudioSourceCollapsed(deviceId),
   );
   useEffect(() => {
-    setCollapsed(loadAudioSourceCollapsed(address));
-  }, [address]);
+    setCollapsed(loadAudioSourceCollapsed(deviceId));
+  }, [deviceId]);
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
       if (event.key === AUDIO_SOURCE_COLLAPSED_STORAGE_KEY) {
-        setCollapsed(loadAudioSourceCollapsed(address));
+        setCollapsed(loadAudioSourceCollapsed(deviceId));
       }
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, [address]);
+  }, [deviceId]);
   const toggle = useCallback(
     (id: AudioSourceId) => {
       setCollapsed((current) => {
         const next = current.includes(id)
           ? current.filter((item) => item !== id)
           : [...current, id];
-        saveAudioSourceCollapsed(address, next);
+        saveAudioSourceCollapsed(deviceId, next);
         return next;
       });
     },
-    [address],
+    [deviceId],
   );
   const prune = useCallback(
     (sources: readonly AudioSourceId[]) => {
@@ -388,11 +388,11 @@ export function useAudioSourceCollapsed(address: string): {
         if (next.length === current.length) {
           return current;
         }
-        saveAudioSourceCollapsed(address, next);
+        saveAudioSourceCollapsed(deviceId, next);
         return next;
       });
     },
-    [address],
+    [deviceId],
   );
   return { collapsed, toggle, prune };
 }

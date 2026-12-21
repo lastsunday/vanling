@@ -21,16 +21,21 @@ import {
   mediaControllerFor,
 } from '../src/mediaController';
 import { MediaSession } from '../src/media';
+import { PlaylistRepository } from '../src/playlistStore';
 import { clearFeedback, getFeedback } from '../src/feedback';
+import {
+  FakeFileHandle,
+  MemoryPlaylistStorage,
+  addInput,
+  asFileHandle,
+  makeFile,
+  makeMeta,
+} from './playlistFixtures';
 import { BACKED } from '../src/schemas';
 import type { DeviceSession, DeviceSnapshot } from '../src/session';
-import { state } from './fixtures';
+import { makeEntry, state } from './fixtures';
 
-const entry: DeviceEntry = {
-  address: 'http://192.168.1.20',
-  key: 'ABCD2345',
-  addedAt: 1,
-};
+const entry: DeviceEntry = makeEntry({ addresses: ['http://192.168.1.20'], addedAt: 1 });
 
 class FakeSession {
   readonly fields: Array<{ fields: string[] | null; owner: string }> = [];
@@ -593,7 +598,7 @@ describe('device card media sections', () => {
         (node) => node.textContent,
       ),
     ).toEqual(['playing · 1 / 3', 'File 48 kbit/s · Batch 50']);
-    expect(getFeedback(controller.address)).toMatchObject({
+    expect(getFeedback(controller.deviceId)).toMatchObject({
       message: 'media.addedTracks',
       params: { added: 1, ignored: 1 },
     });
@@ -624,7 +629,7 @@ describe('device card media sections', () => {
     await waitFor(() =>
       expect(document.querySelector('[data-source="mic"]')).toBeTruthy(),
     );
-    expect(loadAudioSourcePrefs(entry.address)).toEqual(['file', 'mic']);
+    expect(loadAudioSourcePrefs(entry.id)).toEqual(['file', 'mic']);
     expect(talk).not.toHaveBeenCalled();
 
     fireEvent.click(
@@ -648,7 +653,7 @@ describe('device card media sections', () => {
       ).toBeTruthy(),
     );
     expect(clear).toHaveBeenCalledTimes(1);
-    expect(loadAudioSourcePrefs(entry.address)).toEqual([]);
+    expect(loadAudioSourcePrefs(entry.id)).toEqual([]);
   });
 
   it('adds the prompt-tone source card with five trigger buttons and no + submenu', async () => {
@@ -670,7 +675,7 @@ describe('device card media sections', () => {
     await waitFor(() =>
       expect(document.querySelector('[data-source="tone"]')).toBeTruthy(),
     );
-    expect(loadAudioSourcePrefs(entry.address)).toEqual(['file', 'tone']);
+    expect(loadAudioSourcePrefs(entry.id)).toEqual(['file', 'tone']);
 
     for (const [label, tone] of [
       ['Tap', 'tap'],
@@ -692,7 +697,7 @@ describe('device card media sections', () => {
     await waitFor(() =>
       expect(document.querySelector('[data-source="tone"]')).toBeNull(),
     );
-    expect(loadAudioSourcePrefs(entry.address)).toEqual(['file']);
+    expect(loadAudioSourcePrefs(entry.id)).toEqual(['file']);
   });
 
   it('renders the microphone section and stored recordings like the file player', async () => {
@@ -1078,7 +1083,7 @@ describe('device card media sections', () => {
     expect(screen.queryByLabelText('Reorder')).toBeNull();
     fireEvent.click(screen.getByLabelText('Move File playback down'));
     await waitFor(() =>
-      expect(loadAudioSourcePrefs(entry.address)).toEqual(['mic', 'file']),
+      expect(loadAudioSourcePrefs(entry.id)).toEqual(['mic', 'file']),
     );
   });
 
@@ -1099,13 +1104,13 @@ describe('device card media sections', () => {
       expect(document.querySelector('.audio-player-row')).toBeNull(),
     );
     expect(screen.getByLabelText('Expand File playback')).toBeTruthy();
-    expect(loadAudioSourceCollapsed(entry.address)).toEqual(['file']);
+    expect(loadAudioSourceCollapsed(entry.id)).toEqual(['file']);
 
     fireEvent.click(screen.getByLabelText('Expand File playback'));
     await waitFor(() =>
       expect(document.querySelector('.audio-player-row')).toBeTruthy(),
     );
-    expect(loadAudioSourceCollapsed(entry.address)).toEqual([]);
+    expect(loadAudioSourceCollapsed(entry.id)).toEqual([]);
   });
 
   it('keeps video previews unmounted until a source is turned on', async () => {
@@ -1144,4 +1149,83 @@ describe('device card media sections', () => {
     await waitFor(() => expect(container.querySelector('canvas')).toBeNull());
     expect(container.querySelectorAll('.mantine-Select-root')).toHaveLength(0);
   });
+  it('shows and authorizes restored permission and missing track states', async () => {
+    const storage = new MemoryPlaylistStorage();
+    const repository = new PlaylistRepository(storage);
+    const rest = new FakeFileHandle(
+      'rest',
+      '01-rest.mp3',
+      makeFile('01-rest.mp3', 'rest'),
+      'prompt',
+    );
+    const gone = new FakeFileHandle(
+      'gone',
+      '02-gone.mp3',
+      new Error('gone'),
+    );
+    await repository.add(
+      entry.id,
+      0,
+      makeMeta({ nextTrackId: 4, currentTrackId: 1, selectedTrackId: 1 }),
+      [
+        addInput(1, '01-rest.mp3', makeFile('01-rest.mp3', 'rest'), {
+          handle: asFileHandle(rest),
+        }),
+        addInput(2, '02-gone.mp3', makeFile('02-gone.mp3', 'gone'), {
+          handle: asFileHandle(gone),
+        }),
+        addInput(3, '03-blob.mp3', 'blob'),
+      ],
+    );
+    const device = session();
+    const controller = mediaControllerFor(device, {
+      persistence: repository,
+    });
+    vi.spyOn(MediaSession.prototype, 'fileWaveform').mockResolvedValue([1]);
+    vi.spyOn(MediaSession.prototype, 'stopFile').mockImplementation(() => {});
+    renderWithMantine(
+      <MediaPlaybackSection
+        session={device}
+        state={state}
+        send={() => {}}
+        online
+      />,
+    );
+    const card = document.querySelector('[data-source="file"]') as HTMLElement;
+    await waitFor(() =>
+      expect(card.querySelectorAll('.audio-playlist-item')).toHaveLength(3),
+    );
+    expect(card.textContent).toContain('Access needed');
+    expect(card.textContent).toContain('File unavailable');
+    expect(card.querySelector('.audio-player-copy')?.textContent).toContain(
+      'Access needed',
+    );
+    expect(rest.requestCalls).toHaveLength(0);
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Allow access to 01-rest.mp3' }),
+    );
+    await waitFor(() => expect(card.textContent).not.toContain('Access needed'));
+    expect(rest.requestCalls).toHaveLength(1);
+    expect(controller.getSnapshot().file?.name).toBe('01-rest.mp3');
+    expect(card.querySelector('.audio-player-copy')?.textContent).toContain(
+      '01-rest.mp3',
+    );
+
+    const rows = [...card.querySelectorAll('.audio-playlist-item')];
+    const missing = rows[1] as HTMLElement;
+    const play = missing.querySelector(
+      'button[aria-label="Play 02-gone.mp3"]',
+    ) as HTMLButtonElement;
+    expect(play.disabled).toBe(true);
+
+    fireEvent.click(screen.getByLabelText('Remove 02-gone.mp3'));
+    await waitFor(() =>
+      expect(card.querySelectorAll('.audio-playlist-item')).toHaveLength(2),
+    );
+    expect(controller.getSnapshot().playlist.map((track) => track.name)).toEqual(
+      ['01-rest.mp3', '03-blob.mp3'],
+    );
+  });
+
 });

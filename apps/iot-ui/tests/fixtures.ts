@@ -1,3 +1,5 @@
+import type { DeviceEntry } from '../src/devices';
+import { deviceIdFromMac } from '../src/identity';
 import type { DeviceInfo, DeviceState, Manifest } from '../src/schemas';
 
 export const info: DeviceInfo = {
@@ -136,3 +138,20 @@ export const manifest: Manifest = {
     },
   ],
 };
+
+
+export const deviceMac = 'AA:BB:CC:DD:EE:FF';
+export const deviceId = deviceIdFromMac(deviceMac);
+
+export function makeEntry(overrides: Partial<DeviceEntry> = {}): DeviceEntry {
+  const mac = overrides.mac ?? deviceMac;
+  const id = overrides.id ?? deviceIdFromMac(mac);
+  return {
+    id,
+    mac,
+    addresses: ['http://192.168.1.20'],
+    key: 'ABCD2345',
+    addedAt: 1,
+    ...overrides,
+  };
+}

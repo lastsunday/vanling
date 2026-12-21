@@ -19,6 +19,7 @@ import {
   type ActionFeedback,
 } from '../deviceActions';
 import type { DeviceEntry } from '../devices';
+import { displayDeviceTitle, shortDeviceId } from '../identity';
 import { useSessionFields } from '../hooks';
 import { sessionFor } from '../hub';
 import { SUMMARY_FIELDS } from '../manifest';
@@ -86,14 +87,6 @@ interface MatrixSources {
   medias: Map<string, MediaSnapshot>;
 }
 
-function hostOf(address: string): string {
-  try {
-    return new URL(address).host;
-  } catch {
-    return address;
-  }
-}
-
 function kib(bytes: number): string {
   return `${Math.round(bytes / 1024)} KiB`;
 }
@@ -108,8 +101,8 @@ function duration(seconds: number): string {
 function fallbackInfo(entry: DeviceEntry, snapshot: DeviceSnapshot | undefined): DeviceInfo {
   return (
     snapshot?.device ?? {
-      name: entry.label || hostOf(entry.address),
-      mac: '—',
+      name: displayDeviceTitle(entry.id, entry.label),
+      mac: entry.mac,
       setup: false,
       fw: '—',
       chip: '—',
@@ -120,7 +113,7 @@ function fallbackInfo(entry: DeviceEntry, snapshot: DeviceSnapshot | undefined):
 }
 
 function titleOf(entry: DeviceEntry, snapshot: DeviceSnapshot | undefined): string {
-  return entry.label || snapshot?.device?.name || hostOf(entry.address);
+  return displayDeviceTitle(entry.id, entry.label, snapshot?.device?.name);
 }
 
 function isLit(state: DeviceState): boolean {
@@ -153,15 +146,15 @@ function applyBatch(
     const snapshot = session.getSnapshot();
     const state = snapshot.state;
     if (snapshot.status !== 'open' || !state) {
-      feedback[entry.address] = 'offline';
+      feedback[entry.id] = 'offline';
       continue;
     }
     if (action === 'mute' || action === 'unmute') {
       if ((state.backed & BACKED.playback) === 0) {
-        feedback[entry.address] = 'unsupported';
+        feedback[entry.id] = 'unsupported';
         continue;
       }
-      feedback[entry.address] = session.sendAction({
+      feedback[entry.id] = session.sendAction({
         op: 'playback',
         action: 'mute',
         muted: action === 'mute',
@@ -173,24 +166,24 @@ function applyBatch(
     if (action === 'lightsOn' || action === 'lightsOff') {
       const actions = lightActions(state, action === 'lightsOn');
       if (actions.length === 0) {
-        feedback[entry.address] = 'unsupported';
+        feedback[entry.id] = 'unsupported';
         continue;
       }
       let ok = true;
       for (const next of actions) {
         ok = session.sendAction(next) && ok;
       }
-      feedback[entry.address] = ok ? 'sent' : 'failed';
+      feedback[entry.id] = ok ? 'sent' : 'failed';
       continue;
     }
     const controller = mediaControllerFor(session);
     const tasks = activeMediaTasks(controller.getSnapshot(), state);
     if (tasks.length === 0) {
-      feedback[entry.address] = 'none';
+      feedback[entry.id] = 'none';
       continue;
     }
     controller.stopAllTasks();
-    feedback[entry.address] = 'stopped';
+    feedback[entry.id] = 'stopped';
   }
   return feedback;
 }
@@ -198,13 +191,13 @@ function applyBatch(
 
 /** Registers the matrix summary subscription for every entry, including filtered-out rows. */
 function MatrixFieldOwner({ entry }: { entry: DeviceEntry }) {
-  useSessionFields(sessionFor(entry), MATRIX_FIELDS, `matrix:${entry.address}`);
+  useSessionFields(sessionFor(entry), MATRIX_FIELDS, `matrix:${entry.id}`);
   return null;
 }
 
 function useMatrixSources(entries: readonly DeviceEntry[]): MatrixSources {
   const [, setTick] = useState(0);
-  const ids = entries.map((entry) => entry.address).join('\n');
+  const ids = entries.map((entry) => entry.id).join('\n');
   useEffect(() => {
     const notify = () => setTick((tick) => tick + 1);
     const unsubs: Array<() => void> = [];
@@ -226,8 +219,8 @@ function useMatrixSources(entries: readonly DeviceEntry[]): MatrixSources {
   const medias = new Map<string, MediaSnapshot>();
   for (const entry of entries) {
     const session = sessionFor(entry);
-    snapshots.set(entry.address, session.getSnapshot());
-    medias.set(entry.address, mediaControllerFor(session).getSnapshot());
+    snapshots.set(entry.id, session.getSnapshot());
+    medias.set(entry.id, mediaControllerFor(session).getSnapshot());
   }
   return { snapshots, medias };
 }
@@ -383,7 +376,7 @@ function MatrixRow({
   return (
     <Table.Tr
       className="matrix-row"
-      data-address={entry.address}
+      data-id={entry.id}
       data-selected={selected ? 'true' : undefined}
       data-active={active ? 'true' : undefined}
       onClick={onInspect}
@@ -399,7 +392,13 @@ function MatrixRow({
       <Table.Td className="matrix-device-cell">
         <div className="matrix-device">
           <span className="matrix-name">{title}</span>
-          <span className="matrix-address mono">{entry.address}</span>
+          <span
+            className="matrix-address mono"
+            title={entry.id}
+            aria-label={`${t('device.deviceId')} ${entry.id}`}
+          >
+            {shortDeviceId(entry.id)}
+          </span>
           <span className="matrix-identity mono">
             {info.chip} · {info.fw}
           </span>
@@ -451,7 +450,7 @@ function MatrixRow({
       </Table.Td>
       <Table.Td className="matrix-actions-cell" onClick={(event) => event.stopPropagation()}>
         <div className="matrix-row-actions">
-          <CommandFeedback scope={entry.address} />
+          <CommandFeedback scope={entry.id} />
           {playback && state ? (
             <Button
               size="compact-xs"
@@ -520,13 +519,13 @@ export function DeviceMatrix({
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
   const [capabilityFilter, setCapabilityFilter] = useState<CapabilityFilter>('all');
   const [sort, setSort] = useState<{ key: SortKey; dir: SortDir } | null>(null);
-  const [activeAddress, setActiveAddress] = useState<string | null>(null);
-  const [workspaceAddress, setWorkspaceAddress] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [workspaceId, setWorkspaceId] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
     return entries.filter((entry) => {
-      const snapshot = snapshots.get(entry.address);
+      const snapshot = snapshots.get(entry.id);
       const status = snapshot?.status ?? 'connecting';
       if (statusFilter === 'online' && status !== 'open') {
         return false;
@@ -542,8 +541,9 @@ export function DeviceMatrix({
       }
       const parts = [
         entry.label ?? '',
-        entry.address,
-        hostOf(entry.address),
+        entry.id,
+        entry.mac,
+        entry.addresses.join(' '),
         snapshot?.device?.name ?? '',
         snapshot?.device?.chip ?? '',
         snapshot?.device?.fw ?? '',
@@ -561,7 +561,7 @@ export function DeviceMatrix({
       return list;
     }
     const valueOf = (entry: DeviceEntry, key: SortKey): number | string => {
-      const snapshot = snapshots.get(entry.address);
+      const snapshot = snapshots.get(entry.id);
       const state = snapshot?.state ?? null;
       if (key === 'device') {
         return titleOf(entry, snapshot);
@@ -575,7 +575,7 @@ export function DeviceMatrix({
       if (key === 'rssi') {
         return state?.link.rssi ?? -999;
       }
-      const media = medias.get(entry.address);
+      const media = medias.get(entry.id);
       return media && state ? activeMediaTasks(media, state).length : 0;
     };
     const direction = sort.dir === 'asc' ? 1 : -1;
@@ -591,7 +591,7 @@ export function DeviceMatrix({
   }, [filtered, sort, snapshots, medias]);
 
   const membershipKey = filtered
-    .map((entry) => entry.address)
+    .map((entry) => entry.id)
     .sort()
     .join('\n');
 
@@ -600,9 +600,9 @@ export function DeviceMatrix({
     setSelected((current) => {
       const next = new Set<string>();
       let changed = false;
-      for (const address of current) {
-        if (allowed.has(address)) {
-          next.add(address);
+      for (const id of current) {
+        if (allowed.has(id)) {
+          next.add(id);
         } else {
           changed = true;
         }
@@ -612,32 +612,32 @@ export function DeviceMatrix({
   }, [search, statusFilter, capabilityFilter, membershipKey]);
 
   useEffect(() => {
-    if (activeAddress && !entries.some((entry) => entry.address === activeAddress)) {
-      setActiveAddress(null);
+    if (activeId && !entries.some((entry) => entry.id === activeId)) {
+      setActiveId(null);
     }
-    if (workspaceAddress && !entries.some((entry) => entry.address === workspaceAddress)) {
-      setWorkspaceAddress(null);
+    if (workspaceId && !entries.some((entry) => entry.id === workspaceId)) {
+      setWorkspaceId(null);
     }
-  }, [entries, activeAddress, workspaceAddress]);
+  }, [entries, activeId, workspaceId]);
 
-  const chosen = visible.filter((entry) => selected.has(entry.address));
-  const allSelected = visible.length > 0 && visible.every((entry) => selected.has(entry.address));
+  const chosen = visible.filter((entry) => selected.has(entry.id));
+  const allSelected = visible.length > 0 && visible.every((entry) => selected.has(entry.id));
   const someSelected = !allSelected && chosen.length > 0;
 
-  const toggle = (address: string) => {
+  const toggle = (id: string) => {
     setSelected((current) => {
       const next = new Set(current);
-      if (next.has(address)) {
-        next.delete(address);
+      if (next.has(id)) {
+        next.delete(id);
       } else {
-        next.add(address);
+        next.add(id);
       }
       return next;
     });
   };
 
   const toggleAll = () => {
-    setSelected(allSelected ? new Set() : new Set(visible.map((entry) => entry.address)));
+    setSelected(allSelected ? new Set() : new Set(visible.map((entry) => entry.id)));
   };
 
   const clearSelection = () => {
@@ -645,8 +645,8 @@ export function DeviceMatrix({
   };
 
   const announce = (result: Record<string, MatrixFeedback>) => {
-    for (const [address, feedback] of Object.entries(result)) {
-      reportFeedback(feedback, address);
+    for (const [id, feedback] of Object.entries(result)) {
+      reportFeedback(feedback, id);
     }
   };
 
@@ -671,21 +671,21 @@ export function DeviceMatrix({
   };
 
   const activeTasksTotal = entries.reduce((total, entry) => {
-    const snapshot = snapshots.get(entry.address);
-    const media = medias.get(entry.address);
+    const snapshot = snapshots.get(entry.id);
+    const media = medias.get(entry.id);
     return total + (snapshot && media ? activeMediaTasks(media, snapshot.state).length : 0);
   }, 0);
-  const onlineCount = entries.filter((entry) => snapshots.get(entry.address)?.status === 'open').length;
+  const onlineCount = entries.filter((entry) => snapshots.get(entry.id)?.status === 'open').length;
   const activeEntry =
-    activeAddress !== null
-      ? (entries.find((entry) => entry.address === activeAddress) ?? null)
+    activeId !== null
+      ? (entries.find((entry) => entry.id === activeId) ?? null)
       : null;
-  const activeSnapshot = activeEntry ? snapshots.get(activeEntry.address) : undefined;
+  const activeSnapshot = activeEntry ? snapshots.get(activeEntry.id) : undefined;
   const workspaceEntry =
-    workspaceAddress !== null
-      ? (entries.find((entry) => entry.address === workspaceAddress) ?? null)
+    workspaceId !== null
+      ? (entries.find((entry) => entry.id === workspaceId) ?? null)
       : null;
-  const workspaceTitle = workspaceEntry ? titleOf(workspaceEntry, snapshots.get(workspaceEntry.address)) : '';
+  const workspaceTitle = workspaceEntry ? titleOf(workspaceEntry, snapshots.get(workspaceEntry.id)) : '';
 
   return (
     <Modal
@@ -697,7 +697,7 @@ export function DeviceMatrix({
       classNames={{ content: 'matrix-modal', body: 'matrix-modal-body' }}
     >
       {entries.map((entry) => (
-        <MatrixFieldOwner key={entry.address} entry={entry} />
+        <MatrixFieldOwner key={entry.id} entry={entry} />
       ))}
 
       {workspaceEntry ? (
@@ -707,7 +707,7 @@ export function DeviceMatrix({
               <Button
                 size="compact-xs"
                 variant="light"
-                onClick={() => setWorkspaceAddress(null)}
+                onClick={() => setWorkspaceId(null)}
               >
                 ← {t('matrix.back')}
               </Button>
@@ -716,7 +716,7 @@ export function DeviceMatrix({
               </Text>
             </Group>
             <Text size="xs" c="dimmed" className="mono">
-              {workspaceEntry.address}
+              <span title={workspaceEntry.id}>{shortDeviceId(workspaceEntry.id)}</span>
             </Text>
           </Group>
           <div className="matrix-workspace-body">
@@ -933,14 +933,14 @@ export function DeviceMatrix({
                 <Table.Tbody>
                   {visible.map((entry) => (
                     <MatrixRow
-                      key={entry.address}
+                      key={entry.id}
                       entry={entry}
-                      snapshot={snapshots.get(entry.address)}
-                      media={medias.get(entry.address)}
-                      selected={selected.has(entry.address)}
-                      active={activeAddress === entry.address}
-                      onToggle={() => toggle(entry.address)}
-                      onInspect={() => setActiveAddress(entry.address)}
+                      snapshot={snapshots.get(entry.id)}
+                      media={medias.get(entry.id)}
+                      selected={selected.has(entry.id)}
+                      active={activeId === entry.id}
+                      onToggle={() => toggle(entry.id)}
+                      onInspect={() => setActiveId(entry.id)}
                       onAction={(action) => runRow(entry, action)}
                     />
                   ))}
@@ -966,10 +966,10 @@ export function DeviceMatrix({
                         {titleOf(activeEntry, activeSnapshot)}
                       </Text>
                       <Text size="xs" c="dimmed" className="mono" truncate>
-                        {activeEntry.address}
+                        <span title={activeEntry.id}>{shortDeviceId(activeEntry.id)}</span>
                       </Text>
                     </div>
-                    <CommandFeedback scope={activeEntry.address} />
+                    <CommandFeedback scope={activeEntry.id} />
                     <span className={`status-pill status-${activeSnapshot.status}`}>
                       <span className="status-dot" />
                       {t(`connection.${activeSnapshot.status}`)}
@@ -1004,7 +1004,7 @@ export function DeviceMatrix({
                     <Button
                       size="xs"
                       variant="light"
-                      onClick={() => setWorkspaceAddress(activeEntry.address)}
+                      onClick={() => setWorkspaceId(activeEntry.id)}
                     >
                       {t('matrix.openWorkspace')}
                     </Button>

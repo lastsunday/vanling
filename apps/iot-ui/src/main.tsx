@@ -1,3 +1,4 @@
+import './storage';
 import './i18n';
 import './mantine.css';
 import './styles.css';

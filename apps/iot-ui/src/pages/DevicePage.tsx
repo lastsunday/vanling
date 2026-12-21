@@ -3,22 +3,16 @@ import { Alert, Badge, Button, Center, Group, Loader, Stack, Text } from '@manti
 import { useTranslation } from 'react-i18next';
 import type { DeviceEntry } from '../devices';
 import { sessionFor } from '../hub';
+import { displayDeviceTitle, shortDeviceId } from '../identity';
 import { normalizeSelection, resolveManifest } from '../manifest';
 import { useDeviceSnapshot } from '../session';
 import { ChevronLeftIcon } from '../components/Icons';
 import { LocalAccessNotice } from '../components/LocalAccessNotice';
+import { CopyValueButton } from '../components/CopyValueButton';
 
 const DeviceWorkspace = lazy(() =>
   import('../components/DeviceWorkspace').then((module) => ({ default: module.DeviceWorkspace })),
 );
-
-function hostOf(address: string): string {
-  try {
-    return new URL(address).host;
-  } catch {
-    return address;
-  }
-}
 
 /** Full-console route wrapper: header, connection alerts and the shared tabbed workspace. */
 export function DevicePage({
@@ -46,7 +40,7 @@ export function DevicePage({
   );
   const manifestUnsupported = snapshot.manifest !== null && !resolved.supported;
   const info = snapshot.device;
-  const title = entry.label || info?.name || hostOf(entry.address);
+  const title = displayDeviceTitle(entry.id, entry.label, info?.name);
   const status = snapshot.status;
   const state = snapshot.state;
   const awaitingPermission =
@@ -81,12 +75,33 @@ export function DevicePage({
                 </Badge>
               ) : null}
             </div>
-            <Text size="xs" c="dimmed" className="mono device-header-address" title={entry.address}>
-              {entry.address}
-            </Text>
+            <div className="device-header-meta">
+              <span className="device-header-fact">
+                <span className="device-header-label">{t('device.deviceId')}</span>
+                <span className="mono device-header-id" title={entry.id}>
+                  {shortDeviceId(entry.id)}
+                </span>
+                <CopyValueButton value={entry.id} />
+              </span>
+              <span className="device-header-fact">
+                <span className="device-header-label">{t('link.mac')}</span>
+                <span className="mono device-header-mac" title={entry.mac}>
+                  {entry.mac}
+                </span>
+              </span>
+              <span className="device-header-fact device-header-fact-address">
+                <span className="device-header-label">{t('device.addresses')}</span>
+                <span
+                  className="mono device-header-address"
+                  title={entry.addresses.join('\n')}
+                >
+                  {entry.addresses.join(' · ')}
+                </span>
+              </span>
+            </div>
             {manifestUnsupported ? (
               <Text size="xs" c="dimmed" className="mono">
-                {info?.chip ?? '—'} · {info?.fw ?? '—'} · {info?.mac ?? '—'}
+                {info?.chip ?? '—'} · {info?.fw ?? '—'}
               </Text>
             ) : null}
           </div>

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Alert, Button, Card, Center, Group, Stack, Text, TextInput, Title } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
-import { verifyKey } from '../connection';
+import { probeDevice } from '../connection';
 import { LanguageSwitch } from '../components/LanguageSwitch';
 import { validKey, normalizeKey } from '../devices';
 import type { DeviceInfo } from '../schemas';
@@ -16,7 +16,7 @@ export function KeyGate({
   info: DeviceInfo;
   address: string;
   refused: boolean;
-  onAccepted: (key: string) => void;
+  onAccepted: (key: string, mac: string) => void;
   onBrowse: () => void;
 }) {
   const { t } = useTranslation();
@@ -33,11 +33,13 @@ export function KeyGate({
     setBusy(true);
     setError(null);
     try {
-      const ok = await verifyKey(address, key);
-      if (ok) {
-        onAccepted(key);
+      const result = await probeDevice(address, key);
+      if (result.ok) {
+        onAccepted(key, result.probe.mac);
+      } else if (result.reason === 'identity') {
+        setError(t('device.probeIdentity'));
       } else {
-        setError(t('key.refused'));
+        setError(t(result.reason === 'refused' ? 'key.refused' : 'device.probeUnreachable'));
       }
     } finally {
       setBusy(false);

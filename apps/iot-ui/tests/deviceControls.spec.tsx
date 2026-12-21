@@ -5,9 +5,9 @@ import { DeviceControls } from '../src/components/DeviceControls';
 import type { DeviceEntry } from '../src/devices';
 import { disposeMediaControllers, mediaControllerFor } from '../src/mediaController';
 import type { DeviceSession, DeviceSnapshot } from '../src/session';
-import { state } from './fixtures';
+import { makeEntry, state } from './fixtures';
 
-const entry: DeviceEntry = { address: 'http://192.168.1.20', key: 'ABCD2345', addedAt: 1 };
+const entry: DeviceEntry = makeEntry({ addresses: ['http://192.168.1.20'], addedAt: 1 });
 
 class FakeSession {
   readonly actions: unknown[] = [];

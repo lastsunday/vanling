@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DeviceSession } from '../src/session';
-import { info, manifest, state } from './fixtures';
+import { info, makeEntry, manifest, state } from './fixtures';
 
 class FakeSocket {
   static readonly OPEN = 1;
@@ -68,7 +68,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const entry = { address: 'http://192.168.1.20', key: 'ABCD2345', addedAt: 1 };
+const entry = makeEntry({ addresses: ['http://192.168.1.20'], addedAt: 1 });
 
 describe('a device session', () => {
   it('owns one socket, records history and forwards commands and subscriptions', () => {
@@ -203,7 +203,7 @@ describe('a device session', () => {
     expect(follower.getSnapshot().status).toBe('disconnected');
     expect(socket.readyState).toBe(3);
     expect(FakeSocket.sockets).toHaveLength(1);
-    expect(localStorage.getItem(`vanling.paused.${entry.address}`)).toBe('1');
+    expect(localStorage.getItem(`vanling.paused.${entry.id}`)).toBe('1');
     leader.disconnect();
     expect(FakeSocket.sockets).toHaveLength(1);
 
@@ -222,6 +222,7 @@ describe('a device session', () => {
     const next = FakeSocket.sockets[1]!;
     next.open();
     next.receive({ t: 'ready' });
+    next.receive({ t: 'describe', id: 1, device: info });
     expect(follower.getSnapshot().status).toBe('open');
     expect(fresh.getSnapshot().status).toBe('open');
     fresh.close();
@@ -236,9 +237,10 @@ describe('a device session', () => {
     const first = FakeSocket.sockets[0]!;
     first.open();
     first.receive({ t: 'ready' });
+    first.receive({ t: 'describe', id: 1, device: info });
     leader.disconnect();
     expect(leader.isLeader).toBe(true);
-    localStorage.removeItem(`vanling.session.${entry.address}`);
+    localStorage.removeItem(`vanling.session.${entry.id}`);
 
     follower.reconnect();
     expect(follower.isLeader).toBe(true);
@@ -247,6 +249,7 @@ describe('a device session', () => {
     const next = FakeSocket.sockets[1]!;
     next.open();
     next.receive({ t: 'ready' });
+    next.receive({ t: 'describe', id: 1, device: info });
     expect(follower.getSnapshot().status).toBe('open');
     expect(leader.getSnapshot().status).toBe('open');
     follower.close();
@@ -278,6 +281,7 @@ describe('a device session', () => {
     const next = FakeSocket.sockets[1]!;
     next.open();
     next.receive({ t: 'ready' });
+    next.receive({ t: 'describe', id: 1, device: info });
     expect(leader.getSnapshot().status).toBe('open');
     expect(follower.getSnapshot().status).toBe('open');
     leader.close();
@@ -291,6 +295,7 @@ describe('a device session', () => {
     const socket = FakeSocket.sockets[0]!;
     socket.open();
     socket.receive({ t: 'ready' });
+    socket.receive({ t: 'describe', id: 1, device: info });
     leader.disconnect();
     expect(follower.getSnapshot().status).toBe('disconnected');
     leader.close();
@@ -302,6 +307,7 @@ describe('a device session', () => {
     const next = FakeSocket.sockets[1]!;
     next.open();
     next.receive({ t: 'ready' });
+    next.receive({ t: 'describe', id: 1, device: info });
     expect(follower.getSnapshot().status).toBe('open');
     follower.close();
   });
@@ -347,6 +353,7 @@ describe('local network permission gating', () => {
     const socket = FakeSocket.sockets[0]!;
     socket.open();
     socket.receive({ t: 'ready' });
+    socket.receive({ t: 'describe', id: 1, device: info });
     expect(session.getSnapshot().status).toBe('open');
     session.close();
   });

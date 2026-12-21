@@ -22,8 +22,9 @@ import { LanguageSwitch } from './components/LanguageSwitch';
 import { MobileNav, SidebarNav } from './components/SidebarNav';
 import { ToastHost } from './components/ToastHost';
 import { TopbarStatus } from './components/TopbarStatus';
-import { deviceStore, getLegacyKey, normalizeKey, useDevices, validKey, type DeviceEntry } from './devices';
+import { deviceStore, useDevices, type DeviceEntry } from './devices';
 import { devDeviceAddress, hostOrigin, hostProbeEnabled } from './endpoint';
+import { isDeviceId } from './identity';
 import { syncSessions } from './hub';
 import { DevicePage } from './pages/DevicePage';
 import { KeyGate } from './pages/KeyGate';
@@ -38,7 +39,7 @@ const DeviceMatrix = lazy(() =>
 );
 
 interface Route {
-  address: string | null;
+  id: string | null;
   selection: string;
 }
 
@@ -47,33 +48,33 @@ function readRoute(): Route {
   if (hash.startsWith('device/')) {
     const rest = hash.slice('device/'.length);
     const slash = rest.indexOf('/');
-    const addressPart = slash >= 0 ? rest.slice(0, slash) : rest;
+    const idPart = slash >= 0 ? rest.slice(0, slash) : rest;
     const selectionPart = slash >= 0 ? rest.slice(slash + 1) : '';
     try {
-      const address = decodeURIComponent(addressPart);
+      const id = decodeURIComponent(idPart);
       const selection = selectionPart ? decodeURIComponent(selectionPart) : 'overview';
-      if (address) {
-        return { address, selection };
+      if (isDeviceId(id)) {
+        return { id, selection };
       }
     } catch {
-      // A malformed hash lands on the device list.
+      // A malformed or old address route lands on the device list.
     }
   }
-  return { address: null, selection: 'overview' };
+  return { id: null, selection: 'overview' };
 }
 
-function useHashRoute(): [Route, (address: string | null, selection?: string) => void] {
+function useHashRoute(): [Route, (id: string | null, selection?: string) => void] {
   const [route, setRoute] = useState<Route>(readRoute);
   useEffect(() => {
     const onChange = () => setRoute(readRoute());
     window.addEventListener('hashchange', onChange);
     return () => window.removeEventListener('hashchange', onChange);
   }, []);
-  const navigate = useCallback((address: string | null, selection = 'overview') => {
-    window.location.hash = address
-      ? `#/device/${encodeURIComponent(address)}/${encodeURIComponent(selection)}`
+  const navigate = useCallback((id: string | null, selection = 'overview') => {
+    window.location.hash = id
+      ? `#/device/${encodeURIComponent(id)}/${encodeURIComponent(selection)}`
       : '#/';
-    setRoute({ address, selection });
+    setRoute({ id, selection });
   }, []);
   return [route, navigate];
 }
@@ -148,14 +149,6 @@ export function App() {
           return;
         }
         window.clearTimeout(timeout);
-        if (!info.setup) {
-          const origin = hostOrigin();
-          const legacy = getLegacyKey();
-          const normalized = legacy ? normalizeKey(legacy) : '';
-          if (origin && normalized && validKey(normalized)) {
-            deviceStore.add(origin, normalized);
-          }
-        }
         setLocal(info);
         setLocalChecked(true);
       })
@@ -212,27 +205,27 @@ export function App() {
         info={local}
         address={localAddress}
         refused={false}
-        onAccepted={(key) => {
-          const entry = deviceStore.add(localAddress, key);
-          navigate(entry.address, 'overview');
+        onAccepted={(key, mac) => {
+          const entry = deviceStore.add(localAddress, key, { mac });
+          navigate(entry.id, 'overview');
         }}
         onBrowse={() => setDismissedGate(true)}
       />
     );
   }
 
-  const selectedEntry = route.address ? entries.find((entry) => entry.address === route.address) ?? null : null;
+  const selectedEntry = route.id ? entries.find((entry) => entry.id === route.id) ?? null : null;
   const selection = selectedEntry ? route.selection : 'overview';
   const openDevice = (entry: DeviceEntry, selection = 'overview') => {
-    navigate(entry.address, selection);
+    navigate(entry.id, selection);
     setDrawerOpen(false);
   };
   const removeDevice = (entry: DeviceEntry) => {
-    deviceStore.remove(entry.address);
-    if (editEntry?.address === entry.address) {
+    deviceStore.remove(entry.id);
+    if (editEntry?.id === entry.id) {
       setEditEntry(null);
     }
-    if (route.address === entry.address) {
+    if (route.id === entry.id) {
       navigate(null, 'overview');
     }
   };
@@ -351,10 +344,10 @@ export function App() {
       <AppShell.Navbar className="sidebar-shell">
         <SidebarNav
           entries={entries}
-          selectedAddress={selectedEntry?.address ?? null}
+          selectedId={selectedEntry?.id ?? null}
           selection={selection}
           onSelectDevice={openDevice}
-          onSelectSelection={(next) => selectedEntry && navigate(selectedEntry.address, next)}
+          onSelectSelection={(next) => selectedEntry && navigate(selectedEntry.id, next)}
           onAdd={() => setAddOpen(true)}
         />
       </AppShell.Navbar>
@@ -363,10 +356,10 @@ export function App() {
         <div className="deck-content">
           {selectedEntry ? (
             <DevicePage
-              key={selectedEntry.address}
+              key={selectedEntry.id}
               entry={selectedEntry}
               selection={selection}
-              onSelect={(next) => navigate(selectedEntry.address, next)}
+              onSelect={(next) => navigate(selectedEntry.id, next)}
               onBack={browseDevices}
               onEdit={() => setEditEntry(selectedEntry)}
               onRemove={() => removeDevice(selectedEntry)}
@@ -400,13 +393,13 @@ export function App() {
       >
         <SidebarNav
           entries={entries}
-          selectedAddress={selectedEntry?.address ?? null}
+          selectedId={selectedEntry?.id ?? null}
           selection={selection}
           onSelectDevice={openDevice}
           onSelectSelection={(next) => {
             setDrawerOpen(false);
             if (selectedEntry) {
-              navigate(selectedEntry.address, next);
+              navigate(selectedEntry.id, next);
             }
           }}
           onAdd={() => {
@@ -427,8 +420,8 @@ export function App() {
           setEditEntry(null);
         }}
         onSaved={(entry) => {
-          if (selectedEntry && editEntry?.address === entry.address) {
-            navigate(entry.address, selection);
+          if (selectedEntry && editEntry?.id === entry.id) {
+            navigate(entry.id, selection);
           }
         }}
       />
@@ -437,8 +430,8 @@ export function App() {
         <Suspense fallback={null}>
           <CommandPalette
             entries={entries}
-            selectedAddress={selectedEntry?.address ?? null}
-            onNavigate={(address, next) => navigate(address, next)}
+            selectedId={selectedEntry?.id ?? null}
+            onNavigate={(id, next) => navigate(id, next)}
             onOpenMatrix={() => setMatrixOpen(true)}
             onToggleTheme={toggleTheme}
             onAddDevice={() => setAddOpen(true)}

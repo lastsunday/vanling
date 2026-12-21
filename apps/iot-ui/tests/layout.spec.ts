@@ -8,6 +8,7 @@ import {
   saveAudioSourcePrefs,
   saveCardSectionPrefs,
 } from '../src/layout';
+import { deviceId as deviceA } from './fixtures';
 
 describe('grid prefs', () => {
   beforeEach(() => {
@@ -31,14 +32,14 @@ describe('grid prefs', () => {
 });
 
 describe('card section prefs', () => {
-  const address = 'http://192.168.4.1';
+  const deviceId = deviceA;
 
   beforeEach(() => {
     localStorage.clear();
   });
 
   it('pins basic info for new devices', () => {
-    expect(loadCardSectionPrefs(address)).toEqual({
+    expect(loadCardSectionPrefs(deviceId)).toEqual({
       pinned: ['basic-info'],
       collapsed: [],
       hidden: false,
@@ -46,13 +47,13 @@ describe('card section prefs', () => {
   });
 
   it('keeps an explicit empty pin list', () => {
-    saveCardSectionPrefs(address, { pinned: [], collapsed: [], hidden: false });
-    expect(loadCardSectionPrefs(address)).toEqual({ pinned: [], collapsed: [], hidden: false });
+    saveCardSectionPrefs(deviceId, { pinned: [], collapsed: [], hidden: false });
+    expect(loadCardSectionPrefs(deviceId)).toEqual({ pinned: [], collapsed: [], hidden: false });
   });
 
   it('falls back to the default for corrupt entries', () => {
-    localStorage.setItem('vanling.card-sections', JSON.stringify({ [address]: 'bogus' }));
-    expect(loadCardSectionPrefs(address)).toEqual({
+    localStorage.setItem('vanling.card-sections', JSON.stringify({ [deviceId]: 'bogus' }));
+    expect(loadCardSectionPrefs(deviceId)).toEqual({
       pinned: ['basic-info'],
       collapsed: [],
       hidden: false,
@@ -63,14 +64,14 @@ describe('card section prefs', () => {
     localStorage.setItem(
       'vanling.card-sections',
       JSON.stringify({
-        [address]: {
+        [deviceId]: {
           pinned: ['system-network', 'system-device', 'system', 'system-cert', 'system-api'],
           collapsed: ['system-device', 'system-cert', 'system-api'],
           hidden: false,
         },
       }),
     );
-    expect(loadCardSectionPrefs(address)).toEqual({
+    expect(loadCardSectionPrefs(deviceId)).toEqual({
       pinned: ['system-network', 'system', 'system-api'],
       collapsed: ['system', 'system-api'],
       hidden: false,
@@ -79,50 +80,51 @@ describe('card section prefs', () => {
 });
 
 describe('audio source prefs', () => {
-  const address = 'http://192.168.4.1';
+  const deviceId = deviceA;
+  const otherId = 'a'.repeat(64);
 
   beforeEach(() => {
     localStorage.clear();
   });
 
   it('defaults to the file source and persists per-device source cards', () => {
-    expect(loadAudioSourcePrefs(address)).toEqual(['file']);
-    saveAudioSourcePrefs(address, ['file', 'mic', 'tone']);
-    expect(loadAudioSourcePrefs(address)).toEqual(['file', 'mic', 'tone']);
-    saveAudioSourcePrefs(address, []);
-    expect(loadAudioSourcePrefs(address)).toEqual([]);
-    expect(loadAudioSourcePrefs('http://192.168.4.2')).toEqual(['file']);
+    expect(loadAudioSourcePrefs(deviceId)).toEqual(['file']);
+    saveAudioSourcePrefs(deviceId, ['file', 'mic', 'tone']);
+    expect(loadAudioSourcePrefs(deviceId)).toEqual(['file', 'mic', 'tone']);
+    saveAudioSourcePrefs(deviceId, []);
+    expect(loadAudioSourcePrefs(deviceId)).toEqual([]);
+    expect(loadAudioSourcePrefs(otherId)).toEqual(['file']);
   });
 
   it('persists collapsed source cards independently from source order', () => {
-    expect(loadAudioSourceCollapsed(address)).toEqual([]);
-    saveAudioSourceCollapsed(address, ['file', 'tone']);
-    expect(loadAudioSourceCollapsed(address)).toEqual(['file', 'tone']);
-    expect(loadAudioSourceCollapsed('http://192.168.4.2')).toEqual([]);
-    saveAudioSourceCollapsed(address, ['bogus' as never]);
-    expect(loadAudioSourceCollapsed(address)).toEqual([]);
+    expect(loadAudioSourceCollapsed(deviceId)).toEqual([]);
+    saveAudioSourceCollapsed(deviceId, ['file', 'tone']);
+    expect(loadAudioSourceCollapsed(deviceId)).toEqual(['file', 'tone']);
+    expect(loadAudioSourceCollapsed(otherId)).toEqual([]);
+    saveAudioSourceCollapsed(deviceId, ['bogus' as never]);
+    expect(loadAudioSourceCollapsed(deviceId)).toEqual([]);
   });
 
   it('deduplicates and drops unknown or corrupt source ids', () => {
     localStorage.setItem(
       'vanling.media-sources',
-      JSON.stringify({ [address]: ['mic', 'mic', 'bogus'] }),
+      JSON.stringify({ [deviceId]: ['mic', 'mic', 'bogus'] }),
     );
-    expect(loadAudioSourcePrefs(address)).toEqual(['mic']);
+    expect(loadAudioSourcePrefs(deviceId)).toEqual(['mic']);
 
     localStorage.setItem(
       'vanling.media-sources',
-      JSON.stringify({ [address]: ['bogus'] }),
+      JSON.stringify({ [deviceId]: ['bogus'] }),
     );
-    expect(loadAudioSourcePrefs(address)).toEqual(['file']);
+    expect(loadAudioSourcePrefs(deviceId)).toEqual(['file']);
 
     localStorage.setItem(
       'vanling.media-sources',
-      JSON.stringify({ [address]: 'mic' }),
+      JSON.stringify({ [deviceId]: 'mic' }),
     );
-    expect(loadAudioSourcePrefs(address)).toEqual(['file']);
+    expect(loadAudioSourcePrefs(deviceId)).toEqual(['file']);
 
     localStorage.setItem('vanling.media-sources', '{not-json');
-    expect(loadAudioSourcePrefs(address)).toEqual(['file']);
+    expect(loadAudioSourcePrefs(deviceId)).toEqual(['file']);
   });
 });

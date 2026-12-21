@@ -3,9 +3,10 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import SystemPanel, { SystemSectionContent } from '../src/components/workspace/SystemPanel';
 import type { View } from '../src/manifest';
-import { info, state } from './fixtures';
+import { shortDeviceId } from '../src/identity';
+import { info, makeEntry, state } from './fixtures';
 
-const entry = { address: 'http://192.168.1.20', key: 'ABCD2345', addedAt: 0 };
+const entry = makeEntry({ addresses: ['http://192.168.1.20'], addedAt: 0 });
 
 function renderSystem(views?: readonly View[]) {
   return render(
@@ -62,6 +63,7 @@ describe('system panel', () => {
       ),
     ).toBeNull();
     expect(screen.queryByText('The access point password is on the device panel.')).toBeNull();
+    expect(container.textContent).toContain(shortDeviceId(entry.id));
   });
 
   it('gates network, system and API blocks by available views', () => {

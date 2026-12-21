@@ -1,4 +1,5 @@
 import { wsEndpoint } from './endpoint';
+import { deviceIdFromMac, normalizeMac, verifyDeviceIdentity } from './identity';
 import {
   deviceSchema,
   manifestSchema,
@@ -13,6 +14,7 @@ export type ConnectionStatus = 'connecting' | 'open' | 'lost' | 'refused';
 
 /** Wait for the firmware's reboot grace before the first reconnect attempt. */
 const REBOOT_RECONNECT_MS = 600;
+const PROBE_TIMEOUT_MS = 4_000;
 
 export interface MediaOptions {
   audio?: boolean;
@@ -49,51 +51,109 @@ export interface MediaBus {
   sendMedia(options: MediaOptions): boolean;
 }
 
-/** Checks a key over the control socket in one short handshake; no REST call is involved. */
-export function verifyKey(address: string, key: string): Promise<boolean> {
+export interface DeviceProbe {
+  mac: string;
+  id: string;
+  info: DeviceInfo;
+}
+
+export type ProbeResult =
+  | { ok: true; probe: DeviceProbe }
+  | { ok: false; reason: 'refused' | 'unreachable' | 'identity' };
+
+/** Authenticates and reads the device's canonical MAC over WS `hello` + `describe`. */
+export function probeDevice(
+  address: string,
+  key: string,
+  expectedId?: string,
+): Promise<ProbeResult> {
   return new Promise((resolve) => {
     let settled = false;
-    let socket: WebSocket;
-    const timer = window.setTimeout(() => finish(false), 4_000);
-    const finish = (ok: boolean) => {
+    let socket: WebSocket | null = null;
+    let describeSent = false;
+    const timer = window.setTimeout(
+      () => finish({ ok: false, reason: 'unreachable' }),
+      PROBE_TIMEOUT_MS,
+    );
+    const finish = (result: ProbeResult) => {
       if (settled) {
         return;
       }
       settled = true;
       window.clearTimeout(timer);
-      try {
-        socket?.close();
-      } catch {
-        // already closed
+      const closing = socket;
+      socket = null;
+      if (closing) {
+        closing.onopen = null;
+        closing.onmessage = null;
+        closing.onclose = null;
+        closing.onerror = null;
+        try {
+          closing.close();
+        } catch {
+          // already closed
+        }
       }
-      resolve(ok);
+      resolve(result);
     };
     try {
       socket = new WebSocket(wsEndpoint(address, 'control'));
     } catch {
-      window.clearTimeout(timer);
-      resolve(false);
+      finish({ ok: false, reason: 'unreachable' });
       return;
     }
-    socket.binaryType = 'arraybuffer';
-    socket.onopen = () => socket.send(JSON.stringify({ t: 'hello', key }));
-    socket.onmessage = (event) => {
+    const active = socket;
+    active.binaryType = 'arraybuffer';
+    active.onopen = () => {
+      active.send(JSON.stringify({ t: 'hello', key }));
+    };
+    active.onmessage = (event) => {
       if (typeof event.data !== 'string') {
         return;
       }
+      let message: { t?: string; id?: number; msg?: string; device?: unknown };
       try {
-        const message = JSON.parse(event.data) as { t?: string };
-        if (message.t === 'ready') {
-          finish(true);
-        } else if (message.t === 'err') {
-          finish(false);
-        }
+        message = JSON.parse(event.data) as typeof message;
       } catch {
-        finish(false);
+        finish({ ok: false, reason: 'unreachable' });
+        return;
+      }
+      if (message.t === 'err') {
+        finish({ ok: false, reason: 'refused' });
+        return;
+      }
+      if (message.t === 'ready') {
+        if (!describeSent) {
+          describeSent = true;
+          active.send(JSON.stringify({ t: 'describe', id: 1 }));
+        }
+        return;
+      }
+      if (message.t === 'describe') {
+        try {
+          const parsed = deviceSchema.parse(message.device);
+          const mac = normalizeMac(parsed.mac);
+          const id = deviceIdFromMac(mac);
+          if (expectedId !== undefined && id !== expectedId) {
+            finish({ ok: false, reason: 'identity' });
+            return;
+          }
+          finish({
+            ok: true,
+            probe: { mac, id, info: { ...parsed, mac } },
+          });
+        } catch {
+          finish({ ok: false, reason: 'identity' });
+        }
       }
     };
-    socket.onclose = () => finish(false);
-    socket.onerror = () => finish(false);
+    active.onclose = (event) => {
+      finish({
+        ok: false,
+        reason: event.code === 1008 ? 'refused' : 'unreachable',
+      });
+    };
+    active.onerror = () => finish({ ok: false, reason: 'unreachable' });
   });
 }
 
@@ -101,14 +161,21 @@ export function verifyKey(address: string, key: string): Promise<boolean> {
  * One control socket to a device, wherever the console is hosted. State, diffs, actions,
  * media and the manifest all ride this lane; the camera gets its own socket so a picture
  * never queues in front of a sample. Addresses are always built from the device, not the page.
+ * Every endpoint is checked against the expected MAC-derived id before any state or action
+ * crosses the wire.
  */
 export class DeviceConnection {
+  private readonly addresses: string[];
+  private endpointIndex = 0;
   private socket: WebSocket | null = null;
   private stopped = false;
   private attempt = 0;
   private timer: number | undefined;
   private nextId = 1;
   private latest: DeviceState | null = null;
+  private pendingState: DeviceState | null = null;
+  private verified = false;
+  private ready = false;
   private fields: string[] | null = null;
   private readonly binary = new Set<(payload: ArrayBuffer) => void>();
 
@@ -120,10 +187,13 @@ export class DeviceConnection {
   private readonly videoBinary = new Set<(payload: ArrayBuffer) => void>();
 
   constructor(
-    private readonly address: string,
+    addresses: string | readonly string[],
     private readonly key: string,
+    private readonly expectedId: string,
     private readonly callbacks: ConnectionCallbacks,
-  ) {}
+  ) {
+    this.addresses = typeof addresses === 'string' ? [addresses] : [...addresses];
+  }
 
   connect() {
     this.stopped = false;
@@ -131,6 +201,9 @@ export class DeviceConnection {
   }
 
   sendAction(action: Action): boolean {
+    if (!this.verified) {
+      return false;
+    }
     const sent = this.sendJson({ t: 'op', id: this.nextId++, ...action });
     if (sent && action.op === 'system' && action.action === 'reboot') {
       this.restartAfterReboot();
@@ -139,6 +212,9 @@ export class DeviceConnection {
   }
 
   sendMedia(options: MediaOptions): boolean {
+    if (!this.verified) {
+      return false;
+    }
     return this.sendJson({ t: 'media', id: this.nextId++, ...options });
   }
 
@@ -171,10 +247,16 @@ export class DeviceConnection {
   }
 
   flushSpeaker(): boolean {
+    if (!this.verified) {
+      return false;
+    }
     return this.sendJson({ t: 'speaker', id: this.nextId++ });
   }
 
   sendBinary(frame: Uint8Array): boolean {
+    if (!this.verified) {
+      return false;
+    }
     const socket = this.controlSocket();
     if (!socket) {
       return false;
@@ -191,6 +273,9 @@ export class DeviceConnection {
   openVideo(ask: VideoAsk) {
     this.videoAsk = ask;
     this.videoWanted = true;
+    if (!this.verified) {
+      return;
+    }
     if (this.video === null) {
       this.openVideoSocket();
     } else {
@@ -215,7 +300,7 @@ export class DeviceConnection {
   }
 
   sendVideo(frame: Uint8Array): boolean {
-    if (this.video?.readyState !== WebSocket.OPEN) {
+    if (!this.verified || this.video?.readyState !== WebSocket.OPEN) {
       return false;
     }
     this.video.send(frame.slice());
@@ -241,8 +326,21 @@ export class DeviceConnection {
     return true;
   }
 
+  private advanceEndpoint(): void {
+    if (this.addresses.length > 1) {
+      this.endpointIndex = (this.endpointIndex + 1) % this.addresses.length;
+    }
+  }
+
   private openVideoSocket() {
-    const socket = new WebSocket(wsEndpoint(this.address, 'video'));
+    if (!this.verified) {
+      return;
+    }
+    const address = this.addresses[this.endpointIndex % this.addresses.length];
+    if (!address) {
+      return;
+    }
+    const socket = new WebSocket(wsEndpoint(address, 'video'));
     socket.binaryType = 'arraybuffer';
     this.video = socket;
     socket.onopen = () => {
@@ -271,7 +369,7 @@ export class DeviceConnection {
         this.videoWanted = false;
         return;
       }
-      if (!this.videoWanted || this.stopped) {
+      if (!this.videoWanted || this.stopped || !this.verified) {
         return;
       }
       const wait = Math.min(400 * 2 ** this.videoAttempt++, 4_000);
@@ -286,12 +384,18 @@ export class DeviceConnection {
     this.closeVideo();
     this.socket?.close();
     this.socket = null;
+    this.verified = false;
+    this.ready = false;
+    this.pendingState = null;
   }
 
   /** Marks the device offline at once and redials once its reboot grace has passed. */
   private restartAfterReboot(): void {
     const socket = this.socket;
     this.socket = null;
+    this.verified = false;
+    this.ready = false;
+    this.pendingState = null;
     window.clearTimeout(this.timer);
     this.attempt = 0;
     this.callbacks.onStatus('lost');
@@ -309,9 +413,52 @@ export class DeviceConnection {
     }, REBOOT_RECONNECT_MS);
   }
 
+  private rejectIdentity(): void {
+    const socket = this.socket;
+    if (!socket) {
+      return;
+    }
+    this.socket = null;
+    this.verified = false;
+    this.ready = false;
+    this.pendingState = null;
+    this.latest = null;
+    socket.onopen = null;
+    socket.onmessage = null;
+    socket.onclose = null;
+    socket.onerror = null;
+    socket.close();
+    this.callbacks.onError('the device identity does not match the saved ID');
+    this.callbacks.onStatus('lost');
+    this.advanceEndpoint();
+    if (this.stopped) {
+      return;
+    }
+    const wait = Math.min(400 * 2 ** this.attempt++, 4_000);
+    this.timer = window.setTimeout(() => this.open(), wait);
+  }
+
   private open() {
     this.callbacks.onStatus('connecting');
-    const socket = new WebSocket(wsEndpoint(this.address, 'control'));
+    const address = this.addresses[this.endpointIndex % this.addresses.length];
+    if (!address) {
+      this.callbacks.onStatus('lost');
+      return;
+    }
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(wsEndpoint(address, 'control'));
+    } catch {
+      this.callbacks.onStatus('lost');
+      this.advanceEndpoint();
+      const wait = Math.min(400 * 2 ** this.attempt++, 4_000);
+      this.timer = window.setTimeout(() => {
+        if (!this.stopped) {
+          this.open();
+        }
+      }, wait);
+      return;
+    }
     socket.binaryType = 'arraybuffer';
     this.socket = socket;
     socket.onopen = () => {
@@ -321,6 +468,9 @@ export class DeviceConnection {
       }
       this.attempt = 0;
       this.latest = null;
+      this.pendingState = null;
+      this.verified = false;
+      this.ready = false;
       socket.send(JSON.stringify({ t: 'hello', key: this.key }));
       socket.send(JSON.stringify({ t: 'describe', id: this.nextId++ }));
       if (this.fields !== null) {
@@ -332,8 +482,10 @@ export class DeviceConnection {
         return;
       }
       if (typeof event.data !== 'string') {
-        for (const handler of this.binary) {
-          handler(event.data as ArrayBuffer);
+        if (this.verified) {
+          for (const handler of this.binary) {
+            handler(event.data as ArrayBuffer);
+          }
         }
         return;
       }
@@ -344,6 +496,9 @@ export class DeviceConnection {
         return;
       }
       this.socket = null;
+      this.verified = false;
+      this.ready = false;
+      this.pendingState = null;
       if (event.code === 1008) {
         this.stopped = true;
         this.callbacks.onStatus('refused');
@@ -353,6 +508,7 @@ export class DeviceConnection {
         return;
       }
       this.callbacks.onStatus('lost');
+      this.advanceEndpoint();
       const wait = Math.min(400 * 2 ** this.attempt++, 4_000);
       this.timer = window.setTimeout(() => this.open(), wait);
     };
@@ -375,7 +531,10 @@ export class DeviceConnection {
       return;
     }
     if (message.t === 'ready') {
-      this.callbacks.onStatus('open');
+      this.ready = true;
+      if (this.verified) {
+        this.callbacks.onStatus('open');
+      }
       return;
     }
     if (message.t === 'err') {
@@ -383,29 +542,63 @@ export class DeviceConnection {
       return;
     }
     if (message.t === 'describe' || message.t === 'manifest') {
-      try {
-        if (message.device !== undefined) {
-          this.callbacks.onDevice(deviceSchema.parse(message.device));
+      if (message.device !== undefined) {
+        let device: DeviceInfo;
+        try {
+          const parsed = deviceSchema.parse(message.device);
+          const mac = normalizeMac(parsed.mac);
+          if (!verifyDeviceIdentity(mac, this.expectedId)) {
+            this.rejectIdentity();
+            return;
+          }
+          device = { ...parsed, mac };
+        } catch {
+          this.rejectIdentity();
+          return;
         }
-        if (message.manifest !== undefined) {
+        this.verified = true;
+        this.callbacks.onDevice(device);
+        if (this.pendingState) {
+          const pending = this.pendingState;
+          this.pendingState = null;
+          this.latest = pending;
+          this.callbacks.onState(pending);
+        }
+        if (this.ready) {
+          this.callbacks.onStatus('open');
+        }
+        if (this.videoWanted && this.video === null) {
+          this.openVideoSocket();
+        }
+      }
+      if (message.manifest !== undefined) {
+        try {
           this.callbacks.onManifest(manifestSchema.parse(message.manifest));
+        } catch {
+          this.callbacks.onError('the device sent a manifest this console cannot read');
         }
-      } catch {
-        this.callbacks.onError('the device sent a manifest this console cannot read');
       }
       return;
     }
     if (message.t === 'state') {
+      let state: DeviceState;
       try {
-        const state = stateSchema.parse(message.state);
-        this.latest = state;
-        this.callbacks.onState(state);
+        state = stateSchema.parse(message.state);
       } catch {
-        // A frame this console cannot read is dropped; the device sends a full state later.
+        return;
       }
+      if (!this.verified) {
+        this.pendingState = state;
+        return;
+      }
+      this.latest = state;
+      this.callbacks.onState(state);
       return;
     }
     if (message.t === 'diff' && this.latest !== null) {
+      if (!this.verified) {
+        return;
+      }
       try {
         const state = stateSchema.parse({ ...this.latest, ...message.d });
         this.latest = state;

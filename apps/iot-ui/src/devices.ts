@@ -1,25 +1,43 @@
 import { useSyncExternalStore } from 'react';
 import { normalizeAddress } from './endpoint';
+import { deviceIdFromMac, isDeviceId, normalizeMac, verifyDeviceIdentity } from './identity';
 
-/** One device the browser knows how to reach: all state lives on the device, this is the entry. */
+/** One device identity with the endpoints known to reach it; persisted per browser. */
 export interface DeviceEntry {
-  /** Canonical origin; also the stable list key. */
-  address: string;
+  /** `sha256(canonical MAC)` as 64 lowercase hex characters; the stable list key. */
+  id: string;
+  mac: string;
+  addresses: string[];
   key: string;
   label?: string;
   addedAt: number;
 }
 
 const STORAGE_KEY = 'vanling.devices';
-export const LEGACY_KEY_STORAGE = 'vanling.device-key';
 export const KEY_PATTERN = /^[A-Z2-7]{8}$/;
 
-export function getLegacyKey(): string | null {
-  try {
-    return localStorage.getItem(LEGACY_KEY_STORAGE);
-  } catch {
-    return null;
+export function normalizeKey(input: string): string {
+  return input.trim().toUpperCase();
+}
+
+export function validKey(key: string): boolean {
+  return KEY_PATTERN.test(key);
+}
+
+/** Canonicalizes an endpoint list, dropping invalid or duplicate origins. */
+export function normalizeAddresses(input: readonly string[]): string[] {
+  const result: string[] = [];
+  for (const item of input) {
+    try {
+      const address = normalizeAddress(item);
+      if (!result.includes(address)) {
+        result.push(address);
+      }
+    } catch {
+      // Ignore malformed endpoints; a stored entry needs at least one valid one.
+    }
   }
+  return result;
 }
 
 function parseStored(raw: string | null): DeviceEntry[] {
@@ -42,22 +60,38 @@ function parseStored(raw: string | null): DeviceEntry[] {
       continue;
     }
     const row = item as Record<string, unknown>;
-    if (typeof row.address !== 'string') {
+    if (
+      typeof row.id !== 'string' ||
+      typeof row.mac !== 'string' ||
+      !isDeviceId(row.id)
+    ) {
       continue;
     }
-    let address: string;
+    let mac: string;
     try {
-      address = normalizeAddress(row.address);
+      mac = normalizeMac(row.mac);
     } catch {
       continue;
     }
-    if (seen.has(address)) {
+    if (!verifyDeviceIdentity(mac, row.id) || seen.has(row.id)) {
       continue;
     }
-    seen.add(address);
-    const key = typeof row.key === 'string' ? row.key.trim().toUpperCase() : '';
+    const rawAddresses = Array.isArray(row.addresses)
+      ? row.addresses.filter((address): address is string => typeof address === 'string')
+      : [];
+    const addresses = normalizeAddresses(rawAddresses);
+    if (addresses.length === 0) {
+      continue;
+    }
+    const key = typeof row.key === 'string' ? normalizeKey(row.key) : '';
+    if (!validKey(key)) {
+      continue;
+    }
+    seen.add(row.id);
     const entry: DeviceEntry = {
-      address,
+      id: row.id,
+      mac,
+      addresses,
       key,
       addedAt: typeof row.addedAt === 'number' ? row.addedAt : Date.now(),
     };
@@ -67,14 +101,6 @@ function parseStored(raw: string | null): DeviceEntry[] {
     entries.push(entry);
   }
   return entries;
-}
-
-export function normalizeKey(input: string): string {
-  return input.trim().toUpperCase();
-}
-
-export function validKey(key: string): boolean {
-  return KEY_PATTERN.test(key);
 }
 
 class DeviceStore {
@@ -98,6 +124,21 @@ class DeviceStore {
     }
   }
 
+  private mutate(map: (entry: DeviceEntry) => DeviceEntry): DeviceEntry | undefined {
+    let updated: DeviceEntry | undefined;
+    const next = this.entries.map((entry) => {
+      const candidate = map(entry);
+      if (candidate !== entry) {
+        updated = candidate;
+      }
+      return candidate;
+    });
+    if (updated) {
+      this.commit(next);
+    }
+    return updated;
+  }
+
   subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => {
@@ -110,29 +151,32 @@ class DeviceStore {
     return this.entries;
   };
 
-  get(address: string): DeviceEntry | undefined {
+  get(id: string): DeviceEntry | undefined {
     this.ensure();
-    let normalized: string;
-    try {
-      normalized = normalizeAddress(address);
-    } catch {
-      return undefined;
-    }
-    return this.entries.find((entry) => entry.address === normalized);
+    return this.entries.find((entry) => entry.id === id);
   }
 
-  add(address: string, key: string, label?: string): DeviceEntry {
+  /**
+   * Saves a device whose MAC was verified by a probe. One record per MAC; another
+   * verified endpoint for the same device joins its address list.
+   */
+  add(address: string, key: string, device: { mac: string }, label?: string): DeviceEntry {
     this.ensure();
     const normalized = normalizeAddress(address);
     const upper = normalizeKey(key);
     if (!validKey(upper)) {
       throw new Error('the key is eight characters from A-Z and 2-7');
     }
-    const existing = this.entries.find((entry) => entry.address === normalized);
+    const mac = normalizeMac(device.mac);
+    const id = deviceIdFromMac(mac);
     const cleanLabel = label?.trim() || undefined;
+    const existing = this.entries.find((entry) => entry.id === id);
     if (existing) {
+      const addresses = [normalized, ...existing.addresses.filter((item) => item !== normalized)];
       const updated: DeviceEntry = {
         ...existing,
+        mac,
+        addresses,
         key: upper,
       };
       if (cleanLabel) {
@@ -140,27 +184,43 @@ class DeviceStore {
       } else {
         delete updated.label;
       }
-      this.commit(this.entries.map((entry) => (entry.address === normalized ? updated : entry)));
+      const next = this.entries
+        .map((entry) => {
+          if (entry.id === id) {
+            return updated;
+          }
+          return entry.addresses.includes(normalized)
+            ? {
+                ...entry,
+                addresses: entry.addresses.filter((item) => item !== normalized),
+              }
+            : entry;
+        })
+        .filter((entry) => entry.id === id || entry.addresses.length > 0);
+      this.commit(next);
       return updated;
     }
     const entry: DeviceEntry = {
-      address: normalized,
+      id,
+      mac,
+      addresses: [normalized],
       key: upper,
       addedAt: Date.now(),
       ...(cleanLabel ? { label: cleanLabel } : {}),
     };
-    this.commit([...this.entries, entry]);
+    const next = this.entries
+      .map((other) =>
+        other.addresses.includes(normalized)
+          ? { ...other, addresses: other.addresses.filter((item) => item !== normalized) }
+          : other,
+      )
+      .filter((other) => other.addresses.length > 0);
+    this.commit([...next, entry]);
     return entry;
   }
 
-  update(address: string, patch: { key?: string; label?: string }): void {
+  update(id: string, patch: { key?: string; label?: string }): DeviceEntry | undefined {
     this.ensure();
-    let normalized: string;
-    try {
-      normalized = normalizeAddress(address);
-    } catch {
-      return;
-    }
     let nextKey: string | undefined;
     if (patch.key !== undefined) {
       nextKey = normalizeKey(patch.key);
@@ -168,34 +228,85 @@ class DeviceStore {
         throw new Error('the key is eight characters from A-Z and 2-7');
       }
     }
-    this.commit(
-      this.entries.map((entry) => {
-        if (entry.address !== normalized) {
-          return entry;
-        }
-        const updated: DeviceEntry = {
-          address: entry.address,
-          key: nextKey ?? entry.key,
-          addedAt: entry.addedAt,
-        };
-        const label = patch.label === undefined ? entry.label : patch.label.trim() || undefined;
-        if (label) {
-          updated.label = label;
-        }
-        return updated;
-      }),
-    );
+    if (!this.entries.some((entry) => entry.id === id)) {
+      return undefined;
+    }
+    return this.mutate((entry) => {
+      if (entry.id !== id) {
+        return entry;
+      }
+      const updated: DeviceEntry = {
+        id: entry.id,
+        mac: entry.mac,
+        addresses: [...entry.addresses],
+        key: nextKey ?? entry.key,
+        addedAt: entry.addedAt,
+      };
+      const label = patch.label === undefined ? entry.label : patch.label.trim() || undefined;
+      if (label) {
+        updated.label = label;
+      }
+      return updated;
+    });
   }
 
-  move(address: string, delta: number): void {
+  /** Adds a verified endpoint to an existing device without creating another record. */
+  addAddress(id: string, address: string): DeviceEntry | undefined {
     this.ensure();
     let normalized: string;
     try {
       normalized = normalizeAddress(address);
     } catch {
-      return;
+      return undefined;
     }
-    const index = this.entries.findIndex((entry) => entry.address === normalized);
+    if (!this.entries.some((entry) => entry.id === id)) {
+      return undefined;
+    }
+    const next = this.entries
+      .map((entry) =>
+        entry.id === id
+          ? {
+              ...entry,
+              addresses: entry.addresses.includes(normalized)
+                ? entry.addresses
+                : [normalized, ...entry.addresses],
+            }
+          : { ...entry, addresses: entry.addresses.filter((item) => item !== normalized) },
+      )
+      .filter((entry) => entry.addresses.length > 0);
+    const updated = next.find((entry) => entry.id === id);
+    if (updated) {
+      this.commit(next);
+    }
+    return updated;
+  }
+
+  /** Removes one endpoint; the device record and its playlist stay while another endpoint exists. */
+  removeAddress(id: string, address: string): boolean {
+    this.ensure();
+    let normalized: string;
+    try {
+      normalized = normalizeAddress(address);
+    } catch {
+      return false;
+    }
+    const existing = this.entries.find((entry) => entry.id === id);
+    if (!existing || existing.addresses.length <= 1 || !existing.addresses.includes(normalized)) {
+      return false;
+    }
+    this.commit(
+      this.entries.map((entry) =>
+        entry.id === id
+          ? { ...entry, addresses: entry.addresses.filter((item) => item !== normalized) }
+          : entry,
+      ),
+    );
+    return true;
+  }
+
+  move(id: string, delta: number): void {
+    this.ensure();
+    const index = this.entries.findIndex((entry) => entry.id === id);
     const target = index + Math.trunc(delta);
     if (index < 0 || target < 0 || target >= this.entries.length || target === index) {
       return;
@@ -206,21 +317,13 @@ class DeviceStore {
   }
 
   /** Moves one entry into another's slot and persists the resulting order. */
-  place(address: string, targetAddress: string): void {
+  place(id: string, targetId: string): void {
     this.ensure();
-    let source: string;
-    let target: string;
-    try {
-      source = normalizeAddress(address);
-      target = normalizeAddress(targetAddress);
-    } catch {
+    if (id === targetId) {
       return;
     }
-    if (source === target) {
-      return;
-    }
-    const from = this.entries.findIndex((entry) => entry.address === source);
-    const to = this.entries.findIndex((entry) => entry.address === target);
+    const from = this.entries.findIndex((entry) => entry.id === id);
+    const to = this.entries.findIndex((entry) => entry.id === targetId);
     if (from < 0 || to < 0) {
       return;
     }
@@ -233,15 +336,12 @@ class DeviceStore {
     this.commit(next);
   }
 
-  remove(address: string): void {
+  remove(id: string): void {
     this.ensure();
-    let normalized: string;
-    try {
-      normalized = normalizeAddress(address);
-    } catch {
-      return;
+    const next = this.entries.filter((entry) => entry.id !== id);
+    if (next.length !== this.entries.length) {
+      this.commit(next);
     }
-    this.commit(this.entries.filter((entry) => entry.address !== normalized));
   }
 
   /** Reloads after another tab writes the list; storage events do not fire in the writer tab. */

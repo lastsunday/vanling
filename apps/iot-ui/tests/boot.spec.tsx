@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import {
+  deviceId,
   info as deviceInfo,
+  makeEntry,
   manifest as deviceManifest,
   state as deviceState,
 } from './fixtures';
@@ -11,7 +13,13 @@ const api = vi.hoisted(() => ({
 }));
 
 const connection = vi.hoisted(() => ({
-  instances: [] as Array<{ address: string; key: string; closed: boolean }>,
+  instances: [] as Array<{
+    addresses: string[];
+    key: string;
+    expectedId: string;
+    closed: boolean;
+  }>,
+  probeDevice: vi.fn(),
 }));
 
 vi.mock('../src/api', () => ({
@@ -28,7 +36,7 @@ vi.mock('../src/api', () => ({
 }));
 
 vi.mock('../src/connection', () => ({
-  verifyKey: vi.fn(async () => true),
+  probeDevice: connection.probeDevice,
   DeviceConnection: class DeviceConnection {
     private readonly record: (typeof connection.instances)[number];
     private readonly callbacks: {
@@ -39,9 +47,19 @@ vi.mock('../src/connection', () => ({
       onError: (message: string) => void;
     };
 
-    constructor(address: string, key: string, callbacks: (typeof this.callbacks)) {
+    constructor(
+      addresses: string | readonly string[],
+      key: string,
+      expectedId: string,
+      callbacks: (typeof this.callbacks),
+    ) {
       this.callbacks = callbacks;
-      this.record = { address, key, closed: false };
+      this.record = {
+        addresses: typeof addresses === 'string' ? [addresses] : [...addresses],
+        key,
+        expectedId,
+        closed: false,
+      };
       connection.instances.push(this.record);
     }
 
@@ -99,15 +117,21 @@ beforeEach(() => {
   vi.resetModules();
   vi.stubGlobal('BroadcastChannel', undefined);
   localStorage.clear();
+  localStorage.setItem('vanling.storage-version', '2');
   localStorage.setItem('vanling.lang', 'en');
-  localStorage.setItem('vanling.device-key', 'ABCD2345');
   vi.stubEnv('VITE_WEB_SIM', '1');
   document.body.innerHTML = '<div id="root"></div>';
   window.history.replaceState(null, '', '/');
   api.hello.mockReset();
   api.hello.mockResolvedValue(deviceInfo);
   connection.instances = [];
+  connection.probeDevice.mockReset();
+  connection.probeDevice.mockResolvedValue({
+    ok: true,
+    probe: { mac: deviceInfo.mac, id: deviceId, info: deviceInfo },
+  });
   mounted = false;
+  localStorage.setItem('vanling.devices', JSON.stringify([makeEntry()]));
 });
 
 afterEach(async () => {
@@ -124,7 +148,7 @@ afterEach(async () => {
 });
 
 describe('console entry', () => {
-  it('boots and renders the device list without console errors', async () => {
+  it('adds devices from storage with the verified id and connects them', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     await act(async () => {
       await import('../src/main');
@@ -183,18 +207,14 @@ describe('console entry', () => {
     );
   });
 
-  it('shows a focused device header without duplicated hardware facts', async () => {
+  it('shows a focused device header with id, MAC and endpoints but no duplicated hardware facts', async () => {
     vi.stubEnv('VITE_WEB_SIM', '');
-    localStorage.removeItem('vanling.device-key');
-    const address = 'http://192.168.1.20';
-    localStorage.setItem(
-      'vanling.devices',
-      JSON.stringify([{ address, key: 'ABCD2345', addedAt: 1 }]),
-    );
+    const entry = makeEntry({ addresses: ['http://192.168.1.20', 'http://vanling.local'] });
+    localStorage.setItem('vanling.devices', JSON.stringify([entry]));
     window.history.replaceState(
       null,
       '',
-      `/#/device/${encodeURIComponent(address)}/overview`,
+      `/#/device/${encodeURIComponent(entry.id)}/overview`,
     );
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     await act(async () => {
@@ -205,20 +225,50 @@ describe('console entry', () => {
     await waitFor(() => expect(document.querySelector('.device-header')).toBeTruthy());
     const header = document.querySelector('.device-header')!;
     expect(header.querySelector('h1')?.textContent).toBe('vanling');
-    expect(header.textContent).toContain(address);
+    expect(header.querySelector('.device-header-id')?.getAttribute('title')).toBe(entry.id);
+    expect(
+      header.querySelector('.device-header-fact .copy-value-button')?.getAttribute('aria-label'),
+    ).toBe('Copy full device ID');
+    expect(header.textContent).toContain(entry.addresses.join(' · '));
+    expect(header.querySelector('.device-header-mac')?.getAttribute('title')).toBe(entry.mac);
+    expect(header.textContent).toContain(entry.mac);
     expect(header.textContent).toContain('online');
     expect(header.textContent).not.toContain('esp32c6');
-    expect(header.textContent).not.toContain('AA:BB:CC:DD:EE:FF');
+    expect(connection.instances[0]?.expectedId).toBe(entry.id);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('discards an old address-only route and renders the device list', async () => {
+    vi.stubEnv('VITE_WEB_SIM', '');
+    window.history.replaceState(null, '', `/#/device/${encodeURIComponent('http://192.168.1.20')}/overview`);
+    await act(async () => {
+      await import('../src/main');
+    });
+    mounted = true;
+
+    await waitFor(() => expect(document.querySelector('.device-card-main')).toBeTruthy());
+    expect(document.querySelector('.device-header')).toBeNull();
+  });
+
+  it('ignores a legacy device key instead of silently adding a device', async () => {
+    vi.stubEnv('VITE_WEB_SIM', '');
+    localStorage.removeItem('vanling.devices');
+    localStorage.setItem('vanling.device-key', 'ABCD2345');
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await act(async () => {
+      await import('../src/main');
+    });
+    mounted = true;
+
+    await waitFor(() => expect(document.querySelector('.topbar')).toBeTruthy());
+    expect(document.querySelector('.device-card-main')).toBeNull();
+    expect(JSON.parse(localStorage.getItem('vanling.devices') ?? '[]')).toHaveLength(0);
+    expect(connection.instances).toHaveLength(0);
     expect(errors).not.toHaveBeenCalled();
   });
 
   it('skips the same-origin hello probe for real-device debugging in dev', async () => {
     vi.stubEnv('VITE_WEB_SIM', '');
-    localStorage.removeItem('vanling.device-key');
-    localStorage.setItem(
-      'vanling.devices',
-      JSON.stringify([{ address: 'http://192.168.1.20', key: 'ABCD2345', addedAt: 1 }]),
-    );
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     await act(async () => {
       await import('../src/main');
@@ -228,6 +278,32 @@ describe('console entry', () => {
     await waitFor(() => expect(document.querySelector('.device-card-main')).toBeTruthy());
     expect(api.hello).not.toHaveBeenCalled();
     expect(connection.instances).toHaveLength(1);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('adds the same-origin device only after the key gate probes its MAC', async () => {
+    localStorage.removeItem('vanling.devices');
+    window.history.replaceState(null, '', '/');
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    connection.probeDevice.mockResolvedValueOnce({
+      ok: true,
+      probe: { mac: deviceInfo.mac, id: deviceId, info: deviceInfo },
+    });
+    await act(async () => {
+      await import('../src/main');
+    });
+    mounted = true;
+
+    await waitFor(() => expect(document.querySelector('.landing-card')).toBeTruthy());
+    const input = document.querySelector('.landing-card input[placeholder]') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: 'ABCD2345' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    await waitFor(() => expect(document.querySelector('.device-header')).toBeTruthy());
+    expect(connection.probeDevice).toHaveBeenCalledWith('http://localhost:3000', 'ABCD2345');
+    expect(JSON.parse(localStorage.getItem('vanling.devices') ?? '[]')[0]).toMatchObject({
+      id: deviceId,
+      mac: deviceInfo.mac,
+    });
     expect(errors).not.toHaveBeenCalled();
   });
 });

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, TextInput, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import type { DeviceEntry } from '../devices';
+import { displayDeviceTitle, shortDeviceId } from '../identity';
 import { sessionFor } from '../hub';
 import { VIEW_LABEL, consoleViews, resolveManifest, type View } from '../manifest';
 
@@ -13,18 +14,10 @@ interface Command {
   run: () => void;
 }
 
-function hostOf(address: string): string {
-  try {
-    return new URL(address).host;
-  } catch {
-    return address;
-  }
-}
-
 /** Keyboard-first switch between devices, views and console actions. */
 export function CommandPalette({
   entries,
-  selectedAddress,
+  selectedId,
   onNavigate,
   onOpenMatrix,
   onToggleTheme,
@@ -32,8 +25,8 @@ export function CommandPalette({
   onClose,
 }: {
   entries: readonly DeviceEntry[];
-  selectedAddress: string | null;
-  onNavigate: (address: string, selection: string) => void;
+  selectedId: string | null;
+  onNavigate: (id: string, selection: string) => void;
   onOpenMatrix: () => void;
   onToggleTheme: () => void;
   onAddDevice: () => void;
@@ -52,29 +45,29 @@ export function CommandPalette({
     const list: Command[] = [];
     for (const entry of entries) {
       const snapshot = sessionFor(entry).getSnapshot();
-      const title = entry.label || snapshot.device?.name || hostOf(entry.address);
+      const title = displayDeviceTitle(entry.id, entry.label, snapshot.device?.name);
       list.push({
-        id: `device:${entry.address}`,
+        id: `device:${entry.id}`,
         group: t('palette.device'),
         label: title,
-        hint: entry.address,
-        run: () => onNavigate(entry.address, 'overview'),
+        hint: shortDeviceId(entry.id),
+        run: () => onNavigate(entry.id, 'overview'),
       });
     }
-    const selected = entries.find((entry) => entry.address === selectedAddress);
+    const selected = entries.find((entry) => entry.id === selectedId);
     if (selected) {
       const session = sessionFor(selected);
       const snapshot = session.getSnapshot();
       const resolved = resolveManifest(snapshot.manifest, snapshot.state);
       const views: View[] = resolved.supported ? consoleViews(resolved.views) : [];
-      const title = selected.label || snapshot.device?.name || hostOf(selected.address);
+      const title = displayDeviceTitle(selected.id, selected.label, snapshot.device?.name);
       for (const view of views) {
         list.push({
-          id: `view:${selected.address}:${view}`,
+          id: `view:${selected.id}:${view}`,
           group: t('palette.view'),
           label: t(VIEW_LABEL[view]),
           hint: title,
-          run: () => onNavigate(selected.address, view),
+          run: () => onNavigate(selected.id, view),
         });
       }
     }
@@ -102,7 +95,7 @@ export function CommandPalette({
       },
     );
     return list;
-  }, [entries, selectedAddress, t, onNavigate, onOpenMatrix, onToggleTheme, onAddDevice]);
+  }, [entries, selectedId, t, onNavigate, onOpenMatrix, onToggleTheme, onAddDevice]);
 
   const needle = query.trim().toLowerCase();
   const filtered = useMemo(

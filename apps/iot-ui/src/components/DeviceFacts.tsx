@@ -4,6 +4,7 @@ import type { DeviceEntry } from '../devices';
 import { formatMessageCount, formatTraffic, heapBytes, heapPair } from '../ring';
 import { PHASES, type DeviceInfo, type DeviceState } from '../schemas';
 import { DeviceCapabilities } from './DeviceCapabilities';
+import { CopyValueButton } from './CopyValueButton';
 
 function duration(seconds: number): string {
   const hours = Math.floor(seconds / 3600);
@@ -12,11 +13,28 @@ function duration(seconds: number): string {
   return hours > 0 ? `${hours}h ${minutes}m` : minutes > 0 ? `${minutes}m ${rest}s` : `${rest}s`;
 }
 
-function Fact({ label, value }: { label: string; value: string }) {
+function Fact({
+  label,
+  value,
+  copyValue,
+}: {
+  label: string;
+  value: string;
+  copyValue?: string;
+}) {
   return (
     <div className="fact">
       <dt>{label}</dt>
-      <dd className="mono">{value}</dd>
+      <dd className="mono">
+        {copyValue ? (
+          <span className="fact-value-copy">
+            <span>{value}</span>
+            <CopyValueButton value={copyValue} />
+          </span>
+        ) : (
+          value
+        )}
+      </dd>
     </div>
   );
 }
@@ -47,8 +65,9 @@ export function DeviceFacts({
         <Text className="summary-title">{t('device.identity')}</Text>
         <dl className="fact-grid">
           <Fact label={t('system.device')} value={info.name} />
-          <Fact label={t('link.mac')} value={info.mac} />
-          <Fact label={t('device.address')} value={entry.address} />
+          <Fact label={t('device.deviceId')} value={entry.id} copyValue={entry.id} />
+          <Fact label={t('link.mac')} value={entry.mac} />
+          <Fact label={t('device.addresses')} value={entry.addresses.join(' · ')} />
           <Fact label={t('system.chip')} value={info.chip} />
           <Fact label={t('system.firmware')} value={info.fw} />
           {manifestVersion !== undefined ? (

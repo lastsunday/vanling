@@ -3,6 +3,7 @@ import { Alert, Button, Center, Group, Loader, Stack, Text } from '@mantine/core
 import { useTranslation } from 'react-i18next';
 import type { ActionSender } from '../action';
 import type { DeviceEntry } from '../devices';
+import { displayDeviceTitle } from '../identity';
 import { isSameOrigin } from '../endpoint';
 import { useSessionFields } from '../hooks';
 import { sessionFor } from '../hub';
@@ -49,17 +50,9 @@ function tabIdForSelection(selection: string): WorkspaceTabId | null {
   return SELECTION_TAB[selection] ?? null;
 }
 
-function hostOf(address: string): string {
-  try {
-    return new URL(address).host;
-  } catch {
-    return address;
-  }
-}
-
 function fallbackInfo(entry: DeviceEntry): DeviceInfo {
   return {
-    name: entry.label || hostOf(entry.address),
+    name: displayDeviceTitle(entry.id, entry.label),
     mac: '—',
     setup: false,
     fw: '—',
@@ -245,11 +238,11 @@ export function DeviceWorkspace({
   const online = snapshot.status === 'open';
   const send: ActionSender = (action) => {
     if (!online) {
-      reportFeedback('offline', entry.address);
+      reportFeedback('offline', entry.id);
       return false;
     }
     const ok = session.sendAction(action);
-    reportFeedback(ok ? 'sent' : 'failed', entry.address);
+    reportFeedback(ok ? 'sent' : 'failed', entry.id);
     return ok;
   };
   const info = snapshot.device ?? fallbackInfo(entry);
@@ -273,7 +266,7 @@ export function DeviceWorkspace({
           ))}
         </div>
         <Group gap={6} wrap="nowrap" className="workspace-actions">
-          <CommandFeedback scope={entry.address} />
+          <CommandFeedback scope={entry.id} />
           {onExpand ? (
             <Button size="compact-xs" variant="light" onClick={onExpand}>
               {t('device.expandDialog')}
@@ -365,7 +358,7 @@ export function DeviceWorkspace({
               info={info}
               state={state}
               send={send}
-              sameOrigin={isSameOrigin(entry.address)}
+              sameOrigin={entry.addresses.some((address) => isSameOrigin(address))}
               onEdit={onEdit}
               onRemove={onRemove}
               views={resolved.views}

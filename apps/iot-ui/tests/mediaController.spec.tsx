@@ -13,13 +13,9 @@ import {
 import type { DeviceEntry } from '../src/devices';
 import { clearFeedback, getFeedback } from '../src/feedback';
 import type { DeviceSession, DeviceSnapshot } from '../src/session';
-import { state } from './fixtures';
+import { makeEntry, state } from './fixtures';
 
-const entry: DeviceEntry = {
-  address: 'http://192.168.1.20',
-  key: 'ABCD2345',
-  addedAt: 1,
-};
+const entry: DeviceEntry = makeEntry({ addresses: ['http://192.168.1.20'], addedAt: 1 });
 
 function stubUrlObject() {
   const create = vi.fn((blob: Blob) => `blob:clip-${blob.size}`);
@@ -205,7 +201,7 @@ describe('the resident media controller', () => {
     expect(MEDIA_FIELDS).toContain('page');
     expect(controller.getSnapshot().connected).toBe(true);
 
-    disposeMediaController(entry.address);
+    disposeMediaController(entry.id);
     expect(fake.cleared).toEqual(['media']);
     expect(fake.media).toEqual([]);
     expect(fake.closes).toBe(0);
@@ -406,7 +402,7 @@ describe('the resident media controller', () => {
       [new Uint8Array([0x13, 0x01, 0x40, 0x00, 0xf0, 1, 2])],
     ]);
 
-    disposeMediaController(entry.address);
+    disposeMediaController(entry.id);
     fake.emitBinary(voice);
     fake.emitVideoBinary(jpeg);
     expect(handle).toHaveBeenCalledTimes(2);
@@ -517,7 +513,7 @@ describe('the resident media controller', () => {
     const urls = stubUrlObject();
     const { fake, device } = session();
     const controller = mediaControllerFor(device);
-    const scope = controller.address;
+    const scope = controller.deviceId;
     type DecoderOutput = (data: {
       numberOfFrames: number;
       copyTo: (samples: Float32Array, options?: unknown) => void;
@@ -615,7 +611,7 @@ describe('the resident media controller', () => {
 
     controller.playRecording(5);
     expect(controller.startRecording()).toBe(true);
-    disposeMediaController(entry.address);
+    disposeMediaController(entry.id);
     expect(fake.actions).toEqual([
       { op: 'recording', action: 'play', id: 4 },
       { op: 'recording', action: 'delete', id: 1 },
@@ -784,7 +780,7 @@ describe('the resident media controller', () => {
     expect(controller.getSnapshot().playlist.map((track) => track.name)).toEqual(
       ['one.wav', 'two.wav'],
     );
-    expect(getFeedback(controller.address)).toMatchObject({
+    expect(getFeedback(controller.deviceId)).toMatchObject({
       message: 'media.addedTracks',
       params: { added: 1, ignored: 0 },
     });
@@ -844,7 +840,7 @@ describe('the resident media controller', () => {
     expect(snapshot.currentTrackId).toBe(snapshot.playlist[0]?.id);
     expect(snapshot.selectedTrackId).toBe(snapshot.playlist[0]?.id);
     expect(waveform).toHaveBeenCalledWith(two);
-    expect(getFeedback(controller.address)).toMatchObject({
+    expect(getFeedback(controller.deviceId)).toMatchObject({
       message: 'media.addedTracks',
       params: { added: 2, ignored: 1 },
     });
@@ -874,7 +870,7 @@ describe('the resident media controller', () => {
     expect(new Set(snapshot.playlist.map((track) => track.id)).size).toBe(3);
     expect(snapshot.currentTrackId).toBe(firstId);
     expect(snapshot.selectedTrackId).toBe(firstId);
-    expect(getFeedback(controller.address)).toMatchObject({
+    expect(getFeedback(controller.deviceId)).toMatchObject({
       message: 'media.addedTracks',
       params: { added: 2, ignored: 1 },
     });
@@ -883,14 +879,14 @@ describe('the resident media controller', () => {
       controller.addFiles([new File(['z'], 'notes.txt', { type: 'text/plain' })]),
     ).toEqual({ added: 0, ignored: 1 });
     expect(controller.getSnapshot().playlist).toEqual(snapshot.playlist);
-    expect(getFeedback(controller.address)).toMatchObject({
+    expect(getFeedback(controller.deviceId)).toMatchObject({
       message: 'media.noAudioFiles',
       params: { ignored: 1 },
     });
 
     expect(controller.addFiles([])).toEqual({ added: 0, ignored: 0 });
     expect(controller.getSnapshot().playlist).toEqual(snapshot.playlist);
-    expect(getFeedback(controller.address)?.message).toBe('media.emptyFolder');
+    expect(getFeedback(controller.deviceId)?.message).toBe('media.emptyFolder');
   });
 
   it('appends while a track is preparing without invalidating it', async () => {
@@ -1346,6 +1342,9 @@ describe('the media snapshot helpers', () => {
       fileLevel: 0,
       fileEnvelope: [],
       playlist: [],
+      playlistReady: true,
+      playlistAvailability: {},
+      playlistError: null,
       currentTrackId: null,
       selectedTrackId: null,
       playMode: 'order',

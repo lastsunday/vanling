@@ -16,6 +16,7 @@ import type { DeviceEntry } from '../devices';
 import { deviceStore } from '../devices';
 import { useSessionFields } from '../hooks';
 import { sessionFor } from '../hub';
+import { displayDeviceTitle, shortDeviceId } from '../identity';
 import { resolveManifest, supportsAction, SUMMARY_FIELDS } from '../manifest';
 import {
   useMediaController,
@@ -27,24 +28,17 @@ import { availableSections, selectionForSection, type SectionId } from '../secti
 import { useDeviceSnapshot } from '../session';
 import { useCardSectionPrefs, useGridPrefs } from '../layout';
 import { CommandFeedback } from './CommandFeedback';
+import { CopyValueButton } from './CopyValueButton';
 import { DeviceCardSections } from './DeviceCardSections';
 import { LocalAccessNotice } from './LocalAccessNotice';
 import { DeviceTaskIndicator } from './DeviceTaskIndicator';
 import { reportFeedback } from './DeviceControls';
 import { DragIcon, MoreIcon, PlusIcon } from './Icons';
 
-function shortHost(address: string): string {
-  try {
-    return new URL(address).host;
-  } catch {
-    return address;
-  }
-}
-
 function fallbackInfo(entry: DeviceEntry): DeviceInfo {
   return {
-    name: entry.label || shortHost(entry.address),
-    mac: '—',
+    name: displayDeviceTitle(entry.id, entry.label),
+    mac: entry.mac,
     setup: false,
     fw: '—',
     chip: '—',
@@ -85,7 +79,7 @@ export function DeviceCard({
   const { t } = useTranslation();
   const session = sessionFor(entry);
   const snapshot = useDeviceSnapshot(session);
-  useSessionFields(session, [...SUMMARY_FIELDS], `summary:${entry.address}`);
+  useSessionFields(session, [...SUMMARY_FIELDS], `summary:${entry.id}`);
   const controller = useMediaController(session);
   const media = useMediaSnapshot(controller);
   const resolved = useMemo(
@@ -94,37 +88,36 @@ export function DeviceCard({
   );
   const state = snapshot.state;
   const available = useMemo(() => availableSections(resolved, state), [resolved, state]);
-  const { prefs, update } = useCardSectionPrefs(entry.address);
+  const { prefs, update } = useCardSectionPrefs(entry.id);
   const [activeId, setActiveId] = useState<SectionId | null>(null);
   const [rebootOpen, setRebootOpen] = useState(false);
-  const title = entry.label || snapshot.device?.name || shortHost(entry.address);
+  const title = displayDeviceTitle(entry.id, entry.label, snapshot.device?.name);
   const status = snapshot.status;
   const info = snapshot.device ?? fallbackInfo(entry);
   const online = status === 'open';
   const disconnected = status === 'disconnected';
   const canReboot = supportsAction(resolved, 'system', 'reboot');
   const views = resolved.supported ? resolved.views : [];
-  const address = entry.address;
   const sendAction: ActionSender = (action) => {
     if (!online) {
-      reportFeedback('offline', address);
+      reportFeedback('offline', entry.id);
       return false;
     }
     const ok = session.sendAction(action);
-    reportFeedback(ok ? 'sent' : 'failed', address);
+    reportFeedback(ok ? 'sent' : 'failed', entry.id);
     return ok;
   };
   const stopTask = (task: MediaTask) => {
     controller.stopTask(task);
-    reportFeedback('stopped', address);
+    reportFeedback('stopped', entry.id);
   };
   const stopFile = () => {
     controller.stopFile();
-    reportFeedback('stopped', address);
+    reportFeedback('stopped', entry.id);
   };
   const stopAllTasks = () => {
     controller.stopAllTasks();
-    reportFeedback('stopped', address);
+    reportFeedback('stopped', entry.id);
   };
   const setHidden = (hidden: boolean) => {
     update((current) => ({ ...current, hidden }));
@@ -225,7 +218,7 @@ export function DeviceCard({
   return (
     <article
       className={classes}
-      data-address={entry.address}
+      data-id={entry.id}
       onDragOver={onDragOver}
       onDrop={onDrop}
     >
@@ -250,7 +243,16 @@ export function DeviceCard({
             </span>
             <span className="device-card-title">
               <span className="device-card-name">{title}</span>
-              <span className="device-card-address mono">{entry.address}</span>
+              <span className="device-card-id-row">
+                <span
+                  className="device-card-id mono"
+                  title={entry.id}
+                  aria-label={`${t('device.deviceId')} ${entry.id}`}
+                >
+                  {shortDeviceId(entry.id)}
+                </span>
+                <CopyValueButton value={entry.id} />
+              </span>
             </span>
             <span className="device-card-meta mono">
               {snapshot.device?.chip ?? '—'} · {snapshot.device?.fw ?? '—'}
@@ -260,7 +262,7 @@ export function DeviceCard({
 
         {state ? (
           <div className="device-card-actions">
-            <CommandFeedback scope={entry.address} />
+            <CommandFeedback scope={entry.id} />
             <DeviceTaskIndicator
               media={media}
               state={state}
@@ -334,6 +336,8 @@ export function DeviceCard({
           views={views}
           available={available}
           activeId={activeId}
+          status={status}
+          provisional={snapshot.device === null}
           prefs={prefs}
           onActivate={activateSection}
           onTogglePin={togglePin}
@@ -422,29 +426,29 @@ export function DevicesView({
   const startDrag = (event: DragEvent<HTMLButtonElement>, entry: DeviceEntry) => {
     if (event.dataTransfer) {
       event.dataTransfer.effectAllowed = 'move';
-      event.dataTransfer.setData('text/plain', entry.address);
+      event.dataTransfer.setData('text/plain', entry.id);
     }
-    setDrag(entry.address);
+    setDrag(entry.id);
   };
 
   const dragOver = (event: DragEvent<HTMLElement>, entry: DeviceEntry) => {
-    if (!drag || drag === entry.address) {
+    if (!drag || drag === entry.id) {
       return;
     }
     event.preventDefault();
     if (event.dataTransfer) {
       event.dataTransfer.dropEffect = 'move';
     }
-    if (over !== entry.address) {
-      setOver(entry.address);
+    if (over !== entry.id) {
+      setOver(entry.id);
     }
   };
 
   const drop = (event: DragEvent<HTMLElement>, entry: DeviceEntry) => {
     event.preventDefault();
     const source = drag ?? event.dataTransfer?.getData('text/plain') ?? '';
-    if (source && source !== entry.address) {
-      deviceStore.place(source, entry.address);
+    if (source && source !== entry.id) {
+      deviceStore.place(source, entry.id);
     }
     clearDrag();
   };
@@ -484,16 +488,16 @@ export function DevicesView({
         <div className="device-grid" data-columns={prefs.columns}>
           {entries.map((entry, index) => (
             <DeviceCard
-              key={entry.address}
+              key={entry.id}
               entry={entry}
               index={index}
               total={entries.length}
-              dragging={drag === entry.address}
-              dropTarget={over === entry.address && drag !== entry.address}
+              dragging={drag === entry.id}
+              dropTarget={over === entry.id && drag !== entry.id}
               onOpen={(selection) => onOpen(entry, selection)}
               onEdit={() => onEdit(entry)}
               onRemove={() => onRemove(entry)}
-              onMove={(delta) => deviceStore.move(entry.address, delta)}
+              onMove={(delta) => deviceStore.move(entry.id, delta)}
               onDragStart={(event) => startDrag(event, entry)}
               onDragEnd={clearDrag}
               onDragOver={(event) => dragOver(event, entry)}

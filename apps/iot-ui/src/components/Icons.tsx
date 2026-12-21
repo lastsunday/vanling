@@ -385,6 +385,15 @@ export function DownloadIcon(props: IconProps) {
   );
 }
 
+export function CopyIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <rect x="9" y="9" width="10" height="11" rx="2" />
+      <path d="M5 15V6a2 2 0 0 1 2-2h7" />
+    </svg>
+  );
+}
+
 export function CheckIcon(props: IconProps) {
   return (
     <svg {...base(props)}>

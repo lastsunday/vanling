@@ -12,11 +12,13 @@ import { ActionIcon, Loader, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import type { ActionSender } from '../action';
 import type { DeviceEntry } from '../devices';
+import { shortDeviceId } from '../identity';
 import { isSameOrigin } from '../endpoint';
 import { useNow } from '../hooks';
 import type { CardSectionPrefs } from '../layout';
 import { anyLampActive, screenLit } from '../deviceActions';
 import type { MediaSnapshot } from '../mediaController';
+import type { SessionStatus } from '../session';
 import {
   formatMessageCount,
   formatMessageRate,
@@ -57,6 +59,7 @@ import {
 } from './Icons';
 import { DeviceCapabilities } from './DeviceCapabilities';
 import { DeviceMotionSummary } from './DeviceMotionSummary';
+import { CopyValueButton } from './CopyValueButton';
 import { MiniBars, SegmentMeter, type MeterTone } from './MetricCharts';
 
 const DisplaySectionContent = lazy(() =>
@@ -382,22 +385,33 @@ function NetworkRow({ state, history }: { state: DeviceState; history?: DeviceHi
 
   return (
     <div className="card-network">
-      <span className="card-network-label">{t('device.networkInfo')}</span>
-      <span className="card-network-value mono">{link.ssid || t('common.none')}</span>
-      <span className={`card-phase phase-${phase}`}>{t(`link.phases.${phase}`)}</span>
-      <span className="card-network-rssi mono">
-        {rssi === null ? '—' : `${rssi} dBm`}
-        {tier === 'unknown' ? null : (
-          <span className={`card-network-tier tier-${tier}`}> {t(`device.signalTiers.${tier}`)}</span>
-        )}
-      </span>
-      <SegmentMeter
-        segments={5}
-        filled={signalBars(rssi)}
-        tone={signalTone(tier)}
-        label={t('link.signal')}
-        className="card-signal-meter"
-      />
+      <div className="card-network-primary">
+        <span className="card-network-label">{t('device.networkInfo')}</span>
+        <span className="card-network-value mono">{link.ssid || t('common.none')}</span>
+        <span className={`card-phase phase-${phase}`}>{t(`link.phases.${phase}`)}</span>
+        <span className="card-network-ip">
+          <span className="card-network-label">{t('device.currentIp')}</span>
+          <span className="card-network-value mono" title={link.address ?? undefined}>
+            {link.address ?? '—'}
+          </span>
+        </span>
+        <span className="card-network-rssi mono">
+          {rssi === null ? '—' : `${rssi} dBm`}
+          {tier === 'unknown' ? null : (
+            <span className={`card-network-tier tier-${tier}`}>
+              {' '}
+              {t(`device.signalTiers.${tier}`)}
+            </span>
+          )}
+        </span>
+        <SegmentMeter
+          segments={5}
+          filled={signalBars(rssi)}
+          tone={signalTone(tier)}
+          label={t('link.signal')}
+          className="card-signal-meter"
+        />
+      </div>
       <div className="card-traffic" role="group" aria-label={t('device.traffic')}>
         <span className="card-traffic-group is-live">
           <span className="card-traffic-label">{t('device.trafficLive')}</span>
@@ -532,18 +546,24 @@ function WebSocketTile({ state, history }: { state: DeviceState; history?: Devic
 }
 
 export function BasicInfo({
+  entry,
   info,
   state,
   history,
   updatedAt,
   audioActive,
+  status,
+  provisional,
   onOpenAttitude,
 }: {
+  entry: DeviceEntry;
   info: DeviceInfo;
   state: DeviceState;
   history?: DeviceHistory;
   updatedAt: number;
   audioActive: boolean;
+  status?: SessionStatus;
+  provisional?: boolean;
   onOpenAttitude?: () => void;
 }) {
   const { t } = useTranslation();
@@ -562,6 +582,35 @@ export function BasicInfo({
 
   return (
     <section className="card-basic-info" aria-label={t('device.telemetry')}>
+      <div className="card-identity">
+        <span
+          className="card-identity-id"
+          title={entry.id}
+          aria-label={`${t('device.deviceId')} ${entry.id}`}
+        >
+          <span className="card-identity-id-text mono">
+            <span className="card-identity-label">{t('device.deviceId')}</span>{' '}
+            {shortDeviceId(entry.id)}
+          </span>
+          <CopyValueButton value={entry.id} />
+        </span>
+        <span className="card-identity-mac mono" title={entry.mac}>
+          <span className="card-identity-label">{t('link.mac')}</span> {entry.mac}
+        </span>
+        {status || provisional ? (
+          <span className="card-identity-status">
+            {status ? (
+              <span className={`status-pill status-${status}`}>
+                <span className="status-dot" />
+                {t(`connection.${status}`)}
+              </span>
+            ) : null}
+            {provisional ? (
+              <span className="status-pill status-connecting">{t('device.provisional')}</span>
+            ) : null}
+          </span>
+        ) : null}
+      </div>
       <NowRow state={state} updatedAt={updatedAt} />
       <NetworkRow state={state} history={history} />
       <div className="card-metrics">
@@ -629,6 +678,8 @@ function SectionBody({
   media,
   updatedAt,
   online,
+  status,
+  provisional,
   views,
   send,
   sameOrigin,
@@ -646,6 +697,8 @@ function SectionBody({
   updatedAt: number;
   online: boolean;
   views?: readonly View[];
+  status?: SessionStatus;
+  provisional?: boolean;
   send: ActionSender;
   sameOrigin: boolean;
   onEdit: () => void;
@@ -658,11 +711,14 @@ function SectionBody({
   if (section === 'basic-info') {
     return (
       <BasicInfo
+        entry={entry}
         info={info}
         state={state}
         history={history}
         updatedAt={updatedAt}
         audioActive={audioLevelActive(state, media)}
+        status={status}
+        provisional={provisional}
         onOpenAttitude={onOpenAttitude}
       />
     );
@@ -760,6 +816,8 @@ export function DeviceCardSections({
   views,
   available,
   activeId,
+  status,
+  provisional,
   prefs,
   onActivate,
   onTogglePin,
@@ -783,6 +841,8 @@ export function DeviceCardSections({
   views?: readonly View[];
   available: readonly SectionId[];
   activeId: SectionId | null;
+  status?: SessionStatus;
+  provisional?: boolean;
   prefs: CardSectionPrefs;
   onActivate: (id: SectionId) => void;
   onTogglePin: (id: SectionId) => void;
@@ -802,7 +862,7 @@ export function DeviceCardSections({
   const pinned = prefs.pinned.filter((id): id is SectionId => availableSet.has(id as SectionId));
   const current = activeId;
   const temporary = !prefs.hidden && current && !pinned.includes(current) ? current : null;
-  const sameOrigin = isSameOrigin(entry.address);
+  const sameOrigin = entry.addresses.some((address) => isSameOrigin(address));
 
   const reveal = () => {
     if (prefs.hidden) {
@@ -870,6 +930,8 @@ export function DeviceCardSections({
         media={media}
         updatedAt={updatedAt}
         online={online}
+        status={status}
+        provisional={provisional}
         views={views}
         send={send}
         sameOrigin={sameOrigin}
