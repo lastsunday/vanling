@@ -305,12 +305,15 @@ fn an_action_body_becomes_the_device_verb_it_names() {
 }
 
 #[test]
-fn a_system_reboot_maps_to_the_control_command_and_bad_actions_are_refused() {
+fn a_system_reboot_maps_to_the_system_intent_and_bad_actions_are_refused() {
     let ctx = context(false, None);
     let object = Object::parse(br#"{"op":"system","action":"reboot"}"#).expect("an object");
     let effect = dispatch("system", &object, &ctx).expect("a system verb");
-    assert_eq!(effect.control, Some(ControlCommand::Reboot));
-    assert!(effect.intent.is_none() && effect.network.is_none());
+    assert_eq!(
+        effect.intent,
+        Some(BusinessIntent::System(SystemIntent::Reboot))
+    );
+    assert!(effect.network.is_none());
 
     for body in [
         br#"{"op":"system"}"#.as_slice(),

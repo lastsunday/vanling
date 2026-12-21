@@ -4,7 +4,7 @@
 use crate::assets::AP_PREFIX;
 use crate::shared::intent::Intent;
 use crate::shared::snapshot::STATE_BYTES;
-use crate::state::{ControlCommand, NetworkCommand};
+use crate::state::NetworkCommand;
 use crate::web::route::CertInfo;
 use crate::web::route::{Action, RequestFacts, route};
 use alloc::boxed::Box;
@@ -27,8 +27,9 @@ use iot_core::web::{HTTP_PORT, HTTPS_PORT, Method, WebConfig};
 
 use super::LinkWatch;
 use super::close::{self, settled};
+use super::is_reboot;
 use super::limits::{STA_PAGE_SOCKETS, STA_RX_BYTES, STA_TX_BYTES};
-use super::reboot;
+use super::request_reboot;
 use super::tls::{self, Stream};
 use super::ws::{self, Lane};
 
@@ -219,7 +220,7 @@ async fn serve_socket(
         // reaches `ANSWER_BUDGET`.
         let mut served = 0;
         let mut command = None;
-        let mut control = None;
+        let mut reboot = false;
         let secure = tls::secure_config(watch, tls_on);
         let Some(mut stream) = Stream::new(socket, secure.as_ref()) else {
             log::warn!("[WEB] a TLS session would not start; the socket is dropped");
@@ -236,8 +237,8 @@ async fn serve_socket(
             };
             served += 1;
             command = answered.command;
-            control = answered.control;
-            if command.is_some() || control.is_some() || !answered.keep || !watch.serving() {
+            reboot = answered.reboot;
+            if command.is_some() || reboot || !answered.keep || !watch.serving() {
                 break;
             }
         }
@@ -256,18 +257,18 @@ async fn serve_socket(
                 core::future::pending::<()>().await;
             }
         }
-        if let Some(ControlCommand::Reboot) = control {
-            reboot(watch.control()).await;
+        if reboot {
+            request_reboot(watch.bus()).await;
         }
     }
 }
 
-/// `command` and `control` are the link and board verbs the answer carried; they run after
-/// the answer settles.
+/// `command` is the link verb the answer carried and runs after the answer settles; `reboot`
+/// asks the system boundary to reset only after that settle too.
 struct Answered {
     keep: bool,
     command: Option<NetworkCommand>,
-    control: Option<ControlCommand>,
+    reboot: bool,
 }
 
 async fn answer(
@@ -353,7 +354,7 @@ async fn answer(
                 return Some(Answered {
                     keep: false,
                     command: None,
-                    control: None,
+                    reboot: false,
                 });
             }
         }
@@ -413,10 +414,11 @@ async fn answer(
         return Some(Answered {
             keep: keep_open,
             command: None,
-            control: None,
+            reboot: false,
         });
     }
-    let (keep, command, control, status, size) = match route(&request, &mut scratch, &context) {
+    let mut reboot = false;
+    let (keep, command, status, size) = match route(&request, &mut scratch, &context) {
         Action::Reply(reply) => {
             if let Some(NetworkCommand::SetKey(key)) = &reply.network {
                 watch.note_key(*key);
@@ -425,7 +427,11 @@ async fn answer(
                 watch.note_web(*web);
             }
             if let Some(intent) = reply.intent {
-                watch.bus().send(Intent::Business(intent)).await;
+                if is_reboot(&intent) {
+                    reboot = true;
+                } else {
+                    watch.bus().send(Intent::Business(intent)).await;
+                }
             }
             let size = match with_timeout(
                 ANSWER_BUDGET,
@@ -440,13 +446,7 @@ async fn answer(
                     return None;
                 }
             };
-            (
-                keep_open,
-                reply.network,
-                reply.control,
-                reply.response.status,
-                size,
-            )
+            (keep_open, reply.network, reply.response.status, size)
         }
         Action::Scan(response) => {
             let scanned = with_timeout(ANSWER_BUDGET, async {
@@ -465,7 +465,7 @@ async fn answer(
                 }
             };
             // The scan stream is written with `Connection: close`.
-            (false, None, None, response.status, size)
+            (false, None, response.status, size)
         }
     };
     log::debug!(
@@ -485,7 +485,7 @@ async fn answer(
     Some(Answered {
         keep,
         command,
-        control,
+        reboot,
     })
 }
 

@@ -35,6 +35,7 @@ async fn main(_spawner: Spawner) {
                 second_core_peak: || None,
                 key: None,
                 recording: None,
+                control: None,
             },
         ),
         scenario::scenario(&RUNTIME.bus, &RUNTIME.network),

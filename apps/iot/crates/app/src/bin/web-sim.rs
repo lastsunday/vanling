@@ -151,9 +151,6 @@ fn serve(
             if let Some(command) = answer.network {
                 println!("[WEB-SIM] network command {command:?}");
             }
-            if let Some(control) = answer.control {
-                println!("[WEB-SIM] control command {control:?}");
-            }
             send(stream, &answer.response)
         }
         Action::Scan(response) => {

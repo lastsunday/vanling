@@ -179,7 +179,6 @@ fn build_wiring(
                 web: &RUNTIME.web,
                 media_wake: &RUNTIME.media_wake,
                 recording,
-                control,
             },
         )),
         None => {
@@ -199,6 +198,7 @@ fn build_wiring(
         second_core_peak,
         key,
         recording,
+        control: Some(control),
     }
 }
 

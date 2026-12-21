@@ -20,6 +20,7 @@ pub mod recording;
 pub mod server;
 pub mod settings;
 pub mod speaker;
+pub mod system;
 
 #[cfg(all(test, feature = "localpage"))]
 mod testkit;
@@ -40,6 +41,7 @@ use self::recording::RecordingService;
 use self::server::ServerService;
 use self::settings::SettingsService;
 use self::speaker::SpeakerService;
+use self::system::SystemService;
 
 /// One intent's owner: its own record settles first, then the answer says what the rest of the
 /// device owes.
@@ -69,6 +71,7 @@ pub struct Services {
     http: HttpService,
     server: ServerService,
     headless: HeadlessService,
+    system: SystemService,
     pages: Pages,
 }
 
@@ -93,6 +96,7 @@ impl Services {
             BusinessIntent::Audio(_) => self.audio.apply(intent, state),
             BusinessIntent::Playback(_) => self.speaker.apply(intent, state),
             BusinessIntent::Recording(_) => self.recording.apply(intent, state),
+            BusinessIntent::System(_) => self.system.apply(intent, state),
             BusinessIntent::Menu(MenuIntent::Choose { page }) => self.nav.apply(
                 &BusinessIntent::Navigation(NavigationIntent::Go(*page)),
                 state,

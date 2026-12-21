@@ -20,7 +20,7 @@ use self::pacing::{FramePacer, Wait};
 pub(crate) use self::systems::VoiceSystem;
 pub(crate) use self::systems::{
     CaptureSystem, DemandSystem, GovernorSystem, HttpSystem, NetworkSystem, NoticeSystem,
-    PageSystem, PlaybackSystem, RecordingSystem, Schedule, WebSystem,
+    PageSystem, PlaybackSystem, RecordingSystem, Schedule, SystemSystem, WebSystem,
 };
 
 #[allow(clippy::too_many_arguments)]

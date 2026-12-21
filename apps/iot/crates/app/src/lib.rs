@@ -14,7 +14,7 @@ use embassy_sync::channel::Channel;
 use iot_core::config::Configurator;
 use iot_core::demand::ClockSink;
 use iot_core::drivers::board::{
-    HasAudio, HasCamera, HasInput, HasMotion, HasPlayback, HasRecording,
+    DeviceControl, HasAudio, HasCamera, HasInput, HasMotion, HasPlayback, HasRecording,
 };
 use iot_core::drivers::input::PollEntry;
 use iot_core::drivers::playback::Speaker;
@@ -36,7 +36,7 @@ use runtime::Runtime;
 use runtime::coordinator::VoiceSystem;
 use runtime::coordinator::{
     CaptureSystem, DemandSystem, GovernorSystem, HttpSystem, NetworkSystem, NoticeSystem,
-    PageSystem, PlaybackSystem, RecordingSystem, Schedule, WebSystem, run_loop,
+    PageSystem, PlaybackSystem, RecordingSystem, Schedule, SystemSystem, WebSystem, run_loop,
 };
 use runtime::feature::input::{IntentBus, input_task};
 use runtime::feature::playback::{playback_tasks, share};
@@ -139,6 +139,8 @@ pub struct Wiring<C> {
     /// The saved-recording store the link and coordinator share; `None` when the board wired
     /// no partition. Taken by the composition root before the link can be built.
     pub recording: Option<&'static runtime::feature::recording::RecordingHub>,
+    /// The board's reset control; `None` on a host board without reset hardware.
+    pub control: Option<&'static dyn DeviceControl>,
 }
 
 async fn io_loop(io: Io) {
@@ -202,6 +204,7 @@ where
         second_core_peak,
         key,
         recording,
+        control,
     } = wiring;
     let bus = &runtime.bus;
     let capture = &runtime.capture;
@@ -313,6 +316,7 @@ where
     let mut schedule = Schedule::new();
     schedule.register(CaptureSystem::new(capture));
     schedule.register(NetworkSystem::new(state, network));
+    schedule.register(SystemSystem::new(control));
     schedule.register(HttpSystem::new(http));
     schedule.register(WebSystem::new(web, shared));
     schedule.register(PlaybackSystem::new(state.playback, playback, shared));

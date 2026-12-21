@@ -79,6 +79,7 @@ pub enum BusinessIntent {
     Audio(AudioIntent),
     Playback(PlaybackAction),
     Recording(RecordingIntent),
+    System(SystemIntent),
     Menu(MenuIntent),
     Settings(SettingsIntent),
     Clipboard(ClipboardIntent),
@@ -97,6 +98,11 @@ pub enum NavigationIntent {
     Go(u8),
     SplashOver,
     RequestSetup,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemIntent {
+    Reboot,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,7 +200,8 @@ impl BusinessIntent {
                 intent,
                 RecordingIntent::SessionStop | RecordingIntent::SessionStopPlay
             ),
-            Self::Menu(_)
+            Self::System(_)
+            | Self::Menu(_)
             | Self::Settings(_)
             | Self::Clipboard(_)
             | Self::Lighting(_)

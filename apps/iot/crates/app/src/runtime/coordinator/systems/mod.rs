@@ -9,6 +9,7 @@ mod notice;
 mod page;
 mod playback;
 mod recording;
+mod system;
 mod voice;
 mod web;
 
@@ -32,6 +33,7 @@ pub(crate) use self::notice::NoticeSystem;
 pub(crate) use self::page::PageSystem;
 pub(crate) use self::playback::PlaybackSystem;
 pub(crate) use self::recording::RecordingSystem;
+pub(crate) use self::system::SystemSystem;
 pub(crate) use self::voice::VoiceSystem;
 pub(crate) use self::web::WebSystem;
 
@@ -316,13 +318,19 @@ mod tests {
     //! The registry's contract: registration order is execution order, each intent reaches
     //! every system once, and a frame ticks each system once.
 
+    use alloc::boxed::Box;
     use alloc::rc::Rc;
+    use alloc::sync::Arc;
     use core::cell::RefCell;
+    use core::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
     use crate::runtime::feature::input::IntentBus;
-    use crate::shared::intent::{BusinessIntent, Intent, LightAction, NavigationIntent};
+    use crate::shared::intent::{
+        BusinessIntent, Intent, LightAction, NavigationIntent, SystemIntent,
+    };
     use crate::state::{Backed, Boot, DeviceManager, LightState};
+    use iot_core::drivers::board::DeviceControl;
     use iot_core::drivers::surface::SurfaceRole;
 
     #[derive(Clone)]
@@ -384,6 +392,32 @@ mod tests {
                 "first", "second", // the frame's tick
             ]
         );
+    }
+
+    struct CountingControl(Arc<AtomicUsize>);
+
+    impl DeviceControl for CountingControl {
+        fn reboot(&self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn a_reboot_intent_reaches_the_control_surface_once() {
+        let bus = IntentBus::new();
+        let mut manager = manager();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let control: &'static dyn DeviceControl =
+            Box::leak(Box::new(CountingControl(Arc::clone(&calls))));
+        let mut schedule = Schedule::new();
+        schedule.register(SystemSystem::new(Some(control)));
+
+        let _ = bus.try_send(Intent::Business(BusinessIntent::System(
+            SystemIntent::Reboot,
+        )));
+        schedule.process_intents(&bus, &mut manager, &Layout::EMPTY);
+
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]

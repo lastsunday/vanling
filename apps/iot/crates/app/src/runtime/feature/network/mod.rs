@@ -5,7 +5,9 @@ use alloc::boxed::Box;
 use core::cell::Cell;
 
 use crate::assets::AP_PREFIX;
-use crate::shared::intent::{BusinessIntent, Intent, LinkIntent, NetworkIntent, WebIntent};
+use crate::shared::intent::{
+    BusinessIntent, Intent, LinkIntent, NetworkIntent, SystemIntent, WebIntent,
+};
 use embassy_futures::join::{join, join4};
 use embassy_net::driver::{Driver, HardwareAddress};
 use embassy_net::{Config, StackResources, new};
@@ -13,7 +15,6 @@ use embassy_time::{Duration, Instant, Timer};
 use iot_bsp_esp::components::credentials::CredentialStore;
 use iot_bsp_esp::components::wifi::EspStation;
 use iot_core::boot::Readiness;
-use iot_core::drivers::board::DeviceControl;
 use iot_core::drivers::credentials::{CertNames, FlashRegion, Store};
 use iot_core::drivers::network::{Ipv4, LinkStatus, SetupHost, Ssid, Station};
 use iot_core::provision::setup_ap_ssid;
@@ -78,8 +79,6 @@ pub struct NetCtx {
     pub media_wake: &'static MediaWake,
     /// The saved-recording store the link lists, downloads and plays from.
     pub recording: Option<&'static RecordingHub>,
-    /// The board's own control surface; the link resets the chip through it.
-    pub control: &'static dyn DeviceControl,
 }
 
 /// `serve` is generic over the driver and a task may not be, so the concrete station and flash
@@ -188,13 +187,20 @@ where
     .await {}
 }
 
-/// Lets the last answer leave the stack before the chip resets.
+/// Lets the last answer leave the stack before asking the system service to reset.
 const REBOOT_GRACE: Duration = Duration::from_millis(300);
 
-pub(super) async fn reboot(control: &'static dyn DeviceControl) {
+/// Whether a verb is the system reboot the transport lets leave before asking for it.
+pub(super) fn is_reboot(intent: &BusinessIntent) -> bool {
+    matches!(intent, BusinessIntent::System(SystemIntent::Reboot))
+}
+
+pub(super) async fn request_reboot(bus: &'static IntentBus) {
     Timer::after(REBOOT_GRACE).await;
-    log::info!("[SYS] rebooting at the console's request");
-    control.reboot();
+    bus.send(Intent::Business(BusinessIntent::System(
+        SystemIntent::Reboot,
+    )))
+    .await;
     core::future::pending::<()>().await;
 }
 
@@ -297,10 +303,6 @@ impl LinkWatch {
     /// The saved-recording store, when the board wired one.
     pub(super) fn recording(&self) -> Option<&'static RecordingHub> {
         self.recording
-    }
-
-    pub(super) fn control(&self) -> &'static dyn DeviceControl {
-        self.ctx.control
     }
 
     /// A media request changed a lane: start the frame loop drawing it.

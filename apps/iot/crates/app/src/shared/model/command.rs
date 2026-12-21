@@ -6,9 +6,9 @@ use core::any::TypeId;
 use super::RecordingCommand;
 use iot_core::drivers::network::NetworkCommand;
 
-/// A board-level action the console asked for, executed by the link after its answer leaves.
+/// A device-level action the system boundary takes to the board's control surface.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ControlCommand {
+pub enum SystemCommand {
     Reboot,
 }
 
@@ -20,6 +20,8 @@ pub enum Command {
     Network(NetworkCommand),
     /// The recording store has a command waiting.
     Recording(RecordingCommand),
+    /// The system boundary has a board-level action waiting.
+    System(SystemCommand),
 }
 
 impl Command {
@@ -29,6 +31,7 @@ impl Command {
         match self {
             Self::Network(_) => TypeId::of::<NetworkCommand>(),
             Self::Recording(_) => TypeId::of::<RecordingCommand>(),
+            Self::System(_) => TypeId::of::<SystemCommand>(),
         }
     }
 }
@@ -46,6 +49,10 @@ mod tests {
         assert_eq!(
             Command::Recording(RecordingCommand::Start).type_id(),
             TypeId::of::<RecordingCommand>()
+        );
+        assert_eq!(
+            Command::System(SystemCommand::Reboot).type_id(),
+            TypeId::of::<SystemCommand>()
         );
     }
 }

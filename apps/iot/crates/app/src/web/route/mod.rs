@@ -18,12 +18,13 @@ use crate::shared::i18n::Lang;
 use crate::shared::intent::{
     AudioIntent, BusinessIntent, GlowConfig, LightAction, LightConfig, LightMode, LightingControl,
     LightingIntent, NavigationIntent, PlaybackAction, RecordingIntent, SettingsIntent,
+    SystemIntent,
 };
 use crate::shared::model::{GlowScope, MAX_LIGHTS};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::WebState;
 use crate::shared::ui::foundation::tag::Tag;
-use crate::state::{ControlCommand, NetworkCommand};
+use crate::state::NetworkCommand;
 use iot_core::light::Effect;
 
 pub struct Reply<'a> {
@@ -32,8 +33,6 @@ pub struct Reply<'a> {
     pub intent: Option<BusinessIntent>,
     /// Handed straight to the link; the panel's own verbs reach it the same way.
     pub network: Option<NetworkCommand>,
-    /// Runs after the response settles; the link times it and resets the chip.
-    pub control: Option<ControlCommand>,
 }
 
 /// One answer per request, kept on the stack; the largest arm is a whole response.
@@ -96,13 +95,11 @@ pub fn route<'a>(
                     response: asset::respond(entry, request.accepts_gzip()),
                     intent: None,
                     network: None,
-                    control: None,
                 }),
                 Some(asset) => Action::Reply(Reply {
                     response: asset::respond(asset, request.accepts_gzip()),
                     intent: None,
                     network: None,
-                    control: None,
                 }),
                 // A captive probe asks for another host's path; a 200 entry there reads as "no portal".
                 None if request.method == Method::Get
@@ -117,14 +114,12 @@ pub fn route<'a>(
                         response: asset::respond(entry, request.accepts_gzip()),
                         intent: None,
                         network: None,
-                        control: None,
                     })
                 }
                 None => Action::Reply(Reply {
                     response: asset::not_found(),
                     intent: None,
                     network: None,
-                    control: None,
                 }),
             }
         }
@@ -180,7 +175,6 @@ fn api<'a>(
                 response: Response::json(b"{\"ok\":true}"),
                 intent: None,
                 network: Some(NetworkCommand::SetKey(key)),
-                control: None,
             })
         }
         (Method::Get, "web") => {
@@ -231,7 +225,6 @@ fn api<'a>(
                 response: Response::json(b"{\"ok\":true}"),
                 intent: None,
                 network: Some(NetworkCommand::SetWeb(web)),
-                control: None,
             })
         }
         (Method::Get, "state") => {
@@ -243,7 +236,6 @@ fn api<'a>(
                     response: Response::json(&scratch[..len]),
                     intent: None,
                     network: None,
-                    control: None,
                 }),
                 None => reply(Response::plain(
                     Status::ServiceUnavailable,
@@ -300,7 +292,6 @@ fn json<'a>(scratch: &'a mut [u8], write: impl FnOnce(&mut Bounded<'_>) -> usize
         response: Response::json(&scratch[..len]),
         intent: None,
         network: None,
-        control: None,
     })
 }
 
@@ -557,7 +548,6 @@ fn action<'a>(request: &Request<'a>, context: &RequestFacts<'_>) -> Action<'a> {
             response: Response::json(b"{\"ok\":true}"),
             intent: effect.intent,
             network: effect.network,
-            control: effect.control,
         }),
         Err(reason) => reply(Response::plain(Status::BadRequest, reason)),
     }
@@ -566,7 +556,6 @@ fn action<'a>(request: &Request<'a>, context: &RequestFacts<'_>) -> Action<'a> {
 pub(crate) struct Verb {
     pub intent: Option<BusinessIntent>,
     pub network: Option<NetworkCommand>,
-    pub control: Option<ControlCommand>,
     /// A saved recording the link should stream back as binary chunks.
     #[cfg_attr(not(feature = "wifi"), allow(dead_code))]
     pub download: Option<u8>,
@@ -594,7 +583,6 @@ pub(crate) fn dispatch(
             Ok(Verb {
                 intent: Some(BusinessIntent::Light { instance, action }),
                 network: None,
-                control: None,
                 download: None,
             })
         }
@@ -609,7 +597,6 @@ pub(crate) fn dispatch(
                     pct,
                 })),
                 network: None,
-                control: None,
                 download: None,
             })
         }
@@ -623,7 +610,6 @@ pub(crate) fn dispatch(
                     page.code(),
                 ))),
                 network: None,
-                control: None,
                 download: None,
             })
         }
@@ -636,7 +622,6 @@ pub(crate) fn dispatch(
             Ok(Verb {
                 intent: Some(BusinessIntent::Audio(intent)),
                 network: None,
-                control: None,
                 download: None,
             })
         }
@@ -650,7 +635,6 @@ pub(crate) fn dispatch(
                 Ok(Verb {
                     intent: Some(BusinessIntent::Playback(PlaybackAction::Play(sound))),
                     network: None,
-                    control: None,
                     download: None,
                 })
             }
@@ -659,7 +643,6 @@ pub(crate) fn dispatch(
                     object.bool("muted").ok_or("no muted value")?,
                 ))),
                 network: None,
-                control: None,
                 download: None,
             }),
             _ => Err("no playback action"),
@@ -681,7 +664,6 @@ pub(crate) fn dispatch(
             Ok(Verb {
                 intent,
                 network: None,
-                control: None,
                 download: None,
             })
         }
@@ -695,9 +677,8 @@ pub(crate) fn dispatch(
 fn system(object: &Object) -> Result<Verb, &'static str> {
     match object.str("action") {
         Some("reboot") => Ok(Verb {
-            intent: None,
+            intent: Some(BusinessIntent::System(SystemIntent::Reboot)),
             network: None,
-            control: Some(ControlCommand::Reboot),
             download: None,
         }),
         _ => Err("no system action"),
@@ -719,7 +700,6 @@ fn cert(object: &Object) -> Result<Verb, &'static str> {
     Ok(Verb {
         intent: None,
         network: Some(command),
-        control: None,
         download: None,
     })
 }
@@ -745,7 +725,6 @@ fn recording(object: &Object) -> Result<Verb, &'static str> {
     Ok(Verb {
         intent: Some(BusinessIntent::Recording(intent)),
         network: None,
-        control: None,
         download,
     })
 }
@@ -771,7 +750,6 @@ fn network(object: &Object, _context: &RequestFacts<'_>) -> Result<Verb, &'stati
     Ok(Verb {
         intent: None,
         network: Some(command),
-        control: None,
         download: None,
     })
 }
@@ -813,7 +791,6 @@ fn lamp(object: &Object) -> Result<Verb, &'static str> {
             }),
         }),
         network: None,
-        control: None,
         download: None,
     })
 }
@@ -843,7 +820,6 @@ fn glow(object: &Object) -> Result<Verb, &'static str> {
             },
         ))),
         network: None,
-        control: None,
         download: None,
     })
 }
@@ -878,7 +854,6 @@ fn reply<'a>(response: Response<'a>) -> Action<'a> {
         response,
         intent: None,
         network: None,
-        control: None,
     })
 }
 
