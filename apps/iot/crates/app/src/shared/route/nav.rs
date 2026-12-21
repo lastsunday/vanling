@@ -180,6 +180,7 @@ mod tests {
             PageId::Env,
             "a page that needs nothing comes first"
         );
+        assert_eq!(nav.advance(bare), PageId::System, "then the system page");
         assert_eq!(nav.advance(bare), PageId::Text, "then the other one");
         assert_eq!(nav.advance(bare), PageId::Widgets, "then the widget bench");
         assert_eq!(

@@ -83,6 +83,7 @@ fn one_lap_visits_exactly_the_pages_the_board_backs() {
     };
     let bare = [
         PageId::Env,
+        PageId::System,
         PageId::Text,
         PageId::Widgets,
         PageId::Advanced,
@@ -103,6 +104,7 @@ fn one_lap_visits_exactly_the_pages_the_board_backs() {
         [
             PageId::Attitude,
             PageId::Env,
+            PageId::System,
             PageId::Text,
             PageId::Widgets,
             PageId::Advanced,
@@ -123,6 +125,7 @@ fn one_lap_visits_exactly_the_pages_the_board_backs() {
         [
             PageId::Audio,
             PageId::Env,
+            PageId::System,
             PageId::Text,
             PageId::Widgets,
             PageId::Advanced,
@@ -143,6 +146,7 @@ fn one_lap_visits_exactly_the_pages_the_board_backs() {
         [
             PageId::Speaker,
             PageId::Env,
+            PageId::System,
             PageId::Text,
             PageId::Widgets,
             PageId::Advanced,
@@ -163,6 +167,7 @@ fn one_lap_visits_exactly_the_pages_the_board_backs() {
         [
             PageId::Camera,
             PageId::Env,
+            PageId::System,
             PageId::Text,
             PageId::Widgets,
             PageId::Advanced,
@@ -185,6 +190,7 @@ fn one_lap_visits_exactly_the_pages_the_board_backs() {
             PageId::Http,
             PageId::Server,
             PageId::Env,
+            PageId::System,
             PageId::Text,
             PageId::Widgets,
             PageId::Advanced,
@@ -211,6 +217,7 @@ fn one_lap_visits_exactly_the_pages_the_board_backs() {
             PageId::Http,
             PageId::Server,
             PageId::Env,
+            PageId::System,
             PageId::Text,
             PageId::Widgets,
             PageId::Advanced,

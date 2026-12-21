@@ -99,6 +99,7 @@ fn the_boot_page_joins_the_cycle_it_was_asked_for() {
     assert_eq!(manager.state().page(), PageId::Camera);
     for expected in [
         PageId::Env,
+        PageId::System,
         PageId::Text,
         PageId::Widgets,
         PageId::Advanced,

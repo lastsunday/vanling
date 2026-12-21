@@ -27,6 +27,8 @@ fn the_page_switch_reaches_the_audio_page_and_back() {
         "the page that needs nothing"
     );
     next_page(&mut manager);
+    assert_eq!(manager.state().page(), PageId::System);
+    next_page(&mut manager);
     assert_eq!(manager.state().page(), PageId::Text);
     next_page(&mut manager);
     assert_eq!(manager.state().page(), PageId::Widgets);
@@ -71,6 +73,8 @@ fn the_camera_page_cycles_from_the_board_and_back() {
     assert_eq!(manager.state().page(), PageId::Camera);
     next_page(&mut manager);
     assert_eq!(manager.state().page(), PageId::Env);
+    next_page(&mut manager);
+    assert_eq!(manager.state().page(), PageId::System);
     next_page(&mut manager);
     assert_eq!(manager.state().page(), PageId::Text);
     next_page(&mut manager);
@@ -131,6 +135,7 @@ fn a_full_lap_walks_every_page_and_returns_home() {
         PageId::Audio,
         PageId::Speaker,
         PageId::Env,
+        PageId::System,
         PageId::Text,
         PageId::Widgets,
         PageId::Advanced,

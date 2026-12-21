@@ -45,6 +45,7 @@ const SECTIONS: [Group; 3] = [
             PageId::Http,
             PageId::Server,
             PageId::Env,
+            PageId::System,
         ],
     },
     Group {
@@ -231,6 +232,7 @@ fn page_name(page: PageId) -> Msg {
         PageId::Server => Msg::PageServer,
         PageId::Splash => Msg::Brand,
         PageId::Env => Msg::PageEnv,
+        PageId::System => Msg::PageSystem,
         PageId::Text => Msg::PageText,
         PageId::Widgets => Msg::PageWidgets,
         PageId::Advanced => Msg::PageAdvanced,

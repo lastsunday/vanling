@@ -138,9 +138,9 @@ fn fingerprint(frame: &[u8]) -> u32 {
 }
 
 /// One line per page and debug state. Regenerate with `PAGE_GOLDEN_UPDATE=1`.
-const GOLDEN: [(&str, bool, u32); 46] = [
-    ("menu", false, 0x5c76062b),
-    ("menu", true, 0xfbc267db),
+const GOLDEN: [(&str, bool, u32); 48] = [
+    ("menu", false, 0x2f4d1912),
+    ("menu", true, 0x0605d2c2),
     ("input", false, 0xc18e7dc5),
     ("input", true, 0x94de64e7),
     ("attitude", false, 0xc615c1af),
@@ -161,6 +161,8 @@ const GOLDEN: [(&str, bool, u32); 46] = [
     ("splash", true, 0x3f0b3db1),
     ("env", false, 0x1f8598cd),
     ("env", true, 0xa877747d),
+    ("system", false, 0xed74e3ab),
+    ("system", true, 0xead5535b),
     ("text", false, 0x515b94c3),
     ("text", true, 0x4fd25073),
     ("widgets", false, 0x15566af6),
@@ -346,6 +348,7 @@ fn a_language_switch_reaches_the_pixels() {
         PageId::Scroll,
         PageId::Lighting,
         PageId::Server,
+        PageId::System,
     ];
     for page in speaking {
         let render = |lang| {

@@ -390,6 +390,11 @@ pub struct ServerSnapshot {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SystemSnapshot {
+    pub confirm: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ChartSnapshot {
     pub column: Option<u8>,
     pub gauge: u8,
@@ -442,6 +447,7 @@ pub struct PageSnapshot {
     pub extended: ExtendedSnapshot,
     pub http_page: HttpSnapshot,
     pub server_page: ServerSnapshot,
+    pub system_page: SystemSnapshot,
     pub chart: ChartSnapshot,
     pub data: DataSnapshot,
     pub planner: PlannerSnapshot,

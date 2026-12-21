@@ -1,8 +1,17 @@
 //! The device's own board-level actions: turning an intent into the command the system
 //! boundary executes against the control surface.
 
+#[cfg(feature = "localpage")]
+mod localpage;
+#[cfg(not(feature = "localpage"))]
+#[path = "localpage_off.rs"]
+mod localpage;
+
 #[cfg(test)]
 mod tests;
+
+#[cfg(feature = "localpage")]
+pub use self::localpage::SystemPage;
 
 use crate::shared::intent::{BusinessIntent, SystemIntent};
 use crate::shared::model::{Command, DeviceState, Effects, SystemCommand};

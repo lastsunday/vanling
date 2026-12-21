@@ -64,6 +64,7 @@ use super::nav::NavService;
 use super::network::NetworkService;
 use super::server::ServerPage;
 use super::speaker::SpeakerService;
+use super::system::SystemPage;
 
 use self::advanced::AdvancedPage;
 use self::attitude::AttitudePage;
@@ -482,6 +483,7 @@ pub fn descriptor(page: PageId) -> PageDescriptor {
         PageId::Network => NetworkService::descriptor(),
         PageId::Splash => SplashPage::descriptor(),
         PageId::Env => EnvPage::descriptor(),
+        PageId::System => SystemPage::descriptor(),
         PageId::Text => TextPage::descriptor(),
         PageId::Widgets => WidgetsPage::descriptor(),
         PageId::Advanced => AdvancedPage::descriptor(),
@@ -530,6 +532,7 @@ pub(super) struct Pages {
     lighting: LightingPage,
     http: HttpPage,
     server: ServerPage,
+    system: SystemPage,
 }
 
 impl Pages {
@@ -595,6 +598,7 @@ impl Services {
             PageId::Network => &self.network,
             PageId::Splash => &self.pages.splash,
             PageId::Env => &self.pages.env,
+            PageId::System => &self.pages.system,
             PageId::Text => &self.pages.text,
             PageId::Widgets => &self.pages.widgets,
             PageId::Advanced => &self.pages.advanced,
@@ -624,6 +628,7 @@ impl Services {
             PageId::Network => &mut self.network,
             PageId::Splash => &mut self.pages.splash,
             PageId::Env => &mut self.pages.env,
+            PageId::System => &mut self.pages.system,
             PageId::Text => &mut self.pages.text,
             PageId::Widgets => &mut self.pages.widgets,
             PageId::Advanced => &mut self.pages.advanced,
