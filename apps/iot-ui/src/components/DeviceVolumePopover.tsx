@@ -12,16 +12,20 @@ export function DeviceVolumeControls({
   state,
   online,
   scope,
+  localFeedback = true,
 }: {
   controller: MediaController;
   state: DeviceState;
   online: boolean;
   scope: string;
+  localFeedback?: boolean;
 }) {
   const { t } = useTranslation();
   const toggleMute = () => {
     if (!online) {
-      reportFeedback('offline', scope);
+      if (localFeedback) {
+        reportFeedback('offline', scope);
+      }
       return;
     }
     const ok = controller.getSession().sendAction({
@@ -29,7 +33,9 @@ export function DeviceVolumeControls({
       action: 'mute',
       muted: !state.muted,
     });
-    reportFeedback(ok ? 'sent' : 'failed', scope);
+    if (localFeedback) {
+      reportFeedback(ok ? 'sent' : 'failed', scope);
+    }
   };
 
   return (
@@ -70,6 +76,7 @@ export function DeviceVolumePopover({
   online,
   scope,
   disabled = false,
+  localFeedback = true,
   size = 'sm',
   iconSize = 16,
 }: {
@@ -78,6 +85,7 @@ export function DeviceVolumePopover({
   online: boolean;
   scope: string;
   disabled?: boolean;
+  localFeedback?: boolean;
   size?: 'sm' | 'md';
   iconSize?: number;
 }) {
@@ -109,6 +117,7 @@ export function DeviceVolumePopover({
           state={state}
           online={online}
           scope={scope}
+          localFeedback={localFeedback}
         />
       </Popover.Dropdown>
     </Popover>

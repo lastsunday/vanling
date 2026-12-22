@@ -148,13 +148,17 @@ mod tests {
     struct FakeLight;
 
     impl RgbLight for FakeLight {
-        fn set_rgb(&mut self, _color: Rgb) {}
+        fn set_rgb(&mut self, _color: Rgb) -> bool {
+            true
+        }
     }
 
     struct FakePage;
 
     impl RgbLight for FakePage {
-        fn set_rgb(&mut self, _color: Rgb) {}
+        fn set_rgb(&mut self, _color: Rgb) -> bool {
+            true
+        }
     }
 
     impl CameraTarget for FakePage {
@@ -257,11 +261,15 @@ mod tests {
         );
         let mut only = wired.into_iter();
         match only.next().unwrap() {
-            WiredSurface::Screen(mut page) => page.set_rgb(Rgb(1, 2, 3)),
+            WiredSurface::Screen(mut page) => {
+                let _ = page.set_rgb(Rgb(1, 2, 3));
+            }
             WiredSurface::Lamp(_) => panic!("the panel is wired first"),
         }
         match only.next().unwrap() {
-            WiredSurface::Lamp(mut lamp) => lamp.set_rgb(Rgb(3, 2, 1)),
+            WiredSurface::Lamp(mut lamp) => {
+                let _ = lamp.set_rgb(Rgb(3, 2, 1));
+            }
             WiredSurface::Screen(_) => panic!("the lamp is wired second"),
         }
         assert!(board.take_surfaces().is_none(), "taken exactly once");
@@ -278,7 +286,9 @@ mod tests {
         assert_eq!(wired.len(), 1);
         assert_eq!(wired[0].role(), SurfaceRole::Lamp);
         match wired.pop().unwrap() {
-            WiredSurface::Lamp(mut lamp) => lamp.set_rgb(Rgb(1, 2, 3)),
+            WiredSurface::Lamp(mut lamp) => {
+                let _ = lamp.set_rgb(Rgb(1, 2, 3));
+            }
             WiredSurface::Screen(_) => panic!("the only surface is a lamp"),
         }
         assert!(board.take_surfaces().is_none(), "taken exactly once");

@@ -39,18 +39,22 @@ impl<'d, const BUFFER_SIZE: usize> Ws2812RgbLed<'d, BUFFER_SIZE> {
 }
 
 impl<const BUFFER_SIZE: usize> RgbLight for Ws2812RgbLed<'_, BUFFER_SIZE> {
-    fn set_rgb(&mut self, color: Rgb) {
+    fn set_rgb(&mut self, color: Rgb) -> bool {
         let data = RGB8::new(color.0, color.1, color.2);
         let strip = core::iter::repeat_n(data, self.led_count);
         match self.driver.write(strip) {
-            Ok(()) => self.faulted = false,
-            Err(_) => {
+            Ok(()) => {
+                self.faulted = false;
+                true
+            }
+            Err(error) => {
                 // This is the C6's only surface and runs per frame: a panic here would reset
                 // the part, and a line per frame would bury the reason. One line per outage.
                 if !self.faulted {
                     self.faulted = true;
-                    log::warn!("[RGB] the strip did not take a frame");
+                    log::warn!("[RGB] the strip did not take a frame: {error:?}");
                 }
+                false
             }
         }
     }

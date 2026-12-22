@@ -37,6 +37,14 @@ impl LampRenderer {
         let now_ms = if self.steady { 0 } else { now_ms };
         self.color.show(&mut *self.light, 0, declared, now_ms);
     }
+
+    fn drive(&self) -> Drive {
+        if self.steady && !self.color.retrying() {
+            Drive::Idle
+        } else {
+            self.color.drive()
+        }
+    }
 }
 
 impl Renderer for LampRenderer {
@@ -51,38 +59,29 @@ impl Renderer for LampRenderer {
                 if mode == Mode::Off {
                     self.color.stop_breath();
                 }
-                self.color.drive()
+                self.drive()
             }
             Appearance::Surface { instance, light } => {
                 debug_assert_eq!(instance, self.instance);
                 self.declared = Some(light);
                 self.present(now_ms);
-                if self.steady {
-                    Drive::Idle
-                } else {
-                    self.color.drive()
-                }
+                self.drive()
             }
             Appearance::Frame(frame) => {
                 self.steady = frame.steady;
                 self.present(now_ms);
-                if self.steady {
-                    Drive::Idle
-                } else {
-                    self.color.drive()
-                }
+                self.drive()
             }
         }
     }
 
     fn step(&mut self, now_ms: u32) -> Drive {
-        if self.steady {
-            return Drive::Idle;
+        if self.steady || self.color.retrying() {
+            self.present(now_ms);
+        } else {
+            self.color.step(&mut *self.light, 0, now_ms);
         }
-        match self.color.step(&mut *self.light, 0, now_ms) {
-            Some(_) => Drive::TimeDriven,
-            None => Drive::Idle,
-        }
+        self.drive()
     }
 }
 

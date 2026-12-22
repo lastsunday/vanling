@@ -110,6 +110,10 @@ export interface MediaSectionProps {
   history?: DeviceHistory;
   send: ActionSender;
   online?: boolean;
+  /** Batch panels pass a broadcast controller in place of the device's own. */
+  controller?: MediaController;
+  /** Disables browser-local sources/playback when broadcasting to several devices. */
+  localDisabled?: boolean;
 }
 
 const FRAME_CHOICES = FRAME_MS_OPTIONS.map((value) => ({
@@ -496,11 +500,13 @@ function FileSourceCard({
   snapshot,
   online,
   order,
+  localDisabled = false,
 }: {
   controller: MediaController;
   snapshot: MediaSnapshot;
   online: boolean;
   order: SourceOrderProps;
+  localDisabled?: boolean;
 }) {
   const { t } = useTranslation();
   const [dragging, setDragging] = useState<number | null>(null);
@@ -688,6 +694,31 @@ function FileSourceCard({
       <ListIcon size={14} />
     );
   const PLAY_MODES = ['order', 'repeat-all', 'repeat-one', 'shuffle'] as const;
+
+  if (localDisabled) {
+    return (
+      <section
+        className="panel audio-player media-source-card batch-local-card"
+        data-source="file"
+        aria-disabled="true"
+      >
+        <Group justify="space-between" gap="xs" wrap="nowrap">
+          <Group gap={4} wrap="nowrap" className="media-source-title">
+            <MusicIcon size={15} />
+            <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+              {t('media.fileSource')}
+            </Text>
+          </Group>
+          <Badge size="xs" variant="light" color="gray">
+            {t('deviceList.batchLocalDisabled')}
+          </Badge>
+        </Group>
+        <Text size="xs" c="dimmed" mt="xs">
+          {t('deviceList.batchLocalFile')}
+        </Text>
+      </section>
+    );
+  }
 
   return (
     <section
@@ -1348,11 +1379,13 @@ function MicSourceCard({
   snapshot,
   online,
   order,
+  localDisabled = false,
 }: {
   controller: MediaController;
   snapshot: MediaSnapshot;
   online: boolean;
   order: SourceOrderProps;
+  localDisabled?: boolean;
 }) {
   const { t } = useTranslation();
   const { connected, talking, audioConfig } = snapshot;
@@ -1360,6 +1393,30 @@ function MicSourceCard({
   const setAudioConfig = (patch: Partial<AudioConfig>) =>
     controller.setAudioConfig({ ...audioConfig, ...patch });
   const title = t('media.micSource');
+  if (localDisabled) {
+    return (
+      <section
+        className="panel media-section media-source-card batch-local-card"
+        data-source="mic"
+        aria-disabled="true"
+      >
+        <Group justify="space-between" gap="xs" wrap="nowrap">
+          <Group gap={4} wrap="nowrap" className="media-source-title">
+            <MicIcon size={15} />
+            <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+              {title}
+            </Text>
+          </Group>
+          <Badge size="xs" variant="light" color="gray">
+            {t('deviceList.batchLocalDisabled')}
+          </Badge>
+        </Group>
+        <Text size="xs" c="dimmed" mt="xs">
+          {t('deviceList.batchLocalMic')}
+        </Text>
+      </section>
+    );
+  }
   return (
     <section
       className="panel media-section media-source-card"
@@ -1515,9 +1572,13 @@ export function MediaPlaybackSection({
   state,
   send,
   online = true,
+  controller: override,
+  localDisabled = false,
 }: MediaSectionProps) {
   const { t } = useTranslation();
-  const controller = useMediaController(session);
+  const liveController = useMediaController(session);
+  const controller = override ?? liveController;
+  const batch = controller !== liveController;
   const snapshot = useMediaSnapshot(controller);
   const { sources, update } = useAudioSourcePrefs(controller.deviceId);
   const {
@@ -1622,6 +1683,7 @@ export function MediaPlaybackSection({
               online={online}
               scope={controller.deviceId}
               disabled={!snapshot.connected || !online}
+              localFeedback={!batch}
               size="md"
               iconSize={18}
             />
@@ -1704,6 +1766,7 @@ export function MediaPlaybackSection({
                   snapshot={snapshot}
                   online={online}
                   order={orderProps(index, source)}
+                  localDisabled={localDisabled}
                 />
               ) : source === 'mic' ? (
                 <MicSourceCard
@@ -1711,6 +1774,7 @@ export function MediaPlaybackSection({
                   snapshot={snapshot}
                   online={online}
                   order={orderProps(index, source)}
+                  localDisabled={localDisabled}
                 />
               ) : (
                 <ToneSourceCard
@@ -1783,9 +1847,13 @@ export function MicSection({
   session,
   state,
   online = true,
+  controller: override,
+  localDisabled = false,
 }: MediaSectionProps) {
   const { t } = useTranslation();
-  const controller = useMediaController(session);
+  const liveController = useMediaController(session);
+  const controller = override ?? liveController;
+  const batch = controller !== liveController;
   const snapshot = useMediaSnapshot(controller);
   const {
     connected,
@@ -1877,15 +1945,20 @@ export function MicSection({
         : 'gray';
   const toggleDeviceRecording = () => {
     if (!connected || !online) {
-      flashFeedback(scope, 'matrix.feedback.offline', 'error');
+      if (!batch) {
+        flashFeedback(scope, 'deviceFeedback.offline', 'error');
+      }
       return;
     }
     const stopping = deviceRecording;
     const ok = stopping
       ? controller.stopRecording()
       : controller.startRecording();
+    if (batch) {
+      return;
+    }
     if (!ok) {
-      flashFeedback(scope, 'matrix.feedback.failed', 'error');
+      flashFeedback(scope, 'deviceFeedback.failed', 'error');
       return;
     }
     flashFeedback(
@@ -2005,6 +2078,8 @@ export function MicSection({
               snapshot={snapshot}
               online={online}
               scope={scope}
+              localDisabled={localDisabled}
+              batch={batch}
               page={recordingsPage}
               onPageChange={setRecordingsPage}
               pageSize={recordingsPageSize}
@@ -2018,6 +2093,8 @@ export function MicSection({
           controller={controller}
           snapshot={snapshot}
           online={online}
+          localDisabled={localDisabled}
+          batch={batch}
           open={recordingsOpen}
           onToggle={toggleRecordings}
           onToggleRecord={toggleDeviceRecording}
@@ -2173,6 +2250,8 @@ function RecordingsList({
   snapshot,
   online,
   scope,
+  localDisabled = false,
+  batch = false,
   page,
   onPageChange,
   pageSize,
@@ -2182,6 +2261,8 @@ function RecordingsList({
   snapshot: MediaSnapshot;
   online: boolean;
   scope: string;
+  localDisabled?: boolean;
+  batch?: boolean;
   page: number;
   onPageChange: (page: number) => void;
   pageSize: number;
@@ -2265,6 +2346,11 @@ function RecordingsList({
         <Text size="xs" c="dimmed">
           {t('media.recordSaveHint')}
         </Text>
+        {localDisabled ? (
+          <Text size="xs" c="dimmed" className="batch-local-hint">
+            {t('deviceList.batchLocalRecording')}
+          </Text>
+        ) : null}
         {deviceRecording && recordings.length > 0 ? (
           <Text size="xs" c="dimmed">
             {t('media.recordingPlayLockedHint')}
@@ -2312,7 +2398,7 @@ function RecordingsList({
                         size="md"
                         variant="subtle"
                         color={localPlaying ? 'blue' : 'gray'}
-                        disabled={!connected || !online}
+                        disabled={!connected || !online || localDisabled}
                         aria-label={
                           localPlaying
                             ? t('media.recordingStopLocal')
@@ -2324,14 +2410,19 @@ function RecordingsList({
                             : t('media.recordingPlayLocal')
                         }
                         onClick={() => {
+                          if (localDisabled) {
+                            return;
+                          }
                           if (localPlaying) {
                             controller.stopRecordingLocalPlayback();
                           } else if (!controller.playRecordingLocal(item.id)) {
-                            flashFeedback(
-                              scope,
-                              'matrix.feedback.failed',
-                              'error',
-                            );
+                            if (!batch) {
+                              flashFeedback(
+                                scope,
+                                'deviceFeedback.failed',
+                                'error',
+                              );
+                            }
                           }
                         }}
                       >
@@ -2362,11 +2453,13 @@ function RecordingsList({
                           if (devicePlaying) {
                             controller.stopRecordingPlayback();
                           } else if (!controller.playRecording(item.id)) {
-                            flashFeedback(
-                              scope,
-                              'matrix.feedback.failed',
-                              'error',
-                            );
+                            if (!batch) {
+                              flashFeedback(
+                                scope,
+                                'deviceFeedback.failed',
+                                'error',
+                              );
+                            }
                           }
                         }}
                       >
@@ -2382,7 +2475,7 @@ function RecordingsList({
                             size="md"
                             variant="subtle"
                             color="gray"
-                            disabled={!connected || !online}
+                            disabled={!connected || !online || localDisabled}
                             aria-label={t('media.recordingDownload')}
                             title={t('media.recordingDownload')}
                           >
@@ -2391,7 +2484,11 @@ function RecordingsList({
                         </Menu.Target>
                         <Menu.Dropdown>
                           <Menu.Item
+                            disabled={localDisabled}
                             onClick={() => {
+                              if (localDisabled) {
+                                return;
+                              }
                               if (
                                 controller.downloadRecording(item.id, 'wav')
                               ) {
@@ -2406,7 +2503,11 @@ function RecordingsList({
                             {t('media.recordingDownloadWav')}
                           </Menu.Item>
                           <Menu.Item
+                            disabled={localDisabled}
                             onClick={() => {
+                              if (localDisabled) {
+                                return;
+                              }
                               if (
                                 controller.downloadRecording(item.id, 'opus')
                               ) {
@@ -2431,11 +2532,13 @@ function RecordingsList({
                         title={t('media.recordingDelete')}
                         onClick={() => {
                           if (controller.deleteRecording(item.id)) {
-                            flashFeedback(
-                              scope,
-                              'media.recordingDeleted',
-                              'ok',
-                            );
+                            if (!batch) {
+                              flashFeedback(
+                                scope,
+                                'media.recordingDeleted',
+                                'ok',
+                              );
+                            }
                           }
                         }}
                       >
@@ -2469,6 +2572,8 @@ function RecordOnlyRecordings({
   controller,
   snapshot,
   online,
+  localDisabled = false,
+  batch = false,
   open,
   onToggle,
   onToggleRecord,
@@ -2481,6 +2586,8 @@ function RecordOnlyRecordings({
   controller: MediaController;
   snapshot: MediaSnapshot;
   online: boolean;
+  localDisabled?: boolean;
+  batch?: boolean;
   open: boolean;
   onToggle: () => void;
   onToggleRecord: () => void;
@@ -2549,6 +2656,8 @@ function RecordOnlyRecordings({
           snapshot={snapshot}
           online={online}
           scope={scope}
+          localDisabled={localDisabled}
+          batch={batch}
           page={page}
           onPageChange={onPageChange}
           pageSize={pageSize}
@@ -2614,10 +2723,12 @@ function BrowserCameraCard({
   controller,
   snapshot,
   online,
+  localDisabled = false,
 }: {
   controller: MediaController;
   snapshot: MediaSnapshot;
   online: boolean;
+  localDisabled?: boolean;
 }) {
   const { t } = useTranslation();
   const { connected, remote, cameraRecording, cameraClip } = snapshot;
@@ -2625,6 +2736,30 @@ function BrowserCameraCard({
     (node: HTMLVideoElement | null) => controller.bindPreview(node),
     [controller],
   );
+
+  if (localDisabled) {
+    return (
+      <section
+        className="panel media-section media-source-card batch-local-card"
+        data-source="browser-camera"
+        aria-disabled="true"
+      >
+        <Group justify="space-between" gap="xs" wrap="nowrap">
+          <Group gap={6} wrap="nowrap" className="media-source-title">
+            <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+              {t('media.browserCamera')}
+            </Text>
+          </Group>
+          <Badge size="xs" variant="light" color="gray">
+            {t('deviceList.batchLocalDisabled')}
+          </Badge>
+        </Group>
+        <Text size="xs" c="dimmed" mt="xs">
+          {t('deviceList.batchLocalCamera')}
+        </Text>
+      </section>
+    );
+  }
 
   return (
     <section
@@ -2711,9 +2846,12 @@ function BrowserCameraCard({
 export function MediaVideoSection({
   session,
   online = true,
+  controller: override,
+  localDisabled = false,
 }: MediaSectionProps) {
   const { t } = useTranslation();
-  const controller = useMediaController(session);
+  const liveController = useMediaController(session);
+  const controller = override ?? liveController;
   const snapshot = useMediaSnapshot(controller);
   const { connected, fps, deviceVideo, remote } = snapshot;
   const active = connected && online;
@@ -2756,14 +2894,22 @@ export function MediaVideoSection({
         controller={controller}
         snapshot={snapshot}
         online={online}
+        localDisabled={localDisabled}
       />
     </Stack>
   );
 }
 
-function MediaAlerts({ session }: { session: DeviceSession }) {
+function MediaAlerts({
+  session,
+  controller: override,
+}: {
+  session: DeviceSession;
+  controller?: MediaController;
+}) {
   const { t } = useTranslation();
-  const controller = useMediaController(session);
+  const liveController = useMediaController(session);
+  const controller = override ?? liveController;
   const snapshot = useMediaSnapshot(controller);
   const insecure = typeof window !== 'undefined' && !window.isSecureContext;
   if (!snapshot.error && !insecure) {
@@ -2817,7 +2963,7 @@ export function MediaSectionContent({
   }
   return (
     <>
-      <MediaAlerts session={props.session} />
+      <MediaAlerts session={props.session} controller={props.controller} />
       {content}
     </>
   );

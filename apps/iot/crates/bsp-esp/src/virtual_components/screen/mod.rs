@@ -93,12 +93,13 @@ impl Screen {
 }
 
 impl RgbLight for Screen {
-    fn set_rgb(&mut self, color: Rgb) {
+    fn set_rgb(&mut self, color: Rgb) -> bool {
         if !self.owner.accepts_color(color) {
-            return;
+            return true;
         }
         self.fill(color);
         self.page_dirty = true;
+        true
     }
 }
 

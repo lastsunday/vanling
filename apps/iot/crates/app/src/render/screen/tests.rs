@@ -29,7 +29,9 @@ impl ScreenPainter for NullPainter {
 }
 
 struct ScreenState {
+    attempts: u32,
     fills: u32,
+    failures_remaining: u32,
     color: Rgb,
     backlight: u8,
     ceiling: u8,
@@ -48,7 +50,9 @@ struct FakeScreen(Rc<RefCell<ScreenState>>);
 impl FakeScreen {
     fn new() -> Self {
         Self(Rc::new(RefCell::new(ScreenState {
+            attempts: 0,
             fills: 0,
+            failures_remaining: 0,
             color: Rgb(0, 0, 0),
             backlight: 100,
             ceiling: 100,
@@ -68,13 +72,19 @@ impl FakeScreen {
 }
 
 impl RgbLight for FakeScreen {
-    fn set_rgb(&mut self, color: Rgb) {
+    fn set_rgb(&mut self, color: Rgb) -> bool {
         let mut screen = self.0.borrow_mut();
+        screen.attempts += 1;
         if screen.owner_camera {
-            return;
+            return true;
+        }
+        if screen.failures_remaining > 0 {
+            screen.failures_remaining -= 1;
+            return false;
         }
         screen.fills += 1;
         screen.color = color;
+        true
     }
 }
 
@@ -184,6 +194,29 @@ fn renderer() -> (ScreenRenderer, Rc<RefCell<ScreenState>>) {
         ScreenRenderer::new(0, Box::new(screen), Box::new(NullPainter), true),
         state,
     )
+}
+
+#[test]
+fn a_failed_ground_write_retries_on_the_next_step() {
+    let screen = FakeScreen::new();
+    let state = screen.handle();
+    let mut r = ScreenRenderer::new(0, Box::new(screen), Box::new(NullPainter), false);
+    state.borrow_mut().failures_remaining = 1;
+    assert_eq!(
+        r.on_appearance(
+            Appearance::Frame(&frame_on(PageId::Env, Mode::Continuous)),
+            0
+        ),
+        Drive::TimeDriven
+    );
+    assert_eq!(state.borrow().fills, 0);
+    assert_eq!(r.step(20), Drive::Idle);
+    assert_eq!(state.borrow().attempts, 2);
+    assert_eq!(state.borrow().fills, 1);
+    assert_eq!(
+        state.borrow().color,
+        Theme::of(ThemeId::Dark).ground.rgb888()
+    );
 }
 
 #[test]

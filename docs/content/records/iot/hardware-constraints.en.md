@@ -3,8 +3,8 @@ title = "Hardware Constraint Record"
 weight = 20
 sort_by = "weight"
 [extra]
-source_file_hash = "1461dd9244354fd0e27e509380506ae6aa58ec80"
-translated_at = "2026-12-14T04:20:00Z"
+source_file_hash = "4ee6ba7d35dcabafe439e72d68fbc183f9e2f78e"
+translated_at = "2026-12-22T02:32:57Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -204,7 +204,7 @@ The pixel layer was tightened at the same time (the 16-row full-page golden hash
 - **Safe mode still keeps Wi-Fi and a read-only diagnostic surface**: it skips `Board::new`, takes only `WIFI`/`FLASH`/`TIMG0`/`FROM_CPU_INTR0`, and brings the stack up with `try_init_heap()` and `EspStation`. It first tries one station attempt with the stored network; if it gets an address within 20 s it serves diagnostics at the station address; otherwise it opens AP `vanling-safe-xxxx` (192.168.4.1), with read-only text pages at `GET /`, `/status`, `/health`, and 400 for other methods/paths.
 - **Safe mode latches**: once `enter_safe_mode()` is set, panic, `crashed_reset()` and heap/board failures all `park_forever()` without arming the watchdog; only a power cycle returns to one normal boot (the reset button and a reflash leave `store0` alone). When the diagnostic path itself panics, the evidence is still there.
 - **The feed is an ordinary task on the coordinator**, waking every 1 s; `1 s × 3 ≤ 5 s` is a compile-time assertion. It does **not** cover an independent executor or the other core stuck on its own while the coordinator keeps running.
-- **WS2812 no longer panics**: the C6's lamp is its only panel, and a write failure used to `expect` every frame, becoming a 5 s reboot loop; now it logs one `[RGB]` warning and clears the flag on success.
+- **WS2812 writes retry on failure**: the C6's lamp is its only panel, and a write failure used to `expect` every frame (a 5 s reboot loop) and was swallowed; now `RgbLight::set_rgb` returns whether the write landed, `Ws2812RgbLed` returns `false` on failure and keeps the single `[RGB]` warning (with the error), `ColorOutput` commits the dedup colour only after success and sets `retry` on failure, `LampRenderer`/`ScreenRenderer` keep retrying while retrying or steady, and demand switching to Off clears retry to avoid spinning. `[test]` covers rewriting black/theme ground after a failure and resuming dedup after success; `moon run iot:test`, `iot:test-bsp`, and `iot:check-s3`/`check-c6`/`check-host` passed; the C6 lamp turning off after stopping a task was not re-verified on hardware.
 - `[measured, 2026-12-14]` Panic → `custom_halt` → reset, five consecutive crashes really entering safe mode, and a reset or a reflash preserving `store0` are all reproduced (see above).
 - `[as-reported]` The safe-mode open AP (`vanling-safe-xxxx`) has not been read from a real browser yet: every entry so far had the stored network associate.
 

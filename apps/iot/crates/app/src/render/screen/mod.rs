@@ -127,8 +127,11 @@ impl ScreenRenderer {
         self.surface.set_backlight(snapshot.backlight.level());
     }
 
-    /// Whether the glass still has a glow to step. A steady colour is already painted.
+    /// Whether the glass still has a glow to step or a failed colour write to retry.
     fn drive(&self) -> Drive {
+        if self.color.retrying() {
+            return Drive::TimeDriven;
+        }
         match self.breath {
             Some(breath) if breath.pattern != GlowPattern::Steady => Drive::TimeDriven,
             _ => Drive::Idle,
@@ -359,6 +362,8 @@ impl Renderer for ScreenRenderer {
         if self.breath.is_some() {
             self.present(now_ms);
             self.paint_last(now_ms);
+        } else if self.color.retrying() {
+            self.present(now_ms);
         }
         if self.owed()
             || self

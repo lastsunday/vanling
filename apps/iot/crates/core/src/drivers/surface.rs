@@ -193,7 +193,8 @@ pub enum SurfaceRole {
 
 /// A surface that accepts one colour.
 pub trait RgbLight {
-    fn set_rgb(&mut self, color: Rgb);
+    /// Writes one colour; `false` means the surface did not take it and the write should retry.
+    fn set_rgb(&mut self, color: Rgb) -> bool;
 }
 
 /// A colour surface that also draws frames: it owns a backlight, throttles its own repaints,

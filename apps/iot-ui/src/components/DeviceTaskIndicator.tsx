@@ -66,7 +66,7 @@ export function DeviceTaskIndicator({
           disabled={!online || empty}
           onClick={onStopAll}
         >
-          {t('matrix.stopTasks')}
+          {t('device.stopTasks')}
         </Button>
       </Popover.Dropdown>
     </Popover>

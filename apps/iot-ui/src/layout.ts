@@ -2,14 +2,35 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { migrateSectionId, type SectionId } from './sections';
 
 export type ColumnMode = 'auto' | '1' | '2' | '3' | '4';
+export type DeviceViewMode = 'cards' | 'list';
+export type DeviceListColumn =
+  | 'health'
+  | 'network'
+  | 'resources'
+  | 'tasks'
+  | 'activity'
+  | 'capabilities'
+  | 'motion';
 
-export interface GridPrefs {
+export interface DeviceViewPrefs {
   columns: ColumnMode;
+  view: DeviceViewMode;
+  listColumns: DeviceListColumn[];
 }
 
-const STORAGE_KEY = 'vanling.device-grid';
-const CHANNEL_NAME = 'vanling.device-grid';
+const STORAGE_KEY = 'vanling.device-view';
+const CHANNEL_NAME = 'vanling.device-view';
 const COLUMN_MODES: readonly ColumnMode[] = ['auto', '1', '2', '3', '4'];
+const VIEW_MODES: readonly DeviceViewMode[] = ['cards', 'list'];
+const LIST_COLUMNS: readonly DeviceListColumn[] = [
+  'health',
+  'network',
+  'resources',
+  'tasks',
+  'activity',
+  'capabilities',
+  'motion',
+];
 
 let activeChannel: BroadcastChannel | null = null;
 
@@ -17,34 +38,58 @@ function isColumnMode(value: unknown): value is ColumnMode {
   return typeof value === 'string' && (COLUMN_MODES as readonly string[]).includes(value);
 }
 
-function normalize(value: unknown): GridPrefs {
-  if (!value || typeof value !== 'object') {
-    return { columns: 'auto' };
-  }
-  const raw = value as { columns?: unknown };
-  return { columns: isColumnMode(raw.columns) ? raw.columns : 'auto' };
+function isViewMode(value: unknown): value is DeviceViewMode {
+  return typeof value === 'string' && (VIEW_MODES as readonly string[]).includes(value);
 }
 
-function parse(raw: string | null): GridPrefs {
+function isListColumn(value: unknown): value is DeviceListColumn {
+  return typeof value === 'string' && (LIST_COLUMNS as readonly string[]).includes(value);
+}
+
+function defaultPrefs(): DeviceViewPrefs {
+  return { columns: 'auto', view: 'cards', listColumns: [] };
+}
+
+function normalizeListColumns(value: unknown): DeviceListColumn[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const selected = new Set(value.filter(isListColumn));
+  return LIST_COLUMNS.filter((column) => selected.has(column));
+}
+
+function normalize(value: unknown): DeviceViewPrefs {
+  if (!value || typeof value !== 'object') {
+    return defaultPrefs();
+  }
+  const raw = value as { columns?: unknown; view?: unknown; listColumns?: unknown };
+  return {
+    columns: isColumnMode(raw.columns) ? raw.columns : 'auto',
+    view: isViewMode(raw.view) ? raw.view : 'cards',
+    listColumns: normalizeListColumns(raw.listColumns),
+  };
+}
+
+function parse(raw: string | null): DeviceViewPrefs {
   if (!raw) {
-    return { columns: 'auto' };
+    return defaultPrefs();
   }
   try {
     return normalize(JSON.parse(raw));
   } catch {
-    return { columns: 'auto' };
+    return defaultPrefs();
   }
 }
 
-export function loadGridPrefs(): GridPrefs {
+export function loadDeviceViewPrefs(): DeviceViewPrefs {
   try {
     return parse(localStorage.getItem(STORAGE_KEY));
   } catch {
-    return { columns: 'auto' };
+    return defaultPrefs();
   }
 }
 
-function persist(prefs: GridPrefs): void {
+function persist(prefs: DeviceViewPrefs): void {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
   } catch {
@@ -57,11 +102,13 @@ function persist(prefs: GridPrefs): void {
   }
 }
 
-export function useGridPrefs(): {
-  prefs: GridPrefs;
+export function useDeviceViewPrefs(): {
+  prefs: DeviceViewPrefs;
   setColumns: (columns: ColumnMode) => void;
+  setView: (view: DeviceViewMode) => void;
+  setListColumns: (columns: readonly DeviceListColumn[]) => void;
 } {
-  const [prefs, setPrefs] = useState<GridPrefs>(loadGridPrefs);
+  const [prefs, setPrefs] = useState<DeviceViewPrefs>(loadDeviceViewPrefs);
   const latest = useRef(prefs);
   latest.current = prefs;
 
@@ -93,7 +140,7 @@ export function useGridPrefs(): {
     };
   }, []);
 
-  const change = useCallback((next: GridPrefs) => {
+  const change = useCallback((next: DeviceViewPrefs) => {
     latest.current = next;
     setPrefs(next);
     persist(next);
@@ -104,7 +151,18 @@ export function useGridPrefs(): {
     [change],
   );
 
-  return { prefs, setColumns };
+  const setView = useCallback(
+    (view: DeviceViewMode) => change({ ...latest.current, view }),
+    [change],
+  );
+
+  const setListColumns = useCallback(
+    (listColumns: readonly DeviceListColumn[]) =>
+      change({ ...latest.current, listColumns: normalizeListColumns(listColumns) }),
+    [change],
+  );
+
+  return { prefs, setColumns, setView, setListColumns };
 }
 
 

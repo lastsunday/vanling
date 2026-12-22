@@ -3,31 +3,46 @@ import {
   loadAudioSourceCollapsed,
   loadAudioSourcePrefs,
   loadCardSectionPrefs,
-  loadGridPrefs,
+  loadDeviceViewPrefs,
   saveAudioSourceCollapsed,
   saveAudioSourcePrefs,
   saveCardSectionPrefs,
 } from '../src/layout';
 import { deviceId as deviceA } from './fixtures';
 
-describe('grid prefs', () => {
+describe('device view prefs', () => {
   beforeEach(() => {
     localStorage.clear();
   });
 
-  it('drops legacy card sizes while keeping the column mode', () => {
-    localStorage.setItem(
-      'vanling.device-grid',
-      JSON.stringify({ columns: '3', sizes: { 'http://device.local': 'wide' } }),
-    );
-    expect(loadGridPrefs()).toEqual({ columns: '3' });
+  it('defaults to cards with compact list columns', () => {
+    expect(loadDeviceViewPrefs()).toEqual({ columns: 'auto', view: 'cards', listColumns: [] });
   });
 
-  it('falls back to auto for invalid or missing prefs', () => {
-    localStorage.setItem('vanling.device-grid', JSON.stringify({ columns: '9' }));
-    expect(loadGridPrefs()).toEqual({ columns: 'auto' });
-    localStorage.removeItem('vanling.device-grid');
-    expect(loadGridPrefs()).toEqual({ columns: 'auto' });
+  it('keeps valid columns, view and list columns including new diagnostics', () => {
+    localStorage.setItem(
+      'vanling.device-view',
+      JSON.stringify({
+        columns: '3',
+        view: 'list',
+        listColumns: ['capabilities', 'motion', 'health', 'network', 'activity'],
+      }),
+    );
+    expect(loadDeviceViewPrefs()).toEqual({
+      columns: '3',
+      view: 'list',
+      listColumns: ['health', 'network', 'activity', 'capabilities', 'motion'],
+    });
+  });
+
+  it('falls back for invalid or corrupt prefs', () => {
+    localStorage.setItem(
+      'vanling.device-view',
+      JSON.stringify({ columns: '9', view: 'table', listColumns: ['bogus'] }),
+    );
+    expect(loadDeviceViewPrefs()).toEqual({ columns: 'auto', view: 'cards', listColumns: [] });
+    localStorage.setItem('vanling.device-view', '{');
+    expect(loadDeviceViewPrefs()).toEqual({ columns: 'auto', view: 'cards', listColumns: [] });
   });
 });
 

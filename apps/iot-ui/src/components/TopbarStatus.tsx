@@ -50,7 +50,7 @@ function useFleetSummary(entries: readonly DeviceEntry[]) {
   return { total: entries.length, online, attention, paused, tasks };
 }
 
-/** Fleet online/attention summary that opens the device matrix. */
+/** Fleet online/attention summary that opens the device list. */
 export function TopbarStatus({
   entries,
   onOpen,
@@ -74,8 +74,8 @@ export function TopbarStatus({
       type="button"
       className="topbar-status"
       onClick={onOpen}
-      title={t('device.openMatrix')}
-      aria-label={`${t('device.openMatrix')}: ${t('device.onlineRatio', { online, total })}`}
+      title={t('device.openList')}
+      aria-label={`${t('device.openList')}: ${t('device.onlineRatio', { online, total })}`}
     >
       <span className={`status-dot ${tone}`} aria-hidden />
       <span className="topbar-status-text mono">

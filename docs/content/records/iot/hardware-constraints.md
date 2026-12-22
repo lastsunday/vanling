@@ -199,7 +199,7 @@ host 数出 `wrap` 每帧 2,394 次，Attitude 只有 45 个文本节点（约 5
 - **安全模式仍保留 Wi-Fi 与只读诊断面**：不走 `Board::new`，只取 `WIFI`/`FLASH`/`TIMG0`/`FROM_CPU_INTR0`，用 `try_init_heap()` 和 `EspStation` 起栈。先用已存网络做一次 station 尝试，20 s 内拿到地址就以 station 地址提供诊断；否则拉开放 AP `vanling-safe-xxxx`（192.168.4.1），页面是 `GET /`、`/status`、`/health` 的只读文本，其它方法/路径 400。
 - **安全模式锁存**：`enter_safe_mode()` 置位后，panic、`crashed_reset()`、堆/板级失败一律 `park_forever()`，不武装看门狗；只有断电回到一次正常启动（复位键与重烧不改 `store0`）。诊断路径自己 panic 时证据也还在。
 - **喂狗是 coordinator 上的普通任务**，每 1 s 醒一次；`1 s × 3 ≤ 5 s` 是编译期断言。它**不覆盖**独立执行器或另一颗核单独卡住而 coordinator 照跑的情况。
-- **WS2812 不再 panic**：C6 的灯是唯一面板，写失败原来每帧 `expect`，会变成 5 s 重启环；现在只记一次 `[RGB]` 警告，成功后清标志。
+- **WS2812 写失败会重试**：C6 的灯是唯一面板，写失败原来每帧 `expect`（5 s 重启环）且吞错；现在 `RgbLight::set_rgb` 返回是否写入，`Ws2812RgbLed` 失败返回 `false` 并保留单次 `[RGB]` 警告（带错误），`ColorOutput` 只在成功后提交去重颜色并在失败时置 `retry`，`LampRenderer`/`ScreenRenderer` 在重试或 steady 时持续重试，demand 切到 Off 时清除重试避免空转。`[测试]` 覆盖失败后重写黑色/主题底色与成功后去重；`moon run iot:test`、`iot:test-bsp`、`iot:check-s3`/`check-c6`/`check-host` 通过，C6 真机停止任务后的灯灭未复测。
 - `[实测，2026-12-14]` panic → `custom_halt` → 复位、连续 5 次崩溃真的进安全模式、复位与重烧保留 `store0` 三项都已复现（见上）。
 - `[据称]` 安全模式的开放 AP（`vanling-safe-xxxx`）还没在真机浏览器上读过：每次进安全模式时已存网络都连上了。
 

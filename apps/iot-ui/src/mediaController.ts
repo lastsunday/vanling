@@ -70,7 +70,7 @@ export type MediaTask =
   | 'glow'
   | 'backlight';
 
-/** Active tasks for one device; the task bar and matrix both read this projection. */
+/** Active tasks for one device; shared by task indicators, cards and the device list. */
 export function activeMediaTasks(
   snapshot: MediaSnapshot,
   state: DeviceState | null,
@@ -2034,7 +2034,7 @@ export class MediaController {
   }
 
   /** Stops every local task; sends device releases only for lanes this controller opened. */
-  private stopAll(send: boolean): void {
+  private stopAll(send: boolean): boolean {
     if (this.recorder && this.recorder.state !== 'inactive') {
       this.stopCameraRecording();
     }
@@ -2060,18 +2060,19 @@ export class MediaController {
     this.captureSent = false;
     this.videoOpen = false;
     this.pendingDownload = null;
+    let ok = true;
     if (send) {
       if (hadAudio) {
-        this.session.sendMedia({ audio: false });
+        ok = this.session.sendMedia({ audio: false }) && ok;
       }
       if (hadVideo) {
         this.session.closeVideo();
       }
       if (hadRecording) {
-        this.session.sendAction({ op: 'recording', action: 'stop' });
+        ok = this.session.sendAction({ op: 'recording', action: 'stop' }) && ok;
       }
       if (hadPlayback) {
-        this.session.sendAction({ op: 'recording', action: 'stopPlay' });
+        ok = this.session.sendAction({ op: 'recording', action: 'stopPlay' }) && ok;
       }
     }
     this.patch({
@@ -2087,21 +2088,22 @@ export class MediaController {
       recordingDownload: null,
       downloadedRecording: null,
     });
+    return ok;
   }
 
   /** Stops every task explicitly, releases open device lanes and turns the lights off. */
-  stopAllTasks(): void {
+  stopAllTasks(): 'stopped' | 'failed' {
     if (this.disposed) {
-      return;
+      return 'stopped';
     }
-    this.stopAll(true);
+    let ok = this.stopAll(true);
     const state = this.session.getSnapshot().state;
-    if (!state) {
-      return;
+    if (state) {
+      for (const action of lightActions(state, false)) {
+        ok = this.session.sendAction(action) && ok;
+      }
     }
-    for (const action of lightActions(state, false)) {
-      this.session.sendAction(action);
-    }
+    return ok ? 'stopped' : 'failed';
   }
 
   stopTask(task: MediaTask): void {

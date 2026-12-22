@@ -189,8 +189,9 @@ describe('console entry', () => {
     expect(document.documentElement.dataset.deckTheme).toBe('nord');
     expect(localStorage.getItem('vanling.palette')).toBe('nord');
 
-    fireEvent.click(screen.getByRole('button', { name: /Open device matrix/ }));
-    await waitFor(() => expect(document.querySelector('.matrix-modal')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: /Open device list/ }));
+    await waitFor(() => expect(document.querySelector('.device-list')).toBeTruthy());
+    expect(JSON.parse(localStorage.getItem('vanling.device-view') ?? '{}').view).toBe('list');
     expect(errors).not.toHaveBeenCalled();
   });
 

@@ -1,14 +1,12 @@
 import { useMemo, useState, type DragEvent } from 'react';
 import {
   ActionIcon,
-  Affix,
   Button,
   Group,
   Menu,
   Modal,
   Stack,
   Text,
-  Tooltip,
 } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import type { ActionSender } from '../action';
@@ -26,14 +24,14 @@ import {
 import type { DeviceInfo } from '../schemas';
 import { availableSections, selectionForSection, type SectionId } from '../sections';
 import { useDeviceSnapshot } from '../session';
-import { useCardSectionPrefs, useGridPrefs } from '../layout';
+import { useCardSectionPrefs, type ColumnMode, type DeviceViewPrefs } from '../layout';
 import { CommandFeedback } from './CommandFeedback';
 import { CopyValueButton } from './CopyValueButton';
 import { DeviceCardSections } from './DeviceCardSections';
 import { LocalAccessNotice } from './LocalAccessNotice';
 import { DeviceTaskIndicator } from './DeviceTaskIndicator';
 import { reportFeedback } from './DeviceControls';
-import { DragIcon, MoreIcon, PlusIcon } from './Icons';
+import { DragIcon, MoreIcon } from './Icons';
 
 function fallbackInfo(entry: DeviceEntry): DeviceInfo {
   return {
@@ -116,8 +114,7 @@ export function DeviceCard({
     reportFeedback('stopped', entry.id);
   };
   const stopAllTasks = () => {
-    controller.stopAllTasks();
-    reportFeedback('stopped', entry.id);
+    reportFeedback(controller.stopAllTasks(), entry.id);
   };
   const setHidden = (hidden: boolean) => {
     update((current) => ({ ...current, hidden }));
@@ -402,19 +399,22 @@ export function DeviceCard({
 
 export function DevicesView({
   entries,
+  prefs,
+  setColumns,
   onOpen,
   onAdd,
   onEdit,
   onRemove,
 }: {
   entries: readonly DeviceEntry[];
+  prefs: DeviceViewPrefs;
+  setColumns: (columns: ColumnMode) => void;
   onOpen: (entry: DeviceEntry, selection?: string) => void;
   onAdd: () => void;
   onEdit: (entry: DeviceEntry) => void;
   onRemove: (entry: DeviceEntry) => void;
 }) {
   const { t } = useTranslation();
-  const { prefs, setColumns } = useGridPrefs();
   const [drag, setDrag] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
 
@@ -506,24 +506,6 @@ export function DevicesView({
           ))}
         </div>
       )}
-
-      {entries.length > 0 ? (
-        <Affix position={{ bottom: 24, right: 24 }} zIndex={90} className="device-add-affix">
-          <Tooltip label={t('device.add')}>
-            <ActionIcon
-              size="xl"
-              radius="xl"
-              variant="default"
-              color="gray"
-              aria-label={t('device.add')}
-              className="device-add-fab"
-              onClick={onAdd}
-            >
-              <PlusIcon size={22} />
-            </ActionIcon>
-          </Tooltip>
-        </Affix>
-      ) : null}
     </Stack>
   );
 }

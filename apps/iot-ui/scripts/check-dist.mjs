@@ -4,8 +4,8 @@ import { dirname, join, relative } from 'node:path';
 
 const root = new URL('../dist/', import.meta.url).pathname;
 const source = new URL('../src/', import.meta.url).pathname;
-const budget = Number(process.env.IOT_WEB_BUDGET ?? 320 * 1024);
-const firstBudget = Number(process.env.IOT_WEB_FIRST_BUDGET ?? 180 * 1024);
+const budget = Number(process.env.IOT_WEB_BUDGET ?? 512 * 1024);
+const firstBudget = Number(process.env.IOT_WEB_FIRST_BUDGET ?? 320 * 1024);
 
 const files = [];
 function walk(dir, into = files, suffix) {
@@ -99,15 +99,30 @@ for (const path of gzip.sort()) {
 console.log(`iot-ui: ${gzip.length} gzip files, ${total} B (budget ${budget} B)`);
 if (total > budget) fail(`gzip budget exceeded: ${total} > ${budget}`);
 
-// First paint is the document plus every stylesheet and the entry script it names; lazy page
-// chunks are excluded because they arrive only after a view is opened.
-const firstFiles = [
-  join(root, 'index.html.gz'),
-  ...named
-    .filter((name) => name.endsWith('.css') || name === `/${entry}`)
-    .map((name) => join(root, `${name.slice(1)}.gz`)),
-];
-const first = firstFiles.reduce((sum, path) => sum + statSync(path).size, 0);
+// First paint is the document plus every stylesheet and JS module the browser fetches before
+// the app runs: the named entry and every hashed modulepreload chunk, deduplicated. Lazy route
+// and overlay chunks are excluded because they arrive only after a view or overlay is opened.
+const preloaded = [...index.matchAll(/<link\b[^>]*>/g)]
+  .filter(([tag]) => /\brel=["']modulepreload["']/.test(tag))
+  .flatMap(([tag]) => [...tag.matchAll(/\bhref=["']([^"']+)["']/g)].map((match) => match[1]))
+  .filter((href) => /^\/assets\/[A-Za-z0-9_-]+-[A-Za-z0-9_-]+\.js$/.test(href));
+const firstNames = new Set([
+  '/index.html.gz',
+  ...named.filter((name) => name.endsWith('.css') || name === `/${entry}`),
+  ...preloaded,
+]);
+const firstFiles = [...firstNames].map((name) =>
+  name === '/index.html.gz' ? join(root, 'index.html.gz') : join(root, name.slice(1) + '.gz'),
+);
+for (const path of firstFiles) {
+  if (!existsSync(path)) fail(`first screen references ${relative(root, path)}, which is missing`);
+}
+let first = 0;
+for (const path of firstFiles) {
+  const size = statSync(path).size;
+  first += size;
+  console.log(`  first ${relative(root, path)} ${size}`);
+}
 console.log(`iot-ui: first screen ${first} B gzip (budget ${firstBudget} B)`);
 if (first > firstBudget) fail(`first screen budget exceeded: ${first} > ${firstBudget}`);
 

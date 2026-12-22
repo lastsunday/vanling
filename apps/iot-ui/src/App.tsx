@@ -15,8 +15,7 @@ import {
 import { useMantineColorScheme } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import { hello as fetchHello } from './api';
-import { AddDeviceModal } from './components/AddDeviceModal';
-import { DeviceCard, DevicesView } from './components/DeviceCard';
+import { DevicesHome } from './components/DevicesHome';
 import { SearchIcon, SlidersIcon } from './components/Icons';
 import { LanguageSwitch } from './components/LanguageSwitch';
 import { MobileNav, SidebarNav } from './components/SidebarNav';
@@ -26,16 +25,23 @@ import { deviceStore, useDevices, type DeviceEntry } from './devices';
 import { devDeviceAddress, hostOrigin, hostProbeEnabled } from './endpoint';
 import { isDeviceId } from './identity';
 import { syncSessions } from './hub';
-import { DevicePage } from './pages/DevicePage';
-import { KeyGate } from './pages/KeyGate';
-import { Setup } from './pages/Setup';
+import { useDeviceViewPrefs } from './layout';
 import type { Hello } from './schemas';
 
 const CommandPalette = lazy(() =>
   import('./components/CommandPalette').then((module) => ({ default: module.CommandPalette })),
 );
-const DeviceMatrix = lazy(() =>
-  import('./components/DeviceMatrix').then((module) => ({ default: module.DeviceMatrix })),
+const AddDeviceModal = lazy(() =>
+  import('./components/AddDeviceModal').then((module) => ({ default: module.AddDeviceModal })),
+);
+const DevicePage = lazy(() =>
+  import('./pages/DevicePage').then((module) => ({ default: module.DevicePage })),
+);
+const KeyGate = lazy(() =>
+  import('./pages/KeyGate').then((module) => ({ default: module.KeyGate })),
+);
+const Setup = lazy(() =>
+  import('./pages/Setup').then((module) => ({ default: module.Setup })),
 );
 
 interface Route {
@@ -103,10 +109,10 @@ export function App() {
   const entries = useDevices();
   const [dismissedGate, setDismissedGate] = useState(false);
   const [route, navigate] = useHashRoute();
+  const { prefs, setColumns, setView, setListColumns } = useDeviceViewPrefs();
   const [addOpen, setAddOpen] = useState(false);
   const [editEntry, setEditEntry] = useState<DeviceEntry | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [matrixOpen, setMatrixOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [palette, setPalette] = useState<Palette>(storedPalette);
   const { colorScheme, setColorScheme } = useMantineColorScheme();
@@ -195,22 +201,28 @@ export function App() {
   }
 
   if (local?.setup) {
-    return <Setup info={local} />;
+    return (
+      <Suspense fallback={<Center mih="100vh" className="landing-bg"><Loader /></Center>}>
+        <Setup info={local} />
+      </Suspense>
+    );
   }
 
   const localAddress = local ? hostOrigin() : null;
   if (local && localAddress && entries.length === 0 && !dismissedGate) {
     return (
-      <KeyGate
-        info={local}
-        address={localAddress}
-        refused={false}
-        onAccepted={(key, mac) => {
-          const entry = deviceStore.add(localAddress, key, { mac });
-          navigate(entry.id, 'overview');
-        }}
-        onBrowse={() => setDismissedGate(true)}
-      />
+      <Suspense fallback={<Center mih="100vh" className="landing-bg"><Loader /></Center>}>
+        <KeyGate
+          info={local}
+          address={localAddress}
+          refused={false}
+          onAccepted={(key, mac) => {
+            const entry = deviceStore.add(localAddress, key, { mac });
+            navigate(entry.id, 'overview');
+          }}
+          onBrowse={() => setDismissedGate(true)}
+        />
+      </Suspense>
     );
   }
 
@@ -232,6 +244,10 @@ export function App() {
   const browseDevices = () => {
     navigate(null, 'overview');
     setDrawerOpen(false);
+  };
+  const openDeviceList = () => {
+    setView('list');
+    browseDevices();
   };
   const openModules = () => setDrawerOpen(true);
 
@@ -274,7 +290,7 @@ export function App() {
               <span className="topbar-search-label">{t('palette.placeholder')}</span>
               <kbd className="topbar-kbd">{searchShortcut()}</kbd>
             </button>
-            <TopbarStatus entries={entries} onOpen={() => setMatrixOpen(true)} />
+            <TopbarStatus entries={entries} onOpen={openDeviceList} />
             <Popover position="bottom-end" offset={6} width={260} shadow="md" withinPortal>
               <Popover.Target>
                 <ActionIcon
@@ -355,18 +371,24 @@ export function App() {
       <AppShell.Main className="deck-main">
         <div className="deck-content">
           {selectedEntry ? (
-            <DevicePage
-              key={selectedEntry.id}
-              entry={selectedEntry}
-              selection={selection}
-              onSelect={(next) => navigate(selectedEntry.id, next)}
-              onBack={browseDevices}
-              onEdit={() => setEditEntry(selectedEntry)}
-              onRemove={() => removeDevice(selectedEntry)}
-            />
+            <Suspense fallback={<Center mih="20vh"><Loader /></Center>}>
+              <DevicePage
+                key={selectedEntry.id}
+                entry={selectedEntry}
+                selection={selection}
+                onSelect={(next) => navigate(selectedEntry.id, next)}
+                onBack={browseDevices}
+                onEdit={() => setEditEntry(selectedEntry)}
+                onRemove={() => removeDevice(selectedEntry)}
+              />
+            </Suspense>
           ) : (
-            <DevicesView
+            <DevicesHome
               entries={entries}
+              prefs={prefs}
+              setColumns={setColumns}
+              setView={setView}
+              setListColumns={setListColumns}
               onOpen={openDevice}
               onAdd={() => setAddOpen(true)}
               onEdit={(entry) => setEditEntry(entry)}
@@ -411,20 +433,24 @@ export function App() {
 
       <MobileNav onDevices={browseDevices} onModules={openModules} onAdd={() => setAddOpen(true)} active={selectedEntry ? 'device' : 'devices'} />
 
-      <AddDeviceModal
-        opened={addOpen || editEntry !== null}
-        initial={editEntry}
-        defaultAddress={devDeviceAddress() || localAddress || ''}
-        onClose={() => {
-          setAddOpen(false);
-          setEditEntry(null);
-        }}
-        onSaved={(entry) => {
-          if (selectedEntry && editEntry?.id === entry.id) {
-            navigate(entry.id, selection);
-          }
-        }}
-      />
+      {addOpen || editEntry !== null ? (
+        <Suspense fallback={null}>
+          <AddDeviceModal
+            opened
+            initial={editEntry}
+            defaultAddress={devDeviceAddress() || localAddress || ''}
+            onClose={() => {
+              setAddOpen(false);
+              setEditEntry(null);
+            }}
+            onSaved={(entry) => {
+              if (selectedEntry && editEntry?.id === entry.id) {
+                navigate(entry.id, selection);
+              }
+            }}
+          />
+        </Suspense>
+      ) : null}
 
       {paletteOpen ? (
         <Suspense fallback={null}>
@@ -432,7 +458,7 @@ export function App() {
             entries={entries}
             selectedId={selectedEntry?.id ?? null}
             onNavigate={(id, next) => navigate(id, next)}
-            onOpenMatrix={() => setMatrixOpen(true)}
+            onOpenList={openDeviceList}
             onToggleTheme={toggleTheme}
             onAddDevice={() => setAddOpen(true)}
             onClose={() => setPaletteOpen(false)}
@@ -441,19 +467,6 @@ export function App() {
       ) : null}
 
       <ToastHost />
-
-      {matrixOpen ? (
-        <Suspense fallback={null}>
-          <DeviceMatrix
-            entries={entries}
-            onClose={() => setMatrixOpen(false)}
-            onEdit={(entry) => setEditEntry(entry)}
-            onRemove={removeDevice}
-          />
-        </Suspense>
-      ) : null}
     </AppShell>
   );
 }
-
-export { DeviceCard };

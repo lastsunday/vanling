@@ -21,6 +21,7 @@ pub(crate) struct ColorOutput {
     last: Option<Rgb>,
     breath: Option<Breath>,
     demand: Mode,
+    retry: bool,
 }
 
 impl ColorOutput {
@@ -29,6 +30,7 @@ impl ColorOutput {
             last: None,
             breath: None,
             demand: Mode::Continuous,
+            retry: false,
         }
     }
 
@@ -37,17 +39,22 @@ impl ColorOutput {
     pub(crate) fn set_demand(&mut self, mode: Mode) {
         if self.demand.is_collecting() != mode.is_collecting() {
             self.last = None;
+            self.retry = false;
         }
         self.demand = mode;
     }
 
-    /// Whether the renderer has anything to step: a breath still moving.
+    /// Whether the renderer has anything to step: a breath still moving or a failed write.
     pub(crate) fn drive(&self) -> Drive {
-        if self.breath.is_some() {
+        if self.breath.is_some() || self.retry {
             Drive::TimeDriven
         } else {
             Drive::Idle
         }
+    }
+
+    pub(crate) fn retrying(&self) -> bool {
+        self.retry
     }
 
     /// Stops the breath without painting: what being dark means.
@@ -97,15 +104,21 @@ impl ColorOutput {
     fn write<R: RgbLight + ?Sized>(&mut self, light: &mut R, repaint_step: u8, color: Rgb) {
         if !self.demand.is_collecting() {
             self.last = None;
+            self.retry = false;
             return;
         }
-        let repaint = match self.last {
-            None => true,
-            Some(last) => should_repaint(last, color, repaint_step),
-        };
+        let repaint = self.retry
+            || match self.last {
+                None => true,
+                Some(last) => should_repaint(last, color, repaint_step),
+            };
         if repaint {
-            self.last = Some(color);
-            light.set_rgb(color);
+            if light.set_rgb(color) {
+                self.last = Some(color);
+                self.retry = false;
+            } else {
+                self.retry = true;
+            }
         }
     }
 }
@@ -119,6 +132,7 @@ impl ColorOutput {
     /// Forgets the last colour, so the next appearance repaints even if it did not move.
     pub(crate) fn forget_color(&mut self) {
         self.last = None;
+        self.retry = false;
     }
 
     /// A page's own ground: solid and still, whatever the light was doing.

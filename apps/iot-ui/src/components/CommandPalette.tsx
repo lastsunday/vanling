@@ -19,7 +19,7 @@ export function CommandPalette({
   entries,
   selectedId,
   onNavigate,
-  onOpenMatrix,
+  onOpenList,
   onToggleTheme,
   onAddDevice,
   onClose,
@@ -27,7 +27,7 @@ export function CommandPalette({
   entries: readonly DeviceEntry[];
   selectedId: string | null;
   onNavigate: (id: string, selection: string) => void;
-  onOpenMatrix: () => void;
+  onOpenList: () => void;
   onToggleTheme: () => void;
   onAddDevice: () => void;
   onClose: () => void;
@@ -73,11 +73,11 @@ export function CommandPalette({
     }
     list.push(
       {
-        id: 'action:matrix',
+        id: 'action:list',
         group: t('palette.action'),
-        label: t('palette.matrix'),
+        label: t('palette.deviceList'),
         hint: '',
-        run: onOpenMatrix,
+        run: onOpenList,
       },
       {
         id: 'action:theme',
@@ -95,7 +95,7 @@ export function CommandPalette({
       },
     );
     return list;
-  }, [entries, selectedId, t, onNavigate, onOpenMatrix, onToggleTheme, onAddDevice]);
+  }, [entries, selectedId, t, onNavigate, onOpenList, onToggleTheme, onAddDevice]);
 
   const needle = query.trim().toLowerCase();
   const filtered = useMemo(

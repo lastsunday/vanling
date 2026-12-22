@@ -7,7 +7,9 @@ use core::cell::RefCell;
 use iot_core::light::Rgb;
 
 struct LampState {
+    attempts: u32,
     writes: u32,
+    failures_remaining: u32,
     color: Rgb,
 }
 
@@ -16,7 +18,9 @@ struct FakeLamp(Rc<RefCell<LampState>>);
 impl FakeLamp {
     fn new() -> Self {
         Self(Rc::new(RefCell::new(LampState {
+            attempts: 0,
             writes: 0,
+            failures_remaining: 0,
             color: Rgb(0, 0, 0),
         })))
     }
@@ -27,10 +31,16 @@ impl FakeLamp {
 }
 
 impl RgbLight for FakeLamp {
-    fn set_rgb(&mut self, color: Rgb) {
+    fn set_rgb(&mut self, color: Rgb) -> bool {
         let mut lamp = self.0.borrow_mut();
+        lamp.attempts += 1;
+        if lamp.failures_remaining > 0 {
+            lamp.failures_remaining -= 1;
+            return false;
+        }
         lamp.writes += 1;
         lamp.color = color;
+        true
     }
 }
 
@@ -98,6 +108,52 @@ fn a_solid_lamp_writes_the_colour_once() {
     assert_eq!(lamp.borrow().color, Rgb(10, 20, 30));
     assert_eq!(r.on_appearance(color(Rgb(10, 20, 30)), 100), Drive::Idle);
     assert_eq!(lamp.borrow().writes, 1, "the same colour is not rewritten");
+}
+
+#[test]
+fn a_failed_write_retries_until_the_lamp_takes_it() {
+    let (mut r, lamp) = renderer();
+    lamp.borrow_mut().failures_remaining = 2;
+    let off = Appearance::Surface {
+        instance: 0,
+        light: LightAppearance::Off,
+    };
+    assert_eq!(r.on_appearance(off, 0), Drive::TimeDriven);
+    assert_eq!(lamp.borrow().writes, 0, "the first attempt failed");
+    assert_eq!(
+        r.step(20),
+        Drive::TimeDriven,
+        "a second attempt also failed"
+    );
+    assert_eq!(r.step(40), Drive::Idle);
+    assert_eq!(lamp.borrow().attempts, 3);
+    assert_eq!(lamp.borrow().writes, 1);
+    assert_eq!(lamp.borrow().color, Rgb(0, 0, 0));
+    assert_eq!(r.step(60), Drive::Idle);
+    assert_eq!(
+        lamp.borrow().writes,
+        1,
+        "after success the colour is deduped again"
+    );
+}
+
+#[test]
+fn a_failed_steady_write_still_retries() {
+    let (mut r, lamp) = renderer();
+    let frame = FrameSnapshot {
+        steady: true,
+        ..Default::default()
+    };
+    r.on_appearance(Appearance::Frame(&frame), 0);
+    lamp.borrow_mut().failures_remaining = 1;
+    let off = Appearance::Surface {
+        instance: 0,
+        light: LightAppearance::Off,
+    };
+    assert_eq!(r.on_appearance(off, 0), Drive::TimeDriven);
+    assert_eq!(r.step(20), Drive::Idle);
+    assert_eq!(lamp.borrow().writes, 1);
+    assert_eq!(lamp.borrow().color, Rgb(0, 0, 0));
 }
 
 #[test]

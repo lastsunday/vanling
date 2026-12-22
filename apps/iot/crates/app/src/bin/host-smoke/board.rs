@@ -242,8 +242,9 @@ impl HostLight {
 }
 
 impl RgbLight for HostLight {
-    fn set_rgb(&mut self, color: Rgb) {
+    fn set_rgb(&mut self, color: Rgb) -> bool {
         self.record(color);
+        true
     }
 }
 

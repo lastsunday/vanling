@@ -83,8 +83,30 @@ export default defineConfig({
         // Mantine and its React internals into one file per component.
         codeSplitting: {
           groups: [
-            { name: 'mantine', test: /node_modules[\\/]@mantine[\\/]/, priority: 20 },
-            { name: 'vendor', test: /node_modules[\\/]/, priority: 10 },
+            { name: 'mantine', test: /node_modules[\\/]@mantine[\\/]/, priority: 30 },
+            { name: 'vendor', test: /node_modules[\\/]/, priority: 25 },
+            // Modules the main entry uses stay together so lazy groups below cannot pull
+            // shared controls and stores onto the first screen.
+            {
+              name: 'initial',
+              test: (id) =>
+                /[\\/]src[\\/]/.test(id) &&
+                !/[\\/]src[\\/](main\.(ts|tsx)|setup[\\/])/.test(id),
+              tags: ['$initial'],
+              priority: 18,
+            },
+            // Panels and shared device views load behind lazy routes and overlays; keep each
+            // family in one chunk so the browser does not fetch a dozen tiny files on open.
+            {
+              name: 'workspace',
+              test: /src[\\/]components[\\/]workspace[\\/]/,
+              priority: 16,
+            },
+            {
+              name: 'devices',
+              test: /src[\\/]components[\\/](DeviceCard|DeviceCardSections|DeviceList|DeviceFeatureModal|DeviceWorkspace|DeviceControls|DeviceTaskStatus|DeviceTaskIndicator|LocalAccessNotice)/,
+              priority: 15,
+            },
           ],
         },
       },

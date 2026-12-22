@@ -300,7 +300,7 @@ describe('the resident media controller', () => {
     window.dispatchEvent(new Event('pagehide'));
     expect(fake.actions).toEqual([]);
 
-    controller.stopAllTasks();
+    expect(controller.stopAllTasks()).toBe('stopped');
     expect(fake.actions).toEqual([
       {
         op: 'glow',
@@ -323,6 +323,17 @@ describe('the resident media controller', () => {
         effect: 0,
       },
     ]);
+  });
+
+  it('reports failed when stopAllTasks cannot send the light commands', () => {
+    const { fake, device } = session();
+    const controller = mediaControllerFor(device);
+    const sendAction = vi.spyOn(fake, 'sendAction').mockReturnValue(false);
+
+    expect(controller.stopAllTasks()).toBe('failed');
+    expect(sendAction).toHaveBeenCalledWith(
+      expect.objectContaining({ op: 'lamp', mode: 'off' }),
+    );
   });
 
   it('does not count a brightness-zero lamp as an active task', () => {
