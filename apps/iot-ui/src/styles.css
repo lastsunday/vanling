@@ -461,6 +461,10 @@ body {
   background: var(--deck-ink-soft);
 }
 
+.topbar-fleet-trigger {
+  gap: 5px;
+}
+
 .topbar-status-text {
   font-size: 11px;
 }
@@ -2522,6 +2526,154 @@ body {
   border: 1px solid var(--deck-line-strong);
   background: var(--deck-popover);
   color: var(--deck-ink);
+}
+
+.fleet-status-popover {
+  max-width: calc(100vw - 24px);
+  padding: 12px !important;
+}
+
+.fleet-status-tab-list {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--deck-line);
+}
+
+.fleet-status-tab {
+  display: inline-flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--deck-dim);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.fleet-status-tab[aria-selected='true'] {
+  border-bottom-color: var(--deck-accent);
+  color: var(--deck-ink);
+  font-weight: 600;
+}
+
+.fleet-status-tab:focus-visible {
+  outline: 1px solid var(--deck-accent);
+  outline-offset: -2px;
+}
+
+.fleet-tab-count {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--deck-ink-soft);
+  color: var(--deck-dim);
+  font-size: 10px;
+}
+
+.fleet-status-tab[aria-selected='true'] .fleet-tab-count {
+  background: var(--deck-accent-soft);
+  color: var(--deck-ink);
+}
+
+.fleet-online-device {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--deck-line);
+  border-radius: 4px;
+  background: var(--deck-panel);
+  color: var(--deck-ink);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fleet-online-device:hover {
+  border-color: var(--deck-line-strong);
+  background: var(--deck-ink-soft);
+}
+
+.fleet-online-device:focus-visible {
+  outline: 1px solid var(--deck-accent);
+  outline-offset: 1px;
+}
+
+.fleet-online-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fleet-online-tasks {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  color: var(--deck-warn);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.fleet-status-footer {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--deck-line);
+}
+
+.fleet-task-empty {
+  padding: 4px 0 2px;
+}
+
+.fleet-task-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--deck-line);
+}
+
+.fleet-task-group:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.fleet-task-device {
+  min-width: 0;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--deck-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.fleet-task-device:hover {
+  color: var(--deck-accent);
+  text-decoration: underline;
+}
+
+.fleet-task-device:focus-visible {
+  outline: 1px solid var(--deck-accent);
+  outline-offset: 1px;
 }
 
 .card-task-trigger {

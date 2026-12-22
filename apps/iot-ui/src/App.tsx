@@ -290,7 +290,11 @@ export function App() {
               <span className="topbar-search-label">{t('palette.placeholder')}</span>
               <kbd className="topbar-kbd">{searchShortcut()}</kbd>
             </button>
-            <TopbarStatus entries={entries} onOpen={openDeviceList} />
+            <TopbarStatus
+              entries={entries}
+              onOpenList={openDeviceList}
+              onOpenDevice={openDevice}
+            />
             <Popover position="bottom-end" offset={6} width={260} shadow="md" withinPortal>
               <Popover.Target>
                 <ActionIcon

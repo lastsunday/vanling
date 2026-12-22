@@ -213,6 +213,7 @@ describe('device card media sections', () => {
       'Collapse File playback',
       'Move File playback up',
       'Move File playback down',
+      'Remove File playback',
     ]);
     expect(
       Array.from(
@@ -727,10 +728,7 @@ describe('device card media sections', () => {
     );
     expect(talk).toHaveBeenCalledWith(false);
 
-    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
-    fireEvent.click(
-      await screen.findByRole('button', { name: 'Remove File playback' }),
-    );
+    fireEvent.click(screen.getByLabelText('Remove File playback'));
     await waitFor(() =>
       expect(
         screen.getByText('No sources yet; use + above to add one.'),

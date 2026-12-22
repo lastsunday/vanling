@@ -430,11 +430,9 @@ function SourceDragHandle({
 function SourceControls({
   order,
   extra,
-  hideRemove = false,
 }: {
   order: SourceOrderProps;
   extra?: ReactNode;
-  hideRemove?: boolean;
 }) {
   const { t } = useTranslation();
   const { index, count, collapsed, title } = order;
@@ -485,18 +483,16 @@ function SourceControls({
       >
         <ArrowDownIcon size={14} />
       </ActionIcon>
-      {hideRemove ? null : (
-        <ActionIcon
-          size="sm"
-          variant="subtle"
-          color="gray"
-          onClick={order.onRemove}
-          aria-label={t('media.removeSource', { name: title })}
-          title={t('media.removeSource', { name: title })}
-        >
-          <CloseIcon size={14} />
-        </ActionIcon>
-      )}
+      <ActionIcon
+        size="sm"
+        variant="subtle"
+        color="gray"
+        onClick={order.onRemove}
+        aria-label={t('media.removeSource', { name: title })}
+        title={t('media.removeSource', { name: title })}
+      >
+        <CloseIcon size={14} />
+      </ActionIcon>
     </Group>
   );
 }
@@ -743,7 +739,7 @@ function FileSourceCard({
             {t('media.fileSource')}
           </Text>
         </Group>
-        <SourceControls order={order} hideRemove />
+        <SourceControls order={order} />
       </Group>
       {order.collapsed ? null : (
         <>

@@ -190,7 +190,10 @@ describe('console entry', { timeout: 15_000 }, () => {
     expect(document.documentElement.dataset.deckTheme).toBe('nord');
     expect(localStorage.getItem('vanling.palette')).toBe('nord');
 
-    fireEvent.click(screen.getByRole('button', { name: /Open device list/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Device status/ }));
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'Open device list' }),
+    );
     await waitFor(() => expect(document.querySelector('.device-list')).toBeTruthy());
     expect(JSON.parse(localStorage.getItem('vanling.device-view') ?? '{}').view).toBe('list');
     expect(errors).not.toHaveBeenCalled();

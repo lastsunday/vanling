@@ -61,6 +61,9 @@ const zh = {
   },
   device: {
     activeTasks: '{{count}} 个活跃任务',
+    statusTitle: '设备状态',
+    onlineDevices: '在线设备',
+    noOnlineDevices: '没有在线设备',
     stopTasks: '停止任务',
     add: '添加设备',
     dialogTitle: '{{name}} · 工作台',
@@ -781,6 +784,9 @@ const en = {
   },
   device: {
     activeTasks: '{{count}} active tasks',
+    statusTitle: 'Device status',
+    onlineDevices: 'Online devices',
+    noOnlineDevices: 'No online devices',
     stopTasks: 'Stop tasks',
     add: 'Add device',
     dialogTitle: '{{name}} · workspace',

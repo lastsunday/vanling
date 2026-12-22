@@ -13,23 +13,18 @@ export function DeviceTaskStatus({
   onStopFile,
 }: {
   media: MediaSnapshot;
-  state: DeviceState;
+  state: DeviceState | null;
   showEmpty?: boolean;
   onStopTask?: (task: MediaTask) => void;
   onStopFile?: () => void;
 }) {
   const { t } = useTranslation();
-  const tasks = activeMediaTasks(media, state).filter((task) => task !== 'file');
-  const hasFile =
-    media.fileName !== null &&
-    (media.filePlaying || media.filePosition > 0 || media.fileTotal > 0 || media.file !== null);
+  const active = activeMediaTasks(media, state);
+  const hasFile = active.includes('file');
+  const tasks = active.filter((task) => task !== 'file');
   const fileStatus = media.filePreparing
     ? t('media.filePreparing')
-    : media.filePlaying
-      ? t('tasks.filePlaying')
-      : media.fileTotal > 0
-        ? t('tasks.filePaused')
-        : t('tasks.fileReady');
+    : t('tasks.filePlaying');
 
   if (!hasFile && tasks.length === 0) {
     return showEmpty ? (
@@ -99,7 +94,7 @@ export function DeviceTaskStatus({
               {t(`tasks.names.${task}`)}
             </Text>
             <Group gap={6} wrap="nowrap">
-              {task === 'playback' && state.muted ? (
+              {task === 'playback' && state?.muted ? (
                 <Badge size="xs" variant="light" color="yellow">
                   {t('media.mutedBadge')}
                 </Badge>

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import { DeviceControls } from '../src/components/DeviceControls';
+import { DeviceTaskStatus } from '../src/components/DeviceTaskStatus';
 import type { DeviceEntry } from '../src/devices';
 import { disposeMediaControllers, mediaControllerFor } from '../src/mediaController';
 import type { DeviceSession, DeviceSnapshot } from '../src/session';
@@ -104,5 +105,47 @@ describe('device controls', () => {
     expect(row).toBeTruthy();
     fireEvent.click(row!.querySelector('button')!);
     expect(fake.actions).toEqual([{ op: 'lighting', control: 7, pct: 0 }]);
+  });
+
+  it('drops a stopped file from the active task list', () => {
+    const session = new FakeSession() as unknown as DeviceSession;
+    const base = mediaControllerFor(session).getSnapshot();
+    const view = render(
+      <MantineProvider env="test">
+        <DeviceTaskStatus
+          media={{
+            ...base,
+            fileName: 'track.mp3',
+            filePlaying: true,
+            fileTotal: 120,
+            filePosition: 40,
+            fileElapsed: 12,
+          }}
+          state={state}
+          onStopTask={() => {}}
+          onStopFile={() => {}}
+        />
+      </MantineProvider>,
+    );
+    expect(screen.getByText('track.mp3')).toBeTruthy();
+
+    view.rerender(
+      <MantineProvider env="test">
+        <DeviceTaskStatus
+          media={{
+            ...base,
+            fileName: 'track.mp3',
+            filePlaying: false,
+            fileTotal: 120,
+            filePosition: 0,
+            fileElapsed: 0,
+          }}
+          state={state}
+          onStopTask={() => {}}
+          onStopFile={() => {}}
+        />
+      </MantineProvider>,
+    );
+    expect(screen.queryByText('track.mp3')).toBeNull();
   });
 });
