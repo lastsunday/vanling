@@ -2021,7 +2021,14 @@ export class MediaController {
     }
   }
 
-  private onFileProgress(status: FileStatus): void {
+  private onFileProgress(status: FileStatus | null): void {
+    if (!status) {
+      this.patch({
+        ...FILE_HALTED,
+        filePreparing: this.preparing !== null,
+      });
+      return;
+    }
     const percent =
       status.total === 0 ? 0 : Math.round((status.sent / status.total) * 100);
     this.patch({

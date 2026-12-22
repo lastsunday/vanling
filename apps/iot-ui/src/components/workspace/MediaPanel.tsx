@@ -132,6 +132,9 @@ const BATCH_CHOICES = FILE_BATCH_OPTIONS.map((value) => ({
   value: String(value),
   label: String(value),
 }));
+/** These Selects sit inside a Popover. A portaled option list counts as an outside click, so
+ * the Popover would close before the option's onChange runs. */
+const INLINE_COMBOBOX = { withinPortal: false } as const;
 const AUDIO_SOURCES: readonly AudioSourceId[] = ['file', 'mic', 'tone'];
 
 function kib(bytes: number): string {
@@ -230,6 +233,7 @@ function FileAdvancedControls({
           }
           data={FRAME_CHOICES}
           allowDeselect={false}
+          comboboxProps={INLINE_COMBOBOX}
         />
         <Select
           label={t('media.fileBitrate')}
@@ -237,6 +241,7 @@ function FileAdvancedControls({
           onChange={(next) => next && onChange({ fileBitrate: Number(next) })}
           data={FILE_RATE_CHOICES}
           allowDeselect={false}
+          comboboxProps={INLINE_COMBOBOX}
         />
       </Group>
       <Select
@@ -245,6 +250,7 @@ function FileAdvancedControls({
         onChange={(next) => next && onChange({ fileBatch: Number(next) })}
         data={BATCH_CHOICES}
         allowDeselect={false}
+        comboboxProps={INLINE_COMBOBOX}
       />
       <Text size="xs" c="dimmed">
         {t('media.fileParamsHint')}
@@ -1455,6 +1461,7 @@ function MicSourceCard({
                   }
                   data={FRAME_CHOICES}
                   allowDeselect={false}
+                  comboboxProps={INLINE_COMBOBOX}
                 />
                 <Select
                   label={t('media.liveBitrate')}
@@ -1464,6 +1471,7 @@ function MicSourceCard({
                   }
                   data={LIVE_RATE_CHOICES}
                   allowDeselect={false}
+                  comboboxProps={INLINE_COMBOBOX}
                 />
               </Group>
               <Text size="xs" c="dimmed">

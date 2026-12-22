@@ -1,6 +1,6 @@
 use super::audio::{
-    BITRATE_BPS, FILE_BATCH_PACKETS, FILE_BITRATE_BPS, FILE_PREFILL_PACKETS, FRAME_SAMPLES,
-    encode_pcm, new_decoder, new_encoder, pack_file_batch, push_packets, tone_pcm,
+    BITRATE_BPS, FILE_BITRATE_BPS, FILE_PREFILL_PACKETS, FRAME_MS, FRAME_SAMPLES, encode_pcm,
+    new_decoder, new_encoder, pack_file_batch, push_packets, tone_pcm,
 };
 use super::session::Session;
 use super::video::{decode, remote_frame};
@@ -27,7 +27,7 @@ enum Ask {
     Tone,
     /// The browser's picture into the device: judged by the lane staying open.
     Remote,
-    /// Bulk file playback: 48 kbit/s Opus in 50-packet `0x15` batches, judged by the
+    /// Bulk file playback: 48 kbit/s Opus in one-second `0x15` batches, judged by the
     /// speaker's sample rate and the dropped/flush counters.
     File,
 }
@@ -226,19 +226,21 @@ fn check_tone(session: &mut Session, options: &Options) -> Result<(), String> {
     Ok(())
 }
 
-/// Sends 48 kbit/s Opus in the browser's 50-packet `0x15` batches and judges the speaker's
-/// input-sample rate and refusal counters.
+/// Sends 48 kbit/s Opus in `0x15` batches and judges the speaker's input-sample rate and
+/// refusal counters.
 fn check_file(session: &mut Session, options: &Options) -> Result<(), String> {
     let seconds = options.secs.max(2.0);
     let mut encoder = new_encoder(FILE_BITRATE_BPS)?;
     // Two seconds of prefill plus the measured window, one 1 s batch per second.
     let packets = encode_pcm(&mut encoder, &tone_pcm(seconds + 2.0))?;
     let prefill = packets.len().min(FILE_PREFILL_PACKETS);
+    // One second of 20 ms audio keeps the lane below capacity while exercising the protocol.
+    let batch = 1_000 / FRAME_MS as usize;
     let mut at = 0usize;
     let mut batches = 0usize;
     let mut bytes = 0usize;
     while at < prefill {
-        let end = (at + FILE_BATCH_PACKETS).min(prefill);
+        let end = (at + batch).min(prefill);
         let frame = pack_file_batch(&packets[at..end])?;
         session.send_binary(&frame)?;
         bytes += frame.len();
@@ -253,7 +255,7 @@ fn check_file(session: &mut Session, options: &Options) -> Result<(), String> {
         if !wait.is_zero() {
             thread::sleep(wait);
         }
-        let end = (at + FILE_BATCH_PACKETS).min(packets.len());
+        let end = (at + batch).min(packets.len());
         let frame = pack_file_batch(&packets[at..end])?;
         bytes += frame.len();
         session.send_binary(&frame)?;
@@ -266,11 +268,15 @@ fn check_file(session: &mut Session, options: &Options) -> Result<(), String> {
     let samples = after.samples.wrapping_sub(before.samples);
     let dropped = after.dropped.wrapping_sub(before.dropped);
     let flushes = after.flushes.wrapping_sub(before.flushes);
+    let underruns = after.pcm_underruns.wrapping_sub(before.pcm_underruns);
+    let underrun_ms = after.pcm_underrun_ms.wrapping_sub(before.pcm_underrun_ms);
+    let rejected_batches = after.rejected_batches.wrapping_sub(before.rejected_batches);
     let rate = f64::from(samples) / elapsed;
     let speed = rate / MIC_HZ;
     println!(
         "file: {samples} samples taken in {elapsed:.2} s = {rate:.0} Hz, {batches} batches \
-         ({bytes} B, {:.0} B/frame), dropped {dropped}, flushes {flushes}",
+         ({bytes} B, {:.0} B/frame), dropped {dropped}, flushes {flushes}, \
+         PCM underruns {underruns} ({underrun_ms} ms), rejected batches {rejected_batches}",
         bytes as f64 / batches.max(1) as f64
     );
     if dropped > 0 {
@@ -281,6 +287,16 @@ fn check_file(session: &mut Session, options: &Options) -> Result<(), String> {
     if flushes > 0 {
         return Err(format!(
             "{flushes} file-channel flushes happened without the tool asking for one"
+        ));
+    }
+    if underruns > 0 {
+        return Err(format!(
+            "{underruns} mid-stream PCM gaps ({underrun_ms} ms) resumed during file playback"
+        ));
+    }
+    if rejected_batches > 0 {
+        return Err(format!(
+            "{rejected_batches} file batches were refused during file playback"
         ));
     }
     if !(0.97..=1.03).contains(&speed) {

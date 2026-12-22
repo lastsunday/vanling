@@ -37,7 +37,11 @@ pub(super) const STA_TX_BYTES: usize = 6 * 1_024;
 #[cfg(not(feature = "tls"))]
 pub(super) const STA_TX_BYTES: usize = 4 * 1_460;
 
-/// One control frame: a masked 7 KiB file batch plus the frame header.
+/// One control frame: a masked 32 KiB file batch plus the frame header on the S3. The C6
+/// has no speaker and only 184 KiB of DRAM, so it keeps an 8 KiB buffer.
+#[cfg(feature = "esp32s3")]
+pub(super) const CONTROL_RX_BYTES: usize = 33 * 1_024;
+#[cfg(not(feature = "esp32s3"))]
 pub(super) const CONTROL_RX_BYTES: usize = 8 * 1_024;
 /// One video message: the headroom, the lane byte, the geometry and a whole RGB565 picture.
 /// The C6 has no camera and only 184 KiB of DRAM, so it keeps the control-sized buffers there.
@@ -63,9 +67,9 @@ pub(super) const VIDEO_FRAME_BYTES: usize = 5;
 pub(super) const TLS_MAX_FRAGMENT: usize = 16 * 1024;
 #[cfg(all(feature = "tls", not(feature = "esp32s3")))]
 pub(super) const TLS_MAX_FRAGMENT: usize = 4 * 1024;
-/// Every request and WS frame this page sends is small, so a peer-chosen record stays under
-/// this buffer; rustls 0.23 has no RFC 8449 `record_size_limit` and `max_fragment_size` bounds
-/// only what this side sends.
+/// A browser TLS record stays under this buffer; a larger WS frame (the 32 KiB file batch)
+/// spans several records and accumulates in the lane's receive buffer. rustls 0.23 has no
+/// RFC 8449 `record_size_limit` and `max_fragment_size` bounds only what this side sends.
 #[cfg(all(feature = "tls", feature = "esp32s3"))]
 pub(super) const TLS_IN_BYTES: usize = 16 * 1024 + 256;
 #[cfg(all(feature = "tls", not(feature = "esp32s3")))]

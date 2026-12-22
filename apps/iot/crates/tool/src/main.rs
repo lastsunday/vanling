@@ -31,7 +31,7 @@ fn usage() -> String {
          \x20     seams; page: switches away from Camera, then requires frames anyway; tone:\n\
          \x20     the speaker's byte rate against the wire's 16 kHz; remote: sends 160x120\n\
          \x20     RGB565 up /ws/video and fails if the device closes the lane; file: 48 kbit/s\n\
-         \x20     Opus in 50-packet 0x15 batches, checking the speaker rate and counters.\n\
+         \x20     Opus in one-second 0x15 batches, checking the speaker rate and counters.\n\
          \x20     --page holds a page of your choosing; --key also reads $IOT_DEVICE_KEY\n\
          \n\
          images ([--elf <file>], defaulting to the S3 product image):\n\

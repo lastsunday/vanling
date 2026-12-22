@@ -5,6 +5,7 @@ import {
   DEFAULT_AUDIO_CONFIG,
   downsampleChunk,
   FILE_BATCH_BYTES,
+  FILE_BATCH_OPTIONS,
   FILE_BATCH_PACKETS,
   FILE_OPUS_BITRATE,
   FILE_PREFILL_PACKETS,
@@ -677,6 +678,48 @@ describe('the file transport', () => {
   const batches = (sent: ReturnType<typeof handlers>) =>
     sent.sendBinary.mock.calls.map(([frame]) => decoded(frame));
 
+  it('sizes the lookahead to the larger batch and tops up only elapsed packets', () => {
+    vi.useFakeTimers();
+    const sent = handlers();
+    const media = new MediaSession(sent);
+    media.setAudioConfig({ ...DEFAULT_AUDIO_CONFIG, fileBatch: 200 });
+    media.loadFile(packets(500));
+    expect(batches(sent).map((batch) => batch.length)).toEqual([200]);
+    expect(media.fileStatus?.sent).toBe(0);
+
+    vi.advanceTimersByTime(200);
+    expect(batches(sent).map((batch) => batch.length)).toEqual([200, 10]);
+    expect(media.fileStatus?.sent).toBe(10);
+
+    const small = handlers();
+    const split = new MediaSession(small);
+    split.setAudioConfig({ ...DEFAULT_AUDIO_CONFIG, fileBatch: 10 });
+    split.loadFile(packets(300));
+    expect(batches(small).map((batch) => batch.length)).toEqual(
+      Array.from({ length: 10 }, () => 10),
+    );
+  });
+
+  it('catches up a window when the batch grows mid-playback', () => {
+    vi.useFakeTimers();
+    const sent = handlers();
+    const media = new MediaSession(sent);
+    media.loadFile(packets(500));
+    expect(batches(sent).map((batch) => batch.length)).toEqual([50, 50]);
+
+    media.setAudioConfig({ ...DEFAULT_AUDIO_CONFIG, fileBatch: 200 });
+    vi.advanceTimersByTime(200);
+    expect(batches(sent).map((batch) => batch.length)).toEqual([
+      50, 50, 110,
+    ]);
+    expect(media.fileStatus?.sent).toBe(10);
+
+    vi.advanceTimersByTime(200);
+    expect(batches(sent).map((batch) => batch.length)).toEqual([
+      50, 50, 110, 10,
+    ]);
+  });
+
   it('packs packets behind a count and big-endian lengths', () => {
     const source = [
       new Uint8Array([1, 2, 3]),
@@ -698,19 +741,38 @@ describe('the file transport', () => {
     ]);
   });
 
-  it('caps a batch at 50 packets and 7 KiB', () => {
-    const small = packets(120);
+  it('caps a batch at 200 packets and 32 KiB', () => {
+    const small = packets(220);
     const packed = packFileBatch(small, 0, FILE_BATCH_PACKETS);
     expect(packed[1]).toBe(FILE_BATCH_PACKETS);
+    expect(FILE_BATCH_PACKETS).toBe(200);
 
-    const big = packets(20, 1_000);
+    const big = packets(40, 1_000);
     const capped = packFileBatch(big, 0, FILE_BATCH_PACKETS);
-    expect(capped.length).toBeLessThanOrEqual(FILE_BATCH_BYTES);
-    expect(capped[1]).toBe(7);
-    expect(decoded(capped)).toEqual([0, 1, 2, 3, 4, 5, 6]);
-    expect(decoded(packFileBatch(big, 7, FILE_BATCH_PACKETS))).toEqual([
-      7, 8, 9, 10, 11, 12, 13,
-    ]);
+    expect(capped.length).toBeLessThan(FILE_BATCH_BYTES);
+    expect(capped[1]).toBe(32);
+    expect(decoded(capped)).toEqual(Array.from({ length: 32 }, (_, index) => index));
+    expect(decoded(packFileBatch(big, 7, FILE_BATCH_PACKETS))).toEqual(
+      Array.from({ length: 32 }, (_, index) => 7 + index),
+    );
+
+    const atCap = [
+      ...Array.from({ length: 25 }, () => new Uint8Array(1_276)),
+      new Uint8Array(813),
+      new Uint8Array(1),
+    ];
+    const under = packFileBatch(atCap, 0, atCap.length);
+    expect(under.length).toBe(FILE_BATCH_BYTES - 1);
+    expect(under[1]).toBe(26);
+    atCap[25] = new Uint8Array(814);
+    const exact = packFileBatch(atCap, 0, atCap.length);
+    expect(exact.length).toBe(25 * (1_276 + 2) + 2);
+    expect(exact[1]).toBe(25);
+  });
+
+  it('offers larger 100 and 200 packet batches while keeping 50 as the default', () => {
+    expect(FILE_BATCH_OPTIONS).toEqual([10, 25, 50, 100, 200]);
+    expect(DEFAULT_AUDIO_CONFIG.fileBatch).toBe(50);
   });
 
   it('keeps the file encoder at 48 kbit/s while live voice stays at 24 kbit/s', () => {
@@ -857,7 +919,7 @@ describe('the file transport', () => {
     expect(media.fileStatus?.sent).toBe(100);
   });
 
-  it('flushes and re-anchors when the timer falls more than two seconds behind', () => {
+  it('holds at the sent frontier when the timer falls more than two seconds behind', () => {
     vi.useFakeTimers();
     const sent = handlers();
     const media = new MediaSession(sent);
@@ -866,7 +928,7 @@ describe('the file transport', () => {
     vi.setSystemTime(Date.now() + 4_200);
     vi.advanceTimersByTime(200);
 
-    expect(sent.flushSpeaker).toHaveBeenCalledTimes(1);
+    expect(sent.flushSpeaker).not.toHaveBeenCalled();
     const frames = batches(sent);
     expect(frames).toHaveLength(4);
     expect(frames[0]).toEqual(Array.from({ length: 50 }, (_, index) => index));
@@ -874,16 +936,13 @@ describe('the file transport', () => {
       Array.from({ length: 50 }, (_, index) => 50 + index),
     );
     expect(frames[2]).toEqual(
-      Array.from({ length: 50 }, (_, index) => (220 + index) & 0xff),
+      Array.from({ length: 50 }, (_, index) => 100 + index),
     );
     expect(frames[3]).toEqual(
-      Array.from(
-        { length: FILE_PREFILL_PACKETS - 50 },
-        (_, index) => (270 + index) & 0xff,
-      ),
+      Array.from({ length: 50 }, (_, index) => 150 + index),
     );
     expect(media.fileStatus).toEqual({
-      sent: 220,
+      sent: 100,
       total,
       frameMs: 20,
       playing: true,
@@ -891,12 +950,12 @@ describe('the file transport', () => {
 
     vi.advanceTimersByTime(200);
     expect(batches(sent)).toHaveLength(5);
-    expect(batches(sent)[4][0]).toBe(320 & 0xff);
-    expect(media.fileStatus?.sent).toBe(230);
-    expect(sent.flushSpeaker).toHaveBeenCalledTimes(1);
+    expect(batches(sent)[4][0]).toBe(200);
+    expect(media.fileStatus?.sent).toBe(110);
+    expect(sent.flushSpeaker).not.toHaveBeenCalled();
   });
 
-  it('does not advance on a failed send and retries the same batch next tick', () => {
+  it('does not advance past a failed send and retries the same batch next tick', () => {
     vi.useFakeTimers();
     const sent = handlers();
     sent.sendBinary.mockReturnValue(false);
@@ -909,15 +968,19 @@ describe('the file transport', () => {
     vi.advanceTimersByTime(200);
     expect(batches(sent)).toHaveLength(2);
     expect(batches(sent)[1][0]).toBe(0);
-    expect(media.fileStatus?.sent).toBe(10);
+    expect(media.fileStatus?.sent).toBe(0);
 
     sent.sendBinary.mockClear();
     sent.sendBinary.mockReturnValue(true);
     vi.advanceTimersByTime(200);
     expect(batches(sent)[0][0]).toBe(0);
     expect(batches(sent).flat()).toEqual(
-      Array.from({ length: FILE_PREFILL_PACKETS + 20 }, (_, index) => index),
+      Array.from({ length: FILE_PREFILL_PACKETS }, (_, index) => index),
     );
+    expect(media.fileStatus?.sent).toBe(0);
+
+    vi.advanceTimersByTime(200);
+    expect(media.fileStatus?.sent).toBe(10);
   });
 
   it('keeps the already-sent prefix when a later frame in the burst fails', () => {
@@ -928,12 +991,16 @@ describe('the file transport', () => {
     media.loadFile(packets(120, 1_000));
     const frames = batches(sent);
     expect(frames).toHaveLength(2);
-    expect(frames[0]).toEqual([0, 1, 2, 3, 4, 5, 6]);
-    expect(frames[1]).toEqual([7, 8, 9, 10, 11, 12, 13]);
+    expect(frames[0]).toEqual(Array.from({ length: 32 }, (_, index) => index));
+    expect(frames[1]).toEqual(
+      Array.from({ length: 32 }, (_, index) => 32 + index),
+    );
 
     sent.sendBinary.mockReturnValue(true);
     vi.advanceTimersByTime(200);
-    expect(batches(sent)[2]).toEqual([7, 8, 9, 10, 11, 12, 13]);
+    expect(batches(sent)[2]).toEqual(
+      Array.from({ length: 32 }, (_, index) => 32 + index),
+    );
   });
 
   it('rolls a pause back to the played position and re-primes on resume', () => {
@@ -1089,5 +1156,571 @@ describe('the file transport', () => {
     expect(sent.flushSpeaker).toHaveBeenCalledTimes(2);
     vi.advanceTimersByTime(200);
     expect(media.fileStatus?.sent).toBe(10);
+  });
+});
+
+describe('progressive file preparation', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  interface EmittedChunk {
+    byteLength: number;
+    copyTo: (destination: Uint8Array) => void;
+  }
+  interface EncoderInit {
+    output: (chunk: EmittedChunk) => void;
+    error: (error: unknown) => void;
+  }
+  interface FakeEncoder {
+    inputs: number;
+    emitted: number;
+    closed: boolean;
+    flushCalls: number;
+    emit(count?: number): void;
+    emitDetached(count: number): void;
+    emitExtra(): void;
+    fail(error: unknown): void;
+    configure(config: unknown): void;
+    encode(audio: unknown): void;
+    flush(): Promise<void>;
+    close(): void;
+  }
+
+  function stubCodecs(
+    samples: Float32Array,
+    options: {
+      auto?: boolean;
+      decodeGate?: Promise<void>;
+      flushGate?: Promise<void>;
+    } = {},
+  ) {
+    const encoders: FakeEncoder[] = [];
+    let decodeStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      decodeStarted = resolve;
+    });
+    class FakeAudioData {
+      constructor(
+        private readonly init: {
+          numberOfFrames: number;
+          data: Float32Array;
+        },
+      ) {}
+      get numberOfFrames() {
+        return this.init.numberOfFrames;
+      }
+      close() {}
+    }
+    vi.stubGlobal(
+      'AudioEncoder',
+      class {
+        inputs = 0;
+        emitted = 0;
+        closed = false;
+        flushCalls = 0;
+        private readonly output: (chunk: EmittedChunk) => void;
+        private readonly failure: (error: unknown) => void;
+        private readonly tag: number;
+        constructor(init: EncoderInit) {
+          this.output = init.output;
+          this.failure = init.error;
+          this.tag = encoders.length + 1;
+          encoders.push(this);
+        }
+        configure(_config: unknown) {}
+        encode(_audio: unknown) {
+          this.inputs += 1;
+          if (options.auto) {
+            this.emit(1);
+          }
+        }
+        emit(count = this.inputs - this.emitted) {
+          const end = Math.min(this.inputs, this.emitted + count);
+          while (this.emitted < end) {
+            const index = this.emitted;
+            this.emitted += 1;
+            const bytes = new Uint8Array([this.tag, index & 0xff]);
+            this.output({
+              byteLength: bytes.length,
+              copyTo: (destination) => destination.set(bytes),
+            });
+          }
+        }
+        emitExtra() {
+          const bytes = new Uint8Array([this.tag, 0xff]);
+          this.output({
+            byteLength: bytes.length,
+            copyTo: (destination) => destination.set(bytes),
+          });
+        }
+        emitDetached(count: number) {
+          for (let index = 0; index < count; index += 1) {
+            const at = this.emitted;
+            this.emitted += 1;
+            const bytes = new Uint8Array([this.tag, at & 0xff]);
+            this.output({
+              byteLength: bytes.length,
+              copyTo: (destination) => destination.set(bytes),
+            });
+          }
+        }
+        fail(error: unknown) {
+          this.failure(error);
+        }
+        async flush() {
+          this.flushCalls += 1;
+          if (options.flushGate) {
+            await options.flushGate;
+          }
+          if (options.auto) {
+            this.emit(this.inputs - this.emitted);
+          }
+        }
+        close() {
+          this.closed = true;
+        }
+      },
+    );
+    class FakeDecoder {}
+    class FakeChunk {}
+    class FakeContext {
+      state = 'running';
+      destination = {};
+      async resume() {}
+      async decodeAudioData() {
+        decodeStarted();
+        if (options.decodeGate) {
+          await options.decodeGate;
+        }
+        return { duration: samples.length / 16_000 };
+      }
+    }
+    class FakeOfflineContext {
+      destination = {};
+      constructor(
+        _channels: number,
+        _frames: number,
+        _rate: number,
+      ) {}
+      createBufferSource() {
+        return { buffer: null, connect() {}, start() {} };
+      }
+      async startRendering() {
+        return { getChannelData: () => samples };
+      }
+    }
+    vi.stubGlobal('AudioDecoder', FakeDecoder);
+    vi.stubGlobal('EncodedAudioChunk', FakeChunk);
+    vi.stubGlobal('AudioData', FakeAudioData);
+    vi.stubGlobal('AudioContext', FakeContext);
+    vi.stubGlobal('OfflineAudioContext', FakeOfflineContext);
+    return { encoders, decodeStarted: started };
+  }
+
+  const file = (name: string) =>
+    new File([new Uint8Array([1, 2, 3])], name, { type: 'audio/wav' });
+
+  const fileHandlers = () => ({
+    sendBinary: vi.fn((_frame: Uint8Array) => true),
+    sendVideo: vi.fn((_frame: Uint8Array) => true),
+    onDeviceFrame: () => undefined,
+    connected: true,
+    flushSpeaker: vi.fn(() => true),
+    onFileEnded: vi.fn(),
+    onFileEnvelope: vi.fn(),
+    onFileProgress: vi.fn(),
+    onError: vi.fn(),
+  });
+
+  const sentChunkIndices = (sent: ReturnType<typeof fileHandlers>) =>
+    sent.sendBinary.mock.calls.flatMap(([frame]) => {
+      const out: number[] = [];
+      let at = 2;
+      for (let index = 0; index < frame[1]; index += 1) {
+        out.push(frame[at + 3]);
+        at += 2 + ((frame[at] << 8) | frame[at + 1]);
+      }
+      return out;
+    });
+
+  const sentPackets = (sent: ReturnType<typeof fileHandlers>) =>
+    sent.sendBinary.mock.calls.flatMap(([frame]) => {
+      const out: Uint8Array[] = [];
+      let at = 2;
+      for (let index = 0; index < frame[1]; index += 1) {
+        const len = (frame[at] << 8) | frame[at + 1];
+        out.push(frame.slice(at + 2, at + 2 + len));
+        at += 2 + len;
+      }
+      return out;
+    });
+
+  it('starts at the prefill and does not finish before the encoder flushes', async () => {
+    vi.useFakeTimers({
+      toFake: ['setInterval', 'clearInterval', 'Date'],
+    });
+    const samples = new Float32Array(250 * 320);
+    let releaseFlush!: () => void;
+    const flushGate = new Promise<void>((resolve) => {
+      releaseFlush = resolve;
+    });
+    const { encoders } = stubCodecs(samples, { auto: true, flushGate });
+    const sent = fileHandlers();
+    const media = new MediaSession(sent);
+    const internal = media as unknown as {
+      filePackets: Uint8Array[];
+      fileEncoding: boolean;
+    };
+
+    await media.playFile(file('long.wav'));
+    expect(encoders).toHaveLength(1);
+    expect(encoders[0]?.inputs).toBe(100);
+    expect(internal.filePackets).toHaveLength(FILE_PREFILL_PACKETS);
+    expect(media.fileStatus).toEqual({
+      sent: 0,
+      total: 250,
+      frameMs: 20,
+      playing: true,
+    });
+    expect(sent.sendBinary).toHaveBeenCalledTimes(2);
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(encoders[0]?.flushCalls).toBe(1);
+    expect(internal.fileEncoding).toBe(true);
+    expect(internal.filePackets).toHaveLength(250);
+
+    vi.advanceTimersByTime(6_000);
+    expect(sent.onFileEnded).not.toHaveBeenCalled();
+    expect(media.fileStatus?.playing).toBe(true);
+
+    releaseFlush();
+    for (let turn = 0; turn < 8; turn += 1) {
+      await Promise.resolve();
+    }
+    expect(internal.fileEncoding).toBe(false);
+    vi.advanceTimersByTime(200);
+    expect(sent.onFileEnded).toHaveBeenCalledTimes(1);
+    expect(media.fileStatus?.playing).toBe(false);
+  });
+
+  it('holds at the encoded frontier and resumes without skipping when the encoder is slow', async () => {
+    vi.useFakeTimers({
+      toFake: ['setInterval', 'clearInterval', 'Date'],
+    });
+    const samples = new Float32Array(250 * 320);
+    const { encoders } = stubCodecs(samples);
+    const sent = fileHandlers();
+    const media = new MediaSession(sent);
+    const playing = media.playFile(file('slow.wav'));
+    while (!encoders[0] || encoders[0].inputs < 100) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    encoders[0].emit(100);
+    await playing;
+    expect(sent.sendBinary).toHaveBeenCalledTimes(2);
+    expect(sent.onFileProgress).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(4_200);
+    expect(sent.flushSpeaker).not.toHaveBeenCalled();
+    expect(sent.sendBinary).toHaveBeenCalledTimes(2);
+    expect(sent.onFileProgress.mock.calls.length).toBeLessThan(20);
+    expect(media.fileStatus).toEqual({
+      sent: 100,
+      total: 250,
+      frameMs: 20,
+      playing: true,
+    });
+
+    encoders[0].emitDetached(50);
+    vi.advanceTimersByTime(200);
+    expect(sentChunkIndices(sent).slice(100)).toEqual(
+      Array.from({ length: 50 }, (_, index) => 100 + index),
+    );
+    expect(media.fileStatus?.sent).toBe(100);
+
+    vi.advanceTimersByTime(200);
+    expect(media.fileStatus?.sent).toBe(110);
+    vi.advanceTimersByTime(6_000);
+    expect(media.fileStatus?.sent).toBe(150);
+    expect(sent.onFileEnded).not.toHaveBeenCalled();
+    expect(sent.flushSpeaker).not.toHaveBeenCalled();
+  });
+
+  it('seeks beyond the encoded frontier by restarting the encoder at the target', async () => {
+    vi.useFakeTimers({
+      toFake: ['setInterval', 'clearInterval', 'Date'],
+    });
+    const samples = new Float32Array(250 * 320);
+    const { encoders } = stubCodecs(samples);
+    const sent = fileHandlers();
+    const media = new MediaSession(sent);
+    const playing = media.playFile(file('long.wav'));
+    while (!encoders[0] || encoders[0].inputs < 100) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    encoders[0]!.emit(100);
+    await playing;
+    expect(sent.sendBinary).toHaveBeenCalledTimes(2);
+
+    vi.advanceTimersByTime(500);
+    expect(media.fileStatus?.sent).toBe(25);
+    const old = encoders[0]!;
+    media.seekFile(0.72);
+    expect(sent.flushSpeaker).toHaveBeenCalledTimes(1);
+    expect(old.closed).toBe(true);
+    expect(encoders).toHaveLength(2);
+    expect(encoders[1]?.inputs).toBe(70);
+    expect(media.fileStatus).toEqual({
+      sent: 25,
+      total: 250,
+      frameMs: 20,
+      playing: true,
+    });
+
+    old.emitExtra();
+    expect(sent.sendBinary).toHaveBeenCalledTimes(2);
+    encoders[1]!.emit(69);
+    expect(sent.sendBinary).toHaveBeenCalledTimes(2);
+    expect(media.fileStatus?.sent).toBe(25);
+
+    encoders[1]!.emit(1);
+    expect(sent.sendBinary).toHaveBeenCalledTimes(4);
+    const seeked = sentPackets(sent).slice(100);
+    expect(seeked).toHaveLength(70);
+    expect(seeked.map((packet) => [packet[0], packet[1]])).toEqual(
+      Array.from({ length: 70 }, (_, index) => [2, index]),
+    );
+    expect(media.fileStatus?.sent).toBe(180);
+
+    old.emitDetached(5);
+    expect(sent.sendBinary).toHaveBeenCalledTimes(4);
+  });
+
+  it('restarts the encoder when a seek goes back behind the current segment', async () => {
+    vi.useFakeTimers({
+      toFake: ['setInterval', 'clearInterval', 'Date'],
+    });
+    const samples = new Float32Array(250 * 320);
+    const { encoders } = stubCodecs(samples);
+    const sent = fileHandlers();
+    const media = new MediaSession(sent);
+    const playing = media.playFile(file('long.wav'));
+    while (!encoders[0] || encoders[0].inputs < 100) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    encoders[0]!.emit(100);
+    await playing;
+
+    media.seekFile(0.72);
+    const forward = encoders[1]!;
+    forward.emit(70);
+    expect(media.fileStatus?.sent).toBe(180);
+    const before = sentPackets(sent).length;
+
+    media.seekFile(0.2);
+    expect(forward.closed).toBe(true);
+    expect(encoders).toHaveLength(3);
+    expect(encoders[2]?.inputs).toBe(100);
+    expect(sentPackets(sent)).toHaveLength(before);
+    expect(sent.flushSpeaker).toHaveBeenCalledTimes(2);
+
+    encoders[2]!.emit(99);
+    expect(sentPackets(sent)).toHaveLength(before);
+    encoders[2]!.emit(1);
+    const back = sentPackets(sent).slice(before);
+    expect(back).toHaveLength(100);
+    expect(back.every((packet) => packet[0] === 3)).toBe(true);
+    expect(back.map((packet) => packet[1])).toEqual(
+      Array.from({ length: 100 }, (_, index) => index),
+    );
+  });
+
+  it('holds a paused seek beyond the frontier at the old position until resume', async () => {
+    vi.useFakeTimers({
+      toFake: ['setInterval', 'clearInterval', 'Date'],
+    });
+    const samples = new Float32Array(250 * 320);
+    const { encoders } = stubCodecs(samples);
+    const sent = fileHandlers();
+    const media = new MediaSession(sent);
+    const playing = media.playFile(file('long.wav'));
+    while (!encoders[0] || encoders[0].inputs < 100) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    encoders[0]!.emit(100);
+    await playing;
+    vi.advanceTimersByTime(500);
+    media.pauseFile();
+    expect(media.fileStatus).toEqual({
+      sent: 25,
+      total: 250,
+      frameMs: 20,
+      playing: false,
+    });
+
+    const before = sentPackets(sent).length;
+    media.seekFile(0.72);
+    expect(encoders).toHaveLength(2);
+    expect(encoders[1]?.inputs).toBe(70);
+    expect(media.fileStatus).toEqual({
+      sent: 25,
+      total: 250,
+      frameMs: 20,
+      playing: false,
+    });
+    encoders[1]!.emit(70);
+    expect(sentPackets(sent)).toHaveLength(before);
+    expect(media.fileStatus?.sent).toBe(25);
+
+    media.resumeFile();
+    expect(media.fileStatus).toEqual({
+      sent: 180,
+      total: 250,
+      frameMs: 20,
+      playing: true,
+    });
+    const resumed = sentPackets(sent).slice(before);
+    expect(resumed.map((packet) => packet[1])).toEqual(
+      Array.from({ length: 70 }, (_, index) => index),
+    );
+  });
+
+  it('cancels each stale encoder segment across rapid repeated seeks', async () => {
+    vi.useFakeTimers({
+      toFake: ['setInterval', 'clearInterval', 'Date'],
+    });
+    const samples = new Float32Array(250 * 320);
+    const { encoders } = stubCodecs(samples);
+    const sent = fileHandlers();
+    const media = new MediaSession(sent);
+    const playing = media.playFile(file('long.wav'));
+    while (!encoders[0] || encoders[0].inputs < 100) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    encoders[0]!.emit(100);
+    await playing;
+
+    media.seekFile(0.6);
+    const second = encoders[1]!;
+    expect(second.inputs).toBe(100);
+    media.seekFile(0.9);
+    const third = encoders[2]!;
+    expect(second.closed).toBe(true);
+    expect(third.inputs).toBe(25);
+    expect(media.fileStatus?.sent).toBe(0);
+
+    const before = sentPackets(sent).length;
+    encoders[0]!.emitExtra();
+    second.emitExtra();
+    expect(sentPackets(sent)).toHaveLength(before);
+    third.emit(25);
+    const sentNow = sentPackets(sent).slice(before);
+    expect(sentNow).toHaveLength(25);
+    expect(sentNow.every((packet) => packet[0] === 3)).toBe(true);
+    expect(media.fileStatus?.sent).toBe(225);
+  });
+
+  it('stops playback and reports a background encoder failure', async () => {
+    vi.useFakeTimers({
+      toFake: ['setInterval', 'clearInterval', 'Date'],
+    });
+    const samples = new Float32Array(250 * 320);
+    const { encoders } = stubCodecs(samples, { auto: true });
+    const sent = fileHandlers();
+    const media = new MediaSession(sent);
+
+    await media.playFile(file('long.wav'));
+    expect(media.fileStatus?.playing).toBe(true);
+    sent.onFileProgress.mockClear();
+    const encoded = sent.sendBinary.mock.calls.length;
+
+    encoders[0]!.fail(new Error('encoder failed'));
+    expect(sent.onError).toHaveBeenCalledWith('encoder failed');
+    expect(sent.onFileProgress).toHaveBeenLastCalledWith(null);
+    expect(media.fileStatus).toBeNull();
+    expect(encoders[0]?.closed).toBe(true);
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    vi.advanceTimersByTime(200);
+    expect(sent.sendBinary).toHaveBeenCalledTimes(encoded);
+    expect(sent.onFileEnded).not.toHaveBeenCalled();
+  });
+
+  it('ignores a decode cancelled before the track changed', async () => {
+    let releaseDecode!: () => void;
+    const decodeGate = new Promise<void>((resolve) => {
+      releaseDecode = resolve;
+    });
+    const { encoders, decodeStarted } = stubCodecs(new Float32Array(30 * 320), {
+      decodeGate,
+    });
+    const sent = fileHandlers();
+    const media = new MediaSession(sent);
+    const playing = media.playFile(file('first.wav'));
+    await decodeStarted;
+    media.stopFile();
+    releaseDecode();
+    await playing;
+    expect(encoders).toHaveLength(0);
+    expect(sent.onFileEnvelope).not.toHaveBeenCalled();
+    expect(sent.sendBinary).not.toHaveBeenCalled();
+    expect(media.fileStatus).toBeNull();
+  });
+
+  it('drops stale encoder output and starts the next track cleanly', async () => {
+    const firstSamples = new Float32Array(250 * 320);
+    const { encoders } = stubCodecs(firstSamples, { auto: true });
+    const sent = fileHandlers();
+    const media = new MediaSession(sent);
+    const internal = media as unknown as {
+      filePackets: Uint8Array[] | null;
+      fileEncoding: boolean;
+    };
+
+    await media.playFile(file('first.wav'));
+    const first = encoders[0]!;
+    expect(sent.sendBinary).toHaveBeenCalledTimes(2);
+    expect(first.closed).toBe(false);
+    media.stopFile();
+    expect(first.closed).toBe(true);
+    expect(media.fileStatus).toBeNull();
+    expect(internal.filePackets).toBeNull();
+    first.emitExtra();
+    expect(sent.sendBinary).toHaveBeenCalledTimes(2);
+
+    const secondSamples = new Float32Array(120 * 320);
+    vi.stubGlobal('AudioContext', class {
+      state = 'running';
+      destination = {};
+      async resume() {}
+      async decodeAudioData() {
+        return { duration: secondSamples.length / 16_000 };
+      }
+    });
+    vi.stubGlobal(
+      'OfflineAudioContext',
+      class {
+        destination = {};
+        createBufferSource() {
+          return { buffer: null, connect() {}, start() {} };
+        }
+        async startRendering() {
+          return { getChannelData: () => secondSamples };
+        }
+      },
+    );
+    await media.playFile(file('second.wav'));
+    const second = encoders[1]!;
+    expect(second).not.toBe(first);
+    expect(media.fileStatus).toMatchObject({ total: 120, playing: true });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(internal.fileEncoding).toBe(false);
+    expect(internal.filePackets).toHaveLength(120);
+    expect(
+      new Set(internal.filePackets?.map((packet) => packet[0])),
+    ).toEqual(new Set([2]));
   });
 });

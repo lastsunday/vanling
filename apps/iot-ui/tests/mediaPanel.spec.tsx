@@ -245,6 +245,90 @@ describe('device card media sections', () => {
     ).toEqual(['Remove File playback', 'Clear playlist']);
   });
 
+  it('applies every file transport setting from the advanced popover', async () => {
+    const device = session();
+    const controller = mediaControllerFor(device);
+    renderWithMantine(
+      <MediaPlaybackSection
+        session={device}
+        state={state}
+        send={() => {}}
+        online
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced parameters' }));
+
+    const choose = async (label: string, option: string) => {
+      const select = await screen.findByRole('combobox', { name: label });
+      fireEvent.mouseDown(select);
+      fireEvent.click(select);
+      const item = await screen.findByRole('option', { name: option });
+      fireEvent.mouseDown(item);
+      fireEvent.mouseUp(item);
+      fireEvent.click(item);
+    };
+
+    await choose('Packets per batch', '200');
+    await waitFor(() =>
+      expect(controller.getSnapshot().audioConfig.fileBatch).toBe(200),
+    );
+    await choose('Frame duration', '40 ms');
+    await waitFor(() =>
+      expect(controller.getSnapshot().audioConfig.frameMs).toBe(40),
+    );
+    await choose('File playback bitrate', '96 kbit/s');
+    await waitFor(() =>
+      expect(controller.getSnapshot().audioConfig.fileBitrate).toBe(96_000),
+    );
+    expect(
+      (screen.getByRole('combobox', {
+        name: 'Packets per batch',
+      }) as HTMLInputElement).value,
+    ).toBe('200');
+  });
+
+  it('applies live voice settings from the microphone advanced popover', async () => {
+    const device = session();
+    const controller = mediaControllerFor(device);
+    renderWithMantine(
+      <MediaPlaybackSection
+        session={device}
+        state={state}
+        send={() => {}}
+        online
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Add source' }));
+    fireEvent.click(
+      await screen.findByRole('menuitem', { name: 'This microphone' }),
+    );
+    const card = document.querySelector('[data-source="mic"]') as HTMLElement;
+    fireEvent.click(
+      card.querySelector(
+        'button[aria-label="Advanced parameters"]',
+      ) as HTMLButtonElement,
+    );
+
+    const choose = async (label: string, option: string) => {
+      const select = await screen.findByRole('combobox', { name: label });
+      fireEvent.mouseDown(select);
+      fireEvent.click(select);
+      const item = await screen.findByRole('option', { name: option });
+      fireEvent.mouseDown(item);
+      fireEvent.mouseUp(item);
+      fireEvent.click(item);
+    };
+
+    await choose('Frame duration', '40 ms');
+    await waitFor(() =>
+      expect(controller.getSnapshot().audioConfig.frameMs).toBe(40),
+    );
+    await choose('Live voice bitrate', '32 kbit/s');
+    await waitFor(() =>
+      expect(controller.getSnapshot().audioConfig.liveBitrate).toBe(32_000),
+    );
+  });
+
   it('keeps only add, play and more on a narrow card and folds navigation into the menu', async () => {
     const descriptor = Object.getOwnPropertyDescriptor(
       HTMLElement.prototype,

@@ -3,8 +3,8 @@ title = "Playback Semantics"
 weight = 70
 sort_by = "weight"
 [extra]
-source_file_hash = "acf5d2f30a3e41026ce1fa78583856a199acfdf0"
-translated_at = "2026-12-20T05:23:02Z"
+source_file_hash = "5521c9dc27953f015964e76c5e0e12163f09652f"
+translated_at = "2026-12-22T07:03:09Z"
 +++
 
 # Playback Semantics
@@ -43,7 +43,7 @@ The phase leaves `Playing` only when the driver itself says so. Letting the page
 
 A `Play(Sound)` request that lands on `Playing` only increments `dropped`; it does not interrupt the current sound and does not switch the sound — the request names the sound it asks for.
 
-The browser voice from the WebSocket does not go through the page phase: it enters its own session's mixer channel. A page cue enters a one-shot source slot, and the master mixer adds it sample by sample with saturation on top of every playing stream; a cue and any stream finish independently without cutting each other, and `Finished` is reported only once every source and channel has ended.
+The browser voice from the WebSocket does not go through the page phase: it enters its own session's mixer channel. A page cue enters a one-shot source slot, and the master mixer adds it sample by sample with saturation on top of every playing stream; a cue and any stream finish independently without cutting each other. A finished cue reports `Finished` from `Output`'s own one-shot completion edge without waiting for streams to go idle or clearing stream activity: otherwise a cue during file or live playback would never report completion, the page phase would stay `Playing`, and every later cue would be dropped as a replay. A cue that ends alone also reports exactly one `Finished`.
 
 ## Master mixer and channels
 
@@ -51,7 +51,7 @@ The master mixer lives in `crates/core/src/drivers/mixer.rs` and knows audio con
 
 - Each stream interpolates one input sample to three output samples with integers (16 kHz → 48 kHz); every channel has its own `Gain` for 10 ms (`RAMP_SAMPLES = 480`) linear fades. Channels and source slots sum in saturating i32, then clamp to ±23,000 (`DEFAULT_PEAK`) for the power amp's headroom.
 - A control WebSocket session opens two channels from the pool when it authenticates: `0x12` goes to live and `0x15` to file. Each session owns its packet lanes, Opus decoders and PCM channels; when input stops a channel holds the last sample (a step to zero is an audible click), and after three seconds (`SILENCE_RELEASE_SAMPLES = 48_000` input intervals) without data it fades out over the ramp and releases; packets arriving during the fade restore it. Closing a connection closes its channels, fading first before reuse.
-- Decoding checks PCM-ring room first and leaves a packet queued until the worst-case whole frame (120 ms / 1,920 samples) fits; each coordinator tick decodes a bounded budget (`AUDIO_BURST_FRAMES = 10` packets), rotating across sessions and alternating each session's live and file lanes so no lane starves another. A full PCM ring makes `MixHandle::push` refuse and count instead of silently overwriting old samples; a full packet lane rejects the whole batch and counts it. Flush fades the old position to zero over the ramp before fading in the new one. The `speaker` query returns `dropped` (lane/batch refusals plus mixer refusals) and `flushes` beside `samples`.
+- Decoding checks PCM-ring room first and leaves a packet queued until the worst-case whole frame (120 ms / 1,920 samples) fits; each coordinator tick decodes a bounded budget (`AUDIO_BURST_FRAMES = 10` packets), rotating across sessions and alternating each session's live and file lanes so no lane starves another. A full PCM ring makes `MixHandle::push` refuse and count instead of silently overwriting old samples; a full packet lane rejects the whole batch and counts it. Flush fades the old position to zero over the ramp before fading in the new one. The `speaker` query returns `dropped` (lane/batch refusals plus mixer refusals), `rejected_batches` (whole file batches refused) and `flushes` beside `samples`, plus `pcm_underruns`/`pcm_underrun_ms` (mid-stream PCM gaps that resumed before the release timeout, and the missing 16 kHz input in milliseconds; tail release and flush-discarded gaps do not count). Every 2 s `control_loop` logs `[PLAY] cadence ... PCM underruns <n> (<ms> ms)` at debug, promoting it to a warning on late gaps, new PCM underruns or cadence below 95%.
 - Packet lanes and decoders are zero-filled onto the heap when the first packet arrives on that lane, and a PCM ring is zero-filled onto the heap when its channel opens at authentication; a board with no speaker (C6) opens no channels and allocates none of it. Mixing runs only in the feed interrupt, with integer arithmetic only, no allocation, no logging and no long lock (the `Cp0Disabled` constraint).
 
 Interrupting leaves a step between two stretches of audio — that is a click, and a click is much harder to explain than "that tap went unheard". The drop has to be visible, so it gets a readout of its own (`DRP`) instead of being quietly folded into another number.
@@ -158,7 +158,7 @@ A page repainting 320×240 pixels every frame to say the same sentence is pure w
 
 The Media page in `apps/iot-ui` changes three things on the browser sender: frame duration (20 / 40 / 60 ms), live and file bitrate, and packets per file batch. They are not device DSP parameters: the device decodes each Opus packet according to the duration carried by the packet itself.
 
-The defaults remain 20 ms / 24 kbit/s for live and 20 ms / 48 kbit/s for files. Live changes apply from the next frame and reconfigure the browser encoder in place; a file's frame duration and bitrate are encoded once with the settings at the moment playback starts, so changing them requires playing it again; packets per batch applies to later batches. File prefill is always 2 s: 20 / 40 / 60 ms correspond to 100 / 50 / 33 packets, not a fixed 100 packets. Longer frames send fewer, larger packets and add live latency; the UI caps them at 60 ms while the device decode buffer reserves Opus's 120 ms maximum.
+The defaults remain 20 ms / 24 kbit/s for live and 20 ms / 48 kbit/s for files. Live changes apply from the next frame and reconfigure the browser encoder in place; a file's frame duration and bitrate are fixed when playback starts, so changing them requires playing it again; packets per batch offers 10 / 25 / 50 / 100 / 200 with a default of 50, and one whole batch frame must stay under 32 KiB (the S3 control WS RX is 33 KiB; the C6 without a speaker stays at 8 KiB). File prefill is always 2 s: 20 / 40 / 60 ms correspond to 100 / 50 / 33 packets, not a fixed 100 packets. After decoding a file the browser encodes it with one encoder in prefill-sized chunks, starts playback and resolves `playFile` once the prefill packets exist (or encoding finishes), and continues encoding in the background; encoder output only stores packets, the 200 ms pump owns sending and progress, and when encoding lags the wall clock re-anchors to the sent frontier and holds there without flushing or skipping unencoded content. Pause, stop, seeking or switching tracks invalidates the old encode task and closes its encoder, so stale decode/encode output never leaks into the new track. A background encode failure stops playback and reports an error, while a failure before start rejects the play. Longer frames send fewer, larger packets and add live latency; the UI caps them at 60 ms while the device decode buffer reserves Opus's 120 ms maximum. Selects inside the advanced popover set `comboboxProps` to `withinPortal: false`: an option list mounted under `document.body` makes the outer Popover treat the click as an outside click and unmount before `onChange` runs.
 
 Format, wire sample rate and channel count are fixed: Opus, 16 kHz, mono. Opus always uses a 48 kHz internal clock; the device decodes to 16 kHz and interpolates to 48 kHz for output. The I2S 48 kHz clock is shared with capture through one MCLK and cannot be changed for playback at runtime alone; changing sample rate or format means rebuilding the link.
 
@@ -196,8 +196,8 @@ A stretch of browser voice crosses four layers, each with its own duration; runn
 
 | Stage | Capacity | What it absorbs |
 | --- | --- | --- |
-| Browser-side buffer | live 200 ms; file prefill 2 s (packet count follows the frame duration, batches of ≤50 packets / 7 KiB) | ordinary TLS jitter; a measured 300–700 ms stall still drains the live buffer (it re-primes afterwards); a file more than 2 s behind flushes the device and re-anchors |
-| Session packet lanes | live 32 packets; file 128 packets (640 ms / 2.56 s at 20 ms, scaling with frame duration) | the coordinator tick pushed late by a panel repaint or one 320×240 encode (~380 ms) |
+| Browser-side buffer | live 200 ms; file prefill 2 s (packet count follows the frame duration, batches of ≤200 packets and whole frame <32 KiB) | ordinary TLS jitter; a measured 300–700 ms stall still drains the live buffer (it re-primes afterwards); a lagging file holds at the sent frontier until encoding/sending catches up, without flushing or skipping unencoded content |
+| Session packet lanes | live 32 packets; file 256 packets (640 ms / 5.12 s at 20 ms, scaling with frame duration) | the coordinator tick pushed late by a panel repaint or one 320×240 encode (~380 ms); the file lane leaves 56 packets of headroom beyond a whole 200-packet batch |
 | Per-channel PCM ring (`STREAM_RING_SAMPLES`) | 32,768 samples = 2.048 s | skew between per-session decoding and the 5 ms feed cadence; up to 8 channels |
 | DMA ring | 120 ms | `feed_loop` itself being scheduled late |
 

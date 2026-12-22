@@ -41,10 +41,10 @@ pub(crate) const LANE_OUT: u8 = 0x11;
 pub(crate) const LANE_IN: u8 = 0x12;
 /// Browser file batches: `[lane][count][u16 BE len + opus]...`.
 pub(crate) const LANE_FILE_IN: u8 = 0x15;
-pub(crate) const FILE_BATCH_PACKETS: usize = 50;
-/// One binary file frame, lane byte included, stays under 7 KiB; a masked frame then fits the
-/// control lane's 8 KiB receive buffer.
-pub(crate) const FILE_BATCH_BYTES: usize = 7 * 1_024;
+pub(crate) const FILE_BATCH_PACKETS: usize = 200;
+/// One binary file frame, lane byte included, stays within 32 KiB; a masked frame then fits the
+/// S3 control lane's 33 KiB receive buffer.
+pub(crate) const FILE_BATCH_BYTES: usize = 32 * 1_024;
 const _: () = assert!(FILE_BATCH_PACKETS <= u8::MAX as usize);
 
 /// One control-lane voice message: the lane byte and the Opus packet behind it, as it travels
@@ -121,9 +121,10 @@ pub(crate) fn file_batch<'a>(
 
 /// Microphone packets waiting for a session: 320 ms, outlasting one 320x240 encode.
 pub(crate) const OUTGOING_SLOTS: usize = 16;
-/// A live call needs a short jitter buffer; a file prefill needs a second plus two bursts.
+/// A live call needs a short jitter buffer; a file lane holds a full 200-packet batch plus
+/// 56 packets of headroom.
 pub(crate) const LIVE_SLOTS: usize = 32;
-pub(crate) const FILE_SLOTS: usize = 128;
+pub(crate) const FILE_SLOTS: usize = 256;
 pub(crate) type Outgoing = Lane<Packet, OUTGOING_SLOTS>;
 type LiveLane = Lane<Packet, LIVE_SLOTS>;
 type FileLane = Lane<Packet, FILE_SLOTS>;
@@ -376,6 +377,7 @@ pub struct VoiceHub {
     next_id: AtomicU32,
     cursor: AtomicU32,
     dropped: AtomicU32,
+    rejected_batches: AtomicU32,
     flushes: AtomicU32,
 }
 
@@ -387,6 +389,7 @@ impl VoiceHub {
             next_id: AtomicU32::new(1),
             cursor: AtomicU32::new(0),
             dropped: AtomicU32::new(0),
+            rejected_batches: AtomicU32::new(0),
             flushes: AtomicU32::new(0),
         }
     }
@@ -462,6 +465,7 @@ impl VoiceHub {
         let mut packets = [&[][..]; FILE_BATCH_PACKETS];
         let Some(count) = file_batch(batch, &mut packets) else {
             self.dropped.fetch_add(1, Ordering::Relaxed);
+            self.rejected_batches.fetch_add(1, Ordering::Relaxed);
             return;
         };
         let mut rejected = false;
@@ -492,6 +496,7 @@ impl VoiceHub {
         });
         if rejected {
             self.dropped.fetch_add(1, Ordering::Relaxed);
+            self.rejected_batches.fetch_add(1, Ordering::Relaxed);
         }
     }
 
@@ -515,6 +520,11 @@ impl VoiceHub {
 
     pub(crate) fn dropped(&self) -> u32 {
         self.dropped.load(Ordering::Relaxed)
+    }
+
+    /// Whole file batches refused before entering a session's file lane.
+    pub(crate) fn rejected_batches(&self) -> u32 {
+        self.rejected_batches.load(Ordering::Relaxed)
     }
 
     pub(crate) fn flushes(&self) -> u32 {

@@ -147,7 +147,8 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
-describe('console entry', () => {
+// resetModules re-imports the whole app per test; under parallel suite load the first import can pass 5 s.
+describe('console entry', { timeout: 15_000 }, () => {
   it('adds devices from storage with the verified id and connects them', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     await act(async () => {

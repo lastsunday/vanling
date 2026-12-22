@@ -56,6 +56,8 @@ struct StreamRing {
     cut: AtomicU32,
     rejected: AtomicU32,
     flushes: AtomicU32,
+    underruns: AtomicU32,
+    underrun_samples: AtomicU32,
 }
 
 impl StreamRing {
@@ -122,6 +124,11 @@ impl StreamRing {
 
     fn take(&self, out: &mut [i16], last: &mut u32) -> usize {
         self.lane.take_next_committed(out, last)
+    }
+
+    fn underrun(&self, samples: u32) {
+        self.underruns.fetch_add(1, Ordering::Relaxed);
+        self.underrun_samples.fetch_add(samples, Ordering::Relaxed);
     }
 }
 
@@ -349,7 +356,10 @@ impl StreamChannel {
                         self.silent = 0;
                         self.gain.set(self.level, self.ramp);
                     } else {
-                        self.silent = 0;
+                        if self.silent > 0 {
+                            ring.underrun(self.silent);
+                            self.silent = 0;
+                        }
                     }
                     self.previous = self.current;
                     self.current = self.scratch[self.at];
@@ -581,6 +591,13 @@ impl Mixer {
         Some(index)
     }
 
+    /// Whether any one-shot source still occupies a slot.
+    pub fn has_sources(&self) -> bool {
+        // SAFETY: the output lock serializes every access.
+        let state = unsafe { &*self.state_ptr() };
+        state.sources.iter().any(Option::is_some)
+    }
+
     pub fn remove_source(&self, index: usize) {
         // SAFETY: the output lock serializes every access.
         let state = unsafe { &mut *self.state_ptr() };
@@ -670,6 +687,32 @@ impl Mixer {
             .filter_map(|channel| channel.ring)
             .chain(state.spare.iter().flatten().copied())
             .map(|ring| ring.flushes.load(Ordering::Relaxed))
+            .sum()
+    }
+
+    /// Mid-stream gaps that resumed before the release timeout, across every stream.
+    pub fn underruns(&self) -> u32 {
+        // SAFETY: the output lock serializes every access.
+        let state = unsafe { &*self.state_ptr() };
+        state
+            .channels
+            .iter()
+            .filter_map(|channel| channel.ring)
+            .chain(state.spare.iter().flatten().copied())
+            .map(|ring| ring.underruns.load(Ordering::Relaxed))
+            .sum()
+    }
+
+    /// Missing 16 kHz input samples across those mid-stream gaps.
+    pub fn underrun_samples(&self) -> u32 {
+        // SAFETY: the output lock serializes every access.
+        let state = unsafe { &*self.state_ptr() };
+        state
+            .channels
+            .iter()
+            .filter_map(|channel| channel.ring)
+            .chain(state.spare.iter().flatten().copied())
+            .map(|ring| ring.underrun_samples.load(Ordering::Relaxed))
             .sum()
     }
 }
@@ -832,6 +875,54 @@ mod tests {
     }
 
     #[test]
+    fn a_mid_stream_gap_counts_when_data_resumes_and_a_tail_does_not() {
+        let mixer = Mixer::with_limits(NO_RAMP);
+        let handle = mixer.open().expect("a channel");
+        handle.push(&[1_000]);
+        let mut out = [0i16; 3];
+        mixer.fill(&mut out);
+        mixer.fill(&mut out);
+        assert_eq!(out, [1_000; 3], "a gap did not hold the last sample");
+        assert_eq!(mixer.underruns(), 0, "a gap counted before it resumed");
+
+        handle.push(&[2_000]);
+        mixer.fill(&mut out);
+        assert_eq!(
+            out[0], 1_000,
+            "the held sample stepped without interpolating"
+        );
+        assert_eq!(mixer.underruns(), 1);
+        assert_eq!(mixer.underrun_samples(), 1);
+
+        let mut tail = [0i16; 240];
+        for _ in 0..602 {
+            mixer.fill(&mut tail);
+        }
+        assert_eq!(
+            mixer.underruns(),
+            1,
+            "the tail release counted as an underrun"
+        );
+        assert_eq!(mixer.underrun_samples(), 1);
+    }
+
+    #[test]
+    fn a_flush_discards_a_gap_without_counting_it() {
+        let mixer = Mixer::with_limits(NO_RAMP);
+        let handle = mixer.open().expect("a channel");
+        let mut out = [0i16; 3];
+        handle.push(&[1_000]);
+        mixer.fill(&mut out);
+        mixer.fill(&mut out);
+        handle.flush();
+        mixer.fill(&mut out);
+        handle.push(&[2_000]);
+        mixer.fill(&mut out);
+        assert_eq!(mixer.underruns(), 0);
+        assert_eq!(mixer.underrun_samples(), 0);
+    }
+
+    #[test]
     fn a_full_ring_refuses_pushes_and_counts_them() {
         let mixer = Mixer::with_limits(NO_RAMP);
         let handle = mixer.open().expect("a channel");
@@ -873,9 +964,11 @@ mod tests {
                 .is_none(),
             "the pool accepted a source it cannot mix"
         );
+        assert!(mixer.has_sources());
         let mut out = [0i16; 4];
         mixer.fill(&mut out);
         assert_eq!(out, [400; 4]);
+        assert!(!mixer.has_sources());
     }
 
     #[test]

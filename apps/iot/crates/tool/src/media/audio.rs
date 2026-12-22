@@ -12,14 +12,14 @@ pub(super) const FRAME_MS: u64 = 20;
 pub(super) const MAX_PACKET_BYTES: usize = 1_276;
 pub(super) const BITRATE_BPS: u32 = 24_000;
 pub(super) const FILE_BITRATE_BPS: u32 = 48_000;
-pub(super) const FILE_BATCH_PACKETS: usize = 50;
+pub(super) const FILE_BATCH_PACKETS: usize = 200;
 /// Keep in step with `apps/iot-ui/src/media.ts`: two seconds of prefill fills the device ring.
 pub(super) const FILE_PREFILL_PACKETS: usize = 100;
-/// Keep in step with `apps/iot-ui/src/media.ts` and the firmware's 8 KiB control RX.
-pub(super) const FILE_BATCH_BYTES: usize = 7 * 1_024;
+/// Keep in step with `apps/iot-ui/src/media.ts` and the firmware's 33 KiB S3 control RX.
+pub(super) const FILE_BATCH_BYTES: usize = 32 * 1_024;
 pub(super) const COMPLEXITY: u8 = 0;
 
-/// One browser file frame: `[lane][count][u16 BE len + opus]...`, capped at 7 KiB.
+/// One browser file frame: `[lane][count][u16 BE len + opus]...`, kept under 32 KiB.
 pub(super) fn pack_file_batch(packets: &[Vec<u8>]) -> Result<Vec<u8>, String> {
     if packets.is_empty() || packets.len() > FILE_BATCH_PACKETS {
         return Err(format!(
@@ -28,9 +28,9 @@ pub(super) fn pack_file_batch(packets: &[Vec<u8>]) -> Result<Vec<u8>, String> {
         ));
     }
     let length = 2 + packets.iter().map(|packet| 2 + packet.len()).sum::<usize>();
-    if length > FILE_BATCH_BYTES {
+    if length >= FILE_BATCH_BYTES {
         return Err(format!(
-            "a file batch of {} B exceeds the {FILE_BATCH_BYTES} B cap",
+            "a file batch of {} B is not under the {FILE_BATCH_BYTES} B cap",
             length
         ));
     }

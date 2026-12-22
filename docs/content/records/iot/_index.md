@@ -120,7 +120,8 @@ Vanling 自有 ESP32 固件（`apps/iot`）的当前约束、陷阱与被否方�
 | 发现 | 结论 |
 | --- | --- |
 | 为什么是 `vanling.local` | `getUserMedia` 只认 secure context；证书签不了 DHCP 地址，所以站点用域名，固件自带 mDNS 回答 A |
-| 媒体通道 | 两条 WebSocket 上 `0x11`–`0x15` 五条二进制 lane；设备视频是 320×240 彩色基线 JPEG（质量 65，40 KiB 上限，1.8–2.8 fps），浏览器上行是 160×120 RGB565（每帧 38,400 B，1–2 fps，设备 2× 放大），音频是 16 kHz Opus（实时 24 kbit/s，20 ms 一包约 61 B ≈ 3 KB/s），文件播放走 `0x15` 批量（文件 48 kbit/s、每批 ≤50 包且整帧 ≤7 KiB）；每控制连接有独立 live/file 混音通道 |
+| 媒体通道 | 两条 WebSocket 上 `0x11`–`0x15` 五条二进制 lane；设备视频是 320×240 彩色基线 JPEG（质量 65，40 KiB 上限，1.8–2.8 fps），浏览器上行是 160×120 RGB565（每帧 38,400 B，1–2 fps，设备 2× 放大），音频是 16 kHz Opus（实时 24 kbit/s，20 ms 一包约 61 B ≈ 3 KB/s），文件播放走 `0x15` 批量（文件 48 kbit/s、每批 ≤200 包且整帧 <32 KiB，S3 控制 RX 33 KiB）；每控制连接有独立 live/file 混音通道，提示音与任意流独立完成 |
+| 扬声器可观测 | `{"t":"speaker","query":true}` 除 `samples`/`dropped`/`flushes` 外还报 `rejected_batches`（整批被拒的 file 批次）与 `pcm_underruns`/`pcm_underrun_ms`（中途断供后恢复的 PCM 缺口，不含尾部释放与 flush 丢弃） |
 | 设备摄像头何时出帧 | **由 `WANT_VIDEO`/`WANT_REMOTE` 决定，与当前页无关**；流结束重画用户页，音频也不受页面约束；`iot-tool media page` 在 Menu 页实测出帧 |
 | 证书私钥 | 所有构建共用一把，仅限局域网；上游 `rustls-rustcrypto` 自己声明不能用于生产 |
 
@@ -130,7 +131,7 @@ Vanling 自有 ESP32 固件（`apps/iot`）的当前约束、陷阱与被否方�
 | --- | --- |
 | 默认级别 | `info` 只留**事件**，稳态可以长时间零行，静默不是死机 |
 | 一个旋钮 | `IOT_LOG_LEVEL`，认不出的名字退回 `info` 而不是静音 |
-| 周期遥测 | 帧成本、栈水位、feed 节奏、链路心跳、扫描列表全在 `debug` |
+| 周期遥测 | 帧成本、栈水位、feed 节奏、链路心跳、扫描列表全在 `debug`；`[PLAY] cadence` 带窗口内 `PCM underruns`（次数与 ms），晚到 gap/新欠载/节奏 <95% 时升为 `warn` |
 | 删行买到什么 | **不是 CPU，是读的人的时间** |
 | 标签 | **一个模块一个标签**，不是一种外设一个 |
 

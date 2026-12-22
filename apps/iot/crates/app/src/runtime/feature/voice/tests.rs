@@ -76,6 +76,15 @@ fn batch_of(opus: &[u8], count: usize) -> Vec<u8> {
     batch
 }
 
+fn encoded_frame() -> Vec<u8> {
+    let pcm = signal();
+    let mut encoded = [0u8; OPUS_MAX_PACKET_BYTES];
+    let len = Encoder::new()
+        .encode(&pcm, &mut encoded)
+        .expect("encoded frame");
+    encoded[..len].to_vec()
+}
+
 #[test]
 fn a_file_batch_yields_each_packet_and_rejects_malformed_bytes() {
     let batch = [2, 0, 3, 1, 2, 3, 0, 2, 4, 5];
@@ -108,16 +117,32 @@ fn a_file_batch_yields_each_packet_and_rejects_malformed_bytes() {
         None,
         "oversized packet"
     );
-    let fifty = batch_of(&[7], FILE_BATCH_PACKETS);
+    let full = batch_of(&[7], FILE_BATCH_PACKETS);
     assert_eq!(
-        file_batch(&fifty, &mut packets),
+        file_batch(&full, &mut packets),
         Some(FILE_BATCH_PACKETS),
-        "fifty small packets are one batch"
+        "two hundred small packets are one batch"
     );
+    let mut exact = vec![FILE_BATCH_PACKETS as u8];
+    for index in 0..FILE_BATCH_PACKETS {
+        let len = if index < 34 { 161u16 } else { 162u16 };
+        exact.extend_from_slice(&len.to_be_bytes());
+        exact.extend(core::iter::repeat_n(7u8, usize::from(len)));
+    }
+    assert_eq!(exact.len(), FILE_BATCH_BYTES - 1);
     assert_eq!(
-        file_batch(&vec![1u8; FILE_BATCH_BYTES], &mut packets),
+        file_batch(&exact, &mut packets),
+        Some(FILE_BATCH_PACKETS),
+        "a batch at the byte cap is accepted"
+    );
+    let mut over = exact;
+    over.push(0);
+    assert_eq!(over.len(), FILE_BATCH_BYTES);
+    let mut packets = [&[][..]; FILE_BATCH_PACKETS];
+    assert_eq!(
+        file_batch(&over, &mut packets),
         None,
-        "a batch whose frame would exceed 7 KiB"
+        "a batch whose frame would exceed 32 KiB"
     );
 }
 
@@ -198,6 +223,7 @@ fn sessions_allocate_lanes_per_packet_kind_and_flush_only_the_file_lane() {
     hub.push_live(id, &packet);
     hub.push_file_batch(id, &[1, 0, 0]);
     assert_eq!(hub.dropped(), 1, "a malformed batch was not counted");
+    assert_eq!(hub.rejected_batches(), 1);
     hub.push_file_batch(id, &batch_of(&encoded[..len], 1));
     hub.flush_file(id);
     assert_eq!(hub.flushes(), 1);
@@ -243,23 +269,19 @@ fn full_packet_lanes_reject_a_whole_batch_and_count_it() {
     let packet = Packet::new(LANE_IN, &[1]).expect("packet");
     let batch = batch_of(&[1], FILE_BATCH_PACKETS);
     hub.push_file_batch(id, &batch);
-    hub.push_file_batch(id, &batch);
-    hub.sessions.lock(|slots| {
-        let slots = slots.borrow();
-        let session = slots.iter().flatten().next().expect("session");
-        let lane = session.file_packets.as_deref().expect("file lane");
-        assert_eq!(lane.pending(), 2 * FILE_BATCH_PACKETS);
-    });
+    assert_eq!(hub.dropped(), 0);
+    assert_eq!(hub.rejected_batches(), 0);
     hub.push_file_batch(id, &batch);
     assert_eq!(hub.dropped(), 1);
+    assert_eq!(hub.rejected_batches(), 1);
     hub.sessions.lock(|slots| {
         let slots = slots.borrow();
         let session = slots.iter().flatten().next().expect("session");
         let lane = session.file_packets.as_deref().expect("file lane");
         assert_eq!(
             lane.pending(),
-            2 * FILE_BATCH_PACKETS,
-            "a full lane partly accepted a batch"
+            FILE_BATCH_PACKETS,
+            "a batch without full room partly entered the lane"
         );
     });
 
@@ -268,6 +290,7 @@ fn full_packet_lanes_reject_a_whole_batch_and_count_it() {
     }
     hub.push_live(id, &packet);
     assert_eq!(hub.dropped(), 2);
+    assert_eq!(hub.rejected_batches(), 1);
     hub.sessions.lock(|slots| {
         let slots = slots.borrow();
         let session = slots.iter().flatten().next().expect("session");
@@ -373,4 +396,157 @@ fn decode_rotates_sessions_and_alternates_live_and_file() {
             assert_eq!(session.file_last, 2);
         }
     });
+}
+
+#[test]
+fn flush_then_a_new_batch_keeps_only_the_new_batch_in_order() {
+    use iot_core::drivers::mixer::Mixer;
+
+    let mixer = Mixer::new();
+    let live = mixer.open().expect("live channel");
+    let file = mixer.open().expect("file channel");
+    let hub = VoiceHub::new();
+    let id = hub.open(live, file);
+    let old = batch_of(&encoded_frame(), 3);
+    let fresh = batch_of(&encoded_frame(), 2);
+    hub.push_file_batch(id, &old);
+    let mut inbox = [Packet::ZERO; 1];
+    let mut decoded = [0i16; OPUS_FRAME_SAMPLES];
+    assert_eq!(hub.decode(&mut inbox, &mut decoded), 3 * OPUS_FRAME_SAMPLES);
+    hub.flush_file(id);
+    hub.push_file_batch(id, &fresh);
+    assert_eq!(hub.dropped(), 0);
+    assert_eq!(hub.rejected_batches(), 0);
+    assert_eq!(mixer.flushes(), 1);
+    hub.sessions.lock(|slots| {
+        let slots = slots.borrow();
+        let session = slots.iter().flatten().next().expect("session");
+        let lane = session.file_packets.as_deref().expect("file lane");
+        assert_eq!(lane.pending(), 2);
+        assert_eq!(session.file_last, lane.head().wrapping_sub(2));
+    });
+    assert_eq!(
+        hub.decode(&mut inbox, &mut decoded),
+        2 * OPUS_FRAME_SAMPLES,
+        "the old batch was decoded again or the new batch was cut"
+    );
+    assert!(
+        !hub.pending(),
+        "the old or duplicated batch packets remained"
+    );
+}
+
+#[test]
+fn rapid_repeated_seeks_replace_each_batch_with_the_latest() {
+    use iot_core::drivers::mixer::Mixer;
+
+    let mixer = Mixer::new();
+    let live = mixer.open().expect("live channel");
+    let file = mixer.open().expect("file channel");
+    let hub = VoiceHub::new();
+    let id = hub.open(live, file);
+    let opus = encoded_frame();
+    for count in [5, 3, 1] {
+        hub.push_file_batch(id, &batch_of(&opus, count));
+        hub.flush_file(id);
+    }
+    hub.push_file_batch(id, &batch_of(&opus, 2));
+    assert_eq!(hub.flushes(), 3);
+    assert_eq!(hub.dropped(), 0);
+    assert_eq!(hub.rejected_batches(), 0);
+    assert_eq!(mixer.flushes(), 3);
+    let mut inbox = [Packet::ZERO; 1];
+    let mut decoded = [0i16; OPUS_FRAME_SAMPLES];
+    assert_eq!(
+        hub.decode(&mut inbox, &mut decoded),
+        2 * OPUS_FRAME_SAMPLES,
+        "an older seek batch survived or the latest one was lost"
+    );
+    assert!(!hub.pending());
+}
+
+#[test]
+fn a_two_hundred_packet_batch_is_accepted_and_drains_in_bounded_ticks() {
+    use iot_core::drivers::mixer::Mixer;
+
+    let mixer = Mixer::new();
+    let live = mixer.open().expect("live channel");
+    let file = mixer.open().expect("file channel");
+    let hub = VoiceHub::new();
+    let id = hub.open(live, file);
+    hub.push_file_batch(id, &batch_of(&encoded_frame(), FILE_BATCH_PACKETS));
+    assert_eq!(hub.dropped(), 0);
+    assert_eq!(hub.rejected_batches(), 0);
+    hub.sessions.lock(|slots| {
+        let slots = slots.borrow();
+        let session = slots.iter().flatten().next().expect("session");
+        assert_eq!(
+            session
+                .file_packets
+                .as_deref()
+                .expect("file lane")
+                .pending(),
+            FILE_BATCH_PACKETS
+        );
+    });
+
+    let mut inbox = [Packet::ZERO; 1];
+    let mut decoded = [0i16; OPUS_FRAME_SAMPLES];
+    let mut out = vec![0i16; 20_000];
+    let mut total = 0;
+    for _ in 0..FILE_BATCH_PACKETS / AUDIO_BURST_FRAMES {
+        let got = hub.decode(&mut inbox, &mut decoded);
+        assert_eq!(got, AUDIO_BURST_FRAMES * OPUS_FRAME_SAMPLES);
+        total += got;
+        mixer.fill(&mut out);
+    }
+    assert_eq!(total, FILE_BATCH_PACKETS * OPUS_FRAME_SAMPLES);
+    assert!(
+        !hub.pending(),
+        "packets remained after twenty budgeted ticks"
+    );
+}
+
+#[test]
+fn a_maximum_frame_waits_for_its_whole_ring_capacity() {
+    use iot_core::drivers::mixer::{Mixer, STREAM_RING_SAMPLES};
+
+    let samples: Vec<f32> = (0..MAX_OPUS_FRAME_SAMPLES)
+        .map(|index| ((index % 40) as f32 - 20.0) / 64.0)
+        .collect();
+    let mut encoder = OpusEncoder::new(
+        SampleRate::Hz16000,
+        Channels::Mono,
+        Application::RestrictedCelt,
+    )
+    .expect("encoder");
+    let mut packet = [0u8; OPUS_MAX_PACKET_BYTES];
+    let len = encoder
+        .encode(&samples, MAX_OPUS_FRAME_SAMPLES, &mut packet)
+        .expect("maximum frame");
+
+    let mixer = Mixer::new();
+    let live = mixer.open().expect("live channel");
+    let file = mixer.open().expect("file channel");
+    let hub = VoiceHub::new();
+    let id = hub.open(live, file);
+    assert!(file.push(&vec![1_000i16; STREAM_RING_SAMPLES - 1_000]));
+    assert_eq!(file.room(), 1_000);
+    hub.push_file_batch(id, &batch_of(&packet[..len], 1));
+
+    let mut inbox = [Packet::ZERO; 1];
+    let mut decoded = [0i16; MAX_OPUS_FRAME_SAMPLES];
+    assert_eq!(
+        hub.decode(&mut inbox, &mut decoded),
+        0,
+        "a maximum frame fit a ring smaller than the frame"
+    );
+    assert!(hub.pending(), "the refused maximum frame was consumed");
+
+    let mut out = vec![0i16; 120_000];
+    mixer.fill(&mut out);
+    assert!(file.room() >= MAX_OPUS_FRAME_SAMPLES);
+    assert_eq!(hub.decode(&mut inbox, &mut decoded), MAX_OPUS_FRAME_SAMPLES);
+    assert_eq!(file.room(), STREAM_RING_SAMPLES - MAX_OPUS_FRAME_SAMPLES);
+    assert!(!hub.pending());
 }

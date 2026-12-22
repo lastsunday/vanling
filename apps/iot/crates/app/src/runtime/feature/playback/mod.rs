@@ -45,6 +45,10 @@ pub struct Output {
     /// Whether the control side believes a sound is on the ring. The feed side reads this
     /// to decide whether a drained ring means a sound ended or just idle silence.
     sounding: AtomicBool,
+    /// One-shot cues finish while streams keep the ring sounding, so their completion has
+    /// its own lifecycle instead of riding `sounding`.
+    cue_started: AtomicBool,
+    cue_done: AtomicBool,
     /// Last level the speaker accepted, so the page slider follows the device.
     volume: AtomicU8,
 }
@@ -75,6 +79,8 @@ impl Output {
             stats: FeedStats::default(),
             done: AtomicBool::new(false),
             sounding: AtomicBool::new(false),
+            cue_started: AtomicBool::new(false),
+            cue_done: AtomicBool::new(false),
             volume: AtomicU8::new(DEFAULT_VOLUME),
         }
     }
@@ -108,7 +114,21 @@ impl Output {
             self.mixer.remove_source(slot);
             return Err(error);
         }
+        self.cue_started.store(true, Ordering::Relaxed);
+        self.cue_done.store(false, Ordering::Relaxed);
         Ok(())
+    }
+
+    /// Consumes both completion edges; a cue ending beside a stream reports once and leaves
+    /// the stream active.
+    fn take_finished(&self) -> bool {
+        let cue = self.cue_done.swap(false, Ordering::Relaxed);
+        if cue {
+            self.cue_started.store(false, Ordering::Relaxed);
+        }
+        let stream = self.done.swap(false, Ordering::Relaxed)
+            && self.sounding.swap(false, Ordering::Relaxed);
+        cue || stream
     }
 }
 
@@ -194,6 +214,18 @@ pub fn mixer_rejected(shared: &Shared) -> u32 {
     shared.lock(|output| output.mixer.rejected())
 }
 
+/// Mid-stream PCM gaps that resumed with new input, across every stream.
+#[cfg_attr(not(feature = "wifi"), allow(dead_code))]
+pub fn pcm_underruns(shared: &Shared) -> u32 {
+    shared.lock(|output| output.mixer.underruns())
+}
+
+/// Missing 16 kHz input across those mid-stream PCM gaps.
+#[cfg_attr(not(feature = "wifi"), allow(dead_code))]
+pub fn pcm_underrun_ms(shared: &Shared) -> u32 {
+    shared.lock(|output| output.mixer.underrun_samples() / 16)
+}
+
 /// Whether the attached mixer still has samples or a fade to output.
 #[cfg_attr(not(feature = "wifi"), allow(dead_code))]
 pub fn output_active(shared: &Shared) -> bool {
@@ -230,10 +262,13 @@ pub fn peaks(shared: &Shared) -> [u8; PLAYBACK_PEAK_COLUMNS] {
 /// edge does: idle silence returns `still == false` on every feed, and waking on that would
 /// put the old 5 ms poll straight back.
 fn feed_edge(output: &Output, still: bool, needs_recovery: bool) -> bool {
+    let cue_ended = output.cue_started.load(Ordering::Relaxed)
+        && !output.mixer.has_sources()
+        && !output.cue_done.swap(true, Ordering::Relaxed);
     let ended = !still
         && output.sounding.load(Ordering::Relaxed)
         && !output.done.swap(true, Ordering::Relaxed);
-    ended || needs_recovery
+    cue_ended || ended || needs_recovery
 }
 
 /// Drives the ring: one feed every `FEED_MS`, and nothing else. A wake is signalled after the
@@ -327,6 +362,8 @@ pub async fn control_loop(
         None => report(intent_bus, PlaybackAction::Ready).await,
     }
     let mut last_report = Instant::now();
+    let mut last_underruns = shared.lock(|s| s.mixer.underruns());
+    let mut last_underrun_samples = shared.lock(|s| s.mixer.underrun_samples());
     loop {
         while let Ok(command) = playback.to.try_receive() {
             match command {
@@ -351,9 +388,7 @@ pub async fn control_loop(
                 }
             }
         }
-        if shared.lock(|s| {
-            s.done.swap(false, Ordering::Relaxed) && s.sounding.swap(false, Ordering::Relaxed)
-        }) {
+        if shared.lock(|s| s.take_finished()) {
             finished(intent_bus).await;
         }
         if let Some(recovery) = shared.lock(|s| s.speaker.borrow_mut().recover()) {
@@ -365,9 +400,15 @@ pub async fn control_loop(
         let window_ms = now.saturating_duration_since(last_report).as_millis();
         if window_ms >= CADENCE_REPORT_MS {
             let (feeds, worst_gap_ms, late_gaps, worst_work_us) = take_stats(shared);
+            let (underruns, underrun_samples) =
+                shared.lock(|s| (s.mixer.underruns(), s.mixer.underrun_samples()));
+            let new_underruns = underruns.wrapping_sub(last_underruns);
+            let new_underrun_ms = underrun_samples.wrapping_sub(last_underrun_samples) / 16;
+            last_underruns = underruns;
+            last_underrun_samples = underrun_samples;
             let expected = (window_ms / u64::from(FEED_MS)).max(1) as u32;
             let percent = u64::from(feeds) * 100 / u64::from(expected);
-            let late = late_gaps > 0 || percent < 95;
+            let late = late_gaps > 0 || new_underruns > 0 || percent < 95;
             log::log!(
                 if late {
                     log::Level::Warn
@@ -375,7 +416,8 @@ pub async fn control_loop(
                     log::Level::Debug
                 },
                 "[PLAY] cadence {feeds} feeds in {window_ms} ms ({percent}% of nominal), \
-                 {late_gaps} gaps over {} ms, worst gap {worst_gap_ms} ms, worst work {worst_work_us} us",
+                 {late_gaps} gaps over {} ms, worst gap {worst_gap_ms} ms, worst work {worst_work_us} us, \
+                 PCM underruns {new_underruns} ({new_underrun_ms} ms)",
                 FEED_LATE_MS,
             );
             last_report = now;

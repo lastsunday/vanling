@@ -108,7 +108,7 @@ fn the_remote_frame_declares_the_geometry_and_moves() {
 }
 
 #[test]
-fn a_file_batch_carries_fifty_packets_inside_the_seven_kib_cap() {
+fn a_file_batch_carries_two_hundred_packets_inside_the_thirty_two_kib_cap() {
     let packets = vec![vec![7u8; 120]; FILE_BATCH_PACKETS];
     let frame = pack_file_batch(&packets).expect("fits");
     assert_eq!(frame[0], LANE_AUDIO_FILE);
@@ -116,20 +116,38 @@ fn a_file_batch_carries_fifty_packets_inside_the_seven_kib_cap() {
     assert!(frame.len() <= FILE_BATCH_BYTES);
     assert!(pack_file_batch(&packets[..1]).is_ok());
     assert!(pack_file_batch(&[]).is_err());
+    assert!(pack_file_batch(&vec![vec![7u8; 1_000]; 32]).is_ok());
+    assert!(pack_file_batch(&vec![vec![7u8; 1_000]; 33]).is_err());
+    let mut under = vec![vec![7u8; 1_276]; 25];
+    under.push(vec![7u8; 813]);
+    let frame = pack_file_batch(&under).expect("one byte under the cap");
+    assert_eq!(frame.len(), FILE_BATCH_BYTES - 1);
+    let mut at_cap = under;
+    at_cap.truncate(25);
+    at_cap.push(vec![7u8; 814]);
+    assert!(pack_file_batch(&at_cap).is_err());
     assert!(pack_file_batch(&vec![vec![0u8; 1_000]; FILE_BATCH_PACKETS]).is_err());
 }
 
 #[test]
-fn the_speaker_answer_parses_all_three_counters() {
+fn the_speaker_answer_parses_every_counter() {
     let counts = parse_speaker_ack(
-        r#"{"t":"ack","id":9001,"samples":32000,"dropped":2,"flushes":3,"ms":4500}"#,
+        r#"{"t":"ack","id":9001,"samples":32000,"dropped":2,"flushes":3,"pcm_underruns":4,"pcm_underrun_ms":500,"rejected_batches":6,"ms":4500}"#,
     )
     .expect("parses");
     assert_eq!(counts.samples, 32_000);
     assert_eq!(counts.dropped, 2);
     assert_eq!(counts.flushes, 3);
+    assert_eq!(counts.pcm_underruns, 4);
+    assert_eq!(counts.pcm_underrun_ms, 500);
+    assert_eq!(counts.rejected_batches, 6);
     assert!(parse_speaker_ack(r#"{"t":"ack","samples":1}"#).is_err());
-    assert!(parse_speaker_ack(r#"{"t":"ack","samples":1,"dropped":0,"flushes":0}"#).is_err());
+    assert!(
+        parse_speaker_ack(
+            r#"{"t":"ack","samples":1,"dropped":0,"flushes":0,"pcm_underruns":0,"pcm_underrun_ms":0,"rejected_batches":0}"#
+        )
+        .is_err()
+    );
 }
 
 /// A grey ramp with one blue band: the hue changes at the band's edge and nowhere else.

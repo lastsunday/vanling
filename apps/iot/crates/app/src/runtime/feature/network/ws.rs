@@ -24,9 +24,12 @@ use crate::shared::snapshot::{
 };
 use crate::state::NetworkCommand;
 use crate::web::route::{RequestFacts, dispatch, write_device_json, write_manifest};
-use crate::web::ws::{Event, FRAME_HEAD, FRAME_HEADROOM, frame_in_place, next_frame};
+#[cfg(feature = "esp32s3")]
+use crate::web::ws::FRAME_HEADROOM;
+use crate::web::ws::{Event, FRAME_HEAD, frame_in_place, next_frame};
 
 const GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+#[cfg(feature = "esp32s3")]
 const _: () = assert!(CONTROL_RX_BYTES >= FRAME_HEADROOM + voice::FILE_BATCH_BYTES);
 const AUTH_WINDOW: Duration = Duration::from_secs(5);
 /// The state document plus its wrapper and closing brace.
@@ -567,8 +570,23 @@ async fn handle_text(
                     .map_or(0, playback::mixer_rejected)
                     .saturating_add(watch.voice().dropped());
                 let flushes = watch.voice().flushes();
+                let pcm_underruns = watch.speaker().map_or(0, playback::pcm_underruns);
+                let pcm_underrun_ms = watch.speaker().map_or(0, playback::pcm_underrun_ms);
+                let rejected_batches = watch.voice().rejected_batches();
                 let ms = Instant::now().as_millis() as u32;
-                return write_speaker(stream, id, samples, dropped, flushes, ms, watch).await;
+                return write_speaker(
+                    stream,
+                    id,
+                    samples,
+                    dropped,
+                    flushes,
+                    pcm_underruns,
+                    pcm_underrun_ms,
+                    rejected_batches,
+                    ms,
+                    watch,
+                )
+                .await;
             }
             if let Some(session) = pager.voice {
                 watch.voice().flush_file(session);
@@ -737,28 +755,46 @@ async fn write_ack(stream: &mut Stream<'_, '_>, id: Option<i64>, watch: &LinkWat
 }
 
 /// An ack that carries the speaker counters, for a caller measuring a rate across two reads.
+#[allow(clippy::too_many_arguments)]
 async fn write_speaker(
     stream: &mut Stream<'_, '_>,
     id: Option<i64>,
     samples: u32,
     dropped: u32,
     flushes: u32,
+    pcm_underruns: u32,
+    pcm_underrun_ms: u32,
+    rejected_batches: u32,
     ms: u32,
     watch: &LinkWatch,
 ) -> bool {
-    let mut out = [0u8; 128];
-    let Some(len) = speaker_ack(&mut out, id, samples, dropped, flushes, ms) else {
+    let mut out = [0u8; 256];
+    let Some(len) = speaker_ack(
+        &mut out,
+        id,
+        samples,
+        dropped,
+        flushes,
+        pcm_underruns,
+        pcm_underrun_ms,
+        rejected_batches,
+        ms,
+    ) else {
         return false;
     };
     send_text(stream, &out[..len], watch).await
 }
 
+#[allow(clippy::too_many_arguments)]
 fn speaker_ack(
     out: &mut [u8],
     id: Option<i64>,
     samples: u32,
     dropped: u32,
     flushes: u32,
+    pcm_underruns: u32,
+    pcm_underrun_ms: u32,
+    rejected_batches: u32,
     ms: u32,
 ) -> Option<usize> {
     let mut sink = Bounded::new(out);
@@ -770,6 +806,12 @@ fn speaker_ack(
         && push_i64(&mut sink, i64::from(dropped))
         && sink.write(b",\"flushes\":")
         && push_i64(&mut sink, i64::from(flushes))
+        && sink.write(b",\"pcm_underruns\":")
+        && push_i64(&mut sink, i64::from(pcm_underruns))
+        && sink.write(b",\"pcm_underrun_ms\":")
+        && push_i64(&mut sink, i64::from(pcm_underrun_ms))
+        && sink.write(b",\"rejected_batches\":")
+        && push_i64(&mut sink, i64::from(rejected_batches))
         && sink.write(b",\"ms\":")
         && push_i64(&mut sink, i64::from(ms))
         && sink.write(b"}");
@@ -998,13 +1040,26 @@ mod tests {
 
     #[test]
     fn the_speaker_query_carries_samples_dropped_and_flushes() {
-        let mut out = [0u8; 128];
-        let len = speaker_ack(&mut out, Some(9001), 32_000, 2, 3, 4_500).expect("fits");
+        let mut out = [0u8; 256];
+        let len = speaker_ack(&mut out, Some(9001), 32_000, 2, 3, 4, 500, 6, 4_500).expect("fits");
         assert_eq!(
             &out[..len],
-            br#"{"t":"ack","id":9001,"samples":32000,"dropped":2,"flushes":3,"ms":4500}"#
+            br#"{"t":"ack","id":9001,"samples":32000,"dropped":2,"flushes":3,"pcm_underruns":4,"pcm_underrun_ms":500,"rejected_batches":6,"ms":4500}"#
         );
-        assert!(speaker_ack(&mut [0u8; 8], None, u32::MAX, u32::MAX, u32::MAX, 0).is_none());
+        assert!(
+            speaker_ack(
+                &mut [0u8; 8],
+                None,
+                u32::MAX,
+                u32::MAX,
+                u32::MAX,
+                0,
+                0,
+                0,
+                0
+            )
+            .is_none()
+        );
     }
 
     fn facts<'a>(state: Option<&'a WebState>) -> RequestFacts<'a> {

@@ -83,7 +83,7 @@ export function packRgb565(
   return packed;
 }
 
-/** Packs up to `count` packets into one binary file batch, also capped at 7 KiB. */
+/** Packs up to `count` packets into one binary file batch, with the whole frame kept under 32 KiB. */
 export function packFileBatch(
   packets: Uint8Array[],
   from: number,
@@ -99,7 +99,7 @@ export function packFileBatch(
   while (used < limit) {
     const packet = packets[from + used];
     const next = length + 2 + packet.length;
-    if (next > FILE_BATCH_BYTES) {
+    if (next >= FILE_BATCH_BYTES) {
       break;
     }
     length = next;
@@ -127,7 +127,7 @@ export const FRAME_MS_OPTIONS = [20, 40, 60] as const;
 export type FrameMs = (typeof FRAME_MS_OPTIONS)[number];
 export const LIVE_BITRATES = [16_000, 24_000, 32_000, 48_000] as const;
 export const FILE_BITRATES = [24_000, 48_000, 64_000, 96_000] as const;
-export const FILE_BATCH_OPTIONS = [10, 25, 50] as const;
+export const FILE_BATCH_OPTIONS = [10, 25, 50, 100, 200] as const;
 export const OPUS_BITRATE = 24_000;
 export const FILE_OPUS_BITRATE = 48_000;
 export interface AudioConfig {
@@ -149,9 +149,9 @@ export function prefillPackets(frameMs: number): number {
 export const FILE_PREFILL_PACKETS = prefillPackets(
   DEFAULT_AUDIO_CONFIG.frameMs,
 );
-export const FILE_BATCH_PACKETS = 50;
-/** The whole binary frame stays under 7 KiB, inside the firmware's 8 KiB control RX. */
-export const FILE_BATCH_BYTES = 7 * 1_024;
+export const FILE_BATCH_PACKETS = 200;
+/** The whole binary frame stays within 32 KiB, inside the S3 firmware's 33 KiB control RX. */
+export const FILE_BATCH_BYTES = 32 * 1_024;
 const FILE_PUMP_MS = 200;
 /** The playback context's rate: the decoder outputs at it directly, with no upsampler. */
 const OUTPUT_RATE = 48_000;
@@ -662,8 +662,8 @@ export interface MediaHandlers {
   connected: boolean;
   /** A file the page started streaming has reached its last frame. */
   onFileEnded?: () => void;
-  /** How much of the file has played; the page draws it as a progress bar. */
-  onFileProgress?: (status: FileStatus) => void;
+  /** How much of the file has played, or `null` once none is loaded; the page draws it as a progress bar. */
+  onFileProgress?: (status: FileStatus | null) => void;
   /** Peak-normalised PCM envelope of the decoded file for compact task previews. */
   onFileEnvelope?: (values: number[]) => void;
   /** Tells the device to drop what it already holds — a pause, a seek, a stop. */
@@ -904,63 +904,9 @@ export interface MediaOptions {
   volume: number;
 }
 
-/** Encodes one mono float buffer into Opus packets, padding the tail to a whole frame. */
-async function encodeOpus(
-  samples: Float32Array,
-  config: Record<string, unknown>,
-  frameSamples: number,
-  frameMs: number,
-): Promise<Uint8Array[]> {
-  const codecs = webCodecs();
-  await ensureEncoderSupported(codecs.AudioEncoder, config);
-  const packets: Uint8Array[] = [];
-  let failure: unknown = null;
-  const encoder = new codecs.AudioEncoder({
-    output: (chunk) => {
-      const packet = new Uint8Array(chunk.byteLength);
-      chunk.copyTo(packet);
-      packets.push(packet);
-    },
-    error: (error) => {
-      failure = error;
-    },
-  });
-  try {
-    encoder.configure(config);
-    const frames = Math.max(1, Math.ceil(samples.length / frameSamples));
-    for (let frame = 0; frame < frames; frame += 1) {
-      const block = new Float32Array(frameSamples);
-      const at = frame * frameSamples;
-      const take = Math.min(frameSamples, samples.length - at);
-      if (take > 0) {
-        block.set(samples.subarray(at, at + take));
-      }
-      const audio = new codecs.AudioData({
-        format: 'f32-planar',
-        sampleRate: AUDIO_RATE,
-        numberOfFrames: frameSamples,
-        numberOfChannels: 1,
-        timestamp: frame * frameMs * 1_000,
-        data: block,
-      });
-      try {
-        encoder.encode(audio);
-      } finally {
-        audio.close();
-      }
-    }
-    await encoder.flush();
-    if (failure) {
-      throw failure;
-    }
-    return packets;
-  } finally {
-    try {
-      encoder.close();
-    } catch {
-      // already closed after an encoder error
-    }
-  }
+/** Lets encoder callbacks and the playback pump run between encoder input chunks. */
+function nextTask(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 export class MediaSession {
@@ -994,12 +940,22 @@ export class MediaSession {
   private cameraCanvas: HTMLCanvasElement | null = null;
   private cameraTimer: number | undefined;
   private fileTimer: number | undefined;
+  private fileToken = 0;
   private filePackets: Uint8Array[] | null = null;
   private fileSamples: Float32Array | null = null;
+  private fileBase = 0;
   private fileAt = 0;
   private fileOrigin = 0;
   private fileStartedAt: number | null = null;
   private fileFrameMs: FrameMs = DEFAULT_AUDIO_CONFIG.frameMs;
+  private fileEncodeBitrate = DEFAULT_AUDIO_CONFIG.fileBitrate;
+  private fileTotal = 0;
+  private fileEncoding = false;
+  private fileAwaiting = false;
+  private fileHeld = 0;
+  private fileEncoder: AudioEncoderLike | null = null;
+  private cancelFileStart: (() => void) | null = null;
+  private reportedFile: FileStatus | null = null;
 
   /** Replaced every render so the session always calls the current closures. */
   handlers: MediaHandlers;
@@ -1470,28 +1426,389 @@ export class MediaSession {
 
   async playFile(file: File): Promise<void> {
     this.stopFile();
+    const token = ++this.fileToken;
     // Snapshot the encoding settings before the awaits; changes while decoding wait for a replay.
     const frameMs = this.frameMs;
     const fileBitrate = this.fileBitrate;
-    const samples = await this.decodeMono(file);
+    let samples: Float32Array;
+    try {
+      samples = await this.decodeMono(file);
+    } catch (error) {
+      if (token !== this.fileToken) {
+        return;
+      }
+      throw error;
+    }
+    if (token !== this.fileToken) {
+      return;
+    }
+    const config = audioEncoderConfig(fileBitrate, frameMs);
+    const codecs = webCodecs();
+    await ensureEncoderSupported(codecs.AudioEncoder, config);
+    if (token !== this.fileToken) {
+      return;
+    }
+    const frameSamples = (AUDIO_RATE * frameMs) / 1_000;
+    const frames = Math.max(1, Math.ceil(samples.length / frameSamples));
+    const packets: Uint8Array[] = [];
+    this.filePackets = packets;
     this.fileSamples = samples;
+    this.fileFrameMs = frameMs;
+    this.fileEncodeBitrate = fileBitrate;
+    this.fileTotal = frames;
+    this.fileEncoding = true;
+    this.fileBase = 0;
+    this.fileAt = 0;
+    this.fileOrigin = 0;
+    this.fileStartedAt = null;
+    this.fileAwaiting = false;
+    this.fileHeld = 0;
     this.handlers.onFileEnvelope?.(waveformEnvelope(samples));
-    const packets = await encodeOpus(
-      samples,
-      audioEncoderConfig(fileBitrate, frameMs),
-      (AUDIO_RATE * frameMs) / 1_000,
-      frameMs,
-    );
-    this.loadFile(packets, frameMs);
+
+    let started = false;
+    let failed = false;
+    let resolveStart!: () => void;
+    let rejectStart!: (error: unknown) => void;
+    const ready = new Promise<void>((resolve, reject) => {
+      resolveStart = resolve;
+      rejectStart = reject;
+    });
+    const cancelStart = () => {
+      if (started) {
+        return;
+      }
+      started = true;
+      if (this.cancelFileStart === cancelStart) {
+        this.cancelFileStart = null;
+      }
+      resolveStart();
+    };
+    this.cancelFileStart = cancelStart;
+    const startPlayback = () => {
+      if (started || token !== this.fileToken) {
+        return;
+      }
+      started = true;
+      if (this.cancelFileStart === cancelStart) {
+        this.cancelFileStart = null;
+      }
+      this.beginFilePlayback(0);
+      resolveStart();
+    };
+    const failEncoding = (error: unknown) => {
+      if (failed || token !== this.fileToken) {
+        return;
+      }
+      failed = true;
+      if (!started) {
+        started = true;
+        if (this.cancelFileStart === cancelStart) {
+          this.cancelFileStart = null;
+        }
+        this.fileEncoding = false;
+        this.filePackets = null;
+        this.fileSamples = null;
+        this.fileBase = 0;
+        this.fileTotal = 0;
+        this.fileAt = 0;
+        this.fileOrigin = 0;
+        this.fileStartedAt = null;
+        this.fileAwaiting = false;
+        this.fileHeld = 0;
+        this.reportFile();
+        rejectStart(error);
+        return;
+      }
+      this.stopFile();
+      this.fail(error);
+    };
+
+    this.spawnFileEncoder({
+      token,
+      packets,
+      fromFrame: 0,
+      onPacket: () => {
+        if (token !== this.fileToken || failed) {
+          return;
+        }
+        if (!started && this.fileTargetReady(0)) {
+          startPlayback();
+        }
+        this.maybeActivateFile();
+      },
+      onFlush: () => {
+        if (token !== this.fileToken || failed) {
+          return;
+        }
+        this.fileEncoding = false;
+        if (!started) {
+          startPlayback();
+        } else {
+          this.maybeActivateFile();
+          if (this.fileTimer !== undefined && !this.fileAwaiting) {
+            this.sendFile(this.filePlayed() + this.fileWindow());
+          }
+          this.reportFile();
+        }
+      },
+      onError: failEncoding,
+    });
+
+    await ready;
   }
 
-  /** Hands an encoded packet list to the transport; [`playFile`] is the decoding half. */
+  private fileWindow(): number {
+    return Math.max(
+      prefillPackets(this.fileFrameMs),
+      this.fileBatch,
+    );
+  }
+
+  private fileEncodedEnd(): number {
+    return this.fileBase + (this.filePackets?.length ?? 0);
+  }
+
+  /** True when at least one encoded packet exists at the requested packet index. */
+  private fileHasPacketAt(target: number): boolean {
+    return (
+      this.filePackets !== null &&
+      target >= this.fileBase &&
+      target < this.fileEncodedEnd()
+    );
+  }
+
+  /**
+   * True when a fresh start at `target` has its prefill window, or every packet to EOF, already
+   * encoded. Positions past the encoded segment wait rather than pretending the target was sent.
+   */
+  private fileTargetReady(target: number): boolean {
+    if (!this.filePackets) {
+      return false;
+    }
+    const remaining = Math.max(0, this.fileTotal - target);
+    if (remaining === 0) {
+      return true;
+    }
+    // A restarted segment only holds packets from `fileBase` onward; counting back to it would
+    // mistake the missing range for encoded audio and send nothing after the flush.
+    if (target < this.fileBase) {
+      return false;
+    }
+    const needed = Math.min(prefillPackets(this.fileFrameMs), remaining);
+    const available = Math.max(0, this.fileEncodedEnd() - target);
+    return available >= needed;
+  }
+
+  /** Encodes packets from `fromFrame` to EOF into `packets`, discarding output after token loss. */
+  private spawnFileEncoder(options: {
+    token: number;
+    packets: Uint8Array[];
+    fromFrame: number;
+    onPacket: () => void;
+    onFlush: () => void;
+    onError: (error: unknown) => void;
+  }): void {
+    const samples = this.fileSamples;
+    if (!samples) {
+      return;
+    }
+    const { token, packets, fromFrame, onPacket, onFlush, onError } =
+      options;
+    const frameMs = this.fileFrameMs;
+    const config = audioEncoderConfig(this.fileEncodeBitrate, frameMs);
+    const codecs = webCodecs();
+    const frameSamples = (AUDIO_RATE * frameMs) / 1_000;
+    const totalFrames = this.fileTotal;
+    let failed = false;
+    const fail = (error: unknown) => {
+      if (failed || token !== this.fileToken) {
+        return;
+      }
+      failed = true;
+      onError(error);
+    };
+    const encoder = new codecs.AudioEncoder({
+      output: (chunk) => {
+        if (token !== this.fileToken || this.filePackets !== packets) {
+          return;
+        }
+        const packet = new Uint8Array(chunk.byteLength);
+        chunk.copyTo(packet);
+        packets.push(packet);
+        onPacket();
+      },
+      error: fail,
+    });
+    this.fileEncoder = encoder;
+
+    void (async () => {
+      try {
+        encoder.configure(config);
+        if (failed) {
+          return;
+        }
+        const chunkFrames = Math.max(1, prefillPackets(frameMs));
+        for (let from = fromFrame; from < totalFrames; from += chunkFrames) {
+          if (token !== this.fileToken || failed) {
+            return;
+          }
+          const to = Math.min(totalFrames, from + chunkFrames);
+          for (let frame = from; frame < to; frame += 1) {
+            const block = new Float32Array(frameSamples);
+            const at = frame * frameSamples;
+            const take = Math.min(frameSamples, samples.length - at);
+            if (take > 0) {
+              block.set(samples.subarray(at, at + take));
+            }
+            const audio = new codecs.AudioData({
+              format: 'f32-planar',
+              sampleRate: AUDIO_RATE,
+              numberOfFrames: frameSamples,
+              numberOfChannels: 1,
+              timestamp: frame * frameMs * 1_000,
+              data: block,
+            });
+            try {
+              encoder.encode(audio);
+            } finally {
+              audio.close();
+            }
+          }
+          if (failed) {
+            return;
+          }
+          if (to < totalFrames) {
+            await nextTask();
+            if (token !== this.fileToken || failed) {
+              return;
+            }
+          }
+        }
+        await encoder.flush();
+        if (token !== this.fileToken || failed) {
+          return;
+        }
+        onFlush();
+      } catch (error) {
+        fail(error);
+      } finally {
+        if (this.fileEncoder === encoder) {
+          this.fileEncoder = null;
+        }
+        try {
+          encoder.close();
+        } catch {
+          // already closed after an encoder error or cancellation
+        }
+      }
+    })();
+  }
+
+  /** Cancels the current encoder segment and starts a fresh one at `target`. */
+  private startFileSegmentAt(target: number): boolean {
+    if (!this.fileSamples || this.fileTotal <= 0) {
+      return false;
+    }
+    const token = ++this.fileToken;
+    const old = this.fileEncoder;
+    this.fileEncoder = null;
+    if (old) {
+      try {
+        old.close();
+      } catch {
+        // already closed after an encoder error
+      }
+    }
+    const packets: Uint8Array[] = [];
+    this.filePackets = packets;
+    this.fileBase = target;
+    this.fileEncoding = true;
+    this.spawnFileEncoder({
+      token,
+      packets,
+      fromFrame: target,
+      onPacket: () => {
+        if (token !== this.fileToken) {
+          return;
+        }
+        this.maybeActivateFile();
+      },
+      onFlush: () => {
+        if (token !== this.fileToken) {
+          return;
+        }
+        this.fileEncoding = false;
+        this.maybeActivateFile();
+        if (this.fileTimer !== undefined && !this.fileAwaiting) {
+          this.sendFile(this.filePlayed() + this.fileWindow());
+        }
+        this.reportFile();
+      },
+      onError: (error) => {
+        if (token !== this.fileToken) {
+          return;
+        }
+        this.stopFile();
+        this.fail(error);
+      },
+    });
+    return true;
+  }
+
+  /** Starts sending a ready position, resetting the playback clock and pump cadence. */
+  private beginFilePlayback(origin: number): void {
+    if (this.fileTimer !== undefined) {
+      window.clearInterval(this.fileTimer);
+      this.fileTimer = undefined;
+    }
+    this.fileOrigin = origin;
+    this.fileAt = origin;
+    this.fileStartedAt = Date.now();
+    this.fileAwaiting = false;
+    this.fileTimer = window.setInterval(() => this.pumpFile(), FILE_PUMP_MS);
+    this.sendFile(origin + this.fileWindow());
+    this.reportFile();
+  }
+
+  /** Activates a pending seek/resume once its target prefill or EOF is encoded. */
+  private maybeActivateFile(): void {
+    if (!this.fileAwaiting || this.fileTimer === undefined) {
+      return;
+    }
+    const target = this.fileOrigin;
+    if (!this.fileTargetReady(target)) {
+      return;
+    }
+    if (this.fileTimer !== undefined) {
+      window.clearInterval(this.fileTimer);
+      this.fileTimer = undefined;
+    }
+    this.fileAt = target;
+    this.fileStartedAt = Date.now();
+    this.fileAwaiting = false;
+    this.fileTimer = window.setInterval(() => this.pumpFile(), FILE_PUMP_MS);
+    this.sendFile(target + this.fileWindow());
+    this.reportFile();
+  }
+
+  /** Hands an encoded packet list to the transport; [`playFile`] is the progressive half. */
   loadFile(packets: Uint8Array[], frameMs: FrameMs = this.frameMs) {
     this.stopFile();
     this.filePackets = packets;
     this.fileFrameMs = frameMs;
+    this.fileTotal = packets.length;
+    this.fileBase = 0;
     this.fileAt = 0;
-    this.startFileTimer();
+    this.fileOrigin = 0;
+    this.fileStartedAt = null;
+    this.fileAwaiting = false;
+    this.fileHeld = 0;
+    this.fileEncoding = false;
+    if (this.fileTotal === 0) {
+      this.finishFile();
+      return;
+    }
+    this.beginFilePlayback(0);
   }
 
   /** The progress bar's numbers, or `null` before a file is loaded. */
@@ -1501,8 +1818,12 @@ export class MediaSession {
       return null;
     }
     return {
-      sent: this.fileStartedAt === null ? this.fileAt : this.filePlayed(),
-      total: packets.length,
+      sent: this.fileAwaiting
+        ? this.fileHeld
+        : this.fileStartedAt === null
+          ? this.fileAt
+          : this.filePlayed(),
+      total: this.fileTotal,
       frameMs: this.fileFrameMs,
       playing: this.fileTimer !== undefined,
     };
@@ -1539,23 +1860,9 @@ export class MediaSession {
     const heard = Math.floor(
       Math.max(0, now - this.fileStartedAt) / this.fileFrameMs,
     );
-    return Math.min(this.filePackets.length, this.fileOrigin + heard);
-  }
-
-  private startFileTimer() {
-    const packets = this.filePackets;
-    if (!packets) {
-      return;
-    }
-    if (this.fileAt >= packets.length) {
-      this.finishFile();
-      return;
-    }
-    this.fileOrigin = this.fileAt;
-    this.fileStartedAt = Date.now();
-    this.fileTimer = window.setInterval(() => this.pumpFile(), FILE_PUMP_MS);
-    this.sendFile(this.fileOrigin + prefillPackets(this.fileFrameMs));
-    this.reportFile();
+    // Progress can never pass the packet frontier: while the encoder is behind, the device
+    // has nothing beyond it to play, and a bar that keeps moving would hide the stall.
+    return Math.min(this.fileTotal, this.fileAt, this.fileOrigin + heard);
   }
 
   private flushDevice(): boolean {
@@ -1567,10 +1874,18 @@ export class MediaSession {
     if (!packets) {
       return false;
     }
-    const target = Math.min(packets.length, upTo);
+    const target = Math.min(
+      this.fileEncodedEnd(),
+      this.fileTotal,
+      upTo,
+    );
     while (this.fileAt < target) {
+      const local = this.fileAt - this.fileBase;
+      if (local < 0) {
+        return false;
+      }
       const wanted = Math.min(this.fileBatch, target - this.fileAt);
-      const frame = packFileBatch(packets, this.fileAt, wanted, this.fileBatch);
+      const frame = packFileBatch(packets, local, wanted, this.fileBatch);
       const count = frame[1];
       if (count === 0 || !this.handlers.sendBinary(frame)) {
         return false;
@@ -1582,9 +1897,20 @@ export class MediaSession {
 
   private reportFile() {
     const status = this.fileStatus;
-    if (status) {
-      this.handlers.onFileProgress?.(status);
+    const previous = this.reportedFile;
+    if (
+      status === null
+        ? previous === null
+        : previous !== null &&
+          status.sent === previous.sent &&
+          status.total === previous.total &&
+          status.frameMs === previous.frameMs &&
+          status.playing === previous.playing
+    ) {
+      return;
     }
+    this.reportedFile = status;
+    this.handlers.onFileProgress?.(status);
   }
 
   /** Holds the file where it is; the device drops its own backlog so nothing plays on. */
@@ -1592,12 +1918,19 @@ export class MediaSession {
     if (this.fileTimer === undefined) {
       return;
     }
-    const position = this.filePlayed();
+    const awaiting = this.fileAwaiting;
+    const position = awaiting ? this.fileOrigin : this.filePlayed();
     window.clearInterval(this.fileTimer);
     this.fileTimer = undefined;
-    this.fileAt = position;
-    this.fileOrigin = position;
     this.fileStartedAt = null;
+    if (awaiting) {
+      this.fileOrigin = position;
+      this.fileAwaiting = true;
+    } else {
+      this.fileAt = position;
+      this.fileOrigin = position;
+      this.fileAwaiting = false;
+    }
     // A failed flush means the socket is gone; the transport still pauses locally.
     this.flushDevice();
     this.reportFile();
@@ -1607,87 +1940,198 @@ export class MediaSession {
     if (!this.filePackets || this.fileTimer !== undefined) {
       return;
     }
-    if (this.fileAt >= this.filePackets.length) {
+    if (!this.fileAwaiting && this.fileAt >= this.fileTotal) {
       this.fileAt = 0;
+      this.fileOrigin = 0;
+      this.fileStartedAt = null;
     }
     if (!this.flushDevice()) {
       this.reportFile();
       return;
     }
-    this.startFileTimer();
+    if (this.fileAwaiting) {
+      this.fileStartedAt = null;
+      this.fileTimer = window.setInterval(
+        () => this.pumpFile(),
+        FILE_PUMP_MS,
+      );
+      this.maybeActivateFile();
+      if (this.fileAwaiting) {
+        this.reportFile();
+      }
+      return;
+    }
+    const target = this.fileAt;
+    this.fileOrigin = target;
+    this.fileStartedAt = null;
+    this.fileAwaiting = false;
+    if (target >= this.fileTotal) {
+      this.finishFile();
+      return;
+    }
+    if (this.fileTargetReady(target)) {
+      this.beginFilePlayback(target);
+      return;
+    }
+    if (!this.coverFileTarget(target)) {
+      this.reportFile();
+      return;
+    }
+    this.fileHeld = target;
+    this.fileAwaiting = true;
+    this.fileTimer = window.setInterval(() => this.pumpFile(), FILE_PUMP_MS);
+    this.maybeActivateFile();
+    if (this.fileAwaiting) {
+      this.reportFile();
+    }
+  }
+
+  /** Restarts the encoder at `target` when the current segment cannot supply it. */
+  private coverFileTarget(target: number): boolean {
+    if (target >= this.fileTotal || this.fileHasPacketAt(target)) {
+      return true;
+    }
+    return this.startFileSegmentAt(target);
   }
 
   /** Moves the file to `ratio` of its length; a paused file stays paused there. */
   seekFile(ratio: number) {
-    const packets = this.filePackets;
-    if (!packets) {
+    if (!this.filePackets) {
       return;
     }
     const wasPlaying = this.fileTimer !== undefined;
+    const held = this.fileAwaiting
+      ? this.fileHeld
+      : wasPlaying
+        ? this.filePlayed()
+        : this.fileAt;
     if (wasPlaying) {
       window.clearInterval(this.fileTimer);
       this.fileTimer = undefined;
     }
-    this.fileAt = Math.min(
-      Math.round(Math.max(0, Math.min(1, ratio)) * packets.length),
-      packets.length,
+    const target = Math.min(
+      this.fileTotal,
+      Math.max(
+        0,
+        Math.round(
+          Math.max(0, Math.min(1, ratio)) * this.fileTotal,
+        ),
+      ),
     );
-    this.fileOrigin = this.fileAt;
-    this.fileStartedAt = null;
     const flushed = this.flushDevice();
-    if (wasPlaying && flushed) {
-      this.startFileTimer();
+    this.fileStartedAt = null;
+    this.fileOrigin = target;
+    this.fileAwaiting = false;
+    if (this.fileTargetReady(target)) {
+      this.fileAt = target;
+      if (wasPlaying && flushed) {
+        if (target >= this.fileTotal) {
+          this.finishFile();
+          return;
+        }
+        this.beginFilePlayback(target);
+        return;
+      }
+      this.reportFile();
       return;
+    }
+    if (!this.coverFileTarget(target)) {
+      this.reportFile();
+      return;
+    }
+    this.fileHeld = held;
+    this.fileAwaiting = true;
+    if (wasPlaying && flushed) {
+      this.fileTimer = window.setInterval(
+        () => this.pumpFile(),
+        FILE_PUMP_MS,
+      );
+      this.maybeActivateFile();
     }
     this.reportFile();
   }
 
   private pumpFile() {
-    const packets = this.filePackets;
-    if (!packets || this.fileStartedAt === null) {
+    if (!this.filePackets || this.fileTimer === undefined) {
+      return;
+    }
+    if (this.fileAwaiting) {
+      this.maybeActivateFile();
+      if (this.fileAwaiting) {
+        this.reportFile();
+        return;
+      }
+    }
+    if (this.fileStartedAt === null) {
       return;
     }
     const now = Date.now();
     const elapsed = Math.max(0, now - this.fileStartedAt);
-    const played = this.fileOrigin + Math.floor(elapsed / this.fileFrameMs);
-    const prefill = prefillPackets(this.fileFrameMs);
-    if (played >= packets.length) {
-      this.finishFile();
-      return;
-    }
-    if (played - this.fileAt > prefill) {
-      if (!this.flushDevice()) {
+    const wall = this.fileOrigin + Math.floor(elapsed / this.fileFrameMs);
+    if (wall >= this.fileTotal && this.fileAt >= this.fileTotal) {
+      if (this.fileEncoding) {
         this.reportFile();
         return;
       }
-      this.fileOrigin = played;
-      this.fileStartedAt = now;
-      this.fileAt = played;
+      this.finishFile();
+      return;
     }
-    // Within the prefill window of playback, sending to played + prefill is a bounded catch-up.
-    this.sendFile(played + prefill);
+    if (wall > this.fileAt) {
+      // The device has consumed everything sent. Hold the clock at the sent frontier and let
+      // encoding catch up there; jumping to `wall` would skip packets that do not exist yet.
+      this.fileOrigin = this.fileAt;
+      this.fileStartedAt = now;
+    }
+    const played = this.filePlayed(now);
+    // Within the window of playback, sending to played + window is a bounded catch-up.
+    this.sendFile(played + this.fileWindow());
     this.reportFile();
   }
 
   private finishFile() {
     window.clearInterval(this.fileTimer);
     this.fileTimer = undefined;
+    this.fileEncoding = false;
     this.fileAt = 0;
     this.fileOrigin = 0;
     this.fileStartedAt = null;
+    this.fileAwaiting = false;
+    this.fileHeld = 0;
     this.reportFile();
     this.handlers.onFileEnded?.();
   }
 
-  /** Stops and rewinds; the file stays loaded so the page can play it again. */
+  /** Stops and rewinds; a finished file stays loaded so the page can play it again. */
   stopFile() {
+    this.fileToken += 1;
+    this.cancelFileStart?.();
+    this.cancelFileStart = null;
     window.clearInterval(this.fileTimer);
     this.fileTimer = undefined;
+    const encoding = this.fileEncoding;
+    this.fileEncoding = false;
+    const encoder = this.fileEncoder;
+    this.fileEncoder = null;
+    if (encoder) {
+      try {
+        encoder.close();
+      } catch {
+        // already closed after an encoder error
+      }
+    }
     this.fileAt = 0;
     this.fileOrigin = 0;
     this.fileStartedAt = null;
+    this.fileAwaiting = false;
+    this.fileHeld = 0;
     if (this.filePackets) {
       this.flushDevice();
+    }
+    if (encoding) {
+      this.filePackets = null;
+      this.fileSamples = null;
+      this.fileBase = 0;
+      this.fileTotal = 0;
     }
     this.reportFile();
   }

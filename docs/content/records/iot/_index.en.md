@@ -3,8 +3,8 @@ title = "IoT Implementation Records"
 weight = 10
 sort_by = "weight"
 [extra]
-source_file_hash = "806f82cc1aa862f1ec266555522f1e81a9a9206c"
-translated_at = "2026-12-18T03:22:01Z"
+source_file_hash = "de4058e0b03ef814827da105947b6ab2691da5ab"
+translated_at = "2026-12-22T07:03:09Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -123,7 +123,8 @@ Conclusions first; numbers stay only when the number is the conclusion. Basis ta
 | Finding | Conclusion |
 | --- | --- |
 | Why `vanling.local` | `getUserMedia` needs a secure context; a certificate cannot name a DHCP address, so the page uses a name and the firmware answers A over mDNS |
-| Media lanes | `0x11`–`0x15` ride two WebSockets; device video is 320×240 colour baseline JPEG (quality 65, 40 KiB ceiling, 1.8–2.8 fps), browser upstream is 160×120 RGB565 (38,400 B per frame, 1–2 fps, upscaled 2× on the device), audio is 16 kHz Opus (live at 24 kbit/s, a 20 ms packet ≈ 61 B ≈ 3 kB/s), file playback uses `0x15` batches (48 kbit/s file audio, ≤50 packets and whole frame ≤7 KiB), and each control connection has independent live/file mixer channels |
+| Media lanes | `0x11`–`0x15` ride two WebSockets; device video is 320×240 colour baseline JPEG (quality 65, 40 KiB ceiling, 1.8–2.8 fps), browser upstream is 160×120 RGB565 (38,400 B per frame, 1–2 fps, upscaled 2× on the device), audio is 16 kHz Opus (live at 24 kbit/s, a 20 ms packet ≈ 61 B ≈ 3 kB/s), file playback uses `0x15` batches (48 kbit/s file audio, ≤200 packets and whole frame <32 KiB, 33 KiB S3 control RX), and each control connection has independent live/file mixer channels where cues and streams finish independently |
+| Speaker observability | `{"t":"speaker","query":true}` returns `rejected_batches` (whole file batches refused) and `pcm_underruns`/`pcm_underrun_ms` (mid-stream PCM gaps that resumed, excluding tail release and flush-discarded gaps) beside `samples`/`dropped`/`flushes` |
 | When the device camera frames | **Decided by `WANT_VIDEO`/`WANT_REMOTE`, not by the page**; ending the stream repaints the user's page, and audio is never page-bound either; `iot-tool media page` measured frames on the Menu page |
 | Certificate key | One key for every build, LAN-only; upstream `rustls-rustcrypto` says it is not for production |
 
@@ -133,7 +134,7 @@ Conclusions first; numbers stay only when the number is the conclusion. Basis ta
 | --- | --- |
 | Default level | `info` keeps **events only**; a steady state may print nothing for a long time, and silence is not a hang |
 | One knob | `IOT_LOG_LEVEL`; a name it does not recognise falls back to `info` rather than going silent |
-| Periodic telemetry | Frame cost, stack level, feed cadence, link heartbeat and scan lists are all `debug` |
+| Periodic telemetry | Frame cost, stack level, feed cadence, link heartbeat and scan lists are all `debug`; `[PLAY] cadence` carries the window's `PCM underruns` (count and ms) and promotes to `warn` on late gaps, new underruns or cadence below 95% |
 | What removing lines bought | **Not CPU, but the reader's time** |
 | Tags | **One tag per module**, not one per peripheral |
 

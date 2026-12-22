@@ -1,7 +1,24 @@
 use super::*;
-use iot_core::drivers::playback::Recovery;
+use iot_core::drivers::playback::{Recovery, SampleSource};
 
 struct Silent;
+
+struct OneShot {
+    left: usize,
+}
+
+impl SampleSource for OneShot {
+    fn fill(&mut self, out: &mut [i16]) -> usize {
+        let count = out.len().min(self.left);
+        out[..count].fill(1_000);
+        self.left -= count;
+        count
+    }
+
+    fn done(&self) -> bool {
+        self.left == 0
+    }
+}
 
 impl Speaker for Silent {
     fn play(&mut self, _source: Box<dyn SampleSource>) -> Result<(), SpeakerFault> {
@@ -39,6 +56,57 @@ fn idle_silence_wakes_nobody_but_one_ended_sound_wakes_once() {
         !feed_edge(&output, false, false),
         "the same ended sound woke the control side twice"
     );
+}
+
+#[test]
+fn a_cue_finishes_beside_a_playing_stream_without_clearing_it() {
+    let shared = share(Box::new(Silent));
+    let (_live, _file) = open_channels(shared).expect("two channels");
+    assert_eq!(ensure_attached(shared), Ok(()));
+    assert_eq!(start_source(shared, Box::new(OneShot { left: 4 })), Ok(()));
+    shared.lock(|output| {
+        assert!(
+            !feed_edge(output, true, false),
+            "a source still in its slot reported done"
+        );
+        let mut out = [0i16; 240];
+        output.mixer.fill(&mut out);
+        assert!(!output.mixer.has_sources());
+        assert!(
+            feed_edge(output, true, false),
+            "a cue dropped beside a stream did not wake the control side"
+        );
+        assert!(!feed_edge(output, true, false));
+        assert!(output.take_finished());
+        assert!(
+            output.sounding.load(Ordering::Relaxed),
+            "the cue completion cleared the active stream"
+        );
+        assert!(!output.take_finished());
+        assert!(
+            feed_edge(output, false, false),
+            "the stream ending after the cue did not wake the control side"
+        );
+        assert!(output.take_finished());
+        assert!(!output.sounding.load(Ordering::Relaxed));
+    });
+}
+
+#[test]
+fn a_cue_alone_reports_one_finished_edge() {
+    let shared = share(Box::new(Silent));
+    assert_eq!(start_source(shared, Box::new(OneShot { left: 4 })), Ok(()));
+    shared.lock(|output| {
+        let mut out = [0i16; 240];
+        output.mixer.fill(&mut out);
+        assert!(feed_edge(output, false, false));
+        assert!(output.take_finished());
+        assert!(
+            !output.take_finished(),
+            "one cue reported both a cue and a stream completion"
+        );
+        assert!(!feed_edge(output, false, false));
+    });
 }
 
 #[test]

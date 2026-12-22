@@ -240,13 +240,17 @@ impl Drop for Session {
     }
 }
 
-/// The speaker query's monotone counters. `dropped` is voice-lane/mixer refusals; `flushes`
-/// is file-channel resets requested by this or another control session.
+/// The speaker query's monotone counters. `dropped` is voice-lane/mixer refusals;
+/// `pcm_underruns`/`pcm_underrun_ms` count mid-stream PCM gaps that resumed; `rejected_batches`
+/// is whole file batches refused; `flushes` is file-channel resets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SpeakerCounts {
     pub(super) samples: u32,
     pub(super) dropped: u32,
     pub(super) flushes: u32,
+    pub(super) pcm_underruns: u32,
+    pub(super) pcm_underrun_ms: u32,
+    pub(super) rejected_batches: u32,
     pub(super) ms: u32,
 }
 
@@ -269,6 +273,9 @@ pub(super) fn parse_speaker_ack(text: &str) -> Result<SpeakerCounts, String> {
         samples: field("samples")?,
         dropped: field("dropped")?,
         flushes: field("flushes")?,
+        pcm_underruns: field("pcm_underruns")?,
+        pcm_underrun_ms: field("pcm_underrun_ms")?,
+        rejected_batches: field("rejected_batches")?,
         ms: field("ms")?,
     })
 }

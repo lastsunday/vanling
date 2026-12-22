@@ -1062,6 +1062,36 @@ describe('the resident media controller', () => {
     expect(controller.getSnapshot().filePreparing).toBe(false);
   });
 
+  it('halts file state when a background encoder failure clears the session', async () => {
+    const { device } = session();
+    const controller = mediaControllerFor(device);
+    stubFilePlayback();
+    controller.chooseFile(new File(['one'], 'one.wav', { type: 'audio/wav' }));
+    await controller.playFile();
+    expect(controller.getSnapshot()).toMatchObject({
+      filePlaying: true,
+      filePreparing: false,
+    });
+
+    const media = (
+      controller as unknown as {
+        media: {
+          handlers: {
+            onFileProgress?: (status: null) => void;
+            onError?: (message: string) => void;
+          };
+        };
+      }
+    ).media;
+    media.handlers.onFileProgress?.(null);
+    media.handlers.onError?.('encoder failed');
+    expect(controller.getSnapshot()).toMatchObject({
+      filePlaying: false,
+      filePreparing: false,
+      error: 'encoder failed',
+    });
+  });
+
   it('steps and removes queued tracks without leaving a stale selection', async () => {
     const { device } = session();
     const controller = mediaControllerFor(device);
