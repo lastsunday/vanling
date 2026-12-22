@@ -118,6 +118,35 @@ export function wsMessageRatePoints(
   );
 }
 
+export function temperaturePoints(history: DeviceHistory | undefined): SeriesPoint[] {
+  if (!history) {
+    return [];
+  }
+  const points: SeriesPoint[] = [];
+  for (const sample of history.ring.toArray()) {
+    if (
+      typeof sample.temperatureC10 === 'number' &&
+      Number.isFinite(sample.temperatureC10)
+    ) {
+      points.push({ t: sample.t, v: sample.temperatureC10 / 10 });
+    }
+  }
+  return points;
+}
+
+export function cpuLoadPoints(history: DeviceHistory | undefined): SeriesPoint[] {
+  if (!history) {
+    return [];
+  }
+  const points: SeriesPoint[] = [];
+  for (const sample of history.ring.toArray()) {
+    if (typeof sample.cpuLoad === 'number' && Number.isFinite(sample.cpuLoad)) {
+      points.push({ t: sample.t, v: sample.cpuLoad });
+    }
+  }
+  return points;
+}
+
 export function tiltPoints(
   history: DeviceHistory | undefined,
   axis: 0 | 1 | 2,

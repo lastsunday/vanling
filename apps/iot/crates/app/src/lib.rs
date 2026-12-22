@@ -14,7 +14,8 @@ use embassy_sync::channel::Channel;
 use iot_core::config::Configurator;
 use iot_core::demand::ClockSink;
 use iot_core::drivers::board::{
-    DeviceControl, HasAudio, HasCamera, HasInput, HasMotion, HasPlayback, HasRecording,
+    DeviceControl, HasAudio, HasCamera, HasDiagnostics, HasInput, HasMotion, HasPlayback,
+    HasRecording,
 };
 use iot_core::drivers::input::PollEntry;
 use iot_core::drivers::playback::Speaker;
@@ -177,7 +178,7 @@ pub async fn run_io_from(queue: &'static IoQueue) {
 /// The coordinator half with no extra system.
 pub async fn run<B, C>(board: B, wiring: Wiring<C>) -> !
 where
-    B: HasInput + HasMotion + HasAudio + HasPlayback + HasCamera + HasRecording,
+    B: HasInput + HasMotion + HasAudio + HasPlayback + HasCamera + HasRecording + HasDiagnostics,
     C: ClockSink,
 {
     run_with(board, wiring, None).await
@@ -190,7 +191,7 @@ pub(crate) async fn run_with<B, C>(
     extra: Option<Box<dyn System>>,
 ) -> !
 where
-    B: HasInput + HasMotion + HasAudio + HasPlayback + HasCamera + HasRecording,
+    B: HasInput + HasMotion + HasAudio + HasPlayback + HasCamera + HasRecording + HasDiagnostics,
     C: ClockSink,
 {
     let Wiring {
@@ -222,6 +223,7 @@ where
     let audio = board.take_audio(capture);
     let speaker = board.take_playback();
     let camera = board.take_camera();
+    let diagnostics = board.take_diagnostics();
     let recording = recording.or_else(|| {
         board
             .take_recordings()
@@ -318,7 +320,7 @@ where
     schedule.register(NetworkSystem::new(state, network));
     schedule.register(SystemSystem::new(control));
     schedule.register(HttpSystem::new(http));
-    schedule.register(WebSystem::new(web, shared));
+    schedule.register(WebSystem::new(web, shared, diagnostics));
     schedule.register(PlaybackSystem::new(state.playback, playback, shared));
     schedule.register(RecordingSystem::new(recording, shared));
     if backed.audio || backed.playback || recording.is_some() {

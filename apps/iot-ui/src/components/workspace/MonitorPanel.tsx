@@ -6,11 +6,13 @@ import { useNow } from '../../hooks';
 import type { DeviceHistory } from '../../ring';
 import type { DeviceInfo, DeviceState } from '../../schemas';
 import {
+  cpuLoadPoints,
   formatCompactRate,
   heapUsagePoints,
   levelPoints,
   ratePoints,
   rssiPoints,
+  temperaturePoints,
   tiltPoints,
   trafficRatePoints,
   wsMessageRatePoints,
@@ -44,6 +46,8 @@ export function MonitorPanel({
   const audio = hasCapability(state, 'audio');
   const motion = hasCapability(state, 'motion');
   const hasWs = state.health.wsSessions !== undefined;
+  const hasTemperature = state.health.temperatureC10 !== undefined;
+  const hasCpuLoad = state.health.cpuLoad !== undefined;
   const tiltLabels: Record<'roll' | 'pitch' | 'yaw', string> = {
     roll: t('state.roll'),
     pitch: t('state.pitch'),
@@ -91,6 +95,62 @@ export function MonitorPanel({
             formatValue={(value) => value.toFixed(0)}
             showStats
           />
+        </ChartCard>
+      ) : null}
+
+      {hasTemperature ? (
+        <ChartCard title={t('diagnostics.chipTemperature')}>
+          {state.health.temperatureC10 === null ? (
+            <Text size="sm" c="dimmed">
+              —
+            </Text>
+          ) : (
+            <TimeSeries
+              series={[
+                {
+                  id: 'temperature',
+                  label: t('diagnostics.chipTemperature'),
+                  color: 'var(--deck-warn)',
+                  points: temperaturePoints(history),
+                },
+              ]}
+              now={now}
+              unit=" °C"
+              height={180}
+              yMin={0}
+              yMax={100}
+              formatValue={(value) => value.toFixed(1)}
+              showStats
+            />
+          )}
+        </ChartCard>
+      ) : null}
+
+      {hasCpuLoad ? (
+        <ChartCard title={t('diagnostics.cpuLoadEstimate')}>
+          {state.health.cpuLoad === null ? (
+            <Text size="sm" c="dimmed">
+              —
+            </Text>
+          ) : (
+            <TimeSeries
+              series={[
+                {
+                  id: 'cpu-load',
+                  label: t('diagnostics.cpuLoadEstimate'),
+                  color: 'var(--deck-info)',
+                  points: cpuLoadPoints(history),
+                },
+              ]}
+              now={now}
+              unit="%"
+              height={180}
+              yMin={0}
+              yMax={100}
+              formatValue={(value) => value.toFixed(0)}
+              showStats
+            />
+          )}
         </ChartCard>
       ) : null}
 

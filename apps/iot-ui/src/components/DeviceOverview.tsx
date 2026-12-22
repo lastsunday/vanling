@@ -2,7 +2,13 @@ import { Badge, Button, Group, Stack, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import { hasCapability } from '../capabilities';
 import { lampActive, lightActions, screenLit } from '../deviceActions';
-import { formatDuration, formatUpdated } from '../deviceMetrics';
+import {
+  chipTempTier,
+  formatChipTemperature,
+  formatCpuLoad,
+  formatDuration,
+  formatUpdated,
+} from '../deviceMetrics';
 import { useNow } from '../hooks';
 import {
   activeMediaTasks,
@@ -24,7 +30,7 @@ import {
   type DeviceState,
 } from '../schemas';
 import type { DeviceSession } from '../session';
-import { heapUsagePoints, levelPoints, rssiPoints } from '../telemetry';
+import { heapUsagePoints, levelPoints, rssiPoints, temperaturePoints } from '../telemetry';
 import { CommandFeedback } from './CommandFeedback';
 import { DeviceControls, reportFeedback } from './DeviceControls';
 import { ChevronRightIcon } from './Icons';
@@ -229,6 +235,13 @@ export function DeviceOverview({
   const link = state.link;
   const phase = PHASES[link.phase] ?? 'off';
   const health = state.health;
+  const tempTier = chipTempTier(health.temperatureC10);
+  const tempBadge =
+    tempTier === 'critical'
+      ? t('device.health.attention.chip-temp-critical')
+      : tempTier === 'warn'
+        ? t('device.health.attention.chip-temp-warn')
+        : undefined;
   const used = Math.max(info.heapTotal - health.heapFree, 0);
   const usedPct = info.heapTotal > 0 ? Math.min((used * 100) / info.heapTotal, 100) : 0;
   const heapAmount = heapPair(used, info.heapTotal);
@@ -326,6 +339,33 @@ export function DeviceOverview({
             </Text>
             <Text size="xs" c="dimmed" className="mono">
               {health.clock ? `${health.clock} MHz` : t('common.unknown')}
+            </Text>
+          </div>
+          <div className="overview-fact">
+            <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+              {t('diagnostics.chipTemperature')}
+            </Text>
+            <Group gap="xs" wrap="wrap">
+              <Text size="sm" className="mono" title={t('diagnostics.chipTemperatureNote')}>
+                {formatChipTemperature(health.temperatureC10)}
+              </Text>
+              {tempBadge ? (
+                <Badge
+                  size="xs"
+                  variant="light"
+                  color={tempTier === 'critical' ? 'red' : 'yellow'}
+                >
+                  {tempBadge}
+                </Badge>
+              ) : null}
+            </Group>
+          </div>
+          <div className="overview-fact">
+            <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+              {t('diagnostics.cpuLoadEstimate')}
+            </Text>
+            <Text size="sm" className="mono">
+              {formatCpuLoad(health.cpuLoad)}
             </Text>
           </div>
           {audio ? (
@@ -449,6 +489,26 @@ export function DeviceOverview({
             onClick={monitorTab ? () => onSelect(monitorTab.selection) : undefined}
           />
         ) : null}
+        <StatusCard
+          title={t('diagnostics.chipTemperature')}
+          value={formatChipTemperature(health.temperatureC10)}
+          badge={tempBadge}
+          badgeColor={tempTier === 'critical' ? 'red' : 'yellow'}
+          detail={t('diagnostics.chipTemperatureNote')}
+          trend={{
+            values: recentValues(temperaturePoints(history), now),
+            color:
+              tempTier === 'critical'
+                ? 'var(--deck-alarm)'
+                : tempTier === 'warn'
+                  ? 'var(--deck-warn)'
+                  : 'var(--deck-ok)',
+            label: t('diagnostics.chipTemperature'),
+            min: 0,
+            max: 100,
+          }}
+          onClick={monitorTab ? () => onSelect(monitorTab.selection) : undefined}
+        />
         {audio ? (
           <StatusCard
             title={t('overview.audio')}

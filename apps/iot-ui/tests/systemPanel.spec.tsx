@@ -115,6 +115,14 @@ describe('system panel', () => {
       wsTxBytes: _tx,
       wsRxMessages: _rxMessages,
       wsTxMessages: _txMessages,
+      temperatureC10: _temperature,
+      cpuLoad: _cpuLoad,
+      resetReason: _resetReason,
+      crashedBoots: _crashedBoots,
+      stackUsed: _stackUsed,
+      stackTotal: _stackTotal,
+      chipRevisionMajor: _revisionMajor,
+      chipRevisionMinor: _revisionMinor,
       ...oldHealth
     } = state.health;
     render(
@@ -138,6 +146,24 @@ describe('system panel', () => {
     expect(row('WS downloaded')).toContain('—');
     expect(row('WS sent messages')).toContain('—');
     expect(row('WS received messages')).toContain('—');
+    expect(row('Chip temperature')).toContain('—');
+    expect(row('CPU load (estimated)')).toContain('—');
+    expect(row('Reset reason')).toContain('—');
+    expect(row('Crashed boots in a row')).toContain('—');
+    expect(row('Second-core stack high-water')).toContain('—');
+    expect(row('Chip revision')).toContain('—');
+  });
+
+  it('shows chip diagnostics and renders absent capabilities as dashes', () => {
+    const { container } = renderSystem(['network', 'system']);
+    const row = (label: string) => screen.getByText(label).parentElement?.textContent;
+    expect(row('Chip temperature')).toContain('42.7 °C');
+    expect(row('CPU load (estimated)')).toContain('37%');
+    expect(row('Reset reason')).toContain('Power-on');
+    expect(row('Crashed boots in a row')).toContain('0');
+    expect(row('Second-core stack high-water')).toContain('4780 / 8192 B');
+    expect(row('Chip revision')).toContain('0.2');
+    expect(container.textContent).toContain('Chip temperature');
   });
 
   it('renders each section independently for a pinned card section', () => {

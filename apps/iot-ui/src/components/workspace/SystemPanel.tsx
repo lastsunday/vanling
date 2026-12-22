@@ -13,7 +13,15 @@ import {
 import { useTranslation } from 'react-i18next';
 import type { ActionSender } from '../../action';
 import { fetchCert } from '../../api';
-import { formatDuration } from '../../deviceMetrics';
+import {
+  formatChipRevision,
+  formatChipTemperature,
+  formatCpuLoad,
+  formatCrashedBoots,
+  formatDuration,
+  formatResetReason,
+  formatStackPeak,
+} from '../../deviceMetrics';
 import type { DeviceEntry } from '../../devices';
 import type { View } from '../../manifest';
 import {
@@ -190,7 +198,8 @@ export function DeviceSection({
   manifestVersion,
 }: Pick<SystemSectionProps, 'entry' | 'info' | 'state' | 'manifestVersion'>) {
   const { t } = useTranslation();
-  const used = Math.max(info.heapTotal - state.health.heapFree, 0);
+  const health = state.health;
+  const used = Math.max(info.heapTotal - health.heapFree, 0);
   const heapAmount = heapPair(used, info.heapTotal);
   return (
     <Card withBorder padding="md" radius="md" className="panel media-section">
@@ -226,7 +235,32 @@ export function DeviceSection({
         <Row label={t('system.uptime')} value={formatDuration(state.health.uptime)} />
         <Row
           label={t('system.cpu')}
-          value={state.health.clock ? `${state.health.clock} MHz` : t('common.unknown')}
+          value={health.clock ? `${health.clock} MHz` : t('common.unknown')}
+        />
+        <Row
+          label={t('diagnostics.chipRevision')}
+          value={formatChipRevision(health.chipRevisionMajor, health.chipRevisionMinor)}
+        />
+        <Row
+          label={t('diagnostics.chipTemperature')}
+          value={formatChipTemperature(health.temperatureC10)}
+          title={t('diagnostics.chipTemperatureNote')}
+        />
+        <Row
+          label={t('diagnostics.cpuLoadEstimate')}
+          value={formatCpuLoad(health.cpuLoad)}
+        />
+        <Row
+          label={t('diagnostics.resetReason')}
+          value={formatResetReason(t, health.resetReason)}
+        />
+        <Row
+          label={t('diagnostics.crashedBoots')}
+          value={formatCrashedBoots(health.crashedBoots)}
+        />
+        <Row
+          label={t('diagnostics.secondCoreStack')}
+          value={formatStackPeak(health.stackUsed, health.stackTotal)}
         />
         <Row label={t('device.heapUsed')} value={`${heapAmount.used} / ${heapAmount.total}`} />
         <Row

@@ -13,8 +13,8 @@ use crate::components::wifi;
 use iot_chip_esp::ungate_radio;
 use iot_core::drivers::audio::CaptureSink;
 use iot_core::drivers::board::{
-    Board as BoardTrait, DeviceControl, HasAudio, HasCamera, HasControl, HasInput, HasMotion,
-    HasPlayback, HasRecording, HasSurface, HasWifi,
+    Board as BoardTrait, DeviceControl, DeviceDiagnostics, HasAudio, HasCamera, HasControl,
+    HasDiagnostics, HasInput, HasMotion, HasPlayback, HasRecording, HasSurface, HasWifi,
 };
 use iot_core::drivers::camera::FrameSource;
 use iot_core::drivers::input::PollEntry;
@@ -45,6 +45,7 @@ pub struct Board<'d> {
     pub button: Option<PullButton<'d>>,
     radio: Option<WIFI<'static>>,
     credentials: Option<Box<CredentialStore>>,
+    diagnostics: Option<Box<dyn DeviceDiagnostics>>,
 }
 
 /// Completion of the chip-level wiring, handed to the application entry point.
@@ -62,6 +63,7 @@ impl Board<'static> {
             TIMG0,
             WIFI,
             FLASH,
+            TSENS,
             ..
         } = peripherals;
 
@@ -91,6 +93,7 @@ impl Board<'static> {
                 button: Some(button),
                 radio: Some(WIFI),
                 credentials,
+                diagnostics: Some(Box::new(iot_chip_esp::diagnostics_sampler(TSENS))),
             },
             timg0,
         ))
@@ -103,6 +106,12 @@ impl Board<'static> {
 }
 
 impl BoardTrait for Board<'static> {}
+
+impl HasDiagnostics for Board<'static> {
+    fn take_diagnostics(&mut self) -> Option<Box<dyn DeviceDiagnostics>> {
+        self.diagnostics.take()
+    }
+}
 
 struct ChipControl;
 

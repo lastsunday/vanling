@@ -100,6 +100,7 @@ fn the_frame_projection_owns_every_state_domain() {
             network: _,
             http: _,
             server: _,
+            diagnostics: _,
             clock_mhz: _,
             touch: _,
             dropped_intents: _,

@@ -14,6 +14,7 @@ use crate::runtime::feature::playback::{self, Shared};
 use crate::runtime::feature::voice::VoiceHub;
 use crate::runtime::workers::{CaptureWindow, Http, MediaWake, Scan};
 use iot_core::boot::Readiness;
+use iot_core::diagnostics::LoadWindow;
 use iot_core::drivers::media;
 
 use self::pacing::{FramePacer, Wait};
@@ -38,9 +39,11 @@ pub async fn run_loop(
     schedule: &mut Schedule<'_>,
 ) -> ! {
     let mut pacing = FramePacer::new(Instant::now());
+    let mut load_window = LoadWindow::new();
     let mut first_frame_reported = false;
     loop {
-        let wall_ms = Instant::now().as_millis() as u32;
+        let frame_start = Instant::now();
+        let wall_ms = frame_start.as_millis() as u32;
         let layout = renderers.layout();
         manager.remeasure(&layout);
         schedule.process_intents(bus, manager, &layout);
@@ -64,7 +67,14 @@ pub async fn run_loop(
             first_frame_reported = true;
             readiness.note_frame();
         }
-        match pacing.end_frame(active, Instant::now()) {
+        let frame_end = Instant::now();
+        if let Some(percent) = load_window.observe(
+            frame_end.as_micros(),
+            frame_end.saturating_duration_since(frame_start).as_micros(),
+        ) {
+            manager.observe_cpu_load(percent);
+        }
+        match pacing.end_frame(active, frame_end) {
             Wait::Until(deadline) => Timer::at(deadline).await,
             Wait::Park => {
                 select5(

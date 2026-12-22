@@ -15,6 +15,7 @@ import { deviceStore } from '../devices';
 import { useSessionFields } from '../hooks';
 import { sessionFor } from '../hub';
 import { displayDeviceTitle, shortDeviceId } from '../identity';
+import { formatChipRevision } from '../deviceMetrics';
 import { resolveManifest, supportsAction, SUMMARY_FIELDS } from '../manifest';
 import {
   useMediaController,
@@ -92,6 +93,10 @@ export function DeviceCard({
   const title = displayDeviceTitle(entry.id, entry.label, snapshot.device?.name);
   const status = snapshot.status;
   const info = snapshot.device ?? fallbackInfo(entry);
+  const chipRevision = formatChipRevision(
+    state?.health.chipRevisionMajor,
+    state?.health.chipRevisionMinor,
+  );
   const online = status === 'open';
   const disconnected = status === 'disconnected';
   const canReboot = supportsAction(resolved, 'system', 'reboot');
@@ -252,7 +257,8 @@ export function DeviceCard({
               </span>
             </span>
             <span className="device-card-meta mono">
-              {snapshot.device?.chip ?? '—'} · {snapshot.device?.fw ?? '—'}
+              {snapshot.device?.chip ?? '—'} {t('diagnostics.revisionShort')} {chipRevision} ·{' '}
+              {snapshot.device?.fw ?? '—'}
             </span>
           </div>
         </div>

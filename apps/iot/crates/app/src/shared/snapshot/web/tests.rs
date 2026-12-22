@@ -74,6 +74,14 @@ fn the_worst_case_state_still_fits_the_buffer() {
             ws_tx_bytes: u64::MAX,
             ws_rx_messages: u64::MAX,
             ws_tx_messages: u64::MAX,
+            temperature_c10: Some(i16::MIN),
+            cpu_load: Some(u8::MAX),
+            reset_reason: u8::MAX,
+            crashed_boots: u16::MAX,
+            stack_used: Some(u32::MAX),
+            stack_total: Some(u32::MAX),
+            chip_revision_major: Some(u8::MAX),
+            chip_revision_minor: Some(u8::MAX),
         },
         input: WebInput {
             down: true,
@@ -414,4 +422,53 @@ fn a_recordings_diff_is_only_sent_when_the_subscription_keeps_its_bit() {
         "a changed group outside the mask must not wake the page"
     );
     assert_eq!(fields_mask(None) & (1 << 16), 1 << 16);
+}
+
+#[test]
+fn health_carries_chip_diagnostics_and_writes_nulls_when_absent() {
+    use iot_core::diagnostics::{ChipDiagnostics, ChipRevision, ResetReason, StackPeak};
+
+    let mut state = crate::shared::model::DeviceState::default();
+    let snapshot = WebState::snapshot(&state);
+    assert_eq!(snapshot.health.temperature_c10, None);
+    assert_eq!(snapshot.health.cpu_load, None);
+    assert_eq!(snapshot.health.reset_reason, ResetReason::Unknown.code());
+    assert_eq!(snapshot.health.crashed_boots, 0);
+    assert_eq!(snapshot.health.stack_used, None);
+    assert_eq!(snapshot.health.chip_revision_major, None);
+    let mut out = [0u8; STATE_BYTES];
+    let len = snapshot
+        .json_fields(&mut out, FIELD_HEALTH)
+        .expect("health fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert!(text.contains("\"temperatureC10\":null"), "{text}");
+    assert!(text.contains("\"cpuLoad\":null"), "{text}");
+    assert!(text.contains("\"stackUsed\":null"), "{text}");
+    assert!(text.contains("\"chipRevisionMajor\":null"), "{text}");
+    assert!(text.contains("\"resetReason\":0"), "{text}");
+
+    state.diagnostics.chip = ChipDiagnostics {
+        temperature_c10: Some(427),
+        reset_reason: ResetReason::Watchdog,
+        crashed_boots: 2,
+        second_core_stack: Some(StackPeak {
+            used: 4_780,
+            total: 8_192,
+        }),
+        chip_revision: Some(ChipRevision { major: 0, minor: 2 }),
+    };
+    state.diagnostics.cpu_load = Some(37);
+    let snapshot = WebState::snapshot(&state);
+    let len = snapshot
+        .json_fields(&mut out, FIELD_HEALTH)
+        .expect("health fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert!(text.contains("\"temperatureC10\":427"), "{text}");
+    assert!(text.contains("\"cpuLoad\":37"), "{text}");
+    assert!(text.contains("\"resetReason\":3"), "{text}");
+    assert!(text.contains("\"crashedBoots\":2"), "{text}");
+    assert!(text.contains("\"stackUsed\":4780"), "{text}");
+    assert!(text.contains("\"stackTotal\":8192"), "{text}");
+    assert!(text.contains("\"chipRevisionMajor\":0"), "{text}");
+    assert!(text.contains("\"chipRevisionMinor\":2"), "{text}");
 }

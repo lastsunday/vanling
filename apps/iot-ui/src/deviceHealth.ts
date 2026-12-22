@@ -1,5 +1,5 @@
 import { hasCapability } from './capabilities';
-import { heapTier, signalTier } from './deviceMetrics';
+import { chipTempTier, heapTier, signalTier } from './deviceMetrics';
 import { PHASES, type DeviceState } from './schemas';
 import type { SessionStatus } from './session';
 
@@ -37,6 +37,8 @@ export type AttentionCode =
   | 'link'
   | 'heap-tight'
   | 'heap-critical'
+  | 'chip-temp-warn'
+  | 'chip-temp-critical'
   | 'signal'
   | 'dropped'
   | 'stale';
@@ -98,6 +100,13 @@ export function attentionReasons({
       } else if (tier === 'tight') {
         reasons.push({ code: 'heap-tight', severity: 'warn' });
       }
+    }
+    // CPU load is an estimate from the coordinator loop, so it never raises an alert.
+    const tempTier = chipTempTier(state.health.temperatureC10);
+    if (tempTier === 'critical') {
+      reasons.push({ code: 'chip-temp-critical', severity: 'alarm' });
+    } else if (tempTier === 'warn') {
+      reasons.push({ code: 'chip-temp-warn', severity: 'warn' });
     }
     if (droppedRecent) {
       reasons.push({ code: 'dropped', severity: 'warn' });

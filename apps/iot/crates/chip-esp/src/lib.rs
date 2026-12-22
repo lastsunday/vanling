@@ -9,13 +9,17 @@ use esp_hal::system::software_reset;
 use iot_core::demand::{ClockSink, Speed};
 
 mod boot;
+mod diagnostics;
 mod heap;
 pub(crate) mod logging;
 #[cfg(feature = "radio")]
 mod radio;
 mod watchdog;
 
-pub use boot::{BootInfo, enter_safe_mode, note_boot, park_safe_mode};
+pub use boot::{
+    BootInfo, enter_safe_mode, last_crashed_boots, last_reset_reason, note_boot, park_safe_mode,
+};
+pub use diagnostics::{ChipDiagnosticsSampler, sampler as diagnostics_sampler};
 pub use heap::{HeapError, PRODUCT_HEAP_BYTES, heap_free, heap_window, init_heap, try_init_heap};
 pub use watchdog::{arm_boot_watchdog, start_watchdog};
 

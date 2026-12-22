@@ -8,7 +8,16 @@ import {
   STALE_AFTER_MS,
   type AttentionCode,
 } from '../src/deviceHealth';
-import { formatClock, formatDuration } from '../src/deviceMetrics';
+import {
+  chipTempTier,
+  formatChipRevision,
+  formatChipTemperature,
+  formatClock,
+  formatCpuLoad,
+  formatCrashedBoots,
+  formatDuration,
+  formatStackPeak,
+} from '../src/deviceMetrics';
 import type { DeviceState } from '../src/schemas';
 import { info, state } from './fixtures';
 
@@ -195,6 +204,43 @@ describe('device attention helpers', () => {
         }),
       ),
     ).toEqual(['stale']);
+  });
+
+  it('raises chip temperature warnings without turning CPU load into an alert', () => {
+    const at = (temperatureC10: number | null | undefined, cpuLoad = 99) =>
+      attentionReasons({
+        status: 'open',
+        state: withState({
+          health: { ...state.health, temperatureC10, cpuLoad },
+        }),
+        updatedAt: NOW,
+        now: NOW,
+      });
+    expect(at(699)).toEqual([]);
+    expect(at(700)).toEqual([{ code: 'chip-temp-warn', severity: 'warn' }]);
+    expect(at(849)).toEqual([{ code: 'chip-temp-warn', severity: 'warn' }]);
+    expect(at(850)).toEqual([{ code: 'chip-temp-critical', severity: 'alarm' }]);
+    expect(at(null)).toEqual([]);
+    expect(at(undefined)).toEqual([]);
+    expect(at(427, 100)).toEqual([]);
+  });
+
+  it('formats diagnostics and renders missing values as dashes', () => {
+    expect(chipTempTier(699)).toBe('ok');
+    expect(chipTempTier(700)).toBe('warn');
+    expect(chipTempTier(849)).toBe('warn');
+    expect(chipTempTier(850)).toBe('critical');
+    expect(chipTempTier(null)).toBe('unknown');
+    expect(formatChipTemperature(427)).toBe('42.7 °C');
+    expect(formatChipTemperature(null)).toBe('—');
+    expect(formatCpuLoad(0)).toBe('0%');
+    expect(formatCpuLoad(undefined)).toBe('—');
+    expect(formatCrashedBoots(0)).toBe('0');
+    expect(formatCrashedBoots(null)).toBe('—');
+    expect(formatChipRevision(0, 2)).toBe('0.2');
+    expect(formatChipRevision(undefined, 2)).toBe('—');
+    expect(formatStackPeak(4_780, 8_192)).toBe('4780 / 8192 B');
+    expect(formatStackPeak(null, 8_192)).toBe('—');
   });
 
   it('flags dropped intents only when the counter increases during observation', () => {

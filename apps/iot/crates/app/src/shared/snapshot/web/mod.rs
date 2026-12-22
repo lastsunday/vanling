@@ -4,7 +4,8 @@ use iot_core::drivers::audio::AudioPhase;
 use iot_core::drivers::network::{LinkPhase, NetworkError, SetupHost};
 use iot_core::drivers::playback::PlaybackPhase;
 use iot_core::web::json::{
-    push_bool, push_bssid, push_count, push_field, push_number, push_string, push_text, push_u64,
+    push_bool, push_bssid, push_count, push_field, push_null, push_number, push_string, push_text,
+    push_u64,
 };
 use iot_core::web::wire::{Bounded, Sink, push_i64, push_usize};
 
@@ -14,7 +15,7 @@ use crate::shared::model::{
 use crate::shared::route::PageId;
 
 /// The largest state document this build can write. A worst-case test pins the real one under it.
-pub const STATE_BYTES: usize = 1_600;
+pub const STATE_BYTES: usize = 1_800;
 
 /// One bit per top-level group, so a page can subscribe to the parts it draws.
 pub const FIELD_PAGE: u32 = 1 << 0;
@@ -136,6 +137,19 @@ pub struct WebHealth {
     pub ws_rx_messages: u64,
     /// WebSocket text/binary messages sent since boot.
     pub ws_tx_messages: u64,
+    /// Calibrated internal chip temperature in tenths of a degree Celsius.
+    pub temperature_c10: Option<i16>,
+    /// Coordinator loop busy share estimate, whole percent.
+    pub cpu_load: Option<u8>,
+    /// Stable reset reason code from `iot_core::diagnostics::ResetReason`.
+    pub reset_reason: u8,
+    /// Crashed boots in a row recorded at boot.
+    pub crashed_boots: u16,
+    /// Second-core stack high-water mark and size, when the part has a second core.
+    pub stack_used: Option<u32>,
+    pub stack_total: Option<u32>,
+    pub chip_revision_major: Option<u8>,
+    pub chip_revision_minor: Option<u8>,
 }
 
 /// The device as the page reads it. Every field is a small copy, so the coordinator publishes
@@ -258,6 +272,22 @@ impl WebState {
                 ws_tx_bytes: state.server.ws_tx_bytes,
                 ws_rx_messages: state.server.ws_rx_messages,
                 ws_tx_messages: state.server.ws_tx_messages,
+                temperature_c10: state.diagnostics.chip.temperature_c10,
+                cpu_load: state.diagnostics.cpu_load,
+                reset_reason: state.diagnostics.chip.reset_reason.code(),
+                crashed_boots: state.diagnostics.chip.crashed_boots,
+                stack_used: state
+                    .diagnostics
+                    .chip
+                    .second_core_stack
+                    .map(|stack| stack.used),
+                stack_total: state
+                    .diagnostics
+                    .chip
+                    .second_core_stack
+                    .map(|stack| stack.total),
+                chip_revision_major: state.diagnostics.chip.chip_revision.map(|rev| rev.major),
+                chip_revision_minor: state.diagnostics.chip.chip_revision.map(|rev| rev.minor),
             },
             input: match state.touch.last {
                 Some(event) if event.len > 0 => WebInput {
@@ -645,8 +675,68 @@ impl WebState {
                     && push_u64(out, &mut inner, "wsTxBytes", self.health.ws_tx_bytes)
                     && push_u64(out, &mut inner, "wsRxMessages", self.health.ws_rx_messages)
                     && push_u64(out, &mut inner, "wsTxMessages", self.health.ws_tx_messages)
+                    && push_optional_number(
+                        out,
+                        &mut inner,
+                        "temperatureC10",
+                        self.health.temperature_c10.map(i64::from),
+                    )
+                    && push_optional_number(
+                        out,
+                        &mut inner,
+                        "cpuLoad",
+                        self.health.cpu_load.map(i64::from),
+                    )
+                    && push_count(
+                        out,
+                        &mut inner,
+                        "resetReason",
+                        usize::from(self.health.reset_reason),
+                    )
+                    && push_count(
+                        out,
+                        &mut inner,
+                        "crashedBoots",
+                        usize::from(self.health.crashed_boots),
+                    )
+                    && push_optional_number(
+                        out,
+                        &mut inner,
+                        "stackUsed",
+                        self.health.stack_used.map(i64::from),
+                    )
+                    && push_optional_number(
+                        out,
+                        &mut inner,
+                        "stackTotal",
+                        self.health.stack_total.map(i64::from),
+                    )
+                    && push_optional_number(
+                        out,
+                        &mut inner,
+                        "chipRevisionMajor",
+                        self.health.chip_revision_major.map(i64::from),
+                    )
+                    && push_optional_number(
+                        out,
+                        &mut inner,
+                        "chipRevisionMinor",
+                        self.health.chip_revision_minor.map(i64::from),
+                    )
             }
             && out.write(b"}")
+    }
+}
+
+fn push_optional_number(
+    out: &mut impl Sink,
+    comma: &mut bool,
+    name: &str,
+    value: Option<i64>,
+) -> bool {
+    match value {
+        Some(value) => push_number(out, comma, name, value),
+        None => push_null(out, comma, name),
     }
 }
 

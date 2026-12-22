@@ -15,8 +15,8 @@ use iot_core::drivers::audio::{
     SAMPLES_PER_COLUMN, SampleStream, dbfs,
 };
 use iot_core::drivers::board::{
-    Board as BoardTrait, HasAudio, HasCamera, HasInput, HasMotion, HasPlayback, HasRecording,
-    HasSurface,
+    Board as BoardTrait, DeviceDiagnostics, HasAudio, HasCamera, HasDiagnostics, HasInput,
+    HasMotion, HasPlayback, HasRecording, HasSurface,
 };
 use iot_core::drivers::camera::{
     CameraCounters, CameraTarget, FrameAdvance, FrameOwner, FrameSource, WindowGeometry,
@@ -499,6 +499,12 @@ impl HostBoard {
 }
 
 impl BoardTrait for HostBoard {}
+
+impl HasDiagnostics for HostBoard {
+    fn take_diagnostics(&mut self) -> Option<Box<dyn DeviceDiagnostics>> {
+        None
+    }
+}
 
 impl HasSurface for HostBoard {
     fn take_surfaces(&mut self) -> Option<Vec<WiredSurface>> {

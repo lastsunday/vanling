@@ -10,6 +10,8 @@ mod command;
 
 mod device;
 
+mod diagnostics;
+
 mod effects;
 
 mod health;
@@ -46,6 +48,8 @@ pub use self::clipboard::Clipboard;
 pub use self::command::{Command, SystemCommand};
 
 pub use self::device::DeviceState;
+
+pub use self::diagnostics::DiagnosticsState;
 
 pub use self::effects::Effects;
 

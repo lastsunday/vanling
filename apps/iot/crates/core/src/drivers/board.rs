@@ -1,5 +1,6 @@
 use crate::config::MotionConfig;
 use crate::demand::{DemandKey, DemandKind};
+pub use crate::diagnostics::{DeviceDiagnostics, HasDiagnostics};
 use crate::drivers::audio::CaptureSink;
 use crate::drivers::camera::FrameSource;
 use crate::drivers::input::PollEntry;

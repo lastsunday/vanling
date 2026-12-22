@@ -30,6 +30,13 @@ import {
   type AttentionReason,
 } from '../deviceHealth';
 import {
+  chipTempTier,
+  formatChipRevision,
+  formatChipTemperature,
+  formatCrashedBoots,
+  formatCpuLoad,
+  formatResetReason,
+  formatStackPeak,
   formatClock,
   formatUpdated,
   heapTier,
@@ -500,10 +507,15 @@ function ResourcesCell({
   const used = Math.max(total - free, 0);
   const usedPct = total > 0 ? Math.min((used * 100) / total, 100) : 0;
   const tier = heapTier(usedPct);
+  const health = state.health;
+  const temperatureTier = chipTempTier(health.temperatureC10);
   const tooltip = [
-    t('device.heapMinNote', { value: heapBytes(state.health.heapMin, total) }),
-    `${t('system.httpRequests')} ${state.health.served}`,
-    `${t('system.intents')} ${state.health.actions}`,
+    t('device.heapMinNote', { value: heapBytes(health.heapMin, total) }),
+    `${t('system.httpRequests')} ${health.served}`,
+    `${t('system.intents')} ${health.actions}`,
+    `${t('diagnostics.chipRevision')} ${formatChipRevision(health.chipRevisionMajor, health.chipRevisionMinor)}`,
+    `${t('diagnostics.resetReason')} ${formatResetReason(t, health.resetReason)}`,
+    `${t('diagnostics.crashedBoots')} ${formatCrashedBoots(health.crashedBoots)}`,
   ].join(' · ');
   return (
     <div className="device-list-resource" title={tooltip}>
@@ -521,8 +533,28 @@ function ResourcesCell({
         <div className="meter-fill" style={{ width: `${usedPct}%` }} />
       </div>
       <Text size="xs" c="dimmed" className="mono">
-        {`${t('system.uptime')} ${duration(state.health.uptime)} · ${state.health.clock} MHz`}
+        {`${t('system.uptime')} ${duration(health.uptime)} · ${health.clock} MHz`}
       </Text>
+      <span className="device-list-resource-diag mono">
+        <span
+          className={
+            temperatureTier === 'critical'
+              ? 'tone-alarm'
+              : temperatureTier === 'warn'
+                ? 'tone-warn'
+                : undefined
+          }
+          title={t('diagnostics.chipTemperatureNote')}
+        >
+          {`${t('diagnostics.temperatureShort')} ${formatChipTemperature(health.temperatureC10)}`}
+        </span>
+        <span title={t('diagnostics.cpuLoadNote')}>
+          {`${t('diagnostics.cpuShort')} ${formatCpuLoad(health.cpuLoad)}`}
+        </span>
+        <span>
+          {`${t('diagnostics.stackShort')} ${formatStackPeak(health.stackUsed, health.stackTotal)}`}
+        </span>
+      </span>
       {state.dropped > 0 ? (
         <span className="device-list-dropped">
           {t('device.droppedNote', { count: state.dropped })}
@@ -767,7 +799,12 @@ function DeviceListRow({
             <CopyValueButton value={entry.id} />
           </div>
           <span className="device-list-identity mono">
-            {info.chip} · {info.fw}
+            {info.chip} {t('diagnostics.revisionShort')}{' '}
+            {formatChipRevision(
+              state?.health.chipRevisionMajor,
+              state?.health.chipRevisionMinor,
+            )}{' '}
+            · {info.fw}
           </span>
         </div>
       </Table.Td>

@@ -951,6 +951,37 @@ describe('device list', () => {
     expect(rowIds(container)).toEqual([entryB.id, entryA.id]);
   });
 
+  it('marks a hot chip in the resources diagnostic and dashes absent readings', () => {
+    install(
+      entryA,
+      snapshot({
+        state: {
+          ...state,
+          health: {
+            ...state.health,
+            temperatureC10: 710,
+            cpuLoad: null,
+            chipRevisionMajor: null,
+            chipRevisionMinor: null,
+            stackUsed: null,
+            stackTotal: null,
+          },
+        },
+      }),
+    );
+    const { container } = renderList([entryA], ['resources']);
+    const row = container.querySelector<HTMLElement>(
+      `.device-list-row[data-id="${entryA.id}"]`,
+    )!;
+    const temp = row.querySelector('.device-list-resource-diag .tone-warn');
+    expect(temp?.textContent).toBe('Temp 71.0 °C');
+    expect(within(row).getByText('CPU —')).toBeTruthy();
+    expect(within(row).getByText('Stack —')).toBeTruthy();
+    expect(row.querySelector('.device-list-identity')?.textContent).toContain(
+      'esp32c6 rev — · test',
+    );
+  });
+
   it('enriches network, resource, task and motion diagnostics', () => {
     const busy = {
       ...state,
@@ -989,6 +1020,16 @@ describe('device list', () => {
     expect(within(row).getByText('3 dropped')).toBeTruthy();
     expect(row.querySelector('.device-list-resource')?.getAttribute('title')).toContain(
       'min 1 KiB',
+    );
+    expect(within(row).getByText('Temp 42.7 °C')).toBeTruthy();
+    expect(within(row).getByText('CPU 37%')).toBeTruthy();
+    expect(within(row).getByText('Stack 4780 / 8192 B')).toBeTruthy();
+    const resourceTitle = row.querySelector('.device-list-resource')?.getAttribute('title');
+    expect(resourceTitle).toContain('Chip revision 0.2');
+    expect(resourceTitle).toContain('Reset reason Power-on');
+    expect(resourceTitle).toContain('Crashed boots in a row 0');
+    expect(row.querySelector('.device-list-identity')?.textContent).toContain(
+      'esp32c6 rev 0.2 · test',
     );
 
     expect(within(row).getAllByText('Listen to device microphone')).toHaveLength(1);

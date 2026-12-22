@@ -5,6 +5,7 @@ extern crate alloc;
 pub mod boot;
 pub mod config;
 pub mod demand;
+pub mod diagnostics;
 pub mod drivers;
 pub mod geometry;
 pub mod horizon;

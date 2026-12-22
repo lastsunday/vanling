@@ -28,6 +28,8 @@ function makeHistory(): DeviceHistory {
       wsTxBytes: 1_024 + index * 256,
       wsRxMessages: 10 + index * 2,
       wsTxMessages: 5 + index,
+      temperatureC10: 420 + index,
+      cpuLoad: 30 + index,
     });
   }
   return history;
@@ -53,6 +55,8 @@ describe('monitor panel', () => {
     );
     expect(titles).toEqual([
       'App heap',
+      'Chip temperature',
+      'CPU load (estimated)',
       'Signal',
       'Network traffic',
       'WS messages',
@@ -75,6 +79,14 @@ describe('monitor panel', () => {
       wsTxBytes: _tx,
       wsRxMessages: _rxMessages,
       wsTxMessages: _txMessages,
+      temperatureC10: _temperature,
+      cpuLoad: _cpuLoad,
+      resetReason: _resetReason,
+      crashedBoots: _crashedBoots,
+      stackUsed: _stackUsed,
+      stackTotal: _stackTotal,
+      chipRevisionMajor: _revisionMajor,
+      chipRevisionMinor: _revisionMinor,
       ...oldHealth
     } = state.health;
     const { container } = render(

@@ -45,6 +45,8 @@ function makeHistory(): DeviceHistory {
       wsTxBytes: 1_024,
       wsRxMessages: 10,
       wsTxMessages: 5,
+      temperatureC10: 427,
+      cpuLoad: 37,
     });
   }
   return history;
@@ -108,8 +110,11 @@ describe('device overview', () => {
     expect(screen.getByText('Media')).toBeTruthy();
     expect(screen.getByText('Attitude')).toBeTruthy();
     expect(screen.getByText('System & network')).toBeTruthy();
-    expect(container.querySelectorAll('.overview-card')).toHaveLength(4);
-    expect(container.querySelectorAll('.overview-card .sparkline')).toHaveLength(3);
+    expect(screen.getAllByText('Chip temperature').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('42.7 °C').length).toBeGreaterThan(0);
+    expect(screen.getByText('37%')).toBeTruthy();
+    expect(container.querySelectorAll('.overview-card')).toHaveLength(5);
+    expect(container.querySelectorAll('.overview-card .sparkline')).toHaveLength(4);
     expect(container.querySelector('.overview-card .sparkline')?.getAttribute('role')).toBe('img');
     expect(screen.queryByText('Active tasks')).toBeNull();
     expect(container.querySelector('.chart-panel')).toBeNull();

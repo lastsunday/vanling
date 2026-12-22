@@ -105,6 +105,15 @@ export const healthSchema = z.object({
   wsTxBytes: z.optional(z.number()),
   wsRxMessages: z.optional(z.number()),
   wsTxMessages: z.optional(z.number()),
+  // Chip diagnostics are absent on older firmware and null when a part cannot measure them.
+  temperatureC10: z.optional(z.nullable(z.number())),
+  cpuLoad: z.optional(z.nullable(z.number())),
+  resetReason: z.optional(z.nullable(z.number())),
+  crashedBoots: z.optional(z.nullable(z.number())),
+  stackUsed: z.optional(z.nullable(z.number())),
+  stackTotal: z.optional(z.nullable(z.number())),
+  chipRevisionMajor: z.optional(z.nullable(z.number())),
+  chipRevisionMinor: z.optional(z.nullable(z.number())),
 });
 
 export const inputSchema = z.object({

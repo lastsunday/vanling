@@ -17,6 +17,13 @@ import { isSameOrigin } from '../endpoint';
 import { useNow } from '../hooks';
 import {
   ageOf,
+  chipTempTier,
+  formatChipRevision,
+  formatChipTemperature,
+  formatCrashedBoots,
+  formatCpuLoad,
+  formatResetReason,
+  formatStackPeak,
   formatUpdated,
   heapTier,
   signalBars,
@@ -24,6 +31,7 @@ import {
   type HeapTier,
   type SignalTier,
 } from '../deviceMetrics';
+import { cpuLoadPoints, temperaturePoints } from '../telemetry';
 import type { CardSectionPrefs } from '../layout';
 import { anyLampActive, screenLit } from '../deviceActions';
 import { mediaActiveTasks, type MediaSnapshot, type MediaTask } from '../mediaController';
@@ -392,6 +400,7 @@ function MetricTile({
   sub,
   note,
   tone,
+  title,
   className,
   children,
 }: {
@@ -400,11 +409,15 @@ function MetricTile({
   sub?: ReactNode;
   note?: ReactNode;
   tone?: 'warn' | 'alarm';
+  title?: string;
   className?: string;
   children?: ReactNode;
 }) {
   return (
-    <div className={`card-metric${tone ? ` is-${tone}` : ''}${className ? ` ${className}` : ''}`}>
+    <div
+      className={`card-metric${tone ? ` is-${tone}` : ''}${className ? ` ${className}` : ''}`}
+      title={title}
+    >
       <span className="metric-label">{label}</span>
       <span className="metric-value mono">
         {value}
@@ -413,6 +426,15 @@ function MetricTile({
       {children}
       {note ? <span className="card-metric-note mono">{note}</span> : null}
     </div>
+  );
+}
+
+function DiagnosticFact({ label, value }: { label: string; value: string }) {
+  return (
+    <span className="card-diagnostic">
+      <span className="card-diagnostic-label">{label}</span>
+      <span className="card-diagnostic-value mono">{value}</span>
+    </span>
   );
 }
 
@@ -527,6 +549,17 @@ export function BasicInfo({
   const heapValues = samples.map((sample) => Math.max(total - sample.heapFree, 0));
   const heapMin = t('device.heapMinNote', { value: heapBytes(health.heapMin, total) });
   const heapNote = heap === 'ok' ? heapMin : `${heapMin} · ${t(`device.heapTiers.${heap}`)}`;
+  const temperatureValues = temperaturePoints(history).map((point) => point.v);
+  const cpuLoadValues = cpuLoadPoints(history).map((point) => point.v);
+  const temperatureTier = chipTempTier(health.temperatureC10);
+  const temperatureTone =
+    temperatureTier === 'critical' ? 'alarm' : temperatureTier === 'warn' ? 'warn' : undefined;
+  const temperatureColor =
+    temperatureTier === 'critical'
+      ? 'var(--deck-alarm)'
+      : temperatureTier === 'warn'
+        ? 'var(--deck-warn)'
+        : 'var(--deck-ok)';
 
   return (
     <section className="card-basic-info" aria-label={t('device.telemetry')}>
@@ -586,6 +619,33 @@ export function BasicInfo({
             color="var(--deck-accent)"
           />
         </MetricTile>
+        <MetricTile
+          label={t('diagnostics.chipTemperature')}
+          value={formatChipTemperature(health.temperatureC10)}
+          note={t('diagnostics.chipTemperatureShortNote')}
+          tone={temperatureTone}
+          title={t('diagnostics.chipTemperatureNote')}
+        >
+          <MiniBars
+            values={temperatureValues}
+            max={100}
+            label={t('diagnostics.chipTemperature')}
+            color={temperatureColor}
+          />
+        </MetricTile>
+        <MetricTile
+          label={t('diagnostics.cpuLoadShort')}
+          value={formatCpuLoad(health.cpuLoad)}
+          note={t('diagnostics.cpuLoadNote')}
+          title={t('diagnostics.cpuLoadNote')}
+        >
+          <MiniBars
+            values={cpuLoadValues}
+            max={100}
+            label={t('diagnostics.cpuLoadEstimate')}
+            color="var(--deck-accent)"
+          />
+        </MetricTile>
         <MetricTile label={t('system.httpRequests')} value={health.served} />
         <MetricTile
           label={t('system.intents')}
@@ -605,6 +665,24 @@ export function BasicInfo({
             />
           </MetricTile>
         ) : null}
+      </div>
+      <div className="card-diagnostics" role="group" aria-label={t('diagnostics.title')}>
+        <DiagnosticFact
+          label={t('diagnostics.chipRevision')}
+          value={formatChipRevision(health.chipRevisionMajor, health.chipRevisionMinor)}
+        />
+        <DiagnosticFact
+          label={t('diagnostics.resetReason')}
+          value={formatResetReason(t, health.resetReason)}
+        />
+        <DiagnosticFact
+          label={t('diagnostics.crashedBoots')}
+          value={formatCrashedBoots(health.crashedBoots)}
+        />
+        <DiagnosticFact
+          label={t('diagnostics.secondCoreStack')}
+          value={formatStackPeak(health.stackUsed, health.stackTotal)}
+        />
       </div>
       <div className="card-basic-foot">
         <div className="card-capabilities">

@@ -110,6 +110,17 @@ describe('device card actions', () => {
     expect(screen.queryByText(/192\.168\.1\.20/)).toBeNull();
   });
 
+  it('shows the chip revision in the card header meta and dashes it when missing', () => {
+    const view = renderCard();
+    expect(view.container.querySelector('.device-card-meta')?.textContent).toContain('rev 0.2');
+    view.unmount();
+
+    const { chipRevisionMajor: _major, chipRevisionMinor: _minor, ...oldHealth } = state.health;
+    host.snapshot = openSnapshot({ state: { ...state, health: oldHealth } });
+    renderCard();
+    expect(document.querySelector('.device-card-meta')?.textContent).toContain('rev —');
+  });
+
   it('copies the full device id from the card header', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, 'clipboard', {

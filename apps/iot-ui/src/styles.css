@@ -1305,6 +1305,23 @@ body {
   background: var(--deck-alarm);
 }
 
+.device-list-resource-diag {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px 8px;
+  color: var(--deck-dim);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.device-list-resource-diag .tone-warn {
+  color: var(--deck-warn);
+}
+
+.device-list-resource-diag .tone-alarm {
+  color: var(--deck-alarm);
+}
+
 .device-list-dropped {
   color: var(--deck-warn);
   font-size: 10px;
@@ -2032,6 +2049,34 @@ body {
   font-size: 9px;
   font-weight: 500;
   text-transform: none;
+}
+
+.card-diagnostics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  min-width: 0;
+  padding-top: 6px;
+  border-top: 1px solid var(--deck-line);
+  color: var(--deck-dim);
+  font-size: 10px;
+}
+
+.card-diagnostic {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.card-diagnostic-label {
+  color: var(--deck-dim);
+}
+
+.card-diagnostic-value {
+  color: var(--deck-ink);
 }
 
 .card-basic-foot {

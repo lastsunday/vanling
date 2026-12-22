@@ -19,8 +19,98 @@ const UPDATED_SHORT_KEYS = {
 
 type Translator = (key: string, options?: Record<string, unknown>) => string;
 
+export const CHIP_TEMP_WARN_C10 = 700;
+export const CHIP_TEMP_CRITICAL_C10 = 850;
+
 export type SignalTier = 'good' | 'fair' | 'poor' | 'unknown';
 export type HeapTier = 'ok' | 'tight' | 'critical';
+export type ChipTempTier = 'ok' | 'warn' | 'critical' | 'unknown';
+
+const RESET_REASON_KEYS = [
+  'unknown',
+  'powerOn',
+  'software',
+  'watchdog',
+  'brownOut',
+  'deepSleep',
+  'other',
+] as const;
+
+export function chipTempTier(celsiusTenths: number | null | undefined): ChipTempTier {
+  if (typeof celsiusTenths !== 'number' || !Number.isFinite(celsiusTenths)) {
+    return 'unknown';
+  }
+  if (celsiusTenths >= CHIP_TEMP_CRITICAL_C10) {
+    return 'critical';
+  }
+  return celsiusTenths >= CHIP_TEMP_WARN_C10 ? 'warn' : 'ok';
+}
+
+export function formatChipTemperature(celsiusTenths: number | null | undefined): string {
+  if (typeof celsiusTenths !== 'number' || !Number.isFinite(celsiusTenths)) {
+    return '—';
+  }
+  return `${(celsiusTenths / 10).toFixed(1)} °C`;
+}
+
+export function formatCpuLoad(load: number | null | undefined): string {
+  if (typeof load !== 'number' || !Number.isFinite(load)) {
+    return '—';
+  }
+  return `${Math.round(load)}%`;
+}
+
+export function resetReasonKey(code: number | null | undefined): string | null {
+  if (typeof code !== 'number' || !Number.isInteger(code)) {
+    return null;
+  }
+  return RESET_REASON_KEYS[code] ?? null;
+}
+
+export function formatResetReason(
+  t: Translator,
+  code: number | null | undefined,
+): string {
+  const key = resetReasonKey(code);
+  return key ? t(`diagnostics.resetReasons.${key}`) : '—';
+}
+
+export function formatCrashedBoots(count: number | null | undefined): string {
+  if (typeof count !== 'number' || !Number.isFinite(count)) {
+    return '—';
+  }
+  return String(Math.max(0, Math.round(count)));
+}
+
+export function formatChipRevision(
+  major: number | null | undefined,
+  minor: number | null | undefined,
+): string {
+  if (
+    typeof major !== 'number' ||
+    typeof minor !== 'number' ||
+    !Number.isFinite(major) ||
+    !Number.isFinite(minor)
+  ) {
+    return '—';
+  }
+  return `${major}.${minor}`;
+}
+
+export function formatStackPeak(
+  used: number | null | undefined,
+  total: number | null | undefined,
+): string {
+  if (
+    typeof used !== 'number' ||
+    typeof total !== 'number' ||
+    !Number.isFinite(used) ||
+    !Number.isFinite(total)
+  ) {
+    return '—';
+  }
+  return `${used} / ${total} B`;
+}
 
 export function signalTier(rssi: number | null): SignalTier {
   if (rssi === null) {

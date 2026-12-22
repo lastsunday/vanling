@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   availableTelemetryMetrics,
+  cpuLoadPoints,
   heapUsagePoints,
   levelPoints,
   rssiPoints,
   statsOf,
+  temperaturePoints,
   tiltPoints,
   trafficRatePoints,
   wsMessageRatePoints,
@@ -53,6 +55,23 @@ describe('telemetry series', () => {
     expect(levelPoints(history).map((point) => point.v)).toEqual([10, 20]);
     expect(tiltPoints(history, 0).map((point) => point.v)).toEqual([1, 2]);
     expect(tiltPoints(history, 2).map((point) => point.v)).toEqual([3, 4]);
+  });
+
+  it('builds chip temperature and CPU load series while skipping missing samples', () => {
+    const history = historyOf([
+      { temperatureC10: 427, cpuLoad: 37 },
+      { temperatureC10: null, cpuLoad: null },
+      { temperatureC10: 510, cpuLoad: 64 },
+    ]);
+    expect(temperaturePoints(history)).toEqual([
+      { t: 0, v: 42.7 },
+      { t: 2_000, v: 51 },
+    ]);
+    expect(cpuLoadPoints(history)).toEqual([
+      { t: 0, v: 37 },
+      { t: 2_000, v: 64 },
+    ]);
+    expect(temperaturePoints(historyOf([{ temperatureC10: null }]))).toEqual([]);
   });
 
   it('derives per-second traffic and WebSocket message rates and skips counter resets', () => {

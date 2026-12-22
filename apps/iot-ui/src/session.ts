@@ -110,6 +110,8 @@ function sampleOf(state: DeviceState): HistorySample {
     wsTxBytes: state.health.wsTxBytes ?? null,
     wsRxMessages: state.health.wsRxMessages ?? null,
     wsTxMessages: state.health.wsTxMessages ?? null,
+    temperatureC10: state.health.temperatureC10 ?? null,
+    cpuLoad: state.health.cpuLoad ?? null,
   };
 }
 

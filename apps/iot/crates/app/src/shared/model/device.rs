@@ -10,9 +10,9 @@ use iot_core::drivers::network::{LinkPhase, SetupHost};
 use iot_core::ui::ThemeId;
 
 use super::{
-    AudioState, Backed, Backlight, Clipboard, Glow, HttpState, LightState, MAX_LIGHTS, MotionState,
-    NetworkState, Notice, NoticeKind, PlaybackState, RecordingState, ServerState, SurfaceRole,
-    TouchState,
+    AudioState, Backed, Backlight, Clipboard, DiagnosticsState, Glow, HttpState, LightState,
+    MAX_LIGHTS, MotionState, NetworkState, Notice, NoticeKind, PlaybackState, RecordingState,
+    ServerState, SurfaceRole, TouchState,
 };
 
 /// One record per domain, each living in the module that owns its behaviour.
@@ -45,6 +45,8 @@ pub struct DeviceState {
     pub network: NetworkState,
     pub http: HttpState,
     pub server: ServerState,
+    /// Chip diagnostics and the coordinator load estimate, sampled at low rate.
+    pub diagnostics: DiagnosticsState,
     /// The clock the governor last put the part at, in MHz; `0` until it reports.
     pub clock_mhz: u16,
     pub touch: TouchState,

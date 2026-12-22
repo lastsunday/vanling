@@ -2,15 +2,21 @@
 //! scratch register (`store0`), which a core reset does not clear and a power-on does — that is how
 //! a person leaves safe mode. What a record means is `iot_core::boot`'s rule.
 
+use core::sync::atomic::{AtomicU8, AtomicU16, Ordering};
+
 use esp_hal::delay::Delay;
 use esp_hal::rtc_cntl::{SocResetReason, reset_reason};
 use esp_hal::system::Cpu;
 use iot_core::boot::{BootMode, ResetRecord, record_boot};
+use iot_core::diagnostics::ResetReason;
 
 /// Set once this boot has decided to run safe mode. From then on a panic or an explicit
 /// `crashed_reset` parks instead of resetting: the safe-mode page is the evidence, and a
 /// reboot loop would destroy it.
 static SAFE_MODE: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+static LAST_RESET_REASON: AtomicU8 = AtomicU8::new(ResetReason::Unknown.code());
+static LAST_CRASHED_BOOTS: AtomicU16 = AtomicU16::new(0);
 
 // The RTC-domain block that owns `store0`: the S3 calls it `LPWR`, the C6 `LP_AON`, and
 // both spell the register the same way.
@@ -41,8 +47,11 @@ pub fn note_boot() -> BootInfo {
     let previous = read();
     let (record, mode) = record_boot(previous, crashed(reason, previous));
     write(record);
+    LAST_RESET_REASON.store(classify_reset_reason(reason).code(), Ordering::Relaxed);
+    LAST_CRASHED_BOOTS.store(record.crashed_boots(), Ordering::Relaxed);
     log::info!(
-        "[BOOT] reset reason {reason:?}; {} crashed boot(s) in a row; {:?} start",
+        "[BOOT] reset reason {reason:?} ({}); {} crashed boot(s) in a row; {:?} start",
+        classify_reset_reason(reason).code(),
         record.crashed_boots(),
         mode,
     );
@@ -102,39 +111,51 @@ pub fn park_safe_mode(info: &BootInfo) -> ! {
 }
 
 fn crashed(reason: Option<SocResetReason>, previous: ResetRecord) -> bool {
-    previous.panicked() || is_watchdog(reason)
+    previous.panicked() || classify_reset_reason(reason) == ResetReason::Watchdog
+}
+
+/// The reset reason this boot inherited, for the diagnostics snapshot.
+pub fn last_reset_reason() -> ResetReason {
+    ResetReason::from_code(LAST_RESET_REASON.load(Ordering::Relaxed)).unwrap_or_default()
+}
+
+/// Crashed boots in a row as of [`note_boot`].
+pub fn last_crashed_boots() -> u16 {
+    LAST_CRASHED_BOOTS.load(Ordering::Relaxed)
 }
 
 #[cfg(feature = "esp32s3")]
-fn is_watchdog(reason: Option<SocResetReason>) -> bool {
-    matches!(
-        reason,
+fn classify_reset_reason(reason: Option<SocResetReason>) -> ResetReason {
+    use SocResetReason::*;
+    match reason {
+        Some(ChipPowerOn) => ResetReason::PowerOn,
+        Some(CoreSw | CpuSw) => ResetReason::Software,
         Some(
-            SocResetReason::CoreRtcWdt
-                | SocResetReason::CpuRtcWdt
-                | SocResetReason::SysRtcWdt
-                | SocResetReason::CoreMwdt0
-                | SocResetReason::CoreMwdt1
-                | SocResetReason::CpuMwdt0
-                | SocResetReason::CpuMwdt1
-        )
-    )
+            CoreMwdt0 | CoreMwdt1 | CpuMwdt0 | CpuMwdt1 | CoreRtcWdt | CpuRtcWdt | SysRtcWdt
+            | SysSuperWdt,
+        ) => ResetReason::Watchdog,
+        Some(SysBrownOut) => ResetReason::BrownOut,
+        Some(CoreDeepSleep) => ResetReason::DeepSleep,
+        Some(_) => ResetReason::Other,
+        None => ResetReason::Unknown,
+    }
 }
 
 #[cfg(feature = "esp32c6")]
-fn is_watchdog(reason: Option<SocResetReason>) -> bool {
-    matches!(
-        reason,
+fn classify_reset_reason(reason: Option<SocResetReason>) -> ResetReason {
+    use SocResetReason::*;
+    match reason {
+        Some(ChipPowerOn) => ResetReason::PowerOn,
+        Some(CoreSw | Cpu0Sw) => ResetReason::Software,
         Some(
-            SocResetReason::CoreRtcWdt
-                | SocResetReason::Cpu0RtcWdt
-                | SocResetReason::SysRtcWdt
-                | SocResetReason::CoreMwdt0
-                | SocResetReason::CoreMwdt1
-                | SocResetReason::Cpu0Mwdt0
-                | SocResetReason::Cpu0Mwdt1
-        )
-    )
+            CoreMwdt0 | CoreMwdt1 | Cpu0Mwdt0 | Cpu0Mwdt1 | CoreRtcWdt | Cpu0RtcWdt | SysRtcWdt
+            | SysSuperWdt,
+        ) => ResetReason::Watchdog,
+        Some(SysBrownOut) => ResetReason::BrownOut,
+        Some(CoreDeepSleep) => ResetReason::DeepSleep,
+        Some(_) => ResetReason::Other,
+        None => ResetReason::Unknown,
+    }
 }
 
 fn read() -> ResetRecord {

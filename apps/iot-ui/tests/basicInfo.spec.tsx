@@ -239,7 +239,7 @@ describe('device card basic info', () => {
     expect(primary?.textContent).toContain('Good');
     expect(primary?.querySelectorAll('.card-signal-meter .segment.is-on').length).toBe(4);
     const values = Array.from(view.container.querySelectorAll('.metric-value'), (node) => node.textContent);
-    expect(values).toEqual(['1 / 2 KiB', '1', '3', '2']);
+    expect(values).toEqual(['1 / 2 KiB', '42.7 °C', '37%', '1', '3', '2']);
     expect(screen.getByText('HTTP requests')).toBeTruthy();
     expect(screen.getByText('Intent count')).toBeTruthy();
     expect(screen.getByText('0 dropped')).toBeTruthy();
@@ -420,7 +420,70 @@ describe('device card basic info', () => {
     const tile = screen.getByText('Intent count').closest('.card-metric');
     expect(tile?.classList.contains('is-warn')).toBe(true);
     expect(tile?.querySelector('.card-metric-note')?.textContent).toBe('3 dropped');
-    expect(view.container.querySelectorAll('.metric-value').length).toBe(4);
+    expect(view.container.querySelectorAll('.metric-value').length).toBe(6);
+  });
+
+  it('shows chip temperature and estimated CPU load without alerting on CPU load', () => {
+    const view = renderInfo({
+      state: {
+        ...state,
+        health: { ...state.health, temperatureC10: 861, cpuLoad: 99 },
+      },
+    });
+    const temp = screen.getByText('Chip temperature').closest('.card-metric')!;
+    expect(temp.classList.contains('is-alarm')).toBe(true);
+    expect(temp.querySelector('.metric-value')?.textContent).toBe('86.1 °C');
+    expect(temp.querySelector('.mini-bars')).toBeTruthy();
+    expect(temp.getAttribute('title')).toContain('not ambient temperature');
+
+    const cpu = screen.getByText('CPU load').closest('.card-metric')!;
+    expect(cpu.classList.contains('is-warn') || cpu.classList.contains('is-alarm')).toBe(false);
+    expect(cpu.querySelector('.metric-value')?.textContent).toBe('99%');
+    expect(cpu.querySelector('.mini-bars')).toBeTruthy();
+    expect(cpu.querySelector('.card-metric-note')?.textContent).toBe('Estimated · no alert');
+    view.unmount();
+  });
+
+  it('renders compact diagnostics facts and dashes for missing fields', () => {
+    const view = renderInfo();
+    const facts = Array.from(
+      view.container.querySelectorAll('.card-diagnostic'),
+      (node) => node.textContent,
+    );
+    expect(facts).toEqual([
+      'Chip revision0.2',
+      'Reset reasonPower-on',
+      'Crashed boots in a row0',
+      'Second-core stack high-water4780 / 8192 B',
+    ]);
+    view.unmount();
+
+    const {
+      temperatureC10: _temperature,
+      cpuLoad: _cpu,
+      resetReason: _reset,
+      crashedBoots: _crashed,
+      stackUsed: _stackUsed,
+      stackTotal: _stackTotal,
+      chipRevisionMajor: _major,
+      chipRevisionMinor: _minor,
+      ...oldHealth
+    } = state.health;
+    const legacy = renderInfo({ state: { ...state, health: oldHealth } });
+    expect(
+      Array.from(
+        legacy.container.querySelectorAll('.card-diagnostic-value'),
+        (node) => node.textContent,
+      ),
+    ).toEqual(['—', '—', '—', '—']);
+    expect(
+      screen.getByText('Chip temperature').closest('.card-metric')?.querySelector('.metric-value')
+        ?.textContent,
+    ).toBe('—');
+    expect(
+      screen.getByText('CPU load').closest('.card-metric')?.querySelector('.metric-value')
+        ?.textContent,
+    ).toBe('—');
   });
 
   it('places the compact attitude model at the bottom-right of the basic info footer', () => {

@@ -35,8 +35,8 @@ use iot_core::demand::DemandKey;
 use iot_core::drivers::audio::{AudioInput, CAPTURE_MS, CaptureSink};
 use iot_core::drivers::board::Board as BoardTrait;
 use iot_core::drivers::board::{
-    DeviceControl, HasAudio, HasCamera, HasControl, HasInput, HasMotion, HasPlayback, HasRecording,
-    HasSurface, HasWifi,
+    DeviceControl, DeviceDiagnostics, HasAudio, HasCamera, HasControl, HasDiagnostics, HasInput,
+    HasMotion, HasPlayback, HasRecording, HasSurface, HasWifi,
 };
 use iot_core::drivers::camera::FrameSource;
 use iot_core::drivers::input::{PassThrough, PollEntry, TOUCH_SCAN_MS};
@@ -403,6 +403,7 @@ pub struct Board<'d> {
     radio: Option<WIFI<'static>>,
     credentials: Option<Box<CredentialStore>>,
     recordings: Option<Box<RecordingStore>>,
+    diagnostics: Option<Box<dyn DeviceDiagnostics>>,
 }
 
 /// Completion of the chip-level wiring, handed to the application entry point: the board,
@@ -463,6 +464,7 @@ impl Board<'static> {
             GPIO46,
             WIFI,
             FLASH,
+            TSENS,
             ..
         } = peripherals;
 
@@ -550,6 +552,7 @@ impl Board<'static> {
                 radio: Some(WIFI),
                 credentials,
                 recordings,
+                diagnostics: Some(Box::new(iot_chip_esp::diagnostics_sampler(TSENS))),
             },
             TIMG0,
             FROM_CPU_INTR2,
@@ -568,6 +571,7 @@ impl Board<'static> {
             GPIO2,
             TIMG0,
             FROM_CPU_INTR2,
+            TSENS,
             ..
         } = peripherals;
 
@@ -587,6 +591,7 @@ impl Board<'static> {
                 radio: None,
                 credentials: None,
                 recordings: None,
+                diagnostics: Some(Box::new(iot_chip_esp::diagnostics_sampler(TSENS))),
             },
             TIMG0,
             FROM_CPU_INTR2,
@@ -608,6 +613,7 @@ impl Board<'static> {
             TIMG0,
             FROM_CPU_INTR2,
             DMA_CH1,
+            TSENS,
             ..
         } = peripherals;
 
@@ -643,6 +649,7 @@ impl Board<'static> {
                 radio: None,
                 credentials: None,
                 recordings: None,
+                diagnostics: Some(Box::new(iot_chip_esp::diagnostics_sampler(TSENS))),
             },
             TIMG0,
             FROM_CPU_INTR2,
@@ -674,6 +681,12 @@ impl Board<'static> {
 }
 
 impl BoardTrait for Board<'static> {}
+
+impl HasDiagnostics for Board<'static> {
+    fn take_diagnostics(&mut self) -> Option<Box<dyn DeviceDiagnostics>> {
+        self.diagnostics.take()
+    }
+}
 
 struct ChipControl;
 

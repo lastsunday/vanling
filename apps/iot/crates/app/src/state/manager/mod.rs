@@ -10,6 +10,7 @@ use crate::shared::model::{
 };
 use crate::shared::route::{Navigator, PageId};
 use iot_core::demand::{DemandKey, EffectiveDemand, Override};
+use iot_core::diagnostics::ChipDiagnostics;
 use iot_core::ui::{Layout, ThemeId};
 use iot_core::web::DeviceKey;
 
@@ -145,6 +146,20 @@ impl DeviceManager {
     pub fn note_clock(&mut self, mhz: u16) {
         if self.state.clock_mhz != mhz {
             self.state.clock_mhz = mhz;
+        }
+    }
+
+    /// A fresh chip diagnostics sample; an unchanged value writes nothing.
+    pub fn observe_diagnostics(&mut self, diagnostics: ChipDiagnostics) {
+        if self.state.diagnostics.chip != diagnostics {
+            self.state.diagnostics.chip = diagnostics;
+        }
+    }
+
+    /// The coordinator loop's latest one-second busy estimate.
+    pub fn observe_cpu_load(&mut self, percent: u8) {
+        if self.state.diagnostics.cpu_load != Some(percent) {
+            self.state.diagnostics.cpu_load = Some(percent);
         }
     }
 }

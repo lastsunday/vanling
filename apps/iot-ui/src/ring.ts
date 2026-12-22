@@ -64,6 +64,8 @@ export interface HistorySample {
   wsTxBytes: number | null;
   wsRxMessages: number | null;
   wsTxMessages: number | null;
+  temperatureC10?: number | null;
+  cpuLoad?: number | null;
 }
 
 export interface SeriesPoint {
