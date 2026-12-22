@@ -248,7 +248,7 @@ function featureBody({
         />
       );
     case 'motion':
-      return <AttitudePanel state={state} history={session.history} />;
+      return <AttitudePanel state={state} />;
     case 'audio':
     case 'recording':
       return (

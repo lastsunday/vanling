@@ -3,7 +3,33 @@ import { heapTier, signalTier } from './deviceMetrics';
 import { PHASES, type DeviceState } from './schemas';
 import type { SessionStatus } from './session';
 
-export const STALE_AFTER_MS = 15_000;
+export const STALE_AFTER_MS = 30_000;
+const DROPPED_RECENT_MS = 60_000;
+
+interface DroppedObservation {
+  count: number;
+  increasedAt: number | null;
+}
+
+const droppedObservations = new Map<string, DroppedObservation>();
+
+/** Flags a dropped-intent increment for a short window; the cumulative counter never alerts forever. */
+export function droppedRecently(id: string, count: number, now: number): boolean {
+  const previous = droppedObservations.get(id);
+  if (!previous || count < previous.count) {
+    droppedObservations.set(id, { count, increasedAt: null });
+    return false;
+  }
+  if (count > previous.count) {
+    droppedObservations.set(id, { count, increasedAt: now });
+    return true;
+  }
+  return previous.increasedAt !== null && now - previous.increasedAt <= DROPPED_RECENT_MS;
+}
+
+export function resetDroppedTracking(): void {
+  droppedObservations.clear();
+}
 
 export type AttentionCode =
   | 'connection'
@@ -28,6 +54,7 @@ export interface AttentionContext {
   error?: string | null;
   updatedAt?: number;
   heapTotal?: number;
+  droppedRecent?: boolean;
   now: number;
 }
 
@@ -38,6 +65,7 @@ export function attentionReasons({
   error,
   updatedAt,
   heapTotal,
+  droppedRecent = false,
   now,
 }: AttentionContext): AttentionReason[] {
   // Manual pause is a neutral operator choice, not a health alert.
@@ -71,7 +99,7 @@ export function attentionReasons({
         reasons.push({ code: 'heap-tight', severity: 'warn' });
       }
     }
-    if (state.dropped > 0) {
+    if (droppedRecent) {
       reasons.push({ code: 'dropped', severity: 'warn' });
     }
     if (status === 'open' && updatedAt !== undefined && now - updatedAt > STALE_AFTER_MS) {
@@ -87,4 +115,9 @@ export function attentionScore(reasons: readonly AttentionReason[]): number {
     score += reason.severity === 'alarm' ? 10 : 1;
   }
   return score;
+}
+
+/** First alarm if any, otherwise the first warning; drives compact severity chips. */
+export function primaryAttention(reasons: readonly AttentionReason[]): AttentionReason | null {
+  return reasons.find((reason) => reason.severity === 'alarm') ?? reasons[0] ?? null;
 }

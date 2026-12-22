@@ -56,6 +56,7 @@ type ChannelMessage =
   | { type: 'bye'; tab: string }
   | { type: 'op'; tab: string; action: Action }
   | { type: 'media'; tab: string; options: MediaOptions }
+  | { type: 'refresh'; tab: string }
   | { type: 'binary'; tab: string; data: ArrayBuffer }
   | { type: 'video-binary'; tab: string; data: ArrayBuffer }
   | { type: 'video-open'; tab: string; ask: VideoAsk }
@@ -279,6 +280,17 @@ export class DeviceSession implements MediaBus {
       return this.connection?.sendMedia(options) ?? false;
     }
     return this.post({ type: 'media', tab: this.tab, options });
+  }
+
+  /** Requests a fresh full state snapshot; followers relay through the leader tab. */
+  refresh(): boolean {
+    if (this.closed || this.snapshot.status !== 'open') {
+      return false;
+    }
+    if (this.leader) {
+      return this.connection?.requestState() ?? false;
+    }
+    return this.post({ type: 'refresh', tab: this.tab });
   }
 
   flushSpeaker(): boolean {
@@ -731,6 +743,11 @@ export class DeviceSession implements MediaBus {
       case 'media':
         if (this.leader) {
           this.connection?.sendMedia(message.options);
+        }
+        break;
+      case 'refresh':
+        if (this.leader) {
+          this.connection?.requestState();
         }
         break;
       case 'binary':

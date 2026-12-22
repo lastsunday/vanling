@@ -16,7 +16,7 @@ import { useMantineColorScheme } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import { hello as fetchHello } from './api';
 import { DevicesHome } from './components/DevicesHome';
-import { SearchIcon, SlidersIcon } from './components/Icons';
+import { SearchIcon, SidebarIcon, SlidersIcon } from './components/Icons';
 import { LanguageSwitch } from './components/LanguageSwitch';
 import { MobileNav, SidebarNav } from './components/SidebarNav';
 import { ToastHost } from './components/ToastHost';
@@ -25,7 +25,7 @@ import { deviceStore, useDevices, type DeviceEntry } from './devices';
 import { devDeviceAddress, hostOrigin, hostProbeEnabled } from './endpoint';
 import { isDeviceId } from './identity';
 import { syncSessions } from './hub';
-import { useDeviceViewPrefs } from './layout';
+import { useDeviceViewPrefs, useSidebarCollapsed } from './layout';
 import type { Hello } from './schemas';
 
 const CommandPalette = lazy(() =>
@@ -110,6 +110,7 @@ export function App() {
   const [dismissedGate, setDismissedGate] = useState(false);
   const [route, navigate] = useHashRoute();
   const { prefs, setColumns, setView, setListColumns } = useDeviceViewPrefs();
+  const sidebar = useSidebarCollapsed();
   const [addOpen, setAddOpen] = useState(false);
   const [editEntry, setEditEntry] = useState<DeviceEntry | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -249,14 +250,17 @@ export function App() {
     setView('list');
     browseDevices();
   };
-  const openModules = () => setDrawerOpen(true);
 
   return (
     <AppShell
       header={{ height: 56 }}
-      navbar={{ width: 272, breakpoint: 'md', collapsed: { mobile: true } }}
+      navbar={{
+        width: 272,
+        breakpoint: 'md',
+        collapsed: { mobile: true, desktop: sidebar.collapsed },
+      }}
       padding={0}
-      className="deck-shell"
+      className={`deck-shell${sidebar.collapsed ? ' sidebar-collapsed' : ''}`}
     >
       <AppShell.Header className="topbar">
         <Group h="100%" px="sm" justify="space-between" wrap="nowrap">
@@ -268,6 +272,17 @@ export function App() {
               size="sm"
               aria-label={t('nav.menu')}
             />
+            <ActionIcon
+              variant="subtle"
+              color="gray"
+              visibleFrom="md"
+              onClick={sidebar.toggle}
+              aria-label={t(sidebar.collapsed ? 'nav.expandSidebar' : 'nav.collapseSidebar')}
+              title={t(sidebar.collapsed ? 'nav.expandSidebar' : 'nav.collapseSidebar')}
+              aria-expanded={!sidebar.collapsed}
+            >
+              <SidebarIcon size={18} />
+            </ActionIcon>
             <button type="button" className="brand" onClick={browseDevices}>
               <span className="brand-mark" aria-hidden>
                 ◆
@@ -365,9 +380,7 @@ export function App() {
         <SidebarNav
           entries={entries}
           selectedId={selectedEntry?.id ?? null}
-          selection={selection}
           onSelectDevice={openDevice}
-          onSelectSelection={(next) => selectedEntry && navigate(selectedEntry.id, next)}
           onAdd={() => setAddOpen(true)}
         />
       </AppShell.Navbar>
@@ -420,14 +433,7 @@ export function App() {
         <SidebarNav
           entries={entries}
           selectedId={selectedEntry?.id ?? null}
-          selection={selection}
           onSelectDevice={openDevice}
-          onSelectSelection={(next) => {
-            setDrawerOpen(false);
-            if (selectedEntry) {
-              navigate(selectedEntry.id, next);
-            }
-          }}
           onAdd={() => {
             setDrawerOpen(false);
             setAddOpen(true);
@@ -435,7 +441,7 @@ export function App() {
         />
       </Drawer>
 
-      <MobileNav onDevices={browseDevices} onModules={openModules} onAdd={() => setAddOpen(true)} active={selectedEntry ? 'device' : 'devices'} />
+      <MobileNav onDevices={browseDevices} onAdd={() => setAddOpen(true)} active={selectedEntry ? 'device' : 'devices'} />
 
       {addOpen || editEntry !== null ? (
         <Suspense fallback={null}>

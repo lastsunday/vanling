@@ -32,6 +32,19 @@ export function wsEndpoint(address: string, lane: 'control' | 'video' = 'control
   return `${scheme}://${origin.host}/ws${lane === 'video' ? '/video' : ''}`;
 }
 
+/** Stable host (with port) from the first usable configured address, else the live link address. */
+export function displayHost(addresses: readonly string[], fallback?: string | null): string {
+  for (const address of addresses) {
+    try {
+      return new URL(normalizeAddress(address)).host;
+    } catch {
+      // Try the next configured endpoint.
+    }
+  }
+  const live = fallback?.trim();
+  return live ? live : '—';
+}
+
 export function isSameOrigin(address: string): boolean {
   if (typeof window === 'undefined') {
     return false;

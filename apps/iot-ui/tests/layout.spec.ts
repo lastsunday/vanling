@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
 import {
   loadAudioSourceCollapsed,
   loadAudioSourcePrefs,
   loadCardSectionPrefs,
   loadDeviceViewPrefs,
+  loadSidebarCollapsed,
   saveAudioSourceCollapsed,
   saveAudioSourcePrefs,
   saveCardSectionPrefs,
+  useSidebarCollapsed,
 } from '../src/layout';
 import { deviceId as deviceA } from './fixtures';
 
@@ -43,6 +46,25 @@ describe('device view prefs', () => {
     expect(loadDeviceViewPrefs()).toEqual({ columns: 'auto', view: 'cards', listColumns: [] });
     localStorage.setItem('vanling.device-view', '{');
     expect(loadDeviceViewPrefs()).toEqual({ columns: 'auto', view: 'cards', listColumns: [] });
+  });
+});
+
+describe('sidebar collapse prefs', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('defaults to expanded and persists toggles', () => {
+    expect(loadSidebarCollapsed()).toBe(false);
+    const { result } = renderHook(() => useSidebarCollapsed());
+    expect(result.current.collapsed).toBe(false);
+    act(() => result.current.toggle());
+    expect(result.current.collapsed).toBe(true);
+    expect(localStorage.getItem('vanling.sidebar-collapsed')).toBe('true');
+    expect(loadSidebarCollapsed()).toBe(true);
+    act(() => result.current.toggle());
+    expect(result.current.collapsed).toBe(false);
+    expect(localStorage.getItem('vanling.sidebar-collapsed')).toBe('false');
   });
 });
 

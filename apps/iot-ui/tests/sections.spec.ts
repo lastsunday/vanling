@@ -33,9 +33,12 @@ describe('card sections', () => {
     expect(migrateSectionId('system-device')).toBe('system');
     expect(migrateSectionId('system-cert')).toBe('system');
     expect(migrateSectionId('system')).toBe('system');
-    expect(selectionForSection('system-network')).toBe('network');
+    expect(selectionForSection('system-network')).toBe('system');
     expect(selectionForSection('system')).toBe('system');
     expect(selectionForSection('system-api')).toBe('system');
+    expect(selectionForSection('media-playback')).toBe('media');
+    expect(selectionForSection('media-mic')).toBe('media');
+    expect(selectionForSection('media-video')).toBe('media');
   });
 
   it('offers network, system and api sections by available views', () => {

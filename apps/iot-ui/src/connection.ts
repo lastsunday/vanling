@@ -246,6 +246,11 @@ export class DeviceConnection {
     return this.sendJson({ t: 'manifest', id: this.nextId++ });
   }
 
+  /** Asks the firmware for a complete state snapshot outside the regular diff stream. */
+  requestState(): boolean {
+    return this.sendJson({ t: 'state', id: this.nextId++ });
+  }
+
   flushSpeaker(): boolean {
     if (!this.verified) {
       return false;

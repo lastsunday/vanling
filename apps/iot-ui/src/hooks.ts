@@ -69,7 +69,7 @@ export function useSessionFields(
   }, [session, owner, key, active]);
 }
 
-const NOW_TICK_MS = 5_000;
+const NOW_TICK_MS = 1_000;
 const nowListeners = new Set<() => void>();
 let nowValue = Date.now();
 let nowTimer: number | null = null;

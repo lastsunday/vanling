@@ -13,7 +13,7 @@ afterEach(() => {
 });
 
 describe('device attitude section', () => {
-  it('starts with advanced data and history collapsed, showing one metric at a time', () => {
+  it('shows live attitude with collapsible advanced data and no history charts', () => {
     const { container } = render(
       <MantineProvider env="test">
         <AttitudeSection state={state} />
@@ -21,18 +21,25 @@ describe('device attitude section', () => {
     );
 
     const advanced = screen.getByRole('button', { name: 'Advanced data' });
-    const history = screen.getByRole('button', { name: 'Attitude history' });
     expect(advanced.getAttribute('aria-expanded')).toBe('false');
-    expect(history.getAttribute('aria-expanded')).toBe('false');
+    expect(container.querySelector('.chart-stats')).toBeNull();
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.getAllByText('Roll').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Yaw (relative)').length).toBeGreaterThan(0);
 
+    expect(container.querySelector('.attitude-more')).toBeTruthy();
     fireEvent.click(advanced);
     expect(advanced.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByText('Accel')).toBeTruthy();
+    expect(container.querySelectorAll('.attitude-axis').length).toBeGreaterThan(0);
+  });
 
-    fireEvent.click(history);
-    expect(history.getAttribute('aria-expanded')).toBe('true');
-    expect(container.querySelectorAll('input[type="radio"]').length).toBeGreaterThanOrEqual(3);
-    expect(screen.getAllByText('Roll').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Yaw (relative)').length).toBeGreaterThan(0);
+  it('reports absent motion sensors', () => {
+    render(
+      <MantineProvider env="test">
+        <AttitudeSection state={{ ...state, backed: 0 }} />
+      </MantineProvider>,
+    );
+    expect(screen.getAllByText('No motion sensor on this board.').length).toBeGreaterThan(0);
   });
 });

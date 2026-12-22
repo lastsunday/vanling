@@ -8,9 +8,9 @@ export function Attitude({ tilt, valid }: { tilt: readonly number[]; valid: bool
   const degrees = (value: number | undefined) => `${((value ?? 0) / 10).toFixed(1)}°`;
 
   return (
-    <Stack gap="xs" className="attitude-panel">
+    <Stack gap="xs" className="attitude-body">
       <Group justify="space-between" align="center">
-        <Text size="xs" c="dimmed" tt="uppercase">
+        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
           {t('state.attitude')}
         </Text>
         {valid ? (

@@ -17,6 +17,13 @@ import {
   type ResolvedManifest,
   type View,
 } from '../manifest';
+import {
+  availableSections,
+  consoleTabs,
+  tabForSelection,
+  type ConsoleTabId,
+  type ConsoleTabInfo,
+} from '../sections';
 import { useDeviceSnapshot } from '../session';
 import type { DeviceInfo } from '../schemas';
 import { CommandFeedback } from './CommandFeedback';
@@ -27,28 +34,17 @@ import { LocalAccessNotice } from './LocalAccessNotice';
 const DeviceOverview = lazy(() =>
   import('./DeviceOverview').then((module) => ({ default: module.DeviceOverview })),
 );
+const MonitorPanel = lazy(() =>
+  import('./workspace/MonitorPanel').then((module) => ({ default: module.MonitorPanel })),
+);
 const DisplayPanel = lazy(() => import('./workspace/DisplayPanel'));
+const MediaPanel = lazy(() =>
+  import('./workspace/MediaPanel').then((module) => ({ default: module.MediaPanel })),
+);
 const AttitudePanel = lazy(() => import('./workspace/AttitudePanel'));
 const SystemPanel = lazy(() => import('./workspace/SystemPanel'));
 
-type WorkspaceTabId = 'overview' | 'display' | 'attitude' | 'system' | 'modules';
-
-const SELECTION_TAB: Record<string, WorkspaceTabId> = {
-  overview: 'overview',
-  display: 'display',
-  rgb: 'display',
-  attitude: 'attitude',
-  state: 'attitude',
-  network: 'system',
-  system: 'system',
-};
-
-function tabIdForSelection(selection: string): WorkspaceTabId | null {
-  if (selection.startsWith('module:')) {
-    return 'modules';
-  }
-  return SELECTION_TAB[selection] ?? null;
-}
+type WorkspaceTab = ConsoleTabInfo & { label: string };
 
 function fallbackInfo(entry: DeviceEntry): DeviceInfo {
   return {
@@ -62,60 +58,13 @@ function fallbackInfo(entry: DeviceEntry): DeviceInfo {
   };
 }
 
-interface WorkspaceTab {
-  id: WorkspaceTabId;
-  label: string;
-}
-
-function tabsOf(resolved: ResolvedManifest, t: (key: string) => string): WorkspaceTab[] {
-  if (!resolved.supported) {
-    return [{ id: 'overview', label: t('device.tabs.overview') }];
-  }
-  const present = new Set(resolved.views);
-  const tabs: WorkspaceTab[] = [{ id: 'overview', label: t('device.tabs.overview') }];
-  if (present.has('display') || present.has('rgb')) {
-    tabs.push({ id: 'display', label: t('device.tabs.display') });
-  }
-  if (present.has('attitude')) {
-    tabs.push({ id: 'attitude', label: t('device.tabs.attitude') });
-  }
-  if (present.has('network') || present.has('system')) {
-    tabs.push({ id: 'system', label: t('device.tabs.system') });
-  }
-  if (resolved.modules.some((item) => item.generic)) {
-    tabs.push({ id: 'modules', label: t('device.tabs.modules') });
-  }
-  return tabs;
-}
-
-function selectionForTab(tab: WorkspaceTabId, resolved: ResolvedManifest): string {
-  const has = (view: View) => resolved.views.includes(view);
-  if (tab === 'overview') {
-    return 'overview';
-  }
-  if (tab === 'display') {
-    return has('display') ? 'display' : 'rgb';
-  }
-  if (tab === 'attitude') {
-    return 'attitude';
-  }
-  if (tab === 'system') {
-    return has('system') ? 'system' : 'network';
-  }
-  const first = resolved.modules.find((item) => item.generic);
-  return first ? `module:${first.key}` : 'overview';
-}
-
 function fieldsForTab(
-  tab: WorkspaceTabId,
+  tab: ConsoleTabId,
   resolved: ResolvedManifest,
   normalized: string,
   generics: readonly ResolvedManifest['modules'][number][],
 ): string[] {
-  if (!resolved.supported) {
-    return [...KNOWN_FIELDS];
-  }
-  if (tab === 'overview') {
+  if (!resolved.supported || tab === 'overview' || tab === 'monitor') {
     return [...KNOWN_FIELDS];
   }
   const present = new Set(resolved.views);
@@ -137,9 +86,11 @@ function fieldsForTab(
   const group: readonly View[] =
     tab === 'display'
       ? ['display', 'rgb']
-      : tab === 'attitude'
-        ? ['attitude']
-        : ['network', 'system'];
+      : tab === 'media'
+        ? ['audio', 'camera']
+        : tab === 'attitude'
+          ? ['attitude']
+          : ['network', 'system'];
   const fields: string[] = [];
   for (const view of group) {
     if (!present.has(view)) {
@@ -178,7 +129,6 @@ export function DeviceWorkspace({
   onRemove,
   onExpand,
   onOpenPage,
-  summaryAbove = false,
 }: {
   entry: DeviceEntry;
   selection?: string;
@@ -187,7 +137,6 @@ export function DeviceWorkspace({
   onRemove: () => void;
   onExpand?: () => void;
   onOpenPage?: () => void;
-  summaryAbove?: boolean;
 }) {
   const { t } = useTranslation();
   const owner = useId();
@@ -195,17 +144,29 @@ export function DeviceWorkspace({
   const normalized = normalizeSelection(selection ?? localSelection);
   const session = sessionFor(entry);
   const snapshot = useDeviceSnapshot(session);
+  const state = snapshot.state;
   const resolved = useMemo(
-    () => resolveManifest(snapshot.manifest, snapshot.state),
-    [snapshot.manifest, snapshot.state],
+    () => resolveManifest(snapshot.manifest, state),
+    [snapshot.manifest, state],
   );
   const generics = useMemo(
     () => resolved.modules.filter((item) => item.generic),
     [resolved.modules],
   );
-  const tabs = useMemo(() => tabsOf(resolved, t), [resolved, t]);
-  const mappedTab = tabIdForSelection(normalized);
-  const current: WorkspaceTabId =
+  const tabs = useMemo<WorkspaceTab[]>(
+    () =>
+      consoleTabs(resolved, state).map((tab) => ({
+        ...tab,
+        label: t(tab.labelKey),
+      })),
+    [resolved, state, t],
+  );
+  const mediaSections = useMemo(
+    () => availableSections(resolved, state).filter((id) => id.startsWith('media-')),
+    [resolved, state],
+  );
+  const mappedTab = tabForSelection(normalized);
+  const current: ConsoleTabId =
     mappedTab && tabs.some((tab) => tab.id === mappedTab) ? mappedTab : 'overview';
 
   const select = (next: string) => {
@@ -219,7 +180,7 @@ export function DeviceWorkspace({
     if (tab.id === current) {
       return;
     }
-    select(selectionForTab(tab.id, resolved));
+    select(tab.selection);
   };
 
   useEffect(() => {
@@ -246,24 +207,27 @@ export function DeviceWorkspace({
     return ok;
   };
   const info = snapshot.device ?? fallbackInfo(entry);
-  const state = snapshot.state;
 
   return (
     <div className="device-workspace">
       <div className="workspace-bar">
         <div className="workspace-tabs" role="tablist" aria-label={t('device.workspace')}>
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={tab.id === current}
-              className={`workspace-tab${tab.id === current ? ' active' : ''}`}
-              onClick={() => selectTab(tab)}
-            >
-              {tab.label}
-            </button>
-          ))}
+          {tabs.map((tab, index) => {
+            const groupStart = index > 0 && tabs[index - 1]!.group !== tab.group;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                data-group={tab.group}
+                aria-selected={tab.id === current}
+                className={`workspace-tab${groupStart ? ' group-start' : ''}${tab.id === current ? ' active' : ''}`}
+                onClick={() => selectTab(tab)}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
         </div>
         <Group gap={6} wrap="nowrap" className="workspace-actions">
           <CommandFeedback scope={entry.id} />
@@ -324,13 +288,17 @@ export function DeviceWorkspace({
         ) : current === 'overview' ? (
           <Suspense fallback={<PanelFallback />}>
             <DeviceOverview
-              entry={entry}
               info={info}
               state={state}
               session={session}
-              manifestVersion={snapshot.manifest?.version ?? resolved.version}
-              summaryAbove={summaryAbove}
+              tabs={tabs}
+              onSelect={select}
+              online={snapshot.status === 'open'}
             />
+          </Suspense>
+        ) : current === 'monitor' ? (
+          <Suspense fallback={<PanelFallback />}>
+            <MonitorPanel info={info} state={state} history={session.history} />
           </Suspense>
         ) : current === 'modules' ? (
           <Stack gap="md">
@@ -347,9 +315,20 @@ export function DeviceWorkspace({
           <Suspense fallback={<PanelFallback />}>
             <DisplayPanel state={state} send={send} online={online} />
           </Suspense>
+        ) : current === 'media' ? (
+          <Suspense fallback={<PanelFallback />}>
+            <MediaPanel
+              session={session}
+              state={state}
+              history={session.history}
+              send={send}
+              online={online}
+              sections={mediaSections}
+            />
+          </Suspense>
         ) : current === 'attitude' ? (
           <Suspense fallback={<PanelFallback />}>
-            <AttitudePanel state={state} history={session.history} />
+            <AttitudePanel state={state} />
           </Suspense>
         ) : current === 'system' ? (
           <Suspense fallback={<PanelFallback />}>
@@ -362,17 +341,18 @@ export function DeviceWorkspace({
               onEdit={onEdit}
               onRemove={onRemove}
               views={resolved.views}
+              manifestVersion={snapshot.manifest?.version ?? resolved.version}
             />
           </Suspense>
         ) : (
           <Suspense fallback={<PanelFallback />}>
             <DeviceOverview
-              entry={entry}
               info={info}
               state={state}
               session={session}
-              manifestVersion={snapshot.manifest?.version ?? resolved.version}
-              summaryAbove={summaryAbove}
+              tabs={tabs}
+              onSelect={select}
+              online={snapshot.status === 'open'}
             />
           </Suspense>
         )}

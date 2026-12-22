@@ -1,31 +1,19 @@
-import { ActionIcon, Badge, Button, Divider, Group, NavLink, Stack, Text } from '@mantine/core';
+import { ActionIcon, Button, Group, Stack, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
+import { attentionReasons, droppedRecently } from '../deviceHealth';
+import { formatUpdated } from '../deviceMetrics';
 import type { DeviceEntry } from '../devices';
-import { displayDeviceTitle, shortDeviceId } from '../identity';
+import { displayHost } from '../endpoint';
 import { sessionFor } from '../hub';
+import { useNow } from '../hooks';
+import { displayDeviceTitle } from '../identity';
 import {
-  consoleViews,
-  groupViews,
-  normalizeSelection,
-  resolveManifest,
-  type ResolvedManifest,
-  type View,
-} from '../manifest';
+  activeMediaTasks,
+  useMediaController,
+  useMediaSnapshot,
+} from '../mediaController';
 import { useDeviceSnapshot } from '../session';
-import { DevicesIcon, GridIcon, MotionIcon, PlusIcon, SignalIcon } from './Icons';
-
-function ViewIcon({ view, size = 16 }: { view: View; size?: number }) {
-  if (view === 'overview') {
-    return <GridIcon size={size} />;
-  }
-  if (view === 'network') {
-    return <SignalIcon size={size} />;
-  }
-  if (view === 'system') {
-    return <DevicesIcon size={size} />;
-  }
-  return <MotionIcon size={size} />;
-}
+import { DevicesIcon, PlusIcon, TasksIcon, WarningIcon } from './Icons';
 
 function DeviceNavItem({
   entry,
@@ -37,46 +25,103 @@ function DeviceNavItem({
   onSelect: () => void;
 }) {
   const { t } = useTranslation();
-  const snapshot = useDeviceSnapshot(sessionFor(entry));
+  const now = useNow();
+  const session = sessionFor(entry);
+  const snapshot = useDeviceSnapshot(session);
+  const controller = useMediaController(session);
+  const media = useMediaSnapshot(controller);
+  const state = snapshot.state;
+  const status = snapshot.status;
   const title = displayDeviceTitle(entry.id, entry.label, snapshot.device?.name);
+  const host = displayHost(entry.addresses, state?.link.address ?? null);
+  const addressDetail =
+    entry.addresses.length > 0 ? entry.addresses.join(' · ') : (state?.link.address ?? '—');
+  const reasons = attentionReasons({
+    status,
+    state,
+    error: snapshot.error,
+    updatedAt: snapshot.updatedAt,
+    heapTotal: snapshot.device?.heapTotal ?? 0,
+    droppedRecent: state ? droppedRecently(entry.id, state.dropped, now) : false,
+    now,
+  });
+  const tasks = state ? activeMediaTasks(media, state) : [];
+  const reasonLabels = reasons.map((reason) => t(`deviceList.health.attention.${reason.code}`));
+  const updatedLabel =
+    state && snapshot.updatedAt > 0
+      ? formatUpdated(t, now, snapshot.updatedAt, true)
+      : null;
+  const statusText = t(`connection.${status}`);
+  const worst = reasons.some((reason) => reason.severity === 'alarm') ? 'alarm' : 'warn';
+  const secondary =
+    status !== 'open' ? statusText : (updatedLabel ?? statusText);
+  const titleText = [
+    title,
+    addressDetail,
+    statusText,
+    ...reasonLabels,
+    ...(updatedLabel ? [updatedLabel] : []),
+  ].join(' · ');
+  const ariaLabel = [
+    titleText,
+    ...(tasks.length > 0 ? [t('device.activeTasks', { count: tasks.length })] : []),
+  ].join(' · ');
+
   return (
-    <NavLink
-      component="button"
+    <button
       type="button"
-      active={active}
+      className={`side-device${active ? ' active' : ''}`}
+      data-active={active ? 'true' : undefined}
+      aria-current={active ? 'page' : undefined}
+      aria-label={ariaLabel}
+      title={titleText}
       onClick={onSelect}
-      label={title}
-      description={
-        <span className="nav-device-desc">
-          <span className={`status-dot status-${snapshot.status}`} />
-          <span className="mono" title={entry.id}>
-            {shortDeviceId(entry.id)}
-          </span>
+    >
+      <span className="side-device-line">
+        <span className={`status-beacon side-device-status status-${status}`} aria-hidden />
+        <span className="side-device-name">{title}</span>
+        <span className="side-device-markers" aria-hidden>
+          {reasons.length > 0 ? (
+            <span className={`side-device-marker tone-${worst}`}>
+              <WarningIcon size={12} />
+              <span className="mono">{reasons.length}</span>
+            </span>
+          ) : null}
+          {tasks.length > 0 ? (
+            <span className="side-device-marker is-task">
+              <TasksIcon size={12} />
+              <span className="mono">{tasks.length}</span>
+            </span>
+          ) : null}
         </span>
-      }
-      leftSection={<span className={`status-beacon status-${snapshot.status}`} aria-label={t(`connection.${snapshot.status}`)} />}
-      className="side-navlink"
-    />
+      </span>
+      <span className="side-device-line side-device-sub">
+        <span className="side-device-addr mono" title={addressDetail}>
+          {host}
+        </span>
+        <span
+          className="side-device-state"
+          title={reasonLabels.length > 0 ? reasonLabels.join(' · ') : secondary}
+        >
+          {secondary}
+        </span>
+      </span>
+    </button>
   );
 }
 
 export function SidebarNav({
   entries,
   selectedId,
-  selection,
   onSelectDevice,
-  onSelectSelection,
   onAdd,
 }: {
   entries: readonly DeviceEntry[];
   selectedId: string | null;
-  selection: string;
   onSelectDevice: (entry: DeviceEntry) => void;
-  onSelectSelection: (selection: string) => void;
   onAdd: () => void;
 }) {
   const { t } = useTranslation();
-  const selected = entries.find((entry) => entry.id === selectedId) ?? null;
   return (
     <Stack gap="sm" className="sidebar-nav">
       <div>
@@ -84,9 +129,11 @@ export function SidebarNav({
           <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
             {t('nav.devices')}
           </Text>
-          <ActionIcon size="sm" variant="subtle" color="teal" onClick={onAdd} aria-label={t('device.add')}>
-            <PlusIcon size={15} />
-          </ActionIcon>
+          {entries.length > 0 ? (
+            <ActionIcon size="sm" variant="subtle" color="teal" onClick={onAdd} aria-label={t('device.add')}>
+              <PlusIcon size={15} />
+            </ActionIcon>
+          ) : null}
         </Group>
         <Stack gap={2}>
           {entries.map((entry) => (
@@ -104,136 +151,36 @@ export function SidebarNav({
           ) : null}
         </Stack>
       </div>
-      <Divider color="var(--deck-line)" />
-      {selected ? (
-        <DeviceModules
-          entry={selected}
-          selection={selection}
-          onSelectSelection={onSelectSelection}
-        />
-      ) : (
-        <Text size="xs" c="dimmed" className="sidebar-hint">
-          {t('nav.selectDeviceHint')}
-        </Text>
-      )}
-      <div className="sidebar-footer">
-        {entries.length === 0 ? (
+      {entries.length === 0 ? (
+        <div className="sidebar-footer">
           <Button size="xs" variant="light" leftSection={<PlusIcon size={14} />} onClick={onAdd} fullWidth>
             {t('device.add')}
           </Button>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
     </Stack>
-  );
-}
-
-function DeviceModules({
-  entry,
-  selection,
-  onSelectSelection,
-}: {
-  entry: DeviceEntry;
-  selection: string;
-  onSelectSelection: (selection: string) => void;
-}) {
-  const { t } = useTranslation();
-  const snapshot = useDeviceSnapshot(sessionFor(entry));
-  const resolved: ResolvedManifest = resolveManifest(snapshot.manifest, snapshot.state);
-  const unsupported = snapshot.manifest !== null && !resolved.supported;
-  const active = normalizeSelection(selection);
-  const views: View[] = unsupported
-    ? []
-    : (['overview', ...consoleViews(resolved.views)] as View[]).filter(
-        (view, index, all) => all.indexOf(view) === index,
-      );
-  const sections = groupViews(views);
-  const generic = resolved.modules.filter((item) => item.generic);
-  return (
-    <div>
-      <Group justify="space-between" mb={4}>
-        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
-          {t('nav.modules')}
-        </Text>
-        {unsupported ? (
-          <Badge size="xs" variant="light" color="yellow">
-            v{resolved.version}
-          </Badge>
-        ) : null}
-      </Group>
-      <Stack gap={2}>
-        {sections.map((section) => (
-          <div key={section.group} className="side-group" data-group={section.group}>
-            <Text size="xs" c="dimmed" tt="uppercase" className="side-group-label">
-              {t(`nav.groups.${section.group}`)}
-            </Text>
-            <Stack gap={2}>
-              {section.views.map((view) => (
-                <NavLink
-                  component="button"
-                  type="button"
-                  key={view}
-                  active={active === view}
-                  onClick={() => onSelectSelection(view)}
-                  label={t(resolved.viewLabels[view] ?? `nav.${view}`)}
-                  leftSection={<ViewIcon view={view} />}
-                  className="side-navlink"
-                />
-              ))}
-            </Stack>
-          </div>
-        ))}
-        {generic.length > 0 ? (
-          <div className="side-group" data-group="other">
-            <Text size="xs" c="dimmed" tt="uppercase" className="side-group-label">
-              {t('nav.other')}
-            </Text>
-            <Stack gap={2}>
-              {generic.map((item) => {
-                const key = `module:${item.key}`;
-                const label = `${item.module.type}${item.module.instance > 0 ? ` ${item.module.instance + 1}` : ''}`;
-                return (
-                  <NavLink
-                    component="button"
-                    type="button"
-                    key={item.key}
-                    active={active === key}
-                    onClick={() => onSelectSelection(key)}
-                    label={label}
-                    description={t('device.genericLabel', { version: item.module.version })}
-                    leftSection={<DevicesIcon size={16} />}
-                    className="side-navlink subtle"
-                  />
-                );
-              })}
-            </Stack>
-          </div>
-        ) : null}
-      </Stack>
-    </div>
   );
 }
 
 export function MobileNav({
   onDevices,
-  onModules,
   onAdd,
   active,
 }: {
   onDevices: () => void;
-  onModules: () => void;
   onAdd: () => void;
   active: 'devices' | 'device';
 }) {
   const { t } = useTranslation();
   return (
     <nav className="mobile-bottom-nav" aria-label={t('nav.navigation')}>
-      <button type="button" className={active === 'devices' ? 'active' : ''} onClick={onDevices}>
+      <button
+        type="button"
+        className={active === 'devices' || active === 'device' ? 'active' : ''}
+        onClick={onDevices}
+      >
         <DevicesIcon size={19} />
         <span>{t('nav.devices')}</span>
-      </button>
-      <button type="button" onClick={onModules}>
-        <GridIcon size={19} />
-        <span>{t('nav.modules')}</span>
       </button>
       <button type="button" onClick={onAdd}>
         <PlusIcon size={19} />

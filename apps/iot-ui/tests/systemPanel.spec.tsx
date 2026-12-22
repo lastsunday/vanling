@@ -3,7 +3,6 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import SystemPanel, { SystemSectionContent } from '../src/components/workspace/SystemPanel';
 import type { View } from '../src/manifest';
-import { shortDeviceId } from '../src/identity';
 import { info, makeEntry, state } from './fixtures';
 
 const entry = makeEntry({ addresses: ['http://192.168.1.20'], addedAt: 0 });
@@ -20,6 +19,7 @@ function renderSystem(views?: readonly View[]) {
         onEdit={vi.fn()}
         onRemove={vi.fn()}
         views={views}
+        manifestVersion={1}
       />
     </MantineProvider>,
   );
@@ -38,18 +38,29 @@ afterEach(() => {
 });
 
 describe('system panel', () => {
-  it('shows network, device parameters, device key, certificate and API in order with no scan alert', () => {
+  it('groups connectivity, device info, security and API with no inline charts', () => {
     const { container } = renderSystem(['network', 'system']);
+    for (const heading of [
+      'Connection & network',
+      'Device info',
+      'Security & keys',
+      'API',
+    ]) {
+      expect(screen.getByText(heading)).toBeTruthy();
+    }
     expect(screen.getByText('Link')).toBeTruthy();
     expect(screen.getByText('Device parameters')).toBeTruthy();
     expect(screen.getByText('Device key')).toBeTruthy();
     expect(screen.getByText('Device certificate')).toBeTruthy();
-    expect(screen.getByText('API')).toBeTruthy();
 
     const text = panelText(container);
     const order = [
+      'Connection & network',
       'Link',
+      'Network traffic',
+      'Device info',
       'Device parameters',
+      'Security & keys',
       'Device key',
       'Device certificate',
       'API',
@@ -57,13 +68,14 @@ describe('system panel', () => {
     expect(order.every((position) => position >= 0)).toBe(true);
     expect(order).toEqual([...order].sort((left, right) => left - right));
 
+    expect(container.querySelectorAll('.chart-stats')).toHaveLength(0);
+    expect(container.querySelectorAll('.info-grid .info-row').length).toBeGreaterThan(10);
+    expect(container.querySelectorAll('.endpoint-list .endpoint-row')).toHaveLength(6);
+    expect(container.querySelector('.chart-panel')).toBeNull();
+    expect(container.textContent).toContain(entry.id);
     expect(
-      screen.queryByText(
-        'Scanning is offered on the setup access point; the panel switches the host.',
-      ),
-    ).toBeNull();
-    expect(screen.queryByText('The access point password is on the device panel.')).toBeNull();
-    expect(container.textContent).toContain(shortDeviceId(entry.id));
+      screen.getByText('Manifest version').parentElement?.textContent,
+    ).toContain('v1');
   });
 
   it('gates network, system and API blocks by available views', () => {
@@ -81,6 +93,51 @@ describe('system panel', () => {
     expect(systemOnly.getByText('Device key')).toBeTruthy();
     expect(systemOnly.getByText('Device certificate')).toBeTruthy();
     expect(systemOnly.getByText('API')).toBeTruthy();
+  });
+
+  it('shows traffic totals and WebSocket counters', () => {
+    const { container } = renderSystem(['network', 'system']);
+    expect(container.textContent).toContain('Network traffic');
+    expect(container.textContent).toContain('Network downloaded');
+    expect(container.textContent).toContain('3.00 KiB');
+    expect(container.textContent).toContain('Network uploaded');
+    expect(container.textContent).toContain('512.00 B');
+    expect(container.textContent).toContain('WS sent messages');
+    expect(container.textContent).toContain('21.00');
+    expect(container.textContent).toContain('WS received messages');
+    expect(container.textContent).toContain('34.00');
+  });
+
+  it('shows dashes for WebSocket counters missing from older firmware', () => {
+    const {
+      wsSessions: _ws,
+      wsRxBytes: _rx,
+      wsTxBytes: _tx,
+      wsRxMessages: _rxMessages,
+      wsTxMessages: _txMessages,
+      ...oldHealth
+    } = state.health;
+    render(
+      <MantineProvider env="test">
+        <SystemPanel
+          entry={entry}
+          info={info}
+          state={{ ...state, health: oldHealth }}
+          send={vi.fn()}
+          sameOrigin={false}
+          onEdit={vi.fn()}
+          onRemove={vi.fn()}
+          views={['network', 'system']}
+          manifestVersion={1}
+        />
+      </MantineProvider>,
+    );
+    const row = (label: string) => screen.getByText(label).parentElement?.textContent;
+    expect(row('WebSocket connections')).toContain('—');
+    expect(row('WS uploaded')).toContain('—');
+    expect(row('WS downloaded')).toContain('—');
+    expect(row('WS sent messages')).toContain('—');
+    expect(row('WS received messages')).toContain('—');
   });
 
   it('renders each section independently for a pinned card section', () => {

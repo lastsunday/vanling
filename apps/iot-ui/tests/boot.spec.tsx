@@ -212,7 +212,26 @@ describe('console entry', { timeout: 15_000 }, () => {
     );
   });
 
-  it('shows a focused device header with id, MAC and endpoints but no duplicated hardware facts', async () => {
+  it('collapses the desktop sidebar from the topbar and persists the choice', async () => {
+    vi.stubEnv('VITE_WEB_SIM', '');
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await act(async () => {
+      await import('../src/main');
+    });
+    mounted = true;
+
+    await waitFor(() => expect(document.querySelector('.device-card-main')).toBeTruthy());
+    const collapse = screen.getByRole('button', { name: 'Collapse sidebar' });
+    expect(collapse.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(collapse);
+    expect(document.querySelector('.deck-shell')?.className).toContain('sidebar-collapsed');
+    expect(localStorage.getItem('vanling.sidebar-collapsed')).toBe('true');
+    const expand = screen.getByRole('button', { name: 'Expand sidebar' });
+    expect(expand.getAttribute('aria-expanded')).toBe('false');
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it('shows a compact device header and a summary overview without history charts', async () => {
     vi.stubEnv('VITE_WEB_SIM', '');
     const entry = makeEntry({ addresses: ['http://192.168.1.20', 'http://vanling.local'] });
     localStorage.setItem('vanling.devices', JSON.stringify([entry]));
@@ -230,16 +249,22 @@ describe('console entry', { timeout: 15_000 }, () => {
     await waitFor(() => expect(document.querySelector('.device-header')).toBeTruthy());
     const header = document.querySelector('.device-header')!;
     expect(header.querySelector('h1')?.textContent).toBe('vanling');
-    expect(header.querySelector('.device-header-id')?.getAttribute('title')).toBe(entry.id);
-    expect(
-      header.querySelector('.device-header-fact .copy-value-button')?.getAttribute('aria-label'),
-    ).toBe('Copy full device ID');
-    expect(header.textContent).toContain(entry.addresses.join(' · '));
-    expect(header.querySelector('.device-header-mac')?.getAttribute('title')).toBe(entry.mac);
-    expect(header.textContent).toContain(entry.mac);
     expect(header.textContent).toContain('online');
-    expect(header.textContent).not.toContain('esp32c6');
+    expect(header.textContent).toContain('esp32c6');
+    expect(header.textContent).toContain('test');
+    expect(header.textContent).toContain('192.168.1.20');
+    expect(header.textContent).not.toContain(entry.id);
+    expect(header.textContent).not.toContain(entry.mac);
+    expect(header.querySelector('.device-header-id')).toBeNull();
+    expect(header.querySelector('.device-header-mac')).toBeNull();
     expect(connection.instances[0]?.expectedId).toBe(entry.id);
+
+    await waitFor(() => expect(document.querySelector('.device-overview')).toBeTruthy());
+    expect(document.querySelector('.overview-summary')).toBeTruthy();
+    expect(document.querySelector('.overview-modules')).toBeTruthy();
+    expect(document.querySelector('.health-panel')).toBeNull();
+    expect(document.querySelector('.chart-panel')).toBeNull();
+    expect(screen.queryByText('Identity')).toBeNull();
     expect(errors).not.toHaveBeenCalled();
   });
 

@@ -16,6 +16,7 @@ import {
   Group,
   Menu,
   Popover,
+  SegmentedControl,
   Select,
   Slider,
   Stack,
@@ -81,6 +82,7 @@ import {
 } from '../../media';
 import {
   consumeDownloadedRecording,
+  mediaActiveTasks,
   useMediaController,
   useMediaSnapshot,
   type MediaController,
@@ -102,7 +104,7 @@ import type { DeviceHistory } from '../../ring';
 import { BACKED, PROMPT_TONES, type DeviceState } from '../../schemas';
 import type { DeviceSession } from '../../session';
 import { flashFeedback } from '../../feedback';
-import type { SectionId } from '../../sections';
+import { groupOfSection, type SectionId } from '../../sections';
 
 export interface MediaSectionProps {
   session: DeviceSession;
@@ -1932,14 +1934,17 @@ export function MicSection({
   }
   const active = connected && online;
   const live = listening && active;
+  const micTasks = mediaActiveTasks(snapshot, state).filter((task) =>
+    ['listen', 'talk', 'recording', 'deviceRecording', 'deviceRecordingPlayback', 'localRecordingPlayback'].includes(task),
+  );
+  const level = t('media.levelValue', { level: state.level });
   const summary = canAudio
-    ? `${live ? t('media.listening') : t('media.idle')} · ${t(
-        'media.liveSummary',
-        {
+    ? micTasks.length > 0
+      ? `${micTasks.map((task) => t(`tasks.names.${task}`)).join(' · ')} · ${level}`
+      : `${t('media.idle')} · ${t('media.liveSummary', {
           frameMs: audioConfig.frameMs,
           bitrate: audioConfig.liveBitrate / 1_000,
-        },
-      )} · ${t('media.levelValue', { level: state.level })}`
+        })} · ${level}`
     : t('media.recordSaveHint');
   const recordingsColor =
     localRecordingPlayback !== null
@@ -2970,5 +2975,43 @@ export function MediaSectionContent({
       <MediaAlerts session={props.session} controller={props.controller} />
       {content}
     </>
+  );
+}
+
+/** Media tab: switches between the available playback, microphone and video sections. */
+export function MediaPanel({
+  sections,
+  ...props
+}: MediaSectionProps & { sections: readonly SectionId[] }) {
+  const { t } = useTranslation();
+  const available = sections.filter((id) => groupOfSection(id) === 'media');
+  const [preferred, setPreferred] = useState<SectionId | null>(null);
+  const active = preferred && available.includes(preferred) ? preferred : available[0];
+  if (!active) {
+    return null;
+  }
+  const label = (id: SectionId) => {
+    if (id === 'media-playback') {
+      return t('device.sectionGroups.mediaPlayback');
+    }
+    if (id === 'media-mic') {
+      return t('device.sectionGroups.mediaMic');
+    }
+    return t('device.sectionGroups.mediaVideo');
+  };
+  return (
+    <Stack gap="md" className="media-workspace">
+      {available.length > 1 ? (
+        <SegmentedControl
+          fullWidth
+          size="xs"
+          value={active}
+          onChange={(value) => setPreferred(value as SectionId)}
+          data={available.map((id) => ({ value: id, label: label(id) }))}
+          aria-label={t('device.tabs.media')}
+        />
+      ) : null}
+      <MediaSectionContent section={active} {...props} />
+    </Stack>
   );
 }

@@ -166,6 +166,42 @@ export function useDeviceViewPrefs(): {
 }
 
 
+const SIDEBAR_STORAGE_KEY = 'vanling.sidebar-collapsed';
+
+export function loadSidebarCollapsed(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+/** Desktop sidebar collapse preference persisted across reloads and tabs. */
+export function useSidebarCollapsed(): { collapsed: boolean; toggle: () => void } {
+  const [collapsed, setCollapsed] = useState<boolean>(loadSidebarCollapsed);
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === SIDEBAR_STORAGE_KEY) {
+        setCollapsed(event.newValue === 'true');
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+  const toggle = useCallback(() => {
+    setCollapsed((current) => {
+      const next = !current;
+      try {
+        localStorage.setItem(SIDEBAR_STORAGE_KEY, String(next));
+      } catch {
+        // Storage may be unavailable; the sidebar still collapses for this page.
+      }
+      return next;
+    });
+  }, []);
+  return { collapsed, toggle };
+}
+
 export interface CardSectionPrefs {
   pinned: SectionId[];
   collapsed: SectionId[];

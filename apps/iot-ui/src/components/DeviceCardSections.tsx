@@ -17,16 +17,16 @@ import { isSameOrigin } from '../endpoint';
 import { useNow } from '../hooks';
 import {
   ageOf,
+  formatUpdated,
   heapTier,
   signalBars,
   signalTier,
   type HeapTier,
   type SignalTier,
-  UPDATED_KEYS,
 } from '../deviceMetrics';
 import type { CardSectionPrefs } from '../layout';
 import { anyLampActive, screenLit } from '../deviceActions';
-import type { MediaSnapshot } from '../mediaController';
+import { mediaActiveTasks, type MediaSnapshot, type MediaTask } from '../mediaController';
 import type { SessionStatus } from '../session';
 import {
   formatMessageCount,
@@ -122,6 +122,15 @@ function SectionGlyph({ id, size = 15 }: { id: SectionId; size?: number }) {
   }
 }
 
+const PLAYBACK_TASKS: ReadonlySet<MediaTask> = new Set([
+  'file',
+  'talk',
+  'playback',
+  'deviceRecordingPlayback',
+  'localRecordingPlayback',
+]);
+const MIC_TASKS: ReadonlySet<MediaTask> = new Set(['listen', 'recording', 'deviceRecording']);
+
 export function sectionRunning(
   id: SectionId,
   state: DeviceState,
@@ -133,9 +142,9 @@ export function sectionRunning(
     case 'display-lamps':
       return anyLampActive(state);
     case 'media-playback':
-      return media.filePlaying || media.talking || state.playback === 1;
+      return mediaActiveTasks(media, state).some((task) => PLAYBACK_TASKS.has(task));
     case 'media-mic':
-      return media.listening || media.deviceRecording || state.audio === 1;
+      return mediaActiveTasks(media, state).some((task) => MIC_TASKS.has(task));
     case 'media-video':
       return media.deviceVideo || media.remote || media.cameraRecording;
     default:
@@ -275,11 +284,7 @@ export function audioLevelActive(
 function NowRow({ state, updatedAt }: { state: DeviceState; updatedAt: number }) {
   const { t } = useTranslation();
   const now = useNow();
-  const age = ageOf(now, updatedAt);
-  const updated =
-    age.unit === 'now'
-      ? t(UPDATED_KEYS.now)
-      : t(UPDATED_KEYS[age.unit], { count: age.value });
+  const updated = formatUpdated(t, now, updatedAt);
 
   return (
     <div className="card-now">
@@ -696,7 +701,7 @@ function SectionBody({
   if (group === 'attitude') {
     return (
       <Suspense fallback={fallback}>
-        <AttitudeSectionContent section={section} state={state} history={history} />
+        <AttitudeSectionContent section={section} state={state} />
       </Suspense>
     );
   }

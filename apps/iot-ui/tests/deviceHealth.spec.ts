@@ -1,11 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
   attentionReasons,
   attentionScore,
+  droppedRecently,
+  primaryAttention,
+  resetDroppedTracking,
   STALE_AFTER_MS,
   type AttentionCode,
 } from '../src/deviceHealth';
-import { formatClock } from '../src/deviceMetrics';
+import { formatClock, formatDuration } from '../src/deviceMetrics';
 import type { DeviceState } from '../src/schemas';
 import { info, state } from './fixtures';
 
@@ -18,6 +21,10 @@ function withState(patch: Partial<DeviceState>): DeviceState {
 function codes(reasons: readonly { code: AttentionCode }[]): AttentionCode[] {
   return reasons.map((reason) => reason.code);
 }
+
+beforeEach(() => {
+  resetDroppedTracking();
+});
 
 describe('device attention helpers', () => {
   it('is quiet for a fresh, healthy online device', () => {
@@ -155,6 +162,17 @@ describe('device attention helpers', () => {
           now: NOW,
         }),
       ),
+    ).toEqual([]);
+    expect(
+      codes(
+        attentionReasons({
+          status: 'open',
+          state: withState({ dropped: 1 }),
+          droppedRecent: true,
+          updatedAt: NOW,
+          now: NOW,
+        }),
+      ),
     ).toEqual(['dropped']);
 
     expect(
@@ -179,6 +197,16 @@ describe('device attention helpers', () => {
     ).toEqual(['stale']);
   });
 
+  it('flags dropped intents only when the counter increases during observation', () => {
+    expect(droppedRecently('device-a', 2, NOW)).toBe(false);
+    expect(droppedRecently('device-a', 2, NOW + 10_000)).toBe(false);
+    expect(droppedRecently('device-a', 3, NOW + 11_000)).toBe(true);
+    expect(droppedRecently('device-a', 3, NOW + 70_000)).toBe(true);
+    expect(droppedRecently('device-a', 3, NOW + 71_001)).toBe(false);
+    expect(droppedRecently('device-a', 0, NOW + 72_000)).toBe(false);
+    expect(droppedRecently('device-a', 1, NOW + 73_000)).toBe(true);
+  });
+
   it('scores alarms above warnings and formats task clocks', () => {
     expect(
       attentionScore([
@@ -190,5 +218,24 @@ describe('device attention helpers', () => {
     expect(formatClock(0)).toBe('0:00');
     expect(formatClock(65_000)).toBe('1:05');
     expect(formatClock(3_665_000)).toBe('1:01:05');
+    expect(formatDuration(9)).toBe('9s');
+    expect(formatDuration(245)).toBe('4m 5s');
+    expect(formatDuration(3 * 3600 + 12 * 60)).toBe('3h 12m');
+  });
+
+  it('picks the first alarm before warnings for compact chips', () => {
+    expect(primaryAttention([])).toBeNull();
+    expect(
+      primaryAttention([
+        { code: 'signal', severity: 'warn' },
+        { code: 'heap-critical', severity: 'alarm' },
+      ]),
+    ).toEqual({ code: 'heap-critical', severity: 'alarm' });
+    expect(
+      primaryAttention([
+        { code: 'signal', severity: 'warn' },
+        { code: 'dropped', severity: 'warn' },
+      ]),
+    ).toEqual({ code: 'signal', severity: 'warn' });
   });
 });

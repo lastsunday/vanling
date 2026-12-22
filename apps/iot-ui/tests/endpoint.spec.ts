@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   devDeviceAddress,
+  displayHost,
   hostOrigin,
   hostProbeEnabled,
   isSameOrigin,
@@ -29,6 +30,14 @@ describe('device endpoints', () => {
   it('builds control and video sockets from the device address, not the page', () => {
     expect(wsEndpoint('192.168.1.20')).toBe('ws://192.168.1.20/ws');
     expect(wsEndpoint('https://vanling.local/', 'video')).toBe('wss://vanling.local/ws/video');
+  });
+
+  it('prefers the first usable configured host over the live link address', () => {
+    expect(displayHost(['https://192.168.1.20:8443/path', 'http://vanling.local'])).toBe(
+      '192.168.1.20:8443',
+    );
+    expect(displayHost(['not a url'], '192.168.1.30')).toBe('192.168.1.30');
+    expect(displayHost([], null)).toBe('—');
   });
 
   it('reads the dev-only VITE_DEVICE_ADDRESS as a normalized default address', () => {

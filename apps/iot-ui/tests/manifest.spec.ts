@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
-  consoleViews,
   fieldsForModule,
   fieldsForView,
-  groupViews,
   MANIFEST_API,
   normalizeSelection,
   resolveManifest,
   VIEWS,
 } from '../src/manifest';
+import { consoleTabs, tabForSelection } from '../src/sections';
 import { manifest, state } from './fixtures';
 
 describe('manifest resolution', () => {
@@ -114,45 +113,34 @@ describe('manifest resolution', () => {
     expect(MANIFEST_API).toBe('/api/v1/manifest');
   });
 
-  it('groups views in sidebar order and keeps legacy selections routable', () => {
-    // Manifest module order can list a later media pane first; sidebar order stays canonical.
-    const sections = groupViews([
-      'system',
-      'network',
-      'camera',
-      'rgb',
-      'audio',
-      'attitude',
-      'display',
-      'overview',
-    ]);
-    expect(sections.map((section) => section.group)).toEqual([
-      'overview',
-      'sense',
-      'control',
-      'media',
-      'link',
-      'system',
-    ]);
-    expect(sections.find((section) => section.group === 'control')?.views).toEqual([
-      'display',
-      'rgb',
-    ]);
-    expect(sections.find((section) => section.group === 'media')?.views).toEqual([
-      'audio',
-      'camera',
-    ]);
-    expect(groupViews(['overview']).map((section) => section.group)).toEqual(['overview']);
-    expect(consoleViews(['overview', 'attitude', 'audio', 'camera', 'display'])).toEqual([
-      'overview',
-      'attitude',
-      'display',
-    ]);
+  it('normalizes legacy selections and orders console tabs by group', () => {
     expect(normalizeSelection('state')).toBe('attitude');
-    expect(normalizeSelection('media')).toBe('overview');
-    expect(normalizeSelection('audio')).toBe('overview');
-    expect(normalizeSelection('playback')).toBe('overview');
-    expect(normalizeSelection('camera')).toBe('overview');
+    expect(normalizeSelection('rgb')).toBe('display');
+    expect(normalizeSelection('network')).toBe('system');
+    for (const legacy of ['media', 'audio', 'camera', 'playback']) {
+      expect(normalizeSelection(legacy)).toBe('media');
+    }
     expect(normalizeSelection('attitude')).toBe('attitude');
+
+    const resolved = resolveManifest(manifest, state);
+    const tabs = consoleTabs(resolved, state);
+    expect(tabs.map((tab) => tab.id)).toEqual([
+      'overview',
+      'monitor',
+      'display',
+      'media',
+      'attitude',
+      'system',
+    ]);
+    expect(tabs.filter((tab) => tab.group === 'control').map((tab) => tab.id)).toEqual([
+      'display',
+      'media',
+      'attitude',
+    ]);
+    expect(tabForSelection('module:lidar:1')).toBe('modules');
+    expect(tabForSelection('audio')).toBe('media');
+    expect(consoleTabs(resolveManifest({ ...manifest, version: 9 }, state), state).map(
+      (tab) => tab.id,
+    )).toEqual(['overview']);
   });
 });

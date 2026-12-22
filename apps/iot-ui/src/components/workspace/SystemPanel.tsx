@@ -13,21 +13,31 @@ import {
 import { useTranslation } from 'react-i18next';
 import type { ActionSender } from '../../action';
 import { fetchCert } from '../../api';
+import { formatDuration } from '../../deviceMetrics';
 import type { DeviceEntry } from '../../devices';
-import { shortDeviceId } from '../../identity';
 import type { View } from '../../manifest';
-import { heapBytes } from '../../ring';
+import {
+  formatMessageCount,
+  formatTraffic,
+  heapBytes,
+  heapPair,
+} from '../../ring';
 import type { Cert, DeviceInfo, DeviceState } from '../../schemas';
 import type { SectionId } from '../../sections';
+import { CopyValueButton } from '../CopyValueButton';
+import { EndpointList } from '../EndpointList';
 
-const endpoints = [
+const wsEndpoints = [
   ['WS', '/ws'],
   ['WS', '/ws/video'],
+] as const;
+
+const httpEndpoints = [
   ['GET', '/api/v1/hello'],
   ['GET', '/api/v1/manifest'],
   ['POST', '/api/v1/session'],
   ['GET', '/api/v1/cert'],
-];
+] as const;
 
 const PHASES_MAP = ['off', 'scanning', 'connecting', 'connected', 'failed'] as const;
 
@@ -49,6 +59,7 @@ export interface SystemSectionProps {
   onRemove: () => void;
   online?: boolean;
   views?: readonly View[];
+  manifestVersion?: number;
 }
 
 export function NetworkSection({
@@ -75,7 +86,7 @@ export function NetworkSection({
     <>
       <Card withBorder padding="md" radius="md" className="panel media-section">
         <Group justify="space-between" mb="xs">
-          <Text size="xs" c="dimmed" tt="uppercase">
+          <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
             {t('link.title')}
           </Text>
           <Badge color={phase === 'connected' ? 'teal' : phase === 'failed' ? 'red' : 'gray'}>
@@ -86,6 +97,14 @@ export function NetworkSection({
           <Row label={t('link.ssid')} value={link.ssid || t('common.none')} />
           <Row label={t('link.ip')} value={link.address ?? t('common.none')} />
           <Row label={t('link.mac')} value={link.mac ?? t('common.unknown')} />
+          <Row
+            label={t('link.signal')}
+            value={link.rssi === null ? '—' : `${link.rssi} dBm`}
+          />
+          <Row
+            label={t('link.channel')}
+            value={link.channel === null ? '—' : String(link.channel)}
+          />
           <Row label={t('link.saved')} value={link.saved ? t('link.saved') : t('link.unsaved')} />
         </Stack>
         <Group gap="xs" mt="md">
@@ -126,24 +145,90 @@ export function NetworkSection({
   );
 }
 
+/** IP and WebSocket traffic totals; live rates and history curves live in the monitor tab. */
+export function TrafficSection({ state }: Pick<SystemSectionProps, 'state'>) {
+  const { t } = useTranslation();
+  const health = state.health;
+
+  return (
+    <Card withBorder padding="md" radius="md" className="panel media-section">
+      <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
+        {t('device.traffic')}
+      </Text>
+      <Stack gap={4}>
+        <Row label={t('system.downloadTotal')} value={formatTraffic(health.rxBytes)} />
+        <Row label={t('system.uploadTotal')} value={formatTraffic(health.txBytes)} />
+      </Stack>
+
+      <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mt="md" mb="xs">
+        {t('device.wsStats')}
+      </Text>
+      <Stack gap={4}>
+        <Row
+          label={t('system.wsSessions')}
+          value={health.wsSessions === undefined ? '—' : String(health.wsSessions)}
+        />
+        <Row label={t('system.wsDownloadTotal')} value={formatTraffic(health.wsRxBytes)} />
+        <Row label={t('system.wsUploadTotal')} value={formatTraffic(health.wsTxBytes)} />
+        <Row
+          label={t('system.wsDownloadMessages')}
+          value={formatMessageCount(health.wsRxMessages) ?? '—'}
+        />
+        <Row
+          label={t('system.wsUploadMessages')}
+          value={formatMessageCount(health.wsTxMessages) ?? '—'}
+        />
+      </Stack>
+    </Card>
+  );
+}
+
 export function DeviceSection({
+  entry,
   info,
   state,
-}: Pick<SystemSectionProps, 'info' | 'state'>) {
+  manifestVersion,
+}: Pick<SystemSectionProps, 'entry' | 'info' | 'state' | 'manifestVersion'>) {
   const { t } = useTranslation();
+  const used = Math.max(info.heapTotal - state.health.heapFree, 0);
+  const heapAmount = heapPair(used, info.heapTotal);
   return (
     <Card withBorder padding="md" radius="md" className="panel media-section">
       <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
         {t('system.device')}
       </Text>
-      <Stack gap={4}>
+      <div className="info-grid">
+        <div className="info-row is-wrap">
+          <Text size="sm" c="dimmed" className="info-row-label">
+            {t('device.deviceId')}
+          </Text>
+          <Group gap={4} wrap="nowrap" className="info-row-value">
+            <Text size="sm" className="mono device-info-id" title={entry.id}>
+              {entry.id}
+            </Text>
+            <CopyValueButton value={entry.id} />
+          </Group>
+        </div>
+        <Row label={t('link.mac')} value={info.mac || entry.mac} title={info.mac || entry.mac} />
+        <div className="info-row is-wrap info-row-endpoints">
+          <Text size="sm" c="dimmed" className="info-row-label">
+            {t('device.addresses')}
+          </Text>
+          <div className="info-row-value is-wrap info-row-endpoints-value">
+            <EndpointList addresses={entry.addresses} />
+          </div>
+        </div>
         <Row label={t('system.chip')} value={info.chip} />
         <Row label={t('system.firmware')} value={info.fw} />
-        <Row label={t('system.uptime')} value={duration(state.health.uptime)} />
+        {manifestVersion !== undefined ? (
+          <Row label={t('device.manifest')} value={`v${manifestVersion}`} />
+        ) : null}
+        <Row label={t('system.uptime')} value={formatDuration(state.health.uptime)} />
         <Row
           label={t('system.cpu')}
           value={state.health.clock ? `${state.health.clock} MHz` : t('common.unknown')}
         />
+        <Row label={t('device.heapUsed')} value={`${heapAmount.used} / ${heapAmount.total}`} />
         <Row
           label={t('system.heapFree')}
           value={heapBytes(state.health.heapFree, info.heapTotal)}
@@ -162,7 +247,7 @@ export function DeviceSection({
           value={`${state.health.actions} · ${t('device.droppedNote', { count: state.dropped })}`}
         />
         <Row label={t('overview.page')} value={state.page.name || t('common.none')} />
-      </Stack>
+      </div>
     </Card>
   );
 }
@@ -315,42 +400,82 @@ export function CertSection({
   );
 }
 
-export function ApiSection({ entry, info, state }: Pick<SystemSectionProps, 'entry' | 'info' | 'state'>) {
+export function ApiSection({
+  heading = true,
+  baseAddress,
+}: {
+  heading?: boolean;
+  baseAddress?: string | null;
+}) {
   const { t } = useTranslation();
   return (
     <Card withBorder padding="md" radius="md" className="panel media-section">
-      <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
-        {t('system.api')}
-      </Text>
+      {heading ? (
+        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
+          {t('system.api')}
+        </Text>
+      ) : null}
       <Text size="xs" c="dimmed" mb="sm">
         {t('system.endpoints')}
       </Text>
-      <Stack gap={2}>
-        {endpoints.map(([method, path]) => (
-          <Group key={path} gap="xs">
-            <Badge size="xs" variant="light" className="mono">
+      {baseAddress ? (
+        <div className="endpoint-base">
+          <span className="endpoint-group-title">{t('system.baseAddress')}</span>
+          <span className="mono endpoint-base-value" title={baseAddress}>
+            {baseAddress}
+          </span>
+          <CopyValueButton
+            value={baseAddress}
+            copyLabel={t('common.copy')}
+            copiedLabel={t('common.copied')}
+            failedLabel={t('common.copyFailed')}
+          />
+        </div>
+      ) : null}
+      <div className="endpoint-list">
+        <Text className="endpoint-group-title">{t('system.apiWs')}</Text>
+        {wsEndpoints.map(([method, path]) => (
+          <div key={path} className="endpoint-row is-ws">
+            <Badge
+              size="xs"
+              variant="light"
+              className="mono endpoint-method is-ws"
+            >
               {method}
             </Badge>
-            <Text size="xs" className="mono">
+            <Text size="xs" className="mono endpoint-path" title={path}>
               {path}
             </Text>
-          </Group>
+            <CopyValueButton
+              value={path}
+              copyLabel={t('system.copyPath')}
+              copiedLabel={t('common.copied')}
+              failedLabel={t('common.copyFailed')}
+            />
+          </div>
         ))}
-      </Stack>
-      <Group mt="sm" gap="xs">
-        <Badge size="xs" variant="light">
-          {info.name}
-        </Badge>
-        <Badge size="xs" variant="light" className="mono">
-          {info.mac}
-        </Badge>
-        <Badge size="xs" variant="light" className="mono" title={entry.id}>
-          {shortDeviceId(entry.id)}
-        </Badge>
-        <Badge size="xs" variant="light">
-          {state.page.name}
-        </Badge>
-      </Group>
+        <Text className="endpoint-group-title">{t('system.apiHttp')}</Text>
+        {httpEndpoints.map(([method, path]) => (
+          <div key={path} className={`endpoint-row is-${method.toLowerCase()}`}>
+            <Badge
+              size="xs"
+              variant="light"
+              className={`mono endpoint-method is-${method.toLowerCase()}`}
+            >
+              {method}
+            </Badge>
+            <Text size="xs" className="mono endpoint-path" title={path}>
+              {path}
+            </Text>
+            <CopyValueButton
+              value={path}
+              copyLabel={t('system.copyPath')}
+              copiedLabel={t('common.copied')}
+              failedLabel={t('common.copyFailed')}
+            />
+          </div>
+        ))}
+      </div>
     </Card>
   );
 }
@@ -366,56 +491,116 @@ export function SystemSectionContent({
   if (section === 'system') {
     return (
       <Stack gap="md">
-        <DeviceSection info={info} state={state} />
+        <DeviceSection
+          entry={entry}
+          info={info}
+          state={state}
+          manifestVersion={props.manifestVersion}
+        />
         <KeySection entry={entry} onEdit={onEdit} onRemove={onRemove} />
         <CertSection entry={entry} send={send} sameOrigin={sameOrigin} online={online} />
       </Stack>
     );
   }
   if (section === 'system-api') {
-    return <ApiSection entry={entry} info={info} state={state} />;
+    return <ApiSection baseAddress={entry.addresses[0] ?? state.link.address ?? null} />;
   }
   return null;
 }
 
-/** Network link, device parameters, device key, certificate and API controls. */
-function SystemSections(props: SystemSectionProps) {
-  const { entry, info, state, send, sameOrigin, onEdit, onRemove, online = true, views } = props;
+/** Grouped system settings: connectivity, device info, security and API endpoints. */
+function SystemPanels(props: SystemSectionProps) {
+  const {
+    entry,
+    info,
+    state,
+    send,
+    sameOrigin,
+    onEdit,
+    onRemove,
+    online = true,
+    views,
+    manifestVersion,
+  } = props;
+  const { t } = useTranslation();
   const hasNetwork = !views || views.includes('network');
   const hasSystem = !views || views.includes('system');
+
   return (
-    <Stack gap="md">
-      {hasNetwork ? <NetworkSection state={state} send={send} online={online} /> : null}
+    <div className="system-blocks">
+      {hasNetwork ? (
+        <section className="system-group">
+          <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow system-group-title">
+            {t('system.groupNetwork')}
+          </Text>
+          <div className="system-grid">
+            <NetworkSection state={state} send={send} online={online} />
+            <TrafficSection state={state} />
+          </div>
+        </section>
+      ) : null}
       {hasSystem ? (
         <>
-          <DeviceSection info={info} state={state} />
-          <KeySection entry={entry} onEdit={onEdit} onRemove={onRemove} />
-          <CertSection entry={entry} send={send} sameOrigin={sameOrigin} online={online} />
-          <ApiSection entry={entry} info={info} state={state} />
+          <section className="system-group">
+            <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow system-group-title">
+              {t('system.groupDevice')}
+            </Text>
+            <div className="system-grid">
+              <DeviceSection
+                entry={entry}
+                info={info}
+                state={state}
+                manifestVersion={manifestVersion}
+              />
+            </div>
+          </section>
+          <section className="system-group">
+            <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow system-group-title">
+              {t('system.groupSecurity')}
+            </Text>
+            <div className="system-grid">
+              <KeySection entry={entry} onEdit={onEdit} onRemove={onRemove} />
+              <CertSection entry={entry} send={send} sameOrigin={sameOrigin} online={online} />
+            </div>
+          </section>
+          <section className="system-group">
+            <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow system-group-title">
+              {t('system.groupApi')}
+            </Text>
+            <div className="system-grid">
+              <ApiSection
+                heading={false}
+                baseAddress={entry.addresses[0] ?? state.link.address ?? null}
+              />
+            </div>
+          </section>
         </>
       ) : null}
-    </Stack>
+    </div>
   );
 }
 
-export default SystemSections;
+export default SystemPanels;
 
-function Row({ label, value }: { label: string; value: string }) {
+function Row({
+  label,
+  value,
+  title,
+  wrap = false,
+}: {
+  label: string;
+  value: string;
+  title?: string;
+  wrap?: boolean;
+}) {
   return (
-    <Group justify="space-between">
-      <Text size="sm" c="dimmed">
+    <div className={`info-row${wrap ? ' is-wrap' : ''}`}>
+      <Text size="sm" c="dimmed" className="info-row-label">
         {label}
       </Text>
-      <Text size="sm" className="mono">
+      <Text size="sm" className={`mono info-row-value${wrap ? ' is-wrap' : ''}`} title={title}>
         {value}
       </Text>
-    </Group>
+    </div>
   );
-}
-
-function duration(seconds: number): string {
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const rest = seconds % 60;
-  return hours > 0 ? `${hours}h ${minutes}m` : minutes > 0 ? `${minutes}m ${rest}s` : `${rest}s`;
 }

@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next';
 import type { DeviceEntry } from '../devices';
 import { displayDeviceTitle, shortDeviceId } from '../identity';
 import { sessionFor } from '../hub';
-import { VIEW_LABEL, consoleViews, resolveManifest, type View } from '../manifest';
+import { resolveManifest } from '../manifest';
+import { consoleTabs } from '../sections';
 
 interface Command {
   id: string;
@@ -59,15 +60,14 @@ export function CommandPalette({
       const session = sessionFor(selected);
       const snapshot = session.getSnapshot();
       const resolved = resolveManifest(snapshot.manifest, snapshot.state);
-      const views: View[] = resolved.supported ? consoleViews(resolved.views) : [];
       const title = displayDeviceTitle(selected.id, selected.label, snapshot.device?.name);
-      for (const view of views) {
+      for (const tab of consoleTabs(resolved, snapshot.state)) {
         list.push({
-          id: `view:${selected.id}:${view}`,
+          id: `view:${selected.id}:${tab.id}`,
           group: t('palette.view'),
-          label: t(VIEW_LABEL[view]),
+          label: t(tab.labelKey),
           hint: title,
-          run: () => onNavigate(selected.id, view),
+          run: () => onNavigate(selected.id, tab.selection),
         });
       }
     }

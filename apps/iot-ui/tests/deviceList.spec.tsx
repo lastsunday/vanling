@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import { DeviceList } from '../src/components/DeviceList';
+import { droppedRecently, resetDroppedTracking } from '../src/deviceHealth';
 import type { DeviceEntry } from '../src/devices';
 import { clearFeedback } from '../src/feedback';
 import type { DeviceListColumn } from '../src/layout';
@@ -265,6 +266,8 @@ function setWide(matches: boolean) {
 
 beforeEach(async () => {
   await import('../src/i18n');
+  localStorage.clear();
+  resetDroppedTracking();
   host.sessions.clear();
   host.controllers.clear();
   host.tasks.clear();
@@ -275,6 +278,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
+  resetDroppedTracking();
   clearFeedback();
   vi.clearAllMocks();
   setWide(false);
@@ -850,7 +854,7 @@ describe('device list', () => {
     )!;
     expect(within(rowA).getByText('online')).toBeTruthy();
     expect(within(rowA).getByText('connected')).toBeTruthy();
-    expect(within(rowA).getByText(/Updated \d+[sm] ago/)).toBeTruthy();
+    expect(within(rowA).getByText(/Updated \d+(?:s| min|h) ago/)).toBeTruthy();
     expect(within(rowA).getByLabelText(/Connection error/)).toBeTruthy();
     expect(within(rowA).getByText('Connection error')).toBeTruthy();
     expect(rowA.querySelector('.device-list-health')?.getAttribute('title')).toContain('boom');
@@ -879,6 +883,7 @@ describe('device list', () => {
   });
 
   it('flags heap pressure and dropped intents in the health cell', () => {
+    droppedRecently(entryA.id, 1, Date.now());
     const pressed = {
       ...state,
       health: { ...state.health, heapFree: 0, heapMin: 0 },
@@ -1000,7 +1005,7 @@ describe('device list', () => {
 
     const motion = row.querySelector('.device-list-motion');
     expect(motion?.getAttribute('title')).toContain('0, 0, 1000');
-    expect(motion?.getAttribute('title')).toContain('Updated just now');
+    expect(motion?.getAttribute('title')).toMatch(/Updated \d+(?:s| min|h) ago/);
   });
 
   it('explains missing network data for capped or disconnected devices', () => {

@@ -1,5 +1,5 @@
 import { BACKED, ROLE_LAMP, ROLE_SCREEN, type DeviceState } from './schemas';
-import type { ResolvedManifest } from './manifest';
+import { normalizeSelection, type ResolvedManifest } from './manifest';
 
 /** Functional sections that can be shown temporarily or pinned inside a device card. */
 export type SectionId =
@@ -118,14 +118,110 @@ export function selectionForSection(id: SectionId | null): string {
   if (id === 'display-screen' || id === 'display-lamps') {
     return 'display';
   }
+  if (id === 'media-playback' || id === 'media-mic' || id === 'media-video') {
+    return 'media';
+  }
   if (id === 'attitude') {
     return 'attitude';
   }
-  if (id === 'system-network') {
-    return 'network';
-  }
-  if (id === 'system' || id === 'system-api') {
+  if (id === 'system-network' || id === 'system' || id === 'system-api') {
     return 'system';
   }
   return 'overview';
+}
+
+export type ConsoleTabId =
+  | 'overview'
+  | 'monitor'
+  | 'display'
+  | 'media'
+  | 'attitude'
+  | 'system'
+  | 'modules';
+export type ConsoleTabGroup = 'home' | 'control' | 'system' | 'other';
+
+export interface ConsoleTabInfo {
+  id: ConsoleTabId;
+  group: ConsoleTabGroup;
+  labelKey: string;
+  selection: string;
+}
+
+const TAB_LABEL: Record<ConsoleTabId, string> = {
+  overview: 'device.tabs.overview',
+  monitor: 'device.tabs.monitor',
+  display: 'device.tabs.display',
+  media: 'device.tabs.media',
+  attitude: 'device.tabs.attitude',
+  system: 'device.tabs.system',
+  modules: 'device.tabs.modules',
+};
+
+const TAB_GROUP: Record<ConsoleTabId, ConsoleTabGroup> = {
+  overview: 'home',
+  monitor: 'home',
+  display: 'control',
+  media: 'control',
+  attitude: 'control',
+  system: 'system',
+  modules: 'other',
+};
+
+/** Visible console tabs in fixed order, gated by manifest views and live capabilities. */
+export function consoleTabs(
+  resolved: ResolvedManifest,
+  state: DeviceState | null,
+): ConsoleTabInfo[] {
+  const tab = (id: ConsoleTabId, selection: string = id): ConsoleTabInfo => ({
+    id,
+    group: TAB_GROUP[id],
+    labelKey: TAB_LABEL[id],
+    selection,
+  });
+  if (!resolved.supported) {
+    return [tab('overview')];
+  }
+  const tabs: ConsoleTabInfo[] = [tab('overview'), tab('monitor')];
+  const present = new Set(availableSections(resolved, state));
+  if (present.has('display-screen') || present.has('display-lamps')) {
+    tabs.push(tab('display'));
+  }
+  if (
+    present.has('media-playback') ||
+    present.has('media-mic') ||
+    present.has('media-video')
+  ) {
+    tabs.push(tab('media'));
+  }
+  if (present.has('attitude')) {
+    tabs.push(tab('attitude'));
+  }
+  if (present.has('system-network') || present.has('system') || present.has('system-api')) {
+    tabs.push(tab('system'));
+  }
+  const firstGeneric = resolved.modules.find((item) => item.generic);
+  if (firstGeneric) {
+    tabs.push(tab('modules', `module:${firstGeneric.key}`));
+  }
+  return tabs;
+}
+
+/** Maps a normalized route selection onto its console tab. */
+export function tabForSelection(selection: string): ConsoleTabId | null {
+  const normalized = normalizeSelection(selection);
+  if (normalized.startsWith('module:')) {
+    return 'modules';
+  }
+  switch (normalized) {
+    case 'overview':
+    case 'monitor':
+    case 'display':
+    case 'media':
+    case 'attitude':
+    case 'system':
+    case 'modules':
+      return normalized;
+    default:
+      return null;
+  }
 }

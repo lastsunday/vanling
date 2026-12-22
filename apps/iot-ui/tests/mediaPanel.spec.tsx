@@ -10,6 +10,7 @@ import { MantineProvider } from '@mantine/core';
 import type { ReactElement } from 'react';
 import { BacklightSection } from '../src/components/workspace/DisplayPanel';
 import {
+  MediaPanel,
   MediaPlaybackSection,
   MediaVideoSection,
   MicSection,
@@ -1310,4 +1311,34 @@ describe('device card media sections', () => {
     );
   });
 
+});
+
+describe('media workspace tab', () => {
+  it('switches between the available playback, microphone and video sections', () => {
+    const device = session({
+      state: { ...state, backed: state.backed | BACKED.recording },
+    });
+    mediaControllerFor(device);
+    renderWithMantine(
+      <MediaPanel
+        session={device}
+        state={device.getSnapshot().state!}
+        send={() => {}}
+        online
+        sections={['media-playback', 'media-mic', 'media-video']}
+      />,
+    );
+    expect(screen.getByRole('radio', { name: 'Playback & sources' })).toBeTruthy();
+    expect(screen.getByText('Sources')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Device microphone' }));
+    expect(
+      screen.getByRole('button', { name: 'Hear the device microphone' }),
+    ).toBeTruthy();
+    expect(screen.queryByText('Sources')).toBeNull();
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Video sources' }));
+    expect(screen.getByText('Device → browser')).toBeTruthy();
+    expect(screen.queryByText('Sources')).toBeNull();
+  });
 });

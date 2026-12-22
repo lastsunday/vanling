@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
-import {
+import DisplayPanel, {
   GlowSection,
   LampsSection,
 } from '../src/components/workspace/DisplayPanel';
@@ -262,6 +262,35 @@ describe('lamps section', () => {
       period: 3000,
       effect: 0,
     });
+  });
+});
+
+describe('display panel', () => {
+  it('summarizes the current output and groups screen and lamp controls', () => {
+    const { container } = render(
+      <MantineProvider env="test">
+        <DisplayPanel
+          state={{
+            ...state,
+            roles: [1, 2],
+            backlight: 40,
+            lights: [
+              { ...state.lights[0], mode: 0 },
+              { ...state.lights[1], mode: 0 },
+            ],
+          }}
+          send={vi.fn()}
+        />
+      </MantineProvider>,
+    );
+    expect(screen.getByText('Current output')).toBeTruthy();
+    expect(screen.getByText('Screen and glow')).toBeTruthy();
+    expect(screen.getByText('Lamps')).toBeTruthy();
+    expect(container.textContent).toContain('Screen backlight 40%');
+    expect(container.textContent).toContain('0/1 lamps on');
+    expect(container.querySelector('.display-screen-grid .media-section')).toBeTruthy();
+    expect(container.querySelector('.display-summary')).toBeTruthy();
+    expect(container.querySelectorAll('.display-group')).toHaveLength(2);
   });
 });
 

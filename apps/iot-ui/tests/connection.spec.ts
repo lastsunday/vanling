@@ -159,6 +159,7 @@ describe('the device WebSocket connection', () => {
       onError: () => undefined,
     });
     expect(connection.sendAction({ op: 'audio', action: 'start' })).toBe(false);
+    expect(connection.requestState()).toBe(false);
     connection.connect();
     const socket = FakeSocket.sockets[0]!;
     expect(socket.url).toBe('ws://192.168.1.20/ws');
@@ -170,10 +171,18 @@ describe('the device WebSocket connection', () => {
     expect(connection.sendMedia({ audio: true })).toBe(true);
     expect(connection.sendAction({ op: 'playback', action: 'play', sound: 'tap' })).toBe(true);
     expect(connection.flushSpeaker()).toBe(true);
+    expect(connection.requestState()).toBe(true);
     expect(connection.sendBinary(new Uint8Array([1, 2, 3]))).toBe(true);
     expect(socket.sent[0]).toBe(JSON.stringify({ t: 'sub' }));
     expect(sent(socket)[1]).toMatchObject({ t: 'media', audio: true });
-    expect(sent(socket).at(-2)).toMatchObject({ t: 'op', op: 'playback', action: 'play', sound: 'tap' });
+    expect(sent(socket).at(-3)).toMatchObject({
+      t: 'op',
+      op: 'playback',
+      action: 'play',
+      sound: 'tap',
+    });
+    expect(sent(socket).at(-1)).toMatchObject({ t: 'state' });
+    expect(typeof sent(socket).at(-1)?.id).toBe('number');
     expect(socket.sent.at(-1)).toBe('binary:3');
     connection.close();
   });

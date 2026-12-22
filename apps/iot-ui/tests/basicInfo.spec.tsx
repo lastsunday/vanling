@@ -11,6 +11,7 @@ import {
   signalTier,
 } from '../src/components/DeviceCardSections';
 import { MiniBars } from '../src/components/MetricCharts';
+import { formatUpdated } from '../src/deviceMetrics';
 import { DeviceHistory, type HistorySample } from '../src/ring';
 import { BACKED, type DeviceInfo, type DeviceState } from '../src/schemas';
 import { shortDeviceId } from '../src/identity';
@@ -93,8 +94,8 @@ describe('basic info helpers', () => {
     expect(signalTier(-55)).toBe('good');
     expect(signalTier(-60)).toBe('good');
     expect(signalTier(-61)).toBe('fair');
-    expect(signalTier(-75)).toBe('fair');
-    expect(signalTier(-76)).toBe('poor');
+    expect(signalTier(-79)).toBe('fair');
+    expect(signalTier(-80)).toBe('poor');
   });
 
   it('maps rssi to signal bar counts', () => {
@@ -128,11 +129,26 @@ describe('basic info helpers', () => {
 
   it('formats relative update ages', () => {
     const now = 1_000_000;
-    expect(ageOf(now, now - 1_000)).toEqual({ unit: 'now', value: 0 });
+    expect(ageOf(now, now - 500)).toEqual({ unit: 'seconds', value: 0 });
+    expect(ageOf(now, now - 1_000)).toEqual({ unit: 'seconds', value: 1 });
     expect(ageOf(now, now - 12_000)).toEqual({ unit: 'seconds', value: 12 });
     expect(ageOf(now, now - 120_000)).toEqual({ unit: 'minutes', value: 2 });
     expect(ageOf(now, now - 7_200_000)).toEqual({ unit: 'hours', value: 2 });
-    expect(ageOf(now, now + 5_000)).toEqual({ unit: 'now', value: 0 });
+    expect(ageOf(now, now + 5_000)).toEqual({ unit: 'seconds', value: 0 });
+    const t = (key: string, options?: Record<string, unknown>) => {
+      const templates: Record<string, string> = {
+        'device.updatedSeconds': 'Updated {{count}}s ago',
+        'device.updatedMinutes': 'Updated {{count}} min ago',
+        'device.updatedHours': 'Updated {{count}}h ago',
+        'device.updatedSecondsShort': '{{count}}s ago',
+        'device.updatedMinutesShort': '{{count}}m ago',
+        'device.updatedHoursShort': '{{count}}h ago',
+      };
+      return (templates[key] ?? key).replace('{{count}}', String(options?.count ?? ''));
+    };
+    expect(formatUpdated(t, now, now - 12_000)).toBe('Updated 12s ago');
+    expect(formatUpdated(t, now, now - 120_000)).toBe('Updated 2 min ago');
+    expect(formatUpdated(t, now, now - 7_200_000, true)).toBe('2h ago');
   });
 
   it('treats device recording and media activity as active audio', () => {

@@ -26,15 +26,15 @@ import { hasActiveMediaTasks, stopBatchTasks } from '../deviceBatch';
 import {
   attentionReasons,
   attentionScore,
+  droppedRecently,
   type AttentionReason,
 } from '../deviceHealth';
 import {
-  ageOf,
   formatClock,
+  formatUpdated,
   heapTier,
   signalBars,
   signalTier,
-  UPDATED_KEYS,
 } from '../deviceMetrics';
 import type { DeviceEntry } from '../devices';
 import { useNow, useSessionFields } from '../hooks';
@@ -48,6 +48,7 @@ import {
   type MediaSnapshot,
 } from '../mediaController';
 import { heapBytes } from '../ring';
+import { useAutoRefresh } from '../refresh';
 import {
   AUDIO_PHASES,
   PHASES,
@@ -58,6 +59,7 @@ import {
 import type { DeviceSnapshot } from '../session';
 import { CapabilityIcon } from './CapabilityIcon';
 import { CopyValueButton } from './CopyValueButton';
+import { RefreshControls } from './RefreshControls';
 import {
   reportFeedback,
   reportStopFeedback,
@@ -160,6 +162,9 @@ function reasonsFor(
     error: snapshot?.error ?? null,
     updatedAt: snapshot?.updatedAt,
     heapTotal: fallbackInfo(entry, snapshot).heapTotal,
+    droppedRecent: snapshot?.state
+      ? droppedRecently(entry.id, snapshot.state.dropped, now)
+      : false,
     now,
   });
 }
@@ -332,14 +337,7 @@ function StatusCell({
   const reasons = reasonsFor(entry, snapshot, now);
   const linkPhase =
     state && hasCapability(state, 'network') ? (PHASES[state.link.phase] ?? 'off') : null;
-  const updated = snapshot
-    ? (() => {
-        const age = ageOf(now, snapshot.updatedAt);
-        return age.unit === 'now'
-          ? t(UPDATED_KEYS.now)
-          : t(UPDATED_KEYS[age.unit], { count: age.value });
-      })()
-    : null;
+  const updated = snapshot ? formatUpdated(t, now, snapshot.updatedAt) : null;
   const summary = applyErrorDetail(
     reasons
       .map((reason) => t(`deviceList.health.attention.${reason.code}`))
@@ -636,14 +634,7 @@ function MotionCell({
     return <Dash />;
   }
   const tilt = [0, 1, 2].map((index) => ((state.motion.tilt[index] ?? 0) / 10).toFixed(1));
-  const updated = snapshot
-    ? (() => {
-        const age = ageOf(now, snapshot.updatedAt);
-        return age.unit === 'now'
-          ? t(UPDATED_KEYS.now)
-          : t(UPDATED_KEYS[age.unit], { count: age.value });
-      })()
-    : '';
+  const updated = snapshot ? formatUpdated(t, now, snapshot.updatedAt) : '';
   const hint = [
     t('state.motionHint'),
     `${t('state.accel')} ${state.motion.accel.map((value) => Math.round(value)).join(', ')}`,
@@ -938,6 +929,10 @@ export function DeviceList({
   const [modal, setModal] = useState<OpenModal | null>(null);
   const [rebootId, setRebootId] = useState<string | null>(null);
   const columns = useMemo(() => new Set(listColumns), [listColumns]);
+  const onlineIds = entries
+    .filter((entry) => snapshots.get(entry.id)?.status === 'open')
+    .map((entry) => entry.id);
+  useAutoRefresh(entries.map((entry) => entry.id));
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -1274,6 +1269,10 @@ export function DeviceList({
 
       <div className="device-list-meta">
         <Group gap="xs">
+          <RefreshControls
+            ids={onlineIds}
+            disabled={onlineIds.length === 0}
+          />
           {hasFilters ? (
             <Button size="compact-xs" variant="subtle" onClick={clearFilters}>
               {t('deviceList.clearFilters')}

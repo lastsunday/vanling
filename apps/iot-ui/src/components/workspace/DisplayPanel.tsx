@@ -10,7 +10,7 @@ import {
 } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import type { ActionSender } from '../../action';
-import { hsvColor, lampAction, type LampPatch } from '../../deviceActions';
+import { hsvColor, lampAction, screenLit, type LampPatch } from '../../deviceActions';
 import { RemoteHue, RemoteSlider } from '../RemoteSlider';
 import type { SectionId } from '../../sections';
 import type { View } from '../../manifest';
@@ -52,7 +52,7 @@ export function BacklightSection({ state, send, online = true }: DisplaySectionP
   const { t } = useTranslation();
   return (
     <Card withBorder padding="md" radius="md" className="panel media-section">
-      <Text size="xs" c="dimmed" tt="uppercase" mb="xs">
+      <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
         {t('display.backlight')}
       </Text>
       <RemoteSlider
@@ -103,7 +103,7 @@ function GlowCard({
   return (
     <Card withBorder padding="md" radius="md" className="panel media-section">
       <Group justify="space-between" mb="xs">
-        <Text size="xs" c="dimmed" tt="uppercase">
+        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
           {t('rgb.screen')}
         </Text>
         <Group gap="xs">
@@ -356,12 +356,68 @@ export default function DisplayPanel({
   const { t } = useTranslation();
   const lampSlots = lampSlotsOf(state);
   const hasScreen = state.roles.includes(ROLE_SCREEN);
+  const lit = screenLit(state);
+  const glowName = EFFECT_NAMES[state.glow.pattern] ?? 'breath';
+  const lampsOn = lampSlots.filter(
+    (instance) => (LIGHT_MODES[state.lights[instance].mode] ?? 'off') !== 'off',
+  ).length;
 
   return (
     <Stack gap="md">
-      {hasScreen ? <BacklightSection state={state} send={send} online={online} /> : null}
-      {hasScreen ? <GlowSection state={state} send={send} online={online} /> : null}
-      {lampSlots.length > 0 ? <LampsSection state={state} send={send} online={online} /> : null}
+      {hasScreen || lampSlots.length > 0 ? (
+        <section className="panel display-summary">
+          <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
+            {t('display.summary')}
+          </Text>
+          <Group gap="xs" wrap="wrap">
+            {hasScreen ? (
+              <>
+                <Badge size="xs" variant="light" color={lit ? 'teal' : 'gray'}>
+                  {t(lit ? 'overview.lit' : 'overview.dark')}
+                </Badge>
+                <Badge size="xs" variant="light">
+                  {t('display.backlight')} {state.backlight}%
+                </Badge>
+                <Badge size="xs" variant="light">
+                  {t(`lights.patterns.${glowName}`)}
+                </Badge>
+                <span
+                  className="color-chip"
+                  style={{ background: hsvColor(state.glow.hue, state.glow.saturation, state.glow.peak) }}
+                  aria-hidden
+                />
+              </>
+            ) : null}
+            {lampSlots.length > 0 ? (
+              <Badge size="xs" variant="light">
+                {t('display.lampsSummary', { on: lampsOn, total: lampSlots.length })}
+              </Badge>
+            ) : null}
+          </Group>
+        </section>
+      ) : null}
+
+      {hasScreen ? (
+        <section className="display-group">
+          <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
+            {t('display.screenGroup')}
+          </Text>
+          <div className="display-screen-grid">
+            <BacklightSection state={state} send={send} online={online} />
+            <GlowSection state={state} send={send} online={online} />
+          </div>
+        </section>
+      ) : null}
+
+      {lampSlots.length > 0 ? (
+        <section className="display-group">
+          <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
+            {t('display.lampsGroup')}
+          </Text>
+          <LampsSection state={state} send={send} online={online} />
+        </section>
+      ) : null}
+
       {!hasScreen && lampSlots.length === 0 ? (
         <Card withBorder padding="md" radius="md" className="panel">
           <Text size="sm" c="dimmed">

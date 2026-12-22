@@ -13,40 +13,16 @@ export const VIEWS = [
   'system',
 ] as const;
 export type View = (typeof VIEWS)[number];
-export type NavGroup = 'overview' | 'sense' | 'control' | 'media' | 'link' | 'system';
-
-export const NAV_GROUPS: readonly NavGroup[] = [
-  'overview',
-  'sense',
-  'control',
-  'media',
-  'link',
-  'system',
-];
-
-export interface NavSection {
-  group: NavGroup;
-  views: View[];
-}
-
-/** Known views grouped in sidebar order; empty groups are omitted. */
-export function groupViews(views: readonly View[]): NavSection[] {
-  const present = new Set(views);
-  const ordered = VIEWS.filter((view) => present.has(view));
-  const sections: NavSection[] = [];
-  for (const group of NAV_GROUPS) {
-    const inGroup = ordered.filter((view) => VIEW_GROUP[view] === group);
-    if (inGroup.length > 0) {
-      sections.push({ group, views: inGroup });
-    }
-  }
-  return sections;
-}
-
-/** Old hash selections and retired media pages land on the device overview. */
+/** Old hash selections land on the consolidated tab that now owns them. */
 export function normalizeSelection(selection: string): string {
   if (selection === 'state') {
     return 'attitude';
+  }
+  if (selection === 'rgb') {
+    return 'display';
+  }
+  if (selection === 'network') {
+    return 'system';
   }
   if (
     selection === 'media' ||
@@ -54,14 +30,9 @@ export function normalizeSelection(selection: string): string {
     selection === 'camera' ||
     selection === 'playback'
   ) {
-    return 'overview';
+    return 'media';
   }
   return selection;
-}
-
-/** Views still rendered as full-console pages; media lives in card sections only. */
-export function consoleViews(views: readonly View[]): View[] {
-  return views.filter((view) => view !== 'audio' && view !== 'camera');
 }
 
 export const MANIFEST_VERSION = 1;
@@ -108,17 +79,6 @@ export const VIEW_LABEL: Record<View, string> = {
   rgb: 'nav.rgb',
   network: 'nav.network',
   system: 'nav.system',
-};
-
-export const VIEW_GROUP: Record<View, NavGroup> = {
-  overview: 'overview',
-  attitude: 'sense',
-  display: 'control',
-  rgb: 'control',
-  audio: 'media',
-  camera: 'media',
-  network: 'link',
-  system: 'system',
 };
 
 export const VIEW_FIELDS: Record<View, string[] | null> = {
@@ -308,11 +268,6 @@ export function resolveManifest(manifest: Manifest | null, state: DeviceState | 
     views,
     viewLabels,
   };
-}
-
-export function moduleNavLabelKey(module: ManifestModule): string | undefined {
-  const view = MODULE_VIEW[module.type];
-  return view ? VIEW_LABEL[view] : undefined;
 }
 
 /** Whether the resolved modules advertise a given action on any instance of a module type. */

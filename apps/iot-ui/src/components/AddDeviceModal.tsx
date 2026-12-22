@@ -6,6 +6,7 @@ import { deviceStore, normalizeKey, validKey, type DeviceEntry } from '../device
 import { normalizeAddress } from '../endpoint';
 import { shortDeviceId } from '../identity';
 import { localPermissionFor } from '../localNetwork';
+import { EndpointList } from './EndpointList';
 
 function probeErrorKey(reason: Extract<ProbeResult, { ok: false }>['reason']): string {
   if (reason === 'refused') {
@@ -210,31 +211,19 @@ export function AddDeviceModal({
               {t('device.endpoints')}
             </Text>
             <div className="modal-endpoints">
-              {addresses.map((endpoint) => (
-                <Group key={endpoint} justify="space-between" gap="xs" wrap="nowrap">
-                  <Text size="xs" className="mono" truncate>
-                    {endpoint}
-                  </Text>
-                  {addresses.length > 1 ? (
-                    <Button
-                      size="compact-xs"
-                      variant="subtle"
-                      color="red"
-                      disabled={busy}
-                      aria-label={`${t('device.removeEndpoint')} ${endpoint}`}
-                      onClick={() => {
+              <EndpointList
+                addresses={addresses}
+                onRemove={
+                  busy
+                    ? undefined
+                    : (endpoint) =>
                         setAddresses((current) =>
                           current.length > 1
                             ? current.filter((item) => item !== endpoint)
                             : current,
-                        );
-                      }}
-                    >
-                      {t('device.removeEndpoint')}
-                    </Button>
-                  ) : null}
-                </Group>
-              ))}
+                        )
+                }
+              />
             </div>
           </Stack>
         ) : null}

@@ -70,6 +70,19 @@ export type MediaTask =
   | 'glow'
   | 'backlight';
 
+const MEDIA_TASK_IDS: ReadonlySet<MediaTask> = new Set([
+  'listen',
+  'talk',
+  'recording',
+  'deviceVideo',
+  'remote',
+  'file',
+  'playback',
+  'deviceRecording',
+  'deviceRecordingPlayback',
+  'localRecordingPlayback',
+]);
+
 /** Active tasks for one device; shared by task indicators, cards and the device list. */
 export function activeMediaTasks(
   snapshot: MediaSnapshot,
@@ -118,6 +131,14 @@ export function activeMediaTasks(
     }
   }
   return tasks;
+}
+
+/** Media-only subset of {@link activeMediaTasks}, excluding ambient lighting tasks. */
+export function mediaActiveTasks(
+  snapshot: MediaSnapshot,
+  state: DeviceState | null,
+): MediaTask[] {
+  return activeMediaTasks(snapshot, state).filter((task) => MEDIA_TASK_IDS.has(task));
 }
 
 export interface RecordingDownload {

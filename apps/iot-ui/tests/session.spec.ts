@@ -138,14 +138,50 @@ describe('a device session', () => {
     expect(sent(socket).at(-1)).toMatchObject({ t: 'op', op: 'playback', action: 'play', sound: 'tap' });
 
     const followerState = follower.getSnapshot();
+    expect(followerState.status).toBe('open');
+
+    socket.sent.length = 0;
+    expect(leader.refresh()).toBe(true);
+    expect(sent(socket)).toEqual([{ t: 'state', id: expect.any(Number) }]);
+    expect(follower.refresh()).toBe(true);
+    expect(sent(socket)).toHaveLength(2);
+    expect(sent(socket)[1]).toMatchObject({ t: 'state' });
+
     follower.close();
     expect(sent(socket).filter((line) => line.t === 'sub').at(-1)).toEqual({
       t: 'sub',
       fields: 'health,dropped',
     });
     expect(leader.isLeader).toBe(true);
-    expect(followerState.status).toBe('open');
+
+    leader.disconnect();
+    socket.sent.length = 0;
+    expect(leader.refresh()).toBe(false);
+    expect(follower.refresh()).toBe(false);
+    expect(sent(socket)).toEqual([]);
+    expect(FakeSocket.sockets).toHaveLength(1);
     leader.close();
+  });
+
+  it('refuses a refresh while connecting without triggering a reconnect', () => {
+    vi.stubGlobal('BroadcastChannel', undefined);
+    const session = new DeviceSession(entry);
+    const socket = FakeSocket.sockets[0]!;
+    expect(session.getSnapshot().status).toBe('connecting');
+    expect(session.refresh()).toBe(false);
+    expect(sent(socket)).toHaveLength(0);
+    expect(FakeSocket.sockets).toHaveLength(1);
+
+    socket.open();
+    socket.receive({ t: 'ready' });
+    expect(session.getSnapshot().status).toBe('connecting');
+    expect(session.refresh()).toBe(false);
+    socket.receive({ t: 'describe', id: 1, device: info, manifest });
+    expect(session.getSnapshot().status).toBe('open');
+    socket.sent.length = 0;
+    expect(session.refresh()).toBe(true);
+    expect(sent(socket)).toEqual([{ t: 'state', id: expect.any(Number) }]);
+    session.close();
   });
 
   it('unions page and named field owners across tabs and clears owners independently', () => {

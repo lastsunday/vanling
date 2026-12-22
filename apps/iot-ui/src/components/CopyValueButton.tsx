@@ -7,7 +7,17 @@ import { CheckIcon, CopyIcon } from './Icons';
 type CopyState = 'idle' | 'copied' | 'failed';
 
 /** Copies the full stored value even when the visible label is abbreviated. */
-export function CopyValueButton({ value }: { value: string }) {
+export function CopyValueButton({
+  value,
+  copyLabel,
+  copiedLabel,
+  failedLabel,
+}: {
+  value: string;
+  copyLabel?: string;
+  copiedLabel?: string;
+  failedLabel?: string;
+}) {
   const { t } = useTranslation();
   const [state, setState] = useState<CopyState>('idle');
   const timer = useRef<number | null>(null);
@@ -32,10 +42,10 @@ export function CopyValueButton({ value }: { value: string }) {
 
   const label =
     state === 'copied'
-      ? t('device.deviceIdCopied')
+      ? (copiedLabel ?? t('device.deviceIdCopied'))
       : state === 'failed'
-        ? t('device.copyFailed')
-        : t('device.copyDeviceId');
+        ? (failedLabel ?? t('device.copyFailed'))
+        : (copyLabel ?? t('device.copyDeviceId'));
 
   return (
     <>
