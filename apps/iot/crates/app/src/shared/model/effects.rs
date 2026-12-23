@@ -6,6 +6,8 @@ use iot_core::drivers::input::ClickPattern;
 use iot_core::drivers::playback::Sound;
 
 use super::NoticeKind;
+use super::status::LinkMark;
+use super::time::TimeOfDay;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Effects {
@@ -13,6 +15,8 @@ pub struct Effects {
     pub notice: Option<NoticeKind>,
     /// The button's click policy: the settings service names it, the manager installs it.
     pub clicks: Option<(ClickPattern, u16)>,
+    pub link_notice: Option<LinkMark>,
+    pub wall_time: Option<TimeOfDay>,
 }
 
 impl Effects {
@@ -21,5 +25,7 @@ impl Effects {
         sound: None,
         notice: None,
         clicks: None,
+        link_notice: None,
+        wall_time: None,
     };
 }

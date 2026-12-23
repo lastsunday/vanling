@@ -82,6 +82,14 @@ pub fn scope_height(peak_lsb: u16) -> u8 {
     height.clamp(0, i32::from(u8::MAX)) as u8
 }
 
+/// A peak in LSB as a linear fraction of full scale in `0..=255`, rounded up so any
+/// non-silent column keeps at least one pixel on the footer wave.
+pub fn wave_level(peak_lsb: u16) -> u8 {
+    let full_scale = u32::from(FULL_SCALE_LSB);
+    let scaled = u32::from(peak_lsb) * 255;
+    scaled.div_ceil(full_scale).min(u32::from(u8::MAX)) as u8
+}
+
 /// A peak in LSB as decibels below full scale, to the nearest decibel, never reading below
 /// the window's [`SCOPE_FLOOR_DECIBELS`] and never above 0 — the numeric half of what a
 /// meter shows, since 3000 LSB is not a level anyone can judge and −21 dBFS is.

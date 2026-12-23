@@ -1,5 +1,5 @@
 use super::metrics::{
-    ENVELOPE_COLUMNS, FULL_SCALE_LSB, SAMPLES_PER_COLUMN, released_peak, scope_height,
+    ENVELOPE_COLUMNS, FULL_SCALE_LSB, SAMPLES_PER_COLUMN, released_peak, wave_level,
 };
 use super::weighting::{AWeight, DbaMeter};
 
@@ -152,8 +152,9 @@ impl AudioEnvelope {
         self.released_from(&self.weighted_columns)
     }
 
-    /// The newest `N` weighted columns as compact scope heights, oldest first. The release
-    /// window before them still runs, so a transient falls off the footer as it does the sweep.
+    /// The newest `N` weighted columns as linear peak fractions in `0..=255`, oldest first.
+    /// The release window before them still runs, so a transient falls off the footer as it
+    /// does the sweep.
     pub fn recent_scope<const N: usize>(&self) -> [u8; N] {
         let mut out = [0u8; N];
         let committed = usize::from(self.committed).min(ENVELOPE_COLUMNS);
@@ -165,7 +166,7 @@ impl AudioEnvelope {
                 previous,
             );
             if age >= skip {
-                out[age - skip] = scope_height(previous);
+                out[age - skip] = wave_level(previous);
             }
         }
         out

@@ -421,6 +421,34 @@ fn scope_height_never_dips_as_the_signal_grows() {
 }
 
 #[test]
+fn wave_level_is_a_linear_fraction_of_full_scale() {
+    assert_eq!(wave_level(0), 0, "silence draws no bar");
+    assert_eq!(wave_level(1), 1, "any non-silent peak keeps a pixel");
+    assert_eq!(wave_level(8_192), 64, "a quarter of full scale");
+    assert_eq!(wave_level(16_384), 128, "half of full scale");
+    assert_eq!(wave_level(23_000), 179, "the mixer's normal peak headroom");
+    assert_eq!(
+        wave_level(32_767),
+        255,
+        "and the rail rounds up to full height"
+    );
+}
+
+#[test]
+fn wave_level_never_dips_as_the_signal_grows() {
+    let mut previous = 0;
+    for peak in 0..=PEAK_FULL_SCALE {
+        let level = wave_level(peak);
+        assert!(
+            level >= previous,
+            "peak {peak} drew {level}, under the {previous} before it"
+        );
+        previous = level;
+    }
+    assert_eq!(previous, u8::MAX, "and it ends at full scale");
+}
+
+#[test]
 fn dbfs_reads_a_level_anyone_can_judge() {
     assert_eq!(dbfs(PEAK_FULL_SCALE), 0, "full scale is the rail");
     assert_eq!(dbfs(0), -90, "silence reads the floor, not an infinity");
@@ -1041,7 +1069,7 @@ fn recent_scope_keeps_only_the_newest_weighted_columns() {
     envelope.push(&vec![10_000; samples]);
     envelope.push(&vec![20_000; samples]);
     let released = envelope.weighted_released_peaks();
-    let expected = [scope_height(released[1]), scope_height(released[2])];
+    let expected = [wave_level(released[1]), wave_level(released[2])];
     assert_eq!(envelope.recent_scope::<2>(), expected);
     assert!(expected[0] > 0 && expected[1] > 0);
     assert_eq!(AudioEnvelope::default().recent_scope::<4>(), [0; 4]);

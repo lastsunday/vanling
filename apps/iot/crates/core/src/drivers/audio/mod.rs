@@ -22,7 +22,7 @@ pub use envelope::AudioEnvelope;
 pub use metrics::{
     BYTES_PER_FRAME, BYTES_PER_POLL, BYTES_PER_SAMPLE, CAPTURE_MS, COLUMN_MS, COLUMNS_PER_POLL,
     ENVELOPE_COLUMNS, FULL_SCALE_LSB, RELEASE_SHIFT, SAMPLE_RATE_HZ, SAMPLES_PER_COLUMN,
-    SCOPE_FLOOR_DECIBELS, SLOTS_PER_FRAME, dbfs, released_peak, scope_height, spl,
+    SCOPE_FLOOR_DECIBELS, SLOTS_PER_FRAME, dbfs, released_peak, scope_height, spl, wave_level,
 };
 pub use stream::SampleStream;
 

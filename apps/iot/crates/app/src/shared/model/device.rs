@@ -12,7 +12,7 @@ use iot_core::ui::ThemeId;
 use super::{
     AudioState, Backed, Backlight, Clipboard, DiagnosticsState, Glow, HttpState, LightState,
     MAX_LIGHTS, MotionState, NetworkState, Notice, NoticeKind, PlaybackState, RecordingState,
-    ServerState, SurfaceRole, TouchState,
+    ServerState, StatusBand, SurfaceRole, TouchState,
 };
 
 /// One record per domain, each living in the module that owns its behaviour.
@@ -39,7 +39,7 @@ pub struct DeviceState {
     pub audio: AudioState,
     pub playback: PlaybackState,
     pub recording: RecordingState,
-    /// Whether a browser session currently streams the camera lane.
+    /// Whether the sensor is live: the local Camera page preview or a remote video stream.
     pub camera_active: bool,
     /// Written only by the link's own reports.
     pub network: NetworkState,
@@ -47,6 +47,8 @@ pub struct DeviceState {
     pub server: ServerState,
     /// Chip diagnostics and the coordinator load estimate, sampled at low rate.
     pub diagnostics: DiagnosticsState,
+    /// Footer timing: transient news and the wall clock.
+    pub status: StatusBand,
     /// The clock the governor last put the part at, in MHz; `0` until it reports.
     pub clock_mhz: u16,
     pub touch: TouchState,

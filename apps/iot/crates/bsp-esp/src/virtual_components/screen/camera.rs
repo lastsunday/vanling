@@ -6,7 +6,8 @@ use core::any::Any;
 use esp_hal::time::Instant;
 use iot_core::demand::CAMERA_THUMBNAIL_PERIOD_MS;
 use iot_core::drivers::camera::{CameraSnapshot, CameraTarget, FrameAdvance, FrameSource};
-use iot_core::drivers::surface::{FrameDamage, ScreenPainter, ScreenTarget};
+use iot_core::drivers::surface::{DamageRect, FrameDamage, ScreenPainter, ScreenTarget};
+use iot_core::ui::panel::{CONTENT_BOTTOM, FOOTER_ROWS, PANEL_COLUMNS};
 
 use crate::stack::note_stack_high_water;
 
@@ -65,23 +66,26 @@ impl CameraFeed {
 
     /// One pass of the video stream: opens the clock only when a picture is due and the last
     /// one has left, encodes the first whole frame, and gates the clock again. Answers the
-    /// reading to paint when a new picture is in the buffer.
+    /// reading to paint when a new picture is in the buffer, and whether the sensor may have
+    /// written rows into the buffer on this pass.
     pub(super) fn capture(
         &mut self,
         frame: &mut [u8],
         width: usize,
         height: usize,
-    ) -> Option<CameraSnapshot> {
+    ) -> (Option<CameraSnapshot>, bool) {
         use iot_core::drivers::media;
         let now_ms = self.now_ms();
         let due = media::wanted() & media::WANT_VIDEO != 0
             && !media::camera().waiting()
             && media::camera_due(self.tap_last_ms, now_ms);
-        let source = self.source.as_mut()?;
+        let Some(source) = self.source.as_mut() else {
+            return (None, false);
+        };
         if !self.capturing {
             if !due {
                 source.gate();
-                return None;
+                return (None, false);
             }
             source.wake();
             self.capturing = true;
@@ -90,7 +94,7 @@ impl CameraFeed {
         let advance = source.advance(frame, now_ms);
         if advance != FrameAdvance::Fresh {
             if now_ms.saturating_sub(self.capture_since_ms) < CAPTURE_BUDGET_MS {
-                return None;
+                return (None, true);
             }
             log::debug!(
                 "[CAM] no frame in {} ms, clock gated",
@@ -99,7 +103,7 @@ impl CameraFeed {
             source.gate();
             self.capturing = false;
             self.tap_last_ms = Some(now_ms);
-            return None;
+            return (None, true);
         }
         let started = Instant::now();
         let mut encoded = 0;
@@ -131,12 +135,15 @@ impl CameraFeed {
         source.gate();
         self.capturing = false;
         self.tap_last_ms = Some(now_ms);
-        Some(CameraSnapshot {
-            counters: source.counters(),
-            geometry: source.geometry(),
-            starting: false,
-            fault: source.fault(),
-        })
+        (
+            Some(CameraSnapshot {
+                counters: source.counters(),
+                geometry: source.geometry(),
+                starting: false,
+                fault: source.fault(),
+            }),
+            true,
+        )
     }
 
     /// The sensor's stored readings, without resuming or advancing it.
@@ -213,6 +220,17 @@ impl CameraTarget for Screen {
     }
 }
 
+fn footer_damage() -> FrameDamage {
+    let mut damage = FrameDamage::NONE;
+    damage.add(DamageRect::new(
+        0,
+        CONTENT_BOTTOM as u16,
+        PANEL_COLUMNS as u16,
+        FOOTER_ROWS as u16,
+    ));
+    damage
+}
+
 impl Screen {
     fn paint_camera(
         &mut self,
@@ -225,6 +243,7 @@ impl Screen {
         let width = usize::from(self.panel.width());
         let height = usize::from(self.panel.height());
         let context = self.context();
+        let ground = self.ground;
         let frame = &mut self.frame[..bytes];
 
         use iot_core::drivers::media;
@@ -234,14 +253,37 @@ impl Screen {
                 // A session streams to the browser: the sensor's clock is the lane's to open, and
                 // the glass keeps the page the user was on. Painting here would spend the executor
                 // and the panel's wire on a picture nobody at the board is looking at
-                // (`@/records/iot/camera.md`).
-                let readout = self.camera.capture(frame, width, height);
+                // (`@/records/iot/camera.md`). The footer band still has to follow state, so a
+                // footer-only repaint ships that strip while the camera keeps the buffer.
+                let (readout, touched) = self.camera.capture(frame, width, height);
                 // The DMA writes into this very buffer, so a capture that timed out may still
                 // have touched rows: the page must refill the ground before it draws again.
                 if !self.owner.is_camera() {
                     self.owner.taken();
                 }
-                if !path.overlays_remote() {
+                let footer_start = Instant::now();
+                let painted = painter.paint_footer(
+                    ScreenTarget {
+                        frame,
+                        width,
+                        height,
+                        ground,
+                    },
+                    context,
+                    snapshot,
+                    touched,
+                );
+                if painted {
+                    self.pending = Some(Pending {
+                        camera: true,
+                        color: None,
+                        render: footer_start.elapsed(),
+                        fill: Duration::ZERO,
+                        damage: footer_damage(),
+                    });
+                    note_stack_high_water();
+                }
+                if !path.overlays_remote() || readout.is_none() {
                     return false;
                 }
                 readout

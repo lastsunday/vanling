@@ -6,13 +6,41 @@ use core::any::Any;
 
 use crate::services::camera::CameraPage;
 use crate::services::descriptor;
-use crate::shared::snapshot::{FrameSnapshot, ScrollShift};
-use crate::shared::surface::{Panel, footer_changed, footer_damage};
+use crate::shared::snapshot::{FrameSnapshot, ScrollShift, StatusSnapshot};
+use crate::shared::surface::{Panel, footer_changed, footer_damage, footer_mask};
+use crate::shared::ui::foundation::theme::Theme;
 use iot_core::drivers::camera::CameraSnapshot;
 use iot_core::drivers::surface::{
     DamageRect, FrameDamage, ScreenContext, ScreenPainter, ScreenTarget,
 };
+use iot_core::light::Rgb;
 use iot_core::ui::{Canvas, FramePrint, Layout, Screen, Source, ThemeId};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FooterPrint {
+    status: StatusSnapshot,
+    theme: ThemeId,
+    overlay: bool,
+    fps: u8,
+    ground: Option<Rgb>,
+}
+
+impl FooterPrint {
+    fn of(
+        frame: &FrameSnapshot,
+        overlay: bool,
+        context: ScreenContext,
+        ground: Option<Rgb>,
+    ) -> Self {
+        Self {
+            status: frame.status,
+            theme: frame.theme,
+            overlay,
+            fps: context.fps,
+            ground,
+        }
+    }
+}
 
 pub struct AppPainter {
     overlay: bool,
@@ -24,6 +52,8 @@ pub struct AppPainter {
     damage: FrameDamage,
     /// The rectangles that frame declared, for the hit test before the next paint.
     layout: Layout,
+    /// What the footer band in the buffer was last drawn from.
+    footer: Option<FooterPrint>,
 }
 
 impl AppPainter {
@@ -34,6 +64,7 @@ impl AppPainter {
             print: None,
             damage: FrameDamage::FULL,
             layout: Layout::EMPTY,
+            footer: None,
         }
     }
 
@@ -124,6 +155,7 @@ impl ScreenPainter for AppPainter {
             }
         };
         let footer = self.overlay || footer_moved(self.last.as_ref(), frame);
+        let ground = target.ground;
         let mut next = FramePrint::new();
         let mut panel = self.panel(target, context, frame.theme);
         let (damage, layout) = panel.view_measured(
@@ -136,6 +168,7 @@ impl ScreenPainter for AppPainter {
         self.layout = layout;
         self.damage = ship.unwrap_or(damage);
         self.print = Some(next);
+        self.footer = Some(FooterPrint::of(frame, self.overlay, context, ground));
         self.last = Some(*frame);
     }
 
@@ -155,6 +188,7 @@ impl ScreenPainter for AppPainter {
             self.reset();
             return;
         };
+        let ground = target.ground;
         let mut panel = self.panel(target, context, frame.theme);
         panel.declare(frame, |snapshot, ui| {
             CameraPage::view_frame(snapshot, ui, readout)
@@ -163,6 +197,45 @@ impl ScreenPainter for AppPainter {
         // The camera wrote its own pixels into this buffer: the next page paint cannot start
         // from them.
         self.reset();
+        self.footer = Some(FooterPrint::of(frame, self.overlay, context, ground));
+    }
+
+    fn paint_footer(
+        &mut self,
+        target: ScreenTarget<'_>,
+        context: ScreenContext,
+        snapshot: &dyn Any,
+        overwritten: bool,
+    ) -> bool {
+        let Some(frame) = snapshot.downcast_ref::<FrameSnapshot>() else {
+            debug_assert!(false, "the screen's snapshot is the frame it was handed");
+            return false;
+        };
+        let ground = target
+            .ground
+            .or_else(|| descriptor(frame.page).ground())
+            .unwrap_or_else(|| Theme::of(frame.theme).ground.rgb888());
+        let print = FooterPrint::of(frame, self.overlay, context, Some(ground));
+        if !overwritten && self.footer == Some(print) {
+            return false;
+        }
+        let mut canvas = Canvas::new(target.frame, target.width, target.height, Some(ground));
+        canvas.set_damage(footer_mask());
+        canvas.clear(footer_mask());
+        let mut panel = Panel::new(
+            canvas,
+            Screen {
+                instance: context.instance,
+                fps: context.fps,
+                debug: self.overlay,
+                spl_offset_db: context.spl_offset_db,
+                probe: context.stack_probe,
+                theme: frame.theme,
+            },
+        );
+        panel.paint_footer(frame);
+        self.footer = Some(print);
+        true
     }
 
     fn damage(&self) -> FrameDamage {
@@ -181,6 +254,7 @@ impl ScreenPainter for AppPainter {
         self.print = None;
         self.damage = FrameDamage::FULL;
         self.layout = Layout::EMPTY;
+        self.footer = None;
     }
 }
 

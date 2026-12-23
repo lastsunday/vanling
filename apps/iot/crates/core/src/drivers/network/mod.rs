@@ -6,6 +6,7 @@ mod credentials;
 mod link;
 mod policy;
 mod scan_history;
+pub mod sntp;
 mod station;
 
 pub use access::{

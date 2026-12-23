@@ -79,6 +79,7 @@ impl Screen {
     ) {
         let render_start = Instant::now();
         self.owner.painted(color);
+        self.ground = Some(color);
         let fill = if keep {
             Duration::ZERO
         } else {
@@ -115,6 +116,7 @@ impl Screen {
     /// Writes one colour into the whole frame and records it as the colour the CPU holds.
     pub(super) fn fill(&mut self, color: Rgb) {
         self.owner.painted(color);
+        self.ground = Some(color);
         self.fill_pixels(color);
     }
 

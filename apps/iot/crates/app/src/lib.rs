@@ -37,7 +37,8 @@ use runtime::Runtime;
 use runtime::coordinator::VoiceSystem;
 use runtime::coordinator::{
     CaptureSystem, DemandSystem, GovernorSystem, HttpSystem, NetworkSystem, NoticeSystem,
-    PageSystem, PlaybackSystem, RecordingSystem, Schedule, SystemSystem, WebSystem, run_loop,
+    PageSystem, PlaybackSystem, RecordingSystem, Schedule, StatusSystem, SystemSystem, WebSystem,
+    run_loop,
 };
 use runtime::feature::input::{IntentBus, input_task};
 use runtime::feature::playback::{playback_tasks, share};
@@ -329,6 +330,7 @@ where
         schedule.register(VoiceSystem::new(shared, voice, recording));
     }
     schedule.register(NoticeSystem);
+    schedule.register(StatusSystem);
     schedule.register(PageSystem::new());
     schedule.register(DemandSystem::new(Input::new(demand, capture)));
     schedule.register(GovernorSystem::new(&mut clock));

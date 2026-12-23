@@ -475,7 +475,7 @@ async fn handle_text(
                     if let Some(intent) = verb.intent
                         && !reboot
                     {
-                        watch.bus().send(Intent::Business(intent)).await;
+                        watch.bus().send(Intent::Remote(intent)).await;
                     }
                     if let Some(command) = verb.network {
                         let join = matches!(command, NetworkCommand::Join(_));
@@ -526,7 +526,7 @@ async fn handle_text(
                         };
                         watch
                             .bus()
-                            .send(Intent::Business(BusinessIntent::Audio(action)))
+                            .send(Intent::Remote(BusinessIntent::Audio(action)))
                             .await;
                     }
                     if let Some(percent) = volume

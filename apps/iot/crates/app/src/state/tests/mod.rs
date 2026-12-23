@@ -18,6 +18,7 @@ mod motion;
 mod navigate;
 mod reachable;
 mod separation;
+mod status;
 pub(crate) mod support;
 mod tallies;
 mod touch;

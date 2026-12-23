@@ -10,7 +10,7 @@ pub use self::keyboard::{CHARS, Cycling, Key, Layer, MAX_CANDIDATES, MULTITAP_WI
 pub const CLIP_BYTES: usize = 192;
 
 use crate::shared::i18n::Lang;
-use crate::shared::model::GlowScope;
+use crate::shared::model::{GlowScope, RemoteMark, TimeOfDay};
 use crate::shared::ui::foundation::tag::Tag;
 use iot_core::drivers::http::Url;
 use iot_core::drivers::input::{ClickPattern, GestureEvent, InputEvent, SwipeDirection};
@@ -103,6 +103,8 @@ pub enum NavigationIntent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SystemIntent {
     Reboot,
+    /// A network time source or an RTC reported UTC time of day.
+    SetTime(TimeOfDay),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -157,6 +159,11 @@ pub enum LinkIntent {
     Mac([u8; 6]),
     /// A scan round landed; the record already holds the list, so this is only the notice.
     Scan,
+    /// One sampling window moved bytes in the driver counters; only state changes are sent.
+    Traffic {
+        upload: bool,
+        download: bool,
+    },
 }
 
 /// `Stop` keeps what it captured.
@@ -200,13 +207,39 @@ impl BusinessIntent {
                 intent,
                 RecordingIntent::SessionStop | RecordingIntent::SessionStopPlay
             ),
-            Self::System(_)
+            Self::System(SystemIntent::Reboot)
             | Self::Menu(_)
             | Self::Settings(_)
             | Self::Clipboard(_)
             | Self::Lighting(_)
             | Self::Light { .. } => true,
+            Self::System(SystemIntent::SetTime(_)) => false,
         }
+    }
+
+    /// The footer label for an intent that arrived over a browser transport; local input and
+    /// worker reports answer `None`.
+    pub fn remote_mark(&self) -> Option<RemoteMark> {
+        if !self.is_action() {
+            return None;
+        }
+        Some(match self {
+            Self::Navigation(_) | Self::Menu(_) => RemoteMark::Page,
+            Self::Light { .. } | Self::Lighting(_) => RemoteMark::Light,
+            Self::Audio(_) => RemoteMark::Audio,
+            Self::Playback(PlaybackAction::SetMuted(_)) => RemoteMark::Mute,
+            Self::Playback(PlaybackAction::Play(_)) => RemoteMark::Play,
+            Self::Playback(_) => return None,
+            Self::Recording(RecordingIntent::Play(_) | RecordingIntent::StopPlay) => {
+                RemoteMark::Play
+            }
+            Self::Recording(_) => RemoteMark::Rec,
+            Self::Network(_) | Self::Http(_) => RemoteMark::Net,
+            Self::Web(_) | Self::Settings(_) | Self::Clipboard(_) => RemoteMark::Set,
+            Self::Link(_) => return None,
+            Self::System(SystemIntent::Reboot) => RemoteMark::Reboot,
+            Self::System(SystemIntent::SetTime(_)) => return None,
+        })
     }
 }
 
@@ -499,6 +532,8 @@ pub enum PlaybackAction {
 pub enum Intent {
     Input(InputIntent),
     Business(BusinessIntent),
+    /// A browser request: the same state write as `Business`, plus its remote footer mark.
+    Remote(BusinessIntent),
 }
 
 pub fn recognize(event: InputEvent, source: u8) -> InputIntent {
@@ -509,6 +544,64 @@ pub fn recognize(event: InputEvent, source: u8) -> InputIntent {
 mod tests {
     use super::*;
     use iot_core::drivers::input::{ButtonEvent, GestureEvent};
+
+    #[test]
+    fn remote_marks_name_only_bus_actions() {
+        assert_eq!(
+            BusinessIntent::Navigation(NavigationIntent::Go(1)).remote_mark(),
+            Some(RemoteMark::Page)
+        );
+        assert_eq!(
+            BusinessIntent::Light {
+                instance: 0,
+                action: LightAction::Cycle,
+            }
+            .remote_mark(),
+            Some(RemoteMark::Light)
+        );
+        assert_eq!(
+            BusinessIntent::Audio(AudioIntent::Start).remote_mark(),
+            Some(RemoteMark::Audio)
+        );
+        assert_eq!(
+            BusinessIntent::Playback(PlaybackAction::Play(Sound::Rise)).remote_mark(),
+            Some(RemoteMark::Play)
+        );
+        assert_eq!(
+            BusinessIntent::Playback(PlaybackAction::SetMuted(true)).remote_mark(),
+            Some(RemoteMark::Mute)
+        );
+        assert_eq!(
+            BusinessIntent::Recording(RecordingIntent::Start).remote_mark(),
+            Some(RemoteMark::Rec)
+        );
+        assert_eq!(
+            BusinessIntent::Recording(RecordingIntent::Play(1)).remote_mark(),
+            Some(RemoteMark::Play)
+        );
+        assert_eq!(
+            BusinessIntent::Recording(RecordingIntent::SessionStop).remote_mark(),
+            None
+        );
+        assert_eq!(
+            BusinessIntent::System(SystemIntent::Reboot).remote_mark(),
+            Some(RemoteMark::Reboot)
+        );
+        assert_eq!(
+            BusinessIntent::Settings(SettingsIntent::SetLang { lang: Lang::ZhHans }).remote_mark(),
+            Some(RemoteMark::Set)
+        );
+        assert_eq!(BusinessIntent::Link(LinkIntent::Scan).remote_mark(), None);
+        assert_eq!(
+            BusinessIntent::System(SystemIntent::SetTime(TimeOfDay {
+                hour: 1,
+                minute: 2,
+                second: 3
+            }))
+            .remote_mark(),
+            None
+        );
+    }
 
     #[test]
     fn the_lighting_tags_are_dense_and_read_back() {

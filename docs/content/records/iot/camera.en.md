@@ -3,8 +3,8 @@ title = "Camera Implementation Record"
 weight = 30
 sort_by = "weight"
 [extra]
-source_file_hash = "098dd610746ab001897a29cd33725ea1375d4545"
-translated_at = "2026-12-18T12:34:40Z"
+source_file_hash = "c3824b93712b9a773451a0c41a3bd99b0856820a"
+translated_at = "2026-12-23T11:08:49Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -206,7 +206,7 @@ What the fix does:
 - Three independent sessions gave 18–19 frames / 16.2–16.7 s = 1.11–1.14 fps and 9.2–9.4 kB/s of audio; every 7-probe HTTP batch in those windows answered 200 (1.9–7.4 s), with no `no descriptor completed` and no video frame dropped by the send gate.
 - Idle (Menu page) ping was 0% loss, avg 15.7–17.9 ms; sitting on the Camera page preview measured avg 273 ms (the preview needs the clock); back on Menu it returned to 17.9 ms.
 - Fallback when the part will not leave the gated state: a failed window rewrite clears `ready` and keeps the reason, so the next poll runs the full `bring_up` instead of opening a full second of clock every 500 ms and killing the link.
-- While streaming, the local panel does not show the feed at all: with `WANT_VIDEO && !WANT_REMOTE`, `paint_camera` only `capture()`s and encodes without `present` (`CameraPaint::Stream { remote: false }` returns false outright), so the person at the board keeps seeing their own page while capture and encoding carry on. With both `WANT_VIDEO | WANT_REMOTE`, the sensor still captures on the time-driven beat and the browser picture is overlaid; only `WANT_REMOTE` (`RemoteOnly`) leaves the sensor untouched, paints once per browser-frame generation and parks, as below.
+- While streaming, the local panel does not paint a page: with `WANT_VIDEO && !WANT_REMOTE`, `paint_camera` only `capture()`s and encodes without `present` (`CameraPaint::Stream { remote: false }` returns false outright), so the person at the board keeps seeing their own page's content while capture and encoding carry on. While the camera owns the frame buffer, `ScreenPainter::paint_footer` repaints only the bottom 12-row status band and ships only `footer_damage()` (`overwritten` forces restoration, retaining the CPU's last `ground`), so `CAM`, the activity icon and the waveform keep updating during streaming without overwriting the panel content rows with camera pixels. With both `WANT_VIDEO | WANT_REMOTE`, the sensor still captures on the time-driven beat and the browser picture is overlaid; only `WANT_REMOTE` (`RemoteOnly`) leaves the sensor untouched, paints once per browser-frame generation and parks, as below.
 
 `[measured]` The capture's time budget must come from a real clock: on a late pass the coordinator's frame clock skips its steps to catch up with the wall clock, so 31 ms after `capture` opened it read 1500 ms, fired a false `no descriptor completed` and threw that frame away. `CameraFeed` therefore owns an `Instant` origin, and `camera_due`, the capture budget and the DMA stall check all read it rather than the frame clock.
 

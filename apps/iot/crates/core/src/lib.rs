@@ -4,6 +4,7 @@ extern crate alloc;
 
 pub mod boot;
 pub mod config;
+pub mod cuboid;
 pub mod demand;
 pub mod diagnostics;
 pub mod drivers;

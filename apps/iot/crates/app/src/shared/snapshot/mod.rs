@@ -4,8 +4,8 @@
 use crate::shared::i18n::Lang;
 use crate::shared::model::DeviceState;
 use crate::shared::model::{
-    AudioPhase, Backed, Backlight, Clipboard, GlassBreath, Glow, Health, HttpState, PlaybackPhase,
-    ServerState,
+    AudioPhase, Backed, Backlight, Clipboard, GlassBreath, Glow, Health, HttpState, InputMark,
+    LinkMark, PlaybackPhase, ServerState, TimeOfDay,
 };
 use crate::shared::route::PageId;
 use iot_core::demand::EffectiveDemand;
@@ -17,7 +17,7 @@ use iot_core::drivers::playback::Sound;
 use iot_core::drivers::surface::MAX_LIGHTS;
 use iot_core::ui::ThemeId;
 
-/// Columns the footer waveform keeps from the capture or playback ring.
+/// Columns the footer waveform keeps from each ring.
 pub const STATUS_WAVE_COLUMNS: usize = 32;
 
 /// What the always-on footer band draws, copied once per frame.
@@ -26,19 +26,46 @@ pub struct StatusSnapshot {
     pub recording: bool,
     pub camera: bool,
     pub playing: bool,
+    /// A microphone poll landed within the footer's live window.
+    pub mic_live: bool,
+    /// A speaker peak poll landed within the footer's live window.
+    pub speaker_live: bool,
     pub muted: bool,
-    /// Oldest to newest scope heights; capture wins while both run, otherwise playback.
-    pub waveform: [u8; STATUS_WAVE_COLUMNS],
+    pub upload: bool,
+    pub download: bool,
+    pub input: Option<InputMark>,
+    pub input_alpha: u8,
+    pub link_notice: Option<LinkMark>,
+    pub link_alpha: u8,
+    pub clock: Option<TimeOfDay>,
+    pub link: Option<LinkMark>,
+    /// Roll, pitch and yaw in tenths when the motion sample is valid.
+    pub attitude: Option<[i16; 3]>,
+    /// Oldest to newest output peaks, independent of the capture side.
+    pub playback_wave: [u8; STATUS_WAVE_COLUMNS],
+    /// Oldest to newest capture scope heights, independent of playback.
+    pub recording_wave: [u8; STATUS_WAVE_COLUMNS],
 }
 
 impl StatusSnapshot {
-    /// Only a live capture or a sounding output animates the band.
+    /// A live capture or sounding output, or a waveform endpoint that reported recently.
     pub fn animating(&self) -> bool {
-        self.recording || self.playing
+        self.recording || self.playing || self.mic_live || self.speaker_live
     }
 
     pub fn is_empty(&self) -> bool {
-        !self.recording && !self.camera && !self.playing && !self.muted
+        !self.animating()
+            && !self.camera
+            && !self.muted
+            && !self.upload
+            && !self.download
+            && self.input.is_none()
+            && self.link_notice.is_none()
+            && self.clock.is_none()
+            && self.link.is_none()
+            && self.attitude.is_none()
+            && self.playback_wave == [0; STATUS_WAVE_COLUMNS]
+            && self.recording_wave == [0; STATUS_WAVE_COLUMNS]
     }
 }
 
@@ -95,27 +122,68 @@ impl DeviceState {
 
     pub(crate) fn status_snapshot(&self) -> StatusSnapshot {
         let recording = self.audio.phase == AudioPhase::Recording;
-        let playing = self.playback.phase == PlaybackPhase::Playing;
-        let waveform = if recording {
+        let playing =
+            self.playback.phase == PlaybackPhase::Playing || self.recording.playing.is_some();
+        let link = if self.backed.network {
+            match LinkMark::of(self.network.link.phase) {
+                LinkMark::Off => None,
+                mark => Some(mark),
+            }
+        } else {
+            None
+        };
+        let mic_live = self.status.mic_live();
+        let speaker_live = self.status.speaker_live();
+        let recording_wave = if mic_live {
             self.audio
                 .view
                 .live
                 .envelope
                 .recent_scope::<STATUS_WAVE_COLUMNS>()
-        } else if playing {
-            let mut wave = [0u8; STATUS_WAVE_COLUMNS];
-            let len = self.playback.view.peaks.len().min(STATUS_WAVE_COLUMNS);
-            wave[..len].copy_from_slice(&self.playback.view.peaks[..len]);
-            wave
         } else {
             [0; STATUS_WAVE_COLUMNS]
+        };
+        let playback_wave = if speaker_live {
+            self.playback.view.peaks
+        } else {
+            [0; STATUS_WAVE_COLUMNS]
+        };
+        let (input, input_alpha) = match self.status.input() {
+            Some((mark, alpha)) => (Some(mark), alpha),
+            None => (None, 0),
+        };
+        let (link_notice, link_alpha) = match self.status.link() {
+            Some((mark, alpha)) => (Some(mark), alpha),
+            None => (None, 0),
+        };
+        let attitude = self
+            .motion
+            .sample
+            .filter(|sample| sample.valid)
+            .map(|sample| sample.tilt_deg_x10);
+        let (upload, download) = if self.backed.network {
+            (self.network.upload, self.network.download)
+        } else {
+            (false, false)
         };
         StatusSnapshot {
             recording,
             camera: self.camera_active,
             playing,
+            mic_live,
+            speaker_live,
             muted: self.playback.muted,
-            waveform,
+            upload,
+            download,
+            input,
+            input_alpha,
+            link_notice,
+            link_alpha,
+            clock: self.status.clock(),
+            link,
+            attitude,
+            playback_wave,
+            recording_wave,
         }
     }
 }

@@ -22,6 +22,7 @@ impl NetworkService {
             LinkIntent::Scan => self
                 .draft
                 .note_scan(state.network.link.phase, state.network.len()),
+            LinkIntent::Traffic { .. } => {}
         }
     }
 

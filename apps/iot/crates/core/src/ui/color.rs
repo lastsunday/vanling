@@ -30,6 +30,11 @@ impl Color {
         (self.0 >> 24) as u8
     }
 
+    /// The same colour with its alpha replaced, for fading marks.
+    pub const fn with_alpha(self, alpha: u8) -> Self {
+        Self((self.0 & 0x00FF_FFFF) | ((alpha as u32) << 24))
+    }
+
     pub const fn rgb888(self) -> Rgb {
         Rgb((self.0 >> 16) as u8, (self.0 >> 8) as u8, self.0 as u8)
     }

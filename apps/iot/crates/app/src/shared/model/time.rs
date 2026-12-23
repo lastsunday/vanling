@@ -46,6 +46,56 @@ pub struct TimeOfDay {
     pub second: u8,
 }
 
+impl TimeOfDay {
+    /// Seconds since UTC midnight, the form SNTP and an RTC share.
+    pub const fn day_seconds(self) -> u32 {
+        ((self.hour as u32 % 24) * 3_600 + (self.minute as u32 % 60) * 60 + self.second as u32 % 60)
+            % 86_400
+    }
+
+    /// The UTC time of day `secs` names on any era-aligned clock.
+    pub const fn from_day_seconds(secs: u32) -> Self {
+        let day = secs % 86_400;
+        Self {
+            hour: (day / 3_600) as u8,
+            minute: ((day % 3_600) / 60) as u8,
+            second: (day % 60) as u8,
+        }
+    }
+}
+
+/// A wall clock anchored to the millisecond uptime clock. Keeping the anchor rather than a
+/// ticking value means the footer only reads the time when it draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WallClock {
+    base_ms: u32,
+    base_secs: u32,
+}
+
+impl WallClock {
+    pub const fn new(now_ms: u32, time: TimeOfDay) -> Self {
+        Self {
+            base_ms: now_ms,
+            base_secs: time.day_seconds(),
+        }
+    }
+
+    pub const fn at(&self, now_ms: u32) -> TimeOfDay {
+        let elapsed = now_ms.wrapping_sub(self.base_ms);
+        let secs = self.base_secs.wrapping_add(elapsed / 1_000) % 86_400;
+        TimeOfDay::from_day_seconds(secs)
+    }
+
+    /// The next `HH:MM` boundary at or after `now_ms`.
+    pub const fn next_minute_ms(&self, now_ms: u32) -> u32 {
+        let elapsed = now_ms.wrapping_sub(self.base_ms);
+        let secs = self.base_secs.wrapping_add(elapsed / 1_000) % 86_400;
+        let sub_ms = elapsed % 1_000;
+        let until_minute = 60 - secs % 60;
+        now_ms.wrapping_add(until_minute * 1_000 - sub_ms)
+    }
+}
+
 /// Days in `month`, with February following the Gregorian rule.
 pub const fn days_in_month(year: u16, month: u8) -> u8 {
     match month {

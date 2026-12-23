@@ -130,8 +130,17 @@ impl DeviceManager {
     pub fn observe_playback_peaks(
         &mut self,
         peaks: [u8; iot_core::drivers::mixer::PLAYBACK_PEAK_COLUMNS],
+        now_ms: u32,
     ) {
         self.state.playback.observe_peaks(peaks);
+        self.state.status.note_speaker(now_ms);
+    }
+
+    pub fn clear_playback_peaks(&mut self) {
+        self.state
+            .playback
+            .observe_peaks([0; iot_core::drivers::mixer::PLAYBACK_PEAK_COLUMNS]);
+        self.state.status.clear_speaker();
     }
 
     pub fn observe_camera(&mut self, active: bool) {
@@ -140,6 +149,11 @@ impl DeviceManager {
 
     pub fn notice_active(&self) -> bool {
         self.state.notice.is_some()
+    }
+
+    /// The footer's next timed change, if it has one.
+    pub fn status_wake_ms(&self, now_ms: u32) -> Option<u32> {
+        self.state.status.next_wake_ms(now_ms)
     }
 
     /// The governor's answer for the page, written only when it moves.

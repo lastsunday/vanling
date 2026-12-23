@@ -6,7 +6,7 @@ use alloc::boxed::Box;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicU32, Ordering};
 
-use crate::drivers::audio::scope_height;
+use crate::drivers::audio::wave_level;
 use crate::drivers::media::Lane;
 use crate::drivers::playback::SampleSource;
 
@@ -491,7 +491,7 @@ impl MixerState {
                 *slot = limited;
                 loudest = loudest.max(limited.unsigned_abs());
             }
-            peaks[*peak_cursor as usize] = scope_height(loudest);
+            peaks[*peak_cursor as usize] = wave_level(loudest);
             *peak_cursor = ((usize::from(*peak_cursor) + 1) % PLAYBACK_PEAK_COLUMNS) as u8;
             *peaks_filled = (*peaks_filled + 1).min(PLAYBACK_PEAK_COLUMNS as u8);
         }
@@ -644,7 +644,7 @@ impl Mixer {
         unsafe { &*self.state_ptr() }.taken
     }
 
-    /// The newest output peaks, oldest first, as scope heights for the footer wave.
+    /// The newest output peaks, oldest first, as linear peak fractions for the footer wave.
     pub fn peaks(&self) -> [u8; PLAYBACK_PEAK_COLUMNS] {
         // SAFETY: the output lock serializes every access.
         let state = unsafe { &*self.state_ptr() };
@@ -771,7 +771,7 @@ mod tests {
             assert_eq!(mixer.fill(&mut out), MIX_FRAME);
         }
         let peaks = mixer.peaks();
-        let expected = scope_height(20_000);
+        let expected = wave_level(20_000);
         assert!(expected > 0);
         assert!(
             peaks.iter().all(|&peak| peak == expected),

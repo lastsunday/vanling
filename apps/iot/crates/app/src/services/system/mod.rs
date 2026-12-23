@@ -31,6 +31,13 @@ impl Service for SystemService {
             BusinessIntent::System(SystemIntent::Reboot) => {
                 (Some(Command::System(SystemCommand::Reboot)), Effects::NONE)
             }
+            BusinessIntent::System(SystemIntent::SetTime(time)) => (
+                None,
+                Effects {
+                    wall_time: Some(*time),
+                    ..Effects::NONE
+                },
+            ),
             _ => (None, Effects::NONE),
         }
     }

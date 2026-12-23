@@ -298,13 +298,20 @@ fn the_footer_band_earns_a_repaint_on_any_page_and_even_without_the_overlay() {
     let base = FrameSnapshot::default();
     let mut recording = base;
     recording.status.recording = true;
+    recording.status.mic_live = true;
     let mut playing = base;
     playing.status.playing = true;
+    playing.status.speaker_live = true;
+    let mut both = base;
+    both.status.recording = true;
+    both.status.playing = true;
+    both.status.mic_live = true;
+    both.status.speaker_live = true;
     let mut muted = base;
     muted.status.muted = true;
     let mut camera = base;
     camera.status.camera = true;
-    for next in [recording, playing, muted, camera] {
+    for next in [recording, playing, both, muted, camera] {
         assert!(
             repaint_wanted(PageId::Network, &base, &next, false),
             "a footer status move is a frame the panel wants"
@@ -315,9 +322,15 @@ fn the_footer_band_earns_a_repaint_on_any_page_and_even_without_the_overlay() {
         );
     }
     let mut wave = recording;
-    wave.status.waveform = [128; 32];
+    wave.status.recording_wave = [128; 32];
     assert!(
         repaint_wanted(PageId::Network, &recording, &wave, false),
         "a new wave column is a footer change"
+    );
+    let mut themed = base;
+    themed.theme = ThemeId::Light;
+    assert!(
+        repaint_wanted(PageId::Network, &base, &themed, false),
+        "the footer palette follows the theme"
     );
 }

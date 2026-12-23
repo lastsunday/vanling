@@ -30,9 +30,16 @@ pub fn footer_damage() -> DamageRect {
     )
 }
 
+/// The footer's own pixels as one damage rectangle.
+pub fn footer_mask() -> FrameDamage {
+    let mut damage = FrameDamage::NONE;
+    damage.add(footer_damage());
+    damage
+}
+
 /// Whether the footer's own picture moved, independently of the page tree.
 pub fn footer_changed(prev: &FrameSnapshot, next: &FrameSnapshot) -> bool {
-    prev.status != next.status
+    prev.status != next.status || prev.theme != next.theme
 }
 
 /// Lays a declaration out at the content size [`Panel::declare`] paints with.
@@ -120,6 +127,11 @@ impl<'a> Panel<'a> {
         };
         self.draw_footer(snapshot);
         (damage, layout)
+    }
+
+    /// Draws only the footer band into a canvas the caller restricted to its damage.
+    pub fn paint_footer(&mut self, snapshot: &FrameSnapshot) {
+        self.draw_footer(snapshot);
     }
 
     fn draw_footer(&mut self, snapshot: &FrameSnapshot) {

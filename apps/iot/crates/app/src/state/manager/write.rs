@@ -4,10 +4,12 @@
 
 use super::DeviceManager;
 use crate::shared::intent::{BusinessIntent, InputIntent, Intent, LinkIntent};
-use crate::shared::model::{Command, Dispatch, Effects, RecordingSummary, Report};
+use crate::shared::model::{
+    ButtonMark, Command, Dispatch, Effects, RecordingSummary, Report, TimeOfDay, TouchMark,
+};
 use iot_core::drivers::audio::AudioSample;
-use iot_core::drivers::input::InputEvent;
 use iot_core::drivers::input::clicks;
+use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::drivers::network::{ApList, Ipv4};
 use iot_core::ui::Layout;
 
@@ -26,6 +28,13 @@ impl DeviceManager {
                 self.layout = *layout;
                 business
             }
+            Intent::Remote(business) => {
+                self.layout = *layout;
+                if let Some(mark) = business.remote_mark() {
+                    self.state.status.mark_remote(mark);
+                }
+                business
+            }
         };
         self.apply_business(business)
     }
@@ -40,14 +49,19 @@ impl DeviceManager {
     /// everything the panel reports to the touch record.
     pub(crate) fn apply_input(&mut self, op: InputIntent) {
         match op.event {
-            InputEvent::Button(_) => {}
+            InputEvent::Button(event) => self.state.status.mark_button(ButtonMark::of(event)),
             InputEvent::Motion(batch) => {
                 if self.state.backed.motion.is_some() {
                     self.state.motion.apply(batch);
                 }
             }
             InputEvent::Touch(event) => self.state.touch.on_frame(event),
-            InputEvent::Gesture(gesture) => self.state.touch.on_gesture(gesture),
+            InputEvent::Gesture(gesture) => {
+                if let Some(mark) = touch_mark(gesture) {
+                    self.state.status.mark_touch(mark);
+                }
+                self.state.touch.on_gesture(gesture);
+            }
             InputEvent::ChipGesture(id) => self.state.touch.view.chip_gesture_id = id,
         }
     }
@@ -101,8 +115,11 @@ impl DeviceManager {
         self.state.http.adopt_gateway(gateway.octets());
     }
 
-    pub fn apply_capture(&mut self, sample: AudioSample) {
+    pub fn apply_capture(&mut self, sample: AudioSample, now_ms: u32) {
         self.state.audio.observe(sample, self.state.backed.audio);
+        if self.state.backed.audio {
+            self.state.status.note_mic(now_ms);
+        }
     }
 
     /// The store's completed list, newest first, as the runtime reports it after a command.
@@ -129,6 +146,15 @@ impl DeviceManager {
         self.state.notice = self.state.notice.and_then(|notice| notice.tick(now_ms));
     }
 
+    pub fn tick_status(&mut self, now_ms: u32) {
+        self.state.status.tick(now_ms);
+    }
+
+    /// Installs a wall time stamped at `now_ms`; the RTC source shares this entry.
+    pub fn apply_wall_time(&mut self, now_ms: u32, time: TimeOfDay) {
+        self.state.status.set_wall(now_ms, time);
+    }
+
     /// What a domain asked the rest of the device for, applied after its own state settled.
     fn apply_effects(&mut self, effects: Effects) {
         if let Some(sound) = effects.sound {
@@ -140,5 +166,22 @@ impl DeviceManager {
         if let Some((pattern, window_ms)) = effects.clicks {
             clicks().set(pattern, window_ms);
         }
+        if let Some(mark) = effects.link_notice
+            && self.state.backed.network
+        {
+            self.state.status.mark_link(mark);
+        }
+        if let Some(time) = effects.wall_time {
+            self.state.status.arm_wall(time);
+        }
+    }
+}
+
+fn touch_mark(gesture: GestureEvent) -> Option<TouchMark> {
+    match gesture {
+        GestureEvent::Tap { .. } => Some(TouchMark::Tap),
+        GestureEvent::LongPress { .. } => Some(TouchMark::Hold),
+        GestureEvent::Swipe { direction, .. } => Some(TouchMark::Swipe(direction)),
+        GestureEvent::Press { .. } | GestureEvent::Drag { .. } | GestureEvent::Ghost => None,
     }
 }

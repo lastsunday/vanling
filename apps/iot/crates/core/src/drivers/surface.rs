@@ -152,6 +152,20 @@ pub trait ScreenPainter {
         snapshot: &dyn Any,
     );
 
+    /// Repaints only the footer band over a buffer the camera owns. `overwritten` says the
+    /// sensor wrote this buffer since the last footer paint, so the band needs restoring even
+    /// when the footer's own picture did not move. Answers whether a footer-sized transfer is
+    /// owed; the default leaves the buffer untouched.
+    fn paint_footer(
+        &mut self,
+        _target: ScreenTarget<'_>,
+        _context: ScreenContext,
+        _snapshot: &dyn Any,
+        _overwritten: bool,
+    ) -> bool {
+        false
+    }
+
     /// The pixels the panel has to receive for this frame, which can be more than the ones the
     /// last `paint` drew: a blit moves rows the page never draws again. Defaults to the whole
     /// frame, which every surface can ship.

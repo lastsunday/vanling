@@ -8,6 +8,7 @@ use iot_core::drivers::playback::Sound;
 
 use super::NoticeKind;
 use super::effects::Effects;
+use super::status::LinkMark;
 
 /// What the radio has told the device, and nothing the page is doing with it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -20,6 +21,10 @@ pub struct NetworkState {
     /// The ranked scan list the network task last published; `None` means nothing has
     /// scanned.
     pub aps: Option<ApList>,
+    /// The latest sampling window saw bytes leave the board.
+    pub upload: bool,
+    /// The latest sampling window saw bytes arrive at the board.
+    pub download: bool,
 }
 
 impl NetworkState {
@@ -28,12 +33,24 @@ impl NetworkState {
     /// this record's, so it comes in by reference; what the device must do returns as [`Effects`].
     pub(crate) fn apply(&mut self, intent: LinkIntent, outage_announced: &mut bool) -> Effects {
         match intent {
-            LinkIntent::Status(status) => self.report(status, outage_announced),
+            LinkIntent::Status(status) => {
+                if status.phase != LinkPhase::Connected {
+                    self.upload = false;
+                    self.download = false;
+                }
+                self.report(status, outage_announced)
+            }
             LinkIntent::Mac(mac) => {
                 self.mac = Some(mac);
                 Effects::NONE
             }
             LinkIntent::Scan => Effects::NONE,
+            LinkIntent::Traffic { upload, download } => {
+                let connected = self.link.phase == LinkPhase::Connected;
+                self.upload = upload && connected;
+                self.download = download && connected;
+                Effects::NONE
+            }
         }
     }
 
@@ -64,10 +81,13 @@ impl NetworkState {
                     _ => None,
                 }
             };
+        let before = LinkMark::of(self.link.phase);
+        let after = LinkMark::of(status.phase);
         self.link = status;
         Effects {
             sound,
             notice,
+            link_notice: (after != before).then_some(after),
             ..Effects::default()
         }
     }

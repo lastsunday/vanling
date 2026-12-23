@@ -40,6 +40,7 @@ mod provision;
 pub mod safe;
 mod scan;
 mod setup;
+mod sntp;
 mod store;
 #[cfg(feature = "tls")]
 mod tls;
@@ -53,9 +54,9 @@ mod ws;
 
 pub(crate) use watch::discard_setup;
 
-/// The link's own stack: DHCP, DNS, one TCP socket per HTTP lane, and one plain listener on
-/// port 80 that only redirects (`tls::redirect`).
-const SOCKETS: usize = 4 + HTTP_LANES + limits::STA_PAGE_SOCKETS;
+/// The link's own stack: DHCP, DNS, one TCP socket per HTTP lane, one plain listener on port 80
+/// that only redirects (`tls::redirect`), and the SNTP client's UDP socket.
+const SOCKETS: usize = 5 + HTTP_LANES + limits::STA_PAGE_SOCKETS;
 
 /// The setup stack: DHCP, DNS, the UDP listener, and the page's TCP sockets.
 const SETUP_SOCKETS: usize = 3 + limits::PAGE_SOCKETS;
@@ -180,9 +181,9 @@ where
             runner.run(),
             link::link(&mut *station, &stack, saved, setup, &watch),
             Box::pin(http::serve(stack, ctx.network)),
-            mdns::serve(stack),
+            join(mdns::serve(stack), sntp::serve(stack, ctx.bus)),
         ),
-        report_stats(&watch),
+        join(report_stats(&watch), report_traffic(&watch)),
     )
     .await {}
 }
@@ -197,10 +198,8 @@ pub(super) fn is_reboot(intent: &BusinessIntent) -> bool {
 
 pub(super) async fn request_reboot(bus: &'static IntentBus) {
     Timer::after(REBOOT_GRACE).await;
-    bus.send(Intent::Business(BusinessIntent::System(
-        SystemIntent::Reboot,
-    )))
-    .await;
+    bus.send(Intent::Remote(BusinessIntent::System(SystemIntent::Reboot)))
+        .await;
     core::future::pending::<()>().await;
 }
 
@@ -208,6 +207,37 @@ async fn report_stats(watch: &LinkWatch) -> ! {
     loop {
         Timer::after(Duration::from_secs(1)).await;
         watch.publish_stats();
+    }
+}
+
+/// One activity window: any counter movement keeps that direction lit, and a quiet window
+/// clears it; only a state change reaches the bus.
+const TRAFFIC_WINDOW: Duration = Duration::from_millis(250);
+
+async fn report_traffic(watch: &LinkWatch) -> ! {
+    let mut last_rx = watch.traffic.rx_bytes();
+    let mut last_tx = watch.traffic.tx_bytes();
+    let mut reported = (false, false);
+    loop {
+        Timer::after(TRAFFIC_WINDOW).await;
+        let rx = watch.traffic.rx_bytes();
+        let tx = watch.traffic.tx_bytes();
+        let current = (tx != last_tx, rx != last_rx);
+        last_rx = rx;
+        last_tx = tx;
+        if current != reported
+            && watch
+                .bus()
+                .try_send(Intent::Business(BusinessIntent::Link(
+                    LinkIntent::Traffic {
+                        upload: current.0,
+                        download: current.1,
+                    },
+                )))
+                .is_ok()
+        {
+            reported = current;
+        }
     }
 }
 
@@ -360,7 +390,7 @@ impl LinkWatch {
         let _ = self
             .ctx
             .bus
-            .try_send(Intent::Business(BusinessIntent::Web(intent)));
+            .try_send(Intent::Remote(BusinessIntent::Web(intent)));
     }
 
     fn web(&self) -> WebConfig {

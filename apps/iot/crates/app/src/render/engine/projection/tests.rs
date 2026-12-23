@@ -43,7 +43,7 @@ fn the_audio_page_draws_the_capture_the_phase_points_at() {
         dba_lsb: 0,
         fault: None,
     };
-    manager.apply_capture(poll);
+    manager.apply_capture(poll, 1_000);
     assert_eq!(
         frame_snapshot(&manager.state(), PageSnapshot::default(), manager.demand())
             .audio
@@ -108,6 +108,7 @@ fn the_frame_projection_owns_every_state_domain() {
             lang: _,
             theme: _,
             clipboard: _,
+            status: _,
         } = state;
     }
     project_every_field(DeviceState::default());

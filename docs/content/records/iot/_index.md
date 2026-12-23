@@ -191,5 +191,6 @@ IOT_PORT=/dev/cu.usbmodem1422301 moon run iot:flash-probe-wifi-s3
 | [回声消除实现记录](@/records/iot/aec.md) | 验收基准、延迟搜索、CPU 预算、被否方案 |
 | [运行期改 CPU 频率记录](@/records/iot/clock.md) | 越界写寄存器、切频代价、表跟着芯片走 |
 | [高级组件与 Feed](@/records/iot/widgets.md) | 组件/页面分层、`LocalPage`、手势与滚动、被否抽象 |
+| [页脚时钟与 SNTP 记录](@/records/iot/time.md) | 时间来源降级、3 秒瞬时提示、页脚布局、SNTP 报文与实测 |
 | [检查任务与缓存记录](@/records/iot/tasks.md) | moon 缓存键、`check-features`、C6 检查改宿主 |
 | [日志实现记录](@/records/iot/logging.md) | 默认 `info`、单点持有、事件/遥测/越界三档 |

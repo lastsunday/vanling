@@ -4,9 +4,10 @@
 mod pacing;
 mod systems;
 
+use crate::shared::model::AudioPhase;
 use crate::state::DeviceManager;
-use embassy_futures::select::select5;
-use embassy_time::{Instant, Timer};
+use embassy_futures::select::select6;
+use embassy_time::{Duration, Instant, Timer};
 
 use crate::render::RenderSet;
 use crate::runtime::feature::input::IntentBus;
@@ -21,7 +22,7 @@ use self::pacing::{FramePacer, Wait};
 pub(crate) use self::systems::VoiceSystem;
 pub(crate) use self::systems::{
     CaptureSystem, DemandSystem, GovernorSystem, HttpSystem, NetworkSystem, NoticeSystem,
-    PageSystem, PlaybackSystem, RecordingSystem, Schedule, SystemSystem, WebSystem,
+    PageSystem, PlaybackSystem, RecordingSystem, Schedule, StatusSystem, SystemSystem, WebSystem,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -53,6 +54,9 @@ pub async fn run_loop(
         let streaming = media::wanted() & (media::WANT_MIC | media::WANT_RECORDING) != 0;
         let speaking = voice.pending() || speaker.is_some_and(playback::output_active);
         let recording_playback = manager.state_ref().recording.playing.is_some();
+        let local_recording = manager.state_ref().audio.phase == AudioPhase::Recording;
+        let waveform_live =
+            manager.state_ref().status.mic_live() || manager.state_ref().status.speaker_live();
         let active = renderers.tick(
             manager.state_ref(),
             manager.services().snapshot(manager.state_ref().page()),
@@ -61,7 +65,9 @@ pub async fn run_loop(
         ) || manager.notice_active()
             || streaming
             || speaking
-            || recording_playback;
+            || recording_playback
+            || local_recording
+            || waveform_live;
         renderers.flush().await;
         if !first_frame_reported {
             first_frame_reported = true;
@@ -77,12 +83,23 @@ pub async fn run_loop(
         match pacing.end_frame(active, frame_end) {
             Wait::Until(deadline) => Timer::at(deadline).await,
             Wait::Park => {
-                select5(
+                let now_ms = frame_end.as_millis() as u32;
+                let deadline = manager.status_wake_ms(now_ms);
+                select6(
                     bus.ready_to_receive(),
                     capture.ready(),
                     scan.ready(),
                     http.ready(),
                     media_wake.wait(),
+                    async {
+                        match deadline {
+                            Some(deadline) => {
+                                let wait = deadline.wrapping_sub(now_ms) as u64;
+                                Timer::after(Duration::from_millis(wait)).await;
+                            }
+                            None => core::future::pending().await,
+                        }
+                    },
                 )
                 .await;
                 // The wake may have been a media request that no appearance carried; every

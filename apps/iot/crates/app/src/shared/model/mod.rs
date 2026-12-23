@@ -35,6 +35,8 @@ mod scroll;
 
 mod server;
 
+mod status;
+
 mod time;
 
 mod touch;
@@ -60,7 +62,12 @@ pub use self::http::{
     HttpState, Report, Tally,
 };
 
-pub use self::time::{MAX_YEAR, MIN_YEAR, MonthDay, TimeOfDay, days_in_month, first_weekday};
+pub use self::status::{
+    ButtonMark, FADE_STEP_MS, InputMark, LINGER_MS, LinkMark, RemoteMark, StatusBand, TouchMark,
+};
+pub use self::time::{
+    MAX_YEAR, MIN_YEAR, MonthDay, TimeOfDay, WallClock, days_in_month, first_weekday,
+};
 
 pub use self::light::{
     Backlight, Breath, COLOR_GROUPS, EFFECTS, GlassBreath, Glow, GlowPattern, GlowScope, LampLine,

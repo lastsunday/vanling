@@ -12,6 +12,7 @@ use crate::shared::ui::widgets::{self, ToastTone, WheelViewData};
 use alloc::vec;
 use iot_core::light::{Rgb, rgb565};
 use iot_core::ui::Rect;
+use iot_core::ui::panel::CONTENT_BOTTOM;
 
 const WIDTH: usize = 320;
 const HEIGHT: usize = 240;
@@ -635,4 +636,70 @@ fn clearing_damage_lays_the_ground_back() {
     assert_eq!(pixel(&frame, 10, 64), ground);
     assert_eq!(pixel(&frame, 10, 27), ground);
     assert_eq!(pixel(&frame, 10, 50), 0xFFFF, "outside damage is untouched");
+}
+
+#[test]
+fn a_footer_only_paint_restores_the_band_overwritten_by_the_camera() {
+    let ground = Some(Rgb(0, 0, 0));
+    let before = FrameSnapshot {
+        page: PageId::Input,
+        ..FrameSnapshot::default()
+    };
+    let mut after = before;
+    after.status.camera = true;
+    after.status.muted = true;
+
+    let full = |snapshot: &FrameSnapshot| {
+        let mut painter = AppPainter::new(false);
+        let mut frame = vec![0u8; WIDTH * HEIGHT * 2];
+        painter.paint(
+            ScreenTarget {
+                frame: &mut frame,
+                width: WIDTH,
+                height: HEIGHT,
+                ground,
+            },
+            context(),
+            snapshot,
+        );
+        frame
+    };
+    let baseline = full(&before);
+    let after_full = full(&after);
+    let footer_bytes = CONTENT_BOTTOM * WIDTH * 2;
+
+    fn target(frame: &mut [u8], ground: Option<Rgb>) -> ScreenTarget<'_> {
+        ScreenTarget {
+            frame,
+            width: WIDTH,
+            height: HEIGHT,
+            ground,
+        }
+    }
+
+    let mut painter = AppPainter::new(false);
+    let mut frame = baseline.clone();
+    // The sensor wrote over the whole buffer, footer band included.
+    frame[footer_bytes..].fill(0xCD);
+    assert!(
+        painter.paint_footer(target(&mut frame, ground), context(), &before, true),
+        "a camera frame that overwrote the band forces its footer back"
+    );
+    assert_eq!(&frame[footer_bytes..], &baseline[footer_bytes..]);
+    assert_eq!(&frame[..footer_bytes], &baseline[..footer_bytes]);
+
+    let unchanged = frame.clone();
+    assert!(
+        !painter.paint_footer(target(&mut frame, ground), context(), &before, false),
+        "an untouched buffer with an unchanged footer is not repainted"
+    );
+    assert_eq!(frame, unchanged);
+
+    assert!(painter.paint_footer(target(&mut frame, ground), context(), &after, false));
+    assert_eq!(&frame[footer_bytes..], &after_full[footer_bytes..]);
+    assert_eq!(
+        &frame[..footer_bytes],
+        &baseline[..footer_bytes],
+        "a footer-only repaint leaves the content rows alone"
+    );
 }

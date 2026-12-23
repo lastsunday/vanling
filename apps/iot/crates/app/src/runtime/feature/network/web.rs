@@ -430,7 +430,7 @@ async fn answer(
                 if is_reboot(&intent) {
                     reboot = true;
                 } else {
-                    watch.bus().send(Intent::Business(intent)).await;
+                    watch.bus().send(Intent::Remote(intent)).await;
                 }
             }
             let size = match with_timeout(

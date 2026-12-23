@@ -139,54 +139,54 @@ fn fingerprint(frame: &[u8]) -> u32 {
 
 /// One line per page and debug state. Regenerate with `PAGE_GOLDEN_UPDATE=1`.
 const GOLDEN: [(&str, bool, u32); 48] = [
-    ("menu", false, 0x2f4d1912),
-    ("menu", true, 0x0605d2c2),
-    ("input", false, 0xc18e7dc5),
-    ("input", true, 0x94de64e7),
-    ("attitude", false, 0xc615c1af),
-    ("attitude", true, 0x5960075f),
-    ("audio", false, 0x538dbdb5),
-    ("audio", true, 0x40d85365),
-    ("speaker", false, 0xa2048595),
-    ("speaker", true, 0x25bd8345),
-    ("camera", false, 0x75ce3cfb),
-    ("camera", true, 0x55341aab),
-    ("network", false, 0x216eb4b9),
-    ("network", true, 0x2b62f669),
-    ("http", false, 0xe69e7bbe),
-    ("http", true, 0x736a656e),
-    ("server", false, 0x583c9509),
-    ("server", true, 0x3460c6b9),
-    ("splash", false, 0xaa0aa601),
-    ("splash", true, 0x3f0b3db1),
-    ("env", false, 0x1f8598cd),
-    ("env", true, 0xa877747d),
-    ("system", false, 0xed74e3ab),
-    ("system", true, 0xead5535b),
-    ("text", false, 0x515b94c3),
-    ("text", true, 0x4fd25073),
-    ("widgets", false, 0x15566af6),
-    ("widgets", true, 0x4c1518a6),
-    ("advanced", false, 0x782b6a0a),
-    ("advanced", true, 0x887615ba),
-    ("feedback", false, 0x02734926),
-    ("feedback", true, 0x7be98ad6),
-    ("extended", false, 0x3957b841),
-    ("extended", true, 0x625629f1),
-    ("chart", false, 0xb469bb03),
-    ("chart", true, 0x9ca5dcb3),
-    ("data", false, 0xfdac26ca),
-    ("data", true, 0x7d2d947a),
-    ("planner", false, 0xe27a2a3e),
-    ("planner", true, 0xd0a5dbee),
-    ("records", false, 0x933f26e5),
-    ("records", true, 0x19433895),
-    ("list", false, 0x739b99c2),
-    ("list", true, 0x7595cf72),
-    ("scroll", false, 0xfcd7f764),
-    ("scroll", true, 0xb97a8914),
-    ("lighting", false, 0xaa0fdc21),
-    ("lighting", true, 0xa4cc99d1),
+    ("menu", false, 0x150c2352),
+    ("menu", true, 0x9b3734d2),
+    ("input", false, 0xf06d3ba5),
+    ("input", true, 0xbfe1fe77),
+    ("attitude", false, 0x8d4025ef),
+    ("attitude", true, 0x8c3e52ef),
+    ("audio", false, 0xcbdf0715),
+    ("audio", true, 0x1ef76835),
+    ("speaker", false, 0xe0542575),
+    ("speaker", true, 0x6250d415),
+    ("camera", false, 0x2a5f8a7b),
+    ("camera", true, 0x8be5599b),
+    ("network", false, 0xd30f3d99),
+    ("network", true, 0xe5d07679),
+    ("http", false, 0xfdbb1afe),
+    ("http", true, 0x97209d7e),
+    ("server", false, 0xafb105e9),
+    ("server", true, 0xb30989c9),
+    ("splash", false, 0x933487a1),
+    ("splash", true, 0xa8bf9d41),
+    ("env", false, 0xea66d76d),
+    ("env", true, 0xd00c600d),
+    ("system", false, 0x1e13162b),
+    ("system", true, 0x090f164b),
+    ("text", false, 0xca50c043),
+    ("text", true, 0x8b9f8b23),
+    ("widgets", false, 0x4d184fb6),
+    ("widgets", true, 0xe2d1dff6),
+    ("advanced", false, 0x0ebf234a),
+    ("advanced", true, 0x1ec7914a),
+    ("feedback", false, 0xfb8c8ae6),
+    ("feedback", true, 0xa3df9926),
+    ("extended", false, 0x5e2985e1),
+    ("extended", true, 0xf5fb2481),
+    ("chart", false, 0x3b452083),
+    ("chart", true, 0x6b8a3263),
+    ("data", false, 0x4676a50a),
+    ("data", true, 0x528fd50a),
+    ("planner", false, 0x4d9e7f7e),
+    ("planner", true, 0x4f7951fe),
+    ("records", false, 0xb0185245),
+    ("records", true, 0xa73150a5),
+    ("list", false, 0xf6372302),
+    ("list", true, 0x199c5982),
+    ("scroll", false, 0xed3497c4),
+    ("scroll", true, 0x5d6923e4),
+    ("lighting", false, 0x95d747c1),
+    ("lighting", true, 0x44a27661),
 ];
 
 #[test]
@@ -287,8 +287,11 @@ fn a_status_band_change_repaints_the_same_pixels_as_a_full_frame() {
     after.status.recording = true;
     after.status.camera = true;
     after.status.playing = true;
+    after.status.mic_live = true;
+    after.status.speaker_live = true;
     after.status.muted = true;
-    after.status.waveform = [200; 32];
+    after.status.playback_wave = [200; 32];
+    after.status.recording_wave = [180; 32];
     assert_eq!(
         diff_snapshot(&before, &after),
         render_snapshot(&after, false),
@@ -654,7 +657,7 @@ fn the_attitude_page_with_numbers_draws_the_recorded_picture() {
         return;
     }
     assert_eq!(
-        actual, 0x4a83_74cb,
+        actual, 0xb487_cd4b,
         "regenerate only for an intended pixel change"
     );
 }

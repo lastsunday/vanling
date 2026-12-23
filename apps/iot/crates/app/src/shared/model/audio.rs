@@ -138,11 +138,11 @@ mod tests {
         assert!(manager.state_ref().status_snapshot().is_empty());
 
         tap_in_place(&mut manager);
-        manager.apply_capture(loud(8_000));
+        manager.apply_capture(loud(8_000), 1_000);
         let status = manager.state_ref().status_snapshot();
-        assert!(status.recording && status.animating());
+        assert!(status.recording && status.mic_live && status.animating());
         assert_eq!(
-            status.waveform,
+            status.recording_wave,
             manager
                 .state_ref()
                 .audio
@@ -151,19 +151,76 @@ mod tests {
                 .envelope
                 .recent_scope::<32>()
         );
+        assert_eq!(status.playback_wave, [0; 32]);
 
         tap_in_place(&mut manager);
         let stopped = manager.state_ref().status_snapshot();
-        assert!(!stopped.recording && !stopped.animating());
-        assert_eq!(stopped.waveform, [0; 32]);
+        assert!(!stopped.recording);
+        assert!(
+            stopped.mic_live && stopped.animating(),
+            "the waveform follows arriving capture samples, not the phase"
+        );
+        assert_eq!(
+            stopped.recording_wave,
+            manager
+                .state_ref()
+                .audio
+                .view
+                .live
+                .envelope
+                .recent_scope::<32>()
+        );
+        assert_eq!(stopped.playback_wave, [0; 32]);
 
-        manager.observe_playback_peaks([7; 32]);
+        manager.tick_status(1_500);
+        let expired = manager.state_ref().status_snapshot();
+        assert!(!expired.mic_live && !expired.animating());
+        assert_eq!(expired.recording_wave, [0; 32]);
+        assert_eq!(expired.playback_wave, [0; 32]);
+
+        manager.observe_playback_peaks([7; 32], 2_000);
+        manager.state_mut().recording.playing = Some(2);
+        let saved = manager.state_ref().status_snapshot();
+        assert!(saved.playing && saved.speaker_live && saved.animating());
+        assert_eq!(saved.playback_wave, [7; 32]);
+        assert_eq!(saved.recording_wave, [0; 32]);
+
+        manager.clear_playback_peaks();
+        manager.state_mut().recording.playing = None;
+        let quiet = manager.state_ref().status_snapshot();
+        assert!(!quiet.playing && !quiet.speaker_live && !quiet.animating());
+        assert_eq!(quiet.playback_wave, [0; 32]);
+        assert_eq!(quiet.recording_wave, [0; 32]);
+
         manager.state_mut().playback.phase = PlaybackPhase::Playing;
         manager.state_mut().playback.muted = true;
         manager.observe_camera(true);
+        manager.observe_playback_peaks([7; 32], 3_000);
         let playing = manager.state_ref().status_snapshot();
-        assert!(playing.playing && playing.muted && playing.camera && playing.animating());
-        assert_eq!(playing.waveform, [7; 32]);
+        assert!(
+            playing.playing
+                && playing.muted
+                && playing.camera
+                && playing.speaker_live
+                && playing.animating()
+        );
+        assert_eq!(playing.playback_wave, [7; 32]);
+
+        tap_in_place(&mut manager);
+        manager.apply_capture(loud(8_000), 3_000);
+        let both = manager.state_ref().status_snapshot();
+        assert!(both.recording && both.playing && both.mic_live && both.speaker_live);
+        assert_eq!(both.playback_wave, [7; 32]);
+        assert_eq!(
+            both.recording_wave,
+            manager
+                .state_ref()
+                .audio
+                .view
+                .live
+                .envelope
+                .recent_scope::<32>()
+        );
     }
 
     #[test]
@@ -171,13 +228,13 @@ mod tests {
         let mut manager = on_audio_page();
         let mut lost = loud(1_000);
         lost.fault = Some("the codec did not answer on I2C");
-        manager.apply_capture(lost);
+        manager.apply_capture(lost, 0);
         assert_eq!(
             manager.state().audio_snapshot().health,
             Health::Down("the codec did not answer on I2C"),
             "a fault reaches the page instead of dropping the part"
         );
-        manager.apply_capture(loud(1_000));
+        manager.apply_capture(loud(1_000), 0);
         assert_eq!(
             manager.state().audio_snapshot().health,
             Health::Ready,
@@ -188,7 +245,7 @@ mod tests {
     #[test]
     fn a_capture_poll_is_kept_only_when_audio_is_enabled() {
         let mut disabled = DeviceManager::new();
-        disabled.apply_capture(loud(8_000));
+        disabled.apply_capture(loud(8_000), 0);
         assert_eq!(disabled.state().audio.view.live.envelope.committed(), 0);
 
         let mut enabled = DeviceManager::boot(Boot {
@@ -198,7 +255,7 @@ mod tests {
             },
             ..Default::default()
         });
-        enabled.apply_capture(loud(8_000));
+        enabled.apply_capture(loud(8_000), 0);
         assert_eq!(enabled.state().audio.view.live.envelope.committed(), 1);
         assert_eq!(
             enabled.state().audio.phase,
@@ -213,7 +270,7 @@ mod tests {
         tap_in_place(&mut manager);
         assert_eq!(manager.state().audio.phase, AudioPhase::Recording);
 
-        manager.apply_capture(loud(8_000));
+        manager.apply_capture(loud(8_000), 0);
         tap_in_place(&mut manager);
         assert_eq!(manager.state().audio.phase, AudioPhase::Stopped);
         assert_eq!(
@@ -227,12 +284,12 @@ mod tests {
     fn a_stopped_capture_keeps_what_it_caught() {
         let mut manager = on_audio_page();
         tap_in_place(&mut manager);
-        manager.apply_capture(loud(8_000));
+        manager.apply_capture(loud(8_000), 0);
         tap_in_place(&mut manager);
         let stopped = manager.state().audio.view.captured;
 
         let polled_on = loud(20_000);
-        manager.apply_capture(polled_on);
+        manager.apply_capture(polled_on, 0);
         assert_eq!(
             manager.state().audio.view.captured,
             stopped,

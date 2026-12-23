@@ -203,7 +203,7 @@ DMA 链在 `rearm`/`resume` 失败也走同一条路：留回 `parked`、记下�
 - 三次独立会话 18–19 帧 / 16.2–16.7 s = 1.11–1.14 fps，音频 9.2–9.4 kB/s；期间每次 7 个 HTTP 探测全 200（1.9–7.4 s），没有 `no descriptor completed`，也没有视频帧被发送门限丢掉。
 - 空闲（Menu 页）ping 0% 丢包、avg 15.7–17.9 ms；停在 Camera 页预览时 avg 273 ms（预览必须开钟）；切回 Menu 后回到 17.9 ms。
 - 停钟恢复失败的兜底：`restart` 写窗口失败就清 `ready` 并记原因，下一次轮询走完整 `bring_up`，不再每 500 ms 开满 1 s 钟把链路打死。
-- 流式期间本地面板不画面面：`WANT_VIDEO && !WANT_REMOTE` 时 `paint_camera` 只 `capture()` 编码、不 `present`（`CameraPaint::Stream { remote: false }` 直接返回 false），用户在板子前的眼睛看到的是自己那一页；采集与编码照常。`WANT_VIDEO | WANT_REMOTE` 同时开时仍按时间节拍采集并叠浏览器画面；仅 `WANT_REMOTE`（`RemoteOnly`）不碰传感器，只按浏览器帧 generation 每帧画一次并 park，见下节。
+- 流式期间本地面板不画整页：`WANT_VIDEO && !WANT_REMOTE` 时 `paint_camera` 只 `capture()` 编码、不 `present`（`CameraPaint::Stream { remote: false }` 直接返回 false），用户在板子前看到的内容区仍是自己那一页；采集与编码照常。相机占用帧缓冲期间通过 `ScreenPainter::paint_footer` 只重画底部 12 行状态带并只传 `footer_damage()`（`overwritten` 强制补回，保留 CPU 上次 `ground`），所以 `CAM`、活动图标与波形在流式输出时继续更新，而面板内容区不被相机画面覆盖。`WANT_VIDEO | WANT_REMOTE` 同时开时仍按时间节拍采集并叠浏览器画面；仅 `WANT_REMOTE`（`RemoteOnly`）不碰传感器，只按浏览器帧 generation 每帧画一次并 park，见下节。
 
 `[实测]` 取帧的时间账必须用真实时钟：协调器的帧时钟在迟到的一趟里会跳过 `STEP_MS` 直接补到墙钟，`capture` 开始 31 ms 后就被算成 1500 ms，触发一次假的 `no descriptor completed` 并丢掉那一帧。`CameraFeed` 因此自己持有 `Instant` 起点，`camera_due`、捕获预算与 DMA stall 判定都读它，不读帧时钟。
 

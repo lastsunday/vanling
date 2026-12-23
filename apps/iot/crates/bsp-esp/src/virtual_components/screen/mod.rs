@@ -48,6 +48,9 @@ pub struct Screen {
     frame: &'static mut [u8],
     owner: FrameOwner,
     camera: CameraFeed,
+    /// Last ground the CPU painted, retained while the camera owns the buffer for footer-only
+    /// repaints.
+    ground: Option<Rgb>,
     metrics: Metrics,
     pending: Option<Pending>,
     /// A fill landed after the last page was drawn, so the next `repaint` has work even
@@ -77,6 +80,7 @@ impl Screen {
                 frame,
                 owner: FrameOwner::NeedsPaint,
                 camera: CameraFeed::new(),
+                ground: None,
                 metrics: Metrics::new(),
                 pending: None,
                 page_dirty: true,
