@@ -352,7 +352,12 @@ describe('the device WebSocket connection', () => {
     control.open();
     control.receive({ t: 'ready' });
     control.receive({ t: 'describe', id: 1, device: info });
-    connection.openVideo({ video: true, remote: false, fps: 2 });
+    connection.openVideo({
+      video: true,
+      remote: false,
+      videoTier: 'low',
+      remoteTier: 'medium',
+    });
     const video = FakeSocket.sockets[1]!;
     video.open();
 
@@ -385,13 +390,24 @@ describe('the device WebSocket connection', () => {
     control.receive({ t: 'describe', id: 1, device: info });
     const frames: ArrayBuffer[] = [];
     connection.onVideoBinary((payload) => frames.push(payload));
-    connection.openVideo({ video: true, remote: false, fps: 2 });
+    connection.openVideo({
+      video: true,
+      remote: false,
+      videoTier: 'low',
+      remoteTier: 'medium',
+    });
     const video = FakeSocket.sockets[1]!;
     expect(video.url).toBe('wss://vanling.local/ws/video');
     video.open();
     expect(sent(video)).toEqual([
       { t: 'hello', key: 'ABCD2345' },
-      { t: 'media', video: true, remote: false, fps: 2 },
+      {
+        t: 'media',
+        video: true,
+        remote: false,
+        videoTier: 'low',
+        remoteTier: 'medium',
+      },
     ]);
     const frame = new Uint8Array([7, 8]).buffer;
     video.onmessage?.({ data: frame });
@@ -399,7 +415,8 @@ describe('the device WebSocket connection', () => {
     connection.openVideo({
       video: true,
       remote: true,
-      fps: 1,
+      videoTier: 'high',
+      remoteTier: 'unlimited',
       cameraWidth: 160,
       cameraHeight: 120,
       cameraQuality: 60,
@@ -409,7 +426,8 @@ describe('the device WebSocket connection', () => {
       t: 'media',
       video: true,
       remote: true,
-      fps: 1,
+      videoTier: 'high',
+      remoteTier: 'unlimited',
       cameraWidth: 160,
       cameraHeight: 120,
       cameraQuality: 60,

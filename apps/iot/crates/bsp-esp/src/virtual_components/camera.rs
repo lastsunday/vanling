@@ -31,6 +31,10 @@ pub trait SensorStart {
     /// clock and does not stream again until its output registers are written, while the reset
     /// and the power-on table are still in place (`@/records/iot/camera.md`).
     fn restart(&mut self) -> Result<(), &'static str>;
+
+    /// Re-runs the reset and power-on table after a stalled stream; re-arming the DMA alone
+    /// leaves a frozen part silent.
+    fn recover(&mut self) -> Result<(), &'static str>;
 }
 
 impl<D: I2c> WindowReadable for Gc2145<D> {
@@ -399,6 +403,8 @@ pub struct Gc2145Capture<S> {
     fault: Option<&'static str>,
     /// When the sensor was last asked, so a dead part is not polled every frame.
     retried_at_ms: Option<u64>,
+    /// Last full sensor reset during a stall, so a persistent stall does not hammer the bus.
+    recovered_at_ms: Option<u64>,
 }
 
 impl<S> Gc2145Capture<S> {
@@ -425,6 +431,7 @@ impl<S> Gc2145Capture<S> {
             ready: true,
             fault: None,
             retried_at_ms: None,
+            recovered_at_ms: None,
         }
     }
 
@@ -451,6 +458,7 @@ impl<S> Gc2145Capture<S> {
             ready: false,
             fault: None,
             retried_at_ms: None,
+            recovered_at_ms: None,
         };
         match start {
             Ok(transfer) => capture.transfer = Some(transfer),
@@ -485,6 +493,7 @@ impl<S> Gc2145Capture<S> {
             ready: false,
             fault: Some(START_FAULT),
             retried_at_ms: None,
+            recovered_at_ms: None,
         }
     }
 
@@ -588,6 +597,7 @@ impl<S: WindowReadable + SensorStart> Gc2145Capture<S> {
         };
         if pick.finished > self.finished {
             self.advanced_at = Some(now_ms);
+            self.recovered_at_ms = None;
         }
         self.finished = pick.finished;
         if pick.unchanged {
@@ -627,6 +637,26 @@ impl<S: WindowReadable + SensorStart> Gc2145Capture<S> {
             if running { "running" } else { "stopped" },
             self.restarts
         );
+        let recover = self
+            .recovered_at_ms
+            .is_none_or(|at| now_ms.saturating_sub(at) >= SENSOR_RETRY_MS);
+        if recover {
+            self.recovered_at_ms = Some(now_ms);
+            match self.sensor.recover() {
+                Ok(()) => {
+                    self.ready = true;
+                    self.fault = None;
+                    self.geometry = None;
+                    log::info!("[CAM] sensor reinitialized after a stalled stream");
+                }
+                Err(reason) => {
+                    self.ready = false;
+                    self.fault = Some(reason);
+                    self.retried_at_ms = None;
+                    log::warn!("[CAM] sensor did not recover from the stall: {reason}");
+                }
+            }
+        }
         self.rearm();
         self.counters()
     }

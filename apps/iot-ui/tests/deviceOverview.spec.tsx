@@ -10,7 +10,7 @@ import { info, makeEntry, state } from './fixtures';
 const host = vi.hoisted(() => ({
   tasks: [] as string[],
   controller: { stopTask: () => {}, stopFile: () => {} },
-  media: { id: 'device', fps: '5' },
+  media: { id: 'device', videoTier: 'medium', remoteTier: 'medium' },
 }));
 
 vi.mock('../src/mediaController', () => ({

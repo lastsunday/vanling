@@ -324,9 +324,6 @@ function TasksCell({
               {t('media.mutedBadge')}
             </Badge>
           ) : null}
-          {task === 'deviceVideo' ? (
-            <span className="device-list-task-meta mono">{media.fps} fps</span>
-          ) : null}
         </div>
       ))}
       {hidden > 0 ? (

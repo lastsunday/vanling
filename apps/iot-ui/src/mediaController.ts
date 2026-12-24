@@ -3,6 +3,7 @@ import {
   DEFAULT_AUDIO_CONFIG,
   DEFAULT_CAMERA_SETTINGS,
   DEFAULT_REMOTE_SETTINGS,
+  DEFAULT_RESOURCE_TIER,
   MediaSession,
   paintDeviceFrame,
   recordingOgg,
@@ -12,6 +13,7 @@ import {
   type FileAnalysis,
   type FileStatus,
   type RecordingChunk,
+  type ResourceTier,
   type VideoSettings,
 } from './media';
 import type { DeviceSession } from './session';
@@ -210,7 +212,8 @@ export interface MediaSnapshot {
   talking: boolean;
   deviceVideo: boolean;
   remote: boolean;
-  fps: string;
+  videoTier: ResourceTier;
+  remoteTier: ResourceTier;
   cameraSettings: VideoSettings;
   remoteSettings: VideoSettings;
   audioConfig: AudioConfig;
@@ -263,7 +266,8 @@ const INITIAL: MediaSnapshot = {
   talking: false,
   deviceVideo: false,
   remote: false,
-  fps: '1',
+  videoTier: DEFAULT_RESOURCE_TIER,
+  remoteTier: DEFAULT_RESOURCE_TIER,
   cameraSettings: { ...DEFAULT_CAMERA_SETTINGS },
   remoteSettings: { ...DEFAULT_REMOTE_SETTINGS },
   audioConfig: DEFAULT_AUDIO_CONFIG,
@@ -787,7 +791,7 @@ export class MediaController {
         return;
       }
       this.attachPreview(stream);
-      this.media.startCameraFrames(Number(this.state.fps));
+      this.media.startCameraFrames();
       this.patch({ remote: true });
       this.applyVideoLane();
     } catch (problem) {
@@ -795,15 +799,22 @@ export class MediaController {
     }
   }
 
-  setFps(next: string): void {
-    if (next === this.state.fps) {
+  setVideoTier(next: ResourceTier): void {
+    if (next === this.state.videoTier) {
       return;
     }
-    this.patch({ fps: next });
-    if (this.state.remote && this.connected) {
-      this.media.startCameraFrames(Number(next));
+    this.patch({ videoTier: next });
+    if (this.state.deviceVideo) {
+      this.applyVideoLane();
     }
-    if (this.state.deviceVideo || this.state.remote) {
+  }
+
+  setRemoteTier(next: ResourceTier): void {
+    if (next === this.state.remoteTier) {
+      return;
+    }
+    this.patch({ remoteTier: next });
+    if (this.state.remote) {
       this.applyVideoLane();
     }
   }
@@ -835,7 +846,8 @@ export class MediaController {
       this.session.openVideo({
         video: this.state.deviceVideo,
         remote: this.state.remote,
-        fps: Number(this.state.fps),
+        videoTier: this.state.videoTier,
+        remoteTier: this.state.remoteTier,
         cameraWidth: geometry.width,
         cameraHeight: geometry.height,
         cameraQuality: camera.quality,

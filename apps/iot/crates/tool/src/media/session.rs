@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 
 /// One stdin piece; `s_client` closes the lane when a single read returns its whole 16 KiB.
 const STDIN_PIECE: usize = 4 * 1024;
-/// Room for the pipe to drain between pieces, well under a frame period at 2 fps.
+/// Room for the pipe to drain between pieces, well under the upload probe's 100 ms interval.
 const STDIN_GAP: Duration = Duration::from_millis(15);
 
 /// One open socket and the reader thread that keeps `stdin` free for pings and requests.

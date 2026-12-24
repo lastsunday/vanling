@@ -3,8 +3,8 @@ title = "IoT Implementation Records"
 weight = 10
 sort_by = "weight"
 [extra]
-source_file_hash = "c87d93ce387177e86c99333c081435665126369a"
-translated_at = "2026-12-23T04:32:03Z"
+source_file_hash = "aad43408010ab8d212fb0b1f230491d20d801a48"
+translated_at = "2026-12-24T09:11:21Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -22,18 +22,20 @@ Conclusions first; numbers stay only when the number is the conclusion. Basis ta
 | Finding | Conclusion |
 | --- | --- |
 | How the field of view is computed | **output width ÷ array width, independent of any register value**; ratio 5 divides evenly, so 320×240 is the full view |
-| bins and frame rate | Two faces of one switch: this repository writes `0x00` (full view, 4.5 fps); `0x01` gives a higher frame rate but a narrower view |
+| bins and frame rate | Two faces of one switch: this repository writes `0x00` (full view; 4.5 fps under the old `0xfa = 0x10`, about 10 fps after `0xfa = 0x00`); `0x01` gives a higher frame rate but a narrower view |
 | ratio steps | ratio 5 is the only step that reads the whole array; 1 yields no frame, 3/4 are undersampled |
 | Scalar mode `0xfd` | Doubles frame rate but gives a narrower view; it is not written, leaving the power-on table at `0x00`, only read back to confirm it is off |
+| `0xfa` divider | The power-on table's last write changed from `0x10` to `0x00`, taking the full screen 5.0→10.5 fps with view and pixels unchanged; `0xfa[7:4]` is divide_by |
 | Ring descriptor chain | **Withdrawn; the linear chain stays**: the peripheral stops before completing one lap |
 | The linear chain drops bytes | One dropped byte shifts every later line by one line (moving banding), so the ring must be a whole frame |
 | PSRAM ring | **Always writes garbage**: esp-hal cannot express `internal SRAM only` |
-| Frame-rate ceiling | Comes from data volume, **not** AEC exposure; faster needs a smaller window or a different part |
-| Pixel clock | Fixed at 24 MHz; at 20 MHz the PLL will not lock, the picture is structurally correct but entirely noise, and every register reads back normally |
+| Media resource tiers | Each camera direction has `low`/`medium`/`high`/`unlimited` tiers that grant per-second JPEG-byte and executor-work-millisecond budgets without promising an actual fps; `Unlimited` sets no software budget, and S3/default calibration is device 5,000/60, 10,000/120, 18,000/200 and uplink 4,000/50, 8,000/100, 16,000/200 |
+| Pixel clock | Fixed at 24 MHz (RGB565 needs 2 PCLKs per pixel); at 20 MHz the PLL will not lock, the picture is structurally correct but entirely noise, and every register reads back normally |
 | Entering/leaving the Camera page repeatedly | The chain is rebuilt each time and blocks once built; render side 8% → 29–36% |
-| The blank window on entry | ~192 ms, not shortenable; a `CAMERA WAIT` transition frame mitigates it |
+| The blank window on entry | ~192 ms at the old divider; the new gap after `0xfa = 0x00` has not been measured separately, and a `CAMERA WAIT` transition frame mitigates it |
 | Panel read-back | **The panel has no MISO**, so every register reads `0x00` and verification is visual only |
 | Frame-buffer owner | `FrameOwner` with three variants makes the fourth combination unrepresentable (two flags once deadlocked permanently) |
+| Streaming footer leak | S3 internal DRAM is not D-cached; writing the shared buffer's bottom 12 rows while DMA is active ships them in the JPEG, so `CapturePass` calls `paint_footer` only on a gated `Gated` pass |
 | Panel double buffering | **Rejected**: a PSRAM staging copy buys +16% frame rate, the core goes 40% → 84%, and the Wi-Fi association window contains a 674 ms frame |
 | Breath repaints | **Decoupled**: the lamp's breath, not the page, was repainting the whole panel; steady pages 40% → 0–1% |
 
@@ -123,7 +125,7 @@ Conclusions first; numbers stay only when the number is the conclusion. Basis ta
 | Finding | Conclusion |
 | --- | --- |
 | Why `vanling.local` | `getUserMedia` needs a secure context; a certificate cannot name a DHCP address, so the page uses a name and the firmware answers A over mDNS |
-| Media lanes | `0x11`–`0x15` ride two WebSockets; device video is 320×240 colour baseline JPEG (quality 65, 40 KiB ceiling, 1.8–2.8 fps), browser upstream is 160×120 RGB565 (38,400 B per frame, 1–2 fps, upscaled 2× on the device), audio is 16 kHz Opus (live at 24 kbit/s, a 20 ms packet ≈ 61 B ≈ 3 kB/s), file playback uses `0x15` batches (48 kbit/s file audio, ≤200 packets and whole frame <32 KiB, 33 KiB S3 control RX), and each control connection has independent live/file mixer channels where cues and streams finish independently |
+| Media lanes | `0x11`–`0x15` ride two WebSockets; device video is 320×240 colour baseline JPEG (default quality 80, 30..100, 256 KiB ceiling, optional 160×120/256×192 and grayscale), browser upstream is 320×240 JPEG (256 KiB ceiling, decoded and scaled to the 320×240 panel by the device), and each direction has its own `low`/`medium`/`high`/`unlimited` resource tier (charged against per-second JPEG-byte and executor-work-millisecond budgets, promising no fps), audio is 16 kHz Opus (live at 24 kbit/s, a 20 ms packet ≈ 61 B ≈ 3 kB/s), file playback uses `0x15` batches (48 kbit/s file audio, ≤200 packets and whole frame <32 KiB, 33 KiB S3 control RX), and each control connection has independent live/file mixer channels where cues and streams finish independently |
 | Speaker observability | `{"t":"speaker","query":true}` returns `rejected_batches` (whole file batches refused) and `pcm_underruns`/`pcm_underrun_ms` (mid-stream PCM gaps that resumed, excluding tail release and flush-discarded gaps) beside `samples`/`dropped`/`flushes` |
 | When the device camera frames | **Decided by `WANT_VIDEO`/`WANT_REMOTE`, not by the page**; ending the stream repaints the user's page, and audio is never page-bound either; `iot-tool media page` measured frames on the Menu page |
 | Certificate key | One key for every build, LAN-only; upstream `rustls-rustcrypto` says it is not for production |

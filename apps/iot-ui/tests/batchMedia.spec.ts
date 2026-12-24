@@ -38,7 +38,7 @@ interface FakeController {
   subscribe: () => () => void;
   getSnapshot: () => { id: string; deviceRecording?: boolean };
   setDeviceVideo: ReturnType<typeof vi.fn>;
-  setFps: ReturnType<typeof vi.fn>;
+  setVideoTier: ReturnType<typeof vi.fn>;
   setListening: ReturnType<typeof vi.fn>;
   setTalking: ReturnType<typeof vi.fn>;
   setAudioConfig: ReturnType<typeof vi.fn>;
@@ -94,7 +94,7 @@ function install(
     subscribe: () => () => {},
     getSnapshot: () => ({ id: entry.id, deviceRecording: options.recording ?? false }),
     setDeviceVideo: vi.fn(),
-    setFps: vi.fn(),
+    setVideoTier: vi.fn(),
     setListening: vi.fn(),
     setTalking: vi.fn(() => Promise.resolve()),
     setAudioConfig: vi.fn(),
@@ -195,10 +195,10 @@ describe('batch media facade', () => {
     ]);
 
     reports.length = 0;
-    facade.setFps('2');
+    facade.setVideoTier('high');
     facade.setListening(true);
     facade.setPlayVolume(45);
-    expect(supported.controller.setFps).toHaveBeenCalledWith('2');
+    expect(supported.controller.setVideoTier).toHaveBeenCalledWith('high');
     expect(supported.controller.setListening).toHaveBeenCalledWith(true);
     expect(supported.controller.setPlayVolume).toHaveBeenCalledWith(45);
     expect(reports.filter((item) => item.id === entryA.id && item.feedback === 'sent')).toHaveLength(3);

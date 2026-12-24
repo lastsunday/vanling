@@ -29,7 +29,9 @@ import {
   spectrumBands,
   CAMERA_HEIGHT,
   CAMERA_WIDTH,
-  UPLINK_FPS_MAX,
+  DEFAULT_RESOURCE_TIER,
+  RESOURCE_TIERS,
+  UPLINK_PROBE_MS,
   UPLINK_HEIGHT,
   UPLINK_JPEG_MAX,
   UPLINK_WIDTH,
@@ -502,15 +504,20 @@ describe('the browser camera uplink', () => {
     ]).toEqual([0x17, 0x01, 0x40, 0x00, 0xf0, 0xff, 0xd8, 0xff]);
   });
 
-  it('keeps the panel geometry, the two-picture pace and the 48 KiB cap', () => {
+  it('keeps the panel geometry and the 256 KiB cap', () => {
     expect([
       CAMERA_WIDTH,
       CAMERA_HEIGHT,
       UPLINK_WIDTH,
       UPLINK_HEIGHT,
-      UPLINK_FPS_MAX,
       UPLINK_JPEG_MAX,
-    ]).toEqual([320, 240, 320, 240, 2, 49_152]);
+    ]).toEqual([320, 240, 320, 240, 262_144]);
+  });
+
+  it('offers resource tiers and probes the uplink at a neutral cadence', () => {
+    expect(RESOURCE_TIERS).toEqual(['low', 'medium', 'high', 'unlimited']);
+    expect(DEFAULT_RESOURCE_TIER).toBe('medium');
+    expect(UPLINK_PROBE_MS).toBe(100);
   });
 
   it('offers the same JPEG geometry and format presets in both directions', () => {
@@ -519,7 +526,7 @@ describe('the browser camera uplink', () => {
       '256x192',
       '320x240',
     ]);
-    expect(VIDEO_QUALITIES).toEqual([40, 60, 80]);
+    expect(VIDEO_QUALITIES).toEqual([40, 60, 80, 100]);
     expect(videoGeometry('256x192')).toEqual({ width: 256, height: 192 });
     expect(videoGeometry('unknown')).toEqual({ width: 320, height: 240 });
     expect(DEFAULT_CAMERA_SETTINGS).toEqual({

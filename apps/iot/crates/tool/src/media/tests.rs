@@ -2,10 +2,11 @@ use super::audio::{
     BITRATE_BPS, COMPLEXITY, FILE_BATCH_BYTES, FILE_BATCH_PACKETS, FRAME_MS, FRAME_SAMPLES,
     MAX_PACKET_BYTES, new_decoder, new_encoder, pack_file_batch, tone_pcm,
 };
-use super::checks::{FrameWindow, UPLINK_FPS_MAX, uplink_fps};
+use super::checks::{FrameWindow, REMOTE_PROBE_MS, remote_request, video_request};
 use super::session::{frame_bytes, parse_speaker_ack};
 use super::video::{UPLINK_HEIGHT, UPLINK_WIDTH, chroma_over_brightness, remote_frame};
 use super::{LANE_AUDIO_FILE, LANE_VIDEO_IN, MIC_HZ, Options};
+use iot_core::drivers::media::ResourceTier;
 use opus_pure::{
     Application as PureApplication, OpusDecoder as PureDecoder, OpusEncoder as PureEncoder,
     RateControl,
@@ -46,7 +47,7 @@ fn opus1_and_opus_pure_interoperate_both_ways() {
     assert!(decoded.iter().any(|&sample| sample != 0));
 }
 
-fn asking(fps: Option<u32>) -> Options {
+fn asking(tier: Option<ResourceTier>) -> Options {
     Options {
         host: "192.0.2.10".into(),
         port: 443,
@@ -55,17 +56,27 @@ fn asking(fps: Option<u32>) -> Options {
         secs: 2.0,
         out: None,
         page: None,
-        fps,
+        tier,
     }
 }
 
-/// The page's camera never sends faster than `UPLINK_FPS_MAX`, so a higher request would
-/// only measure the tool's own pipe.
 #[test]
-fn the_uplink_pace_is_capped_where_the_page_caps_it() {
-    assert_eq!(uplink_fps(&asking(None)), 2);
-    assert_eq!(uplink_fps(&asking(Some(1))), 1);
-    assert_eq!(uplink_fps(&asking(Some(9))), UPLINK_FPS_MAX);
+fn the_camera_requests_carry_only_the_selected_tier_id() {
+    assert_eq!(
+        video_request(&asking(Some(ResourceTier::High))),
+        r#"{"t":"media","video":true,"videoTier":"high","cameraWidth":320,"cameraHeight":240,"cameraQuality":80,"cameraFormat":"color"}"#
+    );
+    assert_eq!(
+        remote_request(&asking(Some(ResourceTier::Unlimited))),
+        r#"{"t":"media","video":false,"remote":true,"remoteTier":"unlimited"}"#
+    );
+    assert!(!video_request(&asking(None)).contains("Tier"));
+    assert!(!remote_request(&asking(None)).contains("Tier"));
+}
+
+#[test]
+fn the_remote_probe_uses_a_fixed_neutral_cadence() {
+    assert_eq!(REMOTE_PROBE_MS, 100);
 }
 
 /// A picture is one masked frame in the 16-bit length form, which is what makes the device
@@ -107,7 +118,7 @@ fn the_remote_frame_declares_the_geometry_and_moves() {
     );
     assert_eq!(pixels.len(), UPLINK_WIDTH * UPLINK_HEIGHT * 3);
     assert!(
-        first.len() <= 5 + 48 * 1_024,
+        first.len() <= 5 + 256 * 1_024,
         "the frame fits the device lane cap"
     );
     assert_ne!(

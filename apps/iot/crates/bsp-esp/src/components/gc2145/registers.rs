@@ -653,7 +653,9 @@ pub(super) const POWER_ON_REGS: &[(u8, u8)] = &[
     (0xfe, 0x00),
     (0xf7, 0x1d),
     (0xf8, 0x84),
-    (0xfa, 0x10),
+    // divide_by = 0: the output clock runs at the PLL rate; 0x10 halves the measured frame
+    // rate with the same window and pixels (`@/records/iot/camera.md`).
+    (0xfa, 0x00),
     (0x05, 0x01),
     (0x06, 0x18),
     (0x07, 0x00),

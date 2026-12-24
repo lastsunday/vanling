@@ -1,5 +1,6 @@
 //! Host-side tool for the IoT firmware.
 
+use iot_core::drivers::media::ResourceTier;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -26,7 +27,7 @@ fn usage() -> String {
          \n\
          media (renders the real lanes; exits non-zero on a defect):\n\
          \x20 audio|video|page|tone|remote|file --host <ip> --key <key> [--port 443] [--ca <pem>]\n\
-         \x20     [--secs <n>] [--out <dir>] [--page <path>] [--fps <n>]\n\
+         \x20     [--secs <n>] [--out <dir>] [--page <path>] [--tier <low|medium|high|unlimited>]\n\
          \x20     audio: wire rate, gaps and level; video: decode, geometry, colour and block\n\
          \x20     seams; page: switches away from Camera, then requires frames anyway; tone:\n\
          \x20     the speaker's byte rate against the wire's 16 kHz; remote: sends 320x240\n\
@@ -295,7 +296,7 @@ fn media_command(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     let mut secs = None;
     let mut out = None;
     let mut page = None;
-    let mut fps = None;
+    let mut tier = None;
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--host" => host = Some(value(&mut args, &flag)?),
@@ -315,12 +316,11 @@ fn media_command(mut args: impl Iterator<Item = String>) -> Result<(), String> {
             }
             "--out" => out = Some(PathBuf::from(value(&mut args, &flag)?)),
             "--page" => page = Some(value(&mut args, &flag)?),
-            "--fps" => {
-                fps = Some(
-                    value(&mut args, &flag)?
-                        .parse()
-                        .map_err(|error| format!("--fps: {error}"))?,
-                )
+            "--tier" => {
+                let id = value(&mut args, &flag)?;
+                tier = Some(ResourceTier::from_id(&id).ok_or_else(|| {
+                    format!("--tier: unknown tier {id} (low, medium, high or unlimited)")
+                })?);
             }
             other => return Err(format!("unknown argument {other}")),
         }
@@ -344,7 +344,7 @@ fn media_command(mut args: impl Iterator<Item = String>) -> Result<(), String> {
             secs,
             out,
             page,
-            fps,
+            tier,
         },
     )
 }

@@ -15,58 +15,70 @@ use crate::virtual_components::camera::{self as dvp, FrameRing, Gc2145Capture, S
 
 type BoardCamera = Gc2145Capture<Gc2145<SharedI2cDevice>>;
 
-impl SensorStart for Gc2145<SharedI2cDevice> {
-    fn bring_up(&mut self) -> Result<(), &'static str> {
-        let mut delay = Delay::new();
-        self.init(&mut delay)
-            .map_err(|_| "the sensor did not answer")?;
-        self.set_window(
+fn start_sensor(sensor: &mut Gc2145<SharedI2cDevice>, reset: bool) -> Result<(), &'static str> {
+    let mut delay = Delay::new();
+    let started = if reset {
+        sensor.reinit(&mut delay)
+    } else {
+        sensor.init(&mut delay)
+    };
+    started.map_err(|_| "the sensor did not answer")?;
+    sensor
+        .set_window(
             dvp::FRAME_WIDTH,
             dvp::FRAME_HEIGHT,
             EXTRACT_RATIO,
             &mut delay,
         )
         .map_err(|_| "the sensor would not set its window")?;
-        self.set_hmirror(true)
-            .map_err(|_| "the sensor would not mirror")?;
-        let chip_id = self.read_id().map_err(|_| "the sensor id would not read")?;
-        log::info!("[CAM] sensor id {chip_id:#06x}");
-        if let Ok(geometry) = self.read_window_geometry() {
-            let format = self.read_format().unwrap_or_default();
-            log::info!(
-                "[CAM] sensor reports {}x{} out, read {}x{} at {},{} ratio {}:{}, format \
-                 0x{format:02x} (RGB565 is 0x{FORMAT_RGB565:02x})",
-                geometry.out_width,
-                geometry.out_height,
-                geometry.win_width,
-                geometry.win_height,
-                geometry.row_start,
-                geometry.col_start,
-                geometry.subsample >> 4,
-                geometry.subsample & 0x0f,
-            );
-            log::debug!(
-                "[CAM] decim regs: 0x99=0x{:02x} 0x9a=0x{:02x} bins={:02x?} crop={}",
-                geometry.subsample,
-                geometry.subsample_mode,
-                geometry.sub_bins,
-                u8::from(geometry.crop_enabled),
-            );
-        }
-        if let Ok(colour) = self.read_colour() {
-            log::info!(
-                "[CAM] colour: gain 0x{:02x}, awb r/g/b 0x{:02x}/0x{:02x}/0x{:02x}, \
-                 saturation auto 0x{:02x} cb/cr 0x{:02x}/0x{:02x}",
-                colour.global,
-                colour.red,
-                colour.green,
-                colour.blue,
-                colour.auto_saturation,
-                colour.cb,
-                colour.cr,
-            );
-        }
-        Ok(())
+    sensor
+        .set_hmirror(true)
+        .map_err(|_| "the sensor would not mirror")?;
+    let chip_id = sensor
+        .read_id()
+        .map_err(|_| "the sensor id would not read")?;
+    log::info!("[CAM] sensor id {chip_id:#06x}");
+    if let Ok(geometry) = sensor.read_window_geometry() {
+        let format = sensor.read_format().unwrap_or_default();
+        log::info!(
+            "[CAM] sensor reports {}x{} out, read {}x{} at {},{} ratio {}:{}, format \
+             0x{format:02x} (RGB565 is 0x{FORMAT_RGB565:02x})",
+            geometry.out_width,
+            geometry.out_height,
+            geometry.win_width,
+            geometry.win_height,
+            geometry.row_start,
+            geometry.col_start,
+            geometry.subsample >> 4,
+            geometry.subsample & 0x0f,
+        );
+        log::debug!(
+            "[CAM] decim regs: 0x99=0x{:02x} 0x9a=0x{:02x} bins={:02x?} crop={}",
+            geometry.subsample,
+            geometry.subsample_mode,
+            geometry.sub_bins,
+            u8::from(geometry.crop_enabled),
+        );
+    }
+    if let Ok(colour) = sensor.read_colour() {
+        log::info!(
+            "[CAM] colour: gain 0x{:02x}, awb r/g/b 0x{:02x}/0x{:02x}/0x{:02x}, \
+             saturation auto 0x{:02x} cb/cr 0x{:02x}/0x{:02x}",
+            colour.global,
+            colour.red,
+            colour.green,
+            colour.blue,
+            colour.auto_saturation,
+            colour.cb,
+            colour.cr,
+        );
+    }
+    Ok(())
+}
+
+impl SensorStart for Gc2145<SharedI2cDevice> {
+    fn bring_up(&mut self) -> Result<(), &'static str> {
+        start_sensor(self, false)
     }
 
     fn restart(&mut self) -> Result<(), &'static str> {
@@ -75,6 +87,10 @@ impl SensorStart for Gc2145<SharedI2cDevice> {
         // is the only caller that needs one.
         self.restart_window(dvp::FRAME_WIDTH, dvp::FRAME_HEIGHT, EXTRACT_RATIO)
             .map_err(|_| "the sensor would not set its window")
+    }
+
+    fn recover(&mut self) -> Result<(), &'static str> {
+        start_sensor(self, true)
     }
 }
 

@@ -21,13 +21,14 @@ pub const REMOTE_HEIGHT: usize = CAMERA_HEIGHT;
 pub const REMOTE_BYTES: usize = REMOTE_WIDTH * REMOTE_HEIGHT * 2;
 /// The decoder's RGB888 output workspace, reused frame to frame.
 pub const REMOTE_RGB_BYTES: usize = REMOTE_WIDTH * REMOTE_HEIGHT * 3;
-/// Largest JPEG the browser lane accepts.
-pub const REMOTE_JPEG_MAX: usize = 48 * 1_024;
+/// Largest JPEG either camera lane accepts; 256 KiB holds a worst-case 320x240 quality 100
+/// colour frame.
+pub const REMOTE_JPEG_MAX: usize = 256 * 1_024;
 pub const CAMERA_STEP: usize = 1;
-/// The 40 KiB cap holds a colour frame at this quality; `camera_ms` paces the stream, not size.
+/// The resource budget paces the stream; quality 100 needs the same 256 KiB frame cap.
 pub const CAMERA_QUALITY_DEFAULT: u8 = 80;
 pub const CAMERA_QUALITY_MIN: u8 = 30;
-pub const CAMERA_QUALITY_MAX: u8 = 80;
+pub const CAMERA_QUALITY_MAX: u8 = 100;
 /// Selectable JPEG output geometries, shared by both camera directions. Side ratios stay 4:3.
 pub const VIDEO_GEOMETRIES: [(usize, usize); 3] = [(160, 120), (256, 192), (320, 240)];
 
@@ -39,8 +40,275 @@ pub struct JpegSettings {
     pub quality: u8,
     pub gray: bool,
 }
-/// The sensor's window is the panel's, and both axes divide by any step this cap allows.
-pub const CAMERA_MAX_BYTES: usize = 40 * 1_024;
+/// Device-stream frame ceiling; the worst-case 320x240 quality 100 colour frame fits with margin.
+pub const CAMERA_MAX_BYTES: usize = 256 * 1_024;
+
+/// A client-selected ceiling on what one stream may spend; it promises no frame rate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResourceTier {
+    Low,
+    Medium,
+    High,
+    Unlimited,
+}
+
+impl ResourceTier {
+    pub const DEFAULT: Self = Self::Medium;
+    pub const ALL: [Self; 4] = [Self::Low, Self::Medium, Self::High, Self::Unlimited];
+
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::Unlimited => "unlimited",
+        }
+    }
+
+    pub const fn index(self) -> u8 {
+        match self {
+            Self::Low => 0,
+            Self::Medium => 1,
+            Self::High => 2,
+            Self::Unlimited => 3,
+        }
+    }
+
+    pub fn from_index(index: u8) -> Option<Self> {
+        Self::ALL.into_iter().find(|tier| tier.index() == index)
+    }
+
+    pub fn from_id(id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|tier| tier.id() == id)
+    }
+}
+
+/// Per-second spend ceilings; a zero axis is unconstrained. Actual rate follows frame size and work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StreamBudget {
+    pub bytes_per_second: u32,
+    pub work_ms_per_second: u32,
+}
+
+impl StreamBudget {
+    pub const UNLIMITED: Self = Self {
+        bytes_per_second: 0,
+        work_ms_per_second: 0,
+    };
+
+    pub const fn is_unlimited(self) -> bool {
+        self.bytes_per_second == 0 && self.work_ms_per_second == 0
+    }
+}
+
+/// A board's calibration for the three finite tiers; `Unlimited` has no entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BudgetTable {
+    pub low: StreamBudget,
+    pub medium: StreamBudget,
+    pub high: StreamBudget,
+}
+
+impl BudgetTable {
+    pub const fn of(self, tier: ResourceTier) -> StreamBudget {
+        match tier {
+            ResourceTier::Low => self.low,
+            ResourceTier::Medium => self.medium,
+            ResourceTier::High => self.high,
+            ResourceTier::Unlimited => StreamBudget::UNLIMITED,
+        }
+    }
+}
+
+/// Each board calibrates the device stream and browser upload lanes independently.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MediaBudgets {
+    pub device: BudgetTable,
+    pub upload: BudgetTable,
+}
+
+/// Board-neutral conservative fallback until a board calls [`set_budgets`] during bring-up.
+pub const DEFAULT_BUDGETS: MediaBudgets = MediaBudgets {
+    device: BudgetTable {
+        low: StreamBudget {
+            bytes_per_second: 5_000,
+            work_ms_per_second: 60,
+        },
+        medium: StreamBudget {
+            bytes_per_second: 10_000,
+            work_ms_per_second: 120,
+        },
+        high: StreamBudget {
+            bytes_per_second: 18_000,
+            work_ms_per_second: 200,
+        },
+    },
+    upload: BudgetTable {
+        low: StreamBudget {
+            bytes_per_second: 4_000,
+            work_ms_per_second: 50,
+        },
+        medium: StreamBudget {
+            bytes_per_second: 8_000,
+            work_ms_per_second: 100,
+        },
+        high: StreamBudget {
+            bytes_per_second: 16_000,
+            work_ms_per_second: 200,
+        },
+    },
+};
+
+static VIDEO_TIER: AtomicU8 = AtomicU8::new(ResourceTier::DEFAULT.index());
+static REMOTE_TIER: AtomicU8 = AtomicU8::new(ResourceTier::DEFAULT.index());
+static DEVICE_BYTES: [AtomicU32; 3] = [
+    AtomicU32::new(DEFAULT_BUDGETS.device.low.bytes_per_second),
+    AtomicU32::new(DEFAULT_BUDGETS.device.medium.bytes_per_second),
+    AtomicU32::new(DEFAULT_BUDGETS.device.high.bytes_per_second),
+];
+static DEVICE_WORK: [AtomicU32; 3] = [
+    AtomicU32::new(DEFAULT_BUDGETS.device.low.work_ms_per_second),
+    AtomicU32::new(DEFAULT_BUDGETS.device.medium.work_ms_per_second),
+    AtomicU32::new(DEFAULT_BUDGETS.device.high.work_ms_per_second),
+];
+static UPLOAD_BYTES: [AtomicU32; 3] = [
+    AtomicU32::new(DEFAULT_BUDGETS.upload.low.bytes_per_second),
+    AtomicU32::new(DEFAULT_BUDGETS.upload.medium.bytes_per_second),
+    AtomicU32::new(DEFAULT_BUDGETS.upload.high.bytes_per_second),
+];
+static UPLOAD_WORK: [AtomicU32; 3] = [
+    AtomicU32::new(DEFAULT_BUDGETS.upload.low.work_ms_per_second),
+    AtomicU32::new(DEFAULT_BUDGETS.upload.medium.work_ms_per_second),
+    AtomicU32::new(DEFAULT_BUDGETS.upload.high.work_ms_per_second),
+];
+
+/// Installs a board's calibration before any lane starts; later calls simply replace it.
+pub fn set_budgets(budgets: MediaBudgets) {
+    let tables = [
+        (&DEVICE_BYTES, &DEVICE_WORK, budgets.device),
+        (&UPLOAD_BYTES, &UPLOAD_WORK, budgets.upload),
+    ];
+    for (bytes, work, table) in tables {
+        let entries = [
+            (table.low.bytes_per_second, table.low.work_ms_per_second),
+            (
+                table.medium.bytes_per_second,
+                table.medium.work_ms_per_second,
+            ),
+            (table.high.bytes_per_second, table.high.work_ms_per_second),
+        ];
+        for (index, (byte_rate, work_rate)) in entries.into_iter().enumerate() {
+            bytes[index].store(byte_rate, Ordering::Relaxed);
+            work[index].store(work_rate, Ordering::Relaxed);
+        }
+    }
+}
+
+fn budget_at(bytes: &[AtomicU32; 3], work: &[AtomicU32; 3], tier: ResourceTier) -> StreamBudget {
+    if tier == ResourceTier::Unlimited {
+        return StreamBudget::UNLIMITED;
+    }
+    let index = tier.index() as usize;
+    StreamBudget {
+        bytes_per_second: bytes[index].load(Ordering::Relaxed),
+        work_ms_per_second: work[index].load(Ordering::Relaxed),
+    }
+}
+
+pub fn device_budget(tier: ResourceTier) -> StreamBudget {
+    budget_at(&DEVICE_BYTES, &DEVICE_WORK, tier)
+}
+
+pub fn upload_budget(tier: ResourceTier) -> StreamBudget {
+    budget_at(&UPLOAD_BYTES, &UPLOAD_WORK, tier)
+}
+
+pub fn video_tier() -> ResourceTier {
+    ResourceTier::from_index(VIDEO_TIER.load(Ordering::Relaxed)).unwrap_or(ResourceTier::DEFAULT)
+}
+
+pub fn set_video_tier(tier: ResourceTier) {
+    VIDEO_TIER.store(tier.index(), Ordering::Relaxed);
+}
+
+pub fn remote_tier() -> ResourceTier {
+    ResourceTier::from_index(REMOTE_TIER.load(Ordering::Relaxed)).unwrap_or(ResourceTier::DEFAULT)
+}
+
+pub fn set_remote_tier(tier: ResourceTier) {
+    REMOTE_TIER.store(tier.index(), Ordering::Relaxed);
+}
+
+/// Integer credit ledger for one lane: budget accrues per elapsed millisecond, and a finished
+/// frame charges its actual JPEG bytes and work time. The next frame waits until both debts clear.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StreamLedger {
+    bytes: i64,
+    work_ms: i64,
+    at_ms: Option<u64>,
+    charged: bool,
+}
+
+impl StreamLedger {
+    pub const fn new() -> Self {
+        Self {
+            bytes: 0,
+            work_ms: 0,
+            at_ms: None,
+            charged: false,
+        }
+    }
+
+    fn accrue(&mut self, budget: StreamBudget, now_ms: u64) {
+        let Some(last) = self.at_ms else {
+            self.at_ms = Some(now_ms);
+            return;
+        };
+        if now_ms <= last {
+            return;
+        }
+        let elapsed = i64::try_from(now_ms - last).unwrap_or(i64::MAX);
+        self.at_ms = Some(now_ms);
+        self.bytes = accrue_axis(self.bytes, budget.bytes_per_second, elapsed);
+        self.work_ms = accrue_axis(self.work_ms, budget.work_ms_per_second, elapsed);
+    }
+
+    /// Whether the lane may start a frame at `now_ms`; the very first frame is always allowed.
+    pub fn admit(&mut self, budget: StreamBudget, now_ms: u64) -> bool {
+        self.accrue(budget, now_ms);
+        if !self.charged {
+            return true;
+        }
+        let bytes_ok = budget.bytes_per_second == 0 || self.bytes >= 0;
+        let work_ok = budget.work_ms_per_second == 0 || self.work_ms >= 0;
+        bytes_ok && work_ok
+    }
+
+    /// Charges a completed frame's actual JPEG bytes and work time.
+    pub fn charge(&mut self, budget: StreamBudget, bytes: u32, work_ms: u32, now_ms: u64) {
+        self.accrue(budget, now_ms);
+        if budget.bytes_per_second != 0 {
+            self.bytes = self
+                .bytes
+                .saturating_sub(i64::from(bytes).saturating_mul(1_000));
+        }
+        if budget.work_ms_per_second != 0 {
+            self.work_ms = self
+                .work_ms
+                .saturating_sub(i64::from(work_ms).saturating_mul(1_000));
+        }
+        self.charged = true;
+    }
+}
+
+fn accrue_axis(balance: i64, rate_per_second: u32, elapsed_ms: i64) -> i64 {
+    if rate_per_second == 0 {
+        return 0;
+    }
+    let cap = i64::from(rate_per_second).saturating_mul(1_000);
+    let credit = i64::from(rate_per_second).saturating_mul(elapsed_ms);
+    balance.saturating_add(credit).min(cap)
+}
 
 /// A single-producer, single-consumer lane of fixed-size items.
 pub struct Lane<T: Copy, const N: usize> {
@@ -360,7 +628,6 @@ static CAMERA: Frame = Frame::new(CAMERA_MAX_BYTES);
 static REMOTE: AtomicPtr<Frame> = AtomicPtr::new(core::ptr::null_mut());
 /// What the page asked the board to stream or capture, and at what pace.
 static WANTED: AtomicU8 = AtomicU8::new(0);
-static FRAME_MS: AtomicU32 = AtomicU32::new(250);
 static CAMERA_OUT_WIDTH: AtomicUsize = AtomicUsize::new(CAMERA_WIDTH);
 static CAMERA_OUT_HEIGHT: AtomicUsize = AtomicUsize::new(CAMERA_HEIGHT);
 static CAMERA_QUALITY: AtomicU8 = AtomicU8::new(CAMERA_QUALITY_DEFAULT);
@@ -525,28 +792,6 @@ pub fn set_camera_quality(quality: u8) {
 /// Chooses colour or grey for the device stream.
 pub fn set_camera_gray(gray: bool) {
     CAMERA_GRAY.store(u8::from(gray), Ordering::Relaxed);
-}
-
-pub fn frame_ms() -> u32 {
-    FRAME_MS.load(Ordering::Relaxed)
-}
-
-pub fn set_frame_ms(ms: u32) {
-    FRAME_MS.store(ms.clamp(100, 2_000), Ordering::Relaxed);
-}
-
-/// The stream's own floor: one 320x240 frame needs ~200 ms of sensor clock plus an encode,
-/// so 320 ms keeps the clock off between frames (see `records/iot/camera.md`).
-pub const CAMERA_MIN_MS: u32 = 320;
-
-pub fn camera_ms() -> u32 {
-    frame_ms().max(CAMERA_MIN_MS)
-}
-
-/// Whether the stream owes a picture at `now_ms`: the first one, or one [`camera_ms`] after
-/// the last wake. Both the board's capture and the test bench ask this, so the pace is one rule.
-pub fn camera_due(last_ms: Option<u64>, now_ms: u64) -> bool {
-    last_ms.is_none_or(|last| now_ms.saturating_sub(last) >= u64::from(camera_ms()))
 }
 
 /// Widens one RGB565 pixel to eight bits per channel. The sensor's DVP bus hands over the high byte
@@ -717,6 +962,10 @@ fn blit_rgb565(src: &[u8], dst: &mut [u8], dst_width: usize, dst_height: usize) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// The browser-picture tests publish to the shared remote frame, so they must not overlap.
+    static REMOTE_FRAME_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn a_lane_publishes_room_and_refuses_a_full_push_whole() {
@@ -741,26 +990,103 @@ mod tests {
     }
 
     #[test]
-    fn the_camera_never_outruns_its_share_of_the_link() {
-        set_frame_ms(100);
-        assert_eq!(camera_ms(), 320);
-        set_frame_ms(320);
-        assert_eq!(camera_ms(), 320);
-        set_frame_ms(800);
-        assert_eq!(camera_ms(), 800);
-        set_frame_ms(250);
+    fn tiers_round_trip_their_ids_and_the_unlimited_tier_has_no_ceilings() {
+        for tier in ResourceTier::ALL {
+            assert_eq!(ResourceTier::from_id(tier.id()), Some(tier));
+            assert_eq!(ResourceTier::from_index(tier.index()), Some(tier));
+            if tier == ResourceTier::Unlimited {
+                assert!(BudgetTable::of(DEFAULT_BUDGETS.device, tier).is_unlimited());
+                assert!(BudgetTable::of(DEFAULT_BUDGETS.upload, tier).is_unlimited());
+            }
+        }
+        assert_eq!(ResourceTier::from_id("fast"), None);
+        assert_eq!(ResourceTier::from_index(9), None);
+        assert_eq!(ResourceTier::DEFAULT, ResourceTier::Medium);
     }
 
     #[test]
-    fn a_picture_is_due_on_the_first_pass_and_not_again_inside_the_floor() {
-        set_frame_ms(100);
-        assert!(camera_due(None, 0), "the first picture is always due");
-        assert!(!camera_due(Some(0), 319));
-        assert!(camera_due(Some(0), 320));
+    fn the_first_frame_is_allowed_and_a_later_one_waits_for_its_debt() {
+        let budget = StreamBudget {
+            bytes_per_second: 10_000,
+            work_ms_per_second: 100,
+        };
+        let mut ledger = StreamLedger::new();
+        assert!(ledger.admit(budget, 0), "the first frame is always allowed");
+        ledger.charge(budget, 10_000, 100, 0);
+        assert!(!ledger.admit(budget, 999));
+        assert!(ledger.admit(budget, 1_000));
         assert!(
-            !camera_due(Some(10_000), 5_000),
-            "a stamp ahead of now is not a reason to encode"
+            ledger.admit(budget, 2_000),
+            "the cleared balance stays ready"
         );
+    }
+
+    #[test]
+    fn both_budget_axes_gate_and_unconstrained_axes_are_ignored() {
+        let bytes_only = StreamBudget {
+            bytes_per_second: 10_000,
+            work_ms_per_second: 0,
+        };
+        let mut ledger = StreamLedger::new();
+        assert!(ledger.admit(bytes_only, 0));
+        ledger.charge(bytes_only, 5_000, 999, 0);
+        assert!(!ledger.admit(bytes_only, 499));
+        assert!(ledger.admit(bytes_only, 500));
+
+        let work_only = StreamBudget {
+            bytes_per_second: 0,
+            work_ms_per_second: 100,
+        };
+        let mut ledger = StreamLedger::new();
+        assert!(ledger.admit(work_only, 0));
+        ledger.charge(work_only, 48_000, 100, 0);
+        assert!(!ledger.admit(work_only, 999));
+        assert!(ledger.admit(work_only, 1_000));
+
+        let both = StreamBudget {
+            bytes_per_second: 10_000,
+            work_ms_per_second: 100,
+        };
+        let mut ledger = StreamLedger::new();
+        assert!(ledger.admit(both, 0));
+        ledger.charge(both, 5_000, 100, 0);
+        assert!(
+            !ledger.admit(both, 500),
+            "bytes cleared but work is still owed"
+        );
+        assert!(ledger.admit(both, 1_000));
+    }
+
+    #[test]
+    fn unused_credit_is_capped_at_one_second_and_cannot_bank_idle_time() {
+        let budget = StreamBudget {
+            bytes_per_second: 10_000,
+            work_ms_per_second: 0,
+        };
+        let mut ledger = StreamLedger::new();
+        assert!(ledger.admit(budget, 0));
+        ledger.charge(budget, 5_000, 0, 0);
+        assert!(ledger.admit(budget, 500), "five hundred bytes still owed");
+        assert!(ledger.admit(budget, 10_000));
+        ledger.charge(budget, 20_000, 0, 10_000);
+        assert!(
+            !ledger.admit(budget, 10_999),
+            "idle time earns at most one second of credit"
+        );
+        assert!(ledger.admit(budget, 11_000));
+    }
+
+    #[test]
+    fn a_zero_charge_still_waits_for_the_measured_work_axis() {
+        let budget = StreamBudget {
+            bytes_per_second: 0,
+            work_ms_per_second: 100,
+        };
+        let mut ledger = StreamLedger::new();
+        assert!(ledger.admit(budget, 0));
+        ledger.charge(budget, 0, 25, 0);
+        assert!(!ledger.admit(budget, 249));
+        assert!(ledger.admit(budget, 250));
     }
 
     #[test]
@@ -972,7 +1298,9 @@ mod tests {
             (camera_output_width(), camera_output_height()),
             (CAMERA_WIDTH, CAMERA_HEIGHT)
         );
-        set_camera_quality(99);
+        set_camera_quality(100);
+        assert_eq!(camera_quality(), 100);
+        set_camera_quality(101);
         assert_eq!(camera_quality(), CAMERA_QUALITY_MAX);
         set_camera_quality(1);
         assert_eq!(camera_quality(), CAMERA_QUALITY_MIN);
@@ -984,7 +1312,39 @@ mod tests {
     }
 
     #[test]
+    fn a_full_size_quality_100_frame_fits_the_camera_cap() {
+        let (width, height) = (CAMERA_WIDTH, CAMERA_HEIGHT);
+        let mut src = alloc::vec![0u8; width * height * 2];
+        let mut seed = 1u32;
+        for pixel in src.as_chunks_mut::<2>().0 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            *pixel = ((seed >> 16) as u16).to_be_bytes();
+        }
+        let mut out = alloc::vec![0u8; CAMERA_MAX_BYTES];
+        let len = encode_jpeg565_scaled(
+            &src,
+            width,
+            height,
+            JpegSettings {
+                width,
+                height,
+                quality: CAMERA_QUALITY_MAX,
+                gray: false,
+            },
+            &mut out,
+        )
+        .expect("quality 100 fits the camera frame cap");
+        assert!(
+            len > 128 * 1_024 && len <= CAMERA_MAX_BYTES,
+            "worst-case quality 100 frame len {len}"
+        );
+    }
+
+    #[test]
     fn a_smaller_browser_jpeg_scales_onto_the_panel() {
+        let _serial = REMOTE_FRAME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let (width, height) = (160, 120);
         let mut rgb = alloc::vec![0u8; width * height * 2];
         for y in 0..height {
@@ -1031,6 +1391,9 @@ mod tests {
 
     #[test]
     fn a_grey_browser_jpeg_decodes_into_the_remote_frame() {
+        let _serial = REMOTE_FRAME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let (width, height) = (160, 120);
         let rgb = alloc::vec![0u8; width * height * 2];
         let mut jpeg = alloc::vec![0u8; REMOTE_JPEG_MAX];
@@ -1058,6 +1421,9 @@ mod tests {
 
     #[test]
     fn a_browser_jpeg_decodes_into_the_remote_frame() {
+        let _serial = REMOTE_FRAME_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut rgb = alloc::vec![0u8; REMOTE_WIDTH * REMOTE_HEIGHT * 2];
         for y in 0..REMOTE_HEIGHT {
             for x in 0..REMOTE_WIDTH {

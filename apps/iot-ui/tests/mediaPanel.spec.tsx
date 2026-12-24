@@ -1236,6 +1236,52 @@ describe('device card media sections', () => {
     await waitFor(() => expect(container.querySelector('canvas')).toBeNull());
     expect(container.querySelectorAll('.mantine-Select-root')).toHaveLength(0);
   });
+  it('gives each camera direction its own resource tier', async () => {
+    const device = session();
+    const controller = mediaControllerFor(device);
+    vi.spyOn(MediaSession.prototype, 'startCamera').mockResolvedValue({
+      getTracks: () => [],
+    } as unknown as MediaStream);
+    vi.spyOn(MediaSession.prototype, 'startCameraFrames').mockImplementation(
+      () => {},
+    );
+    renderWithMantine(
+      <MediaVideoSection
+        session={device}
+        state={state}
+        send={() => {}}
+        online
+      />,
+    );
+    fireEvent.click(
+      screen.getByRole('switch', { name: 'Watch the device camera' }),
+    );
+    const deviceSelect = await screen.findByRole('combobox', {
+      name: 'Device resource tier',
+    });
+    fireEvent.click(deviceSelect);
+    expect(
+      (await screen.findAllByRole('option')).map((option) => option.textContent),
+    ).toEqual(['Low', 'Medium', 'High', 'Unlimited']);
+    fireEvent.click(screen.getByRole('option', { name: 'High' }));
+    expect(controller.getSnapshot().videoTier).toBe('high');
+    expect(controller.getSnapshot().remoteTier).toBe('medium');
+
+    fireEvent.click(
+      screen.getByRole('switch', { name: 'Send the camera to the device' }),
+    );
+    const uplinkSelect = await screen.findByRole('combobox', {
+      name: 'Uplink resource tier',
+    });
+    fireEvent.click(uplinkSelect);
+    fireEvent.click(
+      await screen.findByRole('option', { name: 'Unlimited' }),
+    );
+    await waitFor(() =>
+      expect(controller.getSnapshot().remoteTier).toBe('unlimited'),
+    );
+    expect(controller.getSnapshot().videoTier).toBe('high');
+  });
   it('shows and authorizes restored permission and missing track states', async () => {
     const storage = new MemoryPlaylistStorage();
     const repository = new PlaylistRepository(storage);

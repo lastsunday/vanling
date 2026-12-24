@@ -3,8 +3,8 @@ title = "Camera Implementation Record"
 weight = 30
 sort_by = "weight"
 [extra]
-source_file_hash = "2784a873650bd3cc2d223ed84ef856f93a700a64"
-translated_at = "2026-12-23T17:32:40Z"
+source_file_hash = "9e9c003bbfe3d561997f6cbc267eed179d36d3bc"
+translated_at = "2026-12-24T09:11:21Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -46,6 +46,8 @@ That refutes "a bigger output widens the view": **800×600 at ratio 2 also divid
 
 **Full field of view and frame rate are two faces of the same switch.** This repository writes `0x00`. `[as-reported]` Why averaging a 5×5 bin costs twice as much as taking one point is missing DSP material.
 
+`[measured, 2026-12-24]` The frame rates in that table were measured under the old `0xfa = 0x10` divider; after `0xfa` was written as `0x00`, the full-screen sensor runs at about 10 fps (see below and the closing section).
+
 ## Read window margins: +8 vertically, +16 horizontally
 
 `[measured]` `0x09`–`0x10` are the read window's origin and size, and the part **counts its margins into its own line timing**, so the size written in code has to add them in. The values come from `esp32-camera`'s `set_framesize`: `0x0d = H8(win_h + 8)`, `0x0f = L8(win_w + 16)`.
@@ -65,7 +67,7 @@ That refutes "a bigger output widens the view": **800×600 at ratio 2 also divid
 
 ## Scalar mode: double the frame rate, a narrower view
 
-`[measured]` With `0xfd` (bit 0 row scalar, bit 1 column scalar) turned on, the frame rate goes 5→10 fps with every other register unchanged. But the picture is **narrower** than the decimation path it replaced: `0x95`–`0x98` name a rectangle of the read window, and a 320-wide rectangle over 1616 wide is a fifth of the array in both modes.
+`[measured, old 0xfa = 0x10]` With `0xfd` (bit 0 row scalar, bit 1 column scalar) turned on, the frame rate goes 5→10 fps with every other register unchanged. But the picture is **narrower** than the decimation path it replaced: `0x95`–`0x98` name a rectangle of the read window, and a 320-wide rectangle over 1616 wide is a fifth of the array in both modes.
 
 Every reference driver pairs it with `out_win` as though it made the output size independent of the read window. **This driver does not write `0xfd`**, leaving it at the power-on table's `0x00`, but reads it back (`WindowGeometry::scalar`) to confirm it really is off.
 
@@ -120,17 +122,21 @@ With the three-argument `dma_descriptors_chunk_size!(RING_BYTES, 0, CHUNK_BYTES)
 
 `[test]` `CHUNK_BYTES` stays 3,840: 7,680 trips esp-hal's `chunk size must be <= 4095` (the descriptor size field is 12 bits), so a whole frame can only be 40 chunks.
 
-## The pixel clock cannot be changed; the frame-rate ceiling comes from the data volume
+## The pixel clock cannot be changed; frame rate was once blamed on data volume (corrected 2026-12-24)
 
 `[measured]` `PIXEL_CLOCK_HZ` is fixed at 24 MHz: at 20 MHz the sensor PLL does not lock, and from then on it **continuously outputs frames that are perfectly framed but entirely noise** — every register reads back fine, and only the eye sees the speckle.
 
 `[measured]` The frame rate is **not** locked by AEC exposure: `sensor exposure 486 lines` against a full-frame readout of about 1200 lines, so the exposure sits below the window. rockchip's frame-rate steps (`0x27`–`0x2e`) are written in the power-on table (page 1, written twice); exposure is read from page 0's `0x03`/`0x04`, and the power-on table's values `0x04`/`0x62` = 1122 lines.
 
-`[measured]` The frame rate is pinned by the data volume: the full screen's `691`–`844 KB/s` is exactly 5.0–5.2 fps, and 153,600 B/frame is precisely that number; the band's 76,800 B/frame measured 9.5–10 fps — **the byte rate did not change, and the frame rate doubled only because each frame was half the size**.
+`[measured, old 0xfa = 0x10]` The frame rate is pinned by the data volume: the full screen's `691`–`844 KB/s` is exactly 5.0–5.2 fps, and 153,600 B/frame is precisely that number; the band's 76,800 B/frame measured 9.5–10 fps — **the byte rate did not change, and the frame rate doubled only because each frame was half the size**.
 
 The datasheet formula `Ft = VB + Vt + 8` gives 11.9 fps, **2.29×** off the measured 5.2 fps (an equivalent line clock of ~10.5 MHz). The blanking reads exactly as the power-on table wrote it, so the gap is **not in the registers**; either the formula does not hold for this revision, or `0xf7`/`0xf8` (PLL mode) leave the real line clock out of step with `PIXEL_CLOCK_HZ`. **Not located.**
 
-**Conclusion**: going faster means a smaller readout window (the same switch as field of view) or a different chip. **No register knob is orthogonal to field of view.**
+**Old conclusion (overturned 2026-12-24)**: going faster means a smaller readout window (the same switch as field of view) or a different chip. **No register knob is orthogonal to field of view.**
+
+`[measured, 2026-12-24]` The 2.29× gap between the datasheet formula and the measurement came from converting clocks to pixels: on 8-bit DVP, RGB565 needs 2 PCLKs per pixel, so 24 MHz ÷ 2 = 12 M pixels/s; `Hb = 280` and `Sh_delay = 46` give `row_time = 1,946` PCLKs and `Ft = VB + win_height = 1,254`, and 12 M ÷ (1,946 × 1,254) = 4.92 fps, matching the 5.0–5.2 fps measured at the old divider. What was "not located" was that conversion and divider, not a PLL mismatch.
+
+`[measured, 2026-12-24]` After changing the power-on table's last `0xfa` write from `0x10` (`0xfa[7:4] divide_by = 1`) to `0x00` (divide_by = 0), the read window, pixels and every other register stayed the same while the full screen doubled from about 5.0 to about 10.5 fps. **`0xfa` is a frame-rate knob orthogonal to field of view**; `[test]` `power_on_table_pins_the_entries_that_decide_the_picture` asserts the last `0xfa = 0x00`. `PIXEL_CLOCK_HZ` stays at 24 MHz (at 20 MHz the PLL does not lock).
 
 ## The frame buffer's holder is one value, not two flags
 
@@ -160,11 +166,11 @@ The mechanism: leaving the Camera page makes the demand's camera `Off`, so `Scre
 
 ## Entering the Camera page has a ~192 ms gap
 
-`[measured]` Under a single buffer the first frame has to wait for the DMA to fill the whole frame, so there is a fixed gap between the triple-tap and the picture appearing: full screen 5.2 fps ⇒ about **192 ms**; band 9.5–10 fps ⇒ about 100–105 ms (derived from the frame rate).
+`[measured, old 0xfa = 0x10]` Under a single buffer the first frame has to wait for the DMA to fill the whole frame, so there is a fixed gap between the triple-tap and the picture appearing: full screen 5.2 fps ⇒ about **192 ms**; band 9.5–10 fps ⇒ about 100–105 ms (derived from the frame rate).
 
 The response is a transition frame: on the frame the page is entered it paints `CAMERA WAIT / ----`, rather than leaving the previous page's colour (the original implementation left the previous page frozen on screen, which looked like a hang). **This is mitigation, not removal** — the gap's length is set by how long the sensor takes to produce a frame. The transition frame also skips the fingerprint computation (at that moment the buffer holds a fill colour).
 
-The gap cannot be shortened through the frame-rate steps: the frame rate is this sensor's physical ceiling at the current readout window. **The current full-screen Camera page's ~5.2 fps preview is not an intermediate state waiting to be optimised.**
+The gap is set by how long the sensor takes to produce a frame; the old-divider ~5.2 fps full-screen preview was not a fixed ceiling, and `0xfa = 0x00` raises the sensor to about 10 fps (see above); the new gap has not been measured on its own.
 
 ## The sensor can be read back; the panel cannot
 
@@ -206,7 +212,7 @@ What the fix does:
 - Three independent sessions gave 18–19 frames / 16.2–16.7 s = 1.11–1.14 fps and 9.2–9.4 kB/s of audio; every 7-probe HTTP batch in those windows answered 200 (1.9–7.4 s), with no `no descriptor completed` and no video frame dropped by the send gate.
 - Idle (Menu page) ping was 0% loss, avg 15.7–17.9 ms; sitting on the Camera page preview measured avg 273 ms (the preview needs the clock); back on Menu it returned to 17.9 ms.
 - Fallback when the part will not leave the gated state: a failed window rewrite clears `ready` and keeps the reason, so the next poll runs the full `bring_up` instead of opening a full second of clock every 500 ms and killing the link.
-- While streaming, the local panel does not paint a page: with `WANT_VIDEO && !WANT_REMOTE`, `paint_camera` only `capture()`s and encodes without `present` (`CameraPaint::Stream { remote: false }` returns false outright), so the person at the board keeps seeing their own page's content while capture and encoding carry on. While the camera owns the frame buffer, `ScreenPainter::paint_footer` repaints only the bottom 12-row status band and ships only `footer_damage()` (`overwritten` forces restoration, retaining the CPU's last `ground`), so `CAM`, the activity icon and the waveform keep updating during streaming without overwriting the panel content rows with camera pixels. With both `WANT_VIDEO | WANT_REMOTE`, the sensor still captures on the time-driven beat and the browser picture is overlaid; only `WANT_REMOTE` (`RemoteOnly`) leaves the sensor untouched, paints once per browser-frame generation and parks, as below.
+- While streaming, the local panel does not paint a page: with `WANT_VIDEO && !WANT_REMOTE`, `paint_camera` only `capture()`s and encodes without `present` (`CameraPaint::Stream { remote: false }` returns false outright), so the person at the board keeps seeing their own page's content while capture and encoding carry on. While the camera owns the frame buffer, `ScreenPainter::paint_footer` repaints only the bottom 12-row status band and ships only `footer_damage()` (`overwritten` forces restoration, retaining the CPU's last `ground`), so `CAM`, the activity icon and the waveform keep updating during streaming without overwriting the panel content rows with camera pixels. From `2026-12-24`, `capture()` returns `CapturePass`: the active `Running` pass never calls `paint_footer`, which is painted only on a `Gated` pass after the sensor clock stops (see the footer-fix section at the end). With both `WANT_VIDEO | WANT_REMOTE`, the sensor still captures on the time-driven beat and the browser picture is overlaid; only `WANT_REMOTE` (`RemoteOnly`) leaves the sensor untouched, paints once per browser-frame generation and parks, as below.
 
 `[measured]` The capture's time budget must come from a real clock: on a late pass the coordinator's frame clock skips its steps to catch up with the wall clock, so 31 ms after `capture` opened it read 1500 ms, fired a false `no descriptor completed` and threw that frame away. `CameraFeed` therefore owns an `Instant` origin, and `camera_due`, the capture budget and the DMA stall check all read it rather than the frame clock.
 
@@ -281,10 +287,52 @@ The `iot-tool media video` verdict changed with it: `colour` (mean chroma) and `
 
 ## Streaming uplink settings (2026-12-23)
 
-`[measured, S3 final build]` The device camera streams 320×240 colour JPEG, quality 80, `CAMERA_MIN_MS = 320`: `media video --secs 8 --fps 3` gives 24 frames / 3.00 fps steady, frame mean 11,401 B (10,967–12,675 B; another static scene 7,673–35,433 B, all within the 40 KiB ceiling), frame interval 333 ms mean / 583 ms max, 0% chroma outliers; `--fps 2` gives 12 frames / 6 s = 2.03 fps, matching the requested beat. Browser uplink changed to 320×240 JPEG with a 2 fps ceiling; see the same-dated section in `https-ws.md`.
+`[measured, S3 build of that round (old fixed-rate model)]` The device camera streams 320×240 colour JPEG, quality 80, `CAMERA_MIN_MS = 320`: `media video --secs 8 --fps 3` gives 24 frames / 3.00 fps steady, frame mean 11,401 B (10,967–12,675 B; another static scene 7,673–35,433 B, all within the then-40 KiB ceiling), frame interval 333 ms mean / 583 ms max, 0% chroma outliers; `--fps 2` gives 12 frames / 6 s = 2.03 fps, matching the requested beat. Browser uplink then changed to 320×240 JPEG with a 2 fps ceiling. From 2026-12-24 this became the resource-tier/budget model (see the closing section); these numbers remain as historical comparison, and see the same-dated section in `https-ws.md`.
 
 ## Selectable JPEG output presets (2026-12-23)
 
-`[test]` Device output geometries are `160×120`/`256×192`/`320×240` (all multiples of 16×8, JPEG 4:2:2 MCU aligned), quality clamped to 30..80, format selectable between 4:2:2 colour and single-component grayscale; `encode_jpeg565_scaled` scales from the fixed 320×240 sensor frame to the chosen geometry, and grayscale writes DQT/SOF/SOS single-component headers. `publish_remote_jpeg` accepts the same set of uplink geometries, decodes into the shared RGB888 work area and nearest-neighbour scales to the 320×240 panel RGB565; grayscale JPEG takes the same path. The `media video` probe explicitly requests the device defaults (320×240, quality 80, colour), and camera settings reset when the `video` lane is released so the previous session's choice does not stick to the next one.
+`[test]` Device output geometries are `160×120`/`256×192`/`320×240` (all multiples of 16×8, JPEG 4:2:2 MCU aligned), quality clamped to 30..100 (UI choices 40/60/80/100, defaults 80 device and 60 browser), a 256 KiB per-frame ceiling, and format selectable between 4:2:2 colour and single-component grayscale; `encode_jpeg565_scaled` scales from the fixed 320×240 sensor frame to the chosen geometry, and grayscale writes DQT/SOF/SOS single-component headers. `publish_remote_jpeg` accepts the same set of uplink geometries, decodes into the shared RGB888 work area and nearest-neighbour scales to the 320×240 panel RGB565; grayscale JPEG takes the same path. The `media video` probe explicitly requests the device defaults (320×240, quality 80, colour), and camera settings reset when the `video` lane is released so the previous session's choice does not stick to the next one.
 
-`[measured, S3 final build]` Switching the `0x13` output live: `160×120` grayscale q40 single-component about 1.05–1.14 KB/frame, `256×192` colour q60 three-component about 3.7–4.8 KB/frame, `320×240` grayscale q40 about 2.6–3.0 KB/frame and colour q80 about 9.6–10.2 KB/frame (same live scene); illegal geometry `200×150` is ignored, geometry stays at the previous preset while the format field in the same message still applies. The frame-rate ceiling is unchanged: `CAMERA_MIN_MS = 320` still caps the device uplink, and smaller resolutions only reduce encoding and lane bytes. Browser uplink alternating `160×120` colour and `256×192` grayscale JPEG keeps the lane open; the final picture on the glass has not been confirmed by eye.
+`[measured, S3 final build]` Switching the `0x13` output live: `160×120` grayscale q40 single-component about 1.05–1.14 KB/frame, `256×192` colour q60 three-component about 3.7–4.8 KB/frame, `320×240` grayscale q40 about 2.6–3.0 KB/frame and colour q80 about 9.6–10.2 KB/frame (same live scene); illegal geometry `200×150` is ignored, geometry stays at the previous preset while the format field in the same message still applies. Under the then fixed-rate model `CAMERA_MIN_MS = 320` still capped the device uplink; from 2026-12-24 this became the resource-tier/budget model (see the closing section), and smaller resolutions only reduce encode/decode and lane bytes without changing the tier semantics. Browser uplink alternating `160×120` colour and `256×192` grayscale JPEG keeps the lane open; the final picture on the glass has not been confirmed by eye.
+
+
+## Camera speed-up, resource tiers and footer leak fix (2026-12-24)
+
+`[measured]` With the power-on table's `0xfa` written as `0x00` (divide_by = 0), the full screen runs at about 10 fps (see above); `PIXEL_CLOCK_HZ` stays 24 MHz, since 20 MHz prevents the PLL from locking. The speed-up leaves the read window and field of view alone: ratio 5 still reads the 1616×1208 window and outputs the full-view 320×240, with the reset log `[CAM] sensor reports 320x240 out, read 1616x1208 at 0,0 ratio 5:5`.
+
+`[test]` The camera streams now use the board-neutral `ResourceTier::{Low, Medium, High, Unlimited}` (IDs `low`/`medium`/`high`/`unlimited`, default `medium`) and `StreamBudget { bytes_per_second, work_ms_per_second }`, with no fixed fps ceiling or `fps` request field: the ledger accrues over time, charges actual JPEG bytes and encode/decode time, admits the next frame only once both balances clear, always admits the first frame, caps positive credit at 1 second, and `Unlimited` sets no software budget. `/ws/video`'s `videoTier`/`remoteTier` select the device-stream and browser-uplink tiers separately (unknown IDs ignored, absent fields keep the current value); `iot-tool`'s `--tier` and the UI's two selects (`Device resource tier`/`Uplink resource tier`) carry only tier IDs/names and promise no actual fps; the UI removes the fps control, display and `DEVICE_FPS_MAX`/`UPLINK_FPS_MAX`, while `MediaOptions`/`VideoAsk` carry `videoTier`/`remoteTier`. Browser and tool send on a fixed 100 ms probe cadence, and the device-side `upload_budget`/`StreamLedger` refuses over-budget frames. BSP `S3_BUDGETS` (same as `DEFAULT_BUDGETS`) calibrates: device stream `low` 5,000 B/s + 60 ms/s, `medium` 10,000 + 120, `high` 18,000 + 200; uplink `low` 4,000 + 50, `medium` 8,000 + 100, `high` 16,000 + 200; `Unlimited` is unconstrained. Tests: `tiers_round_trip_their_ids_and_the_unlimited_tier_has_no_ceilings`, `the_first_frame_is_allowed_and_a_later_one_waits_for_its_debt`, `both_budget_axes_gate_and_unconstrained_axes_are_ignored`, `unused_credit_is_capped_at_one_second_and_cannot_bank_idle_time`, `a_zero_charge_still_waits_for_the_measured_work_axis`, `a_media_message_selects_each_direction_tier_independently`, `the_camera_requests_carry_only_the_selected_tier_id`, `the_remote_probe_uses_a_fixed_neutral_cadence`, plus UI `offers resource tiers and probes the uplink at a neutral cadence`, `gives each camera direction its own resource tier`.
+
+`[measured, S3 final build, 320×240 colour JPEG quality 80, bright scene luma 92–94]` After a reset, `iot-tool media video --secs 8 --tier ...` measured the four tiers in order:
+
+| tier | frames / observed fps | JPEG mean (range) | interval mean / max | colour-over-brightness |
+| --- | --- | --- | --- | --- |
+| `low` | 4 / 0.49 fps | 10,661 B (9,265–11,602) | 2,039 / 2,078 ms | 0% |
+| `medium` | 9 / 0.98 fps | 11,513 B (11,218–12,217) | 1,022 / 1,265 ms | 1% |
+| `high` | 15 / 1.77 fps | 11,430 B (11,332–11,670) | 566 / 692 ms | 1% |
+| `unlimited` | 31 / 3.87 fps | 11,437 B (11,317–11,691) | 259 / 515 ms | 1% |
+
+Observed fps is only a measurement, not a promise for any tier; actual pacing follows the charge of frame bytes and encode work against the budget. Browser uplink concurrency and the fixed 100 ms probe cadence's inbound-load limit are in the same-dated section of `https-ws.md`.
+
+### The footer leaking into JPEG
+
+`[measured]` The symptom was the device UI status band (clock, `CAM`, waveform, …) intermittently appearing in the bottom ~12 rows of the JPEG when the browser viewed the device camera. Mechanism: ESP32-S3 internal DRAM is not D-cached (`soc_internal_memory_cached = false`), so the cache invalidate/writeback `FrameRing`/`SpiDma` perform on the internal-DRAM frame buffer is a no-op; the panel and camera share the 153,600 B `FRAME_ARENA` in internal DRAM (`RING_FRAMES = 1`), and the 320×12 = 7,680 B below `CONTENT_BOTTOM = 228` are exactly the last two 3,840 B descriptors of the 40-chunk ring. The old `screen/camera.rs` stream branch called `paint_footer` on the bottom 12 rows even when `FrameAdvance != Fresh`, racing the sensor's DMA filling those last two descriptors; the next `Fresh` encode read pixel by pixel from the shared buffer and shipped the freshly written footer inside the JPEG.
+
+`[test]` The fix extracts "never write the footer while capture is active" into `iot-core`'s `CapturePass::{Running, Gated { readout, touched }}` and `footer_safe()`: `CameraFeed::capture` returns `Running` while waiting for a sensor frame, and `Screen::paint_camera`'s stream branch returns immediately on `Running` without calling `paint_footer`; only a `Gated` pass after `gate()` may paint the footer, while the `Fresh` path gates the clock before encoding and publishing and a timed-out gate also returns `Gated { touched: true }` to force restoration. Regression test `a_running_capture_forbids_writing_the_footer_into_the_dma_buffer` pins that `Running.footer_safe().is_none()` and only `Gated` may paint.
+
+`[measured]` Leaking old-firmware frames showed bright pixels in the bottom 12 rows (max 255, adjacent-pixel edge 20.5); on the 2026-12-24 final build, every saved frame across the four tiers had its bottom 320×12 (y = 228..239, bright scene) checked: max 209.8–232.0, mean 77.3–111.7, edge 2.48–4.54, with no footer text or icons. The local status band still updates on `Gated` passes through `paint_footer` (the existing `FooterPrint`/`footer_damage` logic and tests are unchanged).
+
+### Quality 100%, the 256 KiB frame ceiling and the WebSocket large-frame fix
+
+`[test]` The quality range opens from 30..80 to 30..100, with UI choices 40/60/80/100 while the defaults stay 80 on the device and 60 in the browser. A worst-case 320×240 colour 4:2:2 quality-100 random-noise frame encodes to 203,602 B on the host, above the rejected 128 KiB candidate; therefore `CAMERA_MAX_BYTES`, `REMOTE_JPEG_MAX`, `UPLINK_JPEG_MAX` and both WS send/receive frame buffers use 256 KiB (262,144 B). The test `a_full_size_quality_100_frame_fits_the_camera_cap` encodes 320×240 random RGB565 and asserts the quality-100 frame is >128 KiB and ≤256 KiB so a later cap shrink cannot silently drop full quality again.
+
+`[test/measured]` The first quality-100 run on hardware closed the device-stream WS. The cause was in `web/ws.rs`: for a body >65,535 B `frame_in_place` returned `None`, so `stream_video` ended the session (quality-80 frames, at most about 35 KB, never reached it). The fix raises `FRAME_HEAD` from 4 to 10 and makes `frame_in_place` and `send_split` use RFC 6455's 64-bit length (127) format for payloads >65,535 B; `web::ws`'s `a_frame_is_laid_out_before_its_body_in_one_buffer` covers the 10-byte header and full payload of a 65,536 B frame.
+
+`[measured, S3 final build, unlimited tier, 320×240 colour JPEG quality 100]` After the fix, 10 s produced 17 frames with JPEG bytes min 62,869 / mean about 90,291 / max 189,512 B (all <256 KiB), mean interval about 515 ms and first frame at 1,613 ms; saved frames all decoded as 320×240 three-component baseline. The scene is very dark (luma about 10/255), so frame sizes stay below the random worst case of 203,602 B; quality 100 still charges each frame against the `StreamLedger` tier budget and promises no actual fps.
+
+### Sensor-reset self-recovery from a capture stall
+
+`[measured log]` During a stall the serial log showed `[CAM] no descriptor completed in 420 ms, stalled at 0 of 40, peripheral running (re-arm 95..101)` followed by `media: no camera frame reached the lane`. The old path only called `rearm()` on the DVP chain while the sensor itself produced no frames; it must run a soft reset and the complete power-on table on the powered part.
+
+`[test]` `SensorStart` gained `recover`; the S3 board implementation calls `Gc2145::reinit` (sets `running = false`, then re-runs probe, soft reset and the whole `POWER_ON_REGS` power-on table), rewrites the window/mirror and reads back ID, geometry and colour. After a `STALL_MS = 400 ms` timeout, `check_stall` calls `recover()` under a `SENSOR_RETRY_MS = 5_000 ms` cooldown: success clears fault/geometry and calls `rearm()`, failure sets `ready = false` and the fault for the page to retry; a frame-number advance (`pick.finished > self.finished`) clears the cooldown. `reinit_replays_the_reset_and_power_on_table_on_a_running_part` pins that the reset precedes the replayed power-on table and the part ends at RGB565.
+
+`[unverified]` This round's hardware run covered normal streaming and continuous quality-100 frames, not a re-induced real stall to observe `[CAM] sensor reinitialized after a stalled stream` / `sensor did not recover from the stall`; the recovery path is currently covered by the `Gc2145::reinit` unit test and code review, and triggering a real stalled stream on the bench remains to be done.

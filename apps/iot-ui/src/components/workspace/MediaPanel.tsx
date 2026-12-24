@@ -78,6 +78,8 @@ import {
   LIVE_BITRATES,
   VIDEO_QUALITIES,
   VIDEO_RESOLUTIONS,
+  RESOURCE_TIERS,
+  type ResourceTier,
   formatClock,
   type AudioConfig,
   type FrameMs,
@@ -2692,14 +2694,50 @@ function RecordOnlyRecordings({
   );
 }
 
+function TierSelect({
+  value,
+  label,
+  disabled,
+  onChange,
+}: {
+  value: ResourceTier;
+  label: string;
+  disabled: boolean;
+  onChange: (next: ResourceTier) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Select
+      size="xs"
+      w={120}
+      label={label}
+      value={value}
+      disabled={disabled}
+      onChange={(next) => next && onChange(next as ResourceTier)}
+      data={RESOURCE_TIERS.map((tier) => ({
+        value: tier,
+        label: t(`media.tiers.${tier}`),
+      }))}
+      allowDeselect={false}
+      aria-label={label}
+    />
+  );
+}
+
 function VideoSettingsFields({
   settings,
   disabled,
   onChange,
+  tier,
+  tierLabel,
+  onTierChange,
 }: {
   settings: VideoSettings;
   disabled: boolean;
   onChange: (patch: Partial<VideoSettings>) => void;
+  tier: ResourceTier;
+  tierLabel: string;
+  onTierChange: (next: ResourceTier) => void;
 }) {
   const { t } = useTranslation();
   return (
@@ -2745,6 +2783,12 @@ function VideoSettingsFields({
         allowDeselect={false}
         aria-label={t('media.videoFormat')}
       />
+      <TierSelect
+        value={tier}
+        label={tierLabel}
+        disabled={disabled}
+        onChange={onTierChange}
+      />
     </Group>
   );
 }
@@ -2759,7 +2803,7 @@ function DeviceCameraCard({
   online: boolean;
 }) {
   const { t } = useTranslation();
-  const { connected, deviceVideo, cameraSettings } = snapshot;
+  const { connected, deviceVideo, cameraSettings, videoTier } = snapshot;
   const bindCanvas = useCallback(
     (node: HTMLCanvasElement | null) => controller.bindCanvas(node),
     [controller],
@@ -2800,6 +2844,9 @@ function DeviceCameraCard({
             settings={cameraSettings}
             disabled={!connected || !online}
             onChange={(patch) => controller.setCameraSettings(patch)}
+            tier={videoTier}
+            tierLabel={t('media.videoTier')}
+            onTierChange={(next) => controller.setVideoTier(next)}
           />
         </>
       ) : null}
@@ -2823,6 +2870,7 @@ function BrowserCameraCard({
     connected,
     remote,
     remoteSettings,
+    remoteTier,
     cameraRecording,
     cameraClip,
   } = snapshot;
@@ -2890,6 +2938,9 @@ function BrowserCameraCard({
             settings={remoteSettings}
             disabled={!connected || !online}
             onChange={(patch) => controller.setRemoteSettings(patch)}
+            tier={remoteTier}
+            tierLabel={t('media.remoteTier')}
+            onTierChange={(next) => controller.setRemoteTier(next)}
           />
           <div className="camera-recording">
             <Text
@@ -2948,42 +2999,12 @@ export function MediaVideoSection({
   controller: override,
   localDisabled = false,
 }: MediaSectionProps) {
-  const { t } = useTranslation();
   const liveController = useMediaController(session);
   const controller = override ?? liveController;
   const snapshot = useMediaSnapshot(controller);
-  const { connected, fps, deviceVideo, remote } = snapshot;
-  const active = connected && online;
-  const anyOpen = deviceVideo || remote;
 
   return (
     <Stack gap="md" className="media-section">
-      {anyOpen ? (
-        <Group
-          justify="flex-end"
-          align="center"
-          gap="xs"
-          wrap="nowrap"
-          className="media-video-rate"
-        >
-          <Text size="xs" c="dimmed">
-            {t('media.rate')}
-          </Text>
-          <Select
-            size="xs"
-            w={106}
-            value={fps}
-            disabled={!active}
-            onChange={(next) => controller.setFps(next ?? '1')}
-            data={['1', '2', '3'].map((value) => ({
-              value,
-              label: `${value} fps`,
-            }))}
-            allowDeselect={false}
-            aria-label={t('media.rate')}
-          />
-        </Group>
-      ) : null}
       <DeviceCameraCard
         controller={controller}
         snapshot={snapshot}

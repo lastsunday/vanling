@@ -1,5 +1,6 @@
 import { wsEndpoint } from './endpoint';
 import { deviceIdFromMac, normalizeMac, verifyDeviceIdentity } from './identity';
+import { DEFAULT_RESOURCE_TIER, type ResourceTier } from './media';
 import {
   deviceSchema,
   manifestSchema,
@@ -22,7 +23,8 @@ export interface MediaOptions {
   audio?: boolean;
   video?: boolean;
   remote?: boolean;
-  fps?: number;
+  videoTier?: ResourceTier;
+  remoteTier?: ResourceTier;
   volume?: number;
 }
 
@@ -30,7 +32,8 @@ export interface MediaOptions {
 export interface VideoAsk {
   video: boolean;
   remote: boolean;
-  fps: number;
+  videoTier: ResourceTier;
+  remoteTier: ResourceTier;
   cameraWidth?: number;
   cameraHeight?: number;
   cameraQuality?: number;
@@ -189,7 +192,12 @@ export class DeviceConnection {
   private video: WebSocket | null = null;
   private videoWanted = false;
   private videoAttempt = 0;
-  private videoAsk: VideoAsk = { video: false, remote: false, fps: 1 };
+  private videoAsk: VideoAsk = {
+    video: false,
+    remote: false,
+    videoTier: DEFAULT_RESOURCE_TIER,
+    remoteTier: DEFAULT_RESOURCE_TIER,
+  };
   private videoTimer: number | undefined;
   private readonly videoBinary = new Set<(payload: ArrayBuffer) => void>();
 

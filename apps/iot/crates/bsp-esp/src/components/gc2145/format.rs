@@ -4,6 +4,12 @@ use embedded_hal::delay::DelayNs;
 use embedded_hal::i2c::I2c;
 
 impl<D: I2c> Gc2145<D> {
+    /// Re-runs the reset and power-on table after the part stopped streaming while powered.
+    pub fn reinit(&mut self, delay: &mut impl DelayNs) -> Result<(), Gc2145Error<D::Error>> {
+        self.running = false;
+        self.init(delay)
+    }
+
     /// Whether a GC2145 answers at `addr`.
     pub fn probe(&mut self) -> Result<(), Gc2145Error<D::Error>> {
         match self.read_id() {

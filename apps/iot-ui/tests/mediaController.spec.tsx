@@ -416,7 +416,8 @@ describe('the resident media controller', () => {
       {
         video: true,
         remote: false,
-        fps: 1,
+        videoTier: 'medium',
+        remoteTier: 'medium',
         cameraWidth: 320,
         cameraHeight: 240,
         cameraQuality: 80,
@@ -431,6 +432,14 @@ describe('the resident media controller', () => {
     expect(controller.getSnapshot().deviceVideo).toBe(false);
 
     controller.setDeviceVideo(true);
+    controller.setVideoTier('high');
+    expect(fake.openVideos.at(-1)).toMatchObject({
+      videoTier: 'high',
+      remoteTier: 'medium',
+    });
+    controller.setRemoteTier('unlimited');
+    expect(controller.getSnapshot().videoTier).toBe('high');
+    expect(controller.getSnapshot().remoteTier).toBe('unlimited');
     window.dispatchEvent(new Event('pagehide'));
     expect(fake.closes).toBe(2);
     expect(controller.getSnapshot().deviceVideo).toBe(false);
@@ -449,7 +458,8 @@ describe('the resident media controller', () => {
     expect(fake.openVideos.at(-1)).toEqual({
       video: true,
       remote: false,
-      fps: 1,
+      videoTier: 'medium',
+      remoteTier: 'medium',
       cameraWidth: 160,
       cameraHeight: 120,
       cameraQuality: 60,
@@ -1409,7 +1419,8 @@ describe('the resident media controller', () => {
         {
           video: false,
           remote: true,
-          fps: 1,
+          videoTier: 'medium',
+          remoteTier: 'medium',
           cameraWidth: 320,
           cameraHeight: 240,
           cameraQuality: 80,
@@ -1453,7 +1464,8 @@ describe('the media snapshot helpers', () => {
       talking: true,
       deviceVideo: true,
       remote: true,
-      fps: '1',
+      videoTier: 'medium',
+      remoteTier: 'medium',
       cameraSettings: { resolution: '320x240', quality: 80, format: 'color' },
       remoteSettings: { resolution: '320x240', quality: 60, format: 'color' },
       audioConfig: {

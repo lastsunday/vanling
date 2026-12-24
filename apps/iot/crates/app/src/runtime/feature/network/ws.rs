@@ -27,7 +27,6 @@ use crate::web::route::{RequestFacts, dispatch, write_device_json, write_manifes
 #[cfg(feature = "esp32s3")]
 use crate::web::ws::FRAME_HEADROOM;
 use crate::web::ws::{Event, FRAME_HEAD, frame_in_place, next_frame};
-
 const GUID: &[u8] = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 #[cfg(feature = "esp32s3")]
 const _: () = assert!(CONTROL_RX_BYTES >= FRAME_HEADROOM + voice::FILE_BATCH_BYTES);
@@ -167,6 +166,7 @@ async fn session(
     let mut packet = voice::Packet::ZERO;
     let mut audio_last = 0u32;
     let mut video_gen = 0;
+    let mut upload = media::StreamLedger::new();
     let deadline = Instant::now() + AUTH_WINDOW;
 
     loop {
@@ -268,7 +268,14 @@ async fn session(
                         return true;
                     }
                     watch.note_ws_rx(used, true);
-                    handle_binary(watch, lane, &rx[payload], *voice_session, &mut remote_rgb);
+                    handle_binary(
+                        watch,
+                        lane,
+                        &rx[payload],
+                        *voice_session,
+                        &mut remote_rgb,
+                        &mut upload,
+                    );
                 }
             }
             rx.copy_within(used..rx_len, 0);
@@ -359,6 +366,7 @@ fn handle_binary(
     bytes: &[u8],
     session: Option<voice::SessionId>,
     remote_rgb: &mut [u8],
+    upload: &mut media::StreamLedger,
 ) {
     match (lane, bytes) {
         (Lane::Control, [voice::LANE_IN, opus @ ..]) => {
@@ -389,9 +397,18 @@ fn handle_binary(
         (Lane::Video, [LANE_VIDEO_IN, w_hi, w_lo, h_hi, h_lo, jpeg @ ..])
             if !jpeg.is_empty() && jpeg.len() <= media::REMOTE_JPEG_MAX =>
         {
+            let budget = media::upload_budget(media::remote_tier());
+            if !upload.admit(budget, Instant::now().as_millis()) {
+                return;
+            }
             let width = usize::from(u16::from_be_bytes([*w_hi, *w_lo]));
             let height = usize::from(u16::from_be_bytes([*h_hi, *h_lo]));
-            if media::publish_remote_jpeg(jpeg, width, height, remote_rgb) {
+            let started = Instant::now();
+            let published = media::publish_remote_jpeg(jpeg, width, height, remote_rgb);
+            let work_ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
+            let bytes = u32::try_from(jpeg.len()).unwrap_or(u32::MAX);
+            upload.charge(budget, bytes, work_ms, Instant::now().as_millis());
+            if published {
                 watch.wake_render();
             }
         }
@@ -404,6 +421,18 @@ fn control_media(object: &Object) -> (Option<bool>, Option<u8>) {
     (
         object.bool("audio"),
         object.int("volume").map(|value| value.clamp(0, 100) as u8),
+    )
+}
+
+/// The device stream and browser uplink tiers from one `media` message; unknown ids are ignored.
+fn video_tiers(object: &Object) -> (Option<media::ResourceTier>, Option<media::ResourceTier>) {
+    (
+        object
+            .str("videoTier")
+            .and_then(media::ResourceTier::from_id),
+        object
+            .str("remoteTier")
+            .and_then(media::ResourceTier::from_id),
     )
 }
 
@@ -616,8 +645,12 @@ async fn handle_text(
                             media::release(bit);
                         }
                     }
-                    if let Some(fps) = object.int("fps") {
-                        media::set_frame_ms(1_000 / (fps.clamp(1, 10) as u32));
+                    let (video_tier, remote_tier) = video_tiers(&object);
+                    if let Some(tier) = video_tier {
+                        media::set_video_tier(tier);
+                    }
+                    if let Some(tier) = remote_tier {
+                        media::set_remote_tier(tier);
                     }
                     if let (Some(width), Some(height)) =
                         (object.int("cameraWidth"), object.int("cameraHeight"))
@@ -762,7 +795,7 @@ async fn stream_recording(
     send_framed(stream, wire, Some(watch), true).await == Written::Sent
 }
 
-/// Sends the newest camera picture once per generation; the producer's `camera_due` gate is
+/// Sends the newest camera picture once per generation; the producer's device budget gate is
 /// the only pace, so this path never adds a second wait on top of it.
 async fn stream_video(
     watch: &LinkWatch,
@@ -1058,7 +1091,7 @@ async fn send_split(
     watch: Option<&LinkWatch>,
     message: bool,
 ) -> Written {
-    let mut head = [0u8; 4];
+    let mut head = [0u8; 10];
     head[0] = 0x80 | opcode;
     let len = payload.len();
     let used = if len < 126 {
@@ -1069,7 +1102,9 @@ async fn send_split(
         head[2..4].copy_from_slice(&(len as u16).to_be_bytes());
         4
     } else {
-        return Written::Lost;
+        head[1] = 127;
+        head[2..10].copy_from_slice(&(len as u64).to_be_bytes());
+        10
     };
     match with_timeout(WRITE_BUDGET, async {
         write_all(stream, &head[..used]).await?;
@@ -1202,6 +1237,26 @@ mod tests {
         assert_eq!(control_media(&clamped), (None, Some(100)));
         let audio = Object::parse(br#"{"t":"media","audio":false}"#).expect("json");
         assert_eq!(control_media(&audio), (Some(false), None));
+    }
+
+    #[test]
+    fn a_media_message_selects_each_direction_tier_independently() {
+        let parsed =
+            Object::parse(br#"{"t":"media","videoTier":"high","remoteTier":"low"}"#).expect("json");
+        assert_eq!(
+            video_tiers(&parsed),
+            (
+                Some(media::ResourceTier::High),
+                Some(media::ResourceTier::Low),
+            )
+        );
+        let one = Object::parse(br#"{"t":"media","remoteTier":"unlimited"}"#).expect("json");
+        assert_eq!(
+            video_tiers(&one),
+            (None, Some(media::ResourceTier::Unlimited))
+        );
+        let unknown = Object::parse(br#"{"t":"media","videoTier":"fast"}"#).expect("json");
+        assert_eq!(video_tiers(&unknown), (None, None));
     }
 
     #[test]

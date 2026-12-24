@@ -237,14 +237,15 @@ export function createBatchMediaController(
         report,
       );
     },
-    setFps: (next: string) => {
+    setVideoTier: (next: Parameters<MediaController['setVideoTier']>[0]) => {
       withTargets(
         entries,
         'camera',
-        (controller) => controller.setFps(next),
+        (controller) => controller.setVideoTier(next),
         report,
       );
     },
+    setRemoteTier: noop,
     setCameraSettings: (patch: Parameters<MediaController['setCameraSettings']>[0]) => {
       withTargets(
         entries,

@@ -99,11 +99,6 @@ export function DeviceTaskStatus({
                   {t('media.mutedBadge')}
                 </Badge>
               ) : null}
-              {task === 'deviceVideo' ? (
-                <Text size="xs" c="dimmed" className="mono">
-                  {media.fps} fps
-                </Text>
-              ) : null}
               {onStopTask ? (
                 <Button
                   size="compact-xs"

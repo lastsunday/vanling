@@ -2,6 +2,7 @@
 //! what pixels alone can decide — geometry, that the picture is there, and that its colour moves where
 //! its brightness does. Every check exits non-zero rather than asking someone to look at a screen.
 
+use iot_core::drivers::media::ResourceTier;
 use std::path::PathBuf;
 
 mod audio;
@@ -31,7 +32,7 @@ pub struct Options {
     pub out: Option<PathBuf>,
     /// Page to put the device on before asking, so a run can hold the Camera page or any other.
     pub page: Option<String>,
-    /// Pace asked of the device (video) or used for the browser's direction (`remote`). Left
-    /// out, the device keeps the pace its own page last asked for.
-    pub fps: Option<u32>,
+    /// Resource tier asked of the device stream (`video`/`page`) or browser uplink (`remote`).
+    /// Left out, the device keeps the tier its own page last asked for.
+    pub tier: Option<ResourceTier>,
 }

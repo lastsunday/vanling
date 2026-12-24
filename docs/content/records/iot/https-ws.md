@@ -72,7 +72,7 @@ HTTPS 只解决 scheme，浏览器还要验证 **URL 的主机名与证书 SAN �
 | `describe` | `{"t":"describe","id"}` → 设备身份 `{name,mac,setup,fw,chip,heap,heapTotal}` 加 `manifest`（见下节） |
 | `manifest` | `{"t":"manifest","id"}` 只回 `manifest`，不带 `device` |
 | `op` | 复用 HTTP 的动作分派：`{"t":"op","op":"light",...}` |
-| `media` | `/ws`：`{"t":"media","audio":bool,"volume":0..100}`，两字段独立、只处理出现的字段（只发 `volume` 不动麦克风需求）；`/ws/video`：`{"t":"media","video":bool,"remote":bool,"fps":1..10,"cameraWidth":W,"cameraHeight":H,"cameraQuality":30..80,"cameraFormat":"color"\|"gray"}`，相机四字段可选、只处理出现的字段，几何必须是 `160×120`/`256×192`/`320×240` 之一（非法几何忽略），质量夹到 30..80，`video` lane 释放时相机设置复位为 `320×240`/80/`color` |
+| `media` | `/ws`：`{"t":"media","audio":bool,"volume":0..100}`，两字段独立、只处理出现的字段（只发 `volume` 不动麦克风需求）；`/ws/video`：`{"t":"media","video":bool,"remote":bool,"videoTier":"low"\|"medium"\|"high"\|"unlimited","remoteTier":"low"\|"medium"\|"high"\|"unlimited","cameraWidth":W,"cameraHeight":H,"cameraQuality":30..100,"cameraFormat":"color"\|"gray"}`，相机四字段与两个档位字段可选、只处理出现的字段，未知档位 ID 忽略，几何必须是 `160×120`/`256×192`/`320×240` 之一（非法几何忽略），质量夹到 30..100，`video` lane 释放时相机设置复位为 `320×240`/80/`color` |
 | `ack` / `err` | 带客户端给的 `id`（有则回） |
 
 - 状态在 25 ms 的 tick 上比较；只有变化才发送。首次 `state` 与 `sub` 后都会重发全量，避免客户端拿旧缓存做 diff 合并。控制 tick 先搬麦克风包再比较状态，`diff` 最小间隔 100 ms（`DIFF_INTERVAL`）；一次 tick 的音频 burst 最多占 20 ms（`AUDIO_BURST_BUDGET`）、单帧写入超时 250 ms（`AUDIO_WRITE_BUDGET`），超时丢掉剩余包，避免抖动链路上音频长期饿死状态与读取。
@@ -105,13 +105,13 @@ HTTPS 只解决 scheme，浏览器还要验证 **URL 的主机名与证书 SAN �
 | --- | --- | --- |
 | `0x11` | 设备 → 浏览器 | `/ws` 上一包 20 ms 单声道 Opus（16 kHz、24 kbit/s、CELT-only），一个二进制消息一包 |
 | `0x12` | 浏览器 → 设备 | `/ws` 上一包 20 ms Opus；浏览器每 20 ms 编一包，实时语音一包一条消息 |
-| `0x13` | 设备 → 浏览器 | `/ws/video` 上 `[0x13,w_hi,w_lo,h_hi,h_lo,jpeg]`，`w×h` 为 `160×120`/`256×192`/`320×240` 之一（默认 `320×240`），baseline JPEG：默认彩色 4:2:2 质量 80，可选灰度单分量，单帧上限 40 KiB |
-| `0x17` | 浏览器 → 设备 | `/ws/video` 上 `[0x17,w_hi,w_lo,h_hi,h_lo,jpeg]`，`w×h` 为同一组预设之一（默认 `320×240`），JPEG，单帧上限 48 KiB；设备解码后缩放到 320×240 面板 RGB565 |
+| `0x13` | 设备 → 浏览器 | `/ws/video` 上 `[0x13,w_hi,w_lo,h_hi,h_lo,jpeg]`，`w×h` 为 `160×120`/`256×192`/`320×240` 之一（默认 `320×240`），baseline JPEG：默认彩色 4:2:2 质量 80，可选灰度单分量，质量 30..100，单帧上限 256 KiB |
+| `0x17` | 浏览器 → 设备 | `/ws/video` 上 `[0x17,w_hi,w_lo,h_hi,h_lo,jpeg]`，`w×h` 为同一组预设之一（默认 `320×240`），JPEG，单帧上限 256 KiB；设备解码后缩放到 320×240 面板 RGB565 |
 | `0x15` | 浏览器 → 设备 | `/ws` 上文件播放批次 `[0x15,count u8,(len u16 BE,opus)...]`，`count` 1–200、整帧含 lane <32 KiB、单包非空且 ≤1,276 B；文件 Opus 48 kbit/s |
 
 设计取舍：
 
-- **双向相机都走可选预设 JPEG**：几何共用 `160×120`/`256×192`/`320×240`（默认 `320×240`），质量 30..80（设备默认 80、浏览器默认 60），格式 `color`/`gray`。传感器读出窗口仍是固定 320×240，设备在编码前缩到所选几何，灰度直接编单分量，彩色是 4:2:2 横采样（上限 40 KiB，`CAMERA_STEP = 1`）；`CAMERA_MIN_MS = 320` 仍把流夹到 3.1 fps 以内，较小预设只减帧字节与编码量，不提高帧率上限（时钟只在采集时开，一次采集含唤醒、整帧读出 ~200 ms 与编码）。编码走堆缓冲，不占主栈；`WANT_VIDEO && !WANT_REMOTE` 只采集与编码，`WANT_VIDEO | WANT_REMOTE` 按时间节拍采集并叠浏览器画面，仅 `WANT_REMOTE` 走 `CameraPaint::RemoteOnly` 不碰传感器（见 `camera.md`）。浏览器上行可选同一组预设（默认 320×240 质量 0.6、上限 48 KiB、≤2 fps）；灰度在画布上转灰后仍由浏览器编 JPEG，设备用 `zune-jpeg` 按帧头几何解码（320×240 约 100 ms/帧，占主执行器）再最近邻缩放到面板；2 fps 与音频/ping 并发通过，3 fps 会拖垮音频和链路，故上限锁 2 fps（见文末实测）。音频仍是 16 KB/s。
+- **双向相机都走可选预设 JPEG，资源消耗由独立档位预算限制**：几何共用 `160×120`/`256×192`/`320×240`（默认 `320×240`），质量 30..100（设备默认 80、浏览器默认 60），格式 `color`/`gray`。传感器读出窗口仍是固定 320×240，设备在编码前缩到所选几何，灰度直接编单分量，彩色是 4:2:2 横采样（单帧上限 256 KiB，`CAMERA_STEP = 1`）；设备流与浏览器上行各用 `videoTier`/`remoteTier` 选择 `ResourceTier::{Low, Medium, High, Unlimited}`（默认 `medium`），档位不承诺实际 fps，只给每秒 JPEG 字节与执行器工作毫秒预算（`StreamBudget`）；账本按时间累计、按实际 JPEG 字节与编码/解码耗时扣费，余额转正才允许下一帧，首帧直接允许，正余额封顶 1 秒，`Unlimited` 不设软件预算；板级 `MediaBudgets` 标定预算（S3 与默认：设备流 5,000/60、10,000/120、18,000/200，上行 4,000/50、8,000/100、16,000/200）。较小预设只减帧字节与编码/解码量，不改变档位语义。编码走堆缓冲，不占主栈；`WANT_VIDEO && !WANT_REMOTE` 只采集与编码，`WANT_VIDEO | WANT_REMOTE` 按时间节拍采集并叠浏览器画面，仅 `WANT_REMOTE` 走 `CameraPaint::RemoteOnly` 不碰传感器（见 `camera.md`）。浏览器上行可选同一组预设（默认 320×240 质量 0.6、单帧上限 256 KiB）；灰度在画布上转灰后仍由浏览器编 JPEG，设备用 `zune-jpeg` 按帧头几何解码（320×240 约 100 ms/帧，占主执行器）再最近邻缩放到面板。浏览器与工具按固定 100 ms 探测节拍发帧，设备端上行账本按档位拒绝超预算帧；固定节拍不随档位降速，入站字节仍会先到设备端（见文末限制）。音频仍是 16 KB/s。
 - **音频走 Opus，两端同一套设置**：16 kHz 单声道、实时语音 24 kbit/s、文件播放 48 kbit/s、complexity 0、VBR，DTX 与 FEC 关；设备用 `opus1` 的 `Application::RestrictedCelt`，浏览器用 WebCodecs 的 `AudioEncoder`/`AudioDecoder`，宿主工具也用 `opus1`（`opus-pure` 只在双向互操作测试里作第二实现），三方对同一包不转码。`[实测，S3 240 MHz]` CELT-only 一帧编码 5.7 ms（最大 5.9 ms），同一帧走 VoIP/SILK 是 12.2 ms——这是编码能留在协调器 tick 里的前提。一包 61 B 均值。
 - 视频“最新帧优先”：`Frame` 用奇偶 `seq` 检测撕裂，慢读者拿到的不是半帧；lane 落后超过缓冲时丢最旧并记 `dropped`。
 - **图片不再和样本抢同一条队列**：相机有自己的 `/ws/video`，一帧 25–40 KB 的 JPEG 要分十几条 TLS 记录，只排在自己的 socket 上；`/ws` 的麦每 25 ms 一帧，不再被图片推后。原先的 `SEND_QUEUE_LIMIT` 与 `backlog_ok` 是给一条 socket 上两种时延类打的补丁，已删除；每条 lane 只受自己的 `WRITE_BUDGET`（2 s）约束，画面发不完只断视频 lane，HTTP 与音频不受牵连。视频 lane 仍按 generation 只发最新帧，慢读者不会拿到半帧。
@@ -159,7 +159,7 @@ moon run iot:tool -- media remote ...   # 浏览器方向：320×240 JPEG，判�
 ```
 
 - 走 `openssl s_client -quiet` 加手写 WS 帧，不引第三方 WS 依赖；`zune-jpeg` 独立解码 `0x13` 帧，避免用自家编码器自证。
-- **上行的判据只认 close 帧**：设备关 lane 会带 0x08；管道断了却没有 close 帧，是工具自己的 `s_client` 掉了——它一次 stdin 读满 16 KiB 就静默 `close_notify`（12,000 B 能过，16,384 B 必掉）。所以图片按 4 KiB / 15 ms 分片写、首帧前等 600 ms 让传感器起完，报错时明说“这是 `s_client`，不是 lane”。`--fps` 夹到 `UPLINK_FPS_MAX`（2），与页面一致。
+- **上行的判据只认 close 帧**：设备关 lane 会带 0x08；管道断了却没有 close 帧，是工具自己的 `s_client` 掉了——它一次 stdin 读满 16 KiB 就静默 `close_notify`（12,000 B 能过，16,384 B 必掉）。所以图片按 4 KiB / 15 ms 分片写、首帧前等 600 ms 让传感器起完，报错时明说“这是 `s_client`，不是 lane”。上行按固定 100 ms 探测节拍发帧（与页面一致），设备端按所选 `remoteTier` 的预算决定接受与否；`--tier` 可选 `low|medium|high|unlimited`，缺省保持设备当前档位。
 - 音频判据：稳态速率用“首帧到末帧”计算，启动慢 tick 不算慢放；单帧间隔超过 512 ms（lane 长度）判丢样本；均值电平只报告不设阈值。
 - 视频判据：`320×240`，以及 `colour-over-brightness`（近邻像素色度步进大于亮度步进而亮度几乎不动的比例）不超过 4%；`colour` 平均值与块缝只报告——暗场景里它们会误判，字节序错时 `colour-over-brightness` 却是 9.5–13.7%（好帧 0.0%）。`page` 还会读 state 的 `"page":{"name":...}`，停在 Camera 页即失败，因为那证明不了解耦。
 - 探针跟着 lane 走：`audio`/`tone` 连 `/ws`，`video`/`page` 另开一条 `/ws/video`；两条都自己握手、自己 `hello`。
@@ -187,7 +187,7 @@ REG_DAC_VOLUME(0x32) = DAC_VOLUME_MIN(0x5B) … DAC_VOLUME_MAX(0xB3)    // 0 →
 - 浏览器麦克风按 20 ms（320 样本）切包交给编码器；`autoGainControl` 关闭，静音房间不再被 AGC 抽上来削顶。没有 WebCodecs 的浏览器在媒体页直接禁用通话并说明原因，不再发 μ-law。
 - 文件先 `decodeAudioData`，按 20 ms 连续编成 48 kbit/s Opus 包；编码按预填块渐进进行，攒够 2 s 预填或文件编完即开播，后台继续编码，换曲/停止/拖动作废旧编码任务；预填后每 200 ms 以最多 200 包 / 整帧 <32 KiB 的 `0x15` 批量追发；落后时停在已发前沿等编码/发送追上，不 flush、不跳过未编码内容，按估计播放位置走完整段才清状态并回调 UI；暂停/seek/继续/停止先发 `speaker` flush。进度条显示 `mm:ss / mm:ss`（≥1 小时用 `h:mm:ss`），拖动时预览目标时刻，时间由 `FileStatus.sent/total × 20 ms` 按 `formatClock` 格式化。
 - 控制台的远程页都挂在一个按设备复用的 `DeviceSession` 上：切视图只换订阅字段（`sub` 字段名列表），不重开 socket，也不丢浏览器环形缓冲里的历史；`MediaController` 按设备常驻并订阅 `/ws` 与 `/ws/video` 的二进制回调转交 `MediaSession.handleBinary`（dispose 时退订），离开 Media 视图只解绑 canvas/preview，只有显式停止、移除设备、断线、`pagehide` 或 dispose 才发 `media:{audio:false}` 与 `closeVideo`。
-- 浏览器摄像头按所选预设分辨率画到离屏 canvas（优先 `OffscreenCanvas`），可选质量 40/60/80 与彩色/灰度（灰度先按亮度替换像素再编 JPEG）；用 `convertToBlob`/`toBlob` 编 JPEG（默认质量 0.6；超过 48 KiB 再以一半质量重编，仍超则跳过本帧），按 `requestVideoFrameCallback` 节拍发 `0x17`，上限 2 fps；设备按帧头几何解码并缩放到面板。
+- 浏览器摄像头按所选预设分辨率画到离屏 canvas（优先 `OffscreenCanvas`），可选质量 40/60/80/100 与彩色/灰度（灰度先按亮度替换像素再编 JPEG）；用 `convertToBlob`/`toBlob` 编 JPEG（默认质量 0.6；超过 256 KiB 再以一半质量重编，仍超则跳过本帧），按 `requestVideoFrameCallback` 探测、每 100 ms 最多发一帧 `0x17`；实际接受率由设备端 `remoteTier` 预算决定，设备按帧头几何解码并缩放到面板。
 - 不用裸 RGB565：320×240 一帧 153,600 B 会打满实测约 200 kB/s 的 TLS 上行；JPEG 只几 KiB 一帧，剩下的是设备软件解码的 ~100 ms 执行器占用。
 - 设备画面按帧头几何画到 canvas，再由 CSS 的 4:3 比例放大到卡片宽度（`image-rendering: auto`）；设备摄像头卡片在流打开时提供分辨率/质量/图像格式选择，变化通过 `/ws/video` 的 `media` 重发；浏览器摄像头卡片同样三个选择器，只改本机下次编码参数。
 - 非 secure context 时媒体页顶部给一条黄色提示，并链到 `/ca.der`：固件把证书锚当静态字节发出去，浏览器不必回仓库找文件。
@@ -301,7 +301,7 @@ REG_DAC_VOLUME(0x32) = DAC_VOLUME_MIN(0x5B) … DAC_VOLUME_MAX(0xB3)    // 0 →
 - 224×168 @3 fps：音频 14,036 Hz（请求 16 kHz），ping 42/50（16% 丢包）；@2 fps：音频 16,303 Hz，ping 49/50。
 - 最终 320×240 @2 fps（两次）：音频 16,010 / 15,935 Hz，`remote` 20 帧 / 10.01 s = 2.00 fps，ping 49/50 与 50/50；@1 fps 音频 16,224 Hz，ping 45/50（链路抖动，音频未掉）。3 fps @320×240 历史实测音频 14.4–14.9 kHz、ping 18–22% 丢包。
 - 因此 224×168 双线性放大没有换来可用的 3 fps，已撤回；两端固定 320×240 JPEG、`UPLINK_FPS_MAX = 2`，去掉设备端缩放与 `REMOTE_WORK_BYTES`。
-- 设备摄像头最终实测：`media video --secs 8 --fps 3` 得 24 帧、3.00 fps 稳态、320×240 JPEG（质量 80，均值 11.4 KB、范围 10.9–12.7 KB；另一静态场景 7.6–35.4 KB，均在上限 40 KiB 内），帧间隔 333 ms 均值 / 583 ms 最大，色度离群 0%。
+- 设备摄像头最终实测：`media video --secs 8 --fps 3` 得 24 帧、3.00 fps 稳态、320×240 JPEG（质量 80，均值 11.4 KB、范围 10.9–12.7 KB；另一静态场景 7.6–35.4 KB，均在当时的 40 KiB 上限内），帧间隔 333 ms 均值 / 583 ms 最大，色度离群 0%。
 
 ## 可选 JPEG 预设（2026-12-23）
 
@@ -309,7 +309,41 @@ REG_DAC_VOLUME(0x32) = DAC_VOLUME_MIN(0x5B) … DAC_VOLUME_MAX(0xB3)    // 0 →
 
 `[实测，S3 最终构建，同一直播场景]` 用 `/ws/video` 逐项切换并读 `0x13` 帧头 + SOF：`160×120` 灰度 q40 为单分量、约 1.05–1.14 KB；`256×192` 彩色 q60 为 3 分量、约 3.7–4.8 KB；再发非法几何 `200×150` + 灰度 q40，几何保持 `256×192`、格式切换为灰度、约 1.9–2.6 KB；`320×240` 灰度 q40 约 2.6–3.0 KB，彩色 q80 约 9.6–10.2 KB。`media video --secs 5 --fps 3` 在自定义会话结束后重新请求默认值，回到 320×240 彩色 JPEG（14 帧 / 2.55 fps steady，色度离群 0%）。重连后的第一帧可能仍是上一场留在 `Frame` 里的最新画面（帧头与像素一致，下一拍 320 ms 后换成新设置）；这是最新帧缓冲的既有行为，浏览器按帧头几何绘制。
 
-`[实测，S3]` 浏览器上行用 ffmpeg 编出的 `160×120` 彩色（4:2:0）与 `256×192` 灰度 JPEG 交替按 2 fps 发 `0x17` 六帧，lane 全程保持 `OPEN`，设备仍能响应后续 `/ws/video` 会话；设备端实际玻璃显示仍需人眼确认（`[据称]`，见下）。预设不解除 320 ms 帧间隔下限：设备上行帧率仍由 `CAMERA_MIN_MS` 与采集/编码路径决定，本次只验证字节数与格式按选择变化。
+`[实测，S3]` 浏览器上行用 ffmpeg 编出的 `160×120` 彩色（4:2:0）与 `256×192` 灰度 JPEG 交替按 2 fps 发 `0x17` 六帧，lane 全程保持 `OPEN`，设备仍能响应后续 `/ws/video` 会话；设备端实际玻璃显示仍需人眼确认（`[据称]`，见下）。预设不解除当时 320 ms 帧间隔下限；2026-12-24 起改为资源档位/预算模型（见下节），不再使用固定帧率上限，本次只验证字节数与格式按选择变化。
+
+## 摄像头提速、资源档位与 footer 泄漏修复（2026-12-24）
+
+`[实测]` 传感器上电表 `0xfa` 改为 `0x00`（divide_by = 0）后整屏约 10 fps，仍用 ratio 5 读 1616×1208 阵列、输出 320×240 满视野；`PIXEL_CLOCK_HZ` 仍 24 MHz。帧率提升与视野正交，`camera.md` 记录了完整的寄存器对照。
+
+`[测试]` 设备流与浏览器上行不再承诺实际 fps，改为板无关的 `ResourceTier::{Low, Medium, High, Unlimited}`（ID `low`/`medium`/`high`/`unlimited`，默认 `medium`）与 `StreamBudget { bytes_per_second, work_ms_per_second }`：账本按时间累积，按实际 JPEG 字节与编码/解码耗时扣费，余额由负转正才放行下一帧，首帧直接允许，正余额封顶 1 秒，`Unlimited` 不设软件预算。`/ws/video` 的 `media` 消息用 `videoTier`/`remoteTier` 选择两条方向的档位（未知 ID 忽略，缺省保持当前值）；`iot-tool` 提供 `--tier`；UI 设备流与上行各一个下拉（`Device resource tier`/`Uplink resource tier`），移除 fps 控件、展示与 `DEVICE_FPS_MAX`/`UPLINK_FPS_MAX`，`MediaOptions`/`VideoAsk` 改传 `videoTier`/`remoteTier`。浏览器与工具按固定 100 ms 探测节拍发帧，设备端 `upload_budget`/`StreamLedger` 按档位拒绝超预算帧。预算由 BSP `S3_BUDGETS`（与 `DEFAULT_BUDGETS` 相同）标定：设备流 `low` 5,000 B/s + 60 ms/s、`medium` 10,000 + 120、`high` 18,000 + 200；上行 `low` 4,000 + 50、`medium` 8,000 + 100、`high` 16,000 + 200；`Unlimited` 不设上限。对应测试：`tiers_round_trip_their_ids_and_the_unlimited_tier_has_no_ceilings`、`the_first_frame_is_allowed_and_a_later_one_waits_for_its_debt`、`both_budget_axes_gate_and_unconstrained_axes_are_ignored`、`unused_credit_is_capped_at_one_second_and_cannot_bank_idle_time`、`a_zero_charge_still_waits_for_the_measured_work_axis`、`a_media_message_selects_each_direction_tier_independently`、`the_camera_requests_carry_only_the_selected_tier_id`、`the_remote_probe_uses_a_fixed_neutral_cadence`，以及 UI `offers resource tiers and probes the uplink at a neutral cadence`、`gives each camera direction its own resource tier`。
+
+`[实测，S3 最终构建，320×240 彩色 JPEG 质量 80，亮场景 luma 92–94]` 复位后用 `iot-tool media video --secs 8 --tier ...` 顺序实测四档：
+
+| 档位 | 帧数 / 观测帧率 | JPEG 均值（范围） | 帧间隔均值 / 最大 | colour-over-brightness |
+| --- | --- | --- | --- | --- |
+| `low` | 4 / 0.49 fps | 10,661 B（9,265–11,602） | 2,039 / 2,078 ms | 0% |
+| `medium` | 9 / 0.98 fps | 11,513 B（11,218–12,217） | 1,022 / 1,265 ms | 1% |
+| `high` | 15 / 1.77 fps | 11,430 B（11,332–11,670） | 566 / 692 ms | 1% |
+| `unlimited` | 31 / 3.87 fps | 11,437 B（11,317–11,691） | 259 / 515 ms | 1% |
+
+观测帧率只作实测结果，不是任何档位的承诺；实际节奏由帧字节和编码耗时对预算的扣费决定。
+
+`[实测，S3 最终构建]` 浏览器上行并发（Node WebSocket 客户端 `--tier ... --secs=10 --period=100` + `media audio` + `ping -i 0.2`，各 10 s）：
+
+| 上行档位 | Node 发出 / 连接时长 | 音频 | ping |
+| --- | --- | --- | --- |
+| `low` | 99 帧 / 12.09 s | 16,370 Hz，511 帧，最长 gap 275 ms | 38/50（24% 丢包），RTT 均 35 / 最大 220 ms |
+| `medium` | 99 / 11.68 s | 16,351 Hz，513 帧，301 ms | 39/50（22%），均 39 / 最大 148 ms |
+| `high` | 99 / 12.04 s | 16,256 Hz，504 帧，353 ms | 37/50（26%），均 69 / 最大 329 ms |
+| `unlimited` | 99 / 20.98 s | 13,448 Hz，420 帧，478 ms（工具 exit=1） | 33/50（34%），均 70 / 最大 221 ms |
+
+同轮临时串口计数（与最终固件同行为，测后已删）按预算拒收超限帧并记录实际消耗：`low` 8 s 接受 5 帧 / 25,736 B / 458 ms；`medium` 增量约 9 帧 / 47,142 B / 832 ms；`high` 增量约 18 帧 / 94,572 B / 1,634 ms；`unlimited` 40 帧 / 4 s。空载基线本身抖动明显（两次 10 s 音频：15,912 Hz / 最长 gap 1,128 ms / 工具 exit=1 与 16,262 Hz / 141 ms；同时 ping 48/50 与 49/50、RTT 均 95 / 33 ms、最大 987 / 192 ms），链路抖动下四档并发均出现 ping 丢包；把探测节拍补测到 500 ms 时 `low` 为 19 帧 / 10.77 s、音频 16,478 Hz / gap 237 ms、ping 46/50（8%），`unlimited` 为 19 帧 / 10.76 s、音频 15,904 Hz / gap 353 ms、ping 39/50（22%），说明降低节拍可减小入站负载但不能消除链路抖动。**当前限制**：固定 100 ms 探测节拍使设备端按 10 帧/s 接收（JPEG 约 50–110 KB/s 入站、经 TLS 解密后才由上行账本拒绝），预算只限制解码/执行器工作与保留后的字节，不限制无线电入站负载；若需进一步降低入站消耗，需要拉取/背压协议，或在浏览器侧按档位降速（会重新把档位与请求节拍耦合）。
+
+`[测试]` 浏览器查看设备摄像头时 JPEG 底部间歇带出设备 footer 的根因是 S3 内部 DRAM 不经 D-cache，`FrameRing`/`SpiDma` 的 cache 操作是 no-op；Stream 分支在 DMA 未完成（`FrameAdvance != Fresh`）时仍 `paint_footer` 写共享 `FRAME_ARENA` 底部 12 行，随后 `Fresh` 编码把 footer 编进 JPEG。修复为 `iot-core` 的 `CapturePass::{Running, Gated}` 与 `footer_safe()`：`Running` 拍不写 footer、直接返回，时钟门控后的 `Gated` 拍才 `paint_footer`；`a_running_capture_forbids_writing_the_footer_into_the_dma_buffer` 回归测试钉住该约束。最终构建四档全部保存帧底部 320×12（y = 228..239）无 footer（亮场景 max 209.8–232.0、mean 77.3–111.7、相邻像素 edge 2.48–4.54；旧泄漏帧 max 255、edge 20.5），细节见 `camera.md`。
+
+`[测试/实测]` 画质上限开放到 100% 后，320×240 彩色 4:2:2 q100 的随机最坏帧在 host 为 203,602 B，超过旧 128 KiB 候选，因此 `CAMERA_MAX_BYTES`、`REMOTE_JPEG_MAX`、`UPLINK_JPEG_MAX` 与两侧 WS 帧/接收缓冲统一为 256 KiB（262,144 B）；测试 `a_full_size_quality_100_frame_fits_the_camera_cap` 断言最坏帧 >128 KiB 且 ≤256 KiB。真机首次 q100 时设备流 WS 被关闭，根因是 `web/ws.rs::frame_in_place` 对 >65,535 B payload 返回 `None` 使 `stream_video` 结束会话；`FRAME_HEAD` 增至 10，`frame_in_place` 与 `send_split` 支持 RFC 6455 64-bit 长度（127），`web::ws` 单测覆盖 65,536 B 大帧。修复后 S3 `unlimited` 档 q100 连续 10 s 出 17 帧，JPEG min 62,869 / mean 约 90,291 / max 189,512 B，帧间隔均值约 515 ms，首帧 1,613 ms，全部 <256 KiB；保存帧为 320×240 三分量 baseline。细节见 `camera.md` 同日期节。
+
+`[测试/未验证]` 采集 stall 时旧固件只重挂 DVP 链（`rearm()`），传感器仍停流；新增 `SensorStart::recover`，S3 调 `Gc2145::reinit` 重放软复位与完整上电表，`check_stall` 在 `STALL_MS = 400 ms` 后按 `SENSOR_RETRY_MS = 5_000 ms` 冷却触发恢复，成功清 fault 并重新 `rearm()`，失败交回页面重试；`reinit_replays_the_reset_and_power_on_table_on_a_running_part` 覆盖重放顺序。真机本轮未再次复现 stall 验证恢复日志，详见 `camera.md`。
 
 ## 未验证与已知限制
 

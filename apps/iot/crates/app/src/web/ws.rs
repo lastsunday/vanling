@@ -10,9 +10,9 @@ use iot_core::drivers::media;
 pub(crate) const FRAME_HEADROOM: usize = 14;
 /// Nothing either lane accepts is larger than a whole browser JPEG.
 pub(crate) const MAX_FRAME_BYTES: usize = 5 + media::REMOTE_JPEG_MAX;
-/// Room for a frame header ahead of its body so one socket write carries the whole message.
+/// Room for a 64-bit length header ahead of any body so one socket write carries the whole frame.
 #[cfg_attr(not(feature = "wifi"), allow(dead_code))]
-pub(crate) const FRAME_HEAD: usize = 4;
+pub(crate) const FRAME_HEAD: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Event {
@@ -106,7 +106,11 @@ pub(crate) fn frame_in_place(buf: &mut [u8], opcode: u8, body_len: usize) -> Opt
         buf[FRAME_HEAD - 2..FRAME_HEAD].copy_from_slice(&(body_len as u16).to_be_bytes());
         4
     } else {
-        return None;
+        let wide = u64::try_from(body_len).ok()?;
+        buf[FRAME_HEAD - 10] = 0x80 | opcode;
+        buf[FRAME_HEAD - 9] = 127;
+        buf[FRAME_HEAD - 8..FRAME_HEAD].copy_from_slice(&wide.to_be_bytes());
+        10
     };
     Some(&buf[FRAME_HEAD - used..FRAME_HEAD + body_len])
 }
@@ -144,7 +148,15 @@ mod tests {
         assert_eq!(&wire[..4], [0x81, 126, 0x01, 0x2c]);
         assert_eq!(wire.len(), 304);
         assert!(wire[4..].iter().all(|byte| *byte == 0xab));
-        assert!(frame_in_place(&mut wide, 0x01, usize::from(u16::MAX) + 1).is_none());
+
+        let body_len = usize::from(u16::MAX) + 1;
+        let mut huge = alloc::vec![0u8; FRAME_HEAD + body_len];
+        huge[FRAME_HEAD..].fill(0xcd);
+        let wire = frame_in_place(&mut huge, 0x02, body_len).expect("a 64-bit length frame fits");
+        assert_eq!(&wire[..10], [0x82, 127, 0, 0, 0, 0, 0, 1, 0, 0]);
+        assert_eq!(wire.len(), 10 + body_len);
+        assert!(wire[10..].iter().all(|byte| *byte == 0xcd));
+        assert!(frame_in_place(&mut huge, 0x02, body_len + 1).is_none());
     }
 
     #[test]

@@ -43,6 +43,8 @@ ratio 5 作用在整个 1600×1200 上，`1600÷5` 与 `1200÷5` 都整除，所
 
 **满视野和帧率是同一个开关的两面。** 本仓写 `0x00`。`[据称]` 为什么平均 5×5 bin 比取一点贵一倍，缺 DSP 资料。
 
+`[实测，2026-12-24]` 表中帧率是 `0xfa = 0x10` 旧分频下的测量；`0xfa` 最终写 `0x00` 后整屏传感器约 10 fps，见下文与文末节。
+
 ## 读出窗口边距：纵向 +8、横向 +16
 
 `[实测]` `0x09`–`0x10` 是读出窗口起点与尺寸，器件**把边距计入自己的行时序**，程序写的尺寸要加上它。取值来自 `esp32-camera` 的 `set_framesize`：`0x0d = H8(win_h + 8)`、`0x0f = L8(win_w + 16)`。
@@ -62,7 +64,7 @@ ratio 5 作用在整个 1600×1200 上，`1600÷5` 与 `1200÷5` 都整除，所
 
 ## 标量模式：帧率翻倍，视野更窄
 
-`[实测]` `0xfd`（bit 0 行标量、bit 1 列标量）打开后帧率 5→10 fps，其他寄存器不变。但画面比它替代的抽取路径**更窄**：`0x95`–`0x98` 指认读出窗口上的一个矩形，320 宽压在 1616 宽上，两种模式都是阵列 1/5。
+`[实测，旧 0xfa = 0x10]` `0xfd`（bit 0 行标量、bit 1 列标量）打开后帧率 5→10 fps，其他寄存器不变。但画面比它替代的抽取路径**更窄**：`0x95`–`0x98` 指认读出窗口上的一个矩形，320 宽压在 1616 宽上，两种模式都是阵列 1/5。
 
 所有参考驱动都把它和 `out_win` 配对，仿佛能让输出尺寸独立于读出窗口。**本驱动不写 `0xfd`**，留在上电表 `0x00`，但读回（`WindowGeometry::scalar`）确认它确实是关的。
 
@@ -117,17 +119,21 @@ ratio 5 作用在整个 1600×1200 上，`1600÷5` 与 `1200÷5` 都整除，所
 
 `[测试]` `CHUNK_BYTES` 保持 3,840：改成 7,680 触发 esp-hal 的 `chunk size must be <= 4095`（描述符 size 字段 12 位），整帧只能切 40 段。
 
-## 像素时钟不能改；帧率上限来自数据量
+## 像素时钟不能改；帧率曾归因于数据量（2026-12-24 更正）
 
 `[实测]` `PIXEL_CLOCK_HZ` 固定 24 MHz：改成 20 MHz 时传感器 PLL 不锁，此后**持续输出帧结构完全正确但内容全是噪声的画面**——寄存器读回一切正常，只有肉眼看见坏点。
 
 `[实测]` 帧率**不**由 AEC 曝光锁死：`sensor exposure 486 lines`，整帧读出约 1200 行，曝光低于窗口。rockchip 的帧率档（`0x27`–`0x2e`）在上电表写了（page 1，写两次）；读曝光走 page 0 的 `0x03`/`0x04`，上电表值 `0x04`/`0x62` = 1122 行。
 
-`[实测]` 帧率由数据量定死：整屏 `691`–`844 KB/s` 即 5.0–5.2 fps，而 153,600 B/帧正是这个数；底带 76,800 B/帧实测 9.5–10 fps——**字节率没变，帧率翻倍只因每帧小一半**。
+`[实测，旧 0xfa = 0x10]` 帧率由数据量定死：整屏 `691`–`844 KB/s` 即 5.0–5.2 fps，而 153,600 B/帧正是这个数；底带 76,800 B/帧实测 9.5–10 fps——**字节率没变，帧率翻倍只因每帧小一半**。
 
 手册公式 `Ft = VB + Vt + 8` 推出 11.9 fps，与实测 5.2 fps 差 **2.29 倍**（等效行时钟 ~10.5 MHz）。消隐值与上电表一致，差距**不在寄存器里**；要么公式不适用这一版，要么 `0xf7`/`0xf8`（PLL 模式）使实际行时钟与 `PIXEL_CLOCK_HZ` 不一致。**未定位。**
 
-**结论**：想更快只能换更小的读出窗口（与视野同一开关）或换芯片。**不存在与视野正交的寄存器旋钮。**
+**旧结论（2026-12-24 已推翻）**：想更快只能换更小的读出窗口（与视野同一开关）或换芯片。**不存在与视野正交的寄存器旋钮。**
+
+`[实测，2026-12-24]` 手册公式与实测的 2.29 倍差来自 PCLK 与像素的换算：8-bit DVP 上 RGB565 每像素要 2 个 PCLK，24 MHz ÷ 2 = 12 M 像素/s；`Hb = 280`、`Sh_delay = 46` 得 `row_time = 1,946` PCLK，`Ft = VB + win_height = 1,254`，12 M ÷ (1,946 × 1,254) = 4.92 fps，与旧分频下 5.0–5.2 fps 实测一致。此前「未定位」的是换算与分频，不是 PLL 失配。
+
+`[实测，2026-12-24]` 上电表最后一条 `0xfa` 从 `0x10`（`0xfa[7:4] divide_by = 1`）改为 `0x00`（divide_by = 0）后，读出窗口、像素与其余寄存器不变，整屏从约 5.0 fps 翻到约 10.5 fps。**`0xfa` 就是与视野正交的帧率旋钮**；`[测试]` `power_on_table_pins_the_entries_that_decide_the_picture` 断言最后一条 `0xfa = 0x00`。`PIXEL_CLOCK_HZ` 仍固定 24 MHz（20 MHz 时 PLL 不锁）。
 
 ## 帧缓冲持有者是一个值，不是两个标志
 
@@ -157,11 +163,11 @@ ratio 5 作用在整个 1600×1200 上，`1600÷5` 与 `1200÷5` 都整除，所
 
 ## 进 Camera 页有约 192 ms 空窗
 
-`[实测]` 单缓冲下第一帧必须等 DMA 填满整帧，所以从三击到看见画面有一段固定空窗：整屏 5.2 fps ⇒ 约 **192 ms**；底带 9.5–10 fps ⇒ 约 100–105 ms（由帧率推得）。
+`[实测，旧 0xfa = 0x10]` 单缓冲下第一帧必须等 DMA 填满整帧，所以从三击到看见画面有一段固定空窗：整屏 5.2 fps ⇒ 约 **192 ms**；底带 9.5–10 fps ⇒ 约 100–105 ms（由帧率推得）。
 
 处置是过渡帧：进页面那一拍画 `CAMERA WAIT / ----`，不留上一页颜色（原实现留上一页冻在屏上，像卡死）。**这是缓解不是消除**——空窗时长由传感器出一帧要多久决定。过渡帧顺带跳过指纹计算（那一刻缓冲里是填充色）。
 
-空窗不能靠帧率档缩短：帧率是这颗传感器在当前读出窗口下的物理上限。**当前整屏 Camera 页约 5.2 fps 的预览，不是待优化的中间状态。**
+空窗由传感器出一帧的时长决定；旧分频下整屏约 5.2 fps 的预览并非固定上限，`0xfa = 0x00` 后传感器约 10 fps（见上节），新空窗未单独复测。
 
 ## 传感器能读回，面板不能
 
@@ -203,7 +209,7 @@ DMA 链在 `rearm`/`resume` 失败也走同一条路：留回 `parked`、记下�
 - 三次独立会话 18–19 帧 / 16.2–16.7 s = 1.11–1.14 fps，音频 9.2–9.4 kB/s；期间每次 7 个 HTTP 探测全 200（1.9–7.4 s），没有 `no descriptor completed`，也没有视频帧被发送门限丢掉。
 - 空闲（Menu 页）ping 0% 丢包、avg 15.7–17.9 ms；停在 Camera 页预览时 avg 273 ms（预览必须开钟）；切回 Menu 后回到 17.9 ms。
 - 停钟恢复失败的兜底：`restart` 写窗口失败就清 `ready` 并记原因，下一次轮询走完整 `bring_up`，不再每 500 ms 开满 1 s 钟把链路打死。
-- 流式期间本地面板不画整页：`WANT_VIDEO && !WANT_REMOTE` 时 `paint_camera` 只 `capture()` 编码、不 `present`（`CameraPaint::Stream { remote: false }` 直接返回 false），用户在板子前看到的内容区仍是自己那一页；采集与编码照常。相机占用帧缓冲期间通过 `ScreenPainter::paint_footer` 只重画底部 12 行状态带并只传 `footer_damage()`（`overwritten` 强制补回，保留 CPU 上次 `ground`），所以 `CAM`、活动图标与波形在流式输出时继续更新，而面板内容区不被相机画面覆盖。`WANT_VIDEO | WANT_REMOTE` 同时开时仍按时间节拍采集并叠浏览器画面；仅 `WANT_REMOTE`（`RemoteOnly`）不碰传感器，只按浏览器帧 generation 每帧画一次并 park，见下节。
+- 流式期间本地面板不画整页：`WANT_VIDEO && !WANT_REMOTE` 时 `paint_camera` 只 `capture()` 编码、不 `present`（`CameraPaint::Stream { remote: false }` 直接返回 false），用户在板子前看到的内容区仍是自己那一页；采集与编码照常。相机占用帧缓冲期间通过 `ScreenPainter::paint_footer` 只重画底部 12 行状态带并只传 `footer_damage()`（`overwritten` 强制补回，保留 CPU 上次 `ground`），所以 `CAM`、活动图标与波形在流式输出时继续更新，而面板内容区不被相机画面覆盖。`2026-12-24` 起 `capture()` 返回 `CapturePass`：采集活跃的 `Running` 拍不调用 `paint_footer`，只在传感器已门控的 `Gated` 拍绘制（见文末 footer 修复节）。`WANT_VIDEO | WANT_REMOTE` 同时开时仍按时间节拍采集并叠浏览器画面；仅 `WANT_REMOTE`（`RemoteOnly`）不碰传感器，只按浏览器帧 generation 每帧画一次并 park，见下节。
 
 `[实测]` 取帧的时间账必须用真实时钟：协调器的帧时钟在迟到的一趟里会跳过 `STEP_MS` 直接补到墙钟，`capture` 开始 31 ms 后就被算成 1500 ms，触发一次假的 `no descriptor completed` 并丢掉那一帧。`CameraFeed` 因此自己持有 `Instant` 起点，`camera_due`、捕获预算与 DMA stall 判定都读它，不读帧时钟。
 
@@ -278,10 +284,51 @@ index out of bounds: the len is 5 but the index is 116
 
 ## 流式上行参数（2026-12-23）
 
-`[实测，S3 最终构建]` 设备摄像头流 320×240 彩色 JPEG、质量 80、`CAMERA_MIN_MS = 320`：`media video --secs 8 --fps 3` 24 帧 / 3.00 fps 稳态，单帧均值 11,401 B（10,967–12,675 B；另一次静态场景 7,673–35,433 B，均在 40 KiB 上限内），帧间隔 333 ms 均值 / 583 ms 最大，色度离群 0%；`--fps 2` 12 帧 / 6 s = 2.03 fps，与请求节拍一致。浏览器上行改为 320×240 JPEG、2 fps 上限，见 `https-ws.md` 同名日期节。
+`[实测，S3 当时构建（旧固定帧率模型）]` 设备摄像头流 320×240 彩色 JPEG、质量 80、当时 `CAMERA_MIN_MS = 320`：`media video --secs 8 --fps 3` 24 帧 / 3.00 fps 稳态，单帧均值 11,401 B（10,967–12,675 B；另一次静态场景 7,673–35,433 B，均在当时的 40 KiB 上限内），帧间隔 333 ms 均值 / 583 ms 最大，色度离群 0%；`--fps 2` 12 帧 / 6 s = 2.03 fps，与请求节拍一致。浏览器上行当时改为 320×240 JPEG、2 fps 上限。2026-12-24 起改为资源档位/预算模型（见文末节），这些数字保留作旧模型历史对照，见 `https-ws.md` 同名日期节。
 
 ## 可选 JPEG 输出预设（2026-12-23）
 
-`[测试]` 设备输出几何取 `160×120`/`256×192`/`320×240`（均为 16×8 的整倍数，JPEG 4:2:2 MCU 对齐），质量夹到 30..80，格式可选 4:2:2 彩色或单分量灰度；`encode_jpeg565_scaled` 从固定的 320×240 传感器帧缩到所选几何，灰度写 DQT/SOF/SOS 单分量头。`publish_remote_jpeg` 接受同一组上行几何，解码到共用 RGB888 工作区后最近邻缩放到 320×240 面板 RGB565；灰度 JPEG 也走同一路径。`media video` 探针显式请求设备默认值（320×240、质量 80、彩色），`video` lane 释放时相机设置复位，避免上一次会话的选择粘到下一次。
+`[测试]` 设备输出几何取 `160×120`/`256×192`/`320×240`（均为 16×8 的整倍数，JPEG 4:2:2 MCU 对齐），质量夹到 30..100（UI 选项 40/60/80/100，默认设备 80、浏览器 60），每帧上限 256 KiB，格式可选 4:2:2 彩色或单分量灰度；`encode_jpeg565_scaled` 从固定的 320×240 传感器帧缩到所选几何，灰度写 DQT/SOF/SOS 单分量头。`publish_remote_jpeg` 接受同一组上行几何，解码到共用 RGB888 工作区后最近邻缩放到 320×240 面板 RGB565；灰度 JPEG 也走同一路径。`media video` 探针显式请求设备默认值（320×240、质量 80、彩色），`video` lane 释放时相机设置复位，避免上一次会话的选择粘到下一次。
 
-`[实测，S3 最终构建]` 实时切换 `0x13` 输出：`160×120` 灰度 q40 单分量约 1.05–1.14 KB/帧，`256×192` 彩色 q60 三分量约 3.7–4.8 KB/帧，`320×240` 灰度 q40 约 2.6–3.0 KB/帧、彩色 q80 约 9.6–10.2 KB/帧（同一直播场景）；非法几何 `200×150` 被忽略，几何保持原预设而同一消息里的格式字段照常生效。帧率上限没有变化：`CAMERA_MIN_MS = 320` 仍夹住设备上行，较小分辨率只减少编码与链路字节。浏览器上行交替发送 `160×120` 彩色与 `256×192` 灰度 JPEG 时 lane 保持打开；玻璃上的最终显示未经人眼确认。
+`[实测，S3 最终构建]` 实时切换 `0x13` 输出：`160×120` 灰度 q40 单分量约 1.05–1.14 KB/帧，`256×192` 彩色 q60 三分量约 3.7–4.8 KB/帧，`320×240` 灰度 q40 约 2.6–3.0 KB/帧、彩色 q80 约 9.6–10.2 KB/帧（同一直播场景）；非法几何 `200×150` 被忽略，几何保持原预设而同一消息里的格式字段照常生效。当时固定帧率模型下 `CAMERA_MIN_MS = 320` 仍夹住设备上行；2026-12-24 起改为资源档位/预算模型（见文末节），较小分辨率只减少编码/解码与链路字节，不改变档位语义。浏览器上行交替发送 `160×120` 彩色与 `256×192` 灰度 JPEG 时 lane 保持打开；玻璃上的最终显示未经人眼确认。
+
+## 摄像头提速、资源档位与 footer 泄漏修复（2026-12-24）
+
+`[实测]` 传感器上电表 `0xfa` 写 `0x00`（divide_by = 0）后整屏约 10 fps（见上节）；`PIXEL_CLOCK_HZ` 仍 24 MHz，20 MHz 会让 PLL 不锁。帧率提升不改读出窗口与视野：仍 ratio 5 读 1616×1208 阵列、输出 320×240 满视野，复位日志 `[CAM] sensor reports 320x240 out, read 1616x1208 at 0,0 ratio 5:5`。
+
+`[测试]` 摄像头流改为板无关的 `ResourceTier::{Low, Medium, High, Unlimited}`（ID `low`/`medium`/`high`/`unlimited`，默认 `medium`）与 `StreamBudget { bytes_per_second, work_ms_per_second }`，不再有固定 fps 上限或 `fps` 请求字段：账本按时间累积，按实际 JPEG 字节与编码/解码耗时扣费，余额由负转正才允许下一帧，首帧直接允许，正余额封顶 1 秒，`Unlimited` 不设软件预算。`/ws/video` 的 `videoTier`/`remoteTier` 分别选择设备流与浏览器上行档位（未知 ID 忽略，缺省保持当前值）；`iot-tool` 的 `--tier` 和 UI 的两个下拉（`Device resource tier`/`Uplink resource tier`）只传档位 ID/名称，不承诺实际 fps；UI 移除 fps 控件、展示与 `DEVICE_FPS_MAX`/`UPLINK_FPS_MAX`，`MediaOptions`/`VideoAsk` 改传 `videoTier`/`remoteTier`。浏览器与工具按固定 100 ms 探测节拍发帧，由设备端 `upload_budget`/`StreamLedger` 按档位拒绝超预算帧。BSP `S3_BUDGETS`（与 `DEFAULT_BUDGETS` 相同）标定：设备流 `low` 5,000 B/s + 60 ms/s、`medium` 10,000 + 120、`high` 18,000 + 200；上行 `low` 4,000 + 50、`medium` 8,000 + 100、`high` 16,000 + 200；`Unlimited` 不设上限。对应测试：`tiers_round_trip_their_ids_and_the_unlimited_tier_has_no_ceilings`、`the_first_frame_is_allowed_and_a_later_one_waits_for_its_debt`、`both_budget_axes_gate_and_unconstrained_axes_are_ignored`、`unused_credit_is_capped_at_one_second_and_cannot_bank_idle_time`、`a_zero_charge_still_waits_for_the_measured_work_axis`、`a_media_message_selects_each_direction_tier_independently`、`the_camera_requests_carry_only_the_selected_tier_id`、`the_remote_probe_uses_a_fixed_neutral_cadence`，以及 UI `offers resource tiers and probes the uplink at a neutral cadence`、`gives each camera direction its own resource tier`。
+
+`[实测，S3 最终构建，320×240 彩色 JPEG 质量 80，亮场景 luma 92–94]` 复位后用 `iot-tool media video --secs 8 --tier ...` 顺序实测四档：
+
+| 档位 | 帧数 / 观测帧率 | JPEG 均值（范围） | 帧间隔均值 / 最大 | colour-over-brightness |
+| --- | --- | --- | --- | --- |
+| `low` | 4 / 0.49 fps | 10,661 B（9,265–11,602） | 2,039 / 2,078 ms | 0% |
+| `medium` | 9 / 0.98 fps | 11,513 B（11,218–12,217） | 1,022 / 1,265 ms | 1% |
+| `high` | 15 / 1.77 fps | 11,430 B（11,332–11,670） | 566 / 692 ms | 1% |
+| `unlimited` | 31 / 3.87 fps | 11,437 B（11,317–11,691） | 259 / 515 ms | 1% |
+
+观测帧率只作实测结果，不是任何档位的承诺；实际节奏由帧字节和编码耗时对预算的扣费决定。浏览器上行并发与固定 100 ms 探测节拍的入站负载限制见 `https-ws.md` 同日期节。
+
+### footer 泄漏进 JPEG
+
+`[实测]` 症状是浏览器查看设备摄像头时，JPEG 底部约 12 行间歇出现设备侧 UI 状态带（时间、`CAM`、波形等）。机制：ESP32-S3 的内部 DRAM 不经 D-cache（`soc_internal_memory_cached = false`），`FrameRing`/`SpiDma` 对内部 DRAM 帧缓冲做的 cache invalidate/writeback 是 no-op；面板与相机共用 153,600 B 的 `FRAME_ARENA`（内部 DRAM，`RING_FRAMES = 1`），`CONTENT_BOTTOM = 228` 以下 12 行（320×12 = 7,680 B）正是 40 个 3,840 B 描述符的最后两个。旧 `screen/camera.rs` 的 Stream 分支在 `FrameAdvance != Fresh` 时仍调用 `paint_footer` 写这 12 行，与传感器 DMA 正在填最后两个 descriptor 竞争；下一次 `Fresh` 编码从共享 buffer 逐像素读，便把刚写进去的 footer 编进 JPEG。
+
+`[测试]` 修复把「采集活跃期间不得写 footer」抽成 `iot-core` 的 `CapturePass::{Running, Gated { readout, touched }}` 与 `footer_safe()`：`CameraFeed::capture` 在等待传感器帧（`Running`）时返回 `Running`，`Screen::paint_camera` 的 Stream 分支遇到 `Running` 立即返回，不调用 `paint_footer`；只在时钟已 `gate()` 的 `Gated` 拍允许 `paint_footer`，Fresh 路径先门控再编码发布，超时门控后也返回 `Gated { touched: true }` 强制重绘。回归测试 `a_running_capture_forbids_writing_the_footer_into_the_dma_buffer` 钉住 `Running.footer_safe().is_none()` 与 `Gated` 才可画。
+
+`[实测]` 旧固件泄漏帧底部 12 行出现高亮像素（max 255、相邻像素 edge 20.5）；2026-12-24 最终构建在四档全部保存帧上检查底部 320×12（y = 228..239，亮场景）：max 209.8–232.0、mean 77.3–111.7、edge 2.48–4.54，无 footer 文字/图标。本地状态带仍在 `Gated` 拍经 `paint_footer` 更新（逻辑与原有 `FooterPrint`/`footer_damage` 测试不变）。
+
+### 画质 100%、256 KiB 帧上限与 WebSocket 大帧修复
+
+`[测试]` 质量范围由 30..80 开放到 30..100，UI 质量选项为 40/60/80/100，设备默认仍 80、浏览器默认仍 60。320×240 彩色 4:2:2 q100 的最坏随机噪声帧在 host 编码为 203,602 B，超过旧 128 KiB 候选；因此 `CAMERA_MAX_BYTES`、`REMOTE_JPEG_MAX`、`UPLINK_JPEG_MAX` 与两侧 WS 帧/接收缓冲统一按 256 KiB（262,144 B）设置。`a_full_size_quality_100_frame_fits_the_camera_cap` 用 320×240 随机 RGB565 断言 q100 帧 >128 KiB 且 ≤256 KiB，防止以后再把上限调回容纳不下完整画质的大小。
+
+`[测试/实测]` 真机首次开 q100 时设备流 WS 被关闭。根因在 `web/ws.rs`：帧体 >65,535 B 时 `frame_in_place` 返回 `None`，`stream_video` 因此结束会话（q80 帧最大约 35 KB，从未触及）。修复把 `FRAME_HEAD` 从 4 增到 10，`frame_in_place` 与 `send_split` 对 >65,535 B 的 payload 使用 RFC 6455 的 64-bit 长度（127）格式；`web::ws` 的 `a_frame_is_laid_out_before_its_body_in_one_buffer` 覆盖 65,536 B 大帧的 10 字节头与完整 payload。
+
+`[实测，S3 最终构建，unlimited 档，320×240 彩色 JPEG q100]` 修复后连续 10 s 出 17 帧，JPEG 字节 min 62,869 / mean 约 90,291 / max 189,512 B（全部 <256 KiB），帧间隔均值约 515 ms，首帧 1,613 ms；保存帧均解码为 320×240、3 分量 baseline。场景很暗（luma 约 10/255），所以帧字节低于随机最坏帧 203,602 B；q100 仍逐帧按 `StreamLedger` 档位预算扣费，不承诺实际 fps。
+
+### 采集 stall 的传感器重置自恢复
+
+`[实测日志]` stall 时串口出现 `[CAM] no descriptor completed in 420 ms, stalled at 0 of 40, peripheral running (re-arm 95..101)`，随后 `media: no camera frame reached the lane`。旧逻辑只 `rearm()` DVP 链，传感器本身仍不出帧；需要让传感器带电重新走软复位与完整上电表。
+
+`[测试]` `SensorStart` 新增 `recover`，S3 板级实现调用 `Gc2145::reinit`（置 `running = false` 后重跑 probe、软复位与整张 `POWER_ON_REGS` 上电表），再重写窗口/镜像并重新读出 ID、几何与颜色。`check_stall` 在 `STALL_MS = 400 ms` 超时后按 `SENSOR_RETRY_MS = 5_000 ms` 冷却触发 `recover()`：成功清 fault/geometry 并 `rearm()`，失败置 `ready = false` 与 fault 并交由页面重试；每帧号前进（`pick.finished > self.finished`）清零冷却时间。`reinit_replays_the_reset_and_power_on_table_on_a_running_part` 钉住重置先于上电表重放且最终回到 RGB565。
+
+`[未验证]` 本轮真机测的是正常运行与 q100 连续出帧，未再次诱发真实 stall 以观察 `[CAM] sensor reinitialized after a stalled stream` / `sensor did not recover from the stall` 日志；恢复链路目前由 `Gc2145::reinit` 单测与代码审查覆盖，真实停流后的复现仍留待台架触发。

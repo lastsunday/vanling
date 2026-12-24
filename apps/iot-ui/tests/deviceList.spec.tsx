@@ -56,7 +56,8 @@ vi.mock('../src/mediaController', () => ({
     talking: false,
     deviceVideo: false,
     remote: false,
-    fps: '5',
+    videoTier: 'medium',
+      remoteTier: 'medium',
     fileName: null,
     filePlaying: false,
     filePreparing: false,
@@ -1132,7 +1133,8 @@ describe('device list', () => {
     };
     install(entryA, snapshot({ state: busy }), {
       media: {
-        fps: '12',
+        videoTier: 'medium',
+        remoteTier: 'medium',
         fileName: 'demo.wav',
         filePlaying: true,
         filePreparing: false,

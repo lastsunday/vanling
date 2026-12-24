@@ -62,7 +62,7 @@ export const CAMERA_HEIGHT = 240;
 export const UPLINK_WIDTH = CAMERA_WIDTH;
 export const UPLINK_HEIGHT = CAMERA_HEIGHT;
 /** The device lane's JPEG cap; a browser frame above it is re-encoded lower or skipped. */
-export const UPLINK_JPEG_MAX = 48 * 1_024;
+export const UPLINK_JPEG_MAX = 256 * 1_024;
 /** Selectable JPEG geometries for both directions; each side is a whole JPEG MCU. */
 export const VIDEO_RESOLUTIONS = [
   { value: '160x120', width: 160, height: 120 },
@@ -71,12 +71,16 @@ export const VIDEO_RESOLUTIONS = [
 ] as const;
 export type VideoResolution = (typeof VIDEO_RESOLUTIONS)[number]['value'];
 export type VideoFormat = 'color' | 'gray';
+/** Resource tiers; each board maps them to its own per-second byte and work ceilings. */
+export const RESOURCE_TIERS = ['low', 'medium', 'high', 'unlimited'] as const;
+export type ResourceTier = (typeof RESOURCE_TIERS)[number];
+export const DEFAULT_RESOURCE_TIER: ResourceTier = 'medium';
 export interface VideoSettings {
   resolution: VideoResolution;
   quality: number;
   format: VideoFormat;
 }
-export const VIDEO_QUALITIES = [40, 60, 80] as const;
+export const VIDEO_QUALITIES = [40, 60, 80, 100] as const;
 export const DEFAULT_CAMERA_SETTINGS: VideoSettings = {
   resolution: '320x240',
   quality: 80,
@@ -188,8 +192,8 @@ const OUTPUT_RATE = 48_000;
 /** 200 ms of decoded 48 kHz audio: enough to ride the link's measured 24–738 ms RTT jitter
  * without starting on a ring that is already empty. */
 export const PLAYBACK_PRIME_SAMPLES = Math.round(OUTPUT_RATE * 0.2);
-/** Browser pictures a second the device sustains at 320x240; higher rates starve audio. */
-export const UPLINK_FPS_MAX = 2;
+/** Neutral browser-uplink probe cadence; the device's upload budget admits the frames. */
+export const UPLINK_PROBE_MS = 100;
 /** JPEG quality for the uplink; at 0.6 a frame stays well under the lane cap. */
 export const UPLINK_QUALITY = 0.6;
 
@@ -926,14 +930,6 @@ export interface FileStatus {
   total: number;
   frameMs: FrameMs;
   playing: boolean;
-}
-
-export interface MediaOptions {
-  audio: boolean;
-  video: boolean;
-  remote: boolean;
-  fps: number;
-  volume: number;
 }
 
 /** Lets encoder callbacks and the playback pump run between encoder input chunks. */
@@ -2208,20 +2204,18 @@ export class MediaSession {
     return stream;
   }
 
-  startCameraFrames(fps: number) {
+  startCameraFrames() {
     this.stopCameraFrames();
     const video = this.cameraVideo;
     if (!video) {
       return;
     }
-    const paceMs =
-      1_000 / Math.max(1, Math.min(UPLINK_FPS_MAX, fps));
     this.cameraLastAt = performance.now();
     void this.pumpCamera();
     if (typeof video.requestVideoFrameCallback === 'function') {
       let handle = 0;
       const tick = (now: number) => {
-        if (now - this.cameraLastAt >= paceMs) {
+        if (now - this.cameraLastAt >= UPLINK_PROBE_MS) {
           this.cameraLastAt = now;
           void this.pumpCamera();
         }
@@ -2232,7 +2226,7 @@ export class MediaSession {
     } else {
       const timer = window.setInterval(
         () => void this.pumpCamera(),
-        Math.round(paceMs),
+        UPLINK_PROBE_MS,
       );
       this.cameraCancel = () => window.clearInterval(timer);
     }

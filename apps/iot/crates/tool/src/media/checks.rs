@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 const AUDIO_LANE_MS: u64 = 512;
 const CAMERA_WIDTH: usize = 320;
 const CAMERA_HEIGHT: usize = 240;
-/// Keep in step with `iot-ui/src/media.ts`'s `UPLINK_FPS_MAX`.
-pub(super) const UPLINK_FPS_MAX: u32 = 2;
+/// Neutral browser-uplink probe cadence shared with `iot-ui/src/media.ts`; the device's
+/// upload budget decides which probes are admitted.
+pub(super) const REMOTE_PROBE_MS: u64 = 100;
 
 /// What one session asked the firmware for.
 #[derive(Clone, Copy)]
@@ -80,16 +81,7 @@ pub fn run(check: &str, options: Options) -> Result<(), String> {
             let mut video = Session::open(&options, "/ws/video")?;
             video.send_text(auth.as_bytes())?;
             video.await_ready()?;
-            let request = match options.fps {
-                Some(fps) => format!(
-                    r#"{{"t":"media","video":true,"fps":{},"cameraWidth":{CAMERA_WIDTH},"cameraHeight":{CAMERA_HEIGHT},"cameraQuality":80,"cameraFormat":"color"}}"#,
-                    fps.clamp(1, 10)
-                ),
-                None => format!(
-                    r#"{{"t":"media","video":true,"cameraWidth":{CAMERA_WIDTH},"cameraHeight":{CAMERA_HEIGHT},"cameraQuality":80,"cameraFormat":"color"}}"#
-                ),
-            };
-            video.send_text(request.as_bytes())?;
+            video.send_text(video_request(&options).as_bytes())?;
             check_video(
                 &mut video,
                 &options,
@@ -102,10 +94,7 @@ pub fn run(check: &str, options: Options) -> Result<(), String> {
             let mut video = Session::open(&options, "/ws/video")?;
             video.send_text(auth.as_bytes())?;
             video.await_ready()?;
-            let fps = uplink_fps(&options);
-            video.send_text(
-                format!(r#"{{"t":"media","video":false,"remote":true,"fps":{fps}}}"#).as_bytes(),
-            )?;
+            video.send_text(remote_request(&options).as_bytes())?;
             check_remote(&mut video, &options)
         }
     }
@@ -468,17 +457,30 @@ fn check_video(
     Ok(())
 }
 
-/// The page's camera sends at most two pictures a second, so a check above that pace
-/// would measure the tool's own pipe rather than the lane.
-pub(super) fn uplink_fps(options: &Options) -> u32 {
-    options.fps.unwrap_or(2).clamp(1, UPLINK_FPS_MAX)
+/// The device camera request; absent a tier it keeps the device's current tier.
+pub(super) fn video_request(options: &Options) -> String {
+    let tier = options
+        .tier
+        .map(|tier| format!(r#","videoTier":"{}""#, tier.id()))
+        .unwrap_or_default();
+    format!(
+        r#"{{"t":"media","video":true{tier},"cameraWidth":{CAMERA_WIDTH},"cameraHeight":{CAMERA_HEIGHT},"cameraQuality":80,"cameraFormat":"color"}}"#
+    )
 }
 
-/// Sends the browser's picture at the chosen pace; the verdict is that the device kept the
-/// lane, and a close is reported with the code the page's own reconnect loop swallows.
+/// The browser-uplink request; absent a tier it keeps the device's current tier.
+pub(super) fn remote_request(options: &Options) -> String {
+    let tier = options
+        .tier
+        .map(|tier| format!(r#","remoteTier":"{}""#, tier.id()))
+        .unwrap_or_default();
+    format!(r#"{{"t":"media","video":false,"remote":true{tier}}}"#)
+}
+
+/// Sends the browser's picture at the shared probe cadence; the verdict is that the device
+/// kept the lane, and a close is reported with the code the page's own reconnect loop swallows.
 fn check_remote(session: &mut Session, options: &Options) -> Result<(), String> {
-    let fps = uplink_fps(options);
-    let period = Duration::from_millis(1_000 / u64::from(fps));
+    let period = Duration::from_millis(REMOTE_PROBE_MS);
     // The sensor starts when the lane asks, and it blocks the frame loop for ~400 ms; writing
     // during that stall fills the pipe and takes `s_client` down with it `[实测]`.
     thread::sleep(Duration::from_millis(600));

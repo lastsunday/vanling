@@ -161,6 +161,11 @@ fn power_on_table_pins_the_entries_that_decide_the_picture() {
     assert_eq!(table_entry(0x21), Some(0x40), "analog mode 3");
 
     assert_eq!(table_entry(REG_ANALOG_MODE), Some(0x14));
+    assert_eq!(
+        table_entry(0xfa),
+        Some(0x00),
+        "the last 0xfa write leaves the output clock undivided"
+    );
 }
 
 #[test]
@@ -253,6 +258,28 @@ fn init_is_idempotent() {
 
     sensor.init(&mut delay).expect("second init");
     assert_eq!(sensor.i2c.part.history.len(), after_first);
+}
+
+#[test]
+fn reinit_replays_the_reset_and_power_on_table_on_a_running_part() {
+    let mut sensor = sensor();
+    let mut delay = MockDelay::new();
+    sensor.init(&mut delay).expect("init");
+    let after_first = sensor.i2c.part.history.len();
+
+    sensor.reinit(&mut delay).expect("reinit");
+    let replay = &sensor.i2c.part.history[after_first..];
+    let reset_at = replay
+        .iter()
+        .position(|&(_, reg, value)| reg == PAGE_SELECT && value == PAGE_RESET_BIT | PAGE_0)
+        .expect("the part must be reset again");
+    let first_table_write = replay
+        .iter()
+        .position(|&(_, reg, _)| reg != PAGE_SELECT)
+        .expect("the table must be replayed");
+    assert!(reset_at < first_table_write);
+    assert!(replay.len() >= POWER_ON_REGS.len());
+    assert_eq!(sensor.read_format().expect("format"), FORMAT_RGB565);
 }
 
 #[test]

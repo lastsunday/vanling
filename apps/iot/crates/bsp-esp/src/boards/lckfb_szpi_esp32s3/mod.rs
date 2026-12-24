@@ -40,6 +40,7 @@ use iot_core::drivers::board::{
 };
 use iot_core::drivers::camera::FrameSource;
 use iot_core::drivers::input::{PassThrough, PollEntry, TOUCH_SCAN_MS};
+use iot_core::drivers::media::{BudgetTable, MediaBudgets, StreamBudget};
 use iot_core::drivers::motion::{MOTION_SCAN_MS, MotionCapabilities, MotionInput};
 use iot_core::drivers::network::SetupHost;
 use iot_core::drivers::playback::SilentOutput;
@@ -96,6 +97,40 @@ const CODEC_RETRY_MS: u32 = 20;
 // arguments, and 64 B is more than the longest; anything larger is chunked.
 const SPI_COPY_BUF_BYTES: usize = 64;
 const BACKLIGHT_PWM_HZ: u32 = 5_000;
+
+/// S3's per-tier device-stream and browser-upload ceilings, calibrated on the final build:
+/// its encoder and decoder each spend ~90-110 ms per 320x240 JPEG and a frame is ~4-8 KB,
+/// so the work axis keeps even the top finite tier near the 2 fps that measured stable.
+const S3_BUDGETS: MediaBudgets = MediaBudgets {
+    device: BudgetTable {
+        low: StreamBudget {
+            bytes_per_second: 5_000,
+            work_ms_per_second: 60,
+        },
+        medium: StreamBudget {
+            bytes_per_second: 10_000,
+            work_ms_per_second: 120,
+        },
+        high: StreamBudget {
+            bytes_per_second: 18_000,
+            work_ms_per_second: 200,
+        },
+    },
+    upload: BudgetTable {
+        low: StreamBudget {
+            bytes_per_second: 4_000,
+            work_ms_per_second: 50,
+        },
+        medium: StreamBudget {
+            bytes_per_second: 8_000,
+            work_ms_per_second: 100,
+        },
+        high: StreamBudget {
+            bytes_per_second: 16_000,
+            work_ms_per_second: 200,
+        },
+    },
+};
 
 // Every part on this bus (PCA9557, FT6336, QMI8658, ES7210, ES8311) is rated for
 // fast mode; esp-hal's default is 100 kHz, and the touch, motion and button polls
@@ -277,6 +312,7 @@ fn new_screen(
     backlight: Backlight,
 ) -> Result<(Box<Screen>, PanelBus), BoardError> {
     let panel = St7789::new(block_spi, dc, LCD_WIDTH, LCD_HEIGHT)?;
+    iot_core::drivers::media::set_budgets(S3_BUDGETS);
     let (screen, panel_bus) = Screen::new(0, panel, backlight, &mut frame_arena().0);
     Ok((Box::new(screen), panel_bus))
 }

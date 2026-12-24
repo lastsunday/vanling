@@ -88,6 +88,29 @@ impl CameraSnapshot {
     };
 }
 
+/// What one stream capture pass left in the shared frame buffer.
+pub enum CapturePass {
+    /// The sensor's DMA still owns the buffer between polls; writing the footer band now would
+    /// race the last chunk, and the encode on a later pass could ship that footer into the JPEG.
+    Running,
+    /// The clock is gated, so the buffer stays put until the next wake.
+    Gated {
+        readout: Option<CameraSnapshot>,
+        /// Whether the sensor may have written rows, so the footer band must be redrawn.
+        touched: bool,
+    },
+}
+
+impl CapturePass {
+    /// The footer-paint inputs only when the sensor is gated and the buffer is safe to write.
+    pub fn footer_safe(self) -> Option<(Option<CameraSnapshot>, bool)> {
+        match self {
+            CapturePass::Running => None,
+            CapturePass::Gated { readout, touched } => Some((readout, touched)),
+        }
+    }
+}
+
 /// A surface a [`FrameSource`] can be bound to.
 pub trait CameraTarget {
     /// Pulls one frame, if one has arrived. `period_ms` is the cadence the demand asked for: a surface
@@ -368,5 +391,30 @@ mod tests {
         assert_eq!(owner.painted_color(), Some(Rgb(4, 5, 6)));
         owner.taken();
         assert_eq!(owner.painted_color(), None);
+    }
+
+    #[test]
+    fn a_running_capture_forbids_writing_the_footer_into_the_dma_buffer() {
+        assert!(
+            CapturePass::Running.footer_safe().is_none(),
+            "a footer written while the sensor's DMA is active can be shipped inside the JPEG"
+        );
+        let gated = CapturePass::Gated {
+            readout: Some(CameraSnapshot::STARTING),
+            touched: true,
+        };
+        let (readout, touched) = gated
+            .footer_safe()
+            .expect("a gated capture is safe to paint");
+        assert!(touched);
+        assert!(readout.is_some());
+        assert_eq!(
+            CapturePass::Gated {
+                readout: None,
+                touched: false
+            }
+            .footer_safe(),
+            Some((None, false))
+        );
     }
 }
