@@ -23,7 +23,7 @@ use iot_core::light::{Rgb, rgb565};
 use iot_core::ui::font::Face;
 use iot_core::ui::panel::{PANEL_COLUMNS, PANEL_ROWS};
 use iot_core::ui::{Canvas, FramePrint, Layout, Screen, Source, ThemeId};
-use iot_core::web::DeviceKey;
+use iot_core::web::{DeviceKey, WebConfig};
 
 const WIDTH: usize = PANEL_COLUMNS;
 const HEIGHT: usize = PANEL_ROWS;
@@ -139,54 +139,54 @@ fn fingerprint(frame: &[u8]) -> u32 {
 
 /// One line per page and debug state. Regenerate with `PAGE_GOLDEN_UPDATE=1`.
 const GOLDEN: [(&str, bool, u32); 48] = [
-    ("menu", false, 0x150c2352),
-    ("menu", true, 0x9b3734d2),
-    ("input", false, 0xf06d3ba5),
-    ("input", true, 0xbfe1fe77),
-    ("attitude", false, 0x8d4025ef),
-    ("attitude", true, 0x8c3e52ef),
-    ("audio", false, 0xcbdf0715),
-    ("audio", true, 0x1ef76835),
-    ("speaker", false, 0xe0542575),
-    ("speaker", true, 0x6250d415),
-    ("camera", false, 0x2a5f8a7b),
-    ("camera", true, 0x8be5599b),
-    ("network", false, 0xd30f3d99),
-    ("network", true, 0xe5d07679),
-    ("http", false, 0xfdbb1afe),
-    ("http", true, 0x97209d7e),
-    ("server", false, 0xafb105e9),
-    ("server", true, 0xb30989c9),
-    ("splash", false, 0x933487a1),
-    ("splash", true, 0xa8bf9d41),
-    ("env", false, 0xea66d76d),
-    ("env", true, 0xd00c600d),
-    ("system", false, 0x1e13162b),
-    ("system", true, 0x090f164b),
-    ("text", false, 0xca50c043),
-    ("text", true, 0x8b9f8b23),
-    ("widgets", false, 0x4d184fb6),
-    ("widgets", true, 0xe2d1dff6),
-    ("advanced", false, 0x0ebf234a),
-    ("advanced", true, 0x1ec7914a),
-    ("feedback", false, 0xfb8c8ae6),
-    ("feedback", true, 0xa3df9926),
-    ("extended", false, 0x5e2985e1),
-    ("extended", true, 0xf5fb2481),
-    ("chart", false, 0x3b452083),
-    ("chart", true, 0x6b8a3263),
-    ("data", false, 0x4676a50a),
-    ("data", true, 0x528fd50a),
-    ("planner", false, 0x4d9e7f7e),
-    ("planner", true, 0x4f7951fe),
-    ("records", false, 0xb0185245),
-    ("records", true, 0xa73150a5),
-    ("list", false, 0xf6372302),
-    ("list", true, 0x199c5982),
-    ("scroll", false, 0xed3497c4),
-    ("scroll", true, 0x5d6923e4),
-    ("lighting", false, 0x95d747c1),
-    ("lighting", true, 0x44a27661),
+    ("menu", false, 0xd85e4352),
+    ("menu", true, 0x83737cd2),
+    ("input", false, 0xf2778fa5),
+    ("input", true, 0x7daf6a77),
+    ("attitude", false, 0x90207bef),
+    ("attitude", true, 0x097702ef),
+    ("audio", false, 0xb967e715),
+    ("audio", true, 0x62684235),
+    ("speaker", false, 0x7c234f75),
+    ("speaker", true, 0xcdc93015),
+    ("camera", false, 0xc42d907b),
+    ("camera", true, 0xe1e2059b),
+    ("network", false, 0xc5657799),
+    ("network", true, 0x0c35ec79),
+    ("http", false, 0xeb7bbafe),
+    ("http", true, 0x364ae57e),
+    ("server", false, 0xa91b45c3),
+    ("server", true, 0xcd50faa3),
+    ("splash", false, 0x5ccd5da1),
+    ("splash", true, 0xa3a16741),
+    ("env", false, 0x9e3baf6d),
+    ("env", true, 0x93a09e0d),
+    ("system", false, 0xc93ef22b),
+    ("system", true, 0x259b644b),
+    ("text", false, 0xa9c75243),
+    ("text", true, 0xefa13923),
+    ("widgets", false, 0x20e9afb6),
+    ("widgets", true, 0xc239c7f6),
+    ("advanced", false, 0x9e14c34a),
+    ("advanced", true, 0x4327994a),
+    ("feedback", false, 0x5a506ae6),
+    ("feedback", true, 0x6bbb0126),
+    ("extended", false, 0x6ff8b7e1),
+    ("extended", true, 0xdd3eac81),
+    ("chart", false, 0x70274a83),
+    ("chart", true, 0x6dc92463),
+    ("data", false, 0xa492c50a),
+    ("data", true, 0x49a25d0a),
+    ("planner", false, 0x01721f7e),
+    ("planner", true, 0x41f399fe),
+    ("records", false, 0x88dcac45),
+    ("records", true, 0xcf6812a5),
+    ("list", false, 0xe5b4c302),
+    ("list", true, 0xf343a182),
+    ("scroll", false, 0x868c47c4),
+    ("scroll", true, 0xa3f0cbe4),
+    ("lighting", false, 0x26369dc1),
+    ("lighting", true, 0x613bc061),
 ];
 
 #[test]
@@ -195,6 +195,8 @@ fn the_server_page_paints_the_key_it_is_given_and_the_switch_it_offers() {
     base.server = ServerState {
         key: Some(DeviceKey::literal(b"ABCD2345")),
         serving: true,
+        resume_secs: 0,
+        web: WebConfig::HTTP_ONLY,
         served: 7,
         rx_bytes: 0,
         tx_bytes: 0,
@@ -221,10 +223,32 @@ fn the_server_page_paints_the_key_it_is_given_and_the_switch_it_offers() {
         ..base
     };
     off.server.serving = false;
+    let off = render_snapshot(&off, false);
     assert_ne!(
         masked,
-        fingerprint(&render_snapshot(&off, false)),
+        fingerprint(&off),
         "the switch's state is drawn, not only held"
+    );
+
+    let mut paused = FrameSnapshot {
+        server: base.server,
+        ..base
+    };
+    paused.server.serving = false;
+    paused.server.resume_secs = 42;
+    let paused = render_snapshot(&paused, false);
+    assert_ne!(off, paused, "the pause countdown is drawn");
+
+    let mut ticked = FrameSnapshot {
+        server: base.server,
+        ..base
+    };
+    ticked.server.serving = false;
+    ticked.server.resume_secs = 41;
+    assert_ne!(
+        paused,
+        render_snapshot(&ticked, false),
+        "the countdown digits follow the remaining seconds"
     );
 }
 
@@ -657,7 +681,7 @@ fn the_attitude_page_with_numbers_draws_the_recorded_picture() {
         return;
     }
     assert_eq!(
-        actual, 0xb487_cd4b,
+        actual, 0x48e3b54b,
         "regenerate only for an intended pixel change"
     );
 }

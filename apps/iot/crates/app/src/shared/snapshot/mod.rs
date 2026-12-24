@@ -31,6 +31,12 @@ pub struct StatusSnapshot {
     /// A speaker peak poll landed within the footer's live window.
     pub speaker_live: bool,
     pub muted: bool,
+    /// The device web server answers.
+    pub serving: bool,
+    /// The answered listener speaks TLS.
+    pub tls: bool,
+    /// Seconds left on an automatic pause; zero outside a live pause.
+    pub resume_secs: u16,
     pub upload: bool,
     pub download: bool,
     pub input: Option<InputMark>,
@@ -57,6 +63,9 @@ impl StatusSnapshot {
         !self.animating()
             && !self.camera
             && !self.muted
+            && !self.serving
+            && !self.tls
+            && self.resume_secs == 0
             && !self.upload
             && !self.download
             && self.input.is_none()
@@ -166,6 +175,12 @@ impl DeviceState {
         } else {
             (false, false)
         };
+        let serving = self.backed.network && self.server.serving;
+        let resume_secs = if self.backed.network && !self.server.serving {
+            self.server.resume_secs
+        } else {
+            0
+        };
         StatusSnapshot {
             recording,
             camera: self.camera_active,
@@ -173,6 +188,9 @@ impl DeviceState {
             mic_live,
             speaker_live,
             muted: self.playback.muted,
+            serving,
+            tls: serving && self.server.web.https,
+            resume_secs,
             upload,
             download,
             input,

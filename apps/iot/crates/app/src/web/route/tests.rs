@@ -1,5 +1,7 @@
 use super::*;
 use crate::assets::WEB;
+use crate::shared::intent::{BusinessIntent, WebIntent};
+use crate::shared::snapshot::STATE_BYTES;
 use iot_core::provision::PIECE_BYTES;
 use iot_core::web::WebConfig;
 
@@ -243,7 +245,7 @@ fn a_no_tls_build_reports_and_accepts_http_only() {
 
 #[test]
 fn the_state_needs_the_key_and_a_published_snapshot() {
-    let mut scratch = [0u8; 1_024];
+    let mut scratch = [0u8; STATE_BYTES];
     let ctx = context(false, None);
     assert_eq!(
         status_of(get("/api/v1/state", &mut scratch, &ctx)),
@@ -302,6 +304,89 @@ fn an_action_body_becomes_the_device_verb_it_names() {
         Object::parse(br#"{"op":"network","action":"forget","ssid":"home"}"#).expect("an object");
     let effect = dispatch("network", &object, &ctx).expect("a network verb");
     assert!(matches!(effect.network, Some(NetworkCommand::Forget(_))));
+}
+
+#[test]
+fn web_pause_and_serve_work_on_every_board_but_stop_needs_local_recovery() {
+    let mut headless = WebState::default();
+    headless.roles = [2, 0];
+    let ctx = context(false, Some(&headless));
+    let cases = [
+        ("serve", WebIntent::SetServing(true)),
+        ("pause", WebIntent::Pause),
+    ];
+    for (action, expected) in cases {
+        let raw = alloc::format!(r#"{{"op":"web","action":"{action}"}}"#);
+        let object = Object::parse(raw.as_bytes()).expect("an object");
+        let effect = dispatch("web", &object, &ctx).expect("a web verb");
+        assert_eq!(effect.intent, Some(BusinessIntent::Web(expected)));
+    }
+    let stop = Object::parse(br#"{"op":"web","action":"stop"}"#).expect("an object");
+    assert!(dispatch("web", &stop, &ctx).is_err());
+
+    let mut screen = WebState::default();
+    screen.roles = [1, 0];
+    let ctx = context(false, Some(&screen));
+    let effect = dispatch("web", &stop, &ctx).expect("a screen can hold stop");
+    assert_eq!(
+        effect.intent,
+        Some(BusinessIntent::Web(WebIntent::SetServing(false)))
+    );
+    for body in [
+        br#"{"op":"web"}"#.as_slice(),
+        br#"{"op":"web","action":"reboot"}"#.as_slice(),
+    ] {
+        let object = Object::parse(body).expect("an object");
+        assert!(dispatch("web", &object, &ctx).is_err());
+    }
+}
+
+#[test]
+fn web_config_updates_listeners_and_requires_a_supported_combination() {
+    let ctx = context(false, None);
+    let object = Object::parse(
+        br#"{"op":"web","action":"config","http":false,"https":true,"redirect":true}"#,
+    )
+    .expect("an object");
+    let effect = dispatch("web", &object, &ctx).expect("a web config verb");
+    assert_eq!(
+        effect.intent,
+        Some(BusinessIntent::Web(WebIntent::SetWeb(WebConfig {
+            http: false,
+            https: true,
+            redirect: false,
+        })))
+    );
+
+    for body in [
+        br#"{"op":"web","action":"config"}"#.as_slice(),
+        br#"{"op":"web","action":"config","http":false,"https":false,"redirect":false}"#.as_slice(),
+        br#"{"op":"web","action":"config","http":true,"https":"yes","redirect":false}"#.as_slice(),
+    ] {
+        let object = Object::parse(body).expect("an object");
+        assert!(
+            dispatch("web", &object, &ctx).is_err(),
+            "{body:?} was taken"
+        );
+    }
+
+    let mut no_tls = context(false, None);
+    no_tls.tls = false;
+    let https_only = Object::parse(
+        br#"{"op":"web","action":"config","http":false,"https":true,"redirect":false}"#,
+    )
+    .expect("an object");
+    assert!(dispatch("web", &https_only, &no_tls).is_err());
+    let http_only = Object::parse(
+        br#"{"op":"web","action":"config","http":true,"https":false,"redirect":false}"#,
+    )
+    .expect("an object");
+    assert_eq!(
+        dispatch("web", &http_only, &no_tls)
+            .expect("http only")
+            .intent,
+        Some(BusinessIntent::Web(WebIntent::SetWeb(WebConfig::HTTP_ONLY)))
+    );
 }
 
 #[test]
@@ -608,7 +693,7 @@ fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
     assert!(text.contains(r#""assets":["/ws/video"]"#), "{text}");
     assert!(text.contains(r#""groups":["media"]"#), "{text}");
     assert!(
-        text.contains(r#""actions":["page","settings","cert","reboot"]"#),
+        text.contains(r#""actions":["page","settings","cert","reboot","web","web-config"]"#),
         "{text}"
     );
     assert!(

@@ -203,12 +203,33 @@ impl<'a> BitWriter<'a> {
     }
 
     fn put(&mut self, value: u32, length: u8) -> Option<()> {
-        for shift in (0..length).rev() {
-            self.accumulator = (self.accumulator << 1) | ((value >> shift) & 1);
-            self.bits += 1;
-            if self.bits == 8 {
-                self.flush()?;
+        if length == 0 {
+            return Some(());
+        }
+        self.accumulator = (self.accumulator << length) | (value & ((1u32 << length) - 1));
+        self.bits += length;
+        while self.bits >= 8 {
+            let shift = self.bits - 8;
+            let byte = (self.accumulator >> shift) as u8;
+            self.bits = shift;
+            self.accumulator &= (1u32 << shift) - 1;
+            self.emit(byte)?;
+        }
+        Some(())
+    }
+
+    fn emit(&mut self, byte: u8) -> Option<()> {
+        if self.at >= self.out.len() {
+            return None;
+        }
+        self.out[self.at] = byte;
+        self.at += 1;
+        if byte == 0xff {
+            if self.at >= self.out.len() {
+                return None;
             }
+            self.out[self.at] = 0;
+            self.at += 1;
         }
         Some(())
     }
@@ -224,25 +245,6 @@ impl<'a> BitWriter<'a> {
             value as u32
         };
         self.put(encoded, size)
-    }
-
-    fn flush(&mut self) -> Option<()> {
-        if self.at >= self.out.len() {
-            return None;
-        }
-        let byte = self.accumulator as u8;
-        self.out[self.at] = byte;
-        self.at += 1;
-        self.accumulator = 0;
-        self.bits = 0;
-        if byte == 0xff {
-            if self.at >= self.out.len() {
-                return None;
-            }
-            self.out[self.at] = 0;
-            self.at += 1;
-        }
-        Some(())
     }
 
     fn finish(&mut self) -> Option<usize> {
@@ -269,58 +271,90 @@ fn cr(r: u8, g: u8, b: u8) -> i32 {
     (128 * r - 107 * g - 21 * b) >> 8
 }
 
-/// Turns a `width x height` picture into a baseline colour JPEG, `4:2:2` (two luminance blocks
-/// per chroma block horizontally). `pixel` is called once per pixel; the width must be a whole
-/// number of 16-pixel MCUs and the height a whole number of 8-pixel rows.
-pub fn encode(
+/// Turns a `width x height` picture into a baseline JPEG: 4:2:2 colour, or one luminance
+/// component when `gray`. `pixel` is called once per pixel; colour wants whole 16-pixel MCUs,
+/// grey whole 8-pixel blocks, and both whole 8-pixel rows.
+pub fn encode_with(
     width: usize,
     height: usize,
     quality: u8,
+    gray: bool,
     out: &mut [u8],
     mut pixel: impl FnMut(usize, usize) -> (u8, u8, u8),
 ) -> Option<usize> {
-    if width == 0 || height == 0 || !width.is_multiple_of(16) || !height.is_multiple_of(8) {
+    let mcu_width = if gray { 8 } else { 16 };
+    if width == 0 || height == 0 || !width.is_multiple_of(mcu_width) || !height.is_multiple_of(8) {
         return None;
     }
     let luma_quantisation = quant_table(&LUMA, quality);
+    let luma_scale = quant_scales(&luma_quantisation);
     let chroma_quantisation = quant_table(&CHROMA, quality);
+    let chroma_scale = quant_scales(&chroma_quantisation);
     let mut bytes = Bits { out, at: 0 };
     bytes.bytes(&[0xff, 0xd8])?;
     bytes.bytes(&[0xff, 0xdb])?;
-    bytes.short(2 + 2 * 65)?;
-    bytes.byte(0x00)?;
-    for &natural in &ZIGZAG {
-        bytes.byte(luma_quantisation[natural])?;
-    }
-    bytes.byte(0x01)?;
-    for &natural in &ZIGZAG {
-        bytes.byte(chroma_quantisation[natural])?;
+    if gray {
+        bytes.short(2 + 65)?;
+        bytes.byte(0x00)?;
+        for &natural in &ZIGZAG {
+            bytes.byte(luma_quantisation[natural])?;
+        }
+    } else {
+        bytes.short(2 + 2 * 65)?;
+        bytes.byte(0x00)?;
+        for &natural in &ZIGZAG {
+            bytes.byte(luma_quantisation[natural])?;
+        }
+        bytes.byte(0x01)?;
+        for &natural in &ZIGZAG {
+            bytes.byte(chroma_quantisation[natural])?;
+        }
     }
     bytes.bytes(&[0xff, 0xc0])?;
-    bytes.short(8 + 3 * 3)?;
-    bytes.bytes(&[
-        8,
-        (height >> 8) as u8,
-        height as u8,
-        (width >> 8) as u8,
-        width as u8,
-        3,
-        1,
-        0x21,
-        0x00,
-        2,
-        0x11,
-        0x01,
-        3,
-        0x11,
-        0x01,
-    ])?;
-    for (id, bits, values) in [
-        (0x00, &DC_BITS[..], &DC_VALUES[..]),
-        (0x10, &AC_BITS[..], &AC_VALUES[..]),
-        (0x01, &CHROMA_DC_BITS[..], &CHROMA_DC_VALUES[..]),
-        (0x11, &CHROMA_AC_BITS[..], &CHROMA_AC_VALUES[..]),
-    ] {
+    if gray {
+        bytes.short(8 + 3)?;
+        bytes.bytes(&[
+            8,
+            (height >> 8) as u8,
+            height as u8,
+            (width >> 8) as u8,
+            width as u8,
+            1,
+            1,
+            0x11,
+            0x00,
+        ])?;
+    } else {
+        bytes.short(8 + 3 * 3)?;
+        bytes.bytes(&[
+            8,
+            (height >> 8) as u8,
+            height as u8,
+            (width >> 8) as u8,
+            width as u8,
+            3,
+            1,
+            0x21,
+            0x00,
+            2,
+            0x11,
+            0x01,
+            3,
+            0x11,
+            0x01,
+        ])?;
+    }
+    let tables: &[(u8, &[u8], &[u8])] = if gray {
+        &[(0x00, &DC_BITS, &DC_VALUES), (0x10, &AC_BITS, &AC_VALUES)]
+    } else {
+        &[
+            (0x00, &DC_BITS, &DC_VALUES),
+            (0x10, &AC_BITS, &AC_VALUES),
+            (0x01, &CHROMA_DC_BITS, &CHROMA_DC_VALUES),
+            (0x11, &CHROMA_AC_BITS, &CHROMA_AC_VALUES),
+        ]
+    };
+    for &(id, bits, values) in tables {
         bytes.bytes(&[0xff, 0xc4])?;
         bytes.short(2 + 1 + 16 + values.len())?;
         bytes.byte(id)?;
@@ -328,23 +362,30 @@ pub fn encode(
         bytes.bytes(values)?;
     }
     bytes.bytes(&[0xff, 0xda])?;
-    bytes.short(12)?;
-    bytes.bytes(&[3, 1, 0x00, 2, 0x11, 3, 0x11, 0, 63, 0])?;
+    if gray {
+        bytes.short(6 + 2)?;
+        bytes.bytes(&[1, 1, 0x00, 0, 63, 0])?;
+    } else {
+        bytes.short(6 + 2 * 3)?;
+        bytes.bytes(&[3, 1, 0x00, 2, 0x11, 3, 0x11, 0, 63, 0])?;
+    }
 
     let Bits { out, at } = bytes;
     let mut bits = BitWriter::new(out, at);
     let mut predictors = [0i32; 3];
     let mut coefficients = [0i32; 64];
-    for block_y in 0..height / 8 {
-        for mcu_x in 0..width / 16 {
-            for half in 0..2 {
+    if gray {
+        for block_y in 0..height / 8 {
+            for block_x in 0..width / 8 {
+                let row_base = block_y * 8;
+                let col_base = block_x * 8;
                 for y in 0..8 {
                     for x in 0..8 {
-                        let (r, g, b) = pixel(mcu_x * 16 + half * 8 + x, block_y * 8 + y);
+                        let (r, g, b) = pixel(col_base + x, row_base + y);
                         coefficients[y * 8 + x] = luma(r, g, b);
                     }
                 }
-                transform(&mut coefficients, &luma_quantisation);
+                transform(&mut coefficients, &luma_scale);
                 block(
                     &mut bits,
                     &coefficients,
@@ -353,25 +394,53 @@ pub fn encode(
                     &AC_CODES,
                 )?;
             }
-            for plane in 0..2 {
-                for y in 0..8 {
-                    for x in 0..8 {
-                        let (left, right) = (
-                            pixel(mcu_x * 16 + x * 2, block_y * 8 + y),
-                            pixel(mcu_x * 16 + x * 2 + 1, block_y * 8 + y),
-                        );
-                        let r = ((u16::from(left.0) + u16::from(right.0)) / 2) as u8;
-                        let g = ((u16::from(left.1) + u16::from(right.1)) / 2) as u8;
-                        let b = ((u16::from(left.2) + u16::from(right.2)) / 2) as u8;
-                        coefficients[y * 8 + x] =
-                            if plane == 0 { cb(r, g, b) } else { cr(r, g, b) };
+        }
+    } else {
+        let mut cb_block = [0i32; 64];
+        let mut cr_block = [0i32; 64];
+        for block_y in 0..height / 8 {
+            for mcu_x in 0..width / 16 {
+                let row_base = block_y * 8;
+                let mcu_base = mcu_x * 16;
+                for half in 0..2 {
+                    let half_base = mcu_base + half * 8;
+                    for y in 0..8 {
+                        for pair in 0..4 {
+                            let x = half_base + pair * 2;
+                            let (r0, g0, b0) = pixel(x, row_base + y);
+                            let (r1, g1, b1) = pixel(x + 1, row_base + y);
+                            coefficients[y * 8 + pair * 2] = luma(r0, g0, b0);
+                            coefficients[y * 8 + pair * 2 + 1] = luma(r1, g1, b1);
+                            let r = ((u16::from(r0) + u16::from(r1)) / 2) as u8;
+                            let g = ((u16::from(g0) + u16::from(g1)) / 2) as u8;
+                            let b = ((u16::from(b0) + u16::from(b1)) / 2) as u8;
+                            let chroma = y * 8 + half * 4 + pair;
+                            cb_block[chroma] = cb(r, g, b);
+                            cr_block[chroma] = cr(r, g, b);
+                        }
                     }
+                    transform(&mut coefficients, &luma_scale);
+                    block(
+                        &mut bits,
+                        &coefficients,
+                        &mut predictors[0],
+                        &DC_CODES,
+                        &AC_CODES,
+                    )?;
                 }
-                transform(&mut coefficients, &chroma_quantisation);
+                transform(&mut cb_block, &chroma_scale);
                 block(
                     &mut bits,
-                    &coefficients,
-                    &mut predictors[plane + 1],
+                    &cb_block,
+                    &mut predictors[1],
+                    &CHROMA_DC_CODES,
+                    &CHROMA_AC_CODES,
+                )?;
+                transform(&mut cr_block, &chroma_scale);
+                block(
+                    &mut bits,
+                    &cr_block,
+                    &mut predictors[2],
                     &CHROMA_DC_CODES,
                     &CHROMA_AC_CODES,
                 )?;
@@ -387,34 +456,93 @@ pub fn encode(
     Some(end + 2)
 }
 
+/// Colour wrapper for callers that only send the three-component lane.
+pub fn encode(
+    width: usize,
+    height: usize,
+    quality: u8,
+    out: &mut [u8],
+    pixel: impl FnMut(usize, usize) -> (u8, u8, u8),
+) -> Option<usize> {
+    encode_with(width, height, quality, false, out, pixel)
+}
+
+/// Reciprocal multipliers for the quantisation tables: one division per table instead of one
+/// per coefficient, and a single multiply-shift per coefficient.
+fn quant_scales(quantisation: &[u8; 64]) -> [i32; 64] {
+    let mut scales = [0i32; 64];
+    for (slot, &quantum) in scales.iter_mut().zip(quantisation) {
+        let quantum = i32::from(quantum);
+        *slot = ((1 << 20) + quantum / 2) / quantum;
+    }
+    scales
+}
+
 /// Quantises in place; baseline's DC symbol reaches category 11 and AC only 10, so both stay
 /// inside the tables above.
-fn transform(coefficients: &mut [i32; 64], quantisation: &[u8; 64]) {
+fn transform(coefficients: &mut [i32; 64], scales: &[i32; 64]) {
     dct(coefficients);
-    for (coefficient, &quantum) in coefficients.iter_mut().zip(quantisation) {
-        let quantum = i32::from(quantum);
-        *coefficient = ((*coefficient + quantum / 2) / quantum).clamp(-1023, 1023);
+    for (coefficient, &scale) in coefficients.iter_mut().zip(scales) {
+        let scaled = (*coefficient * scale + (1 << 19)) >> 20;
+        *coefficient = scaled.clamp(-1023, 1023);
     }
 }
 
+/// One 8-point pass; even rows of `COS` are symmetric and odd rows antisymmetric, so each
+/// output needs four products from the pairwise sums and differences.
+#[inline(always)]
+fn dct_1d(x: &[i32; 8]) -> [i32; 8] {
+    let s0 = x[0] + x[7];
+    let s1 = x[1] + x[6];
+    let s2 = x[2] + x[5];
+    let s3 = x[3] + x[4];
+    let d0 = x[0] - x[7];
+    let d1 = x[1] - x[6];
+    let d2 = x[2] - x[5];
+    let d3 = x[3] - x[4];
+    const ROUND: i32 = 2_048;
+    [
+        (COS[0][0] * s0 + COS[0][1] * s1 + COS[0][2] * s2 + COS[0][3] * s3 + ROUND) >> 12,
+        (COS[1][0] * d0 + COS[1][1] * d1 + COS[1][2] * d2 + COS[1][3] * d3 + ROUND) >> 12,
+        (COS[2][0] * s0 + COS[2][1] * s1 + COS[2][2] * s2 + COS[2][3] * s3 + ROUND) >> 12,
+        (COS[3][0] * d0 + COS[3][1] * d1 + COS[3][2] * d2 + COS[3][3] * d3 + ROUND) >> 12,
+        (COS[4][0] * s0 + COS[4][1] * s1 + COS[4][2] * s2 + COS[4][3] * s3 + ROUND) >> 12,
+        (COS[5][0] * d0 + COS[5][1] * d1 + COS[5][2] * d2 + COS[5][3] * d3 + ROUND) >> 12,
+        (COS[6][0] * s0 + COS[6][1] * s1 + COS[6][2] * s2 + COS[6][3] * s3 + ROUND) >> 12,
+        (COS[7][0] * d0 + COS[7][1] * d1 + COS[7][2] * d2 + COS[7][3] * d3 + ROUND) >> 12,
+    ]
+}
+
 fn dct(block_coefficients: &mut [i32; 64]) {
-    let mut temporary = [0i32; 64];
-    for row in 0..8 {
-        for column in 0..8 {
-            let mut sum = 0i32;
-            for sample in 0..8 {
-                sum += COS[column][sample] * block_coefficients[row * 8 + sample];
-            }
-            temporary[row * 8 + column] = (sum + 2_048) >> 12;
-        }
+    let mut temporary = [[0i32; 8]; 8];
+    for (row, slot) in temporary.iter_mut().enumerate() {
+        let base = row * 8;
+        let x = [
+            block_coefficients[base],
+            block_coefficients[base + 1],
+            block_coefficients[base + 2],
+            block_coefficients[base + 3],
+            block_coefficients[base + 4],
+            block_coefficients[base + 5],
+            block_coefficients[base + 6],
+            block_coefficients[base + 7],
+        ];
+        *slot = dct_1d(&x);
     }
     for column in 0..8 {
+        let x = [
+            temporary[0][column],
+            temporary[1][column],
+            temporary[2][column],
+            temporary[3][column],
+            temporary[4][column],
+            temporary[5][column],
+            temporary[6][column],
+            temporary[7][column],
+        ];
+        let y = dct_1d(&x);
         for row in 0..8 {
-            let mut sum = 0i32;
-            for sample in 0..8 {
-                sum += COS[row][sample] * temporary[sample * 8 + column];
-            }
-            block_coefficients[row * 8 + column] = (sum + 2_048) >> 12;
+            block_coefficients[row * 8 + column] = y[row];
         }
     }
 }
@@ -515,6 +643,39 @@ mod tests {
         );
         assert_eq!(cb(0, 0, 255), 127);
         assert_eq!(cr(255, 0, 0), 127);
+    }
+
+    #[test]
+    fn a_grey_picture_is_one_component_and_decodes() {
+        const WIDTH: usize = 16;
+        const HEIGHT: usize = 8;
+        let mut out = [0u8; 8_192];
+        let len = encode_with(WIDTH, HEIGHT, 60, true, &mut out, |x, _| {
+            if x < WIDTH / 2 {
+                (20, 20, 20)
+            } else {
+                (230, 230, 230)
+            }
+        })
+        .expect("fits");
+        let sof = out[..len]
+            .windows(2)
+            .position(|pair| pair == [0xff, 0xc0])
+            .expect("a baseline header");
+        assert_eq!(&out[sof + 5..sof + 10], &[0, 8, 0, 16, 1]);
+        let mut decoder = zune_jpeg::JpegDecoder::new(
+            zune_jpeg::zune_core::bytestream::ZCursor::new(&out[..len]),
+        );
+        let pixels = decoder.decode().expect("decodes");
+        let info = decoder.info().expect("headers");
+        assert_eq!(info.components, 1);
+        assert_eq!(pixels.len(), WIDTH * HEIGHT * 3);
+        let left = usize::from(pixels[(HEIGHT / 2 * WIDTH + WIDTH / 4) * 3]);
+        let right = usize::from(pixels[(HEIGHT / 2 * WIDTH + WIDTH * 3 / 4) * 3]);
+        assert!(
+            left < 60 && right > 190,
+            "grey levels decoded {left}/{right}"
+        );
     }
 
     #[test]

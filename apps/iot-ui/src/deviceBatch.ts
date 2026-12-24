@@ -1,5 +1,6 @@
 import { hasCapability, type CapabilityId } from './capabilities';
 import { lightActions, type ActionFeedback } from './deviceActions';
+import { canHoldServerStop } from './serverInfo';
 import type { DeviceEntry } from './devices';
 import { sessionFor } from './hub';
 import {
@@ -38,8 +39,12 @@ export function batchSendAction(
       feedback[entry.id] = 'unsupported';
       continue;
     }
+    const target =
+      action.op === 'web' && action.action === 'stop' && !canHoldServerStop(state)
+        ? ({ op: 'web', action: 'pause' } as const)
+        : action;
     try {
-      feedback[entry.id] = session.sendAction(action) ? 'sent' : 'failed';
+      feedback[entry.id] = session.sendAction(target) ? 'sent' : 'failed';
     } catch {
       feedback[entry.id] = 'failed';
     }

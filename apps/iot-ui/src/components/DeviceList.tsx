@@ -17,6 +17,7 @@ import { useTranslation } from 'react-i18next';
 import {
   CAPABILITY_IDS,
   capabilitiesOf,
+  capabilityActive,
   capabilityLabelKey,
   hasCapability,
   type CapabilityId,
@@ -44,6 +45,7 @@ import {
   signalTier,
 } from '../deviceMetrics';
 import type { DeviceEntry } from '../devices';
+import { isSameOrigin } from '../endpoint';
 import { useNow, useSessionFields } from '../hooks';
 import { sessionFor } from '../hub';
 import { displayDeviceTitle, shortDeviceId } from '../identity';
@@ -63,6 +65,7 @@ import {
   type DeviceInfo,
   type DeviceState,
 } from '../schemas';
+import { canHoldServerStop, serverPauseCountdown, serverPorts } from '../serverInfo';
 import type { DeviceSnapshot } from '../session';
 import { CapabilityIcon } from './CapabilityIcon';
 import { CopyValueButton } from './CopyValueButton';
@@ -81,6 +84,11 @@ import {
   WarningIcon,
 } from './Icons';
 import type { DeviceFeatureModalTarget, FeatureAnchor } from './DeviceFeatureModal';
+import {
+  ServerStopDialog,
+  useServerStopConfirm,
+  type ServerStopDialogMode,
+} from './ServerStopDialog';
 
 const DeviceFeatureModal = lazy(() =>
   import('./DeviceFeatureModal').then((module) => ({ default: module.DeviceFeatureModal })),
@@ -97,6 +105,7 @@ const CAPABILITY_FILTERS: readonly CapabilityFilter[] = ['all', ...CAPABILITY_ID
 const DIAGNOSTIC_COLUMNS: readonly DeviceListColumn[] = [
   'health',
   'network',
+  'server',
   'resources',
   'tasks',
   'activity',
@@ -489,6 +498,61 @@ function NetworkCell({ snapshot }: { snapshot: DeviceSnapshot | undefined }) {
   );
 }
 
+function ServerCell({
+  state,
+  pauseUntil,
+  now,
+}: {
+  state: DeviceState | null;
+  pauseUntil?: number | null;
+  now: number;
+}) {
+  const { t } = useTranslation();
+  if (!state) {
+    return <Dash title={t('deviceList.noState')} />;
+  }
+  const server = state.server;
+  if (!server) {
+    return <Dash title={t('deviceList.noServer')} />;
+  }
+  const countdown = serverPauseCountdown(server, pauseUntil, now);
+  const status = server.serving
+    ? t('device.serverServing')
+    : countdown > 0
+      ? t('device.serverPaused', { count: countdown })
+      : t('device.serverStopped');
+  const security = server.https ? t('device.serverTls') : t('device.serverHttp');
+  const summary = t('device.serverSummary', {
+    status,
+    security,
+    ports: serverPorts(server),
+  });
+  return (
+    <div className="device-list-server" title={summary}>
+      <div className="device-list-server-main">
+        <Badge
+          size="xs"
+          variant="light"
+          color={server.serving ? 'teal' : countdown > 0 ? 'yellow' : 'gray'}
+        >
+          {status}
+        </Badge>
+        <span className="device-list-meta-text mono">{serverPorts(server)}</span>
+      </div>
+      <div className="device-list-badges">
+        <Badge size="xs" variant="light" color={server.https ? 'teal' : 'gray'}>
+          {security}
+        </Badge>
+        {server.redirect ? (
+          <Badge size="xs" variant="light" color="gray">
+            {t('device.serverRedirect')}
+          </Badge>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 function ResourcesCell({
   entry,
   snapshot,
@@ -758,9 +822,26 @@ function DeviceListRow({
     [snapshot?.manifest, state],
   );
   const canReboot = supportsAction(resolved, 'system', 'reboot');
+  const serverConfirm = useServerStopConfirm({
+    state,
+    selfHosted: entry.addresses.some((address) => isSameOrigin(address)),
+    onConfirm: (mode) => {
+      reportStopFeedback(
+        mediaControllerFor(sessionFor(entry)).stopAllTasks(mode),
+        entry.id,
+      );
+    },
+  });
   const stopTasks = () => {
     if (!online) {
       reportStopFeedback('offline', entry.id);
+      return;
+    }
+    if (state?.server?.serving) {
+      const otherTasks = Boolean(
+        media && state && activeMediaTasks(media, state).some((task) => task !== 'server'),
+      );
+      serverConfirm.request(undefined, { alsoStopsTasks: otherTasks });
       return;
     }
     reportStopFeedback(
@@ -770,6 +851,7 @@ function DeviceListRow({
   };
 
   return (
+    <>
     <Table.Tr
       className="device-list-row"
       data-id={entry.id}
@@ -821,6 +903,11 @@ function DeviceListRow({
           <NetworkCell snapshot={snapshot} />
         </Table.Td>
       ) : null}
+      {columns.has('server') ? (
+        <Table.Td>
+          <ServerCell state={state} pauseUntil={snapshot?.serverPauseUntil} now={now} />
+        </Table.Td>
+      ) : null}
       {columns.has('resources') ? (
         <Table.Td>
           <ResourcesCell entry={entry} snapshot={snapshot} />
@@ -851,11 +938,13 @@ function DeviceListRow({
           <div className="device-list-features">
             {capabilities.map((capability) => {
               const label = t(capabilityLabelKey(capability));
+              const active = capabilityActive(state, media, capability);
               return (
                 <button
                   key={capability}
                   type="button"
-                  className="device-list-feature-btn"
+                  className={`device-list-feature-btn${active ? ' is-active' : ''}`}
+                  data-active={active ? 'true' : undefined}
                   title={label}
                   aria-label={t('deviceList.openFeature', { name: title, feature: label })}
                   onClick={(event) => {
@@ -934,6 +1023,8 @@ function DeviceListRow({
         </div>
       </Table.Td>
     </Table.Tr>
+    {serverConfirm.dialog}
+    </>
   );
 }
 
@@ -1116,9 +1207,24 @@ export function DeviceList({
       snapshots.get(entry.id)?.state ?? null,
     ),
   );
-  const stopSelectedTasks = () => {
+  const [batchServerStop, setBatchServerStop] = useState<ServerStopDialogMode | null>(null);
+  const runStopSelectedTasks = () => {
     const feedback = stopBatchTasks(selectedEntries);
     reportStopResults(feedback, 'device-list-batch-stop');
+  };
+  const stopSelectedTasks = () => {
+    const serving = selectedEntries
+      .map((entry) => snapshots.get(entry.id)?.state)
+      .filter((state): state is DeviceState => Boolean(state?.server?.serving));
+    if (serving.length > 0) {
+      const holds = serving.filter(canHoldServerStop).length;
+      const pauses = serving.length - holds;
+      setBatchServerStop(
+        holds > 0 && pauses > 0 ? 'mixed' : holds > 0 ? 'hold' : 'pause',
+      );
+      return;
+    }
+    runStopSelectedTasks();
   };
   const rebootEntry = rebootId
     ? entries.find((entry) => entry.id === rebootId) ?? null
@@ -1425,6 +1531,9 @@ export function DeviceList({
                   />
                 </Table.Th>
               ) : null}
+              {columns.has('server') ? (
+                <Table.Th>{t('deviceList.columnLabels.server')}</Table.Th>
+              ) : null}
               {columns.has('resources') ? (
                 <Table.Th aria-sort={ariaSortOf(sort, 'heap')}>
                   <SortHeader
@@ -1510,6 +1619,24 @@ export function DeviceList({
           />
         </Suspense>
       ) : null}
+
+      <ServerStopDialog
+        opened={batchServerStop !== null}
+        mode={batchServerStop ?? 'pause'}
+        selfHosted={selectedEntries.some((entry) =>
+          entry.addresses.some((address) => isSameOrigin(address)),
+        )}
+        alsoStopsTasks={selectedEntries.some((entry) => {
+          const media = medias.get(entry.id);
+          const state = snapshots.get(entry.id)?.state ?? null;
+          return Boolean(media && state && activeMediaTasks(media, state).some((task) => task !== 'server'));
+        })}
+        onCancel={() => setBatchServerStop(null)}
+        onConfirm={() => {
+          setBatchServerStop(null);
+          runStopSelectedTasks();
+        }}
+      />
 
       <Modal
         opened={rebootEntry !== null}

@@ -10,7 +10,7 @@ mod tests;
 pub use self::page::ServerPage;
 
 use crate::shared::intent::{BusinessIntent, WebIntent};
-use crate::shared::model::{Command, DeviceState, Effects};
+use crate::shared::model::{Command, DeviceState, Effects, NetworkCommand, SERVER_PAUSE_SECS};
 
 use super::Service;
 
@@ -26,6 +26,33 @@ impl Service for ServerService {
         match intent {
             BusinessIntent::Web(WebIntent::SetServing(serving)) => {
                 state.server.serving = *serving;
+                // A headless board may not hold the server stopped: it can only pause.
+                state.server.resume_secs = if *serving || state.has_screen() {
+                    0
+                } else {
+                    SERVER_PAUSE_SECS
+                };
+            }
+            BusinessIntent::Web(WebIntent::Pause) => {
+                state.server.serving = false;
+                state.server.resume_secs = SERVER_PAUSE_SECS;
+            }
+            BusinessIntent::Web(WebIntent::ResumeIn(secs)) => {
+                if !state.server.serving && state.server.resume_secs > 0 {
+                    state.server.resume_secs = *secs;
+                }
+            }
+            BusinessIntent::Web(WebIntent::AutoResume) => {
+                if !state.server.serving {
+                    state.server.serving = true;
+                    state.server.resume_secs = 0;
+                }
+            }
+            BusinessIntent::Web(WebIntent::SetWeb(web)) => {
+                return (
+                    Some(Command::Network(NetworkCommand::SetWeb(*web))),
+                    Effects::NONE,
+                );
             }
             BusinessIntent::Web(WebIntent::Stats {
                 served,
@@ -37,7 +64,9 @@ impl Service for ServerService {
                 ws_tx_bytes,
                 ws_rx_messages,
                 ws_tx_messages,
+                web,
             }) => {
+                state.server.web = *web;
                 state.server.served = *served;
                 state.server.rx_bytes = *rx_bytes;
                 state.server.tx_bytes = *tx_bytes;

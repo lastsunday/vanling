@@ -56,6 +56,7 @@ export const KNOWN_FIELDS = [
   'level',
   'volume',
   'recordings',
+  'server',
 ] as const;
 
 const MODULE_VIEW: Record<string, View> = {
@@ -89,7 +90,7 @@ export const VIEW_FIELDS: Record<View, string[] | null> = {
   display: ['page', 'roles', 'backlight'],
   rgb: ['roles', 'lights', 'backlight', 'glow'],
   network: ['link'],
-  system: ['health', 'dropped', 'page', 'roles', 'backed'],
+  system: ['health', 'dropped', 'page', 'server', 'roles', 'backed'],
 };
 
 export type GenericReason = 'unknown' | 'version' | 'api';
@@ -122,9 +123,9 @@ function syntheticModules(state: DeviceState | null): ManifestModule[] {
       type: 'system',
       instance: 0,
       version: '1.0',
-      fields: ['health', 'dropped', 'page'],
+      fields: ['health', 'dropped', 'page', 'server'],
       groups: ['system'],
-      actions: ['page', 'settings', 'cert'],
+      actions: ['page', 'settings', 'cert', 'reboot', 'web', 'web-config'],
       assets: [],
     },
   ];
@@ -300,6 +301,7 @@ export const SUMMARY_FIELDS = [
   'level',
   'volume',
   'recordings',
+  'server',
 ] as const;
 
 export function fieldsForModule(module: ManifestModule): string[] | null {

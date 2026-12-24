@@ -17,7 +17,8 @@ pub use checks::run;
 const LANE_AUDIO_OUT: u8 = 0x11;
 const LANE_AUDIO_IN: u8 = 0x12;
 const LANE_VIDEO_OUT: u8 = 0x13;
-const LANE_VIDEO_IN: u8 = 0x14;
+/// Browser → device: `[0x17, w_hi, w_lo, h_hi, h_lo, jpeg]`.
+const LANE_VIDEO_IN: u8 = 0x17;
 const LANE_AUDIO_FILE: u8 = 0x15;
 const MIC_HZ: f64 = 16_000.0;
 

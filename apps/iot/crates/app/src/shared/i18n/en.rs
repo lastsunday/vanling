@@ -255,6 +255,8 @@ pub(super) const fn text(msg: Msg) -> &'static str {
         Msg::ControlCheck => "CHECK",
         Msg::ControlStop => "STOP",
         Msg::ControlStart => "START",
+        Msg::ResumeIn => "RESUME IN",
+        Msg::Seconds => "s",
         Msg::ControlDelete => "DEL",
         Msg::LeaveBody => "THE LINK GOES DOWN",
         Msg::ForgetBody => "THE SAVED KEY IS ERASED",

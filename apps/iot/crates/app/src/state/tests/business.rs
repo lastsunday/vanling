@@ -102,6 +102,7 @@ fn actions_count_user_and_web_requests_but_not_reports_or_cleanup() {
         ws_tx_bytes: 0,
         ws_rx_messages: 0,
         ws_tx_messages: 0,
+        web: iot_core::web::WebConfig::DEFAULT,
     }));
     for report in [
         PlaybackAction::Started,
@@ -123,6 +124,7 @@ fn actions_count_user_and_web_requests_but_not_reports_or_cleanup() {
     manager.apply_business(BusinessIntent::Network(NetworkIntent::ScanNow));
     manager.apply_business(BusinessIntent::Http(HttpIntent::CheckAll));
     manager.apply_business(BusinessIntent::Web(WebIntent::SetServing(true)));
+    manager.apply_business(BusinessIntent::Web(WebIntent::Pause));
     manager.apply_business(BusinessIntent::Audio(AudioIntent::Start));
     manager.apply_business(BusinessIntent::Playback(PlaybackAction::Play(
         iot_core::drivers::playback::Sound::Notice,
@@ -142,7 +144,7 @@ fn actions_count_user_and_web_requests_but_not_reports_or_cleanup() {
         instance: 0,
         action: LightAction::Cycle,
     });
-    assert_eq!(manager.state().actions, 13);
+    assert_eq!(manager.state().actions, 14);
 }
 
 #[test]

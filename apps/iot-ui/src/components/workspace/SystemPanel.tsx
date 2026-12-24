@@ -35,18 +35,6 @@ import type { SectionId } from '../../sections';
 import { CopyValueButton } from '../CopyValueButton';
 import { EndpointList } from '../EndpointList';
 
-const wsEndpoints = [
-  ['WS', '/ws'],
-  ['WS', '/ws/video'],
-] as const;
-
-const httpEndpoints = [
-  ['GET', '/api/v1/hello'],
-  ['GET', '/api/v1/manifest'],
-  ['POST', '/api/v1/session'],
-  ['GET', '/api/v1/cert'],
-] as const;
-
 const PHASES_MAP = ['off', 'scanning', 'connecting', 'connected', 'failed'] as const;
 
 function caAnchorHref(address: string): string {
@@ -434,86 +422,6 @@ export function CertSection({
   );
 }
 
-export function ApiSection({
-  heading = true,
-  baseAddress,
-}: {
-  heading?: boolean;
-  baseAddress?: string | null;
-}) {
-  const { t } = useTranslation();
-  return (
-    <Card withBorder padding="md" radius="md" className="panel media-section">
-      {heading ? (
-        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
-          {t('system.api')}
-        </Text>
-      ) : null}
-      <Text size="xs" c="dimmed" mb="sm">
-        {t('system.endpoints')}
-      </Text>
-      {baseAddress ? (
-        <div className="endpoint-base">
-          <span className="endpoint-group-title">{t('system.baseAddress')}</span>
-          <span className="mono endpoint-base-value" title={baseAddress}>
-            {baseAddress}
-          </span>
-          <CopyValueButton
-            value={baseAddress}
-            copyLabel={t('common.copy')}
-            copiedLabel={t('common.copied')}
-            failedLabel={t('common.copyFailed')}
-          />
-        </div>
-      ) : null}
-      <div className="endpoint-list">
-        <Text className="endpoint-group-title">{t('system.apiWs')}</Text>
-        {wsEndpoints.map(([method, path]) => (
-          <div key={path} className="endpoint-row is-ws">
-            <Badge
-              size="xs"
-              variant="light"
-              className="mono endpoint-method is-ws"
-            >
-              {method}
-            </Badge>
-            <Text size="xs" className="mono endpoint-path" title={path}>
-              {path}
-            </Text>
-            <CopyValueButton
-              value={path}
-              copyLabel={t('system.copyPath')}
-              copiedLabel={t('common.copied')}
-              failedLabel={t('common.copyFailed')}
-            />
-          </div>
-        ))}
-        <Text className="endpoint-group-title">{t('system.apiHttp')}</Text>
-        {httpEndpoints.map(([method, path]) => (
-          <div key={path} className={`endpoint-row is-${method.toLowerCase()}`}>
-            <Badge
-              size="xs"
-              variant="light"
-              className={`mono endpoint-method is-${method.toLowerCase()}`}
-            >
-              {method}
-            </Badge>
-            <Text size="xs" className="mono endpoint-path" title={path}>
-              {path}
-            </Text>
-            <CopyValueButton
-              value={path}
-              copyLabel={t('system.copyPath')}
-              copiedLabel={t('common.copied')}
-              failedLabel={t('common.copyFailed')}
-            />
-          </div>
-        ))}
-      </div>
-    </Card>
-  );
-}
-
 export function SystemSectionContent({
   section,
   ...props
@@ -536,13 +444,10 @@ export function SystemSectionContent({
       </Stack>
     );
   }
-  if (section === 'system-api') {
-    return <ApiSection baseAddress={entry.addresses[0] ?? state.link.address ?? null} />;
-  }
   return null;
 }
 
-/** Grouped system settings: connectivity, device info, security and API endpoints. */
+/** Grouped system settings: connectivity, device info and security. */
 function SystemPanels(props: SystemSectionProps) {
   const {
     entry,
@@ -595,17 +500,6 @@ function SystemPanels(props: SystemSectionProps) {
             <div className="system-grid">
               <KeySection entry={entry} onEdit={onEdit} onRemove={onRemove} />
               <CertSection entry={entry} send={send} sameOrigin={sameOrigin} online={online} />
-            </div>
-          </section>
-          <section className="system-group">
-            <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow system-group-title">
-              {t('system.groupApi')}
-            </Text>
-            <div className="system-grid">
-              <ApiSection
-                heading={false}
-                baseAddress={entry.addresses[0] ?? state.link.address ?? null}
-              />
             </div>
           </section>
         </>

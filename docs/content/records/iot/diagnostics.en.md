@@ -4,8 +4,8 @@ description = "Chip temperature, CPU load estimate, reset reason, consecutive cr
 weight = 73
 sort_by = "weight"
 [extra]
-source_file_hash = "a2d210b5ea2702ebe260c571b1ed07707ed0ee2e"
-translated_at = "2026-12-22T15:27:00Z"
+source_file_hash = "89e802472d2153a1e14db17aec279ad3bb7ce8ce"
+translated_at = "2026-12-23T17:25:40Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -25,7 +25,7 @@ No external parts, no ADC/GPIO changes and no voltage divider, so there is **no 
 - `apps/iot/crates/core/src/diagnostics.rs`: cross-chip model `ChipDiagnostics`, `ChipRevision`, `StackPeak`, `ResetReason` (stable codes `0..6`: unknown/power-on/software/watchdog/brown-out/deep-sleep/other), `tenths_from_celsius()` and `LoadWindow`.
 - `apps/iot/crates/chip-esp/src/diagnostics.rs`: `ChipDiagnosticsSampler` uses `esp_hal::tsens` (`Config::default().with_range(MeasurementRange::Plus20To100C)`) and accepts only the calibrated `to_celsius()` result, returning `None` when calibration is absent; it never calls `to_uncalibrated_celsius()`. Revision comes from `esp_hal::efuse::chip_revision()`, S3 reuses the second-core stack peak while C6 returns `None`, and reset reason / consecutive crashed boots come from `boot.rs` values saved after `note_boot()`.
 - `apps/iot/crates/bsp-esp`: `TSENS` wiring and `HasDiagnostics` live only in the board modules; business code touches no pins or peripherals.
-- `apps/iot/crates/app`: `WebSystem` samples every 2 s into `DeviceState.diagnostics`; `WebHealth` writes diagnostics into the `health` JSON with optional fields allowed to be `null`, and the worst-case buffer is `STATE_BYTES = 1800`. CPU load is measured by the coordinator loop over one-second windows using elapsed wall time.
+- `apps/iot/crates/app`: `WebSystem` samples every 2 s into `DeviceState.diagnostics`; `WebHealth` writes diagnostics into the `health` JSON with optional fields allowed to be `null`, and the worst-case buffer is `STATE_BYTES = 1920`. CPU load is measured by the coordinator loop over one-second windows using elapsed wall time.
 - `apps/iot-ui`: `temperatureC10` is an integer number of tenths of a degree Celsius, rendered as `42.7 °C`; with older firmware the Monitor hides the curves while System and Overview still show diagnostics rows/cards and fall back to `—`.
 
 ## Hardware readings

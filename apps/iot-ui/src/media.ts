@@ -7,7 +7,7 @@
 export const LANE_AUDIO_OUT = 0x11;
 export const LANE_AUDIO_IN = 0x12;
 export const LANE_VIDEO_OUT = 0x13;
-export const LANE_VIDEO_IN = 0x14;
+export const LANE_VIDEO_IN = 0x17;
 /** Browser file batches: `[lane][count][u16 BE len + opus]...`. */
 export const LANE_AUDIO_FILE = 0x15;
 export const LANE_RECORDING = 0x16;
@@ -55,32 +55,62 @@ export function parseRecordingChunk(bytes: Uint8Array): RecordingChunk | null {
   };
 }
 
-/** What the browser camera packs: 160x120 RGB565. At 38,400 B a frame the S3's measured
- * ~200 kB/s TLS path carries two a second; 320x240 (153,600 B) saturates it at one. */
-export const VIDEO_WIDTH = 160;
-export const VIDEO_HEIGHT = 120;
-export const VIDEO_BYTES = VIDEO_WIDTH * VIDEO_HEIGHT * 2;
-/** What the device camera sends: a baseline colour JPEG of the panel window. */
+/** The panel window; camera streams may pick a smaller preset and are scaled on display. */
 export const CAMERA_WIDTH = 320;
 export const CAMERA_HEIGHT = 240;
+/** The browser camera's default 320x240 geometry, decoded onto the panel. */
+export const UPLINK_WIDTH = CAMERA_WIDTH;
+export const UPLINK_HEIGHT = CAMERA_HEIGHT;
+/** The device lane's JPEG cap; a browser frame above it is re-encoded lower or skipped. */
+export const UPLINK_JPEG_MAX = 48 * 1_024;
+/** Selectable JPEG geometries for both directions; each side is a whole JPEG MCU. */
+export const VIDEO_RESOLUTIONS = [
+  { value: '160x120', width: 160, height: 120 },
+  { value: '256x192', width: 256, height: 192 },
+  { value: '320x240', width: 320, height: 240 },
+] as const;
+export type VideoResolution = (typeof VIDEO_RESOLUTIONS)[number]['value'];
+export type VideoFormat = 'color' | 'gray';
+export interface VideoSettings {
+  resolution: VideoResolution;
+  quality: number;
+  format: VideoFormat;
+}
+export const VIDEO_QUALITIES = [40, 60, 80] as const;
+export const DEFAULT_CAMERA_SETTINGS: VideoSettings = {
+  resolution: '320x240',
+  quality: 80,
+  format: 'color',
+};
+export const DEFAULT_REMOTE_SETTINGS: VideoSettings = {
+  resolution: '320x240',
+  quality: 60,
+  format: 'color',
+};
+export function videoGeometry(resolution: string): {
+  width: number;
+  height: number;
+} {
+  const found = VIDEO_RESOLUTIONS.find((entry) => entry.value === resolution);
+  return found
+    ? { width: found.width, height: found.height }
+    : { width: CAMERA_WIDTH, height: CAMERA_HEIGHT };
+}
 
-/** Packs RGBA pixels into the panel's RGB565, high byte first. */
-export function packRgb565(
-  pixels: Uint8ClampedArray,
+/** Packs one browser JPEG picture for the device lane. */
+export function packCameraJpeg(
   width: number,
   height: number,
+  jpeg: Uint8Array,
 ): Uint8Array {
-  const packed = new Uint8Array(width * height * 2);
-  for (let index = 0; index < width * height; index += 1) {
-    const at = index * 4;
-    const pixel =
-      ((pixels[at] >> 3) << 11) |
-      ((pixels[at + 1] >> 2) << 5) |
-      (pixels[at + 2] >> 3);
-    packed[index * 2] = pixel >> 8;
-    packed[index * 2 + 1] = pixel & 0xff;
-  }
-  return packed;
+  const packet = new Uint8Array(5 + jpeg.length);
+  packet[0] = LANE_VIDEO_IN;
+  packet[1] = width >> 8;
+  packet[2] = width & 0xff;
+  packet[3] = height >> 8;
+  packet[4] = height & 0xff;
+  packet.set(jpeg, 5);
+  return packet;
 }
 
 /** Packs up to `count` packets into one binary file batch, with the whole frame kept under 32 KiB. */
@@ -158,8 +188,10 @@ const OUTPUT_RATE = 48_000;
 /** 200 ms of decoded 48 kHz audio: enough to ride the link's measured 24–738 ms RTT jitter
  * without starting on a ring that is already empty. */
 export const PLAYBACK_PRIME_SAMPLES = Math.round(OUTPUT_RATE * 0.2);
-/** Two pictures a second is what the device sustains on its TLS read path. */
-const UPLINK_FPS_MAX = 2;
+/** Browser pictures a second the device sustains at 320x240; higher rates starve audio. */
+export const UPLINK_FPS_MAX = 2;
+/** JPEG quality for the uplink; at 0.6 a frame stays well under the lane cap. */
+export const UPLINK_QUALITY = 0.6;
 
 interface EncodedAudioChunkLike {
   readonly byteLength: number;
@@ -935,10 +967,13 @@ export class MediaSession {
   private micEncoder: AudioEncoderLike | null = null;
   private micStream: MediaStream | null = null;
   private micNode: ScriptProcessorNode | null = null;
+  private cameraSettings: VideoSettings = { ...DEFAULT_REMOTE_SETTINGS };
   private cameraStream: MediaStream | null = null;
   private cameraVideo: HTMLVideoElement | null = null;
-  private cameraCanvas: HTMLCanvasElement | null = null;
-  private cameraTimer: number | undefined;
+  private cameraCanvas: OffscreenCanvas | HTMLCanvasElement | null = null;
+  private cameraCancel: (() => void) | null = null;
+  private cameraLastAt = 0;
+  private cameraEncoding = false;
   private fileTimer: number | undefined;
   private fileToken = 0;
   private filePackets: Uint8Array[] | null = null;
@@ -962,6 +997,11 @@ export class MediaSession {
 
   constructor(handlers: MediaHandlers) {
     this.handlers = handlers;
+  }
+
+  /** Selects the geometry, quality and colour plane of the next browser frames. */
+  setCameraSettings(settings: VideoSettings) {
+    this.cameraSettings = { ...settings };
   }
 
   private fail(error: unknown) {
@@ -2144,7 +2184,11 @@ export class MediaSession {
     let stream = this.cameraStream;
     if (!stream) {
       stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: 320, height: 240, facingMode: 'user' },
+        video: {
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+          facingMode: 'user',
+        },
       });
       this.cameraStream = stream;
     }
@@ -2155,47 +2199,99 @@ export class MediaSession {
       video.srcObject = stream;
       await video.play();
       this.cameraVideo = video;
-      this.cameraCanvas = document.createElement('canvas');
-      this.cameraCanvas.width = VIDEO_WIDTH;
-      this.cameraCanvas.height = VIDEO_HEIGHT;
+      const { width, height } = videoGeometry(this.cameraSettings.resolution);
+      this.cameraCanvas =
+        typeof OffscreenCanvas !== 'undefined'
+          ? new OffscreenCanvas(width, height)
+          : Object.assign(document.createElement('canvas'), { width, height });
     }
     return stream;
   }
 
   startCameraFrames(fps: number) {
     this.stopCameraFrames();
-    const pace = Math.max(1, Math.min(UPLINK_FPS_MAX, fps));
-    this.cameraTimer = window.setInterval(
-      () => this.pumpCamera(),
-      Math.round(1_000 / pace),
-    );
+    const video = this.cameraVideo;
+    if (!video) {
+      return;
+    }
+    const paceMs =
+      1_000 / Math.max(1, Math.min(UPLINK_FPS_MAX, fps));
+    this.cameraLastAt = performance.now();
+    void this.pumpCamera();
+    if (typeof video.requestVideoFrameCallback === 'function') {
+      let handle = 0;
+      const tick = (now: number) => {
+        if (now - this.cameraLastAt >= paceMs) {
+          this.cameraLastAt = now;
+          void this.pumpCamera();
+        }
+        handle = video.requestVideoFrameCallback(tick);
+      };
+      handle = video.requestVideoFrameCallback(tick);
+      this.cameraCancel = () => video.cancelVideoFrameCallback(handle);
+    } else {
+      const timer = window.setInterval(
+        () => void this.pumpCamera(),
+        Math.round(paceMs),
+      );
+      this.cameraCancel = () => window.clearInterval(timer);
+    }
   }
 
   stopCameraFrames() {
-    window.clearInterval(this.cameraTimer);
-    this.cameraTimer = undefined;
+    this.cameraCancel?.();
+    this.cameraCancel = null;
   }
 
-  private pumpCamera() {
+  private async pumpCamera() {
+    if (this.cameraEncoding) {
+      return;
+    }
     const video = this.cameraVideo;
     const canvas = this.cameraCanvas;
     if (!video || !canvas) {
       return;
     }
-    const context = canvas.getContext('2d', { willReadFrequently: true });
+    const settings = this.cameraSettings;
+    const { width, height } = videoGeometry(settings.resolution);
+    if (canvas.width !== width) {
+      canvas.width = width;
+    }
+    if (canvas.height !== height) {
+      canvas.height = height;
+    }
+    const context = canvas.getContext('2d') as
+      | OffscreenCanvasRenderingContext2D
+      | CanvasRenderingContext2D
+      | null;
     if (!context) {
       return;
     }
-    context.drawImage(video, 0, 0, VIDEO_WIDTH, VIDEO_HEIGHT);
-    const pixels = context.getImageData(0, 0, VIDEO_WIDTH, VIDEO_HEIGHT).data;
-    const packet = new Uint8Array(5 + VIDEO_BYTES);
-    packet[0] = LANE_VIDEO_IN;
-    packet[1] = VIDEO_WIDTH >> 8;
-    packet[2] = VIDEO_WIDTH & 0xff;
-    packet[3] = VIDEO_HEIGHT >> 8;
-    packet[4] = VIDEO_HEIGHT & 0xff;
-    packet.set(packRgb565(pixels, VIDEO_WIDTH, VIDEO_HEIGHT), 5);
-    this.handlers.sendVideo(packet);
+    this.cameraEncoding = true;
+    try {
+      context.drawImage(video, 0, 0, width, height);
+      if (settings.format === 'gray') {
+        desaturateCanvas(context, width, height);
+      }
+      const quality = settings.quality / 100;
+      let blob = await encodeCameraJpeg(canvas, quality);
+      if (blob && blob.size > UPLINK_JPEG_MAX) {
+        blob = await encodeCameraJpeg(canvas, quality / 2);
+      }
+      if (
+        !blob ||
+        blob.size > UPLINK_JPEG_MAX ||
+        this.cameraCanvas !== canvas
+      ) {
+        return;
+      }
+      const jpeg = new Uint8Array(await blob.arrayBuffer());
+      this.handlers.sendVideo(packCameraJpeg(width, height, jpeg));
+    } catch {
+      // One failed encode drops that frame; the next capture tick tries again.
+    } finally {
+      this.cameraEncoding = false;
+    }
   }
 
   stopCamera() {
@@ -2218,6 +2314,38 @@ export class MediaSession {
 }
 
 const deviceFrames = new WeakMap<HTMLCanvasElement, number>();
+
+/** Replaces every pixel's colour with its luma so JPEG can encode a single grey plane. */
+function desaturateCanvas(
+  context: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D,
+  width: number,
+  height: number,
+) {
+  const image = context.getImageData(0, 0, width, height);
+  const data = image.data;
+  for (let offset = 0; offset < data.length; offset += 4) {
+    const luma =
+      (77 * data[offset]! + 150 * data[offset + 1]! + 29 * data[offset + 2]!) >>
+      8;
+    data[offset] = luma;
+    data[offset + 1] = luma;
+    data[offset + 2] = luma;
+  }
+  context.putImageData(image, 0, 0);
+}
+
+/** Encodes a camera canvas as JPEG; OffscreenCanvas keeps the encode off the DOM path. */
+function encodeCameraJpeg(
+  canvas: OffscreenCanvas | HTMLCanvasElement,
+  quality: number,
+): Promise<Blob | null> {
+  if (typeof OffscreenCanvas !== 'undefined' && canvas instanceof OffscreenCanvas) {
+    return canvas.convertToBlob({ type: 'image/jpeg', quality });
+  }
+  return new Promise((resolve) =>
+    (canvas as HTMLCanvasElement).toBlob(resolve, 'image/jpeg', quality),
+  );
+}
 
 /** Decodes one device JPEG into the canvas; a slower older frame is dropped, not painted over. */
 export function paintDeviceFrame(

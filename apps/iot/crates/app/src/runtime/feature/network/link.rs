@@ -370,140 +370,153 @@ where
         let mut shown = watch.page().shows(PageId::Network);
         // Boxed: the socket buffers would otherwise sit in the network task's static pool.
         // Kept across the link's checks so a load is not cut by the clock.
-        log::info!(
-            "[WIFI] {} B of heap free before the page server mounts",
-            watch.heap_free()
-        );
-        let page = web::serve::<
-            { limits::STA_PAGE_SOCKETS },
-            { limits::STA_RX_BYTES },
-            { limits::STA_TX_BYTES },
-        >(
-            &mut *page_buffers.get_or_insert_with(|| Box::new(web::StationBuffers::new())),
-            *stack,
-            watch.hardware(),
-            watch,
-            None,
-            web::Site::Station(tls::effective_web(watch.web())),
-        );
-        let mut page = Box::pin(tls::station_page(page, *stack, watch));
-        loop {
-            let showing = watch.page().shows(PageId::Network);
-            if showing && !shown && watch.scan().peek().is_none() {
-                let marks = saved.as_deref().map(|store| store.networks());
-                round(watch, station, history, marks, NetworkMode::Link).await;
-            }
-            shown = showing;
-            match select3(
-                Timer::after(Duration::from_millis(WINDOW_MS)),
-                watch.commands().receive(),
-                &mut page,
-            )
-            .await
-            {
-                Either3::Second(NetworkCommand::Join(asked)) => {
-                    match resolve_join(asked, saved.as_deref()) {
-                        Join::Found(next, origin) => {
-                            if same_network(&next, credentials) {
-                                log::debug!(
-                                    "[WIFI] a join for the network already held was ignored"
-                                );
-                                continue;
-                            }
-                            log::info!("[WIFI] the panel named another network; leaving this one");
-                            let _ = station.disconnect().await;
-                            return Outcome::Next(Box::new(next), origin);
-                        }
-                        Join::Missing(ssid) => watch.request_passphrase(ssid).await,
-                    }
-                }
-                Either3::Second(NetworkCommand::Leave) => {
-                    log::info!("[WIFI] the panel asked to leave this network; the link is down");
-                    let _ = station.disconnect().await;
-                    report(watch, station, saved.as_deref()).await;
-                    return Outcome::Left;
-                }
-                Either3::Second(NetworkCommand::Forget(ssid)) => {
-                    forget(
-                        watch.scan(),
-                        saved.as_deref_mut(),
-                        Some(&mut *history),
-                        &ssid,
-                    );
-                    continue;
-                }
-                Either3::Second(NetworkCommand::SetKey(key)) => {
-                    remember_key(saved.as_deref_mut(), key);
-                    continue;
-                }
-                Either3::Second(NetworkCommand::SetWeb(web)) => {
-                    remember_web(saved.as_deref_mut(), web);
-                    watch.note_web(web);
-                    continue;
-                }
-                Either3::Second(NetworkCommand::SetCertNames(names)) => {
-                    if let Some(ca) = tls::set_cert_names(saved.as_deref_mut(), names) {
-                        watch.set_ca(ca);
-                    }
-                    continue;
-                }
-                Either3::Second(NetworkCommand::RegenerateCa) => {
-                    if let Some(ca) = tls::regenerate_ca(saved.as_deref_mut()) {
-                        watch.set_ca(ca);
-                    }
-                    continue;
-                }
-                // The page asks for a list even while the link holds: a connected station had
-                // nothing to scan, so it drew an empty band forever.
-                Either3::Second(NetworkCommand::ScanNow) => {
+        'mount: loop {
+            log::info!(
+                "[WIFI] {} B of heap free before the page server mounts",
+                watch.heap_free()
+            );
+            let web = tls::effective_web(watch.web());
+            let page = web::serve::<
+                { limits::STA_PAGE_SOCKETS },
+                { limits::STA_RX_BYTES },
+                { limits::STA_TX_BYTES },
+            >(
+                &mut *page_buffers.get_or_insert_with(|| Box::new(web::StationBuffers::new())),
+                *stack,
+                watch.hardware(),
+                watch,
+                None,
+                web::Site::Station(web),
+            );
+            let mut page = Box::pin(tls::station_page(page, *stack, watch));
+            let mut remount = false;
+            loop {
+                let showing = watch.page().shows(PageId::Network);
+                if showing && !shown && watch.scan().peek().is_none() {
                     let marks = saved.as_deref().map(|store| store.networks());
                     round(watch, station, history, marks, NetworkMode::Link).await;
-                    continue;
                 }
-                // Setup requests belong to a phase that is not running.
-                Either3::Second(_) => {}
-                Either3::First(()) => {}
-                Either3::Third(never) => match never {},
-            }
-            let address = stack_address(stack);
-            watch.note_gateway(stack_gateway(stack));
-            station.note_address(address);
-            watch.note_address(address.map(|address| address.octets()));
-            let status = station.status();
-            if status.phase == LinkPhase::Connected && !station.is_connected() {
-                log::warn!("[WIFI] the driver no longer holds the station; associating again");
-                station.note_address(None);
+                shown = showing;
+                match select3(
+                    Timer::after(Duration::from_millis(WINDOW_MS)),
+                    watch.commands().receive(),
+                    &mut page,
+                )
+                .await
+                {
+                    Either3::Second(NetworkCommand::Join(asked)) => {
+                        match resolve_join(asked, saved.as_deref()) {
+                            Join::Found(next, origin) => {
+                                if same_network(&next, credentials) {
+                                    log::debug!(
+                                        "[WIFI] a join for the network already held was ignored"
+                                    );
+                                    continue;
+                                }
+                                log::info!(
+                                    "[WIFI] the panel named another network; leaving this one"
+                                );
+                                let _ = station.disconnect().await;
+                                return Outcome::Next(Box::new(next), origin);
+                            }
+                            Join::Missing(ssid) => watch.request_passphrase(ssid).await,
+                        }
+                    }
+                    Either3::Second(NetworkCommand::Leave) => {
+                        log::info!(
+                            "[WIFI] the panel asked to leave this network; the link is down"
+                        );
+                        let _ = station.disconnect().await;
+                        report(watch, station, saved.as_deref()).await;
+                        return Outcome::Left;
+                    }
+                    Either3::Second(NetworkCommand::Forget(ssid)) => {
+                        forget(
+                            watch.scan(),
+                            saved.as_deref_mut(),
+                            Some(&mut *history),
+                            &ssid,
+                        );
+                        continue;
+                    }
+                    Either3::Second(NetworkCommand::SetKey(key)) => {
+                        remember_key(saved.as_deref_mut(), key);
+                        continue;
+                    }
+                    Either3::Second(NetworkCommand::SetWeb(web)) => {
+                        remember_web(saved.as_deref_mut(), web);
+                        watch.note_web(web);
+                        remount = true;
+                        break;
+                    }
+                    Either3::Second(NetworkCommand::SetCertNames(names)) => {
+                        if let Some(ca) = tls::set_cert_names(saved.as_deref_mut(), names) {
+                            watch.set_ca(ca);
+                        }
+                        continue;
+                    }
+                    Either3::Second(NetworkCommand::RegenerateCa) => {
+                        if let Some(ca) = tls::regenerate_ca(saved.as_deref_mut()) {
+                            watch.set_ca(ca);
+                        }
+                        continue;
+                    }
+                    // The page asks for a list even while the link holds: a connected station had
+                    // nothing to scan, so it drew an empty band forever.
+                    Either3::Second(NetworkCommand::ScanNow) => {
+                        let marks = saved.as_deref().map(|store| store.networks());
+                        round(watch, station, history, marks, NetworkMode::Link).await;
+                        continue;
+                    }
+                    // Setup requests belong to a phase that is not running.
+                    Either3::Second(_) => {}
+                    Either3::First(()) => {}
+                    Either3::Third(never) => match never {},
+                }
+                let address = stack_address(stack);
+                watch.note_gateway(stack_gateway(stack));
+                station.note_address(address);
+                watch.note_address(address.map(|address| address.octets()));
+                let status = station.status();
+                if status.phase == LinkPhase::Connected && !station.is_connected() {
+                    log::warn!("[WIFI] the driver no longer holds the station; associating again");
+                    station.note_address(None);
+                    report(watch, station, saved.as_deref()).await;
+                    break;
+                }
                 report(watch, station, saved.as_deref()).await;
-                break;
-            }
-            report(watch, station, saved.as_deref()).await;
-            let seen = (status.phase, address);
-            let level = if last_seen == Some(seen) {
-                log::Level::Debug
-            } else {
-                last_seen = Some(seen);
-                log::Level::Info
-            };
-            match address {
-                Some(address) => {
-                    let [a, b, c, d] = address.octets();
-                    log::log!(level, "[WIFI] {:?}, address {a}.{b}.{c}.{d}", status.phase);
-                    lost.observe(Some(address));
-                    continue;
+                let seen = (status.phase, address);
+                let level = if last_seen == Some(seen) {
+                    log::Level::Debug
+                } else {
+                    last_seen = Some(seen);
+                    log::Level::Info
+                };
+                match address {
+                    Some(address) => {
+                        let [a, b, c, d] = address.octets();
+                        log::log!(level, "[WIFI] {:?}, address {a}.{b}.{c}.{d}", status.phase);
+                        lost.observe(Some(address));
+                        continue;
+                    }
+                    None => log::log!(
+                        level,
+                        "[WIFI] {:?}, no address for {} windows",
+                        status.phase,
+                        lost.missing() + 1,
+                    ),
                 }
-                None => log::log!(
-                    level,
-                    "[WIFI] {:?}, no address for {} windows",
-                    status.phase,
-                    lost.missing() + 1,
-                ),
+                if lost.observe(None) {
+                    log::warn!(
+                        "[WIFI] no address for {ADDRESS_LOST_WINDOWS} windows; leaving and associating again"
+                    );
+                    break;
+                }
             }
-            if lost.observe(None) {
-                log::warn!(
-                    "[WIFI] no address for {ADDRESS_LOST_WINDOWS} windows; leaving and associating again"
-                );
-                break;
+            if remount {
+                continue 'mount;
             }
+            break;
         }
 
         let _ = station.disconnect().await;

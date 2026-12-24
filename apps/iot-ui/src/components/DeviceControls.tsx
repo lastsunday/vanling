@@ -1,6 +1,7 @@
 import { Button, Text } from '@mantine/core';
 import { useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
+import { isSameOrigin } from '../endpoint';
 import type { DeviceSession } from '../session';
 import { useMediaController, useMediaSnapshot, type MediaTask } from '../mediaController';
 import type { DeviceState } from '../schemas';
@@ -12,6 +13,7 @@ import {
 } from '../feedback';
 import type { ToastTone } from '../toastTypes';
 import { DeviceTaskStatus } from './DeviceTaskStatus';
+import { useServerStopConfirm } from './ServerStopDialog';
 
 const FEEDBACK_TONE: Record<string, ToastTone> = {
   sent: 'ok',
@@ -117,12 +119,25 @@ export function DeviceControls({
   const controller = useMediaController(session);
   const media = useMediaSnapshot(controller);
 
+  const serverConfirm = useServerStopConfirm({
+    state,
+    selfHosted: session.getEntry().addresses.some((address) => isSameOrigin(address)),
+    onConfirm: (mode) => {
+      controller.stopTask('server', mode);
+      reportFeedback('stopped', deviceId);
+    },
+  });
   const stopTask = (task: MediaTask) => {
+    if (task === 'server' && state.server?.serving) {
+      serverConfirm.request();
+      return;
+    }
     controller.stopTask(task);
     reportFeedback('stopped', deviceId);
   };
 
   return (
+    <>
     <div className="device-controls">
       <section className="control-block">
         <Text className="summary-title">{t('device.tasks')}</Text>
@@ -137,5 +152,7 @@ export function DeviceControls({
         />
       </section>
     </div>
+    {serverConfirm.dialog}
+    </>
   );
 }

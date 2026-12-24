@@ -12,7 +12,7 @@ export type SectionId =
   | 'attitude'
   | 'system-network'
   | 'system'
-  | 'system-api';
+  | 'server';
 
 export type SectionGroup = 'basic' | 'display' | 'media' | 'attitude' | 'system';
 
@@ -26,7 +26,7 @@ const SECTION_GROUP: Record<SectionId, SectionGroup> = {
   attitude: 'attitude',
   'system-network': 'system',
   system: 'system',
-  'system-api': 'system',
+  server: 'system',
 };
 
 const SECTION_ALIASES: Record<string, SectionId | null> = {
@@ -46,6 +46,7 @@ const SECTION_ALIASES: Record<string, SectionId | null> = {
   'attitude-history': 'attitude',
   'system-device': 'system',
   'system-cert': 'system',
+  'system-api': 'server',
 };
 
 export function isSectionId(value: unknown): value is SectionId {
@@ -104,8 +105,11 @@ export function availableSections(resolved: ResolvedManifest, state: DeviceState
   if (views.has('network')) {
     sections.push('system-network');
   }
+  if (resolved.supported && state.server) {
+    sections.push('server');
+  }
   if (views.has('system')) {
-    sections.push('system', 'system-api');
+    sections.push('system');
   }
   return sections;
 }
@@ -124,7 +128,7 @@ export function selectionForSection(id: SectionId | null): string {
   if (id === 'attitude') {
     return 'attitude';
   }
-  if (id === 'system-network' || id === 'system' || id === 'system-api') {
+  if (id === 'system-network' || id === 'system' || id === 'server') {
     return 'system';
   }
   return 'overview';
@@ -196,7 +200,7 @@ export function consoleTabs(
   if (present.has('attitude')) {
     tabs.push(tab('attitude'));
   }
-  if (present.has('system-network') || present.has('system') || present.has('system-api')) {
+  if (present.has('system-network') || present.has('system')) {
     tabs.push(tab('system'));
   }
   const firstGeneric = resolved.modules.find((item) => item.generic);

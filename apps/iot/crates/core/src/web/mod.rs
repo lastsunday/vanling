@@ -27,6 +27,12 @@ pub struct WebConfig {
     pub redirect: bool,
 }
 
+impl Default for WebConfig {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 impl WebConfig {
     pub const DEFAULT: Self = Self {
         http: true,
@@ -38,6 +44,24 @@ impl WebConfig {
         https: false,
         redirect: false,
     };
+
+    /// Turns TLS off into HTTP-only rather than rejecting the change; redirect needs both.
+    pub const fn with_https(self, https: bool) -> Self {
+        let http = if https { self.http } else { true };
+        Self {
+            http,
+            https,
+            redirect: self.redirect && http && https,
+        }
+    }
+
+    /// Redirect is only kept while both listeners are on.
+    pub const fn with_redirect(self, redirect: bool) -> Self {
+        Self {
+            redirect: redirect && self.http && self.https,
+            ..self
+        }
+    }
 
     const HTTP_BIT: u8 = 1 << 0;
     const HTTPS_BIT: u8 = 1 << 1;

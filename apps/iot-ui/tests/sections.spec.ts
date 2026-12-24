@@ -29,13 +29,13 @@ describe('card sections', () => {
 
   it('keeps network and api sections and migrates retired system ids into system', () => {
     expect(migrateSectionId('system-network')).toBe('system-network');
-    expect(migrateSectionId('system-api')).toBe('system-api');
+    expect(migrateSectionId('system-api')).toBe('server');
     expect(migrateSectionId('system-device')).toBe('system');
     expect(migrateSectionId('system-cert')).toBe('system');
     expect(migrateSectionId('system')).toBe('system');
     expect(selectionForSection('system-network')).toBe('system');
     expect(selectionForSection('system')).toBe('system');
-    expect(selectionForSection('system-api')).toBe('system');
+    expect(selectionForSection('server')).toBe('system');
     expect(selectionForSection('media-playback')).toBe('media');
     expect(selectionForSection('media-mic')).toBe('media');
     expect(selectionForSection('media-video')).toBe('media');
@@ -51,13 +51,25 @@ describe('card sections', () => {
     const systemIds = (views: typeof networkOnly) =>
       availableSections(views, state).filter((id) => id.startsWith('system'));
     expect(systemIds(networkOnly)).toEqual(['system-network']);
-    expect(systemIds(systemOnly)).toEqual(['system', 'system-api']);
+    expect(systemIds(systemOnly)).toEqual(['system']);
     expect(systemIds(resolveManifest(withModules('network', 'system'), state))).toEqual([
       'system-network',
       'system',
-      'system-api',
     ]);
     expect(systemIds(resolveManifest(withModules(), state))).toEqual([]);
+  });
+
+  it('offers the server section left of system and only when the device reports server state', () => {
+    const resolved = resolveManifest(manifest, state);
+    const ids = availableSections(resolved, state);
+    expect(ids).toContain('server');
+    expect(ids.indexOf('server')).toBeLessThan(ids.indexOf('system'));
+    expect(availableSections(resolved, { ...state, server: undefined })).not.toContain('server');
+    expect(availableSections(resolveManifest({ ...manifest, version: 9 }, state), state)).toEqual([
+      'basic-info',
+    ]);
+    expect(selectionForSection('server')).toBe('system');
+    expect(migrateSectionId('server')).toBe('server');
   });
 
   it('gates merged media sections by backed capabilities', () => {

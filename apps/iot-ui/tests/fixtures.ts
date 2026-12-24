@@ -66,6 +66,14 @@ export const state: DeviceState = {
   motion: { accel: [0, 0, 1_000], gyro: [0, 0, 0], tilt: [10, -20, 30], valid: true },
   level: 0,
   recordings: [],
+  server: {
+    serving: true,
+    resumeIn: 0,
+    http: true,
+    https: true,
+    redirect: true,
+    tls: true,
+  },
 };
 
 export const manifest: Manifest = {
@@ -76,9 +84,9 @@ export const manifest: Manifest = {
       type: 'system',
       instance: 0,
       version: '1.0',
-      fields: ['health', 'dropped', 'page'],
+      fields: ['health', 'dropped', 'page', 'server'],
       groups: ['system'],
-      actions: ['page', 'settings', 'cert', 'reboot'],
+      actions: ['page', 'settings', 'cert', 'reboot', 'web', 'web-config'],
       assets: [],
     },
     {

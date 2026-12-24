@@ -105,36 +105,36 @@ impl CameraFeed {
             self.tap_last_ms = Some(now_ms);
             return (None, true);
         }
+        source.gate();
+        self.capturing = false;
         let started = Instant::now();
+        let waited = now_ms.saturating_sub(self.capture_since_ms);
+        let output = media::camera_output();
         let mut encoded = 0;
-        media::camera().publish_with(|out| {
-            let len = media::encode_jpeg565(
-                frame,
-                width,
-                height,
-                media::CAMERA_STEP,
-                media::CAMERA_QUALITY,
-                out,
-            );
-            encoded = len.unwrap_or(0);
-            len
-        });
+        media::camera().publish_with_meta(
+            ((output.width as u32) << 16) | output.height as u32,
+            |out| {
+                let len = media::encode_jpeg565_scaled(frame, width, height, output, out);
+                encoded = len.unwrap_or(0);
+                len
+            },
+        );
         if encoded == 0 {
             // Nothing was published, so the lane is released rather than left waiting.
             media::camera().delivered();
             log::debug!("[CAM] the frame did not encode");
         } else if self.tap_last_ms.is_none() {
             log::info!(
-                "[CAM] streaming {}x{} jpegs, first {encoded} B in {} ms, clock gated between \
-                 frames",
-                media::CAMERA_WIDTH,
-                media::CAMERA_HEIGHT,
-                started.elapsed().as_millis()
+                "[CAM] streaming {}x{} {} jpegs quality {}, first {encoded} B in {} ms, \
+                 clock gated between frames",
+                output.width,
+                output.height,
+                if output.gray { "gray" } else { "colour" },
+                output.quality,
+                waited + started.elapsed().as_millis()
             );
         }
-        source.gate();
-        self.capturing = false;
-        self.tap_last_ms = Some(now_ms);
+        self.tap_last_ms = Some(self.capture_since_ms);
         (
             Some(CameraSnapshot {
                 counters: source.counters(),

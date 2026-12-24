@@ -17,6 +17,7 @@ fn a_default_state_fits_the_document_buffer() {
     assert!(text.contains("\"tilt\":[0,0,0]"), "{text}");
     assert!(text.contains("\"level\":0"), "{text}");
     assert!(text.contains("\"volume\":0"), "{text}");
+    assert!(text.contains("\"server\":{\"serving\":false"), "{text}");
     assert_eq!(text.matches("\"mode\":").count(), MAX_LIGHTS, "{text}");
 }
 
@@ -33,6 +34,9 @@ fn the_worst_case_state_still_fits_the_buffer() {
         saved: true,
         setup: true,
         serving: true,
+        resume_secs: u16::MAX,
+        web: WebConfig::DEFAULT,
+        tls: true,
         channel: Some(255),
         rssi: Some(-128),
         secured: Some(true),
@@ -205,6 +209,50 @@ fn health_carries_traffic_and_websocket_counters() {
     let len = snapshot
         .diff_fields(&previous, &mut out, FIELD_PAGE)
         .expect("a masked-out health group writes an empty object");
+    assert_eq!(&out[..len], b"{}");
+}
+
+#[test]
+fn the_server_group_carries_the_effective_listeners_and_diffs_as_a_unit() {
+    assert_eq!(field_mask("server"), Some(FIELD_SERVER));
+    assert_eq!(fields_mask(Some("server")), FIELD_SERVER);
+    assert_eq!(FIELD_SERVER, 1 << 17);
+
+    let mut state = crate::shared::model::DeviceState::default();
+    state.server.serving = false;
+    state.server.resume_secs = 42;
+    state.server.web = WebConfig::DEFAULT;
+    let snapshot = WebState::snapshot(&state);
+    assert!(!snapshot.serving);
+    assert_eq!(snapshot.resume_secs, 42);
+    assert_eq!(snapshot.web, WebConfig::DEFAULT);
+    assert_eq!(snapshot.tls, cfg!(feature = "tls"));
+
+    let mut out = [0u8; STATE_BYTES];
+    let len = snapshot
+        .json_fields(&mut out, FIELD_SERVER)
+        .expect("the server group fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    let expected = if cfg!(feature = "tls") {
+        r#"{"server":{"serving":false,"resumeIn":42,"http":true,"https":true,"redirect":true,"tls":true}}"#
+    } else {
+        r#"{"server":{"serving":false,"resumeIn":42,"http":true,"https":true,"redirect":true,"tls":false}}"#
+    };
+    assert_eq!(text, expected);
+
+    let previous = WebState {
+        serving: true,
+        ..snapshot
+    };
+    let len = snapshot
+        .diff_fields(&previous, &mut out, FIELD_SERVER)
+        .expect("a server diff fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert_eq!(text, expected);
+
+    let len = snapshot
+        .diff_fields(&previous, &mut out, FIELD_LEVEL)
+        .expect("a masked-out server group writes nothing");
     assert_eq!(&out[..len], b"{}");
 }
 

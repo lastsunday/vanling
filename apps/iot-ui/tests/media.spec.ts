@@ -18,7 +18,7 @@ import {
   OPUS_BITRATE,
   PLAYBACK_PRIME_SAMPLES,
   packFileBatch,
-  packRgb565,
+  packCameraJpeg,
   parseRecordingChunk,
   parseRecordingPackets,
   pcmLevel,
@@ -27,9 +27,17 @@ import {
   recordingOgg,
   recordingWav,
   spectrumBands,
-  VIDEO_BYTES,
-  VIDEO_HEIGHT,
-  VIDEO_WIDTH,
+  CAMERA_HEIGHT,
+  CAMERA_WIDTH,
+  UPLINK_FPS_MAX,
+  UPLINK_HEIGHT,
+  UPLINK_JPEG_MAX,
+  UPLINK_WIDTH,
+  VIDEO_QUALITIES,
+  VIDEO_RESOLUTIONS,
+  DEFAULT_CAMERA_SETTINGS,
+  DEFAULT_REMOTE_SETTINGS,
+  videoGeometry,
   waveformEnvelope,
   waveformFrame,
 } from '../src/media';
@@ -487,16 +495,43 @@ describe('local saved-recording playback', () => {
   });
 });
 
-describe('the browser camera packer', () => {
-  it('writes RGB565 high byte first, as the panel reads it', () => {
-    const pixels = new Uint8ClampedArray([255, 0, 0, 255, 0, 0, 255, 255]);
-    expect([...packRgb565(pixels, 2, 1)]).toEqual([0xf8, 0x00, 0x00, 0x1f]);
+describe('the browser camera uplink', () => {
+  it('packs a JPEG picture behind the lane byte and geometry', () => {
+    expect([
+      ...packCameraJpeg(320, 240, new Uint8Array([0xff, 0xd8, 0xff])),
+    ]).toEqual([0x17, 0x01, 0x40, 0x00, 0xf0, 0xff, 0xd8, 0xff]);
   });
 
-  it('packs the size the device TLS read path sustains twice a second', () => {
-    expect([VIDEO_WIDTH, VIDEO_HEIGHT, VIDEO_BYTES]).toEqual([
-      160, 120, 38_400,
+  it('keeps the panel geometry, the two-picture pace and the 48 KiB cap', () => {
+    expect([
+      CAMERA_WIDTH,
+      CAMERA_HEIGHT,
+      UPLINK_WIDTH,
+      UPLINK_HEIGHT,
+      UPLINK_FPS_MAX,
+      UPLINK_JPEG_MAX,
+    ]).toEqual([320, 240, 320, 240, 2, 49_152]);
+  });
+
+  it('offers the same JPEG geometry and format presets in both directions', () => {
+    expect(VIDEO_RESOLUTIONS.map((entry) => entry.value)).toEqual([
+      '160x120',
+      '256x192',
+      '320x240',
     ]);
+    expect(VIDEO_QUALITIES).toEqual([40, 60, 80]);
+    expect(videoGeometry('256x192')).toEqual({ width: 256, height: 192 });
+    expect(videoGeometry('unknown')).toEqual({ width: 320, height: 240 });
+    expect(DEFAULT_CAMERA_SETTINGS).toEqual({
+      resolution: '320x240',
+      quality: 80,
+      format: 'color',
+    });
+    expect(DEFAULT_REMOTE_SETTINGS).toEqual({
+      resolution: '320x240',
+      quality: 60,
+      format: 'color',
+    });
   });
 });
 

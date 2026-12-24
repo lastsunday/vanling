@@ -76,9 +76,12 @@ import {
   FILE_BITRATES,
   FRAME_MS_OPTIONS,
   LIVE_BITRATES,
+  VIDEO_QUALITIES,
+  VIDEO_RESOLUTIONS,
   formatClock,
   type AudioConfig,
   type FrameMs,
+  type VideoSettings,
 } from '../../media';
 import {
   consumeDownloadedRecording,
@@ -130,6 +133,18 @@ const FILE_RATE_CHOICES = FILE_BITRATES.map((value) => ({
   value: String(value),
   label: `${value / 1_000} kbit/s`,
 }));
+const VIDEO_RESOLUTION_CHOICES = VIDEO_RESOLUTIONS.map((entry) => ({
+  value: entry.value,
+  label: `${entry.width}×${entry.height}`,
+}));
+const VIDEO_QUALITY_CHOICES = VIDEO_QUALITIES.map((value) => ({
+  value: String(value),
+  label: `${value}%`,
+}));
+const VIDEO_FORMAT_CHOICES = [
+  { value: 'color', key: 'media.videoColor' },
+  { value: 'gray', key: 'media.videoGray' },
+] as const;
 const BATCH_CHOICES = FILE_BATCH_OPTIONS.map((value) => ({
   value: String(value),
   label: String(value),
@@ -2677,6 +2692,63 @@ function RecordOnlyRecordings({
   );
 }
 
+function VideoSettingsFields({
+  settings,
+  disabled,
+  onChange,
+}: {
+  settings: VideoSettings;
+  disabled: boolean;
+  onChange: (patch: Partial<VideoSettings>) => void;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Group gap="xs" mt="xs" align="flex-end" wrap="wrap" className="media-video-settings">
+      <Select
+        size="xs"
+        w={122}
+        label={t('media.videoResolution')}
+        value={settings.resolution}
+        disabled={disabled}
+        onChange={(next) =>
+          next &&
+          onChange({ resolution: next as VideoSettings['resolution'] })
+        }
+        data={VIDEO_RESOLUTION_CHOICES}
+        allowDeselect={false}
+        aria-label={t('media.videoResolution')}
+      />
+      <Select
+        size="xs"
+        w={96}
+        label={t('media.videoQuality')}
+        value={String(settings.quality)}
+        disabled={disabled}
+        onChange={(next) => next && onChange({ quality: Number(next) })}
+        data={VIDEO_QUALITY_CHOICES}
+        allowDeselect={false}
+        aria-label={t('media.videoQuality')}
+      />
+      <Select
+        size="xs"
+        w={140}
+        label={t('media.videoFormat')}
+        value={settings.format}
+        disabled={disabled}
+        onChange={(next) =>
+          next && onChange({ format: next as VideoSettings['format'] })
+        }
+        data={VIDEO_FORMAT_CHOICES.map((choice) => ({
+          value: choice.value,
+          label: t(choice.key),
+        }))}
+        allowDeselect={false}
+        aria-label={t('media.videoFormat')}
+      />
+    </Group>
+  );
+}
+
 function DeviceCameraCard({
   controller,
   snapshot,
@@ -2687,7 +2759,7 @@ function DeviceCameraCard({
   online: boolean;
 }) {
   const { t } = useTranslation();
-  const { connected, deviceVideo } = snapshot;
+  const { connected, deviceVideo, cameraSettings } = snapshot;
   const bindCanvas = useCallback(
     (node: HTMLCanvasElement | null) => controller.bindCanvas(node),
     [controller],
@@ -2717,12 +2789,19 @@ function DeviceCameraCard({
         />
       </Group>
       {deviceVideo ? (
-        <canvas
-          ref={bindCanvas}
-          width={CAMERA_WIDTH}
-          height={CAMERA_HEIGHT}
-          className="camera-canvas"
-        />
+        <>
+          <canvas
+            ref={bindCanvas}
+            width={CAMERA_WIDTH}
+            height={CAMERA_HEIGHT}
+            className="camera-canvas"
+          />
+          <VideoSettingsFields
+            settings={cameraSettings}
+            disabled={!connected || !online}
+            onChange={(patch) => controller.setCameraSettings(patch)}
+          />
+        </>
       ) : null}
     </section>
   );
@@ -2740,7 +2819,13 @@ function BrowserCameraCard({
   localDisabled?: boolean;
 }) {
   const { t } = useTranslation();
-  const { connected, remote, cameraRecording, cameraClip } = snapshot;
+  const {
+    connected,
+    remote,
+    remoteSettings,
+    cameraRecording,
+    cameraClip,
+  } = snapshot;
   const bindPreview = useCallback(
     (node: HTMLVideoElement | null) => controller.bindPreview(node),
     [controller],
@@ -2800,6 +2885,11 @@ function BrowserCameraCard({
             muted
             playsInline
             className="camera-preview"
+          />
+          <VideoSettingsFields
+            settings={remoteSettings}
+            disabled={!connected || !online}
+            onChange={(patch) => controller.setRemoteSettings(patch)}
           />
           <div className="camera-recording">
             <Text

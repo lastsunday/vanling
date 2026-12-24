@@ -6,6 +6,7 @@ export type DeviceViewMode = 'cards' | 'list';
 export type DeviceListColumn =
   | 'health'
   | 'network'
+  | 'server'
   | 'resources'
   | 'tasks'
   | 'activity'
@@ -25,6 +26,7 @@ const VIEW_MODES: readonly DeviceViewMode[] = ['cards', 'list'];
 const LIST_COLUMNS: readonly DeviceListColumn[] = [
   'health',
   'network',
+  'server',
   'resources',
   'tasks',
   'activity',

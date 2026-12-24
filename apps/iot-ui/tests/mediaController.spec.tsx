@@ -71,6 +71,7 @@ class FakeSession {
     revision: 0,
     updatedAt: 1,
     localPermission: null,
+    serverPauseUntil: null,
   };
 
   getEntry = () => entry;
@@ -262,6 +263,7 @@ describe('the resident media controller', () => {
       'lamp',
       'glow',
       'backlight',
+      'server',
     ]);
 
     controller.stopTask('lamp');
@@ -322,6 +324,32 @@ describe('the resident media controller', () => {
         period: 3000,
         effect: 0,
       },
+      { op: 'web', action: 'stop' },
+    ]);
+  });
+
+  it('stops the server with hold on screen boards and timed pause on headless boards', () => {
+    const { fake, device } = session();
+    const controller = mediaControllerFor(device);
+
+    fake.setState({ ...state, roles: [0, 0] });
+    controller.stopTask('server');
+    expect(fake.actions).toEqual([{ op: 'web', action: 'pause' }]);
+    fake.actions.length = 0;
+
+    fake.setState({ ...state, roles: [1, 0] });
+    controller.stopTask('server');
+    expect(fake.actions).toEqual([{ op: 'web', action: 'stop' }]);
+    fake.actions.length = 0;
+
+    controller.stopTask('server', 'pause');
+    expect(fake.actions).toEqual([{ op: 'web', action: 'pause' }]);
+    fake.actions.length = 0;
+
+    fake.actions.length = 0;
+    expect(controller.stopAllTasks('pause')).toBe('stopped');
+    expect(fake.actions.filter((action) => (action as { op?: string }).op === 'web')).toEqual([
+      { op: 'web', action: 'pause' },
     ]);
   });
 
@@ -348,6 +376,7 @@ describe('the resident media controller', () => {
       ],
       backlight: 0,
       glow: { ...state.glow, scope: 0, peak: 0 },
+      server: undefined,
     };
     fake.setState(black);
     expect(activeMediaTasks(controller.getSnapshot(), black)).toEqual([]);
@@ -383,18 +412,69 @@ describe('the resident media controller', () => {
     const controller = mediaControllerFor(device);
     fake.setState({ ...state, audio: 1 });
     controller.setDeviceVideo(true);
-    expect(fake.openVideos).toEqual([{ video: true, remote: false, fps: 1 }]);
+    expect(fake.openVideos).toEqual([
+      {
+        video: true,
+        remote: false,
+        fps: 1,
+        cameraWidth: 320,
+        cameraHeight: 240,
+        cameraQuality: 80,
+        cameraFormat: 'color',
+      },
+    ]);
 
     fake.setStatus('lost');
     expect(fake.closes).toBe(1);
     expect(fake.media).toEqual([{ audio: false }]);
-    expect(activeMediaTasks(controller.getSnapshot(), state)).toEqual([]);
+    expect(activeMediaTasks(controller.getSnapshot(), state)).toEqual(['server']);
     expect(controller.getSnapshot().deviceVideo).toBe(false);
 
     controller.setDeviceVideo(true);
     window.dispatchEvent(new Event('pagehide'));
     expect(fake.closes).toBe(2);
     expect(controller.getSnapshot().deviceVideo).toBe(false);
+  });
+
+  it('pushes camera settings to the device lane and browser uplink separately', () => {
+    const { fake, device } = session();
+    const controller = mediaControllerFor(device);
+    const remote = vi.spyOn(MediaSession.prototype, 'setCameraSettings');
+    controller.setDeviceVideo(true);
+    controller.setCameraSettings({
+      resolution: '160x120',
+      quality: 60,
+      format: 'gray',
+    });
+    expect(fake.openVideos.at(-1)).toEqual({
+      video: true,
+      remote: false,
+      fps: 1,
+      cameraWidth: 160,
+      cameraHeight: 120,
+      cameraQuality: 60,
+      cameraFormat: 'gray',
+    });
+    controller.setRemoteSettings({
+      resolution: '256x192',
+      quality: 40,
+      format: 'gray',
+    });
+    expect(remote).toHaveBeenLastCalledWith({
+      resolution: '256x192',
+      quality: 40,
+      format: 'gray',
+    });
+    expect(controller.getSnapshot().cameraSettings).toEqual({
+      resolution: '160x120',
+      quality: 60,
+      format: 'gray',
+    });
+    expect(controller.getSnapshot().remoteSettings).toEqual({
+      resolution: '256x192',
+      quality: 40,
+      format: 'gray',
+    });
   });
 
   it('routes both socket lanes into the session decoder until dispose', () => {
@@ -443,7 +523,7 @@ describe('the resident media controller', () => {
     expect(controller.getSnapshot().deviceRecording).toBe(true);
     expect(
       activeMediaTasks(controller.getSnapshot(), fake.getSnapshot().state),
-    ).toEqual(['deviceRecording']);
+    ).toEqual(['deviceRecording', 'server']);
     expect(controller.stopRecording()).toBe(true);
     expect(controller.getSnapshot().deviceRecording).toBe(false);
 
@@ -1325,7 +1405,17 @@ describe('the resident media controller', () => {
     try {
       await controller.setRemote(true);
       expect(controller.getSnapshot().remote).toBe(true);
-      expect(fake.openVideos).toEqual([{ video: false, remote: true, fps: 1 }]);
+      expect(fake.openVideos).toEqual([
+        {
+          video: false,
+          remote: true,
+          fps: 1,
+          cameraWidth: 320,
+          cameraHeight: 240,
+          cameraQuality: 80,
+          cameraFormat: 'color',
+        },
+      ]);
 
       expect(controller.startCameraRecording()).toBe(true);
       expect(controller.getSnapshot().cameraRecording).toBe(true);
@@ -1364,6 +1454,8 @@ describe('the media snapshot helpers', () => {
       deviceVideo: true,
       remote: true,
       fps: '1',
+      cameraSettings: { resolution: '320x240', quality: 80, format: 'color' },
+      remoteSettings: { resolution: '320x240', quality: 60, format: 'color' },
       audioConfig: {
         frameMs: 20,
         liveBitrate: 24_000,
@@ -1399,13 +1491,21 @@ describe('the media snapshot helpers', () => {
     };
     expect(
       activeMediaTasks(snapshot, { ...state, audio: 1, playback: 1 }),
-    ).toEqual(['listen', 'talk', 'deviceVideo', 'remote', 'file', 'playback']);
+    ).toEqual([
+      'listen',
+      'talk',
+      'deviceVideo',
+      'remote',
+      'file',
+      'playback',
+      'server',
+    ]);
     expect(
       activeMediaTasks(
         { ...snapshot, listening: false },
         { ...state, audio: 1 },
       ),
-    ).toEqual(['talk', 'recording', 'deviceVideo', 'remote', 'file']);
+    ).toEqual(['talk', 'recording', 'deviceVideo', 'remote', 'file', 'server']);
     expect(
       activeMediaTasks(
         { ...snapshot, listening: false, talking: false, deviceVideo: false, remote: false, filePlaying: false },
@@ -1415,13 +1515,13 @@ describe('the media snapshot helpers', () => {
           glow: { ...state.glow, scope: 2, peak: 128 },
         },
       ),
-    ).toEqual(['lamp', 'glow']);
+    ).toEqual(['lamp', 'glow', 'server']);
     expect(
       activeMediaTasks(snapshot, {
         ...state,
         glow: { ...state.glow, scope: 2, peak: 0 },
       }),
-    ).toEqual(['listen', 'talk', 'deviceVideo', 'remote', 'file', 'glow']);
+    ).toEqual(['listen', 'talk', 'deviceVideo', 'remote', 'file', 'glow', 'server']);
   });
 
   it('projects page-scoped glow only while the lighting page is current', () => {
@@ -1434,22 +1534,22 @@ describe('the media snapshot helpers', () => {
       backlight: 0,
       glow: { ...state.glow, scope: 1, peak: 0 },
     };
-    expect(activeMediaTasks(controller.getSnapshot(), base)).toEqual([]);
+    expect(activeMediaTasks(controller.getSnapshot(), base)).toEqual(['server']);
     expect(
       activeMediaTasks(controller.getSnapshot(), {
         ...base,
         page: { code: 23, name: 'lighting' },
       }),
-    ).toEqual(['glow']);
+    ).toEqual(['glow', 'server']);
     expect(
       activeMediaTasks(controller.getSnapshot(), {
         ...base,
         glow: { ...base.glow, scope: 2 },
       }),
-    ).toEqual(['glow']);
+    ).toEqual(['glow', 'server']);
     expect(
       activeMediaTasks(controller.getSnapshot(), { ...base, backlight: 40 }),
-    ).toEqual(['backlight']);
+    ).toEqual(['backlight', 'server']);
   });
 
   it('clears the chosen file when its audio source card is removed', () => {

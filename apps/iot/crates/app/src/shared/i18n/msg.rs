@@ -268,6 +268,8 @@ messages! {
     ControlCheck,
     ControlStop,
     ControlStart,
+    ResumeIn,
+    Seconds,
     ControlDelete,
     LeaveBody,
     ForgetBody,

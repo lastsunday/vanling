@@ -3,6 +3,7 @@
 use iot_core::drivers::audio::AudioPhase;
 use iot_core::drivers::network::{LinkPhase, NetworkError, SetupHost};
 use iot_core::drivers::playback::PlaybackPhase;
+use iot_core::web::WebConfig;
 use iot_core::web::json::{
     push_bool, push_bssid, push_count, push_field, push_null, push_number, push_string, push_text,
     push_u64,
@@ -15,7 +16,7 @@ use crate::shared::model::{
 use crate::shared::route::PageId;
 
 /// The largest state document this build can write. A worst-case test pins the real one under it.
-pub const STATE_BYTES: usize = 1_800;
+pub const STATE_BYTES: usize = 1_920;
 
 /// One bit per top-level group, so a page can subscribe to the parts it draws.
 pub const FIELD_PAGE: u32 = 1 << 0;
@@ -35,6 +36,7 @@ pub const FIELD_MOTION: u32 = 1 << 13;
 pub const FIELD_LEVEL: u32 = 1 << 14;
 pub const FIELD_VOLUME: u32 = 1 << 15;
 pub const FIELD_RECORDINGS: u32 = 1 << 16;
+pub const FIELD_SERVER: u32 = 1 << 17;
 pub const FIELD_ALL: u32 = u32::MAX;
 
 /// A group's name as the page names it; `None` for a name this build has no group for.
@@ -57,6 +59,7 @@ pub fn field_mask(name: &str) -> Option<u32> {
         "level" => FIELD_LEVEL,
         "volume" => FIELD_VOLUME,
         "recordings" => FIELD_RECORDINGS,
+        "server" => FIELD_SERVER,
         _ => return None,
     })
 }
@@ -167,6 +170,12 @@ pub struct WebState {
     pub setup: bool,
     /// Whether the serve loop answers at all.
     pub serving: bool,
+    /// Seconds left on an automatic pause; `0` when serving or held stopped.
+    pub resume_secs: u16,
+    /// Effective station listeners, after a no-TLS build turns them plain.
+    pub web: WebConfig,
+    /// Whether this build carries TLS at all.
+    pub tls: bool,
     pub channel: Option<u8>,
     pub rssi: Option<i8>,
     pub secured: Option<bool>,
@@ -227,6 +236,9 @@ impl WebState {
             saved: link.saved,
             setup: link.mode.host() == Some(SetupHost::AccessPoint),
             serving: state.server.serving,
+            resume_secs: state.server.resume_secs,
+            web: state.server.web,
+            tls: cfg!(feature = "tls"),
             channel,
             rssi,
             secured,
@@ -373,6 +385,7 @@ impl WebState {
             && (mask & FIELD_MUTED == 0 || push_bool(out, comma, "muted", self.muted))
             && (mask & FIELD_DROPPED == 0
                 || push_count(out, comma, "dropped", self.dropped as usize))
+            && (mask & FIELD_SERVER == 0 || self.write_server(out, comma))
             && (mask & FIELD_HEALTH == 0 || self.write_health(out, comma))
             && (mask & FIELD_INPUT == 0 || self.write_input(out, comma))
             && (mask & FIELD_MOTION == 0 || self.write_motion(out, comma))
@@ -436,6 +449,15 @@ impl WebState {
         if mask & FIELD_DROPPED != 0
             && self.dropped != prev.dropped
             && !push_count(out, comma, "dropped", self.dropped as usize)
+        {
+            return false;
+        }
+        if mask & FIELD_SERVER != 0
+            && (self.serving != prev.serving
+                || self.resume_secs != prev.resume_secs
+                || self.web != prev.web
+                || self.tls != prev.tls)
+            && !self.write_server(out, comma)
         {
             return false;
         }
@@ -650,6 +672,21 @@ impl WebState {
                     })
             }
             && out.write(b"]")
+    }
+
+    fn write_server(&self, out: &mut impl Sink, comma: &mut bool) -> bool {
+        push_field(out, comma, "server")
+            && out.write(b"{")
+            && {
+                let mut inner = false;
+                push_bool(out, &mut inner, "serving", self.serving)
+                    && push_number(out, &mut inner, "resumeIn", i64::from(self.resume_secs))
+                    && push_bool(out, &mut inner, "http", self.web.http)
+                    && push_bool(out, &mut inner, "https", self.web.https)
+                    && push_bool(out, &mut inner, "redirect", self.web.redirect)
+                    && push_bool(out, &mut inner, "tls", self.tls)
+            }
+            && out.write(b"}")
     }
 
     fn write_health(&self, out: &mut impl Sink, comma: &mut bool) -> bool {

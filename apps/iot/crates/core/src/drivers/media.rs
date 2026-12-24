@@ -8,20 +8,37 @@ use alloc::vec::Vec;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicPtr, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 
-/// 512 ms of 16 kHz mono samples: one 320x240 encode holds the executor for up to ~380 ms
-/// (measured), so the lane has to outlast it. `.bss`: the main stack pays for every sample.
+/// 512 ms of 16 kHz mono samples: outlasts one camera encode or browser decode on the executor.
+/// `.bss`: every sample rides here.
 pub const MIC_SAMPLES: usize = 8_192;
-/// The browser's picture, 160x120 in the panel's byte order. `[实测]` this TLS path carries
-/// ~200 kB/s: 38,400 B fits twice a second, while 320x240 (153,600 B) saturates it at 1 fps.
-pub const VIDEO_WIDTH: usize = 160;
-pub const VIDEO_HEIGHT: usize = 120;
-pub const VIDEO_BYTES: usize = VIDEO_WIDTH * VIDEO_HEIGHT * 2;
-/// The device camera encodes the panel window itself; see `records/iot/https-ws.md`.
+/// Device camera geometry: the sensor window and the panel window are the same 320x240.
 pub const CAMERA_WIDTH: usize = 320;
 pub const CAMERA_HEIGHT: usize = 240;
+/// Browser camera JPEG geometry; decoded 1:1 onto the panel.
+pub const REMOTE_WIDTH: usize = CAMERA_WIDTH;
+pub const REMOTE_HEIGHT: usize = CAMERA_HEIGHT;
+/// Decoded RGB565, high byte first like the panel.
+pub const REMOTE_BYTES: usize = REMOTE_WIDTH * REMOTE_HEIGHT * 2;
+/// The decoder's RGB888 output workspace, reused frame to frame.
+pub const REMOTE_RGB_BYTES: usize = REMOTE_WIDTH * REMOTE_HEIGHT * 3;
+/// Largest JPEG the browser lane accepts.
+pub const REMOTE_JPEG_MAX: usize = 48 * 1_024;
 pub const CAMERA_STEP: usize = 1;
 /// The 40 KiB cap holds a colour frame at this quality; `camera_ms` paces the stream, not size.
-pub const CAMERA_QUALITY: u8 = 65;
+pub const CAMERA_QUALITY_DEFAULT: u8 = 80;
+pub const CAMERA_QUALITY_MIN: u8 = 30;
+pub const CAMERA_QUALITY_MAX: u8 = 80;
+/// Selectable JPEG output geometries, shared by both camera directions. Side ratios stay 4:3.
+pub const VIDEO_GEOMETRIES: [(usize, usize); 3] = [(160, 120), (256, 192), (320, 240)];
+
+/// Geometry, quality and colour plane for one JPEG output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JpegSettings {
+    pub width: usize,
+    pub height: usize,
+    pub quality: u8,
+    pub gray: bool,
+}
 /// The sensor's window is the panel's, and both axes divide by any step this cap allows.
 pub const CAMERA_MAX_BYTES: usize = 40 * 1_024;
 
@@ -238,6 +255,8 @@ pub struct Frame {
     cap: usize,
     seq: AtomicU32,
     len: AtomicUsize,
+    /// Packed `width << 16 | height` of the picture in `buf`, published with it.
+    meta: AtomicU32,
     generation: AtomicU32,
     /// The generation the reader has handed to the socket. Encoding the next picture while
     /// the last one is still queued costs 89 ms of the only executor for a frame nobody can
@@ -255,6 +274,7 @@ impl Frame {
             cap,
             seq: AtomicU32::new(0),
             len: AtomicUsize::new(0),
+            meta: AtomicU32::new(0),
             generation: AtomicU32::new(0),
             delivered: AtomicU32::new(0),
         }
@@ -267,6 +287,7 @@ impl Frame {
         let buf = unsafe { &mut *self.buf.get() };
         buf.resize(len, 0);
         buf[..len].copy_from_slice(&bytes[..len]);
+        self.meta.store(0, Ordering::Relaxed);
         self.len.store(len, Ordering::Relaxed);
         self.seq.fetch_add(1, Ordering::Release);
         self.generation.fetch_add(1, Ordering::Release);
@@ -274,6 +295,11 @@ impl Frame {
 
     /// Copies the newest frame whole; `None` while a publish races the copy or before any.
     pub fn copy(&self, out: &mut [u8]) -> Option<usize> {
+        self.copy_with_meta(out).map(|(len, _)| len)
+    }
+
+    /// Copies the newest frame and its packed geometry atomically with the bytes.
+    pub fn copy_with_meta(&self, out: &mut [u8]) -> Option<(usize, u32)> {
         let len = self.len.load(Ordering::Acquire);
         if len == 0 {
             return None;
@@ -287,11 +313,17 @@ impl Frame {
         // torn and the copy is discarded.
         let buf = unsafe { &*self.buf.get() };
         out[..len].copy_from_slice(&buf[..len]);
-        (self.seq.load(Ordering::Acquire) == seq).then_some(len)
+        let meta = self.meta.load(Ordering::Relaxed);
+        (self.seq.load(Ordering::Acquire) == seq).then_some((len, meta))
     }
 
     /// Fills the buffer under the same guard as `publish`; `fill` writes the frame itself.
     pub fn publish_with(&self, fill: impl FnOnce(&mut [u8]) -> Option<usize>) {
+        self.publish_with_meta(0, fill);
+    }
+
+    /// Like [`Self::publish_with`], carrying the geometry of the picture just written.
+    pub fn publish_with_meta(&self, meta: u32, fill: impl FnOnce(&mut [u8]) -> Option<usize>) {
         self.seq.fetch_add(1, Ordering::Acquire);
         // SAFETY: the odd `seq` keeps readers out for the duration of the fill.
         let buf = unsafe { &mut *self.buf.get() };
@@ -299,6 +331,7 @@ impl Frame {
             buf.resize(self.cap, 0);
         }
         let len = fill(&mut buf[..self.cap]).unwrap_or(0).min(self.cap);
+        self.meta.store(meta, Ordering::Relaxed);
         self.len.store(len, Ordering::Relaxed);
         self.seq.fetch_add(1, Ordering::Release);
         self.generation.fetch_add(1, Ordering::Release);
@@ -322,12 +355,16 @@ impl Frame {
 
 static MIC: Lane<i16, MIC_SAMPLES> = Lane::new(0);
 static CAMERA: Frame = Frame::new(CAMERA_MAX_BYTES);
-/// The browser's picture is allocated on first use: in `.bss` its 37.5 KiB would land beside
+/// The browser's picture is allocated on first use: in `.bss` its 150 KiB would land beside
 /// the camera's DMA arena, where the main stack pays for both.
 static REMOTE: AtomicPtr<Frame> = AtomicPtr::new(core::ptr::null_mut());
 /// What the page asked the board to stream or capture, and at what pace.
 static WANTED: AtomicU8 = AtomicU8::new(0);
 static FRAME_MS: AtomicU32 = AtomicU32::new(250);
+static CAMERA_OUT_WIDTH: AtomicUsize = AtomicUsize::new(CAMERA_WIDTH);
+static CAMERA_OUT_HEIGHT: AtomicUsize = AtomicUsize::new(CAMERA_HEIGHT);
+static CAMERA_QUALITY: AtomicU8 = AtomicU8::new(CAMERA_QUALITY_DEFAULT);
+static CAMERA_GRAY: AtomicU8 = AtomicU8::new(0);
 
 pub const WANT_MIC: u8 = 1;
 pub const WANT_VIDEO: u8 = 2;
@@ -390,7 +427,7 @@ pub fn remote() -> Option<&'static Frame> {
 pub fn remote_frame() -> &'static Frame {
     let mut pointer = REMOTE.load(Ordering::Acquire);
     if pointer.is_null() {
-        let fresh = Box::into_raw(Box::new(Frame::new(VIDEO_BYTES)));
+        let fresh = Box::into_raw(Box::new(Frame::new(REMOTE_BYTES)));
         pointer = match REMOTE.compare_exchange(
             core::ptr::null_mut(),
             fresh,
@@ -425,7 +462,69 @@ pub fn release(bits: u8) {
     // frame is owed an encode, not a wait for the one the old one left behind.
     if bits & WANT_VIDEO != 0 {
         CAMERA.delivered();
+        CAMERA_OUT_WIDTH.store(CAMERA_WIDTH, Ordering::Relaxed);
+        CAMERA_OUT_HEIGHT.store(CAMERA_HEIGHT, Ordering::Relaxed);
+        CAMERA_QUALITY.store(CAMERA_QUALITY_DEFAULT, Ordering::Relaxed);
+        CAMERA_GRAY.store(0, Ordering::Relaxed);
     }
+}
+
+/// Whether a JPEG geometry is one of the selectable presets.
+pub fn valid_video_geometry(width: usize, height: usize) -> bool {
+    VIDEO_GEOMETRIES.contains(&(width, height))
+}
+
+/// The device stream's selected JPEG width.
+pub fn camera_output_width() -> usize {
+    CAMERA_OUT_WIDTH.load(Ordering::Relaxed)
+}
+
+/// The device stream's selected JPEG height.
+pub fn camera_output_height() -> usize {
+    CAMERA_OUT_HEIGHT.load(Ordering::Relaxed)
+}
+
+/// The device stream's selected JPEG quality.
+pub fn camera_quality() -> u8 {
+    CAMERA_QUALITY.load(Ordering::Relaxed)
+}
+
+/// Whether the device stream encodes one luminance plane instead of 4:2:2 colour.
+pub fn camera_gray() -> bool {
+    CAMERA_GRAY.load(Ordering::Relaxed) != 0
+}
+
+/// The device stream's current JPEG output choice.
+pub fn camera_output() -> JpegSettings {
+    JpegSettings {
+        width: camera_output_width(),
+        height: camera_output_height(),
+        quality: camera_quality(),
+        gray: camera_gray(),
+    }
+}
+
+/// Selects a preset geometry; refuses anything outside [`VIDEO_GEOMETRIES`].
+pub fn set_camera_geometry(width: usize, height: usize) -> bool {
+    if !valid_video_geometry(width, height) {
+        return false;
+    }
+    CAMERA_OUT_WIDTH.store(width, Ordering::Relaxed);
+    CAMERA_OUT_HEIGHT.store(height, Ordering::Relaxed);
+    true
+}
+
+/// Clamps and stores the device stream's JPEG quality.
+pub fn set_camera_quality(quality: u8) {
+    CAMERA_QUALITY.store(
+        quality.clamp(CAMERA_QUALITY_MIN, CAMERA_QUALITY_MAX),
+        Ordering::Relaxed,
+    );
+}
+
+/// Chooses colour or grey for the device stream.
+pub fn set_camera_gray(gray: bool) {
+    CAMERA_GRAY.store(u8::from(gray), Ordering::Relaxed);
 }
 
 pub fn frame_ms() -> u32 {
@@ -436,17 +535,16 @@ pub fn set_frame_ms(ms: u32) {
     FRAME_MS.store(ms.clamp(100, 2_000), Ordering::Relaxed);
 }
 
-/// The stream's own floor: a capture holds the sensor clock on for ~200 ms plus an ~89 ms
-/// encode, so 350 ms leaves the radio an idle gap without halving the stream
-/// (`@/records/iot/camera.md`).
-pub const CAMERA_MIN_MS: u32 = 350;
+/// The stream's own floor: one 320x240 frame needs ~200 ms of sensor clock plus an encode,
+/// so 320 ms keeps the clock off between frames (see `records/iot/camera.md`).
+pub const CAMERA_MIN_MS: u32 = 320;
 
 pub fn camera_ms() -> u32 {
     frame_ms().max(CAMERA_MIN_MS)
 }
 
 /// Whether the stream owes a picture at `now_ms`: the first one, or one [`camera_ms`] after
-/// the last. Both the board's capture and the test bench ask this, so the pace is one rule.
+/// the last wake. Both the board's capture and the test bench ask this, so the pace is one rule.
 pub fn camera_due(last_ms: Option<u64>, now_ms: u64) -> bool {
     last_ms.is_none_or(|last| now_ms.saturating_sub(last) >= u64::from(camera_ms()))
 }
@@ -466,8 +564,36 @@ fn rgb565(src: &[u8], offset: usize) -> (u8, u8, u8) {
     )
 }
 
-/// Encodes an RGB565 picture as a baseline colour JPEG for the browser lane, taking every
-/// `step`-th pixel of both axes.
+/// Encodes an RGB565 picture as a baseline JPEG at `settings`' geometry and quality.
+pub fn encode_jpeg565_scaled(
+    src: &[u8],
+    src_width: usize,
+    src_height: usize,
+    settings: JpegSettings,
+    out: &mut [u8],
+) -> Option<usize> {
+    let JpegSettings {
+        width: out_width,
+        height: out_height,
+        quality,
+        gray,
+    } = settings;
+    if src_width == 0
+        || src_height == 0
+        || out_width == 0
+        || out_height == 0
+        || src.len() < src_width * src_height * 2
+    {
+        return None;
+    }
+    jpeg::encode_with(out_width, out_height, quality, gray, out, |x, y| {
+        let sx = (x * src_width / out_width).min(src_width - 1);
+        let sy = (y * src_height / out_height).min(src_height - 1);
+        rgb565(src, (sy * src_width + sx) * 2)
+    })
+}
+
+/// Colour JPEG wrapper taking every `step`-th pixel of both axes.
 pub fn encode_jpeg565(
     src: &[u8],
     src_width: usize,
@@ -479,9 +605,75 @@ pub fn encode_jpeg565(
     if step == 0 || src.len() < src_width * src_height * 2 {
         return None;
     }
-    jpeg::encode(src_width / step, src_height / step, quality, out, |x, y| {
-        rgb565(src, ((y * step) * src_width + x * step) * 2)
-    })
+    encode_jpeg565_scaled(
+        src,
+        src_width,
+        src_height,
+        JpegSettings {
+            width: src_width / step,
+            height: src_height / step,
+            quality,
+            gray: false,
+        },
+        out,
+    )
+}
+
+/// Decodes one browser JPEG into the shared remote picture; false on geometry or decode errors.
+/// `rgb` is reused frame to frame and holds the decoder's output at the source geometry.
+pub fn publish_remote_jpeg(jpeg: &[u8], width: usize, height: usize, rgb: &mut [u8]) -> bool {
+    if !valid_video_geometry(width, height)
+        || width > REMOTE_WIDTH
+        || height > REMOTE_HEIGHT
+        || rgb.len() < REMOTE_RGB_BYTES
+    {
+        return false;
+    }
+    // Heap tables keep this network frame inside the stack that already encodes the camera.
+    let mut decoder = Box::new(zune_jpeg::JpegDecoder::new(
+        zune_jpeg::zune_core::bytestream::ZCursor::new(jpeg),
+    ));
+    if decoder.decode_headers().is_err() {
+        return false;
+    }
+    let Some(info) = decoder.info() else {
+        return false;
+    };
+    if usize::from(info.width) != width || usize::from(info.height) != height {
+        return false;
+    }
+    let source_bytes = width * height * 3;
+    if decoder.decode_into(&mut rgb[..source_bytes]).is_err() {
+        return false;
+    }
+    remote_frame().publish_with(|out| {
+        if width == REMOTE_WIDTH && height == REMOTE_HEIGHT {
+            let (pixels, _) = rgb[..source_bytes].as_chunks::<3>();
+            let (pairs, _) = out[..REMOTE_BYTES].as_chunks_mut::<2>();
+            for (dst, pixel) in pairs.iter_mut().zip(pixels) {
+                store_rgb565(dst, pixel[0], pixel[1], pixel[2]);
+            }
+        } else {
+            for y in 0..REMOTE_HEIGHT {
+                let source_y = y * height / REMOTE_HEIGHT;
+                for x in 0..REMOTE_WIDTH {
+                    let source_x = x * width / REMOTE_WIDTH;
+                    let at = (source_y * width + source_x) * 3;
+                    let pixel = &rgb[at..at + 3];
+                    let dst = &mut out[(y * REMOTE_WIDTH + x) * 2..][..2];
+                    store_rgb565(dst, pixel[0], pixel[1], pixel[2]);
+                }
+            }
+        }
+        Some(REMOTE_BYTES)
+    });
+    true
+}
+
+fn store_rgb565(dst: &mut [u8], r: u8, g: u8, b: u8) {
+    let rgb565 = ((u16::from(r) >> 3) << 11) | ((u16::from(g) >> 2) << 5) | (u16::from(b) >> 3);
+    dst[0] = (rgb565 >> 8) as u8;
+    dst[1] = rgb565 as u8;
 }
 
 /// Paints the browser's picture into a panel frame; `false` while a publish races the read.
@@ -490,7 +682,7 @@ pub fn blit_remote(dst: &mut [u8], dst_width: usize, dst_height: usize) -> bool 
         return false;
     };
     let seq = remote.seq.load(Ordering::Acquire);
-    if seq & 1 == 1 || remote.len.load(Ordering::Acquire) < VIDEO_BYTES {
+    if seq & 1 == 1 || remote.len.load(Ordering::Acquire) < REMOTE_BYTES {
         return false;
     }
     // SAFETY: the copy is checked against `seq` afterwards; a racing publish can only tear
@@ -500,17 +692,22 @@ pub fn blit_remote(dst: &mut [u8], dst_width: usize, dst_height: usize) -> bool 
     remote.seq.load(Ordering::Acquire) == seq
 }
 
-/// Copies the picture into an RGB565 frame by nearest neighbour. Both sides carry the high
-/// byte first ([`rgb565`]), so the two bytes travel as they are.
+/// Copies the panel picture into an RGB565 frame, 1:1 on the panel and nearest neighbour
+/// otherwise. Both sides carry the high byte first ([`rgb565`]), so the two bytes travel as
+/// they are.
 fn blit_rgb565(src: &[u8], dst: &mut [u8], dst_width: usize, dst_height: usize) {
-    if src.len() < VIDEO_BYTES || dst.len() < dst_width * dst_height * 2 {
+    if src.len() < REMOTE_BYTES || dst.len() < dst_width * dst_height * 2 {
+        return;
+    }
+    if dst_width == REMOTE_WIDTH && dst_height == REMOTE_HEIGHT {
+        dst[..REMOTE_BYTES].copy_from_slice(&src[..REMOTE_BYTES]);
         return;
     }
     for y in 0..dst_height {
-        let src_row = y * VIDEO_HEIGHT / dst_height;
+        let src_row = y * REMOTE_HEIGHT / dst_height;
         for x in 0..dst_width {
-            let src_column = x * VIDEO_WIDTH / dst_width;
-            let from = (src_row * VIDEO_WIDTH + src_column) * 2;
+            let src_column = x * REMOTE_WIDTH / dst_width;
+            let from = (src_row * REMOTE_WIDTH + src_column) * 2;
             let at = (y * dst_width + x) * 2;
             dst[at..at + 2].copy_from_slice(&src[from..from + 2]);
         }
@@ -546,9 +743,9 @@ mod tests {
     #[test]
     fn the_camera_never_outruns_its_share_of_the_link() {
         set_frame_ms(100);
-        assert_eq!(camera_ms(), 350);
-        set_frame_ms(350);
-        assert_eq!(camera_ms(), 350);
+        assert_eq!(camera_ms(), 320);
+        set_frame_ms(320);
+        assert_eq!(camera_ms(), 320);
         set_frame_ms(800);
         assert_eq!(camera_ms(), 800);
         set_frame_ms(250);
@@ -558,8 +755,8 @@ mod tests {
     fn a_picture_is_due_on_the_first_pass_and_not_again_inside_the_floor() {
         set_frame_ms(100);
         assert!(camera_due(None, 0), "the first picture is always due");
-        assert!(!camera_due(Some(0), 349));
-        assert!(camera_due(Some(0), 350));
+        assert!(!camera_due(Some(0), 319));
+        assert!(camera_due(Some(0), 320));
         assert!(
             !camera_due(Some(10_000), 5_000),
             "a stamp ahead of now is not a reason to encode"
@@ -727,15 +924,179 @@ mod tests {
     #[test]
     fn the_browser_picture_reaches_the_glass_in_the_panels_byte_order() {
         // A grey pixel repeated is symmetric under a byte swap; 0x1082 is not.
-        let mut src = [0u8; VIDEO_BYTES];
+        let mut src = alloc::vec![0u8; REMOTE_BYTES];
         src[..2].copy_from_slice(&[0x10, 0x82]);
-        let mut frame = [0u8; 2 * 2 * 2];
-        blit_rgb565(&src, &mut frame, 2, 2);
+        let mut frame = alloc::vec![0u8; REMOTE_BYTES];
+        blit_rgb565(&src, &mut frame, REMOTE_WIDTH, REMOTE_HEIGHT);
         assert_eq!(&frame[..2], &[0x10, 0x82], "the picture reaches the glass");
         assert_ne!(
             &frame[..2],
             &[0x82, 0x10],
             "the panel takes the high byte first"
+        );
+        let mut half = [0u8; 2 * 2 * 2];
+        blit_rgb565(&src, &mut half, 2, 2);
+        assert_eq!(&half[..2], &[0x10, 0x82], "a smaller panel scales the same");
+    }
+
+    #[test]
+    fn the_device_picture_scales_to_a_preset_geometry() {
+        let src = [0u8; 32 * 16 * 2];
+        let mut out = [0u8; 2_048];
+        let len = encode_jpeg565_scaled(
+            &src,
+            32,
+            16,
+            JpegSettings {
+                width: 16,
+                height: 8,
+                quality: 60,
+                gray: false,
+            },
+            &mut out,
+        )
+        .expect("fits");
+        let sof = out[..len]
+            .windows(2)
+            .position(|pair| pair == [0xff, 0xc0])
+            .expect("a baseline header");
+        assert_eq!(&out[sof + 5..sof + 10], &[0, 8, 0, 16, 3]);
+    }
+
+    #[test]
+    fn camera_settings_accept_only_presets_and_clamp_quality() {
+        assert!(valid_video_geometry(160, 120));
+        assert!(!valid_video_geometry(200, 150));
+        assert!(!set_camera_geometry(200, 150));
+        assert_eq!(
+            (camera_output_width(), camera_output_height()),
+            (CAMERA_WIDTH, CAMERA_HEIGHT)
+        );
+        set_camera_quality(99);
+        assert_eq!(camera_quality(), CAMERA_QUALITY_MAX);
+        set_camera_quality(1);
+        assert_eq!(camera_quality(), CAMERA_QUALITY_MIN);
+        set_camera_gray(true);
+        assert!(camera_gray());
+        set_camera_gray(false);
+        assert!(!camera_gray());
+        set_camera_quality(CAMERA_QUALITY_DEFAULT);
+    }
+
+    #[test]
+    fn a_smaller_browser_jpeg_scales_onto_the_panel() {
+        let (width, height) = (160, 120);
+        let mut rgb = alloc::vec![0u8; width * height * 2];
+        for y in 0..height {
+            for x in 0..width {
+                let pixel: u16 = if y < height / 2 { 0x07e0 } else { 0x001f };
+                let at = (y * width + x) * 2;
+                rgb[at..at + 2].copy_from_slice(&pixel.to_be_bytes());
+            }
+        }
+        let mut jpeg = alloc::vec![0u8; REMOTE_JPEG_MAX];
+        let len = encode_jpeg565_scaled(
+            &rgb,
+            width,
+            height,
+            JpegSettings {
+                width,
+                height,
+                quality: 60,
+                gray: false,
+            },
+            &mut jpeg,
+        )
+        .expect("fits the lane cap");
+        let mut decoded = alloc::vec![0u8; REMOTE_RGB_BYTES];
+        assert!(publish_remote_jpeg(
+            &jpeg[..len],
+            width,
+            height,
+            &mut decoded
+        ));
+        let mut out = alloc::vec![0u8; REMOTE_BYTES];
+        assert_eq!(remote_frame().copy(&mut out), Some(REMOTE_BYTES));
+        let top = &out[REMOTE_WIDTH * 4..][..2];
+        let bottom = &out[REMOTE_WIDTH * 2 * (REMOTE_HEIGHT - 4)..][..2];
+        assert!(
+            top[0] < 8 && top[1] > 24,
+            "the upper half stayed green: {top:?}"
+        );
+        assert!(
+            bottom[0] < 8 && bottom[1] & 0x1f > 24,
+            "the lower half stayed blue: {bottom:?}"
+        );
+    }
+
+    #[test]
+    fn a_grey_browser_jpeg_decodes_into_the_remote_frame() {
+        let (width, height) = (160, 120);
+        let rgb = alloc::vec![0u8; width * height * 2];
+        let mut jpeg = alloc::vec![0u8; REMOTE_JPEG_MAX];
+        let len = encode_jpeg565_scaled(
+            &rgb,
+            width,
+            height,
+            JpegSettings {
+                width,
+                height,
+                quality: 60,
+                gray: true,
+            },
+            &mut jpeg,
+        )
+        .expect("fits");
+        let mut decoded = alloc::vec![0u8; REMOTE_RGB_BYTES];
+        assert!(publish_remote_jpeg(
+            &jpeg[..len],
+            width,
+            height,
+            &mut decoded
+        ));
+    }
+
+    #[test]
+    fn a_browser_jpeg_decodes_into_the_remote_frame() {
+        let mut rgb = alloc::vec![0u8; REMOTE_WIDTH * REMOTE_HEIGHT * 2];
+        for y in 0..REMOTE_HEIGHT {
+            for x in 0..REMOTE_WIDTH {
+                let pixel: u16 = if x < REMOTE_WIDTH / 2 { 0xf800 } else { 0x001f };
+                let at = (y * REMOTE_WIDTH + x) * 2;
+                rgb[at..at + 2].copy_from_slice(&pixel.to_be_bytes());
+            }
+        }
+        let mut jpeg = alloc::vec![0u8; REMOTE_JPEG_MAX];
+        let len = encode_jpeg565(&rgb, REMOTE_WIDTH, REMOTE_HEIGHT, 1, 60, &mut jpeg)
+            .expect("fits the lane cap");
+        let mut decoded = alloc::vec![0u8; REMOTE_RGB_BYTES];
+        assert!(publish_remote_jpeg(
+            &jpeg[..len],
+            REMOTE_WIDTH,
+            REMOTE_HEIGHT,
+            &mut decoded
+        ));
+        let mut out = alloc::vec![0u8; REMOTE_BYTES];
+        assert_eq!(remote_frame().copy(&mut out), Some(REMOTE_BYTES));
+        let left = &out[(REMOTE_HEIGHT / 2 * REMOTE_WIDTH + REMOTE_WIDTH / 4) * 2..][..2];
+        let right = &out[(REMOTE_HEIGHT / 2 * REMOTE_WIDTH + REMOTE_WIDTH * 3 / 4) * 2..][..2];
+        let (lr, lb) = (left[0] >> 3, left[1] & 0x1f);
+        let (rr, rb) = (right[0] >> 3, right[1] & 0x1f);
+        assert!(lr > 28 && lb < 3, "the left half decoded red: {left:?}");
+        assert!(rr < 3 && rb > 28, "the right half decoded blue: {right:?}");
+        assert!(
+            !publish_remote_jpeg(b"not a jpeg", REMOTE_WIDTH, REMOTE_HEIGHT, &mut decoded),
+            "bytes that do not decode are refused"
+        );
+        let mut tiny = alloc::vec![0u8; 16 * 16 * 2];
+        for pixel in tiny.as_chunks_mut::<2>().0 {
+            pixel.copy_from_slice(&0xf800u16.to_be_bytes());
+        }
+        let mut wrong = alloc::vec![0u8; REMOTE_JPEG_MAX];
+        let len = encode_jpeg565(&tiny, 16, 16, 1, 60, &mut wrong).expect("fits");
+        assert!(
+            !publish_remote_jpeg(&wrong[..len], REMOTE_WIDTH, REMOTE_HEIGHT, &mut decoded),
+            "a picture that is not the browser's geometry is refused"
         );
     }
 }

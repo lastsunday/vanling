@@ -1,7 +1,7 @@
 //! The footer's status band: the clock and fading transient news on the left, fixed slots on
 //! the right so live marks and FPS changes never move their neighbours.
 
-use crate::shared::model::{InputMark, LinkMark, TimeOfDay};
+use crate::shared::model::{InputMark, LinkMark, SERVER_PAUSE_SECS, TimeOfDay};
 use crate::shared::snapshot::{STATUS_WAVE_COLUMNS, StatusSnapshot};
 use crate::shared::ui::foundation::theme::Theme;
 use iot_core::ui::panel::{CONTENT_BOTTOM, MARGIN, RIGHT};
@@ -10,6 +10,9 @@ use iot_core::ui::{Canvas, Color};
 const ICON: isize = 8;
 const ATTITUDE: isize = 10;
 const GAP: isize = 3;
+const SERVER_W: isize = 13;
+const SERVER_BAR_TOP: usize = CONTENT_BOTTOM + 10;
+const SERVER_BAR_ROWS: isize = 2;
 const ICON_TOP: usize = CONTENT_BOTTOM + 2;
 const CLOCK_WIDTH: isize = 30;
 const FPS_WIDTH: isize = 36;
@@ -29,6 +32,9 @@ const DOWNLOAD: [u8; 8] = [0x18, 0x18, 0x18, 0x18, 0xFF, 0x7E, 0x3C, 0x18];
 const LINK_UP: [u8; 8] = [0x03, 0x03, 0x0F, 0x0F, 0x3F, 0x3F, 0xFF, 0xFF];
 const LINK_JOIN: [u8; 8] = [0x00, 0x00, 0x00, 0xDB, 0xDB, 0x00, 0x00, 0x00];
 const LINK_FAIL: [u8; 8] = [0xC3, 0x66, 0x3C, 0x18, 0x18, 0x3C, 0x66, 0xC3];
+const SERVER: [u8; 8] = [0x7E, 0x42, 0x7E, 0x7E, 0x42, 0x7E, 0x42, 0x7E];
+/// Four-column padlock in the high nibble, painted beside the server mark.
+const LOCK: [u8; 8] = [0x00, 0x60, 0x90, 0xF0, 0xF0, 0xF0, 0xF0, 0x00];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Slots {
@@ -40,6 +46,7 @@ struct Slots {
     camera: isize,
     muted: isize,
     activity: isize,
+    server: isize,
     wave: isize,
 }
 
@@ -52,6 +59,7 @@ impl Slots {
             left
         };
         let fps = take(FPS_WIDTH);
+        let server = take(SERVER_W);
         let download = take(ICON);
         let upload = take(ICON);
         let link = take(ICON);
@@ -69,6 +77,7 @@ impl Slots {
             camera,
             muted,
             activity,
+            server,
             wave,
         }
     }
@@ -102,6 +111,20 @@ pub(super) fn draw(
     }
     if status.muted {
         paint_icon(canvas, &MUTE, theme.warning, slots.muted);
+    }
+    if status.serving {
+        let color = if status.tls {
+            theme.success
+        } else {
+            theme.info
+        };
+        paint_icon(canvas, &SERVER, color, slots.server);
+        if status.tls {
+            paint_icon(canvas, &LOCK, color, slots.server + ICON + 1);
+        }
+    } else if status.resume_secs > 0 {
+        paint_icon(canvas, &SERVER, theme.warning, slots.server);
+        paint_countdown(canvas, slots.server, status.resume_secs, theme);
     }
     if let Some(tilt) = status.attitude {
         paint_attitude(canvas, tilt, theme, slots.attitude);
@@ -254,6 +277,22 @@ fn paint_icon(canvas: &mut Canvas<'_>, icon: &[u8; 8], color: Color, left: isize
     }
 }
 
+fn countdown_width(resume_secs: u16) -> isize {
+    let total = usize::from(SERVER_PAUSE_SECS);
+    let remaining = usize::from(resume_secs.min(SERVER_PAUSE_SECS));
+    let width = SERVER_W as usize;
+    (remaining * width).div_ceil(total) as isize
+}
+
+fn paint_countdown(canvas: &mut Canvas<'_>, left: isize, resume_secs: u16, theme: &Theme) {
+    canvas.set_color(Some(theme.warning));
+    for column in 0..countdown_width(resume_secs) {
+        for row in 0..SERVER_BAR_ROWS {
+            canvas.plot_pixel(left + column, (SERVER_BAR_TOP + row as usize) as isize);
+        }
+    }
+}
+
 fn attitude_offset(deg_x10: i16) -> isize {
     let value = i32::from(deg_x10).clamp(-450, 450);
     let magnitude = value.abs();
@@ -378,9 +417,10 @@ mod tests {
     }
 
     #[test]
-    fn slots_keep_activity_next_to_the_wave_and_the_arrows_up_to_fps() {
+    fn slots_keep_server_left_of_fps_and_activity_next_to_the_wave() {
         let slots = Slots::new();
-        assert_eq!(slots.download + ICON + GAP, slots.fps);
+        assert_eq!(slots.server + SERVER_W + GAP, slots.fps);
+        assert_eq!(slots.download + ICON + GAP, slots.server);
         assert_eq!(slots.upload + ICON + GAP, slots.download);
         assert_eq!(slots.link + ICON + GAP, slots.upload);
         assert_eq!(slots.attitude + ATTITUDE + GAP, slots.link);
@@ -395,6 +435,93 @@ mod tests {
                 <= slots.events_end(),
             "the longest transient label must clear the fixed slots"
         );
+    }
+
+    #[test]
+    fn the_server_and_tls_marks_stay_inside_the_slot_left_of_fps() {
+        let slots = Slots::new();
+        let status = StatusSnapshot {
+            serving: true,
+            tls: true,
+            ..StatusSnapshot::default()
+        };
+        let frame = render(&status, false);
+        let idle = render(&StatusSnapshot::default(), false);
+        let left = slots.server as usize;
+        let right = left + SERVER_W as usize;
+        assert!(right <= slots.fps as usize);
+        for y in CONTENT_BOTTOM..PANEL_ROWS {
+            for x in 0..PANEL_COLUMNS {
+                if !(left..right).contains(&x) {
+                    assert_eq!(
+                        pixel(&frame, x, y),
+                        pixel(&idle, x, y),
+                        "server mark escaped its slot at ({x},{y})"
+                    );
+                }
+            }
+        }
+        let http = render(
+            &StatusSnapshot {
+                serving: true,
+                tls: false,
+                ..StatusSnapshot::default()
+            },
+            false,
+        );
+        assert_ne!(frame, idle);
+        assert_ne!(frame, http, "the TLS lock must draw in the slot");
+    }
+
+    #[test]
+    fn a_paused_server_draws_a_shrinking_countdown_inside_its_slot() {
+        let slots = Slots::new();
+        let left = slots.server as usize;
+        let right = left + SERVER_W as usize;
+        let render_paused = |secs| {
+            render(
+                &StatusSnapshot {
+                    resume_secs: secs,
+                    ..StatusSnapshot::default()
+                },
+                false,
+            )
+        };
+        let idle = render(&StatusSnapshot::default(), false);
+        let full = render_paused(SERVER_PAUSE_SECS);
+        let half = render_paused(SERVER_PAUSE_SECS / 2);
+        let last = render_paused(1);
+        let stopped = render_paused(0);
+        let bar_rows = SERVER_BAR_TOP..SERVER_BAR_TOP + SERVER_BAR_ROWS as usize;
+        let bar_pixels = |frame: &[u8]| {
+            let mut count = 0;
+            for y in bar_rows.clone() {
+                for x in left..right {
+                    if pixel(frame, x, y) != [0, 0] {
+                        count += 1;
+                    }
+                }
+            }
+            count
+        };
+
+        assert_eq!(bar_pixels(&full), 13 * 2);
+        assert_eq!(bar_pixels(&half), 7 * 2);
+        assert_eq!(bar_pixels(&last), 2);
+        assert_eq!(bar_pixels(&stopped), 0);
+        for y in CONTENT_BOTTOM..PANEL_ROWS {
+            for x in 0..PANEL_COLUMNS {
+                if (left..right).contains(&x) {
+                    continue;
+                }
+                assert_eq!(
+                    pixel(&full, x, y),
+                    pixel(&idle, x, y),
+                    "the pause countdown escaped its slot at ({x},{y})"
+                );
+            }
+        }
+        assert_ne!(full, idle, "a paused server keeps its mark");
     }
 
     #[test]
@@ -464,6 +591,7 @@ mod tests {
             recording_wave: [200; WAVE_COLUMNS],
             mic_live: true,
             speaker_live: true,
+            ..StatusSnapshot::default()
         };
         let frame = render(&status, true);
         assert!(lit(&frame) > 0);

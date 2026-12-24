@@ -18,6 +18,7 @@ use iot_core::drivers::network::{AccessPoint, LinkStatus, Ssid};
 use iot_core::drivers::playback::Sound;
 use iot_core::light::Effect;
 use iot_core::ui::{Rect, ThemeId};
+use iot_core::web::WebConfig;
 use iot_core::web::key::DeviceKey;
 
 /// Kept here because its answer is an intent.
@@ -135,7 +136,16 @@ pub enum HttpIntent {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WebIntent {
+    /// Local toggle or remote start; `false` holds only where a local control can resume it.
     SetServing(bool),
+    /// Remote timed pause; the worker resumes after `SERVER_PAUSE_SECS`.
+    Pause,
+    /// Worker countdown report; `0` means no automatic resume is pending.
+    ResumeIn(u16),
+    /// Worker report when the pause elapsed; a no-op if serving was already restored.
+    AutoResume,
+    /// The panel's listener switches; the worker persists and remounts the station page.
+    SetWeb(WebConfig),
     /// Absolute values, so a lost message costs one stale frame rather than a wrong total.
     Stats {
         served: u32,
@@ -147,6 +157,7 @@ pub enum WebIntent {
         ws_tx_bytes: u64,
         ws_rx_messages: u64,
         ws_tx_messages: u64,
+        web: WebConfig,
     },
     /// The setup page replaced the key; the panel's KEY line follows.
     Key(DeviceKey),
@@ -197,7 +208,13 @@ impl BusinessIntent {
             Self::Link(_) => false,
             Self::Network(intent) => !matches!(intent, NetworkIntent::NoCopy(_)),
             Self::Http(_) => true,
-            Self::Web(intent) => matches!(intent, WebIntent::SetServing(_) | WebIntent::Key(_)),
+            Self::Web(intent) => matches!(
+                intent,
+                WebIntent::SetServing(_)
+                    | WebIntent::Pause
+                    | WebIntent::SetWeb(_)
+                    | WebIntent::Key(_)
+            ),
             Self::Audio(_) => true,
             Self::Playback(action) => matches!(
                 action,

@@ -108,6 +108,7 @@ vi.mock('../src/connection', () => ({
     subscribeFields() {
       return true;
     }
+    setServerPauseUntil() {}
   },
 }));
 
@@ -176,8 +177,8 @@ describe('console entry', { timeout: 15_000 }, () => {
     expect(search?.textContent).toContain('Search devices, pages or actions…');
     expect(document.querySelector('.topbar-status')?.textContent).toContain('Online 1/1');
     const taskCount = document.querySelector('.topbar-task-count');
-    expect(taskCount?.textContent).toContain('0');
-    expect(taskCount?.classList.contains('is-empty')).toBe(true);
+    expect(taskCount?.textContent).toContain('1');
+    expect(taskCount?.classList.contains('is-empty')).toBe(false);
     expect(screen.queryByText('Language')).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));

@@ -18,7 +18,7 @@ use crate::shared::i18n::Lang;
 use crate::shared::intent::{
     AudioIntent, BusinessIntent, GlowConfig, LightAction, LightConfig, LightMode, LightingControl,
     LightingIntent, NavigationIntent, PlaybackAction, RecordingIntent, SettingsIntent,
-    SystemIntent,
+    SystemIntent, WebIntent,
 };
 use crate::shared::model::{GlowScope, MAX_LIGHTS};
 use crate::shared::route::PageId;
@@ -199,28 +199,10 @@ fn api<'a>(
                     "a JSON object is required",
                 ));
             };
-            let (Some(http), Some(https), Some(redirect)) = (
-                object.bool("http"),
-                object.bool("https"),
-                object.bool("redirect"),
-            ) else {
-                return reply(Response::plain(
-                    Status::BadRequest,
-                    "http, https and redirect are booleans",
-                ));
+            let web = match web_config(&object, context.tls) {
+                Ok(web) => web,
+                Err(message) => return reply(Response::plain(Status::BadRequest, message)),
             };
-            let Some(web) = WebConfig::resolve(http, https, redirect) else {
-                return reply(Response::plain(
-                    Status::BadRequest,
-                    "at least one of http or https must stay on",
-                ));
-            };
-            if !context.tls && web != WebConfig::HTTP_ONLY {
-                return reply(Response::plain(
-                    Status::BadRequest,
-                    "this build has no TLS; only http is available",
-                ));
-            }
             Action::Reply(Reply {
                 response: Response::json(b"{\"ok\":true}"),
                 intent: None,
@@ -363,9 +345,9 @@ pub(crate) fn write_manifest(out: &mut impl Sink, state: Option<&WebState>) -> b
         };
     let ok = emit(
         "system",
-        &["health", "dropped", "page"],
+        &["health", "dropped", "page", "server"],
         &["system"],
-        &["page", "settings", "cert", "reboot"],
+        &["page", "settings", "cert", "reboot", "web", "web-config"],
         if cfg!(feature = "tls") {
             &["/ca.der"]
         } else {
@@ -670,8 +652,53 @@ pub(crate) fn dispatch(
         "network" => network(object, context),
         "cert" => cert(object),
         "system" => system(object),
+        "web" => web(object, context),
         _ => Err("no such op"),
     }
+}
+
+fn local_recovery(context: &RequestFacts<'_>) -> bool {
+    match context.state {
+        Some(state) => state.roles.contains(&1),
+        None => cfg!(feature = "localpage"),
+    }
+}
+
+fn web_config(object: &Object, tls: bool) -> Result<WebConfig, &'static str> {
+    let (Some(http), Some(https), Some(redirect)) = (
+        object.bool("http"),
+        object.bool("https"),
+        object.bool("redirect"),
+    ) else {
+        return Err("http, https and redirect are booleans");
+    };
+    let Some(web) = WebConfig::resolve(http, https, redirect) else {
+        return Err("at least one of http or https must stay on");
+    };
+    if !tls && web != WebConfig::HTTP_ONLY {
+        return Err("this build has no TLS; only http is available");
+    }
+    Ok(web)
+}
+
+fn web(object: &Object, context: &RequestFacts<'_>) -> Result<Verb, &'static str> {
+    let intent = match object.str("action") {
+        Some("serve") => WebIntent::SetServing(true),
+        Some("pause") => WebIntent::Pause,
+        Some("stop") => {
+            if !local_recovery(context) {
+                return Err("this board has no local control to resume a stopped server");
+            }
+            WebIntent::SetServing(false)
+        }
+        Some("config") => WebIntent::SetWeb(web_config(object, context.tls)?),
+        _ => return Err("no web action"),
+    };
+    Ok(Verb {
+        intent: Some(BusinessIntent::Web(intent)),
+        network: None,
+        download: None,
+    })
 }
 
 fn system(object: &Object) -> Result<Verb, &'static str> {

@@ -4,6 +4,7 @@ import { MantineProvider } from '@mantine/core';
 import { TopbarStatus } from '../src/components/TopbarStatus';
 import type { DeviceEntry } from '../src/devices';
 import type { DeviceSnapshot } from '../src/session';
+import type { DeviceState } from '../src/schemas';
 import { info, makeEntry, state } from './fixtures';
 
 const host = vi.hoisted(() => ({
@@ -42,6 +43,7 @@ function install(
     status?: DeviceSnapshot['status'];
     tasks?: string[];
     media?: Record<string, unknown>;
+    state?: DeviceState;
   } = {},
 ) {
   const session = {
@@ -51,7 +53,7 @@ function install(
       status: options.status ?? 'open',
       device: info,
       manifest: null,
-      state,
+      state: options.state ?? state,
       error: null,
       revision: 1,
       updatedAt: 1,
@@ -183,6 +185,49 @@ describe('topbar fleet status', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Alpha' }));
     expect(onOpenDevice).toHaveBeenCalledWith(entryA);
     await waitFor(() => expect(screen.queryByText('alpha.mp3')).toBeNull());
+  });
+
+  it('confirms server stops from fleet tasks with hold or timed pause', async () => {
+    const alpha = install(entryA, { tasks: ['server'] });
+    renderStatus([entryA]);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Device status: Online 1/1, 1 active tasks',
+      }),
+    );
+    const group = document.querySelector(
+      `[data-device="${entryA.id}"]`,
+    ) as HTMLElement;
+    fireEvent.click(within(group).getByRole('button', { name: 'Stop' }));
+    expect(await screen.findByText('Stop the device server?')).toBeTruthy();
+    expect(alpha.stopTask).not.toHaveBeenCalled();
+    const stopDialog = screen
+      .getByText('Stop the device server?')
+      .closest('[role="dialog"]') as HTMLElement;
+    fireEvent.click(within(stopDialog).getByRole('button', { name: 'Stop server' }));
+    expect(alpha.stopTask).toHaveBeenCalledWith('server', 'hold');
+    cleanup();
+
+    const headless = install(entryB, {
+      tasks: ['server'],
+      state: { ...state, roles: [0, 0] as DeviceState['roles'] },
+    });
+    renderStatus([entryB]);
+    fireEvent.click(
+      screen.getByRole('button', {
+        name: 'Device status: Online 1/1, 1 active tasks',
+      }),
+    );
+    const headlessGroup = document.querySelector(
+      `[data-device="${entryB.id}"]`,
+    ) as HTMLElement;
+    fireEvent.click(within(headlessGroup).getByRole('button', { name: 'Stop' }));
+    expect(await screen.findByText('Pause the device server?')).toBeTruthy();
+    expect(
+      screen.getByText(/pauses for 60 seconds, then resumes automatically/),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Pause server' }));
+    expect(headless.stopTask).toHaveBeenCalledWith('server', 'pause');
   });
 
   it('shows empty states for both tabs', async () => {

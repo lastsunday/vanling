@@ -2,7 +2,7 @@ use super::audio::{
     BITRATE_BPS, COMPLEXITY, FILE_BATCH_BYTES, FILE_BATCH_PACKETS, FRAME_MS, FRAME_SAMPLES,
     MAX_PACKET_BYTES, new_decoder, new_encoder, pack_file_batch, tone_pcm,
 };
-use super::checks::{UPLINK_FPS_MAX, uplink_fps};
+use super::checks::{FrameWindow, UPLINK_FPS_MAX, uplink_fps};
 use super::session::{frame_bytes, parse_speaker_ack};
 use super::video::{UPLINK_HEIGHT, UPLINK_WIDTH, chroma_over_brightness, remote_frame};
 use super::{LANE_AUDIO_FILE, LANE_VIDEO_IN, MIC_HZ, Options};
@@ -69,12 +69,10 @@ fn the_uplink_pace_is_capped_where_the_page_caps_it() {
 }
 
 /// A picture is one masked frame in the 16-bit length form, which is what makes the device
-/// parse a whole RGB565 payload instead of a control-sized message.
+/// parse a whole JPEG payload instead of a control-sized message.
 #[test]
 fn a_picture_frame_carries_its_length_and_mask() {
-    let payload: Vec<u8> = (0..5 + UPLINK_WIDTH * UPLINK_HEIGHT * 2)
-        .map(|index| (index % 251) as u8)
-        .collect();
+    let payload = remote_frame(0);
     let frame = frame_bytes(0x02, &payload);
     assert_eq!(frame[0], 0x82);
     assert_eq!(frame[1], 0x80 | 126);
@@ -94,12 +92,24 @@ fn a_picture_frame_carries_its_length_and_mask() {
 #[test]
 fn the_remote_frame_declares_the_geometry_and_moves() {
     let first = remote_frame(0);
-    assert_eq!(first.len(), 5 + UPLINK_WIDTH * UPLINK_HEIGHT * 2);
     assert_eq!(first[0], LANE_VIDEO_IN);
     let mut header = Vec::new();
     header.extend_from_slice(&(UPLINK_WIDTH as u16).to_be_bytes());
     header.extend_from_slice(&(UPLINK_HEIGHT as u16).to_be_bytes());
     assert_eq!(&first[1..5], &header[..]);
+    let mut decoder =
+        zune_jpeg::JpegDecoder::new(zune_jpeg::zune_core::bytestream::ZCursor::new(&first[5..]));
+    let pixels = decoder.decode().expect("a decodable browser frame");
+    let info = decoder.info().expect("headers");
+    assert_eq!(
+        (usize::from(info.width), usize::from(info.height)),
+        (UPLINK_WIDTH, UPLINK_HEIGHT)
+    );
+    assert_eq!(pixels.len(), UPLINK_WIDTH * UPLINK_HEIGHT * 3);
+    assert!(
+        first.len() <= 5 + 48 * 1_024,
+        "the frame fits the device lane cap"
+    );
     assert_ne!(
         first,
         remote_frame(16),
@@ -188,4 +198,23 @@ fn colour_that_steps_at_every_pixel_reads_as_a_swapped_sample() {
         }
     }
     assert!(chroma_over_brightness(&pixels, width, height) > 0.6);
+}
+
+/// The stream is judged from the first frame onward: startup latency is not a slow lane,
+/// and per-frame bytes and the longest gap are what tune quality and the sensor pace.
+#[test]
+fn the_video_window_reports_steady_pace_bytes_and_the_longest_gap() {
+    let start = std::time::Instant::now();
+    let mut window = FrameWindow::default();
+    assert_eq!(window.steady_fps(), 0.0);
+    window.record(start, 4_000);
+    assert_eq!(window.steady_fps(), 0.0, "one frame has no interval");
+    window.record(start + std::time::Duration::from_millis(300), 4_500);
+    window.record(start + std::time::Duration::from_millis(700), 5_000);
+    window.record(start + std::time::Duration::from_millis(1_000), 4_500);
+    assert!((window.steady_fps() - 3.0).abs() < 1e-9);
+    assert!((window.mean_bytes() - 4_500.0).abs() < 1e-9);
+    assert_eq!((window.bytes_min, window.bytes_max), (4_000, 5_000));
+    assert!((window.mean_gap_ms() - 333.333).abs() < 1.0);
+    assert!((window.max_gap_ms() - 400.0).abs() < 1e-9);
 }

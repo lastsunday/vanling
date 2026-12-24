@@ -253,6 +253,8 @@ pub(super) const fn text(msg: Msg) -> &'static str {
         Msg::ControlCheck => "全部测试",
         Msg::ControlStop => "停止",
         Msg::ControlStart => "启动",
+        Msg::ResumeIn => "恢复倒计时",
+        Msg::Seconds => "秒",
         Msg::ControlDelete => "删除",
         Msg::LeaveBody => "连接将中断",
         Msg::ForgetBody => "已存密码将删除",

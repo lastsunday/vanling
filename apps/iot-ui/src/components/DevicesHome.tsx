@@ -16,6 +16,7 @@ const DevicesView = lazy(() =>
 ) as ComponentType<Parameters<typeof import('./DeviceCard').DevicesView>[0]>;
 import { GridIcon, ListIcon, PlusIcon } from './Icons';
 
+
 /** Devices home shell: cards and list share the view switch and add button. */
 export function DevicesHome({
   entries,

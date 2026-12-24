@@ -1,6 +1,8 @@
 use super::*;
-use crate::shared::intent::SystemIntent;
-use crate::shared::model::{ButtonMark, InputMark, LinkMark, RemoteMark, TimeOfDay, TouchMark};
+use crate::shared::intent::{SystemIntent, WebIntent};
+use crate::shared::model::{
+    ButtonMark, InputMark, LinkMark, RemoteMark, SERVER_PAUSE_SECS, TimeOfDay, TouchMark,
+};
 use iot_core::drivers::input::ButtonEvent;
 use iot_core::drivers::network::{LinkPhase, LinkStatus, NetworkError};
 use iot_core::ui::Layout;
@@ -175,6 +177,31 @@ fn a_link_phase_change_posts_news_while_the_icon_stays_resident() {
     let off = manager.state_ref().status_snapshot();
     assert_eq!(off.link, None);
     assert_eq!(off.link_notice, Some(LinkMark::Off));
+}
+
+#[test]
+fn the_footer_tracks_a_live_server_pause_only_with_network_backing() {
+    let mut manager = networked();
+    let serving = manager.state_ref().status_snapshot();
+    assert!(serving.serving);
+    assert_eq!(serving.resume_secs, 0);
+
+    manager.apply_business(BusinessIntent::Web(WebIntent::Pause));
+    let paused = manager.state_ref().status_snapshot();
+    assert!(!paused.serving);
+    assert_eq!(paused.resume_secs, SERVER_PAUSE_SECS);
+
+    manager.apply_business(BusinessIntent::Web(WebIntent::ResumeIn(17)));
+    assert_eq!(manager.state_ref().status_snapshot().resume_secs, 17);
+
+    manager.apply_business(BusinessIntent::Web(WebIntent::AutoResume));
+    let resumed = manager.state_ref().status_snapshot();
+    assert!(resumed.serving);
+    assert_eq!(resumed.resume_secs, 0);
+
+    let mut unbacked = DeviceManager::boot(Boot::default());
+    unbacked.apply_business(BusinessIntent::Web(WebIntent::Pause));
+    assert_eq!(unbacked.state_ref().status_snapshot().resume_secs, 0);
 }
 
 #[test]

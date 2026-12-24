@@ -204,10 +204,19 @@ pub(super) async fn request_reboot(bus: &'static IntentBus) {
 }
 
 async fn report_stats(watch: &LinkWatch) -> ! {
+    let mut resume = ResumeClock::Idle;
     loop {
         Timer::after(Duration::from_secs(1)).await;
         watch.publish_stats();
+        watch.step_resume(&mut resume);
     }
+}
+
+#[derive(Clone, Copy)]
+enum ResumeClock {
+    Idle,
+    Paused { until: Instant, reported: u16 },
+    Expiring { reported: u16 },
 }
 
 /// One activity window: any counter movement keeps that direction lit, and a quiet window
@@ -397,8 +406,12 @@ impl LinkWatch {
         self.web.get()
     }
 
+    /// Takes effect on the next request or connection; the panel already holds the config.
     fn note_web(&self, web: WebConfig) {
-        self.web.set(web);
+        if self.web.replace(web) != web {
+            // The station mount reads this, so a remount follows the command that set it.
+            self.publish_stats();
+        }
     }
 
     fn state(&self) -> Option<WebState> {
@@ -436,6 +449,67 @@ impl LinkWatch {
         WsSession { watch: self }
     }
 
+    /// Drives the firmware-side timer for a timed server pause; a held stop has no deadline.
+    fn step_resume(&self, clock: &mut ResumeClock) {
+        let Some(state) = self.state() else {
+            *clock = ResumeClock::Idle;
+            return;
+        };
+        if state.serving || state.resume_secs == 0 {
+            *clock = ResumeClock::Idle;
+            return;
+        }
+        let now = Instant::now();
+        match *clock {
+            ResumeClock::Idle => {
+                *clock = ResumeClock::Paused {
+                    until: now + Duration::from_secs(u64::from(state.resume_secs)),
+                    reported: state.resume_secs,
+                };
+            }
+            ResumeClock::Paused { until, reported } => {
+                if state.resume_secs > reported {
+                    *clock = ResumeClock::Paused {
+                        until: now + Duration::from_secs(u64::from(state.resume_secs)),
+                        reported: state.resume_secs,
+                    };
+                    return;
+                }
+                let left_ms = until.saturating_duration_since(now).as_millis();
+                if left_ms == 0 {
+                    self.send_web(WebIntent::AutoResume);
+                    *clock = ResumeClock::Expiring { reported };
+                } else {
+                    let secs = (left_ms.div_ceil(1_000)).min(u64::from(u16::MAX)) as u16;
+                    if secs != reported {
+                        self.send_web(WebIntent::ResumeIn(secs));
+                        *clock = ResumeClock::Paused {
+                            until,
+                            reported: secs,
+                        };
+                    }
+                }
+            }
+            ResumeClock::Expiring { reported } => {
+                if state.resume_secs > reported {
+                    *clock = ResumeClock::Paused {
+                        until: now + Duration::from_secs(u64::from(state.resume_secs)),
+                        reported: state.resume_secs,
+                    };
+                } else {
+                    self.send_web(WebIntent::AutoResume);
+                }
+            }
+        }
+    }
+
+    fn send_web(&self, intent: WebIntent) {
+        let _ = self
+            .ctx
+            .bus
+            .try_send(Intent::Business(BusinessIntent::Web(intent)));
+    }
+
     fn publish_stats(&self) {
         let stats = WebIntent::Stats {
             served: self.served.get(),
@@ -447,6 +521,7 @@ impl LinkWatch {
             ws_tx_bytes: self.ws.tx_bytes(),
             ws_rx_messages: self.ws.rx_messages(),
             ws_tx_messages: self.ws.tx_messages(),
+            web: tls::effective_web(self.web()),
         };
         if self.last_stats.get() == Some(stats) {
             return;

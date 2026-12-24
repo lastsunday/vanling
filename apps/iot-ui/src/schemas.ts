@@ -129,6 +129,15 @@ export const motionSchema = z.object({
   valid: z.boolean(),
 });
 
+export const serverStateSchema = z.object({
+  serving: z.boolean(),
+  resumeIn: z._default(z.number(), () => 0),
+  http: z.boolean(),
+  https: z.boolean(),
+  redirect: z.boolean(),
+  tls: z.boolean(),
+});
+
 export const recordingSchema = z.object({
   id: z.int().check(z.gte(0)),
   ms: z.number(),
@@ -153,6 +162,8 @@ export const stateSchema = z.object({
   motion: motionSchema,
   level: z.number(),
   recordings: z._default(z.array(recordingSchema), () => []),
+  // Older firmware did not publish the server group; hide the server card rather than guess.
+  server: z.optional(serverStateSchema),
 });
 
 export type DeviceInfo = z.infer<typeof deviceSchema>;
@@ -171,6 +182,7 @@ export type Health = z.infer<typeof healthSchema>;
 export type Input = z.infer<typeof inputSchema>;
 export type Motion = z.infer<typeof motionSchema>;
 export type Recording = z.infer<typeof recordingSchema>;
+export type ServerState = z.infer<typeof serverStateSchema>;
 
 export const PROMPT_TONES = ['tap', 'notice', 'warn', 'error', 'rise'] as const;
 export type PromptTone = (typeof PROMPT_TONES)[number];
@@ -209,6 +221,8 @@ export type Action =
   | { op: 'cert'; action: 'names'; names: string }
   | { op: 'cert'; action: 'regenerate' }
   | { op: 'system'; action: 'reboot' }
+  | { op: 'web'; action: 'config'; http: boolean; https: boolean; redirect: boolean }
+  | { op: 'web'; action: 'serve' | 'pause' | 'stop' }
   | {
       op: 'network';
       action: 'rescan' | 'join' | 'forget' | 'leave';

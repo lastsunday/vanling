@@ -89,7 +89,7 @@ pub use self::recording::{MAX_RECORDINGS, RecordingCommand, RecordingState, Reco
 
 pub use self::scroll::ScrollBarMode;
 
-pub use self::server::ServerState;
+pub use self::server::{SERVER_PAUSE_SECS, ServerState};
 
 pub use iot_core::drivers::playback::PlaybackPhase;
 

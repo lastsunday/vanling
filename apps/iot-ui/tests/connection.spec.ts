@@ -282,6 +282,94 @@ describe('the device WebSocket connection', () => {
     connection.close();
   });
 
+  it('waits out a known server pause before reconnecting once', () => {
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    const statuses: string[] = [];
+    const connection = new DeviceConnection('http://192.168.1.20', 'ABCD2345', deviceId, {
+      onStatus: (status) => statuses.push(status),
+      onState: () => undefined,
+      onDevice: () => undefined,
+      onManifest: () => undefined,
+      onError: () => undefined,
+    });
+    connection.connect();
+    const first = FakeSocket.sockets[0]!;
+    first.open();
+    first.receive({ t: 'ready' });
+    first.receive({ t: 'describe', id: 1, device: info });
+    expect(statuses).toEqual(['connecting', 'open']);
+
+    const until = Date.now() + 42_000;
+    connection.setServerPauseUntil(until);
+    first.onclose?.({ code: 1001 });
+    expect(statuses).toEqual(['connecting', 'open', 'lost']);
+    vi.advanceTimersByTime(42_499);
+    expect(FakeSocket.sockets).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(FakeSocket.sockets).toHaveLength(2);
+    expect(statuses.at(-1)).toBe('connecting');
+    const second = FakeSocket.sockets[1]!;
+    second.open();
+    second.receive({ t: 'ready' });
+    second.receive({ t: 'describe', id: 1, device: info });
+    expect(statuses.at(-1)).toBe('open');
+    connection.close();
+  });
+
+  it('defers the first connect until a known server pause deadline', () => {
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    const statuses: string[] = [];
+    const connection = new DeviceConnection('http://192.168.1.20', 'ABCD2345', deviceId, {
+      onStatus: (status) => statuses.push(status),
+      onState: () => undefined,
+      onDevice: () => undefined,
+      onManifest: () => undefined,
+      onError: () => undefined,
+    });
+    connection.setServerPauseUntil(Date.now() + 10_000);
+    connection.connect();
+    expect(statuses).toEqual(['lost']);
+    expect(FakeSocket.sockets).toHaveLength(0);
+    vi.advanceTimersByTime(10_499);
+    expect(FakeSocket.sockets).toHaveLength(0);
+    vi.advanceTimersByTime(1);
+    expect(FakeSocket.sockets).toHaveLength(1);
+    expect(statuses.at(-1)).toBe('connecting');
+    connection.close();
+  });
+
+  it('suspends the video lane while waiting out a known server pause', () => {
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    const connection = new DeviceConnection('https://vanling.local', 'ABCD2345', deviceId, {
+      onStatus: () => undefined,
+      onState: () => undefined,
+      onDevice: () => undefined,
+      onManifest: () => undefined,
+      onError: () => undefined,
+    });
+    connection.connect();
+    const control = FakeSocket.sockets[0]!;
+    control.open();
+    control.receive({ t: 'ready' });
+    control.receive({ t: 'describe', id: 1, device: info });
+    connection.openVideo({ video: true, remote: false, fps: 2 });
+    const video = FakeSocket.sockets[1]!;
+    video.open();
+
+    connection.setServerPauseUntil(Date.now() + 10_000);
+    control.onclose?.({ code: 1001 });
+    expect(video.readyState).toBe(FakeSocket.CLOSED);
+    vi.advanceTimersByTime(10_500);
+    expect(FakeSocket.sockets).toHaveLength(3);
+    const next = FakeSocket.sockets[2]!;
+    next.open();
+    next.receive({ t: 'ready' });
+    next.receive({ t: 'describe', id: 1, device: info });
+    expect(FakeSocket.sockets).toHaveLength(4);
+    expect(FakeSocket.sockets[3]!.url).toBe('wss://vanling.local/ws/video');
+    connection.close();
+  });
+
   it('opens the video lane with its own ask and streams binary frames', () => {
     const connection = new DeviceConnection('https://vanling.local', 'ABCD2345', deviceId, {
       onStatus: () => undefined,
@@ -308,8 +396,25 @@ describe('the device WebSocket connection', () => {
     const frame = new Uint8Array([7, 8]).buffer;
     video.onmessage?.({ data: frame });
     expect(frames).toEqual([frame]);
-    connection.openVideo({ video: true, remote: true, fps: 1 });
-    expect(sent(video).at(-1)).toEqual({ t: 'media', video: true, remote: true, fps: 1 });
+    connection.openVideo({
+      video: true,
+      remote: true,
+      fps: 1,
+      cameraWidth: 160,
+      cameraHeight: 120,
+      cameraQuality: 60,
+      cameraFormat: 'gray',
+    });
+    expect(sent(video).at(-1)).toEqual({
+      t: 'media',
+      video: true,
+      remote: true,
+      fps: 1,
+      cameraWidth: 160,
+      cameraHeight: 120,
+      cameraQuality: 60,
+      cameraFormat: 'gray',
+    });
     expect(connection.sendVideo(new Uint8Array([1]))).toBe(true);
     connection.close();
   });

@@ -109,8 +109,8 @@ describe('card section prefs', () => {
       }),
     );
     expect(loadCardSectionPrefs(deviceId)).toEqual({
-      pinned: ['system-network', 'system', 'system-api'],
-      collapsed: ['system', 'system-api'],
+      pinned: ['system-network', 'system', 'server'],
+      collapsed: ['system', 'server'],
       hidden: false,
     });
   });

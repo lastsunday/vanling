@@ -1,8 +1,11 @@
+import { useState } from 'react';
 import { ActionIcon, Badge, Button, Group, Popover, Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
+import type { ServerStopMode } from '../serverInfo';
 import { activeMediaTasks, type MediaSnapshot, type MediaTask } from '../mediaController';
 import type { DeviceState } from '../schemas';
 import { DeviceTaskStatus } from './DeviceTaskStatus';
+import { useServerStopConfirm } from './ServerStopDialog';
 import { TasksIcon } from './Icons';
 
 /** Header task count and popover with compact task rows and stop controls. */
@@ -13,19 +16,40 @@ export function DeviceTaskIndicator({
   onStopTask,
   onStopFile,
   onStopAll,
+  selfHosted,
 }: {
   media: MediaSnapshot;
   state: DeviceState;
   online: boolean;
-  onStopTask: (task: MediaTask) => void;
+  onStopTask: (task: MediaTask, mode?: ServerStopMode) => void;
   onStopFile: () => void;
-  onStopAll: () => void;
+  onStopAll: (mode?: ServerStopMode) => void;
+  selfHosted?: boolean;
 }) {
   const { t } = useTranslation();
   const tasks = activeMediaTasks(media, state);
   const count = tasks.length;
   const empty = count === 0;
+  const [pending, setPending] = useState<'server' | 'all' | null>(null);
+  const confirm = useServerStopConfirm({
+    state,
+    selfHosted,
+    onConfirm: (mode) => {
+      const action = pending;
+      setPending(null);
+      if (action === 'all') {
+        onStopAll(mode);
+      } else {
+        onStopTask('server', mode);
+      }
+    },
+  });
+  const requestStop = (kind: 'server' | 'all') => {
+    setPending(kind);
+    confirm.request(undefined, kind === 'all' ? { alsoStopsTasks: true } : undefined);
+  };
   return (
+    <>
     <Popover position="bottom-end" offset={6} shadow="md" withinPortal hideDetached={false} width={300}>
       <Popover.Target>
         <ActionIcon
@@ -55,7 +79,13 @@ export function DeviceTaskIndicator({
           media={media}
           state={state}
           showEmpty
-          onStopTask={onStopTask}
+          onStopTask={(task) => {
+            if (task === 'server' && state.server?.serving) {
+              requestStop('server');
+            } else {
+              onStopTask(task);
+            }
+          }}
           onStopFile={onStopFile}
         />
         <Button
@@ -64,11 +94,19 @@ export function DeviceTaskIndicator({
           variant="light"
           color="yellow"
           disabled={!online || empty}
-          onClick={onStopAll}
+          onClick={() => {
+            if (state.server?.serving) {
+              requestStop('all');
+            } else {
+              onStopAll();
+            }
+          }}
         >
           {t('device.stopTasks')}
         </Button>
       </Popover.Dropdown>
     </Popover>
+    {confirm.dialog}
+    </>
   );
 }

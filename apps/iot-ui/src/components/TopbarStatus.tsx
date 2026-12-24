@@ -12,6 +12,7 @@ import {
 } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import type { DeviceEntry } from '../devices';
+import { isSameOrigin } from '../endpoint';
 import { sessionFor } from '../hub';
 import { displayDeviceTitle } from '../identity';
 import {
@@ -19,9 +20,11 @@ import {
   mediaControllerFor,
   type MediaSnapshot,
 } from '../mediaController';
+import { preferredServerStopMode } from '../serverInfo';
 import type { DeviceState } from '../schemas';
 import type { SessionStatus } from '../session';
 import { DeviceTaskStatus } from './DeviceTaskStatus';
+import { ServerStopDialog } from './ServerStopDialog';
 import { CloseIcon, TasksIcon } from './Icons';
 
 type FleetTab = 'online' | 'tasks';
@@ -158,9 +161,11 @@ function OnlineDevices({
 function FleetTasks({
   groups,
   onOpenDevice,
+  onRequestServerStop,
 }: {
   groups: readonly FleetTaskGroup[];
   onOpenDevice: (entry: DeviceEntry) => void;
+  onRequestServerStop: (entry: DeviceEntry, state: DeviceState) => void;
 }) {
   const { t } = useTranslation();
   if (groups.length === 0) {
@@ -200,7 +205,13 @@ function FleetTasks({
                 media={group.media}
                 state={group.state}
                 showEmpty={false}
-                onStopTask={(task) => controller.stopTask(task)}
+                onStopTask={(task) => {
+                  if (task === 'server' && group.state?.server?.serving) {
+                    onRequestServerStop(group.entry, group.state);
+                  } else {
+                    controller.stopTask(task);
+                  }
+                }}
                 onStopFile={() => controller.stopTask('file')}
               />
             </div>
@@ -233,6 +244,10 @@ export function TopbarStatus({
   } = useFleetSummary(entries);
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<FleetTab | null>(null);
+  const [serverStop, setServerStop] = useState<{
+    entry: DeviceEntry;
+    state: DeviceState;
+  } | null>(null);
   const currentTab: FleetTab = tab ?? (tasks > 0 ? 'tasks' : 'online');
   if (total === 0) {
     return null;
@@ -247,7 +262,16 @@ export function TopbarStatus({
     setOpen(false);
     onOpenDevice(entry);
   };
+  const stopMode = serverStop ? preferredServerStopMode(serverStop.state) : 'pause';
+  const confirmServerStop = () => {
+    const pending = serverStop;
+    setServerStop(null);
+    if (pending) {
+      mediaControllerFor(sessionFor(pending.entry)).stopTask('server', stopMode);
+    }
+  };
   return (
+    <>
     <Popover
       opened={open}
       onChange={setOpen}
@@ -320,7 +344,13 @@ export function TopbarStatus({
             <OnlineDevices devices={onlineDevices} onOpenDevice={openDevice} />
           </Tabs.Panel>
           <Tabs.Panel value="tasks">
-            <FleetTasks groups={groups} onOpenDevice={openDevice} />
+            <FleetTasks
+              groups={groups}
+              onOpenDevice={openDevice}
+              onRequestServerStop={(entry, nextState) => {
+                setServerStop({ entry, state: nextState });
+              }}
+            />
           </Tabs.Panel>
         </Tabs>
         <div className="fleet-status-footer">
@@ -339,5 +369,15 @@ export function TopbarStatus({
         </div>
       </Popover.Dropdown>
     </Popover>
+    {serverStop ? (
+      <ServerStopDialog
+        opened
+        mode={stopMode}
+        selfHosted={serverStop.entry.addresses.some((address) => isSameOrigin(address))}
+        onCancel={() => setServerStop(null)}
+        onConfirm={confirmServerStop}
+      />
+    ) : null}
+    </>
   );
 }

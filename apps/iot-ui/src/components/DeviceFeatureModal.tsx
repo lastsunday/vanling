@@ -26,8 +26,13 @@ import { isSameOrigin } from '../endpoint';
 import { useSessionFields } from '../hooks';
 import { sessionFor } from '../hub';
 import { displayDeviceTitle } from '../identity';
-import { KNOWN_FIELDS } from '../manifest';
+import { KNOWN_FIELDS, resolveManifest, supportsAction } from '../manifest';
 import { BACKED, type DeviceInfo, type DeviceState } from '../schemas';
+import {
+  canHoldServerStop,
+  serverStopAction,
+  type ServerStopMode,
+} from '../serverInfo';
 import {
   useDeviceSnapshot,
   type DeviceSession,
@@ -41,6 +46,8 @@ import {
   StopTasksButton,
 } from './DeviceControls';
 import { LocalAccessNotice } from './LocalAccessNotice';
+import { ServerPanel } from './ServerPanel';
+import { ServerStopDialog, useServerStopConfirm, type ServerStopDialogMode } from './ServerStopDialog';
 
 const DeviceWorkspace = lazy(() =>
   import('./DeviceWorkspace').then((module) => ({ default: module.DeviceWorkspace })),
@@ -212,8 +219,12 @@ function featureBody({
   controller,
   localDisabled,
   sameOrigin,
+  serverPauseUntil,
   onEdit,
   onRemove,
+  canServerControl = true,
+  canServerConfig = true,
+  onRequestServerStop,
 }: {
   capability: CapabilityId;
   entry: DeviceEntry;
@@ -225,8 +236,12 @@ function featureBody({
   controller?: ReturnType<typeof mediaControllerFor>;
   localDisabled?: boolean;
   sameOrigin: boolean;
+  serverPauseUntil?: number | null;
   onEdit: () => void;
   onRemove: () => void;
+  canServerControl?: boolean;
+  canServerConfig?: boolean;
+  onRequestServerStop?: (mode: ServerStopMode) => void;
 }) {
   switch (capability) {
     case 'screen':
@@ -303,6 +318,20 @@ function featureBody({
           onRemove={onRemove}
         />
       );
+    case 'server':
+      return (
+        <ServerPanel
+          entry={entry}
+          state={state}
+          send={send}
+          online={online}
+          pauseUntil={serverPauseUntil}
+          sameOrigin={sameOrigin}
+          canControl={canServerControl}
+          canConfig={canServerConfig}
+          onRequestStop={onRequestServerStop ?? (() => undefined)}
+        />
+      );
   }
 }
 
@@ -361,6 +390,13 @@ function SingleFeatureOverlay({
   const status = snapshot.status;
   const online = status === 'open';
   const heading = `${t(capabilityLabelKey(capability))} · ${title}`;
+  const resolved = useMemo(
+    () => resolveManifest(snapshot.manifest, state),
+    [snapshot.manifest, state],
+  );
+  const canServerControl = supportsAction(resolved, 'system', 'web');
+  const canServerConfig = supportsAction(resolved, 'system', 'web-config');
+  const selfHosted = entry.addresses.some((address) => isSameOrigin(address));
   const send: ActionSender = (action) => {
     if (!online) {
       reportFeedback('offline', entry.id);
@@ -370,6 +406,13 @@ function SingleFeatureOverlay({
     reportFeedback(ok ? 'sent' : 'failed', entry.id);
     return ok;
   };
+  const serverConfirm = useServerStopConfirm({
+    state,
+    selfHosted,
+    onConfirm: (mode) => {
+      send(serverStopAction(mode));
+    },
+  });
   const editEntry = () => {
     onClose();
     onEdit(entry);
@@ -417,9 +460,13 @@ function SingleFeatureOverlay({
           session,
           online,
           send,
-          sameOrigin: entry.addresses.some((address) => isSameOrigin(address)),
+          sameOrigin: selfHosted,
+          serverPauseUntil: snapshot.serverPauseUntil,
           onEdit: editEntry,
           onRemove: removeEntry,
+          canServerControl,
+          canServerConfig,
+          onRequestServerStop: serverConfirm.request,
         })}
       </Suspense>
     );
@@ -455,6 +502,7 @@ function SingleFeatureOverlay({
     const x = anchor ? anchor.left + anchor.width : 24;
     const y = anchor ? anchor.top + anchor.height : 24;
     return (
+      <>
       <Popover
         opened
         onChange={(open) => {
@@ -467,8 +515,8 @@ function SingleFeatureOverlay({
         width={520}
         shadow="md"
         withinPortal
-        closeOnClickOutside
-        closeOnEscape
+        closeOnClickOutside={!serverConfirm.asking}
+        closeOnEscape={!serverConfirm.asking}
         hideDetached={false}
       >
         <Popover.Target>
@@ -486,10 +534,13 @@ function SingleFeatureOverlay({
           {content}
         </Popover.Dropdown>
       </Popover>
+      {serverConfirm.dialog}
+      </>
     );
   }
 
   return (
+    <>
     <Modal
       opened
       onClose={onClose}
@@ -510,6 +561,8 @@ function SingleFeatureOverlay({
     >
       {content}
     </Modal>
+    {serverConfirm.dialog}
+    </>
   );
 }
 
@@ -681,9 +734,54 @@ function BatchFeatureModal({
   const supportedTargets = entries.some((item) => entrySupports(item, capability));
   const online = anyOnline && supportedTargets;
   const stopScope = useId();
-  const stopSelected = () => {
+  const [serverStop, setServerStop] = useState<{
+    kind: 'server' | 'tasks';
+    mode: ServerStopDialogMode;
+  } | null>(null);
+  const batchResolved = useMemo(
+    () => resolveManifest(snapshot.manifest, state),
+    [snapshot.manifest, state],
+  );
+  const canServerControl = supportsAction(batchResolved, 'system', 'web');
+  const canServerConfig = supportsAction(batchResolved, 'system', 'web-config');
+  const servingStates = () =>
+    entries
+      .map((item) => sessionFor(item).getSnapshot().state)
+      .filter((item): item is DeviceState => Boolean(item?.server?.serving));
+  const stopModeFor = (states: DeviceState[], preferred?: ServerStopMode): ServerStopDialogMode => {
+    if (preferred === 'pause') {
+      return 'pause';
+    }
+    const holds = states.filter(canHoldServerStop).length;
+    const pauses = states.length - holds;
+    return holds > 0 && pauses > 0 ? 'mixed' : holds > 0 ? 'hold' : 'pause';
+  };
+  const requestServerStop = (mode: ServerStopMode) => {
+    setServerStop({ kind: 'server', mode: stopModeFor(servingStates(), mode) });
+  };
+  const runStopSelected = () => {
     const feedback = stopBatchTasks(entries, capability);
     reportStopResults(feedback, stopScope);
+  };
+  const stopSelected = () => {
+    const serving = servingStates();
+    if (serving.length > 0) {
+      setServerStop({ kind: 'tasks', mode: stopModeFor(serving) });
+      return;
+    }
+    runStopSelected();
+  };
+  const confirmServerStop = () => {
+    const pending = serverStop;
+    setServerStop(null);
+    if (!pending) {
+      return;
+    }
+    if (pending.kind === 'server') {
+      send(serverStopAction(pending.mode === 'pause' ? 'pause' : 'hold'));
+    } else {
+      runStopSelected();
+    }
   };
 
   return (
@@ -739,8 +837,12 @@ function BatchFeatureModal({
               controller,
               localDisabled: localHint,
               sameOrigin: entry.addresses.some((address) => isSameOrigin(address)),
+              serverPauseUntil: snapshot.serverPauseUntil,
               onEdit: () => undefined,
               onRemove: () => undefined,
+              canServerControl,
+              canServerConfig,
+              onRequestServerStop: requestServerStop,
             })}
           </Suspense>
         ) : (
@@ -757,6 +859,16 @@ function BatchFeatureModal({
           ))}
         </Stack>
       </Stack>
+      <ServerStopDialog
+        opened={serverStop !== null}
+        mode={serverStop?.mode ?? 'pause'}
+        selfHosted={entries.some((item) =>
+          item.addresses.some((address) => isSameOrigin(address)),
+        )}
+        alsoStopsTasks={serverStop?.kind === 'tasks'}
+        onCancel={() => setServerStop(null)}
+        onConfirm={confirmServerStop}
+      />
     </Modal>
   );
 }

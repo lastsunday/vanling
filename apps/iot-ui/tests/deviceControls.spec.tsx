@@ -21,6 +21,7 @@ class FakeSession {
     revision: 0,
     updatedAt: 1,
     localPermission: null,
+    serverPauseUntil: null,
   };
   getEntry = () => entry;
   getSnapshot = () => this.snapshot;
@@ -81,11 +82,13 @@ describe('device controls', () => {
 
     const list = container.querySelector('.task-list');
     expect(screen.getByText('Device recording')).toBeTruthy();
+    expect(screen.getByText('Device server')).toBeTruthy();
     expect(list?.querySelector('.task-item')).toBeTruthy();
     expect(list?.querySelector('svg')).toBeNull();
     expect(list?.querySelector('.task-level, .task-waveform')).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Stop' }));
+    const recordingRow = container.querySelector('[data-task="deviceRecording"]')!;
+    fireEvent.click(recordingRow.querySelector('button')!);
     expect(controller.getSnapshot().deviceRecording).toBe(false);
   });
 
@@ -105,6 +108,38 @@ describe('device controls', () => {
     expect(row).toBeTruthy();
     fireEvent.click(row!.querySelector('button')!);
     expect(fake.actions).toEqual([{ op: 'lighting', control: 7, pct: 0 }]);
+  });
+
+  it('confirms stopping the server task with hold on screen boards and pause on headless boards', () => {
+    const fake = new FakeSession();
+    const session = fake as unknown as DeviceSession;
+    mediaControllerFor(session);
+    const view = render(
+      <MantineProvider env="test">
+        <DeviceControls session={session} state={state} />
+      </MantineProvider>,
+    );
+    const row = view.container.querySelector('[data-task="server"]')!;
+    expect(row.textContent).toContain('Device server');
+    fireEvent.click(row.querySelector('button')!);
+    expect(screen.getByText('Stop the device server?')).toBeTruthy();
+    expect(fake.actions).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Stop server' }));
+    expect(fake.actions).toEqual([{ op: 'web', action: 'stop' }]);
+    cleanup();
+
+    fake.actions.length = 0;
+    const headlessState = { ...state, roles: [0, 0] as typeof state.roles };
+    const headless = render(
+      <MantineProvider env="test">
+        <DeviceControls session={session} state={headlessState} />
+      </MantineProvider>,
+    );
+    const headlessRow = headless.container.querySelector('[data-task="server"]')!;
+    fireEvent.click(headlessRow.querySelector('button')!);
+    expect(screen.getByText('Pause the device server?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Pause server' }));
+    expect(fake.actions).toEqual([{ op: 'web', action: 'pause' }]);
   });
 
   it('drops a stopped file from the active task list', () => {

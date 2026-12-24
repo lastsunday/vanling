@@ -1,13 +1,20 @@
 //! The device's own web server: this boot's key, whether it answers, and the counters the
 //! panel shows.
 
-use iot_core::web::DeviceKey;
+use iot_core::web::{DeviceKey, WebConfig};
+
+/// A remote pause stops serving without locking a headless board out; it resumes on its own.
+pub const SERVER_PAUSE_SECS: u16 = 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ServerState {
     /// Rebuilt on every reset, so a leaked key dies with the power; `None` with no radio.
     pub key: Option<DeviceKey>,
     pub serving: bool,
+    /// Seconds left on an automatic pause; `0` when serving or held stopped.
+    pub resume_secs: u16,
+    /// Station listeners in force, before a no-TLS build turns them plain.
+    pub web: WebConfig,
     /// Requests answered since boot.
     pub served: u32,
     /// IP-layer bytes received since boot.
@@ -35,6 +42,8 @@ impl Default for ServerState {
         Self {
             key: None,
             serving: true,
+            resume_secs: 0,
+            web: WebConfig::HTTP_ONLY,
             served: 0,
             rx_bytes: 0,
             tx_bytes: 0,

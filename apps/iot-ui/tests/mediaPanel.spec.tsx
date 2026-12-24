@@ -52,6 +52,7 @@ class FakeSession {
     revision: 0,
     updatedAt: 1,
     localPermission: null,
+    serverPauseUntil: null,
   };
 
   getEntry = () => entry;
@@ -1224,7 +1225,10 @@ describe('device card media sections', () => {
       screen.getByRole('switch', { name: 'Watch the device camera' }),
     );
     await waitFor(() => expect(container.querySelector('canvas')).toBeTruthy());
-    expect(container.querySelectorAll('.mantine-Select-root')).toHaveLength(1);
+    expect(container.querySelectorAll('.mantine-Select-root')).toHaveLength(4);
+    expect(deviceCard?.textContent).toContain('Resolution');
+    expect(deviceCard?.textContent).toContain('Quality');
+    expect(deviceCard?.textContent).toContain('Image format');
 
     fireEvent.click(
       screen.getByRole('switch', { name: 'Watch the device camera' }),

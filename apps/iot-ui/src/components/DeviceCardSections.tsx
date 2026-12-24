@@ -60,24 +60,32 @@ import {
   CameraIcon,
   ChevronDownIcon,
   ChevronUpIcon,
-  CodeIcon,
   DevicesIcon,
   DragIcon,
   EyeIcon,
   EyeOffIcon,
   InfoIcon,
   LampIcon,
+  LockIcon,
   MicIcon,
   MotionIcon,
   MusicIcon,
   PinIcon,
+  ServerIcon,
   SignalIcon,
   SunIcon,
 } from './Icons';
-import { DeviceCapabilities } from './DeviceCapabilities';
 import { DeviceMotionSummary } from './DeviceMotionSummary';
 import { CopyValueButton } from './CopyValueButton';
 import { MiniBars, SegmentMeter, type MeterTone } from './MetricCharts';
+import {
+  certDownloadUrl,
+  effectiveServerUrl,
+  serverPauseCountdown,
+  serverPorts,
+  type ServerStopMode,
+} from '../serverInfo';
+import { ServerPanel } from './ServerPanel';
 
 const DisplaySectionContent = lazy(() =>
   import('./workspace/DisplayPanel').then((module) => ({ default: module.DisplaySectionContent })),
@@ -102,7 +110,7 @@ const TITLE_KEYS: Record<SectionId, string> = {
   attitude: 'attitude',
   'system-network': 'systemNetwork',
   system: 'system',
-  'system-api': 'systemApi',
+  server: 'server',
 };
 
 function SectionGlyph({ id, size = 15 }: { id: SectionId; size?: number }) {
@@ -125,8 +133,8 @@ function SectionGlyph({ id, size = 15 }: { id: SectionId; size?: number }) {
       return <SignalIcon size={size} />;
     case 'system':
       return <DevicesIcon size={size} />;
-    case 'system-api':
-      return <CodeIcon size={size} />;
+    case 'server':
+      return <ServerIcon size={size} />;
   }
 }
 
@@ -155,6 +163,8 @@ export function sectionRunning(
       return mediaActiveTasks(media, state).some((task) => MIC_TASKS.has(task));
     case 'media-video':
       return media.deviceVideo || media.remote || media.cameraRecording;
+    case 'server':
+      return Boolean(state.server?.serving);
     default:
       return false;
   }
@@ -166,6 +176,7 @@ function SectionIconButton({
   pinned,
   active,
   running,
+  countdown = 0,
   onActivate,
   onTogglePin,
 }: {
@@ -174,6 +185,7 @@ function SectionIconButton({
   pinned: boolean;
   active: boolean;
   running: boolean;
+  countdown?: number;
   onActivate: () => void;
   onTogglePin: () => void;
 }) {
@@ -201,15 +213,22 @@ function SectionIconButton({
     }, 500);
   };
 
+  const accessibleLabel =
+    countdown > 0 ? t('device.serverIconPaused', { count: countdown }) : label;
+  const title =
+    countdown > 0
+      ? `${label} · ${t('device.serverIconPaused', { count: countdown })} · ${t('device.longPressHint')}`
+      : `${label} · ${t('device.longPressHint')}`;
+
   return (
     <button
       type="button"
-      className={`card-section-icon${active ? ' active' : ''}${pinned ? ' pinned' : ''}`}
+      className={`card-section-icon${active ? ' active' : ''}${pinned ? ' pinned' : ''}${countdown > 0 ? ' is-countdown' : ''}`}
       data-section={id}
       data-pinned={pinned ? 'true' : 'false'}
-      aria-label={label}
+      aria-label={accessibleLabel}
       aria-pressed={active}
-      title={`${label} · ${t('device.longPressHint')}`}
+      title={title}
       onPointerDown={begin}
       onPointerUp={clear}
       onPointerLeave={clear}
@@ -230,6 +249,11 @@ function SectionIconButton({
         </span>
       ) : null}
       {running ? <span className="card-section-running" aria-hidden /> : null}
+      {countdown > 0 ? (
+        <span className="card-section-countdown mono" aria-hidden>
+          {countdown}
+        </span>
+      ) : null}
     </button>
   );
 }
@@ -394,6 +418,77 @@ function NetworkRow({ state, history }: { state: DeviceState; history?: DeviceHi
   );
 }
 
+function ServerRow({
+  state,
+  address,
+  pauseUntil,
+}: {
+  state: DeviceState;
+  address?: string | null;
+  pauseUntil?: number | null;
+}) {
+  const { t } = useTranslation();
+  const now = useNow();
+  const server = state.server;
+  if (!server) {
+    return null;
+  }
+  const ports = serverPorts(server);
+  const countdown = serverPauseCountdown(server, pauseUntil, now);
+  const status = server.serving
+    ? t('device.serverServing')
+    : countdown > 0
+      ? t('device.serverPaused', { count: countdown })
+      : t('device.serverStopped');
+  const security = server.https ? t('device.serverTls') : t('device.serverHttp');
+  const endpoint = effectiveServerUrl(address, server);
+  const certHref = certDownloadUrl(address, server);
+  return (
+    <div className="card-server" role="group" aria-label={t('device.server')}>
+      <span className="card-server-mark" aria-hidden>
+        <ServerIcon size={14} />
+        {server.https ? <LockIcon size={10} /> : null}
+      </span>
+      <span className="card-server-label">{t('device.server')}</span>
+      <span className={`card-phase ${server.serving ? 'phase-connected' : 'phase-off'}`}>
+        {status}
+      </span>
+      <span className={`card-server-security${server.https ? ' is-tls' : ''}`}>{security}</span>
+      {server.redirect && server.http && server.https ? (
+        <span className="card-server-redirect">{t('device.serverRedirect')}</span>
+      ) : null}
+      <span className="card-server-port">
+        <span className="card-network-label">{t('device.serverPort')}</span>
+        <span className="mono">{ports}</span>
+      </span>
+      {endpoint ? (
+        <span className="card-server-endpoint">
+          <a
+            className="card-server-link mono"
+            href={endpoint}
+            target="_blank"
+            rel="noreferrer"
+            title={t('device.serverOpen')}
+          >
+            {endpoint}
+          </a>
+          <CopyValueButton
+            value={endpoint}
+            copyLabel={t('device.serverCopyAddress')}
+            copiedLabel={t('common.copied')}
+            failedLabel={t('common.copyFailed')}
+          />
+        </span>
+      ) : null}
+      {certHref ? (
+        <a className="card-server-cert" href={certHref} download="vanling-ca.der">
+          {t('device.serverCert')}
+        </a>
+      ) : null}
+    </div>
+  );
+}
+
 function MetricTile({
   label,
   value,
@@ -524,6 +619,7 @@ export function BasicInfo({
   audioActive,
   status,
   provisional,
+  serverPauseUntil,
   onOpenAttitude,
 }: {
   entry: DeviceEntry;
@@ -534,6 +630,7 @@ export function BasicInfo({
   audioActive: boolean;
   status?: SessionStatus;
   provisional?: boolean;
+  serverPauseUntil?: number | null;
   onOpenAttitude?: () => void;
 }) {
   const { t } = useTranslation();
@@ -594,6 +691,13 @@ export function BasicInfo({
       </div>
       <NowRow state={state} updatedAt={updatedAt} />
       <NetworkRow state={state} history={history} />
+      <ServerRow
+        state={state}
+        address={
+          entry.addresses[0] ?? (state.link.address ? `http://${state.link.address}` : null)
+        }
+        pauseUntil={serverPauseUntil}
+      />
       <div className="card-metrics">
         <MetricTile
           label={t('system.heap')}
@@ -685,9 +789,6 @@ export function BasicInfo({
         />
       </div>
       <div className="card-basic-foot">
-        <div className="card-capabilities">
-          <DeviceCapabilities state={state} compact />
-        </div>
         <DeviceMotionSummary state={state} compact onOpen={onOpenAttitude} />
       </div>
     </section>
@@ -707,11 +808,15 @@ function SectionBody({
   status,
   provisional,
   views,
+  serverPauseUntil,
   send,
   sameOrigin,
   onEdit,
   onRemove,
   onOpenAttitude,
+  canServerControl,
+  canServerConfig,
+  onRequestServerStop,
 }: {
   section: SectionId;
   entry: DeviceEntry;
@@ -725,11 +830,15 @@ function SectionBody({
   views?: readonly View[];
   status?: SessionStatus;
   provisional?: boolean;
+  serverPauseUntil?: number | null;
   send: ActionSender;
   sameOrigin: boolean;
   onEdit: () => void;
   onRemove: () => void;
   onOpenAttitude?: () => void;
+  canServerControl?: boolean;
+  canServerConfig?: boolean;
+  onRequestServerStop?: (mode: ServerStopMode) => void;
 }) {
   const { t } = useTranslation();
   const group: SectionGroup = groupOfSection(section);
@@ -745,7 +854,23 @@ function SectionBody({
         audioActive={audioLevelActive(state, media)}
         status={status}
         provisional={provisional}
+        serverPauseUntil={serverPauseUntil}
         onOpenAttitude={onOpenAttitude}
+      />
+    );
+  }
+  if (section === 'server') {
+    return (
+      <ServerPanel
+        entry={entry}
+        state={state}
+        send={send}
+        online={online}
+        pauseUntil={serverPauseUntil}
+        sameOrigin={sameOrigin}
+        canControl={canServerControl}
+        canConfig={canServerConfig}
+        onRequestStop={onRequestServerStop ?? (() => undefined)}
       />
     );
   }
@@ -844,6 +969,7 @@ export function DeviceCardSections({
   activeId,
   status,
   provisional,
+  serverPauseUntil,
   prefs,
   onActivate,
   onTogglePin,
@@ -854,6 +980,9 @@ export function DeviceCardSections({
   onEdit,
   onRemove,
   onOpenAttitude,
+  canServerControl,
+  canServerConfig,
+  onRequestServerStop,
   send,
 }: {
   entry: DeviceEntry;
@@ -869,6 +998,7 @@ export function DeviceCardSections({
   activeId: SectionId | null;
   status?: SessionStatus;
   provisional?: boolean;
+  serverPauseUntil?: number | null;
   prefs: CardSectionPrefs;
   onActivate: (id: SectionId) => void;
   onTogglePin: (id: SectionId) => void;
@@ -879,9 +1009,13 @@ export function DeviceCardSections({
   onEdit: () => void;
   onRemove: () => void;
   onOpenAttitude?: () => void;
+  canServerControl?: boolean;
+  canServerConfig?: boolean;
+  onRequestServerStop?: (mode: ServerStopMode) => void;
   send: ActionSender;
 }) {
   const { t } = useTranslation();
+  const now = useNow();
   const [dragId, setDragId] = useState<SectionId | null>(null);
   const [overId, setOverId] = useState<SectionId | null>(null);
   const availableSet = new Set(available);
@@ -959,11 +1093,15 @@ export function DeviceCardSections({
         status={status}
         provisional={provisional}
         views={views}
+        serverPauseUntil={serverPauseUntil}
         send={send}
         sameOrigin={sameOrigin}
         onEdit={onEdit}
         onRemove={onRemove}
         onOpenAttitude={onOpenAttitude}
+        canServerControl={canServerControl}
+        canServerConfig={canServerConfig}
+        onRequestServerStop={onRequestServerStop}
       />
     </div>
   );
@@ -987,6 +1125,11 @@ export function DeviceCardSections({
             pinned={pinned.includes(id)}
             active={current === id}
             running={sectionRunning(id, state, media)}
+            countdown={
+              id === 'server'
+                ? serverPauseCountdown(state.server, serverPauseUntil, now)
+                : 0
+            }
             onActivate={() => activate(id)}
             onTogglePin={() => togglePin(id)}
           />

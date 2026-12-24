@@ -6,21 +6,20 @@ mod tests;
 
 use iot_core::provision::{MAC_TEXT_BYTES, mac_text};
 use iot_core::ui::panel::GLYPH;
-use iot_core::ui::text::{Fmt, format_ipv4, format_u32};
+use iot_core::ui::text::{Fmt, format_ipv4, format_u16, format_u32};
 use iot_core::ui::{Children, Row, Style, Text};
-use iot_core::web::HTTP_PORT;
+use iot_core::web::WebConfig;
 
-use crate::services::gesture;
 use crate::shared::i18n::Msg;
-use crate::shared::intent::{BusinessIntent, InputIntent, WebIntent};
+use crate::shared::intent::{BusinessIntent, WebIntent};
 use crate::shared::model::DeviceState;
-use crate::shared::page::{Body, CONTENT_W, RUN, Title};
+use crate::shared::page::{Body, CONTENT_W, RUN, Scroller, Title};
 use crate::shared::snapshot::{FrameSnapshot, PageContext, PageSnapshot, ServerSnapshot};
+use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::tag::Tag;
-use crate::shared::ui::interaction::target::Target;
-use crate::shared::ui::widgets::{Button, PasswordField};
+use crate::shared::ui::widgets::{Button, PasswordField, Switch};
 
-use super::super::{LocalPage, PageDescriptor, Repaint, Service};
+use super::super::{LocalPage, PageDescriptor, Repaint, ScrollPage, Service};
 
 const KEY_W: i16 = 24 * GLYPH as i16;
 const BUTTON_W: i16 = 64;
@@ -30,10 +29,12 @@ const BUTTON_W: i16 = 64;
 enum Action {
     Key = 1,
     Serve,
+    Tls,
+    Redirect,
 }
 
 impl Tag for Action {
-    const ALL: &'static [Self] = &[Self::Key, Self::Serve];
+    const ALL: &'static [Self] = &[Self::Key, Self::Serve, Self::Tls, Self::Redirect];
 
     fn tag(self) -> u16 {
         self as u16
@@ -41,14 +42,16 @@ impl Tag for Action {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct ServerPage {
+pub struct ServerBody {
     /// A tap on the key shows it until the page is left.
     revealed: bool,
 }
 
-impl Service for ServerPage {}
+pub type ServerPage = ScrollPage<ServerBody, 1>;
 
-impl LocalPage for ServerPage {
+impl Service for ServerBody {}
+
+impl LocalPage for ServerBody {
     fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let lang = snapshot.lang;
@@ -72,32 +75,83 @@ impl LocalPage for ServerPage {
         } else {
             Msg::ControlStart
         });
+        let port = port_text(server.web);
+        let tls = t(if server.web.https { Msg::On } else { Msg::Off });
+        let redirect = t(if server.web.redirect {
+            Msg::On
+        } else {
+            Msg::Off
+        });
+        let has_tls = cfg!(feature = "tls");
+        let redirect_ready = has_tls && server.web.http && server.web.https;
         Body((
             Title(t(Msg::ServerTitle)),
-            reading(
-                b"IP",
-                Text::new(format_ipv4(link.address.map(|a| a.octets())), RUN),
-            ),
-            reading(b"PORT", Text::new(format_u32(u32::from(HTTP_PORT)), RUN)),
-            reading(b"MODE", Text::new(mode, RUN)),
-            reading(b"MAC", Text::new(format_mac(snapshot.mac), RUN)),
-            reading(
-                b"KEY",
-                PasswordField::new(key)
-                    .width(KEY_W)
-                    .reveal(snapshot.pages.server_page.revealed)
-                    .tag(Action::Key.tag()),
-            ),
-            reading(b"REQ", Text::new(format_u32(server.served), RUN)),
-            reading(b"HEAP", Text::new(format_u32(server.heap_free), RUN)),
-            Row::new(
-                Style::new().width(CONTENT_W).between(),
+            Scroller::new(
+                snapshot.pages.scroll.first(),
                 (
-                    Text::new(b"WEB", RUN),
-                    Text::new(serving, RUN),
-                    Button::new(control)
-                        .width(BUTTON_W)
-                        .tag(Action::Serve.tag()),
+                    reading(
+                        b"IP",
+                        Text::new(format_ipv4(link.address.map(|a| a.octets())), RUN),
+                    ),
+                    reading(b"PORT", Text::new(port, RUN)),
+                    reading(b"MODE", Text::new(mode, RUN)),
+                    reading(b"MAC", Text::new(format_mac(snapshot.mac), RUN)),
+                    reading(
+                        b"KEY",
+                        PasswordField::new(key)
+                            .width(KEY_W)
+                            .reveal(snapshot.pages.server_page.revealed)
+                            .tag(Action::Key.tag()),
+                    ),
+                    reading(b"REQ", Text::new(format_u32(server.served), RUN)),
+                    reading(b"HEAP", Text::new(format_u32(server.heap_free), RUN)),
+                    Row::new(
+                        Style::new().width(CONTENT_W).between(),
+                        (
+                            Text::new(b"WEB", RUN),
+                            Text::new(serving, RUN),
+                            Button::new(control)
+                                .width(BUTTON_W)
+                                .tag(Action::Serve.tag()),
+                        ),
+                    ),
+                    (!server.serving && server.resume_secs > 0).then(|| {
+                        reading(
+                            t(Msg::ResumeIn),
+                            Row::new(
+                                Style::new().gap(4).middle(),
+                                (
+                                    Text::new(format_u16(server.resume_secs), RUN),
+                                    Text::new(t(Msg::Seconds), RUN),
+                                ),
+                            ),
+                        )
+                    }),
+                    Row::new(
+                        Style::new().width(CONTENT_W).between(),
+                        (
+                            Row::new(
+                                Style::new().gap(4).middle(),
+                                (
+                                    Text::new(b"TLS", RUN),
+                                    Text::new(tls, RUN),
+                                    Switch::new(server.web.https)
+                                        .state(State::NONE.then(State::DISABLED, !has_tls))
+                                        .tag(Action::Tls.tag()),
+                                ),
+                            ),
+                            Row::new(
+                                Style::new().gap(4).middle(),
+                                (
+                                    Text::new(b"REDIR", RUN),
+                                    Text::new(redirect, RUN),
+                                    Switch::new(server.web.redirect)
+                                        .state(State::NONE.then(State::DISABLED, !redirect_ready))
+                                        .tag(Action::Redirect.tag()),
+                                ),
+                            ),
+                        ),
+                    ),
                 ),
             ),
         ))
@@ -112,16 +166,17 @@ impl LocalPage for ServerPage {
             Action::Serve => Some(BusinessIntent::Web(WebIntent::SetServing(
                 !state.server.serving,
             ))),
+            Action::Tls if cfg!(feature = "tls") => Some(BusinessIntent::Web(WebIntent::SetWeb(
+                state.server.web.with_https(!state.server.web.https),
+            ))),
+            Action::Tls => None,
+            Action::Redirect if state.server.web.http && state.server.web.https => {
+                Some(BusinessIntent::Web(WebIntent::SetWeb(
+                    state.server.web.with_redirect(!state.server.web.redirect),
+                )))
+            }
+            Action::Redirect => None,
         }
-    }
-
-    fn on_target(
-        &mut self,
-        op: &InputIntent,
-        state: &DeviceState,
-        target: &Target,
-    ) -> Option<BusinessIntent> {
-        self.handle_event(gesture::claim(op, target)?, state)
     }
 
     fn on_leave(&mut self) {
@@ -134,8 +189,17 @@ impl LocalPage for ServerPage {
         };
     }
 
-    fn descriptor() -> PageDescriptor {
-        PageDescriptor::new(Self::view).with_repaints(Repaint::When(server_moved))
+    fn scroll_descriptor() -> PageDescriptor {
+        PageDescriptor::scrolling(Self::view).with_repaints(Repaint::When(server_moved))
+    }
+}
+
+fn port_text(web: WebConfig) -> &'static [u8] {
+    match (web.http, web.https) {
+        (true, true) => b"80/443",
+        (true, false) => b"80",
+        (false, true) => b"443",
+        (false, false) => b"-",
     }
 }
 

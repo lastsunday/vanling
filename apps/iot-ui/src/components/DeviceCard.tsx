@@ -10,6 +10,8 @@ import {
 } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import type { ActionSender } from '../action';
+import { isSameOrigin } from '../endpoint';
+import type { ServerStopMode } from '../serverInfo';
 import type { DeviceEntry } from '../devices';
 import { deviceStore } from '../devices';
 import { useSessionFields } from '../hooks';
@@ -32,6 +34,7 @@ import { DeviceCardSections } from './DeviceCardSections';
 import { LocalAccessNotice } from './LocalAccessNotice';
 import { DeviceTaskIndicator } from './DeviceTaskIndicator';
 import { reportFeedback } from './DeviceControls';
+import { useServerStopConfirm } from './ServerStopDialog';
 import { DragIcon, MoreIcon } from './Icons';
 
 function fallbackInfo(entry: DeviceEntry): DeviceInfo {
@@ -100,6 +103,9 @@ export function DeviceCard({
   const online = status === 'open';
   const disconnected = status === 'disconnected';
   const canReboot = supportsAction(resolved, 'system', 'reboot');
+  const canServerControl = supportsAction(resolved, 'system', 'web');
+  const canServerConfig = supportsAction(resolved, 'system', 'web-config');
+  const sameOrigin = entry.addresses.some((address) => isSameOrigin(address));
   const views = resolved.supported ? resolved.views : [];
   const sendAction: ActionSender = (action) => {
     if (!online) {
@@ -110,16 +116,21 @@ export function DeviceCard({
     reportFeedback(ok ? 'sent' : 'failed', entry.id);
     return ok;
   };
-  const stopTask = (task: MediaTask) => {
-    controller.stopTask(task);
+  const stopTask = (task: MediaTask, mode?: ServerStopMode) => {
+    controller.stopTask(task, mode);
     reportFeedback('stopped', entry.id);
   };
+  const serverConfirm = useServerStopConfirm({
+    state,
+    selfHosted: sameOrigin,
+    onConfirm: (mode) => stopTask('server', mode),
+  });
   const stopFile = () => {
     controller.stopFile();
     reportFeedback('stopped', entry.id);
   };
-  const stopAllTasks = () => {
-    reportFeedback(controller.stopAllTasks(), entry.id);
+  const stopAllTasks = (mode?: ServerStopMode) => {
+    reportFeedback(controller.stopAllTasks(mode), entry.id);
   };
   const setHidden = (hidden: boolean) => {
     update((current) => ({ ...current, hidden }));
@@ -273,6 +284,7 @@ export function DeviceCard({
               onStopTask={stopTask}
               onStopFile={stopFile}
               onStopAll={stopAllTasks}
+              selfHosted={sameOrigin}
             />
           </div>
         ) : null}
@@ -341,6 +353,7 @@ export function DeviceCard({
           activeId={activeId}
           status={status}
           provisional={snapshot.device === null}
+          serverPauseUntil={snapshot.serverPauseUntil}
           prefs={prefs}
           onActivate={activateSection}
           onTogglePin={togglePin}
@@ -351,6 +364,9 @@ export function DeviceCard({
           onEdit={onEdit}
           onRemove={onRemove}
           onOpenAttitude={() => onOpen(selectionForSection('attitude'))}
+          canServerControl={canServerControl}
+          canServerConfig={canServerConfig}
+          onRequestServerStop={serverConfirm.request}
           send={sendAction}
         />
       ) : (
@@ -399,6 +415,7 @@ export function DeviceCard({
           </Group>
         </Stack>
       </Modal>
+      {serverConfirm.dialog}
     </article>
   );
 }

@@ -2,9 +2,11 @@ use super::LANE_VIDEO_IN;
 use zune_jpeg::JpegDecoder;
 use zune_jpeg::zune_core::bytestream::ZCursor;
 
-/// What the browser camera packs; keep in step with `iot-ui/src/media.ts`.
-pub(super) const UPLINK_WIDTH: usize = 160;
-pub(super) const UPLINK_HEIGHT: usize = 120;
+/// What the browser camera sends: a 320x240 JPEG at quality 60. Geometry comes from the
+/// firmware so the tool cannot drift from it.
+pub(super) const UPLINK_WIDTH: usize = iot_core::drivers::media::REMOTE_WIDTH;
+pub(super) const UPLINK_HEIGHT: usize = iot_core::drivers::media::REMOTE_HEIGHT;
+const UPLINK_QUALITY: u8 = 60;
 
 pub(super) struct Stats {
     pub(super) width: usize,
@@ -111,10 +113,7 @@ pub(super) fn chroma_over_brightness(pixels: &[u8], width: usize, height: usize)
 /// A moving bar over a colour ramp: a still scene cannot prove that a stale frame is not what
 /// the device is showing.
 pub(super) fn remote_frame(index: usize) -> Vec<u8> {
-    let mut packet = vec![0u8; 5 + UPLINK_WIDTH * UPLINK_HEIGHT * 2];
-    packet[0] = LANE_VIDEO_IN;
-    packet[1..3].copy_from_slice(&(UPLINK_WIDTH as u16).to_be_bytes());
-    packet[3..5].copy_from_slice(&(UPLINK_HEIGHT as u16).to_be_bytes());
+    let mut pixels = vec![0u8; UPLINK_WIDTH * UPLINK_HEIGHT * 2];
     let bar = index % UPLINK_WIDTH;
     for y in 0..UPLINK_HEIGHT {
         for x in 0..UPLINK_WIDTH {
@@ -127,9 +126,24 @@ pub(super) fn remote_frame(index: usize) -> Vec<u8> {
             let green = ((y * 63) / UPLINK_HEIGHT) as u16;
             let blue = if near { 0x1f } else { 0x08 };
             let pixel = (red << 11) | (green << 5) | blue;
-            let at = 5 + (y * UPLINK_WIDTH + x) * 2;
-            packet[at..at + 2].copy_from_slice(&pixel.to_be_bytes());
+            let at = (y * UPLINK_WIDTH + x) * 2;
+            pixels[at..at + 2].copy_from_slice(&pixel.to_be_bytes());
         }
     }
+    let mut jpeg = vec![0u8; 64 * 1_024];
+    let len = iot_core::drivers::media::encode_jpeg565(
+        &pixels,
+        UPLINK_WIDTH,
+        UPLINK_HEIGHT,
+        1,
+        UPLINK_QUALITY,
+        &mut jpeg,
+    )
+    .expect("the synthetic frame fits the encode buffer");
+    let mut packet = Vec::with_capacity(5 + len);
+    packet.push(LANE_VIDEO_IN);
+    packet.extend_from_slice(&(UPLINK_WIDTH as u16).to_be_bytes());
+    packet.extend_from_slice(&(UPLINK_HEIGHT as u16).to_be_bytes());
+    packet.extend_from_slice(&jpeg[..len]);
     packet
 }

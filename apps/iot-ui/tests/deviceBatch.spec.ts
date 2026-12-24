@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyBatch } from '../src/deviceBatch';
+import { applyBatch, batchSendAction } from '../src/deviceBatch';
 import type { DeviceEntry } from '../src/devices';
 import type { DeviceSnapshot } from '../src/session';
+import type { DeviceState } from '../src/schemas';
 import { info, makeEntry, state } from './fixtures';
 
 const host = vi.hoisted(() => ({
@@ -149,5 +150,31 @@ describe('device batch actions', () => {
 
     expect(applyBatch([entryA], 'stop')).toEqual({ [entryA.id]: 'none' });
     expect(controller.stopAllTasks).not.toHaveBeenCalled();
+  });
+
+  it('converts batch server stops to timed pause for headless boards', () => {
+    const screen = install(entryA, openSnapshot());
+    const headless = install(
+      entryB,
+      openSnapshot({ state: { ...state, roles: [0, 0] as DeviceState['roles'] } }),
+    );
+
+    expect(
+      batchSendAction([entryA, entryB], 'server', { op: 'web', action: 'stop' }),
+    ).toEqual({ [entryA.id]: 'sent', [entryB.id]: 'sent' });
+    expect(screen.sendAction).toHaveBeenCalledWith({ op: 'web', action: 'stop' });
+    expect(headless.sendAction).toHaveBeenCalledWith({ op: 'web', action: 'pause' });
+  });
+
+  it('skips devices without a server capability', () => {
+    const missing = install(
+      entryA,
+      openSnapshot({ state: { ...state, server: undefined } }),
+    );
+
+    expect(batchSendAction([entryA], 'server', { op: 'web', action: 'serve' })).toEqual({
+      [entryA.id]: 'unsupported',
+    });
+    expect(missing.sendAction).not.toHaveBeenCalled();
   });
 });

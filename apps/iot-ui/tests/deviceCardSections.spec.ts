@@ -1,7 +1,14 @@
-import { describe, expect, it } from 'vitest';
-import { sectionRunning } from '../src/components/DeviceCardSections';
+import { createElement, useState } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MantineProvider } from '@mantine/core';
+import type { ActionSender } from '../src/action';
+import { DeviceCardSections, sectionRunning } from '../src/components/DeviceCardSections';
+import { resolveManifest } from '../src/manifest';
 import type { MediaSnapshot } from '../src/mediaController';
-import { state } from './fixtures';
+import { availableSections, type SectionId } from '../src/sections';
+import type { DeviceSession } from '../src/session';
+import { info, makeEntry, manifest, state } from './fixtures';
 
 const media = {} as MediaSnapshot;
 
@@ -69,5 +76,180 @@ describe('card section running indicators', () => {
         media,
       ),
     ).toBe(true);
+  });
+});
+
+function CardSectionsHarness({
+  deviceState = state,
+  canServerControl = true,
+  canServerConfig = true,
+  online = true,
+  serverPauseUntil = null,
+  onRequestServerStop = vi.fn(),
+  send = vi.fn(() => true) as ActionSender,
+}: {
+  deviceState?: typeof state;
+  canServerControl?: boolean;
+  canServerConfig?: boolean;
+  online?: boolean;
+  serverPauseUntil?: number | null;
+  onRequestServerStop?: (mode: 'hold' | 'pause') => void;
+  send?: ActionSender;
+}) {
+  const [activeId, setActiveId] = useState<SectionId | null>(null);
+  const resolved = resolveManifest(manifest, deviceState);
+  return createElement(DeviceCardSections, {
+    entry: makeEntry({ addresses: ['http://192.168.1.20'] }),
+    info,
+    state: deviceState,
+    session: {} as DeviceSession,
+    media: {} as MediaSnapshot,
+    updatedAt: 1,
+    online,
+    views: resolved.views,
+    available: availableSections(resolved, deviceState),
+    activeId,
+    status: 'open',
+    provisional: false,
+    serverPauseUntil,
+    prefs: { pinned: [], collapsed: [], hidden: false },
+    onActivate: (id: SectionId) => setActiveId((current) => (current === id ? null : id)),
+    onTogglePin: vi.fn(),
+    onToggleCollapse: vi.fn(),
+    onMovePinned: vi.fn(),
+    onReorderPinned: vi.fn(),
+    onSetHidden: vi.fn(),
+    onEdit: vi.fn(),
+    onRemove: vi.fn(),
+    canServerControl,
+    canServerConfig,
+    onRequestServerStop,
+    send,
+  });
+}
+
+function renderSections(props: Parameters<typeof CardSectionsHarness>[0] = {}) {
+  return render(
+    createElement(
+      MantineProvider,
+      { env: 'test' },
+      createElement(CardSectionsHarness, props),
+    ),
+  );
+}
+
+beforeEach(async () => {
+  await import('../src/i18n');
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe('card section server entry', () => {
+  it('opens the server panel from the header icon row and marks it running', () => {
+    const onRequestServerStop = vi.fn();
+    renderSections({ onRequestServerStop });
+    const icon = document.querySelector<HTMLButtonElement>('button[data-section="server"]');
+    expect(icon).toBeTruthy();
+    expect(icon?.getAttribute('aria-label')).toBe('Server');
+    expect(icon?.querySelector('.card-section-running')).toBeTruthy();
+    expect(document.querySelector('.server-panel')).toBeNull();
+
+    fireEvent.click(icon!);
+    expect(document.querySelector('.server-panel')).toBeTruthy();
+    expect(screen.getByText('Built-in device web server')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    expect(onRequestServerStop).toHaveBeenLastCalledWith('pause');
+    fireEvent.click(screen.getByRole('button', { name: 'Stop server' }));
+    expect(onRequestServerStop).toHaveBeenLastCalledWith('hold');
+  });
+
+  it('gates server panel controls on manifest web support and hides the icon without server state', () => {
+    const view = renderSections({ canServerControl: false });
+    fireEvent.click(document.querySelector('button[data-section="server"]')!);
+    expect(screen.getByRole('button', { name: 'Pause' }).hasAttribute('disabled')).toBe(true);
+    expect(screen.getByRole('button', { name: 'Stop server' }).hasAttribute('disabled')).toBe(true);
+    expect(screen.getByText('This firmware or device does not support server controls.')).toBeTruthy();
+    view.unmount();
+
+    const configView = renderSections({ canServerConfig: false });
+    fireEvent.click(document.querySelector('button[data-section="server"]')!);
+    expect(
+      (screen.getByRole('switch', { name: 'HTTP' }) as HTMLInputElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: 'Pause' }) as HTMLButtonElement).disabled,
+    ).toBe(false);
+    expect(screen.getByText('This firmware or device does not support server controls.')).toBeTruthy();
+    configView.unmount();
+
+    renderSections({ deviceState: { ...state, server: undefined } });
+    expect(document.querySelector('button[data-section="server"]')).toBeNull();
+  });
+
+  it('lights the server running dot only while serving', () => {
+    expect(sectionRunning('server', state, media)).toBe(true);
+    expect(
+      sectionRunning(
+        'server',
+        { ...state, server: { ...state.server!, serving: false, resumeIn: 20 } },
+        media,
+      ),
+    ).toBe(false);
+  });
+
+  it('shows and ticks the server pause countdown badge even while offline', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    const paused = {
+      ...state,
+      server: { ...state.server!, serving: false, resumeIn: 42 },
+    };
+    renderSections({
+      deviceState: paused,
+      online: false,
+      serverPauseUntil: Date.now() + 42_000,
+    });
+    let icon = document.querySelector<HTMLButtonElement>('button[data-section="server"]')!;
+    expect(icon.getAttribute('aria-label')).toBe('Server paused, resumes in 42s');
+    expect(icon.classList.contains('is-countdown')).toBe(true);
+    expect(icon.querySelector('.card-section-running')).toBeNull();
+    expect(icon.querySelector('.card-section-countdown')?.textContent).toBe('42');
+
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    icon = document.querySelector<HTMLButtonElement>('button[data-section="server"]')!;
+    expect(icon.getAttribute('aria-label')).toBe('Server paused, resumes in 41s');
+    expect(icon.querySelector('.card-section-countdown')?.textContent).toBe('41');
+
+    act(() => {
+      vi.advanceTimersByTime(41_000);
+    });
+    icon = document.querySelector<HTMLButtonElement>('button[data-section="server"]')!;
+    expect(icon.getAttribute('aria-label')).toBe('Server');
+    expect(icon.classList.contains('is-countdown')).toBe(false);
+    expect(icon.querySelector('.card-section-countdown')).toBeNull();
+    cleanup();
+
+    renderSections({
+      deviceState: {
+        ...state,
+        server: { ...state.server!, serving: false, resumeIn: 0 },
+      },
+    });
+    icon = document.querySelector<HTMLButtonElement>('button[data-section="server"]')!;
+    expect(icon.querySelector('.card-section-countdown')).toBeNull();
+  });
+
+  it('orders the server icon left of the system icon in the header bar', () => {
+    renderSections();
+    const ids = Array.from(
+      document.querySelectorAll<HTMLElement>('.card-section-bar button[data-section]'),
+    ).map((button) => button.dataset.section);
+    expect(ids.indexOf('server')).toBeGreaterThanOrEqual(0);
+    expect(ids.indexOf('server')).toBeLessThan(ids.indexOf('system'));
   });
 });

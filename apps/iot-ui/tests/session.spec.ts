@@ -324,6 +324,106 @@ describe('a device session', () => {
     follower.close();
   });
 
+  it('keeps a server pause deadline across reconnect and clears it on resume', () => {
+    vi.stubGlobal('BroadcastChannel', undefined);
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    const session = new DeviceSession(entry);
+    const socket = FakeSocket.sockets[0]!;
+    socket.open();
+    socket.receive({ t: 'ready' });
+    socket.receive({ t: 'describe', id: 1, device: info, manifest });
+    const paused = {
+      ...state,
+      server: { ...state.server!, serving: false, resumeIn: 42 },
+    };
+    socket.receive({ t: 'state', state: paused });
+    const until = Date.now() + 42_000;
+    expect(session.getSnapshot().serverPauseUntil).toBe(until);
+
+    vi.advanceTimersByTime(1_000);
+    socket.receive({ t: 'state', state: paused });
+    expect(session.getSnapshot().serverPauseUntil).toBe(until);
+
+    expect(session.sendAction({ op: 'system', action: 'reboot' })).toBe(true);
+    expect(session.getSnapshot().status).toBe('lost');
+    expect(session.getSnapshot().serverPauseUntil).toBe(until);
+    vi.advanceTimersByTime(600);
+    const next = FakeSocket.sockets[1]!;
+    next.open();
+    next.receive({ t: 'ready' });
+    next.receive({ t: 'describe', id: 1, device: info, manifest });
+    next.receive({
+      t: 'state',
+      state: { ...paused, server: { ...paused.server!, resumeIn: 41 } },
+    });
+    expect(session.getSnapshot().serverPauseUntil).toBe(until);
+
+    next.receive({ t: 'state', state });
+    expect(session.getSnapshot().serverPauseUntil).toBeNull();
+    session.close();
+  });
+
+  it('does not reconnect while a known server pause is counting down', () => {
+    vi.stubGlobal('BroadcastChannel', undefined);
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    const session = new DeviceSession(entry);
+    const socket = FakeSocket.sockets[0]!;
+    socket.open();
+    socket.receive({ t: 'ready' });
+    socket.receive({ t: 'describe', id: 1, device: info, manifest });
+    const paused = {
+      ...state,
+      server: { ...state.server!, serving: false, resumeIn: 42 },
+    };
+    socket.receive({ t: 'state', state: paused });
+    expect(session.getSnapshot().serverPauseUntil).toBe(Date.now() + 42_000);
+
+    socket.onclose?.({ code: 1001 });
+    expect(session.getSnapshot().status).toBe('lost');
+    vi.advanceTimersByTime(42_499);
+    expect(FakeSocket.sockets).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(FakeSocket.sockets).toHaveLength(2);
+    expect(session.getSnapshot().status).toBe('connecting');
+    const next = FakeSocket.sockets[1]!;
+    next.open();
+    next.receive({ t: 'ready' });
+    next.receive({ t: 'describe', id: 1, device: info, manifest });
+    next.receive({ t: 'state', state });
+    expect(session.getSnapshot().status).toBe('open');
+    expect(session.getSnapshot().serverPauseUntil).toBeNull();
+    session.close();
+  });
+
+  it('shares the server pause deadline with follower tabs while paused', () => {
+    vi.stubGlobal('BroadcastChannel', FakeChannel);
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    const leader = new DeviceSession(entry);
+    const follower = new DeviceSession(entry);
+    const socket = FakeSocket.sockets[0]!;
+    socket.open();
+    socket.receive({ t: 'ready' });
+    socket.receive({ t: 'describe', id: 1, device: info, manifest });
+    socket.receive({
+      t: 'state',
+      state: { ...state, server: { ...state.server!, serving: false, resumeIn: 42 } },
+    });
+    const until = Date.now() + 42_000;
+    expect(follower.getSnapshot().serverPauseUntil).toBe(until);
+
+    vi.advanceTimersByTime(1_000);
+    expect(leader.getSnapshot().serverPauseUntil).toBe(until);
+    expect(follower.getSnapshot().serverPauseUntil).toBe(until);
+    leader.disconnect();
+    expect(follower.getSnapshot().status).toBe('disconnected');
+    expect(follower.getSnapshot().serverPauseUntil).toBe(until);
+    leader.close();
+    follower.close();
+  });
+
   it('elects a new leader on reconnect when the paused leader tab is gone', () => {
     vi.stubGlobal('BroadcastChannel', FakeChannel);
     const leader = new DeviceSession(entry);

@@ -46,6 +46,7 @@ function install(
     revision: 1,
     updatedAt: Date.now(),
     localPermission: null,
+    serverPauseUntil: null,
     ...snapshot,
   };
   const session = {

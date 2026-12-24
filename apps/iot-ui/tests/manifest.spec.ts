@@ -99,6 +99,8 @@ describe('manifest resolution', () => {
   });
 
   it('exposes explicit field subscriptions per view', () => {
+    expect(fieldsForView('system')).toContain('server');
+    expect(fieldsForModule({ ...manifest.modules[0]!, fields: ['server'] })).toEqual(['server']);
     expect(fieldsForView('overview')).toBeNull();
     expect(fieldsForView('attitude')).toEqual(['backed', 'input', 'motion']);
     expect(fieldsForView('audio')).toEqual([

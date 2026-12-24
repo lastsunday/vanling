@@ -1935,6 +1935,7 @@ dependencies = [
 name = "iot-tool"
 version = "0.1.0"
 dependencies = [
+ "iot-core",
  "opus-pure",
  "opus1",
  "zune-jpeg",

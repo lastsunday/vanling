@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import { DeviceCard } from '../src/components/DeviceCard';
 import type { DeviceSnapshot } from '../src/session';
@@ -8,6 +8,16 @@ import { info, makeEntry, manifest, state } from './fixtures';
 
 const host = vi.hoisted(() => ({
   snapshot: null as unknown,
+  tasks: [] as string[],
+  controller: {
+    stopTask: vi.fn(),
+    stopFile: vi.fn(),
+    stopAllTasks: vi.fn(() => 'stopped'),
+  },
+  sectionsProps: null as null | {
+    canServerControl?: boolean;
+    onRequestServerStop?: (mode: 'hold' | 'pause') => void;
+  },
   session: {
     history: {},
     setFields: vi.fn(),
@@ -28,13 +38,19 @@ vi.mock('../src/session', () => ({
 }));
 
 vi.mock('../src/mediaController', () => ({
-  activeMediaTasks: () => [],
-  useMediaController: () => ({ stopTask: vi.fn(), stopFile: vi.fn() }),
+  activeMediaTasks: () => host.tasks,
+  useMediaController: () => host.controller,
   useMediaSnapshot: () => ({ revision: 0 }),
 }));
 
 vi.mock('../src/components/DeviceCardSections', () => ({
-  DeviceCardSections: () => null,
+  DeviceCardSections: (props: {
+    canServerControl?: boolean;
+    onRequestServerStop?: (mode: 'hold' | 'pause') => void;
+  }) => {
+    host.sectionsProps = props;
+    return null;
+  },
 }));
 
 vi.mock('../src/components/DeviceControls', () => ({
@@ -53,6 +69,7 @@ function openSnapshot(overrides: Partial<DeviceSnapshot> = {}): DeviceSnapshot {
     revision: 1,
     updatedAt: Date.now(),
     localPermission: null,
+    serverPauseUntil: null,
     ...overrides,
   };
 }
@@ -87,7 +104,14 @@ async function openMenu() {
 beforeEach(async () => {
   await import('../src/i18n');
   host.snapshot = openSnapshot();
+  host.tasks = [];
+  host.sectionsProps = null;
   for (const spy of Object.values(host.session)) {
+    if (typeof spy === 'function' && 'mockClear' in spy) {
+      spy.mockClear();
+    }
+  }
+  for (const spy of Object.values(host.controller)) {
     if (typeof spy === 'function' && 'mockClear' in spy) {
       spy.mockClear();
     }
@@ -108,6 +132,76 @@ describe('device card actions', () => {
     expect(id.getAttribute('aria-label')).toBe(`Device ID ${entry.id}`);
     expect(document.querySelector('.device-card')?.getAttribute('data-id')).toBe(entry.id);
     expect(screen.queryByText(/192\.168\.1\.20/)).toBeNull();
+  });
+
+  it('keeps server controls in the card sections and removes the old header server block', () => {
+    const view = renderCard();
+    expect(view.container.querySelector('.device-card-server')).toBeNull();
+    expect(host.sectionsProps?.canServerControl).toBe(true);
+    expect(host.sectionsProps?.onRequestServerStop).toBeTypeOf('function');
+  });
+
+  it('confirms server stops requested from the card section panel', () => {
+    renderCard();
+    act(() => {
+      host.sectionsProps?.onRequestServerStop?.('hold');
+    });
+    expect(screen.getByText('Stop the device server?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop server' }));
+    expect(host.controller.stopTask).toHaveBeenCalledWith('server', 'hold');
+  });
+
+  it('disables server controls when the firmware manifest lacks the web action', () => {
+    const legacy = {
+      ...manifest,
+      modules: manifest.modules.map((module) =>
+        module.type === 'system'
+          ? { ...module, actions: module.actions.filter((action) => action !== 'web') }
+          : module,
+      ),
+    };
+    host.snapshot = openSnapshot({ manifest: legacy });
+    renderCard();
+    expect(host.sectionsProps?.canServerControl).toBe(false);
+  });
+
+  it('confirms server task stops with hold on screen boards and pause on headless boards', async () => {
+    host.tasks = ['server'];
+    const view = renderCard();
+    fireEvent.click(view.container.querySelector('.card-task-trigger')!);
+    let row = document.querySelector('.task-item[data-task="server"]') as HTMLElement;
+    expect(row.textContent).toContain('Device server');
+    fireEvent.click(within(row).getByRole('button', { name: 'Stop' }));
+    expect(screen.getByText('Stop the device server?')).toBeTruthy();
+    expect(host.controller.stopTask).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(host.controller.stopTask).not.toHaveBeenCalled();
+    fireEvent.click(within(row).getByRole('button', { name: 'Stop' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop server' }));
+    expect(host.controller.stopTask).toHaveBeenCalledWith('server', 'hold');
+    cleanup();
+
+    host.controller.stopTask.mockClear();
+    host.snapshot = openSnapshot({ state: { ...state, roles: [0, 0] } });
+    const headless = renderCard();
+    fireEvent.click(headless.container.querySelector('.card-task-trigger')!);
+    row = document.querySelector('.task-item[data-task="server"]') as HTMLElement;
+    fireEvent.click(within(row).getByRole('button', { name: 'Stop' }));
+    expect(screen.getByText('Pause the device server?')).toBeTruthy();
+    expect(screen.getByText(/pauses for 60 seconds/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Pause server' }));
+    expect(host.controller.stopTask).toHaveBeenCalledWith('server', 'pause');
+  });
+
+  it('confirms stopping all card tasks when the server is serving', async () => {
+    host.tasks = ['server', 'listen'];
+    const view = renderCard();
+    fireEvent.click(view.container.querySelector('.card-task-trigger')!);
+    fireEvent.click(screen.getByRole('button', { name: 'Stop tasks' }));
+    expect(screen.getByText('Stop the device server?')).toBeTruthy();
+    expect(screen.getByText('Other active tasks on the device will be stopped too.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop server' }));
+    expect(host.controller.stopAllTasks).toHaveBeenCalledWith('hold');
   });
 
   it('shows the chip revision in the card header meta and dashes it when missing', () => {

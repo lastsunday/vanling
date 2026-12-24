@@ -17,6 +17,7 @@ import {
 } from './localNetwork';
 import { DeviceHistory, type HistorySample } from './ring';
 import type { Action, DeviceInfo, DeviceState, Manifest } from './schemas';
+import { nextServerPauseDeadline } from './serverInfo';
 
 export type SessionStatus = ConnectionStatus | 'disconnected';
 
@@ -31,6 +32,8 @@ export interface DeviceSnapshot {
   updatedAt: number;
   /** Local Network Access state when the page is more public than the device. */
   localPermission: LocalAccess | null;
+  /** Wall-clock deadline for a server pause; null unless the device is paused. */
+  serverPauseUntil: number | null;
 }
 
 interface Lease {
@@ -46,6 +49,7 @@ interface SyncSnapshot {
   error: string | null;
   updatedAt: number;
   localPermission: LocalAccess | null;
+  serverPauseUntil: number | null;
 }
 
 type ChannelMessage =
@@ -165,6 +169,7 @@ export class DeviceSession implements MediaBus {
     revision: 0,
     updatedAt: Date.now(),
     localPermission: null,
+    serverPauseUntil: null,
   };
 
   constructor(entry: DeviceEntry, sourceOrigin = window.location.origin) {
@@ -891,8 +896,7 @@ export class DeviceSession implements MediaBus {
         if (this.connection !== connection) {
           return;
         }
-        this.recordSample(state);
-        this.patch({ state, error: null });
+        this.applyState(state);
       },
       onDevice: (device) => {
         if (this.connection !== connection) {
@@ -929,6 +933,7 @@ export class DeviceSession implements MediaBus {
         this.post({ type: 'video-binary', tab: this.tab, data: payload.slice(0) });
       }
     });
+    connection.setServerPauseUntil(this.snapshot.serverPauseUntil);
     this.connection = connection;
     connection.connect();
     this.applyFields();
@@ -992,6 +997,20 @@ export class DeviceSession implements MediaBus {
     this.claim();
   }
 
+  private applyState(state: DeviceState): void {
+    const now = Date.now();
+    const previousServer = this.snapshot.state?.server;
+    const serverPauseUntil = nextServerPauseDeadline(
+      state.server,
+      previousServer,
+      this.snapshot.serverPauseUntil,
+      now,
+    );
+    this.connection?.setServerPauseUntil(serverPauseUntil);
+    this.recordSample(state);
+    this.patch({ state, error: null, serverPauseUntil });
+  }
+
   private recordSample(state: DeviceState): void {
     this.history.push(sampleOf(state));
   }
@@ -1005,6 +1024,7 @@ export class DeviceSession implements MediaBus {
       error: this.snapshot.error,
       updatedAt: this.snapshot.updatedAt,
       localPermission: this.snapshot.localPermission,
+      serverPauseUntil: this.snapshot.serverPauseUntil,
     };
   }
 
@@ -1013,6 +1033,18 @@ export class DeviceSession implements MediaBus {
     if (incoming.state) {
       this.recordSample(incoming.state);
     }
+    const now = Date.now();
+    const incomingServer = incoming.state?.server ?? null;
+    const serverPauseUntil =
+      !incomingServer || incomingServer.serving || incomingServer.resumeIn <= 0
+        ? null
+        : (incoming.serverPauseUntil ??
+          nextServerPauseDeadline(
+            incomingServer,
+            previous.state?.server,
+            previous.serverPauseUntil,
+            now,
+          ));
     this.snapshot = {
       status: this.paused ? 'disconnected' : incoming.status,
       device: incoming.device,
@@ -1022,6 +1054,7 @@ export class DeviceSession implements MediaBus {
       revision: previous.revision + 1,
       updatedAt: incoming.updatedAt,
       localPermission: incoming.localPermission,
+      serverPauseUntil,
     };
     for (const listener of this.listeners) {
       listener();

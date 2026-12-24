@@ -26,6 +26,7 @@ function renderInfo(overrides?: {
   audioActive?: boolean;
   status?: SessionStatus;
   provisional?: boolean;
+  serverPauseUntil?: number | null;
   onOpenAttitude?: () => void;
 }) {
   return render(
@@ -39,6 +40,7 @@ function renderInfo(overrides?: {
         audioActive={overrides?.audioActive ?? false}
         status={overrides?.status}
         provisional={overrides?.provisional}
+        serverPauseUntil={overrides?.serverPauseUntil}
         onOpenAttitude={overrides?.onOpenAttitude}
       />
     </MantineProvider>,
@@ -197,6 +199,137 @@ describe('device card basic info', () => {
     expect(writeText).not.toHaveBeenCalledWith(shortDeviceId(deviceId));
   });
 
+  it('shows the server status, listeners and endpoint actions from the state group', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+    const view = renderInfo();
+    const server = view.container.querySelector('.card-server');
+    expect(server).toBeTruthy();
+    expect(server?.textContent).toContain('Serving');
+    expect(server?.textContent).toContain('TLS');
+    expect(server?.textContent).toContain('80/443');
+    expect(server?.textContent).toContain('Redirect to HTTPS');
+    expect(server?.querySelectorAll('.card-server-mark svg')).toHaveLength(2);
+    const link = server?.querySelector('a.card-server-link');
+    expect(link?.getAttribute('href')).toBe('https://192.168.1.20');
+    expect(link?.getAttribute('target')).toBe('_blank');
+    const cert = server?.querySelector('a.card-server-cert');
+    expect(cert?.getAttribute('href')).toBe('https://192.168.1.20/ca.der');
+    const copy = server?.querySelector('.copy-value-button');
+    expect(copy?.getAttribute('aria-label')).toBe('Copy device address');
+    await act(async () => {
+      fireEvent.click(copy!);
+    });
+    expect(writeText).toHaveBeenCalledWith('https://192.168.1.20');
+    view.unmount();
+
+    const httpOnly = renderInfo({
+      state: {
+        ...state,
+        server: {
+          serving: true,
+          resumeIn: 0,
+          http: true,
+          https: false,
+          redirect: false,
+          tls: true,
+        },
+      },
+    });
+    const row = httpOnly.container.querySelector('.card-server');
+    expect(row?.textContent).toContain('HTTP');
+    expect(row?.textContent).toContain('80');
+    expect(row?.textContent).not.toContain('Redirect to HTTPS');
+    expect(row?.querySelector('a.card-server-cert')?.getAttribute('href')).toBe(
+      'http://192.168.1.20/ca.der',
+    );
+    expect(row?.querySelector('a.card-server-link')?.getAttribute('href')).toBe(
+      'http://192.168.1.20',
+    );
+    httpOnly.unmount();
+
+    const paused = renderInfo({
+      state: {
+        ...state,
+        server: {
+          serving: false,
+          resumeIn: 37,
+          http: true,
+          https: true,
+          redirect: false,
+          tls: true,
+        },
+      },
+    });
+    const pausedRow = paused.container.querySelector('.card-server');
+    expect(pausedRow?.textContent).toContain('Paused · resumes in 37s');
+    expect(pausedRow?.querySelector('a.card-server-link')).toBeNull();
+    paused.unmount();
+
+    const stopped = renderInfo({
+      state: {
+        ...state,
+        server: {
+          serving: false,
+          resumeIn: 0,
+          http: true,
+          https: true,
+          redirect: false,
+          tls: true,
+        },
+      },
+    });
+    const stoppedRow = stopped.container.querySelector('.card-server');
+    expect(stoppedRow?.textContent).toContain('Stopped');
+    expect(stoppedRow?.querySelector('a.card-server-link')).toBeNull();
+    expect(stoppedRow?.querySelector('.copy-value-button')).toBeNull();
+    stopped.unmount();
+
+    const legacy = renderInfo({
+      state: { ...state, server: undefined },
+    });
+    expect(legacy.container.querySelector('.card-server')).toBeNull();
+  });
+
+  it('counts a paused server down from a local deadline', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    const view = renderInfo({
+      state: {
+        ...state,
+        server: {
+          serving: false,
+          resumeIn: 37,
+          http: true,
+          https: true,
+          redirect: false,
+          tls: true,
+        },
+      },
+      serverPauseUntil: Date.now() + 37_000,
+    });
+    const row = view.container.querySelector('.card-server');
+    expect(row?.textContent).toContain('Paused · resumes in 37s');
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(row?.textContent).toContain('Paused · resumes in 36s');
+    act(() => {
+      vi.advanceTimersByTime(36_000);
+    });
+    expect(view.container.querySelector('.card-server')?.textContent).toContain('Stopped');
+    view.unmount();
+  });
+
+  it('leaves feature entry points to the card header icons instead of capability tags', () => {
+    const view = renderInfo();
+    expect(view.container.querySelector('.card-capabilities')).toBeNull();
+    expect(view.container.querySelector('.device-capability-btn')).toBeNull();
+  });
+
   it('shows the current link IP and falls back to a dash when missing', () => {
     const view = renderInfo();
     const ip = view.container.querySelector('.card-network-ip .card-network-value');
@@ -211,7 +344,7 @@ describe('device card basic info', () => {
       '—',
     );
   });
-  it('shows the page, uptime, network line, health tiles and bottom-left capabilities', () => {
+  it('shows the page, uptime, network line and health tiles', () => {
     const view = renderInfo();
     expect(screen.getByText('Page')).toBeTruthy();
     expect(screen.getByText('home')).toBeTruthy();
@@ -219,13 +352,6 @@ describe('device card basic info', () => {
     expect(now?.textContent).toContain('1s');
     expect(now?.textContent).not.toContain('Screen');
     expect(now?.textContent).not.toContain('Network');
-    const capabilities = view.container.querySelector('.card-capabilities');
-    expect(capabilities?.textContent).toContain('Screen');
-    expect(capabilities?.textContent).toContain('Network');
-    expect(
-      capabilities!.compareDocumentPosition(view.container.querySelector('.card-metrics')!) &
-        Node.DOCUMENT_POSITION_PRECEDING,
-    ).toBeGreaterThan(0);
     const network = view.container.querySelector('.card-network');
     const primary = network?.querySelector('.card-network-primary');
     expect(primary?.textContent).toContain('Network');
@@ -489,7 +615,7 @@ describe('device card basic info', () => {
   it('places the compact attitude model at the bottom-right of the basic info footer', () => {
     const view = renderInfo({ onOpenAttitude: () => {} });
     const foot = view.container.querySelector('.card-basic-foot');
-    expect(foot?.querySelector('.card-capabilities')).toBeTruthy();
+    expect(foot?.querySelector('.card-capabilities')).toBeNull();
     const model = foot?.querySelector('.card-motion-model');
     expect(model).toBeTruthy();
     expect(model?.querySelector('.attitude-scene.is-compact')).toBeTruthy();
@@ -501,7 +627,7 @@ describe('device card basic info', () => {
   it('omits the attitude model when the device has no motion capability', () => {
     const view = renderInfo({ state: { ...state, backed: state.backed & ~BACKED.motion } });
     expect(view.container.querySelector('.card-motion-model')).toBeNull();
-    expect(view.container.querySelector('.card-basic-foot .card-capabilities')).toBeTruthy();
+    expect(view.container.querySelector('.card-basic-foot .card-capabilities')).toBeNull();
   });
 
   it('marks a stale attitude model and opens attitude on click', () => {

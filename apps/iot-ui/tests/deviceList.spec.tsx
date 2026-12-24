@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import { DeviceList } from '../src/components/DeviceList';
 import { droppedRecently, resetDroppedTracking } from '../src/deviceHealth';
@@ -7,6 +7,7 @@ import type { DeviceEntry } from '../src/devices';
 import { clearFeedback } from '../src/feedback';
 import type { DeviceListColumn } from '../src/layout';
 import type { DeviceSnapshot } from '../src/session';
+import type { DeviceState } from '../src/schemas';
 import { deviceIdFromMac } from '../src/identity';
 import { info, makeEntry, manifest, state } from './fixtures';
 
@@ -172,6 +173,7 @@ function snapshot(overrides: Partial<DeviceSnapshot> = {}): DeviceSnapshot {
     revision: 1,
     updatedAt: Date.now(),
     localPermission: null,
+    serverPauseUntil: null,
     ...overrides,
   };
 }
@@ -278,6 +280,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   resetDroppedTracking();
   clearFeedback();
   vi.clearAllMocks();
@@ -295,6 +298,7 @@ describe('device list', () => {
     expect(firstHead).not.toContain('Quick actions');
     expect(firstHead).not.toContain('Health');
     expect(firstHead).not.toContain('Network');
+    expect(firstHead).not.toContain('Server');
     expect(firstHead).not.toContain('Page / activity');
     expect(firstHead).not.toContain('Capabilities');
     expect(firstHead).not.toContain('Six axes');
@@ -302,18 +306,23 @@ describe('device list', () => {
     cleanup();
     const second = renderList(
       [entryA],
-      ['health', 'network', 'resources', 'tasks', 'activity', 'capabilities', 'motion'],
+      ['health', 'network', 'server', 'resources', 'tasks', 'activity', 'capabilities', 'motion'],
     );
     const head = second.container.querySelector('.device-list-head')?.textContent ?? '';
     expect(head.indexOf('Health')).toBeLessThan(head.indexOf('Network'));
-    expect(head.indexOf('Network')).toBeLessThan(head.indexOf('Resources'));
+    expect(head.indexOf('Network')).toBeLessThan(head.indexOf('Server'));
+    expect(head.indexOf('Server')).toBeLessThan(head.indexOf('Resources'));
     expect(head.indexOf('Resources')).toBeLessThan(head.indexOf('Tasks'));
     expect(head.indexOf('Tasks')).toBeLessThan(head.indexOf('Page / activity'));
     expect(head.indexOf('Page / activity')).toBeLessThan(head.indexOf('Capabilities'));
     expect(head.indexOf('Capabilities')).toBeLessThan(head.indexOf('Six axes'));
+    expect(within(second.container).getByText('Serving')).toBeTruthy();
+    expect(within(second.container).getByText('80/443')).toBeTruthy();
+    expect(within(second.container).getByText('TLS')).toBeTruthy();
+    expect(within(second.container).getByText('Redirect to HTTPS')).toBeTruthy();
     expect(within(second.container).getByText('Healthy')).toBeTruthy();
     expect(within(second.container).getByText('home')).toBeTruthy();
-    expect(second.container.querySelectorAll('.device-list-cap-badge')).toHaveLength(7);
+    expect(second.container.querySelectorAll('.device-list-cap-badge')).toHaveLength(8);
     expect(within(second.container).getByText('lab')).toBeTruthy();
     expect(within(second.container).getByText('192.168.1.20')).toBeTruthy();
     expect(within(second.container).getByText(/-55 dBm · ch 6/)).toBeTruthy();
@@ -331,6 +340,7 @@ describe('device list', () => {
     expect(pickerLabels).toEqual([
       'Health',
       'Network',
+      'Server',
       'Resources',
       'Tasks',
       'Page / activity',
@@ -339,12 +349,68 @@ describe('device list', () => {
     ]);
     fireEvent.click(screen.getByRole('checkbox', { name: 'Network' }));
     expect(provided.onToggleColumn).toHaveBeenCalledWith('network');
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Server' }));
+    expect(provided.onToggleColumn).toHaveBeenCalledWith('server');
     fireEvent.click(screen.getByRole('checkbox', { name: 'Health' }));
     expect(provided.onToggleColumn).toHaveBeenCalledWith('health');
     fireEvent.click(screen.getByRole('checkbox', { name: 'Page / activity' }));
     expect(provided.onToggleColumn).toHaveBeenCalledWith('activity');
     fireEvent.click(screen.getByRole('checkbox', { name: 'Capabilities' }));
     expect(provided.onToggleColumn).toHaveBeenCalledWith('capabilities');
+  });
+
+  it('shows the built-in server status in the optional diagnostic column', () => {
+    install(
+      entryA,
+      snapshot({
+        state: {
+          ...state,
+          server: {
+            ...state.server!,
+            serving: false,
+            resumeIn: 15,
+            http: true,
+            https: false,
+            redirect: false,
+          },
+        },
+      }),
+    );
+    const { container } = renderList([entryA], ['server']);
+    expect(container.querySelector('.device-list-server')).toBeTruthy();
+    expect(within(container).getByText('Paused · resumes in 15s')).toBeTruthy();
+    expect(within(container).getByText('80')).toBeTruthy();
+    expect(within(container).getByText('HTTP')).toBeTruthy();
+    cleanup();
+
+    install(entryA, snapshot({ state: { ...state, server: undefined } }));
+    const missing = renderList([entryA], ['server']);
+    expect(missing.container.querySelector('.device-list-server')).toBeNull();
+  });
+
+  it('counts a paused server down in the diagnostic column from the local deadline', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+    install(
+      entryA,
+      snapshot({
+        serverPauseUntil: Date.now() + 15_000,
+        state: {
+          ...state,
+          server: { ...state.server!, serving: false, resumeIn: 15 },
+        },
+      }),
+    );
+    const { container } = renderList([entryA], ['server']);
+    expect(within(container).getByText('Paused · resumes in 15s')).toBeTruthy();
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(within(container).getByText('Paused · resumes in 14s')).toBeTruthy();
+    act(() => {
+      vi.advanceTimersByTime(14_000);
+    });
+    expect(within(container).getByText('Stopped')).toBeTruthy();
   });
 
   it('overlays a custom chevron on each filter select and filters the rows', () => {
@@ -506,6 +572,79 @@ describe('device list', () => {
     expect(panel.getAttribute('data-section')).toBe('system-network');
   });
 
+  it('opens the server feature from list rows, confirms stops and gates controls by manifest', async () => {
+    const sessionA = install(entryA, snapshot({ manifest }));
+    install(entryB, snapshot());
+    const view = renderList([entryA, entryB], ['capabilities']);
+    const rowA = view.container.querySelector<HTMLElement>(
+      `.device-list-row[data-id="${entryA.id}"]`,
+    )!;
+    const feature = within(rowA).getByRole('button', { name: 'Alpha · Server' });
+    expect(feature.className).toContain('is-active');
+    fireEvent.click(feature);
+
+    let dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('Built-in device web server')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Pause' }));
+    let confirm = await screen.findByText('Pause the device server?');
+    expect(confirm).toBeTruthy();
+    expect(sessionA.sendAction).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Pause server' }));
+    expect(sessionA.sendAction).toHaveBeenCalledWith({ op: 'web', action: 'pause' });
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop server' }));
+    const stopTitle = await screen.findByText('Stop the device server?');
+    const stopDialog = stopTitle.closest('[role="dialog"]') as HTMLElement;
+    fireEvent.click(within(stopDialog).getByRole('button', { name: 'Stop server' }));
+    expect(sessionA.sendAction).toHaveBeenCalledWith({ op: 'web', action: 'stop' });
+    cleanup();
+
+    const oldManifest = {
+      ...manifest,
+      modules: manifest.modules.map((module) =>
+        module.type === 'system'
+          ? { ...module, actions: module.actions.filter((action) => action !== 'web') }
+          : module,
+      ),
+    };
+    install(entryA, snapshot({ manifest: oldManifest }));
+    renderList([entryA]);
+    fireEvent.click(screen.getByRole('button', { name: 'Alpha · Server' }));
+    dialog = await screen.findByRole('dialog');
+    expect(
+      (within(dialog).getByRole('button', { name: 'Pause' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (within(dialog).getByRole('button', { name: 'Stop server' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
+  it('confirms mixed batch server stops and converts headless targets to timed pause', async () => {
+    const screenSession = install(entryA, snapshot());
+    const headless = {
+      ...state,
+      roles: [0, 0] as DeviceState['roles'],
+      server: { ...state.server!, serving: true, resumeIn: 0 },
+    };
+    const headlessSession = install(entryB, snapshot({ state: headless }));
+    renderList([entryA, entryB]);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select visible devices' }));
+    const toolbar = screen.getByRole('toolbar', { name: 'Batch actions' });
+    fireEvent.click(within(toolbar).getByRole('button', { name: 'Batch feature: Server' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('Built-in device web server')).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Stop server' }));
+    expect(await screen.findByText('Stop the selected device servers?')).toBeTruthy();
+    expect(
+      screen.getByText(
+        'Devices with a screen stay stopped until turned back on locally or in the panel; headless devices pause for 60 seconds and resume automatically. Active connections and tasks stop.',
+      ),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Stop servers' }));
+    expect(screenSession.sendAction).toHaveBeenCalledWith({ op: 'web', action: 'stop' });
+    expect(headlessSession.sendAction).toHaveBeenCalledWith({ op: 'web', action: 'pause' });
+  });
+
   it('still opens offline device modals with controls disabled', async () => {
     install(entryA, snapshot({ status: 'connecting' }));
     renderList([entryA]);
@@ -638,6 +777,7 @@ describe('device list', () => {
     expect(within(targetB).getAllByText('unsupported').length).toBeGreaterThan(0);
     const batchStop = within(dialog).getByRole('button', { name: 'Stop tasks' });
     fireEvent.click(batchStop);
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop servers' }));
     const controllerA = host.controllers.get(entryA.id) as { stopAllTasks: ReturnType<typeof vi.fn> };
     expect(controllerA.stopAllTasks).toHaveBeenCalled();
     expect(batchStop.getAttribute('data-tone')).toBe('warn');
@@ -694,13 +834,14 @@ describe('device list', () => {
     expect(within(networkDialog).queryByTestId('system-panel-mock')).toBeNull();
   });
 
-  it('flashes stop-task button borders instead of checkmarks in rows and the batch bar', () => {
+  it('flashes stop-task button borders instead of checkmarks in rows and the batch bar', async () => {
     host.tasks.set(entryA.id, ['listen']);
     const { container } = renderList([entryA, entryB], ['tasks']);
     expect(screen.getByText('Listen to device microphone')).toBeTruthy();
     const row = container.querySelector<HTMLElement>(`.device-list-row[data-id="${entryA.id}"]`)!;
     const stop = within(row).getByRole('button', { name: 'Stop tasks for Alpha' });
     fireEvent.click(stop);
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop server' }));
     const controllerA = host.controllers.get(entryA.id) as { stopAllTasks: ReturnType<typeof vi.fn> };
     expect(controllerA.stopAllTasks).toHaveBeenCalled();
     expect(stop.getAttribute('data-tone')).toBe('ok');
@@ -732,6 +873,7 @@ describe('device list', () => {
     const toolbar = screen.getByRole('toolbar', { name: 'Batch actions' });
     const batchStop = within(toolbar).getByRole('button', { name: 'Stop tasks' });
     fireEvent.click(batchStop);
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop server' }));
     expect(host.controllers.get(entryA.id)?.stopAllTasks).toHaveBeenCalled();
     expect(batchStop.getAttribute('data-tone')).toBe('error');
     const onlineRow = container.ownerDocument.querySelector<HTMLElement>(
@@ -1107,14 +1249,14 @@ describe('device list', () => {
     expect(rowA.querySelector('.device-list-activity')?.getAttribute('title')).toBe(
       'Backlight 40% · Volume 60%',
     );
-    expect(rowA.querySelectorAll('.device-list-cap-badge')).toHaveLength(7);
+    expect(rowA.querySelectorAll('.device-list-cap-badge')).toHaveLength(8);
     expect(rowA.querySelectorAll('.device-list-cap-badge button')).toHaveLength(0);
 
     const offlineRow = container.querySelector<HTMLElement>(
       `.device-list-row[data-id="${entryB.id}"]`,
     )!;
     expect(within(offlineRow).getByText('home')).toBeTruthy();
-    expect(offlineRow.querySelectorAll('.device-list-cap-badge')).toHaveLength(7);
+    expect(offlineRow.querySelectorAll('.device-list-cap-badge')).toHaveLength(8);
 
     cleanup();
     install(entryB, snapshot({ status: 'connecting', state: null }));
@@ -1174,6 +1316,7 @@ describe('device list', () => {
     renderList([entryA], ['tasks']);
     const stop = screen.getByRole('button', { name: 'Stop tasks for Alpha' });
     fireEvent.click(stop);
+    fireEvent.click(await screen.findByRole('button', { name: 'Stop server' }));
     expect(stop.getAttribute('data-tone')).toBe('error');
     expect(screen.getByText('send failed')).toBeTruthy();
   });

@@ -10,13 +10,15 @@ use crate::state::LightState;
 use crate::state::test_support::state_on;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::drivers::network::Ipv4;
-use iot_core::web::DeviceKey;
+use iot_core::web::{DeviceKey, WebConfig};
 
 fn state(serving: bool) -> DeviceState {
     let mut state = DeviceState::default();
     state.server = ServerState {
         key: Some(DeviceKey::literal(b"ABCD2345")),
         serving,
+        resume_secs: 0,
+        web: WebConfig::HTTP_ONLY,
         served: 7,
         rx_bytes: 0,
         tx_bytes: 0,
@@ -179,6 +181,23 @@ fn a_counter_address_or_switch_move_repaints_the_page() {
     switched.server.serving = false;
     assert!(server_moved(&base, &switched), "the switch shows");
 
+    let mut listeners = base;
+    listeners.server.web = WebConfig::DEFAULT;
+    assert!(
+        server_moved(&base, &listeners),
+        "the listener switches show"
+    );
+
+    let mut paused = base;
+    paused.server.serving = false;
+    paused.server.resume_secs = 42;
+    let mut ticked = paused;
+    ticked.server.resume_secs = 41;
+    assert!(
+        server_moved(&paused, &ticked),
+        "the live pause countdown shows"
+    );
+
     let mut addressed = base;
     addressed.link.address = Some(Ipv4::from_octets([192, 168, 4, 1]));
     assert!(server_moved(&base, &addressed), "the address shows");
@@ -196,12 +215,124 @@ fn a_counter_address_or_switch_move_repaints_the_page() {
 }
 
 #[test]
-fn both_controls_are_reachable_targets() {
+fn the_rows_scroll_past_the_viewport() {
+    let mut page = ServerPage::default();
+    let area = page.scroll.areas()[0];
+    assert!(area.max() > 0, "the server rows exceed the viewport");
+    page.scroll.drag(0, area.max());
+    let moved = page.scroll.areas()[0];
+    assert_eq!(moved.offset, moved.max());
+    assert!(
+        page.frame().areas[0].offset > 0,
+        "the frame carries the offset"
+    );
+}
+
+#[test]
+fn every_control_is_a_reachable_target() {
     let layout = testkit::layout(&ServerPage::default(), PageId::Server);
     let key = layout.rect(Action::Key.tag()).expect("the key is a target");
     assert!(key.w >= 24 * GLYPH as i32, "the whole key fits the box");
-    assert!(
-        layout.rect(Action::Serve.tag()).is_some(),
-        "the switch is a target"
+    for action in [Action::Serve, Action::Tls, Action::Redirect] {
+        assert!(
+            layout.rect(action.tag()).is_some(),
+            "{action:?} is a target"
+        );
+    }
+}
+
+#[test]
+fn the_port_row_reads_the_effective_listeners() {
+    assert_eq!(port_text(WebConfig::DEFAULT), b"80/443");
+    assert_eq!(port_text(WebConfig::HTTP_ONLY), b"80");
+    assert_eq!(
+        port_text(WebConfig {
+            http: false,
+            https: true,
+            redirect: false,
+        }),
+        b"443"
+    );
+    assert_eq!(
+        port_text(WebConfig {
+            http: false,
+            https: false,
+            redirect: false,
+        }),
+        b"-"
+    );
+}
+
+#[test]
+fn the_tls_switch_flips_https_and_keeps_http_alive() {
+    let mut page = ServerPage::default();
+    let mut running = state(true);
+    running.server.web = WebConfig::HTTP_ONLY;
+    if cfg!(feature = "tls") {
+        assert_eq!(
+            press(&mut page, Action::Tls, &running),
+            Some(BusinessIntent::Web(WebIntent::SetWeb(WebConfig {
+                http: true,
+                https: true,
+                redirect: false,
+            })))
+        );
+    } else {
+        assert_eq!(press(&mut page, Action::Tls, &running), None);
+    }
+
+    running.server.web = WebConfig::DEFAULT;
+    if cfg!(feature = "tls") {
+        assert_eq!(
+            press(&mut page, Action::Tls, &running),
+            Some(BusinessIntent::Web(WebIntent::SetWeb(WebConfig::HTTP_ONLY)))
+        );
+    } else {
+        assert_eq!(press(&mut page, Action::Tls, &running), None);
+    }
+
+    running.server.web = WebConfig {
+        http: false,
+        https: true,
+        redirect: false,
+    };
+    if cfg!(feature = "tls") {
+        assert_eq!(
+            press(&mut page, Action::Tls, &running),
+            Some(BusinessIntent::Web(WebIntent::SetWeb(WebConfig::HTTP_ONLY))),
+            "turning TLS off brings HTTP back"
+        );
+    }
+}
+
+#[test]
+fn the_redirect_switch_needs_both_listeners() {
+    let mut page = ServerPage::default();
+    let mut running = state(true);
+    running.server.web = WebConfig {
+        http: true,
+        https: true,
+        redirect: false,
+    };
+    assert_eq!(
+        press(&mut page, Action::Redirect, &running),
+        Some(BusinessIntent::Web(WebIntent::SetWeb(WebConfig::DEFAULT))),
+        "both listeners allow redirect"
+    );
+    running.server.web = WebConfig::HTTP_ONLY;
+    assert_eq!(
+        press(&mut page, Action::Redirect, &running),
+        None,
+        "HTTP-only cannot redirect"
+    );
+    running.server.web = WebConfig {
+        http: false,
+        https: true,
+        redirect: false,
+    };
+    assert_eq!(
+        press(&mut page, Action::Redirect, &running),
+        None,
+        "HTTPS-only cannot redirect"
     );
 }

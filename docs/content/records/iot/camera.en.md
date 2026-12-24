@@ -3,8 +3,8 @@ title = "Camera Implementation Record"
 weight = 30
 sort_by = "weight"
 [extra]
-source_file_hash = "c3824b93712b9a773451a0c41a3bd99b0856820a"
-translated_at = "2026-12-23T11:08:49Z"
+source_file_hash = "2784a873650bd3cc2d223ed84ef856f93a700a64"
+translated_at = "2026-12-23T17:32:40Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -278,3 +278,13 @@ The fix is a policy: `iot-core::drivers::media::CameraPaint` splits `wanted` int
 With that fixed the picture has real structure and can still be grey — that is the scene, not the chain. `[measured, S3 2026-12-15]` In one session, `[CAM] colour: gain 0x55, awb r/g/b 0x4f/0x40/0x7d, saturation auto 0x40 cb/cr 0x30/0x30`: the global gain `0x55` has left the unity value `0x40` (the AEC is moving), the blue gain `0x7d` is ≈1.95× (warm light, the AWB is compensating), and saturation `0x30` against a unity of `0x20` is 1.5× (it has not been turned down automatically). So "grey" is this dark, nearly colourless scene, not an AEC or saturation that is off. The read goes through `read_colour()`: page 2 for the auto saturation and Cb/Cr, page 0 for the gain and AWB, and it has to hand the part back on page 0 because the window writes live there; `[test]` `the_colour_registers_read_back_across_their_two_pages` pins that round trip.
 
 The `iot-tool media video` verdict changed with it: `colour` (mean chroma) and `seam` (block seams) misjudge a dark scene, so they are printed as numbers only. What fails the run is `colour-over-brightness` — the share of neighbouring pixels whose chroma steps while their brightness barely moves. In a normal picture colour follows the light; with the byte order wrong every pixel walks through colour. `[measured]` bad frames 9.5–13.7%, good frames (including very dark ones) 0.0%, and anything above `0.04` fails; `[test]` `a_picture_moves_its_colour_where_it_moves_its_brightness` / `colour_that_steps_at_every_pixel_reads_as_a_swapped_sample`. At `luma < 24` the tool says in so many words that the picture is too dark to judge colour, instead of treating low brightness as a defect.
+
+## Streaming uplink settings (2026-12-23)
+
+`[measured, S3 final build]` The device camera streams 320×240 colour JPEG, quality 80, `CAMERA_MIN_MS = 320`: `media video --secs 8 --fps 3` gives 24 frames / 3.00 fps steady, frame mean 11,401 B (10,967–12,675 B; another static scene 7,673–35,433 B, all within the 40 KiB ceiling), frame interval 333 ms mean / 583 ms max, 0% chroma outliers; `--fps 2` gives 12 frames / 6 s = 2.03 fps, matching the requested beat. Browser uplink changed to 320×240 JPEG with a 2 fps ceiling; see the same-dated section in `https-ws.md`.
+
+## Selectable JPEG output presets (2026-12-23)
+
+`[test]` Device output geometries are `160×120`/`256×192`/`320×240` (all multiples of 16×8, JPEG 4:2:2 MCU aligned), quality clamped to 30..80, format selectable between 4:2:2 colour and single-component grayscale; `encode_jpeg565_scaled` scales from the fixed 320×240 sensor frame to the chosen geometry, and grayscale writes DQT/SOF/SOS single-component headers. `publish_remote_jpeg` accepts the same set of uplink geometries, decodes into the shared RGB888 work area and nearest-neighbour scales to the 320×240 panel RGB565; grayscale JPEG takes the same path. The `media video` probe explicitly requests the device defaults (320×240, quality 80, colour), and camera settings reset when the `video` lane is released so the previous session's choice does not stick to the next one.
+
+`[measured, S3 final build]` Switching the `0x13` output live: `160×120` grayscale q40 single-component about 1.05–1.14 KB/frame, `256×192` colour q60 three-component about 3.7–4.8 KB/frame, `320×240` grayscale q40 about 2.6–3.0 KB/frame and colour q80 about 9.6–10.2 KB/frame (same live scene); illegal geometry `200×150` is ignored, geometry stays at the previous preset while the format field in the same message still applies. The frame-rate ceiling is unchanged: `CAMERA_MIN_MS = 320` still caps the device uplink, and smaller resolutions only reduce encoding and lane bytes. Browser uplink alternating `160×120` colour and `256×192` grayscale JPEG keeps the lane open; the final picture on the glass has not been confirmed by eye.

@@ -1,14 +1,18 @@
 import { useSyncExternalStore } from 'react';
 import {
   DEFAULT_AUDIO_CONFIG,
+  DEFAULT_CAMERA_SETTINGS,
+  DEFAULT_REMOTE_SETTINGS,
   MediaSession,
   paintDeviceFrame,
   recordingOgg,
   recordingWav,
+  videoGeometry,
   type AudioConfig,
   type FileAnalysis,
   type FileStatus,
   type RecordingChunk,
+  type VideoSettings,
 } from './media';
 import type { DeviceSession } from './session';
 import {
@@ -22,6 +26,11 @@ import {
 } from './deviceActions';
 import type { DeviceState, Recording } from './schemas';
 import { flashFeedback } from './feedback';
+import {
+  preferredServerStopMode,
+  serverStopAction,
+  type ServerStopMode,
+} from './serverInfo';
 import {
   compareTracks,
   isAudioFile,
@@ -53,6 +62,7 @@ export const MEDIA_FIELDS = [
   'muted',
   'volume',
   'recordings',
+  'server',
 ] as const;
 
 export type MediaTask =
@@ -68,7 +78,8 @@ export type MediaTask =
   | 'localRecordingPlayback'
   | 'lamp'
   | 'glow'
-  | 'backlight';
+  | 'backlight'
+  | 'server';
 
 const MEDIA_TASK_IDS: ReadonlySet<MediaTask> = new Set([
   'listen',
@@ -128,6 +139,9 @@ export function activeMediaTasks(
     }
     if (screenBacklightActive(state)) {
       tasks.push('backlight');
+    }
+    if (state.server?.serving) {
+      tasks.push('server');
     }
   }
   return tasks;
@@ -197,6 +211,8 @@ export interface MediaSnapshot {
   deviceVideo: boolean;
   remote: boolean;
   fps: string;
+  cameraSettings: VideoSettings;
+  remoteSettings: VideoSettings;
   audioConfig: AudioConfig;
   playVolume: number;
   cameraRecording: boolean;
@@ -248,6 +264,8 @@ const INITIAL: MediaSnapshot = {
   deviceVideo: false,
   remote: false,
   fps: '1',
+  cameraSettings: { ...DEFAULT_CAMERA_SETTINGS },
+  remoteSettings: { ...DEFAULT_REMOTE_SETTINGS },
   audioConfig: DEFAULT_AUDIO_CONFIG,
   playVolume: 80,
   cameraRecording: false,
@@ -437,6 +455,7 @@ export class MediaController {
     });
     this.media.setAudioConfig(this.state.audioConfig);
     this.media.setPlaybackVolume(this.state.playVolume);
+    this.media.setCameraSettings(this.state.remoteSettings);
     // Both sockets carry binary lanes the session multiplexes by lane byte.
     this.unsubscribeBinary = session.onBinary((payload) => {
       this.media.handleBinary(new Uint8Array(payload));
@@ -789,16 +808,38 @@ export class MediaController {
     }
   }
 
+  /** Changes the device stream's resolution, JPEG quality or colour plane. */
+  setCameraSettings(patch: Partial<VideoSettings>): void {
+    const next = { ...this.state.cameraSettings, ...patch };
+    this.patch({ cameraSettings: next });
+    if (this.state.deviceVideo || this.state.remote) {
+      this.applyVideoLane();
+    }
+  }
+
+  /** Changes the browser uplink's resolution, JPEG quality or colour plane. */
+  setRemoteSettings(patch: Partial<VideoSettings>): void {
+    const next = { ...this.state.remoteSettings, ...patch };
+    this.patch({ remoteSettings: next });
+    this.media.setCameraSettings(next);
+  }
+
   private applyVideoLane(): void {
     if (this.disposed) {
       return;
     }
     if (this.state.deviceVideo || this.state.remote) {
+      const camera = this.state.cameraSettings;
+      const geometry = videoGeometry(camera.resolution);
       this.videoOpen = true;
       this.session.openVideo({
         video: this.state.deviceVideo,
         remote: this.state.remote,
         fps: Number(this.state.fps),
+        cameraWidth: geometry.width,
+        cameraHeight: geometry.height,
+        cameraQuality: camera.quality,
+        cameraFormat: camera.format,
       });
       return;
     }
@@ -2120,7 +2161,7 @@ export class MediaController {
   }
 
   /** Stops every task explicitly, releases open device lanes and turns the lights off. */
-  stopAllTasks(): 'stopped' | 'failed' {
+  stopAllTasks(serverMode?: ServerStopMode): 'stopped' | 'failed' {
     if (this.disposed) {
       return 'stopped';
     }
@@ -2130,11 +2171,15 @@ export class MediaController {
       for (const action of lightActions(state, false)) {
         ok = this.session.sendAction(action) && ok;
       }
+      if (state.server?.serving) {
+        const mode = serverMode ?? preferredServerStopMode(state);
+        ok = this.session.sendAction(serverStopAction(mode)) && ok;
+      }
     }
     return ok ? 'stopped' : 'failed';
   }
 
-  stopTask(task: MediaTask): void {
+  stopTask(task: MediaTask, serverMode?: ServerStopMode): void {
     if (this.disposed) {
       return;
     }
@@ -2196,6 +2241,12 @@ export class MediaController {
         if (state && screenBacklightActive(state)) {
           this.session.sendAction(backlightAction(0));
         }
+        break;
+      }
+      case 'server': {
+        const state = this.session.getSnapshot().state;
+        const mode = serverMode ?? (state ? preferredServerStopMode(state) : 'pause');
+        this.session.sendAction(serverStopAction(mode));
         break;
       }
     }

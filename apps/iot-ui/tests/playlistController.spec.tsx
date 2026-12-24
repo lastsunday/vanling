@@ -41,6 +41,7 @@ class FakeSession {
     revision: 0,
     updatedAt: 1,
     localPermission: null,
+    serverPauseUntil: null,
   };
 
   getEntry = () => entry;

@@ -1,16 +1,15 @@
 //! The WebSocket frame form a browser speaks on either lane: masked client frames only,
-//! up to a whole RGB565 picture.
+//! up to the largest lane frame.
 
 use core::ops::Range;
 
 use iot_core::drivers::media;
 
-/// What a masked frame adds to its payload: the 64-bit length header and the mask key. A
-/// browser uses that form for every whole RGB565 picture.
+/// What a masked frame adds to its payload: the 64-bit length header and the mask key.
 #[cfg_attr(not(feature = "esp32s3"), allow(dead_code))]
 pub(crate) const FRAME_HEADROOM: usize = 14;
-/// Nothing either lane accepts is larger than a whole browser picture.
-pub(crate) const MAX_FRAME_BYTES: usize = 5 + media::VIDEO_BYTES;
+/// Nothing either lane accepts is larger than a whole browser JPEG.
+pub(crate) const MAX_FRAME_BYTES: usize = 5 + media::REMOTE_JPEG_MAX;
 /// Room for a frame header ahead of its body so one socket write carries the whole message.
 #[cfg_attr(not(feature = "wifi"), allow(dead_code))]
 pub(crate) const FRAME_HEAD: usize = 4;
@@ -47,8 +46,7 @@ pub(crate) fn next_frame(rx: &mut [u8]) -> Option<Parsed> {
             len = usize::from(u16::from_be_bytes([rx[2], rx[3]]));
             at = 4;
         }
-        // A browser sends the 64-bit length for anything past 65,535 B, which is every whole
-        // RGB565 picture.
+        // A browser sends the 64-bit length for anything past 65,535 B.
         127 => {
             if rx.len() < 10 {
                 return None;
@@ -119,7 +117,7 @@ mod tests {
 
     #[test]
     fn a_masked_picture_needs_its_header_and_mask_key_on_top_of_the_payload() {
-        let payload = 5 + media::VIDEO_BYTES;
+        let payload = 5 + media::REMOTE_JPEG_MAX;
         let wire_len = FRAME_HEADROOM + payload;
         let mut wire = alloc::vec![0u8; wire_len];
         wire[0] = 0x82;

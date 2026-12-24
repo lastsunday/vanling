@@ -199,6 +199,14 @@ pub trait LocalPage: Service {
         PageDescriptor::new(Self::view)
     }
 
+    /// The wrapper's descriptor; a scrolling body with outside inputs overrides the repaints.
+    fn scroll_descriptor() -> PageDescriptor
+    where
+        Self: Sized,
+    {
+        PageDescriptor::scrolling(Self::view)
+    }
+
     fn tick(&mut self, _step_ms: u16) {}
 }
 
@@ -319,7 +327,7 @@ impl<B: LocalPage, const N: usize> LocalPage for ScrollPage<B, N> {
     }
 
     fn descriptor() -> PageDescriptor {
-        PageDescriptor::scrolling(B::view)
+        B::scroll_descriptor()
     }
 
     fn tick(&mut self, step_ms: u16) {

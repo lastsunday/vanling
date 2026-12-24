@@ -45,7 +45,8 @@ const SCRATCH_BYTES: usize = FRAME_HEAD
     };
 /// Picture lane bytes; the voice lanes live in `voice`.
 const LANE_VIDEO_OUT: u8 = 0x13;
-const LANE_VIDEO_IN: u8 = 0x14;
+/// Browser → device: `[0x17, w_hi, w_lo, h_hi, h_lo, jpeg]`.
+const LANE_VIDEO_IN: u8 = 0x17;
 const _: () = assert!(SCRATCH_BYTES >= FRAME_HEAD + RECORDING_HEADER + RECORDING_CHUNK_BYTES);
 /// How often the loop looks at the media lanes and the state.
 const TICK: Duration = Duration::from_millis(25);
@@ -145,6 +146,14 @@ async fn session(
     let mut rx = alloc::vec![0u8; rx_bytes];
     let mut rx_len = 0;
     let mut frame = alloc::vec![0u8; frame_bytes];
+    let mut remote_rgb = alloc::vec![
+        0u8;
+        if lane == Lane::Video {
+            media::REMOTE_RGB_BYTES
+        } else {
+            0
+        }
+    ];
     let mut scratch = alloc::vec![0u8; if lane == Lane::Control { SCRATCH_BYTES } else { 0 }];
     let mut authed = false;
     let mut _open = None;
@@ -154,14 +163,30 @@ async fn session(
         voice: None,
     };
     let mut state_at = Instant::now();
-    let mut video_at = Instant::now();
-    // The encoded frames this session has not written yet; the codec owned them elsewhere.
-    let mut packets = [voice::Packet::ZERO; voice::AUDIO_BURST_FRAMES];
+    // One packet at a time so a tick that runs out of budget leaves the rest queued.
+    let mut packet = voice::Packet::ZERO;
     let mut audio_last = 0u32;
     let mut video_gen = 0;
     let deadline = Instant::now() + AUTH_WINDOW;
 
     loop {
+        if !watch.serving() {
+            if authed {
+                if lane == Lane::Control {
+                    let _ = send_pending_state(
+                        stream,
+                        watch,
+                        &mut pager,
+                        &mut scratch,
+                        &mut state_at,
+                        true,
+                    )
+                    .await;
+                }
+                let _ = close(stream, 1001, Some(watch)).await;
+            }
+            return true;
+        }
         // Complete frames first: a read is only ever cancelled before it takes bytes.
         while let Some(parsed) = next_frame(&mut rx[..rx_len]) {
             let (used, payload, event) = match parsed {
@@ -243,7 +268,7 @@ async fn session(
                         return true;
                     }
                     watch.note_ws_rx(used, true);
-                    handle_binary(watch, lane, &rx[payload], *voice_session);
+                    handle_binary(watch, lane, &rx[payload], *voice_session, &mut remote_rgb);
                 }
             }
             rx.copy_within(used..rx_len, 0);
@@ -266,46 +291,30 @@ async fn session(
                         watch,
                         watch.voice(),
                         stream,
-                        &mut packets,
+                        &mut packet,
                         &mut audio_last,
                         &mut scratch,
                     )
                     .await
                 }
-                Lane::Video => {
-                    stream_video(watch, stream, &mut video_at, &mut video_gen, &mut frame).await
-                }
+                Lane::Video => stream_video(watch, stream, &mut video_gen, &mut frame).await,
             };
             if !alive {
                 log::debug!("[WS] the {lane:?} lane could not write");
                 return true;
             }
             if lane == Lane::Control
-                && let Some(state) = watch.state()
+                && !send_pending_state(
+                    stream,
+                    watch,
+                    &mut pager,
+                    &mut scratch,
+                    &mut state_at,
+                    false,
+                )
+                .await
             {
-                let now = Instant::now();
-                if pager.last != Some(state) && (pager.last.is_none() || now >= state_at) {
-                    let previous = pager.last;
-                    let len = {
-                        let body = &mut scratch[FRAME_HEAD..];
-                        match previous {
-                            None => full_message(&state, body),
-                            Some(prev) => diff_message(&state, &prev, pager.mask, body),
-                        }
-                    };
-                    match len {
-                        None => pager.last = Some(state),
-                        Some(len) => match send_state(stream, &mut scratch, len, watch).await {
-                            Written::Sent => {
-                                pager.last = Some(state);
-                                state_at = now + DIFF_INTERVAL;
-                            }
-                            // Without advancing `last` the next tick recomputes the whole change.
-                            Written::TimedOut => state_at = now + DIFF_INTERVAL,
-                            Written::Lost => return true,
-                        },
-                    }
-                }
+                return true;
             }
         }
 
@@ -344,7 +353,13 @@ async fn session(
 }
 
 /// One binary message on the lane it arrived on; nothing a lane does not own is accepted.
-fn handle_binary(watch: &LinkWatch, lane: Lane, bytes: &[u8], session: Option<voice::SessionId>) {
+fn handle_binary(
+    watch: &LinkWatch,
+    lane: Lane,
+    bytes: &[u8],
+    session: Option<voice::SessionId>,
+    remote_rgb: &mut [u8],
+) {
     match (lane, bytes) {
         (Lane::Control, [voice::LANE_IN, opus @ ..]) => {
             if watch.speaker().is_none() {
@@ -371,17 +386,14 @@ fn handle_binary(watch: &LinkWatch, lane: Lane, bytes: &[u8], session: Option<vo
             watch.voice().push_file_batch(session, batch);
             watch.wake_render();
         }
-        (Lane::Video, [LANE_VIDEO_IN, w_hi, w_lo, h_hi, h_lo, pixels @ ..])
-            if usize::from(u16::from_be_bytes([*w_hi, *w_lo])) == media::VIDEO_WIDTH
-                && usize::from(u16::from_be_bytes([*h_hi, *h_lo])) == media::VIDEO_HEIGHT
-                && pixels.len() == media::VIDEO_BYTES =>
+        (Lane::Video, [LANE_VIDEO_IN, w_hi, w_lo, h_hi, h_lo, jpeg @ ..])
+            if !jpeg.is_empty() && jpeg.len() <= media::REMOTE_JPEG_MAX =>
         {
-            media::remote_frame().publish(pixels);
-            log::debug!(
-                "[WS] the browser's {} B picture reached the lane",
-                pixels.len()
-            );
-            watch.wake_render();
+            let width = usize::from(u16::from_be_bytes([*w_hi, *w_lo]));
+            let height = usize::from(u16::from_be_bytes([*h_hi, *h_lo]));
+            if media::publish_remote_jpeg(jpeg, width, height, remote_rgb) {
+                watch.wake_render();
+            }
         }
         _ => {}
     }
@@ -399,6 +411,59 @@ struct Pager {
     last: Option<WebState>,
     mask: u32,
     voice: Option<voice::SessionId>,
+}
+
+fn encode_state(
+    state: &WebState,
+    previous: Option<WebState>,
+    mask: u32,
+    body: &mut [u8],
+) -> Option<usize> {
+    match previous {
+        None => full_message(state, body),
+        Some(prev) => diff_message(state, &prev, mask, body),
+    }
+}
+
+/// Sends the latest state when it changed and the throttle allows; `false` means the lane is gone.
+async fn send_pending_state(
+    stream: &mut Stream<'_, '_>,
+    watch: &LinkWatch,
+    pager: &mut Pager,
+    scratch: &mut [u8],
+    state_at: &mut Instant,
+    force: bool,
+) -> bool {
+    let Some(state) = watch.state() else {
+        return true;
+    };
+    if pager.last == Some(state) {
+        return true;
+    }
+    let now = Instant::now();
+    if !force && pager.last.is_some() && now < *state_at {
+        return true;
+    }
+    let len = encode_state(&state, pager.last, pager.mask, &mut scratch[FRAME_HEAD..]);
+    match len {
+        None => {
+            pager.last = Some(state);
+            true
+        }
+        Some(len) => match send_state(stream, scratch, len, watch).await {
+            Written::Sent => {
+                pager.last = Some(state);
+                *state_at = now + DIFF_INTERVAL;
+                true
+            }
+            // Without advancing `last` the next tick recomputes the whole change.
+            Written::TimedOut => {
+                *state_at = now + DIFF_INTERVAL;
+                true
+            }
+            Written::Lost => false,
+        },
+    }
 }
 
 /// Reads one JSON message and answers it. `false` means the connection is gone.
@@ -554,6 +619,19 @@ async fn handle_text(
                     if let Some(fps) = object.int("fps") {
                         media::set_frame_ms(1_000 / (fps.clamp(1, 10) as u32));
                     }
+                    if let (Some(width), Some(height)) =
+                        (object.int("cameraWidth"), object.int("cameraHeight"))
+                        && let (Ok(width), Ok(height)) =
+                            (usize::try_from(width), usize::try_from(height))
+                    {
+                        media::set_camera_geometry(width, height);
+                    }
+                    if let Some(quality) = object.int("cameraQuality") {
+                        media::set_camera_quality(quality.clamp(0, 100) as u8);
+                    }
+                    if let Some(format) = object.str("cameraFormat") {
+                        media::set_camera_gray(format == "gray");
+                    }
                     watch.wake_render();
                 }
             }
@@ -605,18 +683,24 @@ async fn relay_voice(
     watch: &LinkWatch,
     voice: &voice::VoiceHub,
     stream: &mut Stream<'_, '_>,
-    packets: &mut [voice::Packet; voice::AUDIO_BURST_FRAMES],
+    packet: &mut voice::Packet,
     last: &mut u32,
     out: &mut [u8],
 ) -> bool {
     if media::wanted() & media::WANT_MIC == 0 {
         return true;
     }
-    let count = voice.outgoing().take(packets, last);
     let started = Instant::now();
-    for packet in &packets[..count] {
-        // A stalled link drops the rest of the burst rather than holding state and reads.
+    for _ in 0..voice::AUDIO_BURST_FRAMES {
+        // A stalled link leaves the rest queued for the next tick instead of dropping audio.
         if started.elapsed() >= AUDIO_BURST_BUDGET {
+            break;
+        }
+        if voice
+            .outgoing()
+            .take_next(core::slice::from_mut(packet), last)
+            == 0
+        {
             break;
         }
         let message = packet.message();
@@ -678,19 +762,15 @@ async fn stream_recording(
     send_framed(stream, wire, Some(watch), true).await == Written::Sent
 }
 
-/// Sends the newest camera picture once per selected pace; the sensor paces the producer.
+/// Sends the newest camera picture once per generation; the producer's `camera_due` gate is
+/// the only pace, so this path never adds a second wait on top of it.
 async fn stream_video(
     watch: &LinkWatch,
     stream: &mut Stream<'_, '_>,
-    video_at: &mut Instant,
     video_gen: &mut u32,
     frame: &mut [u8],
 ) -> bool {
     if media::wanted() & media::WANT_VIDEO == 0 {
-        return true;
-    }
-    let now = Instant::now();
-    if now < *video_at {
         return true;
     }
     let generation = media::camera().generation();
@@ -698,16 +778,17 @@ async fn stream_video(
         return true;
     }
     *video_gen = generation;
-    *video_at = now + Duration::from_millis(u64::from(media::camera_ms()));
     // A picture a racing publish tore is nobody's to retry, so the lane is released in both
     // arms: leaving it waiting would stop the producer encoding from now on.
-    let sent = match media::camera().copy(&mut frame[FRAME_HEAD + 5..]) {
-        Some(len) => {
+    let sent = match media::camera().copy_with_meta(&mut frame[FRAME_HEAD + 5..]) {
+        Some((len, geometry)) => {
+            let width = (geometry >> 16) as usize;
+            let height = (geometry & 0xffff) as usize;
             frame[FRAME_HEAD] = LANE_VIDEO_OUT;
-            frame[FRAME_HEAD + 1] = (media::CAMERA_WIDTH >> 8) as u8;
-            frame[FRAME_HEAD + 2] = media::CAMERA_WIDTH as u8;
-            frame[FRAME_HEAD + 3] = (media::CAMERA_HEIGHT >> 8) as u8;
-            frame[FRAME_HEAD + 4] = media::CAMERA_HEIGHT as u8;
+            frame[FRAME_HEAD + 1] = (width >> 8) as u8;
+            frame[FRAME_HEAD + 2] = width as u8;
+            frame[FRAME_HEAD + 3] = (height >> 8) as u8;
+            frame[FRAME_HEAD + 4] = height as u8;
             match frame_in_place(frame, 0x02, 5 + len) {
                 Some(wire) => match send_framed(stream, wire, Some(watch), true).await {
                     Written::Sent => true,
@@ -1133,5 +1214,26 @@ mod tests {
         assert_eq!(wire[0], 0x82);
         assert_eq!(wire[1], 14);
         assert_eq!(&wire[2..5], &[0x16, 1, 7]);
+    }
+
+    #[test]
+    fn the_pause_diff_carries_the_server_countdown() {
+        let previous = WebState {
+            serving: true,
+            ..WebState::default()
+        };
+        let paused = WebState {
+            serving: false,
+            resume_secs: 42,
+            ..WebState::default()
+        };
+        let mut buf = [0u8; SCRATCH_BYTES];
+        let len = encode_state(&paused, Some(previous), FIELD_ALL, &mut buf[FRAME_HEAD..])
+            .expect("state diff fits");
+        let text = core::str::from_utf8(&buf[FRAME_HEAD..FRAME_HEAD + len]).expect("ascii");
+        assert!(
+            text.starts_with(r#"{"t":"diff","d":{"server":{"serving":false,"resumeIn":42"#),
+            "{text}"
+        );
     }
 }

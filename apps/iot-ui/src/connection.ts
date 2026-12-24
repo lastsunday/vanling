@@ -14,6 +14,8 @@ export type ConnectionStatus = 'connecting' | 'open' | 'lost' | 'refused';
 
 /** Wait for the firmware's reboot grace before the first reconnect attempt. */
 const REBOOT_RECONNECT_MS = 600;
+/** Absorbs the firmware's one-second resume tick before redialing a known server pause. */
+const PAUSE_RESUME_GRACE_MS = 500;
 const PROBE_TIMEOUT_MS = 4_000;
 
 export interface MediaOptions {
@@ -29,6 +31,10 @@ export interface VideoAsk {
   video: boolean;
   remote: boolean;
   fps: number;
+  cameraWidth?: number;
+  cameraHeight?: number;
+  cameraQuality?: number;
+  cameraFormat?: 'color' | 'gray';
 }
 
 export interface ConnectionCallbacks {
@@ -171,6 +177,7 @@ export class DeviceConnection {
   private stopped = false;
   private attempt = 0;
   private timer: number | undefined;
+  private serverPauseUntil: number | null = null;
   private nextId = 1;
   private latest: DeviceState | null = null;
   private pendingState: DeviceState | null = null;
@@ -197,7 +204,16 @@ export class DeviceConnection {
 
   connect() {
     this.stopped = false;
+    if (this.holdForPause()) {
+      this.callbacks.onStatus('lost');
+      return;
+    }
     this.open();
+  }
+
+  /** Remembers the device's server pause deadline so reconnects wait it out. */
+  setServerPauseUntil(until: number | null): void {
+    this.serverPauseUntil = until !== null && until > Date.now() ? until : null;
   }
 
   sendAction(action: Action): boolean {
@@ -331,6 +347,61 @@ export class DeviceConnection {
     return true;
   }
 
+  /** Schedules one reconnect at the known pause deadline instead of retrying into a paused server. */
+  private holdForPause(): boolean {
+    if (this.serverPauseUntil === null) {
+      return false;
+    }
+    const wait = this.serverPauseUntil + PAUSE_RESUME_GRACE_MS - Date.now();
+    if (wait <= 0) {
+      this.serverPauseUntil = null;
+      return false;
+    }
+    window.clearTimeout(this.timer);
+    this.attempt = 0;
+    this.timer = window.setTimeout(() => {
+      if (!this.stopped) {
+        this.serverPauseUntil = null;
+        this.open();
+      }
+    }, wait);
+    return true;
+  }
+
+  private scheduleRetry(advance: boolean): void {
+    if (this.stopped) {
+      return;
+    }
+    if (this.holdForPause()) {
+      this.suspendVideo();
+      return;
+    }
+    if (advance) {
+      this.advanceEndpoint();
+    }
+    const wait = Math.min(400 * 2 ** this.attempt++, 4_000);
+    this.timer = window.setTimeout(() => {
+      if (!this.stopped) {
+        this.open();
+      }
+    }, wait);
+  }
+
+  /** Closes the video lane without clearing `videoWanted`, so the post-pause reconnect restores it. */
+  private suspendVideo(): void {
+    window.clearTimeout(this.videoTimer);
+    const video = this.video;
+    this.video = null;
+    if (!video) {
+      return;
+    }
+    video.onopen = null;
+    video.onmessage = null;
+    video.onclose = null;
+    video.onerror = null;
+    video.close();
+  }
+
   private advanceEndpoint(): void {
     if (this.addresses.length > 1) {
       this.endpointIndex = (this.endpointIndex + 1) % this.addresses.length;
@@ -392,6 +463,7 @@ export class DeviceConnection {
     this.verified = false;
     this.ready = false;
     this.pendingState = null;
+    this.serverPauseUntil = null;
   }
 
   /** Marks the device offline at once and redials once its reboot grace has passed. */
@@ -435,12 +507,7 @@ export class DeviceConnection {
     socket.close();
     this.callbacks.onError('the device identity does not match the saved ID');
     this.callbacks.onStatus('lost');
-    this.advanceEndpoint();
-    if (this.stopped) {
-      return;
-    }
-    const wait = Math.min(400 * 2 ** this.attempt++, 4_000);
-    this.timer = window.setTimeout(() => this.open(), wait);
+    this.scheduleRetry(true);
   }
 
   private open() {
@@ -455,13 +522,7 @@ export class DeviceConnection {
       socket = new WebSocket(wsEndpoint(address, 'control'));
     } catch {
       this.callbacks.onStatus('lost');
-      this.advanceEndpoint();
-      const wait = Math.min(400 * 2 ** this.attempt++, 4_000);
-      this.timer = window.setTimeout(() => {
-        if (!this.stopped) {
-          this.open();
-        }
-      }, wait);
+      this.scheduleRetry(true);
       return;
     }
     socket.binaryType = 'arraybuffer';
@@ -513,9 +574,7 @@ export class DeviceConnection {
         return;
       }
       this.callbacks.onStatus('lost');
-      this.advanceEndpoint();
-      const wait = Math.min(400 * 2 ** this.attempt++, 4_000);
-      this.timer = window.setTimeout(() => this.open(), wait);
+      this.scheduleRetry(true);
     };
     socket.onerror = () => socket.close();
   }

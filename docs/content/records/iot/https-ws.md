@@ -72,7 +72,7 @@ HTTPS 只解决 scheme，浏览器还要验证 **URL 的主机名与证书 SAN �
 | `describe` | `{"t":"describe","id"}` → 设备身份 `{name,mac,setup,fw,chip,heap,heapTotal}` 加 `manifest`（见下节） |
 | `manifest` | `{"t":"manifest","id"}` 只回 `manifest`，不带 `device` |
 | `op` | 复用 HTTP 的动作分派：`{"t":"op","op":"light",...}` |
-| `media` | `/ws`：`{"t":"media","audio":bool,"volume":0..100}`，两字段独立、只处理出现的字段（只发 `volume` 不动麦克风需求）；`/ws/video`：`{"t":"media","video":bool,"remote":bool,"fps":1..10}` |
+| `media` | `/ws`：`{"t":"media","audio":bool,"volume":0..100}`，两字段独立、只处理出现的字段（只发 `volume` 不动麦克风需求）；`/ws/video`：`{"t":"media","video":bool,"remote":bool,"fps":1..10,"cameraWidth":W,"cameraHeight":H,"cameraQuality":30..80,"cameraFormat":"color"\|"gray"}`，相机四字段可选、只处理出现的字段，几何必须是 `160×120`/`256×192`/`320×240` 之一（非法几何忽略），质量夹到 30..80，`video` lane 释放时相机设置复位为 `320×240`/80/`color` |
 | `ack` / `err` | 带客户端给的 `id`（有则回） |
 
 - 状态在 25 ms 的 tick 上比较；只有变化才发送。首次 `state` 与 `sub` 后都会重发全量，避免客户端拿旧缓存做 diff 合并。控制 tick 先搬麦克风包再比较状态，`diff` 最小间隔 100 ms（`DIFF_INTERVAL`）；一次 tick 的音频 burst 最多占 20 ms（`AUDIO_BURST_BUDGET`）、单帧写入超时 250 ms（`AUDIO_WRITE_BUDGET`），超时丢掉剩余包，避免抖动链路上音频长期饿死状态与读取。
@@ -105,13 +105,13 @@ HTTPS 只解决 scheme，浏览器还要验证 **URL 的主机名与证书 SAN �
 | --- | --- | --- |
 | `0x11` | 设备 → 浏览器 | `/ws` 上一包 20 ms 单声道 Opus（16 kHz、24 kbit/s、CELT-only），一个二进制消息一包 |
 | `0x12` | 浏览器 → 设备 | `/ws` 上一包 20 ms Opus；浏览器每 20 ms 编一包，实时语音一包一条消息 |
-| `0x13` | 设备 → 浏览器 | `/ws/video` 上 `[0x13,w_hi,w_lo,h_hi,h_lo,jpeg]`，`w=320`、`h=240`，baseline 彩色 JPEG（4:2:2，质量 65，单帧上限 40 KiB） |
-| `0x14` | 浏览器 → 设备 | `/ws/video` 上 `[0x14,w_hi,w_lo,h_hi,h_lo,pixels]`，`w=160`、`h=120`，RGB565，高字节在前；设备 2× 最近邻放大到面板 |
+| `0x13` | 设备 → 浏览器 | `/ws/video` 上 `[0x13,w_hi,w_lo,h_hi,h_lo,jpeg]`，`w×h` 为 `160×120`/`256×192`/`320×240` 之一（默认 `320×240`），baseline JPEG：默认彩色 4:2:2 质量 80，可选灰度单分量，单帧上限 40 KiB |
+| `0x17` | 浏览器 → 设备 | `/ws/video` 上 `[0x17,w_hi,w_lo,h_hi,h_lo,jpeg]`，`w×h` 为同一组预设之一（默认 `320×240`），JPEG，单帧上限 48 KiB；设备解码后缩放到 320×240 面板 RGB565 |
 | `0x15` | 浏览器 → 设备 | `/ws` 上文件播放批次 `[0x15,count u8,(len u16 BE,opus)...]`，`count` 1–200、整帧含 lane <32 KiB、单包非空且 ≤1,276 B；文件 Opus 48 kbit/s |
 
 设计取舍：
 
-- **设备上行 320×240 彩色 JPEG**（4:2:2，质量 65，单帧上限 40 KiB，`CAMERA_STEP = 1`）：色度按 2:1 横采样，两个亮度块配一个色度块，颜色回来只多约一成字节；`CAMERA_MIN_MS` 把流的不求快于 350 ms 一帧（一次采集含唤醒、整帧读出约 200 ms 与编码约 89 ms，时钟只在采集时开），页面请求再快也被 `camera_ms()` 夹到 350 ms。编码走堆缓冲，不占主栈；流式期间本地面板不画面面（`WANT_VIDEO && !WANT_REMOTE` 只采集与编码），`WANT_VIDEO | WANT_REMOTE` 按时间节拍采集并叠浏览器画面，仅 `WANT_REMOTE` 走 `CameraPaint::RemoteOnly` 不碰传感器、只在浏览器帧 generation 变化时画一帧并 park（见 `camera.md`）。浏览器上行是 160×120 RGB565、每帧 38,400 B：这条 TLS 读路径实测约 200 kB/s，320×240（153,600 B）在 1 fps 就吃满并让 socket 堆积，160×120 才容得下 2 fps；设备按 2× 最近邻放大到 320×240 面板。音频仍是 16 KB/s。
+- **双向相机都走可选预设 JPEG**：几何共用 `160×120`/`256×192`/`320×240`（默认 `320×240`），质量 30..80（设备默认 80、浏览器默认 60），格式 `color`/`gray`。传感器读出窗口仍是固定 320×240，设备在编码前缩到所选几何，灰度直接编单分量，彩色是 4:2:2 横采样（上限 40 KiB，`CAMERA_STEP = 1`）；`CAMERA_MIN_MS = 320` 仍把流夹到 3.1 fps 以内，较小预设只减帧字节与编码量，不提高帧率上限（时钟只在采集时开，一次采集含唤醒、整帧读出 ~200 ms 与编码）。编码走堆缓冲，不占主栈；`WANT_VIDEO && !WANT_REMOTE` 只采集与编码，`WANT_VIDEO | WANT_REMOTE` 按时间节拍采集并叠浏览器画面，仅 `WANT_REMOTE` 走 `CameraPaint::RemoteOnly` 不碰传感器（见 `camera.md`）。浏览器上行可选同一组预设（默认 320×240 质量 0.6、上限 48 KiB、≤2 fps）；灰度在画布上转灰后仍由浏览器编 JPEG，设备用 `zune-jpeg` 按帧头几何解码（320×240 约 100 ms/帧，占主执行器）再最近邻缩放到面板；2 fps 与音频/ping 并发通过，3 fps 会拖垮音频和链路，故上限锁 2 fps（见文末实测）。音频仍是 16 KB/s。
 - **音频走 Opus，两端同一套设置**：16 kHz 单声道、实时语音 24 kbit/s、文件播放 48 kbit/s、complexity 0、VBR，DTX 与 FEC 关；设备用 `opus1` 的 `Application::RestrictedCelt`，浏览器用 WebCodecs 的 `AudioEncoder`/`AudioDecoder`，宿主工具也用 `opus1`（`opus-pure` 只在双向互操作测试里作第二实现），三方对同一包不转码。`[实测，S3 240 MHz]` CELT-only 一帧编码 5.7 ms（最大 5.9 ms），同一帧走 VoIP/SILK 是 12.2 ms——这是编码能留在协调器 tick 里的前提。一包 61 B 均值。
 - 视频“最新帧优先”：`Frame` 用奇偶 `seq` 检测撕裂，慢读者拿到的不是半帧；lane 落后超过缓冲时丢最旧并记 `dropped`。
 - **图片不再和样本抢同一条队列**：相机有自己的 `/ws/video`，一帧 25–40 KB 的 JPEG 要分十几条 TLS 记录，只排在自己的 socket 上；`/ws` 的麦每 25 ms 一帧，不再被图片推后。原先的 `SEND_QUEUE_LIMIT` 与 `backlog_ok` 是给一条 socket 上两种时延类打的补丁，已删除；每条 lane 只受自己的 `WRITE_BUDGET`（2 s）约束，画面发不完只断视频 lane，HTTP 与音频不受牵连。视频 lane 仍按 generation 只发最新帧，慢读者不会拿到半帧。
@@ -155,7 +155,7 @@ HTTPS 只解决 scheme，浏览器还要验证 **URL 的主机名与证书 SAN �
 moon run iot:tool -- media audio --host 192.168.1.136 --key <key> --ca <ca.pem> --secs 4
 moon run iot:tool -- media video  ...   # 至少一帧；几何、亮度、色度、块缝、色度离群
 moon run iot:tool -- media page   ...   # 先切到 Menu，再要求仍出帧且 state 不在 Camera 页
-moon run iot:tool -- media remote ...   # 浏览器方向：每拍 38,400 B RGB565，判据是设备没关 lane
+moon run iot:tool -- media remote ...   # 浏览器方向：320×240 JPEG，判据是设备没关 lane
 ```
 
 - 走 `openssl s_client -quiet` 加手写 WS 帧，不引第三方 WS 依赖；`zune-jpeg` 独立解码 `0x13` 帧，避免用自家编码器自证。
@@ -187,9 +187,9 @@ REG_DAC_VOLUME(0x32) = DAC_VOLUME_MIN(0x5B) … DAC_VOLUME_MAX(0xB3)    // 0 →
 - 浏览器麦克风按 20 ms（320 样本）切包交给编码器；`autoGainControl` 关闭，静音房间不再被 AGC 抽上来削顶。没有 WebCodecs 的浏览器在媒体页直接禁用通话并说明原因，不再发 μ-law。
 - 文件先 `decodeAudioData`，按 20 ms 连续编成 48 kbit/s Opus 包；编码按预填块渐进进行，攒够 2 s 预填或文件编完即开播，后台继续编码，换曲/停止/拖动作废旧编码任务；预填后每 200 ms 以最多 200 包 / 整帧 <32 KiB 的 `0x15` 批量追发；落后时停在已发前沿等编码/发送追上，不 flush、不跳过未编码内容，按估计播放位置走完整段才清状态并回调 UI；暂停/seek/继续/停止先发 `speaker` flush。进度条显示 `mm:ss / mm:ss`（≥1 小时用 `h:mm:ss`），拖动时预览目标时刻，时间由 `FileStatus.sent/total × 20 ms` 按 `formatClock` 格式化。
 - 控制台的远程页都挂在一个按设备复用的 `DeviceSession` 上：切视图只换订阅字段（`sub` 字段名列表），不重开 socket，也不丢浏览器环形缓冲里的历史；`MediaController` 按设备常驻并订阅 `/ws` 与 `/ws/video` 的二进制回调转交 `MediaSession.handleBinary`（dispose 时退订），离开 Media 视图只解绑 canvas/preview，只有显式停止、移除设备、断线、`pagehide` 或 dispose 才发 `media:{audio:false}` 与 `closeVideo`。
-- 浏览器摄像头画到 160×120 的离屏 canvas，按面板的 RGB565（高字节在前）打包，按 UI 的 1–2 fps 发 `0x14`；设备 2× 最近邻放大。上限是实测的 TLS 上行带宽，不是面板分辨率。
-- 上行不走 JPEG（本轮明确不做）：`0x14` 是裸 RGB565，38,400 B 一帧在 2 fps 只占 75 kB/s，而上行 TLS 实测约 200 kB/s；换 JPEG 要在设备侧加解码器和一条 lane，换来的是带宽，而带宽现在不是瓶颈。
-- 设备画面以 320×240 画到 canvas 上，1:1 显示（`image-rendering: auto`）。
+- 浏览器摄像头按所选预设分辨率画到离屏 canvas（优先 `OffscreenCanvas`），可选质量 40/60/80 与彩色/灰度（灰度先按亮度替换像素再编 JPEG）；用 `convertToBlob`/`toBlob` 编 JPEG（默认质量 0.6；超过 48 KiB 再以一半质量重编，仍超则跳过本帧），按 `requestVideoFrameCallback` 节拍发 `0x17`，上限 2 fps；设备按帧头几何解码并缩放到面板。
+- 不用裸 RGB565：320×240 一帧 153,600 B 会打满实测约 200 kB/s 的 TLS 上行；JPEG 只几 KiB 一帧，剩下的是设备软件解码的 ~100 ms 执行器占用。
+- 设备画面按帧头几何画到 canvas，再由 CSS 的 4:3 比例放大到卡片宽度（`image-rendering: auto`）；设备摄像头卡片在流打开时提供分辨率/质量/图像格式选择，变化通过 `/ws/video` 的 `media` 重发；浏览器摄像头卡片同样三个选择器，只改本机下次编码参数。
 - 非 secure context 时媒体页顶部给一条黄色提示，并链到 `/ca.der`：固件把证书锚当静态字节发出去，浏览器不必回仓库找文件。
 
 ## C6 产品档：同一套 HTTPS 页面
@@ -293,6 +293,23 @@ REG_DAC_VOLUME(0x32) = DAC_VOLUME_MIN(0x5B) … DAC_VOLUME_MAX(0xB3)    // 0 →
 `[测试]` `0x15` 批次上限从 50 包 / 整帧 7 KiB 提到 200 包 / 整帧 <32 KiB，file 包 lane 从 128 槽扩到 256 槽，S3 控制 WS RX 从 8 KiB 提到 33 KiB（C6 无喇叭、DRAM 184 KiB，保持 8 KiB）。S3 的 TLS 入站/明文缓冲保持 16 KiB + 256 B：入站 TLS 记录仍 ≤16 KiB，大 WS 帧在 lane 接收缓冲里跨记录累积，不需要也不应把 TLS 记录缓冲一起放大。`MAX_FRAME_BYTES`、WS 帧头余量断言和工具/UI 批次常量同步更新；`speaker` 查询 ack 新增 `pcm_underruns`、`pcm_underrun_ms`、`rejected_batches` 并有精确 JSON 测试，工具解析器与 `media file` 校验全部计数。新增测试覆盖 flush 后新批次顺序、连续快速 seek 只保留最后批次、200 包整批入队且在有界 tick 内排空、120 ms 最大帧等待完整 PCM 环、PCM 中途欠载只在恢复时计数（尾部释放与 flush 不计）；`iot-core` 665 条、`iot-app` host 1097 条、`iot-tool --lib` 28 条覆盖，`moon run iot:check-s3`/`check-c6`/`check-host`、`cargo fmt --check` 和相关 `clippy -D warnings` 通过。`playback::control_loop` 每 2 s 的 `[PLAY] cadence` 日志带 `PCM underruns <n> (<ms> ms)`，正常为 debug，晚到 gap、新欠载或节奏 <95% 时升为 warn。
 
 `[实测]` 最终 S3 构建复位启动日志正常（`[BOOT] 0 crashed boot(s)`、`[IOT] boot complete`、`[WATCHDOG] this boot is healthy`、`[INPUT] page is now Menu`，无 panic），页面服务挂载前堆余 6,181,876 B，显示栈峰值 20,528 B of 69,216 B，core 1 栈峰值 2,716 B of 8,192 B；C6 无喇叭路径在本轮早期构建上启动过（`[PLAY] no speaker wired`），最终改动以 `check-c6` 编译覆盖。S3 直连 WS 探针实测单条 200 包 `0x15` 批（23,459 B）被接受，`samples` 约 4.17 s 内 0→64,000，`dropped=0`、`flushes=0`、`pcm_underruns=0`、`rejected_batches=0`；flush 后 200 包批与连续两次 flush/seek 重启无拒绝/欠载，静置 2.5 s 后 100 包批 `samples` +32,000。S3 经 80 端口明文 HTTP/WS 的 Chrome 端到端在 12 s 文件上实测批量 200/10 切换、50% seek 发出 200 包帧（24,602 B）并 flush +1、批量 10 时 16 帧全为 10 包、重播后 40% seek 发出 200 包帧、快速拖动 flush +5 且 `samples` 持续前进，全程 `dropped=0`、`pcm_underruns=0`、`pcm_underrun_ms=0`、`rejected_batches=0`（详见 `records/iot/playback.md` Round 17）。串口捕获无 panic/警告；活跃 WS 会话下 33 KiB 控制 RX 的堆/栈余量仍未测。
+
+## 浏览器上行 JPEG 与帧率上限（2026-12-23）
+
+`[实测，S3 最终构建]` 设备端 `zune-jpeg` 解码耗时（临时串口打点，测完已删）：320×240 约 98–109 ms/帧，224×168 约 80–85 ms/帧。并发 10 s（`media remote` + `media audio` + `ping -i 0.2`）：
+
+- 224×168 @3 fps：音频 14,036 Hz（请求 16 kHz），ping 42/50（16% 丢包）；@2 fps：音频 16,303 Hz，ping 49/50。
+- 最终 320×240 @2 fps（两次）：音频 16,010 / 15,935 Hz，`remote` 20 帧 / 10.01 s = 2.00 fps，ping 49/50 与 50/50；@1 fps 音频 16,224 Hz，ping 45/50（链路抖动，音频未掉）。3 fps @320×240 历史实测音频 14.4–14.9 kHz、ping 18–22% 丢包。
+- 因此 224×168 双线性放大没有换来可用的 3 fps，已撤回；两端固定 320×240 JPEG、`UPLINK_FPS_MAX = 2`，去掉设备端缩放与 `REMOTE_WORK_BYTES`。
+- 设备摄像头最终实测：`media video --secs 8 --fps 3` 得 24 帧、3.00 fps 稳态、320×240 JPEG（质量 80，均值 11.4 KB、范围 10.9–12.7 KB；另一静态场景 7.6–35.4 KB，均在上限 40 KiB 内），帧间隔 333 ms 均值 / 583 ms 最大，色度离群 0%。
+
+## 可选 JPEG 预设（2026-12-23）
+
+`[测试]` `a_grey_picture_is_one_component_and_decodes`（单分量 JPEG 可解且亮度正确）、`the_device_picture_scales_to_a_preset_geometry`、`a_smaller_browser_jpeg_scales_onto_the_panel`、`a_grey_browser_jpeg_decodes_into_the_remote_frame`、`camera_settings_accept_only_presets_and_clamp_quality`、UI `offers the same JPEG geometry and format presets in both directions` 与 `pushes camera settings to the device lane and browser uplink separately`；`iot-core` media/jpeg、`iot-tool media::tests`、`iot-ui` typecheck/media vitest 与 `iot:check-s3`/`check-c6`/`check-host`、`clippy -D warnings` 全部通过。
+
+`[实测，S3 最终构建，同一直播场景]` 用 `/ws/video` 逐项切换并读 `0x13` 帧头 + SOF：`160×120` 灰度 q40 为单分量、约 1.05–1.14 KB；`256×192` 彩色 q60 为 3 分量、约 3.7–4.8 KB；再发非法几何 `200×150` + 灰度 q40，几何保持 `256×192`、格式切换为灰度、约 1.9–2.6 KB；`320×240` 灰度 q40 约 2.6–3.0 KB，彩色 q80 约 9.6–10.2 KB。`media video --secs 5 --fps 3` 在自定义会话结束后重新请求默认值，回到 320×240 彩色 JPEG（14 帧 / 2.55 fps steady，色度离群 0%）。重连后的第一帧可能仍是上一场留在 `Frame` 里的最新画面（帧头与像素一致，下一拍 320 ms 后换成新设置）；这是最新帧缓冲的既有行为，浏览器按帧头几何绘制。
+
+`[实测，S3]` 浏览器上行用 ffmpeg 编出的 `160×120` 彩色（4:2:0）与 `256×192` 灰度 JPEG 交替按 2 fps 发 `0x17` 六帧，lane 全程保持 `OPEN`，设备仍能响应后续 `/ws/video` 会话；设备端实际玻璃显示仍需人眼确认（`[据称]`，见下）。预设不解除 320 ms 帧间隔下限：设备上行帧率仍由 `CAMERA_MIN_MS` 与采集/编码路径决定，本次只验证字节数与格式按选择变化。
 
 ## 未验证与已知限制
 

@@ -22,7 +22,7 @@ sort_by = "weight"
 - `apps/iot/crates/core/src/diagnostics.rs`：跨芯片模型 `ChipDiagnostics`、`ChipRevision`、`StackPeak`、`ResetReason`（稳定码 `0..6`：未知/上电/软件/看门狗/欠压/深度睡眠/其他）、`tenths_from_celsius()` 与 `LoadWindow`。
 - `apps/iot/crates/chip-esp/src/diagnostics.rs`：`ChipDiagnosticsSampler` 使用 `esp_hal::tsens`（`Config::default().with_range(MeasurementRange::Plus20To100C)`），只接受 `to_celsius()` 的校准结果，缺失校准返回 `None`，不使用 `to_uncalibrated_celsius()`；修订号来自 `esp_hal::efuse::chip_revision()`；S3 复用第二核栈水位，C6 返回 `None`；复位原因与连续崩溃次数来自 `boot.rs` 在 `note_boot()` 后保存的全局值。
 - `apps/iot/crates/bsp-esp`：只在板模块接线 `TSENS` 并实现 `HasDiagnostics`，业务层不接触引脚或外设。
-- `apps/iot/crates/app`：`WebSystem` 每 2 秒采样一次写入 `DeviceState.diagnostics`；`WebHealth` 将诊断字段写入 `health` JSON，可选字段可为 `null`，最坏情况缓冲 `STATE_BYTES = 1800`。CPU 负载由协调器主循环按实际经过时间统计一秒窗口。
+- `apps/iot/crates/app`：`WebSystem` 每 2 秒采样一次写入 `DeviceState.diagnostics`；`WebHealth` 将诊断字段写入 `health` JSON，可选字段可为 `null`，最坏情况缓冲 `STATE_BYTES = 1920`。CPU 负载由协调器主循环按实际经过时间统计一秒窗口。
 - `apps/iot-ui`：`temperatureC10` 是整数十分之一摄氏度，显示为 `42.7 °C`；旧固件缺失字段时 Monitor 隐藏曲线，System 与 Overview 仍显示诊断行/卡片并落到 `—`。
 
 ## 真机读数

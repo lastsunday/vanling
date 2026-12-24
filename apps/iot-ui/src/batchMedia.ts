@@ -245,6 +245,15 @@ export function createBatchMediaController(
         report,
       );
     },
+    setCameraSettings: (patch: Parameters<MediaController['setCameraSettings']>[0]) => {
+      withTargets(
+        entries,
+        'camera',
+        (controller) => controller.setCameraSettings(patch),
+        report,
+      );
+    },
+    setRemoteSettings: noop,
     setListening: (next: boolean) => {
       withTargets(
         entries,

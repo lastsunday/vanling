@@ -29,8 +29,8 @@ fn usage() -> String {
          \x20     [--secs <n>] [--out <dir>] [--page <path>] [--fps <n>]\n\
          \x20     audio: wire rate, gaps and level; video: decode, geometry, colour and block\n\
          \x20     seams; page: switches away from Camera, then requires frames anyway; tone:\n\
-         \x20     the speaker's byte rate against the wire's 16 kHz; remote: sends 160x120\n\
-         \x20     RGB565 up /ws/video and fails if the device closes the lane; file: 48 kbit/s\n\
+         \x20     the speaker's byte rate against the wire's 16 kHz; remote: sends 320x240\n\
+         \x20     JPEG frames up /ws/video and fails if the device closes the lane; file: 48 kbit/s\n\
          \x20     Opus in one-second 0x15 batches, checking the speaker rate and counters.\n\
          \x20     --page holds a page of your choosing; --key also reads $IOT_DEVICE_KEY\n\
          \n\

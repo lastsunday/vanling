@@ -38,14 +38,9 @@ afterEach(() => {
 });
 
 describe('system panel', () => {
-  it('groups connectivity, device info, security and API with no inline charts', () => {
+  it('groups connectivity, device info and security without API endpoints', () => {
     const { container } = renderSystem(['network', 'system']);
-    for (const heading of [
-      'Connection & network',
-      'Device info',
-      'Security & keys',
-      'API',
-    ]) {
+    for (const heading of ['Connection & network', 'Device info', 'Security & keys']) {
       expect(screen.getByText(heading)).toBeTruthy();
     }
     expect(screen.getByText('Link')).toBeTruthy();
@@ -63,14 +58,14 @@ describe('system panel', () => {
       'Security & keys',
       'Device key',
       'Device certificate',
-      'API',
     ].map((label) => text.indexOf(label));
     expect(order.every((position) => position >= 0)).toBe(true);
     expect(order).toEqual([...order].sort((left, right) => left - right));
 
     expect(container.querySelectorAll('.chart-stats')).toHaveLength(0);
     expect(container.querySelectorAll('.info-grid .info-row').length).toBeGreaterThan(10);
-    expect(container.querySelectorAll('.endpoint-list .endpoint-row')).toHaveLength(6);
+    expect(container.querySelector('.endpoint-list')).toBeNull();
+    expect(screen.queryByText('API')).toBeNull();
     expect(container.querySelector('.chart-panel')).toBeNull();
     expect(container.textContent).toContain(entry.id);
     expect(
@@ -78,7 +73,7 @@ describe('system panel', () => {
     ).toContain('v1');
   });
 
-  it('gates network, system and API blocks by available views', () => {
+  it('gates network and system blocks by available views', () => {
     const networkOnly = renderSystem(['network']);
     expect(networkOnly.getByText('Link')).toBeTruthy();
     expect(networkOnly.queryByText('Device parameters')).toBeNull();
@@ -92,7 +87,7 @@ describe('system panel', () => {
     expect(systemOnly.getByText('Device parameters')).toBeTruthy();
     expect(systemOnly.getByText('Device key')).toBeTruthy();
     expect(systemOnly.getByText('Device certificate')).toBeTruthy();
-    expect(systemOnly.getByText('API')).toBeTruthy();
+    expect(systemOnly.queryByText('API')).toBeNull();
   });
 
   it('shows traffic totals and WebSocket counters', () => {
@@ -167,7 +162,7 @@ describe('system panel', () => {
   });
 
   it('renders each section independently for a pinned card section', () => {
-    const section = (id: 'system-network' | 'system' | 'system-api') =>
+    const section = (id: 'system-network' | 'system') =>
       render(
         <MantineProvider env="test">
           <SystemSectionContent
@@ -196,12 +191,5 @@ describe('system panel', () => {
     expect(system.getByText('Device certificate')).toBeTruthy();
     expect(system.queryByText('API')).toBeNull();
     system.unmount();
-
-    const api = section('system-api');
-    expect(api.getByText('API')).toBeTruthy();
-    expect(api.getByText('/api/v1/hello')).toBeTruthy();
-    expect(api.queryByText('Device parameters')).toBeNull();
-    expect(api.queryByText('Device key')).toBeNull();
-    expect(api.queryByText('Device certificate')).toBeNull();
   });
 });

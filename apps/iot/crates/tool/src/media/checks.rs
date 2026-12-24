@@ -81,8 +81,13 @@ pub fn run(check: &str, options: Options) -> Result<(), String> {
             video.send_text(auth.as_bytes())?;
             video.await_ready()?;
             let request = match options.fps {
-                Some(fps) => format!(r#"{{"t":"media","video":true,"fps":{}}}"#, fps.clamp(1, 10)),
-                None => r#"{"t":"media","video":true}"#.to_string(),
+                Some(fps) => format!(
+                    r#"{{"t":"media","video":true,"fps":{},"cameraWidth":{CAMERA_WIDTH},"cameraHeight":{CAMERA_HEIGHT},"cameraQuality":80,"cameraFormat":"color"}}"#,
+                    fps.clamp(1, 10)
+                ),
+                None => format!(
+                    r#"{{"t":"media","video":true,"cameraWidth":{CAMERA_WIDTH},"cameraHeight":{CAMERA_HEIGHT},"cameraQuality":80,"cameraFormat":"color"}}"#
+                ),
             };
             video.send_text(request.as_bytes())?;
             check_video(
@@ -92,7 +97,7 @@ pub fn run(check: &str, options: Options) -> Result<(), String> {
                 control.last_page.clone(),
             )
         }
-        // The browser's direction: the same lane, one whole RGB565 picture per interval.
+        // The browser's direction: the same lane, one whole JPEG picture per interval.
         Ask::Remote => {
             let mut video = Session::open(&options, "/ws/video")?;
             video.send_text(auth.as_bytes())?;
@@ -308,6 +313,68 @@ fn check_file(session: &mut Session, options: &Options) -> Result<(), String> {
     Ok(())
 }
 
+/// The delivered stream once it has started: the first frame marks the origin, so startup
+/// latency does not read as a slow lane. Kept apart from the socket to be unit-testable.
+#[derive(Default)]
+pub(super) struct FrameWindow {
+    frames: usize,
+    bytes_total: usize,
+    pub(super) bytes_min: usize,
+    pub(super) bytes_max: usize,
+    first_at: Option<Instant>,
+    last_at: Option<Instant>,
+    gap_total: Duration,
+    gap_max: Duration,
+}
+
+impl FrameWindow {
+    pub(super) fn record(&mut self, at: Instant, bytes: usize) {
+        if let Some(last) = self.last_at {
+            let gap = at.saturating_duration_since(last);
+            self.gap_total += gap;
+            if gap > self.gap_max {
+                self.gap_max = gap;
+            }
+        } else {
+            self.first_at = Some(at);
+        }
+        self.last_at = Some(at);
+        self.frames += 1;
+        self.bytes_total += bytes;
+        if self.frames == 1 || bytes < self.bytes_min {
+            self.bytes_min = bytes;
+        }
+        if bytes > self.bytes_max {
+            self.bytes_max = bytes;
+        }
+    }
+
+    pub(super) fn steady_fps(&self) -> f64 {
+        match (self.first_at, self.last_at) {
+            (Some(first), Some(last)) if self.frames > 1 && last > first => {
+                (self.frames - 1) as f64 / (last - first).as_secs_f64()
+            }
+            _ => 0.0,
+        }
+    }
+
+    pub(super) fn mean_bytes(&self) -> f64 {
+        self.bytes_total as f64 / self.frames.max(1) as f64
+    }
+
+    pub(super) fn mean_gap_ms(&self) -> f64 {
+        if self.frames > 1 {
+            self.gap_total.as_secs_f64() * 1_000.0 / (self.frames - 1) as f64
+        } else {
+            0.0
+        }
+    }
+
+    pub(super) fn max_gap_ms(&self) -> f64 {
+        self.gap_max.as_secs_f64() * 1_000.0
+    }
+}
+
 fn check_video(
     session: &mut Session,
     options: &Options,
@@ -316,7 +383,7 @@ fn check_video(
 ) -> Result<(), String> {
     let started = Instant::now();
     let deadline = started + Duration::from_secs_f64(options.secs.max(2.0));
-    let mut frames = 0usize;
+    let mut window = FrameWindow::default();
     let mut report = None;
     while Instant::now() < deadline {
         let Some(payload) = session.next_binary(Duration::from_millis(1_500)) else {
@@ -330,25 +397,25 @@ fn check_video(
         let jpeg = &payload[5..];
         let stats = decode(width, height, jpeg)?;
         if let Some(out) = &options.out {
-            save(out, frames, jpeg)?;
+            save(out, window.frames, jpeg)?;
         }
-        frames += 1;
+        window.record(Instant::now(), jpeg.len());
         report = Some(stats);
-        if page && frames >= 2 {
-            break;
-        }
-        if frames >= 4 {
-            break;
-        }
     }
-    let elapsed = started.elapsed().as_secs_f64();
     let Some(stats) = report else {
         return Err("no camera frame reached the lane".into());
     };
     println!(
-        "video: {frames} frames in {elapsed:.2} s = {:.2} fps, {}x{} jpeg, \
-         luma {:.0}, colour {:.1}, block seam {:.2}, colour-over-brightness {:.0}%{}",
-        frames as f64 / elapsed,
+        "video: {} frames, {:.2} fps steady, jpeg {:.0} B ({}..{}), gap {:.0} ms avg / \
+         {:.0} ms max, {}x{} jpeg, luma {:.0}, colour {:.1}, block seam {:.2}, \
+         colour-over-brightness {:.0}%{}",
+        window.frames,
+        window.steady_fps(),
+        window.mean_bytes(),
+        window.bytes_min,
+        window.bytes_max,
+        window.mean_gap_ms(),
+        window.max_gap_ms(),
         stats.width,
         stats.height,
         stats.luma,
@@ -367,9 +434,10 @@ fn check_video(
                 .into(),
         );
     }
-    if frames < if page { 2 } else { 1 } {
+    if window.frames < if page { 2 } else { 1 } {
         return Err(format!(
-            "only {frames} frame(s): the lane needs the Camera page to be open"
+            "only {} frame(s): the lane needs the Camera page to be open",
+            window.frames
         ));
     }
     if (stats.width, stats.height) != (CAMERA_WIDTH, CAMERA_HEIGHT) {
@@ -400,8 +468,8 @@ fn check_video(
     Ok(())
 }
 
-/// The page's camera sends at most two pictures a second, so a check above that pace would
-/// measure the tool's own pipe rather than the lane.
+/// The page's camera sends at most two pictures a second, so a check above that pace
+/// would measure the tool's own pipe rather than the lane.
 pub(super) fn uplink_fps(options: &Options) -> u32 {
     options.fps.unwrap_or(2).clamp(1, UPLINK_FPS_MAX)
 }
@@ -431,7 +499,7 @@ fn check_remote(session: &mut Session, options: &Options) -> Result<(), String> 
             )
         })?;
         if let Some(out) = &options.out {
-            save_raw(out, sent, &frame[5..])?;
+            save_jpeg(out, sent, &frame[5..])?;
         }
         sent += 1;
         next += period;
@@ -484,10 +552,10 @@ fn close_reason(payload: &[u8]) -> String {
     format!("{code} {reason}")
 }
 
-fn save_raw(directory: &PathBuf, index: usize, pixels: &[u8]) -> Result<(), String> {
+fn save_jpeg(directory: &PathBuf, index: usize, jpeg: &[u8]) -> Result<(), String> {
     std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
-    let path = directory.join(format!("remote-{index}.rgb"));
-    std::fs::write(&path, pixels).map_err(|error| format!("{}: {error}", path.display()))
+    let path = directory.join(format!("remote-{index}.jpg"));
+    std::fs::write(&path, jpeg).map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn save(directory: &PathBuf, index: usize, jpeg: &[u8]) -> Result<(), String> {
