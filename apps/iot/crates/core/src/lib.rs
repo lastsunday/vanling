@@ -12,6 +12,7 @@ pub mod geometry;
 pub mod horizon;
 pub mod light;
 pub mod provision;
+pub mod remote;
 pub mod safe;
 pub mod stats;
 pub mod ui;

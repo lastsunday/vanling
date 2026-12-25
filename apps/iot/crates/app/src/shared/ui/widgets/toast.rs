@@ -1,7 +1,7 @@
 //! A short notice over the page: a raised paper with a tone-coloured edge and one optional
 //! action.
 
-use iot_core::ui::panel::{MARGIN, PANEL_COLUMNS, TOUCH_MIN};
+use iot_core::ui::panel::{MARGIN, TOUCH_MIN};
 use iot_core::ui::{NodeId, Style, TextAlign, Ui, Widget};
 
 use crate::shared::ui::foundation::theme::{CORNER, Theme};
@@ -9,7 +9,6 @@ use crate::shared::ui::foundation::theme::{CORNER, Theme};
 /// The notice's layer: over the page, under nothing the page draws.
 pub const Z: u8 = 30;
 
-const WIDTH: i16 = PANEL_COLUMNS as i16 - 2 * MARGIN as i16;
 const BOTTOM: i16 = MARGIN as i16;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -79,11 +78,12 @@ impl Widget for Toast<'_> {
         let paper = ui.color(theme.surface);
         let ink = ui.color(theme.foreground);
         let tone = ui.color(tone);
+        let width = (ui.viewport().width as i16 - 2 * MARGIN as i16).max(0);
         let style = Style::new()
             .absolute()
             .left(MARGIN as i16)
             .bottom(BOTTOM)
-            .width(WIDTH)
+            .width(width)
             .radius(CORNER)
             .pad(4)
             .background(paper)
@@ -118,7 +118,8 @@ mod tests {
     use super::*;
     use alloc::vec::Vec;
     use iot_core::light::rgb565;
-    use iot_core::ui::{BoxConstraints, Canvas, Color, PX, Rect, Screen};
+    use iot_core::ui::panel::PANEL_COLUMNS;
+    use iot_core::ui::{BoxConstraints, Canvas, Color, PX, PaintScreen, Rect};
 
     const W: usize = PANEL_COLUMNS;
     const H: usize = 60;
@@ -136,7 +137,7 @@ mod tests {
     fn render(tone: Tone) -> (Vec<u8>, Rect) {
         let mut frame = [0u8; W * H * 2];
         let mut canvas = Canvas::new(&mut frame, W, H, None);
-        let mut ui = Ui::new(&mut canvas, Screen::default());
+        let mut ui = Ui::new(&mut canvas, PaintScreen::default());
         ui.add(Toast::new(b"SAVED").tone(tone).tag(1));
         // A flex parent places its out-of-flow children only beside one that flows.
         ui.node(Style::new().width(1).height(1));

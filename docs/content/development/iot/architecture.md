@@ -201,19 +201,20 @@ bench             → { lib::run_with, services::network::{controller, shape}, s
 
 `main` 是产品二进制 crate 根（`bin/*-probe.rs` 各有自己的根），经 `iot_app::` 取 `lib::run` / `bench::run` 与 `runtime::feature::network` 的入口，不在这张模块图内；板级 bring-up 就在 `main.rs`，芯片族入口在这里把 `second_core_peak` 这类能力注入 `Wiring`，库内不再出现 `#[cfg(feature = "esp32*")]`。
 
-### 远程界面不是页面
+### 远程屏四形态与多屏模型
 
-三种「把界面放到别处」的形态，判据是**谁算显示**：
+“把界面放到别处”按**谁算显示、传什么、谁拥有状态/Layout/命中**分为四形态，各自独立 feature、页面、通道、会话与协议，不复用一个 `RemotePage` 模式开关，详见[远程屏协议与多屏模型](@/development/iot/remote.md)：
 
-| 形态 | 谁算显示 | 线上传什么 | 复用 `services` |
+| 形态 | feature / 页面 / 通道 | 谁算显示 | 线上传什么 |
 | --- | --- | --- | --- |
-| WebUI | 浏览器 | 语义事实（链路、配置、电平、健康） | 只复用 `Service` |
-| 远程显示 | 设备（`LocalPage` + `Panel`） | 画面 | 不（画完才发） |
-| 远程控制 | 设备 | 命令 | 只复用 `Service::apply` |
+| 1 现有 WebUI | 现有 `/ws`、`WebState`、`Service::apply` | 浏览器原生控制台 | 语义事实（页面、链路、灯、音频、播放、媒体、`describe`/`manifest`） |
+| 2 像素镜像 | `remote-mirror` / `RemoteMirrorPage` / `/ws/mirror` | 设备逐像素 | 关键帧 JPEG 与小损伤 RAW RGB565 patch；浏览器只缩放 |
+| 3 语义快照 | `remote-semantic` / `RemoteSemanticPage` / `/ws/semantic` | 浏览器按设备几何画原生控件 | 版本化语义快照与控件几何/焦点/IME |
+| 4 场景/分布式 | `remote-scene` / `RemoteScenePage` / `/ws/scene` | 浏览器按 display list 渲染；复杂叶子回退设备位图 | 稳定节点 ID、run/glyph 引用、资源哈希、增量与位图回退 |
 
-把 `FrameSnapshot` 发出去就是远程显示，不是 WebUI。`PageDescriptor`（底图、相机帧、重绘节流）与 `PageSnapshot`（例如正在输入的口令草稿）是设备内概念，任何远程形态都不该看到。
+旧形态 1 的页面、`WebState`、`/ws` 帧与页面状态机保持不变；新形态不读 `WebState` 私有字段或设备内 `PageDescriptor`/`PageSnapshot`。设备以 `Screen`/`Topology` 为多屏权威（稳定 `screen_id`、`topology_gen`/`viewport_gen`/`layout_gen`/`state_epoch` 保留在帧与输入中），v1 先同屏多视图镜像与多虚拟屏共享页面状态，独立 per-screen 页栈、跨虚拟屏 span/wall、每屏 lease、自动窗口摆放与混合语义控制树仅预留。
 
-WebUI 的传输是适配层：语义 API（资源 + 动作）定一次，传输按代价爬阶梯 REST + JSON → 长轮询 → SSE → WebSocket → BLE / NFC → ESP-NOW → MQTT，够用就停。当前控制台已到 WebSocket 一级：远程设备的状态、动作、媒体与 `describe`/`manifest` 全走 `/ws` 与 `/ws/video`（首帧全量、之后 `diff.d` 浅合并、按 `sub` 字段名列表订阅），同源 REST 只留给设备自带页面与本地 Setup/KeyGate/Scan/Cert（`/api/v1/session`、`/key`、`/web`、`/scan`、`/cert`、`/action`），没有通配 CORS，也不用 Vite proxy 绕 CORS（proxy 只服务 `web-sim`）。BLE / NFC 是配网与配对通道（浏览器侧只有 Chromium 可达），ESP-NOW 是设备间链路、浏览器永远到不了，MQTT 适合上行遥测。
+WebUI 的传输是适配层：语义 API（资源 + 动作）定一次，传输按代价爬阶梯 REST + JSON → 长轮询 → SSE → WebSocket → BLE / NFC → ESP-NOW → MQTT，够用就停。当前控制台已到 WebSocket 一级：形态 1 的状态、动作、媒体与 `describe`/`manifest` 走 `/ws` 与 `/ws/video`（首帧全量、之后 `diff.d` 浅合并、按 `sub` 字段名列表订阅）；形态 2/3/4 各自走 `/ws/mirror`、`/ws/semantic`、`/ws/scene`，在连接后的第一条 `hello` 里按与 `/ws` 相同的模型带设备 key 校验，设备 key 不入 URL，也不再有 HTTP ticket 路由。同源 REST 只留给设备自带页面与本地 Setup/KeyGate/Scan/Cert（`/api/v1/session`、`/key`、`/web`、`/scan`、`/cert`、`/action`），没有通配 CORS，也不用 Vite proxy 绕 CORS（proxy 只服务 `web-sim`）。BLE / NFC 是配网与配对通道（浏览器侧只有 Chromium 可达），ESP-NOW 是设备间链路、浏览器永远到不了，MQTT 适合上行遥测。
 
 设备上的实现分四块：
 

@@ -55,15 +55,27 @@ impl<'a> Heatmap<'a> {
 
 impl Widget for Heatmap<'static> {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let width = (ui.content_width() as i16).clamp(1, WIDTH);
+        let cell = cell_of(width);
+        let grid_h = DAYS as i16 * (cell + GAP) - GAP;
         paint(
             ui,
             Style::new()
-                .width(WIDTH)
-                .height(HEIGHT)
+                .width(width)
+                .height(LABEL_H + grid_h + LEGEND_H)
                 .tag(TAG)
                 .interact(role::HEATMAP, 0, 0),
             move |canvas, rect, theme| draw(canvas, rect, self, theme),
         )
+    }
+}
+
+/// The cell side that lets all weeks fit a narrower virtual screen.
+fn cell_of(width: i16) -> i16 {
+    if width >= WIDTH {
+        CELL
+    } else {
+        (((i32::from(width) + i32::from(GAP)) / WEEKS as i32) as i16 - GAP).max(1)
     }
 }
 
@@ -83,13 +95,15 @@ pub fn level(seed: u16, index: u16) -> u8 {
 }
 
 pub fn cell_rect(rect: Rect, index: u16) -> Rect {
+    let cell = cell_of(i16::try_from(rect.w).unwrap_or(WIDTH));
+    let pitch = cell + GAP;
     let week = i32::from(index) / DAYS as i32;
     let day = i32::from(index) % DAYS as i32;
     Rect::new(
-        rect.x + week * i32::from(CELL + GAP),
-        rect.y + i32::from(LABEL_H) + day * i32::from(CELL + GAP),
-        i32::from(CELL),
-        i32::from(CELL),
+        rect.x + week * i32::from(pitch),
+        rect.y + i32::from(LABEL_H) + day * i32::from(pitch),
+        i32::from(cell),
+        i32::from(cell),
     )
 }
 
@@ -105,31 +119,38 @@ pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
 }
 
 pub fn cell_at(rect: Rect, x: i32, y: i32) -> Option<u16> {
+    let cell = cell_of(i16::try_from(rect.w).unwrap_or(WIDTH));
+    let pitch = cell + GAP;
+    let grid_w = WEEKS as i32 * i32::from(pitch) - i32::from(GAP);
+    let grid_h = DAYS as i32 * i32::from(pitch) - i32::from(GAP);
     let grid = Rect::new(
         rect.x,
         rect.y + i32::from(LABEL_H),
-        i32::from(WIDTH),
-        i32::from(GRID_H),
+        grid_w.min(rect.w),
+        grid_h,
     );
     if !grid.contains(x, y) {
         return None;
     }
-    let pitch = i32::from(CELL + GAP);
-    let week = (x - rect.x) / pitch;
-    let day = (y - grid.y) / pitch;
-    if (x - rect.x) % pitch >= i32::from(CELL) || (y - grid.y) % pitch >= i32::from(CELL) {
+    let week = (x - rect.x) / i32::from(pitch);
+    let day = (y - grid.y) / i32::from(pitch);
+    if (x - rect.x) % i32::from(pitch) >= i32::from(cell)
+        || (y - grid.y) % i32::from(pitch) >= i32::from(cell)
+    {
         return None;
     }
     Some((week * DAYS as i32 + day) as u16)
 }
 
 pub fn draw(canvas: &mut Canvas<'_>, rect: Rect, map: Heatmap<'_>, theme: &Theme) {
+    let cell = cell_of(i16::try_from(rect.w).unwrap_or(WIDTH));
+    let pitch = i32::from(cell + GAP);
     canvas.set_color(Some(theme.muted));
     for (mark, letter) in MONTHS.iter().enumerate() {
         let glyph = [*letter];
         canvas.draw_text(
             &glyph,
-            (rect.x + mark as i32 * 9 * i32::from(CELL + GAP)).max(0) as usize,
+            (rect.x + mark as i32 * 9 * pitch).max(0) as usize,
             rect.y.max(0) as usize,
         );
     }
@@ -151,7 +172,7 @@ pub fn draw(canvas: &mut Canvas<'_>, rect: Rect, map: Heatmap<'_>, theme: &Theme
             canvas.fill_rect(Rect::new(cell.x, cell.bottom() - 1, cell.w, 1));
         }
     }
-    let legend_y = rect.y + i32::from(LABEL_H + GRID_H) + 2;
+    let legend_y = rect.y + i32::from(LABEL_H) + DAYS as i32 * pitch - i32::from(GAP) + 2;
     canvas.set_color(Some(theme.muted));
     canvas.draw_text(map.less, rect.x.max(0) as usize, legend_y.max(0) as usize);
     let mut left = rect.x + canvas.measure(map.less) as i32 + 4;
@@ -166,10 +187,10 @@ pub fn draw(canvas: &mut Canvas<'_>, rect: Rect, map: Heatmap<'_>, theme: &Theme
         canvas.fill_rect(Rect::new(
             left,
             legend_y + 3,
-            i32::from(CELL),
-            i32::from(CELL),
+            i32::from(cell),
+            i32::from(cell),
         ));
-        left += i32::from(CELL + GAP);
+        left += pitch;
     }
     canvas.set_color(Some(theme.muted));
     canvas.draw_text(

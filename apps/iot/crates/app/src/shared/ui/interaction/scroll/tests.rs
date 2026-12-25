@@ -1,12 +1,12 @@
 use super::*;
 use crate::shared::model::ScrollBarMode;
-use iot_core::ui::{BoxConstraints, PX, Rect, Screen, ScrollId, ScrollInfo, Style, Ui};
+use iot_core::ui::{BoxConstraints, PX, PaintScreen, Rect, ScrollId, ScrollInfo, Style, Ui};
 
 const AREA: ScrollId = ScrollId::new(1);
 
 /// One region, 40 px tall over `content` px of run, measured the way a page measures.
 fn state(content: i16, config: ScrollConfig) -> ScrollState<1> {
-    let mut ui = Ui::headless(100, 40, Screen::default());
+    let mut ui = Ui::headless(100, 40, PaintScreen::default());
     ui.scroll(Style::new().height(40).scroll_area(AREA), |ui| {
         ui.node(Style::new().height(content));
     });

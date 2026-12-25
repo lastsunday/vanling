@@ -4,8 +4,7 @@
 #[cfg(test)]
 mod tests;
 
-use iot_core::ui::panel::PANEL_COLUMNS;
-use iot_core::ui::{Children, Layout, Screen, Style};
+use iot_core::ui::{Children, Layout, PaintScreen, Style};
 
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, InputIntent};
@@ -120,7 +119,7 @@ impl Default for ListPage {
     fn default() -> Self {
         let snapshot = FrameSnapshot::default();
         let mut ui = headless();
-        declare(&PageContext::new(&snapshot, Screen::default())).build(&mut ui);
+        declare(&PageContext::new(&snapshot, PaintScreen::default())).build(&mut ui);
         finish(&mut ui);
         let rect = ui.geometry().rect(FEED_TAG).unwrap_or_default();
         let demo = Demo::default();
@@ -219,7 +218,7 @@ fn declare(ctx: &PageContext<'_>) -> impl Children {
                 .grow(1)
                 .basis(0)
                 .stretch()
-                .width(PANEL_COLUMNS as i16 - page::MARGIN)
+                .width_len(page::FILL)
                 .tag(FEED_TAG),
             move |canvas, rect, _screen| {
                 let rows = Demo {

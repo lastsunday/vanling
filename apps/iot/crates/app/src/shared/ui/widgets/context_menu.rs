@@ -9,7 +9,7 @@ use crate::shared::ui::foundation::role;
 use crate::shared::ui::foundation::theme::{CORNER, Theme};
 use crate::shared::ui::interaction::input::id;
 
-use super::{OVERLAY, paint};
+use super::{overlay, paint};
 
 /// Above the page, below the sheet and dialog.
 pub const Z: u8 = 11;
@@ -61,18 +61,19 @@ impl<'a, const N: usize> ContextMenu<'a, N> {
 
 impl<const N: usize> Widget for ContextMenu<'static, N> {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let frame = overlay(ui.viewport());
         if !self.open {
-            return ui.node(Style::new().at(OVERLAY));
+            return ui.node(Style::new().at(frame));
         }
         // The page under the card stays reachable only through this dismiss backdrop.
         ui.node(
             Style::new()
-                .at(OVERLAY)
+                .at(frame)
                 .z_index(Z)
                 .tag(self.dismiss)
                 .interact(role::CONTEXT_MENU, 0, 0),
         );
-        let card = card(OVERLAY, self.at.0, self.at.1, N);
+        let card = card(frame, self.at.0, self.at.1, N);
         let style = Style::new().at(card).z_index(Z).tag(self.tag).interact(
             role::CONTEXT_MENU,
             self.dismiss,
@@ -157,6 +158,7 @@ impl<const N: usize> ContextMenu<'_, N> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::OVERLAY;
     use super::*;
     use crate::shared::surface::{finish, headless};
     use iot_core::ui::Layout;

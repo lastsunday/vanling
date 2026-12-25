@@ -308,6 +308,10 @@ impl Dialog {
         }
     }
 
+    pub fn set_overlay(&mut self, overlay: Rect) {
+        self.overlay = overlay;
+    }
+
     pub fn open(&self) -> PickerOpen {
         self.open
     }

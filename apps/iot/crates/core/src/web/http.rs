@@ -26,6 +26,8 @@ pub struct Request<'a> {
     pub method: Method,
     /// The path, without the query string and without any absolute-form prefix.
     pub path: &'a str,
+    /// The raw query string after `?`, empty when the target carries none.
+    pub query: &'a str,
     pub body: &'a [u8],
     /// `Connection: close` from the client, the one header that overrides keep-alive.
     pub close: bool,
@@ -42,7 +44,7 @@ impl<'a> Request<'a> {
 
         let request_line = lines.next().ok_or(ParseError::Malformed)?;
         let (method, target) = parse_request_line(request_line)?;
-        let path = path_of(target)?;
+        let (path, query) = path_of(target)?;
 
         let content_length = content_length(lines)?.unwrap_or(0);
         let len = body_start
@@ -55,9 +57,18 @@ impl<'a> Request<'a> {
         Ok(Self {
             method,
             path,
+            query,
             body: &bytes[body_start..len],
             close: connection_close(head.split("\r\n")),
             head,
+        })
+    }
+
+    /// First value of a query parameter, without percent-decoding.
+    pub fn query(&self, name: &str) -> Option<&'a str> {
+        self.query.split('&').find_map(|pair| {
+            let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+            (key == name).then_some(value)
         })
     }
 
@@ -110,7 +121,7 @@ fn parse_request_line(line: &str) -> Result<(Method, &str), ParseError> {
     Ok((method, target))
 }
 
-fn path_of(target: &str) -> Result<&str, ParseError> {
+fn path_of(target: &str) -> Result<(&str, &str), ParseError> {
     let path_and_query = match target.split_once("://") {
         Some((_, after_scheme)) => match after_scheme.find('/') {
             Some(slash) => &after_scheme[slash..],
@@ -122,8 +133,8 @@ fn path_of(target: &str) -> Result<&str, ParseError> {
         return Err(ParseError::Malformed);
     }
     Ok(match path_and_query.split_once('?') {
-        Some((path, _)) => path,
-        None => path_and_query,
+        Some((path, query)) => (path, query),
+        None => (path_and_query, ""),
     })
 }
 
@@ -401,6 +412,17 @@ mod tests {
         assert_eq!(request.method, Method::Get);
         assert_eq!(request.path, "/scan");
         assert_eq!(request.body, b"");
+    }
+
+    #[test]
+    fn the_query_string_survives_beside_the_path() {
+        let request =
+            Request::parse(b"GET /scan?mode=1&zoom=2 HTTP/1.1\r\n\r\n").expect("a request");
+        assert_eq!(request.path, "/scan");
+        assert_eq!(request.query, "mode=1&zoom=2");
+        assert_eq!(request.query("mode"), Some("1"));
+        assert_eq!(request.query("zoom"), Some("2"));
+        assert_eq!(request.query("missing"), None);
     }
 
     #[test]

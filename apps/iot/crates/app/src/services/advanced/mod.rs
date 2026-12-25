@@ -9,7 +9,7 @@ use iot_core::ui::{Children, Row, Style};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
-use crate::shared::page::{self, CONTENT_W, Caption, Scaffold};
+use crate::shared::page::{self, Caption, Scaffold};
 use crate::shared::snapshot::{AdvancedSnapshot, PageContext, PageSnapshot};
 use crate::shared::ui::foundation::tag::Tag;
 use crate::shared::ui::interaction::controller::Controller;
@@ -197,9 +197,9 @@ impl LocalPage for AdvancedBody {
                 ),
                 Caption::new(t(Msg::CapPager)),
                 Pager::new(pager_cards, w.pager, w.drag)
-                    .width(CONTENT_W)
-                    .height(PAGER_H),
-                PageIndicator::new(PAGER_COUNT, w.pager).width(CONTENT_W),
+                    .height(PAGER_H)
+                    .fill(),
+                PageIndicator::new(PAGER_COUNT, w.pager).fill(),
                 Caption::new(t(Msg::CapCarousel)),
                 Row::new(
                     Style::new().gap(theme.gap).middle(),
@@ -211,8 +211,8 @@ impl LocalPage for AdvancedBody {
                 Carousel::new(carousel_cards, w.carousel, w.carousel_drag)
                     .progress(w.progress)
                     .running(w.autoplay)
-                    .width(CONTENT_W)
-                    .height(CAROUSEL_H),
+                    .height(CAROUSEL_H)
+                    .fill(),
                 Caption::new(t(Msg::CapAccordion)),
                 Accordion::new(t(Msg::Details), t(Msg::BodyCopy))
                     .open(w.open)

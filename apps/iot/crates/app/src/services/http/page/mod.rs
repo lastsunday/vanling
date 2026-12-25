@@ -14,7 +14,7 @@ use crate::services::{LocalPage, ScrollPage, Service};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, HttpIntent};
 use crate::shared::model::{DeviceState, FetchReport, GATEWAY_ROW, HTTP_CANDIDATES, HttpState};
-use crate::shared::page::{self, Body, CONTENT_W, Scroller, Title};
+use crate::shared::page::{self, Body, Scroller, Title};
 use crate::shared::snapshot::{FrameSnapshot, HttpSnapshot, PageContext, PageSnapshot};
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::tag::Tag;
@@ -29,19 +29,28 @@ use crate::shared::ui::widgets::{Button, Combobox, Paint, TextField, spinner};
 pub type HttpPage = ScrollPage<HttpBody, 1>;
 
 const GAP: i16 = 6;
-const BUTTON_W: i16 = (CONTENT_W - 3 * GAP) / 4;
 const ROW_H: i16 = LINE as i16 + 2;
 const TABLE_H: i16 = HTTP_CANDIDATES as i16 * ROW_H;
 const INDEX_W: i16 = 2 * GLYPH as i16 + 4;
 const STATUS_W: i16 = 18 * GLYPH as i16;
-const ADDRESS_W: i16 = CONTENT_W - INDEX_W - STATUS_W;
 const SPIN_MS: u16 = 120;
 
+const fn button_width(width: i16) -> i16 {
+    (width - 3 * GAP) / 4
+}
+
+const fn address_width(width: i16) -> i16 {
+    width - INDEX_W - STATUS_W
+}
+
 const _: () = assert!(
-    BUTTON_W >= TOUCH_MIN as i16,
+    button_width(page::CONTENT_W) >= TOUCH_MIN as i16,
     "a button is smaller than a finger"
 );
-const _: () = assert!(ADDRESS_W > 0, "the table has no address column");
+const _: () = assert!(
+    address_width(page::CONTENT_W) > 0,
+    "the table has no address column"
+);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
@@ -275,7 +284,7 @@ fn controls(snapshot: &FrameSnapshot, w: &HttpSnapshot, lang: Lang) -> impl Chil
     (
         TextField::new(w.text.as_bytes())
             .tag(Action::Field.tag())
-            .width(CONTENT_W),
+            .fill(),
         buttons(*http, w, lang),
         combobox(http, w, lang),
         result_paint(*http, theme, frame, invalid, lang),
@@ -312,25 +321,33 @@ fn buttons(http: HttpState, w: &HttpSnapshot, lang: Lang) -> impl Children {
     Row::new(
         Style::new().gap(GAP).middle(),
         (
-            Button::new(get_label)
-                .tag(Action::Get.tag())
-                .width(BUTTON_W)
-                .state(get_state),
-            Button::new(t(Msg::ControlAdd))
-                .kind(ButtonKind::Outlined)
-                .tag(Action::Add.tag())
-                .width(BUTTON_W)
-                .state(add_state),
-            Button::new(check_label)
-                .kind(ButtonKind::Outlined)
-                .tag(Action::Check.tag())
-                .width(BUTTON_W)
-                .state(check_state),
-            Button::new(t(Msg::ControlDelete))
-                .kind(ButtonKind::Outlined)
-                .tag(Action::Delete.tag())
-                .width(BUTTON_W)
-                .state(del_state),
+            page::sized(
+                Button::new(get_label)
+                    .tag(Action::Get.tag())
+                    .state(get_state),
+                button_width,
+            ),
+            page::sized(
+                Button::new(t(Msg::ControlAdd))
+                    .kind(ButtonKind::Outlined)
+                    .tag(Action::Add.tag())
+                    .state(add_state),
+                button_width,
+            ),
+            page::sized(
+                Button::new(check_label)
+                    .kind(ButtonKind::Outlined)
+                    .tag(Action::Check.tag())
+                    .state(check_state),
+                button_width,
+            ),
+            page::sized(
+                Button::new(t(Msg::ControlDelete))
+                    .kind(ButtonKind::Outlined)
+                    .tag(Action::Delete.tag())
+                    .state(del_state),
+                button_width,
+            ),
         ),
     )
 }
@@ -356,7 +373,7 @@ fn combobox(http: &HttpState, w: &HttpSnapshot, lang: Lang) -> impl Children {
         .open(w.open)
         .field_tag(Action::Dropdown.tag())
         .tags(CANDIDATE_TAGS)
-        .width(CONTENT_W)
+        .fill()
 }
 
 fn result_paint(
@@ -367,7 +384,9 @@ fn result_paint(
     lang: Lang,
 ) -> impl Children {
     Paint::new(
-        Style::new().width(CONTENT_W).height(LINE as i16),
+        Style::new()
+            .width_len(crate::shared::page::FILL)
+            .height(LINE as i16),
         move |canvas, rect, _screen| {
             draw_result(canvas, rect, theme, http, frame, invalid, lang);
         },
@@ -376,7 +395,9 @@ fn result_paint(
 
 fn table_paint(http: HttpState, theme: Theme, frame: u8) -> impl Children {
     Paint::new(
-        Style::new().width(CONTENT_W).height(TABLE_H),
+        Style::new()
+            .width_len(crate::shared::page::FILL)
+            .height(TABLE_H),
         move |canvas, rect, _screen| {
             draw_table(canvas, rect, theme, http, frame);
         },
@@ -385,14 +406,12 @@ fn table_paint(http: HttpState, theme: Theme, frame: u8) -> impl Children {
 
 fn editor(w: &HttpSnapshot) -> impl Children {
     (
-        TextField::new(w.text.as_bytes())
-            .tag(Action::Field.tag())
-            .width(CONTENT_W)
-            .caret(w.text.cursor()),
-        keyboard::Keyboard::new(w.text)
-            .width(CONTENT_W)
-            .z(10)
-            .docked(),
+        page::Fit(
+            TextField::new(w.text.as_bytes())
+                .tag(Action::Field.tag())
+                .caret(w.text.cursor()),
+        ),
+        page::Fit(keyboard::Keyboard::new(w.text).z(10).docked()),
     )
 }
 
@@ -444,7 +463,7 @@ fn draw_result(
 fn draw_table(canvas: &mut Canvas<'_>, rect: Rect, theme: Theme, http: HttpState, frame: u8) {
     let x = rect.x.max(0) as usize;
     let top = rect.y.max(0) as usize;
-    let right = (x + CONTENT_W as usize) as isize;
+    let right = rect.right() as isize;
     let mut status_buf = [0u8; HTTP_BYTES];
     for row in 0..usize::from(http.count) {
         let y = top + row * ROW_H as usize;
@@ -460,7 +479,7 @@ fn draw_table(canvas: &mut Canvas<'_>, rect: Rect, theme: Theme, http: HttpState
             core::str::from_utf8(http.candidates[row].as_bytes()).unwrap_or("")
         };
         let mut line = [0u8; URL_BYTES];
-        let shown = fit(url, ADDRESS_W as usize, &mut line);
+        let shown = fit(url, address_width(rect.w as i16).max(0) as usize, &mut line);
         canvas.set_color(Some(theme.foreground));
         canvas.draw_text(shown, x + INDEX_W as usize, y);
 

@@ -44,7 +44,7 @@ impl Widget for ProgressBar {
         let width = if self.width > 0 {
             self.width
         } else {
-            ui.width() as i16
+            ui.content_width() as i16
         };
         if !self.percent {
             return bar(ui, width, self.value, theme);

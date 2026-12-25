@@ -8,6 +8,7 @@ use crate::shared::snapshot::{ScrollFrame, WidgetsSnapshot, shift};
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::foundation::theme;
 use crate::shared::ui::interaction::recognize::TouchGestures;
+use crate::shared::ui::layout::page::CONTENT_W;
 use crate::shared::ui::widgets::candidates;
 use alloc::vec::Vec;
 use iot_core::drivers::input::{

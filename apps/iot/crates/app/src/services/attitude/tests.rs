@@ -3,7 +3,7 @@ use super::*;
 use crate::shared::route::PageId;
 use alloc::vec::Vec;
 use iot_core::ui::panel::{CONTENT_BOTTOM, MARGIN as EDGE, PANEL_COLUMNS};
-use iot_core::ui::{BoxConstraints, MAX_NODES, PX, Rect, Screen, Ui};
+use iot_core::ui::{BoxConstraints, MAX_NODES, PX, PaintScreen, Rect, Ui};
 
 fn sample(tilt_deg_x10: i16) -> MotionSample {
     let mg = i32::from(tilt_deg_x10);
@@ -27,7 +27,7 @@ fn page(sample: MotionSample) -> Ui<'static, 'static> {
         motion: Some(sample),
         ..FrameSnapshot::default()
     };
-    let mut ui = Ui::headless(PANEL_COLUMNS, CONTENT_BOTTOM, Screen::default());
+    let mut ui = Ui::headless(PANEL_COLUMNS, CONTENT_BOTTOM, PaintScreen::default());
     AttitudePage::view(&snapshot, &mut ui);
     ui.layout(BoxConstraints::tight(
         PANEL_COLUMNS as i32 * PX,

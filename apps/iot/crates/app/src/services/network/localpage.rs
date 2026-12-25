@@ -8,8 +8,7 @@ use crate::shared::model::{Command, DeviceState, Effects};
 use crate::shared::page;
 use crate::shared::snapshot::PageSnapshot;
 use crate::shared::snapshot::{FrameSnapshot, PageContext};
-use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
-use iot_core::ui::{Children, Layout, Stack, Style};
+use iot_core::ui::{Children, Layout, NodeId, Stack, Style, Ui, Widget};
 
 use super::super::{LocalPage, PageDescriptor, Repaint};
 use super::{NetworkService, controller, shape, view};
@@ -44,9 +43,9 @@ impl LocalPage for NetworkService {
         &mut self,
         op: &InputIntent,
         state: &DeviceState,
-        _layout: &Layout,
+        layout: &Layout,
     ) -> Option<BusinessIntent> {
-        controller::bind(op, state, self.draft)
+        controller::bind(op, state, self.draft, shape::Shape::from_layout(layout))
     }
 
     fn publish(&self, pages: &mut PageSnapshot) {
@@ -60,45 +59,21 @@ impl LocalPage for NetworkService {
         let aps = snapshot.aps;
         let mac = snapshot.mac;
         let lang = snapshot.lang;
-        let bottom = if draft.keyboard {
-            CONTENT_BOTTOM
-        } else {
-            shape::TOOLBAR_TOP
-        };
         let shown_ap = if draft.keyboard {
             draft.selected
         } else {
             link.ap.or(draft.selected)
         };
         let list_len = aps.filter(|list| !list.is_empty()).map(|list| list.len());
-
-        Stack::new(
-            Style::new().size(PANEL_COLUMNS as i16, CONTENT_BOTTOM as i16),
-            (
-                page::band(0, shape::LIST_TOP as i16, move |canvas, _, _| {
-                    view::header::draw(canvas, lang, draft, link, shown_ap, mac, list_len);
-                }),
-                shape::Band::Content.showing(draft, link).then(|| {
-                    page::band(
-                        shape::LIST_TOP as i16,
-                        (bottom - shape::LIST_TOP) as i16,
-                        move |canvas, _, _| view::content::draw(canvas, lang, draft, link, aps),
-                    )
-                }),
-                shape::Band::Controls.showing(draft, link).then(|| {
-                    page::band(
-                        shape::TOOLBAR_TOP as i16,
-                        shape::TOOLBAR_H as i16,
-                        move |canvas, _, _| view::draw_strip(canvas, lang, draft, link),
-                    )
-                }),
-                shape::Band::Overlay.showing(draft, link).then(|| {
-                    page::band(0, CONTENT_BOTTOM as i16, move |canvas, _, _| {
-                        view::overlay::draw(canvas, lang, draft, link, shown_ap, mac);
-                    })
-                }),
-            ),
-        )
+        NetworkRoot {
+            lang,
+            draft,
+            link,
+            aps,
+            mac,
+            shown_ap,
+            list_len,
+        }
     }
 
     fn on_leave(&mut self) {
@@ -109,6 +84,64 @@ impl LocalPage for NetworkService {
         PageDescriptor::new(Self::view)
             .with_ground(Some(Rgb(0, 0, 0)))
             .with_repaints(Repaint::When(network_moved))
+    }
+}
+
+struct NetworkRoot {
+    lang: crate::shared::i18n::Lang,
+    draft: crate::shared::model::NetworkView,
+    link: iot_core::drivers::network::LinkStatus,
+    aps: Option<iot_core::drivers::network::ApList>,
+    mac: Option<[u8; 6]>,
+    shown_ap: Option<iot_core::drivers::network::AccessPoint>,
+    list_len: Option<usize>,
+}
+
+impl Widget for NetworkRoot {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let Self {
+            lang,
+            draft,
+            link,
+            aps,
+            mac,
+            shown_ap,
+            list_len,
+        } = self;
+        let panel = shape::Shape::new(ui.viewport().width, ui.viewport().height);
+        let bottom = if draft.keyboard {
+            panel.height()
+        } else {
+            panel.toolbar_top()
+        };
+        let stack = Stack::new(
+            Style::new().size(panel.width() as i16, panel.height() as i16),
+            (
+                page::band(0, shape::LIST_TOP as i16, move |canvas, _, _| {
+                    view::header::draw(canvas, lang, draft, link, shown_ap, mac, list_len);
+                }),
+                shape::Band::Content.showing(draft, link).then(|| {
+                    page::band(
+                        shape::LIST_TOP as i16,
+                        (bottom.saturating_sub(shape::LIST_TOP)) as i16,
+                        move |canvas, _, _| view::content::draw(canvas, lang, draft, link, aps),
+                    )
+                }),
+                shape::Band::Controls.showing(draft, link).then(|| {
+                    page::band(
+                        panel.toolbar_top() as i16,
+                        shape::Shape::toolbar_h() as i16,
+                        move |canvas, _, _| view::draw_strip(canvas, lang, draft, link),
+                    )
+                }),
+                shape::Band::Overlay.showing(draft, link).then(|| {
+                    page::band(0, panel.height() as i16, move |canvas, _, _| {
+                        view::overlay::draw(canvas, lang, draft, link, shown_ap, mac);
+                    })
+                }),
+            ),
+        );
+        Widget::build(stack, ui)
     }
 }
 

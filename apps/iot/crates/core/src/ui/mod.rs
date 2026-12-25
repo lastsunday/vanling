@@ -7,7 +7,10 @@ pub mod color;
 pub mod font;
 pub mod layout;
 pub mod panel;
+pub mod scene;
+pub mod semantic;
 pub mod text;
+pub mod topology;
 pub mod typeset;
 pub mod widget;
 
@@ -25,7 +28,15 @@ pub use layout::{
     Layout, Length, MAX_NODES, MAX_SCROLL_AREAS, MAX_TAGS, NodeId, Overflow, PAINTS, PX, RunStyle,
     ScrollId, ScrollInfo, Source, Style, TextAlign, hash_of,
 };
-pub use screen::{Screen, ThemeId};
+pub use scene::{
+    BitmapFallback, DrawOp, GlyphRef, Resource, ResourceHash, ResourceKind, SCENE_VERSION, Scene,
+    SceneBuilder, SceneKey, SceneNode, SceneNodeId, SceneNodeKind, ScenePatch, TextRun,
+};
+pub use screen::{PaintScreen, ThemeId};
+pub use semantic::{SEMANTIC_VERSION, SemanticNode, SemanticRole, SemanticTree};
+pub use topology::{
+    MAX_SCREENS, Presentation, Screen, ScreenId, ScreenKind, ScreenRect, Topology, Viewport,
+};
 pub use widget::{
     Children, Column, Each, Either, Node, Row, ScrollView, Spacer, Stack, Text, Widget, Wrap,
 };

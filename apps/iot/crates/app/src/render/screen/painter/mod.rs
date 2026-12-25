@@ -7,14 +7,14 @@ use core::any::Any;
 use crate::services::camera::CameraPage;
 use crate::services::descriptor;
 use crate::shared::snapshot::{FrameSnapshot, ScrollShift, StatusSnapshot};
-use crate::shared::surface::{Panel, footer_changed, footer_damage, footer_mask};
+use crate::shared::surface::{Panel, footer_changed, footer_damage_for, footer_mask_for};
 use crate::shared::ui::foundation::theme::Theme;
 use iot_core::drivers::camera::CameraSnapshot;
 use iot_core::drivers::surface::{
     DamageRect, FrameDamage, ScreenContext, ScreenPainter, ScreenTarget,
 };
 use iot_core::light::Rgb;
-use iot_core::ui::{Canvas, FramePrint, Layout, Screen, Source, ThemeId};
+use iot_core::ui::{Canvas, FramePrint, Layout, PaintScreen, Presentation, Source, ThemeId};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct FooterPrint {
@@ -54,10 +54,22 @@ pub struct AppPainter {
     layout: Layout,
     /// What the footer band in the buffer was last drawn from.
     footer: Option<FooterPrint>,
+    #[cfg(feature = "remote-mirror")]
+    capture: iot_core::drivers::capture::CaptureRegistry,
+}
+
+#[cfg(feature = "remote-mirror")]
+struct HubCapture;
+
+#[cfg(feature = "remote-mirror")]
+impl iot_core::drivers::capture::CaptureSink for HubCapture {
+    fn frame(&mut self, frame: iot_core::drivers::capture::CapturedFrame<'_>) {
+        crate::runtime::feature::remote::hub::offer_frame(frame);
+    }
 }
 
 impl AppPainter {
-    pub const fn new(overlay: bool) -> Self {
+    pub fn new(overlay: bool) -> Self {
         Self {
             overlay,
             last: None,
@@ -65,6 +77,12 @@ impl AppPainter {
             damage: FrameDamage::FULL,
             layout: Layout::EMPTY,
             footer: None,
+            #[cfg(feature = "remote-mirror")]
+            capture: {
+                let mut capture = iot_core::drivers::capture::CaptureRegistry::new();
+                capture.install(alloc::boxed::Box::new(HubCapture));
+                capture
+            },
         }
     }
 
@@ -88,10 +106,11 @@ impl AppPainter {
         context: ScreenContext,
         theme: ThemeId,
     ) -> Panel<'a> {
+        let presentation = presentation_of(target.screen_id, target.width, target.height);
         let canvas = Canvas::new(target.frame, target.width, target.height, target.ground);
-        Panel::new(
+        Panel::with_presentation(
             canvas,
-            Screen {
+            PaintScreen {
                 instance: context.instance,
                 fps: context.fps,
                 debug: self.overlay,
@@ -99,6 +118,7 @@ impl AppPainter {
                 probe: context.stack_probe,
                 theme,
             },
+            presentation,
         )
     }
 }
@@ -111,6 +131,7 @@ impl ScreenPainter for AppPainter {
             return;
         };
         let previous = self.print;
+        let viewport = presentation_of(target.screen_id, target.width, target.height).viewport();
         let mut ship = None;
         let source = if self.previous(frame).is_none() {
             Source::Full
@@ -144,7 +165,7 @@ impl ScreenPainter for AppPainter {
             // The footer sits below every scroll box, so the blit leaves it intact; it is still
             // damage when its own picture moved, or while the debug fps keeps ticking.
             if self.overlay || footer_moved(self.last.as_ref(), frame) {
-                rows.add(footer_damage());
+                rows.add(footer_damage_for(viewport));
             }
             ship = Some(rows);
             Source::Window(repaint)
@@ -156,20 +177,66 @@ impl ScreenPainter for AppPainter {
         };
         let footer = self.overlay || footer_moved(self.last.as_ref(), frame);
         let ground = target.ground;
+        let screen_id = target.screen_id;
+        let width = target.width;
+        let height = target.height;
         let mut next = FramePrint::new();
-        let mut panel = self.panel(target, context, frame.theme);
-        let (damage, layout) = panel.view_measured(
-            frame,
-            descriptor(frame.page).view(),
-            &mut next,
-            source,
-            footer,
-        );
+        let (damage, layout) = {
+            let mut panel = self.panel(
+                ScreenTarget {
+                    screen_id,
+                    frame: &mut *target.frame,
+                    width,
+                    height,
+                    ground,
+                },
+                context,
+                frame.theme,
+            );
+            panel.view_measured(
+                frame,
+                descriptor(frame.page).view(),
+                &mut next,
+                source,
+                footer,
+            )
+        };
         self.layout = layout;
         self.damage = ship.unwrap_or(damage);
         self.print = Some(next);
         self.footer = Some(FooterPrint::of(frame, self.overlay, context, ground));
         self.last = Some(*frame);
+        #[cfg(any(
+            feature = "remote-mirror",
+            feature = "remote-semantic",
+            feature = "remote-scene"
+        ))]
+        {
+            use crate::runtime::feature::remote::hub;
+            #[cfg(feature = "remote-mirror")]
+            if iot_core::drivers::capture::wanted(screen_id) {
+                use iot_core::drivers::capture::CapturedFrame;
+                self.capture.deliver(CapturedFrame {
+                    screen_id,
+                    frame: target.frame,
+                    width,
+                    height,
+                    damage: self.damage,
+                    at_ms: 0,
+                });
+            }
+            if hub::has_demand(screen_id) {
+                hub::offer_snapshot_with_pixels(
+                    screen_id,
+                    frame,
+                    Some(crate::runtime::feature::remote::ScenePixels {
+                        pixels: target.frame,
+                        width,
+                        height,
+                    }),
+                );
+            }
+        }
     }
 
     fn layout(&self) -> Option<Layout> {
@@ -219,12 +286,14 @@ impl ScreenPainter for AppPainter {
         if !overwritten && self.footer == Some(print) {
             return false;
         }
+        let presentation = presentation_of(target.screen_id, target.width, target.height);
+        let mask = footer_mask_for(presentation.viewport());
         let mut canvas = Canvas::new(target.frame, target.width, target.height, Some(ground));
-        canvas.set_damage(footer_mask());
-        canvas.clear(footer_mask());
-        let mut panel = Panel::new(
+        canvas.set_damage(mask);
+        canvas.clear(mask);
+        let mut panel = Panel::with_presentation(
             canvas,
-            Screen {
+            PaintScreen {
                 instance: context.instance,
                 fps: context.fps,
                 debug: self.overlay,
@@ -232,6 +301,7 @@ impl ScreenPainter for AppPainter {
                 probe: context.stack_probe,
                 theme: frame.theme,
             },
+            presentation,
         );
         panel.paint_footer(frame);
         self.footer = Some(print);
@@ -256,6 +326,15 @@ impl ScreenPainter for AppPainter {
         self.layout = Layout::EMPTY;
         self.footer = None;
     }
+}
+
+fn presentation_of(screen_id: u8, width: usize, height: usize) -> Presentation {
+    let mut presentation = Presentation::physical(
+        u16::try_from(width).unwrap_or(u16::MAX),
+        u16::try_from(height).unwrap_or(u16::MAX),
+    );
+    presentation.screen_id = screen_id;
+    presentation
 }
 
 fn footer_moved(prev: Option<&FrameSnapshot>, next: &FrameSnapshot) -> bool {

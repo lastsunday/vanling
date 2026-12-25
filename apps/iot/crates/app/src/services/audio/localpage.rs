@@ -8,7 +8,7 @@ use iot_core::ui::{Children, Column, Each, Either, Row, Style, Text, Widget};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{AudioIntent, BusinessIntent, RecordingIntent};
 use crate::shared::model::{AudioPhase, Backed, DeviceState, MAX_RECORDINGS};
-use crate::shared::page::{self, Body, CONTENT_W, Caption, Scroller, Section, Title};
+use crate::shared::page::{self, Body, Caption, Scroller, Section, Title};
 use crate::shared::snapshot::{AudioSnapshot, FrameSnapshot, PageContext};
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::tag::Tag;
@@ -20,11 +20,14 @@ use super::sweep;
 
 const GAP: i16 = 6;
 const BUTTON_W: i16 = 68;
-const LABEL_W: i16 = CONTENT_W - 2 * BUTTON_W - 2 * GAP;
 const ROW_H: i16 = TOUCH_MIN as i16;
 const METER_H: i16 = 48;
 
-const _: () = assert!(LABEL_W > 0);
+const fn label_width(width: i16) -> i16 {
+    width - 2 * BUTTON_W - 2 * GAP
+}
+
+const _: () = assert!(label_width(page::CONTENT_W) > 0);
 
 /// The recording-list controls: refresh, then one play/stop and one delete per slot.
 pub(super) const PLAY_BASE: u16 = 2;
@@ -183,8 +186,8 @@ fn header(
     } else {
         ButtonKind::Filled
     };
-    Row::new(
-        Style::new().width(CONTENT_W).between().middle(),
+    page::Fit(Row::new(
+        Style::new().between().middle(),
         (
             Title(t(Msg::AudioTitle)),
             Row::new(
@@ -204,7 +207,7 @@ fn header(
                 ),
             ),
         ),
-    )
+    ))
 }
 
 fn audio_section(snapshot: &FrameSnapshot, offset: i16, lang: Lang, active: bool) -> impl Children {
@@ -314,7 +317,9 @@ fn outcome(audio: AudioSnapshot, lang: Lang, active: bool) -> impl Children {
         ),
         (
             Paint::new(
-                Style::new().width(CONTENT_W).height(METER_H),
+                Style::new()
+                    .width_len(crate::shared::page::FILL)
+                    .height(METER_H),
                 move |canvas, rect, screen| {
                     let envelope = &audio.envelope;
                     sweep::draw(
@@ -342,7 +347,7 @@ fn recording_section(snapshot: &FrameSnapshot, lang: Lang) -> impl Children {
     (
         Section::new(t(Msg::PageRecordings)),
         Row::new(
-            Style::new().width(CONTENT_W),
+            Style::new().width_len(crate::shared::page::FILL),
             (Button::new(t(Msg::Refresh))
                 .kind(ButtonKind::Outlined)
                 .width(BUTTON_W)
@@ -364,30 +369,33 @@ fn recording_section(snapshot: &FrameSnapshot, lang: Lang) -> impl Children {
                 let font = Style::new().font_size(iot_core::ui::Length::Px(12));
                 Row::new(
                     Style::new()
-                        .width(CONTENT_W)
+                        .width_len(crate::shared::page::FILL)
                         .height(ROW_H)
                         .gap(GAP)
                         .middle(),
                     (
-                        Column::new(
-                            Style::new().width(LABEL_W).gap(2),
-                            (
-                                Row::new(
-                                    Style::new().gap(4).nowrap(),
-                                    (
-                                        Text::new(t(Msg::Recording), font),
-                                        Text::new(format_u16(u16::from(item.id)), font),
+                        page::sized(
+                            Column::new(
+                                Style::new().gap(2),
+                                (
+                                    Row::new(
+                                        Style::new().gap(4).nowrap(),
+                                        (
+                                            Text::new(t(Msg::Recording), font),
+                                            Text::new(format_u16(u16::from(item.id)), font),
+                                        ),
                                     ),
-                                ),
-                                Row::new(
-                                    Style::new().gap(4).nowrap(),
-                                    (
-                                        Text::new(clock(item.ms), page::RUN),
-                                        Text::new(b"~", page::RUN),
-                                        Text::new(kib(item.bytes), page::RUN),
+                                    Row::new(
+                                        Style::new().gap(4).nowrap(),
+                                        (
+                                            Text::new(clock(item.ms), page::RUN),
+                                            Text::new(b"~", page::RUN),
+                                            Text::new(kib(item.bytes), page::RUN),
+                                        ),
                                     ),
                                 ),
                             ),
+                            label_width,
                         ),
                         Button::new(play_label)
                             .width(BUTTON_W)

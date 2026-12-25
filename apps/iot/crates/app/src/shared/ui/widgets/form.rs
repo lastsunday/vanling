@@ -60,10 +60,12 @@ impl Widget for FormField<'_> {
         } else {
             muted
         };
-        let mut input = theme.field(ui, self.state).tag(self.tag);
-        if self.width > 0 {
-            input = input.width(self.width);
-        }
+        let width = if self.width > 0 {
+            self.width
+        } else {
+            ui.content_width() as i16
+        };
+        let input = theme.field(ui, self.state).tag(self.tag).width(width);
         ui.column(Style::new().gap(1), |ui| {
             ui.text(self.label, Style::new().nowrap().color(muted));
             ui.text(self.value, input.color(fg));

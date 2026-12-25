@@ -638,6 +638,8 @@ pub const WANT_VIDEO: u8 = 2;
 pub const WANT_REMOTE: u8 = 4;
 /// A saved recording is being taken; the microphone capture stays on for it too.
 pub const WANT_RECORDING: u8 = 8;
+/// A `remote-mirror` view wants the panel's pixels; distinct from the camera's `WANT_REMOTE`.
+pub const WANT_MIRROR: u8 = 16;
 
 /// What one camera paint should do for the bits the browser asked for. The mode is decided
 /// from the lane bits, never from the product's current page.

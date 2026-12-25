@@ -6,7 +6,7 @@ mod tests;
 #[cfg(test)]
 use iot_core::ui::Layout;
 use iot_core::ui::panel::TOUCH_MIN;
-use iot_core::ui::{Children, Each, Length, Row, Style, Text, ThemeId};
+use iot_core::ui::{Children, Each, Length, Row, Style, Text, ThemeId, Widget, Wrap};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, MenuIntent, SettingsIntent};
@@ -22,9 +22,12 @@ use super::{LocalPage, ScrollPage, Service};
 
 const COLUMNS: usize = 3;
 const GAP: i16 = 6;
-const BUTTON_W: i16 = (page::CONTENT_W - GAP * (COLUMNS as i16 - 1)) / COLUMNS as i16;
+const fn button_width(width: i16) -> i16 {
+    (width - GAP * (COLUMNS as i16 - 1)) / COLUMNS as i16
+}
 
-const _: () = assert!(BUTTON_W == 98);
+#[cfg(test)]
+const BUTTON_W: i16 = button_width(page::CONTENT_W);
 
 /// One named band of the grid, in [`PageId::ALL`] order so the menu and the cycle stay one list.
 struct Group {
@@ -148,50 +151,69 @@ impl LocalPage for MenuBody {
     }
 }
 
+struct MenuHeader {
+    lang: Lang,
+    theme: ThemeId,
+}
+
+impl Widget for MenuHeader {
+    fn build(self, ui: &mut iot_core::ui::Ui<'_, '_>) -> iot_core::ui::NodeId {
+        let lang = self.lang;
+        let theme = self.theme;
+        let t = move |msg: Msg| msg.bytes(lang);
+        let chip = |label: Msg, action: Action, selected: bool| {
+            Chip::new(label.bytes(lang))
+                .width(TOUCH_MIN as i16)
+                .height(TOUCH_MIN as i16)
+                .tag(action.tag())
+                .selected(selected)
+        };
+        let title = Text::new(
+            t(Msg::MenuTitle),
+            Style::new().nowrap().font_size(Length::Px(24)).grow(1),
+        );
+        let chips = (
+            chip(Msg::LangEn, Action::LangEn, lang == Lang::En),
+            chip(Msg::LangZh, Action::LangZh, lang == Lang::ZhHans),
+            chip(Msg::LangHant, Action::LangHant, lang == Lang::ZhHant),
+            chip(Msg::ThemeDark, Action::ThemeDark, theme == ThemeId::Dark),
+            chip(Msg::ThemeLight, Action::ThemeLight, theme == ThemeId::Light),
+        );
+        if ui.viewport().width >= iot_core::ui::panel::PANEL_COLUMNS {
+            let row = Row::new(
+                Style::new()
+                    .height(TOUCH_MIN as i16 + GAP)
+                    .padding(0, 0, 0, GAP)
+                    .middle()
+                    .gap(GAP),
+                (title, chips),
+            );
+            Widget::build(row, ui)
+        } else {
+            ui.column(Style::new().gap(2), |ui| {
+                Widget::build(
+                    Text::new(
+                        t(Msg::MenuTitle),
+                        Style::new().nowrap().font_size(Length::Px(24)),
+                    ),
+                    ui,
+                );
+                Widget::build(Wrap::new(Style::new().middle().gap(GAP), chips), ui);
+            })
+        }
+    }
+}
+
 fn declare(ctx: &PageContext<'_>) -> impl Children {
     let snapshot = ctx.snapshot;
     let lang = snapshot.lang;
     let t = move |msg: Msg| msg.bytes(lang);
     let backed = snapshot.backed;
     Body((
-        Row::new(
-            Style::new()
-                .height(TOUCH_MIN as i16 + GAP)
-                .padding(0, 0, 0, GAP)
-                .middle()
-                .gap(GAP),
-            (
-                Text::new(
-                    t(Msg::MenuTitle),
-                    Style::new().nowrap().font_size(Length::Px(24)).grow(1),
-                ),
-                Chip::new(t(Msg::LangEn))
-                    .width(TOUCH_MIN as i16)
-                    .height(TOUCH_MIN as i16)
-                    .tag(Action::LangEn.tag())
-                    .selected(lang == Lang::En),
-                Chip::new(t(Msg::LangZh))
-                    .width(TOUCH_MIN as i16)
-                    .height(TOUCH_MIN as i16)
-                    .tag(Action::LangZh.tag())
-                    .selected(lang == Lang::ZhHans),
-                Chip::new(t(Msg::LangHant))
-                    .width(TOUCH_MIN as i16)
-                    .height(TOUCH_MIN as i16)
-                    .tag(Action::LangHant.tag())
-                    .selected(lang == Lang::ZhHant),
-                Chip::new(t(Msg::ThemeDark))
-                    .width(TOUCH_MIN as i16)
-                    .height(TOUCH_MIN as i16)
-                    .tag(Action::ThemeDark.tag())
-                    .selected(snapshot.theme == ThemeId::Dark),
-                Chip::new(t(Msg::ThemeLight))
-                    .width(TOUCH_MIN as i16)
-                    .height(TOUCH_MIN as i16)
-                    .tag(Action::ThemeLight.tag())
-                    .selected(snapshot.theme == ThemeId::Light),
-            ),
-        ),
+        MenuHeader {
+            lang,
+            theme: snapshot.theme,
+        },
         Scroller::new(
             snapshot.pages.scroll.first(),
             Each::new(SECTIONS, move |section: Group| {
@@ -206,10 +228,12 @@ fn declare(ctx: &PageContext<'_>) -> impl Children {
                                 } else {
                                     State::DISABLED
                                 };
-                                Button::new(t(page_name(page)))
-                                    .width(BUTTON_W)
-                                    .tag(page.code() as u16 + 1)
-                                    .state(state)
+                                page::sized(
+                                    Button::new(t(page_name(page)))
+                                        .tag(page.code() as u16 + 1)
+                                        .state(state),
+                                    button_width,
+                                )
                             }),
                         )
                     }),

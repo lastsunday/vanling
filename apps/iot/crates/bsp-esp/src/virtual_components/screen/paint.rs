@@ -92,6 +92,7 @@ impl Screen {
         let context = self.context();
         painter.paint(
             ScreenTarget {
+                screen_id: self.instance,
                 frame: &mut self.frame[..bytes],
                 width: usize::from(self.panel.width()),
                 height: usize::from(self.panel.height()),

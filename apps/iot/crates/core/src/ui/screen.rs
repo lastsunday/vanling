@@ -15,7 +15,7 @@ impl ThemeId {
 
 /// Whose surface it is, the frame rate to report, and the microphone's calibration.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Screen {
+pub struct PaintScreen {
     pub instance: u8,
     pub fps: u8,
     pub debug: bool,

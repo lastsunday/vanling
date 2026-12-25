@@ -55,7 +55,7 @@ impl Widget for LoadingOverlay<'_> {
         let width = if self.width > 0 {
             self.width
         } else {
-            ui.width() as i16
+            ui.content_width() as i16
         };
         let height = if self.height > 0 {
             self.height

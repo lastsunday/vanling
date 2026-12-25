@@ -8,7 +8,7 @@ use crate::shared::ui::interaction::scroll::{BAR, MIN_THUMB, thumb};
 use crate::shared::ui::widgets::paint_state;
 
 pub use crate::shared::ui::layout::page::*;
-pub use crate::shared::ui::widgets::OVERLAY;
+pub use crate::shared::ui::widgets::{OVERLAY, overlay};
 
 /// The one scroll region a page declares; the framework measures it by this name.
 pub const AREA: ScrollId = ScrollId::new(1);

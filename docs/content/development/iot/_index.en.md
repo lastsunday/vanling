@@ -3,8 +3,8 @@ title = "IoT Firmware"
 weight = 250
 sort_by = "weight"
 [extra]
-source_file_hash = "85fadd206ada7d31fe95afff3bb8131ad0f220d9"
-translated_at = "2026-12-18T03:22:01Z"
+source_file_hash = "72dcde76ae9e0709b0f4651821928343e2818784"
+translated_at = "2026-12-25T03:52:00Z"
 +++
 
 # IoT Firmware
@@ -19,6 +19,7 @@ Reading order: layers first (why they are cut this way), then the feature criter
 - [Hardware-free Emulation and Regression Smoke](@/development/iot/emulation.en.md) — host harness + esp-emu, decision matrix, console UART constraint
 - [Audio Metering Semantics](@/development/iot/audio.en.md) — the capture semantics, screen readouts and scale, the log map's chord error, a derived release rate
 - [Motion Semantic Framework](@/development/iot/motion.en.md) — the data/semantic dual path, three-family arbitration, capability declaration, the QMI8658A register binding
+- [Remote Screen Protocols and Multi-Screen Model](@/development/iot/remote.en.md) — four-form boundaries, shared version fields, `Screen`/`Topology` and multi-screen invalidation, per-screen flow control, scene/hybrid fallback and multi-window
 - [Playback Semantics](@/development/iot/playback.en.md) — the playback semantics, the phase of a one-shot, where the five MIDI sounds come from, the 20 ms DMA arm
 - [UI Widgets](@/development/iot/widgets.en.md) — the three Widget/Cell/Controller shapes, states and theme roles/contrast, the footer status band, the widget list, cell drawing, i18n and budgets
 

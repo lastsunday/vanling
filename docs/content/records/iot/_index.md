@@ -196,3 +196,4 @@ IOT_PORT=/dev/cu.usbmodem1422301 moon run iot:flash-probe-wifi-s3
 | [页脚时钟与 SNTP 记录](@/records/iot/time.md) | 时间来源降级、3 秒瞬时提示、页脚布局、SNTP 报文与实测 |
 | [检查任务与缓存记录](@/records/iot/tasks.md) | moon 缓存键、`check-features`、C6 检查改宿主 |
 | [日志实现记录](@/records/iot/logging.md) | 默认 `info`、单点持有、事件/遥测/越界三档 |
+| [远程屏实现与测量记录](@/records/iot/remote.md) | 四形态隔离、共享 view/lease、Host scene/语义/镜像测量、未实测项与延后项 |

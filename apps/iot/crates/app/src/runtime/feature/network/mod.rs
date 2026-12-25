@@ -37,6 +37,12 @@ mod limits;
 mod link;
 mod mdns;
 mod provision;
+#[cfg(any(
+    feature = "remote-mirror",
+    feature = "remote-semantic",
+    feature = "remote-scene"
+))]
+mod remote;
 pub mod safe;
 mod scan;
 mod setup;

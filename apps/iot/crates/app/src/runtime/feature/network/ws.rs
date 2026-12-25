@@ -952,7 +952,7 @@ fn authenticate(bytes: &[u8], key: DeviceKey) -> bool {
         .unwrap_or(false)
 }
 
-async fn handshake(stream: &mut Stream<'_, '_>, key: &str) -> bool {
+pub(super) async fn handshake(stream: &mut Stream<'_, '_>, key: &str) -> bool {
     let mut hasher = Sha1::new();
     hasher.update(key.as_bytes());
     hasher.update(GUID);
@@ -997,13 +997,13 @@ fn base64(input: &[u8], out: &mut [u8]) -> usize {
 
 /// What one frame write did: a timeout leaves the session usable, an I/O error does not.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Written {
+pub(super) enum Written {
     Sent,
     TimedOut,
     Lost,
 }
 
-async fn send_text(stream: &mut Stream<'_, '_>, text: &[u8], watch: &LinkWatch) -> bool {
+pub(super) async fn send_text(stream: &mut Stream<'_, '_>, text: &[u8], watch: &LinkWatch) -> bool {
     send_frame(stream, 0x01, text, Some(watch), true).await == Written::Sent
 }
 
@@ -1020,7 +1020,7 @@ async fn send_state(
 }
 
 /// One whole message; small payloads are copied beside their header so TLS emits one record.
-async fn send_frame(
+pub(super) async fn send_frame(
     stream: &mut Stream<'_, '_>,
     opcode: u8,
     payload: &[u8],
@@ -1046,7 +1046,7 @@ async fn send_framed(
     send_framed_within(stream, wire, WRITE_BUDGET, watch, message).await
 }
 
-async fn send_framed_within(
+pub(super) async fn send_framed_within(
     stream: &mut Stream<'_, '_>,
     wire: &[u8],
     budget: Duration,
@@ -1113,7 +1113,7 @@ async fn send_split(
 
 /// A socket write may take fewer bytes than it was handed; the frame parser on the other end
 /// has no way to know, so a short write would desynchronise the stream.
-async fn write_all(stream: &mut Stream<'_, '_>, mut bytes: &[u8]) -> Result<(), ()> {
+pub(super) async fn write_all(stream: &mut Stream<'_, '_>, mut bytes: &[u8]) -> Result<(), ()> {
     while !bytes.is_empty() {
         match stream.write(bytes).await {
             Ok(0) | Err(()) => return Err(()),
@@ -1123,11 +1123,18 @@ async fn write_all(stream: &mut Stream<'_, '_>, mut bytes: &[u8]) -> Result<(), 
     Ok(())
 }
 
-async fn close(stream: &mut Stream<'_, '_>, code: u16, watch: Option<&LinkWatch>) -> Written {
+pub(super) async fn close(
+    stream: &mut Stream<'_, '_>,
+    code: u16,
+    watch: Option<&LinkWatch>,
+) -> Written {
     send_frame(stream, 0x08, &code.to_be_bytes(), watch, false).await
 }
 
-async fn write_http(stream: &mut Stream<'_, '_>, response: Response<'_>) -> Result<(), ()> {
+pub(super) async fn write_http(
+    stream: &mut Stream<'_, '_>,
+    response: Response<'_>,
+) -> Result<(), ()> {
     let mut head = [0u8; 256];
     let len = response.write_head(&mut head, true).ok_or(())?;
     write_all(stream, &head[..len]).await?;

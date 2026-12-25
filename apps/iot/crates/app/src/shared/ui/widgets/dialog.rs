@@ -3,7 +3,7 @@
 //! Drawing and hit testing share [`card`], so the button a finger lands on is the one drawn.
 
 use iot_core::drivers::input::GestureEvent;
-use iot_core::ui::panel::{LINE, MARGIN, PANEL_COLUMNS, TOUCH_MIN};
+use iot_core::ui::panel::{LINE, MARGIN, TOUCH_MIN};
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
@@ -16,9 +16,6 @@ use super::{layer, paint};
 /// The layer's z order: the topmost modal.
 pub const Z: u8 = 30;
 
-const CARD_W: i32 = PANEL_COLUMNS as i32 * 3 / 4;
-
-const _: () = assert!(CARD_W == 240);
 const ACTION_H: i32 = TOUCH_MIN as i32;
 const TITLE_TOP: i32 = LINE as i32;
 const BODY_TOP: i32 = TITLE_TOP + LINE as i32 + MARGIN as i32;
@@ -63,7 +60,7 @@ impl<'a> Dialog<'a> {
 
 impl Widget for Dialog<'static> {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
-        let style = layer(self.open, Z, self.tag, role::DIALOG, 0, 0);
+        let style = layer(ui, self.open, Z, self.tag, role::DIALOG, 0, 0);
         paint(ui, style, move |canvas, rect, theme| {
             if self.open {
                 self.draw(canvas, rect, theme);
@@ -85,7 +82,7 @@ pub fn resolve(hit: Hit, gesture: &GestureEvent) -> Option<GestureIntent> {
 
 /// The card's rectangle inside `rect`, clamped to what the panel has.
 pub fn card(rect: Rect) -> Rect {
-    let w = CARD_W.min(rect.w);
+    let w = (rect.w * 3 / 4).max(0);
     let h = CARD_H.min(rect.h);
     Rect::new(rect.x + (rect.w - w) / 2, rect.y + (rect.h - h) / 2, w, h)
 }

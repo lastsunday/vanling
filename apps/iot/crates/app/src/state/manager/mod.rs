@@ -12,7 +12,7 @@ use crate::shared::model::{
 use crate::shared::route::{Navigator, PageId};
 use iot_core::demand::{DemandKey, EffectiveDemand, Override};
 use iot_core::diagnostics::ChipDiagnostics;
-use iot_core::ui::{Layout, ThemeId};
+use iot_core::ui::{Layout, ThemeId, Topology};
 use iot_core::web::DeviceKey;
 
 mod write;
@@ -42,6 +42,8 @@ pub struct DeviceManager {
     pub(super) demand: DemandPolicy,
     /// The last frame's geometry, for the input that answers it.
     pub(super) layout: Layout,
+    /// Screen topology and per-screen generations: the authority remote projections read.
+    pub(super) topology: Topology,
 }
 
 impl DeviceManager {
@@ -87,6 +89,7 @@ impl DeviceManager {
             state,
             services,
             layout: Layout::default(),
+            topology: Topology::new(),
         }
     }
 
@@ -101,6 +104,14 @@ impl DeviceManager {
 
     pub fn services(&self) -> &Services {
         &self.services
+    }
+
+    pub fn topology(&self) -> &Topology {
+        &self.topology
+    }
+
+    pub fn topology_mut(&mut self) -> &mut Topology {
+        &mut self.topology
     }
 
     /// Read once per frame, so the count moves with the frame it belongs to.

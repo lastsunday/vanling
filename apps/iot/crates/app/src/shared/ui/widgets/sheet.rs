@@ -1,7 +1,7 @@
 //! A panel that rises from the bottom edge, or slides in from the left.
 
 use iot_core::drivers::input::GestureEvent;
-use iot_core::ui::panel::{LINE, PANEL_COLUMNS, TOUCH_MIN};
+use iot_core::ui::panel::{LINE, TOUCH_MIN};
 use iot_core::ui::{Canvas, Hit, NodeId, Rect, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
@@ -14,9 +14,6 @@ use super::{layer, paint};
 /// The layer's z order: over the menu, under the dialog.
 pub const Z: u8 = 20;
 
-const WIDTH: i32 = PANEL_COLUMNS as i32 * 11 / 16;
-
-const _: () = assert!(WIDTH == 220);
 const TITLE_H: i32 = LINE as i32 + 8;
 pub const ROW_H: i32 = TOUCH_MIN as i32;
 const PAD: i32 = 4;
@@ -80,7 +77,7 @@ impl<'a> Sheet<'a> {
 impl Widget for Sheet<'static> {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
         let edge = u16::from(self.edge == Edge::Left);
-        let style = layer(self.open, Z, self.tag, role::SHEET, self.dismiss, edge);
+        let style = layer(ui, self.open, Z, self.tag, role::SHEET, self.dismiss, edge);
         paint(ui, style, move |canvas, rect, theme| {
             if self.open {
                 self.draw(canvas, rect, self.edge, theme);
@@ -117,7 +114,7 @@ pub fn card(rect: Rect, edge: Edge) -> Rect {
             Rect::new(rect.x, rect.bottom() - h, rect.w, h)
         }
         Edge::Left => {
-            let w = WIDTH.min(rect.w);
+            let w = (rect.w * 11 / 16).max(0);
             Rect::new(rect.x, rect.y, w, rect.h)
         }
     }

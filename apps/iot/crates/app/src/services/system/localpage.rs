@@ -13,7 +13,7 @@ use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, CertificateIntent, SystemIntent};
 use crate::shared::model::{CertificateState, DeviceFacts, DiagnosticsState, ServerState};
 use crate::shared::model::{DeviceState, fingerprint_text};
-use crate::shared::page::{Body, CONTENT_W, Caption, Scroller, Section, Title, theme};
+use crate::shared::page::{self, Body, Caption, Fit, Scroller, Section, Title, theme};
 use crate::shared::snapshot::{
     FrameSnapshot, NAMES_BYTES, PageContext, PageSnapshot, SystemSnapshot,
 };
@@ -26,7 +26,6 @@ use crate::shared::ui::widgets::{Button, Dialog, Paint, TextField, dialog};
 use super::super::{LocalPage, PageDescriptor, Repaint, ScrollPage, Service};
 
 const GAP: i16 = 6;
-const BUTTON_W: i16 = (CONTENT_W - GAP) / 2;
 const ROW_H: i16 = 14;
 const DEVICE_ROWS: i16 = 25;
 const CERT_ROWS: i16 = 3;
@@ -34,7 +33,11 @@ const API_ROWS: i16 = 5;
 const NAMES_H: i16 = TOUCH_MIN as i16;
 const FINGERPRINT_HALF: usize = 48;
 
-const _: () = assert!(BUTTON_W > 0);
+const fn button_width(width: i16) -> i16 {
+    (width - GAP) / 2
+}
+
+const _: () = assert!(button_width(page::CONTENT_W) > 0);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
@@ -212,16 +215,18 @@ impl LocalPage for SystemBody {
         Body(Either::new(
             !w.focused,
             (
-                Row::new(
-                    Style::new().width(CONTENT_W).between().middle(),
+                Fit(Row::new(
+                    Style::new().between().middle(),
                     (
                         Title(t(Msg::SystemTitle)),
-                        Button::new(t(Msg::Reboot))
-                            .kind(ButtonKind::Outlined)
-                            .width(BUTTON_W / 2)
-                            .tag(Action::Reboot.tag()),
+                        page::sized(
+                            Button::new(t(Msg::Reboot))
+                                .kind(ButtonKind::Outlined)
+                                .tag(Action::Reboot.tag()),
+                            |width| button_width(width) / 2,
+                        ),
                     ),
-                ),
+                )),
                 Scroller::new(
                     snapshot.pages.scroll.first(),
                     (
@@ -233,15 +238,18 @@ impl LocalPage for SystemBody {
                         Caption::new(t(Msg::CertNamesHint)),
                         names_field(snapshot, w),
                         Row::new(
-                            Style::new().width(CONTENT_W).gap(GAP),
+                            Style::new().width_len(crate::shared::page::FILL).gap(GAP),
                             (
-                                Button::new(t(Msg::SaveNames))
-                                    .width(BUTTON_W)
-                                    .tag(Action::SaveNames.tag()),
-                                Button::new(t(Msg::Regenerate))
-                                    .kind(ButtonKind::Outlined)
-                                    .width(BUTTON_W)
-                                    .tag(Action::Regenerate.tag()),
+                                page::sized(
+                                    Button::new(t(Msg::SaveNames)).tag(Action::SaveNames.tag()),
+                                    button_width,
+                                ),
+                                page::sized(
+                                    Button::new(t(Msg::Regenerate))
+                                        .kind(ButtonKind::Outlined)
+                                        .tag(Action::Regenerate.tag()),
+                                    button_width,
+                                ),
                             ),
                         ),
                         w.invalid.then(|| Caption::new(t(Msg::CertNamesInvalid))),
@@ -265,14 +273,10 @@ impl LocalPage for SystemBody {
 
 fn editor(w: &SystemSnapshot) -> impl Children {
     (
-        TextField::new(w.text.as_bytes())
+        Fit(TextField::new(w.text.as_bytes())
             .tag(Action::Field.tag())
-            .width(CONTENT_W)
-            .caret(w.text.cursor()),
-        keyboard::Keyboard::new(w.text)
-            .width(CONTENT_W)
-            .z(10)
-            .docked(),
+            .caret(w.text.cursor())),
+        Fit(keyboard::Keyboard::new(w.text).z(10).docked()),
     )
 }
 
@@ -301,7 +305,9 @@ fn device_paint(snapshot: &FrameSnapshot, lang: Lang) -> impl Children {
         mac,
     };
     Paint::new(
-        Style::new().width(CONTENT_W).height(DEVICE_ROWS * ROW_H),
+        Style::new()
+            .width_len(crate::shared::page::FILL)
+            .height(DEVICE_ROWS * ROW_H),
         move |canvas, rect, _screen| draw_device(canvas, rect, view),
     )
 }
@@ -310,7 +316,9 @@ fn certificate_paint(snapshot: &FrameSnapshot, lang: Lang) -> impl Children {
     let theme = theme(snapshot);
     let certificate = snapshot.certificate;
     Paint::new(
-        Style::new().width(CONTENT_W).height(CERT_ROWS * ROW_H),
+        Style::new()
+            .width_len(crate::shared::page::FILL)
+            .height(CERT_ROWS * ROW_H),
         move |canvas, rect, _screen| {
             draw_certificate(canvas, rect, theme, lang, certificate);
         },
@@ -324,7 +332,7 @@ fn names_field(snapshot: &FrameSnapshot, w: &SystemSnapshot) -> impl Children {
     let theme = theme(snapshot);
     Paint::new(
         Style::new()
-            .width(CONTENT_W)
+            .width_len(crate::shared::page::FILL)
             .height(NAMES_H)
             .tag(Action::Field.tag()),
         move |canvas, rect, _screen| {
@@ -337,7 +345,9 @@ fn api_paint(snapshot: &FrameSnapshot) -> impl Children {
     let theme = theme(snapshot);
     let lang = snapshot.lang;
     Paint::new(
-        Style::new().width(CONTENT_W).height(API_ROWS * ROW_H),
+        Style::new()
+            .width_len(crate::shared::page::FILL)
+            .height(API_ROWS * ROW_H),
         move |canvas, rect, _screen| {
             draw_api(canvas, rect, theme, lang);
         },

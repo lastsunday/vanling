@@ -27,9 +27,21 @@ use super::LinkWatch;
 use super::close::{self, settled};
 use super::is_reboot;
 use super::limits::{STA_PAGE_SOCKETS, STA_RX_BYTES, STA_TX_BYTES};
+#[cfg(any(
+    feature = "remote-mirror",
+    feature = "remote-semantic",
+    feature = "remote-scene"
+))]
+use super::remote;
 use super::request_reboot;
 use super::tls::{self, Stream};
 use super::ws::{self, Lane};
+#[cfg(any(
+    feature = "remote-mirror",
+    feature = "remote-semantic",
+    feature = "remote-scene"
+))]
+use crate::runtime::feature::remote::hub::Form;
 
 pub(super) const REQUEST_BYTES: usize = 2_048;
 /// A probe that sends nothing must not own a socket for long; closing at 1 s cut real requests
@@ -387,6 +399,18 @@ async fn answer(
         ws::serve(stream, &request, watch, &context, Lane::Control).await;
         return None;
     }
+    #[cfg(any(
+        feature = "remote-mirror",
+        feature = "remote-semantic",
+        feature = "remote-scene"
+    ))]
+    if request.method == Method::Get
+        && let Some(form) = remote_form(request.path)
+    {
+        watch.note_served();
+        remote::serve(stream, &request, watch, form).await;
+        return None;
+    }
     // The camera rides its own connection: a JPEG write must never queue in front of a sample.
     if request.method == Method::Get && request.path == "/ws/video" {
         watch.note_served();
@@ -543,4 +567,53 @@ async fn send(stream: &mut Stream<'_, '_>, mut bytes: &[u8]) -> usize {
         }
     }
     sent
+}
+
+#[cfg(any(
+    feature = "remote-mirror",
+    feature = "remote-semantic",
+    feature = "remote-scene"
+))]
+fn remote_form(path: &str) -> Option<Form> {
+    match path {
+        #[cfg(feature = "remote-mirror")]
+        "/ws/mirror" => Some(Form::Mirror),
+        #[cfg(feature = "remote-semantic")]
+        "/ws/semantic" => Some(Form::Semantic),
+        #[cfg(feature = "remote-scene")]
+        "/ws/scene" => Some(Form::Scene),
+        _ => None,
+    }
+}
+
+#[cfg(all(
+    test,
+    any(
+        feature = "remote-mirror",
+        feature = "remote-semantic",
+        feature = "remote-scene"
+    )
+))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_legacy_websocket_stays_on_its_control_lane_and_remote_paths_are_exact() {
+        assert!(remote_form("/ws").is_none());
+        assert!(remote_form("/ws/").is_none());
+        assert!(remote_form("/ws/mirror/").is_none());
+        assert!(remote_form("/ws/scene?x=1").is_none());
+        assert_eq!(
+            cfg!(feature = "remote-mirror"),
+            remote_form("/ws/mirror").is_some()
+        );
+        assert_eq!(
+            cfg!(feature = "remote-semantic"),
+            remote_form("/ws/semantic").is_some()
+        );
+        assert_eq!(
+            cfg!(feature = "remote-scene"),
+            remote_form("/ws/scene").is_some()
+        );
+    }
 }

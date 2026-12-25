@@ -13,7 +13,7 @@ use crate::shared::model::{DeviceState, HttpState, ServerState};
 use crate::shared::page::AREA;
 use crate::shared::route::PageId;
 use crate::shared::snapshot::FrameSnapshot;
-use crate::shared::surface::{Panel, finish, headless};
+use crate::shared::surface::{Panel, finish, headless, headless_for};
 use crate::shared::ui::foundation::theme::Theme;
 use crate::state::test_support::{BREATH, cycled, op, state_on, translate};
 use iot_core::drivers::board::Backed;
@@ -22,7 +22,7 @@ use iot_core::drivers::motion::{MotionCapabilities, MotionSample};
 use iot_core::light::{Rgb, rgb565};
 use iot_core::ui::font::Face;
 use iot_core::ui::panel::{PANEL_COLUMNS, PANEL_ROWS};
-use iot_core::ui::{Canvas, FramePrint, Layout, Screen, Source, ThemeId};
+use iot_core::ui::{Canvas, FramePrint, Layout, PaintScreen, Presentation, Source, ThemeId};
 use iot_core::web::{DeviceKey, WebConfig};
 
 const WIDTH: usize = PANEL_COLUMNS;
@@ -71,7 +71,7 @@ pub(crate) fn render_snapshot(snapshot: &FrameSnapshot, debug: bool) -> Vec<u8> 
         let canvas = Canvas::new(&mut frame, WIDTH, HEIGHT, Some(ground));
         let mut panel = Panel::new(
             canvas,
-            Screen {
+            PaintScreen {
                 instance: 0,
                 fps: 60,
                 debug,
@@ -100,7 +100,7 @@ fn diff_snapshot(before: &FrameSnapshot, after: &FrameSnapshot) -> Vec<u8> {
         let canvas = Canvas::new(&mut frame, WIDTH, HEIGHT, Some(ground));
         let mut panel = Panel::new(
             canvas,
-            Screen {
+            PaintScreen {
                 instance: 0,
                 fps: 60,
                 debug: false,
@@ -273,6 +273,57 @@ fn every_page_draws_the_picture_the_golden_table_expects() {
                 "{} (debug={debug}) changed; regenerate only for an intended pixel change",
                 page.path()
             );
+        }
+    }
+}
+
+#[test]
+fn every_page_fits_a_virtual_viewport() {
+    let geometry = |page: PageId, width: usize, height: usize| {
+        let mut snapshot = page_snapshot(page);
+        snapshot.lang = Lang::ZhHans;
+        let presentation = Presentation::physical(width as u16, height as u16);
+        let content_h = presentation.content_height() as i32;
+        let mut ui = headless_for(PaintScreen::default(), presentation);
+        descriptor(page).view()(&snapshot, &mut ui);
+        finish(&mut ui);
+        let rects: Vec<_> = ui.rects().collect();
+        assert_eq!(
+            rects.first().copied(),
+            Some(iot_core::ui::Rect::new(0, 0, width as i32, content_h)),
+            "{} at {width}x{height}: the root does not fill the viewport",
+            page.path()
+        );
+        for rect in &rects {
+            // Closed modal layers declare a viewport-sized box inside the body's padded
+            // origin, the way the fixed 320x240 panel always did; everything else must fit.
+            let legacy_layer = rect.w == width as i32
+                && rect.h == content_h
+                && rect.x == iot_core::ui::panel::MARGIN as i32
+                && rect.y == 8;
+            assert!(
+                legacy_layer || (rect.x >= 0 && rect.y >= 0 && rect.x + rect.w <= width as i32),
+                "{} at {width}x{height}: {rect:?} leaves the viewport horizontally",
+                page.path()
+            );
+        }
+        rects
+            .into_iter()
+            .filter(|rect| *rect != iot_core::ui::Rect::new(0, 0, width as i32, content_h))
+            .collect::<Vec<_>>()
+    };
+    for page in PageId::ALL {
+        let native = geometry(page, 320, 240);
+        for (width, height) in [(480usize, 320usize), (240, 180)] {
+            let virtual_geometry = geometry(page, width, height);
+            if page != PageId::Input {
+                assert_ne!(
+                    virtual_geometry,
+                    native,
+                    "{} at {width}x{height}: no child adapted away from the fixed panel",
+                    page.path()
+                );
+            }
         }
     }
 }

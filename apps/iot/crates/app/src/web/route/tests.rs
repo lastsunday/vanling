@@ -823,6 +823,72 @@ fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
 }
 
 #[test]
+fn the_manifest_offers_remote_modules_only_for_a_screen_with_the_feature() {
+    let mut state = WebState::default();
+    state.roles[0] = 1;
+    let mut out = [0u8; 4_096];
+    let mut sink = Bounded::new(&mut out);
+    assert!(write_manifest(&mut sink, Some(&state)));
+    let len = sink.written();
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    for (feature, ty, asset) in [
+        ("remote-mirror", "remote-mirror", "/ws/mirror"),
+        ("remote-semantic", "remote-semantic", "/ws/semantic"),
+        ("remote-scene", "remote-scene", "/ws/scene"),
+    ] {
+        let expected = format!(
+            r#"{{"type":"{ty}","instance":0,"version":"1.0","fields":["screen"],"groups":["remote"],"actions":[],"assets":["{asset}"]}}"#
+        );
+        if cfg!(feature = "remote-mirror") && feature == "remote-mirror"
+            || cfg!(feature = "remote-semantic") && feature == "remote-semantic"
+            || cfg!(feature = "remote-scene") && feature == "remote-scene"
+        {
+            assert!(text.contains(&expected), "{ty} missing from {text}");
+        } else {
+            assert!(
+                !text.contains(&format!(r#""type":"{ty}""#)),
+                "{ty} leaked into {text}"
+            );
+        }
+    }
+
+    let mut no_screen = WebState::default();
+    no_screen.roles[0] = 2;
+    let mut out = [0u8; 4_096];
+    let mut sink = Bounded::new(&mut out);
+    assert!(write_manifest(&mut sink, Some(&no_screen)));
+    let len = sink.written();
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert!(!text.contains("remote-mirror"), "{text}");
+    assert!(!text.contains("remote-semantic"), "{text}");
+    assert!(!text.contains("remote-scene"), "{text}");
+}
+
+#[cfg(any(
+    feature = "remote-mirror",
+    feature = "remote-semantic",
+    feature = "remote-scene"
+))]
+#[test]
+fn the_removed_screen_ticket_http_route_is_not_found() {
+    let mut scratch = [0u8; 256];
+    let raw: &'static [u8] = b"POST /api/v1/screen/ticket HTTP/1.1\r\nX-Device-Key: ABCD1234\r\nContent-Length: 15\r\n\r\n{\"screen_id\":0}";
+    let request = Request::parse(raw).expect("a request");
+    let ctx = context(false, None);
+    assert_eq!(
+        status_of(route(&request, &mut scratch, &ctx)),
+        Status::NotFound
+    );
+    let raw: &'static [u8] =
+        b"POST /api/v1/screen/ticket HTTP/1.1\r\nContent-Length: 15\r\n\r\n{\"screen_id\":0}";
+    let request = Request::parse(raw).expect("a request");
+    assert_eq!(
+        status_of(route(&request, &mut scratch, &ctx)),
+        Status::Unauthorized
+    );
+}
+
+#[test]
 fn the_manifest_refuses_a_buffer_that_cannot_hold_it() {
     let mut tiny = [0u8; 24];
     let mut sink = Bounded::new(&mut tiny);

@@ -9,7 +9,7 @@ use iot_core::ui::{Children, Either, Row, Text};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, copy_intent};
 use crate::shared::model::DeviceState;
-use crate::shared::page::{self, Body, CONTENT_W, Caption, Scroller, Title};
+use crate::shared::page::{self, Body, Caption, Scroller, Title};
 use crate::shared::snapshot::{ExtendedSnapshot, FrameSnapshot, PageContext, PageSnapshot};
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::tag::Tag;
@@ -233,8 +233,8 @@ fn entry_fields(w: &ExtendedSnapshot, lang: Lang) -> impl Children {
     (
         Caption::new(t(Msg::CapSearch)),
         SearchField::new(w.text.as_bytes(), t(Msg::Search))
-            .width(CONTENT_W)
-            .tag(Action::Search.tag()),
+            .tag(Action::Search.tag())
+            .fill(),
         Caption::new(t(Msg::CapChips)),
         FilterChips::new(
             [t(Msg::Filled), t(Msg::Outlined), t(Msg::Bare)],
@@ -248,8 +248,8 @@ fn entry_fields(w: &ExtendedSnapshot, lang: Lang) -> impl Children {
         Caption::new(t(Msg::CapForm)),
         FormField::new(t(Msg::Name), w.text.as_bytes(), t(Msg::Mail))
             .state(State::NONE.then(State::ERROR, w.form_error))
-            .width(CONTENT_W)
-            .tag(Action::Form.tag()),
+            .tag(Action::Form.tag())
+            .fill(),
         Caption::new(t(Msg::CapNumber)),
         NumberField::new(w.number, [Action::Dec.tag(), Action::Inc.tag()]),
     )
@@ -259,7 +259,7 @@ fn keypad_fields(w: &ExtendedSnapshot, lang: Lang, key: &'static [u8]) -> impl C
     let t = move |msg: Msg| msg.bytes(lang);
     (
         Caption::new(t(Msg::CapKeypad)),
-        Keypad::new(w.key).width(CONTENT_W).height(KEYPAD_H),
+        Keypad::new(w.key).height(KEYPAD_H).fill(),
         Row::new(
             page::FIELD,
             (Text::new(t(Msg::Key), page::RUN), Text::new(key, page::RUN)),
@@ -272,13 +272,13 @@ fn picker_fields(w: &ExtendedSnapshot, lang: Lang) -> impl Children {
     (
         Caption::new(t(Msg::CapRange)),
         RangeSlider::new(w.range_low, w.range_high)
-            .width(CONTENT_W)
-            .tag(Action::Range.tag()),
+            .tag(Action::Range.tag())
+            .fill(),
         Caption::new(t(Msg::CapPassword)),
         PasswordField::new(b"secret")
             .reveal(w.reveal)
-            .width(CONTENT_W)
-            .tag(Action::Password.tag()),
+            .tag(Action::Password.tag())
+            .fill(),
         Caption::new(t(Msg::CapOtp)),
         OtpInput::new([b'1', 0, b'3', 0])
             .focus(w.otp_focus.map_or(4, usize::from))
@@ -287,10 +287,9 @@ fn picker_fields(w: &ExtendedSnapshot, lang: Lang) -> impl Children {
                 Action::Otp1.tag(),
                 Action::Otp2.tag(),
                 Action::Otp3.tag(),
-            ])
-            .width(CONTENT_W),
+            ]),
         Caption::new(t(Msg::CapTextArea)),
-        TextArea::new(b"one\ntwo").width(CONTENT_W),
+        TextArea::new(b"one\ntwo").fill(),
     )
 }
 
@@ -310,7 +309,7 @@ fn combobox_field(w: &ExtendedSnapshot, lang: Lang) -> impl Children {
             Action::Combo1.tag(),
             Action::Combo2.tag(),
         ])
-        .width(CONTENT_W),
+        .fill(),
     )
 }
 
@@ -329,10 +328,11 @@ fn editor(w: &ExtendedSnapshot, lang: Lang, mode: Mode, copy: bool, paste: bool)
 fn selection_editor(w: &ExtendedSnapshot, lang: Lang, copy: bool, paste: bool) -> impl Children {
     let t = move |msg: Msg| msg.bytes(lang);
     (
-        SearchField::new(w.text.as_bytes(), t(Msg::Search))
-            .width(CONTENT_W)
-            .tag(Action::Search.tag())
-            .selection(w.text.selection()),
+        page::Fit(
+            SearchField::new(w.text.as_bytes(), t(Msg::Search))
+                .tag(Action::Search.tag())
+                .selection(w.text.selection()),
+        ),
         SelectionBar::new(
             [
                 t(Msg::Copy),
@@ -343,7 +343,7 @@ fn selection_editor(w: &ExtendedSnapshot, lang: Lang, copy: bool, paste: bool) -
             ],
             copy,
             paste,
-            CONTENT_W,
+            0,
         ),
     )
 }
@@ -354,26 +354,21 @@ fn composing_editor(w: &ExtendedSnapshot) -> impl Children {
             w.text.compose(),
             w.text.candidates(),
             w.text.strip_shift(),
-            CONTENT_W,
+            0,
         ),
-        keyboard::Keyboard::new(w.text)
-            .width(CONTENT_W)
-            .z(10)
-            .docked(),
+        page::Fit(keyboard::Keyboard::new(w.text).z(10).docked()),
     )
 }
 
 fn typing_editor(w: &ExtendedSnapshot, lang: Lang) -> impl Children {
     let t = move |msg: Msg| msg.bytes(lang);
     (
-        SearchField::new(w.text.as_bytes(), t(Msg::Search))
-            .width(CONTENT_W)
-            .tag(Action::Search.tag())
-            .caret(w.text.cursor()),
-        keyboard::Keyboard::new(w.text)
-            .width(CONTENT_W)
-            .z(10)
-            .docked(),
+        page::Fit(
+            SearchField::new(w.text.as_bytes(), t(Msg::Search))
+                .tag(Action::Search.tag())
+                .caret(w.text.cursor()),
+        ),
+        page::Fit(keyboard::Keyboard::new(w.text).z(10).docked()),
     )
 }
 

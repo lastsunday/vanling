@@ -21,6 +21,7 @@ async fn main(_spawner: Spawner) {
     let surfaces = board
         .take_surfaces()
         .expect("the host board wires two surfaces");
+    iot_app::runtime::feature::remote::simulation::run_host_simulations();
     match select(
         run(
             board,

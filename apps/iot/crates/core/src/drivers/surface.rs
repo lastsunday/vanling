@@ -12,6 +12,8 @@ use crate::ui::Layout;
 /// The frame a board hands to the product's painter: the bytes it owns, and the colour the
 /// light already put under them. Nothing here names a page or a snapshot type.
 pub struct ScreenTarget<'a> {
+    /// Stable screen the buffer belongs to; physical panel is `0`.
+    pub screen_id: u8,
     pub frame: &'a mut [u8],
     pub width: usize,
     pub height: usize,

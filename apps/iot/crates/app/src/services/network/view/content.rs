@@ -1,7 +1,7 @@
 //! The Content band: the scan list, or the key grid while the page is typing.
 
 use crate::services::network::shape;
-use crate::services::network::shape::{LIST_ROW_H, LIST_ROWS, LIST_TOP, band_lines_top};
+use crate::services::network::shape::{LIST_ROWS, Shape};
 use crate::services::network::view::text::{
     HIDE_LABEL, NAME_BYTES, NETWORK_NAME_W, format_bars, format_network_name, key_label,
 };
@@ -14,22 +14,26 @@ use iot_core::geometry::ControlRect;
 use iot_core::provision::{MAC_TEXT_BYTES, mac_text};
 use iot_core::ui::Canvas;
 use iot_core::ui::Rect;
-use iot_core::ui::panel::{GLYPH, LINE, MARGIN, PANEL_COLUMNS, RIGHT, ROW_PITCH};
-
-const OPEN_MARKER_RIGHT: isize = (RIGHT - 5 * GLYPH) as isize;
-const SAVED_MARKER_RIGHT: isize = OPEN_MARKER_RIGHT - 5 * GLYPH as isize;
+use iot_core::ui::panel::{GLYPH, LINE, MARGIN, ROW_PITCH};
 
 const OPEN_MARKER: &[u8] = b"OPEN";
 const SAVED_MARKER: &[u8] = b"*";
 
-const _: () = assert!(
-    MARGIN + NETWORK_NAME_W <= SAVED_MARKER_RIGHT as usize,
-    "the saved mark is drawn over the name slot the list gives a row"
-);
-const _: () = assert!(
-    SAVED_MARKER_RIGHT < OPEN_MARKER_RIGHT && OPEN_MARKER_RIGHT < (RIGHT - 4 * GLYPH) as isize,
-    "a row's markers and its signal bars are drawn in the same slot"
-);
+fn right_edge(shape: Shape) -> isize {
+    shape.width().saturating_sub(MARGIN) as isize
+}
+
+fn open_marker_right(shape: Shape) -> isize {
+    right_edge(shape) - 5 * GLYPH as isize
+}
+
+fn saved_marker_right(shape: Shape) -> isize {
+    open_marker_right(shape) - 5 * GLYPH as isize
+}
+
+fn name_width(shape: Shape) -> usize {
+    NETWORK_NAME_W.min(shape.width().saturating_sub(MARGIN + 12 * GLYPH))
+}
 
 /// The gap between a key's face and the row of characters under it.
 const KEY_LINE_GAP: usize = 4;
@@ -66,10 +70,12 @@ fn draw_list(
     link: LinkStatus,
     aps: Option<ApList>,
 ) {
+    let shape = Shape::from_canvas(canvas);
+    let right = right_edge(shape);
     let t = move |msg: Msg| msg.bytes(lang);
     match aps {
-        None => draw_band(canvas, t(Msg::NotScanned)),
-        Some(list) if list.is_empty() => draw_band(canvas, t(Msg::NoNetworks)),
+        None => draw_band(canvas, shape, t(Msg::NotScanned)),
+        Some(list) if list.is_empty() => draw_band(canvas, shape, t(Msg::NoNetworks)),
         Some(list) => {
             for band in 0..LIST_ROWS {
                 let index = usize::from(draft.list_top) + band;
@@ -81,11 +87,11 @@ fn draw_list(
                     .and_then(|confirm| confirm.network(link))
                     .or(draft.selected);
                 if marked.is_some_and(|marked| marked.is_same_network(&ap)) {
-                    draw_band_fill(canvas, band);
+                    draw_band_fill(canvas, shape, band);
                 }
-                let top = band_lines_top(band);
+                let top = shape.band_lines_top(band);
                 canvas.draw_text(
-                    format_network_name(ap, NETWORK_NAME_W, &mut [0u8; NAME_BYTES]),
+                    format_network_name(ap, name_width(shape), &mut [0u8; NAME_BYTES]),
                     MARGIN,
                     top,
                 );
@@ -97,37 +103,38 @@ fn draw_list(
                     );
                 }
                 if !ap.secured {
-                    canvas.draw_text_right(OPEN_MARKER, OPEN_MARKER_RIGHT, top);
+                    canvas.draw_text_right(OPEN_MARKER, open_marker_right(shape), top);
                 }
                 if list.is_saved(index) {
-                    canvas.draw_text_right(SAVED_MARKER, SAVED_MARKER_RIGHT, top);
+                    canvas.draw_text_right(SAVED_MARKER, saved_marker_right(shape), top);
                 }
-                canvas.draw_text_right(format_bars(ap.bars(), &mut [0u8; 4]), RIGHT as isize, top);
+                canvas.draw_text_right(format_bars(ap.bars(), &mut [0u8; 4]), right, top);
             }
         }
     }
 }
 
-fn draw_band_fill(canvas: &mut Canvas<'_>, band: usize) {
+fn draw_band_fill(canvas: &mut Canvas<'_>, shape: Shape, band: usize) {
     canvas.fill_rect(Rect::new(
         0,
-        (LIST_TOP + band * LIST_ROW_H) as i32,
-        PANEL_COLUMNS as i32,
-        LIST_ROW_H as i32,
+        (shape::LIST_TOP + band * shape.list_row_h()) as i32,
+        shape.width() as i32,
+        shape.list_row_h() as i32,
     ));
 }
 
-fn draw_band(canvas: &mut Canvas<'_>, text: &[u8]) {
-    canvas.draw_text(text, MARGIN, band_top(0));
+fn draw_band(canvas: &mut Canvas<'_>, shape: Shape, text: &[u8]) {
+    canvas.draw_text(text, MARGIN, band_top(shape, 0));
 }
 
 fn draw_keyboard(canvas: &mut Canvas<'_>, entry: Entry, revealed: bool) {
+    let shape = Shape::from_canvas(canvas);
     let layer = entry.layer();
     let shift = entry.shift();
     let cycling = entry.cycling();
     let mut candidates = [0u8; MAX_CANDIDATES];
     for cell in 0..shape::KEYS {
-        let (Some(rect), Some(key)) = (shape::key_box(cell), shape::key_of(layer, cell)) else {
+        let (Some(rect), Some(key)) = (shape.key_box(cell), shape::key_of(layer, cell)) else {
             continue;
         };
         let Key::Char(face) = key else {
@@ -191,6 +198,7 @@ fn draw_key(canvas: &mut Canvas<'_>, rect: ControlRect, face: &[u8], mark: Mark,
 }
 
 /// The first of a band's two lines: where the text block starts, centred in the band.
-fn band_top(band: usize) -> usize {
-    LIST_TOP + band * LIST_ROW_H + (LIST_ROW_H - LINE) / 2
+fn band_top(shape: Shape, band: usize) -> usize {
+    let row_h = shape.list_row_h();
+    shape::LIST_TOP + band * row_h + row_h.saturating_sub(LINE) / 2
 }

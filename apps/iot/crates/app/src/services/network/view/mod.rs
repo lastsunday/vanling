@@ -20,22 +20,23 @@ pub(super) fn draw_strip(
     draft: NetworkView,
     link: LinkStatus,
 ) {
+    let panel = shape::Shape::from_canvas(canvas);
     let strip = page_controls::strip(draft, link);
     if strip.is_split() {
         draw::cell(
             canvas,
-            shape::toolbar_cell(shape::ToolbarCell::Left),
+            panel.toolbar_cell(shape::ToolbarCell::Left),
             control_label(strip.kind(shape::ToolbarCell::Left), lang),
         );
         draw::cell(
             canvas,
-            shape::toolbar_cell(shape::ToolbarCell::Right),
+            panel.toolbar_cell(shape::ToolbarCell::Right),
             control_label(strip.kind(shape::ToolbarCell::Right), lang),
         );
     } else {
         draw::cell(
             canvas,
-            shape::toolbar_box(),
+            panel.toolbar_box(),
             control_label(strip.kind(shape::ToolbarCell::Right), lang),
         );
     }

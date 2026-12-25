@@ -68,7 +68,11 @@ impl CandidateStrip {
 
 impl Widget for CandidateStrip {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
-        let width = if self.width > 0 { self.width } else { WIDTH };
+        let width = if self.width > 0 {
+            self.width
+        } else {
+            ui.content_width() as i16
+        };
         let style = Style::new()
             .tag(TAG)
             .height(CELL)
@@ -103,7 +107,8 @@ impl CandidateStrip {
             (rect.bottom() - 6) as isize,
         );
         let left = rect.x + i32::from(COMPOSE_W);
-        canvas.push_clip(Rect::new(left, rect.y, i32::from(VIEWPORT), rect.h));
+        let viewport = (rect.w - i32::from(COMPOSE_W)).max(0);
+        canvas.push_clip(Rect::new(left, rect.y, viewport, rect.h));
         for (index, code) in self.found.chars.iter().take(self.cells()).enumerate() {
             let Some(ch) = char::from_u32(*code) else {
                 continue;

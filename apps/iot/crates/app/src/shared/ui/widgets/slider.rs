@@ -52,6 +52,7 @@ impl Controller for SliderState {
 pub struct Slider {
     value: u8,
     width: i16,
+    width_from: Option<fn(i16) -> i16>,
     state: State,
     tag: u16,
 }
@@ -61,6 +62,7 @@ impl Slider {
         Self {
             value,
             width: 0,
+            width_from: None,
             state: State::NONE,
             tag: 0,
         }
@@ -68,6 +70,12 @@ impl Slider {
 
     pub const fn width(mut self, width: i16) -> Self {
         self.width = width;
+        self
+    }
+
+    /// Sets the width from the current content width.
+    pub const fn width_from(mut self, width: fn(i16) -> i16) -> Self {
+        self.width_from = Some(width);
         self
     }
 
@@ -85,10 +93,12 @@ impl Slider {
 impl Widget for Slider {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
         let theme = Theme::of(ui.screen().theme);
-        let width = if self.width > 0 {
+        let width = if let Some(width) = self.width_from {
+            width(ui.content_width() as i16).max(0)
+        } else if self.width > 0 {
             self.width
         } else {
-            ui.width() as i16
+            ui.content_width() as i16
         };
         let travel = (width - KNOB).max(1);
         let left = (i32::from(travel) * i32::from(self.value.min(100)) / 100) as i16;

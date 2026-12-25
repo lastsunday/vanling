@@ -117,10 +117,19 @@ lckfb-szpi-esp32s3 = [
   "wifi",
   "localpage",
   "tls",
+  "remote-mirror",
+  "remote-semantic",
+  "remote-scene",
 ]
 # The camera alone, for `check-features` and a board that mounts a sensor the product does
 # not draw. Not a product tier: the panel allocates the buffer either way.
 camera = ["iot-bsp-esp/camera"]
+
+# Remote-screen forms. Each is an independent software feature with its own page, channel,
+# session and protocol; the S3 product enables all three, C6 leaves them off.
+remote-mirror = []
+remote-semantic = []
+remote-scene = []
 # The radio alone. The setup access point's services come with it: a board with a radio and
 # no screen has no other way to be configured.
 wifi = [
@@ -152,6 +161,9 @@ host = [
   "dep:critical-section",
   "critical-section/std",
   "tls",
+  "remote-mirror",
+  "remote-semantic",
+  "remote-scene",
 ]
 
 # The pure-Rust HTTPS/WSS endpoint. Only parts with a heap and a network product turn it on.

@@ -3,7 +3,7 @@ use iot_core::ui::Rect;
 use crate::shared::intent::{GestureIntent, Key};
 use crate::shared::ui::foundation::selection::Selection;
 use crate::shared::ui::interaction::controller::{Controller, EventResult};
-use crate::shared::ui::widgets::candidates::TAG as STRIP_TAG;
+use crate::shared::ui::widgets::candidates::{COMPOSE_W, TAG as STRIP_TAG};
 
 use super::grid::{TAG, key_at};
 use super::text::{Mode, Text};
@@ -125,8 +125,12 @@ impl<const N: usize> Controller for Field<N> {
         match *intent {
             GestureIntent::Key { tag, key, at_ms } if tag == TAG => self.key(key, at_ms),
             // The candidate strip lives outside the field's own box but feeds the same draft.
-            GestureIntent::Slide { tag, dx, .. } if tag == STRIP_TAG => self.text.slide(dx),
-            GestureIntent::SlideEnd { tag, dx, .. } if tag == STRIP_TAG => {
+            GestureIntent::Slide { tag, dx, rect, .. } if tag == STRIP_TAG => {
+                self.text.set_strip_viewport(rect.w - i32::from(COMPOSE_W));
+                self.text.slide(dx);
+            }
+            GestureIntent::SlideEnd { tag, dx, rect, .. } if tag == STRIP_TAG => {
+                self.text.set_strip_viewport(rect.w - i32::from(COMPOSE_W));
                 self.text.slide_end(dx);
             }
             GestureIntent::Press { tag, x, rect, .. } if tag == self.tag => {

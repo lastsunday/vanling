@@ -11,6 +11,9 @@ export const VIEWS = [
   'rgb',
   'network',
   'system',
+  'mirror',
+  'semantic',
+  'scene',
 ] as const;
 export type View = (typeof VIEWS)[number];
 /** Old hash selections land on the consolidated tab that now owns them. */
@@ -31,6 +34,15 @@ export function normalizeSelection(selection: string): string {
     selection === 'playback'
   ) {
     return 'media';
+  }
+  if (selection === 'remote-mirror') {
+    return 'mirror';
+  }
+  if (selection === 'remote-semantic') {
+    return 'semantic';
+  }
+  if (selection === 'remote-scene') {
+    return 'scene';
   }
   return selection;
 }
@@ -69,6 +81,9 @@ const MODULE_VIEW: Record<string, View> = {
   playback: 'audio',
   camera: 'camera',
   recording: 'audio',
+  'remote-mirror': 'mirror',
+  'remote-semantic': 'semantic',
+  'remote-scene': 'scene',
 };
 
 export const VIEW_LABEL: Record<View, string> = {
@@ -80,7 +95,12 @@ export const VIEW_LABEL: Record<View, string> = {
   rgb: 'nav.rgb',
   network: 'nav.network',
   system: 'nav.system',
+  mirror: 'nav.mirror',
+  semantic: 'nav.semantic',
+  scene: 'nav.scene',
 };
+
+export const REMOTE_FIELDS = ['screen'] as const;
 
 export const VIEW_FIELDS: Record<View, string[] | null> = {
   overview: null,
@@ -91,6 +111,9 @@ export const VIEW_FIELDS: Record<View, string[] | null> = {
   rgb: ['roles', 'lights', 'backlight', 'glow'],
   network: ['link'],
   system: ['health', 'dropped', 'page', 'server', 'roles', 'backed'],
+  mirror: [...REMOTE_FIELDS],
+  semantic: [...REMOTE_FIELDS],
+  scene: [...REMOTE_FIELDS],
 };
 
 export type GenericReason = 'unknown' | 'version' | 'api';
@@ -305,7 +328,7 @@ export const SUMMARY_FIELDS = [
 ] as const;
 
 export function fieldsForModule(module: ManifestModule): string[] | null {
-  const known = new Set<string>(KNOWN_FIELDS);
+  const known = new Set<string>([...KNOWN_FIELDS, ...REMOTE_FIELDS]);
   const fields = module.fields.filter((field) => known.has(field));
   return fields.length > 0 ? fields : null;
 }

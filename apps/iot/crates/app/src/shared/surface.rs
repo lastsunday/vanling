@@ -3,12 +3,15 @@
 
 mod status;
 
+use crate::shared::page::content_w;
 use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::ui::foundation::theme::Theme;
 use alloc::boxed::Box;
 use iot_core::drivers::surface::{DamageRect, FrameDamage};
 use iot_core::ui::panel::{CONTENT_BOTTOM, FOOTER_ROWS, PANEL_COLUMNS};
-use iot_core::ui::{BoxConstraints, Canvas, FramePrint, Layout, PX, Screen, Source, Ui};
+use iot_core::ui::{
+    BoxConstraints, Canvas, FramePrint, Layout, PX, PaintScreen, Presentation, Source, Ui, Viewport,
+};
 
 /// What a page declares: its picture, as the boxes and runs it wants at the screen's size.
 pub type View = for<'a, 's> fn(&FrameSnapshot, &mut Ui<'a, 's>);
@@ -16,24 +19,42 @@ pub type View = for<'a, 's> fn(&FrameSnapshot, &mut Ui<'a, 's>);
 /// A page's declaration with no canvas, for the one measurement a page does at construction.
 /// Boxed: the node array is too big to sit in the stack frame that measures with it.
 pub fn headless<'s>() -> Box<Ui<'static, 's>> {
-    Ui::boxed_headless(PANEL_COLUMNS, CONTENT_BOTTOM, Screen::default())
+    let mut ui = Ui::boxed_headless(PANEL_COLUMNS, CONTENT_BOTTOM, PaintScreen::default());
+    ui.set_content_width(content_w(&ui).max(0) as usize);
+    ui
+}
+
+/// The same measurement for a screen presentation of any size.
+pub fn headless_for<'s>(screen: PaintScreen, presentation: Presentation) -> Box<Ui<'static, 's>> {
+    let mut ui = Ui::boxed_headless_with_presentation(screen, presentation);
+    ui.set_content_width(content_w(&ui).max(0) as usize);
+    ui
 }
 
 /// The footer band the status strip and debug badge draw in. It sits below every page, so it
 /// is damage in its own right and never part of a page's tree.
 pub fn footer_damage() -> DamageRect {
+    footer_damage_for(Viewport::new(PANEL_COLUMNS, CONTENT_BOTTOM, FOOTER_ROWS))
+}
+
+/// The footer band for a dynamic viewport; virtual screens do not inherit the panel's size.
+pub fn footer_damage_for(viewport: Viewport) -> DamageRect {
     DamageRect::new(
         0,
-        CONTENT_BOTTOM as u16,
-        PANEL_COLUMNS as u16,
-        FOOTER_ROWS as u16,
+        viewport.height as u16,
+        viewport.width as u16,
+        viewport.footer_rows as u16,
     )
 }
 
 /// The footer's own pixels as one damage rectangle.
 pub fn footer_mask() -> FrameDamage {
+    footer_mask_for(Viewport::new(PANEL_COLUMNS, CONTENT_BOTTOM, FOOTER_ROWS))
+}
+
+pub fn footer_mask_for(viewport: Viewport) -> FrameDamage {
     let mut damage = FrameDamage::NONE;
-    damage.add(footer_damage());
+    damage.add(footer_damage_for(viewport));
     damage
 }
 
@@ -44,24 +65,46 @@ pub fn footer_changed(prev: &FrameSnapshot, next: &FrameSnapshot) -> bool {
 
 /// Lays a declaration out at the content size [`Panel::declare`] paints with.
 pub fn finish(ui: &mut Ui<'_, '_>) {
+    let viewport = ui.viewport();
     ui.layout(BoxConstraints::tight(
-        PANEL_COLUMNS as i32 * PX,
-        CONTENT_BOTTOM as i32 * PX,
+        viewport.width as i32 * PX,
+        viewport.height as i32 * PX,
     ));
 }
 
 /// One surface's draw target: the frame buffer and the settings this panel draws with.
 pub struct Panel<'a> {
     canvas: Canvas<'a>,
-    screen: Screen,
+    screen: PaintScreen,
+    presentation: Presentation,
 }
 
 impl<'a> Panel<'a> {
-    pub fn new(canvas: Canvas<'a>, screen: Screen) -> Self {
-        Self { canvas, screen }
+    pub fn new(canvas: Canvas<'a>, screen: PaintScreen) -> Self {
+        let width = canvas.width() as u16;
+        let height = canvas.height() as u16;
+        Self::with_presentation(canvas, screen, Presentation::physical(width, height))
     }
 
-    pub fn screen(&self) -> Screen {
+    /// A panel drawing one screen's dynamic presentation: its viewport and generations.
+    pub fn with_presentation(
+        canvas: Canvas<'a>,
+        screen: PaintScreen,
+        presentation: Presentation,
+    ) -> Self {
+        let canvas = canvas.with_content_bottom(presentation.content_height());
+        Self {
+            canvas,
+            screen,
+            presentation,
+        }
+    }
+
+    pub fn presentation(&self) -> Presentation {
+        self.presentation
+    }
+
+    pub fn screen(&self) -> PaintScreen {
         self.screen
     }
 
@@ -86,12 +129,15 @@ impl<'a> Panel<'a> {
         body: impl FnOnce(&FrameSnapshot, &mut Ui<'_, '_>),
     ) {
         let screen = self.screen;
+        let presentation = self.presentation;
+        let viewport = presentation.viewport();
         {
-            let mut ui = Ui::boxed_with_height(&mut self.canvas, screen, CONTENT_BOTTOM);
+            let mut ui = Ui::boxed_with_presentation(&mut self.canvas, screen, presentation);
+            ui.set_content_width(content_w(&ui).max(0) as usize);
             body(snapshot, &mut ui);
             ui.paint(BoxConstraints::tight(
-                PANEL_COLUMNS as i32 * PX,
-                CONTENT_BOTTOM as i32 * PX,
+                viewport.width as i32 * PX,
+                viewport.height as i32 * PX,
             ));
         }
         self.draw_footer(snapshot);
@@ -108,15 +154,18 @@ impl<'a> Panel<'a> {
         footer: bool,
     ) -> (FrameDamage, Layout) {
         let screen = self.screen;
+        let presentation = self.presentation;
+        let viewport = presentation.viewport();
         let mut extra = FrameDamage::NONE;
         if screen.debug || footer {
-            extra.add(footer_damage());
+            extra.add(footer_damage_for(viewport));
         }
         let (damage, layout) = {
-            let mut ui = Ui::boxed_with_height(&mut self.canvas, screen, CONTENT_BOTTOM);
+            let mut ui = Ui::boxed_with_presentation(&mut self.canvas, screen, presentation);
+            ui.set_content_width(content_w(&ui).max(0) as usize);
             view(snapshot, &mut ui);
             let damage = ui.paint_measured(
-                BoxConstraints::tight(PANEL_COLUMNS as i32 * PX, CONTENT_BOTTOM as i32 * PX),
+                BoxConstraints::tight(viewport.width as i32 * PX, viewport.height as i32 * PX),
                 next,
                 source,
                 extra,

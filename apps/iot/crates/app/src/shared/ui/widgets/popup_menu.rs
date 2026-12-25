@@ -69,6 +69,7 @@ impl<'a> PopupMenu<'a> {
 impl Widget for PopupMenu<'static> {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
         let style = layer(
+            ui,
             self.open,
             Z,
             self.tag,

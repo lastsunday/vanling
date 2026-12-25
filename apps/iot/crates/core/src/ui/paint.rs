@@ -7,12 +7,12 @@ use super::geometry::Rect;
 use super::layout::{
     Decoration, DecorationStyle, NodeInfo, NodeKind, Overflow, Span, Style, TextAlign,
 };
-use super::screen::Screen;
+use super::screen::PaintScreen;
 use super::typeset;
 
 /// A leaf that draws itself: the widget owns the pixels, the tree owns where they go.
 pub trait Paint {
-    fn paint(&self, canvas: &mut Canvas<'_>, rect: Rect, screen: Screen);
+    fn paint(&self, canvas: &mut Canvas<'_>, rect: Rect, screen: PaintScreen);
 }
 
 /// What one step of a line's walk hands its caller.

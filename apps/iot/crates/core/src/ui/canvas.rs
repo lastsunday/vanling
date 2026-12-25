@@ -24,6 +24,8 @@ pub struct Canvas<'a> {
     /// The rectangles this frame is allowed to touch; `None` means the whole canvas, so a
     /// partial repaint still only draws what changed.
     damage: Option<FrameDamage>,
+    /// First row below the drawable page content.
+    content_bottom: usize,
 }
 
 impl<'a> Canvas<'a> {
@@ -43,7 +45,19 @@ impl<'a> Canvas<'a> {
             clips: [Rect::default(); 4],
             depth: 0,
             damage: None,
+            content_bottom: height.min(CONTENT_BOTTOM),
         }
+    }
+
+    /// Sets the row below which page content must not draw; the footer stays the panel's own.
+    #[must_use]
+    pub fn with_content_bottom(mut self, content_bottom: usize) -> Self {
+        self.content_bottom = content_bottom.min(self.height);
+        self
+    }
+
+    pub fn content_bottom(&self) -> usize {
+        self.content_bottom
     }
 
     /// Restricts every mark to `damage`: the frame already holds the rest of the picture.
@@ -409,7 +423,7 @@ impl<'a> Canvas<'a> {
             (None, None) => return,
         };
         let bottom = (rect.bottom().max(0) as usize)
-            .min(CONTENT_BOTTOM)
+            .min(self.content_bottom)
             .min(self.height);
         let width = self.width;
         for y in rect.y.max(0) as usize..bottom {

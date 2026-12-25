@@ -72,13 +72,13 @@ impl<W: Widget> Widget for Indicator<'_, W> {
 mod tests {
     use super::*;
     use crate::shared::ui::widgets::Avatar;
-    use iot_core::ui::{BoxConstraints, Canvas, PX, Screen};
+    use iot_core::ui::{BoxConstraints, Canvas, PX, PaintScreen};
 
     #[test]
     fn a_numbered_mark_widens_into_a_pill_at_the_same_corner() {
         let mut frame = [0u8; 60 * 40 * 2];
         let mut canvas = Canvas::new(&mut frame, 60, 40, None);
-        let mut ui = Ui::new(&mut canvas, Screen::default());
+        let mut ui = Ui::new(&mut canvas, PaintScreen::default());
         let mut holder = NodeId::NONE;
         ui.row(Style::new(), |ui| {
             holder = ui.add(Indicator::new(Avatar::new(b"V")).label(b"123"));
@@ -101,7 +101,7 @@ mod tests {
     fn the_dot_sits_past_the_child_s_top_right_corner() {
         let mut frame = [0u8; 60 * 40 * 2];
         let mut canvas = Canvas::new(&mut frame, 60, 40, None);
-        let mut ui = Ui::new(&mut canvas, Screen::default());
+        let mut ui = Ui::new(&mut canvas, PaintScreen::default());
         let mut holder = NodeId::NONE;
         ui.row(Style::new(), |ui| {
             holder = ui.add(Indicator::new(Avatar::new(b"V")));

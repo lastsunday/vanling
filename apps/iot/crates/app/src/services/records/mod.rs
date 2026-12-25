@@ -9,7 +9,7 @@ use iot_core::ui::Children;
 use crate::shared::i18n::Msg;
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
-use crate::shared::page::{CONTENT_W, Caption, Scaffold};
+use crate::shared::page::{Caption, Scaffold};
 use crate::shared::snapshot::{PageContext, PageSnapshot, RecordsSnapshot};
 use crate::shared::ui::interaction::controller::Controller;
 use crate::shared::ui::widgets::{
@@ -251,19 +251,16 @@ impl LocalPage for RecordsBody {
             snapshot.pages.scroll.first(),
             (
                 Caption::new(t(Msg::CapTree)),
-                TreeView::new(rows)
-                    .count(visible)
-                    .selected(selected)
-                    .width(CONTENT_W),
+                TreeView::new(rows).count(visible).selected(selected).fill(),
                 Caption::new(t(Msg::CapTimeline)),
-                Timeline::new(entries).width(CONTENT_W),
+                Timeline::new(entries).fill(),
                 Caption::new(t(Msg::CapHeatmap)),
                 Heatmap::new(w.seed, t(Msg::Less), t(Msg::More)).picked(w.cell),
                 Caption::new(t(Msg::CapReorder)),
                 ReorderableList::new(reorder_rows)
                     .lifted(w.lifted)
                     .target(w.target)
-                    .width(CONTENT_W),
+                    .fill(),
             ),
         )
     }

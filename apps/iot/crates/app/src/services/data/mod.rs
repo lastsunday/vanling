@@ -8,7 +8,7 @@ use iot_core::ui::{Children, Row, Text};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
-use crate::shared::page::{self, CONTENT_W, Caption, Scaffold, Section};
+use crate::shared::page::{self, Caption, Scaffold, Section};
 use crate::shared::snapshot::{DataSnapshot, PageContext, PageSnapshot};
 use crate::shared::ui::foundation::tag::Tag;
 use crate::shared::ui::foundation::theme::ButtonKind;
@@ -287,24 +287,24 @@ fn tables(w: DataSnapshot, lang: Lang) -> impl Children {
     let t = move |msg: Msg| msg.bytes(lang);
     (
         Caption::new(t(Msg::CapTable)),
-        Table::new(CELLS, ROWS).selected(w.table).width(CONTENT_W),
+        Table::new(CELLS, ROWS).selected(w.table).fill(),
         Caption::new(t(Msg::CapDataTable)),
         DataTable::new(CELLS, &ROWS)
             .selected(w.data)
             .tag(Action::DataTable.tag())
-            .width(CONTENT_W),
+            .fill(),
         Caption::new(t(Msg::CapTreeTable)),
         TreeTable::new(&TREE)
             .selected(w.tree)
             .tag(Action::Tree.tag())
-            .width(CONTENT_W),
+            .fill(),
         Caption::new(t(Msg::CapCascader)),
         Cascader::new(
             COLUMNS,
             &PICKS[(w.picks[0] & 1) as usize | ((w.picks[1] & 1) as usize * 2)],
         )
         .tags(&CASCADE)
-        .width(CONTENT_W),
+        .fill(),
     )
 }
 
@@ -312,14 +312,14 @@ fn content(w: DataSnapshot, lang: Lang) -> impl Children {
     let t = move |msg: Msg| msg.bytes(lang);
     (
         Caption::new(t(Msg::CapCode)),
-        CodeBlock::new(&CODE).width(CONTENT_W),
+        CodeBlock::new(&CODE).fill(),
         Caption::new(t(Msg::CapMarkdown)),
-        Markdown::new(COPY).width(CONTENT_W),
+        Markdown::new(COPY).fill(),
         Caption::new(t(Msg::CapContext)),
         Button::new(t(Msg::MenuTitle))
             .kind(ButtonKind::Outlined)
-            .width(CONTENT_W)
-            .tag(Action::ContextOpen.tag()),
+            .tag(Action::ContextOpen.tag())
+            .fill(),
         Row::new(
             page::FIELD,
             (
@@ -339,14 +339,14 @@ fn states(w: DataSnapshot, lang: Lang) -> impl Children {
         SwipeRow::new(t(Msg::Row), t(Msg::Detail), '#')
             .reveal(w.reveal)
             .action(t(Msg::Delete))
-            .width(CONTENT_W)
-            .tag(Action::Swipe.tag()),
+            .tag(Action::Swipe.tag())
+            .fill(),
         Caption::new(t(Msg::CapEmpty)),
         EmptyState::new(t(Msg::Empty), t(Msg::TapRetry))
             .tone(w.empty)
             .action(t(Msg::Ok), Action::Retry.tag())
-            .width(CONTENT_W)
-            .tag(Action::Empty.tag()),
+            .tag(Action::Empty.tag())
+            .fill(),
         Caption::new(t(Msg::CapCard)),
         Card::new(
             t(Msg::Details),
@@ -356,7 +356,7 @@ fn states(w: DataSnapshot, lang: Lang) -> impl Children {
                 (t(Msg::Date), b"12-06"),
             ]),
         )
-        .width(CONTENT_W),
+        .fill(),
     )
 }
 
@@ -366,13 +366,13 @@ fn overlay_triggers(w: DataSnapshot, lang: Lang) -> impl Children {
         Section::new(t(Msg::SectionOverlay)),
         Caption::new(t(Msg::CapDialog)),
         Button::new(t(Msg::Dialog))
-            .width(CONTENT_W)
-            .tag(Action::DialogOpen.tag()),
+            .tag(Action::DialogOpen.tag())
+            .fill(),
         Caption::new(t(Msg::CapMenu)),
         Button::new(t(Msg::MenuTitle))
             .kind(ButtonKind::Outlined)
-            .width(CONTENT_W)
-            .tag(Action::MenuOpen.tag()),
+            .tag(Action::MenuOpen.tag())
+            .fill(),
         Row::new(
             page::FIELD,
             (
@@ -383,8 +383,8 @@ fn overlay_triggers(w: DataSnapshot, lang: Lang) -> impl Children {
         Caption::new(t(Msg::CapSheet)),
         Button::new(t(Msg::SortBy))
             .kind(ButtonKind::Outlined)
-            .width(CONTENT_W)
-            .tag(Action::SheetOpen.tag()),
+            .tag(Action::SheetOpen.tag())
+            .fill(),
         Row::new(
             page::FIELD,
             (

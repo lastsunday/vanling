@@ -3,8 +3,8 @@ title = "IoT Implementation Records"
 weight = 10
 sort_by = "weight"
 [extra]
-source_file_hash = "aad43408010ab8d212fb0b1f230491d20d801a48"
-translated_at = "2026-12-24T09:11:21Z"
+source_file_hash = "2b293d7b651a2d515b9539e545f2f917e2ab48b8"
+translated_at = "2026-12-25T08:29:50Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -199,3 +199,4 @@ Without those two variables it still runs, it just says "this build was not told
 | [Footer clock and SNTP record](@/records/iot/time.en.md) | Time source fallback, 3-second transient news, footer layout, SNTP wire format and measurements |
 | [Check tasks and caching record](@/records/iot/tasks.en.md) | moon's cache key, `check-features`, the C6 check moving to the host |
 | [Logging record](@/records/iot/logging.en.md) | Default `info`, a single holder, the event/telemetry/crossed-bound split |
+| [Remote screen implementation and measurement record](@/records/iot/remote.en.md) | Four-form isolation, shared view/lease, host scene/semantic/mirror measurements, unmeasured items and deferred scope |

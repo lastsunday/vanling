@@ -13,7 +13,7 @@ use iot_core::web::WebConfig;
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, WebIntent};
 use crate::shared::model::DeviceState;
-use crate::shared::page::{Body, CONTENT_W, RUN, Scroller, Title};
+use crate::shared::page::{Body, RUN, Scroller, Title};
 use crate::shared::snapshot::{FrameSnapshot, PageContext, PageSnapshot, ServerSnapshot};
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::tag::Tag;
@@ -106,7 +106,7 @@ impl LocalPage for ServerBody {
                     reading(b"REQ", Text::new(format_u32(server.served), RUN)),
                     reading(b"HEAP", Text::new(format_u32(server.heap_free), RUN)),
                     Row::new(
-                        Style::new().width(CONTENT_W).between(),
+                        Style::new().width_len(crate::shared::page::FILL).between(),
                         (
                             Text::new(b"WEB", RUN),
                             Text::new(serving, RUN),
@@ -128,7 +128,7 @@ impl LocalPage for ServerBody {
                         )
                     }),
                     Row::new(
-                        Style::new().width(CONTENT_W).between(),
+                        Style::new().width_len(crate::shared::page::FILL).between(),
                         (
                             Row::new(
                                 Style::new().gap(4).middle(),
@@ -205,7 +205,7 @@ fn port_text(web: WebConfig) -> &'static [u8] {
 
 fn reading(label: &'static [u8], value: impl Children) -> impl Children {
     Row::new(
-        Style::new().width(CONTENT_W).between(),
+        Style::new().width_len(crate::shared::page::FILL).between(),
         (Text::new(label, RUN), value),
     )
 }

@@ -9,7 +9,7 @@ use iot_core::ui::{Children, Color, Column, Either, NodeId, Style, Ui, Widget};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
-use crate::shared::page::{self, CONTENT_W, Caption, Scaffold};
+use crate::shared::page::{self, Caption, Scaffold};
 use crate::shared::snapshot::{FeedbackSnapshot, PageContext, PageSnapshot, ToastSnapshot};
 use crate::shared::ui::foundation::tag::Tag;
 use crate::shared::ui::interaction::controller::Controller;
@@ -146,15 +146,13 @@ impl LocalPage for FeedbackBody {
                     )
                     .tag(Action::Banner.tag()),
                     Caption::new(t(Msg::CapToast)),
-                    Button::new(t(Msg::Toast))
-                        .width(CONTENT_W)
-                        .tag(Action::Toast.tag()),
+                    Button::new(t(Msg::Toast)).tag(Action::Toast.tag()).fill(),
                     Caption::new(t(Msg::CapSkeleton)),
                     Column::new(
                         Style::new().height(page::TOUCH).gap(2),
                         Either::new(
                             w.skeleton,
-                            Skeleton::new(CONTENT_W),
+                            Skeleton::new(0),
                             (
                                 Tinted::new(t(Msg::Saved), Style::new().nowrap(), fg),
                                 Tinted::new(t(Msg::Detail), Style::new().nowrap(), muted),
@@ -163,18 +161,16 @@ impl LocalPage for FeedbackBody {
                         ),
                     ),
                     Button::new(t(Msg::Loading))
-                        .width(CONTENT_W)
-                        .tag(Action::Skeleton.tag()),
+                        .tag(Action::Skeleton.tag())
+                        .fill(),
                     Caption::new(t(Msg::CapOverlay)),
                     Either::new(
                         w.overlay,
                         LoadingOverlay::new(t(Msg::Busy))
                             .on(true)
-                            .size(CONTENT_W, page::TOUCH)
+                            .size(0, page::TOUCH)
                             .tag(Action::Overlay.tag()),
-                        Button::new(t(Msg::Busy))
-                            .width(CONTENT_W)
-                            .tag(Action::Overlay.tag()),
+                        Button::new(t(Msg::Busy)).tag(Action::Overlay.tag()).fill(),
                     ),
                 ),
             ),

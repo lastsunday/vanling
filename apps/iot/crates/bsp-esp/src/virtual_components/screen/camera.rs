@@ -289,6 +289,7 @@ impl Screen {
                 let footer_start = Instant::now();
                 let painted = painter.paint_footer(
                     ScreenTarget {
+                        screen_id: self.instance,
                         frame,
                         width,
                         height,
@@ -342,6 +343,7 @@ impl Screen {
         let render_start = Instant::now();
         painter.paint_camera(
             ScreenTarget {
+                screen_id: self.instance,
                 frame,
                 width,
                 height,

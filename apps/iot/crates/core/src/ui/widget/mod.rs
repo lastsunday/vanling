@@ -17,6 +17,81 @@ pub trait Widget {
 /// The children of a container: one widget, a tuple of them, or a collection.
 pub trait Children {
     fn build(self, ui: &mut Ui<'_, '_>);
+
+    /// Stretches this widget's root to the parent's full content width.
+    fn fill(self) -> Fill<Self>
+    where
+        Self: Widget + Sized,
+    {
+        Fill(self)
+    }
+
+    /// Takes an equal share of the free main-axis space in a flex row or column.
+    fn flex(self) -> Flex<Self>
+    where
+        Self: Widget + Sized,
+    {
+        Flex(self)
+    }
+
+    /// Pins this widget's root width to a share of its parent's content width.
+    fn share(self, percent: i16) -> Share<Self>
+    where
+        Self: Widget + Sized,
+    {
+        Share {
+            widget: self,
+            percent,
+        }
+    }
+}
+
+/// A widget whose root width follows its parent's content box.
+#[derive(Clone, Copy, Debug)]
+pub struct Fill<W>(pub W);
+
+impl<W: Widget> Widget for Fill<W> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let id = self.0.build(ui);
+        ui.update_style(id, |style| {
+            style.width = super::layout::Length::Percent(100)
+        });
+        id
+    }
+}
+
+/// A widget that grows into a flex container's free space from a zero basis.
+#[derive(Clone, Copy, Debug)]
+pub struct Flex<W>(pub W);
+
+impl<W: Widget> Widget for Flex<W> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let id = self.0.build(ui);
+        ui.update_style(id, |style| {
+            style.width = super::layout::Length::Auto;
+            style.grow = 1;
+            style.shrink = 0;
+            style.basis = super::layout::Length::Px(0);
+        });
+        id
+    }
+}
+
+/// A widget whose root width is a percentage of its parent's content box.
+#[derive(Clone, Copy, Debug)]
+pub struct Share<W> {
+    widget: W,
+    percent: i16,
+}
+
+impl<W: Widget> Widget for Share<W> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let id = self.widget.build(ui);
+        ui.update_style(id, |style| {
+            style.width = super::layout::Length::Percent(self.percent)
+        });
+        id
+    }
 }
 
 impl<W: Widget> Children for W {
@@ -128,10 +203,10 @@ tuple_children!(A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, M 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::{Screen, Style};
+    use crate::ui::{PaintScreen, Style};
 
     fn page() -> Ui<'static, 'static> {
-        Ui::headless(40, 30, Screen::default())
+        Ui::headless(40, 30, PaintScreen::default())
     }
 
     #[test]

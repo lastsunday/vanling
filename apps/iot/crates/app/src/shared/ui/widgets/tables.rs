@@ -262,7 +262,7 @@ impl Widget for Cascader<'_> {
         let width = if self.width > 0 {
             self.width
         } else {
-            ui.width() as i16
+            ui.content_width() as i16
         };
         let columns = self.columns.len().max(1) as i16;
         let header = TOUCH_MIN as i16;

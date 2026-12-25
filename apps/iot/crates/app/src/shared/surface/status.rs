@@ -4,16 +4,16 @@
 use crate::shared::model::{InputMark, LinkMark, SERVER_PAUSE_SECS, TimeOfDay};
 use crate::shared::snapshot::{STATUS_WAVE_COLUMNS, StatusSnapshot};
 use crate::shared::ui::foundation::theme::Theme;
-use iot_core::ui::panel::{CONTENT_BOTTOM, MARGIN, RIGHT};
+use iot_core::ui::panel::MARGIN;
 use iot_core::ui::{Canvas, Color};
 
 const ICON: isize = 8;
 const ATTITUDE: isize = 10;
 const GAP: isize = 3;
 const SERVER_W: isize = 13;
-const SERVER_BAR_TOP: usize = CONTENT_BOTTOM + 10;
+const SERVER_BAR_OFFSET: usize = 10;
 const SERVER_BAR_ROWS: isize = 2;
-const ICON_TOP: usize = CONTENT_BOTTOM + 2;
+const ICON_OFFSET: usize = 2;
 const CLOCK_WIDTH: isize = 30;
 const FPS_WIDTH: isize = 36;
 const WAVE_COLUMNS: usize = STATUS_WAVE_COLUMNS;
@@ -51,8 +51,8 @@ struct Slots {
 }
 
 impl Slots {
-    fn new() -> Self {
-        let mut right = RIGHT as isize;
+    fn new(right: isize) -> Self {
+        let mut right = right;
         let mut take = |width: isize| {
             let left = right - width;
             right = left - GAP;
@@ -94,23 +94,25 @@ pub(super) fn draw(
     debug: bool,
     fps: u8,
 ) {
-    let slots = Slots::new();
+    let bottom = canvas.content_bottom();
+    let right = canvas.width() as isize - MARGIN as isize;
+    let slots = Slots::new(right);
     if debug {
         let text = format_fps(fps);
         canvas.set_color(None);
-        canvas.draw_text(&text, slots.fps as usize, CONTENT_BOTTOM);
+        canvas.draw_text(&text, slots.fps as usize, bottom);
     }
     if let Some((icon, color)) = link_icon(status.link, theme) {
-        paint_icon(canvas, icon, color, slots.link);
+        paint_icon(canvas, icon, color, slots.link, bottom);
     }
     if let Some((icon, color)) = activity_icon(status.mic_live, status.speaker_live, theme) {
-        paint_icon(canvas, icon, color, slots.activity);
+        paint_icon(canvas, icon, color, slots.activity, bottom);
     }
     if status.camera {
-        paint_icon(canvas, &CAMERA, theme.info, slots.camera);
+        paint_icon(canvas, &CAMERA, theme.info, slots.camera, bottom);
     }
     if status.muted {
-        paint_icon(canvas, &MUTE, theme.warning, slots.muted);
+        paint_icon(canvas, &MUTE, theme.warning, slots.muted, bottom);
     }
     if status.serving {
         let color = if status.tls {
@@ -118,16 +120,16 @@ pub(super) fn draw(
         } else {
             theme.info
         };
-        paint_icon(canvas, &SERVER, color, slots.server);
+        paint_icon(canvas, &SERVER, color, slots.server, bottom);
         if status.tls {
-            paint_icon(canvas, &LOCK, color, slots.server + ICON + 1);
+            paint_icon(canvas, &LOCK, color, slots.server + ICON + 1, bottom);
         }
     } else if status.resume_secs > 0 {
-        paint_icon(canvas, &SERVER, theme.warning, slots.server);
-        paint_countdown(canvas, slots.server, status.resume_secs, theme);
+        paint_icon(canvas, &SERVER, theme.warning, slots.server, bottom);
+        paint_countdown(canvas, slots.server, status.resume_secs, theme, bottom);
     }
     if let Some(tilt) = status.attitude {
-        paint_attitude(canvas, tilt, theme, slots.attitude);
+        paint_attitude(canvas, tilt, theme, slots.attitude, bottom);
     }
     // Both arrows stay resident; only their colour follows the sampling window.
     paint_icon(
@@ -139,6 +141,7 @@ pub(super) fn draw(
             theme.muted
         },
         slots.upload,
+        bottom,
     );
     paint_icon(
         canvas,
@@ -149,18 +152,25 @@ pub(super) fn draw(
             theme.muted
         },
         slots.download,
+        bottom,
     );
     if status.animating() {
-        wave(canvas, slots.wave, status, theme);
+        wave(canvas, slots.wave, status, theme, bottom);
     }
-    draw_left(canvas, status, theme, slots.events_end());
+    draw_left(canvas, status, theme, slots.events_end(), bottom);
     canvas.set_color(None);
 }
 
-fn draw_left(canvas: &mut Canvas<'_>, status: &StatusSnapshot, theme: &Theme, max_right: isize) {
+fn draw_left(
+    canvas: &mut Canvas<'_>,
+    status: &StatusSnapshot,
+    theme: &Theme,
+    max_right: isize,
+    bottom: usize,
+) {
     if let Some(text) = status.clock.map(format_clock) {
         canvas.set_color(None);
-        canvas.draw_text(&text, MARGIN, CONTENT_BOTTOM);
+        canvas.draw_text(&text, MARGIN, bottom);
     }
     // The clock slot stays reserved, so a late clock never shifts the transient posts.
     let mut cursor = MARGIN as isize + CLOCK_WIDTH + GAP;
@@ -168,7 +178,7 @@ fn draw_left(canvas: &mut Canvas<'_>, status: &StatusSnapshot, theme: &Theme, ma
     if let Some(mark) = status.input {
         let left = cursor;
         let color = theme.info.with_alpha(status.input_alpha);
-        if let Some(width) = draw_input(canvas, mark, color, left, max_right - left) {
+        if let Some(width) = draw_input(canvas, mark, color, left, max_right - left, bottom) {
             cursor = left + width;
             first = false;
         }
@@ -177,7 +187,7 @@ fn draw_left(canvas: &mut Canvas<'_>, status: &StatusSnapshot, theme: &Theme, ma
         let left = if first { cursor } else { cursor + GAP };
         if let Some(text) = fit(canvas, mark.label(), max_right - left) {
             canvas.set_color(Some(link_color(mark, theme).with_alpha(status.link_alpha)));
-            canvas.draw_text(text, left as usize, CONTENT_BOTTOM);
+            canvas.draw_text(text, left as usize, bottom);
         }
     }
 }
@@ -188,17 +198,18 @@ fn draw_input(
     color: Color,
     left: isize,
     max_width: isize,
+    bottom: usize,
 ) -> Option<isize> {
     if let InputMark::Remote(remote) = mark {
         let text = fit(canvas, remote.label(), max_width - ICON - 2)?;
-        paint_icon(canvas, &REMOTE, color, left);
+        paint_icon(canvas, &REMOTE, color, left, bottom);
         canvas.set_color(Some(color));
-        canvas.draw_text(text, (left + ICON + 2) as usize, CONTENT_BOTTOM);
+        canvas.draw_text(text, (left + ICON + 2) as usize, bottom);
         return Some(ICON + 2 + canvas.measure(text) as isize);
     }
     let text = fit(canvas, mark.label(), max_width)?;
     canvas.set_color(Some(color));
-    canvas.draw_text(text, left as usize, CONTENT_BOTTOM);
+    canvas.draw_text(text, left as usize, bottom);
     Some(canvas.measure(text) as isize)
 }
 
@@ -266,12 +277,13 @@ fn link_icon(mark: Option<LinkMark>, theme: &Theme) -> Option<(&'static [u8; 8],
     }
 }
 
-fn paint_icon(canvas: &mut Canvas<'_>, icon: &[u8; 8], color: Color, left: isize) {
+fn paint_icon(canvas: &mut Canvas<'_>, icon: &[u8; 8], color: Color, left: isize, bottom: usize) {
+    let top = bottom + ICON_OFFSET;
     canvas.set_color(Some(color));
     for (row, bits) in icon.iter().enumerate() {
         for column in 0..ICON {
             if bits & (0x80 >> column) != 0 {
-                canvas.plot_pixel(left + column, (ICON_TOP + row) as isize);
+                canvas.plot_pixel(left + column, (top + row) as isize);
             }
         }
     }
@@ -284,11 +296,18 @@ fn countdown_width(resume_secs: u16) -> isize {
     (remaining * width).div_ceil(total) as isize
 }
 
-fn paint_countdown(canvas: &mut Canvas<'_>, left: isize, resume_secs: u16, theme: &Theme) {
+fn paint_countdown(
+    canvas: &mut Canvas<'_>,
+    left: isize,
+    resume_secs: u16,
+    theme: &Theme,
+    bottom: usize,
+) {
+    let top = bottom + SERVER_BAR_OFFSET;
     canvas.set_color(Some(theme.warning));
     for column in 0..countdown_width(resume_secs) {
         for row in 0..SERVER_BAR_ROWS {
-            canvas.plot_pixel(left + column, (SERVER_BAR_TOP + row as usize) as isize);
+            canvas.plot_pixel(left + column, (top + row as usize) as isize);
         }
     }
 }
@@ -308,8 +327,14 @@ fn attitude_offset(deg_x10: i16) -> isize {
     }
 }
 
-fn paint_attitude(canvas: &mut Canvas<'_>, tilt: [i16; 3], theme: &Theme, left: isize) {
-    let top = ICON_TOP as isize;
+fn paint_attitude(
+    canvas: &mut Canvas<'_>,
+    tilt: [i16; 3],
+    theme: &Theme,
+    left: isize,
+    bottom: usize,
+) {
+    let top = (bottom + ICON_OFFSET) as isize;
     let last = ATTITUDE - 1;
     canvas.set_color(Some(theme.outline));
     for offset in 0..ATTITUDE {
@@ -331,8 +356,14 @@ fn paint_attitude(canvas: &mut Canvas<'_>, tilt: [i16; 3], theme: &Theme, left: 
     }
 }
 
-fn wave(canvas: &mut Canvas<'_>, left: isize, status: &StatusSnapshot, theme: &Theme) {
-    let center = (ICON_TOP + 3) as isize;
+fn wave(
+    canvas: &mut Canvas<'_>,
+    left: isize,
+    status: &StatusSnapshot,
+    theme: &Theme,
+    bottom: usize,
+) {
+    let center = (bottom + ICON_OFFSET + 3) as isize;
     canvas.set_color(Some(theme.outline));
     for offset in 0..WAVE_WIDTH {
         canvas.plot_pixel(left + offset, center);
@@ -381,7 +412,10 @@ mod tests {
     use crate::shared::model::{ButtonMark, InputMark, RemoteMark, TouchMark};
     use iot_core::drivers::input::SwipeDirection;
     use iot_core::light::rgb565;
-    use iot_core::ui::panel::{PANEL_COLUMNS, PANEL_ROWS};
+    use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS, PANEL_ROWS, RIGHT};
+
+    const ICON_TOP: usize = CONTENT_BOTTOM + ICON_OFFSET;
+    const SERVER_BAR_TOP: usize = CONTENT_BOTTOM + SERVER_BAR_OFFSET;
 
     fn render_with_fps(status: &StatusSnapshot, debug: bool, fps: u8) -> alloc::vec::Vec<u8> {
         let mut frame = alloc::vec![0u8; PANEL_COLUMNS * PANEL_ROWS * 2];
@@ -418,7 +452,7 @@ mod tests {
 
     #[test]
     fn slots_keep_server_left_of_fps_and_activity_next_to_the_wave() {
-        let slots = Slots::new();
+        let slots = Slots::new(RIGHT as isize);
         assert_eq!(slots.server + SERVER_W + GAP, slots.fps);
         assert_eq!(slots.download + ICON + GAP, slots.server);
         assert_eq!(slots.upload + ICON + GAP, slots.download);
@@ -439,7 +473,7 @@ mod tests {
 
     #[test]
     fn the_server_and_tls_marks_stay_inside_the_slot_left_of_fps() {
-        let slots = Slots::new();
+        let slots = Slots::new(RIGHT as isize);
         let status = StatusSnapshot {
             serving: true,
             tls: true,
@@ -475,7 +509,7 @@ mod tests {
 
     #[test]
     fn a_paused_server_draws_a_shrinking_countdown_inside_its_slot() {
-        let slots = Slots::new();
+        let slots = Slots::new(RIGHT as isize);
         let left = slots.server as usize;
         let right = left + SERVER_W as usize;
         let render_paused = |secs| {
@@ -527,7 +561,7 @@ mod tests {
     #[test]
     fn an_idle_band_draws_only_the_grey_traffic_arrows() {
         let frame = render(&StatusSnapshot::default(), false);
-        let slots = Slots::new();
+        let slots = Slots::new(RIGHT as isize);
         let muted = rgb565(Theme::PANEL.muted.rgb888()).to_be_bytes();
         let mut grey = 0;
         for y in CONTENT_BOTTOM..PANEL_ROWS {
@@ -611,7 +645,7 @@ mod tests {
         };
         let five = render_with_fps(&status, true, 5);
         let sixty = render_with_fps(&status, true, 60);
-        let slots = Slots::new();
+        let slots = Slots::new(RIGHT as isize);
         let fps_left = slots.fps as usize;
         let fps_right = fps_left + FPS_WIDTH as usize;
         for y in CONTENT_BOTTOM..PANEL_ROWS {
@@ -644,7 +678,7 @@ mod tests {
         };
         let quiet = render_with_fps(&base, true, 60);
         let active = render_with_fps(&busy, true, 60);
-        let slots = Slots::new();
+        let slots = Slots::new(RIGHT as isize);
         for y in CONTENT_BOTTOM..PANEL_ROWS {
             for x in slots.link as usize..slots.link as usize + ICON as usize {
                 assert_eq!(pixel(&quiet, x, y), pixel(&active, x, y));
@@ -719,7 +753,7 @@ mod tests {
 
     #[test]
     fn both_channels_share_one_waveform_with_play_left_and_record_right() {
-        let slots = Slots::new();
+        let slots = Slots::new(RIGHT as isize);
         let wave_left = slots.wave as usize;
         let playing = Theme::PANEL.playing.packed().to_be_bytes();
         let recording = Theme::PANEL.recording.packed().to_be_bytes();
@@ -826,7 +860,7 @@ mod tests {
 
     #[test]
     fn the_attitude_level_places_a_centered_dot_on_a_centered_frame() {
-        let slots = Slots::new();
+        let slots = Slots::new(RIGHT as isize);
         let top = ICON_TOP;
         let left = slots.attitude as usize;
         let idle = render(&StatusSnapshot::default(), false);
@@ -858,7 +892,7 @@ mod tests {
 
     #[test]
     fn the_attitude_dot_follows_roll_and_pitch_and_ignores_yaw() {
-        let slots = Slots::new();
+        let slots = Slots::new(RIGHT as isize);
         let left = slots.attitude as usize;
         let top = ICON_TOP;
         let frame = |tilt| {
@@ -915,7 +949,7 @@ mod tests {
             },
             false,
         );
-        let slots = Slots::new();
+        let slots = Slots::new(RIGHT as isize);
         let success = rgb565(Theme::PANEL.success.rgb888()).to_be_bytes();
         let info = rgb565(Theme::PANEL.info.rgb888()).to_be_bytes();
         let muted = rgb565(Theme::PANEL.muted.rgb888()).to_be_bytes();
@@ -952,7 +986,7 @@ mod tests {
 
     #[test]
     fn a_remote_post_uses_an_icon_and_stays_before_the_fixed_slots() {
-        let slots = Slots::new();
+        let slots = Slots::new(RIGHT as isize);
         let base = render(&StatusSnapshot::default(), false);
         let full = render(
             &StatusSnapshot {
@@ -1020,7 +1054,7 @@ mod tests {
 
     #[test]
     fn the_mute_mark_is_a_slashed_speaker_not_a_play_triangle() {
-        let slots = Slots::new();
+        let slots = Slots::new(RIGHT as isize);
         let warning = rgb565(Theme::PANEL.warning.rgb888()).to_be_bytes();
         let idle = render(&StatusSnapshot::default(), false);
         let muted = render(
@@ -1060,7 +1094,7 @@ mod tests {
 
     #[test]
     fn the_activity_slot_follows_live_microphone_and_speaker_response() {
-        let slots = Slots::new();
+        let slots = Slots::new(RIGHT as isize);
         let recording = Theme::PANEL.recording.packed().to_be_bytes();
         let playing = Theme::PANEL.playing.packed().to_be_bytes();
         let info = Theme::PANEL.info.packed().to_be_bytes();

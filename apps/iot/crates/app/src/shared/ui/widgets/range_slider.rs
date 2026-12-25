@@ -94,7 +94,7 @@ impl Widget for RangeSlider {
         let width = if self.width > 0 {
             self.width
         } else {
-            ui.width() as i16
+            ui.content_width() as i16
         };
         let travel = (width - KNOB).max(1);
         let at = |value: u8| (i32::from(travel) * i32::from(value.min(100)) / 100) as i16;

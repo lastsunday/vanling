@@ -3,6 +3,7 @@
 #[cfg(test)]
 mod tests;
 
+use crate::services::network::shape::Shape;
 use crate::services::network::view::text::{
     NAME_BYTES, format_address, format_bars, format_network_name, format_phase, format_psk,
     format_setup_name, format_window,
@@ -13,7 +14,7 @@ use crate::shared::ui::draw;
 use iot_core::drivers::network::{AccessPoint, Ipv4, LinkStatus};
 use iot_core::provision::{ADDRESS, MAC_TEXT_BYTES, mac_text};
 use iot_core::ui::Canvas;
-use iot_core::ui::panel::{GLYPH, MARGIN, RIGHT, ROW_PITCH};
+use iot_core::ui::panel::{GLYPH, MARGIN, ROW_PITCH};
 
 pub(super) const ROW0: usize = 8;
 const ROW1: usize = ROW0 + ROW_PITCH;
@@ -27,24 +28,27 @@ const WINDOW_X: usize = MARGIN + (TITLE_GLYPHS + 1) * GLYPH;
 
 const BARS_GLYPHS: usize = 4;
 
-/// Right edge of the phase word: one blank cell left of the signal bars.
-const PHASE_RIGHT: isize = (RIGHT - BARS_GLYPHS * GLYPH - GLYPH) as isize;
-
 /// Pixels a network name is given on the header's network row.
 const HEADER_NAME_W: usize = 24 * GLYPH;
 
-/// Glyphs of the masked passphrase on the row above the keyboard: the whole row, so a draft
-/// longer than it is marked rather than silently truncated.
-const PSK_MASK_GLYPHS: usize = (RIGHT - (MARGIN + 4 * GLYPH)) / GLYPH;
+/// Largest masked-passphrase buffer the header formats into.
+const PSK_MASK_BUF: usize = 512;
 
-const _: () = assert!(
-    (WINDOW_X + 8 * GLYPH) <= RIGHT - MAC_TEXT_BYTES * GLYPH,
-    "the list's window runs into this board's own address on the header's title row"
-);
-const _: () = assert!(
-    MARGIN + 3 * GLYPH + HEADER_NAME_W < PHASE_RIGHT as usize,
-    "the name of the header's network runs into the phase word beside it"
-);
+fn right_edge(shape: Shape) -> isize {
+    shape.width().saturating_sub(MARGIN) as isize
+}
+
+fn phase_right(shape: Shape) -> isize {
+    right_edge(shape) - (BARS_GLYPHS + 1) as isize * GLYPH as isize
+}
+
+fn name_width(shape: Shape) -> usize {
+    HEADER_NAME_W.min(shape.width().saturating_sub(MARGIN + 10 * GLYPH))
+}
+
+fn mask_glyphs(shape: Shape) -> usize {
+    shape.width().saturating_sub(MARGIN + 4 * GLYPH) / GLYPH
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw(
@@ -56,6 +60,8 @@ pub(crate) fn draw(
     mac: Option<[u8; 6]>,
     list_len: Option<usize>,
 ) {
+    let shape = Shape::from_canvas(canvas);
+    let right = right_edge(shape);
     let t = move |msg: Msg| msg.bytes(lang);
     canvas.draw_text(t(Msg::PageNetwork), MARGIN, ROW0);
     if let Some(rows) = list_len {
@@ -67,7 +73,7 @@ pub(crate) fn draw(
     }
     if let Some(mac) = mac {
         let mut text = [0u8; MAC_TEXT_BYTES];
-        canvas.draw_text_right(mac_text(mac, &mut text), RIGHT as isize, ROW0);
+        canvas.draw_text_right(mac_text(mac, &mut text), right, ROW0);
     }
     if link.shows_setup_box() {
         if let Some(mac) = mac {
@@ -79,7 +85,7 @@ pub(crate) fn draw(
         draw::labelled(
             canvas,
             b"AP",
-            format_network_name(ap, HEADER_NAME_W, &mut [0u8; NAME_BYTES]),
+            format_network_name(ap, name_width(shape), &mut [0u8; NAME_BYTES]),
             MARGIN,
             ROW1,
         );
@@ -94,18 +100,20 @@ pub(crate) fn draw(
         format_phase(draft.phase(link.phase), &mut phase_buf)
     };
     text[3..3 + word.len()].copy_from_slice(word);
-    canvas.draw_text_right(&text[..3 + word.len()], PHASE_RIGHT, ROW1);
+    canvas.draw_text_right(&text[..3 + word.len()], phase_right(shape), ROW1);
     if let Some(ap) = shown_ap
         && !link.shows_setup_box()
     {
-        canvas.draw_text_right(format_bars(ap.bars(), &mut [0u8; 4]), RIGHT as isize, ROW1);
+        canvas.draw_text_right(format_bars(ap.bars(), &mut [0u8; 4]), right, ROW1);
     }
     if draft.keyboard {
         if let Some(entry) = draft.entry {
+            let mut psk = [0u8; PSK_MASK_BUF];
+            let room = mask_glyphs(shape).min(PSK_MASK_BUF);
             draw::labelled(
                 canvas,
                 b"PSK",
-                format_psk(&entry, draft.revealed, &mut [0u8; PSK_MASK_GLYPHS]),
+                format_psk(&entry, draft.revealed, &mut psk[..room]),
                 MARGIN,
                 ROW2,
             );
@@ -134,6 +142,6 @@ pub(crate) fn draw(
         && !link.mode.is_setup()
     {
         let mut text = [0u8; MAC_TEXT_BYTES];
-        canvas.draw_text_right(mac_text(ap.bssid, &mut text), RIGHT as isize, ROW2);
+        canvas.draw_text_right(mac_text(ap.bssid, &mut text), right, ROW2);
     }
 }

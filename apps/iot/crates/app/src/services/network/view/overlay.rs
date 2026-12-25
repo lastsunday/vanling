@@ -1,10 +1,7 @@
 //! The overlay band: the confirmation, the setup announcement, and the join box.
 
 use crate::services::network::controller::{ControlKind, answers, confirm_verb};
-use crate::services::network::shape::{
-    DIALOG_BODY_TOP, DIALOG_H, DIALOG_INSET, DIALOG_TITLE_TOP, DIALOG_TOP, DIALOG_W, DIALOG_X,
-    DialogChoice, dialog_answer_box,
-};
+use crate::services::network::shape::{DIALOG_INSET, DialogChoice, Shape};
 use crate::services::network::view::text::{
     DIALOG_BYTES, NAME_BYTES, body, control_label, format_joining_title, format_question,
     format_setup_notice_body, format_setup_pass, joining_body,
@@ -54,22 +51,23 @@ impl<'a> Dialog<'a> {
     }
 
     fn draw(self, canvas: &mut Canvas<'_>) {
+        let shape = Shape::from_canvas(canvas);
         canvas.fill_rect(Rect::new(
-            DIALOG_X as i32,
-            DIALOG_TOP as i32,
-            DIALOG_W as i32,
-            DIALOG_H as i32,
+            shape.dialog_x() as i32,
+            shape.dialog_top() as i32,
+            shape.dialog_w() as i32,
+            shape.dialog_h() as i32,
         ));
-        let left = DIALOG_X + DIALOG_INSET;
-        canvas.draw_text(self.title, left, DIALOG_TITLE_TOP);
+        let left = shape.dialog_x() + DIALOG_INSET;
+        canvas.draw_text(self.title, left, shape.dialog_title_top());
         for (index, line) in self.lines[..self.line_count].iter().enumerate() {
-            canvas.draw_text(line, left, DIALOG_BODY_TOP + index * ROW_PITCH);
+            canvas.draw_text(line, left, shape.dialog_body_top() + index * ROW_PITCH);
         }
         let Some((keep, act)) = self.answers else {
             return;
         };
         for (choice, label) in [(DialogChoice::Keep, keep), (DialogChoice::Act, act)] {
-            draw::cell(canvas, dialog_answer_box(choice), label);
+            draw::cell(canvas, shape.dialog_answer_box(choice), label);
         }
     }
 }

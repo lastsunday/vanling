@@ -33,6 +33,7 @@ pub struct Text<const N: usize> {
     pub(super) strip: i32,
     pub(super) strip_base: i32,
     pub(super) strip_drag: bool,
+    pub(super) strip_viewport: i32,
     pub(super) sel: Option<Selection>,
     pub(super) grab: Option<Side>,
     /// A collapsed selection that keeps the bar up: a hold with no word under it, not a caret
@@ -79,6 +80,7 @@ impl<const N: usize> Text<N> {
             strip: 0,
             strip_base: 0,
             strip_drag: false,
+            strip_viewport: STRIP_VIEWPORT as i32,
             sel: None,
             grab: None,
             caret_bar: false,
@@ -250,7 +252,13 @@ impl<const N: usize> Text<N> {
 
     pub(super) fn strip_max(&self) -> i32 {
         let count = i32::from(ime::lookup(self.compose(), self.script, 0).count);
-        (count * i32::from(STRIP_CELL) - i32::from(STRIP_VIEWPORT)).max(0)
+        (count * i32::from(STRIP_CELL) - self.strip_viewport).max(0)
+    }
+
+    /// The visible rail width comes from the strip's laid-out box, not the panel default.
+    pub(crate) fn set_strip_viewport(&mut self, width: i32) {
+        self.strip_viewport = width.max(0);
+        self.strip = self.strip.clamp(0, self.strip_max());
     }
 
     pub(super) fn reset_strip(&mut self) {

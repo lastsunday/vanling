@@ -68,7 +68,7 @@ impl<const N: usize> Widget for Combobox<'_, N> {
         let width = if self.width > 0 {
             self.width
         } else {
-            ui.width() as i16
+            ui.content_width() as i16
         };
         let edge = ui.color(theme.muted);
         let fg = ui.color(theme.foreground);

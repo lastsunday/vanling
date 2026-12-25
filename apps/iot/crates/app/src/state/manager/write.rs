@@ -81,6 +81,10 @@ impl DeviceManager {
             self.services.leave(leaving);
             self.services.enter(landed);
         }
+        self.topology.touch_state();
+        if landed != leaving {
+            self.topology.touch_layouts();
+        }
         self.settle_demand();
         command
     }

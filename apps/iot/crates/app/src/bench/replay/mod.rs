@@ -13,8 +13,8 @@ use crate::Wiring;
 use crate::run_with;
 use crate::services::network::shape;
 use crate::services::network::shape::Band;
-use crate::services::network::shape::DialogChoice;
 use crate::services::network::shape::LIST_ROWS;
+use crate::services::network::shape::{DialogChoice, Shape};
 use crate::shared::intent::Confirm;
 use crate::shared::intent::Key;
 use crate::shared::intent::{Intent, recognize};
@@ -250,14 +250,17 @@ impl PanelBench {
             at_ms: 0,
         });
         for tap in &script {
-            let rect = shape::key_box(tap.cell).expect("a script only taps cells the grid has");
+            let rect = Shape::PANEL
+                .key_box(tap.cell)
+                .expect("a script only taps cells the grid has");
             touches.push(Touch::At {
                 x: (rect.x + rect.w / 2) as u16,
                 y: (rect.y + rect.h / 2) as u16,
                 at_ms: tap.at_ms,
             });
         }
-        let ok = shape::key_box(shape::cell_of(Key::Connect).expect("the grid has connect"))
+        let ok = Shape::PANEL
+            .key_box(shape::cell_of(Key::Connect).expect("the grid has connect"))
             .expect("a cell of the grid");
         touches.push(Touch::At {
             x: (ok.x + ok.w / 2) as u16,

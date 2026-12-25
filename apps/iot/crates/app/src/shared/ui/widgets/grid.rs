@@ -33,6 +33,8 @@ impl<T: Copy, W: Children, F: FnMut(T) -> W> Widget for Grid<'_, T, W, F> {
             mut make,
             ..
         } = self;
+        let fit = (ui.content_width() as i16 / cell_width.max(1)).max(1) as usize;
+        let cols = cols.min(fit).max(1);
         ui.column(Style::new(), |ui| {
             for chunk in items.chunks(cols) {
                 ui.row(Style::new(), |ui| {
@@ -66,5 +68,19 @@ mod tests {
         finish(&mut ui);
         let rect = ui.rects().last().expect("the grid is the last box");
         assert_eq!(rect.w, 60);
+    }
+
+    #[test]
+    fn a_narrow_screen_wraps_the_grid_into_fewer_columns() {
+        let mut ui = Ui::boxed_headless_with_presentation(
+            iot_core::ui::PaintScreen::default(),
+            iot_core::ui::Presentation::physical(240, 180),
+        );
+        ui.set_content_width(226);
+        ui.add(Grid::new(4, 76, &[1u8, 2, 3, 4], |_| Chip::new(b"x")));
+        finish(&mut ui);
+        for rect in ui.rects() {
+            assert!(rect.x >= 0 && rect.right() <= 240, "{rect:?} leaves 240px");
+        }
     }
 }

@@ -272,8 +272,8 @@ fn cr(r: u8, g: u8, b: u8) -> i32 {
 }
 
 /// Turns a `width x height` picture into a baseline JPEG: 4:2:2 colour, or one luminance
-/// component when `gray`. `pixel` is called once per pixel; colour wants whole 16-pixel MCUs,
-/// grey whole 8-pixel blocks, and both whole 8-pixel rows.
+/// component when `gray`. `pixel` is called once per pixel; partial MCUs repeat the edge pixel
+/// so any non-zero geometry keeps the original SOF dimensions.
 pub fn encode_with(
     width: usize,
     height: usize,
@@ -282,8 +282,7 @@ pub fn encode_with(
     out: &mut [u8],
     mut pixel: impl FnMut(usize, usize) -> (u8, u8, u8),
 ) -> Option<usize> {
-    let mcu_width = if gray { 8 } else { 16 };
-    if width == 0 || height == 0 || !width.is_multiple_of(mcu_width) || !height.is_multiple_of(8) {
+    if width == 0 || height == 0 {
         return None;
     }
     let luma_quantisation = quant_table(&LUMA, quality);
@@ -375,13 +374,15 @@ pub fn encode_with(
     let mut predictors = [0i32; 3];
     let mut coefficients = [0i32; 64];
     if gray {
-        for block_y in 0..height / 8 {
-            for block_x in 0..width / 8 {
+        for block_y in 0..height.div_ceil(8) {
+            for block_x in 0..width.div_ceil(8) {
                 let row_base = block_y * 8;
                 let col_base = block_x * 8;
                 for y in 0..8 {
+                    let sy = (row_base + y).min(height - 1);
                     for x in 0..8 {
-                        let (r, g, b) = pixel(col_base + x, row_base + y);
+                        let sx = (col_base + x).min(width - 1);
+                        let (r, g, b) = pixel(sx, sy);
                         coefficients[y * 8 + x] = luma(r, g, b);
                     }
                 }
@@ -398,17 +399,18 @@ pub fn encode_with(
     } else {
         let mut cb_block = [0i32; 64];
         let mut cr_block = [0i32; 64];
-        for block_y in 0..height / 8 {
-            for mcu_x in 0..width / 16 {
+        for block_y in 0..height.div_ceil(8) {
+            for mcu_x in 0..width.div_ceil(16) {
                 let row_base = block_y * 8;
                 let mcu_base = mcu_x * 16;
                 for half in 0..2 {
                     let half_base = mcu_base + half * 8;
                     for y in 0..8 {
+                        let sy = (row_base + y).min(height - 1);
                         for pair in 0..4 {
                             let x = half_base + pair * 2;
-                            let (r0, g0, b0) = pixel(x, row_base + y);
-                            let (r1, g1, b1) = pixel(x + 1, row_base + y);
+                            let (r0, g0, b0) = pixel(x.min(width - 1), sy);
+                            let (r1, g1, b1) = pixel((x + 1).min(width - 1), sy);
                             coefficients[y * 8 + pair * 2] = luma(r0, g0, b0);
                             coefficients[y * 8 + pair * 2 + 1] = luma(r1, g1, b1);
                             let r = ((u16::from(r0) + u16::from(r1)) / 2) as u8;
@@ -596,15 +598,12 @@ mod tests {
     }
 
     #[test]
-    fn geometry_that_is_not_whole_mcus_is_refused() {
+    fn zero_geometry_is_refused() {
         let mut out = [0u8; 8_192];
-        assert_eq!(encode(10, 10, 60, &mut out, |_, _| (0, 0, 0)), None);
+        assert!(encode(10, 10, 60, &mut out, |_, _| (0, 0, 0)).is_some());
+        assert!(encode(8, 8, 60, &mut out, |_, _| (0, 0, 0)).is_some());
         assert_eq!(encode(0, 8, 60, &mut out, |_, _| (0, 0, 0)), None);
-        assert_eq!(
-            encode(8, 8, 60, &mut out, |_, _| (0, 0, 0)),
-            None,
-            "4:2:2 needs two luminance blocks across"
-        );
+        assert_eq!(encode(8, 0, 60, &mut out, |_, _| (0, 0, 0)), None);
     }
 
     #[test]
@@ -708,5 +707,35 @@ mod tests {
         assert!(r > 120 && r > b + 60, "the left half decoded {r}..{b}");
         let (r, _, b) = at(WIDTH * 3 / 4, HEIGHT / 2);
         assert!(b > 120 && b > r + 60, "the right half decoded {r}..{b}");
+    }
+
+    #[test]
+    fn a_decoder_reads_a_non_mcu_geometry() {
+        const WIDTH: usize = 50;
+        const HEIGHT: usize = 37;
+        let mut out = alloc::vec![0u8; 32 * 1_024];
+        let len = encode(WIDTH, HEIGHT, 60, &mut out, |x, y| {
+            (
+                u8::try_from(x * 5).unwrap_or(u8::MAX),
+                u8::try_from(y * 6).unwrap_or(u8::MAX),
+                90,
+            )
+        })
+        .expect("non-aligned geometry fits");
+        let mut decoder = zune_jpeg::JpegDecoder::new(
+            zune_jpeg::zune_core::bytestream::ZCursor::new(&out[..len]),
+        );
+        let pixels = decoder.decode().expect("decodes");
+        let info = decoder.info().expect("headers");
+        assert_eq!(
+            (usize::from(info.width), usize::from(info.height)),
+            (WIDTH, HEIGHT)
+        );
+        assert_eq!(pixels.len(), WIDTH * HEIGHT * 3);
+        let last = (HEIGHT - 1) * WIDTH + (WIDTH - 1);
+        assert!(
+            pixels[last * 3] > 150 && pixels[last * 3 + 1] > 150,
+            "the bottom-right pixel carries the image edge, not padding"
+        );
     }
 }

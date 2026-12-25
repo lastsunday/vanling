@@ -11,7 +11,19 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::{Channel, ReceiveReadyFuture, TryReceiveError};
 use embassy_time::{Duration, Instant, Ticker};
 use iot_core::demand::{EffectiveDemand, MAX_SINGLE_HOLD_MS, PollPlan, plan_poll};
+#[cfg(any(
+    feature = "remote-mirror",
+    feature = "remote-semantic",
+    feature = "remote-scene"
+))]
+use iot_core::drivers::input::remote::RemoteArbiter;
 use iot_core::drivers::input::{EventAggregator, INPUT_BASE_MS, InputEvent, PollEntry};
+#[cfg(any(
+    feature = "remote-mirror",
+    feature = "remote-semantic",
+    feature = "remote-scene"
+))]
+use iot_core::ui::MAX_SCREENS;
 
 use iot_core::config::{Configuration, Configurator, Unreachable};
 
@@ -205,6 +217,12 @@ pub async fn input_task(
     // one box that turns them into taps, drags and swipes lives here. Boxed once so the input
     // future does not carry it on the executor's stack.
     let mut gestures = alloc::boxed::Box::new(TouchGestures::new());
+    #[cfg(any(
+        feature = "remote-mirror",
+        feature = "remote-semantic",
+        feature = "remote-scene"
+    ))]
+    let mut remote_arbiters: [Option<RemoteArbiter>; MAX_SCREENS] = [None; MAX_SCREENS];
     loop {
         ticker.next().await;
         now_ms = now_ms.wrapping_add(INPUT_BASE_MS);
@@ -229,6 +247,17 @@ pub async fn input_task(
                 }
             });
             for event in batch.into_iter().flatten() {
+                #[cfg(any(
+                    feature = "remote-mirror",
+                    feature = "remote-semantic",
+                    feature = "remote-scene"
+                ))]
+                for arbiter in remote_arbiters.iter_mut().flatten() {
+                    if let Some(cancel) = arbiter.note_physical(&event) {
+                        dispatch_input(&mut gestures, intent_bus, REMOTE_SOURCE, cancel, now_ms)
+                            .await;
+                    }
+                }
                 let mut resolved = [None; EVENT_BATCH];
                 let mut len = 0;
                 resolve(&mut gestures, event, now_ms, &mut |event| {
@@ -256,6 +285,67 @@ pub async fn input_task(
             }
             if let Some(seen) = polled.get_mut(index) {
                 *seen = true;
+            }
+        }
+        #[cfg(any(
+            feature = "remote-mirror",
+            feature = "remote-semantic",
+            feature = "remote-scene"
+        ))]
+        {
+            use crate::runtime::feature::remote::hub;
+            if hub::take_remote_cancel() {
+                for arbiter in remote_arbiters.iter_mut().flatten() {
+                    if let Some(cancel) = arbiter.release_all() {
+                        dispatch_input(&mut gestures, intent_bus, REMOTE_SOURCE, cancel, now_ms)
+                            .await;
+                    }
+                }
+            }
+            while let Some(event) = hub::next_semantic() {
+                use crate::runtime::feature::remote::wire::InputEvent as SemanticInput;
+                match event {
+                    // Focus is stored by the semantic session and pinned on the next projection.
+                    SemanticInput::Focus { .. }
+                    | SemanticInput::Ime { .. }
+                    | SemanticInput::Pointer(_) => {}
+                    SemanticInput::Cancelled { id } => {
+                        for arbiter in remote_arbiters.iter_mut().flatten() {
+                            if let Some(cancel) = arbiter.release(id) {
+                                dispatch_input(
+                                    &mut gestures,
+                                    intent_bus,
+                                    REMOTE_SOURCE,
+                                    cancel,
+                                    now_ms,
+                                )
+                                .await;
+                            }
+                        }
+                    }
+                }
+            }
+            while let Some(remote) = hub::next_remote() {
+                let Some(current) = hub::current_generations(remote.screen_id) else {
+                    continue;
+                };
+                let slot = usize::from(remote.screen_id);
+                let Some(arbiter) = remote_arbiters.get_mut(slot) else {
+                    continue;
+                };
+                let arbiter = arbiter.get_or_insert_with(|| {
+                    RemoteArbiter::new(remote.screen_id, remote.topology_gen, remote.viewport_gen)
+                });
+                if let Some(cancel) = arbiter.set_versions(
+                    current.screen_id,
+                    current.topology_gen,
+                    current.viewport_gen,
+                ) {
+                    dispatch_input(&mut gestures, intent_bus, REMOTE_SOURCE, cancel, now_ms).await;
+                }
+                if let Some(event) = arbiter.accept(remote, now_ms) {
+                    dispatch_input(&mut gestures, intent_bus, REMOTE_SOURCE, event, now_ms).await;
+                }
             }
         }
         if splash_open
@@ -316,6 +406,45 @@ pub async fn input_task(
             polled.fill(false);
             last_report = now;
             report_second_core_stack(&mut stack_peak, second_core_peak);
+        }
+    }
+}
+
+#[cfg(any(
+    feature = "remote-mirror",
+    feature = "remote-semantic",
+    feature = "remote-scene"
+))]
+const REMOTE_SOURCE: u8 = 0x80;
+
+/// Feeds one event (remote or synthetic cancellation) through the existing recognizer and
+/// forwards its output to the intent ring unchanged.
+#[cfg(any(
+    feature = "remote-mirror",
+    feature = "remote-semantic",
+    feature = "remote-scene"
+))]
+async fn dispatch_input(
+    gestures: &mut TouchGestures,
+    intent_bus: &'static IntentBus,
+    source: u8,
+    event: InputEvent,
+    now_ms: u64,
+) {
+    let mut resolved = [None; EVENT_BATCH];
+    let mut len = 0;
+    resolve(gestures, event, now_ms, &mut |event| {
+        if let Some(slot) = resolved.get_mut(len) {
+            *slot = Some(event);
+            len += 1;
+        }
+    });
+    for event in resolved.into_iter().flatten() {
+        let intent = Intent::Input(recognize(event, source));
+        if event.is_lifecycle() {
+            intent_bus.send(intent).await;
+        } else {
+            let _ = intent_bus.try_send(intent);
         }
     }
 }

@@ -19,16 +19,21 @@ use crate::shared::ui::widgets::segmented::Segmented;
 use super::Service;
 use crate::services::{LocalPage, PageDescriptor, Repaint, ScrollPage};
 
-const CONTENT_W: i16 = page::CONTENT_W;
 const GAP: i16 = 6;
 const LABEL_W: i16 = 6 * GLYPH as i16;
 const VALUE_W: i16 = 6 * GLYPH as i16;
-const SLIDER_W: i16 = CONTENT_W - LABEL_W - VALUE_W - 2 * GAP;
 const ROW: i16 = 20;
 const SLIDER_ROW: i16 = TOUCH_MIN as i16;
 const PERIOD_STEP_MS: u16 = 45;
 
-const _: () = assert!(LABEL_W + SLIDER_W + VALUE_W + 2 * GAP == CONTENT_W);
+const fn slider_width(width: i16) -> i16 {
+    width - LABEL_W - VALUE_W - 2 * GAP
+}
+
+#[cfg(test)]
+const CONTENT_W: i16 = page::CONTENT_W;
+#[cfg(test)]
+const SLIDER_W: i16 = slider_width(CONTENT_W);
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LightingBody {
@@ -241,7 +246,7 @@ fn slider_row<'a, V: AsRef<[u8]> + 'a>(
         (
             Muted::new(label, style(LABEL_W), theme, disabled),
             Slider::new(pct)
-                .width(SLIDER_W)
+                .width_from(slider_width)
                 .tag(control.tag())
                 .state(if disabled {
                     State::DISABLED

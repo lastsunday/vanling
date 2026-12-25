@@ -9,7 +9,7 @@ use iot_core::ui::Children;
 use crate::shared::i18n::Msg;
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::DeviceState;
-use crate::shared::page::{self, CONTENT_W, Caption, Scaffold, Section};
+use crate::shared::page::{self, Caption, Scaffold, Section};
 use crate::shared::snapshot::{ChartSnapshot, PageContext, PageSnapshot};
 use crate::shared::ui::foundation::tag::Tag;
 use crate::shared::ui::widgets::chart;
@@ -111,32 +111,32 @@ impl LocalPage for ChartBody {
                 (
                     Section::new(t(Msg::SectionCharts)),
                     Caption::new(t(Msg::CapChart)),
-                    Chart::new(&BARS).selected(w.column).width(CONTENT_W),
+                    Chart::new(&BARS).selected(w.column).fill(),
                     Caption::new(t(Msg::CapGauge)),
-                    Gauge::new(w.gauge).width(CONTENT_W),
+                    Gauge::new(w.gauge).fill(),
                     Caption::new(t(Msg::CapRing)),
                     ProgressRing::new(w.gauge).size(56),
                     Caption::new(t(Msg::CapSparkline)),
-                    Sparkline::new(&BARS).width(CONTENT_W),
+                    Sparkline::new(&BARS).fill(),
                     Caption::new(t(Msg::CapLine)),
                     LineChart::new(&BINS)
                         .selected(w.line)
                         .tag(Action::Line.tag())
-                        .width(CONTENT_W),
+                        .fill(),
                     Caption::new(t(Msg::CapArea)),
                     AreaChart::new(&BINS)
                         .selected(w.area)
                         .tag(Action::Area.tag())
-                        .width(CONTENT_W),
+                        .fill(),
                     Caption::new(t(Msg::CapPie)),
-                    PieChart::new(&PIE).width(CONTENT_W),
+                    PieChart::new(&PIE).fill(),
                 ),
                 (
                     Section::new(t(Msg::SectionAudio)),
                     Caption::new(t(Msg::CapWaveform)),
-                    Waveform::new(&WAVE).width(CONTENT_W),
+                    Waveform::new(&WAVE).fill(),
                     Caption::new(t(Msg::CapSpectrum)),
-                    Spectrum::new(&BINS).width(CONTENT_W),
+                    Spectrum::new(&BINS).fill(),
                 ),
                 (
                     Section::new(t(Msg::SectionMeters)),
@@ -145,7 +145,7 @@ impl LocalPage for ChartBody {
                         (t(Msg::CapCompass), theme.accent),
                         (t(Msg::CapSignal), theme.success),
                     ])
-                    .width(CONTENT_W),
+                    .fill(),
                     Caption::new(t(Msg::CapCompass)),
                     Compass::new(45),
                     Caption::new(t(Msg::CapSignal)),
@@ -153,7 +153,7 @@ impl LocalPage for ChartBody {
                     Caption::new(t(Msg::CapBattery)),
                     BatteryIndicator::new(72).size(120, 24),
                     Caption::new(t(Msg::CapAudioLevel)),
-                    AudioLevel::new(60).width(CONTENT_W),
+                    AudioLevel::new(60).fill(),
                     Caption::new(t(Msg::CapClock)),
                     Clock::new(10, 20, 30).size(64),
                 ),

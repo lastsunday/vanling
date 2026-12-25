@@ -59,13 +59,18 @@ impl<'a> SelectionBar<'a> {
 impl Widget for SelectionBar<'_> {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
         let paper = ui.color(Theme::of(ui.screen().theme).surface);
-        let cell = (self.width - 2 * GAP) / 3;
+        let width = if self.width > 0 {
+            self.width
+        } else {
+            ui.content_width() as i16
+        };
+        let cell = (width - 2 * GAP) / 3;
         ui.column(
             Style::new()
                 .absolute()
                 .left(0)
                 .bottom(0)
-                .width(self.width)
+                .width(width)
                 .height(2 * ROW + GAP)
                 .gap(GAP)
                 .background(paper),
@@ -182,13 +187,18 @@ impl<'a> CopyBar<'a> {
 impl Widget for CopyBar<'_> {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
         let paper = ui.color(Theme::of(ui.screen().theme).surface);
-        let cell = (self.width - 2 * GAP) / 3;
+        let width = if self.width > 0 {
+            self.width
+        } else {
+            ui.content_width() as i16
+        };
+        let cell = (width - 2 * GAP) / 3;
         ui.row(
             Style::new()
                 .absolute()
                 .left(0)
                 .bottom(0)
-                .width(self.width)
+                .width(width)
                 .height(ROW)
                 .gap(GAP)
                 .background(paper),

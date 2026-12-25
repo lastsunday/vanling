@@ -322,6 +322,7 @@ impl<B: LocalPage, const N: usize> LocalPage for ScrollPage<B, N> {
 
     fn remeasure(&mut self, layout: &Layout) {
         self.scroll.remeasure(layout);
+        self.body.remeasure(layout);
     }
 
     fn descriptor() -> PageDescriptor {

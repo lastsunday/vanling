@@ -10,7 +10,7 @@ use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::drivers::motion::MotionCapabilities;
 use iot_core::ui::font::Metrics;
 use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS};
-use iot_core::ui::{Canvas, Layout, MAX_NODES, PX, Screen};
+use iot_core::ui::{Canvas, Layout, MAX_NODES, PX, PaintScreen};
 
 const COUNT: usize = {
     let mut count = 0;
@@ -348,7 +348,7 @@ fn a_backed_board_prints_its_pages_and_a_bare_one_does_not() {
         let mut frame = alloc::vec![0u8; PANEL_COLUMNS * CONTENT_BOTTOM * 2];
         {
             let canvas = Canvas::new(&mut frame, PANEL_COLUMNS, CONTENT_BOTTOM, None);
-            let mut panel = Panel::new(canvas, Screen::default());
+            let mut panel = Panel::new(canvas, PaintScreen::default());
             let snapshot = FrameSnapshot {
                 backed,
                 ..FrameSnapshot::default()

@@ -6,7 +6,7 @@ use super::Tree;
 use super::node::{NONE, NodeId};
 use super::scroll::{ScrollId, ScrollInfo};
 use super::style::Interaction;
-use crate::ui::Rect;
+use crate::ui::{Rect, Viewport};
 
 /// The leaves a page paints itself; one slot each, so a hit test can find them. The chart
 /// gallery's fourteen plus its scroll bar is the widest at fifteen; one slot stays spare.
@@ -47,6 +47,7 @@ pub struct Layout {
     hits: [Hit; MAX_TAGS],
     hit_count: u8,
     scrolls: [ScrollInfo; MAX_SCROLL_AREAS],
+    viewport: Viewport,
 }
 
 impl Default for Layout {
@@ -68,6 +69,7 @@ impl Layout {
             content: 0,
             viewport: 0,
         }; MAX_SCROLL_AREAS],
+        viewport: Viewport::new(320, 228, 12),
     };
 
     /// The page this geometry belongs to; a page turn must not leave the old one readable.
@@ -77,6 +79,15 @@ impl Layout {
 
     pub fn set_page(&mut self, page: u8) {
         self.page = page;
+    }
+
+    /// The dynamic viewport this geometry was laid out in.
+    pub const fn viewport(&self) -> Viewport {
+        self.viewport
+    }
+
+    pub fn set_viewport(&mut self, viewport: Viewport) {
+        self.viewport = viewport;
     }
 
     /// Where the node tagged `tag` sits; the last declaration wins, the one drawn on top.

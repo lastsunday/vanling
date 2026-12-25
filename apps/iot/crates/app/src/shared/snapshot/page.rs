@@ -12,7 +12,7 @@ use crate::shared::ui::widgets::wheel::WheelViewData;
 use iot_core::drivers::http::URL_BYTES;
 use iot_core::light::Rgb;
 use iot_core::ui::text::frame_fingerprint;
-use iot_core::ui::{MAX_SCROLL_AREAS, Rect, Screen, ScrollInfo, Ui};
+use iot_core::ui::{MAX_SCROLL_AREAS, PaintScreen, Rect, ScrollInfo, Ui};
 
 use super::FrameSnapshot;
 
@@ -478,13 +478,13 @@ impl PageSnapshot {
 /// frame's fingerprint.
 pub struct PageContext<'a> {
     pub snapshot: &'a FrameSnapshot,
-    pub screen: Screen,
+    pub screen: PaintScreen,
     pub ground: Option<Rgb>,
     pub frame: Option<u32>,
 }
 
 impl<'a> PageContext<'a> {
-    pub const fn new(snapshot: &'a FrameSnapshot, screen: Screen) -> Self {
+    pub const fn new(snapshot: &'a FrameSnapshot, screen: PaintScreen) -> Self {
         Self {
             snapshot,
             screen,

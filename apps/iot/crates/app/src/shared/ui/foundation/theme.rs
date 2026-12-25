@@ -221,13 +221,13 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use iot_core::ui::{BoxConstraints, Canvas, PX, Screen};
+    use iot_core::ui::{BoxConstraints, Canvas, PX, PaintScreen};
 
     #[test]
     fn a_pressed_filled_button_changes_paper_not_the_label() {
         let mut frame = [0u8; 80 * 60 * 2];
         let mut canvas = Canvas::new(&mut frame, 80, 60, None);
-        let mut ui = Ui::new(&mut canvas, Screen::default());
+        let mut ui = Ui::new(&mut canvas, PaintScreen::default());
         let theme = Theme::PANEL;
         let idle = theme.button(&mut ui, ButtonKind::Filled, State::NONE);
         let pressed = theme.button(&mut ui, ButtonKind::Filled, State::PRESSED);

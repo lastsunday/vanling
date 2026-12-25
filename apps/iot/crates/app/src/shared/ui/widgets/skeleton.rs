@@ -30,13 +30,17 @@ impl Widget for Skeleton {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
         let theme = self.theme.unwrap_or_else(|| Theme::of(ui.screen().theme));
         let paper = ui.color(theme.muted);
-        let width = self.width;
+        let width = if self.width > 0 {
+            self.width
+        } else {
+            ui.content_width() as i16
+        };
         ui.column(Style::new().gap(GAP), |ui| {
             for share in SHARE {
                 ui.node(
                     Style::new()
                         .height(BAR)
-                        .width(width * share / 100)
+                        .width((i32::from(width) * i32::from(share) / 100) as i16)
                         .radius((BAR / 2) as u8)
                         .background(paper),
                 );

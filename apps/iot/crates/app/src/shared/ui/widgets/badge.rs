@@ -87,7 +87,7 @@ mod tests {
     use super::*;
     use alloc::vec::Vec;
     use iot_core::light::{Rgb, rgb565};
-    use iot_core::ui::{BoxConstraints, Canvas, PX, Rect, Screen};
+    use iot_core::ui::{BoxConstraints, Canvas, PX, PaintScreen, Rect};
 
     const W: usize = 40;
     const H: usize = 24;
@@ -95,7 +95,7 @@ mod tests {
     fn render(variant: Variant, tone: Tone) -> (Vec<u8>, Rect) {
         let mut frame = [0u8; W * H * 2];
         let mut canvas = Canvas::new(&mut frame, W, H, None);
-        let mut ui = Ui::new(&mut canvas, Screen::default());
+        let mut ui = Ui::new(&mut canvas, PaintScreen::default());
         ui.column(Style::new().pad(4), |ui| {
             ui.add(Badge::new(b"ON").tone(tone).variant(variant));
         });

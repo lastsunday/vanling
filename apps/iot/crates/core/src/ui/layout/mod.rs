@@ -114,6 +114,12 @@ impl Tree {
         usize::from(self.len)
     }
 
+    pub(crate) fn update_style(&mut self, id: NodeId, update: impl FnOnce(&mut Style)) {
+        if let Some(node) = self.nodes.get_mut(usize::from(id.0)) {
+            update(&mut node.style);
+        }
+    }
+
     pub(crate) fn parent(&self, id: NodeId) -> Option<NodeId> {
         let parent = self.nodes.get(usize::from(id.0))?.parent;
         (parent != NONE).then_some(NodeId(parent))

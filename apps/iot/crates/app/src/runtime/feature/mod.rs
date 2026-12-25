@@ -7,4 +7,10 @@ pub mod input;
 pub mod network;
 pub(crate) mod playback;
 pub mod recording;
+#[cfg(any(
+    feature = "remote-mirror",
+    feature = "remote-semantic",
+    feature = "remote-scene"
+))]
+pub mod remote;
 pub(crate) mod voice;

@@ -49,6 +49,12 @@ pub async fn run_loop(
         manager.remeasure(&layout);
         schedule.process_intents(bus, manager, &layout);
         schedule.tick(manager, wall_ms);
+        #[cfg(any(
+            feature = "remote-mirror",
+            feature = "remote-semantic",
+            feature = "remote-scene"
+        ))]
+        crate::runtime::feature::remote::hub::sync_topology(*manager.topology());
         // The voice codec runs from this loop, so a page streaming the microphone must keep
         // it awake: parking would leave its 512 ms lane to the next unrelated event.
         let streaming = media::wanted() & (media::WANT_MIC | media::WANT_RECORDING) != 0;

@@ -284,9 +284,13 @@ mod page;
 #[cfg(not(feature = "localpage"))]
 #[path = "none.rs"]
 mod page;
+mod projection;
 mod web;
 
 pub use self::page::*;
+pub use self::projection::{
+    NO_REDACTION, ProjectedFrame, ProjectedWeb, RedactionHook, RedactionMask, ScreenProjection,
+};
 pub use self::web::{
     FIELD_ALL, STATE_BYTES, WebLight, WebRecording, WebState, diff_message, field_mask,
     fields_mask, full_message,

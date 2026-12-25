@@ -2,6 +2,7 @@ pub mod aec;
 pub mod audio;
 pub mod board;
 pub mod camera;
+pub mod capture;
 pub mod credentials;
 pub mod http;
 pub mod input;

@@ -173,7 +173,7 @@ pub use self::tree_view::{Row as TreeRow, TreeView};
 pub use self::wheel::{Labels, WheelState, WheelViewData};
 
 use iot_core::ui::panel;
-use iot_core::ui::{Canvas, NodeId, Rect, Screen, Style, Ui, Widget};
+use iot_core::ui::{Canvas, NodeId, PaintScreen, Rect, Style, Ui, Viewport, Widget};
 
 use crate::shared::ui::foundation::theme::Theme;
 
@@ -185,7 +185,7 @@ pub struct Paint<F> {
 
 impl<F> Paint<F>
 where
-    F: for<'c> Fn(&mut Canvas<'c>, Rect, Screen),
+    F: for<'c> Fn(&mut Canvas<'c>, Rect, PaintScreen),
 {
     pub const fn new(style: Style, draw: F) -> Self {
         Self { style, draw }
@@ -194,14 +194,14 @@ where
 
 impl<F> Widget for Paint<F>
 where
-    F: for<'c> Fn(&mut Canvas<'c>, Rect, Screen) + 'static,
+    F: for<'c> Fn(&mut Canvas<'c>, Rect, PaintScreen) + 'static,
 {
     fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
         ui.custom(self.style, self.draw)
     }
 }
 
-/// The full panel a modal layer covers.
+/// The default panel a modal layer covers.
 pub const OVERLAY: Rect = Rect::new(
     0,
     0,
@@ -209,17 +209,23 @@ pub const OVERLAY: Rect = Rect::new(
     panel::CONTENT_BOTTOM as i32,
 );
 
+/// The content area of one dynamic viewport.
+pub const fn overlay(viewport: Viewport) -> Rect {
+    Rect::new(0, 0, viewport.width as i32, viewport.height as i32)
+}
+
 /// A modal layer's style: its tag and role apply only while it is up, so a closed overlay is
 /// a backdrop that answers no hit.
-pub fn layer(open: bool, z: u8, tag: u16, role: u16, a: u16, b: u16) -> Style {
+pub fn layer(ui: &Ui<'_, '_>, open: bool, z: u8, tag: u16, role: u16, a: u16, b: u16) -> Style {
+    let frame = overlay(ui.viewport());
     if open {
         Style::new()
-            .at(OVERLAY)
+            .at(frame)
             .z_index(z)
             .tag(tag)
             .interact(role, a, b)
     } else {
-        Style::new().at(OVERLAY)
+        Style::new().at(frame)
     }
 }
 

@@ -2,13 +2,13 @@
 
 use iot_core::ui::panel::{GLYPH, TOUCH_MIN};
 use iot_core::ui::text::{Fmt, format_u16};
-use iot_core::ui::{Children, Column, Either, Layout, Row, Style, Text};
+use iot_core::ui::{Children, Column, Either, Layout, Row, Style, Text, Widget};
 
 use crate::shared::i18n::Msg;
 use crate::shared::i18n::words::sound_label;
 use crate::shared::intent::{BusinessIntent, InputIntent, PlaybackAction};
 use crate::shared::model::{DeviceState, PlaybackPhase};
-use crate::shared::page::{self, Body, CONTENT_W, Scroller, Title};
+use crate::shared::page::{self, Body, Scroller, Title};
 use crate::shared::snapshot::{FrameSnapshot, PageContext};
 use crate::shared::ui::interaction::grip::Grip;
 use crate::shared::ui::widgets::slider::pct_at;
@@ -20,14 +20,17 @@ use super::super::{LocalPage, PageDescriptor, REPAINT_FLOOR_MS, Repaint, ScrollP
 
 const COLUMNS: usize = 3;
 const GAP: i16 = 6;
-const BUTTON_W: i16 = (page::CONTENT_W - GAP * (COLUMNS as i16 - 1)) / COLUMNS as i16;
 const BUTTON_H: i16 = page::TOUCH;
 const LABEL_W: i16 = 6 * GLYPH as i16;
 const VALUE_W: i16 = 4 * GLYPH as i16;
-const SLIDER_W: i16 = CONTENT_W - LABEL_W - VALUE_W - 2 * GAP;
 
-const _: () = assert!(BUTTON_W == 98);
-const _: () = assert!(LABEL_W + SLIDER_W + VALUE_W + 2 * GAP == CONTENT_W);
+const fn button_width(width: i16) -> i16 {
+    (width - GAP * (COLUMNS as i16 - 1)) / COLUMNS as i16
+}
+
+const fn slider_width(width: i16) -> i16 {
+    width - LABEL_W - VALUE_W - 2 * GAP
+}
 
 /// The volume slider's tag, clear of the playable tone tags 1..5.
 pub(super) const VOLUME_TAG: u16 = 6;
@@ -45,12 +48,14 @@ fn sound_from_tag(tag: u16) -> Option<Sound> {
     Sound::CYCLE.get(index).copied()
 }
 
-fn tone(sound: Sound, current: Sound) -> Chip<'static> {
-    Chip::new(sound_label(sound))
-        .width(BUTTON_W)
-        .height(BUTTON_H)
-        .tag(sound_tag(sound))
-        .selected(sound == current)
+fn tone(sound: Sound, current: Sound) -> impl Widget {
+    page::sized(
+        Chip::new(sound_label(sound))
+            .height(BUTTON_H)
+            .tag(sound_tag(sound))
+            .selected(sound == current),
+        button_width,
+    )
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -133,7 +138,9 @@ impl LocalPage for SpeakerBody {
                         Style::new().height(TOUCH_MIN as i16).gap(GAP).middle(),
                         (
                             Text::new(t(Msg::Volume), page::RUN),
-                            Slider::new(playback.volume).width(SLIDER_W).tag(VOLUME_TAG),
+                            Slider::new(playback.volume)
+                                .width_from(slider_width)
+                                .tag(VOLUME_TAG),
                             Text::new(percent(playback.volume), Style::new().nowrap()),
                         ),
                     ),

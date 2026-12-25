@@ -1369,7 +1369,7 @@ fn the_declaration_fits_its_arena() {
     let mut snapshot = FrameSnapshot::default();
     snapshot.pages.text = page.text.published();
     let mut ui = headless();
-    declare(&PageContext::new(&snapshot, Screen::default())).build(&mut ui);
+    declare(&PageContext::new(&snapshot, PaintScreen::default())).build(&mut ui);
     assert_eq!(
         usize::from(page.text.line_count),
         TEXT_LINES,

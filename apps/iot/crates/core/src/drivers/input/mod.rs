@@ -1,3 +1,5 @@
+pub mod remote;
+
 use alloc::boxed::Box;
 use core::sync::atomic::{AtomicU8, AtomicU16, Ordering};
 

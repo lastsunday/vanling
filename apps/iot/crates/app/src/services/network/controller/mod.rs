@@ -4,7 +4,7 @@
 mod tests;
 
 use crate::services::network::shape;
-use crate::services::network::shape::{Band, ToolbarCell};
+use crate::services::network::shape::{Band, Shape, ToolbarCell};
 use crate::shared::intent::Confirm;
 use crate::shared::intent::{BusinessIntent, InputIntent, NavigationIntent, NetworkIntent};
 use crate::shared::model::{DeviceState, NetworkView};
@@ -16,12 +16,15 @@ pub(crate) fn bind(
     op: &InputIntent,
     current: &DeviceState,
     draft: NetworkView,
+    shape: Shape,
 ) -> Option<BusinessIntent> {
     match op.event {
         InputEvent::Gesture(GestureEvent::Tap { x, y, at_ms, .. }) => {
-            tap(current, draft, x, y, at_ms)
+            tap(current, draft, shape, x, y, at_ms)
         }
-        InputEvent::Gesture(GestureEvent::LongPress { x, y, .. }) => hold(current, draft, x, y),
+        InputEvent::Gesture(GestureEvent::LongPress { x, y, .. }) => {
+            hold(current, draft, shape, x, y)
+        }
         InputEvent::Gesture(GestureEvent::Swipe { direction, .. }) if !draft.keyboard => {
             if draft.confirm.is_some() {
                 return Some(BusinessIntent::Network(NetworkIntent::Dismiss));
@@ -46,53 +49,67 @@ pub(crate) fn bind(
 fn tap(
     current: &DeviceState,
     draft: NetworkView,
+    shape: Shape,
     x: u16,
     y: u16,
     at_ms: u32,
 ) -> Option<BusinessIntent> {
     if draft.keyboard {
         let entry = draft.entry?;
-        return shape::key_at(entry.layer(), x, y)
+        return shape
+            .key_at(entry.layer(), x, y)
             .map(|key| BusinessIntent::Network(NetworkIntent::Key { key, at_ms }));
     }
-    if let Some(answer) = answer_at(current, draft, x, y) {
+    if let Some(answer) = answer_at(current, draft, shape, x, y) {
         return Some(answer);
     }
-    if let Some(cell) = shape::toolbar_cell_at(x, y) {
+    if let Some(cell) = shape.toolbar_cell_at(x, y) {
         return strip(draft, current.network.link).command(cell);
     }
     if !Band::Content.showing(draft, current.network.link) {
         return None;
     }
-    let band = shape::list_band_at(y)?;
+    let band = shape.list_band_at(y)?;
     ap_at(current, draft, band).map(|ap| BusinessIntent::Network(NetworkIntent::Choose(ap)))
 }
 
-fn hold(current: &DeviceState, draft: NetworkView, x: u16, y: u16) -> Option<BusinessIntent> {
+fn hold(
+    current: &DeviceState,
+    draft: NetworkView,
+    shape: Shape,
+    x: u16,
+    y: u16,
+) -> Option<BusinessIntent> {
     if draft.keyboard {
         return None;
     }
-    if let Some(answer) = answer_at(current, draft, x, y) {
+    if let Some(answer) = answer_at(current, draft, shape, x, y) {
         return Some(answer);
     }
     if !Band::Content.showing(draft, current.network.link) {
         return None;
     }
-    let band = shape::list_band_at(y)?;
+    let band = shape.list_band_at(y)?;
     ap_at(current, draft, band).map(|ap| BusinessIntent::Network(NetworkIntent::AskForget(ap)))
 }
 
-fn answer_at(current: &DeviceState, draft: NetworkView, x: u16, y: u16) -> Option<BusinessIntent> {
+fn answer_at(
+    current: &DeviceState,
+    draft: NetworkView,
+    shape: Shape,
+    x: u16,
+    y: u16,
+) -> Option<BusinessIntent> {
     if current.network.link.shows_setup_box() {
         let answers = answers(current.network.link);
-        return match shape::dialog_choice_at(x, y) {
+        return match shape.dialog_choice_at(x, y) {
             Some(shape::DialogChoice::Keep) => Some(answers.keep.command),
             Some(shape::DialogChoice::Act) => Some(answers.act.command),
             None => None,
         };
     }
     let confirm: Confirm = draft.confirm?;
-    Some(match shape::dialog_choice_at(x, y) {
+    Some(match shape.dialog_choice_at(x, y) {
         Some(shape::DialogChoice::Act) => BusinessIntent::Network(NetworkIntent::Answer(confirm)),
         Some(shape::DialogChoice::Keep) | None => BusinessIntent::Network(NetworkIntent::Dismiss),
     })

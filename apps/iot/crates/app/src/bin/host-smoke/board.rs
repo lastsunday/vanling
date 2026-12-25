@@ -264,6 +264,7 @@ impl ScreenSurface for HostLight {
         self.consume(frame);
         painter.paint(
             ScreenTarget {
+                screen_id: self.instance,
                 frame: &mut self.frame,
                 width: PANEL_COLUMNS,
                 height: PANEL_ROWS,

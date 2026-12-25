@@ -8,7 +8,7 @@ mod tests;
 use crate::shared::i18n::Msg;
 use crate::shared::intent::{BusinessIntent, InputIntent, copy_intent};
 use crate::shared::model::{DeviceState, ScrollBarMode};
-use crate::shared::page::{Body, CONTENT_W, bar};
+use crate::shared::page::{Body, bar};
 use crate::shared::snapshot::{
     FrameSnapshot, PageContext, PageSnapshot, ScrollAreaViewData, ScrollFrame, TEXT_AREAS,
     TEXT_LINES, TEXT_ROWS, TextLine, TextSnapshot,
@@ -25,8 +25,8 @@ use iot_core::ui::panel::{LINE, ROW_PITCH};
 use iot_core::ui::text::format_u16;
 use iot_core::ui::typeset;
 use iot_core::ui::{
-    Children, Color, Each, FontWeight, Layout, Length, NodeId, Rect, Screen, ScrollId, Style, Ui,
-    Widget,
+    Children, Color, Each, FontWeight, Layout, Length, NodeId, PaintScreen, Rect, ScrollId, Style,
+    Ui, Widget,
 };
 
 use super::{LocalPage, PageDescriptor, Service};
@@ -122,7 +122,7 @@ impl Default for TextPage {
         let width = {
             let snapshot = FrameSnapshot::default();
             let mut ui = headless();
-            declare(&PageContext::new(&snapshot, Screen::default())).build(&mut ui);
+            declare(&PageContext::new(&snapshot, PaintScreen::default())).build(&mut ui);
             finish(&mut ui);
             ui.scroll_info(WRAP).map_or(0, |area| area.rect.w)
         };
@@ -130,7 +130,7 @@ impl Default for TextPage {
         let mut snapshot = FrameSnapshot::default();
         snapshot.pages.text = text.published();
         let mut ui = headless();
-        declare(&PageContext::new(&snapshot, Screen::default())).build(&mut ui);
+        declare(&PageContext::new(&snapshot, PaintScreen::default())).build(&mut ui);
         finish(&mut ui);
         let mut scroll = Scroll::default();
         scroll.measure(&ui, AREAS, SCROLL);
@@ -653,7 +653,7 @@ fn declare(ctx: &PageContext<'_>) -> impl Children {
                 Msg::SelectAll.bytes(lang),
                 Msg::Cancel.bytes(lang),
             ],
-            CONTENT_W,
+            0,
         )
     });
     let handles = selection.map(|sel| {
@@ -704,12 +704,15 @@ fn declare(ctx: &PageContext<'_>) -> impl Children {
                 Each::new(
                     ROWS.iter().copied().zip(text.rows).enumerate(),
                     move |(index, (row, width)): (usize, (&'static [u8], u16))| {
-                        SelectableText::new(
-                            row,
-                            usize::from(GLYPH_BASES[index]),
-                            Style::new().nowrap().width(width_of(width)),
+                        FitWidth(
+                            SelectableText::new(
+                                row,
+                                usize::from(GLYPH_BASES[index]),
+                                Style::new().nowrap().width(width_of(width)),
+                            )
+                            .selection(glyph_selection),
+                            width_of(width),
                         )
-                        .selection(glyph_selection)
                     },
                 ),
                 glyph_handles,
@@ -757,7 +760,24 @@ impl Widget for WrapLine<'_> {
         if self.first {
             text = text.lead(6, self.accent);
         }
-        Widget::build(text, ui)
+        let id = Widget::build(text, ui);
+        let limit = i16::try_from(ui.content_width()).unwrap_or(i16::MAX);
+        let width = self.width.min(limit);
+        ui.update_style(id, |style| style.width = Length::Px(width));
+        id
+    }
+}
+
+/// Clamps a run's fixed snapshot width to the screen's content width.
+struct FitWidth<W>(W, i16);
+
+impl<W: Widget> Widget for FitWidth<W> {
+    fn build(self, ui: &mut Ui<'_, '_>) -> NodeId {
+        let id = self.0.build(ui);
+        let limit = i16::try_from(ui.content_width()).unwrap_or(i16::MAX);
+        let width = self.1.min(limit);
+        ui.update_style(id, |style| style.width = Length::Px(width));
+        id
     }
 }
 

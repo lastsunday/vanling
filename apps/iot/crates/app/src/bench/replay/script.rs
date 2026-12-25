@@ -73,7 +73,7 @@ fn find(layer: Layer, byte: u8) -> Option<(usize, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::services::network::shape::{key_box, key_of};
+    use crate::services::network::shape::{Shape, key_of};
     use crate::shared::model::Entry;
 
     #[test]
@@ -94,7 +94,7 @@ mod tests {
         assert!(!script.is_empty());
         for tap in &script {
             assert!(
-                key_box(tap.cell).is_some(),
+                Shape::PANEL.key_box(tap.cell).is_some(),
                 "cell {} is off the grid",
                 tap.cell
             );

@@ -9,7 +9,7 @@ use iot_core::ui::{Children, Each, Either, Row, Style, Text};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, copy_intent};
 use crate::shared::model::DeviceState;
-use crate::shared::page::{self, Body, CONTENT_W, Caption, Scroller, Section, Title};
+use crate::shared::page::{self, Body, Caption, Scroller, Section, Title};
 use crate::shared::snapshot::{
     FrameSnapshot, PageContext, PageSnapshot, ScrollAreaViewData, WidgetsSnapshot,
 };
@@ -32,11 +32,14 @@ use super::{LocalPage, ScrollPage, Service};
 
 /// The gallery's column is the page's own; these are the gaps between its tiles.
 const GAP: i16 = 6;
-const BUTTON: i16 = (CONTENT_W - 2 * GAP) / 3;
-/// Wide enough for `OUTLINED` at 14 px and fixed, so the row holds its shape in either language.
-const CHIP: i16 = CONTENT_W / 4;
+const fn button_width(width: i16) -> i16 {
+    (width - 2 * GAP) / 3
+}
 
-const _: () = assert!(CHIP == 76);
+/// Wide enough for `OUTLINED` at 14 px and fixed, so the row holds its shape in either language.
+const fn chip_width(width: i16) -> i16 {
+    width / 4
+}
 
 /// A nine-module sample matrix: finder edges plus an even grid.
 const QR: [u8; 81] = [
@@ -334,15 +337,17 @@ fn actions_section(w: &WidgetsSnapshot, lang: Lang) -> impl Children {
             Each::new(
                 ACTIONS,
                 move |(msg, kind, action, bit): (Msg, ButtonKind, WidgetsAction, u8)| {
-                    Button::new(t(msg))
-                        .kind(kind)
-                        .width(BUTTON)
-                        .tag(action.tag())
-                        .state(interaction(
-                            action.tag(),
-                            selected(w.selected & bit != 0),
-                            w.pressed,
-                        ))
+                    page::sized(
+                        Button::new(t(msg))
+                            .kind(kind)
+                            .tag(action.tag())
+                            .state(interaction(
+                                action.tag(),
+                                selected(w.selected & bit != 0),
+                                w.pressed,
+                            )),
+                        button_width,
+                    )
                 },
             ),
         ),
@@ -351,14 +356,18 @@ fn actions_section(w: &WidgetsSnapshot, lang: Lang) -> impl Children {
             Row::new(
                 Style::new().gap(GAP).middle(),
                 ButtonGroup::new((
-                    Button::new(t(Msg::Cancel))
-                        .width(BUTTON)
-                        .tag(WidgetsAction::GroupCancel.tag())
-                        .state(selected(w.group == 1)),
-                    Button::new(t(Msg::Ok))
-                        .width(BUTTON)
-                        .tag(WidgetsAction::GroupOk.tag())
-                        .state(selected(w.group == 2)),
+                    page::sized(
+                        Button::new(t(Msg::Cancel))
+                            .tag(WidgetsAction::GroupCancel.tag())
+                            .state(selected(w.group == 1)),
+                        button_width,
+                    ),
+                    page::sized(
+                        Button::new(t(Msg::Ok))
+                            .tag(WidgetsAction::GroupOk.tag())
+                            .state(selected(w.group == 2)),
+                        button_width,
+                    ),
                 )),
             ),
             Caption::new(t(Msg::CapSplit)),
@@ -400,10 +409,12 @@ fn selection_section(w: &WidgetsSnapshot, lang: Lang) -> impl Children {
                 Each::new(
                     CHIPS,
                     move |(msg, action, bit): (Msg, WidgetsAction, u8)| {
-                        Chip::new(t(msg))
-                            .width(CHIP)
-                            .tag(action.tag())
-                            .selected(w.selected & bit != 0)
+                        page::sized(
+                            Chip::new(t(msg))
+                                .tag(action.tag())
+                                .selected(w.selected & bit != 0),
+                            chip_width,
+                        )
                     },
                 ),
                 Switch::new(w.switch).tag(WidgetsAction::Switch.tag()),
@@ -440,23 +451,23 @@ fn input_section(w: &WidgetsSnapshot, lang: Lang) -> impl Children {
         Section::new(t(Msg::SectionInput)),
         (
             Slider::new(w.slider)
-                .width(CONTENT_W)
                 .tag(WidgetsAction::Slider.tag())
                 .state(interaction(
                     WidgetsAction::Slider.tag(),
                     State::NONE,
                     w.pressed,
-                )),
-            ProgressBar::new(w.slider).width(CONTENT_W).percent(),
+                ))
+                .fill(),
+            ProgressBar::new(w.slider).percent().fill(),
             Caption::new(t(Msg::CapRing)),
             ProgressRing::new(w.slider),
         ),
         TextField::new(field_text(&w.text, lang))
-            .width(CONTENT_W)
-            .tag(WidgetsAction::Field.tag()),
+            .tag(WidgetsAction::Field.tag())
+            .fill(),
         Select::new(choice(lang, w.choice))
-            .width(CONTENT_W)
-            .tag(WidgetsAction::Select.tag()),
+            .tag(WidgetsAction::Select.tag())
+            .fill(),
     )
 }
 
@@ -484,7 +495,7 @@ fn display_section(w: &WidgetsSnapshot, lang: Lang) -> impl Children {
             )
         }),
         Caption::new(t(Msg::DisplayNames)),
-        Divider::new().width(CONTENT_W).label(b"more"),
+        Divider::new().label(b"more").fill(),
         Row::new(
             Style::new().gap(GAP).middle(),
             (
@@ -509,14 +520,14 @@ fn rows_section(w: &WidgetsSnapshot, lang: Lang) -> impl Children {
             .leading(Slot::Glyph('#'))
             .trailing(Slot::Badge(if w.tile { t(Msg::On) } else { t(Msg::Off) }))
             .state(State::NONE.then(State::SELECTED, w.tile))
-            .width(CONTENT_W)
-            .tag(WidgetsAction::Tile.tag()),
+            .tag(WidgetsAction::Tile.tag())
+            .fill(),
         Caption::new(t(Msg::CapMarquee)),
         Marquee::new(t(Msg::MarqueeSample))
-            .width(CONTENT_W)
             .height(page::TOUCH)
             .offset(w.marquee_offset)
-            .tag(WidgetsAction::Marquee.tag()),
+            .tag(WidgetsAction::Marquee.tag())
+            .fill(),
         (
             Caption::new(b"Codes"),
             Row::new(
@@ -527,10 +538,10 @@ fn rows_section(w: &WidgetsSnapshot, lang: Lang) -> impl Children {
                 ),
             ),
             Caption::new(b"Motion"),
-            Shimmer::new(w.slider).width(CONTENT_W),
+            Shimmer::new(w.slider).fill(),
             Typewriter::new(b"typing")
                 .visible(usize::from(w.slider) / 20)
-                .width(CONTENT_W),
+                .fill(),
             Row::new(
                 Style::new().gap(GAP).middle(),
                 (
@@ -544,7 +555,7 @@ fn rows_section(w: &WidgetsSnapshot, lang: Lang) -> impl Children {
                 44,
                 Typewriter::new(b"collapsed"),
             )
-            .width(CONTENT_W),
+            .fill(),
         ),
     )
 }
@@ -555,9 +566,9 @@ fn editor(w: &WidgetsSnapshot, lang: Lang, mode: Mode, copy: bool, paste: bool) 
         mode == Mode::Selecting,
         (
             TextField::new(w.text.as_bytes())
-                .width(CONTENT_W)
                 .tag(WidgetsAction::Field.tag())
-                .selection(w.text.selection()),
+                .selection(w.text.selection())
+                .fill(),
             SelectionBar::new(
                 [
                     t(Msg::Copy),
@@ -568,7 +579,7 @@ fn editor(w: &WidgetsSnapshot, lang: Lang, mode: Mode, copy: bool, paste: bool) 
                 ],
                 copy,
                 paste,
-                CONTENT_W,
+                0,
             ),
         ),
         Either::new(
@@ -578,22 +589,16 @@ fn editor(w: &WidgetsSnapshot, lang: Lang, mode: Mode, copy: bool, paste: bool) 
                     w.text.compose(),
                     w.text.candidates(),
                     w.text.strip_shift(),
-                    CONTENT_W,
+                    0,
                 ),
-                keyboard::Keyboard::new(w.text)
-                    .width(CONTENT_W)
-                    .z(10)
-                    .docked(),
+                keyboard::Keyboard::new(w.text).z(10).docked().fill(),
             ),
             (
                 TextField::new(field_text(&w.text, lang))
-                    .width(CONTENT_W)
                     .tag(WidgetsAction::Field.tag())
-                    .caret(w.text.cursor()),
-                keyboard::Keyboard::new(w.text)
-                    .width(CONTENT_W)
-                    .z(10)
-                    .docked(),
+                    .caret(w.text.cursor())
+                    .fill(),
+                keyboard::Keyboard::new(w.text).z(10).docked().fill(),
             ),
         ),
     )
@@ -624,6 +629,3 @@ fn choice(lang: Lang, index: u8) -> &'static [u8] {
         _ => Msg::Off.bytes(lang),
     }
 }
-
-/// The gallery never draws wider than the panel.
-const _: () = assert!(3 * BUTTON + 2 * GAP == CONTENT_W);

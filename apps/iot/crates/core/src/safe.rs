@@ -166,6 +166,7 @@ mod tests {
             let request = Request {
                 method: Method::Get,
                 path,
+                query: "",
                 body: &[],
                 close: true,
                 head: "",
@@ -175,6 +176,7 @@ mod tests {
         let icon = Request {
             method: Method::Get,
             path: "/favicon.ico",
+            query: "",
             body: &[],
             close: true,
             head: "",
@@ -183,6 +185,7 @@ mod tests {
         let write = Request {
             method: Method::Post,
             path: "/",
+            query: "",
             body: &[],
             close: true,
             head: "",
@@ -191,6 +194,7 @@ mod tests {
         let unknown = Request {
             method: Method::Get,
             path: "/submit",
+            query: "",
             body: &[],
             close: true,
             head: "",

@@ -9,7 +9,7 @@ use iot_core::ui::{Children, Each, Row, Style, Text, Ui, Widget};
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::{DeviceState, MonthDay, TimeOfDay};
-use crate::shared::page::{self, CONTENT_W, Caption, OVERLAY, Scaffold};
+use crate::shared::page::{self, Caption, OVERLAY, Scaffold};
 use crate::shared::snapshot::{PageContext, PageSnapshot, PlannerSnapshot};
 use crate::shared::ui::foundation::fmt;
 use crate::shared::ui::foundation::tag::Tag;
@@ -161,6 +161,10 @@ impl LocalPage for PlannerBody {
         pages.planner = self.snapshot();
     }
 
+    fn remeasure(&mut self, layout: &iot_core::ui::Layout) {
+        self.dialog.set_overlay(page::overlay(layout.viewport()));
+    }
+
     fn root(ctx: &PageContext<'_>) -> impl Children {
         let snapshot = ctx.snapshot;
         let w = snapshot.pages.planner;
@@ -181,7 +185,7 @@ impl LocalPage for PlannerBody {
                         ],
                     ),
                     calendar::Calendar::new(calendar::TAG, w.date.year, w.date.month, w.date.day)
-                        .width(CONTENT_W),
+                        .fill(),
                     Caption::new(t(Msg::CapTimePicker)),
                     wheel::HourWheel::new(wheel::TAG, w.inline, time_picker::HOUR_LABELS),
                     Caption::new(t(Msg::CapDatetime)),
@@ -238,7 +242,8 @@ struct DialogView {
 
 impl Children for DialogView {
     fn build(self, ui: &mut Ui<'_, '_>) {
-        self.dialog.declare(ui, OVERLAY, self.lang);
+        self.dialog
+            .declare(ui, page::overlay(ui.viewport()), self.lang);
     }
 }
 
@@ -247,7 +252,7 @@ fn pair(gap: i16, buttons: [(u16, &'static [u8]); 2]) -> impl Widget {
     Row::new(
         Style::new().gap(gap),
         Each::new(buttons, move |(tag, label)| {
-            Button::new(label).width((CONTENT_W - gap) / 2).tag(tag)
+            page::sized(Button::new(label).tag(tag), move |width| (width - gap) / 2)
         }),
     )
 }

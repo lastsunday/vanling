@@ -32,6 +32,7 @@ fn seed(painter: &mut AppPainter, previous: &FrameSnapshot) {
     let mut scratch = vec![0u8; WIDTH * HEIGHT * 2];
     painter.paint(
         ScreenTarget {
+            screen_id: 0,
             frame: &mut scratch,
             width: WIDTH,
             height: HEIGHT,
@@ -148,6 +149,7 @@ fn a_dialog_wheel_frame_ships_only_the_column_that_moved() {
     );
     painter.paint(
         ScreenTarget {
+            screen_id: 0,
             frame: &mut frame,
             width: WIDTH,
             height: HEIGHT,
@@ -184,6 +186,7 @@ fn a_partial_column_matches_the_same_frame_painted_whole() {
         let mut frame = vec![0u8; WIDTH * HEIGHT * 2];
         painter.paint(
             ScreenTarget {
+                screen_id: 0,
                 frame: &mut frame,
                 width: WIDTH,
                 height: HEIGHT,
@@ -199,6 +202,7 @@ fn a_partial_column_matches_the_same_frame_painted_whole() {
     let mut frame = vec![0xABu8; WIDTH * HEIGHT * 2];
     painter.paint(
         ScreenTarget {
+            screen_id: 0,
             frame: &mut frame,
             width: WIDTH,
             height: HEIGHT,
@@ -247,6 +251,7 @@ fn an_inline_wheel_frame_repaints_only_the_wheel_and_its_reading() {
         let mut frame = vec![0u8; WIDTH * HEIGHT * 2];
         painter.paint(
             ScreenTarget {
+                screen_id: 0,
                 frame: &mut frame,
                 width: WIDTH,
                 height: HEIGHT,
@@ -262,6 +267,7 @@ fn an_inline_wheel_frame_repaints_only_the_wheel_and_its_reading() {
     for hour in [9, 10] {
         painter.paint(
             ScreenTarget {
+                screen_id: 0,
                 frame: &mut frame,
                 width: WIDTH,
                 height: HEIGHT,
@@ -321,6 +327,7 @@ fn a_dialog_opening_repaints_every_pixel() {
     let mut frame = vec![0xABu8; WIDTH * HEIGHT * 2];
     painter.paint(
         ScreenTarget {
+            screen_id: 0,
             frame: &mut frame,
             width: WIDTH,
             height: HEIGHT,
@@ -351,7 +358,7 @@ fn the_overlay_does_not_turn_a_scroll_into_a_full_repaint() {
 
 #[test]
 fn the_badge_band_is_the_footer() {
-    let rect = footer_damage();
+    let rect = footer_damage_for(iot_core::ui::Viewport::new(320, 228, 12));
     assert_eq!((rect.y, rect.h), (228, 12));
     assert_eq!(rect.w, 320);
 }
@@ -488,6 +495,7 @@ fn a_scroll_ships_every_row_the_panel_cannot_move_itself() {
         |painter: &mut AppPainter, frame: &mut [u8], panel: &mut [u8], snapshot: &FrameSnapshot| {
             painter.paint(
                 ScreenTarget {
+                    screen_id: 0,
                     frame,
                     width: WIDTH,
                     height: HEIGHT,
@@ -533,8 +541,10 @@ fn a_scroll_ships_every_row_the_panel_cannot_move_itself() {
         ship(&mut painter, &mut frame, &mut panel, &frame_at(left, right));
         if panel != frame {
             let at = panel
-                .chunks_exact(2)
-                .zip(frame.chunks_exact(2))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .zip(frame.as_chunks::<2>().0)
                 .position(|(panel, frame)| panel != frame)
                 .expect("the buffers differ");
             panic!(
@@ -589,6 +599,7 @@ fn a_scroll_repaints_the_toast_the_blit_carried_along() {
     let paint = |painter: &mut AppPainter, frame: &mut Vec<u8>, snapshot: &FrameSnapshot| {
         painter.paint(
             ScreenTarget {
+                screen_id: 0,
                 frame,
                 width: WIDTH,
                 height: HEIGHT,
@@ -654,6 +665,7 @@ fn a_footer_only_paint_restores_the_band_overwritten_by_the_camera() {
         let mut frame = vec![0u8; WIDTH * HEIGHT * 2];
         painter.paint(
             ScreenTarget {
+                screen_id: 0,
                 frame: &mut frame,
                 width: WIDTH,
                 height: HEIGHT,
@@ -670,6 +682,7 @@ fn a_footer_only_paint_restores_the_band_overwritten_by_the_camera() {
 
     fn target(frame: &mut [u8], ground: Option<Rgb>) -> ScreenTarget<'_> {
         ScreenTarget {
+            screen_id: 0,
             frame,
             width: WIDTH,
             height: HEIGHT,
@@ -702,4 +715,72 @@ fn a_footer_only_paint_restores_the_band_overwritten_by_the_camera() {
         &baseline[..footer_bytes],
         "a footer-only repaint leaves the content rows alone"
     );
+}
+
+#[cfg(all(
+    feature = "remote-mirror",
+    feature = "remote-semantic",
+    feature = "remote-scene"
+))]
+#[test]
+fn remote_demand_gates_pixel_capture_and_projects_each_form() {
+    use crate::runtime::feature::remote::hub::{self, Form};
+    use crate::runtime::feature::remote::wire::{CAP_JPEG, CAP_SCENE, CAP_SEMANTIC};
+    use iot_core::drivers::capture;
+    use iot_core::remote::FrameKind;
+
+    let current = hub::current_generations(0).expect("the physical screen");
+    assert!(!capture::wanted(0));
+    assert!(!hub::has_demand(0));
+
+    let mut scratch = vec![0u8; WIDTH * HEIGHT * 2];
+    let mut painter = AppPainter::new(false);
+    let snapshot = FrameSnapshot::default();
+    let paint = |painter: &mut AppPainter, buffer: &mut [u8]| {
+        painter.paint(
+            ScreenTarget {
+                screen_id: 0,
+                frame: buffer,
+                width: WIDTH,
+                height: HEIGHT,
+                ground: Some(Rgb(0, 0, 0)),
+            },
+            context(),
+            &snapshot,
+        );
+    };
+
+    // No view: painting touches no remote path and requests no mirror capture.
+    paint(&mut painter, &mut scratch);
+    assert!(!capture::wanted(0));
+
+    let (semantic, _, _) =
+        hub::attach(Form::Semantic, 0, current, CAP_SEMANTIC).expect("semantic view");
+    assert!(
+        !capture::wanted(0),
+        "semantic projection is not a mirror capture"
+    );
+    paint(&mut painter, &mut scratch);
+    let baseline = hub::take_outgoing(semantic).expect("semantic baseline");
+    assert_eq!(baseline.kind, FrameKind::Baseline);
+    hub::detach(semantic);
+
+    let (scene, _, _) = hub::attach(Form::Scene, 0, current, CAP_SCENE).expect("scene view");
+    paint(&mut painter, &mut scratch);
+    let scene_frame = hub::take_outgoing(scene).expect("scene baseline");
+    assert!(matches!(
+        scene_frame.kind,
+        FrameKind::Baseline | FrameKind::Patch
+    ));
+    hub::detach(scene);
+
+    let (mirror, _, _) = hub::attach(Form::Mirror, 0, current, CAP_JPEG).expect("mirror view");
+    assert!(capture::wanted(0), "mirror views hold the capture demand");
+    paint(&mut painter, &mut scratch);
+    let keyframe = hub::take_outgoing(mirror).expect("mirror keyframe");
+    assert_eq!(keyframe.kind, FrameKind::Keyframe);
+    assert!(keyframe.payload.starts_with(&[0xff, 0xd8]));
+    hub::detach(mirror);
+    assert!(!capture::wanted(0), "the last mirror view drops the demand");
+    assert!(!hub::has_demand(0));
 }

@@ -140,6 +140,9 @@ export type ConsoleTabId =
   | 'display'
   | 'media'
   | 'attitude'
+  | 'mirror'
+  | 'semantic'
+  | 'scene'
   | 'system'
   | 'modules';
 export type ConsoleTabGroup = 'home' | 'control' | 'system' | 'other';
@@ -157,6 +160,9 @@ const TAB_LABEL: Record<ConsoleTabId, string> = {
   display: 'device.tabs.display',
   media: 'device.tabs.media',
   attitude: 'device.tabs.attitude',
+  mirror: 'device.tabs.mirror',
+  semantic: 'device.tabs.semantic',
+  scene: 'device.tabs.scene',
   system: 'device.tabs.system',
   modules: 'device.tabs.modules',
 };
@@ -167,6 +173,9 @@ const TAB_GROUP: Record<ConsoleTabId, ConsoleTabGroup> = {
   display: 'control',
   media: 'control',
   attitude: 'control',
+  mirror: 'control',
+  semantic: 'control',
+  scene: 'control',
   system: 'system',
   modules: 'other',
 };
@@ -200,6 +209,15 @@ export function consoleTabs(
   if (present.has('attitude')) {
     tabs.push(tab('attitude'));
   }
+  if (resolved.views.includes('mirror')) {
+    tabs.push(tab('mirror'));
+  }
+  if (resolved.views.includes('semantic')) {
+    tabs.push(tab('semantic'));
+  }
+  if (resolved.views.includes('scene')) {
+    tabs.push(tab('scene'));
+  }
   if (present.has('system-network') || present.has('system')) {
     tabs.push(tab('system'));
   }
@@ -222,6 +240,9 @@ export function tabForSelection(selection: string): ConsoleTabId | null {
     case 'display':
     case 'media':
     case 'attitude':
+    case 'mirror':
+    case 'semantic':
+    case 'scene':
     case 'system':
     case 'modules':
       return normalized;

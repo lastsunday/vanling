@@ -1,9 +1,9 @@
 use super::*;
 use crate::ui::font::Metrics;
-use crate::ui::{Rect, Screen, Ui};
+use crate::ui::{PaintScreen, Rect, Ui};
 
 fn page(width: i16, height: i16) -> Ui<'static, 'static> {
-    Ui::headless(width as usize, height as usize, Screen::default())
+    Ui::headless(width as usize, height as usize, PaintScreen::default())
 }
 
 fn finish(ui: &mut Ui<'_, '_>, width: i16, height: i16) {

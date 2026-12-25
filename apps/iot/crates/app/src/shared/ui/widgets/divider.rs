@@ -49,7 +49,7 @@ impl Widget for Divider<'_> {
         let width = if self.width > 0 {
             self.width
         } else {
-            ui.width() as i16
+            ui.content_width() as i16
         };
         let rule = ui.color(theme.muted);
         if self.label.is_empty() {

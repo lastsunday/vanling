@@ -56,7 +56,7 @@ impl<const N: usize> Widget for OtpInput<'_, N> {
         let width = if self.width > 0 {
             self.width
         } else {
-            ui.width() as i16
+            ui.content_width() as i16
         };
         let cells = N.max(1) as i16;
         let cell = ((width - GAP * (cells - 1)) / cells).max(1);
