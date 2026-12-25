@@ -148,6 +148,7 @@ impl DeviceManager {
 
     pub fn tick_status(&mut self, now_ms: u32) {
         self.state.status.tick(now_ms);
+        self.state.uptime_secs = now_ms / 1_000;
     }
 
     /// Installs a wall time stamped at `now_ms`; the RTC source shares this entry.

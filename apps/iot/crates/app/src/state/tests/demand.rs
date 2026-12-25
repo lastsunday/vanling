@@ -36,12 +36,9 @@ fn a_pages_class_follows_the_page_that_draws_the_device() {
         "the page that draws the motion sample may wait nothing for it"
     );
     assert_eq!(
-        PageId::Audio
-            .demand(ALL_KEYS)
-            .claim(DemandKey::AUDIO)
-            .priority,
-        Priority::Primary,
-        "and the same for the page that draws the envelope"
+        PageId::Audio.demand(ALL_KEYS).claim(DemandKey::AUDIO).mode,
+        Mode::Off,
+        "the Audio page opens the microphone only while recording runs"
     );
 
     for page in cycled() {
@@ -98,18 +95,13 @@ fn a_page_claims_every_device_it_is_asked_about_and_nothing_more() {
 }
 
 #[test]
-fn only_the_page_that_draws_the_envelope_claims_the_microphone() {
+fn no_page_claims_the_microphone_before_recording_starts() {
     for page in cycled() {
-        let claimed = page.demand(ALL_KEYS).claim(DemandKey::AUDIO);
-        if page == PageId::Audio {
-            assert_eq!(claimed.mode, Mode::Continuous, "{page:?}");
-        } else {
-            assert_eq!(
-                claimed.mode,
-                Mode::Off,
-                "{page:?} draws no envelope, so it must not claim the microphone"
-            );
-        }
+        assert_eq!(
+            page.demand(ALL_KEYS).claim(DemandKey::AUDIO).mode,
+            Mode::Off,
+            "{page:?} must not open the microphone just by being shown"
+        );
     }
 }
 

@@ -2,10 +2,8 @@
 //! The station's sockets speak TLS; the setup access point's stay plain.
 
 use crate::assets::AP_PREFIX;
-use crate::shared::intent::Intent;
+use crate::shared::intent::{BusinessIntent, Intent, NetworkIntent};
 use crate::shared::snapshot::STATE_BYTES;
-use crate::state::NetworkCommand;
-use crate::web::route::CertInfo;
 use crate::web::route::{Action, RequestFacts, route};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -219,7 +217,7 @@ async fn serve_socket(
         // The read timeouts below close gracefully; only a peer that stops acknowledging data
         // reaches `ANSWER_BUDGET`.
         let mut served = 0;
-        let mut command = None;
+        let mut intent = None;
         let mut reboot = false;
         let secure = tls::secure_config(watch, tls_on);
         let Some(mut stream) = Stream::new(socket, secure.as_ref()) else {
@@ -236,9 +234,9 @@ async fn serve_socket(
                 break;
             };
             served += 1;
-            command = answered.command;
+            intent = answered.intent;
             reboot = answered.reboot;
-            if command.is_some() || reboot || !answered.keep || !watch.serving() {
+            if intent.is_some() || reboot || !answered.keep || !watch.serving() {
                 break;
             }
         }
@@ -246,13 +244,13 @@ async fn serve_socket(
             Ok(()) => log::debug!("[WEB] the connection settled"),
             Err(error) => log::warn!("[WEB] an answer did not finish: {error:?}"),
         }
-        if let Some(command) = command {
-            let join = matches!(command, NetworkCommand::Join(_));
+        if let Some(intent) = intent {
+            let join = matches!(intent, BusinessIntent::Network(NetworkIntent::Join(_)));
             if join {
                 log::info!("[WEB] the page named a network, so the link is joining it");
                 Timer::after(LEAVE_GRACE).await;
             }
-            watch.network().commands.send(command).await;
+            watch.bus().send(Intent::Remote(intent)).await;
             if join {
                 core::future::pending::<()>().await;
             }
@@ -263,11 +261,11 @@ async fn serve_socket(
     }
 }
 
-/// `command` is the link verb the answer carried and runs after the answer settles; `reboot`
-/// asks the system boundary to reset only after that settle too.
+/// `intent` is a network join deferred until the answer settles; `reboot` asks the system
+/// boundary to reset only after that settle too.
 struct Answered {
     keep: bool,
-    command: Option<NetworkCommand>,
+    intent: Option<BusinessIntent>,
     reboot: bool,
 }
 
@@ -353,7 +351,7 @@ async fn answer(
                 );
                 return Some(Answered {
                     keep: false,
-                    command: None,
+                    intent: None,
                     reboot: false,
                 });
             }
@@ -369,20 +367,17 @@ async fn answer(
     let aps = scanned.unwrap_or_default();
     let state = watch.state();
     let keep_open = request.keep_alive(served);
-    let cert = watch
-        .cert()
-        .map(|(fingerprint, names)| CertInfo { fingerprint, names });
+    let cert = state.as_ref().and_then(|state| state.cert);
     let context = RequestFacts {
         setup,
         key: watch.key(),
         name: name.as_bytes(),
         mac,
-        chip: watch.chip(),
+        device: watch.device(),
         state: state.as_ref(),
         scan: scanned.as_ref(),
         scan_generation: generation,
         heap_free: watch.heap_free(),
-        heap_total: watch.heap_total(),
         cert,
         web: tls::effective_web(watch.web()),
         tls: cfg!(feature = "tls"),
@@ -413,22 +408,19 @@ async fn answer(
         );
         return Some(Answered {
             keep: keep_open,
-            command: None,
+            intent: None,
             reboot: false,
         });
     }
     let mut reboot = false;
-    let (keep, command, status, size) = match route(&request, &mut scratch, &context) {
+    let (keep, intent, status, size) = match route(&request, &mut scratch, &context) {
         Action::Reply(reply) => {
-            if let Some(NetworkCommand::SetKey(key)) = &reply.network {
-                watch.note_key(*key);
-            }
-            if let Some(NetworkCommand::SetWeb(web)) = &reply.network {
-                watch.note_web(*web);
-            }
+            let mut deferred = None;
             if let Some(intent) = reply.intent {
                 if is_reboot(&intent) {
                     reboot = true;
+                } else if matches!(intent, BusinessIntent::Network(NetworkIntent::Join(_))) {
+                    deferred = Some(intent);
                 } else {
                     watch.bus().send(Intent::Remote(intent)).await;
                 }
@@ -446,7 +438,7 @@ async fn answer(
                     return None;
                 }
             };
-            (keep_open, reply.network, reply.response.status, size)
+            (keep_open, deferred, reply.response.status, size)
         }
         Action::Scan(response) => {
             let scanned = with_timeout(ANSWER_BUDGET, async {
@@ -484,7 +476,7 @@ async fn answer(
     }
     Some(Answered {
         keep,
-        command,
+        intent,
         reboot,
     })
 }

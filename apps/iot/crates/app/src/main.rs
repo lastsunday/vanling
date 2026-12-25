@@ -162,6 +162,11 @@ fn build_wiring(
     if let Some(key) = key {
         log::info!("[WEB] device key {key}");
     }
+    let device = iot_app::state::DeviceFacts {
+        chip: iot_chip_esp::CHIP_NAME,
+        firmware: env!("CARGO_PKG_VERSION"),
+        heap_total: iot_chip_esp::PRODUCT_HEAP_BYTES,
+    };
     let wifi = match station {
         Some(station) => Wifi::Worker(iot_app::runtime::feature::network::worker(
             station,
@@ -173,8 +178,7 @@ fn build_wiring(
                 network: &RUNTIME.network,
                 readiness: &RUNTIME.readiness,
                 heap_free: iot_chip_esp::heap_free,
-                heap_total: iot_chip_esp::PRODUCT_HEAP_BYTES,
-                chip: iot_chip_esp::CHIP_NAME,
+                device,
                 key: key.expect("a taken station comes with a key"),
                 web: &RUNTIME.web,
                 media_wake: &RUNTIME.media_wake,
@@ -188,6 +192,7 @@ fn build_wiring(
     };
 
     Wiring {
+        device,
         clock: iot_chip_esp::Clock,
         runtime: &RUNTIME,
         feed,

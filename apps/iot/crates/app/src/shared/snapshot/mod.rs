@@ -4,8 +4,9 @@
 use crate::shared::i18n::Lang;
 use crate::shared::model::DeviceState;
 use crate::shared::model::{
-    AudioPhase, Backed, Backlight, Clipboard, GlassBreath, Glow, Health, HttpState, InputMark,
-    LinkMark, PlaybackPhase, ServerState, TimeOfDay,
+    AudioPhase, Backed, Backlight, CertificateState, Clipboard, DeviceFacts, DiagnosticsState,
+    GlassBreath, Glow, Health, HttpState, InputMark, LinkMark, MAX_RECORDINGS, PlaybackPhase,
+    RecordingSummary, ServerState, TimeOfDay,
 };
 use crate::shared::route::PageId;
 use iot_core::demand::EffectiveDemand;
@@ -94,6 +95,7 @@ pub struct PlaybackSnapshot {
     pub phase: PlaybackPhase,
     pub sound: Sound,
     pub muted: bool,
+    pub volume: u8,
     pub plays: u16,
     pub dropped: u16,
     pub health: Health,
@@ -101,7 +103,34 @@ pub struct PlaybackSnapshot {
     pub peaks: [u8; iot_core::drivers::mixer::PLAYBACK_PEAK_COLUMNS],
 }
 
+/// The saved recordings as the Audio page lists them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct RecordingSnapshot {
+    pub items: [RecordingSummary; MAX_RECORDINGS],
+    pub len: u8,
+    pub active: bool,
+    pub playing: Option<u8>,
+}
+
+impl RecordingSnapshot {
+    pub fn items(&self) -> &[RecordingSummary] {
+        &self.items[..usize::from(self.len)]
+    }
+}
+
 impl DeviceState {
+    pub(crate) fn recording_snapshot(&self) -> RecordingSnapshot {
+        let mut items = [RecordingSummary::default(); MAX_RECORDINGS];
+        let source = self.recording.items();
+        items[..source.len()].copy_from_slice(source);
+        RecordingSnapshot {
+            items,
+            len: source.len() as u8,
+            active: self.recording.active,
+            playing: self.recording.playing,
+        }
+    }
+
     pub(crate) fn audio_snapshot(&self) -> AudioSnapshot {
         let shown = match self.audio.phase {
             AudioPhase::Stopped => &self.audio.view.captured,
@@ -122,6 +151,7 @@ impl DeviceState {
             phase: self.playback.phase,
             sound: self.playback.sound,
             muted: self.playback.muted,
+            volume: self.playback.volume,
             plays: self.playback.view.plays,
             dropped: self.playback.view.dropped,
             health: self.playback.health,
@@ -266,6 +296,7 @@ pub use self::web::{
 /// screen gates repaint and camera cadence on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FrameSnapshot {
+    pub device: DeviceFacts,
     pub touch: TouchSnapshot,
     pub demand: EffectiveDemand,
     pub lights: [LightSnapshot; MAX_LIGHTS],
@@ -283,6 +314,13 @@ pub struct FrameSnapshot {
     pub aps: Option<ApList>,
     pub http: HttpState,
     pub server: ServerState,
+    pub certificate: CertificateState,
+    pub diagnostics: DiagnosticsState,
+    pub clock_mhz: u16,
+    pub uptime_secs: u32,
+    pub actions: u32,
+    pub dropped_intents: u32,
+    pub recording: RecordingSnapshot,
     pub pages: PageSnapshot,
     pub motion: Option<MotionSample>,
     pub motion_counts: MotionCounts,

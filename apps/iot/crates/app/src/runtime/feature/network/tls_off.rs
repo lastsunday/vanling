@@ -20,9 +20,6 @@ impl Tls {
 
     pub(super) fn note_address(&self, _address: Option<[u8; 4]>) {}
     pub(super) fn set_ca(&self, _ca: Ca) {}
-    pub(super) fn cert(&self) -> Option<([u8; 32], CertNames)> {
-        None
-    }
     pub(super) fn anchor(&self) -> Option<alloc::vec::Vec<u8>> {
         None
     }

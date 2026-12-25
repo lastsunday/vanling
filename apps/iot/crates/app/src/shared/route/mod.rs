@@ -85,7 +85,8 @@ const fn motion_foreground(kind: DemandKind) -> Claim {
 
 const fn audio_on_screen(kind: DemandKind) -> Claim {
     match kind {
-        DemandKind::Audio => ON_SCREEN,
+        // The page opens the microphone only while REC runs; showing the page must not.
+        DemandKind::Audio => Claim::off(),
         DemandKind::Motion => MOTION_BACKGROUND,
         DemandKind::Display => ON_SCREEN,
         DemandKind::Interaction | DemandKind::Camera => Claim::off(),
@@ -127,7 +128,7 @@ static ATTITUDE: Route = Route {
 
 static AUDIO: Route = Route {
     path: "audio",
-    needs: |backed| backed.audio,
+    needs: |backed| backed.audio || backed.recording,
     claim: audio_on_screen,
     bootable: true,
     timeout_ms: None,

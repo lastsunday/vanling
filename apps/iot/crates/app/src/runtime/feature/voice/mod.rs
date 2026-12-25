@@ -150,17 +150,20 @@ impl Encoder {
             return None;
         }
         if self.encoder.is_none() {
-            let mut encoder = match OpusEncoder::new(
+            // Build in the heap slot: `OpusEncoder::new` returns a multi-kilobyte value through
+            // the caller's stack, which overflows the coordinator's main stack during REC.
+            let mut slot = Box::<OpusEncoder>::new_uninit();
+            if let Err(error) = OpusEncoder::init(
+                &mut slot,
                 SampleRate::Hz16000,
                 Channels::Mono,
                 Application::RestrictedCelt,
             ) {
-                Ok(encoder) => encoder,
-                Err(error) => {
-                    log::warn!("[WS] the Opus encoder could not start: {error}");
-                    return None;
-                }
-            };
+                log::warn!("[WS] the Opus encoder could not start: {error}");
+                return None;
+            }
+            // SAFETY: `init` wrote the whole encoder into `slot` before returning `Ok`.
+            let mut encoder = unsafe { slot.assume_init() };
             let bitrate = NonZeroU32::new(OPUS_BITRATE)?;
             encoder.set_bitrate(Bitrate::BitsPerSecond(bitrate));
             if let Err(error) = encoder.set_complexity(OPUS_COMPLEXITY) {
@@ -174,7 +177,7 @@ impl Encoder {
             encoder.set_vbr(true);
             encoder.set_dtx(false);
             encoder.set_inband_fec(InbandFec::Off);
-            self.encoder = Some(Box::new(encoder));
+            self.encoder = Some(encoder);
             self.pcm.resize(OPUS_FRAME_SAMPLES, 0.0);
         }
         let Self { encoder, pcm } = self;
@@ -207,14 +210,13 @@ impl Decoder {
 
     pub(crate) fn decode(&mut self, packet: &[u8], output: &mut [i16]) -> Option<usize> {
         if self.decoder.is_none() {
-            let decoder = match OpusDecoder::new(SampleRate::Hz16000, Channels::Mono) {
-                Ok(decoder) => decoder,
-                Err(error) => {
-                    log::warn!("[WS] the Opus decoder could not start: {error}");
-                    return None;
-                }
-            };
-            self.decoder = Some(Box::new(decoder));
+            let mut slot = Box::<OpusDecoder>::new_uninit();
+            if let Err(error) = OpusDecoder::init(&mut slot, SampleRate::Hz16000, Channels::Mono) {
+                log::warn!("[WS] the Opus decoder could not start: {error}");
+                return None;
+            }
+            // SAFETY: `init` wrote the whole decoder into `slot` before returning `Ok`.
+            self.decoder = Some(unsafe { slot.assume_init() });
         }
         let decoder = self.decoder.as_deref_mut()?;
         let capacity = output.len().min(MAX_OPUS_FRAME_SAMPLES);

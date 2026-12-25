@@ -389,9 +389,17 @@ pub struct ServerSnapshot {
     pub revealed: bool,
 }
 
+/// The certificate names field's capacity: four 48-byte names plus separators.
+pub const NAMES_BYTES: usize = 200;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SystemSnapshot {
+    pub focused: bool,
+    pub text: Text<NAMES_BYTES>,
+    pub seeded: bool,
+    pub invalid: bool,
     pub confirm: bool,
+    pub regen: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

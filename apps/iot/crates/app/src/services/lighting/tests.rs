@@ -1,3 +1,4 @@
+use super::super::{LightingIntent, LightingService, period_at, set};
 use super::*;
 use crate::services::testkit;
 use crate::services::{LocalPage, Service};
@@ -26,7 +27,7 @@ fn send(
     };
     let intent = page.on_input(&op, state, &layout);
     if let Some(intent) = &intent {
-        page.apply(intent, state);
+        LightingService::default().apply(intent, state);
     }
     intent
 }
@@ -67,7 +68,7 @@ fn center_on(page: &mut LightingPage, tag: u16) {
 fn the_pattern_strip_switches_the_glass_style() {
     let mut state = DeviceState::default();
     for pattern in EFFECTS {
-        LightingBody::set(pattern_control(pattern), 0, &mut state);
+        set(pattern_control(pattern), 0, &mut state);
         assert_eq!(state.glow.breath.pattern, pattern);
     }
 }
@@ -102,19 +103,19 @@ fn every_pattern_label_fits_its_cell() {
 #[test]
 fn glow_can_be_white_and_black() {
     let mut state = DeviceState::default();
-    LightingBody::set(LightingControl::Saturation, 0, &mut state);
+    set(LightingControl::Saturation, 0, &mut state);
     assert_eq!(state.glow.breath.saturation, 0);
-    LightingBody::set(LightingControl::Peak, 0, &mut state);
+    set(LightingControl::Peak, 0, &mut state);
     assert_eq!(state.glow.breath.max_value, 0);
     assert_eq!(state.glow.breath.min_value, 0);
 }
 
 #[test]
 fn a_glow_configuration_keeps_saturation_when_omitted() {
-    let mut body = LightingBody::default();
+    let mut service = LightingService::default();
     let mut state = DeviceState::default();
     let original = state.glow.breath.saturation;
-    let (_, _) = body.apply(
+    let (_, _) = service.apply(
         &BusinessIntent::Lighting(LightingIntent::Configure(GlowConfig {
             scope: GlowScope::Everywhere,
             pattern: GlowPattern::Steady,
@@ -133,13 +134,13 @@ fn a_glow_configuration_keeps_saturation_when_omitted() {
 #[test]
 fn a_steady_glow_ignores_the_period_slider() {
     let mut state = DeviceState::default();
-    LightingBody::set(LightingControl::PatternSteady, 0, &mut state);
+    set(LightingControl::PatternSteady, 0, &mut state);
     let period = state.glow.breath.period_ms;
-    LightingBody::set(LightingControl::Period, 0, &mut state);
+    set(LightingControl::Period, 0, &mut state);
     assert_eq!(state.glow.breath.period_ms, period);
 
-    LightingBody::set(LightingControl::PatternBreath, 0, &mut state);
-    LightingBody::set(LightingControl::Period, 0, &mut state);
+    set(LightingControl::PatternBreath, 0, &mut state);
+    set(LightingControl::Period, 0, &mut state);
     assert_eq!(state.glow.breath.period_ms, GlassBreath::FASTEST_MS);
 }
 

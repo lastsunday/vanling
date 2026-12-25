@@ -6,7 +6,7 @@ use core::cell::Cell;
 
 use crate::assets::AP_PREFIX;
 use crate::shared::intent::{
-    BusinessIntent, Intent, LinkIntent, NetworkIntent, SystemIntent, WebIntent,
+    BusinessIntent, CertificateIntent, Intent, LinkIntent, NetworkIntent, SystemIntent, WebIntent,
 };
 use embassy_futures::join::{join, join4};
 use embassy_net::driver::{Driver, HardwareAddress};
@@ -15,7 +15,7 @@ use embassy_time::{Duration, Instant, Timer};
 use iot_bsp_esp::components::credentials::CredentialStore;
 use iot_bsp_esp::components::wifi::EspStation;
 use iot_core::boot::Readiness;
-use iot_core::drivers::credentials::{CertNames, FlashRegion, Store};
+use iot_core::drivers::credentials::{FlashRegion, Store};
 use iot_core::drivers::network::{Ipv4, LinkStatus, SetupHost, Ssid, Station};
 use iot_core::provision::setup_ap_ssid;
 use iot_core::web::DeviceKey;
@@ -28,7 +28,7 @@ use crate::runtime::feature::playback::Shared;
 use crate::runtime::feature::recording::RecordingHub;
 use crate::runtime::feature::voice::VoiceHub;
 use crate::runtime::workers::{MediaWake, Network, NetworkInbox, PageWatch, Scan, Web};
-use crate::shared::model::HTTP_LANES;
+use crate::shared::model::{DeviceFacts, HTTP_LANES};
 use crate::shared::snapshot::WebState;
 
 mod close;
@@ -69,10 +69,8 @@ pub struct NetCtx {
     pub network: &'static Network,
     pub readiness: &'static Readiness,
     pub heap_free: fn() -> usize,
-    /// The heap this image started with, for the page's percentage.
-    pub heap_total: usize,
-    /// The part the image was built for.
-    pub chip: &'static str,
+    /// The fixed facts of the board this image was built for.
+    pub device: DeviceFacts,
     /// The key this boot started with; the setup page persists what it replaces it with.
     pub key: DeviceKey,
     pub web: &'static Web,
@@ -149,7 +147,7 @@ where
         log::info!(
             "[TLS] the page serves the certificate this part keeps; anchor SHA-256 {fingerprint}"
         );
-        watch.set_ca(ca);
+        watch.install_ca(ca).await;
     }
     let name = setup_ap_ssid(AP_PREFIX, mac);
     let setup = setup::SetupMode {
@@ -354,12 +352,22 @@ impl LinkWatch {
         self.tls.note_address(address);
     }
 
-    pub(super) fn set_ca(&self, ca: Ca) {
+    /// Installs the CA the link serves and tells the state what took effect; the page reads this
+    /// copy.
+    pub(super) async fn install_ca(&self, ca: Ca) {
+        let names = *ca.names();
+        let fingerprint = ca.fingerprint();
         self.tls.set_ca(ca);
-    }
-
-    pub(super) fn cert(&self) -> Option<([u8; 32], CertNames)> {
-        self.tls.cert()
+        self.bus()
+            .send(Intent::Business(BusinessIntent::Certificate(
+                CertificateIntent::Names(names),
+            )))
+            .await;
+        self.bus()
+            .send(Intent::Business(BusinessIntent::Certificate(
+                CertificateIntent::Fingerprint(fingerprint),
+            )))
+            .await;
     }
 
     pub(super) fn anchor(&self) -> Option<alloc::vec::Vec<u8>> {
@@ -390,16 +398,16 @@ impl LinkWatch {
         self.key.get()
     }
 
-    /// Takes effect for the next request; the record write follows as a command.
-    fn note_key(&self, key: DeviceKey) {
+    /// Takes effect for the next request; the report writes the panel's copy of the key.
+    async fn note_key(&self, key: DeviceKey) {
         if self.key.replace(key) == key {
             return;
         }
         let intent = WebIntent::Key(key);
-        let _ = self
-            .ctx
+        self.ctx
             .bus
-            .try_send(Intent::Remote(BusinessIntent::Web(intent)));
+            .send(Intent::Remote(BusinessIntent::Web(intent)))
+            .await;
     }
 
     fn web(&self) -> WebConfig {
@@ -544,12 +552,8 @@ impl LinkWatch {
         (self.ctx.heap_free)()
     }
 
-    fn heap_total(&self) -> usize {
-        self.ctx.heap_total
-    }
-
-    fn chip(&self) -> &'static [u8] {
-        self.ctx.chip.as_bytes()
+    fn device(&self) -> DeviceFacts {
+        self.ctx.device
     }
 
     async fn note_mac(&self, mac: [u8; 6]) {

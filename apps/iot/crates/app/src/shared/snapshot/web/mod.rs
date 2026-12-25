@@ -11,7 +11,7 @@ use iot_core::web::json::{
 use iot_core::web::wire::{Bounded, Sink, push_i64, push_usize};
 
 use crate::shared::model::{
-    DeviceState, GlowScope, LightState, MAX_LIGHTS, MAX_RECORDINGS, SurfaceRole,
+    CertInfo, DeviceState, GlowScope, LightState, MAX_LIGHTS, MAX_RECORDINGS, SurfaceRole,
 };
 use crate::shared::route::PageId;
 
@@ -176,6 +176,8 @@ pub struct WebState {
     pub web: WebConfig,
     /// Whether this build carries TLS at all.
     pub tls: bool,
+    /// The CA the worker last reported as in force; the setup page reads it as `/api/v1/cert`.
+    pub cert: Option<CertInfo>,
     pub channel: Option<u8>,
     pub rssi: Option<i8>,
     pub secured: Option<bool>,
@@ -239,6 +241,7 @@ impl WebState {
             resume_secs: state.server.resume_secs,
             web: state.server.web,
             tls: cfg!(feature = "tls"),
+            cert: state.certificate.info(),
             channel,
             rssi,
             secured,
@@ -267,14 +270,14 @@ impl WebState {
                 PlaybackPhase::Idle => 0,
                 PlaybackPhase::Playing => 1,
             },
-            volume: 0,
+            volume: state.playback.volume,
             muted: state.playback.muted,
             dropped: state.dropped_intents,
             health: WebHealth {
                 heap_free: state.server.heap_free,
                 heap_min: state.server.heap_min,
                 clock: state.clock_mhz,
-                uptime: 0,
+                uptime: state.uptime_secs,
                 served: state.server.served,
                 actions: state.actions,
                 rx_bytes: state.server.rx_bytes,

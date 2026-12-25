@@ -54,6 +54,55 @@ fn on_network() -> Fixture {
     }
 }
 
+#[test]
+fn browser_network_writes_leave_the_page_draft_alone() {
+    use crate::services::Service;
+    use crate::shared::model::{Command, Effects, NetworkCommand};
+    use iot_core::drivers::network::{Credentials, JoinRequest};
+
+    let draft = NetworkView {
+        selected: Some(ap(b"neighbour", -55)),
+        ..Default::default()
+    };
+    let mut service = NetworkService { draft };
+    let mut state = DeviceState::default();
+    let credentials = Credentials::from_text("home", "secret").unwrap();
+    let (command, effects) = service.apply(
+        &BusinessIntent::Network(NetworkIntent::Join(credentials)),
+        &mut state,
+    );
+    assert_eq!(
+        command,
+        Some(Command::Network(NetworkCommand::Join(JoinRequest::Typed(
+            credentials
+        ))))
+    );
+    assert_eq!(effects, Effects::NONE);
+    assert_eq!(service.draft, draft);
+
+    let ssid = Ssid::from_octets(b"home");
+    let cases = [
+        (
+            NetworkIntent::Forget(ssid),
+            Command::Network(NetworkCommand::Forget(ssid)),
+        ),
+        (
+            NetworkIntent::Disconnect,
+            Command::Network(NetworkCommand::Leave),
+        ),
+        (
+            NetworkIntent::Rescan,
+            Command::Network(NetworkCommand::ScanNow),
+        ),
+    ];
+    for (intent, expected) in cases {
+        let (command, effects) = service.apply(&BusinessIntent::Network(intent), &mut state);
+        assert_eq!(command, Some(expected));
+        assert_eq!(effects, Effects::NONE);
+        assert_eq!(service.draft, draft);
+    }
+}
+
 fn typing() -> Fixture {
     let mut fixture = on_network();
     fixture.services = with_draft(NetworkView {

@@ -5,7 +5,6 @@ use alloc::boxed::Box;
 
 use iot_core::drivers::board::DeviceDiagnostics;
 
-use crate::runtime::feature::playback::{self, Shared};
 use crate::runtime::system::System;
 use crate::runtime::workers::Web;
 use crate::shared::snapshot::WebState;
@@ -16,21 +15,15 @@ const DIAGNOSTICS_INTERVAL_MS: u32 = 2_000;
 
 pub(crate) struct WebSystem {
     web: &'static Web,
-    speaker: Option<&'static Shared>,
     diagnostics: Option<Box<dyn DeviceDiagnostics>>,
     diagnostics_sampled_ms: Option<u32>,
     seen: Option<WebState>,
 }
 
 impl WebSystem {
-    pub(crate) fn new(
-        web: &'static Web,
-        speaker: Option<&'static Shared>,
-        diagnostics: Option<Box<dyn DeviceDiagnostics>>,
-    ) -> Self {
+    pub(crate) fn new(web: &'static Web, diagnostics: Option<Box<dyn DeviceDiagnostics>>) -> Self {
         Self {
             web,
-            speaker,
             diagnostics,
             diagnostics_sampled_ms: None,
             seen: None,
@@ -55,9 +48,7 @@ impl WebSystem {
 impl System for WebSystem {
     fn tick(&mut self, manager: &mut DeviceManager, now_ms: u32) {
         self.refresh_diagnostics(manager, now_ms);
-        let mut state = WebState::snapshot(manager.state_ref());
-        state.health.uptime = now_ms / 1_000;
-        state.volume = self.speaker.map_or(0, playback::volume);
+        let state = WebState::snapshot(manager.state_ref());
         if self.seen != Some(state) {
             self.web.state.publish(&state);
             self.seen = Some(state);

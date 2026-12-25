@@ -13,12 +13,13 @@ pub mod shape;
 #[cfg(feature = "localpage")]
 pub(crate) mod view;
 
-use crate::shared::intent::{BusinessIntent, LinkIntent};
+use crate::shared::intent::{BusinessIntent, LinkIntent, NetworkIntent};
 #[cfg(feature = "localpage")]
 use crate::shared::model::NetworkView;
-use crate::shared::model::{Command, DeviceState, Effects};
+use crate::shared::model::{Command, DeviceState, Effects, NetworkCommand};
 
 use super::Service;
+use iot_core::drivers::network::JoinRequest;
 
 /// The page owns the one edit session the link never writes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -44,7 +45,26 @@ impl Service for NetworkService {
                 self.page_link(*intent, state);
                 (None, effects)
             }
-            BusinessIntent::Network(intent) => self.page_apply(intent, state),
+            BusinessIntent::Network(intent) => match intent {
+                NetworkIntent::Join(credentials) => (
+                    Some(Command::Network(NetworkCommand::Join(JoinRequest::Typed(
+                        *credentials,
+                    )))),
+                    Effects::NONE,
+                ),
+                NetworkIntent::Forget(ssid) => (
+                    Some(Command::Network(NetworkCommand::Forget(*ssid))),
+                    Effects::NONE,
+                ),
+                NetworkIntent::Disconnect => {
+                    (Some(Command::Network(NetworkCommand::Leave)), Effects::NONE)
+                }
+                NetworkIntent::Rescan => (
+                    Some(Command::Network(NetworkCommand::ScanNow)),
+                    Effects::NONE,
+                ),
+                _ => self.page_apply(intent, state),
+            },
             _ => (None, Effects::NONE),
         }
     }

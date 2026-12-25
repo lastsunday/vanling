@@ -98,6 +98,7 @@ pub(super) fn frame_snapshot(
         state.theme
     };
     FrameSnapshot {
+        device: state.device,
         demand: *demand,
         touch: TouchSnapshot {
             taps: state.touch.view.tap_count,
@@ -131,6 +132,13 @@ pub(super) fn frame_snapshot(
         aps: state.network.aps,
         http: state.http,
         server: state.server,
+        certificate: state.certificate,
+        diagnostics: state.diagnostics,
+        clock_mhz: state.clock_mhz,
+        uptime_secs: state.uptime_secs,
+        actions: state.actions,
+        dropped_intents: state.dropped_intents,
+        recording: state.recording_snapshot(),
         pages,
         motion: state.motion.sample,
         motion_counts: state.motion.counts,

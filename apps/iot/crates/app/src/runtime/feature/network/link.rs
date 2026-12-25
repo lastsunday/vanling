@@ -441,6 +441,7 @@ where
                     }
                     Either3::Second(NetworkCommand::SetKey(key)) => {
                         remember_key(saved.as_deref_mut(), key);
+                        watch.note_key(key).await;
                         continue;
                     }
                     Either3::Second(NetworkCommand::SetWeb(web)) => {
@@ -451,13 +452,13 @@ where
                     }
                     Either3::Second(NetworkCommand::SetCertNames(names)) => {
                         if let Some(ca) = tls::set_cert_names(saved.as_deref_mut(), names) {
-                            watch.set_ca(ca);
+                            watch.install_ca(ca).await;
                         }
                         continue;
                     }
                     Either3::Second(NetworkCommand::RegenerateCa) => {
                         if let Some(ca) = tls::regenerate_ca(saved.as_deref_mut()) {
-                            watch.set_ca(ca);
+                            watch.install_ca(ca).await;
                         }
                         continue;
                     }

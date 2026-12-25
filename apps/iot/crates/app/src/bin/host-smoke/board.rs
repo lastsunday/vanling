@@ -46,6 +46,8 @@ pub(super) static RELEASED: AtomicUsize = AtomicUsize::new(0);
 pub(super) static PRESSED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
 /// Arms one synthetic finger; [`HostTouch`] turns it into a down/release pair.
 pub(super) static TAPPED: AtomicBool = AtomicBool::new(false);
+/// Where that finger lands on the panel.
+static TAP_POINT: Mutex<(u16, u16)> = Mutex::new((160, 120));
 pub(super) static PAGES: Mutex<Vec<PageId>> = Mutex::new(Vec::new());
 
 pub(super) static GLOW_ALL: AtomicBool = AtomicBool::new(false);
@@ -212,10 +214,11 @@ impl InputSource for HostTouch {
         } else {
             return None;
         };
+        let (x, y) = *TAP_POINT.lock().unwrap();
         let points = [TouchPoint {
             id: 0,
-            x: 160,
-            y: 120,
+            x,
+            y,
             status,
         }; MAX_TOUCH_POINTS];
         Some(InputEvent::Touch(TouchEvent { points, len: 1 }))
@@ -583,7 +586,8 @@ pub(super) async fn click(button: usize) {
 }
 
 /// A finger on the glass; the panel turns the arm into the down/release pair a tap needs.
-pub(super) fn tap() {
+pub(super) fn tap_at(x: u16, y: u16) {
+    *TAP_POINT.lock().unwrap() = (x, y);
     TAPPED.store(true, Ordering::SeqCst);
 }
 

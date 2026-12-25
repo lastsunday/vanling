@@ -6,7 +6,8 @@ use alloc::vec::Vec;
 use crate::services::Services;
 use crate::shared::i18n::Lang;
 use crate::shared::model::{
-    Backed, DeviceState, HttpState, MAX_LIGHTS, PlaybackState, ServerState, SurfaceRole,
+    Backed, DeviceFacts, DeviceState, HttpState, MAX_LIGHTS, PlaybackState, ServerState,
+    SurfaceRole,
 };
 use crate::shared::route::{Navigator, PageId};
 use iot_core::demand::{DemandKey, EffectiveDemand, Override};
@@ -20,6 +21,7 @@ mod write;
 /// derived once. `..Boot::default()` covers what a test does not care about.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Boot {
+    pub device: DeviceFacts,
     pub backed: Backed,
     /// Which keys a board claims is a property of the part it wired, not of whether it wired one.
     pub demand_keys: Vec<DemandKey>,
@@ -65,6 +67,7 @@ impl DeviceManager {
         #[cfg(not(any(feature = "localpage", test)))]
         let http = HttpState::default();
         let state = DeviceState {
+            device: boot.device,
             backed,
             nav,
             surface_roles: boot.surface_roles,

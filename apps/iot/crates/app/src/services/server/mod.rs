@@ -49,8 +49,16 @@ impl Service for ServerService {
                 }
             }
             BusinessIntent::Web(WebIntent::SetWeb(web)) => {
+                state.server.web = *web;
                 return (
                     Some(Command::Network(NetworkCommand::SetWeb(*web))),
+                    Effects::NONE,
+                );
+            }
+            BusinessIntent::Web(WebIntent::SetKey(key)) => {
+                state.server.key = Some(*key);
+                return (
+                    Some(Command::Network(NetworkCommand::SetKey(*key))),
                     Effects::NONE,
                 );
             }

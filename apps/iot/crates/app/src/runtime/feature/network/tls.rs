@@ -179,14 +179,6 @@ impl Tls {
         self.secure.replace(None);
     }
 
-    /// The anchor's fingerprint and the extra names, for the page.
-    pub(super) fn cert(&self) -> Option<([u8; 32], CertNames)> {
-        self.ca
-            .borrow()
-            .as_ref()
-            .map(|ca| (ca.fingerprint(), *ca.names()))
-    }
-
     /// The DER a browser installs, copied so the answer outlives this borrow.
     pub(super) fn anchor(&self) -> Option<Vec<u8>> {
         self.ca.borrow().as_ref().map(|ca| ca.der().to_vec())

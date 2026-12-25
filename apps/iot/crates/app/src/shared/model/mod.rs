@@ -4,6 +4,8 @@
 
 mod audio;
 
+mod certificate;
+
 mod clipboard;
 
 mod command;
@@ -45,11 +47,13 @@ pub use self::audio::{AudioState, AudioView};
 
 pub use iot_core::drivers::audio::AudioPhase;
 
+pub use self::certificate::{CertInfo, CertificateState, fingerprint_text};
+
 pub use self::clipboard::Clipboard;
 
 pub use self::command::{Command, SystemCommand};
 
-pub use self::device::DeviceState;
+pub use self::device::{DeviceFacts, DeviceState};
 
 pub use self::diagnostics::DiagnosticsState;
 
@@ -83,7 +87,7 @@ pub use self::network_view::{Entry, LIST_ROWS, NetworkView, SetupWait};
 
 pub use iot_core::drivers::network::NetworkCommand;
 
-pub use self::playback::{PlaybackCommand, PlaybackState, PlaybackView};
+pub use self::playback::{DEFAULT_VOLUME, PlaybackCommand, PlaybackState, PlaybackView};
 
 pub use self::recording::{MAX_RECORDINGS, RecordingCommand, RecordingState, RecordingSummary};
 

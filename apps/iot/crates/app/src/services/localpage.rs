@@ -36,8 +36,6 @@ pub mod feedback;
 pub mod gesture;
 #[path = "input.rs"]
 pub mod input;
-#[path = "lighting/mod.rs"]
-pub mod lighting;
 #[path = "list/mod.rs"]
 pub mod list;
 #[path = "menu/mod.rs"]
@@ -57,13 +55,14 @@ pub mod widgets;
 
 use super::Service;
 use super::Services;
-use super::audio::AudioService;
+use super::audio::AudioPage;
 use super::headless::HeadlessService;
 use super::http::HttpPage;
+use super::lighting::LightingPage;
 use super::nav::NavService;
 use super::network::NetworkService;
 use super::server::ServerPage;
-use super::speaker::SpeakerService;
+use super::speaker::SpeakerPage;
 use super::system::SystemPage;
 
 use self::advanced::AdvancedPage;
@@ -75,7 +74,6 @@ use self::env::EnvPage;
 use self::extended::ExtendedPage;
 use self::feedback::FeedbackPage;
 use self::input::InputPage;
-use self::lighting::LightingPage;
 use self::list::ListPage;
 use self::menu::MenuPage;
 use self::planner::PlannerPage;
@@ -485,8 +483,8 @@ pub fn descriptor(page: PageId) -> PageDescriptor {
         PageId::Menu => MenuPage::descriptor(),
         PageId::Input => InputPage::descriptor(),
         PageId::Attitude => AttitudePage::descriptor(),
-        PageId::Audio => AudioService::descriptor(),
-        PageId::Speaker => SpeakerService::descriptor(),
+        PageId::Audio => AudioPage::descriptor(),
+        PageId::Speaker => SpeakerPage::descriptor(),
         PageId::Camera => CameraPage::descriptor(),
         PageId::Network => NetworkService::descriptor(),
         PageId::Splash => SplashPage::descriptor(),
@@ -521,6 +519,8 @@ pub fn paint(page: PageId, snapshot: &FrameSnapshot, panel: &mut Panel<'_>) {
 pub(super) struct Pages {
     pointers: Pointers,
     menu: MenuPage,
+    audio: AudioPage,
+    speaker: SpeakerPage,
     input: InputPage,
     attitude: AttitudePage,
     camera: CameraPage,
@@ -541,16 +541,6 @@ pub(super) struct Pages {
     http: HttpPage,
     server: ServerPage,
     system: SystemPage,
-}
-
-impl Pages {
-    pub(super) fn apply_lighting(
-        &mut self,
-        intent: &BusinessIntent,
-        state: &mut DeviceState,
-    ) -> (Option<Command>, Effects) {
-        self.lighting.apply(intent, state)
-    }
 }
 
 impl Services {
@@ -600,8 +590,8 @@ impl Services {
             PageId::Menu => &self.pages.menu,
             PageId::Input => &self.pages.input,
             PageId::Attitude => &self.pages.attitude,
-            PageId::Audio => &self.audio,
-            PageId::Speaker => &self.speaker,
+            PageId::Audio => &self.pages.audio,
+            PageId::Speaker => &self.pages.speaker,
             PageId::Camera => &self.pages.camera,
             PageId::Network => &self.network,
             PageId::Splash => &self.pages.splash,
@@ -630,8 +620,8 @@ impl Services {
             PageId::Menu => &mut self.pages.menu,
             PageId::Input => &mut self.pages.input,
             PageId::Attitude => &mut self.pages.attitude,
-            PageId::Audio => &mut self.audio,
-            PageId::Speaker => &mut self.speaker,
+            PageId::Audio => &mut self.pages.audio,
+            PageId::Speaker => &mut self.pages.speaker,
             PageId::Camera => &mut self.pages.camera,
             PageId::Network => &mut self.network,
             PageId::Splash => &mut self.pages.splash,

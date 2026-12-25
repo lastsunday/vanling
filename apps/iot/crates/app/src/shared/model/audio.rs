@@ -122,14 +122,14 @@ mod tests {
         manager
     }
 
-    fn tap_in_place(manager: &mut DeviceManager) {
+    fn tap_page(manager: &mut DeviceManager) {
         let page = manager.state().page();
         apply(manager, tap());
-        assert_eq!(
-            manager.state().page(),
-            page,
-            "a tap on audio records instead of paging"
-        );
+        assert_eq!(manager.state().page(), page, "a tap never turns the page");
+    }
+
+    fn record(manager: &mut DeviceManager, capture: AudioIntent) {
+        manager.apply_business(BusinessIntent::Audio(capture));
     }
 
     #[test]
@@ -137,7 +137,7 @@ mod tests {
         let mut manager = on_audio_page();
         assert!(manager.state_ref().status_snapshot().is_empty());
 
-        tap_in_place(&mut manager);
+        record(&mut manager, AudioIntent::Start);
         manager.apply_capture(loud(8_000), 1_000);
         let status = manager.state_ref().status_snapshot();
         assert!(status.recording && status.mic_live && status.animating());
@@ -153,7 +153,7 @@ mod tests {
         );
         assert_eq!(status.playback_wave, [0; 32]);
 
-        tap_in_place(&mut manager);
+        record(&mut manager, AudioIntent::Stop);
         let stopped = manager.state_ref().status_snapshot();
         assert!(!stopped.recording);
         assert!(
@@ -206,7 +206,7 @@ mod tests {
         );
         assert_eq!(playing.playback_wave, [7; 32]);
 
-        tap_in_place(&mut manager);
+        record(&mut manager, AudioIntent::Start);
         manager.apply_capture(loud(8_000), 3_000);
         let both = manager.state_ref().status_snapshot();
         assert!(both.recording && both.playing && both.mic_live && both.speaker_live);
@@ -265,13 +265,13 @@ mod tests {
     }
 
     #[test]
-    fn a_tap_starts_and_stops_a_capture() {
+    fn capture_starts_and_stops_from_the_audio_intent() {
         let mut manager = on_audio_page();
-        tap_in_place(&mut manager);
+        record(&mut manager, AudioIntent::Start);
         assert_eq!(manager.state().audio.phase, AudioPhase::Recording);
 
         manager.apply_capture(loud(8_000), 0);
-        tap_in_place(&mut manager);
+        record(&mut manager, AudioIntent::Stop);
         assert_eq!(manager.state().audio.phase, AudioPhase::Stopped);
         assert_eq!(
             manager.state().audio.view.captured.envelope.committed(),
@@ -283,9 +283,9 @@ mod tests {
     #[test]
     fn a_stopped_capture_keeps_what_it_caught() {
         let mut manager = on_audio_page();
-        tap_in_place(&mut manager);
+        record(&mut manager, AudioIntent::Start);
         manager.apply_capture(loud(8_000), 0);
-        tap_in_place(&mut manager);
+        record(&mut manager, AudioIntent::Stop);
         let stopped = manager.state().audio.view.captured;
 
         let polled_on = loud(20_000);
@@ -303,11 +303,15 @@ mod tests {
     }
 
     #[test]
-    fn a_tap_records_without_leaving_the_audio_page() {
+    fn a_page_tap_starts_no_capture_only_the_record_control_does() {
         let mut manager = on_audio_page();
-        apply(&mut manager, tap());
+        tap_page(&mut manager);
         assert_eq!(manager.state().page(), PageId::Audio, "the page holds");
-        assert_eq!(manager.state().audio.phase, AudioPhase::Recording);
+        assert_eq!(
+            manager.state().audio.phase,
+            AudioPhase::Idle,
+            "the old whole-page tap no longer starts capture"
+        );
     }
 
     #[test]

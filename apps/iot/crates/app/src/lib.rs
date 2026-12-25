@@ -6,7 +6,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::cell::Cell;
 
-use crate::state::{Backed, Boot, DeviceManager, PageId};
+use crate::state::{Backed, Boot, DeviceFacts, DeviceManager, PageId};
 use embassy_executor::{SendSpawner, Spawner};
 use embassy_futures::join::join;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
@@ -125,6 +125,7 @@ impl Wifi {
 }
 
 pub struct Wiring<C> {
+    pub device: DeviceFacts,
     pub clock: C,
     pub runtime: &'static Runtime,
     pub feed: Feed,
@@ -196,6 +197,7 @@ where
     C: ClockSink,
 {
     let Wiring {
+        device,
         mut clock,
         runtime,
         feed,
@@ -265,6 +267,7 @@ where
 
     let (renderers, surface_roles) = wire(surfaces, camera);
     let mut manager = Box::new(DeviceManager::boot(Boot {
+        device,
         backed,
         demand_keys: backed.demand_keys(),
         surface_roles,
@@ -321,7 +324,8 @@ where
     schedule.register(NetworkSystem::new(state, network));
     schedule.register(SystemSystem::new(control));
     schedule.register(HttpSystem::new(http));
-    schedule.register(WebSystem::new(web, shared, diagnostics));
+    schedule.register(StatusSystem);
+    schedule.register(WebSystem::new(web, diagnostics));
     schedule.register(PlaybackSystem::new(state.playback, playback, shared));
     schedule.register(RecordingSystem::new(recording, shared));
     if backed.audio || backed.playback || recording.is_some() {
@@ -330,7 +334,6 @@ where
         schedule.register(VoiceSystem::new(shared, voice, recording));
     }
     schedule.register(NoticeSystem);
-    schedule.register(StatusSystem);
     schedule.register(PageSystem::new());
     schedule.register(DemandSystem::new(Input::new(demand, capture)));
     schedule.register(GovernorSystem::new(&mut clock));

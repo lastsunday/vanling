@@ -13,12 +13,15 @@ fn context<'a>(setup: bool, state: Option<&'a WebState>) -> RequestFacts<'a> {
         key: KEY,
         name: b"vanling-1fc2",
         mac: [0x02, 0x1f, 0x88, 0xab, 0xcd, 0xef],
-        chip: b"ESP32-S3",
+        device: DeviceFacts {
+            chip: "ESP32-S3",
+            firmware: env!("CARGO_PKG_VERSION"),
+            heap_total: 512 * 1024,
+        },
         state,
         scan: None,
         scan_generation: 7,
         heap_free: 12_345,
-        heap_total: 512 * 1024,
         cert: None,
         web: WebConfig::DEFAULT,
         tls: true,
@@ -96,8 +99,10 @@ fn a_typed_key_is_taken_only_on_the_setup_host_and_only_from_the_key_holder() {
         Action::Reply(reply) => {
             assert_eq!(reply.response.status, Status::Ok);
             assert_eq!(
-                reply.network,
-                Some(NetworkCommand::SetKey(DeviceKey::literal(b"ABCD2345")))
+                reply.intent,
+                Some(BusinessIntent::Web(WebIntent::SetKey(DeviceKey::literal(
+                    b"ABCD2345"
+                ))))
             );
         }
         _ => panic!("a key is an answer"),
@@ -161,10 +166,10 @@ fn the_web_switches_need_the_setup_host_and_the_key() {
         Action::Reply(reply) => {
             assert_eq!(reply.response.status, Status::Ok);
             assert_eq!(
-                reply.network,
-                Some(NetworkCommand::SetWeb(
+                reply.intent,
+                Some(BusinessIntent::Web(WebIntent::SetWeb(
                     WebConfig::resolve(true, false, true).expect("http only")
-                ))
+                )))
             );
         }
         _ => panic!("the web settings are an answer"),
@@ -303,7 +308,107 @@ fn an_action_body_becomes_the_device_verb_it_names() {
     let object =
         Object::parse(br#"{"op":"network","action":"forget","ssid":"home"}"#).expect("an object");
     let effect = dispatch("network", &object, &ctx).expect("a network verb");
-    assert!(matches!(effect.network, Some(NetworkCommand::Forget(_))));
+    assert!(matches!(
+        effect.intent,
+        Some(BusinessIntent::Network(NetworkIntent::Forget(_)))
+    ));
+}
+
+#[test]
+fn cert_and_network_actions_nominate_their_services() {
+    let ctx = context(false, None);
+    let object =
+        Object::parse(br#"{"op":"cert","action":"names","names":"dev.local,lab"}"#).unwrap();
+    let mut names = CertNames::empty();
+    names.set_from_text("dev.local,lab").unwrap();
+    assert_eq!(
+        dispatch("cert", &object, &ctx).expect("a cert verb").intent,
+        Some(BusinessIntent::Certificate(CertificateIntent::SetNames(
+            names
+        )))
+    );
+    let object = Object::parse(br#"{"op":"cert","action":"regenerate"}"#).unwrap();
+    assert_eq!(
+        dispatch("cert", &object, &ctx).expect("a cert verb").intent,
+        Some(BusinessIntent::Certificate(CertificateIntent::Regenerate))
+    );
+
+    let cases: [(&[u8], BusinessIntent); 4] = [
+        (
+            br#"{"op":"network","action":"join","ssid":"home","password":"secret"}"#,
+            BusinessIntent::Network(NetworkIntent::Join(
+                Credentials::from_text("home", "secret").unwrap(),
+            )),
+        ),
+        (
+            br#"{"op":"network","action":"leave"}"#,
+            BusinessIntent::Network(NetworkIntent::Disconnect),
+        ),
+        (
+            br#"{"op":"network","action":"forget","ssid":"home"}"#,
+            BusinessIntent::Network(NetworkIntent::Forget(Ssid::from_octets(b"home"))),
+        ),
+        (
+            br#"{"op":"network","action":"rescan"}"#,
+            BusinessIntent::Network(NetworkIntent::Rescan),
+        ),
+    ];
+    for (body, expected) in cases {
+        let object = Object::parse(body).unwrap();
+        assert_eq!(
+            dispatch("network", &object, &ctx)
+                .expect("a network verb")
+                .intent,
+            Some(expected)
+        );
+    }
+    let join_no_password =
+        Object::parse(br#"{"op":"network","action":"join","ssid":"open-network"}"#).unwrap();
+    assert_eq!(
+        dispatch("network", &join_no_password, &ctx)
+            .expect("an open network needs no password")
+            .intent,
+        Some(BusinessIntent::Network(NetworkIntent::Join(
+            Credentials::from_text("open-network", "").unwrap()
+        )))
+    );
+    let too_long = Object::parse(
+        br#"{"op":"network","action":"join","ssid":"this-ssid-is-far-too-long-for-the-radio","password":""}"#,
+    )
+    .unwrap();
+    assert!(dispatch("network", &too_long, &ctx).is_err());
+    let bad_name =
+        Object::parse(br#"{"op":"cert","action":"names","names":"not a host!"}"#).unwrap();
+    assert!(dispatch("cert", &bad_name, &ctx).is_err());
+}
+
+#[test]
+fn the_certificate_read_comes_from_the_device_snapshot() {
+    let mut scratch = [0u8; 1_024];
+    let mut cert = CertInfo {
+        fingerprint: [0xab; 32],
+        names: CertNames::empty(),
+    };
+    cert.names.set_from_text("vanling.local").unwrap();
+    let mut ctx = context(false, None);
+    ctx.cert = Some(cert);
+    let request = Request::parse(b"GET /api/v1/cert HTTP/1.1\r\nX-Device-Key: ABCD1234\r\n\r\n")
+        .expect("a request");
+    match route(&request, &mut scratch, &ctx) {
+        Action::Reply(reply) => {
+            assert_eq!(reply.response.status, Status::Ok);
+            assert!(reply.intent.is_none());
+            let text = core::str::from_utf8(reply.response.body()).expect("ascii");
+            assert!(text.starts_with(r#"{"fingerprint":"AB:AB:"#), "{text}");
+            assert!(text.ends_with(r#"","names":["vanling.local"]}"#), "{text}");
+        }
+        _ => panic!("the certificate is an answer"),
+    }
+    let ctx = context(false, None);
+    assert_eq!(
+        status_of(route(&request, &mut scratch, &ctx)),
+        Status::ServiceUnavailable
+    );
 }
 
 #[test]
@@ -398,7 +503,6 @@ fn a_system_reboot_maps_to_the_system_intent_and_bad_actions_are_refused() {
         effect.intent,
         Some(BusinessIntent::System(SystemIntent::Reboot))
     );
-    assert!(effect.network.is_none());
 
     for body in [
         br#"{"op":"system"}"#.as_slice(),
@@ -753,19 +857,19 @@ fn recording_actions_map_to_their_intents_and_download_id() {
             r#"{"op":"recording","action":"delete","id":9}"#.as_bytes(),
             RecordingIntent::Delete(9),
         ),
-        (
-            r#"{"op":"recording","action":"download","id":7}"#.as_bytes(),
-            RecordingIntent::Download(7),
-        ),
     ] {
         let object = Object::parse(body).expect("an object");
         let verb = dispatch("recording", &object, &ctx).expect("a recording verb");
         assert_eq!(verb.intent, Some(BusinessIntent::Recording(expected)));
-        assert!(verb.network.is_none());
-        let expected_download = match expected {
-            RecordingIntent::Download(7) => Some(7),
-            _ => None,
-        };
-        assert_eq!(verb.download, expected_download);
+        assert!(verb.download.is_none());
     }
+}
+
+#[test]
+fn recording_download_is_a_read_with_no_intent() {
+    let ctx = context(false, None);
+    let object = Object::parse(br#"{"op":"recording","action":"download","id":7}"#).unwrap();
+    let verb = dispatch("recording", &object, &ctx).expect("a recording verb");
+    assert!(verb.intent.is_none());
+    assert_eq!(verb.download, Some(7));
 }

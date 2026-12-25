@@ -15,6 +15,11 @@ fn every_page_answers_to_its_own_path() {
     assert_eq!(PageId::from_path("  CAMERA  "), Some(PageId::Camera));
     assert_eq!(PageId::from_path("\tcamera\n"), Some(PageId::Camera));
     assert_eq!(PageId::from_path("photograph"), None);
+    assert_eq!(
+        PageId::from_path("recordings"),
+        None,
+        "the recordings page is merged into audio with no alias"
+    );
     assert_eq!(PageId::from_path(""), None);
     assert_eq!(PageId::from_path("   "), None);
 }

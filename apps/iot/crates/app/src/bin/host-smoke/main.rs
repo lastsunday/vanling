@@ -25,6 +25,7 @@ async fn main(_spawner: Spawner) {
         run(
             board,
             Wiring {
+                device: iot_app::state::DeviceFacts::default(),
                 clock: HostClock,
                 runtime: &RUNTIME,
                 feed: Feed::Inline,

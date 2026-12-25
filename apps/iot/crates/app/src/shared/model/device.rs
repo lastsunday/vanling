@@ -10,14 +10,23 @@ use iot_core::drivers::network::{LinkPhase, SetupHost};
 use iot_core::ui::ThemeId;
 
 use super::{
-    AudioState, Backed, Backlight, Clipboard, DiagnosticsState, Glow, HttpState, LightState,
-    MAX_LIGHTS, MotionState, NetworkState, Notice, NoticeKind, PlaybackState, RecordingState,
-    ServerState, StatusBand, SurfaceRole, TouchState,
+    AudioState, Backed, Backlight, CertificateState, Clipboard, DiagnosticsState, Glow, HttpState,
+    LightState, MAX_LIGHTS, MotionState, NetworkState, Notice, NoticeKind, PlaybackState,
+    RecordingState, ServerState, StatusBand, SurfaceRole, TouchState,
 };
+
+/// The fixed facts a board knows about itself: the part, the build, and the heap it booted with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DeviceFacts {
+    pub chip: &'static str,
+    pub firmware: &'static str,
+    pub heap_total: usize,
+}
 
 /// One record per domain, each living in the module that owns its behaviour.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DeviceState {
+    pub device: DeviceFacts,
     pub backed: Backed,
     /// The stack of destinations, whether or not a panel draws them; read through [`Self::page`].
     pub nav: Navigator,
@@ -45,10 +54,14 @@ pub struct DeviceState {
     pub network: NetworkState,
     pub http: HttpState,
     pub server: ServerState,
+    /// The effective certificate anchor and extra names.
+    pub certificate: CertificateState,
     /// Chip diagnostics and the coordinator load estimate, sampled at low rate.
     pub diagnostics: DiagnosticsState,
     /// Footer timing: transient news and the wall clock.
     pub status: StatusBand,
+    /// Seconds since boot, from the coordinator clock.
+    pub uptime_secs: u32,
     /// The clock the governor last put the part at, in MHz; `0` until it reports.
     pub clock_mhz: u16,
     pub touch: TouchState,

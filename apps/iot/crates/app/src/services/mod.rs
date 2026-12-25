@@ -11,9 +11,11 @@ mod localpage;
 pub use self::localpage::*;
 
 pub mod audio;
+pub mod certificate;
 pub mod headless;
 pub mod http;
 pub mod light;
+pub mod lighting;
 pub mod nav;
 pub mod network;
 pub mod recording;
@@ -31,9 +33,11 @@ use crate::shared::intent::{BusinessIntent, MenuIntent, NavigationIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
 
 use self::audio::AudioService;
+use self::certificate::CertificateService;
 use self::headless::HeadlessService;
 use self::http::HttpService;
 use self::light::LightService;
+use self::lighting::LightingService;
 use self::localpage::Pages;
 use self::nav::NavService;
 use self::network::NetworkService;
@@ -63,8 +67,10 @@ pub trait Service {
 pub struct Services {
     nav: NavService,
     light: LightService,
+    lighting: LightingService,
     settings: SettingsService,
     audio: AudioService,
+    certificate: CertificateService,
     speaker: SpeakerService,
     recording: RecordingService,
     network: NetworkService,
@@ -93,6 +99,7 @@ impl Services {
             }
             BusinessIntent::Http(_) => self.http.apply(intent, state),
             BusinessIntent::Web(_) => self.server.apply(intent, state),
+            BusinessIntent::Certificate(_) => self.certificate.apply(intent, state),
             BusinessIntent::Audio(_) => self.audio.apply(intent, state),
             BusinessIntent::Playback(_) => self.speaker.apply(intent, state),
             BusinessIntent::Recording(_) => self.recording.apply(intent, state),
@@ -101,7 +108,7 @@ impl Services {
                 &BusinessIntent::Navigation(NavigationIntent::Go(*page)),
                 state,
             ),
-            BusinessIntent::Lighting(_) => self.pages.apply_lighting(intent, state),
+            BusinessIntent::Lighting(_) => self.lighting.apply(intent, state),
             BusinessIntent::Settings(_) | BusinessIntent::Clipboard(_) => {
                 self.settings.apply(intent, state)
             }

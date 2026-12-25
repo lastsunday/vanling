@@ -120,7 +120,6 @@ impl RecordingState {
                 }
                 Some(RecordingCommand::Delete(id))
             }
-            RecordingIntent::Download(_) => None,
         }
     }
 }
@@ -224,7 +223,6 @@ mod tests {
         );
         assert_eq!(manager.state().recording.items(), &list[1..]);
         assert_eq!(apply(&mut manager, RecordingIntent::Delete(2)), None);
-        assert_eq!(apply(&mut manager, RecordingIntent::Download(0)), None);
     }
 
     #[test]
@@ -276,7 +274,6 @@ mod tests {
             RecordingIntent::Play(2),
             RecordingIntent::StopPlay,
             RecordingIntent::Delete(2),
-            RecordingIntent::Download(2),
         ] {
             assert_eq!(apply(&mut manager, intent), None, "{intent:?}");
         }

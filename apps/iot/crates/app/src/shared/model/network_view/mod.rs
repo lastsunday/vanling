@@ -113,6 +113,10 @@ impl NetworkView {
                 self.confirm = None;
                 None
             }
+            NetworkIntent::Join(_)
+            | NetworkIntent::Forget(_)
+            | NetworkIntent::Disconnect
+            | NetworkIntent::Rescan => None,
         }
     }
 

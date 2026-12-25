@@ -36,6 +36,11 @@ impl PlaybackSystem {
         {
             self.previous.muted = after.muted;
         }
+        if let Some(command) = after.volume_command(&self.previous)
+            && queue(&self.playback.to, command)
+        {
+            self.previous.volume = after.volume;
+        }
         match after.play_command(&self.previous) {
             Some(command) if !queue(&self.playback.to, command) => {}
             _ => self.previous.phase = after.phase,
@@ -163,5 +168,34 @@ mod tests {
         assert!(!stopped.speaker_live && !stopped.animating());
         assert_eq!(stopped.playback_wave, [0; 32]);
         assert_eq!(manager.state_ref().playback.view.peaks, [0; 32]);
+    }
+
+    #[test]
+    fn a_stale_volume_report_does_not_send_the_old_level_back() {
+        use crate::shared::intent::{BusinessIntent, PlaybackAction};
+        use crate::shared::model::Backed;
+        use crate::state::Boot;
+
+        let worker = Box::leak(Box::new(Playback::new()));
+        let mut manager = DeviceManager::boot(Boot {
+            backed: Backed {
+                playback: true,
+                ..Backed::NONE
+            },
+            ..Boot::default()
+        });
+        let mut system = PlaybackSystem::new(manager.playback_state(), worker, None);
+        manager.apply_business(BusinessIntent::Playback(PlaybackAction::SetVolume(80)));
+        system.intent(&manager);
+        assert!(matches!(
+            worker.to.try_receive(),
+            Ok(PlaybackCommand::SetVolume(80))
+        ));
+
+        manager.apply_business(BusinessIntent::Playback(PlaybackAction::Volume(60)));
+        system.intent(&manager);
+        assert!(worker.to.try_receive().is_err(), "no volume echo is queued");
+        assert_eq!(manager.playback_state().volume, 80);
+        assert_eq!(manager.playback_state().applied_volume, 60);
     }
 }

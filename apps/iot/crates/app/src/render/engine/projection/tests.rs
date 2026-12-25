@@ -82,6 +82,7 @@ fn the_frame_projection_owns_every_state_domain() {
     // silently reading as its `Default` on the screen.
     fn project_every_field(state: DeviceState) {
         let DeviceState {
+            device: _,
             backed: _,
             nav: _,
             setup_requested: _,
@@ -100,6 +101,7 @@ fn the_frame_projection_owns_every_state_domain() {
             network: _,
             http: _,
             server: _,
+            certificate: _,
             diagnostics: _,
             clock_mhz: _,
             touch: _,
@@ -109,6 +111,7 @@ fn the_frame_projection_owns_every_state_domain() {
             theme: _,
             clipboard: _,
             status: _,
+            uptime_secs: _,
         } = state;
     }
     project_every_field(DeviceState::default());
@@ -420,28 +423,28 @@ mod page_tests {
                 DemandKey::CAMERA,
                 DemandKey::DISPLAY
             ],
-            boot_page: PageId::Audio,
+            boot_page: PageId::Camera,
             ..Default::default()
         };
         let mut quiet_manager = DeviceManager::boot(setup.clone());
         quiet_manager.apply_business(BusinessIntent::Navigation(NavigationIntent::SplashOver));
-        assert_eq!(quiet_manager.state().page(), PageId::Audio);
+        assert_eq!(quiet_manager.state().page(), PageId::Camera);
         let quiet = *quiet_manager.demand();
-        assert_eq!(quiet.claim(DemandKey::AUDIO).mode, Mode::Continuous);
+        assert_eq!(quiet.claim(DemandKey::CAMERA).mode, Mode::Continuous);
 
         let mut manager = DeviceManager::boot(Boot {
-            overrides: parse_override("audio=off"),
+            overrides: parse_override("camera=off"),
             ..setup
         });
         manager.apply_business(BusinessIntent::Navigation(NavigationIntent::SplashOver));
-        assert_eq!(manager.demand().claim(DemandKey::AUDIO).mode, Mode::Off);
+        assert_eq!(manager.demand().claim(DemandKey::CAMERA).mode, Mode::Off);
 
         let snapshot = frame_snapshot(&manager.state(), PageSnapshot::default(), manager.demand());
-        assert_eq!(snapshot.demand.claim(DemandKey::AUDIO).mode, Mode::Off);
+        assert_eq!(snapshot.demand.claim(DemandKey::CAMERA).mode, Mode::Off);
         assert_eq!(
             frame_snapshot(&manager.state(), PageSnapshot::default(), &quiet)
                 .demand
-                .claim(DemandKey::AUDIO)
+                .claim(DemandKey::CAMERA)
                 .mode,
             Mode::Continuous,
             "the page's own demand is still there to be passed when it is the one in force"

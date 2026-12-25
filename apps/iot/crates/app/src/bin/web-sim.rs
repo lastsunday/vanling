@@ -130,12 +130,15 @@ fn serve(
         key,
         name: b"vanling-sim",
         mac: MAC,
-        chip: b"host",
+        device: iot_app::state::DeviceFacts {
+            chip: "host",
+            firmware: env!("CARGO_PKG_VERSION"),
+            heap_total: 64 * 1024,
+        },
         state: Some(&state),
         scan: Some(scan),
         scan_generation: 1,
         heap_free: 64 * 1024,
-        heap_total: 64 * 1024,
         cert: None,
         web: WebConfig::DEFAULT,
         tls: true,
@@ -147,9 +150,6 @@ fn serve(
         Action::Reply(answer) => {
             if let Some(intent) = answer.intent {
                 manager.apply_intent(Intent::Business(intent), &Layout::default());
-            }
-            if let Some(command) = answer.network {
-                println!("[WEB-SIM] network command {command:?}");
             }
             send(stream, &answer.response)
         }

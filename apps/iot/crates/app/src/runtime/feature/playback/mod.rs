@@ -6,6 +6,7 @@ use crate::Feed;
 use crate::runtime::feature::input::IntentBus;
 use crate::runtime::workers::{self, FeedWake};
 use crate::shared::intent::{BusinessIntent, Intent, PlaybackAction};
+use crate::shared::model::DEFAULT_VOLUME;
 use crate::state::PlaybackCommand;
 use alloc::boxed::Box;
 use core::cell::{Cell, RefCell};
@@ -21,8 +22,6 @@ use iot_core::drivers::playback::{
 };
 
 const CADENCE_REPORT_MS: u64 = 2_000;
-/// The codec starts at 60 %; the state mirrors the last value the speaker accepted.
-const DEFAULT_VOLUME: u8 = 60;
 
 pub(crate) const FEED_LATE_MS: u64 = 20;
 
@@ -241,6 +240,7 @@ pub fn ensure_attached(shared: &'static Shared) -> Result<(), SpeakerFault> {
 /// Sets the speaker level from the page, `0..=100`.
 #[cfg_attr(not(feature = "wifi"), allow(dead_code))]
 pub fn set_volume(shared: &Shared, percent: u8) -> Result<(), SpeakerFault> {
+    let percent = percent.min(100);
     shared.lock(|output| {
         output.speaker.borrow_mut().set_volume(percent)?;
         output.volume.store(percent, Ordering::Relaxed);
@@ -248,7 +248,8 @@ pub fn set_volume(shared: &Shared, percent: u8) -> Result<(), SpeakerFault> {
     })
 }
 
-/// The last level the speaker accepted, `0..=100`.
+/// The last level the speaker accepted, `0..=100`; the tests read it through the lock.
+#[cfg(test)]
 pub fn volume(shared: &Shared) -> u8 {
     shared.lock(|output| output.volume.load(Ordering::Relaxed))
 }
@@ -384,6 +385,18 @@ pub async fn control_loop(
                     if let Err(error) = shared.lock(|s| s.speaker.borrow_mut().set_muted(muted)) {
                         log::error!("[PLAY] mute refused: {error}");
                         report(intent_bus, PlaybackAction::Refused(error.reason)).await;
+                    }
+                }
+                PlaybackCommand::SetVolume(percent) => {
+                    log::info!("[PLAY] volume {percent}%");
+                    match set_volume(shared, percent) {
+                        Ok(()) => {
+                            report(intent_bus, PlaybackAction::Volume(percent.min(100))).await;
+                        }
+                        Err(error) => {
+                            log::error!("[PLAY] volume refused: {error}");
+                            report(intent_bus, PlaybackAction::Refused(error.reason)).await;
+                        }
                     }
                 }
             }

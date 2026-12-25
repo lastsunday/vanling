@@ -344,19 +344,22 @@ where
                 NetworkCommand::Forget(ssid) => {
                     forget(watch.scan(), saved.as_deref_mut(), Some(history), &ssid);
                 }
-                NetworkCommand::SetKey(key) => remember_key(saved.as_deref_mut(), key),
+                NetworkCommand::SetKey(key) => {
+                    remember_key(saved.as_deref_mut(), key);
+                    watch.note_key(key).await;
+                }
                 NetworkCommand::SetWeb(web) => {
                     remember_web(saved.as_deref_mut(), web);
                     watch.note_web(web);
                 }
                 NetworkCommand::SetCertNames(names) => {
                     if let Some(ca) = tls::set_cert_names(saved.as_deref_mut(), names) {
-                        watch.set_ca(ca);
+                        watch.install_ca(ca).await;
                     }
                 }
                 NetworkCommand::RegenerateCa => {
                     if let Some(ca) = tls::regenerate_ca(saved.as_deref_mut()) {
-                        watch.set_ca(ca);
+                        watch.install_ca(ca).await;
                     }
                 }
                 NetworkCommand::SwitchHost { from } if mode.host() == Some(from) => {

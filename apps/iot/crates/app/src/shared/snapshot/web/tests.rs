@@ -37,6 +37,7 @@ fn the_worst_case_state_still_fits_the_buffer() {
         resume_secs: u16::MAX,
         web: WebConfig::DEFAULT,
         tls: true,
+        cert: None,
         channel: Some(255),
         rssi: Some(-128),
         secured: Some(true),

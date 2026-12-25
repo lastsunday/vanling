@@ -238,6 +238,26 @@ fn a_command_is_sent_only_on_the_edge_that_crossed_it() {
 }
 
 #[test]
+fn a_stale_volume_report_does_not_replace_the_newer_request_or_echo_it() {
+    let mut state = PlaybackState::boot();
+    state.apply(PlaybackAction::SetVolume(80), true);
+    let requested = state;
+    state.apply(PlaybackAction::Volume(60), true);
+    assert_eq!(state.volume, 80, "the slider keeps the requested target");
+    assert_eq!(state.applied_volume, 60, "the report stays observable");
+    assert_eq!(
+        state.volume_command(&requested),
+        None,
+        "a worker report is not a volume edge to send back"
+    );
+
+    state.apply(PlaybackAction::SetVolume(35), true);
+    state.apply(PlaybackAction::Volume(35), true);
+    assert_eq!(state.volume, 35);
+    assert_eq!(state.applied_volume, 35);
+}
+
+#[test]
 fn a_board_without_a_speaker_plays_nothing() {
     let mut manager = landed(DeviceManager::new());
     manager.apply_business(BusinessIntent::Navigation(NavigationIntent::NextPage));

@@ -8,7 +8,7 @@ use iot_app::runtime::workers::Network;
 use iot_app::shared::intent::Key;
 use iot_app::shared::intent::{
     BusinessIntent, Confirm, Intent, LightingControl, LightingIntent, LinkIntent, NavigationIntent,
-    NetworkIntent, PlaybackAction,
+    NetworkIntent, PlaybackAction, RecordingIntent,
 };
 use iot_app::state::{NetworkCommand, PageId};
 use iot_core::drivers::audio::dbfs;
@@ -146,6 +146,8 @@ pub(super) async fn scenario(bus: &'static IntentBus, network: &'static Network)
     );
 
     click_to(PageId::Audio).await;
+    // The Audio page's record control sits in the title row; the page alone never starts capture.
+    tap_at(280, 30);
     // The page can be on screen before the worker's first poll reaches the driver.
     attempts = 0;
     while AUDIO_POLLS.load(Ordering::SeqCst) == 0 && attempts < 100 {
@@ -182,9 +184,12 @@ pub(super) async fn scenario(bus: &'static IntentBus, network: &'static Network)
         "the capture's A-weighted level did not reach the panel snapshot"
     );
 
+    send(bus, BusinessIntent::Recording(RecordingIntent::Stop)).await;
+
     go_to(bus, PageId::Speaker).await;
 
-    tap();
+    // The first tone chip on the Speaker page; the page no longer plays from a tap anywhere.
+    tap_at(59, 157);
 
     attempts = 0;
     while !phase_playing() && attempts < 100 {
@@ -221,7 +226,7 @@ pub(super) async fn scenario(bus: &'static IntentBus, network: &'static Network)
         "the panel's play count did not follow the worker's confirmation"
     );
 
-    tap();
+    tap_at(59, 157);
 
     attempts = 0;
     while PLAYBACK_DROPPED.load(Ordering::SeqCst) == 0 && attempts < 100 {

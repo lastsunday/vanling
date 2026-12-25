@@ -138,9 +138,8 @@ fn the_web_switch_asks_the_worker_to_persist_and_remount() {
     assert_eq!(command, Some(Command::Network(NetworkCommand::SetWeb(web))));
     assert_eq!(effects, Effects::NONE);
     assert_eq!(
-        state.server.web,
-        WebConfig::DEFAULT,
-        "the worker's effective config report is the source of truth"
+        state.server.web, web,
+        "the service writes the requested config before the worker confirms it"
     );
 }
 
@@ -149,8 +148,13 @@ fn a_replaced_key_reaches_the_panel_line() {
     let mut state = DeviceState::default();
     let mut service = ServerService;
     let key = DeviceKey::literal(b"WXYZ2345");
-    let _ = service.apply(&BusinessIntent::Web(WebIntent::Key(key)), &mut state);
+    let (command, _) = service.apply(&BusinessIntent::Web(WebIntent::SetKey(key)), &mut state);
+    assert_eq!(command, Some(Command::Network(NetworkCommand::SetKey(key))));
     assert_eq!(state.server.key, Some(key));
+    let other = DeviceKey::literal(b"ABCD2345");
+    let (command, _) = service.apply(&BusinessIntent::Web(WebIntent::Key(other)), &mut state);
+    assert_eq!(command, None, "the worker report only confirms state");
+    assert_eq!(state.server.key, Some(other));
 }
 
 #[test]

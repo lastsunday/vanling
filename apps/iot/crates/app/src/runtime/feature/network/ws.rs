@@ -18,11 +18,10 @@ use crate::runtime::feature::recording::{
     RECORDING_CHUNK_BYTES, RECORDING_HEADER, RecordingHub, recording_header,
 };
 use crate::runtime::feature::voice;
-use crate::shared::intent::{AudioIntent, BusinessIntent, Intent, RecordingIntent};
+use crate::shared::intent::{AudioIntent, BusinessIntent, Intent, PlaybackAction, RecordingIntent};
 use crate::shared::snapshot::{
     FIELD_ALL, STATE_BYTES, WebState, diff_message, fields_mask, full_message,
 };
-use crate::state::NetworkCommand;
 use crate::web::route::{RequestFacts, dispatch, write_device_json, write_manifest};
 #[cfg(feature = "esp32s3")]
 use crate::web::ws::FRAME_HEADROOM;
@@ -530,6 +529,7 @@ async fn handle_text(
             let fresh = watch.state();
             let facts = RequestFacts {
                 state: fresh.as_ref(),
+                cert: fresh.as_ref().and_then(|state| state.cert),
                 ..*context
             };
             let describe = kind == "describe";
@@ -554,29 +554,17 @@ async fn handle_text(
             let fresh = watch.state();
             let facts = RequestFacts {
                 state: fresh.as_ref(),
+                cert: fresh.as_ref().and_then(|state| state.cert),
                 ..*context
             };
             match dispatch(op, &object, &facts) {
                 Ok(verb) => {
                     let download = verb.download;
                     let reboot = verb.intent.as_ref().is_some_and(is_reboot);
-                    if let Some(key) = verb.network.as_ref().and_then(|command| match command {
-                        NetworkCommand::SetKey(key) => Some(*key),
-                        _ => None,
-                    }) {
-                        watch.note_key(key);
-                    }
                     if let Some(intent) = verb.intent
                         && !reboot
                     {
                         watch.bus().send(Intent::Remote(intent)).await;
-                    }
-                    if let Some(command) = verb.network {
-                        let join = matches!(command, NetworkCommand::Join(_));
-                        watch.network().commands.send(command).await;
-                        if join {
-                            return true;
-                        }
                     }
                     if let Some(recording) = download {
                         let Some(hub) = watch.recording() else {
@@ -623,16 +611,13 @@ async fn handle_text(
                             .send(Intent::Remote(BusinessIntent::Audio(action)))
                             .await;
                     }
-                    if let Some(percent) = volume
-                        && let Some(shared) = watch.speaker()
-                    {
-                        match playback::set_volume(shared, percent) {
-                            Ok(()) => {
-                                log::debug!("[WS] speaker volume {percent}%");
-                                watch.wake_render();
-                            }
-                            Err(error) => log::warn!("[WS] volume refused: {error}"),
-                        }
+                    if let Some(percent) = volume {
+                        watch
+                            .bus()
+                            .send(Intent::Remote(BusinessIntent::Playback(
+                                PlaybackAction::SetVolume(percent),
+                            )))
+                            .await;
                     }
                 }
                 Lane::Video => {
@@ -1184,12 +1169,15 @@ mod tests {
             key: DeviceKey::literal(b"ABCD1234"),
             name: b"vanling-1fc2",
             mac: [0x02, 0x1f, 0x88, 0xab, 0xcd, 0xef],
-            chip: b"ESP32-S3",
+            device: DeviceFacts {
+                chip: "ESP32-S3",
+                firmware: env!("CARGO_PKG_VERSION"),
+                heap_total: 512 * 1024,
+            },
             state,
             scan: None,
             scan_generation: 0,
             heap_free: 12_345,
-            heap_total: 512 * 1024,
             cert: None,
             web: WebConfig::DEFAULT,
             tls: cfg!(feature = "tls"),

@@ -57,14 +57,17 @@ mod tests {
                 audio: true,
                 ..Backed::NONE
             },
-            boot_page: crate::shared::route::PageId::Input,
+            boot_page: crate::shared::route::PageId::Audio,
             ..Default::default()
         });
         let to = SharedDemand::new(Cell::new(EffectiveDemand::default()));
         let from = CaptureWindow::new();
         let mut system = DemandSystem::new(Input::new(&to, &from));
         system.tick(&mut manager, 0);
-        assert!(!collecting(&to), "input page has no audio need");
+        assert!(
+            !collecting(&to),
+            "showing the Audio page must not open the microphone"
+        );
 
         manager.state_mut().audio.phase = AudioPhase::Recording;
         system.tick(&mut manager, 1);

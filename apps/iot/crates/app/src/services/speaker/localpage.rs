@@ -1,28 +1,36 @@
-//! The Speaker page: the five playable tones, the mute latch, and the report the output gives.
+//! The Speaker page: the five playable tones, the mute latch, the output report and volume.
 
-use crate::services::gesture;
+use iot_core::ui::panel::{GLYPH, TOUCH_MIN};
+use iot_core::ui::text::{Fmt, format_u16};
+use iot_core::ui::{Children, Column, Either, Layout, Row, Style, Text};
+
 use crate::shared::i18n::Msg;
 use crate::shared::i18n::words::sound_label;
 use crate::shared::intent::{BusinessIntent, InputIntent, PlaybackAction};
 use crate::shared::model::{DeviceState, PlaybackPhase};
-use crate::shared::page::{self, Body, Title};
+use crate::shared::page::{self, Body, CONTENT_W, Scroller, Title};
 use crate::shared::snapshot::{FrameSnapshot, PageContext};
-use crate::shared::ui::interaction::target::Target;
-use crate::shared::ui::widgets::Chip;
+use crate::shared::ui::interaction::grip::Grip;
+use crate::shared::ui::widgets::slider::pct_at;
+use crate::shared::ui::widgets::{Chip, Slider};
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::drivers::playback::Sound;
-use iot_core::ui::text::format_u16;
-use iot_core::ui::{Children, Column, Either, Row, Style, Text};
 
-use super::super::{LocalPage, PageDescriptor, Repaint};
-use super::SpeakerService;
+use super::super::{LocalPage, PageDescriptor, REPAINT_FLOOR_MS, Repaint, ScrollPage, Service};
 
 const COLUMNS: usize = 3;
 const GAP: i16 = 6;
 const BUTTON_W: i16 = (page::CONTENT_W - GAP * (COLUMNS as i16 - 1)) / COLUMNS as i16;
 const BUTTON_H: i16 = page::TOUCH;
+const LABEL_W: i16 = 6 * GLYPH as i16;
+const VALUE_W: i16 = 4 * GLYPH as i16;
+const SLIDER_W: i16 = CONTENT_W - LABEL_W - VALUE_W - 2 * GAP;
 
 const _: () = assert!(BUTTON_W == 98);
+const _: () = assert!(LABEL_W + SLIDER_W + VALUE_W + 2 * GAP == CONTENT_W);
+
+/// The volume slider's tag, clear of the playable tone tags 1..5.
+pub(super) const VOLUME_TAG: u16 = 6;
 
 /// The tag a playable tone answers on; zero means no playable sound (the bench sweep).
 pub(super) fn sound_tag(sound: Sound) -> u16 {
@@ -45,26 +53,64 @@ fn tone(sound: Sound, current: Sound) -> Chip<'static> {
         .selected(sound == current)
 }
 
-impl LocalPage for SpeakerService {
-    fn on_action(&mut self, tag: u16, _value: u16, _state: &DeviceState) -> Option<BusinessIntent> {
-        sound_from_tag(tag).map(|sound| BusinessIntent::Playback(PlaybackAction::Play(sound)))
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SpeakerBody {
+    /// The finger working the volume slider.
+    grip: Grip,
+}
+
+pub type SpeakerPage = ScrollPage<SpeakerBody, 1>;
+
+impl Service for SpeakerBody {}
+
+impl LocalPage for SpeakerBody {
+    fn on_action(&mut self, tag: u16, _value: u16, state: &DeviceState) -> Option<BusinessIntent> {
+        if sound_from_tag(tag).is_some() {
+            self.grip.clear();
+        }
+        sound_from_tag(tag)
+            .map(|sound| BusinessIntent::Playback(PlaybackAction::Play(sound)))
+            .filter(|_| state.backed.playback)
     }
 
-    fn on_target(
+    fn on_input(
         &mut self,
         op: &InputIntent,
         state: &DeviceState,
-        target: &Target,
+        layout: &Layout,
     ) -> Option<BusinessIntent> {
-        if matches!(
-            op.event,
-            InputEvent::Gesture(GestureEvent::LongPress { .. })
-        ) {
-            return Some(BusinessIntent::Playback(PlaybackAction::SetMuted(
-                !state.playback.muted,
-            )));
+        match op.event {
+            InputEvent::Gesture(GestureEvent::LongPress { .. }) => Some(BusinessIntent::Playback(
+                PlaybackAction::SetMuted(!state.playback.muted),
+            )),
+            InputEvent::Gesture(GestureEvent::Press { id, x, y }) => {
+                if layout.at(i32::from(x), i32::from(y)) == Some(VOLUME_TAG) {
+                    let track = layout.rect(VOLUME_TAG)?;
+                    self.grip.press(id, VOLUME_TAG);
+                    let pct = pct_at(track, i32::from(x));
+                    Some(BusinessIntent::Playback(PlaybackAction::SetVolume(pct)))
+                } else {
+                    self.grip.clear();
+                    None
+                }
+            }
+            InputEvent::Gesture(GestureEvent::Drag { id, x, .. }) => {
+                self.grip.held(id).filter(|&tag| tag == VOLUME_TAG)?;
+                let pct = pct_at(layout.rect(VOLUME_TAG)?, i32::from(x));
+                Some(BusinessIntent::Playback(PlaybackAction::SetVolume(pct)))
+            }
+            InputEvent::Gesture(
+                GestureEvent::Tap { .. } | GestureEvent::Swipe { .. } | GestureEvent::Ghost,
+            ) => {
+                self.grip.clear();
+                None
+            }
+            _ => None,
         }
-        self.handle_event(gesture::claim(op, target)?, state)
+    }
+
+    fn on_leave(&mut self) {
+        self.grip.clear();
     }
 
     fn root(ctx: &PageContext<'_>) -> impl Children {
@@ -79,79 +125,99 @@ impl LocalPage for SpeakerService {
             (None, PlaybackPhase::Playing) => t(Msg::Playing),
         };
         Body((
-            Row::new(
-                Style::new().between(),
-                (
-                    Title(t(Msg::SpeakerTitle)),
-                    playback
-                        .muted
-                        .then(|| Text::new(t(Msg::Mute), Style::new().nowrap())),
-                ),
-            ),
-            Row::new(
-                page::FIELD,
-                (Text::new(b"ST", page::RUN), Text::new(status, page::RUN)),
-            ),
-            Row::new(
-                page::FIELD,
-                (
-                    Text::new(b"SRC", page::RUN),
-                    Text::new(sound_label(playback.sound), page::RUN),
-                ),
-            ),
-            Row::new(
-                page::FIELD,
-                (
-                    Text::new(b"PLY", page::RUN),
-                    Text::new(format_u16(playback.plays), page::RUN),
-                ),
-            ),
-            Row::new(
-                page::FIELD,
-                (
-                    Text::new(b"DRP", page::RUN),
-                    Text::new(format_u16(playback.dropped), page::RUN),
-                ),
-            ),
-            Column::new(
-                Style::new().gap(GAP),
+            Title(t(Msg::SpeakerTitle)),
+            Scroller::new(
+                snapshot.pages.scroll.first(),
                 (
                     Row::new(
-                        Style::new().gap(GAP),
+                        Style::new().height(TOUCH_MIN as i16).gap(GAP).middle(),
                         (
-                            tone(Sound::CYCLE[0], playback.sound),
-                            tone(Sound::CYCLE[1], playback.sound),
-                            tone(Sound::CYCLE[2], playback.sound),
+                            Text::new(t(Msg::Volume), page::RUN),
+                            Slider::new(playback.volume).width(SLIDER_W).tag(VOLUME_TAG),
+                            Text::new(percent(playback.volume), Style::new().nowrap()),
                         ),
                     ),
                     Row::new(
-                        Style::new().gap(GAP),
+                        page::FIELD,
+                        (Text::new(b"ST", page::RUN), Text::new(status, page::RUN)),
+                    ),
+                    Row::new(
+                        page::FIELD,
                         (
-                            tone(Sound::CYCLE[3], playback.sound),
-                            tone(Sound::CYCLE[4], playback.sound),
+                            Text::new(b"SRC", page::RUN),
+                            Text::new(sound_label(playback.sound), page::RUN),
                         ),
                     ),
-                ),
-            ),
-            Either::new(
-                fault.is_some(),
-                (
-                    Text::new(t(Msg::TapRetry), Style::new().nowrap()),
-                    fault.map(|reason| Text::new(reason.as_bytes(), Style::new().nowrap())),
-                ),
-                (
-                    Text::new(t(Msg::TapPlay), Style::new().nowrap()),
-                    Text::new(t(Msg::HoldMute), Style::new().nowrap()),
+                    Row::new(
+                        page::FIELD,
+                        (
+                            Text::new(b"PLY", page::RUN),
+                            Text::new(format_u16(playback.plays), page::RUN),
+                        ),
+                    ),
+                    Row::new(
+                        page::FIELD,
+                        (
+                            Text::new(b"DRP", page::RUN),
+                            Text::new(format_u16(playback.dropped), page::RUN),
+                        ),
+                    ),
+                    Column::new(
+                        Style::new().gap(GAP),
+                        (
+                            Row::new(
+                                Style::new().gap(GAP),
+                                (
+                                    tone(Sound::CYCLE[0], playback.sound),
+                                    tone(Sound::CYCLE[1], playback.sound),
+                                    tone(Sound::CYCLE[2], playback.sound),
+                                ),
+                            ),
+                            Row::new(
+                                Style::new().gap(GAP),
+                                (
+                                    tone(Sound::CYCLE[3], playback.sound),
+                                    tone(Sound::CYCLE[4], playback.sound),
+                                ),
+                            ),
+                        ),
+                    ),
+                    Either::new(
+                        fault.is_some(),
+                        (
+                            Text::new(t(Msg::TapRetry), Style::new().nowrap()),
+                            fault.map(|reason| Text::new(reason.as_bytes(), Style::new().nowrap())),
+                        ),
+                        (
+                            Text::new(t(Msg::TapPlay), Style::new().nowrap()),
+                            Text::new(t(Msg::HoldMute), Style::new().nowrap()),
+                        ),
+                    ),
                 ),
             ),
         ))
     }
 
-    fn descriptor() -> PageDescriptor {
-        PageDescriptor::new(Self::view).with_repaints(Repaint::When(playback_moved))
+    fn scroll_descriptor() -> PageDescriptor {
+        PageDescriptor::scrolling(Self::view)
+            .with_repaint_ms(REPAINT_FLOOR_MS)
+            .with_repaints(Repaint::When(playback_moved))
     }
 }
 
+fn percent(pct: u8) -> Fmt<4> {
+    let digits = format_u16(u16::from(pct));
+    let mut buf = [0u8; 4];
+    let len = digits.len();
+    buf[..len].copy_from_slice(&digits);
+    buf[len] = b'%';
+    Fmt::from_run(&buf[..=len])
+}
+
 fn playback_moved(prev: &FrameSnapshot, next: &FrameSnapshot) -> bool {
-    prev.playback != next.playback
+    prev.page != next.page
+        || prev.lang != next.lang
+        || prev.theme != next.theme
+        || prev.backed != next.backed
+        || prev.playback != next.playback
 }

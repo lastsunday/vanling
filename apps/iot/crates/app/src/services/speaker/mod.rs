@@ -3,6 +3,9 @@
 #[cfg(feature = "localpage")]
 mod localpage;
 
+#[cfg(feature = "localpage")]
+pub use self::localpage::{SpeakerBody, SpeakerPage};
+
 #[cfg(all(test, feature = "localpage"))]
 mod tests;
 

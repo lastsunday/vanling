@@ -4,6 +4,9 @@ use iot_core::drivers::playback::{PlaybackPhase, Sound};
 
 use super::Health;
 
+/// The output level the codec and state boot at.
+pub const DEFAULT_VOLUME: u8 = 60;
+
 /// Playback state behind the Speaker page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlaybackState {
@@ -12,6 +15,10 @@ pub struct PlaybackState {
     pub sound: Sound,
     /// The output latch.
     pub muted: bool,
+    /// Requested output level, `0..=100`; the page slider draws this target.
+    pub volume: u8,
+    /// The level the speaker last reported accepting; a stale report never moves `volume`.
+    pub applied_volume: u8,
     /// Whether the output is answering. A tap while it is down is still sent: that attempt
     /// is the recovery.
     pub health: Health,
@@ -38,12 +45,18 @@ pub struct PlaybackView {
 pub enum PlaybackCommand {
     Play(Sound),
     SetMuted(bool),
+    SetVolume(u8),
 }
 
 impl PlaybackState {
     /// The mute edge, if this state crossed it.
     pub fn mute_command(&self, previous: &Self) -> Option<PlaybackCommand> {
         (self.muted != previous.muted).then_some(PlaybackCommand::SetMuted(self.muted))
+    }
+
+    /// The level edge, if this state crossed it.
+    pub fn volume_command(&self, previous: &Self) -> Option<PlaybackCommand> {
+        (self.volume != previous.volume).then_some(PlaybackCommand::SetVolume(self.volume))
     }
 
     /// The start edge, if this state crossed it. A sound already playing is never sent
@@ -66,6 +79,8 @@ impl PlaybackState {
         phase: PlaybackPhase::Idle,
         sound: Sound::Tap,
         muted: false,
+        volume: DEFAULT_VOLUME,
+        applied_volume: DEFAULT_VOLUME,
         health: Health::Ready,
         view: PlaybackView {
             plays: 0,
@@ -96,6 +111,8 @@ impl PlaybackState {
                 }
             },
             PlaybackAction::SetMuted(muted) => self.muted = muted,
+            PlaybackAction::SetVolume(percent) => self.volume = percent.min(100),
+            PlaybackAction::Volume(percent) => self.applied_volume = percent.min(100),
             PlaybackAction::Finished => {
                 if self.phase == PlaybackPhase::Playing {
                     self.phase = PlaybackPhase::Idle;

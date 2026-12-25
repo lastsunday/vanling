@@ -3,6 +3,8 @@
 #[cfg(feature = "localpage")]
 mod localpage;
 #[cfg(feature = "localpage")]
+pub use self::localpage::{AudioBody, AudioPage};
+#[cfg(feature = "localpage")]
 mod sweep;
 
 #[cfg(all(test, feature = "localpage"))]

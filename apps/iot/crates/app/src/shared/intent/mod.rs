@@ -12,9 +12,10 @@ pub const CLIP_BYTES: usize = 192;
 use crate::shared::i18n::Lang;
 use crate::shared::model::{GlowScope, RemoteMark, TimeOfDay};
 use crate::shared::ui::foundation::tag::Tag;
+use iot_core::drivers::credentials::CertNames;
 use iot_core::drivers::http::Url;
 use iot_core::drivers::input::{ClickPattern, GestureEvent, InputEvent, SwipeDirection};
-use iot_core::drivers::network::{AccessPoint, LinkStatus, Ssid};
+use iot_core::drivers::network::{AccessPoint, Credentials, LinkStatus, Ssid};
 use iot_core::drivers::playback::Sound;
 use iot_core::light::Effect;
 use iot_core::ui::{Rect, ThemeId};
@@ -77,6 +78,7 @@ pub enum BusinessIntent {
     Network(NetworkIntent),
     Http(HttpIntent),
     Web(WebIntent),
+    Certificate(CertificateIntent),
     Audio(AudioIntent),
     Playback(PlaybackAction),
     Recording(RecordingIntent),
@@ -111,10 +113,15 @@ pub enum SystemIntent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NetworkIntent {
     NoCopy(Ssid),
-    Key { key: Key, at_ms: u32 },
+    Key {
+        key: Key,
+        at_ms: u32,
+    },
     Choose(AccessPoint),
     AskForget(AccessPoint),
-    Scroll { rows: i8 },
+    Scroll {
+        rows: i8,
+    },
     Leave,
     Answer(Confirm),
     CloseSetup,
@@ -122,6 +129,11 @@ pub enum NetworkIntent {
     ScanNow,
     SetOpenAccessPoint(bool),
     Dismiss,
+    /// Browser network writes: the link, not the page draft, takes these.
+    Join(Credentials),
+    Forget(Ssid),
+    Disconnect,
+    Rescan,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -144,8 +156,10 @@ pub enum WebIntent {
     ResumeIn(u16),
     /// Worker report when the pause elapsed; a no-op if serving was already restored.
     AutoResume,
-    /// The panel's listener switches; the worker persists and remounts the station page.
+    /// The panel's listener switches; the service writes state and the worker persists.
     SetWeb(WebConfig),
+    /// The setup page replaced the key; the service writes state and the worker persists.
+    SetKey(DeviceKey),
     /// Absolute values, so a lost message costs one stale frame rather than a wrong total.
     Stats {
         served: u32,
@@ -159,8 +173,21 @@ pub enum WebIntent {
         ws_tx_messages: u64,
         web: WebConfig,
     },
-    /// The setup page replaced the key; the panel's KEY line follows.
+    /// Worker report that the new key is effective; the panel's KEY line follows.
     Key(DeviceKey),
+}
+
+/// Certificate requests and the worker's effective-CA reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CertificateIntent {
+    /// Replace the extra DNS names; the service writes state and the worker persists.
+    SetNames(CertNames),
+    /// Replace the CA; the old anchor stops matching.
+    Regenerate,
+    /// Worker report: the CA carries these names.
+    Names(CertNames),
+    /// Worker report: the anchor fingerprint in force.
+    Fingerprint([u8; 32]),
 }
 
 /// What the radio reports, and nothing the page decides.
@@ -192,7 +219,6 @@ pub enum RecordingIntent {
     Play(u8),
     StopPlay,
     Delete(u8),
-    Download(u8),
     /// The control socket closed; stops capture without counting as a user action.
     SessionStop,
     /// The control socket closed; stops saved-recording playback without counting as an action.
@@ -213,12 +239,18 @@ impl BusinessIntent {
                 WebIntent::SetServing(_)
                     | WebIntent::Pause
                     | WebIntent::SetWeb(_)
-                    | WebIntent::Key(_)
+                    | WebIntent::SetKey(_)
+            ),
+            Self::Certificate(intent) => matches!(
+                intent,
+                CertificateIntent::SetNames(_) | CertificateIntent::Regenerate
             ),
             Self::Audio(_) => true,
             Self::Playback(action) => matches!(
                 action,
-                PlaybackAction::Play(_) | PlaybackAction::SetMuted(_)
+                PlaybackAction::Play(_)
+                    | PlaybackAction::SetMuted(_)
+                    | PlaybackAction::SetVolume(_)
             ),
             Self::Recording(intent) => !matches!(
                 intent,
@@ -245,6 +277,7 @@ impl BusinessIntent {
             Self::Light { .. } | Self::Lighting(_) => RemoteMark::Light,
             Self::Audio(_) => RemoteMark::Audio,
             Self::Playback(PlaybackAction::SetMuted(_)) => RemoteMark::Mute,
+            Self::Playback(PlaybackAction::SetVolume(_)) => RemoteMark::Mute,
             Self::Playback(PlaybackAction::Play(_)) => RemoteMark::Play,
             Self::Playback(_) => return None,
             Self::Recording(RecordingIntent::Play(_) | RecordingIntent::StopPlay) => {
@@ -252,7 +285,9 @@ impl BusinessIntent {
             }
             Self::Recording(_) => RemoteMark::Rec,
             Self::Network(_) | Self::Http(_) => RemoteMark::Net,
-            Self::Web(_) | Self::Settings(_) | Self::Clipboard(_) => RemoteMark::Set,
+            Self::Web(_) | Self::Settings(_) | Self::Clipboard(_) | Self::Certificate(_) => {
+                RemoteMark::Set
+            }
             Self::Link(_) => return None,
             Self::System(SystemIntent::Reboot) => RemoteMark::Reboot,
             Self::System(SystemIntent::SetTime(_)) => return None,
@@ -530,14 +565,17 @@ impl LightAction {
     }
 }
 
-/// The page and web API ask with `Play`/`SetMuted`; the worker answers with the rest. A request
-/// while the part is down is the recovery attempt.
+/// The page and web API ask with `Play`/`SetMuted`/`SetVolume`; the worker answers with the
+/// rest. A request while the part is down is the recovery attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PlaybackAction {
     Play(Sound),
     SetMuted(bool),
+    SetVolume(u8),
     Finished,
     Started,
+    /// The level the speaker accepted, `0..=100`.
+    Volume(u8),
     /// No sound involved.
     Ready,
     /// The board's own words say why.
@@ -589,6 +627,14 @@ mod tests {
             Some(RemoteMark::Mute)
         );
         assert_eq!(
+            BusinessIntent::Playback(PlaybackAction::SetVolume(40)).remote_mark(),
+            Some(RemoteMark::Mute)
+        );
+        assert_eq!(
+            BusinessIntent::Playback(PlaybackAction::Volume(40)).remote_mark(),
+            None
+        );
+        assert_eq!(
             BusinessIntent::Recording(RecordingIntent::Start).remote_mark(),
             Some(RemoteMark::Rec)
         );
@@ -616,6 +662,64 @@ mod tests {
                 second: 3
             }))
             .remote_mark(),
+            None
+        );
+        for intent in [
+            NetworkIntent::Disconnect,
+            NetworkIntent::Rescan,
+            NetworkIntent::Forget(Ssid::from_octets(b"home")),
+        ] {
+            let intent = BusinessIntent::Network(intent);
+            assert!(intent.is_action());
+            assert_eq!(intent.remote_mark(), Some(RemoteMark::Net));
+        }
+        for intent in [
+            WebIntent::SetWeb(WebConfig::HTTP_ONLY),
+            WebIntent::SetKey(DeviceKey::literal(b"ABCD1234")),
+        ] {
+            let intent = BusinessIntent::Web(intent);
+            assert!(intent.is_action());
+            assert_eq!(intent.remote_mark(), Some(RemoteMark::Set));
+        }
+        for intent in [
+            CertificateIntent::SetNames(CertNames::empty()),
+            CertificateIntent::Regenerate,
+        ] {
+            let intent = BusinessIntent::Certificate(intent);
+            assert!(intent.is_action());
+            assert_eq!(intent.remote_mark(), Some(RemoteMark::Set));
+        }
+        assert_eq!(
+            BusinessIntent::Web(WebIntent::Key(DeviceKey::literal(b"ABCD1234"))).remote_mark(),
+            None
+        );
+        assert_eq!(
+            BusinessIntent::Web(WebIntent::Stats {
+                served: 0,
+                heap_free: 0,
+                rx_bytes: 0,
+                tx_bytes: 0,
+                ws_sessions: 0,
+                ws_rx_bytes: 0,
+                ws_tx_bytes: 0,
+                ws_rx_messages: 0,
+                ws_tx_messages: 0,
+                web: WebConfig::DEFAULT,
+            })
+            .remote_mark(),
+            None
+        );
+        assert_eq!(
+            BusinessIntent::Certificate(CertificateIntent::Names(CertNames::empty())).remote_mark(),
+            None
+        );
+        assert_eq!(
+            BusinessIntent::Certificate(CertificateIntent::Fingerprint([0; 32])).remote_mark(),
+            None
+        );
+        assert_eq!(
+            BusinessIntent::Network(NetworkIntent::NoCopy(Ssid::from_octets(b"home")))
+                .remote_mark(),
             None
         );
     }
@@ -649,6 +753,18 @@ mod tests {
                 "{control:?}"
             );
         }
+    }
+
+    /// The whole ring must stay inside the audio capture window: `INTENT_SLOTS` intents may
+    /// not exceed one captured sample, so a larger intent payload needs a different queue.
+    #[test]
+    fn the_intent_ring_fits_the_audio_capture_window() {
+        const RING_BYTES: usize = 8 * core::mem::size_of::<Intent>();
+        const SAMPLE_BYTES: usize = core::mem::size_of::<iot_core::drivers::audio::AudioSample>();
+        assert!(
+            RING_BYTES < SAMPLE_BYTES,
+            "{RING_BYTES} bytes of intents do not fit in one {SAMPLE_BYTES}-byte sample"
+        );
     }
 
     #[test]

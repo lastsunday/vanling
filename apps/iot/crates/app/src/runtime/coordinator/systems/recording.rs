@@ -62,7 +62,7 @@ impl RecordingSystem {
             hub,
             speaker,
             playing: None,
-            sync_store: false,
+            sync_store: hub.is_some(),
             start_failed: false,
             play_failed: false,
         }
@@ -381,6 +381,21 @@ mod tests {
         system.tick(&mut manager, 0);
         assert!(manager.state_ref().recording.items().is_empty());
         assert!(hub.recordings().is_empty());
+    }
+
+    #[test]
+    fn the_first_tick_lists_saved_recordings_without_a_refresh() {
+        let hub = recording_hub(2);
+        let meta = seed(hub, &opus_frames(2));
+        let mut manager = recording_manager();
+        let mut system = RecordingSystem::new(Some(hub), None);
+        assert!(manager.state_ref().recording.items().is_empty());
+
+        system.tick(&mut manager, 0);
+        let listed = manager.state_ref().recording.items();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, meta.id);
+        assert_eq!(listed[0].bytes, meta.bytes);
     }
 
     #[test]

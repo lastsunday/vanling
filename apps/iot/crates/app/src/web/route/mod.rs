@@ -1,7 +1,7 @@
 //! What a request means: the SPA's files and the API the page polls.
 
 use iot_core::drivers::credentials::CertNames;
-use iot_core::drivers::network::{ApList, Credentials, JoinRequest, Ssid};
+use iot_core::drivers::network::{ApList, Credentials, Ssid};
 use iot_core::drivers::playback::Sound;
 use iot_core::provision::BASE_URL;
 use iot_core::provision::scan::scan_json_len;
@@ -16,23 +16,20 @@ use iot_core::web::wire::{Bounded, Sink, push_usize};
 use crate::assets::WEB;
 use crate::shared::i18n::Lang;
 use crate::shared::intent::{
-    AudioIntent, BusinessIntent, GlowConfig, LightAction, LightConfig, LightMode, LightingControl,
-    LightingIntent, NavigationIntent, PlaybackAction, RecordingIntent, SettingsIntent,
-    SystemIntent, WebIntent,
+    AudioIntent, BusinessIntent, CertificateIntent, GlowConfig, LightAction, LightConfig,
+    LightMode, LightingControl, LightingIntent, NavigationIntent, NetworkIntent, PlaybackAction,
+    RecordingIntent, SettingsIntent, SystemIntent, WebIntent,
 };
-use crate::shared::model::{GlowScope, MAX_LIGHTS};
+use crate::shared::model::{CertInfo, DeviceFacts, GlowScope, MAX_LIGHTS, fingerprint_text};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::WebState;
 use crate::shared::ui::foundation::tag::Tag;
-use crate::state::NetworkCommand;
 use iot_core::light::Effect;
 
 pub struct Reply<'a> {
     pub response: Response<'a>,
-    /// Queued on the intent bus before the answer; the coordinator applies it later.
+    /// Queued on the intent bus; the owning service settles it and names any command.
     pub intent: Option<BusinessIntent>,
-    /// Handed straight to the link; the panel's own verbs reach it the same way.
-    pub network: Option<NetworkCommand>,
 }
 
 /// One answer per request, kept on the stack; the largest arm is a whole response.
@@ -43,25 +40,17 @@ pub enum Action<'a> {
     Scan(Response<'static>),
 }
 
-/// What the page shows about the anchor; the CA itself stays in the network task.
-#[derive(Clone, Copy)]
-pub struct CertInfo {
-    pub fingerprint: [u8; 32],
-    pub names: CertNames,
-}
-
 #[derive(Clone, Copy)]
 pub struct RequestFacts<'a> {
     pub setup: bool,
     pub key: DeviceKey,
     pub name: &'a [u8],
     pub mac: [u8; 6],
-    pub chip: &'a [u8],
+    pub device: DeviceFacts,
     pub state: Option<&'a WebState>,
     pub scan: Option<&'a ApList>,
     pub scan_generation: u32,
     pub heap_free: usize,
-    pub heap_total: usize,
     pub cert: Option<CertInfo>,
     pub web: WebConfig,
     /// Whether this build carries TLS; a no-TLS build forces the HTTP-only station page.
@@ -94,12 +83,10 @@ pub fn route<'a>(
                 Some(asset) if asset.path == "/" => Action::Reply(Reply {
                     response: asset::respond(entry, request.accepts_gzip()),
                     intent: None,
-                    network: None,
                 }),
                 Some(asset) => Action::Reply(Reply {
                     response: asset::respond(asset, request.accepts_gzip()),
                     intent: None,
-                    network: None,
                 }),
                 // A captive probe asks for another host's path; a 200 entry there reads as "no portal".
                 None if request.method == Method::Get
@@ -113,13 +100,11 @@ pub fn route<'a>(
                     Action::Reply(Reply {
                         response: asset::respond(entry, request.accepts_gzip()),
                         intent: None,
-                        network: None,
                     })
                 }
                 None => Action::Reply(Reply {
                     response: asset::not_found(),
                     intent: None,
-                    network: None,
                 }),
             }
         }
@@ -173,8 +158,7 @@ fn api<'a>(
             };
             Action::Reply(Reply {
                 response: Response::json(b"{\"ok\":true}"),
-                intent: None,
-                network: Some(NetworkCommand::SetKey(key)),
+                intent: Some(BusinessIntent::Web(WebIntent::SetKey(key))),
             })
         }
         (Method::Get, "web") => {
@@ -205,8 +189,7 @@ fn api<'a>(
             };
             Action::Reply(Reply {
                 response: Response::json(b"{\"ok\":true}"),
-                intent: None,
-                network: Some(NetworkCommand::SetWeb(web)),
+                intent: Some(BusinessIntent::Web(WebIntent::SetWeb(web))),
             })
         }
         (Method::Get, "state") => {
@@ -217,7 +200,6 @@ fn api<'a>(
                 Some(len) => Action::Reply(Reply {
                     response: Response::json(&scratch[..len]),
                     intent: None,
-                    network: None,
                 }),
                 None => reply(Response::plain(
                     Status::ServiceUnavailable,
@@ -273,7 +255,6 @@ fn json<'a>(scratch: &'a mut [u8], write: impl FnOnce(&mut Bounded<'_>) -> usize
     Action::Reply(Reply {
         response: Response::json(&scratch[..len]),
         intent: None,
-        network: None,
     })
 }
 
@@ -305,13 +286,13 @@ fn write_device_fields(out: &mut impl Sink, comma: &mut bool, context: &RequestF
         && push_field(out, comma, "setup")
         && out.write(if context.setup { b"true" } else { b"false" })
         && push_field(out, comma, "fw")
-        && push_string(out, env!("CARGO_PKG_VERSION").as_bytes())
+        && push_string(out, context.device.firmware.as_bytes())
         && push_field(out, comma, "chip")
-        && push_string(out, context.chip)
+        && push_string(out, context.device.chip.as_bytes())
         && push_field(out, comma, "heap")
         && push_usize(out, context.heap_free)
         && push_field(out, comma, "heapTotal")
-        && push_usize(out, context.heap_total)
+        && push_usize(out, context.device.heap_total)
 }
 
 /// The compile-time module manifest, versioned with the WS protocol. Unknown module types and
@@ -500,21 +481,6 @@ fn cert_json(out: &mut Bounded<'_>, cert: &CertInfo) -> usize {
     if out.write(b"]}") { out.written() } else { 0 }
 }
 
-/// `AA:BB:...`, the form every browser's certificate view shows.
-fn fingerprint_text(fingerprint: &[u8; 32]) -> [u8; 95] {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let mut text = [0u8; 95];
-    for (index, byte) in fingerprint.iter().enumerate() {
-        let at = index * 3;
-        text[at] = HEX[usize::from(byte >> 4)];
-        text[at + 1] = HEX[usize::from(byte & 0xf)];
-        if index + 1 < fingerprint.len() {
-            text[at + 2] = b':';
-        }
-    }
-    text
-}
-
 fn action<'a>(request: &Request<'a>, context: &RequestFacts<'_>) -> Action<'a> {
     let Some(object) = Object::parse(request.body) else {
         return reply(Response::plain(
@@ -529,7 +495,6 @@ fn action<'a>(request: &Request<'a>, context: &RequestFacts<'_>) -> Action<'a> {
         Ok(effect) => Action::Reply(Reply {
             response: Response::json(b"{\"ok\":true}"),
             intent: effect.intent,
-            network: effect.network,
         }),
         Err(reason) => reply(Response::plain(Status::BadRequest, reason)),
     }
@@ -537,7 +502,6 @@ fn action<'a>(request: &Request<'a>, context: &RequestFacts<'_>) -> Action<'a> {
 
 pub(crate) struct Verb {
     pub intent: Option<BusinessIntent>,
-    pub network: Option<NetworkCommand>,
     /// A saved recording the link should stream back as binary chunks.
     #[cfg_attr(not(feature = "wifi"), allow(dead_code))]
     pub download: Option<u8>,
@@ -564,7 +528,6 @@ pub(crate) fn dispatch(
             };
             Ok(Verb {
                 intent: Some(BusinessIntent::Light { instance, action }),
-                network: None,
                 download: None,
             })
         }
@@ -578,7 +541,6 @@ pub(crate) fn dispatch(
                     control,
                     pct,
                 })),
-                network: None,
                 download: None,
             })
         }
@@ -591,7 +553,6 @@ pub(crate) fn dispatch(
                 intent: Some(BusinessIntent::Navigation(NavigationIntent::Go(
                     page.code(),
                 ))),
-                network: None,
                 download: None,
             })
         }
@@ -603,7 +564,6 @@ pub(crate) fn dispatch(
             };
             Ok(Verb {
                 intent: Some(BusinessIntent::Audio(intent)),
-                network: None,
                 download: None,
             })
         }
@@ -616,7 +576,6 @@ pub(crate) fn dispatch(
                     .ok_or("no playable sound")?;
                 Ok(Verb {
                     intent: Some(BusinessIntent::Playback(PlaybackAction::Play(sound))),
-                    network: None,
                     download: None,
                 })
             }
@@ -624,7 +583,6 @@ pub(crate) fn dispatch(
                 intent: Some(BusinessIntent::Playback(PlaybackAction::SetMuted(
                     object.bool("muted").ok_or("no muted value")?,
                 ))),
-                network: None,
                 download: None,
             }),
             _ => Err("no playback action"),
@@ -645,7 +603,6 @@ pub(crate) fn dispatch(
             }
             Ok(Verb {
                 intent,
-                network: None,
                 download: None,
             })
         }
@@ -696,7 +653,6 @@ fn web(object: &Object, context: &RequestFacts<'_>) -> Result<Verb, &'static str
     };
     Ok(Verb {
         intent: Some(BusinessIntent::Web(intent)),
-        network: None,
         download: None,
     })
 }
@@ -705,7 +661,6 @@ fn system(object: &Object) -> Result<Verb, &'static str> {
     match object.str("action") {
         Some("reboot") => Ok(Verb {
             intent: Some(BusinessIntent::System(SystemIntent::Reboot)),
-            network: None,
             download: None,
         }),
         _ => Err("no system action"),
@@ -713,70 +668,68 @@ fn system(object: &Object) -> Result<Verb, &'static str> {
 }
 
 fn cert(object: &Object) -> Result<Verb, &'static str> {
-    let command = match object.str("action") {
+    let intent = match object.str("action") {
         Some("names") => {
             let mut names = CertNames::empty();
             names
                 .set_from_text(object.str("names").unwrap_or(""))
                 .map_err(|_| "a name is a DNS hostname of at most 48 bytes")?;
-            NetworkCommand::SetCertNames(names)
+            CertificateIntent::SetNames(names)
         }
-        Some("regenerate") => NetworkCommand::RegenerateCa,
+        Some("regenerate") => CertificateIntent::Regenerate,
         _ => return Err("no cert action"),
     };
     Ok(Verb {
-        intent: None,
-        network: Some(command),
+        intent: Some(BusinessIntent::Certificate(intent)),
         download: None,
     })
 }
 
 fn recording(object: &Object) -> Result<Verb, &'static str> {
     let action = object.str("action").ok_or("no recording action")?;
+    let id = || {
+        object
+            .int("id")
+            .and_then(|id| u8::try_from(id).ok())
+            .ok_or("recording id is 0..255")
+    };
     let (intent, download) = match action {
-        "start" => (RecordingIntent::Start, None),
-        "stop" => (RecordingIntent::Stop, None),
-        "refresh" => (RecordingIntent::Refresh, None),
-        "stopPlay" => (RecordingIntent::StopPlay, None),
-        "play" | "delete" | "download" => {
-            let id = object.int("id").ok_or("no recording id")?;
-            let id = u8::try_from(id).map_err(|_| "recording id is 0..255")?;
-            match action {
-                "play" => (RecordingIntent::Play(id), None),
-                "delete" => (RecordingIntent::Delete(id), None),
-                _ => (RecordingIntent::Download(id), Some(id)),
-            }
-        }
+        "start" => (Some(RecordingIntent::Start), None),
+        "stop" => (Some(RecordingIntent::Stop), None),
+        "refresh" => (Some(RecordingIntent::Refresh), None),
+        "stopPlay" => (Some(RecordingIntent::StopPlay), None),
+        "play" => (Some(RecordingIntent::Play(id()?)), None),
+        "delete" => (Some(RecordingIntent::Delete(id()?)), None),
+        // The stream reads the store; it changes nothing the device must be intented about.
+        "download" => (None, Some(id()?)),
         _ => return Err("no recording action"),
     };
     Ok(Verb {
-        intent: Some(BusinessIntent::Recording(intent)),
-        network: None,
+        intent: intent.map(BusinessIntent::Recording),
         download,
     })
 }
 
 fn network(object: &Object, _context: &RequestFacts<'_>) -> Result<Verb, &'static str> {
     let action = object.str("action").ok_or("no network action")?;
-    let command = match action {
+    let intent = match action {
         "join" => {
             let ssid = object.str("ssid").ok_or("no ssid")?;
             let password = object.str("password").unwrap_or("");
             let credentials = Credentials::from_text(ssid, password)
                 .map_err(|_| "the radio refuses that network")?;
-            NetworkCommand::Join(JoinRequest::Typed(credentials))
+            NetworkIntent::Join(credentials)
         }
-        "leave" => NetworkCommand::Leave,
+        "leave" => NetworkIntent::Disconnect,
         "forget" => {
             let ssid = object.str("ssid").ok_or("no ssid")?;
-            NetworkCommand::Forget(Ssid::from_octets(ssid.as_bytes()))
+            NetworkIntent::Forget(Ssid::from_octets(ssid.as_bytes()))
         }
-        "rescan" => NetworkCommand::ScanNow,
+        "rescan" => NetworkIntent::Rescan,
         _ => return Err("no such network action"),
     };
     Ok(Verb {
-        intent: None,
-        network: Some(command),
+        intent: Some(BusinessIntent::Network(intent)),
         download: None,
     })
 }
@@ -818,7 +771,6 @@ fn lamp(object: &Object) -> Result<Verb, &'static str> {
                 effect,
             }),
         }),
-        network: None,
         download: None,
     })
 }
@@ -848,7 +800,6 @@ fn glow(object: &Object) -> Result<Verb, &'static str> {
                 peak: byte(object, "peak", 255)?,
             },
         ))),
-        network: None,
         download: None,
     })
 }
@@ -889,7 +840,6 @@ fn reply<'a>(response: Response<'a>) -> Action<'a> {
     Action::Reply(Reply {
         response,
         intent: None,
-        network: None,
     })
 }
 

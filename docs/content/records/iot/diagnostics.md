@@ -20,31 +20,31 @@ sort_by = "weight"
 ## 数据路径与边界
 
 - `apps/iot/crates/core/src/diagnostics.rs`：跨芯片模型 `ChipDiagnostics`、`ChipRevision`、`StackPeak`、`ResetReason`（稳定码 `0..6`：未知/上电/软件/看门狗/欠压/深度睡眠/其他）、`tenths_from_celsius()` 与 `LoadWindow`。
-- `apps/iot/crates/chip-esp/src/diagnostics.rs`：`ChipDiagnosticsSampler` 使用 `esp_hal::tsens`（`Config::default().with_range(MeasurementRange::Plus20To100C)`），只接受 `to_celsius()` 的校准结果，缺失校准返回 `None`，不使用 `to_uncalibrated_celsius()`；修订号来自 `esp_hal::efuse::chip_revision()`；S3 复用第二核栈水位，C6 返回 `None`；复位原因与连续崩溃次数来自 `boot.rs` 在 `note_boot()` 后保存的全局值。
+- `apps/iot/crates/chip-esp/src/diagnostics.rs`：`ChipDiagnosticsSampler` 的 C6 路径使用 `esp_hal::tsens`（`Config::default().with_range(MeasurementRange::Plus20To100C)`），只接受 `to_celsius()` 的校准结果，缺失校准返回 `None`，不使用 `to_uncalibrated_celsius()`。S3 由 `TemperatureSensor::new` 持有外设/时钟 guard 并配置量程 DAC，但每次采样前经 `SENS` 重新打开 TSENS 时钟与电源、等待 20k 个 TSENS 时钟周期稳定，再以 10 ms 超时轮询 `sar_tsens_ready`，超时返回 `None`；因为 Wi-Fi PHY 初始化会经 `phy_xpd_tsens()` 清掉 TSENS 电源位，而 `esp-hal` 1.3.0 的 S3 `get_temperature()` 对该等待没有超时。校准值取自 `esp_hal::efuse::temperature_sensor_calibration()`，换算沿用 Plus20To100C 公式（`raw * 0.4386 + 27.88 - 20.52 - calibration / 10`）。修订号来自 `esp_hal::efuse::chip_revision()`；S3 复用第二核栈水位，C6 返回 `None`；复位原因与连续崩溃次数来自 `boot.rs` 在 `note_boot()` 后保存的全局值。
 - `apps/iot/crates/bsp-esp`：只在板模块接线 `TSENS` 并实现 `HasDiagnostics`，业务层不接触引脚或外设。
 - `apps/iot/crates/app`：`WebSystem` 每 2 秒采样一次写入 `DeviceState.diagnostics`；`WebHealth` 将诊断字段写入 `health` JSON，可选字段可为 `null`，最坏情况缓冲 `STATE_BYTES = 1920`。CPU 负载由协调器主循环按实际经过时间统计一秒窗口。
 - `apps/iot-ui`：`temperatureC10` 是整数十分之一摄氏度，显示为 `42.7 °C`；旧固件缺失字段时 Monitor 隐藏曲线，System 与 Overview 仍显示诊断行/卡片并落到 `—`。
 
 ## 真机读数
 
-构建指纹：基于 `9ed8ec0b` 的 2026-12-22 未提交工作树，分别烧录 S3 与 C6 后从局域网 `/api/v1/state` 读取（真机标识不写入仓库）。
+构建指纹：基于 `8bcb9de7` 的 2026-12-25 未提交工作树（含 S3 TSENS 重上电与超时修复），分别烧录 S3 与 C6 后从局域网 `/api/v1/state` 读取（真机标识不写入仓库）。
 
 | 板卡与场景 | 读数 |
 | --- | --- |
-| S3 启动（`system reboot` 软件复位） | ROM `rst:0x3 (RTC_SW_SYS_RST)`；应用日志 `[BOOT] reset reason Some(CoreSw) (2); 0 crashed boot(s) in a row; Normal start`；API `resetReason=2`、`crashedBoots=0` |
-| S3 菜单页空闲 45 s | 温度恒为 **46.4 °C**；CPU 负载 **1–3%**；第二核栈 **3328 / 8192 B**；修订号 **0.2** |
-| S3 Camera 页持续 60 s | 温度 **46.4 → 47.3 °C**；进入页面后 CPU 负载升至 **28–33%**；第二核栈仍为 **3328 / 8192 B** |
-| S3 看门狗复位校验 | 人为 `watchdog-reset` 后 `resetReason=3`、`crashedBoots=1`；随后正常软件重启恢复 `resetReason=2`、`crashedBoots=0` |
-| C6 启动 | 应用日志 `[BOOT] reset reason Some(CoreUsbUart) (6); 0 crashed boot(s) in a row; Normal start`；API `resetReason=6`、`crashedBoots=0` |
-| C6 空闲 45 s（headless） | 温度 **59.0–59.4 °C**；CPU 负载 **8%**；修订号 **0.2**；`stackUsed=null`、`stackTotal=null` |
+| S3 连续复位 3 次 | 每次启动日志均为 `[BOOT] reset reason Some(CoreUsbUart) (6); 0 crashed boot(s) in a row; Normal start`，约 2.98 s 出现 `[WATCHDOG] the first frame was shown and the network path settled; this boot is healthy`，无 5 s 看门狗复位 |
+| S3 菜单页空闲 18–23 s | 温度 **43.4 → 47.3 °C**；CPU 负载 **1–5%**；第二核栈 **3328 / 8192 B**；修订号 **0.2** |
+| S3 Camera 页持续 60 s（2026-12-22 工作树） | 温度 **46.4 → 47.3 °C**；进入页面后 CPU 负载升至 **28–33%**；第二核栈仍为 **3328 / 8192 B** |
+| S3 看门狗复位校验（2026-12-22 工作树） | 人为 `watchdog-reset` 后 `resetReason=3`、`crashedBoots=1`；随后正常软件重启恢复 `resetReason=2`、`crashedBoots=0` |
+| C6 启动（headless） | 日志 `[BOOT] reset reason Some(CoreUsbUart) (6); 0 crashed boot(s) in a row; Normal start`，约 2.1 s 出现 healthy；API `resetReason=6`、`crashedBoots=0`，`stackUsed=null`、`stackTotal=null` |
+| C6 启动后 43 s 空闲 | 温度 **62.0 °C**；CPU 负载 **9%**；修订号 **0.2** |
 
-C6 这块板只有 WS2812 与 Boot 键、没有产品负载路径，因此没有 C6 加压温升读数。C6 空闲芯片温度比 S3 高约 13 °C，是当前板卡实测事实，不能反推环境温度。
+C6 这块板只有 WS2812 与 Boot 键、没有产品负载路径，因此没有 C6 加压温升读数。C6 空闲芯片温度比 S3 高约 15 °C，是当前板卡实测事实，不能反推环境温度。
 
 ## 阈值校准
 
 UI 阈值仍为 **70.0 °C 警告**、**85.0 °C 严重**（`CHIP_TEMP_WARN_C10 = 700`、`CHIP_TEMP_CRITICAL_C10 = 850`）。
 
-- 实测最高正常空闲温度是 C6 的 59.4 °C，距警告线 10.6 °C、距严重线 25.6 °C；S3 加压峰值 47.3 °C，距警告线 22.7 °C。当前读数不会触发误报。
+- 实测最高正常空闲温度是 C6 的 62.0 °C，距警告线 8.0 °C、距严重线 23.0 °C；S3 加压峰值 47.3 °C，距警告线 22.7 °C。当前读数不会触发误报。
 - 这是界面预警分级，不是芯片厂给出的结温上限；CPU 负载估算不参与告警。
 - 未测项：C6 带载温升、环境温度与芯片内部读数的差值。若 C6 在更高环境温度下接近警告线，应先补测再调阈值。
 

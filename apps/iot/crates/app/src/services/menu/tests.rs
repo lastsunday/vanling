@@ -259,6 +259,11 @@ fn a_press_that_never_moves_still_reaches_its_button() {
         backed: ALL,
         ..DeviceState::default()
     };
+    let offset = i32::from(page.scroll.areas()[0].offset);
+    let rect = layout(&page)
+        .rect(PageId::Env.code() as u16 + 1)
+        .expect("`Env` is listed");
+    scroll_to(&mut page, rect.y + rect.h / 2 + offset);
     let (x, y) = page
         .button_centre(&layout(&page), PageId::Env)
         .expect("`Env` is listed");
