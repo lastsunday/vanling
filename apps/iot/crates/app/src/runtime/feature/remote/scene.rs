@@ -663,6 +663,7 @@ impl SceneScreen {
             || generations.topology_gen != self.generations.topology_gen
             || generations.viewport_gen != self.generations.viewport_gen
             || generations.layout_gen != self.generations.layout_gen;
+        let epoch_changed = generations.state_epoch != self.generations.state_epoch;
         self.generations = generations;
         if viewport_changed {
             for view in &mut self.views {
@@ -721,6 +722,13 @@ impl SceneScreen {
             Some(prev) => scene.diff(prev),
             None => full_patch(scene),
         };
+        if epoch_changed && patch.is_empty() {
+            // An action can move the projection epoch without changing the scene; resync so
+            // clients stop presenting the stale header on their next pointer.
+            for view in &mut self.views {
+                view.need_baseline = true;
+            }
+        }
         if !patch.full {
             let mut kept = Vec::with_capacity(patch.resources.len());
             for resource in patch.resources.drain(..) {
@@ -971,6 +979,21 @@ mod tests {
     }
 
     #[test]
+    fn an_epoch_change_without_a_scene_delta_resends_a_baseline() {
+        let first = scene(b"a");
+        let mut screen = SceneScreen::new(0);
+        assert!(screen.add_view(1, DEVICE_CAPS));
+        let sent = screen.update(&first, gens(1));
+        let _ = screen.ack(1, sent[0].1);
+        assert!(screen.update(&first, gens(1)).is_empty());
+        let epoch = screen.update(&first, gens(2));
+        assert_eq!(epoch.len(), 1);
+        assert_eq!(epoch[0].2.kind, FrameKind::Baseline);
+        assert!(payload(&epoch[0]).full);
+        assert_eq!(screen.generations(), gens(2));
+    }
+
+    #[test]
     fn resources_are_cached_by_hash_across_updates() {
         let first = scene(b"one");
         let mut screen = SceneScreen::new(0);
@@ -1117,7 +1140,7 @@ mod tests {
         assert!(drained.is_empty());
         // Another view receives the same cached bytes under its own sequence.
         assert!(screen.add_view(2, DEVICE_CAPS));
-        let baseline = screen.update_with_frame(&scene, gens(2), None);
+        let baseline = screen.update_with_frame(&scene, gens(1), None);
         assert_eq!(baseline.len(), 1);
         assert_eq!(baseline[0].0, 2);
         let resource2 = screen.ack(2, baseline[0].1);

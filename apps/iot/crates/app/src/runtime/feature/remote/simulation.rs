@@ -301,15 +301,15 @@ fn scene_host_simulation_heavy_pages_fall_back_with_hysteresis_and_bounded_cache
         scene
     }
 
-    let gens = |epoch: u32| Generations::new(0, 1, 1, 1, epoch);
+    let gens = || Generations::new(0, 1, 1, 1, 1);
     let mut screen = SceneScreen::new(0);
     assert!(screen.add_view(1, scene::DEVICE_CAPS));
     let pixels = pattern(64, 64, 3);
-    let frame = |screen: &mut SceneScreen, count: u16, epoch: u32| {
+    let frame = |screen: &mut SceneScreen, count: u16| {
         let scene = heavy_scene(count);
         let mut sent = screen.update_with_frame(
             &scene,
-            gens(epoch),
+            gens(),
             Some(ScenePixels {
                 pixels: &pixels,
                 width: 64,
@@ -339,10 +339,10 @@ fn scene_host_simulation_heavy_pages_fall_back_with_hysteresis_and_bounded_cache
 
     let heavy = u16::try_from(SCENE_HEAVY_NODES).unwrap() + 8;
     // Frame 1 is below the fallback streak threshold: still full on the first pass.
-    let (_, text) = frame(&mut screen, heavy, 1);
+    let (_, text) = frame(&mut screen, heavy);
     assert!(text, "first heavy frame only starts the hysteresis streak");
     // Second consecutive heavy frame crosses FALLBACK_HYSTERESIS and switches to bitmaps.
-    let (baseline, text) = frame(&mut screen, heavy, 2);
+    let (baseline, text) = frame(&mut screen, heavy);
     assert_eq!(
         baseline,
         Some(true),
@@ -352,12 +352,12 @@ fn scene_host_simulation_heavy_pages_fall_back_with_hysteresis_and_bounded_cache
     assert!(screen.cached_bytes() <= scene::MAX_SCENE_RESOURCE_BYTES);
 
     // Returning light is delayed by RECOVER_HYSTERESIS (4) consecutive frames.
-    for epoch in 3..6 {
-        let (baseline, text) = frame(&mut screen, 4, epoch);
-        assert_eq!(baseline, None, "recovery frame {epoch} stays in fallback");
+    for step in 1..=3 {
+        let (baseline, text) = frame(&mut screen, 4);
+        assert_eq!(baseline, None, "recovery frame {step} stays in fallback");
         assert!(!text);
     }
-    let (baseline, text) = frame(&mut screen, 4, 6);
+    let (baseline, text) = frame(&mut screen, 4);
     assert_eq!(
         baseline,
         Some(true),
@@ -391,7 +391,7 @@ fn scene_host_simulation_heavy_pages_fall_back_with_hysteresis_and_bounded_cache
     let scene = builder.finish();
     let mut sent = cache_screen.update_with_frame(
         &scene,
-        gens(1),
+        gens(),
         Some(ScenePixels {
             pixels: &pixels,
             width: 64,

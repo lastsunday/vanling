@@ -148,6 +148,34 @@ fn actions_count_user_and_web_requests_but_not_reports_or_cleanup() {
 }
 
 #[test]
+fn projection_epoch_advances_on_actions_but_not_worker_reports() {
+    let mut manager = DeviceManager::new();
+    let initial = manager.topology().state_epoch();
+    manager.apply_business(BusinessIntent::Link(LinkIntent::Mac([0; 6])));
+    manager.apply_business(BusinessIntent::Web(WebIntent::Stats {
+        served: 4,
+        heap_free: 1_024,
+        rx_bytes: 0,
+        tx_bytes: 0,
+        ws_sessions: 0,
+        ws_rx_bytes: 0,
+        ws_tx_bytes: 0,
+        ws_rx_messages: 0,
+        ws_tx_messages: 0,
+        web: iot_core::web::WebConfig::DEFAULT,
+    }));
+    assert_eq!(
+        manager.topology().state_epoch(),
+        initial,
+        "reports that paint no remote frame keep the epoch stable"
+    );
+    manager.apply_business(BusinessIntent::Settings(SettingsIntent::SetLang {
+        lang: crate::shared::i18n::Lang::En,
+    }));
+    assert_eq!(manager.topology().state_epoch(), initial.wrapping_add(1));
+}
+
+#[test]
 fn a_copied_value_reaches_the_device_clipboard_and_never_a_log() {
     let mut manager = DeviceManager::new();
     let mut bytes = [0u8; CLIP_BYTES];

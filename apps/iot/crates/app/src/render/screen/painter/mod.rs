@@ -255,16 +255,62 @@ impl ScreenPainter for AppPainter {
             self.reset();
             return;
         };
+        let screen_id = target.screen_id;
+        let width = target.width;
+        let height = target.height;
         let ground = target.ground;
-        let mut panel = self.panel(target, context, frame.theme);
-        panel.declare(frame, |snapshot, ui| {
-            CameraPage::view_frame(snapshot, ui, readout)
-        });
+        {
+            let mut panel = self.panel(
+                ScreenTarget {
+                    screen_id,
+                    frame: &mut *target.frame,
+                    width,
+                    height,
+                    ground,
+                },
+                context,
+                frame.theme,
+            );
+            panel.declare(frame, |snapshot, ui| {
+                CameraPage::view_frame(snapshot, ui, readout)
+            });
+        }
         self.layout = Layout::EMPTY;
         // The camera wrote its own pixels into this buffer: the next page paint cannot start
         // from them.
         self.reset();
         self.footer = Some(FooterPrint::of(frame, self.overlay, context, ground));
+        #[cfg(any(
+            feature = "remote-mirror",
+            feature = "remote-semantic",
+            feature = "remote-scene"
+        ))]
+        {
+            use crate::runtime::feature::remote::hub;
+            #[cfg(feature = "remote-mirror")]
+            if iot_core::drivers::capture::wanted(screen_id) {
+                use iot_core::drivers::capture::CapturedFrame;
+                self.capture.deliver(CapturedFrame {
+                    screen_id,
+                    frame: &*target.frame,
+                    width,
+                    height,
+                    damage: self.damage,
+                    at_ms: 0,
+                });
+            }
+            if hub::has_demand(screen_id) {
+                hub::offer_snapshot_with_pixels(
+                    screen_id,
+                    frame,
+                    Some(crate::runtime::feature::remote::ScenePixels {
+                        pixels: &*target.frame,
+                        width,
+                        height,
+                    }),
+                );
+            }
+        }
     }
 
     fn paint_footer(

@@ -783,4 +783,48 @@ fn remote_demand_gates_pixel_capture_and_projects_each_form() {
     hub::detach(mirror);
     assert!(!capture::wanted(0), "the last mirror view drops the demand");
     assert!(!hub::has_demand(0));
+
+    let camera = FrameSnapshot {
+        page: PageId::Camera,
+        ..FrameSnapshot::default()
+    };
+    let paint_camera = |painter: &mut AppPainter, buffer: &mut [u8]| {
+        painter.paint_camera(
+            ScreenTarget {
+                screen_id: 0,
+                frame: buffer,
+                width: WIDTH,
+                height: HEIGHT,
+                ground: None,
+            },
+            iot_core::drivers::camera::CameraSnapshot::STARTING,
+            context(),
+            &camera,
+        );
+    };
+
+    let (semantic, _, _) =
+        hub::attach(Form::Semantic, 0, current, CAP_SEMANTIC).expect("semantic view");
+    paint_camera(&mut painter, &mut scratch);
+    let baseline = hub::take_outgoing(semantic).expect("camera semantic baseline");
+    assert_eq!(baseline.kind, FrameKind::Baseline);
+    hub::detach(semantic);
+
+    let (scene, _, _) = hub::attach(Form::Scene, 0, current, CAP_SCENE).expect("scene view");
+    paint_camera(&mut painter, &mut scratch);
+    let scene_frame = hub::take_outgoing(scene).expect("camera scene baseline");
+    assert!(matches!(
+        scene_frame.kind,
+        FrameKind::Baseline | FrameKind::Patch
+    ));
+    hub::detach(scene);
+
+    let (mirror, _, _) = hub::attach(Form::Mirror, 0, current, CAP_JPEG).expect("mirror view");
+    paint_camera(&mut painter, &mut scratch);
+    let keyframe = hub::take_outgoing(mirror).expect("camera mirror keyframe");
+    assert_eq!(keyframe.kind, FrameKind::Keyframe);
+    assert!(keyframe.payload.starts_with(&[0xff, 0xd8]));
+    hub::detach(mirror);
+    assert!(!capture::wanted(0));
+    assert!(!hub::has_demand(0));
 }

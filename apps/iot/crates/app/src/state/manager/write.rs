@@ -81,7 +81,11 @@ impl DeviceManager {
             self.services.leave(leaving);
             self.services.enter(landed);
         }
-        self.topology.touch_state();
+        // Remote generations stay stable across worker reports whose updates paint no remote
+        // frame; only actions and page changes advance the projection epoch.
+        if intent.is_action() || landed != leaving {
+            self.topology.touch_state();
+        }
         if landed != leaving {
             self.topology.touch_layouts();
         }
