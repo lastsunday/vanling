@@ -203,14 +203,14 @@ bench             → { lib::run_with, services::network::{controller, shape}, s
 
 ### 远程屏四形态与多屏模型
 
-“把界面放到别处”按**谁算显示、传什么、谁拥有状态/Layout/命中**分为四形态，各自独立 feature、页面、通道、会话与协议，不复用一个 `RemotePage` 模式开关，详见[远程屏协议与多屏模型](@/development/iot/remote.md)：
+“把界面放到别处”按**谁算显示、传什么、谁拥有状态/Layout/命中**分为四形态，共享单一 `remote` 运行时 feature（S3 与 host 开启，C6 由 stub 接管），页面、通道、会话与协议仍各自独立，不复用一个 `RemotePage` 模式开关，详见[远程屏协议与多屏模型](@/development/iot/remote.md)：
 
 | 形态 | feature / 页面 / 通道 | 谁算显示 | 线上传什么 |
 | --- | --- | --- | --- |
 | 1 现有 WebUI | 现有 `/ws`、`WebState`、`Service::apply` | 浏览器原生控制台 | 语义事实（页面、链路、灯、音频、播放、媒体、`describe`/`manifest`） |
-| 2 像素镜像 | `remote-mirror` / `RemoteMirrorPage` / `/ws/mirror` | 设备逐像素 | 关键帧 JPEG 与小损伤 RAW RGB565 patch；浏览器只缩放 |
-| 3 语义快照 | `remote-semantic` / `RemoteSemanticPage` / `/ws/semantic` | 浏览器按设备几何画原生控件 | 版本化语义快照与控件几何/焦点/IME |
-| 4 场景/分布式 | `remote-scene` / `RemoteScenePage` / `/ws/scene` | 浏览器按 display list 渲染；复杂叶子回退设备位图 | 稳定节点 ID、run/glyph 引用、资源哈希、增量与位图回退 |
+| 2 像素镜像 | `remote` / `RemoteMirrorPage` / `/ws/mirror` | 设备逐像素 | 关键帧 JPEG 与小损伤 RAW RGB565 patch；浏览器只缩放 |
+| 3 语义快照 | `remote` / `RemoteSemanticPage` / `/ws/semantic` | 浏览器按设备几何画原生控件 | 版本化语义快照与控件几何/焦点/IME |
+| 4 场景/分布式 | `remote` / `RemoteScenePage` / `/ws/scene` | 浏览器 WASM 运行共享 Rust UI 框架与渲染器，Canvas 只显示最终像素 | 共享 snapshot 基线/增量分块与真实图像资源（RGB565/RGB888） |
 
 旧形态 1 的页面、`WebState`、`/ws` 帧与页面状态机保持不变；新形态不读 `WebState` 私有字段或设备内 `PageDescriptor`/`PageSnapshot`。设备以 `Screen`/`Topology` 为多屏权威（稳定 `screen_id`、`topology_gen`/`viewport_gen`/`layout_gen`/`state_epoch` 保留在帧与输入中），v1 先同屏多视图镜像与多虚拟屏共享页面状态，独立 per-screen 页栈、跨虚拟屏 span/wall、每屏 lease、自动窗口摆放与混合语义控制树仅预留。
 

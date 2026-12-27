@@ -10,17 +10,7 @@ use iot_core::drivers::capture::CapturedFrame;
 use iot_core::remote::ScenePixels;
 
 /// The render-owned seam a remote view plugs into; the entry wires the runtime handle through it.
-#[cfg_attr(
-    any(
-        not(any(
-            feature = "remote-mirror",
-            feature = "remote-semantic",
-            feature = "remote-scene"
-        )),
-        not(feature = "localpage")
-    ),
-    allow(dead_code)
-)]
+#[cfg_attr(not(feature = "localpage"), allow(dead_code))]
 pub(crate) trait RemoteSink {
     fn offer_frame(&self, frame: CapturedFrame<'_>);
     fn has_demand(&self, screen_id: u8) -> bool;

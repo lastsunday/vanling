@@ -75,6 +75,12 @@ export function generationsOf(
   return { screen_id, topology_gen, viewport_gen, layout_gen, state_epoch };
 }
 
+export function remoteGenerationKey(generations: Generations | null): string | null {
+  return generations
+    ? `${generations.topology_gen}:${generations.viewport_gen}:${generations.layout_gen}:${generations.state_epoch}`
+    : null;
+}
+
 export interface Header {
   version: number;
   kind: FrameKind;
@@ -242,6 +248,12 @@ function parseMirrorFields(object: Record<string, unknown>): MirrorConfig | null
   return { quality, max_fps };
 }
 
+function mirrorWireFields(mirror: MirrorConfig | undefined): Record<string, number> {
+  return mirror
+    ? { mirror_quality: mirror.quality & 0xff, mirror_fps: mirror.max_fps & 0xff }
+    : {};
+}
+
 export interface Hello {
   screen_id: number;
   key: string;
@@ -256,9 +268,7 @@ export function encodeHello(hello: Hello): string {
     screen_id: hello.screen_id,
     key: hello.key,
     caps: hello.capabilities >>> 0,
-    ...(hello.mirror
-      ? { mirror_quality: hello.mirror.quality & 0xff, mirror_fps: hello.mirror.max_fps & 0xff }
-      : {}),
+    ...mirrorWireFields(hello.mirror),
   });
 }
 
@@ -330,9 +340,7 @@ export function encodeReady(ready: Ready): string {
     caps: ready.capabilities >>> 0,
     session: ready.session >>> 0,
     buttons: ready.buttons.map((button) => ({ id: button.id & 0xff, label: button.label })),
-    ...(ready.mirror
-      ? { mirror_quality: ready.mirror.quality & 0xff, mirror_fps: ready.mirror.max_fps & 0xff }
-      : {}),
+    ...mirrorWireFields(ready.mirror),
   });
 }
 
@@ -434,6 +442,22 @@ export function parseDetach(text: string): Detach | null {
 
 export type PointerPhase = 'down' | 'move' | 'up' | 'cancel';
 
+const POINTER_PHASES: readonly PointerPhase[] = ['down', 'move', 'up', 'cancel'];
+const POINTER_PHASE_CODES: Record<PointerPhase, number> = {
+  down: 0,
+  move: 1,
+  up: 2,
+  cancel: 3,
+};
+
+function clampInt16(value: number): number {
+  return Math.max(-32768, Math.min(32767, Math.round(value)));
+}
+
+function isPointerPhase(value: unknown): value is PointerPhase {
+  return typeof value === 'string' && POINTER_PHASES.includes(value as PointerPhase);
+}
+
 export interface PointerInput {
   id: number;
   seq: number;
@@ -449,8 +473,8 @@ export function encodePointer(input: PointerInput): string {
     ...generationsFields(input.generations),
     id: input.id & 0xff,
     seq: input.seq >>> 0,
-    x: Math.max(-32768, Math.min(32767, Math.round(input.x))),
-    y: Math.max(-32768, Math.min(32767, Math.round(input.y))),
+    x: clampInt16(input.x),
+    y: clampInt16(input.y),
     phase: input.phase,
   });
 }
@@ -472,7 +496,7 @@ export function parsePointer(text: string): PointerInput | null {
     seq === null ||
     x === null ||
     y === null ||
-    (phase !== 'down' && phase !== 'move' && phase !== 'up' && phase !== 'cancel')
+    !isPointerPhase(phase)
   ) {
     return null;
   }
@@ -523,9 +547,9 @@ export function encodePointerPayload(input: PointerInput): Uint8Array {
   const view = new DataView(out.buffer);
   out[0] = input.id & 0xff;
   view.setUint32(1, input.seq >>> 0, true);
-  view.setInt16(5, Math.max(-32768, Math.min(32767, Math.round(input.x))), true);
-  view.setInt16(7, Math.max(-32768, Math.min(32767, Math.round(input.y))), true);
-  out[9] = { down: 0, move: 1, up: 2, cancel: 3 }[input.phase];
+  view.setInt16(5, clampInt16(input.x), true);
+  view.setInt16(7, clampInt16(input.y), true);
+  out[9] = POINTER_PHASE_CODES[input.phase];
   return out;
 }
 
@@ -537,13 +561,12 @@ export function decodePointerPayload(
     return null;
   }
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const phases: PointerPhase[] = ['down', 'move', 'up', 'cancel'];
   return {
     id: bytes[0]!,
     seq: view.getUint32(1, true),
     x: view.getInt16(5, true),
     y: view.getInt16(7, true),
-    phase: phases[bytes[9]! > 3 ? 3 : bytes[9]!]!,
+    phase: POINTER_PHASES[bytes[9]! > 3 ? 3 : bytes[9]!]!,
   };
 }
 
@@ -674,13 +697,7 @@ export type ServerMessage =
   | ({ t: 'config' } & MirrorConfig);
 
 export function parseServerMessage(text: string): ServerMessage | null {
-  let object: Record<string, unknown> | null;
-  try {
-    const parsed: unknown = JSON.parse(text);
-    object = isRecord(parsed) ? parsed : null;
-  } catch {
-    return null;
-  }
+  const object = parseJsonObject(text);
   if (!object || typeof object.t !== 'string') {
     return null;
   }

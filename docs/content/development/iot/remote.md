@@ -5,16 +5,16 @@ weight = 25
 
 # 远程屏协议与多屏模型
 
-设备屏幕不再只有“把像素发出去”一种形态。判据是**谁算显示、传什么、谁拥有状态与命中**；四种形态各自独立成 feature、页面、通道、会话与协议，不复用一个 `RemotePage` 模式开关。
+设备屏幕不再只有“把像素发出去”一种形态。判据是**谁算显示、传什么、谁拥有状态与命中**；四种形态共享单一 `remote` 运行时 feature，页面、通道、会话与协议仍各自独立，不复用一个 `RemotePage` 模式开关。`remote` 在 `lckfb-szpi-esp32s3` 与 host 开启、C6 不启；关闭态没有远程路由与输入仲裁，`RemoteHub` 由同签名 stub 接管。
 
 ## 四形态边界
 
 | 形态 | 设备 feature / 页面 / 通道 | 谁算显示 | 线上传什么 | 状态、Layout、命中 |
 | --- | --- | --- | --- | --- |
 | 1 现有 WebUI | 现有 `/ws`、`WebState`、`Service::apply` | 浏览器原生控制台 | 语义事实（页面、链路、灯、音频、播放、媒体、`describe`/`manifest`） | 设备拥有状态与业务，浏览器只发动作 |
-| 2 像素镜像 | `remote-mirror` / `RemoteMirrorPage` / `/ws/mirror` | 设备逐像素绘制 | 首帧/整屏 JPEG 关键帧与小损伤 RAW RGB565 patch；可协商画质与最大帧率 | 设备拥有全部；浏览器只缩放显示、回传触点与按键 |
-| 3 语义快照 | `remote-semantic` / `RemoteSemanticPage` / `/ws/semantic` | 浏览器按设备几何画原生控件，不自由重排 | 版本化语义快照（VSM2，兼容 VSM1）与控件几何/焦点/值 | 设备拥有状态、业务、Layout 与命中；浏览器发焦点/IME/指针/语义操作 |
-| 4 场景/分布式 | `remote-scene` / `RemoteScenePage` / `/ws/scene` | 浏览器 WASM 运行与设备相同的共享 Rust UI 框架和渲染器，Canvas 只显示最终像素 | 共享 snapshot 基线/增量分块与真实图像资源（RGB565/RGB888） | 设备拥有状态、Layout 与命中；浏览器只渲染与回传输入 |
+| 2 像素镜像 | `remote` / `RemoteMirrorPage` / `/ws/mirror` | 设备逐像素绘制 | 首帧/整屏 JPEG 关键帧与小损伤 RAW RGB565 patch；可协商画质与最大帧率 | 设备拥有全部；浏览器只缩放显示、回传触点与按键 |
+| 3 语义快照 | `remote` / `RemoteSemanticPage` / `/ws/semantic` | 浏览器按设备几何画原生控件，不自由重排 | 版本化语义快照（VSM2，兼容 VSM1）与控件几何/焦点/值 | 设备拥有状态、业务、Layout 与命中；浏览器发焦点/IME/指针/语义操作 |
+| 4 场景/分布式 | `remote` / `RemoteScenePage` / `/ws/scene` | 浏览器 WASM 运行与设备相同的共享 Rust UI 框架和渲染器，Canvas 只显示最终像素 | 共享 snapshot 基线/增量分块与真实图像资源（RGB565/RGB888） | 设备拥有状态、Layout 与命中；浏览器只渲染与回传输入 |
 
 形态 1 的行为、`WebState`、`/ws` 帧与旧页面状态机保持不变。形态 2/3/4 不读 `WebState` 的页面私有字段，也看不到 `PageDescriptor` / `PageSnapshot` 的设备内概念（如口令草稿）。可选“混合语义控制树”（形态 3 里嵌形态 4 子树）仅预留，不在 v1 启用。
 

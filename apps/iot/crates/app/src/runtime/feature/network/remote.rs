@@ -8,7 +8,7 @@ use embassy_futures::select::{Either, select};
 use embassy_time::{Duration, Instant, Timer};
 use iot_core::remote::{FrameKind, Generations, Header};
 use iot_core::web::json::Object;
-use iot_core::web::{Request, Response, Status};
+use iot_core::web::{Method, Request, Response, Status};
 
 use super::LinkWatch;
 use super::tls::Stream;
@@ -24,6 +24,32 @@ const REMOTE_RX_BYTES: usize = 2_048;
 const AUTH_WINDOW: Duration = Duration::from_secs(5);
 const TICK: Duration = Duration::from_millis(25);
 const ACK_TIMEOUT: Duration = Duration::from_millis(1_000);
+
+/// Serves a remote WebSocket GET; returns whether the path matched.
+pub(super) async fn try_serve(
+    stream: &mut Stream<'_, '_>,
+    request: &Request<'_>,
+    watch: &LinkWatch,
+) -> bool {
+    if request.method != Method::Get {
+        return false;
+    }
+    let Some(form) = remote_form(request.path) else {
+        return false;
+    };
+    watch.note_served();
+    serve(stream, request, watch, form).await;
+    true
+}
+
+fn remote_form(path: &str) -> Option<Form> {
+    match path {
+        "/ws/mirror" => Some(Form::Mirror),
+        "/ws/semantic" => Some(Form::Semantic),
+        "/ws/scene" => Some(Form::Scene),
+        _ => None,
+    }
+}
 
 /// Serves one remote channel after a successful key hello; always drops its view.
 pub(super) async fn serve(
@@ -573,6 +599,17 @@ fn semantic_code(error: SemanticError) -> ErrorCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_legacy_websocket_stays_on_its_control_lane_and_remote_paths_are_exact() {
+        assert!(remote_form("/ws").is_none());
+        assert!(remote_form("/ws/").is_none());
+        assert!(remote_form("/ws/mirror/").is_none());
+        assert!(remote_form("/ws/scene?x=1").is_none());
+        assert!(remote_form("/ws/mirror").is_some());
+        assert!(remote_form("/ws/semantic").is_some());
+        assert!(remote_form("/ws/scene").is_some());
+    }
 
     #[test]
     fn semantic_op_messages_parse_activate_value_and_commit() {

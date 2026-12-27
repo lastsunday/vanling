@@ -1,4 +1,4 @@
-//! Shape 3 (`remote-semantic`, `/ws/semantic`): versioned semantic snapshots plus explicit
+//! Shape 3 (`/ws/semantic`): versioned semantic snapshots plus explicit
 //! focus and IME control messages. The device keeps state, Layout and hit authority.
 
 use alloc::sync::Arc;

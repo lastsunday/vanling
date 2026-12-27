@@ -7,7 +7,7 @@ pub(crate) mod system;
 pub mod workers;
 
 use crate::runtime::feature::input::IntentBus;
-use crate::runtime::feature::remote::hub::RemoteHub;
+use crate::runtime::feature::remote::RemoteHub;
 use crate::runtime::workers::{CaptureWindow, FeedWake, MediaWake, Network, Playback, Web};
 use iot_core::boot::Readiness;
 

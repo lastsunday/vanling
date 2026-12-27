@@ -2,22 +2,22 @@
 title = "Remote Screen Protocols and Multi-Screen Model"
 weight = 25
 [extra]
-source_file_hash = "f4c631764190154c377babaea3ba84e95eeeda92"
-translated_at = "2026-12-26T15:34:56Z"
+source_file_hash = "c422513528373a7026a4768230ed17196de5d0ee"
+translated_at = "2026-12-27T06:11:39Z"
 +++
 
 # Remote Screen Protocols and Multi-Screen Model
 
-A device screen is no longer only "ship the pixels". The test is **who computes the display, what travels, and who owns state and hit testing**. The four forms are separate features, pages, channels, sessions and protocols; they never share one `RemotePage` mode switch.
+A device screen is no longer only "ship the pixels". The test is **who computes the display, what travels, and who owns state and hit testing**. The four forms share one `remote` runtime feature while keeping separate pages, channels, sessions and protocols; they never share one `RemotePage` mode switch. `remote` is enabled by `lckfb-szpi-esp32s3` and host and disabled on the C6; off, there are no remote routes or input arbitration, and a same-signature `RemoteHub` stub takes over.
 
 ## Four-form boundaries
 
 | Form | Device feature / page / channel | Who computes the display | What travels | State, layout, hit testing |
 | --- | --- | --- | --- | --- |
 | 1 Existing WebUI | existing `/ws`, `WebState`, `Service::apply` | browser-native console | semantic facts (page, link, lights, audio, playback, media, `describe`/`manifest`) | device owns state and business; browser sends actions |
-| 2 Pixel mirror | `remote-mirror` / `RemoteMirrorPage` / `/ws/mirror` | device paints every pixel | first/full JPEG keyframe and small-damage RAW RGB565 patches; negotiable quality and max frame rate | device owns everything; browser only scales/renders and returns contacts and button edges |
-| 3 Semantic snapshot | `remote-semantic` / `RemoteSemanticPage` / `/ws/semantic` | browser draws native controls inside device geometry, no free reflow | versioned semantic snapshot (VSM2, compatible with VSM1) plus control geometry/focus/values | device owns state, business, layout and hits; browser sends focus/IME/pointer/semantic operations |
-| 4 Scene / distributed | `remote-scene` / `RemoteScenePage` / `/ws/scene` | browser WASM runs the same shared Rust UI framework and renderer as the device; Canvas only presents final pixels | shared snapshot baseline/delta chunks and real image resources (RGB565/RGB888) | device owns state, layout and hits; browser only renders and returns input |
+| 2 Pixel mirror | `remote` / `RemoteMirrorPage` / `/ws/mirror` | device paints every pixel | first/full JPEG keyframe and small-damage RAW RGB565 patches; negotiable quality and max frame rate | device owns everything; browser only scales/renders and returns contacts and button edges |
+| 3 Semantic snapshot | `remote` / `RemoteSemanticPage` / `/ws/semantic` | browser draws native controls inside device geometry, no free reflow | versioned semantic snapshot (VSM2, compatible with VSM1) plus control geometry/focus/values | device owns state, business, layout and hits; browser sends focus/IME/pointer/semantic operations |
+| 4 Scene / distributed | `remote` / `RemoteScenePage` / `/ws/scene` | browser WASM runs the same shared Rust UI framework and renderer as the device; Canvas only presents final pixels | shared snapshot baseline/delta chunks and real image resources (RGB565/RGB888) | device owns state, layout and hits; browser only renders and returns input |
 
 Form 1 behaviour, `WebState`, `/ws` frames and the old page state machines stay unchanged. Forms 2/3/4 never read private `WebState` page fields and never see device-internal `PageDescriptor` / `PageSnapshot` concepts (a password draft, say). The optional "hybrid semantic control tree" (form 4 subtree inside form 3) is reserved but off in v1.
 

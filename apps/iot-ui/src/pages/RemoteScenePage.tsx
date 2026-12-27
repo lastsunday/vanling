@@ -1,38 +1,40 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import type { DeviceEntry } from '../devices';
 import { RemoteScreenShell } from '../components/RemoteScreenShell';
 import { RemoteViewport } from '../components/RemoteViewport';
+import { useRemotePointer } from '../components/useRemotePointer';
 import { useRemoteChannel } from '../remoteChannel';
-import { toDevicePoint } from '../remoteImage';
 import {
   CAP_SCENE,
   decodeResourceChunk,
   decodeSnapshotChunk,
-  type PointerPhase,
+  remoteGenerationKey,
 } from '../remoteProtocol';
-import { openRemoteWindow } from '../remoteWindow';
+import { requestRemoteWindow } from '../remoteWindow';
 import { SceneRenderer, type RenderedFrame } from '../sceneWasm';
 
 const DEFAULT_WIDTH = 320;
 const DEFAULT_HEIGHT = 240;
 
-interface SnapshotAssembly {
-  kind: 'baseline' | 'patch';
+interface ChunkAssembly<Meta> {
+  meta: Meta;
   count: number;
   parts: Array<Uint8Array | undefined>;
   received: number;
 }
 
-interface ResourceAssembly {
+type ChunkResult<Meta> =
+  | { status: 'pending'; assembly: ChunkAssembly<Meta> }
+  | { status: 'complete'; meta: Meta; bytes: Uint8Array }
+  | { status: 'mismatch' };
+
+interface ResourceMeta {
   hash: number;
   kind: number;
   width: number;
   height: number;
-  count: number;
-  parts: Array<Uint8Array | undefined>;
-  received: number;
 }
 
 function concatParts(parts: Array<Uint8Array | undefined>): Uint8Array | null {
@@ -47,6 +49,35 @@ function concatParts(parts: Array<Uint8Array | undefined>): Uint8Array | null {
     at += part.length;
   }
   return out;
+}
+
+function pushChunk<Meta>(
+  current: ChunkAssembly<Meta> | null,
+  meta: Meta,
+  sameMeta: (left: Meta, right: Meta) => boolean,
+  chunk: { index: number; count: number; bytes: Uint8Array },
+): ChunkResult<Meta> {
+  let assembly = current;
+  if (!assembly || chunk.index === 0 || !sameMeta(assembly.meta, meta)) {
+    assembly = {
+      meta,
+      count: chunk.count,
+      parts: new Array<Uint8Array | undefined>(chunk.count),
+      received: 0,
+    };
+  }
+  if (chunk.count !== assembly.count || chunk.index >= assembly.count) {
+    return { status: 'mismatch' };
+  }
+  if (!assembly.parts[chunk.index]) {
+    assembly.parts[chunk.index] = chunk.bytes;
+    assembly.received += 1;
+  }
+  if (assembly.received < assembly.count) {
+    return { status: 'pending', assembly };
+  }
+  const bytes = concatParts(assembly.parts);
+  return bytes ? { status: 'complete', meta: assembly.meta, bytes } : { status: 'mismatch' };
 }
 
 /** Form 4: shared snapshot baseline/delta chunks rasterised by the shared WASM UI renderer. */
@@ -66,11 +97,10 @@ export function RemoteScenePage({
   const rendererRef = useRef<SceneRenderer | null>(null);
   const initRef = useRef<Promise<SceneRenderer> | null>(null);
   const initTokenRef = useRef(0);
-  const snapshotRef = useRef<SnapshotAssembly | null>(null);
-  const resourceRef = useRef<ResourceAssembly | null>(null);
+  const snapshotRef = useRef<ChunkAssembly<'baseline' | 'patch'> | null>(null);
+  const resourceRef = useRef<ChunkAssembly<ResourceMeta> | null>(null);
   const frameRef = useRef<RenderedFrame | null>(null);
   const sizeRef = useRef({ width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT });
-  const activePointerRef = useRef<number | null>(null);
   const disposedRef = useRef(false);
   const [decodeError, setDecodeError] = useState<string | null>(null);
   const [naturalSize, setNaturalSize] = useState({ width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT });
@@ -147,7 +177,6 @@ export function RemoteScenePage({
       resourceRef.current = null;
       frameRef.current = null;
       sizeRef.current = { width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT };
-      activePointerRef.current = null;
       setDecodeError(null);
       setNaturalSize({ width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT });
       const canvas = canvasRef.current;
@@ -164,38 +193,23 @@ export function RemoteScenePage({
           setDecodeError('scene-chunk-invalid');
           return;
         }
-        let assembly = snapshotRef.current;
-        if (!assembly || assembly.kind !== frame.type || chunk.index === 0) {
-          assembly = {
-            kind: frame.type,
-            count: chunk.count,
-            parts: new Array<Uint8Array | undefined>(chunk.count),
-            received: 0,
-          };
-          snapshotRef.current = assembly;
-        }
-        if (chunk.count !== assembly.count || assembly.parts[chunk.index]) {
-          if (chunk.count !== assembly.count || chunk.index >= assembly.count) {
-            snapshotRef.current = null;
-            setDecodeError('scene-chunk-mismatch');
-            return;
-          }
-        } else {
-          assembly.parts[chunk.index] = chunk.bytes;
-          assembly.received += 1;
-        }
-        if (assembly.received < assembly.count) {
+        const result = pushChunk(
+          snapshotRef.current,
+          frame.type,
+          (left, right) => left === right,
+          chunk,
+        );
+        snapshotRef.current = result.status === 'pending' ? result.assembly : null;
+        if (result.status === 'mismatch') {
+          setDecodeError('scene-chunk-mismatch');
           return;
         }
-        snapshotRef.current = null;
-        const update = concatParts(assembly.parts);
-        if (!update) {
-          setDecodeError('scene-assembly-invalid');
+        if (result.status === 'pending') {
           return;
         }
         try {
           const renderer = await ensureRenderer();
-          if (!renderer.apply(update)) {
+          if (!renderer.apply(result.bytes)) {
             setDecodeError('invalid-scene');
             return;
           }
@@ -212,54 +226,39 @@ export function RemoteScenePage({
           setDecodeError('invalid-resource');
           return;
         }
-        let assembly = resourceRef.current;
-        if (
-          !assembly ||
-          chunk.index === 0 ||
-          assembly.hash !== chunk.hash ||
-          assembly.kind !== chunk.kind ||
-          assembly.width !== chunk.width ||
-          assembly.height !== chunk.height ||
-          assembly.count !== chunk.count
-        ) {
-          assembly = {
-            hash: chunk.hash,
-            kind: chunk.kind,
-            width: chunk.width,
-            height: chunk.height,
-            count: chunk.count,
-            parts: new Array<Uint8Array | undefined>(chunk.count),
-            received: 0,
-          };
-          resourceRef.current = assembly;
-        }
-        if (chunk.count !== assembly.count || chunk.index >= assembly.count) {
-          resourceRef.current = null;
+        const meta: ResourceMeta = {
+          hash: chunk.hash,
+          kind: chunk.kind,
+          width: chunk.width,
+          height: chunk.height,
+        };
+        const result = pushChunk(
+          resourceRef.current,
+          meta,
+          (left, right) =>
+            left.hash === right.hash &&
+            left.kind === right.kind &&
+            left.width === right.width &&
+            left.height === right.height,
+          chunk,
+        );
+        resourceRef.current = result.status === 'pending' ? result.assembly : null;
+        if (result.status === 'mismatch') {
           setDecodeError('invalid-resource');
           return;
         }
-        if (!assembly.parts[chunk.index]) {
-          assembly.parts[chunk.index] = chunk.bytes;
-          assembly.received += 1;
-        }
-        if (assembly.received < assembly.count) {
-          return;
-        }
-        resourceRef.current = null;
-        const bytes = concatParts(assembly.parts);
-        if (!bytes) {
-          setDecodeError('invalid-resource');
+        if (result.status === 'pending') {
           return;
         }
         try {
           const renderer = await ensureRenderer();
           if (
             !renderer.setResource(
-              assembly.hash,
-              assembly.kind,
-              assembly.width,
-              assembly.height,
-              bytes,
+              result.meta.hash,
+              result.meta.kind,
+              result.meta.width,
+              result.meta.height,
+              result.bytes,
             )
           ) {
             setDecodeError('invalid-resource');
@@ -291,55 +290,13 @@ export function RemoteScenePage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const pointer = (event: ReactPointerEvent<HTMLCanvasElement>, phase: PointerPhase) => {
-    const canvas = canvasRef.current;
-    if (!canvas) {
-      return;
-    }
-    const { width, height } = sizeRef.current;
-    const point = toDevicePoint(
-      event.clientX,
-      event.clientY,
-      canvas.getBoundingClientRect(),
-      width,
-      height,
-    );
-    channel.sendPointer(point.x, point.y, phase, event.pointerId);
-  };
+  const pointer = useRemotePointer<HTMLCanvasElement>(
+    channel,
+    () => sizeRef.current,
+    `${remoteGenerationKey(channel.generations)}:${channel.session}`,
+  );
 
-  const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    activePointerRef.current = event.pointerId;
-    if (typeof event.currentTarget.setPointerCapture === 'function') {
-      try {
-        event.currentTarget.setPointerCapture(event.pointerId);
-      } catch {
-        // Capture is optional; pointerup still reaches the canvas normally.
-      }
-    }
-    pointer(event, 'down');
-  };
-
-  const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (activePointerRef.current === event.pointerId) {
-      pointer(event, 'move');
-    }
-  };
-
-  const finishPointer = (event: ReactPointerEvent<HTMLCanvasElement>, phase: PointerPhase) => {
-    if (activePointerRef.current !== event.pointerId) {
-      return;
-    }
-    activePointerRef.current = null;
-    pointer(event, phase);
-  };
-
-  const openWindow = () => {
-    if (onOpenWindow) {
-      onOpenWindow();
-      return;
-    }
-    void openRemoteWindow(entry.id, 'scene');
-  };
+  const openWindow = () => requestRemoteWindow(entry.id, 'scene', onOpenWindow);
 
   return (
     <RemoteScreenShell
@@ -364,30 +321,7 @@ export function RemoteScenePage({
             className="remote-canvas remote-scene-canvas"
             aria-label={t('remote.scene.canvas')}
             data-testid="remote-scene-canvas"
-            onPointerDown={(event) => {
-              if (display.interactive) {
-                onPointerDown(event);
-              }
-            }}
-            onPointerMove={(event) => {
-              if (display.interactive) {
-                onPointerMove(event);
-              }
-            }}
-            onPointerUp={(event) => {
-              if (display.interactive) {
-                finishPointer(event, 'up');
-              } else {
-                activePointerRef.current = null;
-              }
-            }}
-            onPointerCancel={(event) => {
-              if (display.interactive) {
-                finishPointer(event, 'cancel');
-              } else {
-                activePointerRef.current = null;
-              }
-            }}
+            {...pointer(display.interactive)}
           />
         )}
       </RemoteViewport>

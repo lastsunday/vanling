@@ -15,6 +15,7 @@ import {
   encodeSemanticOp,
   parseServerMessage,
   remoteWsEndpoint,
+  toBytes,
   type ButtonPhase,
   type Generations,
   type Header,
@@ -28,9 +29,27 @@ import {
 
 export type RemoteStatus = 'connecting' | 'live' | 'error' | 'detached' | 'closed';
 
+type PayloadFrameType = 'baseline' | 'patch' | 'keyframe' | 'raw' | 'resource';
+
+const PAYLOAD_FRAME_TYPES: Partial<Record<number, PayloadFrameType>> = {
+  [FrameKind.Baseline]: 'baseline',
+  [FrameKind.Patch]: 'patch',
+  [FrameKind.Keyframe]: 'keyframe',
+  [FrameKind.PatchRaw]: 'raw',
+  [FrameKind.Resource]: 'resource',
+};
+
+const ACKED_FRAME_KINDS = new Set<number>([
+  FrameKind.Baseline,
+  FrameKind.Patch,
+  FrameKind.Resource,
+  FrameKind.Keyframe,
+  FrameKind.PatchRaw,
+]);
+
 export type RealtimeFrame =
   | {
-      type: 'baseline' | 'patch' | 'keyframe' | 'raw' | 'resource';
+      type: PayloadFrameType;
       seq: number;
       header: Header;
       payload: Uint8Array;
@@ -208,48 +227,26 @@ export function useRemoteChannel({
       const { header, payload } = decoded;
       updateGenerations(header.generations);
       let frame: RealtimeFrame;
-      switch (header.kind) {
-        case FrameKind.Baseline:
-          frame = { type: 'baseline', seq: header.seq, header, payload };
-          break;
-        case FrameKind.Patch:
-          frame = { type: 'patch', seq: header.seq, header, payload };
-          break;
-        case FrameKind.Keyframe:
-          frame = { type: 'keyframe', seq: header.seq, header, payload };
-          break;
-        case FrameKind.PatchRaw:
-          frame = { type: 'raw', seq: header.seq, header, payload };
-          break;
-        case FrameKind.Resource:
-          frame = { type: 'resource', seq: header.seq, header, payload };
-          break;
-        case FrameKind.Capability: {
-          const nextCaps = decodeCapabilityPayload(payload);
-          if (nextCaps === null) {
-            setError('bad-frame');
-            return;
-          }
-          setCaps(nextCaps);
-          frame = { type: 'capability', seq: header.seq, header, caps: nextCaps };
-          break;
+      const payloadType = PAYLOAD_FRAME_TYPES[header.kind];
+      if (payloadType) {
+        frame = { type: payloadType, seq: header.seq, header, payload };
+      } else if (header.kind === FrameKind.Capability) {
+        const nextCaps = decodeCapabilityPayload(payload);
+        if (nextCaps === null) {
+          setError('bad-frame');
+          return;
         }
-        default:
-          frame = { type: 'other', seq: header.seq, header, payload };
-          break;
+        setCaps(nextCaps);
+        frame = { type: 'capability', seq: header.seq, header, caps: nextCaps };
+      } else {
+        frame = { type: 'other', seq: header.seq, header, payload };
       }
       try {
         await onFrameRef.current?.(frame);
       } catch {
         // A renderer failure must not break the channel ACK flow.
       }
-      if (
-        header.kind === FrameKind.Baseline ||
-        header.kind === FrameKind.Patch ||
-        header.kind === FrameKind.Resource ||
-        header.kind === FrameKind.Keyframe ||
-        header.kind === FrameKind.PatchRaw
-      ) {
+      if (ACKED_FRAME_KINDS.has(header.kind)) {
         sendJson(ws, encodeAck(header.seq, header.generations));
       }
     };
@@ -290,10 +287,8 @@ export function useRemoteChannel({
                 return;
               }
               let bytes: Uint8Array | null = null;
-              if (data instanceof ArrayBuffer) {
-                bytes = new Uint8Array(data);
-              } else if (ArrayBuffer.isView(data)) {
-                bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+              if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) {
+                bytes = toBytes(data);
               } else if (typeof Blob !== 'undefined' && data instanceof Blob) {
                 bytes = new Uint8Array(await data.arrayBuffer());
               }
@@ -367,20 +362,24 @@ export function useRemoteChannel({
     }
   }, []);
 
+  const nextSeq = useCallback(() => {
+    pointerSeqRef.current = (pointerSeqRef.current + 1) >>> 0;
+    if (pointerSeqRef.current === 0) {
+      pointerSeqRef.current = 1;
+    }
+    return pointerSeqRef.current;
+  }, []);
+
   const sendPointer = useCallback(
     (x: number, y: number, phase: PointerPhase, id = 0) => {
       const current = generationsRef.current;
       if (!current) {
         return false;
       }
-      pointerSeqRef.current = (pointerSeqRef.current + 1) >>> 0;
-      if (pointerSeqRef.current === 0) {
-        pointerSeqRef.current = 1;
-      }
       return send(
         encodePointer({
           id: id & 0xff,
-          seq: pointerSeqRef.current,
+          seq: nextSeq(),
           x,
           y,
           phase,
@@ -388,7 +387,7 @@ export function useRemoteChannel({
         }),
       );
     },
-    [send],
+    [send, nextSeq],
   );
 
   const sendButton = useCallback(
@@ -397,20 +396,16 @@ export function useRemoteChannel({
       if (!current) {
         return false;
       }
-      pointerSeqRef.current = (pointerSeqRef.current + 1) >>> 0;
-      if (pointerSeqRef.current === 0) {
-        pointerSeqRef.current = 1;
-      }
       return send(
         encodeButton({
           id: id & 0xff,
-          seq: pointerSeqRef.current,
+          seq: nextSeq(),
           phase,
           generations: current,
         }),
       );
     },
-    [send],
+    [send, nextSeq],
   );
 
   const sendFocus = useCallback(
@@ -435,13 +430,9 @@ export function useRemoteChannel({
       if (!current) {
         return false;
       }
-      pointerSeqRef.current = (pointerSeqRef.current + 1) >>> 0;
-      if (pointerSeqRef.current === 0) {
-        pointerSeqRef.current = 1;
-      }
-      return send(encodeSemanticOp(tag, pointerSeqRef.current, action, current));
+      return send(encodeSemanticOp(tag, nextSeq(), action, current));
     },
-    [send],
+    [send, nextSeq],
   );
 
   const sendCaps = useCallback((next: number) => send(encodeCaps(next)), [send]);

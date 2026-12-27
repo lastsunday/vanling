@@ -43,7 +43,7 @@ use runtime::coordinator::{
 };
 use runtime::feature::input::{IntentBus, input_task};
 use runtime::feature::playback::{playback_tasks, share};
-use runtime::feature::remote::hub::RemoteHub;
+use runtime::feature::remote::RemoteHub;
 use runtime::system::System;
 use runtime::workers::{FeedWake, Input, Playback, SharedDemand};
 use state::env::{boot_override, boot_page, lang, theme};
@@ -278,18 +278,11 @@ where
     let configurator = Configurator::new(board.motion_configurations());
     sources.extend(motion);
     sources.extend(audio);
-    #[cfg(any(
-        feature = "remote-mirror",
-        feature = "remote-semantic",
-        feature = "remote-scene"
-    ))]
-    {
-        let buttons = sources
-            .iter()
-            .filter_map(PollEntry::button_info)
-            .collect::<Vec<_>>();
-        remote.set_buttons(buttons);
-    }
+    let buttons = sources
+        .iter()
+        .filter_map(PollEntry::button_info)
+        .collect::<Vec<_>>();
+    remote.set_buttons(buttons);
 
     log::info!(
         "[MOTION] {}, capabilities 0x{:X}",

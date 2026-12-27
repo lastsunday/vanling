@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { RemoteForm } from '../remoteProtocol';
+import { readStoredRecord, writeStoredValue } from '../remoteStorage';
 
 export const MAX_REMOTE_DISPLAY_SIZE = 8192;
 
@@ -28,42 +29,25 @@ function clampSize(value: number, fallback: number): number {
 }
 
 function loadStoredSize(key: string): DisplaySize | null {
-  if (typeof localStorage === 'undefined') {
+  const row = readStoredRecord(key);
+  if (
+    !row ||
+    typeof row.width !== 'number' ||
+    typeof row.height !== 'number' ||
+    !Number.isFinite(row.width) ||
+    !Number.isFinite(row.height) ||
+    row.width <= 0 ||
+    row.height <= 0
+  ) {
     return null;
   }
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) {
-      return null;
-    }
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') {
-      return null;
-    }
-    const row = parsed as Record<string, unknown>;
-    if (
-      typeof row.width !== 'number' ||
-      typeof row.height !== 'number' ||
-      !Number.isFinite(row.width) ||
-      !Number.isFinite(row.height) ||
-      row.width <= 0 ||
-      row.height <= 0
-    ) {
-      return null;
-    }
-    return {
-      width: clampSize(row.width, 1),
-      height: clampSize(row.height, 1),
-    };
-  } catch {
-    return null;
-  }
+  return {
+    width: clampSize(row.width, 1),
+    height: clampSize(row.height, 1),
+  };
 }
 
-/**
- * Shared scrollable local display for the three remote forms. Sizes are browser display
- * pixels only; device logical resolution and hit coordinates stay untouched.
- */
+/** Shared scrollable display for the three remote forms; sizes are browser pixels only. */
 export function RemoteViewport({
   entryId,
   form,
@@ -99,18 +83,7 @@ export function RemoteViewport({
 
   const store = (next: DisplaySize | null) => {
     setCustom(next);
-    if (typeof localStorage === 'undefined') {
-      return;
-    }
-    try {
-      if (next) {
-        localStorage.setItem(storageKey, JSON.stringify(next));
-      } else {
-        localStorage.removeItem(storageKey);
-      }
-    } catch {
-      // Storage may be unavailable; the local display still applies for this session.
-    }
+    writeStoredValue(storageKey, next);
   };
 
   const changeSize = (axis: 'width' | 'height', value: number) => {

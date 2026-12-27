@@ -1,23 +1,32 @@
-//! Remote-screen runtime: shared stateless framing and per-form sessions.
-//! Each form exposes its own channel and state machine; nothing here switches on a mode.
-
-pub mod hub;
-pub mod wire;
+//! Remote-screen runtime: shared framing and per-form sessions.
 
 pub use iot_core::remote::ScenePixels;
 
-#[cfg(feature = "remote-mirror")]
+/// Serializes tests that touch the global capture demand.
+#[cfg(test)]
+pub(crate) fn capture_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+#[cfg(feature = "remote")]
+pub mod hub;
+#[cfg(feature = "remote")]
+pub mod wire;
+
+#[cfg(feature = "remote")]
 pub mod mirror;
-#[cfg(feature = "remote-scene")]
+#[cfg(feature = "remote")]
 pub mod scene;
-#[cfg(feature = "remote-semantic")]
+#[cfg(feature = "remote")]
 pub mod semantic;
 
-#[cfg(all(
-    any(test, feature = "host"),
-    feature = "localpage",
-    feature = "remote-mirror",
-    feature = "remote-semantic",
-    feature = "remote-scene"
-))]
+#[cfg(not(feature = "remote"))]
+mod off;
+#[cfg(feature = "remote")]
+pub use hub::RemoteHub;
+#[cfg(not(feature = "remote"))]
+pub use off::RemoteHub;
+
+#[cfg(all(any(test, feature = "host"), feature = "localpage", feature = "remote"))]
 pub mod simulation;

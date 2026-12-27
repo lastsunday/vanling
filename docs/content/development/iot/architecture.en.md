@@ -2,8 +2,8 @@
 title = "Architecture"
 weight = 10
 [extra]
-source_file_hash = "d011ee957c27f98f7cf176b91ba8532305429c4a"
-translated_at = "2026-12-25T09:02:46Z"
+source_file_hash = "d4d1e28b7547fac41cf10257dc9347b9b05d4cb3"
+translated_at = "2026-12-27T06:11:39Z"
 +++
 
 # Architecture
@@ -212,14 +212,14 @@ the capabilities into `Wiring`, and no `#[cfg(feature = "esp32*")]` appears insi
 
 ### Four remote-screen forms and the multi-screen model
 
-Putting the interface somewhere else is told apart by **who computes the display, what travels, and who owns state/layout/hit testing**. The four forms are separate features, pages, channels, sessions and protocols, never one `RemotePage` mode switch; see [Remote Screen Protocols and Multi-Screen Model](@/development/iot/remote.en.md):
+Putting the interface somewhere else is told apart by **who computes the display, what travels, and who owns state/layout/hit testing**. The four forms share one `remote` runtime feature (enabled on S3 and host, stubbed on the C6) while keeping separate pages, channels, sessions and protocols, never one `RemotePage` mode switch; see [Remote Screen Protocols and Multi-Screen Model](@/development/iot/remote.en.md):
 
 | Form | Feature / page / channel | Who computes the display | What travels |
 | --- | --- | --- | --- |
 | 1 Existing WebUI | existing `/ws`, `WebState`, `Service::apply` | browser-native console | semantic facts (page, link, lights, audio, playback, media, `describe`/`manifest`) |
-| 2 Pixel mirror | `remote-mirror` / `RemoteMirrorPage` / `/ws/mirror` | device paints every pixel | JPEG keyframes and small-damage RAW RGB565 patches; browser only scales |
-| 3 Semantic snapshot | `remote-semantic` / `RemoteSemanticPage` / `/ws/semantic` | browser draws native controls in device geometry | versioned semantic snapshot with control geometry/focus/IME |
-| 4 Scene / distributed | `remote-scene` / `RemoteScenePage` / `/ws/scene` | browser renders the display list; complex leaves fall back to device bitmaps | stable node IDs, run/glyph refs, resource hashes, deltas and bitmap fallback |
+| 2 Pixel mirror | `remote` / `RemoteMirrorPage` / `/ws/mirror` | device paints every pixel | JPEG keyframes and small-damage RAW RGB565 patches; browser only scales |
+| 3 Semantic snapshot | `remote` / `RemoteSemanticPage` / `/ws/semantic` | browser draws native controls in device geometry | versioned semantic snapshot with control geometry/focus/IME |
+| 4 Scene / distributed | `remote` / `RemoteScenePage` / `/ws/scene` | browser WASM runs the shared Rust UI framework and renderer; Canvas only presents final pixels | shared snapshot baseline/delta chunks and real image resources (RGB565/RGB888) |
 
 Form 1's pages, `WebState`, `/ws` frames and page state machines stay unchanged; new forms never read private `WebState` fields or device-internal `PageDescriptor`/`PageSnapshot`. The device is the multi-screen authority via `Screen`/`Topology` (stable `screen_id`, with `topology_gen`/`viewport_gen`/`layout_gen`/`state_epoch` reserved in frames and input); v1 ships same-screen multi-view mirror and multiple virtual screens sharing page state, while independent per-screen page stacks, cross-virtual-screen span/wall, per-screen leases, automatic window placement and the hybrid semantic control tree are reserved.
 

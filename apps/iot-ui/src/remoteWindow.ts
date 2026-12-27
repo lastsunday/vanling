@@ -17,7 +17,6 @@ interface WindowWithScreenDetails extends Window {
   getScreenDetails?: () => Promise<ScreenDetailsLike>;
 }
 
-/** Hash route for a second window that mounts its own remote view and socket. */
 export function remoteWindowUrl(
   entryId: string,
   form: RemoteForm,
@@ -60,4 +59,16 @@ export async function openRemoteWindow(
     }
   }
   return window.open(url, '_blank', 'noopener');
+}
+
+export function requestRemoteWindow(
+  entryId: string,
+  form: RemoteForm,
+  onOpenWindow?: () => void,
+): void {
+  if (onOpenWindow) {
+    onOpenWindow();
+    return;
+  }
+  void openRemoteWindow(entryId, form);
 }

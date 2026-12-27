@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DeviceEntry } from '../devices';
 import { RemoteScreenShell } from '../components/RemoteScreenShell';
 import { RemoteViewport } from '../components/RemoteViewport';
+import { useRemotePointer } from '../components/useRemotePointer';
 import { useRemoteChannel } from '../remoteChannel';
-import { decodeJpegImage, toDevicePoint } from '../remoteImage';
+import { decodeJpegImage } from '../remoteImage';
 import {
   CAP_JPEG,
   CAP_MIRROR_CONFIG,
@@ -14,12 +15,13 @@ import {
   clampMirrorConfig,
   decodeJpegKeyframe,
   decodeRawPatch,
+  remoteGenerationKey,
   rgb565ToRgba,
   rgbaToRgb565,
   type MirrorConfig,
-  type PointerPhase,
 } from '../remoteProtocol';
-import { openRemoteWindow } from '../remoteWindow';
+import { readStoredRecord, writeStoredValue } from '../remoteStorage';
+import { requestRemoteWindow } from '../remoteWindow';
 
 const DEFAULT_WIDTH = 320;
 const DEFAULT_HEIGHT = 240;
@@ -41,31 +43,17 @@ export function remoteMirrorConfigStorageKey(entryId: string): string {
 }
 
 function loadMirrorConfig(key: string): MirrorConfig {
-  if (typeof localStorage === 'undefined') {
+  const row = readStoredRecord(key);
+  if (
+    !row ||
+    typeof row.quality !== 'number' ||
+    typeof row.max_fps !== 'number' ||
+    !Number.isFinite(row.quality) ||
+    !Number.isFinite(row.max_fps)
+  ) {
     return DEFAULT_MIRROR_CONFIG;
   }
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) {
-      return DEFAULT_MIRROR_CONFIG;
-    }
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') {
-      return DEFAULT_MIRROR_CONFIG;
-    }
-    const row = parsed as Record<string, unknown>;
-    if (
-      typeof row.quality !== 'number' ||
-      typeof row.max_fps !== 'number' ||
-      !Number.isFinite(row.quality) ||
-      !Number.isFinite(row.max_fps)
-    ) {
-      return DEFAULT_MIRROR_CONFIG;
-    }
-    return clampMirrorConfig({ quality: row.quality, max_fps: row.max_fps });
-  } catch {
-    return DEFAULT_MIRROR_CONFIG;
-  }
+  return clampMirrorConfig({ quality: row.quality, max_fps: row.max_fps });
 }
 
 /** Form 2: device-painted pixels, JPEG keyframes and RGB565 damage patches. */
@@ -88,7 +76,6 @@ export function RemoteMirrorPage({
     pixels: new Uint8Array(DEFAULT_WIDTH * DEFAULT_HEIGHT * 2),
   });
   const hasFrameRef = useRef(false);
-  const activePointerRef = useRef<number | null>(null);
   const [decodeError, setDecodeError] = useState<string | null>(null);
   const [naturalSize, setNaturalSize] = useState({ width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT });
   const configStorageKey = remoteMirrorConfigStorageKey(entry.id);
@@ -101,14 +88,7 @@ export function RemoteMirrorPage({
 
   const storeDesiredConfig = (next: MirrorConfig) => {
     setDesiredConfig(next);
-    if (typeof localStorage === 'undefined') {
-      return;
-    }
-    try {
-      localStorage.setItem(configStorageKey, JSON.stringify(next));
-    } catch {
-      // Storage may be unavailable; the setting still applies to this session's reconnect.
-    }
+    writeStoredValue(configStorageKey, next);
   };
 
   const updateDesiredConfig = (patch: Partial<MirrorConfig>) => {
@@ -161,7 +141,6 @@ export function RemoteMirrorPage({
         pixels: new Uint8Array(DEFAULT_WIDTH * DEFAULT_HEIGHT * 2),
       };
       hasFrameRef.current = false;
-      activePointerRef.current = null;
       setDecodeError(null);
       setNaturalSize({ width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT });
       frameTimesRef.current = [];
@@ -235,64 +214,13 @@ export function RemoteMirrorPage({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const generationKey = channel.generations
-    ? `${channel.generations.topology_gen}:${channel.generations.viewport_gen}:${channel.generations.layout_gen}:${channel.generations.state_epoch}`
-    : null;
-  useEffect(() => {
-    // A page switch advances device generations; the device cancels the held contact, so
-    // the browser must not keep routing moves or lifts under the old press.
-    activePointerRef.current = null;
-  }, [generationKey]);
+  const pointer = useRemotePointer<HTMLCanvasElement>(
+    channel,
+    () => bufferRef.current,
+    `${remoteGenerationKey(channel.generations)}:${channel.session}`,
+  );
 
-  const pointer = (event: ReactPointerEvent<HTMLCanvasElement>, phase: PointerPhase) => {
-    const canvas = canvasRef.current;
-    if (!canvas) {
-      return;
-    }
-    const buffer = bufferRef.current;
-    const point = toDevicePoint(
-      event.clientX,
-      event.clientY,
-      canvas.getBoundingClientRect(),
-      buffer.width,
-      buffer.height,
-    );
-    channel.sendPointer(point.x, point.y, phase, event.pointerId);
-  };
-
-  const onPointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    activePointerRef.current = event.pointerId;
-    if (typeof event.currentTarget.setPointerCapture === 'function') {
-      try {
-        event.currentTarget.setPointerCapture(event.pointerId);
-      } catch {
-        // Capture is an enhancement; pointerup still reaches the canvas normally.
-      }
-    }
-    pointer(event, 'down');
-  };
-
-  const onPointerMove = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-    if (activePointerRef.current === event.pointerId) {
-      pointer(event, 'move');
-    }
-  };
-
-  const finishPointer = (event: ReactPointerEvent<HTMLCanvasElement>, phase: PointerPhase) => {
-    if (activePointerRef.current !== event.pointerId) {
-      return;
-    }
-    activePointerRef.current = null;
-    pointer(event, phase);
-  };
-
-  const openWindow = () => {
-    if (onOpenWindow) {
-      onOpenWindow();
-      return;
-    }
-    void openRemoteWindow(entry.id, 'mirror');
-  };
+  const openWindow = () => requestRemoteWindow(entry.id, 'mirror', onOpenWindow);
 
   const configSupported =
     channel.status === 'live' ? (channel.caps & CAP_MIRROR_CONFIG) !== 0 : true;
@@ -374,30 +302,7 @@ export function RemoteMirrorPage({
             className="remote-canvas remote-mirror-canvas"
             aria-label={t('remote.mirror.canvas')}
             data-testid="remote-mirror-canvas"
-            onPointerDown={(event) => {
-              if (display.interactive) {
-                onPointerDown(event);
-              }
-            }}
-            onPointerMove={(event) => {
-              if (display.interactive) {
-                onPointerMove(event);
-              }
-            }}
-            onPointerUp={(event) => {
-              if (display.interactive) {
-                finishPointer(event, 'up');
-              } else {
-                activePointerRef.current = null;
-              }
-            }}
-            onPointerCancel={(event) => {
-              if (display.interactive) {
-                finishPointer(event, 'cancel');
-              } else {
-                activePointerRef.current = null;
-              }
-            }}
+            {...pointer(display.interactive)}
           />
         )}
       </RemoteViewport>

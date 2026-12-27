@@ -6,24 +6,24 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react';
-import { Group, Stack, Text, TextInput } from '@mantine/core';
+import { Group, Text, TextInput } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import type { DeviceEntry } from '../devices';
 import { RemoteScreenShell } from '../components/RemoteScreenShell';
 import { RemoteViewport } from '../components/RemoteViewport';
+import { useRemotePointer } from '../components/useRemotePointer';
 import { useRemoteChannel } from '../remoteChannel';
-import { toDevicePoint } from '../remoteImage';
 import {
   CAP_SEMANTIC,
   SemanticKind,
   clipUtf8,
   decodeSemanticSnapshot,
   decodeUtf8,
-  type PointerPhase,
+  remoteGenerationKey,
   type SemanticNode,
   type SemanticSnapshot,
 } from '../remoteProtocol';
-import { openRemoteWindow } from '../remoteWindow';
+import { requestRemoteWindow } from '../remoteWindow';
 
 function roleClass(node: SemanticNode): string {
   switch (node.role) {
@@ -85,7 +85,6 @@ export function RemoteSemanticPage({
   const [focusedTag, setFocusedTag] = useState<number | null>(null);
   const [draft, setDraft] = useState('');
   const surfaceRef = useRef<HTMLDivElement | null>(null);
-  const activePointerRef = useRef<number | null>(null);
 
   const channel = useRemoteChannel({
     form: 'semantic',
@@ -98,7 +97,6 @@ export function RemoteSemanticPage({
       setImeText('');
       setFocusedTag(null);
       setDraft('');
-      activePointerRef.current = null;
     },
     onFrame: (frame) => {
       if (frame.type !== 'baseline' && frame.type !== 'patch') {
@@ -114,54 +112,13 @@ export function RemoteSemanticPage({
     },
   });
 
-  const pointer = (event: ReactPointerEvent<HTMLDivElement>, phase: PointerPhase) => {
-    const surface = surfaceRef.current;
-    if (!surface || !tree) {
-      return;
-    }
-    const point = toDevicePoint(
-      event.clientX,
-      event.clientY,
-      surface.getBoundingClientRect(),
-      tree.width,
-      tree.height,
-    );
-    channel.sendPointer(point.x, point.y, phase, event.pointerId);
-  };
+  const pointer = useRemotePointer<HTMLDivElement>(
+    channel,
+    () => tree,
+    `${remoteGenerationKey(channel.generations)}:${channel.session}`,
+  );
 
-  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    activePointerRef.current = event.pointerId;
-    if (typeof event.currentTarget.setPointerCapture === 'function') {
-      try {
-        event.currentTarget.setPointerCapture(event.pointerId);
-      } catch {
-        // Capture is optional; the normal bubble path still delivers pointerup.
-      }
-    }
-    pointer(event, 'down');
-  };
-
-  const onPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (activePointerRef.current === event.pointerId) {
-      pointer(event, 'move');
-    }
-  };
-
-  const finishPointer = (event: ReactPointerEvent<HTMLDivElement>, phase: PointerPhase) => {
-    if (activePointerRef.current !== event.pointerId) {
-      return;
-    }
-    activePointerRef.current = null;
-    pointer(event, phase);
-  };
-
-  const openWindow = () => {
-    if (onOpenWindow) {
-      onOpenWindow();
-      return;
-    }
-    void openRemoteWindow(entry.id, 'semantic');
-  };
+  const openWindow = () => requestRemoteWindow(entry.id, 'semantic', onOpenWindow);
 
   const childrenByParent = useMemo(() => {
     const map = new Map<string, SemanticNode[]>();
@@ -430,30 +387,7 @@ export function RemoteSemanticPage({
                   display.height / Math.max(1, tree.height)
                 })`,
               }}
-              onPointerDown={(event) => {
-                if (display.interactive) {
-                  onPointerDown(event);
-                }
-              }}
-              onPointerMove={(event) => {
-                if (display.interactive) {
-                  onPointerMove(event);
-                }
-              }}
-              onPointerUp={(event) => {
-                if (display.interactive) {
-                  finishPointer(event, 'up');
-                } else {
-                  activePointerRef.current = null;
-                }
-              }}
-              onPointerCancel={(event) => {
-                if (display.interactive) {
-                  finishPointer(event, 'cancel');
-                } else {
-                  activePointerRef.current = null;
-                }
-              }}
+              {...pointer(display.interactive)}
             >
               {roots.map((node) => renderNode(node, null))}
             </div>
@@ -464,11 +398,9 @@ export function RemoteSemanticPage({
           )
         }
       </RemoteViewport>
-      <Stack gap={2}>
-        <Text size="xs" c="dimmed">
-          {t('remote.semantic.hint')}
-        </Text>
-      </Stack>
+      <Text size="xs" c="dimmed">
+        {t('remote.semantic.hint')}
+      </Text>
     </RemoteScreenShell>
   );
 }

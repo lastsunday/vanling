@@ -751,7 +751,7 @@ fn scene_host_simulation_covers_snapshot_chunks_resources_resize_and_delta() {
     scene_host_simulation_covers_snapshot_chunks_resources_resize_and_delta_script();
 }
 
-#[cfg(all(feature = "localpage", feature = "remote-scene"))]
+#[cfg(feature = "localpage")]
 #[test]
 fn camera_scene_snapshot_carries_readout_overrides_and_resends_resources_on_reconnect() {
     use crate::shared::route::PageId;
@@ -851,6 +851,7 @@ fn camera_scene_snapshot_carries_readout_overrides_and_resends_resources_on_reco
 #[cfg(test)]
 #[test]
 fn mirror_host_simulation_covers_damage_ack_timeout_latest_wins_and_failures() {
+    let _capture = super::capture_test_lock();
     mirror_host_simulation_covers_damage_ack_timeout_latest_wins_and_failures_script();
 }
 
@@ -866,12 +867,7 @@ fn topology_simulation_detaches_removed_screens_without_disturbing_others() {
     topology_simulation_detaches_removed_screens_without_disturbing_others_script();
 }
 
-#[cfg(all(
-    feature = "localpage",
-    feature = "remote-scene",
-    feature = "remote-semantic",
-    feature = "remote-mirror"
-))]
+#[cfg(feature = "localpage")]
 #[test]
 fn host_measurements_for_records() {
     use crate::services::descriptor;

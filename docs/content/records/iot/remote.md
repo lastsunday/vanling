@@ -17,8 +17,8 @@ sort_by = "weight"
 ## 四形态与隔离边界
 
 - 形态 1 保持现有 `/ws`、`WebState`、`Service::apply` 与旧页面状态机不动。
-- 形态 2/3/4 各自为独立 feature：`remote-mirror` / `RemoteMirrorPage` / `/ws/mirror`，`remote-semantic` / `RemoteSemanticPage` / `/ws/semantic`，`remote-scene` / `RemoteScenePage` / `/ws/scene`。三者各有自己的页面、通道、会话、版本字段、ACK/队列与指针状态，不经过共享的 `RemotePage` 模式开关，也不读 `WebState` 的页面私有字段。
-- 设备侧权威模型在 `iot-core::ui::topology`、`ui::scene`、`ui::semantic` 与 `drivers::capture` / `drivers::input::remote`；运行时组合在 `crates/app/src/runtime/feature/remote/`，路由在 `web/route` 的独立 lane 上。C6 不启用这些远程 feature；未新增 `LightPage`/`LocalPage` 远程页，物理屏默认 `320×240` 不变，虚拟屏不固定 4:3。
+- 形态 2/3/4 共享单一 `remote` 运行时 feature（S3 与 host 开启，C6 关闭）；三者的页面、通道、会话、版本字段、ACK/队列与指针状态仍各自独立（manifest 模块类型名 `remote-mirror`/`remote-semantic`/`remote-scene` 与 `/ws/mirror`、`/ws/semantic`、`/ws/scene` 不变），不经过共享的 `RemotePage` 模式开关，也不读 `WebState` 的页面私有字段。
+- 设备侧权威模型在 `iot-core::ui::topology`、`ui::scene`、`ui::semantic` 与 `drivers::capture` / `drivers::input::remote`；运行时组合在 `crates/app/src/runtime/feature/remote/`，路由在 `web/route` 的独立 lane 上。C6 不启用 `remote` feature；未新增 `LightPage`/`LocalPage` 远程页，物理屏默认 `320×240` 不变，虚拟屏不固定 4:3。
 - 同屏多视图共享**会话级单 controller lease**（`Hub::controller_lease`）：合法 generation 的最新指针、焦点或 IME 视图取得 lease，另一视图接管时取消前一持有者按住的远程触点；视图 detach 或屏移除会清理失效持有者。物理输入仍优先并抢占远程按住。按屏独立 lease、独立 per-screen 页面栈、跨屏 span/wall、自动窗口摆放与混合语义控制树按 v1 范围延后，仅在 seam/协议字段预留。
 - 远程通道认证与形态 1 同型但在各新通道内完成：浏览器直连 `/ws/mirror`、`/ws/semantic` 或 `/ws/scene`，首条 `hello` 带 `screen_id`/`key`/`caps`，设备以当前 `watch.key()` 校验后在 `ready` 返回权威 generations、协商 `caps` 与 `session`。设备 key 不入 URL；`POST /api/v1/screen/ticket` 路由、ticket 存储与 query ticket 均已移除，不添加 CORS。
 
@@ -159,6 +159,17 @@ IOT_REMOTE_MEASURE=1 cargo test -p iot-app --lib \
 
 `[实测]` 2026-12-27 最终门禁：根 `cargo fmt --check && cargo clippy -- -D warnings`、`apps/iot` `cargo fmt --check`、`moon run iot:check-host`、`moon run iot:check-c6`、`moon run iot:check-s3`、`moon run iot-ui:typecheck`、`moon run iot-ui:test`（56 文件 / 503 通过）、`moon run server-ui:typecheck`、`pnpm --dir apps/iot-ui run test:parity`（WASM `963,116 B`，5 场景一致）均通过。
 
+## 2026-12-27 远程 feature 收口、代码与 UI 去重
+
+- **feature 收口**：`remote-mirror`/`remote-semantic`/`remote-scene` 合并为单一 `remote = []` 软 feature，S3 与 host 聚合开启，C6 不启；形态 2/3/4 的页面、通道、会话与协议保持独立，manifest 类型名与 `/ws/*` 路径不变。无远程构建由 `runtime/feature/remote/off.rs` 同签名 `RemoteHub` stub、`network/remote_off.rs` 不挂载远程路由及 `input/remote_off.rs` 空仲裁接管，传输/渲染/输入消费者不再写 feature `cfg`。
+- **Rust 与 UI 精简**：remote hub、输入仲裁、网络路由与 painter/render 去重；UI 抽出共享指针 hook（`useRemotePointer`）、localStorage JSON 帮助（`remoteStorage`）、通用分块组装、代际键/窗口请求与协议表/指针夹紧帮助，三个远程页与 `RemoteViewport`/`RemoteButtons` 复用，不改变 wire 协议、路径、view 名与 localStorage key。
+- **文档**：`development/iot/{features,remote,architecture}` 与本文同步单一 `remote` feature、无远程 stub 路径与共享 UI 帮助。
+- **测试隔离**：`remote::capture_test_lock` 串行化触碰全局 capture demand 的 hub/painter/simulation 镜像测试，避免并行测试的 `capture::wanted` 读到别条测试临时持有的需求。
+
+`[实测]` 收口后门禁：根与 `apps/iot` 的 `cargo fmt --check`、根 `cargo clippy --workspace -- -D warnings`、`moon run iot:check-s3` / `check-c6` / `check-host` / `check-host-nopage` / `check-features` / `lint` / `test` / `test-nopage`、`moon run iot-ui:typecheck` / `test`（56 文件 / 503 通过）/ `build`（wasm `964,212 B` raw / `448,779 B` gzip，除 wasm 外 21 个 gzip 文件 `365,132 B`，首屏 `288,321 B` gzip）、`moon run server-ui:typecheck`、`moon run docs:check-translation`（74 页）与 `moon run docs:build`（120 页）通过。测试计数：`iot:test` 为 `166 + 10 + 790` 通过，`iot:test-nopage` 204 通过。
+
+`[实测]` 2026-12-27 烧录与启动读回：先用 `espflash board-info` 按 `Chip type` 认板（S3 16 MB、C6 8 MB），再以显式 `IOT_PORT` 烧录：S3 走 `moon run iot:flash-s3`（`App/part. size: 5,751,200/6,291,456 bytes, 91.41%`，watchdog reset），C6 走 `moon run iot:tool -- flash c6 --flash-size 8mb --partition-table partitions/esp32c6-devkitc-1.csv target/riscv32imac-unknown-none-elf/release/vanling`（`3,835,488/6,291,456 bytes, 60.96%`）；两板均报 `Flashing has completed!`。`moon run iot:tool -- log ... --until "this boot is healthy"` 读回无 panic：S3 报 `boot page is Menu`、3.9 s healthy，C6 报 `boot page is Headless`、2.8 s healthy（均 `0 crashed boot(s) in a row`）。
+
 ## 最终门禁、镜像与烧录
 
 `[实测]` 2026-12-25 最终门禁：`cargo fmt --check`（根与 `apps/iot`）、根 `cargo clippy --workspace -- -D warnings`、`moon run iot:check-s3` / `check-c6` / `check-host` / `check-host-nopage` / `check-features` / `lint` / `lint-host` / `lint-smoke` 通过；`moon run --force iot:smoke-host` 实跑并调用五组 remote 仿真；直接运行的测试结果：`iot-core` 713 + 10 通过，`iot-app` `host,localpage` 1245 通过，`host`（无 page）350 通过；`server-ui:typecheck` 与 `server-ui:test`（1 通过）、`iot-ui:typecheck` 与 `iot-ui:test`（54 文件 / 478 通过）通过；`moon run docs:check-translation` 74 页通过、`moon run docs:build` 120 页通过；改动源文件中无遗留 `console.log`。
@@ -171,7 +182,7 @@ IOT_REMOTE_MEASURE=1 cargo test -p iot-app --lib \
 
 ## 无屏 S3 路径与未完成项
 
-- `[实测]` `moon run iot:check-s3` 以产品 feature `lckfb-szpi-esp32s3`（含 `remote-mirror`、`remote-semantic`、`remote-scene` 与 `localpage`）编译通过，确认 scene/语义/镜像协议与运行时模块在 S3 目标可编译；`moon run iot:check-c6` 确认 C6 不启用远程 feature 的路径仍编译通过。Host 仿真不依赖物理屏幕或浏览器，`host-smoke` 已实际执行五组脚本。S3/C6 烧录与开机读回结果见上节。
+- `[实测]` `moon run iot:check-s3` 以产品 feature `lckfb-szpi-esp32s3`（含当时的 `remote-mirror`、`remote-semantic`、`remote-scene` 与 `localpage`；三个远程 feature 已于 2026-12-27 收口为单一 `remote`）编译通过，确认 scene/语义/镜像协议与运行时模块在 S3 目标可编译；`moon run iot:check-c6` 确认 C6 不启用远程 feature 的路径仍编译通过。Host 仿真不依赖物理屏幕或浏览器，`host-smoke` 已实际执行五组脚本。S3/C6 烧录与开机读回结果见上节。
 - `[实测]` 无屏 S3 路径与 scene 后端/协议已在最终镜像验证：S3 启动到页面服务挂载前 `6,176,948 B` 堆空闲，显示栈峰值 `22,992/64,176 B`、core 1 `3,004/8,192 B`；运行期浏览器负载下 `heapMin` `3,801,796 B`、`crashedBoots` 0；host 24 页、S3 8 个代表页与浏览器 23 页的构建/编码/渲染/输入数据见上。未测项：TLS（本机 HTTP/WS 直连）、浏览器渲染与设备帧的像素级对比、S3 全 24 页逐页采集（S3 为 8 个代表页，浏览器覆盖 23 页）。这些保留为后续证据，不阻塞 v1 的编译、运行路径与协议验证。
 - `[实测]` 2026-12-26 最终镜像验证了编译路径、host 仿真、两板烧录健康启动与最终构建产物大小（见「最终门禁、镜像与烧录」）；未在 2026-12-26 镜像上重跑浏览器端到端、输入延迟、RTT、S3 全 24 页采集或浏览器画面与设备帧的像素级比对，也未测 TLS；2026-12-25 的 S3/浏览器/RTT 数字仅保留为旧镜像基线，不能作为新镜像读数。
 - 延后项（未在 v1 实现）：独立 per-screen 页面栈、跨虚拟屏 span/wall、每屏独立 controller lease 与更细权限、Window Management API 自动摆放、可选混合语义控制树。它们仅保留协议/模型 seam，具体范围见开发文档 `docs/content/development/iot/remote.md` 的 v1 与延后说明。

@@ -1,4 +1,4 @@
-//! Shape 2 (`remote-mirror`, `/ws/mirror`): damage-driven RGB565 mirroring.
+//! Shape 2 (`/ws/mirror`): damage-driven RGB565 mirroring.
 //!
 //! Small damage travels as RAW RGB565 patches; first, full or large damage travels as a JPEG
 //! keyframe capped at 40 KiB. Each viewing session has its own latest-wins ACK window; one

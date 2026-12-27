@@ -11,27 +11,17 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::{Channel, ReceiveReadyFuture, TryReceiveError};
 use embassy_time::{Duration, Instant, Ticker};
 use iot_core::demand::{EffectiveDemand, MAX_SINGLE_HOLD_MS, PollPlan, plan_poll};
-#[cfg(any(
-    feature = "remote-mirror",
-    feature = "remote-semantic",
-    feature = "remote-scene"
-))]
-use iot_core::drivers::input::ButtonRecognizer;
-#[cfg(any(
-    feature = "remote-mirror",
-    feature = "remote-semantic",
-    feature = "remote-scene"
-))]
-use iot_core::drivers::input::remote::RemoteArbiter;
 use iot_core::drivers::input::{EventAggregator, INPUT_BASE_MS, InputEvent, PollEntry};
-#[cfg(any(
-    feature = "remote-mirror",
-    feature = "remote-semantic",
-    feature = "remote-scene"
-))]
-use iot_core::ui::MAX_SCREENS;
 
 use iot_core::config::{Configuration, Configurator, Unreachable};
+
+#[cfg(feature = "remote")]
+mod remote;
+#[cfg(not(feature = "remote"))]
+#[path = "remote_off.rs"]
+mod remote;
+
+use remote::RemoteInputs;
 
 pub const INTENT_SLOTS: usize = 8;
 
@@ -200,21 +190,13 @@ fn apply(
 }
 
 /// Drains every input source at the shared base tick and forwards recognized operations.
-#[cfg_attr(
-    not(any(
-        feature = "remote-mirror",
-        feature = "remote-semantic",
-        feature = "remote-scene"
-    )),
-    allow(unused_variables)
-)]
 pub async fn input_task(
     intent_bus: &'static IntentBus,
     mut sources: Vec<PollEntry>,
     configurator: &Configurator,
     input: Input<'_>,
     second_core_peak: fn() -> Option<(usize, usize)>,
-    remote: &'static crate::runtime::feature::remote::hub::RemoteHub,
+    remote: &'static crate::runtime::feature::remote::RemoteHub,
 ) -> ! {
     let mut ticker = Ticker::every(Duration::from_millis(INPUT_BASE_MS));
     let mut now_ms: u64 = 0;
@@ -232,18 +214,7 @@ pub async fn input_task(
     // one box that turns them into taps, drags and swipes lives here. Boxed once so the input
     // future does not carry it on the executor's stack.
     let mut gestures = alloc::boxed::Box::new(TouchGestures::new());
-    #[cfg(any(
-        feature = "remote-mirror",
-        feature = "remote-semantic",
-        feature = "remote-scene"
-    ))]
-    let mut remote_arbiters: [Option<RemoteArbiter>; MAX_SCREENS] = [None; MAX_SCREENS];
-    #[cfg(any(
-        feature = "remote-mirror",
-        feature = "remote-semantic",
-        feature = "remote-scene"
-    ))]
-    let mut remote_buttons: Vec<RemoteButtonState> = Vec::new();
+    let mut remote_inputs = RemoteInputs::new();
     loop {
         ticker.next().await;
         now_ms = now_ms.wrapping_add(INPUT_BASE_MS);
@@ -268,17 +239,9 @@ pub async fn input_task(
                 }
             });
             for event in batch.into_iter().flatten() {
-                #[cfg(any(
-                    feature = "remote-mirror",
-                    feature = "remote-semantic",
-                    feature = "remote-scene"
-                ))]
-                for arbiter in remote_arbiters.iter_mut().flatten() {
-                    if let Some(cancel) = arbiter.note_physical(&event) {
-                        dispatch_input(&mut gestures, intent_bus, REMOTE_SOURCE, cancel, now_ms)
-                            .await;
-                    }
-                }
+                remote_inputs
+                    .note_physical(&event, &mut gestures, intent_bus, now_ms)
+                    .await;
                 let mut resolved = [None; EVENT_BATCH];
                 let mut len = 0;
                 resolve(&mut gestures, event, now_ms, &mut |event| {
@@ -308,190 +271,9 @@ pub async fn input_task(
                 *seen = true;
             }
         }
-        #[cfg(any(
-            feature = "remote-mirror",
-            feature = "remote-semantic",
-            feature = "remote-scene"
-        ))]
-        {
-            let remote_hub = remote;
-            let mut physical_buttons = 0u64;
-            for entry in sources.iter() {
-                if let Some(info) = entry.button_info()
-                    && entry.held()
-                    && info.id < 64
-                {
-                    physical_buttons |= 1u64 << info.id;
-                }
-            }
-            if remote_hub.take_remote_cancel() {
-                for arbiter in remote_arbiters.iter_mut().flatten() {
-                    let mask = arbiter.release_buttons();
-                    if mask != 0 {
-                        cancel_remote_buttons(&mut remote_buttons, arbiter.screen_id(), mask);
-                    }
-                    if let Some(cancel) = arbiter.release_all() {
-                        dispatch_input(&mut gestures, intent_bus, REMOTE_SOURCE, cancel, now_ms)
-                            .await;
-                    }
-                }
-            }
-            for arbiter in remote_arbiters.iter_mut().flatten() {
-                let Some(current) = remote_hub.current_generations(arbiter.screen_id()) else {
-                    continue;
-                };
-                if !arbiter.versions_match(
-                    current.screen_id,
-                    current.topology_gen,
-                    current.viewport_gen,
-                    current.layout_gen,
-                    current.state_epoch,
-                ) {
-                    let mask = arbiter.held_buttons();
-                    if mask != 0 {
-                        cancel_remote_buttons(&mut remote_buttons, arbiter.screen_id(), mask);
-                    }
-                }
-                if let Some(cancel) = arbiter.set_versions(
-                    current.screen_id,
-                    current.topology_gen,
-                    current.viewport_gen,
-                    current.layout_gen,
-                    current.state_epoch,
-                ) {
-                    dispatch_input(&mut gestures, intent_bus, REMOTE_SOURCE, cancel, now_ms).await;
-                }
-                let mask = arbiter.note_physical_buttons(physical_buttons);
-                if mask != 0 {
-                    cancel_remote_buttons(&mut remote_buttons, arbiter.screen_id(), mask);
-                }
-            }
-            while let Some(event) = remote_hub.next_semantic() {
-                use crate::runtime::feature::remote::wire::InputEvent as SemanticInput;
-                match event {
-                    SemanticInput::Focus { tag, focused } => {
-                        let op = crate::shared::intent::SemanticIntent::focus(tag, focused);
-                        intent_bus.send(Intent::Semantic(op)).await;
-                    }
-                    SemanticInput::Ime { tag, bytes } => {
-                        let op = crate::shared::intent::SemanticIntent::text(tag, &bytes);
-                        intent_bus.send(Intent::Semantic(op)).await;
-                    }
-                    SemanticInput::Semantic(op) => {
-                        intent_bus.send(Intent::Semantic(op)).await;
-                    }
-                    SemanticInput::Pointer(_) => {}
-                    SemanticInput::Cancelled { id } => {
-                        for arbiter in remote_arbiters.iter_mut().flatten() {
-                            if let Some(cancel) = arbiter.release(id) {
-                                dispatch_input(
-                                    &mut gestures,
-                                    intent_bus,
-                                    REMOTE_SOURCE,
-                                    cancel,
-                                    now_ms,
-                                )
-                                .await;
-                            }
-                        }
-                    }
-                }
-            }
-            while let Some(remote) = remote_hub.next_remote() {
-                let Some(current) = remote_hub.current_generations(remote.screen_id) else {
-                    continue;
-                };
-                let slot = usize::from(remote.screen_id);
-                let Some(arbiter) = remote_arbiters.get_mut(slot) else {
-                    continue;
-                };
-                let arbiter = arbiter.get_or_insert_with(|| {
-                    RemoteArbiter::new(
-                        remote.screen_id,
-                        remote.topology_gen,
-                        remote.viewport_gen,
-                        remote.layout_gen,
-                        remote.state_epoch,
-                    )
-                });
-                if let Some(cancel) = arbiter.set_versions(
-                    current.screen_id,
-                    current.topology_gen,
-                    current.viewport_gen,
-                    current.layout_gen,
-                    current.state_epoch,
-                ) {
-                    dispatch_input(&mut gestures, intent_bus, REMOTE_SOURCE, cancel, now_ms).await;
-                }
-                if let Some(event) = arbiter.accept(remote, now_ms) {
-                    dispatch_input(&mut gestures, intent_bus, REMOTE_SOURCE, event, now_ms).await;
-                }
-            }
-            while let Some(remote) = remote_hub.next_remote_button() {
-                let Some(current) = remote_hub.current_generations(remote.screen_id) else {
-                    continue;
-                };
-                let slot = usize::from(remote.screen_id);
-                let Some(arbiter) = remote_arbiters.get_mut(slot) else {
-                    continue;
-                };
-                let arbiter = arbiter.get_or_insert_with(|| {
-                    RemoteArbiter::new(
-                        remote.screen_id,
-                        remote.topology_gen,
-                        remote.viewport_gen,
-                        remote.layout_gen,
-                        remote.state_epoch,
-                    )
-                });
-                if let Some(cancel) = arbiter.set_versions(
-                    current.screen_id,
-                    current.topology_gen,
-                    current.viewport_gen,
-                    current.layout_gen,
-                    current.state_epoch,
-                ) {
-                    dispatch_input(&mut gestures, intent_bus, REMOTE_SOURCE, cancel, now_ms).await;
-                }
-                let Some((id, pressed)) = arbiter.accept_button(remote, now_ms) else {
-                    continue;
-                };
-                let mut batch = [None; EVENT_BATCH];
-                let mut len = 0;
-                let state = remote_button_state(&mut remote_buttons, remote.screen_id, id);
-                if pressed {
-                    state.recognizer.press(now_ms);
-                } else {
-                    state.recognizer.release(now_ms, &mut |event| {
-                        if let Some(slot) = batch.get_mut(len) {
-                            *slot = Some(event);
-                            len += 1;
-                        }
-                    });
-                }
-                for event in batch.into_iter().flatten() {
-                    dispatch_input(&mut gestures, intent_bus, id, event, now_ms).await;
-                }
-            }
-            let mut button_index = 0;
-            while button_index < remote_buttons.len() {
-                let id = remote_buttons[button_index].id;
-                let mut batch = [None; EVENT_BATCH];
-                let mut len = 0;
-                remote_buttons[button_index]
-                    .recognizer
-                    .tick(now_ms, &mut |event| {
-                        if let Some(slot) = batch.get_mut(len) {
-                            *slot = Some(event);
-                            len += 1;
-                        }
-                    });
-                for event in batch.into_iter().flatten() {
-                    dispatch_input(&mut gestures, intent_bus, id, event, now_ms).await;
-                }
-                button_index += 1;
-            }
-        }
+        remote_inputs
+            .tick(remote, &sources, &mut gestures, intent_bus, now_ms)
+            .await;
         if splash_open
             && now_ms >= SPLASH_TIMEOUT_MS
             && !sources.iter().any(|entry| entry.held())
@@ -550,99 +332,6 @@ pub async fn input_task(
             polled.fill(false);
             last_report = now;
             report_second_core_stack(&mut stack_peak, second_core_peak);
-        }
-    }
-}
-
-#[cfg(any(
-    feature = "remote-mirror",
-    feature = "remote-semantic",
-    feature = "remote-scene"
-))]
-const REMOTE_SOURCE: u8 = 0x80;
-
-#[cfg(any(
-    feature = "remote-mirror",
-    feature = "remote-semantic",
-    feature = "remote-scene"
-))]
-struct RemoteButtonState {
-    screen_id: u8,
-    id: u8,
-    recognizer: ButtonRecognizer,
-}
-
-#[cfg(any(
-    feature = "remote-mirror",
-    feature = "remote-semantic",
-    feature = "remote-scene"
-))]
-fn remote_button_state(
-    states: &mut Vec<RemoteButtonState>,
-    screen_id: u8,
-    id: u8,
-) -> &mut RemoteButtonState {
-    if let Some(index) = states
-        .iter()
-        .position(|state| state.screen_id == screen_id && state.id == id)
-    {
-        return &mut states[index];
-    }
-    states.push(RemoteButtonState {
-        screen_id,
-        id,
-        recognizer: ButtonRecognizer::new(),
-    });
-    let last = states.len() - 1;
-    &mut states[last]
-}
-
-#[cfg(any(
-    feature = "remote-mirror",
-    feature = "remote-semantic",
-    feature = "remote-scene"
-))]
-fn cancel_remote_buttons(states: &mut [RemoteButtonState], screen_id: u8, mut mask: u64) {
-    while mask != 0 {
-        let id = mask.trailing_zeros() as u8;
-        mask &= mask - 1;
-        if let Some(state) = states
-            .iter_mut()
-            .find(|state| state.screen_id == screen_id && state.id == id)
-        {
-            state.recognizer.cancel();
-        }
-    }
-}
-
-/// Feeds one event (remote or synthetic cancellation) through the existing recognizer and
-/// forwards its output to the intent ring unchanged.
-#[cfg(any(
-    feature = "remote-mirror",
-    feature = "remote-semantic",
-    feature = "remote-scene"
-))]
-async fn dispatch_input(
-    gestures: &mut TouchGestures,
-    intent_bus: &'static IntentBus,
-    source: u8,
-    event: InputEvent,
-    now_ms: u64,
-) {
-    let mut resolved = [None; EVENT_BATCH];
-    let mut len = 0;
-    resolve(gestures, event, now_ms, &mut |event| {
-        if let Some(slot) = resolved.get_mut(len) {
-            *slot = Some(event);
-            len += 1;
-        }
-    });
-    for event in resolved.into_iter().flatten() {
-        let intent = Intent::Input(recognize(event, source));
-        if event.is_lifecycle() {
-            intent_bus.send(intent).await;
-        } else {
-            let _ = intent_bus.try_send(intent);
         }
     }
 }

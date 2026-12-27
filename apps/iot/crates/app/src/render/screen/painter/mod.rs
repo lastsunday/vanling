@@ -58,15 +58,12 @@ pub struct AppPainter {
     layout: Layout,
     /// What the footer band in the buffer was last drawn from.
     footer: Option<FooterPrint>,
-    #[cfg(feature = "remote-mirror")]
     capture: iot_core::drivers::capture::CaptureRegistry,
     remote: Option<&'static dyn RemoteSink>,
 }
 
-#[cfg(feature = "remote-mirror")]
 struct HubCapture(&'static dyn RemoteSink);
 
-#[cfg(feature = "remote-mirror")]
 impl iot_core::drivers::capture::CaptureSink for HubCapture {
     fn frame(&mut self, frame: CapturedFrame<'_>) {
         self.0.offer_frame(frame);
@@ -82,14 +79,12 @@ impl AppPainter {
             damage: FrameDamage::FULL,
             layout: Layout::EMPTY,
             footer: None,
-            #[cfg(feature = "remote-mirror")]
             capture: iot_core::drivers::capture::CaptureRegistry::new(),
             remote: None,
         }
     }
 
     pub fn with_remote(mut self, remote: &'static dyn RemoteSink) -> Self {
-        #[cfg(feature = "remote-mirror")]
         self.capture
             .install(alloc::boxed::Box::new(HubCapture(remote)));
         self.remote = Some(remote);
@@ -217,7 +212,6 @@ impl ScreenPainter for AppPainter {
         self.footer = Some(FooterPrint::of(frame, self.overlay, context, ground));
         self.last = Some(*frame);
         if let Some(remote) = self.remote {
-            #[cfg(feature = "remote-mirror")]
             if iot_core::drivers::capture::wanted(screen_id) {
                 self.capture.deliver(CapturedFrame {
                     screen_id,
@@ -311,7 +305,6 @@ impl ScreenPainter for AppPainter {
         // from them.
         self.reset();
         self.footer = Some(FooterPrint::of(frame, self.overlay, context, ground));
-        #[cfg(feature = "remote-mirror")]
         if iot_core::drivers::capture::wanted(screen_id) {
             self.capture.deliver(CapturedFrame {
                 screen_id,

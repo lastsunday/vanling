@@ -377,30 +377,26 @@ pub(crate) fn write_manifest(out: &mut impl Sink, state: Option<&WebState>) -> b
                 &["recording"],
                 &[],
             ))
-        && (!(screen && cfg!(feature = "remote-mirror"))
-            || emit(
+        && (!(screen && cfg!(feature = "remote"))
+            || (emit(
                 "remote-mirror",
                 &["screen"],
                 &["remote"],
                 &[],
                 &["/ws/mirror"],
-            ))
-        && (!(screen && cfg!(feature = "remote-semantic"))
-            || emit(
+            ) && emit(
                 "remote-semantic",
                 &["screen"],
                 &["remote"],
                 &[],
                 &["/ws/semantic"],
-            ))
-        && (!(screen && cfg!(feature = "remote-scene"))
-            || emit(
+            ) && emit(
                 "remote-scene",
                 &["screen"],
                 &["remote"],
                 &[],
                 &["/ws/scene"],
-            ));
+            )));
     ok && sink.finish()
 }
 

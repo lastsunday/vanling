@@ -66,6 +66,7 @@ iot-chip-esp — 芯片 feature（esp32c6 / esp32s3）+ 元件 feature（radio�
                 它依赖的调度器集成，由 S3 的芯片别名捎带）
 iot-app      — esp32c6（chip 别名）/ esp32c6-devkitc-1（default）/ lckfb-szpi-esp32s3
                软 feature：localpage（页面层；S3 板聚合，C6 默认不启）
+               软 feature：remote（远程屏运行时；S3 与 host 聚合，C6 不启）
 ```
 
 - **元件 feature 是模块轴**：一个 feature = 一个元件模块（`components/` 里 `mod` 处门控一次、off 即文件不存在），板 feature 只聚合接线所需的元件，不散装依赖。空 feature（如 `button = []`）靠模块背书合法化（判据 rule 1/6 的「模块背书」），不属于当初删除的纯 cfg 开关。
@@ -74,3 +75,4 @@ iot-app      — esp32c6（chip 别名）/ esp32c6-devkitc-1（default）/ lckfb
 - **板 feature 是硬件轴**：互斥，一次只开一个，由物理板型决定；`iot-core` 仍零 cfg，能力经组合点（板接线）经 trait 注入。
 - CI 固定 `--no-default-features --features <board>`，构建的即该板全功能固件；元件 feature 的单独可编译性由 `check-features` 覆盖。
 - **`localpage` 是产品档软 feature**：模块背书是 `services/localpage.rs`（`LocalPage`、`ScrollPage`、`PageDescriptor`、`Pages` 与 `descriptor`/`paint`），页面自己的视图半边在 `services/<service>/localpage.rs`（小页与 `mod.rs` 同级），页面专用的 `shared/{page,surface,snapshot/page}`、`shared/ui/{layout,widgets,draw}`、`render/screen` 与 `bench/replay` 一并门控。门控落在 `mod` 声明处：`services/mod.rs` 只有一个 `mod localpage` 二选一，纯页面模块统一在 `localpage.rs` 内声明，关闭态由同目录 `localpage_off.rs` 给同签名空实现，业务文件里没有页面 `cfg`。关闭时 `services/<service>/mod.rs` 仍保留业务 `Service`，`Headless` 接按钮与灯珠，`NetworkService` 仍处理 `LinkIntent`；`Services::PAGES` 为假，`DeviceManager::boot` 把落地页夹到 `PageId::Headless`，帧快照只带一个空的 `PageSnapshot`。满足四判据：可选后端栈门控（整层页面栈）、官方 SKU 档位（S3 面板 / C6 按钮+灯）、大幅二进制瘦身（页模型、版式、组件与屏幕渲染都不编译）、运行支持开关（C6 运行时没有页面显示，只剩按钮与灯）。页面层不是靠常量折叠省下来的死代码，而是真的不编译。矩阵由 `check-features` 与 `moon.yml` 钉住：`test`/`smoke-host`/`check-host` 显式 `host,localpage`，`test-nopage`/`check-host-nopage` 用 `host` 覆盖关闭态，S3 板聚合开启，C6 板聚合不开启。
+- **`remote` 是远程屏运行时软 feature**：模块背书是 `runtime/feature/remote/`（`hub`/`wire`/`mirror`/`scene`/`semantic` 与 `simulation`）；形态 2/3/4 仍有独立页面、通道、会话与协议，但共享同一个 `remote` feature 与 `RemoteHub` 组合点，不再拆成三个没有独立组合意义的空 feature。`lckfb-szpi-esp32s3` 与 host 聚合开启，C6 不启；门控落在 `remote/mod.rs`、`network/mod.rs` 与 `input/mod.rs` 的 `mod` 声明处，关闭态由 `remote/off.rs` 的同签名 `RemoteHub` stub、网络侧不挂载远程路由与输入侧空仲裁接管，消费者没有 feature `cfg`。`test`/`check-host`/`test-nopage` 与 C6 目标检查覆盖开启和关闭两条路径。

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { RemoteChannel } from '../remoteChannel';
+import { remoteGenerationKey } from '../remoteProtocol';
 
 /**
  * Momentary replicas of the physical buttons a device reports in `ready`. The browser only
@@ -13,9 +14,7 @@ export function RemoteButtons({ channel }: { channel: RemoteChannel }) {
   const channelRef = useRef(channel);
   channelRef.current = channel;
   const live = channel.status === 'live';
-  const generationKey = channel.generations
-    ? `${channel.generations.topology_gen}:${channel.generations.viewport_gen}:${channel.generations.layout_gen}:${channel.generations.state_epoch}`
-    : null;
+  const generationKey = remoteGenerationKey(channel.generations);
   const buttonKey = channel.buttons.map((button) => `${button.id}:${button.label}`).join('|');
 
   const syncHeld = useCallback(() => {

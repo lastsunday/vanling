@@ -12,7 +12,7 @@ use embassy_time::{Duration, Instant, Timer};
 use crate::render::RenderSet;
 use crate::runtime::feature::input::IntentBus;
 use crate::runtime::feature::playback::{self, Shared};
-use crate::runtime::feature::remote::hub::RemoteHub;
+use crate::runtime::feature::remote::RemoteHub;
 use crate::runtime::feature::voice::VoiceHub;
 use crate::runtime::workers::{CaptureWindow, Http, MediaWake, Scan};
 use iot_core::boot::Readiness;
@@ -27,14 +27,6 @@ pub(crate) use self::systems::{
 };
 
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(
-    not(any(
-        feature = "remote-mirror",
-        feature = "remote-semantic",
-        feature = "remote-scene"
-    )),
-    allow(unused_variables)
-)]
 pub async fn run_loop(
     bus: &'static IntentBus,
     capture: &'static CaptureWindow,
@@ -59,11 +51,6 @@ pub async fn run_loop(
         manager.remeasure(&layout);
         schedule.process_intents(bus, manager, &layout);
         schedule.tick(manager, wall_ms);
-        #[cfg(any(
-            feature = "remote-mirror",
-            feature = "remote-semantic",
-            feature = "remote-scene"
-        ))]
         remote.sync_topology(*manager.topology());
         // The voice codec runs from this loop, so a page streaming the microphone must keep
         // it awake: parking would leave its 512 ms lane to the next unrelated event.

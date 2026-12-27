@@ -2,8 +2,8 @@
 title = "Cargo Feature Criteria and Cohesion"
 weight = 20
 [extra]
-source_file_hash = "b2c31ad521cf9ff51b7a637b108dd54c7a581827"
-translated_at = "2026-12-17T13:05:10Z"
+source_file_hash = "9edb85fe71dec44396900dd6a70d11008c252a87"
+translated_at = "2026-12-27T06:11:39Z"
 +++
 
 # Cargo Feature Criteria and Cohesion
@@ -69,7 +69,8 @@ iot-chip-esp — chip features (esp32c6 / esp32s3) + a component feature (radio:
                Wi-Fi driver links against, and the scheduler integration it needs, which the
                S3 chip alias carries)
 iot-app      — esp32c6 (chip alias) / esp32c6-devkitc-1 (default) / lckfb-szpi-esp32s3
-               soft feature: localpage (the page layer; the S3 board aggregate enables it, the C6 does not)
+               soft features: localpage (the page layer; the S3 board aggregate enables it, the C6 does not)
+                              remote (remote-screen runtime; S3 and host enable it, the C6 does not)
 ```
 
 - **Component features are a module axis**: one feature = one component module (gated once at the `mod` declaration in `components/`; off means the file does not exist). Board features only aggregate the components their wiring needs, with no loose dependencies. Empty features (e.g. `button = []`) are legalized by module endorsement (rule 1/6 "module endorsement"); they are not the pure cfg switches removed earlier.
@@ -78,3 +79,4 @@ iot-app      — esp32c6 (chip alias) / esp32c6-devkitc-1 (default) / lckfb-szpi
 - **Board features are the hardware axis**: mutually exclusive, exactly one at a time, set by the physical board; `iot-core` still has zero cfg, with capabilities injected via traits at the composition point (board wiring).
 - CI uses a fixed `--no-default-features --features <board>`, building the fully-featured firmware for that board; standalone compilability of the component features is covered by `check-features`.
 - **`localpage` is the product-tier soft feature**: its module endorsement is `services/localpage.rs` (`LocalPage`, `ScrollPage`, `PageDescriptor`, `Pages` and `descriptor`/`paint`), each service's view half is `services/<service>/localpage.rs` (a sibling file for small pages), and the page-only `shared/{page,surface,snapshot/page}`, `shared/ui/{layout,widgets,draw}`, `render/screen` and `bench/replay` are gated with it. The gate sits at the `mod` declaration: `services/mod.rs` has one `mod localpage` either-or with pure page modules declared inside `localpage.rs`, the off side gets same-signature no-ops from a sibling `localpage_off.rs`, and business files carry no page `cfg`. Off, `services/<service>/mod.rs` keeps its business `Service`, `Headless` owns the button and lamp, and `NetworkService` still handles `LinkIntent`; `Services::PAGES` is false, `DeviceManager::boot` clamps the landing page to `PageId::Headless`, and the frame snapshot carries an empty `PageSnapshot`. It meets all four criteria: an optional backend stack gate (the whole page stack), an official SKU tier (S3 panel vs C6 button-and-lamp), a large binary shrink (the page model, layout, widgets and screen renderer are not compiled), and a runtime support switch (the C6 has no page display at all, only the button and lamp). The page layer is not dead code saved by constant folding; it is genuinely not compiled. The matrix is pinned by `check-features` and `moon.yml`: `test`/`smoke-host`/`check-host` pass `host,localpage`, `test-nopage`/`check-host-nopage` cover the off state with `host`, the S3 board aggregate enables it, and the C6 board aggregate does not.
+- **`remote` is the remote-screen runtime soft feature**: its module endorsement is `runtime/feature/remote/` (`hub`/`wire`/`mirror`/`scene`/`semantic` and `simulation`). Forms 2/3/4 keep independent pages, channels, sessions and protocols, but share this one feature and `RemoteHub` composition point instead of three empty features with no independent combination meaning. `lckfb-szpi-esp32s3` and host enable it; the C6 leaves it off. The gate sits at the `mod` declarations in `remote/mod.rs`, `network/mod.rs` and `input/mod.rs`; off, `remote/off.rs` provides the same-signature `RemoteHub` stub, the network side mounts no remote routes and the input side uses an empty arbitration stub, with no feature `cfg` at consumers. `test`/`check-host`/`test-nopage` and the C6 target check cover both sides of the gate.

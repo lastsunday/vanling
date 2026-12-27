@@ -717,7 +717,6 @@ fn a_footer_only_paint_restores_the_band_overwritten_by_the_camera() {
     );
 }
 
-#[cfg(feature = "remote-scene")]
 #[test]
 fn camera_paint_offers_raw_frame_and_real_readout_before_page_ink() {
     use core::cell::RefCell;
@@ -796,11 +795,7 @@ fn camera_paint_offers_raw_frame_and_real_readout_before_page_ink() {
     assert_eq!(overrides.ground, Some(Some(Rgb(0, 0, 0))));
 }
 
-#[cfg(all(
-    feature = "remote-mirror",
-    feature = "remote-semantic",
-    feature = "remote-scene"
-))]
+#[cfg(feature = "remote")]
 #[test]
 fn remote_demand_gates_pixel_capture_and_projects_each_form() {
     use crate::runtime::feature::remote::hub::{Form, RemoteHub};
@@ -808,6 +803,7 @@ fn remote_demand_gates_pixel_capture_and_projects_each_form() {
     use iot_core::drivers::capture;
     use iot_core::remote::FrameKind;
 
+    let _capture = crate::runtime::feature::remote::capture_test_lock();
     let hub: &'static RemoteHub = Box::leak(Box::new(RemoteHub::new()));
     let current = hub.current_generations(0).expect("the physical screen");
     assert!(!capture::wanted(0));

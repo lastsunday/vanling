@@ -1,4 +1,4 @@
-//! Shape 4 (`remote-scene`, `/ws/scene`): shared snapshot baseline/delta chunks, real image
+//! Shape 4 (`/ws/scene`): shared snapshot baseline/delta chunks, real image
 //! resources and per-view ACK windows.
 //!
 //! The device encodes the same [`FrameSnapshot`] the native renderer paints from; the browser

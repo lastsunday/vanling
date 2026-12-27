@@ -37,11 +37,10 @@ mod limits;
 mod link;
 mod mdns;
 mod provision;
-#[cfg(any(
-    feature = "remote-mirror",
-    feature = "remote-semantic",
-    feature = "remote-scene"
-))]
+#[cfg(feature = "remote")]
+mod remote;
+#[cfg(not(feature = "remote"))]
+#[path = "remote_off.rs"]
 mod remote;
 pub mod safe;
 mod scan;
@@ -85,7 +84,7 @@ pub struct NetCtx {
     /// The saved-recording store the link lists, downloads and plays from.
     pub recording: Option<&'static RecordingHub>,
     /// The shared remote-screen sessions; each channel routes through its own view.
-    pub remote: &'static crate::runtime::feature::remote::hub::RemoteHub,
+    pub remote: &'static crate::runtime::feature::remote::RemoteHub,
 }
 
 /// `serve` is generic over the driver and a task may not be, so the concrete station and flash
