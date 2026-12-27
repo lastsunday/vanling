@@ -85,7 +85,7 @@ pub struct ScrollShift {
 }
 
 pub fn shift(prev: &FrameSnapshot, next: &FrameSnapshot) -> Option<ScrollShift> {
-    if prev.page != next.page || prev.pages.settled() != next.pages.settled() {
+    if prev.page != next.page || !prev.pages.settled_eq(&next.pages) {
         return None;
     }
     let before = prev.pages.scroll.views();
@@ -471,6 +471,47 @@ impl PageSnapshot {
         let mut out = *self;
         out.scroll = out.scroll.settled();
         out
+    }
+
+    /// Equality after [`Self::settled`], without copying the whole page snapshot onto the
+    /// paint path's stack.
+    pub fn settled_eq(&self, other: &Self) -> bool {
+        let Self {
+            network,
+            scroll,
+            text,
+            widgets,
+            advanced,
+            feedback,
+            toast,
+            extended,
+            http_page,
+            server_page,
+            system_page,
+            chart,
+            data,
+            planner,
+            records,
+            list,
+            scroll_demo,
+        } = self;
+        *network == other.network
+            && scroll.settled() == other.scroll.settled()
+            && *text == other.text
+            && *widgets == other.widgets
+            && *advanced == other.advanced
+            && *feedback == other.feedback
+            && *toast == other.toast
+            && *extended == other.extended
+            && *http_page == other.http_page
+            && *server_page == other.server_page
+            && *system_page == other.system_page
+            && *chart == other.chart
+            && *data == other.data
+            && *planner == other.planner
+            && *records == other.records
+            && *list == other.list
+            && *scroll_demo == other.scroll_demo
     }
 }
 

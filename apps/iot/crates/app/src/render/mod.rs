@@ -4,13 +4,15 @@
 
 mod engine;
 mod lamp;
+#[cfg(all(feature = "projection", not(feature = "raster")))]
+mod projection;
 use crate::shared::snapshot::FrameOverrides;
 use crate::shared::snapshot::FrameSnapshot;
 use iot_core::drivers::capture::CapturedFrame;
 use iot_core::remote::ScenePixels;
 
 /// The render-owned seam a remote view plugs into; the entry wires the runtime handle through it.
-#[cfg_attr(not(feature = "localpage"), allow(dead_code))]
+#[cfg_attr(not(feature = "raster"), allow(dead_code))]
 pub(crate) trait RemoteSink {
     fn offer_frame(&self, frame: CapturedFrame<'_>);
     fn has_demand(&self, screen_id: u8) -> bool;
@@ -23,11 +25,8 @@ pub(crate) trait RemoteSink {
         overrides: FrameOverrides,
     );
 }
-#[cfg(feature = "localpage")]
+#[cfg(feature = "raster")]
 #[path = "screen/mod.rs"]
-mod screen;
-#[cfg(not(feature = "localpage"))]
-#[path = "screen_off.rs"]
 mod screen;
 mod wire;
 

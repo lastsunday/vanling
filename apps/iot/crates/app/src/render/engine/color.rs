@@ -123,7 +123,7 @@ impl ColorOutput {
     }
 }
 
-#[cfg(feature = "localpage")]
+#[cfg(feature = "raster")]
 impl ColorOutput {
     pub(crate) fn demand(&self) -> Mode {
         self.demand

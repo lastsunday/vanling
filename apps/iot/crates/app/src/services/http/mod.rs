@@ -1,5 +1,5 @@
 // The HTTP service and its shared page declaration.
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 pub use iot_ui_core::shared::pages::http::page::HttpPage;
 #[cfg(all(test, feature = "localpage"))]
 mod tests;

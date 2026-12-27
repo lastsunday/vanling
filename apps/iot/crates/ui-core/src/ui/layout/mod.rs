@@ -38,6 +38,8 @@ pub(crate) struct Tree {
     root: u16,
     scrolls: [ScrollSlot; MAX_SCROLL_AREAS],
     palette: Palette,
+    /// Stack probe planted by the host, called at the deepest layout frames.
+    probe: Option<fn()>,
 }
 
 /// The named scroll boxes one declaration may report. The text page uses two.
@@ -97,6 +99,7 @@ impl Tree {
                 scrolls.add(index).write(ScrollSlot::default());
             }
             core::ptr::addr_of_mut!((*this).palette).write(Palette::default());
+            core::ptr::addr_of_mut!((*this).probe).write(None);
         }
     }
 
@@ -107,7 +110,12 @@ impl Tree {
             root: NONE,
             scrolls: [ScrollSlot::default(); MAX_SCROLL_AREAS],
             palette: Palette::default(),
+            probe: None,
         }
+    }
+
+    pub(crate) fn set_probe(&mut self, probe: Option<fn()>) {
+        self.probe = probe;
     }
 
     pub(crate) fn intern(&mut self, color: Color) -> ColorId {
@@ -267,6 +275,9 @@ impl Tree {
     }
 
     fn layout_node(&mut self, id: NodeId, constraints: BoxConstraints, text: &[u8]) -> Size {
+        if let Some(probe) = self.probe {
+            probe();
+        }
         let node = self.nodes[usize::from(id.0)];
         let constraints = constraints.enforce(&node.style);
         let run = matches!(node.kind, NodeKind::Text { .. });
@@ -380,6 +391,9 @@ impl Tree {
         text: &[u8],
         wraps: bool,
     ) -> Size {
+        if let Some(probe) = self.probe {
+            probe();
+        }
         let horizontal = node.style.axis == Axis::Row;
         let (main_min, main_max) = inner.main(horizontal);
         let (cross_min, cross_max) = inner.cross(horizontal);

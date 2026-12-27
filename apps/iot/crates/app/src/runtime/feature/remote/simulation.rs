@@ -191,7 +191,7 @@ fn scene_host_simulation_covers_snapshot_chunks_resources_resize_and_delta_scrip
         .expect("scene view");
     assert_eq!(negotiated, CAP_SCENE);
 
-    #[cfg(feature = "localpage")]
+    #[cfg(feature = "projection")]
     {
         use crate::shared::route::PageId;
         use crate::shared::snapshot::FrameSnapshot;
@@ -338,11 +338,11 @@ fn scene_host_simulation_covers_snapshot_chunks_resources_resize_and_delta_scrip
 }
 
 fn mirror_host_simulation_covers_damage_ack_timeout_latest_wins_and_failures_script() {
-    // Screen 0 can stay physical: no other mirror test acquires it, and using the third
-    // virtual slot keeps this test's global capture demand clear of theirs.
-    let (topology, ids) = virtual_topology(&[(180, 140), (180, 140), (180, 140)]);
+    // Use two virtual slots, never physical screen 0, so this test's global capture demand
+    // stays clear of the screen renderer tests that read capture demand for screen 0.
+    let (topology, ids) = virtual_topology(&[(180, 140), (320, 240), (180, 140)]);
     let screen = ids[2];
-    let other = 0u8;
+    let other = ids[1];
     let mut hub = Hub::new();
     hub.sync_topology(topology);
     let current = screen_gens(&hub, screen);
@@ -447,10 +447,15 @@ fn mirror_host_simulation_covers_damage_ack_timeout_latest_wins_and_failures_scr
     }
     hub.offer_frame(captured(screen, &latest2, 180, 140, damage));
     assert!(hub.ack(fast, patch.seq));
-    let pending = hub.take_outgoing(fast).expect("latest pending after ACK");
+    assert!(
+        hub.take_outgoing(fast).is_none(),
+        "no capture while ACK returns"
+    );
+    hub.offer_frame(captured(screen, &latest2, 180, 140, FrameDamage::NONE));
+    let pending = hub.take_outgoing(fast).expect("buffered damage after ACK");
     let mut base = changed.clone();
     assert!(mirror::apply_raw(&mut base, 180, 140, &pending.payload).is_some());
-    assert_eq!(base, latest2, "latest frame wins over the superseded one");
+    assert_eq!(base, latest2, "latest pixels with accumulated damage win");
     assert!(hub.ack(fast, pending.seq));
 
     // A frame too short to encode fails closed: nothing queued, no panic.
@@ -751,7 +756,7 @@ fn scene_host_simulation_covers_snapshot_chunks_resources_resize_and_delta() {
     scene_host_simulation_covers_snapshot_chunks_resources_resize_and_delta_script();
 }
 
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 #[test]
 fn camera_scene_snapshot_carries_readout_overrides_and_resends_resources_on_reconnect() {
     use crate::shared::route::PageId;
@@ -848,6 +853,135 @@ fn camera_scene_snapshot_carries_readout_overrides_and_resends_resources_on_reco
     hub.detach(view);
 }
 
+#[cfg(feature = "projection")]
+#[test]
+fn tiled_camera_scene_resources_send_only_changed_tiles_and_legacy_views_get_full_frames() {
+    use super::wire::CAP_SCENE_TILES;
+    use crate::shared::route::PageId;
+    use crate::shared::snapshot::FrameSnapshot;
+
+    let (topology, ids) = virtual_topology(&[(160, 120)]);
+    let screen = ids[0];
+    let mut hub = Hub::new();
+    hub.sync_topology(topology);
+    let current = screen_gens(&hub, screen);
+    let (tiled_view, _, negotiated) = hub
+        .attach(
+            super::hub::Form::Scene,
+            screen,
+            current,
+            CAP_SCENE | CAP_SCENE_TILES,
+        )
+        .expect("tiled scene view");
+    assert_eq!(negotiated, CAP_SCENE | CAP_SCENE_TILES);
+    let (legacy_view, _, negotiated) = hub
+        .attach(super::hub::Form::Scene, screen, current, CAP_SCENE)
+        .expect("legacy scene view");
+    assert_eq!(negotiated, CAP_SCENE);
+
+    let snapshot = FrameSnapshot {
+        page: PageId::Camera,
+        ..Default::default()
+    };
+    let pixels_a = pattern(160, 120, 3);
+    let offer = |hub: &mut Hub, pixels: &[u8]| {
+        hub.offer_snapshot_with_pixels(
+            screen,
+            &snapshot,
+            Some(ScenePixels {
+                pixels,
+                width: 160,
+                height: 120,
+            }),
+            crate::shared::snapshot::FrameOverrides::default(),
+        );
+    };
+
+    offer(&mut hub, &pixels_a);
+    for view in [tiled_view, legacy_view] {
+        let frames = drain_outgoing(&mut hub, view);
+        let resources: Vec<_> = frames
+            .iter()
+            .filter(|frame| frame.kind == FrameKind::Resource)
+            .collect();
+        assert!(!resources.is_empty());
+        for frame in resources {
+            wire_roundtrip(frame);
+            assert_eq!(frame.payload[4], scene::RESOURCE_KIND_RGB565);
+        }
+    }
+
+    let mut pixels_b = pixels_a.clone();
+    let changed = (1 * 160 + 1) * 2;
+    pixels_b[changed] ^= 0xff;
+    pixels_b[changed + 1] ^= 0xff;
+    offer(&mut hub, &pixels_b);
+
+    let tiled_frames = drain_outgoing(&mut hub, tiled_view);
+    let resources: Vec<_> = tiled_frames
+        .iter()
+        .filter(|frame| frame.kind == FrameKind::Resource)
+        .collect();
+    assert_eq!(resources.len(), 1, "one changed 32x32 tile is sent");
+    let frame = resources[0];
+    wire_roundtrip(frame);
+    let payload = frame.payload.as_slice();
+    assert_eq!(
+        u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]),
+        scene::CAMERA_FRAME_RESOURCE
+    );
+    assert_eq!(payload[4], scene::RESOURCE_KIND_RGB565_TILE);
+    assert_eq!(u16::from_le_bytes([payload[5], payload[6]]), 160);
+    assert_eq!(u16::from_le_bytes([payload[7], payload[8]]), 120);
+    assert_eq!(u16::from_le_bytes([payload[9], payload[10]]), 0);
+    assert_eq!(u16::from_le_bytes([payload[11], payload[12]]), 1);
+    assert_eq!(
+        (
+            u16::from_le_bytes([payload[13], payload[14]]),
+            u16::from_le_bytes([payload[15], payload[16]]),
+            u16::from_le_bytes([payload[17], payload[18]]),
+            u16::from_le_bytes([payload[19], payload[20]]),
+        ),
+        (0, 0, 32, 32)
+    );
+    assert_eq!(
+        payload.len(),
+        scene::RESOURCE_TILE_HEADER_BYTES + 32 * 32 * 2
+    );
+    let mut expected = Vec::new();
+    for row in 0..32usize {
+        let start = row * 160 * 2;
+        expected.extend_from_slice(&pixels_b[start..start + 32 * 2]);
+    }
+    assert_eq!(&payload[scene::RESOURCE_TILE_HEADER_BYTES..], expected);
+
+    let legacy_frames = drain_outgoing(&mut hub, legacy_view);
+    let resources: Vec<_> = legacy_frames
+        .iter()
+        .filter(|frame| frame.kind == FrameKind::Resource)
+        .collect();
+    assert!(resources.len() > 1, "legacy view gets bounded full chunks");
+    for frame in resources {
+        wire_roundtrip(frame);
+        assert_eq!(frame.payload[4], scene::RESOURCE_KIND_RGB565);
+        assert_eq!(
+            u16::from_le_bytes([frame.payload[5], frame.payload[6]]),
+            160
+        );
+        assert_eq!(
+            u16::from_le_bytes([frame.payload[7], frame.payload[8]]),
+            120
+        );
+        assert!(
+            frame.payload.len()
+                <= scene::RESOURCE_CHUNK_HEADER_BYTES + scene::SCENE_RESOURCE_CHUNK_BYTES
+        );
+    }
+
+    hub.detach(tiled_view);
+    hub.detach(legacy_view);
+}
+
 #[cfg(test)]
 #[test]
 fn mirror_host_simulation_covers_damage_ack_timeout_latest_wins_and_failures() {
@@ -867,7 +1001,7 @@ fn topology_simulation_detaches_removed_screens_without_disturbing_others() {
     topology_simulation_detaches_removed_screens_without_disturbing_others_script();
 }
 
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 #[test]
 fn host_measurements_for_records() {
     use crate::services::descriptor;

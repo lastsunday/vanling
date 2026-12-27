@@ -18,6 +18,10 @@ fn a_default_state_fits_the_document_buffer() {
     assert!(text.contains("\"level\":0"), "{text}");
     assert!(text.contains("\"volume\":0"), "{text}");
     assert!(text.contains("\"server\":{\"serving\":false"), "{text}");
+    assert!(
+        text.contains("\"display\":{\"policy\":0,\"panelPresent\":false}"),
+        "{text}"
+    );
     assert_eq!(text.matches("\"mode\":").count(), MAX_LIGHTS, "{text}");
 }
 
@@ -51,6 +55,10 @@ fn the_worst_case_state_still_fits_the_buffer() {
             effect: 11,
             period: 5_000,
         }; MAX_LIGHTS],
+        display: WebDisplay {
+            policy: 1,
+            panel_present: true,
+        },
         backlight: 100,
         glow: WebGlow {
             scope: 2,
@@ -210,6 +218,58 @@ fn health_carries_traffic_and_websocket_counters() {
     let len = snapshot
         .diff_fields(&previous, &mut out, FIELD_PAGE)
         .expect("a masked-out health group writes an empty object");
+    assert_eq!(&out[..len], b"{}");
+}
+
+#[test]
+fn the_display_group_carries_policy_and_panel_presence_and_diffs_as_a_unit() {
+    use crate::shared::model::{DisplayPolicy, DisplayState};
+
+    assert_eq!(field_mask("display"), Some(FIELD_DISPLAY));
+    assert_eq!(fields_mask(Some("display")), FIELD_DISPLAY);
+    assert_eq!(FIELD_DISPLAY, 1 << 18);
+
+    let mut state = crate::shared::model::DeviceState {
+        display: DisplayState {
+            policy: DisplayPolicy::Sync,
+            panel_present: true,
+        },
+        ..Default::default()
+    };
+    let snapshot = WebState::snapshot(&state);
+    assert_eq!(
+        snapshot.display,
+        WebDisplay {
+            policy: 0,
+            panel_present: true
+        }
+    );
+    let mut out = [0u8; STATE_BYTES];
+    let len = snapshot
+        .json_fields(&mut out, FIELD_DISPLAY)
+        .expect("the display group fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert_eq!(text, r#"{"display":{"policy":0,"panelPresent":true}}"#);
+
+    let previous = WebState::default();
+    let len = snapshot
+        .diff_fields(&previous, &mut out, FIELD_DISPLAY)
+        .expect("a display diff fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert_eq!(text, r#"{"display":{"policy":0,"panelPresent":true}}"#);
+
+    state.display.policy = DisplayPolicy::RemoteOnly;
+    state.display.panel_present = false;
+    let snapshot = WebState::snapshot(&state);
+    let len = snapshot
+        .diff_fields(&previous, &mut out, FIELD_DISPLAY)
+        .expect("a policy diff fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert_eq!(text, r#"{"display":{"policy":1,"panelPresent":false}}"#);
+
+    let len = snapshot
+        .diff_fields(&snapshot, &mut out, FIELD_DISPLAY)
+        .expect("unchanged display writes nothing");
     assert_eq!(&out[..len], b"{}");
 }
 

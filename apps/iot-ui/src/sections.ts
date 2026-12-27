@@ -12,9 +12,12 @@ export type SectionId =
   | 'attitude'
   | 'system-network'
   | 'system'
-  | 'server';
+  | 'server'
+  | 'mirror'
+  | 'semantic'
+  | 'scene';
 
-export type SectionGroup = 'basic' | 'display' | 'media' | 'attitude' | 'system';
+export type SectionGroup = 'basic' | 'display' | 'media' | 'attitude' | 'system' | 'remote';
 
 const SECTION_GROUP: Record<SectionId, SectionGroup> = {
   'basic-info': 'basic',
@@ -27,6 +30,9 @@ const SECTION_GROUP: Record<SectionId, SectionGroup> = {
   'system-network': 'system',
   system: 'system',
   server: 'system',
+  mirror: 'remote',
+  semantic: 'remote',
+  scene: 'remote',
 };
 
 const SECTION_ALIASES: Record<string, SectionId | null> = {
@@ -84,7 +90,7 @@ export function availableSections(resolved: ResolvedManifest, state: DeviceState
   const hasLamp = state.roles.includes(ROLE_LAMP);
   const sections: SectionId[] = ['basic-info'];
 
-  if (hasScreen && (views.has('display') || views.has('rgb'))) {
+  if (views.has('display') || (hasScreen && views.has('rgb'))) {
     sections.push('display-screen');
   }
   if (views.has('rgb') && hasLamp) {
@@ -111,6 +117,15 @@ export function availableSections(resolved: ResolvedManifest, state: DeviceState
   if (views.has('system')) {
     sections.push('system');
   }
+  if (views.has('mirror')) {
+    sections.push('mirror');
+  }
+  if (views.has('semantic')) {
+    sections.push('semantic');
+  }
+  if (views.has('scene')) {
+    sections.push('scene');
+  }
   return sections;
 }
 
@@ -130,6 +145,9 @@ export function selectionForSection(id: SectionId | null): string {
   }
   if (id === 'system-network' || id === 'system' || id === 'server') {
     return 'system';
+  }
+  if (id === 'mirror' || id === 'semantic' || id === 'scene') {
+    return id;
   }
   return 'overview';
 }

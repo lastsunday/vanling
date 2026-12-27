@@ -141,6 +141,7 @@ pub(super) async fn serve(
                                         _session = Some(watch.ws_session());
                                         view = Some(attached);
                                         screen_id = hello.screen_id;
+                                        watch.wake_render();
                                         let ready = wire::encode_ready(&wire::Ready {
                                             screen_id: hello.screen_id,
                                             generations,
@@ -279,6 +280,7 @@ pub(super) async fn serve(
     }
     if let Some(active) = view {
         let _ = remote.detach(active);
+        watch.wake_render();
     }
     true
 }
@@ -403,6 +405,7 @@ async fn handle_text(
         }
         "detach" => {
             let _ = remote.detach(view);
+            watch.wake_render();
             true
         }
         "caps" => {

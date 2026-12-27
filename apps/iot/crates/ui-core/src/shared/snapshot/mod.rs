@@ -281,11 +281,11 @@ pub struct TouchSnapshot {
     pub chip_gesture_id: u8,
 }
 
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 pub mod codec;
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 mod page;
-#[cfg(not(feature = "localpage"))]
+#[cfg(not(feature = "projection"))]
 #[path = "none.rs"]
 mod page;
 mod projection;

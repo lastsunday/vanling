@@ -13,7 +13,9 @@ import {
   CAP_MIRROR_CONFIG,
   CAP_RAW565,
   CAP_SCENE,
+  CAP_SCENE_TILES,
   CAP_SEMANTIC,
+  CAP_SEMANTIC_DELTA,
   generationsOf,
   type Generations,
 } from '../src/remoteProtocol';
@@ -43,9 +45,20 @@ const sceneWasm = vi.hoisted(() => ({
     height: number;
     bytes: Uint8Array;
   }>,
+  tiles: [] as Array<{
+    hash: number;
+    width: number;
+    height: number;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    bytes: Uint8Array;
+  }>,
   renderCount: 0,
   applyResult: true,
   resourceResult: true,
+  tileResult: true,
   frame: null as { width: number; height: number; pixels: Uint8ClampedArray } | null,
 }));
 
@@ -78,6 +91,19 @@ vi.mock('../src/sceneWasm', () => {
     setResource(hash: number, kind: number, width: number, height: number, bytes: Uint8Array) {
       sceneWasm.resources.push({ hash, kind, width, height, bytes: bytes.slice() });
       return sceneWasm.resourceResult;
+    }
+    setResourceTile(
+      hash: number,
+      width: number,
+      height: number,
+      x: number,
+      y: number,
+      w: number,
+      h: number,
+      bytes: Uint8Array,
+    ) {
+      sceneWasm.tiles.push({ hash, width, height, x, y, w, h, bytes: bytes.slice() });
+      return sceneWasm.tileResult;
     }
     render() {
       sceneWasm.renderCount += 1;
@@ -252,8 +278,10 @@ function resourceChunk(options: {
   index: number;
   count: number;
   bytes: Uint8Array;
+  tile?: { x: number; y: number; w: number; h: number };
 }): Uint8Array {
-  const out = new Uint8Array(13 + options.bytes.length);
+  const header = options.tile ? 21 : 13;
+  const out = new Uint8Array(header + options.bytes.length);
   const view = new DataView(out.buffer);
   view.setUint32(0, options.hash, true);
   out[4] = options.kind ?? 2;
@@ -261,7 +289,13 @@ function resourceChunk(options: {
   view.setUint16(7, options.height, true);
   view.setUint16(9, options.index, true);
   view.setUint16(11, options.count, true);
-  out.set(options.bytes, 13);
+  if (options.tile) {
+    view.setUint16(13, options.tile.x, true);
+    view.setUint16(15, options.tile.y, true);
+    view.setUint16(17, options.tile.w, true);
+    view.setUint16(19, options.tile.h, true);
+  }
+  out.set(options.bytes, header);
   return out;
 }
 
@@ -293,6 +327,25 @@ interface TestSemanticNode {
   value?: string;
 }
 
+function writeSemanticNode(w: ReturnType<typeof writer>, node: TestSemanticNode) {
+  w.u64(node.key);
+  w.u64(node.parent ?? 0xffff_ffff_ffff_ffffn);
+  writeRect(w, node.rect);
+  writeRect(w, node.clip ?? node.rect);
+  const kind = node.kind ?? (node.role === 1 ? 1 : node.role === 2 ? 2 : node.role === 3 ? 13 : 0);
+  w.u8(node.role);
+  w.u8(kind);
+  w.u16(node.tag);
+  w.u8(node.flags ?? 0);
+  w.i32(node.number ?? 0);
+  const text = new TextEncoder().encode(node.text);
+  w.u16(text.length);
+  w.raw(text);
+  const value = new TextEncoder().encode(node.value ?? '');
+  w.u16(value.length);
+  w.raw(value);
+}
+
 function encodeSemantic(options: {
   version?: number;
   width?: number;
@@ -316,22 +369,43 @@ function encodeSemantic(options: {
   w.u32(generations.layout_gen);
   w.u32(generations.state_epoch);
   for (const node of nodes) {
-    w.u64(node.key);
-    w.u64(node.parent ?? 0xffff_ffff_ffff_ffffn);
-    writeRect(w, node.rect);
-    writeRect(w, node.clip ?? node.rect);
-    const kind = node.kind ?? (node.role === 1 ? 1 : node.role === 2 ? 2 : node.role === 3 ? 13 : 0);
-    w.u8(node.role);
-    w.u8(kind);
-    w.u16(node.tag);
-    w.u8(node.flags ?? 0);
-    w.i32(node.number ?? 0);
-    const text = new TextEncoder().encode(node.text);
-    w.u16(text.length);
-    w.raw(text);
-    const value = new TextEncoder().encode(node.value ?? '');
-    w.u16(value.length);
-    w.raw(value);
+    writeSemanticNode(w, node);
+  }
+  return w.bytes();
+}
+
+function encodeSemanticDelta(options: {
+  width?: number;
+  height?: number;
+  focus?: number;
+  generations?: Generations;
+  changed?: TestSemanticNode[];
+  removed?: bigint[];
+  deltaVersion?: number;
+  version?: number;
+}): Uint8Array {
+  const w = writer();
+  const generations = options.generations ?? gens;
+  const changed = options.changed ?? [];
+  const removed = options.removed ?? [];
+  w.raw('VSMD');
+  w.u16(options.deltaVersion ?? 1);
+  w.u16(options.version ?? 2);
+  w.u16(options.width ?? 200);
+  w.u16(options.height ?? 100);
+  w.u16(options.focus ?? 7);
+  w.u8(generations.screen_id);
+  w.u32(generations.topology_gen);
+  w.u32(generations.viewport_gen);
+  w.u32(generations.layout_gen);
+  w.u32(generations.state_epoch);
+  w.u16(changed.length);
+  w.u16(removed.length);
+  for (const node of changed) {
+    writeSemanticNode(w, node);
+  }
+  for (const key of removed) {
+    w.u64(key);
   }
   return w.bytes();
 }
@@ -349,9 +423,11 @@ beforeEach(async () => {
   sceneWasm.destroyed = 0;
   sceneWasm.applied = [];
   sceneWasm.resources = [];
+  sceneWasm.tiles = [];
   sceneWasm.renderCount = 0;
   sceneWasm.applyResult = true;
   sceneWasm.resourceResult = true;
+  sceneWasm.tileResult = true;
   sceneWasm.frame = {
     width: 2,
     height: 2,
@@ -561,7 +637,7 @@ describe('remote semantic page', () => {
     host.channel = channel;
     page(<RemoteSemanticPage entry={entry} />);
     expect(host.options?.form).toBe('semantic');
-    expect(host.options?.capabilities).toBe(CAP_SEMANTIC);
+    expect(host.options?.capabilities).toBe(CAP_SEMANTIC | CAP_SEMANTIC_DELTA);
 
     await deliver('baseline', encodeSemantic({ nodes: semanticNodes() }));
     const button = screen.getByRole('button', { name: 'OK' });
@@ -747,6 +823,58 @@ describe('remote semantic page', () => {
     fireEvent.change(select, { target: { value: '0' } });
     expect(channel.sendSemanticOp).toHaveBeenLastCalledWith(34, { op: 'set-value', value: 0 });
   });
+
+  it('applies node-level semantic deltas against the acknowledged baseline', async () => {
+    const channel = makeChannel(CAP_SEMANTIC | CAP_SEMANTIC_DELTA);
+    host.channel = channel;
+    page(<RemoteSemanticPage entry={entry} />);
+    const nodes = semanticNodes();
+    await deliver('baseline', encodeSemantic({ nodes }));
+    expect(screen.getByRole('button', { name: 'OK' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Off' })).toBeTruthy();
+
+    await deliver(
+      'patch',
+      encodeSemanticDelta({
+        changed: [
+          { ...nodes[1]!, flags: 1, text: 'Updated' },
+          {
+            key: 5n,
+            rect: { x: 120, y: 20, w: 50, h: 20 },
+            role: 2,
+            kind: 2,
+            tag: 11,
+            flags: 1,
+            text: 'Added',
+          },
+        ],
+        removed: [3n],
+      }),
+    );
+    expect(screen.getByRole('button', { name: 'Updated' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Added' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Off' })).toBeNull();
+
+    await deliver('patch', encodeSemanticDelta({ changed: [] }));
+    expect(screen.queryByText('Invalid semantic snapshot')).toBeNull();
+
+    act(() =>
+      host.options?.onReady?.({
+        screen_id: 0,
+        generations: gens,
+        capabilities: CAP_SEMANTIC | CAP_SEMANTIC_DELTA,
+        session: 2,
+        buttons: [],
+      }),
+    );
+    await deliver(
+      'patch',
+      encodeSemanticDelta({
+        changed: [{ ...nodes[1]!, text: 'Orphan' }],
+      }),
+    );
+    expect(screen.getByText('Invalid semantic snapshot')).toBeTruthy();
+  });
 });
 
 describe('remote scene page', () => {
@@ -770,7 +898,7 @@ describe('remote scene page', () => {
     host.channel = channel;
     page(<RemoteScenePage entry={entry} />);
     expect(host.options?.form).toBe('scene');
-    expect(host.options?.capabilities).toBe(CAP_SCENE);
+    expect(host.options?.capabilities).toBe(CAP_SCENE | CAP_SCENE_TILES);
 
     const baseline = new Uint8Array([1, 2, 3, 4, 5, 6]);
     await deliver('baseline', snapshotChunk(0, 3, baseline.subarray(0, 2)));
@@ -844,6 +972,71 @@ describe('remote scene page', () => {
     const canvas = screen.getByTestId('remote-scene-canvas') as HTMLCanvasElement;
     expect(canvas.width).toBe(64);
     expect(canvas.height).toBe(32);
+  });
+
+  it('patches bounded RGB565 resource tiles and presents after tile chunks', async () => {
+    host.channel = makeChannel(CAP_SCENE | CAP_SCENE_TILES);
+    page(<RemoteScenePage entry={entry} />);
+    sceneWasm.frame = {
+      width: 8,
+      height: 8,
+      pixels: new Uint8ClampedArray(8 * 8 * 4),
+    };
+
+    const rgb565 = new Uint8Array(8);
+    await deliver(
+      'resource',
+      resourceChunk({ hash: 42, width: 2, height: 2, index: 0, count: 1, bytes: rgb565 }),
+    );
+    expect(sceneWasm.resources).toHaveLength(1);
+    expect(context.putImageData).toHaveBeenCalledTimes(1);
+    context.putImageData.mockClear();
+
+    const tile = new Uint8Array([0xf8, 0x00]);
+    await deliver(
+      'resource',
+      resourceChunk({
+        hash: 42,
+        kind: 4,
+        width: 2,
+        height: 2,
+        index: 0,
+        count: 1,
+        tile: { x: 1, y: 0, w: 1, h: 1 },
+        bytes: tile,
+      }),
+    );
+    expect(sceneWasm.tiles).toEqual([
+      {
+        hash: 42,
+        width: 2,
+        height: 2,
+        x: 1,
+        y: 0,
+        w: 1,
+        h: 1,
+        bytes: tile,
+      },
+    ]);
+    expect(context.putImageData).toHaveBeenCalledTimes(1);
+
+    sceneWasm.tileResult = false;
+    await deliver(
+      'resource',
+      resourceChunk({
+        hash: 42,
+        kind: 4,
+        width: 2,
+        height: 2,
+        index: 0,
+        count: 1,
+        tile: { x: 0, y: 0, w: 1, h: 1 },
+        bytes: tile,
+      }),
+    );
+    expect(screen.getByText('Invalid scene resource')).toBeTruthy();
+    expect(context.putImageData).toHaveBeenCalledTimes(1);
+    sceneWasm.tileResult = true;
   });
 
   it('reports invalid chunks and renderer failures and recovers', async () => {

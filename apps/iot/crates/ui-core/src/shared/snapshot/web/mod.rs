@@ -37,6 +37,7 @@ pub const FIELD_LEVEL: u32 = 1 << 14;
 pub const FIELD_VOLUME: u32 = 1 << 15;
 pub const FIELD_RECORDINGS: u32 = 1 << 16;
 pub const FIELD_SERVER: u32 = 1 << 17;
+pub const FIELD_DISPLAY: u32 = 1 << 18;
 pub const FIELD_ALL: u32 = u32::MAX;
 
 /// A group's name as the page names it; `None` for a name this build has no group for.
@@ -60,6 +61,7 @@ pub fn field_mask(name: &str) -> Option<u32> {
         "volume" => FIELD_VOLUME,
         "recordings" => FIELD_RECORDINGS,
         "server" => FIELD_SERVER,
+        "display" => FIELD_DISPLAY,
         _ => return None,
     })
 }
@@ -98,6 +100,14 @@ pub struct WebGlow {
     pub hue: u8,
     pub saturation: u8,
     pub peak: u8,
+}
+
+/// Display output policy and runtime panel presence for logical screen 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WebDisplay {
+    /// `0` sync local and remote output, `1` remote only.
+    pub policy: u8,
+    pub panel_present: bool,
 }
 
 /// The glass's last contact, as the input card reads it.
@@ -186,6 +196,7 @@ pub struct WebState {
     /// Motion `1`, microphone `2`, speaker `4`, camera `8`, network `16`, recording `32`.
     pub backed: u8,
     pub lights: [WebLight; MAX_LIGHTS],
+    pub display: WebDisplay,
     pub backlight: u8,
     pub glow: WebGlow,
     pub audio: u8,
@@ -248,6 +259,10 @@ impl WebState {
             roles: state.surface_roles.map(role_code),
             backed: backed_code(state),
             lights: state.shown_lights().map(light),
+            display: WebDisplay {
+                policy: state.display.policy.code(),
+                panel_present: state.display.panel_present,
+            },
             backlight: state.backlight.pct(),
             glow: WebGlow {
                 scope: match state.glow.scope {
@@ -377,6 +392,7 @@ impl WebState {
             && (mask & FIELD_BACKED == 0
                 || push_number(out, comma, "backed", i64::from(self.backed)))
             && (mask & FIELD_LIGHTS == 0 || self.write_lights(out, comma))
+            && (mask & FIELD_DISPLAY == 0 || self.write_display(out, comma))
             && (mask & FIELD_BACKLIGHT == 0
                 || push_number(out, comma, "backlight", i64::from(self.backlight)))
             && (mask & FIELD_GLOW == 0 || self.write_glow(out, comma))
@@ -413,6 +429,12 @@ impl WebState {
             return false;
         }
         if mask & FIELD_LIGHTS != 0 && self.lights != prev.lights && !self.write_lights(out, comma)
+        {
+            return false;
+        }
+        if mask & FIELD_DISPLAY != 0
+            && self.display != prev.display
+            && !self.write_display(out, comma)
         {
             return false;
         }
@@ -606,6 +628,17 @@ impl WebState {
                 })
             }
             && out.write(b"]")
+    }
+
+    fn write_display(&self, out: &mut impl Sink, comma: &mut bool) -> bool {
+        push_field(out, comma, "display")
+            && out.write(b"{")
+            && {
+                let mut inner = false;
+                push_number(out, &mut inner, "policy", i64::from(self.display.policy))
+                    && push_bool(out, &mut inner, "panelPresent", self.display.panel_present)
+            }
+            && out.write(b"}")
     }
 
     fn write_glow(&self, out: &mut impl Sink, comma: &mut bool) -> bool {

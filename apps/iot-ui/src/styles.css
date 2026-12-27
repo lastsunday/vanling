@@ -1660,45 +1660,12 @@ body {
   white-space: nowrap;
 }
 
-.device-card-remote-preview {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  padding: 10px;
-  border-top: 1px solid var(--deck-line);
-  background: var(--deck-bg-raised);
-}
-
-.device-card-remote-preview-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.device-card-remote-preview-title {
-  min-width: 0;
-  overflow: hidden;
-  font-size: 12px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.device-card-remote-preview .remote-viewport-shell {
+.card-section-body .remote-viewport-shell {
   max-width: none;
 }
 
-.device-card-remote-preview .remote-viewport-scroll {
+.card-section-body .remote-viewport-scroll {
   max-height: 360px;
-}
-
-.device-card-remote-loading {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 80px;
 }
 
 .device-card-chevron {

@@ -129,6 +129,11 @@ export const motionSchema = z.object({
   valid: z.boolean(),
 });
 
+export const displaySchema = z.object({
+  policy: z._default(z.number(), 0),
+  panelPresent: z._default(z.boolean(), false),
+});
+
 export const serverStateSchema = z.object({
   serving: z.boolean(),
   resumeIn: z._default(z.number(), () => 0),
@@ -150,6 +155,7 @@ export const stateSchema = z.object({
   roles: z.array(z.number()),
   backed: z.number(),
   lights: z.array(lightSchema),
+  display: z.optional(displaySchema),
   backlight: z.number(),
   glow: glowSchema,
   audio: z.number(),
@@ -183,6 +189,7 @@ export type Input = z.infer<typeof inputSchema>;
 export type Motion = z.infer<typeof motionSchema>;
 export type Recording = z.infer<typeof recordingSchema>;
 export type ServerState = z.infer<typeof serverStateSchema>;
+export type DisplayState = z.infer<typeof displaySchema>;
 
 export const PROMPT_TONES = ['tap', 'notice', 'warn', 'error', 'rise'] as const;
 export type PromptTone = (typeof PROMPT_TONES)[number];
@@ -220,6 +227,7 @@ export type Action =
   | { op: 'settings'; lang?: 'en' | 'zh'; theme?: 'dark' | 'light' }
   | { op: 'cert'; action: 'names'; names: string }
   | { op: 'cert'; action: 'regenerate' }
+  | { op: 'display'; action: 'policy'; policy: DisplayPolicyName }
   | { op: 'system'; action: 'reboot' }
   | { op: 'web'; action: 'config'; http: boolean; https: boolean; redirect: boolean }
   | { op: 'web'; action: 'serve' | 'pause' | 'stop' }
@@ -268,6 +276,8 @@ export const AUDIO_PHASES = ['idle', 'recording', 'stopped'] as const;
 export const PLAYBACK_PHASES = ['idle', 'playing'] as const;
 export const LIGHT_MODES = ['off', 'breath', 'solid'] as const;
 export const GLOW_SCOPES = ['off', 'page', 'all'] as const;
+export const DISPLAY_POLICIES = ['sync', 'remoteOnly'] as const;
+export type DisplayPolicyName = (typeof DISPLAY_POLICIES)[number];
 
 /** Effect codes 0..11, in the order the firmware's `EFFECTS` list walks. */
 export const EFFECT_NAMES = [

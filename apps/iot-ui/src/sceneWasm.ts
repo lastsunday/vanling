@@ -18,6 +18,18 @@ interface Exports {
     bytes: number,
     len: number,
   ) => number;
+  scene_resource_tile: (
+    renderer: number,
+    hash: number,
+    width: number,
+    height: number,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    bytes: number,
+    len: number,
+  ) => number;
   scene_render: (renderer: number) => number;
   scene_pixel_width: () => number;
   scene_pixel_height: () => number;
@@ -111,6 +123,35 @@ export class SceneRenderer {
     }
     return this.withBytes(bytes, (ptr, len) =>
       this.exports.scene_resource(this.handle, hash, kind, width, height, ptr, len),
+    );
+  }
+
+  setResourceTile(
+    hash: number,
+    width: number,
+    height: number,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    bytes: Uint8Array,
+  ): boolean {
+    if (!this.handle) {
+      return false;
+    }
+    return this.withBytes(bytes, (ptr, len) =>
+      this.exports.scene_resource_tile(
+        this.handle,
+        hash,
+        width,
+        height,
+        x,
+        y,
+        w,
+        h,
+        ptr,
+        len,
+      ),
     );
   }
 

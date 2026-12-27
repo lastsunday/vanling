@@ -21,6 +21,7 @@ import {
 import { heapPair, type SeriesPoint } from '../ring';
 import {
   AUDIO_PHASES,
+  DISPLAY_POLICIES,
   PHASES,
   PLAYBACK_PHASES,
   ROLE_LAMP,
@@ -96,6 +97,11 @@ function tabSummary(
     case 'display': {
       if (state.roles.includes(ROLE_SCREEN)) {
         parts.push(`${t('display.backlight')} ${state.backlight}%`);
+      }
+      if (state.display) {
+        const policy = DISPLAY_POLICIES[state.display.policy] ?? 'sync';
+        parts.push(t(`display.policies.${policy}`));
+        parts.push(t(state.display.panelPresent ? 'display.panelPresent' : 'display.panelAbsent'));
       }
       const lamps = state.roles.filter((role) => role === ROLE_LAMP).length;
       if (lamps > 0) {
@@ -261,6 +267,14 @@ export function DeviceOverview({
   const lampOn = state.roles.filter((role, index) => role === ROLE_LAMP && lampActive(state, index)).length;
   const displayParts = [
     ...(state.roles.includes(ROLE_SCREEN) ? [`${t('display.backlight')} ${state.backlight}%`] : []),
+    ...(state.display
+      ? [
+          t(
+            `display.policies.${DISPLAY_POLICIES[state.display.policy] ?? 'sync'}`,
+          ),
+          t(state.display.panelPresent ? 'display.panelPresent' : 'display.panelAbsent'),
+        ]
+      : []),
     ...(lampTotal > 0 ? [t('display.lampsSummary', { on: lampOn, total: lampTotal })] : []),
   ];
   const displaySummary = displayParts.join(' · ');

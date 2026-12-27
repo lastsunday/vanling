@@ -84,7 +84,9 @@ pub const CAP_RAW565: u32 = 1;
 pub const CAP_JPEG: u32 = 2;
 pub const CAP_SCENE: u32 = 4;
 pub const CAP_MIRROR_CONFIG: u32 = 8;
+pub const CAP_SCENE_TILES: u32 = 16;
 pub const CAP_SEMANTIC: u32 = 32;
+pub const CAP_SEMANTIC_DELTA: u32 = 64;
 
 /// Bounds for the mirror encoder's shared effective configuration.
 pub const MIRROR_MIN_QUALITY: u8 = 20;
@@ -412,6 +414,10 @@ impl<T: Clone> FlowWindow<T> {
         self.inflight.as_ref().map(|(seq, _)| *seq)
     }
 
+    pub fn inflight_frame(&self) -> Option<&T> {
+        self.inflight.as_ref().map(|(_, frame)| frame)
+    }
+
     pub fn pending(&self) -> usize {
         usize::from(self.pending.is_some())
     }
@@ -464,19 +470,19 @@ impl<T: Clone> FlowWindow<T> {
         })
     }
 
-    /// Retransmits a timed-out frame under a fresh sequence. A newer pending frame supersedes the
-    /// old one; otherwise the same in-flight frame is sent again so a dropped frame never stalls.
+    /// Retransmits the same in-flight frame under a fresh sequence. A pending frame waits for
+    /// the acknowledged baseline it was computed against, so deltas never skip an unacknowledged
+    /// frame.
     pub fn timeout(&mut self, seq: u16) -> Option<(u16, T)> {
-        let (at, frame) = self.inflight.take()?;
-        if at != seq {
-            self.inflight = Some((at, frame));
+        let (at, frame) = self.inflight.as_ref()?;
+        if *at != seq {
             return None;
         }
         self.timed_out += 1;
-        let next_frame = self.pending.take().unwrap_or(frame);
+        let frame = frame.clone();
         let next = self.next();
-        self.inflight = Some((next, next_frame.clone()));
-        Some((next, next_frame))
+        self.inflight = Some((next, frame.clone()));
+        Some((next, frame))
     }
 }
 
@@ -629,6 +635,14 @@ mod tests {
     #[test]
     fn capabilities_are_the_intersection() {
         assert_eq!(negotiate(CAP_SCENE | CAP_SEMANTIC, CAP_SCENE), CAP_SCENE);
+        assert_eq!(
+            negotiate(CAP_SEMANTIC | CAP_SEMANTIC_DELTA, CAP_SEMANTIC),
+            CAP_SEMANTIC
+        );
+        assert_eq!(
+            negotiate(CAP_SCENE | CAP_SCENE_TILES, CAP_SCENE | CAP_SCENE_TILES),
+            CAP_SCENE | CAP_SCENE_TILES
+        );
         let header = binary_header(FrameKind::Patch, 9, Generations::new(0, 1, 2, 3, 4));
         let bytes = header.encode_frame(b"x");
         assert_eq!(bytes.len(), HEADER_BYTES + 1);
@@ -652,14 +666,15 @@ mod tests {
         assert_eq!(window.ack(3), None, "retransmit accepted, nothing pending");
         assert_eq!(window.acked(), 2);
         assert_eq!(window.timed_out(), 1);
-        // With a pending frame, timeout advances to the newer pending frame.
+        // With a pending frame, timeout retransmits the in-flight frame and keeps the pending
+        // one queued for the acknowledged baseline it was built against.
         assert_eq!(window.submit(4), Submitted::Send { seq: 4, frame: 4 });
         assert_eq!(window.submit(5), Submitted::Queued);
-        assert_eq!(window.timeout(4), Some((5, 5)));
+        assert_eq!(window.timeout(4), Some((5, 4)));
+        assert_eq!(window.ack(5), Some((6, 5)));
         assert_eq!(window.submit(6), Submitted::Queued);
-        assert_eq!(window.ack(5), Some((6, 6)));
-        assert_eq!(window.submit(7), Submitted::Queued);
-        assert_eq!(window.ack(6), Some((7, 7)));
+        assert_eq!(window.ack(6), Some((7, 6)));
+        assert_eq!(window.ack(7), None);
         assert_eq!(window.superseded(), 1);
     }
 

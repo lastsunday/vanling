@@ -10,9 +10,9 @@ use crate::shared::route::{Navigator, PageId};
 use crate::ui::ThemeId;
 
 use super::{
-    AudioState, Backed, Backlight, CertificateState, Clipboard, DiagnosticsState, Glow, HttpState,
-    LightState, MAX_LIGHTS, MotionState, NetworkState, Notice, NoticeKind, PlaybackState,
-    RecordingState, ServerState, StatusBand, SurfaceRole, TouchState,
+    AudioState, Backed, Backlight, CertificateState, Clipboard, DiagnosticsState, DisplayState,
+    Glow, HttpState, LightState, MAX_LIGHTS, MotionState, NetworkState, Notice, NoticeKind,
+    PlaybackState, RecordingState, ServerState, StatusBand, SurfaceRole, TouchState,
 };
 
 /// The fixed facts a board knows about itself: the part, the build, and the heap it booted with.
@@ -40,6 +40,8 @@ pub struct DeviceState {
     pub glow: Glow,
     /// Not part of `backed`: presence and role answer different questions.
     pub surface_roles: [SurfaceRole; MAX_LIGHTS],
+    /// Device display policy and runtime panel presence; logical screen 0 lives in topology.
+    pub display: DisplayState,
     /// The news a lamp says instead of a page: a join, a missing link, a refusal.
     pub notice: Option<Notice>,
     /// A user lamp action outranks the link notice until the link next changes.
@@ -101,8 +103,9 @@ impl DeviceState {
         LightAction::from_swipe(direction).and_then(|action| self.light_intent(op, action))
     }
 
+    /// Whether a physical panel is attached right now. Logical screen 0 exists regardless.
     pub fn has_screen(&self) -> bool {
-        self.surface_roles.contains(&SurfaceRole::Screen)
+        self.display.panel_present
     }
 
     pub fn has_lamp(&self) -> bool {

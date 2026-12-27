@@ -144,7 +144,8 @@ impl<'a> Panel<'a> {
     }
 
     /// Lays the page out, records its fingerprints in `next`, and draws the pixels `source`
-    /// names. Answers the damage the panel has to receive, the footer included.
+    /// names. Answers the damage the panel has to receive, the footer included, and writes the
+    /// hit-test geometry into `layout`.
     pub fn view_measured(
         &mut self,
         snapshot: &FrameSnapshot,
@@ -152,7 +153,8 @@ impl<'a> Panel<'a> {
         next: &mut FramePrint,
         source: Source<'_>,
         footer: bool,
-    ) -> (FrameDamage, Layout) {
+        layout: &mut Layout,
+    ) -> FrameDamage {
         let screen = self.screen;
         let presentation = self.presentation;
         let viewport = presentation.viewport();
@@ -160,7 +162,7 @@ impl<'a> Panel<'a> {
         if screen.debug || footer {
             extra.add(footer_damage_for(viewport));
         }
-        let (damage, layout) = {
+        let damage = {
             let mut ui = Ui::boxed_with_presentation(&mut self.canvas, screen, presentation);
             ui.set_content_width(content_w(&ui).max(0) as usize);
             view(snapshot, &mut ui);
@@ -170,12 +172,12 @@ impl<'a> Panel<'a> {
                 source,
                 extra,
             );
-            let mut layout = ui.geometry();
+            ui.geometry_into(layout);
             layout.set_page(snapshot.page.code());
-            (damage, layout)
+            damage
         };
         self.draw_footer(snapshot);
-        (damage, layout)
+        damage
     }
 
     /// Draws only the footer band into a canvas the caller restricted to its damage.

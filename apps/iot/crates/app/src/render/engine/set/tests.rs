@@ -69,7 +69,7 @@ fn a_later_appearance_does_not_erase_an_earlier_one_asking_for_time() {
         0,
     );
 
-    renderers.tick(&state, PageSnapshot::default(), &demand, 0);
+    renderers.tick(&state, &PageSnapshot::default(), &demand, 0);
 
     assert_eq!(
         *steps.borrow(),
@@ -83,7 +83,7 @@ fn a_renderer_registered_after_the_first_diff_catches_up() {
     let state = state();
     let demand = EffectiveDemand::default();
     let mut renderers = RenderSet::new();
-    renderers.tick(&state, PageSnapshot::default(), &demand, 0);
+    renderers.tick(&state, &PageSnapshot::default(), &demand, 0);
 
     let seen = Rc::new(RefCell::new(Vec::new()));
     renderers.register(

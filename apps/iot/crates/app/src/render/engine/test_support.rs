@@ -2,7 +2,7 @@
 
 use crate::render::{Appearance, Differ, LightAppearance};
 use crate::shared::intent::{BusinessIntent, NavigationIntent};
-use crate::shared::model::{DeviceState, HttpState, LightState, MAX_LIGHTS};
+use crate::shared::model::{DeviceState, DisplayState, HttpState, LightState, MAX_LIGHTS};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot};
 use crate::state::{Breath, DeviceManager};
 use iot_core::demand::{EffectiveDemand, Mode};
@@ -23,6 +23,7 @@ pub(super) enum Seen {
     },
     Frame(FrameSnapshot),
     Demand(Mode),
+    Display(DisplayState),
 }
 
 impl Seen {
@@ -31,6 +32,7 @@ impl Seen {
             Appearance::Surface { instance, light } => Self::Surface { instance, light },
             Appearance::Frame(frame) => Self::Frame(*frame),
             Appearance::Demand(mode) => Self::Demand(mode),
+            Appearance::Display(display) => Self::Display(display),
         }
     }
 }
@@ -47,7 +49,7 @@ pub(super) fn collect(ctl: &mut Differ, s: &DeviceState) -> Vec<Seen> {
     let mut seen = Vec::new();
     ctl.diff(
         s,
-        PageSnapshot::default(),
+        &PageSnapshot::default(),
         &EffectiveDemand::default(),
         |appearance| seen.push(Seen::of(appearance)),
     );
@@ -63,7 +65,7 @@ pub(super) fn landed() -> DeviceManager {
 pub(super) fn frame_for(light: LightState) -> FrameSnapshot {
     frame_snapshot(
         &state(light),
-        PageSnapshot::default(),
+        &PageSnapshot::default(),
         &EffectiveDemand::default(),
     )
 }
@@ -72,7 +74,7 @@ pub(super) fn light_appearances(seen: Vec<Seen>) -> Vec<(u8, LightAppearance)> {
     seen.into_iter()
         .filter_map(|appearance| match appearance {
             Seen::Surface { instance, light } => Some((instance, light)),
-            Seen::Frame(_) | Seen::Demand(_) => None,
+            Seen::Frame(_) | Seen::Demand(_) | Seen::Display(_) => None,
         })
         .collect()
 }

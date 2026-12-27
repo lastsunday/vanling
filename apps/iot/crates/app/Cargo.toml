@@ -123,9 +123,15 @@ lckfb-szpi-esp32s3 = [
 # not draw. Not a product tier: the panel allocates the buffer either way.
 camera = ["iot-bsp-esp/camera"]
 
-# Remote-screen forms: mirror, semantic snapshot and WASM scene share the runtime; the S3
-# product enables them, C6 leaves it off.
-remote = []
+# Page model and semantic/scene projection inputs: no pixels and no panel output.
+projection = ["iot-ui-core/projection"]
+# Rasteriser and screen renderer on top of the projection model.
+raster = ["iot-ui-core/raster", "projection"]
+# Physical panel output sink (backlight, flush, camera preview).
+panel = ["raster"]
+# Remote-screen forms: semantic snapshot and WASM scene need projection; mirror pixels need
+# raster. The S3 product enables the full remote stack, C6 leaves it off.
+remote = ["projection"]
 # The radio alone. The setup access point's services come with it: a board with a radio and
 # no screen has no other way to be configured.
 wifi = [
@@ -145,9 +151,9 @@ wifi = [
 console-auto = ["esp-println/auto", "iot-chip-esp?/console-auto"]
 console-uart = ["esp-println/uart", "iot-chip-esp?/console-uart"]
 
-# The panel's page views and input path. The C6 product leaves it off: the button and the
-# lamp are its whole interface. The S3 panel is what turns it on.
-localpage = ["iot-ui-core/localpage"]
+# Compatibility aggregate for the full local page stack (projection + raster + panel). The
+# C6 product leaves it off: the button and the lamp are its whole interface.
+localpage = ["projection", "raster", "panel"]
 
 # Host testing backend (development machine, no ESP hardware).
 host = [

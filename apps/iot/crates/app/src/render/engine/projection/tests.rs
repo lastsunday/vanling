@@ -18,7 +18,12 @@ fn the_board_address_reaches_the_screen_with_the_rest_of_the_header() {
     let mut state = state(LightState::boot());
     state.network.mac = Some(mac);
     assert_eq!(
-        frame_snapshot(&state, PageSnapshot::default(), &EffectiveDemand::default()).mac,
+        frame_snapshot(
+            &state,
+            &PageSnapshot::default(),
+            &EffectiveDemand::default()
+        )
+        .mac,
         Some(mac)
     );
 }
@@ -45,7 +50,7 @@ fn the_audio_page_draws_the_capture_the_phase_points_at() {
     };
     manager.apply_capture(poll, 1_000);
     assert_eq!(
-        frame_snapshot(&manager.state(), PageSnapshot::default(), manager.demand())
+        frame_snapshot(&manager.state(), &PageSnapshot::default(), manager.demand())
             .audio
             .phase,
         AudioPhase::Idle,
@@ -54,7 +59,7 @@ fn the_audio_page_draws_the_capture_the_phase_points_at() {
     manager.apply_business(BusinessIntent::Audio(AudioIntent::Start));
     manager.apply_business(BusinessIntent::Navigation(NavigationIntent::NextPage));
     let recording =
-        frame_snapshot(&manager.state(), PageSnapshot::default(), manager.demand()).audio;
+        frame_snapshot(&manager.state(), &PageSnapshot::default(), manager.demand()).audio;
     assert_eq!(recording.phase, AudioPhase::Recording);
     assert_eq!(
         recording.envelope, poll.envelope,
@@ -67,7 +72,8 @@ fn the_audio_page_draws_the_capture_the_phase_points_at() {
     );
 
     manager.apply_business(BusinessIntent::Audio(AudioIntent::Stop));
-    let stopped = frame_snapshot(&manager.state(), PageSnapshot::default(), manager.demand()).audio;
+    let stopped =
+        frame_snapshot(&manager.state(), &PageSnapshot::default(), manager.demand()).audio;
     assert_eq!(stopped.phase, AudioPhase::Stopped);
     assert_eq!(
         stopped.envelope, poll.envelope,
@@ -91,6 +97,7 @@ fn the_frame_projection_owns_every_state_domain() {
             backlight: _,
             glow: _,
             surface_roles: _,
+            display: _,
             notice: _,
             lamp_override: _,
             motion: _,
@@ -401,7 +408,7 @@ fn the_link_notice_lands_on_every_lamp_and_no_screen() {
     }
 }
 
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 mod page_tests {
     use super::*;
     use crate::state::PageId;
@@ -439,10 +446,10 @@ mod page_tests {
         manager.apply_business(BusinessIntent::Navigation(NavigationIntent::SplashOver));
         assert_eq!(manager.demand().claim(DemandKey::CAMERA).mode, Mode::Off);
 
-        let snapshot = frame_snapshot(&manager.state(), PageSnapshot::default(), manager.demand());
+        let snapshot = frame_snapshot(&manager.state(), &PageSnapshot::default(), manager.demand());
         assert_eq!(snapshot.demand.claim(DemandKey::CAMERA).mode, Mode::Off);
         assert_eq!(
-            frame_snapshot(&manager.state(), PageSnapshot::default(), &quiet)
+            frame_snapshot(&manager.state(), &PageSnapshot::default(), &quiet)
                 .demand
                 .claim(DemandKey::CAMERA)
                 .mode,

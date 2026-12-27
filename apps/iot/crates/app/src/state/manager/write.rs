@@ -53,7 +53,9 @@ impl DeviceManager {
     /// everything the panel reports to the touch record.
     pub(crate) fn apply_input(&mut self, op: InputIntent) {
         match op.event {
-            InputEvent::Button(event) => self.state.status.mark_button(ButtonMark::of(event)),
+            InputEvent::Button(event) => {
+                self.state.status.mark_button(ButtonMark::of(event));
+            }
             InputEvent::Motion(batch) => {
                 if self.state.backed.motion.is_some() {
                     self.state.motion.apply(batch);

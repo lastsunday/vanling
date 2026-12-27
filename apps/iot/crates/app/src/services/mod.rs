@@ -1,17 +1,18 @@
 //! The product's services: `Service` is the business every platform shares, and the page layer is
 //! `services::localpage`, chosen at its module declaration.
 
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 mod localpage;
-#[cfg(not(feature = "localpage"))]
+#[cfg(not(feature = "projection"))]
 #[path = "localpage_off.rs"]
 mod localpage;
 
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 pub use self::localpage::*;
 
 pub mod audio;
 pub mod certificate;
+pub mod display;
 pub mod headless;
 pub mod http;
 pub mod light;
@@ -31,12 +32,13 @@ mod tests;
 
 use crate::shared::intent::{BusinessIntent, MenuIntent, NavigationIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 pub use iot_ui_core::shared::pages::layer::{LocalPage, PageDescriptor, Repaint, ScrollPage};
 pub use iot_ui_core::shared::service::Service;
 
 use self::audio::AudioService;
 use self::certificate::CertificateService;
+use self::display::DisplayService;
 use self::headless::HeadlessService;
 use self::http::HttpService;
 use self::light::LightService;
@@ -51,7 +53,7 @@ use self::speaker::SpeakerService;
 use self::system::SystemService;
 
 /// Every service this build has: the shared business plus the page layer, empty when
-/// `localpage` is off.
+/// `projection` is off.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Services {
     nav: NavService,
@@ -60,6 +62,7 @@ pub struct Services {
     settings: SettingsService,
     audio: AudioService,
     certificate: CertificateService,
+    display: DisplayService,
     speaker: SpeakerService,
     recording: RecordingService,
     network: NetworkService,
@@ -72,7 +75,7 @@ pub struct Services {
 
 impl Services {
     /// Whether this build has page views and their input path.
-    pub const PAGES: bool = cfg!(feature = "localpage");
+    pub const PAGES: bool = cfg!(feature = "projection");
 
     /// One arm per owner, exhaustive like `descriptor`; `Link` and `Network` are one domain.
     pub fn apply(
@@ -89,6 +92,7 @@ impl Services {
             BusinessIntent::Http(_) => self.http.apply(intent, state),
             BusinessIntent::Web(_) => self.server.apply(intent, state),
             BusinessIntent::Certificate(_) => self.certificate.apply(intent, state),
+            BusinessIntent::Display(_) => self.display.apply(intent, state),
             BusinessIntent::Audio(_) => self.audio.apply(intent, state),
             BusinessIntent::Playback(_) => self.speaker.apply(intent, state),
             BusinessIntent::Recording(_) => self.recording.apply(intent, state),

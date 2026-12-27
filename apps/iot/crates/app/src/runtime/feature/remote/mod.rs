@@ -28,5 +28,9 @@ pub use hub::RemoteHub;
 #[cfg(not(feature = "remote"))]
 pub use off::RemoteHub;
 
-#[cfg(all(any(test, feature = "host"), feature = "localpage", feature = "remote"))]
+#[cfg(all(
+    any(test, feature = "host"),
+    feature = "projection",
+    feature = "remote"
+))]
 pub mod simulation;

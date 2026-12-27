@@ -112,7 +112,8 @@ fn diff_snapshot(before: &FrameSnapshot, after: &FrameSnapshot) -> Vec<u8> {
         );
         let view = descriptor(after.page).view();
         let mut print = FramePrint::new();
-        panel.view_measured(before, view, &mut print, Source::Full, false);
+        let mut layout = Layout::default();
+        panel.view_measured(before, view, &mut print, Source::Full, false, &mut layout);
         let mut next = FramePrint::new();
         panel.view_measured(
             after,
@@ -123,6 +124,7 @@ fn diff_snapshot(before: &FrameSnapshot, after: &FrameSnapshot) -> Vec<u8> {
                 moved: true,
             },
             before.status != after.status,
+            &mut layout,
         );
     }
     frame

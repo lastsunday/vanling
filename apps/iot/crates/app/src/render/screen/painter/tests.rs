@@ -4,6 +4,7 @@ use crate::services::planner::PlannerPage;
 use crate::services::{Services, descriptor, layout_of};
 use crate::shared::page::AREA;
 use crate::shared::route::PageId;
+use crate::shared::snapshot::FrameOverrides;
 use crate::shared::snapshot::{
     PageSnapshot, PickerOpen, ScrollAreaViewData, ScrollFrame, TEXT_AREAS, ToastSnapshot,
 };
@@ -345,7 +346,7 @@ fn a_dialog_opening_repaints_every_pixel() {
 #[test]
 fn the_overlay_does_not_turn_a_scroll_into_a_full_repaint() {
     let mut painter = AppPainter::new(true);
-    painter.last = Some(two(10));
+    painter.last = Some(Box::new(two(10)));
     assert!(
         painter.keeps_frame(&two(16)),
         "the badge is a footer strip, not a reason to redraw every pixel"
@@ -452,7 +453,7 @@ fn a_fast_flick_keeps_the_scroll_path() {
     let before = two(10);
     let after = two(40);
     let mut painter = AppPainter::new(true);
-    painter.last = Some(before);
+    painter.last = Some(Box::new(before));
     assert!(
         painter.keeps_frame(&after),
         "a fast flick must not refill and repaint the whole page"
@@ -752,7 +753,11 @@ fn camera_paint_offers_raw_frame_and_real_readout_before_page_ink() {
     let recorder: &'static Recorder = Box::leak(Box::new(Recorder {
         offer: RefCell::new(None),
     }));
-    let mut painter = AppPainter::new(true).with_remote(recorder);
+    let mut painter = crate::render::screen::output::RemoteOutput::new(
+        Box::new(AppPainter::new(true)),
+        recorder,
+        true,
+    );
     let raw: Vec<u8> = (0..WIDTH * HEIGHT * 2)
         .map(|index| (index % 251) as u8)
         .collect();
@@ -810,9 +815,13 @@ fn remote_demand_gates_pixel_capture_and_projects_each_form() {
     assert!(!hub.has_demand(0));
 
     let mut scratch = vec![0u8; WIDTH * HEIGHT * 2];
-    let mut painter = AppPainter::new(false).with_remote(hub);
+    let mut painter = crate::render::screen::output::RemoteOutput::new(
+        Box::new(AppPainter::new(false)),
+        hub,
+        false,
+    );
     let snapshot = FrameSnapshot::default();
-    let paint = |painter: &mut AppPainter, buffer: &mut [u8]| {
+    let paint = |painter: &mut crate::render::screen::output::RemoteOutput, buffer: &mut [u8]| {
         painter.paint(
             ScreenTarget {
                 screen_id: 0,
@@ -869,7 +878,8 @@ fn remote_demand_gates_pixel_capture_and_projects_each_form() {
         page: PageId::Camera,
         ..FrameSnapshot::default()
     };
-    let paint_camera = |painter: &mut AppPainter, buffer: &mut [u8]| {
+    let paint_camera = |painter: &mut crate::render::screen::output::RemoteOutput,
+                        buffer: &mut [u8]| {
         painter.paint_camera(
             ScreenTarget {
                 screen_id: 0,

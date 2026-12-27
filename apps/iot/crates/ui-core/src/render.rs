@@ -30,6 +30,47 @@ pub struct ResourceImage {
     pub bytes: Vec<u8>,
 }
 
+impl ResourceImage {
+    /// Patches one bounded RGB565 tile into a full-frame resource. Geometry and payload length
+    /// must match exactly so a partial update never leaves the image half-written.
+    pub fn patch_rgb565_tile(&mut self, x: u16, y: u16, w: u16, h: u16, bytes: &[u8]) -> bool {
+        if self.kind != ResourceImageKind::Rgb565 || w == 0 || h == 0 {
+            return false;
+        }
+        let (width, height) = (usize::from(self.width), usize::from(self.height));
+        let (x, y, w, h) = (
+            usize::from(x),
+            usize::from(y),
+            usize::from(w),
+            usize::from(h),
+        );
+        let Some(end_x) = x.checked_add(w) else {
+            return false;
+        };
+        let Some(end_y) = y.checked_add(h) else {
+            return false;
+        };
+        let Some(expected) = w.checked_mul(h).and_then(|pixels| pixels.checked_mul(2)) else {
+            return false;
+        };
+        if end_x > width
+            || end_y > height
+            || bytes.len() != expected
+            || self.bytes.len() < width * height * 2
+        {
+            return false;
+        }
+        let stride = width * 2;
+        let row_bytes = w * 2;
+        for row in 0..h {
+            let src = row * row_bytes;
+            let dst = (y + row) * stride + x * 2;
+            self.bytes[dst..dst + row_bytes].copy_from_slice(&bytes[src..src + row_bytes]);
+        }
+        true
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
 fn image_stride(kind: ResourceImageKind, width: u16, height: u16) -> Option<usize> {
     let bytes = if kind == ResourceImageKind::Rgb565 {
@@ -243,6 +284,26 @@ mod wasm {
             true
         }
 
+        fn resource_tile(
+            &mut self,
+            hash: u32,
+            width: u16,
+            height: u16,
+            x: u16,
+            y: u16,
+            w: u16,
+            h: u16,
+            bytes: &[u8],
+        ) -> bool {
+            let Some(image) = self.resources.get_mut(&hash) else {
+                return false;
+            };
+            if image.width != width || image.height != height {
+                return false;
+            }
+            image.patch_rgb565_tile(x, y, w, h, bytes)
+        }
+
         fn render(&mut self) -> bool {
             let Some(snapshot) = self.snapshot.as_ref() else {
                 return false;
@@ -312,6 +373,27 @@ mod wasm {
         let renderer = unsafe { &mut *renderer };
         let data = unsafe { core::slice::from_raw_parts(bytes, len) };
         renderer.resource(hash, kind, width, height, data)
+    }
+
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn scene_resource_tile(
+        renderer: *mut Renderer,
+        hash: u32,
+        width: u16,
+        height: u16,
+        x: u16,
+        y: u16,
+        w: u16,
+        h: u16,
+        bytes: *const u8,
+        len: usize,
+    ) -> bool {
+        if renderer.is_null() || (bytes.is_null() && len > 0) {
+            return false;
+        }
+        let renderer = unsafe { &mut *renderer };
+        let data = unsafe { core::slice::from_raw_parts(bytes, len) };
+        renderer.resource_tile(hash, width, height, x, y, w, h, data)
     }
 
     #[unsafe(no_mangle)]
@@ -558,5 +640,33 @@ mod tests {
         if let Some(path) = std::env::var_os("IOT_PARITY_OUT") {
             std::fs::write(path, encode_fixture(&scenes, &outputs)).expect("write parity fixture");
         }
+    }
+
+    #[test]
+    fn resource_tile_patch_updates_only_inside_its_bounds() {
+        let mut image = ResourceImage {
+            kind: ResourceImageKind::Rgb565,
+            width: 4,
+            height: 4,
+            bytes: vec![0u8; 4 * 4 * 2],
+        };
+        let tile = [1u8, 2, 3, 4, 5, 6, 7, 8];
+        assert!(image.patch_rgb565_tile(1, 2, 2, 2, &tile));
+        assert_eq!(
+            &image.bytes[(2 * 4 + 1) * 2..(2 * 4 + 1) * 2 + 4],
+            &[1, 2, 3, 4]
+        );
+        assert_eq!(
+            &image.bytes[(3 * 4 + 1) * 2..(3 * 4 + 1) * 2 + 4],
+            &[5, 6, 7, 8]
+        );
+        assert_eq!(image.bytes[0..2], [0, 0]);
+        assert!(!image.patch_rgb565_tile(3, 2, 2, 2, &tile), "out of bounds");
+        assert!(
+            !image.patch_rgb565_tile(0, 0, 2, 2, &tile[..6]),
+            "short tile"
+        );
+        image.kind = ResourceImageKind::Rgb888;
+        assert!(!image.patch_rgb565_tile(0, 0, 2, 2, &tile), "wrong format");
     }
 }

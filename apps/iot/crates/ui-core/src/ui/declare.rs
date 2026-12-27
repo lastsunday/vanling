@@ -528,9 +528,16 @@ impl<'a, 's> Ui<'a, 's> {
 
     /// The frame's rectangles, kept for the hit test that runs before the next one.
     pub fn geometry(&self) -> Layout {
-        let mut layout = self.tree.geometry();
-        layout.set_viewport(self.viewport);
+        let mut layout = Layout::EMPTY;
+        self.geometry_into(&mut layout);
         layout
+    }
+
+    /// Writes the geometry into a caller-owned layout, avoiding a stack-sized return on the
+    /// paint path.
+    pub fn geometry_into(&self, layout: &mut Layout) {
+        self.tree.geometry_into(layout);
+        layout.set_viewport(self.viewport);
     }
 
     /// Where the scroll box named `area` sits and how far it can travel, as last laid out.
@@ -839,6 +846,9 @@ impl<'a, 's> Ui<'a, 's> {
         if self.canvas.is_none() {
             return;
         }
+        if let Some(probe) = self.screen.probe {
+            probe();
+        }
         let damage = self
             .canvas
             .as_deref()
@@ -996,10 +1006,14 @@ impl<'a, 's> Ui<'a, 's> {
 
     /// Lays the declaration out without drawing: the same rectangles a hit test reads.
     pub fn layout(&mut self, constraints: BoxConstraints) {
+        self.tree.set_probe(self.screen.probe);
         self.tree.layout(constraints, &self.text[..self.used]);
     }
 
     fn draw(&mut self, info: NodeInfo) {
+        if let Some(probe) = self.screen.probe {
+            probe();
+        }
         let Self {
             canvas,
             text,

@@ -6,8 +6,8 @@ use alloc::vec::Vec;
 use crate::services::Services;
 use crate::shared::i18n::Lang;
 use crate::shared::model::{
-    Backed, DeviceFacts, DeviceState, HttpState, MAX_LIGHTS, PlaybackState, ServerState,
-    SurfaceRole,
+    Backed, DeviceFacts, DeviceState, DisplayState, HttpState, MAX_LIGHTS, PlaybackState,
+    ServerState, SurfaceRole,
 };
 use crate::shared::route::{Navigator, PageId};
 use iot_core::demand::{DemandKey, EffectiveDemand, Override};
@@ -64,15 +64,19 @@ impl DeviceManager {
         };
         let mut nav = Navigator::new(DeviceState::landed_on(boot_page, backed, screen));
         nav.push(PageId::Splash, backed);
-        #[cfg(any(feature = "localpage", test))]
+        #[cfg(any(feature = "projection", test))]
         let http = HttpState::seeded();
-        #[cfg(not(any(feature = "localpage", test)))]
+        #[cfg(not(any(feature = "projection", test)))]
         let http = HttpState::default();
         let state = DeviceState {
             device: boot.device,
             backed,
             nav,
             surface_roles: boot.surface_roles,
+            display: DisplayState {
+                panel_present: screen,
+                ..DisplayState::default()
+            },
             lang: boot.lang,
             theme: boot.theme,
             http,
@@ -112,6 +116,12 @@ impl DeviceManager {
 
     pub fn topology_mut(&mut self) -> &mut Topology {
         &mut self.topology
+    }
+
+    /// Runtime panel attach/detach report. Logical screen 0 and all remote views stay valid,
+    /// so the topology generation does not move.
+    pub fn set_panel_present(&mut self, present: bool) {
+        self.state.display.panel_present = present;
     }
 
     /// Read once per frame, so the count moves with the frame it belongs to.

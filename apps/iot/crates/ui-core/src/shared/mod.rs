@@ -5,13 +5,13 @@
 pub mod i18n;
 pub mod intent;
 pub mod model;
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 pub mod page;
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 pub mod pages;
 pub mod route;
 pub mod service;
 pub mod snapshot;
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 pub mod surface;
 pub mod ui;

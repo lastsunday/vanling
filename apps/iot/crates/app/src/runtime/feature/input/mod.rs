@@ -3,7 +3,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::runtime::workers::Input;
-use crate::shared::intent::{BusinessIntent, Intent, NavigationIntent, recognize};
+use crate::shared::intent::{BusinessIntent, DisplayIntent, Intent, NavigationIntent, recognize};
 use crate::shared::ui::interaction::recognize::TouchGestures;
 use crate::state::PageId;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -251,6 +251,7 @@ pub async fn input_task(
                     }
                 });
                 for event in resolved.into_iter().flatten() {
+                    let wake = button_wake(event);
                     let intent = Intent::Input(recognize(event, entry.source_id()));
                     // A press or a lift is a transition the page cannot reconstruct from a
                     // later sample, so it waits for room; a drag or a raw sample is superseded
@@ -259,6 +260,9 @@ pub async fn input_task(
                         intent_bus.send(intent).await;
                     } else {
                         let _ = intent_bus.try_send(intent);
+                    }
+                    if let Some(wake) = wake {
+                        intent_bus.send(wake).await;
                     }
                 }
             }
@@ -334,6 +338,14 @@ pub async fn input_task(
             report_second_core_stack(&mut stack_peak, second_core_peak);
         }
     }
+}
+
+/// Physical buttons are the only input that wakes a `RemoteOnly` display; remote button
+/// events travel through the remote input path and never emit this intent.
+fn button_wake(event: InputEvent) -> Option<Intent> {
+    matches!(event, InputEvent::Button(_)).then_some(Intent::Business(BusinessIntent::Display(
+        DisplayIntent::Wake,
+    )))
 }
 
 /// Folds one polled event through the product's recognizer. A contact sample can resolve more

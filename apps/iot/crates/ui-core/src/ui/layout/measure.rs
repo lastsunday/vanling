@@ -187,9 +187,10 @@ impl Layout {
 }
 
 impl Tree {
-    /// Reads a laid-out tree's rectangles back out for the next hit test.
-    pub(crate) fn geometry(&self) -> Layout {
-        let mut layout = Layout::default();
+    /// Writes the geometry into a caller-owned layout, so the paint path does not return a
+    /// kilobyte-sized value through the stack.
+    pub(crate) fn geometry_into(&self, layout: &mut Layout) {
+        *layout = Layout::EMPTY;
         for index in 0..usize::from(self.len) {
             let info = self.info(NodeId(index as u16));
             if (info.style.tag != 0 || info.style.z_index > 0)
@@ -223,7 +224,6 @@ impl Tree {
                 viewport: slot.viewport,
             };
         }
-        layout
     }
 
     /// The scroll region whose box is `clip`, as a one-based slot number; zero when none.

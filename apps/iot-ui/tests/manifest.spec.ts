@@ -8,6 +8,7 @@ import {
   VIEWS,
 } from '../src/manifest';
 import { consoleTabs, tabForSelection } from '../src/sections';
+import type { DeviceState } from '../src/schemas';
 import { manifest, state } from './fixtures';
 
 describe('manifest resolution', () => {
@@ -100,6 +101,13 @@ describe('manifest resolution', () => {
 
   it('exposes explicit field subscriptions per view', () => {
     expect(fieldsForView('system')).toContain('server');
+    expect(fieldsForView('display')).toContain('display');
+    expect(
+      fieldsForModule({
+        ...manifest.modules.find((module) => module.type === 'display')!,
+        fields: ['display'],
+      }),
+    ).toEqual(['display']);
     expect(fieldsForModule({ ...manifest.modules[0]!, fields: ['server'] })).toEqual(['server']);
     expect(fieldsForView('overview')).toBeNull();
     expect(fieldsForView('attitude')).toEqual(['backed', 'input', 'motion']);
@@ -113,6 +121,50 @@ describe('manifest resolution', () => {
       'recordings',
     ]);
     expect(MANIFEST_API).toBe('/api/v1/manifest');
+  });
+
+  it('shows remote and display entries from the manifest without panel presence', () => {
+    const remoteModules = [
+      ...manifest.modules,
+      ...(['remote-mirror', 'remote-semantic', 'remote-scene'] as const).map((type) => ({
+        type,
+        instance: 0,
+        version: '1.0',
+        fields: ['screen'],
+        groups: ['remote'],
+        actions: [],
+        assets: [],
+      })),
+    ];
+    const detached = {
+      ...state,
+      roles: [0, 0] as DeviceState['roles'],
+      display: { policy: 1, panelPresent: false },
+    };
+    const resolved = resolveManifest({ ...manifest, modules: remoteModules }, detached);
+    expect(resolved.views).toEqual([
+      'system',
+      'network',
+      'display',
+      'rgb',
+      'attitude',
+      'audio',
+      'camera',
+      'mirror',
+      'semantic',
+      'scene',
+    ]);
+    expect(consoleTabs(resolved, detached).map((tab) => tab.id)).toEqual([
+      'overview',
+      'monitor',
+      'display',
+      'media',
+      'attitude',
+      'mirror',
+      'semantic',
+      'scene',
+      'system',
+    ]);
   });
 
   it('normalizes legacy selections and orders console tabs by group', () => {

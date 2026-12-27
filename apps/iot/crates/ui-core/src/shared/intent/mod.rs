@@ -16,7 +16,7 @@ use crate::drivers::network::{AccessPoint, Credentials, LinkStatus, Ssid};
 use crate::drivers::playback::Sound;
 use crate::light::Effect;
 use crate::shared::i18n::Lang;
-use crate::shared::model::{GlowScope, RemoteMark, TimeOfDay};
+use crate::shared::model::{DisplayPolicy, GlowScope, RemoteMark, TimeOfDay};
 use crate::shared::ui::foundation::tag::Tag;
 use crate::ui::{Rect, ThemeId};
 use crate::web::WebConfig;
@@ -86,6 +86,7 @@ pub enum BusinessIntent {
     Menu(MenuIntent),
     Settings(SettingsIntent),
     Clipboard(ClipboardIntent),
+    Display(DisplayIntent),
     Lighting(LightingIntent),
     /// `instance` is routing, not part of the verb.
     Light {
@@ -262,6 +263,9 @@ impl BusinessIntent {
             | Self::Clipboard(_)
             | Self::Lighting(_)
             | Self::Light { .. } => true,
+            Self::Display(intent) => {
+                !matches!(intent, DisplayIntent::RemoteIdle | DisplayIntent::Wake)
+            }
             Self::System(SystemIntent::SetTime(_)) => false,
         }
     }
@@ -285,9 +289,11 @@ impl BusinessIntent {
             }
             Self::Recording(_) => RemoteMark::Rec,
             Self::Network(_) | Self::Http(_) => RemoteMark::Net,
-            Self::Web(_) | Self::Settings(_) | Self::Clipboard(_) | Self::Certificate(_) => {
-                RemoteMark::Set
-            }
+            Self::Web(_)
+            | Self::Settings(_)
+            | Self::Clipboard(_)
+            | Self::Display(_)
+            | Self::Certificate(_) => RemoteMark::Set,
             Self::Link(_) => return None,
             Self::System(SystemIntent::Reboot) => RemoteMark::Reboot,
             Self::System(SystemIntent::SetTime(_)) => return None,
@@ -298,6 +304,16 @@ impl BusinessIntent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuIntent {
     Choose { page: u8 },
+}
+
+/// The device's display sink policy; panel presence is a runtime report, not an action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DisplayIntent {
+    SetPolicy(DisplayPolicy),
+    /// The last remote view detached; clears a `RemoteOnly` override back to `Sync`.
+    RemoteIdle,
+    /// A physical button was pressed; wakes a `RemoteOnly` display back to `Sync`.
+    Wake,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -793,6 +809,16 @@ mod tests {
             BusinessIntent::Network(NetworkIntent::NoCopy(Ssid::from_octets(b"home")))
                 .remote_mark(),
             None
+        );
+        for intent in [DisplayIntent::RemoteIdle, DisplayIntent::Wake] {
+            let intent = BusinessIntent::Display(intent);
+            assert!(!intent.is_action());
+            assert_eq!(intent.remote_mark(), None);
+        }
+        assert!(
+            BusinessIntent::Display(DisplayIntent::SetPolicy(DisplayPolicy::RemoteOnly))
+                .remote_mark()
+                == Some(RemoteMark::Set)
         );
     }
 

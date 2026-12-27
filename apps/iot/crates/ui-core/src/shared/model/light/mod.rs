@@ -6,7 +6,7 @@ mod notice;
 mod state;
 mod tables;
 
-#[cfg(all(test, feature = "localpage"))]
+#[cfg(all(test, feature = "projection"))]
 mod tests;
 
 #[cfg(test)]

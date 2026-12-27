@@ -32,6 +32,18 @@ pub struct ScreenContext {
     pub stack_probe: Option<fn()>,
 }
 
+impl ScreenContext {
+    /// A virtual screen has no panel metrics, codec calibration or board stack probe.
+    pub const fn offscreen(instance: u8) -> Self {
+        ScreenContext {
+            instance,
+            fps: 0,
+            spl_offset_db: 0,
+            stack_probe: None,
+        }
+    }
+}
+
 /// One rectangle of a frame, in panel pixels. Ends are exclusive.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DamageRect {

@@ -4,7 +4,7 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use iot_core::remote::Generations;
+use iot_core::remote::{FrameKind, Generations};
 use iot_core::ui::{Rect, SemanticKind, SemanticRole, SemanticTree};
 
 use super::wire::{FlowWindow, SemanticOp, SemanticOpKind, Submitted};
@@ -13,6 +13,9 @@ use crate::shared::intent::SemanticIntent;
 /// Magic and version prefix of an encoded semantic snapshot payload.
 pub const SNAPSHOT_MAGIC: &[u8; 4] = b"VSM2";
 const SNAPSHOT_MAGIC_V1: &[u8; 4] = b"VSM1";
+/// Magic and version prefix of a node-level semantic delta payload.
+pub const DELTA_MAGIC: &[u8; 4] = b"VSMD";
+pub const DELTA_VERSION: u16 = 1;
 /// Fixed commit cap matching the shared `SemanticIntent` buffer.
 pub const MAX_COMMIT_BYTES: usize = crate::shared::intent::SEMANTIC_TEXT_BYTES;
 pub const MAX_TEXT_BYTES: usize = 512;
@@ -231,19 +234,267 @@ pub fn decode_snapshot(bytes: &[u8]) -> Option<DecodedSnapshot> {
     })
 }
 
+fn encode_node(node: &DecodedNode, out: &mut Vec<u8>) {
+    out.extend_from_slice(&node.key.to_le_bytes());
+    out.extend_from_slice(&node.parent.unwrap_or(u64::MAX).to_le_bytes());
+    for value in [
+        node.rect.x,
+        node.rect.y,
+        node.rect.w,
+        node.rect.h,
+        node.clip.x,
+        node.clip.y,
+        node.clip.w,
+        node.clip.h,
+    ] {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    out.push(node.role);
+    out.push(node.kind);
+    out.extend_from_slice(&node.tag.to_le_bytes());
+    out.push(node.flags);
+    out.extend_from_slice(&node.number.to_le_bytes());
+    let len = node.text.len().min(MAX_TEXT_BYTES);
+    out.extend_from_slice(&(len as u16).to_le_bytes());
+    out.extend_from_slice(&node.text[..len]);
+    let vlen = node.value.len().min(MAX_TEXT_BYTES);
+    out.extend_from_slice(&(vlen as u16).to_le_bytes());
+    out.extend_from_slice(&node.value[..vlen]);
+}
+
+fn decoded_node(node: &iot_core::ui::SemanticNode) -> DecodedNode {
+    let flags = u8::from(node.focusable)
+        | (u8::from(node.disabled) << 1)
+        | (u8::from(node.focused) << 2)
+        | (u8::from(node.selected) << 3)
+        | (u8::from(node.pressed) << 4)
+        | (u8::from(node.clipped) << 5);
+    DecodedNode {
+        key: node.key,
+        parent: node.parent,
+        rect: node.rect,
+        clip: node.clip,
+        role: match node.role {
+            SemanticRole::Group => 0,
+            SemanticRole::Text => 1,
+            SemanticRole::Control => 2,
+            SemanticRole::Custom => 3,
+        },
+        kind: node.kind as u8,
+        tag: node.tag,
+        flags,
+        number: node.number,
+        text: node.text.clone(),
+        value: node.value.clone(),
+    }
+}
+
+/// Encodes a node-level delta from the view's decoded baseline to the current tree.
+pub fn encode_delta(
+    base: &DecodedSnapshot,
+    tree: &SemanticTree,
+    generations: Generations,
+) -> Vec<u8> {
+    let mut base_nodes: Vec<(u64, Vec<u8>)> = base
+        .nodes
+        .iter()
+        .map(|node| {
+            let mut bytes = Vec::new();
+            encode_node(node, &mut bytes);
+            (node.key, bytes)
+        })
+        .collect();
+    let mut changed: Vec<Vec<u8>> = Vec::new();
+    let mut current_keys: Vec<u64> = Vec::with_capacity(tree.nodes.len());
+    for node in &tree.nodes {
+        let node = decoded_node(node);
+        let mut bytes = Vec::new();
+        encode_node(&node, &mut bytes);
+        current_keys.push(node.key);
+        match base_nodes.iter().find(|(key, _)| *key == node.key) {
+            Some((_, old)) if old == &bytes => {}
+            _ => changed.push(bytes),
+        }
+    }
+    let mut removed: Vec<u64> = base_nodes
+        .drain(..)
+        .filter(|(key, _)| !current_keys.contains(key))
+        .map(|(key, _)| key)
+        .collect();
+    removed.sort_unstable();
+    let mut out = Vec::new();
+    out.extend_from_slice(DELTA_MAGIC);
+    out.extend_from_slice(&DELTA_VERSION.to_le_bytes());
+    out.extend_from_slice(&tree.version.to_le_bytes());
+    out.extend_from_slice(&tree.width.to_le_bytes());
+    out.extend_from_slice(&tree.height.to_le_bytes());
+    out.extend_from_slice(&tree.focus.to_le_bytes());
+    out.push(generations.screen_id);
+    for value in [
+        generations.topology_gen,
+        generations.viewport_gen,
+        generations.layout_gen,
+        generations.state_epoch,
+    ] {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    out.extend_from_slice(&(changed.len() as u16).to_le_bytes());
+    out.extend_from_slice(&(removed.len() as u16).to_le_bytes());
+    for node in changed {
+        out.extend_from_slice(&node);
+    }
+    for key in removed {
+        out.extend_from_slice(&key.to_le_bytes());
+    }
+    out
+}
+
+/// Applies a node-level delta to a decoded baseline snapshot.
+pub fn apply_delta(base: &DecodedSnapshot, bytes: &[u8]) -> Option<DecodedSnapshot> {
+    let mut at = 0usize;
+    let take = |at: &mut usize, len: usize| -> Option<&[u8]> {
+        let end = at.checked_add(len)?;
+        let slice = bytes.get(*at..end)?;
+        *at = end;
+        Some(slice)
+    };
+    let u16_at = |at: &mut usize| -> Option<u16> {
+        let b = take(at, 2)?;
+        Some(u16::from_le_bytes([b[0], b[1]]))
+    };
+    let u32_at = |at: &mut usize| -> Option<u32> {
+        let b = take(at, 4)?;
+        Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let i32_at = |at: &mut usize| -> Option<i32> { Some(u32_at(at)? as i32) };
+    let u64_at = |at: &mut usize| -> Option<u64> {
+        let b = take(at, 8)?;
+        Some(u64::from_le_bytes(b.try_into().ok()?))
+    };
+    if take(&mut at, 4)? != DELTA_MAGIC {
+        return None;
+    }
+    if u16_at(&mut at)? != DELTA_VERSION {
+        return None;
+    }
+    let version = u16_at(&mut at)?;
+    let width = u16_at(&mut at)?;
+    let height = u16_at(&mut at)?;
+    let focus = u16_at(&mut at)?;
+    let screen_id = take(&mut at, 1)?[0];
+    if screen_id != base.generations.screen_id {
+        return None;
+    }
+    let generations = Generations::new(
+        screen_id,
+        u32_at(&mut at)?,
+        u32_at(&mut at)?,
+        u32_at(&mut at)?,
+        u32_at(&mut at)?,
+    );
+    let changed_count = usize::from(u16_at(&mut at)?);
+    let removed_count = usize::from(u16_at(&mut at)?);
+    let read_node = |at: &mut usize| -> Option<DecodedNode> {
+        let key = u64_at(at)?;
+        let parent = match u64_at(at)? {
+            u64::MAX => None,
+            value => Some(value),
+        };
+        let rect = Rect::new(i32_at(at)?, i32_at(at)?, i32_at(at)?, i32_at(at)?);
+        let clip = Rect::new(i32_at(at)?, i32_at(at)?, i32_at(at)?, i32_at(at)?);
+        let role = take(at, 1)?[0];
+        if role > 3 {
+            return None;
+        }
+        let kind = take(at, 1)?[0];
+        SemanticKind::from_u8(kind)?;
+        let tag = u16_at(at)?;
+        let flags = take(at, 1)?[0];
+        let number = i32_at(at)?;
+        let len = usize::from(u16_at(at)?);
+        let text = take(at, len)?.to_vec();
+        let vlen = usize::from(u16_at(at)?);
+        let value = take(at, vlen)?.to_vec();
+        Some(DecodedNode {
+            key,
+            parent,
+            rect,
+            clip,
+            role,
+            kind,
+            tag,
+            flags,
+            number,
+            text,
+            value,
+        })
+    };
+    let mut changed = Vec::with_capacity(changed_count);
+    for _ in 0..changed_count {
+        changed.push(read_node(&mut at)?);
+    }
+    let mut removed = Vec::with_capacity(removed_count);
+    for _ in 0..removed_count {
+        removed.push(u64_at(&mut at)?);
+    }
+    if at != bytes.len() {
+        return None;
+    }
+    let mut nodes = Vec::with_capacity(base.nodes.len() + changed.len());
+    for node in &base.nodes {
+        if removed.contains(&node.key) {
+            continue;
+        }
+        if let Some(pos) = changed
+            .iter()
+            .position(|candidate| candidate.key == node.key)
+        {
+            nodes.push(changed.remove(pos));
+        } else {
+            nodes.push(node.clone());
+        }
+    }
+    nodes.extend(changed);
+    Some(DecodedSnapshot {
+        version,
+        width,
+        height,
+        focus,
+        generations,
+        nodes,
+    })
+}
+
+#[derive(Clone)]
+struct SemanticState {
+    tree: SemanticTree,
+    generations: Generations,
+    bytes: Arc<Vec<u8>>,
+    decoded: DecodedSnapshot,
+}
+
 struct View {
     id: u32,
-    window: FlowWindow<Arc<Vec<u8>>>,
+    delta: bool,
+    window: FlowWindow<SemanticFrame>,
+    acked: Option<Arc<SemanticState>>,
     held: Option<u8>,
     last_input_seq: u32,
     input_seq_seen: bool,
 }
 
-struct Published {
+#[derive(Clone)]
+struct SemanticFrame {
+    kind: FrameKind,
     bytes: Arc<Vec<u8>>,
+    state: Arc<SemanticState>,
 }
 
-/// One screen's semantic control channel: shared snapshot encoding and per-view ACK windows.
+struct Published {
+    state: Arc<SemanticState>,
+}
+
+/// One screen's semantic control channel: shared snapshot encoding and per-view ACK baselines.
 pub struct SemanticScreen {
     screen_id: u8,
     generations: Generations,
@@ -295,12 +546,19 @@ impl SemanticScreen {
     }
 
     pub fn add_view(&mut self, id: u32) -> bool {
+        self.add_view_with_caps(id, 0)
+    }
+
+    /// Adds a view; `caps` carries the negotiated capability bits, including node deltas.
+    pub fn add_view_with_caps(&mut self, id: u32, caps: u32) -> bool {
         if self.views.iter().any(|view| view.id == id) {
             return false;
         }
         self.views.push(View {
             id,
+            delta: caps & super::wire::CAP_SEMANTIC_DELTA != 0,
             window: FlowWindow::new(),
+            acked: None,
             held: None,
             last_input_seq: 0,
             input_seq_seen: false,
@@ -337,14 +595,61 @@ impl SemanticScreen {
             .and_then(|candidate| candidate.held)
     }
 
-    /// Publishes a snapshotted tree when it changed or when the generations moved. Every view
-    /// receives the encoded bytes through its own latest-wins window. A generation change
-    /// cancels held pointers first and forces a new baseline snapshot.
+    fn build_frame(view: &View, state: &Arc<SemanticState>) -> Option<SemanticFrame> {
+        let reference = view
+            .window
+            .inflight_frame()
+            .map(|frame| frame.state.clone())
+            .or_else(|| view.acked.clone());
+        let Some(base) = reference else {
+            return Some(SemanticFrame {
+                kind: FrameKind::Baseline,
+                bytes: Arc::clone(&state.bytes),
+                state: Arc::clone(state),
+            });
+        };
+        if base.bytes == state.bytes {
+            return None;
+        }
+        let same_generations = base.generations == state.generations;
+        if view.delta && same_generations {
+            let delta = encode_delta(&base.decoded, &state.tree, state.generations);
+            return Some(SemanticFrame {
+                kind: FrameKind::Patch,
+                bytes: Arc::new(delta),
+                state: Arc::clone(state),
+            });
+        }
+        Some(SemanticFrame {
+            kind: FrameKind::Baseline,
+            bytes: Arc::clone(&state.bytes),
+            state: Arc::clone(state),
+        })
+    }
+
+    fn submit(
+        &mut self,
+        view_id: u32,
+        state: &Arc<SemanticState>,
+    ) -> Option<(u32, u16, FrameKind, Arc<Vec<u8>>)> {
+        let view = self
+            .views
+            .iter_mut()
+            .find(|candidate| candidate.id == view_id)?;
+        let frame = Self::build_frame(view, state)?;
+        match view.window.submit(frame) {
+            Submitted::Send { seq, frame } => Some((view_id, seq, frame.kind, frame.bytes)),
+            Submitted::Queued => None,
+        }
+    }
+
+    /// Publishes a snapshotted tree when it changed or when the generations moved. Each view gets
+    /// a full baseline or a node delta against its own last-sent baseline via its ACK window.
     pub fn publish(
         &mut self,
         tree: &SemanticTree,
         generations: Generations,
-    ) -> Vec<(u32, u16, Arc<Vec<u8>>)> {
+    ) -> Vec<(u32, u16, FrameKind, Arc<Vec<u8>>)> {
         if generations.viewport_gen != self.generations.viewport_gen
             || generations.layout_gen != self.generations.layout_gen
             || generations.topology_gen != self.generations.topology_gen
@@ -357,49 +662,64 @@ impl SemanticScreen {
         if self
             .published
             .as_ref()
-            .is_some_and(|last| last.bytes == bytes)
+            .is_some_and(|last| last.state.bytes == bytes)
         {
             return Vec::new();
         }
-        self.published = Some(Published {
-            bytes: Arc::clone(&bytes),
+        let decoded = decode_snapshot(&bytes).expect("self-encoded semantic snapshot decodes");
+        let state = Arc::new(SemanticState {
+            tree: tree.clone(),
+            generations,
+            bytes,
+            decoded,
         });
+        self.published = Some(Published {
+            state: Arc::clone(&state),
+        });
+        let ids: Vec<u32> = self.views.iter().map(|view| view.id).collect();
         let mut outgoing = Vec::new();
-        for view in &mut self.views {
-            if let Submitted::Send { seq, frame } = view.window.submit(Arc::clone(&bytes)) {
-                outgoing.push((view.id, seq, frame));
+        for id in ids {
+            if let Some(frame) = self.submit(id, &state) {
+                outgoing.push(frame);
             }
         }
         outgoing
     }
 
     /// Re-sends the latest snapshot as a baseline to one newly attached view.
-    pub fn baseline_for(&mut self, view: u32) -> Option<(u16, Arc<Vec<u8>>)> {
-        let published = self.published.as_ref()?;
+    pub fn baseline_for(&mut self, view: u32) -> Option<(u16, FrameKind, Arc<Vec<u8>>)> {
+        let state = self.published.as_ref()?.state.clone();
+        self.submit(view, &state)
+            .map(|(_, seq, kind, bytes)| (seq, kind, bytes))
+    }
+
+    pub fn ack(&mut self, view: u32, seq: u16) -> Option<(u16, FrameKind, Arc<Vec<u8>>)> {
         let view = self
             .views
             .iter_mut()
             .find(|candidate| candidate.id == view)?;
-        match view.window.submit(Arc::clone(&published.bytes)) {
-            Submitted::Send { seq, frame } => Some((seq, frame)),
-            Submitted::Queued => None,
+        if view.window.inflight() != Some(seq) {
+            return None;
         }
-    }
-
-    pub fn ack(&mut self, view: u32, seq: u16) -> Option<(u16, Arc<Vec<u8>>)> {
-        self.views
-            .iter_mut()
-            .find(|candidate| candidate.id == view)?
+        if let Some(acknowledged) = view
             .window
+            .inflight_frame()
+            .map(|frame| frame.state.clone())
+        {
+            view.acked = Some(acknowledged);
+        }
+        view.window
             .ack(seq)
+            .map(|(next, frame)| (next, frame.kind, frame.bytes))
     }
 
-    pub fn timeout(&mut self, view: u32, seq: u16) -> Option<(u16, Arc<Vec<u8>>)> {
+    pub fn timeout(&mut self, view: u32, seq: u16) -> Option<(u16, FrameKind, Arc<Vec<u8>>)> {
         self.views
             .iter_mut()
             .find(|candidate| candidate.id == view)?
             .window
             .timeout(seq)
+            .map(|(next, frame)| (next, frame.kind, frame.bytes))
     }
 
     fn cancel_held(&mut self) {
@@ -625,7 +945,8 @@ mod tests {
         assert!(screen.add_view(2));
         let out = screen.publish(&tree(0, b"a"), generations);
         assert_eq!(out.len(), 2);
-        assert!(Arc::ptr_eq(&out[0].2, &out[1].2), "encoded once");
+        assert!(Arc::ptr_eq(&out[0].3, &out[1].3), "encoded once");
+        assert!(out.iter().all(|frame| frame.2 == FrameKind::Baseline));
         assert!(
             screen.publish(&tree(0, b"a"), generations).is_empty(),
             "unchanged"
@@ -639,9 +960,58 @@ mod tests {
         // A late view gets the latest snapshot as baseline without a new encode.
         assert!(screen.add_view(3));
         let baseline = screen.baseline_for(3).expect("baseline send");
-        let decoded = decode_snapshot(&baseline.1).expect("decodes");
+        let decoded = decode_snapshot(&baseline.2).expect("decodes");
         assert_eq!(decoded.generations.state_epoch, 2);
         assert!(decoded.nodes.iter().any(|node| node.text == b"b"));
+    }
+
+    #[test]
+    fn node_delta_uses_per_view_acked_baseline_and_legacy_views_keep_vsm2() {
+        use super::super::wire::CAP_SEMANTIC_DELTA;
+        let generations = gens(1, 1, 1);
+        let first = tree(0, b"alpha");
+        let second = tree(0, b"beta");
+        let mut screen = SemanticScreen::new(generations);
+        assert!(screen.add_view_with_caps(1, CAP_SEMANTIC_DELTA));
+        assert!(screen.add_view_with_caps(2, 0));
+        let initial = screen.publish(&first, generations);
+        assert_eq!(initial.len(), 2);
+        let legacy_bytes = initial
+            .iter()
+            .find(|frame| frame.0 == 2)
+            .expect("legacy baseline")
+            .3
+            .clone();
+        for frame in &initial {
+            assert!(screen.ack(frame.0, frame.1).is_none());
+        }
+        let update = screen.publish(&second, generations);
+        assert_eq!(update.len(), 2, "both views receive their next frame");
+        let delta = update
+            .iter()
+            .find(|frame| frame.0 == 1)
+            .expect("delta view frame");
+        assert_eq!(delta.2, FrameKind::Patch);
+        assert_eq!(&delta.3[..4], DELTA_MAGIC);
+        let base = decode_snapshot(&legacy_bytes).expect("base decodes");
+        let applied = apply_delta(&base, delta.3.as_ref()).expect("delta applies");
+        let legacy = update
+            .iter()
+            .find(|frame| frame.0 == 2)
+            .expect("legacy view frame");
+        assert_eq!(legacy.2, FrameKind::Baseline);
+        assert_eq!(&legacy.3[..4], SNAPSHOT_MAGIC);
+        let expected = decode_snapshot(legacy.3.as_ref()).expect("full snapshot decodes");
+        assert_eq!(applied.nodes, expected.nodes);
+        assert_eq!(applied.generations, expected.generations);
+        assert!(delta.3.len() < legacy.3.len(), "node delta is smaller");
+        // A generation change forces VSM2 baseline even for delta-capable views.
+        let moved = gens(2, 2, 1);
+        let resize = screen.publish(&second, moved);
+        for frame in &resize {
+            assert_eq!(frame.2, FrameKind::Baseline);
+            assert_eq!(&frame.3[..4], SNAPSHOT_MAGIC);
+        }
     }
 
     #[test]

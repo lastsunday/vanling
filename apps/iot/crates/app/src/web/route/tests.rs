@@ -793,7 +793,16 @@ fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
             "{ty} missing from {text}"
         );
     }
-    assert!(!text.contains(r#""type":"display""#), "{text}");
+    if cfg!(feature = "projection") {
+        assert!(text.contains(r#""type":"display""#), "{text}");
+        assert!(
+            text.contains(r#""fields":["page","roles","display"]"#),
+            "{text}"
+        );
+        assert!(text.contains(r#""actions":["page","display"]"#), "{text}");
+    } else {
+        assert!(!text.contains(r#""type":"display""#), "{text}");
+    }
     assert!(text.contains(r#""assets":["/ws/video"]"#), "{text}");
     assert!(text.contains(r#""groups":["media"]"#), "{text}");
     assert!(
@@ -813,7 +822,7 @@ fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
     let len = sink.written();
     let text = core::str::from_utf8(&bare[..len]).expect("ascii");
     assert!(text.contains(r#""type":"system""#), "{text}");
-    if cfg!(feature = "localpage") {
+    if cfg!(feature = "projection") {
         assert!(text.contains(r#""type":"display""#), "{text}");
         assert!(text.contains(r#""type":"lights""#), "{text}");
     }
@@ -823,9 +832,10 @@ fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
 }
 
 #[test]
-fn the_manifest_offers_remote_modules_only_for_a_screen_with_the_feature() {
+fn remote_entries_follow_compiled_support_and_ignore_panel_presence() {
     let mut state = WebState::default();
-    state.roles[0] = 1;
+    state.roles[0] = 2;
+    state.display.panel_present = false;
     let mut out = [0u8; 4_096];
     let mut sink = Bounded::new(&mut out);
     assert!(write_manifest(&mut sink, Some(&state)));
@@ -836,29 +846,70 @@ fn the_manifest_offers_remote_modules_only_for_a_screen_with_the_feature() {
         ("remote-semantic", "/ws/semantic"),
         ("remote-scene", "/ws/scene"),
     ] {
-        let expected = format!(
-            r#"{{"type":"{ty}","instance":0,"version":"1.0","fields":["screen"],"groups":["remote"],"actions":[],"assets":["{asset}"]}}"#
-        );
-        if cfg!(feature = "remote") {
-            assert!(text.contains(&expected), "{ty} missing from {text}");
-        } else {
+        if !cfg!(feature = "remote") {
             assert!(
                 !text.contains(&format!(r#""type":"{ty}""#)),
                 "{ty} leaked into {text}"
             );
+            continue;
         }
+        let mirror_supported = ty != "remote-mirror" || cfg!(feature = "raster");
+        if !mirror_supported {
+            assert!(
+                !text.contains(&format!(r#""type":"{ty}""#)),
+                "{ty} leaked into {text}"
+            );
+            continue;
+        }
+        let expected = format!(
+            r#"{{"type":"{ty}","instance":0,"version":"1.0","fields":["screen"],"groups":["remote"],"actions":[],"assets":["{asset}"]}}"#
+        );
+        assert!(text.contains(&expected), "{ty} missing from {text}");
     }
 
-    let mut no_screen = WebState::default();
-    no_screen.roles[0] = 2;
+    let mut attached = WebState::default();
+    attached.roles[0] = 1;
+    attached.display.panel_present = true;
     let mut out = [0u8; 4_096];
     let mut sink = Bounded::new(&mut out);
-    assert!(write_manifest(&mut sink, Some(&no_screen)));
+    assert!(write_manifest(&mut sink, Some(&attached)));
     let len = sink.written();
-    let text = core::str::from_utf8(&out[..len]).expect("ascii");
-    assert!(!text.contains("remote-mirror"), "{text}");
-    assert!(!text.contains("remote-semantic"), "{text}");
-    assert!(!text.contains("remote-scene"), "{text}");
+    let with_panel = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert_eq!(
+        with_panel.contains(r#""type":"remote-semantic""#),
+        text.contains(r#""type":"remote-semantic""#)
+    );
+}
+
+#[test]
+fn display_actions_map_to_the_display_intent() {
+    use crate::shared::intent::DisplayIntent;
+    use crate::shared::model::DisplayPolicy;
+
+    let ctx = context(false, None);
+    for (body, policy) in [
+        (
+            br#"{"op":"display","action":"policy","policy":"sync"}"#.as_slice(),
+            DisplayPolicy::Sync,
+        ),
+        (
+            br#"{"op":"display","action":"policy","policy":"remoteOnly"}"#.as_slice(),
+            DisplayPolicy::RemoteOnly,
+        ),
+    ] {
+        let object = Object::parse(body).expect("an object");
+        let verb = dispatch("display", &object, &ctx).expect("a display verb");
+        assert_eq!(
+            verb.intent,
+            Some(BusinessIntent::Display(DisplayIntent::SetPolicy(policy)))
+        );
+        assert!(verb.download.is_none());
+    }
+    let bad = Object::parse(br#"{"op":"display","action":"policy","policy":"dim"}"#).unwrap();
+    assert!(dispatch("display", &bad, &ctx).is_err());
+    let bad_action =
+        Object::parse(br#"{"op":"display","action":"other","policy":"sync"}"#).unwrap();
+    assert!(dispatch("display", &bad_action, &ctx).is_err());
 }
 
 #[cfg(feature = "remote")]

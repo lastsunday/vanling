@@ -14,7 +14,7 @@ pub mod geometry;
 pub mod horizon;
 pub mod light;
 pub mod provision;
-#[cfg(feature = "localpage")]
+#[cfg(feature = "raster")]
 pub mod render;
 pub mod surface;
 pub mod ui;

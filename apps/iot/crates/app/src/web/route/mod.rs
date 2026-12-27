@@ -16,11 +16,13 @@ use iot_core::web::wire::{Bounded, Sink, push_usize};
 use crate::assets::WEB;
 use crate::shared::i18n::Lang;
 use crate::shared::intent::{
-    AudioIntent, BusinessIntent, CertificateIntent, GlowConfig, LightAction, LightConfig,
-    LightMode, LightingControl, LightingIntent, NavigationIntent, NetworkIntent, PlaybackAction,
-    RecordingIntent, SettingsIntent, SystemIntent, WebIntent,
+    AudioIntent, BusinessIntent, CertificateIntent, DisplayIntent, GlowConfig, LightAction,
+    LightConfig, LightMode, LightingControl, LightingIntent, NavigationIntent, NetworkIntent,
+    PlaybackAction, RecordingIntent, SettingsIntent, SystemIntent, WebIntent,
 };
-use crate::shared::model::{CertInfo, DeviceFacts, GlowScope, MAX_LIGHTS, fingerprint_text};
+use crate::shared::model::{
+    CertInfo, DeviceFacts, DisplayPolicy, GlowScope, MAX_LIGHTS, fingerprint_text,
+};
 use crate::shared::route::PageId;
 use crate::shared::snapshot::WebState;
 use crate::shared::ui::foundation::tag::Tag;
@@ -305,8 +307,10 @@ pub(crate) fn write_manifest(out: &mut impl Sink, state: Option<&WebState>) -> b
     let backed = state.map_or(0, |state| state.backed);
     let default_page = state.is_none();
     let network = backed & 16 != 0 || (default_page && cfg!(feature = "wifi"));
-    let screen = has_screen || (default_page && cfg!(feature = "localpage"));
-    let lamp = has_lamp || (default_page && cfg!(feature = "localpage"));
+    // Logical screen 0 exists whenever the projection model is compiled in; panel presence is
+    // a runtime output fact and never removes the display or remote entries.
+    let screen = has_screen || cfg!(feature = "projection");
+    let lamp = has_lamp || (default_page && cfg!(feature = "projection"));
     let motion = backed & 1 != 0;
     let audio = backed & 2 != 0;
     let playback = backed & 4 != 0;
@@ -342,7 +346,14 @@ pub(crate) fn write_manifest(out: &mut impl Sink, state: Option<&WebState>) -> b
             &["network", "cert"],
             &[],
         ))
-        && (!screen || emit("display", &["page", "roles"], &["display"], &["page"], &[]))
+        && (!screen
+            || emit(
+                "display",
+                &["page", "roles", "display"],
+                &["display"],
+                &["page", "display"],
+                &[],
+            ))
         && (!(screen || lamp)
             || emit(
                 "lights",
@@ -377,26 +388,29 @@ pub(crate) fn write_manifest(out: &mut impl Sink, state: Option<&WebState>) -> b
                 &["recording"],
                 &[],
             ))
-        && (!(screen && cfg!(feature = "remote"))
-            || (emit(
-                "remote-mirror",
-                &["screen"],
-                &["remote"],
-                &[],
-                &["/ws/mirror"],
-            ) && emit(
-                "remote-semantic",
-                &["screen"],
-                &["remote"],
-                &[],
-                &["/ws/semantic"],
-            ) && emit(
-                "remote-scene",
-                &["screen"],
-                &["remote"],
-                &[],
-                &["/ws/scene"],
-            )));
+        && (!cfg!(feature = "remote")
+            || ((!cfg!(feature = "raster")
+                || emit(
+                    "remote-mirror",
+                    &["screen"],
+                    &["remote"],
+                    &[],
+                    &["/ws/mirror"],
+                ))
+                && emit(
+                    "remote-semantic",
+                    &["screen"],
+                    &["remote"],
+                    &[],
+                    &["/ws/semantic"],
+                )
+                && emit(
+                    "remote-scene",
+                    &["screen"],
+                    &["remote"],
+                    &[],
+                    &["/ws/scene"],
+                )));
     ok && sink.finish()
 }
 
@@ -630,6 +644,7 @@ pub(crate) fn dispatch(
         "cert" => cert(object),
         "system" => system(object),
         "web" => web(object, context),
+        "display" => display(object),
         _ => Err("no such op"),
     }
 }
@@ -637,7 +652,7 @@ pub(crate) fn dispatch(
 fn local_recovery(context: &RequestFacts<'_>) -> bool {
     match context.state {
         Some(state) => state.roles.contains(&1),
-        None => cfg!(feature = "localpage"),
+        None => cfg!(feature = "projection"),
     }
 }
 
@@ -673,6 +688,23 @@ fn web(object: &Object, context: &RequestFacts<'_>) -> Result<Verb, &'static str
     };
     Ok(Verb {
         intent: Some(BusinessIntent::Web(intent)),
+        download: None,
+    })
+}
+
+fn display(object: &Object) -> Result<Verb, &'static str> {
+    if let Some(action) = object.str("action")
+        && action != "policy"
+    {
+        return Err("no display action");
+    }
+    let policy = match object.str("policy") {
+        Some("sync") => DisplayPolicy::Sync,
+        Some("remoteOnly") => DisplayPolicy::RemoteOnly,
+        _ => return Err("policy is sync or remoteOnly"),
+    };
+    Ok(Verb {
+        intent: Some(BusinessIntent::Display(DisplayIntent::SetPolicy(policy))),
         download: None,
     })
 }

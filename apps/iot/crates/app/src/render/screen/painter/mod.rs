@@ -4,20 +4,16 @@
 
 use core::any::Any;
 
-use crate::render::RemoteSink;
 use crate::services::camera::CameraPage;
 use crate::services::descriptor;
-use crate::shared::snapshot::FrameOverrides;
 use crate::shared::snapshot::{FrameSnapshot, ScrollShift, StatusSnapshot};
 use crate::shared::surface::{Panel, footer_changed, footer_damage_for, footer_mask_for};
 use crate::shared::ui::foundation::theme::Theme;
 use iot_core::drivers::camera::CameraSnapshot;
-use iot_core::drivers::capture::CapturedFrame;
 use iot_core::drivers::surface::{
     DamageRect, FrameDamage, ScreenContext, ScreenPainter, ScreenTarget,
 };
 use iot_core::light::Rgb;
-use iot_core::remote::ScenePixels;
 use iot_core::ui::{Canvas, FramePrint, Layout, PaintScreen, Presentation, Source, ThemeId};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -49,7 +45,7 @@ impl FooterPrint {
 pub struct AppPainter {
     overlay: bool,
     /// The snapshot the frame currently in the buffer was painted from.
-    last: Option<FrameSnapshot>,
+    last: Option<alloc::boxed::Box<FrameSnapshot>>,
     /// What that frame's pixels depend on, so the next paint can name the ones that moved.
     print: Option<FramePrint>,
     /// The pixels the panel has to receive for the frame in the buffer.
@@ -58,16 +54,6 @@ pub struct AppPainter {
     layout: Layout,
     /// What the footer band in the buffer was last drawn from.
     footer: Option<FooterPrint>,
-    capture: iot_core::drivers::capture::CaptureRegistry,
-    remote: Option<&'static dyn RemoteSink>,
-}
-
-struct HubCapture(&'static dyn RemoteSink);
-
-impl iot_core::drivers::capture::CaptureSink for HubCapture {
-    fn frame(&mut self, frame: CapturedFrame<'_>) {
-        self.0.offer_frame(frame);
-    }
 }
 
 impl AppPainter {
@@ -79,23 +65,14 @@ impl AppPainter {
             damage: FrameDamage::FULL,
             layout: Layout::EMPTY,
             footer: None,
-            capture: iot_core::drivers::capture::CaptureRegistry::new(),
-            remote: None,
         }
-    }
-
-    pub fn with_remote(mut self, remote: &'static dyn RemoteSink) -> Self {
-        self.capture
-            .install(alloc::boxed::Box::new(HubCapture(remote)));
-        self.remote = Some(remote);
-        self
     }
 
     /// The snapshot the buffer holds, when it is the same page and theme as `next`. A theme or
     /// page change moves every pixel, so nothing of the old frame survives it.
     fn previous(&self, next: &FrameSnapshot) -> Option<&FrameSnapshot> {
         self.last
-            .as_ref()
+            .as_deref()
             .filter(|prev| prev.theme == next.theme && prev.page == next.page)
     }
 
@@ -105,8 +82,8 @@ impl AppPainter {
             .and_then(|prev| descriptor(next.page).scroll_shift(prev, next))
     }
 
-    fn panel<'a>(
-        &'a mut self,
+    fn build_panel<'a>(
+        overlay: bool,
         target: ScreenTarget<'a>,
         context: ScreenContext,
         theme: ThemeId,
@@ -118,7 +95,7 @@ impl AppPainter {
             PaintScreen {
                 instance: context.instance,
                 fps: context.fps,
-                debug: self.overlay,
+                debug: overlay,
                 spl_offset_db: context.spl_offset_db,
                 probe: context.stack_probe,
                 theme,
@@ -135,7 +112,6 @@ impl ScreenPainter for AppPainter {
             self.reset();
             return;
         };
-        let previous = self.print;
         let viewport = presentation_of(target.screen_id, target.width, target.height).viewport();
         let mut ship = None;
         let source = if self.previous(frame).is_none() {
@@ -169,25 +145,26 @@ impl ScreenPainter for AppPainter {
             }
             // The footer sits below every scroll box, so the blit leaves it intact; it is still
             // damage when its own picture moved, or while the debug fps keeps ticking.
-            if self.overlay || footer_moved(self.last.as_ref(), frame) {
+            if self.overlay || footer_moved(self.last.as_deref(), frame) {
                 rows.add(footer_damage_for(viewport));
             }
             ship = Some(rows);
             Source::Window(repaint)
         } else {
             Source::Diff {
-                prev: previous.as_ref(),
-                moved: self.last.as_ref() != Some(frame),
+                prev: self.print.as_ref(),
+                moved: self.last.as_deref() != Some(frame),
             }
         };
-        let footer = self.overlay || footer_moved(self.last.as_ref(), frame);
+        let footer = self.overlay || footer_moved(self.last.as_deref(), frame);
         let ground = target.ground;
         let screen_id = target.screen_id;
         let width = target.width;
         let height = target.height;
         let mut next = FramePrint::new();
-        let (damage, layout) = {
-            let mut panel = self.panel(
+        let damage = {
+            let mut panel = Self::build_panel(
+                self.overlay,
                 ScreenTarget {
                     screen_id,
                     frame: &mut *target.frame,
@@ -204,40 +181,37 @@ impl ScreenPainter for AppPainter {
                 &mut next,
                 source,
                 footer,
+                &mut self.layout,
             )
         };
-        self.layout = layout;
         self.damage = ship.unwrap_or(damage);
         self.print = Some(next);
         self.footer = Some(FooterPrint::of(frame, self.overlay, context, ground));
-        self.last = Some(*frame);
-        if let Some(remote) = self.remote {
-            if iot_core::drivers::capture::wanted(screen_id) {
-                self.capture.deliver(CapturedFrame {
-                    screen_id,
-                    frame: target.frame,
-                    width,
-                    height,
-                    damage: self.damage,
-                    at_ms: embassy_time::Instant::now().as_millis(),
-                });
+        match self.last.as_mut() {
+            Some(last) => {
+                // SAFETY: `frame` and `last` are distinct snapshots, and the destination holds a
+                // live value of the same type that is overwritten without running a destructor.
+                unsafe {
+                    core::ptr::copy_nonoverlapping(
+                        frame as *const FrameSnapshot,
+                        last.as_mut() as *mut FrameSnapshot,
+                        1,
+                    );
+                }
             }
-            if remote.has_demand(screen_id) {
-                remote.offer_snapshot_with_pixels(
-                    screen_id,
-                    frame,
-                    Some(ScenePixels {
-                        pixels: target.frame,
-                        width,
-                        height,
-                    }),
-                    FrameOverrides {
-                        ground: Some(target.ground),
-                        fps: Some(context.fps),
-                        debug: Some(self.overlay),
-                        ..FrameOverrides::default()
-                    },
-                );
+            None => {
+                let mut slot: alloc::boxed::Box<core::mem::MaybeUninit<FrameSnapshot>> =
+                    alloc::boxed::Box::new_uninit();
+                // SAFETY: the fresh box has room for one `FrameSnapshot`, and `frame` is valid
+                // for the whole copy.
+                unsafe {
+                    core::ptr::copy_nonoverlapping(
+                        frame as *const FrameSnapshot,
+                        slot.as_mut_ptr(),
+                        1,
+                    );
+                    self.last = Some(slot.assume_init());
+                }
             }
         }
     }
@@ -262,30 +236,9 @@ impl ScreenPainter for AppPainter {
         let width = target.width;
         let height = target.height;
         let ground = target.ground;
-        if let Some(remote) = self.remote
-            && remote.has_demand(screen_id)
         {
-            // The resource is the raw camera picture; the browser re-applies the same page ink
-            // from the snapshot instead of inheriting a double-painted overlay.
-            remote.offer_snapshot_with_pixels(
-                screen_id,
-                frame,
-                Some(ScenePixels {
-                    pixels: &*target.frame,
-                    width,
-                    height,
-                }),
-                FrameOverrides {
-                    ground: Some(Some(Rgb(0, 0, 0))),
-                    fps: Some(context.fps),
-                    debug: Some(self.overlay),
-                    camera: Some(readout),
-                    ..FrameOverrides::default()
-                },
-            );
-        }
-        {
-            let mut panel = self.panel(
+            let mut panel = Self::build_panel(
+                self.overlay,
                 ScreenTarget {
                     screen_id,
                     frame: &mut *target.frame,
@@ -305,16 +258,6 @@ impl ScreenPainter for AppPainter {
         // from them.
         self.reset();
         self.footer = Some(FooterPrint::of(frame, self.overlay, context, ground));
-        if iot_core::drivers::capture::wanted(screen_id) {
-            self.capture.deliver(CapturedFrame {
-                screen_id,
-                frame: &*target.frame,
-                width,
-                height,
-                damage: self.damage,
-                at_ms: embassy_time::Instant::now().as_millis(),
-            });
-        }
     }
 
     fn paint_footer(

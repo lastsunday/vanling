@@ -8,7 +8,12 @@ export const CAP_RAW565 = 1;
 export const CAP_JPEG = 2;
 export const CAP_SCENE = 4;
 export const CAP_MIRROR_CONFIG = 8;
+export const CAP_SCENE_TILES = 16;
 export const CAP_SEMANTIC = 32;
+export const CAP_SEMANTIC_DELTA = 64;
+
+export const RESOURCE_KIND_RGB565 = 2;
+export const RESOURCE_KIND_RGB565_TILE = 4;
 
 export const MIRROR_MIN_QUALITY = 20;
 export const MIRROR_MAX_QUALITY = 95;
@@ -936,6 +941,115 @@ export const SemanticKind = {
   Custom: 13,
 } as const;
 
+function readSemanticNodeV2(
+  bytes: Uint8Array,
+  view: DataView,
+  start: number,
+): { node: SemanticNode; next: number } | null {
+  let at = start;
+  const has = (size: number) => at + size <= bytes.length;
+  const u16 = () => {
+    if (!has(2)) return null;
+    const value = view.getUint16(at, true);
+    at += 2;
+    return value;
+  };
+  const i32 = () => {
+    if (!has(4)) return null;
+    const value = view.getInt32(at, true);
+    at += 4;
+    return value;
+  };
+  const u64 = () => {
+    if (!has(8)) return null;
+    const value = view.getBigUint64(at, true);
+    at += 8;
+    return value;
+  };
+  const key = u64();
+  const parentRaw = u64();
+  const x = i32();
+  const y = i32();
+  const w = i32();
+  const h = i32();
+  const cx = i32();
+  const cy = i32();
+  const cw = i32();
+  const ch = i32();
+  if (
+    key === null ||
+    parentRaw === null ||
+    x === null ||
+    y === null ||
+    w === null ||
+    h === null ||
+    cx === null ||
+    cy === null ||
+    cw === null ||
+    ch === null ||
+    !has(2)
+  ) {
+    return null;
+  }
+  const role = bytes[at]!;
+  at += 1;
+  if (role > 3) {
+    return null;
+  }
+  if (!has(1)) {
+    return null;
+  }
+  const kind = bytes[at]!;
+  at += 1;
+  if (kind > SemanticKind.Custom) {
+    return null;
+  }
+  const tag = u16();
+  if (tag === null || !has(1)) {
+    return null;
+  }
+  const flags = bytes[at]!;
+  at += 1;
+  const number = i32();
+  if (number === null) {
+    return null;
+  }
+  const textLen = u16();
+  if (textLen === null || !has(textLen)) {
+    return null;
+  }
+  const text = bytes.slice(at, at + textLen);
+  at += textLen;
+  const valueLen = u16();
+  if (valueLen === null || !has(valueLen)) {
+    return null;
+  }
+  const value = bytes.slice(at, at + valueLen);
+  at += valueLen;
+  return {
+    node: {
+      key,
+      parent: parentRaw === 0xffff_ffff_ffff_ffffn ? null : parentRaw,
+      rect: { x, y, w, h },
+      clip: { x: cx, y: cy, w: cw, h: ch },
+      role: role as 0 | 1 | 2 | 3,
+      kind,
+      tag,
+      flags,
+      number,
+      text,
+      value,
+      focusable: (flags & 1) !== 0,
+      disabled: (flags & 2) !== 0,
+      focused: (flags & 4) !== 0,
+      selected: (flags & 8) !== 0,
+      pressed: (flags & 16) !== 0,
+      clipped: (flags & 32) !== 0,
+    },
+    next: at,
+  };
+}
+
 export function decodeSemanticSnapshot(
   input: ArrayBuffer | ArrayBufferView | Uint8Array,
 ): SemanticSnapshot | null {
@@ -1014,84 +1128,33 @@ export function decodeSemanticSnapshot(
   }
   const nodes: SemanticNode[] = [];
   for (let index = 0; index < count; index += 1) {
-    const key = u64();
-    const parentRaw = u64();
-    const x = i32();
-    const y = i32();
-    const w = i32();
-    const h = i32();
-    if (
-      key === null ||
-      parentRaw === null ||
-      x === null ||
-      y === null ||
-      w === null ||
-      h === null ||
-      at >= bytes.length
-    ) {
-      return null;
-    }
-    const rect = { x, y, w, h };
     if (v2) {
-      const cx = i32();
-      const cy = i32();
-      const cw = i32();
-      const ch = i32();
-      if (cx === null || cy === null || cw === null || ch === null || at + 2 > bytes.length) {
+      const parsed = readSemanticNodeV2(bytes, view, at);
+      if (!parsed) {
         return null;
       }
-      const role = bytes[at]!;
-      at += 1;
-      if (role > 3) {
+      nodes.push(parsed.node);
+      at = parsed.next;
+      continue;
+    }
+    const decoded = (() => {
+      const key = u64();
+      const parentRaw = u64();
+      const x = i32();
+      const y = i32();
+      const w = i32();
+      const h = i32();
+      if (
+        key === null ||
+        parentRaw === null ||
+        x === null ||
+        y === null ||
+        w === null ||
+        h === null ||
+        at >= bytes.length
+      ) {
         return null;
       }
-      const kind = bytes[at]!;
-      at += 1;
-      if (kind > SemanticKind.Custom) {
-        return null;
-      }
-      const tag = u16();
-      if (tag === null || at >= bytes.length) {
-        return null;
-      }
-      const flags = bytes[at]!;
-      at += 1;
-      const number = i32();
-      if (number === null) {
-        return null;
-      }
-      const textLen = u16();
-      if (textLen === null || at + textLen > bytes.length) {
-        return null;
-      }
-      const text = bytes.slice(at, at + textLen);
-      at += textLen;
-      const valueLen = u16();
-      if (valueLen === null || at + valueLen > bytes.length) {
-        return null;
-      }
-      const value = bytes.slice(at, at + valueLen);
-      at += valueLen;
-      nodes.push({
-        key,
-        parent: parentRaw === 0xffff_ffff_ffff_ffffn ? null : parentRaw,
-        rect,
-        clip: { x: cx, y: cy, w: cw, h: ch },
-        role: role as 0 | 1 | 2 | 3,
-        kind,
-        tag,
-        flags,
-        number,
-        text,
-        value,
-        focusable: (flags & 1) !== 0,
-        disabled: (flags & 2) !== 0,
-        focused: (flags & 4) !== 0,
-        selected: (flags & 8) !== 0,
-        pressed: (flags & 16) !== 0,
-        clipped: (flags & 32) !== 0,
-      });
-    } else {
       const role = bytes[at]!;
       at += 1;
       if (role > 3) {
@@ -1110,7 +1173,8 @@ export function decodeSemanticSnapshot(
       const text = bytes.slice(at, at + textLen);
       at += textLen;
       const kind = role === 1 ? 1 : role === 2 ? 2 : role === 3 ? 13 : 0;
-      nodes.push({
+      const rect = { x, y, w, h };
+      return {
         key,
         parent: parentRaw === 0xffff_ffff_ffff_ffffn ? null : parentRaw,
         rect,
@@ -1128,8 +1192,12 @@ export function decodeSemanticSnapshot(
         selected: false,
         pressed: false,
         clipped: false,
-      });
+      };
+    })();
+    if (!decoded) {
+      return null;
     }
+    nodes.push(decoded);
   }
   if (at !== bytes.length) {
     return null;
@@ -1144,6 +1212,170 @@ export function decodeSemanticSnapshot(
   };
 }
 
+export interface SemanticDelta {
+  version: number;
+  width: number;
+  height: number;
+  focus: number;
+  generations: Generations;
+  changed: SemanticNode[];
+  removed: bigint[];
+}
+
+/** Decodes a `VSMD` node-level semantic delta against a previously acknowledged baseline. */
+export function decodeSemanticDelta(
+  input: ArrayBuffer | ArrayBufferView | Uint8Array,
+): SemanticDelta | null {
+  const bytes = toBytes(input);
+  if (bytes.length < 33) {
+    return null;
+  }
+  const magic = String.fromCharCode(bytes[0]!, bytes[1]!, bytes[2]!, bytes[3]!);
+  if (magic !== 'VSMD') {
+    return null;
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let at = 4;
+  const u16 = () => {
+    if (at + 2 > bytes.length) return null;
+    const value = view.getUint16(at, true);
+    at += 2;
+    return value;
+  };
+  const u32 = () => {
+    if (at + 4 > bytes.length) return null;
+    const value = view.getUint32(at, true);
+    at += 4;
+    return value;
+  };
+  const u64 = () => {
+    if (at + 8 > bytes.length) return null;
+    const value = view.getBigUint64(at, true);
+    at += 8;
+    return value;
+  };
+  const deltaVersion = u16();
+  const version = u16();
+  const width = u16();
+  const height = u16();
+  const focus = u16();
+  if (
+    deltaVersion !== 1 ||
+    version === null ||
+    width === null ||
+    height === null ||
+    focus === null ||
+    at + 1 + 16 + 4 > bytes.length
+  ) {
+    return null;
+  }
+  const screen_id = bytes[at]!;
+  at += 1;
+  const topology_gen = u32();
+  const viewport_gen = u32();
+  const layout_gen = u32();
+  const state_epoch = u32();
+  if (
+    topology_gen === null ||
+    viewport_gen === null ||
+    layout_gen === null ||
+    state_epoch === null
+  ) {
+    return null;
+  }
+  const changedCount = u16();
+  const removedCount = u16();
+  if (changedCount === null || removedCount === null) {
+    return null;
+  }
+  const changed: SemanticNode[] = [];
+  for (let index = 0; index < changedCount; index += 1) {
+    const parsed = readSemanticNodeV2(bytes, view, at);
+    if (!parsed) {
+      return null;
+    }
+    changed.push(parsed.node);
+    at = parsed.next;
+  }
+  const removed: bigint[] = [];
+  for (let index = 0; index < removedCount; index += 1) {
+    const key = u64();
+    if (key === null) {
+      return null;
+    }
+    removed.push(key);
+  }
+  if (at !== bytes.length) {
+    return null;
+  }
+  return {
+    version,
+    width,
+    height,
+    focus,
+    generations: { screen_id, topology_gen, viewport_gen, layout_gen, state_epoch },
+    changed,
+    removed,
+  };
+}
+
+/** Applies a decoded node delta to a baseline tree, keeping baseline node order where possible. */
+export function applySemanticDelta(
+  base: SemanticSnapshot,
+  delta: SemanticDelta,
+): SemanticSnapshot | null {
+  if (base.generations.screen_id !== delta.generations.screen_id) {
+    return null;
+  }
+  const changed = new Map<bigint, SemanticNode>();
+  for (const node of delta.changed) {
+    changed.set(node.key, node);
+  }
+  const removed = new Set<bigint>(delta.removed);
+  const replaced = new Set<bigint>();
+  const nodes: SemanticNode[] = [];
+  for (const node of base.nodes) {
+    if (removed.has(node.key)) {
+      continue;
+    }
+    const replacement = changed.get(node.key);
+    if (replacement) {
+      nodes.push(replacement);
+      replaced.add(node.key);
+    } else {
+      nodes.push(node);
+    }
+  }
+  for (const node of delta.changed) {
+    if (!replaced.has(node.key)) {
+      nodes.push(node);
+    }
+  }
+  return {
+    version: delta.version,
+    width: delta.width,
+    height: delta.height,
+    focus: delta.focus,
+    generations: delta.generations,
+    nodes,
+  };
+}
+
+/** Decodes either a full `VSM1`/`VSM2` snapshot or a `VSMD` delta against `base`. */
+export function decodeSemanticUpdate(
+  base: SemanticSnapshot | null,
+  input: ArrayBuffer | ArrayBufferView | Uint8Array,
+): SemanticSnapshot | null {
+  const bytes = toBytes(input);
+  if (
+    bytes.length >= 4 &&
+    String.fromCharCode(bytes[0]!, bytes[1]!, bytes[2]!, bytes[3]!) === 'VSMD'
+  ) {
+    const delta = decodeSemanticDelta(bytes);
+    return delta && base ? applySemanticDelta(base, delta) : null;
+  }
+  return decodeSemanticSnapshot(bytes);
+}
 export interface SnapshotChunk {
   index: number;
   count: number;
@@ -1167,6 +1399,13 @@ export function decodeSnapshotChunk(
   return { index, count, bytes: bytes.slice(4) };
 }
 
+export interface ResourceTile {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface ResourceChunk {
   hash: number;
   kind: number;
@@ -1175,9 +1414,13 @@ export interface ResourceChunk {
   index: number;
   count: number;
   bytes: Uint8Array;
+  tile?: ResourceTile;
 }
 
-/** Resource chunks ride `[hash u32][kind u8][width u16][height u16][index u16][count u16][bytes]`. */
+/**
+ * Resource chunks ride `[hash u32][kind u8][width u16][height u16][index u16][count u16][bytes]`.
+ * Tile chunks append `[x u16][y u16][w u16][h u16]` before their bounded RGB565 pixels.
+ */
 export function decodeResourceChunk(
   input: ArrayBuffer | ArrayBufferView | Uint8Array,
 ): ResourceChunk | null {
@@ -1194,6 +1437,31 @@ export function decodeResourceChunk(
   const count = view.getUint16(11, true);
   if (width === 0 || height === 0 || count === 0 || index >= count) {
     return null;
+  }
+  if (kind === RESOURCE_KIND_RGB565_TILE) {
+    if (bytes.length < 21) {
+      return null;
+    }
+    const x = view.getUint16(13, true);
+    const y = view.getUint16(15, true);
+    const w = view.getUint16(17, true);
+    const h = view.getUint16(19, true);
+    if (w === 0 || h === 0 || x + w > width || y + h > height) {
+      return null;
+    }
+    if (bytes.length - 21 !== w * h * 2) {
+      return null;
+    }
+    return {
+      hash,
+      kind,
+      width,
+      height,
+      index,
+      count,
+      tile: { x, y, w, h },
+      bytes: bytes.slice(21),
+    };
   }
   return { hash, kind, width, height, index, count, bytes: bytes.slice(13) };
 }

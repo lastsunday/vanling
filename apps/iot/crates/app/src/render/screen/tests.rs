@@ -1,4 +1,5 @@
 use super::*;
+use crate::shared::model::{DisplayPolicy, DisplayState};
 use crate::shared::snapshot::FrameSnapshot;
 use crate::state::LightState;
 use alloc::rc::Rc;
@@ -15,26 +16,51 @@ use iot_core::ui::ThemeId;
 
 struct NullPainter;
 
-struct RequestingRemote(core::cell::Cell<bool>);
+struct RequestingRemote {
+    requested: core::cell::Cell<bool>,
+    offers: core::cell::Cell<u32>,
+    frames: core::cell::Cell<u32>,
+    pixels: core::cell::Cell<Option<(usize, usize, usize)>>,
+    demand: core::cell::Cell<bool>,
+}
+
+impl RequestingRemote {
+    fn new() -> Self {
+        Self {
+            requested: core::cell::Cell::new(false),
+            offers: core::cell::Cell::new(0),
+            frames: core::cell::Cell::new(0),
+            pixels: core::cell::Cell::new(None),
+            demand: core::cell::Cell::new(true),
+        }
+    }
+}
 
 impl crate::render::RemoteSink for RequestingRemote {
-    fn offer_frame(&self, _frame: iot_core::drivers::capture::CapturedFrame<'_>) {}
+    fn offer_frame(&self, _frame: iot_core::drivers::capture::CapturedFrame<'_>) {
+        self.frames.set(self.frames.get() + 1);
+    }
 
     fn has_demand(&self, _screen_id: u8) -> bool {
-        true
+        self.demand.get()
     }
 
     fn take_snapshot_request(&self, _screen_id: u8) -> bool {
-        self.0.replace(false)
+        self.requested.replace(false)
     }
 
     fn offer_snapshot_with_pixels(
         &self,
         _screen_id: u8,
         _snapshot: &FrameSnapshot,
-        _pixels: Option<iot_core::remote::ScenePixels<'_>>,
+        pixels: Option<iot_core::remote::ScenePixels<'_>>,
         _overrides: crate::shared::snapshot::FrameOverrides,
     ) {
+        self.offers.set(self.offers.get() + 1);
+        if let Some(pixels) = pixels {
+            self.pixels
+                .set(Some((pixels.width, pixels.height, pixels.pixels.len())));
+        }
     }
 }
 
@@ -60,6 +86,7 @@ struct ScreenState {
     ceiling: u8,
     camera_paints: u32,
     camera_releases: u32,
+    flushes: u32,
     camera_period: u32,
     camera: bool,
     /// The camera owns the frame, so a fill and a page repaint are both refused.
@@ -81,6 +108,7 @@ impl FakeScreen {
             ceiling: 100,
             camera_paints: 0,
             camera_releases: 0,
+            flushes: 0,
             camera_period: 0,
             camera: false,
             owner_camera: false,
@@ -125,6 +153,13 @@ impl ScreenSurface for FakeScreen {
 
     fn repaint_step(&self) -> u8 {
         0
+    }
+
+    fn flush<'a>(
+        &'a mut self,
+    ) -> Option<core::pin::Pin<Box<dyn core::future::Future<Output = ()> + 'a>>> {
+        self.0.borrow_mut().flushes += 1;
+        Some(Box::pin(core::future::ready(())))
     }
 
     fn repaint(
@@ -311,6 +346,23 @@ fn an_unlit_screen_ships_nothing() {
         "the breathing loop leaves through the same gate"
     );
     assert_eq!(screen.borrow().backlight, 0);
+}
+
+#[test]
+fn a_dark_panel_still_paints_for_a_remote_view_without_lighting() {
+    let remote: &'static RequestingRemote = Box::leak(Box::new(RequestingRemote::new()));
+    let (r, screen) = renderer();
+    let mut r = r.with_remote(remote);
+    r.on_appearance(Appearance::Frame(&frame_asked(Mode::Off)), 0);
+    assert_eq!(screen.borrow().ceiling, 0);
+    assert_eq!(r.step(1_000), Drive::Idle);
+    assert!(remote.offers.get() > 0, "the remote consumer got pixels");
+    assert_eq!(
+        screen.borrow().paints,
+        0,
+        "the physical panel stayed untouched"
+    );
+    assert_eq!(screen.borrow().backlight, 0, "the local panel stayed dark");
 }
 
 #[test]
@@ -592,15 +644,14 @@ fn the_camera_is_attached_only_to_a_page_surface() {
         screen.borrow().camera,
         "a page surface is what a camera can write into"
     );
-    assert_eq!(r.topics(), &[Topic::Frame]);
+    assert_eq!(r.topics(), &[Topic::Frame, Topic::Display]);
 }
 
 /// The wanted bits are process-global in production; these tests inject them through
 /// [`ScreenRenderer::set_wanted`] so a running test can never leak them into another.
 #[test]
 fn a_remote_snapshot_request_repaints_an_unchanged_page_once() {
-    let remote: &'static RequestingRemote =
-        Box::leak(Box::new(RequestingRemote(core::cell::Cell::new(false))));
+    let remote: &'static RequestingRemote = Box::leak(Box::new(RequestingRemote::new()));
     let screen = FakeScreen::new();
     let state = screen.handle();
     let mut r =
@@ -613,7 +664,7 @@ fn a_remote_snapshot_request_repaints_an_unchanged_page_once() {
         paints,
         "an unchanged page stays parked without a request"
     );
-    remote.0.set(true);
+    remote.requested.set(true);
     r.step(2);
     assert_eq!(state.borrow().paints, paints + 1);
     r.step(3);
@@ -715,4 +766,186 @@ impl FrameSource for NullCamera {
     fn geometry(&mut self) -> Option<WindowGeometry> {
         None
     }
+}
+
+#[test]
+fn a_headless_screen_allocates_and_paints_pixels_only_for_a_remote_view() {
+    let remote: &'static RequestingRemote = Box::leak(Box::new(RequestingRemote::new()));
+    remote.demand.set(false);
+    let mut r = ScreenRenderer::new_headless(0, Box::new(NullPainter), false).with_remote(remote);
+    r.on_appearance(Appearance::Frame(&frame_asked(Mode::Off)), 0);
+    assert_eq!(r.step(1), Drive::Idle);
+    assert!(
+        !r.offscreen.allocated(),
+        "no consumer means no frame buffer"
+    );
+    assert_eq!(remote.offers.get(), 0);
+
+    remote.demand.set(true);
+    // A new frame lets the renderer see the arriving consumer.
+    r.on_appearance(Appearance::Frame(&frame_asked(Mode::Off)), 2);
+    assert!(r.offscreen.allocated(), "remote pixels have a lazy target");
+    assert!(remote.offers.get() > 0, "the remote view received a frame");
+    assert_eq!(remote.pixels.get(), Some((320, 240, 320 * 240 * 2)));
+
+    let offers = remote.offers.get();
+    r.set_wanted(WANT_REMOTE);
+    r.set_remote_generation(1);
+    assert_eq!(r.step(3), Drive::Idle);
+    assert_eq!(
+        remote.offers.get(),
+        offers,
+        "no picture means no new raster"
+    );
+
+    remote.demand.set(false);
+    r.set_wanted(0);
+    assert_eq!(r.step(4), Drive::Idle);
+    assert!(
+        !r.offscreen.allocated(),
+        "the buffer goes when the view leaves"
+    );
+}
+
+#[test]
+fn remote_only_keeps_the_panel_dark_while_remote_views_get_pixels() {
+    let remote: &'static RequestingRemote = Box::leak(Box::new(RequestingRemote::new()));
+    let (r, screen) = renderer();
+    let mut r = r.with_remote(remote);
+    r.on_appearance(
+        Appearance::Display(DisplayState {
+            policy: DisplayPolicy::RemoteOnly,
+            panel_present: true,
+        }),
+        0,
+    );
+    r.on_appearance(Appearance::Frame(&frame_asked(Mode::Continuous)), 1);
+    assert_eq!(
+        screen.borrow().paints,
+        0,
+        "RemoteOnly never touches the panel"
+    );
+    assert_eq!(screen.borrow().backlight, 0);
+    assert_eq!(screen.borrow().ceiling, 0);
+    assert!(remote.offers.get() > 0, "the remote view still gets pixels");
+    assert_eq!(r.step(2), Drive::Idle);
+    assert_eq!(screen.borrow().paints, 0);
+
+    r.on_appearance(
+        Appearance::Display(DisplayState {
+            policy: DisplayPolicy::Sync,
+            panel_present: true,
+        }),
+        3,
+    );
+    assert!(screen.borrow().paints > 0, "Sync wakes the attached panel");
+    assert!(screen.borrow().backlight > 0);
+}
+
+#[test]
+fn detaching_the_panel_moves_remote_pixels_off_screen_and_reattach_repaints() {
+    let remote: &'static RequestingRemote = Box::leak(Box::new(RequestingRemote::new()));
+    let (r, screen) = renderer();
+    let mut r = r.with_remote(remote);
+    r.on_appearance(Appearance::Frame(&frame_asked(Mode::Continuous)), 0);
+    let paints = screen.borrow().paints;
+    let offers = remote.offers.get();
+    assert!(paints > 0);
+
+    r.on_appearance(
+        Appearance::Display(DisplayState {
+            policy: DisplayPolicy::Sync,
+            panel_present: false,
+        }),
+        1,
+    );
+    assert_eq!(
+        screen.borrow().paints,
+        paints,
+        "a detached panel paints nothing"
+    );
+    assert!(
+        remote.offers.get() > offers,
+        "the remote view kept receiving"
+    );
+    assert!(r.offscreen.allocated());
+
+    let detached = screen.borrow().paints;
+    r.on_appearance(
+        Appearance::Display(DisplayState {
+            policy: DisplayPolicy::Sync,
+            panel_present: true,
+        }),
+        2,
+    );
+    assert!(
+        screen.borrow().paints > detached,
+        "the reattached panel repaints"
+    );
+}
+
+fn remote_only() -> DisplayState {
+    DisplayState {
+        policy: DisplayPolicy::RemoteOnly,
+        panel_present: true,
+    }
+}
+
+#[test]
+fn remote_only_keeps_backlight_and_flush_off_in_the_video_lanes() {
+    for bits in [WANT_VIDEO, WANT_REMOTE] {
+        let remote: &'static RequestingRemote = Box::leak(Box::new(RequestingRemote::new()));
+        let (r, screen) = renderer();
+        let mut r = r.with_remote(remote);
+        r.on_appearance(Appearance::Display(remote_only()), 0);
+        r.on_appearance(Appearance::Frame(&frame_asked(Mode::Continuous)), 1);
+        r.set_wanted(bits);
+        r.set_remote_generation(1);
+        r.step(2);
+        assert_eq!(screen.borrow().ceiling, 0, "{bits}");
+        assert_eq!(screen.borrow().backlight, 0, "{bits}");
+        assert_eq!(screen.borrow().flushes, 0, "{bits}");
+        assert_eq!(screen.borrow().paints, 0, "{bits}");
+        assert!(r.flush().is_none(), "no flush future while RemoteOnly");
+    }
+}
+
+#[test]
+fn remote_only_suppresses_the_panel_on_the_camera_page_while_remote_views_continue() {
+    let remote: &'static RequestingRemote = Box::leak(Box::new(RequestingRemote::new()));
+    let (r, screen) = renderer();
+    let mut r = r.with_remote(remote);
+    r.on_appearance(Appearance::Display(remote_only()), 0);
+    r.on_appearance(Appearance::Frame(&frame_collecting(PageId::Camera, 50)), 1);
+    assert_eq!(screen.borrow().ceiling, 0);
+    assert_eq!(screen.borrow().backlight, 0);
+    assert_eq!(r.step(2), Drive::TimeDriven);
+    assert_eq!(
+        screen.borrow().camera_paints,
+        1,
+        "the remote camera view keeps its pixels"
+    );
+    assert_eq!(
+        screen.borrow().paints,
+        0,
+        "the local panel is not repainted"
+    );
+    assert_eq!(screen.borrow().flushes, 0);
+    assert!(r.flush().is_none());
+}
+
+#[test]
+fn a_camera_page_with_no_output_releases_the_camera_and_touches_nothing() {
+    let remote: &'static RequestingRemote = Box::leak(Box::new(RequestingRemote::new()));
+    remote.demand.set(false);
+    let (r, screen) = renderer();
+    let mut r = r.with_remote(remote);
+    r.on_appearance(Appearance::Display(remote_only()), 0);
+    r.on_appearance(Appearance::Frame(&frame_collecting(PageId::Camera, 50)), 1);
+    assert_eq!(r.step(2), Drive::Idle);
+    assert_eq!(screen.borrow().camera_paints, 0);
+    assert_eq!(screen.borrow().camera_releases, 1);
+    assert_eq!(screen.borrow().ceiling, 0);
+    assert_eq!(screen.borrow().flushes, 0);
+    assert!(r.flush().is_none());
 }

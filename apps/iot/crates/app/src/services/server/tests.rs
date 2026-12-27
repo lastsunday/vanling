@@ -31,6 +31,7 @@ fn the_switch_holds_on_a_screen_board_and_only_pauses_a_headless_one() {
     assert_eq!(state.server.resume_secs, 0);
 
     state.surface_roles[0] = crate::shared::model::SurfaceRole::Screen;
+    state.display.panel_present = true;
     let _ = service.apply(
         &BusinessIntent::Web(WebIntent::SetServing(false)),
         &mut state,

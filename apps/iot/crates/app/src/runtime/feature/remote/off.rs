@@ -31,6 +31,10 @@ impl RemoteHub {
         false
     }
 
+    pub fn take_remote_idle(&self) -> bool {
+        false
+    }
+
     pub fn offer_snapshot_with_pixels(
         &self,
         _screen_id: u8,

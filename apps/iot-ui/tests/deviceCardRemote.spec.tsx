@@ -9,7 +9,9 @@ import {
   CAP_MIRROR_CONFIG,
   CAP_RAW565,
   CAP_SCENE,
+  CAP_SCENE_TILES,
   CAP_SEMANTIC,
+  CAP_SEMANTIC_DELTA,
   generationsOf,
 } from '../src/remoteProtocol';
 import type { Manifest } from '../src/schemas';
@@ -116,7 +118,7 @@ function makeChannel(): RemoteChannel {
     status: 'live',
     error: null,
     generations: gens,
-    caps: CAP_RAW565 | CAP_JPEG | CAP_SEMANTIC | CAP_SCENE,
+    caps: CAP_RAW565 | CAP_JPEG | CAP_SEMANTIC | CAP_SEMANTIC_DELTA | CAP_SCENE | CAP_SCENE_TILES,
     session: 1,
     buttons: [{ id: 0, label: 'Boot' }],
     mirrorConfig: null,
@@ -156,12 +158,15 @@ function renderCard(onOpen = vi.fn()) {
   );
 }
 
-async function waitForPreview(form: 'mirror' | 'semantic' | 'scene') {
-  await waitFor(() =>
-    expect(
-      document.querySelector('.device-card-remote-preview')?.getAttribute('data-remote-view'),
-    ).toBe(form),
-  );
+type RemoteForm = 'mirror' | 'semantic' | 'scene';
+
+const REMOTE_LABELS: Record<RemoteForm, string> = {
+  mirror: 'Pixel mirror',
+  semantic: 'Semantic controls',
+  scene: 'Scene render',
+};
+
+async function waitForRemoteContent(form: RemoteForm) {
   if (form === 'mirror') {
     await screen.findByTestId('remote-mirror-canvas');
   } else if (form === 'scene') {
@@ -169,6 +174,15 @@ async function waitForPreview(form: 'mirror' | 'semantic' | 'scene') {
   } else {
     await screen.findByText('Waiting for the first frame…');
   }
+}
+
+async function waitForTemporarySection(form: RemoteForm) {
+  await waitFor(() =>
+    expect(
+      document.querySelector(`.card-section-temp[data-section-id="${form}"]`),
+    ).toBeTruthy(),
+  );
+  await waitForRemoteContent(form);
 }
 
 beforeEach(async () => {
@@ -187,14 +201,15 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-describe('device card remote previews', () => {
-  it('shows icons only for resolved remote views with accessible labels', () => {
+describe('device card remote sections', () => {
+  it('lists remote views as ordinary section icons only when resolved', () => {
     host.snapshot = openSnapshot({ manifest: withRemoteViews('remote-mirror') });
     const first = renderCard();
     const mirror = screen.getByRole('button', { name: 'Pixel mirror' });
     expect(mirror.closest('.card-section-bar')).toBeTruthy();
     expect(mirror.classList.contains('card-section-icon')).toBe(true);
-    expect(document.querySelectorAll('.device-card-remote-icon')).toHaveLength(1);
+    expect(mirror.getAttribute('data-section')).toBe('mirror');
+    expect(document.querySelector('.device-card-remote-icon')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Semantic controls' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Scene render' })).toBeNull();
     first.unmount();
@@ -207,14 +222,19 @@ describe('device card remote previews', () => {
 
     host.snapshot = openSnapshot();
     const all = renderCard();
-    const buttons = [...all.container.querySelectorAll('.device-card-remote-icon')];
-    expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
-      'Pixel mirror',
-      'Semantic controls',
-      'Scene render',
-    ]);
-    expect(buttons.every((button) => button.closest('.card-section-bar'))).toBe(true);
-    expect(buttons.every((button) => button.classList.contains('card-section-icon'))).toBe(true);
+    const ids = Array.from(
+      all.container.querySelectorAll<HTMLButtonElement>(
+        '.card-section-bar button[data-section]',
+      ),
+    )
+      .map((button) => button.dataset.section)
+      .filter((id) => id === 'mirror' || id === 'semantic' || id === 'scene');
+    expect(ids).toEqual(['mirror', 'semantic', 'scene']);
+    expect(
+      (['mirror', 'semantic', 'scene'] as const).map(
+        (form) => screen.getByRole('button', { name: REMOTE_LABELS[form] }).dataset.section,
+      ),
+    ).toEqual(['mirror', 'semantic', 'scene']);
     all.unmount();
 
     host.snapshot = openSnapshot({ manifest: manifest });
@@ -226,95 +246,133 @@ describe('device card remote previews', () => {
     expect(screen.queryByRole('button', { name: 'Pixel mirror' })).toBeNull();
   });
 
-  it('expands one preview at a time and closes each channel when switching or collapsing', async () => {
+  it('opens one temporary remote section at a time and closes each channel when switching', async () => {
     renderCard();
     const mirror = screen.getByRole('button', { name: 'Pixel mirror' });
     const semantic = screen.getByRole('button', { name: 'Semantic controls' });
     const scene = screen.getByRole('button', { name: 'Scene render' });
 
     fireEvent.click(mirror);
-    await waitForPreview('mirror');
-    expect(mirror.getAttribute('aria-expanded')).toBe('true');
-    expect(
-      document.querySelector('.device-card-remote-preview')?.previousElementSibling?.classList.contains(
-        'card-section-bar',
-      ),
-    ).toBe(true);
+    await waitForTemporarySection('mirror');
+    expect(mirror.getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByTestId('remote-button-0')).toBeTruthy();
     expect(host.mounted).toEqual([
       { form: 'mirror', capabilities: CAP_RAW565 | CAP_JPEG | CAP_MIRROR_CONFIG },
     ]);
-    expect(document.querySelectorAll('.device-card-remote-preview')).toHaveLength(1);
-
-    fireEvent.click(semantic);
-    await waitForPreview('semantic');
-    expect(host.closed).toEqual(['mirror']);
-    expect(mirror.getAttribute('aria-expanded')).toBe('false');
-    expect(semantic.getAttribute('aria-expanded')).toBe('true');
-    expect(host.mounted.at(-1)?.form).toBe('semantic');
-    expect(host.mounted.at(-1)?.capabilities).toBe(CAP_SEMANTIC);
-    expect(screen.queryByTestId('remote-mirror-canvas')).toBeNull();
-    expect(document.querySelectorAll('.device-card-remote-preview')).toHaveLength(1);
-
-    fireEvent.click(semantic);
     expect(document.querySelector('.device-card-remote-preview')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Open full page' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Pin Pixel mirror' })).toBeTruthy();
+
+    fireEvent.click(semantic);
+    await waitForTemporarySection('semantic');
+    expect(host.closed).toEqual(['mirror']);
+    expect(mirror.getAttribute('aria-pressed')).toBe('false');
+    expect(semantic.getAttribute('aria-pressed')).toBe('true');
+    expect(host.mounted.at(-1)?.form).toBe('semantic');
+    expect(host.mounted.at(-1)?.capabilities).toBe(CAP_SEMANTIC | CAP_SEMANTIC_DELTA);
+    expect(screen.queryByTestId('remote-mirror-canvas')).toBeNull();
+    expect(document.querySelectorAll('.card-section-temp')).toHaveLength(1);
+
+    fireEvent.click(semantic);
+    await waitFor(() => expect(document.querySelector('.card-section-temp')).toBeNull());
     expect(host.closed).toEqual(['mirror', 'semantic']);
-    expect(semantic.getAttribute('aria-expanded')).toBe('false');
+    expect(semantic.getAttribute('aria-pressed')).toBe('false');
 
     fireEvent.click(scene);
-    await waitForPreview('scene');
-    expect(host.mounted.at(-1)).toEqual({ form: 'scene', capabilities: CAP_SCENE });
-    expect(scene.getAttribute('aria-expanded')).toBe('true');
-    expect(document.querySelectorAll('.device-card-remote-preview')).toHaveLength(1);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Close preview' }));
-    expect(document.querySelector('.device-card-remote-preview')).toBeNull();
-    expect(host.closed).toEqual(['mirror', 'semantic', 'scene']);
+    await waitForTemporarySection('scene');
+    expect(host.mounted.at(-1)).toEqual({
+      form: 'scene',
+      capabilities: CAP_SCENE | CAP_SCENE_TILES,
+    });
+    expect(scene.getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelectorAll('.card-section-temp')).toHaveLength(1);
   });
 
-  it('releases held physical buttons on collapse and opens the full page route for each form', async () => {
-    const channel = makeChannel();
-    host.channel = channel;
-    const view = renderCard();
-    const labels: Record<string, string> = {
-      mirror: 'Pixel mirror',
-      semantic: 'Semantic controls',
-      scene: 'Scene render',
-    };
-    for (const form of ['mirror', 'semantic', 'scene'] as const) {
-      fireEvent.click(screen.getByRole('button', { name: labels[form] }));
-      await waitForPreview(form);
-      const boot = screen.getByTestId('remote-button-0');
-      fireEvent.pointerDown(boot, { pointerId: 1 });
-      expect(channel.sendButton).toHaveBeenLastCalledWith(0, 'down');
-      fireEvent.click(screen.getByRole('button', { name: 'Open full page' }));
-      expect(view.onOpen).toHaveBeenLastCalledWith(form);
-      fireEvent.click(screen.getByRole('button', { name: 'Close preview' }));
-      expect(channel.sendButton).toHaveBeenLastCalledWith(0, 'up');
-      expect((channel.sendButton as ReturnType<typeof vi.fn>).mock.calls.at(-1)).toEqual([
-        0,
-        'up',
-      ]);
-    }
-    expect(view.onOpen).toHaveBeenCalledTimes(3);
-  });
-
-  it('hides the preview with the section area and reveals it again from a remote icon', async () => {
+  it('pins remote views into the shared drag, collapse, reorder and unpin flow', async () => {
     renderCard();
     fireEvent.click(screen.getByRole('button', { name: 'Pixel mirror' }));
-    await waitForPreview('mirror');
-    fireEvent.click(screen.getByRole('button', { name: 'Hide all sections' }));
-    expect(document.querySelector('.device-card-remote-preview')).toBeNull();
-    expect(host.closed).toContain('mirror');
-    expect(screen.getByRole('button', { name: 'Pixel mirror' }).getAttribute('aria-expanded')).toBe(
-      'false',
+    await waitForTemporarySection('mirror');
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Pixel mirror' }));
+    await waitForRemoteContent('mirror');
+    const pinned = document.querySelector<HTMLElement>(
+      '.card-section-pinned[data-section-id="mirror"]',
     );
+    expect(pinned).toBeTruthy();
+    const drag = pinned?.querySelector<HTMLButtonElement>('.card-section-drag');
+    expect(drag?.getAttribute('draggable')).toBe('true');
+    expect(drag?.getAttribute('aria-label')).toBe('Drag Pixel mirror to reorder');
+    expect(
+      Array.from(pinned?.querySelectorAll<HTMLButtonElement>('.card-section-head-actions button') ?? [])
+        .map((button) => button.getAttribute('aria-label')),
+    ).toEqual([
+      'Collapse Pixel mirror',
+      'Move Pixel mirror up',
+      'Move Pixel mirror down',
+      'Unpin Pixel mirror',
+    ]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Semantic controls' }));
+    await waitForTemporarySection('semantic');
+    fireEvent.click(screen.getByRole('button', { name: 'Pin Semantic controls' }));
+    await waitForRemoteContent('semantic');
+    expect(
+      Array.from(document.querySelectorAll<HTMLElement>('.card-section-pinned')).map(
+        (section) => section.dataset.sectionId,
+      ),
+    ).toEqual(['basic-info', 'mirror', 'semantic']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Move Semantic controls up' }));
+    expect(
+      Array.from(document.querySelectorAll<HTMLElement>('.card-section-pinned')).map(
+        (section) => section.dataset.sectionId,
+      ),
+    ).toEqual(['basic-info', 'semantic', 'mirror']);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Pixel mirror' }));
+    expect(host.closed).toContain('mirror');
+    expect(screen.queryByTestId('remote-mirror-canvas')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Expand Pixel mirror' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Pixel mirror' }));
+    await waitForRemoteContent('mirror');
+    expect(screen.getByTestId('remote-mirror-canvas')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Unpin Pixel mirror' }));
+    expect(
+      document.querySelector('.card-section-pinned[data-section-id="mirror"]'),
+    ).toBeNull();
+    expect(host.closed).toContain('mirror');
+  });
+
+  it('releases held physical buttons when the remote section unmounts', async () => {
+    const channel = makeChannel();
+    host.channel = channel;
+    renderCard();
+    fireEvent.click(screen.getByRole('button', { name: 'Pixel mirror' }));
+    await waitForTemporarySection('mirror');
+    const boot = screen.getByTestId('remote-button-0');
+    fireEvent.pointerDown(boot, { pointerId: 1 });
+    expect(channel.sendButton).toHaveBeenLastCalledWith(0, 'down');
+    fireEvent.click(screen.getByRole('button', { name: 'Pixel mirror' }));
+    await waitFor(() => expect(document.querySelector('.card-section-temp')).toBeNull());
+    expect(channel.sendButton).toHaveBeenLastCalledWith(0, 'up');
+    expect(host.closed).toEqual(['mirror']);
+  });
+
+  it('hides the remote sections with the section area and reveals them again from the icon', async () => {
+    renderCard();
+    fireEvent.click(screen.getByRole('button', { name: 'Pixel mirror' }));
+    await waitForTemporarySection('mirror');
+    fireEvent.click(screen.getByRole('button', { name: 'Hide all sections' }));
+    expect(document.querySelector('.card-section-temp')).toBeNull();
+    expect(document.querySelector('.card-section-pinned[data-section-id="mirror"]')).toBeNull();
+    expect(host.closed).toContain('mirror');
     expect(screen.getByRole('button', { name: 'Show all sections' })).toBeTruthy();
 
     fireEvent.click(screen.getByRole('button', { name: 'Pixel mirror' }));
-    await waitForPreview('mirror');
+    await waitForTemporarySection('mirror');
     expect(screen.getByRole('button', { name: 'Hide all sections' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Pixel mirror' }).getAttribute('aria-expanded')).toBe(
+    expect(screen.getByRole('button', { name: 'Pixel mirror' }).getAttribute('aria-pressed')).toBe(
       'true',
     );
   });

@@ -12,11 +12,19 @@ weight = 25
 | 形态 | 设备 feature / 页面 / 通道 | 谁算显示 | 线上传什么 | 状态、Layout、命中 |
 | --- | --- | --- | --- | --- |
 | 1 现有 WebUI | 现有 `/ws`、`WebState`、`Service::apply` | 浏览器原生控制台 | 语义事实（页面、链路、灯、音频、播放、媒体、`describe`/`manifest`） | 设备拥有状态与业务，浏览器只发动作 |
-| 2 像素镜像 | `remote` / `RemoteMirrorPage` / `/ws/mirror` | 设备逐像素绘制 | 首帧/整屏 JPEG 关键帧与小损伤 RAW RGB565 patch；可协商画质与最大帧率 | 设备拥有全部；浏览器只缩放显示、回传触点与按键 |
-| 3 语义快照 | `remote` / `RemoteSemanticPage` / `/ws/semantic` | 浏览器按设备几何画原生控件，不自由重排 | 版本化语义快照（VSM2，兼容 VSM1）与控件几何/焦点/值 | 设备拥有状态、业务、Layout 与命中；浏览器发焦点/IME/指针/语义操作 |
-| 4 场景/分布式 | `remote` / `RemoteScenePage` / `/ws/scene` | 浏览器 WASM 运行与设备相同的共享 Rust UI 框架和渲染器，Canvas 只显示最终像素 | 共享 snapshot 基线/增量分块与真实图像资源（RGB565/RGB888） | 设备拥有状态、Layout 与命中；浏览器只渲染与回传输入 |
+| 2 像素镜像 | `remote` / `RemoteMirrorPage` / `/ws/mirror` | 设备逐像素绘制 | 首帧/整屏 JPEG 关键帧与小损伤 RAW RGB565 patch；可协商画质与最大帧率；每视图独立损伤基线与 ACK 重传 | 设备拥有全部；浏览器只缩放显示、回传触点与按键 |
+| 3 语义快照 | `remote` / `RemoteSemanticPage` / `/ws/semantic` | 浏览器按设备几何画原生控件，不自由重排 | 版本化语义快照（VSM2，兼容 VSM1），协商 `CAP_SEMANTIC_DELTA` 后按视图 ACK 基线发 `VSMD` 节点增量 | 设备拥有状态、业务、Layout 与命中；浏览器发焦点/IME/指针/语义操作 |
+| 4 场景/分布式 | `remote` / `RemoteScenePage` / `/ws/scene` | 浏览器 WASM 运行与设备相同的共享 Rust UI 框架和渲染器，Canvas 只显示最终像素 | 共享 snapshot 基线/增量分块与真实图像资源（RGB565/RGB888）；协商 `CAP_SCENE_TILES` 后相机资源按 ≤32×32 变更 tile 更新 | 设备拥有状态、Layout 与命中；浏览器只渲染与回传输入 |
 
 形态 1 的行为、`WebState`、`/ws` 帧与旧页面状态机保持不变。形态 2/3/4 不读 `WebState` 的页面私有字段，也看不到 `PageDescriptor` / `PageSnapshot` 的设备内概念（如口令草稿）。可选“混合语义控制树”（形态 3 里嵌形态 4 子树）仅预留，不在 v1 启用。
+
+## 显示策略与输出 sink
+
+逻辑屏 `0` 由投影/栅格模型拥有，物理面板只是可在运行时挂接或摘除的输出 sink。编译支持、运行时可发现性和物理面板存在是三件独立的事：
+
+- 编译能力分层：`iot-ui-core` 提供 `projection`（模型/页面声明/snapshot 编解码）、`raster = ["projection"]`（共享栅格器与 WASM 桥）与 `localpage = ["projection","raster"]`；`iot-app` 提供 `projection`、`raster`、`panel = ["raster"]`、`remote = ["projection"]`、`localpage = ["projection","raster","panel"]`。`remote-mirror` 像素路径还需要 `raster`；C6 不启用 `remote`。
+- `DisplayState { policy: Sync|RemoteOnly, panel_present }` 是设备权威且仅存 RAM，默认 `Sync`、重启后不保留 `RemoteOnly`。`DisplayIntent::SetPolicy` 是配置动作；`RemoteIdle`（最后一个活动远程视图断开）与 `Wake`（仅物理按键）不是动作，只在 `RemoteOnly` 下恢复 `Sync`。Web 动作 `{"op":"display","action":"policy","policy":"sync"|"remoteOnly"}` 走同一 intent；`WebState` 广播 `display: {policy, panelPresent}`（字段 mask `1 << 18`，manifest `fields=["page","roles","display"]`、`actions=["page","display"]`）。前端显示策略控件与面板在线状态，远程入口按编译支持 + 运行时可用性显示，不依赖 `panelPresent`。
+- `ScreenRenderer` 根据 `DisplayState::outputs(local, remote)` 解析两个输出 sink：`PanelSink` 独立控制背光上限、背光写入与 flush；`RemoteOutput` 持有捕获注册、scene 快照/像素与 mirror offer，painter 本身不感知远程 sink。`RemoteOnly` 只关闭面板 sink，远程视图继续；面板挂接/摘除不替换逻辑屏、不递增 `topology_gen`、不断开远程视图，只有逻辑屏移除/虚拟屏 resize 才改变拓扑。无面板时使用按需分配并在无消费者时释放的 `OffscreenSurface`；无任何本地/远程消费者时零重绘、零捕获、零编码。
 
 ## 共享 UI 框架与形态 4 渲染
 
@@ -73,15 +81,15 @@ v1 多屏先共享同一页面状态与页栈（同一份 `Ui` 投影到多个�
 
 - 每个屏拥有独立发送状态：编码帧缓存、`inflight`（单在途序号）、`pending`（latest-wins，只有最新待发帧）与有界队列深度。一个慢客户端只阻塞自己的视图/屏，不影响其它屏。
 - 同屏多视图：设备只编码一次，按屏缓存，服务端扇出到每个视图各自的 ACK/发送窗口；每视图 outbox 有界（`MAX_OUTBOX = 8`）。视图共享**会话级单 controller lease**（v1 单控制者，per-screen lease 延后）：带合法 generation 的指针/按键/焦点/IME/语义操作申领并把 lease 交给该视图；另一视图接管时取消前持有者按住的远程触点/按键并置位远程取消，视图 detach 或所在屏移除时清掉失效持有者。新输入带最新 `seq`；物理输入始终优先并抢占/取消远程按住。
-- 形态 2：`FrameDamage` 驱动。非首帧、非全屏且各损伤矩形像素总字节 ≤ `RAW_PATCH_MAX_BYTES`（16 KiB）时发 RAW RGB565 patch（`MRW1` + 矩形位置/尺寸/像素），首帧、全屏、空损伤或更大损伤发 JPEG 关键帧：`encode_jpeg565` 按有效配置画质起步并逐步减 10，直到长度 ≤ `KEYFRAME_MAX_BYTES`（40 KiB）。单在途 ACK + latest-wins；发送预算与队列深度按屏配置；无 `WANT_MIRROR` 需求时停止捕获，零捕获成本；编码失败按无帧处理，不入队也不递增编码计数。旧客户端未协商 `CAP_MIRROR_CONFIG` 时有效帧率上限为 0（不节流）。
-- 形态 4：设备发送共享 snapshot 的基线/增量分块（块大小 1 KiB）与真实图像资源分块（4 KiB），每视图独立在途、ACK 与超时重传；资源按哈希去重缓存，重连先补发所需基线与资源。设备与 WASM 从同一 snapshot 构建布局并栅格化；无位图回退、无第二套浏览器绘制路径。resize 或 generation 变化后完整重建并重发基线；本地视图缩放只影响浏览器显示尺寸，不改变设备逻辑几何与命中。
-- 形态 3：`state_epoch`/`viewport_gen` 校验；VSM2 快照带嵌套语义树、裁剪矩形、节点种类（按钮、开关、复选、单选、滑杆、文本输入、选择、切换组、分段、Chip、ListTile、自定义等）、标签/值、焦点/选中/按下/禁用状态与代际；旧 VSM1 仍可解码并用默认值补齐新字段。设备校验语义操作 `{t:"op", generations..., tag, seq, op:"activate"|"set-value"|"text-commit", value?, text?}`：检查 generation、附加页、序号单调、tag/kind、禁用状态、滑杆值域、输入框焦点与文本长度（≤64 字节），再路由到页面/业务；焦点与 IME 也是显式消息（IME 文本 ≤ 512 字节，提交文本 ≤ 64 字节）。浏览器按设备树渲染树/裁剪与原生控件，聚合去重后代标签，处理键盘焦点、IME、滚动/缩放，状态以设备回复为准；命中与 Layout 权威仍在设备。
+- 形态 2：`FrameDamage` 驱动，损伤与基线按视图维护。每个视图在节流等待或单在途 ACK 期间继续累积待发损伤；空闲视图之间仅当 `(needs_keyframe, pending_damage)` 相同才共享一次编码，无待发损伤的视图跳过。非首帧、非全屏且各损伤矩形像素总字节 ≤ `RAW_PATCH_MAX_BYTES`（16 KiB）时发 RAW RGB565 patch（`MRW1` + 矩形位置/尺寸/像素），首帧、全屏、空损伤或更大损伤发 JPEG 关键帧：`encode_jpeg565` 按有效配置画质起步并逐步减 10，直到长度 ≤ `KEYFRAME_MAX_BYTES`（40 KiB）。单在途 ACK + latest-wins；发送预算与队列深度按屏配置；无 `WANT_MIRROR` 需求时停止捕获，零捕获成本；编码失败按无帧处理，不入队也不递增编码计数。旧客户端未协商 `CAP_MIRROR_CONFIG` 时有效帧率上限为 0（不节流）。
+- 形态 4：设备发送共享 snapshot 的基线/增量分块（块大小 1 KiB）与真实图像资源分块（4 KiB），每视图独立在途、ACK、资源基线与超时重传；资源按哈希去重缓存，重连先补发基线整图与所需资源。资源整图 chunk 为 `[hash u32][kind=2 u8][width u16][height u16][index u16][count u16][RGB565…]`。协商 `CAP_SCENE_TILES = 16` 的视图在已有同尺寸资源基线且整图 digest 变化时，只发送 tick 摘要变化的 tile：kind 4，chunk 头追加 `[x u16][y u16][w u16][h u16]`，载荷为 ≤32×32 的 RGB565 行数据，单个 tile 不超过 4 KiB 资源块；未协商能力的旧视图继续收完整 kind 2 分块。设备与 WASM 从同一 snapshot 构建布局并栅格化，WASM `scene_resource_tile` 只修改对应矩形；无位图回退、无第二套浏览器绘制路径。resize 或 generation 变化后完整重建并重发基线；本地视图缩放只影响浏览器显示尺寸，不改变设备逻辑几何与命中。
+- 形态 3：`state_epoch`/`viewport_gen` 校验；VSM2 快照带嵌套语义树、裁剪矩形、节点种类（按钮、开关、复选、单选、滑杆、文本输入、选择、切换组、分段、Chip、ListTile、自定义等）、标签/值、焦点/选中/按下/禁用状态与代际；旧 VSM1 仍可解码并用默认值补齐新字段。协商 `CAP_SEMANTIC_DELTA = 64` 的视图在同 generation 内接收 `VSMD` v1 节点增量：`VSMD` + `delta_version=1 u16` + `tree_version u16` + `width/height/focus u16` + `screen_id u8` + four generations u32 + `changed_count u16` + `removed_count u16` + 变更节点的 VSM2 记录 + 被移除节点键 `u64`。增量始终以该视图最后一次 ACK 的基线计算，generation 变化、重连或不能应用时回退 VSM2 快照；未协商能力或 VSM1 客户端继续收完整 VSM2 快照。设备校验语义操作 `{t:"op", generations..., tag, seq, op:"activate"|"set-value"|"text-commit", value?, text?}`：检查 generation、附加页、序号单调、tag/kind、禁用状态、滑杆值域、输入框焦点与文本长度（≤64 字节），再路由到页面/业务；焦点与 IME 也是显式消息（IME 文本 ≤ 512 字节，提交文本 ≤ 64 字节）。浏览器按设备树渲染树/裁剪与原生控件，聚合去重后代标签，处理键盘焦点、IME、滚动/缩放，状态以设备回复为准；命中与 Layout 权威仍在设备。
 
 ## 浏览器远程区域与设备卡片
 
 `RemoteViewport` 为三种远程页提供共享滚动区域、本地显示宽高、适应与恢复控制；设置按设备+形态存入 localStorage `vanling.remote-viewport.<entryId>.<form>`（宽高夹紧 1..8192，适应保持设备自然宽高比，“恢复”删除存储项）。画布/语义表面保持设备逻辑尺寸，仅缩放舞台 CSS 尺寸；指针坐标仍用相对 `getBoundingClientRect()` 映射回设备逻辑尺寸。触摸滚动开关会停止发送指针并把 `touch-action` 切到平移，方便小屏浏览高页面。
 
-设备卡片 `device-card-head` 下按 `resolved.views` 显示镜像/语义/场景三个图标按钮（`data-remote-view`、`aria-expanded`、复用 `nav.<form>` 文案）；点击在卡片内展开对应预览，一次只展开一个，切换/收起会卸载预览以关闭通道并释放按住的远程按键，同时提供打开完整页面的入口。三个远程页和 `RemoteScreenShell` 支持 `compact` 模式，隐藏页头/操作/页脚，复用与完整页相同的渲染器、通道与按钮复刻。
+设备卡片按 `resolved.views` 把镜像/语义/场景并入普通分区（`SectionId` 为 `mirror`/`semantic`/`scene`），图标位于 `.card-section-bar`，文案复用分区标题。点击与其它分区一致：临时展开该分区；长按图标固定后进入固定区头部，具备拖动柄、图标、名称、折叠、上移、下移与取消固定。展开内容在 `.card-section-body` 内以 `compact` 模式渲染对应远程页（隐藏页头/操作/页脚，复用同一渲染器、通道与按钮复刻），不再有独立预览头部、关闭按钮或“打开完整页面”按钮；切换、折叠、隐藏或卸载分区都会卸载远程页，关闭通道并释放按住的远程按键。
 
 ## 保真契约与限制
 
@@ -94,6 +102,6 @@ v1 多屏先共享同一页面状态与页栈（同一份 `Ui` 投影到多个�
 
 ## v1 与延后
 
-v1：四形态独立通道与页面；`Screen`/`Topology` 与 generation；动态 viewport；同屏多视图（编码一次、扇出、共享 lease）；多虚拟屏共享页面状态；每屏独立流控与公平调度；独立 WS + 首条 `hello` 鉴权的多窗口；镜像画质/帧率配置与旧客户端兼容；物理按键复刻与设备端识别；共享 UI 框架/WASM 场景渲染与原生/设备一致性验证；VSM2 语义控件与旧 VSM1 回退；远程滚动/本地尺寸与卡片内嵌预览；Host、S3、C6 可验证。
+v1：四形态独立通道与页面；`Screen`/`Topology` 与 generation；动态 viewport；同屏多视图（编码一次、扇出、共享 lease）；多虚拟屏共享页面状态；每屏独立流控与公平调度；独立 WS + 首条 `hello` 鉴权的多窗口；镜像画质/帧率配置与旧客户端兼容；物理按键复刻与设备端识别；共享 UI 框架/WASM 场景渲染与原生/设备一致性验证；VSM2 语义控件与旧 VSM1 回退；远程滚动/本地尺寸与卡片远程分区；Host、S3、C6 可验证。
 
 延后（仅 seam/字段预留）：独立 per-screen 页面栈；跨虚拟屏 span/wall；每屏独立 controller lease；Window Management API 自动摆放；可选混合语义控制树。

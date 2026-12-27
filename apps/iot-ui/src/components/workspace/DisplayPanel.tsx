@@ -18,10 +18,12 @@ import {
   EFFECT_NAMES,
   EFFECT_STEADY,
   LIGHTING_CONTROL,
+  DISPLAY_POLICIES,
   LIGHT_MODES,
   ROLE_LAMP,
   ROLE_SCREEN,
   type DeviceState,
+  type DisplayPolicyName,
   type Glow,
   type Light,
 } from '../../schemas';
@@ -64,6 +66,43 @@ export function BacklightSection({ state, send, online = true }: DisplaySectionP
       />
       <Text size="xs" c="dimmed" mt="sm">
         {t('display.hint')}
+      </Text>
+    </Card>
+  );
+}
+
+export function DisplayPolicySection({ state, send, online = true }: DisplaySectionProps) {
+  const { t } = useTranslation();
+  const display = state.display;
+  if (!display) {
+    return null;
+  }
+  const policy: DisplayPolicyName = DISPLAY_POLICIES[display.policy] ?? 'sync';
+  return (
+    <Card withBorder padding="md" radius="md" className="panel media-section display-policy">
+      <Group justify="space-between" mb="xs">
+        <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow">
+          {t('display.policy')}
+        </Text>
+        <Badge size="xs" variant="light" color={display.panelPresent ? 'teal' : 'gray'}>
+          {t(display.panelPresent ? 'display.panelPresent' : 'display.panelAbsent')}
+        </Badge>
+      </Group>
+      <SegmentedControl
+        fullWidth
+        size="xs"
+        disabled={!online}
+        data={DISPLAY_POLICIES.map((name) => ({
+          label: t(`display.policies.${name}`),
+          value: name,
+        }))}
+        value={policy}
+        onChange={(value) =>
+          void send({ op: 'display', action: 'policy', policy: value as DisplayPolicyName })
+        }
+      />
+      <Text size="xs" c="dimmed" mt="sm">
+        {t('display.policyHint')}
       </Text>
     </Card>
   );
@@ -318,13 +357,15 @@ function LampCard({
 
 export function ScreenSection({ state, send, online = true, views }: DisplaySectionProps) {
   const hasScreen = state.roles.includes(ROLE_SCREEN);
+  const showPolicy = Boolean(state.display) && (!views || views.includes('display'));
   const showBacklight = hasScreen && (!views || views.includes('display'));
   const showGlow = hasScreen && (!views || views.includes('rgb'));
-  if (!showBacklight && !showGlow) {
+  if (!showPolicy && !showBacklight && !showGlow) {
     return null;
   }
   return (
     <Stack gap="md" className="media-section">
+      {showPolicy ? <DisplayPolicySection state={state} send={send} online={online} /> : null}
       {showBacklight ? (
         <BacklightSection state={state} send={send} online={online} />
       ) : null}
@@ -356,15 +397,19 @@ export default function DisplayPanel({
   const { t } = useTranslation();
   const lampSlots = lampSlotsOf(state);
   const hasScreen = state.roles.includes(ROLE_SCREEN);
+  const hasDisplay = Boolean(state.display);
   const lit = screenLit(state);
   const glowName = EFFECT_NAMES[state.glow.pattern] ?? 'breath';
   const lampsOn = lampSlots.filter(
     (instance) => (LIGHT_MODES[state.lights[instance].mode] ?? 'off') !== 'off',
   ).length;
+  const policyName: DisplayPolicyName | null = state.display
+    ? (DISPLAY_POLICIES[state.display.policy] ?? 'sync')
+    : null;
 
   return (
     <Stack gap="md">
-      {hasScreen || lampSlots.length > 0 ? (
+      {hasScreen || hasDisplay || lampSlots.length > 0 ? (
         <section className="panel display-summary">
           <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
             {t('display.summary')}
@@ -388,6 +433,20 @@ export default function DisplayPanel({
                 />
               </>
             ) : null}
+            {state.display && policyName ? (
+              <>
+                <Badge size="xs" variant="light">
+                  {t(`display.policies.${policyName}`)}
+                </Badge>
+                <Badge
+                  size="xs"
+                  variant="light"
+                  color={state.display.panelPresent ? 'teal' : 'gray'}
+                >
+                  {t(state.display.panelPresent ? 'display.panelPresent' : 'display.panelAbsent')}
+                </Badge>
+              </>
+            ) : null}
             {lampSlots.length > 0 ? (
               <Badge size="xs" variant="light">
                 {t('display.lampsSummary', { on: lampsOn, total: lampSlots.length })}
@@ -397,14 +456,21 @@ export default function DisplayPanel({
         </section>
       ) : null}
 
-      {hasScreen ? (
+      {hasScreen || hasDisplay ? (
         <section className="display-group">
           <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow" mb="xs">
             {t('display.screenGroup')}
           </Text>
           <div className="display-screen-grid">
-            <BacklightSection state={state} send={send} online={online} />
-            <GlowSection state={state} send={send} online={online} />
+            {hasDisplay ? (
+              <DisplayPolicySection state={state} send={send} online={online} />
+            ) : null}
+            {hasScreen ? (
+              <>
+                <BacklightSection state={state} send={send} online={online} />
+                <GlowSection state={state} send={send} online={online} />
+              </>
+            ) : null}
           </div>
         </section>
       ) : null}
@@ -418,7 +484,7 @@ export default function DisplayPanel({
         </section>
       ) : null}
 
-      {!hasScreen && lampSlots.length === 0 ? (
+      {!hasScreen && !hasDisplay && lampSlots.length === 0 ? (
         <Card withBorder padding="md" radius="md" className="panel">
           <Text size="sm" c="dimmed">
             {t('rgb.absent')}

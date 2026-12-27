@@ -8,6 +8,8 @@ import { useRemotePointer } from '../components/useRemotePointer';
 import { useRemoteChannel } from '../remoteChannel';
 import {
   CAP_SCENE,
+  CAP_SCENE_TILES,
+  RESOURCE_KIND_RGB565_TILE,
   decodeResourceChunk,
   decodeSnapshotChunk,
   remoteGenerationKey,
@@ -164,6 +166,7 @@ export function RemoteScenePage({
   const submitToRenderer = async (
     errorCode: string,
     apply: (renderer: SceneRenderer) => boolean,
+    present = true,
   ) => {
     try {
       const renderer = await ensureRenderer();
@@ -172,7 +175,9 @@ export function RemoteScenePage({
         return;
       }
       setDecodeError(null);
-      renderAndPresent(renderer);
+      if (present) {
+        renderAndPresent(renderer);
+      }
     } catch {
       setDecodeError('wasm-unavailable');
     }
@@ -182,7 +187,7 @@ export function RemoteScenePage({
     form: 'scene',
     entry,
     screenId,
-    capabilities: CAP_SCENE,
+    capabilities: CAP_SCENE | CAP_SCENE_TILES,
     onReady: () => {
       snapshotRef.current = null;
       resourceRef.current = null;
@@ -221,6 +226,29 @@ export function RemoteScenePage({
         const chunk = decodeResourceChunk(frame.payload);
         if (!chunk) {
           setDecodeError('invalid-resource');
+          return;
+        }
+        if (chunk.kind === RESOURCE_KIND_RGB565_TILE) {
+          const tile = chunk.tile;
+          if (!tile) {
+            setDecodeError('invalid-resource');
+            return;
+          }
+          await submitToRenderer(
+            'invalid-resource',
+            (renderer) =>
+              renderer.setResourceTile(
+                chunk.hash,
+                chunk.width,
+                chunk.height,
+                tile.x,
+                tile.y,
+                tile.w,
+                tile.h,
+                chunk.bytes,
+              ),
+            chunk.index + 1 === chunk.count,
+          );
           return;
         }
         const meta: ResourceMeta = {

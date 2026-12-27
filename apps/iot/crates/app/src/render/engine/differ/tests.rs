@@ -1,3 +1,4 @@
+use super::super::projection::frame_snapshot;
 use super::super::test_support::*;
 use super::*;
 use crate::render::LightAppearance;
@@ -14,7 +15,7 @@ fn first_diff_reports_boot_then_silence() {
     assert!(
         ctl.diff(
             &boot,
-            PageSnapshot::default(),
+            &PageSnapshot::default(),
             &EffectiveDemand::default(),
             |a| seen.push(Seen::of(a))
         ),
@@ -24,6 +25,7 @@ fn first_diff_reports_boot_then_silence() {
         seen,
         vec![
             Seen::Demand(Mode::Continuous),
+            Seen::Display(Default::default()),
             Seen::Frame(frame_for(LightState::boot())),
             Seen::Surface {
                 instance: 0,
@@ -38,7 +40,7 @@ fn first_diff_reports_boot_then_silence() {
     assert!(
         !ctl.diff(
             &boot,
-            PageSnapshot::default(),
+            &PageSnapshot::default(),
             &EffectiveDemand::default(),
             |_| {}
         ),
@@ -48,7 +50,7 @@ fn first_diff_reports_boot_then_silence() {
     assert!(
         ctl.diff(
             &off,
-            PageSnapshot::default(),
+            &PageSnapshot::default(),
             &EffectiveDemand::default(),
             |_| {}
         ),
@@ -57,7 +59,7 @@ fn first_diff_reports_boot_then_silence() {
     assert!(
         !ctl.diff(
             &off,
-            PageSnapshot::default(),
+            &PageSnapshot::default(),
             &EffectiveDemand::default(),
             |_| {}
         ),
@@ -260,9 +262,10 @@ fn diff_carries_the_frame_before_surfaces_in_wiring_order() {
         seen,
         vec![
             Seen::Demand(Mode::Continuous),
+            Seen::Display(Default::default()),
             Seen::Frame(frame_snapshot(
                 &two,
-                PageSnapshot::default(),
+                &PageSnapshot::default(),
                 &EffectiveDemand::default()
             )),
             Seen::Surface {
@@ -275,7 +278,7 @@ fn diff_carries_the_frame_before_surfaces_in_wiring_order() {
             },
         ]
     );
-    let Seen::Frame(d) = &seen[1] else {
+    let Seen::Frame(d) = &seen[2] else {
         panic!("first diff must carry the frame");
     };
     assert_eq!(d.lights.len(), MAX_LIGHTS);
@@ -299,7 +302,7 @@ fn diff_carries_the_frame_before_surfaces_in_wiring_order() {
         vec![
             Seen::Frame(frame_snapshot(
                 &changed,
-                PageSnapshot::default(),
+                &PageSnapshot::default(),
                 &EffectiveDemand::default()
             )),
             Seen::Surface {

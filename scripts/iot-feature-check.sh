@@ -100,9 +100,10 @@ for component in "${C6_COMPONENTS[@]}"; do
   fi
 done
 
-# The app's own layer switch: the panel page model must compile both ways, because the
-# C6 product runs without it while the S3 panel and every host test run with it.
-for features in "host" "host,localpage"; do
+# The app's own capability layers: projection, raster and panel must compile in every
+# combination, because the C6 product runs without any of them, a projection-only host
+# runs semantic/scene, and the S3 panel plus host tests run the full stack.
+for features in "host" "host,raster" "host,panel" "host,localpage"; do
   if (cd "$ROOT/apps/iot" && cargo check -p iot-app --lib \
         --no-default-features --features "$features") >/dev/null 2>&1; then
     echo "  ok   iot-app ($features)"

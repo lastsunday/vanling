@@ -72,6 +72,7 @@ impl Renderer for LampRenderer {
                 self.present(now_ms);
                 self.drive()
             }
+            Appearance::Display(_) => Drive::Idle,
         }
     }
 

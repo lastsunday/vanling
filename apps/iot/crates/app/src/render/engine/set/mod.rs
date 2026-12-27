@@ -64,7 +64,7 @@ impl RenderSet {
     pub fn tick(
         &mut self,
         state: &DeviceState,
-        pages: PageSnapshot,
+        pages: &PageSnapshot,
         demand: &EffectiveDemand,
         now_ms: u32,
     ) -> bool {

@@ -72,6 +72,43 @@ describe('card sections', () => {
     expect(migrateSectionId('server')).toBe('server');
   });
 
+  it('offers remote view sections only for resolved remote modules', () => {
+    const withRemote = (...types: string[]): typeof manifest => ({
+      ...manifest,
+      modules: [
+        ...manifest.modules,
+        ...types.map((type) => ({
+          type,
+          instance: 0,
+          version: '1.0',
+          fields: ['screen'],
+          groups: [],
+          actions: [],
+          assets: [],
+        })),
+      ],
+    });
+    const remoteIds = (resolved: ReturnType<typeof resolveManifest>) =>
+      availableSections(resolved, state).filter(
+        (id) => id === 'mirror' || id === 'semantic' || id === 'scene',
+      );
+    expect(remoteIds(resolveManifest(manifest, state))).toEqual([]);
+    expect(remoteIds(resolveManifest(withRemote('remote-mirror'), state))).toEqual([
+      'mirror',
+    ]);
+    expect(
+      remoteIds(
+        resolveManifest(
+          withRemote('remote-scene', 'remote-semantic', 'remote-mirror'),
+          state,
+        ),
+      ),
+    ).toEqual(['mirror', 'semantic', 'scene']);
+    expect(selectionForSection('mirror')).toBe('mirror');
+    expect(selectionForSection('semantic')).toBe('semantic');
+    expect(selectionForSection('scene')).toBe('scene');
+  });
+
   it('gates merged media sections by backed capabilities', () => {
     const resolved = resolveManifest(manifest, state);
     const media = (backed: number) =>

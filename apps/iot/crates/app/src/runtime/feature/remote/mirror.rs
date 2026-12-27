@@ -12,7 +12,7 @@ use iot_core::drivers::surface::{DamageRect, FrameDamage};
 
 use super::wire::{
     FlowWindow, MIRROR_DEFAULT_QUALITY, MIRROR_MAX_FPS, MIRROR_MAX_QUALITY, MIRROR_MIN_QUALITY,
-    MirrorConfig, Submitted,
+    MirrorConfig,
 };
 
 /// The keyframe ceiling promised by the protocol.
@@ -171,6 +171,11 @@ struct MirrorView {
     /// shared encoder and receives no effective-config messages.
     config: Option<MirrorConfig>,
     window: FlowWindow<Arc<MirrorFrame>>,
+    /// Damage seen since the last frame queued for this view, including while it was throttled
+    /// or waiting on an ACK.
+    pending_damage: FrameDamage,
+    /// A new or generation-moved view must start from a keyframe baseline.
+    needs_keyframe: bool,
 }
 
 fn combine_damage(a: FrameDamage, b: FrameDamage) -> FrameDamage {
@@ -193,7 +198,6 @@ pub struct MirrorScreen {
     views: Vec<MirrorView>,
     encoded: u32,
     last_capture_ms: Option<u64>,
-    pending_damage: FrameDamage,
 }
 
 impl MirrorScreen {
@@ -203,7 +207,6 @@ impl MirrorScreen {
             views: Vec::new(),
             encoded: 0,
             last_capture_ms: None,
-            pending_damage: FrameDamage::NONE,
         }
     }
 
@@ -230,12 +233,13 @@ impl MirrorScreen {
         let config = config.map(MirrorConfig::clamped);
         if config.is_some() && !self.views.iter().any(|view| view.config.is_some()) {
             self.last_capture_ms = None;
-            self.pending_damage = FrameDamage::NONE;
         }
         self.views.push(MirrorView {
             id,
             config,
             window: FlowWindow::new(),
+            pending_damage: FrameDamage::NONE,
+            needs_keyframe: true,
         });
         true
     }
@@ -245,7 +249,6 @@ impl MirrorScreen {
         self.views.retain(|view| view.id != id);
         if self.views.is_empty() || !self.views.iter().any(|view| view.config.is_some()) {
             self.last_capture_ms = None;
-            self.pending_damage = FrameDamage::NONE;
         }
         self.views.len() != before
     }
@@ -292,9 +295,9 @@ impl MirrorScreen {
             .collect()
     }
 
-    /// Captures one painted frame. Returns the frames to ship to views that are not already
-    /// waiting on an ACK; zero views or an empty damage set costs no encode. Configured screens
-    /// throttle capture to the shared effective max FPS and accumulate skipped damage.
+    /// Captures one painted frame. Each idle view encodes against its own acknowledged frame
+    /// baseline; damage seen while a view is throttled or waiting on an ACK is retained per
+    /// view and encoded with the next frame. Zero views or zero views ready costs no encode.
     #[allow(clippy::too_many_arguments)]
     pub fn capture(
         &mut self,
@@ -310,50 +313,89 @@ impl MirrorScreen {
             return Vec::new();
         }
         let config = self.effective_config();
-        if !first && config.max_fps > 0 {
-            let interval_ms = 1_000 / u64::from(config.max_fps);
-            if let Some(last) = self.last_capture_ms
-                && now_ms.saturating_sub(last) < interval_ms
+        let due = first
+            || config.max_fps == 0
+            || self.last_capture_ms.is_none_or(|last| {
+                now_ms.saturating_sub(last) >= 1_000 / u64::from(config.max_fps)
+            });
+        for view in &mut self.views {
+            if first {
+                view.needs_keyframe = true;
+            }
+            view.pending_damage = combine_damage(view.pending_damage, damage);
+        }
+        if !due {
+            return Vec::new();
+        }
+        let mut groups: Vec<(bool, FrameDamage, Vec<usize>)> = Vec::new();
+        for (index, view) in self.views.iter().enumerate() {
+            if view.window.inflight().is_some() {
+                continue;
+            }
+            if !view.needs_keyframe
+                && !view.pending_damage.is_full()
+                && view.pending_damage.rects().is_empty()
             {
-                self.pending_damage = combine_damage(self.pending_damage, damage);
-                return Vec::new();
+                continue;
+            }
+            let key = (view.needs_keyframe, view.pending_damage);
+            if let Some(group) = groups
+                .iter_mut()
+                .find(|group| group.0 == key.0 && group.1 == key.1)
+            {
+                group.2.push(index);
+            } else {
+                groups.push((key.0, key.1, alloc::vec![index]));
             }
         }
-        let damage = if self.pending_damage.is_full() || !self.pending_damage.rects().is_empty() {
-            combine_damage(self.pending_damage, damage)
-        } else {
-            damage
-        };
-        let encoded = match plan(damage, first) {
-            MirrorPlan::Keyframe => {
-                let Some(len) =
-                    encode_keyframe(frame, width, height, config.quality, keyframe_buffer)
-                else {
-                    return Vec::new();
-                };
-                Arc::new(MirrorFrame {
-                    kind: MirrorKind::Keyframe,
-                    bytes: keyframe_buffer[..len].to_vec(),
-                })
-            }
-            MirrorPlan::Raw(rects) => {
-                let Some(bytes) = encode_raw(frame, width, height, &rects) else {
-                    return Vec::new();
-                };
-                Arc::new(MirrorFrame {
-                    kind: MirrorKind::Raw,
-                    bytes,
-                })
-            }
-        };
-        self.pending_damage = FrameDamage::NONE;
-        self.last_capture_ms = Some(now_ms);
-        self.encoded += 1;
         let mut outgoing = Vec::new();
-        for view in &mut self.views {
-            if let Submitted::Send { seq, frame } = view.window.submit(Arc::clone(&encoded)) {
-                outgoing.push((view.id, seq, frame));
+        let mut encoded_any = false;
+        for (needs_keyframe, damage, indices) in groups {
+            let encoded = match plan(damage, needs_keyframe) {
+                MirrorPlan::Keyframe => {
+                    let Some(len) =
+                        encode_keyframe(frame, width, height, config.quality, keyframe_buffer)
+                    else {
+                        continue;
+                    };
+                    Arc::new(MirrorFrame {
+                        kind: MirrorKind::Keyframe,
+                        bytes: keyframe_buffer[..len].to_vec(),
+                    })
+                }
+                MirrorPlan::Raw(rects) => {
+                    let Some(bytes) = encode_raw(frame, width, height, &rects) else {
+                        continue;
+                    };
+                    Arc::new(MirrorFrame {
+                        kind: MirrorKind::Raw,
+                        bytes,
+                    })
+                }
+            };
+            self.encoded += 1;
+            encoded_any = true;
+            for index in indices {
+                let view = &mut self.views[index];
+                let Some(seq) = view
+                    .window
+                    .inflight()
+                    .is_none()
+                    .then(|| view.window.submit(Arc::clone(&encoded)))
+                    .and_then(|submitted| match submitted {
+                        super::wire::Submitted::Send { seq, .. } => Some(seq),
+                        super::wire::Submitted::Queued => None,
+                    })
+                else {
+                    continue;
+                };
+                view.pending_damage = FrameDamage::NONE;
+                view.needs_keyframe = false;
+                outgoing.push((view.id, seq, Arc::clone(&encoded)));
             }
+        }
+        if encoded_any {
+            self.last_capture_ms = Some(now_ms);
         }
         outgoing
     }
@@ -465,17 +507,21 @@ mod tests {
         let mut screen = MirrorScreen::new(0);
         assert!(screen.add_view(1));
         let mut out = [0u8; KEYFRAME_MAX_BYTES];
-        let first = screen.capture(&pixels, width, height, small, false, 0, &mut out);
-        assert_eq!(first[0].2.kind, MirrorKind::Raw);
+        let first = screen.capture(&pixels, width, height, FrameDamage::FULL, true, 0, &mut out);
+        assert_eq!(first[0].2.kind, MirrorKind::Keyframe);
         assert_eq!(screen.encoded(), 1);
         let _ = screen.ack(1, first[0].1);
         let next = screen.capture(&pixels, width, height, small, false, 0, &mut out);
         assert_eq!(next.len(), 1);
+        assert_eq!(next[0].2.kind, MirrorKind::Raw);
         assert_eq!(screen.encoded(), 2);
+        let _ = screen.ack(1, next[0].1);
+        let large_frame = screen.capture(&pixels, width, height, large, false, 0, &mut out);
+        assert_eq!(large_frame[0].2.kind, MirrorKind::Keyframe);
     }
 
     #[test]
-    fn latest_wins_and_timeouts_stay_per_view() {
+    fn per_view_baselines_accumulate_damage_and_timeouts_retransmit() {
         let (width, height) = (320usize, 240usize);
         let pixels = frame(width, height, 3);
         let mut screen = MirrorScreen::new(0);
@@ -485,60 +531,70 @@ mod tests {
         let first = screen.capture(&pixels, width, height, FrameDamage::FULL, true, 0, &mut out);
         assert_eq!(first.len(), 2, "both views get the shared encoded frame");
         assert!(Arc::ptr_eq(&first[0].2, &first[1].2), "encoded once");
-        let first_bytes = first[0].2.len();
-        assert_eq!(first_bytes, first[1].2.len());
 
-        // While view 1 waits for its ACK, two more frames queue and only the last survives.
-        let second = screen.capture(
+        // While both views wait for ACK, damage accumulates per view and costs no encode.
+        let rect_a = damage(&[(4, 4, 8, 6)]);
+        let rect_b = damage(&[(40, 30, 8, 6)]);
+        assert!(
+            screen
+                .capture(&pixels, width, height, rect_a, false, 0, &mut out)
+                .is_empty()
+        );
+        assert!(
+            screen
+                .capture(&pixels, width, height, rect_b, false, 0, &mut out)
+                .is_empty()
+        );
+        assert_eq!(screen.encoded(), 1);
+
+        // ACK view 1 only: it becomes ready; the next capture sends accumulated damage once.
+        assert!(screen.ack(1, first[0].1).is_none());
+        let sent = screen.capture(
             &pixels,
             width,
             height,
-            FrameDamage::FULL,
+            FrameDamage::NONE,
             false,
             0,
             &mut out,
         );
-        assert!(second.is_empty());
-        let third = screen.capture(
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, 1);
+        assert_eq!(sent[0].2.kind, MirrorKind::Raw);
+        let mut target = vec![0u8; width * height * 2];
+        apply_raw(&mut target, width, height, &sent[0].2.bytes).expect("raw");
+        for rect in [DamageRect::new(4, 4, 8, 6), DamageRect::new(40, 30, 8, 6)] {
+            let value = &pixels[(usize::from(rect.y) * width + usize::from(rect.x)) * 2..][..2];
+            let at = (usize::from(rect.y) * width + usize::from(rect.x)) * 2;
+            assert_eq!(&target[at..at + 2], value);
+        }
+        assert_eq!(screen.flow(2).unwrap().inflight(), Some(first[1].1));
+        assert_eq!(screen.encoded(), 2);
+
+        // Timeout retransmits the in-flight frame under a fresh sequence for view 2 only.
+        let resent = screen.timeout(2, first[1].1).expect("retransmit");
+        assert_eq!(resent.0, first[1].1 + 1);
+        assert!(Arc::ptr_eq(&resent.1, &first[1].2), "same encoded frame");
+        assert_eq!(screen.flow(2).unwrap().timed_out(), 1);
+        // Pending damage stays queued behind view 2's unacknowledged keyframe.
+        assert!(
+            screen
+                .capture(&pixels, width, height, rect_a, false, 0, &mut out)
+                .is_empty()
+        );
+        assert!(screen.ack(2, resent.0).is_none());
+        let next = screen.capture(
             &pixels,
             width,
             height,
-            FrameDamage::FULL,
+            FrameDamage::NONE,
             false,
             0,
             &mut out,
         );
-        assert!(third.is_empty());
-        assert_eq!(screen.flow(1).unwrap().pending(), 1);
-        assert_eq!(screen.flow(1).unwrap().superseded(), 1);
-        let next = screen.ack(1, first[0].1).expect("pending frame advances");
-        assert_eq!(next.0, 2);
-        let next2 = screen
-            .ack(2, first[1].1)
-            .expect("view 2 advances independently");
-        assert_eq!(next2.0, 2);
-        // Timeout retransmits the in-flight frame under a fresh sequence for view 1 only.
-        let resent = screen.timeout(1, 2).expect("retransmit");
-        assert_eq!(resent.0, 3);
-        assert!(Arc::ptr_eq(&resent.1, &next.1), "same encoded frame");
-        assert_eq!(screen.flow(1).unwrap().timed_out(), 1);
-        // A new capture while view 1 awaits its retransmit ACK stays latest-wins queued.
-        let queued = screen.capture(
-            &pixels,
-            width,
-            height,
-            FrameDamage::FULL,
-            false,
-            0,
-            &mut out,
-        );
-        assert!(queued.is_empty());
-        assert_eq!(screen.flow(1).unwrap().pending(), 1);
-        let advanced = screen
-            .ack(1, resent.0)
-            .expect("retransmit ACK advances pending");
-        assert_eq!(advanced.0, 4);
-        assert_eq!(advanced.1.kind, MirrorKind::Keyframe);
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].0, 2);
+        assert_eq!(next[0].2.kind, MirrorKind::Raw);
     }
 
     #[test]

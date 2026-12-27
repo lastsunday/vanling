@@ -4,6 +4,7 @@
 mod pacing;
 mod systems;
 
+use crate::shared::intent::{BusinessIntent, DisplayIntent};
 use crate::shared::model::AudioPhase;
 use crate::state::DeviceManager;
 use embassy_futures::select::select6;
@@ -52,6 +53,7 @@ pub async fn run_loop(
         schedule.process_intents(bus, manager, &layout);
         schedule.tick(manager, wall_ms);
         remote.sync_topology(*manager.topology());
+        sync_remote_display(remote, manager);
         // The voice codec runs from this loop, so a page streaming the microphone must keep
         // it awake: parking would leave its 512 ms lane to the next unrelated event.
         let streaming = media::wanted() & (media::WANT_MIC | media::WANT_RECORDING) != 0;
@@ -62,7 +64,7 @@ pub async fn run_loop(
             manager.state_ref().status.mic_live() || manager.state_ref().status.speaker_live();
         let active = renderers.tick(
             manager.state_ref(),
-            manager.services().snapshot(manager.state_ref().page()),
+            &manager.services().snapshot(manager.state_ref().page()),
             manager.demand(),
             pacing.frame_ms(),
         ) || manager.notice_active()
@@ -111,5 +113,12 @@ pub async fn run_loop(
                 pacing.reanchor(Instant::now());
             }
         }
+    }
+}
+
+/// Restores `Sync` once the hub reports that the last active remote view detached.
+fn sync_remote_display(remote: &RemoteHub, manager: &mut DeviceManager) {
+    if remote.take_remote_idle() {
+        manager.apply_business(BusinessIntent::Display(DisplayIntent::RemoteIdle));
     }
 }

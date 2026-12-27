@@ -208,6 +208,10 @@ pub(crate) fn state_on(page: PageId, light: LightState) -> DeviceState {
     DeviceState {
         lights: [light; MAX_LIGHTS],
         surface_roles: [SurfaceRole::Screen, SurfaceRole::Absent],
+        display: crate::shared::model::DisplayState {
+            panel_present: true,
+            ..Default::default()
+        },
         nav: Navigator::new(page),
         backed: Backed {
             motion: Some(MotionCapabilities::EMPTY),

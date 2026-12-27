@@ -1,5 +1,5 @@
 // The Audio service and its shared page declaration.
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 pub use iot_ui_core::shared::pages::audio::localpage::{AudioBody, AudioPage};
 #[cfg(all(test, feature = "localpage"))]
 mod tests;
@@ -26,7 +26,7 @@ impl Service for AudioService {
     }
 }
 
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 pub mod localpage {
     pub use iot_ui_core::shared::pages::audio::localpage::*;
 }

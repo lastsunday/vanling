@@ -105,15 +105,15 @@ mod tests {
 
     impl CaptureSink for Count {
         fn frame(&mut self, frame: CapturedFrame<'_>) {
-            assert_eq!(frame.screen_id, 0);
+            assert_eq!(frame.screen_id, 3);
             assert_eq!(frame.width, PANEL_COLUMNS);
             self.0 += 1;
         }
     }
 
-    fn offer(registry: &mut CaptureRegistry, frame: &[u8]) -> bool {
+    fn offer(registry: &mut CaptureRegistry, screen_id: u8, frame: &[u8]) -> bool {
         registry.deliver(CapturedFrame {
-            screen_id: 0,
+            screen_id,
             frame,
             width: PANEL_COLUMNS,
             height: 240,
@@ -124,16 +124,16 @@ mod tests {
 
     #[test]
     fn no_view_means_no_sink_call() {
-        assert!(!wanted(0));
+        assert!(!wanted(3));
         let mut registry = CaptureRegistry::new();
         registry.install(Box::new(Count(0)));
-        assert!(!offer(&mut registry, &[0; 4]));
-        assert!(acquire(0));
-        assert!(wanted(0));
-        assert!(offer(&mut registry, &[0; 4]));
-        release(0);
-        assert!(!wanted(0));
-        assert!(!offer(&mut registry, &[0; 4]));
+        assert!(!offer(&mut registry, 3, &[0; 4]));
+        assert!(acquire(3));
+        assert!(wanted(3));
+        assert!(offer(&mut registry, 3, &[0; 4]));
+        release(3);
+        assert!(!wanted(3));
+        assert!(!offer(&mut registry, 3, &[0; 4]));
     }
 
     #[test]

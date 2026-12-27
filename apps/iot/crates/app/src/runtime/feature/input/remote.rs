@@ -282,3 +282,45 @@ async fn dispatch_input(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shared::intent::Intent;
+    use iot_core::drivers::input::ButtonEvent;
+
+    fn run(future: impl core::future::Future<Output = ()>) {
+        let waker = core::task::Waker::noop();
+        let mut cx = core::task::Context::from_waker(waker);
+        let mut future = core::pin::pin!(future);
+        assert!(
+            matches!(
+                core::future::Future::poll(future.as_mut(), &mut cx),
+                core::task::Poll::Ready(())
+            ),
+            "dispatch resolves immediately"
+        );
+    }
+
+    #[test]
+    fn remote_button_events_never_emit_the_local_display_wake() {
+        let bus: &'static IntentBus =
+            alloc::boxed::Box::leak(alloc::boxed::Box::new(IntentBus::new()));
+        let mut gestures = TouchGestures::new();
+        run(dispatch_input(
+            &mut gestures,
+            bus,
+            0,
+            InputEvent::Button(ButtonEvent::Click),
+            10,
+        ));
+        assert!(
+            matches!(bus.try_receive(), Ok(Intent::Input(_))),
+            "the remote button still reaches the page"
+        );
+        assert!(
+            bus.try_receive().is_err(),
+            "the remote button does not wake the local display"
+        );
+    }
+}

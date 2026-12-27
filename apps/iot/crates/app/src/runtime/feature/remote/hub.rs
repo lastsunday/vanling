@@ -40,7 +40,7 @@ impl Form {
     pub const fn device_caps(self) -> u32 {
         match self {
             Self::Mirror => wire::CAP_RAW565 | wire::CAP_JPEG | wire::CAP_MIRROR_CONFIG,
-            Self::Semantic => wire::CAP_SEMANTIC,
+            Self::Semantic => wire::CAP_SEMANTIC | wire::CAP_SEMANTIC_DELTA,
             Self::Scene => super::scene::DEVICE_CAPS,
         }
     }
@@ -98,6 +98,8 @@ pub struct Hub {
     semantic_events: VecDeque<InputEvent>,
     cancel_remote: bool,
     snapshot_requests: u64,
+    /// The last active remote view went away and a `RemoteOnly` policy still owes a restore.
+    remote_idle_pending: bool,
 }
 
 impl Hub {
@@ -118,6 +120,7 @@ impl Hub {
             semantic_events: VecDeque::new(),
             cancel_remote: false,
             snapshot_requests: 0,
+            remote_idle_pending: false,
         }
     }
 
@@ -152,6 +155,7 @@ impl Hub {
         }
         let previous = self.topology;
         self.topology = topology;
+        let had_active = self.views.iter().any(|view| !view.detached);
         let mut removed = false;
         for view in &mut self.views {
             if self.topology.screen(view.screen_id).is_none() {
@@ -160,6 +164,9 @@ impl Hub {
                 }
                 view.detached = true;
             }
+        }
+        if had_active && !self.views.iter().any(|view| !view.detached) {
+            self.remote_idle_pending = true;
         }
         if removed || previous.topology_gen() != topology.topology_gen() {
             self.cancel_remote = true;
@@ -386,15 +393,16 @@ impl Hub {
             }
             Form::Semantic => {
                 if let Some(screen) = self.semantic_mut(screen_id) {
-                    screen.add_view(view);
-                    if let Some((seq, bytes)) = screen.baseline_for(view) {
-                        outgoing.push((view, baseline_outgoing(seq, current, bytes.as_ref())));
+                    screen.add_view_with_caps(view, negotiated);
+                    if let Some((seq, kind, bytes)) = screen.baseline_for(view) {
+                        outgoing
+                            .push((view, semantic_outgoing(seq, current, kind, bytes.as_ref())));
                     } else {
                         snapshot_requested = true;
                     }
                 } else {
                     let mut screen = SemanticScreen::new(current);
-                    screen.add_view(view);
+                    screen.add_view_with_caps(view, negotiated);
                     self.semantics.push(screen);
                     snapshot_requested = true;
                 }
@@ -427,6 +435,7 @@ impl Hub {
         for (target, text) in config_updates {
             self.push_text(target, text);
         }
+        self.remote_idle_pending = false;
         Ok((view, current, negotiated))
     }
 
@@ -451,7 +460,11 @@ impl Hub {
         let Some(index) = self.views.iter().position(|state| state.id == view) else {
             return Vec::new();
         };
+        let had_active = self.views.iter().any(|state| !state.detached);
         let state = self.views.remove(index);
+        if had_active && !self.views.iter().any(|state| !state.detached) {
+            self.remote_idle_pending = true;
+        }
         if self.controller_lease == Some(view) {
             self.controller_lease = None;
         }
@@ -535,10 +548,10 @@ impl Hub {
                 if screen.inflight(view) != Some(seq) {
                     return false;
                 }
-                if let Some((next_seq, bytes)) = screen.ack(view, seq) {
+                if let Some((next_seq, kind, bytes)) = screen.ack(view, seq) {
                     outgoing.push((
                         view,
-                        baseline_outgoing(next_seq, generations, bytes.as_ref()),
+                        semantic_outgoing(next_seq, generations, kind, bytes.as_ref()),
                     ));
                 }
                 true
@@ -590,10 +603,10 @@ impl Hub {
                 let Some(seq) = screen.inflight(view) else {
                     return false;
                 };
-                if let Some((next_seq, bytes)) = screen.timeout(view, seq) {
+                if let Some((next_seq, kind, bytes)) = screen.timeout(view, seq) {
                     outgoing.push((
                         view,
-                        baseline_outgoing(next_seq, generations, bytes.as_ref()),
+                        semantic_outgoing(next_seq, generations, kind, bytes.as_ref()),
                     ));
                 }
                 true
@@ -638,9 +651,10 @@ impl Hub {
         let Some(generations) = self.current_generations(screen_id) else {
             return false;
         };
+        let negotiated = wire::negotiate(Form::Scene.device_caps(), caps);
         let mut outgoing = Vec::new();
         if let Some(screen) = self.scene_mut(screen_id) {
-            if !screen.renegotiate(view, caps) {
+            if !screen.renegotiate(view, negotiated) {
                 return false;
             }
             for (target, seq, chunk) in screen.replay(view, generations) {
@@ -810,6 +824,11 @@ impl Hub {
         core::mem::take(&mut self.cancel_remote)
     }
 
+    /// Takes the one-shot notice that the last active remote view detached.
+    pub fn take_remote_idle(&mut self) -> bool {
+        core::mem::take(&mut self.remote_idle_pending)
+    }
+
     pub fn has_demand(&self, screen_id: u8) -> bool {
         self.mirrors
             .iter()
@@ -888,11 +907,11 @@ impl Hub {
         pixels: Option<ScenePixels<'_>>,
         overrides: FrameOverrides,
     ) {
-        #[cfg(not(feature = "localpage"))]
+        #[cfg(not(feature = "projection"))]
         {
             let _ = (screen_id, snapshot, pixels, overrides);
         }
-        #[cfg(feature = "localpage")]
+        #[cfg(feature = "projection")]
         {
             let Some(presentation) = self.topology.presentation(screen_id) else {
                 return;
@@ -946,8 +965,11 @@ impl Hub {
             if let Some(tree) = semantic
                 && let Some(screen) = self.semantic_mut(screen_id)
             {
-                for (view, seq, bytes) in screen.publish(&tree, generations) {
-                    outgoing.push((view, baseline_outgoing(seq, generations, bytes.as_ref())));
+                for (view, seq, kind, bytes) in screen.publish(&tree, generations) {
+                    outgoing.push((
+                        view,
+                        semantic_outgoing(seq, generations, kind, bytes.as_ref()),
+                    ));
                 }
             }
             if need_scene && let Some(screen) = self.scene_mut(screen_id) {
@@ -1039,9 +1061,14 @@ fn scene_outgoing(seq: u16, generations: Generations, chunk: &SceneChunk) -> Out
     }
 }
 
-fn baseline_outgoing(seq: u16, generations: Generations, bytes: &[u8]) -> Outgoing {
+fn semantic_outgoing(
+    seq: u16,
+    generations: Generations,
+    kind: FrameKind,
+    bytes: &[u8],
+) -> Outgoing {
     Outgoing {
-        kind: FrameKind::Baseline,
+        kind,
         seq,
         generations,
         payload: bytes.to_vec(),
@@ -1220,6 +1247,10 @@ impl RemoteHub {
         self.with_mut(|hub| hub.take_remote_cancel())
     }
 
+    pub fn take_remote_idle(&self) -> bool {
+        self.with_mut(|hub| hub.take_remote_idle())
+    }
+
     pub fn has_demand(&self, screen_id: u8) -> bool {
         self.with(|hub| hub.has_demand(screen_id))
     }
@@ -1260,7 +1291,7 @@ pub fn encode_error(code: ErrorCode, generations: Option<Generations>) -> alloc:
 
 #[cfg(test)]
 mod tests {
-    use super::super::wire::{CAP_JPEG, CAP_RAW565, CAP_SCENE, CAP_SEMANTIC};
+    use super::super::wire::{CAP_JPEG, CAP_RAW565, CAP_SEMANTIC};
     use super::*;
     use iot_core::drivers::input::{TouchPoint, TouchStatus};
     use iot_core::drivers::surface::DamageRect;
@@ -1351,10 +1382,13 @@ mod tests {
         hub.offer_frame(frame(screen, 160, 120, &pixels));
         assert!(hub.take_outgoing(first).is_none(), "latest waits for ack");
 
-        // ACK first view, not second: only the first receives the pending keyframe.
+        // ACK first view, not second: its buffered damage waits for the next capture and
+        // only the first view advances while the second still holds its in-flight frame.
         assert!(hub.ack(first, a.seq));
-        let next = hub.take_outgoing(first).expect("pending advanced");
-        assert_eq!(next.seq, 2);
+        assert!(hub.take_outgoing(first).is_none(), "no capture in between");
+        hub.offer_frame(frame(screen, 160, 120, &pixels));
+        let next = hub.take_outgoing(first).expect("ready view advances");
+        assert!(next.seq > a.seq);
         assert!(
             hub.take_outgoing(second).is_none(),
             "second remains in flight"
@@ -1784,7 +1818,7 @@ mod tests {
         hub.detach(first);
     }
 
-    #[cfg(feature = "localpage")]
+    #[cfg(feature = "projection")]
     #[test]
     fn semantic_snapshot_publishes_once_to_all_views_and_resends_baseline() {
         use crate::shared::snapshot::FrameSnapshot;
@@ -1798,7 +1832,7 @@ mod tests {
         let a = hub.take_outgoing(first).expect("baseline");
         assert_eq!(a.kind, FrameKind::Baseline);
         assert_eq!(a.generations, current);
-        #[cfg(feature = "localpage")]
+        #[cfg(feature = "projection")]
         {
             let tree = super::super::semantic::decode_snapshot(&a.payload).expect("decodable");
             assert_eq!(tree.generations, current);
@@ -1838,11 +1872,11 @@ mod tests {
         let (view, _, caps) = hub
             .attach(Form::Scene, 0, current, super::super::scene::DEVICE_CAPS)
             .expect("scene");
-        assert_eq!(caps, CAP_SCENE);
+        assert_eq!(caps, super::super::scene::DEVICE_CAPS);
         assert!(hub.take_snapshot_request(0));
         assert!(!hub.take_snapshot_request(0));
         hub.offer_snapshot(0, &FrameSnapshot::default());
-        #[cfg(feature = "localpage")]
+        #[cfg(feature = "projection")]
         {
             let first = hub.take_outgoing(view).expect("baseline chunk");
             assert_eq!(first.kind, FrameKind::Baseline);
@@ -1967,7 +2001,7 @@ mod tests {
         hub.detach(view);
     }
 
-    #[cfg(feature = "localpage")]
+    #[cfg(feature = "projection")]
     #[test]
     fn semantic_timeout_retransmits_the_baseline_for_that_view_only() {
         use crate::shared::snapshot::FrameSnapshot;
@@ -2131,5 +2165,64 @@ mod tests {
             Err(SemanticError::Detached)
         );
         hub.detach(first);
+    }
+    #[test]
+    fn remote_idle_is_reported_when_the_last_active_view_leaves_and_new_attach_cancels_it() {
+        let _capture = super::super::capture_test_lock();
+        let mut hub = Hub::new();
+        let current = gens(&hub, 0);
+        let (first, _, _) = hub
+            .attach(Form::Mirror, 0, current, CAP_RAW565)
+            .expect("first");
+        let (second, _, _) = hub
+            .attach(Form::Mirror, 0, current, CAP_RAW565)
+            .expect("second");
+        assert!(!hub.take_remote_idle(), "fresh hub has no idle notice");
+
+        hub.detach(first);
+        assert!(!hub.take_remote_idle(), "one active view remains");
+        hub.detach(second);
+        assert!(hub.take_remote_idle(), "the last active view left");
+        assert!(!hub.take_remote_idle(), "the notice is one-shot");
+
+        let (third, _, _) = hub
+            .attach(Form::Mirror, 0, current, CAP_RAW565)
+            .expect("third");
+        hub.detach(third);
+        assert!(hub.take_remote_idle());
+        let (fourth, _, _) = hub
+            .attach(Form::Mirror, 0, current, CAP_RAW565)
+            .expect("fourth");
+        assert!(
+            !hub.take_remote_idle(),
+            "a successful attach cancels the pending restore"
+        );
+        hub.detach(fourth);
+        assert!(hub.take_remote_idle());
+    }
+
+    #[test]
+    fn removing_the_last_active_views_screen_reports_remote_idle_once() {
+        let _capture = super::super::capture_test_lock();
+        let mut hub = Hub::new();
+        let mut topology = Topology::new();
+        let virtual_id = topology
+            .add_virtual(400, 300, ScreenRect::new(320, 0, 400, 300))
+            .expect("virtual");
+        hub.sync_topology(topology);
+        let current = gens(&hub, virtual_id);
+        let (view, _, _) = hub
+            .attach(Form::Semantic, virtual_id, current, CAP_SEMANTIC)
+            .expect("view");
+        topology.remove(virtual_id);
+        hub.sync_topology(topology);
+        assert!(hub.view_detached(view));
+        assert!(hub.take_remote_idle());
+        let events = hub.detach(view);
+        assert_eq!(events, Vec::new(), "already detached");
+        assert!(
+            !hub.take_remote_idle(),
+            "cleaning up an already detached view does not repeat the notice"
+        );
     }
 }

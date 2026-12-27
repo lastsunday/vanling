@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import DisplayPanel, {
+  DisplayPolicySection,
   GlowSection,
   LampsSection,
 } from '../src/components/workspace/DisplayPanel';
@@ -266,6 +267,51 @@ describe('lamps section', () => {
 });
 
 describe('display panel', () => {
+  it('shows the display policy and panel presence and dispatches policy changes', () => {
+    const send = vi.fn();
+    render(
+      <MantineProvider env="test">
+        <DisplayPolicySection
+          state={{
+            ...state,
+            roles: [0, 0],
+            display: { policy: 1, panelPresent: false },
+          }}
+          send={send}
+        />
+      </MantineProvider>,
+    );
+    expect(screen.getAllByText('Remote only').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Panel detached').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getByText('Sync local and remote'));
+    expect(send).toHaveBeenLastCalledWith({
+      op: 'display',
+      action: 'policy',
+      policy: 'sync',
+    });
+  });
+
+  it('keeps policy controls available without a physical panel role', () => {
+    const send = vi.fn();
+    const { container } = render(
+      <MantineProvider env="test">
+        <DisplayPanel
+          state={{
+            ...state,
+            roles: [0, 0],
+            display: { policy: 0, panelPresent: false },
+            lights: [state.lights[0], state.lights[1]],
+          }}
+          send={send}
+        />
+      </MantineProvider>,
+    );
+    expect(screen.getByText('Display output policy')).toBeTruthy();
+    expect(screen.getAllByText('Panel detached').length).toBeGreaterThan(0);
+    expect(screen.queryByRole('slider', { name: 'Level' })).toBeNull();
+    expect(container.querySelector('.display-policy')).toBeTruthy();
+  });
+
   it('summarizes the current output and groups screen and lamp controls', () => {
     const { container } = render(
       <MantineProvider env="test">

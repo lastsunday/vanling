@@ -1008,6 +1008,7 @@ fn a_bundle_is_built_where_it_is_owned() {
             &[
                 "apps/iot/crates/app/src/bin/host-smoke/board.rs",
                 "apps/iot/crates/bsp-esp/src/virtual_components/screen/paint.rs",
+                "apps/iot/crates/ui-core/src/surface.rs",
             ],
         ),
         (

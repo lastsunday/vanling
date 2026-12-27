@@ -474,3 +474,35 @@ fn poll_once<F: core::future::Future + ?Sized>(
     let waker = core::task::Waker::noop();
     future.poll(&mut core::task::Context::from_waker(waker))
 }
+
+#[test]
+fn physical_button_events_emit_the_display_wake_intent_only() {
+    for event in [
+        ButtonEvent::Click,
+        ButtonEvent::DoubleClick,
+        ButtonEvent::TripleClick,
+        ButtonEvent::LongPress,
+    ] {
+        assert_eq!(
+            button_wake(InputEvent::Button(event)),
+            Some(Intent::Business(BusinessIntent::Display(
+                DisplayIntent::Wake
+            ))),
+            "{event:?}"
+        );
+    }
+    for event in [
+        contact(TouchStatus::Down, 10, 10),
+        contact(TouchStatus::Release, 10, 10),
+        InputEvent::Gesture(GestureEvent::Tap {
+            id: 0,
+            x: 10,
+            y: 10,
+            held_ms: 20,
+            at_ms: 20,
+        }),
+        InputEvent::ChipGesture(1),
+    ] {
+        assert_eq!(button_wake(event), None, "{event:?}");
+    }
+}

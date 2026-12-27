@@ -1,6 +1,6 @@
 //! What a renderer is told to show, and who each appearance is for.
 
-use crate::shared::model::Breath;
+use crate::shared::model::{Breath, DisplayState};
 use crate::shared::snapshot::FrameSnapshot;
 use iot_core::demand::Mode;
 use iot_core::light::Rgb;
@@ -12,6 +12,7 @@ pub enum Topic {
     Surface(u8),
     Frame,
     Demand,
+    Display,
 }
 
 /// The declared appearance of a light, derived from state; breathing is the schedule, not
@@ -33,6 +34,7 @@ pub enum Appearance<'a> {
     },
     Frame(&'a FrameSnapshot),
     Demand(Mode),
+    Display(DisplayState),
 }
 
 impl Appearance<'_> {
@@ -41,6 +43,7 @@ impl Appearance<'_> {
             Self::Surface { instance, .. } => Topic::Surface(*instance),
             Self::Frame(_) => Topic::Frame,
             Self::Demand(_) => Topic::Demand,
+            Self::Display(_) => Topic::Display,
         }
     }
 }

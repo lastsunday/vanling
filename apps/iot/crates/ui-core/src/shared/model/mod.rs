@@ -14,6 +14,8 @@ mod device;
 
 mod diagnostics;
 
+mod display;
+
 mod effects;
 
 mod health;
@@ -26,7 +28,7 @@ mod motion;
 
 mod network;
 
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 mod network_view;
 
 mod playback;
@@ -55,6 +57,8 @@ pub use self::command::{Command, SystemCommand};
 
 pub use self::device::{DeviceFacts, DeviceState};
 
+pub use self::display::{DisplayOutputs, DisplayPolicy, DisplayState};
+
 pub use self::diagnostics::DiagnosticsState;
 
 pub use self::effects::Effects;
@@ -65,7 +69,7 @@ pub use self::http::{
     Answer, Dispatch, FetchReport, GATEWAY_ROW, HTTP_CANDIDATES, HTTP_LANES, HttpCommand,
     HttpState, Report, Tally,
 };
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 pub(crate) use self::http::{Bits as HttpBits, Phase as HttpPhase};
 
 pub use self::status::{
@@ -84,9 +88,9 @@ pub use self::motion::MotionState;
 
 pub use self::network::NetworkState;
 
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 pub(crate) use self::network_view::entry::{Pending as EntryPending, Shift as EntryShift};
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 pub use self::network_view::{Entry, LIST_ROWS, NetworkView, SetupWait};
 
 pub use crate::drivers::network::NetworkCommand;

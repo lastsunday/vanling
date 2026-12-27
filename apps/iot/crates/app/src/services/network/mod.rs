@@ -1,16 +1,16 @@
 //! The Network service: the link's list and setup box, plus the edit session the user moves
 //! through them. The link report is always handled; the draft needs a page.
 
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 pub use iot_ui_core::shared::pages::network::{controller, shape};
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 mod localpage;
-#[cfg(not(feature = "localpage"))]
+#[cfg(not(feature = "projection"))]
 #[path = "localpage_off.rs"]
 mod localpage;
 
 use crate::shared::intent::{BusinessIntent, LinkIntent, NetworkIntent};
-#[cfg(feature = "localpage")]
+#[cfg(feature = "projection")]
 use crate::shared::model::NetworkView;
 use crate::shared::model::{Command, DeviceState, Effects, NetworkCommand};
 
@@ -20,7 +20,7 @@ use iot_core::drivers::network::JoinRequest;
 /// The page owns the one edit session the link never writes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NetworkService {
-    #[cfg(feature = "localpage")]
+    #[cfg(feature = "projection")]
     draft: NetworkView,
 }
 

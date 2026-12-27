@@ -15,9 +15,10 @@ import { useRemotePointer } from '../components/useRemotePointer';
 import { useRemoteChannel } from '../remoteChannel';
 import {
   CAP_SEMANTIC,
+  CAP_SEMANTIC_DELTA,
   SemanticKind,
   clipUtf8,
-  decodeSemanticSnapshot,
+  decodeSemanticUpdate,
   decodeUtf8,
   remoteGenerationKey,
   type SemanticNode,
@@ -85,13 +86,15 @@ export function RemoteSemanticPage({
   const [focusedTag, setFocusedTag] = useState<number | null>(null);
   const [draft, setDraft] = useState('');
   const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const baselineRef = useRef<SemanticSnapshot | null>(null);
 
   const channel = useRemoteChannel({
     form: 'semantic',
     entry,
     screenId,
-    capabilities: CAP_SEMANTIC,
+    capabilities: CAP_SEMANTIC | CAP_SEMANTIC_DELTA,
     onReady: () => {
+      baselineRef.current = null;
       setTree(null);
       setDecodeError(null);
       setImeText('');
@@ -102,11 +105,12 @@ export function RemoteSemanticPage({
       if (frame.type !== 'baseline' && frame.type !== 'patch') {
         return;
       }
-      const snapshot = decodeSemanticSnapshot(frame.payload);
+      const snapshot = decodeSemanticUpdate(baselineRef.current, frame.payload);
       if (!snapshot) {
         setDecodeError('invalid-semantic');
         return;
       }
+      baselineRef.current = snapshot;
       setDecodeError(null);
       setTree(snapshot);
     },
