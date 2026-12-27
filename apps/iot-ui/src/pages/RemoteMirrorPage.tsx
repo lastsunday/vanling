@@ -5,7 +5,13 @@ import { RemoteScreenShell } from '../components/RemoteScreenShell';
 import { RemoteViewport } from '../components/RemoteViewport';
 import { useRemotePointer } from '../components/useRemotePointer';
 import { useRemoteChannel } from '../remoteChannel';
-import { decodeJpegImage } from '../remoteImage';
+import {
+  REMOTE_DEFAULT_HEIGHT,
+  REMOTE_DEFAULT_WIDTH,
+  decodeJpegImage,
+  showImageData,
+  sizeCanvas,
+} from '../remoteImage';
 import {
   CAP_JPEG,
   CAP_MIRROR_CONFIG,
@@ -23,9 +29,6 @@ import {
 import { readStoredRecord, writeStoredValue } from '../remoteStorage';
 import { requestRemoteWindow } from '../remoteWindow';
 
-const DEFAULT_WIDTH = 320;
-const DEFAULT_HEIGHT = 240;
-
 interface MirrorBuffer {
   width: number;
   height: number;
@@ -36,6 +39,16 @@ interface MirrorStats {
   fps: number;
   bytes: number;
   total: number;
+}
+
+const EMPTY_STATS: MirrorStats = { fps: 0, bytes: 0, total: 0 };
+const DEFAULT_SIZE = { width: REMOTE_DEFAULT_WIDTH, height: REMOTE_DEFAULT_HEIGHT };
+
+function emptyMirrorBuffer(): MirrorBuffer {
+  return {
+    ...DEFAULT_SIZE,
+    pixels: new Uint8Array(REMOTE_DEFAULT_WIDTH * REMOTE_DEFAULT_HEIGHT * 2),
+  };
 }
 
 export function remoteMirrorConfigStorageKey(entryId: string): string {
@@ -70,19 +83,15 @@ export function RemoteMirrorPage({
 }) {
   const { t } = useTranslation();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const bufferRef = useRef<MirrorBuffer>({
-    width: DEFAULT_WIDTH,
-    height: DEFAULT_HEIGHT,
-    pixels: new Uint8Array(DEFAULT_WIDTH * DEFAULT_HEIGHT * 2),
-  });
+  const bufferRef = useRef<MirrorBuffer>(emptyMirrorBuffer());
   const hasFrameRef = useRef(false);
   const [decodeError, setDecodeError] = useState<string | null>(null);
-  const [naturalSize, setNaturalSize] = useState({ width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT });
+  const [naturalSize, setNaturalSize] = useState(DEFAULT_SIZE);
   const configStorageKey = remoteMirrorConfigStorageKey(entry.id);
   const [desiredConfig, setDesiredConfig] = useState<MirrorConfig>(() =>
     loadMirrorConfig(configStorageKey),
   );
-  const [stats, setStats] = useState<MirrorStats>({ fps: 0, bytes: 0, total: 0 });
+  const [stats, setStats] = useState<MirrorStats>(EMPTY_STATS);
   const frameTimesRef = useRef<number[]>([]);
   const totalBytesRef = useRef(0);
 
@@ -107,25 +116,12 @@ export function RemoteMirrorPage({
 
   const paintBuffer = () => {
     const canvas = canvasRef.current;
+    if (!canvas || !hasFrameRef.current || typeof ImageData === 'undefined') {
+      return;
+    }
     const buffer = bufferRef.current;
-    if (!canvas || !buffer || !hasFrameRef.current) {
-      return;
-    }
-    if (canvas.width !== buffer.width) {
-      canvas.width = buffer.width;
-    }
-    if (canvas.height !== buffer.height) {
-      canvas.height = buffer.height;
-    }
-    if (typeof ImageData === 'undefined') {
-      return;
-    }
-    const context = canvas.getContext('2d');
-    if (!context) {
-      return;
-    }
     const rgba = rgb565ToRgba(buffer.pixels, buffer.width, buffer.height);
-    context.putImageData(new ImageData(rgba, buffer.width, buffer.height), 0, 0);
+    showImageData(canvas, new ImageData(rgba, buffer.width, buffer.height));
   };
 
   const channel = useRemoteChannel({
@@ -135,25 +131,17 @@ export function RemoteMirrorPage({
     capabilities: CAP_RAW565 | CAP_JPEG | CAP_MIRROR_CONFIG,
     mirrorConfig: desiredConfig,
     onReady: () => {
-      bufferRef.current = {
-        width: DEFAULT_WIDTH,
-        height: DEFAULT_HEIGHT,
-        pixels: new Uint8Array(DEFAULT_WIDTH * DEFAULT_HEIGHT * 2),
-      };
+      bufferRef.current = emptyMirrorBuffer();
       hasFrameRef.current = false;
       setDecodeError(null);
-      setNaturalSize({ width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT });
+      setNaturalSize(DEFAULT_SIZE);
       frameTimesRef.current = [];
       totalBytesRef.current = 0;
-      setStats({ fps: 0, bytes: 0, total: 0 });
+      setStats(EMPTY_STATS);
       const canvas = canvasRef.current;
       if (canvas) {
-        canvas.width = DEFAULT_WIDTH;
-        canvas.height = DEFAULT_HEIGHT;
-        const context = canvas.getContext('2d');
-        if (context) {
-          context.clearRect(0, 0, canvas.width, canvas.height);
-        }
+        const context = sizeCanvas(canvas, REMOTE_DEFAULT_WIDTH, REMOTE_DEFAULT_HEIGHT);
+        context?.clearRect(0, 0, canvas.width, canvas.height);
       }
     },
     onFrame: async (frame) => {
@@ -179,15 +167,7 @@ export function RemoteMirrorPage({
         hasFrameRef.current = true;
         setDecodeError(null);
         setNaturalSize({ width: image.width, height: image.height });
-        const canvas = canvasRef.current;
-        if (canvas) {
-          canvas.width = image.width;
-          canvas.height = image.height;
-          const context = canvas.getContext('2d');
-          if (context) {
-            context.putImageData(image, 0, 0);
-          }
-        }
+        showImageData(canvasRef.current, image);
         return;
       }
       if (frame.type === 'raw') {
@@ -297,8 +277,8 @@ export function RemoteMirrorPage({
         {(display) => (
           <canvas
             ref={canvasRef}
-            width={DEFAULT_WIDTH}
-            height={DEFAULT_HEIGHT}
+            width={REMOTE_DEFAULT_WIDTH}
+            height={REMOTE_DEFAULT_HEIGHT}
             className="remote-canvas remote-mirror-canvas"
             aria-label={t('remote.mirror.canvas')}
             data-testid="remote-mirror-canvas"

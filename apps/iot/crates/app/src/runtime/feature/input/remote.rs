@@ -4,6 +4,7 @@ use alloc::vec::Vec;
 
 use iot_core::drivers::input::remote::RemoteArbiter;
 use iot_core::drivers::input::{ButtonRecognizer, InputEvent, PollEntry};
+use iot_core::remote::Generations;
 use iot_core::ui::MAX_SCREENS;
 
 use super::{EVENT_BATCH, IntentBus, resolve};
@@ -133,24 +134,11 @@ impl RemoteInputs {
             let Some(current) = remote_hub.current_generations(remote.screen_id) else {
                 continue;
             };
-            let Some(arbiter) = arbiter_for(&mut self.arbiters, remote.screen_id, || {
-                RemoteArbiter::new(
-                    remote.screen_id,
-                    remote.topology_gen,
-                    remote.viewport_gen,
-                    remote.layout_gen,
-                    remote.state_epoch,
-                )
-            }) else {
+            let Some((arbiter, cancel)) = arbiter_for_generations(&mut self.arbiters, current)
+            else {
                 continue;
             };
-            if let Some(cancel) = arbiter.set_versions(
-                current.screen_id,
-                current.topology_gen,
-                current.viewport_gen,
-                current.layout_gen,
-                current.state_epoch,
-            ) {
+            if let Some(cancel) = cancel {
                 dispatch_input(gestures, intent_bus, REMOTE_SOURCE, cancel, now_ms).await;
             }
             if let Some(event) = arbiter.accept(remote, now_ms) {
@@ -161,24 +149,11 @@ impl RemoteInputs {
             let Some(current) = remote_hub.current_generations(remote.screen_id) else {
                 continue;
             };
-            let Some(arbiter) = arbiter_for(&mut self.arbiters, remote.screen_id, || {
-                RemoteArbiter::new(
-                    remote.screen_id,
-                    remote.topology_gen,
-                    remote.viewport_gen,
-                    remote.layout_gen,
-                    remote.state_epoch,
-                )
-            }) else {
+            let Some((arbiter, cancel)) = arbiter_for_generations(&mut self.arbiters, current)
+            else {
                 continue;
             };
-            if let Some(cancel) = arbiter.set_versions(
-                current.screen_id,
-                current.topology_gen,
-                current.viewport_gen,
-                current.layout_gen,
-                current.state_epoch,
-            ) {
+            if let Some(cancel) = cancel {
                 dispatch_input(gestures, intent_bus, REMOTE_SOURCE, cancel, now_ms).await;
             }
             let Some((id, pressed)) = arbiter.accept_button(remote, now_ms) else {
@@ -190,12 +165,9 @@ impl RemoteInputs {
             if pressed {
                 state.recognizer.press(now_ms);
             } else {
-                state.recognizer.release(now_ms, &mut |event| {
-                    if let Some(slot) = batch.get_mut(len) {
-                        *slot = Some(event);
-                        len += 1;
-                    }
-                });
+                state
+                    .recognizer
+                    .release(now_ms, &mut |event| push_event(&mut batch, &mut len, event));
             }
             for event in batch.into_iter().flatten() {
                 dispatch_input(gestures, intent_bus, id, event, now_ms).await;
@@ -205,16 +177,43 @@ impl RemoteInputs {
             let id = state.id;
             let mut batch = [None; EVENT_BATCH];
             let mut len = 0;
-            state.recognizer.tick(now_ms, &mut |event| {
-                if let Some(slot) = batch.get_mut(len) {
-                    *slot = Some(event);
-                    len += 1;
-                }
-            });
+            state
+                .recognizer
+                .tick(now_ms, &mut |event| push_event(&mut batch, &mut len, event));
             for event in batch.into_iter().flatten() {
                 dispatch_input(gestures, intent_bus, id, event, now_ms).await;
             }
         }
+    }
+}
+
+fn arbiter_for_generations(
+    arbiters: &mut [Option<RemoteArbiter>; MAX_SCREENS],
+    current: Generations,
+) -> Option<(&mut RemoteArbiter, Option<InputEvent>)> {
+    let arbiter = arbiter_for(arbiters, current.screen_id, || {
+        RemoteArbiter::new(
+            current.screen_id,
+            current.topology_gen,
+            current.viewport_gen,
+            current.layout_gen,
+            current.state_epoch,
+        )
+    })?;
+    let cancel = arbiter.set_versions(
+        current.screen_id,
+        current.topology_gen,
+        current.viewport_gen,
+        current.layout_gen,
+        current.state_epoch,
+    );
+    Some((arbiter, cancel))
+}
+
+fn push_event(batch: &mut [Option<InputEvent>; EVENT_BATCH], len: &mut usize, event: InputEvent) {
+    if let Some(slot) = batch.get_mut(*len) {
+        *slot = Some(event);
+        *len += 1;
     }
 }
 
@@ -272,10 +271,7 @@ async fn dispatch_input(
     let mut resolved = [None; EVENT_BATCH];
     let mut len = 0;
     resolve(gestures, event, now_ms, &mut |event| {
-        if let Some(slot) = resolved.get_mut(len) {
-            *slot = Some(event);
-            len += 1;
-        }
+        push_event(&mut resolved, &mut len, event);
     });
     for event in resolved.into_iter().flatten() {
         let intent = Intent::Input(crate::shared::intent::recognize(event, source));

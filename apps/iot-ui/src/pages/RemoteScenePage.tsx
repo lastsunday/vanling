@@ -12,11 +12,16 @@ import {
   decodeSnapshotChunk,
   remoteGenerationKey,
 } from '../remoteProtocol';
+import {
+  REMOTE_DEFAULT_HEIGHT,
+  REMOTE_DEFAULT_WIDTH,
+  showImageData,
+  sizeCanvas,
+} from '../remoteImage';
 import { requestRemoteWindow } from '../remoteWindow';
 import { SceneRenderer, type RenderedFrame } from '../sceneWasm';
 
-const DEFAULT_WIDTH = 320;
-const DEFAULT_HEIGHT = 240;
+const DEFAULT_SIZE = { width: REMOTE_DEFAULT_WIDTH, height: REMOTE_DEFAULT_HEIGHT };
 
 interface ChunkAssembly<Meta> {
   meta: Meta;
@@ -100,10 +105,10 @@ export function RemoteScenePage({
   const snapshotRef = useRef<ChunkAssembly<'baseline' | 'patch'> | null>(null);
   const resourceRef = useRef<ChunkAssembly<ResourceMeta> | null>(null);
   const frameRef = useRef<RenderedFrame | null>(null);
-  const sizeRef = useRef({ width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT });
+  const sizeRef = useRef(DEFAULT_SIZE);
   const disposedRef = useRef(false);
   const [decodeError, setDecodeError] = useState<string | null>(null);
-  const [naturalSize, setNaturalSize] = useState({ width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT });
+  const [naturalSize, setNaturalSize] = useState(DEFAULT_SIZE);
 
   const presentFrame = (frame: RenderedFrame) => {
     frameRef.current = frame;
@@ -113,29 +118,18 @@ export function RemoteScenePage({
         ? current
         : { width: frame.width, height: frame.height },
     );
-    const canvas = canvasRef.current;
-    if (!canvas) {
-      return;
-    }
-    if (canvas.width !== frame.width) {
-      canvas.width = frame.width;
-    }
-    if (canvas.height !== frame.height) {
-      canvas.height = frame.height;
-    }
-    const context = canvas.getContext('2d');
-    if (!context) {
-      return;
-    }
     const image = new ImageData(frame.pixels, frame.width, frame.height);
-    context.putImageData(image, 0, 0);
+    showImageData(canvasRef.current, image);
   };
 
   const resetRenderer = () => {
     const token = ++initTokenRef.current;
     rendererRef.current?.destroy();
     rendererRef.current = null;
-    initRef.current = SceneRenderer.create(DEFAULT_WIDTH, DEFAULT_HEIGHT).then((renderer) => {
+    initRef.current = SceneRenderer.create(
+      REMOTE_DEFAULT_WIDTH,
+      REMOTE_DEFAULT_HEIGHT,
+    ).then((renderer) => {
       if (disposedRef.current || token !== initTokenRef.current) {
         renderer.destroy();
         throw new Error('scene renderer superseded');
@@ -167,6 +161,23 @@ export function RemoteScenePage({
     }
   };
 
+  const submitToRenderer = async (
+    errorCode: string,
+    apply: (renderer: SceneRenderer) => boolean,
+  ) => {
+    try {
+      const renderer = await ensureRenderer();
+      if (!apply(renderer)) {
+        setDecodeError(errorCode);
+        return;
+      }
+      setDecodeError(null);
+      renderAndPresent(renderer);
+    } catch {
+      setDecodeError('wasm-unavailable');
+    }
+  };
+
   const channel = useRemoteChannel({
     form: 'scene',
     entry,
@@ -176,14 +187,10 @@ export function RemoteScenePage({
       snapshotRef.current = null;
       resourceRef.current = null;
       frameRef.current = null;
-      sizeRef.current = { width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT };
+      sizeRef.current = DEFAULT_SIZE;
       setDecodeError(null);
-      setNaturalSize({ width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT });
-      const canvas = canvasRef.current;
-      if (canvas) {
-        canvas.width = DEFAULT_WIDTH;
-        canvas.height = DEFAULT_HEIGHT;
-      }
+      setNaturalSize(DEFAULT_SIZE);
+      sizeCanvas(canvasRef.current, REMOTE_DEFAULT_WIDTH, REMOTE_DEFAULT_HEIGHT);
       resetRenderer();
     },
     onFrame: async (frame) => {
@@ -207,17 +214,7 @@ export function RemoteScenePage({
         if (result.status === 'pending') {
           return;
         }
-        try {
-          const renderer = await ensureRenderer();
-          if (!renderer.apply(result.bytes)) {
-            setDecodeError('invalid-scene');
-            return;
-          }
-          setDecodeError(null);
-          renderAndPresent(renderer);
-        } catch {
-          setDecodeError('wasm-unavailable');
-        }
+        await submitToRenderer('invalid-scene', (renderer) => renderer.apply(result.bytes));
         return;
       }
       if (frame.type === 'resource') {
@@ -250,25 +247,15 @@ export function RemoteScenePage({
         if (result.status === 'pending') {
           return;
         }
-        try {
-          const renderer = await ensureRenderer();
-          if (
-            !renderer.setResource(
-              result.meta.hash,
-              result.meta.kind,
-              result.meta.width,
-              result.meta.height,
-              result.bytes,
-            )
-          ) {
-            setDecodeError('invalid-resource');
-            return;
-          }
-          setDecodeError(null);
-          renderAndPresent(renderer);
-        } catch {
-          setDecodeError('wasm-unavailable');
-        }
+        await submitToRenderer('invalid-resource', (renderer) =>
+          renderer.setResource(
+            result.meta.hash,
+            result.meta.kind,
+            result.meta.width,
+            result.meta.height,
+            result.bytes,
+          ),
+        );
       }
     },
   });
@@ -316,8 +303,8 @@ export function RemoteScenePage({
         {(display) => (
           <canvas
             ref={canvasRef}
-            width={DEFAULT_WIDTH}
-            height={DEFAULT_HEIGHT}
+            width={REMOTE_DEFAULT_WIDTH}
+            height={REMOTE_DEFAULT_HEIGHT}
             className="remote-canvas remote-scene-canvas"
             aria-label={t('remote.scene.canvas')}
             data-testid="remote-scene-canvas"

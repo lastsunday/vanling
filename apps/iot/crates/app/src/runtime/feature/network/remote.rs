@@ -293,6 +293,30 @@ async fn error(
     ws::send_text(stream, text.as_bytes(), watch).await
 }
 
+async fn apply_generation_message<'a, T>(
+    stream: &mut Stream<'_, '_>,
+    watch: &LinkWatch,
+    remote: &'static RemoteHub,
+    view: u32,
+    object: &'a Object,
+    parse: impl FnOnce(&'a Object) -> Option<T>,
+    apply: impl FnOnce(&RemoteHub, Generations, T) -> Result<(), SemanticError>,
+) -> bool {
+    let Some(generations) = parse_generations(object) else {
+        return error(stream, watch, ErrorCode::BadRequest, None).await;
+    };
+    let Some(input) = parse(object) else {
+        return error(stream, watch, ErrorCode::BadRequest, Some(generations)).await;
+    };
+    let current = remote
+        .current_generations_for_view(view)
+        .or(Some(generations));
+    match apply(remote, generations, input) {
+        Ok(()) => true,
+        Err(err) => error(stream, watch, semantic_code(err), current).await,
+    }
+}
+
 async fn handle_text(
     stream: &mut Stream<'_, '_>,
     watch: &LinkWatch,
@@ -318,79 +342,64 @@ async fn handle_text(
             true
         }
         "pointer" => {
-            let Some(generations) = parse_generations(&object) else {
-                return error(stream, watch, ErrorCode::BadRequest, None).await;
-            };
-            let Some(input) = parse_pointer(&object) else {
-                return error(stream, watch, ErrorCode::BadRequest, Some(generations)).await;
-            };
-            let current = remote
-                .current_generations_for_view(view)
-                .or(Some(generations));
-            match remote.pointer(view, generations, input) {
-                Ok(()) => true,
-                Err(err) => error(stream, watch, semantic_code(err), current).await,
-            }
+            apply_generation_message(
+                stream,
+                watch,
+                remote,
+                view,
+                &object,
+                parse_pointer,
+                |remote, generations, input| remote.pointer(view, generations, input),
+            )
+            .await
         }
         "button" => {
-            let Some(generations) = parse_generations(&object) else {
-                return error(stream, watch, ErrorCode::BadRequest, None).await;
-            };
-            let Some(input) = parse_button(&object) else {
-                return error(stream, watch, ErrorCode::BadRequest, Some(generations)).await;
-            };
-            let current = remote
-                .current_generations_for_view(view)
-                .or(Some(generations));
-            match remote.button(view, generations, input) {
-                Ok(()) => true,
-                Err(err) => error(stream, watch, semantic_code(err), current).await,
-            }
+            apply_generation_message(
+                stream,
+                watch,
+                remote,
+                view,
+                &object,
+                parse_button,
+                |remote, generations, input| remote.button(view, generations, input),
+            )
+            .await
         }
         "focus" => {
-            let Some(generations) = parse_generations(&object) else {
-                return error(stream, watch, ErrorCode::BadRequest, None).await;
-            };
-            let Some(tag) = object.int("tag").and_then(|raw| u16::try_from(raw).ok()) else {
-                return error(stream, watch, ErrorCode::BadRequest, Some(generations)).await;
-            };
-            let current = remote
-                .current_generations_for_view(view)
-                .or(Some(generations));
-            match remote.set_focus(view, generations, tag) {
-                Ok(()) => true,
-                Err(err) => error(stream, watch, semantic_code(err), current).await,
-            }
+            apply_generation_message(
+                stream,
+                watch,
+                remote,
+                view,
+                &object,
+                |object| object.int("tag").and_then(|raw| u16::try_from(raw).ok()),
+                |remote, generations, tag| remote.set_focus(view, generations, tag),
+            )
+            .await
         }
         "ime" => {
-            let Some(generations) = parse_generations(&object) else {
-                return error(stream, watch, ErrorCode::BadRequest, None).await;
-            };
-            let Some(bytes) = object.str("text") else {
-                return error(stream, watch, ErrorCode::BadRequest, Some(generations)).await;
-            };
-            let current = remote
-                .current_generations_for_view(view)
-                .or(Some(generations));
-            match remote.ime(view, generations, bytes.as_bytes()) {
-                Ok(()) => true,
-                Err(err) => error(stream, watch, semantic_code(err), current).await,
-            }
+            apply_generation_message(
+                stream,
+                watch,
+                remote,
+                view,
+                &object,
+                |object| object.str("text").map(str::as_bytes),
+                |remote, generations, bytes| remote.ime(view, generations, bytes),
+            )
+            .await
         }
         "op" => {
-            let Some(generations) = parse_generations(&object) else {
-                return error(stream, watch, ErrorCode::BadRequest, None).await;
-            };
-            let Some(op) = parse_semantic_op(&object) else {
-                return error(stream, watch, ErrorCode::BadRequest, Some(generations)).await;
-            };
-            let current = remote
-                .current_generations_for_view(view)
-                .or(Some(generations));
-            match remote.semantic_op(view, generations, op) {
-                Ok(()) => true,
-                Err(err) => error(stream, watch, semantic_code(err), current).await,
-            }
+            apply_generation_message(
+                stream,
+                watch,
+                remote,
+                view,
+                &object,
+                parse_semantic_op,
+                |remote, generations, op| remote.semantic_op(view, generations, op),
+            )
+            .await
         }
         "detach" => {
             let _ = remote.detach(view);
@@ -466,8 +475,7 @@ async fn handle_binary(
             }
         }
         FrameKind::Input => {
-            // [id u8][seq u32 LE][x i16 LE][y i16 LE][phase u8]
-            if payload.len() < 10 {
+            let Some(input) = wire::decode_pointer_payload(payload) else {
                 return error(
                     stream,
                     watch,
@@ -475,32 +483,6 @@ async fn handle_binary(
                     Some(header.generations),
                 )
                 .await;
-            }
-            let id = payload[0];
-            let seq = u32::from_le_bytes([payload[1], payload[2], payload[3], payload[4]]);
-            let x = i16::from_le_bytes([payload[5], payload[6]]);
-            let y = i16::from_le_bytes([payload[7], payload[8]]);
-            let phase = match payload[9] {
-                0 => PointerPhase::Down,
-                1 => PointerPhase::Move,
-                2 => PointerPhase::Up,
-                3 => PointerPhase::Cancel,
-                _ => {
-                    return error(
-                        stream,
-                        watch,
-                        ErrorCode::BadRequest,
-                        Some(header.generations),
-                    )
-                    .await;
-                }
-            };
-            let input = PointerInput {
-                id,
-                seq,
-                x,
-                y,
-                phase,
             };
             let current = remote
                 .current_generations_for_view(view)

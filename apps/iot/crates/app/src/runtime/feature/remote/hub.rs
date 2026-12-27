@@ -338,7 +338,7 @@ impl Hub {
         let current = self
             .current_generations(screen_id)
             .ok_or(AttachError::Unsupported)?;
-        if !same_generations(&generations, &current) {
+        if !wire::generations_match(&generations, &current) {
             return Err(AttachError::Unsupported);
         }
         let negotiated = wire::negotiate(form.device_caps(), caps);
@@ -376,13 +376,7 @@ impl Hub {
                     let before = screen.effective_config();
                     let targets = screen.configurable_views();
                     screen.add_view_with_config(view, desired);
-                    let after = screen.effective_config();
-                    if after != before {
-                        let text = wire::encode_config(&after);
-                        for target in targets {
-                            config_updates.push((target, text.clone()));
-                        }
-                    }
+                    config_updates = mirror_config_updates(screen, before, targets);
                 } else {
                     let mut screen = MirrorScreen::new(screen_id);
                     screen.add_view_with_config(view, desired);
@@ -466,18 +460,15 @@ impl Hub {
         let mut events: Vec<InputEvent> = Vec::new();
         match state.form {
             Form::Mirror => {
-                let mut config_updates = Vec::new();
-                if let Some(screen) = self.mirror_mut(state.screen_id) {
-                    let before = screen.effective_config();
-                    screen.remove_view(view);
-                    let after = screen.effective_config();
-                    if after != before {
-                        let text = wire::encode_config(&after);
-                        for target in screen.configurable_views() {
-                            config_updates.push((target, text.clone()));
-                        }
-                    }
-                }
+                let config_updates = self
+                    .mirror_mut(state.screen_id)
+                    .map(|screen| {
+                        let before = screen.effective_config();
+                        screen.remove_view(view);
+                        let targets = screen.configurable_views();
+                        mirror_config_updates(screen, before, targets)
+                    })
+                    .unwrap_or_default();
                 for (target, text) in config_updates {
                     self.push_text(target, text);
                 }
@@ -633,7 +624,7 @@ impl Hub {
             return false;
         };
         self.current_generations(state.screen_id)
-            .is_some_and(|current| same_generations(&current, &generations))
+            .is_some_and(|current| wire::generations_match(&current, &generations))
     }
 
     pub fn renegotiate(&mut self, view: u32, caps: u32) -> bool {
@@ -986,12 +977,20 @@ fn generations_of(presentation: iot_core::ui::Presentation) -> Generations {
     )
 }
 
-fn same_generations(a: &Generations, b: &Generations) -> bool {
-    a.screen_id == b.screen_id
-        && a.topology_gen == b.topology_gen
-        && a.viewport_gen == b.viewport_gen
-        && a.layout_gen == b.layout_gen
-        && a.state_epoch == b.state_epoch
+fn mirror_config_updates(
+    screen: &MirrorScreen,
+    before: wire::MirrorConfig,
+    targets: Vec<u32>,
+) -> Vec<(u32, String)> {
+    let after = screen.effective_config();
+    if after == before {
+        return Vec::new();
+    }
+    let text = wire::encode_config(&after);
+    targets
+        .into_iter()
+        .map(|target| (target, text.clone()))
+        .collect()
 }
 
 fn pointer_touch(input: PointerInput) -> TouchEvent {

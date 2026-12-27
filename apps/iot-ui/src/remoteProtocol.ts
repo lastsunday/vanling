@@ -344,9 +344,8 @@ export function encodeReady(ready: Ready): string {
   });
 }
 
-export function parseReady(text: string): Ready | null {
-  const object = parseJsonObject(text);
-  if (!object || object.t !== 'ready' || object.version !== PROTOCOL_VERSION) {
+function parseReadyObject(object: Record<string, unknown>): Ready | null {
+  if (object.t !== 'ready' || object.version !== PROTOCOL_VERSION) {
     return null;
   }
   const generations = parseGenerations(object);
@@ -367,6 +366,11 @@ export function parseReady(text: string): Ready | null {
   };
 }
 
+export function parseReady(text: string): Ready | null {
+  const object = parseJsonObject(text);
+  return object ? parseReadyObject(object) : null;
+}
+
 export function encodeAck(seq: number, generations: Generations): string {
   return JSON.stringify({
     t: 'ack',
@@ -375,14 +379,20 @@ export function encodeAck(seq: number, generations: Generations): string {
   });
 }
 
-export function parseAck(text: string): { seq: number; generations: Generations } | null {
-  const object = parseJsonObject(text);
-  if (!object || object.t !== 'ack') {
+function parseAckObject(
+  object: Record<string, unknown>,
+): { seq: number; generations: Generations } | null {
+  if (object.t !== 'ack') {
     return null;
   }
   const seq = intIn(object.seq, 0, 0xffff);
   const generations = parseGenerations(object);
   return seq === null || !generations ? null : { seq, generations };
+}
+
+export function parseAck(text: string): { seq: number; generations: Generations } | null {
+  const object = parseJsonObject(text);
+  return object ? parseAckObject(object) : null;
 }
 
 export type ErrorCode =
@@ -398,11 +408,10 @@ export function encodeError(code: ErrorCode, generations: Generations): string {
   return JSON.stringify({ t: 'err', code, ...generationsFields(generations) });
 }
 
-export function parseError(
-  text: string,
+function parseErrorObject(
+  object: Record<string, unknown>,
 ): { code: ErrorCode | string; generations: Generations } | null {
-  const object = parseJsonObject(text);
-  if (!object || object.t !== 'err' || typeof object.code !== 'string') {
+  if (object.t !== 'err' || typeof object.code !== 'string') {
     return null;
   }
   const generations = parseGenerations(object);
@@ -410,6 +419,13 @@ export function parseError(
     return null;
   }
   return { code: object.code, generations };
+}
+
+export function parseError(
+  text: string,
+): { code: ErrorCode | string; generations: Generations } | null {
+  const object = parseJsonObject(text);
+  return object ? parseErrorObject(object) : null;
 }
 
 export interface Detach {
@@ -427,9 +443,8 @@ export function encodeDetach(detach: Detach): string {
   });
 }
 
-export function parseDetach(text: string): Detach | null {
-  const object = parseJsonObject(text);
-  if (!object || object.t !== 'detach') {
+function parseDetachObject(object: Record<string, unknown>): Detach | null {
+  if (object.t !== 'detach') {
     return null;
   }
   const screen_id = intIn(object.screen_id, 0, 255);
@@ -438,6 +453,11 @@ export function parseDetach(text: string): Detach | null {
     return null;
   }
   return { screen_id, topology_gen, reason: object.reason };
+}
+
+export function parseDetach(text: string): Detach | null {
+  const object = parseJsonObject(text);
+  return object ? parseDetachObject(object) : null;
 }
 
 export type PointerPhase = 'down' | 'move' | 'up' | 'cancel';
@@ -665,14 +685,18 @@ export function encodeConfig(config: MirrorConfig): string {
   });
 }
 
-export function parseConfig(text: string): MirrorConfig | null {
-  const object = parseJsonObject(text);
-  if (!object || object.t !== 'config') {
+function parseConfigObject(object: Record<string, unknown>): MirrorConfig | null {
+  if (object.t !== 'config') {
     return null;
   }
   const quality = intIn(object.quality, 0, 255);
   const max_fps = intIn(object.max_fps, 0, 255);
   return quality === null || max_fps === null ? null : { quality, max_fps };
+}
+
+export function parseConfig(text: string): MirrorConfig | null {
+  const object = parseJsonObject(text);
+  return object ? parseConfigObject(object) : null;
 }
 
 export function encodeCaps(caps: number): string {
@@ -703,27 +727,27 @@ export function parseServerMessage(text: string): ServerMessage | null {
   }
   switch (object.t) {
     case 'ready': {
-      const ready = parseReady(text);
+      const ready = parseReadyObject(object);
       return ready ? { t: 'ready', ...ready } : null;
     }
     case 'ack': {
-      const ack = parseAck(text);
+      const ack = parseAckObject(object);
       return ack ? { t: 'ack', ...ack } : null;
     }
     case 'err': {
-      const err = parseError(text);
+      const err = parseErrorObject(object);
       return err ? { t: 'err', ...err } : null;
     }
     case 'detach': {
-      const detach = parseDetach(text);
+      const detach = parseDetachObject(object);
       return detach ? { t: 'detach', ...detach } : null;
     }
     case 'caps': {
-      const caps = parseCaps(text);
+      const caps = intIn(object.caps, 0, 0xffff_ffff);
       return caps === null ? null : { t: 'caps', caps };
     }
     case 'config': {
-      const config = parseConfig(text);
+      const config = parseConfigObject(object);
       return config === null ? null : { t: 'config', ...config };
     }
     default:

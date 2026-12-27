@@ -147,18 +147,22 @@ export function RemoteSemanticPage({
     label: string,
   ) => {
     const valueText = decodeUtf8(node.value);
+    const ariaLabel = label || `#${node.tag}`;
+    const focusNode = () => focus(node);
     const common = {
       key: String(node.key),
       style,
       className,
       disabled: node.disabled,
+      'aria-label': ariaLabel,
       'data-semantic-key': String(node.key),
       'data-semantic-tag': node.tag,
       'data-semantic-kind': node.kind,
-    };
-    const stop = (event: ReactPointerEvent<HTMLElement>) => {
-      event.stopPropagation();
-      focus(node);
+      onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
+        event.stopPropagation();
+        focusNode();
+      },
+      onFocus: focusNode,
     };
     switch (node.kind) {
       case SemanticKind.Switch:
@@ -168,11 +172,8 @@ export function RemoteSemanticPage({
             {...common}
             type="checkbox"
             role={node.kind === SemanticKind.Switch ? 'switch' : undefined}
-            aria-label={label || `#${node.tag}`}
             aria-checked={node.kind === SemanticKind.Switch ? node.selected : undefined}
             checked={node.selected || node.number !== 0}
-            onPointerDown={stop}
-            onFocus={() => focus(node)}
             onChange={(event) =>
               channel.sendSemanticOp(node.tag, {
                 op: 'set-value',
@@ -186,10 +187,7 @@ export function RemoteSemanticPage({
           <input
             {...common}
             type="radio"
-            aria-label={label || `#${node.tag}`}
             checked={node.selected || node.number !== 0}
-            onPointerDown={stop}
-            onFocus={() => focus(node)}
             onChange={() =>
               channel.sendSemanticOp(node.tag, { op: 'set-value', value: 1 })
             }
@@ -202,10 +200,7 @@ export function RemoteSemanticPage({
             type="range"
             min={0}
             max={100}
-            aria-label={label || `#${node.tag}`}
             value={Math.max(0, Math.min(100, node.number))}
-            onPointerDown={stop}
-            onFocus={() => focus(node)}
             onChange={(event) =>
               channel.sendSemanticOp(node.tag, {
                 op: 'set-value',
@@ -220,11 +215,9 @@ export function RemoteSemanticPage({
           <input
             {...common}
             type="text"
-            aria-label={label || `#${node.tag}`}
             value={active ? draft : valueText}
-            onPointerDown={stop}
             onFocus={() => {
-              focus(node);
+              focusNode();
               setFocusedTag(node.tag);
               setDraft(valueText);
             }}
@@ -251,10 +244,7 @@ export function RemoteSemanticPage({
         return (
           <select
             {...common}
-            aria-label={label || `#${node.tag}`}
             value={Math.max(0, Math.min(2, node.number))}
-            onPointerDown={stop}
-            onFocus={() => focus(node)}
             onChange={(event) =>
               channel.sendSemanticOp(node.tag, {
                 op: 'set-value',
@@ -274,21 +264,18 @@ export function RemoteSemanticPage({
           <button
             {...common}
             type="button"
-            aria-label={label || `#${node.tag}`}
             aria-pressed={
               node.kind === SemanticKind.ToggleGroup || node.kind === SemanticKind.Segmented
                 ? node.selected
                 : undefined
             }
-            onPointerDown={stop}
-            onFocus={() => focus(node)}
             onClick={() => {
               if (node.tag !== 0 && !node.disabled) {
                 channel.sendSemanticOp(node.tag, { op: 'activate' });
               }
             }}
           >
-            {label || `#${node.tag}`}
+            {ariaLabel}
           </button>
         );
     }

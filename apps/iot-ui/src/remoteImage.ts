@@ -1,5 +1,37 @@
 /** Browser-side raster helpers shared by the mirror and scene renderers. */
 
+export const REMOTE_DEFAULT_WIDTH = 320;
+export const REMOTE_DEFAULT_HEIGHT = 240;
+
+export function sizeCanvas(
+  canvas: HTMLCanvasElement | null,
+  width: number,
+  height: number,
+): CanvasRenderingContext2D | null {
+  if (!canvas) {
+    return null;
+  }
+  if (canvas.width !== width) {
+    canvas.width = width;
+  }
+  if (canvas.height !== height) {
+    canvas.height = height;
+  }
+  return canvas.getContext('2d');
+}
+
+export function showImageData(
+  canvas: HTMLCanvasElement | null,
+  image: ImageData,
+): boolean {
+  const context = sizeCanvas(canvas, image.width, image.height);
+  if (!context) {
+    return false;
+  }
+  context.putImageData(image, 0, 0);
+  return true;
+}
+
 function imageToImageData(
   source: CanvasImageSource,
   width: number,

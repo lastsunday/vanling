@@ -39,14 +39,6 @@ const PAYLOAD_FRAME_TYPES: Partial<Record<number, PayloadFrameType>> = {
   [FrameKind.Resource]: 'resource',
 };
 
-const ACKED_FRAME_KINDS = new Set<number>([
-  FrameKind.Baseline,
-  FrameKind.Patch,
-  FrameKind.Resource,
-  FrameKind.Keyframe,
-  FrameKind.PatchRaw,
-]);
-
 export type RealtimeFrame =
   | {
       type: PayloadFrameType;
@@ -90,6 +82,16 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+function sameGenerations(left: Generations, right: Generations): boolean {
+  return (
+    left.screen_id === right.screen_id &&
+    left.topology_gen === right.topology_gen &&
+    left.viewport_gen === right.viewport_gen &&
+    left.layout_gen === right.layout_gen &&
+    left.state_epoch === right.state_epoch
+  );
+}
+
 /** One WebSocket per mounted remote view; hello authenticates the key, no SharedWorker. */
 export function useRemoteChannel({
   form,
@@ -111,7 +113,6 @@ export function useRemoteChannel({
   const socketRef = useRef<WebSocket | null>(null);
   const generationsRef = useRef<Generations | null>(null);
   const pointerSeqRef = useRef(0);
-  const detachedRef = useRef(false);
   const onFrameRef = useRef(onFrame);
   onFrameRef.current = onFrame;
   const onReadyRef = useRef(onReady);
@@ -127,11 +128,7 @@ export function useRemoteChannel({
       previous === next ||
       (previous !== null &&
         next !== null &&
-        previous.screen_id === next.screen_id &&
-        previous.topology_gen === next.topology_gen &&
-        previous.viewport_gen === next.viewport_gen &&
-        previous.layout_gen === next.layout_gen &&
-        previous.state_epoch === next.state_epoch);
+        sameGenerations(previous, next));
     generationsRef.current = next;
     if (!same) {
       setGenerations(next);
@@ -143,7 +140,6 @@ export function useRemoteChannel({
     let errored = false;
     let socket: WebSocket | null = null;
     let queue: Promise<void> = Promise.resolve();
-    detachedRef.current = false;
     pointerSeqRef.current = 0;
     socketRef.current = null;
     updateGenerations(null);
@@ -199,7 +195,6 @@ export function useRemoteChannel({
           break;
         case 'detach':
           errored = true;
-          detachedRef.current = true;
           updateGenerations(null);
           setError(message.reason || 'detached');
           setStatus('detached');
@@ -246,7 +241,7 @@ export function useRemoteChannel({
       } catch {
         // A renderer failure must not break the channel ACK flow.
       }
-      if (ACKED_FRAME_KINDS.has(header.kind)) {
+      if (payloadType) {
         sendJson(ws, encodeAck(header.seq, header.generations));
       }
     };
@@ -438,7 +433,6 @@ export function useRemoteChannel({
   const sendCaps = useCallback((next: number) => send(encodeCaps(next)), [send]);
 
   const detach = useCallback(() => {
-    detachedRef.current = true;
     const ws = socketRef.current;
     if (ws && ws.readyState === 1) {
       try {

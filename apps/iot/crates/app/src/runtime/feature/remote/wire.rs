@@ -341,6 +341,28 @@ pub const fn negotiate(device: u32, client: u32) -> u32 {
     device & client
 }
 
+/// Decodes the binary input payload `[id u8][seq u32 LE][x i16 LE][y i16 LE][phase u8]`.
+pub fn decode_pointer_payload(payload: &[u8]) -> Option<PointerInput> {
+    let bytes = payload.get(..10)?;
+    let seq = u32::from_le_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
+    let x = i16::from_le_bytes([bytes[5], bytes[6]]);
+    let y = i16::from_le_bytes([bytes[7], bytes[8]]);
+    let phase = match bytes[9] {
+        0 => PointerPhase::Down,
+        1 => PointerPhase::Move,
+        2 => PointerPhase::Up,
+        3 => PointerPhase::Cancel,
+        _ => return None,
+    };
+    Some(PointerInput {
+        id: bytes[0],
+        seq,
+        x,
+        y,
+        phase,
+    })
+}
+
 /// A binary frame header carrying the current screen generations.
 pub fn binary_header(kind: FrameKind, seq: u16, generations: Generations) -> Header {
     Header::new(kind, seq, generations)
@@ -639,5 +661,28 @@ mod tests {
         assert_eq!(window.submit(7), Submitted::Queued);
         assert_eq!(window.ack(6), Some((7, 7)));
         assert_eq!(window.superseded(), 1);
+    }
+
+    #[test]
+    fn pointer_payload_decodes_little_endian_and_rejects_short_or_bad_phase() {
+        let mut payload = [0u8; 10];
+        payload[0] = 7;
+        payload[1..5].copy_from_slice(&9u32.to_le_bytes());
+        payload[5..7].copy_from_slice(&(-12i16).to_le_bytes());
+        payload[7..9].copy_from_slice(&640i16.to_le_bytes());
+        payload[9] = 2;
+        assert_eq!(
+            decode_pointer_payload(&payload),
+            Some(PointerInput {
+                id: 7,
+                seq: 9,
+                x: -12,
+                y: 640,
+                phase: PointerPhase::Up,
+            })
+        );
+        assert_eq!(decode_pointer_payload(&payload[..9]), None);
+        payload[9] = 4;
+        assert_eq!(decode_pointer_payload(&payload), None);
     }
 }
