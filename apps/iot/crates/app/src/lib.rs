@@ -27,11 +27,12 @@ pub mod bench;
 pub(crate) mod render;
 pub mod runtime;
 pub mod services;
-pub mod shared;
+pub use iot_ui_core::shared;
 pub mod state;
 #[cfg(any(test, feature = "wifi", feature = "host"))]
 pub mod web;
 
+use render::RemoteSink;
 use render::wire;
 use runtime::Runtime;
 use runtime::coordinator::VoiceSystem;
@@ -42,6 +43,7 @@ use runtime::coordinator::{
 };
 use runtime::feature::input::{IntentBus, input_task};
 use runtime::feature::playback::{playback_tasks, share};
+use runtime::feature::remote::hub::RemoteHub;
 use runtime::system::System;
 use runtime::workers::{FeedWake, Input, Playback, SharedDemand};
 use state::env::{boot_override, boot_page, lang, theme};
@@ -73,8 +75,34 @@ pub struct Io {
     pub bus: &'static IntentBus,
     /// The feeder's poke, carried for the same reason as `bus`.
     pub feed_wake: &'static FeedWake,
+    /// The input task feeds remote pointers and buttons through this shared handle.
+    pub remote: &'static RemoteHub,
     /// Injected by the composition root so the library names no chip family.
     pub second_core_peak: fn() -> Option<(usize, usize)>,
+}
+
+impl RemoteSink for RemoteHub {
+    fn offer_frame(&self, frame: iot_core::drivers::capture::CapturedFrame<'_>) {
+        RemoteHub::offer_frame(self, frame);
+    }
+
+    fn has_demand(&self, screen_id: u8) -> bool {
+        RemoteHub::has_demand(self, screen_id)
+    }
+
+    fn take_snapshot_request(&self, screen_id: u8) -> bool {
+        RemoteHub::take_snapshot_request(self, screen_id)
+    }
+
+    fn offer_snapshot_with_pixels(
+        &self,
+        screen_id: u8,
+        snapshot: &crate::shared::snapshot::FrameSnapshot,
+        pixels: Option<iot_core::remote::ScenePixels<'_>>,
+        overrides: crate::shared::snapshot::FrameOverrides,
+    ) {
+        RemoteHub::offer_snapshot_with_pixels(self, screen_id, snapshot, pixels, overrides);
+    }
 }
 
 /// The board's own closure, so `run` names neither the radio nor its driver.
@@ -157,9 +185,10 @@ async fn io_loop(io: Io) {
         bus,
         feed_wake,
         second_core_peak,
+        remote,
     } = io;
     match join(
-        input_task(bus, sources, &configurator, input, second_core_peak),
+        input_task(bus, sources, &configurator, input, second_core_peak, remote),
         playback_tasks(speaker, feed, playback, bus, feed_wake),
     )
     .await {}
@@ -219,6 +248,7 @@ where
     let feed_wake = &runtime.feed_wake;
     let readiness = &runtime.readiness;
     let web = &runtime.web;
+    let remote = &runtime.remote;
 
     // Take everything off the board once; nothing below asks it anything again.
     let mut sources = board.take_input().unwrap_or_default();
@@ -248,6 +278,18 @@ where
     let configurator = Configurator::new(board.motion_configurations());
     sources.extend(motion);
     sources.extend(audio);
+    #[cfg(any(
+        feature = "remote-mirror",
+        feature = "remote-semantic",
+        feature = "remote-scene"
+    ))]
+    {
+        let buttons = sources
+            .iter()
+            .filter_map(PollEntry::button_info)
+            .collect::<Vec<_>>();
+        remote.set_buttons(buttons);
+    }
 
     log::info!(
         "[MOTION] {}, capabilities 0x{:X}",
@@ -265,7 +307,7 @@ where
         log::info!("[CAM] no camera wired, the Camera page stays dark");
     }
 
-    let (renderers, surface_roles) = wire(surfaces, camera);
+    let (renderers, surface_roles) = wire(surfaces, camera, remote);
     let mut manager = Box::new(DeviceManager::boot(Boot {
         device,
         backed,
@@ -306,6 +348,7 @@ where
         bus,
         feed_wake,
         second_core_peak,
+        remote,
     };
     match io {
         IoPlacement::Inline => {
@@ -348,6 +391,7 @@ where
         http,
         &runtime.media_wake,
         readiness,
+        remote,
         voice,
         shared,
         renderers,

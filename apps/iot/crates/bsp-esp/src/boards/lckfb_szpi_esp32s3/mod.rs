@@ -750,7 +750,7 @@ impl HasInput for Board<'static> {
     fn take_input(&mut self) -> Option<Vec<PollEntry>> {
         let mut entries = Vec::new();
         if let Some(button) = self.button.take() {
-            entries.push(PollEntry::button(0, button));
+            entries.push(PollEntry::button_named(0, "Boot", button));
         }
         if let Some(touch) = self.touch.take() {
             entries.push(PollEntry::new(

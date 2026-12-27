@@ -18,7 +18,7 @@ fn read(relative: &str) -> String {
         .unwrap_or_else(|error| panic!("{} is readable: {error}", path.display()))
 }
 
-const PAGE: &str = "apps/iot/crates/app/src/shared/route/mod.rs";
+const PAGE: &str = "apps/iot/crates/ui-core/src/shared/route/mod.rs";
 
 fn source() -> String {
     read(PAGE)
@@ -204,6 +204,7 @@ fn every_page_has_a_view() {
     let dispatch = read("apps/iot/crates/app/src/services/mod.rs")
         + &read("apps/iot/crates/app/src/services/localpage.rs");
     let service_root = repo_root().join("apps/iot/crates/app/src/services");
+    let shared_pages = repo_root().join("apps/iot/crates/ui-core/src/shared/pages");
     for row in rows(&source()) {
         assert!(
             dispatch.contains(&format!("PageId::{}", row.variant)),
@@ -217,12 +218,17 @@ fn every_page_has_a_view() {
              the rest",
             row.variant
         );
-        let candidates = [
-            service_root.join(format!("{}.rs", row.path)),
-            service_root.join(&row.path).join("mod.rs"),
-            service_root.join(&row.path).join("view.rs"),
-            service_root.join(&row.path).join("view/mod.rs"),
-        ];
+        let candidates: Vec<PathBuf> = [&service_root, &shared_pages]
+            .into_iter()
+            .flat_map(|root| {
+                [
+                    root.join(format!("{}.rs", row.path)),
+                    root.join(&row.path).join("mod.rs"),
+                    root.join(&row.path).join("view.rs"),
+                    root.join(&row.path).join("view/mod.rs"),
+                ]
+            })
+            .collect();
         assert!(
             candidates.iter().any(|path| path.exists()),
             "{} names no page view next to {}",

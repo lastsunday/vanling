@@ -12,6 +12,8 @@ sort_by = "weight"
 
 每条判断标注依据：**`[测试]`** 有对应单元测试，**`[实测]`** 有可复现的测量并附语境，**`[据称]`** 未复现、仅留痕。
 
+> 2026-12-25 的 Host/S3/浏览器/RTT 与旧覆盖条目是上一轮基线（其中 display-list/位图回退路径已在本轮删除）；2026-12-26 的远程界面增强见下文同名新节与新的最终门禁行。
+
 ## 四形态与隔离边界
 
 - 形态 1 保持现有 `/ws`、`WebState`、`Service::apply` 与旧页面状态机不动。
@@ -120,14 +122,56 @@ IOT_REMOTE_MEASURE=1 cargo test -p iot-app --lib \
 
 `[实测]` 已知保真/布局限制：scene 画布在 `1200×900` 视口下按 CSS 宽 `878 px` 缩放（backing width 320），多数页面高度超出视口（Menu `878×1432`、Audio `878×1558`、Widgets `878×3301`、Input `878×626`）；本轮只记录该现象，不改生产行为，也未做与设备帧的像素级差异对比。
 
+## 2026-12-26 远程界面增强
+
+`[测试]` 本轮（外部 TODO 1–7）实现与回归覆盖：
+
+- **共享 UI 框架与 WASM**：新增目标无关的 `apps/iot/crates/ui-core`（crate `iot-ui-core`，`no_std` + `alloc`，仅用 workspace `libm`），集中 UI/模型/值类型、字体/字形、图片解码、裁剪、颜色转换/量化/取整、共享页面/注册表、snapshot 编解码与最终像素渲染器；`iot-core`/`iot-app` 保留原模块路径的 re-export。`localpage` feature 门控页面声明与渲染（C6 无页构建关闭后仍编译共享类型与业务，`Service` 位于非门控的 `shared::service`）；`rust-toolchain.toml` 增加 `wasm32-unknown-unknown`。设备以原生 Rust 编译同一 crate，浏览器将同一 crate 编译为 WASM，`sceneWasm.ts` 只搬入 snapshot/资源字节并取回共享渲染器产生的 RGBA，Canvas 只 `putImageData`，不使用 `fillText`、Canvas 路径/抗锯齿或平台浮点生成规范像素。形态 4 删除旧 TS display-list/scene codec 与位图回退，协议 v2 协商 `CAP_SCENE`，版本/能力不匹配显式报错；非 stale 服务端错误使通道进入 `error`。WASM 构建使用 `opt-level=z`/LTO/单 codegen unit/abort/strip，`IOT_WASM_BUDGET` 默认 512 KiB 与非 WASM 预算分离；`scene-parity.mjs` 用同一 fixture 比较设备原生/host/WASM 输出字节（`render::tests::scene_parity_fixture_matches_native_render`）。当前构建产物 `962,911 B` raw / `447,974 B` gzip（`dist/` 的 level-9 gzip 大小）。
+- **镜像翻页与配置**：设备错误返回当前权威代际；stale 只拒绝输入且不关闭连接；浏览器从帧/错误更新代际，代际变化取消旧按压与未发输入，stale 自动恢复且不显示粘滞连接错误。`CAP_MIRROR_CONFIG = 8` 协商画质/最大帧率（画质 20..95 默认 65，最大帧率 1..30 默认 15；请求与回复 `config` 逐项夹紧）；旧客户端省略字段时保持不节流（有效 `max_fps=0`）且不可配置；共享编码器取各视图最保守配置，跳过帧的损伤累积到下一捕获槽，关键帧自请求画质每次递减 10 直至 ≤40 KiB，仅在有效配置变化时广播，未变化请求仍回复。浏览器持久化 key `vanling.remote-mirror-config.<entryId>`，无能力时禁用并显示有效配置、FPS、帧字节与总字节。
+- **物理按键复刻**：`ready` 上报 `buttons:[{id,label}]`（S3/C6 为单个 Boot 键）；`{t:"button", generations..., id, seq, phase:"down"|"up"}` 与指针共享每视图输入序号；设备校验能力、按键清单、代际与序号并认领 controller lease。浏览器只传按下/松开边沿，设备复用 `ButtonRecognizer`、`LONG_PRESS_MS` 与 `ClickAggregator::default()` 识别；物理按键优先并抢占，强制取消丢弃按住不产生动作；断线或代际变化释放本地按住且不发送 stale up。
+- **本地显示与滚动**：`RemoteViewport` 按设备+形态持久化 `vanling.remote-viewport.<entryId>.<form>`（宽高夹紧 1..8192，默认设备自然尺寸，Fit 保持宽高比，Reset 删除存储）；画布/语义表面保持设备逻辑尺寸，指针经 `getBoundingClientRect()` 映射回设备像素；触摸滚动停止发送指针并切换 `touch-action: pan`。
+- **设备卡片内嵌预览**（2026-12-27 起入口迁入功能区域栏，见下节）：按 `resolved.views` 显示镜像/语义/场景图标（`data-remote-view`、`aria-expanded`、复用 `nav.<form>` 文案）；卡片内一次只展开一个预览并提供打开完整页面入口，切换/收起卸载预览以关闭通道并释放按住的远程按键；三种远程页与 `RemoteScreenShell` 支持 `compact`，隐藏页头/操作/页脚但保留按钮与主体。
+- **语义控件 VSM2**：`Style` 保持 84 B，`Ui` 以稀疏 side table 保存最多 48 个 `SemanticMark`；`SemanticKind`/`SemanticNode` 覆盖组、文本、按钮、开关、复选、单选、滑杆、文本输入、选择、切换组、分段、Chip、ListTile、自定义，携带裁剪、focusable/disabled/focused/selected/pressed/clipped、文本/值/数字；投影用稳定路径键并聚合/折叠/去重后代标签。设备校验 `{t:"op", generations..., tag, seq, op:"activate"|"set-value"|"text-commit", value?, text?}` 的代际、附加页、序号单调、tag/kind、禁用、滑杆值域、输入焦点与文本 ≤64 字节，经 `Intent::Semantic` → `DeviceManager::apply_intent` → `services.on_semantic` 路由；`InputEvent::Ime` 携带 tag。浏览器按设备树/裁剪渲染原生控件，聚合去重标签、设置 `aria-label`/状态属性，键盘焦点/IME/Enter 提交、滑杆/开关/选择发值、按钮发 activate，状态以设备快照为准；VSM1 仍可解码并补默认值，畸形角色/种类/尾随字节拒绝。
+
+`[实测]` 2026-12-26 Host 镜像画质/体积对比（在 `apps/iot` 下，host debug，同一 `IOT_REMOTE_MEASURE=1 ... remote::simulation::host_measurements_for_records -- --nocapture`；单测试线程、单张 320×240 RGB565 合成 `ui_frame`、无 TLS/网络/浏览器；对解码回 RGB888 的帧计算误差与阈值比例）：
+
+| 质量 | JPEG 字节 | 编码耗时 (µs) | PSNR (dB) | 超阈值像素比例 |
+| ---: | ---: | ---: | ---: | ---: |
+| 20 | 4,427 | 24,450 | 31.58 | 0.01707 |
+| 35 | 5,142 | 23,669 | 35.59 | 0.00393 |
+| 50 | 5,776 | 22,933 | 37.64 | 0.00113 |
+| 65（默认） | 6,273 | 23,418 | 39.74 | 0.00047 |
+| 80 | 7,335 | 22,891 | 41.24 | 0.00007 |
+| 95 | 11,134 | 25,963 | 44.83 | 0.00000 |
+
+本轮默认有效配置为画质 65、最大帧率 15；默认画质单帧编码 23,418 µs（约 42.7 FPS 的 host debug 估算，非 S3 实测）；16×16 RAW patch 525 B / 38 µs，重建与源 RGB565 字节一致。上述为 host debug 单帧微基准，不是 S3/浏览器端到端对比；最终默认值仅据此与实现上界确定，本轮未重跑旧节 2026-12-25 的 S3 浏览器端到端、输入延迟与 RTT，也未做新固件浏览器画面与设备帧的像素级比对（共享渲染器一致性由 fixture 字节测试约束）。旧节的 S3/浏览器/RTT 数字只代表上一轮镜像。
+
+## 2026-12-27 录制栈溢出、场景相机与卡片入口修复
+
+`[测试]` 本轮修复与覆盖：
+
+- **录制重启（S3 主栈溢出）**：崩溃根因是主任务栈向下溢出越过 `_stack_end`，覆盖紧邻的 Wi-Fi `.bss`，导致设备重启；符号布局中 `g_pm`/`s_fragment`/`gWpaSm` 位于栈底下方，旧失败日志 `encode base 34680 B` 与当前布局推算编码链还需约 36.8 KiB。修复将 `Runtime` 改为堆分配（`Box::leak`），主栈扩到 `68,728 B`；拆分 `Encvr::start`/`encode_frame`，并对 `RenderSet::tick`、`Schedule::process_intents`、`Schedule::tick`、`render::wire::wire`、`render::screen::build` 加 `#[inline(never)]`。最新 S3 ELF 中主 poll 栈帧由 `entry a1, 0x75f0`（`30,192 B`）降到 `0x6df0`（`28,144 B`），本轮加 `inline(never)` 后为 `0x6ba0`（`27,552 B`）；`[VOICE] encode base` 从旧镜像 `34,680 B` 降到 `29,600 B`，最新镜像为 `29,008 B`（可用约 `39.7 KiB`）。风险：相对历史编码链估算余量约 3 KiB，未做超过 30 s 的长录制 soak。
+- **场景帧版本 2 与 FPS/调试覆盖**：`FrameSnapshot` 增加 `fps`/`debug`，`FRAME_VERSION`/`DELTA_VERSION` 升为 2，旧版本显式拒绝；新增 `FrameOverrides`/`encode_frame_overrides`/`apply_overrides`，native painter 传入真实 fps/debug/相机覆盖，WASM 两分支从快照读取 fps/debug，Camera 分支显式调用 `CameraPage::view_frame`。`[测试]` `paint_overrides_round_trip_and_old_versions_are_rejected` 通过；WASM `963,116 B`，5 个 scene fixture 的 native/WASM 输出像素逐字节一致。
+- **Camera 页场景画面**：`AppPainter::paint_camera` 在绘制页面 ink 前以原始 `target.frame` 发布 `ScenePixels`，覆盖携带新鲜 `CameraSnapshot`/fps/debug/黑底；`RemoteSink::offer_snapshot_with_pixels` 同时带 overrides。scene 资源按内容 digest 跟踪，`SceneView` 仅在最后一个资源分块 ACK 后更新 `delivered_resource`，新视图重连或资源变化时重发完整资源块。`[测试]` `camera_scene_snapshot_carries_readout_overrides_and_resends_resources_on_reconnect`、`camera_paint_offers_raw_frame_and_real_readout_before_page_ink` 通过。
+- **卡片远程入口并入功能区域**：三个远程图标移入 `DeviceCardSections` 的 `.card-section-bar`，沿用 `.card-section-icon` 的尺寸、悬停和 `.active` 高亮；保留 `data-remote-view`/`aria-label`/`aria-expanded`/`aria-controls`/`title`。预览区显示在功能栏下方；隐藏全部功能区（眼睛按钮）时预览一起隐藏并关闭通道，隐藏状态下点击远程图标先恢复功能区再展开预览；不参与功能区的长按固定/拖拽排序。`[测试]` `deviceCardRemote.spec.tsx` 4 项更新通过（含图标位于功能栏、与功能区一起隐藏及点击图标恢复）。
+
+`[实测]` 2026-12-27 最新镜像与真机复测（S3 产品目标，显式 `IOT_PORT` 烧录，Wi-Fi 台架直连 HTTP，无 TLS）：`moon run iot:image` 产出 S3 应用 `5,752,736/6,291,456 B`（91.44%）、C6 应用 `3,834,976/6,291,456 B`（60.96%）。烧录 S3 后串口启动日志 `[DISPLAY] ... main stack 68728 B`，复位原因 `CoreUsbUart`、`0 crashed boot(s) in a row`、无 panic。通过 `POST /api/v1/action` 触发录制：同一启动内两次录制分别为 `2,880 ms / 9,272 B` 与 `29,920 ms / 96,176 B`，`start`/`stop` 均返回 `{"ok":true}` 并记录 `[REC] stopped recording ...`，无 PANIC/重启；最新镜像 `[VOICE] encode base 29008 B of 68728 B`。仍未验证：浏览器 Camera 页的场景画面真机目视/像素检查（需浏览器侧配合），以及超过 30 s 的长录制 soak。
+
+`[实测]` 2026-12-27 最终门禁：根 `cargo fmt --check && cargo clippy -- -D warnings`、`apps/iot` `cargo fmt --check`、`moon run iot:check-host`、`moon run iot:check-c6`、`moon run iot:check-s3`、`moon run iot-ui:typecheck`、`moon run iot-ui:test`（56 文件 / 503 通过）、`moon run server-ui:typecheck`、`pnpm --dir apps/iot-ui run test:parity`（WASM `963,116 B`，5 场景一致）均通过。
+
 ## 最终门禁、镜像与烧录
 
 `[实测]` 2026-12-25 最终门禁：`cargo fmt --check`（根与 `apps/iot`）、根 `cargo clippy --workspace -- -D warnings`、`moon run iot:check-s3` / `check-c6` / `check-host` / `check-host-nopage` / `check-features` / `lint` / `lint-host` / `lint-smoke` 通过；`moon run --force iot:smoke-host` 实跑并调用五组 remote 仿真；直接运行的测试结果：`iot-core` 713 + 10 通过，`iot-app` `host,localpage` 1245 通过，`host`（无 page）350 通过；`server-ui:typecheck` 与 `server-ui:test`（1 通过）、`iot-ui:typecheck` 与 `iot-ui:test`（54 文件 / 478 通过）通过；`moon run docs:check-translation` 74 页通过、`moon run docs:build` 120 页通过；改动源文件中无遗留 `console.log`。
 
 `[实测]` `moon run iot:image`：S3 应用 `5,302,192/6,291,456 B`（84.28%），C6 应用 `3,394,112/6,291,456 B`（53.95%）。先以 `espflash board-info` 只读芯片/Flash 大小认板，再以显式 `IOT_PORT` 烧录：S3 走 `moon run iot:flash-s3`，C6 走 `moon run iot:tool -- flash c6 --flash-size 8mb --partition-table partitions/esp32c6-devkitc-1.csv target/riscv32imac-unknown-none-elf/release/vanling`；两板均报告 `Flashing has completed!`，应用大小与镜像一致。烧录后串口复位读回均无 panic：S3 为 `[IOT] boot page is Menu`、`[WATCHDOG] ... this boot is healthy`，页面服务挂载前 `6,176,948 B` 堆空闲，显示栈峰值 `22,992/64,176 B`、core 1 栈峰值 `3,004/8,192 B`；C6 为 `[BOOT] reset reason Some(CoreUsbUart) (6); 0 crashed boot(s) in a row; Normal start`、`Headless`、`160 MHz`、`[WATCHDOG] ... this boot is healthy`，页面服务挂载前 `148,964 B` 堆空闲。两块板均关联网络并走到页面服务挂载；该堆读数是启动时读数，运行期浏览器负载下 S3 `heapMin` 见上节。
 
+`[实测]` 2026-12-26 最终门禁（在 2026-12-25 基线后、修复主任务栈溢出与清理 no-page 警告后的最终工作区）：`cargo fmt --check`（根与 `apps/iot`）、根 `cargo clippy --workspace -- -D warnings`、`moon run --force iot:check-s3` / `check-c6` / `check-host` / `check-host-nopage` / `check-features` / `lint` / `lint-host` / `lint-smoke` / `smoke-host` 全部通过；直接测试结果：`iot:test` 为 `166 + 10 + 787` 通过，`iot:test-nopage` 204 通过，`iot:test-tool` 全部通过（30/2/6/1/1/44/4/1），`iot-ui:typecheck`、`iot-ui:test`（56 文件 / 501 通过）、`iot-ui:build`（21 个 gzip 文件，除 wasm 外 `365,409 B`，首屏 `288,283 B`，wasm gzip `447,974 B`）、`server-ui:typecheck`、`server-ui:test`（1 通过）通过；`moon run docs:check-translation` 与 `moon run docs:build` 通过。改动源文件中无遗留 `console.log`。
+
+`[实测]` 2026-12-26 修复与镜像：修复 S3 主任务栈溢出：`Tree::init_in_place` 的 `[Node; MAX_NODES]` 栈临时（`Ui::boxed_with_viewport` 原 `entry a1, 0x5450` = `21,584 B`）改为逐节点原位写入，`Ui::boxed_with_viewport` 帧降至 `64 B`；同时移除 `AppPainter::paint`/`paint_camera` 与 `Hub::offer_snapshot_with_pixels` 的 `FrameSnapshot` 栈拷贝（改传 `ground` 参数）。旧镜像在 S3 上主任务栈溢出并由 guard 检出；修复后最终镜像构建版本 `0.1.0-dev.0.20261226.13d50b1`，S3 应用 `5,746,928/6,291,456 B`（91.34%，`merged.bin` 16 MiB），C6 应用 `3,841,024/6,291,456 B`（61.05%，`merged.bin` 8 MiB）。以 `espflash board-info` 只读认板后以显式 `IOT_PORT` 烧录（S3 走 `moon run iot:flash-s3`，C6 走 `moon run iot:tool -- flash c6 --flash-size 8mb --partition-table partitions/esp32c6-devkitc-1.csv target/riscv32imac-unknown-none-elf/release/vanling`），两板均报 `Flashing has completed!` 且应用大小与镜像一致。烧录后串口复位读回均无 panic：S3 为 `Normal start`、`boot page is Menu`、`this boot is healthy`（3.8 s），显示栈峰值 `34,176/61,456 B`、core 1 栈峰值 `3,196/8,192 B`，页面服务挂载前 `6,176,624 B` 堆空闲；C6 为 `Normal start`、`Headless`、`160 MHz`、`this boot is healthy`（2.8 s），页面服务挂载前 `148,896 B` 堆空闲。两板均已关联已保存网络并走到页面服务挂载；完整串口日志不写入仓库，避免泄漏网络标识。
+
 ## 无屏 S3 路径与未完成项
 
 - `[实测]` `moon run iot:check-s3` 以产品 feature `lckfb-szpi-esp32s3`（含 `remote-mirror`、`remote-semantic`、`remote-scene` 与 `localpage`）编译通过，确认 scene/语义/镜像协议与运行时模块在 S3 目标可编译；`moon run iot:check-c6` 确认 C6 不启用远程 feature 的路径仍编译通过。Host 仿真不依赖物理屏幕或浏览器，`host-smoke` 已实际执行五组脚本。S3/C6 烧录与开机读回结果见上节。
 - `[实测]` 无屏 S3 路径与 scene 后端/协议已在最终镜像验证：S3 启动到页面服务挂载前 `6,176,948 B` 堆空闲，显示栈峰值 `22,992/64,176 B`、core 1 `3,004/8,192 B`；运行期浏览器负载下 `heapMin` `3,801,796 B`、`crashedBoots` 0；host 24 页、S3 8 个代表页与浏览器 23 页的构建/编码/渲染/输入数据见上。未测项：TLS（本机 HTTP/WS 直连）、浏览器渲染与设备帧的像素级对比、S3 全 24 页逐页采集（S3 为 8 个代表页，浏览器覆盖 23 页）。这些保留为后续证据，不阻塞 v1 的编译、运行路径与协议验证。
+- `[实测]` 2026-12-26 最终镜像验证了编译路径、host 仿真、两板烧录健康启动与最终构建产物大小（见「最终门禁、镜像与烧录」）；未在 2026-12-26 镜像上重跑浏览器端到端、输入延迟、RTT、S3 全 24 页采集或浏览器画面与设备帧的像素级比对，也未测 TLS；2026-12-25 的 S3/浏览器/RTT 数字仅保留为旧镜像基线，不能作为新镜像读数。
 - 延后项（未在 v1 实现）：独立 per-screen 页面栈、跨虚拟屏 span/wall、每屏独立 controller lease 与更细权限、Window Management API 自动摆放、可选混合语义控制树。它们仅保留协议/模型 seam，具体范围见开发文档 `docs/content/development/iot/remote.md` 的 v1 与延后说明。

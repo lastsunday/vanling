@@ -2,16 +2,12 @@
 //! through them. The link report is always handled; the draft needs a page.
 
 #[cfg(feature = "localpage")]
-pub mod controller;
+pub use iot_ui_core::shared::pages::network::{controller, shape};
 #[cfg(feature = "localpage")]
 mod localpage;
 #[cfg(not(feature = "localpage"))]
 #[path = "localpage_off.rs"]
 mod localpage;
-#[cfg(feature = "localpage")]
-pub mod shape;
-#[cfg(feature = "localpage")]
-pub(crate) mod view;
 
 use crate::shared::intent::{BusinessIntent, LinkIntent, NetworkIntent};
 #[cfg(feature = "localpage")]

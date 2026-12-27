@@ -3,8 +3,8 @@ title = "Audio Implementation Record"
 weight = 40
 sort_by = "weight"
 [extra]
-source_file_hash = "00a2d41ef4fcebab0c062ec4c37e494026a0caa6"
-translated_at = "2026-12-03T14:46:49Z"
+source_file_hash = "a76232fb17995c074290eabf9322fd7881ff4ccb"
+translated_at = "2026-12-27T03:51:23Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -136,3 +136,7 @@ The premise that they correspond to the first and second filter stages cannot be
 A codec that fails at boot is no longer dropped: `Board::new` always builds the RX transfer and the `Es7210Rx`, the boot-time `retry(3, 20 ms)` only logs, and `Backed.audio` stays true. `[test]` `a_capture_that_lost_its_codec_reports_it_and_clears_it_when_it_returns`.
 
 `[measured]` A temporary patch made the first `ensure_ready()` fail, with `IOT_BOOT_PAGE=audio`: at 2.17 s it printed `ES7210 deferred, retrying while the page is open: forced`, and at 3.18 s `ES7210 answered, capture running` (exactly one retry interval later), after which the HPF corner walk resumed.
+
+## The Audio page's view stack frame
+
+`[measured]` On 2026-12-27, switching to the Audio page overflowed the S3 main-task stack: the `esp-rtos` stack guard `0xDEEDBAAD` was overwritten, followed by an `RST_SW_SYS` reboot. In the old ELF, `AudioBody::view` was `entry a1, 0x4b90` (19,344 B); the root cause was `AudioSnapshot` embedding the ~1.8 KiB `AudioEnvelope`, with the Audio page declaration chain passing it by value and capturing the whole snapshot in the paint closure. After borrowing `&AudioSnapshot` and capturing only the two sweep columns from `weighted_released_peaks()` / `weighted_rms_columns()` in the paint closure, the new ELF's `AudioBody::view` is `entry a1, 0x3710` (14,096 B). On-device page switches produced no PANIC, with `[DISPLAY] stack peak 50845 B of 68728 B` (17,883 B headroom).

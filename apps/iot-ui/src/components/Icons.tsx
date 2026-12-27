@@ -549,6 +549,36 @@ export function PinIcon(props: IconProps) {
   );
 }
 
+export function MirrorIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <rect x="3" y="4" width="18" height="14" rx="2" />
+      <path d="M3 15l5-4 4 3 3-2 6 5" />
+      <circle cx="9" cy="8.5" r="1.3" />
+      <path d="M8 21h8" />
+    </svg>
+  );
+}
+
+export function SemanticIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <rect x="3" y="4" width="18" height="5" rx="1.5" />
+      <rect x="3" y="12" width="8" height="8" rx="1.5" />
+      <path d="M15 13h6M15 17h6M15 21h4" />
+    </svg>
+  );
+}
+
+export function SceneIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M12 3l9 5-9 5-9-5 9-5z" />
+      <path d="M3 13l9 5 9-5M3 17l9 5 9-5" />
+    </svg>
+  );
+}
+
 export function ArrowUpIcon(props: IconProps) {
   return (
     <svg {...base(props)}>

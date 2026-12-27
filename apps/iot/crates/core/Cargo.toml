@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+iot-ui-core = { workspace = true }
 libm = { workspace = true }
 p256 = { workspace = true }
 sha2 = { workspace = true }

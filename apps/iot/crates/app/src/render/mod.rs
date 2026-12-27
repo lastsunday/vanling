@@ -4,6 +4,35 @@
 
 mod engine;
 mod lamp;
+use crate::shared::snapshot::FrameOverrides;
+use crate::shared::snapshot::FrameSnapshot;
+use iot_core::drivers::capture::CapturedFrame;
+use iot_core::remote::ScenePixels;
+
+/// The render-owned seam a remote view plugs into; the entry wires the runtime handle through it.
+#[cfg_attr(
+    any(
+        not(any(
+            feature = "remote-mirror",
+            feature = "remote-semantic",
+            feature = "remote-scene"
+        )),
+        not(feature = "localpage")
+    ),
+    allow(dead_code)
+)]
+pub(crate) trait RemoteSink {
+    fn offer_frame(&self, frame: CapturedFrame<'_>);
+    fn has_demand(&self, screen_id: u8) -> bool;
+    fn take_snapshot_request(&self, screen_id: u8) -> bool;
+    fn offer_snapshot_with_pixels(
+        &self,
+        screen_id: u8,
+        snapshot: &FrameSnapshot,
+        pixels: Option<ScenePixels<'_>>,
+        overrides: FrameOverrides,
+    );
+}
 #[cfg(feature = "localpage")]
 #[path = "screen/mod.rs"]
 mod screen;

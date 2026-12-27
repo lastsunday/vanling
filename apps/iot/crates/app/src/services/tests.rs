@@ -52,6 +52,7 @@ fn page_snapshot(page: PageId) -> FrameSnapshot {
         backed,
         http: HttpState::seeded(),
         pages: Services::default().snapshot(page),
+        camera: iot_core::drivers::camera::CameraSnapshot::STARTING,
         ..FrameSnapshot::default()
     }
 }
@@ -1150,4 +1151,31 @@ fn a_tap_that_stops_a_glide_taps_what_it_landed_on() {
         baseline,
         "the same point does activate the page when nothing is gliding"
     );
+}
+
+#[test]
+fn shared_renderer_matches_the_device_page_paint() {
+    let resources = alloc::collections::BTreeMap::new();
+    for page in PageId::ALL {
+        let snapshot = page_snapshot(page);
+        let device = render_snapshot(&snapshot, false);
+        let mut shared = vec![0u8; WIDTH * HEIGHT * 2];
+        assert!(
+            iot_ui_core::render::render_snapshot_rgb565(
+                &snapshot,
+                &resources,
+                WIDTH,
+                HEIGHT,
+                &mut shared
+            ),
+            "{} shared render",
+            page.path()
+        );
+        assert_eq!(
+            shared,
+            device,
+            "{} differs between the device paint and the shared renderer",
+            page.path()
+        );
+    }
 }

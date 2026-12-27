@@ -1,7 +1,7 @@
 //! The product's own bytes: the setup access point's name and the SPA the device serves.
 
-#[cfg_attr(not(feature = "wifi"), allow(dead_code))]
-pub const AP_PREFIX: &[u8] = b"vanling-";
+#[cfg(any(test, feature = "wifi"))]
+pub use iot_ui_core::web::AP_PREFIX;
 
 /// Safe mode's own name: it must not be mistaken for the setup access point, because the page
 /// it serves is read-only and the access point is open.

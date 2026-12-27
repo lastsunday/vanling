@@ -477,8 +477,8 @@ impl HostBoard {
                 },
             ]),
             input: Some(vec![
-                PollEntry::button(0, HostButton(0)),
-                PollEntry::button(1, HostButton(1)),
+                PollEntry::button_named(0, "Button 1", HostButton(0)),
+                PollEntry::button_named(1, "Button 2", HostButton(1)),
             ]),
             motion: Some(PollEntry::new(
                 2,

@@ -84,6 +84,8 @@ pub struct NetCtx {
     pub media_wake: &'static MediaWake,
     /// The saved-recording store the link lists, downloads and plays from.
     pub recording: Option<&'static RecordingHub>,
+    /// The shared remote-screen sessions; each channel routes through its own view.
+    pub remote: &'static crate::runtime::feature::remote::hub::RemoteHub,
 }
 
 /// `serve` is generic over the driver and a task may not be, so the concrete station and flash

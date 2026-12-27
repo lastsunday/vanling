@@ -3,239 +3,137 @@ import { Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import type { DeviceEntry } from '../devices';
 import { RemoteScreenShell } from '../components/RemoteScreenShell';
+import { RemoteViewport } from '../components/RemoteViewport';
 import { useRemoteChannel } from '../remoteChannel';
-import { decodeJpegImage, imageDataToCanvas, toDevicePoint } from '../remoteImage';
+import { toDevicePoint } from '../remoteImage';
 import {
-  CAP_BITMAP_FALLBACK,
-  CAP_GLYPH_REF,
   CAP_SCENE,
-  argbToCss,
-  decodeJpegKeyframe,
-  decodeResourceFrame,
-  decodeScenePatch,
-  decodeUtf8,
-  rgb565ToRgba,
-  type DrawOp,
+  decodeResourceChunk,
+  decodeSnapshotChunk,
   type PointerPhase,
-  type SceneNode,
-  type ScenePatch,
-  type SceneResource,
-  type TextRun,
 } from '../remoteProtocol';
 import { openRemoteWindow } from '../remoteWindow';
+import { SceneRenderer, type RenderedFrame } from '../sceneWasm';
 
-interface SceneState {
-  nodes: Map<number, SceneNode>;
-  resources: Map<number, SceneResource>;
-  images: Map<number, CanvasImageSource>;
-  pendingBytes: Map<number, Uint8Array>;
-}
-
-const MAX_NODES = 4096;
-const MAX_RESOURCE_IMAGES = 64;
-const MAX_PENDING_BYTES = 64;
 const DEFAULT_WIDTH = 320;
 const DEFAULT_HEIGHT = 240;
 
-function trimMap<K, V>(map: Map<K, V>, limit: number) {
-  while (map.size > limit) {
-    const first = map.keys().next();
-    if (first.done) {
-      break;
-    }
-    map.delete(first.value);
-  }
+interface SnapshotAssembly {
+  kind: 'baseline' | 'patch';
+  count: number;
+  parts: Array<Uint8Array | undefined>;
+  received: number;
 }
 
-async function decodeResourceImage(
-  resource: SceneResource,
-  bytes: Uint8Array,
-): Promise<CanvasImageSource | null> {
-  if (bytes[0] === 0xff && bytes[1] === 0xd8) {
-    if (!decodeJpegKeyframe(bytes)) {
+interface ResourceAssembly {
+  hash: number;
+  kind: number;
+  width: number;
+  height: number;
+  count: number;
+  parts: Array<Uint8Array | undefined>;
+  received: number;
+}
+
+function concatParts(parts: Array<Uint8Array | undefined>): Uint8Array | null {
+  const total = parts.reduce((sum, part) => sum + (part?.length ?? 0), 0);
+  const out = new Uint8Array(total);
+  let at = 0;
+  for (const part of parts) {
+    if (!part) {
       return null;
     }
-    const image = await decodeJpegImage(bytes);
-    return image ? imageDataToCanvas(image) : null;
+    out.set(part, at);
+    at += part.length;
   }
-  if (resource.kind !== 2 && resource.kind !== 3) {
-    return null;
-  }
-  const width = resource.width;
-  const height = resource.height;
-  if (width <= 0 || height <= 0 || bytes.length < width * height * 2) {
-    return null;
-  }
-  if (typeof ImageData === 'undefined') {
-    return null;
-  }
-  const rgba = rgb565ToRgba(bytes.subarray(0, width * height * 2), width, height);
-  return imageDataToCanvas(new ImageData(rgba, width, height));
+  return out;
 }
 
-/** Form 4: display lists, text runs, incrementally patched nodes and bitmap fallback resources. */
+/** Form 4: shared snapshot baseline/delta chunks rasterised by the shared WASM UI renderer. */
 export function RemoteScenePage({
   entry,
   screenId = 0,
   onOpenWindow,
+  compact = false,
 }: {
   entry: DeviceEntry;
   screenId?: number;
   onOpenWindow?: () => void;
+  compact?: boolean;
 }) {
   const { t } = useTranslation();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const stateRef = useRef<SceneState>({
-    nodes: new Map(),
-    resources: new Map(),
-    images: new Map(),
-    pendingBytes: new Map(),
-  });
+  const rendererRef = useRef<SceneRenderer | null>(null);
+  const initRef = useRef<Promise<SceneRenderer> | null>(null);
+  const initTokenRef = useRef(0);
+  const snapshotRef = useRef<SnapshotAssembly | null>(null);
+  const resourceRef = useRef<ResourceAssembly | null>(null);
+  const frameRef = useRef<RenderedFrame | null>(null);
   const sizeRef = useRef({ width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT });
-  const hasSceneRef = useRef(false);
   const activePointerRef = useRef<number | null>(null);
+  const disposedRef = useRef(false);
   const [decodeError, setDecodeError] = useState<string | null>(null);
+  const [naturalSize, setNaturalSize] = useState({ width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT });
 
-  const drawText = (context: CanvasRenderingContext2D, rect: SceneNode['rect'], run: TextRun) => {
-    const text = decodeUtf8(run.bytes);
-    if (!text) {
-      return;
-    }
-    context.save();
-    context.fillStyle = argbToCss(run.color);
-    const size = Math.max(1, run.size_px);
-    context.font = `${size}px sans-serif`;
-    context.textBaseline = 'top';
-    context.fillText(text, rect.x, rect.y);
-    context.restore();
-  };
-
-  const drawImageResource = (
-    context: CanvasRenderingContext2D,
-    resourceHash: number,
-    rect: SceneNode['rect'],
-  ) => {
-    const image = stateRef.current.images.get(resourceHash);
-    if (image) {
-      try {
-        context.drawImage(image, rect.x, rect.y, rect.w, rect.h);
-        return;
-      } catch {
-        // Fall through to the visible placeholder when an image cannot be drawn.
-      }
-    }
-    context.save();
-    context.strokeStyle = 'rgba(148, 163, 184, 0.55)';
-    context.lineWidth = 1;
-    context.strokeRect(rect.x + 0.5, rect.y + 0.5, Math.max(0, rect.w - 1), Math.max(0, rect.h - 1));
-    context.restore();
-  };
-
-  const drawOps = (context: CanvasRenderingContext2D, ops: DrawOp[]) => {
-    context.save();
-    for (const op of ops) {
-      switch (op.op) {
-        case 'fillRect':
-          context.fillStyle = argbToCss(op.color);
-          context.fillRect(op.rect.x, op.rect.y, op.rect.w, op.rect.h);
-          break;
-        case 'strokeRect':
-          context.strokeStyle = argbToCss(op.color);
-          context.lineWidth = Math.max(1, op.width);
-          context.strokeRect(op.rect.x, op.rect.y, op.rect.w, op.rect.h);
-          break;
-        case 'clip':
-          context.beginPath();
-          context.rect(op.rect.x, op.rect.y, op.rect.w, op.rect.h);
-          context.clip();
-          break;
-        case 'resetClip':
-          context.restore();
-          context.save();
-          break;
-        case 'image':
-          drawImageResource(context, op.resource, op.rect);
-          break;
-        case 'text':
-          drawText(context, op.rect, op.run);
-          break;
-      }
-    }
-    context.restore();
-  };
-
-  const paintScene = () => {
+  const presentFrame = (frame: RenderedFrame) => {
+    frameRef.current = frame;
+    sizeRef.current = { width: frame.width, height: frame.height };
+    setNaturalSize((current) =>
+      current.width === frame.width && current.height === frame.height
+        ? current
+        : { width: frame.width, height: frame.height },
+    );
     const canvas = canvasRef.current;
     if (!canvas) {
       return;
     }
-    const state = stateRef.current;
-    if (!hasSceneRef.current) {
-      return;
+    if (canvas.width !== frame.width) {
+      canvas.width = frame.width;
     }
-    let maxX = 0;
-    let maxY = 0;
-    for (const node of state.nodes.values()) {
-      maxX = Math.max(maxX, node.rect.x + node.rect.w);
-      maxY = Math.max(maxY, node.rect.y + node.rect.h);
-    }
-    const width = Math.max(1, Math.min(4096, Math.ceil(maxX) || DEFAULT_WIDTH));
-    const height = Math.max(1, Math.min(4096, Math.ceil(maxY) || DEFAULT_HEIGHT));
-    sizeRef.current = { width, height };
-    if (canvas.width !== width) {
-      canvas.width = width;
-    }
-    if (canvas.height !== height) {
-      canvas.height = height;
+    if (canvas.height !== frame.height) {
+      canvas.height = frame.height;
     }
     const context = canvas.getContext('2d');
     if (!context) {
       return;
     }
-    context.clearRect(0, 0, width, height);
-    const childIds = new Set<number>();
-    for (const node of state.nodes.values()) {
-      if (node.kind.kind === 'group') {
-        for (const child of node.kind.children) {
-          childIds.add(child);
-        }
+    const image = new ImageData(frame.pixels, frame.width, frame.height);
+    context.putImageData(image, 0, 0);
+  };
+
+  const resetRenderer = () => {
+    const token = ++initTokenRef.current;
+    rendererRef.current?.destroy();
+    rendererRef.current = null;
+    initRef.current = SceneRenderer.create(DEFAULT_WIDTH, DEFAULT_HEIGHT).then((renderer) => {
+      if (disposedRef.current || token !== initTokenRef.current) {
+        renderer.destroy();
+        throw new Error('scene renderer superseded');
       }
+      rendererRef.current = renderer;
+      return renderer;
+    });
+    initRef.current.catch(() => {
+      if (!disposedRef.current && token === initTokenRef.current) {
+        setDecodeError('wasm-unavailable');
+      }
+    });
+  };
+
+  const ensureRenderer = async (): Promise<SceneRenderer> => {
+    if (rendererRef.current) {
+      return rendererRef.current;
     }
-    const roots = [...state.nodes.values()]
-      .filter((node) => !childIds.has(node.id))
-      .sort((a, b) => a.id - b.id);
-    const ordered = roots.length > 0 ? roots : [...state.nodes.values()].sort((a, b) => a.id - b.id);
-    const visited = new Set<number>();
-    const renderNode = (node: SceneNode, depth: number) => {
-      if (depth > 64 || visited.has(node.id)) {
-        return;
-      }
-      visited.add(node.id);
-      switch (node.kind.kind) {
-        case 'group':
-          for (const childId of node.kind.children) {
-            const child = state.nodes.get(childId);
-            if (child) {
-              renderNode(child, depth + 1);
-            }
-          }
-          break;
-        case 'displayList':
-          drawOps(context, node.kind.ops);
-          break;
-        case 'text':
-          drawText(context, node.rect, node.kind.run);
-          break;
-        case 'image':
-          drawImageResource(context, node.kind.resource, node.rect);
-          break;
-        case 'bitmap':
-          drawImageResource(context, node.kind.resource, node.rect);
-          break;
-      }
-    };
-    for (const node of ordered) {
-      renderNode(node, 0);
+    if (!initRef.current) {
+      resetRenderer();
+    }
+    return initRef.current!;
+  };
+
+  const renderAndPresent = (renderer: SceneRenderer) => {
+    const frame = renderer.render();
+    if (frame) {
+      presentFrame(frame);
     }
   };
 
@@ -243,86 +141,153 @@ export function RemoteScenePage({
     form: 'scene',
     entry,
     screenId,
-    capabilities: CAP_SCENE | CAP_GLYPH_REF | CAP_BITMAP_FALLBACK,
+    capabilities: CAP_SCENE,
     onReady: () => {
-      const state = stateRef.current;
-      state.nodes.clear();
-      state.resources.clear();
-      state.images.clear();
-      state.pendingBytes.clear();
-      hasSceneRef.current = false;
+      snapshotRef.current = null;
+      resourceRef.current = null;
+      frameRef.current = null;
+      sizeRef.current = { width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT };
       activePointerRef.current = null;
       setDecodeError(null);
+      setNaturalSize({ width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT });
       const canvas = canvasRef.current;
-      const context = canvas?.getContext('2d');
-      if (canvas && context) {
-        context.clearRect(0, 0, canvas.width, canvas.height);
+      if (canvas) {
+        canvas.width = DEFAULT_WIDTH;
+        canvas.height = DEFAULT_HEIGHT;
       }
+      resetRenderer();
     },
     onFrame: async (frame) => {
-      const state = stateRef.current;
       if (frame.type === 'baseline' || frame.type === 'patch') {
-        const patch: ScenePatch | null = decodeScenePatch(frame.payload);
-        if (!patch) {
-          setDecodeError('invalid-scene');
+        const chunk = decodeSnapshotChunk(frame.payload);
+        if (!chunk) {
+          setDecodeError('scene-chunk-invalid');
           return;
         }
-        if (patch.full) {
-          state.nodes.clear();
+        let assembly = snapshotRef.current;
+        if (!assembly || assembly.kind !== frame.type || chunk.index === 0) {
+          assembly = {
+            kind: frame.type,
+            count: chunk.count,
+            parts: new Array<Uint8Array | undefined>(chunk.count),
+            received: 0,
+          };
+          snapshotRef.current = assembly;
         }
-        for (const id of patch.removed) {
-          state.nodes.delete(id);
-        }
-        for (const node of patch.nodes) {
-          state.nodes.set(node.id, node);
-        }
-        trimMap(state.nodes, MAX_NODES);
-        for (const resource of patch.resources) {
-          state.resources.set(resource.hash, resource);
-          trimMap(state.resources, MAX_RESOURCE_IMAGES * 2);
-          const pending = state.pendingBytes.get(resource.hash);
-          if (pending) {
-            state.pendingBytes.delete(resource.hash);
-            const image = await decodeResourceImage(resource, pending);
-            if (image) {
-              state.images.set(resource.hash, image);
-              trimMap(state.images, MAX_RESOURCE_IMAGES);
-            }
+        if (chunk.count !== assembly.count || assembly.parts[chunk.index]) {
+          if (chunk.count !== assembly.count || chunk.index >= assembly.count) {
+            snapshotRef.current = null;
+            setDecodeError('scene-chunk-mismatch');
+            return;
           }
+        } else {
+          assembly.parts[chunk.index] = chunk.bytes;
+          assembly.received += 1;
         }
-        hasSceneRef.current = true;
-        setDecodeError(null);
-        paintScene();
+        if (assembly.received < assembly.count) {
+          return;
+        }
+        snapshotRef.current = null;
+        const update = concatParts(assembly.parts);
+        if (!update) {
+          setDecodeError('scene-assembly-invalid');
+          return;
+        }
+        try {
+          const renderer = await ensureRenderer();
+          if (!renderer.apply(update)) {
+            setDecodeError('invalid-scene');
+            return;
+          }
+          setDecodeError(null);
+          renderAndPresent(renderer);
+        } catch {
+          setDecodeError('wasm-unavailable');
+        }
         return;
       }
       if (frame.type === 'resource') {
-        const blob = decodeResourceFrame(frame.payload);
-        if (!blob) {
+        const chunk = decodeResourceChunk(frame.payload);
+        if (!chunk) {
           setDecodeError('invalid-resource');
           return;
         }
-        const resource = state.resources.get(blob.hash);
-        if (!resource) {
-          state.pendingBytes.set(blob.hash, blob.bytes);
-          trimMap(state.pendingBytes, MAX_PENDING_BYTES);
-          return;
+        let assembly = resourceRef.current;
+        if (
+          !assembly ||
+          chunk.index === 0 ||
+          assembly.hash !== chunk.hash ||
+          assembly.kind !== chunk.kind ||
+          assembly.width !== chunk.width ||
+          assembly.height !== chunk.height ||
+          assembly.count !== chunk.count
+        ) {
+          assembly = {
+            hash: chunk.hash,
+            kind: chunk.kind,
+            width: chunk.width,
+            height: chunk.height,
+            count: chunk.count,
+            parts: new Array<Uint8Array | undefined>(chunk.count),
+            received: 0,
+          };
+          resourceRef.current = assembly;
         }
-        const image = await decodeResourceImage(resource, blob.bytes);
-        if (!image) {
+        if (chunk.count !== assembly.count || chunk.index >= assembly.count) {
+          resourceRef.current = null;
           setDecodeError('invalid-resource');
           return;
         }
-        state.images.set(blob.hash, image);
-        trimMap(state.images, MAX_RESOURCE_IMAGES);
-        setDecodeError(null);
-        paintScene();
+        if (!assembly.parts[chunk.index]) {
+          assembly.parts[chunk.index] = chunk.bytes;
+          assembly.received += 1;
+        }
+        if (assembly.received < assembly.count) {
+          return;
+        }
+        resourceRef.current = null;
+        const bytes = concatParts(assembly.parts);
+        if (!bytes) {
+          setDecodeError('invalid-resource');
+          return;
+        }
+        try {
+          const renderer = await ensureRenderer();
+          if (
+            !renderer.setResource(
+              assembly.hash,
+              assembly.kind,
+              assembly.width,
+              assembly.height,
+              bytes,
+            )
+          ) {
+            setDecodeError('invalid-resource');
+            return;
+          }
+          setDecodeError(null);
+          renderAndPresent(renderer);
+        } catch {
+          setDecodeError('wasm-unavailable');
+        }
       }
     },
   });
 
   useEffect(() => {
-    paintScene();
-    // The first scene chunk may arrive before the canvas is committed.
+    // React StrictMode runs setup -> cleanup -> setup; the second setup must revive the page.
+    disposedRef.current = false;
+    const frame = frameRef.current;
+    if (frame) {
+      presentFrame(frame);
+    }
+    return () => {
+      disposedRef.current = true;
+      initTokenRef.current += 1;
+      rendererRef.current?.destroy();
+      rendererRef.current = null;
+    };
+    // The first frame may arrive before the canvas is committed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -383,21 +348,49 @@ export function RemoteScenePage({
       channel={channel}
       localError={decodeError ? t(`remote.errors.${decodeError}`) : null}
       onOpenWindow={openWindow}
+      compact={compact}
     >
-      <div className="remote-viewport remote-scene-viewport">
-        <canvas
-          ref={canvasRef}
-          width={DEFAULT_WIDTH}
-          height={DEFAULT_HEIGHT}
-          className="remote-canvas remote-scene-canvas"
-          aria-label={t('remote.scene.canvas')}
-          data-testid="remote-scene-canvas"
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={(event) => finishPointer(event, 'up')}
-          onPointerCancel={(event) => finishPointer(event, 'cancel')}
-        />
-      </div>
+      <RemoteViewport
+        entryId={entry.id}
+        form="scene"
+        naturalWidth={naturalSize.width}
+        naturalHeight={naturalSize.height}
+      >
+        {(display) => (
+          <canvas
+            ref={canvasRef}
+            width={DEFAULT_WIDTH}
+            height={DEFAULT_HEIGHT}
+            className="remote-canvas remote-scene-canvas"
+            aria-label={t('remote.scene.canvas')}
+            data-testid="remote-scene-canvas"
+            onPointerDown={(event) => {
+              if (display.interactive) {
+                onPointerDown(event);
+              }
+            }}
+            onPointerMove={(event) => {
+              if (display.interactive) {
+                onPointerMove(event);
+              }
+            }}
+            onPointerUp={(event) => {
+              if (display.interactive) {
+                finishPointer(event, 'up');
+              } else {
+                activePointerRef.current = null;
+              }
+            }}
+            onPointerCancel={(event) => {
+              if (display.interactive) {
+                finishPointer(event, 'cancel');
+              } else {
+                activePointerRef.current = null;
+              }
+            }}
+          />
+        )}
+      </RemoteViewport>
       <Text size="xs" c="dimmed">
         {t('remote.scene.hint')}
       </Text>

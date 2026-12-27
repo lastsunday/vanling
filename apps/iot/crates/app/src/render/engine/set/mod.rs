@@ -58,6 +58,9 @@ impl RenderSet {
 
     /// Diffs the state, fans the changed appearances out to the renderers that claim those
     /// topics, and steps the ones that asked for time. Answers whether any still wants frames.
+    // Kept out of line so the diff's snapshots do not live in the coordinator loop's stack
+    // frame during the voice/recording encode chain.
+    #[inline(never)]
     pub fn tick(
         &mut self,
         state: &DeviceState,

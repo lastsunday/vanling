@@ -4,15 +4,20 @@
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 
+use crate::render::RemoteSink;
 use crate::render::{LampRenderer, RenderSet, Renderer, screen};
 use crate::shared::model::{MAX_LIGHTS, SurfaceRole};
 use iot_core::drivers::camera::FrameSource;
 use iot_core::drivers::surface::WiredSurface;
 
 /// Turns each board surface into the renderer that draws on it.
+/// Kept out of line with the renderer construction so its temporary frames stay off the
+/// coordinator task's stack.
+#[inline(never)]
 pub fn wire(
     surfaces: Vec<WiredSurface>,
     camera: Option<Box<dyn FrameSource + Send>>,
+    remote: &'static dyn RemoteSink,
 ) -> (RenderSet, [SurfaceRole; MAX_LIGHTS]) {
     let mut camera = camera;
     assert!(
@@ -27,7 +32,7 @@ pub fn wire(
     for (instance, surface) in surfaces.into_iter().enumerate() {
         let instance = instance as u8;
         let renderer: Option<Box<dyn Renderer>> = match surface {
-            WiredSurface::Screen(surface) => screen::build(instance, surface, &mut camera),
+            WiredSurface::Screen(surface) => screen::build(instance, surface, &mut camera, remote),
             WiredSurface::Lamp(light) => Some(Box::new(LampRenderer::new(instance, light))),
         };
         if let Some(renderer) = renderer {

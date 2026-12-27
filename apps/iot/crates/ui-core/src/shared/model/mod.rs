@@ -1,0 +1,108 @@
+//! The records more than one page reads: what the workers write and the render loop observes,
+//! plus the aggregates that compose them. Nothing here paints, drives a pin or opens a file, so
+//! every record compiles for a host test with no board attached.
+
+mod audio;
+
+mod certificate;
+
+mod clipboard;
+
+mod command;
+
+mod device;
+
+mod diagnostics;
+
+mod effects;
+
+mod health;
+
+mod http;
+
+mod light;
+
+mod motion;
+
+mod network;
+
+#[cfg(feature = "localpage")]
+mod network_view;
+
+mod playback;
+
+mod recording;
+
+mod scroll;
+
+mod server;
+
+mod status;
+
+mod time;
+
+mod touch;
+
+pub use self::audio::{AudioState, AudioView};
+
+pub use crate::drivers::audio::AudioPhase;
+
+pub use self::certificate::{CertInfo, CertificateState, fingerprint_text};
+
+pub use self::clipboard::Clipboard;
+
+pub use self::command::{Command, SystemCommand};
+
+pub use self::device::{DeviceFacts, DeviceState};
+
+pub use self::diagnostics::DiagnosticsState;
+
+pub use self::effects::Effects;
+
+pub use self::health::Health;
+
+pub use self::http::{
+    Answer, Dispatch, FetchReport, GATEWAY_ROW, HTTP_CANDIDATES, HTTP_LANES, HttpCommand,
+    HttpState, Report, Tally,
+};
+#[cfg(feature = "localpage")]
+pub(crate) use self::http::{Bits as HttpBits, Phase as HttpPhase};
+
+pub use self::status::{
+    ButtonMark, FADE_STEP_MS, InputMark, LINGER_MS, LinkMark, RemoteMark, StatusBand, TouchMark,
+};
+pub use self::time::{
+    MAX_YEAR, MIN_YEAR, MonthDay, TimeOfDay, WallClock, days_in_month, first_weekday,
+};
+
+pub use self::light::{
+    Backlight, Breath, COLOR_GROUPS, EFFECTS, GlassBreath, Glow, GlowPattern, GlowScope, LampLine,
+    LightState, Notice, NoticeKind, PALETTE, PEAK_FLOOR, next_effect, trough,
+};
+
+pub use self::motion::MotionState;
+
+pub use self::network::NetworkState;
+
+#[cfg(feature = "localpage")]
+pub(crate) use self::network_view::entry::{Pending as EntryPending, Shift as EntryShift};
+#[cfg(feature = "localpage")]
+pub use self::network_view::{Entry, LIST_ROWS, NetworkView, SetupWait};
+
+pub use crate::drivers::network::NetworkCommand;
+
+pub use self::playback::{DEFAULT_VOLUME, PlaybackCommand, PlaybackState, PlaybackView};
+
+pub use self::recording::{MAX_RECORDINGS, RecordingCommand, RecordingState, RecordingSummary};
+
+pub use self::scroll::ScrollBarMode;
+
+pub use self::server::{SERVER_PAUSE_SECS, ServerState};
+
+pub use crate::drivers::playback::PlaybackPhase;
+
+pub use self::touch::{LivePoint, TouchState, TouchView};
+
+pub use crate::drivers::board::Backed;
+
+pub use crate::drivers::surface::{MAX_LIGHTS, SurfaceRole};

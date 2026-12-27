@@ -5,12 +5,16 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use iot_core::remote::Generations;
-use iot_core::ui::{Rect, SemanticRole, SemanticTree};
+use iot_core::ui::{Rect, SemanticKind, SemanticRole, SemanticTree};
 
-use super::wire::{FlowWindow, Submitted};
+use super::wire::{FlowWindow, SemanticOp, SemanticOpKind, Submitted};
+use crate::shared::intent::SemanticIntent;
 
 /// Magic and version prefix of an encoded semantic snapshot payload.
-pub const SNAPSHOT_MAGIC: &[u8; 4] = b"VSM1";
+pub const SNAPSHOT_MAGIC: &[u8; 4] = b"VSM2";
+const SNAPSHOT_MAGIC_V1: &[u8; 4] = b"VSM1";
+/// Fixed commit cap matching the shared `SemanticIntent` buffer.
+pub const MAX_COMMIT_BYTES: usize = crate::shared::intent::SEMANTIC_TEXT_BYTES;
 pub const MAX_TEXT_BYTES: usize = 512;
 
 pub use super::wire::{InputEvent, PointerInput, PointerPhase, SemanticError};
@@ -36,7 +40,16 @@ pub fn encode_snapshot(tree: &SemanticTree, generations: Generations) -> Vec<u8>
     for node in &tree.nodes {
         out.extend_from_slice(&node.key.to_le_bytes());
         out.extend_from_slice(&node.parent.unwrap_or(u64::MAX).to_le_bytes());
-        for value in [node.rect.x, node.rect.y, node.rect.w, node.rect.h] {
+        for value in [
+            node.rect.x,
+            node.rect.y,
+            node.rect.w,
+            node.rect.h,
+            node.clip.x,
+            node.clip.y,
+            node.clip.w,
+            node.clip.h,
+        ] {
             out.extend_from_slice(&value.to_le_bytes());
         }
         out.push(match node.role {
@@ -45,14 +58,22 @@ pub fn encode_snapshot(tree: &SemanticTree, generations: Generations) -> Vec<u8>
             SemanticRole::Control => 2,
             SemanticRole::Custom => 3,
         });
+        out.push(node.kind as u8);
         out.extend_from_slice(&node.tag.to_le_bytes());
         let flags = u8::from(node.focusable)
             | (u8::from(node.disabled) << 1)
-            | (u8::from(node.focused) << 2);
+            | (u8::from(node.focused) << 2)
+            | (u8::from(node.selected) << 3)
+            | (u8::from(node.pressed) << 4)
+            | (u8::from(node.clipped) << 5);
         out.push(flags);
+        out.extend_from_slice(&node.number.to_le_bytes());
         let len = node.text.len().min(MAX_TEXT_BYTES);
         out.extend_from_slice(&(len as u16).to_le_bytes());
         out.extend_from_slice(&node.text[..len]);
+        let vlen = node.value.len().min(MAX_TEXT_BYTES);
+        out.extend_from_slice(&(vlen as u16).to_le_bytes());
+        out.extend_from_slice(&node.value[..vlen]);
     }
     out
 }
@@ -72,10 +93,14 @@ pub struct DecodedNode {
     pub key: u64,
     pub parent: Option<u64>,
     pub rect: Rect,
+    pub clip: Rect,
     pub role: u8,
+    pub kind: u8,
     pub tag: u16,
     pub flags: u8,
+    pub number: i32,
     pub text: Vec<u8>,
+    pub value: Vec<u8>,
 }
 
 pub fn decode_snapshot(bytes: &[u8]) -> Option<DecodedSnapshot> {
@@ -99,9 +124,14 @@ pub fn decode_snapshot(bytes: &[u8]) -> Option<DecodedSnapshot> {
         let b = take(at, 8)?;
         Some(u64::from_le_bytes(b.try_into().ok()?))
     };
-    if take(&mut at, 4)? != SNAPSHOT_MAGIC {
+    let magic = take(&mut at, 4)?;
+    let v2 = if magic == SNAPSHOT_MAGIC {
+        true
+    } else if magic == SNAPSHOT_MAGIC_V1 {
+        false
+    } else {
         return None;
-    }
+    };
     let version = u16_at(&mut at)?;
     let width = u16_at(&mut at)?;
     let height = u16_at(&mut at)?;
@@ -128,23 +158,68 @@ pub fn decode_snapshot(bytes: &[u8]) -> Option<DecodedSnapshot> {
             i32_at(&mut at)?,
             i32_at(&mut at)?,
         );
-        let role = take(&mut at, 1)?[0];
-        if role > 3 {
-            return None;
+        if v2 {
+            let clip = Rect::new(
+                i32_at(&mut at)?,
+                i32_at(&mut at)?,
+                i32_at(&mut at)?,
+                i32_at(&mut at)?,
+            );
+            let role = take(&mut at, 1)?[0];
+            if role > 3 {
+                return None;
+            }
+            let kind = take(&mut at, 1)?[0];
+            SemanticKind::from_u8(kind)?;
+            let tag = u16_at(&mut at)?;
+            let flags = take(&mut at, 1)?[0];
+            let number = i32_at(&mut at)?;
+            let len = usize::from(u16_at(&mut at)?);
+            let text = take(&mut at, len)?.to_vec();
+            let vlen = usize::from(u16_at(&mut at)?);
+            let value = take(&mut at, vlen)?.to_vec();
+            nodes.push(DecodedNode {
+                key,
+                parent,
+                rect,
+                clip,
+                role,
+                kind,
+                tag,
+                flags,
+                number,
+                text,
+                value,
+            });
+        } else {
+            let role = take(&mut at, 1)?[0];
+            if role > 3 {
+                return None;
+            }
+            let tag = u16_at(&mut at)?;
+            let flags = take(&mut at, 1)?[0];
+            let len = usize::from(u16_at(&mut at)?);
+            let text = take(&mut at, len)?.to_vec();
+            let kind = match role {
+                1 => SemanticKind::Text,
+                2 => SemanticKind::Button,
+                3 => SemanticKind::Custom,
+                _ => SemanticKind::Group,
+            } as u8;
+            nodes.push(DecodedNode {
+                key,
+                parent,
+                rect,
+                clip: rect,
+                role,
+                kind,
+                tag,
+                flags,
+                number: 0,
+                text,
+                value: Vec::new(),
+            });
         }
-        let tag = u16_at(&mut at)?;
-        let flags = take(&mut at, 1)?[0];
-        let len = usize::from(u16_at(&mut at)?);
-        let text = take(&mut at, len)?.to_vec();
-        nodes.push(DecodedNode {
-            key,
-            parent,
-            rect,
-            role,
-            tag,
-            flags,
-            text,
-        });
     }
     (at == bytes.len()).then_some(DecodedSnapshot {
         version,
@@ -174,6 +249,7 @@ pub struct SemanticScreen {
     generations: Generations,
     views: Vec<View>,
     published: Option<Published>,
+    tree: Option<SemanticTree>,
     focus: u16,
     focus_explicit: bool,
     ime_focus: bool,
@@ -186,6 +262,7 @@ impl SemanticScreen {
             generations,
             views: Vec::new(),
             published: None,
+            tree: None,
             focus: 0,
             focus_explicit: false,
             ime_focus: false,
@@ -275,6 +352,7 @@ impl SemanticScreen {
             self.cancel_held();
         }
         self.generations = generations;
+        self.tree = Some(tree.clone());
         let bytes = Arc::new(encode_snapshot(tree, generations));
         if self
             .published
@@ -402,8 +480,74 @@ impl SemanticScreen {
             return Err(SemanticError::BadRequest);
         }
         Ok(InputEvent::Ime {
+            tag: self.focus,
             bytes: bytes.to_vec(),
         })
+    }
+
+    /// Validates a semantic control operation against the current tree and generations.
+    /// The browser never decides layout or control state; it only names a tagged control.
+    pub fn semantic_op(
+        &mut self,
+        view: u32,
+        generations: Generations,
+        op: SemanticOp,
+    ) -> Result<InputEvent, SemanticError> {
+        self.valid(&generations)?;
+        let view = self
+            .views
+            .iter_mut()
+            .find(|candidate| candidate.id == view)
+            .ok_or(SemanticError::Detached)?;
+        if view.input_seq_seen && op.seq <= view.last_input_seq {
+            return Err(SemanticError::Stale);
+        }
+        view.input_seq_seen = true;
+        view.last_input_seq = op.seq;
+        let tree = self.tree.as_ref().ok_or(SemanticError::BadRequest)?;
+        let node = tree.by_tag(op.tag).ok_or(SemanticError::BadRequest)?;
+        if !node.kind.is_control() || node.disabled {
+            return Err(SemanticError::BadRequest);
+        }
+        let intent = match op.kind {
+            SemanticOpKind::Activate => match node.kind {
+                SemanticKind::Button
+                | SemanticKind::Switch
+                | SemanticKind::Checkbox
+                | SemanticKind::Radio
+                | SemanticKind::Chip
+                | SemanticKind::ListTile
+                | SemanticKind::ToggleGroup
+                | SemanticKind::Segmented => SemanticIntent::activation(op.tag),
+                _ => return Err(SemanticError::BadRequest),
+            },
+            SemanticOpKind::SetValue => {
+                if !node.kind.accepts_value() {
+                    return Err(SemanticError::BadRequest);
+                }
+                let allowed = match node.kind {
+                    SemanticKind::Switch | SemanticKind::Checkbox | SemanticKind::Radio => {
+                        (0..=1).contains(&op.value)
+                    }
+                    SemanticKind::Slider => (0..=100).contains(&op.value),
+                    _ => (0..=255).contains(&op.value),
+                };
+                if !allowed {
+                    return Err(SemanticError::BadRequest);
+                }
+                SemanticIntent::value(op.tag, op.value)
+            }
+            SemanticOpKind::TextCommit => {
+                if !node.kind.accepts_text()
+                    || op.text.len() > MAX_COMMIT_BYTES
+                    || self.focus != op.tag
+                {
+                    return Err(SemanticError::BadRequest);
+                }
+                SemanticIntent::text(op.tag, &op.text)
+            }
+        };
+        Ok(InputEvent::Semantic(intent))
     }
 
     /// Releases one view's held contact, e.g. when the shared controller lease moves away.
@@ -553,6 +697,7 @@ mod tests {
         assert_eq!(
             screen.ime(resize, b"hi"),
             Ok(InputEvent::Ime {
+                tag: 9,
                 bytes: b"hi".to_vec()
             })
         );
@@ -589,5 +734,135 @@ mod tests {
             screen.pointer(4, generations, down),
             Err(SemanticError::Detached)
         );
+    }
+
+    #[test]
+    fn vsm1_fallback_decodes_without_the_v2_metadata() {
+        let mut bytes = alloc::vec::Vec::new();
+        bytes.extend_from_slice(b"VSM1");
+        for value in [1u16, 100, 50, 0, 1] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.push(0);
+        for value in [1u32, 2, 3, 4] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.extend_from_slice(&7u64.to_le_bytes());
+        bytes.extend_from_slice(&u64::MAX.to_le_bytes());
+        for value in [1i32, 2, 30, 12] {
+            bytes.extend_from_slice(&value.to_le_bytes());
+        }
+        bytes.push(1);
+        bytes.extend_from_slice(&0u16.to_le_bytes());
+        bytes.push(0);
+        bytes.extend_from_slice(&4u16.to_le_bytes());
+        bytes.extend_from_slice(b"lamp");
+        let decoded = decode_snapshot(&bytes).expect("v1 fallback");
+        assert_eq!(decoded.version, 1);
+        let node = &decoded.nodes[0];
+        assert_eq!(node.kind, SemanticKind::Text as u8);
+        assert_eq!(node.text, b"lamp");
+        assert_eq!(node.clip, node.rect);
+    }
+
+    fn marked_tree() -> SemanticTree {
+        use iot_core::ui::{SemanticKind, SemanticMark};
+        let mut ui = Ui::headless(200, 120, PaintScreen::default());
+        let button = ui.column(Style::new().width(80).height(24).tag(5).focusable(), |ui| {
+            ui.text(b"Go", Style::new().nowrap());
+        });
+        ui.mark_semantic(button, SemanticMark::new(SemanticKind::Button));
+        let switch = ui.column(Style::new().width(40).height(24).tag(6), |ui| {
+            ui.text(b"On", Style::new().nowrap());
+        });
+        ui.mark_semantic(
+            switch,
+            SemanticMark::new(SemanticKind::Switch)
+                .value(1)
+                .selected(true)
+                .disabled(true),
+        );
+        let slider = ui.column(Style::new().width(80).height(24).tag(7).slide(), |ui| {
+            ui.text(b"60", Style::new().nowrap());
+        });
+        ui.mark_semantic(slider, SemanticMark::new(SemanticKind::Slider).value(60));
+        let field = ui.column(Style::new().width(80).height(24).tag(8).focusable(), |ui| {
+            ui.text(b"draft", Style::new().nowrap());
+        });
+        ui.mark_semantic(field, SemanticMark::new(SemanticKind::TextInput));
+        ui.layout(BoxConstraints::tight(
+            200 * iot_core::ui::PX,
+            120 * iot_core::ui::PX,
+        ));
+        ui.project_semantic()
+    }
+
+    #[test]
+    fn semantic_ops_validate_kind_state_focus_and_input_sequence() {
+        use crate::shared::intent::{SemanticAction, SemanticIntent};
+        let generations = gens(1, 1, 1);
+        let mut screen = SemanticScreen::new(generations);
+        assert!(screen.add_view(1));
+        let _ = screen.publish(&marked_tree(), generations);
+        let op = |seq, tag, kind, value, text: &[u8]| SemanticOp {
+            seq,
+            tag,
+            kind,
+            value,
+            text: text.to_vec(),
+        };
+        let activated = screen
+            .semantic_op(1, generations, op(1, 5, SemanticOpKind::Activate, 0, b""))
+            .expect("activate");
+        assert_eq!(
+            activated,
+            InputEvent::Semantic(SemanticIntent::activation(5))
+        );
+        assert_eq!(
+            screen.semantic_op(1, generations, op(1, 5, SemanticOpKind::Activate, 0, b"")),
+            Err(SemanticError::Stale),
+            "repeated sequence is dropped"
+        );
+        assert_eq!(
+            screen.semantic_op(1, generations, op(2, 6, SemanticOpKind::SetValue, 0, b"")),
+            Err(SemanticError::BadRequest),
+            "disabled control refuses writes"
+        );
+        assert_eq!(
+            screen.semantic_op(1, generations, op(3, 7, SemanticOpKind::SetValue, 101, b"")),
+            Err(SemanticError::BadRequest),
+            "slider range is checked on device"
+        );
+        assert_eq!(
+            screen
+                .semantic_op(1, generations, op(4, 7, SemanticOpKind::SetValue, 70, b""))
+                .unwrap(),
+            InputEvent::Semantic(SemanticIntent::value(7, 70))
+        );
+        assert_eq!(
+            screen.semantic_op(
+                1,
+                generations,
+                op(5, 8, SemanticOpKind::TextCommit, 0, b"hello")
+            ),
+            Err(SemanticError::BadRequest),
+            "commit requires focus on the field"
+        );
+        screen.set_focus(generations, 8).expect("focus");
+        let commit = screen
+            .semantic_op(
+                1,
+                generations,
+                op(6, 8, SemanticOpKind::TextCommit, 0, b"hello"),
+            )
+            .expect("commit");
+        let InputEvent::Semantic(SemanticIntent {
+            action: SemanticAction::TextCommit { .. },
+            tag: 8,
+        }) = commit
+        else {
+            panic!("text commit intent expected");
+        };
+        assert_eq!(screen.ime(generations, b"hi").map(|_| ()), Ok(()));
     }
 }

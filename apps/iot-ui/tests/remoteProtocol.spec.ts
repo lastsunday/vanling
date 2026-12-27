@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CAP_BITMAP_FALLBACK,
-  CAP_GLYPH_REF,
   CAP_JPEG,
+  CAP_MIRROR_CONFIG,
   CAP_RAW565,
   CAP_SCENE,
   CAP_SEMANTIC,
@@ -16,11 +15,14 @@ import {
   decodeJpegKeyframe,
   decodePointerPayload,
   decodeRawPatch,
-  decodeScenePatch,
+  decodeResourceChunk,
   decodeSemanticSnapshot,
+  decodeSnapshotChunk,
   encodeAck,
+  encodeButton,
   encodeCapabilityPayload,
   encodeCaps,
+  encodeConfig,
   encodeDetach,
   encodeError,
   encodeFocus,
@@ -32,20 +34,19 @@ import {
   encodePointerPayload,
   encodeReady,
   parseAck,
+  parseButton,
+  parseConfig,
   parseDetach,
   parseError,
   parseHello,
   parseReady,
   parseServerMessage,
   remoteWsEndpoint,
+  clampMirrorConfig,
   rgb565ToRgba,
   rgbaToRgb565,
-  type DrawOp,
+  encodeSemanticOp,
   type Generations,
-  type SceneNode,
-  type ScenePatch,
-  type SceneResource,
-  type SemanticNode,
 } from '../src/remoteProtocol';
 
 function writer() {
@@ -99,12 +100,22 @@ const gens: Generations = {
   state_epoch: 6,
 };
 
+interface Vsm1Node {
+  key: bigint;
+  parent: bigint | null;
+  rect: { x: number; y: number; w: number; h: number };
+  role: 0 | 1 | 2 | 3;
+  tag: number;
+  flags: number;
+  text: Uint8Array;
+}
+
 function encodeVsm1(
   width: number,
   height: number,
   focus: number,
   snapshotGens: Generations,
-  nodes: SemanticNode[],
+  nodes: Vsm1Node[],
 ): Uint8Array {
   const w = writer();
   w.raw('VSM1');
@@ -134,123 +145,6 @@ function encodeVsm1(
   return w.bytes();
 }
 
-function encodeRun(w: ReturnType<typeof writer>, run: {
-  font: number;
-  color: number;
-  size_px: number;
-  bytes: Uint8Array;
-  glyphs: { atlas: number; glyph: number; x: number; y: number; advance: number }[];
-}) {
-  w.u32(run.font);
-  w.u32(run.color);
-  w.u16(run.size_px);
-  w.u16(run.bytes.length);
-  w.raw(run.bytes);
-  w.u16(run.glyphs.length);
-  for (const glyph of run.glyphs) {
-    w.u32(glyph.atlas);
-    w.u16(glyph.glyph);
-    w.i16(glyph.x);
-    w.i16(glyph.y);
-    w.u8(glyph.advance);
-  }
-}
-
-function encodeRect(w: ReturnType<typeof writer>, rect: { x: number; y: number; w: number; h: number }) {
-  w.i32(rect.x);
-  w.i32(rect.y);
-  w.i32(rect.w);
-  w.i32(rect.h);
-}
-
-function encodeVsc1(patch: ScenePatch): Uint8Array {
-  const w = writer();
-  w.raw('VSC1');
-  w.u8(patch.full ? 1 : 0);
-  w.u16(patch.nodes.length);
-  w.u16(patch.removed.length);
-  w.u16(patch.resources.length);
-  for (const node of patch.nodes) {
-    w.u32(node.id);
-    w.u64(node.key);
-    encodeRect(w, node.rect);
-    switch (node.kind.kind) {
-      case 'group':
-        w.u8(0);
-        w.u16(node.kind.children.length);
-        for (const child of node.kind.children) w.u32(child);
-        break;
-      case 'displayList':
-        w.u8(1);
-        w.u16(node.kind.ops.length);
-        for (const op of node.kind.ops) {
-          switch (op.op) {
-            case 'fillRect':
-              w.u8(0);
-              encodeRect(w, op.rect);
-              w.u32(op.color);
-              break;
-            case 'strokeRect':
-              w.u8(1);
-              encodeRect(w, op.rect);
-              w.u32(op.color);
-              w.u8(op.width);
-              break;
-            case 'clip':
-              w.u8(2);
-              encodeRect(w, op.rect);
-              break;
-            case 'resetClip':
-              w.u8(3);
-              break;
-            case 'image':
-              w.u8(4);
-              encodeRect(w, op.rect);
-              w.u32(op.resource);
-              break;
-            case 'text':
-              w.u8(5);
-              encodeRect(w, op.rect);
-              encodeRun(w, op.run);
-              break;
-          }
-        }
-        break;
-      case 'text':
-        w.u8(2);
-        encodeRun(w, node.kind.run);
-        break;
-      case 'image':
-        w.u8(3);
-        w.u32(node.kind.resource);
-        break;
-      case 'bitmap':
-        w.u8(4);
-        w.u32(node.kind.resource);
-        w.u16(node.kind.width);
-        w.u16(node.kind.height);
-        break;
-    }
-  }
-  for (const id of patch.removed) w.u32(id);
-  for (const resource of patch.resources) {
-    w.u32(resource.hash);
-    w.u8(resource.kind);
-    w.u32(resource.len);
-    w.u16(resource.width);
-    w.u16(resource.height);
-  }
-  return w.bytes();
-}
-
-const run = {
-  font: 0x01020304,
-  color: 0xffff_ffff,
-  size_px: 12,
-  bytes: new Uint8Array([108, 97, 109, 112]),
-  glyphs: [{ atlas: 7, glyph: 65, x: -2, y: 3, advance: 6 }],
-};
-
 describe('remote frame header and JSON handshake', () => {
   it('round-trips the exact 24-byte header layout and rejects bad versions/kinds', () => {
     const header = {
@@ -264,13 +158,13 @@ describe('remote frame header and JSON handshake', () => {
     const bytes = encodeHeader(header);
     expect(bytes.length).toBe(HEADER_BYTES);
     expect(Array.from(bytes)).toEqual([
-      1, 7, 2, 7, 0x34, 0x12, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0,
+      2, 7, 2, 7, 0x34, 0x12, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0,
     ]);
     expect(decodeHeader(bytes)).toEqual(header);
     const framed = encodeFrame(header, new Uint8Array([9, 8, 7]));
     expect(Array.from(decodeFrame(framed)!.payload)).toEqual([9, 8, 7]);
     const badVersion = bytes.slice();
-    badVersion[0] = 2;
+    badVersion[0] = 3;
     expect(decodeHeader(badVersion)).toBeNull();
     const badKind = bytes.slice();
     badKind[1] = 15;
@@ -286,6 +180,7 @@ describe('remote frame header and JSON handshake', () => {
     });
     expect(JSON.parse(hello)).toEqual({
       t: 'hello',
+      version: 2,
       screen_id: 2,
       key: 'ABCD2345',
       caps: 3,
@@ -295,7 +190,11 @@ describe('remote frame header and JSON handshake', () => {
       key: 'ABCD2345',
       capabilities: CAP_RAW565 | CAP_JPEG,
     });
+    expect(
+      parseHello(JSON.stringify({ t: 'hello', version: 2, screen_id: 2, key: 'ABCD2345', caps: 3 })),
+    ).not.toBeNull();
     expect(parseHello(JSON.stringify({ t: 'hello', screen_id: 2, caps: 3 }))).toBeNull();
+    expect(parseHello(hello.replace('"version":2', '"version":1'))).toBeNull();
     expect(parseHello(hello.replace('"hello"', '"other"'))).toBeNull();
 
     const ready = encodeReady({
@@ -303,14 +202,33 @@ describe('remote frame header and JSON handshake', () => {
       generations: gens,
       capabilities: CAP_SEMANTIC,
       session: 42,
+      buttons: [{ id: 0, label: 'Boot' }],
+    });
+    expect(JSON.parse(ready)).toMatchObject({
+      t: 'ready',
+      version: 2,
+      buttons: [{ id: 0, label: 'Boot' }],
     });
     expect(parseReady(ready)).toEqual({
       screen_id: 2,
       generations: gens,
       capabilities: CAP_SEMANTIC,
       session: 42,
+      buttons: [{ id: 0, label: 'Boot' }],
     });
     expect(parseServerMessage(ready)).toEqual({ t: 'ready', ...parseReady(ready)! });
+    expect(parseReady(ready.replace('"version":2', '"version":1'))).toBeNull();
+    expect(parseReady(JSON.stringify({ ...JSON.parse(ready), buttons: 'bad' }))).toBeNull();
+    expect(
+      parseReady(JSON.stringify({ ...JSON.parse(ready), buttons: [{ id: 256, label: 'x' }] })),
+    ).toBeNull();
+    expect(parseReady(JSON.stringify({ ...JSON.parse(ready), buttons: undefined }))).toEqual({
+      screen_id: 2,
+      generations: gens,
+      capabilities: CAP_SEMANTIC,
+      session: 42,
+      buttons: [],
+    });
 
     const ack = encodeAck(0xfe12, gens);
     expect(parseAck(ack)).toEqual({ seq: 0xfe12, generations: gens });
@@ -324,6 +242,61 @@ describe('remote frame header and JSON handshake', () => {
     expect(parseDetach(detach)).toEqual({ screen_id: 3, topology_gen: 12, reason: 'removed' });
     expect(parseServerMessage(detach)).toMatchObject({ t: 'detach', reason: 'removed' });
     expect(parseServerMessage('not json')).toBeNull();
+  });
+
+  it('round-trips mirror configuration in hello/ready/config and clamps bounds', () => {
+    const mirror = { quality: 70, max_fps: 12 };
+    const hello = encodeHello({
+      screen_id: 2,
+      key: 'ABCD2345',
+      capabilities: CAP_RAW565 | CAP_JPEG | CAP_MIRROR_CONFIG,
+      mirror,
+    });
+    expect(JSON.parse(hello)).toMatchObject({ mirror_quality: 70, mirror_fps: 12 });
+    expect(parseHello(hello)).toEqual({
+      screen_id: 2,
+      key: 'ABCD2345',
+      capabilities: CAP_RAW565 | CAP_JPEG | CAP_MIRROR_CONFIG,
+      mirror,
+    });
+    const legacyHello = JSON.parse(
+      encodeHello({ screen_id: 2, key: 'ABCD2345', capabilities: CAP_RAW565 | CAP_JPEG }),
+    );
+    expect(legacyHello).not.toHaveProperty('mirror_quality');
+    expect(parseHello(JSON.stringify(legacyHello))?.mirror).toBeUndefined();
+    expect(
+      parseHello(JSON.stringify({ ...JSON.parse(hello), mirror_fps: undefined })),
+    ).toBeNull();
+    expect(parseHello(JSON.stringify({ ...JSON.parse(hello), mirror_quality: 300 }))).toBeNull();
+
+    const ready = encodeReady({
+      screen_id: 2,
+      generations: gens,
+      capabilities: CAP_JPEG | CAP_MIRROR_CONFIG,
+      session: 5,
+      buttons: [],
+      mirror: { quality: 60, max_fps: 15 },
+    });
+    expect(JSON.parse(ready)).toMatchObject({ mirror_quality: 60, mirror_fps: 15 });
+    expect(parseReady(ready)).toMatchObject({ mirror: { quality: 60, max_fps: 15 } });
+    const legacyReady = encodeReady({
+      screen_id: 2,
+      generations: gens,
+      capabilities: CAP_JPEG,
+      session: 5,
+      buttons: [],
+    });
+    expect(parseReady(legacyReady)?.mirror).toBeUndefined();
+
+    const config = encodeConfig(mirror);
+    expect(JSON.parse(config)).toEqual({ t: 'config', quality: 70, max_fps: 12 });
+    expect(parseConfig(config)).toEqual(mirror);
+    expect(parseServerMessage(config)).toEqual({ t: 'config', ...mirror });
+    expect(parseConfig(JSON.stringify({ t: 'config', quality: 70 }))).toBeNull();
+    expect(parseConfig(JSON.stringify({ t: 'config', quality: -1, max_fps: 12 }))).toBeNull();
+    expect(parseConfig(JSON.stringify({ t: 'other', quality: 70, max_fps: 12 }))).toBeNull();
+    expect(clampMirrorConfig({ quality: 0, max_fps: 99 })).toEqual({ quality: 20, max_fps: 30 });
+    expect(clampMirrorConfig({ quality: 200, max_fps: 0 })).toEqual({ quality: 95, max_fps: 1 });
   });
 
   it('encodes pointer, focus, IME and capability messages with generations', () => {
@@ -359,15 +332,38 @@ describe('remote frame header and JSON handshake', () => {
       text: '灯',
       layout_gen: 5,
     });
-    expect(JSON.parse(encodeCaps(CAP_SCENE | CAP_BITMAP_FALLBACK))).toEqual({
+    expect(JSON.parse(encodeCaps(CAP_SCENE | CAP_SEMANTIC))).toEqual({
       t: 'caps',
-      caps: CAP_SCENE | CAP_BITMAP_FALLBACK,
+      caps: CAP_SCENE | CAP_SEMANTIC,
     });
   });
 
+  it('round-trips physical-button edge messages with shared generations and sequence', () => {
+    const down = encodeButton({ id: 0, seq: 11, phase: 'down', generations: gens });
+    expect(JSON.parse(down)).toEqual({
+      t: 'button',
+      screen_id: 2,
+      topology_gen: 3,
+      viewport_gen: 4,
+      layout_gen: 5,
+      state_epoch: 6,
+      id: 0,
+      seq: 11,
+      phase: 'down',
+    });
+    expect(parseButton(down)).toEqual({
+      id: 0,
+      seq: 11,
+      phase: 'down',
+      generations: gens,
+    });
+    expect(parseButton(JSON.stringify({ ...JSON.parse(down), phase: 'click' }))).toBeNull();
+    expect(parseButton(JSON.stringify({ ...JSON.parse(down), id: 300 }))).toBeNull();
+  });
+
   it('round-trips binary pointer/capability payloads', () => {
-    const caps = CAP_SCENE | CAP_GLYPH_REF | CAP_BITMAP_FALLBACK;
-    expect(Array.from(encodeCapabilityPayload(caps))).toEqual([28, 0, 0, 0]);
+    const caps = CAP_SCENE | CAP_SEMANTIC;
+    expect(Array.from(encodeCapabilityPayload(caps))).toEqual([36, 0, 0, 0]);
     expect(decodeCapabilityPayload(encodeCapabilityPayload(caps))).toBe(caps);
     expect(decodeCapabilityPayload(new Uint8Array([1, 2, 3]))).toBeNull();
 
@@ -448,7 +444,7 @@ describe('mirror binary decoders', () => {
 
 describe('semantic VSM1 decoder', () => {
   it('decodes geometry, generations, text and focus flags exactly', () => {
-    const nodes: SemanticNode[] = [
+    const nodes: Vsm1Node[] = [
       {
         key: 0x0102030405060708n,
         parent: null,
@@ -457,9 +453,6 @@ describe('semantic VSM1 decoder', () => {
         tag: 0,
         flags: 0,
         text: new Uint8Array(),
-        focusable: false,
-        disabled: false,
-        focused: false,
       },
       {
         key: 2n,
@@ -469,9 +462,6 @@ describe('semantic VSM1 decoder', () => {
         tag: 7,
         flags: 1 | 2 | 4,
         text: new TextEncoder().encode('lamp'),
-        focusable: true,
-        disabled: true,
-        focused: true,
       },
     ];
     const bytes = encodeVsm1(200, 120, 7, gens, nodes);
@@ -492,9 +482,13 @@ describe('semantic VSM1 decoder', () => {
       role: 2,
       tag: 7,
       flags: 7,
+      kind: 2,
       focusable: true,
       disabled: true,
       focused: true,
+      selected: false,
+      pressed: false,
+      clipped: false,
     });
     expect(new TextDecoder().decode(decoded!.nodes[1]!.text)).toBe('lamp');
     expect(decodeSemanticSnapshot(bytes.slice(0, -1))).toBeNull();
@@ -509,83 +503,76 @@ describe('semantic VSM1 decoder', () => {
     const newerVersion = bytes.slice();
     newerVersion[4] = 2;
     expect(decodeSemanticSnapshot(newerVersion)).toBeNull();
+    expect(decodeSemanticSnapshot(bytes)).not.toBeNull();
+  });
+
+  it('encodes semantic operations with shared generations and clips text commits', () => {
+    const raw = encodeSemanticOp(9, 42, { op: 'activate' }, gens);
+    expect(JSON.parse(raw)).toEqual({
+      t: 'op',
+      screen_id: gens.screen_id,
+      topology_gen: gens.topology_gen,
+      viewport_gen: gens.viewport_gen,
+      layout_gen: gens.layout_gen,
+      state_epoch: gens.state_epoch,
+      tag: 9,
+      seq: 42,
+      op: 'activate',
+    });
+    const value = JSON.parse(
+      encodeSemanticOp(10, 43, { op: 'set-value', value: 77 }, gens),
+    );
+    expect(value).toMatchObject({ t: 'op', tag: 10, seq: 43, op: 'set-value', value: 77 });
+    const text = JSON.parse(
+      encodeSemanticOp(11, 44, { op: 'text-commit', text: 'x'.repeat(100) }, gens),
+    );
+    expect(text.op).toBe('text-commit');
+    expect(text.text).toHaveLength(64);
   });
 });
 
-describe('scene VSC1 decoder', () => {
-  it('decodes all node kinds, display-list ops, resources and removals', () => {
-    const ops: DrawOp[] = [
-      { op: 'fillRect', rect: { x: 1, y: 2, w: 30, h: 40 }, color: 0xff00_00ff },
-      { op: 'strokeRect', rect: { x: 2, y: 3, w: 20, h: 10 }, color: 0x1122_3344, width: 2 },
-      { op: 'clip', rect: { x: 1, y: 2, w: 30, h: 40 } },
-      { op: 'resetClip' },
-      {
-        op: 'image',
-        rect: { x: 1, y: 2, w: 30, h: 40 },
-        resource: 7,
-      },
-      {
-        op: 'text',
-        rect: { x: 4, y: 5, w: 40, h: 12 },
-        run,
-      },
-    ];
-    const nodes: SceneNode[] = [
-      {
-        id: 1,
-        key: 0x100000001n,
-        rect: { x: 0, y: 0, w: 200, h: 120 },
-        kind: { kind: 'group', children: [2, 3, 4, 5] },
-      },
-      {
-        id: 2,
-        key: 2n,
-        rect: { x: 1, y: 2, w: 30, h: 40 },
-        kind: { kind: 'displayList', ops },
-      },
-      {
-        id: 3,
-        key: 3n,
-        rect: { x: 4, y: 5, w: 60, h: 12 },
-        kind: { kind: 'text', run },
-      },
-      {
-        id: 4,
-        key: 4n,
-        rect: { x: 10, y: 20, w: 30, h: 30 },
-        kind: { kind: 'image', resource: 7 },
-      },
-      {
-        id: 5,
-        key: 5n,
-        rect: { x: 20, y: 30, w: 16, h: 8 },
-        kind: { kind: 'bitmap', resource: 8, width: 16, height: 8 },
-      },
-    ];
-    const resources: SceneResource[] = [
-      { hash: 1, kind: 0, len: 0, width: 0, height: 0 },
-      { hash: 2, kind: 1, len: 0, width: 0, height: 0 },
-      { hash: 7, kind: 2, len: 16, width: 4, height: 2 },
-      { hash: 8, kind: 3, len: 32, width: 4, height: 4 },
-    ];
-    const patch: ScenePatch = {
-      full: true,
-      nodes,
-      removed: [9, 10],
-      resources,
-    };
-    const bytes = encodeVsc1(patch);
-    expect(decodeScenePatch(bytes)).toEqual(patch);
-    expect(decodeScenePatch(bytes.slice(0, -1))).toBeNull();
-    const trailing = new Uint8Array(bytes.length + 1);
-    trailing.set(bytes);
-    expect(decodeScenePatch(trailing)).toBeNull();
-    expect(decodeScenePatch(new TextEncoder().encode('VSC1'))).toBeNull();
-    const badNodeTag = encodeVsc1({ ...patch, nodes: [] });
-    // Re-encode with a corrupt node kind while keeping the magic readable.
-    const corrupt = bytes.slice();
-    corrupt[4 + 1 + 6 + 4 + 8 + 16] = 9;
-    expect(decodeScenePatch(corrupt)).toBeNull();
-    expect(decodeScenePatch(badNodeTag)).toEqual({ ...patch, nodes: [] });
+describe('scene snapshot and resource chunk decoders', () => {
+  it('decodes snapshot chunks and rejects out-of-range headers', () => {
+    const w = writer();
+    w.u16(1);
+    w.u16(3);
+    w.raw(new Uint8Array([7, 8, 9]));
+    const bytes = w.bytes();
+    expect(decodeSnapshotChunk(bytes)).toEqual({
+      index: 1,
+      count: 3,
+      bytes: new Uint8Array([7, 8, 9]),
+    });
+    expect(decodeSnapshotChunk(new Uint8Array([0, 0, 1]))).toBeNull();
+    expect(decodeSnapshotChunk(new Uint8Array([0, 0, 0, 0]))).toBeNull();
+    expect(decodeSnapshotChunk(new Uint8Array([3, 0, 3, 0]))).toBeNull();
+  });
+
+  it('decodes resource chunks with geometry and payload slices', () => {
+    const w = writer();
+    w.u32(0x1234_5678);
+    w.u8(2);
+    w.u16(64);
+    w.u16(32);
+    w.u16(1);
+    w.u16(2);
+    w.raw(new Uint8Array([0xaa, 0xbb]));
+    expect(decodeResourceChunk(w.bytes())).toEqual({
+      hash: 0x1234_5678,
+      kind: 2,
+      width: 64,
+      height: 32,
+      index: 1,
+      count: 2,
+      bytes: new Uint8Array([0xaa, 0xbb]),
+    });
+    expect(decodeResourceChunk(new Uint8Array(12))).toBeNull();
+    const zeroWidth = w.bytes();
+    zeroWidth[5] = 0;
+    zeroWidth[6] = 0;
+    expect(decodeResourceChunk(zeroWidth)).toBeNull();
+    const badIndex = w.bytes();
+    badIndex[9] = 2;
+    expect(decodeResourceChunk(badIndex)).toBeNull();
   });
 });

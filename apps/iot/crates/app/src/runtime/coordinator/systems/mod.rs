@@ -77,6 +77,7 @@ impl<'a> Schedule<'a> {
     /// Each intent is applied, its command delivered, and only then is every system asked to
     /// react: two edges in one frame must not collapse into the last one. The ring's refusal
     /// count is folded first, so the snapshot moves with the frame it belongs to.
+    #[inline(never)]
     pub(crate) fn process_intents(
         &mut self,
         bus: &IntentBus,
@@ -107,6 +108,7 @@ impl<'a> Schedule<'a> {
         debug_assert!(command.is_none(), "no system takes {command:?}");
     }
 
+    #[inline(never)]
     pub(crate) fn tick(&mut self, manager: &mut DeviceManager, now_ms: u32) {
         for step in &mut self.steps {
             step.tick(manager, now_ms);

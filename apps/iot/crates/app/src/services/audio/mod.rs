@@ -1,14 +1,9 @@
-//! The Audio service: capture control, and the meter the page draws from its envelope.
-
+// The Audio service and its shared page declaration.
 #[cfg(feature = "localpage")]
-mod localpage;
-#[cfg(feature = "localpage")]
-pub use self::localpage::{AudioBody, AudioPage};
-#[cfg(feature = "localpage")]
-mod sweep;
-
+pub use iot_ui_core::shared::pages::audio::localpage::{AudioBody, AudioPage};
 #[cfg(all(test, feature = "localpage"))]
 mod tests;
+// The Audio service: capture control, and the meter the page draws from its envelope.
 
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::{Command, DeviceState, Effects};
@@ -29,4 +24,9 @@ impl Service for AudioService {
         }
         (None, Effects::NONE)
     }
+}
+
+#[cfg(feature = "localpage")]
+pub mod localpage {
+    pub use iot_ui_core::shared::pages::audio::localpage::*;
 }

@@ -3,17 +3,17 @@
 extern crate alloc;
 
 pub mod boot;
-pub mod config;
+pub use iot_ui_core::config;
 pub mod cuboid;
-pub mod demand;
-pub mod diagnostics;
+pub use iot_ui_core::demand;
+pub use iot_ui_core::diagnostics;
 pub mod drivers;
-pub mod geometry;
-pub mod horizon;
-pub mod light;
-pub mod provision;
+pub use iot_ui_core::geometry;
+pub use iot_ui_core::horizon;
+pub use iot_ui_core::light;
+pub use iot_ui_core::provision;
 pub mod remote;
 pub mod safe;
 pub mod stats;
-pub mod ui;
+pub use iot_ui_core::ui;
 pub mod web;

@@ -162,43 +162,22 @@ mod tests {
 
     #[test]
     fn only_the_read_only_surface_is_served() {
-        for path in ["/", "/status", "/health"] {
-            let request = Request {
-                method: Method::Get,
-                path,
-                query: "",
-                body: &[],
-                close: true,
-                head: "",
-            };
-            assert_eq!(route(&request), Action::Status, "{path}");
+        for raw in [
+            b"GET / HTTP/1.1\r\nHost: device\r\n\r\n".as_slice(),
+            b"GET /status HTTP/1.1\r\nHost: device\r\n\r\n".as_slice(),
+            b"GET /health HTTP/1.1\r\nHost: device\r\n\r\n".as_slice(),
+        ] {
+            let request = Request::parse(raw).expect("valid request");
+            assert_eq!(route(&request), Action::Status, "{:?}", request.path);
         }
-        let icon = Request {
-            method: Method::Get,
-            path: "/favicon.ico",
-            query: "",
-            body: &[],
-            close: true,
-            head: "",
-        };
+        let icon = Request::parse(b"GET /favicon.ico HTTP/1.1\r\nHost: device\r\n\r\n")
+            .expect("valid request");
         assert_eq!(route(&icon), Action::NoContent);
-        let write = Request {
-            method: Method::Post,
-            path: "/",
-            query: "",
-            body: &[],
-            close: true,
-            head: "",
-        };
+        let write = Request::parse(b"POST / HTTP/1.1\r\nHost: device\r\nContent-Length: 0\r\n\r\n")
+            .expect("valid request");
         assert_eq!(route(&write), Action::BadRequest);
-        let unknown = Request {
-            method: Method::Get,
-            path: "/submit",
-            query: "",
-            body: &[],
-            close: true,
-            head: "",
-        };
+        let unknown =
+            Request::parse(b"GET /submit HTTP/1.1\r\nHost: device\r\n\r\n").expect("valid request");
         assert_eq!(route(&unknown), Action::BadRequest);
     }
 }

@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = [
+  "crates/ui-core",
   "crates/core",
   "crates/chip-esp",
   "crates/bsp-esp",
@@ -113,6 +114,7 @@ log = "0.4.34"
 libm = { version = "0.2.16", default-features = false }
 mipidsi = "0.10.0"
 smart-leds = "0.4.0"
+iot-ui-core = { path = "crates/ui-core" }
 iot-core = { path = "crates/core" }
 iot-chip-esp = { path = "crates/chip-esp", default-features = false }
 iot-bsp-esp = { path = "crates/bsp-esp", default-features = false }

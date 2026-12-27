@@ -1,11 +1,9 @@
-//! The lighting service: glow scope, pattern, envelope and the panel backlight.
-
+// The Lighting service and its shared page declaration.
 #[cfg(feature = "localpage")]
-mod controller;
-#[cfg(feature = "localpage")]
-mod page;
-#[cfg(feature = "localpage")]
-pub use self::page::{LightingBody, LightingPage};
+pub use iot_ui_core::shared::pages::lighting::page::LightingPage;
+#[cfg(all(test, feature = "localpage"))]
+mod tests;
+// The lighting service: glow scope, pattern, envelope and the panel backlight.
 
 use crate::shared::intent::{BusinessIntent, LightingControl, LightingIntent};
 use crate::shared::model::{

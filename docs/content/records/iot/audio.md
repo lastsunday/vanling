@@ -133,3 +133,7 @@ A 计权低频几乎平坦，滤波器极点靠近单位圆。定标器位宽足
 启动失败的 codec 不再被丢掉：`Board::new` 总是建 RX transfer 与 `Es7210Rx`，启动期 `retry(3, 20 ms)` 只记日志，`Backed.audio` 仍是 true。`[测试]` `a_capture_that_lost_its_codec_reports_it_and_clears_it_when_it_returns`。
 
 `[实测]` 临时让第一次 `ensure_ready()` 失败、`IOT_BOOT_PAGE=audio`：2.17 s 打 `ES7210 deferred, retrying while the page is open: forced`，3.18 s 打 `ES7210 answered, capture running`（正好一个重试间隔），之后 HPF 扫角继续。
+
+## Audio 页的 view 栈帧
+
+`[实测]` 2026-12-27 切到 Audio 页触发 S3 主任务栈溢出：`esp-rtos` 栈保护字 `0xDEEDBAAD` 被覆盖，随后 `RST_SW_SYS` 重启。旧 ELF 中 `AudioBody::view` 为 `entry a1, 0x4b90`（19,344 B）；根因是 `AudioSnapshot` 内嵌约 1.8 KiB 的 `AudioEnvelope`，Audio 页声明链按值传递并在绘制闭包里捕获整份快照。改为借用 `&AudioSnapshot`，绘制闭包只捕获 `weighted_released_peaks()` / `weighted_rms_columns()` 两列后，新 ELF 中 `AudioBody::view` 为 `entry a1, 0x3710`（14,096 B）。真机切页无 PANIC，`[DISPLAY] stack peak 50845 B of 68728 B`（余量 17,883 B）。

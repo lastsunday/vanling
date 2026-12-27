@@ -1,17 +1,10 @@
-//! The device's own board-level actions: turning an intent into the command the system
-//! boundary executes against the control surface.
-
+// The System service and its shared page declaration.
 #[cfg(feature = "localpage")]
-mod localpage;
-#[cfg(not(feature = "localpage"))]
-#[path = "localpage_off.rs"]
-mod localpage;
-
-#[cfg(test)]
+pub use iot_ui_core::shared::pages::system::localpage::SystemPage;
+#[cfg(all(test, feature = "localpage"))]
 mod tests;
-
-#[cfg(feature = "localpage")]
-pub use self::localpage::SystemPage;
+// The device's own board-level actions: turning an intent into the command the system
+// boundary executes against the control surface.
 
 use crate::shared::intent::{BusinessIntent, SystemIntent};
 use crate::shared::model::{Command, DeviceState, Effects, SystemCommand};
@@ -41,4 +34,9 @@ impl Service for SystemService {
             _ => (None, Effects::NONE),
         }
     }
+}
+
+#[cfg(feature = "localpage")]
+pub mod localpage {
+    pub use iot_ui_core::shared::pages::system::localpage::*;
 }

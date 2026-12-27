@@ -4,8 +4,7 @@
 
 /// Runs every scripted host simulation behind the `host-smoke` binary.
 pub fn run_host_simulations() {
-    scene_host_simulation_covers_views_chunks_cache_resize_and_fallback_classes_script();
-    scene_host_simulation_heavy_pages_fall_back_with_hysteresis_and_bounded_cache_script();
+    scene_host_simulation_covers_snapshot_chunks_resources_resize_and_delta_script();
     mirror_host_simulation_covers_damage_ack_timeout_latest_wins_and_failures_script();
     semantic_host_simulation_covers_focus_ime_hit_resize_reconnect_and_preemption_script();
     topology_simulation_detaches_removed_screens_without_disturbing_others_script();
@@ -17,21 +16,78 @@ use alloc::vec::Vec;
 use iot_core::drivers::capture;
 use iot_core::drivers::input::remote::RemoteArbiter;
 use iot_core::drivers::input::{
-    InputEvent as TouchInput, MAX_TOUCH_POINTS, TouchEvent, TouchPoint, TouchStatus,
+    ButtonEvent, ButtonInfo, ButtonRecognizer, InputEvent as TouchInput, MAX_TOUCH_POINTS,
+    TouchEvent, TouchPoint, TouchStatus,
 };
+#[cfg(test)]
+use iot_core::drivers::media;
 use iot_core::drivers::surface::{DamageRect, FrameDamage};
 use iot_core::remote::{FrameKind, Generations, HEADER_BYTES, Header};
-use iot_core::ui::scene::{Resource, ResourceHash, ResourceKind, SceneNodeKind};
 use iot_core::ui::{ScreenRect, SemanticRole, Topology};
 
 use super::hub::{Hub, MAX_OUTBOX};
 use super::mirror::{self, MirrorFrame, MirrorKind};
-use super::scene::{self, SCENE_CHUNK_NODES, SCENE_HEAVY_NODES, SceneScreen};
+use super::scene;
 use super::wire::{
-    CAP_BITMAP_FALLBACK, CAP_GLYPH_REF, CAP_JPEG, CAP_RAW565, CAP_SCENE, CAP_SEMANTIC, InputEvent,
+    ButtonInput, ButtonPhase, CAP_JPEG, CAP_RAW565, CAP_SCENE, CAP_SEMANTIC, InputEvent,
     PointerInput, PointerPhase, SemanticError,
 };
 use super::{ScenePixels, semantic};
+
+#[cfg(test)]
+fn ui_frame(width: usize, height: usize, seed: u8) -> Vec<u8> {
+    let mut out = vec![0u8; width * height * 2];
+    for y in 0..height {
+        for x in 0..width {
+            let mut color = iot_core::light::Rgb(
+                (14 + x * 26 / width) as u8,
+                (18 + y * 24 / height) as u8,
+                (34 + (x + y) * 20 / (width + height)) as u8,
+            );
+            let accent = seed.wrapping_mul(31);
+            // Top bar with an accent pill.
+            if y >= 10 && y < 34 && x >= 12 && x < width - 12 {
+                color = iot_core::light::Rgb(34, 46, 68);
+                if x >= 24 && x < 140 && y >= 16 && y < 28 {
+                    color = iot_core::light::Rgb(70 + accent, 132, 196);
+                }
+            }
+            // Two cards with header stripes and text-like rows.
+            let card = |cx0: usize, cy0: usize, cx1: usize, cy1: usize| {
+                x >= cx0 && x < cx1 && y >= cy0 && y < cy1
+            };
+            if card(16, 48, 152, 196) || card(168, 48, width - 16, 196) {
+                color = iot_core::light::Rgb(28, 38, 56);
+                let row = y - 48;
+                if row < 26 && x >= 24 && x < 144 && (x < 144 || true) {
+                    color = iot_core::light::Rgb(42, 56, 80);
+                }
+                if row >= 40 && (row / 12) % 2 == 0 && x > 26 && x < 140 && (x / 7) % 5 != 0 {
+                    color = iot_core::light::Rgb(172, 186, 206);
+                }
+                if x >= 168
+                    && row >= 40
+                    && (row / 12) % 2 == 0
+                    && x < width - 28
+                    && (x / 9) % 4 != 0
+                {
+                    color = iot_core::light::Rgb(148, 166, 190);
+                }
+            }
+            // Bottom action row with a primary button.
+            if y >= 208 && y < 232 && x >= 16 && x < width - 16 {
+                color = iot_core::light::Rgb(36, 48, 68);
+                if x >= width - 108 && x < width - 24 {
+                    color = iot_core::light::Rgb(88, 176, 132);
+                }
+            }
+            let value = iot_core::light::rgb565(color);
+            let at = (y * width + x) * 2;
+            out[at..at + 2].copy_from_slice(&value.to_be_bytes());
+        }
+    }
+    out
+}
 
 fn captured<'a>(
     screen_id: u8,
@@ -97,42 +153,55 @@ fn drain_outgoing(hub: &mut Hub, view: u32) -> Vec<super::hub::Outgoing> {
     frames
 }
 
-fn scene_host_simulation_covers_views_chunks_cache_resize_and_fallback_classes_script() {
+fn assemble_snapshot_chunks(frames: &[super::hub::Outgoing], kind: FrameKind) -> Option<Vec<u8>> {
+    let mut count = None;
+    let mut parts: Vec<Option<&[u8]>> = Vec::new();
+    for frame in frames.iter().filter(|frame| frame.kind == kind) {
+        let payload = frame.payload.as_slice();
+        assert!(payload.len() >= scene::SNAPSHOT_CHUNK_HEADER_BYTES);
+        let index = u16::from_le_bytes([payload[0], payload[1]]) as usize;
+        let total = u16::from_le_bytes([payload[2], payload[3]]) as usize;
+        assert!(total > 0);
+        assert!(count.replace(total).is_none_or(|seen| seen == total));
+        if parts.len() < total {
+            parts.resize(total, None);
+        }
+        parts[index] = Some(&payload[scene::SNAPSHOT_CHUNK_HEADER_BYTES..]);
+    }
+    let count = count?;
+    let mut bytes = Vec::new();
+    for part in parts.into_iter().take(count) {
+        bytes.extend_from_slice(part?);
+    }
+    Some(bytes)
+}
+
+fn scene_host_simulation_covers_snapshot_chunks_resources_resize_and_delta_script() {
     let (topology, ids) = virtual_topology(&[(160, 120)]);
     let screen = ids[0];
     let mut hub = Hub::new();
     hub.sync_topology(topology);
     let current = screen_gens(&hub, screen);
-    let (full, _, negotiated) = hub
-        .attach(
-            super::hub::Form::Scene,
-            screen,
-            current,
-            CAP_SCENE | CAP_GLYPH_REF | CAP_BITMAP_FALLBACK,
-        )
-        .expect("full view");
-    assert_eq!(negotiated, CAP_SCENE | CAP_GLYPH_REF | CAP_BITMAP_FALLBACK);
-    let (fallback, _, negotiated_fb) = hub
-        .attach(
-            super::hub::Form::Scene,
-            screen,
-            current,
-            CAP_SCENE | CAP_BITMAP_FALLBACK,
-        )
-        .expect("fallback view");
-    assert_eq!(negotiated_fb, CAP_SCENE | CAP_BITMAP_FALLBACK);
+    assert_eq!(
+        hub.attach(super::hub::Form::Scene, screen, current, 0),
+        Err(super::hub::AttachError::Capability)
+    );
+    let (view, _, negotiated) = hub
+        .attach(super::hub::Form::Scene, screen, current, CAP_SCENE)
+        .expect("scene view");
+    assert_eq!(negotiated, CAP_SCENE);
 
     #[cfg(feature = "localpage")]
     {
         use crate::shared::route::PageId;
         use crate::shared::snapshot::FrameSnapshot;
-        use alloc::string::String;
+        use crate::shared::snapshot::codec::{self, SnapshotArena};
 
         let mut snapshot = FrameSnapshot {
             page: PageId::Menu,
             ..Default::default()
         };
-        let pixels = vec![0x33u8; 160 * 120 * 2];
+        let pixels = pattern(160, 120, 3);
         let offer = |hub: &mut Hub, snapshot: &FrameSnapshot, pixels: &[u8]| {
             hub.offer_snapshot_with_pixels(
                 screen,
@@ -142,99 +211,86 @@ fn scene_host_simulation_covers_views_chunks_cache_resize_and_fallback_classes_s
                     width: 160,
                     height: 120,
                 }),
+                crate::shared::snapshot::FrameOverrides::default(),
             );
         };
         offer(&mut hub, &snapshot, &pixels);
-
-        let mut full_frames = Vec::new();
-        let mut saw_fallback = false;
-        loop {
-            let before = full_frames.len();
-            let batch = drain_outgoing(&mut hub, full);
-            full_frames.extend(batch);
-            let fb = drain_outgoing(&mut hub, fallback);
-            for frame in &fb {
-                wire_roundtrip(frame);
-                match frame.kind {
-                    FrameKind::Baseline | FrameKind::Patch => {
-                        let patch = iot_core::ui::scene::ScenePatch::decode(&frame.payload)
-                            .expect("scene patch decodes");
-                        assert!(patch.nodes.len() <= SCENE_CHUNK_NODES);
-                        if patch
-                            .nodes
-                            .iter()
-                            .any(|node| matches!(node.kind, SceneNodeKind::Bitmap(_)))
-                        {
-                            saw_fallback = true;
-                        }
-                        assert!(
-                            patch
-                                .nodes
-                                .iter()
-                                .all(|node| !matches!(node.kind, SceneNodeKind::Text { .. })),
-                            "fallback class has no glyph text leaves"
-                        );
-                    }
-                    FrameKind::Resource => assert!(frame.payload.len() >= 4),
-                    other => panic!("unexpected scene frame {other:?}"),
-                }
-            }
-            if before == full_frames.len() && fb.is_empty() {
-                break;
-            }
-        }
-        for frame in &full_frames {
+        let frames = drain_outgoing(&mut hub, view);
+        for frame in &frames {
             wire_roundtrip(frame);
-            match frame.kind {
-                FrameKind::Baseline | FrameKind::Patch => {
-                    let patch = iot_core::ui::scene::ScenePatch::decode(&frame.payload)
-                        .expect("scene patch decodes");
-                    assert!(patch.nodes.len() <= SCENE_CHUNK_NODES);
-                }
-                FrameKind::Resource => assert!(frame.payload.len() >= 4),
-                other => panic!("unexpected scene frame {other:?}"),
-            }
+            assert!(matches!(frame.kind, FrameKind::Baseline | FrameKind::Patch));
         }
-        assert!(
-            saw_fallback,
-            "text leaves became device bitmaps for the fallback view"
-        );
-        assert!(
-            full_frames
-                .iter()
-                .any(|frame| frame.kind == FrameKind::Baseline),
-            "new views start from a full baseline"
-        );
+        assert!(frames.iter().any(|frame| frame.kind == FrameKind::Baseline));
+        assert!(!frames.iter().any(|frame| frame.kind == FrameKind::Patch));
+        let baseline =
+            assemble_snapshot_chunks(&frames, FrameKind::Baseline).expect("baseline chunks");
+        let mut arena = SnapshotArena::default();
+        let decoded = codec::decode_frame(&baseline, &mut arena).expect("baseline decodes");
+        assert_eq!(decoded.page, PageId::Menu);
+        assert_eq!(decoded.screen_width, 160);
+        assert_eq!(decoded.screen_height, 120);
 
-        // A later page change is an incremental patch, not another full baseline, and cached
-        // resources are not shipped repeatedly.
+        // A page change on an idle view travels as a delta against that baseline.
         snapshot.page = PageId::Lighting;
         offer(&mut hub, &snapshot, &pixels);
-        let delta_full = drain_outgoing(&mut hub, full);
-        let _ = drain_outgoing(&mut hub, fallback);
+        let delta_frames = drain_outgoing(&mut hub, view);
         assert!(
-            delta_full
+            delta_frames
                 .iter()
                 .any(|frame| frame.kind == FrameKind::Patch)
-                || delta_full.is_empty(),
-            "changed page travels as an incremental patch or unchanged layout"
         );
-        let _ = String::new();
-        assert!(hub.scenes[0].encoded() >= 1);
-        assert!(hub.scenes[0].cached_resources() >= 1);
+        assert!(
+            !delta_frames
+                .iter()
+                .any(|frame| frame.kind == FrameKind::Baseline)
+        );
+        let delta =
+            assemble_snapshot_chunks(&delta_frames, FrameKind::Patch).expect("delta chunks");
+        let (next, updated) =
+            codec::decode_update(&baseline, &delta, &mut arena).expect("delta applies to baseline");
+        assert_eq!(updated.page, PageId::Lighting);
+        let baseline = next;
 
-        // Resize bumps viewport/layout generations, rejects the old input generations, and
-        // sends a full baseline to the already attached views.
+        // Camera frames travel as real image resources in the fixed camera slot.
+        snapshot.page = PageId::Camera;
+        offer(&mut hub, &snapshot, &pixels);
+        let camera_frames = drain_outgoing(&mut hub, view);
+        let resources: Vec<_> = camera_frames
+            .iter()
+            .filter(|frame| frame.kind == FrameKind::Resource)
+            .collect();
+        assert!(!resources.is_empty(), "camera frame is sent as a resource");
+        for frame in &resources {
+            wire_roundtrip(frame);
+            let payload = &frame.payload;
+            assert!(payload.len() >= scene::RESOURCE_CHUNK_HEADER_BYTES);
+            assert_eq!(
+                u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]),
+                scene::CAMERA_FRAME_RESOURCE
+            );
+            assert_eq!(payload[4], scene::RESOURCE_KIND_RGB565);
+            assert_eq!(u16::from_le_bytes([payload[5], payload[6]]), 160);
+            assert_eq!(u16::from_le_bytes([payload[7], payload[8]]), 120);
+        }
+        assert!(hub.scenes[0].encoded() >= 2);
+        assert!(hub.scenes[0].cached_resources() >= 1);
+        let delta = assemble_snapshot_chunks(&camera_frames, FrameKind::Patch)
+            .expect("camera snapshot delta");
+        let (next, updated) =
+            codec::decode_update(&baseline, &delta, &mut arena).expect("camera delta applies");
+        assert_eq!(updated.page, PageId::Camera);
+
+        // Resize bumps generations, rejects old input generations, and resends a baseline.
         let mut resized = topology;
         assert!(resized.resize_virtual(screen, 200, 150));
         hub.sync_topology(resized);
         let moved = screen_gens(&hub, screen);
         assert_ne!(moved.viewport_gen, current.viewport_gen);
         assert_eq!(moved.topology_gen, current.topology_gen + 1);
-        assert!(!hub.accepts_generations(full, current));
+        assert!(!hub.accepts_generations(view, current));
         assert_eq!(
             hub.pointer(
-                full,
+                view,
                 current,
                 PointerInput {
                     id: 1,
@@ -246,7 +302,7 @@ fn scene_host_simulation_covers_views_chunks_cache_resize_and_fallback_classes_s
             ),
             Err(SemanticError::Stale)
         );
-        let pixels = vec![0x55u8; 200 * 150 * 2];
+        let pixels = pattern(200, 150, 5);
         hub.offer_snapshot_with_pixels(
             screen,
             &snapshot,
@@ -255,160 +311,30 @@ fn scene_host_simulation_covers_views_chunks_cache_resize_and_fallback_classes_s
                 width: 200,
                 height: 150,
             }),
+            crate::shared::snapshot::FrameOverrides::default(),
         );
-        let baseline = hub.take_outgoing(full).expect("resize baseline");
-        assert_eq!(baseline.kind, FrameKind::Baseline);
-        assert_eq!(baseline.generations, moved);
-        let patch = iot_core::ui::scene::ScenePatch::decode(&baseline.payload).expect("decodes");
-        assert!(patch.full, "resize starts from a complete scene");
-    }
-
-    hub.detach(full);
-    hub.detach(fallback);
-    assert!(!hub.has_demand(screen));
-}
-
-fn scene_host_simulation_heavy_pages_fall_back_with_hysteresis_and_bounded_cache_script() {
-    use iot_core::ui::{Rect, SceneBuilder, SceneKey};
-
-    fn heavy_scene(count: u16) -> iot_core::ui::scene::Scene {
-        let mut builder = SceneBuilder::new(None);
-        builder.open(SceneKey::of(0, 0), Rect::new(0, 0, 8, 4));
-        for index in 0..count {
-            builder.node(
-                SceneKey::of(1, index),
-                Rect::new(0, i32::from(index), 8, 4),
-                SceneNodeKind::Text {
-                    run: iot_core::ui::TextRun {
-                        bytes: vec![b'x'; 1],
-                        font: ResourceHash(1),
-                        color: 0,
-                        size_px: 8,
-                        glyphs: Vec::new(),
-                    },
-                },
-            );
-        }
-        builder.close();
-        let mut scene = builder.finish();
-        scene.intern_resource(Resource {
-            hash: ResourceHash(1),
-            kind: ResourceKind::Font,
-            len: 1,
-            width: 1,
-            height: 1,
-        });
-        scene
-    }
-
-    let gens = || Generations::new(0, 1, 1, 1, 1);
-    let mut screen = SceneScreen::new(0);
-    assert!(screen.add_view(1, scene::DEVICE_CAPS));
-    let pixels = pattern(64, 64, 3);
-    let frame = |screen: &mut SceneScreen, count: u16| {
-        let scene = heavy_scene(count);
-        let mut sent = screen.update_with_frame(
-            &scene,
-            gens(),
-            Some(ScenePixels {
-                pixels: &pixels,
-                width: 64,
-                height: 64,
-            }),
-        );
-        let mut baseline = None;
-        let mut has_text = false;
-        while let Some(send) = sent.first().cloned() {
-            if send.2.kind == FrameKind::Resource {
-                assert!(send.2.payload.len() >= 4);
-                sent = screen.ack(1, send.1);
-                continue;
-            }
-            let patch = iot_core::ui::scene::ScenePatch::decode(&send.2.payload).expect("decodes");
-            if send.2.kind == FrameKind::Baseline {
-                baseline = Some(patch.full);
-            }
-            has_text |= patch
-                .nodes
+        let resized_frames = drain_outgoing(&mut hub, view);
+        assert!(
+            resized_frames
                 .iter()
-                .any(|node| matches!(node.kind, SceneNodeKind::Text { .. }));
-            sent = screen.ack(1, send.1);
-        }
-        (baseline, has_text)
-    };
-
-    let heavy = u16::try_from(SCENE_HEAVY_NODES).unwrap() + 8;
-    // Frame 1 is below the fallback streak threshold: still full on the first pass.
-    let (_, text) = frame(&mut screen, heavy);
-    assert!(text, "first heavy frame only starts the hysteresis streak");
-    // Second consecutive heavy frame crosses FALLBACK_HYSTERESIS and switches to bitmaps.
-    let (baseline, text) = frame(&mut screen, heavy);
-    assert_eq!(
-        baseline,
-        Some(true),
-        "switching class sends a fresh baseline"
-    );
-    assert!(!text, "heavy scene uses device bitmap leaves");
-    assert!(screen.cached_bytes() <= scene::MAX_SCENE_RESOURCE_BYTES);
-
-    // Returning light is delayed by RECOVER_HYSTERESIS (4) consecutive frames.
-    for step in 1..=3 {
-        let (baseline, text) = frame(&mut screen, 4);
-        assert_eq!(baseline, None, "recovery frame {step} stays in fallback");
-        assert!(!text);
-    }
-    let (baseline, text) = frame(&mut screen, 4);
-    assert_eq!(
-        baseline,
-        Some(true),
-        "fourth recovered frame returns to full scene"
-    );
-    assert!(text);
-
-    // Cache budget: fill beyond 512 KiB and keep only the newest bytes.
-    let mut cache_screen = SceneScreen::new(0);
-    assert!(cache_screen.add_view(1, scene::DEVICE_CAPS));
-    let mut builder = SceneBuilder::new(None);
-    for index in 0..80u16 {
-        let hash = ResourceHash::of(&index.to_le_bytes());
-        builder.intern_resource(Resource {
-            hash,
-            kind: ResourceKind::Bitmap,
-            len: 64 * 64 * 2,
-            width: 64,
-            height: 64,
-        });
-        builder.node(
-            SceneKey::of(2, index),
-            Rect::new(0, i32::from(index), 64, 64),
-            SceneNodeKind::Bitmap(iot_core::ui::scene::BitmapFallback {
-                resource: hash,
-                width: 64,
-                height: 64,
-            }),
+                .any(|frame| frame.kind == FrameKind::Baseline)
         );
+        assert!(
+            !resized_frames
+                .iter()
+                .any(|frame| frame.kind == FrameKind::Patch)
+        );
+        let baseline = assemble_snapshot_chunks(&resized_frames, FrameKind::Baseline)
+            .expect("resize baseline chunks");
+        let decoded = codec::decode_frame(&baseline, &mut arena).expect("resize baseline decodes");
+        assert_eq!(decoded.screen_width, 200);
+        assert_eq!(decoded.screen_height, 150);
+        assert_eq!(resized_frames[0].generations, moved);
+        let _ = next;
     }
-    let scene = builder.finish();
-    let mut sent = cache_screen.update_with_frame(
-        &scene,
-        gens(),
-        Some(ScenePixels {
-            pixels: &pixels,
-            width: 64,
-            height: 64,
-        }),
-    );
-    while let Some(send) = sent.first().cloned() {
-        sent = cache_screen.ack(1, send.1);
-    }
-    assert!(
-        cache_screen.cached_bytes() <= scene::MAX_SCENE_RESOURCE_BYTES,
-        "resource cache stays within 512 KiB"
-    );
-    assert!(
-        cache_screen.cached_bytes() > 0 && cache_screen.cached_bytes() < 80 * 64 * 64 * 2,
-        "old bitmap entries are evicted rather than kept beyond the budget"
-    );
+
+    hub.detach(view);
+    assert!(!hub.has_demand(screen));
 }
 
 fn mirror_host_simulation_covers_damage_ack_timeout_latest_wins_and_failures_script() {
@@ -600,6 +526,7 @@ fn semantic_host_simulation_covers_focus_ime_hit_resize_reconnect_and_preemption
     assert_eq!(
         hub.next_semantic(),
         Some(InputEvent::Ime {
+            tag: 12,
             bytes: b"hello".to_vec()
         })
     );
@@ -639,7 +566,13 @@ fn semantic_host_simulation_covers_focus_ime_hit_resize_reconnect_and_preemption
     );
 
     // Physical touch preempts and cancels the held remote contact.
-    let mut arbiter = RemoteArbiter::new(screen, current.topology_gen, current.viewport_gen);
+    let mut arbiter = RemoteArbiter::new(
+        screen,
+        current.topology_gen,
+        current.viewport_gen,
+        current.layout_gen,
+        current.state_epoch,
+    );
     assert!(arbiter.accept(remote, 1).is_some());
     assert_eq!(arbiter.held_count(), 1);
     let physical = TouchInput::Touch(TouchEvent {
@@ -663,6 +596,42 @@ fn semantic_host_simulation_covers_focus_ime_hit_resize_reconnect_and_preemption
         arbiter.accept(remote, 1).is_none(),
         "remote preempted while physical held"
     );
+
+    // Remote button edges share the view input sequence and become device-side clicks.
+    hub.set_buttons(vec![ButtonInfo {
+        id: 0,
+        label: "Boot",
+    }]);
+    hub.button(
+        view,
+        current,
+        ButtonInput {
+            id: 0,
+            seq: 2,
+            phase: ButtonPhase::Down,
+        },
+    )
+    .expect("remote down");
+    let button_down = hub.next_remote_button().expect("queued button down");
+    assert_eq!(arbiter.accept_button(button_down, 1), Some((0, true)));
+    let mut recognizer = ButtonRecognizer::new();
+    assert!(recognizer.press(1));
+    hub.button(
+        view,
+        current,
+        ButtonInput {
+            id: 0,
+            seq: 3,
+            phase: ButtonPhase::Up,
+        },
+    )
+    .expect("remote up");
+    let button_up = hub.next_remote_button().expect("queued button up");
+    assert_eq!(arbiter.accept_button(button_up, 60), Some((0, false)));
+    let mut button_events = Vec::new();
+    assert!(recognizer.release(60, &mut |event| button_events.push(event)));
+    assert_eq!(button_events, vec![TouchInput::Button(ButtonEvent::Click)]);
+    assert_eq!(arbiter.note_physical_buttons(1), 0);
 
     // Resize resynchronises with a full baseline at the new generations.
     let mut resized = topology;
@@ -778,14 +747,105 @@ fn topology_simulation_detaches_removed_screens_without_disturbing_others_script
 
 #[cfg(test)]
 #[test]
-fn scene_host_simulation_covers_views_chunks_cache_resize_and_fallback_classes() {
-    scene_host_simulation_covers_views_chunks_cache_resize_and_fallback_classes_script();
+fn scene_host_simulation_covers_snapshot_chunks_resources_resize_and_delta() {
+    scene_host_simulation_covers_snapshot_chunks_resources_resize_and_delta_script();
 }
 
-#[cfg(test)]
+#[cfg(all(feature = "localpage", feature = "remote-scene"))]
 #[test]
-fn scene_host_simulation_heavy_pages_fall_back_with_hysteresis_and_bounded_cache() {
-    scene_host_simulation_heavy_pages_fall_back_with_hysteresis_and_bounded_cache_script();
+fn camera_scene_snapshot_carries_readout_overrides_and_resends_resources_on_reconnect() {
+    use crate::shared::route::PageId;
+    use crate::shared::snapshot::FrameSnapshot;
+    use crate::shared::snapshot::codec::{self, FrameOverrides, SnapshotArena};
+    use iot_core::drivers::camera::{CameraCounters, CameraSnapshot};
+
+    let (topology, ids) = virtual_topology(&[(160, 120)]);
+    let screen = ids[0];
+    let mut hub = Hub::new();
+    hub.sync_topology(topology);
+    let current = screen_gens(&hub, screen);
+    let (view, _, _) = hub
+        .attach(super::hub::Form::Scene, screen, current, CAP_SCENE)
+        .expect("scene view");
+    let snapshot = FrameSnapshot {
+        page: PageId::Camera,
+        ..Default::default()
+    };
+    let readout = CameraSnapshot {
+        counters: CameraCounters {
+            frames: 17,
+            repeated: 1,
+            restarts: 2,
+            finished: 18,
+        },
+        geometry: None,
+        starting: false,
+        fault: None,
+    };
+    let mut overrides = FrameOverrides {
+        ground: Some(Some(iot_core::light::Rgb(0, 0, 0))),
+        fps: Some(41),
+        debug: Some(true),
+        camera: Some(readout),
+        ..FrameOverrides::default()
+    };
+    let pixels_a = pattern(160, 120, 3);
+    let offer = |hub: &mut Hub, pixels: &[u8], overrides: FrameOverrides| {
+        hub.offer_snapshot_with_pixels(
+            screen,
+            &snapshot,
+            Some(ScenePixels {
+                pixels,
+                width: 160,
+                height: 120,
+            }),
+            overrides,
+        );
+    };
+    offer(&mut hub, &pixels_a, overrides);
+    let frames = drain_outgoing(&mut hub, view);
+    assert!(frames.iter().any(|frame| frame.kind == FrameKind::Resource));
+    let baseline = assemble_snapshot_chunks(&frames, FrameKind::Baseline).expect("baseline");
+    let mut arena = SnapshotArena::default();
+    let decoded = codec::decode_frame(&baseline, &mut arena).expect("decodes");
+    assert_eq!(decoded.camera, readout);
+    assert_eq!(decoded.fps, 41);
+    assert!(decoded.debug);
+    assert_eq!(decoded.ground, Some(iot_core::light::Rgb(0, 0, 0)));
+    assert_eq!((decoded.screen_width, decoded.screen_height), (160, 120));
+
+    // An unchanged raw picture is not resent; only the snapshot delta carries the FPS tick.
+    overrides.fps = Some(42);
+    offer(&mut hub, &pixels_a, overrides);
+    let frames = drain_outgoing(&mut hub, view);
+    assert!(!frames.iter().any(|frame| frame.kind == FrameKind::Resource));
+    let delta = assemble_snapshot_chunks(&frames, FrameKind::Patch).expect("patch");
+    let (baseline, decoded) = codec::decode_update(&baseline, &delta, &mut arena).expect("delta");
+    assert_eq!(decoded.fps, 42);
+
+    // A fresh view receives the current raw resource before the snapshot baseline.
+    let (next_view, _, _) = hub
+        .attach(super::hub::Form::Scene, screen, current, CAP_SCENE)
+        .expect("reconnected view");
+    let replay = drain_outgoing(&mut hub, next_view);
+    let first_resource = replay
+        .iter()
+        .position(|frame| frame.kind == FrameKind::Resource)
+        .expect("replayed camera resource");
+    let first_baseline = replay
+        .iter()
+        .position(|frame| frame.kind == FrameKind::Baseline)
+        .expect("replayed baseline");
+    assert!(first_resource < first_baseline);
+    hub.detach(next_view);
+
+    // A changed picture replaces the cached resource and is sent as a new complete update.
+    let pixels_b = pattern(160, 120, 7);
+    offer(&mut hub, &pixels_b, overrides);
+    let frames = drain_outgoing(&mut hub, view);
+    assert!(frames.iter().any(|frame| frame.kind == FrameKind::Resource));
+    let _ = baseline;
+    hub.detach(view);
 }
 
 #[cfg(test)]
@@ -860,20 +920,13 @@ fn host_measurements_for_records() {
         let mut ui = surface::headless_for(paint, presentation);
         descriptor(page).view()(&snapshot, &mut ui);
         surface::finish(&mut ui);
-        let scene = ui.project_scene(None);
         let tree = ui.project_semantic();
         let build_us = build_start.elapsed().as_micros();
-        let nodes = scene.nodes().count();
-        let patch = iot_core::ui::scene::ScenePatch {
-            full: true,
-            nodes: scene.nodes().cloned().collect(),
-            removed: Vec::new(),
-            resources: scene.resources().to_vec(),
-        };
-        let chunks = patch.chunks(SCENE_CHUNK_NODES);
         let encode_start = Instant::now();
-        let bytes: usize = chunks.iter().map(|chunk| chunk.encode().len()).sum();
+        let encoded = crate::shared::snapshot::codec::encode_frame(&snapshot);
+        let bytes = encoded.len();
         let encode_us = encode_start.elapsed().as_micros();
+        let chunks = bytes.div_ceil(super::scene::SCENE_CHUNK_BYTES);
         let semantic_start = Instant::now();
         let semantic_bytes = semantic::encode_snapshot(&tree, generations).len();
         let semantic_us = semantic_start.elapsed().as_micros();
@@ -884,35 +937,137 @@ fn host_measurements_for_records() {
         total_scene_bytes += bytes;
         total_build_us += build_us;
         total_encode_us += encode_us;
-        max_scene_nodes = max_scene_nodes.max(nodes);
+        max_scene_nodes = max_scene_nodes.max(bytes);
         max_semantic_bytes = max_semantic_bytes.max(semantic_bytes);
         total_semantic_us += semantic_us;
         max_semantic_us = max_semantic_us.max(semantic_us);
         if report {
             std::println!(
-                "page={page:?} nodes={nodes} scene_bytes={bytes} chunks={} build_us={build_us} encode_us={encode_us} semantic_bytes={semantic_bytes} semantic_us={semantic_us}",
-                chunks.len()
+                "page={page:?} snapshot_bytes={bytes} chunks={chunks} build_us={build_us} encode_us={encode_us} semantic_bytes={semantic_bytes} semantic_us={semantic_us}"
             );
         }
-        assert!(nodes > 0, "{page:?} projects a non-empty scene");
+        assert!(bytes > 0, "{page:?} encodes a non-empty snapshot");
     }
 
-    // Mirror comparison on one full 320x240 RGB565 frame: JPEG keyframe and a small raw patch.
-    let pixels = pattern(PANEL_COLUMNS, 240, 9);
+    // Mirror comparison on one full 320x240 RGB565 frame: JPEG keyframe qualities, pixel diff
+    // against the RGB565 source, and a small RAW patch checked for byte-exact reconstruction.
+    let (frame_w, frame_h) = (PANEL_COLUMNS, 240usize);
+    let pixels = ui_frame(frame_w, frame_h, 9);
+    let mut source_rgb = vec![0u8; frame_w * frame_h * 3];
+    for (index, chunk) in pixels.as_chunks::<2>().0.iter().enumerate() {
+        let value = u16::from_be_bytes([chunk[0], chunk[1]]);
+        let r5 = (value >> 11) & 0x1f;
+        let g6 = (value >> 5) & 0x3f;
+        let b5 = value & 0x1f;
+        let rgb = [
+            ((r5 << 3) | (r5 >> 2)) as u8,
+            ((g6 << 2) | (g6 >> 4)) as u8,
+            ((b5 << 3) | (b5 >> 2)) as u8,
+        ];
+        source_rgb[index * 3..index * 3 + 3].copy_from_slice(&rgb);
+    }
     let mut buffer = vec![0u8; mirror::KEYFRAME_MAX_BYTES];
-    let mirror_start = Instant::now();
-    let jpeg_len = mirror::encode_keyframe(&pixels, PANEL_COLUMNS, 240, &mut buffer)
-        .expect("keyframe fits the 40 KiB ceiling");
-    let mirror_us = mirror_start.elapsed().as_micros();
+    let mut decoded = vec![0u8; frame_w * frame_h * 3];
+    let qualities = [20u8, 35, 50, 65, 80, 95];
+    let mut default_jpeg_len = 0usize;
+    let mut default_jpeg_us = 0u128;
+    {
+        let mut decoded = decoded.as_mut_slice();
+        let mut buffer = buffer.as_mut_slice();
+        let mut compare = |quality: u8, report: bool| {
+            let mut total_us = 0u128;
+            let mut bytes = 0usize;
+            for _ in 0..3 {
+                let start = Instant::now();
+                bytes = mirror::encode_keyframe(&pixels, frame_w, frame_h, quality, &mut buffer)
+                    .expect("keyframe fits the 40 KiB ceiling");
+                total_us += start.elapsed().as_micros();
+            }
+            let us = total_us / 3;
+            assert!(media::decode_jpeg_rgb(
+                &buffer[..bytes],
+                frame_w,
+                frame_h,
+                &mut decoded
+            ));
+            let mut abs_sum = 0u64;
+            let mut sq_sum = 0u64;
+            let mut over = 0usize;
+            let threshold = 24i32;
+            for (source, pixel) in source_rgb
+                .as_chunks::<3>()
+                .0
+                .iter()
+                .zip(decoded.as_chunks::<3>().0)
+            {
+                let mut pixel_over = false;
+                for channel in 0..3 {
+                    let diff = i32::from(source[channel]) - i32::from(pixel[channel]);
+                    let abs = diff.unsigned_abs();
+                    abs_sum += u64::from(abs);
+                    sq_sum += (diff * diff) as u64;
+                    if abs > threshold as u32 {
+                        pixel_over = true;
+                    }
+                }
+                if pixel_over {
+                    over += 1;
+                }
+            }
+            let samples = (frame_w * frame_h * 3) as f64;
+            let pixels = (frame_w * frame_h) as f64;
+            let mae = abs_sum as f64 / samples;
+            let mse = sq_sum as f64 / samples;
+            let psnr = if mse == 0.0 {
+                f64::INFINITY
+            } else {
+                10.0 * ((255.0 * 255.0) / mse).log10()
+            };
+            let over_ratio = over as f64 / pixels;
+            let est_fps = if us == 0 {
+                0.0
+            } else {
+                1_000_000.0 / us as f64
+            };
+            if quality == super::wire::MIRROR_DEFAULT_QUALITY {
+                default_jpeg_len = bytes;
+                default_jpeg_us = us;
+            }
+            if report {
+                std::println!(
+                    "mirror_keyframe quality={quality} bytes={bytes} encode_us={us} est_fps={est_fps:.1} mae={mae:.3} psnr_db={psnr:.2} over24_ratio={over_ratio:.5}"
+                );
+            }
+            (bytes, us)
+        };
+        for quality in qualities {
+            compare(quality, report);
+        }
+        let _ = compare;
+    }
+    let _ = &mut decoded;
     let mut damage = FrameDamage::NONE;
     let raw_rect = DamageRect::new(6, 4, 16, 16);
     damage.add(raw_rect);
     let raw_start = Instant::now();
-    let raw = mirror::encode_raw(&pixels, PANEL_COLUMNS, 240, &[raw_rect]).expect("raw patch");
+    let raw = mirror::encode_raw(&pixels, frame_w, frame_h, &[raw_rect]).expect("raw patch");
     let raw_us = raw_start.elapsed().as_micros();
-    let _ = damage;
-    assert!(jpeg_len <= mirror::KEYFRAME_MAX_BYTES);
+    let mut restored = vec![0u8; pixels.len()];
+    mirror::apply_raw(&mut restored, frame_w, frame_h, &raw).expect("raw applies");
+    let exact = (4..20).all(|y| {
+        (6..22).all(|x| {
+            let at = (y * frame_w + x) * 2;
+            restored[at..at + 2] == pixels[at..at + 2]
+        })
+    });
+    assert!(
+        exact,
+        "RAW patch reconstructs the damaged pixels byte-exactly"
+    );
+    assert!(default_jpeg_len <= mirror::KEYFRAME_MAX_BYTES);
     assert_eq!(raw.len(), 4 + 1 + 8 + 16 * 16 * 2);
+    let jpeg_len = default_jpeg_len;
+    let mirror_us = default_jpeg_us;
 
     // Host input path: hub pointer validation + arbiter acceptance, measured over 1000 calls.
     let mut hub = Hub::new();
@@ -920,7 +1075,13 @@ fn host_measurements_for_records() {
     let (view, _, _) = hub
         .attach(super::hub::Form::Semantic, 0, current, CAP_SEMANTIC)
         .expect("semantic view");
-    let mut arbiter = RemoteArbiter::new(0, current.topology_gen, current.viewport_gen);
+    let mut arbiter = RemoteArbiter::new(
+        0,
+        current.topology_gen,
+        current.viewport_gen,
+        current.layout_gen,
+        current.state_epoch,
+    );
     let input_start = Instant::now();
     for step in 1..=1000u32 {
         let input = PointerInput {
@@ -938,20 +1099,20 @@ fn host_measurements_for_records() {
         let remote = hub.next_remote().expect("queued");
         let _ = arbiter.accept(remote, u64::from(step));
     }
-    let input_us = input_start.elapsed().as_nanos();
+    let input_ns = input_start.elapsed().as_nanos();
     hub.detach(view);
 
     if report {
         let pages = PageId::ALL.len();
         std::println!(
-            "total pages={pages} total_scene_bytes={total_scene_bytes} avg_scene_bytes={} max_scene_bytes={max_scene_bytes} max_scene_page={max_scene_page:?} max_scene_nodes={max_scene_nodes} total_build_us={total_build_us} total_encode_us={total_encode_us} max_semantic_bytes={max_semantic_bytes} total_semantic_us={total_semantic_us} max_semantic_us={max_semantic_us}",
+            "total pages={pages} total_scene_bytes={total_scene_bytes} avg_scene_bytes={} max_scene_bytes={max_scene_bytes} max_scene_page={max_scene_page:?} max_snapshot_bytes={max_scene_nodes} total_build_us={total_build_us} total_encode_us={total_encode_us} max_semantic_bytes={max_semantic_bytes} total_semantic_us={total_semantic_us} max_semantic_us={max_semantic_us}",
             total_scene_bytes / pages
         );
         std::println!(
-            "mirror_320x240 jpeg_bytes={jpeg_len} jpeg_us={mirror_us} raw_16x16_bytes={} raw_us={raw_us} input_1000_us={} per_input_us={:.3}",
+            "mirror_320x240 default_quality_jpeg_bytes={jpeg_len} default_quality_jpeg_us={mirror_us} raw_16x16_bytes={} raw_us={raw_us} raw_lossless=true input_1000_ns={} per_input_ns={:.3}",
             raw.len(),
-            input_us,
-            input_us as f64 / 1000.0
+            input_ns,
+            input_ns as f64 / 1000.0
         );
     }
     assert!(max_scene_bytes > 0 && max_semantic_bytes > 0);

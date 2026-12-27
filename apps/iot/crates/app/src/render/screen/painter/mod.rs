@@ -4,16 +4,20 @@
 
 use core::any::Any;
 
+use crate::render::RemoteSink;
 use crate::services::camera::CameraPage;
 use crate::services::descriptor;
+use crate::shared::snapshot::FrameOverrides;
 use crate::shared::snapshot::{FrameSnapshot, ScrollShift, StatusSnapshot};
 use crate::shared::surface::{Panel, footer_changed, footer_damage_for, footer_mask_for};
 use crate::shared::ui::foundation::theme::Theme;
 use iot_core::drivers::camera::CameraSnapshot;
+use iot_core::drivers::capture::CapturedFrame;
 use iot_core::drivers::surface::{
     DamageRect, FrameDamage, ScreenContext, ScreenPainter, ScreenTarget,
 };
 use iot_core::light::Rgb;
+use iot_core::remote::ScenePixels;
 use iot_core::ui::{Canvas, FramePrint, Layout, PaintScreen, Presentation, Source, ThemeId};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -56,15 +60,16 @@ pub struct AppPainter {
     footer: Option<FooterPrint>,
     #[cfg(feature = "remote-mirror")]
     capture: iot_core::drivers::capture::CaptureRegistry,
+    remote: Option<&'static dyn RemoteSink>,
 }
 
 #[cfg(feature = "remote-mirror")]
-struct HubCapture;
+struct HubCapture(&'static dyn RemoteSink);
 
 #[cfg(feature = "remote-mirror")]
 impl iot_core::drivers::capture::CaptureSink for HubCapture {
-    fn frame(&mut self, frame: iot_core::drivers::capture::CapturedFrame<'_>) {
-        crate::runtime::feature::remote::hub::offer_frame(frame);
+    fn frame(&mut self, frame: CapturedFrame<'_>) {
+        self.0.offer_frame(frame);
     }
 }
 
@@ -78,12 +83,17 @@ impl AppPainter {
             layout: Layout::EMPTY,
             footer: None,
             #[cfg(feature = "remote-mirror")]
-            capture: {
-                let mut capture = iot_core::drivers::capture::CaptureRegistry::new();
-                capture.install(alloc::boxed::Box::new(HubCapture));
-                capture
-            },
+            capture: iot_core::drivers::capture::CaptureRegistry::new(),
+            remote: None,
         }
+    }
+
+    pub fn with_remote(mut self, remote: &'static dyn RemoteSink) -> Self {
+        #[cfg(feature = "remote-mirror")]
+        self.capture
+            .install(alloc::boxed::Box::new(HubCapture(remote)));
+        self.remote = Some(remote);
+        self
     }
 
     /// The snapshot the buffer holds, when it is the same page and theme as `next`. A theme or
@@ -206,34 +216,33 @@ impl ScreenPainter for AppPainter {
         self.print = Some(next);
         self.footer = Some(FooterPrint::of(frame, self.overlay, context, ground));
         self.last = Some(*frame);
-        #[cfg(any(
-            feature = "remote-mirror",
-            feature = "remote-semantic",
-            feature = "remote-scene"
-        ))]
-        {
-            use crate::runtime::feature::remote::hub;
+        if let Some(remote) = self.remote {
             #[cfg(feature = "remote-mirror")]
             if iot_core::drivers::capture::wanted(screen_id) {
-                use iot_core::drivers::capture::CapturedFrame;
                 self.capture.deliver(CapturedFrame {
                     screen_id,
                     frame: target.frame,
                     width,
                     height,
                     damage: self.damage,
-                    at_ms: 0,
+                    at_ms: embassy_time::Instant::now().as_millis(),
                 });
             }
-            if hub::has_demand(screen_id) {
-                hub::offer_snapshot_with_pixels(
+            if remote.has_demand(screen_id) {
+                remote.offer_snapshot_with_pixels(
                     screen_id,
                     frame,
-                    Some(crate::runtime::feature::remote::ScenePixels {
+                    Some(ScenePixels {
                         pixels: target.frame,
                         width,
                         height,
                     }),
+                    FrameOverrides {
+                        ground: Some(target.ground),
+                        fps: Some(context.fps),
+                        debug: Some(self.overlay),
+                        ..FrameOverrides::default()
+                    },
                 );
             }
         }
@@ -259,6 +268,28 @@ impl ScreenPainter for AppPainter {
         let width = target.width;
         let height = target.height;
         let ground = target.ground;
+        if let Some(remote) = self.remote
+            && remote.has_demand(screen_id)
+        {
+            // The resource is the raw camera picture; the browser re-applies the same page ink
+            // from the snapshot instead of inheriting a double-painted overlay.
+            remote.offer_snapshot_with_pixels(
+                screen_id,
+                frame,
+                Some(ScenePixels {
+                    pixels: &*target.frame,
+                    width,
+                    height,
+                }),
+                FrameOverrides {
+                    ground: Some(Some(Rgb(0, 0, 0))),
+                    fps: Some(context.fps),
+                    debug: Some(self.overlay),
+                    camera: Some(readout),
+                    ..FrameOverrides::default()
+                },
+            );
+        }
         {
             let mut panel = self.panel(
                 ScreenTarget {
@@ -280,36 +311,16 @@ impl ScreenPainter for AppPainter {
         // from them.
         self.reset();
         self.footer = Some(FooterPrint::of(frame, self.overlay, context, ground));
-        #[cfg(any(
-            feature = "remote-mirror",
-            feature = "remote-semantic",
-            feature = "remote-scene"
-        ))]
-        {
-            use crate::runtime::feature::remote::hub;
-            #[cfg(feature = "remote-mirror")]
-            if iot_core::drivers::capture::wanted(screen_id) {
-                use iot_core::drivers::capture::CapturedFrame;
-                self.capture.deliver(CapturedFrame {
-                    screen_id,
-                    frame: &*target.frame,
-                    width,
-                    height,
-                    damage: self.damage,
-                    at_ms: 0,
-                });
-            }
-            if hub::has_demand(screen_id) {
-                hub::offer_snapshot_with_pixels(
-                    screen_id,
-                    frame,
-                    Some(crate::runtime::feature::remote::ScenePixels {
-                        pixels: &*target.frame,
-                        width,
-                        height,
-                    }),
-                );
-            }
+        #[cfg(feature = "remote-mirror")]
+        if iot_core::drivers::capture::wanted(screen_id) {
+            self.capture.deliver(CapturedFrame {
+                screen_id,
+                frame: &*target.frame,
+                width,
+                height,
+                damage: self.damage,
+                at_ms: embassy_time::Instant::now().as_millis(),
+            });
         }
     }
 

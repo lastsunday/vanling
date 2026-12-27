@@ -14,6 +14,7 @@ use alloc::boxed::Box;
 use core::future::Future;
 use core::pin::Pin;
 
+use crate::render::RemoteSink;
 use crate::render::engine::ColorOutput;
 use crate::render::{Appearance, Drive, Renderer, Topic};
 use crate::services::descriptor;
@@ -28,17 +29,22 @@ use iot_core::drivers::surface::{ScreenPainter, ScreenSurface};
 use iot_core::ui::Layout;
 
 /// One wired screen: the page renderer, with the camera attached when there is one.
+/// Kept out of line so the two full-frame snapshots and the painter do not live in the
+/// coordinator task's stack frame during the voice/recording encode chain.
+#[inline(never)]
 pub(crate) fn build(
     instance: u8,
     surface: Box<dyn ScreenSurface>,
     camera: &mut Option<Box<dyn FrameSource + Send>>,
+    remote: &'static dyn RemoteSink,
 ) -> Option<Box<dyn Renderer>> {
     let screen = ScreenRenderer::new(
         instance,
         surface,
-        Box::new(AppPainter::new(OVERLAY)),
+        Box::new(AppPainter::new(OVERLAY).with_remote(remote)),
         OVERLAY,
-    );
+    )
+    .with_remote(remote);
     Some(match camera.take() {
         Some(taken) => Box::new(screen.with_camera(taken)),
         None => Box::new(screen),
@@ -46,7 +52,9 @@ pub(crate) fn build(
 }
 
 pub struct ScreenRenderer {
+    instance: u8,
     surface: Box<dyn ScreenSurface>,
+    remote: Option<&'static dyn RemoteSink>,
     topics: [Topic; 1],
     color: ColorOutput,
     /// The breath the glass draws, from the frame's composition.
@@ -79,13 +87,15 @@ pub struct ScreenRenderer {
 
 impl ScreenRenderer {
     pub fn new(
-        _instance: u8,
+        instance: u8,
         surface: Box<dyn ScreenSurface>,
         painter: Box<dyn ScreenPainter>,
         overlay: bool,
     ) -> Self {
         Self {
+            instance,
             surface,
+            remote: None,
             topics: [Topic::Frame],
             color: ColorOutput::new(),
             breath: None,
@@ -108,6 +118,11 @@ impl ScreenRenderer {
 
     pub fn with_camera(mut self, camera: Box<dyn FrameSource + Send>) -> Self {
         self.surface.attach_camera(camera);
+        self
+    }
+
+    pub fn with_remote(mut self, remote: &'static dyn RemoteSink) -> Self {
+        self.remote = Some(remote);
         self
     }
 
@@ -302,6 +317,9 @@ impl Renderer for ScreenRenderer {
     }
 
     fn step(&mut self, now_ms: u32) -> Drive {
+        let mut snapshot_requested = self
+            .remote
+            .is_some_and(|remote| remote.take_snapshot_request(self.instance));
         let bits = self.wanted_bits();
         let live = bits & (media::WANT_VIDEO | media::WANT_REMOTE) != 0;
         let released = self.camera_live && !live;
@@ -320,7 +338,7 @@ impl Renderer for ScreenRenderer {
         }
         if bits & media::WANT_REMOTE != 0 {
             let generation = self.remote_generation();
-            let entered = !self.remote_only;
+            let entered = !self.remote_only || snapshot_requested;
             self.remote_only = true;
             // The browser's picture is event-driven: one paint per frame, none between.
             if (entered || self.remote_shown != Some(generation))
@@ -356,9 +374,10 @@ impl Renderer for ScreenRenderer {
             self.color.forget_color();
             self.present(now_ms);
             self.paint_due(now_ms, true);
+            snapshot_requested = false;
         }
         // A frame the floor turned away is owed to the glass, and no later diff will offer it.
-        self.paint_due(now_ms, false);
+        self.paint_due(now_ms, snapshot_requested);
         if self.breath.is_some() {
             self.present(now_ms);
             self.paint_last(now_ms);

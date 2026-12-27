@@ -25,12 +25,15 @@ pub mod speaker;
 pub mod system;
 
 #[cfg(all(test, feature = "localpage"))]
-mod testkit;
+pub(crate) mod testkit;
 #[cfg(all(test, feature = "localpage"))]
 mod tests;
 
 use crate::shared::intent::{BusinessIntent, MenuIntent, NavigationIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
+#[cfg(feature = "localpage")]
+pub use iot_ui_core::shared::pages::layer::{LocalPage, PageDescriptor, Repaint, ScrollPage};
+pub use iot_ui_core::shared::service::Service;
 
 use self::audio::AudioService;
 use self::certificate::CertificateService;
@@ -46,20 +49,6 @@ use self::server::ServerService;
 use self::settings::SettingsService;
 use self::speaker::SpeakerService;
 use self::system::SystemService;
-
-/// One intent's owner: its own record settles first, then the answer says what the rest of the
-/// device owes.
-pub trait Service {
-    /// Settles one business intent. No geometry: a value that came from the picture is already
-    /// in the intent, and a box the page holds was measured in `LocalPage::remeasure`.
-    fn apply(
-        &mut self,
-        _intent: &BusinessIntent,
-        _state: &mut DeviceState,
-    ) -> (Option<Command>, Effects) {
-        (None, Effects::NONE)
-    }
-}
 
 /// Every service this build has: the shared business plus the page layer, empty when
 /// `localpage` is off.

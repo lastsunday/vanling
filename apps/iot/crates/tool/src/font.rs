@@ -11,7 +11,7 @@ pub fn fonts_dir() -> PathBuf {
 
 /// The table the device includes; it lives in `iot-core` because it is compiled into firmware.
 pub fn table_path() -> PathBuf {
-    crate_dir().join("../core/assets/font/ui12.bin")
+    crate_dir().join("../ui-core/assets/font/ui12.bin")
 }
 
 fn source_path() -> PathBuf {

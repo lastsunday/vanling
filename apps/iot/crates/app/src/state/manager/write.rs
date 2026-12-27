@@ -35,6 +35,10 @@ impl DeviceManager {
                 }
                 business
             }
+            Intent::Semantic(op) => {
+                self.layout = *layout;
+                self.services.on_semantic(&op, &self.state, &self.layout)?
+            }
         };
         self.apply_business(business)
     }

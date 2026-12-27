@@ -3,9 +3,12 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { useRemoteChannel, type RealtimeFrame } from '../src/remoteChannel';
 import {
   CAP_JPEG,
+  CAP_MIRROR_CONFIG,
+  CAP_RAW565,
   CAP_SCENE,
   FrameKind,
   encodeCapabilityPayload,
+  encodeConfig,
   encodeError,
   encodeFrame,
   encodeReady,
@@ -112,13 +115,14 @@ async function mount(
   expect(socket.url).toBe('ws://192.168.1.20/ws/scene');
   expect(JSON.parse(socket.text[0]!)).toEqual({
     t: 'hello',
+    version: 2,
     screen_id: 1,
     key: entry.key,
     caps,
   });
   act(() =>
     socket.textMessage(
-      encodeReady({ screen_id: 1, generations, capabilities: CAP_SCENE, session: 7 }),
+      encodeReady({ screen_id: 1, generations, capabilities: CAP_SCENE, session: 7, buttons: [] }),
     ),
   );
   await waitFor(() => expect(hook.result.current.status).toBe('live'));
@@ -142,7 +146,7 @@ describe('the remote WebSocket channel hook', () => {
 
     const patch = encodeFrame({
       
-        version: 1,
+        version: 2,
         kind: FrameKind.Patch,
         screen_id: 1,
         flags: 0,
@@ -156,7 +160,7 @@ describe('the remote WebSocket channel hook', () => {
     expect(parseAck(socket.text.at(-1)!)).toMatchObject({ seq: 11 });
 
     const capability = encodeFrame({
-        version: 1,
+        version: 2,
         kind: FrameKind.Capability,
         screen_id: 1,
         flags: 0,
@@ -178,6 +182,7 @@ describe('the remote WebSocket channel hook', () => {
       expect(hook.result.current.sendPointer(13, 8, 'up', 3)).toBe(true);
       expect(hook.result.current.sendFocus(9)).toBe(true);
       expect(hook.result.current.sendIme('héllo')).toBe(true);
+      expect(hook.result.current.sendSemanticOp(9, { op: 'activate' })).toBe(true);
       expect(hook.result.current.sendCaps(CAP_JPEG)).toBe(true);
     });
     const sent = socket.text.slice(sentBefore);
@@ -192,14 +197,48 @@ describe('the remote WebSocket channel hook', () => {
     expect(parsePointer(sent[1]!)).toMatchObject({ id: 3, seq: 2, phase: 'up' });
     expect(parseFocus(sent[2]!)).toEqual({ tag: 9, generations });
     expect(parseIme(sent[3]!)).toEqual({ text: 'héllo', generations });
-    expect(JSON.parse(sent[4]!)).toEqual({ t: 'caps', caps: CAP_JPEG });
+    expect(JSON.parse(sent[4]!)).toEqual({
+      t: 'op',
+      screen_id: generations.screen_id,
+      topology_gen: generations.topology_gen,
+      viewport_gen: generations.viewport_gen,
+      layout_gen: generations.layout_gen,
+      state_epoch: generations.state_epoch,
+      tag: 9,
+      seq: 3,
+      op: 'activate',
+    });
+    expect(JSON.parse(sent[5]!)).toEqual({ t: 'caps', caps: CAP_JPEG });
 
-    act(() => socket.textMessage(encodeError('stale', generations)));
-    await waitFor(() => expect(hook.result.current.error).toBe('stale'));
+    const moved = generationsOf(1, 2, 3, 5, 6);
+    act(() => socket.textMessage(encodeError('stale', moved)));
+    await waitFor(() => expect(hook.result.current.generations).toEqual(moved));
+    expect(hook.result.current.error).toBeNull();
+    expect(hook.result.current.status).toBe('live');
+    const resentBefore = socket.text.length;
+    act(() => expect(hook.result.current.sendPointer(1, 2, 'up', 3)).toBe(true));
+    expect(parsePointer(socket.text.slice(resentBefore)[0]!)).toMatchObject({
+      seq: 4,
+      phase: 'up',
+      generations: moved,
+    });
 
     act(() => hook.result.current.detach());
     expect(JSON.parse(socket.text.at(-1)!)).toEqual({ t: 'detach' });
     expect(hook.result.current.status).toBe('detached');
+    hook.unmount();
+  });
+
+  it('treats stale input after a page switch as a silent generation resync', async () => {
+    const { hook, socket } = await mount();
+    const moved = generationsOf(1, 2, 3, 6, 7);
+    act(() => socket.textMessage(encodeError('stale', moved)));
+    await waitFor(() => expect(hook.result.current.generations).toEqual(moved));
+    expect(hook.result.current.error).toBeNull();
+    expect(hook.result.current.status).toBe('live');
+    act(() => socket.fail());
+    await waitFor(() => expect(hook.result.current.status).toBe('closed'));
+    expect(hook.result.current.error).toBeNull();
     hook.unmount();
   });
 
@@ -208,7 +247,7 @@ describe('the remote WebSocket channel hook', () => {
     act(() => socket.binaryMessage(new Uint8Array([1, 2, 3])));
     await waitFor(() => expect(hook.result.current.error).toBe('bad-frame'));
     const badCapability = encodeFrame({
-        version: 1,
+        version: 2,
         kind: FrameKind.Capability,
         screen_id: 1,
         flags: 0,
@@ -222,6 +261,12 @@ describe('the remote WebSocket channel hook', () => {
     await waitFor(() => expect(hook.result.current.error).toBe('bad-message'));
     act(() => socket.textMessage(encodeError('unsupported', generations)));
     await waitFor(() => expect(hook.result.current.error).toBe('unsupported'));
+    act(() => socket.textMessage(encodeError('version', generations)));
+    await waitFor(() => expect(hook.result.current.error).toBe('version'));
+    expect(hook.result.current.status).toBe('error');
+    act(() => socket.textMessage(encodeError('capability', generations)));
+    await waitFor(() => expect(hook.result.current.error).toBe('capability'));
+    expect(hook.result.current.status).toBe('error');
     act(() => socket.fail());
     await waitFor(() => expect(hook.result.current.status).toBe('error'));
     hook.unmount();
@@ -239,6 +284,7 @@ describe('the remote WebSocket channel hook', () => {
     act(() => deniedSocket.open());
     expect(JSON.parse(deniedSocket.text[0]!)).toEqual({
       t: 'hello',
+      version: 2,
       screen_id: 0,
       key: entry.key,
       caps: CAP_JPEG,
@@ -295,18 +341,19 @@ describe('the remote WebSocket channel hook', () => {
     expect(hook.result.current.sendPointer(1, 2, 'down')).toBe(false);
     expect(hook.result.current.sendFocus(1)).toBe(false);
     expect(hook.result.current.sendIme('x')).toBe(false);
+    expect(hook.result.current.sendSemanticOp(1, { op: 'activate' })).toBe(false);
     expect(hook.result.current.sendCaps(CAP_SCENE)).toBe(false);
     const socket = FakeSocket.sockets[0]!;
     act(() => socket.open());
     expect(socket.text[0]).toContain('"t":"hello"');
     act(() =>
       socket.textMessage(
-        encodeReady({ screen_id: 1, generations, capabilities: CAP_SCENE, session: 1 }),
+        encodeReady({ screen_id: 1, generations, capabilities: CAP_SCENE, session: 1, buttons: [] }),
       ),
     );
     await waitFor(() => expect(hook.result.current.status).toBe('live'));
     const baseline = encodeFrame({
-        version: 1,
+        version: 2,
         kind: FrameKind.Baseline,
         screen_id: 1,
         flags: 0,
@@ -320,4 +367,111 @@ describe('the remote WebSocket channel hook', () => {
     expect(frames).toHaveLength(0);
     hook.unmount();
   });
+
+  it('negotiates mirror config in hello, tracks ready/config replies and applies stored config on reconnect', async () => {
+    const mirrorCaps = CAP_RAW565 | CAP_JPEG | CAP_MIRROR_CONFIG;
+    const hook = renderHook(
+      ({ config }: { config: { quality: number; max_fps: number } }) =>
+        useRemoteChannel({
+          form: 'mirror',
+          entry,
+          screenId: 1,
+          capabilities: mirrorCaps,
+          mirrorConfig: config,
+        }),
+      { initialProps: { config: { quality: 80, max_fps: 12 } } },
+    );
+    await waitFor(() => expect(FakeSocket.sockets).toHaveLength(1));
+    const socket = FakeSocket.sockets[0]!;
+    act(() => socket.open());
+    expect(JSON.parse(socket.text[0]!)).toEqual({
+      t: 'hello',
+      version: 2,
+      screen_id: 1,
+      key: entry.key,
+      caps: mirrorCaps,
+      mirror_quality: 80,
+      mirror_fps: 12,
+    });
+    act(() =>
+      socket.textMessage(
+        encodeReady({
+          screen_id: 1,
+          generations,
+          capabilities: mirrorCaps,
+          session: 9,
+          buttons: [],
+          mirror: { quality: 75, max_fps: 10 },
+        }),
+      ),
+    );
+    await waitFor(() => expect(hook.result.current.status).toBe('live'));
+    expect(hook.result.current.mirrorConfig).toEqual({ quality: 75, max_fps: 10 });
+
+    act(() => socket.textMessage(encodeConfig({ quality: 60, max_fps: 8 })));
+    await waitFor(() =>
+      expect(hook.result.current.mirrorConfig).toEqual({ quality: 60, max_fps: 8 }),
+    );
+
+    hook.rerender({ config: { quality: 70, max_fps: 5 } });
+    act(() => hook.result.current.reconnect());
+    await waitFor(() => expect(FakeSocket.sockets).toHaveLength(2));
+    const next = FakeSocket.sockets[1]!;
+    act(() => next.open());
+    expect(JSON.parse(next.text[0]!)).toMatchObject({
+      t: 'hello',
+      mirror_quality: 70,
+      mirror_fps: 5,
+    });
+    expect(hook.result.current.mirrorConfig).toBeNull();
+    hook.unmount();
+  });
+
+  it('exposes reported physical buttons and sends down/up on the shared input sequence', async () => {
+    const hook = renderHook(() =>
+      useRemoteChannel({
+        form: 'mirror',
+        entry,
+        screenId: 1,
+        capabilities: CAP_RAW565,
+      }),
+    );
+    await waitFor(() => expect(FakeSocket.sockets).toHaveLength(1));
+    expect(hook.result.current.buttons).toEqual([]);
+    expect(hook.result.current.sendButton(0, 'down')).toBe(false);
+    const socket = FakeSocket.sockets[0]!;
+    act(() => socket.open());
+    act(() =>
+      socket.textMessage(
+        encodeReady({
+          screen_id: 1,
+          generations,
+          capabilities: CAP_RAW565,
+          session: 3,
+          buttons: [
+            { id: 0, label: 'Boot' },
+            { id: 2, label: 'Key B' },
+          ],
+        }),
+      ),
+    );
+    await waitFor(() => expect(hook.result.current.status).toBe('live'));
+    expect(hook.result.current.buttons).toEqual([
+      { id: 0, label: 'Boot' },
+      { id: 2, label: 'Key B' },
+    ]);
+    expect(hook.result.current.sendPointer(10, 20, 'down', 1)).toBe(true);
+    expect(hook.result.current.sendButton(0, 'down')).toBe(true);
+    expect(hook.result.current.sendButton(0, 'up')).toBe(true);
+    const sent = socket.text.slice(-3).map((message) => JSON.parse(message));
+    expect(sent.map((message) => [message.t, message.seq])).toEqual([
+      ['pointer', 1],
+      ['button', 2],
+      ['button', 3],
+    ]);
+    expect(sent[1]).toMatchObject({ t: 'button', id: 0, phase: 'down', screen_id: 1 });
+    expect(sent[2]).toMatchObject({ t: 'button', id: 0, phase: 'up', screen_id: 1 });
+    hook.unmount();
+  });
+
 });

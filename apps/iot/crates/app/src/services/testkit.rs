@@ -15,6 +15,15 @@ pub fn layout<P: LocalPage>(page: &P, id: PageId) -> Layout {
     layout_of(page, id)
 }
 
+/// A menu grid button's centre: its tag is the page code plus one.
+pub fn button_centre(layout: &Layout, page: PageId) -> Option<(u16, u16)> {
+    let rect = layout.rect(page.code() as u16 + 1)?;
+    Some((
+        u16::try_from(rect.x + rect.w / 2).ok()?,
+        u16::try_from(rect.y + rect.h / 2).ok()?,
+    ))
+}
+
 pub fn tap<P: LocalPage>(page: &mut P, id: PageId, tag: u16) {
     tap_value(page, id, tag, 0);
 }

@@ -1660,6 +1660,47 @@ body {
   white-space: nowrap;
 }
 
+.device-card-remote-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border-top: 1px solid var(--deck-line);
+  background: var(--deck-bg-raised);
+}
+
+.device-card-remote-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.device-card-remote-preview-title {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.device-card-remote-preview .remote-viewport-shell {
+  max-width: none;
+}
+
+.device-card-remote-preview .remote-viewport-scroll {
+  max-height: 360px;
+}
+
+.device-card-remote-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 80px;
+}
+
 .device-card-chevron {
   flex: none;
   display: flex;
@@ -5151,31 +5192,149 @@ button.overview-card:focus-visible {
   min-width: 0;
 }
 
-.remote-viewport,
-.remote-semantic-viewport {
-  position: relative;
+.remote-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.remote-button-replica {
+  min-width: 64px;
+  padding: 7px 16px;
+  color: var(--deck-ink);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid var(--deck-line);
+  border-radius: 8px;
+  background: var(--deck-panel);
+  box-shadow: 0 2px 0 var(--deck-line);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+
+.remote-button-replica.pressed {
+  transform: translateY(2px);
+  border-color: var(--deck-accent);
+  background: color-mix(in srgb, var(--deck-accent) 18%, var(--deck-panel));
+  box-shadow: none;
+}
+
+.remote-button-replica:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.remote-viewport-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   width: 100%;
   max-width: 960px;
-  overflow: hidden;
+  min-width: 0;
+}
+
+.remote-viewport-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.remote-viewport-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--deck-dim);
+  font-size: 11px;
+}
+
+.remote-viewport-size input {
+  width: 64px;
+  padding: 3px 6px;
+  color: var(--deck-ink);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--deck-line);
+  border-radius: 5px;
+  background: var(--deck-panel);
+}
+
+.remote-viewport-button {
+  padding: 4px 10px;
+  color: var(--deck-ink);
+  font: inherit;
+  font-size: 11px;
+  border: 1px solid var(--deck-line);
+  border-radius: 5px;
+  background: var(--deck-panel);
+  cursor: pointer;
+}
+
+.remote-viewport-button.active {
+  border-color: var(--deck-accent);
+  background: color-mix(in srgb, var(--deck-accent) 18%, var(--deck-panel));
+}
+
+.remote-viewport-logical {
+  margin-left: auto;
+  color: var(--deck-dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.remote-viewport-scroll {
+  position: relative;
+  width: 100%;
+  max-height: min(72vh, 900px);
+  overflow: auto;
   border: 1px solid var(--deck-line);
   border-radius: 8px;
   background: var(--deck-code-bg);
+  touch-action: pan-x pan-y;
 }
 
-.remote-semantic-viewport {
-  touch-action: none;
+.remote-viewport-stage {
+  position: relative;
+  min-width: 1px;
+  min-height: 1px;
+}
+
+.remote-viewport-scroll.scroll-touch .remote-canvas,
+.remote-viewport-scroll.scroll-touch .remote-semantic-surface {
+  touch-action: pan-x pan-y;
 }
 
 .remote-canvas {
   display: block;
   width: 100%;
-  height: auto;
+  height: 100%;
   touch-action: none;
   user-select: none;
 }
 
 .remote-mirror-canvas {
   image-rendering: pixelated;
+}
+
+.remote-mirror-config {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  max-width: 960px;
+}
+
+.remote-mirror-readout {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--deck-dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
 .remote-semantic-surface {

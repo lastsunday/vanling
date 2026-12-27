@@ -12,7 +12,7 @@ pub use crate::shared::route::{Navigator, PageId};
 
 pub use crate::shared::model::*;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "localpage"))]
 pub(crate) use self::tests::support as test_support;
 
 #[cfg(all(test, feature = "localpage"))]

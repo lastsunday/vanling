@@ -1,16 +1,9 @@
-//! The HTTP test page's business: one request, one candidate added or dropped, or a run over all.
-
+// The HTTP service and its shared page declaration.
 #[cfg(feature = "localpage")]
-mod env;
-
-#[cfg(feature = "localpage")]
-mod page;
-
-#[cfg(test)]
+pub use iot_ui_core::shared::pages::http::page::HttpPage;
+#[cfg(all(test, feature = "localpage"))]
 mod tests;
-
-#[cfg(feature = "localpage")]
-pub use self::page::HttpPage;
+// The HTTP test page's business: one request, one candidate added or dropped, or a run over all.
 
 use crate::shared::intent::{BusinessIntent, HttpIntent};
 use crate::shared::model::{Command, DeviceState, Effects};

@@ -4,13 +4,7 @@
 pub mod hub;
 pub mod wire;
 
-/// The painted RGB565 frame a scene projection can crop bitmap leaves from.
-#[derive(Clone, Copy)]
-pub struct ScenePixels<'a> {
-    pub pixels: &'a [u8],
-    pub width: usize,
-    pub height: usize,
-}
+pub use iot_core::remote::ScenePixels;
 
 #[cfg(feature = "remote-mirror")]
 pub mod mirror;

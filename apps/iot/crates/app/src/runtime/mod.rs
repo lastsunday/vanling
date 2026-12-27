@@ -7,6 +7,7 @@ pub(crate) mod system;
 pub mod workers;
 
 use crate::runtime::feature::input::IntentBus;
+use crate::runtime::feature::remote::hub::RemoteHub;
 use crate::runtime::workers::{CaptureWindow, FeedWake, MediaWake, Network, Playback, Web};
 use iot_core::boot::Readiness;
 
@@ -28,6 +29,8 @@ pub struct Runtime {
     pub media_wake: MediaWake,
     /// What this boot has proved; the watchdog feeder reads it.
     pub readiness: Readiness,
+    /// The remote-screen views: transport, input and render share one handle per entry.
+    pub remote: RemoteHub,
 }
 
 impl Runtime {
@@ -41,6 +44,7 @@ impl Runtime {
             feed_wake: FeedWake::new(),
             media_wake: MediaWake::new(),
             readiness: Readiness::new(),
+            remote: RemoteHub::new(),
         }
     }
 }

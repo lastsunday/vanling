@@ -1875,6 +1875,7 @@ dependencies = [
  "iot-bsp-esp",
  "iot-chip-esp",
  "iot-core",
+ "iot-ui-core",
  "log",
  "opus1",
  "reqwless",
@@ -1925,6 +1926,7 @@ dependencies = [
 name = "iot-core"
 version = "0.1.0"
 dependencies = [
+ "iot-ui-core",
  "libm",
  "p256 0.14.0",
  "sha2 0.11.3",
@@ -1939,6 +1941,13 @@ dependencies = [
  "opus-pure",
  "opus1",
  "zune-jpeg",
+]
+
+[[package]]
+name = "iot-ui-core"
+version = "0.1.0"
+dependencies = [
+ "libm",
 ]
 
 [[package]]

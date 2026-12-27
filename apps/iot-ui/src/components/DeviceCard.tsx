@@ -1,8 +1,9 @@
-import { useMemo, useState, type DragEvent } from 'react';
+import { lazy, Suspense, useEffect, useId, useMemo, useState, type DragEvent } from 'react';
 import {
   ActionIcon,
   Button,
   Group,
+  Loader,
   Menu,
   Modal,
   Stack,
@@ -35,7 +36,20 @@ import { LocalAccessNotice } from './LocalAccessNotice';
 import { DeviceTaskIndicator } from './DeviceTaskIndicator';
 import { reportFeedback } from './DeviceControls';
 import { useServerStopConfirm } from './ServerStopDialog';
-import { DragIcon, MoreIcon } from './Icons';
+import { CloseIcon, DragIcon, MoreIcon } from './Icons';
+import type { RemoteForm } from '../remoteProtocol';
+
+const RemoteMirrorPage = lazy(() =>
+  import('../pages/RemoteMirrorPage').then((module) => ({ default: module.RemoteMirrorPage })),
+);
+const RemoteSemanticPage = lazy(() =>
+  import('../pages/RemoteSemanticPage').then((module) => ({ default: module.RemoteSemanticPage })),
+);
+const RemoteScenePage = lazy(() =>
+  import('../pages/RemoteScenePage').then((module) => ({ default: module.RemoteScenePage })),
+);
+
+const REMOTE_FORMS: readonly RemoteForm[] = ['mirror', 'semantic', 'scene'];
 
 function fallbackInfo(entry: DeviceEntry): DeviceInfo {
   return {
@@ -92,7 +106,9 @@ export function DeviceCard({
   const available = useMemo(() => availableSections(resolved, state), [resolved, state]);
   const { prefs, update } = useCardSectionPrefs(entry.id);
   const [activeId, setActiveId] = useState<SectionId | null>(null);
+  const [remotePreview, setRemotePreview] = useState<RemoteForm | null>(null);
   const [rebootOpen, setRebootOpen] = useState(false);
+  const previewId = useId();
   const title = displayDeviceTitle(entry.id, entry.label, snapshot.device?.name);
   const status = snapshot.status;
   const info = snapshot.device ?? fallbackInfo(entry);
@@ -107,6 +123,23 @@ export function DeviceCard({
   const canServerConfig = supportsAction(resolved, 'system', 'web-config');
   const sameOrigin = entry.addresses.some((address) => isSameOrigin(address));
   const views = resolved.supported ? resolved.views : [];
+  const remoteForms = REMOTE_FORMS.filter((form) => views.includes(form));
+  useEffect(() => {
+    if (remotePreview && !remoteForms.includes(remotePreview)) {
+      setRemotePreview(null);
+    }
+  }, [remotePreview, remoteForms]);
+  useEffect(() => {
+    if (prefs.hidden) {
+      setRemotePreview(null);
+    }
+  }, [prefs.hidden]);
+  const toggleRemote = (form: RemoteForm) => {
+    if (prefs.hidden) {
+      setHidden(false);
+    }
+    setRemotePreview((current) => (current === form ? null : form));
+  };
   const sendAction: ActionSender = (action) => {
     if (!online) {
       reportFeedback('offline', entry.id);
@@ -228,6 +261,56 @@ export function DeviceCard({
     .filter(Boolean)
     .join(' ');
 
+  const visibleRemotePreview = prefs.hidden ? null : remotePreview;
+  const remotePreviewNode = visibleRemotePreview ? (
+    <section
+      id={`${previewId}-${visibleRemotePreview}`}
+      className="device-card-remote-preview"
+      data-remote-view={visibleRemotePreview}
+      aria-label={t(`nav.${visibleRemotePreview}`)}
+    >
+      <div className="device-card-remote-preview-head">
+        <span className="device-card-remote-preview-title">
+          {t(`remote.${visibleRemotePreview}.title`)}
+        </span>
+        <Group gap={4} wrap="nowrap">
+          <Button
+            size="compact-xs"
+            variant="light"
+            onClick={() => onOpen(visibleRemotePreview)}
+          >
+            {t('device.openPage')}
+          </Button>
+          <ActionIcon
+            size="sm"
+            variant="subtle"
+            color="gray"
+            aria-label={t('device.closePreview')}
+            title={t('device.closePreview')}
+            onClick={() => setRemotePreview(null)}
+          >
+            <CloseIcon size={14} />
+          </ActionIcon>
+        </Group>
+      </div>
+      <Suspense
+        fallback={
+          <div className="device-card-remote-loading">
+            <Loader size="sm" />
+          </div>
+        }
+      >
+        {visibleRemotePreview === 'mirror' ? (
+          <RemoteMirrorPage entry={entry} compact />
+        ) : visibleRemotePreview === 'semantic' ? (
+          <RemoteSemanticPage entry={entry} compact />
+        ) : (
+          <RemoteScenePage entry={entry} compact />
+        )}
+      </Suspense>
+    </section>
+  ) : null;
+
   return (
     <article
       className={classes}
@@ -338,6 +421,7 @@ export function DeviceCard({
         </Menu>
       </div>
 
+
       {state ? (
         <DeviceCardSections
           entry={entry}
@@ -350,6 +434,11 @@ export function DeviceCard({
           online={online}
           views={views}
           available={available}
+          remoteForms={remoteForms}
+          remotePreview={visibleRemotePreview}
+          onToggleRemote={toggleRemote}
+          remotePreviewId={previewId}
+          remotePreviewNode={remotePreviewNode}
           activeId={activeId}
           status={status}
           provisional={snapshot.device === null}

@@ -1,21 +1,35 @@
 //! Device-side remote-screen hub: one shared per-screen encoder and per-view outboxes.
 //! Each form keeps its own sessions and codecs here; the transport only asks which view
 //! has something to send and feeds ACKs and input back in.
+#![cfg_attr(
+    not(any(
+        feature = "remote-mirror",
+        feature = "remote-semantic",
+        feature = "remote-scene"
+    )),
+    allow(dead_code, unused_mut, unused_variables)
+)]
 
 use alloc::collections::VecDeque;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::cell::RefCell;
 
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use iot_core::drivers::capture::{self, CapturedFrame};
-use iot_core::drivers::input::remote::RemoteInput;
-use iot_core::drivers::input::{MAX_TOUCH_POINTS, TouchEvent, TouchPoint, TouchStatus};
+#[cfg(feature = "remote-mirror")]
+use iot_core::drivers::capture;
+use iot_core::drivers::capture::CapturedFrame;
+use iot_core::drivers::input::remote::{RemoteButtonInput, RemoteInput};
+use iot_core::drivers::input::{ButtonInfo, MAX_TOUCH_POINTS, TouchEvent, TouchPoint, TouchStatus};
 use iot_core::remote::{FrameKind, Generations};
 use iot_core::ui::Topology;
 
 use super::wire;
-use super::wire::{ErrorCode, InputEvent, PointerInput, PointerPhase, SemanticError};
+use super::wire::{
+    ButtonInput, ButtonPhase, ErrorCode, InputEvent, PointerInput, PointerPhase, SemanticError,
+    SemanticOp,
+};
 
 #[cfg(feature = "remote-mirror")]
 use super::mirror::{self, MirrorKind, MirrorScreen};
@@ -35,7 +49,7 @@ pub enum Form {
 impl Form {
     pub const fn device_caps(self) -> u32 {
         match self {
-            Self::Mirror => wire::CAP_RAW565 | wire::CAP_JPEG,
+            Self::Mirror => wire::CAP_RAW565 | wire::CAP_JPEG | wire::CAP_MIRROR_CONFIG,
             Self::Semantic => wire::CAP_SEMANTIC,
             Self::Scene => {
                 #[cfg(feature = "remote-scene")]
@@ -59,6 +73,18 @@ impl Form {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachError {
+    Unsupported,
+    Capability,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MirrorConfigError {
+    Unsupported,
+    Capability,
+}
+
 /// One binary frame on a view's outgoing path, before its 24-byte header is attached.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Outgoing {
@@ -75,7 +101,9 @@ struct ViewState {
     id: u32,
     form: Form,
     screen_id: u8,
+    caps: u32,
     queue: VecDeque<Outgoing>,
+    texts: VecDeque<String>,
     detached: bool,
     last_input_seq: u32,
     input_seq_seen: bool,
@@ -96,9 +124,12 @@ pub struct Hub {
     semantics: Vec<SemanticScreen>,
     #[cfg(feature = "remote-scene")]
     pub(super) scenes: Vec<SceneScreen>,
+    buttons: Vec<ButtonInfo>,
     pending_remote: VecDeque<RemoteInput>,
+    pending_buttons: VecDeque<RemoteButtonInput>,
     semantic_events: VecDeque<InputEvent>,
     cancel_remote: bool,
+    snapshot_requests: u64,
 }
 
 impl Hub {
@@ -118,10 +149,22 @@ impl Hub {
             semantics: Vec::new(),
             #[cfg(feature = "remote-scene")]
             scenes: Vec::new(),
+            buttons: Vec::new(),
             pending_remote: VecDeque::new(),
+            pending_buttons: VecDeque::new(),
             semantic_events: VecDeque::new(),
             cancel_remote: false,
+            snapshot_requests: 0,
         }
+    }
+
+    /// Replaces the physical-button capability list reported in `ready`.
+    pub fn set_buttons(&mut self, buttons: Vec<ButtonInfo>) {
+        self.buttons = buttons;
+    }
+
+    pub fn buttons(&self) -> Vec<ButtonInfo> {
+        self.buttons.clone()
     }
 
     pub fn topology(&self) -> &Topology {
@@ -130,6 +173,14 @@ impl Hub {
 
     pub fn current_generations(&self, screen_id: u8) -> Option<Generations> {
         self.topology.presentation(screen_id).map(generations_of)
+    }
+
+    pub fn current_generations_for_view(&self, view: u32) -> Option<Generations> {
+        let state = self
+            .views
+            .iter()
+            .find(|state| state.id == view && !state.detached)?;
+        self.current_generations(state.screen_id)
     }
 
     pub(super) fn sync_topology(&mut self, topology: Topology) {
@@ -150,6 +201,7 @@ impl Hub {
         if removed || previous.topology_gen() != topology.topology_gen() {
             self.cancel_remote = true;
             self.pending_remote.clear();
+            self.pending_buttons.clear();
         }
         #[cfg(feature = "remote-mirror")]
         self.mirrors
@@ -181,6 +233,7 @@ impl Hub {
             return;
         }
         if let Some(previous) = self.controller_lease {
+            self.pending_buttons.clear();
             #[cfg(feature = "remote-semantic")]
             {
                 let screen_id = self
@@ -201,8 +254,6 @@ impl Hub {
             }
             self.cancel_remote = true;
         }
-        #[cfg(not(feature = "remote-semantic"))]
-        let _ = previous;
         self.controller_lease = Some(view);
     }
 
@@ -219,6 +270,24 @@ impl Hub {
         }
     }
 
+    fn push_text(&mut self, view: u32, text: String) {
+        if let Some(state) = self
+            .views
+            .iter_mut()
+            .find(|state| state.id == view && !state.detached)
+            && state.texts.len() < MAX_OUTBOX
+        {
+            state.texts.push_back(text);
+        }
+    }
+
+    pub fn take_text(&mut self, view: u32) -> Option<String> {
+        self.views
+            .iter_mut()
+            .find(|state| state.id == view)
+            .and_then(|state| state.texts.pop_front())
+    }
+
     fn push_many(&mut self, outgoing: Vec<(u32, Outgoing)>) {
         for (view, frame) in outgoing {
             self.push_to(view, frame);
@@ -233,13 +302,32 @@ impl Hub {
         screen_id: u8,
         generations: Generations,
         caps: u32,
-    ) -> Option<(u32, Generations, u32)> {
+    ) -> Result<(u32, Generations, u32), AttachError> {
+        self.attach_with_mirror(form, screen_id, generations, caps, None)
+    }
+
+    /// Mirrors [`Self::attach`], also consuming the client's optional mirror configuration when
+    /// it negotiated [`wire::CAP_MIRROR_CONFIG`]. Legacy clients stay unthrottled.
+    pub fn attach_with_mirror(
+        &mut self,
+        form: Form,
+        screen_id: u8,
+        generations: Generations,
+        caps: u32,
+        mirror_config: Option<wire::MirrorConfig>,
+    ) -> Result<(u32, Generations, u32), AttachError> {
         if !form.enabled() || self.topology.screen(screen_id).is_none() {
-            return None;
+            return Err(AttachError::Unsupported);
         }
-        let current = self.current_generations(screen_id)?;
+        let current = self
+            .current_generations(screen_id)
+            .ok_or(AttachError::Unsupported)?;
         if !same_generations(&generations, &current) {
-            return None;
+            return Err(AttachError::Unsupported);
+        }
+        let negotiated = wire::negotiate(form.device_caps(), caps);
+        if form == Form::Scene && negotiated & wire::CAP_SCENE == 0 {
+            return Err(AttachError::Capability);
         }
         let view = self.next_view;
         self.next_view = self.next_view.wrapping_add(1).max(1);
@@ -247,26 +335,50 @@ impl Hub {
             id: view,
             form,
             screen_id,
+            caps: negotiated,
             queue: VecDeque::new(),
+            texts: VecDeque::new(),
             detached: false,
             last_input_seq: 0,
             input_seq_seen: false,
         });
-        let negotiated = wire::negotiate(form.device_caps(), caps);
         let mut outgoing: Vec<(u32, Outgoing)> = Vec::new();
+        let mut snapshot_requested = false;
+        #[cfg(feature = "remote-mirror")]
+        let mut config_updates: Vec<(u32, String)> = Vec::new();
+        #[cfg(not(feature = "remote-mirror"))]
+        let config_updates: Vec<(u32, String)> = Vec::new();
         match form {
             Form::Mirror => {
                 #[cfg(feature = "remote-mirror")]
                 {
+                    let desired = if negotiated & wire::CAP_MIRROR_CONFIG != 0 {
+                        Some(
+                            mirror_config
+                                .unwrap_or(wire::MirrorConfig::DEFAULT)
+                                .clamped(),
+                        )
+                    } else {
+                        None
+                    };
                     if let Some(screen) = self
                         .mirrors
                         .iter_mut()
                         .find(|screen| screen.screen_id() == screen_id)
                     {
-                        screen.add_view(view);
+                        let before = screen.effective_config();
+                        let targets = screen.configurable_views();
+                        screen.add_view_with_config(view, desired);
+                        let after = screen.effective_config();
+                        if after != before {
+                            let text = wire::encode_config(&after);
+                            for target in targets {
+                                config_updates.push((target, text.clone()));
+                            }
+                        }
                     } else {
                         let mut screen = MirrorScreen::new(screen_id);
-                        screen.add_view(view);
+                        screen.add_view_with_config(view, desired);
                         self.mirrors.push(screen);
                     }
                     capture::acquire(screen_id);
@@ -291,11 +403,14 @@ impl Hub {
                                     payload: bytes.as_ref().clone(),
                                 },
                             ));
+                        } else {
+                            snapshot_requested = true;
                         }
                     } else {
                         let mut screen = SemanticScreen::new(current);
                         screen.add_view(view);
                         self.semantics.push(screen);
+                        snapshot_requested = true;
                     }
                 }
             }
@@ -307,22 +422,50 @@ impl Hub {
                         .iter_mut()
                         .find(|screen| screen.screen_id() == screen_id)
                     {
-                        screen.add_view(view, negotiated);
-                        if let Some(last) = screen.last().cloned() {
-                            for (target, seq, chunk) in screen.update(&last, current) {
-                                outgoing.push((target, scene_outgoing(seq, current, &chunk)));
-                            }
+                        if !screen.add_view(view, negotiated) {
+                            return Err(AttachError::Capability);
+                        }
+                        for (target, seq, chunk) in screen.replay(view, current) {
+                            outgoing.push((target, scene_outgoing(seq, current, &chunk)));
+                        }
+                        if !screen.has_baseline() {
+                            snapshot_requested = true;
                         }
                     } else {
                         let mut screen = SceneScreen::new(screen_id);
-                        screen.add_view(view, negotiated);
+                        if !screen.add_view(view, negotiated) {
+                            return Err(AttachError::Capability);
+                        }
                         self.scenes.push(screen);
+                        snapshot_requested = true;
                     }
                 }
             }
         }
+        if snapshot_requested {
+            self.request_snapshot(screen_id);
+        }
         self.push_many(outgoing);
-        Some((view, current, negotiated))
+        for (target, text) in config_updates {
+            self.push_text(target, text);
+        }
+        Ok((view, current, negotiated))
+    }
+
+    fn request_snapshot(&mut self, screen_id: u8) {
+        if screen_id < 64 {
+            self.snapshot_requests |= 1u64 << screen_id;
+        }
+    }
+
+    pub fn take_snapshot_request(&mut self, screen_id: u8) -> bool {
+        if screen_id >= 64 {
+            return false;
+        }
+        let bit = 1u64 << screen_id;
+        let requested = self.snapshot_requests & bit != 0;
+        self.snapshot_requests &= !bit;
+        requested
     }
 
     /// Detaches one view and queues semantic focus/contact cancellations for the input path.
@@ -335,17 +478,30 @@ impl Hub {
             self.controller_lease = None;
         }
         self.cancel_remote = true;
-        let mut events = Vec::new();
+        self.pending_buttons.clear();
+        let mut events: Vec<InputEvent> = Vec::new();
         match state.form {
             Form::Mirror => {
                 #[cfg(feature = "remote-mirror")]
                 {
+                    let mut config_updates = Vec::new();
                     if let Some(screen) = self
                         .mirrors
                         .iter_mut()
                         .find(|screen| screen.screen_id() == state.screen_id)
                     {
+                        let before = screen.effective_config();
                         screen.remove_view(view);
+                        let after = screen.effective_config();
+                        if after != before {
+                            let text = wire::encode_config(&after);
+                            for target in screen.configurable_views() {
+                                config_updates.push((target, text.clone()));
+                            }
+                        }
+                    }
+                    for (target, text) in config_updates {
+                        self.push_text(target, text);
                     }
                     capture::release(state.screen_id);
                 }
@@ -610,11 +766,11 @@ impl Hub {
                     .iter_mut()
                     .find(|screen| screen.screen_id() == screen_id)
                 {
-                    screen.renegotiate(view, caps);
-                    if let Some(last) = screen.last().cloned() {
-                        for (target, seq, chunk) in screen.update(&last, generations) {
-                            outgoing.push((target, scene_outgoing(seq, generations, &chunk)));
-                        }
+                    if !screen.renegotiate(view, caps) {
+                        return false;
+                    }
+                    for (target, seq, chunk) in screen.replay(view, generations) {
+                        outgoing.push((target, scene_outgoing(seq, generations, &chunk)));
                     }
                 }
                 self.push_many(outgoing);
@@ -623,6 +779,87 @@ impl Hub {
         }
         let _ = caps;
         false
+    }
+
+    /// Effective mirror configuration for a view that negotiated configuration support.
+    pub fn mirror_config(&self, view: u32) -> Option<wire::MirrorConfig> {
+        #[cfg(feature = "remote-mirror")]
+        {
+            let state = self
+                .views
+                .iter()
+                .find(|state| state.id == view && !state.detached)?;
+            if state.form != Form::Mirror || state.caps & wire::CAP_MIRROR_CONFIG == 0 {
+                return None;
+            }
+            self.mirrors
+                .iter()
+                .find(|screen| screen.screen_id() == state.screen_id)
+                .map(|screen| screen.effective_config())
+        }
+        #[cfg(not(feature = "remote-mirror"))]
+        {
+            let _ = view;
+            None
+        }
+    }
+
+    /// Clamps a requested mirror configuration, updates the shared encoder and broadcasts the
+    /// resulting effective configuration to every configured view of that screen.
+    pub fn configure_mirror(
+        &mut self,
+        view: u32,
+        config: wire::MirrorConfig,
+    ) -> Result<wire::MirrorConfig, MirrorConfigError> {
+        #[cfg(feature = "remote-mirror")]
+        {
+            let Some(state) = self
+                .views
+                .iter()
+                .find(|state| state.id == view && !state.detached)
+            else {
+                return Err(MirrorConfigError::Unsupported);
+            };
+            if state.form != Form::Mirror {
+                return Err(MirrorConfigError::Unsupported);
+            }
+            if state.caps & wire::CAP_MIRROR_CONFIG == 0 {
+                return Err(MirrorConfigError::Capability);
+            }
+            let screen_id = state.screen_id;
+            let mut updates = Vec::new();
+            let effective = {
+                let Some(screen) = self
+                    .mirrors
+                    .iter_mut()
+                    .find(|screen| screen.screen_id() == screen_id)
+                else {
+                    return Err(MirrorConfigError::Unsupported);
+                };
+                let before = screen.effective_config();
+                let Some(after) = screen.set_view_config(view, config) else {
+                    return Err(MirrorConfigError::Unsupported);
+                };
+                let text = wire::encode_config(&after);
+                if after != before {
+                    for target in screen.configurable_views() {
+                        updates.push((target, text.clone()));
+                    }
+                } else {
+                    updates.push((view, text));
+                }
+                after
+            };
+            for (target, text) in updates {
+                self.push_text(target, text);
+            }
+            Ok(effective)
+        }
+        #[cfg(not(feature = "remote-mirror"))]
+        {
+            let _ = (view, config);
+            Err(MirrorConfigError::Unsupported)
+        }
     }
 
     /// Routes one client pointer into the device input queue after generation/sequence checks.
@@ -673,8 +910,58 @@ impl Hub {
             screen_id,
             generations.topology_gen,
             generations.viewport_gen,
+            generations.layout_gen,
+            generations.state_epoch,
             at_ms,
             event,
+        ));
+        Ok(())
+    }
+
+    /// Routes one remote button edge after capability, generation and sequence checks.
+    pub fn button(
+        &mut self,
+        view: u32,
+        generations: Generations,
+        input: ButtonInput,
+    ) -> Result<(), SemanticError> {
+        let Some(state) = self
+            .views
+            .iter()
+            .find(|state| state.id == view && !state.detached)
+        else {
+            return Err(SemanticError::Detached);
+        };
+        let screen_id = state.screen_id;
+        if self.current_generations(screen_id) != Some(generations) {
+            return Err(SemanticError::Stale);
+        }
+        if !self.buttons.iter().any(|button| button.id == input.id) {
+            return Err(SemanticError::BadRequest);
+        }
+        let Some(state) = self
+            .views
+            .iter_mut()
+            .find(|state| state.id == view && !state.detached)
+        else {
+            return Err(SemanticError::Detached);
+        };
+        if state.input_seq_seen && input.seq <= state.last_input_seq {
+            return Err(SemanticError::Stale);
+        }
+        state.input_seq_seen = true;
+        state.last_input_seq = input.seq;
+        self.claim_controller(view);
+        let at_ms = embassy_time::Instant::now().as_millis();
+        self.pending_buttons.push_back(RemoteButtonInput::new(
+            screen_id,
+            generations.topology_gen,
+            generations.viewport_gen,
+            generations.layout_gen,
+            generations.state_epoch,
+            at_ms,
+            input.id,
+            matches!(input.phase, ButtonPhase::Down),
         ));
         Ok(())
     }
@@ -751,8 +1038,48 @@ impl Hub {
         Err(SemanticError::BadRequest)
     }
 
+    pub fn semantic_op(
+        &mut self,
+        view: u32,
+        generations: Generations,
+        op: SemanticOp,
+    ) -> Result<(), SemanticError> {
+        let Some(state) = self
+            .views
+            .iter()
+            .find(|state| state.id == view && !state.detached)
+        else {
+            return Err(SemanticError::Detached);
+        };
+        if self.current_generations(state.screen_id) != Some(generations) {
+            return Err(SemanticError::Stale);
+        }
+        let screen_id = state.screen_id;
+        let form = state.form;
+        #[cfg(feature = "remote-semantic")]
+        if form == Form::Semantic {
+            let event = {
+                let screen = self
+                    .semantics
+                    .iter_mut()
+                    .find(|screen| screen.screen_id() == screen_id)
+                    .ok_or(SemanticError::Detached)?;
+                screen.semantic_op(view, generations, op)?
+            };
+            self.claim_controller(view);
+            self.semantic_events.push_back(event);
+            return Ok(());
+        }
+        let _ = (screen_id, form, op);
+        Err(SemanticError::BadRequest)
+    }
+
     pub fn next_remote(&mut self) -> Option<RemoteInput> {
         self.pending_remote.pop_front()
+    }
+
+    pub fn next_remote_button(&mut self) -> Option<RemoteButtonInput> {
+        self.pending_buttons.pop_front()
     }
 
     /// Next validated semantic focus/IME/cancel event, in arrival order.
@@ -793,14 +1120,14 @@ impl Hub {
         false
     }
 
-    /// Offers one painted frame. Zero mirror demand returns before any encode; semantic and
-    /// scene projection run only when those forms have a view on this screen.
+    /// Offers one painted frame. Zero mirror demand returns before any encode; the mirror,
+    /// semantic and scene channels encode only when they have a view on this screen.
     pub fn offer_frame(&mut self, frame: CapturedFrame<'_>) {
-        if !capture::wanted(frame.screen_id) {
-            return;
-        }
         #[cfg(feature = "remote-mirror")]
         {
+            if !capture::wanted(frame.screen_id) {
+                return;
+            }
             let Some(generations) = self.current_generations(frame.screen_id) else {
                 return;
             };
@@ -830,6 +1157,7 @@ impl Hub {
                     frame.height,
                     frame.damage,
                     first,
+                    frame.at_ms,
                     buffer,
                 );
                 for (view, seq, encoded) in sent {
@@ -849,22 +1177,28 @@ impl Hub {
         }
     }
 
-    /// Projects the painted screen for every semantic/scene view that currently watches it.
+    /// Publishes the frame snapshot to every semantic and scene view watching this screen.
     pub fn offer_snapshot(
         &mut self,
         screen_id: u8,
         snapshot: &crate::shared::snapshot::FrameSnapshot,
     ) {
-        self.offer_snapshot_with_pixels(screen_id, snapshot, None);
+        self.offer_snapshot_with_pixels(
+            screen_id,
+            snapshot,
+            None,
+            crate::shared::snapshot::FrameOverrides::default(),
+        );
     }
 
-    /// Like [`Self::offer_snapshot`], also handing scene projection the painted RGB565 frame
-    /// so device-rasterised bitmap leaves carry real pixels.
+    /// Like [`Self::offer_snapshot`], also handing scene views the camera picture resource and
+    /// the paint-time fields the projected snapshot does not carry.
     pub fn offer_snapshot_with_pixels(
         &mut self,
         screen_id: u8,
         snapshot: &crate::shared::snapshot::FrameSnapshot,
-        pixels: Option<crate::runtime::feature::remote::ScenePixels<'_>>,
+        pixels: Option<iot_core::remote::ScenePixels<'_>>,
+        mut overrides: crate::shared::snapshot::FrameOverrides,
     ) {
         let Some(presentation) = self.topology.presentation(screen_id) else {
             return;
@@ -899,6 +1233,8 @@ impl Hub {
         }
         #[cfg(feature = "localpage")]
         {
+            overrides.screen_size = Some((presentation.width, presentation.height));
+            let mut painted = None;
             let semantic_focus = {
                 #[cfg(feature = "remote-semantic")]
                 {
@@ -916,31 +1252,29 @@ impl Hub {
                     None
                 }
             };
-            let previous = if need_scene {
-                self.scenes
-                    .iter()
-                    .find(|screen| screen.screen_id() == screen_id)
-                    .and_then(|screen| screen.last().cloned())
+            let generations = generations_of(presentation);
+            let semantic = if need_semantic {
+                let frame = painted.get_or_insert_with(|| {
+                    crate::shared::snapshot::codec::apply_overrides(snapshot, &overrides)
+                });
+                let paint = iot_core::ui::PaintScreen {
+                    instance: screen_id,
+                    fps: frame.fps,
+                    debug: frame.debug,
+                    spl_offset_db: 0,
+                    probe: None,
+                    theme: frame.theme,
+                };
+                let mut ui = crate::shared::surface::headless_for(paint, presentation);
+                if let Some(focus) = semantic_focus {
+                    ui.pin_focus(focus);
+                }
+                (crate::services::descriptor(frame.page).view())(frame, &mut ui);
+                crate::shared::surface::finish(&mut ui);
+                Some(ui.project_semantic())
             } else {
                 None
             };
-            let paint = iot_core::ui::PaintScreen {
-                instance: screen_id,
-                fps: 0,
-                debug: false,
-                spl_offset_db: 0,
-                probe: None,
-                theme: snapshot.theme,
-            };
-            let mut ui = crate::shared::surface::headless_for(paint, presentation);
-            if let Some(focus) = semantic_focus {
-                ui.pin_focus(focus);
-            }
-            (crate::services::descriptor(snapshot.page).view())(snapshot, &mut ui);
-            crate::shared::surface::finish(&mut ui);
-            let generations = generations_of(presentation);
-            let semantic = need_semantic.then(|| ui.project_semantic());
-            let scene = need_scene.then(|| ui.project_scene(previous.as_ref()));
             let mut outgoing: Vec<(u32, Outgoing)> = Vec::new();
             #[cfg(feature = "remote-semantic")]
             if let Some(tree) = semantic
@@ -962,24 +1296,24 @@ impl Hub {
                 }
             }
             #[cfg(feature = "remote-scene")]
-            if let Some(scene) = scene
+            if need_scene
                 && let Some(screen) = self
                     .scenes
                     .iter_mut()
                     .find(|screen| screen.screen_id() == screen_id)
             {
-                for (target, seq, chunk) in screen.update_with_frame(&scene, generations, pixels) {
+                for (target, seq, chunk) in screen.update(snapshot, generations, pixels, &overrides)
+                {
                     outgoing.push((target, scene_outgoing(seq, generations, &chunk)));
                 }
             }
             let _ = semantic;
-            let _ = scene;
             let _ = pixels;
             self.push_many(outgoing);
         }
         #[cfg(not(feature = "localpage"))]
         {
-            let _ = (presentation, snapshot, pixels);
+            let _ = (presentation, snapshot, overrides, pixels);
         }
     }
 }
@@ -1056,106 +1390,209 @@ fn scene_outgoing(seq: u16, generations: Generations, chunk: &SceneChunk) -> Out
     }
 }
 
-static HUB: Mutex<CriticalSectionRawMutex, RefCell<Hub>> = Mutex::new(RefCell::new(Hub::new()));
-
-pub fn sync_topology(topology: Topology) {
-    HUB.lock(|hub| hub.borrow_mut().sync_topology(topology));
+/// Handle the entry builds once and passes down; each view's session lives behind it.
+pub struct RemoteHub {
+    inner: Mutex<CriticalSectionRawMutex, RefCell<Hub>>,
 }
 
-pub fn current_generations(screen_id: u8) -> Option<Generations> {
-    HUB.lock(|hub| hub.borrow().current_generations(screen_id))
+impl RemoteHub {
+    pub const fn new() -> Self {
+        Self {
+            inner: Mutex::new(RefCell::new(Hub::new())),
+        }
+    }
+
+    fn with_mut<R>(&self, f: impl FnOnce(&mut Hub) -> R) -> R {
+        self.inner.lock(|hub| f(&mut hub.borrow_mut()))
+    }
+
+    fn with<R>(&self, f: impl FnOnce(&Hub) -> R) -> R {
+        self.inner.lock(|hub| f(&hub.borrow()))
+    }
+
+    pub fn sync_topology(&self, topology: Topology) {
+        self.with_mut(|hub| hub.sync_topology(topology));
+    }
+
+    pub fn current_generations(&self, screen_id: u8) -> Option<Generations> {
+        self.with(|hub| hub.current_generations(screen_id))
+    }
+
+    pub fn current_generations_for_view(&self, view: u32) -> Option<Generations> {
+        self.with(|hub| hub.current_generations_for_view(view))
+    }
+
+    pub fn attach(
+        &self,
+        form: Form,
+        screen_id: u8,
+        generations: Generations,
+        caps: u32,
+    ) -> Result<(u32, Generations, u32), AttachError> {
+        self.with_mut(|hub| hub.attach(form, screen_id, generations, caps))
+    }
+
+    pub fn attach_with_mirror(
+        &self,
+        form: Form,
+        screen_id: u8,
+        generations: Generations,
+        caps: u32,
+        mirror_config: Option<wire::MirrorConfig>,
+    ) -> Result<(u32, Generations, u32), AttachError> {
+        self.with_mut(|hub| {
+            hub.attach_with_mirror(form, screen_id, generations, caps, mirror_config)
+        })
+    }
+
+    pub fn detach(&self, view: u32) -> Vec<InputEvent> {
+        self.with_mut(|hub| hub.detach(view))
+    }
+
+    pub fn view_detached(&self, view: u32) -> bool {
+        self.with(|hub| hub.view_detached(view))
+    }
+
+    pub fn controller_lease(&self) -> Option<u32> {
+        self.with(|hub| hub.controller_lease())
+    }
+
+    pub fn take_outgoing(&self, view: u32) -> Option<Outgoing> {
+        self.with_mut(|hub| hub.take_outgoing(view))
+    }
+
+    pub fn ack(&self, view: u32, seq: u16) -> bool {
+        self.with_mut(|hub| hub.ack(view, seq))
+    }
+
+    pub fn timeout(&self, view: u32) -> bool {
+        self.with_mut(|hub| hub.timeout(view))
+    }
+
+    pub fn accepts_generations(&self, view: u32, generations: Generations) -> bool {
+        self.with(|hub| hub.accepts_generations(view, generations))
+    }
+
+    pub fn renegotiate(&self, view: u32, caps: u32) -> bool {
+        self.with_mut(|hub| hub.renegotiate(view, caps))
+    }
+
+    pub fn mirror_config(&self, view: u32) -> Option<wire::MirrorConfig> {
+        self.with(|hub| hub.mirror_config(view))
+    }
+
+    pub fn configure_mirror(
+        &self,
+        view: u32,
+        config: wire::MirrorConfig,
+    ) -> Result<wire::MirrorConfig, MirrorConfigError> {
+        self.with_mut(|hub| hub.configure_mirror(view, config))
+    }
+
+    pub fn take_text(&self, view: u32) -> Option<String> {
+        self.with_mut(|hub| hub.take_text(view))
+    }
+
+    pub fn pointer(
+        &self,
+        view: u32,
+        generations: Generations,
+        input: PointerInput,
+    ) -> Result<(), SemanticError> {
+        self.with_mut(|hub| hub.pointer(view, generations, input))
+    }
+
+    pub fn button(
+        &self,
+        view: u32,
+        generations: Generations,
+        input: ButtonInput,
+    ) -> Result<(), SemanticError> {
+        self.with_mut(|hub| hub.button(view, generations, input))
+    }
+
+    pub fn buttons(&self) -> Vec<ButtonInfo> {
+        self.with(|hub| hub.buttons())
+    }
+
+    pub fn set_buttons(&self, buttons: Vec<ButtonInfo>) {
+        self.with_mut(|hub| hub.set_buttons(buttons));
+    }
+
+    pub fn set_focus(
+        &self,
+        view: u32,
+        generations: Generations,
+        tag: u16,
+    ) -> Result<(), SemanticError> {
+        self.with_mut(|hub| hub.set_focus(view, generations, tag))
+    }
+
+    pub fn ime(
+        &self,
+        view: u32,
+        generations: Generations,
+        bytes: &[u8],
+    ) -> Result<(), SemanticError> {
+        self.with_mut(|hub| hub.ime(view, generations, bytes))
+    }
+
+    pub fn semantic_op(
+        &self,
+        view: u32,
+        generations: Generations,
+        op: SemanticOp,
+    ) -> Result<(), SemanticError> {
+        self.with_mut(|hub| hub.semantic_op(view, generations, op))
+    }
+
+    pub fn next_remote(&self) -> Option<RemoteInput> {
+        self.with_mut(|hub| hub.next_remote())
+    }
+
+    pub fn next_remote_button(&self) -> Option<RemoteButtonInput> {
+        self.with_mut(|hub| hub.next_remote_button())
+    }
+
+    pub fn next_semantic(&self) -> Option<InputEvent> {
+        self.with_mut(|hub| hub.next_semantic())
+    }
+
+    pub fn take_remote_cancel(&self) -> bool {
+        self.with_mut(|hub| hub.take_remote_cancel())
+    }
+
+    pub fn has_demand(&self, screen_id: u8) -> bool {
+        self.with(|hub| hub.has_demand(screen_id))
+    }
+
+    pub fn take_snapshot_request(&self, screen_id: u8) -> bool {
+        self.with_mut(|hub| hub.take_snapshot_request(screen_id))
+    }
+
+    pub fn offer_frame(&self, frame: CapturedFrame<'_>) {
+        self.with_mut(|hub| hub.offer_frame(frame));
+    }
+
+    pub fn offer_snapshot(&self, screen_id: u8, snapshot: &crate::shared::snapshot::FrameSnapshot) {
+        self.with_mut(|hub| hub.offer_snapshot(screen_id, snapshot));
+    }
+
+    pub fn offer_snapshot_with_pixels(
+        &self,
+        screen_id: u8,
+        snapshot: &crate::shared::snapshot::FrameSnapshot,
+        pixels: Option<iot_core::remote::ScenePixels<'_>>,
+        overrides: crate::shared::snapshot::FrameOverrides,
+    ) {
+        self.with_mut(|hub| hub.offer_snapshot_with_pixels(screen_id, snapshot, pixels, overrides));
+    }
 }
 
-pub fn attach(
-    form: Form,
-    screen_id: u8,
-    generations: Generations,
-    caps: u32,
-) -> Option<(u32, Generations, u32)> {
-    HUB.lock(|hub| hub.borrow_mut().attach(form, screen_id, generations, caps))
-}
-
-pub fn detach(view: u32) -> Vec<InputEvent> {
-    HUB.lock(|hub| hub.borrow_mut().detach(view))
-}
-
-pub fn view_detached(view: u32) -> bool {
-    HUB.lock(|hub| hub.borrow().view_detached(view))
-}
-
-pub fn controller_lease() -> Option<u32> {
-    HUB.lock(|hub| hub.borrow().controller_lease())
-}
-
-pub fn take_outgoing(view: u32) -> Option<Outgoing> {
-    HUB.lock(|hub| hub.borrow_mut().take_outgoing(view))
-}
-
-pub fn ack(view: u32, seq: u16) -> bool {
-    HUB.lock(|hub| hub.borrow_mut().ack(view, seq))
-}
-
-pub fn timeout(view: u32) -> bool {
-    HUB.lock(|hub| hub.borrow_mut().timeout(view))
-}
-
-pub fn accepts_generations(view: u32, generations: Generations) -> bool {
-    HUB.lock(|hub| hub.borrow().accepts_generations(view, generations))
-}
-
-pub fn renegotiate(view: u32, caps: u32) -> bool {
-    HUB.lock(|hub| hub.borrow_mut().renegotiate(view, caps))
-}
-
-pub fn pointer(
-    view: u32,
-    generations: Generations,
-    input: PointerInput,
-) -> Result<(), SemanticError> {
-    HUB.lock(|hub| hub.borrow_mut().pointer(view, generations, input))
-}
-
-pub fn set_focus(view: u32, generations: Generations, tag: u16) -> Result<(), SemanticError> {
-    HUB.lock(|hub| hub.borrow_mut().set_focus(view, generations, tag))
-}
-
-pub fn ime(view: u32, generations: Generations, bytes: &[u8]) -> Result<(), SemanticError> {
-    HUB.lock(|hub| hub.borrow_mut().ime(view, generations, bytes))
-}
-
-pub fn next_remote() -> Option<RemoteInput> {
-    HUB.lock(|hub| hub.borrow_mut().next_remote())
-}
-
-pub fn next_semantic() -> Option<InputEvent> {
-    HUB.lock(|hub| hub.borrow_mut().next_semantic())
-}
-
-pub fn take_remote_cancel() -> bool {
-    HUB.lock(|hub| hub.borrow_mut().take_remote_cancel())
-}
-
-pub fn has_demand(screen_id: u8) -> bool {
-    HUB.lock(|hub| hub.borrow().has_demand(screen_id))
-}
-
-pub fn offer_frame(frame: CapturedFrame<'_>) {
-    HUB.lock(|hub| hub.borrow_mut().offer_frame(frame));
-}
-
-pub fn offer_snapshot(screen_id: u8, snapshot: &crate::shared::snapshot::FrameSnapshot) {
-    HUB.lock(|hub| hub.borrow_mut().offer_snapshot(screen_id, snapshot));
-}
-
-pub fn offer_snapshot_with_pixels(
-    screen_id: u8,
-    snapshot: &crate::shared::snapshot::FrameSnapshot,
-    pixels: Option<crate::runtime::feature::remote::ScenePixels<'_>>,
-) {
-    HUB.lock(|hub| {
-        hub.borrow_mut()
-            .offer_snapshot_with_pixels(screen_id, snapshot, pixels)
-    });
+impl Default for RemoteHub {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Shared error encoder for channel handlers, kept here so transport code never owns protocol.
@@ -1165,7 +1602,7 @@ pub fn encode_error(code: ErrorCode, generations: Option<Generations>) -> alloc:
 
 #[cfg(test)]
 mod tests {
-    use super::super::wire::{CAP_BITMAP_FALLBACK, CAP_JPEG, CAP_RAW565, CAP_SEMANTIC};
+    use super::super::wire::{CAP_JPEG, CAP_RAW565, CAP_SCENE, CAP_SEMANTIC};
     use super::*;
     use iot_core::drivers::input::{TouchPoint, TouchStatus};
     use iot_core::drivers::surface::DamageRect;
@@ -1204,10 +1641,16 @@ mod tests {
     fn attach_rejects_unknown_screens_and_stale_generations() {
         let mut hub = Hub::new();
         let current = gens(&hub, 0);
-        assert!(hub.attach(Form::Mirror, 3, current, 0xffff_ffff).is_none());
+        assert_eq!(
+            hub.attach(Form::Mirror, 3, current, 0xffff_ffff),
+            Err(AttachError::Unsupported)
+        );
         let mut stale = current;
         stale.state_epoch += 1;
-        assert!(hub.attach(Form::Mirror, 0, stale, CAP_RAW565).is_none());
+        assert_eq!(
+            hub.attach(Form::Mirror, 0, stale, CAP_RAW565),
+            Err(AttachError::Unsupported)
+        );
         #[cfg(all(feature = "remote-mirror", feature = "remote-semantic"))]
         {
             let (view, ready, caps) = hub
@@ -1271,6 +1714,211 @@ mod tests {
 
     #[cfg(feature = "remote-mirror")]
     #[test]
+    fn mirror_config_negotiation_returns_effective_and_rejects_legacy_requests() {
+        let (mut hub, screen, current) = hub_with_virtual(3, 160, 120);
+        let legacy_caps = CAP_RAW565 | CAP_JPEG;
+        let config_caps = legacy_caps | wire::CAP_MIRROR_CONFIG;
+
+        let (legacy, _, legacy_negotiated) = hub
+            .attach_with_mirror(
+                Form::Mirror,
+                screen,
+                current,
+                legacy_caps,
+                Some(wire::MirrorConfig {
+                    quality: 20,
+                    max_fps: 2,
+                }),
+            )
+            .expect("legacy view");
+        assert_eq!(legacy_negotiated, legacy_caps);
+        assert_eq!(hub.mirror_config(legacy), None);
+        assert_eq!(
+            hub.configure_mirror(legacy, wire::MirrorConfig::DEFAULT),
+            Err(MirrorConfigError::Capability)
+        );
+        assert!(hub.take_text(legacy).is_none());
+
+        let (first, _, _) = hub
+            .attach_with_mirror(
+                Form::Mirror,
+                screen,
+                current,
+                config_caps,
+                Some(wire::MirrorConfig {
+                    quality: 120,
+                    max_fps: 0,
+                }),
+            )
+            .expect("configured view");
+        assert_eq!(
+            hub.mirror_config(first),
+            Some(wire::MirrorConfig {
+                quality: wire::MIRROR_MAX_QUALITY,
+                max_fps: wire::MIRROR_MIN_FPS,
+            })
+        );
+        assert!(
+            hub.take_text(first).is_none(),
+            "ready carries the initial effective config"
+        );
+
+        let (second, _, _) = hub
+            .attach_with_mirror(
+                Form::Mirror,
+                screen,
+                current,
+                config_caps,
+                Some(wire::MirrorConfig {
+                    quality: 50,
+                    max_fps: 20,
+                }),
+            )
+            .expect("second configured view");
+        assert_eq!(
+            hub.take_text(first),
+            Some(wire::encode_config(&wire::MirrorConfig {
+                quality: 50,
+                max_fps: wire::MIRROR_MIN_FPS,
+            }))
+        );
+        assert_eq!(
+            hub.mirror_config(second),
+            Some(wire::MirrorConfig {
+                quality: 50,
+                max_fps: wire::MIRROR_MIN_FPS,
+            })
+        );
+
+        assert_eq!(
+            hub.configure_mirror(
+                first,
+                wire::MirrorConfig {
+                    quality: 40,
+                    max_fps: 10,
+                }
+            ),
+            Ok(wire::MirrorConfig {
+                quality: 40,
+                max_fps: 10,
+            })
+        );
+        let expected = wire::encode_config(&wire::MirrorConfig {
+            quality: 40,
+            max_fps: 10,
+        });
+        assert_eq!(hub.take_text(first), Some(expected.clone()));
+        assert_eq!(hub.take_text(second), Some(expected.clone()));
+        assert!(
+            hub.configure_mirror(
+                first,
+                wire::MirrorConfig {
+                    quality: 40,
+                    max_fps: 10
+                }
+            )
+            .is_ok()
+        );
+        assert_eq!(hub.take_text(first), Some(expected));
+        assert!(
+            hub.take_text(second).is_none(),
+            "unchanged effective config is not broadcast"
+        );
+
+        assert_eq!(
+            hub.configure_mirror(
+                second,
+                wire::MirrorConfig {
+                    quality: 30,
+                    max_fps: 20,
+                }
+            ),
+            Ok(wire::MirrorConfig {
+                quality: 30,
+                max_fps: 10,
+            })
+        );
+        let limiting = wire::encode_config(&wire::MirrorConfig {
+            quality: 30,
+            max_fps: 10,
+        });
+        assert_eq!(hub.take_text(first), Some(limiting.clone()));
+        assert_eq!(hub.take_text(second), Some(limiting));
+
+        hub.detach(second);
+        assert_eq!(
+            hub.take_text(first),
+            Some(wire::encode_config(&wire::MirrorConfig {
+                quality: 40,
+                max_fps: 10,
+            }))
+        );
+        hub.detach(first);
+        hub.detach(legacy);
+        assert_eq!(hub.mirror_config(first), None);
+    }
+
+    #[cfg(feature = "remote-mirror")]
+    #[test]
+    fn configured_mirror_offer_frame_throttles_and_carries_accumulated_damage() {
+        let (mut hub, screen, current) = hub_with_virtual(3, 160, 120);
+        let caps = CAP_RAW565 | CAP_JPEG | wire::CAP_MIRROR_CONFIG;
+        let (view, _, _) = hub
+            .attach_with_mirror(
+                Form::Mirror,
+                screen,
+                current,
+                caps,
+                Some(wire::MirrorConfig {
+                    quality: 65,
+                    max_fps: 10,
+                }),
+            )
+            .expect("configured view");
+        let pixels = alloc::vec![0x33u8; 160 * 120 * 2];
+        hub.offer_frame(CapturedFrame {
+            screen_id: screen,
+            frame: &pixels,
+            width: 160,
+            height: 120,
+            damage: iot_core::drivers::surface::FrameDamage::FULL,
+            at_ms: 1_000,
+        });
+        let first = hub.take_outgoing(view).expect("first keyframe");
+        assert!(hub.ack(view, first.seq));
+
+        let mut small = iot_core::drivers::surface::FrameDamage::NONE;
+        small.add(DamageRect::new(2, 3, 8, 8));
+        hub.offer_frame(CapturedFrame {
+            screen_id: screen,
+            frame: &pixels,
+            width: 160,
+            height: 120,
+            damage: small,
+            at_ms: 1_050,
+        });
+        assert!(
+            hub.take_outgoing(view).is_none(),
+            "50 ms is throttled at 10 fps"
+        );
+        assert_eq!(hub.mirrors[0].encoded(), 1);
+
+        hub.offer_frame(CapturedFrame {
+            screen_id: screen,
+            frame: &pixels,
+            width: 160,
+            height: 120,
+            damage: small,
+            at_ms: 1_100,
+        });
+        let patch = hub.take_outgoing(view).expect("patch after interval");
+        assert_eq!(patch.kind, FrameKind::PatchRaw);
+        assert!(patch.payload.starts_with(b"MRW1"));
+        hub.detach(view);
+    }
+
+    #[cfg(feature = "remote-mirror")]
+    #[test]
     fn mirror_without_views_costs_no_encode() {
         let mut hub = Hub::new();
         let pixels = alloc::vec![0u8; 32 * 32 * 2];
@@ -1314,6 +1962,41 @@ mod tests {
         hub.detach(view);
     }
 
+    #[cfg(feature = "remote-mirror")]
+    #[test]
+    fn page_change_advances_generations_and_stale_pointer_reports_current() {
+        let mut hub = Hub::new();
+        let current = gens(&hub, 0);
+        let (view, _, _) = hub
+            .attach(Form::Mirror, 0, current, CAP_RAW565)
+            .expect("view");
+        let down = |seq| PointerInput {
+            id: 2,
+            seq,
+            x: 5,
+            y: 5,
+            phase: PointerPhase::Down,
+        };
+        hub.pointer(view, current, down(1)).expect("down");
+        assert!(hub.next_remote().is_some());
+        let mut topology = hub.topology;
+        topology.touch_state();
+        topology.touch_layouts();
+        hub.sync_topology(topology);
+        let moved = hub.current_generations_for_view(view).expect("view alive");
+        assert_ne!(moved.state_epoch, current.state_epoch);
+        assert_ne!(moved.layout_gen, current.layout_gen);
+        assert_eq!(
+            hub.pointer(view, current, down(2)),
+            Err(SemanticError::Stale)
+        );
+        hub.pointer(view, moved, down(2)).expect("resynced press");
+        let remote = hub.next_remote().expect("remote input");
+        assert_eq!(remote.layout_gen, moved.layout_gen);
+        assert_eq!(remote.state_epoch, moved.state_epoch);
+        hub.detach(view);
+    }
+
     #[cfg(feature = "remote-semantic")]
     #[test]
     fn semantic_focus_ime_and_detach_queue_events_and_validate_generations() {
@@ -1334,6 +2017,7 @@ mod tests {
         assert_eq!(
             hub.next_semantic(),
             Some(InputEvent::Ime {
+                tag: 9,
                 bytes: b"ni".to_vec()
             })
         );
@@ -1483,35 +2167,36 @@ mod tests {
 
     #[cfg(feature = "remote-scene")]
     #[test]
-    fn scene_attaches_with_negotiated_caps_and_falls_back_when_client_lacks_scene() {
+    fn scene_attach_requires_scene_capability() {
         use crate::shared::snapshot::FrameSnapshot;
         let mut hub = Hub::new();
         let current = gens(&hub, 0);
-        let (full, _, caps) = hub
+        assert_eq!(
+            hub.attach(Form::Scene, 0, current, 0),
+            Err(AttachError::Capability)
+        );
+        assert_eq!(
+            hub.attach(Form::Scene, 0, current, 8),
+            Err(AttachError::Capability),
+            "a fallback-only client cannot attach the shared renderer"
+        );
+        let (view, _, caps) = hub
             .attach(Form::Scene, 0, current, super::super::scene::DEVICE_CAPS)
-            .expect("full");
-        assert_eq!(caps, super::super::scene::DEVICE_CAPS);
-        let (fallback, _, fb_caps) = hub
-            .attach(Form::Scene, 0, current, CAP_BITMAP_FALLBACK)
-            .expect("fallback");
-        assert_eq!(fb_caps, CAP_BITMAP_FALLBACK);
-        assert_ne!(full, fallback);
+            .expect("scene");
+        assert_eq!(caps, CAP_SCENE);
+        assert!(hub.take_snapshot_request(0));
+        assert!(!hub.take_snapshot_request(0));
         hub.offer_snapshot(0, &FrameSnapshot::default());
         #[cfg(feature = "localpage")]
         {
-            // The full view receives the scene stream; the fallback view gets bitmap leaves.
-            let first = hub.take_outgoing(full).expect("full baseline");
-            let second = hub.take_outgoing(fallback).expect("fallback baseline");
-            assert!(matches!(first.kind, FrameKind::Baseline | FrameKind::Patch));
-            assert!(matches!(
-                second.kind,
-                FrameKind::Baseline | FrameKind::Patch
-            ));
-            // ACK and timeout paths are per view.
-            assert!(hub.ack(full, first.seq) || hub.ack(fallback, second.seq));
+            let first = hub.take_outgoing(view).expect("baseline chunk");
+            assert_eq!(first.kind, FrameKind::Baseline);
+            assert!(hub.ack(view, first.seq));
+            while let Some(next) = hub.take_outgoing(view) {
+                assert!(hub.ack(view, next.seq));
+            }
         }
-        hub.detach(full);
-        hub.detach(fallback);
+        hub.detach(view);
     }
 
     #[test]
@@ -1541,6 +2226,8 @@ mod tests {
                 0,
                 current.topology_gen,
                 current.viewport_gen,
+                current.layout_gen,
+                current.state_epoch,
                 1,
                 iot_core::drivers::input::TouchEvent {
                     points: [TouchPoint {
@@ -1654,5 +2341,146 @@ mod tests {
         assert!(hub.ack(second, b.seq));
         hub.detach(first);
         hub.detach(second);
+    }
+
+    #[cfg(feature = "remote-mirror")]
+    #[test]
+    fn remote_button_routing_checks_capability_generations_sequence_and_lease() {
+        let mut hub = Hub::new();
+        hub.set_buttons(alloc::vec![ButtonInfo {
+            id: 0,
+            label: "Boot",
+        }]);
+        assert_eq!(
+            hub.buttons(),
+            alloc::vec![ButtonInfo {
+                id: 0,
+                label: "Boot",
+            }]
+        );
+        let current = gens(&hub, 0);
+        let (first, _, _) = hub
+            .attach(Form::Mirror, 0, current, CAP_RAW565)
+            .expect("first");
+        let (second, _, _) = hub
+            .attach(Form::Mirror, 0, current, CAP_RAW565)
+            .expect("second");
+        hub.button(
+            first,
+            current,
+            ButtonInput {
+                id: 0,
+                seq: 1,
+                phase: ButtonPhase::Down,
+            },
+        )
+        .expect("down accepted");
+        assert_eq!(hub.controller_lease(), Some(first));
+        let down = hub.next_remote_button().expect("queued down");
+        assert_eq!(down.screen_id, 0);
+        assert_eq!(down.topology_gen, current.topology_gen);
+        assert_eq!(down.viewport_gen, current.viewport_gen);
+        assert_eq!(down.layout_gen, current.layout_gen);
+        assert_eq!(down.state_epoch, current.state_epoch);
+        assert_eq!((down.id, down.pressed), (0, true));
+        assert_eq!(
+            hub.button(
+                first,
+                current,
+                ButtonInput {
+                    id: 0,
+                    seq: 1,
+                    phase: ButtonPhase::Up,
+                }
+            ),
+            Err(SemanticError::Stale),
+            "the shared input sequence drops a replayed edge"
+        );
+        assert_eq!(
+            hub.button(
+                first,
+                current,
+                ButtonInput {
+                    id: 4,
+                    seq: 2,
+                    phase: ButtonPhase::Down,
+                }
+            ),
+            Err(SemanticError::BadRequest),
+            "only buttons the board reported are accepted"
+        );
+        let mut stale = current;
+        stale.layout_gen += 1;
+        assert_eq!(
+            hub.button(
+                first,
+                stale,
+                ButtonInput {
+                    id: 0,
+                    seq: 2,
+                    phase: ButtonPhase::Up,
+                }
+            ),
+            Err(SemanticError::Stale)
+        );
+        hub.button(
+            second,
+            current,
+            ButtonInput {
+                id: 0,
+                seq: 1,
+                phase: ButtonPhase::Down,
+            },
+        )
+        .expect("second takes the lease");
+        assert!(
+            hub.take_remote_cancel(),
+            "lease transfer cancels previous hold"
+        );
+        assert_eq!(hub.controller_lease(), Some(second));
+        let takeover = hub.next_remote_button().expect("new view down queued");
+        assert_eq!(takeover.pressed, true);
+        hub.button(
+            second,
+            current,
+            ButtonInput {
+                id: 0,
+                seq: 2,
+                phase: ButtonPhase::Up,
+            },
+        )
+        .expect("up accepted");
+        let up = hub.next_remote_button().expect("up queued");
+        assert_eq!(up.pressed, false);
+
+        hub.button(
+            second,
+            current,
+            ButtonInput {
+                id: 0,
+                seq: 3,
+                phase: ButtonPhase::Down,
+            },
+        )
+        .expect("pending down before detach");
+        hub.detach(second);
+        assert!(
+            hub.next_remote_button().is_none(),
+            "detach drops queued buttons"
+        );
+        assert!(hub.take_remote_cancel());
+        assert_eq!(
+            hub.button(
+                second,
+                current,
+                ButtonInput {
+                    id: 0,
+                    seq: 4,
+                    phase: ButtonPhase::Up,
+                }
+            ),
+            Err(SemanticError::Detached)
+        );
+        hub.detach(first);
     }
 }

@@ -1,9 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   MAX_IME_BYTES,
-  argbToCss,
   clipUtf8,
-  decodeResourceFrame,
   decodeUtf8,
   encodeIme,
   generationsOf,
@@ -53,15 +51,7 @@ describe('remote client helpers', () => {
     expect(encoded.text).toHaveLength(512);
   });
 
-  it('decodes resource frames, CSS colours and UTF-8 defensively', () => {
-    const bytes = new Uint8Array([0x78, 0x56, 0x34, 0x12, 0xaa, 0xbb]);
-    expect(decodeResourceFrame(bytes)).toEqual({ hash: 0x1234_5678, bytes: new Uint8Array([0xaa, 0xbb]) });
-    expect(decodeResourceFrame(bytes.subarray(0, 4))).toEqual({ hash: 0x1234_5678, bytes: new Uint8Array() });
-    expect(decodeResourceFrame(bytes.subarray(0, 3))).toBeNull();
-    expect(decodeResourceFrame(new Uint8Array())).toBeNull();
-    expect(argbToCss(0xff00_0080)).toBe('rgba(0, 0, 128, 1.000)');
-    expect(argbToCss(0x80ff_8000)).toBe('rgba(255, 128, 0, 0.502)');
-    expect(argbToCss(-1)).toBe('rgba(255, 255, 255, 1.000)');
+  it('decodes UTF-8 defensively', () => {
     expect(decodeUtf8(new TextEncoder().encode('héllo'))).toBe('héllo');
     expect(decodeUtf8(new Uint8Array([0xff, 0xfe]))).toBe('\ufffd\ufffd');
   });

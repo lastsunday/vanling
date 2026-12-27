@@ -14,6 +14,7 @@ mod boot;
 mod business;
 mod demand;
 mod light;
+mod model;
 mod motion;
 mod navigate;
 mod reachable;

@@ -151,7 +151,7 @@ console-uart = ["esp-println/uart", "iot-chip-esp?/console-uart"]
 
 # The panel's page views and input path. The C6 product leaves it off: the button and the
 # lamp are its whole interface. The S3 panel is what turns it on.
-localpage = []
+localpage = ["iot-ui-core/localpage"]
 
 # Host testing backend (development machine, no ESP hardware).
 host = [
@@ -167,9 +167,10 @@ host = [
 ]
 
 # The pure-Rust HTTPS/WSS endpoint. Only parts with a heap and a network product turn it on.
-tls = ["dep:rustls", "dep:rustls-rustcrypto", "dep:getrandom"]
+tls = ["dep:rustls", "dep:rustls-rustcrypto", "dep:getrandom", "iot-ui-core/tls"]
 
 [dependencies]
+iot-ui-core = { workspace = true }
 critical-section = { workspace = true, optional = true }
 edge-dhcp = { workspace = true, optional = true }
 edge-nal = { workspace = true, optional = true }

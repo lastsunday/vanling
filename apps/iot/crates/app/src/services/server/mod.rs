@@ -1,13 +1,9 @@
-//! The device's own web server: the switch a finger flips, and the counters the worker posts.
-
+// The Server service and its shared page declaration.
 #[cfg(feature = "localpage")]
-mod page;
-
-#[cfg(test)]
+pub use iot_ui_core::shared::pages::server::page::ServerPage;
+#[cfg(all(test, feature = "localpage"))]
 mod tests;
-
-#[cfg(feature = "localpage")]
-pub use self::page::ServerPage;
+// The device's own web server: the switch a finger flips, and the counters the worker posts.
 
 use crate::shared::intent::{BusinessIntent, WebIntent};
 use crate::shared::model::{Command, DeviceState, Effects, NetworkCommand, SERVER_PAUSE_SECS};

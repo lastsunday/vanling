@@ -15,6 +15,29 @@ use iot_core::ui::ThemeId;
 
 struct NullPainter;
 
+struct RequestingRemote(core::cell::Cell<bool>);
+
+impl crate::render::RemoteSink for RequestingRemote {
+    fn offer_frame(&self, _frame: iot_core::drivers::capture::CapturedFrame<'_>) {}
+
+    fn has_demand(&self, _screen_id: u8) -> bool {
+        true
+    }
+
+    fn take_snapshot_request(&self, _screen_id: u8) -> bool {
+        self.0.replace(false)
+    }
+
+    fn offer_snapshot_with_pixels(
+        &self,
+        _screen_id: u8,
+        _snapshot: &FrameSnapshot,
+        _pixels: Option<iot_core::remote::ScenePixels<'_>>,
+        _overrides: crate::shared::snapshot::FrameOverrides,
+    ) {
+    }
+}
+
 impl ScreenPainter for NullPainter {
     fn paint(&mut self, _target: ScreenTarget<'_>, _context: ScreenContext, _snapshot: &dyn Any) {}
 
@@ -574,6 +597,29 @@ fn the_camera_is_attached_only_to_a_page_surface() {
 
 /// The wanted bits are process-global in production; these tests inject them through
 /// [`ScreenRenderer::set_wanted`] so a running test can never leak them into another.
+#[test]
+fn a_remote_snapshot_request_repaints_an_unchanged_page_once() {
+    let remote: &'static RequestingRemote =
+        Box::leak(Box::new(RequestingRemote(core::cell::Cell::new(false))));
+    let screen = FakeScreen::new();
+    let state = screen.handle();
+    let mut r =
+        ScreenRenderer::new(0, Box::new(screen), Box::new(NullPainter), false).with_remote(remote);
+    r.on_appearance(Appearance::Frame(&frame_on(PageId::Env, Mode::OnChange)), 0);
+    let paints = state.borrow().paints;
+    r.step(1);
+    assert_eq!(
+        state.borrow().paints,
+        paints,
+        "an unchanged page stays parked without a request"
+    );
+    remote.0.set(true);
+    r.step(2);
+    assert_eq!(state.borrow().paints, paints + 1);
+    r.step(3);
+    assert_eq!(state.borrow().paints, paints + 1);
+}
+
 #[test]
 fn the_lane_pulls_frames_on_a_page_that_is_not_the_camera() {
     let (mut r, screen) = renderer();

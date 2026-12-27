@@ -5,18 +5,24 @@ import {
   decodeCapabilityPayload,
   decodeFrame,
   encodeAck,
+  encodeButton,
   encodeCaps,
   encodeClientDetach,
   encodeFocus,
   encodeHello,
   encodeIme,
   encodePointer,
+  encodeSemanticOp,
   parseServerMessage,
   remoteWsEndpoint,
+  type ButtonPhase,
   type Generations,
   type Header,
+  type MirrorConfig,
   type PointerPhase,
   type Ready,
+  type RemoteButton,
+  type SemanticOpAction,
   type RemoteForm,
 } from './remoteProtocol';
 
@@ -37,6 +43,8 @@ export interface RemoteChannelOptions {
   entry: DeviceEntry;
   screenId?: number;
   capabilities: number;
+  /** Desired mirror encoder configuration; sent in the next hello on reconnect. */
+  mirrorConfig?: MirrorConfig;
   onFrame?: (frame: RealtimeFrame) => void | Promise<void>;
   onReady?: (ready: Ready) => void;
 }
@@ -47,11 +55,15 @@ export interface RemoteChannel {
   generations: Generations | null;
   caps: number;
   session: number | null;
+  buttons: RemoteButton[];
+  mirrorConfig: MirrorConfig | null;
   reconnect: () => void;
   detach: () => void;
   sendPointer: (x: number, y: number, phase: PointerPhase, id?: number) => boolean;
+  sendButton: (id: number, phase: ButtonPhase) => boolean;
   sendFocus: (tag: number) => boolean;
   sendIme: (text: string) => boolean;
+  sendSemanticOp: (tag: number, action: SemanticOpAction) => boolean;
   sendCaps: (caps: number) => boolean;
 }
 
@@ -65,6 +77,7 @@ export function useRemoteChannel({
   entry,
   screenId = 0,
   capabilities,
+  mirrorConfig: requestedMirrorConfig,
   onFrame,
   onReady,
 }: RemoteChannelOptions): RemoteChannel {
@@ -73,6 +86,8 @@ export function useRemoteChannel({
   const [generations, setGenerations] = useState<Generations | null>(null);
   const [caps, setCaps] = useState(0);
   const [session, setSession] = useState<number | null>(null);
+  const [buttons, setButtons] = useState<RemoteButton[]>([]);
+  const [mirrorConfig, setMirrorConfig] = useState<MirrorConfig | null>(null);
   const [attempt, setAttempt] = useState(0);
   const socketRef = useRef<WebSocket | null>(null);
   const generationsRef = useRef<Generations | null>(null);
@@ -82,12 +97,26 @@ export function useRemoteChannel({
   onFrameRef.current = onFrame;
   const onReadyRef = useRef(onReady);
   onReadyRef.current = onReady;
+  const requestedMirrorConfigRef = useRef(requestedMirrorConfig);
+  requestedMirrorConfigRef.current = requestedMirrorConfig;
   const addressKey = entry.addresses.join('|');
   const address = entry.addresses[0] ?? (typeof window === 'undefined' ? '' : window.location.origin);
 
   const updateGenerations = useCallback((next: Generations | null) => {
+    const previous = generationsRef.current;
+    const same =
+      previous === next ||
+      (previous !== null &&
+        next !== null &&
+        previous.screen_id === next.screen_id &&
+        previous.topology_gen === next.topology_gen &&
+        previous.viewport_gen === next.viewport_gen &&
+        previous.layout_gen === next.layout_gen &&
+        previous.state_epoch === next.state_epoch);
     generationsRef.current = next;
-    setGenerations(next);
+    if (!same) {
+      setGenerations(next);
+    }
   }, []);
 
   useEffect(() => {
@@ -103,6 +132,8 @@ export function useRemoteChannel({
     setError(null);
     setCaps(0);
     setSession(null);
+    setButtons([]);
+    setMirrorConfig(null);
 
     const sendJson = (ws: WebSocket, message: string) => {
       if (ws.readyState !== 1) {
@@ -128,14 +159,24 @@ export function useRemoteChannel({
           updateGenerations(message.generations);
           setCaps(message.capabilities);
           setSession(message.session);
+          setButtons(message.buttons);
+          setMirrorConfig(message.mirror ?? null);
           setStatus('live');
           onReadyRef.current?.(message);
           break;
         case 'ack':
           break;
         case 'err':
+          if (message.code === 'stale') {
+            // A page change advances the device generations between a press and its lift.
+            // Resynchronise and drop the old contact; stale input is a silent resync, not a
+            // connection failure.
+            updateGenerations(message.generations);
+            break;
+          }
           errored = true;
           setError(message.code);
+          setStatus('error');
           break;
         case 'detach':
           errored = true;
@@ -151,6 +192,9 @@ export function useRemoteChannel({
           break;
         case 'caps':
           setCaps(message.caps);
+          break;
+        case 'config':
+          setMirrorConfig({ quality: message.quality, max_fps: message.max_fps });
           break;
       }
     };
@@ -230,6 +274,7 @@ export function useRemoteChannel({
               screen_id: screenId,
               key: entry.key,
               capabilities,
+              mirror: form === 'mirror' ? requestedMirrorConfigRef.current : undefined,
             }),
           );
         };
@@ -346,6 +391,28 @@ export function useRemoteChannel({
     [send],
   );
 
+  const sendButton = useCallback(
+    (id: number, phase: ButtonPhase) => {
+      const current = generationsRef.current;
+      if (!current) {
+        return false;
+      }
+      pointerSeqRef.current = (pointerSeqRef.current + 1) >>> 0;
+      if (pointerSeqRef.current === 0) {
+        pointerSeqRef.current = 1;
+      }
+      return send(
+        encodeButton({
+          id: id & 0xff,
+          seq: pointerSeqRef.current,
+          phase,
+          generations: current,
+        }),
+      );
+    },
+    [send],
+  );
+
   const sendFocus = useCallback(
     (tag: number) => {
       const current = generationsRef.current;
@@ -358,6 +425,21 @@ export function useRemoteChannel({
     (text: string) => {
       const current = generationsRef.current;
       return current ? send(encodeIme(text, current)) : false;
+    },
+    [send],
+  );
+
+  const sendSemanticOp = useCallback(
+    (tag: number, action: SemanticOpAction) => {
+      const current = generationsRef.current;
+      if (!current) {
+        return false;
+      }
+      pointerSeqRef.current = (pointerSeqRef.current + 1) >>> 0;
+      if (pointerSeqRef.current === 0) {
+        pointerSeqRef.current = 1;
+      }
+      return send(encodeSemanticOp(tag, pointerSeqRef.current, action, current));
     },
     [send],
   );
@@ -394,11 +476,15 @@ export function useRemoteChannel({
     generations,
     caps,
     session,
+    buttons,
+    mirrorConfig,
     reconnect,
     detach,
     sendPointer,
+    sendButton,
     sendFocus,
     sendIme,
+    sendSemanticOp,
     sendCaps,
   };
 }

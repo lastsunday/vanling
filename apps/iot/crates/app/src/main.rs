@@ -29,9 +29,6 @@ type Board = iot_bsp_esp::Board<'static>;
 #[cfg(feature = "esp32s3")]
 static IO_QUEUE: IoQueue = IoQueue::new();
 
-/// Built once; nothing below reaches it by name.
-static RUNTIME: Runtime = Runtime::new();
-
 #[global_allocator]
 static HEAP: embedded_alloc::LlffHeap = embedded_alloc::LlffHeap::empty();
 
@@ -70,8 +67,11 @@ fn second_core_peak() -> Option<(usize, usize)> {
 #[esp_rtos::main]
 async fn main(spawner: Spawner) -> ! {
     let (mut board, feed, io) = boot_board().await;
-    iot_chip_esp::start_watchdog(spawner, &RUNTIME.readiness);
-    let wiring = build_wiring(&mut board, spawner, feed, io);
+    // The runtime is live state, not a stack or .bss reservation; heap allocation keeps the
+    // coordinator's static footprint out of the main task's stack budget.
+    let runtime: &'static Runtime = Box::leak(Box::new(Runtime::new()));
+    iot_chip_esp::start_watchdog(spawner, &runtime.readiness);
+    let wiring = build_wiring(&mut board, spawner, feed, io, runtime);
     run(board, wiring).await
 }
 
@@ -140,6 +140,7 @@ fn build_wiring(
     spawner: Spawner,
     feed: Feed,
     io: IoPlacement,
+    runtime: &'static Runtime,
 ) -> Wiring<iot_chip_esp::Clock> {
     let surfaces = board.take_surfaces().expect("board has a wired surface");
     let has_screen = surfaces
@@ -174,15 +175,16 @@ fn build_wiring(
             iot_bsp_esp::SETUP_HOST,
             has_screen,
             NetCtx {
-                bus: &RUNTIME.bus,
-                network: &RUNTIME.network,
-                readiness: &RUNTIME.readiness,
+                bus: &runtime.bus,
+                network: &runtime.network,
+                readiness: &runtime.readiness,
                 heap_free: iot_chip_esp::heap_free,
                 device,
                 key: key.expect("a taken station comes with a key"),
-                web: &RUNTIME.web,
-                media_wake: &RUNTIME.media_wake,
+                web: &runtime.web,
+                media_wake: &runtime.media_wake,
                 recording,
+                remote: &runtime.remote,
             },
         )),
         None => {
@@ -194,7 +196,7 @@ fn build_wiring(
     Wiring {
         device,
         clock: iot_chip_esp::Clock,
-        runtime: &RUNTIME,
+        runtime,
         feed,
         wifi,
         surfaces,

@@ -1,6 +1,7 @@
 use super::*;
 use crate::services::LocalPage;
 use crate::services::layout_of;
+use crate::services::testkit::button_centre;
 use crate::shared::i18n::Lang;
 use crate::shared::intent::InputIntent;
 use crate::shared::snapshot::FrameSnapshot;
@@ -188,9 +189,7 @@ fn a_button_centre_maps_to_the_page_drawn_there() {
             .rect(expected.code() as u16 + 1)
             .expect("the page is listed");
         scroll_to(&mut page, rect.y + rect.h / 2 + offset);
-        let (x, y) = page
-            .button_centre(&layout(&page), expected)
-            .expect("the page is listed");
+        let (x, y) = button_centre(&layout(&page), expected).expect("the page is listed");
         assert_eq!(page_at(&page, i32::from(x), i32::from(y)), Some(expected));
     }
 }
@@ -264,9 +263,7 @@ fn a_press_that_never_moves_still_reaches_its_button() {
         .rect(PageId::Env.code() as u16 + 1)
         .expect("`Env` is listed");
     scroll_to(&mut page, rect.y + rect.h / 2 + offset);
-    let (x, y) = page
-        .button_centre(&layout(&page), PageId::Env)
-        .expect("`Env` is listed");
+    let (x, y) = button_centre(&layout(&page), PageId::Env).expect("`Env` is listed");
     let layout = layout(&page);
     assert_eq!(
         page.on_input(&op(GestureEvent::Press { id: 0, x, y }), &wired, &layout,),
@@ -286,9 +283,7 @@ fn a_press_that_never_moves_still_reaches_its_button() {
 fn a_page_the_board_cannot_back_is_listed_but_does_not_navigate() {
     let mut page = MenuPage::default();
     let layout = layout(&page);
-    let (x, y) = page
-        .button_centre(&layout, PageId::Camera)
-        .expect("`Camera` is listed");
+    let (x, y) = button_centre(&layout, PageId::Camera).expect("`Camera` is listed");
     assert_eq!(
         page.on_input(&tap(x, y), &DeviceState::default(), &layout),
         None

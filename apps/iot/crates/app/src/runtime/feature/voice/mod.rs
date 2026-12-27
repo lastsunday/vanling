@@ -144,41 +144,51 @@ impl Encoder {
         }
     }
 
+    /// Builds the heap-backed codec once; kept out of line because initializing it holds
+    /// several kilobytes of stack that the per-frame encode path must not carry.
+    #[inline(never)]
+    fn start(&mut self) -> bool {
+        // Build in the heap slot: `OpusEncoder::new` returns a multi-kilobyte value through
+        // the caller's stack, which overflows the coordinator's main stack during REC.
+        let mut slot = Box::<OpusEncoder>::new_uninit();
+        if let Err(error) = OpusEncoder::init(
+            &mut slot,
+            SampleRate::Hz16000,
+            Channels::Mono,
+            Application::RestrictedCelt,
+        ) {
+            log::warn!("[WS] the Opus encoder could not start: {error}");
+            return false;
+        }
+        // SAFETY: `init` wrote the whole encoder into `slot` before returning `Ok`.
+        let mut encoder = unsafe { slot.assume_init() };
+        let Some(bitrate) = NonZeroU32::new(OPUS_BITRATE) else {
+            return false;
+        };
+        encoder.set_bitrate(Bitrate::BitsPerSecond(bitrate));
+        if let Err(error) = encoder.set_complexity(OPUS_COMPLEXITY) {
+            log::warn!("[WS] the Opus complexity was refused: {error}");
+            return false;
+        }
+        if let Err(error) = encoder.set_lsb_depth(16) {
+            log::warn!("[WS] the Opus LSB depth was refused: {error}");
+            return false;
+        }
+        encoder.set_vbr(true);
+        encoder.set_dtx(false);
+        encoder.set_inband_fec(InbandFec::Off);
+        self.encoder = Some(encoder);
+        self.pcm.resize(OPUS_FRAME_SAMPLES, 0.0);
+        true
+    }
+
     /// Encodes one 16-bit mono frame on the heap path, matching `encode_i16`'s 16-bit depth.
     pub(crate) fn encode(&mut self, input: &[i16], output: &mut [u8]) -> Option<usize> {
         if input.len() < OPUS_FRAME_SAMPLES {
             return None;
         }
-        if self.encoder.is_none() {
-            // Build in the heap slot: `OpusEncoder::new` returns a multi-kilobyte value through
-            // the caller's stack, which overflows the coordinator's main stack during REC.
-            let mut slot = Box::<OpusEncoder>::new_uninit();
-            if let Err(error) = OpusEncoder::init(
-                &mut slot,
-                SampleRate::Hz16000,
-                Channels::Mono,
-                Application::RestrictedCelt,
-            ) {
-                log::warn!("[WS] the Opus encoder could not start: {error}");
-                return None;
-            }
-            // SAFETY: `init` wrote the whole encoder into `slot` before returning `Ok`.
-            let mut encoder = unsafe { slot.assume_init() };
-            let bitrate = NonZeroU32::new(OPUS_BITRATE)?;
-            encoder.set_bitrate(Bitrate::BitsPerSecond(bitrate));
-            if let Err(error) = encoder.set_complexity(OPUS_COMPLEXITY) {
-                log::warn!("[WS] the Opus complexity was refused: {error}");
-                return None;
-            }
-            if let Err(error) = encoder.set_lsb_depth(16) {
-                log::warn!("[WS] the Opus LSB depth was refused: {error}");
-                return None;
-            }
-            encoder.set_vbr(true);
-            encoder.set_dtx(false);
-            encoder.set_inband_fec(InbandFec::Off);
-            self.encoder = Some(encoder);
-            self.pcm.resize(OPUS_FRAME_SAMPLES, 0.0);
+        if self.encoder.is_none() && !self.start() {
+            return None;
         }
         let Self { encoder, pcm } = self;
         let encoder = encoder.as_deref_mut()?;
@@ -188,12 +198,18 @@ impl Encoder {
         for (value, &sample) in pcm.iter_mut().zip(&input[..OPUS_FRAME_SAMPLES]) {
             *value = f32::from(sample) * (1.0 / 32768.0);
         }
-        match encoder.encode(pcm, OPUS_FRAME_SAMPLES, output) {
-            Ok(len) => Some(len),
-            Err(error) => {
-                log::warn!("[WS] the microphone frame did not encode: {error}");
-                None
-            }
+        encode_frame(encoder, pcm, output)
+    }
+}
+
+/// Kept out of line so the codec's frames below this point are not merged into the caller's.
+#[inline(never)]
+fn encode_frame(encoder: &mut OpusEncoder, pcm: &mut [f32], output: &mut [u8]) -> Option<usize> {
+    match encoder.encode(pcm, OPUS_FRAME_SAMPLES, output) {
+        Ok(len) => Some(len),
+        Err(error) => {
+            log::warn!("[WS] the microphone frame did not encode: {error}");
+            None
         }
     }
 }

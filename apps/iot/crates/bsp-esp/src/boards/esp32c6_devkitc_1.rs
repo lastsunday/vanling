@@ -139,7 +139,7 @@ impl HasInput for Board<'static> {
     fn take_input(&mut self) -> Option<Vec<PollEntry>> {
         self.button
             .take()
-            .map(|button| vec![PollEntry::button(0, button)])
+            .map(|button| vec![PollEntry::button_named(0, "Boot", button)])
     }
 }
 

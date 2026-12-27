@@ -5,6 +5,7 @@ import { dirname, join, relative } from 'node:path';
 const root = new URL('../dist/', import.meta.url).pathname;
 const source = new URL('../src/', import.meta.url).pathname;
 const budget = Number(process.env.IOT_WEB_BUDGET ?? 512 * 1024);
+const wasmBudget = Number(process.env.IOT_WASM_BUDGET ?? 512 * 1024);
 const firstBudget = Number(process.env.IOT_WEB_FIRST_BUDGET ?? 320 * 1024);
 
 const files = [];
@@ -91,12 +92,22 @@ for (const name of used) {
   if (!own.includes(`styles/${name}.css`)) fail(`${name} is imported without its stylesheet`);
 }
 
+const wasm = files.filter((path) => path.endsWith('.wasm'));
+for (const path of wasm) {
+  if (!files.includes(`${path}.gz`)) fail(`no gzip for ${relative(root, path)}, run the gzip step first`);
+}
 const gzip = files.filter((path) => path.endsWith('.gz'));
-const total = gzip.reduce((sum, path) => sum + statSync(path).size, 0);
+const wasmGzip = gzip.filter((path) => path.endsWith('.wasm.gz'));
+const wasmBytes = wasmGzip.reduce((sum, path) => sum + statSync(path).size, 0);
+console.log(`iot-ui: wasm ${wasmBytes} B gzip (budget ${wasmBudget} B)`);
+if (wasmBytes > wasmBudget) fail(`wasm budget exceeded: ${wasmBytes} > ${wasmBudget}`);
+const total = gzip
+  .filter((path) => !path.endsWith('.wasm.gz'))
+  .reduce((sum, path) => sum + statSync(path).size, 0);
 for (const path of gzip.sort()) {
   console.log(`  ${relative(root, path)} ${statSync(path).size}`);
 }
-console.log(`iot-ui: ${gzip.length} gzip files, ${total} B (budget ${budget} B)`);
+console.log(`iot-ui: ${gzip.length} gzip files, ${total} B excluding wasm (budget ${budget} B)`);
 if (total > budget) fail(`gzip budget exceeded: ${total} > ${budget}`);
 
 // First paint is the document plus every stylesheet and JS module the browser fetches before

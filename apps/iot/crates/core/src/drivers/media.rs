@@ -866,6 +866,32 @@ pub fn encode_jpeg565(
     )
 }
 
+/// Decodes one JPEG at an exact geometry into packed RGB888; false on geometry or decode error.
+pub fn decode_jpeg_rgb(jpeg: &[u8], width: usize, height: usize, rgb: &mut [u8]) -> bool {
+    let Some(bytes) = width
+        .checked_mul(height)
+        .and_then(|pixels| pixels.checked_mul(3))
+    else {
+        return false;
+    };
+    if width == 0 || height == 0 || rgb.len() < bytes {
+        return false;
+    }
+    let mut decoder = Box::new(zune_jpeg::JpegDecoder::new(
+        zune_jpeg::zune_core::bytestream::ZCursor::new(jpeg),
+    ));
+    if decoder.decode_headers().is_err() {
+        return false;
+    }
+    let Some(info) = decoder.info() else {
+        return false;
+    };
+    if usize::from(info.width) != width || usize::from(info.height) != height {
+        return false;
+    }
+    decoder.decode_into(&mut rgb[..bytes]).is_ok()
+}
+
 /// Decodes one browser JPEG into the shared remote picture; false on geometry or decode errors.
 /// `rgb` is reused frame to frame and holds the decoder's output at the source geometry.
 pub fn publish_remote_jpeg(jpeg: &[u8], width: usize, height: usize, rgb: &mut [u8]) -> bool {

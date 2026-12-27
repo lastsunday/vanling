@@ -15,7 +15,7 @@ pub const STREAM_RING_SAMPLES: usize = 32_768;
 /// A fixed pool of independent PCM streams.
 pub const MAX_STREAMS: usize = 8;
 /// Peak columns the output keeps for the footer's playback waveform.
-pub const PLAYBACK_PEAK_COLUMNS: usize = 32;
+pub use iot_ui_core::drivers::mixer::PLAYBACK_PEAK_COLUMNS;
 /// One-shot sources may sound over streams and each other.
 pub const MAX_SOURCES: usize = 4;
 /// One feed slice at 48 kHz.

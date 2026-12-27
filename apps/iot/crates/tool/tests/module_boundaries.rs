@@ -20,6 +20,10 @@ fn core_src() -> PathBuf {
     repo_root().join("apps/iot/crates/core/src")
 }
 
+fn ui_core_src() -> PathBuf {
+    repo_root().join("apps/iot/crates/ui-core/src")
+}
+
 /// Every crate in the firmware workspace: a bundle or a context declared in one nobody
 /// scanned would otherwise be invisible to the fences below.
 fn crates_src() -> PathBuf {
@@ -34,7 +38,7 @@ fn repo_relative(path: &Path) -> String {
 }
 
 fn ui_src() -> PathBuf {
-    repo_root().join("apps/iot/crates/core/src/ui")
+    ui_core_src().join("ui")
 }
 
 fn sources(dir: &Path) -> Vec<(PathBuf, String)> {
@@ -328,6 +332,31 @@ fn service_sources() -> Vec<(PathBuf, String, String)> {
         .collect()
 }
 
+/// Page code lives in both crates after the shared layer split: the app keeps app-specific
+/// page halves and the shared crate carries the extracted declarations.
+fn page_sources() -> Vec<(PathBuf, String, String)> {
+    let mut found = Vec::new();
+    for root in [
+        app_src().join("services"),
+        ui_core_src().join("shared/pages"),
+    ] {
+        found.extend(sources(&root).into_iter().filter_map(|(path, text)| {
+            let relative = path.strip_prefix(&root).ok()?;
+            if relative == Path::new("mod.rs") || relative == Path::new("tests.rs") {
+                return None;
+            }
+            let name = relative
+                .iter()
+                .next()?
+                .to_str()?
+                .trim_end_matches(".rs")
+                .to_string();
+            Some((path, name, text))
+        }));
+    }
+    found
+}
+
 #[test]
 fn the_network_never_reaches_the_presentation() {
     assert_no_reference(
@@ -471,7 +500,8 @@ fn every_service_module_is_a_page_or_a_service() {
             text.contains("impl super::LocalPage for")
                 || text.contains("impl LocalPage for")
                 || text.contains("impl super::Service for")
-                || text.contains("impl Service for"),
+                || text.contains("impl Service for")
+                || text.contains("pub use iot_ui_core::shared::pages::"),
             "{} is neither a page nor a service",
             path.display()
         );
@@ -482,7 +512,7 @@ fn every_service_module_is_a_page_or_a_service() {
 /// resolver turns one gesture into the intent the page handles.
 #[test]
 fn local_page_keeps_no_source_layer() {
-    let text = std::fs::read_to_string(app_src().join("services/localpage.rs"))
+    let text = std::fs::read_to_string(ui_core_src().join("shared/pages/layer.rs"))
         .expect("the page's face is readable");
     let text = without_comments(&without_tests(&text));
     let start = text
@@ -508,7 +538,7 @@ fn local_page_keeps_no_source_layer() {
 /// answers which control a finger reached, and `gesture::claim` reads it once.
 #[test]
 fn the_gesture_order_is_written_once() {
-    for (path, _, text) in service_sources() {
+    for (path, _, text) in page_sources() {
         let text = without_comments(&without_tests(&text));
         assert!(
             !text.contains("GestureLayers") && !text.contains("fn sources("),
@@ -521,7 +551,7 @@ fn the_gesture_order_is_written_once() {
             path.display()
         );
     }
-    let dispatch = std::fs::read_to_string(app_src().join("services/localpage.rs"))
+    let dispatch = std::fs::read_to_string(ui_core_src().join("shared/pages/layer.rs"))
         .expect("the page dispatch is readable");
     assert_eq!(
         without_comments(&without_tests(&dispatch))
@@ -530,14 +560,14 @@ fn the_gesture_order_is_written_once() {
         1,
         "the one-source order is the scroll host's input stage, written once"
     );
-    let gesture = std::fs::read_to_string(app_src().join("services/gesture.rs"))
+    let gesture = std::fs::read_to_string(ui_core_src().join("shared/pages/gesture.rs"))
         .expect("the gesture order is readable");
     assert_eq!(
         without_comments(&without_tests(&gesture))
             .matches("pub fn claim(")
             .count(),
         1,
-        "the order is written once, in services/gesture.rs"
+        "the order is written once, in shared/pages/gesture.rs"
     );
 }
 
@@ -545,7 +575,7 @@ fn the_gesture_order_is_written_once() {
 /// resolver turns one gesture into the intent the page handles.
 #[test]
 fn a_page_reads_no_raw_event() {
-    for (path, _, text) in service_sources() {
+    for (path, _, text) in page_sources() {
         let text = without_comments(&without_tests(&text));
         if !text.contains("impl LocalPage for") && !text.contains("impl super::LocalPage for") {
             continue;
@@ -570,7 +600,7 @@ fn a_page_reads_no_raw_event() {
 /// painter, so the only role match left is the resolver manifest.
 #[test]
 fn a_page_does_not_wire_a_component_by_hand() {
-    for (path, _, text) in service_sources() {
+    for (path, _, text) in page_sources() {
         if path.ends_with("gesture.rs") {
             continue;
         }
@@ -593,7 +623,7 @@ fn a_page_does_not_wire_a_component_by_hand() {
 #[test]
 fn a_page_reads_its_theme_through_the_furniture() {
     let mut raw = Vec::new();
-    for (path, name, text) in service_sources() {
+    for (path, name, text) in page_sources() {
         let text = without_comments(&without_tests(&text));
         assert!(
             !text.contains("Theme::of("),
@@ -616,13 +646,13 @@ fn a_page_reads_its_theme_through_the_furniture() {
 /// is the one answer, and no page may bring back a `modal` flag or an `overlay()` hook.
 #[test]
 fn a_float_is_ordered_by_its_z_index() {
-    let source = std::fs::read_to_string(app_src().join("shared/ui/foundation/role.rs"))
+    let source = std::fs::read_to_string(ui_core_src().join("shared/ui/foundation/role.rs"))
         .expect("the gesture roles are readable");
     assert!(
         !without_comments(&source).contains("fn overlay("),
         "the roles answer overlay(); the frame's z order is the one answer"
     );
-    for (path, _, text) in service_sources() {
+    for (path, _, text) in page_sources() {
         let text = without_comments(&without_tests(&text));
         assert!(
             !text.contains("fn overlay(&self) -> bool") && !text.contains(".modal()"),
@@ -630,7 +660,7 @@ fn a_float_is_ordered_by_its_z_index() {
             path.display()
         );
     }
-    let measure = std::fs::read_to_string(core_src().join("ui/layout/measure.rs"))
+    let measure = std::fs::read_to_string(ui_core_src().join("ui/layout/measure.rs"))
         .expect("the layout is readable");
     assert!(
         without_comments(&measure).contains("z_index"),
@@ -643,7 +673,7 @@ fn a_float_is_ordered_by_its_z_index() {
 #[test]
 fn a_field_does_not_carry_its_own_focus() {
     for name in ["field.rs", "search_field.rs"] {
-        let text = std::fs::read_to_string(app_src().join("shared/ui/widgets").join(name))
+        let text = std::fs::read_to_string(ui_core_src().join("shared/ui/widgets").join(name))
             .expect("a field widget is readable");
         let text = without_comments(&without_tests(&text));
         assert!(
@@ -674,14 +704,14 @@ fn the_board_reports_contacts_and_the_product_names_gestures() {
         without_comments(&without_tests(&input)).contains("TouchGestures"),
         "the input task does not own gesture recognition"
     );
-    let core = std::fs::read_to_string(core_src().join("drivers/input/mod.rs"))
+    let core = std::fs::read_to_string(ui_core_src().join("drivers/input/mod.rs"))
         .expect("the core input module is readable");
     assert!(
         !without_comments(&without_tests(&core)).contains("struct TouchGestures"),
         "the recognizer is back in core; it belongs to the product"
     );
     let recognize =
-        std::fs::read_to_string(app_src().join("shared/ui/interaction/recognize/mod.rs"))
+        std::fs::read_to_string(ui_core_src().join("shared/ui/interaction/recognize/mod.rs"))
             .expect("the recognizer is readable");
     assert!(
         without_comments(&without_tests(&recognize)).contains("pub struct TouchGestures"),
@@ -696,12 +726,18 @@ fn the_section_ui_demos_leave_apply_empty() {
     const DEMOS: [&str; 9] = [
         "advanced", "planner", "records", "feedback", "extended", "data", "widgets", "list", "text",
     ];
-    for (path, name, text) in service_sources() {
+    for (path, name, text) in page_sources() {
         if !DEMOS.contains(&name.as_str()) {
             continue;
         }
         let text = without_comments(&without_tests(&text));
-        let Some(start) = text.find("impl super::Service for") else {
+        if text.contains("pub use iot_ui_core::shared::pages::") && !text.contains("impl ") {
+            continue;
+        }
+        let Some(start) = text
+            .find("impl super::Service for")
+            .or_else(|| text.find("impl Service for"))
+        else {
             assert!(
                 text.contains("impl LocalPage for") || text.contains("impl super::LocalPage for"),
                 "{} is a demo with neither a body nor an empty service",
@@ -725,9 +761,9 @@ fn the_section_ui_demos_leave_apply_empty() {
 /// be geometry the page was never measured for, which is what `remeasure` is.
 #[test]
 fn apply_never_reads_the_layout() {
-    for (path, _, text) in service_sources() {
+    for (path, _, text) in page_sources() {
         let text = without_comments(&without_tests(&text));
-        if !text.contains("impl super::Service for") {
+        if !text.contains("impl super::Service for") && !text.contains("impl Service for") {
             continue;
         }
         let mut rest = text.as_str();
@@ -759,7 +795,7 @@ fn apply_never_reads_the_layout() {
 /// layout.
 #[test]
 fn a_hosted_page_takes_its_boxes_from_the_intent() {
-    for (path, _, text) in service_sources() {
+    for (path, _, text) in page_sources() {
         let text = without_comments(&without_tests(&text));
         if !text.contains("impl LocalPage for") && !text.contains("impl super::LocalPage for") {
             continue;
@@ -784,12 +820,12 @@ fn a_hosted_page_takes_its_boxes_from_the_intent() {
 /// box arrives with the intent, so the shared controls name neither.
 #[test]
 fn a_controller_reads_no_page_state() {
-    let mut files = shipping_sources(&app_src().join("shared/ui/widgets"));
+    let mut files = shipping_sources(&ui_core_src().join("shared/ui/widgets"));
     files.extend(shipping_source(
-        app_src().join("shared/ui/widgets/keyboard/mod.rs"),
+        ui_core_src().join("shared/ui/widgets/keyboard/mod.rs"),
     ));
     files.extend(shipping_source(
-        app_src().join("shared/ui/interaction/controller.rs"),
+        ui_core_src().join("shared/ui/interaction/controller.rs"),
     ));
     for (path, text) in files {
         if !text.contains("impl Controller for") && !text.contains("pub trait Controller") {
@@ -808,9 +844,9 @@ fn a_controller_reads_no_page_state() {
 /// The shared vocabulary paints for every page but names none: a page's drawing is its own.
 #[test]
 fn the_shared_vocabulary_names_no_page() {
-    let mut files = shipping_sources(&app_src().join("shared/ui"));
-    files.extend(shipping_source(app_src().join("shared/page.rs")));
-    files.extend(shipping_source(app_src().join("shared/surface.rs")));
+    let mut files = shipping_sources(&ui_core_src().join("shared/ui"));
+    files.extend(shipping_source(ui_core_src().join("shared/page.rs")));
+    files.extend(shipping_source(ui_core_src().join("shared/surface.rs")));
     assert_no_reference(
         files,
         &[
@@ -827,7 +863,7 @@ fn the_shared_vocabulary_names_no_page() {
 #[test]
 fn the_i18n_stays_a_leaf() {
     assert_no_reference(
-        shipping_sources(&app_src().join("shared/i18n")),
+        shipping_sources(&ui_core_src().join("shared/i18n")),
         &[
             "crate::shared::intent",
             "crate::shared::model",
@@ -844,7 +880,7 @@ fn the_i18n_stays_a_leaf() {
 #[test]
 fn the_ui_stays_below_frame_data() {
     assert_no_reference(
-        shipping_sources(&app_src().join("shared/ui")),
+        shipping_sources(&ui_core_src().join("shared/ui")),
         &[
             "crate::shared::snapshot",
             "crate::shared::page",
@@ -910,7 +946,6 @@ fn nothing_below_the_entry_names_the_runtime() {
         "render",
         "services",
         "state",
-        "shared",
     ] {
         files.extend(shipping_sources(&root.join(dir)));
     }
@@ -949,8 +984,8 @@ fn context_types_live_only_at_boundaries() {
         found,
         [
             "apps/iot/crates/app/src/runtime/feature/network/mod.rs: NetCtx",
-            "apps/iot/crates/app/src/shared/snapshot/page.rs: PageContext",
-            "apps/iot/crates/core/src/drivers/surface.rs: ScreenContext",
+            "apps/iot/crates/ui-core/src/shared/snapshot/page.rs: PageContext",
+            "apps/iot/crates/ui-core/src/surface.rs: ScreenContext",
         ],
         "a context's fields are fixed by the boundary it crosses, not by its caller"
     );
@@ -970,7 +1005,10 @@ fn a_bundle_is_built_where_it_is_owned() {
         ("NetCtx", &["apps/iot/crates/app/src/main.rs"]),
         (
             "ScreenContext",
-            &["apps/iot/crates/bsp-esp/src/virtual_components/screen/paint.rs"],
+            &[
+                "apps/iot/crates/app/src/bin/host-smoke/board.rs",
+                "apps/iot/crates/bsp-esp/src/virtual_components/screen/paint.rs",
+            ],
         ),
         (
             "Wiring",
@@ -1058,7 +1096,7 @@ fn the_refusal_count_is_read_where_the_ring_is_drained() {
 #[test]
 fn the_page_table_is_a_leaf() {
     assert_no_reference(
-        shipping_sources(&app_src().join("shared/route")),
+        shipping_sources(&ui_core_src().join("shared/route")),
         &[
             "crate::state",
             "crate::render",
@@ -1071,7 +1109,7 @@ fn the_page_table_is_a_leaf() {
 #[test]
 fn intents_name_what_is_asked_and_not_what_answers_it() {
     assert_no_reference(
-        shipping_sources(&app_src().join("shared/intent")),
+        shipping_sources(&ui_core_src().join("shared/intent")),
         &[
             "crate::shared::route",
             "crate::render",
@@ -1145,7 +1183,7 @@ fn drivers_never_reach_up() {
 #[test]
 fn the_frame_snapshot_without_drawing() {
     assert_no_reference(
-        shipping_source(app_src().join("shared/snapshot/mod.rs")),
+        shipping_source(ui_core_src().join("shared/snapshot/mod.rs")),
         &["crate::render"],
     );
 }
@@ -1156,7 +1194,7 @@ fn the_frame_snapshot_without_drawing() {
 #[test]
 fn shared_never_reaches_up() {
     assert_no_reference(
-        shipping_sources(&app_src().join("shared")),
+        shipping_sources(&ui_core_src().join("shared")),
         &[
             "crate::state",
             "crate::services",
@@ -1168,8 +1206,8 @@ fn shared_never_reaches_up() {
 
 /// A new bucket is a decision this test asks a reader to make on purpose.
 #[test]
-fn the_shared_buckets_are_the_eight_the_taxonomy_names() {
-    let shared = app_src().join("shared");
+fn the_shared_buckets_are_the_ten_the_taxonomy_names() {
+    let shared = ui_core_src().join("shared");
     let mut found: Vec<String> = std::fs::read_dir(&shared)
         .expect("the shared directory is readable")
         .map(|entry| {
@@ -1185,10 +1223,12 @@ fn the_shared_buckets_are_the_eight_the_taxonomy_names() {
         .filter(|name| name != "mod")
         .collect();
     found.sort();
+    found.dedup();
     assert_eq!(
         found,
         [
-            "i18n", "intent", "model", "page", "route", "snapshot", "surface", "ui"
+            "i18n", "intent", "model", "page", "pages", "route", "service", "snapshot", "surface",
+            "ui"
         ],
         "shared/ is one bucket per change reason; a new one must say why it is not a page's"
     );
@@ -1197,16 +1237,17 @@ fn the_shared_buckets_are_the_eight_the_taxonomy_names() {
 /// A bucket with one reader is a page's private vocabulary; `bench`/`bin` do not count.
 #[test]
 fn every_shared_bucket_has_two_product_readers() {
-    let src = app_src();
-    let shared = src.join("shared");
-    let readers: Vec<_> = shipping_sources(&src)
+    let app = app_src();
+    let shared = ui_core_src().join("shared");
+    let readers: Vec<_> = shipping_sources(&app)
         .into_iter()
         .filter(|(path, _)| {
-            !path.starts_with(src.join("bench")) && !path.starts_with(src.join("bin"))
+            !path.starts_with(app.join("bench")) && !path.starts_with(app.join("bin"))
         })
+        .chain(shipping_sources(&ui_core_src()))
         .collect();
     for bucket in [
-        "i18n", "intent", "model", "page", "route", "snapshot", "surface", "ui",
+        "i18n", "intent", "model", "page", "pages", "route", "service", "snapshot", "surface", "ui",
     ] {
         let dir = shared.join(bucket);
         let file = shared.join(format!("{bucket}.rs"));

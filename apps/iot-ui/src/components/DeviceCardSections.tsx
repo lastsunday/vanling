@@ -46,6 +46,7 @@ import {
   wsRates,
   type DeviceHistory,
 } from '../ring';
+import type { RemoteForm } from '../remoteProtocol';
 import type { View } from '../manifest';
 import { BACKED, PHASES, type DeviceInfo, type DeviceState } from '../schemas';
 import type { DeviceSession } from '../session';
@@ -68,9 +69,12 @@ import {
   LampIcon,
   LockIcon,
   MicIcon,
+  MirrorIcon,
   MotionIcon,
   MusicIcon,
   PinIcon,
+  SceneIcon,
+  SemanticIcon,
   ServerIcon,
   SignalIcon,
   SunIcon,
@@ -99,6 +103,12 @@ const AttitudeSectionContent = lazy(() =>
 const SystemSectionContent = lazy(() =>
   import('./workspace/SystemPanel').then((module) => ({ default: module.SystemSectionContent })),
 );
+
+const REMOTE_ICONS = {
+  mirror: MirrorIcon,
+  semantic: SemanticIcon,
+  scene: SceneIcon,
+} satisfies Record<RemoteForm, typeof MirrorIcon>;
 
 const TITLE_KEYS: Record<SectionId, string> = {
   'basic-info': 'basicInfo',
@@ -966,6 +976,11 @@ export function DeviceCardSections({
   online,
   views,
   available,
+  remoteForms = [],
+  remotePreview = null,
+  onToggleRemote,
+  remotePreviewId,
+  remotePreviewNode,
   activeId,
   status,
   provisional,
@@ -995,6 +1010,11 @@ export function DeviceCardSections({
   online: boolean;
   views?: readonly View[];
   available: readonly SectionId[];
+  remoteForms?: readonly RemoteForm[];
+  remotePreview?: RemoteForm | null;
+  onToggleRemote?: (form: RemoteForm) => void;
+  remotePreviewId?: string;
+  remotePreviewNode?: ReactNode;
   activeId: SectionId | null;
   status?: SessionStatus;
   provisional?: boolean;
@@ -1038,7 +1058,7 @@ export function DeviceCardSections({
     onTogglePin(id);
   };
 
-  if (available.length === 0) {
+  if (available.length === 0 && remoteForms.length === 0) {
     return null;
   }
 
@@ -1134,6 +1154,28 @@ export function DeviceCardSections({
             onTogglePin={() => togglePin(id)}
           />
         ))}
+        {remoteForms.map((form) => {
+          const Icon = REMOTE_ICONS[form];
+          const label = t(`nav.${form}`);
+          const expanded = remotePreview === form;
+          return (
+            <button
+              key={form}
+              type="button"
+              className={`card-section-icon device-card-remote-icon${expanded ? ' active' : ''}`}
+              data-remote-view={form}
+              aria-label={label}
+              aria-expanded={expanded}
+              aria-controls={
+                expanded && remotePreviewId ? `${remotePreviewId}-${form}` : undefined
+              }
+              title={label}
+              onClick={() => onToggleRemote?.(form)}
+            >
+              <Icon size={15} />
+            </button>
+          );
+        })}
         <button
           type="button"
           className="card-section-icon card-section-visibility"
@@ -1146,6 +1188,8 @@ export function DeviceCardSections({
           {prefs.hidden ? <EyeIcon size={15} /> : <EyeOffIcon size={15} />}
         </button>
       </div>
+
+      {remotePreviewNode}
 
       {temporary ? (
         <section className="card-section card-section-temp" data-section-id={temporary}>

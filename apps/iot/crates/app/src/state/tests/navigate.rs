@@ -4,6 +4,7 @@
 use super::*;
 use crate::services::layout_of;
 use crate::services::menu::MenuPage;
+use crate::services::testkit::button_centre;
 
 fn board(backed: Backed) -> DeviceManager {
     landed(DeviceManager::boot(Boot {
@@ -178,9 +179,7 @@ fn a_menu_button_opens_its_page_from_a_tap() {
     // band, so it is on screen at offset 0.
     let menu = MenuPage::default();
     let layout = layout_of(&menu, PageId::Menu);
-    let (x, y) = menu
-        .button_centre(&layout, PageId::Attitude)
-        .expect("`Attitude` is listed");
+    let (x, y) = button_centre(&layout, PageId::Attitude).expect("`Attitude` is listed");
     feed_input(
         &mut manager,
         op(InputEvent::Gesture(GestureEvent::Press { id: 0, x, y })),

@@ -10,6 +10,7 @@ pub(crate) fn build(
     _instance: u8,
     _surface: Box<dyn ScreenSurface>,
     _camera: &mut Option<Box<dyn FrameSource + Send>>,
+    _remote: &'static dyn crate::render::RemoteSink,
 ) -> Option<Box<dyn Renderer>> {
     log::warn!("[IOT] no page view in this build, dropping the screen surface");
     None

@@ -1,13 +1,9 @@
-//! The Speaker service: what a tap plays, the mute latch, and the readout the page reports.
-
+// The Speaker service and its shared page declaration.
 #[cfg(feature = "localpage")]
-mod localpage;
-
-#[cfg(feature = "localpage")]
-pub use self::localpage::{SpeakerBody, SpeakerPage};
-
+pub use iot_ui_core::shared::pages::speaker::localpage::{SpeakerBody, SpeakerPage};
 #[cfg(all(test, feature = "localpage"))]
 mod tests;
+// The Speaker service: what a tap plays, the mute latch, and the readout the page reports.
 
 use crate::shared::intent::BusinessIntent;
 use crate::shared::model::{Command, DeviceState, Effects};
@@ -28,4 +24,9 @@ impl Service for SpeakerService {
         }
         (None, Effects::NONE)
     }
+}
+
+#[cfg(feature = "localpage")]
+pub mod localpage {
+    pub use iot_ui_core::shared::pages::speaker::localpage::*;
 }

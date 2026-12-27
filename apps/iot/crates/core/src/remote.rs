@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 /// Binary frame header length for every new remote channel (`/ws/mirror`, `/semantic`, `/scene`).
 pub const HEADER_BYTES: usize = 24;
 /// The only protocol version v1 speaks.
-pub const PROTOCOL_VERSION: u8 = 1;
+pub const PROTOCOL_VERSION: u8 = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -146,6 +146,14 @@ impl Header {
     }
 }
 
+/// The painted RGB565 frame supplied as the real camera image resource for scene views.
+#[derive(Clone, Copy)]
+pub struct ScenePixels<'a> {
+    pub pixels: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,7 +175,7 @@ mod tests {
         assert_eq!(&bytes[6..8], &[0, 0]);
         assert_eq!(Header::decode(&bytes), Some(header));
         assert_eq!(Header::decode(&bytes[..23]), None);
-        bytes[0] = 2;
+        bytes[0] = PROTOCOL_VERSION.wrapping_add(1);
         assert_eq!(Header::decode(&bytes), None);
     }
 

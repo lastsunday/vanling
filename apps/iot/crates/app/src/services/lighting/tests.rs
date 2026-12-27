@@ -1,13 +1,15 @@
-use super::super::{LightingIntent, LightingService, period_at, set};
 use super::*;
+use super::{LightingService, period_at, set};
 use crate::services::testkit;
 use crate::services::{LocalPage, Service};
+use crate::shared::intent::LightingIntent;
 use crate::shared::intent::{BusinessIntent, GlowConfig, InputIntent};
 use crate::shared::model::EFFECTS;
 use crate::shared::route::PageId;
 use iot_core::drivers::input::{GestureEvent, InputEvent};
 use iot_core::ui::font::Metrics;
 use iot_core::ui::typeset;
+use iot_ui_core::shared::pages::lighting::page::*;
 
 fn layout(page: &LightingPage) -> Layout {
     testkit::layout(page, PageId::Lighting)

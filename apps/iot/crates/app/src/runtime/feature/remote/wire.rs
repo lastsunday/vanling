@@ -5,6 +5,7 @@
 use alloc::string::String;
 use core::fmt::Write as _;
 
+use iot_core::drivers::input::ButtonInfo;
 use iot_core::remote::{FrameKind, Generations, Header};
 pub use iot_core::remote::{HEADER_BYTES, PROTOCOL_VERSION};
 use iot_core::web::json::Object;
@@ -30,11 +31,44 @@ pub enum PointerPhase {
     Cancel,
 }
 
+/// What a browser sends for one physical-button edge; recognition stays on the device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ButtonInput {
+    pub id: u8,
+    /// Shares the per-view input sequence with pointer reports to drop reordering.
+    pub seq: u32,
+    pub phase: ButtonPhase,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonPhase {
+    Down,
+    Up,
+}
+
+/// Validated semantic control operation from a browser view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SemanticOpKind {
+    Activate,
+    SetValue,
+    TextCommit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SemanticOp {
+    pub seq: u32,
+    pub tag: u16,
+    pub kind: SemanticOpKind,
+    pub value: i32,
+    pub text: Vec<u8>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InputEvent {
     Pointer(PointerInput),
     Focus { tag: u16, focused: bool },
-    Ime { bytes: Vec<u8> },
+    Ime { tag: u16, bytes: Vec<u8> },
+    Semantic(crate::shared::intent::SemanticIntent),
     Cancelled { id: u8 },
 }
 
@@ -49,9 +83,37 @@ pub enum SemanticError {
 pub const CAP_RAW565: u32 = 1;
 pub const CAP_JPEG: u32 = 2;
 pub const CAP_SCENE: u32 = 4;
-pub const CAP_BITMAP_FALLBACK: u32 = 8;
-pub const CAP_GLYPH_REF: u32 = 16;
+pub const CAP_MIRROR_CONFIG: u32 = 8;
 pub const CAP_SEMANTIC: u32 = 32;
+
+/// Bounds for the mirror encoder's shared effective configuration.
+pub const MIRROR_MIN_QUALITY: u8 = 20;
+pub const MIRROR_MAX_QUALITY: u8 = 95;
+pub const MIRROR_DEFAULT_QUALITY: u8 = 65;
+pub const MIRROR_MIN_FPS: u8 = 1;
+pub const MIRROR_MAX_FPS: u8 = 30;
+pub const MIRROR_DEFAULT_FPS: u8 = 15;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MirrorConfig {
+    pub quality: u8,
+    pub max_fps: u8,
+}
+
+impl MirrorConfig {
+    pub const DEFAULT: Self = Self {
+        quality: MIRROR_DEFAULT_QUALITY,
+        max_fps: MIRROR_DEFAULT_FPS,
+    };
+
+    /// Device-authoritative clamp applied to every requested mirror configuration.
+    pub fn clamped(self) -> Self {
+        Self {
+            quality: self.quality.clamp(MIRROR_MIN_QUALITY, MIRROR_MAX_QUALITY),
+            max_fps: self.max_fps.clamp(MIRROR_MIN_FPS, MIRROR_MAX_FPS),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorCode {
@@ -60,6 +122,8 @@ pub enum ErrorCode {
     Stale,
     Unsupported,
     Detached,
+    Version,
+    Capability,
 }
 
 impl ErrorCode {
@@ -70,6 +134,8 @@ impl ErrorCode {
             Self::Stale => "stale",
             Self::Unsupported => "unsupported",
             Self::Detached => "detached",
+            Self::Version => "version",
+            Self::Capability => "capability",
         }
     }
 }
@@ -81,6 +147,7 @@ pub struct Hello {
     pub screen_id: u8,
     pub key: String,
     pub capabilities: u32,
+    pub mirror: Option<MirrorConfig>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -89,15 +156,25 @@ pub struct Ready {
     pub generations: Generations,
     pub capabilities: u32,
     pub session: u32,
+    pub buttons: Vec<ButtonInfo>,
+    pub mirror: Option<MirrorConfig>,
 }
 
 pub fn encode_hello(hello: &Hello) -> String {
     let mut out = String::new();
     let _ = write!(
         out,
-        "{{\"t\":\"hello\",\"screen_id\":{},\"key\":\"{}\",\"caps\":{}}}",
-        hello.screen_id, hello.key, hello.capabilities
+        "{{\"t\":\"hello\",\"version\":{},\"screen_id\":{},\"key\":\"{}\",\"caps\":{}",
+        PROTOCOL_VERSION, hello.screen_id, hello.key, hello.capabilities
     );
+    if let Some(mirror) = hello.mirror {
+        let _ = write!(
+            out,
+            ",\"mirror_quality\":{},\"mirror_fps\":{}",
+            mirror.quality, mirror.max_fps
+        );
+    }
+    out.push('}');
     out
 }
 
@@ -106,6 +183,12 @@ pub fn parse_hello(text: &str) -> Result<Hello, ErrorCode> {
     if object.str("t") != Some("hello") {
         return Err(ErrorCode::BadRequest);
     }
+    let Some(version) = object.int("version") else {
+        return Err(ErrorCode::Version);
+    };
+    if version != i64::from(PROTOCOL_VERSION) {
+        return Err(ErrorCode::Version);
+    }
     let int = |name: &str| -> Result<u64, ErrorCode> {
         u64::try_from(object.int(name).ok_or(ErrorCode::BadRequest)?)
             .map_err(|_| ErrorCode::BadRequest)
@@ -113,10 +196,19 @@ pub fn parse_hello(text: &str) -> Result<Hello, ErrorCode> {
     let screen_id = u8::try_from(int("screen_id")?).map_err(|_| ErrorCode::BadRequest)?;
     let key = String::from(object.str("key").ok_or(ErrorCode::Unauthorized)?);
     let capabilities = u32::try_from(int("caps")?).map_err(|_| ErrorCode::BadRequest)?;
+    let mirror = match (object.int("mirror_quality"), object.int("mirror_fps")) {
+        (None, None) => None,
+        (Some(quality), Some(max_fps)) => Some(MirrorConfig {
+            quality: u8::try_from(quality).map_err(|_| ErrorCode::BadRequest)?,
+            max_fps: u8::try_from(max_fps).map_err(|_| ErrorCode::BadRequest)?,
+        }),
+        _ => return Err(ErrorCode::BadRequest),
+    };
     Ok(Hello {
         screen_id,
         key,
         capabilities,
+        mirror,
     })
 }
 
@@ -125,7 +217,8 @@ pub fn encode_ready(ready: &Ready) -> String {
     let g = ready.generations;
     let _ = write!(
         out,
-        "{{\"t\":\"ready\",\"screen_id\":{},\"topology_gen\":{},\"viewport_gen\":{},\"layout_gen\":{},\"state_epoch\":{},\"caps\":{},\"session\":{}}}",
+        "{{\"t\":\"ready\",\"version\":{},\"screen_id\":{},\"topology_gen\":{},\"viewport_gen\":{},\"layout_gen\":{},\"state_epoch\":{},\"caps\":{},\"session\":{},\"buttons\":[",
+        PROTOCOL_VERSION,
         ready.screen_id,
         g.topology_gen,
         g.viewport_gen,
@@ -134,7 +227,54 @@ pub fn encode_ready(ready: &Ready) -> String {
         ready.capabilities,
         ready.session
     );
+    for (index, button) in ready.buttons.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        let _ = write!(
+            out,
+            "{{\"id\":{},\"label\":\"{}\"}}",
+            button.id, button.label
+        );
+    }
+    out.push(']');
+    if let Some(mirror) = ready.mirror {
+        let _ = write!(
+            out,
+            ",\"mirror_quality\":{},\"mirror_fps\":{}",
+            mirror.quality, mirror.max_fps
+        );
+    }
+    out.push('}');
     out
+}
+
+/// Runtime mirror configuration request and the device's effective-config reply share a shape;
+/// only clients that negotiated [`CAP_MIRROR_CONFIG`] may use it.
+pub fn encode_config(config: &MirrorConfig) -> String {
+    let mut out = String::new();
+    let _ = write!(
+        out,
+        "{{\"t\":\"config\",\"quality\":{},\"max_fps\":{}}}",
+        config.quality, config.max_fps
+    );
+    out
+}
+
+pub fn parse_config(text: &str) -> Result<MirrorConfig, ErrorCode> {
+    let object = Object::parse(text.as_bytes()).ok_or(ErrorCode::BadRequest)?;
+    if object.str("t") != Some("config") {
+        return Err(ErrorCode::BadRequest);
+    }
+    let quality = u64::try_from(object.int("quality").ok_or(ErrorCode::BadRequest)?)
+        .ok()
+        .and_then(|value| u8::try_from(value).ok())
+        .ok_or(ErrorCode::BadRequest)?;
+    let max_fps = u64::try_from(object.int("max_fps").ok_or(ErrorCode::BadRequest)?)
+        .ok()
+        .and_then(|value| u8::try_from(value).ok())
+        .ok_or(ErrorCode::BadRequest)?;
+    Ok(MirrorConfig { quality, max_fps })
 }
 
 pub fn encode_ack(seq: u16, generations: Generations) -> String {
@@ -333,17 +473,125 @@ mod tests {
         let hello = Hello {
             screen_id: 2,
             key: String::from("ABCD2345"),
-            capabilities: CAP_SCENE | CAP_BITMAP_FALLBACK,
+            capabilities: CAP_SCENE,
+            mirror: None,
         };
         let text = encode_hello(&hello);
-        assert_eq!(parse_hello(&text), Ok(hello));
+        assert_eq!(parse_hello(&text), Ok(hello.clone()));
         assert_eq!(parse_hello("not json"), Err(ErrorCode::BadRequest));
         assert_eq!(
-            parse_hello(r#"{"t":"hello","screen_id":2,"caps":0}"#),
+            parse_hello(r#"{"t":"hello","version":2,"screen_id":2,"caps":0}"#),
             Err(ErrorCode::Unauthorized)
         );
+        assert_eq!(
+            parse_hello(r#"{"t":"hello","screen_id":2,"key":"ABCD2345","caps":0}"#),
+            Err(ErrorCode::Version)
+        );
+        let old_version = text.replace("\"version\":2", "\"version\":1");
+        assert_eq!(parse_hello(&old_version), Err(ErrorCode::Version));
         let wrong_t = text.replace("hello", "other");
         assert_eq!(parse_hello(&wrong_t), Err(ErrorCode::BadRequest));
+        let with_mirror = Hello {
+            mirror: Some(MirrorConfig {
+                quality: 80,
+                max_fps: 12,
+            }),
+            ..hello
+        };
+        let mirrored = encode_hello(&with_mirror);
+        assert!(mirrored.contains("\"mirror_quality\":80,\"mirror_fps\":12"));
+        assert_eq!(parse_hello(&mirrored), Ok(with_mirror));
+        assert_eq!(
+            parse_hello(&mirrored.replace(",\"mirror_fps\":12", "")),
+            Err(ErrorCode::BadRequest)
+        );
+    }
+
+    #[test]
+    fn ready_advertises_the_physical_buttons_the_board_reported() {
+        let ready = Ready {
+            screen_id: 1,
+            generations: Generations::new(1, 2, 3, 4, 5),
+            capabilities: CAP_RAW565,
+            session: 9,
+            buttons: alloc::vec![
+                iot_core::drivers::input::ButtonInfo {
+                    id: 0,
+                    label: "Boot",
+                },
+                iot_core::drivers::input::ButtonInfo {
+                    id: 2,
+                    label: "Key B",
+                },
+            ],
+            mirror: Some(MirrorConfig {
+                quality: 70,
+                max_fps: 20,
+            }),
+        };
+        let text = encode_ready(&ready);
+        assert!(
+            text.contains(
+                "\"buttons\":[{\"id\":0,\"label\":\"Boot\"},{\"id\":2,\"label\":\"Key B\"}]"
+            ),
+            "{text}"
+        );
+        assert!(text.contains(",\"mirror_quality\":70,\"mirror_fps\":20}"));
+        let legacy = encode_ready(&Ready {
+            mirror: None,
+            ..ready
+        });
+        assert!(!legacy.contains("mirror_quality"));
+    }
+
+    #[test]
+    fn mirror_config_round_trips_and_clamps_to_device_bounds() {
+        let config = MirrorConfig {
+            quality: 80,
+            max_fps: 12,
+        };
+        assert_eq!(parse_config(&encode_config(&config)), Ok(config));
+        assert_eq!(
+            parse_config(r#"{"t":"config","quality":255,"max_fps":0}"#),
+            Ok(MirrorConfig {
+                quality: 255,
+                max_fps: 0
+            })
+        );
+        assert_eq!(
+            MirrorConfig {
+                quality: 255,
+                max_fps: 0
+            }
+            .clamped(),
+            MirrorConfig {
+                quality: MIRROR_MAX_QUALITY,
+                max_fps: MIRROR_MIN_FPS,
+            }
+        );
+        assert_eq!(
+            MirrorConfig {
+                quality: 0,
+                max_fps: 255
+            }
+            .clamped(),
+            MirrorConfig {
+                quality: MIRROR_MIN_QUALITY,
+                max_fps: MIRROR_MAX_FPS,
+            }
+        );
+        assert_eq!(
+            parse_config(r#"{"t":"config","quality":-1,"max_fps":5}"#),
+            Err(ErrorCode::BadRequest)
+        );
+        assert_eq!(
+            parse_config(r#"{"t":"config","quality":256,"max_fps":5}"#),
+            Err(ErrorCode::BadRequest)
+        );
+        assert_eq!(
+            parse_config(r#"{"t":"config","quality":5}"#),
+            Err(ErrorCode::BadRequest)
+        );
     }
 
     #[test]
@@ -358,10 +606,7 @@ mod tests {
 
     #[test]
     fn capabilities_are_the_intersection() {
-        assert_eq!(
-            negotiate(CAP_SCENE | CAP_BITMAP_FALLBACK | CAP_GLYPH_REF, CAP_SCENE),
-            CAP_SCENE
-        );
+        assert_eq!(negotiate(CAP_SCENE | CAP_SEMANTIC, CAP_SCENE), CAP_SCENE);
         let header = binary_header(FrameKind::Patch, 9, Generations::new(0, 1, 2, 3, 4));
         let bytes = header.encode_frame(b"x");
         assert_eq!(bytes.len(), HEADER_BYTES + 1);

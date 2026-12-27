@@ -1,0 +1,14 @@
+[package]
+name = "iot-ui-core"
+
+version.workspace = true
+edition.workspace = true
+
+
+[dependencies]
+libm = { workspace = true }
+
+[features]
+default = []
+localpage = []
+tls = []
