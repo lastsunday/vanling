@@ -7,6 +7,7 @@ import {
   remoteMirrorConfigStorageKey,
 } from '../src/pages/RemoteMirrorPage';
 import { RemoteScenePage } from '../src/pages/RemoteScenePage';
+import { RemoteWindowPage } from '../src/pages/RemoteWindowPage';
 import {
   CAP_JPEG,
   CAP_MIRROR_CONFIG,
@@ -825,6 +826,48 @@ describe('remote shared scrollable local viewport', () => {
     fireEvent.pointerMove(canvas, { pointerId: 32, clientX: 430, clientY: 300 });
     fireEvent.pointerUp(canvas, { pointerId: 32, clientX: 430, clientY: 300 });
     expect((channel.sendPointer as ReturnType<typeof vi.fn>).mock.calls.length).toBe(calls);
+  });
+});
+
+describe('standalone remote window', () => {
+  it('renders only the compact remote chrome with settings, fit and close', () => {
+    host.channel = makeChannel(CAP_RAW565 | CAP_JPEG | CAP_MIRROR_CONFIG);
+    const close = vi.spyOn(window, 'close').mockImplementation(() => {});
+    page(<RemoteWindowPage entry={entry} form="mirror" />);
+
+    expect(document.querySelector('.remote-window')).toBeTruthy();
+    expect(document.querySelector('.deck-shell')).toBeNull();
+    expect(document.querySelector('.remote-window-bar')).toBeTruthy();
+    expect(document.title).toContain('Pixel mirror');
+    expect(screen.queryByRole('button', { name: 'New window' })).toBeNull();
+    expect(screen.queryByTestId('remote-mirror-quality')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(screen.getByTestId('remote-mirror-quality')).toBeTruthy();
+    expect(screen.getByTestId('remote-size-mirror-width')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close window' }));
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('reports a blocked popup with a direct standalone link', () => {
+    host.channel = makeChannel(CAP_RAW565 | CAP_JPEG);
+    vi.spyOn(window, 'open').mockReturnValue(null);
+    page(<RemoteMirrorPage entry={entry} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'New window' }));
+    expect(screen.getByText(/The browser blocked the new window/)).toBeTruthy();
+    const link = screen.getByRole('link', { name: 'Open remote window' });
+    expect(link.getAttribute('href')).toContain(`#/remote/${entry.id}/mirror`);
+    expect(link.getAttribute('href')).not.toContain(entry.key);
+  });
+
+  it('handles a missing device without opening a channel', () => {
+    const close = vi.spyOn(window, 'close').mockImplementation(() => {});
+    page(<RemoteWindowPage entry={null} form="scene" />);
+    expect(screen.getByText(/device is missing/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Close window' }));
+    expect(close).toHaveBeenCalledTimes(1);
   });
 });
 

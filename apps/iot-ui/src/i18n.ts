@@ -19,6 +19,11 @@ const zh = {
   },
   remote: {
     openWindow: '新窗口打开',
+    closeWindow: '关闭窗口',
+    settings: '设置',
+    windowMissing: '设备不存在或已被移除，无法打开远程窗口。',
+    windowOpenBlocked: '浏览器阻止了新窗口；请允许弹窗后重试，或手动打开链接。',
+    windowOpenLink: '打开远程窗口',
     reconnect: '重新连接',
     detach: '断开',
     closedHint: '远程通道已关闭；可重新连接。',
@@ -944,6 +949,11 @@ const en = {
   },
   remote: {
     openWindow: 'New window',
+    closeWindow: 'Close window',
+    settings: 'Settings',
+    windowMissing: 'The device is missing or was removed; the remote window cannot open.',
+    windowOpenBlocked: 'The browser blocked the new window; allow popups and retry, or open the link manually.',
+    windowOpenLink: 'Open remote window',
     reconnect: 'Reconnect',
     detach: 'Detach',
     closedHint: 'The remote channel closed; reconnect to try again.',

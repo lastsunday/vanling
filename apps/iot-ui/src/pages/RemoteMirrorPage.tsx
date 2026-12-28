@@ -75,17 +75,24 @@ export function RemoteMirrorPage({
   screenId = 0,
   onOpenWindow,
   compact = false,
+  standalone = false,
+  heading,
+  onCloseWindow,
 }: {
   entry: DeviceEntry;
   screenId?: number;
   onOpenWindow?: () => void;
   compact?: boolean;
+  standalone?: boolean;
+  heading?: string;
+  onCloseWindow?: () => void;
 }) {
   const { t } = useTranslation();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const bufferRef = useRef<MirrorBuffer>(emptyMirrorBuffer());
   const hasFrameRef = useRef(false);
   const [decodeError, setDecodeError] = useState<string | null>(null);
+  const [openWindowBlockedUrl, setOpenWindowBlockedUrl] = useState<string | null>(null);
   const [naturalSize, setNaturalSize] = useState(DEFAULT_SIZE);
   const configStorageKey = remoteMirrorConfigStorageKey(entry.id);
   const [desiredConfig, setDesiredConfig] = useState<MirrorConfig>(() =>
@@ -200,10 +207,69 @@ export function RemoteMirrorPage({
     `${remoteGenerationKey(channel.generations)}:${channel.session}`,
   );
 
-  const openWindow = () => requestRemoteWindow(entry.id, 'mirror', onOpenWindow);
+  const openWindow = () => {
+    const result = requestRemoteWindow(entry.id, 'mirror', onOpenWindow);
+    setOpenWindowBlockedUrl(result && !result.opened ? result.url : null);
+  };
 
   const configSupported =
     channel.status === 'live' ? (channel.caps & CAP_MIRROR_CONFIG) !== 0 : true;
+  const config = (
+    <div className="remote-mirror-config">
+      <div className="remote-viewport-controls">
+        <label className="remote-viewport-size">
+          <span>{t('remote.mirror.quality')}</span>
+          <input
+            type="number"
+            min={20}
+            max={95}
+            step={1}
+            value={desiredConfig.quality}
+            aria-label={t('remote.mirror.quality')}
+            data-testid="remote-mirror-quality"
+            disabled={configSupported === false}
+            onChange={(event) =>
+              updateDesiredConfig({ quality: event.currentTarget.valueAsNumber })
+            }
+          />
+        </label>
+        <label className="remote-viewport-size">
+          <span>{t('remote.mirror.maxFps')}</span>
+          <input
+            type="number"
+            min={1}
+            max={30}
+            step={1}
+            value={desiredConfig.max_fps}
+            aria-label={t('remote.mirror.maxFps')}
+            data-testid="remote-mirror-max-fps"
+            disabled={configSupported === false}
+            onChange={(event) =>
+              updateDesiredConfig({ max_fps: event.currentTarget.valueAsNumber })
+            }
+          />
+        </label>
+        <span className="remote-viewport-logical" data-testid="remote-mirror-effective">
+          {channel.mirrorConfig
+            ? t('remote.mirror.effective', {
+                quality: channel.mirrorConfig.quality,
+                fps: channel.mirrorConfig.max_fps,
+              })
+            : t('remote.mirror.effectiveUnknown')}
+        </span>
+      </div>
+      <div className="remote-mirror-readout">
+        <span>{t('remote.mirror.reconnectHint')}</span>
+        <span data-testid="remote-mirror-stats">
+          {t('remote.mirror.stats', {
+            fps: stats.fps,
+            bytes: stats.bytes,
+            total: stats.total,
+          })}
+        </span>
+      </div>
+    </div>
+  );
 
   return (
     <RemoteScreenShell
@@ -213,66 +279,19 @@ export function RemoteMirrorPage({
       localError={decodeError ? t(`remote.errors.${decodeError}`) : null}
       onOpenWindow={openWindow}
       compact={compact}
+      standalone={standalone}
+      heading={heading}
+      onCloseWindow={onCloseWindow}
+      openWindowBlockedUrl={openWindowBlockedUrl}
     >
-      <div className="remote-mirror-config">
-        <div className="remote-viewport-controls">
-          <label className="remote-viewport-size">
-            <span>{t('remote.mirror.quality')}</span>
-            <input
-              type="number"
-              min={20}
-              max={95}
-              step={1}
-              value={desiredConfig.quality}
-              aria-label={t('remote.mirror.quality')}
-              data-testid="remote-mirror-quality"
-              disabled={configSupported === false}
-              onChange={(event) =>
-                updateDesiredConfig({ quality: event.currentTarget.valueAsNumber })
-              }
-            />
-          </label>
-          <label className="remote-viewport-size">
-            <span>{t('remote.mirror.maxFps')}</span>
-            <input
-              type="number"
-              min={1}
-              max={30}
-              step={1}
-              value={desiredConfig.max_fps}
-              aria-label={t('remote.mirror.maxFps')}
-              data-testid="remote-mirror-max-fps"
-              disabled={configSupported === false}
-              onChange={(event) =>
-                updateDesiredConfig({ max_fps: event.currentTarget.valueAsNumber })
-              }
-            />
-          </label>
-          <span className="remote-viewport-logical" data-testid="remote-mirror-effective">
-            {channel.mirrorConfig
-              ? t('remote.mirror.effective', {
-                  quality: channel.mirrorConfig.quality,
-                  fps: channel.mirrorConfig.max_fps,
-                })
-              : t('remote.mirror.effectiveUnknown')}
-          </span>
-        </div>
-        <div className="remote-mirror-readout">
-          <span>{t('remote.mirror.reconnectHint')}</span>
-          <span data-testid="remote-mirror-stats">
-            {t('remote.mirror.stats', {
-              fps: stats.fps,
-              bytes: stats.bytes,
-              total: stats.total,
-            })}
-          </span>
-        </div>
-      </div>
+      {standalone ? null : config}
       <RemoteViewport
         entryId={entry.id}
         form="mirror"
         naturalWidth={naturalSize.width}
         naturalHeight={naturalSize.height}
+        standalone={standalone}
+        settings={standalone ? config : undefined}
       >
         {(display) => (
           <canvas

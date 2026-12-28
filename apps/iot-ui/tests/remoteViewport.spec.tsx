@@ -1,8 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MantineProvider } from '@mantine/core';
 import {
   MAX_REMOTE_DISPLAY_SIZE,
   RemoteViewport,
+  fitRemoteDisplay,
   remoteViewportStorageKey,
 } from '../src/components/RemoteViewport';
 import '../src/i18n';
@@ -18,25 +21,33 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
+
+function wrap(node: ReactNode) {
+  return <MantineProvider env="test">{node}</MantineProvider>;
+}
 
 function viewport(form: 'mirror' | 'scene' = 'mirror', entryId = ENTRY) {
   return render(
-    <RemoteViewport
-      entryId={entryId}
-      form={form}
-      naturalWidth={320}
-      naturalHeight={240}
-    >
-      {(display) => (
-        <div
-          data-testid="viewport-display"
-          data-width={display.width}
-          data-height={display.height}
-          data-interactive={String(display.interactive)}
-        />
-      )}
-    </RemoteViewport>,
+    wrap(
+      <RemoteViewport
+        entryId={entryId}
+        form={form}
+        naturalWidth={320}
+        naturalHeight={240}
+      >
+        {(display) => (
+          <div
+            data-testid="viewport-display"
+            data-width={display.width}
+            data-height={display.height}
+            data-interactive={String(display.interactive)}
+          />
+        )}
+      </RemoteViewport>,
+    ),
   );
 }
 
@@ -94,35 +105,41 @@ describe('shared remote viewport', () => {
     });
 
     view.rerender(
-      <RemoteViewport entryId={ENTRY} form="scene" naturalWidth={320} naturalHeight={240}>
-        {(display) => (
-          <div data-testid="viewport-display" data-width={display.width} />
-        )}
-      </RemoteViewport>,
+      wrap(
+        <RemoteViewport entryId={ENTRY} form="scene" naturalWidth={320} naturalHeight={240}>
+          {(display) => (
+            <div data-testid="viewport-display" data-width={display.width} />
+          )}
+        </RemoteViewport>,
+      ),
     );
     expect(screen.getByTestId('remote-stage-scene').style.width).toBe('320px');
     expect(screen.getByTestId('viewport-display').dataset.width).toBe('320');
 
     view.rerender(
-      <RemoteViewport
-        entryId="device-viewport-other"
-        form="mirror"
-        naturalWidth={320}
-        naturalHeight={240}
-      >
-        {(display) => (
-          <div data-testid="viewport-display" data-width={display.width} />
-        )}
-      </RemoteViewport>,
+      wrap(
+        <RemoteViewport
+          entryId="device-viewport-other"
+          form="mirror"
+          naturalWidth={320}
+          naturalHeight={240}
+        >
+          {(display) => (
+            <div data-testid="viewport-display" data-width={display.width} />
+          )}
+        </RemoteViewport>,
+      ),
     );
     expect(screen.getByTestId('viewport-display').dataset.width).toBe('320');
 
     view.rerender(
-      <RemoteViewport entryId={ENTRY} form="mirror" naturalWidth={320} naturalHeight={240}>
-        {(display) => (
-          <div data-testid="viewport-display" data-width={display.width} />
-        )}
-      </RemoteViewport>,
+      wrap(
+        <RemoteViewport entryId={ENTRY} form="mirror" naturalWidth={320} naturalHeight={240}>
+          {(display) => (
+            <div data-testid="viewport-display" data-width={display.width} />
+          )}
+        </RemoteViewport>,
+      ),
     );
     expect(screen.getByTestId('viewport-display').dataset.width).toBe('500');
     expect(screen.getByTestId('remote-stage-mirror').style.height).toBe('300px');
@@ -147,5 +164,64 @@ describe('shared remote viewport', () => {
     fireEvent.click(toggle);
     expect(scroll.className).not.toContain('scroll-touch');
     expect(screen.getByTestId('viewport-display').dataset.interactive).toBe('true');
+  });
+
+  it('fits both axes and preserves aspect ratio against the container height cap', () => {
+    expect(fitRemoteDisplay(400, 300, 480, 240)).toEqual({ width: 320, height: 240 });
+    expect(fitRemoteDisplay(320, 240, 800, 360)).toEqual({ width: 480, height: 360 });
+
+    viewport();
+    const scroll = screen.getByTestId('remote-viewport-mirror');
+    const stage = screen.getByTestId('remote-stage-mirror');
+    Object.defineProperty(scroll, 'clientWidth', { configurable: true, value: 800 });
+    scroll.style.maxHeight = '360px';
+
+    fireEvent.click(screen.getByRole('button', { name: 'Fit' }));
+    expect(stage.style.width).toBe('480px');
+    expect(stage.style.height).toBe('360px');
+  });
+
+  it('auto-fits standalone windows on resize and moves manual controls into settings', () => {
+    const callbacks: Array<() => void> = [];
+    class FakeResizeObserver {
+      constructor(callback: () => void) {
+        callbacks.push(callback);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', FakeResizeObserver);
+
+    render(
+      wrap(
+        <RemoteViewport
+          entryId={ENTRY}
+          form="mirror"
+          naturalWidth={320}
+          naturalHeight={240}
+          standalone
+        >
+          {(display) => (
+            <div data-testid="viewport-display" data-width={display.width} />
+          )}
+        </RemoteViewport>,
+      ),
+    );
+    const scroll = screen.getByTestId('remote-viewport-mirror');
+    const stage = screen.getByTestId('remote-stage-mirror');
+    Object.defineProperty(scroll, 'clientWidth', { configurable: true, value: 400 });
+    Object.defineProperty(scroll, 'clientHeight', { configurable: true, value: 180 });
+    act(() => callbacks.forEach((callback) => callback()));
+    expect(stage.style.width).toBe('240px');
+    expect(stage.style.height).toBe('180px');
+
+    expect(screen.queryByTestId('remote-size-mirror-width')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    fireEvent.change(screen.getByTestId('remote-size-mirror-width'), {
+      target: { value: '500' },
+    });
+    expect(stage.style.width).toBe('500px');
+    expect(stage.style.height).toBe('180px');
   });
 });

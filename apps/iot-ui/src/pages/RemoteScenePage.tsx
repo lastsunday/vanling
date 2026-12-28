@@ -93,11 +93,17 @@ export function RemoteScenePage({
   screenId = 0,
   onOpenWindow,
   compact = false,
+  standalone = false,
+  heading,
+  onCloseWindow,
 }: {
   entry: DeviceEntry;
   screenId?: number;
   onOpenWindow?: () => void;
   compact?: boolean;
+  standalone?: boolean;
+  heading?: string;
+  onCloseWindow?: () => void;
 }) {
   const { t } = useTranslation();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -110,6 +116,7 @@ export function RemoteScenePage({
   const sizeRef = useRef(DEFAULT_SIZE);
   const disposedRef = useRef(false);
   const [decodeError, setDecodeError] = useState<string | null>(null);
+  const [openWindowBlockedUrl, setOpenWindowBlockedUrl] = useState<string | null>(null);
   const [naturalSize, setNaturalSize] = useState(DEFAULT_SIZE);
 
   const presentFrame = (frame: RenderedFrame) => {
@@ -311,7 +318,10 @@ export function RemoteScenePage({
     `${remoteGenerationKey(channel.generations)}:${channel.session}`,
   );
 
-  const openWindow = () => requestRemoteWindow(entry.id, 'scene', onOpenWindow);
+  const openWindow = () => {
+    const result = requestRemoteWindow(entry.id, 'scene', onOpenWindow);
+    setOpenWindowBlockedUrl(result && !result.opened ? result.url : null);
+  };
 
   return (
     <RemoteScreenShell
@@ -321,12 +331,17 @@ export function RemoteScenePage({
       localError={decodeError ? t(`remote.errors.${decodeError}`) : null}
       onOpenWindow={openWindow}
       compact={compact}
+      standalone={standalone}
+      heading={heading}
+      onCloseWindow={onCloseWindow}
+      openWindowBlockedUrl={openWindowBlockedUrl}
     >
       <RemoteViewport
         entryId={entry.id}
         form="scene"
         naturalWidth={naturalSize.width}
         naturalHeight={naturalSize.height}
+        standalone={standalone}
       >
         {(display) => (
           <canvas
@@ -340,9 +355,11 @@ export function RemoteScenePage({
           />
         )}
       </RemoteViewport>
-      <Text size="xs" c="dimmed">
-        {t('remote.scene.hint')}
-      </Text>
+      {standalone ? null : (
+        <Text size="xs" c="dimmed">
+          {t('remote.scene.hint')}
+        </Text>
+      )}
     </RemoteScreenShell>
   );
 }

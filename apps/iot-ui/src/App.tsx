@@ -25,6 +25,8 @@ import { deviceStore, useDevices, type DeviceEntry } from './devices';
 import { devDeviceAddress, hostOrigin, hostProbeEnabled } from './endpoint';
 import { isDeviceId } from './identity';
 import { syncSessions } from './hub';
+import { parseRemoteWindowHash } from './remoteWindow';
+import type { RemoteForm } from './remoteProtocol';
 import { useDeviceViewPrefs, useSidebarCollapsed } from './layout';
 import type { Hello } from './schemas';
 
@@ -43,14 +45,22 @@ const KeyGate = lazy(() =>
 const Setup = lazy(() =>
   import('./pages/Setup').then((module) => ({ default: module.Setup })),
 );
+const RemoteWindowPage = lazy(() =>
+  import('./pages/RemoteWindowPage').then((module) => ({ default: module.RemoteWindowPage })),
+);
 
 interface Route {
   id: string | null;
   selection: string;
+  remote: RemoteForm | null;
 }
 
-function readRoute(): Route {
+export function readRoute(): Route {
   const hash = window.location.hash.replace(/^#\/?/, '');
+  const remote = parseRemoteWindowHash(window.location.hash);
+  if (remote && isDeviceId(remote.entryId)) {
+    return { id: remote.entryId, selection: remote.form, remote: remote.form };
+  }
   if (hash.startsWith('device/')) {
     const rest = hash.slice('device/'.length);
     const slash = rest.indexOf('/');
@@ -60,13 +70,13 @@ function readRoute(): Route {
       const id = decodeURIComponent(idPart);
       const selection = selectionPart ? decodeURIComponent(selectionPart) : 'overview';
       if (isDeviceId(id)) {
-        return { id, selection };
+        return { id, selection, remote: null };
       }
     } catch {
       // A malformed or old address route lands on the device list.
     }
   }
-  return { id: null, selection: 'overview' };
+  return { id: null, selection: 'overview', remote: null };
 }
 
 function useHashRoute(): [Route, (id: string | null, selection?: string) => void] {
@@ -80,7 +90,7 @@ function useHashRoute(): [Route, (id: string | null, selection?: string) => void
     window.location.hash = id
       ? `#/device/${encodeURIComponent(id)}/${encodeURIComponent(selection)}`
       : '#/';
-    setRoute({ id, selection });
+    setRoute({ id, selection, remote: null });
   }, []);
   return [route, navigate];
 }
@@ -172,8 +182,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    syncSessions(entries);
-  }, [entries]);
+    syncSessions(route.remote ? [] : entries);
+  }, [entries, route.remote]);
 
   useEffect(() => {
     const stored = localStorage.getItem('vanling.theme');
@@ -192,6 +202,21 @@ export function App() {
     }
   };
   const toggleTheme = () => setScheme(dark ? 'light' : 'dark');
+  const selectedEntry = route.id ? entries.find((entry) => entry.id === route.id) ?? null : null;
+
+  if (route.remote) {
+    return (
+      <Suspense
+        fallback={
+          <Center mih="100vh" className="landing-bg">
+            <Loader />
+          </Center>
+        }
+      >
+        <RemoteWindowPage entry={selectedEntry} form={route.remote} />
+      </Suspense>
+    );
+  }
 
   if (!localChecked) {
     return (
@@ -227,7 +252,6 @@ export function App() {
     );
   }
 
-  const selectedEntry = route.id ? entries.find((entry) => entry.id === route.id) ?? null : null;
   const selection = selectedEntry ? route.selection : 'overview';
   const openDevice = (entry: DeviceEntry, selection = 'overview') => {
     navigate(entry.id, selection);
