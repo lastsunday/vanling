@@ -12,7 +12,6 @@ use super::layout::{
 };
 use super::paint::{self, Paint};
 use super::screen::PaintScreen;
-use super::semantic::{MAX_SEMANTIC_MARKS, SemanticKind, SemanticMark};
 use super::topology::{Presentation, Viewport};
 use super::widget::Widget;
 use crate::surface::{DamageRect, FrameDamage};
@@ -37,14 +36,10 @@ pub struct Ui<'a, 's> {
     current: NodeId,
     /// The tag that has focus this frame; `0` is none. Painting asks, the framework decides.
     focus: u16,
-    focus_pin: Option<u16>,
     width: usize,
     height: usize,
     content_width: usize,
     viewport: Viewport,
-    marks: [SemanticMark; MAX_SEMANTIC_MARKS],
-    mark_nodes: [u16; MAX_SEMANTIC_MARKS],
-    mark_count: u8,
 }
 
 /// A closure as a [`Paint`]: the page hands its drawing in where it declares the leaf.
@@ -183,23 +178,10 @@ impl<'a, 's> Ui<'a, 's> {
             }
             addr_of_mut!((*ui).span_count).write(0);
             addr_of_mut!((*ui).focus).write(0);
-            addr_of_mut!((*ui).focus_pin).write(None);
             addr_of_mut!((*ui).width).write(width);
             addr_of_mut!((*ui).height).write(height);
             addr_of_mut!((*ui).content_width).write(width);
             addr_of_mut!((*ui).viewport).write(viewport);
-            let marks = addr_of_mut!((*ui).marks).cast::<SemanticMark>();
-            for index in 0..MAX_SEMANTIC_MARKS {
-                marks
-                    .add(index)
-                    .write(SemanticMark::new(SemanticKind::Group));
-            }
-            core::ptr::write_bytes(
-                addr_of_mut!((*ui).mark_nodes).cast::<u8>(),
-                0xFF,
-                MAX_SEMANTIC_MARKS * core::mem::size_of::<u16>(),
-            );
-            addr_of_mut!((*ui).mark_count).write(0);
             let root = (*addr_of_mut!((*ui).tree)).push(
                 Style::new().size(width as i16, height as i16).stretch(),
                 NodeKind::Box,
@@ -255,29 +237,16 @@ impl<'a, 's> Ui<'a, 's> {
             span_count: 0,
             current: root,
             focus: 0,
-            focus_pin: None,
             width,
             height,
             content_width: width,
             viewport,
-            marks: [SemanticMark::new(SemanticKind::Group); MAX_SEMANTIC_MARKS],
-            mark_nodes: [u16::MAX; MAX_SEMANTIC_MARKS],
-            mark_count: 0,
         }
     }
 
     /// Names the one tag that has focus this frame; `0` clears it. A widget whose tag matches
     /// paints itself focused instead of carrying a private flag.
     pub fn focus(&mut self, tag: u16) {
-        if self.focus_pin.is_none() {
-            self.focus = tag;
-        }
-    }
-
-    /// Pins the frame's focus for a projection that overrides local page focus, so page views
-    /// calling `focus` cannot clear it before the tree is built.
-    pub fn pin_focus(&mut self, tag: u16) {
-        self.focus_pin = Some(tag);
         self.focus = tag;
     }
 
@@ -333,37 +302,6 @@ impl<'a, 's> Ui<'a, 's> {
     /// Adjusts the root style of a node already declared, before layout runs.
     pub fn update_style(&mut self, id: NodeId, update: impl FnOnce(&mut Style)) {
         self.tree.update_style(id, update);
-    }
-
-    /// Attaches the semantic meaning a widget's pixels imply; projection reads this instead of
-    /// guessing a control's kind, value and interaction state from layout.
-    pub fn mark_semantic(&mut self, id: NodeId, mark: SemanticMark) {
-        if id.is_none() {
-            return;
-        }
-        let node = id.0;
-        for slot in 0..usize::from(self.mark_count) {
-            if self.mark_nodes[slot] == node {
-                self.marks[slot] = mark;
-                return;
-            }
-        }
-        let slot = usize::from(self.mark_count);
-        if slot < MAX_SEMANTIC_MARKS {
-            self.mark_nodes[slot] = node;
-            self.marks[slot] = mark;
-            self.mark_count += 1;
-        }
-    }
-
-    fn semantic_mark(&self, node: NodeId) -> Option<SemanticMark> {
-        let node = node.0;
-        for slot in 0..usize::from(self.mark_count) {
-            if self.mark_nodes[slot] == node {
-                return Some(self.marks[slot]);
-            }
-        }
-        None
     }
 
     /// Declares `widget` and returns its root.
@@ -694,108 +632,6 @@ impl<'a, 's> Ui<'a, 's> {
             builder.close();
         }
         builder.finish()
-    }
-
-    /// Projects the laid-out tree into the versioned semantic control tree: device-pixel
-    /// rectangles, control roles/tags, focus and text content.
-    pub fn project_semantic(&self) -> crate::ui::semantic::SemanticTree {
-        use crate::ui::semantic::{SEMANTIC_VERSION, SemanticNode, SemanticRole, SemanticTree};
-        let len = self.tree.len();
-        let mut paths = alloc::vec![0u64; len];
-        let mut children = alloc::vec![0u16; len + 1];
-        let mut labels: alloc::vec::Vec<alloc::vec::Vec<u8>> =
-            alloc::vec![alloc::vec::Vec::new(); len];
-        for (index, label) in labels.iter_mut().enumerate() {
-            let id = NodeId(index as u16);
-            let info = self.tree.info(id);
-            if let NodeKind::Text { start, len: run } = info.kind {
-                *label = self.text[usize::from(start)..usize::from(start + run)].to_vec();
-            }
-        }
-        // Children are pushed after parents, so walking backwards folds every subtree's text
-        // into its ancestors; repeated labels are collapsed to keep nested controls readable.
-        for index in (1..len).rev() {
-            let id = NodeId(index as u16);
-            if let Some(parent) = self.tree.parent(id) {
-                let child = labels[index].clone();
-                append_unique_label(&mut labels[usize::from(parent.0)], &child);
-            }
-        }
-        let mut nodes = alloc::vec::Vec::new();
-        for index in 0..len {
-            let id = NodeId(index as u16);
-            let parent = self.tree.parent(id).map(|parent| parent.0 as usize);
-            let parent_key = parent
-                .and_then(|parent| paths.get(parent).copied())
-                .unwrap_or(0);
-            let slot = parent.map_or(0, |parent| parent + 1);
-            let ordinal = children[slot];
-            children[slot] = ordinal.saturating_add(1);
-            let path = parent_key
-                .wrapping_mul(0x9e37_79b9_7f4a_7c15)
-                .wrapping_add(u64::from(ordinal))
-                .wrapping_add(1);
-            paths[index] = path;
-            let info = self.tree.info(id);
-            let style = info.style;
-            let mark = self.semantic_mark(id);
-            let role = match info.kind {
-                NodeKind::Text { .. } => SemanticRole::Text,
-                NodeKind::Paint { .. } => SemanticRole::Custom,
-                NodeKind::Box if style.tag != 0 || style.is_focusable() => SemanticRole::Control,
-                NodeKind::Box => SemanticRole::Group,
-            };
-            let kind = mark.map_or_else(
-                || match role {
-                    SemanticRole::Text => SemanticKind::Text,
-                    SemanticRole::Custom => SemanticKind::Custom,
-                    SemanticRole::Control => SemanticKind::Button,
-                    SemanticRole::Group => SemanticKind::Group,
-                },
-                |mark| mark.kind,
-            );
-            let role = if kind.is_control() {
-                SemanticRole::Control
-            } else {
-                role
-            };
-            let text = labels[index].clone();
-            let mut value = alloc::vec::Vec::new();
-            if kind.accepts_text() {
-                value = text.clone();
-            } else if kind.accepts_value() && kind != SemanticKind::Select {
-                // Numeric state lives in `number`; leave the label slot for text.
-            }
-            let disabled = style.is_disabled() || mark.is_some_and(|mark| mark.is_disabled());
-            let selected = mark.is_some_and(|mark| mark.is_selected());
-            let pressed = mark.is_some_and(|mark| mark.is_pressed());
-            nodes.push(SemanticNode {
-                key: path,
-                parent: parent.map(|parent| paths[parent]),
-                rect: info.rect,
-                clip: if info.clipped { info.clip } else { info.rect },
-                role,
-                kind,
-                tag: style.tag,
-                focusable: style.is_focusable() || kind.is_control(),
-                disabled,
-                focused: style.tag != 0 && style.tag == self.focus,
-                selected,
-                pressed,
-                clipped: info.clipped,
-                text,
-                value,
-                number: mark.map_or(0, |mark| mark.value_of()),
-            });
-        }
-        let viewport = self.viewport();
-        SemanticTree {
-            version: SEMANTIC_VERSION,
-            width: viewport.width as u16,
-            height: viewport.height as u16,
-            focus: self.focus,
-            nodes,
-        }
     }
 
     /// Lays the declaration out and draws it, when there is a canvas to draw into.
@@ -1511,105 +1347,4 @@ mod tests {
         assert!(!patch.full);
         assert_eq!(patch.nodes.len(), 1, "only the text node moved");
     }
-
-    #[test]
-    fn a_ui_projects_a_semantic_tree_with_device_geometry_and_focus() {
-        let mut ui = Ui::headless(120, 80, PaintScreen::default());
-        ui.column(Style::new().width(120).height(80), |ui| {
-            ui.text(b"lamp", Style::new().width(80).height(12).nowrap());
-            ui.custom(
-                Style::new().width(40).height(20).tag(7).focusable(),
-                |_, _, _| {},
-            );
-        });
-        ui.layout(BoxConstraints::tight(120 * PX, 80 * PX));
-        ui.focus(7);
-        let tree = ui.project_semantic();
-        assert_eq!(tree.version, crate::ui::SEMANTIC_VERSION);
-        assert_eq!((tree.width, tree.height), (120, 80));
-        assert_eq!(tree.focus, 7);
-        let control = tree.controls().next().expect("tagged control");
-        assert_eq!(control.tag, 7);
-        assert!(control.focusable && control.focused);
-        assert!(control.rect.w > 0 && control.rect.h > 0, "{control:?}");
-        let text = tree
-            .nodes
-            .iter()
-            .find(|node| matches!(node.role, crate::ui::SemanticRole::Text))
-            .expect("text node");
-        assert_eq!(text.text, b"lamp");
-        assert!(tree.node(control.key).is_some());
-        assert_eq!(tree.node(control.key).unwrap().parent, text.parent);
-    }
-
-    #[test]
-    fn semantic_projection_marks_controls_aggregates_labels_and_keeps_clip() {
-        let mut ui = Ui::headless(120, 100, PaintScreen::default());
-        ui.scroll(Style::new().width(120).height(60), |ui| {
-            let button = ui.column(
-                Style::new().width(100).height(20).tag(3).focusable(),
-                |ui| {
-                    ui.text(b"Save", Style::new().nowrap());
-                },
-            );
-            ui.mark_semantic(
-                button,
-                crate::ui::SemanticMark::new(crate::ui::SemanticKind::Button)
-                    .selected(true)
-                    .pressed(true),
-            );
-            let check = ui.column(Style::new().width(100).height(20).tag(4), |ui| {
-                ui.text(b"Same", Style::new().nowrap());
-                ui.text(b"Same", Style::new().nowrap());
-            });
-            ui.mark_semantic(
-                check,
-                crate::ui::SemanticMark::new(crate::ui::SemanticKind::Checkbox)
-                    .value(1)
-                    .disabled(true),
-            );
-        });
-        ui.layout(BoxConstraints::tight(120 * PX, 100 * PX));
-        ui.focus(3);
-        let tree = ui.project_semantic();
-        let button = tree.by_tag(3).expect("button");
-        assert_eq!(button.kind, crate::ui::SemanticKind::Button);
-        assert!(button.focused && button.selected && button.pressed);
-        assert_eq!(button.text, b"Save");
-        let check = tree.by_tag(4).expect("checkbox");
-        assert_eq!(check.kind, crate::ui::SemanticKind::Checkbox);
-        assert!(check.disabled);
-        assert_eq!(check.number, 1);
-        assert_eq!(
-            check.text, b"Same",
-            "repeated descendant text is deduplicated"
-        );
-        let clipped = tree
-            .nodes
-            .iter()
-            .filter(|node| node.clipped)
-            .collect::<alloc::vec::Vec<_>>();
-        assert!(!clipped.is_empty(), "scroll children report clipping");
-        assert!(
-            clipped
-                .iter()
-                .all(|node| node.clip.x >= 0 && node.clip.y >= 0),
-            "clip stays in device pixels"
-        );
-    }
-}
-
-fn append_unique_label(target: &mut alloc::vec::Vec<u8>, child: &[u8]) {
-    if child.is_empty() {
-        return;
-    }
-    if target.is_empty() {
-        target.extend_from_slice(child);
-        return;
-    }
-    if target == child || target.windows(child.len()).any(|window| window == child) {
-        return;
-    }
-    target.push(b' ');
-    target.extend_from_slice(child);
 }

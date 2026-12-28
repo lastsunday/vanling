@@ -46,9 +46,6 @@ const SystemPanel = lazy(() => import('./workspace/SystemPanel'));
 const RemoteMirrorPage = lazy(() =>
   import('../pages/RemoteMirrorPage').then((module) => ({ default: module.RemoteMirrorPage })),
 );
-const RemoteSemanticPage = lazy(() =>
-  import('../pages/RemoteSemanticPage').then((module) => ({ default: module.RemoteSemanticPage })),
-);
 const RemoteScenePage = lazy(() =>
   import('../pages/RemoteScenePage').then((module) => ({ default: module.RemoteScenePage })),
 );
@@ -92,7 +89,7 @@ function fieldsForTab(
     }
     return fields.length > 0 ? fields : [...KNOWN_FIELDS];
   }
-  if (tab === 'mirror' || tab === 'semantic' || tab === 'scene') {
+  if (tab === 'mirror' || tab === 'scene') {
     return fieldsForView(tab) ?? [];
   }
   const group: readonly View[] =
@@ -345,10 +342,6 @@ export function DeviceWorkspace({
         ) : current === 'mirror' ? (
           <Suspense fallback={<PanelFallback />}>
             <RemoteMirrorPage entry={entry} />
-          </Suspense>
-        ) : current === 'semantic' ? (
-          <Suspense fallback={<PanelFallback />}>
-            <RemoteSemanticPage entry={entry} />
           </Suspense>
         ) : current === 'scene' ? (
           <Suspense fallback={<PanelFallback />}>

@@ -4,7 +4,7 @@
 //! The device encodes the same [`FrameSnapshot`] the native renderer paints from; the browser
 //! WASM module decodes it with the shared codec and rasterises it with the shared UI framework.
 //! Each view has its own bounded single-in-flight chunk stream and ACK baseline.
-#![cfg_attr(not(feature = "projection"), allow(dead_code))]
+#![cfg_attr(not(feature = "page-model"), allow(dead_code))]
 
 use alloc::sync::Arc;
 use alloc::vec::Vec;
@@ -361,12 +361,12 @@ fn tile_resource_chunks(state: &Arc<ResourceState>, changed: &[usize]) -> Vec<Ar
     chunks
 }
 
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 fn encode_patch(base: &[u8], next: &[u8]) -> Vec<u8> {
     crate::shared::snapshot::codec::encode_delta(base, next)
 }
 
-#[cfg(not(feature = "projection"))]
+#[cfg(not(feature = "page-model"))]
 fn encode_patch(_base: &[u8], _next: &[u8]) -> Vec<u8> {
     Vec::new()
 }
@@ -582,7 +582,7 @@ impl SceneScreen {
         out
     }
 
-    #[cfg(feature = "projection")]
+    #[cfg(feature = "page-model")]
     pub fn update(
         &mut self,
         snapshot: &crate::shared::snapshot::FrameSnapshot,
@@ -633,7 +633,7 @@ impl SceneScreen {
         out
     }
 
-    #[cfg(not(feature = "projection"))]
+    #[cfg(not(feature = "page-model"))]
     pub fn update(
         &mut self,
         _snapshot: &crate::shared::snapshot::FrameSnapshot,

@@ -1,10 +1,10 @@
 //! The widget vocabulary: components, page furniture, drawing primitives, and the input path.
 
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 pub mod draw;
 pub mod foundation;
 pub mod interaction;
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 pub mod layout;
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 pub mod widgets;

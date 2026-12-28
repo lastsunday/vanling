@@ -408,7 +408,7 @@ fn the_link_notice_lands_on_every_lamp_and_no_screen() {
     }
 }
 
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 mod page_tests {
     use super::*;
     use crate::state::PageId;

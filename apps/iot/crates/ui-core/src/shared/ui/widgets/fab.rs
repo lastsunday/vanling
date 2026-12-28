@@ -1,7 +1,7 @@
 //! A round primary action.
 
 use crate::ui::panel::TOUCH_MIN;
-use crate::ui::{NodeId, SemanticKind, SemanticMark, Style, TextAlign, Ui, Widget};
+use crate::ui::{NodeId, Style, TextAlign, Ui, Widget};
 
 use crate::shared::ui::foundation::theme::Theme;
 
@@ -33,7 +33,7 @@ impl Widget for Fab<'_> {
         let size = TOUCH_MIN as i16;
         let paper = ui.color(theme.accent);
         let fg = ui.color(theme.on_accent);
-        let id = ui.text(
+        ui.text(
             self.glyph,
             Style::new()
                 .size(size, size)
@@ -44,9 +44,7 @@ impl Widget for Fab<'_> {
                 .background(paper)
                 .color(fg)
                 .text_align(TextAlign::Center),
-        );
-        ui.mark_semantic(id, SemanticMark::new(SemanticKind::Button));
-        id
+        )
     }
 }
 

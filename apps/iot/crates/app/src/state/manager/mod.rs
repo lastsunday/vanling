@@ -64,9 +64,9 @@ impl DeviceManager {
         };
         let mut nav = Navigator::new(DeviceState::landed_on(boot_page, backed, screen));
         nav.push(PageId::Splash, backed);
-        #[cfg(any(feature = "projection", test))]
+        #[cfg(any(feature = "page-model", test))]
         let http = HttpState::seeded();
-        #[cfg(not(any(feature = "projection", test)))]
+        #[cfg(not(any(feature = "page-model", test)))]
         let http = HttpState::default();
         let state = DeviceState {
             device: boot.device,

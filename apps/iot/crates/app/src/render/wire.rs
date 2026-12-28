@@ -80,10 +80,10 @@ fn register_logical_screen(renderers: &mut RenderSet, remote: &'static dyn Remot
     if let Some(renderer) = crate::render::screen::build_headless(0, remote) {
         renderers.register(renderer, 0);
     }
-    #[cfg(all(feature = "projection", not(feature = "raster")))]
-    if let Some(renderer) = crate::render::projection::build(0, remote) {
+    #[cfg(all(feature = "page-model", not(feature = "raster")))]
+    if let Some(renderer) = crate::render::snapshot::build(0, remote) {
         renderers.register(renderer, 0);
     }
-    #[cfg(not(feature = "projection"))]
+    #[cfg(not(feature = "page-model"))]
     let _ = (renderers, remote);
 }

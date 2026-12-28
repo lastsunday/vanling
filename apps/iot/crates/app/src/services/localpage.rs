@@ -1,7 +1,7 @@
 //! The panel's page model, compiled only for `localpage`: what a page declares, how it is
 //! measured, and the one table that names the page on screen.
 
-use crate::shared::intent::{BusinessIntent, InputIntent, NavigationIntent, SemanticIntent};
+use crate::shared::intent::{BusinessIntent, InputIntent, NavigationIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::route::PageId;
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot};
@@ -206,21 +206,6 @@ impl Services {
                 .or_else(|| page.on_target(op, state, &target));
         }
         page.on_target(op, state, &target)
-    }
-
-    pub fn on_semantic(
-        &mut self,
-        op: &SemanticIntent,
-        state: &DeviceState,
-        layout: &Layout,
-    ) -> Option<BusinessIntent> {
-        let here = state.page();
-        let current = if layout.page() == here.code() {
-            layout
-        } else {
-            &Layout::EMPTY
-        };
-        self.get_mut(here).on_semantic(op, state, current)
     }
 
     pub fn get(&self, page: PageId) -> &dyn LocalPage {

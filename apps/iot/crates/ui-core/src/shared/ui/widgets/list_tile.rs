@@ -1,7 +1,7 @@
 //! One row of a list, drawn as a cell: four text slots and a selected fill.
 
 use crate::ui::panel::ROW_PITCH;
-use crate::ui::{Canvas, NodeId, Rect, SemanticKind, SemanticMark, Style, Ui, Widget};
+use crate::ui::{Canvas, NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::ui::foundation::slot::Slot;
 use crate::shared::ui::foundation::state::State;
@@ -142,15 +142,8 @@ impl Widget for ListTile<'static> {
         if self.width > 0 {
             style = style.width(self.width);
         }
-        let id = paint(ui, style, move |canvas, rect, theme| {
+        paint(ui, style, move |canvas, rect, theme| {
             self.draw(canvas, rect, theme);
-        });
-        ui.mark_semantic(
-            id,
-            SemanticMark::new(SemanticKind::ListTile)
-                .selected(self.state.has(State::SELECTED))
-                .disabled(self.state.has(State::DISABLED)),
-        );
-        id
+        })
     }
 }

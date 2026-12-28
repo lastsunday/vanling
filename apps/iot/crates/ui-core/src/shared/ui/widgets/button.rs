@@ -1,6 +1,6 @@
 //! A tappable label: filled, outlined or bare.
 
-use crate::ui::{Length, NodeId, SemanticKind, SemanticMark, Style, TextAlign, Ui, Widget};
+use crate::ui::{Length, NodeId, Style, TextAlign, Ui, Widget};
 
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::theme::{ButtonKind, Theme};
@@ -67,16 +67,8 @@ impl Widget for Button<'_> {
             .color(fg)
             .text_align(TextAlign::Center)
             .font_size(Length::Px(12));
-        let id = ui.column(box_style, |ui| {
+        ui.column(box_style, |ui| {
             ui.text(self.label, label);
-        });
-        ui.mark_semantic(
-            id,
-            SemanticMark::new(SemanticKind::Button)
-                .selected(self.state.has(State::SELECTED))
-                .pressed(self.state.has(State::PRESSED))
-                .disabled(self.state.has(State::DISABLED)),
-        );
-        id
+        })
     }
 }

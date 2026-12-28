@@ -8,7 +8,6 @@ pub mod font;
 pub mod layout;
 pub mod panel;
 pub mod scene;
-pub mod semantic;
 pub mod text;
 pub mod topology;
 pub mod typeset;
@@ -33,9 +32,6 @@ pub use scene::{
     SceneBuilder, SceneKey, SceneNode, SceneNodeId, SceneNodeKind, ScenePatch, TextRun,
 };
 pub use screen::{PaintScreen, ThemeId};
-pub use semantic::{
-    SEMANTIC_VERSION, SemanticKind, SemanticMark, SemanticNode, SemanticRole, SemanticTree,
-};
 pub use topology::{
     MAX_SCREENS, Presentation, Screen, ScreenId, ScreenKind, ScreenRect, Topology, Viewport,
 };

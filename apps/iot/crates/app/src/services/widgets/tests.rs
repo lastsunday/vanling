@@ -946,29 +946,3 @@ fn a_tap_in_the_value_puts_the_caret_where_the_next_key_types() {
         "the second tap cycled the letter at the caret, not the tail"
     );
 }
-
-#[test]
-fn semantic_control_operations_validate_and_update_widget_state() {
-    use crate::shared::intent::{SemanticAction, SemanticIntent};
-    let mut page = WidgetsPage::default();
-    let state = DeviceState::default();
-    let layout = layout(&page);
-    let activate = SemanticIntent::activation(WidgetsAction::Switch.tag());
-    assert!(page.on_semantic(&activate, &state, &layout).is_none());
-    assert!(page.view.switch);
-    let set = SemanticIntent::value(WidgetsAction::Slider.tag(), 80);
-    assert!(page.on_semantic(&set, &state, &layout).is_none());
-    assert_eq!(page.slider.value(), 80);
-    let focus = SemanticIntent::focus(WidgetsAction::Field.tag(), true);
-    page.on_semantic(&focus, &state, &layout);
-    assert!(page.field.focused());
-    let commit = SemanticIntent::text(WidgetsAction::Field.tag(), b"abc");
-    assert!(page.on_semantic(&commit, &state, &layout).is_none());
-    assert_eq!(page.field.text().as_bytes(), b"abc");
-    let wait = SemanticIntent {
-        tag: WidgetsAction::Field.tag(),
-        action: SemanticAction::Focus { focused: false },
-    };
-    page.on_semantic(&wait, &state, &layout);
-    assert!(!page.field.focused());
-}

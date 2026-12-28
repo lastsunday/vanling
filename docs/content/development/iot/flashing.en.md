@@ -2,8 +2,8 @@
 title = "Firmware Installation"
 weight = 30
 [extra]
-source_file_hash = "102d6706813abd4f9dc1c67e4e727192f54b9155"
-translated_at = "2026-12-25T09:02:46Z"
+source_file_hash = "f87f66459200f44aaf5a270d22d347f75a97f056"
+translated_at = "2026-12-28T02:47:11Z"
 +++
 
 # Firmware Installation
@@ -237,7 +237,7 @@ IOT_BOOT_PAGE=network bash ../../scripts/iot-xtensa.sh build --release \
 
 The firmware carries a static SPA (source in `apps/iot-ui/`, embedded into the image at build time). There are two ways in:
 
-- **LAN**: once the device has joined a network, the server lives as long as the association. The serial log `[WIFI] Connected, address a.b.c.d` gives the address (the panel's Network page shows it too); open `http://a.b.c.d/` or `https://a.b.c.d/` according to the web access settings below. Every `/api/v1/*` route except `GET /api/v1/hello` needs `X-Device-Key`, and the SPA prompts for it. The console is multi-device: the device list (address + key) lives in browser storage and any device can be added by hand; remote state, actions, media and `describe`/`manifest` for form 1 all go over `/ws` (per-view `sub` field-name lists, a full first state then `diff`), forms 2/3/4 use `/ws/mirror`, `/ws/semantic` and `/ws/scene` (authenticating the key in the first `hello` with the same model as `/ws`, never putting the key in a URL), while local Setup/KeyGate/Scan/Cert still use same-origin REST. `describe` carries the identity and a manifest generated from `roles`/`backed` and board features; the page navigates by that manifest, degrading unknown modules or mismatched versions to generic panels.
+- **LAN**: once the device has joined a network, the server lives as long as the association. The serial log `[WIFI] Connected, address a.b.c.d` gives the address (the panel's Network page shows it too); open `http://a.b.c.d/` or `https://a.b.c.d/` according to the web access settings below. Every `/api/v1/*` route except `GET /api/v1/hello` needs `X-Device-Key`, and the SPA prompts for it. The console is multi-device: the device list (address + key) lives in browser storage and any device can be added by hand; remote state, actions, media and `describe`/`manifest` for form 1 all go over `/ws` (per-view `sub` field-name lists, a full first state then `diff`), remote mirror and scene use `/ws/mirror` and `/ws/scene` (authenticating the key in the first `hello` with the same model as `/ws`, never putting the key in a URL), while local Setup/KeyGate/Scan/Cert still use same-origin REST. `describe` carries the identity and a manifest generated from `roles`/`backed` and board features; the page navigates by that manifest, degrading unknown modules or mismatched versions to generic panels.
 - **Setup AP**: the S3 product profile provisions from the panel by default (`SetupHost::Panel`), so switch it to AP on the Network page to raise the hotspot; the C6 starts on AP. The hotspot is `http://192.168.4.1/`, the page opens the provisioning wizard, and `POST /api/v1/session` hands out the current key without asking for one; the setup page then keeps it on the device.
 
 Web access after joining a network is set on the setup page (`GET/POST /api/v1/web`, setup only and key required): `http` (port 80), `https` (port 443) and `redirect` (port 80 redirects to HTTPS). All three default to on, HTTP and HTTPS cannot both be off, and `redirect` requires both. With redirect on, port 80 only runs a lightweight redirector (everything else 301s to `https://<host><path>`) while still letting plaintext `GET /ca.der` through; with both HTTP and HTTPS on and redirect off, both serve the full page; HTTP only listens on 80; HTTPS only listens on 443 and not on 80. No-TLS builds force HTTP-only, and the setup AP itself always stays plain HTTP. The setting goes into the single-version-1 `creds` record and applies on the next association.

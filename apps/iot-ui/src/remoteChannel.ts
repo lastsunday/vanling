@@ -8,11 +8,8 @@ import {
   encodeButton,
   encodeCaps,
   encodeClientDetach,
-  encodeFocus,
   encodeHello,
-  encodeIme,
   encodePointer,
-  encodeSemanticOp,
   parseServerMessage,
   remoteWsEndpoint,
   toBytes,
@@ -23,7 +20,6 @@ import {
   type PointerPhase,
   type Ready,
   type RemoteButton,
-  type SemanticOpAction,
   type RemoteForm,
 } from './remoteProtocol';
 
@@ -72,9 +68,6 @@ export interface RemoteChannel {
   detach: () => void;
   sendPointer: (x: number, y: number, phase: PointerPhase, id?: number) => boolean;
   sendButton: (id: number, phase: ButtonPhase) => boolean;
-  sendFocus: (tag: number) => boolean;
-  sendIme: (text: string) => boolean;
-  sendSemanticOp: (tag: number, action: SemanticOpAction) => boolean;
   sendCaps: (caps: number) => boolean;
 }
 
@@ -403,33 +396,6 @@ export function useRemoteChannel({
     [send, nextSeq],
   );
 
-  const sendFocus = useCallback(
-    (tag: number) => {
-      const current = generationsRef.current;
-      return current ? send(encodeFocus(tag, current)) : false;
-    },
-    [send],
-  );
-
-  const sendIme = useCallback(
-    (text: string) => {
-      const current = generationsRef.current;
-      return current ? send(encodeIme(text, current)) : false;
-    },
-    [send],
-  );
-
-  const sendSemanticOp = useCallback(
-    (tag: number, action: SemanticOpAction) => {
-      const current = generationsRef.current;
-      if (!current) {
-        return false;
-      }
-      return send(encodeSemanticOp(tag, nextSeq(), action, current));
-    },
-    [send, nextSeq],
-  );
-
   const sendCaps = useCallback((next: number) => send(encodeCaps(next)), [send]);
 
   const detach = useCallback(() => {
@@ -467,9 +433,6 @@ export function useRemoteChannel({
     detach,
     sendPointer,
     sendButton,
-    sendFocus,
-    sendIme,
-    sendSemanticOp,
     sendCaps,
   };
 }

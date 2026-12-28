@@ -12,7 +12,6 @@ const ENTRY = 'device-viewport-test';
 beforeEach(() => {
   localStorage.setItem('vanling.lang', 'en');
   localStorage.removeItem(remoteViewportStorageKey(ENTRY, 'mirror'));
-  localStorage.removeItem(remoteViewportStorageKey(ENTRY, 'semantic'));
   localStorage.removeItem(remoteViewportStorageKey(ENTRY, 'scene'));
   localStorage.removeItem(remoteViewportStorageKey('device-viewport-other', 'mirror'));
 });
@@ -21,7 +20,7 @@ afterEach(() => {
   cleanup();
 });
 
-function viewport(form: 'mirror' | 'semantic' | 'scene' = 'mirror', entryId = ENTRY) {
+function viewport(form: 'mirror' | 'scene' = 'mirror', entryId = ENTRY) {
   return render(
     <RemoteViewport
       entryId={entryId}
@@ -85,7 +84,7 @@ describe('shared remote viewport', () => {
   });
 
   it('keeps display sizes independent per form and device and ignores corrupt storage', () => {
-    localStorage.setItem(remoteViewportStorageKey(ENTRY, 'semantic'), '{');
+    localStorage.setItem(remoteViewportStorageKey(ENTRY, 'scene'), '{');
     const view = viewport();
     fireEvent.change(screen.getByTestId('remote-size-mirror-width'), {
       target: { value: '500' },
@@ -95,13 +94,13 @@ describe('shared remote viewport', () => {
     });
 
     view.rerender(
-      <RemoteViewport entryId={ENTRY} form="semantic" naturalWidth={320} naturalHeight={240}>
+      <RemoteViewport entryId={ENTRY} form="scene" naturalWidth={320} naturalHeight={240}>
         {(display) => (
           <div data-testid="viewport-display" data-width={display.width} />
         )}
       </RemoteViewport>,
     );
-    expect(screen.getByTestId('remote-stage-semantic').style.width).toBe('320px');
+    expect(screen.getByTestId('remote-stage-scene').style.width).toBe('320px');
     expect(screen.getByTestId('viewport-display').dataset.width).toBe('320');
 
     view.rerender(

@@ -1,13 +1,13 @@
 //! The product's services: `Service` is the business every platform shares, and the page layer is
 //! `services::localpage`, chosen at its module declaration.
 
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 mod localpage;
-#[cfg(not(feature = "projection"))]
+#[cfg(not(feature = "page-model"))]
 #[path = "localpage_off.rs"]
 mod localpage;
 
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 pub use self::localpage::*;
 
 pub mod audio;
@@ -32,7 +32,7 @@ mod tests;
 
 use crate::shared::intent::{BusinessIntent, MenuIntent, NavigationIntent};
 use crate::shared::model::{Command, DeviceState, Effects};
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 pub use iot_ui_core::shared::pages::layer::{LocalPage, PageDescriptor, Repaint, ScrollPage};
 pub use iot_ui_core::shared::service::Service;
 
@@ -53,7 +53,7 @@ use self::speaker::SpeakerService;
 use self::system::SystemService;
 
 /// Every service this build has: the shared business plus the page layer, empty when
-/// `projection` is off.
+/// `page-model` is off.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Services {
     nav: NavService,
@@ -75,7 +75,7 @@ pub struct Services {
 
 impl Services {
     /// Whether this build has page views and their input path.
-    pub const PAGES: bool = cfg!(feature = "projection");
+    pub const PAGES: bool = cfg!(feature = "page-model");
 
     /// One arm per owner, exhaustive like `descriptor`; `Link` and `Network` are one domain.
     pub fn apply(

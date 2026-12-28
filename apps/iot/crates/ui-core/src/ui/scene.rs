@@ -1,4 +1,4 @@
-//! Device scene IR shared by semantic projection and the generic browser renderer.
+//! Device scene IR shared by the device and the generic browser renderer.
 //!
 //! Nodes carry stable keys and ids, text stays runs with glyph resource references, and any
 //! unsupported or expensive leaf can fall back to a device-rasterised bitmap resource.

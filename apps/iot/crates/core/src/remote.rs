@@ -1,12 +1,12 @@
-//! Remote-screen protocol values shared by the four remote forms: the 24-byte binary frame
-//! header and generation fields.
+//! Remote-screen protocol values shared by the mirror and scene channels: the 24-byte binary
+//! frame header and generation fields.
 //!
 //! The values are protocol data, never page state: each remote feature owns its own channel,
 //! session and ACK state around these fields.
 
 use alloc::vec::Vec;
 
-/// Binary frame header length for every new remote channel (`/ws/mirror`, `/semantic`, `/scene`).
+/// Binary frame header length for every remote channel (`/ws/mirror`, `/ws/scene`).
 pub const HEADER_BYTES: usize = 24;
 /// The only protocol version v1 speaks.
 pub const PROTOCOL_VERSION: u8 = 2;
@@ -22,8 +22,6 @@ pub enum FrameKind {
     Baseline = 6,
     Patch = 7,
     Input = 8,
-    Focus = 9,
-    Ime = 10,
     Resource = 11,
     Keyframe = 12,
     PatchRaw = 13,
@@ -41,8 +39,6 @@ impl FrameKind {
             6 => Self::Baseline,
             7 => Self::Patch,
             8 => Self::Input,
-            9 => Self::Focus,
-            10 => Self::Ime,
             11 => Self::Resource,
             12 => Self::Keyframe,
             13 => Self::PatchRaw,

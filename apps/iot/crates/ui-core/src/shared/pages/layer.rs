@@ -2,9 +2,7 @@
 
 use crate::drivers::input::{GestureEvent, InputEvent};
 use crate::light::Rgb;
-use crate::shared::intent::{
-    BusinessIntent, GestureIntent, InputIntent, SemanticAction, SemanticIntent,
-};
+use crate::shared::intent::{BusinessIntent, GestureIntent, InputIntent};
 use crate::shared::model::{Command, DeviceState, Effects, ScrollBarMode};
 use crate::shared::pages::gesture;
 use crate::shared::snapshot::{
@@ -105,47 +103,6 @@ pub trait LocalPage: Service {
     ) -> Option<BusinessIntent> {
         None
     }
-
-    /// Device-validated semantic control operation: activation, value write, text commit or
-    /// explicit focus. Defaults route to the same action/value/text hooks a page already owns.
-    fn on_semantic(
-        &mut self,
-        op: &SemanticIntent,
-        state: &DeviceState,
-        _layout: &Layout,
-    ) -> Option<BusinessIntent> {
-        match &op.action {
-            SemanticAction::Activate => self.on_action(op.tag, 0, state),
-            SemanticAction::SetValue { value } => self.on_set_value(op.tag, *value, state),
-            SemanticAction::TextCommit { .. } => {
-                self.on_text_commit(op.tag, op.text_bytes(), state)
-            }
-            SemanticAction::Focus { focused } => {
-                self.on_focus(op.tag, *focused);
-                None
-            }
-        }
-    }
-
-    fn on_set_value(
-        &mut self,
-        _tag: u16,
-        _value: i32,
-        _state: &DeviceState,
-    ) -> Option<BusinessIntent> {
-        None
-    }
-
-    fn on_text_commit(
-        &mut self,
-        _tag: u16,
-        _bytes: &[u8],
-        _state: &DeviceState,
-    ) -> Option<BusinessIntent> {
-        None
-    }
-
-    fn on_focus(&mut self, _tag: u16, _focused: bool) {}
 
     /// The frame's own hit answer, plus the held control while the runtime holds the lease.
     fn on_target(
@@ -250,37 +207,6 @@ impl<B: LocalPage, const N: usize> LocalPage for ScrollPage<B, N> {
 
     fn on_action(&mut self, tag: u16, value: u16, state: &DeviceState) -> Option<BusinessIntent> {
         self.body.on_action(tag, value, state)
-    }
-
-    fn on_semantic(
-        &mut self,
-        op: &SemanticIntent,
-        state: &DeviceState,
-        layout: &Layout,
-    ) -> Option<BusinessIntent> {
-        self.body.on_semantic(op, state, layout)
-    }
-
-    fn on_set_value(
-        &mut self,
-        tag: u16,
-        value: i32,
-        state: &DeviceState,
-    ) -> Option<BusinessIntent> {
-        self.body.on_set_value(tag, value, state)
-    }
-
-    fn on_text_commit(
-        &mut self,
-        tag: u16,
-        bytes: &[u8],
-        state: &DeviceState,
-    ) -> Option<BusinessIntent> {
-        self.body.on_text_commit(tag, bytes, state)
-    }
-
-    fn on_focus(&mut self, tag: u16, focused: bool) {
-        self.body.on_focus(tag, focused);
     }
 
     fn on_tick(&mut self, step_ms: u16) {

@@ -9,8 +9,7 @@ use iot_core::ui::MAX_SCREENS;
 
 use super::{EVENT_BATCH, IntentBus, resolve};
 use crate::runtime::feature::remote::RemoteHub;
-use crate::runtime::feature::remote::wire::InputEvent as SemanticInput;
-use crate::shared::intent::{Intent, SemanticIntent};
+use crate::shared::intent::Intent;
 use crate::shared::ui::interaction::recognize::TouchGestures;
 
 const REMOTE_SOURCE: u8 = 0x80;
@@ -104,30 +103,6 @@ impl RemoteInputs {
             let mask = arbiter.note_physical_buttons(physical_buttons);
             if mask != 0 {
                 cancel_remote_buttons(&mut self.buttons, arbiter.screen_id(), mask);
-            }
-        }
-        while let Some(event) = remote_hub.next_semantic() {
-            match event {
-                SemanticInput::Focus { tag, focused } => {
-                    let op = SemanticIntent::focus(tag, focused);
-                    intent_bus.send(Intent::Semantic(op)).await;
-                }
-                SemanticInput::Ime { tag, bytes } => {
-                    let op = SemanticIntent::text(tag, &bytes);
-                    intent_bus.send(Intent::Semantic(op)).await;
-                }
-                SemanticInput::Semantic(op) => {
-                    intent_bus.send(Intent::Semantic(op)).await;
-                }
-                SemanticInput::Pointer(_) => {}
-                SemanticInput::Cancelled { id } => {
-                    for arbiter in self.arbiters.iter_mut().flatten() {
-                        if let Some(cancel) = arbiter.release(id) {
-                            dispatch_input(gestures, intent_bus, REMOTE_SOURCE, cancel, now_ms)
-                                .await;
-                        }
-                    }
-                }
             }
         }
         while let Some(remote) = remote_hub.next_remote() {

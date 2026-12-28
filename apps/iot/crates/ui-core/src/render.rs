@@ -15,7 +15,7 @@ use crate::shared::snapshot::FrameSnapshot;
 use crate::shared::surface::Panel;
 use crate::shared::ui::foundation::theme::Theme;
 use crate::ui::canvas::Canvas;
-use crate::ui::{PaintScreen, Presentation, Rect, semantic::SemanticTree};
+use crate::ui::{PaintScreen, Presentation, Rect};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResourceImageKind {
@@ -195,21 +195,6 @@ pub fn render_snapshot_rgba(
         return false;
     }
     rgb565_to_rgba(&frame, out)
-}
-
-/// Semantic node geometry helper retained for callers that inspect the tree; the device
-/// remains the layout and hit authority.
-pub fn semantic_json(tree: &SemanticTree) -> Vec<u8> {
-    let mut out = Vec::new();
-    for node in &tree.nodes {
-        out.extend_from_slice(&node.rect.x.to_le_bytes());
-        out.extend_from_slice(&node.rect.y.to_le_bytes());
-        out.extend_from_slice(&node.rect.w.to_le_bytes());
-        out.extend_from_slice(&node.rect.h.to_le_bytes());
-        out.push(node.role as u8);
-        out.extend_from_slice(&node.tag.to_le_bytes());
-    }
-    out
 }
 
 #[cfg(target_arch = "wasm32")]

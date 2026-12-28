@@ -12,7 +12,6 @@ export const VIEWS = [
   'network',
   'system',
   'mirror',
-  'semantic',
   'scene',
 ] as const;
 export type View = (typeof VIEWS)[number];
@@ -37,9 +36,6 @@ export function normalizeSelection(selection: string): string {
   }
   if (selection === 'remote-mirror') {
     return 'mirror';
-  }
-  if (selection === 'remote-semantic') {
-    return 'semantic';
   }
   if (selection === 'remote-scene') {
     return 'scene';
@@ -83,7 +79,6 @@ const MODULE_VIEW: Record<string, View> = {
   camera: 'camera',
   recording: 'audio',
   'remote-mirror': 'mirror',
-  'remote-semantic': 'semantic',
   'remote-scene': 'scene',
 };
 
@@ -97,7 +92,6 @@ export const VIEW_LABEL: Record<View, string> = {
   network: 'nav.network',
   system: 'nav.system',
   mirror: 'nav.mirror',
-  semantic: 'nav.semantic',
   scene: 'nav.scene',
 };
 
@@ -113,7 +107,6 @@ export const VIEW_FIELDS: Record<View, string[] | null> = {
   network: ['link'],
   system: ['health', 'dropped', 'page', 'server', 'roles', 'backed'],
   mirror: [...REMOTE_FIELDS],
-  semantic: [...REMOTE_FIELDS],
   scene: [...REMOTE_FIELDS],
 };
 

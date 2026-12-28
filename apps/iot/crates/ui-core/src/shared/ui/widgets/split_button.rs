@@ -1,7 +1,7 @@
 //! A main action with a second hit area for its menu.
 
 use crate::ui::panel::TOUCH_MIN;
-use crate::ui::{NodeId, SemanticKind, SemanticMark, Style, TextAlign, Ui, Widget};
+use crate::ui::{NodeId, Style, TextAlign, Ui, Widget};
 
 use crate::shared::ui::foundation::theme::{CORNER, Theme};
 
@@ -49,7 +49,7 @@ impl Widget for SplitButton<'_> {
         }
         let fg = ui.color(theme.foreground);
         ui.row(style, |ui| {
-            let main = ui.text(
+            ui.text(
                 self.label,
                 Style::new()
                     .grow(1)
@@ -60,8 +60,7 @@ impl Widget for SplitButton<'_> {
                     .text_align(TextAlign::Center)
                     .color(fg),
             );
-            ui.mark_semantic(main, SemanticMark::new(SemanticKind::Button));
-            let menu = ui.text(
+            ui.text(
                 b"v",
                 Style::new()
                     .width(TOUCH_MIN as i16 / 2)
@@ -71,7 +70,6 @@ impl Widget for SplitButton<'_> {
                     .text_align(TextAlign::Center)
                     .color(fg),
             );
-            ui.mark_semantic(menu, SemanticMark::new(SemanticKind::Button));
         })
     }
 }

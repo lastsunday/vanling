@@ -598,76 +598,6 @@ pub enum PlaybackAction {
     Refused(&'static str),
 }
 
-/// Semantic text commit cap: the field's own draft is 24 bytes; a little room for a commit
-/// buffer keeps the intent ring small on the panel target.
-pub const SEMANTIC_TEXT_BYTES: usize = 64;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SemanticAction {
-    Activate,
-    SetValue {
-        value: i32,
-    },
-    TextCommit {
-        len: u16,
-        bytes: [u8; SEMANTIC_TEXT_BYTES],
-    },
-    Focus {
-        focused: bool,
-    },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SemanticIntent {
-    pub tag: u16,
-    pub action: SemanticAction,
-}
-
-impl SemanticIntent {
-    pub const fn activation(tag: u16) -> Self {
-        Self {
-            tag,
-            action: SemanticAction::Activate,
-        }
-    }
-
-    pub const fn value(tag: u16, value: i32) -> Self {
-        Self {
-            tag,
-            action: SemanticAction::SetValue { value },
-        }
-    }
-
-    pub fn text(tag: u16, bytes: &[u8]) -> Self {
-        let mut buffer = [0u8; SEMANTIC_TEXT_BYTES];
-        let len = bytes.len().min(SEMANTIC_TEXT_BYTES);
-        buffer[..len].copy_from_slice(&bytes[..len]);
-        Self {
-            tag,
-            action: SemanticAction::TextCommit {
-                len: len as u16,
-                bytes: buffer,
-            },
-        }
-    }
-
-    pub const fn focus(tag: u16, focused: bool) -> Self {
-        Self {
-            tag,
-            action: SemanticAction::Focus { focused },
-        }
-    }
-
-    pub fn text_bytes(&self) -> &[u8] {
-        match &self.action {
-            SemanticAction::TextCommit { len, bytes } => {
-                &bytes[..usize::from(*len).min(SEMANTIC_TEXT_BYTES)]
-            }
-            _ => &[],
-        }
-    }
-}
-
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Intent {
@@ -675,8 +605,6 @@ pub enum Intent {
     Business(BusinessIntent),
     /// A browser request: the same state write as `Business`, plus its remote footer mark.
     Remote(BusinessIntent),
-    /// Device-validated semantic control operation from a semantic remote view.
-    Semantic(SemanticIntent),
 }
 
 pub fn recognize(event: InputEvent, source: u8) -> InputIntent {

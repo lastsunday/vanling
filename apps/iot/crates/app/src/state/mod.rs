@@ -14,12 +14,12 @@ pub use crate::shared::model::*;
 
 #[cfg(all(test, feature = "localpage"))]
 pub(crate) use self::tests::support as test_support;
-#[cfg(all(test, feature = "projection", not(feature = "localpage")))]
+#[cfg(all(test, feature = "page-model", not(feature = "localpage")))]
 #[path = "tests/support.rs"]
 pub(crate) mod test_support;
 
 #[cfg(all(test, feature = "localpage"))]
 mod tests;
-#[cfg(all(test, not(feature = "projection")))]
+#[cfg(all(test, not(feature = "page-model")))]
 #[path = "tests/nopage.rs"]
 mod tests;

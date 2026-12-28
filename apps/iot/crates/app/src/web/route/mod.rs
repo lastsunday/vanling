@@ -307,10 +307,10 @@ pub(crate) fn write_manifest(out: &mut impl Sink, state: Option<&WebState>) -> b
     let backed = state.map_or(0, |state| state.backed);
     let default_page = state.is_none();
     let network = backed & 16 != 0 || (default_page && cfg!(feature = "wifi"));
-    // Logical screen 0 exists whenever the projection model is compiled in; panel presence is
+    // Logical screen 0 exists whenever the page model is compiled in; panel presence is
     // a runtime output fact and never removes the display or remote entries.
-    let screen = has_screen || cfg!(feature = "projection");
-    let lamp = has_lamp || (default_page && cfg!(feature = "projection"));
+    let screen = has_screen || cfg!(feature = "page-model");
+    let lamp = has_lamp || (default_page && cfg!(feature = "page-model"));
     let motion = backed & 1 != 0;
     let audio = backed & 2 != 0;
     let playback = backed & 4 != 0;
@@ -397,13 +397,6 @@ pub(crate) fn write_manifest(out: &mut impl Sink, state: Option<&WebState>) -> b
                     &[],
                     &["/ws/mirror"],
                 ))
-                && emit(
-                    "remote-semantic",
-                    &["screen"],
-                    &["remote"],
-                    &[],
-                    &["/ws/semantic"],
-                )
                 && emit(
                     "remote-scene",
                     &["screen"],
@@ -652,7 +645,7 @@ pub(crate) fn dispatch(
 fn local_recovery(context: &RequestFacts<'_>) -> bool {
     match context.state {
         Some(state) => state.roles.contains(&1),
-        None => cfg!(feature = "projection"),
+        None => cfg!(feature = "page-model"),
     }
 }
 

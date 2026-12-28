@@ -5,14 +5,11 @@ import {
   CAP_RAW565,
   CAP_SCENE,
   CAP_SCENE_TILES,
-  CAP_SEMANTIC,
-  CAP_SEMANTIC_DELTA,
   RESOURCE_KIND_RGB565_TILE,
   FrameKind,
   HEADER_BYTES,
   PROTOCOL_VERSION,
   applyRawPatch,
-  applySemanticDelta,
   decodeCapabilityPayload,
   decodeFrame,
   decodeHeader,
@@ -20,9 +17,6 @@ import {
   decodePointerPayload,
   decodeRawPatch,
   decodeResourceChunk,
-  decodeSemanticDelta,
-  decodeSemanticSnapshot,
-  decodeSemanticUpdate,
   decodeSnapshotChunk,
   encodeAck,
   encodeButton,
@@ -31,11 +25,9 @@ import {
   encodeConfig,
   encodeDetach,
   encodeError,
-  encodeFocus,
   encodeFrame,
   encodeHeader,
   encodeHello,
-  encodeIme,
   encodePointer,
   encodePointerPayload,
   encodeReady,
@@ -51,7 +43,6 @@ import {
   clampMirrorConfig,
   rgb565ToRgba,
   rgbaToRgb565,
-  encodeSemanticOp,
   type Generations,
 } from '../src/remoteProtocol';
 
@@ -105,136 +96,6 @@ const gens: Generations = {
   layout_gen: 5,
   state_epoch: 6,
 };
-
-interface Vsm1Node {
-  key: bigint;
-  parent: bigint | null;
-  rect: { x: number; y: number; w: number; h: number };
-  role: 0 | 1 | 2 | 3;
-  tag: number;
-  flags: number;
-  text: Uint8Array;
-}
-
-function encodeVsm1(
-  width: number,
-  height: number,
-  focus: number,
-  snapshotGens: Generations,
-  nodes: Vsm1Node[],
-): Uint8Array {
-  const w = writer();
-  w.raw('VSM1');
-  w.u16(1);
-  w.u16(width);
-  w.u16(height);
-  w.u16(focus);
-  w.u16(nodes.length);
-  w.u8(snapshotGens.screen_id);
-  w.u32(snapshotGens.topology_gen);
-  w.u32(snapshotGens.viewport_gen);
-  w.u32(snapshotGens.layout_gen);
-  w.u32(snapshotGens.state_epoch);
-  for (const node of nodes) {
-    w.u64(node.key);
-    w.u64(node.parent ?? 0xffff_ffff_ffff_ffffn);
-    w.i32(node.rect.x);
-    w.i32(node.rect.y);
-    w.i32(node.rect.w);
-    w.i32(node.rect.h);
-    w.u8(node.role);
-    w.u16(node.tag);
-    w.u8(node.flags);
-    w.u16(node.text.length);
-    w.raw(node.text);
-  }
-  return w.bytes();
-}
-
-interface Vsm2Node extends Vsm1Node {
-  clip?: { x: number; y: number; w: number; h: number };
-  kind: number;
-  number?: number;
-  value?: string;
-}
-
-function writeVsm2Node(w: ReturnType<typeof writer>, node: Vsm2Node) {
-  w.u64(node.key);
-  w.u64(node.parent ?? 0xffff_ffff_ffff_ffffn);
-  for (const rect of [node.rect, node.clip ?? node.rect]) {
-    w.i32(rect.x);
-    w.i32(rect.y);
-    w.i32(rect.w);
-    w.i32(rect.h);
-  }
-  w.u8(node.role);
-  w.u8(node.kind);
-  w.u16(node.tag);
-  w.u8(node.flags);
-  w.i32(node.number ?? 0);
-  w.u16(node.text.length);
-  w.raw(node.text);
-  const value = new TextEncoder().encode(node.value ?? '');
-  w.u16(value.length);
-  w.raw(value);
-}
-
-function encodeVsm2(
-  width: number,
-  height: number,
-  focus: number,
-  snapshotGens: Generations,
-  nodes: Vsm2Node[],
-): Uint8Array {
-  const w = writer();
-  w.raw('VSM2');
-  w.u16(2);
-  w.u16(width);
-  w.u16(height);
-  w.u16(focus);
-  w.u16(nodes.length);
-  w.u8(snapshotGens.screen_id);
-  w.u32(snapshotGens.topology_gen);
-  w.u32(snapshotGens.viewport_gen);
-  w.u32(snapshotGens.layout_gen);
-  w.u32(snapshotGens.state_epoch);
-  for (const node of nodes) {
-    writeVsm2Node(w, node);
-  }
-  return w.bytes();
-}
-
-function encodeVsmd(
-  width: number,
-  height: number,
-  focus: number,
-  snapshotGens: Generations,
-  changed: Vsm2Node[],
-  removed: bigint[],
-  deltaVersion = 1,
-): Uint8Array {
-  const w = writer();
-  w.raw('VSMD');
-  w.u16(deltaVersion);
-  w.u16(2);
-  w.u16(width);
-  w.u16(height);
-  w.u16(focus);
-  w.u8(snapshotGens.screen_id);
-  w.u32(snapshotGens.topology_gen);
-  w.u32(snapshotGens.viewport_gen);
-  w.u32(snapshotGens.layout_gen);
-  w.u32(snapshotGens.state_epoch);
-  w.u16(changed.length);
-  w.u16(removed.length);
-  for (const node of changed) {
-    writeVsm2Node(w, node);
-  }
-  for (const key of removed) {
-    w.u64(key);
-  }
-  return w.bytes();
-}
 
 describe('remote frame header and JSON handshake', () => {
   it('round-trips the exact 24-byte header layout and rejects bad versions/kinds', () => {
@@ -291,7 +152,7 @@ describe('remote frame header and JSON handshake', () => {
     const ready = encodeReady({
       screen_id: 2,
       generations: gens,
-      capabilities: CAP_SEMANTIC,
+      capabilities: CAP_SCENE,
       session: 42,
       buttons: [{ id: 0, label: 'Boot' }],
     });
@@ -303,7 +164,7 @@ describe('remote frame header and JSON handshake', () => {
     expect(parseReady(ready)).toEqual({
       screen_id: 2,
       generations: gens,
-      capabilities: CAP_SEMANTIC,
+      capabilities: CAP_SCENE,
       session: 42,
       buttons: [{ id: 0, label: 'Boot' }],
     });
@@ -316,7 +177,7 @@ describe('remote frame header and JSON handshake', () => {
     expect(parseReady(JSON.stringify({ ...JSON.parse(ready), buttons: undefined }))).toEqual({
       screen_id: 2,
       generations: gens,
-      capabilities: CAP_SEMANTIC,
+      capabilities: CAP_SCENE,
       session: 42,
       buttons: [],
     });
@@ -412,18 +273,7 @@ describe('remote frame header and JSON handshake', () => {
       y: 120,
       phase: 'down',
     });
-    expect(JSON.parse(encodeFocus(17, gens))).toMatchObject({
-      t: 'focus',
-      tag: 17,
-      screen_id: 2,
-      state_epoch: 6,
-    });
-    expect(JSON.parse(encodeIme('灯', gens))).toMatchObject({
-      t: 'ime',
-      text: '灯',
-      layout_gen: 5,
-    });
-    const caps = CAP_SCENE | CAP_SCENE_TILES | CAP_SEMANTIC | CAP_SEMANTIC_DELTA;
+    const caps = CAP_SCENE | CAP_SCENE_TILES | CAP_MIRROR_CONFIG;
     expect(JSON.parse(encodeCaps(caps))).toEqual({ t: 'caps', caps });
   });
 
@@ -451,8 +301,8 @@ describe('remote frame header and JSON handshake', () => {
   });
 
   it('round-trips binary pointer/capability payloads', () => {
-    const caps = CAP_SCENE | CAP_SEMANTIC;
-    expect(Array.from(encodeCapabilityPayload(caps))).toEqual([36, 0, 0, 0]);
+    const caps = CAP_SCENE;
+    expect(Array.from(encodeCapabilityPayload(caps))).toEqual([4, 0, 0, 0]);
     expect(decodeCapabilityPayload(encodeCapabilityPayload(caps))).toBe(caps);
     expect(decodeCapabilityPayload(new Uint8Array([1, 2, 3]))).toBeNull();
 
@@ -483,9 +333,6 @@ describe('remote frame header and JSON handshake', () => {
       'wss://vanling.local/ws/mirror',
     );
     expect(remoteWsEndpoint('192.168.1.20', 'scene')).toBe('ws://192.168.1.20/ws/scene');
-    expect(remoteWsEndpoint('192.168.1.20', 'semantic')).toBe(
-      'ws://192.168.1.20/ws/semantic',
-    );
   });
 });
 
@@ -528,188 +375,6 @@ describe('mirror binary decoders', () => {
     const rgba = rgb565ToRgba(new Uint8Array([0xf8, 0x00, 0x07, 0xe0]), 2, 1);
     expect(Array.from(rgba)).toEqual([255, 0, 0, 255, 0, 255, 0, 255]);
     expect(Array.from(rgbaToRgb565(rgba))).toEqual([0xf8, 0x00, 0x07, 0xe0]);
-  });
-});
-
-describe('semantic VSM1 decoder', () => {
-  it('decodes geometry, generations, text and focus flags exactly', () => {
-    const nodes: Vsm1Node[] = [
-      {
-        key: 0x0102030405060708n,
-        parent: null,
-        rect: { x: 1, y: 2, w: 200, h: 120 },
-        role: 0,
-        tag: 0,
-        flags: 0,
-        text: new Uint8Array(),
-      },
-      {
-        key: 2n,
-        parent: 0x0102030405060708n,
-        rect: { x: 10, y: 20, w: 60, h: 30 },
-        role: 2,
-        tag: 7,
-        flags: 1 | 2 | 4,
-        text: new TextEncoder().encode('lamp'),
-      },
-    ];
-    const bytes = encodeVsm1(200, 120, 7, gens, nodes);
-    const decoded = decodeSemanticSnapshot(bytes);
-    expect(decoded).not.toBeNull();
-    expect(decoded!.version).toBe(1);
-    expect(decoded!.width).toBe(200);
-    expect(decoded!.height).toBe(120);
-    expect(decoded!.focus).toBe(7);
-    expect(decoded!.generations).toEqual(gens);
-    expect(decoded!.nodes).toHaveLength(2);
-    expect(decoded!.nodes[0]!.key).toBe(0x0102030405060708n);
-    expect(decoded!.nodes[0]!.parent).toBeNull();
-    expect(decoded!.nodes[1]!).toMatchObject({
-      key: 2n,
-      parent: 0x0102030405060708n,
-      rect: { x: 10, y: 20, w: 60, h: 30 },
-      role: 2,
-      tag: 7,
-      flags: 7,
-      kind: 2,
-      focusable: true,
-      disabled: true,
-      focused: true,
-      selected: false,
-      pressed: false,
-      clipped: false,
-    });
-    expect(new TextDecoder().decode(decoded!.nodes[1]!.text)).toBe('lamp');
-    expect(decodeSemanticSnapshot(bytes.slice(0, -1))).toBeNull();
-    expect(decodeSemanticSnapshot(new Uint8Array())).toBeNull();
-    expect(decodeSemanticSnapshot(new TextEncoder().encode('VSM1'))).toBeNull();
-    const badRole = bytes.slice();
-    badRole[4 + 2 + 2 + 2 + 2 + 2 + 1 + 16 + 8 + 8 + 16] = 9;
-    expect(decodeSemanticSnapshot(badRole)).toBeNull();
-    const trailing = new Uint8Array(bytes.length + 1);
-    trailing.set(bytes);
-    expect(decodeSemanticSnapshot(trailing)).toBeNull();
-    const newerVersion = bytes.slice();
-    newerVersion[4] = 2;
-    expect(decodeSemanticSnapshot(newerVersion)).toBeNull();
-    expect(decodeSemanticSnapshot(bytes)).not.toBeNull();
-  });
-
-  it('encodes semantic operations with shared generations and clips text commits', () => {
-    const raw = encodeSemanticOp(9, 42, { op: 'activate' }, gens);
-    expect(JSON.parse(raw)).toEqual({
-      t: 'op',
-      screen_id: gens.screen_id,
-      topology_gen: gens.topology_gen,
-      viewport_gen: gens.viewport_gen,
-      layout_gen: gens.layout_gen,
-      state_epoch: gens.state_epoch,
-      tag: 9,
-      seq: 42,
-      op: 'activate',
-    });
-    const value = JSON.parse(
-      encodeSemanticOp(10, 43, { op: 'set-value', value: 77 }, gens),
-    );
-    expect(value).toMatchObject({ t: 'op', tag: 10, seq: 43, op: 'set-value', value: 77 });
-    const text = JSON.parse(
-      encodeSemanticOp(11, 44, { op: 'text-commit', text: 'x'.repeat(100) }, gens),
-    );
-    expect(text.op).toBe('text-commit');
-    expect(text.text).toHaveLength(64);
-  });
-});
-
-describe('semantic VSM2 node delta decoder', () => {
-  const baseNodes: Vsm2Node[] = [
-    {
-      key: 1n,
-      parent: null,
-      rect: { x: 0, y: 0, w: 200, h: 100 },
-      role: 0,
-      kind: 0,
-      tag: 0,
-      flags: 0,
-      text: new Uint8Array(),
-    },
-    {
-      key: 2n,
-      parent: 1n,
-      rect: { x: 10, y: 20, w: 40, h: 20 },
-      role: 2,
-      kind: 2,
-      tag: 9,
-      flags: 1 | 4,
-      text: new TextEncoder().encode('OK'),
-    },
-    { key: 3n, parent: 1n, rect: { x: 10, y: 50, w: 80, h: 16 }, role: 1, kind: 1, tag: 0, flags: 0, text: new TextEncoder().encode('old') },
-  ];
-
-  it('applies a VSMD delta against a VSM2 baseline and preserves node order', () => {
-    const base = decodeSemanticSnapshot(encodeVsm2(200, 100, 7, gens, baseNodes))!;
-    expect(base).not.toBeNull();
-    const changed: Vsm2Node[] = [
-      {
-        ...baseNodes[1]!,
-        flags: 1 | 2,
-        text: new TextEncoder().encode('New'),
-      },
-      {
-        key: 4n,
-        parent: 1n,
-        rect: { x: 100, y: 20, w: 40, h: 20 },
-        role: 2,
-        kind: 7,
-        tag: 10,
-        flags: 1,
-        text: new TextEncoder().encode('Name'),
-        value: 'draft',
-      },
-    ];
-    const deltaBytes = encodeVsmd(220, 120, 9, gens, changed, [3n]);
-    const delta = decodeSemanticDelta(deltaBytes);
-    expect(delta).not.toBeNull();
-    expect(delta).toMatchObject({ version: 2, width: 220, height: 120, focus: 9, generations: gens });
-    expect(delta!.changed).toHaveLength(2);
-    expect(delta!.removed).toEqual([3n]);
-
-    const applied = applySemanticDelta(base, delta!)!;
-    expect(applied.version).toBe(2);
-    expect(applied.width).toBe(220);
-    expect(applied.height).toBe(120);
-    expect(applied.focus).toBe(9);
-    expect(applied.nodes.map((node) => node.key)).toEqual([1n, 2n, 4n]);
-    expect(new TextDecoder().decode(applied.nodes[1]!.text)).toBe('New');
-    expect(applied.nodes[1]!.disabled).toBe(true);
-    expect(applied.nodes[2]).toMatchObject({
-      parent: 1n,
-      kind: 7,
-      tag: 10,
-      number: 0,
-    });
-    expect(new TextDecoder().decode(applied.nodes[2]!.value)).toBe('draft');
-
-    expect(decodeSemanticUpdate(base, deltaBytes)?.nodes.map((node) => node.key)).toEqual([
-      1n,
-      2n,
-      4n,
-    ]);
-    const full = encodeVsm2(220, 120, 9, gens, [baseNodes[0]!]);
-    expect(decodeSemanticUpdate(base, full)?.nodes).toHaveLength(1);
-    expect(decodeSemanticUpdate(null, deltaBytes)).toBeNull();
-  });
-
-  it('rejects malformed deltas and deltas without a baseline', () => {
-    const base = decodeSemanticSnapshot(encodeVsm2(200, 100, 7, gens, baseNodes))!;
-    const bytes = encodeVsmd(200, 100, 7, gens, [], []);
-    expect(decodeSemanticDelta(bytes.slice(0, -1))).toBeNull();
-    expect(decodeSemanticDelta(new Uint8Array([...bytes, 0]))).toBeNull();
-    expect(decodeSemanticDelta(encodeVsmd(200, 100, 7, gens, [], [], 2))).toBeNull();
-    const wrongMagic = bytes.slice();
-    wrongMagic[0] = 0;
-    expect(decodeSemanticDelta(wrongMagic)).toBeNull();
-    expect(decodeSemanticUpdate(null, bytes)).toBeNull();
-    expect(applySemanticDelta(base, { ...decodeSemanticDelta(bytes)!, generations: { ...gens, screen_id: 9 } })).toBeNull();
   });
 });
 

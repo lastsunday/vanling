@@ -18,8 +18,6 @@ pub mod wire;
 pub mod mirror;
 #[cfg(feature = "remote")]
 pub mod scene;
-#[cfg(feature = "remote")]
-pub mod semantic;
 
 #[cfg(not(feature = "remote"))]
 mod off;
@@ -30,7 +28,7 @@ pub use off::RemoteHub;
 
 #[cfg(all(
     any(test, feature = "host"),
-    feature = "projection",
+    feature = "page-model",
     feature = "remote"
 ))]
 pub mod simulation;

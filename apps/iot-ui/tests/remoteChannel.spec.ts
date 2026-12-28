@@ -14,8 +14,6 @@ import {
   encodeReady,
   generationsOf,
   parseAck,
-  parseFocus,
-  parseIme,
   parsePointer,
   type Generations,
 } from '../src/remoteProtocol';
@@ -180,9 +178,6 @@ describe('the remote WebSocket channel hook', () => {
     act(() => {
       expect(hook.result.current.sendPointer(12.6, 7.2, 'down', 3)).toBe(true);
       expect(hook.result.current.sendPointer(13, 8, 'up', 3)).toBe(true);
-      expect(hook.result.current.sendFocus(9)).toBe(true);
-      expect(hook.result.current.sendIme('héllo')).toBe(true);
-      expect(hook.result.current.sendSemanticOp(9, { op: 'activate' })).toBe(true);
       expect(hook.result.current.sendCaps(CAP_JPEG)).toBe(true);
     });
     const sent = socket.text.slice(sentBefore);
@@ -195,20 +190,7 @@ describe('the remote WebSocket channel hook', () => {
       generations,
     });
     expect(parsePointer(sent[1]!)).toMatchObject({ id: 3, seq: 2, phase: 'up' });
-    expect(parseFocus(sent[2]!)).toEqual({ tag: 9, generations });
-    expect(parseIme(sent[3]!)).toEqual({ text: 'héllo', generations });
-    expect(JSON.parse(sent[4]!)).toEqual({
-      t: 'op',
-      screen_id: generations.screen_id,
-      topology_gen: generations.topology_gen,
-      viewport_gen: generations.viewport_gen,
-      layout_gen: generations.layout_gen,
-      state_epoch: generations.state_epoch,
-      tag: 9,
-      seq: 3,
-      op: 'activate',
-    });
-    expect(JSON.parse(sent[5]!)).toEqual({ t: 'caps', caps: CAP_JPEG });
+    expect(JSON.parse(sent[2]!)).toEqual({ t: 'caps', caps: CAP_JPEG });
 
     const moved = generationsOf(1, 2, 3, 5, 6);
     act(() => socket.textMessage(encodeError('stale', moved)));
@@ -218,7 +200,7 @@ describe('the remote WebSocket channel hook', () => {
     const resentBefore = socket.text.length;
     act(() => expect(hook.result.current.sendPointer(1, 2, 'up', 3)).toBe(true));
     expect(parsePointer(socket.text.slice(resentBefore)[0]!)).toMatchObject({
-      seq: 4,
+      seq: 3,
       phase: 'up',
       generations: moved,
     });
@@ -339,9 +321,6 @@ describe('the remote WebSocket channel hook', () => {
     }));
     await waitFor(() => expect(FakeSocket.sockets).toHaveLength(1));
     expect(hook.result.current.sendPointer(1, 2, 'down')).toBe(false);
-    expect(hook.result.current.sendFocus(1)).toBe(false);
-    expect(hook.result.current.sendIme('x')).toBe(false);
-    expect(hook.result.current.sendSemanticOp(1, { op: 'activate' })).toBe(false);
     expect(hook.result.current.sendCaps(CAP_SCENE)).toBe(false);
     const socket = FakeSocket.sockets[0]!;
     act(() => socket.open());

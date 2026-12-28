@@ -1,7 +1,7 @@
 //! A track and a knob the page places by value.
 
 use crate::ui::panel::TOUCH_MIN;
-use crate::ui::{NodeId, Rect, SemanticKind, SemanticMark, Style, Ui, Widget};
+use crate::ui::{NodeId, Rect, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
 use crate::shared::ui::foundation::state::State;
@@ -115,7 +115,7 @@ impl Widget for Slider {
             theme.accent
         });
         let top = (TOUCH_MIN as i16 - 20) / 2;
-        let id = ui.stack(
+        ui.stack(
             Style::new()
                 .width(width)
                 .height(TOUCH_MIN as i16)
@@ -140,15 +140,7 @@ impl Widget for Slider {
                         .background(knob),
                 );
             },
-        );
-        ui.mark_semantic(
-            id,
-            SemanticMark::new(SemanticKind::Slider)
-                .value(i32::from(self.value.min(100)))
-                .pressed(self.state.has(State::PRESSED))
-                .disabled(self.state.has(State::DISABLED)),
-        );
-        id
+        )
     }
 }
 

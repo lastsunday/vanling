@@ -7,7 +7,7 @@ use iot_core::drivers::input::{ButtonEvent, GestureEvent, InputEvent};
 
 use super::Service;
 
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 mod localpage;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

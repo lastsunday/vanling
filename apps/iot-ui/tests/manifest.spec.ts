@@ -126,7 +126,7 @@ describe('manifest resolution', () => {
   it('shows remote and display entries from the manifest without panel presence', () => {
     const remoteModules = [
       ...manifest.modules,
-      ...(['remote-mirror', 'remote-semantic', 'remote-scene'] as const).map((type) => ({
+      ...(['remote-mirror', 'remote-scene'] as const).map((type) => ({
         type,
         instance: 0,
         version: '1.0',
@@ -151,7 +151,6 @@ describe('manifest resolution', () => {
       'audio',
       'camera',
       'mirror',
-      'semantic',
       'scene',
     ]);
     expect(consoleTabs(resolved, detached).map((tab) => tab.id)).toEqual([
@@ -161,7 +160,6 @@ describe('manifest resolution', () => {
       'media',
       'attitude',
       'mirror',
-      'semantic',
       'scene',
       'system',
     ]);

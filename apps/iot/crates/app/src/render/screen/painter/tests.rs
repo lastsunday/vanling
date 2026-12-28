@@ -804,7 +804,7 @@ fn camera_paint_offers_raw_frame_and_real_readout_before_page_ink() {
 #[test]
 fn remote_demand_gates_pixel_capture_and_projects_each_form() {
     use crate::runtime::feature::remote::hub::{Form, RemoteHub};
-    use crate::runtime::feature::remote::wire::{CAP_JPEG, CAP_SCENE, CAP_SEMANTIC};
+    use crate::runtime::feature::remote::wire::{CAP_JPEG, CAP_SCENE};
     use iot_core::drivers::capture;
     use iot_core::remote::FrameKind;
 
@@ -838,18 +838,6 @@ fn remote_demand_gates_pixel_capture_and_projects_each_form() {
     // No view: painting touches no remote path and requests no mirror capture.
     paint(&mut painter, &mut scratch);
     assert!(!capture::wanted(0));
-
-    let (semantic, _, _) = hub
-        .attach(Form::Semantic, 0, current, CAP_SEMANTIC)
-        .expect("semantic view");
-    assert!(
-        !capture::wanted(0),
-        "semantic projection is not a mirror capture"
-    );
-    paint(&mut painter, &mut scratch);
-    let baseline = hub.take_outgoing(semantic).expect("semantic baseline");
-    assert_eq!(baseline.kind, FrameKind::Baseline);
-    hub.detach(semantic);
 
     let (scene, _, _) = hub
         .attach(Form::Scene, 0, current, CAP_SCENE)
@@ -893,16 +881,6 @@ fn remote_demand_gates_pixel_capture_and_projects_each_form() {
             &camera,
         );
     };
-
-    let (semantic, _, _) = hub
-        .attach(Form::Semantic, 0, current, CAP_SEMANTIC)
-        .expect("semantic view");
-    paint_camera(&mut painter, &mut scratch);
-    let baseline = hub
-        .take_outgoing(semantic)
-        .expect("camera semantic baseline");
-    assert_eq!(baseline.kind, FrameKind::Baseline);
-    hub.detach(semantic);
 
     let (scene, _, _) = hub
         .attach(Form::Scene, 0, current, CAP_SCENE)

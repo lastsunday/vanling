@@ -90,7 +90,7 @@ describe('card sections', () => {
     });
     const remoteIds = (resolved: ReturnType<typeof resolveManifest>) =>
       availableSections(resolved, state).filter(
-        (id) => id === 'mirror' || id === 'semantic' || id === 'scene',
+        (id) => id === 'mirror' || id === 'scene',
       );
     expect(remoteIds(resolveManifest(manifest, state))).toEqual([]);
     expect(remoteIds(resolveManifest(withRemote('remote-mirror'), state))).toEqual([
@@ -99,13 +99,12 @@ describe('card sections', () => {
     expect(
       remoteIds(
         resolveManifest(
-          withRemote('remote-scene', 'remote-semantic', 'remote-mirror'),
+          withRemote('remote-scene', 'remote-mirror'),
           state,
         ),
       ),
-    ).toEqual(['mirror', 'semantic', 'scene']);
+    ).toEqual(['mirror', 'scene']);
     expect(selectionForSection('mirror')).toBe('mirror');
-    expect(selectionForSection('semantic')).toBe('semantic');
     expect(selectionForSection('scene')).toBe('scene');
   });
 

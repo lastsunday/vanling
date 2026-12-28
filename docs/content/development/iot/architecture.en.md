@@ -2,8 +2,8 @@
 title = "Architecture"
 weight = 10
 [extra]
-source_file_hash = "d4d1e28b7547fac41cf10257dc9347b9b05d4cb3"
-translated_at = "2026-12-27T06:11:39Z"
+source_file_hash = "08dd6e87ffaa8aea0a452875211af30cd6d7ba0d"
+translated_at = "2026-12-28T02:47:11Z"
 +++
 
 # Architecture
@@ -210,20 +210,19 @@ A frame the repaint floor turned away never comes again: the differ reports each
 board bring-up lives in `main.rs`, and the chip family injects `second_core_peak` and the rest of
 the capabilities into `Wiring`, and no `#[cfg(feature = "esp32*")]` appears inside the library.
 
-### Four remote-screen forms and the multi-screen model
+### Three display modes and the multi-screen model
 
-Putting the interface somewhere else is told apart by **who computes the display, what travels, and who owns state/layout/hit testing**. The four forms share one `remote` runtime feature (enabled on S3 and host, stubbed on the C6) while keeping separate pages, channels, sessions and protocols, never one `RemotePage` mode switch; see [Remote Screen Protocols and Multi-Screen Model](@/development/iot/remote.en.md):
+Putting the interface somewhere else is told apart by **who computes the display, what travels, and who owns state/layout/hit testing**. Three display modes remain: the existing WebUI renders from state and business commands, while the remote-screen runtime offers pixel mirror and shared scene channels sharing one `remote` runtime feature (enabled on S3 and host, stubbed on the C6) while keeping separate pages, channels, sessions and protocols, never one `RemotePage` mode switch; see [Remote Screen Protocols and Multi-Screen Model](@/development/iot/remote.en.md):
 
-| Form | Feature / page / channel | Who computes the display | What travels |
+| Mode | Feature / page / channel | Who computes the display | What travels |
 | --- | --- | --- | --- |
-| 1 Existing WebUI | existing `/ws`, `WebState`, `Service::apply` | browser-native console | semantic facts (page, link, lights, audio, playback, media, `describe`/`manifest`) |
-| 2 Pixel mirror | `remote` / `RemoteMirrorPage` / `/ws/mirror` | device paints every pixel | JPEG keyframes and small-damage RAW RGB565 patches; browser only scales |
-| 3 Semantic snapshot | `remote` / `RemoteSemanticPage` / `/ws/semantic` | browser draws native controls in device geometry | versioned semantic snapshot with control geometry/focus/IME |
-| 4 Scene / distributed | `remote` / `RemoteScenePage` / `/ws/scene` | browser WASM runs the shared Rust UI framework and renderer; Canvas only presents final pixels | shared snapshot baseline/delta chunks and real image resources (RGB565/RGB888) |
+| Existing WebUI (native UI) | existing `/ws`, `WebState`, `Service::apply` | browser-native console rendering from state and writing through business commands | semantic facts (page, link, lights, audio, playback, media, `describe`/`manifest`) |
+| Pixel mirror | `remote` / `RemoteMirrorPage` / `/ws/mirror` | device paints every pixel | JPEG keyframes and small-damage RAW RGB565 patches; browser only scales |
+| Shared scene | `remote` / `RemoteScenePage` / `/ws/scene` | browser WASM runs the shared Rust UI framework and renderer; Canvas only presents final pixels | shared snapshot baseline/delta chunks and real image resources (RGB565/RGB888) |
 
-Form 1's pages, `WebState`, `/ws` frames and page state machines stay unchanged; new forms never read private `WebState` fields or device-internal `PageDescriptor`/`PageSnapshot`. The device is the multi-screen authority via `Screen`/`Topology` (stable `screen_id`, with `topology_gen`/`viewport_gen`/`layout_gen`/`state_epoch` reserved in frames and input); v1 ships same-screen multi-view mirror and multiple virtual screens sharing page state, while independent per-screen page stacks, cross-virtual-screen span/wall, per-screen leases, automatic window placement and the hybrid semantic control tree are reserved.
+The former semantic snapshot form (`RemoteSemanticPage` / `/ws/semantic` and generic semantic operations) was removed on 2026-12-28: there is no generic semantic control tree or generic remote UI action protocol, writes go through service/business intents only, and the Android native client is deferred. Existing WebUI pages, `WebState`, `/ws` frames and page state machines stay unchanged; remote channels never read private `WebState` fields or device-internal `PageDescriptor`/`PageSnapshot`. The device is the multi-screen authority via `Screen`/`Topology` (stable `screen_id`, with `topology_gen`/`viewport_gen`/`layout_gen`/`state_epoch` reserved in frames and input); v1 ships same-screen multi-view mirror and multiple virtual screens sharing page state, while independent per-screen page stacks, cross-virtual-screen span/wall, per-screen leases, automatic window placement and the Android client are reserved/deferred.
 
-A WebUI's transport is an adapter: define the semantic API (resources and actions) once, then climb the cost ladder REST + JSON → long polling → SSE → WebSocket → BLE / NFC → ESP-NOW → MQTT, taking the first rung that meets the need. The console now sits on the WebSocket rung: form 1 state, actions, media and `describe`/`manifest` go over `/ws` and `/ws/video` (full first state, then shallow merges of `diff.d`, per-view `sub` field-name subscriptions), while forms 2/3/4 use `/ws/mirror`, `/ws/semantic` and `/ws/scene`, authenticating the device key in the first `hello` with the same model as `/ws` (the key never appears in a URL) and with no HTTP ticket route any more. Same-origin REST remains only for the device's own pages and local Setup/KeyGate/Scan/Cert (`/api/v1/session`, `/key`, `/web`, `/scan`, `/cert`, `/action`), with no wildcard CORS and no Vite proxy workaround (the proxy only serves `web-sim`). BLE / NFC are provisioning and pairing channels (browser-side only in Chromium), ESP-NOW is a device-to-device link a browser never reaches, and MQTT suits upstream telemetry.
+A WebUI's transport is an adapter: define the semantic API (resources and actions) once, then climb the cost ladder REST + JSON → long polling → SSE → WebSocket → BLE / NFC → ESP-NOW → MQTT, taking the first rung that meets the need. The console now sits on the WebSocket rung: existing WebUI state, actions, media and `describe`/`manifest` go over `/ws` and `/ws/video` (full first state, then shallow merges of `diff.d`, per-view `sub` field-name subscriptions), while remote channels use `/ws/mirror` and `/ws/scene`, authenticating the device key in the first `hello` with the same model as `/ws` (the key never appears in a URL) and with no HTTP ticket route any more. Same-origin REST remains only for the device's own pages and local Setup/KeyGate/Scan/Cert (`/api/v1/session`, `/key`, `/web`, `/scan`, `/cert`, `/action`), with no wildcard CORS and no Vite proxy workaround (the proxy only serves `web-sim`). BLE / NFC are provisioning and pairing channels (browser-side only in Chromium), ESP-NOW is a device-to-device link a browser never reaches, and MQTT suits upstream telemetry.
 
 The implementation has four parts:
 

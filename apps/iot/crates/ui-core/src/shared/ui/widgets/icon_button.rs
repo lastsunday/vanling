@@ -1,6 +1,6 @@
 //! A single glyph with a button's touch target.
 
-use crate::ui::{NodeId, SemanticKind, SemanticMark, Style, Ui, Widget};
+use crate::ui::{NodeId, Style, Ui, Widget};
 
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::theme::{ButtonKind, Theme};
@@ -41,16 +41,8 @@ impl Widget for IconButton {
         let run = self.glyph.encode_utf8(&mut buf).as_bytes();
         let box_style = theme.button(ui, ButtonKind::Text, self.state).tag(self.tag);
         let fg = theme.on_button(ui, ButtonKind::Text, self.state);
-        let id = ui.column(box_style, |ui| {
+        ui.column(box_style, |ui| {
             ui.text(run, Style::new().nowrap().color(fg));
-        });
-        ui.mark_semantic(
-            id,
-            SemanticMark::new(SemanticKind::Button)
-                .selected(self.state.has(State::SELECTED))
-                .pressed(self.state.has(State::PRESSED))
-                .disabled(self.state.has(State::DISABLED)),
-        );
-        id
+        })
     }
 }

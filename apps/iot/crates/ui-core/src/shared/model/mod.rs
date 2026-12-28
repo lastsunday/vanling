@@ -28,7 +28,7 @@ mod motion;
 
 mod network;
 
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 mod network_view;
 
 mod playback;
@@ -69,7 +69,7 @@ pub use self::http::{
     Answer, Dispatch, FetchReport, GATEWAY_ROW, HTTP_CANDIDATES, HTTP_LANES, HttpCommand,
     HttpState, Report, Tally,
 };
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 pub(crate) use self::http::{Bits as HttpBits, Phase as HttpPhase};
 
 pub use self::status::{
@@ -88,9 +88,9 @@ pub use self::motion::MotionState;
 
 pub use self::network::NetworkState;
 
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 pub(crate) use self::network_view::entry::{Pending as EntryPending, Shift as EntryShift};
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 pub use self::network_view::{Entry, LIST_ROWS, NetworkView, SetupWait};
 
 pub use crate::drivers::network::NetworkCommand;

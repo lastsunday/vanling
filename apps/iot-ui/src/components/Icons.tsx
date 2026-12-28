@@ -560,16 +560,6 @@ export function MirrorIcon(props: IconProps) {
   );
 }
 
-export function SemanticIcon(props: IconProps) {
-  return (
-    <svg {...base(props)}>
-      <rect x="3" y="4" width="18" height="5" rx="1.5" />
-      <rect x="3" y="12" width="8" height="8" rx="1.5" />
-      <path d="M15 13h6M15 17h6M15 21h4" />
-    </svg>
-  );
-}
-
 export function SceneIcon(props: IconProps) {
   return (
     <svg {...base(props)}>

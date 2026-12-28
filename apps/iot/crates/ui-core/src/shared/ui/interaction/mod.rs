@@ -1,19 +1,19 @@
 //! The input path: controllers, scrolling, pointer leases and gesture recognition.
 
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 pub mod controller;
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 pub mod grip;
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 pub mod input;
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 pub mod overlay;
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 pub mod pointer;
 pub mod recognize;
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 pub mod scroll;
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 pub mod target;
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 pub mod toast;

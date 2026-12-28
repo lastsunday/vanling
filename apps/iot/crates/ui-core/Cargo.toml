@@ -10,10 +10,10 @@ libm = { workspace = true }
 
 [features]
 default = []
-# Page model, declarations and snapshot codec: the non-raster projection input.
-projection = []
-# Shared snapshot rasteriser and WASM bridge on top of the projection model.
-raster = ["projection"]
+# Page model, declarations and snapshot codec: the non-raster base.
+page-model = []
+# Shared snapshot rasteriser and WASM bridge on top of the page model.
+raster = ["page-model"]
 # Compatibility aggregate for callers that want the full local page stack.
-localpage = ["projection", "raster"]
+localpage = ["page-model", "raster"]
 tls = []

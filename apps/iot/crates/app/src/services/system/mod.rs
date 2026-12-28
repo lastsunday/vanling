@@ -1,5 +1,5 @@
 // The System service and its shared page declaration.
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 pub use iot_ui_core::shared::pages::system::localpage::SystemPage;
 #[cfg(all(test, feature = "localpage"))]
 mod tests;
@@ -36,7 +36,7 @@ impl Service for SystemService {
     }
 }
 
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 pub mod localpage {
     pub use iot_ui_core::shared::pages::system::localpage::*;
 }

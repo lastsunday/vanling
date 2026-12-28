@@ -3,7 +3,7 @@
 use crate::drivers::input::GestureEvent;
 use crate::ui::font::Face;
 use crate::ui::panel::{LINE, TOUCH_MIN};
-use crate::ui::{ColorId, Hit, NodeId, SemanticKind, SemanticMark, Style, Ui, Widget};
+use crate::ui::{ColorId, Hit, NodeId, Style, Ui, Widget};
 
 use crate::shared::intent::GestureIntent;
 use crate::shared::ui::foundation::role;
@@ -82,7 +82,7 @@ impl Widget for TextField<'_> {
         let handles = (focused && selecting)
             .then(|| self.selection.map(|sel| (sel.start(), sel.end())))
             .flatten();
-        let id = ui.column(box_style, |ui| {
+        ui.column(box_style, |ui| {
             ui.row(Style::new().nowrap(), |ui| {
                 run(ui, self.value, self.selection, fg, bg);
                 if focused
@@ -96,9 +96,7 @@ impl Widget for TextField<'_> {
                 return;
             };
             handles_of(ui, self.value, start, end, 0, accent);
-        });
-        ui.mark_semantic(id, SemanticMark::new(SemanticKind::TextInput));
-        id
+        })
     }
 }
 
@@ -270,13 +268,8 @@ impl Widget for Select<'_> {
         buf[..len].copy_from_slice(&self.value[..len]);
         buf[len..len + 2].copy_from_slice(b" v");
         len += 2;
-        let id = ui.column(box_style, |ui| {
+        ui.column(box_style, |ui| {
             ui.text(&buf[..len], Style::new().nowrap().color(fg));
-        });
-        ui.mark_semantic(
-            id,
-            SemanticMark::new(SemanticKind::Select).value(i32::from(self.value_index)),
-        );
-        id
+        })
     }
 }

@@ -1,7 +1,7 @@
 //! One choice out of a strip, drawn as a bordered row.
 
 use crate::ui::panel::TOUCH_MIN;
-use crate::ui::{NodeId, SemanticKind, SemanticMark, Style, TextAlign, Ui, Widget};
+use crate::ui::{NodeId, Style, TextAlign, Ui, Widget};
 
 use crate::shared::ui::foundation::theme::{CORNER, Theme};
 
@@ -62,13 +62,7 @@ impl<const N: usize> Widget for Segmented<'_, N> {
                         .text_align(TextAlign::Center)
                         .background(if on { paper } else { ui.color(theme.ground) })
                         .color(if on { fg } else { muted });
-                    let cell = ui.text(label, style);
-                    ui.mark_semantic(
-                        cell,
-                        SemanticMark::new(SemanticKind::Segmented)
-                            .value(index as i32)
-                            .selected(on),
-                    );
+                    ui.text(label, style);
                 }
             },
         )

@@ -1,6 +1,6 @@
 //! A rounded tag, optionally selected.
 
-use crate::ui::{Length, NodeId, SemanticKind, SemanticMark, Style, TextAlign, Ui, Widget};
+use crate::ui::{Length, NodeId, Style, TextAlign, Ui, Widget};
 
 use crate::shared::ui::foundation::theme::{CORNER, Theme};
 
@@ -84,13 +84,8 @@ impl Widget for Chip<'_> {
             .color(fg)
             .text_align(TextAlign::Center)
             .font_size(Length::Px(12));
-        let id = ui.column(box_style, |ui| {
+        ui.column(box_style, |ui| {
             ui.text(self.text, label);
-        });
-        ui.mark_semantic(
-            id,
-            SemanticMark::new(SemanticKind::Chip).selected(self.selected),
-        );
-        id
+        })
     }
 }

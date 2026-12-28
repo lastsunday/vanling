@@ -1,12 +1,11 @@
 //! Host-runnable simulations over the real topology, hub, codecs and demo pages.
-//! They exercise the remote forms together without hardware or timers, and the measurements
+//! They exercise the mirror and scene channels together without hardware or timers, and the measurements
 //! test prints the host-side byte/time table used by the implementation record.
 
 /// Runs every scripted host simulation behind the `host-smoke` binary.
 pub fn run_host_simulations() {
     scene_host_simulation_covers_snapshot_chunks_resources_resize_and_delta_script();
     mirror_host_simulation_covers_damage_ack_timeout_latest_wins_and_failures_script();
-    semantic_host_simulation_covers_focus_ime_hit_resize_reconnect_and_preemption_script();
     topology_simulation_detaches_removed_screens_without_disturbing_others_script();
 }
 
@@ -14,25 +13,17 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use iot_core::drivers::capture;
-use iot_core::drivers::input::remote::RemoteArbiter;
-use iot_core::drivers::input::{
-    ButtonEvent, ButtonInfo, ButtonRecognizer, InputEvent as TouchInput, MAX_TOUCH_POINTS,
-    TouchEvent, TouchPoint, TouchStatus,
-};
 #[cfg(test)]
 use iot_core::drivers::media;
 use iot_core::drivers::surface::{DamageRect, FrameDamage};
 use iot_core::remote::{FrameKind, Generations, HEADER_BYTES, Header};
-use iot_core::ui::{ScreenRect, SemanticRole, Topology};
+use iot_core::ui::{ScreenRect, Topology};
 
+use super::ScenePixels;
 use super::hub::{Hub, MAX_OUTBOX};
 use super::mirror::{self, MirrorFrame, MirrorKind};
 use super::scene;
-use super::wire::{
-    ButtonInput, ButtonPhase, CAP_JPEG, CAP_RAW565, CAP_SCENE, CAP_SEMANTIC, InputEvent,
-    PointerInput, PointerPhase, SemanticError,
-};
-use super::{ScenePixels, semantic};
+use super::wire::{CAP_JPEG, CAP_RAW565, CAP_SCENE, InputError, PointerInput, PointerPhase};
 
 #[cfg(test)]
 fn ui_frame(width: usize, height: usize, seed: u8) -> Vec<u8> {
@@ -191,7 +182,7 @@ fn scene_host_simulation_covers_snapshot_chunks_resources_resize_and_delta_scrip
         .expect("scene view");
     assert_eq!(negotiated, CAP_SCENE);
 
-    #[cfg(feature = "projection")]
+    #[cfg(feature = "page-model")]
     {
         use crate::shared::route::PageId;
         use crate::shared::snapshot::FrameSnapshot;
@@ -300,7 +291,7 @@ fn scene_host_simulation_covers_snapshot_chunks_resources_resize_and_delta_scrip
                     phase: PointerPhase::Down,
                 }
             ),
-            Err(SemanticError::Stale)
+            Err(InputError::Stale)
         );
         let pixels = pattern(200, 150, 5);
         hub.offer_snapshot_with_pixels(
@@ -487,218 +478,6 @@ fn mirror_host_simulation_covers_damage_ack_timeout_latest_wins_and_failures_scr
     capture::release(other);
 }
 
-fn semantic_host_simulation_covers_focus_ime_hit_resize_reconnect_and_preemption_script() {
-    use crate::shared::snapshot::FrameSnapshot;
-
-    let (topology, ids) = virtual_topology(&[(180, 140)]);
-    let screen = ids[0];
-    let mut hub = Hub::new();
-    hub.sync_topology(topology);
-    let current = screen_gens(&hub, screen);
-    let (view, _, _) = hub
-        .attach(super::hub::Form::Semantic, screen, current, CAP_SEMANTIC)
-        .expect("semantic view");
-    let snapshot = FrameSnapshot {
-        page: crate::shared::route::PageId::Menu,
-        ..Default::default()
-    };
-    hub.offer_snapshot(screen, &snapshot);
-    let baseline = hub.take_outgoing(view).expect("semantic baseline");
-    assert_eq!(baseline.kind, FrameKind::Baseline);
-    wire_roundtrip(&baseline);
-    let decoded = semantic::decode_snapshot(&baseline.payload).expect("snapshot decodes");
-    assert_eq!(decoded.version, iot_core::ui::SEMANTIC_VERSION);
-    assert_eq!(decoded.width, 180);
-    assert_eq!(decoded.generations, current);
-    assert!(
-        decoded
-            .nodes
-            .iter()
-            .any(|node| node.role == SemanticRole::Text as u8)
-    );
-    assert!(hub.ack(view, baseline.seq));
-
-    // Explicit focus and IME stay device-authoritative and bounded.
-    hub.set_focus(view, current, 12).expect("focus");
-    assert_eq!(
-        hub.next_semantic(),
-        Some(InputEvent::Focus {
-            tag: 12,
-            focused: true
-        })
-    );
-    hub.ime(view, current, b"hello").expect("ime");
-    assert_eq!(
-        hub.next_semantic(),
-        Some(InputEvent::Ime {
-            tag: 12,
-            bytes: b"hello".to_vec()
-        })
-    );
-    assert_eq!(
-        hub.ime(view, current, &[b'x'; semantic::MAX_TEXT_BYTES + 1]),
-        Err(SemanticError::BadRequest)
-    );
-    hub.set_focus(view, current, 0).expect("unfocus");
-    let _ = hub.next_semantic();
-    assert_eq!(
-        hub.ime(view, current, b"x"),
-        Err(SemanticError::BadRequest),
-        "IME is refused without focused control"
-    );
-
-    // Hit coordinates are device pixels stamped into the remote input stream.
-    let down = PointerInput {
-        id: 3,
-        seq: 1,
-        x: 42,
-        y: 17,
-        phase: PointerPhase::Down,
-    };
-    hub.pointer(view, current, down).expect("pointer");
-    let remote = hub.next_remote().expect("remote input");
-    assert_eq!(remote.screen_id, screen);
-    assert_eq!(
-        (remote.topology_gen, remote.viewport_gen),
-        (current.topology_gen, current.viewport_gen)
-    );
-    assert_eq!(remote.event.points()[0].x, 42);
-    assert_eq!(remote.event.points()[0].y, 17);
-    assert_eq!(remote.event.points()[0].status, TouchStatus::Down);
-    assert_eq!(
-        hub.pointer(view, current, PointerInput { seq: 1, ..down }),
-        Err(SemanticError::Stale)
-    );
-
-    // Physical touch preempts and cancels the held remote contact.
-    let mut arbiter = RemoteArbiter::new(
-        screen,
-        current.topology_gen,
-        current.viewport_gen,
-        current.layout_gen,
-        current.state_epoch,
-    );
-    assert!(arbiter.accept(remote, 1).is_some());
-    assert_eq!(arbiter.held_count(), 1);
-    let physical = TouchInput::Touch(TouchEvent {
-        points: [TouchPoint {
-            id: 0,
-            x: 1,
-            y: 1,
-            status: TouchStatus::Down,
-        }; MAX_TOUCH_POINTS],
-        len: 1,
-    });
-    let cancel = arbiter
-        .note_physical(&physical)
-        .expect("remote contact cancelled");
-    let TouchInput::Touch(release) = cancel else {
-        panic!("release event");
-    };
-    assert_eq!(release.points()[0].status, TouchStatus::Release);
-    assert_eq!(arbiter.held_count(), 0);
-    assert!(
-        arbiter.accept(remote, 1).is_none(),
-        "remote preempted while physical held"
-    );
-
-    // Remote button edges share the view input sequence and become device-side clicks.
-    hub.set_buttons(vec![ButtonInfo {
-        id: 0,
-        label: "Boot",
-    }]);
-    hub.button(
-        view,
-        current,
-        ButtonInput {
-            id: 0,
-            seq: 2,
-            phase: ButtonPhase::Down,
-        },
-    )
-    .expect("remote down");
-    let button_down = hub.next_remote_button().expect("queued button down");
-    assert_eq!(arbiter.accept_button(button_down, 1), Some((0, true)));
-    let mut recognizer = ButtonRecognizer::new();
-    assert!(recognizer.press(1));
-    hub.button(
-        view,
-        current,
-        ButtonInput {
-            id: 0,
-            seq: 3,
-            phase: ButtonPhase::Up,
-        },
-    )
-    .expect("remote up");
-    let button_up = hub.next_remote_button().expect("queued button up");
-    assert_eq!(arbiter.accept_button(button_up, 60), Some((0, false)));
-    let mut button_events = Vec::new();
-    assert!(recognizer.release(60, &mut |event| button_events.push(event)));
-    assert_eq!(button_events, vec![TouchInput::Button(ButtonEvent::Click)]);
-    assert_eq!(arbiter.note_physical_buttons(1), 0);
-
-    // Resize resynchronises with a full baseline at the new generations.
-    let mut resized = topology;
-    assert!(resized.resize_virtual(screen, 240, 160));
-    hub.sync_topology(resized);
-    let moved = screen_gens(&hub, screen);
-    assert_eq!(
-        hub.pointer(view, current, PointerInput { seq: 2, ..down }),
-        Err(SemanticError::Stale)
-    );
-    hub.offer_snapshot(screen, &snapshot);
-    let refreshed = hub.take_outgoing(view).expect("resize baseline");
-    assert_eq!(refreshed.kind, FrameKind::Baseline);
-    let decoded = semantic::decode_snapshot(&refreshed.payload).expect("decodes");
-    assert_eq!(decoded.width, 240);
-    assert_eq!(decoded.generations, moved);
-    assert!(hub.ack(view, refreshed.seq));
-
-    // Reconnect attaches a fresh view and receives the shared baseline without re-encoding.
-    let old_view = view;
-    hub.detach(old_view);
-    let (reconnected, _, _) = hub
-        .attach(super::hub::Form::Semantic, screen, moved, CAP_SEMANTIC)
-        .expect("reconnected");
-    let resumed = hub
-        .take_outgoing(reconnected)
-        .expect("baseline on reconnect");
-    assert_eq!(
-        semantic::decode_snapshot(&resumed.payload)
-            .unwrap()
-            .generations,
-        moved
-    );
-    assert_eq!(
-        hub.pointer(old_view, moved, down),
-        Err(SemanticError::Detached)
-    );
-
-    // Redaction applies to the projection copy only, never to the source snapshot.
-    use crate::shared::snapshot::{NO_REDACTION, RedactionMask, ScreenProjection};
-    let mut source = FrameSnapshot::default();
-    source.clipboard.set(b"private");
-    let presentation = hub.topology().presentation(screen).expect("presentation");
-    let projection = ScreenProjection::of(
-        presentation,
-        RedactionMask::from_bits(RedactionMask::CLIPBOARD | RedactionMask::CERT),
-    );
-    let projected = projection.project_frame(&source, &projection.redaction);
-    assert!(projected.snapshot.clipboard.is_empty());
-    assert_eq!(source.clipboard.as_bytes(), b"private");
-    let clear = ScreenProjection::of(presentation, NO_REDACTION);
-    assert_eq!(
-        clear
-            .project_frame(&source, &clear.redaction)
-            .snapshot
-            .clipboard
-            .as_bytes(),
-        b"private"
-    );
-    hub.detach(reconnected);
-}
-
 fn topology_simulation_detaches_removed_screens_without_disturbing_others_script() {
     let (topology, ids) = virtual_topology(&[(160, 120), (120, 90)]);
     let kept = ids[0];
@@ -708,7 +487,7 @@ fn topology_simulation_detaches_removed_screens_without_disturbing_others_script
     let kept_gens = screen_gens(&hub, kept);
     let removed_gens = screen_gens(&hub, removed);
     let (kept_view, _, _) = hub
-        .attach(super::hub::Form::Semantic, kept, kept_gens, CAP_SEMANTIC)
+        .attach(super::hub::Form::Scene, kept, kept_gens, CAP_SCENE)
         .expect("kept");
     let (removed_view, _, _) = hub
         .attach(super::hub::Form::Scene, removed, removed_gens, CAP_SCENE)
@@ -747,7 +526,8 @@ fn topology_simulation_detaches_removed_screens_without_disturbing_others_script
         "topology change cancels held contacts"
     );
     hub.detach(kept_view);
-    assert!(hub.detach(removed_view).is_empty());
+    hub.detach(removed_view);
+    assert!(hub.view_detached(removed_view));
 }
 
 #[cfg(test)]
@@ -756,7 +536,7 @@ fn scene_host_simulation_covers_snapshot_chunks_resources_resize_and_delta() {
     scene_host_simulation_covers_snapshot_chunks_resources_resize_and_delta_script();
 }
 
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 #[test]
 fn camera_scene_snapshot_carries_readout_overrides_and_resends_resources_on_reconnect() {
     use crate::shared::route::PageId;
@@ -853,7 +633,7 @@ fn camera_scene_snapshot_carries_readout_overrides_and_resends_resources_on_reco
     hub.detach(view);
 }
 
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 #[test]
 fn tiled_camera_scene_resources_send_only_changed_tiles_and_legacy_views_get_full_frames() {
     use super::wire::CAP_SCENE_TILES;
@@ -991,23 +771,18 @@ fn mirror_host_simulation_covers_damage_ack_timeout_latest_wins_and_failures() {
 
 #[cfg(test)]
 #[test]
-fn semantic_host_simulation_covers_focus_ime_hit_resize_reconnect_and_preemption() {
-    semantic_host_simulation_covers_focus_ime_hit_resize_reconnect_and_preemption_script();
-}
-
-#[cfg(test)]
-#[test]
 fn topology_simulation_detaches_removed_screens_without_disturbing_others() {
     topology_simulation_detaches_removed_screens_without_disturbing_others_script();
 }
 
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 #[test]
 fn host_measurements_for_records() {
     use crate::services::descriptor;
     use crate::shared::route::PageId;
     use crate::shared::snapshot::FrameSnapshot;
     use crate::shared::surface;
+    use iot_core::drivers::input::remote::RemoteArbiter;
     use iot_core::ui::PaintScreen;
     use iot_core::ui::panel::PANEL_COLUMNS;
     use std::time::Instant;
@@ -1023,23 +798,11 @@ fn host_measurements_for_records() {
         probe: None,
         theme: Default::default(),
     };
-    let generations = Generations::new(
-        0,
-        presentation.topology_gen,
-        presentation.viewport_gen,
-        presentation.layout_gen,
-        presentation.state_epoch,
-    );
-
     let mut max_scene_bytes = 0usize;
     let mut max_scene_page = PageId::Input;
     let mut total_scene_bytes = 0usize;
     let mut total_build_us = 0u128;
     let mut total_encode_us = 0u128;
-    let mut max_scene_nodes = 0usize;
-    let mut max_semantic_bytes = 0usize;
-    let mut total_semantic_us = 0u128;
-    let mut max_semantic_us = 0u128;
 
     for page in PageId::ALL {
         let snapshot = FrameSnapshot {
@@ -1050,16 +813,12 @@ fn host_measurements_for_records() {
         let mut ui = surface::headless_for(paint, presentation);
         descriptor(page).view()(&snapshot, &mut ui);
         surface::finish(&mut ui);
-        let tree = ui.project_semantic();
         let build_us = build_start.elapsed().as_micros();
         let encode_start = Instant::now();
         let encoded = crate::shared::snapshot::codec::encode_frame(&snapshot);
         let bytes = encoded.len();
         let encode_us = encode_start.elapsed().as_micros();
         let chunks = bytes.div_ceil(super::scene::SCENE_CHUNK_BYTES);
-        let semantic_start = Instant::now();
-        let semantic_bytes = semantic::encode_snapshot(&tree, generations).len();
-        let semantic_us = semantic_start.elapsed().as_micros();
         max_scene_bytes = max_scene_bytes.max(bytes);
         if bytes == max_scene_bytes {
             max_scene_page = page;
@@ -1067,13 +826,9 @@ fn host_measurements_for_records() {
         total_scene_bytes += bytes;
         total_build_us += build_us;
         total_encode_us += encode_us;
-        max_scene_nodes = max_scene_nodes.max(bytes);
-        max_semantic_bytes = max_semantic_bytes.max(semantic_bytes);
-        total_semantic_us += semantic_us;
-        max_semantic_us = max_semantic_us.max(semantic_us);
         if report {
             std::println!(
-                "page={page:?} snapshot_bytes={bytes} chunks={chunks} build_us={build_us} encode_us={encode_us} semantic_bytes={semantic_bytes} semantic_us={semantic_us}"
+                "page={page:?} snapshot_bytes={bytes} chunks={chunks} build_us={build_us} encode_us={encode_us}"
             );
         }
         assert!(bytes > 0, "{page:?} encodes a non-empty snapshot");
@@ -1203,8 +958,8 @@ fn host_measurements_for_records() {
     let mut hub = Hub::new();
     let current = screen_gens(&hub, 0);
     let (view, _, _) = hub
-        .attach(super::hub::Form::Semantic, 0, current, CAP_SEMANTIC)
-        .expect("semantic view");
+        .attach(super::hub::Form::Scene, 0, current, CAP_SCENE)
+        .expect("scene view");
     let mut arbiter = RemoteArbiter::new(
         0,
         current.topology_gen,
@@ -1235,7 +990,7 @@ fn host_measurements_for_records() {
     if report {
         let pages = PageId::ALL.len();
         std::println!(
-            "total pages={pages} total_scene_bytes={total_scene_bytes} avg_scene_bytes={} max_scene_bytes={max_scene_bytes} max_scene_page={max_scene_page:?} max_snapshot_bytes={max_scene_nodes} total_build_us={total_build_us} total_encode_us={total_encode_us} max_semantic_bytes={max_semantic_bytes} total_semantic_us={total_semantic_us} max_semantic_us={max_semantic_us}",
+            "total pages={pages} total_scene_bytes={total_scene_bytes} avg_scene_bytes={} max_scene_bytes={max_scene_bytes} max_scene_page={max_scene_page:?} total_build_us={total_build_us} total_encode_us={total_encode_us}",
             total_scene_bytes / pages
         );
         std::println!(
@@ -1245,7 +1000,7 @@ fn host_measurements_for_records() {
             input_ns as f64 / 1000.0
         );
     }
-    assert!(max_scene_bytes > 0 && max_semantic_bytes > 0);
+    assert!(max_scene_bytes > 0);
 }
 
 // Keep MirrorFrame/MirrorKind referenced in builds where feature combinations remove tests.

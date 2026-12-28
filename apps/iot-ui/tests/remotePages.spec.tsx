@@ -6,7 +6,6 @@ import {
   RemoteMirrorPage,
   remoteMirrorConfigStorageKey,
 } from '../src/pages/RemoteMirrorPage';
-import { RemoteSemanticPage } from '../src/pages/RemoteSemanticPage';
 import { RemoteScenePage } from '../src/pages/RemoteScenePage';
 import {
   CAP_JPEG,
@@ -14,8 +13,6 @@ import {
   CAP_RAW565,
   CAP_SCENE,
   CAP_SCENE_TILES,
-  CAP_SEMANTIC,
-  CAP_SEMANTIC_DELTA,
   generationsOf,
   type Generations,
 } from '../src/remoteProtocol';
@@ -184,9 +181,6 @@ function makeChannel(caps: number): RemoteChannel {
     detach: vi.fn(),
     sendPointer: vi.fn(() => true),
     sendButton: vi.fn(() => true),
-    sendFocus: vi.fn(() => true),
-    sendIme: vi.fn(() => true),
-    sendSemanticOp: vi.fn(() => true),
     sendCaps: vi.fn(() => true),
   };
 }
@@ -247,20 +241,6 @@ function writer() {
   };
 }
 
-interface TestRect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-function writeRect(w: ReturnType<typeof writer>, rect: TestRect) {
-  w.i32(rect.x);
-  w.i32(rect.y);
-  w.i32(rect.w);
-  w.i32(rect.h);
-}
-
 function snapshotChunk(index: number, count: number, bytes: Uint8Array): Uint8Array {
   const out = new Uint8Array(4 + bytes.length);
   const view = new DataView(out.buffer);
@@ -309,103 +289,6 @@ function rawPatch(rects: Array<{ x: number; y: number; w: number; h: number; pix
     w.u16(rect.w);
     w.u16(rect.h);
     w.raw(rect.pixels);
-  }
-  return w.bytes();
-}
-
-interface TestSemanticNode {
-  key: bigint;
-  parent?: bigint;
-  rect: TestRect;
-  clip?: TestRect;
-  role: 0 | 1 | 2 | 3;
-  kind?: number;
-  tag: number;
-  flags?: number;
-  number?: number;
-  text: string;
-  value?: string;
-}
-
-function writeSemanticNode(w: ReturnType<typeof writer>, node: TestSemanticNode) {
-  w.u64(node.key);
-  w.u64(node.parent ?? 0xffff_ffff_ffff_ffffn);
-  writeRect(w, node.rect);
-  writeRect(w, node.clip ?? node.rect);
-  const kind = node.kind ?? (node.role === 1 ? 1 : node.role === 2 ? 2 : node.role === 3 ? 13 : 0);
-  w.u8(node.role);
-  w.u8(kind);
-  w.u16(node.tag);
-  w.u8(node.flags ?? 0);
-  w.i32(node.number ?? 0);
-  const text = new TextEncoder().encode(node.text);
-  w.u16(text.length);
-  w.raw(text);
-  const value = new TextEncoder().encode(node.value ?? '');
-  w.u16(value.length);
-  w.raw(value);
-}
-
-function encodeSemantic(options: {
-  version?: number;
-  width?: number;
-  height?: number;
-  focus?: number;
-  generations?: Generations;
-  nodes?: TestSemanticNode[];
-}): Uint8Array {
-  const w = writer();
-  const generations = options.generations ?? gens;
-  const nodes = options.nodes ?? [];
-  w.raw('VSM2');
-  w.u16(options.version ?? 2);
-  w.u16(options.width ?? 200);
-  w.u16(options.height ?? 100);
-  w.u16(options.focus ?? 7);
-  w.u16(nodes.length);
-  w.u8(generations.screen_id);
-  w.u32(generations.topology_gen);
-  w.u32(generations.viewport_gen);
-  w.u32(generations.layout_gen);
-  w.u32(generations.state_epoch);
-  for (const node of nodes) {
-    writeSemanticNode(w, node);
-  }
-  return w.bytes();
-}
-
-function encodeSemanticDelta(options: {
-  width?: number;
-  height?: number;
-  focus?: number;
-  generations?: Generations;
-  changed?: TestSemanticNode[];
-  removed?: bigint[];
-  deltaVersion?: number;
-  version?: number;
-}): Uint8Array {
-  const w = writer();
-  const generations = options.generations ?? gens;
-  const changed = options.changed ?? [];
-  const removed = options.removed ?? [];
-  w.raw('VSMD');
-  w.u16(options.deltaVersion ?? 1);
-  w.u16(options.version ?? 2);
-  w.u16(options.width ?? 200);
-  w.u16(options.height ?? 100);
-  w.u16(options.focus ?? 7);
-  w.u8(generations.screen_id);
-  w.u32(generations.topology_gen);
-  w.u32(generations.viewport_gen);
-  w.u32(generations.layout_gen);
-  w.u32(generations.state_epoch);
-  w.u16(changed.length);
-  w.u16(removed.length);
-  for (const node of changed) {
-    writeSemanticNode(w, node);
-  }
-  for (const key of removed) {
-    w.u64(key);
   }
   return w.bytes();
 }
@@ -603,277 +486,6 @@ describe('remote mirror quality and frame-rate controls', () => {
     expect(screen.getByTestId('remote-mirror-effective').textContent).toContain(
       'Waiting for effective device config',
     );
-  });
-});
-
-function semanticNodes(): TestSemanticNode[] {
-  return [
-    { key: 1n, rect: { x: 0, y: 0, w: 200, h: 100 }, role: 0, tag: 0, text: '' },
-    {
-      key: 2n,
-      rect: { x: 10, y: 20, w: 40, h: 20 },
-      role: 2,
-      kind: 2,
-      tag: 9,
-      flags: 1 | 4,
-      text: 'OK',
-    },
-    {
-      key: 3n,
-      rect: { x: 60, y: 20, w: 40, h: 20 },
-      role: 2,
-      kind: 2,
-      tag: 10,
-      flags: 1 | 2 | 4,
-      text: 'Off',
-    },
-    { key: 4n, rect: { x: 10, y: 50, w: 80, h: 16 }, role: 1, tag: 0, text: 'hello' },
-  ];
-}
-
-describe('remote semantic page', () => {
-  it('renders native controls in device geometry, sends focus, IME and mapped pointers', async () => {
-    const channel = makeChannel(CAP_SEMANTIC);
-    host.channel = channel;
-    page(<RemoteSemanticPage entry={entry} />);
-    expect(host.options?.form).toBe('semantic');
-    expect(host.options?.capabilities).toBe(CAP_SEMANTIC | CAP_SEMANTIC_DELTA);
-
-    await deliver('baseline', encodeSemantic({ nodes: semanticNodes() }));
-    const button = screen.getByRole('button', { name: 'OK' });
-    const disabled = screen.getByRole('button', { name: 'Off' }) as HTMLButtonElement;
-    expect(disabled.disabled).toBe(true);
-    expect(disabled.className).toContain('disabled');
-    expect(button.className).toContain('focused');
-    expect((button as HTMLElement).style.left).toBe('10px');
-    expect((button as HTMLElement).style.top).toBe('20px');
-    expect((button as HTMLElement).style.width).toBe('40px');
-    expect((button as HTMLElement).style.height).toBe('20px');
-    expect(screen.getByText('hello')).toBeTruthy();
-    expect(screen.getByText('Focus tag 7')).toBeTruthy();
-
-    fireEvent.pointerDown(button);
-    expect(channel.sendFocus).toHaveBeenLastCalledWith(9);
-    fireEvent.focus(button);
-    expect(channel.sendFocus).toHaveBeenCalledTimes(2);
-    fireEvent.pointerDown(disabled);
-    fireEvent.focus(disabled);
-    expect(channel.sendFocus).toHaveBeenCalledTimes(2);
-
-    const input = screen.getByLabelText('IME text') as HTMLInputElement;
-    fireEvent.change(input, { target: { value: 'x'.repeat(600) } });
-    expect(input.value).toHaveLength(512);
-    expect(channel.sendIme).toHaveBeenLastCalledWith('x'.repeat(512));
-    fireEvent.change(input, { target: { value: 'héllo' } });
-    expect(channel.sendIme).toHaveBeenLastCalledWith('héllo');
-
-    const surface = screen.getByTestId('remote-semantic-surface');
-    setupPointerRect(surface, { left: 100, top: 50, width: 400, height: 200 });
-    fireEvent.pointerDown(surface, { pointerId: 5, clientX: 300, clientY: 100 });
-    expect(channel.sendPointer).toHaveBeenLastCalledWith(100, 25, 'down', 5);
-    fireEvent.pointerMove(surface, { pointerId: 5, clientX: 100, clientY: 50 });
-    expect(channel.sendPointer).toHaveBeenLastCalledWith(0, 0, 'move', 5);
-    fireEvent.pointerUp(surface, { pointerId: 5, clientX: 300, clientY: 100 });
-    expect(channel.sendPointer).toHaveBeenLastCalledWith(100, 25, 'up', 5);
-  });
-
-  it('rejects invalid snapshots and clears state on reconnect', async () => {
-    host.channel = makeChannel(CAP_SEMANTIC);
-    page(<RemoteSemanticPage entry={entry} />);
-
-    await deliver('baseline', new Uint8Array([1, 2, 3]));
-    expect(screen.getByText('Invalid semantic snapshot')).toBeTruthy();
-    await deliver('baseline', encodeSemantic({ version: 3, nodes: semanticNodes() }));
-    expect(screen.getByText('Invalid semantic snapshot')).toBeTruthy();
-
-    await deliver('baseline', encodeSemantic({ nodes: semanticNodes() }));
-    expect(screen.queryByText('Invalid semantic snapshot')).toBeNull();
-    expect(screen.getByRole('button', { name: 'OK' })).toBeTruthy();
-
-    const input = screen.getByLabelText('IME text') as HTMLInputElement;
-    fireEvent.change(input, { target: { value: 'draft' } });
-    act(() => host.options?.onReady?.({ screen_id: 0, generations: gens, capabilities: 32, session: 1, buttons: [] }));
-    expect(screen.queryByRole('button', { name: 'OK' })).toBeNull();
-    expect(screen.getByText('Waiting for the first frame…')).toBeTruthy();
-    expect((screen.getByLabelText('IME text') as HTMLInputElement).value).toBe('');
-
-    await deliver('baseline', encodeSemantic({ nodes: semanticNodes() }));
-    expect(screen.getByRole('button', { name: 'OK' })).toBeTruthy();
-  });
-
-  it('renders a nested clipped semantic tree with native controls and device-validated ops', async () => {
-    const channel = makeChannel(CAP_SEMANTIC);
-    host.channel = channel;
-    page(<RemoteSemanticPage entry={entry} />);
-    await deliver(
-      'baseline',
-      encodeSemantic({
-        nodes: [
-          { key: 1n, rect: { x: 0, y: 0, w: 200, h: 100 }, role: 0, tag: 0, text: '' },
-          {
-            key: 2n,
-            parent: 1n,
-            rect: { x: 5, y: 5, w: 180, h: 80 },
-            clip: { x: 5, y: 5, w: 180, h: 80 },
-            role: 0,
-            tag: 0,
-            flags: 32,
-            text: '',
-          },
-          {
-            key: 3n,
-            parent: 2n,
-            rect: { x: 10, y: 10, w: 60, h: 20 },
-            role: 2,
-            kind: 2,
-            tag: 30,
-            flags: 1,
-            text: 'OK',
-          },
-          {
-            key: 4n,
-            parent: 3n,
-            rect: { x: 10, y: 10, w: 60, h: 20 },
-            role: 1,
-            tag: 0,
-            text: 'OK',
-          },
-          {
-            key: 5n,
-            parent: 2n,
-            rect: { x: 10, y: 40, w: 30, h: 20 },
-            role: 2,
-            kind: 3,
-            tag: 31,
-            flags: 1 | 8,
-            number: 1,
-            text: 'Lamp',
-          },
-          {
-            key: 6n,
-            parent: 2n,
-            rect: { x: 50, y: 40, w: 60, h: 20 },
-            role: 2,
-            kind: 6,
-            tag: 32,
-            flags: 1,
-            number: 60,
-            text: 'Speed',
-          },
-          {
-            key: 7n,
-            parent: 2n,
-            rect: { x: 10, y: 65, w: 100, h: 20 },
-            role: 2,
-            kind: 7,
-            tag: 33,
-            flags: 1,
-            text: 'Name',
-            value: 'draft',
-          },
-          {
-            key: 8n,
-            parent: 2n,
-            rect: { x: 120, y: 65, w: 60, h: 20 },
-            role: 2,
-            kind: 8,
-            tag: 34,
-            flags: 1,
-            number: 1,
-            text: 'Two',
-            value: 'Two',
-          },
-        ],
-      }),
-    );
-
-    const surface = screen.getByTestId('remote-semantic-surface');
-    const clipped = surface.querySelector('[data-clipped="true"]') as HTMLElement;
-    expect(clipped.style.overflow).toBe('hidden');
-    expect(clipped.style.left).toBe('5px');
-    expect(screen.getAllByText('OK')).toHaveLength(1);
-    const button = screen.getByRole('button', { name: 'OK' });
-    expect(button.style.left).toBe('5px');
-    expect(button.style.top).toBe('5px');
-
-    fireEvent.click(button);
-    expect(channel.sendSemanticOp).toHaveBeenLastCalledWith(30, { op: 'activate' });
-
-    const toggle = screen.getByRole('switch', { name: 'Lamp' }) as HTMLInputElement;
-    expect(toggle.checked).toBe(true);
-    fireEvent.click(toggle);
-    expect(channel.sendSemanticOp).toHaveBeenLastCalledWith(31, { op: 'set-value', value: 0 });
-
-    const slider = screen.getByRole('slider', { name: 'Speed' }) as HTMLInputElement;
-    fireEvent.change(slider, { target: { value: '75' } });
-    expect(channel.sendSemanticOp).toHaveBeenLastCalledWith(32, { op: 'set-value', value: 75 });
-
-    const name = screen.getByRole('textbox', { name: 'Name' }) as HTMLInputElement;
-    expect(name.value).toBe('draft');
-    fireEvent.focus(name);
-    expect(channel.sendFocus).toHaveBeenLastCalledWith(33);
-    fireEvent.change(name, { target: { value: 'next' } });
-    fireEvent.blur(name);
-    expect(channel.sendSemanticOp).toHaveBeenLastCalledWith(33, {
-      op: 'text-commit',
-      text: 'next',
-    });
-
-    const select = screen.getByRole('combobox', { name: 'Two' }) as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: '0' } });
-    expect(channel.sendSemanticOp).toHaveBeenLastCalledWith(34, { op: 'set-value', value: 0 });
-  });
-
-  it('applies node-level semantic deltas against the acknowledged baseline', async () => {
-    const channel = makeChannel(CAP_SEMANTIC | CAP_SEMANTIC_DELTA);
-    host.channel = channel;
-    page(<RemoteSemanticPage entry={entry} />);
-    const nodes = semanticNodes();
-    await deliver('baseline', encodeSemantic({ nodes }));
-    expect(screen.getByRole('button', { name: 'OK' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Off' })).toBeTruthy();
-
-    await deliver(
-      'patch',
-      encodeSemanticDelta({
-        changed: [
-          { ...nodes[1]!, flags: 1, text: 'Updated' },
-          {
-            key: 5n,
-            rect: { x: 120, y: 20, w: 50, h: 20 },
-            role: 2,
-            kind: 2,
-            tag: 11,
-            flags: 1,
-            text: 'Added',
-          },
-        ],
-        removed: [3n],
-      }),
-    );
-    expect(screen.getByRole('button', { name: 'Updated' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Added' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Off' })).toBeNull();
-
-    await deliver('patch', encodeSemanticDelta({ changed: [] }));
-    expect(screen.queryByText('Invalid semantic snapshot')).toBeNull();
-
-    act(() =>
-      host.options?.onReady?.({
-        screen_id: 0,
-        generations: gens,
-        capabilities: CAP_SEMANTIC | CAP_SEMANTIC_DELTA,
-        session: 2,
-        buttons: [],
-      }),
-    );
-    await deliver(
-      'patch',
-      encodeSemanticDelta({
-        changed: [{ ...nodes[1]!, text: 'Orphan' }],
-      }),
-    );
-    expect(screen.getByText('Invalid semantic snapshot')).toBeTruthy();
   });
 });
 
@@ -1115,12 +727,11 @@ describe('remote scene page', () => {
 
 
 describe('remote shared scrollable local viewport', () => {
-  const viewportKey = (form: 'mirror' | 'semantic' | 'scene') =>
+  const viewportKey = (form: 'mirror' | 'scene') =>
     remoteViewportStorageKey(entry.id, form);
 
   beforeEach(() => {
     localStorage.removeItem(viewportKey('mirror'));
-    localStorage.removeItem(viewportKey('semantic'));
     localStorage.removeItem(viewportKey('scene'));
   });
 
@@ -1173,47 +784,6 @@ describe('remote shared scrollable local viewport', () => {
     page(<RemoteMirrorPage entry={entry} />);
     expect(screen.getByTestId('remote-stage-mirror').style.width).toBe('640px');
     expect(screen.getByTestId('remote-stage-mirror').style.height).toBe('480px');
-  });
-
-  it('scales and scrolls semantic controls locally without changing device geometry', async () => {
-    const channel = makeChannel(CAP_SEMANTIC);
-    host.channel = channel;
-    page(<RemoteSemanticPage entry={entry} />);
-    await deliver('baseline', encodeSemantic({ nodes: semanticNodes() }));
-    const stage = screen.getByTestId('remote-stage-semantic');
-    expect(stage.style.width).toBe('200px');
-    expect(stage.style.height).toBe('100px');
-
-    fireEvent.change(screen.getByTestId('remote-size-semantic-width'), {
-      target: { value: '400' },
-    });
-    fireEvent.change(screen.getByTestId('remote-size-semantic-height'), {
-      target: { value: '300' },
-    });
-    expect(stage.style.width).toBe('400px');
-    expect(stage.style.height).toBe('300px');
-    expect(JSON.parse(localStorage.getItem(viewportKey('semantic'))!)).toEqual({
-      width: 400,
-      height: 300,
-    });
-
-    const surface = screen.getByTestId('remote-semantic-surface');
-    expect((surface as HTMLElement).style.width).toBe('200px');
-    expect((surface as HTMLElement).style.height).toBe('100px');
-    expect((surface as HTMLElement).style.transform).toBe('scale(2, 3)');
-    setupPointerRect(surface, { left: 0, top: 0, width: 400, height: 300 });
-    fireEvent.pointerDown(surface, { pointerId: 21, clientX: 200, clientY: 150 });
-    expect(channel.sendPointer).toHaveBeenLastCalledWith(100, 50, 'down', 21);
-    fireEvent.pointerUp(surface, { pointerId: 21, clientX: 400, clientY: 300 });
-    expect(channel.sendPointer).toHaveBeenLastCalledWith(199, 99, 'up', 21);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Touch scroll' }));
-    expect(screen.getByTestId('remote-viewport-semantic').className).toContain('scroll-touch');
-    const calls = (channel.sendPointer as ReturnType<typeof vi.fn>).mock.calls.length;
-    fireEvent.pointerDown(surface, { pointerId: 22, clientX: 200, clientY: 150 });
-    fireEvent.pointerMove(surface, { pointerId: 22, clientX: 210, clientY: 160 });
-    fireEvent.pointerUp(surface, { pointerId: 22, clientX: 210, clientY: 160 });
-    expect((channel.sendPointer as ReturnType<typeof vi.fn>).mock.calls.length).toBe(calls);
   });
 
   it('resizes and scrolls the scene display without changing canonical frame pixels or mapping', async () => {

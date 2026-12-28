@@ -4,8 +4,8 @@
 
 mod engine;
 mod lamp;
-#[cfg(all(feature = "projection", not(feature = "raster")))]
-mod projection;
+#[cfg(all(feature = "page-model", not(feature = "raster")))]
+mod snapshot;
 use crate::shared::snapshot::FrameOverrides;
 use crate::shared::snapshot::FrameSnapshot;
 use iot_core::drivers::capture::CapturedFrame;

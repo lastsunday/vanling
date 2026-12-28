@@ -1,6 +1,6 @@
-//! Shared stateless framing for the three remote-screen channels: the generation fields,
-//! negotiation capabilities, JSON control messages and a bounded latest-wins send window.
-//! Each feature owns its sessions, codecs and ACK state around these pieces.
+//! Shared stateless framing for the mirror and scene remote-screen channels: the generation
+//! fields, negotiation capabilities, JSON control messages and a bounded latest-wins send
+//! window. Each feature owns its sessions, codecs and ACK state around these pieces.
 
 use alloc::string::String;
 use core::fmt::Write as _;
@@ -46,34 +46,9 @@ pub enum ButtonPhase {
     Up,
 }
 
-/// Validated semantic control operation from a browser view.
+/// Rejected pointer or button input from a remote view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SemanticOpKind {
-    Activate,
-    SetValue,
-    TextCommit,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SemanticOp {
-    pub seq: u32,
-    pub tag: u16,
-    pub kind: SemanticOpKind,
-    pub value: i32,
-    pub text: Vec<u8>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum InputEvent {
-    Pointer(PointerInput),
-    Focus { tag: u16, focused: bool },
-    Ime { tag: u16, bytes: Vec<u8> },
-    Semantic(crate::shared::intent::SemanticIntent),
-    Cancelled { id: u8 },
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SemanticError {
+pub enum InputError {
     Stale,
     BadRequest,
     Unauthorized,
@@ -85,8 +60,6 @@ pub const CAP_JPEG: u32 = 2;
 pub const CAP_SCENE: u32 = 4;
 pub const CAP_MIRROR_CONFIG: u32 = 8;
 pub const CAP_SCENE_TILES: u32 = 16;
-pub const CAP_SEMANTIC: u32 = 32;
-pub const CAP_SEMANTIC_DELTA: u32 = 64;
 
 /// Bounds for the mirror encoder's shared effective configuration.
 pub const MIRROR_MIN_QUALITY: u8 = 20;
@@ -634,10 +607,13 @@ mod tests {
 
     #[test]
     fn capabilities_are_the_intersection() {
-        assert_eq!(negotiate(CAP_SCENE | CAP_SEMANTIC, CAP_SCENE), CAP_SCENE);
         assert_eq!(
-            negotiate(CAP_SEMANTIC | CAP_SEMANTIC_DELTA, CAP_SEMANTIC),
-            CAP_SEMANTIC
+            negotiate(CAP_SCENE | CAP_MIRROR_CONFIG, CAP_SCENE),
+            CAP_SCENE
+        );
+        assert_eq!(
+            negotiate(CAP_MIRROR_CONFIG | CAP_RAW565, CAP_MIRROR_CONFIG),
+            CAP_MIRROR_CONFIG
         );
         assert_eq!(
             negotiate(CAP_SCENE | CAP_SCENE_TILES, CAP_SCENE | CAP_SCENE_TILES),

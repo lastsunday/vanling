@@ -1,7 +1,7 @@
 //! A strip of buttons that can be on independently.
 
 use crate::ui::panel::TOUCH_MIN;
-use crate::ui::{NodeId, SemanticKind, SemanticMark, Style, TextAlign, Ui, Widget};
+use crate::ui::{NodeId, Style, TextAlign, Ui, Widget};
 
 use crate::shared::ui::foundation::theme::Theme;
 
@@ -54,7 +54,7 @@ impl<const N: usize> Widget for ToggleGroup<'_, N> {
             |ui| {
                 for (index, label) in self.labels.into_iter().enumerate() {
                     let on = self.selected & (1 << index) != 0;
-                    let cell = ui.text(
+                    ui.text(
                         label,
                         Style::new()
                             .grow(1)
@@ -65,12 +65,6 @@ impl<const N: usize> Widget for ToggleGroup<'_, N> {
                             .text_align(TextAlign::Center)
                             .background(if on { paper } else { ground })
                             .color(if on { fg } else { muted }),
-                    );
-                    ui.mark_semantic(
-                        cell,
-                        SemanticMark::new(SemanticKind::ToggleGroup)
-                            .value(index as i32)
-                            .selected(on),
                     );
                 }
             },

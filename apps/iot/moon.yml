@@ -54,7 +54,7 @@ tasks:
     deps:
       - ~:check
 
-  # The projection-only host build: no raster and no panel output, so the parts that must
+  # The page-model-only host build: no raster and no panel output, so the parts that must
   # survive without pixels are pinned here.
   test-nopage:
     command: 'cargo test -p iot-app --lib --no-default-features --features host'
@@ -130,7 +130,7 @@ tasks:
       cargo check -p iot-app --bin host-smoke --bin web-sim
       --no-default-features --features host,localpage
 
-  # The same tree without the raster/panel layers: projection and remote only.
+  # The same tree without the raster/panel layers: page-model and remote only.
   check-host-nopage:
     command: 'cargo check -p iot-app --lib --no-default-features --features host'
 

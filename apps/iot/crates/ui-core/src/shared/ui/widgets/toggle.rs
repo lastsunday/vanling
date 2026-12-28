@@ -1,7 +1,7 @@
 //! Switch, checkbox and radio: the same two-node shape with a different mark.
 
 use crate::ui::panel::TOUCH_MIN;
-use crate::ui::{NodeId, SemanticKind, SemanticMark, Style, Ui, Widget};
+use crate::ui::{NodeId, Style, Ui, Widget};
 
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::theme::Theme;
@@ -49,7 +49,7 @@ impl Widget for Switch {
         let track = ui.color(track);
         let knob = ui.color(if off { theme.muted } else { theme.foreground });
         let left = if self.on { 20 } else { 2 };
-        let id = ui.stack(
+        ui.stack(
             Style::new()
                 .size(TOUCH_MIN as i16, TOUCH_MIN as i16)
                 .tag(self.tag),
@@ -75,15 +75,7 @@ impl Widget for Switch {
                     },
                 );
             },
-        );
-        ui.mark_semantic(
-            id,
-            SemanticMark::new(SemanticKind::Switch)
-                .value(i32::from(self.on))
-                .selected(self.on)
-                .disabled(off),
-        );
-        id
+        )
     }
 }
 
@@ -128,7 +120,7 @@ impl Widget for Checkbox {
             theme.muted
         });
         let mark = ui.color(if disabled { theme.muted } else { theme.accent });
-        let id = ui.stack(
+        ui.stack(
             Style::new()
                 .size(TOUCH_MIN as i16, TOUCH_MIN as i16)
                 .tag(self.tag),
@@ -151,15 +143,7 @@ impl Widget for Checkbox {
                     },
                 );
             },
-        );
-        ui.mark_semantic(
-            id,
-            SemanticMark::new(SemanticKind::Checkbox)
-                .value(i32::from(self.checked))
-                .selected(self.checked)
-                .disabled(disabled),
-        );
-        id
+        )
     }
 }
 
@@ -204,7 +188,7 @@ impl Widget for Radio {
             theme.muted
         });
         let dot = ui.color(if disabled { theme.muted } else { theme.accent });
-        let id = ui.stack(
+        ui.stack(
             Style::new()
                 .size(TOUCH_MIN as i16, TOUCH_MIN as i16)
                 .tag(self.tag),
@@ -231,15 +215,7 @@ impl Widget for Radio {
                     },
                 );
             },
-        );
-        ui.mark_semantic(
-            id,
-            SemanticMark::new(SemanticKind::Radio)
-                .value(i32::from(self.selected))
-                .selected(self.selected)
-                .disabled(disabled),
-        );
-        id
+        )
     }
 }
 

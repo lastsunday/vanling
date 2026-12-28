@@ -14,7 +14,6 @@ export type SectionId =
   | 'system'
   | 'server'
   | 'mirror'
-  | 'semantic'
   | 'scene';
 
 export type SectionGroup = 'basic' | 'display' | 'media' | 'attitude' | 'system' | 'remote';
@@ -31,7 +30,6 @@ const SECTION_GROUP: Record<SectionId, SectionGroup> = {
   system: 'system',
   server: 'system',
   mirror: 'remote',
-  semantic: 'remote',
   scene: 'remote',
 };
 
@@ -120,9 +118,6 @@ export function availableSections(resolved: ResolvedManifest, state: DeviceState
   if (views.has('mirror')) {
     sections.push('mirror');
   }
-  if (views.has('semantic')) {
-    sections.push('semantic');
-  }
   if (views.has('scene')) {
     sections.push('scene');
   }
@@ -146,7 +141,7 @@ export function selectionForSection(id: SectionId | null): string {
   if (id === 'system-network' || id === 'system' || id === 'server') {
     return 'system';
   }
-  if (id === 'mirror' || id === 'semantic' || id === 'scene') {
+  if (id === 'mirror' || id === 'scene') {
     return id;
   }
   return 'overview';
@@ -159,7 +154,6 @@ export type ConsoleTabId =
   | 'media'
   | 'attitude'
   | 'mirror'
-  | 'semantic'
   | 'scene'
   | 'system'
   | 'modules';
@@ -179,7 +173,6 @@ const TAB_LABEL: Record<ConsoleTabId, string> = {
   media: 'device.tabs.media',
   attitude: 'device.tabs.attitude',
   mirror: 'device.tabs.mirror',
-  semantic: 'device.tabs.semantic',
   scene: 'device.tabs.scene',
   system: 'device.tabs.system',
   modules: 'device.tabs.modules',
@@ -192,7 +185,6 @@ const TAB_GROUP: Record<ConsoleTabId, ConsoleTabGroup> = {
   media: 'control',
   attitude: 'control',
   mirror: 'control',
-  semantic: 'control',
   scene: 'control',
   system: 'system',
   modules: 'other',
@@ -230,9 +222,6 @@ export function consoleTabs(
   if (resolved.views.includes('mirror')) {
     tabs.push(tab('mirror'));
   }
-  if (resolved.views.includes('semantic')) {
-    tabs.push(tab('semantic'));
-  }
   if (resolved.views.includes('scene')) {
     tabs.push(tab('scene'));
   }
@@ -259,7 +248,6 @@ export function tabForSelection(selection: string): ConsoleTabId | null {
     case 'media':
     case 'attitude':
     case 'mirror':
-    case 'semantic':
     case 'scene':
     case 'system':
     case 'modules':

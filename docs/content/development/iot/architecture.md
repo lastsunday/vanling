@@ -203,18 +203,17 @@ bench             → { lib::run_with, services::network::{controller, shape}, s
 
 ### 远程屏四形态与多屏模型
 
-“把界面放到别处”按**谁算显示、传什么、谁拥有状态/Layout/命中**分为四形态，共享单一 `remote` 运行时 feature（S3 与 host 开启，C6 由 stub 接管），页面、通道、会话与协议仍各自独立，不复用一个 `RemotePage` 模式开关，详见[远程屏协议与多屏模型](@/development/iot/remote.md)：
+“把界面放到别处”按**谁算显示、传什么、谁拥有状态/Layout/命中**保留三种显示模式：现有 WebUI 按状态与业务命令渲染，远程屏运行时提供镜像与共享场景两个通道，共享单一 `remote` 运行时 feature（S3 与 host 开启，C6 由 stub 接管），页面、通道、会话与协议仍各自独立，不复用一个 `RemotePage` 模式开关，详见[远程屏协议与多屏模型](@/development/iot/remote.md)：
 
-| 形态 | feature / 页面 / 通道 | 谁算显示 | 线上传什么 |
+| 模式 | feature / 页面 / 通道 | 谁算显示 | 线上传什么 |
 | --- | --- | --- | --- |
-| 1 现有 WebUI | 现有 `/ws`、`WebState`、`Service::apply` | 浏览器原生控制台 | 语义事实（页面、链路、灯、音频、播放、媒体、`describe`/`manifest`） |
-| 2 像素镜像 | `remote` / `RemoteMirrorPage` / `/ws/mirror` | 设备逐像素 | 关键帧 JPEG 与小损伤 RAW RGB565 patch；浏览器只缩放 |
-| 3 语义快照 | `remote` / `RemoteSemanticPage` / `/ws/semantic` | 浏览器按设备几何画原生控件 | 版本化语义快照与控件几何/焦点/IME |
-| 4 场景/分布式 | `remote` / `RemoteScenePage` / `/ws/scene` | 浏览器 WASM 运行共享 Rust UI 框架与渲染器，Canvas 只显示最终像素 | 共享 snapshot 基线/增量分块与真实图像资源（RGB565/RGB888） |
+| 现有 WebUI（原生 UI） | 现有 `/ws`、`WebState`、`Service::apply` | 浏览器原生控制台，按状态渲染并通过业务命令写入 | 语义事实（页面、链路、灯、音频、播放、媒体、`describe`/`manifest`） |
+| 像素镜像 | `remote` / `RemoteMirrorPage` / `/ws/mirror` | 设备逐像素 | 关键帧 JPEG 与小损伤 RAW RGB565 patch；浏览器只缩放 |
+| 共享场景 | `remote` / `RemoteScenePage` / `/ws/scene` | 浏览器 WASM 运行共享 Rust UI 框架与渲染器，Canvas 只显示最终像素 | 共享 snapshot 基线/增量分块与真实图像资源（RGB565/RGB888） |
 
-旧形态 1 的页面、`WebState`、`/ws` 帧与页面状态机保持不变；新形态不读 `WebState` 私有字段或设备内 `PageDescriptor`/`PageSnapshot`。设备以 `Screen`/`Topology` 为多屏权威（稳定 `screen_id`、`topology_gen`/`viewport_gen`/`layout_gen`/`state_epoch` 保留在帧与输入中），v1 先同屏多视图镜像与多虚拟屏共享页面状态，独立 per-screen 页栈、跨虚拟屏 span/wall、每屏 lease、自动窗口摆放与混合语义控制树仅预留。
+原语义快照形态（`RemoteSemanticPage` / `/ws/semantic` 与通用语义操作）已于 2026-12-28 移除，不再提供通用语义控件树或通用远程 UI 动作协议；写入只走服务/业务 intent，Android 原生客户端延后。现有 WebUI 的页面、`WebState`、`/ws` 帧与页面状态机保持不变；远程通道不读 `WebState` 私有字段或设备内 `PageDescriptor`/`PageSnapshot`。设备以 `Screen`/`Topology` 为多屏权威（稳定 `screen_id`、`topology_gen`/`viewport_gen`/`layout_gen`/`state_epoch` 保留在帧与输入中），v1 先同屏多视图镜像与多虚拟屏共享页面状态，独立 per-screen 页栈、跨虚拟屏 span/wall、每屏 lease、自动窗口摆放与 Android 客户端仅预留/延后。
 
-WebUI 的传输是适配层：语义 API（资源 + 动作）定一次，传输按代价爬阶梯 REST + JSON → 长轮询 → SSE → WebSocket → BLE / NFC → ESP-NOW → MQTT，够用就停。当前控制台已到 WebSocket 一级：形态 1 的状态、动作、媒体与 `describe`/`manifest` 走 `/ws` 与 `/ws/video`（首帧全量、之后 `diff.d` 浅合并、按 `sub` 字段名列表订阅）；形态 2/3/4 各自走 `/ws/mirror`、`/ws/semantic`、`/ws/scene`，在连接后的第一条 `hello` 里按与 `/ws` 相同的模型带设备 key 校验，设备 key 不入 URL，也不再有 HTTP ticket 路由。同源 REST 只留给设备自带页面与本地 Setup/KeyGate/Scan/Cert（`/api/v1/session`、`/key`、`/web`、`/scan`、`/cert`、`/action`），没有通配 CORS，也不用 Vite proxy 绕 CORS（proxy 只服务 `web-sim`）。BLE / NFC 是配网与配对通道（浏览器侧只有 Chromium 可达），ESP-NOW 是设备间链路、浏览器永远到不了，MQTT 适合上行遥测。
+WebUI 的传输是适配层：语义 API（资源 + 动作）定一次，传输按代价爬阶梯 REST + JSON → 长轮询 → SSE → WebSocket → BLE / NFC → ESP-NOW → MQTT，够用就停。当前控制台已到 WebSocket 一级：现有 WebUI 的状态、动作、媒体与 `describe`/`manifest` 走 `/ws` 与 `/ws/video`（首帧全量、之后 `diff.d` 浅合并、按 `sub` 字段名列表订阅）；远程通道走 `/ws/mirror`、`/ws/scene`，在连接后的第一条 `hello` 里按与 `/ws` 相同的模型带设备 key 校验，设备 key 不入 URL，也不再有 HTTP ticket 路由。同源 REST 只留给设备自带页面与本地 Setup/KeyGate/Scan/Cert（`/api/v1/session`、`/key`、`/web`、`/scan`、`/cert`、`/action`），没有通配 CORS，也不用 Vite proxy 绕 CORS（proxy 只服务 `web-sim`）。BLE / NFC 是配网与配对通道（浏览器侧只有 Chromium 可达），ESP-NOW 是设备间链路、浏览器永远到不了，MQTT 适合上行遥测。
 
 设备上的实现分四块：
 

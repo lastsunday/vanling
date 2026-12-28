@@ -1,6 +1,6 @@
 //! The page-less product: the button and the lamp are the interface, so the page table is empty.
 
-use crate::shared::intent::{BusinessIntent, InputIntent, SemanticIntent};
+use crate::shared::intent::{BusinessIntent, InputIntent};
 use crate::shared::model::DeviceState;
 use crate::shared::route::PageId;
 use crate::shared::snapshot::PageSnapshot;
@@ -20,15 +20,6 @@ impl Services {
         _layout: &Layout,
     ) -> Option<BusinessIntent> {
         self.headless.buttons(op, state)
-    }
-
-    pub fn on_semantic(
-        &mut self,
-        _op: &SemanticIntent,
-        _state: &DeviceState,
-        _layout: &Layout,
-    ) -> Option<BusinessIntent> {
-        None
     }
 
     pub fn snapshot(&self, _page: PageId) -> PageSnapshot {

@@ -793,7 +793,7 @@ fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
             "{ty} missing from {text}"
         );
     }
-    if cfg!(feature = "projection") {
+    if cfg!(feature = "page-model") {
         assert!(text.contains(r#""type":"display""#), "{text}");
         assert!(
             text.contains(r#""fields":["page","roles","display"]"#),
@@ -822,7 +822,7 @@ fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
     let len = sink.written();
     let text = core::str::from_utf8(&bare[..len]).expect("ascii");
     assert!(text.contains(r#""type":"system""#), "{text}");
-    if cfg!(feature = "projection") {
+    if cfg!(feature = "page-model") {
         assert!(text.contains(r#""type":"display""#), "{text}");
         assert!(text.contains(r#""type":"lights""#), "{text}");
     }
@@ -843,7 +843,6 @@ fn remote_entries_follow_compiled_support_and_ignore_panel_presence() {
     let text = core::str::from_utf8(&out[..len]).expect("ascii");
     for (ty, asset) in [
         ("remote-mirror", "/ws/mirror"),
-        ("remote-semantic", "/ws/semantic"),
         ("remote-scene", "/ws/scene"),
     ] {
         if !cfg!(feature = "remote") {
@@ -876,8 +875,8 @@ fn remote_entries_follow_compiled_support_and_ignore_panel_presence() {
     let len = sink.written();
     let with_panel = core::str::from_utf8(&out[..len]).expect("ascii");
     assert_eq!(
-        with_panel.contains(r#""type":"remote-semantic""#),
-        text.contains(r#""type":"remote-semantic""#)
+        with_panel.contains(r#""type":"remote-scene""#),
+        text.contains(r#""type":"remote-scene""#)
     );
 }
 

@@ -253,74 +253,6 @@ impl LocalPage for WidgetsBody {
         }
     }
 
-    fn on_set_value(
-        &mut self,
-        tag: u16,
-        value: i32,
-        _state: &DeviceState,
-    ) -> Option<BusinessIntent> {
-        let action = WidgetsAction::from_tag(tag)?;
-        match action {
-            WidgetsAction::Slider => self.slider.set_value(value),
-            WidgetsAction::Switch => self.view.switch = value != 0,
-            WidgetsAction::Check => self.view.check = value != 0,
-            WidgetsAction::Radio0 => self.view.radio = 0,
-            WidgetsAction::Radio1 => self.view.radio = 1,
-            WidgetsAction::Radio2 => self.view.radio = 2,
-            WidgetsAction::Select => self.view.choice = (value.clamp(0, 2)) as u8,
-            WidgetsAction::Toggle0 => {
-                self.view.toggle = (self.view.toggle & !1) | (u16::from(value != 0))
-            }
-            WidgetsAction::Toggle1 => {
-                self.view.toggle = (self.view.toggle & !2) | (u16::from(value != 0) << 1)
-            }
-            WidgetsAction::Toggle2 => {
-                self.view.toggle = (self.view.toggle & !4) | (u16::from(value != 0) << 2)
-            }
-            WidgetsAction::Filled => {
-                self.view.selected = set_bit(self.view.selected, SEL_FILLED, value != 0)
-            }
-            WidgetsAction::Outlined => {
-                self.view.selected = set_bit(self.view.selected, SEL_OUTLINED, value != 0)
-            }
-            WidgetsAction::Bare => {
-                self.view.selected = set_bit(self.view.selected, SEL_BARE, value != 0)
-            }
-            WidgetsAction::ChipA => {
-                self.view.selected = set_bit(self.view.selected, SEL_CHIP_A, value != 0)
-            }
-            WidgetsAction::ChipB => {
-                self.view.selected = set_bit(self.view.selected, SEL_CHIP_B, value != 0)
-            }
-            WidgetsAction::Tile => self.view.tile = value != 0,
-            WidgetsAction::Fab => self.view.fab = value != 0,
-            WidgetsAction::Marquee => self.view.marquee = value != 0,
-            WidgetsAction::Icon => self.view.spinning = value != 0,
-            WidgetsAction::GroupCancel
-            | WidgetsAction::GroupOk
-            | WidgetsAction::SplitMain
-            | WidgetsAction::SplitMenu
-            | WidgetsAction::Field => return None,
-        }
-        None
-    }
-
-    fn on_text_commit(
-        &mut self,
-        tag: u16,
-        bytes: &[u8],
-        _state: &DeviceState,
-    ) -> Option<BusinessIntent> {
-        (tag == WidgetsAction::Field.tag()).then(|| self.field.commit(bytes));
-        None
-    }
-
-    fn on_focus(&mut self, tag: u16, focused: bool) {
-        if tag == WidgetsAction::Field.tag() {
-            self.field.set_focused(focused);
-        }
-    }
-
     fn publish(&self, pages: &mut PageSnapshot) {
         pages.widgets = WidgetsSnapshot {
             focus: self.field.focused(),
@@ -674,10 +606,6 @@ pub fn editor(
             ),
         ),
     )
-}
-
-fn set_bit(bits: u8, mask: u8, on: bool) -> u8 {
-    if on { bits | mask } else { bits & !mask }
 }
 
 pub fn selected(on: bool) -> State {

@@ -1,5 +1,5 @@
 // The Lighting service and its shared page declaration.
-#[cfg(feature = "projection")]
+#[cfg(feature = "page-model")]
 pub use iot_ui_core::shared::pages::lighting::page::LightingPage;
 #[cfg(all(test, feature = "localpage"))]
 mod tests;

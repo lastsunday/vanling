@@ -1,6 +1,6 @@
-//! The three independent remote-screen WebSocket channels: `/ws/mirror`, `/ws/semantic`
-//! and `/ws/scene`. Each authenticates the device key in its first `hello`, exchanges
-//! 24-byte-header binary frames through its own hub view, and drops stale generations.
+//! The two independent remote-screen WebSocket channels: `/ws/mirror` and `/ws/scene`.
+//! Each authenticates the device key in its first `hello`, exchanges 24-byte-header binary
+//! frames through its own hub view, and drops stale generations.
 
 use alloc::vec;
 
@@ -15,8 +15,7 @@ use super::tls::Stream;
 use super::ws::{self, Written};
 use crate::runtime::feature::remote::hub::{self, Form, RemoteHub};
 use crate::runtime::feature::remote::wire::{
-    self, ButtonInput, ButtonPhase, ErrorCode, PointerInput, PointerPhase, SemanticError,
-    SemanticOp, SemanticOpKind,
+    self, ButtonInput, ButtonPhase, ErrorCode, InputError, PointerInput, PointerPhase,
 };
 use crate::web::ws::{Event, next_frame};
 
@@ -45,7 +44,6 @@ pub(super) async fn try_serve(
 fn remote_form(path: &str) -> Option<Form> {
     match path {
         "/ws/mirror" => Some(Form::Mirror),
-        "/ws/semantic" => Some(Form::Semantic),
         "/ws/scene" => Some(Form::Scene),
         _ => None,
     }
@@ -279,7 +277,7 @@ pub(super) async fn serve(
         }
     }
     if let Some(active) = view {
-        let _ = remote.detach(active);
+        remote.detach(active);
         watch.wake_render();
     }
     true
@@ -302,7 +300,7 @@ async fn apply_generation_message<'a, T>(
     view: u32,
     object: &'a Object,
     parse: impl FnOnce(&'a Object) -> Option<T>,
-    apply: impl FnOnce(&RemoteHub, Generations, T) -> Result<(), SemanticError>,
+    apply: impl FnOnce(&RemoteHub, Generations, T) -> Result<(), InputError>,
 ) -> bool {
     let Some(generations) = parse_generations(object) else {
         return error(stream, watch, ErrorCode::BadRequest, None).await;
@@ -315,7 +313,7 @@ async fn apply_generation_message<'a, T>(
         .or(Some(generations));
     match apply(remote, generations, input) {
         Ok(()) => true,
-        Err(err) => error(stream, watch, semantic_code(err), current).await,
+        Err(err) => error(stream, watch, input_code(err), current).await,
     }
 }
 
@@ -367,44 +365,8 @@ async fn handle_text(
             )
             .await
         }
-        "focus" => {
-            apply_generation_message(
-                stream,
-                watch,
-                remote,
-                view,
-                &object,
-                |object| object.int("tag").and_then(|raw| u16::try_from(raw).ok()),
-                |remote, generations, tag| remote.set_focus(view, generations, tag),
-            )
-            .await
-        }
-        "ime" => {
-            apply_generation_message(
-                stream,
-                watch,
-                remote,
-                view,
-                &object,
-                |object| object.str("text").map(str::as_bytes),
-                |remote, generations, bytes| remote.ime(view, generations, bytes),
-            )
-            .await
-        }
-        "op" => {
-            apply_generation_message(
-                stream,
-                watch,
-                remote,
-                view,
-                &object,
-                parse_semantic_op,
-                |remote, generations, op| remote.semantic_op(view, generations, op),
-            )
-            .await
-        }
         "detach" => {
-            let _ = remote.detach(view);
+            remote.detach(view);
             watch.wake_render();
             true
         }
@@ -492,7 +454,7 @@ async fn handle_binary(
                 .or(Some(header.generations));
             match remote.pointer(view, header.generations, input) {
                 Ok(()) => true,
-                Err(err) => error(stream, watch, semantic_code(err), current).await,
+                Err(err) => error(stream, watch, input_code(err), current).await,
             }
         }
         _ => true,
@@ -542,42 +504,12 @@ fn parse_button(object: &Object) -> Option<ButtonInput> {
     Some(ButtonInput { id, seq, phase })
 }
 
-fn parse_semantic_op(object: &Object) -> Option<SemanticOp> {
-    let seq = u32::try_from(object.int("seq")?).ok()?;
-    let tag = u16::try_from(object.int("tag")?).ok()?;
-    let text = object.str("text").unwrap_or("");
-    match object.str("op")? {
-        "activate" => Some(SemanticOp {
-            seq,
-            tag,
-            kind: SemanticOpKind::Activate,
-            value: 0,
-            text: alloc::vec::Vec::new(),
-        }),
-        "set-value" => Some(SemanticOp {
-            seq,
-            tag,
-            kind: SemanticOpKind::SetValue,
-            value: i32::try_from(object.int("value")?).ok()?,
-            text: alloc::vec::Vec::new(),
-        }),
-        "text-commit" => Some(SemanticOp {
-            seq,
-            tag,
-            kind: SemanticOpKind::TextCommit,
-            value: 0,
-            text: text.as_bytes().to_vec(),
-        }),
-        _ => None,
-    }
-}
-
-fn semantic_code(error: SemanticError) -> ErrorCode {
+fn input_code(error: InputError) -> ErrorCode {
     match error {
-        SemanticError::Stale => ErrorCode::Stale,
-        SemanticError::BadRequest => ErrorCode::BadRequest,
-        SemanticError::Unauthorized => ErrorCode::Unauthorized,
-        SemanticError::Detached => ErrorCode::Detached,
+        InputError::Stale => ErrorCode::Stale,
+        InputError::BadRequest => ErrorCode::BadRequest,
+        InputError::Unauthorized => ErrorCode::Unauthorized,
+        InputError::Detached => ErrorCode::Detached,
     }
 }
 
@@ -592,48 +524,8 @@ mod tests {
         assert!(remote_form("/ws/mirror/").is_none());
         assert!(remote_form("/ws/scene?x=1").is_none());
         assert!(remote_form("/ws/mirror").is_some());
-        assert!(remote_form("/ws/semantic").is_some());
+        assert!(remote_form("/ws/semantic").is_none());
         assert!(remote_form("/ws/scene").is_some());
-    }
-
-    #[test]
-    fn semantic_op_messages_parse_activate_value_and_commit() {
-        let gens = Generations::new(1, 2, 3, 4, 5);
-        let base =
-            r#""screen_id":1,"topology_gen":2,"viewport_gen":3,"layout_gen":4,"state_epoch":5"#;
-        let activate = Object::parse(
-            format!(r#"{{"t":"op",{base},"tag":9,"seq":7,"op":"activate"}}"#).as_bytes(),
-        )
-        .expect("json");
-        assert_eq!(
-            parse_semantic_op(&activate),
-            Some(SemanticOp {
-                seq: 7,
-                tag: 9,
-                kind: SemanticOpKind::Activate,
-                value: 0,
-                text: alloc::vec::Vec::new(),
-            })
-        );
-        let value = Object::parse(
-            format!(r#"{{"t":"op",{base},"tag":10,"seq":8,"op":"set-value","value":77}}"#)
-                .as_bytes(),
-        )
-        .expect("json");
-        assert_eq!(
-            parse_semantic_op(&value).map(|op| (op.kind, op.value)),
-            Some((SemanticOpKind::SetValue, 77))
-        );
-        let commit = Object::parse(
-            format!(r#"{{"t":"op",{base},"tag":11,"seq":9,"op":"text-commit","text":"hi"}}"#)
-                .as_bytes(),
-        )
-        .expect("json");
-        assert_eq!(
-            parse_semantic_op(&commit).map(|op| (op.kind, op.text)),
-            Some((SemanticOpKind::TextCommit, b"hi".to_vec()))
-        );
-        let _ = gens;
     }
 
     #[test]

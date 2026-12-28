@@ -73,7 +73,6 @@ import {
   MusicIcon,
   PinIcon,
   SceneIcon,
-  SemanticIcon,
   ServerIcon,
   SignalIcon,
   SunIcon,
@@ -105,9 +104,6 @@ const SystemSectionContent = lazy(() =>
 const RemoteMirrorPage = lazy(() =>
   import('../pages/RemoteMirrorPage').then((module) => ({ default: module.RemoteMirrorPage })),
 );
-const RemoteSemanticPage = lazy(() =>
-  import('../pages/RemoteSemanticPage').then((module) => ({ default: module.RemoteSemanticPage })),
-);
 const RemoteScenePage = lazy(() =>
   import('../pages/RemoteScenePage').then((module) => ({ default: module.RemoteScenePage })),
 );
@@ -124,7 +120,6 @@ const TITLE_KEYS: Record<SectionId, string> = {
   system: 'system',
   server: 'server',
   mirror: 'mirror',
-  semantic: 'semantic',
   scene: 'scene',
 };
 
@@ -152,8 +147,6 @@ function SectionGlyph({ id, size = 15 }: { id: SectionId; size?: number }) {
       return <ServerIcon size={size} />;
     case 'mirror':
       return <MirrorIcon size={size} />;
-    case 'semantic':
-      return <SemanticIcon size={size} />;
     case 'scene':
       return <SceneIcon size={size} />;
   }
@@ -895,13 +888,8 @@ function SectionBody({
       />
     );
   }
-  if (section === 'mirror' || section === 'semantic' || section === 'scene') {
-    const RemotePage =
-      section === 'mirror'
-        ? RemoteMirrorPage
-        : section === 'semantic'
-          ? RemoteSemanticPage
-          : RemoteScenePage;
+  if (section === 'mirror' || section === 'scene') {
+    const RemotePage = section === 'mirror' ? RemoteMirrorPage : RemoteScenePage;
     return (
       <Suspense fallback={fallback}>
         <RemotePage entry={entry} compact />

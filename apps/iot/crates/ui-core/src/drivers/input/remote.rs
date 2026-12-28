@@ -306,7 +306,7 @@ impl RemoteArbiter {
         Some(InputEvent::Touch(mapped))
     }
 
-    /// A synthetic release for one remote contact id, used when a semantic view detaches.
+    /// A synthetic release for one remote contact id, used when a remote view detaches.
     pub fn release(&mut self, id: u8) -> Option<InputEvent> {
         let mapped = REMOTE_ID_BASE | (id & 0x7f);
         let slot = self.held.iter_mut().find(|held| **held == Some(mapped))?;

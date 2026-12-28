@@ -1,11 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import {
-  MAX_IME_BYTES,
-  clipUtf8,
-  decodeUtf8,
-  encodeIme,
-  generationsOf,
-} from '../src/remoteProtocol';
+import { decodeUtf8 } from '../src/remoteProtocol';
 import { toDevicePoint } from '../src/remoteImage';
 import { openRemoteWindow, remoteWindowFeatures, remoteWindowUrl } from '../src/remoteWindow';
 import { remoteWsEndpoint } from '../src/remoteProtocol';
@@ -16,41 +10,6 @@ afterEach(() => {
 });
 
 describe('remote client helpers', () => {
-  it('clips IME text to the device byte budget without splitting code points', () => {
-    expect(MAX_IME_BYTES).toBe(512);
-    expect(clipUtf8('hello')).toBe('hello');
-    expect(clipUtf8('', 10)).toBe('');
-    expect(clipUtf8('abc', 0)).toBe('');
-    expect(clipUtf8('aé中', 3)).toBe('aé');
-    expect(clipUtf8('aé中', 4)).toBe('aé');
-    expect(clipUtf8('aé中', 5)).toBe('aé');
-    const huge = 'x'.repeat(600);
-    const clipped = clipUtf8(huge);
-    expect(new TextEncoder().encode(clipped).length).toBe(512);
-    expect(clipped).toHaveLength(512);
-    const emoji = '😀'.repeat(200);
-    expect(Array.from(clipUtf8(emoji)).every((char) => char === '😀')).toBe(true);
-    expect(new TextEncoder().encode(clipUtf8(emoji)).length).toBeLessThanOrEqual(512);
-    const encoded = JSON.parse(encodeIme(huge, generationsOf(1, 2, 3, 4, 5))) as {
-      t: string;
-      text: string;
-      screen_id: number;
-      topology_gen: number;
-      viewport_gen: number;
-      layout_gen: number;
-      state_epoch: number;
-    };
-    expect(encoded).toMatchObject({
-      t: 'ime',
-      screen_id: 1,
-      topology_gen: 2,
-      viewport_gen: 3,
-      layout_gen: 4,
-      state_epoch: 5,
-    });
-    expect(encoded.text).toHaveLength(512);
-  });
-
   it('decodes UTF-8 defensively', () => {
     expect(decodeUtf8(new TextEncoder().encode('héllo'))).toBe('héllo');
     expect(decodeUtf8(new Uint8Array([0xff, 0xfe]))).toBe('\ufffd\ufffd');
@@ -66,8 +25,8 @@ describe('remote client helpers', () => {
       x: 50,
       y: 50,
     });
-    expect(remoteWsEndpoint('https://vanling.local/', 'semantic')).toBe(
-      'wss://vanling.local/ws/semantic',
+    expect(remoteWsEndpoint('https://vanling.local/', 'scene')).toBe(
+      'wss://vanling.local/ws/scene',
     );
   });
 
