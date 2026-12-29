@@ -322,7 +322,7 @@ export function DeviceWorkspace({
           </Stack>
         ) : current === 'display' ? (
           <Suspense fallback={<PanelFallback />}>
-            <DisplayPanel state={state} send={send} online={online} />
+            <DisplayPanel state={state} send={send} online={online} views={resolved.views} />
           </Suspense>
         ) : current === 'media' ? (
           <Suspense fallback={<PanelFallback />}>
@@ -341,11 +341,17 @@ export function DeviceWorkspace({
           </Suspense>
         ) : current === 'mirror' ? (
           <Suspense fallback={<PanelFallback />}>
-            <RemoteMirrorPage entry={entry} />
+            <RemoteMirrorPage
+              entry={entry}
+              display={{ state, send, online, views: resolved.views }}
+            />
           </Suspense>
         ) : current === 'scene' ? (
           <Suspense fallback={<PanelFallback />}>
-            <RemoteScenePage entry={entry} />
+            <RemoteScenePage
+              entry={entry}
+              display={{ state, send, online, views: resolved.views }}
+            />
           </Suspense>
         ) : current === 'system' ? (
           <Suspense fallback={<PanelFallback />}>

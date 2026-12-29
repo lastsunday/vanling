@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { resolveManifest } from '../src/manifest';
-import { BACKED } from '../src/schemas';
-import { availableSections, migrateSectionId, selectionForSection } from '../src/sections';
+import { BACKED, type DeviceState } from '../src/schemas';
+import {
+  availableSections,
+  consoleTabs,
+  migrateSectionId,
+  selectionForSection,
+} from '../src/sections';
 import { manifest, state } from './fixtures';
 
 describe('card sections', () => {
@@ -106,6 +111,55 @@ describe('card sections', () => {
     ).toEqual(['mirror', 'scene']);
     expect(selectionForSection('mirror')).toBe('mirror');
     expect(selectionForSection('scene')).toBe('scene');
+  });
+
+  it('keeps lamp controls and scene available on a panel-less lamp device without mirror', () => {
+    const c6 = {
+      ...state,
+      roles: [2, 0] as DeviceState['roles'],
+      backed: 0,
+      display: { policy: 1, panelPresent: false },
+    };
+    const c6Manifest: typeof manifest = {
+      ...manifest,
+      modules: [
+        ...manifest.modules.filter((module) =>
+          ['system', 'lights'].includes(module.type),
+        ),
+        {
+          type: 'remote-scene',
+          instance: 0,
+          version: '1.0',
+          fields: ['screen'],
+          groups: ['remote'],
+          actions: [],
+          assets: ['/ws/scene'],
+        },
+      ],
+    };
+    const resolved = resolveManifest(c6Manifest, c6);
+    const sections = availableSections(resolved, c6);
+    expect(sections).not.toContain('display-screen');
+    expect(sections).toContain('display-lamps');
+    expect(sections).toContain('scene');
+    expect(sections).not.toContain('mirror');
+    const tabs = consoleTabs(resolved, c6).map((tab) => tab.id);
+    expect(tabs).toContain('display');
+    expect(tabs).toContain('scene');
+    expect(tabs).not.toContain('mirror');
+  });
+
+  it('hides screen sections even if a manifest still advertises display on a lamp-only device', () => {
+    const lampOnly = {
+      ...state,
+      roles: [2, 0] as DeviceState['roles'],
+      backed: 0,
+      display: { policy: 1, panelPresent: false },
+    };
+    const resolved = resolveManifest(manifest, lampOnly);
+    const sections = availableSections(resolved, lampOnly);
+    expect(sections).not.toContain('display-screen');
+    expect(sections).toContain('display-lamps');
   });
 
   it('gates merged media sections by backed capabilities', () => {

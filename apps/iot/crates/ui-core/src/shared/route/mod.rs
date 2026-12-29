@@ -10,6 +10,7 @@ pub const SPLASH_MS: u64 = 1_500;
 
 use crate::demand::{Claim, DemandKey, DemandKind, EffectiveDemand, Mode, Priority};
 use crate::drivers::board::Backed;
+use crate::shared::model::{MAX_LIGHTS, SurfaceRole};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PageId {
@@ -40,6 +41,8 @@ pub enum PageId {
     Scroll,
     /// The lighting demo: the one page that lets a breath reach the pixels, and edits it.
     Lighting,
+    /// The RGB lamps, separate from the screen glow.
+    Rgb,
     /// The board with no panel: the button and the lamp are the whole interface. Never in
     /// [`Self::ALL`], so no other page navigates to it.
     Headless,
@@ -56,6 +59,8 @@ struct Route {
     path: &'static str,
     /// What the board must wire for this page to be reachable at all.
     needs: fn(Backed) -> bool,
+    /// The surface role the page edits, when it is not a pure view.
+    role: Option<SurfaceRole>,
     claim: fn(DemandKind) -> Claim,
     bootable: bool,
     timeout_ms: Option<u64>,
@@ -106,6 +111,7 @@ static MENU: Route = Route {
     path: "menu",
     needs: |_| true,
     claim: motion_background,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -114,6 +120,7 @@ static INPUT: Route = Route {
     path: "input",
     needs: |_| true,
     claim: motion_background,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -122,6 +129,7 @@ static ATTITUDE: Route = Route {
     path: "attitude",
     needs: |backed| backed.motion.is_some(),
     claim: motion_foreground,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -130,6 +138,7 @@ static AUDIO: Route = Route {
     path: "audio",
     needs: |backed| backed.audio || backed.recording,
     claim: audio_on_screen,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -138,6 +147,7 @@ static SPEAKER: Route = Route {
     path: "speaker",
     needs: |backed| backed.playback,
     claim: motion_background,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -146,6 +156,7 @@ static CAMERA: Route = Route {
     path: "camera",
     needs: |backed| backed.camera,
     claim: camera_on_screen,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -154,6 +165,7 @@ static NETWORK: Route = Route {
     path: "network",
     needs: |backed| backed.network,
     claim: motion_background,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -161,6 +173,7 @@ static NETWORK: Route = Route {
 static SPLASH: Route = Route {
     path: "splash",
     needs: |_| true,
+    role: None,
     claim: motion_background,
     bootable: false,
     timeout_ms: Some(SPLASH_MS),
@@ -170,6 +183,7 @@ static ENV: Route = Route {
     path: "env",
     needs: |_| true,
     claim: motion_background,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -178,6 +192,7 @@ static SYSTEM: Route = Route {
     path: "system",
     needs: |_| true,
     claim: motion_background,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -186,6 +201,7 @@ static TEXT: Route = Route {
     path: "text",
     needs: |_| true,
     claim: motion_background,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -194,6 +210,7 @@ static WIDGETS: Route = Route {
     path: "widgets",
     needs: |_| true,
     claim: motion_background,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -202,6 +219,7 @@ static ADVANCED: Route = Route {
     path: "advanced",
     needs: |_| true,
     claim: motion_background,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -210,6 +228,7 @@ static FEEDBACK: Route = Route {
     path: "feedback",
     needs: |_| true,
     claim: motion_background,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -218,6 +237,7 @@ static EXTENDED: Route = Route {
     path: "extended",
     needs: |_| true,
     claim: motion_background,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -226,6 +246,7 @@ static CHART: Route = Route {
     path: "chart",
     needs: |_| true,
     claim: motion_background,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -234,6 +255,7 @@ static DATA: Route = Route {
     path: "data",
     needs: |_| true,
     claim: motion_background,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -242,6 +264,7 @@ static PLANNER: Route = Route {
     path: "planner",
     needs: |_| true,
     claim: motion_background,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -250,6 +273,7 @@ static RECORDS: Route = Route {
     path: "records",
     needs: |_| true,
     claim: motion_background,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -258,6 +282,7 @@ static LIST: Route = Route {
     path: "list",
     needs: |_| true,
     claim: motion_background,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -266,6 +291,7 @@ static SCROLL: Route = Route {
     path: "scroll",
     needs: |_| true,
     claim: motion_background,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -273,6 +299,16 @@ static SCROLL: Route = Route {
 static LIGHTING: Route = Route {
     path: "lighting",
     needs: |_| true,
+    role: Some(SurfaceRole::Screen),
+    claim: motion_background,
+    bootable: true,
+    timeout_ms: None,
+};
+
+static RGB: Route = Route {
+    path: "rgb",
+    needs: |_| true,
+    role: Some(SurfaceRole::Lamp),
     claim: motion_background,
     bootable: true,
     timeout_ms: None,
@@ -282,6 +318,7 @@ static HTTP: Route = Route {
     path: "http",
     needs: |backed| backed.network,
     claim: motion_background,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -290,6 +327,7 @@ static SERVER: Route = Route {
     path: "server",
     needs: |backed| backed.network,
     claim: motion_background,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
@@ -298,13 +336,14 @@ static HEADLESS: Route = Route {
     path: "headless",
     needs: |_| true,
     claim: motion_background,
+    role: None,
     bootable: true,
     timeout_ms: None,
 };
 
 impl PageId {
     /// The menu's display order; the wire code is the index and [`Self::next_page`] walks it.
-    pub const ALL: [Self; 24] = [
+    pub const ALL: [Self; 25] = [
         Self::Menu,
         Self::Input,
         Self::Attitude,
@@ -329,6 +368,7 @@ impl PageId {
         Self::List,
         Self::Scroll,
         Self::Lighting,
+        Self::Rgb,
     ];
 
     /// One exhaustive match: a variant with no route is a compile error.
@@ -358,6 +398,7 @@ impl PageId {
             Self::List => &LIST,
             Self::Scroll => &SCROLL,
             Self::Lighting => &LIGHTING,
+            Self::Rgb => &RGB,
             Self::Http => &HTTP,
             Self::Server => &SERVER,
             Self::Headless => &HEADLESS,
@@ -365,7 +406,7 @@ impl PageId {
     }
 
     /// A transient stays until its lifetime ends.
-    pub fn next_page(&self, backed: Backed) -> Self {
+    pub fn next_page(&self, backed: Backed, roles: [SurfaceRole; MAX_LIGHTS]) -> Self {
         if self.is_transient() {
             return *self;
         }
@@ -374,7 +415,7 @@ impl PageId {
         };
         for step in 1..=Self::ALL.len() {
             let candidate = Self::ALL[(here + step) % Self::ALL.len()];
-            if !candidate.is_transient() && candidate.is_backed(backed) {
+            if !candidate.is_transient() && candidate.is_available(backed, roles) {
                 return candidate;
             }
         }
@@ -383,6 +424,11 @@ impl PageId {
 
     pub fn is_backed(&self, backed: Backed) -> bool {
         (self.route().needs)(backed)
+    }
+
+    /// Wiring alone is not enough for a lighting page: the board must also carry the role.
+    pub fn is_available(&self, backed: Backed, roles: [SurfaceRole; MAX_LIGHTS]) -> bool {
+        self.is_backed(backed) && self.route().role.is_none_or(|role| roles.contains(&role))
     }
 
     pub const fn path(&self) -> &'static str {

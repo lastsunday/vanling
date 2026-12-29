@@ -96,7 +96,7 @@ describe('manifest resolution', () => {
         backed: 0,
         link: { ...state.link, phase: 0 },
       }).views,
-    ).toEqual(['system', 'display', 'rgb']);
+    ).toEqual(['system', 'display']);
   });
 
   it('exposes explicit field subscriptions per view', () => {
@@ -138,7 +138,7 @@ describe('manifest resolution', () => {
     ];
     const detached = {
       ...state,
-      roles: [0, 0] as DeviceState['roles'],
+      roles: [1, 0] as DeviceState['roles'],
       display: { policy: 1, panelPresent: false },
     };
     const resolved = resolveManifest({ ...manifest, modules: remoteModules }, detached);

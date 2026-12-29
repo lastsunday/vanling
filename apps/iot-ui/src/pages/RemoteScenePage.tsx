@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Text } from '@mantine/core';
 import { useTranslation } from 'react-i18next';
 import type { DeviceEntry } from '../devices';
+import type { DisplayPolicyContext } from '../components/DisplayPolicyControl';
 import { RemoteScreenShell } from '../components/RemoteScreenShell';
 import { RemoteViewport } from '../components/RemoteViewport';
 import { useRemotePointer } from '../components/useRemotePointer';
@@ -96,6 +97,7 @@ export function RemoteScenePage({
   standalone = false,
   heading,
   onCloseWindow,
+  display,
 }: {
   entry: DeviceEntry;
   screenId?: number;
@@ -104,6 +106,7 @@ export function RemoteScenePage({
   standalone?: boolean;
   heading?: string;
   onCloseWindow?: () => void;
+  display?: DisplayPolicyContext;
 }) {
   const { t } = useTranslation();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -335,6 +338,7 @@ export function RemoteScenePage({
       heading={heading}
       onCloseWindow={onCloseWindow}
       openWindowBlockedUrl={openWindowBlockedUrl}
+      display={display}
     >
       <RemoteViewport
         entryId={entry.id}

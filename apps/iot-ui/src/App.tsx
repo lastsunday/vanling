@@ -181,9 +181,11 @@ export function App() {
     };
   }, []);
 
+  const selectedEntry = route.id ? entries.find((entry) => entry.id === route.id) ?? null : null;
+
   useEffect(() => {
-    syncSessions(route.remote ? [] : entries);
-  }, [entries, route.remote]);
+    syncSessions(route.remote ? (selectedEntry ? [selectedEntry] : []) : entries);
+  }, [entries, route.remote, selectedEntry]);
 
   useEffect(() => {
     const stored = localStorage.getItem('vanling.theme');
@@ -202,7 +204,6 @@ export function App() {
     }
   };
   const toggleTheme = () => setScheme(dark ? 'light' : 'dark');
-  const selectedEntry = route.id ? entries.find((entry) => entry.id === route.id) ?? null : null;
 
   if (route.remote) {
     return (

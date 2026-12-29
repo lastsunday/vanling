@@ -4,6 +4,7 @@
 use crate::shared::model::{InputMark, LinkMark, SERVER_PAUSE_SECS, TimeOfDay};
 use crate::shared::snapshot::{STATUS_WAVE_COLUMNS, StatusSnapshot};
 use crate::shared::ui::foundation::theme::Theme;
+use crate::surface::FpsSource;
 use crate::ui::panel::MARGIN;
 use crate::ui::{Canvas, Color};
 
@@ -15,7 +16,9 @@ const SERVER_BAR_OFFSET: usize = 10;
 const SERVER_BAR_ROWS: isize = 2;
 const ICON_OFFSET: usize = 2;
 const CLOCK_WIDTH: isize = 30;
-const FPS_WIDTH: isize = 36;
+const FPS_WIDTH: isize = 24;
+const FPS_ICON_OFFSET: isize = 0;
+const FPS_DIGIT_OFFSET: isize = FPS_ICON_OFFSET + ICON + 4;
 const WAVE_COLUMNS: usize = STATUS_WAVE_COLUMNS;
 const WAVE_WIDTH: isize = WAVE_COLUMNS as isize * 2;
 const WAVE_ROWS: usize = 7;
@@ -27,6 +30,7 @@ const PLAY: [u8; 8] = [0x08, 0x0C, 0x0E, 0x0F, 0x0F, 0x0E, 0x0C, 0x08];
 const BOTH: [u8; 8] = [0x08, 0x0C, 0x4E, 0xEF, 0xEF, 0x4E, 0x0C, 0x08];
 const MUTE: [u8; 8] = [0x04, 0x1C, 0xDC, 0xEC, 0xF4, 0xF8, 0x1C, 0x04];
 const REMOTE: [u8; 8] = [0x3C, 0x42, 0x99, 0xA5, 0xA5, 0x99, 0x42, 0x3C];
+const PANEL: [u8; 8] = [0x7E, 0x42, 0x42, 0x42, 0x42, 0x7E, 0x18, 0x3C];
 const UPLOAD: [u8; 8] = [0x18, 0x3C, 0x7E, 0xFF, 0x18, 0x18, 0x18, 0x18];
 const DOWNLOAD: [u8; 8] = [0x18, 0x18, 0x18, 0x18, 0xFF, 0x7E, 0x3C, 0x18];
 const LINK_UP: [u8; 8] = [0x03, 0x03, 0x0F, 0x0F, 0x3F, 0x3F, 0xFF, 0xFF];
@@ -93,14 +97,20 @@ pub(super) fn draw(
     theme: &Theme,
     debug: bool,
     fps: u8,
+    fps_source: FpsSource,
 ) {
     let bottom = canvas.content_bottom();
     let right = canvas.width() as isize - MARGIN as isize;
     let slots = Slots::new(right);
     if debug {
+        let (icon, color) = match fps_source {
+            FpsSource::Panel => (&PANEL, theme.success),
+            FpsSource::Remote => (&REMOTE, theme.info),
+        };
+        paint_icon(canvas, icon, color, slots.fps + FPS_ICON_OFFSET, bottom);
         let text = format_fps(fps);
         canvas.set_color(None);
-        canvas.draw_text(&text, slots.fps as usize, bottom);
+        canvas.draw_text(&text, (slots.fps + FPS_DIGIT_OFFSET) as usize, bottom);
     }
     if let Some((icon, color)) = link_icon(status.link, theme) {
         paint_icon(canvas, icon, color, slots.link, bottom);
@@ -241,9 +251,9 @@ fn format_clock(time: TimeOfDay) -> [u8; 5] {
     ]
 }
 
-fn format_fps(fps: u8) -> [u8; 6] {
+fn format_fps(fps: u8) -> [u8; 2] {
     let value = fps.min(99);
-    [b'F', b'P', b'S', b' ', b'0' + value / 10, b'0' + value % 10]
+    [b'0' + value / 10, b'0' + value % 10]
 }
 
 fn link_color(mark: LinkMark, theme: &Theme) -> Color {
@@ -418,9 +428,18 @@ mod tests {
     const SERVER_BAR_TOP: usize = CONTENT_BOTTOM + SERVER_BAR_OFFSET;
 
     fn render_with_fps(status: &StatusSnapshot, debug: bool, fps: u8) -> alloc::vec::Vec<u8> {
+        render_with_source(status, debug, fps, FpsSource::Panel)
+    }
+
+    fn render_with_source(
+        status: &StatusSnapshot,
+        debug: bool,
+        fps: u8,
+        source: FpsSource,
+    ) -> alloc::vec::Vec<u8> {
         let mut frame = alloc::vec![0u8; PANEL_COLUMNS * PANEL_ROWS * 2];
         let mut canvas = Canvas::new(&mut frame, PANEL_COLUMNS, PANEL_ROWS, None);
-        draw(&mut canvas, status, &Theme::PANEL, debug, fps);
+        draw(&mut canvas, status, &Theme::PANEL, debug, fps, source);
         frame
     }
 
@@ -463,6 +482,8 @@ mod tests {
         assert_eq!(slots.activity + ICON + GAP, slots.muted);
         assert_eq!(slots.wave + WAVE_WIDTH + GAP, slots.activity);
         assert_eq!(slots.fps + FPS_WIDTH, RIGHT as isize);
+        assert_eq!(FPS_ICON_OFFSET, 0);
+        assert_eq!(FPS_DIGIT_OFFSET + 12, FPS_WIDTH);
         let longest_event = b"SWIPE RIGHT";
         assert!(
             MARGIN as isize + CLOCK_WIDTH + GAP + longest_event.len() as isize * 6
@@ -661,6 +682,68 @@ mod tests {
             }
         }
         assert_ne!(five, sixty);
+    }
+
+    #[test]
+    fn fps_source_changes_only_the_source_icon_inside_the_fps_slot() {
+        let status = StatusSnapshot {
+            link: Some(LinkMark::Up),
+            ..StatusSnapshot::default()
+        };
+        let panel = render_with_source(&status, true, 60, FpsSource::Panel);
+        let remote = render_with_source(&status, true, 60, FpsSource::Remote);
+        let slots = Slots::new(RIGHT as isize);
+        let fps_left = slots.fps as usize;
+        let fps_right = fps_left + FPS_WIDTH as usize;
+        for y in CONTENT_BOTTOM..PANEL_ROWS {
+            for x in 0..PANEL_COLUMNS {
+                if (fps_left..fps_right).contains(&x) {
+                    continue;
+                }
+                assert_eq!(
+                    pixel(&panel, x, y),
+                    pixel(&remote, x, y),
+                    "pixel ({x},{y}) moved with the FPS source"
+                );
+            }
+        }
+        let digits = slots.fps as usize + FPS_DIGIT_OFFSET as usize;
+        for y in CONTENT_BOTTOM..PANEL_ROWS {
+            for x in digits..fps_right {
+                assert_eq!(
+                    pixel(&panel, x, y),
+                    pixel(&remote, x, y),
+                    "the FPS digits changed with the source at ({x},{y})"
+                );
+            }
+        }
+        let panel_color = rgb565(Theme::PANEL.success.rgb888()).to_be_bytes();
+        let remote_color = rgb565(Theme::PANEL.info.rgb888()).to_be_bytes();
+        let text_color = rgb565(Theme::PANEL.foreground.rgb888()).to_be_bytes();
+        let mut panel_lit = false;
+        let mut remote_lit = false;
+        for y in CONTENT_BOTTOM..PANEL_ROWS {
+            for x in fps_left..digits {
+                let p = pixel(&panel, x, y);
+                let r = pixel(&remote, x, y);
+                if p != [0, 0] {
+                    assert_eq!(p, panel_color, "panel icon colour at ({x},{y})");
+                    panel_lit = true;
+                }
+                if r != [0, 0] {
+                    assert_eq!(r, remote_color, "remote icon colour at ({x},{y})");
+                    remote_lit = true;
+                }
+            }
+            for x in digits..fps_right {
+                let p = pixel(&panel, x, y);
+                if p != [0, 0] {
+                    assert_eq!(p, text_color, "FPS digits stay foreground at ({x},{y})");
+                }
+            }
+        }
+        assert!(panel_lit && remote_lit, "both source icons must be drawn");
+        assert_ne!(panel, remote, "the source icons must be distinct");
     }
 
     #[test]

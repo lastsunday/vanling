@@ -97,11 +97,11 @@ function tabSummary(
     case 'display': {
       if (state.roles.includes(ROLE_SCREEN)) {
         parts.push(`${t('display.backlight')} ${state.backlight}%`);
-      }
-      if (state.display) {
-        const policy = DISPLAY_POLICIES[state.display.policy] ?? 'sync';
-        parts.push(t(`display.policies.${policy}`));
-        parts.push(t(state.display.panelPresent ? 'display.panelPresent' : 'display.panelAbsent'));
+        if (state.display) {
+          const policy = DISPLAY_POLICIES[state.display.policy] ?? 'sync';
+          parts.push(t(`display.policies.${policy}`));
+          parts.push(t(state.display.panelPresent ? 'display.panelPresent' : 'display.panelAbsent'));
+        }
       }
       const lamps = state.roles.filter((role) => role === ROLE_LAMP).length;
       if (lamps > 0) {
@@ -265,9 +265,10 @@ export function DeviceOverview({
   const mediaLabels = mediaTasks.map((task) => t(`tasks.names.${task}`));
   const lampTotal = state.roles.filter((role) => role === ROLE_LAMP).length;
   const lampOn = state.roles.filter((role, index) => role === ROLE_LAMP && lampActive(state, index)).length;
+  const hasScreen = state.roles.includes(ROLE_SCREEN);
   const displayParts = [
-    ...(state.roles.includes(ROLE_SCREEN) ? [`${t('display.backlight')} ${state.backlight}%`] : []),
-    ...(state.display
+    ...(hasScreen ? [`${t('display.backlight')} ${state.backlight}%`] : []),
+    ...(hasScreen && state.display
       ? [
           t(
             `display.policies.${DISPLAY_POLICIES[state.display.policy] ?? 'sync'}`,

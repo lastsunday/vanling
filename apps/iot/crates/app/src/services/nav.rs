@@ -5,7 +5,7 @@ use crate::shared::intent::{BusinessIntent, NavigationIntent};
 use crate::shared::model::{Command, DeviceState, Effects, NetworkCommand, NoticeKind};
 use crate::shared::route::PageId;
 
-use super::Service;
+use super::{Service, Services};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NavService;
@@ -21,13 +21,18 @@ impl Service for NavService {
         };
         match intent {
             NavigationIntent::NextPage => {
-                state.nav.advance(state.backed);
+                state.nav.advance(state.backed, state.surface_roles);
                 (None, Effects::NONE)
             }
             NavigationIntent::Go(code) => {
                 if let Some(page) = PageId::from_code(*code) {
-                    let page = DeviceState::landed_on(page, state.backed, state.has_screen());
-                    state.nav.go(page, state.backed);
+                    let page = DeviceState::landed_on(
+                        page,
+                        state.backed,
+                        state.surface_roles,
+                        Services::PAGES,
+                    );
+                    state.nav.go(page, state.backed, state.surface_roles);
                 }
                 (None, Effects::NONE)
             }
@@ -51,7 +56,9 @@ fn land_after_splash(state: &mut DeviceState) -> (Option<Command>, Effects) {
     let setup = state.setup_requested;
     state.nav.pop();
     if setup && state.backed.network {
-        state.nav.go(PageId::Network, state.backed);
+        state
+            .nav
+            .go(PageId::Network, state.backed, state.surface_roles);
     }
     // A device that boots with nothing to join has nothing to say after the splash except
     // that: one amber burst, then the page's own light. A hold that asked for setup is not

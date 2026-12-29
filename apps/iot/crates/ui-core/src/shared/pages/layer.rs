@@ -244,7 +244,18 @@ impl<B: LocalPage, const N: usize> LocalPage for ScrollPage<B, N> {
         // the lift: a flick that only ended a scroll must not pick the cell it started on.
         let scrolled = self.scroll.feed(input, target.layout(), claimed);
         let lift = matches!(input.event, InputEvent::Gesture(GestureEvent::Tap { .. }));
-        let ask = !lift || scrolled.is_some();
+        let drag = matches!(input.event, InputEvent::Gesture(GestureEvent::Drag { .. }));
+        // A drag the box has claimed as a scroll stays in the box; slides and unclaimed drags
+        // still reach the page's own controls.
+        let scrolling = drag
+            && input
+                .id()
+                .is_some_and(|id| self.scroll.tracked(id).is_some());
+        let ask = if drag {
+            !scrolling
+        } else {
+            !lift || scrolled.is_some()
+        };
         if ask && let Some(intent) = self.body.on_target(input, state, target) {
             return Some(intent);
         }
@@ -286,8 +297,8 @@ pub enum Repaint {
     When(fn(&FrameSnapshot, &FrameSnapshot) -> bool),
 }
 
-/// Every page's record sits in `pages`, and only the shown one moves, so one comparison
-/// serves all.
+/// Every page's record sits in `pages`, and only the shown one draws, so volatile records for
+/// other pages wait until navigation shows them.
 fn page_moved(prev: &FrameSnapshot, next: &FrameSnapshot) -> bool {
     prev.page != next.page
         || prev.lang != next.lang
@@ -295,7 +306,9 @@ fn page_moved(prev: &FrameSnapshot, next: &FrameSnapshot) -> bool {
         || prev.backed != next.backed
         || prev.glow != next.glow
         || prev.backlight != next.backlight
-        || prev.pages != next.pages
+        || prev.lights != next.lights
+        || prev.surface_roles != next.surface_roles
+        || !prev.pages.draws_eq(next.page, &next.pages)
 }
 
 impl Repaint {

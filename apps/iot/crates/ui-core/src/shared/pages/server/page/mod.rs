@@ -220,7 +220,12 @@ pub fn server_moved(prev: &FrameSnapshot, next: &FrameSnapshot) -> bool {
     prev.page != next.page
         || prev.lang != next.lang
         || prev.theme != next.theme
-        || prev.server != next.server
+        || prev.server.key != next.server.key
+        || prev.server.serving != next.server.serving
+        || prev.server.resume_secs != next.server.resume_secs
+        || prev.server.web != next.server.web
+        || prev.server.served != next.server.served
+        || prev.server.heap_free != next.server.heap_free
         || prev.link != next.link
         || prev.pages.server_page != next.pages.server_page
 }

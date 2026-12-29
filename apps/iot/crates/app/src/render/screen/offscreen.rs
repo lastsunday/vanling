@@ -11,7 +11,10 @@ use iot_core::drivers::surface::{
     FrameDamage, RgbLight, ScreenContext, ScreenPainter, ScreenSurface, ScreenTarget,
 };
 use iot_core::light::{Rgb, rgb565};
+use iot_core::stats::windowed_rate;
 use iot_core::ui::panel::{PANEL_COLUMNS, PANEL_ROWS};
+
+const FPS_WINDOW_MS: u32 = 500;
 
 pub(super) struct OffscreenSurface {
     instance: u8,
@@ -19,6 +22,10 @@ pub(super) struct OffscreenSurface {
     color: Rgb,
     dirty: bool,
     damage: FrameDamage,
+    fps: u8,
+    fps_frames: u32,
+    fps_anchor_ms: Option<u32>,
+    fps_pending: bool,
 }
 
 impl OffscreenSurface {
@@ -29,18 +36,120 @@ impl OffscreenSurface {
             color: Rgb(0, 0, 0),
             dirty: true,
             damage: FrameDamage::NONE,
+            fps: 0,
+            fps_frames: 0,
+            fps_anchor_ms: None,
+            fps_pending: false,
         }
     }
 
     /// Forgets the frame contents, so the next raster starts from a fresh fill.
     pub(super) fn invalidate(&mut self) {
         self.dirty = true;
+        self.reset_fps();
     }
 
     /// Drops the frame buffer, so an offscreen target costs no heap between consumers.
     pub(super) fn release(&mut self) {
         self.frame = Vec::new();
         self.dirty = true;
+        self.reset_fps();
+    }
+
+    pub(super) fn fps(&self) -> u8 {
+        self.fps
+    }
+
+    pub(super) fn driving(&self) -> bool {
+        self.fps_anchor_ms.is_some() || self.fps != 0 || self.fps_pending
+    }
+
+    pub(super) fn fps_pending(&self) -> bool {
+        self.fps_pending
+    }
+
+    /// Drops the rate window while another lane owns the output.
+    pub(super) fn pause_fps(&mut self) {
+        self.reset_fps();
+    }
+
+    pub(super) fn advance_fps(&mut self, now_ms: u32) -> bool {
+        let Some(anchor) = self.fps_anchor_ms else {
+            return false;
+        };
+        let elapsed = now_ms.wrapping_sub(anchor);
+        if elapsed < FPS_WINDOW_MS {
+            return false;
+        }
+        let next = windowed_rate(self.fps_frames, u64::from(elapsed));
+        self.fps_frames = 0;
+        self.fps_anchor_ms = (next != 0).then_some(now_ms);
+        if next == self.fps {
+            return false;
+        }
+        self.fps = next;
+        self.fps_pending = true;
+        true
+    }
+
+    fn record_frame(&mut self, now_ms: u32) {
+        self.advance_fps(now_ms);
+        if self.fps_anchor_ms.is_none() {
+            self.fps_anchor_ms = Some(now_ms);
+            self.fps_frames = 0;
+        }
+        self.fps_frames = self.fps_frames.saturating_add(1);
+    }
+
+    fn reset_fps(&mut self) {
+        self.fps = 0;
+        self.fps_frames = 0;
+        self.fps_anchor_ms = None;
+        self.fps_pending = false;
+    }
+
+    pub(super) fn repaint_at(
+        &mut self,
+        painter: &mut dyn ScreenPainter,
+        snapshot: &dyn Any,
+        force: bool,
+        now_ms: u32,
+        count_frame: bool,
+    ) -> bool {
+        if !force && !self.dirty {
+            return false;
+        }
+        let keep = !self.dirty && !self.frame.is_empty() && painter.keeps_frame(snapshot);
+        self.dirty = false;
+        if !keep {
+            painter.reset();
+        }
+        let bytes = PANEL_COLUMNS * PANEL_ROWS * 2;
+        if self.frame.len() != bytes {
+            self.frame = vec![0u8; bytes];
+        }
+        if !keep {
+            let color = self.color;
+            self.fill(color);
+        }
+        if count_frame {
+            self.record_frame(now_ms);
+        }
+        self.fps_pending = false;
+        let fps = self.fps;
+        painter.paint(
+            ScreenTarget {
+                screen_id: self.instance,
+                frame: &mut self.frame,
+                width: PANEL_COLUMNS,
+                height: PANEL_ROWS,
+                ground: Some(self.color),
+            },
+            ScreenContext::offscreen(self.instance, fps),
+            snapshot,
+        );
+        self.damage = painter.damage();
+        true
     }
 
     #[cfg(test)]
@@ -83,35 +192,7 @@ impl ScreenSurface for OffscreenSurface {
         snapshot: &dyn Any,
         force: bool,
     ) -> bool {
-        if !force && !self.dirty {
-            return false;
-        }
-        let keep = !self.dirty && !self.frame.is_empty() && painter.keeps_frame(snapshot);
-        self.dirty = false;
-        if !keep {
-            painter.reset();
-        }
-        let bytes = PANEL_COLUMNS * PANEL_ROWS * 2;
-        if self.frame.len() != bytes {
-            self.frame = vec![0u8; bytes];
-        }
-        if !keep {
-            let color = self.color;
-            self.fill(color);
-        }
-        painter.paint(
-            ScreenTarget {
-                screen_id: self.instance,
-                frame: &mut self.frame,
-                width: PANEL_COLUMNS,
-                height: PANEL_ROWS,
-                ground: Some(self.color),
-            },
-            ScreenContext::offscreen(self.instance),
-            snapshot,
-        );
-        self.damage = painter.damage();
-        true
+        self.repaint_at(painter, snapshot, force, 0, false)
     }
 }
 

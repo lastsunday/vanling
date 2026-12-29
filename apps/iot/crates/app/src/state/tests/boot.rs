@@ -131,13 +131,14 @@ fn the_splash_is_never_where_the_device_lands() {
 }
 
 #[test]
-fn a_board_with_no_screen_comes_up_headless() {
+fn a_board_with_no_panel_still_shows_pages_when_the_page_model_exists() {
     let lamp_only = landed(DeviceManager::boot(Boot {
         surface_roles: [SurfaceRole::Lamp, SurfaceRole::Absent],
         boot_page: PageId::Menu,
         ..Default::default()
     }));
-    assert_eq!(lamp_only.state().page(), PageId::Headless);
+    assert_eq!(lamp_only.state().page(), PageId::Menu);
+    assert!(!lamp_only.state().has_panel());
 
     let screened = landed(DeviceManager::boot(Boot {
         surface_roles: [SurfaceRole::Screen, SurfaceRole::Absent],
@@ -145,6 +146,7 @@ fn a_board_with_no_screen_comes_up_headless() {
         ..Default::default()
     }));
     assert_eq!(screened.state().page(), PageId::Menu);
+    assert!(screened.state().has_panel());
 }
 
 #[test]
@@ -158,7 +160,8 @@ fn the_boot_page_falls_back_for_every_capability_not_wired() {
         }))
         .state()
         .page();
-        let expected = if page.is_backed(Backed::NONE) {
+        let roles = bare.state().surface_roles;
+        let expected = if page.is_available(Backed::NONE, roles) {
             page
         } else {
             default_page

@@ -11,7 +11,7 @@ weight = 20
 
 删除不是权宜之计，而是发现它们不满足任何引入判据：vanling 单产品、单板，每种 build 需要的能力集由**板**（硬件轴）完全决定，软件轴从未存在过"两种配置"。
 
-`localpage` 是第一个真正落在软件轴上的 feature：S3 是带面板的产品档，C6 是无面板的按钮+灯珠档，同一套服务既要能画页，也要能在没有页模型时只跑业务。它不是芯片别名，也不改变任何硬件接线，只决定页面这一层是否存在。
+`page-model` / `remote` / `raster` 是落在软件轴上的 feature：S3 是带面板的完整产品档，C6 是无面板、无帧缓冲的按钮+灯珠与远程场景投影档，同一套服务既要能画页，也要能在没有光栅化与物理面板时用页面模型投影场景与命中，还要能在没有页面模型时只跑业务。它们不是芯片别名，也不改变任何硬件接线，只决定页面模型、像素渲染与远程运行时是否存在。
 
 ## 硬 feature vs 软 feature
 
@@ -64,12 +64,13 @@ iot-bsp-esp  — 元件 feature（backlight / button / pca9557 / qmi8658 / es721
                板 feature（esp32c6-devkitc-1 / lckfb-szpi-esp32s3）＝ 元件聚合
 iot-chip-esp — 芯片 feature（esp32c6 / esp32s3）+ 元件 feature（radio：Wi-Fi 驱动链接的 C 堆与
                 它依赖的调度器集成，由 S3 的芯片别名捎带）
-iot-app      — esp32c6（chip 别名）/ esp32c6-devkitc-1（default）/ lckfb-szpi-esp32s3
-               软 feature：page-model（页面模型/投影输入，无像素、无面板输出）
+iot-app      — esp32c6（chip 别名）/ esp32c6-devkitc-1（default，聚合 wifi/tls/remote）
+               / lckfb-szpi-esp32s3（聚合 wifi/localpage/tls/remote）
+               软 feature：page-model（页面模型/页面声明/snapshot 编解码，无像素缓冲、无面板输出）
                软 feature：raster = page-model + 屏幕光栅化/离屏帧目标
                软 feature：panel = raster + 物理面板输出 sink
                软 feature：remote = page-model（场景投影；镜像像素另需 raster）
-               软 feature：localpage = page-model + raster + panel（既有板/测试聚合）
+               软 feature：localpage = page-model + raster + panel（完整本地栈聚合）
 ```
 
 - **元件 feature 是模块轴**：一个 feature = 一个元件模块（`components/` 里 `mod` 处门控一次、off 即文件不存在），板 feature 只聚合接线所需的元件，不散装依赖。空 feature（如 `button = []`）靠模块背书合法化（判据 rule 1/6 的「模块背书」），不属于当初删除的纯 cfg 开关。
@@ -77,5 +78,5 @@ iot-app      — esp32c6（chip 别名）/ esp32c6-devkitc-1（default）/ lckfb
 - **两轴命名判别**（rule 6「不同词根」的落地）：硬件轴用芯片/板产品名作词根（`esp32c6`、`esp32s3`、`esp32c6-devkitc-1`、`lckfb-szpi-esp32s3`），模块轴用元件裸名（`button`、`ft6336`、`pca9557`、`st7789`、`ws2812`、`screen`）。二者从名称即可分明互斥/加法语义，不加 `cmp-`/`board-`/`chip-` 前缀；真撞名后（如「板名恰等于元件名」）才考虑前缀。
 - **板 feature 是硬件轴**：互斥，一次只开一个，由物理板型决定；`iot-core` 仍零 cfg，能力经组合点（板接线）经 trait 注入。
 - CI 固定 `--no-default-features --features <board>`，构建的即该板全功能固件；元件 feature 的单独可编译性由 `check-features` 覆盖。
-- **`page-model` / `raster` / `panel` 是渲染管线软 feature**：`page-model` 只编译页面模型、快照与服务页表（模块背书 `services/localpage.rs`、`shared/{page,surface,snapshot/page}`、`render/engine/projection`），供场景投影读取，不含像素缓冲；`raster` 叠加光栅化与逻辑屏渲染器（`render/screen`、离屏帧目标），`panel` 再叠加物理面板输出接线；`remote = ["page-model"]` 的镜像像素在无 `raster` 时退化为仅投影。逻辑屏、策略与输出 sink 由运行时状态决定，物理面板不在场或 `RemoteOnly` 时页面仍可光栅化到按需分配的离屏目标，无本地/远程消费者时零重绘、零捕获、零编码。门控落在 `mod` 声明处（`render/mod.rs`、`render/screen/mod.rs`、`render/wire.rs`、`services/mod.rs`），关闭态由同签名 stub 或空表提供；`NetworkService` 仍处理 `LinkIntent`，`DeviceManager::boot` 的落地页仍受 `Services::PAGES` 约束。`localpage = ["page-model", "raster", "panel"]` 保留为完整本地栈的兼容聚合：S3 板聚合开启（含 `remote`），C6 板聚合全不开启。矩阵由 `check-features` 与 `moon.yml` 钉住：`test`/`smoke-host`/`check-host` 显式 `host,localpage`，`test-nopage`/`check-host-nopage` 用 `host`（page-model + remote，无 raster/panel）覆盖投影路径，`check-features` 覆盖 `host`、`host,raster`、`host,panel`、`host,localpage`。
-- **`remote` 是远程屏运行时软 feature**：模块背书是 `runtime/feature/remote/`（`hub`/`wire`/`mirror`/`scene` 与 `simulation`）；镜像/场景两通道仍有独立页面、通道、会话与协议，但共享同一个 `remote` feature 与 `RemoteHub` 组合点，不再拆成多个没有独立组合意义的空 feature。`remote` 依赖 `page-model`（场景投影与页面模型），镜像像素依赖 `raster`；`lckfb-szpi-esp32s3` 与 host 聚合开启（S3 同时有 `localpage` 全栈），C6 不启；门控落在 `remote/mod.rs`、`network/mod.rs` 与 `input/mod.rs` 的 `mod` 声明处，关闭态由 `remote/off.rs` 的同签名 `RemoteHub` stub、网络侧不挂载远程路由与输入侧空仲裁接管，消费者没有 feature `cfg`。`test`/`check-host`/`test-nopage` 与 C6 目标检查覆盖开启和关闭两条路径。
+- **`page-model` / `raster` / `panel` 是渲染管线软 feature**：`page-model` 只编译页面模型、快照与服务页表（模块背书 `services/localpage.rs`、`shared/{page,surface,snapshot/page}`、`render/engine/projection`），不含像素缓冲或面板输出；无 `raster` 时场景投影由 `SnapshotRenderer` 在有远程需求时用 `surface::measure_into` 计算与光栅绘制同一几何的 `Layout` 并发布命中，零像素分配。`raster` 叠加光栅化与逻辑屏渲染器（`render/screen`、离屏帧目标），`panel` 再叠加物理面板输出接线；`remote = ["page-model"]` 的镜像像素依赖 `raster`，无 `raster` 的构建不暴露 `remote-mirror`。逻辑屏、策略与输出 sink 由运行时状态决定，物理面板不在场或 `RemoteOnly` 时页面仍可光栅化到按需分配的离屏目标，无本地/远程消费者时零重绘、零捕获、零编码。物理面板存在（`DeviceState::has_panel()`，来自 `SurfaceRole::Screen`）与页面模型可用（`Services::PAGES`）是两件事：落地页、按钮翻页与导航只受 `Services::PAGES` 与板子能力约束，服务器自动恢复与网络守门动作仍按物理面板判断。门控落在 `mod` 声明处（`render/mod.rs`、`render/screen/mod.rs`、`render/wire.rs`、`services/mod.rs`），关闭态由同签名 stub 或空表提供；`NetworkService` 仍处理 `LinkIntent`。`localpage = ["page-model", "raster", "panel"]` 保留为完整本地栈的兼容聚合：S3 板聚合开启（含 `remote`），C6 板聚合只开启 `remote`（经 `page-model` 投影场景），不开 `raster`/`panel`/`localpage`。矩阵由 `check-features` 与 `moon.yml` 钉住：`test`/`smoke-host`/`check-host` 显式 `host,localpage`，`test-nopage`/`check-host-nopage` 用 `host`（page-model + remote，无 raster/panel）覆盖场景投影路径，`check-features` 覆盖 `page-model`、`host`、`host,raster`、`host,panel`、`host,localpage` 以及显式关闭 `remote` 的 C6 page-less 编译路径。
+- **`remote` 是远程屏运行时软 feature**：模块背书是 `runtime/feature/remote/`（`hub`/`wire`/`mirror`/`scene` 与 `simulation`）；镜像/场景两通道仍有独立页面、通道、会话与协议，但共享同一个 `remote` feature 与 `RemoteHub` 组合点，不再拆成多个没有独立组合意义的空 feature。`remote` 依赖 `page-model`（场景投影与页面模型），镜像像素依赖 `raster`；`lckfb-szpi-esp32s3` 与 host 聚合开启（S3 同时有 `localpage` 全栈），`esp32c6-devkitc-1` 聚合开启但无 `raster`/`panel`/`localpage`，manifest 只发 `remote-scene` 不发 `remote-mirror`；无 `remote` 的构建由显式 page-less 组合与 `check-features` 钉住。门控落在 `remote/mod.rs`、`network/mod.rs` 与 `input/mod.rs` 的 `mod` 声明处，关闭态由 `remote/off.rs` 的同签名 `RemoteHub` stub、网络侧不挂载远程路由与输入侧空仲裁接管，消费者没有 feature `cfg`。`test`/`check-host`/`test-nopage`/`check-c6` 与 `check-features` 覆盖开启和关闭两条路径。

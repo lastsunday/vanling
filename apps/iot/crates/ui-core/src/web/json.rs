@@ -1,6 +1,7 @@
 //! The two directions the API needs: bytes written as JSON without a formatter, and one small
 //! object read back from an action body.
 
+use alloc::borrow::Cow;
 use alloc::string::String;
 
 use super::wire::{Sink, push_i64, push_u64 as push_wire_u64, push_usize};
@@ -85,25 +86,26 @@ pub fn push_null(out: &mut impl Sink, comma: &mut bool, name: &str) -> bool {
     push_field(out, comma, name) && out.write(b"null")
 }
 
-/// One action body, as the fields this API reads.
-pub struct Object {
-    entries: [Option<(String, Value)>; MAX_KEYS],
+/// One action body, as the fields this API reads. Plain strings borrow the input bytes so
+/// per-message parsing does not fragment the device heap; only escaped text allocates.
+pub struct Object<'a> {
+    entries: [Option<(Cow<'a, str>, Value<'a>)>; MAX_KEYS],
     len: usize,
 }
 
 const MAX_KEYS: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Value {
-    Str(String),
+pub enum Value<'a> {
+    Str(Cow<'a, str>),
     Int(i64),
     Bool(bool),
     Null,
 }
 
-impl Object {
-    pub fn parse(bytes: &[u8]) -> Option<Self> {
-        let mut parser = Parser { bytes, at: 0 };
+impl<'a> Object<'a> {
+    pub fn parse(bytes: &'a [u8]) -> Option<Self> {
+        let mut parser: Parser<'a> = Parser { bytes, at: 0 };
         parser.space();
         parser.take(b'{')?;
         let mut object = Self {
@@ -132,7 +134,7 @@ impl Object {
         }
     }
 
-    pub fn get(&self, key: &str) -> Option<&Value> {
+    pub fn get(&self, key: &str) -> Option<&Value<'_>> {
         self.entries[..self.len]
             .iter()
             .flatten()
@@ -141,7 +143,7 @@ impl Object {
 
     pub fn str(&self, key: &str) -> Option<&str> {
         match self.get(key)? {
-            Value::Str(text) => Some(text),
+            Value::Str(text) => Some(text.as_ref()),
             _ => None,
         }
     }
@@ -186,7 +188,7 @@ impl<'a> Parser<'a> {
         self.at == self.bytes.len()
     }
 
-    fn value(&mut self) -> Option<Value> {
+    fn value(&mut self) -> Option<Value<'a>> {
         match self.peek()? {
             b'"' => Some(Value::Str(self.string()?)),
             b't' => self.literal(b"true").map(|()| Value::Bool(true)),
@@ -216,28 +218,51 @@ impl<'a> Parser<'a> {
             .ok()
     }
 
-    fn string(&mut self) -> Option<String> {
+    fn string(&mut self) -> Option<Cow<'a, str>> {
+        let bytes = self.bytes;
         self.take(b'"')?;
-        let mut out = String::new();
+        let start = self.at;
+        let mut out: Option<String> = None;
         loop {
-            match self.peek()? {
+            let segment = self.at;
+            while self.at < bytes.len() && bytes[self.at] != b'"' && bytes[self.at] != b'\\' {
+                if bytes[self.at] < 0x20 {
+                    return None;
+                }
+                self.at += 1;
+            }
+            let end = self.at;
+            match bytes.get(self.at).copied()? {
                 b'"' => {
                     self.at += 1;
-                    return Some(out);
+                    return Some(match out {
+                        Some(mut text) => {
+                            if end > segment {
+                                text.push_str(core::str::from_utf8(&bytes[segment..end]).ok()?);
+                            }
+                            Cow::Owned(text)
+                        }
+                        None => Cow::Borrowed(core::str::from_utf8(&bytes[start..end]).ok()?),
+                    });
                 }
                 b'\\' => {
+                    let text = out.get_or_insert_with(String::new);
+                    if end > segment {
+                        text.push_str(core::str::from_utf8(&bytes[segment..end]).ok()?);
+                    }
                     self.at += 1;
-                    match self.peek()? {
-                        b'"' => out.push('"'),
-                        b'\\' => out.push('\\'),
-                        b'/' => out.push('/'),
-                        b'b' => out.push('\u{8}'),
-                        b'f' => out.push('\u{c}'),
-                        b'n' => out.push('\n'),
-                        b'r' => out.push('\r'),
-                        b't' => out.push('\t'),
+                    let escaped = bytes.get(self.at).copied()?;
+                    self.at += 1;
+                    match escaped {
+                        b'"' => text.push('"'),
+                        b'\\' => text.push('\\'),
+                        b'/' => text.push('/'),
+                        b'b' => text.push('\u{8}'),
+                        b'f' => text.push('\u{c}'),
+                        b'n' => text.push('\n'),
+                        b'r' => text.push('\r'),
+                        b't' => text.push('\t'),
                         b'u' => {
-                            self.at += 1;
                             let high = self.hex4()?;
                             let character = if (0xd800..0xdc00).contains(&high) {
                                 self.take(b'\\')?;
@@ -250,24 +275,12 @@ impl<'a> Parser<'a> {
                             } else {
                                 high
                             };
-                            out.push(char::from_u32(character)?);
-                            continue;
+                            text.push(char::from_u32(character)?);
                         }
                         _ => return None,
                     }
-                    self.at += 1;
                 }
-                byte if byte < 0x20 => return None,
-                _ => {
-                    let start = self.at;
-                    while self.at < self.bytes.len()
-                        && self.bytes[self.at] != b'"'
-                        && self.bytes[self.at] != b'\\'
-                    {
-                        self.at += 1;
-                    }
-                    out.push_str(core::str::from_utf8(&self.bytes[start..self.at]).ok()?);
-                }
+                _ => return None,
             }
         }
     }

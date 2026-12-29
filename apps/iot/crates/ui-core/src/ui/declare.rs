@@ -192,6 +192,37 @@ impl<'a, 's> Ui<'a, 's> {
         }
     }
 
+    /// Resets a heap-boxed headless buffer for another declaration without reallocating it.
+    #[cfg(feature = "page-model")]
+    pub(crate) fn reset_headless(&mut self, screen: PaintScreen, presentation: Presentation) {
+        let viewport = presentation.viewport();
+        let (width, height) = (viewport.width, viewport.height);
+        self.canvas = None;
+        self.screen = screen;
+        self.tree.reset();
+        for painter in &mut self.painters {
+            *painter = None;
+        }
+        self.paint_count = 0;
+        self.text.fill(0);
+        self.used = 0;
+        for span in &mut self.spans {
+            *span = Span::default();
+        }
+        self.span_count = 0;
+        self.focus = 0;
+        self.width = width;
+        self.height = height;
+        self.content_width = width;
+        self.viewport = viewport;
+        let root = self.tree.push(
+            Style::new().size(width as i16, height as i16).stretch(),
+            NodeKind::Box,
+            NodeId::NONE,
+        );
+        self.current = root;
+    }
+
     /// A page laid out but not drawn: the hit test's half of the same declaration.
     pub fn headless(width: usize, height: usize, screen: PaintScreen) -> Ui<'static, 's> {
         Ui::<'static, 's>::with_size(None, screen, width, height)
@@ -406,7 +437,11 @@ impl<'a, 's> Ui<'a, 's> {
             return self.node(style);
         }
         self.paint_count += 1;
-        self.painters[usize::from(slot)] = Some(alloc::boxed::Box::new(FnPaint(paint)));
+        // Headless measurement and hit tests never draw the leaf; skipping the boxed painter
+        // keeps scene-only pages from churning heap on every snapshot.
+        if self.canvas.is_some() {
+            self.painters[usize::from(slot)] = Some(alloc::boxed::Box::new(FnPaint(paint)));
+        }
         self.tree
             .push(style, NodeKind::Paint { slot, state }, self.current)
     }
@@ -901,6 +936,48 @@ mod tests {
     fn a_declaration_fits_the_stack_the_panel_core_was_given() {
         let bytes = core::mem::size_of::<Ui<'static, 'static>>();
         assert!(bytes <= 24 * 1024, "a declaration is {bytes} B");
+    }
+
+    #[cfg(feature = "page-model")]
+    #[test]
+    fn a_reused_headless_declaration_drops_old_state_and_matches_a_fresh_one() {
+        use alloc::rc::Rc;
+        use core::cell::Cell;
+
+        struct DropCount(Rc<Cell<usize>>);
+        impl Drop for DropCount {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+
+        let screen = PaintScreen::default();
+        let mut ui = Ui::boxed_headless_with_presentation(screen, Presentation::physical(80, 24));
+        let dropped = Rc::new(Cell::new(0));
+        let guard = DropCount(Rc::clone(&dropped));
+        ui.custom(Style::new().width(10).height(10), move |_, _, _| {
+            let _ = &guard;
+        });
+        ui.text(b"old text", Style::new().width(60).nowrap());
+        ui.layout(BoxConstraints::tight(80 * PX, 24 * PX));
+        assert!(ui.node_count() > 1);
+        assert!(ui.text_bytes() > 0);
+
+        ui.reset_headless(screen, Presentation::physical(40, 20));
+        assert_eq!(dropped.get(), 1, "the old painter box was released");
+        assert_eq!(ui.node_count(), 1, "only the fresh root remains");
+        assert_eq!(ui.text_bytes(), 0);
+
+        ui.text(b"B", Style::new().width(20).nowrap());
+        ui.layout(BoxConstraints::tight(40 * PX, 20 * PX));
+        let reused = ui.geometry();
+
+        let mut fresh =
+            Ui::boxed_headless_with_presentation(screen, Presentation::physical(40, 20));
+        fresh.text(b"B", Style::new().width(20).nowrap());
+        fresh.layout(BoxConstraints::tight(40 * PX, 20 * PX));
+        assert_eq!(reused, fresh.geometry());
+        assert_eq!(ui.node_count(), 2);
     }
 
     #[test]

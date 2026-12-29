@@ -16,14 +16,28 @@ use iot_core::drivers::surface::{
 use iot_core::light::Rgb;
 use iot_core::ui::{Canvas, FramePrint, Layout, PaintScreen, Presentation, Source, ThemeId};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 struct FooterPrint {
     status: StatusSnapshot,
     theme: ThemeId,
     overlay: bool,
     fps: u8,
+    fps_source: iot_core::drivers::surface::FpsSource,
     ground: Option<Rgb>,
 }
+
+impl PartialEq for FooterPrint {
+    fn eq(&self, other: &Self) -> bool {
+        self.status.footer_eq(&other.status)
+            && self.theme == other.theme
+            && self.overlay == other.overlay
+            && self.fps == other.fps
+            && self.fps_source == other.fps_source
+            && self.ground == other.ground
+    }
+}
+
+impl Eq for FooterPrint {}
 
 impl FooterPrint {
     fn of(
@@ -37,6 +51,7 @@ impl FooterPrint {
             theme: frame.theme,
             overlay,
             fps: context.fps,
+            fps_source: context.fps_source,
             ground,
         }
     }
@@ -95,6 +110,7 @@ impl AppPainter {
             PaintScreen {
                 instance: context.instance,
                 fps: context.fps,
+                fps_source: context.fps_source,
                 debug: overlay,
                 spl_offset_db: context.spl_offset_db,
                 probe: context.stack_probe,
@@ -289,6 +305,7 @@ impl ScreenPainter for AppPainter {
             PaintScreen {
                 instance: context.instance,
                 fps: context.fps,
+                fps_source: context.fps_source,
                 debug: self.overlay,
                 spl_offset_db: context.spl_offset_db,
                 probe: context.stack_probe,

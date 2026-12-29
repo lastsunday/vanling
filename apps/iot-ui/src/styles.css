@@ -5159,6 +5159,25 @@ button.overview-card:focus-visible {
   min-width: 0;
 }
 
+.display-policy-switch {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.remote-display-policy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.remote-display-policy-hint {
+  flex: 1 1 220px;
+  min-width: 0;
+  line-height: 1.35;
+}
+
 .remote-buttons {
   display: flex;
   flex-wrap: wrap;

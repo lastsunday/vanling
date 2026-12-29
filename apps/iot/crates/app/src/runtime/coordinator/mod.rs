@@ -46,6 +46,7 @@ pub async fn run_loop(
     let mut load_window = LoadWindow::new();
     let mut first_frame_reported = false;
     loop {
+        take_media_wake(media_wake, &mut renderers);
         let frame_start = Instant::now();
         let wall_ms = frame_start.as_millis() as u32;
         let layout = renderers.layout();
@@ -120,5 +121,74 @@ pub async fn run_loop(
 fn sync_remote_display(remote: &RemoteHub, manager: &mut DeviceManager) {
     if remote.take_remote_idle() {
         manager.apply_business(BusinessIntent::Display(DisplayIntent::RemoteIdle));
+    }
+}
+
+/// A media wake can arrive while the loop never parks, e.g. a lamp breathing keeps the frame
+/// clock active and a scene attach would otherwise never reach its renderer's `step`.
+fn take_media_wake(media_wake: &MediaWake, renderers: &mut RenderSet) {
+    if media_wake.try_take().is_some() {
+        renderers.wake();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::render::Renderer;
+    use crate::shared::snapshot::PageSnapshot;
+    use alloc::rc::Rc;
+    use core::cell::Cell;
+    use iot_core::demand::EffectiveDemand;
+    use iot_core::ui::Layout;
+
+    struct Stepper {
+        steps: Rc<Cell<u32>>,
+    }
+
+    impl Renderer for Stepper {
+        fn topics(&self) -> &[crate::render::Topic] {
+            &[]
+        }
+
+        fn on_appearance(
+            &mut self,
+            _appearance: crate::render::Appearance<'_>,
+            _now_ms: u32,
+        ) -> crate::render::Drive {
+            crate::render::Drive::Idle
+        }
+
+        fn step(&mut self, _now_ms: u32) -> crate::render::Drive {
+            self.steps.set(self.steps.get() + 1);
+            crate::render::Drive::Idle
+        }
+
+        fn layout(&self) -> Option<Layout> {
+            None
+        }
+    }
+
+    #[test]
+    fn a_media_wake_reaches_the_renderer_while_the_loop_is_not_parked() {
+        let media_wake = MediaWake::new();
+        let steps = Rc::new(Cell::new(0));
+        let mut renderers = RenderSet::new();
+        renderers.register(
+            Box::new(Stepper {
+                steps: Rc::clone(&steps),
+            }),
+            0,
+        );
+        let state = DeviceManager::new().state();
+        let pages = PageSnapshot::default();
+        let demand = EffectiveDemand::default();
+        renderers.tick(&state, &pages, &demand, 0);
+        assert_eq!(steps.get(), 0);
+
+        media_wake.signal(());
+        take_media_wake(&media_wake, &mut renderers);
+        renderers.tick(&state, &pages, &demand, 20);
+        assert_eq!(steps.get(), 1);
     }
 }

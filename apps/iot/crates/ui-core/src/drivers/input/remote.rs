@@ -158,14 +158,26 @@ impl RemoteArbiter {
         layout_gen: u32,
         state_epoch: u32,
     ) -> bool {
+        self.structure_matches(screen_id, topology_gen, viewport_gen, layout_gen)
+            && self.state_epoch == state_epoch
+    }
+
+    /// Whether the geometry a held contact was made against is unchanged.
+    pub fn structure_matches(
+        &self,
+        screen_id: u8,
+        topology_gen: u32,
+        viewport_gen: u32,
+        layout_gen: u32,
+    ) -> bool {
         self.screen_id == screen_id
             && self.topology_gen == topology_gen
             && self.viewport_gen == viewport_gen
             && self.layout_gen == layout_gen
-            && self.state_epoch == state_epoch
     }
 
-    /// Updates the generations this arbiter accepts. A change cancels held remote contacts.
+    /// Updates the generations this arbiter accepts. A structural change cancels held remote
+    /// contacts; a state-only epoch change keeps them held.
     pub fn set_versions(
         &mut self,
         screen_id: u8,
@@ -174,20 +186,18 @@ impl RemoteArbiter {
         layout_gen: u32,
         state_epoch: u32,
     ) -> Option<InputEvent> {
-        if self.versions_match(
-            screen_id,
-            topology_gen,
-            viewport_gen,
-            layout_gen,
-            state_epoch,
-        ) {
-            return None;
-        }
+        let same_structure = self.screen_id == screen_id
+            && self.topology_gen == topology_gen
+            && self.viewport_gen == viewport_gen
+            && self.layout_gen == layout_gen;
         self.screen_id = screen_id;
         self.topology_gen = topology_gen;
         self.viewport_gen = viewport_gen;
         self.layout_gen = layout_gen;
         self.state_epoch = state_epoch;
+        if same_structure {
+            return None;
+        }
         self.buttons = 0;
         self.release_all()
     }
@@ -235,13 +245,10 @@ impl RemoteArbiter {
     /// edges are dropped; accepted transitions return the current level for that button.
     pub fn accept_button(&mut self, remote: RemoteButtonInput, now_ms: u64) -> Option<(u8, bool)> {
         if self.buttons_blocked
-            || !self.versions_match(
-                remote.screen_id,
-                remote.topology_gen,
-                remote.viewport_gen,
-                remote.layout_gen,
-                remote.state_epoch,
-            )
+            || remote.screen_id != self.screen_id
+            || remote.topology_gen != self.topology_gen
+            || remote.viewport_gen != self.viewport_gen
+            || remote.layout_gen != self.layout_gen
             || now_ms.saturating_sub(remote.at_ms) > self.max_age_ms
             || remote.id >= 64
         {
@@ -249,6 +256,9 @@ impl RemoteArbiter {
         }
         let bit = 1u64 << remote.id;
         let held = self.buttons & bit != 0;
+        if remote.state_epoch != self.state_epoch && !held {
+            return None;
+        }
         if remote.pressed {
             if held {
                 return None;
@@ -277,13 +287,19 @@ impl RemoteArbiter {
             || remote.topology_gen != self.topology_gen
             || remote.viewport_gen != self.viewport_gen
             || remote.layout_gen != self.layout_gen
-            || remote.state_epoch != self.state_epoch
             || now_ms.saturating_sub(remote.at_ms) > self.max_age_ms
         {
             return None;
         }
         let mapped = self.map_touch(remote.event);
         if mapped.len == 0 {
+            return None;
+        }
+        if remote.state_epoch != self.state_epoch
+            && mapped.points().iter().any(|point| {
+                point.status == TouchStatus::Down || !self.held.contains(&Some(point.id))
+            })
+        {
             return None;
         }
         for point in mapped.points() {
@@ -692,10 +708,61 @@ mod tests {
             Some((1, true))
         );
         assert!(arbiter.set_versions(7, 2, 4, 3, 2).is_none());
-        assert_eq!(arbiter.held_buttons(), 0);
+        assert_eq!(
+            arbiter.held_buttons(),
+            0b10,
+            "a state-only epoch update keeps the button held"
+        );
         assert_eq!(
             arbiter.accept_button(remote_button(120, 1, false), 120),
+            Some((1, false)),
+            "the held button can still lift with its older epoch"
+        );
+        assert_eq!(
+            arbiter.accept_button(remote_button(130, 1, true), 130),
             None
         );
+        let current = RemoteButtonInput::new(7, 2, 4, 3, 2, 140, 1, true);
+        assert_eq!(arbiter.accept_button(current, 140), Some((1, true)));
+        assert!(arbiter.set_versions(7, 2, 4, 4, 2).is_none());
+        assert_eq!(
+            arbiter.held_buttons(),
+            0,
+            "a structure change drops the held button"
+        );
+    }
+
+    #[test]
+    fn state_epoch_keeps_held_contacts_but_not_new_ones() {
+        let mut arbiter = RemoteArbiter::new(7, 2, 4, 0, 0);
+        assert!(
+            arbiter
+                .accept(remote(100, TouchStatus::Down), 100)
+                .is_some()
+        );
+        assert!(arbiter.set_versions(7, 2, 4, 0, 1).is_none());
+        assert_eq!(arbiter.held_count(), 1);
+        assert!(
+            arbiter
+                .accept(remote(110, TouchStatus::Contact), 110)
+                .is_some(),
+            "a held contact continues across a state epoch"
+        );
+        assert!(
+            arbiter
+                .accept(remote(120, TouchStatus::Release), 120)
+                .is_some()
+        );
+        assert!(
+            arbiter
+                .accept(remote(130, TouchStatus::Down), 130)
+                .is_none(),
+            "a new contact still needs the current epoch"
+        );
+        let current = RemoteInput::new(7, 2, 4, 0, 1, 140, {
+            let RemoteInput { event, .. } = remote(0, TouchStatus::Down);
+            event
+        });
+        assert!(arbiter.accept(current, 140).is_some());
     }
 }

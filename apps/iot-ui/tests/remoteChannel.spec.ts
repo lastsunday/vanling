@@ -1,3 +1,4 @@
+import { StrictMode, createElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { useRemoteChannel, type RealtimeFrame } from '../src/remoteChannel';
@@ -273,9 +274,91 @@ describe('the remote WebSocket channel hook', () => {
     });
     act(() => deniedSocket.textMessage(encodeError('unauthorized', generationsOf(0))));
     await waitFor(() => expect(failure.result.current.error).toBe('unauthorized'));
-    act(() => deniedSocket.fail());
+    act(() => {
+      deniedSocket.onerror?.();
+      deniedSocket.fail();
+    });
     await waitFor(() => expect(failure.result.current.status).toBe('error'));
+    expect(failure.result.current.error).toBe('unauthorized');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(FakeSocket.sockets).toHaveLength(1);
     failure.unmount();
+  });
+
+  it('defers the first socket so StrictMode setup-cleanup-setup opens one connection', async () => {
+    const hook = renderHook(
+      () =>
+        useRemoteChannel({
+          form: 'scene',
+          entry,
+          screenId: 1,
+          capabilities: CAP_SCENE,
+        }),
+      {
+        wrapper: ({ children }) => createElement(StrictMode, null, children),
+      },
+    );
+    await waitFor(() => expect(FakeSocket.sockets).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(FakeSocket.sockets).toHaveLength(1);
+    expect(hook.result.current.status).toBe('connecting');
+    hook.unmount();
+  });
+
+  it('retries a transient initial failure with backoff and reaches live', async () => {
+    const hook = renderHook(() =>
+      useRemoteChannel({
+        form: 'scene',
+        entry,
+        screenId: 1,
+        capabilities: CAP_SCENE,
+      }),
+    );
+    await waitFor(() => expect(FakeSocket.sockets).toHaveLength(1));
+    const first = FakeSocket.sockets[0]!;
+    act(() => {
+      first.onerror?.();
+      first.fail();
+    });
+    expect(hook.result.current.error).toBe('connection-error');
+    await waitFor(() => expect(FakeSocket.sockets).toHaveLength(2), { timeout: 1500 });
+    const second = FakeSocket.sockets[1]!;
+    act(() => second.open());
+    expect(JSON.parse(second.text[0]!)).toMatchObject({ t: 'hello', key: entry.key });
+    act(() =>
+      second.textMessage(
+        encodeReady({ screen_id: 1, generations, capabilities: CAP_SCENE, session: 8, buttons: [] }),
+      ),
+    );
+    await waitFor(() => expect(hook.result.current.status).toBe('live'));
+    expect(hook.result.current.error).toBeNull();
+    hook.unmount();
+  });
+
+  it('gives up after bounded initial retries', async () => {
+    const hook = renderHook(() =>
+      useRemoteChannel({
+        form: 'scene',
+        entry,
+        screenId: 1,
+        capabilities: CAP_SCENE,
+      }),
+    );
+    await waitFor(() => expect(FakeSocket.sockets).toHaveLength(1));
+    for (let count = 1; count <= 3; count += 1) {
+      const socket = FakeSocket.sockets[count - 1]!;
+      act(() => socket.fail());
+      if (count < 3) {
+        await waitFor(() => expect(FakeSocket.sockets).toHaveLength(count + 1), {
+          timeout: 1500,
+        });
+      }
+    }
+    await waitFor(() => expect(hook.result.current.status).toBe('error'));
+    expect(hook.result.current.error).toBe('connection-error');
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(FakeSocket.sockets).toHaveLength(3);
+    hook.unmount();
   });
 
   it('reconnects with a fresh authenticated socket and closes the old one', async () => {

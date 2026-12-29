@@ -261,8 +261,10 @@ impl BusinessIntent {
             | Self::Menu(_)
             | Self::Settings(_)
             | Self::Clipboard(_)
-            | Self::Lighting(_)
             | Self::Light { .. } => true,
+            Self::Lighting(intent) => {
+                !matches!(intent, LightingIntent::Press { .. } | LightingIntent::LetGo)
+            }
             Self::Display(intent) => {
                 !matches!(intent, DisplayIntent::RemoteIdle | DisplayIntent::Wake)
             }
@@ -748,6 +750,27 @@ mod tests {
                 .remote_mark()
                 == Some(RemoteMark::Set)
         );
+    }
+
+    #[test]
+    fn lighting_grip_gestures_are_not_actions() {
+        let control = LightingControl::Hue;
+        for intent in [
+            LightingIntent::Press { id: 0, control },
+            LightingIntent::LetGo,
+        ] {
+            let intent = BusinessIntent::Lighting(intent);
+            assert!(!intent.is_action());
+            assert_eq!(intent.remote_mark(), None);
+        }
+        for intent in [
+            LightingIntent::Slide { control, pct: 20 },
+            LightingIntent::Tap { control, pct: 20 },
+        ] {
+            let intent = BusinessIntent::Lighting(intent);
+            assert!(intent.is_action());
+            assert_eq!(intent.remote_mark(), Some(RemoteMark::Light));
+        }
     }
 
     #[test]

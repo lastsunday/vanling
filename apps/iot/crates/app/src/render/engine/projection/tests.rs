@@ -247,6 +247,7 @@ fn light_snapshot_maps_every_mode() {
             brightness: 0,
             hue: 0,
             saturation: 0,
+            effect: 0,
             breath: BreathSnapshot::default(),
         }
     );
@@ -261,6 +262,7 @@ fn light_snapshot_maps_every_mode() {
             brightness: 140,
             hue: 0,
             saturation: 255,
+            effect: 0,
             breath: BreathSnapshot::default(),
         },
         "solid reports its brightness, hue and saturation, no breathing dimensions"

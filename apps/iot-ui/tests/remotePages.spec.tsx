@@ -1,5 +1,5 @@
 import { StrictMode } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MantineProvider } from '@mantine/core';
 import {
@@ -20,11 +20,23 @@ import {
 import type { RealtimeFrame, RemoteChannelOptions } from '../src/remoteChannel';
 import type { RemoteChannel } from '../src/remoteChannel';
 import { remoteViewportStorageKey } from '../src/components/RemoteViewport';
-import { makeEntry } from './fixtures';
+import type { DeviceSnapshot } from '../src/session';
+import { info, makeEntry, manifest, state } from './fixtures';
 
 const host = vi.hoisted(() => ({
   options: null as RemoteChannelOptions | null,
   channel: null as RemoteChannel | null,
+  snapshot: null as DeviceSnapshot | null,
+  sendAction: null as Mock<(action: unknown) => boolean> | null,
+  session: null as unknown,
+}));
+
+vi.mock('../src/hub', () => ({
+  sessionFor: () => host.session,
+}));
+
+vi.mock('../src/session', () => ({
+  useDeviceSnapshot: () => host.snapshot,
 }));
 
 const images = vi.hoisted(() => ({
@@ -297,6 +309,23 @@ function rawPatch(rects: Array<{ x: number; y: number; w: number; h: number; pix
 beforeEach(async () => {
   await import('../src/i18n');
   localStorage.setItem('vanling.lang', 'en');
+  host.sendAction = vi.fn(() => true);
+  host.session = {
+    setFields: vi.fn(),
+    clearFields: vi.fn(),
+    sendAction: (action: unknown) => host.sendAction!(action),
+  };
+  host.snapshot = {
+    status: 'open',
+    device: info,
+    manifest,
+    state,
+    error: null,
+    revision: 1,
+    updatedAt: Date.now(),
+    localPermission: null,
+    serverPauseUntil: null,
+  };
   context = fakeContext();
   vi.stubGlobal('ImageData', FakeImageData);
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
@@ -330,6 +359,9 @@ afterEach(() => {
   cleanup();
   host.options = null;
   host.channel = null;
+  host.snapshot = null;
+  host.sendAction = null;
+  host.session = null;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -829,7 +861,134 @@ describe('remote shared scrollable local viewport', () => {
   });
 });
 
+describe('remote local-screen switch', () => {
+  const screenState = (policy = 0, panelPresent = true) => ({
+    ...state,
+    roles: [1, 0],
+    display: { policy, panelPresent },
+  });
+
+  it('shares the switch across mirror and scene views and dispatches the device policy', () => {
+    host.channel = makeChannel(CAP_RAW565 | CAP_JPEG | CAP_SCENE | CAP_SCENE_TILES);
+    const send = vi.fn();
+    const display = {
+      state: screenState(0, true),
+      send,
+      online: true,
+      views: ['display', 'mirror', 'scene'] as const,
+    };
+    const mirror = page(<RemoteMirrorPage entry={entry} display={display} />);
+    const toggle = screen.getByRole('switch', { name: 'Local screen off' }) as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    fireEvent.click(toggle);
+    expect(send).toHaveBeenLastCalledWith({
+      op: 'display',
+      action: 'policy',
+      policy: 'remoteOnly',
+    });
+    mirror.unmount();
+
+    page(
+      <RemoteScenePage
+        entry={entry}
+        display={{ ...display, state: screenState(1, true) }}
+      />,
+    );
+    const sceneToggle = screen.getByRole('switch', {
+      name: 'Local screen off',
+    }) as HTMLInputElement;
+    expect(sceneToggle.checked).toBe(true);
+    fireEvent.click(sceneToggle);
+    expect(send).toHaveBeenLastCalledWith({
+      op: 'display',
+      action: 'policy',
+      policy: 'sync',
+    });
+  });
+
+  it('hides the switch without the screen role or display manifest view', () => {
+    host.channel = makeChannel(CAP_RAW565 | CAP_JPEG);
+    const send = vi.fn();
+    const view = page(
+      <RemoteMirrorPage
+        entry={entry}
+        display={{
+          state: { ...screenState(0, true), roles: [2, 0] },
+          send,
+          online: true,
+          views: ['display', 'mirror'],
+        }}
+      />,
+    );
+    expect(screen.queryByRole('switch')).toBeNull();
+    view.rerender(
+      <MantineProvider env="test">
+        <RemoteMirrorPage
+          entry={entry}
+          display={{
+            state: screenState(0, true),
+            send,
+            online: true,
+            views: ['mirror', 'scene'],
+          }}
+        />
+      </MantineProvider>,
+    );
+    expect(screen.queryByRole('switch')).toBeNull();
+  });
+
+  it('disables the switch in remote views when the local panel is detached', () => {
+    host.channel = makeChannel(CAP_RAW565 | CAP_JPEG);
+    const send = vi.fn();
+    page(
+      <RemoteMirrorPage
+        entry={entry}
+        display={{
+          state: screenState(1, false),
+          send,
+          online: true,
+          views: ['display', 'mirror'],
+        }}
+      />,
+    );
+    expect(screen.getByText(/No local panel is attached/)).toBeTruthy();
+    const toggle = screen.getByRole('switch', { name: 'Local screen off' }) as HTMLInputElement;
+    expect(toggle.disabled).toBe(true);
+    fireEvent.click(toggle);
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
 describe('standalone remote window', () => {
+  it('wires the remote local-screen switch to the shared device session', () => {
+    host.channel = makeChannel(CAP_RAW565 | CAP_JPEG);
+    page(<RemoteWindowPage entry={entry} form="mirror" />);
+    expect(host.session).toMatchObject({
+      setFields: expect.any(Function),
+      clearFields: expect.any(Function),
+    });
+    expect((host.session as { setFields: ReturnType<typeof vi.fn> }).setFields).toHaveBeenCalledWith(
+      ['roles', 'display'],
+      'remote-window',
+    );
+    fireEvent.click(screen.getByRole('switch', { name: 'Local screen off' }));
+    expect(host.sendAction).toHaveBeenCalledWith({
+      op: 'display',
+      action: 'policy',
+      policy: 'remoteOnly',
+    });
+  });
+
+  it('hides the switch in a standalone window for a screenless device', () => {
+    host.channel = makeChannel(CAP_SCENE);
+    host.snapshot = {
+      ...host.snapshot!,
+      state: { ...state, roles: [2, 0], display: { policy: 0, panelPresent: false } },
+    };
+    page(<RemoteWindowPage entry={entry} form="scene" />);
+    expect(screen.queryByRole('switch')).toBeNull();
+  });
+
   it('renders only the compact remote chrome with settings, fit and close', () => {
     host.channel = makeChannel(CAP_RAW565 | CAP_JPEG | CAP_MIRROR_CONFIG);
     const close = vi.spyOn(window, 'close').mockImplementation(() => {});

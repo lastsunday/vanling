@@ -104,7 +104,7 @@ impl DeviceState {
     }
 
     /// Whether a physical panel is attached right now. Logical screen 0 exists regardless.
-    pub fn has_screen(&self) -> bool {
+    pub fn has_panel(&self) -> bool {
         self.display.panel_present
     }
 
@@ -172,25 +172,25 @@ impl DeviceState {
         first
     }
 
-    /// A panel-less board lands on [`PageId::Headless`]; a page the build may not come up on, or
-    /// the board cannot back, falls back to [`PageId::Input`].
-    pub fn landed_on(page: PageId, backed: Backed, screen: bool) -> PageId {
-        if page == PageId::Headless {
-            return if screen {
-                PageId::Input
-            } else {
-                PageId::Headless
-            };
-        }
-        if !screen && matches!(page, PageId::Menu | PageId::Input) {
+    /// A build without the page model always lands on [`PageId::Headless`]. With pages, a boot
+    /// page the build may not come up on, or the board cannot back or does not carry the role
+    /// for, falls back to [`PageId::Input`]; physical panel presence is an output fact.
+    pub fn landed_on(
+        page: PageId,
+        backed: Backed,
+        roles: [SurfaceRole; MAX_LIGHTS],
+        pages: bool,
+    ) -> PageId {
+        if !pages {
             return PageId::Headless;
         }
-        if page.bootable() && page.is_backed(backed) {
+        if page == PageId::Headless {
+            return PageId::Input;
+        }
+        if page.bootable() && page.is_available(backed, roles) {
             page
-        } else if screen {
-            PageId::Input
         } else {
-            PageId::Headless
+            PageId::Input
         }
     }
 }

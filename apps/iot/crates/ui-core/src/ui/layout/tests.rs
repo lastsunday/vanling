@@ -13,6 +13,12 @@ fn finish(ui: &mut Ui<'_, '_>, width: i16, height: i16) {
     ));
 }
 
+fn geometry(tree: &Tree) -> Layout {
+    let mut layout = Layout::EMPTY;
+    tree.geometry_into(&mut layout);
+    layout
+}
+
 #[test]
 fn a_growing_child_takes_the_space_the_other_leaves() {
     let mut ui = page(100, 20);
@@ -257,7 +263,7 @@ fn a_control_scrolled_under_the_header_is_not_hit() {
         scroll,
     );
     tree.layout(BoxConstraints::tight(100 * PX, 40 * PX), b"");
-    let layout = tree.geometry();
+    let layout = geometry(&tree);
     assert_eq!(
         layout.at(5, 15),
         None,
@@ -281,7 +287,7 @@ fn a_disabled_control_is_not_a_hit_target() {
         root,
     );
     tree.layout(BoxConstraints::tight(100 * PX, 100 * PX), b"");
-    let layout = tree.geometry();
+    let layout = geometry(&tree);
     assert_eq!(layout.at(5, 10), None, "a disabled box answers nothing");
     assert_eq!(layout.at(5, 50), Some(2), "its neighbour still answers");
 }
@@ -301,7 +307,7 @@ fn a_higher_z_index_answers_before_a_lower_one() {
         root,
     );
     tree.layout(BoxConstraints::tight(100 * PX, 100 * PX), b"");
-    let layout = tree.geometry();
+    let layout = geometry(&tree);
     assert_eq!(layout.at(5, 5), Some(2), "the raised box is on top");
     assert_eq!(layout.at(60, 60), Some(1), "outside it the page answers");
 }
@@ -321,7 +327,7 @@ fn a_tagless_backdrop_keeps_the_page_out_of_reach() {
         root,
     );
     tree.layout(BoxConstraints::tight(100 * PX, 100 * PX), b"");
-    let layout = tree.geometry();
+    let layout = geometry(&tree);
     assert_eq!(layout.at(5, 5), None, "the backdrop answers nothing");
     assert_eq!(layout.tags().count(), 1, "and is not a control");
     assert!(
@@ -349,7 +355,7 @@ fn a_sideways_drag_belongs_to_the_highest_box_under_it() {
         root,
     );
     tree.layout(BoxConstraints::tight(100 * PX, 100 * PX), b"");
-    let layout = tree.geometry();
+    let layout = geometry(&tree);
     assert!(
         !layout.slides(5, 5),
         "the raised box decides, not the slide below it"

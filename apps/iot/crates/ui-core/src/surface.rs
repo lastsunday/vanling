@@ -21,11 +21,22 @@ pub struct ScreenTarget<'a> {
     pub ground: Option<Rgb>,
 }
 
+/// Which output path produced the frame rate the footer reports.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FpsSource {
+    /// The local physical panel's shipped frames.
+    #[default]
+    Panel,
+    /// A remote/headless logical-screen output path.
+    Remote,
+}
+
 /// What the screen knows about itself when it asks for one frame.
 #[derive(Clone, Copy)]
 pub struct ScreenContext {
     pub instance: u8,
     pub fps: u8,
+    pub fps_source: FpsSource,
     /// The codec's calibration, owned by the board that wired it.
     pub spl_offset_db: i16,
     /// Sampled while the paint path's deepest working set is live, when the board has one.
@@ -34,10 +45,11 @@ pub struct ScreenContext {
 
 impl ScreenContext {
     /// A virtual screen has no panel metrics, codec calibration or board stack probe.
-    pub const fn offscreen(instance: u8) -> Self {
+    pub const fn offscreen(instance: u8, fps: u8) -> Self {
         ScreenContext {
             instance,
-            fps: 0,
+            fps,
+            fps_source: FpsSource::Remote,
             spl_offset_db: 0,
             stack_probe: None,
         }

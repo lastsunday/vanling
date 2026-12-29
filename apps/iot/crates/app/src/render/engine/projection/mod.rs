@@ -40,6 +40,7 @@ fn light_snapshot(state: LightState) -> LightSnapshot {
             brightness: 0,
             hue: 0,
             saturation: 0,
+            effect: 0,
             breath: BreathSnapshot::default(),
         },
         LightState::Solid {
@@ -51,10 +52,11 @@ fn light_snapshot(state: LightState) -> LightSnapshot {
             brightness,
             hue,
             saturation,
+            effect: 0,
             breath: BreathSnapshot::default(),
         },
         LightState::Breath(Breath {
-            effect: _,
+            effect,
             period_ms,
             hue_period_ms,
             hue_span,
@@ -69,6 +71,7 @@ fn light_snapshot(state: LightState) -> LightSnapshot {
             brightness: max_brightness,
             hue: if group_len > 0 { group[0] } else { hue },
             saturation,
+            effect: effect.code(),
             breath: BreathSnapshot {
                 period_ms: period_ms.try_into().unwrap_or(u16::MAX),
                 hue_period_ms: hue_period_ms.try_into().unwrap_or(u16::MAX),
@@ -140,8 +143,10 @@ pub(super) unsafe fn frame_snapshot_into(
         addr_of_mut!((*p).screen_width).write(iot_core::ui::panel::PANEL_COLUMNS as u16);
         addr_of_mut!((*p).screen_height).write(iot_core::ui::panel::PANEL_ROWS as u16);
         addr_of_mut!((*p).fps).write(0);
+        addr_of_mut!((*p).fps_source).write(iot_core::drivers::surface::FpsSource::Panel);
         addr_of_mut!((*p).debug).write(false);
         addr_of_mut!((*p).backed).write(state.backed);
+        addr_of_mut!((*p).surface_roles).write(state.surface_roles);
         addr_of_mut!((*p).lang).write(state.lang);
         addr_of_mut!((*p).theme).write(theme);
         addr_of_mut!((*p).steady).write(state.page().steady());

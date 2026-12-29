@@ -19,7 +19,7 @@ use crate::drivers::network::{
     PASSWORD_BYTES, SetupHost, SetupPass, Ssid,
 };
 use crate::drivers::playback::{PlaybackPhase, Sound};
-use crate::drivers::surface::MAX_LIGHTS;
+use crate::drivers::surface::{FpsSource, MAX_LIGHTS};
 use crate::shared::i18n::Lang;
 use crate::shared::intent::ime::{COMPOSE, Script};
 use crate::shared::intent::{Confirm, Layer};
@@ -53,9 +53,9 @@ use super::{
 pub use super::FrameOverrides;
 
 pub const FRAME_MAGIC: [u8; 4] = *b"VSF1";
-pub const FRAME_VERSION: u8 = 2;
+pub const FRAME_VERSION: u8 = 4;
 pub const DELTA_MAGIC: [u8; 4] = *b"VSD1";
-pub const DELTA_VERSION: u8 = 2;
+pub const DELTA_VERSION: u8 = 4;
 pub const MAX_DECODED_BYTES: usize = 256 * 1024;
 
 /// Interning arena for the static strings and byte slices a decoded snapshot carries. The
@@ -92,9 +92,6 @@ struct Enc {
 }
 
 impl Enc {
-    fn new() -> Self {
-        Self { out: Vec::new() }
-    }
     fn u8(&mut self, value: u8) {
         self.out.push(value);
     }
@@ -480,6 +477,7 @@ fn encode_light(e: &mut Enc, light: LightSnapshot) {
     e.u8(light.brightness);
     e.u8(light.hue);
     e.u8(light.saturation);
+    e.u8(light.effect);
     encode_breath(e, light.breath);
 }
 fn decode_light(d: &mut Dec<'_, '_>) -> Option<LightSnapshot> {
@@ -488,6 +486,7 @@ fn decode_light(d: &mut Dec<'_, '_>) -> Option<LightSnapshot> {
         brightness: d.u8()?,
         hue: d.u8()?,
         saturation: d.u8()?,
+        effect: d.u8()?,
         breath: decode_breath(d)?,
     })
 }
@@ -2322,12 +2321,47 @@ fn decode_clipboard(d: &mut Dec<'_, '_>) -> Option<Clipboard> {
     Some(clipboard)
 }
 
+fn role_code(role: crate::shared::model::SurfaceRole) -> u8 {
+    use crate::shared::model::SurfaceRole;
+    match role {
+        SurfaceRole::Absent => 0,
+        SurfaceRole::Screen => 1,
+        SurfaceRole::Lamp => 2,
+    }
+}
+
+fn decode_role(code: u8) -> Option<crate::shared::model::SurfaceRole> {
+    use crate::shared::model::SurfaceRole;
+    match code {
+        0 => Some(SurfaceRole::Absent),
+        1 => Some(SurfaceRole::Screen),
+        2 => Some(SurfaceRole::Lamp),
+        _ => None,
+    }
+}
+
+fn fps_source_code(source: FpsSource) -> u8 {
+    match source {
+        FpsSource::Panel => 0,
+        FpsSource::Remote => 1,
+    }
+}
+
+fn decode_fps_source(code: u8) -> Option<FpsSource> {
+    match code {
+        0 => Some(FpsSource::Panel),
+        1 => Some(FpsSource::Remote),
+        _ => None,
+    }
+}
+
 fn encode_frame_with(e: &mut Enc, s: &FrameSnapshot, overrides: &FrameOverrides) {
     let ground = overrides.ground.unwrap_or(s.ground);
     let (screen_width, screen_height) = overrides
         .screen_size
         .unwrap_or((s.screen_width, s.screen_height));
     let fps = overrides.fps.unwrap_or(s.fps);
+    let fps_source = overrides.fps_source.unwrap_or(s.fps_source);
     let debug = overrides.debug.unwrap_or(s.debug);
     let camera = overrides.camera.unwrap_or(s.camera);
     e.str(s.device.chip);
@@ -2349,6 +2383,7 @@ fn encode_frame_with(e: &mut Enc, s: &FrameSnapshot, overrides: &FrameOverrides)
     e.u16(screen_width);
     e.u16(screen_height);
     e.u8(fps);
+    e.u8(fps_source_code(fps_source));
     e.bool(debug);
     let backed = s.backed;
     opt(e, backed.motion, |e, caps| e.u64(caps.bits()));
@@ -2357,6 +2392,9 @@ fn encode_frame_with(e: &mut Enc, s: &FrameSnapshot, overrides: &FrameOverrides)
     e.bool(backed.camera);
     e.bool(backed.network);
     e.bool(backed.recording);
+    for role in s.surface_roles {
+        e.u8(role_code(role));
+    }
     encode_lang(e, s.lang);
     encode_theme(e, s.theme);
     e.bool(s.steady);
@@ -2437,6 +2475,7 @@ fn decode_frame_body(d: &mut Dec<'_, '_>) -> Option<FrameSnapshot> {
     let screen_width = d.u16()?;
     let screen_height = d.u16()?;
     let fps = d.u8()?;
+    let fps_source = decode_fps_source(d.u8()?)?;
     let debug = d.bool()?;
     let motion = read_opt(d, |d| Some(MotionCapabilities::from_bits(d.u64()?)))?;
     let backed = Backed {
@@ -2447,6 +2486,10 @@ fn decode_frame_body(d: &mut Dec<'_, '_>) -> Option<FrameSnapshot> {
         network: d.bool()?,
         recording: d.bool()?,
     };
+    let mut surface_roles = [crate::shared::model::SurfaceRole::Absent; MAX_LIGHTS];
+    for slot in &mut surface_roles {
+        *slot = decode_role(d.u8()?)?;
+    }
     let lang = decode_lang(d)?;
     let theme = decode_theme(d)?;
     let steady = d.bool()?;
@@ -2533,8 +2576,10 @@ fn decode_frame_body(d: &mut Dec<'_, '_>) -> Option<FrameSnapshot> {
         screen_width,
         screen_height,
         fps,
+        fps_source,
         debug,
         backed,
+        surface_roles,
         lang,
         theme,
         steady,
@@ -2584,6 +2629,9 @@ pub fn apply_overrides(snapshot: &FrameSnapshot, overrides: &FrameOverrides) -> 
     if let Some(fps) = overrides.fps {
         out.fps = fps;
     }
+    if let Some(fps_source) = overrides.fps_source {
+        out.fps_source = fps_source;
+    }
     if let Some(debug) = overrides.debug {
         out.debug = debug;
     }
@@ -2600,14 +2648,27 @@ pub fn encode_frame(snapshot: &FrameSnapshot) -> Vec<u8> {
 
 /// Encodes a baseline with the paint-time fields the caller measured.
 pub fn encode_frame_overrides(snapshot: &FrameSnapshot, overrides: &FrameOverrides) -> Vec<u8> {
-    let mut body = Enc::new();
-    encode_frame_with(&mut body, snapshot, overrides);
-    let body = body.finish();
-    let mut out = Vec::with_capacity(5 + body.len());
-    out.extend_from_slice(&FRAME_MAGIC);
-    out.push(FRAME_VERSION);
-    out.extend_from_slice(&body);
+    let mut out = Vec::new();
+    encode_frame_overrides_into(&mut out, snapshot, overrides);
     out
+}
+
+/// Re-encodes a baseline into `out`, keeping its allocation: scene updates replace the
+/// snapshot repeatedly and the C6 scene heap cannot survive a fresh 4 KiB allocation each time.
+pub fn encode_frame_overrides_into(
+    out: &mut Vec<u8>,
+    snapshot: &FrameSnapshot,
+    overrides: &FrameOverrides,
+) {
+    // One buffer: a body copy would double the peak allocation on the C6 scene heap.
+    let mut enc = Enc {
+        out: core::mem::take(out),
+    };
+    enc.out.clear();
+    enc.out.extend_from_slice(&FRAME_MAGIC);
+    enc.u8(FRAME_VERSION);
+    encode_frame_with(&mut enc, snapshot, overrides);
+    *out = enc.finish();
 }
 
 /// Decodes a baseline produced by [`encode_frame`].
@@ -2622,32 +2683,81 @@ pub fn decode_frame(bytes: &[u8], arena: &mut SnapshotArena) -> Option<FrameSnap
 
 /// Encodes `next` as a patch over `base`, coalescing adjacent changed 32-byte blocks.
 pub fn encode_delta(base: &[u8], next: &[u8]) -> Vec<u8> {
+    encode_delta_within(base, next, usize::MAX).expect("unbounded delta fits")
+}
+
+/// Encodes a delta only when its exact wire size fits `limit`, so a caller under heap pressure
+/// can choose a full baseline without ever allocating the rejected delta.
+pub fn encode_delta_within(base: &[u8], next: &[u8], limit: usize) -> Option<Vec<u8>> {
     const BLOCK: usize = 32;
-    let mut patches: Vec<(usize, usize)> = Vec::new();
+    let (count, size) = delta_shape(base, next)?;
+    if size > limit {
+        return None;
+    }
+    let mut out = Vec::with_capacity(size);
+    out.extend_from_slice(&DELTA_MAGIC);
+    out.push(DELTA_VERSION);
+    out.extend_from_slice(&(next.len() as u32).to_le_bytes());
+    out.extend_from_slice(&(count as u16).to_le_bytes());
     let common = base.len().min(next.len());
+    let mut at = 0usize;
+    let mut active: Option<(usize, usize)> = None;
+    while at < next.len() {
+        let end = (at + BLOCK).min(next.len());
+        let changed = end > common || base.get(at..end) != next.get(at..end);
+        if changed {
+            active = Some(match active {
+                Some((start, _)) => (start, end),
+                None => (at, end),
+            });
+        } else if let Some((start, patch_end)) = active.take() {
+            write_delta_patch(&mut out, next, start, patch_end);
+        }
+        at = end;
+    }
+    if let Some((start, patch_end)) = active {
+        write_delta_patch(&mut out, next, start, patch_end);
+    }
+    Some(out)
+}
+
+fn delta_shape(base: &[u8], next: &[u8]) -> Option<(usize, usize)> {
+    const BLOCK: usize = 32;
+    let common = base.len().min(next.len());
+    let mut count = 0usize;
+    let mut data = 0usize;
+    let mut active_len = 0usize;
     let mut at = 0usize;
     while at < next.len() {
         let end = (at + BLOCK).min(next.len());
         let changed = end > common || base.get(at..end) != next.get(at..end);
         if changed {
-            match patches.last_mut() {
-                Some((start, len)) if *start + *len == at => *len += end - at,
-                _ => patches.push((at, end - at)),
+            if active_len == 0 {
+                count = count.checked_add(1)?;
             }
+            active_len = active_len.checked_add(end - at)?;
+            if active_len > u16::MAX as usize || count > u16::MAX as usize {
+                return None;
+            }
+            data = data.checked_add(end - at)?;
+        } else {
+            active_len = 0;
         }
         at = end;
     }
-    let mut out = Vec::new();
-    out.extend_from_slice(&DELTA_MAGIC);
-    out.push(DELTA_VERSION);
-    out.extend_from_slice(&(next.len() as u32).to_le_bytes());
-    out.extend_from_slice(&(patches.len().min(u16::MAX as usize) as u16).to_le_bytes());
-    for (start, len) in patches.into_iter().take(u16::MAX as usize) {
-        out.extend_from_slice(&(start as u32).to_le_bytes());
-        out.extend_from_slice(&(len as u16).to_le_bytes());
-        out.extend_from_slice(&next[start..start + len]);
-    }
-    out
+    let size = 4usize
+        .checked_add(1)?
+        .checked_add(4)?
+        .checked_add(2)?
+        .checked_add(count.checked_mul(6)?)?
+        .checked_add(data)?;
+    Some((count, size))
+}
+
+fn write_delta_patch(out: &mut Vec<u8>, next: &[u8], start: usize, end: usize) {
+    out.extend_from_slice(&(start as u32).to_le_bytes());
+    out.extend_from_slice(&((end - start) as u16).to_le_bytes());
+    out.extend_from_slice(&next[start..end]);
 }
 
 /// Applies a baseline or delta update to `base`, leaving it untouched on a malformed input.
@@ -2824,6 +2934,10 @@ mod tests {
         snapshot.motion_caps = MotionCapabilities::TAP.union(MotionCapabilities::TILT);
         snapshot.backed.motion = Some(snapshot.motion_caps);
         snapshot.backed.audio = true;
+        snapshot.surface_roles = [
+            crate::shared::model::SurfaceRole::Lamp,
+            crate::shared::model::SurfaceRole::Absent,
+        ];
         snapshot.http.phase = HttpPhase::Running {
             batch: true,
             tally: crate::shared::model::Tally {
@@ -2994,6 +3108,7 @@ mod tests {
             ground: Some(Some(crate::color::Rgb(1, 2, 3))),
             screen_size: Some((320, 240)),
             fps: Some(57),
+            fps_source: Some(FpsSource::Remote),
             debug: Some(true),
             camera: Some(readout),
         };
@@ -3003,6 +3118,7 @@ mod tests {
         assert_eq!(decoded.ground, Some(crate::color::Rgb(1, 2, 3)));
         assert_eq!((decoded.screen_width, decoded.screen_height), (320, 240));
         assert_eq!(decoded.fps, 57);
+        assert_eq!(decoded.fps_source, FpsSource::Remote);
         assert!(decoded.debug);
         assert_eq!(decoded.camera, readout);
 
@@ -3013,6 +3129,14 @@ mod tests {
         let mut old_delta = encode_delta(&bytes, &bytes);
         old_delta[4] = DELTA_VERSION - 1;
         assert!(!apply_update(&mut bytes.clone(), &old_delta));
+
+        let mut remote = FrameSnapshot::default();
+        remote.fps = 24;
+        remote.fps_source = FpsSource::Remote;
+        let bytes = encode_frame(&remote);
+        let decoded = decode_frame(&bytes, &mut arena).expect("decodes");
+        assert_eq!(decoded.fps, 24);
+        assert_eq!(decoded.fps_source, FpsSource::Remote);
     }
 
     #[test]

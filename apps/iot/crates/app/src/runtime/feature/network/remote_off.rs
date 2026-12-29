@@ -2,12 +2,24 @@
 
 use super::LinkWatch;
 use super::tls::Stream;
-use iot_core::web::Request;
+use iot_core::web::Method;
 
-pub(super) async fn try_serve(
+#[allow(dead_code)]
+#[derive(Clone, Copy)]
+pub(super) enum Target {
+    Mirror,
+    Scene,
+}
+
+pub(super) fn target(_method: Method, _path: &str) -> Option<Target> {
+    None
+}
+
+pub(super) async fn serve(
     _stream: &mut Stream<'_, '_>,
-    _request: &Request<'_>,
+    _key: Option<&str>,
     _watch: &LinkWatch,
+    _target: Target,
 ) -> bool {
     false
 }

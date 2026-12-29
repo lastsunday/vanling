@@ -29,7 +29,7 @@ use crate::shared::ui::foundation::theme::Theme;
 use iot_core::demand::{DemandKey, Mode};
 use iot_core::drivers::camera::FrameSource;
 use iot_core::drivers::media;
-use iot_core::drivers::surface::{ScreenPainter, ScreenSurface};
+use iot_core::drivers::surface::{FpsSource, ScreenPainter, ScreenSurface};
 use iot_core::ui::Layout;
 
 #[derive(Clone, Copy, Default)]
@@ -285,12 +285,21 @@ impl ScreenRenderer {
 
     /// Whether the glass still has a glow to step or a failed colour write to retry.
     fn drive(&self) -> Drive {
-        if self.color.retrying() {
+        if self.color.retrying() || self.offscreen.driving() {
             return Drive::TimeDriven;
         }
         match self.breath {
             Some(breath) if breath.pattern != GlowPattern::Steady => Drive::TimeDriven,
             _ => Drive::Idle,
+        }
+    }
+
+    fn remote_snapshot_overrides(&self) -> crate::shared::snapshot::FrameOverrides {
+        crate::shared::snapshot::FrameOverrides {
+            fps: Some(self.offscreen.fps()),
+            fps_source: Some(FpsSource::Remote),
+            debug: Some(self.overlay),
+            ..Default::default()
         }
     }
 
@@ -306,7 +315,8 @@ impl ScreenRenderer {
                 surface.repaint(&mut *self.painter, snapshot, false)
             }
             Some(TargetKind::Offscreen) => {
-                self.offscreen.repaint(&mut *self.painter, snapshot, false)
+                self.offscreen
+                    .repaint_at(&mut *self.painter, snapshot, false, now_ms, true)
             }
             None => false,
         };
@@ -317,7 +327,13 @@ impl ScreenRenderer {
     }
 
     /// Paints the newest frame when its turn has come. Answers whether a frame was painted.
-    fn paint_due(&mut self, now_ms: u32, force: bool, outputs: DisplayOutputs) -> bool {
+    fn paint_due(
+        &mut self,
+        now_ms: u32,
+        force: bool,
+        outputs: DisplayOutputs,
+        count_frame: bool,
+    ) -> bool {
         let Some(latest) = self.last_snapshot.as_ref() else {
             return false;
         };
@@ -340,7 +356,10 @@ impl ScreenRenderer {
                 };
                 surface.repaint(&mut *self.painter, latest, true)
             }
-            Some(TargetKind::Offscreen) => self.offscreen.repaint(&mut *self.painter, latest, true),
+            Some(TargetKind::Offscreen) => {
+                self.offscreen
+                    .repaint_at(&mut *self.painter, latest, true, now_ms, count_frame)
+            }
             None => false,
         };
         if !painted {
@@ -495,6 +514,7 @@ impl ScreenRenderer {
                 now_ms,
                 changes.page || changes.theme || woke || remote_entered,
                 outputs,
+                true,
             );
         }
         if self.is_camera_page()
@@ -608,6 +628,7 @@ impl Renderer for ScreenRenderer {
     }
 
     fn step(&mut self, now_ms: u32) -> Drive {
+        self.offscreen.advance_fps(now_ms);
         let mut snapshot_requested = self
             .remote
             .is_some_and(|remote| remote.take_snapshot_request(self.instance));
@@ -617,6 +638,7 @@ impl Renderer for ScreenRenderer {
         self.camera_live = live;
         if bits & media::WANT_VIDEO != 0 {
             self.remote_only = false;
+            self.offscreen.pause_fps();
             if let Some(snapshot) = self.last_snapshot.as_ref()
                 && let Some(surface) = self.surface.as_deref_mut()
             {
@@ -637,6 +659,7 @@ impl Renderer for ScreenRenderer {
             let generation = self.remote_generation();
             let entered = !self.remote_only || snapshot_requested;
             self.remote_only = true;
+            self.offscreen.pause_fps();
             // The browser's picture is event-driven: one paint per frame, none between.
             if entered || self.remote_shown != Some(generation) {
                 if let Some(snapshot) = self.last_snapshot.as_ref()
@@ -655,12 +678,8 @@ impl Renderer for ScreenRenderer {
                     && let Some(remote) = self.remote
                     && self.remote_demand()
                 {
-                    remote.offer_snapshot_with_pixels(
-                        self.instance,
-                        snapshot,
-                        None,
-                        crate::shared::snapshot::FrameOverrides::default(),
-                    );
+                    let overrides = self.remote_snapshot_overrides();
+                    remote.offer_snapshot_with_pixels(self.instance, snapshot, None, overrides);
                     self.remote_shown = Some(generation);
                 }
             }
@@ -678,6 +697,7 @@ impl Renderer for ScreenRenderer {
         let (_, outputs) = self.current_demand();
         if !outputs.any() {
             self.remote_active = false;
+            self.offscreen.pause_fps();
             if self.last_target == Some(TargetKind::Offscreen) {
                 self.offscreen.release();
                 self.painter.reset();
@@ -688,6 +708,7 @@ impl Renderer for ScreenRenderer {
         let remote_entered = outputs.remote && !self.remote_active;
         self.remote_active = outputs.remote;
         if self.is_camera_page() {
+            self.offscreen.pause_fps();
             let Some(snapshot) = self.last_snapshot.as_ref() else {
                 return Drive::TimeDriven;
             };
@@ -708,24 +729,36 @@ impl Renderer for ScreenRenderer {
                     && outputs.remote
                     && let Some(remote) = self.remote
                 {
-                    remote.offer_snapshot_with_pixels(
-                        self.instance,
-                        snapshot,
-                        None,
-                        crate::shared::snapshot::FrameOverrides::default(),
-                    );
+                    let overrides = self.remote_snapshot_overrides();
+                    remote.offer_snapshot_with_pixels(self.instance, snapshot, None, overrides);
                 }
             }
             return Drive::Idle;
         }
         let initial_remote = remote_entered && !snapshot_requested;
+        let mut painted = false;
         if released {
             self.present(now_ms, outputs);
-            self.paint_due(now_ms, true, outputs);
+            painted |= self.paint_due(now_ms, true, outputs, true);
             snapshot_requested = false;
         }
         // A frame the floor turned away is owed to the glass, and no later diff will offer it.
-        self.paint_due(now_ms, snapshot_requested || initial_remote, outputs);
+        // A repaint of the snapshot already on the offscreen target is only the debug footer
+        // catching up (for example while an FPS window settles), so it does not count as output.
+        let count_frame = self.shown.as_ref() != self.last_snapshot.as_ref();
+        painted |= self.paint_due(
+            now_ms,
+            snapshot_requested || initial_remote,
+            outputs,
+            count_frame,
+        );
+        if !painted
+            && self.offscreen.fps_pending()
+            && matches!(self.target_kind(outputs), Some(TargetKind::Offscreen))
+            && !self.owed(outputs)
+        {
+            self.paint_due(now_ms, true, outputs, false);
+        }
         if self.breath.is_some() {
             self.present(now_ms, outputs);
             self.paint_last(now_ms, outputs);

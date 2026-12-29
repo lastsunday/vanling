@@ -17,6 +17,7 @@ mod light;
 mod model;
 mod motion;
 mod navigate;
+mod pages;
 mod reachable;
 mod separation;
 mod status;

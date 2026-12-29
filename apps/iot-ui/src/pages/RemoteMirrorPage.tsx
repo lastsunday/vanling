@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { DeviceEntry } from '../devices';
+import type { DisplayPolicyContext } from '../components/DisplayPolicyControl';
 import { RemoteScreenShell } from '../components/RemoteScreenShell';
 import { RemoteViewport } from '../components/RemoteViewport';
 import { useRemotePointer } from '../components/useRemotePointer';
@@ -78,6 +79,7 @@ export function RemoteMirrorPage({
   standalone = false,
   heading,
   onCloseWindow,
+  display,
 }: {
   entry: DeviceEntry;
   screenId?: number;
@@ -86,6 +88,7 @@ export function RemoteMirrorPage({
   standalone?: boolean;
   heading?: string;
   onCloseWindow?: () => void;
+  display?: DisplayPolicyContext;
 }) {
   const { t } = useTranslation();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -283,6 +286,7 @@ export function RemoteMirrorPage({
       heading={heading}
       onCloseWindow={onCloseWindow}
       openWindowBlockedUrl={openWindowBlockedUrl}
+      display={display}
     >
       {standalone ? null : config}
       <RemoteViewport

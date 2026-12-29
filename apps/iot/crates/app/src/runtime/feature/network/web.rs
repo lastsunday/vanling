@@ -6,6 +6,7 @@ use crate::shared::intent::{BusinessIntent, Intent, NetworkIntent};
 use crate::shared::snapshot::STATE_BYTES;
 use crate::web::route::{Action, RequestFacts, route};
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::vec::Vec;
 use core::future::Future;
 use core::pin::Pin;
@@ -26,6 +27,8 @@ use iot_core::web::{HTTP_PORT, HTTPS_PORT, Method, WebConfig};
 use super::LinkWatch;
 use super::close::{self, settled};
 use super::is_reboot;
+#[cfg(not(feature = "esp32s3"))]
+use super::limits::{PAGE_RX_BYTES, PAGE_TX_BYTES};
 use super::limits::{STA_PAGE_SOCKETS, STA_RX_BYTES, STA_TX_BYTES};
 use super::remote;
 use super::request_reboot;
@@ -83,24 +86,51 @@ impl Default for PageRead {
 
 /// The socket buffers outlive one mount: a link that re-associates rebuilds the page server,
 /// and allocating them again would leak a socket's worth per reconnect.
-pub(super) struct PageBuffers<const N: usize, const RX: usize, const TX: usize> {
+pub(super) struct PageBuffers {
     rx: Vec<Box<[u8]>>,
     tx: Vec<Box<[u8]>>,
+    /// The station configuration the sizes were built for; `None` for the setup pool.
+    site: Option<WebConfig>,
 }
 
-pub(super) type StationBuffers =
-    PageBuffers<{ STA_PAGE_SOCKETS }, { STA_RX_BYTES }, { STA_TX_BYTES }>;
+pub(super) type StationBuffers = PageBuffers;
 
-impl<const N: usize, const RX: usize, const TX: usize> PageBuffers<N, RX, TX> {
-    pub(super) fn new() -> Self {
+impl PageBuffers {
+    pub(super) fn new(count: usize, rx: usize, tx: usize) -> Self {
         Self {
-            rx: (0..N)
-                .map(|_| alloc::vec![0u8; RX].into_boxed_slice())
+            rx: (0..count)
+                .map(|_| alloc::vec![0u8; rx].into_boxed_slice())
                 .collect(),
-            tx: (0..N)
-                .map(|_| alloc::vec![0u8; TX].into_boxed_slice())
+            tx: (0..count)
+                .map(|_| alloc::vec![0u8; tx].into_boxed_slice())
                 .collect(),
+            site: None,
         }
+    }
+
+    /// Station listeners carry different protocols, so only the TLS ones need whole-record
+    /// buffers. On the C6 the plain HTTP listeners fit in page-sized buffers; the S3's PSRAM
+    /// keeps its uniform sixteen-socket layout.
+    pub(super) fn station(web: WebConfig) -> Self {
+        let site = Site::Station(web);
+        let count = STA_PAGE_SOCKETS;
+        let sizes: Vec<(usize, usize)> =
+            (0..count).map(|index| site.buffer(index, count)).collect();
+        Self {
+            rx: sizes
+                .iter()
+                .map(|&(rx, _)| alloc::vec![0u8; rx].into_boxed_slice())
+                .collect(),
+            tx: sizes
+                .iter()
+                .map(|&(_, tx)| alloc::vec![0u8; tx].into_boxed_slice())
+                .collect(),
+            site: Some(web),
+        }
+    }
+
+    pub(super) fn matches(&self, web: WebConfig) -> bool {
+        self.site == Some(web)
     }
 }
 
@@ -116,11 +146,13 @@ impl Site {
         matches!(self, Self::Setup)
     }
 
-    fn listener(self, index: usize) -> (u16, bool) {
+    fn listener(self, index: usize, sockets: usize) -> (u16, bool) {
         match self {
             Self::Setup => (HTTP_PORT, false),
+            // Half the pool each, not odd/even: an odd pool gives HTTP the spare listener so a
+            // browser's control lane and remote view never find it starved to one socket.
             Self::Station(web) if web.http && web.https && !web.redirect => {
-                if index.is_multiple_of(2) {
+                if index < sockets / 2 {
                     (HTTPS_PORT, true)
                 } else {
                     (HTTP_PORT, false)
@@ -130,11 +162,27 @@ impl Site {
             Self::Station(_) => (HTTP_PORT, false),
         }
     }
+
+    fn buffer(self, index: usize, sockets: usize) -> (usize, usize) {
+        #[cfg(feature = "esp32s3")]
+        {
+            let _ = (self, index, sockets);
+            (STA_RX_BYTES, STA_TX_BYTES)
+        }
+        #[cfg(not(feature = "esp32s3"))]
+        {
+            if self.listener(index, sockets).1 {
+                (STA_RX_BYTES, STA_TX_BYTES)
+            } else {
+                (PAGE_RX_BYTES, PAGE_TX_BYTES)
+            }
+        }
+    }
 }
 
 /// `site` names the setup access point or the station listeners.
-pub(super) async fn serve<const N: usize, const RX: usize, const TX: usize>(
-    buffers: &mut PageBuffers<N, RX, TX>,
+pub(super) async fn serve<const N: usize>(
+    buffers: &mut PageBuffers,
     stack: Stack<'_>,
     mac: [u8; 6],
     watch: &LinkWatch,
@@ -169,7 +217,7 @@ pub(super) async fn serve<const N: usize, const RX: usize, const TX: usize>(
     // stack in the caller's frame, which is more than this part has.
     let mut index = 0;
     let lanes: [Pin<Box<dyn Future<Output = ()> + '_>>; N] = sockets.each_mut().map(|socket| {
-        let (port, tls_on) = site.listener(index);
+        let (port, tls_on) = site.listener(index, N);
         index += 1;
         Box::pin(serve_socket(
             socket, mac, watch, &name, page_read, setup, port, tls_on,
@@ -215,50 +263,68 @@ async fn serve_socket(
                 log::debug!("[WEB] accepted from {:?}", socket.remote_endpoint());
             }
         }
-        // The read timeouts below close gracefully; only a peer that stops acknowledging data
-        // reaches `ANSWER_BUDGET`.
-        let mut served = 0;
-        let mut intent = None;
-        let mut reboot = false;
-        let secure = tls::secure_config(watch, tls_on);
-        let Some(mut stream) = Stream::new(socket, secure.as_ref()) else {
-            log::warn!("[WEB] a TLS session would not start; the socket is dropped");
-            socket.abort();
-            continue;
+        // Boxed per connection: the answer, WS and remote state machines together are several
+        // kilobytes, and keeping them out of the idle accept loop leaves that heap free until
+        // a peer actually connects.
+        Box::pin(serve_connection(
+            socket, mac, watch, name, page_read, setup, tls_on,
+        ))
+        .await;
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn serve_connection(
+    socket: &mut TcpSocket<'_>,
+    mac: [u8; 6],
+    watch: &LinkWatch,
+    name: &Ssid,
+    page_read: Option<&PageRead>,
+    setup: bool,
+    tls_on: bool,
+) {
+    // The read timeouts below close gracefully; only a peer that stops acknowledging data
+    // reaches `ANSWER_BUDGET`.
+    let mut served = 0;
+    let mut intent = None;
+    let mut reboot = false;
+    let secure = tls::secure_config(watch, tls_on);
+    let Some(mut stream) = Stream::new(socket, secure.as_ref()) else {
+        log::warn!("[WEB] a TLS session would not start; the socket is dropped");
+        socket.abort();
+        return;
+    };
+    loop {
+        // A WebSocket session outlives any answer budget, so the bound lives inside the
+        // request path, around the writes only.
+        let Some(answered) = answer(&mut stream, mac, watch, name, page_read, setup, served).await
+        else {
+            break;
         };
-        loop {
-            // A WebSocket session outlives any answer budget, so the bound lives inside the
-            // request path, around the writes only.
-            let Some(answered) =
-                answer(&mut stream, mac, watch, name, page_read, setup, served).await
-            else {
-                break;
-            };
-            served += 1;
-            intent = answered.intent;
-            reboot = answered.reboot;
-            if intent.is_some() || reboot || !answered.keep || !watch.serving() {
-                break;
-            }
+        served += 1;
+        intent = answered.intent;
+        reboot = answered.reboot;
+        if intent.is_some() || reboot || !answered.keep || !watch.serving() {
+            break;
         }
-        match close::settle(socket).await {
-            Ok(()) => log::debug!("[WEB] the connection settled"),
-            Err(error) => log::warn!("[WEB] an answer did not finish: {error:?}"),
+    }
+    match close::settle(socket).await {
+        Ok(()) => log::debug!("[WEB] the connection settled"),
+        Err(error) => log::warn!("[WEB] an answer did not finish: {error:?}"),
+    }
+    if let Some(intent) = intent {
+        let join = matches!(intent, BusinessIntent::Network(NetworkIntent::Join(_)));
+        if join {
+            log::info!("[WEB] the page named a network, so the link is joining it");
+            Timer::after(LEAVE_GRACE).await;
         }
-        if let Some(intent) = intent {
-            let join = matches!(intent, BusinessIntent::Network(NetworkIntent::Join(_)));
-            if join {
-                log::info!("[WEB] the page named a network, so the link is joining it");
-                Timer::after(LEAVE_GRACE).await;
-            }
-            watch.bus().send(Intent::Remote(intent)).await;
-            if join {
-                core::future::pending::<()>().await;
-            }
+        watch.bus().send(Intent::Remote(intent)).await;
+        if join {
+            core::future::pending::<()>().await;
         }
-        if reboot {
-            request_reboot(watch.bus()).await;
-        }
+    }
+    if reboot {
+        request_reboot(watch.bus()).await;
     }
 }
 
@@ -383,18 +449,44 @@ async fn answer(
         web: tls::effective_web(watch.web()),
         tls: cfg!(feature = "tls"),
     };
-    if request.method == Method::Get && request.path == "/ws" {
-        watch.note_served();
-        ws::serve(stream, &request, watch, &context, Lane::Control).await;
-        return None;
-    }
-    if remote::try_serve(stream, &request, watch).await {
-        return None;
-    }
+    let control = request.method == Method::Get && request.path == "/ws";
     // The camera rides its own connection: a JPEG write must never queue in front of a sample.
-    if request.method == Method::Get && request.path == "/ws/video" {
+    let video = request.method == Method::Get && request.path == "/ws/video";
+    let remote_target = remote::target(request.method, request.path);
+    let upgrade_key = (control || video || remote_target.is_some())
+        .then(|| request.header("sec-websocket-key").map(String::from))
+        .flatten();
+    // The upgrade paths need no request buffers once the key is copied: freeing them before
+    // the session loop keeps a control lane and a scene lane within the C6 heap.
+    if control {
         watch.note_served();
-        ws::serve(stream, &request, watch, &context, Lane::Video).await;
+        drop(piece);
+        drop(scratch);
+        drop(bytes);
+        ws::serve(
+            stream,
+            upgrade_key.as_deref(),
+            watch,
+            &context,
+            Lane::Control,
+        )
+        .await;
+        return None;
+    }
+    if let Some(target) = remote_target {
+        watch.note_served();
+        drop(piece);
+        drop(scratch);
+        drop(bytes);
+        remote::serve(stream, upgrade_key.as_deref(), watch, target).await;
+        return None;
+    }
+    if video {
+        watch.note_served();
+        drop(piece);
+        drop(scratch);
+        drop(bytes);
+        ws::serve(stream, upgrade_key.as_deref(), watch, &context, Lane::Video).await;
         return None;
     }
     if request.method == Method::Get
@@ -547,4 +639,45 @@ async fn send(stream: &mut Stream<'_, '_>, mut bytes: &[u8]) -> usize {
         }
     }
     sent
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn split(site: Site, sockets: usize) -> (usize, usize) {
+        let mut http = 0;
+        let mut https = 0;
+        for index in 0..sockets {
+            let (port, tls) = site.listener(index, sockets);
+            if tls {
+                assert_eq!(port, HTTPS_PORT);
+                https += 1;
+            } else {
+                assert_eq!(port, HTTP_PORT);
+                http += 1;
+            }
+        }
+        (http, https)
+    }
+
+    #[test]
+    fn a_mixed_station_pool_splits_evenly_and_keeps_two_listeners_per_protocol() {
+        let mixed = Site::Station(WebConfig {
+            http: true,
+            https: true,
+            redirect: false,
+        });
+        assert_eq!(split(mixed, 4), (2, 2));
+        assert_eq!(split(mixed, 16), (8, 8));
+        assert_eq!(split(mixed, 3), (2, 1));
+        let redirect = Site::Station(WebConfig {
+            http: true,
+            https: true,
+            redirect: true,
+        });
+        assert_eq!(split(redirect, 4), (0, 4));
+        assert_eq!(split(Site::Station(WebConfig::HTTP_ONLY), 4), (4, 0));
+        assert_eq!(split(Site::Setup, 3), (3, 0));
+    }
 }

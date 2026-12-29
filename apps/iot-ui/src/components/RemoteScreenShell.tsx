@@ -2,6 +2,10 @@ import { Alert, Anchor, Badge, Button, Group, Stack, Text } from '@mantine/core'
 import { useTranslation } from 'react-i18next';
 import type { ReactNode } from 'react';
 import type { RemoteChannel, RemoteStatus } from '../remoteChannel';
+import {
+  RemoteDisplayPolicy,
+  type DisplayPolicyContext,
+} from './DisplayPolicyControl';
 import { RemoteButtons } from './RemoteButtons';
 
 const STATUS_COLOR: Record<RemoteStatus, string> = {
@@ -24,6 +28,7 @@ export function RemoteScreenShell({
   heading,
   onCloseWindow,
   openWindowBlockedUrl,
+  display,
   children,
 }: {
   title: string;
@@ -36,6 +41,7 @@ export function RemoteScreenShell({
   heading?: string;
   onCloseWindow?: () => void;
   openWindowBlockedUrl?: string | null;
+  display?: DisplayPolicyContext;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -140,6 +146,7 @@ export function RemoteScreenShell({
           <Text size="xs">{t('remote.detachedHint')}</Text>
         </Alert>
       ) : null}
+      {display ? <RemoteDisplayPolicy {...display} /> : null}
       <RemoteButtons channel={channel} />
       {children}
       {compact || standalone ? null : (

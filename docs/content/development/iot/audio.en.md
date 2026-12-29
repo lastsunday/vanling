@@ -3,8 +3,8 @@ title = "Audio Metering Semantics"
 weight = 50
 sort_by = "weight"
 [extra]
-source_file_hash = "8b988ec84ae55987f2630cfe399c26e2b55f01b4"
-translated_at = "2026-12-17T14:04:10Z"
+source_file_hash = "926087c6e694cbd75f925e3b869ffcb6219971a3"
+translated_at = "2026-12-29T09:46:11Z"
 +++
 
 # Audio Metering Semantics
@@ -140,7 +140,7 @@ The tests pin each frequency's gain to an exact integer copy of the module throu
 | Block at the top | The column where clipping happened (latched on the raw peak) | `FULL_SCALE_LSB` |
 | Short dash on the tallest bar | Peak hold: the window's tallest drawn bar and where it sits | `weighted_released_peaks()` |
 | `2.0S` below the sweep | Window length, computed from the constants | `COLUMN_MS` × `ENVELOPE_COLUMNS` |
-| `FPS` bottom-right | The panel's repaint rate; the only strip that belongs to no page | `FPS_WINDOW_MS` |
+| Frame rate bottom-right | The device logical screen's output frame rate (a source icon distinguishes local panel output `PANEL` from remote output `REMOTE`); the only strip that belongs to no page | `FPS_WINDOW_MS` |
 | `TAP TO REC` | The only mark while `IDLE`; no sweep is drawn then | `AudioPhase::Idle` |
 
 ## Metering semantics

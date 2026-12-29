@@ -63,11 +63,13 @@ fn every_route_is_either_bootable_or_transient() {
     }
 }
 
+const SCREEN: [SurfaceRole; MAX_LIGHTS] = [SurfaceRole::Screen, SurfaceRole::Absent];
+
 fn lap(board: Backed) -> Vec<PageId> {
     let mut walked = Vec::new();
     let mut page = PageId::Input;
     for _ in 0..PageId::ALL.len() {
-        page = page.next_page(board);
+        page = page.next_page(board, SCREEN);
         if page == PageId::Input {
             break;
         }
@@ -241,6 +243,36 @@ fn one_lap_visits_exactly_the_pages_the_board_backs() {
 }
 
 #[test]
+fn a_lamp_role_gates_the_rgb_page_and_a_screen_role_gates_lighting() {
+    let lamp = [SurfaceRole::Lamp, SurfaceRole::Absent];
+    assert!(PageId::Lighting.is_backed(Backed::NONE));
+    assert!(!PageId::Lighting.is_available(Backed::NONE, lamp));
+    assert!(PageId::Rgb.is_available(Backed::NONE, lamp));
+    assert!(!PageId::Rgb.is_available(Backed::NONE, SCREEN));
+    let walked = lap(Backed::NONE);
+    assert_eq!(
+        walked,
+        [
+            PageId::Env,
+            PageId::System,
+            PageId::Text,
+            PageId::Widgets,
+            PageId::Advanced,
+            PageId::Feedback,
+            PageId::Extended,
+            PageId::Chart,
+            PageId::Data,
+            PageId::Planner,
+            PageId::Records,
+            PageId::List,
+            PageId::Scroll,
+            PageId::Lighting,
+            PageId::Menu,
+        ]
+    );
+}
+
+#[test]
 fn every_page_the_board_can_back_is_shown_on_the_way_round() {
     for (motion, audio, playback, camera, network) in [
         (false, false, false, false, false),
@@ -269,7 +301,7 @@ fn every_page_the_board_can_back_is_shown_on_the_way_round() {
         let backed: Vec<PageId> = cycle
             .iter()
             .copied()
-            .filter(|page| page.is_backed(wired))
+            .filter(|page| page.is_available(wired, SCREEN))
             .collect();
         assert!(
             !backed.is_empty(),
@@ -280,7 +312,7 @@ fn every_page_the_board_can_back_is_shown_on_the_way_round() {
             let mut seen = Vec::new();
             let mut page = start;
             for _ in 0..backed.len() {
-                page = page.next_page(wired);
+                page = page.next_page(wired, SCREEN);
                 seen.push(page);
             }
             let mut expected = backed.clone();

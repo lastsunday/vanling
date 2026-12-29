@@ -20,6 +20,7 @@ pub mod lighting;
 pub mod nav;
 pub mod network;
 pub mod recording;
+pub mod rgb;
 pub mod server;
 pub mod settings;
 pub mod speaker;

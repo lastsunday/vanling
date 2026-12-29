@@ -36,8 +36,8 @@ pub trait Renderer {
 
     fn step(&mut self, now_ms: u32) -> Drive;
 
-    /// The panel's geometry as of the frame this renderer last painted, for the hit test that
-    /// runs before the next one. Only the panel answers.
+    /// The geometry as of the frame this renderer last published or painted, for the hit test
+    /// that runs before the next one. Renderers without pages answer `None`.
     fn layout(&self) -> Option<Layout> {
         None
     }

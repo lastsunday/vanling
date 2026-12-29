@@ -102,8 +102,8 @@ export const VIEW_FIELDS: Record<View, string[] | null> = {
   attitude: ['backed', 'input', 'motion'],
   audio: ['backed', 'audio', 'level', 'playback', 'muted', 'volume', 'recordings'],
   camera: ['backed'],
-  display: ['page', 'roles', 'display', 'backlight'],
-  rgb: ['roles', 'lights', 'backlight', 'glow'],
+  display: ['page', 'roles', 'display', 'backlight', 'glow'],
+  rgb: ['roles', 'lights'],
   network: ['link'],
   system: ['health', 'dropped', 'page', 'server', 'roles', 'backed'],
   mirror: [...REMOTE_FIELDS],
@@ -164,20 +164,20 @@ function syntheticModules(state: DeviceState | null): ManifestModule[] {
       type: 'display',
       instance: 0,
       version: '1.0',
-      fields: ['page', 'roles', 'display'],
+      fields: ['page', 'roles', 'display', 'backlight', 'glow'],
       groups: ['display'],
-      actions: ['page', 'display'],
+      actions: ['page', 'display', 'lighting', 'glow'],
       assets: [],
     });
   }
-  if (screen || lamp) {
+  if (lamp) {
     modules.push({
       type: 'lights',
       instance: 0,
       version: '1.0',
-      fields: ['roles', 'lights', 'backlight', 'glow'],
+      fields: ['roles', 'lights'],
       groups: ['rgb'],
-      actions: ['light', 'lighting', 'lamp', 'glow'],
+      actions: ['light', 'lamp'],
       assets: [],
     });
   }

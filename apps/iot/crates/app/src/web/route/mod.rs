@@ -307,10 +307,10 @@ pub(crate) fn write_manifest(out: &mut impl Sink, state: Option<&WebState>) -> b
     let backed = state.map_or(0, |state| state.backed);
     let default_page = state.is_none();
     let network = backed & 16 != 0 || (default_page && cfg!(feature = "wifi"));
-    // Logical screen 0 exists whenever the page model is compiled in; panel presence is
-    // a runtime output fact and never removes the display or remote entries.
-    let screen = has_screen || cfg!(feature = "page-model");
-    let lamp = has_lamp || (default_page && cfg!(feature = "page-model"));
+    // Surface roles decide which control modules exist; the compiled page model does not
+    // grant a screen or lamp to a board that carries neither.
+    let screen = has_screen;
+    let lamp = has_lamp;
     let motion = backed & 1 != 0;
     let audio = backed & 2 != 0;
     let playback = backed & 4 != 0;
@@ -349,17 +349,17 @@ pub(crate) fn write_manifest(out: &mut impl Sink, state: Option<&WebState>) -> b
         && (!screen
             || emit(
                 "display",
-                &["page", "roles", "display"],
+                &["page", "roles", "display", "backlight", "glow"],
                 &["display"],
-                &["page", "display"],
+                &["page", "display", "lighting", "glow"],
                 &[],
             ))
-        && (!(screen || lamp)
+        && (!lamp
             || emit(
                 "lights",
-                &["roles", "lights", "backlight", "glow"],
+                &["roles", "lights"],
                 &["rgb"],
-                &["light", "lighting", "lamp", "glow"],
+                &["light", "lamp"],
                 &[],
             ))
         && (!motion || emit("motion", &["motion"], &["state"], &[], &[]))

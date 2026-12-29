@@ -125,7 +125,7 @@ dB SPL = dBFS + SPL_OFFSET_DECIBELS
 | 顶端方块 | 削波发生的那一列（按未加权峰值锁存） | `FULL_SCALE_LSB` |
 | 最高柱上的短横线 | 峰值保持：窗内最高（计权）柱及其位置 | `weighted_released_peaks()` |
 | 扫带下方 `2.0S` | 窗长，由常量算出 | `COLUMN_MS` × `ENVELOPE_COLUMNS` |
-| 右下 `FPS` | 面板重绘率，唯一不属于任何一页的条带 | `FPS_WINDOW_MS` |
+| 右下帧率槽 | 设备逻辑屏输出帧率（来源图标区分本地面板输出 `PANEL` / 远程输出 `REMOTE`），唯一不属于任何一页的条带 | `FPS_WINDOW_MS` |
 | `TAP TO REC` | `IDLE` 时唯一的提示，此时不画扫描条 | `AudioPhase::Idle` |
 
 ## 计量语义

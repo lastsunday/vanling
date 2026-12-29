@@ -8,7 +8,7 @@ use embassy_futures::select::{Either, select};
 use embassy_time::{Duration, Instant, Timer};
 use iot_core::remote::{FrameKind, Generations, Header};
 use iot_core::web::json::Object;
-use iot_core::web::{Method, Request, Response, Status};
+use iot_core::web::{Method, Response, Status};
 
 use super::LinkWatch;
 use super::tls::Stream;
@@ -24,27 +24,21 @@ const AUTH_WINDOW: Duration = Duration::from_secs(5);
 const TICK: Duration = Duration::from_millis(25);
 const ACK_TIMEOUT: Duration = Duration::from_millis(1_000);
 
-/// Serves a remote WebSocket GET; returns whether the path matched.
-pub(super) async fn try_serve(
-    stream: &mut Stream<'_, '_>,
-    request: &Request<'_>,
-    watch: &LinkWatch,
-) -> bool {
-    if request.method != Method::Get {
-        return false;
-    }
-    let Some(form) = remote_form(request.path) else {
-        return false;
-    };
-    watch.note_served();
-    serve(stream, request, watch, form).await;
-    true
+#[derive(Clone, Copy)]
+pub(super) enum Target {
+    Mirror,
+    Scene,
 }
 
-fn remote_form(path: &str) -> Option<Form> {
+/// Which remote channel a request names, if any.
+pub(super) fn target(method: Method, path: &str) -> Option<Target> {
+    if method != Method::Get {
+        return None;
+    }
     match path {
-        "/ws/mirror" => Some(Form::Mirror),
-        "/ws/scene" => Some(Form::Scene),
+        // Mirror needs a pixel framebuffer; scene-only builds leave it unmounted.
+        "/ws/mirror" if cfg!(feature = "raster") => Some(Target::Mirror),
+        "/ws/scene" => Some(Target::Scene),
         _ => None,
     }
 }
@@ -52,14 +46,18 @@ fn remote_form(path: &str) -> Option<Form> {
 /// Serves one remote channel after a successful key hello; always drops its view.
 pub(super) async fn serve(
     stream: &mut Stream<'_, '_>,
-    request: &Request<'_>,
+    key: Option<&str>,
     watch: &LinkWatch,
-    form: Form,
+    target: Target,
 ) -> bool {
     let remote = watch.ctx.remote;
-    let Some(key) = request.header("sec-websocket-key") else {
+    let Some(key) = key else {
         let _ = ws::write_http(stream, Response::text(Status::BadRequest, "no key")).await;
         return true;
+    };
+    let form = match target {
+        Target::Mirror => Form::Mirror,
+        Target::Scene => Form::Scene,
     };
     if !ws::handshake(stream, key).await {
         return true;
@@ -109,7 +107,7 @@ pub(super) async fn serve(
                     let text = &rx[payload];
                     if view.is_none() {
                         let Ok(text) = core::str::from_utf8(text) else {
-                            let _ = error(stream, watch, ErrorCode::BadRequest, None).await;
+                            let _ = reject(stream, watch, ErrorCode::BadRequest, None).await;
                             closed = true;
                             break;
                         };
@@ -117,14 +115,14 @@ pub(super) async fn serve(
                             Ok(hello) => {
                                 if !watch.key().matches(&hello.key) {
                                     let _ =
-                                        error(stream, watch, ErrorCode::Unauthorized, None).await;
+                                        reject(stream, watch, ErrorCode::Unauthorized, None).await;
                                     closed = true;
                                     break;
                                 }
                                 let Some(current) = remote.current_generations(hello.screen_id)
                                 else {
                                     let _ =
-                                        error(stream, watch, ErrorCode::Unsupported, None).await;
+                                        reject(stream, watch, ErrorCode::Unsupported, None).await;
                                     closed = true;
                                     break;
                                 };
@@ -154,7 +152,7 @@ pub(super) async fn serve(
                                         }
                                     }
                                     Err(hub::AttachError::Capability) => {
-                                        let _ = error(
+                                        let _ = reject(
                                             stream,
                                             watch,
                                             ErrorCode::Capability,
@@ -165,7 +163,7 @@ pub(super) async fn serve(
                                         break;
                                     }
                                     Err(hub::AttachError::Unsupported) => {
-                                        let _ = error(
+                                        let _ = reject(
                                             stream,
                                             watch,
                                             ErrorCode::Unsupported,
@@ -178,14 +176,14 @@ pub(super) async fn serve(
                                 }
                             }
                             Err(code) => {
-                                let _ = error(stream, watch, code, None).await;
+                                let _ = reject(stream, watch, code, None).await;
                                 closed = true;
                                 break;
                             }
                         }
                     } else if let Some(active) = view {
                         let Ok(text) = core::str::from_utf8(text) else {
-                            let _ = error(stream, watch, ErrorCode::BadRequest, None).await;
+                            let _ = reject(stream, watch, ErrorCode::BadRequest, None).await;
                             closed = true;
                             break;
                         };
@@ -240,8 +238,24 @@ pub(super) async fn serve(
             }
             if let Some(out) = remote.take_outgoing(active) {
                 let header = wire::binary_header(out.kind, out.seq, out.generations);
-                let bytes = header.encode_frame(&out.payload);
-                match ws::send_frame(stream, 0x02, &bytes, Some(watch), true).await {
+                let payload = &out.payload;
+                let mut wire_head = [0u8; iot_core::remote::HEADER_BYTES];
+                header.encode(&mut wire_head);
+                let mut head = [0u8; iot_core::remote::HEADER_BYTES + 4];
+                head[..iot_core::remote::HEADER_BYTES].copy_from_slice(&wire_head);
+                let prefix = payload.prefix();
+                let used = iot_core::remote::HEADER_BYTES + prefix.len();
+                head[iot_core::remote::HEADER_BYTES..used].copy_from_slice(prefix);
+                match ws::send_frame_parts(
+                    stream,
+                    0x02,
+                    &head[..used],
+                    payload.body(),
+                    Some(watch),
+                    true,
+                )
+                .await
+                {
                     Written::Sent | Written::TimedOut => {
                         inflight = Some((out.seq, Instant::now()));
                         continue 'serve;
@@ -293,12 +307,32 @@ async fn error(
     ws::send_text(stream, text.as_bytes(), watch).await
 }
 
+/// Sends the protocol error and then a close frame, so a browser reports the error code
+/// instead of turning the socket teardown into a transport failure.
+async fn reject(
+    stream: &mut Stream<'_, '_>,
+    watch: &LinkWatch,
+    code: ErrorCode,
+    generations: Option<Generations>,
+) -> bool {
+    let sent = error(stream, watch, code, generations).await;
+    let _ = ws::close(stream, close_code(code), Some(watch)).await;
+    sent
+}
+
+fn close_code(code: ErrorCode) -> u16 {
+    match code {
+        ErrorCode::BadRequest => 1002,
+        _ => 1008,
+    }
+}
+
 async fn apply_generation_message<'a, T>(
     stream: &mut Stream<'_, '_>,
     watch: &LinkWatch,
     remote: &'static RemoteHub,
     view: u32,
-    object: &'a Object,
+    object: &'a Object<'_>,
     parse: impl FnOnce(&'a Object) -> Option<T>,
     apply: impl FnOnce(&RemoteHub, Generations, T) -> Result<(), InputError>,
 ) -> bool {
@@ -338,6 +372,8 @@ async fn handle_text(
             };
             if remote.ack(view, seq) || inflight.is_some_and(|(sent, _)| sent == seq) {
                 *inflight = None;
+                // A deferred scene update asks for a fresh snapshot once its view is free.
+                watch.wake_render();
             }
             true
         }
@@ -518,12 +554,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn protocol_rejections_use_a_normal_websocket_close_code() {
+        assert_eq!(close_code(ErrorCode::BadRequest), 1002);
+        assert_eq!(close_code(ErrorCode::Unauthorized), 1008);
+        assert_eq!(close_code(ErrorCode::Capability), 1008);
+        assert_eq!(close_code(ErrorCode::Unsupported), 1008);
+        assert_eq!(close_code(ErrorCode::Version), 1008);
+    }
+
+    #[test]
     fn the_legacy_websocket_stays_on_its_control_lane_and_remote_paths_are_exact() {
         assert!(remote_form("/ws").is_none());
         assert!(remote_form("/ws/").is_none());
         assert!(remote_form("/ws/mirror/").is_none());
         assert!(remote_form("/ws/scene?x=1").is_none());
-        assert!(remote_form("/ws/mirror").is_some());
+        assert_eq!(
+            remote_form("/ws/mirror").is_some(),
+            cfg!(feature = "raster")
+        );
         assert!(remote_form("/ws/semantic").is_none());
         assert!(remote_form("/ws/scene").is_some());
     }

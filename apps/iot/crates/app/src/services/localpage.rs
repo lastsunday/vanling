@@ -6,7 +6,7 @@ use crate::shared::model::DeviceState;
 use crate::shared::route::PageId;
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot};
 use crate::shared::surface::Panel;
-#[cfg(test)]
+#[cfg(all(test, feature = "localpage"))]
 use crate::shared::surface::{finish, headless};
 use crate::shared::ui::interaction::pointer::{Picture, Pointers};
 use crate::shared::ui::interaction::target::Target;
@@ -61,6 +61,7 @@ use super::http::HttpPage;
 use super::lighting::LightingPage;
 use super::nav::NavService;
 use super::network::NetworkService;
+use super::rgb::RgbPage;
 use super::server::ServerPage;
 use super::speaker::SpeakerPage;
 use super::system::SystemPage;
@@ -84,7 +85,7 @@ use self::text::TextPage;
 use self::widgets::WidgetsPage;
 
 /// Test-only: what the painter would hand the next input.
-#[cfg(test)]
+#[cfg(all(test, feature = "localpage"))]
 pub(crate) fn layout_of(page: &dyn LocalPage, id: PageId) -> Layout {
     let mut snapshot = FrameSnapshot {
         page: id,
@@ -125,6 +126,7 @@ pub fn descriptor(page: PageId) -> PageDescriptor {
         PageId::List => ListPage::descriptor(),
         PageId::Scroll => ScrollDemoPage::descriptor(),
         PageId::Lighting => LightingPage::descriptor(),
+        PageId::Rgb => RgbPage::descriptor(),
         PageId::Http => HttpPage::descriptor(),
         PageId::Server => ServerPage::descriptor(),
         PageId::Headless => HeadlessService::descriptor(),
@@ -161,6 +163,7 @@ pub(super) struct Pages {
     list: ListPage,
     scroll_demo: ScrollDemoPage,
     lighting: LightingPage,
+    rgb: RgbPage,
     http: HttpPage,
     server: ServerPage,
     system: SystemPage,
@@ -232,6 +235,7 @@ impl Services {
             PageId::List => &self.pages.list,
             PageId::Scroll => &self.pages.scroll_demo,
             PageId::Lighting => &self.pages.lighting,
+            PageId::Rgb => &self.pages.rgb,
             PageId::Http => &self.pages.http,
             PageId::Server => &self.pages.server,
             PageId::Headless => &self.headless,
@@ -262,6 +266,7 @@ impl Services {
             PageId::List => &mut self.pages.list,
             PageId::Scroll => &mut self.pages.scroll_demo,
             PageId::Lighting => &mut self.pages.lighting,
+            PageId::Rgb => &mut self.pages.rgb,
             PageId::Http => &mut self.pages.http,
             PageId::Server => &mut self.pages.server,
             PageId::Headless => &mut self.headless,
@@ -299,7 +304,7 @@ impl Services {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "localpage"))]
 impl Services {
     pub(crate) fn widgets(&mut self) -> &mut WidgetsPage {
         &mut self.pages.widgets
@@ -311,9 +316,9 @@ impl Services {
 }
 
 impl NavService {
-    /// The button's page bindings; a panel-less board has no page to turn.
+    /// The button's page bindings; a build without page views has no page to turn.
     pub(super) fn from_anywhere(op: &InputIntent, state: &DeviceState) -> Option<BusinessIntent> {
-        if !state.has_screen() || state.page() == PageId::Headless {
+        if state.page() == PageId::Headless {
             return None;
         }
         match op.event {

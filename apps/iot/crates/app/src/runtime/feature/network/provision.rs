@@ -47,12 +47,12 @@ where
         "[WIFI] setup mode: an access point, a lease for whoever joins it, and the page at \
          {BASE_URL}"
     );
-    let mut buffers = PageBuffers::<PAGE_SOCKETS, PAGE_RX_BYTES, PAGE_TX_BYTES>::new();
+    let mut buffers = PageBuffers::new(PAGE_SOCKETS, PAGE_RX_BYTES, PAGE_TX_BYTES);
     match join4(
         runner.run(),
         leases(stack),
         names(stack),
-        serve_page::<PAGE_SOCKETS, PAGE_RX_BYTES, PAGE_TX_BYTES>(
+        serve_page::<PAGE_SOCKETS>(
             &mut buffers,
             stack,
             mac,

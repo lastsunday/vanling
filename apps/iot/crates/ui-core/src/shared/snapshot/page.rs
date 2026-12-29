@@ -548,6 +548,30 @@ impl<'a> PageContext<'a> {
 }
 
 impl PageSnapshot {
+    /// Whether `page` draws the same fields here and in `other`; records for other pages wait
+    /// until they are shown. The scroll frame is the active page's, so it always compares.
+    pub fn draws_eq(&self, page: PageId, other: &Self) -> bool {
+        self.scroll == other.scroll
+            && match page {
+                PageId::Network => self.network == other.network,
+                PageId::Http => self.http_page == other.http_page,
+                PageId::Server => self.server_page == other.server_page,
+                PageId::System => self.system_page == other.system_page,
+                PageId::Text => self.text == other.text,
+                PageId::Widgets => self.widgets == other.widgets,
+                PageId::Advanced => self.advanced == other.advanced,
+                PageId::Feedback => self.feedback == other.feedback && self.toast == other.toast,
+                PageId::Extended => self.extended == other.extended,
+                PageId::Chart => self.chart == other.chart,
+                PageId::Data => self.data == other.data,
+                PageId::Planner => self.planner == other.planner,
+                PageId::Records => self.records == other.records,
+                PageId::List => self.list == other.list,
+                PageId::Scroll => self.scroll_demo == other.scroll_demo,
+                _ => true,
+            }
+    }
+
     pub fn animating(&self, page: PageId) -> bool {
         self.scroll.moving
             || self.scroll.bar_active

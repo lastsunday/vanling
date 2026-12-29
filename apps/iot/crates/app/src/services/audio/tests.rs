@@ -215,7 +215,7 @@ fn a_recording_only_page_draws_no_meter() {
 fn a_routed_tap_on_the_record_button_reaches_the_recorder() {
     let mut state = listed(&[]);
     let backed = state.backed;
-    state.nav.go(PageId::Audio, backed);
+    state.nav.go(PageId::Audio, backed, state.surface_roles);
     let layout = layout_for(&snapshot(&state));
     assert_eq!(
         routed_tap(&layout, RECORD_TAG, &state),
@@ -233,7 +233,7 @@ fn a_routed_tap_on_the_record_button_falls_back_to_capture_without_storage() {
     let mut state = audio_only();
     state.recording.set_summaries(&[]);
     let backed = state.backed;
-    state.nav.go(PageId::Audio, backed);
+    state.nav.go(PageId::Audio, backed, state.surface_roles);
     let layout = layout_for(&snapshot(&state));
     assert_eq!(
         routed_tap(&layout, RECORD_TAG, &state),
@@ -329,7 +329,7 @@ fn a_board_without_recording_storage_ignores_every_action() {
 fn a_routed_tap_reaches_the_row_button_under_it() {
     let mut state = listed(&[4, 9]);
     let backed = state.backed;
-    state.nav.go(PageId::Audio, backed);
+    state.nav.go(PageId::Audio, backed, state.surface_roles);
     let layout = layout_for(&snapshot(&state));
     assert_eq!(
         routed_tap(&layout, Action::play(0), &state),

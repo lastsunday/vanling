@@ -88,7 +88,7 @@ export function availableSections(resolved: ResolvedManifest, state: DeviceState
   const hasLamp = state.roles.includes(ROLE_LAMP);
   const sections: SectionId[] = ['basic-info'];
 
-  if (views.has('display') || (hasScreen && views.has('rgb'))) {
+  if (views.has('display') && hasScreen) {
     sections.push('display-screen');
   }
   if (views.has('rgb') && hasLamp) {

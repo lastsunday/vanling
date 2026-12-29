@@ -2,12 +2,23 @@ language: 'typescript'
 layer: 'application'
 tags: ['iot', 'web']
 
+fileGroups:
+  build-inputs:
+    - '**/*'
+    - '/apps/iot/crates/ui-core/**'
+    - '/apps/iot/Cargo.toml'
+    - '/apps/iot/Cargo.lock'
+    - '/apps/iot/.cargo/config.toml'
+    - '/rust-toolchain.toml'
+
 tasks:
   build:
     command: 'pnpm'
     args: ['run', 'build']
     deps:
       - ~:ensure-deps
+    inputs:
+      - '@group(build-inputs)'
     outputs:
       - 'dist'
   typecheck:

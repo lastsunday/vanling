@@ -12,7 +12,7 @@ import {
   CAP_SCENE_TILES,
   generationsOf,
 } from '../src/remoteProtocol';
-import type { Manifest } from '../src/schemas';
+import type { DeviceState, Manifest } from '../src/schemas';
 import { DeviceHistory } from '../src/ring';
 import { info, makeEntry, manifest, state } from './fixtures';
 
@@ -235,6 +235,43 @@ describe('device card remote sections', () => {
     host.snapshot = openSnapshot({ manifest: { ...manifest, version: 99 } });
     renderCard();
     expect(screen.queryByRole('button', { name: 'Pixel mirror' })).toBeNull();
+  });
+
+  it('offers only the scene entry for a panel-less lamp device', async () => {
+    const c6State: DeviceState = {
+      ...state,
+      roles: [2, 0] as DeviceState['roles'],
+      backed: 0,
+      display: { policy: 1, panelPresent: false },
+    };
+    const c6Manifest: Manifest = {
+      ...manifest,
+      modules: [
+        ...manifest.modules.filter((module) =>
+          ['system', 'display', 'lights'].includes(module.type),
+        ),
+        {
+          type: 'remote-scene',
+          instance: 0,
+          version: '1.0',
+          fields: ['screen'],
+          groups: ['remote'],
+          actions: [],
+          assets: ['/ws/scene'],
+        },
+      ],
+    };
+    host.snapshot = openSnapshot({ manifest: c6Manifest, state: c6State });
+    renderCard();
+    expect(screen.getByRole('button', { name: 'Scene render' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Pixel mirror' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Scene render' }));
+    await waitForTemporarySection('scene');
+    expect(host.mounted.at(-1)).toEqual({
+      form: 'scene',
+      capabilities: CAP_SCENE | CAP_SCENE_TILES,
+    });
   });
 
   it('opens one temporary remote section at a time and closes each channel when switching', async () => {

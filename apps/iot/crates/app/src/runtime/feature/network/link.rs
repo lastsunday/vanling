@@ -376,12 +376,16 @@ where
                 watch.heap_free()
             );
             let web = tls::effective_web(watch.web());
-            let page = web::serve::<
-                { limits::STA_PAGE_SOCKETS },
-                { limits::STA_RX_BYTES },
-                { limits::STA_TX_BYTES },
-            >(
-                &mut *page_buffers.get_or_insert_with(|| Box::new(web::StationBuffers::new())),
+            if page_buffers
+                .as_ref()
+                .is_some_and(|buffers| !buffers.matches(web))
+            {
+                page_buffers = None;
+            }
+            let buffers =
+                page_buffers.get_or_insert_with(|| Box::new(web::StationBuffers::station(web)));
+            let page = web::serve::<{ limits::STA_PAGE_SOCKETS }>(
+                buffers,
                 *stack,
                 watch.hardware(),
                 watch,

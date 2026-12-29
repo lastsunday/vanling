@@ -31,8 +31,7 @@ impl NetworkService {
         state: &DeviceState,
     ) -> (Option<Command>, Effects) {
         (
-            self.draft
-                .apply(*intent, &state.network, state.has_screen()),
+            self.draft.apply(*intent, &state.network, state.has_panel()),
             Effects::NONE,
         )
     }

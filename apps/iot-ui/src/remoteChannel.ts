@@ -85,6 +85,10 @@ function sameGenerations(left: Generations, right: Generations): boolean {
   );
 }
 
+const INITIAL_OPEN_DELAY_MS = 0;
+const RETRY_BASE_MS = 200;
+const MAX_CONNECT_RETRIES = 2;
+
 /** One WebSocket per mounted remote view; hello authenticates the key, no SharedWorker. */
 export function useRemoteChannel({
   form,
@@ -104,6 +108,7 @@ export function useRemoteChannel({
   const [mirrorConfig, setMirrorConfig] = useState<MirrorConfig | null>(null);
   const [attempt, setAttempt] = useState(0);
   const socketRef = useRef<WebSocket | null>(null);
+  const detachedRef = useRef(false);
   const generationsRef = useRef<Generations | null>(null);
   const pointerSeqRef = useRef(0);
   const onFrameRef = useRef(onFrame);
@@ -131,10 +136,16 @@ export function useRemoteChannel({
   useEffect(() => {
     let cancelled = false;
     let errored = false;
+    let reported = false;
+    let terminal = false;
+    let live = false;
+    let retries = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let socket: WebSocket | null = null;
     let queue: Promise<void> = Promise.resolve();
     pointerSeqRef.current = 0;
     socketRef.current = null;
+    detachedRef.current = false;
     updateGenerations(null);
     setStatus('connecting');
     setError(null);
@@ -157,12 +168,15 @@ export function useRemoteChannel({
     const handleText = (text: string, ws: WebSocket) => {
       const message = parseServerMessage(text);
       if (!message) {
+        reported = true;
         setError('bad-message');
         return;
       }
       switch (message.t) {
         case 'ready':
+          live = true;
           errored = false;
+          reported = false;
           setError(null);
           updateGenerations(message.generations);
           setCaps(message.capabilities);
@@ -182,12 +196,16 @@ export function useRemoteChannel({
             updateGenerations(message.generations);
             break;
           }
+          terminal = true;
           errored = true;
+          reported = true;
           setError(message.code);
           setStatus('error');
           break;
         case 'detach':
+          terminal = true;
           errored = true;
+          reported = true;
           updateGenerations(null);
           setError(message.reason || 'detached');
           setStatus('detached');
@@ -209,6 +227,7 @@ export function useRemoteChannel({
     const handleBinary = async (bytes: Uint8Array, ws: WebSocket) => {
       const decoded = decodeFrame(bytes);
       if (!decoded) {
+        reported = true;
         setError('bad-frame');
         return;
       }
@@ -221,6 +240,7 @@ export function useRemoteChannel({
       } else if (header.kind === FrameKind.Capability) {
         const nextCaps = decodeCapabilityPayload(payload);
         if (nextCaps === null) {
+          reported = true;
           setError('bad-frame');
           return;
         }
@@ -237,6 +257,26 @@ export function useRemoteChannel({
       if (payloadType) {
         sendJson(ws, encodeAck(header.seq, header.generations));
       }
+    };
+
+    const schedule = (run: () => void, delay: number) => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+      }
+      timer = setTimeout(() => {
+        timer = undefined;
+        if (!cancelled) {
+          run();
+        }
+      }, delay);
+    };
+
+    const startAttempt = () => {
+      errored = false;
+      reported = false;
+      setStatus('connecting');
+      setError(null);
+      connect();
     };
 
     const connect = () => {
@@ -286,13 +326,18 @@ export function useRemoteChannel({
             })
             .catch(() => {
               if (!cancelled) {
+                reported = true;
                 setError('bad-frame');
               }
             });
         };
         ws.onerror = () => {
-          if (!cancelled) {
-            errored = true;
+          if (cancelled || detachedRef.current) {
+            return;
+          }
+          errored = true;
+          if (!reported) {
+            reported = true;
             setError('connection-error');
           }
         };
@@ -303,6 +348,18 @@ export function useRemoteChannel({
           if (socketRef.current === ws) {
             socketRef.current = null;
           }
+          if (!live && !terminal && !detachedRef.current) {
+            errored = true;
+            if (!reported) {
+              reported = true;
+              setError('connection-error');
+            }
+            if (retries < MAX_CONNECT_RETRIES) {
+              retries += 1;
+              schedule(startAttempt, RETRY_BASE_MS * 2 ** (retries - 1));
+              return;
+            }
+          }
           setStatus((previous) => {
             if (previous === 'detached') {
               return previous;
@@ -312,15 +369,24 @@ export function useRemoteChannel({
         };
       } catch (err) {
         if (!cancelled) {
+          terminal = true;
+          errored = true;
+          reported = true;
           setError(errorText(err));
           setStatus('error');
         }
       }
     };
-    connect();
+    // StrictMode runs setup -> cleanup -> setup synchronously; deferring the socket lets the
+    // first cleanup cancel it so the surviving mount opens the only connection.
+    schedule(startAttempt, INITIAL_OPEN_DELAY_MS);
 
     return () => {
       cancelled = true;
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
       queue = Promise.resolve();
       const ws = socket;
       socket = null;
@@ -399,6 +465,7 @@ export function useRemoteChannel({
   const sendCaps = useCallback((next: number) => send(encodeCaps(next)), [send]);
 
   const detach = useCallback(() => {
+    detachedRef.current = true;
     const ws = socketRef.current;
     if (ws && ws.readyState === 1) {
       try {

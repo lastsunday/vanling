@@ -793,16 +793,16 @@ fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
             "{ty} missing from {text}"
         );
     }
-    if cfg!(feature = "page-model") {
-        assert!(text.contains(r#""type":"display""#), "{text}");
-        assert!(
-            text.contains(r#""fields":["page","roles","display"]"#),
-            "{text}"
-        );
-        assert!(text.contains(r#""actions":["page","display"]"#), "{text}");
-    } else {
-        assert!(!text.contains(r#""type":"display""#), "{text}");
-    }
+    assert!(
+        text.contains(
+            r#"{"type":"lights","instance":0,"version":"1.0","fields":["roles","lights"],"groups":["rgb"],"actions":["light","lamp"]}"#
+        ),
+        "{text}"
+    );
+    assert!(
+        !text.contains(r#""type":"display""#),
+        "a lamp-only board has no screen controls: {text}"
+    );
     assert!(text.contains(r#""assets":["/ws/video"]"#), "{text}");
     assert!(text.contains(r#""groups":["media"]"#), "{text}");
     assert!(
@@ -816,16 +816,32 @@ fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
         "{text}"
     );
 
+    let mut screen = WebState::default();
+    screen.roles[0] = 1;
+    let mut screen_out = [0u8; 2_048];
+    let mut sink = Bounded::new(&mut screen_out);
+    assert!(write_manifest(&mut sink, Some(&screen)));
+    let len = sink.written();
+    let screen_text = core::str::from_utf8(&screen_out[..len]).expect("ascii");
+    assert!(
+        screen_text.contains(
+            r#"{"type":"display","instance":0,"version":"1.0","fields":["page","roles","display","backlight","glow"],"groups":["display"],"actions":["page","display","lighting","glow"]}"#
+        ),
+        "{screen_text}"
+    );
+    assert!(
+        !screen_text.contains(r#""type":"lights""#),
+        "a screen-only board has no lamp controls: {screen_text}"
+    );
+
     let mut bare = [0u8; 2_048];
     let mut sink = Bounded::new(&mut bare);
     assert!(write_manifest(&mut sink, None));
     let len = sink.written();
     let text = core::str::from_utf8(&bare[..len]).expect("ascii");
     assert!(text.contains(r#""type":"system""#), "{text}");
-    if cfg!(feature = "page-model") {
-        assert!(text.contains(r#""type":"display""#), "{text}");
-        assert!(text.contains(r#""type":"lights""#), "{text}");
-    }
+    assert!(!text.contains(r#""type":"display""#), "{text}");
+    assert!(!text.contains(r#""type":"lights""#), "{text}");
     if cfg!(feature = "wifi") {
         assert!(text.contains(r#""type":"network""#), "{text}");
     }
@@ -841,6 +857,8 @@ fn remote_entries_follow_compiled_support_and_ignore_panel_presence() {
     assert!(write_manifest(&mut sink, Some(&state)));
     let len = sink.written();
     let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert!(text.contains(r#""type":"lights""#), "{text}");
+    assert!(!text.contains(r#""type":"display""#), "{text}");
     for (ty, asset) in [
         ("remote-mirror", "/ws/mirror"),
         ("remote-scene", "/ws/scene"),

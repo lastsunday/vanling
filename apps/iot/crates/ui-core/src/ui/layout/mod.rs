@@ -103,6 +103,22 @@ impl Tree {
         }
     }
 
+    /// Clears an already-initialised tree for another declaration, writing nodes in place so
+    /// a reusable measurement buffer never materialises the node array on the stack.
+    #[cfg(feature = "page-model")]
+    pub(crate) fn reset(&mut self) {
+        for node in &mut self.nodes {
+            *node = Node::default();
+        }
+        self.len = 0;
+        self.root = NONE;
+        for scroll in &mut self.scrolls {
+            *scroll = ScrollSlot::default();
+        }
+        self.palette = Palette::default();
+        self.probe = None;
+    }
+
     pub(crate) fn new() -> Self {
         Self {
             nodes: [Node::default(); MAX_NODES],

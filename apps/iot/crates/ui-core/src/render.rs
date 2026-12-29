@@ -132,6 +132,7 @@ pub fn render_snapshot_rgb565(
         let screen = PaintScreen {
             instance: 0,
             fps: snapshot.fps,
+            fps_source: snapshot.fps_source,
             debug: snapshot.debug,
             spl_offset_db: 0,
             probe: None,
@@ -148,6 +149,7 @@ pub fn render_snapshot_rgb565(
         let screen = PaintScreen {
             instance: 0,
             fps: snapshot.fps,
+            fps_source: snapshot.fps_source,
             debug: snapshot.debug,
             spl_offset_db: 0,
             probe: None,

@@ -79,12 +79,11 @@ impl RemoteInputs {
             let Some(current) = remote_hub.current_generations(arbiter.screen_id()) else {
                 continue;
             };
-            if !arbiter.versions_match(
+            if !arbiter.structure_matches(
                 current.screen_id,
                 current.topology_gen,
                 current.viewport_gen,
                 current.layout_gen,
-                current.state_epoch,
             ) {
                 let mask = arbiter.held_buttons();
                 if mask != 0 {
@@ -137,13 +136,9 @@ impl RemoteInputs {
             let mut batch = [None; EVENT_BATCH];
             let mut len = 0;
             let state = remote_button_state(&mut self.buttons, remote.screen_id, id);
-            if pressed {
-                state.recognizer.press(now_ms);
-            } else {
-                state
-                    .recognizer
-                    .release(now_ms, &mut |event| push_event(&mut batch, &mut len, event));
-            }
+            shape_button_edge(&mut state.recognizer, pressed, remote.at_ms, &mut |event| {
+                push_event(&mut batch, &mut len, event)
+            });
             for event in batch.into_iter().flatten() {
                 dispatch_input(gestures, intent_bus, id, event, now_ms).await;
             }
@@ -199,6 +194,21 @@ fn arbiter_for(
 ) -> Option<&mut RemoteArbiter> {
     let slot = usize::from(screen_id);
     Some(arbiters.get_mut(slot)?.get_or_insert_with(make))
+}
+
+/// Feed an edge with the device's receipt stamp so a stalled input loop cannot collapse a
+/// press and its later release into one fixed-step tick.
+fn shape_button_edge(
+    recognizer: &mut ButtonRecognizer,
+    pressed: bool,
+    at_ms: u64,
+    emit: &mut dyn FnMut(InputEvent),
+) {
+    if pressed {
+        recognizer.press(at_ms);
+    } else {
+        recognizer.release(at_ms, emit);
+    }
 }
 
 fn remote_button_state(
@@ -274,6 +284,22 @@ mod tests {
                 core::task::Poll::Ready(())
             ),
             "dispatch resolves immediately"
+        );
+    }
+
+    #[test]
+    fn queued_button_edges_keep_their_receipt_time_across_one_input_tick() {
+        let mut recognizer = ButtonRecognizer::new();
+        let mut events = Vec::new();
+        shape_button_edge(&mut recognizer, true, 1_000, &mut |event| {
+            events.push(event)
+        });
+        shape_button_edge(&mut recognizer, false, 1_900, &mut |event| {
+            events.push(event)
+        });
+        assert_eq!(
+            events,
+            alloc::vec![InputEvent::Button(ButtonEvent::LongPress)]
         );
     }
 

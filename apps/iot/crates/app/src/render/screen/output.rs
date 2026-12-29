@@ -117,6 +117,7 @@ impl RemoteOutput {
         FrameOverrides {
             ground: Some(ground),
             fps: Some(context.fps),
+            fps_source: Some(context.fps_source),
             debug: Some(self.overlay),
             ..FrameOverrides::default()
         }
@@ -193,6 +194,7 @@ impl ScreenPainter for RemoteOutput {
                 FrameOverrides {
                     ground: Some(Some(Rgb(0, 0, 0))),
                     fps: Some(context.fps),
+                    fps_source: Some(context.fps_source),
                     debug: Some(self.overlay),
                     camera: Some(readout),
                     ..FrameOverrides::default()

@@ -94,6 +94,7 @@ esp32c6-devkitc-1 = [
   "iot-bsp-esp/esp32c6-devkitc-1",
   "wifi",
   "tls",
+  "remote",
 ]
 esp32s3 = [
   "dep:iot-chip-esp",
@@ -130,7 +131,7 @@ raster = ["iot-ui-core/raster", "page-model"]
 # Physical panel output sink (backlight, flush, camera preview).
 panel = ["raster"]
 # Remote-screen forms: snapshot and WASM scene need page-model; mirror pixels need raster.
-# The S3 product enables the full remote stack, C6 leaves it off.
+# S3 enables the full remote stack; C6 has no framebuffer budget and enables scene only.
 remote = ["page-model"]
 # The radio alone. The setup access point's services come with it: a board with a radio and
 # no screen has no other way to be configured.
@@ -151,8 +152,8 @@ wifi = [
 console-auto = ["esp-println/auto", "iot-chip-esp?/console-auto"]
 console-uart = ["esp-println/uart", "iot-chip-esp?/console-uart"]
 
-# Compatibility aggregate for the full local page stack (page-model + raster + panel). The
-# C6 product leaves it off: the button and the lamp are its whole interface.
+# Compatibility aggregate for the full local page stack (page-model + raster + panel).
+# C6 keeps it off: it has no panel or framebuffer, so only remote scene exposes pages.
 localpage = ["page-model", "raster", "panel"]
 
 # Host testing backend (development machine, no ESP hardware).

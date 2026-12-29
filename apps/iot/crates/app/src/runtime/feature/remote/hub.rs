@@ -22,7 +22,7 @@ use super::wire;
 use super::wire::{ButtonInput, ButtonPhase, ErrorCode, InputError, PointerInput, PointerPhase};
 
 use super::mirror::{self, MirrorKind, MirrorScreen};
-use super::scene::{SceneChunk, SceneScreen};
+use super::scene::{Payload, SceneChunk, SceneScreen};
 
 /// Independent forms share framing and the hub registry, never page or session state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,7 +58,7 @@ pub struct Outgoing {
     pub kind: FrameKind,
     pub seq: u16,
     pub generations: Generations,
-    pub payload: Vec<u8>,
+    pub payload: Payload,
 }
 
 /// Outbox cap per view: a socket that stops draining does not grow without bound.
@@ -74,6 +74,43 @@ struct ViewState {
     detached: bool,
     last_input_seq: u32,
     input_seq_seen: bool,
+    held_pointers: [u32; 8],
+    held_buttons: u64,
+}
+
+impl ViewState {
+    fn pointer_held(&self, id: u8) -> bool {
+        let bit = 1u32 << (id & 31);
+        self.held_pointers[usize::from(id >> 5)] & bit != 0
+    }
+
+    fn set_pointer_held(&mut self, id: u8, held: bool) {
+        let bit = 1u32 << (id & 31);
+        let slot = &mut self.held_pointers[usize::from(id >> 5)];
+        if held {
+            *slot |= bit;
+        } else {
+            *slot &= !bit;
+        }
+    }
+
+    fn button_held(&self, id: u8) -> bool {
+        self.held_buttons & (1u64 << id) != 0
+    }
+
+    fn set_button_held(&mut self, id: u8, held: bool) {
+        let bit = 1u64 << id;
+        if held {
+            self.held_buttons |= bit;
+        } else {
+            self.held_buttons &= !bit;
+        }
+    }
+
+    fn clear_held(&mut self) {
+        self.held_pointers = [0; 8];
+        self.held_buttons = 0;
+    }
 }
 
 pub struct Hub {
@@ -153,6 +190,19 @@ impl Hub {
                     removed = true;
                 }
                 view.detached = true;
+                view.clear_held();
+            } else {
+                let before = previous.presentation(view.screen_id).map(generations_of);
+                let after = self
+                    .topology
+                    .presentation(view.screen_id)
+                    .map(generations_of);
+                if before
+                    .zip(after)
+                    .is_none_or(|(before, after)| !same_structure(before, after))
+                {
+                    view.clear_held();
+                }
             }
         }
         if had_active && !self.views.iter().any(|view| !view.detached) {
@@ -186,7 +236,10 @@ impl Hub {
         if self.controller_lease == Some(view) {
             return;
         }
-        if self.controller_lease.is_some() {
+        if let Some(previous) = self.controller_lease {
+            if let Some(state) = self.views.iter_mut().find(|state| state.id == previous) {
+                state.clear_held();
+            }
             self.pending_buttons.clear();
             self.cancel_remote = true;
         }
@@ -199,12 +252,18 @@ impl Hub {
             .find(|state| state.id == view && !state.detached)
     }
 
-    fn check_view(&self, view: u32, generations: Generations) -> Result<(u8, Form), InputError> {
+    fn current_for_view(&self, view: u32) -> Result<(u8, Generations), InputError> {
         let state = self.active_view(view).ok_or(InputError::Detached)?;
-        if self.current_generations(state.screen_id) != Some(generations) {
-            return Err(InputError::Stale);
+        let current = self
+            .current_generations(state.screen_id)
+            .ok_or(InputError::Detached)?;
+        Ok((state.screen_id, current))
+    }
+
+    fn clear_held_for_view(&mut self, view: u32) {
+        if let Some(state) = self.views.iter_mut().find(|state| state.id == view) {
+            state.clear_held();
         }
-        Ok((state.screen_id, state.form))
     }
 
     fn accept_input_seq(&mut self, view: u32, seq: u32) -> Result<(), InputError> {
@@ -315,6 +374,8 @@ impl Hub {
             detached: false,
             last_input_seq: 0,
             input_seq_seen: false,
+            held_pointers: [0; 8],
+            held_buttons: 0,
         });
         let mut outgoing: Vec<(u32, Outgoing)> = Vec::new();
         let mut snapshot_requested = false;
@@ -347,7 +408,7 @@ impl Hub {
                     if !screen.add_view(view, negotiated) {
                         return Err(AttachError::Capability);
                     }
-                    for (target, seq, chunk) in screen.replay(view, current) {
+                    if let Some((target, seq, chunk)) = screen.replay(view, current) {
                         outgoing.push((target, scene_outgoing(seq, current, &chunk)));
                     }
                     if !screen.has_baseline() {
@@ -452,35 +513,45 @@ impl Hub {
         let Some(generations) = self.current_generations(screen_id) else {
             return false;
         };
-        let mut outgoing: Vec<(u32, Outgoing)> = Vec::new();
-        let accepted = match form {
+        match form {
             Form::Mirror => {
-                let Some(screen) = self.mirror_mut(screen_id) else {
-                    return false;
+                let outgoing = {
+                    let Some(screen) = self.mirror_mut(screen_id) else {
+                        return false;
+                    };
+                    if screen.flow(view).and_then(|w| w.inflight()) != Some(seq) {
+                        return false;
+                    }
+                    screen.ack(view, seq).map(|(next_seq, frame)| {
+                        (view, mirror_outgoing(next_seq, generations, &frame))
+                    })
                 };
-                if screen.flow(view).and_then(|w| w.inflight()) != Some(seq) {
-                    return false;
-                }
-                if let Some((next_seq, frame)) = screen.ack(view, seq) {
-                    outgoing.push((view, mirror_outgoing(next_seq, generations, &frame)));
+                if let Some((target, frame)) = outgoing {
+                    self.push_to(target, frame);
                 }
                 true
             }
             Form::Scene => {
-                let Some(screen) = self.scene_mut(screen_id) else {
-                    return false;
+                let (send, request) = {
+                    let Some(screen) = self.scene_mut(screen_id) else {
+                        return false;
+                    };
+                    if !screen.accepting_ack(view, seq) {
+                        return false;
+                    }
+                    let send = screen.ack(view, seq);
+                    (send, screen.needs_snapshot())
                 };
-                if !screen.accepting_ack(view, seq) {
-                    return false;
+                if request {
+                    self.request_snapshot(screen_id);
                 }
-                for (target, next_seq, chunk) in screen.ack(view, seq) {
-                    outgoing.push((target, scene_outgoing(next_seq, generations, &chunk)));
+                if let Some((target, next_seq, chunk)) = send {
+                    let frame = scene_outgoing(next_seq, generations, &chunk);
+                    self.push_to(target, frame);
                 }
                 true
             }
-        };
-        self.push_many(outgoing);
-        accepted
+        }
     }
 
     /// Times out the in-flight frame of one view and retransmits or advances it.
@@ -492,35 +563,41 @@ impl Hub {
         let Some(generations) = self.current_generations(screen_id) else {
             return false;
         };
-        let mut outgoing: Vec<(u32, Outgoing)> = Vec::new();
-        let timed_out = match form {
+        match form {
             Form::Mirror => {
-                let Some(screen) = self.mirror_mut(screen_id) else {
-                    return false;
+                let outgoing = {
+                    let Some(screen) = self.mirror_mut(screen_id) else {
+                        return false;
+                    };
+                    let Some(seq) = screen.flow(view).and_then(|w| w.inflight()) else {
+                        return false;
+                    };
+                    screen.timeout(view, seq).map(|(next_seq, frame)| {
+                        (view, mirror_outgoing(next_seq, generations, &frame))
+                    })
                 };
-                let Some(seq) = screen.flow(view).and_then(|w| w.inflight()) else {
-                    return false;
-                };
-                if let Some((next_seq, frame)) = screen.timeout(view, seq) {
-                    outgoing.push((view, mirror_outgoing(next_seq, generations, &frame)));
+                if let Some((target, frame)) = outgoing {
+                    self.push_to(target, frame);
                 }
                 true
             }
             Form::Scene => {
-                let Some(screen) = self.scene_mut(screen_id) else {
-                    return false;
+                let send = {
+                    let Some(screen) = self.scene_mut(screen_id) else {
+                        return false;
+                    };
+                    let Some(seq) = screen.view_inflight(view) else {
+                        return false;
+                    };
+                    screen.timeout(view, seq)
                 };
-                let Some(seq) = screen.view_inflight(view) else {
-                    return false;
-                };
-                for (target, next_seq, chunk) in screen.timeout(view, seq) {
-                    outgoing.push((target, scene_outgoing(next_seq, generations, &chunk)));
+                if let Some((target, next_seq, chunk)) = send {
+                    let frame = scene_outgoing(next_seq, generations, &chunk);
+                    self.push_to(target, frame);
                 }
                 true
             }
-        };
-        self.push_many(outgoing);
-        timed_out
+        }
     }
 
     pub fn accepts_generations(&self, view: u32, generations: Generations) -> bool {
@@ -547,16 +624,19 @@ impl Hub {
             return false;
         };
         let negotiated = wire::negotiate(Form::Scene.device_caps(), caps);
-        let mut outgoing = Vec::new();
-        if let Some(screen) = self.scene_mut(screen_id) {
+        let send = {
+            let Some(screen) = self.scene_mut(screen_id) else {
+                return true;
+            };
             if !screen.renegotiate(view, negotiated) {
                 return false;
             }
-            for (target, seq, chunk) in screen.replay(view, generations) {
-                outgoing.push((target, scene_outgoing(seq, generations, &chunk)));
-            }
+            screen.replay(view, generations)
+        };
+        if let Some((target, seq, chunk)) = send {
+            let frame = scene_outgoing(seq, generations, &chunk);
+            self.push_to(target, frame);
         }
-        self.push_many(outgoing);
         true
     }
 
@@ -620,9 +700,32 @@ impl Hub {
         generations: Generations,
         input: PointerInput,
     ) -> Result<(), InputError> {
-        let (screen_id, _) = self.check_view(view, generations)?;
+        let (screen_id, current) = self.current_for_view(view)?;
+        if !same_structure(current, generations) {
+            self.clear_held_for_view(view);
+            return Err(InputError::Stale);
+        }
+        let id = input.id & 0x7f;
+        let continuing = !matches!(input.phase, PointerPhase::Down)
+            && self
+                .views
+                .iter()
+                .find(|state| state.id == view)
+                .is_some_and(|state| state.pointer_held(id));
+        if !matches!(input.phase, PointerPhase::Down) && !continuing {
+            return Err(InputError::Stale);
+        }
+        if generations.state_epoch != current.state_epoch && !continuing {
+            return Err(InputError::Stale);
+        }
         self.accept_input_seq(view, input.seq)?;
         self.claim_controller(view);
+        if let Some(state) = self.views.iter_mut().find(|state| state.id == view) {
+            state.set_pointer_held(
+                id,
+                !matches!(input.phase, PointerPhase::Up | PointerPhase::Cancel),
+            );
+        }
         let at_ms = embassy_time::Instant::now().as_millis();
         let event = pointer_touch(input);
         self.pending_remote.push_back(RemoteInput::new(
@@ -644,12 +747,32 @@ impl Hub {
         generations: Generations,
         input: ButtonInput,
     ) -> Result<(), InputError> {
-        let (screen_id, _) = self.check_view(view, generations)?;
+        let (screen_id, current) = self.current_for_view(view)?;
+        if !same_structure(current, generations) {
+            self.clear_held_for_view(view);
+            return Err(InputError::Stale);
+        }
         if !self.buttons.iter().any(|button| button.id == input.id) {
             return Err(InputError::BadRequest);
         }
+        let pressed = matches!(input.phase, ButtonPhase::Down);
+        let continuing = !pressed
+            && self
+                .views
+                .iter()
+                .find(|state| state.id == view)
+                .is_some_and(|state| state.button_held(input.id));
+        if !pressed && !continuing {
+            return Err(InputError::Stale);
+        }
+        if generations.state_epoch != current.state_epoch && !continuing {
+            return Err(InputError::Stale);
+        }
         self.accept_input_seq(view, input.seq)?;
         self.claim_controller(view);
+        if let Some(state) = self.views.iter_mut().find(|state| state.id == view) {
+            state.set_button_held(input.id, pressed);
+        }
         let at_ms = embassy_time::Instant::now().as_millis();
         self.pending_buttons.push_back(RemoteButtonInput::new(
             screen_id,
@@ -679,6 +802,10 @@ impl Hub {
     /// Takes the one-shot notice that the last active remote view detached.
     pub fn take_remote_idle(&mut self) -> bool {
         core::mem::take(&mut self.remote_idle_pending)
+    }
+
+    pub fn has_scene_demand(&self) -> bool {
+        self.scenes.iter().any(|screen| screen.has_demand())
     }
 
     pub fn has_demand(&self, screen_id: u8) -> bool {
@@ -774,14 +901,14 @@ impl Hub {
             let mut overrides = overrides;
             overrides.screen_size = Some((presentation.width, presentation.height));
             let generations = generations_of(presentation);
-            let mut outgoing: Vec<(u32, Outgoing)> = Vec::new();
-            if let Some(screen) = self.scene_mut(screen_id) {
-                for (target, seq, chunk) in screen.update(snapshot, generations, pixels, &overrides)
-                {
-                    outgoing.push((target, scene_outgoing(seq, generations, &chunk)));
-                }
+            let sends = self
+                .scene_mut(screen_id)
+                .map(|screen| screen.update(snapshot, generations, pixels, &overrides))
+                .unwrap_or_default();
+            for (target, seq, chunk) in sends {
+                let frame = scene_outgoing(seq, generations, &chunk);
+                self.push_to(target, frame);
             }
-            self.push_many(outgoing);
         }
     }
 }
@@ -790,6 +917,13 @@ impl Default for Hub {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn same_structure(a: Generations, b: Generations) -> bool {
+    a.screen_id == b.screen_id
+        && a.topology_gen == b.topology_gen
+        && a.viewport_gen == b.viewport_gen
+        && a.layout_gen == b.layout_gen
 }
 
 fn generations_of(presentation: iot_core::ui::Presentation) -> Generations {
@@ -851,7 +985,7 @@ fn mirror_outgoing(
         },
         seq,
         generations,
-        payload: frame.bytes.clone(),
+        payload: Payload::from_vec(frame.bytes.clone()),
     }
 }
 
@@ -860,7 +994,7 @@ fn scene_outgoing(seq: u16, generations: Generations, chunk: &SceneChunk) -> Out
         kind: chunk.kind,
         seq,
         generations,
-        payload: chunk.payload.as_ref().clone(),
+        payload: chunk.payload.clone(),
     }
 }
 
@@ -1007,6 +1141,10 @@ impl RemoteHub {
 
     pub fn take_remote_idle(&self) -> bool {
         self.with_mut(|hub| hub.take_remote_idle())
+    }
+
+    pub fn has_scene_demand(&self) -> bool {
+        self.with(|hub| hub.has_scene_demand())
     }
 
     pub fn has_demand(&self, screen_id: u8) -> bool {
@@ -1445,6 +1583,69 @@ mod tests {
     }
 
     #[test]
+    fn held_pointer_and_button_survive_state_epoch_but_not_layout_changes() {
+        let _capture = super::super::capture_test_lock();
+        let mut hub = Hub::new();
+        hub.set_buttons(alloc::vec![ButtonInfo {
+            id: 0,
+            label: "Boot",
+        }]);
+        let current = gens(&hub, 0);
+        let (view, _, _) = hub
+            .attach(Form::Mirror, 0, current, CAP_RAW565)
+            .expect("view");
+        let pointer = |id, seq, phase| PointerInput {
+            id,
+            seq,
+            x: 5,
+            y: 5,
+            phase,
+        };
+        let button = |seq, phase| ButtonInput { id: 0, seq, phase };
+        hub.pointer(view, current, pointer(2, 1, PointerPhase::Down))
+            .expect("pointer down");
+        hub.button(view, current, button(2, ButtonPhase::Down))
+            .expect("button down");
+
+        let mut topology = hub.topology;
+        topology.touch_state();
+        hub.sync_topology(topology);
+        let moved = hub.current_generations_for_view(view).expect("view alive");
+        assert_ne!(moved.state_epoch, current.state_epoch);
+        hub.pointer(view, current, pointer(2, 3, PointerPhase::Move))
+            .expect("held pointer continues across its own state update");
+        hub.button(view, current, button(4, ButtonPhase::Up))
+            .expect("held button lifts across its own state update");
+        assert_eq!(
+            hub.pointer(view, current, pointer(3, 5, PointerPhase::Down)),
+            Err(InputError::Stale),
+            "a new pointer contact still needs the current epoch"
+        );
+        assert_eq!(
+            hub.button(view, current, button(6, ButtonPhase::Down)),
+            Err(InputError::Stale),
+            "a new button press still needs the current epoch"
+        );
+
+        let mut topology = hub.topology;
+        topology.touch_layouts();
+        hub.sync_topology(topology);
+        let current = hub.current_generations_for_view(view).expect("view alive");
+        assert_ne!(current.layout_gen, moved.layout_gen);
+        assert_eq!(
+            hub.pointer(view, current, pointer(2, 7, PointerPhase::Move)),
+            Err(InputError::Stale),
+            "a layout change drops the held contact even with fresh generations"
+        );
+        assert_eq!(
+            hub.button(view, current, button(8, ButtonPhase::Up)),
+            Err(InputError::Stale),
+            "a layout change drops held buttons too"
+        );
+        hub.detach(view);
+    }
+
+    #[test]
     fn shared_controller_lease_transfers_and_cancels_the_previous_held_contact() {
         let mut hub = Hub::new();
         let current = gens(&hub, 0);
@@ -1533,6 +1734,45 @@ mod tests {
         hub.detach(view);
     }
 
+    #[cfg(feature = "page-model")]
+    #[test]
+    fn scene_detach_releases_baseline_and_reconnect_requests_a_fresh_one() {
+        use crate::shared::route::PageId;
+        use crate::shared::snapshot::FrameSnapshot;
+        let mut hub = Hub::new();
+        let current = gens(&hub, 0);
+        let (view, _, _) = hub
+            .attach(Form::Scene, 0, current, super::super::scene::DEVICE_CAPS)
+            .expect("scene");
+        assert!(hub.take_snapshot_request(0));
+        let frame = FrameSnapshot {
+            page: PageId::Menu,
+            ..Default::default()
+        };
+        hub.offer_snapshot(0, &frame);
+        while let Some(chunk) = hub.take_outgoing(view) {
+            assert!(hub.ack(view, chunk.seq));
+        }
+        assert!(hub.scenes[0].has_baseline());
+
+        hub.detach(view);
+        assert!(!hub.scenes[0].has_baseline());
+        assert_eq!(hub.scenes[0].cached_resources(), 0);
+        assert_eq!(hub.scenes[0].cached_bytes(), 0);
+
+        let (reconnect, _, _) = hub
+            .attach(Form::Scene, 0, current, super::super::scene::DEVICE_CAPS)
+            .expect("reconnect");
+        assert!(
+            hub.take_snapshot_request(0),
+            "a reconnected view asks for the released baseline again"
+        );
+        hub.offer_snapshot(0, &frame);
+        let first = hub.take_outgoing(reconnect).expect("fresh baseline");
+        assert_eq!(first.kind, FrameKind::Baseline);
+        hub.detach(reconnect);
+    }
+
     #[test]
     fn outbox_is_bounded_per_view_and_topology_changes_cancel_remote_contacts() {
         let mut hub = Hub::new();
@@ -1548,7 +1788,7 @@ mod tests {
                         kind: FrameKind::Baseline,
                         seq: seq as u16,
                         generations: current,
-                        payload: alloc::vec![seq as u8],
+                        payload: Payload::from_vec(alloc::vec![seq as u8]),
                     },
                 );
             }

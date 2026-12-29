@@ -128,7 +128,7 @@ fn a_board_with_no_radio_lands_on_its_page_even_after_the_hold() {
 }
 
 #[test]
-fn a_long_press_after_the_splash_reaches_the_headless_page() {
+fn a_long_press_after_the_splash_goes_home_on_a_panel_less_page_build() {
     let mut manager = landed(DeviceManager::boot(Boot {
         backed: Backed {
             network: true,
@@ -138,7 +138,7 @@ fn a_long_press_after_the_splash_reaches_the_headless_page() {
         ..Default::default()
     }));
     link_up(&mut manager, b"neighbour");
-    let before = manager.state().lights[0];
+    assert_eq!(manager.state().page(), PageId::Input);
 
     let asked = long_press_the_button(&mut manager);
     assert_eq!(
@@ -147,10 +147,10 @@ fn a_long_press_after_the_splash_reaches_the_headless_page() {
         "the press never raises the question the strip raises"
     );
     assert_eq!(asked, None, "and it takes nothing down");
-    assert_ne!(
-        manager.state().lights[0],
-        before,
-        "the press is still the headless page's own verb"
+    assert_eq!(
+        manager.state().page(),
+        PageId::Menu,
+        "without a panel the button still drives page navigation"
     );
 }
 
@@ -158,7 +158,8 @@ fn a_long_press_after_the_splash_reaches_the_headless_page() {
 fn the_splash_lands_once_and_says_whether_setup_was_asked_for() {
     let mut manager = on_network_page();
     let backed = manager.state().backed;
-    manager.state_mut().nav.push(PageId::Splash, backed);
+    let roles = manager.state().surface_roles;
+    manager.state_mut().nav.push(PageId::Splash, backed, roles);
     long_press_the_button(&mut manager);
     assert_eq!(
         manager.apply_business(BusinessIntent::Navigation(NavigationIntent::SplashOver)),
@@ -176,7 +177,8 @@ fn the_splash_lands_once_and_says_whether_setup_was_asked_for() {
 fn a_boot_through_the_splash_tells_the_link_that_setup_was_not_asked_for() {
     let mut booting = on_network_page();
     let backed = booting.state().backed;
-    booting.state_mut().nav.push(PageId::Splash, backed);
+    let roles = booting.state().surface_roles;
+    booting.state_mut().nav.push(PageId::Splash, backed, roles);
     assert_eq!(
         booting.apply_business(BusinessIntent::Navigation(NavigationIntent::SplashOver)),
         Some(Command::Network(NetworkCommand::SplashOver {

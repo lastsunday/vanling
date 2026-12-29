@@ -273,6 +273,7 @@ impl ScreenSurface for HostLight {
             ScreenContext {
                 instance: self.instance,
                 fps: 0,
+                fps_source: iot_core::drivers::surface::FpsSource::Panel,
                 spl_offset_db: 0,
                 stack_probe: None,
             },

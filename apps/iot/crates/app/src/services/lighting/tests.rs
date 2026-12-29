@@ -180,6 +180,28 @@ fn a_drag_through_the_scroll_host_moves_the_period_slider() {
 }
 
 #[test]
+fn a_scroll_started_on_a_slider_scrolls_without_moving_it() {
+    let mut page = LightingPage::default();
+    let mut state = DeviceState::default();
+    let tag = LightingControl::Period.tag();
+    center_on(&mut page, tag);
+    let before = state.glow.breath.period_ms;
+    let offset = page.scroll.areas()[0].offset;
+    let rect = layout(&page).rect(tag).expect("the slider was laid out");
+    let x = (rect.x + rect.w / 2) as u16;
+    let y = (rect.y + rect.h / 2) as u16;
+
+    send(&mut page, &mut state, press(x, y));
+    send(&mut page, &mut state, drag(x, y.saturating_sub(20)));
+
+    assert!(page.scroll.areas()[0].offset > offset, "the drag scrolled");
+    assert_eq!(
+        state.glow.breath.period_ms, before,
+        "a vertical scroll must not move the slider it started on"
+    );
+}
+
+#[test]
 fn a_scroll_started_on_a_pattern_cell_does_not_pick_that_pattern() {
     let mut page = LightingPage::default();
     let mut state = DeviceState::default();

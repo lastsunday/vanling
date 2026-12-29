@@ -1,12 +1,13 @@
 //! The page's two WebSocket lanes: `/ws` carries the state stream and the voice, `/ws/video`
 //! carries the camera both ways, so a picture never queues in front of a sample.
 
+use alloc::boxed::Box;
 use embassy_futures::select::{Either, select};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use iot_core::drivers::media;
 use iot_core::web::json::Object;
 use iot_core::web::wire::{Bounded, Sink, push_i64};
-use iot_core::web::{DeviceKey, Request, Response, Status};
+use iot_core::web::{DeviceKey, Response, Status};
 use sha1::{Digest, Sha1};
 
 use super::LinkWatch;
@@ -72,7 +73,7 @@ pub(super) enum Lane {
 /// Serves one lane and lets go of what it asked the board for, however the session ends.
 pub(super) async fn serve(
     stream: &mut Stream<'_, '_>,
-    request: &Request<'_>,
+    key: Option<&str>,
     watch: &LinkWatch,
     context: &RequestFacts<'_>,
     lane: Lane,
@@ -83,7 +84,7 @@ pub(super) async fn serve(
     };
     let started = Instant::now();
     let mut voice_session = None;
-    let ended = session(stream, request, watch, context, lane, &mut voice_session).await;
+    let ended = session(stream, key, watch, context, lane, &mut voice_session).await;
     if let Some(id) = voice_session
         && let Some((live, file)) = watch.voice().close(id)
         && let Some(shared) = watch.speaker()
@@ -121,13 +122,13 @@ pub(super) async fn serve(
 
 async fn session(
     stream: &mut Stream<'_, '_>,
-    request: &Request<'_>,
+    key: Option<&str>,
     watch: &LinkWatch,
     context: &RequestFacts<'_>,
     lane: Lane,
     voice_session: &mut Option<voice::SessionId>,
 ) -> bool {
-    let Some(key) = request.header("sec-websocket-key") else {
+    let Some(key) = key else {
         let _ = write_http(stream, Response::text(Status::BadRequest, "no key")).await;
         return true;
     };
@@ -161,8 +162,9 @@ async fn session(
         voice: None,
     };
     let mut state_at = Instant::now();
-    // One packet at a time so a tick that runs out of budget leaves the rest queued.
-    let mut packet = voice::Packet::ZERO;
+    // Allocated only while a microphone stream is running: a scene-only control session has no
+    // speaker or mic, and keeping a 1.3 KB packet inline would sit in the C6 session's future.
+    let mut packet: Option<Box<voice::Packet>> = None;
     let mut audio_last = 0u32;
     let mut video_gen = 0;
     let mut upload = media::StreamLedger::new();
@@ -293,15 +295,20 @@ async fn session(
             // Audio goes before the state diff: a slow diff write must not hold a fresh packet.
             let alive = match lane {
                 Lane::Control => {
-                    relay_voice(
-                        watch,
-                        watch.voice(),
-                        stream,
-                        &mut packet,
-                        &mut audio_last,
-                        &mut scratch,
-                    )
-                    .await
+                    if media::wanted() & media::WANT_MIC == 0 {
+                        true
+                    } else {
+                        let packet = packet.get_or_insert_with(|| Box::new(voice::Packet::ZERO));
+                        relay_voice(
+                            watch,
+                            watch.voice(),
+                            stream,
+                            packet,
+                            &mut audio_last,
+                            &mut scratch,
+                        )
+                        .await
+                    }
                 }
                 Lane::Video => stream_video(watch, stream, &mut video_gen, &mut frame).await,
             };
@@ -1034,7 +1041,30 @@ pub(super) async fn send_frame(
             return send_framed(stream, wire, watch, message).await;
         }
     }
-    send_split(stream, opcode, payload, watch, message).await
+    send_split_parts(stream, opcode, &[], payload, watch, message).await
+}
+
+/// One whole message whose bytes are a small stack prefix followed by a separately owned body,
+/// so a channel with an application header never copies the body into a second allocation.
+#[cfg(feature = "remote")]
+pub(super) async fn send_frame_parts(
+    stream: &mut Stream<'_, '_>,
+    opcode: u8,
+    prefix: &[u8],
+    body: &[u8],
+    watch: Option<&LinkWatch>,
+    message: bool,
+) -> Written {
+    let total = prefix.len() + body.len();
+    if total <= SMALL_FRAME {
+        let mut buf = [0u8; FRAME_HEAD + SMALL_FRAME];
+        buf[FRAME_HEAD..FRAME_HEAD + prefix.len()].copy_from_slice(prefix);
+        buf[FRAME_HEAD + prefix.len()..FRAME_HEAD + total].copy_from_slice(body);
+        if let Some(wire) = frame_in_place(&mut buf, opcode, total) {
+            return send_framed(stream, wire, watch, message).await;
+        }
+    }
+    send_split_parts(stream, opcode, prefix, body, watch, message).await
 }
 
 async fn send_framed(
@@ -1068,38 +1098,48 @@ pub(super) async fn send_framed_within(
     }
 }
 
-/// Only an oversized control frame, such as a large ping echo, takes two writes.
-async fn send_split(
+/// Only an oversized control frame or a body with a prefix takes more than one write; small
+/// prefixes ride in the stack header buffer beside the websocket head.
+async fn send_split_parts(
     stream: &mut Stream<'_, '_>,
     opcode: u8,
-    payload: &[u8],
+    prefix: &[u8],
+    body: &[u8],
     watch: Option<&LinkWatch>,
     message: bool,
 ) -> Written {
-    let mut head = [0u8; 10];
+    const STACK_PREFIX: usize = 32;
+    let total = prefix.len() + body.len();
+    let mut head = [0u8; 10 + STACK_PREFIX];
     head[0] = 0x80 | opcode;
-    let len = payload.len();
-    let used = if len < 126 {
-        head[1] = len as u8;
+    let mut used = if total < 126 {
+        head[1] = total as u8;
         2
-    } else if len <= usize::from(u16::MAX) {
+    } else if total <= usize::from(u16::MAX) {
         head[1] = 126;
-        head[2..4].copy_from_slice(&(len as u16).to_be_bytes());
+        head[2..4].copy_from_slice(&(total as u16).to_be_bytes());
         4
     } else {
         head[1] = 127;
-        head[2..10].copy_from_slice(&(len as u64).to_be_bytes());
+        head[2..10].copy_from_slice(&(total as u64).to_be_bytes());
         10
     };
+    let inline = prefix.len().min(STACK_PREFIX);
+    head[used..used + inline].copy_from_slice(&prefix[..inline]);
+    used += inline;
+    let extra = &prefix[inline..];
     match with_timeout(WRITE_BUDGET, async {
         write_all(stream, &head[..used]).await?;
-        write_all(stream, payload).await
+        if !extra.is_empty() {
+            write_all(stream, extra).await?;
+        }
+        write_all(stream, body).await
     })
     .await
     {
         Ok(Ok(())) => {
             if let Some(watch) = watch {
-                watch.note_ws_tx(used + payload.len(), message);
+                watch.note_ws_tx(used + extra.len() + body.len(), message);
             }
             Written::Sent
         }

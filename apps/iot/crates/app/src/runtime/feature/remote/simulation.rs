@@ -129,9 +129,10 @@ fn pattern(width: usize, height: usize, seed: u8) -> Vec<u8> {
 /// Wire header roundtrip for a hub frame, as transport sends it.
 fn wire_roundtrip(frame: &super::hub::Outgoing) -> Header {
     let header = Header::new(frame.kind, frame.seq, frame.generations);
-    let bytes = header.encode_frame(&frame.payload);
+    let payload = frame.payload.to_vec();
+    let bytes = header.encode_frame(&payload);
     let decoded = Header::decode(&bytes).expect("header decodes");
-    assert_eq!(&bytes[HEADER_BYTES..], &frame.payload[..]);
+    assert_eq!(&bytes[HEADER_BYTES..], &payload[..]);
     decoded
 }
 
@@ -148,16 +149,16 @@ fn assemble_snapshot_chunks(frames: &[super::hub::Outgoing], kind: FrameKind) ->
     let mut count = None;
     let mut parts: Vec<Option<&[u8]>> = Vec::new();
     for frame in frames.iter().filter(|frame| frame.kind == kind) {
-        let payload = frame.payload.as_slice();
-        assert!(payload.len() >= scene::SNAPSHOT_CHUNK_HEADER_BYTES);
-        let index = u16::from_le_bytes([payload[0], payload[1]]) as usize;
-        let total = u16::from_le_bytes([payload[2], payload[3]]) as usize;
+        let header = frame.payload.prefix();
+        assert_eq!(header.len(), scene::SNAPSHOT_CHUNK_HEADER_BYTES);
+        let index = u16::from_le_bytes([header[0], header[1]]) as usize;
+        let total = u16::from_le_bytes([header[2], header[3]]) as usize;
         assert!(total > 0);
         assert!(count.replace(total).is_none_or(|seen| seen == total));
         if parts.len() < total {
             parts.resize(total, None);
         }
-        parts[index] = Some(&payload[scene::SNAPSHOT_CHUNK_HEADER_BYTES..]);
+        parts[index] = Some(frame.payload.body());
     }
     let count = count?;
     let mut bytes = Vec::new();
@@ -409,7 +410,7 @@ fn mirror_host_simulation_covers_damage_ack_timeout_latest_wins_and_failures_scr
     assert_eq!(patch.kind, FrameKind::PatchRaw);
     assert!(patch.payload.starts_with(b"MRW1"));
     let mut applied = first_pixels.clone();
-    assert!(mirror::apply_raw(&mut applied, 180, 140, &patch.payload).is_some());
+    assert!(mirror::apply_raw(&mut applied, 180, 140, patch.payload.as_slice()).is_some());
     assert_eq!(applied, changed, "raw patch updates exactly the damage");
     assert!(mirror::apply_raw(&mut applied, 180, 140, b"bad").is_none());
     let slow_patch = hub.take_outgoing(slow).expect("slow raw patch");
@@ -445,7 +446,7 @@ fn mirror_host_simulation_covers_damage_ack_timeout_latest_wins_and_failures_scr
     hub.offer_frame(captured(screen, &latest2, 180, 140, FrameDamage::NONE));
     let pending = hub.take_outgoing(fast).expect("buffered damage after ACK");
     let mut base = changed.clone();
-    assert!(mirror::apply_raw(&mut base, 180, 140, &pending.payload).is_some());
+    assert!(mirror::apply_raw(&mut base, 180, 140, pending.payload.as_slice()).is_some());
     assert_eq!(base, latest2, "latest pixels with accumulated damage win");
     assert!(hub.ack(fast, pending.seq));
 
@@ -793,6 +794,7 @@ fn host_measurements_for_records() {
     let paint = PaintScreen {
         instance: 0,
         fps: 0,
+        fps_source: Default::default(),
         debug: false,
         spl_offset_db: 0,
         probe: None,

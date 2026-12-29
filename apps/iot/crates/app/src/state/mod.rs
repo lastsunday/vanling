@@ -18,6 +18,10 @@ pub(crate) use self::tests::support as test_support;
 #[path = "tests/support.rs"]
 pub(crate) mod test_support;
 
+#[cfg(all(test, feature = "page-model", not(feature = "localpage")))]
+#[path = "tests/pages.rs"]
+mod pages;
+
 #[cfg(all(test, feature = "localpage"))]
 mod tests;
 #[cfg(all(test, not(feature = "page-model")))]

@@ -86,7 +86,7 @@ HTTPS 只解决 scheme，浏览器还要验证 **URL 的主机名与证书 SAN �
 
 ## 模块 manifest（`describe` / `manifest`）
 
-控制台不按产品名硬编码页面：`/ws` 认证后发 `{"t":"describe","id":N}`，设备用同一份身份信息（与 `/api/v1/hello` 一致的 `name`/`mac`/`setup`/`fw`/`chip`/`heap`/`heapTotal`）加编译期 manifest 作答；`{"t":"manifest","id":N}` 只回 manifest。manifest 的 `api` 是语义标识 `"/api/v1/manifest"`（**不是 HTTP 路由**），`version: 1`，`modules[]` 每项为 `{type,instance:0,version:"1.0",fields,groups,actions[,assets]}`，由 `WebState.roles`/`backed` 与板卡 feature 生成：`system`、`network`、`display`、`lights`、`motion`、`audio`、`playback`、`camera`（`system` 带 `assets:["/ca.der"]`，`camera` 带 `assets:["/ws/video"]`）；状态尚未发布（`state: None`）时按 `cfg!(feature=…)` 回退 `network`/`display`/`lights`。运行期硬件探测热插拔不在本轮。
+控制台不按产品名硬编码页面：`/ws` 认证后发 `{"t":"describe","id":N}`，设备用同一份身份信息（与 `/api/v1/hello` 一致的 `name`/`mac`/`setup`/`fw`/`chip`/`heap`/`heapTotal`）加编译期 manifest 作答；`{"t":"manifest","id":N}` 只回 manifest。manifest 的 `api` 是语义标识 `"/api/v1/manifest"`（**不是 HTTP 路由**），`version: 1`，`modules[]` 每项为 `{type,instance:0,version:"1.0",fields,groups,actions[,assets]}`，由 `WebState.roles`/`backed` 与板卡 feature 生成：`system`、`network`、`display`、`lights`、`motion`、`audio`、`playback`、`camera`（`system` 带 `assets:["/ca.der"]`，`camera` 带 `assets:["/ws/video"]`）。其中 `display` 只在 `roles` 含屏幕角色（1）时发出（`fields=["page","roles","display","backlight","glow"]`、`actions=["page","display","lighting","glow"]`），`lights` 只在含灯角色（2）时发出（`fields=["roles","lights"]`、`actions=["light","lamp"]`）；状态尚未发布（`state: None`）时没有真实角色，`network` 按 `cfg!(feature="wifi")` 回退，但不再由 `page-model` 补出 `display`/`lights`。运行期硬件探测热插拔不在本轮。
 
 - 消息缓冲独立为 `MANIFEST_MSG_BYTES = 1536`，复用 WS 会话的 scratch；装不下时不截断，回 `{"t":"err","id":…,"msg":"the manifest did not fit"}`。
 - `[测试]` `the_manifest_follows_the_board_capabilities_and_keeps_assets_optional`（按 `roles`/`backed` 选模块、`assets` 只出现在相机）、`the_manifest_refuses_a_buffer_that_cannot_hold_it`、`describe_carries_identity_and_the_manifest_and_manifest_alone_does_not`、`describe_reports_a_short_buffer_instead_of_truncating` 钉住输出与上限。
@@ -119,7 +119,7 @@ HTTPS 只解决 scheme，浏览器还要验证 **URL 的主机名与证书 SAN �
 - **仅浏览器摄像头（`WANT_REMOTE`）不逐拍重画**：旧实现没有 `WANT_VIDEO` 时走 `advance` 预览，缓存帧每 20 ms 返回 `Fresh`，连续整屏刷新把执行器/网络饿死；现由 `CameraPaint::RemoteOnly` 只读传感器缓存、不 resume/advance，渲染器只在浏览器图片 generation 变化时画一帧并返回 `Drive::Idle`，`serve()` 释放位后 `wake_render()` 把用户页画回，详见 `@/records/iot/camera.md`。`[实测，S3 2026-12-18]` 仅浏览器上行 `13.54 s / 13` 帧期间独立 Node HTTPS 探针每 500 ms 取 `/api/v1/state` 得 30/30 个 200（中位 310 ms、最大 1,915 ms）。
 - **停驻的帧循环由 `MediaWake` 拉起**：`media` 消息写入后 `wake_render()` 触发 `Signal`，协调器用 `select5` 把 `RenderSet::wake()` 插进这次 tick，否则页面静止时 renderer drive 是 `Idle`，新帧只能等下一次页面交互。
 - 通话录音不受页面约束：`DemandSystem` 在 `media::wanted() & WANT_MIC` 时把 AUDIO 的 claim 强制为 `Continuous`，否则页面的需求会把采集停掉。
-- **编码跟着 25 ms 的协调器 tick 走，不在 WS 会话里**：会话 future 自己已坐在主栈 36,684 B 处（TLS 记录缓冲加会话状态），Opus 的编码链再叠上来就溢出（真机触发过 `Stack overflow detected`）。现在 `VoiceSystem` 在协调器里持有编码器：麦 lane 由它按 tick 编码成堆上的 16 槽出站包环（320 ms），所有控制会话共享读这一只环；每个控制会话认证时从总混音器的 8 通道池开 live + file 两条通道，并各带一条 32,768 样本（2.048 s、约 64 KB）零填到堆的 PCM 环；包 lane（32 / 256 槽，640 ms / 5.12 s）与 Opus 解码器在该路首个包到来时才零填到堆，`VoiceSystem` 按 tick 以有界预算（每拍最多 10 包）在各会话及每会话 live/file 间轮转解码进这些通道，解码前确认 PCM 环能容下整帧，放不下就把包留在 lane；`MixHandle::push` 满时拒绝并计数。会话只搬成品包，不碰 codec。`VoiceHub` / `VoiceSystem` 由组合根建出并注入（`runtime/` 里不留模块级 `static`，`module_boundaries` 钉住这条）；没开过语音或没喇叭的板子（C6）不付这笔堆。实测协调器里编码前的基线是 20,036 B，主栈 69,960 B，连续 295–1,005 帧（6–20 s）无溢出、最长间隔 93–130 ms。迟到 tick 一次最多编十帧（200 ms），更旧的整帧丢掉；`AUDIO_SAMPLES`（512 ms）按 320×240 编码一次约 380 ms 定。浏览器侧文件播放先预填 100 包（2 s），随后每 200 ms 按估计播放位置追发到“已播 + 2 s”，每批最多 200 包且整帧含 lane <32 KiB（`0x15` 批量，UI 可选 10/25/50/100/200，默认 50）；墙钟追上已发前沿时停在那里等编码/发送追上，不 flush、不跳过未编码内容；S3 控制 WS RX 提到 33 KiB（含 masked frame 头余量断言，足以容下 32 KiB 批次），C6 仍为 8 KiB。
+- **编码跟着 25 ms 的协调器 tick 走，不在 WS 会话里**：会话 future 自己已坐在主栈 36,684 B 处（TLS 记录缓冲加会话状态），Opus 的编码链再叠上来就溢出（真机触发过 `Stack overflow detected`）。现在 `VoiceSystem` 在协调器里持有编码器：麦 lane 由它按 tick 编码成堆上的 16 槽出站包环（320 ms），所有控制会话共享读这一只环；每个控制会话认证时从总混音器的 8 通道池开 live + file 两条通道，并各带一条 32,768 样本（2.048 s、约 64 KB）零填到堆的 PCM 环；包 lane（32 / 256 槽，640 ms / 5.12 s）与 Opus 解码器在该路首个包到来时才零填到堆，`VoiceSystem` 按 tick 以有界预算（每拍最多 10 包）在各会话及每会话 live/file 间轮转解码进这些通道，解码前确认 PCM 环能容下整帧，放不下就把包留在 lane；`MixHandle::push` 满时拒绝并计数。会话只搬成品包，不碰 codec。`VoiceHub` / `VoiceSystem` 由组合根建出并注入（`runtime/` 里不留模块级 `static`，`module_boundaries` 钉住这条）；没开过语音或没喇叭的板子（C6）不付这笔堆。实测协调器里编码前的基线是 20,036 B，主栈 69,960 B，连续 295–1,005 帧（6–20 s）无溢出、最长间隔 93–130 ms。迟到 tick 一次最多编十帧（200 ms），更旧的整帧丢掉；`AUDIO_SAMPLES`（512 ms）按 320×240 编码一次约 380 ms 定。浏览器侧文件播放先预填 100 包（2 s），随后每 200 ms 按估计播放位置追发到“已播 + 2 s”，每批最多 200 包且整帧含 lane <32 KiB（`0x15` 批量，UI 可选 10/25/50/100/200，默认 50）；墙钟追上已发前沿时停在那里等编码/发送追上，不 flush、不跳过未编码内容；S3 控制 WS RX 提到 33 KiB（含 masked frame 头余量断言，足以容下 32 KiB 批次），C6 现为 2 KiB（2026-12-29 收紧；更早为 8 KiB）。
 - 喇叭端是 `core::drivers::mixer` 总混音器：每条流把解码出的 16 kHz PCM 按整数 3× 插值到 48 kHz，过 Q16 增益与 10 ms 淡入淡出；各通道与 one-shot 源槽用 i32 饱和累加再限幅到 ±23,000 LSB 给小功放留余量。短欠载保持上一样本，3 秒无输入后按 ramp 淡出并释放，不跳 0（click）；提示音进 4 个源槽，与所有流同时混音、互不打断。通道池固定 8 条，`fill` 在 feed 中断里只做整数运算、无分配、无日志、无长锁。
 
 ## 16 条 socket 的 future 会撑爆主栈
@@ -198,7 +198,7 @@ REG_DAC_VOLUME(0x32) = DAC_VOLUME_MIN(0x5B) … DAC_VOLUME_MAX(0xB3)    // 0 →
 
 - **主栈抬进 `dram2_seg`**：`crates/app/linker/esp32c6-main-stack.x` 把 `_stack_start`/`_stack_start_cpu0` 放到 `dram2_seg` 顶部减 8 KiB（ROM 的 boot stack），用 `ASSERT` 钉住 `0x4087C610`。数据、`.bss` 和主栈原本正好填满 `RAM` 区间，抬栈后 `.bss` 里的堆数组多出 56 KiB。
 - **堆 128 → 184 KiB**（`DRAM_HEAP_BYTES` 与 `PRODUCT_HEAP_BYTES` 同步）。
-- **按芯片分档的 TLS 与 socket 缓冲**：S3 仍是 16 KiB 记录、12/24 KiB socket；C6 是出站 4 KiB、入站与明文 8 KiB、socket 4/6 KiB，3 条页面 socket。riscv 目标补了 `--cfg getrandom_backend="custom"`，`main.rs` 的 RNG 后端同时覆盖 `esp32c6`。
+- **按芯片分档的 TLS 与 socket 缓冲**：S3 仍是 16 KiB 记录、12/24 KiB socket 与 16 条页面 socket；C6（2026-12-29 收紧后）是出站 2 KiB、入站与明文 `2,304 B`（2 KiB + 256 B）、控制 WS RX 2 KiB，4 条页面 socket 按监听协议拆分：混合 HTTP+HTTPS 非跳转时 2 条 HTTPS 用 4/6 KiB socket，2 条 HTTP 用 1,460/1,460 B socket。riscv 目标补了 `--cfg getrandom_backend="custom"`，`main.rs` 的 RNG 后端同时覆盖 `esp32c6`。
 
 `[实测，2026-12-16]` C6 开机：`[HEAP] 188416 B at 0x40823470 in internal DRAM`、`[TLS] the page serves the certificate this part keeps`、关联后 `153800 B of heap free before the page server mounts`（语音两环只在有麦或喇叭时才注册，省下 33 KB）；`_stack_end 0x4085A680` → `_stack_start 0x4087C610`，主栈 139,152 B（下限 57,344）。`https://192.168.1.158/` 200（274 B gzip，1.33 s）、`http://192.168.1.158/ca.der` 200（340 B）、`/api/v1/state` 带 `X-Device-Key` 返回完整文档、`/ws` 握手后 `hello`→`ready`、`openssl s_client` 验证 `Verify return code: 0`（TLS1.3 / AES-256-GCM）。**宿主 shell 里的 `https_proxy` 会让 `curl` 报 `error 35`**：那是代理不是板子，设备侧 `curl` 一律加 `--noproxy '*'`。
 
@@ -208,9 +208,20 @@ REG_DAC_VOLUME(0x32) = DAC_VOLUME_MIN(0x5B) … DAC_VOLUME_MAX(0xB3)    // 0 →
 
 **视频期间音频被 page repaint 饿住仍是 hazard**：面板重绘一次可占住 executor 数秒；`MIC_SAMPLES`/`AUDIO_SAMPLES` 现在都是 512 ms，320×240 编码一次约 380 ms 能兜住。旧的单 socket 时代，320×240 视频开着时音频实测只剩 0.6–3.0 kB/s（160×120 档 9.4 kB/s），其中既有重绘也有图片排队；lane 拆分 + 512 ms 后同分辨率实测 15.6 kHz（见下），重绘再长仍会丢，进一步要靠让重绘让出 CPU。
 
-**C6 入站 8 KiB 是 hazard**：rustls 0.23 没有 RFC 8449 的 `record_size_limit`，`max_fragment_size` 只限出站，对端仍可发 16 KiB 记录把这条连接打错。这个页面发出的请求与 WS 帧都很小，实测没触发；接大 POST 或别的客户端前先量一遍。S3 的控制 WS RX 虽为 33 KiB，TLS 入站记录缓冲仍是 16 KiB + 256 B：浏览器 TLS 记录不超过 16 KiB，32 KiB 的 WS 帧跨多条记录在 lane 接收缓冲里重组。
+**C6 入站 2 KiB + 256 B 是 hazard**：rustls 0.23 没有 RFC 8449 的 `record_size_limit`，`max_fragment_size` 只限出站，对端仍可发更大的记录把这条连接打错。2026-12-29 起 C6 的入站与明文记录缓冲只有 2 KiB + 256 B（此前 8 KiB）；当前页面的 GET/WS 控制消息很小，HTTP/HTTPS 控制+场景探针与 Chromium 实测未触发，但接大 POST、大上行帧或会合并 >2,304 B TLS 记录的客户端前必须先量。S3 的控制 WS RX 虽为 33 KiB，TLS 入站记录缓冲仍是 16 KiB + 256 B：浏览器 TLS 记录不超过 16 KiB，32 KiB 的 WS 帧跨多条记录在 lane 接收缓冲里重组。
 
 **视频负载下新连接偶发直接 000 是 hazard**：`[实测，2026-12-14]` 3 fps 视频 + 音频的 20 s 会话里，4 次尝试中有 1 次在约 7 s 后 curl 新连接立即 000（0.000 s），随后 1 次 8 s 超时；当时 WS 画面与音频仍在走，复位后 HTTP 恢复。另外 3 次同样负载的每批 7 个探测全 200。与之前记录的 S3 会话级卡死同型，尚未定位到视频路径还是电台侧。
+
+### 2026-12-29 C6 并发控制与场景会话的堆收紧
+
+`[实测]` 在 C6 混合 HTTP+HTTPS 非跳转配置（2 条 HTTP / 2 条 HTTPS 监听）、release 镜像上复现并发 `/ws` 控制 + `/ws/scene` 场景会话：修复前两条 HTTPS 会话后只剩约 14 KiB 空闲，再发一次 HTTP 健康请求即 `memory allocation of 6960 bytes failed` 并复位。当前收紧项：
+
+- 监听池按协议分配异构缓冲，C6 的 4 条页面 socket 拆成 2 条 HTTPS（RX 4,096 B / TX 6,144 B）与 2 条 HTTP（RX/TX 1,460 B）；`STA_PAGE_SOCKETS = 4` 有编译期下界断言；S3 保持 16 条统一大缓冲。
+- C6 TLS 出站片段 2 KiB，入站/明文 `2,304 B`，控制 WS RX `2,048 B`；每连接 `serve_connection` 先 `Box::pin`，控制/场景/视频升级前释放请求缓冲，语音 `voice::Packet` 仅在 `WANT_MIC` 时按需 `Box` 分配（场景/控制空载不占这约 1.3 KiB）。
+- 复核设备：空闲（挂载后 `/api/v1/hello`）堆 `81,128 B`；两条 HTTPS 会话下控制就绪 `60,828 B`，场景就绪健康查询 `heapFree=24,408 B / heapMin=13,192 B`；首帧 `frames=5 baseline=4 patch=1 bytes=3,987 errors=0`；并发健康查询 `heapFree=heapMin=9,192 B`、`wsSessions=2`、`crashedBoots=0`、`page=menu`；`detach` 关闭码 `1000`，场景关闭后 `heapFree=59,172 B`，两路都关闭后 `78,824 B`、`wsSessions=0`；串口无 panic/复位。
+- 同一镜像直连 HTTP 复测：`/ws/mirror` 升级失败（`opened=false timeout=false`），控制+场景并发 `frames=4 baseline=4 patch=0 bytes=3,770 errors=0`，detach 后关闭，两路关闭后 `heapFree=80,168 B`、`wsSessions=0`、无 panic。混合盘点只有 2 条 HTTP 监听，两条 HTTP 会话占满时第三个 HTTP 健康请求会等待（不打断会话、不重启）；上条健康读数在 HTTPS 会话占用 443 时经空闲的 80 监听取得。
+- Playwright 无头 Chromium 经 Vite 开发页验证 HTTP 与 HTTPS 两条路径（隔离本地存储、合成设备条目、inline `#/device/<id>/scene`；自签证书仅在测试启动参数放行）：两者均 `live=true`、`error=false`、无告警、`badges=["Live"]`、canvas `320×240`，网络事件包含 `/ws` 控制与 `/ws/scene` 场景会话，页面无 console error、无 panic、无重连。HTTPS 探针仅测试期关闭自签校验（Node `NODE_TLS_REJECT_UNAUTHORIZED=0` 与 Chromium `--ignore-certificate-errors`），生产证书校验未放宽。
+- `[实测]` 明文 HTTP 单连接资源抓取（80 端口、无 TLS、单并发、1,460 B socket 缓冲，抓取前 20 次 ICMP：0 丢包、p50 `8.8 ms`、p90 `15.6 ms`、max `18.0 ms`）：主页 507 B `0.021 s`；CSS 35,770 B `0.18–0.49 s`；初始 JS 66,699 B `0.31–0.35 s`；vendor JS 88,435 B `0.49–0.60 s`；Mantine JS 96,466 B `0.48–0.58 s`（三次串行抓取范围，wire 为 gzip 后字节）。小缓冲下页面资源仍能送达；Wi-Fi 抖动较大，这些值只作当前台架可用性量级，不作吞吐对比。
 
 ## 台架实测
 

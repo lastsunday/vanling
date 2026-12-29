@@ -9,13 +9,13 @@ use crate::drivers::input::{FingerLast, MAX_TRACKED_POINTS};
 use crate::drivers::motion::{MotionCapabilities, MotionCounts, MotionSample};
 use crate::drivers::network::{ApList, LinkStatus};
 use crate::drivers::playback::Sound;
-use crate::drivers::surface::MAX_LIGHTS;
+use crate::drivers::surface::{FpsSource, MAX_LIGHTS};
 use crate::shared::i18n::Lang;
 use crate::shared::model::DeviceState;
 use crate::shared::model::{
     AudioPhase, Backed, Backlight, CertificateState, Clipboard, DeviceFacts, DiagnosticsState,
     GlassBreath, Glow, Health, HttpState, InputMark, LinkMark, MAX_RECORDINGS, PlaybackPhase,
-    RecordingSummary, ServerState, TimeOfDay,
+    RecordingSummary, ServerState, SurfaceRole, TimeOfDay,
 };
 use crate::shared::route::PageId;
 use crate::ui::ThemeId;
@@ -57,6 +57,32 @@ pub struct StatusSnapshot {
 }
 
 impl StatusSnapshot {
+    /// Whether the footer draws the same picture for both statuses. The clock prints only
+    /// hours and minutes, so its seconds must not wake a repaint or a scene patch.
+    pub fn footer_eq(&self, other: &Self) -> bool {
+        let clock = |time: Option<TimeOfDay>| time.map(|t| (t.hour % 24, t.minute % 60));
+        self.recording == other.recording
+            && self.camera == other.camera
+            && self.playing == other.playing
+            && self.mic_live == other.mic_live
+            && self.speaker_live == other.speaker_live
+            && self.muted == other.muted
+            && self.serving == other.serving
+            && self.tls == other.tls
+            && self.resume_secs == other.resume_secs
+            && self.upload == other.upload
+            && self.download == other.download
+            && self.input == other.input
+            && self.input_alpha == other.input_alpha
+            && self.link_notice == other.link_notice
+            && self.link_alpha == other.link_alpha
+            && clock(self.clock) == clock(other.clock)
+            && self.link == other.link
+            && self.attitude == other.attitude
+            && self.playback_wave == other.playback_wave
+            && self.recording_wave == other.recording_wave
+    }
+
     /// A live capture or sounding output, or a waveform endpoint that reported recently.
     pub fn animating(&self) -> bool {
         self.recording || self.playing || self.mic_live || self.speaker_live
@@ -256,6 +282,8 @@ pub struct LightSnapshot {
     pub brightness: u8,
     pub hue: u8,
     pub saturation: u8,
+    /// The breathing effect's code; `0` outside breathing.
+    pub effect: u8,
     pub breath: BreathSnapshot,
 }
 
@@ -320,8 +348,11 @@ pub struct FrameSnapshot {
     pub screen_height: u16,
     /// Debug footer state captured with the frame for remote renderers.
     pub fps: u8,
+    pub fps_source: FpsSource,
     pub debug: bool,
     pub backed: Backed,
+    /// Surface slots by role, matching [`Self::lights`] and the page-availability checks.
+    pub surface_roles: [SurfaceRole; MAX_LIGHTS],
     pub lang: Lang,
     pub theme: ThemeId,
     pub steady: bool,
@@ -355,6 +386,7 @@ pub struct FrameOverrides {
     pub ground: Option<Option<Rgb>>,
     pub screen_size: Option<(u16, u16)>,
     pub fps: Option<u8>,
+    pub fps_source: Option<FpsSource>,
     pub debug: Option<bool>,
     pub camera: Option<CameraSnapshot>,
 }
@@ -364,5 +396,45 @@ impl FrameSnapshot {
         self.pages.animating(self.page)
             || self.status.animating()
             || (self.page == PageId::Http && self.http.is_running())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StatusSnapshot;
+    use crate::shared::model::TimeOfDay;
+
+    fn at(hour: u8, minute: u8, second: u8) -> Option<TimeOfDay> {
+        Some(TimeOfDay {
+            hour,
+            minute,
+            second,
+        })
+    }
+
+    #[test]
+    fn footer_equality_ignores_clock_seconds() {
+        let prev = StatusSnapshot {
+            clock: at(12, 34, 1),
+            upload: true,
+            ..Default::default()
+        };
+        let same_minute = StatusSnapshot {
+            clock: at(12, 34, 59),
+            ..prev
+        };
+        assert!(prev.footer_eq(&same_minute));
+
+        let next_minute = StatusSnapshot {
+            clock: at(12, 35, 0),
+            ..prev
+        };
+        assert!(!prev.footer_eq(&next_minute));
+
+        let arrow = StatusSnapshot {
+            upload: false,
+            ..prev
+        };
+        assert!(!prev.footer_eq(&arrow));
     }
 }

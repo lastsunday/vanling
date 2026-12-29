@@ -114,10 +114,15 @@ fn actions_count_user_and_web_requests_but_not_reports_or_cleanup() {
     }
     manager.apply_business(BusinessIntent::Recording(RecordingIntent::SessionStop));
     manager.apply_business(BusinessIntent::Recording(RecordingIntent::SessionStopPlay));
+    manager.apply_business(BusinessIntent::Lighting(LightingIntent::Press {
+        id: 0,
+        control: crate::shared::intent::LightingControl::Period,
+    }));
+    manager.apply_business(BusinessIntent::Lighting(LightingIntent::LetGo));
     assert_eq!(
         manager.state().actions,
         0,
-        "boot, worker reports and socket cleanup are not user actions"
+        "boot, reports, cleanup and local grip gestures are not user actions"
     );
 
     manager.apply_business(BusinessIntent::Navigation(NavigationIntent::NextPage));
@@ -139,12 +144,11 @@ fn actions_count_user_and_web_requests_but_not_reports_or_cleanup() {
         bytes: [0; CLIP_BYTES],
         len: 0,
     }));
-    manager.apply_business(BusinessIntent::Lighting(LightingIntent::LetGo));
     manager.apply_business(BusinessIntent::Light {
         instance: 0,
         action: LightAction::Cycle,
     });
-    assert_eq!(manager.state().actions, 14);
+    assert_eq!(manager.state().actions, 13);
 }
 
 #[test]

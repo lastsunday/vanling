@@ -23,7 +23,7 @@ impl Service for ServerService {
             BusinessIntent::Web(WebIntent::SetServing(serving)) => {
                 state.server.serving = *serving;
                 // A headless board may not hold the server stopped: it can only pause.
-                state.server.resume_secs = if *serving || state.has_screen() {
+                state.server.resume_secs = if *serving || state.has_panel() {
                     0
                 } else {
                     SERVER_PAUSE_SECS

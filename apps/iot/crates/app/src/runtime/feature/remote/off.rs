@@ -27,6 +27,10 @@ impl RemoteHub {
         false
     }
 
+    pub fn has_scene_demand(&self) -> bool {
+        false
+    }
+
     pub fn take_snapshot_request(&self, _screen_id: u8) -> bool {
         false
     }

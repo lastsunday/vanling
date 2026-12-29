@@ -100,10 +100,11 @@ for component in "${C6_COMPONENTS[@]}"; do
   fi
 done
 
-# The app's own capability layers: page-model, raster and panel must compile in every
-# combination, because the C6 product runs without any of them, a page-model-only host
-# runs snapshot/scene, and the S3 panel plus host tests run the full stack.
-for features in "host" "host,raster" "host,panel" "host,localpage"; do
+# The app's own capability layers: page-model, raster, panel and remote must compile in
+# every combination, because the C6 product runs snapshot/scene without pixels or a panel,
+# a page-model-only host runs the same snapshot/scene path, and the S3 panel plus host
+# tests run the full stack.
+for features in "page-model" "host" "host,raster" "host,panel" "host,localpage"; do
   if (cd "$ROOT/apps/iot" && cargo check -p iot-app --lib \
         --no-default-features --features "$features") >/dev/null 2>&1; then
     echo "  ok   iot-app ($features)"
@@ -112,6 +113,18 @@ for features in "host" "host,raster" "host,panel" "host,localpage"; do
     failed+=("iot-app:$features")
   fi
 done
+
+# The C6 board now enables `remote` -> `page-model`, so the page-less, remote-off product
+# branch needs an explicit combination to stay compiled.
+c6_page_less="esp32c6,iot-bsp-esp/esp32c6-devkitc-1,wifi,tls,console-auto"
+if (cd "$ROOT/apps/iot" && cargo check -p iot-app --lib \
+      --no-default-features --features "$c6_page_less" \
+      --target "$C6_TARGET") >/dev/null 2>&1; then
+  echo "  ok   iot-app (c6 page-less, remote off)"
+else
+  echo "  FAIL iot-app (c6 page-less, remote off)"
+  failed+=("iot-app:c6-page-less")
+fi
 
 if [ ${#failed[@]} -gt 0 ]; then
   echo >&2

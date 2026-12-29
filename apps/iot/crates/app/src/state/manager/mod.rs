@@ -27,7 +27,7 @@ pub struct Boot {
     pub demand_keys: Vec<DemandKey>,
     pub surface_roles: [SurfaceRole; MAX_LIGHTS],
     /// A page the board cannot back falls back to [`PageId::Input`], or [`PageId::Headless`]
-    /// without a panel.
+    /// without page views.
     pub boot_page: PageId,
     pub lang: Lang,
     pub theme: ThemeId,
@@ -55,15 +55,20 @@ impl DeviceManager {
     /// splash.
     pub fn boot(boot: Boot) -> Self {
         let backed = boot.backed;
-        let screen = boot.surface_roles.contains(&SurfaceRole::Screen);
+        let panel = boot.surface_roles.contains(&SurfaceRole::Screen);
         // Without page views the only destination left is the headless one.
         let boot_page = if Services::PAGES {
             boot.boot_page
         } else {
             PageId::Headless
         };
-        let mut nav = Navigator::new(DeviceState::landed_on(boot_page, backed, screen));
-        nav.push(PageId::Splash, backed);
+        let mut nav = Navigator::new(DeviceState::landed_on(
+            boot_page,
+            backed,
+            boot.surface_roles,
+            Services::PAGES,
+        ));
+        nav.push(PageId::Splash, backed, boot.surface_roles);
         #[cfg(any(feature = "page-model", test))]
         let http = HttpState::seeded();
         #[cfg(not(any(feature = "page-model", test)))]
@@ -74,7 +79,7 @@ impl DeviceManager {
             nav,
             surface_roles: boot.surface_roles,
             display: DisplayState {
-                panel_present: screen,
+                panel_present: panel,
                 ..DisplayState::default()
             },
             lang: boot.lang,

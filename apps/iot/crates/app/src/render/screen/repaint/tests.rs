@@ -94,24 +94,26 @@ fn frame_repaint_audio_tracks_everything_else_it_draws() {
 }
 
 #[test]
-fn frame_repaint_attitude_follows_every_snapshot() {
+fn frame_repaint_attitude_tracks_the_motion_it_draws() {
     let base = FrameSnapshot::default();
+    let mut sample = base;
+    sample.motion = Some(iot_core::drivers::motion::MotionSample::default());
+    let mut counts = base;
+    counts.motion_counts.taps = 1;
+    let mut caps = base;
+    caps.motion_caps = iot_core::drivers::motion::MotionCapabilities::TAP;
+    for next in [sample, counts, caps] {
+        assert!(
+            repaint_due(PageId::Attitude, &base, &next, REPAINT_FLOOR_MS, false),
+            "a motion drift the Attitude page draws must repaint"
+        );
+    }
     let mut ticked = base;
     ticked.audio.elapsed_ms = 10;
-    assert!(!repaint_due(
-        PageId::Attitude,
-        &base,
-        &ticked,
-        REPAINT_FLOOR_MS - 1,
-        false
-    ));
-    assert!(repaint_due(
-        PageId::Attitude,
-        &base,
-        &ticked,
-        REPAINT_FLOOR_MS,
-        false
-    ));
+    assert!(
+        !repaint_due(PageId::Attitude, &base, &ticked, REPAINT_FLOOR_MS, false),
+        "the Attitude page draws no elapsed time"
+    );
 }
 
 #[test]
@@ -266,6 +268,25 @@ fn an_unlit_screen_never_repaints_and_a_dim_one_only_on_a_change() {
 }
 
 #[test]
+fn frame_repaint_rgb_tracks_the_lamp_it_edits() {
+    let mut base = FrameSnapshot::default();
+    base.page = PageId::Rgb;
+    let mut lit = base;
+    lit.lights[0].mode = 2;
+    lit.lights[0].brightness = 180;
+    assert!(
+        repaint_due(PageId::Rgb, &base, &lit, REPAINT_FLOOR_MS * 4, false),
+        "a lamp change the RGB page draws must repaint"
+    );
+    let mut relaid = base;
+    relaid.surface_roles[1] = iot_core::drivers::surface::SurfaceRole::Lamp;
+    assert!(
+        repaint_due(PageId::Rgb, &base, &relaid, REPAINT_FLOOR_MS * 4, false),
+        "a role change that adds a lamp block must repaint"
+    );
+}
+
+#[test]
 fn only_audio_raises_the_step_and_only_text_lowers_it() {
     for page in PageId::ALL {
         let step = descriptor(page).repaint_step_ms();
@@ -284,6 +305,7 @@ fn only_audio_raises_the_step_and_only_text_lowers_it() {
             | PageId::List
             | PageId::Scroll
             | PageId::Lighting
+            | PageId::Rgb
             | PageId::Http
             | PageId::Server
             | PageId::System => assert!(

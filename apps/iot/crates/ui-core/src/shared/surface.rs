@@ -60,7 +60,7 @@ pub fn footer_mask_for(viewport: Viewport) -> FrameDamage {
 
 /// Whether the footer's own picture moved, independently of the page tree.
 pub fn footer_changed(prev: &FrameSnapshot, next: &FrameSnapshot) -> bool {
-    prev.status != next.status || prev.theme != next.theme
+    !prev.status.footer_eq(&next.status) || prev.theme != next.theme
 }
 
 /// Lays a declaration out at the content size [`Panel::declare`] paints with.
@@ -70,6 +70,51 @@ pub fn finish(ui: &mut Ui<'_, '_>) {
         viewport.width as i32 * PX,
         viewport.height as i32 * PX,
     ));
+}
+
+/// A reusable headless buffer for scene-only layout measurement: one boxed `Ui` per renderer,
+/// reset between frames instead of allocating a new node array on every snapshot change.
+pub struct Measure {
+    ui: Box<Ui<'static, 'static>>,
+}
+
+impl Measure {
+    pub fn new(screen: PaintScreen, presentation: Presentation) -> Self {
+        Self {
+            ui: Ui::boxed_headless_with_presentation(screen, presentation),
+        }
+    }
+
+    /// Lays a page out without pixels and writes the same hit-test geometry raster painting
+    /// uses into `layout`, reusing this buffer.
+    pub fn measure_into(
+        &mut self,
+        snapshot: &FrameSnapshot,
+        view: View,
+        screen: PaintScreen,
+        presentation: Presentation,
+        layout: &mut Layout,
+    ) {
+        let ui = &mut *self.ui;
+        ui.reset_headless(screen, presentation);
+        ui.set_content_width(content_w(ui).max(0) as usize);
+        view(snapshot, ui);
+        finish(ui);
+        ui.geometry_into(layout);
+        layout.set_page(snapshot.page.code());
+    }
+}
+
+/// Lays a page out without pixels and writes the same hit-test geometry raster painting uses.
+pub fn measure_into(
+    snapshot: &FrameSnapshot,
+    view: View,
+    screen: PaintScreen,
+    presentation: Presentation,
+    layout: &mut Layout,
+) {
+    let mut measure = Measure::new(screen, presentation);
+    measure.measure_into(snapshot, view, screen, presentation, layout);
 }
 
 /// One surface's draw target: the frame buffer and the settings this panel draws with.
@@ -192,6 +237,7 @@ impl<'a> Panel<'a> {
             Theme::of(self.screen.theme),
             self.screen.debug,
             self.screen.fps,
+            self.screen.fps_source,
         );
     }
 }

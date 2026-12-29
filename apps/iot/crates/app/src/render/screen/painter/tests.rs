@@ -11,6 +11,7 @@ use crate::shared::snapshot::{
 use crate::shared::ui::foundation::theme::Theme;
 use crate::shared::ui::widgets::{self, ToastTone, WheelViewData};
 use alloc::vec;
+use iot_core::drivers::surface::FpsSource;
 use iot_core::light::{Rgb, rgb565};
 use iot_core::ui::Rect;
 use iot_core::ui::panel::CONTENT_BOTTOM;
@@ -22,6 +23,7 @@ fn context() -> ScreenContext {
     ScreenContext {
         instance: 0,
         fps: 60,
+        fps_source: Default::default(),
         spl_offset_db: 100,
         stack_probe: None,
     }
@@ -138,6 +140,7 @@ fn a_dialog_wheel_frame_ships_only_the_column_that_moved() {
     let context = ScreenContext {
         instance: 0,
         fps: 60,
+        fps_source: Default::default(),
         spl_offset_db: 100,
         stack_probe: None,
     };
@@ -178,6 +181,7 @@ fn a_partial_column_matches_the_same_frame_painted_whole() {
     let context = ScreenContext {
         instance: 0,
         fps: 60,
+        fps_source: Default::default(),
         spl_offset_db: 100,
         stack_probe: None,
     };
@@ -482,6 +486,7 @@ fn a_scroll_ships_every_row_the_panel_cannot_move_itself() {
     let context = ScreenContext {
         instance: 0,
         fps: 60,
+        fps_source: Default::default(),
         spl_offset_db: 100,
         stack_probe: None,
     };
@@ -716,6 +721,34 @@ fn a_footer_only_paint_restores_the_band_overwritten_by_the_camera() {
         &baseline[..footer_bytes],
         "a footer-only repaint leaves the content rows alone"
     );
+
+    let remote = ScreenContext {
+        fps_source: FpsSource::Remote,
+        ..context()
+    };
+    assert!(
+        painter.paint_footer(target(&mut frame, ground), remote, &after, false),
+        "a source-icon change repaints the footer"
+    );
+    let mut expected = vec![0u8; WIDTH * HEIGHT * 2];
+    let mut reference = AppPainter::new(false);
+    reference.paint(
+        ScreenTarget {
+            screen_id: 0,
+            frame: &mut expected,
+            width: WIDTH,
+            height: HEIGHT,
+            ground,
+        },
+        remote,
+        &after,
+    );
+    assert_eq!(&frame[footer_bytes..], &expected[footer_bytes..]);
+    assert_eq!(&frame[..footer_bytes], &baseline[..footer_bytes]);
+    assert!(
+        !painter.paint_footer(target(&mut frame, ground), remote, &after, false),
+        "the same source and footer do not repaint twice"
+    );
 }
 
 #[test]
@@ -796,6 +829,7 @@ fn camera_paint_offers_raw_frame_and_real_readout_before_page_ink() {
     );
     assert_eq!(overrides.camera, Some(readout));
     assert_eq!(overrides.fps, Some(60));
+    assert_eq!(overrides.fps_source, Some(FpsSource::Panel));
     assert_eq!(overrides.debug, Some(true));
     assert_eq!(overrides.ground, Some(Some(Rgb(0, 0, 0))));
 }
@@ -886,11 +920,22 @@ fn remote_demand_gates_pixel_capture_and_projects_each_form() {
         .attach(Form::Scene, 0, current, CAP_SCENE)
         .expect("scene view");
     paint_camera(&mut painter, &mut scratch);
-    let scene_frame = hub.take_outgoing(scene).expect("camera scene baseline");
-    assert!(matches!(
-        scene_frame.kind,
-        FrameKind::Baseline | FrameKind::Patch
-    ));
+    let mut scene_frame = hub.take_outgoing(scene).expect("camera scene output");
+    let mut saw_baseline = false;
+    for _ in 0..128 {
+        if matches!(scene_frame.kind, FrameKind::Baseline | FrameKind::Patch) {
+            saw_baseline = true;
+            break;
+        }
+        assert_eq!(
+            scene_frame.kind,
+            FrameKind::Resource,
+            "camera frames lead with resource chunks before the snapshot baseline"
+        );
+        assert!(hub.ack(scene, scene_frame.seq));
+        scene_frame = hub.take_outgoing(scene).expect("next camera scene chunk");
+    }
+    assert!(saw_baseline, "camera scene eventually sends a baseline");
     hub.detach(scene);
 
     let (mirror, _, _) = hub

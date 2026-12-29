@@ -10,7 +10,7 @@ use iot_core::drivers::camera::{
     CameraCounters, CameraSnapshot, CameraTarget, FrameAdvance, FrameSource, WindowGeometry,
 };
 use iot_core::drivers::media::{WANT_REMOTE, WANT_VIDEO};
-use iot_core::drivers::surface::{RgbLight, ScreenContext, ScreenTarget};
+use iot_core::drivers::surface::{FpsSource, RgbLight, ScreenContext, ScreenTarget};
 use iot_core::light::Rgb;
 use iot_core::ui::ThemeId;
 
@@ -22,6 +22,8 @@ struct RequestingRemote {
     frames: core::cell::Cell<u32>,
     pixels: core::cell::Cell<Option<(usize, usize, usize)>>,
     demand: core::cell::Cell<bool>,
+    fps: core::cell::Cell<u8>,
+    fps_source: core::cell::Cell<FpsSource>,
 }
 
 impl RequestingRemote {
@@ -32,6 +34,8 @@ impl RequestingRemote {
             frames: core::cell::Cell::new(0),
             pixels: core::cell::Cell::new(None),
             demand: core::cell::Cell::new(true),
+            fps: core::cell::Cell::new(0),
+            fps_source: core::cell::Cell::new(FpsSource::Panel),
         }
     }
 }
@@ -54,9 +58,12 @@ impl crate::render::RemoteSink for RequestingRemote {
         _screen_id: u8,
         _snapshot: &FrameSnapshot,
         pixels: Option<iot_core::remote::ScenePixels<'_>>,
-        _overrides: crate::shared::snapshot::FrameOverrides,
+        overrides: crate::shared::snapshot::FrameOverrides,
     ) {
         self.offers.set(self.offers.get() + 1);
+        self.fps.set(overrides.fps.unwrap_or(0));
+        self.fps_source
+            .set(overrides.fps_source.unwrap_or(FpsSource::Panel));
         if let Some(pixels) = pixels {
             self.pixels
                 .set(Some((pixels.width, pixels.height, pixels.pixels.len())));
@@ -355,8 +362,16 @@ fn a_dark_panel_still_paints_for_a_remote_view_without_lighting() {
     let mut r = r.with_remote(remote);
     r.on_appearance(Appearance::Frame(&frame_asked(Mode::Off)), 0);
     assert_eq!(screen.borrow().ceiling, 0);
-    assert_eq!(r.step(1_000), Drive::Idle);
+    assert_eq!(
+        r.step(1_000),
+        Drive::TimeDriven,
+        "the offscreen window keeps stepping until its rate settles"
+    );
     assert!(remote.offers.get() > 0, "the remote consumer got pixels");
+    assert_eq!(remote.fps_source.get(), FpsSource::Remote);
+    assert_eq!(remote.fps.get(), 1, "the footer carries the measured rate");
+    assert_eq!(r.step(1_500), Drive::Idle);
+    assert_eq!(remote.fps.get(), 0, "an idle window settles back to zero");
     assert_eq!(
         screen.borrow().paints,
         0,
@@ -672,6 +687,19 @@ fn a_remote_snapshot_request_repaints_an_unchanged_page_once() {
 }
 
 #[test]
+fn a_headless_snapshot_request_offers_remote_sourced_overrides() {
+    let remote: &'static RequestingRemote = Box::leak(Box::new(RequestingRemote::new()));
+    let mut r = ScreenRenderer::new_headless(0, Box::new(NullPainter), false).with_remote(remote);
+    r.on_appearance(Appearance::Frame(&frame_asked(Mode::Continuous)), 0);
+    r.set_wanted(WANT_REMOTE);
+    remote.requested.set(true);
+    assert_eq!(r.step(1), Drive::Idle);
+    assert_eq!(remote.offers.get(), 2, "the request republishes the scene");
+    assert_eq!(remote.fps_source.get(), FpsSource::Remote);
+    assert_eq!(remote.fps.get(), 0);
+}
+
+#[test]
 fn the_lane_pulls_frames_on_a_page_that_is_not_the_camera() {
     let (mut r, screen) = renderer();
     r.on_appearance(Appearance::Frame(&frame_asked(Mode::Continuous)), 0);
@@ -808,6 +836,117 @@ fn a_headless_screen_allocates_and_paints_pixels_only_for_a_remote_view() {
 }
 
 #[test]
+fn a_headless_remote_screen_counts_its_offscreen_output_fps_and_source() {
+    let remote: &'static RequestingRemote = Box::leak(Box::new(RequestingRemote::new()));
+    let mut r = ScreenRenderer::new_headless(0, Box::new(NullPainter), false).with_remote(remote);
+    let mut frame = frame_asked(Mode::Continuous);
+    assert_eq!(
+        r.on_appearance(Appearance::Frame(&frame), 0),
+        Drive::TimeDriven,
+        "the offscreen window keeps the loop alive"
+    );
+    assert_eq!(remote.offers.get(), 1);
+    assert_eq!(remote.fps_source.get(), FpsSource::Remote);
+    assert_eq!(remote.fps.get(), 0, "no window has closed yet");
+
+    frame.status.upload = true;
+    assert_eq!(
+        r.on_appearance(Appearance::Frame(&frame), 100),
+        Drive::TimeDriven
+    );
+    assert_eq!(remote.offers.get(), 2);
+    assert_eq!(
+        remote.fps.get(),
+        0,
+        "a second frame still waits for a window"
+    );
+
+    assert_eq!(r.step(500), Drive::TimeDriven);
+    assert_eq!(
+        remote.offers.get(),
+        3,
+        "the measured rate publishes on its own"
+    );
+    assert_eq!(remote.fps.get(), 4);
+    assert_eq!(remote.fps_source.get(), FpsSource::Remote);
+
+    assert_eq!(r.step(1_000), Drive::Idle);
+    assert_eq!(
+        remote.offers.get(),
+        4,
+        "the idle window publishes zero once"
+    );
+    assert_eq!(remote.fps.get(), 0);
+    assert_eq!(remote.fps_source.get(), FpsSource::Remote);
+    assert_eq!(r.step(1_500), Drive::Idle);
+    assert_eq!(remote.offers.get(), 4, "a settled offscreen rate parks");
+}
+
+#[test]
+fn offscreen_fps_restarts_after_the_view_leaves_and_returns() {
+    let remote: &'static RequestingRemote = Box::leak(Box::new(RequestingRemote::new()));
+    let mut r = ScreenRenderer::new_headless(0, Box::new(NullPainter), false).with_remote(remote);
+    let mut frame = frame_asked(Mode::Continuous);
+    r.on_appearance(Appearance::Frame(&frame), 0);
+    assert_eq!(r.step(500), Drive::TimeDriven);
+    assert_eq!(remote.fps.get(), 2, "one frame over 500 ms is 2 fps");
+
+    remote.demand.set(false);
+    r.on_appearance(Appearance::Frame(&frame), 600);
+    assert!(!r.offscreen.allocated());
+    assert_eq!(r.offscreen.fps(), 0, "leaving releases the rate");
+    assert_eq!(r.step(1_100), Drive::Idle);
+
+    remote.demand.set(true);
+    frame.status.upload = true;
+    r.on_appearance(Appearance::Frame(&frame), 1_200);
+    assert_eq!(
+        remote.offers.get(),
+        3,
+        "a returning view sees a fresh zero window"
+    );
+    assert_eq!(remote.fps.get(), 0);
+    assert_eq!(remote.fps_source.get(), FpsSource::Remote);
+    assert_eq!(r.step(1_700), Drive::TimeDriven);
+    assert_eq!(remote.fps.get(), 2);
+}
+
+#[test]
+fn an_offscreen_rate_window_pauses_while_a_video_lane_owns_output() {
+    for bits in [WANT_VIDEO, WANT_REMOTE] {
+        let remote: &'static RequestingRemote = Box::leak(Box::new(RequestingRemote::new()));
+        let mut r =
+            ScreenRenderer::new_headless(0, Box::new(NullPainter), false).with_remote(remote);
+        let frame = frame_asked(Mode::Continuous);
+        r.on_appearance(Appearance::Frame(&frame), 0);
+        assert_eq!(r.step(500), Drive::TimeDriven);
+        assert_eq!(remote.fps.get(), 2);
+
+        r.set_wanted(bits);
+        assert_eq!(r.step(600), Drive::Idle, "{bits}");
+        assert_eq!(r.offscreen.fps(), 0, "{bits}");
+        assert!(!r.offscreen.driving(), "{bits}");
+    }
+}
+
+#[test]
+fn a_camera_page_does_not_keep_the_offscreen_rate_window() {
+    let remote: &'static RequestingRemote = Box::leak(Box::new(RequestingRemote::new()));
+    let mut r = ScreenRenderer::new_headless(0, Box::new(NullPainter), false).with_remote(remote);
+    r.on_appearance(Appearance::Frame(&frame_asked(Mode::Continuous)), 0);
+    assert_eq!(r.step(500), Drive::TimeDriven);
+    assert_eq!(remote.fps.get(), 2);
+
+    r.on_appearance(
+        Appearance::Frame(&frame_on(PageId::Camera, Mode::Continuous)),
+        600,
+    );
+    assert_eq!(r.step(600), Drive::Idle);
+    assert_eq!(r.offscreen.fps(), 0);
+    assert!(!r.offscreen.driving());
+}
+
+#[test]
 fn remote_only_keeps_the_panel_dark_while_remote_views_get_pixels() {
     let remote: &'static RequestingRemote = Box::leak(Box::new(RequestingRemote::new()));
     let (r, screen) = renderer();
@@ -828,7 +967,11 @@ fn remote_only_keeps_the_panel_dark_while_remote_views_get_pixels() {
     assert_eq!(screen.borrow().backlight, 0);
     assert_eq!(screen.borrow().ceiling, 0);
     assert!(remote.offers.get() > 0, "the remote view still gets pixels");
-    assert_eq!(r.step(2), Drive::Idle);
+    assert_eq!(
+        r.step(2),
+        Drive::TimeDriven,
+        "the offscreen window keeps stepping until its rate settles"
+    );
     assert_eq!(screen.borrow().paints, 0);
 
     r.on_appearance(

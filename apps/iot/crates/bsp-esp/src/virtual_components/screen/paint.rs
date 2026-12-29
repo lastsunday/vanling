@@ -65,6 +65,7 @@ impl Screen {
         ScreenContext {
             instance: self.instance,
             fps: self.metrics.fps(),
+            fps_source: iot_core::drivers::surface::FpsSource::Panel,
             spl_offset_db: SPL_OFFSET_DECIBELS,
             stack_probe: Some(note_stack_high_water),
         }

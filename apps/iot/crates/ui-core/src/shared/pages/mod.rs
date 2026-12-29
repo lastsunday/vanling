@@ -20,6 +20,7 @@ pub mod network;
 pub mod planner;
 pub mod records;
 pub mod registry;
+pub mod rgb;
 pub mod scroll;
 pub mod server;
 pub mod speaker;

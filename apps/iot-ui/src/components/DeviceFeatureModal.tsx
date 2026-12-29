@@ -26,7 +26,7 @@ import { isSameOrigin } from '../endpoint';
 import { useSessionFields } from '../hooks';
 import { sessionFor } from '../hub';
 import { displayDeviceTitle } from '../identity';
-import { KNOWN_FIELDS, resolveManifest, supportsAction } from '../manifest';
+import { KNOWN_FIELDS, resolveManifest, supportsAction, type View } from '../manifest';
 import { BACKED, type DeviceInfo, type DeviceState } from '../schemas';
 import {
   canHoldServerStop,
@@ -222,6 +222,7 @@ function featureBody({
   serverPauseUntil,
   onEdit,
   onRemove,
+  views,
   canServerControl = true,
   canServerConfig = true,
   onRequestServerStop,
@@ -239,6 +240,7 @@ function featureBody({
   serverPauseUntil?: number | null;
   onEdit: () => void;
   onRemove: () => void;
+  views?: readonly View[];
   canServerControl?: boolean;
   canServerConfig?: boolean;
   onRequestServerStop?: (mode: ServerStopMode) => void;
@@ -251,6 +253,7 @@ function featureBody({
           state={state}
           send={send}
           online={online}
+          views={views}
         />
       );
     case 'lamp':
@@ -260,6 +263,7 @@ function featureBody({
           state={state}
           send={send}
           online={online}
+          views={views}
         />
       );
     case 'motion':
@@ -464,6 +468,7 @@ function SingleFeatureOverlay({
           serverPauseUntil: snapshot.serverPauseUntil,
           onEdit: editEntry,
           onRemove: removeEntry,
+          views: resolved.views,
           canServerControl,
           canServerConfig,
           onRequestServerStop: serverConfirm.request,
@@ -840,6 +845,7 @@ function BatchFeatureModal({
               serverPauseUntil: snapshot.serverPauseUntil,
               onEdit: () => undefined,
               onRemove: () => undefined,
+              views: batchResolved.views,
               canServerControl,
               canServerConfig,
               onRequestServerStop: requestServerStop,

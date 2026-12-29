@@ -296,7 +296,11 @@ fn a_boot_with_nothing_saved_flashes_amber_and_then_shows_the_page() {
         None,
         "the page owns the lamp again once the news is over"
     );
-    assert_eq!(manager.state().page(), PageId::Headless);
+    assert_eq!(
+        manager.state().page(),
+        PageId::Input,
+        "a panel-less build with the page model still lands on its page"
+    );
 }
 
 #[test]

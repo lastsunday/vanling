@@ -267,23 +267,50 @@ describe('lamps section', () => {
 });
 
 describe('display panel', () => {
-  it('shows the display policy and panel presence and dispatches policy changes', () => {
+  it('toggles the local-screen switch and shows panel presence', () => {
     const send = vi.fn();
-    render(
+    const view = render(
       <MantineProvider env="test">
         <DisplayPolicySection
           state={{
             ...state,
-            roles: [0, 0],
-            display: { policy: 1, panelPresent: false },
+            roles: [1, 0],
+            display: { policy: 0, panelPresent: true },
           }}
           send={send}
         />
       </MantineProvider>,
     );
-    expect(screen.getAllByText('Remote only').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('Panel detached').length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByText('Sync local and remote'));
+    const toggle = screen.getByRole('switch', {
+      name: 'Turn off local screen during remote viewing',
+    }) as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    expect(screen.getByText('Panel attached')).toBeTruthy();
+    expect(screen.getByText(/When on, the local panel stays dark/)).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(send).toHaveBeenLastCalledWith({
+      op: 'display',
+      action: 'policy',
+      policy: 'remoteOnly',
+    });
+
+    view.rerender(
+      <MantineProvider env="test">
+        <DisplayPolicySection
+          state={{
+            ...state,
+            roles: [1, 0],
+            display: { policy: 1, panelPresent: true },
+          }}
+          send={send}
+        />
+      </MantineProvider>,
+    );
+    const enabled = screen.getByRole('switch', {
+      name: 'Turn off local screen during remote viewing',
+    }) as HTMLInputElement;
+    expect(enabled.checked).toBe(true);
+    fireEvent.click(enabled);
     expect(send).toHaveBeenLastCalledWith({
       op: 'display',
       action: 'policy',
@@ -291,14 +318,57 @@ describe('display panel', () => {
     });
   });
 
-  it('keeps policy controls available without a physical panel role', () => {
+  it('disables the local-screen switch when the panel is detached', () => {
+    const send = vi.fn();
+    render(
+      <MantineProvider env="test">
+        <DisplayPolicySection
+          state={{
+            ...state,
+            roles: [1, 0],
+            display: { policy: 1, panelPresent: false },
+          }}
+          send={send}
+        />
+      </MantineProvider>,
+    );
+    expect(screen.getByText('Panel detached')).toBeTruthy();
+    expect(screen.getByText(/No local panel is attached/)).toBeTruthy();
+    const toggle = screen.getByRole('switch', {
+      name: 'Turn off local screen during remote viewing',
+    }) as HTMLInputElement;
+    expect(toggle.checked).toBe(true);
+    expect(toggle.disabled).toBe(true);
+    fireEvent.click(toggle);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('hides the policy controls when the resolved manifest has no display view', () => {
+    const { container } = render(
+      <MantineProvider env="test">
+        <DisplayPolicySection
+          state={{
+            ...state,
+            roles: [1, 0],
+            display: { policy: 0, panelPresent: true },
+          }}
+          send={vi.fn()}
+          views={['mirror', 'scene']}
+        />
+      </MantineProvider>,
+    );
+    expect(container.querySelector('.display-policy')).toBeNull();
+  });
+
+  it('hides screen policy controls without the screen role while keeping lamps available', () => {
     const send = vi.fn();
     const { container } = render(
       <MantineProvider env="test">
         <DisplayPanel
           state={{
             ...state,
-            roles: [0, 0],
+            roles: [2, 0],
+            backed: 0,
             display: { policy: 0, panelPresent: false },
             lights: [state.lights[0], state.lights[1]],
           }}
@@ -306,10 +376,13 @@ describe('display panel', () => {
         />
       </MantineProvider>,
     );
-    expect(screen.getByText('Display output policy')).toBeTruthy();
-    expect(screen.getAllByText('Panel detached').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Local screen output')).toBeNull();
+    expect(screen.queryByText('Panel detached')).toBeNull();
     expect(screen.queryByRole('slider', { name: 'Level' })).toBeNull();
-    expect(container.querySelector('.display-policy')).toBeTruthy();
+    expect(container.querySelector('.display-policy')).toBeNull();
+    expect(screen.getByText('Lamp 1')).toBeTruthy();
+    expect(screen.getByText('Lamps')).toBeTruthy();
+    expect(screen.queryByText('Screen and glow')).toBeNull();
   });
 
   it('summarizes the current output and groups screen and lamp controls', () => {

@@ -892,7 +892,11 @@ function SectionBody({
     const RemotePage = section === 'mirror' ? RemoteMirrorPage : RemoteScenePage;
     return (
       <Suspense fallback={fallback}>
-        <RemotePage entry={entry} compact />
+        <RemotePage
+          entry={entry}
+          compact
+          display={{ state, send, online, views }}
+        />
       </Suspense>
     );
   }

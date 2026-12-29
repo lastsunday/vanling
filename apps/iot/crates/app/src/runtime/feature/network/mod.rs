@@ -236,7 +236,13 @@ async fn report_traffic(watch: &LinkWatch) -> ! {
         Timer::after(TRAFFIC_WINDOW).await;
         let rx = watch.traffic.rx_bytes();
         let tx = watch.traffic.tx_bytes();
-        let current = (tx != last_tx, rx != last_rx);
+        // A scene view's own patches and ACKs are link traffic, so counting them would turn
+        // the footer arrows into a wake source and keep the scene stream patching itself.
+        let current = if watch.ctx.remote.has_scene_demand() {
+            (false, false)
+        } else {
+            (tx != last_tx, rx != last_rx)
+        };
         last_rx = rx;
         last_tx = tx;
         if current != reported

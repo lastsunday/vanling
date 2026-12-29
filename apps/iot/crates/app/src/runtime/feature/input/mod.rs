@@ -275,8 +275,10 @@ pub async fn input_task(
                 *seen = true;
             }
         }
+        // Remote edges carry wall-clock receipt stamps, not this fixed-step poll clock.
+        let remote_now_ms = Instant::now().as_millis();
         remote_inputs
-            .tick(remote, &sources, &mut gestures, intent_bus, now_ms)
+            .tick(remote, &sources, &mut gestures, intent_bus, remote_now_ms)
             .await;
         if splash_open
             && now_ms >= SPLASH_TIMEOUT_MS

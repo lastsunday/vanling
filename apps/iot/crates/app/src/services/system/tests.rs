@@ -329,7 +329,9 @@ mod page {
         let x = u16::try_from(rect.x + rect.w / 2).unwrap();
         let y = u16::try_from(rect.y + rect.h / 2).unwrap();
         let mut state = DeviceState::default();
-        state.nav.go(PageId::System, Default::default());
+        state
+            .nav
+            .go(PageId::System, Default::default(), state.surface_roles);
         let mut services = Services::default();
         assert_eq!(
             services.on_input(

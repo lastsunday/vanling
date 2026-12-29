@@ -37,11 +37,125 @@ pub const CAMERA_FRAME_RESOURCE: u32 = iot_core::drivers::camera::CAMERA_FRAME_R
 /// What the device advertises for `/ws/scene`: the shared renderer plus bounded resource tiles.
 pub const DEVICE_CAPS: u32 = CAP_SCENE | CAP_SCENE_TILES;
 
+/// One outgoing frame body: a small stack header followed by a slice of shared bytes.
+/// Snapshot chunks keep a range into the shared baseline instead of copying every chunk.
+#[derive(Clone)]
+pub struct Payload {
+    source: Arc<Vec<u8>>,
+    start: usize,
+    end: usize,
+    prefix: [u8; SNAPSHOT_CHUNK_HEADER_BYTES],
+    prefix_len: u8,
+}
+
+impl Payload {
+    pub fn whole(source: Arc<Vec<u8>>) -> Self {
+        let end = source.len();
+        Self {
+            source,
+            start: 0,
+            end,
+            prefix: [0; SNAPSHOT_CHUNK_HEADER_BYTES],
+            prefix_len: 0,
+        }
+    }
+
+    pub fn from_vec(bytes: Vec<u8>) -> Self {
+        Self::whole(Arc::new(bytes))
+    }
+
+    fn snapshot(source: Arc<Vec<u8>>, start: usize, end: usize, index: u16, count: u16) -> Self {
+        let mut prefix = [0u8; SNAPSHOT_CHUNK_HEADER_BYTES];
+        prefix[..2].copy_from_slice(&index.to_le_bytes());
+        prefix[2..].copy_from_slice(&count.to_le_bytes());
+        Self {
+            source,
+            start,
+            end,
+            prefix,
+            prefix_len: SNAPSHOT_CHUNK_HEADER_BYTES as u8,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        usize::from(self.prefix_len) + (self.end - self.start)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn prefix(&self) -> &[u8] {
+        &self.prefix[..usize::from(self.prefix_len)]
+    }
+
+    pub fn body(&self) -> &[u8] {
+        &self.source[self.start..self.end]
+    }
+
+    /// Full contiguous bytes for a payload that carries no copied wire prefix.
+    pub fn as_slice(&self) -> &[u8] {
+        assert_eq!(self.prefix_len, 0);
+        assert_eq!(self.start, 0);
+        &self.source[..]
+    }
+
+    pub fn to_vec(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.len());
+        out.extend_from_slice(self.prefix());
+        out.extend_from_slice(self.body());
+        out
+    }
+
+    pub fn starts_with(&self, bytes: &[u8]) -> bool {
+        bytes.len() <= self.len()
+            && bytes
+                .iter()
+                .enumerate()
+                .all(|(index, &byte)| self[index] == byte)
+    }
+
+    pub fn ends_with(&self, bytes: &[u8]) -> bool {
+        bytes.len() <= self.len()
+            && bytes
+                .iter()
+                .enumerate()
+                .all(|(index, &byte)| self[self.len() - bytes.len() + index] == byte)
+    }
+}
+
+impl core::fmt::Debug for Payload {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Payload").field("len", &self.len()).finish()
+    }
+}
+
+impl PartialEq for Payload {
+    fn eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && (0..self.len()).all(|index| self[index] == other[index])
+    }
+}
+
+impl Eq for Payload {}
+
+impl core::ops::Index<usize> for Payload {
+    type Output = u8;
+
+    fn index(&self, index: usize) -> &u8 {
+        let prefix_len = usize::from(self.prefix_len);
+        if index < prefix_len {
+            &self.prefix[index]
+        } else {
+            &self.source[self.start + index - prefix_len]
+        }
+    }
+}
+
 /// One encoded chunk waiting for its view-specific sequence number and header.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SceneChunk {
     pub kind: FrameKind,
-    pub payload: Arc<Vec<u8>>,
+    pub payload: Payload,
     /// Content digest and the final chunk position for a resource update.
     pub resource_digest: Option<u32>,
     pub resource_last: bool,
@@ -58,7 +172,7 @@ pub struct ResourceState {
     cols: u16,
 }
 
-type SceneSend = (u32, u16, Arc<SceneChunk>);
+type SceneSend = (u32, u16, SceneChunk);
 
 #[derive(Clone)]
 struct ResourceBaseline {
@@ -80,7 +194,7 @@ impl ResourceBaseline {
 }
 
 struct SceneUpdate {
-    chunks: Vec<Arc<SceneChunk>>,
+    chunks: Vec<SceneChunk>,
     baseline: Arc<Vec<u8>>,
     generations: Generations,
 }
@@ -88,7 +202,7 @@ struct SceneUpdate {
 struct SceneView {
     id: u32,
     caps: u32,
-    baseline: Vec<u8>,
+    baseline: Option<Arc<Vec<u8>>>,
     generations: Option<Generations>,
     resource: Option<ResourceBaseline>,
     active: Option<SceneUpdate>,
@@ -107,7 +221,7 @@ impl SceneView {
         Self {
             id,
             caps,
-            baseline: Vec::new(),
+            baseline: None,
             generations: None,
             resource: None,
             active: None,
@@ -132,22 +246,22 @@ impl SceneView {
         self.active.is_some() || self.inflight.is_some()
     }
 
-    fn queue_update(&mut self, update: SceneUpdate, out: &mut Vec<SceneSend>) {
+    fn queue_update(&mut self, update: SceneUpdate) -> Option<SceneSend> {
         if self.busy() {
             if self.dirty {
                 self.superseded += 1;
             }
             self.dirty = true;
-            return;
+            return None;
         }
         self.active = Some(update);
         self.chunk = 0;
-        self.send_current_chunk(out);
+        self.send_current_chunk()
     }
 
-    fn send_current_chunk(&mut self, out: &mut Vec<SceneSend>) {
+    fn send_current_chunk(&mut self) -> Option<SceneSend> {
         if self.inflight.is_some() {
-            return;
+            return None;
         }
         let chunk = self
             .active
@@ -157,17 +271,17 @@ impl SceneView {
         let Some(chunk) = chunk else {
             self.active = None;
             self.chunk = 0;
-            return;
+            return None;
         };
         let seq = self.next_seq();
         self.inflight = Some(seq);
         self.chunks_sent += 1;
-        out.push((self.id, seq, chunk));
+        Some((self.id, seq, chunk))
     }
 
-    fn ack(&mut self, seq: u16, out: &mut Vec<SceneSend>) -> bool {
+    fn ack(&mut self, seq: u16, spare: &mut Vec<Vec<u8>>) -> (bool, Option<SceneSend>) {
         if self.inflight != Some(seq) {
-            return false;
+            return (false, None);
         }
         self.inflight = None;
         self.acked += 1;
@@ -187,23 +301,22 @@ impl SceneView {
             .is_some_and(|active| self.chunk >= active.chunks.len());
         if finished {
             if let Some(update) = self.active.take() {
-                self.baseline = update.baseline.as_ref().clone();
+                let old = self.baseline.replace(Arc::clone(&update.baseline));
+                recycle_baseline(spare, old);
                 self.generations = Some(update.generations);
             }
             self.chunk = 0;
         }
-        self.send_current_chunk(out);
-        true
+        (true, self.send_current_chunk())
     }
 
-    fn timeout(&mut self, seq: u16, out: &mut Vec<SceneSend>) -> bool {
+    fn timeout(&mut self, seq: u16) -> (bool, Option<SceneSend>) {
         if self.inflight != Some(seq) {
-            return false;
+            return (false, None);
         }
         self.inflight = None;
         self.timed_out += 1;
-        self.send_current_chunk(out);
-        true
+        (true, self.send_current_chunk())
     }
 }
 
@@ -217,25 +330,20 @@ fn split_chunks(bytes: &[u8], limit: usize) -> (usize, usize) {
     (count, limit)
 }
 
-fn snapshot_chunks(kind: FrameKind, bytes: &[u8]) -> Vec<Arc<SceneChunk>> {
+fn push_snapshot_chunks(kind: FrameKind, source: &Arc<Vec<u8>>, chunks: &mut Vec<SceneChunk>) {
+    let bytes = source.as_slice();
     let (count, limit) = split_chunks(bytes, SCENE_CHUNK_BYTES);
-    let mut chunks = Vec::with_capacity(count);
     for index in 0..count {
         let start = index * limit;
         let end = (start + limit).min(bytes.len());
-        let mut payload = Vec::with_capacity(SNAPSHOT_CHUNK_HEADER_BYTES + (end - start));
-        payload.extend_from_slice(&(index as u16).to_le_bytes());
-        payload.extend_from_slice(&(count as u16).to_le_bytes());
-        payload.extend_from_slice(&bytes[start..end]);
-        chunks.push(Arc::new(SceneChunk {
+        chunks.push(SceneChunk {
             kind,
-            payload: Arc::new(payload),
+            payload: Payload::snapshot(Arc::clone(source), start, end, index as u16, count as u16),
             resource_digest: None,
             resource_last: false,
             resource_after: None,
-        }));
+        });
     }
-    chunks
 }
 
 fn digest(bytes: &[u8]) -> u32 {
@@ -300,10 +408,9 @@ impl ResourceState {
     }
 }
 
-fn full_resource_chunks(state: &Arc<ResourceState>) -> Vec<Arc<SceneChunk>> {
+fn push_full_resource_chunks(state: &Arc<ResourceState>, chunks: &mut Vec<SceneChunk>) {
     let bytes = state.pixels.as_slice();
     let (count, limit) = split_chunks(bytes, SCENE_RESOURCE_CHUNK_BYTES);
-    let mut chunks = Vec::with_capacity(count);
     for index in 0..count {
         let start = index * limit;
         let end = (start + limit).min(bytes.len());
@@ -316,20 +423,22 @@ fn full_resource_chunks(state: &Arc<ResourceState>) -> Vec<Arc<SceneChunk>> {
         payload.extend_from_slice(&(index as u16).to_le_bytes());
         payload.extend_from_slice(&(count as u16).to_le_bytes());
         payload.extend_from_slice(&bytes[start..end]);
-        chunks.push(Arc::new(SceneChunk {
+        chunks.push(SceneChunk {
             kind: FrameKind::Resource,
-            payload: Arc::new(payload),
+            payload: Payload::from_vec(payload),
             resource_digest: Some(state.digest),
             resource_last: last,
             resource_after: last.then(|| Arc::clone(state)),
-        }));
+        });
     }
-    chunks
 }
 
-fn tile_resource_chunks(state: &Arc<ResourceState>, changed: &[usize]) -> Vec<Arc<SceneChunk>> {
+fn push_tile_resource_chunks(
+    state: &Arc<ResourceState>,
+    changed: &[usize],
+    chunks: &mut Vec<SceneChunk>,
+) {
     let count = changed.len();
-    let mut chunks = Vec::with_capacity(count);
     let stride = usize::from(state.width) * 2;
     for (position, &index) in changed.iter().enumerate() {
         let (x, y, w, h) = tile_bounds(state.width, state.height, state.cols, index);
@@ -350,35 +459,59 @@ fn tile_resource_chunks(state: &Arc<ResourceState>, changed: &[usize]) -> Vec<Ar
             let start = row * stride + usize::from(x) * 2;
             payload.extend_from_slice(&state.pixels[start..start + row_bytes]);
         }
-        chunks.push(Arc::new(SceneChunk {
+        chunks.push(SceneChunk {
             kind: FrameKind::Resource,
-            payload: Arc::new(payload),
+            payload: Payload::from_vec(payload),
             resource_digest: Some(state.digest),
             resource_last: last,
             resource_after: last.then(|| Arc::clone(state)),
-        }));
+        });
     }
-    chunks
 }
 
+/// A patch larger than one transport chunk costs more peak heap than a fresh baseline shares;
+/// fall back to the baseline when the delta would cross that budget.
 #[cfg(feature = "page-model")]
-fn encode_patch(base: &[u8], next: &[u8]) -> Vec<u8> {
-    crate::shared::snapshot::codec::encode_delta(base, next)
+const MAX_PATCH_BYTES: usize = SCENE_CHUNK_BYTES;
+
+#[cfg(feature = "page-model")]
+fn encode_patch(base: &[u8], next: &[u8]) -> Option<Vec<u8>> {
+    crate::shared::snapshot::codec::encode_delta_within(base, next, MAX_PATCH_BYTES)
+}
+
+/// A baseline kept for the next update is usually one small page snapshot. Keeping one spare
+/// avoids reallocating it on every footer fade while bounding what a detached or oversized
+/// screen can retain on the C6 heap.
+const MAX_POOLED_BASELINE_BYTES: usize = 8 * 1024;
+
+fn recycle_baseline(spare: &mut Vec<Vec<u8>>, baseline: Option<Arc<Vec<u8>>>) {
+    let Some(baseline) = baseline else {
+        return;
+    };
+    let Ok(mut bytes) = Arc::try_unwrap(baseline) else {
+        return;
+    };
+    bytes.clear();
+    if spare.is_empty() && bytes.capacity() <= MAX_POOLED_BASELINE_BYTES {
+        spare.push(bytes);
+    }
 }
 
 #[cfg(not(feature = "page-model"))]
-fn encode_patch(_base: &[u8], _next: &[u8]) -> Vec<u8> {
-    Vec::new()
+fn encode_patch(_base: &[u8], _next: &[u8]) -> Option<Vec<u8>> {
+    None
 }
 
 /// One screen's scene channel: shared snapshot encoding and per-view chunk streams.
 pub struct SceneScreen {
     screen_id: u8,
     views: Vec<SceneView>,
-    baseline: Vec<u8>,
+    baseline: Option<Arc<Vec<u8>>>,
+    spare: Vec<Vec<u8>>,
     generations: Option<Generations>,
     resource: Option<Arc<ResourceState>>,
     cached_resource_chunks: usize,
+    pending: bool,
     encoded: u32,
     superseded_updates: u32,
 }
@@ -388,10 +521,12 @@ impl SceneScreen {
         Self {
             screen_id,
             views: Vec::new(),
-            baseline: Vec::new(),
+            baseline: None,
+            spare: Vec::new(),
             generations: None,
             resource: None,
             cached_resource_chunks: 0,
+            pending: false,
             encoded: 0,
             superseded_updates: 0,
         }
@@ -410,7 +545,13 @@ impl SceneScreen {
     }
 
     pub fn has_baseline(&self) -> bool {
-        !self.baseline.is_empty()
+        self.baseline.is_some()
+    }
+
+    /// True when an offer was deferred because every view was busy and a view has since become
+    /// ready for a fresh snapshot.
+    pub fn needs_snapshot(&self) -> bool {
+        self.pending && self.views.iter().any(|view| !view.busy())
     }
 
     pub fn accepting_ack(&self, view: u32, seq: u16) -> bool {
@@ -442,7 +583,16 @@ impl SceneScreen {
     pub fn remove_view(&mut self, id: u32) -> bool {
         let before = self.views.len();
         self.views.retain(|view| view.id != id);
-        self.views.len() != before
+        let removed = self.views.len() != before;
+        if removed && self.views.is_empty() {
+            self.baseline = None;
+            self.spare.clear();
+            self.generations = None;
+            self.resource = None;
+            self.cached_resource_chunks = 0;
+            self.pending = false;
+        }
+        removed
     }
 
     pub fn detach(&mut self, view: u32) -> bool {
@@ -503,10 +653,8 @@ impl SceneScreen {
 
     fn create_update(&self, view: &SceneView) -> Option<SceneUpdate> {
         let generations = self.generations?;
-        if self.baseline.is_empty() {
-            return None;
-        }
-        let mut items: Vec<Arc<SceneChunk>> = Vec::new();
+        let baseline = self.baseline.as_ref()?;
+        let mut items: Vec<SceneChunk> = Vec::new();
         if let Some(current) = &self.resource {
             match &view.resource {
                 Some(base)
@@ -527,59 +675,57 @@ impl SceneScreen {
                         .filter_map(|(index, (old, new))| (old != new).then_some(index))
                         .collect();
                     if !changed.is_empty() {
-                        items.extend(tile_resource_chunks(current, &changed));
+                        push_tile_resource_chunks(current, &changed, &mut items);
                     }
                 }
-                _ => items.extend(full_resource_chunks(current)),
+                _ => push_full_resource_chunks(current, &mut items),
             }
         }
         let generations_changed = view.generations != Some(generations);
-        let baseline_changed = view.baseline != self.baseline;
-        if generations_changed || view.baseline.is_empty() {
-            items.extend(snapshot_chunks(FrameKind::Baseline, &self.baseline));
+        let baseline_changed = view.baseline.as_ref().is_none_or(|old| old != baseline);
+        if generations_changed || view.baseline.is_none() {
+            push_snapshot_chunks(FrameKind::Baseline, baseline, &mut items);
         } else if baseline_changed {
-            let delta = encode_patch(&view.baseline, &self.baseline);
-            items.extend(snapshot_chunks(FrameKind::Patch, &delta));
+            let old = view.baseline.as_ref().map_or(&[][..], |old| old.as_slice());
+            match encode_patch(old, baseline.as_slice()) {
+                Some(delta) => {
+                    let delta = Arc::new(delta);
+                    push_snapshot_chunks(FrameKind::Patch, &delta, &mut items);
+                }
+                None => push_snapshot_chunks(FrameKind::Baseline, baseline, &mut items),
+            }
         }
         if items.is_empty() {
             None
         } else {
             Some(SceneUpdate {
                 chunks: items,
-                baseline: Arc::new(self.baseline.clone()),
+                baseline: Arc::clone(baseline),
                 generations,
             })
         }
     }
 
-    fn activate(&mut self, index: usize, out: &mut Vec<SceneSend>) {
+    fn activate(&mut self, index: usize) -> Option<SceneSend> {
         if self.views[index].busy() {
-            return;
+            return None;
         }
-        let Some(update) = self.create_update(&self.views[index]) else {
-            return;
-        };
-        self.views[index].queue_update(update, out);
+        let update = self.create_update(&self.views[index])?;
+        self.views[index].queue_update(update)
     }
 
     /// Sends the latest full baseline and current image resources to one view.
-    pub fn replay(&mut self, view: u32, _generations: Generations) -> Vec<SceneSend> {
-        let mut out = Vec::new();
-        if self.baseline.is_empty() {
-            return out;
-        }
-        let Some(index) = self.views.iter().position(|v| v.id == view) else {
-            return out;
-        };
-        self.views[index].baseline.clear();
+    pub fn replay(&mut self, view: u32, _generations: Generations) -> Option<SceneSend> {
+        self.baseline.as_ref()?;
+        let index = self.views.iter().position(|v| v.id == view)?;
+        self.views[index].baseline = None;
         self.views[index].generations = None;
         self.views[index].resource = None;
         if self.views[index].busy() {
             self.views[index].dirty = true;
-            return out;
+            return None;
         }
-        self.activate(index, &mut out);
-        out
+        self.activate(index)
     }
 
     #[cfg(feature = "page-model")]
@@ -593,10 +739,28 @@ impl SceneScreen {
         use crate::shared::route::PageId;
         use crate::shared::snapshot::codec;
 
-        let next = codec::encode_frame_overrides(snapshot, overrides);
+        if self.views.iter().all(SceneView::busy) {
+            for view in &mut self.views {
+                if view.dirty {
+                    view.superseded += 1;
+                    self.superseded_updates = self.superseded_updates.wrapping_add(1);
+                }
+                view.dirty = true;
+            }
+            self.pending = true;
+            return Vec::new();
+        }
+
+        let mut next = self
+            .spare
+            .pop()
+            .unwrap_or_else(|| Vec::with_capacity(SCENE_CHUNK_BYTES * 4));
+        codec::encode_frame_overrides_into(&mut next, snapshot, overrides);
+        let old = self.baseline.replace(Arc::new(next));
+        recycle_baseline(&mut self.spare, old);
         self.encoded = self.encoded.wrapping_add(1);
-        self.baseline = next;
         self.generations = Some(generations);
+        self.pending = false;
         if snapshot.page == PageId::Camera
             && let Some(pixels) = pixels
             && let Some(state) = ResourceState::new(pixels.pixels, pixels.width, pixels.height)
@@ -615,19 +779,15 @@ impl SceneScreen {
             self.encoded = self.encoded.wrapping_add(1);
         }
         let mut out = Vec::new();
-        let ids: Vec<u32> = self.views.iter().map(|view| view.id).collect();
-        for id in ids {
-            let Some(index) = self.views.iter().position(|view| view.id == id) else {
-                continue;
-            };
+        for index in 0..self.views.len() {
             if self.views[index].busy() {
                 if self.views[index].dirty {
                     self.views[index].superseded += 1;
                     self.superseded_updates = self.superseded_updates.wrapping_add(1);
                 }
                 self.views[index].dirty = true;
-            } else {
-                self.activate(index, &mut out);
+            } else if let Some(send) = self.activate(index) {
+                out.push(send);
             }
         }
         out
@@ -644,26 +804,22 @@ impl SceneScreen {
         Vec::new()
     }
 
-    pub fn ack(&mut self, view: u32, seq: u16) -> Vec<SceneSend> {
-        let mut out = Vec::new();
-        let Some(index) = self.views.iter().position(|v| v.id == view) else {
-            return out;
-        };
-        if !self.views[index].ack(seq, &mut out) {
-            return out;
+    pub fn ack(&mut self, view: u32, seq: u16) -> Option<SceneSend> {
+        let index = self.views.iter().position(|v| v.id == view)?;
+        let (accepted, mut send) = self.views[index].ack(seq, &mut self.spare);
+        if !accepted {
+            return None;
         }
-        if !self.views[index].busy() && self.views[index].dirty {
+        if !self.pending && !self.views[index].busy() && self.views[index].dirty {
             self.views[index].dirty = false;
-            self.activate(index, &mut out);
+            send = self.activate(index);
         }
-        out
+        send
     }
 
-    pub fn timeout(&mut self, view: u32, seq: u16) -> Vec<SceneSend> {
-        let mut out = Vec::new();
-        if let Some(existing) = self.views.iter_mut().find(|v| v.id == view) {
-            existing.timeout(seq, &mut out);
-        }
-        out
+    pub fn timeout(&mut self, view: u32, seq: u16) -> Option<SceneSend> {
+        let existing = self.views.iter_mut().find(|v| v.id == view)?;
+        let (accepted, send) = existing.timeout(seq);
+        accepted.then_some(send).flatten()
     }
 }

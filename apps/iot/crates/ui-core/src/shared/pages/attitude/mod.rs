@@ -86,8 +86,18 @@ impl LocalPage for AttitudePage {
         ))
     }
     fn descriptor() -> PageDescriptor {
-        PageDescriptor::new(Self::view).with_repaints(Repaint::Always)
+        PageDescriptor::new(Self::view).with_repaints(Repaint::When(attitude_moved))
     }
+}
+
+/// The page draws the motion sample and its counters, not the rest of the snapshot.
+pub fn attitude_moved(prev: &FrameSnapshot, next: &FrameSnapshot) -> bool {
+    prev.page != next.page
+        || prev.lang != next.lang
+        || prev.theme != next.theme
+        || prev.motion != next.motion
+        || prev.motion_counts != next.motion_counts
+        || prev.motion_caps != next.motion_caps
 }
 
 pub fn axes(sample: MotionSample) -> impl Children {

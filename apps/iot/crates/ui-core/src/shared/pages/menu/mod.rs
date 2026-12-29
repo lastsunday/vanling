@@ -63,7 +63,7 @@ pub const SECTIONS: [Group; 3] = [
     },
     Group {
         name: Msg::SectionGlow,
-        pages: &[PageId::Lighting],
+        pages: &[PageId::Lighting, PageId::Rgb],
     },
 ];
 
@@ -123,7 +123,7 @@ impl LocalPage for MenuBody {
             return Some(BusinessIntent::Settings(SettingsIntent::SetTheme { theme }));
         }
         let page = PageId::from_code(u8::try_from(tag.checked_sub(PAGE_TAG)?).ok()?)?;
-        page.is_backed(state.backed)
+        page.is_available(state.backed, state.surface_roles)
             .then_some(BusinessIntent::Menu(MenuIntent::Choose {
                 page: page.code(),
             }))
@@ -192,6 +192,7 @@ pub fn declare(ctx: &PageContext<'_>) -> impl Children {
     let lang = snapshot.lang;
     let t = move |msg: Msg| msg.bytes(lang);
     let backed = snapshot.backed;
+    let roles = snapshot.surface_roles;
     Body((
         MenuHeader {
             lang,
@@ -206,7 +207,7 @@ pub fn declare(ctx: &PageContext<'_>) -> impl Children {
                         Row::new(
                             Style::new().gap(GAP),
                             Each::new(row, move |&page: &PageId| {
-                                let state = if page.is_backed(backed) {
+                                let state = if page.is_available(backed, roles) {
                                     State::NONE
                                 } else {
                                     State::DISABLED
@@ -252,6 +253,7 @@ pub fn page_name(page: PageId) -> Msg {
         PageId::List => Msg::PageList,
         PageId::Scroll => Msg::PageScroll,
         PageId::Lighting => Msg::PageLighting,
+        PageId::Rgb => Msg::PageRgb,
         PageId::Headless => Msg::Brand,
     }
 }
