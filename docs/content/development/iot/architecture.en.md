@@ -2,8 +2,8 @@
 title = "Architecture"
 weight = 10
 [extra]
-source_file_hash = "721f99ffde5c06685f71133ba7f402c0349824a0"
-translated_at = "2026-12-29T07:59:52Z"
+source_file_hash = "00390cd082832df66ef0b5025deab9a4173a4ce9"
+translated_at = "2026-12-29T12:26:06Z"
 +++
 
 # Architecture
@@ -56,7 +56,7 @@ A state machine whose trigger points are intents, advanced one frame at a time.
 - **Naming convention**: board layer uses board names, application layer uses the product name `vanling`; never duplicate.
 - **Pure-logic modules used only inside bsp stay in bsp**: `hardware.rs` (the boot inventory) knows neither board nor chip and is host-testable. The sound catalogue (which `Sound` is which `.mid`, and how it becomes a frame) lives in `iot-app`: a board's `Speaker::play` takes a `Box<dyn SampleSource>`, frames rather than a name. The face, line breaking and layout live in `iot-core::ui`; the page shell, view layers and network words live in `iot-app`. The peers left in `core` (`geometry`/`light`, including RGB565 packing and inversion) are there because both the pages and `intent` read them; the key grid belongs to the Network page: its vocabulary is in `app::shared::intent` and its geometry in `app::services::network::shape`.
 - **main entry**: the product binary entry (`bin/*-probe.rs` are their own probe entries); chip init, the heap, the executors and `Wiring` all live in `main.rs`, with the per-family branch in `start_executors`. The product and the panel bench share that path; the `panel-bench` feature only decides whether the entry finally calls `lib::run` or `bench::run`.
-- **`iot-tool` sits outside that chain**: the only crate that is not device code; it builds the firmware's assets (`font`, `midi`, `pinyin`) and drives the boards from the host (`flash`, `reset`, `log`, plus `elf stack|symbol|addr|disasm`), calling only `espflash`, `nm` and the toolchain behind `scripts/iot-xtensa.sh --image`. **No dependencies** — a change on the device side must not be able to break the thing that builds the device side's assets or flashes it. The only bare-metal `--workspace` left is the one in `lefthook.yml`, which excludes it; every `moon` task names `-p` and never reached it anyway. Its entry points are `moon run iot:tool -- <command>`, `iot:test-tool` and `iot:gen-midi-assets`.
+- **`iot-tool` sits outside that chain**: the only crate that is not device code; it builds the firmware's assets (`font`, `midi`, `pinyin`) and drives the boards from the host (`flash`, `reset`, `log`, plus `elf stack|ram|symbol|addr|disasm`), calling only `espflash`, `nm` and the toolchain behind `scripts/iot-xtensa.sh --image`. **No dependencies** — a change on the device side must not be able to break the thing that builds the device side's assets or flashes it. The only bare-metal `--workspace` left is the one in `lefthook.yml`, which excludes it; every `moon` task names `-p` and never reached it anyway. Its entry points are `moon run iot:tool -- <command>`, `iot:test-tool` and `iot:gen-midi-assets`.
 
 ### Status vocabulary: four questions, one owner each
 

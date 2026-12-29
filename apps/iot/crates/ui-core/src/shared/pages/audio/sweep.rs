@@ -151,3 +151,33 @@ fn span(buf: &mut [u8; 12]) -> &[u8] {
     }
     &buf[..len]
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shared::pages::audio::localpage::METER_H;
+
+    #[test]
+    fn the_sweep_band_keeps_the_ruler_labels_apart_and_the_grid_on_pixels() {
+        let top = 0;
+        let bottom = i32::from(METER_H) - LINE as i32;
+        let (centre, half) = ((top + bottom) / 2, (bottom - top) / 2);
+        assert_eq!((bottom - top) % 2, 0, "the plot splits around the midline");
+        assert_eq!(
+            half * GRID_DECIBELS % FLOOR,
+            0,
+            "every 12 dB grid row lands on a whole pixel"
+        );
+        let mut previous: Option<i32> = None;
+        for decibels in [0, 24, 48, FLOOR] {
+            let label_top = decibels_row(decibels, centre, half) - LINE as i32 / 2;
+            if let Some(previous) = previous {
+                assert!(
+                    label_top - previous >= LINE as i32,
+                    "{decibels} dB label overlaps the one above it"
+                );
+            }
+            previous = Some(label_top);
+        }
+    }
+}

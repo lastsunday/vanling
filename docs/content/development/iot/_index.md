@@ -13,6 +13,7 @@ Vanling 自有 ESP32 固件（`apps/iot`）的分层、组合与 Cargo feature �
 - [架构](@/development/iot/architecture.md) — 概览与启动流程、分层、三轴正交组合、需求模型与传输、渲染插拔、新增板/芯片流程
 - [Cargo Feature 判据与内聚](@/development/iot/features.md) — 硬/软 feature 定义、引入四判据、内聚六规则
 - [固件安装](@/development/iot/flashing.md) — 浏览器一键安装、esptool/GUI、批量烧录与调试
+- [内存核算](@/development/iot/memory.md) — `iot-tool elf ram`、静态段/主栈/堆分类、基线与阈值检查、运行期日志对照
 - [无硬件仿真与回归冒烟](@/development/iot/emulation.md) — 宿主 harness + esp-emu、决策矩阵、console UART 约束
 - [音频计量语义](@/development/iot/audio.md) — 采集语义、屏幕读数与刻度、对数映射的弦误差、释放斜率反推
 - [运动语义框架](@/development/iot/motion.md) — 数据面/语义面双路径、三 family 仲裁、能力声明、QMI8658A 寄存器绑定

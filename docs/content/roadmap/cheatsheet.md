@@ -258,6 +258,7 @@ cd apps/server && cargo run -p vanling-server --features cuda -- \
 | `moon run iot:tool -- log s3 --until panic` | 复位抓串口；见到 `--until`、静默 `--idle` 5 s、或到 `--secs` 即收；`--grep` 只留匹配行，`--out` 仍写全量 | 走 espflash monitor，不能同时跑流量 |
 | `moon run iot:tool -- media audio\|video\|page --host <ip> --key <key> --ca <pem>` | 端到端查音频速率/间隔/电平、视频几何/色彩/块缝、以及“不在 Camera 页也出帧” | 需 `--secs`；失败给非零退出码 |
 | `moon run iot:tool -- elf stack` | 主栈跨度、下限与余量 | 读 S3 产品 ELF |
+| `moon run iot:tool -- elf ram [--chip s3\|c6] [--baseline <elf>] [--log <file>] [--check [<bytes>]]` | 内部 RAM 的静态段、主栈、堆与最大符号；`diff` 对比两镜像，`--log` 对照运行期峰值，`--check`/`--min-stack` 不过则非零退出 | 详见[内存核算](@/development/iot/memory.md) |
 | `moon run iot:smoke-host` | 宿主冒烟 | 命中缓存，`--force` 重放 |
 | `moon run iot:emu-smoke` | `esp-emu` 启动 C6 合并镜像 | 不缓存，每次重新构建与启动 |
 | `moon run iot:build-s3` | 编译 S3 产品镜像 | 只编不烧；内存超限在此暴露 |

@@ -2,8 +2,8 @@
 title = "Cheat Sheet"
 weight = 22
 [extra]
-source_file_hash = "d2c417a68866ed9b445268ca6a35587268025710"
-translated_at = "2026-12-19T04:54:18Z"
+source_file_hash = "5de4fbd5f142ce7849440f17477f726ea7900d60"
+translated_at = "2026-12-29T12:26:06Z"
 +++
 
 # Cheat Sheet
@@ -261,6 +261,7 @@ Exit codes: `0` satisfied, `1` ran but the condition was false, `2` usage, `3` p
 | `moon run iot:tool -- log s3 --until panic` | Reset and capture; stops at the `--until` line, after `--idle` 5 quiet seconds, or at the `--secs` cap; `--grep` keeps matching lines, `--out` still gets everything | Goes through `espflash monitor`, so no traffic at the same time |
 | `moon run iot:tool -- media audio\|video\|page --host <ip> --key <key> --ca <pem>` | End-to-end checks of audio rate/gap/level, video geometry/colour/block seam, and "frames even away from the Camera page" | Takes `--secs`; a failure exits non-zero |
 | `moon run iot:tool -- elf stack` | Main-stack span, floor and headroom | Reads the S3 product ELF |
+| `moon run iot:tool -- elf ram [--chip s3\|c6] [--baseline <elf>] [--log <file>] [--check [<bytes>]]` | Static sections, main stack, heap and largest symbols of internal RAM; `diff` compares two images, `--log` matches runtime peaks, `--check`/`--min-stack` exit non-zero on failure | See [RAM Accounting](@/development/iot/memory.en.md) |
 | `moon run iot:smoke-host` | Host smoke run | Hits the cache; replay with `--force` |
 | `moon run iot:emu-smoke` | Boot the merged C6 image through `esp-emu` | Not cached; rebuilds and boots on every run |
 | `moon run iot:build-s3` | Build the S3 product image | Builds without flashing; memory exhaustion shows up here |

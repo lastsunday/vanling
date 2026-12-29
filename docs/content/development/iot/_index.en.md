@@ -3,8 +3,8 @@ title = "IoT Firmware"
 weight = 250
 sort_by = "weight"
 [extra]
-source_file_hash = "72dcde76ae9e0709b0f4651821928343e2818784"
-translated_at = "2026-12-25T03:52:00Z"
+source_file_hash = "7faf94042028670c858cf212b99e2b0c03e0d32c"
+translated_at = "2026-12-29T12:26:06Z"
 +++
 
 # IoT Firmware
@@ -16,6 +16,7 @@ Reading order: layers first (why they are cut this way), then the feature criter
 - [Architecture](@/development/iot/architecture.en.md) — overview and boot flow, layers, three-axis orthogonal composition, the needs model and its transport, render plugability, add-board/chip-family flows
 - [Cargo Feature Criteria and Cohesion](@/development/iot/features.en.md) — hard/soft feature definitions, four introduction criteria, six cohesion rules
 - [Firmware Installation](@/development/iot/flashing.en.md) — browser one-click install, esptool/GUI, batch flashing and debugging
+- [RAM Accounting](@/development/iot/memory.en.md) — `iot-tool elf ram`, static/heap/stack split, baseline and threshold checks, runtime log comparison
 - [Hardware-free Emulation and Regression Smoke](@/development/iot/emulation.en.md) — host harness + esp-emu, decision matrix, console UART constraint
 - [Audio Metering Semantics](@/development/iot/audio.en.md) — the capture semantics, screen readouts and scale, the log map's chord error, a derived release rate
 - [Motion Semantic Framework](@/development/iot/motion.en.md) — the data/semantic dual path, three-family arbitration, capability declaration, the QMI8658A register binding

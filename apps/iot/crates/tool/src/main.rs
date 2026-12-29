@@ -37,6 +37,13 @@ fn usage() -> String {
          \n\
          images ([--elf <file>], defaulting to the S3 product image):\n\
          \x20 elf stack                  main stack span, its floor and the headroom\n\
+         \x20 elf ram [--chip s3|c6] [--top <n>] [--baseline <file>] [--log <file>]\n\
+         \x20     [--min-stack <bytes>] [--check [<bytes>]]\n\
+         \x20     static RAM, stack, heap and largest statics; --baseline adds deltas,\n\
+         \x20     --log adds runtime peaks, --min-stack/--check fail when the main stack\n\
+         \x20     is below the byte count (bare --check uses the manifest stack floor)\n\
+         \x20 elf ram diff <old.elf> <new.elf> [--chip s3|c6] [--top <n>]\n\
+         \x20     static RAM and stack deltas between two images of the same chip\n\
          \x20 elf symbol <name>          every symbol whose name contains it\n\
          \x20 elf addr <0xpc> [--line]   the symbol an address falls in\n\
          \x20 elf disasm <symbol>        that one function's instructions (needs docker)",
@@ -211,8 +218,11 @@ fn log_command(mut args: impl Iterator<Item = String>) -> Result<(), String> {
 
 fn elf_command(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     let Some(subcommand) = args.next() else {
-        return Err("needs stack, symbol, addr or disasm".into());
+        return Err("needs stack, ram, symbol, addr or disasm".into());
     };
+    if subcommand == "ram" {
+        return ram_command(args);
+    }
     let mut image = None;
     let mut line = false;
     let mut positional = Vec::new();
@@ -263,6 +273,137 @@ fn elf_command(mut args: impl Iterator<Item = String>) -> Result<(), String> {
         }
         other => Err(format!("unknown command {other}")),
     }
+}
+
+fn ram_command(args: impl Iterator<Item = String>) -> Result<(), String> {
+    let mut args = args.peekable();
+    let mut diff_mode = false;
+    let mut image = None;
+    let mut baseline = None;
+    let mut log_path = None;
+    let mut chip = None;
+    let mut top = 12usize;
+    let mut min_stack = None;
+    let mut check = false;
+    let mut positional = Vec::new();
+    while let Some(flag) = args.next() {
+        match flag.as_str() {
+            "diff"
+                if !diff_mode
+                    && positional.is_empty()
+                    && image.is_none()
+                    && baseline.is_none()
+                    && log_path.is_none()
+                    && min_stack.is_none()
+                    && !check =>
+            {
+                diff_mode = true;
+            }
+            "--elf" => image = Some(PathBuf::from(value(&mut args, "--elf")?)),
+            "--baseline" => baseline = Some(PathBuf::from(value(&mut args, "--baseline")?)),
+            "--log" => log_path = Some(PathBuf::from(value(&mut args, "--log")?)),
+            "--chip" => chip = Some(value(&mut args, "--chip")?),
+            "--top" => {
+                let raw = value(&mut args, "--top")?;
+                top = raw
+                    .parse()
+                    .map_err(|error| format!("--top {raw}: {error}"))?;
+                if top == 0 {
+                    return Err("--top must be at least 1".into());
+                }
+            }
+            "--min-stack" => {
+                let raw = value(&mut args, "--min-stack")?;
+                min_stack = Some(
+                    raw.parse()
+                        .map_err(|error| format!("--min-stack {raw}: {error}"))?,
+                );
+            }
+            "--check" => {
+                check = true;
+                let explicit = args.peek().and_then(|next| next.parse::<u64>().ok());
+                if let Some(limit) = explicit {
+                    args.next();
+                    min_stack = Some(limit);
+                }
+            }
+            other if other.starts_with("--") => return Err(format!("unknown argument {other}")),
+            other => positional.push(other.to_string()),
+        }
+    }
+    if diff_mode {
+        if image.is_some()
+            || baseline.is_some()
+            || log_path.is_some()
+            || min_stack.is_some()
+            || check
+        {
+            return Err(
+                "ram diff takes <old.elf> <new.elf>, not --elf/--baseline/--log/--min-stack/--check"
+                    .into(),
+            );
+        }
+        let [old, new] = positional.as_slice() else {
+            return Err("ram diff needs <old.elf> <new.elf>".into());
+        };
+        let diff = elf::ram_diff(Path::new(old), Path::new(new), chip.as_deref())?;
+        print!("{}", elf::format_diff(&diff, top));
+        return Ok(());
+    }
+    if let Some(unexpected) = positional.first() {
+        return Err(format!("unexpected argument {unexpected}"));
+    }
+    let image = image.unwrap_or_else(elf::default_elf);
+    let report = elf::ram(&image, chip.as_deref())?;
+    print!("{}", elf::format_ram(&report, top));
+    let mut runtime = None;
+    if let Some(log_path) = log_path {
+        let text = std::fs::read_to_string(&log_path)
+            .map_err(|error| format!("{}: {error}", log_path.display()))?;
+        let parsed = elf::parse_runtime_log(&text);
+        println!("\nruntime log ({}):", log_path.display());
+        print!("{}", elf::format_runtime(&parsed, &report));
+        runtime = Some(parsed);
+    }
+    if let Some(baseline) = baseline {
+        let diff = elf::ram_diff(&baseline, &image, chip.as_deref())?;
+        print!("{}", elf::format_diff(&diff, top));
+    }
+    let threshold = if check {
+        Some((min_stack.unwrap_or(report.stack.floor), min_stack.is_none()))
+    } else {
+        min_stack.map(|limit| (limit, false))
+    };
+    if let Some((limit, from_floor)) = threshold {
+        let span = report.stack.span();
+        let label = if from_floor {
+            "stack floor"
+        } else {
+            "--min-stack"
+        };
+        if span < limit {
+            return Err(format!(
+                "main stack {} B is below {label} {} B",
+                elf::with_commas(span),
+                elf::with_commas(limit)
+            ));
+        }
+        println!(
+            "check: main stack {} B >= {label} {} B: ok",
+            elf::with_commas(span),
+            elf::with_commas(limit)
+        );
+    }
+    if let Some(runtime) = runtime
+        && check
+        && runtime.stack_overflows > 0
+    {
+        return Err(format!(
+            "log contains {} stack overflow(s)",
+            runtime.stack_overflows
+        ));
+    }
+    Ok(())
 }
 
 fn board(args: &mut impl Iterator<Item = String>) -> Result<device::Board, String> {

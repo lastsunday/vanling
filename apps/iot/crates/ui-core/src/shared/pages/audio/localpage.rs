@@ -23,7 +23,9 @@ pub use crate::shared::pages::layer::{
 pub const GAP: i16 = 6;
 pub const BUTTON_W: i16 = 68;
 pub const ROW_H: i16 = TOUCH_MIN as i16;
-pub const METER_H: i16 = 48;
+/// The sweep band: 90 px of plot around the midline plus the 12 px span row.
+/// A 45 px half puts the 12 dB grid on 6 px rows and the 24 dB labels 12 px apart.
+pub const METER_H: i16 = 102;
 
 pub const fn label_width(width: i16) -> i16 {
     width - 2 * BUTTON_W - 2 * GAP

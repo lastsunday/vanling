@@ -31,7 +31,7 @@
 | IoT 检查  | `moon run iot:check-s3`（真实编 S3 目标）/ `check-c6`（C6 目标）/ `check-host` / `check-features`        |
 | IoT 探针  | `moon run iot:probe-camera-s3`（另有 `audio`、`multicore`、`demand`、`aec`），配对 `flash-probe-*` 烧录      |
 | IoT 产物  | `moon run iot:image`（ELF + merged.bin，可从 `apps/iot/` 运行）                                     |
-| 宿主诊断  | `moon run iot:tool -- log s3 --until panic`（另有 `flash <s3\|c6>`、`reset`、`elf stack\|symbol\|addr\|disasm`） |
+| 宿主诊断  | `moon run iot:tool -- log s3 --until panic`（另有 `flash <s3\|c6>`、`reset`、`elf stack\|ram\|symbol\|addr\|disasm`） |
 
 ## ❌ Never
 
