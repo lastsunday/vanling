@@ -35,7 +35,7 @@ fn usage() -> String {
          \x20     Opus in one-second 0x15 batches, checking the speaker rate and counters.\n\
          \x20     --page holds a page of your choosing; --key also reads $IOT_DEVICE_KEY\n\
          \n\
-         images ([--elf <file>], defaulting to the S3 product image):\n\
+         images ([--elf <file>] [--chip s3|c6]; defaults to that chip's product image, S3 when unset):\n\
          \x20 elf stack                  main stack span, its floor and the headroom\n\
          \x20 elf ram [--chip s3|c6] [--top <n>] [--baseline <file>] [--log <file>]\n\
          \x20     [--min-stack <bytes>] [--check [<bytes>]]\n\
@@ -224,17 +224,25 @@ fn elf_command(mut args: impl Iterator<Item = String>) -> Result<(), String> {
         return ram_command(args);
     }
     let mut image = None;
+    let mut chip = None;
     let mut line = false;
     let mut positional = Vec::new();
     while let Some(flag) = args.next() {
         match flag.as_str() {
             "--elf" => image = Some(PathBuf::from(value(&mut args, &flag)?)),
+            "--chip" => chip = Some(value(&mut args, "--chip")?),
             "--line" => line = true,
             other if other.starts_with("--") => return Err(format!("unknown argument {other}")),
             _ => positional.push(flag),
         }
     }
-    let image = image.unwrap_or_else(elf::default_elf);
+    let image = match image {
+        Some(path) => path,
+        None => elf::default_elf(chip.as_deref())?,
+    };
+    if chip.is_some() {
+        elf::chip_of(&image, chip.as_deref())?;
+    }
     match subcommand.as_str() {
         "stack" => {
             let stack = elf::stack(&image, elf::stack_floor()?)?;
@@ -353,7 +361,10 @@ fn ram_command(args: impl Iterator<Item = String>) -> Result<(), String> {
     if let Some(unexpected) = positional.first() {
         return Err(format!("unexpected argument {unexpected}"));
     }
-    let image = image.unwrap_or_else(elf::default_elf);
+    let image = match image {
+        Some(path) => path,
+        None => elf::default_elf(chip.as_deref())?,
+    };
     let report = elf::ram(&image, chip.as_deref())?;
     print!("{}", elf::format_ram(&report, top));
     let mut runtime = None;

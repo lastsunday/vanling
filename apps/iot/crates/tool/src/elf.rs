@@ -32,8 +32,13 @@ pub struct Symbol {
     pub name: String,
 }
 
-pub fn default_elf() -> PathBuf {
-    iot_dir().join("target/xtensa-esp32s3-none-elf/release/vanling")
+/// The product image the tool reads when no `--elf` is given; `None` is the S3.
+pub fn default_elf(chip: Option<&str>) -> Result<PathBuf, String> {
+    let chip = match chip {
+        Some(name) => Chip::parse(name)?,
+        None => Chip::S3,
+    };
+    Ok(iot_dir().join(format!("target/{}/release/vanling", chip.target())))
 }
 
 pub fn symbols(elf: &Path) -> Result<Vec<Symbol>, String> {
@@ -154,6 +159,7 @@ pub fn locate(elf: &Path, program_counter: u64) -> Result<String, String> {
 /// Disassembles the one symbol `query` names. An ambiguous query is an error with the
 /// candidates listed, not a silent first match.
 pub fn disassemble(elf: &Path, query: &str) -> Result<String, String> {
+    require_xtensa(elf, read_sections(elf)?.machine)?;
     let symbols = symbols(elf)?;
     let exact: Vec<&Symbol> = symbols
         .iter()
@@ -208,6 +214,7 @@ pub fn disassemble(elf: &Path, query: &str) -> Result<String, String> {
 
 /// `--line`: the source line, through the same image.
 pub fn locate_line(elf: &Path, program_counter: u64) -> Result<String, String> {
+    require_xtensa(elf, read_sections(elf)?.machine)?;
     let relative = elf
         .strip_prefix(repo_root())
         .map_err(|_| format!("{} is outside the repository", elf.display()))?;
@@ -265,6 +272,13 @@ impl Chip {
         match self {
             Self::S3 => "S3",
             Self::C6 => "C6",
+        }
+    }
+
+    fn target(self) -> &'static str {
+        match self {
+            Self::S3 => "xtensa-esp32s3-none-elf",
+            Self::C6 => "riscv32imac-unknown-none-elf",
         }
     }
 
@@ -453,6 +467,24 @@ pub fn ram(elf: &Path, chip: Option<&str>) -> Result<RamReport, String> {
     let symbols = symbols(elf)?;
     let stack = stack_from_symbols(&symbols, stack_floor()?)?;
     build_ram(chip, &layout.sections, &symbols, stack)
+}
+
+/// The chip an image belongs to, checked against `--chip` when one was passed.
+pub fn chip_of(elf: &Path, requested: Option<&str>) -> Result<Chip, String> {
+    let layout = read_sections(elf)?;
+    resolve_chip(elf, requested, layout.machine)
+}
+
+fn require_xtensa(elf: &Path, machine: u16) -> Result<(), String> {
+    if machine == EM_XTENSA {
+        Ok(())
+    } else {
+        Err(format!(
+            "{} is {} (machine {machine}); disassembly and --line use the xtensa toolchain (S3 only)",
+            elf.display(),
+            arch_name(machine)
+        ))
+    }
 }
 
 fn resolve_chip(elf: &Path, requested: Option<&str>, machine: u16) -> Result<Chip, String> {
@@ -1294,6 +1326,29 @@ mod tests {
         assert_eq!(Chip::parse("s3").unwrap(), Chip::S3);
         assert_eq!(Chip::parse("c6").unwrap(), Chip::C6);
         assert!(Chip::parse("c3").is_err());
+    }
+
+    #[test]
+    fn the_default_image_follows_the_chip() {
+        let s3 = default_elf(None).unwrap();
+        assert_eq!(s3, default_elf(Some("s3")).unwrap());
+        assert!(s3.ends_with("target/xtensa-esp32s3-none-elf/release/vanling"));
+        let c6 = default_elf(Some("c6")).unwrap();
+        assert!(c6.ends_with("target/riscv32imac-unknown-none-elf/release/vanling"));
+        assert!(
+            default_elf(Some("c3"))
+                .unwrap_err()
+                .contains("unknown chip")
+        );
+    }
+
+    #[test]
+    fn disassembly_is_xtensa_only() {
+        let path = Path::new("image.elf");
+        assert!(require_xtensa(path, 94).is_ok());
+        let error = require_xtensa(path, 243).unwrap_err();
+        assert!(error.contains("RISC-V"));
+        assert!(error.contains("S3 only"));
     }
 
     #[test]
