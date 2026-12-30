@@ -12,12 +12,27 @@ use iot_bsp_esp::SharedI2cDevice;
 use iot_bsp_esp::components::gc2145::Gc2145;
 use iot_bsp_esp::components::st7789::St7789;
 use iot_bsp_esp::virtual_components::camera::{DESCRIPTOR_COUNT, FRAME_BYTES, Gc2145Capture};
+use iot_core::drivers::camera::FrameSource;
+use iot_core::drivers::media::{REMOTE_HEIGHT, REMOTE_WIDTH, scale_rgb565_into_band};
 
 const REPORT_MS: u64 = 2_000;
 
 const HEAP_BYTES: usize = 64 * 1024;
 
 static mut HEAP_MEM: [u8; HEAP_BYTES] = [0; HEAP_BYTES];
+
+const PANEL_BAND_ROWS: usize = 24;
+const PANEL_BAND_BYTES: usize = REMOTE_WIDTH * PANEL_BAND_ROWS * 2;
+
+#[repr(C, align(32))]
+struct ProbeStrip([u8; PANEL_BAND_BYTES]);
+
+static mut PROBE_STRIP: ProbeStrip = ProbeStrip([0; PANEL_BAND_BYTES]);
+
+fn probe_strip() -> &'static mut [u8] {
+    // SAFETY: the probe is the only owner of this private static for the life of the run.
+    unsafe { &mut (*core::ptr::addr_of_mut!(PROBE_STRIP)).0 }
+}
 
 #[global_allocator]
 static HEAP: Heap = Heap::empty();
@@ -111,14 +126,42 @@ async fn run(mut panel: St7789, capture: &mut Gc2145Capture<Gc2145<SharedI2cDevi
 
     loop {
         let sample = capture.poll(start.elapsed().as_millis());
-        if let Some(pixels) = capture.latest_frame() {
-            fingerprint.observe(pixels);
-            match panel
-                .write_frame(pixels, iot_core::drivers::surface::FrameDamage::FULL)
-                .await
-            {
-                Ok(_) => painted = painted.saturating_add(1),
-                Err(error) => log::error!("[PROBE] panel write failed: {error:?}"),
+        if let Some(frame) = capture.frame() {
+            fingerprint.observe(frame.pixels);
+            let strip = probe_strip();
+            let mut failed = false;
+            for top in (0..REMOTE_HEIGHT).step_by(PANEL_BAND_ROWS) {
+                if !scale_rgb565_into_band(
+                    frame.pixels,
+                    frame.width,
+                    frame.height,
+                    strip,
+                    REMOTE_WIDTH,
+                    REMOTE_HEIGHT,
+                    top,
+                ) {
+                    log::error!("[PROBE] sensor frame would not scale");
+                    failed = true;
+                    break;
+                }
+                match panel
+                    .write_band(
+                        strip,
+                        top as u16,
+                        iot_core::drivers::surface::FrameDamage::FULL,
+                    )
+                    .await
+                {
+                    Ok(_) => {}
+                    Err(error) => {
+                        log::error!("[PROBE] panel write failed: {error:?}");
+                        failed = true;
+                        break;
+                    }
+                }
+            }
+            if !failed {
+                painted = painted.saturating_add(1);
             }
         }
 

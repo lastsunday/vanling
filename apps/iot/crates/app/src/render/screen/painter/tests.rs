@@ -40,6 +40,8 @@ fn seed(painter: &mut AppPainter, previous: &FrameSnapshot) {
             width: WIDTH,
             height: HEIGHT,
             ground: Some(Rgb(0, 0, 0)),
+            band_top: 0,
+            camera: None,
         },
         context(),
         previous,
@@ -158,6 +160,8 @@ fn a_dialog_wheel_frame_ships_only_the_column_that_moved() {
             width: WIDTH,
             height: HEIGHT,
             ground: Some(Rgb(0, 0, 0)),
+            band_top: 0,
+            camera: None,
         },
         context,
         &dialog_frame(6),
@@ -196,6 +200,8 @@ fn a_partial_column_matches_the_same_frame_painted_whole() {
                 width: WIDTH,
                 height: HEIGHT,
                 ground,
+                band_top: 0,
+                camera: None,
             },
             context,
             &dialog_frame(6),
@@ -212,6 +218,8 @@ fn a_partial_column_matches_the_same_frame_painted_whole() {
             width: WIDTH,
             height: HEIGHT,
             ground,
+            band_top: 0,
+            camera: None,
         },
         context,
         &dialog_frame(6),
@@ -261,6 +269,8 @@ fn an_inline_wheel_frame_repaints_only_the_wheel_and_its_reading() {
                 width: WIDTH,
                 height: HEIGHT,
                 ground,
+                band_top: 0,
+                camera: None,
             },
             context(),
             &inline_frame(10),
@@ -277,6 +287,8 @@ fn an_inline_wheel_frame_repaints_only_the_wheel_and_its_reading() {
                 width: WIDTH,
                 height: HEIGHT,
                 ground,
+                band_top: 0,
+                camera: None,
             },
             context(),
             &inline_frame(hour),
@@ -337,6 +349,8 @@ fn a_dialog_opening_repaints_every_pixel() {
             width: WIDTH,
             height: HEIGHT,
             ground: Some(Rgb(0, 0, 0)),
+            band_top: 0,
+            camera: None,
         },
         context(),
         &opened,
@@ -506,6 +520,8 @@ fn a_scroll_ships_every_row_the_panel_cannot_move_itself() {
                     width: WIDTH,
                     height: HEIGHT,
                     ground,
+                    band_top: 0,
+                    camera: None,
                 },
                 context,
                 snapshot,
@@ -610,6 +626,8 @@ fn a_scroll_repaints_the_toast_the_blit_carried_along() {
                 width: WIDTH,
                 height: HEIGHT,
                 ground,
+                band_top: 0,
+                camera: None,
             },
             context(),
             snapshot,
@@ -676,6 +694,8 @@ fn a_footer_only_paint_restores_the_band_overwritten_by_the_camera() {
                 width: WIDTH,
                 height: HEIGHT,
                 ground,
+                band_top: 0,
+                camera: None,
             },
             context(),
             snapshot,
@@ -693,6 +713,8 @@ fn a_footer_only_paint_restores_the_band_overwritten_by_the_camera() {
             width: WIDTH,
             height: HEIGHT,
             ground,
+            band_top: 0,
+            camera: None,
         }
     }
 
@@ -739,6 +761,8 @@ fn a_footer_only_paint_restores_the_band_overwritten_by_the_camera() {
             width: WIDTH,
             height: HEIGHT,
             ground,
+            band_top: 0,
+            camera: None,
         },
         remote,
         &after,
@@ -816,6 +840,8 @@ fn camera_paint_offers_raw_frame_and_real_readout_before_page_ink() {
             width: WIDTH,
             height: HEIGHT,
             ground: None,
+            band_top: 0,
+            camera: None,
         },
         readout,
         context(),
@@ -832,6 +858,448 @@ fn camera_paint_offers_raw_frame_and_real_readout_before_page_ink() {
     assert_eq!(overrides.fps_source, Some(FpsSource::Panel));
     assert_eq!(overrides.debug, Some(true));
     assert_eq!(overrides.ground, Some(Some(Rgb(0, 0, 0))));
+}
+
+#[test]
+fn a_banded_paint_matches_the_whole_frame_paint() {
+    const BAND_ROWS: usize = 24;
+    let ground = Some(Rgb(0, 0, 0));
+    let paint_whole = |painter: &mut AppPainter, frame: &mut [u8], snapshot: &FrameSnapshot| {
+        painter.paint(
+            ScreenTarget {
+                screen_id: 0,
+                frame,
+                width: WIDTH,
+                height: HEIGHT,
+                ground,
+                band_top: 0,
+                camera: None,
+            },
+            context(),
+            snapshot,
+        );
+    };
+    let paint_bands = |painter: &mut AppPainter, frame: &mut [u8], snapshot: &FrameSnapshot| {
+        let mut damages = Vec::new();
+        for top in (0..HEIGHT).step_by(BAND_ROWS) {
+            let rows = BAND_ROWS.min(HEIGHT - top);
+            let start = top * WIDTH * 2;
+            let end = start + rows * WIDTH * 2;
+            frame[start..end].fill(0);
+            painter.paint(
+                ScreenTarget {
+                    screen_id: 0,
+                    frame: &mut frame[start..end],
+                    width: WIDTH,
+                    height: HEIGHT,
+                    ground,
+                    band_top: top,
+                    camera: None,
+                },
+                context(),
+                snapshot,
+            );
+            damages.push(painter.damage());
+        }
+        assert!(
+            damages.windows(2).all(|pair| pair[0] == pair[1]),
+            "every band names the same frame damage"
+        );
+        damages[0]
+    };
+    let assert_same = |label: &str, a: &[u8], b: &[u8]| {
+        let diffs: Vec<_> = (0..WIDTH * HEIGHT)
+            .filter(|&i| a[i * 2..i * 2 + 2] != b[i * 2..i * 2 + 2])
+            .take(8)
+            .map(|i| {
+                (
+                    i % WIDTH,
+                    i / WIDTH,
+                    u16::from_be_bytes([a[i * 2], a[i * 2 + 1]]),
+                    u16::from_be_bytes([b[i * 2], b[i * 2 + 1]]),
+                )
+            })
+            .collect();
+        assert!(diffs.is_empty(), "{label}: {diffs:?}");
+    };
+
+    let mut whole_painter = AppPainter::new(false);
+    let mut whole = vec![0u8; WIDTH * HEIGHT * 2];
+    let mut band_painter = AppPainter::new(false);
+    let mut banded = vec![0u8; WIDTH * HEIGHT * 2];
+    for snapshot in [dialog_frame(5), dialog_frame(6)] {
+        paint_whole(&mut whole_painter, &mut whole, &snapshot);
+        let band_damage = paint_bands(&mut band_painter, &mut banded, &snapshot);
+        assert_same("dialog banded vs whole", &banded, &whole);
+        assert_eq!(band_damage, whole_painter.damage());
+    }
+    assert_eq!(band_painter.layout(), whole_painter.layout());
+
+    let base = Services::default().snapshot(PageId::Text);
+    let text_at = |left: i16, right: i16| {
+        let mut pages = base;
+        pages.scroll.areas[0].offset = left;
+        pages.scroll.areas[1].offset = right;
+        pages.scroll.moving = true;
+        FrameSnapshot {
+            page: PageId::Text,
+            pages,
+            ..FrameSnapshot::default()
+        }
+    };
+    let mut whole_scroll_painter = AppPainter::new(false);
+    let mut whole_scroll = vec![0u8; WIDTH * HEIGHT * 2];
+    let mut band_scroll_painter = AppPainter::new(false);
+    let mut band_scroll = vec![0u8; WIDTH * HEIGHT * 2];
+    for snapshot in [text_at(0, 0), text_at(8, 4), text_at(16, 12)] {
+        paint_whole(&mut whole_scroll_painter, &mut whole_scroll, &snapshot);
+        let band_damage = paint_bands(&mut band_scroll_painter, &mut band_scroll, &snapshot);
+        let mut fresh = AppPainter::new(false);
+        let mut fresh_frame = vec![0u8; WIDTH * HEIGHT * 2];
+        paint_whole(&mut fresh, &mut fresh_frame, &snapshot);
+        assert_same("scroll banded vs fresh", &band_scroll, &fresh_frame);
+        assert_same("scroll whole vs fresh", &whole_scroll, &fresh_frame);
+        assert_eq!(band_damage, whole_scroll_painter.damage());
+    }
+    assert_eq!(band_scroll_painter.layout(), whole_scroll_painter.layout());
+}
+
+#[test]
+fn a_planned_band_frame_draws_only_damage_and_matches_whole_frame_pixels() {
+    const BAND_ROWS: usize = 24;
+    let ground = Some(Rgb(0, 0, 0));
+    let ctx = context();
+    let paint_whole = |painter: &mut AppPainter, frame: &mut [u8], snapshot: &FrameSnapshot| {
+        painter.paint(
+            ScreenTarget {
+                screen_id: 0,
+                frame,
+                width: WIDTH,
+                height: HEIGHT,
+                ground,
+                band_top: 0,
+                camera: None,
+            },
+            ctx,
+            snapshot,
+        );
+    };
+    let paint_planned =
+        |painter: &mut AppPainter, frame: &mut [u8], snapshot: &FrameSnapshot| -> FrameDamage {
+            let info = iot_core::drivers::surface::ScreenFrameInfo {
+                screen_id: 0,
+                width: WIDTH,
+                height: HEIGHT,
+                strip_rows: BAND_ROWS,
+                ground,
+            };
+            let damage = painter
+                .begin_frame(info, ctx, snapshot)
+                .expect("banded page frame is planned");
+            for top in (0..HEIGHT).step_by(BAND_ROWS) {
+                let rows = BAND_ROWS.min(HEIGHT - top);
+                let touched = damage.is_full()
+                    || damage.rects().iter().any(|rect| {
+                        usize::from(rect.y) < top + rows && usize::from(rect.bottom()) > top
+                    });
+                if !touched {
+                    continue;
+                }
+                let start = top * WIDTH * 2;
+                let end = start + rows * WIDTH * 2;
+                frame[start..end].fill(0);
+                painter.paint(
+                    ScreenTarget {
+                        screen_id: 0,
+                        frame: &mut frame[start..end],
+                        width: WIDTH,
+                        height: HEIGHT,
+                        ground,
+                        band_top: top,
+                        camera: None,
+                    },
+                    ctx,
+                    snapshot,
+                );
+            }
+            painter.end_frame(ctx, snapshot);
+            damage
+        };
+    let assert_damage_same = |label: &str, a: &[u8], b: &[u8], damage: FrameDamage| {
+        for y in 0..HEIGHT {
+            for x in 0..WIDTH {
+                let inside = damage.is_full()
+                    || damage.rects().iter().any(|rect| {
+                        x >= usize::from(rect.x)
+                            && x < usize::from(rect.right())
+                            && y >= usize::from(rect.y)
+                            && y < usize::from(rect.bottom())
+                    });
+                if inside {
+                    let at = (y * WIDTH + x) * 2;
+                    assert_eq!(
+                        a[at..at + 2],
+                        b[at..at + 2],
+                        "{label} differs at ({x}, {y})"
+                    );
+                }
+            }
+        }
+    };
+
+    let mut whole_painter = AppPainter::new(false);
+    let mut whole = vec![0u8; WIDTH * HEIGHT * 2];
+    let mut band_painter = AppPainter::new(false);
+    let mut banded = vec![0u8; WIDTH * HEIGHT * 2];
+    let first = dialog_frame(5);
+    paint_whole(&mut whole_painter, &mut whole, &first);
+    let damage = paint_planned(&mut band_painter, &mut banded, &first);
+    assert!(damage.is_full());
+    assert_eq!(banded, whole, "a full frame is identical in both paths");
+    assert_eq!(band_painter.layout(), whole_painter.layout());
+
+    let second = dialog_frame(6);
+    paint_whole(&mut whole_painter, &mut whole, &second);
+    let damage = paint_planned(&mut band_painter, &mut banded, &second);
+    assert!(!damage.is_full(), "the dialog change is a partial patch");
+    assert_eq!(damage, whole_painter.damage());
+    assert_damage_same("dialog", &banded, &whole, damage);
+    assert_eq!(band_painter.layout(), whole_painter.layout());
+
+    let base = Services::default().snapshot(PageId::Text);
+    let text_at = |left: i16, right: i16| {
+        let mut pages = base;
+        pages.scroll.areas[0].offset = left;
+        pages.scroll.areas[1].offset = right;
+        pages.scroll.moving = true;
+        FrameSnapshot {
+            page: PageId::Text,
+            pages,
+            ..FrameSnapshot::default()
+        }
+    };
+    let mut scroll_painter = AppPainter::new(false);
+    let mut scroll = vec![0u8; WIDTH * HEIGHT * 2];
+    let mut scroll_whole_painter = AppPainter::new(false);
+    let mut scroll_whole = vec![0u8; WIDTH * HEIGHT * 2];
+    for snapshot in [text_at(0, 0), text_at(8, 4), text_at(16, 12)] {
+        paint_whole(&mut scroll_whole_painter, &mut scroll_whole, &snapshot);
+        let damage = paint_planned(&mut scroll_painter, &mut scroll, &snapshot);
+        assert_eq!(damage, scroll_whole_painter.damage());
+        assert_damage_same("scroll", &scroll, &scroll_whole, damage);
+        assert_eq!(scroll_painter.layout(), scroll_whole_painter.layout());
+    }
+}
+
+#[test]
+fn remote_output_reassembles_banded_frames_before_offering_them() {
+    use crate::render::RemoteSink;
+    use core::cell::{Cell, RefCell};
+
+    struct Recorder {
+        offered: RefCell<Option<(Vec<u8>, usize, usize)>>,
+        offers: Cell<usize>,
+    }
+
+    impl RemoteSink for Recorder {
+        fn offer_frame(&self, _frame: iot_core::drivers::capture::CapturedFrame<'_>) {}
+        fn has_demand(&self, _screen_id: u8) -> bool {
+            true
+        }
+        fn take_snapshot_request(&self, _screen_id: u8) -> bool {
+            false
+        }
+        fn offer_snapshot_with_pixels(
+            &self,
+            _screen_id: u8,
+            _snapshot: &FrameSnapshot,
+            pixels: Option<iot_core::remote::ScenePixels<'_>>,
+            _overrides: FrameOverrides,
+        ) {
+            self.offers.set(self.offers.get() + 1);
+            let pixels = pixels.expect("scene pixels");
+            self.offered
+                .replace(Some((pixels.pixels.to_vec(), pixels.width, pixels.height)));
+        }
+    }
+
+    let recorder: &'static Recorder = Box::leak(Box::new(Recorder {
+        offered: RefCell::new(None),
+        offers: Cell::new(0),
+    }));
+    let mut remote = crate::render::screen::output::RemoteOutput::new(
+        Box::new(AppPainter::new(false)),
+        recorder,
+        false,
+    );
+    let snapshot = dialog_frame(6);
+    let mut frame = vec![0u8; WIDTH * HEIGHT * 2];
+    for top in (0..HEIGHT).step_by(24) {
+        let rows = 24.min(HEIGHT - top);
+        let start = top * WIDTH * 2;
+        let end = start + rows * WIDTH * 2;
+        frame[start..end].fill(0);
+        remote.paint(
+            ScreenTarget {
+                screen_id: 0,
+                frame: &mut frame[start..end],
+                width: WIDTH,
+                height: HEIGHT,
+                ground: Some(Rgb(0, 0, 0)),
+                band_top: top,
+                camera: None,
+            },
+            context(),
+            &snapshot,
+        );
+        if end < frame.len() {
+            assert!(
+                recorder.offered.borrow().is_none(),
+                "no partial band reaches the remote sink"
+            );
+        }
+    }
+    assert_eq!(recorder.offers.get(), 1);
+    let (offered, width, height) = recorder.offered.borrow_mut().take().expect("offer");
+    assert_eq!((width, height), (WIDTH, HEIGHT));
+    assert_eq!(offered, frame, "the offer holds every assembled band");
+}
+
+#[test]
+fn remote_output_tracks_planned_band_damage_and_rebuilds_after_a_demand_gap() {
+    use crate::render::RemoteSink;
+    use core::cell::{Cell, RefCell};
+
+    let _capture = crate::runtime::feature::remote::capture_test_lock();
+
+    struct Recorder {
+        offered: RefCell<Option<(Vec<u8>, usize, usize)>>,
+        offers: Cell<usize>,
+        demand: Cell<bool>,
+    }
+
+    impl RemoteSink for Recorder {
+        fn offer_frame(&self, _frame: iot_core::drivers::capture::CapturedFrame<'_>) {}
+        fn has_demand(&self, _screen_id: u8) -> bool {
+            self.demand.get()
+        }
+        fn take_snapshot_request(&self, _screen_id: u8) -> bool {
+            false
+        }
+        fn offer_snapshot_with_pixels(
+            &self,
+            _screen_id: u8,
+            _snapshot: &FrameSnapshot,
+            pixels: Option<iot_core::remote::ScenePixels<'_>>,
+            _overrides: FrameOverrides,
+        ) {
+            self.offers.set(self.offers.get() + 1);
+            let pixels = pixels.expect("scene pixels");
+            self.offered
+                .replace(Some((pixels.pixels.to_vec(), pixels.width, pixels.height)));
+        }
+    }
+
+    let recorder: &'static Recorder = Box::leak(Box::new(Recorder {
+        offered: RefCell::new(None),
+        offers: Cell::new(0),
+        demand: Cell::new(true),
+    }));
+    let mut remote = crate::render::screen::output::RemoteOutput::new(
+        Box::new(AppPainter::new(false)),
+        recorder,
+        false,
+    );
+    let ctx = context();
+    let ground = Some(Rgb(0, 0, 0));
+    let mut band = vec![0u8; 24 * WIDTH * 2];
+    let mut run = |remote: &mut crate::render::screen::output::RemoteOutput,
+                   snapshot: &FrameSnapshot|
+     -> FrameDamage {
+        let info = iot_core::drivers::surface::ScreenFrameInfo {
+            screen_id: 0,
+            width: WIDTH,
+            height: HEIGHT,
+            strip_rows: 24,
+            ground,
+        };
+        let damage = remote
+            .begin_frame(info, ctx, snapshot)
+            .expect("planned remote frame");
+        for top in (0..HEIGHT).step_by(24) {
+            let rows = 24.min(HEIGHT - top);
+            let touched = damage.is_full()
+                || damage.rects().iter().any(|rect| {
+                    usize::from(rect.y) < top + rows && usize::from(rect.bottom()) > top
+                });
+            if !touched {
+                continue;
+            }
+            band[..rows * WIDTH * 2].fill(0);
+            remote.paint(
+                ScreenTarget {
+                    screen_id: 0,
+                    frame: &mut band[..rows * WIDTH * 2],
+                    width: WIDTH,
+                    height: HEIGHT,
+                    band_top: top,
+                    ground,
+                    camera: None,
+                },
+                ctx,
+                snapshot,
+            );
+        }
+        remote.end_frame(ctx, snapshot);
+        damage
+    };
+    let whole = |snapshot: &FrameSnapshot| {
+        let mut painter = AppPainter::new(false);
+        let mut frame = vec![0u8; WIDTH * HEIGHT * 2];
+        painter.paint(
+            ScreenTarget {
+                screen_id: 0,
+                frame: &mut frame,
+                width: WIDTH,
+                height: HEIGHT,
+                band_top: 0,
+                ground,
+                camera: None,
+            },
+            ctx,
+            snapshot,
+        );
+        frame
+    };
+
+    let first = dialog_frame(5);
+    assert!(run(&mut remote, &first).is_full());
+    let (offered, width, height) = recorder.offered.borrow_mut().take().expect("first offer");
+    assert_eq!((width, height), (WIDTH, HEIGHT));
+    assert_eq!(offered, whole(&first));
+
+    let second = dialog_frame(6);
+    assert!(!run(&mut remote, &second).is_full());
+    let (offered, _, _) = recorder.offered.borrow_mut().take().expect("partial offer");
+    assert_eq!(
+        offered,
+        whole(&second),
+        "a partial frame patches the retained frame"
+    );
+
+    recorder.demand.set(false);
+    let _ = run(&mut remote, &dialog_frame(7));
+    assert_eq!(recorder.offers.get(), 2, "a demand gap offers nothing");
+
+    recorder.demand.set(true);
+    let last = dialog_frame(8);
+    assert!(
+        run(&mut remote, &last).is_full(),
+        "demand returning rebuilds the retained frame whole"
+    );
+    let (offered, _, _) = recorder.offered.borrow_mut().take().expect("rebuilt offer");
+    assert_eq!(offered, whole(&last));
+    assert_eq!(recorder.offers.get(), 3);
 }
 
 #[cfg(feature = "remote")]
@@ -863,6 +1331,8 @@ fn remote_demand_gates_pixel_capture_and_projects_each_form() {
                 width: WIDTH,
                 height: HEIGHT,
                 ground: Some(Rgb(0, 0, 0)),
+                band_top: 0,
+                camera: None,
             },
             context(),
             &snapshot,
@@ -909,6 +1379,8 @@ fn remote_demand_gates_pixel_capture_and_projects_each_form() {
                 width: WIDTH,
                 height: HEIGHT,
                 ground: None,
+                band_top: 0,
+                camera: None,
             },
             iot_core::drivers::camera::CameraSnapshot::STARTING,
             context(),

@@ -2,7 +2,7 @@
 //! the right so live marks and FPS changes never move their neighbours.
 
 use crate::shared::model::{InputMark, LinkMark, SERVER_PAUSE_SECS, TimeOfDay};
-use crate::shared::snapshot::{STATUS_WAVE_COLUMNS, StatusSnapshot};
+use crate::shared::snapshot::{STATUS_WAVE_COLUMNS, StatusSnapshot, attitude_offset};
 use crate::shared::ui::foundation::theme::Theme;
 use crate::surface::FpsSource;
 use crate::ui::panel::MARGIN;
@@ -319,21 +319,6 @@ fn paint_countdown(
         for row in 0..SERVER_BAR_ROWS {
             canvas.plot_pixel(left + column, (top + row as usize) as isize);
         }
-    }
-}
-
-fn attitude_offset(deg_x10: i16) -> isize {
-    let value = i32::from(deg_x10).clamp(-450, 450);
-    let magnitude = value.abs();
-    let offset = if magnitude < 75 {
-        0
-    } else {
-        ((magnitude + 75) / 150).min(3)
-    };
-    if value < 0 {
-        -offset as isize
-    } else {
-        offset as isize
     }
 }
 

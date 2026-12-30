@@ -268,7 +268,9 @@ impl ScreenSurface for HostLight {
                 frame: &mut self.frame,
                 width: PANEL_COLUMNS,
                 height: PANEL_ROWS,
+                band_top: 0,
                 ground: None,
+                camera: None,
             },
             ScreenContext {
                 instance: self.instance,
@@ -288,15 +290,14 @@ struct HostCamera {
 }
 
 impl FrameSource for HostCamera {
-    fn advance(&mut self, frame: &mut [u8], _now_ms: u64) -> FrameAdvance {
+    fn advance(&mut self, _now_ms: u64) -> FrameAdvance {
         self.frames = self.frames.saturating_add(1);
-        frame.fill(0x5a);
         FrameAdvance::Fresh
     }
 
     fn pause(&mut self) {}
 
-    fn resume(&mut self, _frame: &mut [u8]) {}
+    fn resume(&mut self) {}
 
     fn counters(&self) -> CameraCounters {
         CameraCounters {
@@ -331,13 +332,13 @@ impl CameraTarget for HostLight {
             let Some(camera) = self.camera.as_mut() else {
                 return false;
             };
-            camera.resume(&mut []);
+            camera.resume();
             self.owner.taken();
         }
         let Some(camera) = self.camera.as_mut() else {
             return false;
         };
-        let painted = camera.advance(&mut [0u8; 4], now_ms) == FrameAdvance::Fresh;
+        let painted = camera.advance(now_ms) == FrameAdvance::Fresh;
         if painted {
             CAMERA_PAINTED.fetch_add(1, Ordering::SeqCst);
         }

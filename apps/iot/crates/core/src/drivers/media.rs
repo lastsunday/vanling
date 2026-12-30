@@ -11,10 +11,10 @@ use core::sync::atomic::{AtomicPtr, AtomicU8, AtomicU32, AtomicUsize, Ordering};
 /// 512 ms of 16 kHz mono samples: outlasts one camera encode or browser decode on the executor.
 /// `.bss`: every sample rides here.
 pub const MIC_SAMPLES: usize = 8_192;
-/// Device camera geometry: the sensor window and the panel window are the same 320x240.
+/// Default device-stream JPEG geometry; the sensor frame is 160x120 and is scaled up for it.
 pub const CAMERA_WIDTH: usize = 320;
 pub const CAMERA_HEIGHT: usize = 240;
-/// Browser camera JPEG geometry; decoded 1:1 onto the panel.
+/// Browser camera JPEG geometry; decoded 1:1 onto the 320x240 panel.
 pub const REMOTE_WIDTH: usize = CAMERA_WIDTH;
 pub const REMOTE_HEIGHT: usize = CAMERA_HEIGHT;
 /// Decoded RGB565, high byte first like the panel.
@@ -691,6 +691,19 @@ pub fn remote() -> Option<&'static Frame> {
     (!pointer.is_null()).then(|| unsafe { &*pointer })
 }
 
+/// The newest browser picture's packed RGB565 bytes. Callers must read or copy it before the
+/// next await: a concurrent publish can tear a slice that is kept across one.
+pub fn remote_pixels() -> Option<&'static [u8]> {
+    let remote = remote()?;
+    let seq = remote.seq.load(Ordering::Acquire);
+    if seq & 1 == 1 || remote.len.load(Ordering::Acquire) < REMOTE_BYTES {
+        return None;
+    }
+    // SAFETY: a publish holds the odd `seq`, so an even read above is stable until an await.
+    let src = unsafe { &*remote.buf.get() };
+    Some(&src[..REMOTE_BYTES])
+}
+
 /// Allocates the browser's picture on first use, so a board that never opens the camera page
 /// never pays for it.
 pub fn remote_frame() -> &'static Frame {
@@ -963,6 +976,68 @@ pub fn blit_remote(dst: &mut [u8], dst_width: usize, dst_height: usize) -> bool 
     let src = unsafe { &*remote.buf.get() };
     blit_rgb565(src, dst, dst_width, dst_height);
     remote.seq.load(Ordering::Acquire) == seq
+}
+
+/// Scales an RGB565 picture into one full-width band of a `dst_height`-row screen, nearest
+/// neighbour. `dst` holds only the rows starting at `band_top`.
+pub fn scale_rgb565_into_band(
+    src: &[u8],
+    src_width: usize,
+    src_height: usize,
+    dst: &mut [u8],
+    dst_width: usize,
+    dst_height: usize,
+    band_top: usize,
+) -> bool {
+    if src_width == 0
+        || src_height == 0
+        || src.len() < src_width * src_height * 2
+        || dst_width == 0
+        || dst_height == 0
+        || !dst.len().is_multiple_of(dst_width * 2)
+    {
+        return false;
+    }
+    let band_rows = dst.len() / (dst_width * 2);
+    if band_rows == 0 || band_top + band_rows > dst_height {
+        return false;
+    }
+    let src_stride = src_width * 2;
+    let dst_stride = dst_width * 2;
+    if src_width == dst_width && src_height == dst_height {
+        for row in 0..band_rows {
+            let from = (band_top + row) * src_stride;
+            let to = row * dst_stride;
+            dst[to..to + dst_stride].copy_from_slice(&src[from..from + src_stride]);
+        }
+        return true;
+    }
+    if dst_width == src_width * 2 && dst_height == src_height * 2 {
+        for row in 0..band_rows {
+            let src_row = (band_top + row) / 2;
+            let from = src_row * src_stride;
+            let to = row * dst_stride;
+            for x in 0..src_width {
+                let pixel = &src[from + x * 2..from + x * 2 + 2];
+                let at = to + x * 4;
+                dst[at..at + 2].copy_from_slice(pixel);
+                dst[at + 2..at + 4].copy_from_slice(pixel);
+            }
+        }
+        return true;
+    }
+    for row in 0..band_rows {
+        let source_y = ((band_top + row) * src_height / dst_height).min(src_height - 1);
+        let from_row = source_y * src_stride;
+        let to_row = row * dst_stride;
+        for x in 0..dst_width {
+            let source_x = (x * src_width / dst_width).min(src_width - 1);
+            let from = from_row + source_x * 2;
+            let to = to_row + x * 2;
+            dst[to..to + 2].copy_from_slice(&src[from..from + 2]);
+        }
+    }
+    true
 }
 
 /// Copies the panel picture into an RGB565 frame, 1:1 on the panel and nearest neighbour
@@ -1492,5 +1567,57 @@ mod tests {
             !publish_remote_jpeg(&wrong[..len], REMOTE_WIDTH, REMOTE_HEIGHT, &mut decoded),
             "a picture that is not the browser's geometry is refused"
         );
+    }
+
+    #[test]
+    fn a_sensor_frame_scales_two_for_two_into_a_panel_band() {
+        let (src_width, src_height) = (160usize, 120usize);
+        let mut src = alloc::vec![0u8; src_width * src_height * 2];
+        for y in 0..src_height {
+            for x in 0..src_width {
+                let value = ((y * src_width + x) as u16).to_be_bytes();
+                let at = (y * src_width + x) * 2;
+                src[at..at + 2].copy_from_slice(&value);
+            }
+        }
+        let top = 48usize;
+        let mut band = alloc::vec![0u8; 320 * 24 * 2];
+        assert!(scale_rgb565_into_band(
+            &src, src_width, src_height, &mut band, 320, 240, top
+        ));
+        for row in 0..24 {
+            let source_y = (top + row) / 2;
+            for x in 0..320 {
+                let source_x = x / 2;
+                let expected = (source_y * src_width + source_x) as u16;
+                let at = (row * 320 + x) * 2;
+                let got = u16::from_be_bytes([band[at], band[at + 1]]);
+                assert_eq!(got, expected, "row {row} column {x}");
+            }
+        }
+        assert!(!scale_rgb565_into_band(
+            &src,
+            src_width,
+            src_height,
+            &mut band[..321 * 2],
+            320,
+            240,
+            0
+        ));
+    }
+
+    #[test]
+    fn a_same_size_picture_copies_each_band_unchanged() {
+        let (width, height) = (REMOTE_WIDTH, REMOTE_HEIGHT);
+        let src: alloc::vec::Vec<u8> = (0..width * height * 2)
+            .map(|index| (index % 251) as u8)
+            .collect();
+        let top = 216usize;
+        let mut band = alloc::vec![0u8; width * 24 * 2];
+        assert!(scale_rgb565_into_band(
+            &src, width, height, &mut band, width, height, top
+        ));
+        let from = top * width * 2;
+        assert_eq!(&band[..], &src[from..from + width * 24 * 2]);
     }
 }

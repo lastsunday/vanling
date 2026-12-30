@@ -3,8 +3,8 @@ title = "Hardware Constraint Record"
 weight = 20
 sort_by = "weight"
 [extra]
-source_file_hash = "4ee6ba7d35dcabafe439e72d68fbc183f9e2f78e"
-translated_at = "2026-12-22T02:32:57Z"
+source_file_hash = "a1c3250ad74bd318e8bec03c988fe39f07cc1872"
+translated_at = "2026-12-30T09:11:39Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -69,15 +69,15 @@ Derivation chain: ES7210 full scale is AVDD/3.3 Vrms, which under `ANALOG_POWER_
 
 `[measured]` Current values (`vanling`, reading ELF symbols after `moon run iot:build-s3`):
 
-`[measured, 2026-12-14, esp-hal 1.3 + esp-bootloader-esp-idf 0.7.0]` Current values (after `moon run iot:build-s3`, read with `moon run iot:tool -- elf stack`):
+`[measured, 2026-12-30, 160×120 ring + double strip build]` Current values (after `moon run iot:image-s3`, read with `moon run iot:tool -- elf stack`):
 
 ```
-_stack_end_cpu0   = 0x3fcd97e0
-_stack_start_cpu0 = 0x3fce9710   →  65,328 B
-ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM = 57,344
+main stack: 149,944 B (0x3fcc4d58..0x3fce9710)
+floor:      57,344 B
+headroom:   92,600 B
 ```
 
-**Headroom 7,984 B; boot-path measured peak 29,336 B** (`[DISPLAY] stack peak`, printed at info every 1,024 B rise, taking the deepest value, not an estimate). The Audio page once crashed on this stack (the exception's `A1` fell below `_stack_end`) and its peak under the old span was 38,152 B; it has not been re-measured since, so **the Audio page is the next thing to watch**.
+Static sizes measured with `moon run iot:tool -- elf symbol`: `FRAME_ARENA +0x9600` (38,400 B), `PANEL_STRIP_A/B +0x3c00` (15,360 B each); the three regions total 69,120 B, 84,480 B less than the old 153,600 B whole-frame arena, and the main stack widened accordingly; boot logs measured `[DISPLAY] stack peak 45565 B of 149944 B` on the Menu first-frame path. The old 153,600 B layout (`[measured, 2026-12-14, esp-hal 1.3 + esp-bootloader-esp-idf 0.7.0]`) had `_stack_start_cpu0 - _stack_end_cpu0 = 65,328 B`, 7,984 B headroom and a 29,336 B boot peak; **the worst render peak across all pages has not been re-measured page by page**. The Audio page once crashed on this stack (the exception's `A1` fell below `_stack_end`) and its peak under the old span was 38,152 B; it has not been re-measured since, so **the Audio page is the next thing to watch**.
 
 - `esp-hal`'s `stack.x` puts the stack top at the end of `dram_seg`, `dram2_seg` is unclaimed, and `crates/app/linker/esp32s3-main-stack.x` joins it up, so the stack spans two contiguous blocks.
 - `_stack_start_cpu0` sits `ROM_BOOT_STACKS` below the upper edge of `dram2_seg`: the ROM's PRO/APP boot stack must not be pushed into by the main stack. Missing this block yields the wrong conclusion that "ring in `vanling` must region-overflow". `esp-bootloader-esp-idf 0.7.0` moved the upper edge of `dram2_seg` from `0x3FCED710` down to `0x3FCEB710` and changed `ROM_BOOT_STACKS` from `0x4000` to `0x2000`, which is why the span fell from 91,928 B to 65,328 B (`_stack_start_cpu0` unchanged).
@@ -89,7 +89,7 @@ ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM = 57,344
 
 ### The panel SPI copy buffer must stay, but only needs 128 B
 
-`[measured]` `SpiDma::write` judges an **internal DRAM slice** as `InPlace`, so the 153,600 B frame and on-stack commands go straight through; only a **constant slice rustc promoted to `.rodata`** (`&[0x01]`) lands in flash, which DMA cannot read, and goes through the copy buffer. Deleting `with_buffers` gives `board init failed: Spi(DmaError(BufferTooSmall))` directly — the software reset's `&[0x01]` is exactly that kind of constant. The buffer is sized by "longest command argument": two 64 B, 128 B total (previously two 4 KiB, wasting 8,088 B of main-stack wall).
+`[measured]` `SpiDma::write` judges an **internal DRAM slice** as `InPlace`, so an internal-DRAM strip slice (15,360 B) and on-stack commands go straight through (the old whole-frame 153,600 B frame did too); only a **constant slice rustc promoted to `.rodata`** (`&[0x01]`) lands in flash, which DMA cannot read, and goes through the copy buffer. Deleting `with_buffers` gives `board init failed: Spi(DmaError(BufferTooSmall))` directly — the software reset's `&[0x01]` is exactly that kind of constant. The buffer is sized by "longest command argument": two 64 B, 128 B total (previously two 4 KiB, wasting 8,088 B of main-stack wall).
 
 ### Async DMA cannot be used with a heap future
 
@@ -99,7 +99,7 @@ ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM = 57,344
 panicked at ... unwrap of DescriptorSet::new(descriptors) failed: UnsupportedMemoryRegion
 ```
 
-The descriptors must land in internal DRAM, which a boxed future on the heap cannot provide. So the driver stays `SpiDma<'static, Blocking>`, `write_frame` becomes async and chunks by 32 controller rows = 15,360 B, yielding `yield_now().await` between chunks. `FRAME_CHUNK_BYTES ≤ 32,736` (esp-hal's private `MAX_DMA_SIZE`) is pinned by a compile-time assertion. `panel_spi` does not connect CS, and chunking only inserts into SCK idle gaps, so the byte stream is identical to one send.
+The descriptors must land in internal DRAM, which a boxed future on the heap cannot provide. So the driver stays `SpiDma<'static, Blocking>`, `write_frame` becomes async and chunks by 32 controller rows = 15,360 B, yielding `yield_now().await` between chunks; in strip mode `write_band` writes a single 15,360 B band (320×24) directly, clipping the window by `band_top` and damage; the two strips are 15,360 B each. `FRAME_CHUNK_BYTES ≤ 32,736` (esp-hal's private `MAX_DMA_SIZE`) is pinned by a compile-time assertion. `panel_spi` does not connect CS, and chunking only inserts into SCK idle gaps, so the byte stream is identical to one send.
 
 ### The second core's stack is cut from the main-stack wall
 
@@ -192,7 +192,7 @@ The host counted 2,394 `wrap`s per frame, while Attitude has only 45 text nodes 
 | Attitude `[PAINT]` | layout 98.9 / finish 102.4 ms | layout 3.9 / finish 4.5 ms |
 | Ambient `worst render` | 92 ms | 25–33 ms |
 
-The pixel layer was tightened at the same time (the 16-row full-page golden hashes stay unchanged): `draw_glyph` takes the bitmap row by row and skips eight pixels for an empty byte; `fill_rect` computes the span once per row; `draw_text` draws a non-wrapping run directly; `Screen::fill` writes two pixels at a time. Ambient still has 224 `wrap`s per frame and 7 measurements under different constraints (the `grow` cascade); pushing further means changing flex measurement order, not this round. A whole frame also has a 15.36 ms wire floor (153,600 B / 80 MHz).
+The pixel layer was tightened at the same time (the 16-row full-page golden hashes stay unchanged): `draw_glyph` takes the bitmap row by row and skips eight pixels for an empty byte; `fill_rect` computes the span once per row; `draw_text` draws a non-wrapping run directly; `Screen::fill` writes two pixels at a time. Ambient still has 224 `wrap`s per frame and 7 measurements under different constraints (the `grow` cascade); pushing further means changing flex measurement order, not this round. A whole frame also has a 15.36 ms wire floor (153,600 B / 80 MHz); in strip mode it is still 10 × 15,360 B, with about 1.536 ms per band on the wire.
 
 ## Panic reset and the watchdog
 

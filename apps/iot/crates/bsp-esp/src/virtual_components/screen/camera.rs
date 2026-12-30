@@ -1,4 +1,4 @@
-//! The camera feed bound to this screen's frame buffer.
+//! The camera feed owned by this screen, drawing from the sensor's own frame ring.
 
 use alloc::boxed::Box;
 use core::any::Any;
@@ -9,8 +9,7 @@ use iot_core::drivers::camera::{
     CameraSnapshot, CameraTarget, CapturePass, FrameAdvance, FrameSource,
 };
 use iot_core::drivers::media;
-use iot_core::drivers::surface::{DamageRect, FrameDamage, ScreenPainter, ScreenTarget};
-use iot_core::ui::panel::{CONTENT_BOTTOM, FOOTER_ROWS, PANEL_COLUMNS};
+use iot_core::drivers::surface::ScreenPainter;
 
 use crate::stack::note_stack_high_water;
 
@@ -65,19 +64,23 @@ impl CameraFeed {
         }
     }
 
-    pub(super) fn resume(&mut self, frame: &mut [u8]) -> bool {
+    pub(super) fn frame(&self) -> Option<iot_core::drivers::camera::CameraFrame<'_>> {
+        self.source.as_ref()?.frame()
+    }
+
+    pub(super) fn resume(&mut self) -> bool {
         let Some(source) = self.source.as_mut() else {
             return false;
         };
-        source.resume(frame);
+        source.resume();
         true
     }
 
     /// One pass of the video stream: opens the clock only when a picture is due and the last
-    /// one has left, encodes the first whole frame, and gates the clock again. Answers whether
-    /// the shared buffer is quiescent for footer painting, and when it is, the reading to paint
-    /// and whether the sensor may have written rows into the buffer on this pass.
-    pub(super) fn capture(&mut self, frame: &mut [u8], width: usize, height: usize) -> CapturePass {
+    /// one has left, encodes the first whole frame, and gates the clock again. Answers when the
+    /// pass is done and the reading to paint; the sensor writes its own ring, never the panel
+    /// strips, so no rows of the glass need restoring.
+    pub(super) fn capture(&mut self) -> CapturePass {
         let now_ms = self.now_ms();
         let budget = media::device_budget(media::video_tier());
         let retry_ready = self.retry_after_ms.is_none_or(|at| now_ms >= at);
@@ -103,7 +106,7 @@ impl CameraFeed {
             self.capturing = true;
             self.capture_since_ms = now_ms;
         }
-        let advance = source.advance(frame, now_ms);
+        let advance = source.advance(now_ms);
         if advance != FrameAdvance::Fresh {
             if now_ms.saturating_sub(self.capture_since_ms) < CAPTURE_BUDGET_MS {
                 return CapturePass::Running;
@@ -117,7 +120,7 @@ impl CameraFeed {
             self.retry_after_ms = Some(now_ms.saturating_add(RETRY_AFTER_MS));
             return CapturePass::Gated {
                 readout: None,
-                touched: true,
+                touched: false,
             };
         }
         source.gate();
@@ -126,14 +129,25 @@ impl CameraFeed {
         let waited = now_ms.saturating_sub(self.capture_since_ms);
         let output = media::camera_output();
         let mut encoded = 0;
-        media::camera().publish_with_meta(
-            ((output.width as u32) << 16) | output.height as u32,
-            |out| {
-                let len = media::encode_jpeg565_scaled(frame, width, height, output, out);
-                encoded = len.unwrap_or(0);
-                len
-            },
-        );
+        {
+            let frame = source.frame();
+            media::camera().publish_with_meta(
+                ((output.width as u32) << 16) | output.height as u32,
+                |out| {
+                    let len = frame.and_then(|frame| {
+                        media::encode_jpeg565_scaled(
+                            frame.pixels,
+                            frame.width,
+                            frame.height,
+                            output,
+                            out,
+                        )
+                    });
+                    encoded = len.unwrap_or(0);
+                    len
+                },
+            );
+        }
         let work_ms = u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX);
         let charged_at = self.started.elapsed().as_millis();
         if encoded == 0 {
@@ -165,7 +179,7 @@ impl CameraFeed {
                 starting: false,
                 fault: source.fault(),
             }),
-            touched: true,
+            touched: false,
         }
     }
 
@@ -180,13 +194,7 @@ impl CameraFeed {
         })
     }
 
-    /// Draws the browser's picture into the frame, under the page's own ink. Answers false
-    /// while a publish races the read or before the first picture arrived.
-    pub(super) fn overlay_remote(&mut self, frame: &mut [u8], width: usize, height: usize) -> bool {
-        media::blit_remote(frame, width, height)
-    }
-
-    pub(super) fn advance(&mut self, frame: &mut [u8], period_ms: u32) -> Option<CameraSnapshot> {
+    pub(super) fn advance(&mut self, period_ms: u32) -> Option<CameraSnapshot> {
         let now_ms = self.now_ms();
         let source = self.source.as_mut()?;
         if self.capturing {
@@ -194,9 +202,9 @@ impl CameraFeed {
             // that brings the part up again instead of polling a clock-less ring.
             self.capturing = false;
             source.pause();
-            source.resume(frame);
+            source.resume();
         }
-        let advance = source.advance(frame, now_ms);
+        let advance = source.advance(now_ms);
         let fault = source.fault();
         if fault.is_none() && advance != FrameAdvance::Fresh {
             return None;
@@ -242,74 +250,43 @@ impl CameraTarget for Screen {
     }
 }
 
-fn footer_damage() -> FrameDamage {
-    let mut damage = FrameDamage::NONE;
-    damage.add(DamageRect::new(
-        0,
-        CONTENT_BOTTOM as u16,
-        PANEL_COLUMNS as u16,
-        FOOTER_ROWS as u16,
-    ));
-    damage
-}
-
 impl Screen {
     fn paint_camera(
         &mut self,
         _now_ms: u64,
         period_ms: u32,
-        painter: &mut dyn ScreenPainter,
-        snapshot: &dyn Any,
+        _painter: &mut dyn ScreenPainter,
+        _snapshot: &dyn Any,
     ) -> bool {
-        let bytes = self.panel.frame_bytes();
-        let width = usize::from(self.panel.width());
-        let height = usize::from(self.panel.height());
-        let context = self.context();
-        let ground = self.ground;
-        let frame = &mut self.frame[..bytes];
-
         let path = media::CameraPaint::of(media::wanted());
         let readout = match path {
             media::CameraPaint::Stream { .. } => {
                 // A session streams to the browser: the sensor's clock is the lane's to open, and
-                // the glass keeps the page the user was on. Painting here would spend the executor
-                // and the panel's wire on a picture nobody at the board is looking at
-                // (`@/records/iot/camera.md`). The footer band still has to follow state, so a
-                // footer-only repaint ships that strip once the sensor is gated; while its DMA is
-                // active the shared arena belongs to the capture and is not written here.
-                let pass = self.camera.capture(frame, width, height);
-                // The DMA writes into this very buffer, so a capture that timed out may still
-                // have touched rows: the page must refill the ground before it draws again.
+                // the glass keeps the page the user was on. The footer band still follows state
+                // once the sensor is gated (records/iot/camera.md).
+                let pass = self.camera.capture();
                 if !self.owner.is_camera() {
                     self.owner.taken();
                 }
                 let Some((readout, touched)) = pass.footer_safe() else {
                     return false;
                 };
-                let footer_start = Instant::now();
-                let painted = painter.paint_footer(
-                    ScreenTarget {
-                        screen_id: self.instance,
-                        frame,
-                        width,
-                        height,
-                        ground,
-                    },
-                    context,
-                    snapshot,
-                    touched,
-                );
-                if painted {
-                    self.pending = Some(Pending {
-                        camera: true,
-                        color: None,
-                        render: footer_start.elapsed(),
-                        fill: Duration::ZERO,
-                        damage: footer_damage(),
-                    });
-                    note_stack_high_water();
-                }
                 if !path.overlays_remote() || readout.is_none() {
+                    self.pending = Some(Pending {
+                        kind: PendingKind::CameraFooter {
+                            overwritten: touched,
+                        },
+                        color: None,
+                    });
+                    return false;
+                }
+                if media::remote_pixels().is_none() {
+                    self.pending = Some(Pending {
+                        kind: PendingKind::CameraFooter {
+                            overwritten: touched,
+                        },
+                        color: None,
+                    });
                     return false;
                 }
                 readout
@@ -321,45 +298,32 @@ impl Screen {
                     self.camera.pause();
                     self.owner.released();
                 }
-                self.camera.readout()
+                let readout = self.camera.readout();
+                if readout.is_none() || media::remote_pixels().is_none() {
+                    return false;
+                }
+                readout
             }
             media::CameraPaint::Preview => {
                 if !self.owner.is_camera() {
-                    if !self.camera.resume(frame) {
+                    if !self.camera.resume() {
                         return false;
                     }
                     self.owner.taken();
                 }
-                self.camera.advance(frame, period_ms)
+                self.camera.advance(period_ms)
             }
         };
         let Some(readout) = readout else {
             return false;
         };
-        if path.overlays_remote() && !self.camera.overlay_remote(frame, width, height) {
-            return false;
-        }
-
-        let render_start = Instant::now();
-        painter.paint_camera(
-            ScreenTarget {
-                screen_id: self.instance,
-                frame,
-                width,
-                height,
-                ground: None,
-            },
-            readout,
-            context,
-            snapshot,
-        );
-        let render = render_start.elapsed();
+        let overlays_remote = path.overlays_remote();
         self.pending = Some(Pending {
-            camera: true,
+            kind: PendingKind::CameraFrame {
+                readout,
+                overlays_remote,
+            },
             color: None,
-            render,
-            fill: Duration::ZERO,
-            damage: FrameDamage::FULL,
         });
         // Sampled here because the camera page reaches the panel through this path and nowhere
         // else: without it the reading is `0 B` for the whole run, which says nothing about the

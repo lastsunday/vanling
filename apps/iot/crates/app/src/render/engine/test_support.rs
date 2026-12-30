@@ -51,7 +51,7 @@ pub(super) fn collect(ctl: &mut Differ, s: &DeviceState) -> Vec<Seen> {
         s,
         &PageSnapshot::default(),
         &EffectiveDemand::default(),
-        |appearance| seen.push(Seen::of(appearance)),
+        |appearance, _| seen.push(Seen::of(appearance)),
     );
     seen
 }

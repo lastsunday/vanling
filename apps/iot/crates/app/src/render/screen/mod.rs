@@ -15,6 +15,7 @@ use self::repaint::{repaint_due_mode, repaint_wanted_mode};
 const OVERLAY: bool = true;
 
 use alloc::boxed::Box;
+use alloc::rc::Rc;
 use core::future::Future;
 use core::pin::Pin;
 
@@ -106,11 +107,15 @@ pub struct ScreenRenderer {
     page: Option<PageId>,
     painter: Box<dyn ScreenPainter>,
     overlay: bool,
-    /// The newest frame the state published: what a paint from here would draw.
-    last_snapshot: Option<FrameSnapshot>,
+    /// The newest frame the state published: what a paint from here would draw. Shared by
+    /// pointer with `shown`/`flush_snapshot`, so a painted frame is neither copied nor compared
+    /// field by field again.
+    last_snapshot: Option<Rc<FrameSnapshot>>,
+    /// The snapshot the panel's pending paint was queued from.
+    flush_snapshot: Option<Rc<FrameSnapshot>>,
     /// The frame the glass actually holds. A repaint is judged against this, not against the
     /// newest one, or a change the floor turned away is folded into the baseline and never drawn.
-    shown: Option<FrameSnapshot>,
+    shown: Option<Rc<FrameSnapshot>>,
     last_repaint_ms: u32,
     /// The cadence the last snapshot's camera claim asked for, passed through to the
     /// surface rather than read there.
@@ -134,6 +139,20 @@ pub struct ScreenRenderer {
     /// mirror demand.
     #[cfg(test)]
     capture_demand: bool,
+}
+
+/// Pointer identity first: steady animation shares the painted snapshot, so the 5 KB field
+/// comparison only runs when a held-back frame actually differs.
+fn same_frame(left: &Rc<FrameSnapshot>, right: &Rc<FrameSnapshot>) -> bool {
+    Rc::ptr_eq(left, right) || left.as_ref() == right.as_ref()
+}
+
+fn same_frame_opt(left: Option<&Rc<FrameSnapshot>>, right: Option<&Rc<FrameSnapshot>>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => same_frame(left, right),
+        (None, None) => true,
+        _ => false,
+    }
 }
 
 impl ScreenRenderer {
@@ -161,6 +180,7 @@ impl ScreenRenderer {
             painter,
             overlay,
             last_snapshot: None,
+            flush_snapshot: None,
             shown: None,
             last_repaint_ms: 0,
             camera_period_ms: 0,
@@ -312,16 +332,20 @@ impl ScreenRenderer {
                 let Some(surface) = self.surface.as_deref_mut() else {
                     return;
                 };
-                surface.repaint(&mut *self.painter, snapshot, false)
+                surface.repaint(&mut *self.painter, snapshot.as_ref(), false)
             }
-            Some(TargetKind::Offscreen) => {
-                self.offscreen
-                    .repaint_at(&mut *self.painter, snapshot, false, now_ms, true)
-            }
+            Some(TargetKind::Offscreen) => self.offscreen.repaint_at(
+                &mut *self.painter,
+                snapshot.as_ref(),
+                false,
+                now_ms,
+                true,
+            ),
             None => false,
         };
         if painted {
-            self.shown = Some(*snapshot);
+            self.shown = Some(Rc::clone(snapshot));
+            self.flush_snapshot = Some(Rc::clone(snapshot));
             self.last_repaint_ms = now_ms;
         }
     }
@@ -344,7 +368,14 @@ impl ScreenRenderer {
         let since = u64::from(now_ms.wrapping_sub(self.last_repaint_ms));
         let due = force
             || self.shown.as_ref().is_none_or(|prev| {
-                repaint_due_mode(prev.page, prev, latest, since, self.overlay, raster)
+                repaint_due_mode(
+                    prev.page,
+                    prev.as_ref(),
+                    latest.as_ref(),
+                    since,
+                    self.overlay,
+                    raster,
+                )
             });
         if !due {
             return false;
@@ -354,18 +385,22 @@ impl ScreenRenderer {
                 let Some(surface) = self.surface.as_deref_mut() else {
                     return false;
                 };
-                surface.repaint(&mut *self.painter, latest, true)
+                surface.repaint(&mut *self.painter, latest.as_ref(), true)
             }
-            Some(TargetKind::Offscreen) => {
-                self.offscreen
-                    .repaint_at(&mut *self.painter, latest, true, now_ms, count_frame)
-            }
+            Some(TargetKind::Offscreen) => self.offscreen.repaint_at(
+                &mut *self.painter,
+                latest.as_ref(),
+                true,
+                now_ms,
+                count_frame,
+            ),
             None => false,
         };
         if !painted {
             return false;
         }
-        self.shown = Some(*latest);
+        self.shown = Some(Rc::clone(latest));
+        self.flush_snapshot = Some(Rc::clone(latest));
         self.last_repaint_ms = now_ms;
         true
     }
@@ -380,7 +415,14 @@ impl ScreenRenderer {
             return false;
         }
         let (raster, _) = self.current_demand();
-        latest != shown && repaint_wanted_mode(shown.page, shown, latest, self.overlay, raster)
+        !same_frame(latest, shown)
+            && repaint_wanted_mode(
+                shown.page,
+                shown.as_ref(),
+                latest.as_ref(),
+                self.overlay,
+                raster,
+            )
     }
 
     fn is_camera_page(&self) -> bool {
@@ -429,20 +471,26 @@ impl ScreenRenderer {
     }
 
     fn on_frame(&mut self, frame: &FrameSnapshot, now_ms: u32) -> Drive {
+        self.on_frame_shared(Rc::new(*frame), now_ms)
+    }
+
+    fn on_frame_shared(&mut self, frame: Rc<FrameSnapshot>, now_ms: u32) -> Drive {
         let changes = FrameChanges {
             page: self.page != Some(frame.page),
             breath: self.breath != frame.glass_breath,
             theme: self
                 .last_snapshot
+                .as_ref()
                 .is_some_and(|prev| prev.theme != frame.theme),
             backlight: self
                 .last_snapshot
+                .as_ref()
                 .is_some_and(|prev| prev.backlight != frame.backlight),
         };
         self.breath = frame.glass_breath;
         self.camera_period_ms = frame.demand.claim(DemandKey::CAMERA).period_ms;
-        self.last_snapshot = Some(*frame);
         self.page = Some(frame.page);
+        self.last_snapshot = Some(frame);
         self.settle_frame(now_ms, changes)
     }
 
@@ -522,7 +570,7 @@ impl ScreenRenderer {
             || self
                 .last_snapshot
                 .as_ref()
-                .is_some_and(FrameSnapshot::animating)
+                .is_some_and(|snapshot| snapshot.animating())
             || self.owed(outputs)
         {
             return Drive::TimeDriven;
@@ -609,12 +657,48 @@ impl Renderer for ScreenRenderer {
     }
 
     fn flush<'a>(&'a mut self) -> Option<Pin<Box<dyn Future<Output = ()> + 'a>>> {
-        self.panel.flush(self.surface.as_deref_mut())
+        let Self {
+            panel,
+            surface,
+            painter,
+            flush_snapshot,
+            shown,
+            last_snapshot,
+            ..
+        } = self;
+        let snapshot = flush_snapshot
+            .as_deref()
+            .or(shown.as_deref())
+            .or(last_snapshot.as_deref())?;
+        panel.flush_frame(surface.as_deref_mut(), painter.as_mut(), snapshot)
     }
 
     fn on_appearance(&mut self, appearance: Appearance<'_>, now_ms: u32) -> Drive {
         match appearance {
             Appearance::Frame(frame) => self.on_frame(frame, now_ms),
+            Appearance::Display(display) => self.on_display(display, now_ms),
+            Appearance::Surface { .. } => {
+                debug_assert!(false, "the screen draws frames, not a lamp's colour");
+                Drive::Idle
+            }
+            Appearance::Demand(_) => {
+                debug_assert!(false, "the screen reads the demand from its frame");
+                Drive::Idle
+            }
+        }
+    }
+
+    fn on_appearance_shared(
+        &mut self,
+        appearance: Appearance<'_>,
+        shared: Option<&Rc<FrameSnapshot>>,
+        now_ms: u32,
+    ) -> Drive {
+        match appearance {
+            Appearance::Frame(frame) => match shared {
+                Some(shared) => self.on_frame_shared(Rc::clone(shared), now_ms),
+                None => self.on_frame(frame, now_ms),
+            },
             Appearance::Display(display) => self.on_display(display, now_ms),
             Appearance::Surface { .. } => {
                 debug_assert!(false, "the screen draws frames, not a lamp's colour");
@@ -642,11 +726,12 @@ impl Renderer for ScreenRenderer {
             if let Some(snapshot) = self.last_snapshot.as_ref()
                 && let Some(surface) = self.surface.as_deref_mut()
             {
+                self.flush_snapshot = Some(Rc::clone(snapshot));
                 surface.paint_camera(
                     u64::from(now_ms),
                     self.camera_period_ms,
                     &mut *self.painter,
-                    snapshot,
+                    snapshot.as_ref(),
                 );
             }
             return if self.surface.is_some() {
@@ -665,11 +750,12 @@ impl Renderer for ScreenRenderer {
                 if let Some(snapshot) = self.last_snapshot.as_ref()
                     && let Some(surface) = self.surface.as_deref_mut()
                 {
+                    self.flush_snapshot = Some(Rc::clone(snapshot));
                     if surface.paint_camera(
                         u64::from(now_ms),
                         self.camera_period_ms,
                         &mut *self.painter,
-                        snapshot,
+                        snapshot.as_ref(),
                     ) {
                         self.remote_shown = Some(generation);
                     }
@@ -679,7 +765,12 @@ impl Renderer for ScreenRenderer {
                     && self.remote_demand()
                 {
                     let overrides = self.remote_snapshot_overrides();
-                    remote.offer_snapshot_with_pixels(self.instance, snapshot, None, overrides);
+                    remote.offer_snapshot_with_pixels(
+                        self.instance,
+                        snapshot.as_ref(),
+                        None,
+                        overrides,
+                    );
                     self.remote_shown = Some(generation);
                 }
             }
@@ -717,11 +808,12 @@ impl Renderer for ScreenRenderer {
             // no camera buffer, so a requested snapshot still publishes the projected tree.
             if outputs.panel || outputs.remote {
                 if let Some(surface) = self.surface.as_deref_mut() {
+                    self.flush_snapshot = Some(Rc::clone(snapshot));
                     surface.paint_camera(
                         u64::from(now_ms),
                         self.camera_period_ms,
                         &mut *self.painter,
-                        snapshot,
+                        snapshot.as_ref(),
                     );
                     return Drive::TimeDriven;
                 }
@@ -730,7 +822,12 @@ impl Renderer for ScreenRenderer {
                     && let Some(remote) = self.remote
                 {
                     let overrides = self.remote_snapshot_overrides();
-                    remote.offer_snapshot_with_pixels(self.instance, snapshot, None, overrides);
+                    remote.offer_snapshot_with_pixels(
+                        self.instance,
+                        snapshot.as_ref(),
+                        None,
+                        overrides,
+                    );
                 }
             }
             return Drive::Idle;
@@ -745,7 +842,7 @@ impl Renderer for ScreenRenderer {
         // A frame the floor turned away is owed to the glass, and no later diff will offer it.
         // A repaint of the snapshot already on the offscreen target is only the debug footer
         // catching up (for example while an FPS window settles), so it does not count as output.
-        let count_frame = self.shown.as_ref() != self.last_snapshot.as_ref();
+        let count_frame = !same_frame_opt(self.shown.as_ref(), self.last_snapshot.as_ref());
         painted |= self.paint_due(
             now_ms,
             snapshot_requested || initial_remote,
@@ -769,7 +866,7 @@ impl Renderer for ScreenRenderer {
             || self
                 .last_snapshot
                 .as_ref()
-                .is_some_and(FrameSnapshot::animating)
+                .is_some_and(|snapshot| snapshot.animating())
         {
             return Drive::TimeDriven;
         }

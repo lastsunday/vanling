@@ -75,6 +75,8 @@ fn pack_height(height: Subpx) -> u32 {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Node {
     pub style: Style,
+    /// Hash of `style`, cached so replay and frame fingerprints never walk the field list twice.
+    pub style_hash: u32,
     pub kind: NodeKind,
     pub parent: u16,
     pub first: u16,
@@ -96,6 +98,7 @@ impl Default for Node {
     fn default() -> Self {
         Self {
             style: Style::new(),
+            style_hash: 0,
             kind: NodeKind::Box,
             parent: NONE,
             first: NONE,
@@ -125,6 +128,7 @@ pub(crate) struct Span {
 pub struct NodeInfo {
     pub kind: NodeKind,
     pub style: Style,
+    pub style_hash: u32,
     pub rect: Rect,
     pub clip: Rect,
     pub clipped: bool,

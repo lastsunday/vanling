@@ -64,15 +64,15 @@ sort_by = "weight"
 
 ## 主任务栈容量
 
-`[实测，2026-12-14，esp-hal 1.3 + esp-bootloader-esp-idf 0.7.0]` 当前值（`moon run iot:build-s3` 后 `moon run iot:tool -- elf stack`）：
+`[实测，2026-12-30，160×120 ring + 双条带构建]` 当前值（`moon run iot:image-s3` 后 `moon run iot:tool -- elf stack`）：
 
 ```
-_stack_end_cpu0   = 0x3fcd97e0
-_stack_start_cpu0 = 0x3fce9710   →  65,328 B
-ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM = 57,344
+main stack: 149,944 B (0x3fcc4d58..0x3fce9710)
+floor:      57,344 B
+headroom:   92,600 B
 ```
 
-**余量 7,984 B；引导路径实测峰值 29,336 B**（`[DISPLAY] stack peak`，每涨 1,024 B 在 info 印一次，取最深值，不是估算）。Audio 页曾在这个栈上崩溃（异常的 `A1` 落在 `_stack_end` 之下），旧跨度下的峰值是 38,152 B，换跨度后没重测——**Audio 页是下一处要盯的**。
+静态区实测（`moon run iot:tool -- elf symbol`）：`FRAME_ARENA +0x9600`（38,400 B）、`PANEL_STRIP_A/B +0x3c00` 各 15,360 B，三块合计 69,120 B，比旧 153,600 B 整屏 arena 少 84,480 B，主栈相应加宽；启动日志实测 `[DISPLAY] stack peak 45565 B of 149944 B`（Menu 首帧路径）。旧 153,600 B 布局（`[实测，2026-12-14，esp-hal 1.3 + esp-bootloader-esp-idf 0.7.0]`）为 `_stack_start_cpu0 - _stack_end_cpu0 = 65,328 B`、余量 7,984 B、引导路径峰值 29,336 B；**全页最坏渲染峰值尚未逐页重测**。Audio 页曾在这个栈上崩溃（异常的 `A1` 落在 `_stack_end` 之下），旧跨度下的峰值是 38,152 B，换跨度后没重测——**Audio 页是下一处要盯的**。
 
 - `esp-hal` 的 `stack.x` 把栈顶设在 `dram_seg` 末尾，`dram2_seg` 无人认领，`crates/app/linker/esp32s3-main-stack.x` 把它接上，栈跨两块连续。
 - `_stack_start_cpu0` 比 `dram2_seg` 上沿低 `ROM_BOOT_STACKS`：ROM 的 PRO/APP 引导栈不能被主栈顶到。漏算这块会得出「ring 进 `vanling` 必然 region overflow」的错误结论。`esp-bootloader-esp-idf 0.7.0` 把 `dram2_seg` 上沿从 `0x3FCED710` 收到 `0x3FCEB710`，`ROM_BOOT_STACKS` 由 `0x4000` 改为 `0x2000`，跨度因此从 91,928 B 掉到 65,328 B（`_stack_start_cpu0` 未动）。
@@ -84,7 +84,7 @@ ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM = 57,344
 
 ### 面板 SPI 拷贝缓冲必须留，但只需 128 B
 
-`[实测]` `SpiDma::write` 对**内部 DRAM 切片**判 `InPlace`，所以 153,600 B 帧与栈上命令直传；只有 **rustc 提升到 `.rodata` 的常量切片**（`&[0x01]`）落在 flash、DMA 读不到，才走拷贝缓冲。删掉 `with_buffers` 直接 `board init failed: Spi(DmaError(BufferTooSmall))`——软件复位的 `&[0x01]` 正是那种常量。缓冲按「最长命令参数」定：两个 64 B，合计 128 B（原来两个 4 KiB，白占 8,088 B 主栈墙）。
+`[实测]` `SpiDma::write` 对**内部 DRAM 切片**判 `InPlace`，所以内部 DRAM 条带切片（15,360 B）与栈上命令直传（旧整屏 153,600 B 帧时代同样直传）；只有 **rustc 提升到 `.rodata` 的常量切片**（`&[0x01]`）落在 flash、DMA 读不到，才走拷贝缓冲。删掉 `with_buffers` 直接 `board init failed: Spi(DmaError(BufferTooSmall))`——软件复位的 `&[0x01]` 正是那种常量。缓冲按「最长命令参数」定：两个 64 B，合计 128 B（原来两个 4 KiB，白占 8,088 B 主栈墙）。
 
 ### async DMA 不能与堆上 future 一起用
 
@@ -94,7 +94,7 @@ ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM = 57,344
 panicked at ... unwrap of DescriptorSet::new(descriptors) failed: UnsupportedMemoryRegion
 ```
 
-描述符必须落内部 DRAM，堆上的 boxed future 给不了。所以驱动仍是 `SpiDma<'static, Blocking>`，`write_frame` 变 async、按 32 控制器行 = 15,360 B 分块，块间 `yield_now().await`。`FRAME_CHUNK_BYTES ≤ 32,736`（esp-hal 私有 `MAX_DMA_SIZE`）由编译期断言钉住。`panel_spi` 不接 CS，分块只插 SCK 空闲间隙，字节流与一次发完一致。
+描述符必须落内部 DRAM，堆上的 boxed future 给不了。所以驱动仍是 `SpiDma<'static, Blocking>`，`write_frame` 变 async、按 32 控制器行 = 15,360 B 分块，块间 `yield_now().await`；条带模式下 `write_band` 直接写一条 15,360 B 条带（320×24），窗口按 `band_top` 和 damage 裁剪；双条带各 15,360 B。`FRAME_CHUNK_BYTES ≤ 32,736`（esp-hal 私有 `MAX_DMA_SIZE`）由编译期断言钉住。`panel_spi` 不接 CS，分块只插 SCK 空闲间隙，字节流与一次发完一致。
 
 ### 第二个核的栈是从主栈墙切走的
 
@@ -187,7 +187,7 @@ host 数出 `wrap` 每帧 2,394 次，Attitude 只有 45 个文本节点（约 5
 | Attitude `[PAINT]` | layout 98.9 / finish 102.4 ms | layout 3.9 / finish 4.5 ms |
 | Ambient `worst render` | 92 ms | 25–33 ms |
 
-像素层同时收紧（16 行整页黄金哈希不动）：`draw_glyph` 按行取位图、空字节跳过八像素；`fill_rect` 每行求一次 span；`draw_text` 对不换行 run 直接画；`Screen::fill` 两像素一次写。Ambient 仍剩每帧 224 次 `wrap`、7 次不同约束测量（`grow` 级联），继续压要改 flex 测量顺序，本轮不动。整帧另有 15.36 ms 线上地板（153,600 B / 80 MHz）。
+像素层同时收紧（16 行整页黄金哈希不动）：`draw_glyph` 按行取位图、空字节跳过八像素；`fill_rect` 每行求一次 span；`draw_text` 对不换行 run 直接画；`Screen::fill` 两像素一次写。Ambient 仍剩每帧 224 次 `wrap`、7 次不同约束测量（`grow` 级联），继续压要改 flex 测量顺序，本轮不动。整帧另有 15.36 ms 线上地板（153,600 B / 80 MHz）；条带模式下仍是 10 条 × 15,360 B，单条线上约 1.536 ms。
 
 ## panic 复位与看门狗
 

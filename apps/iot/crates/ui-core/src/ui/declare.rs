@@ -25,6 +25,8 @@ const SPANS: usize = 8;
 
 pub struct Ui<'a, 's> {
     canvas: Option<&'s mut Canvas<'a>>,
+    /// Headless declarations normally skip painter boxes; a planned frame keeps them for its bands.
+    painters_on: bool,
     screen: PaintScreen,
     tree: Tree,
     painters: [Option<alloc::boxed::Box<dyn Paint + 's>>; PAINTS],
@@ -40,6 +42,12 @@ pub struct Ui<'a, 's> {
     height: usize,
     content_width: usize,
     viewport: Viewport,
+    /// Old text length while a declaration is matching the previous frame's tree.
+    #[cfg(feature = "page-model")]
+    replay_used: Option<usize>,
+    /// Whether the last layout call reused the previous frame's geometry untouched.
+    #[cfg(feature = "page-model")]
+    layout_reused: bool,
 }
 
 /// A closure as a [`Paint`]: the page hands its drawing in where it declares the leaf.
@@ -166,6 +174,7 @@ impl<'a, 's> Ui<'a, 's> {
         // the tree is finished in place, and nothing is read before `assume_init`.
         unsafe {
             addr_of_mut!((*ui).canvas).write(canvas);
+            addr_of_mut!((*ui).painters_on).write(false);
             addr_of_mut!((*ui).screen).write(screen);
             Tree::init_in_place(addr_of_mut!((*ui).tree));
             addr_of_mut!((*ui).painters).write(core::array::from_fn(|_| None));
@@ -182,6 +191,11 @@ impl<'a, 's> Ui<'a, 's> {
             addr_of_mut!((*ui).height).write(height);
             addr_of_mut!((*ui).content_width).write(width);
             addr_of_mut!((*ui).viewport).write(viewport);
+            #[cfg(feature = "page-model")]
+            {
+                addr_of_mut!((*ui).replay_used).write(None);
+                addr_of_mut!((*ui).layout_reused).write(false);
+            }
             let root = (*addr_of_mut!((*ui).tree)).push(
                 Style::new().size(width as i16, height as i16).stretch(),
                 NodeKind::Box,
@@ -198,6 +212,7 @@ impl<'a, 's> Ui<'a, 's> {
         let viewport = presentation.viewport();
         let (width, height) = (viewport.width, viewport.height);
         self.canvas = None;
+        self.painters_on = false;
         self.screen = screen;
         self.tree.reset();
         for painter in &mut self.painters {
@@ -215,12 +230,69 @@ impl<'a, 's> Ui<'a, 's> {
         self.height = height;
         self.content_width = width;
         self.viewport = viewport;
+        #[cfg(feature = "page-model")]
+        {
+            self.replay_used = None;
+            self.layout_reused = false;
+        }
         let root = self.tree.push(
             Style::new().size(width as i16, height as i16).stretch(),
             NodeKind::Box,
             NodeId::NONE,
         );
         self.current = root;
+    }
+
+    /// Resets a heap-boxed headless buffer while keeping the previous tree's geometry: a
+    /// declaration that matches it node for node skips layout entirely.
+    #[cfg(feature = "page-model")]
+    pub(crate) fn reset_headless_replay(
+        &mut self,
+        screen: PaintScreen,
+        presentation: Presentation,
+    ) {
+        let viewport = presentation.viewport();
+        let (width, height) = (viewport.width, viewport.height);
+        let same_viewport =
+            self.viewport == viewport && self.width == width && self.height == height;
+        self.canvas = None;
+        self.painters_on = false;
+        self.screen = screen;
+        for painter in &mut self.painters {
+            *painter = None;
+        }
+        self.paint_count = 0;
+        if same_viewport {
+            self.replay_used = Some(self.used);
+            self.tree.begin_replay();
+        } else {
+            self.replay_used = None;
+            self.tree.reset();
+            self.text.fill(0);
+        }
+        self.used = 0;
+        for span in &mut self.spans {
+            *span = Span::default();
+        }
+        self.span_count = 0;
+        self.focus = 0;
+        self.width = width;
+        self.height = height;
+        self.content_width = width;
+        self.viewport = viewport;
+        self.layout_reused = false;
+        let root = self.tree.push(
+            Style::new().size(width as i16, height as i16).stretch(),
+            NodeKind::Box,
+            NodeId::NONE,
+        );
+        self.current = root;
+    }
+
+    /// Whether the last `layout` reused the previous geometry without walking the tree.
+    #[cfg(feature = "page-model")]
+    pub(crate) fn layout_reused(&self) -> bool {
+        self.layout_reused
     }
 
     /// A page laid out but not drawn: the hit test's half of the same declaration.
@@ -258,6 +330,7 @@ impl<'a, 's> Ui<'a, 's> {
         );
         Self {
             canvas,
+            painters_on: false,
             screen,
             tree,
             painters: core::array::from_fn(|_| None),
@@ -272,7 +345,24 @@ impl<'a, 's> Ui<'a, 's> {
             height,
             content_width: width,
             viewport,
+            #[cfg(feature = "page-model")]
+            replay_used: None,
+            #[cfg(feature = "page-model")]
+            layout_reused: false,
         }
+    }
+
+    /// Keeps the custom-leaf painters a later [`Self::draw_on`] needs when this declaration was
+    /// built headless to plan a banded frame.
+    #[cfg(feature = "page-model")]
+    pub(crate) fn enable_painters(&mut self) {
+        self.painters_on = true;
+    }
+
+    /// Draws a declaration already laid out onto a canvas it was not declared with.
+    #[cfg(feature = "page-model")]
+    pub(crate) fn draw_on(&mut self, canvas: &mut Canvas<'_>) {
+        self.draw_all_with(Some(canvas));
     }
 
     /// Names the one tag that has focus this frame; `0` clears it. A widget whose tag matches
@@ -404,6 +494,12 @@ impl<'a, 's> Ui<'a, 's> {
                 .unwrap_or_else(|error| error.valid_up_to());
         }
         let start = self.used;
+        #[cfg(feature = "page-model")]
+        if let Some(old_used) = self.replay_used
+            && (start + len > old_used || self.text[start..start + len] != run[..len])
+        {
+            self.tree.note_replay_mismatch();
+        }
         self.text[start..start + len].copy_from_slice(&run[..len]);
         self.used += len;
         self.tree.push(
@@ -439,7 +535,7 @@ impl<'a, 's> Ui<'a, 's> {
         self.paint_count += 1;
         // Headless measurement and hit tests never draw the leaf; skipping the boxed painter
         // keeps scene-only pages from churning heap on every snapshot.
-        if self.canvas.is_some() {
+        if self.canvas.is_some() || self.painters_on {
             self.painters[usize::from(slot)] = Some(alloc::boxed::Box::new(FnPaint(paint)));
         }
         self.tree
@@ -672,7 +768,9 @@ impl<'a, 's> Ui<'a, 's> {
     /// Lays the declaration out and draws it, when there is a canvas to draw into.
     pub fn paint(&mut self, constraints: BoxConstraints) {
         self.layout(constraints);
-        self.draw_all();
+        let mut canvas = self.canvas.take();
+        self.draw_all_with(canvas.as_deref_mut());
+        self.canvas = canvas;
     }
 
     /// Lays the declaration out, records its fingerprints in `next`, and draws only what `source` still
@@ -703,27 +801,31 @@ impl<'a, 's> Ui<'a, 's> {
         }
         // A partial frame starts from the ground: page text is the ground turned over, so a
         // band drawn twice would toggle. The caller filled the frame for `Source::Full`.
+        // A strip holds only the current band and is refilled every time, so every node in
+        // that band has to be drawn in full while `damage` still decides what ships.
+        let mut canvas = self.canvas.take();
         if !matches!(source, Source::Full)
-            && let Some(canvas) = self.canvas.as_deref_mut()
+            && let Some(frame) = canvas.as_deref_mut()
+            && frame.band_rows() >= frame.height()
         {
-            canvas.clear(damage);
-            canvas.set_damage(damage);
+            frame.clear(damage);
+            frame.set_damage(damage);
         }
-        self.draw_all();
+        self.draw_all_with(canvas.as_deref_mut());
+        self.canvas = canvas;
         damage
     }
 
-    fn draw_all(&mut self) {
-        if self.canvas.is_none() {
+    fn draw_all_with(&mut self, mut canvas: Option<&mut Canvas<'_>>) {
+        if canvas.is_none() {
             return;
         }
         if let Some(probe) = self.screen.probe {
             probe();
         }
-        let damage = self
-            .canvas
+        let damage = canvas
             .as_deref()
-            .and_then(|canvas| canvas.damage())
+            .and_then(|frame| frame.damage())
             .unwrap_or(FrameDamage::FULL);
         let mut covers = 0u128;
         for index in 0..self.tree.len() {
@@ -733,17 +835,17 @@ impl<'a, 's> Ui<'a, 's> {
         }
         for index in 0..self.tree.len() {
             let info = self.tree.info(NodeId(index as u16));
-            if self
-                .canvas
+            if canvas
                 .as_deref()
-                .is_some_and(|canvas| !canvas.touches(info.rect))
+                .is_some_and(|frame| !frame.touches(info.rect))
             {
                 continue;
             }
             if self.covered(index, info.rect, damage, covers) {
                 continue;
             }
-            self.draw(info);
+            let frame = canvas.as_deref_mut().expect("a canvas is present");
+            self.draw(info, frame);
         }
     }
 
@@ -809,7 +911,7 @@ impl<'a, 's> Ui<'a, 's> {
     }
 
     fn content(&self, info: &NodeInfo) -> u32 {
-        let mut hasher = Fnv::seed(info.style.fingerprint());
+        let mut hasher = Fnv::seed(info.style_hash);
         match info.kind {
             NodeKind::Box => {}
             NodeKind::Text { start, len } => {
@@ -877,16 +979,29 @@ impl<'a, 's> Ui<'a, 's> {
 
     /// Lays the declaration out without drawing: the same rectangles a hit test reads.
     pub fn layout(&mut self, constraints: BoxConstraints) {
+        #[cfg(feature = "page-model")]
+        {
+            let old_used = self.replay_used.take();
+            if old_used != Some(self.used) {
+                self.tree.note_replay_mismatch();
+            }
+            if self.tree.end_replay() {
+                self.layout_reused = true;
+                return;
+            }
+            self.layout_reused = false;
+        }
+        #[cfg(not(feature = "page-model"))]
+        self.tree.refresh_style_hashes();
         self.tree.set_probe(self.screen.probe);
         self.tree.layout(constraints, &self.text[..self.used]);
     }
 
-    fn draw(&mut self, info: NodeInfo) {
+    fn draw(&mut self, info: NodeInfo, canvas: &mut Canvas<'_>) {
         if let Some(probe) = self.screen.probe {
             probe();
         }
         let Self {
-            canvas,
             text,
             used,
             tree,
@@ -896,9 +1011,6 @@ impl<'a, 's> Ui<'a, 's> {
             span_count,
             ..
         } = self;
-        let Some(canvas) = canvas.as_deref_mut() else {
-            return;
-        };
         let palette = tree.palette();
         let mut call = |slot: u8, canvas: &mut Canvas<'_>, rect: Rect| {
             if let Some(painter) = painters[usize::from(slot)].as_ref() {
@@ -978,6 +1090,52 @@ mod tests {
         fresh.layout(BoxConstraints::tight(40 * PX, 20 * PX));
         assert_eq!(reused, fresh.geometry());
         assert_eq!(ui.node_count(), 2);
+    }
+
+    #[cfg(feature = "page-model")]
+    #[test]
+    fn a_page_with_late_style_updates_replays_its_geometry() {
+        use crate::shared::pages::registry;
+        use crate::shared::route::PageId;
+        use crate::shared::snapshot::FrameSnapshot;
+
+        let screen = PaintScreen::default();
+        let presentation = Presentation::physical(320, 240);
+        let size = BoxConstraints::tight(320 * PX, 240 * PX);
+        let mut frame = FrameSnapshot {
+            page: PageId::Widgets,
+            ..FrameSnapshot::default()
+        };
+        let mut ui = Ui::boxed_headless_with_presentation(screen, presentation);
+        registry::view(PageId::Widgets, &frame, &mut ui);
+        ui.layout(size);
+        assert!(!ui.layout_reused());
+        let geometry = ui.geometry();
+
+        frame.pages.widgets.marquee_offset = 11;
+        ui.reset_headless_replay(screen, presentation);
+        registry::view(PageId::Widgets, &frame, &mut ui);
+        ui.layout(size);
+        assert!(
+            ui.layout_reused(),
+            "a paint-only change keeps every node's geometry"
+        );
+        assert_eq!(ui.geometry(), geometry);
+
+        let mut fresh = Ui::boxed_headless_with_presentation(screen, presentation);
+        registry::view(PageId::Widgets, &frame, &mut fresh);
+        fresh.layout(size);
+        assert_eq!(ui.geometry(), fresh.geometry());
+
+        frame.pages.widgets.focus = true;
+        ui.reset_headless_replay(screen, presentation);
+        registry::view(PageId::Widgets, &frame, &mut ui);
+        ui.layout(size);
+        assert!(!ui.layout_reused(), "the editor is a different tree");
+        let mut focused = Ui::boxed_headless_with_presentation(screen, presentation);
+        registry::view(PageId::Widgets, &frame, &mut focused);
+        focused.layout(size);
+        assert_eq!(ui.geometry(), focused.geometry());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! The two shapes every handle is made of: an arrival queue and a retained value. Neither
 //! knows which worker it belongs to.
 
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 use core::future::Future;
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -83,7 +83,7 @@ impl<T: Send, const DEPTH: usize> Inbox<T, DEPTH> {
 /// that it changed. Reading does not consume it — the panel and the phone's page read the same
 /// list — and exactly one reader takes while any number may peek.
 pub struct Retained<T> {
-    value: Mutex<CriticalSectionRawMutex, Cell<Option<T>>>,
+    value: Mutex<CriticalSectionRawMutex, RefCell<Option<T>>>,
     fresh: Mutex<CriticalSectionRawMutex, Cell<bool>>,
     arrived: Signal<CriticalSectionRawMutex, ()>,
 }
@@ -91,7 +91,7 @@ pub struct Retained<T> {
 impl<T: Copy + Send> Retained<T> {
     pub(crate) const fn new() -> Self {
         Self {
-            value: Mutex::new(Cell::new(None)),
+            value: Mutex::new(RefCell::new(None)),
             fresh: Mutex::new(Cell::new(false)),
             arrived: Signal::new(),
         }
@@ -100,16 +100,16 @@ impl<T: Copy + Send> Retained<T> {
     /// Takes the newest value once per publish, leaving it in place: the panel draws it and the
     /// phone's page reads the same list with [`Self::peek`], so a taken list is not a gone list.
     pub fn take(&self) -> Option<T> {
-        if !self.fresh.lock(|slot| slot.replace(false)) {
+        if !self.fresh.lock(|fresh| fresh.replace(false)) {
             return None;
         }
-        self.value.lock(|slot| slot.get())
+        self.value.lock(|slot| *slot.borrow())
     }
 
     /// Reads the newest value without taking it: setup mode's page and the panel draw the same
     /// list, and the phone's request is not a consumer.
     pub fn peek(&self) -> Option<T> {
-        self.value.lock(|slot| slot.get())
+        self.value.lock(|slot| *slot.borrow())
     }
 
     pub fn ready(&self) -> impl Future<Output = ()> {
@@ -118,9 +118,29 @@ impl<T: Copy + Send> Retained<T> {
 
     /// By reference: the whole list would otherwise be copied into the scan future's frame.
     pub fn publish(&self, value: &T) {
-        self.value.lock(|slot| slot.set(Some(*value)));
-        self.fresh.lock(|slot| slot.set(true));
+        self.value.lock(|slot| *slot.borrow_mut() = Some(*value));
+        self.fresh.lock(|fresh| fresh.set(true));
         self.arrived.signal(());
+    }
+}
+
+impl<T: Copy + Send + PartialEq> Retained<T> {
+    /// Publishes only when the value differs from the one in place: the compare borrows both
+    /// sides instead of copying the value twice for a `seen` shadow.
+    pub fn publish_if_changed(&self, value: &T) -> bool {
+        let changed = self.value.lock(|slot| {
+            let mut slot = slot.borrow_mut();
+            if slot.as_ref() == Some(value) {
+                return false;
+            }
+            *slot = Some(*value);
+            true
+        });
+        if changed {
+            self.fresh.lock(|fresh| fresh.set(true));
+            self.arrived.signal(());
+        }
+        changed
     }
 }
 
@@ -155,6 +175,24 @@ mod tests {
             Some(2),
             "the copy stays for the readers that only peek"
         );
+    }
+
+    #[test]
+    fn an_unchanged_value_is_not_republished_or_woken_for() {
+        let retained = Retained::new();
+        assert!(retained.publish_if_changed(&4), "the first value is news");
+        assert_eq!(retained.take(), Some(4));
+        assert!(
+            !retained.publish_if_changed(&4),
+            "the same value is not news again"
+        );
+        assert_eq!(
+            retained.take(),
+            None,
+            "so it does not leave a fresh mark for the consumer"
+        );
+        assert!(retained.publish_if_changed(&5), "a changed field is news");
+        assert_eq!(retained.take(), Some(5));
     }
 
     #[test]

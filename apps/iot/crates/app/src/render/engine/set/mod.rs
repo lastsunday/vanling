@@ -70,13 +70,13 @@ impl RenderSet {
     ) -> bool {
         let differ = &mut self.differ;
         let slots = &mut self.slots;
-        differ.diff(state, pages, demand, |appearance| {
+        differ.diff(state, pages, demand, |appearance, shared| {
             let topic = appearance.topic();
             for slot in slots.iter_mut() {
                 if slot.renderer.topics().contains(&topic) {
-                    slot.drive = slot
-                        .drive
-                        .or(slot.renderer.on_appearance(appearance, now_ms));
+                    slot.drive = slot.drive.or(slot
+                        .renderer
+                        .on_appearance_shared(appearance, shared, now_ms));
                 }
             }
         });

@@ -31,7 +31,7 @@ use crate::ui::Rect;
 use crate::ui::color::{Color, ColorId, Palette};
 
 /// The nodes of one declaration, linked in the order they were pushed.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 pub(crate) struct Tree {
     nodes: [Node; MAX_NODES],
     len: u16,
@@ -40,6 +40,14 @@ pub(crate) struct Tree {
     palette: Palette,
     /// Stack probe planted by the host, called at the deepest layout frames.
     probe: Option<fn()>,
+    /// Cross-frame replay: the previous declaration's length while a new declaration is being
+    /// matched against it node by node.
+    #[cfg(feature = "page-model")]
+    replay_len: u16,
+    #[cfg(feature = "page-model")]
+    replay_ok: bool,
+    #[cfg(feature = "page-model")]
+    replay_hashes: Option<alloc::boxed::Box<[u32; MAX_NODES]>>,
 }
 
 /// The named scroll boxes one declaration may report. The text page uses two.
@@ -65,6 +73,24 @@ impl Default for ScrollSlot {
             viewport: 0,
         }
     }
+}
+
+/// Identity of a declared node for cross-frame geometry reuse. `update_style` can rewrite a
+/// node after it is pushed, so the final tree is checked at the end of the declaration.
+#[cfg(feature = "page-model")]
+fn replay_signature(node: &Node) -> u32 {
+    const PRIME: u32 = 0x0100_0193;
+    let kind = match node.kind {
+        NodeKind::Box => 0u32,
+        NodeKind::Text { start, len } => 1 | (u32::from(start) << 2) | (u32::from(len) << 18),
+        NodeKind::Paint { slot, .. } => 2 | (u32::from(slot) << 2),
+    };
+    let pair = u32::from(node.parent) | u32::from(node.style.interaction.role) << 16;
+    let ab = u32::from(node.style.interaction.a) | u32::from(node.style.interaction.b) << 16;
+    let mut hash = node.style_hash ^ 0x9E37_79B9;
+    hash = (hash ^ kind).wrapping_mul(PRIME);
+    hash = (hash ^ pair).wrapping_mul(PRIME);
+    (hash ^ ab).wrapping_mul(PRIME)
 }
 
 impl Default for Tree {
@@ -100,6 +126,12 @@ impl Tree {
             }
             core::ptr::addr_of_mut!((*this).palette).write(Palette::default());
             core::ptr::addr_of_mut!((*this).probe).write(None);
+            #[cfg(feature = "page-model")]
+            {
+                core::ptr::addr_of_mut!((*this).replay_len).write(0);
+                core::ptr::addr_of_mut!((*this).replay_ok).write(false);
+                core::ptr::addr_of_mut!((*this).replay_hashes).write(None);
+            }
         }
     }
 
@@ -117,6 +149,11 @@ impl Tree {
         }
         self.palette = Palette::default();
         self.probe = None;
+        #[cfg(feature = "page-model")]
+        {
+            self.replay_len = 0;
+            self.replay_ok = false;
+        }
     }
 
     pub(crate) fn new() -> Self {
@@ -127,11 +164,78 @@ impl Tree {
             scrolls: [ScrollSlot::default(); MAX_SCROLL_AREAS],
             palette: Palette::default(),
             probe: None,
+            #[cfg(feature = "page-model")]
+            replay_len: 0,
+            #[cfg(feature = "page-model")]
+            replay_ok: false,
+            #[cfg(feature = "page-model")]
+            replay_hashes: None,
         }
     }
 
     pub(crate) fn set_probe(&mut self, probe: Option<fn()>) {
         self.probe = probe;
+    }
+
+    /// Starts a declaration that may reuse the previous tree's geometry if every node matches.
+    #[cfg(feature = "page-model")]
+    pub(crate) fn begin_replay(&mut self) {
+        self.replay_len = self.len;
+        self.replay_ok = self.len != 0 && self.replay_hashes.is_some();
+        self.len = 0;
+        self.root = NONE;
+        self.palette = Palette::default();
+        self.probe = None;
+    }
+
+    #[cfg(feature = "page-model")]
+    pub(crate) fn note_replay_mismatch(&mut self) {
+        if self.replay_len != 0 {
+            self.replay_ok = false;
+        }
+    }
+
+    /// Ends a replay declaration after refreshing every node's style hash; answers whether the
+    /// new tree matched the old one exactly. The refreshed signatures become the next frame's
+    /// baseline, so `begin_replay` does not walk the old tree.
+    #[cfg(feature = "page-model")]
+    pub(crate) fn end_replay(&mut self) -> bool {
+        let old_len = self.replay_len;
+        let comparing = old_len != 0 && self.replay_ok && self.len == old_len;
+        let hashes = self
+            .replay_hashes
+            .get_or_insert_with(|| alloc::boxed::Box::new([0; MAX_NODES]));
+        let mut matched = comparing;
+        for index in 0..usize::from(self.len) {
+            let node = &mut self.nodes[index];
+            node.style_hash = node.style.fingerprint();
+            let signature = replay_signature(node);
+            if comparing && index < usize::from(old_len) && signature != hashes[index] {
+                matched = false;
+            }
+            hashes[index] = signature;
+        }
+        self.replay_len = 0;
+        self.replay_ok = false;
+        if !matched {
+            for node in &mut self.nodes[..usize::from(self.len)] {
+                node.offset = Point::default();
+                node.measured = Size::default();
+                node.measured_at = Measured::default();
+                node.alloc = 0;
+                node.rect = Rect::default();
+                node.clip = Rect::default();
+                node.clipped = false;
+            }
+        }
+        matched
+    }
+
+    #[cfg(not(feature = "page-model"))]
+    pub(crate) fn refresh_style_hashes(&mut self) {
+        for node in &mut self.nodes[..usize::from(self.len)] {
+            node.style_hash = node.style.fingerprint();
+        }
     }
 
     pub(crate) fn intern(&mut self, color: Color) -> ColorId {
@@ -164,12 +268,59 @@ impl Tree {
         }
         let id = self.len;
         self.len += 1;
-        self.nodes[usize::from(id)] = Node {
-            style,
-            kind,
-            parent: parent.0,
-            ..Node::default()
+        let copied = {
+            #[cfg(feature = "page-model")]
+            {
+                if self.replay_len != 0 && self.replay_ok {
+                    if id < self.replay_len {
+                        let old = &self.nodes[usize::from(id)];
+                        Some((
+                            old.offset,
+                            old.measured,
+                            old.measured_at,
+                            old.alloc,
+                            old.rect,
+                            old.clip,
+                            old.clipped,
+                        ))
+                    } else {
+                        self.replay_ok = false;
+                        None
+                    }
+                } else {
+                    None
+                }
+            }
+            #[cfg(not(feature = "page-model"))]
+            {
+                None
+            }
         };
+        let node = &mut self.nodes[usize::from(id)];
+        node.style = style;
+        node.style_hash = 0;
+        node.kind = kind;
+        node.parent = parent.0;
+        node.first = NONE;
+        node.last = NONE;
+        node.next = NONE;
+        if let Some((offset, measured, measured_at, alloc, rect, clip, clipped)) = copied {
+            node.offset = offset;
+            node.measured = measured;
+            node.measured_at = measured_at;
+            node.alloc = alloc;
+            node.rect = rect;
+            node.clip = clip;
+            node.clipped = clipped;
+        } else {
+            node.offset = Point::default();
+            node.measured = Size::default();
+            node.measured_at = Measured::default();
+            node.alloc = 0;
+            node.rect = Rect::default();
+            node.clip = Rect::default();
+            node.clipped = false;
+        }
         if parent.is_none() {
             if self.root == NONE {
                 self.root = id;
@@ -206,6 +357,7 @@ impl Tree {
         NodeInfo {
             kind: node.kind,
             style: node.style,
+            style_hash: node.style_hash,
             rect: node.rect,
             clip: node.clip,
             clipped: node.clipped,
@@ -277,6 +429,9 @@ impl Tree {
     pub(crate) fn layout(&mut self, constraints: BoxConstraints, text: &[u8]) {
         if self.root == NONE {
             return;
+        }
+        for slot in &mut self.scrolls {
+            *slot = ScrollSlot::default();
         }
         self.layout_node(NodeId(self.root), constraints, text);
         let root = NodeId(self.root);

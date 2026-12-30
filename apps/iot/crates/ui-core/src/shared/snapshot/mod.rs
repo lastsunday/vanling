@@ -56,11 +56,30 @@ pub struct StatusSnapshot {
     pub recording_wave: [u8; STATUS_WAVE_COLUMNS],
 }
 
+/// The footer's levelling dot only moves in quarter-slot steps; raw sensor noise must not earn
+/// a repaint while the drawn dot stays put.
+pub(crate) fn attitude_offset(deg_x10: i16) -> isize {
+    let value = i32::from(deg_x10).clamp(-450, 450);
+    let magnitude = value.abs();
+    let offset = if magnitude < 75 {
+        0
+    } else {
+        ((magnitude + 75) / 150).min(3)
+    };
+    if value < 0 {
+        -offset as isize
+    } else {
+        offset as isize
+    }
+}
+
 impl StatusSnapshot {
     /// Whether the footer draws the same picture for both statuses. The clock prints only
     /// hours and minutes, so its seconds must not wake a repaint or a scene patch.
     pub fn footer_eq(&self, other: &Self) -> bool {
         let clock = |time: Option<TimeOfDay>| time.map(|t| (t.hour % 24, t.minute % 60));
+        let attitude =
+            |tilt: Option<[i16; 3]>| tilt.map(|t| (attitude_offset(t[0]), attitude_offset(t[1])));
         self.recording == other.recording
             && self.camera == other.camera
             && self.playing == other.playing
@@ -78,7 +97,7 @@ impl StatusSnapshot {
             && self.link_alpha == other.link_alpha
             && clock(self.clock) == clock(other.clock)
             && self.link == other.link
-            && self.attitude == other.attitude
+            && attitude(self.attitude) == attitude(other.attitude)
             && self.playback_wave == other.playback_wave
             && self.recording_wave == other.recording_wave
     }
@@ -330,7 +349,7 @@ pub use self::web::{
 
 /// Extracted so a renderer holds no reference into the state. `demand` stays because the
 /// screen gates repaint and camera cadence on it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct FrameSnapshot {
     pub device: DeviceFacts,
     pub touch: TouchSnapshot,
@@ -379,6 +398,55 @@ pub struct FrameSnapshot {
     pub clipboard: Clipboard,
 }
 
+// Volatile animation fields come first: a ticking frame returns at `pages` after a small
+// comparison instead of walking the whole 5 KB snapshot through derived field order.
+impl PartialEq for FrameSnapshot {
+    fn eq(&self, other: &Self) -> bool {
+        self.pages == other.pages
+            && self.status == other.status
+            && self.audio == other.audio
+            && self.playback == other.playback
+            && self.motion == other.motion
+            && self.motion_counts == other.motion_counts
+            && self.touch == other.touch
+            && self.http == other.http
+            && self.server == other.server
+            && self.diagnostics == other.diagnostics
+            && self.certificate == other.certificate
+            && self.link == other.link
+            && self.aps == other.aps
+            && self.device == other.device
+            && self.demand == other.demand
+            && self.lights == other.lights
+            && self.glass_breath == other.glass_breath
+            && self.backlight == other.backlight
+            && self.glow == other.glow
+            && self.page == other.page
+            && self.ground == other.ground
+            && self.screen_width == other.screen_width
+            && self.screen_height == other.screen_height
+            && self.fps == other.fps
+            && self.fps_source == other.fps_source
+            && self.debug == other.debug
+            && self.backed == other.backed
+            && self.surface_roles == other.surface_roles
+            && self.lang == other.lang
+            && self.theme == other.theme
+            && self.steady == other.steady
+            && self.mac == other.mac
+            && self.clock_mhz == other.clock_mhz
+            && self.uptime_secs == other.uptime_secs
+            && self.actions == other.actions
+            && self.dropped_intents == other.dropped_intents
+            && self.recording == other.recording
+            && self.camera == other.camera
+            && self.motion_caps == other.motion_caps
+            && self.clipboard == other.clipboard
+    }
+}
+
+impl Eq for FrameSnapshot {}
+
 /// Per-paint fields the native renderer knows but the projected state does not carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FrameOverrides {
@@ -410,6 +478,24 @@ mod tests {
             minute,
             second,
         })
+    }
+
+    #[test]
+    fn footer_equality_ignores_attitude_noise_below_the_drawn_step() {
+        let base = StatusSnapshot {
+            attitude: Some([120, -80, 300]),
+            ..StatusSnapshot::default()
+        };
+        let noise = StatusSnapshot {
+            attitude: Some([125, -75, -900]),
+            ..StatusSnapshot::default()
+        };
+        assert!(base.footer_eq(&noise), "same drawn dot, same footer");
+        let moved = StatusSnapshot {
+            attitude: Some([300, -80, 300]),
+            ..StatusSnapshot::default()
+        };
+        assert!(!base.footer_eq(&moved), "a dot that moved repaints");
     }
 
     #[test]

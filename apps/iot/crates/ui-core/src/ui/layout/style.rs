@@ -456,61 +456,79 @@ impl Style {
     /// whose look moved without repainting the page. Layout differences surface in the node's
     /// rectangle instead; this covers the marks a same-sized node draws.
     pub(crate) fn fingerprint(self) -> u32 {
-        const OFFSET: u32 = 0x811C_9DC5;
         const PRIME: u32 = 0x0100_0193;
-        let mut hash = OFFSET;
-        let mut add = |value: u32| hash = (hash ^ value).wrapping_mul(PRIME);
-        for length in [
-            self.width,
-            self.height,
-            self.min_width,
-            self.min_height,
-            self.max_width,
-            self.max_height,
-            self.basis,
-        ] {
-            add(length.fingerprint());
+        #[inline(always)]
+        fn fold(hash: u32, word: u32) -> u32 {
+            (hash ^ word).wrapping_mul(PRIME)
         }
-        for edge in [
-            self.padding.left,
-            self.padding.top,
-            self.padding.right,
-            self.padding.bottom,
-        ] {
-            add(u32::from(edge as u16));
-        }
-        for inset in [
-            self.inset.left(),
-            self.inset.top(),
-            self.inset.right(),
-            self.inset.bottom(),
-        ] {
-            add(inset.map_or(u32::MAX, |value| u32::from(value as u16)));
-        }
-        add(u32::from(self.gap as u16));
-        add(self.flow as u32);
-        add(self.axis as u32);
-        add(self.justify as u32);
-        add(self.align as u32);
-        add(self.align_self as u32);
-        add(self.align_content as u32);
-        add(u32::from(self.grow));
-        add(u32::from(self.shrink));
-        add(u32::from(self.flags));
-        add(u32::from(self.z_index));
-        add(self.text_align as u32);
-        add(u32::from(self.nowrap));
-        add(self.overflow as u32);
-        add(u32::from(self.max_lines));
-        add(u32::from(self.scroll_offset as u16));
-        add(u32::from(self.scroll_area.0));
-        add(u32::from(self.tag));
-        add(u32::from(self.radius));
-        add(u32::from(self.font_size));
-        add(u32::from(self.text_flags));
-        add(u32::from(self.color.0));
-        add(u32::from(self.background_color.0));
-        add(u32::from(self.decoration_color.0));
+        let pair = |low: i16, high: i16| u32::from(low as u16) | (u32::from(high as u16) << 16);
+        let mut hash = 0x811C_9DC5;
+        hash = fold(hash, self.width.fingerprint());
+        hash = fold(hash, self.height.fingerprint());
+        hash = fold(hash, self.min_width.fingerprint());
+        hash = fold(hash, self.min_height.fingerprint());
+        hash = fold(hash, self.max_width.fingerprint());
+        hash = fold(hash, self.max_height.fingerprint());
+        hash = fold(hash, self.basis.fingerprint());
+        hash = fold(hash, pair(self.padding.left, self.padding.top));
+        hash = fold(hash, pair(self.padding.right, self.padding.bottom));
+        hash = fold(hash, pair(self.inset.left().unwrap_or(i16::MIN), 0));
+        hash = fold(hash, pair(self.inset.top().unwrap_or(i16::MIN), 0));
+        hash = fold(
+            hash,
+            pair(
+                self.inset.right().unwrap_or(i16::MIN),
+                self.inset.bottom().unwrap_or(i16::MIN),
+            ),
+        );
+        hash = fold(
+            hash,
+            u32::from(self.gap as u16) | (self.flow as u32) << 16 | (self.axis as u32) << 24,
+        );
+        hash = fold(
+            hash,
+            self.justify as u32
+                | (self.align as u32) << 8
+                | (self.align_self as u32) << 16
+                | (self.align_content as u32) << 24,
+        );
+        hash = fold(hash, u32::from(self.grow) | u32::from(self.shrink) << 16);
+        hash = fold(
+            hash,
+            u32::from(self.flags)
+                | u32::from(self.z_index) << 8
+                | (self.text_align as u32) << 16
+                | u32::from(self.nowrap) << 24,
+        );
+        hash = fold(
+            hash,
+            u32::from(self.max_lines) | u32::from(self.scroll_offset as u16) << 16,
+        );
+        hash = fold(
+            hash,
+            u32::from(self.scroll_area.0) | u32::from(self.tag) << 16,
+        );
+        hash = fold(
+            hash,
+            u32::from(self.interaction.role) | u32::from(self.interaction.a) << 16,
+        );
+        hash = fold(
+            hash,
+            u32::from(self.interaction.b) | u32::from(self.text_flags) << 16,
+        );
+        hash = fold(
+            hash,
+            (self.overflow as u32)
+                | u32::from(self.radius) << 8
+                | u32::from(self.font_size) << 16
+                | u32::from(self.inset.mask) << 24,
+        );
+        hash = fold(
+            hash,
+            u32::from(self.color.0)
+                | u32::from(self.background_color.0) << 8
+                | u32::from(self.decoration_color.0) << 16,
+        );
         hash
     }
 

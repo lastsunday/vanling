@@ -30,6 +30,16 @@ struct S3Temperature {
     // Keeps the peripheral and clock guards alive and the range DAC configured.
     _sensor: TemperatureSensor<'static>,
     calibration: Option<i16>,
+    cached: Option<f32>,
+    phase: S3Reading,
+}
+
+#[cfg(feature = "esp32s3")]
+#[derive(Clone, Copy)]
+enum S3Reading {
+    Idle,
+    Settling { ready_at: Instant },
+    Waiting { deadline: Instant },
 }
 
 /// Powers up the internal temperature sensor; a part without factory calibration still reports
@@ -43,6 +53,8 @@ pub fn sampler(tsens: TSENS<'static>) -> ChipDiagnosticsSampler {
         .map(|sensor| S3Temperature {
             _sensor: sensor,
             calibration: esp_hal::efuse::temperature_sensor_calibration(),
+            cached: None,
+            phase: S3Reading::Idle,
         });
     #[cfg(feature = "esp32c6")]
     let temperature = TemperatureSensor::new(tsens, config).ok();
@@ -89,42 +101,60 @@ impl ChipDiagnosticsSampler {
 
 #[cfg(feature = "esp32s3")]
 impl S3Temperature {
+    /// Advances the sensor one non-blocking step and answers the newest reading.
+    ///
+    /// The coordinator calls this from the frame loop, so the analog settle (20k sensor
+    /// clock cycles) and the conversion wait are spread across calls instead of spinning
+    /// inside a frame: the blocking form held the loop for ~50 ms every two seconds.
     fn celsius(&mut self) -> Option<f32> {
         let calibration = self.calibration?;
-        let raw = self.read_raw()?;
-        Some(raw_to_celsius(raw, calibration))
-    }
-
-    fn read_raw(&mut self) -> Option<u8> {
         let sens = SENS::regs();
-        let ctrl = sens.sar_tsens_ctrl();
-        // The radio PHY can clear the sensor's power bits after bring-up; restore them and let
-        // the analog settle for the same 20k cycles esp-hal waits after power-up.
-        sens.sar_peri_clk_gate_conf()
-            .modify(|_, w| w.tsens_clk_en().set_bit());
-        ctrl.modify(|_, w| {
-            w.sar_tsens_dump_out().clear_bit();
-            w.sar_tsens_power_up_force().set_bit()
-        });
-        sens.sar_tsens_ctrl2()
-            .modify(|_, w| unsafe { w.sar_tsens_xpd_force().bits(1) });
-        ctrl.modify(|_, w| w.sar_tsens_power_up().set_bit());
-
-        let sclk_hz = u64::from(TsensInstance::Tsens.sclk_frequency().max(1));
-        let settle_us = (20_000u64 * 1_000_000).div_ceil(sclk_hz);
-        let settle_until = Instant::now() + Duration::from_micros(settle_us);
-        while Instant::now() < settle_until {}
-
-        ctrl.modify(|_, w| w.sar_tsens_dump_out().set_bit());
-        let deadline = Instant::now() + Duration::from_millis(10);
-        while ctrl.read().sar_tsens_ready().bit_is_clear() {
-            if Instant::now() >= deadline {
+        match self.phase {
+            S3Reading::Idle => {
+                let ctrl = sens.sar_tsens_ctrl();
+                // The radio PHY can clear the sensor's power bits after bring-up; restore them
+                // and let the analog settle for the same 20k cycles esp-hal waits after power-up.
+                sens.sar_peri_clk_gate_conf()
+                    .modify(|_, w| w.tsens_clk_en().set_bit());
+                ctrl.modify(|_, w| {
+                    w.sar_tsens_dump_out().clear_bit();
+                    w.sar_tsens_power_up_force().set_bit()
+                });
+                sens.sar_tsens_ctrl2()
+                    .modify(|_, w| unsafe { w.sar_tsens_xpd_force().bits(1) });
+                ctrl.modify(|_, w| w.sar_tsens_power_up().set_bit());
+                let sclk_hz = u64::from(TsensInstance::Tsens.sclk_frequency().max(1));
+                let settle_us = (20_000u64 * 1_000_000).div_ceil(sclk_hz);
+                self.phase = S3Reading::Settling {
+                    ready_at: Instant::now() + Duration::from_micros(settle_us),
+                };
+            }
+            S3Reading::Settling { ready_at } => {
+                if Instant::now() < ready_at {
+                    return self.cached;
+                }
+                sens.sar_tsens_ctrl()
+                    .modify(|_, w| w.sar_tsens_dump_out().set_bit());
+                self.phase = S3Reading::Waiting {
+                    deadline: Instant::now() + Duration::from_millis(10),
+                };
+            }
+            S3Reading::Waiting { deadline } => {
+                let ctrl = sens.sar_tsens_ctrl();
+                if ctrl.read().sar_tsens_ready().bit_is_clear() {
+                    if Instant::now() >= deadline {
+                        ctrl.modify(|_, w| w.sar_tsens_dump_out().clear_bit());
+                        self.phase = S3Reading::Idle;
+                    }
+                    return self.cached;
+                }
+                let raw = ctrl.read().sar_tsens_out().bits();
                 ctrl.modify(|_, w| w.sar_tsens_dump_out().clear_bit());
-                return None;
+                self.phase = S3Reading::Idle;
+                self.cached = Some(raw_to_celsius(raw, calibration));
             }
         }
-        ctrl.modify(|_, w| w.sar_tsens_dump_out().clear_bit());
-        Some(ctrl.read().sar_tsens_out().bits())
+        self.cached
     }
 }
 

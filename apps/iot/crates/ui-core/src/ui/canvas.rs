@@ -17,6 +17,10 @@ pub struct Canvas<'a> {
     frame: &'a mut [u8],
     width: usize,
     height: usize,
+    /// First screen row represented by `frame`; zero for a whole-frame canvas.
+    band_top: usize,
+    /// Rows `frame` holds; equal to `height` for a whole-frame canvas.
+    band_rows: usize,
     ground: Option<Rgb>,
     color: Option<Color>,
     clips: [Rect; 4],
@@ -36,10 +40,36 @@ impl<'a> Canvas<'a> {
             width * height * 2,
             "a canvas has to cover exactly one frame"
         );
+        Self::band(frame, width, height, 0, ground)
+    }
+
+    /// A canvas whose `frame` holds only the rows from `top` onwards, while layout still
+    /// sees the full `height`-row screen.
+    pub fn band(
+        frame: &'a mut [u8],
+        width: usize,
+        height: usize,
+        top: usize,
+        ground: Option<Rgb>,
+    ) -> Self {
+        debug_assert!(width > 0, "a canvas needs a positive width");
+        let stride = width * 2;
+        debug_assert_eq!(
+            frame.len() % stride,
+            0,
+            "a band must contain whole rows of the screen"
+        );
+        let band_rows = frame.len() / stride;
+        debug_assert!(
+            top + band_rows <= height,
+            "a band must lie inside the screen"
+        );
         Self {
             frame,
             width,
             height,
+            band_top: top,
+            band_rows,
             ground,
             color: None,
             clips: [Rect::default(); 4],
@@ -47,6 +77,22 @@ impl<'a> Canvas<'a> {
             damage: None,
             content_bottom: height.min(CONTENT_BOTTOM),
         }
+    }
+
+    pub fn band_top(&self) -> usize {
+        self.band_top
+    }
+
+    pub fn band_rows(&self) -> usize {
+        self.band_rows
+    }
+
+    fn offset(&self, x: usize, y: usize) -> usize {
+        ((y - self.band_top) * self.width + x) * 2
+    }
+
+    fn holds_row(&self, y: usize) -> bool {
+        y >= self.band_top && y < self.band_top + self.band_rows
     }
 
     /// Sets the row below which page content must not draw; the footer stays the panel's own.
@@ -95,8 +141,12 @@ impl<'a> Canvas<'a> {
                 continue;
             }
             let row_bytes = (x1 - x0) * 2;
-            for y in usize::from(rect.y)..usize::from(rect.bottom()).min(self.height) {
-                let start = y * self.width * 2 + x0 * 2;
+            let y0 = usize::from(rect.y).max(self.band_top);
+            let y1 = usize::from(rect.bottom())
+                .min(self.height)
+                .min(self.band_top + self.band_rows);
+            for y in y0..y1 {
+                let start = self.offset(x0, y);
                 for pixel in self.frame[start..start + row_bytes].as_chunks_mut::<2>().0 {
                     pixel.copy_from_slice(&packed);
                 }
@@ -116,6 +166,11 @@ impl<'a> Canvas<'a> {
     /// Whether `rect` holds a pixel this frame may draw. A node outside the damage is skipped
     /// whole, so its drawing does not walk pixels the canvas would discard.
     pub fn touches(&self, rect: Rect) -> bool {
+        if rect.bottom() <= self.band_top as i32
+            || rect.y >= (self.band_top + self.band_rows) as i32
+        {
+            return false;
+        }
         let Some(damage) = self.damage else {
             return true;
         };
@@ -181,7 +236,7 @@ impl<'a> Canvas<'a> {
     }
 
     fn clipped(&self, x: isize, y: isize) -> bool {
-        if x < 0 || y < 0 || x as usize >= self.width || y as usize >= self.height {
+        if x < 0 || y < 0 || x as usize >= self.width || !self.holds_row(y as usize) {
             return false;
         }
         if !self.damaged(x as usize, y as usize) {
@@ -200,7 +255,7 @@ impl<'a> Canvas<'a> {
 
     /// Lays the current colour on one pixel whose bounds the caller has already checked.
     fn mark(&mut self, x: usize, y: usize) {
-        let offset = (y * self.width + x) * 2;
+        let offset = self.offset(x, y);
         let packed = u16::from_be_bytes([self.frame[offset], self.frame[offset + 1]]);
         let next = match self.color {
             Some(color) => blend(packed, color),
@@ -213,11 +268,10 @@ impl<'a> Canvas<'a> {
     /// narrowed once to the frame and to the clip in force, so a glyph costs one intersection
     /// rather than one per pixel.
     fn reach(&self, left: isize, top: isize, w: isize, h: isize) -> (usize, usize, usize, usize) {
-        let (mut x0, mut y0) = (left.max(0), top.max(0));
-        let (mut x1, mut y1) = (
-            (left + w).min(self.width as isize),
-            (top + h).min(self.height as isize),
-        );
+        let band_start = self.band_top as isize;
+        let band_end = (self.band_top + self.band_rows) as isize;
+        let (mut x0, mut y0) = (left.max(0), top.max(band_start));
+        let (mut x1, mut y1) = ((left + w).min(self.width as isize), (top + h).min(band_end));
         if self.depth > 0 {
             let clip = self.clips[self.depth - 1];
             x0 = x0.max(clip.x as isize);
@@ -422,11 +476,13 @@ impl<'a> Canvas<'a> {
             (None, Some(ground)) => (Some(invert_rgb565(rgb565(ground)).to_be_bytes()), None),
             (None, None) => return,
         };
+        let top = (rect.y.max(0) as usize).max(self.band_top);
         let bottom = (rect.bottom().max(0) as usize)
             .min(self.content_bottom)
-            .min(self.height);
+            .min(self.height)
+            .min(self.band_top + self.band_rows);
         let width = self.width;
-        for y in rect.y.max(0) as usize..bottom {
+        for y in top..bottom {
             let (x0, _, x1, _) = self.reach(rect.x as isize, y as isize, rect.w as isize, 1);
             if x0 >= x1 {
                 continue;
@@ -434,7 +490,7 @@ impl<'a> Canvas<'a> {
             let damage = self.damage;
             let frame = &mut self.frame;
             for_windows(damage, (x0, y, x1, y + 1), |x0, _, x1, _| {
-                let start = (y * width + x0) * 2;
+                let start = ((y - self.band_top) * width + x0) * 2;
                 let row = &mut frame[start..start + (x1 - x0) * 2];
                 for pixel in row.as_chunks_mut::<2>().0 {
                     match (solid, tint) {
@@ -478,7 +534,7 @@ impl<'a> Canvas<'a> {
                 if at + 1 >= source.len() {
                     continue;
                 }
-                let offset = (y * width + x) * 2;
+                let offset = ((y - self.band_top) * width + x) * 2;
                 self.frame[offset] = source[at];
                 self.frame[offset + 1] = source[at + 1];
             }
@@ -518,7 +574,7 @@ impl<'a> Canvas<'a> {
                     source[at + 1],
                     source[at + 2],
                 ));
-                let offset = (y * width + x) * 2;
+                let offset = ((y - self.band_top) * width + x) * 2;
                 self.frame[offset..offset + 2].copy_from_slice(&packed.to_be_bytes());
             }
         }
@@ -913,5 +969,61 @@ mod tests {
         }
         assert!(grew, "no glyph gained the widened column");
         assert!(overlap_total > 0, "no glyph has a two-column run");
+    }
+
+    #[test]
+    fn a_band_canvas_maps_screen_rows_into_its_own_slice() {
+        let mut band = vec![0u8; WIDTH * 8 * 2];
+        {
+            let mut canvas = Canvas::band(&mut band, WIDTH, HEIGHT, 8, None);
+            canvas.set_color(Some(Color::rgb(0xFF, 0xFF, 0xFF)));
+            canvas.fill_rect(Rect::new(3, 10, 4, 2));
+            canvas.plot_pixel(0, 7);
+            canvas.plot_pixel(0, 8);
+            assert!(canvas.touches(Rect::new(0, 8, 1, 1)));
+            assert!(!canvas.touches(Rect::new(0, 7, WIDTH as i32, 1)));
+            assert!(!canvas.touches(Rect::new(0, 16, WIDTH as i32, 8)));
+        }
+        assert_eq!(pixel(&band, 0, 0), 0xFFFF, "row 8 is local row 0");
+        assert_eq!(pixel(&band, 3, 2), 0xFFFF, "row 10 is local row 2");
+        assert_eq!(pixel(&band, 6, 3), 0xFFFF, "row 11 stays inside the box");
+        assert_eq!(pixel(&band, 7, 3), 0, "right of the box stays empty");
+        assert_eq!(pixel(&band, 6, 4), 0, "below the box stays empty");
+        assert_eq!(pixel(&band, 0, 0), 0xFFFF, "the pixel on row 8 landed");
+        assert_eq!(pixel(&band, 1, 0), 0, "a pixel outside the box is clear");
+    }
+
+    #[test]
+    fn a_band_canvas_clips_clear_and_blit_to_its_rows() {
+        let mut band = vec![0xABu8; WIDTH * 8 * 2];
+        let mut damage = FrameDamage::NONE;
+        damage.add(DamageRect::new(4, 10, 6, 2));
+        {
+            let mut canvas = Canvas::band(&mut band, WIDTH, HEIGHT, 8, Some(GROUND));
+            canvas.clear(damage);
+        }
+        let ground = rgb565(GROUND).to_be_bytes();
+        assert_eq!(pixel(&band, 5, 2), u16::from_be_bytes(ground));
+        assert_eq!(pixel(&band, 5, 0), 0xABAB, "rows outside damage stay");
+        assert_eq!(pixel(&band, 2, 2), 0xABAB, "columns outside damage stay");
+
+        let mut src = vec![0u8; 8 * 8 * 2];
+        for y in 0..8 {
+            for x in 0..8 {
+                let value = ((y * 8 + x) as u16).to_be_bytes();
+                let at = (y * 8 + x) * 2;
+                src[at..at + 2].copy_from_slice(&value);
+            }
+        }
+        let mut band = vec![0u8; WIDTH * 8 * 2];
+        {
+            let mut canvas = Canvas::band(&mut band, WIDTH, HEIGHT, 8, None);
+            canvas.blit_rgb565(Rect::new(0, 8, 8, 8), &src, 8, 8);
+        }
+        for y in 0..8 {
+            for x in 0..8 {
+                assert_eq!(pixel(&band, x, y), (y * 8 + x) as u16);
+            }
+        }
     }
 }

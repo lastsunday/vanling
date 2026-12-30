@@ -67,6 +67,7 @@ use crate::virtual_components::Es7210Rx;
 use crate::virtual_components::audio as capture;
 use crate::virtual_components::audio_out as playback;
 use crate::virtual_components::reference;
+use crate::virtual_components::screen::BAND_ROWS;
 pub use crate::virtual_components::{PanelBus, Screen, panel_service};
 
 mod camera;
@@ -143,6 +144,24 @@ static BACKLIGHT_TIMER: esp_hal::__macro_implementation::static_cell::StaticCell
 
 static I2C_BUS: esp_hal::__macro_implementation::static_cell::StaticCell<SharedI2cBus> =
     esp_hal::__macro_implementation::static_cell::StaticCell::new();
+
+/// Two internal-SRAM strips the panel paints and ships a band at a time, ping-ponged.
+#[repr(C, align(32))]
+struct PanelStrip([u8; LCD_WIDTH as usize * 2 * BAND_ROWS]);
+
+static mut PANEL_STRIP_A: PanelStrip = PanelStrip([0; LCD_WIDTH as usize * 2 * BAND_ROWS]);
+static mut PANEL_STRIP_B: PanelStrip = PanelStrip([0; LCD_WIDTH as usize * 2 * BAND_ROWS]);
+
+fn panel_strips() -> [&'static mut [u8]; 2] {
+    // SAFETY: both strips are private statics named nowhere else; the screen owns them for the
+    // life of the firmware.
+    unsafe {
+        [
+            &mut (*core::ptr::addr_of_mut!(PANEL_STRIP_A)).0,
+            &mut (*core::ptr::addr_of_mut!(PANEL_STRIP_B)).0,
+        ]
+    }
+}
 
 type SharedI2cBus = Mutex<CriticalSectionRawMutex, RefCell<i2c_master::I2c<'static, Blocking>>>;
 
@@ -313,7 +332,7 @@ fn new_screen(
 ) -> Result<(Box<Screen>, PanelBus), BoardError> {
     let panel = St7789::new(block_spi, dc, LCD_WIDTH, LCD_HEIGHT)?;
     iot_core::drivers::media::set_budgets(S3_BUDGETS);
-    let (screen, panel_bus) = Screen::new(0, panel, backlight, &mut frame_arena().0);
+    let (screen, panel_bus) = Screen::new(0, panel, backlight, panel_strips());
     Ok((Box::new(screen), panel_bus))
 }
 
@@ -536,13 +555,12 @@ impl Board<'static> {
         pca9557.set_output(DVP_PWDN_BIT)?;
 
         let (mut screen, panel_bus) = new_screen(block_spi, dc, backlight)?;
-        let frame = screen.frame();
         let mut camera = Some(Board::new_camera(
             &mut pca9557,
             bus,
             dvp_peripheral,
             clock,
-            frame,
+            &mut frame_arena().0,
         ));
         let (mut button, mut touch, mut motion) = new_inputs(bus, GPIO0, &mut delay);
 

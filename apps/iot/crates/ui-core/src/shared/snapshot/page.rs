@@ -443,7 +443,7 @@ pub struct ListSnapshot {
     pub removed: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct PageSnapshot {
     pub network: NetworkView,
     pub scroll: ScrollFrame,
@@ -463,6 +463,32 @@ pub struct PageSnapshot {
     pub list: ListSnapshot,
     pub scroll_demo: ScrollDemoSnapshot,
 }
+
+// Compare the page payloads most likely to animate first, keeping the common change to a few
+// dozen bytes instead of the whole 1.4 KB record.
+impl PartialEq for PageSnapshot {
+    fn eq(&self, other: &Self) -> bool {
+        self.widgets == other.widgets
+            && self.scroll == other.scroll
+            && self.text == other.text
+            && self.advanced == other.advanced
+            && self.feedback == other.feedback
+            && self.toast == other.toast
+            && self.planner == other.planner
+            && self.records == other.records
+            && self.list == other.list
+            && self.data == other.data
+            && self.chart == other.chart
+            && self.extended == other.extended
+            && self.http_page == other.http_page
+            && self.server_page == other.server_page
+            && self.system_page == other.system_page
+            && self.network == other.network
+            && self.scroll_demo == other.scroll_demo
+    }
+}
+
+impl Eq for PageSnapshot {}
 
 impl PageSnapshot {
     /// Zeroes offsets and glide flags, so frames equal here differ only in where boxes are

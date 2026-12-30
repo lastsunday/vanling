@@ -3,8 +3,8 @@ title = "Camera Implementation Record"
 weight = 30
 sort_by = "weight"
 [extra]
-source_file_hash = "9e9c003bbfe3d561997f6cbc267eed179d36d3bc"
-translated_at = "2026-12-24T09:11:21Z"
+source_file_hash = "8bd15678f303e8c9775e1484661f31b873c1d20e"
+translated_at = "2026-12-30T04:57:09Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -94,15 +94,15 @@ Every reference driver pairs it with `out_win` as though it made the output size
 
 So a PSRAM ring is always left in the configuration the official code explicitly rejects, and the data the part writes into it is **scrambled**; **no setting reaches the official state**. The descriptor list cannot point into PSRAM either. The internal DRAM alignment constraint is the 32-byte cache line (`DMA_ALIGNMENT_BYTES`).
 
-## The 150 KB ring is the panel frame buffer
+## The 150 KB ring was the panel frame buffer (split since 2026-12-30)
 
-`[measured]` In the product these 150 KB are now **the panel frame buffer itself**. `FRAME_ARENA` (formerly `FRAME_RING`) is unconditionally in `.bss`, `camera` has been folded into the board feature, and `--gc-sections` can no longer drop it — the 150 KB went from "whatever a link-time GC decides" to a link-time fact. `cargo check` does not link and `check-s3` cannot see it; only `moon run iot:image` / `build-s3` can falsify it.
+`[measured]` In the product at the time these 150 KB were **the panel frame buffer itself** (since 2026-12-30 it is a separate 38,400 B camera ring plus a 15,360 B panel strip; see the last section). `FRAME_ARENA` (formerly `FRAME_RING`) is unconditionally in `.bss`, `camera` has been folded into the board feature, and `--gc-sections` can no longer drop it — the 150 KB went from "whatever a link-time GC decides" to a link-time fact. `cargo check` does not link and `check-s3` cannot see it; only `moon run iot:image` / `build-s3` can falsify it.
 
 What is saved is the per-frame 150 KB memcpy (about 4.5 ms each), not DRAM: the panel's former `Vec` became this static arena, the same size, so `.bss` grows by 14,336 B net. The difference is in CPU time and ownership coupling.
 
 ## The camera fills the whole screen, with the readout inverted over the picture
 
-`[test]` (compile-time assertions) The camera picture is the panel's whole frame: `dvp::FRAME_WIDTH/HEIGHT` are the panel's 320×240, and `RING_BYTES` equals `FRAME_ARENA`'s 153,600 B; the page no longer keeps a black band at the top. The sensor's `set_window(320, 240, 5)`: a 1600×1200 read window, registers read back as 1616×1208, output 320×240; the descriptors slice a whole frame into 40 chunks of 3,840 B each, 32 B aligned.
+`[test]` (compile-time assertions) At the time the camera picture was the panel's whole frame: `dvp::FRAME_WIDTH/HEIGHT` were the panel's 320×240, and `RING_BYTES` equalled `FRAME_ARENA`'s 153,600 B; the page no longer keeps a black band at the top. The sensor's `set_window(320, 240, 5)`: a 1600×1200 read window, registers read back as 1616×1208, output 320×240; the descriptors slice a whole frame into 40 chunks of 3,840 B each, 32 B aligned. See the last section for the current 160×120 ratio 10 form.
 
 `[measured]` Full-screen `[PROBE] painted` reports 10–11 new frames every 2 s at `691`–`844 KB/s`, i.e. **5.0–5.5 fps**; the product booted straight into the Camera page measures `11 repaints in 2119 ms`. The picture has been confirmed by eye: a full-screen 320×240 with the readout inverted over the picture and no black header.
 
@@ -140,7 +140,7 @@ The datasheet formula `Ft = VB + Vt + 8` gives 11.9 fps, **2.29×** off the meas
 
 ## The frame buffer's holder is one value, not two flags
 
-`[test]` The panel and the camera share a 153,600 B frame buffer, so exactly one of them may be writing it. This was once recorded as two flags ("is the camera running" + "does the CPU have a colour waiting"), which yields a combination that cannot exist in this domain: the camera running **and** no colour waiting.
+`[test]` The panel and the camera once shared a 153,600 B frame buffer, so exactly one of them may be writing it; since 2026-12-30 their storage is separate, but `FrameOwner` still gates preview/release. This was once recorded as two flags ("is the camera running" + "does the CPU have a colour waiting"), which yields a combination that cannot exist in this domain: the camera running **and** no colour waiting.
 
 That combination was unreachable because the way out of it was guarded by itself: `consume()` repaints only when "a colour is waiting", while it is `paint()` that releases the camera; entering the Camera page clears the colour to "none", so **on leaving the page the only call that could release the camera was blocked by its own guard** — the flag stayed true forever, and the screen froze on the last camera frame.
 
@@ -317,7 +317,7 @@ Observed fps is only a measurement, not a promise for any tier; actual pacing fo
 
 `[measured]` The symptom was the device UI status band (clock, `CAM`, waveform, …) intermittently appearing in the bottom ~12 rows of the JPEG when the browser viewed the device camera. Mechanism: ESP32-S3 internal DRAM is not D-cached (`soc_internal_memory_cached = false`), so the cache invalidate/writeback `FrameRing`/`SpiDma` perform on the internal-DRAM frame buffer is a no-op; the panel and camera share the 153,600 B `FRAME_ARENA` in internal DRAM (`RING_FRAMES = 1`), and the 320×12 = 7,680 B below `CONTENT_BOTTOM = 228` are exactly the last two 3,840 B descriptors of the 40-chunk ring. The old `screen/camera.rs` stream branch called `paint_footer` on the bottom 12 rows even when `FrameAdvance != Fresh`, racing the sensor's DMA filling those last two descriptors; the next `Fresh` encode read pixel by pixel from the shared buffer and shipped the freshly written footer inside the JPEG.
 
-`[test]` The fix extracts "never write the footer while capture is active" into `iot-core`'s `CapturePass::{Running, Gated { readout, touched }}` and `footer_safe()`: `CameraFeed::capture` returns `Running` while waiting for a sensor frame, and `Screen::paint_camera`'s stream branch returns immediately on `Running` without calling `paint_footer`; only a `Gated` pass after `gate()` may paint the footer, while the `Fresh` path gates the clock before encoding and publishing and a timed-out gate also returns `Gated { touched: true }` to force restoration. Regression test `a_running_capture_forbids_writing_the_footer_into_the_dma_buffer` pins that `Running.footer_safe().is_none()` and only `Gated` may paint.
+`[test]` The fix extracts "never write the footer while capture is active" into `iot-core`'s `CapturePass::{Running, Gated { readout, touched }}` and `footer_safe()`: `CameraFeed::capture` returns `Running` while waiting for a sensor frame, and `Screen::paint_camera`'s stream branch returns immediately on `Running` without calling `paint_footer`; only a `Gated` pass after `gate()` may paint the footer, while the `Fresh` path gates the clock before encoding and publishing and a timed-out gate also returns `Gated { touched: true }` to force restoration. Regression test `a_running_capture_forbids_writing_the_footer_into_the_dma_buffer` pins that `Running.footer_safe().is_none()` and only `Gated` may paint. Since 2026-12-30 the panel strip and camera ring are separate storage, `paint_footer` writes only the panel strip, the `CapturePass` gate stays, and `touched` is `false` on surfaces with a separate ring.
 
 `[measured]` Leaking old-firmware frames showed bright pixels in the bottom 12 rows (max 255, adjacent-pixel edge 20.5); on the 2026-12-24 final build, every saved frame across the four tiers had its bottom 320×12 (y = 228..239, bright scene) checked: max 209.8–232.0, mean 77.3–111.7, edge 2.48–4.54, with no footer text or icons. The local status band still updates on `Gated` passes through `paint_footer` (the existing `FooterPrint`/`footer_damage` logic and tests are unchanged).
 
@@ -336,3 +336,13 @@ Observed fps is only a measurement, not a promise for any tier; actual pacing fo
 `[test]` `SensorStart` gained `recover`; the S3 board implementation calls `Gc2145::reinit` (sets `running = false`, then re-runs probe, soft reset and the whole `POWER_ON_REGS` power-on table), rewrites the window/mirror and reads back ID, geometry and colour. After a `STALL_MS = 400 ms` timeout, `check_stall` calls `recover()` under a `SENSOR_RETRY_MS = 5_000 ms` cooldown: success clears fault/geometry and calls `rearm()`, failure sets `ready = false` and the fault for the page to retry; a frame-number advance (`pick.finished > self.finished`) clears the cooldown. `reinit_replays_the_reset_and_power_on_table_on_a_running_part` pins that the reset precedes the replayed power-on table and the part ends at RGB565.
 
 `[unverified]` This round's hardware run covered normal streaming and continuous quality-100 frames, not a re-induced real stall to observe `[CAM] sensor reinitialized after a stalled stream` / `sensor did not recover from the stall`; the recovery path is currently covered by the `Gc2145::reinit` unit test and code review, and triggering a real stalled stream on the bench remains to be done.
+
+## 160×120 source + separate 38,400 B ring + panel strip (2026-12-30)
+
+`[test]` The camera source is now **160×120 RGB565** with `FRAME_RATIO = 10`: the read window still covers the 1600×1200 array (160×120 is a 1/10 decimation of 1600×1200, so arithmetically it does not crop the field of view), `FRAME_BYTES = 38,400 B`, `RING_FRAMES = 1`, `RING_BYTES = 38,400 B`, and the ring has 10 descriptors of 3,840 B each. The board's `boards/lckfb_szpi_esp32s3/camera.rs` pins `FRAME_WIDTH/HEIGHT × 2 == panel 320×240` with compile-time assertions; `FRAME_ARENA` is a separate 38,400 B internal-SRAM static, which the panel no longer shares. The sensor's `set_window(160, 120, 10)` geometry and picture are **pending hardware validation** (all earlier 320×240 ratio 5 measurements remain as historical reference).
+
+`[test]` The panel now uses `PANEL_STRIP` (320×24×2 = **15,360 B** internal SRAM) in `boards/lckfb_szpi_esp32s3/mod.rs`, with `BAND_ROWS = 24` and 10 bands per frame; `Screen::new` accepts any whole-row strip and asserts `len % stride == 0 && len / stride <= height && len > 0`. `ScreenSurface::flush_frame` calls `ScreenPainter` band by band with `ScreenTarget.band_top` naming the current band; `Screen::paint_camera` queues a pending frame and `flush_pending` scales the 160×120 source 2× into the current 320×24 strip with `scale_rgb565_into_band`, overlays the readout/footer, and sends it through ST7789 `write_band` with damage clipped to the band window. Together the two static regions are 53,760 B, 99,840 B less than the old 153,600 B.
+
+`[test]` On a strip target `paint_measured` skips whole-frame clear/set_damage and repaints each band in full from the ground; `AppPainter` commits `last`/`print`/`layout`/`footer` only on the last band and makes `flush_pending` decide the send region from the same whole-frame-level damage on every band. The scroll path does no `scroll_blit` (`Source::Diff` + `scroll_damage`'s `ship` set); whole-frame host/offscreen targets keep the old scroll blit. On strip targets `RemoteOutput` lazily allocates a full frame and aggregates bands before delivering to capture/remote (camera resources prefer the raw sensor pixels), so a single band is never mistaken for a whole frame.
+
+`[measured, local build verification 2026-12-30]` The new static sizes are confirmed in the linked image: `moon run iot:tool -- elf symbol FRAME_ARENA` reports `+0x9600` (38,400 B) and `PANEL_STRIP` reports `+0x3c00` (15,360 B); `moon run iot:tool -- elf stack` reports a 165,656 B main stack, a 57,344 B floor and 108,312 B headroom (the old 153,600 B layout had 65,328 B / 7,984 B headroom). Linking passes (`moon run iot:image-s3`, App/part. size 5,793,776/6,291,456 B); `moon run iot:check-s3`, `iot:check-c6` and `iot:check-host` pass, and `cargo test` passes: iot-core 168 + 10 integration, iot-app lib 820, test-bsp 112, test-nopage 222. **This is not a bench measurement**: hardware frame rate/picture/strip SPI timing, the 160×120 ratio 10 view, and the real `camera-probe` output have not been re-measured and await the next flash.

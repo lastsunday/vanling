@@ -7,11 +7,13 @@ use core::any::Any;
 use crate::services::camera::CameraPage;
 use crate::services::descriptor;
 use crate::shared::snapshot::{FrameSnapshot, ScrollShift, StatusSnapshot};
-use crate::shared::surface::{Panel, footer_changed, footer_damage_for, footer_mask_for};
+use crate::shared::surface::{
+    Panel, PreparedView, footer_changed, footer_damage_for, footer_mask_for, prepare_view,
+};
 use crate::shared::ui::foundation::theme::Theme;
 use iot_core::drivers::camera::CameraSnapshot;
 use iot_core::drivers::surface::{
-    DamageRect, FrameDamage, ScreenContext, ScreenPainter, ScreenTarget,
+    DamageRect, FrameDamage, ScreenContext, ScreenFrameInfo, ScreenPainter, ScreenTarget,
 };
 use iot_core::light::Rgb;
 use iot_core::ui::{Canvas, FramePrint, Layout, PaintScreen, Presentation, Source, ThemeId};
@@ -57,6 +59,14 @@ impl FooterPrint {
     }
 }
 
+struct FramePlan {
+    damage: FrameDamage,
+    next: FramePrint,
+    layout: Layout,
+    footer: FooterPrint,
+    view: PreparedView,
+}
+
 pub struct AppPainter {
     overlay: bool,
     /// The snapshot the frame currently in the buffer was painted from.
@@ -69,6 +79,11 @@ pub struct AppPainter {
     layout: Layout,
     /// What the footer band in the buffer was last drawn from.
     footer: Option<FooterPrint>,
+    /// A banded page frame measured once before its strips are painted.
+    plan: Option<FramePlan>,
+    /// The last planned declaration, kept across frames so its allocation and geometry can be
+    /// reused when the next declaration matches it.
+    prepared: Option<PreparedView>,
 }
 
 impl AppPainter {
@@ -80,6 +95,8 @@ impl AppPainter {
             damage: FrameDamage::FULL,
             layout: Layout::EMPTY,
             footer: None,
+            plan: None,
+            prepared: None,
         }
     }
 
@@ -102,9 +119,19 @@ impl AppPainter {
         target: ScreenTarget<'a>,
         context: ScreenContext,
         theme: ThemeId,
+        damage: Option<FrameDamage>,
     ) -> Panel<'a> {
         let presentation = presentation_of(target.screen_id, target.width, target.height);
-        let canvas = Canvas::new(target.frame, target.width, target.height, target.ground);
+        let mut canvas = Canvas::band(
+            target.frame,
+            target.width,
+            target.height,
+            target.band_top,
+            target.ground,
+        );
+        if let Some(damage) = damage {
+            canvas.set_damage(damage);
+        }
         Panel::with_presentation(
             canvas,
             PaintScreen {
@@ -119,90 +146,8 @@ impl AppPainter {
             presentation,
         )
     }
-}
 
-impl ScreenPainter for AppPainter {
-    fn paint(&mut self, target: ScreenTarget<'_>, context: ScreenContext, snapshot: &dyn Any) {
-        let Some(frame) = snapshot.downcast_ref::<FrameSnapshot>() else {
-            debug_assert!(false, "the screen's snapshot is the frame it was handed");
-            self.reset();
-            return;
-        };
-        let viewport = presentation_of(target.screen_id, target.width, target.height).viewport();
-        let mut ship = None;
-        let source = if self.previous(frame).is_none() {
-            Source::Full
-        } else if let Some(shift) = self.shift(frame) {
-            scroll_blit(target.frame, target.width, &shift);
-            let (mut repaint, mut rows) =
-                scroll_damage(&shift, target.width as u16, target.height as u16);
-            // The toast is an overlay over the box, so the blit carried its pixels along with
-            // the content: the band it left behind and the box itself are painted again.
-            if frame.pages.toast.open
-                && let Some(toast) = self.layout.rect(frame.pages.toast.tag)
-            {
-                let reach = shift
-                    .shifts()
-                    .iter()
-                    .map(|delta| i32::from(delta.unsigned_abs()))
-                    .max()
-                    .unwrap_or(0);
-                for damage in [&mut repaint, &mut rows] {
-                    add_damage(
-                        damage,
-                        toast.x,
-                        toast.y - reach,
-                        toast.w,
-                        toast.h + reach,
-                        target.width as u16,
-                        target.height as u16,
-                    );
-                }
-            }
-            // The footer sits below every scroll box, so the blit leaves it intact; it is still
-            // damage when its own picture moved, or while the debug fps keeps ticking.
-            if self.overlay || footer_moved(self.last.as_deref(), frame) {
-                rows.add(footer_damage_for(viewport));
-            }
-            ship = Some(rows);
-            Source::Window(repaint)
-        } else {
-            Source::Diff {
-                prev: self.print.as_ref(),
-                moved: self.last.as_deref() != Some(frame),
-            }
-        };
-        let footer = self.overlay || footer_moved(self.last.as_deref(), frame);
-        let ground = target.ground;
-        let screen_id = target.screen_id;
-        let width = target.width;
-        let height = target.height;
-        let mut next = FramePrint::new();
-        let damage = {
-            let mut panel = Self::build_panel(
-                self.overlay,
-                ScreenTarget {
-                    screen_id,
-                    frame: &mut *target.frame,
-                    width,
-                    height,
-                    ground,
-                },
-                context,
-                frame.theme,
-            );
-            panel.view_measured(
-                frame,
-                descriptor(frame.page).view(),
-                &mut next,
-                source,
-                footer,
-                &mut self.layout,
-            )
-        };
-        self.damage = ship.unwrap_or(damage);
-        self.print = Some(next);
-        self.footer = Some(FooterPrint::of(frame, self.overlay, context, ground));
+    fn remember(&mut self, frame: &FrameSnapshot) {
         match self.last.as_mut() {
             Some(last) => {
                 // SAFETY: `frame` and `last` are distinct snapshots, and the destination holds a
@@ -230,6 +175,265 @@ impl ScreenPainter for AppPainter {
                 }
             }
         }
+    }
+
+    fn paint_planned(
+        &mut self,
+        target: ScreenTarget<'_>,
+        context: ScreenContext,
+        frame: &FrameSnapshot,
+    ) {
+        let overlay = self.overlay;
+        let Some(plan) = self.plan.as_mut() else {
+            return;
+        };
+        let damage = plan.damage;
+        let screen_id = target.screen_id;
+        let width = target.width;
+        let height = target.height;
+        let ground = target.ground;
+        let mut panel = Self::build_panel(
+            overlay,
+            ScreenTarget {
+                screen_id,
+                frame: target.frame,
+                width,
+                height,
+                band_top: target.band_top,
+                ground,
+                camera: target.camera,
+            },
+            context,
+            frame.theme,
+            Some(damage),
+        );
+        panel.paint_prepared(&mut plan.view, frame);
+    }
+}
+
+impl ScreenPainter for AppPainter {
+    fn begin_frame(
+        &mut self,
+        info: ScreenFrameInfo,
+        context: ScreenContext,
+        snapshot: &dyn Any,
+    ) -> Option<FrameDamage> {
+        let Some(frame) = snapshot.downcast_ref::<FrameSnapshot>() else {
+            debug_assert!(false, "the screen's snapshot is the frame it was handed");
+            self.reset();
+            return None;
+        };
+        if info.width == 0 || info.strip_rows >= info.height {
+            return None;
+        }
+        let width = info.width;
+        let height = info.height;
+        let ground = info.ground;
+        let viewport = presentation_of(info.screen_id, width, height).viewport();
+        let mut ship = None;
+        let source = if self.previous(frame).is_none() {
+            Source::Full
+        } else if let Some(shift) = self.shift(frame) {
+            let (_repaint, mut rows) = scroll_damage(&shift, width as u16, height as u16);
+            if frame.pages.toast.open
+                && let Some(toast) = self.layout.rect(frame.pages.toast.tag)
+            {
+                let reach = shift
+                    .shifts()
+                    .iter()
+                    .map(|delta| i32::from(delta.unsigned_abs()))
+                    .max()
+                    .unwrap_or(0);
+                add_damage(
+                    &mut rows,
+                    toast.x,
+                    toast.y - reach,
+                    toast.w,
+                    toast.h + reach,
+                    width as u16,
+                    height as u16,
+                );
+            }
+            if self.overlay || footer_moved(self.last.as_deref(), frame) {
+                rows.add(footer_damage_for(viewport));
+            }
+            ship = Some(rows);
+            Source::Window(rows)
+        } else {
+            Source::Diff {
+                prev: self.print.as_ref(),
+                moved: self.last.as_deref() != Some(frame),
+            }
+        };
+        let footer = self.overlay || footer_moved(self.last.as_deref(), frame);
+        let screen = PaintScreen {
+            instance: context.instance,
+            fps: context.fps,
+            fps_source: context.fps_source,
+            debug: self.overlay,
+            spl_offset_db: context.spl_offset_db,
+            probe: context.stack_probe,
+            theme: frame.theme,
+        };
+        let presentation = presentation_of(info.screen_id, width, height);
+        let mut next = FramePrint::new();
+        let mut layout = self.layout;
+        let previous = self.prepared.take();
+        let (damage, view) = prepare_view(
+            frame,
+            descriptor(frame.page).view(),
+            screen,
+            presentation,
+            &mut next,
+            source,
+            footer,
+            &mut layout,
+            previous,
+        );
+        let shipping = ship.unwrap_or(damage);
+        self.damage = shipping;
+        self.plan = Some(FramePlan {
+            damage: shipping,
+            next,
+            layout,
+            footer: FooterPrint::of(frame, self.overlay, context, ground),
+            view,
+        });
+        Some(shipping)
+    }
+
+    fn end_frame(&mut self, _context: ScreenContext, snapshot: &dyn Any) {
+        let Some(plan) = self.plan.take() else {
+            return;
+        };
+        let Some(frame) = snapshot.downcast_ref::<FrameSnapshot>() else {
+            self.reset();
+            return;
+        };
+        let FramePlan {
+            damage,
+            next,
+            layout,
+            footer,
+            view,
+        } = plan;
+        self.layout = layout;
+        self.print = Some(next);
+        self.footer = Some(footer);
+        self.damage = damage;
+        self.prepared = Some(view);
+        self.remember(frame);
+    }
+
+    fn paint(&mut self, target: ScreenTarget<'_>, context: ScreenContext, snapshot: &dyn Any) {
+        let Some(frame) = snapshot.downcast_ref::<FrameSnapshot>() else {
+            debug_assert!(false, "the screen's snapshot is the frame it was handed");
+            self.reset();
+            return;
+        };
+        if self.plan.is_some() {
+            self.paint_planned(target, context, frame);
+            return;
+        }
+        let width = target.width;
+        let height = target.height;
+        let band_rows = if width == 0 {
+            0
+        } else {
+            target.frame.len() / (width * 2)
+        };
+        let banded = target.band_top != 0 || band_rows < height;
+        let final_band = target.band_top + band_rows >= height;
+        let viewport = presentation_of(target.screen_id, width, height).viewport();
+        let mut ship = None;
+        let source = if self.previous(frame).is_none() {
+            Source::Full
+        } else if let Some(shift) = self.shift(frame) {
+            let (mut repaint, mut rows) = scroll_damage(&shift, width as u16, height as u16);
+            // The toast is an overlay over the box, so the blit carried its pixels along with
+            // the content: the band it left behind and the box itself are painted again.
+            if frame.pages.toast.open
+                && let Some(toast) = self.layout.rect(frame.pages.toast.tag)
+            {
+                let reach = shift
+                    .shifts()
+                    .iter()
+                    .map(|delta| i32::from(delta.unsigned_abs()))
+                    .max()
+                    .unwrap_or(0);
+                for damage in [&mut repaint, &mut rows] {
+                    add_damage(
+                        damage,
+                        toast.x,
+                        toast.y - reach,
+                        toast.w,
+                        toast.h + reach,
+                        width as u16,
+                        height as u16,
+                    );
+                }
+            }
+            // The footer sits below every scroll box, so the blit leaves it intact; it is still
+            // damage when its own picture moved, or while the debug fps keeps ticking.
+            if self.overlay || footer_moved(self.last.as_deref(), frame) {
+                rows.add(footer_damage_for(viewport));
+            }
+            ship = Some(rows);
+            if banded {
+                // A strip is refilled from the ground and redrawn in full, so a scroll is only
+                // a damage decision here: the old pixels cannot be moved in place.
+                Source::Diff {
+                    prev: self.print.as_ref(),
+                    moved: self.last.as_deref() != Some(frame),
+                }
+            } else {
+                scroll_blit(target.frame, width, &shift);
+                Source::Window(repaint)
+            }
+        } else {
+            Source::Diff {
+                prev: self.print.as_ref(),
+                moved: self.last.as_deref() != Some(frame),
+            }
+        };
+        let footer = self.overlay || footer_moved(self.last.as_deref(), frame);
+        let ground = target.ground;
+        let screen_id = target.screen_id;
+        let mut next = FramePrint::new();
+        let mut layout = self.layout;
+        let damage = {
+            let mut panel = Self::build_panel(
+                self.overlay,
+                ScreenTarget {
+                    screen_id,
+                    frame: &mut *target.frame,
+                    width,
+                    height,
+                    band_top: target.band_top,
+                    ground,
+                    camera: target.camera,
+                },
+                context,
+                frame.theme,
+                None,
+            );
+            panel.view_measured(
+                frame,
+                descriptor(frame.page).view(),
+                &mut next,
+                source,
+                footer,
+                &mut layout,
+            )
+        };
+        self.damage = ship.unwrap_or(damage);
+        if !final_band {
+            return;
+        }
+        self.layout = layout;
+        self.print = Some(next);
+        self.footer = Some(FooterPrint::of(frame, self.overlay, context, ground));
+        self.remember(frame);
     }
 
     fn layout(&self) -> Option<Layout> {
@@ -260,16 +464,18 @@ impl ScreenPainter for AppPainter {
                     frame: &mut *target.frame,
                     width,
                     height,
+                    band_top: target.band_top,
                     ground,
+                    camera: target.camera,
                 },
                 context,
                 frame.theme,
+                None,
             );
             panel.declare(frame, |snapshot, ui| {
                 CameraPage::view_frame(snapshot, ui, readout)
             });
         }
-        self.layout = Layout::EMPTY;
         // The camera wrote its own pixels into this buffer: the next page paint cannot start
         // from them.
         self.reset();
@@ -287,6 +493,14 @@ impl ScreenPainter for AppPainter {
             debug_assert!(false, "the screen's snapshot is the frame it was handed");
             return false;
         };
+        let width = target.width;
+        let height = target.height;
+        let band_rows = if width == 0 {
+            0
+        } else {
+            target.frame.len() / (width * 2)
+        };
+        let final_band = target.band_top + band_rows >= height;
         let ground = target
             .ground
             .or_else(|| descriptor(frame.page).ground())
@@ -295,9 +509,9 @@ impl ScreenPainter for AppPainter {
         if !overwritten && self.footer == Some(print) {
             return false;
         }
-        let presentation = presentation_of(target.screen_id, target.width, target.height);
+        let presentation = presentation_of(target.screen_id, width, height);
         let mask = footer_mask_for(presentation.viewport());
-        let mut canvas = Canvas::new(target.frame, target.width, target.height, Some(ground));
+        let mut canvas = Canvas::band(target.frame, width, height, target.band_top, Some(ground));
         canvas.set_damage(mask);
         canvas.clear(mask);
         let mut panel = Panel::with_presentation(
@@ -314,7 +528,9 @@ impl ScreenPainter for AppPainter {
             presentation,
         );
         panel.paint_footer(frame);
-        self.footer = Some(print);
+        if final_band {
+            self.footer = Some(print);
+        }
         true
     }
 
@@ -335,6 +551,8 @@ impl ScreenPainter for AppPainter {
         self.damage = FrameDamage::FULL;
         self.layout = Layout::EMPTY;
         self.footer = None;
+        self.plan = None;
+        self.prepared = None;
     }
 }
 

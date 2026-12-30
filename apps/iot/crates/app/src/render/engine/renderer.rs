@@ -1,10 +1,12 @@
 //! What a renderer is, and how it asks to be driven.
 
 use alloc::boxed::Box;
+use alloc::rc::Rc;
 use core::future::Future;
 use core::pin::Pin;
 
 use super::appearance::{Appearance, Topic};
+use crate::shared::snapshot::FrameSnapshot;
 use iot_core::ui::Layout;
 
 /// How a renderer wants to be driven after an appearance sync.
@@ -33,6 +35,17 @@ pub trait Renderer {
     fn topics(&self) -> &[Topic];
 
     fn on_appearance(&mut self, appearance: Appearance<'_>, now_ms: u32) -> Drive;
+
+    /// The same dispatch with the shared frame the differ already owns, when this appearance is
+    /// a frame. Renderers that keep the frame can retain one refcount instead of copying it.
+    fn on_appearance_shared(
+        &mut self,
+        appearance: Appearance<'_>,
+        _frame: Option<&Rc<FrameSnapshot>>,
+        now_ms: u32,
+    ) -> Drive {
+        self.on_appearance(appearance, now_ms)
+    }
 
     fn step(&mut self, now_ms: u32) -> Drive;
 

@@ -9,6 +9,15 @@ use crate::color::Rgb;
 use crate::drivers::camera::{CameraSnapshot, CameraTarget};
 use crate::ui::Layout;
 
+/// A raw camera picture handed to a painter beside the panel frame, for consumers that need
+/// the sensor or browser source rather than the panel's scaled ink.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SourcePixels<'a> {
+    pub pixels: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+}
+
 /// The frame a board hands to the product's painter: the bytes it owns, and the colour the
 /// light already put under them. Nothing here names a page or a snapshot type.
 pub struct ScreenTarget<'a> {
@@ -17,7 +26,22 @@ pub struct ScreenTarget<'a> {
     pub frame: &'a mut [u8],
     pub width: usize,
     pub height: usize,
+    /// First screen row held by `frame`; `0` for a full-frame buffer.
+    pub band_top: usize,
     /// The colour the light painted under the page, when the buffer still holds one.
+    pub ground: Option<Rgb>,
+    /// The camera picture before the page's ink, when this target paints the camera page.
+    pub camera: Option<SourcePixels<'a>>,
+}
+
+/// A banded page frame's shape and ground, known before any strip is painted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScreenFrameInfo {
+    pub screen_id: u8,
+    pub width: usize,
+    pub height: usize,
+    /// Rows one strip holds; equal to `height` for a whole-frame surface.
+    pub strip_rows: usize,
     pub ground: Option<Rgb>,
 }
 
@@ -170,6 +194,20 @@ impl Default for FrameDamage {
 pub trait ScreenPainter {
     fn paint(&mut self, target: ScreenTarget<'_>, context: ScreenContext, snapshot: &dyn Any);
 
+    /// Plans a banded page frame before its strips are painted, answering the pixels to ship;
+    /// `None` keeps the surface painting every band.
+    fn begin_frame(
+        &mut self,
+        _info: ScreenFrameInfo,
+        _context: ScreenContext,
+        _snapshot: &dyn Any,
+    ) -> Option<FrameDamage> {
+        None
+    }
+
+    /// Finishes a frame planned by [`Self::begin_frame`] after its bands were painted or skipped.
+    fn end_frame(&mut self, _context: ScreenContext, _snapshot: &dyn Any) {}
+
     fn paint_camera(
         &mut self,
         target: ScreenTarget<'_>,
@@ -259,6 +297,16 @@ pub trait ScreenSurface: RgbLight + CameraTarget {
     /// holding it for the whole frame. Nothing to send answers `None`.
     fn flush<'a>(&'a mut self) -> Option<Pin<Box<dyn Future<Output = ()> + 'a>>> {
         None
+    }
+
+    /// Ships a paint that needs the painter and snapshot again per band. Surfaces that keep only
+    /// a strip override this; whole-frame surfaces keep using [`Self::flush`].
+    fn flush_frame<'a>(
+        &'a mut self,
+        _painter: &'a mut dyn ScreenPainter,
+        _snapshot: &'a dyn Any,
+    ) -> Option<Pin<Box<dyn Future<Output = ()> + 'a>>> {
+        self.flush()
     }
 }
 

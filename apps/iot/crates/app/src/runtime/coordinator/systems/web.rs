@@ -17,7 +17,6 @@ pub(crate) struct WebSystem {
     web: &'static Web,
     diagnostics: Option<Box<dyn DeviceDiagnostics>>,
     diagnostics_sampled_ms: Option<u32>,
-    seen: Option<WebState>,
 }
 
 impl WebSystem {
@@ -26,7 +25,6 @@ impl WebSystem {
             web,
             diagnostics,
             diagnostics_sampled_ms: None,
-            seen: None,
         }
     }
 
@@ -49,9 +47,6 @@ impl System for WebSystem {
     fn tick(&mut self, manager: &mut DeviceManager, now_ms: u32) {
         self.refresh_diagnostics(manager, now_ms);
         let state = WebState::snapshot(manager.state_ref());
-        if self.seen != Some(state) {
-            self.web.state.publish(&state);
-            self.seen = Some(state);
-        }
+        self.web.state.publish_if_changed(&state);
     }
 }

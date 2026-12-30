@@ -3,8 +3,8 @@ title = "IoT Implementation Records"
 weight = 10
 sort_by = "weight"
 [extra]
-source_file_hash = "effa50ff0cae0c44be8e3953e460862c050e6b34"
-translated_at = "2026-12-28T02:47:13Z"
+source_file_hash = "35d90704d184bb81b0972a41395e346e6000fcca"
+translated_at = "2026-12-30T09:11:38Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -21,21 +21,22 @@ Conclusions first; numbers stay only when the number is the conclusion. Basis ta
 
 | Finding | Conclusion |
 | --- | --- |
-| How the field of view is computed | **output width ÷ array width, independent of any register value**; ratio 5 divides evenly, so 320×240 is the full view |
+| How the field of view is computed | **output width ÷ array width, independent of any register value**; measured ratio 5 at 320×240 reads the full 1600×1200 array; the current firmware outputs 160×120 at ratio 10 (arithmetically still full view, pending hardware validation) |
 | bins and frame rate | Two faces of one switch: this repository writes `0x00` (full view; 4.5 fps under the old `0xfa = 0x10`, about 10 fps after `0xfa = 0x00`); `0x01` gives a higher frame rate but a narrower view |
-| ratio steps | ratio 5 is the only step that reads the whole array; 1 yields no frame, 3/4 are undersampled |
+| ratio steps | Measured ratio 5 reads the whole array; ratio 1 yields no frame, 3 is undersampled; ratio 10 is pending hardware validation |
 | Scalar mode `0xfd` | Doubles frame rate but gives a narrower view; it is not written, leaving the power-on table at `0x00`, only read back to confirm it is off |
 | `0xfa` divider | The power-on table's last write changed from `0x10` to `0x00`, taking the full screen 5.0→10.5 fps with view and pixels unchanged; `0xfa[7:4]` is divide_by |
 | Ring descriptor chain | **Withdrawn; the linear chain stays**: the peripheral stops before completing one lap |
-| The linear chain drops bytes | One dropped byte shifts every later line by one line (moving banding), so the ring must be a whole frame |
+| The linear chain drops bytes | One dropped byte shifts every later line by one line (moving banding), so the ring must be a whole frame (currently 160×120×2 = 38,400 B) |
 | PSRAM ring | **Always writes garbage**: esp-hal cannot express `internal SRAM only` |
+| Camera ring / panel buffer | **Separated**: `FRAME_ARENA` 38,400 B (160×120 ring) + `PANEL_STRIP_A/B` 15,360 B each (two 320×24 strips, 10 bands/frame), 69,120 B total, 84,480 B less than the old shared 153,600 B arena; double-strip ping-pong with planned damage-driven frames, no `scroll_blit`, remote aggregates damage; Widgets measured 50 fps (held 48%, worst render 11–13 ms) |
 | Media resource tiers | Each camera direction has `low`/`medium`/`high`/`unlimited` tiers that grant per-second JPEG-byte and executor-work-millisecond budgets without promising an actual fps; `Unlimited` sets no software budget, and S3/default calibration is device 5,000/60, 10,000/120, 18,000/200 and uplink 4,000/50, 8,000/100, 16,000/200 |
 | Pixel clock | Fixed at 24 MHz (RGB565 needs 2 PCLKs per pixel); at 20 MHz the PLL will not lock, the picture is structurally correct but entirely noise, and every register reads back normally |
 | Entering/leaving the Camera page repeatedly | The chain is rebuilt each time and blocks once built; render side 8% → 29–36% |
 | The blank window on entry | ~192 ms at the old divider; the new gap after `0xfa = 0x00` has not been measured separately, and a `CAMERA WAIT` transition frame mitigates it |
 | Panel read-back | **The panel has no MISO**, so every register reads `0x00` and verification is visual only |
 | Frame-buffer owner | `FrameOwner` with three variants makes the fourth combination unrepresentable (two flags once deadlocked permanently) |
-| Streaming footer leak | S3 internal DRAM is not D-cached; writing the shared buffer's bottom 12 rows while DMA is active ships them in the JPEG, so `CapturePass` calls `paint_footer` only on a gated `Gated` pass |
+| Streaming footer leak | It once happened because the panel and camera shared an internal-DRAM frame buffer: writing the bottom 12 rows while DMA was active shipped them in the JPEG; now the two use separate storage, `paint_footer` only writes the panel strip, and `CapturePass` still calls it only on a gated `Gated` pass |
 | Panel double buffering | **Rejected**: a PSRAM staging copy buys +16% frame rate, the core goes 40% → 84%, and the Wi-Fi association window contains a 674 ms frame |
 | Breath repaints | **Decoupled**: the lamp's breath, not the page, was repainting the whole panel; steady pages 40% → 0–1% |
 

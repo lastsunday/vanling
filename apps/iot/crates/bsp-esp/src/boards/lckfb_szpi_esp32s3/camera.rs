@@ -1,5 +1,5 @@
-//! The camera wiring: the DVP peripheral, the sensor, and the frame arena they share with
-//! the panel.
+//! The camera wiring: the DVP peripheral, the sensor, and the internal-SRAM frame ring it
+//! owns apart from the panel strips.
 
 use super::*;
 
@@ -10,7 +10,7 @@ use esp_hal::peripherals::{
     GPIO46, LCD_CAM, TIMG0,
 };
 
-use crate::components::gc2145::{EXTRACT_RATIO, FORMAT_RGB565, GC2145_I2C_ADDR, Gc2145};
+use crate::components::gc2145::{FORMAT_RGB565, GC2145_I2C_ADDR, Gc2145};
 use crate::virtual_components::camera::{self as dvp, FrameRing, Gc2145Capture, SensorStart};
 
 type BoardCamera = Gc2145Capture<Gc2145<SharedI2cDevice>>;
@@ -27,7 +27,7 @@ fn start_sensor(sensor: &mut Gc2145<SharedI2cDevice>, reset: bool) -> Result<(),
         .set_window(
             dvp::FRAME_WIDTH,
             dvp::FRAME_HEIGHT,
-            EXTRACT_RATIO,
+            dvp::FRAME_RATIO,
             &mut delay,
         )
         .map_err(|_| "the sensor would not set its window")?;
@@ -85,7 +85,7 @@ impl SensorStart for Gc2145<SharedI2cDevice> {
         // The reset, the power-on table and the mirror stay in the part; the window is what
         // has to be written before it streams again. No settle: the read-back in `bring_up`
         // is the only caller that needs one.
-        self.restart_window(dvp::FRAME_WIDTH, dvp::FRAME_HEIGHT, EXTRACT_RATIO)
+        self.restart_window(dvp::FRAME_WIDTH, dvp::FRAME_HEIGHT, dvp::FRAME_RATIO)
             .map_err(|_| "the sensor would not set its window")
     }
 
@@ -94,28 +94,22 @@ impl SensorStart for Gc2145<SharedI2cDevice> {
     }
 }
 
-const PANEL_BYTES: usize = LCD_WIDTH as usize * LCD_HEIGHT as usize * 2;
-
 const _: () = assert!(
-    dvp::FRAME_WIDTH == LCD_WIDTH,
-    "the camera's frame is not the panel's width"
+    dvp::FRAME_WIDTH as usize * 2 == LCD_WIDTH as usize,
+    "the panel must be a whole 2x scale of the sensor frame width"
 );
 const _: () = assert!(
-    dvp::FRAME_HEIGHT == LCD_HEIGHT,
-    "the camera's frame is not the panel's height"
-);
-const _: () = assert!(
-    dvp::RING_BYTES == PANEL_BYTES,
-    "the camera's ring is not exactly the panel's frame buffer"
+    dvp::FRAME_HEIGHT as usize * 2 == LCD_HEIGHT as usize,
+    "the panel must be a whole 2x scale of the sensor frame height"
 );
 
 #[repr(C, align(32))]
-pub(super) struct FrameArena(pub(super) [u8; PANEL_BYTES]);
+pub(super) struct FrameArena(pub(super) [u8; dvp::RING_BYTES]);
 
 // `static mut` because the ring reaches the DMA as a raw pointer, the only way to express a DMA
 // buffer in this HAL. Safety rests on what `FrameRing::new` guarantees plus there being exactly one
 // camera, derived here and nowhere else.
-static mut FRAME_ARENA: FrameArena = FrameArena([0; PANEL_BYTES]);
+static mut FRAME_ARENA: FrameArena = FrameArena([0; dvp::RING_BYTES]);
 
 pub(crate) fn frame_arena() -> &'static mut FrameArena {
     let placed = core::ptr::addr_of!(FRAME_ARENA);
@@ -212,8 +206,8 @@ impl Board<'static> {
     ) -> BoardCamera {
         let sensor = Gc2145::new(I2cDevice::new(bus), GC2145_I2C_ADDR);
 
-        // SAFETY: `arena` is the board's frame buffer — one region, nothing else names it, and
-        // it cannot move or be freed while the ring is in use.
+        // SAFETY: `arena` is the camera's private ring — one region, nothing else names it,
+        // and it cannot move or be freed while the ring is in use.
         let start = match unsafe { FrameRing::new(arena.as_mut_ptr()) } {
             Ok(ring) => dvp_peripheral.receive(ring),
             Err(error) => {
@@ -282,8 +276,7 @@ impl Board<'static> {
 
         let (block_spi, dc) = panel_spi(SPI3, DMA_CH0, GPIO41, GPIO40, GPIO39)?;
         pca9557.set_output(0).map_err(BoardError::from)?;
-        let panel = St7789::new(block_spi, dc, dvp::FRAME_WIDTH, dvp::FRAME_HEIGHT)
-            .map_err(BoardError::from)?;
+        let panel = St7789::new(block_spi, dc, LCD_WIDTH, LCD_HEIGHT).map_err(BoardError::from)?;
         let _backlight = panel_backlight(LEDC, GPIO42)?;
 
         let (dvp_peripheral, clock) = Self::new_dvp(CameraPins {

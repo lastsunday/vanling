@@ -91,15 +91,15 @@ impl CameraSnapshot {
     };
 }
 
-/// What one stream capture pass left in the shared frame buffer.
+/// What one stream capture pass left for the footer-only path.
 pub enum CapturePass {
-    /// The sensor's DMA still owns the buffer between polls; writing the footer band now would
-    /// race the last chunk, and the encode on a later pass could ship that footer into the JPEG.
+    /// A capture is still in flight, so the pass has no fresh reading to paint yet.
     Running,
     /// The clock is gated, so the buffer stays put until the next wake.
     Gated {
         readout: Option<CameraSnapshot>,
-        /// Whether the sensor may have written rows, so the footer band must be redrawn.
+        /// Whether the capture may have overwritten a surface buffer the footer draws in.
+        /// Surfaces with a separate sensor ring leave this false.
         touched: bool,
     },
 }
@@ -128,12 +128,12 @@ pub trait CameraTarget {
 
     fn attach_camera(&mut self, camera: Box<dyn FrameSource + Send>);
 
-    /// Hands the frame buffer back once nothing is collecting frames. The render layer
+    /// Hands the screen back to the page once nothing is collecting frames. The render layer
     /// decides when; a surface only does it.
     fn release_camera(&mut self) {}
 }
 
-/// Who owns the frame buffer a surface and a camera share.
+/// Who owns the screen's picture: a CPU fill, a painted page, or the camera page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FrameOwner {
     NeedsPaint,
@@ -151,8 +151,7 @@ impl FrameOwner {
         }
     }
 
-    /// Whether the camera owns the buffer, and so whether the surface must park it before
-    /// it writes anything of its own.
+    /// Whether the camera page owns the picture, and so whether a fill must wait for release.
     pub fn is_camera(&self) -> bool {
         matches!(self, FrameOwner::Camera)
     }
@@ -162,12 +161,12 @@ impl FrameOwner {
         *self = FrameOwner::Painted { color };
     }
 
-    /// Records that the camera has taken the buffer.
+    /// Records that the camera page has taken the picture.
     pub fn taken(&mut self) {
         *self = FrameOwner::Camera;
     }
 
-    /// Records that the camera has given the buffer back, leaving the next fill to repaint.
+    /// Records that the camera has given the screen back, leaving the next fill to repaint.
     pub fn released(&mut self) {
         *self = FrameOwner::NeedsPaint;
     }
@@ -181,13 +180,26 @@ impl FrameOwner {
     }
 }
 
+/// The newest complete picture a [`FrameSource`] has in its own buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CameraFrame<'a> {
+    pub pixels: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+}
+
 /// A camera the render layer can draw from.
 pub trait FrameSource {
-    fn advance(&mut self, frame: &mut [u8], now_ms: u64) -> FrameAdvance;
+    fn advance(&mut self, now_ms: u64) -> FrameAdvance;
 
     fn pause(&mut self);
 
-    fn resume(&mut self, frame: &mut [u8]);
+    fn resume(&mut self);
+
+    /// The newest frame's pixels, borrowed from the source's own ring.
+    fn frame(&self) -> Option<CameraFrame<'_>> {
+        None
+    }
 
     /// Stops frames without a sensor bring-up, so a stream can leave its clock off between
     /// pictures instead of degrading the link for every one of them (`@/records/iot/camera.md`).
@@ -216,7 +228,6 @@ mod tests {
         geometry: Option<WindowGeometry>,
         feeds: bool,
         advances: u32,
-        last_len: usize,
     }
 
     impl Stub {
@@ -226,15 +237,13 @@ mod tests {
                 geometry: None,
                 feeds: false,
                 advances: 0,
-                last_len: 0,
             }
         }
     }
 
     impl FrameSource for Stub {
-        fn advance(&mut self, frame: &mut [u8], _now_ms: u64) -> FrameAdvance {
+        fn advance(&mut self, _now_ms: u64) -> FrameAdvance {
             self.advances = self.advances.saturating_add(1);
-            self.last_len = frame.len();
             if !self.feeds {
                 return FrameAdvance::Same;
             }
@@ -247,7 +256,7 @@ mod tests {
             self.feeds = false;
         }
 
-        fn resume(&mut self, _frame: &mut [u8]) {
+        fn resume(&mut self) {
             self.feeds = true;
         }
 
@@ -261,20 +270,17 @@ mod tests {
     }
 
     #[test]
-    fn the_buffer_travels_with_the_call_rather_than_being_owned() {
+    fn advancing_does_not_take_a_destination_buffer() {
         let mut source = Stub::new();
-        let mut frame = vec![0u8; 153_600];
-        assert_eq!(source.advance(&mut frame, 0), FrameAdvance::Same);
-        assert_eq!(source.last_len, 153_600);
-        assert_eq!(frame.len(), 153_600, "advance must not resize the buffer");
+        assert_eq!(source.advance(0), FrameAdvance::Same);
+        assert_eq!(source.advances, 1);
     }
 
     #[test]
     fn a_source_that_is_not_feeding_reports_repeats_rather_than_a_stall() {
         let mut source = Stub::new();
-        let mut frame = vec![0u8; 64];
-        assert_eq!(source.advance(&mut frame, 0), FrameAdvance::Same);
-        assert_eq!(source.advance(&mut frame, 20), FrameAdvance::Same);
+        assert_eq!(source.advance(0), FrameAdvance::Same);
+        assert_eq!(source.advance(20), FrameAdvance::Same);
         assert_eq!(
             source.counters().repeated,
             0,
@@ -286,41 +292,38 @@ mod tests {
     #[test]
     fn pausing_stops_frames_and_resuming_brings_them_back() {
         let mut source = Stub::new();
-        let mut frame = vec![0u8; 64];
-        source.resume(&mut frame);
-        assert_eq!(source.advance(&mut frame, 0), FrameAdvance::Fresh);
+        source.resume();
+        assert_eq!(source.advance(0), FrameAdvance::Fresh);
         assert_eq!(source.counters().frames, 1);
 
         source.pause();
-        assert_eq!(source.advance(&mut frame, 20), FrameAdvance::Same);
+        assert_eq!(source.advance(20), FrameAdvance::Same);
         assert_eq!(
             source.counters().frames,
             1,
             "a paused camera hands out nothing"
         );
 
-        source.resume(&mut frame);
-        assert_eq!(source.advance(&mut frame, 40), FrameAdvance::Fresh);
+        source.resume();
+        assert_eq!(source.advance(40), FrameAdvance::Fresh);
         assert_eq!(source.counters().frames, 2);
     }
 
     #[test]
     fn a_source_without_a_clock_is_unchanged_by_gating() {
         let mut source = Stub::new();
-        let mut frame = vec![0u8; 64];
-        source.resume(&mut frame);
+        source.resume();
         source.gate();
         source.wake();
-        assert_eq!(source.advance(&mut frame, 0), FrameAdvance::Fresh);
+        assert_eq!(source.advance(0), FrameAdvance::Fresh);
     }
 
     #[test]
     fn a_pause_is_not_counted_as_a_restart() {
         let mut source = Stub::new();
-        let mut frame = vec![0u8; 64];
         source.pause();
         source.pause();
-        source.resume(&mut frame);
+        source.resume();
         assert_eq!(source.counters().restarts, 0);
     }
 

@@ -31,6 +31,120 @@ pub fn headless_for<'s>(screen: PaintScreen, presentation: Presentation) -> Box<
     ui
 }
 
+/// A page declared and laid out once, kept so each strip of the frame can draw from the same tree.
+pub struct PreparedView {
+    ui: Box<Ui<'static, 'static>>,
+}
+
+impl PreparedView {
+    fn paint_on(&mut self, canvas: &mut Canvas<'_>) {
+        self.ui.draw_on(canvas);
+    }
+
+    fn into_ui(self) -> Box<Ui<'static, 'static>> {
+        self.ui
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lay_out_view(
+    snapshot: &FrameSnapshot,
+    view: View,
+    screen: PaintScreen,
+    presentation: Presentation,
+    next: &mut FramePrint,
+    source: Source<'_>,
+    footer: bool,
+    layout: &mut Layout,
+    painters: bool,
+    previous: Option<PreparedView>,
+) -> (FrameDamage, Box<Ui<'static, 'static>>) {
+    let viewport = presentation.viewport();
+    let mut extra = FrameDamage::NONE;
+    if screen.debug || footer {
+        extra.add(footer_damage_for(viewport));
+    }
+    let mut ui: Box<Ui<'static, 'static>> = match previous {
+        Some(previous) => {
+            let mut ui = previous.into_ui();
+            ui.reset_headless_replay(screen, presentation);
+            ui
+        }
+        None => Ui::boxed_headless_with_presentation(screen, presentation),
+    };
+    if painters {
+        ui.enable_painters();
+    }
+    ui.set_content_width(content_w(&ui).max(0) as usize);
+    view(snapshot, &mut ui);
+    let damage = ui.paint_measured(
+        BoxConstraints::tight(viewport.width as i32 * PX, viewport.height as i32 * PX),
+        next,
+        source,
+        extra,
+    );
+    if !ui.layout_reused() {
+        ui.geometry_into(layout);
+    }
+    layout.set_page(snapshot.page.code());
+    (damage, ui)
+}
+
+/// Measures a page without pixels and answers the damage [`Panel::view_measured`] would ship.
+#[allow(clippy::too_many_arguments)]
+pub fn measure_view(
+    snapshot: &FrameSnapshot,
+    view: View,
+    screen: PaintScreen,
+    presentation: Presentation,
+    next: &mut FramePrint,
+    source: Source<'_>,
+    footer: bool,
+    layout: &mut Layout,
+) -> FrameDamage {
+    lay_out_view(
+        snapshot,
+        view,
+        screen,
+        presentation,
+        next,
+        source,
+        footer,
+        layout,
+        false,
+        None,
+    )
+    .0
+}
+
+/// Measures a page without pixels and keeps its laid-out tree for painting the frame's strips.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_view(
+    snapshot: &FrameSnapshot,
+    view: View,
+    screen: PaintScreen,
+    presentation: Presentation,
+    next: &mut FramePrint,
+    source: Source<'_>,
+    footer: bool,
+    layout: &mut Layout,
+    previous: Option<PreparedView>,
+) -> (FrameDamage, PreparedView) {
+    let (damage, ui) = lay_out_view(
+        snapshot,
+        view,
+        screen,
+        presentation,
+        next,
+        source,
+        footer,
+        layout,
+        true,
+        previous,
+    );
+    (damage, PreparedView { ui })
+}
+
 /// The footer band the status strip and debug badge draw in. It sits below every page, so it
 /// is damage in its own right and never part of a page's tree.
 pub fn footer_damage() -> DamageRect {
@@ -227,6 +341,12 @@ impl<'a> Panel<'a> {
 
     /// Draws only the footer band into a canvas the caller restricted to its damage.
     pub fn paint_footer(&mut self, snapshot: &FrameSnapshot) {
+        self.draw_footer(snapshot);
+    }
+
+    /// Draws a planned declaration and then its footer into this panel's band canvas.
+    pub fn paint_prepared(&mut self, view: &mut PreparedView, snapshot: &FrameSnapshot) {
+        view.paint_on(&mut self.canvas);
         self.draw_footer(snapshot);
     }
 

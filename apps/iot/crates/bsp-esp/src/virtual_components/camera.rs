@@ -61,9 +61,11 @@ fn window_geometry<S: WindowReadable>(sensor: &mut S) -> Option<WindowGeometry> 
 
 const BYTES_PER_PIXEL: usize = 2;
 
-/// The panel's full size: the picture fills the glass and the readout is drawn over it.
-pub const FRAME_WIDTH: u16 = 320;
-pub const FRAME_HEIGHT: u16 = 240;
+/// The sensor output size; the screen scales it 2x into the panel strips.
+pub const FRAME_WIDTH: u16 = 160;
+pub const FRAME_HEIGHT: u16 = 120;
+/// Sensor pixels read per output pixel: 10 keeps the full 1600x1200 array in view.
+pub const FRAME_RATIO: u16 = 10;
 
 pub const FRAME_BYTES: usize = FRAME_WIDTH as usize * FRAME_HEIGHT as usize * BYTES_PER_PIXEL;
 
@@ -72,10 +74,10 @@ const CHUNK_BYTES: usize = 3840;
 const DESCRIPTORS_PER_FRAME: usize = FRAME_BYTES / CHUNK_BYTES;
 
 // One: the frame period is the sensor's readout, not the drain rate, and a second frame would
-// cost 153,600 B of DRAM that does not fit. Rates in `@/records/iot/camera.md`.
+// double the DRAM the ring needs. Rates in `@/records/iot/camera.md`.
 const RING_FRAMES: usize = 1;
 
-/// 153,600 B: the panel's frame buffer, handed in by the board. DRAM, not PSRAM: the receive
+/// 38,400 B: the sensor's frame, separate from the panel strips. DRAM, not PSRAM: the receive
 /// descriptor and burst bits are gated on internal SRAM, so a PSRAM ring streams scrambled.
 pub const RING_BYTES: usize = FRAME_BYTES * RING_FRAMES;
 
@@ -222,6 +224,19 @@ impl FrameRing {
         }
         Ok(ring)
     }
+
+    /// Reads one completed frame out of the parked ring after the DMA was stopped.
+    pub fn frame(&self, index: usize) -> Option<&[u8]> {
+        if index >= RING_FRAMES {
+            return None;
+        }
+        let start = index * FRAME_BYTES;
+        let slice = &self.buffer[start..start + FRAME_BYTES];
+        DmaAlignedRef::new(slice)
+            .expect("a frame is a whole number of aligned chunks")
+            .invalidate();
+        Some(slice)
+    }
 }
 
 /// A ring being filled.
@@ -247,15 +262,7 @@ impl FrameRingView {
 
     /// The pixels of `index`.
     pub fn frame(&self, index: usize) -> Option<&[u8]> {
-        if index >= RING_FRAMES {
-            return None;
-        }
-        let start = index * FRAME_BYTES;
-        let slice = &self.ring.buffer[start..start + FRAME_BYTES];
-        DmaAlignedRef::new(slice)
-            .expect("a frame is a whole number of aligned chunks")
-            .invalidate();
-        Some(slice)
+        self.ring.frame(index)
     }
 
     fn finished_descriptors(&self) -> usize {
@@ -696,7 +703,7 @@ impl<S: WindowReadable + SensorStart> Gc2145Capture<S> {
 }
 
 impl<S: WindowReadable + SensorStart> FrameSource for Gc2145Capture<S> {
-    fn advance(&mut self, _frame: &mut [u8], now_ms: u64) -> FrameAdvance {
+    fn advance(&mut self, now_ms: u64) -> FrameAdvance {
         let stalled_at = self.finished;
         self.poll(now_ms);
         match self.latest {
@@ -708,6 +715,7 @@ impl<S: WindowReadable + SensorStart> FrameSource for Gc2145Capture<S> {
 
     fn pause(&mut self) {
         self.gate();
+        self.latest = None;
         // A part whose clock stopped resumes from wherever its sequencer froze, so the next
         // bring-up writes the window again and the readout starts at a known boundary.
         self.ready = false;
@@ -724,7 +732,6 @@ impl<S: WindowReadable + SensorStart> FrameSource for Gc2145Capture<S> {
         }
         self.advanced_at = None;
         self.finished = 0;
-        self.latest = None;
         self.rearm_pending = false;
         self.clock.stop();
     }
@@ -764,8 +771,9 @@ impl<S: WindowReadable + SensorStart> FrameSource for Gc2145Capture<S> {
         self.latest = None;
     }
 
-    fn resume(&mut self, _frame: &mut [u8]) {
+    fn resume(&mut self) {
         self.clock.start();
+        self.latest = None;
         let Some((camera, ring)) = self.parked.take() else {
             return;
         };
@@ -780,6 +788,19 @@ impl<S: WindowReadable + SensorStart> FrameSource for Gc2145Capture<S> {
                 self.retried_at_ms = None;
             }
         }
+    }
+
+    fn frame(&self) -> Option<iot_core::drivers::camera::CameraFrame<'_>> {
+        let index = self.latest?;
+        let pixels = match self.transfer.as_ref() {
+            Some(transfer) => transfer.frame(index)?,
+            None => self.parked.as_ref()?.1.frame(index)?,
+        };
+        Some(iot_core::drivers::camera::CameraFrame {
+            pixels,
+            width: FRAME_WIDTH as usize,
+            height: FRAME_HEIGHT as usize,
+        })
     }
 
     fn counters(&self) -> CameraCounters {

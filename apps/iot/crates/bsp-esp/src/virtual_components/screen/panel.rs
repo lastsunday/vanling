@@ -12,37 +12,48 @@ use crate::components::st7789::{St7789, Wire};
 use crate::hardware::{SelfCheck, Status};
 use iot_core::drivers::surface::FrameDamage;
 
-/// The frame the coordinator has just finished painting, handed over without a borrow.
+/// The band the coordinator has just finished painting, handed over without a borrow.
 struct Ticket {
+    slot: u8,
     ptr: *const u8,
     len: usize,
+    /// First screen row this band covers.
+    band_top: u16,
     /// Which pixels changed; the bus ships only these.
     damage: FrameDamage,
 }
 
-// SAFETY: the bytes are the `'static` frame arena the screen draws into, and the handshake is
-// strict: [`Panel::write`] posts one ticket and parks in `SHIPPED.wait()` until it answers, so the
-// coordinator is not touching them and the bus only reads through the pointer.
+// SAFETY: the bytes are the `'static` strip arena the screen draws into, and the handshake is
+// strict: each strip has at most one ticket in flight and [`Panel::wait`] for its slot returns
+// before the coordinator writes that strip again, so the bus only reads pixels nobody overwrites.
 unsafe impl Send for Ticket {}
 
-static REQUESTS: Channel<CriticalSectionRawMutex, Ticket, 1> = Channel::new();
+static REQUESTS: Channel<CriticalSectionRawMutex, Ticket, 2> = Channel::new();
 
-static SHIPPED: Signal<CriticalSectionRawMutex, Result<Wire, Error>> = Signal::new();
+static SHIPPED_0: Signal<CriticalSectionRawMutex, Result<Wire, Error>> = Signal::new();
+static SHIPPED_1: Signal<CriticalSectionRawMutex, Result<Wire, Error>> = Signal::new();
 
-/// The controller's half: it owns the bus and answers one frame at a time.
+/// The controller's half: it owns the bus and answers bands in request order.
 pub struct PanelBus {
     driver: St7789,
 }
 
 impl PanelBus {
-    /// Answers frames for the rest of the boot. Each request is one whole frame.
+    /// Answers bands for the rest of the boot; each ticket names the strip slot it reads.
     pub async fn run(mut self) -> ! {
         loop {
             let ticket = REQUESTS.receive().await;
             // SAFETY: `Ticket`'s own — the bytes outlive the transfer, and the coordinator
-            // does not write them until this answers.
+            // does not write that slot until its completion signal answers.
             let frame = unsafe { core::slice::from_raw_parts(ticket.ptr, ticket.len) };
-            SHIPPED.signal(self.driver.write_frame(frame, ticket.damage).await);
+            let result = self
+                .driver
+                .write_band(frame, ticket.band_top, ticket.damage)
+                .await;
+            match ticket.slot {
+                0 => SHIPPED_0.signal(result),
+                _ => SHIPPED_1.signal(result),
+            }
         }
     }
 }
@@ -80,19 +91,43 @@ impl Panel {
         self.height
     }
 
-    pub(super) fn frame_bytes(&self) -> usize {
-        usize::from(self.width) * usize::from(self.height) * 2
-    }
-
-    pub(super) async fn write(&mut self, frame: &[u8], damage: FrameDamage) -> Result<Wire, Error> {
+    pub(super) async fn submit(
+        &mut self,
+        slot: usize,
+        frame: &[u8],
+        band_top: usize,
+        rows: usize,
+        damage: FrameDamage,
+    ) {
+        debug_assert!(slot < 2);
+        debug_assert!(frame.len() >= usize::from(self.width) * rows * 2);
         REQUESTS
             .send(Ticket {
+                slot: slot as u8,
                 ptr: frame.as_ptr(),
-                len: frame.len(),
+                len: usize::from(self.width) * rows * 2,
+                band_top: band_top as u16,
                 damage,
             })
             .await;
-        SHIPPED.wait().await
+    }
+
+    pub(super) async fn wait(&mut self, slot: usize) -> Result<Wire, Error> {
+        match slot {
+            0 => SHIPPED_0.wait().await,
+            _ => SHIPPED_1.wait().await,
+        }
+    }
+
+    pub(super) async fn write(
+        &mut self,
+        frame: &[u8],
+        band_top: usize,
+        rows: usize,
+        damage: FrameDamage,
+    ) -> Result<Wire, Error> {
+        self.submit(0, frame, band_top, rows, damage).await;
+        self.wait(0).await
     }
 
     pub(super) fn set_backlight(&mut self, level_pct: u8) {

@@ -2,8 +2,7 @@
 
 use crate::shared::model::{DeviceState, DisplayState, LightState, MAX_LIGHTS, SurfaceRole};
 use crate::shared::snapshot::{FrameSnapshot, PageSnapshot};
-use alloc::boxed::Box;
-use core::ptr::addr_of_mut;
+use alloc::rc::Rc;
 use iot_core::demand::{DemandKey, EffectiveDemand};
 
 use super::appearance::{Appearance, Topic};
@@ -13,14 +12,14 @@ use super::projection::{frame_snapshot_into, light_appearance, status_lights};
 /// reports only the appearances that changed, via a callback the render layer fans out to
 /// matching renderers.
 pub struct Differ {
-    last: Option<Box<Baseline>>,
-    /// Reused allocation the next baseline is written into, so a tick does not allocate.
-    scratch: Option<Box<core::mem::MaybeUninit<Baseline>>>,
+    last: Option<Baseline>,
+    /// Spare frame allocation reused once no renderer holds it any more.
+    frame_scratch: Option<Rc<FrameSnapshot>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Baseline {
-    frame: FrameSnapshot,
+    frame: Rc<FrameSnapshot>,
     lights: [LightState; MAX_LIGHTS],
     display: DisplayState,
 }
@@ -29,95 +28,118 @@ impl Differ {
     pub const fn new() -> Self {
         Self {
             last: None,
-            scratch: None,
+            frame_scratch: None,
         }
     }
 
     /// Diff `state` against the last snapshot, invoking `notify` per changed topic; the first
     /// call reports every known topic. Only topics whose selection moved are notified, so a
-    /// renderer never receives an appearance it would have to throw away.
+    /// renderer never receives an appearance it would have to throw away. A frame notification
+    /// also lends the shared snapshot so a renderer can retain it without copying several KB.
     pub fn diff(
         &mut self,
         state: &DeviceState,
         pages: &PageSnapshot,
         demand: &EffectiveDemand,
-        mut notify: impl FnMut(Appearance<'_>),
+        mut notify: impl FnMut(Appearance<'_>, Option<&Rc<FrameSnapshot>>),
     ) -> bool {
-        let mut scratch: Box<core::mem::MaybeUninit<Baseline>> =
-            self.scratch.take().unwrap_or_else(Box::new_uninit);
-        let next_ptr = scratch.as_mut_ptr();
-        // SAFETY: `next_ptr` is a fresh or reused allocation of `Baseline`'s layout. Every field
-        // is overwritten below before the reference is formed, and the baseline has no drop glue.
-        unsafe {
-            frame_snapshot_into(addr_of_mut!((*next_ptr).frame), state, pages, demand);
-            addr_of_mut!((*next_ptr).lights).write(status_lights(state));
-            addr_of_mut!((*next_ptr).display).write(state.display);
-        }
-        // SAFETY: all fields were initialised above.
-        let next: &Baseline = unsafe { &*next_ptr };
-        let display = next.frame.demand.claim(DemandKey::DISPLAY).mode;
+        let next_frame = self.next_frame(state, pages, demand);
+        let next_lights = status_lights(state);
+        let next_display = state.display;
+        let display = next_frame.demand.claim(DemandKey::DISPLAY).mode;
         let display_moved = self
             .last
-            .as_deref()
+            .as_ref()
             .is_none_or(|last| last.frame.demand.claim(DemandKey::DISPLAY).mode != display);
         let sinks_moved = self
             .last
-            .as_deref()
-            .is_none_or(|last| last.display != next.display);
+            .as_ref()
+            .is_none_or(|last| last.display != next_display);
         let surfaces: [bool; MAX_LIGHTS] = core::array::from_fn(|instance| {
             state.surface_roles[instance] != SurfaceRole::Absent
                 && self
                     .last
-                    .as_deref()
-                    .is_none_or(|last| last.lights[instance] != next.lights[instance])
+                    .as_ref()
+                    .is_none_or(|last| last.lights[instance] != next_lights[instance])
         });
         // The screen draws the lights as well as the page, so a surface moving is also a
         // frame move; the reverse is not true, and that is what this selection keeps.
-        let moved = self.last.as_deref() != Some(next) || surfaces.iter().any(|moved| *moved);
+        let moved = self.last.as_ref().is_none_or(|last| {
+            last.frame.as_ref() != next_frame.as_ref()
+                || last.lights != next_lights
+                || last.display != next_display
+        }) || surfaces.iter().any(|moved| *moved);
         if display_moved {
-            notify(Appearance::Demand(display));
+            notify(Appearance::Demand(display), None);
         }
         if sinks_moved {
-            notify(Appearance::Display(next.display));
+            notify(Appearance::Display(next_display), None);
         }
         if moved {
-            notify(Appearance::Frame(&next.frame));
+            notify(Appearance::Frame(next_frame.as_ref()), Some(&next_frame));
         }
         for (instance, moved) in surfaces.iter().enumerate() {
             if *moved {
-                notify(Appearance::Surface {
-                    instance: instance as u8,
-                    light: light_appearance(next.lights[instance]),
-                });
+                notify(
+                    Appearance::Surface {
+                        instance: instance as u8,
+                        light: light_appearance(next_lights[instance]),
+                    },
+                    None,
+                );
             }
         }
         if moved || sinks_moved {
-            // SAFETY: the scratch was fully initialised above.
-            let filled = unsafe { scratch.assume_init() };
-            match self.last.take() {
-                Some(old) => {
-                    self.last = Some(filled);
-                    // The previous baseline's allocation becomes the next scratch slot.
-                    let raw = Box::into_raw(old);
-                    // SAFETY: `MaybeUninit<T>` has the same layout as `T`; the value is valid as
-                    // maybe-uninitialised and will be overwritten before being read again.
-                    scratch =
-                        unsafe { Box::from_raw(raw.cast::<core::mem::MaybeUninit<Baseline>>()) };
-                }
-                None => {
-                    self.last = Some(filled);
-                    scratch = Box::new_uninit();
-                }
+            let previous = self.last.replace(Baseline {
+                frame: next_frame,
+                lights: next_lights,
+                display: next_display,
+            });
+            if let Some(previous) = previous {
+                self.frame_scratch = Some(previous.frame);
             }
+        } else {
+            self.frame_scratch = Some(next_frame);
         }
-        self.scratch = Some(scratch);
         moved || sinks_moved
+    }
+
+    /// Fills a frame allocation in place: reuses the spare when nothing else holds it, and
+    /// otherwise allocates uninitialised so no frame is ever copied after projection.
+    fn next_frame(
+        &mut self,
+        state: &DeviceState,
+        pages: &PageSnapshot,
+        demand: &EffectiveDemand,
+    ) -> Rc<FrameSnapshot> {
+        if let Some(mut frame) = self.frame_scratch.take()
+            && let Some(target) = Rc::get_mut(&mut frame)
+        {
+            let ptr = target as *mut FrameSnapshot;
+            // SAFETY: the allocation is uniquely held; every field is overwritten below
+            // and a `FrameSnapshot` has no drop glue.
+            unsafe {
+                frame_snapshot_into(ptr, state, pages, demand);
+            }
+            return frame;
+        }
+        // Another renderer still holds it; drop this spare and allocate a fresh one.
+        let mut frame = Rc::<FrameSnapshot>::new_uninit();
+        let ptr = Rc::get_mut(&mut frame)
+            .expect("freshly allocated frame is unique")
+            .as_mut_ptr();
+        // SAFETY: `ptr` points to the uninitialised payload of the unique allocation, and
+        // `frame_snapshot_into` writes every field before the `assume_init` below.
+        unsafe {
+            frame_snapshot_into(ptr, state, pages, demand);
+            Rc::<core::mem::MaybeUninit<FrameSnapshot>>::assume_init(frame)
+        }
     }
 
     /// Last diffed appearance for `topic` (or `None` before the first diff), so a freshly
     /// registered renderer can catch up before the next diff.
     pub fn latest(&self, topic: Topic) -> Option<Appearance<'_>> {
-        let last = self.last.as_deref()?;
+        let last = self.last.as_ref()?;
         Some(match topic {
             Topic::Surface(instance) => Appearance::Surface {
                 instance,
@@ -125,7 +147,7 @@ impl Differ {
                     last.lights[usize::from(DeviceState::light_index(instance))],
                 ),
             },
-            Topic::Frame => Appearance::Frame(&last.frame),
+            Topic::Frame => Appearance::Frame(last.frame.as_ref()),
             Topic::Demand => Appearance::Demand(last.frame.demand.claim(DemandKey::DISPLAY).mode),
             Topic::Display => Appearance::Display(last.display),
         })

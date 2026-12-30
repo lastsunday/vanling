@@ -17,7 +17,7 @@ fn first_diff_reports_boot_then_silence() {
             &boot,
             &PageSnapshot::default(),
             &EffectiveDemand::default(),
-            |a| seen.push(Seen::of(a))
+            |a, _| seen.push(Seen::of(a))
         ),
         "first sync is a change"
     );
@@ -42,7 +42,7 @@ fn first_diff_reports_boot_then_silence() {
             &boot,
             &PageSnapshot::default(),
             &EffectiveDemand::default(),
-            |_| {}
+            |_, _| {}
         ),
         "identical state is silent"
     );
@@ -52,7 +52,7 @@ fn first_diff_reports_boot_then_silence() {
             &off,
             &PageSnapshot::default(),
             &EffectiveDemand::default(),
-            |_| {}
+            |_, _| {}
         ),
         "changed state is a change"
     );
@@ -61,7 +61,7 @@ fn first_diff_reports_boot_then_silence() {
             &off,
             &PageSnapshot::default(),
             &EffectiveDemand::default(),
-            |_| {}
+            |_, _| {}
         ),
         "settled state is silent"
     );

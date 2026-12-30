@@ -779,13 +779,13 @@ fn a_lane_that_ends_puts_the_users_page_back() {
 struct NullCamera;
 
 impl FrameSource for NullCamera {
-    fn advance(&mut self, _frame: &mut [u8], _now_ms: u64) -> FrameAdvance {
+    fn advance(&mut self, _now_ms: u64) -> FrameAdvance {
         FrameAdvance::Same
     }
 
     fn pause(&mut self) {}
 
-    fn resume(&mut self, _frame: &mut [u8]) {}
+    fn resume(&mut self) {}
 
     fn counters(&self) -> CameraCounters {
         CameraCounters::ZERO

@@ -64,7 +64,7 @@ pub struct Wire {
 }
 
 impl Wire {
-    const ZERO: Self = Self {
+    pub(crate) const ZERO: Self = Self {
         total: Duration::ZERO,
         longest: Duration::ZERO,
     };
@@ -76,7 +76,7 @@ impl Wire {
         }
     }
 
-    fn merge(&mut self, other: Self) {
+    pub(crate) fn merge(&mut self, other: Self) {
         self.total += other.total;
         self.longest = self.longest.max(other.longest);
     }
@@ -288,22 +288,49 @@ impl St7789 {
         frame: &[u8],
         damage: FrameDamage,
     ) -> Result<Wire, SpiError> {
+        self.write_band(frame, 0, damage).await
+    }
+
+    /// Push one full-width band whose top screen row is `band_top`.
+    pub async fn write_band(
+        &mut self,
+        frame: &[u8],
+        band_top: u16,
+        damage: FrameDamage,
+    ) -> Result<Wire, SpiError> {
+        let width = usize::from(self.width);
+        let stride = width * 2;
+        let band_rows = frame.len() / stride;
+        let top = usize::from(band_top);
+        if band_rows == 0 || top + band_rows > usize::from(self.height) {
+            return Ok(Wire::ZERO);
+        }
         if damage.is_full() {
-            self.spi.window(0, 0, self.width - 1, self.height - 1)?;
-            return self.spi.write_pixels(frame).await;
+            self.spi
+                .window(0, band_top, self.width - 1, (top + band_rows - 1) as u16)?;
+            return self.spi.write_pixels(&frame[..band_rows * stride]).await;
         }
         let mut wire = Wire::ZERO;
         for rect in damage.rects() {
-            wire.merge(self.write_rect(frame, *rect).await?);
+            wire.merge(self.write_rect(frame, top, band_rows, *rect).await?);
         }
         Ok(wire)
     }
 
-    /// One window: the rows of `rect`, each taken from its own place in the frame.
-    async fn write_rect(&mut self, frame: &[u8], rect: DamageRect) -> Result<Wire, SpiError> {
-        let (x0, y0) = (usize::from(rect.x), usize::from(rect.y));
+    /// One window: the rows of `rect`, each taken from its own place in the band.
+    async fn write_rect(
+        &mut self,
+        frame: &[u8],
+        band_top: usize,
+        band_rows: usize,
+        rect: DamageRect,
+    ) -> Result<Wire, SpiError> {
+        let x0 = usize::from(rect.x);
         let x1 = usize::from(rect.right()).min(usize::from(self.width));
-        let y1 = usize::from(rect.bottom()).min(usize::from(self.height));
+        let y0 = usize::from(rect.y).max(band_top);
+        let y1 = usize::from(rect.bottom())
+            .min(band_top + band_rows)
+            .min(usize::from(self.height));
         if x0 >= x1 || y0 >= y1 {
             return Ok(Wire::ZERO);
         }
@@ -313,7 +340,7 @@ impl St7789 {
         let row_bytes = (x1 - x0) * 2;
         let mut wire = Wire::ZERO;
         for row in y0..y1 {
-            let start = row * stride + x0 * 2;
+            let start = (row - band_top) * stride + x0 * 2;
             wire.add(self.spi.write_chunk(&frame[start..start + row_bytes])?);
             if (row - y0) % ROWS_PER_YIELD == ROWS_PER_YIELD - 1 {
                 embassy_futures::yield_now().await;

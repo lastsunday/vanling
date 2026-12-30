@@ -91,15 +91,15 @@ ratio 5 作用在整个 1600×1200 上，`1600÷5` 与 `1200÷5` 都整除，所
 
 所以 PSRAM ring 永远停在官方明确拒绝的配置上，器件写进去的数据是**乱的**；**没有任何设置能到达官方那个状态**。描述符列表也不能指向 PSRAM。内部 DRAM 对齐约束是 32 字节 cache line（`DMA_ALIGNMENT_BYTES`）。
 
-## 150 KB 环就是面板帧缓冲
+## 150 KB 环曾就是面板帧缓冲（2026-12-30 起已拆分）
 
-`[实测]` 产品里这 150 KB 现在是**面板帧缓冲本身**。`FRAME_ARENA`（原 `FRAME_RING`）无条件在 `.bss`，`camera` 已并入板 feature，`--gc-sections` 不再能丢它——150 KB 从「取决于一次链接期 GC」变成链接期确定事实。`cargo check` 不链接、`check-s3` 看不见，只有 `moon run iot:image` / `build-s3` 能证伪。
+`[实测]` 当时产品里这 150 KB 是**面板帧缓冲本身**（2026-12-30 起改为独立 38,400 B 相机 ring + 15,360 B 面板条带，见文末节）。`FRAME_ARENA`（原 `FRAME_RING`）无条件在 `.bss`，`camera` 已并入板 feature，`--gc-sections` 不再能丢它——150 KB 从「取决于一次链接期 GC」变成链接期确定事实。`cargo check` 不链接、`check-s3` 看不见，只有 `moon run iot:image` / `build-s3` 能证伪。
 
 省下的是每帧 150 KB 的 memcpy（约 4.5 ms/次），不是 DRAM：面板原来的 `Vec` 变成这个静态 arena，尺寸相同，`.bss` 净增 14,336 B。差别在 CPU 时间与所有权耦合。
 
-## 相机占满整屏，读数反色叠在画面上
+## 相机占满整屏，读数反色叠在画面上（2026-12-30 前的 320×240 源形态）
 
-`[测试]`（编译期断言）相机画面就是面板整帧：`dvp::FRAME_WIDTH/HEIGHT` 与面板同为 320×240，`RING_BYTES` 等于 `FRAME_ARENA` 的 153,600 B；页面不再保留顶部黑底。传感器 `set_window(320, 240, 5)`：读窗 1600×1200、寄存器读回 1616×1208、输出 320×240；描述符按整帧切 40 段，每段 3,840 B 且 32 B 对齐。
+`[测试]`（编译期断言）当时相机画面就是面板整帧：`dvp::FRAME_WIDTH/HEIGHT` 与面板同为 320×240，`RING_BYTES` 等于 `FRAME_ARENA` 的 153,600 B；页面不再保留顶部黑底。传感器 `set_window(320, 240, 5)`：读窗 1600×1200、寄存器读回 1616×1208、输出 320×240；描述符按整帧切 40 段，每段 3,840 B 且 32 B 对齐。当前 160×120 ratio 10 形态见文末节。
 
 `[实测]` 整屏 `[PROBE] painted` 每 2 s 10–11 个新帧、`691`–`844 KB/s`，即 **5.0–5.5 fps**；产品直入 Camera 页 `11 repaints in 2119 ms`。画面已由人眼确认：整屏 320×240，顶部读数反色叠在画面上，无黑色页眉。
 
@@ -137,7 +137,7 @@ ratio 5 作用在整个 1600×1200 上，`1600÷5` 与 `1200÷5` 都整除，所
 
 ## 帧缓冲持有者是一个值，不是两个标志
 
-`[测试]` 面板与摄像头共用 153,600 B 帧缓冲，谁在写必须只有一个持有者。曾记成两个标志（「摄像头是否在跑」+「CPU 有没有待画颜色」），于是有一种领域里不成立的组合：摄像头在跑**且**没有颜色待画。
+`[测试]` 面板与摄像头曾共用 153,600 B 帧缓冲，谁在写必须只有一个持有者；2026-12-30 起两者存储已独立，但 `FrameOwner` 仍负责相机预览/释放门控。曾记成两个标志（「摄像头是否在跑」+「CPU 有没有待画颜色」），于是有一种领域里不成立的组合：摄像头在跑**且**没有颜色待画。
 
 那一组合出不来，是因为解除它的路被自己守着：`consume()` 只在「有颜色待画」时重绘，而释放摄像头的是 `paint()`；进 Camera 页时颜色被清成「没有」，于是**离开页面时唯一能释放摄像头的调用被自己的守卫挡住**——标志永远为真，屏幕停在最后一帧摄像画面上。
 
@@ -313,7 +313,7 @@ index out of bounds: the len is 5 but the index is 116
 
 `[实测]` 症状是浏览器查看设备摄像头时，JPEG 底部约 12 行间歇出现设备侧 UI 状态带（时间、`CAM`、波形等）。机制：ESP32-S3 的内部 DRAM 不经 D-cache（`soc_internal_memory_cached = false`），`FrameRing`/`SpiDma` 对内部 DRAM 帧缓冲做的 cache invalidate/writeback 是 no-op；面板与相机共用 153,600 B 的 `FRAME_ARENA`（内部 DRAM，`RING_FRAMES = 1`），`CONTENT_BOTTOM = 228` 以下 12 行（320×12 = 7,680 B）正是 40 个 3,840 B 描述符的最后两个。旧 `screen/camera.rs` 的 Stream 分支在 `FrameAdvance != Fresh` 时仍调用 `paint_footer` 写这 12 行，与传感器 DMA 正在填最后两个 descriptor 竞争；下一次 `Fresh` 编码从共享 buffer 逐像素读，便把刚写进去的 footer 编进 JPEG。
 
-`[测试]` 修复把「采集活跃期间不得写 footer」抽成 `iot-core` 的 `CapturePass::{Running, Gated { readout, touched }}` 与 `footer_safe()`：`CameraFeed::capture` 在等待传感器帧（`Running`）时返回 `Running`，`Screen::paint_camera` 的 Stream 分支遇到 `Running` 立即返回，不调用 `paint_footer`；只在时钟已 `gate()` 的 `Gated` 拍允许 `paint_footer`，Fresh 路径先门控再编码发布，超时门控后也返回 `Gated { touched: true }` 强制重绘。回归测试 `a_running_capture_forbids_writing_the_footer_into_the_dma_buffer` 钉住 `Running.footer_safe().is_none()` 与 `Gated` 才可画。
+`[测试]` 修复把「采集活跃期间不得写 footer」抽成 `iot-core` 的 `CapturePass::{Running, Gated { readout, touched }}` 与 `footer_safe()`：`CameraFeed::capture` 在等待传感器帧（`Running`）时返回 `Running`，`Screen::paint_camera` 的 Stream 分支遇到 `Running` 立即返回，不调用 `paint_footer`；只在时钟已 `gate()` 的 `Gated` 拍允许 `paint_footer`，Fresh 路径先门控再编码发布，超时门控后也返回 `Gated { touched: true }` 强制重绘。回归测试 `a_running_capture_forbids_writing_the_footer_into_the_dma_buffer` 钉住 `Running.footer_safe().is_none()` 与 `Gated` 才可画。2026-12-30 起面板条带与相机 ring 已分开，`paint_footer` 只写面板条带，`CapturePass` 门控保留且独立 ring 的表面 `touched` 为 `false`。
 
 `[实测]` 旧固件泄漏帧底部 12 行出现高亮像素（max 255、相邻像素 edge 20.5）；2026-12-24 最终构建在四档全部保存帧上检查底部 320×12（y = 228..239，亮场景）：max 209.8–232.0、mean 77.3–111.7、edge 2.48–4.54，无 footer 文字/图标。本地状态带仍在 `Gated` 拍经 `paint_footer` 更新（逻辑与原有 `FooterPrint`/`footer_damage` 测试不变）。
 
@@ -332,3 +332,13 @@ index out of bounds: the len is 5 but the index is 116
 `[测试]` `SensorStart` 新增 `recover`，S3 板级实现调用 `Gc2145::reinit`（置 `running = false` 后重跑 probe、软复位与整张 `POWER_ON_REGS` 上电表），再重写窗口/镜像并重新读出 ID、几何与颜色。`check_stall` 在 `STALL_MS = 400 ms` 超时后按 `SENSOR_RETRY_MS = 5_000 ms` 冷却触发 `recover()`：成功清 fault/geometry 并 `rearm()`，失败置 `ready = false` 与 fault 并交由页面重试；每帧号前进（`pick.finished > self.finished`）清零冷却时间。`reinit_replays_the_reset_and_power_on_table_on_a_running_part` 钉住重置先于上电表重放且最终回到 RGB565。
 
 `[未验证]` 本轮真机测的是正常运行与 q100 连续出帧，未再次诱发真实 stall 以观察 `[CAM] sensor reinitialized after a stalled stream` / `sensor did not recover from the stall` 日志；恢复链路目前由 `Gc2145::reinit` 单测与代码审查覆盖，真实停流后的复现仍留待台架触发。
+
+## 160×120 源 + 独立 38,400 B ring + 面板条带（2026-12-30）
+
+`[测试]` 相机源改为 **160×120 RGB565**、`FRAME_RATIO = 10`：读窗仍覆盖 1600×1200 阵列（160×120 是 1600×1200 的 1/10 抽取，算术上不裁视野），`FRAME_BYTES = 38,400 B`、`RING_FRAMES = 1`、`RING_BYTES = 38,400 B`、描述符 10 段（每段 3,840 B）。板级 `boards/lckfb_szpi_esp32s3/camera.rs` 用编译期断言钉住 `FRAME_WIDTH/HEIGHT × 2 == 面板 320×240`；`FRAME_ARENA` 是独立内部 SRAM 静态区 38,400 B，面板不再共享它。传感器 `set_window(160, 120, 10)` 的几何与画面 **待真机验证**（本节之前所有 320×240 ratio 5 的实测保留为历史对照）。
+
+`[测试]` 面板改用 `boards/lckfb_szpi_esp32s3/mod.rs` 的 `PANEL_STRIP`（320×24×2 = **15,360 B** 内部 SRAM），`BAND_ROWS = 24`、10 带/帧；`Screen::new` 接受任意整行条带并断言 `strip.len() % stride == 0 && strip.len() / stride <= height && strip.len() > 0`。`ScreenSurface::flush_frame` 逐带调用 `ScreenPainter`，`ScreenTarget.band_top` 指定当前带，`Screen::paint_camera` 排队 pending 后由 `flush_pending` 用 `scale_rgb565_into_band` 把 160×120 放大 2× 到当前 320×24 条带、叠加读数/页脚，再经 ST7789 `write_band` 带窗口裁剪按 damage 下发。两块静态区合计 53,760 B，较原 153,600 B 少 99,840 B。
+
+`[测试]` 条带目标下 `paint_measured` 跳过整屏 clear/set_damage，每带从 ground 整带重绘，`AppPainter` 只在最后一个带提交 `last`/`print`/`layout`/`footer` 并以同一整帧级 damage 让 `flush_pending` 判断发送区域；滚动路径不做 `scroll_blit`（`Source::Diff` + `scroll_damage` 的 `ship` 集合），整帧 host/offscreen 路径保留原 scroll blit。`RemoteOutput` 在条带目标下懒分配整帧聚合各带后才交付 capture/remote（相机资源优先原始 sensor 像素），避免把单条带当整帧。
+
+`[实测，2026-12-30 本机构建验证]` 新静态区尺寸由链接产物确认：`moon run iot:tool -- elf symbol FRAME_ARENA` 报 `+0x9600`（38,400 B），`PANEL_STRIP` 报 `+0x3c00`（15,360 B）；`moon run iot:tool -- elf stack` 报主栈 165,656 B、floor 57,344 B、headroom 108,312 B（旧 153,600 B 布局下为 65,328 B / 余量 7,984 B）。链接通过（`moon run iot:image-s3`，App/part. size 5,793,776/6,291,456 B）；`moon run iot:check-s3`、`iot:check-c6`、`iot:check-host` 通过，`cargo test`：iot-core 168 + 10 integration、iot-app lib 820、test-bsp 112、test-nopage 222 全过。**本条不是台架测量**：硬件帧率/画面/条带 SPI 计时、160×120 ratio 10 视野与 `camera-probe` 真机输出均未复测，留待下一轮烧录。
