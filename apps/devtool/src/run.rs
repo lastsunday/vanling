@@ -130,11 +130,11 @@ pub fn run(args: RunArgs) -> Result<u8, Failure> {
     let needle = args
         .until
         .as_ref()
-        .map(|text| text.to_ascii_lowercase().into_bytes());
+        .map(|text| crate::text::fold(text.as_bytes()));
     let filter = args
         .grep
         .as_ref()
-        .map(|text| text.to_ascii_lowercase().into_bytes());
+        .map(|text| crate::text::fold(text.as_bytes()));
     let mut output = Output::new(args.out.clone(), args.max_bytes, args.max_lines)?;
     let has_until = needle.is_some();
     let mut lines = LineFilter::new(needle, filter, args.context);
@@ -323,11 +323,11 @@ impl LineFilter {
         let until_hit = self
             .until
             .as_deref()
-            .is_some_and(|needle| contains(body, needle));
+            .is_some_and(|needle| crate::text::contains(body, needle));
         let hit = self
             .grep
             .as_deref()
-            .is_none_or(|needle| contains(body, needle));
+            .is_none_or(|needle| crate::text::contains(body, needle));
         if until_hit || hit {
             for pending in self.recent.drain(..) {
                 emit(&pending);
@@ -357,16 +357,6 @@ fn drain(pending: &mut Vec<u8>, output: &mut Output, filter: &mut LineFilter) ->
         }
     }
     matched
-}
-
-fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    if needle.is_empty() {
-        return true;
-    }
-    haystack
-        .to_ascii_lowercase()
-        .windows(needle.len())
-        .any(|window| window == needle)
 }
 
 fn drain_rest(receiver: &Receiver<Vec<u8>>, output: &mut Output, pending: &mut Vec<u8>) {
@@ -404,10 +394,6 @@ fn terminate(child: &mut std::process::Child, pid: i32, grace: Duration) {
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("devtool-run-{}-{name}", std::process::id()))
-    }
-
     fn args(command: &[&str], timeout: &str) -> RunArgs {
         RunArgs {
             timeout: timeout.into(),
@@ -417,7 +403,7 @@ mod tests {
             grep: None,
             context: 0,
             cwd: None,
-            out: Some(scratch("log")),
+            out: Some(crate::scratch("run", "log")),
             max_bytes: 65536,
             max_lines: 0,
             json: false,
@@ -469,13 +455,13 @@ mod tests {
 
     #[test]
     fn a_lowercase_needle_matches_an_uppercase_line() {
-        assert!(contains(b"READY", b"ready"));
-        assert!(!contains(b"boot", b"panic"));
+        assert!(crate::text::contains(b"READY", b"ready"));
+        assert!(!crate::text::contains(b"boot", b"panic"));
     }
 
     #[test]
     fn the_console_stops_at_the_byte_cap_while_the_file_keeps_everything() {
-        let path = scratch("truncate");
+        let path = crate::scratch("run", "truncate");
         let mut output = Output::new(Some(path.clone()), 4, 0).unwrap();
         output.write(b"hello\n").unwrap();
         output.echo(b"hello", true);
@@ -486,7 +472,7 @@ mod tests {
 
     #[test]
     fn the_console_stops_at_the_line_cap() {
-        let path = scratch("linecap");
+        let path = crate::scratch("run", "linecap");
         let mut output = Output::new(Some(path.clone()), 65536, 1).unwrap();
         output.echo(b"first", true);
         output.echo(b"second", true);

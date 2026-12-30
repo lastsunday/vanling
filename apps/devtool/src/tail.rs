@@ -43,14 +43,13 @@ pub fn tail(args: TailArgs) -> Result<u8, Failure> {
     let needle = args
         .until
         .as_ref()
-        .map(|text| text.to_ascii_lowercase().into_bytes());
+        .map(|text| crate::text::fold(text.as_bytes()));
     let filter = args
         .grep
         .as_ref()
-        .map(|text| text.to_ascii_lowercase().into_bytes());
+        .map(|text| crate::text::fold(text.as_bytes()));
     let watch = Watch::default();
-    let started = Instant::now();
-    let deadline = started + Duration::from_secs(args.secs);
+    let deadline = crate::Deadline::new(Duration::from_secs(args.secs));
     let idle = Duration::from_secs(args.idle);
 
     let mut offset = 0;
@@ -115,7 +114,7 @@ pub fn tail(args: TailArgs) -> Result<u8, Failure> {
         if !idle.is_zero() && quiet_since.elapsed() >= idle {
             break Stop::Quiet;
         }
-        if Instant::now() >= deadline {
+        if deadline.expired() {
             break Stop::Deadline;
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -124,7 +123,7 @@ pub fn tail(args: TailArgs) -> Result<u8, Failure> {
         emit(&pending, &watch, needle.as_deref(), filter.as_deref(), true);
     }
 
-    let elapsed = started.elapsed().as_secs_f64();
+    let elapsed = deadline.elapsed().as_secs_f64();
     match stop {
         Stop::Matched => {
             eprintln!(
@@ -152,10 +151,8 @@ fn unanswered(until: Option<&str>) -> Result<u8, Failure> {
 }
 
 fn emit(line: &[u8], watch: &Watch, until: Option<&[u8]>, filter: Option<&[u8]>, show: bool) {
-    let folded = line.to_ascii_lowercase();
-    let found = |needle: &[u8]| {
-        needle.is_empty() || folded.windows(needle.len()).any(|window| window == needle)
-    };
+    let folded = crate::text::fold(line);
+    let found = |needle: &[u8]| crate::text::has(&folded, needle);
     let wanted = until.is_some_and(found);
     if wanted {
         watch.matched.store(true, Ordering::Relaxed);
@@ -175,10 +172,6 @@ fn emit(line: &[u8], watch: &Watch, until: Option<&[u8]>, filter: Option<&[u8]>,
 mod tests {
     use super::*;
 
-    fn scratch(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("devtool-tail-{}-{name}", std::process::id()))
-    }
-
     fn run(
         path: &std::path::Path,
         lines: usize,
@@ -197,7 +190,7 @@ mod tests {
 
     #[test]
     fn a_line_above_the_window_still_matches() {
-        let path = scratch("whole");
+        let path = crate::scratch("tail", "whole");
         std::fs::write(&path, "first\nsecond\nthird\n").unwrap();
         let result = run(&path, 1, 5, Some("FIRST"));
         let _ = std::fs::remove_file(&path);
@@ -206,7 +199,7 @@ mod tests {
 
     #[test]
     fn a_file_that_grows_after_the_start_is_followed() {
-        let path = scratch("grows");
+        let path = crate::scratch("tail", "grows");
         std::fs::write(&path, "compiling\n").unwrap();
         let writer = {
             let path = path.clone();
@@ -227,7 +220,7 @@ mod tests {
 
     #[test]
     fn a_missing_line_is_a_deadline() {
-        let path = scratch("miss");
+        let path = crate::scratch("tail", "miss");
         std::fs::write(&path, "nothing to see\n").unwrap();
         let error = run(&path, 10, 0, Some("Flashing has completed")).unwrap_err();
         let _ = std::fs::remove_file(&path);

@@ -25,6 +25,13 @@ moon run iot:tool -- elf ram --top 20
 - 窗口内所有 `SHF_ALLOC` 且位于 `[起始地址, _stack_end_cpu0)` 的 ELF 段求和为静态占用；段和与窗口底之间的空隙单列为 alignment。
 - `nm` 符号按地址落在静态区间内且大小非零来归属；profile 里登记的内部堆符号（C6 为 `iot_chip_esp::heap::esp32c6::DRAM_HEAP`）单列为 internal heap，其余按大小排序列出最大的固定静态符号。
 
+报表用彩色条形图展示窗口组成、各段与最大符号的占比，并单列 `available RAM`：
+
+- `window free` 是 linkable 窗口内未占用的字节；窗口恰由固定静态、内部堆、主栈与 ROM 栈之和构成，所以通常为 0，行内写出各项之和。
+- `stack above floor` 是主栈高于下限的余量，只能通过调低栈下限回收，不是运行时可分配的堆。
+- `PSRAM free` 在 ELF 里只有窗口大小；`--log` 的 `[HEAP]` 行给出运行时已用与剩余字节并画出占比。
+- `--color auto|always|never` 控制 ANSI 颜色（默认只在终端且未设 `NO_COLOR` 时上色）；条形宽度取 `COLUMNS`，限制在 20–60 列。
+
 芯片 profile 的常量与链接脚本、esp-hal 内存布局一一对应，新增芯片时先补 profile：
 
 - `apps/iot/crates/app/linker/esp32s3-main-stack.x` / `esp32c6-main-stack.x`

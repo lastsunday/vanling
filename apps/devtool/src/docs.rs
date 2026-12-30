@@ -10,8 +10,9 @@ use crate::Failure;
 #[derive(clap::Subcommand)]
 pub enum What {
     /// Verify every translated page; --write recomputes the ones whose source moved on.
-    ///
-    /// `devtool docs translation --write`
+    #[command(after_help = "Examples:\n  \
+            devtool docs translation\n  \
+            devtool docs translation --write")]
     Translation {
         #[arg(long)]
         write: bool,

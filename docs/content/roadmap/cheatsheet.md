@@ -225,7 +225,7 @@ cd apps/server && cargo run -p vanling-server --features cuda -- \
 
 ### devtool {#devtool}
 
-`apps/devtool`，宿主通用命令：等条件、有界执行、跟文件、断言替换、变更检查映射、规则扫描、文档哈希。`--json` 输出 JSONL 摘要。
+`apps/devtool`，宿主通用命令：等条件、有界执行、跟文件、断言替换、变更检查映射、规则扫描、文档哈希。`--json` 输出 JSONL 摘要；每个子命令 `--help` 列出参数与示例。
 
 | 命令 | 用途 | 注意事项 |
 | --- | --- | --- |
@@ -255,10 +255,11 @@ cd apps/server && cargo run -p vanling-server --features cuda -- \
 | `moon run iot:test` | core 与 app（host 后端）测试 | — |
 | `moon run iot:test-bsp` | 板级测试，启用全部组件 feature | — |
 | `moon run iot:test-tool` | `iot-tool` 的 clippy 与测试（宿主侧烧录/日志/ELF 子命令） | — |
+| `moon run iot:tool -- help [<command>]` | 全部命令总览，或单个命令的参数与示例（`<command> --help` 同样可用） | 子命令含 `elf <stack\|ram\|symbol\|addr\|disasm>` 与 `media <audio\|video\|page\|tone\|remote\|file>` |
 | `moon run iot:tool -- log s3 --until panic` | 复位抓串口；见到 `--until`、静默 `--idle` 5 s、或到 `--secs` 即收；`--grep` 只留匹配行，`--out` 仍写全量 | 走 espflash monitor，不能同时跑流量 |
 | `moon run iot:tool -- media audio\|video\|page --host <ip> --key <key> --ca <pem>` | 端到端查音频速率/间隔/电平、视频几何/色彩/块缝、以及“不在 Camera 页也出帧” | 需 `--secs`；失败给非零退出码 |
 | `moon run iot:tool -- elf stack` | 主栈跨度、下限与余量 | 读 S3 产品 ELF |
-| `moon run iot:tool -- elf ram [--chip s3\|c6] [--baseline <elf>] [--log <file>] [--check [<bytes>]]` | 内部 RAM 的静态段、主栈、堆与最大符号；`diff` 对比两镜像，`--log` 对照运行期峰值，`--check`/`--min-stack` 不过则非零退出 | 详见[内存核算](@/development/iot/memory.md) |
+| `moon run iot:tool -- elf ram [--chip s3\|c6] [--baseline <elf>] [--log <file>] [--check [<bytes>]] [--color auto\|always\|never]` | 彩色条形图展示 RAM 组成与各段占比，单列可用 RAM（窗口空闲、栈余量、PSRAM 剩余）；`diff` 对比两镜像，`--log` 对照运行期峰值，`--check`/`--min-stack` 不过则非零退出 | 详见[内存核算](@/development/iot/memory.md) |
 | `moon run iot:smoke-host` | 宿主冒烟 | 命中缓存，`--force` 重放 |
 | `moon run iot:emu-smoke` | `esp-emu` 启动 C6 合并镜像 | 不缓存，每次重新构建与启动 |
 | `moon run iot:build-s3` | 编译 S3 产品镜像 | 只编不烧；内存超限在此暴露 |

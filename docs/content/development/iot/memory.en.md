@@ -3,8 +3,8 @@ title = "RAM Accounting"
 weight = 35
 sort_by = "weight"
 [extra]
-source_file_hash = "2876126ae0f107b8d715fb8bc78bf782f823f0a0"
-translated_at = "2026-12-29T12:25:40Z"
+source_file_hash = "1da72c8b0f8aef05533ac5c385b52719586114d4"
+translated_at = "2026-12-30T10:06:34Z"
 +++
 
 # RAM Accounting
@@ -27,6 +27,13 @@ The internal DRAM window runs from `_stack_end_cpu0` to `_stack_start_cpu0` plus
 - The main stack span is `_stack_start_cpu0 - _stack_end_cpu0`; the floor comes from `ESP_HAL_CONFIG_ENSURE_MAIN_STACK_MINIMUM` in `apps/iot/.cargo/config.toml`, and the report shows the headroom above it.
 - All `SHF_ALLOC` ELF sections inside `[start, _stack_end_cpu0)` are summed as static use; the gap between that sum and the bottom of the window is listed as alignment.
 - `nm` symbols count when they sit inside the static span with non-zero size. Internal heap symbols registered in the profile (C6's `iot_chip_esp::heap::esp32c6::DRAM_HEAP`) are listed separately as internal heap; the rest are sorted by size as the largest fixed static symbols.
+
+The report draws coloured bars for the window composition, each section and the largest symbols, and lists `available RAM` separately:
+
+- `window free` is the unoccupied bytes in the linkable window; the window is exactly fixed static + internal heap + main stack + ROM stack, so it is usually 0 and the line spells out that sum.
+- `stack above floor` is the main stack above its floor; it can only be reclaimed by lowering the floor, not allocated as runtime heap.
+- `PSRAM free` exists in the ELF only as the window size; the `--log` `[HEAP]` line supplies runtime used and free bytes and draws the split.
+- `--color auto|always|never` controls ANSI colour (by default only on a terminal without `NO_COLOR`); bar width comes from `COLUMNS`, clamped to 20–60 columns.
 
 Chip profile constants correspond one-to-one with linker scripts and the esp-hal memory layout; add a profile before adding a chip:
 

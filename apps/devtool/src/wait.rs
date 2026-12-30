@@ -6,25 +6,30 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-use crate::Failure;
+use crate::{Deadline, Failure};
 
 #[derive(clap::Subcommand)]
 pub enum What {
     /// Wait for an HTTP status (GET unless --head).
-    ///
-    /// `devtool wait http http://127.0.0.1:4200/ --timeout 120s`
+    #[command(after_help = "Examples:\n  \
+            devtool wait http http://127.0.0.1:4200/ --timeout 120s\n  \
+            devtool wait http http://127.0.0.1:3000/health --status 200,204 --head")]
     Http(HttpArgs),
     /// Wait for a TCP connect.
-    ///
-    /// `devtool wait tcp 127.0.0.1:3000 --timeout 120s`
+    #[command(after_help = "Examples:\n  \
+            devtool wait tcp 127.0.0.1:3000 --timeout 120s\n  \
+            devtool wait tcp 127.0.0.1:5432 --interval 500ms")]
     Tcp(TcpArgs),
     /// Wait for a file to exist and stop growing; --invert waits for it to go.
-    ///
-    /// `devtool wait file /tmp/build.log --stable 750ms`
+    #[command(after_help = "Examples:\n  \
+            devtool wait file /tmp/build.log --stable 750ms\n  \
+            devtool wait file /tmp/build.log --contains Finished\n  \
+            devtool wait file /tmp/port --invert")]
     File(FileArgs),
     /// Wait for a command to exit 0.
-    ///
-    /// `devtool wait cmd -- curl -fsS http://127.0.0.1:3000/`
+    #[command(after_help = "Examples:\n  \
+            devtool wait cmd -- curl -fsS http://127.0.0.1:3000/\n  \
+            devtool wait cmd --interval 1s -- pg_isready -h 127.0.0.1")]
     Cmd(CmdArgs),
 }
 
@@ -96,29 +101,6 @@ pub fn run(what: What) -> Result<u8, Failure> {
     }
 }
 
-struct Deadline {
-    started: Instant,
-    timeout: Duration,
-}
-
-impl Deadline {
-    fn new(timeout: Duration) -> Self {
-        Self {
-            started: Instant::now(),
-            timeout,
-        }
-    }
-
-    fn expired(&self) -> bool {
-        self.started.elapsed() >= self.timeout
-    }
-
-    fn sleep(&self, interval: Duration) {
-        let remaining = self.timeout.saturating_sub(self.started.elapsed());
-        std::thread::sleep(interval.min(remaining));
-    }
-}
-
 fn http(args: HttpArgs) -> Result<u8, Failure> {
     if !args.url.starts_with("http://") && !args.url.starts_with("https://") {
         return Err(Failure::usage(format!(
@@ -128,12 +110,12 @@ fn http(args: HttpArgs) -> Result<u8, Failure> {
     }
     let accepted = statuses(&args.status_codes)?;
     let interval = crate::duration(&args.common.interval)?;
-    let deadline = Deadline::new(crate::duration(&args.common.timeout)?);
+    let deadline = crate::Deadline::new(crate::duration(&args.common.timeout)?);
     let resource = format!("http {}", args.url);
     let mut attempts = 0;
     loop {
         attempts += 1;
-        let budget = deadline.timeout.saturating_sub(deadline.started.elapsed());
+        let budget = deadline.remaining();
         if let Some(code) = probe_http(&args.url, args.head, budget)?
             && accepted
                 .iter()
@@ -156,7 +138,7 @@ fn http(args: HttpArgs) -> Result<u8, Failure> {
 
 fn tcp(args: TcpArgs) -> Result<u8, Failure> {
     let interval = crate::duration(&args.common.interval)?;
-    let deadline = Deadline::new(crate::duration(&args.common.timeout)?);
+    let deadline = crate::Deadline::new(crate::duration(&args.common.timeout)?);
     let resource = format!("tcp {}", args.target);
     let mut attempts = 0;
     loop {
@@ -180,7 +162,7 @@ fn tcp(args: TcpArgs) -> Result<u8, Failure> {
 fn file(args: FileArgs) -> Result<u8, Failure> {
     let interval = crate::duration(&args.common.interval)?;
     let stable = crate::duration(&args.stable)?;
-    let deadline = Deadline::new(crate::duration(&args.common.timeout)?);
+    let deadline = crate::Deadline::new(crate::duration(&args.common.timeout)?);
     let resource = format!("file {}", args.path.display());
     let needle = args.contains.as_ref().map(|text| text.to_ascii_lowercase());
     let mut settled: Option<(u64, Instant)> = None;
@@ -205,7 +187,7 @@ fn file(args: FileArgs) -> Result<u8, Failure> {
 
 fn command(args: CmdArgs) -> Result<u8, Failure> {
     let interval = crate::duration(&args.common.interval)?;
-    let deadline = Deadline::new(crate::duration(&args.common.timeout)?);
+    let deadline = crate::Deadline::new(crate::duration(&args.common.timeout)?);
     let resource = format!("cmd {}", args.command.join(" "));
     let mut attempts = 0;
     loop {
@@ -239,7 +221,7 @@ fn ready(
     deadline: &Deadline,
     attempts: u32,
 ) -> Result<u8, Failure> {
-    let elapsed = deadline.started.elapsed();
+    let elapsed = deadline.elapsed();
     if common.json {
         println!(
             "{}",
@@ -275,13 +257,13 @@ fn late(
                 "ok": false,
                 "resource": resource,
                 "attempts": attempts,
-                "elapsed_ms": deadline.started.elapsed().as_millis() as u64,
+                "elapsed_ms": deadline.elapsed().as_millis() as u64,
             })
         );
     }
     Err(Failure::deadline(format!(
         "{resource} not ready after {:.1}s ({attempts} attempts)",
-        deadline.timeout.as_secs_f64()
+        deadline.timeout().as_secs_f64()
     )))
 }
 
@@ -391,7 +373,7 @@ fn holds(path: &Path, needle: &str) -> bool {
     if file.read_to_string(&mut text).is_err() {
         return false;
     }
-    text.to_ascii_lowercase().contains(needle)
+    crate::text::contains(text.as_bytes(), needle.as_bytes())
 }
 
 #[cfg(test)]
@@ -405,10 +387,6 @@ mod tests {
             interval: "20ms".into(),
             json: false,
         }
-    }
-
-    fn scratch(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!("devtool-wait-{}-{name}", std::process::id()))
     }
 
     #[test]
@@ -426,7 +404,7 @@ mod tests {
 
     #[test]
     fn a_file_that_appears_later_is_waited_for() {
-        let path = scratch("appears");
+        let path = crate::scratch("wait", "appears");
         let _ = std::fs::remove_file(&path);
         let writer = {
             let path = path.clone();
@@ -450,7 +428,7 @@ mod tests {
 
     #[test]
     fn contains_reads_what_is_already_there() {
-        let path = scratch("contains");
+        let path = crate::scratch("wait", "contains");
         std::fs::write(&path, b"build Finished\n").unwrap();
         let args = FileArgs {
             path: path.clone(),
@@ -466,7 +444,7 @@ mod tests {
 
     #[test]
     fn invert_waits_for_the_file_to_go() {
-        let path = scratch("gone");
+        let path = crate::scratch("wait", "gone");
         std::fs::write(&path, b"here\n").unwrap();
         let args = FileArgs {
             path: path.clone(),
@@ -539,7 +517,7 @@ mod tests {
 
     #[test]
     fn a_plain_file_must_stop_growing() {
-        let path = scratch("stable");
+        let path = crate::scratch("wait", "stable");
         let mut handle = std::fs::File::create(&path).unwrap();
         handle.write_all(b"one\n").unwrap();
         drop(handle);

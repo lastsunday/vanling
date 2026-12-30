@@ -3,7 +3,6 @@
 //! asked of `scripts/iot-xtensa.sh` so the version has one home.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -622,118 +621,6 @@ fn build_ram(
     })
 }
 
-fn percent(part: u64, total: u64) -> f64 {
-    if total == 0 {
-        0.0
-    } else {
-        part as f64 * 100.0 / total as f64
-    }
-}
-
-pub fn format_ram(report: &RamReport, top: usize) -> String {
-    let mut out = String::new();
-    let window = report.window;
-    writeln!(
-        out,
-        "{} internal DRAM window: {} B (linkable)",
-        report.chip.name(),
-        with_commas(window)
-    )
-    .expect("writing to a String cannot fail");
-    writeln!(
-        out,
-        "  fixed static:   {:>10} B  {:>5.1}%",
-        with_commas(report.fixed_static),
-        percent(report.fixed_static, window)
-    )
-    .expect("writing to a String cannot fail");
-    for section in &report.sections {
-        writeln!(
-            out,
-            "    {:<14} {:>10} B",
-            section.name,
-            with_commas(section.size)
-        )
-        .expect("writing to a String cannot fail");
-    }
-    if report.alignment > 0 {
-        writeln!(
-            out,
-            "    {:<14} {:>10} B",
-            "(alignment)",
-            with_commas(report.alignment)
-        )
-        .expect("writing to a String cannot fail");
-    }
-    if report.heap_total > 0 {
-        let names: Vec<&str> = report
-            .heap
-            .iter()
-            .map(|symbol| symbol.name.as_str())
-            .collect();
-        writeln!(
-            out,
-            "  internal heap:  {:>10} B  {:>5.1}%  {}",
-            with_commas(report.heap_total),
-            percent(report.heap_total, window),
-            names.join(", ")
-        )
-        .expect("writing to a String cannot fail");
-    }
-    writeln!(
-        out,
-        "  main stack:     {:>10} B  {:>5.1}%  (floor {} B, above floor {} B)",
-        with_commas(report.stack.span()),
-        percent(report.stack.span(), window),
-        with_commas(report.stack.floor),
-        with_commas(report.stack.headroom())
-    )
-    .expect("writing to a String cannot fail");
-    writeln!(
-        out,
-        "  ROM boot stack: {:>10} B  {:>5.1}%",
-        with_commas(report.rom_stack),
-        percent(report.rom_stack, window)
-    )
-    .expect("writing to a String cannot fail");
-    if let Some(reclaimed) = report.reclaimed {
-        writeln!(
-            out,
-            "  reclaimed DRAM: {:>10} B  (outside the linkable window)",
-            with_commas(reclaimed)
-        )
-        .expect("writing to a String cannot fail");
-    }
-    writeln!(
-        out,
-        "  data cache:     {:>10} B  (outside the linkable window)",
-        with_commas(report.cache)
-    )
-    .expect("writing to a String cannot fail");
-    if let Some(psram) = report.psram {
-        writeln!(
-            out,
-            "  PSRAM window:   {:>10} B  (runtime heap is not in the ELF)",
-            with_commas(psram)
-        )
-        .expect("writing to a String cannot fail");
-    }
-    if top > 0 && !report.symbols.is_empty() {
-        writeln!(out, "\nlargest fixed static symbols:").expect("writing to a String cannot fail");
-        for symbol in report.symbols.iter().take(top) {
-            writeln!(
-                out,
-                "  {:>10} B  {:>5.1}%  {}",
-                with_commas(symbol.size),
-                percent(symbol.size, window),
-                symbol.name
-            )
-            .expect("writing to a String cannot fail");
-        }
-    }
-    out
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delta {
     pub name: String,
@@ -838,119 +725,6 @@ fn map_deltas(old: &BTreeMap<&str, u64>, new: &BTreeMap<&str, u64>, by_delta: bo
     deltas
 }
 
-fn signed_with_commas(value: i64) -> String {
-    if value >= 0 {
-        format!("+{}", with_commas(value as u64))
-    } else {
-        format!("-{}", with_commas(value.unsigned_abs()))
-    }
-}
-
-pub fn format_diff(diff: &RamDiff, top: usize) -> String {
-    let mut out = String::new();
-    writeln!(out, "RAM diff ({}):", diff.chip.name()).expect("writing to a String cannot fail");
-    writeln!(
-        out,
-        "  fixed static:  {} -> {} B ({})",
-        with_commas(diff.old_fixed),
-        with_commas(diff.new_fixed),
-        signed_with_commas(diff.new_fixed as i64 - diff.old_fixed as i64)
-    )
-    .expect("writing to a String cannot fail");
-    if diff.old_heap > 0 || diff.new_heap > 0 {
-        writeln!(
-            out,
-            "  internal heap: {} -> {} B ({})",
-            with_commas(diff.old_heap),
-            with_commas(diff.new_heap),
-            signed_with_commas(diff.new_heap as i64 - diff.old_heap as i64)
-        )
-        .expect("writing to a String cannot fail");
-    }
-    writeln!(
-        out,
-        "  main stack:    {} -> {} B ({})",
-        with_commas(diff.old_stack),
-        with_commas(diff.new_stack),
-        signed_with_commas(diff.new_stack as i64 - diff.old_stack as i64)
-    )
-    .expect("writing to a String cannot fail");
-    if diff.old_floor != diff.new_floor {
-        writeln!(
-            out,
-            "  stack floor:   {} -> {} B ({})",
-            with_commas(diff.old_floor),
-            with_commas(diff.new_floor),
-            signed_with_commas(diff.new_floor as i64 - diff.old_floor as i64)
-        )
-        .expect("writing to a String cannot fail");
-    }
-    writeln!(out, "sections:").expect("writing to a String cannot fail");
-    if diff.sections.is_empty() {
-        writeln!(out, "  (unchanged)").expect("writing to a String cannot fail");
-    } else {
-        for section in &diff.sections {
-            writeln!(
-                out,
-                "  {:>10} B  {}  ({} -> {} B)",
-                signed_with_commas(section.delta),
-                section.name,
-                with_commas(section.old),
-                with_commas(section.new)
-            )
-            .expect("writing to a String cannot fail");
-        }
-    }
-    if top > 0 {
-        let grew: Vec<&Delta> = diff
-            .symbols
-            .iter()
-            .filter(|symbol| symbol.delta > 0)
-            .take(top)
-            .collect();
-        let shrank: Vec<&Delta> = diff
-            .symbols
-            .iter()
-            .rev()
-            .filter(|symbol| symbol.delta < 0)
-            .take(top)
-            .collect();
-        if grew.is_empty() && shrank.is_empty() {
-            writeln!(out, "symbols:\n  (unchanged)").expect("writing to a String cannot fail");
-        } else {
-            if !grew.is_empty() {
-                writeln!(out, "symbol growth:").expect("writing to a String cannot fail");
-                for symbol in grew {
-                    writeln!(
-                        out,
-                        "  {:>10} B  {}  ({} -> {} B)",
-                        signed_with_commas(symbol.delta),
-                        symbol.name,
-                        with_commas(symbol.old),
-                        with_commas(symbol.new)
-                    )
-                    .expect("writing to a String cannot fail");
-                }
-            }
-            if !shrank.is_empty() {
-                writeln!(out, "symbol shrink:").expect("writing to a String cannot fail");
-                for symbol in shrank {
-                    writeln!(
-                        out,
-                        "  {:>10} B  {}  ({} -> {} B)",
-                        signed_with_commas(symbol.delta),
-                        symbol.name,
-                        with_commas(symbol.old),
-                        with_commas(symbol.new)
-                    )
-                    .expect("writing to a String cannot fail");
-                }
-            }
-        }
-    }
-    out
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Peak {
     pub used: u64,
@@ -1038,87 +812,6 @@ fn keep_peak(slot: &mut Option<Peak>, peak: Peak) {
     }
 }
 
-pub fn format_runtime(runtime: &RuntimeLog, report: &RamReport) -> String {
-    let mut out = String::new();
-    let mut any = false;
-    let elf_stack = report.stack.span();
-    if let Some(stack) = runtime.main_stack {
-        let note = if stack == elf_stack {
-            "matches ELF".to_string()
-        } else {
-            format!(
-                "ELF now {} B ({})",
-                with_commas(elf_stack),
-                signed_with_commas(elf_stack as i64 - stack as i64)
-            )
-        };
-        writeln!(
-            out,
-            "  main stack (log): {} B  ({note})",
-            with_commas(stack)
-        )
-        .expect("writing to a String cannot fail");
-        any = true;
-    }
-    if let Some(peak) = runtime.display_peak {
-        writeln!(
-            out,
-            "  display peak:     {} B of {} B  (headroom at log {} B, in ELF {} B)",
-            with_commas(peak.used),
-            with_commas(peak.total),
-            with_commas(peak.total.saturating_sub(peak.used)),
-            with_commas(elf_stack.saturating_sub(peak.used))
-        )
-        .expect("writing to a String cannot fail");
-        any = true;
-    }
-    if let Some(peak) = runtime.encode_base {
-        writeln!(
-            out,
-            "  encode base:      {} B of {} B  (above it in ELF {} B)",
-            with_commas(peak.used),
-            with_commas(peak.total),
-            with_commas(elf_stack.saturating_sub(peak.used))
-        )
-        .expect("writing to a String cannot fail");
-        any = true;
-    }
-    if let Some(peak) = runtime.core1_peak {
-        writeln!(
-            out,
-            "  core 1 peak:      {} B of {} B  (headroom {} B)",
-            with_commas(peak.used),
-            with_commas(peak.total),
-            with_commas(peak.total.saturating_sub(peak.used))
-        )
-        .expect("writing to a String cannot fail");
-        any = true;
-    }
-    if let Some((heap, window)) = runtime.psram_heap {
-        writeln!(
-            out,
-            "  PSRAM heap:       {} B of {} B window",
-            with_commas(heap),
-            with_commas(window)
-        )
-        .expect("writing to a String cannot fail");
-        any = true;
-    }
-    if runtime.panics > 0 || runtime.stack_overflows > 0 {
-        writeln!(
-            out,
-            "  panics in log:    {} (stack overflow: {})",
-            runtime.panics, runtime.stack_overflows
-        )
-        .expect("writing to a String cannot fail");
-        any = true;
-    }
-    if !any {
-        writeln!(out, "  (no memory lines found)").expect("writing to a String cannot fail");
-    }
-    out
-}
-
 fn address_of(symbols: &[Symbol], name: &str) -> Result<u64, String> {
     symbols
         .iter()
@@ -1182,6 +875,10 @@ fn docker(script: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::report::{
+        DOWN_COLOR, FIXED_COLOR, FREE_COLOR, Style, UP_COLOR, cells, composition, format_diff,
+        format_ram, format_runtime,
+    };
 
     const NM: &str = "\
 3fcd97e0 00000000 A _stack_end_cpu0\n\
@@ -1426,7 +1123,7 @@ mod tests {
         assert_eq!(report.stack.headroom(), 8_152);
         assert_eq!(report.symbols.len(), 2);
         assert_eq!(report.symbols[0].name, "FRAME_ARENA");
-        let text = format_ram(&report, 10);
+        let text = format_ram(&report, 10, Style::plain());
         assert!(text.contains("S3 internal DRAM window: 407,312 B"));
         assert!(text.contains("65,496 B"));
         assert!(text.contains("FRAME_ARENA"));
@@ -1464,7 +1161,7 @@ mod tests {
         assert_eq!(report.symbols.len(), 1);
         assert_eq!(report.symbols[0].name, "small_buffer");
         assert_eq!(report.alignment, 0);
-        let text = format_ram(&report, 10);
+        let text = format_ram(&report, 10, Style::plain());
         assert!(text.contains("C6 internal DRAM window: 517,648 B"));
         assert!(text.contains("internal heap:"));
         assert!(text.contains("DRAM_HEAP"));
@@ -1489,7 +1186,7 @@ mod tests {
         assert_eq!(diff.symbols[0].name, "FRAME_ARENA");
         assert_eq!(diff.sections.len(), 1);
         assert_eq!(diff.sections[0].name, ".bss");
-        let text = format_diff(&diff, 10);
+        let text = format_diff(&diff, 10, Style::plain());
         assert!(text.contains("fixed static:  333,624 -> 334,624 B (+1,000)"));
         assert!(text.contains("main stack:    65,496 -> 64,496 B (-1,000)"));
         assert!(text.contains("+1,000 B  FRAME_ARENA"));
@@ -1608,7 +1305,7 @@ Stack overflow detected
     fn runtime_report_compares_log_peaks_with_the_elf_stack() {
         let report = build_ram(Chip::S3, &s3_sections(), &s3_symbols(), s3_stack()).unwrap();
         let runtime = parse_runtime_log(RUNTIME_LOG);
-        let text = format_runtime(&runtime, &report);
+        let text = format_runtime(&runtime, &report, Style::plain());
         assert!(text.contains("main stack (log): 65,496 B  (matches ELF)"));
         assert!(text.contains("display peak:     39,213 B of 65,496 B"));
         assert!(text.contains("in ELF 26,283 B"));
@@ -1616,7 +1313,94 @@ Stack overflow detected
             text.contains("encode base:      29,440 B of 65,496 B  (above it in ELF 36,056 B)")
         );
         assert!(text.contains("PSRAM heap:       6,291,456 B of 8,388,608 B window"));
-        let empty = format_runtime(&RuntimeLog::default(), &report);
+        let empty = format_runtime(&RuntimeLog::default(), &report, Style::plain());
         assert!(empty.contains("(no memory lines found)"));
+    }
+
+    #[test]
+    fn ram_chart_shows_free_and_headroom_and_only_colours_when_asked() {
+        let report = build_ram(Chip::S3, &s3_sections(), &s3_symbols(), s3_stack()).unwrap();
+        let plain = format_ram(&report, 10, Style::plain());
+        assert!(!plain.contains('\x1b'));
+        assert!(plain.contains("composition"));
+        assert!(plain.contains("available RAM"));
+        assert!(plain.contains("window free"));
+        assert!(plain.contains("(fully allocated)"));
+        assert!(plain.contains("stack above floor"));
+        assert!(plain.contains("8,152 B"));
+        assert!(plain.contains("PSRAM free"));
+        assert!(plain.contains("pass --log to measure"));
+        let colored = format_ram(
+            &report,
+            10,
+            Style {
+                color: true,
+                width: 20,
+            },
+        );
+        assert!(colored.contains("\x1b[38;5;39m"));
+        assert!(colored.contains("\x1b[38;5;41m"));
+        assert!(colored.contains("\x1b[0m"));
+        for line in colored.lines().filter(|line| line.contains('[')) {
+            assert!(line.contains("\x1b["));
+        }
+    }
+
+    #[test]
+    fn bar_cells_never_hide_a_nonzero_part_and_fill_their_width() {
+        assert_eq!(cells(0, 100, 20), 0);
+        assert_eq!(cells(1, 1_000_000, 20), 1);
+        assert_eq!(cells(100, 100, 20), 20);
+        assert_eq!(cells(100, 100, 0), 0);
+        let full = vec![(50, '█', FIXED_COLOR), (50, '·', FREE_COLOR)];
+        let bar = composition(&full, 100, Style::plain());
+        assert_eq!(bar.chars().count(), 40);
+        assert_eq!(bar.chars().filter(|c| *c == '█').count(), 20);
+        assert_eq!(bar.chars().filter(|c| *c == '·').count(), 20);
+    }
+
+    #[test]
+    fn runtime_chart_shows_the_psram_free_bytes() {
+        let report = build_ram(Chip::S3, &s3_sections(), &s3_symbols(), s3_stack()).unwrap();
+        let runtime = parse_runtime_log(RUNTIME_LOG);
+        let styled = format_runtime(
+            &runtime,
+            &report,
+            Style {
+                color: true,
+                width: 20,
+            },
+        );
+        assert!(styled.contains("free 2,097,152 B (25.0%)"));
+        assert!(styled.contains("used 75.0% · free 25.0%"));
+        assert!(styled.contains("\x1b[38;5;170m"));
+    }
+
+    #[test]
+    fn diff_bars_use_red_for_growth_and_green_for_shrink() {
+        let old = build_ram(Chip::S3, &s3_sections(), &s3_symbols(), s3_stack()).unwrap();
+        let mut sections = s3_sections();
+        sections[3].size += 1000;
+        let mut symbols = s3_symbols();
+        symbols[2].size += 1000;
+        let stack = Stack {
+            end: s3_stack().end + 1000,
+            ..s3_stack()
+        };
+        let new = build_ram(Chip::S3, &sections, &symbols, stack).unwrap();
+        let diff = diff_reports(&old, &new).unwrap();
+        let styled = format_diff(
+            &diff,
+            10,
+            Style {
+                color: true,
+                width: 20,
+            },
+        );
+        assert!(styled.contains(UP_COLOR));
+        assert!(styled.contains(DOWN_COLOR));
+        let plain = format_diff(&diff, 10, Style::plain());
+        assert!(!plain.contains('\x1b'));
+        assert!(plain.contains("fixed static:  333,624 -> 334,624 B (+1,000)"));
     }
 }

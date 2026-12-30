@@ -2,8 +2,8 @@
 title = "Cheat Sheet"
 weight = 22
 [extra]
-source_file_hash = "5de4fbd5f142ce7849440f17477f726ea7900d60"
-translated_at = "2026-12-29T12:26:06Z"
+source_file_hash = "e6bfab9d9e382fc56757a2af867a0f264037c4a0"
+translated_at = "2026-12-30T10:16:15Z"
 +++
 
 # Cheat Sheet
@@ -228,7 +228,7 @@ cd apps/server && cargo run -p vanling-server --features cuda -- \
 
 ### devtool {#devtool}
 
-`apps/devtool`, generic host commands: wait for a condition, bounded execution, follow a file, asserted replacement, change-to-check mapping, rule scanning, doc hashes. `--json` emits a JSONL summary.
+`apps/devtool`, generic host commands: wait for a condition, bounded execution, follow a file, asserted replacement, change-to-check mapping, rule scanning, doc hashes. `--json` emits a JSONL summary; every subcommand's `--help` lists its flags and examples.
 
 | Command | Purpose | Notes |
 | --- | --- | --- |
@@ -258,10 +258,11 @@ Exit codes: `0` satisfied, `1` ran but the condition was false, `2` usage, `3` p
 | `moon run iot:test` | core and app (host backend) tests | — |
 | `moon run iot:test-bsp` | Board-level tests with every component feature | — |
 | `moon run iot:test-tool` | `iot-tool`'s clippy and tests (host-side flash/log/ELF subcommands) | — |
+| `moon run iot:tool -- help [<command>]` | Overview of all commands, or one command's flags and examples (`<command> --help` works too) | Subcommands include `elf <stack\|ram\|symbol\|addr\|disasm>` and `media <audio\|video\|page\|tone\|remote\|file>` |
 | `moon run iot:tool -- log s3 --until panic` | Reset and capture; stops at the `--until` line, after `--idle` 5 quiet seconds, or at the `--secs` cap; `--grep` keeps matching lines, `--out` still gets everything | Goes through `espflash monitor`, so no traffic at the same time |
 | `moon run iot:tool -- media audio\|video\|page --host <ip> --key <key> --ca <pem>` | End-to-end checks of audio rate/gap/level, video geometry/colour/block seam, and "frames even away from the Camera page" | Takes `--secs`; a failure exits non-zero |
 | `moon run iot:tool -- elf stack` | Main-stack span, floor and headroom | Reads the S3 product ELF |
-| `moon run iot:tool -- elf ram [--chip s3\|c6] [--baseline <elf>] [--log <file>] [--check [<bytes>]]` | Static sections, main stack, heap and largest symbols of internal RAM; `diff` compares two images, `--log` matches runtime peaks, `--check`/`--min-stack` exit non-zero on failure | See [RAM Accounting](@/development/iot/memory.en.md) |
+| `moon run iot:tool -- elf ram [--chip s3\|c6] [--baseline <elf>] [--log <file>] [--check [<bytes>]] [--color auto\|always\|never]` | Coloured bars for RAM composition and each section, plus available RAM (window free, stack headroom, PSRAM free); `diff` compares two images, `--log` matches runtime peaks, `--check`/`--min-stack` exit non-zero on failure | See [RAM Accounting](@/development/iot/memory.en.md) |
 | `moon run iot:smoke-host` | Host smoke run | Hits the cache; replay with `--force` |
 | `moon run iot:emu-smoke` | Boot the merged C6 image through `esp-emu` | Not cached; rebuilds and boots on every run |
 | `moon run iot:build-s3` | Build the S3 product image | Builds without flashing; memory exhaustion shows up here |
