@@ -10,6 +10,7 @@ use crate::drivers::network::NetworkCommand;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SystemCommand {
     Reboot,
+    SetClock(crate::shared::model::CivilTime),
 }
 
 /// The outbound half of an applied intent: everything the model cannot do itself. HTTP is not

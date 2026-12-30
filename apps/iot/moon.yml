@@ -62,7 +62,7 @@ tasks:
   test-bsp:
     command: >-
       cargo test -p iot-bsp-esp --no-default-features
-      --features qmi8658,pca9557,es7210,es8311,gc2145,ft6336
+      --features qmi8658,pca9557,es7210,es8311,gc2145,ft6336,bmp180,ds3231,pcf8591,dht12
     deps:
       - ~:check
 
@@ -197,6 +197,12 @@ tasks:
         --target xtensa-esp32s3-none-elf \
         -Z build-std=core,alloc \
         --no-default-features --features lckfb-szpi-esp32s3,console-auto,panel-bench
+      # The standalone sensor probe shares the same S3 product sensor feature set.
+      bash ../../scripts/iot-xtensa.sh check -p iot-app \
+        --bin sensor-probe \
+        --target xtensa-esp32s3-none-elf \
+        -Z build-std=core,alloc \
+        --no-default-features --features lckfb-szpi-esp32s3,sensors,console-auto
     inputs:
       - '@group(build-inputs)'
 
@@ -420,6 +426,32 @@ tasks:
     options:
       persistent: true
       cache: false
+
+  # The standalone bench sensor probe on the shared 100 kHz product bus.
+  probe-sensor-s3:
+    script: |
+      bash ../../scripts/iot-xtensa.sh build --release -p iot-app --bin sensor-probe \
+        --target xtensa-esp32s3-none-elf \
+        -Z build-std=core,alloc \
+        --no-default-features --features lckfb-szpi-esp32s3,sensors,console-auto
+    inputs:
+      - '@group(build-inputs)'
+    outputs:
+      - 'target/xtensa-esp32s3-none-elf/release/sensor-probe'
+    deps:
+      - ~:check-s3
+    options:
+      runInCI: false
+
+  flash-probe-sensor-s3:
+    script: |
+      cargo run --quiet -p iot-tool -- flash s3 target/xtensa-esp32s3-none-elf/release/sensor-probe
+    deps:
+      - ~:probe-sensor-s3
+    options:
+      persistent: true
+      cache: false
+      runInCI: false
 
   # The speaker playing while the microphone listens, with the canceller fed both.
   probe-echo-s3:

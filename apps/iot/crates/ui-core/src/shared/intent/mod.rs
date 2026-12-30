@@ -16,7 +16,9 @@ use crate::drivers::network::{AccessPoint, Credentials, LinkStatus, Ssid};
 use crate::drivers::playback::Sound;
 use crate::light::Effect;
 use crate::shared::i18n::Lang;
-use crate::shared::model::{DisplayPolicy, GlowScope, RemoteMark, TimeOfDay};
+use crate::shared::model::{
+    ClockWrite, DisplayPolicy, GlowScope, RemoteMark, TimeOfDay, UtcOffset,
+};
 use crate::shared::ui::foundation::tag::Tag;
 use crate::ui::{Rect, ThemeId};
 use crate::web::WebConfig;
@@ -109,6 +111,14 @@ pub enum SystemIntent {
     Reboot,
     /// A network time source or an RTC reported UTC time of day.
     SetTime(TimeOfDay),
+    /// Latest optional-sensor inventory published by the sensor worker.
+    Sensors(crate::shared::model::SensorSnapshot),
+    /// Write the full calendar clock (UTC); the sensor worker owns the RTC bus.
+    SetClock(crate::shared::model::CivilTime),
+    /// Change the fixed local display offset; the network worker persists it.
+    SetTimezone(UtcOffset),
+    /// Worker report of an RTC write result.
+    ClockWrite(ClockWrite),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -257,7 +267,9 @@ impl BusinessIntent {
                 intent,
                 RecordingIntent::SessionStop | RecordingIntent::SessionStopPlay
             ),
-            Self::System(SystemIntent::Reboot)
+            Self::System(
+                SystemIntent::Reboot | SystemIntent::SetClock(_) | SystemIntent::SetTimezone(_),
+            )
             | Self::Menu(_)
             | Self::Settings(_)
             | Self::Clipboard(_)
@@ -268,7 +280,9 @@ impl BusinessIntent {
             Self::Display(intent) => {
                 !matches!(intent, DisplayIntent::RemoteIdle | DisplayIntent::Wake)
             }
-            Self::System(SystemIntent::SetTime(_)) => false,
+            Self::System(
+                SystemIntent::SetTime(_) | SystemIntent::Sensors(_) | SystemIntent::ClockWrite(_),
+            ) => false,
         }
     }
 
@@ -298,7 +312,12 @@ impl BusinessIntent {
             | Self::Certificate(_) => RemoteMark::Set,
             Self::Link(_) => return None,
             Self::System(SystemIntent::Reboot) => RemoteMark::Reboot,
-            Self::System(SystemIntent::SetTime(_)) => return None,
+            Self::System(SystemIntent::SetClock(_) | SystemIntent::SetTimezone(_)) => {
+                RemoteMark::Set
+            }
+            Self::System(
+                SystemIntent::SetTime(_) | SystemIntent::Sensors(_) | SystemIntent::ClockWrite(_),
+            ) => return None,
         })
     }
 }
@@ -810,10 +829,12 @@ mod tests {
     fn the_intent_ring_fits_the_audio_capture_window() {
         const RING_BYTES: usize = 8 * core::mem::size_of::<Intent>();
         const SAMPLE_BYTES: usize = core::mem::size_of::<crate::drivers::audio::AudioSample>();
-        assert!(
-            RING_BYTES < SAMPLE_BYTES,
-            "{RING_BYTES} bytes of intents do not fit in one {SAMPLE_BYTES}-byte sample"
-        );
+        const {
+            assert!(
+                RING_BYTES < SAMPLE_BYTES,
+                "the intent ring must fit in one captured audio sample"
+            );
+        }
     }
 
     #[test]

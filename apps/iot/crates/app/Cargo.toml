@@ -55,6 +55,11 @@ name = "echo-probe"
 path = "src/bin/echo-probe.rs"
 required-features = ["lckfb-szpi-esp32s3"]
 
+[[bin]]
+name = "sensor-probe"
+path = "src/bin/sensor-probe.rs"
+required-features = ["lckfb-szpi-esp32s3", "sensors"]
+
 # Radio, IP stack and credentials only: no panel, touch, motion or audio.
 # Credentials come from the build (`FORWARDED_ENV`); a build without them says so.
 [[bin]]
@@ -115,6 +120,7 @@ lckfb-szpi-esp32s3 = [
   "esp32s3",
   "dep:iot-bsp-esp",
   "iot-bsp-esp/lckfb-szpi-esp32s3",
+  "sensors",
   "wifi",
   "localpage",
   "tls",
@@ -123,6 +129,8 @@ lckfb-szpi-esp32s3 = [
 # The camera alone, for `check-features` and a board that mounts a sensor the product does
 # not draw. Not a product tier: the panel allocates the buffer either way.
 camera = ["iot-bsp-esp/camera"]
+# Optional I²C sensors (BMP180, DS3231, PCF8591, DHT12) on the shared 100 kHz S3 bus.
+sensors = ["iot-bsp-esp/sensors"]
 
 # Page model and snapshot/scene inputs: no pixels and no panel output.
 page-model = ["iot-ui-core/page-model"]

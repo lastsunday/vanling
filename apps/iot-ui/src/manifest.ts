@@ -66,6 +66,7 @@ export const KNOWN_FIELDS = [
   'volume',
   'recordings',
   'server',
+  'sensors',
 ] as const;
 
 const MODULE_VIEW: Record<string, View> = {
@@ -320,6 +321,7 @@ export const SUMMARY_FIELDS = [
   'volume',
   'recordings',
   'server',
+  'sensors',
 ] as const;
 
 export function fieldsForModule(module: ManifestModule): string[] | null {

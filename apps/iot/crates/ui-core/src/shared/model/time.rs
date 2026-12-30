@@ -38,6 +38,94 @@ impl MonthDay {
     }
 }
 
+/// Fixed minute offset from UTC. Only offsets in quarter-hour steps are accepted; no IANA
+/// zones or daylight-saving rules live on the device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct UtcOffset(i16);
+
+impl UtcOffset {
+    pub const MIN_MINUTES: i16 = -720;
+    pub const MAX_MINUTES: i16 = 840;
+    pub const STEP_MINUTES: i16 = 15;
+    pub const DEFAULT_MINUTES: i16 = 480;
+
+    pub const fn from_minutes(minutes: i16) -> Option<Self> {
+        if minutes >= Self::MIN_MINUTES
+            && minutes <= Self::MAX_MINUTES
+            && minutes % Self::STEP_MINUTES == 0
+        {
+            Some(Self(minutes))
+        } else {
+            None
+        }
+    }
+
+    pub const fn minutes(self) -> i16 {
+        self.0
+    }
+
+    /// The next quarter-hour option, wrapping at the top of the range.
+    pub const fn next(self) -> Self {
+        if self.0 >= Self::MAX_MINUTES {
+            Self::from_minutes_unchecked(Self::MIN_MINUTES)
+        } else {
+            Self::from_minutes_unchecked(self.0 + Self::STEP_MINUTES)
+        }
+    }
+
+    /// The previous quarter-hour option, wrapping at the bottom of the range.
+    pub const fn prev(self) -> Self {
+        if self.0 <= Self::MIN_MINUTES {
+            Self::from_minutes_unchecked(Self::MAX_MINUTES)
+        } else {
+            Self::from_minutes_unchecked(self.0 - Self::STEP_MINUTES)
+        }
+    }
+
+    const fn from_minutes_unchecked(minutes: i16) -> Self {
+        Self(minutes)
+    }
+
+    /// A fixed `UTC±HH:MM` label.
+    pub const fn label(self) -> OffsetLabel {
+        let sign = if self.0 < 0 { b'-' } else { b'+' };
+        let magnitude = self.0.unsigned_abs();
+        let hours = magnitude / 60;
+        let minutes = magnitude % 60;
+        OffsetLabel {
+            bytes: [
+                b'U',
+                b'T',
+                b'C',
+                sign,
+                b'0' + (hours / 10) as u8,
+                b'0' + (hours % 10) as u8,
+                b':',
+                b'0' + (minutes / 10) as u8,
+                b'0' + (minutes % 10) as u8,
+            ],
+        }
+    }
+}
+
+impl Default for UtcOffset {
+    fn default() -> Self {
+        Self(Self::DEFAULT_MINUTES)
+    }
+}
+
+/// The nine ASCII bytes of a [`UtcOffset`] label, avoiding allocation in the footer/page path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct OffsetLabel {
+    bytes: [u8; 9],
+}
+
+impl OffsetLabel {
+    pub const fn as_bytes(&self) -> &[u8; 9] {
+        &self.bytes
+    }
+}
+
 /// A wall-clock time, to the second.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct TimeOfDay {

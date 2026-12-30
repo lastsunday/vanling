@@ -13,9 +13,9 @@ use crate::drivers::surface::{FpsSource, MAX_LIGHTS};
 use crate::shared::i18n::Lang;
 use crate::shared::model::DeviceState;
 use crate::shared::model::{
-    AudioPhase, Backed, Backlight, CertificateState, Clipboard, DeviceFacts, DiagnosticsState,
-    GlassBreath, Glow, Health, HttpState, InputMark, LinkMark, MAX_RECORDINGS, PlaybackPhase,
-    RecordingSummary, ServerState, SurfaceRole, TimeOfDay,
+    AudioPhase, Backed, Backlight, CertificateState, Clipboard, ClockWrite, DeviceFacts,
+    DiagnosticsState, GlassBreath, Glow, Health, HttpState, InputMark, LinkMark, MAX_RECORDINGS,
+    PlaybackPhase, RecordingSummary, ServerState, SurfaceRole, TimeOfDay, UtcOffset,
 };
 use crate::shared::route::PageId;
 use crate::ui::ThemeId;
@@ -274,7 +274,12 @@ impl DeviceState {
             input_alpha,
             link_notice,
             link_alpha,
-            clock: self.status.clock(),
+            clock: self.status.clock().map(|utc| {
+                let seconds = (i64::from(utc.day_seconds())
+                    + i64::from(self.timezone.minutes()) * 60)
+                    .rem_euclid(86_400);
+                TimeOfDay::from_day_seconds(seconds as u32)
+            }),
             link,
             attitude,
             playback_wave,
@@ -382,6 +387,9 @@ pub struct FrameSnapshot {
     pub server: ServerState,
     pub certificate: CertificateState,
     pub diagnostics: DiagnosticsState,
+    pub sensors: crate::shared::model::SensorSnapshot,
+    pub timezone: UtcOffset,
+    pub clock_write: ClockWrite,
     pub clock_mhz: u16,
     pub uptime_secs: u32,
     pub actions: u32,
@@ -442,6 +450,8 @@ impl PartialEq for FrameSnapshot {
             && self.camera == other.camera
             && self.motion_caps == other.motion_caps
             && self.clipboard == other.clipboard
+            && self.timezone == other.timezone
+            && self.clock_write == other.clock_write
     }
 }
 

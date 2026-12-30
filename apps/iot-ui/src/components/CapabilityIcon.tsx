@@ -1,6 +1,7 @@
 import type { CapabilityId } from '../capabilities';
 import {
   CameraIcon,
+  ClockIcon,
   LampIcon,
   MicIcon,
   MotionIcon,
@@ -9,6 +10,7 @@ import {
   ServerIcon,
   SignalIcon,
   SunIcon,
+  ThermometerIcon,
 } from './Icons';
 
 /** One glyph per device role or backed capability. */
@@ -32,5 +34,9 @@ export function CapabilityIcon({ id, size = 15 }: { id: CapabilityId; size?: num
       return <RecordIcon size={size} />;
     case 'server':
       return <ServerIcon size={size} />;
+    case 'environment':
+      return <ThermometerIcon size={size} />;
+    case 'clock':
+      return <ClockIcon size={size} />;
   }
 }

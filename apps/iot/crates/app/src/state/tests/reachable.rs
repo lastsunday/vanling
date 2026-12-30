@@ -477,6 +477,7 @@ fn carry_out(manager: &mut DeviceManager, command: NetworkCommand) {
         | NetworkCommand::SetWeb(_)
         | NetworkCommand::SetCertNames(_)
         | NetworkCommand::RegenerateCa
+        | NetworkCommand::SetTimezone(_)
         | NetworkCommand::SplashOver { .. } => {}
     }
 }

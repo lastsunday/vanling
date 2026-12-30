@@ -11,12 +11,13 @@ use crate::web::json::{
 use crate::web::wire::{Bounded, Sink, push_i64, push_usize};
 
 use crate::shared::model::{
-    CertInfo, DeviceState, GlowScope, LightState, MAX_LIGHTS, MAX_RECORDINGS, SurfaceRole,
+    CertInfo, CivilTime, DeviceState, GlowScope, LightState, MAX_LIGHTS, MAX_RECORDINGS,
+    MAX_SENSOR_ENTRIES, SENSOR_ABSENT, SensorEntry, SurfaceRole, UtcOffset,
 };
 use crate::shared::route::PageId;
 
 /// The largest state document this build can write. A worst-case test pins the real one under it.
-pub const STATE_BYTES: usize = 1_920;
+pub const STATE_BYTES: usize = 3_072;
 
 /// One bit per top-level group, so a page can subscribe to the parts it draws.
 pub const FIELD_PAGE: u32 = 1 << 0;
@@ -38,6 +39,7 @@ pub const FIELD_VOLUME: u32 = 1 << 15;
 pub const FIELD_RECORDINGS: u32 = 1 << 16;
 pub const FIELD_SERVER: u32 = 1 << 17;
 pub const FIELD_DISPLAY: u32 = 1 << 18;
+pub const FIELD_SENSORS: u32 = 1 << 19;
 pub const FIELD_ALL: u32 = u32::MAX;
 
 /// A group's name as the page names it; `None` for a name this build has no group for.
@@ -62,6 +64,7 @@ pub fn field_mask(name: &str) -> Option<u32> {
         "recordings" => FIELD_RECORDINGS,
         "server" => FIELD_SERVER,
         "display" => FIELD_DISPLAY,
+        "sensors" => FIELD_SENSORS,
         _ => return None,
     })
 }
@@ -216,6 +219,19 @@ pub struct WebState {
     pub level: u16,
     pub recordings: [WebRecording; MAX_RECORDINGS],
     pub recording_count: u8,
+    /// `0` unsupported, `1` no hardware, `2` present but no valid reading, `3` valid.
+    pub env_availability: u8,
+    /// Present environment slots (BMP180, DHT12, PCF8591), never the RTC.
+    pub env_sensors: [SensorEntry; MAX_SENSOR_ENTRIES],
+    pub env_sensor_count: u8,
+    /// `0` unsupported, `1` no hardware, `2` present but invalid, `3` valid time.
+    pub clock_availability: u8,
+    /// Local wall time converted from the RTC's stored UTC with `timezone`.
+    pub clock_time: Option<CivilTime>,
+    /// Fixed local display offset in minutes from UTC.
+    pub timezone: UtcOffset,
+    /// `0` idle, `1` saving, `2` confirmed, `3` failed.
+    pub clock_write: u8,
 }
 
 impl WebState {
@@ -235,6 +251,18 @@ impl WebState {
             Some(ap) => (Some(ap.channel), Some(ap.rssi), Some(ap.secured)),
             None => (None, None, None),
         };
+        let mut env_sensors = [SensorEntry::empty(); MAX_SENSOR_ENTRIES];
+        let mut env_sensor_count = 0u8;
+        for entry in state
+            .sensors
+            .entries()
+            .iter()
+            .copied()
+            .filter(|entry| entry.is_environment() && entry.state() != SENSOR_ABSENT)
+        {
+            env_sensors[usize::from(env_sensor_count)] = entry;
+            env_sensor_count += 1;
+        }
         Self {
             page: state.page().code(),
             phase: phase_code(link.phase),
@@ -358,6 +386,34 @@ impl WebState {
                 recordings
             },
             recording_count: state.recording.items().len() as u8,
+            env_availability: if !state.sensors.supported {
+                0
+            } else if state.sensors.environment_valid() {
+                3
+            } else if state.sensors.environment_present() {
+                2
+            } else {
+                1
+            },
+            env_sensors,
+            env_sensor_count,
+            clock_availability: if !state.sensors.supported {
+                0
+            } else if state.sensors.clock().is_some() {
+                3
+            } else if state.sensors.clock_present() || state.sensors.clock_invalid() {
+                2
+            } else {
+                1
+            },
+            clock_time: state.local_clock(),
+            timezone: state.timezone,
+            clock_write: match state.clock_write {
+                crate::shared::model::ClockWrite::Idle => 0,
+                crate::shared::model::ClockWrite::Saving => 1,
+                crate::shared::model::ClockWrite::Confirmed => 2,
+                crate::shared::model::ClockWrite::Failed => 3,
+            },
         }
     }
 
@@ -410,6 +466,79 @@ impl WebState {
             && (mask & FIELD_MOTION == 0 || self.write_motion(out, comma))
             && (mask & FIELD_LEVEL == 0 || push_number(out, comma, "level", i64::from(self.level)))
             && (mask & FIELD_RECORDINGS == 0 || self.write_recordings(out, comma))
+            && (mask & FIELD_SENSORS == 0 || self.write_sensors(out, comma))
+    }
+
+    fn write_sensors(&self, out: &mut impl Sink, comma: &mut bool) -> bool {
+        let clock = self.clock_time.unwrap_or_default();
+        push_number(
+            out,
+            comma,
+            "env_availability",
+            i64::from(self.env_availability),
+        ) && push_number(
+            out,
+            comma,
+            "clock_availability",
+            i64::from(self.clock_availability),
+        ) && push_number(
+            out,
+            comma,
+            "timezone_minutes",
+            i64::from(self.timezone.minutes()),
+        ) && push_number(out, comma, "clock_write", i64::from(self.clock_write))
+            && push_number(out, comma, "clock_year", i64::from(clock.year))
+            && push_number(out, comma, "clock_month", i64::from(clock.month))
+            && push_number(out, comma, "clock_date", i64::from(clock.date))
+            && push_number(out, comma, "clock_hour", i64::from(clock.hour))
+            && push_number(out, comma, "clock_minute", i64::from(clock.minute))
+            && push_number(out, comma, "clock_second", i64::from(clock.second))
+            && self.write_env_sensors(out, comma)
+    }
+
+    fn write_env_sensors(&self, out: &mut impl Sink, comma: &mut bool) -> bool {
+        push_field(out, comma, "env_sensors")
+            && out.write(b"[")
+            && {
+                let count = usize::from(self.env_sensor_count).min(MAX_SENSOR_ENTRIES);
+                self.env_sensors[..count]
+                    .iter()
+                    .enumerate()
+                    .all(|(index, entry)| {
+                        let mut field = false;
+                        out.write(if index == 0 { &b""[..] } else { &b","[..] })
+                            && out.write(b"{")
+                            && push_number(out, &mut field, "kind", i64::from(entry.kind()))
+                            && push_number(out, &mut field, "address", i64::from(entry.address()))
+                            && push_number(out, &mut field, "state", i64::from(entry.state()))
+                            && match entry.temperature_c_x10() {
+                                Some(value) => push_number(
+                                    out,
+                                    &mut field,
+                                    "temperature_c10",
+                                    i64::from(value),
+                                ),
+                                None => true,
+                            }
+                            && match entry.humidity_rh_x10() {
+                                Some(value) => push_number(
+                                    out,
+                                    &mut field,
+                                    "humidity_rh_x10",
+                                    i64::from(value),
+                                ),
+                                None => true,
+                            }
+                            && match entry.pressure_pa() {
+                                Some(value) => {
+                                    push_number(out, &mut field, "pressure_pa", i64::from(value))
+                                }
+                                None => true,
+                            }
+                            && out.write(b"}")
+                    })
+            }
+            && out.write(b"]")
     }
 
     fn write_diff(&self, out: &mut impl Sink, comma: &mut bool, prev: &Self, mask: u32) -> bool {
@@ -510,6 +639,18 @@ impl WebState {
         if mask & FIELD_RECORDINGS != 0
             && self.recordings != prev.recordings
             && !self.write_recordings(out, comma)
+        {
+            return false;
+        }
+        if mask & FIELD_SENSORS != 0
+            && (self.env_availability != prev.env_availability
+                || self.env_sensor_count != prev.env_sensor_count
+                || self.env_sensors != prev.env_sensors
+                || self.clock_availability != prev.clock_availability
+                || self.clock_time != prev.clock_time
+                || self.timezone != prev.timezone
+                || self.clock_write != prev.clock_write)
+            && !self.write_sensors(out, comma)
         {
             return false;
         }

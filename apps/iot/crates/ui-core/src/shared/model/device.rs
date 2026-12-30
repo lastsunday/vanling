@@ -10,9 +10,10 @@ use crate::shared::route::{Navigator, PageId};
 use crate::ui::ThemeId;
 
 use super::{
-    AudioState, Backed, Backlight, CertificateState, Clipboard, DiagnosticsState, DisplayState,
-    Glow, HttpState, LightState, MAX_LIGHTS, MotionState, NetworkState, Notice, NoticeKind,
-    PlaybackState, RecordingState, ServerState, StatusBand, SurfaceRole, TouchState,
+    AudioState, Backed, Backlight, CertificateState, CivilTime, Clipboard, ClockWrite,
+    DiagnosticsState, DisplayState, Glow, HttpState, LightState, MAX_LIGHTS, MotionState,
+    NetworkState, Notice, NoticeKind, PlaybackState, RecordingState, SensorSnapshot, ServerState,
+    StatusBand, SurfaceRole, TouchState, UtcOffset,
 };
 
 /// The fixed facts a board knows about itself: the part, the build, and the heap it booted with.
@@ -60,6 +61,12 @@ pub struct DeviceState {
     pub certificate: CertificateState,
     /// Chip diagnostics and the coordinator load estimate, sampled at low rate.
     pub diagnostics: DiagnosticsState,
+    /// Optional I²C sensors and the board's support for them.
+    pub sensors: SensorSnapshot,
+    /// Fixed display offset from UTC; the RTC and all stored clocks stay UTC.
+    pub timezone: UtcOffset,
+    /// Last RTC write outcome reported by the sensor worker.
+    pub clock_write: ClockWrite,
     /// Footer timing: transient news and the wall clock.
     pub status: StatusBand,
     /// Seconds since boot, from the coordinator clock.
@@ -80,6 +87,13 @@ pub struct DeviceState {
 impl DeviceState {
     pub fn page(&self) -> PageId {
         self.nav.current()
+    }
+
+    /// The RTC time converted to the configured local wall time.
+    pub fn local_clock(&self) -> Option<CivilTime> {
+        self.sensors
+            .clock()
+            .and_then(|utc| CivilTime::from_utc(utc, self.timezone))
     }
 
     /// Clamped to the installed array, so an out-of-range index lands on the last surface.

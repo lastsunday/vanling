@@ -25,6 +25,8 @@ pub mod attitude;
 pub mod camera;
 #[path = "chart/mod.rs"]
 pub mod chart;
+#[path = "clock.rs"]
+pub mod clock;
 #[path = "data/mod.rs"]
 pub mod data;
 #[path = "env.rs"]
@@ -70,6 +72,7 @@ use self::advanced::AdvancedPage;
 use self::attitude::AttitudePage;
 use self::camera::CameraPage;
 use self::chart::ChartPage;
+use self::clock::ClockPage;
 use self::data::DataPage;
 use self::env::EnvPage;
 use self::extended::ExtendedPage;
@@ -113,6 +116,7 @@ pub fn descriptor(page: PageId) -> PageDescriptor {
         PageId::Network => NetworkService::descriptor(),
         PageId::Splash => SplashPage::descriptor(),
         PageId::Env => EnvPage::descriptor(),
+        PageId::Clock => ClockPage::descriptor(),
         PageId::System => SystemPage::descriptor(),
         PageId::Text => TextPage::descriptor(),
         PageId::Widgets => WidgetsPage::descriptor(),
@@ -151,6 +155,7 @@ pub(super) struct Pages {
     camera: CameraPage,
     splash: SplashPage,
     env: EnvPage,
+    clock: ClockPage,
     text: TextPage,
     widgets: WidgetsPage,
     advanced: AdvancedPage,
@@ -222,6 +227,7 @@ impl Services {
             PageId::Network => &self.network,
             PageId::Splash => &self.pages.splash,
             PageId::Env => &self.pages.env,
+            PageId::Clock => &self.pages.clock,
             PageId::System => &self.pages.system,
             PageId::Text => &self.pages.text,
             PageId::Widgets => &self.pages.widgets,
@@ -253,6 +259,7 @@ impl Services {
             PageId::Network => &mut self.network,
             PageId::Splash => &mut self.pages.splash,
             PageId::Env => &mut self.pages.env,
+            PageId::Clock => &mut self.pages.clock,
             PageId::System => &mut self.pages.system,
             PageId::Text => &mut self.pages.text,
             PageId::Widgets => &mut self.pages.widgets,

@@ -18,7 +18,10 @@ import {
   CAPABILITY_IDS,
   capabilitiesOf,
   capabilityActive,
+  capabilityAvailability,
   capabilityLabelKey,
+  capabilityStateKey,
+  capabilityUsable,
   hasCapability,
   type CapabilityId,
 } from '../capabilities';
@@ -98,6 +101,10 @@ type StatusFilter = 'all' | 'online' | 'attention' | 'offline';
 type CapabilityFilter = 'all' | CapabilityId;
 type SortKey = 'device' | 'status' | 'health' | 'heap' | 'rssi' | 'tasks';
 type SortDir = 'asc' | 'desc';
+
+function featureCapabilities(state: DeviceState | null): CapabilityId[] {
+  return capabilitiesOf(state).filter((id) => id !== 'environment' && id !== 'clock');
+}
 
 const LIST_FIELDS: string[] = [...SUMMARY_FIELDS];
 const STATUS_FILTERS: readonly StatusFilter[] = ['all', 'online', 'attention', 'offline'];
@@ -697,12 +704,17 @@ function CapabilitiesCell({ snapshot }: { snapshot: DeviceSnapshot | undefined }
     <div className="device-list-capabilities">
       {capabilities.map((capability) => {
         const label = t(capabilityLabelKey(capability));
+        const stateKey = capabilityStateKey(state, capability);
+        const availability = capabilityAvailability(state, capability);
+        const full = stateKey ? `${label} · ${t(stateKey)}` : label;
+        const stateClass =
+          availability === 2 ? ' is-warn' : capabilityUsable(state, capability) ? '' : ' is-unavailable';
         return (
           <span
             key={capability}
-            className="device-list-cap-badge"
-            title={label}
-            aria-label={label}
+            className={`device-list-cap-badge${stateClass}`}
+            title={full}
+            aria-label={full}
           >
             <CapabilityIcon id={capability} size={12} />
             <span>{label}</span>
@@ -810,7 +822,7 @@ function DeviceListRow({
   const status = snapshot?.status ?? 'connecting';
   const state = snapshot?.state ?? null;
   const info = fallbackInfo(entry, snapshot);
-  const capabilities = capabilitiesOf(state);
+  const capabilities = featureCapabilities(state);
   const online = status === 'open';
   const activeTasks = hasActiveMediaTasks(media, state);
   const disconnected = status === 'disconnected';
@@ -936,14 +948,23 @@ function DeviceListRow({
             {capabilities.map((capability) => {
               const label = t(capabilityLabelKey(capability));
               const active = capabilityActive(state, media, capability);
+              const stateKey = capabilityStateKey(state, capability);
+              const availability = capabilityAvailability(state, capability);
+              const full = stateKey ? `${label} · ${t(stateKey)}` : label;
+              const stateClass =
+                availability === 2
+                  ? ' is-warn'
+                  : capabilityUsable(state, capability)
+                    ? ''
+                    : ' is-unavailable';
               return (
                 <button
                   key={capability}
                   type="button"
-                  className={`device-list-feature-btn${active ? ' is-active' : ''}`}
+                  className={`device-list-feature-btn${active ? ' is-active' : ''}${stateClass}`}
                   data-active={active ? 'true' : undefined}
-                  title={label}
-                  aria-label={t('deviceList.openFeature', { name: title, feature: label })}
+                  title={full}
+                  aria-label={t('deviceList.openFeature', { name: title, feature: full })}
                   onClick={(event) => {
                     const rect = event.currentTarget.getBoundingClientRect();
                     onFeature(capability, {
@@ -1193,7 +1214,7 @@ export function DeviceList({
   const hasSelection = selectedEntries.length > 0;
   const batchCapabilitySet = new Set<CapabilityId>();
   for (const entry of hasSelection ? selectedEntries : visible) {
-    for (const capability of capabilitiesOf(snapshots.get(entry.id)?.state ?? null)) {
+    for (const capability of featureCapabilities(snapshots.get(entry.id)?.state ?? null)) {
       batchCapabilitySet.add(capability);
     }
   }

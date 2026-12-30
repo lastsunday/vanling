@@ -75,6 +75,17 @@ export const state: DeviceState = {
     redirect: true,
     tls: true,
   },
+  env_availability: 0,
+  clock_availability: 0,
+  clock_write: 0,
+  timezone_minutes: 480,
+  clock_year: 0,
+  clock_month: 0,
+  clock_date: 0,
+  clock_hour: 0,
+  clock_minute: 0,
+  clock_second: 0,
+  env_sensors: [],
 };
 
 export const manifest: Manifest = {
@@ -85,9 +96,9 @@ export const manifest: Manifest = {
       type: 'system',
       instance: 0,
       version: '1.0',
-      fields: ['health', 'dropped', 'page', 'server'],
+      fields: ['health', 'dropped', 'page', 'server', 'sensors'],
       groups: ['system'],
-      actions: ['page', 'settings', 'cert', 'reboot', 'web', 'web-config'],
+      actions: ['page', 'settings', 'cert', 'reboot', 'web', 'web-config', 'clock', 'timezone'],
       assets: [],
     },
     {

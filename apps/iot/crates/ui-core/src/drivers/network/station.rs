@@ -5,6 +5,7 @@ use super::credentials::{Credentials, JoinRequest, LinkHint};
 use super::link::{Ipv4, LinkStatus, NetworkError, SetupHost};
 
 use crate::drivers::credentials::CertNames;
+use crate::shared::model::UtcOffset;
 use crate::web::WebConfig;
 use crate::web::key::DeviceKey;
 
@@ -75,6 +76,8 @@ pub enum NetworkCommand {
     SetCertNames(CertNames),
     /// The page asked for a new CA; the old anchor stops matching immediately.
     RegenerateCa,
+    /// The clock page chose a fixed local display offset; the worker persists it.
+    SetTimezone(UtcOffset),
     /// The splash is over, and this is whether the hold asked for setup mode. A boot decision
     /// the page made; the worker takes it as a command rather than watching the page.
     SplashOver {

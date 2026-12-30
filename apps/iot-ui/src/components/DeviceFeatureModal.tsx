@@ -337,6 +337,7 @@ function featureBody({
         />
       );
   }
+  return null;
 }
 
 function FeatureHeading({

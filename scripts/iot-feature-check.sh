@@ -26,7 +26,7 @@ TARGET="xtensa-esp32s3-none-elf"
 C6_TARGET="riscv32imac-unknown-none-elf"
 
 # Pure `embedded-hal` drivers: no chip HAL, so the host builds them.
-HOST_COMPONENTS=(pca9557 qmi8658 es7210 es8311 ft6336 gc2145)
+HOST_COMPONENTS=(pca9557 qmi8658 es7210 es8311 ft6336 gc2145 bmp180 ds3231 pcf8591 dht12)
 
 # Everything that needs `esp-hal`, and therefore the bare-metal target. The chip
 # feature is what the board features normally contribute; named here so each

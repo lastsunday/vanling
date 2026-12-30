@@ -57,6 +57,9 @@ impl SnapshotRenderer {
             || prev.lang != next.lang
             || prev.theme != next.theme
             || prev.backed != next.backed
+            || prev.sensors != next.sensors
+            || prev.timezone != next.timezone
+            || prev.clock_write != next.clock_write
             || prev.glow != next.glow
             || prev.backlight != next.backlight
             || !prev.pages.draws_eq(next.page, &next.pages);

@@ -1456,6 +1456,21 @@ body {
   color: var(--deck-accent);
 }
 
+.device-list-feature-btn.is-unavailable,
+.device-list-cap-badge.is-unavailable {
+  opacity: 0.55;
+}
+
+.device-list-feature-btn.is-warn {
+  border-color: color-mix(in srgb, var(--deck-warn) 55%, transparent);
+  color: var(--deck-warn);
+}
+
+.device-list-cap-badge.is-warn {
+  border-color: color-mix(in srgb, var(--deck-warn) 55%, transparent);
+  color: var(--deck-warn);
+}
+
 .device-list-feature-btn.is-active:hover {
   border-color: var(--deck-accent);
   background: var(--deck-accent-soft-hover);
@@ -3185,6 +3200,14 @@ body {
 }
 
 .card-section-icon.is-countdown {
+  color: var(--deck-warn);
+}
+
+.card-section-icon.is-unavailable {
+  opacity: 0.45;
+}
+
+.card-section-icon.is-warn {
   color: var(--deck-warn);
 }
 

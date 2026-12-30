@@ -15,7 +15,7 @@ use iot_core::drivers::network::{
 
 use super::link::{Origin, Outcome, hold};
 use super::scan::{Rest, round, scan, wait};
-use super::store::{any, forget, remember_key, remember_web};
+use super::store::{any, forget, remember_key, remember_timezone, remember_web};
 use super::tls;
 use super::{LinkWatch, SETUP_SOCKETS, discard_setup, mac_of, provision, seed_from, traffic};
 
@@ -361,6 +361,9 @@ where
                     if let Some(ca) = tls::regenerate_ca(saved.as_deref_mut()) {
                         watch.install_ca(ca).await;
                     }
+                }
+                NetworkCommand::SetTimezone(timezone) => {
+                    remember_timezone(saved.as_deref_mut(), timezone);
                 }
                 NetworkCommand::SwitchHost { from } if mode.host() == Some(from) => {
                     return Choice::SwitchHost;

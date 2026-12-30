@@ -143,9 +143,9 @@ fn fingerprint(frame: &[u8]) -> u32 {
 }
 
 /// One line per page and debug state. Regenerate with `PAGE_GOLDEN_UPDATE=1`.
-const GOLDEN: [(&str, bool, u32); 50] = [
-    ("menu", false, 0xa10e3352),
-    ("menu", true, 0x047abc2c),
+const GOLDEN: [(&str, bool, u32); 52] = [
+    ("menu", false, 0xc0e8526a),
+    ("menu", true, 0x51f73564),
     ("input", false, 0x2621b925),
     ("input", true, 0x259d5aa1),
     ("attitude", false, 0x8f384fef),
@@ -164,8 +164,10 @@ const GOLDEN: [(&str, bool, u32); 50] = [
     ("server", true, 0xe6c2cded),
     ("splash", false, 0xc50854a1),
     ("splash", true, 0x7565ecab),
-    ("env", false, 0xc4a7286d),
-    ("env", true, 0x5d958977),
+    ("env", false, 0xcefb3aea),
+    ("env", true, 0x793f0be4),
+    ("clock", false, 0x5180130c),
+    ("clock", true, 0x174c3566),
     ("system", false, 0x28c75d44),
     ("system", true, 0x9cd2147e),
     ("text", false, 0x4f226d43),

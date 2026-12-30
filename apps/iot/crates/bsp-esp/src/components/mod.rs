@@ -2,11 +2,17 @@
 pub mod audio_clock;
 #[cfg(feature = "backlight")]
 pub mod backlight;
+#[cfg(feature = "bmp180")]
+pub mod bmp180;
 #[cfg(feature = "button")]
 pub mod button;
 /// The saved networks, in the partition this board's table gives them.
 #[cfg(feature = "wifi")]
 pub mod credentials;
+#[cfg(feature = "dht12")]
+pub mod dht12;
+#[cfg(feature = "ds3231")]
+pub mod ds3231;
 #[cfg(feature = "es7210")]
 pub mod es7210;
 #[cfg(feature = "es8311")]
@@ -22,6 +28,8 @@ pub mod gc2145;
 pub mod mock_i2c;
 #[cfg(feature = "pca9557")]
 pub mod pca9557;
+#[cfg(feature = "pcf8591")]
+pub mod pcf8591;
 #[cfg(feature = "qmi8658")]
 pub mod qmi8658;
 /// The saved microphone recordings, in the partition this board's table gives them.

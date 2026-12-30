@@ -71,8 +71,14 @@ use crate::virtual_components::screen::BAND_ROWS;
 pub use crate::virtual_components::{PanelBus, Screen, panel_service};
 
 mod camera;
+#[cfg(feature = "sensors")]
+mod sensors;
 
 use camera::frame_arena;
+#[cfg(feature = "sensors")]
+pub use sensors::{
+    CivilDateTime, MAX_SENSORS, SensorKind, SensorReading, SensorReadings, SensorSet, SensorState,
+};
 
 const PCA9557_I2C_ADDR: u8 = 0x19;
 const LCD_CS_BIT: u8 = 1 << 0;
@@ -136,7 +142,11 @@ const S3_BUDGETS: MediaBudgets = MediaBudgets {
 // Every part on this bus (PCA9557, FT6336, QMI8658, ES7210, ES8311) is rated for
 // fast mode; esp-hal's default is 100 kHz, and the touch, motion and button polls
 // run off this clock on the same executor that paints the panel.
+#[cfg(not(feature = "sensors"))]
 const I2C_FREQ_HZ: u32 = 400_000;
+/// The sensor-capable product shares this bus with PCF8591, which is standard-mode only.
+#[cfg(feature = "sensors")]
+const I2C_FREQ_HZ: u32 = 100_000;
 
 static BACKLIGHT_TIMER: esp_hal::__macro_implementation::static_cell::StaticCell<
     ledc_timer::Timer<'static, LowSpeed>,
@@ -459,6 +469,8 @@ pub struct Board<'d> {
     credentials: Option<Box<CredentialStore>>,
     recordings: Option<Box<RecordingStore>>,
     diagnostics: Option<Box<dyn DeviceDiagnostics>>,
+    #[cfg(feature = "sensors")]
+    sensors: Option<SensorSet>,
 }
 
 /// Completion of the chip-level wiring, handed to the application entry point: the board,
@@ -607,6 +619,8 @@ impl Board<'static> {
                 credentials,
                 recordings,
                 diagnostics: Some(Box::new(iot_chip_esp::diagnostics_sampler(TSENS))),
+                #[cfg(feature = "sensors")]
+                sensors: Some(sensors::attach(bus)),
             },
             TIMG0,
             FROM_CPU_INTR2,
@@ -646,6 +660,8 @@ impl Board<'static> {
                 credentials: None,
                 recordings: None,
                 diagnostics: Some(Box::new(iot_chip_esp::diagnostics_sampler(TSENS))),
+                #[cfg(feature = "sensors")]
+                sensors: None,
             },
             TIMG0,
             FROM_CPU_INTR2,
@@ -704,6 +720,46 @@ impl Board<'static> {
                 credentials: None,
                 recordings: None,
                 diagnostics: Some(Box::new(iot_chip_esp::diagnostics_sampler(TSENS))),
+                #[cfg(feature = "sensors")]
+                sensors: None,
+            },
+            TIMG0,
+            FROM_CPU_INTR2,
+            None,
+        ))
+    }
+
+    #[cfg(feature = "sensors")]
+    pub fn new_sensor_only(peripherals: Peripherals) -> Result<Startup<'static>, BoardError> {
+        #[allow(non_snake_case)]
+        let Peripherals {
+            I2C0,
+            GPIO1,
+            GPIO2,
+            TIMG0,
+            FROM_CPU_INTR2,
+            TSENS,
+            ..
+        } = peripherals;
+
+        let mut sensors = sensors::bring_up(I2C0, GPIO1, GPIO2)?;
+        hardware::identity();
+        sensors.report();
+
+        Ok(startup(
+            Self {
+                screen: None,
+                button: None,
+                touch: None,
+                motion: None,
+                audio: None,
+                speaker: None,
+                camera: None,
+                radio: None,
+                credentials: None,
+                recordings: None,
+                diagnostics: Some(Box::new(iot_chip_esp::diagnostics_sampler(TSENS))),
+                sensors: Some(sensors),
             },
             TIMG0,
             FROM_CPU_INTR2,
@@ -716,6 +772,11 @@ impl Board<'static> {
     /// The IMU driver itself, for a probe that walks configurations.
     pub fn take_motion_driver(&mut self) -> Option<Qmi8658<SharedI2cDevice>> {
         self.motion.take()
+    }
+
+    #[cfg(feature = "sensors")]
+    pub fn take_sensors(&mut self) -> Option<SensorSet> {
+        self.sensors.take()
     }
 
     /// The saved networks, for the link that keeps them.

@@ -154,6 +154,16 @@ fn build_wiring(
     let saved = board.take_credentials();
     let recording = <Board as HasRecording>::take_recordings(board)
         .map(iot_app::runtime::feature::recording::RecordingHub::shared);
+    #[cfg(all(feature = "sensors", feature = "lckfb-szpi-esp32s3"))]
+    let sensors = board
+        .take_sensors()
+        .map(iot_app::runtime::workers::sensors::adapter);
+    #[cfg(not(all(feature = "sensors", feature = "lckfb-szpi-esp32s3")))]
+    let sensors = None;
+    let timezone = saved
+        .as_ref()
+        .map(|store| store.timezone())
+        .unwrap_or_default();
     let key = station.as_ref().map(|_| {
         saved
             .as_ref()
@@ -204,8 +214,10 @@ fn build_wiring(
         spawner,
         second_core_peak,
         key,
+        timezone,
         recording,
         control: Some(control),
+        sensors,
     }
 }
 

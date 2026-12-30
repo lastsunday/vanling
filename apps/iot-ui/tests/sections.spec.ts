@@ -77,6 +77,25 @@ describe('card sections', () => {
     expect(migrateSectionId('server')).toBe('server');
   });
 
+  it('offers environment and clock sections from availability codes only on supported devices', () => {
+    const resolved = resolveManifest(manifest, state);
+    expect(availableSections(resolved, state)).not.toContain('environment');
+    expect(availableSections(resolved, state)).not.toContain('clock');
+
+    const absent = { ...state, env_availability: 1, clock_availability: 2 };
+    const ids = availableSections(resolved, absent);
+    expect(ids).toContain('environment');
+    expect(ids).toContain('clock');
+    expect(ids.indexOf('environment')).toBeLessThan(ids.indexOf('clock'));
+    expect(migrateSectionId('environment')).toBe('environment');
+    expect(migrateSectionId('clock')).toBe('clock');
+    expect(selectionForSection('environment')).toBe('overview');
+    expect(selectionForSection('clock')).toBe('overview');
+
+    const unsupported = resolveManifest({ ...manifest, version: 9 }, absent);
+    expect(availableSections(unsupported, absent)).toEqual(['basic-info']);
+  });
+
   it('offers remote view sections only for resolved remote modules', () => {
     const withRemote = (...types: string[]): typeof manifest => ({
       ...manifest,

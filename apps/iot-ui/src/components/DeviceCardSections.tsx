@@ -47,6 +47,10 @@ import {
   type DeviceHistory,
 } from '../ring';
 import type { View } from '../manifest';
+import {
+  capabilityAvailability,
+  capabilityStateKey,
+} from '../capabilities';
 import { BACKED, PHASES, type DeviceInfo, type DeviceState } from '../schemas';
 import type { DeviceSession } from '../session';
 import {
@@ -60,6 +64,7 @@ import {
   CameraIcon,
   ChevronDownIcon,
   ChevronUpIcon,
+  ClockIcon,
   DevicesIcon,
   DragIcon,
   EyeIcon,
@@ -76,6 +81,7 @@ import {
   ServerIcon,
   SignalIcon,
   SunIcon,
+  ThermometerIcon,
 } from './Icons';
 import { DeviceMotionSummary } from './DeviceMotionSummary';
 import { CopyValueButton } from './CopyValueButton';
@@ -88,6 +94,7 @@ import {
   type ServerStopMode,
 } from '../serverInfo';
 import { ServerPanel } from './ServerPanel';
+import { ClockPanel, EnvironmentPanel } from './SensorPanels';
 
 const DisplaySectionContent = lazy(() =>
   import('./workspace/DisplayPanel').then((module) => ({ default: module.DisplaySectionContent })),
@@ -119,6 +126,8 @@ const TITLE_KEYS: Record<SectionId, string> = {
   'system-network': 'systemNetwork',
   system: 'system',
   server: 'server',
+  environment: 'environment',
+  clock: 'clock',
   mirror: 'mirror',
   scene: 'scene',
 };
@@ -145,6 +154,10 @@ function SectionGlyph({ id, size = 15 }: { id: SectionId; size?: number }) {
       return <DevicesIcon size={size} />;
     case 'server':
       return <ServerIcon size={size} />;
+    case 'environment':
+      return <ThermometerIcon size={size} />;
+    case 'clock':
+      return <ClockIcon size={size} />;
     case 'mirror':
       return <MirrorIcon size={size} />;
     case 'scene':
@@ -187,6 +200,8 @@ export function sectionRunning(
 function SectionIconButton({
   id,
   label,
+  stateLabel,
+  stateClass,
   pinned,
   active,
   running,
@@ -196,6 +211,8 @@ function SectionIconButton({
 }: {
   id: SectionId;
   label: string;
+  stateLabel?: string | null;
+  stateClass?: string;
   pinned: boolean;
   active: boolean;
   running: boolean;
@@ -228,16 +245,22 @@ function SectionIconButton({
   };
 
   const accessibleLabel =
-    countdown > 0 ? t('device.serverIconPaused', { count: countdown }) : label;
+    countdown > 0
+      ? t('device.serverIconPaused', { count: countdown })
+      : stateLabel
+        ? `${label} · ${stateLabel}`
+        : label;
   const title =
     countdown > 0
-      ? `${label} · ${t('device.serverIconPaused', { count: countdown })} · ${t('device.longPressHint')}`
-      : `${label} · ${t('device.longPressHint')}`;
+      ? `${label} · ${t('device.serverIconPaused', { count: countdown })}${
+          stateLabel ? ` · ${stateLabel}` : ''
+        } · ${t('device.longPressHint')}`
+      : `${accessibleLabel} · ${t('device.longPressHint')}`;
 
   return (
     <button
       type="button"
-      className={`card-section-icon${active ? ' active' : ''}${pinned ? ' pinned' : ''}${countdown > 0 ? ' is-countdown' : ''}`}
+      className={`card-section-icon${active ? ' active' : ''}${pinned ? ' pinned' : ''}${countdown > 0 ? ' is-countdown' : ''}${stateClass ?? ''}`}
       data-section={id}
       data-pinned={pinned ? 'true' : 'false'}
       aria-label={accessibleLabel}
@@ -888,6 +911,12 @@ function SectionBody({
       />
     );
   }
+  if (section === 'environment') {
+    return <EnvironmentPanel state={state} />;
+  }
+  if (section === 'clock') {
+    return <ClockPanel state={state} send={send} />;
+  }
   if (section === 'mirror' || section === 'scene') {
     const RemotePage = section === 'mirror' ? RemoteMirrorPage : RemoteScenePage;
     return (
@@ -1143,23 +1172,36 @@ export function DeviceCardSections({
   return (
     <div className="device-card-sections" data-active={current ?? ''}>
       <div className="card-section-bar" role="group" aria-label={t('device.sections')}>
-        {available.map((id) => (
-          <SectionIconButton
-            key={id}
-            id={id}
-            label={titleOf(id)}
-            pinned={pinned.includes(id)}
-            active={current === id}
-            running={sectionRunning(id, state, media)}
-            countdown={
-              id === 'server'
-                ? serverPauseCountdown(state.server, serverPauseUntil, now)
-                : 0
-            }
-            onActivate={() => activate(id)}
-            onTogglePin={() => togglePin(id)}
-          />
-        ))}
+        {available.map((id) => {
+          const sensor = id === 'environment' || id === 'clock' ? id : null;
+          const stateKey = sensor ? capabilityStateKey(state, sensor) : null;
+          const availability = sensor ? capabilityAvailability(state, sensor) : 0;
+          return (
+            <SectionIconButton
+              key={id}
+              id={id}
+              label={titleOf(id)}
+              stateLabel={stateKey ? t(stateKey) : null}
+              stateClass={
+                availability === 2
+                  ? ' is-warn'
+                  : availability === 1
+                    ? ' is-unavailable'
+                    : ''
+              }
+              pinned={pinned.includes(id)}
+              active={current === id}
+              running={sectionRunning(id, state, media)}
+              countdown={
+                id === 'server'
+                  ? serverPauseCountdown(state.server, serverPauseUntil, now)
+                  : 0
+              }
+              onActivate={() => activate(id)}
+              onTogglePin={() => togglePin(id)}
+            />
+          );
+        })}
         <button
           type="button"
           className="card-section-icon card-section-visibility"

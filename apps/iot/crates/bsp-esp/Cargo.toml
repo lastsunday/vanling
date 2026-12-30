@@ -15,8 +15,16 @@ es7210 = ["dep:embedded-hal"]
 es8311 = ["dep:embedded-hal"]
 ft6336 = ["dep:embedded-hal"]
 gc2145 = ["dep:embedded-hal"]
+bmp180 = ["dep:embedded-hal"]
+ds3231 = ["dep:embedded-hal"]
+pcf8591 = ["dep:embedded-hal"]
+dht12 = ["dep:embedded-hal"]
 ws2812 = ["dep:esp-hal", "dep:esp-hal-smartled", "dep:smart-leds"]
 st7789 = ["dep:esp-hal", "dep:embedded-hal", "dep:mipidsi", "dep:embassy-futures"]
+# Bench sensors probed together by the S3 sensor-only entry point. The S3 product feature
+# enables this from the app side, which also drops the shared product bus to 100 kHz for
+# PCF8591; the board feature alone keeps the 400 kHz product bus.
+sensors = ["bmp180", "ds3231", "pcf8591", "dht12"]
 # Virtual components, assembled from real ones.
 # `screen` names the codec because the Audio page reads its calibrated levels, and the
 # backlight because the surface drives it with the breathing envelope.

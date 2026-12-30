@@ -19,7 +19,8 @@ use super::limits;
 use super::scan::round;
 use super::setup::{Choice, Join, SetupMode, await_network, pick, resolve_join};
 use super::store::{
-    any, first_saved, forget, remark_and_publish, remember_key, remember_web, save,
+    any, first_saved, forget, remark_and_publish, remember_key, remember_timezone, remember_web,
+    save,
 };
 use super::tls;
 use super::{LinkWatch, discard_setup, park, web};
@@ -464,6 +465,10 @@ where
                         if let Some(ca) = tls::regenerate_ca(saved.as_deref_mut()) {
                             watch.install_ca(ca).await;
                         }
+                        continue;
+                    }
+                    Either3::Second(NetworkCommand::SetTimezone(timezone)) => {
+                        remember_timezone(saved.as_deref_mut(), timezone);
                         continue;
                     }
                     // The page asks for a list even while the link holds: a connected station had

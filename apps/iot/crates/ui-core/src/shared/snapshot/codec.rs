@@ -24,11 +24,11 @@ use crate::shared::i18n::Lang;
 use crate::shared::intent::ime::{COMPOSE, Script};
 use crate::shared::intent::{Confirm, Layer};
 use crate::shared::model::{
-    Answer, Backed, Backlight, ButtonMark, CertificateState, Clipboard, DeviceFacts,
+    Answer, Backed, Backlight, ButtonMark, CertificateState, Clipboard, ClockWrite, DeviceFacts,
     DiagnosticsState, Entry, EntryPending, EntryShift, FetchReport, GlassBreath, Glow, GlowPattern,
     GlowScope, Health, HttpBits, HttpPhase, HttpState, InputMark, LinkMark, MAX_RECORDINGS,
     MonthDay, NetworkView, RecordingSummary, RemoteMark, ScrollBarMode, ServerState, SetupWait,
-    TimeOfDay, TouchMark,
+    TimeOfDay, TouchMark, UtcOffset,
 };
 use crate::shared::route::PageId;
 use crate::shared::ui::foundation::selection::{Selection, Side};
@@ -43,19 +43,19 @@ use crate::ui::{MAX_SCROLL_AREAS, Rect, ThemeId};
 
 use super::{
     AdvancedSnapshot, AudioSnapshot as FrameAudioSnapshot, BreathSnapshot, ChartSnapshot,
-    DataSnapshot, ExtendedSnapshot, FeedbackSnapshot, FrameSnapshot, HttpSnapshot, LightSnapshot,
-    ListSnapshot, PageSnapshot, PlannerSnapshot, PlaybackSnapshot, RecordingSnapshot,
-    RecordsSnapshot, ScrollAreaViewData, ScrollDemoSnapshot, ScrollFrame, ServerSnapshot,
-    StatusSnapshot, SystemSnapshot, TextLine, TextSnapshot, ToastSnapshot, TouchSnapshot,
-    WidgetsSnapshot,
+    ClockSnapshot, DataSnapshot, EnvSnapshot, ExtendedSnapshot, FeedbackSnapshot, FrameSnapshot,
+    HttpSnapshot, LightSnapshot, ListSnapshot, PageSnapshot, PlannerSnapshot, PlaybackSnapshot,
+    RecordingSnapshot, RecordsSnapshot, ScrollAreaViewData, ScrollDemoSnapshot, ScrollFrame,
+    ServerSnapshot, StatusSnapshot, SystemSnapshot, TextLine, TextSnapshot, ToastSnapshot,
+    TouchSnapshot, WidgetsSnapshot,
 };
 
 pub use super::FrameOverrides;
 
 pub const FRAME_MAGIC: [u8; 4] = *b"VSF1";
-pub const FRAME_VERSION: u8 = 4;
+pub const FRAME_VERSION: u8 = 8;
 pub const DELTA_MAGIC: [u8; 4] = *b"VSD1";
-pub const DELTA_VERSION: u8 = 4;
+pub const DELTA_VERSION: u8 = 8;
 pub const MAX_DECODED_BYTES: usize = 256 * 1024;
 
 /// Interning arena for the static strings and byte slices a decoded snapshot carries. The
@@ -2112,6 +2112,20 @@ fn encode_pages(e: &mut Enc, pages: &PageSnapshot) {
     e.bool(system.invalid);
     e.bool(system.confirm);
     e.bool(system.regen);
+    e.bool(pages.env.show_missing);
+    match pages.clock.draft {
+        None => e.u8(0),
+        Some(draft) => {
+            e.u8(1);
+            e.u16(draft.year);
+            e.u8(draft.month);
+            e.u8(draft.date);
+            e.u8(draft.hour);
+            e.u8(draft.minute);
+            e.u8(draft.second);
+        }
+    }
+    encode_picker(e, &pages.clock.dialog);
     let chart = &pages.chart;
     opt(e, chart.column, |e, column| e.u8(column));
     e.u8(chart.gauge);
@@ -2240,6 +2254,24 @@ fn decode_pages(d: &mut Dec<'_, '_>) -> Option<PageSnapshot> {
         confirm: d.bool()?,
         regen: d.bool()?,
     };
+    let env = EnvSnapshot {
+        show_missing: d.bool()?,
+    };
+    let clock = ClockSnapshot {
+        draft: match d.u8()? {
+            0 => None,
+            1 => Some(crate::shared::model::CivilTime {
+                year: d.u16()?,
+                month: d.u8()?,
+                date: d.u8()?,
+                hour: d.u8()?,
+                minute: d.u8()?,
+                second: d.u8()?,
+            }),
+            _ => return None,
+        },
+        dialog: decode_picker(d)?,
+    };
     let chart = ChartSnapshot {
         column: read_opt(d, |d| d.u8())?,
         gauge: d.u8()?,
@@ -2303,6 +2335,8 @@ fn decode_pages(d: &mut Dec<'_, '_>) -> Option<PageSnapshot> {
         http_page,
         server_page,
         system_page,
+        env,
+        clock,
         chart,
         data,
         planner,
@@ -2353,6 +2387,44 @@ fn decode_fps_source(code: u8) -> Option<FpsSource> {
         1 => Some(FpsSource::Remote),
         _ => None,
     }
+}
+
+fn encode_sensors(e: &mut Enc, sensors: &crate::shared::model::SensorSnapshot) {
+    e.bool(sensors.supported);
+    let entries = sensors.entries();
+    e.u8(entries.len() as u8);
+    for entry in entries {
+        e.u8(entry.kind());
+        e.u8(entry.address());
+        e.u8(entry.state());
+        for byte in entry.payload() {
+            e.u8(byte);
+        }
+    }
+}
+
+fn decode_sensors(d: &mut Dec<'_, '_>) -> Option<crate::shared::model::SensorSnapshot> {
+    let supported = d.bool()?;
+    let len = usize::from(d.u8()?);
+    if len > crate::shared::model::MAX_SENSOR_ENTRIES {
+        return None;
+    }
+    let mut entries =
+        [crate::shared::model::SensorEntry::empty(); crate::shared::model::MAX_SENSOR_ENTRIES];
+    for entry in entries.iter_mut().take(len) {
+        let kind = d.u8()?;
+        let address = d.u8()?;
+        let state = d.u8()?;
+        let mut payload = [0u8; 8];
+        for byte in &mut payload {
+            *byte = d.u8()?;
+        }
+        *entry = crate::shared::model::SensorEntry::from_parts(kind, address, state, payload)?;
+    }
+    let mut snapshot = crate::shared::model::SensorSnapshot::default();
+    snapshot.supported = supported;
+    snapshot.set(&entries[..len]);
+    Some(snapshot)
 }
 
 fn encode_frame_with(e: &mut Enc, s: &FrameSnapshot, overrides: &FrameOverrides) {
@@ -2435,6 +2507,14 @@ fn encode_frame_with(e: &mut Enc, s: &FrameSnapshot, overrides: &FrameOverrides)
         e.u8(rev.minor);
     });
     opt(e, diagnostics.cpu_load, |e, load| e.u8(load));
+    encode_sensors(e, &s.sensors);
+    e.i16(s.timezone.minutes());
+    e.u8(match s.clock_write {
+        ClockWrite::Idle => 0,
+        ClockWrite::Saving => 1,
+        ClockWrite::Confirmed => 2,
+        ClockWrite::Failed => 3,
+    });
     e.u16(s.clock_mhz);
     e.u32(s.uptime_secs);
     e.u32(s.actions);
@@ -2542,6 +2622,15 @@ fn decode_frame_body(d: &mut Dec<'_, '_>) -> Option<FrameSnapshot> {
         })
     })?;
     let cpu_load = read_opt(d, |d| d.u8())?;
+    let sensors = decode_sensors(d)?;
+    let timezone = UtcOffset::from_minutes(d.i16()?)?;
+    let clock_write = match d.u8()? {
+        0 => ClockWrite::Idle,
+        1 => ClockWrite::Saving,
+        2 => ClockWrite::Confirmed,
+        3 => ClockWrite::Failed,
+        _ => return None,
+    };
     let clock_mhz = d.u16()?;
     let uptime_secs = d.u32()?;
     let actions = d.u32()?;
@@ -2599,6 +2688,9 @@ fn decode_frame_body(d: &mut Dec<'_, '_>) -> Option<FrameSnapshot> {
             },
             cpu_load,
         },
+        sensors,
+        timezone,
+        clock_write,
         clock_mhz,
         uptime_secs,
         actions,
@@ -2907,6 +2999,17 @@ mod tests {
         snapshot.pages.planner.dialog.open = PickerOpen::Time;
         snapshot.pages.planner.dialog.time.columns = MAX_COLUMNS;
         snapshot.pages.planner.dialog.date[0].count = 30;
+        snapshot.pages.clock.draft = Some(crate::shared::model::CivilTime {
+            year: 2026,
+            month: 12,
+            date: 31,
+            hour: 23,
+            minute: 59,
+            second: 58,
+        });
+        snapshot.pages.clock.dialog.open = PickerOpen::Time;
+        snapshot.pages.clock.dialog.time.columns = MAX_COLUMNS;
+        snapshot.pages.clock.dialog.date[0].count = 30;
         snapshot.pages.data.empty = EmptyTone::Warning;
         snapshot.status.input = Some(InputMark::Touch(TouchMark::Swipe(SwipeDirection::UpLeft)));
         snapshot.status.link = Some(LinkMark::Failed);
@@ -3191,5 +3294,51 @@ mod tests {
             &mut base,
             b"VSD1\x01\x00\x00\x00\x00\x00\x00\x00\x00"
         ));
+    }
+    #[test]
+    fn sensor_inventory_round_trips_in_full_frames_and_deltas() {
+        use crate::shared::model::{
+            CivilTime, SENSOR_ABSENT, SENSOR_INVALID, SENSOR_READY, SensorEntry,
+        };
+        let mut base = FrameSnapshot::default();
+        base.sensors.supported = true;
+        base.sensors.set(&[
+            SensorEntry::bmp180(0x77, SENSOR_READY, -105, 99_100),
+            SensorEntry::bmp180(0x76, SENSOR_READY, 215, 101_325),
+            SensorEntry::dht12(0x5C, SENSOR_READY, 234, 456),
+            SensorEntry::ds3231(
+                0x68,
+                SENSOR_READY,
+                CivilTime {
+                    year: 2026,
+                    month: 12,
+                    date: 30,
+                    hour: 11,
+                    minute: 30,
+                    second: 59,
+                },
+            ),
+            SensorEntry::pcf8591(0x48, SENSOR_READY, 127),
+            SensorEntry::pcf8591(0x49, SENSOR_ABSENT, 0),
+        ]);
+        let bytes = encode_frame(&base);
+        let mut arena = SnapshotArena::default();
+        let decoded = decode_frame(&bytes, &mut arena).expect("decodes");
+        assert_eq!(decoded, base);
+        assert_eq!(decoded.sensors.entries()[0].temperature_c_x10(), Some(-105));
+        assert_eq!(decoded.sensors.clock().map(|t| t.second), Some(59));
+
+        let mut next = base;
+        next.sensors.set(&[SensorEntry::ds3231(
+            0x68,
+            SENSOR_INVALID,
+            CivilTime::default(),
+        )]);
+        let second = encode_frame(&next);
+        let delta = encode_delta(&bytes, &second);
+        let (_, updated) = decode_update(&bytes, &delta, &mut arena).expect("delta decodes");
+        assert_eq!(updated, next);
+        assert!(updated.sensors.clock_invalid());
+        assert_eq!(updated.sensors.clock(), None);
     }
 }

@@ -27,6 +27,7 @@ pub enum PageId {
     /// The transient the boot lands through, never on: it has a timeout and is not bootable.
     Splash,
     Env,
+    Clock,
     System,
     Text,
     Widgets,
@@ -181,6 +182,15 @@ static SPLASH: Route = Route {
 
 static ENV: Route = Route {
     path: "env",
+    needs: |_| true,
+    claim: motion_background,
+    role: None,
+    bootable: true,
+    timeout_ms: None,
+};
+
+static CLOCK: Route = Route {
+    path: "clock",
     needs: |_| true,
     claim: motion_background,
     role: None,
@@ -343,7 +353,7 @@ static HEADLESS: Route = Route {
 
 impl PageId {
     /// The menu's display order; the wire code is the index and [`Self::next_page`] walks it.
-    pub const ALL: [Self; 25] = [
+    pub const ALL: [Self; 26] = [
         Self::Menu,
         Self::Input,
         Self::Attitude,
@@ -355,6 +365,7 @@ impl PageId {
         Self::Server,
         Self::Splash,
         Self::Env,
+        Self::Clock,
         Self::System,
         Self::Text,
         Self::Widgets,
@@ -385,6 +396,7 @@ impl PageId {
             Self::Network => &NETWORK,
             Self::Splash => &SPLASH,
             Self::Env => &ENV,
+            Self::Clock => &CLOCK,
             Self::System => &SYSTEM,
             Self::Text => &TEXT,
             Self::Widgets => &WIDGETS,

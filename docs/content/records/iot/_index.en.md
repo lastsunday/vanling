@@ -3,8 +3,8 @@ title = "IoT Implementation Records"
 weight = 10
 sort_by = "weight"
 [extra]
-source_file_hash = "35d90704d184bb81b0972a41395e346e6000fcca"
-translated_at = "2026-12-30T09:11:38Z"
+source_file_hash = "d2667c40f7255eec7c3c29cda3c4ac08a4a538c1"
+translated_at = "2026-12-30T15:40:35Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -62,6 +62,16 @@ Conclusions first; numbers stay only when the number is the conclusion. Basis ta
 | The aLPF filter | **Measured irrelevant, switched off**; turning it back on must re-calibrate the threshold at the same time |
 | No-Motion | A **level, not an event**; only the 0→1 edge is published |
 | Shake criterion | Compares vector residual and counts **zero crossings**, not time above a threshold |
+
+### I²C sensors
+
+| Finding | Conclusion |
+| --- | --- |
+| Bus | Shared product 100 kHz bus (the whole bus slows when `sensors` is enabled); PCF8591 is only guaranteed in standard mode |
+| PCF8591 read | The first single-byte read is the previous result; wait 1 ms and read again |
+| DS3231 OSF | A set OSF only reports degraded and does not block reads; date still needs setting and clearing the flag |
+| DHT12 | 5-byte frame checksum, temperature sign is byte 2 bit 7, reads must be ≥2 s apart |
+| Bench scan | 100 kHz scan finds `0x48`/`0x5C`/`0x68`/`0x77`; all four PCF8591 inputs read `132`, no known source attached |
 
 ### Input and touch
 
@@ -156,6 +166,7 @@ The product firmware **cannot produce** the inputs a probe can: all five pages a
 | `aec-probe` | What one audio tick of the linear canceller costs, at L = 16/32/64/128 |
 | `clock-probe` | What a runtime CPU clock switch costs, what stays true afterwards, and what core 1 makes of it |
 | `wifi-probe` | Whether the radio and the IP stack come up, and whether this board's DRAM budget holds them |
+| `sensor-probe` | Whether the four bench I²C sensors scan, self-check and keep producing readings on the 100 kHz bus; the product shares the same bus |
 
 ```sh
 moon run iot:probe-demand-s3 && moon run iot:flash-probe-demand-s3
@@ -201,3 +212,4 @@ Without those two variables it still runs, it just says "this build was not told
 | [Check tasks and caching record](@/records/iot/tasks.en.md) | moon's cache key, `check-features`, the C6 check moving to the host |
 | [Logging record](@/records/iot/logging.en.md) | Default `info`, a single holder, the event/telemetry/crossed-bound split |
 | [Remote screen implementation and measurement record](@/records/iot/remote.en.md) | Mirror/scene isolation, shared view/lease, host scene/mirror measurements, 2026-12-28 semantic removal and page-model rename, unmeasured items and deferred scope |
+| [I²C sensor drivers, Env page, Clock page and RTC setting](@/records/iot/sensors.en.md) | Four drivers on the shared product 100 kHz bus, 12-slot polling, fixed UTC offsets with local time, Env missing-slot toggle, Clock-page write results, full DS3231 date/time validation, bench readings and unverified items |

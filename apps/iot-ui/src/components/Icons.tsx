@@ -17,6 +17,24 @@ function base({ size = 18, ...props }: IconProps) {
   };
 }
 
+export function ThermometerIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <path d="M14 14.8V5a2 2 0 0 0-4 0v9.8a4 4 0 1 0 4 0z" />
+      <path d="M12 9v7" />
+    </svg>
+  );
+}
+
+export function ClockIcon(props: IconProps) {
+  return (
+    <svg {...base(props)}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7v5l3.5 2" />
+    </svg>
+  );
+}
+
 export function DevicesIcon(props: IconProps) {
   return (
     <svg {...base(props)}>

@@ -253,3 +253,52 @@ describe('card section server entry', () => {
     expect(ids.indexOf('server')).toBeLessThan(ids.indexOf('system'));
   });
 });
+
+describe('card sensor sections', () => {
+  it('shows state-aware icons and opens env and clock panels inline', () => {
+    renderSections({
+      deviceState: { ...state, env_availability: 1, clock_availability: 1 },
+    });
+    const environment = document.querySelector<HTMLButtonElement>(
+      'button[data-section="environment"]',
+    )!;
+    const clock = document.querySelector<HTMLButtonElement>('button[data-section="clock"]')!;
+    expect(environment).toBeTruthy();
+    expect(clock).toBeTruthy();
+    expect(environment.getAttribute('aria-label')).toBe('Environment · No hardware');
+    expect(clock.getAttribute('aria-label')).toBe('Clock · No hardware');
+    expect(environment.classList.contains('is-unavailable')).toBe(true);
+    expect(clock.classList.contains('is-unavailable')).toBe(true);
+    expect(screen.queryByText('Environmental sensors')).toBeNull();
+
+    fireEvent.click(environment);
+    expect(screen.getByText('Environmental sensors')).toBeTruthy();
+    expect(screen.getByText('No hardware')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Open Env page' })).toBeNull();
+
+    fireEvent.click(clock);
+    expect(screen.getByText('Real-time clock')).toBeTruthy();
+    expect(screen.queryByText('Environmental sensors')).toBeNull();
+  });
+
+  it('marks present-but-invalid sensor sections with a warning state', () => {
+    renderSections({
+      deviceState: { ...state, env_availability: 2, clock_availability: 2 },
+    });
+    const environment = document.querySelector<HTMLButtonElement>(
+      'button[data-section="environment"]',
+    )!;
+    const clock = document.querySelector<HTMLButtonElement>('button[data-section="clock"]')!;
+    expect(environment.getAttribute('aria-label')).toBe('Environment · Invalid data');
+    expect(clock.getAttribute('aria-label')).toBe('Clock · Invalid data');
+    expect(environment.classList.contains('is-warn')).toBe(true);
+    expect(environment.classList.contains('is-unavailable')).toBe(false);
+    expect(clock.classList.contains('is-warn')).toBe(true);
+  });
+
+  it('hides sensor section icons on unsupported boards', () => {
+    renderSections();
+    expect(document.querySelector('button[data-section="environment"]')).toBeNull();
+    expect(document.querySelector('button[data-section="clock"]')).toBeNull();
+  });
+});

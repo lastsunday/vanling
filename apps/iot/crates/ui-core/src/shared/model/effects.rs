@@ -17,6 +17,8 @@ pub struct Effects {
     pub clicks: Option<(ClickPattern, u16)>,
     pub link_notice: Option<LinkMark>,
     pub wall_time: Option<TimeOfDay>,
+    /// Worker report for the RTC write the panel last asked for.
+    pub clock_write: Option<super::ClockWrite>,
 }
 
 impl Effects {
@@ -27,5 +29,6 @@ impl Effects {
         clicks: None,
         link_notice: None,
         wall_time: None,
+        clock_write: None,
     };
 }

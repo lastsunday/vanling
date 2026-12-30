@@ -11,7 +11,9 @@ export type CapabilityId =
   | 'camera'
   | 'network'
   | 'recording'
-  | 'server';
+  | 'server'
+  | 'environment'
+  | 'clock';
 
 export const CAPABILITY_IDS: readonly CapabilityId[] = [
   'screen',
@@ -23,6 +25,8 @@ export const CAPABILITY_IDS: readonly CapabilityId[] = [
   'network',
   'recording',
   'server',
+  'environment',
+  'clock',
 ];
 
 export function hasCapability(state: DeviceState | null, id: CapabilityId): boolean {
@@ -37,6 +41,12 @@ export function hasCapability(state: DeviceState | null, id: CapabilityId): bool
   }
   if (id === 'server') {
     return state.server !== undefined;
+  }
+  if (id === 'environment') {
+    return state.env_availability > 0;
+  }
+  if (id === 'clock') {
+    return state.clock_availability > 0;
   }
   return (state.backed & BACKED[id]) !== 0;
 }
@@ -83,6 +93,10 @@ export function capabilityActive(
       return recording;
     case 'server':
       return Boolean(state.server?.serving);
+    case 'environment':
+      return state.env_availability === 3;
+    case 'clock':
+      return state.clock_availability === 3;
   }
 }
 
@@ -95,4 +109,32 @@ export function capabilityLabelKey(id: CapabilityId): string {
     return `overview.roles.${id}`;
   }
   return `overview.caps.${id}`;
+}
+
+/** Whether a supported capability currently has usable hardware/data. */
+export function capabilityUsable(state: DeviceState | null, id: CapabilityId): boolean {
+  if (!state) return false;
+  if (id === 'environment') return state.env_availability === 3;
+  if (id === 'clock') return state.clock_availability === 3;
+  return hasCapability(state, id);
+}
+
+/** Live availability for a sensor-backed capability: 0 unsupported, 1 absent, 2 invalid, 3 ready. */
+export function capabilityAvailability(
+  state: DeviceState | null,
+  id: CapabilityId,
+): number {
+  if (!state) return 0;
+  if (id === 'environment') return state.env_availability;
+  if (id === 'clock') return state.clock_availability;
+  return 0;
+}
+
+export function capabilityStateKey(state: DeviceState | null, id: CapabilityId): string | null {
+  if (!state) return null;
+  const code = capabilityAvailability(state, id);
+  if (code === 1) return 'overview.sensorState.noHardware';
+  if (code === 2) return 'overview.sensorState.invalid';
+  if (code === 3) return 'overview.sensorState.ready';
+  return null;
 }

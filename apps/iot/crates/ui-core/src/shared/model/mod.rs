@@ -76,7 +76,8 @@ pub use self::status::{
     ButtonMark, FADE_STEP_MS, InputMark, LINGER_MS, LinkMark, RemoteMark, StatusBand, TouchMark,
 };
 pub use self::time::{
-    MAX_YEAR, MIN_YEAR, MonthDay, TimeOfDay, WallClock, days_in_month, first_weekday,
+    MAX_YEAR, MIN_YEAR, MonthDay, OffsetLabel, TimeOfDay, UtcOffset, WallClock, days_in_month,
+    first_weekday,
 };
 
 pub use self::light::{
@@ -108,5 +109,11 @@ pub use crate::drivers::playback::PlaybackPhase;
 pub use self::touch::{LivePoint, TouchState, TouchView};
 
 pub use crate::drivers::board::Backed;
+mod sensors;
+pub use self::sensors::{
+    CivilTime, ClockWrite, ENV_SLOTS, MAX_SENSOR_ENTRIES, SENSOR_ABSENT, SENSOR_BMP180,
+    SENSOR_DHT12, SENSOR_DS3231, SENSOR_FAULT, SENSOR_INVALID, SENSOR_PCF8591, SENSOR_READY,
+    SensorEntry, SensorSnapshot,
+};
 
 pub use crate::drivers::surface::{MAX_LIGHTS, SurfaceRole};

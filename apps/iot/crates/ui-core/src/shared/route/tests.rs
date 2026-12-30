@@ -90,6 +90,7 @@ fn one_lap_visits_exactly_the_pages_the_board_backs() {
     };
     let bare = [
         PageId::Env,
+        PageId::Clock,
         PageId::System,
         PageId::Text,
         PageId::Widgets,
@@ -111,6 +112,7 @@ fn one_lap_visits_exactly_the_pages_the_board_backs() {
         [
             PageId::Attitude,
             PageId::Env,
+            PageId::Clock,
             PageId::System,
             PageId::Text,
             PageId::Widgets,
@@ -132,6 +134,7 @@ fn one_lap_visits_exactly_the_pages_the_board_backs() {
         [
             PageId::Audio,
             PageId::Env,
+            PageId::Clock,
             PageId::System,
             PageId::Text,
             PageId::Widgets,
@@ -153,6 +156,7 @@ fn one_lap_visits_exactly_the_pages_the_board_backs() {
         [
             PageId::Speaker,
             PageId::Env,
+            PageId::Clock,
             PageId::System,
             PageId::Text,
             PageId::Widgets,
@@ -174,6 +178,7 @@ fn one_lap_visits_exactly_the_pages_the_board_backs() {
         [
             PageId::Camera,
             PageId::Env,
+            PageId::Clock,
             PageId::System,
             PageId::Text,
             PageId::Widgets,
@@ -197,6 +202,7 @@ fn one_lap_visits_exactly_the_pages_the_board_backs() {
             PageId::Http,
             PageId::Server,
             PageId::Env,
+            PageId::Clock,
             PageId::System,
             PageId::Text,
             PageId::Widgets,
@@ -224,6 +230,7 @@ fn one_lap_visits_exactly_the_pages_the_board_backs() {
             PageId::Http,
             PageId::Server,
             PageId::Env,
+            PageId::Clock,
             PageId::System,
             PageId::Text,
             PageId::Widgets,
@@ -254,6 +261,7 @@ fn a_lamp_role_gates_the_rgb_page_and_a_screen_role_gates_lighting() {
         walked,
         [
             PageId::Env,
+            PageId::Clock,
             PageId::System,
             PageId::Text,
             PageId::Widgets,

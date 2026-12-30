@@ -149,6 +149,15 @@ export const recordingSchema = z.object({
   bytes: z.number(),
 });
 
+export const envSensorSchema = z.object({
+  kind: z.number(),
+  address: z.number(),
+  state: z.number(),
+  temperature_c10: z.optional(z.number()),
+  humidity_rh_x10: z.optional(z.number()),
+  pressure_pa: z.optional(z.number()),
+});
+
 export const stateSchema = z.object({
   page: z.object({ code: z.number(), name: z.string() }),
   link: linkSchema,
@@ -170,6 +179,17 @@ export const stateSchema = z.object({
   recordings: z._default(z.array(recordingSchema), () => []),
   // Older firmware did not publish the server group; hide the server card rather than guess.
   server: z.optional(serverStateSchema),
+  env_availability: z._default(z.number(), () => 0),
+  clock_availability: z._default(z.number(), () => 0),
+  clock_write: z._default(z.number(), () => 0),
+  timezone_minutes: z._default(z.number(), () => 480),
+  clock_year: z._default(z.number(), () => 0),
+  clock_month: z._default(z.number(), () => 0),
+  clock_date: z._default(z.number(), () => 0),
+  clock_hour: z._default(z.number(), () => 0),
+  clock_minute: z._default(z.number(), () => 0),
+  clock_second: z._default(z.number(), () => 0),
+  env_sensors: z._default(z.array(envSensorSchema), () => []),
 });
 
 export type DeviceInfo = z.infer<typeof deviceSchema>;
@@ -188,6 +208,7 @@ export type Health = z.infer<typeof healthSchema>;
 export type Input = z.infer<typeof inputSchema>;
 export type Motion = z.infer<typeof motionSchema>;
 export type Recording = z.infer<typeof recordingSchema>;
+export type EnvSensor = z.infer<typeof envSensorSchema>;
 export type ServerState = z.infer<typeof serverStateSchema>;
 export type DisplayState = z.infer<typeof displaySchema>;
 
@@ -229,6 +250,16 @@ export type Action =
   | { op: 'cert'; action: 'regenerate' }
   | { op: 'display'; action: 'policy'; policy: DisplayPolicyName }
   | { op: 'system'; action: 'reboot' }
+  | {
+      op: 'clock';
+      year: number;
+      month: number;
+      date: number;
+      hour: number;
+      minute: number;
+      second: number;
+    }
+  | { op: 'timezone'; minutes: number }
   | { op: 'web'; action: 'config'; http: boolean; https: boolean; redirect: boolean }
   | { op: 'web'; action: 'serve' | 'pause' | 'stop' }
   | {

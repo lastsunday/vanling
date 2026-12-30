@@ -315,6 +315,46 @@ fn an_action_body_becomes_the_device_verb_it_names() {
 }
 
 #[test]
+fn the_clock_action_carries_a_full_validated_calendar_time() {
+    use crate::shared::model::CivilTime;
+
+    let ctx = context(false, None);
+    let body =
+        br#"{"op":"clock","year":2026,"month":12,"date":30,"hour":23,"minute":59,"second":58}"#;
+    let object = Object::parse(body).expect("an object");
+    let verb = dispatch("clock", &object, &ctx).expect("a clock verb");
+    assert_eq!(
+        verb.intent,
+        Some(BusinessIntent::System(SystemIntent::SetClock(CivilTime {
+            year: 2026,
+            month: 12,
+            date: 30,
+            hour: 15,
+            minute: 59,
+            second: 58,
+        })))
+    );
+
+    for bad in [
+        br#"{"op":"clock","year":2026,"month":2,"date":29,"hour":12,"minute":0,"second":0}"#
+            .as_slice(),
+        br#"{"op":"clock","year":2026,"month":13,"date":1,"hour":12,"minute":0,"second":0}"#,
+        br#"{"op":"clock","year":2026,"month":12,"date":30,"hour":24,"minute":0,"second":0}"#,
+        br#"{"op":"clock","year":2026,"month":12,"date":30,"hour":12,"minute":0,"second":60}"#,
+        br#"{"op":"clock","year":2026,"month":12,"date":30,"hour":12,"minute":0}"#,
+    ] {
+        let object = Object::parse(bad).expect("an object");
+        assert!(dispatch("clock", &object, &ctx).is_err(), "{body:?}");
+    }
+
+    let leap = Object::parse(
+        br#"{"op":"clock","year":2024,"month":2,"date":29,"hour":0,"minute":0,"second":0}"#,
+    )
+    .expect("an object");
+    assert!(dispatch("clock", &leap, &ctx).is_ok());
+}
+
+#[test]
 fn cert_and_network_actions_nominate_their_services() {
     let ctx = context(false, None);
     let object =
@@ -806,7 +846,9 @@ fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
     assert!(text.contains(r#""assets":["/ws/video"]"#), "{text}");
     assert!(text.contains(r#""groups":["media"]"#), "{text}");
     assert!(
-        text.contains(r#""actions":["page","settings","cert","reboot","web","web-config"]"#),
+        text.contains(
+            r#""actions":["page","settings","cert","reboot","web","web-config","clock","timezone"]"#
+        ),
         "{text}"
     );
     assert!(
@@ -946,6 +988,50 @@ fn the_removed_screen_ticket_http_route_is_not_found() {
     assert_eq!(
         status_of(route(&request, &mut scratch, &ctx)),
         Status::Unauthorized
+    );
+}
+
+#[test]
+fn the_timezone_action_validates_fixed_offsets_and_clock_uses_state_timezone() {
+    let object = Object::parse(br#"{"op":"timezone","minutes":-300}"#).expect("an object");
+    let ctx = context(false, None);
+    let verb = dispatch("timezone", &object, &ctx).expect("a timezone verb");
+    assert_eq!(
+        verb.intent,
+        Some(BusinessIntent::System(SystemIntent::SetTimezone(
+            crate::shared::model::UtcOffset::from_minutes(-300).expect("valid")
+        )))
+    );
+    for bad in [
+        br#"{"op":"timezone","minutes":855}"#.as_slice(),
+        br#"{"op":"timezone","minutes":-735}"#,
+        br#"{"op":"timezone","minutes":61}"#,
+        br#"{"op":"timezone","minutes":31}"#,
+        br#"{"op":"timezone"}"#,
+    ] {
+        let object = Object::parse(bad).expect("an object");
+        assert!(dispatch("timezone", &object, &ctx).is_err());
+    }
+
+    let mut state = WebState::default();
+    state.timezone = crate::shared::model::UtcOffset::from_minutes(-300).expect("valid");
+    let ctx = context(false, Some(&state));
+    let body =
+        br#"{"op":"clock","year":2026,"month":12,"date":30,"hour":19,"minute":59,"second":58}"#;
+    let object = Object::parse(body).expect("an object");
+    let verb = dispatch("clock", &object, &ctx).expect("a clock verb");
+    assert_eq!(
+        verb.intent,
+        Some(BusinessIntent::System(SystemIntent::SetClock(
+            crate::shared::model::CivilTime {
+                year: 2026,
+                month: 12,
+                date: 31,
+                hour: 0,
+                minute: 59,
+                second: 58,
+            }
+        )))
     );
 }
 

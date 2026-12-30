@@ -60,6 +60,16 @@ Vanling 自有 ESP32 固件（`apps/iot`）的当前约束、陷阱与被否方�
 | No-Motion | 是**电平不是事件**，只发布 0→1 上升沿 |
 | 摇晃判据 | 比较矢量残差并数**过零次数**，不是门限之上的时间 |
 
+### I²C 传感器
+
+| 发现 | 结论 |
+| --- | --- |
+| 总线 | 产品共享 100 kHz 总线（启用 `sensors` 时整条降速）；PCF8591 只保证标准模式 |
+| PCF8591 读 | 第一次单字节读是上一次结果，等 1 ms 后再读一次 |
+| DS3231 OSF | OSF 置位只报 degraded，不挡读数；日期要自行对时并清标志 |
+| DHT12 | 5 字节帧校验，温度符号位在字节 2 bit7，读取间隔 ≥2 s |
+| 台架扫描 | 100 kHz 扫到 `0x48`/`0x5C`/`0x68`/`0x77`；PCF8591 四路均 `132`，输入未接已知源 |
+
 ### 输入与触摸
 
 | 发现 | 结论 |
@@ -153,6 +163,7 @@ Vanling 自有 ESP32 固件（`apps/iot`）的当前约束、陷阱与被否方�
 | `aec-probe` | 线性回声消除跑一个音频 tick 要多少时间，L = 16/32/64/128 |
 | `clock-probe` | 运行期切 CPU 频率要多少、切完谁还准、切完核 1 怎么样 |
 | `wifi-probe` | 射频与 IP 栈能不能立起来，这块板的 DRAM 预算够不够 |
+| `sensor-probe` | 四个台架 I²C 传感器在 100 kHz 总线上能否扫描、自检并连续出数；产品共用同一总线 |
 
 ```sh
 moon run iot:probe-demand-s3 && moon run iot:flash-probe-demand-s3
@@ -198,3 +209,4 @@ IOT_PORT=/dev/cu.usbmodem1422301 moon run iot:flash-probe-wifi-s3
 | [检查任务与缓存记录](@/records/iot/tasks.md) | moon 缓存键、`check-features`、C6 检查改宿主 |
 | [日志实现记录](@/records/iot/logging.md) | 默认 `info`、单点持有、事件/遥测/越界三档 |
 | [远程屏实现与测量记录](@/records/iot/remote.md) | 镜像/场景双通道隔离、共享 view/lease、Host 场景/镜像测量、2026-12-28 语义控件移除与 page-model 重命名、未实测项与延后项 |
+| [I²C 传感器驱动、Env 页、Clock 页与 RTC 校时](@/records/iot/sensors.md) | 四个驱动与产品共享 100 kHz 总线、12 槽轮询、固定 UTC 偏移与本地时间、Env 缺失槽开关、Clock 页写入结果、DS3231 完整日期时间校验、台架读数与未验证项 |

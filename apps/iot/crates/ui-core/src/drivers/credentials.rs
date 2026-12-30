@@ -5,6 +5,7 @@ use crate::drivers::network::{
     Credentials, LinkHint, MAX_SAVED_NETWORKS, PASSWORD_BYTES, Password, SSID_BYTES, SavedNetworks,
     Ssid,
 };
+use crate::shared::model::UtcOffset;
 use crate::web::WebConfig;
 use crate::web::key::DeviceKey;
 
@@ -43,14 +44,24 @@ const NAMES_AT: usize = CA_AT + CA_KEY_BYTES;
 
 const WEB_AT: usize = NAMES_AT + NAME_COUNT_BYTES + MAX_CERT_NAMES * NAME_SLOT_BYTES;
 
+/// Header size of version 1 records, kept so old devices' saved networks and key still decode.
+const LEGACY_HEADER_BYTES: usize = WEB_AT + 1;
+
+/// Version 2 appends the fixed local UTC offset after the web flags.
+const TIMEZONE_AT: usize = LEGACY_HEADER_BYTES;
+
+const TIMEZONE_BYTES: usize = 2;
+
 /// The entries start right after this header.
-const HEADER_BYTES: usize = WEB_AT + 1;
+const HEADER_BYTES: usize = LEGACY_HEADER_BYTES + TIMEZONE_BYTES;
 
 const CRC_BYTES: usize = 4;
 
 const MAGIC: [u8; 4] = *b"VLNC";
 
-const VERSION: u8 = 1;
+const LEGACY_VERSION: u8 = 1;
+
+const VERSION: u8 = 2;
 
 /// The most a record can occupy.
 pub const RECORD_BYTES: usize = HEADER_BYTES + MAX_SAVED_NETWORKS * ENTRY_BYTES + CRC_BYTES;
@@ -195,6 +206,8 @@ pub struct Store<R> {
     names: CertNames,
     /// Which listeners the station runs after setup.
     web: WebConfig,
+    /// Local display offset; the RTC itself is always UTC.
+    timezone: UtcOffset,
     sequence: u32,
     next: usize,
 }
@@ -224,6 +237,7 @@ impl<R: FlashRegion> Store<R> {
                     ca: record.ca,
                     names: record.names,
                     web: record.web,
+                    timezone: record.timezone,
                     sequence,
                     next: (slot + 1) % SLOTS,
                 },
@@ -237,6 +251,7 @@ impl<R: FlashRegion> Store<R> {
                     ca: None,
                     names: CertNames::EMPTY,
                     web: WebConfig::DEFAULT,
+                    timezone: UtcOffset::default(),
                     sequence: 0,
                     next: 0,
                 },
@@ -314,6 +329,21 @@ impl<R: FlashRegion> Store<R> {
         Ok(true)
     }
 
+    /// The fixed local display offset.
+    pub fn timezone(&self) -> UtcOffset {
+        self.timezone
+    }
+
+    /// Keep the local display offset across resets.
+    pub fn set_timezone(&mut self, timezone: UtcOffset) -> Result<bool, RegionError> {
+        if self.timezone == timezone {
+            return Ok(false);
+        }
+        self.timezone = timezone;
+        self.write_out()?;
+        Ok(true)
+    }
+
     /// Add a network and write the whole list to the slot the last save did not use.
     pub fn remember(&mut self, credentials: &Credentials) -> Result<bool, RegionError> {
         let replaced = self.networks.remember(credentials);
@@ -363,6 +393,7 @@ impl<R: FlashRegion> Store<R> {
             self.ca,
             self.names,
             self.web,
+            self.timezone,
             self.sequence,
             &mut record,
         );
@@ -380,6 +411,7 @@ struct Record {
     ca: Option<[u8; CA_KEY_BYTES]>,
     names: CertNames,
     web: WebConfig,
+    timezone: UtcOffset,
 }
 
 fn read_slot<R: FlashRegion>(
@@ -387,28 +419,38 @@ fn read_slot<R: FlashRegion>(
     slot: usize,
 ) -> Result<Option<(u32, Record)>, RegionError> {
     let at = slot as u32 * SLOT_BYTES;
-    let mut header = [0u8; HEADER_BYTES];
-    region.read(at, &mut header)?;
-    if header[..MAGIC.len()] != MAGIC || header[4] != VERSION {
+    let mut prefix = [0u8; 12];
+    region.read(at, &mut prefix)?;
+    if prefix[..MAGIC.len()] != MAGIC {
         return Ok(None);
     }
-    let count = header[5] as usize;
-    let body = u16::from_le_bytes([header[6], header[7]]) as usize;
+    let header_bytes = match prefix[4] {
+        LEGACY_VERSION => LEGACY_HEADER_BYTES,
+        VERSION => HEADER_BYTES,
+        _ => return Ok(None),
+    };
+    let count = prefix[5] as usize;
+    let body = u16::from_le_bytes([prefix[6], prefix[7]]) as usize;
     if count > MAX_SAVED_NETWORKS || body != count * ENTRY_BYTES {
         return Ok(None);
     }
+    let total = header_bytes + body + CRC_BYTES;
+    if total > RECORD_BYTES {
+        return Ok(None);
+    }
     let mut record = [0u8; RECORD_BYTES];
-    let total = HEADER_BYTES + body + CRC_BYTES;
     region.read(at, &mut record[..total])?;
     Ok(decode(&record[..total]))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn encode(
     networks: &SavedNetworks,
     key: Option<DeviceKey>,
     ca: Option<[u8; CA_KEY_BYTES]>,
     names: CertNames,
     web: WebConfig,
+    timezone: UtcOffset,
     sequence: u32,
     record: &mut [u8; RECORD_BYTES],
 ) -> usize {
@@ -431,6 +473,8 @@ fn encode(
         record[at + 1..at + 1 + name.len()].copy_from_slice(name);
     }
     record[WEB_AT] = web.bits();
+    record[TIMEZONE_AT..TIMEZONE_AT + TIMEZONE_BYTES]
+        .copy_from_slice(&timezone.minutes().to_le_bytes());
     for index in 0..networks.len() {
         let Some(credentials) = networks.get(index) else {
             continue;
@@ -455,10 +499,16 @@ fn encode(
 }
 
 fn decode(record: &[u8]) -> Option<(u32, Record)> {
-    if record.len() < HEADER_BYTES + CRC_BYTES
-        || record[..MAGIC.len()] != MAGIC
-        || record[4] != VERSION
-    {
+    if record.len() < LEGACY_HEADER_BYTES + CRC_BYTES || record[..MAGIC.len()] != MAGIC {
+        return None;
+    }
+    let version = record[4];
+    let header_bytes = match version {
+        LEGACY_VERSION => LEGACY_HEADER_BYTES,
+        VERSION => HEADER_BYTES,
+        _ => return None,
+    };
+    if record.len() < header_bytes + CRC_BYTES {
         return None;
     }
     let count = record[5] as usize;
@@ -466,7 +516,7 @@ fn decode(record: &[u8]) -> Option<(u32, Record)> {
     if count > MAX_SAVED_NETWORKS || body != count * ENTRY_BYTES {
         return None;
     }
-    let end = HEADER_BYTES + body;
+    let end = header_bytes + body;
     if end + CRC_BYTES > record.len() {
         return None;
     }
@@ -493,9 +543,18 @@ fn decode(record: &[u8]) -> Option<(u32, Record)> {
     }
     names.len = name_count as u8;
     let web = WebConfig::from_bits(record[WEB_AT])?;
+    let timezone = if version == LEGACY_VERSION {
+        UtcOffset::default()
+    } else {
+        UtcOffset::from_minutes(i16::from_le_bytes(
+            record[TIMEZONE_AT..TIMEZONE_AT + TIMEZONE_BYTES]
+                .try_into()
+                .ok()?,
+        ))?
+    };
     let mut networks = SavedNetworks::empty();
     for index in 0..count {
-        let entry = HEADER_BYTES + index * ENTRY_BYTES;
+        let entry = header_bytes + index * ENTRY_BYTES;
         let ssid_len = record[entry] as usize;
         let password_len = record[entry + 1 + SSID_BYTES] as usize;
         if ssid_len > SSID_BYTES || password_len > PASSWORD_BYTES {
@@ -527,6 +586,7 @@ fn decode(record: &[u8]) -> Option<(u32, Record)> {
             ca: Some(ca),
             names,
             web,
+            timezone,
         },
     ))
 }
@@ -688,10 +748,11 @@ mod tests {
             None,
             CertNames::EMPTY,
             WebConfig::DEFAULT,
+            UtcOffset::default(),
             1,
             &mut record,
         );
-        for version in [0, 2, 4] {
+        for version in [0, 3, 4] {
             record[4] = version;
             let end = HEADER_BYTES + networks.len() * ENTRY_BYTES;
             let checksum = crc32(&record[..end]).to_le_bytes();

@@ -185,6 +185,11 @@ mod tests {
         );
         assert_eq!(
             nav.advance(bare, SCREEN),
+            PageId::Clock,
+            "then the clock page"
+        );
+        assert_eq!(
+            nav.advance(bare, SCREEN),
             PageId::System,
             "then the system page"
         );

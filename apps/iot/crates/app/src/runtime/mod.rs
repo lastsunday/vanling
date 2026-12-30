@@ -8,6 +8,7 @@ pub mod workers;
 
 use crate::runtime::feature::input::IntentBus;
 use crate::runtime::feature::remote::RemoteHub;
+use crate::runtime::workers::sensors::SensorClock;
 use crate::runtime::workers::{CaptureWindow, FeedWake, MediaWake, Network, Playback, Web};
 use iot_core::boot::Readiness;
 
@@ -31,6 +32,8 @@ pub struct Runtime {
     pub readiness: Readiness,
     /// The remote-screen views: transport, input and render share one handle per entry.
     pub remote: RemoteHub,
+    /// Coordinator → sensor worker: write this civil time to the RTC.
+    pub sensor_clock: SensorClock,
 }
 
 impl Runtime {
@@ -45,6 +48,7 @@ impl Runtime {
             media_wake: MediaWake::new(),
             readiness: Readiness::new(),
             remote: RemoteHub::new(),
+            sensor_clock: SensorClock::new(),
         }
     }
 }

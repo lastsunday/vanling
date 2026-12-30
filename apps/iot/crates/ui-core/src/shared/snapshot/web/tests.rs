@@ -22,6 +22,7 @@ fn a_default_state_fits_the_document_buffer() {
         text.contains("\"display\":{\"policy\":0,\"panelPresent\":false}"),
         "{text}"
     );
+    assert!(text.contains("\"env_sensors\":[]"), "{text}");
     assert_eq!(text.matches("\"mode\":").count(), MAX_LIGHTS, "{text}");
 }
 
@@ -111,6 +112,30 @@ fn the_worst_case_state_still_fits_the_buffer() {
             bytes: u32::MAX,
         }; MAX_RECORDINGS],
         recording_count: MAX_RECORDINGS as u8,
+        env_availability: 3,
+        env_sensors: {
+            use crate::shared::model::{SENSOR_READY, SensorEntry};
+            let mut entries = [SensorEntry::empty(); MAX_SENSOR_ENTRIES];
+            entries[0] = SensorEntry::bmp180(0x76, SENSOR_READY, i16::MIN, i32::MIN);
+            entries[1] = SensorEntry::bmp180(0x77, SENSOR_READY, i16::MAX, i32::MAX);
+            entries[2] = SensorEntry::dht12(0x5C, SENSOR_READY, i16::MAX, u16::MAX);
+            for (offset, slot) in entries[3..MAX_SENSOR_ENTRIES - 1].iter_mut().enumerate() {
+                *slot = SensorEntry::pcf8591(0x48 + offset as u8, SENSOR_READY, u8::MAX);
+            }
+            entries
+        },
+        env_sensor_count: (MAX_SENSOR_ENTRIES - 1) as u8,
+        clock_availability: 3,
+        timezone: crate::shared::model::UtcOffset::default(),
+        clock_write: 0,
+        clock_time: Some(crate::shared::model::CivilTime {
+            year: 2099,
+            month: 12,
+            date: 31,
+            hour: 23,
+            minute: 59,
+            second: 59,
+        }),
     };
     // Quotes escape to two bytes each, so a hostile SSID is the widest form.
     state.ssid = [b'"'; 32];
@@ -161,8 +186,10 @@ fn the_snapshot_shows_the_lamp_the_device_actually_renders() {
 
 #[test]
 fn the_snapshot_carries_the_action_counter_in_health() {
-    let mut state = crate::shared::model::DeviceState::default();
-    state.actions = 9;
+    let state = crate::shared::model::DeviceState {
+        actions: 9,
+        ..Default::default()
+    };
     let snapshot = WebState::snapshot(&state);
     assert_eq!(snapshot.health.actions, 9);
     let mut out = [0u8; STATE_BYTES];
@@ -580,4 +607,233 @@ fn health_carries_chip_diagnostics_and_writes_nulls_when_absent() {
     assert!(text.contains("\"stackTotal\":8192"), "{text}");
     assert!(text.contains("\"chipRevisionMajor\":0"), "{text}");
     assert!(text.contains("\"chipRevisionMinor\":2"), "{text}");
+}
+
+#[test]
+fn sensor_availability_and_clock_fields_diff_as_one_sensor_group() {
+    use crate::shared::model::{CivilTime, DeviceState, SENSOR_INVALID, SENSOR_READY, SensorEntry};
+
+    assert_eq!(field_mask("sensors"), Some(FIELD_SENSORS));
+    assert_eq!(fields_mask(Some("sensors")), FIELD_SENSORS);
+    assert_eq!(FIELD_SENSORS, 1 << 19);
+
+    let mut state = DeviceState::default();
+    let unsupported = WebState::snapshot(&state);
+    assert_eq!(
+        (unsupported.env_availability, unsupported.clock_availability),
+        (0, 0)
+    );
+
+    state.sensors.supported = true;
+    let absent = WebState::snapshot(&state);
+    assert_eq!((absent.env_availability, absent.clock_availability), (1, 1));
+    assert_eq!(absent.clock_time, None);
+    let mut out = [0u8; STATE_BYTES];
+    let len = absent
+        .json_fields(&mut out, FIELD_SENSORS)
+        .expect("the sensor group fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert_eq!(
+        text,
+        r#"{"env_availability":1,"clock_availability":1,"timezone_minutes":480,"clock_write":0,"clock_year":0,"clock_month":0,"clock_date":0,"clock_hour":0,"clock_minute":0,"clock_second":0,"env_sensors":[]}"#
+    );
+
+    state
+        .sensors
+        .set(&[SensorEntry::pcf8591(0x48, SENSOR_READY, 127)]);
+    let pcf_only = WebState::snapshot(&state);
+    assert_eq!(
+        (pcf_only.env_availability, pcf_only.clock_availability),
+        (2, 1)
+    );
+    let len = pcf_only
+        .diff_fields(&absent, &mut out, FIELD_SENSORS)
+        .expect("a sensor diff fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert!(text.contains(r#""env_availability":2"#), "{text}");
+    assert!(text.contains(r#""clock_availability":1"#), "{text}");
+    assert!(
+        text.contains(r#""env_sensors":[{"kind":3,"address":72,"state":1}]"#),
+        "{text}"
+    );
+    let len = pcf_only
+        .diff_fields(&absent, &mut out, FIELD_DISPLAY)
+        .expect("a masked-out sensor group writes nothing");
+    assert_eq!(&out[..len], b"{}");
+
+    let clock = CivilTime {
+        year: 2026,
+        month: 12,
+        date: 30,
+        hour: 23,
+        minute: 59,
+        second: 58,
+    };
+    state.sensors.set(&[
+        SensorEntry::dht12(0x5C, SENSOR_READY, 234, 456),
+        SensorEntry::ds3231(0x68, SENSOR_INVALID, CivilTime::default()),
+    ]);
+    let partial = WebState::snapshot(&state);
+    assert_eq!(
+        (partial.env_availability, partial.clock_availability),
+        (3, 2)
+    );
+    assert_eq!(partial.clock_time, None);
+
+    state.sensors.set(&[
+        SensorEntry::dht12(0x5C, SENSOR_READY, 234, 456),
+        SensorEntry::ds3231(0x68, SENSOR_READY, clock),
+    ]);
+    let valid = WebState::snapshot(&state);
+    assert_eq!((valid.env_availability, valid.clock_availability), (3, 3));
+    assert_eq!(
+        valid.clock_time,
+        Some(CivilTime {
+            year: 2026,
+            month: 12,
+            date: 31,
+            hour: 7,
+            minute: 59,
+            second: 58,
+        })
+    );
+    assert_eq!(valid.timezone, crate::shared::model::UtcOffset::default());
+    let len = valid
+        .json_fields(&mut out, FIELD_SENSORS)
+        .expect("the valid sensor group fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert!(text.contains(r#""clock_year":2026"#), "{text}");
+    assert!(text.contains(r#""clock_second":58"#), "{text}");
+    let len = valid
+        .diff_fields(&partial, &mut out, FIELD_SENSORS)
+        .expect("a clock diff fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert!(text.contains(r#""clock_availability":3"#), "{text}");
+    assert!(text.contains(r#""clock_year":2026"#), "{text}");
+    let len = valid
+        .diff_fields(&valid, &mut out, FIELD_SENSORS)
+        .expect("an unchanged sensor group writes nothing");
+    assert_eq!(&out[..len], b"{}");
+}
+
+#[test]
+fn timezone_shifts_local_clock_projection_and_persists_in_the_sensor_group() {
+    use crate::shared::model::{
+        CivilTime, ClockWrite, DeviceState, SENSOR_READY, SensorEntry, UtcOffset,
+    };
+
+    let mut state = DeviceState::default();
+    state.sensors.supported = true;
+    state.sensors.set(&[SensorEntry::ds3231(
+        0x68,
+        SENSOR_READY,
+        CivilTime {
+            year: 2026,
+            month: 12,
+            date: 31,
+            hour: 20,
+            minute: 0,
+            second: 0,
+        },
+    )]);
+    state.timezone = UtcOffset::from_minutes(-300).expect("valid offset");
+    state.clock_write = ClockWrite::Confirmed;
+    let snapshot = WebState::snapshot(&state);
+    let local = snapshot.clock_time.expect("local time");
+    assert_eq!((local.year, local.month, local.date), (2026, 12, 31));
+    assert_eq!((local.hour, local.minute), (15, 0));
+    assert_eq!(snapshot.timezone.minutes(), -300);
+    assert_eq!(snapshot.clock_write, 2);
+    let mut out = [0u8; STATE_BYTES];
+    let len = snapshot
+        .json_fields(&mut out, FIELD_SENSORS)
+        .expect("the sensor group fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert!(text.contains(r#""timezone_minutes":-300"#), "{text}");
+    assert!(text.contains(r#""clock_write":2"#), "{text}");
+    assert!(text.contains(r#""clock_hour":15"#), "{text}");
+
+    state.clock_write = ClockWrite::Failed;
+    let failed = WebState::snapshot(&state);
+    let len = failed
+        .diff_fields(&snapshot, &mut out, FIELD_SENSORS)
+        .expect("a clock-write diff fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert!(text.contains(r#""clock_write":3"#), "{text}");
+    assert!(text.contains(r#""timezone_minutes":-300"#), "{text}");
+}
+
+#[test]
+fn environment_readings_are_projected_per_slot_and_diff_without_changing_availability() {
+    use crate::shared::model::{
+        CivilTime, DeviceState, SENSOR_ABSENT, SENSOR_INVALID, SENSOR_READY, SensorEntry,
+    };
+
+    let mut state = DeviceState::default();
+    state.sensors.supported = true;
+    state.sensors.set(&[
+        SensorEntry::bmp180(0x77, SENSOR_READY, 174, 100_672),
+        SensorEntry::dht12(0x5C, SENSOR_READY, 172, 442),
+        SensorEntry::ds3231(
+            0x68,
+            SENSOR_READY,
+            CivilTime {
+                year: 2026,
+                month: 12,
+                date: 30,
+                hour: 23,
+                minute: 59,
+                second: 58,
+            },
+        ),
+        SensorEntry::pcf8591(0x48, SENSOR_READY, 132),
+        SensorEntry::pcf8591(0x49, SENSOR_ABSENT, 0),
+    ]);
+    let snapshot = WebState::snapshot(&state);
+    assert_eq!(snapshot.env_sensor_count, 3);
+    let mut out = [0u8; STATE_BYTES];
+    let len = snapshot
+        .json_fields(&mut out, FIELD_SENSORS)
+        .expect("environment readings fit");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert!(
+        text.contains(
+            r#""env_sensors":[{"kind":0,"address":119,"state":1,"temperature_c10":174,"pressure_pa":100672},{"kind":1,"address":92,"state":1,"temperature_c10":172,"humidity_rh_x10":442},{"kind":3,"address":72,"state":1}]"#
+        ),
+        "{text}"
+    );
+    assert!(!text.contains(r#""kind":2"#), "{text}");
+
+    state.sensors.set(&[
+        SensorEntry::bmp180(0x77, SENSOR_READY, 174, 100_672),
+        SensorEntry::dht12(0x5C, SENSOR_INVALID, 0, 0),
+    ]);
+    let invalid = WebState::snapshot(&state);
+    assert_eq!(invalid.env_availability, 3);
+    let len = invalid
+        .json_fields(&mut out, FIELD_SENSORS)
+        .expect("invalid slot state fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert!(
+        text.contains(r#"{"kind":1,"address":92,"state":2}"#),
+        "{text}"
+    );
+
+    state.sensors.set(&[
+        SensorEntry::bmp180(0x77, SENSOR_READY, 174, 100_672),
+        SensorEntry::dht12(0x5C, SENSOR_READY, 172, 442),
+    ]);
+    let before = WebState::snapshot(&state);
+    state.sensors.set(&[
+        SensorEntry::bmp180(0x77, SENSOR_READY, 174, 100_672),
+        SensorEntry::dht12(0x5C, SENSOR_READY, 173, 442),
+    ]);
+    let after = WebState::snapshot(&state);
+    assert_eq!(before.env_availability, after.env_availability);
+    let len = after
+        .diff_fields(&before, &mut out, FIELD_SENSORS)
+        .expect("reading change diff fits");
+    let text = core::str::from_utf8(&out[..len]).expect("ascii");
+    assert!(text.contains(r#""temperature_c10":173"#), "{text}");
+    assert!(text.contains(r#""env_sensors":"#), "{text}");
 }

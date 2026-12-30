@@ -45,6 +45,7 @@ use runtime::feature::input::{IntentBus, input_task};
 use runtime::feature::playback::{playback_tasks, share};
 use runtime::feature::remote::RemoteHub;
 use runtime::system::System;
+use runtime::workers::sensors::{SensorPort, no_sensor_task, sensor_task};
 use runtime::workers::{FeedWake, Input, Playback, SharedDemand};
 use state::env::{boot_override, boot_page, lang, theme};
 
@@ -77,6 +78,8 @@ pub struct Io {
     pub feed_wake: &'static FeedWake,
     /// The input task feeds remote pointers and buttons through this shared handle.
     pub remote: &'static RemoteHub,
+    pub sensors: Option<Box<dyn SensorPort>>,
+    pub sensor_clock: &'static runtime::workers::sensors::SensorClock,
     /// Injected by the composition root so the library names no chip family.
     pub second_core_peak: fn() -> Option<(usize, usize)>,
 }
@@ -167,11 +170,14 @@ pub struct Wiring<C> {
     /// clock.
     pub second_core_peak: fn() -> Option<(usize, usize)>,
     pub key: Option<DeviceKey>,
+    /// Fixed local display offset loaded from the stored settings.
+    pub timezone: iot_ui_core::shared::model::UtcOffset,
     /// The saved-recording store the link and coordinator share; `None` when the board wired
     /// no partition. Taken by the composition root before the link can be built.
     pub recording: Option<&'static runtime::feature::recording::RecordingHub>,
     /// The board's reset control; `None` on a host board without reset hardware.
     pub control: Option<&'static dyn DeviceControl>,
+    pub sensors: Option<Box<dyn SensorPort>>,
 }
 
 async fn io_loop(io: Io) {
@@ -186,10 +192,21 @@ async fn io_loop(io: Io) {
         feed_wake,
         second_core_peak,
         remote,
+        mut sensors,
+        sensor_clock,
     } = io;
+    let sensor = async {
+        match sensors.take() {
+            Some(port) => sensor_task(port, sensor_clock, bus).await,
+            None => no_sensor_task().await,
+        }
+    };
     match join(
-        input_task(bus, sources, &configurator, input, second_core_peak, remote),
-        playback_tasks(speaker, feed, playback, bus, feed_wake),
+        join(
+            input_task(bus, sources, &configurator, input, second_core_peak, remote),
+            playback_tasks(speaker, feed, playback, bus, feed_wake),
+        ),
+        sensor,
     )
     .await {}
 }
@@ -236,8 +253,10 @@ where
         spawner,
         second_core_peak,
         key,
+        timezone,
         recording,
         control,
+        sensors,
     } = wiring;
     let bus = &runtime.bus;
     let capture = &runtime.capture;
@@ -311,6 +330,7 @@ where
         theme: theme(),
         overrides: boot_override(),
         key,
+        timezone,
     }));
     let boot = manager.boot_page();
     if boot != PageId::Input {
@@ -342,6 +362,8 @@ where
         feed_wake,
         second_core_peak,
         remote,
+        sensors,
+        sensor_clock: &runtime.sensor_clock,
     };
     match io {
         IoPlacement::Inline => {
@@ -358,7 +380,7 @@ where
     let mut schedule = Schedule::new();
     schedule.register(CaptureSystem::new(capture));
     schedule.register(NetworkSystem::new(state, network));
-    schedule.register(SystemSystem::new(control));
+    schedule.register(SystemSystem::new(control).with_clock(&runtime.sensor_clock));
     schedule.register(HttpSystem::new(http));
     schedule.register(StatusSystem);
     schedule.register(WebSystem::new(web, diagnostics));

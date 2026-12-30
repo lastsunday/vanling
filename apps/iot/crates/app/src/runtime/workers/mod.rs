@@ -9,6 +9,7 @@ mod inbox;
 mod input;
 mod network;
 mod playback;
+pub mod sensors;
 mod web;
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;

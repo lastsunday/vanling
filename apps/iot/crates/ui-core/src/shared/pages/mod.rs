@@ -5,6 +5,7 @@ pub mod attitude;
 pub mod audio;
 pub mod camera;
 pub mod chart;
+pub mod clock;
 pub mod data;
 pub mod env;
 pub mod extended;

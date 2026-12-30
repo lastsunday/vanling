@@ -104,7 +104,14 @@ fn a_reported_time_sets_the_clock_without_counting_as_an_action() {
 
     manager.tick_status(1_000);
     let snapshot = manager.state_ref().status_snapshot();
-    assert_eq!(snapshot.clock, Some(late));
+    assert_eq!(
+        snapshot.clock,
+        Some(TimeOfDay {
+            hour: 7,
+            minute: 59,
+            second: 50
+        })
+    );
     assert!(!snapshot.is_empty());
     assert_eq!(manager.status_wake_ms(1_000), Some(11_000));
 
@@ -112,7 +119,7 @@ fn a_reported_time_sets_the_clock_without_counting_as_an_action() {
     assert_eq!(
         manager.state_ref().status_snapshot().clock,
         Some(TimeOfDay {
-            hour: 0,
+            hour: 8,
             minute: 0,
             second: 0
         })
@@ -125,7 +132,15 @@ fn a_reported_time_sets_the_clock_without_counting_as_an_action() {
     };
     manager.apply_wall_time(20_000, rtc);
     manager.tick_status(20_000);
-    assert_eq!(manager.state_ref().status_snapshot().clock, Some(rtc));
+    assert_eq!(
+        manager.state_ref().status_snapshot().clock,
+        Some(TimeOfDay {
+            hour: 16,
+            minute: 15,
+            second: 5
+        }),
+        "the footer clock renders UTC in the configured local offset"
+    );
 }
 
 #[test]

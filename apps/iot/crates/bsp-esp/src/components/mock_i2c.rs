@@ -36,12 +36,17 @@ impl<const N: usize> MockI2c<N> {
                 self.pointer = *reg;
                 Ok(())
             }
-            [reg, value] => {
+            [reg, values @ ..] if !values.is_empty() => {
                 if self.fail_at == Some(self.trace.len()) {
                     return Err(NACK);
                 }
-                self.registers[*reg as usize] = *value;
-                self.trace.push((*reg, *value));
+                for (offset, value) in values.iter().enumerate() {
+                    let address = reg.wrapping_add(offset as u8);
+                    if let Some(slot) = self.registers.get_mut(address as usize) {
+                        *slot = *value;
+                    }
+                    self.trace.push((address, *value));
+                }
                 Ok(())
             }
             _ => Ok(()),

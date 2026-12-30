@@ -1223,6 +1223,45 @@ describe('device list', () => {
     expect(within(offlineRow).getByTitle('Not connected')).toBeTruthy();
   });
 
+  it('keeps sensor capability icons visible with absent and invalid warning states', () => {
+    const absent = { ...state, env_availability: 1, clock_availability: 1 };
+    install(entryA, snapshot({ state: absent }));
+    const first = renderList([entryA], ['capabilities']);
+    const row = first.container.querySelector<HTMLElement>(
+      `.device-list-row[data-id="${entryA.id}"]`,
+    )!;
+    expect(row.querySelectorAll('.device-list-cap-badge')).toHaveLength(10);
+    const environment = row.querySelector<HTMLElement>(
+      '.device-list-cap-badge[title="Environment · No hardware"]',
+    )!;
+    const clock = row.querySelector<HTMLElement>(
+      '.device-list-cap-badge[title="Clock · No hardware"]',
+    )!;
+    expect(environment).toBeTruthy();
+    expect(clock).toBeTruthy();
+    expect(environment.classList.contains('is-unavailable')).toBe(true);
+    expect(clock.classList.contains('is-unavailable')).toBe(true);
+    expect(within(row).queryByRole('button', { name: /Environment/ })).toBeNull();
+    expect(within(row).queryByRole('button', { name: /Clock/ })).toBeNull();
+
+    cleanup();
+    const invalid = { ...state, env_availability: 2, clock_availability: 2 };
+    install(entryA, snapshot({ state: invalid }));
+    const second = renderList([entryA], ['capabilities']);
+    const invalidRow = second.container.querySelector<HTMLElement>(
+      `.device-list-row[data-id="${entryA.id}"]`,
+    )!;
+    const environmentInvalid = invalidRow.querySelector<HTMLElement>(
+      '.device-list-cap-badge[title="Environment · Invalid data"]',
+    )!;
+    const clockInvalid = invalidRow.querySelector<HTMLElement>(
+      '.device-list-cap-badge[title="Clock · Invalid data"]',
+    )!;
+    expect(environmentInvalid.classList.contains('is-warn')).toBe(true);
+    expect(environmentInvalid.classList.contains('is-unavailable')).toBe(false);
+    expect(clockInvalid.classList.contains('is-warn')).toBe(true);
+  });
+
   it('shows page activity badges and cached read-only capability badges', () => {
     const active = {
       ...state,

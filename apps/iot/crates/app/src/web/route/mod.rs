@@ -21,7 +21,7 @@ use crate::shared::intent::{
     PlaybackAction, RecordingIntent, SettingsIntent, SystemIntent, WebIntent,
 };
 use crate::shared::model::{
-    CertInfo, DeviceFacts, DisplayPolicy, GlowScope, MAX_LIGHTS, fingerprint_text,
+    CertInfo, DeviceFacts, DisplayPolicy, GlowScope, MAX_LIGHTS, UtcOffset, fingerprint_text,
 };
 use crate::shared::route::PageId;
 use crate::shared::snapshot::WebState;
@@ -330,9 +330,18 @@ pub(crate) fn write_manifest(out: &mut impl Sink, state: Option<&WebState>) -> b
         };
     let ok = emit(
         "system",
-        &["health", "dropped", "page", "server"],
+        &["health", "dropped", "page", "server", "sensors"],
         &["system"],
-        &["page", "settings", "cert", "reboot", "web", "web-config"],
+        &[
+            "page",
+            "settings",
+            "cert",
+            "reboot",
+            "web",
+            "web-config",
+            "clock",
+            "timezone",
+        ],
         if cfg!(feature = "tls") {
             &["/ca.der"]
         } else {
@@ -635,6 +644,8 @@ pub(crate) fn dispatch(
         }
         "network" => network(object, context),
         "cert" => cert(object),
+        "clock" => clock(object, context),
+        "timezone" => timezone(object),
         "system" => system(object),
         "web" => web(object, context),
         "display" => display(object),
@@ -698,6 +709,60 @@ fn display(object: &Object) -> Result<Verb, &'static str> {
     };
     Ok(Verb {
         intent: Some(BusinessIntent::Display(DisplayIntent::SetPolicy(policy))),
+        download: None,
+    })
+}
+
+fn clock(object: &Object, context: &RequestFacts<'_>) -> Result<Verb, &'static str> {
+    let time = crate::shared::model::CivilTime {
+        year: object
+            .int("year")
+            .and_then(|v| u16::try_from(v).ok())
+            .unwrap_or(0),
+        month: object
+            .int("month")
+            .and_then(|v| u8::try_from(v).ok())
+            .unwrap_or(0),
+        date: object
+            .int("date")
+            .and_then(|v| u8::try_from(v).ok())
+            .unwrap_or(0),
+        hour: object
+            .int("hour")
+            .and_then(|v| u8::try_from(v).ok())
+            .unwrap_or(24),
+        minute: object
+            .int("minute")
+            .and_then(|v| u8::try_from(v).ok())
+            .unwrap_or(60),
+        second: object
+            .int("second")
+            .and_then(|v| u8::try_from(v).ok())
+            .unwrap_or(60),
+    };
+    if !time.valid() {
+        return Err("invalid clock time");
+    }
+    let offset = context
+        .state
+        .map_or_else(UtcOffset::default, |state| state.timezone);
+    let utc = time.to_utc(offset).ok_or("invalid clock time")?;
+    Ok(Verb {
+        intent: Some(BusinessIntent::System(SystemIntent::SetClock(utc))),
+        download: None,
+    })
+}
+
+fn timezone(object: &Object) -> Result<Verb, &'static str> {
+    let minutes = object
+        .int("minutes")
+        .or_else(|| object.int("offset"))
+        .and_then(|value| i16::try_from(value).ok())
+        .ok_or("timezone minutes are required")?;
+    let offset = UtcOffset::from_minutes(minutes)
+        .ok_or("timezone must be a 15-minute offset between -720 and 840")?;
+    Ok(Verb {
+        intent: Some(BusinessIntent::System(SystemIntent::SetTimezone(offset))),
         download: None,
     })
 }

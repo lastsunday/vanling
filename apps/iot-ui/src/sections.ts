@@ -13,10 +13,19 @@ export type SectionId =
   | 'system-network'
   | 'system'
   | 'server'
+  | 'environment'
+  | 'clock'
   | 'mirror'
   | 'scene';
 
-export type SectionGroup = 'basic' | 'display' | 'media' | 'attitude' | 'system' | 'remote';
+export type SectionGroup =
+  | 'basic'
+  | 'display'
+  | 'media'
+  | 'attitude'
+  | 'system'
+  | 'sensor'
+  | 'remote';
 
 const SECTION_GROUP: Record<SectionId, SectionGroup> = {
   'basic-info': 'basic',
@@ -29,6 +38,8 @@ const SECTION_GROUP: Record<SectionId, SectionGroup> = {
   'system-network': 'system',
   system: 'system',
   server: 'system',
+  environment: 'sensor',
+  clock: 'sensor',
   mirror: 'remote',
   scene: 'remote',
 };
@@ -112,6 +123,12 @@ export function availableSections(resolved: ResolvedManifest, state: DeviceState
   if (resolved.supported && state.server) {
     sections.push('server');
   }
+  if (resolved.supported && state.env_availability > 0) {
+    sections.push('environment');
+  }
+  if (resolved.supported && state.clock_availability > 0) {
+    sections.push('clock');
+  }
   if (views.has('system')) {
     sections.push('system');
   }
@@ -140,6 +157,9 @@ export function selectionForSection(id: SectionId | null): string {
   }
   if (id === 'system-network' || id === 'system' || id === 'server') {
     return 'system';
+  }
+  if (id === 'environment' || id === 'clock') {
+    return 'overview';
   }
   if (id === 'mirror' || id === 'scene') {
     return id;

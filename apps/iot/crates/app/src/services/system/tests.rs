@@ -21,6 +21,133 @@ fn another_owners_intent_leaves_the_system_service_alone() {
     );
 }
 
+#[test]
+fn a_valid_clock_intent_asks_for_the_rtc_write_and_an_invalid_one_is_ignored() {
+    use crate::shared::model::{CivilTime, SENSOR_READY, SensorEntry, SensorSnapshot};
+
+    let time = CivilTime {
+        year: 2026,
+        month: 12,
+        date: 30,
+        hour: 23,
+        minute: 59,
+        second: 58,
+    };
+    let mut state = DeviceState::default();
+    let (command, effects) = SystemService.apply(
+        &BusinessIntent::System(SystemIntent::SetClock(time)),
+        &mut state,
+    );
+    assert_eq!(
+        command,
+        Some(Command::System(SystemCommand::SetClock(time)))
+    );
+    assert_eq!(effects, Effects::NONE);
+
+    let mut invalid = time;
+    invalid.month = 2;
+    invalid.date = 30;
+    assert_eq!(
+        SystemService.apply(
+            &BusinessIntent::System(SystemIntent::SetClock(invalid)),
+            &mut state
+        ),
+        (None, Effects::NONE)
+    );
+
+    let mut snapshot = SensorSnapshot::default();
+    snapshot.supported = true;
+    snapshot.set(&[SensorEntry::pcf8591(0x48, SENSOR_READY, 127)]);
+    assert_eq!(
+        SystemService.apply(
+            &BusinessIntent::System(SystemIntent::Sensors(snapshot)),
+            &mut state
+        ),
+        (None, Effects::NONE)
+    );
+    assert_eq!(state.sensors, snapshot);
+}
+
+#[test]
+fn timezone_intent_updates_state_and_asks_the_store_to_persist_it() {
+    use crate::shared::model::{NetworkCommand, UtcOffset};
+
+    let mut state = DeviceState::default();
+    let offset = UtcOffset::from_minutes(-300).expect("valid offset");
+    let (command, effects) = SystemService.apply(
+        &BusinessIntent::System(SystemIntent::SetTimezone(offset)),
+        &mut state,
+    );
+    assert_eq!(state.timezone, offset);
+    assert_eq!(
+        command,
+        Some(Command::Network(NetworkCommand::SetTimezone(offset)))
+    );
+    assert_eq!(effects, Effects::NONE);
+}
+
+#[test]
+fn sntp_only_sets_wall_time_without_a_valid_rtc_or_a_pending_write() {
+    use crate::shared::model::{CivilTime, ClockWrite, SENSOR_READY, SensorEntry, TimeOfDay};
+
+    let fallback = TimeOfDay {
+        hour: 12,
+        minute: 34,
+        second: 56,
+    };
+    let intent = BusinessIntent::System(SystemIntent::SetTime(fallback));
+    let mut state = DeviceState::default();
+    assert_eq!(
+        SystemService.apply(&intent, &mut state).1.wall_time,
+        Some(fallback)
+    );
+
+    state.sensors.set(&[SensorEntry::ds3231(
+        0x68,
+        SENSOR_READY,
+        CivilTime {
+            year: 2026,
+            month: 12,
+            date: 30,
+            hour: 20,
+            minute: 0,
+            second: 0,
+        },
+    )]);
+    let report = SystemService.apply(
+        &BusinessIntent::System(SystemIntent::Sensors(state.sensors)),
+        &mut state,
+    );
+    assert_eq!(
+        report.1.wall_time,
+        Some(TimeOfDay {
+            hour: 20,
+            minute: 0,
+            second: 0
+        })
+    );
+    assert_eq!(
+        SystemService.apply(&intent, &mut state).1.wall_time,
+        None,
+        "a valid RTC is authoritative over SNTP"
+    );
+
+    state.sensors = Default::default();
+    state.clock_write = ClockWrite::Saving;
+    assert_eq!(
+        SystemService.apply(&intent, &mut state).1.wall_time,
+        None,
+        "a pending manual write is not overwritten by SNTP"
+    );
+
+    let result = SystemService.apply(
+        &BusinessIntent::System(SystemIntent::ClockWrite(ClockWrite::Failed)),
+        &mut state,
+    );
+    assert_eq!(result, (None, Effects::NONE));
+    assert_eq!(state.clock_write, ClockWrite::Failed);
+}
+
 #[cfg(feature = "localpage")]
 mod page {
     use super::super::localpage::{Action, SystemPage};

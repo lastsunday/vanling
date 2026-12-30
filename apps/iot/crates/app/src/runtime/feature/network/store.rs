@@ -3,6 +3,7 @@
 
 use alloc::boxed::Box;
 
+use crate::shared::model::UtcOffset;
 use iot_core::drivers::credentials::{FlashRegion, Store};
 use iot_core::drivers::network::{Credentials, LinkHint, SavedNetworks, ScanHistory, Ssid};
 use iot_core::web::WebConfig;
@@ -83,6 +84,20 @@ pub(super) fn remember_web<R: FlashRegion>(saved: Option<&mut Store<R>>, web: We
         None => log::warn!(
             "[WEB] this board keeps no credential store, so the web settings die with the power"
         ),
+    }
+}
+
+/// Keeps the fixed local display offset for the next boot.
+pub(super) fn remember_timezone<R: FlashRegion>(saved: Option<&mut Store<R>>, timezone: UtcOffset) {
+    match saved {
+        Some(store) => match store.set_timezone(timezone) {
+            Ok(true) => log::info!("[CLOCK] timezone kept as {}", timezone.minutes()),
+            Ok(false) => {}
+            Err(error) => log::warn!(
+                "[CLOCK] the part would not keep the timezone ({error:?}); this boot only"
+            ),
+        },
+        None => log::warn!("[CLOCK] this board keeps no credential store; the timezone is lost"),
     }
 }
 

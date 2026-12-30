@@ -7,9 +7,9 @@ use crate::ui::{Children, Ui};
 
 use super::layer::LocalPage;
 use super::{
-    advanced, attitude, audio, camera, chart, data, env, extended, feedback, http, input, lighting,
-    list, menu, network, planner, records, rgb, scroll, server, speaker, splash, system, text,
-    widgets,
+    advanced, attitude, audio, camera, chart, clock, data, env, extended, feedback, http, input,
+    lighting, list, menu, network, planner, records, rgb, scroll, server, speaker, splash, system,
+    text, widgets,
 };
 
 /// Lays out one page from the snapshot using the page's shared declaration.
@@ -28,6 +28,7 @@ pub fn view(page: PageId, snapshot: &FrameSnapshot, ui: &mut Ui<'_, '_>) {
         }
         PageId::Splash => <splash::SplashPage as LocalPage>::view(snapshot, ui),
         PageId::Env => <env::EnvPage as LocalPage>::view(snapshot, ui),
+        PageId::Clock => <clock::ClockPage as LocalPage>::view(snapshot, ui),
         PageId::System => <system::localpage::SystemPage as LocalPage>::view(snapshot, ui),
         PageId::Text => <text::TextPage as LocalPage>::view(snapshot, ui),
         PageId::Widgets => <widgets::WidgetsPage as LocalPage>::view(snapshot, ui),
@@ -84,6 +85,7 @@ fn view_fn(page: PageId) -> crate::shared::surface::View {
         },
         PageId::Splash => page_view!(splash::SplashPage),
         PageId::Env => page_view!(env::EnvPage),
+        PageId::Clock => page_view!(clock::ClockPage),
         PageId::System => page_view!(system::localpage::SystemPage),
         PageId::Text => page_view!(text::TextPage),
         PageId::Widgets => page_view!(widgets::WidgetsPage),

@@ -443,6 +443,17 @@ pub struct ListSnapshot {
     pub removed: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct EnvSnapshot {
+    pub show_missing: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ClockSnapshot {
+    pub draft: Option<crate::shared::model::CivilTime>,
+    pub dialog: PickerViewData,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct PageSnapshot {
     pub network: NetworkView,
@@ -456,6 +467,8 @@ pub struct PageSnapshot {
     pub http_page: HttpSnapshot,
     pub server_page: ServerSnapshot,
     pub system_page: SystemSnapshot,
+    pub env: EnvSnapshot,
+    pub clock: ClockSnapshot,
     pub chart: ChartSnapshot,
     pub data: DataSnapshot,
     pub planner: PlannerSnapshot,
@@ -483,6 +496,8 @@ impl PartialEq for PageSnapshot {
             && self.http_page == other.http_page
             && self.server_page == other.server_page
             && self.system_page == other.system_page
+            && self.env == other.env
+            && self.clock == other.clock
             && self.network == other.network
             && self.scroll_demo == other.scroll_demo
     }
@@ -514,6 +529,8 @@ impl PageSnapshot {
             http_page,
             server_page,
             system_page,
+            env,
+            clock,
             chart,
             data,
             planner,
@@ -532,6 +549,8 @@ impl PageSnapshot {
             && *http_page == other.http_page
             && *server_page == other.server_page
             && *system_page == other.system_page
+            && *env == other.env
+            && *clock == other.clock
             && *chart == other.chart
             && *data == other.data
             && *planner == other.planner
@@ -583,6 +602,8 @@ impl PageSnapshot {
                 PageId::Http => self.http_page == other.http_page,
                 PageId::Server => self.server_page == other.server_page,
                 PageId::System => self.system_page == other.system_page,
+                PageId::Env => self.env == other.env,
+                PageId::Clock => self.clock == other.clock,
                 PageId::Text => self.text == other.text,
                 PageId::Widgets => self.widgets == other.widgets,
                 PageId::Advanced => self.advanced == other.advanced,
