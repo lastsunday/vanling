@@ -164,6 +164,10 @@ fn build_wiring(
         .as_ref()
         .map(|store| store.timezone())
         .unwrap_or_default();
+    let sntp_server = saved
+        .as_ref()
+        .map(|store| store.sntp_server())
+        .unwrap_or_default();
     let key = station.as_ref().map(|_| {
         saved
             .as_ref()
@@ -195,6 +199,7 @@ fn build_wiring(
                 media_wake: &runtime.media_wake,
                 recording,
                 remote: &runtime.remote,
+                sntp_server,
             },
         )),
         None => {
@@ -215,6 +220,7 @@ fn build_wiring(
         second_core_peak,
         key,
         timezone,
+        sntp_server,
         recording,
         control: Some(control),
         sensors,

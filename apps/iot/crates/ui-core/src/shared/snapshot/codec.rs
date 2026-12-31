@@ -53,9 +53,9 @@ use super::{
 pub use super::FrameOverrides;
 
 pub const FRAME_MAGIC: [u8; 4] = *b"VSF1";
-pub const FRAME_VERSION: u8 = 8;
+pub const FRAME_VERSION: u8 = 10;
 pub const DELTA_MAGIC: [u8; 4] = *b"VSD1";
-pub const DELTA_VERSION: u8 = 8;
+pub const DELTA_VERSION: u8 = 10;
 pub const MAX_DECODED_BYTES: usize = 256 * 1024;
 
 /// Interning arena for the static strings and byte slices a decoded snapshot carries. The
@@ -2126,6 +2126,12 @@ fn encode_pages(e: &mut Enc, pages: &PageSnapshot) {
         }
     }
     encode_picker(e, &pages.clock.dialog);
+    e.bool(pages.clock.focused);
+    encode_text(e, &pages.clock.text);
+    e.bool(pages.clock.seeded);
+    e.bool(pages.clock.invalid);
+    opt(e, pages.clock.choice, |e, choice| e.u8(choice));
+    e.bool(pages.clock.open);
     let chart = &pages.chart;
     opt(e, chart.column, |e, column| e.u8(column));
     e.u8(chart.gauge);
@@ -2271,6 +2277,18 @@ fn decode_pages(d: &mut Dec<'_, '_>) -> Option<PageSnapshot> {
             _ => return None,
         },
         dialog: decode_picker(d)?,
+        focused: d.bool()?,
+        text: decode_text(d)?,
+        seeded: d.bool()?,
+        invalid: d.bool()?,
+        choice: {
+            let choice = read_opt(d, |d| d.u8())?;
+            if choice.is_some_and(|row| row > 4) {
+                return None;
+            }
+            choice
+        },
+        open: d.bool()?,
     };
     let chart = ChartSnapshot {
         column: read_opt(d, |d| d.u8())?,
@@ -2515,6 +2533,13 @@ fn encode_frame_with(e: &mut Enc, s: &FrameSnapshot, overrides: &FrameOverrides)
         ClockWrite::Confirmed => 2,
         ClockWrite::Failed => 3,
     });
+    e.bytes(s.sntp_server.as_bytes());
+    e.u8(match s.sntp_sync {
+        crate::shared::model::SntpSync::Idle => 0,
+        crate::shared::model::SntpSync::Syncing => 1,
+        crate::shared::model::SntpSync::Succeeded => 2,
+        crate::shared::model::SntpSync::Failed => 3,
+    });
     e.u16(s.clock_mhz);
     e.u32(s.uptime_secs);
     e.u32(s.actions);
@@ -2631,6 +2656,16 @@ fn decode_frame_body(d: &mut Dec<'_, '_>) -> Option<FrameSnapshot> {
         3 => ClockWrite::Failed,
         _ => return None,
     };
+    let sntp_server = d
+        .bytes()
+        .and_then(crate::shared::model::SntpServer::from_octets)?;
+    let sntp_sync = match d.u8()? {
+        0 => crate::shared::model::SntpSync::Idle,
+        1 => crate::shared::model::SntpSync::Syncing,
+        2 => crate::shared::model::SntpSync::Succeeded,
+        3 => crate::shared::model::SntpSync::Failed,
+        _ => return None,
+    };
     let clock_mhz = d.u16()?;
     let uptime_secs = d.u32()?;
     let actions = d.u32()?;
@@ -2691,6 +2726,8 @@ fn decode_frame_body(d: &mut Dec<'_, '_>) -> Option<FrameSnapshot> {
         sensors,
         timezone,
         clock_write,
+        sntp_server,
+        sntp_sync,
         clock_mhz,
         uptime_secs,
         actions,
@@ -3010,6 +3047,17 @@ mod tests {
         snapshot.pages.clock.dialog.open = PickerOpen::Time;
         snapshot.pages.clock.dialog.time.columns = MAX_COLUMNS;
         snapshot.pages.clock.dialog.date[0].count = 30;
+        snapshot.pages.clock.focused = true;
+        snapshot.pages.clock.seeded = true;
+        snapshot.pages.clock.invalid = true;
+        snapshot.pages.clock.choice = Some(4);
+        snapshot.pages.clock.open = true;
+        snapshot.pages.clock.text.octets[..9].copy_from_slice(b"time.test");
+        snapshot.pages.clock.text.len = 9;
+        snapshot.pages.clock.text.cursor = 9;
+        snapshot.sntp_server = crate::shared::model::SntpServer::from_text("time.cloudflare.com")
+            .expect("valid server");
+        snapshot.sntp_sync = crate::shared::model::SntpSync::Failed;
         snapshot.pages.data.empty = EmptyTone::Warning;
         snapshot.status.input = Some(InputMark::Touch(TouchMark::Swipe(SwipeDirection::UpLeft)));
         snapshot.status.link = Some(LinkMark::Failed);

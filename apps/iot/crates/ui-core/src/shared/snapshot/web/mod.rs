@@ -12,7 +12,7 @@ use crate::web::wire::{Bounded, Sink, push_i64, push_usize};
 
 use crate::shared::model::{
     CertInfo, CivilTime, DeviceState, GlowScope, LightState, MAX_LIGHTS, MAX_RECORDINGS,
-    MAX_SENSOR_ENTRIES, SENSOR_ABSENT, SensorEntry, SurfaceRole, UtcOffset,
+    MAX_SENSOR_ENTRIES, SENSOR_ABSENT, SensorEntry, SntpServer, SntpSync, SurfaceRole, UtcOffset,
 };
 use crate::shared::route::PageId;
 
@@ -232,6 +232,10 @@ pub struct WebState {
     pub timezone: UtcOffset,
     /// `0` idle, `1` saving, `2` confirmed, `3` failed.
     pub clock_write: u8,
+    /// Saved SNTP server used by background fallback and manual sync.
+    pub sntp_server: SntpServer,
+    /// `0` idle, `1` syncing, `2` succeeded, `3` failed.
+    pub sntp_sync: u8,
 }
 
 impl WebState {
@@ -414,6 +418,13 @@ impl WebState {
                 crate::shared::model::ClockWrite::Confirmed => 2,
                 crate::shared::model::ClockWrite::Failed => 3,
             },
+            sntp_server: state.sntp_server,
+            sntp_sync: match state.sntp_sync {
+                SntpSync::Idle => 0,
+                SntpSync::Syncing => 1,
+                SntpSync::Succeeded => 2,
+                SntpSync::Failed => 3,
+            },
         }
     }
 
@@ -487,6 +498,9 @@ impl WebState {
             "timezone_minutes",
             i64::from(self.timezone.minutes()),
         ) && push_number(out, comma, "clock_write", i64::from(self.clock_write))
+            && push_field(out, comma, "sntp_server")
+            && push_string(out, self.sntp_server.as_bytes())
+            && push_number(out, comma, "sntp_sync", i64::from(self.sntp_sync))
             && push_number(out, comma, "clock_year", i64::from(clock.year))
             && push_number(out, comma, "clock_month", i64::from(clock.month))
             && push_number(out, comma, "clock_date", i64::from(clock.date))
@@ -649,7 +663,9 @@ impl WebState {
                 || self.clock_availability != prev.clock_availability
                 || self.clock_time != prev.clock_time
                 || self.timezone != prev.timezone
-                || self.clock_write != prev.clock_write)
+                || self.clock_write != prev.clock_write
+                || self.sntp_server != prev.sntp_server
+                || self.sntp_sync != prev.sntp_sync)
             && !self.write_sensors(out, comma)
         {
             return false;

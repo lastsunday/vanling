@@ -5,7 +5,7 @@ use crate::drivers::network::{
     Credentials, LinkHint, MAX_SAVED_NETWORKS, PASSWORD_BYTES, Password, SSID_BYTES, SavedNetworks,
     Ssid,
 };
-use crate::shared::model::UtcOffset;
+use crate::shared::model::{SNTP_SERVER_BYTES, SntpServer, UtcOffset};
 use crate::web::WebConfig;
 use crate::web::key::DeviceKey;
 
@@ -44,24 +44,28 @@ const NAMES_AT: usize = CA_AT + CA_KEY_BYTES;
 
 const WEB_AT: usize = NAMES_AT + NAME_COUNT_BYTES + MAX_CERT_NAMES * NAME_SLOT_BYTES;
 
-/// Header size of version 1 records, kept so old devices' saved networks and key still decode.
-const LEGACY_HEADER_BYTES: usize = WEB_AT + 1;
+const BASE_HEADER_BYTES: usize = WEB_AT + 1;
 
-/// Version 2 appends the fixed local UTC offset after the web flags.
-const TIMEZONE_AT: usize = LEGACY_HEADER_BYTES;
+/// The fixed local UTC offset follows the web flags.
+const TIMEZONE_AT: usize = BASE_HEADER_BYTES;
 
 const TIMEZONE_BYTES: usize = 2;
 
+/// Version 3 appends the selected SNTP server after the timezone.
+const SNTP_AT: usize = TIMEZONE_AT + TIMEZONE_BYTES;
+
+const SNTP_LEN_BYTES: usize = 1;
+
+const SNTP_BYTES: usize = SNTP_LEN_BYTES + SNTP_SERVER_BYTES;
+
 /// The entries start right after this header.
-const HEADER_BYTES: usize = LEGACY_HEADER_BYTES + TIMEZONE_BYTES;
+const HEADER_BYTES: usize = SNTP_AT + SNTP_BYTES;
 
 const CRC_BYTES: usize = 4;
 
 const MAGIC: [u8; 4] = *b"VLNC";
 
-const LEGACY_VERSION: u8 = 1;
-
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
 
 /// The most a record can occupy.
 pub const RECORD_BYTES: usize = HEADER_BYTES + MAX_SAVED_NETWORKS * ENTRY_BYTES + CRC_BYTES;
@@ -208,6 +212,8 @@ pub struct Store<R> {
     web: WebConfig,
     /// Local display offset; the RTC itself is always UTC.
     timezone: UtcOffset,
+    /// Selected SNTP server for manual and fallback time sync.
+    sntp_server: SntpServer,
     sequence: u32,
     next: usize,
 }
@@ -238,6 +244,7 @@ impl<R: FlashRegion> Store<R> {
                     names: record.names,
                     web: record.web,
                     timezone: record.timezone,
+                    sntp_server: record.sntp_server,
                     sequence,
                     next: (slot + 1) % SLOTS,
                 },
@@ -252,6 +259,7 @@ impl<R: FlashRegion> Store<R> {
                     names: CertNames::EMPTY,
                     web: WebConfig::DEFAULT,
                     timezone: UtcOffset::default(),
+                    sntp_server: SntpServer::default(),
                     sequence: 0,
                     next: 0,
                 },
@@ -344,6 +352,21 @@ impl<R: FlashRegion> Store<R> {
         Ok(true)
     }
 
+    /// The selected SNTP server.
+    pub fn sntp_server(&self) -> SntpServer {
+        self.sntp_server
+    }
+
+    /// Keep the SNTP server across resets.
+    pub fn set_sntp_server(&mut self, server: SntpServer) -> Result<bool, RegionError> {
+        if self.sntp_server == server {
+            return Ok(false);
+        }
+        self.sntp_server = server;
+        self.write_out()?;
+        Ok(true)
+    }
+
     /// Add a network and write the whole list to the slot the last save did not use.
     pub fn remember(&mut self, credentials: &Credentials) -> Result<bool, RegionError> {
         let replaced = self.networks.remember(credentials);
@@ -394,6 +417,7 @@ impl<R: FlashRegion> Store<R> {
             self.names,
             self.web,
             self.timezone,
+            self.sntp_server,
             self.sequence,
             &mut record,
         );
@@ -412,6 +436,7 @@ struct Record {
     names: CertNames,
     web: WebConfig,
     timezone: UtcOffset,
+    sntp_server: SntpServer,
 }
 
 fn read_slot<R: FlashRegion>(
@@ -424,11 +449,10 @@ fn read_slot<R: FlashRegion>(
     if prefix[..MAGIC.len()] != MAGIC {
         return Ok(None);
     }
-    let header_bytes = match prefix[4] {
-        LEGACY_VERSION => LEGACY_HEADER_BYTES,
-        VERSION => HEADER_BYTES,
-        _ => return Ok(None),
-    };
+    if prefix[4] != VERSION {
+        return Ok(None);
+    }
+    let header_bytes = HEADER_BYTES;
     let count = prefix[5] as usize;
     let body = u16::from_le_bytes([prefix[6], prefix[7]]) as usize;
     if count > MAX_SAVED_NETWORKS || body != count * ENTRY_BYTES {
@@ -451,6 +475,7 @@ fn encode(
     names: CertNames,
     web: WebConfig,
     timezone: UtcOffset,
+    sntp_server: SntpServer,
     sequence: u32,
     record: &mut [u8; RECORD_BYTES],
 ) -> usize {
@@ -475,6 +500,9 @@ fn encode(
     record[WEB_AT] = web.bits();
     record[TIMEZONE_AT..TIMEZONE_AT + TIMEZONE_BYTES]
         .copy_from_slice(&timezone.minutes().to_le_bytes());
+    let server = sntp_server.as_bytes();
+    record[SNTP_AT] = server.len() as u8;
+    record[SNTP_AT + 1..SNTP_AT + 1 + server.len()].copy_from_slice(server);
     for index in 0..networks.len() {
         let Some(credentials) = networks.get(index) else {
             continue;
@@ -499,15 +527,13 @@ fn encode(
 }
 
 fn decode(record: &[u8]) -> Option<(u32, Record)> {
-    if record.len() < LEGACY_HEADER_BYTES + CRC_BYTES || record[..MAGIC.len()] != MAGIC {
+    if record.len() < BASE_HEADER_BYTES + CRC_BYTES || record[..MAGIC.len()] != MAGIC {
         return None;
     }
-    let version = record[4];
-    let header_bytes = match version {
-        LEGACY_VERSION => LEGACY_HEADER_BYTES,
-        VERSION => HEADER_BYTES,
-        _ => return None,
-    };
+    if record[4] != VERSION {
+        return None;
+    }
+    let header_bytes = HEADER_BYTES;
     if record.len() < header_bytes + CRC_BYTES {
         return None;
     }
@@ -543,15 +569,16 @@ fn decode(record: &[u8]) -> Option<(u32, Record)> {
     }
     names.len = name_count as u8;
     let web = WebConfig::from_bits(record[WEB_AT])?;
-    let timezone = if version == LEGACY_VERSION {
-        UtcOffset::default()
-    } else {
-        UtcOffset::from_minutes(i16::from_le_bytes(
-            record[TIMEZONE_AT..TIMEZONE_AT + TIMEZONE_BYTES]
-                .try_into()
-                .ok()?,
-        ))?
-    };
+    let timezone = UtcOffset::from_minutes(i16::from_le_bytes(
+        record[TIMEZONE_AT..TIMEZONE_AT + TIMEZONE_BYTES]
+            .try_into()
+            .ok()?,
+    ))?;
+    let server_len = usize::from(record[SNTP_AT]);
+    if server_len == 0 || server_len > SNTP_SERVER_BYTES {
+        return None;
+    }
+    let sntp_server = SntpServer::from_octets(&record[SNTP_AT + 1..SNTP_AT + 1 + server_len])?;
     let mut networks = SavedNetworks::empty();
     for index in 0..count {
         let entry = header_bytes + index * ENTRY_BYTES;
@@ -587,6 +614,7 @@ fn decode(record: &[u8]) -> Option<(u32, Record)> {
             names,
             web,
             timezone,
+            sntp_server,
         },
     ))
 }
@@ -749,10 +777,11 @@ mod tests {
             CertNames::EMPTY,
             WebConfig::DEFAULT,
             UtcOffset::default(),
+            SntpServer::default(),
             1,
             &mut record,
         );
-        for version in [0, 3, 4] {
+        for version in [0, 1, 2, 4] {
             record[4] = version;
             let end = HEADER_BYTES + networks.len() * ENTRY_BYTES;
             let checksum = crc32(&record[..end]).to_le_bytes();
@@ -785,6 +814,61 @@ mod tests {
 
         let (store, _) = Store::open(&mut fake);
         assert_eq!(store.web(), https_only);
+    }
+
+    #[test]
+    fn the_timezone_and_sntp_server_survive_a_reset_and_only_a_change_writes() {
+        let mut fake = Fake::blank();
+        let timezone = UtcOffset::from_minutes(-300).expect("valid offset");
+        let server = SntpServer::PRESETS[2];
+        {
+            let (mut store, _) = Store::open(&mut fake);
+            assert_eq!(store.timezone(), UtcOffset::default());
+            assert_eq!(store.sntp_server(), SntpServer::default());
+            assert_eq!(store.set_timezone(timezone), Ok(true));
+            assert_eq!(store.set_timezone(timezone), Ok(false), "no second write");
+            assert_eq!(store.set_sntp_server(server), Ok(true));
+            assert_eq!(store.set_sntp_server(server), Ok(false), "no second write");
+        }
+
+        let (mut store, opened) = Store::open(&mut fake);
+        assert_eq!(opened, Opened::Loaded);
+        assert_eq!(store.timezone(), timezone);
+        assert_eq!(store.sntp_server(), server);
+        let other = SntpServer::from_text("192.0.2.10").expect("ipv4 literal");
+        assert_eq!(store.set_sntp_server(other), Ok(true));
+        let (store, _) = Store::open(&mut fake);
+        assert_eq!(store.sntp_server(), other);
+    }
+
+    #[test]
+    fn a_record_with_a_malformed_sntp_server_is_read_as_nothing() {
+        let mut fake = Fake::blank();
+        let network = Fake::network("neighbour", "hunter2");
+        let mut networks = SavedNetworks::empty();
+        networks.remember(&network);
+        let mut record = [0u8; RECORD_BYTES];
+        let written = encode(
+            &networks,
+            None,
+            None,
+            CertNames::EMPTY,
+            WebConfig::DEFAULT,
+            UtcOffset::default(),
+            SntpServer::default(),
+            1,
+            &mut record,
+        );
+        record[SNTP_AT] = 4;
+        record[SNTP_AT + 1..SNTP_AT + 5].copy_from_slice(b"a..b");
+        let end = HEADER_BYTES + networks.len() * ENTRY_BYTES;
+        let checksum = crc32(&record[..end]).to_le_bytes();
+        record[end..end + CRC_BYTES].copy_from_slice(&checksum);
+        fake.bytes[..written].copy_from_slice(&record[..written]);
+
+        let (store, opened) = Store::open(&mut fake);
+        assert_eq!(opened, Opened::Blank);
+        assert_eq!(store.sntp_server(), SntpServer::default());
     }
 
     #[test]

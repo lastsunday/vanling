@@ -148,6 +148,69 @@ describe('sensor panels', () => {
     expect(screen.getByText(/No usable real-time clock hardware/)).toBeTruthy();
   });
 
+  it('selects presets and saves normalized custom SNTP servers', () => {
+    const send = vi.fn(() => true);
+    const { rerender } = renderPanel(<ClockPanel state={state} send={send} />);
+    const select = screen.getByLabelText('SNTP server') as HTMLSelectElement;
+    expect(select.value).toBe('pool.ntp.org');
+    fireEvent.change(select, { target: { value: 'time.google.com' } });
+    expect(send).toHaveBeenCalledWith({ op: 'sntp', server: 'time.google.com' });
+    expect(screen.getByText('SNTP server request sent.')).toBeTruthy();
+
+    fireEvent.change(select, { target: { value: '__custom' } });
+    const input = screen.getByLabelText('Custom server') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: ' Bad..Host ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save server' }));
+    expect(screen.getByText('Invalid server address')).toBeTruthy();
+    expect(send).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(input, { target: { value: ' 192.0.2.10 ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save server' }));
+    expect(send).toHaveBeenLastCalledWith({ op: 'sntp', server: '192.0.2.10' });
+
+    rerender(
+      <MantineProvider env="test">
+        <ClockPanel state={{ ...state, sntp_server: '192.0.2.10' }} send={send} />
+      </MantineProvider>,
+    );
+    expect((screen.getByLabelText('Custom server') as HTMLInputElement).value).toBe(
+      '192.0.2.10',
+    );
+  });
+
+  it('requests a manual SNTP sync and reflects its live result', () => {
+    const send = vi.fn(() => true);
+    const { rerender } = renderPanel(
+      <ClockPanel state={{ ...state, sntp_sync: 0 }} send={send} />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Sync now' }));
+    expect(send).toHaveBeenCalledWith({ op: 'sntp-sync' });
+    expect(screen.getByText('Sync request sent.')).toBeTruthy();
+
+    const statuses: Array<[number, string]> = [
+      [1, 'Syncing…'],
+      [2, 'Time synchronized'],
+      [3, 'Time sync failed'],
+    ];
+    for (const [code, label] of statuses) {
+      rerender(
+        <MantineProvider env="test">
+          <ClockPanel state={{ ...state, sntp_sync: code }} send={send} />
+        </MantineProvider>,
+      );
+      expect(screen.getByText(label)).toBeTruthy();
+    }
+  });
+
+  it('reports offline SNTP actions without claiming they were sent', () => {
+    const send = vi.fn(() => false);
+    renderPanel(<ClockPanel state={state} send={send} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Sync now' }));
+    expect(send).toHaveBeenCalledWith({ op: 'sntp-sync' });
+    expect(screen.getAllByText('offline').length).toBeGreaterThan(0);
+    expect(screen.queryByText('Sync request sent.')).toBeNull();
+  });
+
   it('converts the browser instant with the device timezone when setting now', () => {
     const send = vi.fn(() => true);
     const spy = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-30T16:00:37Z'));

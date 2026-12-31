@@ -78,6 +78,10 @@ pub enum NetworkCommand {
     RegenerateCa,
     /// The clock page chose a fixed local display offset; the worker persists it.
     SetTimezone(UtcOffset),
+    /// The clock page chose an SNTP server; the worker persists it.
+    SetSntpServer(crate::shared::model::SntpServer),
+    /// A manual SNTP sync was requested; the shared trigger reaches the SNTP worker directly.
+    SyncSntp,
     /// The splash is over, and this is whether the hold asked for setup mode. A boot decision
     /// the page made; the worker takes it as a command rather than watching the page.
     SplashOver {

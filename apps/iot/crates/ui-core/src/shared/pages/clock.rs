@@ -1,21 +1,27 @@
-//! The device clock page: local time and fixed UTC offset, RTC availability, and the last
-//! write result reported by the worker that owns the I²C bus.
+//! The device clock page: local time and fixed UTC offset, RTC availability, the last
+//! write result, and the SNTP server and manual sync controls.
+//!
+//! Times are stored as UTC; the offset only projects local wall time for display and pickers.
 
 use alloc::format;
 use alloc::string::{String, ToString};
 
 use crate::shared::i18n::{Lang, Msg};
 use crate::shared::intent::{BusinessIntent, SystemIntent};
-use crate::shared::model::{CivilTime, ClockWrite, DeviceState, SensorSnapshot, UtcOffset};
-use crate::shared::page::{self, Body, OVERLAY, RUN, Scroller, Title};
+use crate::shared::model::{
+    CivilTime, ClockWrite, DeviceState, SNTP_SERVER_BYTES, SensorSnapshot, SntpServer, SntpSync,
+    UtcOffset,
+};
+use crate::shared::page::{self, Body, Caption, Fit, OVERLAY, RUN, Scroller, Title};
 use crate::shared::pages::layer::REPAINT_FLOOR_MS;
 use crate::shared::snapshot::{ClockSnapshot, FrameSnapshot, PageContext, PageSnapshot};
 use crate::shared::ui::foundation::state::State;
 use crate::shared::ui::foundation::tag::Tag;
 use crate::shared::ui::foundation::theme::ButtonKind;
 use crate::shared::ui::interaction::controller::Controller;
-use crate::shared::ui::widgets::{Button, picker};
-use crate::ui::{Children, Each, Row, Style, Text, Widget};
+use crate::shared::ui::widgets::keyboard::{self, Field};
+use crate::shared::ui::widgets::{Button, Combobox, TextField, picker};
+use crate::ui::{Children, Each, Either, Row, Style, Text, Widget};
 
 use crate::shared::pages::layer::{LocalPage, PageDescriptor, Repaint, ScrollPage, Service};
 
@@ -28,10 +34,18 @@ const FALLBACK_LOCAL: CivilTime = CivilTime {
     second: 0,
 };
 
+const SERVER_CUSTOM_ROW: u8 = SntpServer::PRESETS.len() as u8;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClockBody {
     pub draft: Option<CivilTime>,
     pub dialog: picker::Dialog,
+    pub field: Field<SNTP_SERVER_BYTES>,
+    pub seeded: bool,
+    pub invalid: bool,
+    /// The dropdown row being edited (`0..=3` preset, `4` custom); `None` follows the saved server.
+    pub choice: Option<u8>,
+    pub open: bool,
 }
 
 impl Default for ClockBody {
@@ -48,6 +62,11 @@ impl Default for ClockBody {
                 local.minute,
                 local.second,
             ),
+            field: Field::new(Action::SntpCustom.tag()),
+            seeded: false,
+            invalid: false,
+            choice: None,
+            open: false,
         }
     }
 }
@@ -77,6 +96,69 @@ impl ClockBody {
             self.draft = Some(local);
         }
     }
+
+    fn selected(&self, state: &DeviceState) -> u8 {
+        self.choice
+            .or_else(|| state.sntp_server.preset_index())
+            .unwrap_or(SERVER_CUSTOM_ROW)
+    }
+
+    fn seed_custom(&mut self, state: &DeviceState) {
+        if state.sntp_server.preset_index().is_none() {
+            self.field.set(state.sntp_server.as_bytes());
+        } else {
+            self.field.set(b"");
+        }
+        self.seeded = true;
+    }
+
+    fn clear_custom(&mut self) {
+        self.field.blur();
+        self.field.set(b"");
+        self.seeded = false;
+        self.invalid = false;
+    }
+
+    fn select_preset(&mut self, row: u8) {
+        self.choice = Some(row);
+        self.open = false;
+        self.clear_custom();
+    }
+
+    fn select_custom(&mut self, state: &DeviceState) {
+        self.choice = Some(SERVER_CUSTOM_ROW);
+        self.open = false;
+        self.invalid = false;
+        self.seed_custom(state);
+    }
+
+    fn save_server(&mut self, state: &DeviceState) -> Option<BusinessIntent> {
+        let selected = self.selected(state);
+        if selected != SERVER_CUSTOM_ROW {
+            let server = SntpServer::PRESETS[usize::from(selected)];
+            self.open = false;
+            self.choice = None;
+            self.clear_custom();
+            return Some(BusinessIntent::System(SystemIntent::SetSntpServer(server)));
+        }
+        if !self.seeded {
+            self.seed_custom(state);
+        }
+        self.invalid = false;
+        let text = self.field.text();
+        let Ok(text) = core::str::from_utf8(text.as_bytes()) else {
+            self.invalid = true;
+            return None;
+        };
+        let Some(server) = SntpServer::from_text(text) else {
+            self.invalid = true;
+            return None;
+        };
+        self.field.set(server.as_str().as_bytes());
+        self.seeded = true;
+        self.choice = Some(SERVER_CUSTOM_ROW);
+        Some(BusinessIntent::System(SystemIntent::SetSntpServer(server)))
+    }
 }
 
 impl Service for ClockBody {}
@@ -91,6 +173,15 @@ pub enum Action {
     DateOpen,
     TimeOpen,
     Write,
+    SntpMenu,
+    SntpPreset0,
+    SntpPreset1,
+    SntpPreset2,
+    SntpPreset3,
+    SntpPickCustom,
+    SntpCustom,
+    SntpSave,
+    SyncSntp,
 }
 
 impl Tag for Action {
@@ -100,12 +191,29 @@ impl Tag for Action {
         Self::DateOpen,
         Self::TimeOpen,
         Self::Write,
+        Self::SntpMenu,
+        Self::SntpPreset0,
+        Self::SntpPreset1,
+        Self::SntpPreset2,
+        Self::SntpPreset3,
+        Self::SntpPickCustom,
+        Self::SntpCustom,
+        Self::SntpSave,
+        Self::SyncSntp,
     ];
 
     fn tag(self) -> u16 {
         self as u16
     }
 }
+
+const SERVER_TAGS: [u16; 5] = [
+    Action::SntpPreset0 as u16,
+    Action::SntpPreset1 as u16,
+    Action::SntpPreset2 as u16,
+    Action::SntpPreset3 as u16,
+    Action::SntpPickCustom as u16,
+];
 
 fn format_time(time: CivilTime) -> String {
     format!(
@@ -142,6 +250,15 @@ fn write_status(write: ClockWrite, lang: Lang) -> String {
     }
 }
 
+fn sync_status(sync: SntpSync, lang: Lang) -> String {
+    match sync {
+        SntpSync::Idle => Msg::ClockIdle.text(lang).to_string(),
+        SntpSync::Syncing => Msg::ClockSyncing.text(lang).to_string(),
+        SntpSync::Succeeded => Msg::ClockSynced.text(lang).to_string(),
+        SntpSync::Failed => format!("! {}", Msg::ClockSyncFailed.text(lang)),
+    }
+}
+
 fn local_clock(state: &DeviceState) -> Option<CivilTime> {
     state.local_clock()
 }
@@ -153,9 +270,39 @@ fn line(label: &[u8], value: String) -> impl Children {
     )
 }
 
+fn server_picker(snapshot: &FrameSnapshot, w: &ClockSnapshot, lang: Lang) -> impl Children {
+    let t = move |msg: Msg| msg.bytes(lang);
+    let saved_row = snapshot
+        .sntp_server
+        .preset_index()
+        .unwrap_or(SERVER_CUSTOM_ROW);
+    let selected = w
+        .choice
+        .filter(|row| *row <= SERVER_CUSTOM_ROW)
+        .unwrap_or(saved_row);
+    let query: &[u8] = match w.choice {
+        Some(row) if row < SERVER_CUSTOM_ROW => SntpServer::PRESETS[usize::from(row)].as_bytes(),
+        Some(_) => t(Msg::ClockCustomServer),
+        None => snapshot.sntp_server.as_bytes(),
+    };
+    let options: [&[u8]; 5] = [
+        SntpServer::PRESETS[0].as_bytes(),
+        SntpServer::PRESETS[1].as_bytes(),
+        SntpServer::PRESETS[2].as_bytes(),
+        SntpServer::PRESETS[3].as_bytes(),
+        t(Msg::ClockCustomServer),
+    ];
+    Combobox::new(query, options)
+        .selected(Some(selected))
+        .open(w.open)
+        .field_tag(Action::SntpMenu.tag())
+        .tags(SERVER_TAGS)
+        .fill()
+}
+
 impl LocalPage for ClockBody {
     fn controllers(&mut self) -> impl Controller + '_ {
-        &mut self.dialog
+        (&mut self.dialog, &mut self.field)
     }
 
     fn on_action(&mut self, tag: u16, _value: u16, state: &DeviceState) -> Option<BusinessIntent> {
@@ -188,6 +335,28 @@ impl LocalPage for ClockBody {
                     let utc = local.to_utc(state.timezone)?;
                     return Some(BusinessIntent::System(SystemIntent::SetClock(utc)));
                 }
+                Action::SntpMenu => self.open = !self.open,
+                Action::SntpPreset0 => self.select_preset(0),
+                Action::SntpPreset1 => self.select_preset(1),
+                Action::SntpPreset2 => self.select_preset(2),
+                Action::SntpPreset3 => self.select_preset(3),
+                Action::SntpPickCustom => self.select_custom(state),
+                Action::SntpCustom => {
+                    if self.selected(state) != SERVER_CUSTOM_ROW {
+                        return None;
+                    }
+                    if !self.field.focused() {
+                        if !self.seeded {
+                            self.seed_custom(state);
+                        }
+                        self.invalid = false;
+                        self.field.toggle();
+                    }
+                }
+                Action::SntpSave => return self.save_server(state),
+                Action::SyncSntp => {
+                    return Some(BusinessIntent::System(SystemIntent::SyncSntp));
+                }
             }
             return None;
         }
@@ -206,12 +375,29 @@ impl LocalPage for ClockBody {
     fn on_leave(&mut self) {
         self.dialog.cancel();
         self.draft = None;
+        self.choice = None;
+        self.open = false;
+        self.clear_custom();
+    }
+
+    fn focus(snapshot: &FrameSnapshot) -> u16 {
+        if snapshot.pages.clock.focused {
+            Action::SntpCustom.tag()
+        } else {
+            0
+        }
     }
 
     fn publish(&self, pages: &mut PageSnapshot) {
         pages.clock = ClockSnapshot {
             draft: self.draft,
             dialog: self.dialog.view(),
+            focused: self.field.focused(),
+            text: self.field.text(),
+            seeded: self.seeded,
+            invalid: self.invalid,
+            choice: self.choice,
+            open: self.open,
         };
     }
 
@@ -231,46 +417,85 @@ impl LocalPage for ClockBody {
         let zone = offset_label(snapshot.timezone);
         let rtc = rtc_status(&snapshot.sensors, lang);
         let write = write_status(snapshot.clock_write, lang);
+        let sync = sync_status(snapshot.sntp_sync, lang);
+        let saved_row = snapshot
+            .sntp_server
+            .preset_index()
+            .unwrap_or(SERVER_CUSTOM_ROW);
+        let selected = snapshot
+            .pages
+            .clock
+            .choice
+            .filter(|row| *row <= SERVER_CUSTOM_ROW)
+            .unwrap_or(saved_row);
+        let custom_selected = selected == SERVER_CUSTOM_ROW;
+        let custom_text: &[u8] = if snapshot.pages.clock.seeded {
+            snapshot.pages.clock.text.as_bytes()
+        } else {
+            snapshot.sntp_server.as_bytes()
+        };
+        let focused = snapshot.pages.clock.focused;
         let button = |label: &'static [u8], action: Action, kind: ButtonKind| {
             Button::new(label).kind(kind).tag(action.tag())
         };
         (
-            Body((
-                Title(t(Msg::ClockTitle)),
-                Scroller::new(
-                    snapshot.pages.scroll.first(),
-                    (
-                        line(t(Msg::ClockLocal), local_text),
-                        Row::new(
-                            Style::new().width_len(page::FILL).between().middle(),
-                            (
-                                Text::new(t(Msg::ClockZone), RUN),
-                                Row::new(
-                                    Style::new().gap(4).middle(),
-                                    (
-                                        button(b"<", Action::TzPrev, ButtonKind::Outlined),
-                                        Text::new(zone, RUN),
-                                        button(b">", Action::TzNext, ButtonKind::Outlined),
+            Body(Either::new(
+                !focused,
+                (
+                    Title(t(Msg::ClockTitle)),
+                    Scroller::new(
+                        snapshot.pages.scroll.first(),
+                        (
+                            line(t(Msg::ClockLocal), local_text),
+                            Row::new(
+                                Style::new().width_len(page::FILL).between().middle(),
+                                (
+                                    Text::new(t(Msg::ClockZone), RUN),
+                                    Row::new(
+                                        Style::new().gap(4).middle(),
+                                        (
+                                            button(b"<", Action::TzPrev, ButtonKind::Outlined),
+                                            Text::new(zone, RUN),
+                                            button(b">", Action::TzNext, ButtonKind::Outlined),
+                                        ),
                                     ),
                                 ),
                             ),
+                            line(t(Msg::ClockRtc), rtc),
+                            line(t(Msg::ClockWriteLabel), write),
+                            pair(
+                                theme.gap,
+                                [
+                                    (Action::DateOpen.tag(), t(Msg::Date)),
+                                    (Action::TimeOpen.tag(), t(Msg::Time)),
+                                ],
+                            ),
+                            Button::new(t(Msg::ClockSet))
+                                .kind(ButtonKind::Filled)
+                                .state(State::NONE.then(State::DISABLED, !rtc_present))
+                                .tag(Action::Write.tag()),
+                            (!rtc_present).then(|| Text::new(t(Msg::ClockNoRtc), RUN)),
+                            Text::new(t(Msg::ClockSntp), RUN),
+                            server_picker(snapshot, &snapshot.pages.clock, lang),
+                            custom_selected.then(|| {
+                                Fit(TextField::new(custom_text).tag(Action::SntpCustom.tag()))
+                            }),
+                            Button::new(t(Msg::ClockSaveServer))
+                                .kind(ButtonKind::Outlined)
+                                .tag(Action::SntpSave.tag()),
+                            snapshot
+                                .pages
+                                .clock
+                                .invalid
+                                .then(|| Caption::new(t(Msg::ClockServerInvalid))),
+                            Button::new(t(Msg::ClockSyncNow))
+                                .kind(ButtonKind::Outlined)
+                                .tag(Action::SyncSntp.tag()),
+                            line(t(Msg::ClockSyncLabel), sync),
                         ),
-                        line(t(Msg::ClockRtc), rtc),
-                        line(t(Msg::ClockWriteLabel), write),
-                        pair(
-                            theme.gap,
-                            [
-                                (Action::DateOpen.tag(), t(Msg::Date)),
-                                (Action::TimeOpen.tag(), t(Msg::Time)),
-                            ],
-                        ),
-                        Button::new(t(Msg::ClockSet))
-                            .kind(ButtonKind::Filled)
-                            .state(State::NONE.then(State::DISABLED, !rtc_present))
-                            .tag(Action::Write.tag()),
-                        (!rtc_present).then(|| Text::new(t(Msg::ClockNoRtc), RUN)),
                     ),
                 ),
+                editor(&snapshot.pages.clock),
             )),
             DialogView {
                 dialog: snapshot.pages.clock.dialog,
@@ -284,6 +509,15 @@ impl LocalPage for ClockBody {
             .with_repaint_ms(REPAINT_FLOOR_MS)
             .with_repaints(Repaint::When(clock_moved))
     }
+}
+
+fn editor(w: &ClockSnapshot) -> impl Children {
+    (
+        Fit(TextField::new(w.text.as_bytes())
+            .tag(Action::SntpCustom.tag())
+            .caret(w.text.cursor())),
+        Fit(keyboard::Keyboard::new(w.text).z(10).docked()),
+    )
 }
 
 /// The picker dialog paints its own leaves; `Children` lets it ride in the page's value tree.
@@ -309,7 +543,7 @@ fn pair(gap: i16, buttons: [(u16, &'static [u8]); 2]) -> impl Widget {
     )
 }
 
-/// The page redraws when the RTC inventory, offset, write result or local draft changes.
+/// The page redraws when the RTC inventory, offset, write result, SNTP state or draft changes.
 pub fn clock_moved(prev: &FrameSnapshot, next: &FrameSnapshot) -> bool {
     prev.page != next.page
         || prev.lang != next.lang
@@ -317,6 +551,8 @@ pub fn clock_moved(prev: &FrameSnapshot, next: &FrameSnapshot) -> bool {
         || prev.sensors != next.sensors
         || prev.timezone != next.timezone
         || prev.clock_write != next.clock_write
+        || prev.sntp_server != next.sntp_server
+        || prev.sntp_sync != next.sntp_sync
         || prev.pages.clock != next.pages.clock
         || prev.pages.scroll.first() != next.pages.scroll.first()
 }
@@ -475,5 +711,101 @@ mod tests {
                 second: 0,
             })))
         );
+    }
+
+    #[test]
+    fn sntp_dropdown_edits_until_save_and_keeps_custom_editor_after_save() {
+        let state = DeviceState::default();
+        let mut body = ClockBody::default();
+        assert_eq!(body.selected(&state), 0);
+
+        assert_eq!(body.on_action(Action::SntpMenu.tag(), 0, &state), None);
+        assert!(body.open);
+        assert_eq!(body.on_action(Action::SntpMenu.tag(), 0, &state), None);
+        assert!(!body.open);
+
+        assert_eq!(body.on_action(Action::SntpPreset1.tag(), 0, &state), None);
+        assert_eq!(body.selected(&state), 1);
+        assert!(!body.open);
+        assert!(!body.seeded);
+        assert_eq!(
+            body.on_action(Action::SntpSave.tag(), 0, &state),
+            Some(BusinessIntent::System(SystemIntent::SetSntpServer(
+                SntpServer::PRESETS[1]
+            )))
+        );
+        assert_eq!(body.choice, None);
+
+        assert_eq!(
+            body.on_action(Action::SntpPickCustom.tag(), 0, &state),
+            None
+        );
+        assert_eq!(body.choice, Some(SERVER_CUSTOM_ROW));
+        assert!(body.seeded);
+        assert_eq!(body.field.text().as_bytes(), b"");
+
+        body.on_action(Action::SntpCustom.tag(), 0, &state);
+        assert!(body.field.focused());
+        body.field.set(b"bad..host");
+        assert_eq!(body.on_action(Action::SntpSave.tag(), 0, &state), None);
+        assert!(body.invalid);
+        assert_eq!(body.choice, Some(SERVER_CUSTOM_ROW));
+
+        body.field.set(b" Time.Example.Test ");
+        assert_eq!(
+            body.on_action(Action::SntpSave.tag(), 0, &state),
+            Some(BusinessIntent::System(SystemIntent::SetSntpServer(
+                SntpServer::from_text("time.example.test").expect("valid")
+            )))
+        );
+        assert!(!body.invalid);
+        assert_eq!(body.field.text().as_bytes(), b"time.example.test");
+        assert_eq!(body.choice, Some(SERVER_CUSTOM_ROW));
+        assert!(body.field.focused());
+        assert_eq!(
+            body.on_action(Action::SyncSntp.tag(), 0, &state),
+            Some(BusinessIntent::System(SystemIntent::SyncSntp))
+        );
+    }
+
+    #[test]
+    fn saved_custom_server_stays_selected_and_prefilled() {
+        let mut state = DeviceState::default();
+        state.sntp_server = SntpServer::from_text("time.example.test").expect("valid");
+        let body = ClockBody::default();
+        assert_eq!(body.selected(&state), SERVER_CUSTOM_ROW);
+        assert!(!body.seeded);
+    }
+
+    #[test]
+    fn leaving_clears_the_custom_server_editor() {
+        let state = DeviceState::default();
+        let mut body = ClockBody::default();
+        body.on_action(Action::SntpMenu.tag(), 0, &state);
+        body.on_action(Action::SntpPickCustom.tag(), 0, &state);
+        body.on_action(Action::SntpCustom.tag(), 0, &state);
+        body.field.set(b"bad..host");
+        body.on_action(Action::SntpSave.tag(), 0, &state);
+        assert!(body.field.focused());
+        assert!(body.invalid);
+        body.on_leave();
+        assert!(!body.open);
+        assert_eq!(body.choice, None);
+        assert!(!body.field.focused());
+        assert!(!body.seeded);
+        assert!(!body.invalid);
+        assert!(body.field.text().as_bytes().is_empty());
+    }
+
+    #[test]
+    fn sntp_state_changes_mark_the_clock_page_dirty() {
+        let base = FrameSnapshot::default();
+        assert!(!clock_moved(&base, &base));
+        let mut next = base;
+        next.sntp_server = SntpServer::PRESETS[2];
+        assert!(clock_moved(&base, &next));
+        let mut next = base;
+        next.sntp_sync = SntpSync::Failed;
+        assert!(clock_moved(&base, &next));
     }
 }

@@ -85,6 +85,8 @@ pub struct NetCtx {
     pub recording: Option<&'static RecordingHub>,
     /// The shared remote-screen sessions; each channel routes through its own view.
     pub remote: &'static crate::runtime::feature::remote::RemoteHub,
+    /// The SNTP server loaded from the stored settings.
+    pub sntp_server: crate::shared::model::SntpServer,
 }
 
 /// `serve` is generic over the driver and a task may not be, so the concrete station and flash
@@ -132,6 +134,7 @@ where
     S::Device: Driver,
     R: FlashRegion,
 {
+    ctx.network.sntp.set_server(ctx.sntp_server);
     let device = station
         .take_device()
         .expect("the station hands its interface over on the first ask");
@@ -186,7 +189,10 @@ where
             runner.run(),
             link::link(&mut *station, &stack, saved, setup, &watch),
             Box::pin(http::serve(stack, ctx.network)),
-            join(mdns::serve(stack), sntp::serve(stack, ctx.bus)),
+            join(
+                mdns::serve(stack),
+                sntp::serve(stack, ctx.bus, &ctx.network.sntp),
+            ),
         ),
         join(report_stats(&watch), report_traffic(&watch)),
     )
@@ -645,8 +651,4 @@ pub(super) fn seed_from(mac: [u8; 6]) -> u64 {
         .iter()
         .fold(0u64, |seed, octet| (seed << 8) | u64::from(*octet));
     (address << 16) ^ Instant::now().as_micros()
-}
-
-async fn park() -> ! {
-    core::future::pending().await
 }

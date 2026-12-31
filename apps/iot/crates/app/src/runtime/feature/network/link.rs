@@ -19,11 +19,11 @@ use super::limits;
 use super::scan::round;
 use super::setup::{Choice, Join, SetupMode, await_network, pick, resolve_join};
 use super::store::{
-    any, first_saved, forget, remark_and_publish, remember_key, remember_timezone, remember_web,
-    save,
+    any, first_saved, forget, remark_and_publish, remember_key, remember_sntp_server,
+    remember_timezone, remember_web, save,
 };
 use super::tls;
-use super::{LinkWatch, discard_setup, park, web};
+use super::{LinkWatch, discard_setup, web};
 use crate::runtime::workers::NetworkInbox;
 use crate::state::env::build_credentials;
 
@@ -42,12 +42,21 @@ pub(super) enum Origin {
     Typed,
 }
 
-/// Nothing else is meaningful before the splash ends, so anything else in the queue first is
-/// dropped.
-async fn splash_setup(commands: &NetworkInbox) -> bool {
+/// Nothing else is meaningful before the splash ends, except settings that need no radio; those
+/// are persisted here instead of being dropped.
+async fn splash_setup<R: FlashRegion>(
+    commands: &NetworkInbox,
+    saved: &mut Option<Box<Store<R>>>,
+) -> bool {
     loop {
         match commands.receive().await {
             NetworkCommand::SplashOver { setup } => return setup,
+            NetworkCommand::SetTimezone(timezone) => {
+                remember_timezone(saved.as_deref_mut(), timezone);
+            }
+            NetworkCommand::SetSntpServer(server) => {
+                remember_sntp_server(saved.as_deref_mut(), server);
+            }
             other => log::debug!("[WIFI] dropping {other:?} before the splash ends"),
         }
     }
@@ -68,7 +77,7 @@ where
     let mut saved = saved;
     let entry_host = setup.host;
 
-    let setup_asked = splash_setup(watch.commands()).await;
+    let setup_asked = splash_setup(watch.commands(), &mut saved).await;
     setup.secure_on_entry = setup_ap_starts_secured(setup.has_screen);
     if setup_asked {
         log::info!(
@@ -111,7 +120,7 @@ where
                 Some(chosen) => chosen,
                 None if !setup.has_screen => {
                     log::info!("[WIFI] no page surface and no saved network; waiting offline");
-                    park().await
+                    park_offline(watch, &mut saved).await
                 }
                 None => {
                     log::info!(
@@ -471,6 +480,10 @@ where
                         remember_timezone(saved.as_deref_mut(), timezone);
                         continue;
                     }
+                    Either3::Second(NetworkCommand::SetSntpServer(server)) => {
+                        remember_sntp_server(saved.as_deref_mut(), server);
+                        continue;
+                    }
                     // The page asks for a list even while the link holds: a connected station had
                     // nothing to scan, so it drew an empty band forever.
                     Either3::Second(NetworkCommand::ScanNow) => {
@@ -531,6 +544,30 @@ where
 
         let _ = station.disconnect().await;
         Timer::after(Duration::from_millis(RETRY_MS)).await;
+    }
+}
+
+/// Waits offline for settings that still need the credential store. The SNTP task keeps its
+/// own live config and manual trigger; this loop only persists what the command inbox carries.
+async fn park_offline<R: FlashRegion>(watch: &LinkWatch, saved: &mut Option<Box<Store<R>>>) -> ! {
+    loop {
+        match watch.commands().receive().await {
+            NetworkCommand::SetTimezone(timezone) => {
+                remember_timezone(saved.as_deref_mut(), timezone);
+            }
+            NetworkCommand::SetSntpServer(server) => {
+                remember_sntp_server(saved.as_deref_mut(), server);
+            }
+            NetworkCommand::SetKey(key) => {
+                remember_key(saved.as_deref_mut(), key);
+                watch.note_key(key).await;
+            }
+            NetworkCommand::SetWeb(web) => {
+                remember_web(saved.as_deref_mut(), web);
+                watch.note_web(web);
+            }
+            _ => {}
+        }
     }
 }
 

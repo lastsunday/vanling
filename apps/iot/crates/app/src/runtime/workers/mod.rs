@@ -23,6 +23,6 @@ pub use self::http::{Http, HttpLane};
 pub use self::inbox::{Inbox, Retained};
 pub use self::input::{CaptureWindow, Input, SharedDemand};
 pub(crate) use self::network::COMMAND_SLOTS;
-pub use self::network::{Network, NetworkInbox, PageWatch, Scan};
+pub use self::network::{Network, NetworkInbox, PageWatch, Scan, SntpControl};
 pub use self::playback::{FeedWake, Playback, PlaybackQueue};
 pub use self::web::Web;

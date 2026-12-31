@@ -478,6 +478,8 @@ fn carry_out(manager: &mut DeviceManager, command: NetworkCommand) {
         | NetworkCommand::SetCertNames(_)
         | NetworkCommand::RegenerateCa
         | NetworkCommand::SetTimezone(_)
+        | NetworkCommand::SetSntpServer(_)
+        | NetworkCommand::SyncSntp
         | NetworkCommand::SplashOver { .. } => {}
     }
 }

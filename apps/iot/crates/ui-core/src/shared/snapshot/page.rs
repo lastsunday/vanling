@@ -2,7 +2,7 @@
 
 use crate::drivers::http::URL_BYTES;
 use crate::light::Rgb;
-use crate::shared::model::{MonthDay, NetworkView, ScrollBarMode, TimeOfDay};
+use crate::shared::model::{MonthDay, NetworkView, SNTP_SERVER_BYTES, ScrollBarMode, TimeOfDay};
 use crate::shared::route::PageId;
 use crate::shared::ui::foundation::selection::Selection;
 use crate::shared::ui::interaction::scroll::{BAR, Scroll};
@@ -452,6 +452,12 @@ pub struct EnvSnapshot {
 pub struct ClockSnapshot {
     pub draft: Option<crate::shared::model::CivilTime>,
     pub dialog: PickerViewData,
+    pub focused: bool,
+    pub text: Text<SNTP_SERVER_BYTES>,
+    pub seeded: bool,
+    pub invalid: bool,
+    pub choice: Option<u8>,
+    pub open: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default)]

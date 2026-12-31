@@ -1,4 +1,6 @@
-//! The SNTP client's wire format: one 48-byte request and the server's UTC time of day.
+//! The SNTP client's wire format: one 48-byte request and the server's UTC calendar time.
+
+use crate::shared::model::CivilTime;
 
 /// UDP port every SNTP server listens on.
 pub const PORT: u16 = 123;
@@ -8,8 +10,7 @@ pub const PACKET_BYTES: usize = 48;
 /// The public pool the product asks unless a board supplies a server.
 pub const HOST: &str = "pool.ntp.org";
 
-const NTP_EPOCH_OFFSET: u32 = 2_208_988_800;
-const DAY_SECONDS: u32 = 86_400;
+const NTP_EPOCH_OFFSET: i64 = 2_208_988_800;
 
 /// A version-4 client request with no transmit timestamp; the server answers with its own.
 pub const fn request() -> [u8; PACKET_BYTES] {
@@ -18,8 +19,8 @@ pub const fn request() -> [u8; PACKET_BYTES] {
     packet
 }
 
-/// Seconds since UTC midnight from a server reply, `None` when it is not a usable answer.
-pub fn parse(reply: &[u8]) -> Option<u32> {
+/// The UTC calendar time from a server reply, `None` when it is not a usable answer.
+pub fn parse(reply: &[u8]) -> Option<CivilTime> {
     if reply.len() < PACKET_BYTES {
         return None;
     }
@@ -33,19 +34,15 @@ pub fn parse(reply: &[u8]) -> Option<u32> {
         return None;
     }
     let fraction = u32::from_be_bytes([reply[44], reply[45], reply[46], reply[47]]);
-    let seconds = if fraction >= 0x8000_0000 {
-        seconds.wrapping_add(1)
-    } else {
-        seconds
-    };
-    // The 1900-to-1970 offset is a whole number of days, so the day phase is unchanged.
-    let utc = seconds.wrapping_sub(NTP_EPOCH_OFFSET);
-    Some(utc % DAY_SECONDS)
+    let round = i64::from(fraction >= 0x8000_0000);
+    let unix = i64::from(seconds) - NTP_EPOCH_OFFSET + round;
+    CivilTime::from_epoch_seconds(unix)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shared::model::CivilTime;
 
     fn reply(seconds: u32, fraction: u32) -> [u8; PACKET_BYTES] {
         let mut packet = [0u8; PACKET_BYTES];
@@ -54,6 +51,10 @@ mod tests {
         packet[40..44].copy_from_slice(&seconds.to_be_bytes());
         packet[44..48].copy_from_slice(&fraction.to_be_bytes());
         packet
+    }
+
+    fn ntp_seconds(time: CivilTime) -> u32 {
+        (time.to_epoch_seconds().expect("valid time") + NTP_EPOCH_OFFSET) as u32
     }
 
     #[test]
@@ -66,26 +67,43 @@ mod tests {
     }
 
     #[test]
-    fn the_transmit_timestamp_is_read_as_utc_time_of_day() {
-        let midnight = NTP_EPOCH_OFFSET + 2 * DAY_SECONDS;
-        assert_eq!(parse(&reply(midnight, 0)), Some(0));
-        let noon = midnight + 12 * 3_600;
-        assert_eq!(parse(&reply(noon, 0)), Some(12 * 3_600));
+    fn the_transmit_timestamp_is_read_as_full_utc_calendar_time() {
+        let start = CivilTime {
+            year: 2026,
+            month: 12,
+            date: 31,
+            hour: 23,
+            minute: 59,
+            second: 59,
+        };
+        assert_eq!(parse(&reply(ntp_seconds(start), 0)), Some(start));
         assert_eq!(
-            parse(&reply(noon, 0x8000_0000)),
-            Some(12 * 3_600 + 1),
-            "half a second rounds up to the next whole second"
-        );
-        assert_eq!(
-            parse(&reply(midnight + DAY_SECONDS - 1, 0x8000_0000)),
-            Some(0),
-            "rounding past midnight wraps to the next day"
+            parse(&reply(ntp_seconds(start), 0x8000_0000)),
+            Some(CivilTime {
+                year: 2027,
+                month: 1,
+                date: 1,
+                hour: 0,
+                minute: 0,
+                second: 0,
+            }),
+            "half a second rounds into the next year"
         );
     }
 
     #[test]
     fn a_wrong_mode_stratum_or_zero_time_is_refused() {
-        let base = reply(NTP_EPOCH_OFFSET + 60, 0);
+        let base = reply(
+            ntp_seconds(CivilTime {
+                year: 2026,
+                month: 1,
+                date: 1,
+                hour: 0,
+                minute: 1,
+                second: 0,
+            }),
+            0,
+        );
         let mut client_echo = base;
         client_echo[0] = 0x23;
         assert_eq!(parse(&client_echo), None);
@@ -99,5 +117,12 @@ mod tests {
         let mut zero = base;
         zero[40..48].fill(0);
         assert_eq!(parse(&zero), None);
+        let mut out_of_range = base;
+        out_of_range[40..44].copy_from_slice(&0x8000_0001u32.to_be_bytes());
+        assert_eq!(
+            parse(&out_of_range),
+            None,
+            "a date outside the supported calendar is refused"
+        );
     }
 }

@@ -78,6 +78,8 @@ export const state: DeviceState = {
   env_availability: 0,
   clock_availability: 0,
   clock_write: 0,
+  sntp_server: 'pool.ntp.org',
+  sntp_sync: 0,
   timezone_minutes: 480,
   clock_year: 0,
   clock_month: 0,
@@ -98,7 +100,7 @@ export const manifest: Manifest = {
       version: '1.0',
       fields: ['health', 'dropped', 'page', 'server', 'sensors'],
       groups: ['system'],
-      actions: ['page', 'settings', 'cert', 'reboot', 'web', 'web-config', 'clock', 'timezone'],
+      actions: ['page', 'settings', 'cert', 'reboot', 'web', 'web-config', 'clock', 'timezone', 'sntp', 'sntp-sync'],
       assets: [],
     },
     {

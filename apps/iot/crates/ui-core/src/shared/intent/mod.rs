@@ -17,7 +17,7 @@ use crate::drivers::playback::Sound;
 use crate::light::Effect;
 use crate::shared::i18n::Lang;
 use crate::shared::model::{
-    ClockWrite, DisplayPolicy, GlowScope, RemoteMark, TimeOfDay, UtcOffset,
+    ClockWrite, DisplayPolicy, GlowScope, RemoteMark, SntpServer, TimeOfDay, UtcOffset,
 };
 use crate::shared::ui::foundation::tag::Tag;
 use crate::ui::{Rect, ThemeId};
@@ -117,6 +117,14 @@ pub enum SystemIntent {
     SetClock(crate::shared::model::CivilTime),
     /// Change the fixed local display offset; the network worker persists it.
     SetTimezone(UtcOffset),
+    /// Select the SNTP server; the network worker persists it and applies it immediately.
+    SetSntpServer(SntpServer),
+    /// Manual one-shot SNTP sync request from the Clock page or Web console.
+    SyncSntp,
+    /// Worker report: manual SNTP sync returned this UTC calendar time.
+    SntpSynced(crate::shared::model::CivilTime),
+    /// Worker report: manual SNTP sync failed without changing the stored time.
+    SntpFailed,
     /// Worker report of an RTC write result.
     ClockWrite(ClockWrite),
 }
@@ -268,7 +276,11 @@ impl BusinessIntent {
                 RecordingIntent::SessionStop | RecordingIntent::SessionStopPlay
             ),
             Self::System(
-                SystemIntent::Reboot | SystemIntent::SetClock(_) | SystemIntent::SetTimezone(_),
+                SystemIntent::Reboot
+                | SystemIntent::SetClock(_)
+                | SystemIntent::SetTimezone(_)
+                | SystemIntent::SetSntpServer(_)
+                | SystemIntent::SyncSntp,
             )
             | Self::Menu(_)
             | Self::Settings(_)
@@ -281,7 +293,11 @@ impl BusinessIntent {
                 !matches!(intent, DisplayIntent::RemoteIdle | DisplayIntent::Wake)
             }
             Self::System(
-                SystemIntent::SetTime(_) | SystemIntent::Sensors(_) | SystemIntent::ClockWrite(_),
+                SystemIntent::SetTime(_)
+                | SystemIntent::Sensors(_)
+                | SystemIntent::SntpSynced(_)
+                | SystemIntent::SntpFailed
+                | SystemIntent::ClockWrite(_),
             ) => false,
         }
     }
@@ -312,11 +328,18 @@ impl BusinessIntent {
             | Self::Certificate(_) => RemoteMark::Set,
             Self::Link(_) => return None,
             Self::System(SystemIntent::Reboot) => RemoteMark::Reboot,
-            Self::System(SystemIntent::SetClock(_) | SystemIntent::SetTimezone(_)) => {
-                RemoteMark::Set
-            }
             Self::System(
-                SystemIntent::SetTime(_) | SystemIntent::Sensors(_) | SystemIntent::ClockWrite(_),
+                SystemIntent::SetClock(_)
+                | SystemIntent::SetTimezone(_)
+                | SystemIntent::SetSntpServer(_)
+                | SystemIntent::SyncSntp,
+            ) => RemoteMark::Set,
+            Self::System(
+                SystemIntent::SetTime(_)
+                | SystemIntent::Sensors(_)
+                | SystemIntent::SntpSynced(_)
+                | SystemIntent::SntpFailed
+                | SystemIntent::ClockWrite(_),
             ) => return None,
         })
     }

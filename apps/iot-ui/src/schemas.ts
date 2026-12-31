@@ -182,6 +182,8 @@ export const stateSchema = z.object({
   env_availability: z._default(z.number(), () => 0),
   clock_availability: z._default(z.number(), () => 0),
   clock_write: z._default(z.number(), () => 0),
+  sntp_server: z._default(z.string(), () => 'pool.ntp.org'),
+  sntp_sync: z._default(z.number(), () => 0),
   timezone_minutes: z._default(z.number(), () => 480),
   clock_year: z._default(z.number(), () => 0),
   clock_month: z._default(z.number(), () => 0),
@@ -260,6 +262,8 @@ export type Action =
       second: number;
     }
   | { op: 'timezone'; minutes: number }
+  | { op: 'sntp'; server: string }
+  | { op: 'sntp-sync' }
   | { op: 'web'; action: 'config'; http: boolean; https: boolean; redirect: boolean }
   | { op: 'web'; action: 'serve' | 'pause' | 'stop' }
   | {

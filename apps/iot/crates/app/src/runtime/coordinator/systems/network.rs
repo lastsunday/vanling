@@ -87,6 +87,15 @@ impl System for NetworkSystem {
 
     fn take(&mut self, command: &mut Option<Command>) {
         match command.take() {
+            Some(Command::Network(NetworkCommand::SetSntpServer(server))) => {
+                self.network.sntp.set_server(server);
+                self.network
+                    .commands
+                    .publish(NetworkCommand::SetSntpServer(server));
+            }
+            Some(Command::Network(NetworkCommand::SyncSntp)) => {
+                self.network.sntp.request_sync();
+            }
             Some(Command::Network(command)) => self.network.commands.publish(command),
             other => *command = other,
         }

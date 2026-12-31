@@ -37,6 +37,7 @@ async fn main(_spawner: Spawner) {
                 second_core_peak: || None,
                 key: None,
                 timezone: iot_ui_core::shared::model::UtcOffset::default(),
+                sntp_server: iot_ui_core::shared::model::SntpServer::default(),
                 recording: None,
                 control: None,
                 sensors: None,

@@ -172,6 +172,8 @@ pub struct Wiring<C> {
     pub key: Option<DeviceKey>,
     /// Fixed local display offset loaded from the stored settings.
     pub timezone: iot_ui_core::shared::model::UtcOffset,
+    /// SNTP server loaded from the stored settings.
+    pub sntp_server: iot_ui_core::shared::model::SntpServer,
     /// The saved-recording store the link and coordinator share; `None` when the board wired
     /// no partition. Taken by the composition root before the link can be built.
     pub recording: Option<&'static runtime::feature::recording::RecordingHub>,
@@ -254,6 +256,7 @@ where
         second_core_peak,
         key,
         timezone,
+        sntp_server,
         recording,
         control,
         sensors,
@@ -331,6 +334,7 @@ where
         overrides: boot_override(),
         key,
         timezone,
+        sntp_server,
     }));
     let boot = manager.boot_page();
     if boot != PageId::Input {

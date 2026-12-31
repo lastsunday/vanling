@@ -15,7 +15,8 @@ use crate::shared::model::DeviceState;
 use crate::shared::model::{
     AudioPhase, Backed, Backlight, CertificateState, Clipboard, ClockWrite, DeviceFacts,
     DiagnosticsState, GlassBreath, Glow, Health, HttpState, InputMark, LinkMark, MAX_RECORDINGS,
-    PlaybackPhase, RecordingSummary, ServerState, SurfaceRole, TimeOfDay, UtcOffset,
+    PlaybackPhase, RecordingSummary, ServerState, SntpServer, SntpSync, SurfaceRole, TimeOfDay,
+    UtcOffset,
 };
 use crate::shared::route::PageId;
 use crate::ui::ThemeId;
@@ -390,6 +391,8 @@ pub struct FrameSnapshot {
     pub sensors: crate::shared::model::SensorSnapshot,
     pub timezone: UtcOffset,
     pub clock_write: ClockWrite,
+    pub sntp_server: SntpServer,
+    pub sntp_sync: SntpSync,
     pub clock_mhz: u16,
     pub uptime_secs: u32,
     pub actions: u32,
@@ -452,6 +455,8 @@ impl PartialEq for FrameSnapshot {
             && self.clipboard == other.clipboard
             && self.timezone == other.timezone
             && self.clock_write == other.clock_write
+            && self.sntp_server == other.sntp_server
+            && self.sntp_sync == other.sntp_sync
     }
 }
 

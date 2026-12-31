@@ -34,6 +34,7 @@ pub struct Boot {
     pub overrides: Override,
     pub key: Option<DeviceKey>,
     pub timezone: crate::shared::model::UtcOffset,
+    pub sntp_server: crate::shared::model::SntpServer,
 }
 
 #[cfg_attr(test, derive(Clone))]
@@ -91,6 +92,7 @@ impl DeviceManager {
                 ..Default::default()
             },
             timezone: boot.timezone,
+            sntp_server: boot.sntp_server,
             ..DeviceState::default()
         };
         let mut services = Services::default();

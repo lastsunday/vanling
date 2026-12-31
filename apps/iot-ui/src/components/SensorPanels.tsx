@@ -267,6 +267,42 @@ function clockWriteKey(code: number): string | null {
   return null;
 }
 
+const SNTP_PRESETS = [
+  'pool.ntp.org',
+  'ntp.aliyun.com',
+  'time.cloudflare.com',
+  'time.google.com',
+] as const;
+
+function sntpSyncKey(code: number): string | null {
+  if (code === 1) return 'overview.sensors.syncing';
+  if (code === 2) return 'overview.sensors.synced';
+  if (code === 3) return 'overview.sensors.syncFailed';
+  return null;
+}
+
+function normalizeSntpServer(input: string): string | null {
+  const server = input.trim().toLowerCase();
+  if (!server || server.length > 63) return null;
+  if (/^[0-9.]+$/.test(server)) {
+    const parts = server.split('.');
+    if (
+      parts.length !== 4 ||
+      !parts.every((part) => /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255)
+    ) {
+      return null;
+    }
+    return server;
+  }
+  const labels = server.split('.');
+  if (
+    labels.some((label) => !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label))
+  ) {
+    return null;
+  }
+  return server;
+}
+
 export function ClockPanel({ state, send }: { state: DeviceState; send: Send }) {
   const { t } = useTranslation();
   const live = localInput(state);
@@ -275,10 +311,20 @@ export function ClockPanel({ state, send }: { state: DeviceState; send: Send }) 
   const [feedback, setFeedback] = useState<string | null>(null);
   const [zoneDraft, setZoneDraft] = useState<string | null>(null);
   const [zoneFeedback, setZoneFeedback] = useState<string | null>(null);
+  const [customServer, setCustomServer] = useState(
+    !SNTP_PRESETS.includes(state.sntp_server as (typeof SNTP_PRESETS)[number]),
+  );
+  const [serverDraft, setServerDraft] = useState(state.sntp_server);
+  const [serverFeedback, setServerFeedback] = useState<string | null>(null);
+  const [syncFeedback, setSyncFeedback] = useState<string | null>(null);
   const availability = capabilityAvailability(state, 'clock');
   const status = capabilityStateKey(state, 'clock');
   const zoneValue = zoneDraft ?? String(state.timezone_minutes);
   const writeStatus = clockWriteKey(state.clock_write);
+  const syncStatus = sntpSyncKey(state.sntp_sync);
+  const showCustomServer =
+    customServer ||
+    !SNTP_PRESETS.includes(state.sntp_server as (typeof SNTP_PRESETS)[number]);
   useEffect(() => {
     if (!dirty) setValue(live);
   }, [dirty, live]);
@@ -287,6 +333,12 @@ export function ClockPanel({ state, send }: { state: DeviceState; send: Send }) 
       setZoneDraft(null);
     }
   }, [state.timezone_minutes, zoneDraft]);
+  useEffect(() => {
+    if (!customServer) setServerDraft(state.sntp_server);
+  }, [customServer, state.sntp_server]);
+  useEffect(() => {
+    if (state.sntp_sync !== 0) setSyncFeedback(null);
+  }, [state.sntp_sync]);
   const setNow = () => {
     // Convert the browser instant into the device's fixed local offset.
     const now = new Date(Date.now() + state.timezone_minutes * 60_000);
@@ -331,6 +383,43 @@ export function ClockPanel({ state, send }: { state: DeviceState; send: Send }) 
     const sent = send(action) !== false;
     setZoneFeedback(
       sent ? t('overview.sensors.timezoneSent') : t('deviceFeedback.offline'),
+    );
+  };
+  const chooseServer = (value: string) => {
+    if (value === '__custom') {
+      setCustomServer(true);
+      setServerDraft(state.sntp_server);
+      setServerFeedback(null);
+      return;
+    }
+    setCustomServer(false);
+    const sent = send({ op: 'sntp', server: value }) !== false;
+    setServerFeedback(
+      sent ? t('overview.sensors.serverSent') : t('deviceFeedback.offline'),
+    );
+  };
+  const saveServer = () => {
+    const normalized = normalizeSntpServer(serverDraft);
+    if (!normalized) {
+      setServerFeedback(t('overview.sensors.serverInvalid'));
+      return;
+    }
+    const sent = send({ op: 'sntp', server: normalized }) !== false;
+    if (!sent) {
+      setServerFeedback(t('deviceFeedback.offline'));
+      return;
+    }
+    if (SNTP_PRESETS.includes(normalized as (typeof SNTP_PRESETS)[number])) {
+      setCustomServer(false);
+    } else {
+      setServerDraft(normalized);
+    }
+    setServerFeedback(t('overview.sensors.serverSent'));
+  };
+  const syncNow = () => {
+    const sent = send({ op: 'sntp-sync' }) !== false;
+    setSyncFeedback(
+      sent ? t('overview.sensors.syncRequested') : t('deviceFeedback.offline'),
     );
   };
   return (
@@ -402,6 +491,60 @@ export function ClockPanel({ state, send }: { state: DeviceState; send: Send }) 
             </Text>
           ) : null}
         </>
+      ) : null}
+      <Group gap="xs" align="end" wrap="wrap">
+        <label>
+          <Text component="span" size="xs" c="dimmed" display="block">
+            {t('overview.sensors.sntpServer')}
+          </Text>
+          <select
+            aria-label={t('overview.sensors.sntpServer')}
+            value={showCustomServer ? '__custom' : state.sntp_server}
+            onChange={(event) => chooseServer(event.currentTarget.value)}
+          >
+            {SNTP_PRESETS.map((preset) => (
+              <option key={preset} value={preset}>
+                {preset}
+              </option>
+            ))}
+            <option value="__custom">{t('overview.sensors.customOption')}</option>
+          </select>
+        </label>
+        <Button size="compact-xs" variant="light" onClick={syncNow}>
+          {t('overview.sensors.syncNow')}
+        </Button>
+      </Group>
+      {showCustomServer ? (
+        <Group gap="xs" align="end" wrap="wrap">
+          <input
+            type="text"
+            aria-label={t('overview.sensors.customServer')}
+            placeholder={t('overview.sensors.customServer')}
+            value={serverDraft}
+            onChange={(event) => {
+              setCustomServer(true);
+              setServerDraft(event.currentTarget.value);
+            }}
+          />
+          <Button size="compact-xs" variant="light" onClick={saveServer}>
+            {t('overview.sensors.saveServer')}
+          </Button>
+        </Group>
+      ) : null}
+      {serverFeedback ? (
+        <Text size="xs" c="dimmed">
+          {serverFeedback}
+        </Text>
+      ) : null}
+      {syncStatus ? (
+        <Text size="xs" c={state.sntp_sync === 3 ? 'red' : 'dimmed'}>
+          {t(syncStatus)}
+        </Text>
+      ) : null}
+      {syncFeedback ? (
+        <Text size="xs" c="dimmed">
+          {syncFeedback}
+        </Text>
       ) : null}
     </Stack>
   );

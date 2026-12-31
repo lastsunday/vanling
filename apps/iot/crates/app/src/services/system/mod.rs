@@ -8,7 +8,7 @@ mod tests;
 
 use crate::shared::intent::{BusinessIntent, SystemIntent};
 use crate::shared::model::{
-    ClockWrite, Command, DeviceState, Effects, NetworkCommand, SystemCommand, TimeOfDay,
+    ClockWrite, Command, DeviceState, Effects, NetworkCommand, SntpSync, SystemCommand, TimeOfDay,
 };
 
 use super::Service;
@@ -72,6 +72,50 @@ impl Service for SystemService {
                     Some(Command::Network(NetworkCommand::SetTimezone(*offset))),
                     Effects::NONE,
                 )
+            }
+            BusinessIntent::System(SystemIntent::SetSntpServer(server)) => {
+                _state.sntp_server = *server;
+                (
+                    Some(Command::Network(NetworkCommand::SetSntpServer(*server))),
+                    Effects::NONE,
+                )
+            }
+            BusinessIntent::System(SystemIntent::SyncSntp) => {
+                _state.sntp_sync = SntpSync::Syncing;
+                (
+                    Some(Command::Network(NetworkCommand::SyncSntp)),
+                    Effects::NONE,
+                )
+            }
+            BusinessIntent::System(SystemIntent::SntpSynced(time)) => {
+                if !time.valid() {
+                    _state.sntp_sync = SntpSync::Failed;
+                    return (None, Effects::NONE);
+                }
+                _state.sntp_sync = SntpSync::Succeeded;
+                if _state.sensors.clock_present() {
+                    _state.clock_write = ClockWrite::Saving;
+                    (
+                        Some(Command::System(SystemCommand::SetClock(*time))),
+                        Effects::NONE,
+                    )
+                } else {
+                    (
+                        None,
+                        Effects {
+                            wall_time: Some(TimeOfDay {
+                                hour: time.hour,
+                                minute: time.minute,
+                                second: time.second,
+                            }),
+                            ..Effects::NONE
+                        },
+                    )
+                }
+            }
+            BusinessIntent::System(SystemIntent::SntpFailed) => {
+                _state.sntp_sync = SntpSync::Failed;
+                (None, Effects::NONE)
             }
             _ => (None, Effects::NONE),
         }

@@ -1,38 +1,112 @@
-//! Resolves one public NTP host over the station stack and reports UTC time of day upward.
-//! Failure is quiet: the footer hides the clock until a source answers.
+//! Resolves the selected public NTP host over the station stack. Background sync reports UTC
+//! time of day as a fallback; a manual request reports the full UTC calendar time or failure.
 
 use embassy_futures::select::{Either, select};
 use embassy_net::dns::DnsQueryType;
 use embassy_net::udp::{PacketMetadata, UdpSocket};
 use embassy_net::{IpEndpoint, Stack};
-use embassy_time::{Duration, Timer, with_timeout};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 use iot_core::drivers::network::sntp;
 
 use crate::runtime::feature::input::IntentBus;
+use crate::runtime::workers::SntpControl;
 use crate::shared::intent::{BusinessIntent, Intent, SystemIntent};
-use crate::shared::model::TimeOfDay;
+use crate::shared::model::{CivilTime, SntpServer, TimeOfDay};
 
 const ATTEMPT: Duration = Duration::from_secs(5);
 const RETRY: Duration = Duration::from_secs(30);
 const REFRESH: Duration = Duration::from_secs(6 * 60 * 60);
 
-pub(super) async fn serve(stack: Stack<'static>, bus: &'static IntentBus) -> ! {
+pub(super) async fn serve(
+    stack: Stack<'static>,
+    bus: &'static IntentBus,
+    control: &'static SntpControl,
+) -> ! {
+    let mut seen = control.server();
+    let mut due = Instant::now();
     loop {
-        stack.wait_config_up().await;
-        match sync(stack, bus).await {
-            Ok(()) => match select(stack.wait_config_down(), Timer::after(REFRESH)).await {
+        if control.take_manual() {
+            let server = control.server();
+            seen = server;
+            match sync_once(stack, server).await {
+                Ok(time) => {
+                    log::info!("[SNTP] manual sync took {}", server.as_str());
+                    bus.send(Intent::Business(BusinessIntent::System(
+                        SystemIntent::SntpSynced(time),
+                    )))
+                    .await;
+                    due = Instant::now() + REFRESH;
+                }
+                Err(reason) => {
+                    log::warn!(
+                        "[SNTP] manual sync through {} failed ({reason})",
+                        server.as_str()
+                    );
+                    bus.send(Intent::Business(BusinessIntent::System(
+                        SystemIntent::SntpFailed,
+                    )))
+                    .await;
+                    due = Instant::now() + RETRY;
+                }
+            }
+            continue;
+        }
+
+        let server = control.server();
+        if server != seen {
+            seen = server;
+            due = Instant::now();
+        }
+
+        if stack.is_config_up() && Instant::now() >= due {
+            match sync_once(stack, server).await {
+                Ok(time) => {
+                    let time = TimeOfDay {
+                        hour: time.hour,
+                        minute: time.minute,
+                        second: time.second,
+                    };
+                    bus.send(Intent::Business(BusinessIntent::System(
+                        SystemIntent::SetTime(time),
+                    )))
+                    .await;
+                    log::info!(
+                        "[SNTP] UTC time locked to {:02}:{:02} via {}",
+                        time.hour,
+                        time.minute,
+                        server.as_str()
+                    );
+                    due = Instant::now() + REFRESH;
+                }
+                Err(reason) => {
+                    log::warn!(
+                        "[SNTP] time not set via {} ({reason}); retrying",
+                        server.as_str()
+                    );
+                    due = Instant::now() + RETRY;
+                }
+            }
+            continue;
+        }
+
+        if stack.is_config_up() {
+            let remaining = due.saturating_duration_since(Instant::now());
+            match select(control.wait_wake(), Timer::after(remaining)).await {
                 Either::First(()) | Either::Second(()) => {}
-            },
-            Err(reason) => {
-                log::warn!("[SNTP] time not set ({reason}); retrying");
-                Timer::after(RETRY).await;
+            }
+        } else {
+            match select(control.wait_wake(), stack.wait_config_up()).await {
+                Either::First(()) | Either::Second(()) => {}
             }
         }
     }
 }
 
-async fn sync(stack: Stack<'static>, bus: &'static IntentBus) -> Result<(), &'static str> {
-    let addresses = with_timeout(ATTEMPT, stack.dns_query(sntp::HOST, DnsQueryType::A))
+async fn sync_once(stack: Stack<'static>, server: SntpServer) -> Result<CivilTime, &'static str> {
+    if !stack.is_config_up() {
+        return Err("network offline");
+    }
+    let addresses = with_timeout(ATTEMPT, stack.dns_query(server.as_str(), DnsQueryType::A))
         .await
         .map_err(|_| "dns timeout")?
         .map_err(|_| "dns failed")?;
@@ -51,7 +125,7 @@ async fn sync(stack: Stack<'static>, bus: &'static IntentBus) -> Result<(), &'st
         .map_err(|_| "send failed")?;
 
     let mut reply = [0u8; sntp::PACKET_BYTES];
-    let seconds = with_timeout(ATTEMPT, async {
+    with_timeout(ATTEMPT, async {
         loop {
             let (len, from) = socket
                 .recv_from(&mut reply)
@@ -60,23 +134,11 @@ async fn sync(stack: Stack<'static>, bus: &'static IntentBus) -> Result<(), &'st
             if from.endpoint.addr != address {
                 continue;
             }
-            if let Some(seconds) = sntp::parse(&reply[..len]) {
-                return Ok(seconds);
+            if let Some(time) = sntp::parse(&reply[..len]) {
+                return Ok(time);
             }
         }
     })
     .await
-    .map_err(|_| "reply timeout")??;
-
-    let time = TimeOfDay::from_day_seconds(seconds);
-    bus.send(Intent::Business(BusinessIntent::System(
-        SystemIntent::SetTime(time),
-    )))
-    .await;
-    log::info!(
-        "[SNTP] UTC time locked to {:02}:{:02}",
-        time.hour,
-        time.minute
-    );
-    Ok(())
+    .map_err(|_| "reply timeout")?
 }

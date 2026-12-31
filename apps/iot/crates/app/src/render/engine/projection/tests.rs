@@ -113,6 +113,8 @@ fn the_frame_projection_owns_every_state_domain() {
             sensors: _,
             timezone: _,
             clock_write: _,
+            sntp_server: _,
+            sntp_sync: _,
             clock_mhz: _,
             touch: _,
             dropped_intents: _,

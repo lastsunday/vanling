@@ -160,6 +160,8 @@ pub(super) unsafe fn frame_snapshot_into(
         addr_of_mut!((*p).sensors).write(state.sensors);
         addr_of_mut!((*p).timezone).write(state.timezone);
         addr_of_mut!((*p).clock_write).write(state.clock_write);
+        addr_of_mut!((*p).sntp_server).write(state.sntp_server);
+        addr_of_mut!((*p).sntp_sync).write(state.sntp_sync);
         addr_of_mut!((*p).clock_mhz).write(state.clock_mhz);
         addr_of_mut!((*p).uptime_secs).write(state.uptime_secs);
         addr_of_mut!((*p).actions).write(state.actions);

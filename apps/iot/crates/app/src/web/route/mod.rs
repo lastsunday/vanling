@@ -21,7 +21,8 @@ use crate::shared::intent::{
     PlaybackAction, RecordingIntent, SettingsIntent, SystemIntent, WebIntent,
 };
 use crate::shared::model::{
-    CertInfo, DeviceFacts, DisplayPolicy, GlowScope, MAX_LIGHTS, UtcOffset, fingerprint_text,
+    CertInfo, DeviceFacts, DisplayPolicy, GlowScope, MAX_LIGHTS, SntpServer, UtcOffset,
+    fingerprint_text,
 };
 use crate::shared::route::PageId;
 use crate::shared::snapshot::WebState;
@@ -341,6 +342,8 @@ pub(crate) fn write_manifest(out: &mut impl Sink, state: Option<&WebState>) -> b
             "web-config",
             "clock",
             "timezone",
+            "sntp",
+            "sntp-sync",
         ],
         if cfg!(feature = "tls") {
             &["/ca.der"]
@@ -646,6 +649,11 @@ pub(crate) fn dispatch(
         "cert" => cert(object),
         "clock" => clock(object, context),
         "timezone" => timezone(object),
+        "sntp" => sntp(object),
+        "sntp-sync" => Ok(Verb {
+            intent: Some(BusinessIntent::System(SystemIntent::SyncSntp)),
+            download: None,
+        }),
         "system" => system(object),
         "web" => web(object, context),
         "display" => display(object),
@@ -763,6 +771,15 @@ fn timezone(object: &Object) -> Result<Verb, &'static str> {
         .ok_or("timezone must be a 15-minute offset between -720 and 840")?;
     Ok(Verb {
         intent: Some(BusinessIntent::System(SystemIntent::SetTimezone(offset))),
+        download: None,
+    })
+}
+
+fn sntp(object: &Object) -> Result<Verb, &'static str> {
+    let text = object.str("server").ok_or("sntp server is required")?;
+    let server = SntpServer::from_text(text).ok_or("invalid sntp server")?;
+    Ok(Verb {
+        intent: Some(BusinessIntent::System(SystemIntent::SetSntpServer(server))),
         download: None,
     })
 }

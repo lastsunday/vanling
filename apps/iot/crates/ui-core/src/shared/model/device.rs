@@ -13,7 +13,7 @@ use super::{
     AudioState, Backed, Backlight, CertificateState, CivilTime, Clipboard, ClockWrite,
     DiagnosticsState, DisplayState, Glow, HttpState, LightState, MAX_LIGHTS, MotionState,
     NetworkState, Notice, NoticeKind, PlaybackState, RecordingState, SensorSnapshot, ServerState,
-    StatusBand, SurfaceRole, TouchState, UtcOffset,
+    SntpServer, SntpSync, StatusBand, SurfaceRole, TouchState, UtcOffset,
 };
 
 /// The fixed facts a board knows about itself: the part, the build, and the heap it booted with.
@@ -67,6 +67,10 @@ pub struct DeviceState {
     pub timezone: UtcOffset,
     /// Last RTC write outcome reported by the sensor worker.
     pub clock_write: ClockWrite,
+    /// Selected SNTP server, persisted by the network worker.
+    pub sntp_server: SntpServer,
+    /// Last manual SNTP sync result, separate from the RTC write result.
+    pub sntp_sync: SntpSync,
     /// Footer timing: transient news and the wall clock.
     pub status: StatusBand,
     /// Seconds since boot, from the coordinator clock.

@@ -261,6 +261,8 @@ fn the_walk_asks_before_it_leaves_forgets_and_looks_around() {
                 | NetworkCommand::SetCertNames(_)
                 | NetworkCommand::RegenerateCa
                 | NetworkCommand::SetTimezone(_)
+                | NetworkCommand::SetSntpServer(_)
+                | NetworkCommand::SyncSntp
                 | NetworkCommand::SplashOver { .. } => {}
             }
         }

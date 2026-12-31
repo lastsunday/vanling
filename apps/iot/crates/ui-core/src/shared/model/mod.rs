@@ -39,6 +39,8 @@ mod scroll;
 
 mod server;
 
+mod sntp;
+
 mod status;
 
 mod time;
@@ -103,6 +105,7 @@ pub use self::recording::{MAX_RECORDINGS, RecordingCommand, RecordingState, Reco
 pub use self::scroll::ScrollBarMode;
 
 pub use self::server::{SERVER_PAUSE_SECS, ServerState};
+pub use self::sntp::{SNTP_SERVER_BYTES, SntpServer, SntpSync};
 
 pub use crate::drivers::playback::PlaybackPhase;
 

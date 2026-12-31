@@ -148,6 +148,119 @@ fn sntp_only_sets_wall_time_without_a_valid_rtc_or_a_pending_write() {
     assert_eq!(state.clock_write, ClockWrite::Failed);
 }
 
+#[test]
+fn sntp_server_intent_updates_state_and_asks_the_store_to_persist_it() {
+    use crate::shared::model::{NetworkCommand, SntpServer};
+
+    let mut state = DeviceState::default();
+    let server = SntpServer::PRESETS[2];
+    let (command, effects) = SystemService.apply(
+        &BusinessIntent::System(SystemIntent::SetSntpServer(server)),
+        &mut state,
+    );
+    assert_eq!(state.sntp_server, server);
+    assert_eq!(
+        command,
+        Some(Command::Network(NetworkCommand::SetSntpServer(server)))
+    );
+    assert_eq!(effects, Effects::NONE);
+}
+
+#[test]
+fn manual_sntp_sync_with_a_rtc_writes_utc_and_reports_the_sync_result() {
+    use crate::shared::model::{CivilTime, ClockWrite, SENSOR_READY, SensorEntry, SntpSync};
+
+    let time = CivilTime {
+        year: 2026,
+        month: 12,
+        date: 30,
+        hour: 23,
+        minute: 59,
+        second: 58,
+    };
+    let mut state = DeviceState::default();
+    let (command, effects) =
+        SystemService.apply(&BusinessIntent::System(SystemIntent::SyncSntp), &mut state);
+    assert_eq!(state.sntp_sync, SntpSync::Syncing);
+    assert_eq!(command, Some(Command::Network(NetworkCommand::SyncSntp)));
+    assert_eq!(effects, Effects::NONE);
+
+    state.sensors.set(&[SensorEntry::ds3231(
+        0x68,
+        SENSOR_READY,
+        CivilTime {
+            year: 2025,
+            month: 1,
+            date: 2,
+            hour: 3,
+            minute: 4,
+            second: 5,
+        },
+    )]);
+    let (command, effects) = SystemService.apply(
+        &BusinessIntent::System(SystemIntent::SntpSynced(time)),
+        &mut state,
+    );
+    assert_eq!(state.sntp_sync, SntpSync::Succeeded);
+    assert_eq!(state.clock_write, ClockWrite::Saving);
+    assert_eq!(
+        command,
+        Some(Command::System(SystemCommand::SetClock(time)))
+    );
+    assert_eq!(effects, Effects::NONE);
+}
+
+#[test]
+fn manual_sntp_sync_without_a_rtc_sets_wall_time_and_failure_keeps_existing_time() {
+    use crate::shared::model::{CivilTime, ClockWrite, SntpSync, TimeOfDay};
+
+    let time = CivilTime {
+        year: 2026,
+        month: 12,
+        date: 30,
+        hour: 23,
+        minute: 59,
+        second: 58,
+    };
+    let mut state = DeviceState::default();
+    state.clock_write = ClockWrite::Confirmed;
+    let (command, effects) = SystemService.apply(
+        &BusinessIntent::System(SystemIntent::SntpSynced(time)),
+        &mut state,
+    );
+    assert_eq!(state.sntp_sync, SntpSync::Succeeded);
+    assert_eq!(state.clock_write, ClockWrite::Confirmed);
+    assert_eq!(command, None);
+    assert_eq!(
+        effects.wall_time,
+        Some(TimeOfDay {
+            hour: 23,
+            minute: 59,
+            second: 58
+        })
+    );
+
+    let (command, effects) = SystemService.apply(
+        &BusinessIntent::System(SystemIntent::SntpFailed),
+        &mut state,
+    );
+    assert_eq!(state.sntp_sync, SntpSync::Failed);
+    assert_eq!(state.clock_write, ClockWrite::Confirmed);
+    assert_eq!(command, None);
+    assert_eq!(effects, Effects::NONE);
+
+    let mut invalid = time;
+    invalid.month = 13;
+    let (command, effects) = SystemService.apply(
+        &BusinessIntent::System(SystemIntent::SntpSynced(invalid)),
+        &mut state,
+    );
+    assert_eq!(state.sntp_sync, SntpSync::Failed);
+    assert_eq!(state.clock_write, ClockWrite::Confirmed);
+    assert_eq!(command, None);
+    assert_eq!(effects, Effects::NONE);
+}
+
 #[cfg(feature = "localpage")]
 mod page {
     use super::super::localpage::{Action, SystemPage};

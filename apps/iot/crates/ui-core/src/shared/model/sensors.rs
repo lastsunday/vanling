@@ -71,7 +71,8 @@ impl CivilTime {
         Self::from_epoch_seconds(seconds)
     }
 
-    fn to_epoch_seconds(self) -> Option<i64> {
+    /// Seconds since the Unix epoch for this UTC calendar time.
+    pub fn to_epoch_seconds(self) -> Option<i64> {
         let days = days_from_civil(
             i32::from(self.year),
             i32::from(self.month),
@@ -85,7 +86,8 @@ impl CivilTime {
         )
     }
 
-    fn from_epoch_seconds(seconds: i64) -> Option<Self> {
+    /// The valid UTC calendar time at `seconds` since the Unix epoch.
+    pub fn from_epoch_seconds(seconds: i64) -> Option<Self> {
         let days = i32::try_from(seconds.div_euclid(86_400)).ok()?;
         let day_seconds = seconds.rem_euclid(86_400);
         let (year, month, date) = civil_from_days(days);

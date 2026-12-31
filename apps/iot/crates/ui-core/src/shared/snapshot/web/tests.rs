@@ -128,6 +128,8 @@ fn the_worst_case_state_still_fits_the_buffer() {
         clock_availability: 3,
         timezone: crate::shared::model::UtcOffset::default(),
         clock_write: 0,
+        sntp_server: crate::shared::model::SntpServer::PRESETS[3],
+        sntp_sync: 3,
         clock_time: Some(crate::shared::model::CivilTime {
             year: 2099,
             month: 12,
@@ -635,7 +637,7 @@ fn sensor_availability_and_clock_fields_diff_as_one_sensor_group() {
     let text = core::str::from_utf8(&out[..len]).expect("ascii");
     assert_eq!(
         text,
-        r#"{"env_availability":1,"clock_availability":1,"timezone_minutes":480,"clock_write":0,"clock_year":0,"clock_month":0,"clock_date":0,"clock_hour":0,"clock_minute":0,"clock_second":0,"env_sensors":[]}"#
+        r#"{"env_availability":1,"clock_availability":1,"timezone_minutes":480,"clock_write":0,"sntp_server":"pool.ntp.org","sntp_sync":0,"clock_year":0,"clock_month":0,"clock_date":0,"clock_hour":0,"clock_minute":0,"clock_second":0,"env_sensors":[]}"#
     );
 
     state

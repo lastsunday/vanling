@@ -3,7 +3,7 @@
 
 use alloc::boxed::Box;
 
-use crate::shared::model::UtcOffset;
+use crate::shared::model::{SntpServer, UtcOffset};
 use iot_core::drivers::credentials::{FlashRegion, Store};
 use iot_core::drivers::network::{Credentials, LinkHint, SavedNetworks, ScanHistory, Ssid};
 use iot_core::web::WebConfig;
@@ -98,6 +98,23 @@ pub(super) fn remember_timezone<R: FlashRegion>(saved: Option<&mut Store<R>>, ti
             ),
         },
         None => log::warn!("[CLOCK] this board keeps no credential store; the timezone is lost"),
+    }
+}
+
+/// Keeps the selected SNTP server for the next boot.
+pub(super) fn remember_sntp_server<R: FlashRegion>(
+    saved: Option<&mut Store<R>>,
+    server: SntpServer,
+) {
+    match saved {
+        Some(store) => match store.set_sntp_server(server) {
+            Ok(true) => log::info!("[CLOCK] SNTP server kept as {}", server.as_str()),
+            Ok(false) => {}
+            Err(error) => log::warn!(
+                "[CLOCK] the part would not keep the SNTP server ({error:?}); this boot only"
+            ),
+        },
+        None => log::warn!("[CLOCK] this board keeps no credential store; the SNTP server is lost"),
     }
 }
 

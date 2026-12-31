@@ -2,13 +2,17 @@
 //! list. The command vocabulary belongs to `crate::state::NetworkCommand`. This is the one file
 //! under `workers` that names the radio's types.
 
+use core::cell::Cell;
 use core::future::Future;
-use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use crate::state::{NetworkCommand, PageId};
+use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use iot_core::drivers::network::{ApList, Ipv4, SavedNetworks};
+
+use crate::shared::model::SntpServer;
 
 use super::http::Http;
 use super::inbox::{Inbox, Retained};
@@ -32,6 +36,9 @@ pub struct Network {
     pub gateway: Retained<Option<Ipv4>>,
     /// The HTTP requests the same task runs on this stack.
     pub http: Http,
+    /// The SNTP server and manual trigger, shared with the SNTP task even when the link loops
+    /// are parked or setting up.
+    pub sntp: SntpControl,
 }
 
 impl Network {
@@ -42,7 +49,51 @@ impl Network {
             scan: Scan::new(),
             gateway: Retained::new(),
             http: Http::new(),
+            sntp: SntpControl::new(SntpServer::DEFAULT),
         }
+    }
+}
+
+/// The SNTP task's live configuration and one-shot manual wake. A config change updates the
+/// shared server and wakes the task; a manual request sets the one-slot flag and wakes the same
+/// task, so both apply without waiting for a link command loop.
+pub struct SntpControl {
+    server: Mutex<CriticalSectionRawMutex, Cell<SntpServer>>,
+    manual: AtomicBool,
+    wake: Signal<CriticalSectionRawMutex, ()>,
+}
+
+impl SntpControl {
+    const fn new(server: SntpServer) -> Self {
+        Self {
+            server: Mutex::new(Cell::new(server)),
+            manual: AtomicBool::new(false),
+            wake: Signal::new(),
+        }
+    }
+
+    pub fn server(&self) -> SntpServer {
+        self.server.lock(|slot| slot.get())
+    }
+
+    pub fn set_server(&self, server: SntpServer) {
+        let changed = self.server.lock(|slot| slot.replace(server) != server);
+        if changed {
+            self.wake.signal(());
+        }
+    }
+
+    pub fn request_sync(&self) {
+        self.manual.store(true, Ordering::Release);
+        self.wake.signal(());
+    }
+
+    pub fn take_manual(&self) -> bool {
+        self.manual.swap(false, Ordering::AcqRel)
+    }
+
+    pub async fn wait_wake(&self) {
+        self.wake.wait().await;
     }
 }
 

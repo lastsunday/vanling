@@ -15,7 +15,9 @@ use iot_core::drivers::network::{
 
 use super::link::{Origin, Outcome, hold};
 use super::scan::{Rest, round, scan, wait};
-use super::store::{any, forget, remember_key, remember_timezone, remember_web};
+use super::store::{
+    any, forget, remember_key, remember_sntp_server, remember_timezone, remember_web,
+};
 use super::tls;
 use super::{LinkWatch, SETUP_SOCKETS, discard_setup, mac_of, provision, seed_from, traffic};
 
@@ -364,6 +366,9 @@ where
                 }
                 NetworkCommand::SetTimezone(timezone) => {
                     remember_timezone(saved.as_deref_mut(), timezone);
+                }
+                NetworkCommand::SetSntpServer(server) => {
+                    remember_sntp_server(saved.as_deref_mut(), server);
                 }
                 NetworkCommand::SwitchHost { from } if mode.host() == Some(from) => {
                     return Choice::SwitchHost;

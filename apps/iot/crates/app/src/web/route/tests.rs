@@ -847,7 +847,7 @@ fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
     assert!(text.contains(r#""groups":["media"]"#), "{text}");
     assert!(
         text.contains(
-            r#""actions":["page","settings","cert","reboot","web","web-config","clock","timezone"]"#
+            r#""actions":["page","settings","cert","reboot","web","web-config","clock","timezone","sntp","sntp-sync"]"#
         ),
         "{text}"
     );
@@ -1032,6 +1032,35 @@ fn the_timezone_action_validates_fixed_offsets_and_clock_uses_state_timezone() {
                 second: 58,
             }
         )))
+    );
+}
+
+#[test]
+fn the_sntp_actions_validate_the_server_and_trigger_manual_sync() {
+    let ctx = context(false, None);
+    let object =
+        Object::parse(br#"{"op":"sntp","server":" Time.Cloudflare.COM "}"#).expect("an object");
+    let verb = dispatch("sntp", &object, &ctx).expect("an sntp verb");
+    assert_eq!(
+        verb.intent,
+        Some(BusinessIntent::System(SystemIntent::SetSntpServer(
+            crate::shared::model::SntpServer::from_text("time.cloudflare.com").expect("valid")
+        )))
+    );
+    for bad in [
+        br#"{"op":"sntp"}"#.as_slice(),
+        br#"{"op":"sntp","server":""}"#,
+        br#"{"op":"sntp","server":"bad..host"}"#,
+        br#"{"op":"sntp","server":"2001:db8::1"}"#,
+    ] {
+        let object = Object::parse(bad).expect("an object");
+        assert!(dispatch("sntp", &object, &ctx).is_err(), "{bad:?}");
+    }
+    let object = Object::parse(br#"{"op":"sntp-sync"}"#).expect("an object");
+    let verb = dispatch("sntp-sync", &object, &ctx).expect("a sync verb");
+    assert_eq!(
+        verb.intent,
+        Some(BusinessIntent::System(SystemIntent::SyncSntp))
     );
 }
 

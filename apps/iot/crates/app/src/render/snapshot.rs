@@ -60,6 +60,8 @@ impl SnapshotRenderer {
             || prev.sensors != next.sensors
             || prev.timezone != next.timezone
             || prev.clock_write != next.clock_write
+            || prev.sntp_server != next.sntp_server
+            || prev.sntp_sync != next.sntp_sync
             || prev.glow != next.glow
             || prev.backlight != next.backlight
             || !prev.pages.draws_eq(next.page, &next.pages);
