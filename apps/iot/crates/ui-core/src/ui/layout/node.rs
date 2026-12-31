@@ -4,9 +4,9 @@ use super::constraints::{BoxConstraints, Point, Size, Subpx};
 use super::style::{RunStyle, Style};
 use crate::ui::Rect;
 
-/// Boxes one declaration may hold. The `Widgets` gallery is the fullest at 126: its five
-/// sections, captions and demos. Two slots stay free, and the page tests fail before the arena.
-pub const MAX_NODES: usize = 128;
+/// Boxes one declaration may hold. The `Widgets` gallery is the fullest static page; Env with
+/// eight PCF8591 chips is larger, so the arena keeps room for both plus page tests.
+pub const MAX_NODES: usize = 256;
 pub const NONE: u16 = u16::MAX;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

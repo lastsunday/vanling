@@ -164,7 +164,8 @@ const zh = {
     disconnectedHint: '控制台连接已手动断开。',
     reboot: '重启设备',
     rebootConfirmTitle: '重启设备？',
-    rebootConfirmBody: '正在进行的连接、录音和播放会中断；设备重启后会自动重新连接。',
+    rebootConfirmBody:
+      '正在进行的连接、录音和播放会中断；设备重启后会自动重新连接。',
     rebootConfirm: '重启',
     basicInfo: '基本信息',
     mediaDock: '媒体',
@@ -256,8 +257,10 @@ const zh = {
     serverStopTitleHold: '停止设备服务器？',
     serverStopTitlePause: '暂停设备服务器？',
     serverStopTitleMixed: '停止所选设备的服务器？',
-    serverStopBodyHold: '服务器将保持停止，直到在设备上或面板中重新开启。现有连接和任务会中断。',
-    serverStopBodyPause: '服务器将暂停 {{count}} 秒，然后自动恢复。暂停期间连接和任务会中断。',
+    serverStopBodyHold:
+      '服务器将保持停止，直到在设备上或面板中重新开启。现有连接和任务会中断。',
+    serverStopBodyPause:
+      '服务器将暂停 {{count}} 秒，然后自动恢复。暂停期间连接和任务会中断。',
     serverStopBodyMixed:
       '带屏幕的设备会保持停止，直到本地或面板重新开启；无屏幕设备会暂停 {{count}} 秒后自动恢复。现有连接和任务会中断。',
     serverStopAlsoTasks: '设备上的其他活跃任务也会一并停止。',
@@ -656,12 +659,15 @@ const zh = {
     batchTargets: '适用设备',
     batchReadOnly: '该特性仅支持查看，没有可批量执行的操作。',
     batchNoControls: '所选设备当前没有可批量执行的控件。',
-    batchLocalHint: '批量模式下不启用浏览器本地文件、本机麦克风/摄像头及本地播放或下载，仅广播设备侧操作。',
+    batchLocalHint:
+      '批量模式下不启用浏览器本地文件、本机麦克风/摄像头及本地播放或下载，仅广播设备侧操作。',
     batchLocalDisabled: '批量停用',
     batchLocalFile: '本地文件仅可在单台设备工作台中使用。',
     batchLocalMic: '浏览器麦克风仅可在单台设备工作台中使用。',
-    batchLocalRecording: '批量模式下停用本地播放与下载；仍可远程播放或删除设备录音。',
-    batchLocalCamera: '批量模式下停用浏览器摄像头与本地录像；仍可查看设备摄像头画面。',
+    batchLocalRecording:
+      '批量模式下停用本地播放与下载；仍可远程播放或删除设备录音。',
+    batchLocalCamera:
+      '批量模式下停用浏览器摄像头与本地录像；仍可查看设备摄像头画面。',
     stopTasksDevice: '停止 {{name}} 的任务',
     detail: '详情',
     detailDevice: '查看 {{name}} 详情',
@@ -765,6 +771,7 @@ const zh = {
       noHardware: '暂无硬件',
       noData: '暂无数据',
       invalid: '数据无效',
+      fault: '读取失败',
       ready: '在线',
     },
     sensors: {
@@ -773,7 +780,20 @@ const zh = {
       humidity: '湿度',
       pressure: '气压',
       adc: '模数输入',
-      pcfUnconfigured: '芯片在线 / 通道未配置',
+      unconfigured: '未配置',
+      rawAdc: '原始 ADC',
+      ldr: '光敏电阻 LDR',
+      ntc10k: 'NTC 10K',
+      potentiometer: '电位器',
+      preset: '预设',
+      presetCustom: '自定义',
+      presetYl40: 'YL-40',
+      presetAllRaw: '全原始 ADC',
+      channelKind: '类型',
+      outOfRange: '超出范围',
+      approxVoltage: '≈{{volts}} V（按 3.3V 估算）',
+      missingPcf: '未发现的 PCF8591',
+      listSeparator: '、',
       showMissing: '显示缺失槽位',
       slotNoHardware: '无硬件',
       timezone: '时区',
@@ -817,7 +837,8 @@ const zh = {
     policy: '本机屏幕输出',
     policySwitch: '远程查看时熄灭本机屏幕',
     policyShort: '熄灭本机屏幕',
-    policyHint: '开启后本机面板保持熄灭，镜像与场景等远程输出继续；最后一个远程视图断开或按下物理按键后自动恢复同步。',
+    policyHint:
+      '开启后本机面板保持熄灭，镜像与场景等远程输出继续；最后一个远程视图断开或按下物理按键后自动恢复同步。',
     policyDetachedHint: '本机面板未连接，无需熄灭本机屏幕。',
     panel: '物理面板',
     panelPresent: '面板已连接',
@@ -972,7 +993,8 @@ const zh = {
     http: '启用 HTTP（80 端口）',
     https: '启用 HTTPS（443 端口）',
     redirect: 'HTTP 自动跳转到 HTTPS',
-    redirectHint: '开启后 80 端口只做跳转，不提供完整页面；需同时开启 HTTP 与 HTTPS。',
+    redirectHint:
+      '开启后 80 端口只做跳转，不提供完整页面；需同时开启 HTTP 与 HTTPS。',
     webSave: '保存访问设置',
     webSaved: '访问设置已保存，接入局域网后生效。',
     webTlsMissing: '此固件不带 TLS，只能使用 HTTP。',
@@ -1000,13 +1022,16 @@ const en = {
     openWindow: 'New window',
     closeWindow: 'Close window',
     settings: 'Settings',
-    windowMissing: 'The device is missing or was removed; the remote window cannot open.',
-    windowOpenBlocked: 'The browser blocked the new window; allow popups and retry, or open the link manually.',
+    windowMissing:
+      'The device is missing or was removed; the remote window cannot open.',
+    windowOpenBlocked:
+      'The browser blocked the new window; allow popups and retry, or open the link manually.',
     windowOpenLink: 'Open remote window',
     reconnect: 'Reconnect',
     detach: 'Detach',
     closedHint: 'The remote channel closed; reconnect to try again.',
-    detachedHint: 'The device detached this view; reconnect opens a fresh view.',
+    detachedHint:
+      'The device detached this view; reconnect opens a fresh view.',
     waiting: 'Waiting for the first frame…',
     noGenerations: 'Waiting for generations',
     generations:
@@ -1047,12 +1072,14 @@ const en = {
       fit: 'Fit',
       reset: 'Reset',
       touchScroll: 'Touch scroll',
-      touchScrollHint: 'When on, one-finger drags scroll the viewport instead of reaching the device',
+      touchScrollHint:
+        'When on, one-finger drags scroll the viewport instead of reaching the device',
       logical: 'Device logical size {{width}}×{{height}}',
     },
     mirror: {
       title: 'Pixel mirror',
-      description: 'The device paints every pixel; the browser only scales and returns contacts.',
+      description:
+        'The device paints every pixel; the browser only scales and returns contacts.',
       canvas: 'Mirrored device screen',
       quality: 'Quality',
       maxFps: 'Max FPS',
@@ -1063,7 +1090,8 @@ const en = {
     },
     scene: {
       title: 'Scene render',
-      description: 'Receives the shared UI snapshot and renders pixels with the same shared renderer.',
+      description:
+        'Receives the shared UI snapshot and renders pixels with the same shared renderer.',
       canvas: 'Scene device screen',
       hint: 'The device keeps state, layout and hit testing; the browser renders and returns pointers.',
     },
@@ -1172,7 +1200,8 @@ const en = {
     provisional: 'Provisional',
     probeRefused: 'The device refused this key.',
     probeIdentity: 'The device identity does not match the saved ID.',
-    probeUnreachable: 'Could not verify the device: the endpoint is unreachable or returned no MAC.',
+    probeUnreachable:
+      'Could not verify the device: the endpoint is unreachable or returned no MAC.',
     manifest: 'Manifest version',
     networkInfo: 'Network',
     currentIp: 'Current IP',
@@ -1213,9 +1242,12 @@ const en = {
     serverListeners: 'Listeners',
     serverHttpLastListener: 'Keep at least one listener enabled.',
     serverHttpsNoTls: 'This firmware has no TLS, so HTTPS cannot be enabled.',
-    serverRedirectNeedsBoth: 'Enable both HTTP and HTTPS before redirecting to HTTPS.',
-    serverControlOfflineHint: 'The device is offline, so server controls are unavailable.',
-    serverControlFirmwareHint: 'This firmware or device does not support server controls.',
+    serverRedirectNeedsBoth:
+      'Enable both HTTP and HTTPS before redirecting to HTTPS.',
+    serverControlOfflineHint:
+      'The device is offline, so server controls are unavailable.',
+    serverControlFirmwareHint:
+      'This firmware or device does not support server controls.',
     serverOpen: 'Open',
     serverCopyAddress: 'Copy device address',
     serverCert: 'Download certificate',
@@ -1223,11 +1255,14 @@ const en = {
     serverPanelHint: 'Built-in device web server',
     serverCountdownTitle: 'Resume countdown',
     serverCountdownUnit: 's',
-    serverCountdownLabel: 'Server paused; resumes automatically in {{count}} seconds',
+    serverCountdownLabel:
+      'Server paused; resumes automatically in {{count}} seconds',
     serverIconPaused: 'Server paused, resumes in {{count}}s',
     serverAutoResumeHint: 'Resumes automatically in {{count}} seconds.',
-    serverHoldHint: 'Held stopped; turn it back on on the device or in this panel.',
-    serverSelfHostedHint: 'This panel is served by the device, so the page disconnects while the server is off.',
+    serverHoldHint:
+      'Held stopped; turn it back on on the device or in this panel.',
+    serverSelfHostedHint:
+      'This panel is served by the device, so the page disconnects while the server is off.',
     serverPause: 'Pause',
     serverHoldStop: 'Stop server',
     serverResumeNow: 'Resume now',
@@ -1242,8 +1277,10 @@ const en = {
       'The server pauses for {{count}} seconds, then resumes automatically. Connections and tasks stop during the pause.',
     serverStopBodyMixed:
       'Devices with a screen stay stopped until turned back on locally or in the panel; headless devices pause for {{count}} seconds and resume automatically. Active connections and tasks stop.',
-    serverStopAlsoTasks: 'Other active tasks on the device will be stopped too.',
-    serverStopSelfHosted: 'This panel is hosted by the device, so it disconnects while the server is off.',
+    serverStopAlsoTasks:
+      'Other active tasks on the device will be stopped too.',
+    serverStopSelfHosted:
+      'This panel is hosted by the device, so it disconnects while the server is off.',
     serverStopConfirmHold: 'Stop server',
     serverStopConfirmPause: 'Pause server',
     serverStopConfirmMixed: 'Stop servers',
@@ -1448,7 +1485,8 @@ const en = {
     addAudio: 'Add audio',
     addFiles: 'Add files',
     addDirectory: 'Add folder',
-    addedTracks: 'Added {{added}} audio files; ignored {{ignored}} non-audio files',
+    addedTracks:
+      'Added {{added}} audio files; ignored {{ignored}} non-audio files',
     noAudioFiles: 'No audio files found; ignored {{ignored}} non-audio files',
     emptyFolder: 'No audio files in this folder',
     playlist: 'Playlist',
@@ -1516,7 +1554,8 @@ const en = {
     recordingDelete: 'Delete',
     recordingDownloading: 'Downloading {{received}} / {{total}}',
     recordingDownloaded: 'Recording downloaded',
-    recordingWavUnavailable: 'This browser cannot decode audio; downloaded Opus instead',
+    recordingWavUnavailable:
+      'This browser cannot decode audio; downloaded Opus instead',
     recordingDownloadRaw: 'Recording frames are invalid; downloaded raw data',
     recordingAbsent: 'This device cannot store recordings.',
     recordingStarted: 'Device recording started',
@@ -1645,14 +1684,21 @@ const en = {
     batchFeature: 'Batch feature: {{feature}}',
     batchFeatureTitle: '{{feature}} · {{count}} selected',
     batchTargets: 'Targets',
-    batchReadOnly: 'This feature is read-only; there is no batch action to run.',
-    batchNoControls: 'No batch controls are available for the selected devices.',
-    batchLocalHint: 'Batch mode disables browser-local files, microphone/camera and local playback or downloads; only device-side controls are broadcast.',
+    batchReadOnly:
+      'This feature is read-only; there is no batch action to run.',
+    batchNoControls:
+      'No batch controls are available for the selected devices.',
+    batchLocalHint:
+      'Batch mode disables browser-local files, microphone/camera and local playback or downloads; only device-side controls are broadcast.',
     batchLocalDisabled: 'Batch disabled',
-    batchLocalFile: 'Local files are available only in a single device workspace.',
-    batchLocalMic: 'The browser microphone is available only in a single device workspace.',
-    batchLocalRecording: 'Local playback and downloads are disabled in batch mode; remote device playback and delete remain available.',
-    batchLocalCamera: 'Browser camera and local recording are disabled in batch mode; watching the device camera remains available.',
+    batchLocalFile:
+      'Local files are available only in a single device workspace.',
+    batchLocalMic:
+      'The browser microphone is available only in a single device workspace.',
+    batchLocalRecording:
+      'Local playback and downloads are disabled in batch mode; remote device playback and delete remain available.',
+    batchLocalCamera:
+      'Browser camera and local recording are disabled in batch mode; watching the device camera remains available.',
     stopTasksDevice: 'Stop tasks for {{name}}',
     detail: 'Details',
     detailDevice: 'View details for {{name}}',
@@ -1756,6 +1802,7 @@ const en = {
       noHardware: 'No hardware',
       noData: 'No data',
       invalid: 'Invalid data',
+      fault: 'Read failed',
       ready: 'Online',
     },
     sensors: {
@@ -1764,7 +1811,20 @@ const en = {
       humidity: 'Humidity',
       pressure: 'Pressure',
       adc: 'ADC',
-      pcfUnconfigured: 'Chip online / channels unconfigured',
+      unconfigured: 'Unconfigured',
+      rawAdc: 'Raw ADC',
+      ldr: 'LDR',
+      ntc10k: 'NTC 10K',
+      potentiometer: 'Potentiometer',
+      preset: 'Preset',
+      presetCustom: 'Custom',
+      presetYl40: 'YL-40',
+      presetAllRaw: 'All raw ADC',
+      channelKind: 'type',
+      outOfRange: 'Out of range',
+      approxVoltage: '≈{{volts}} V (estimated at 3.3 V)',
+      missingPcf: 'Missing PCF8591',
+      listSeparator: ', ',
       showMissing: 'Show missing slots',
       slotNoHardware: 'NO HARDWARE',
       timezone: 'Timezone',
@@ -1808,8 +1868,10 @@ const en = {
     policy: 'Local screen output',
     policySwitch: 'Turn off local screen during remote viewing',
     policyShort: 'Local screen off',
-    policyHint: 'When on, the local panel stays dark while mirror and scene output continue; it restores sync when the last remote view disconnects or a physical button is pressed.',
-    policyDetachedHint: 'No local panel is attached; there is no local screen to turn off.',
+    policyHint:
+      'When on, the local panel stays dark while mirror and scene output continue; it restores sync when the last remote view disconnects or a physical button is pressed.',
+    policyDetachedHint:
+      'No local panel is attached; there is no local screen to turn off.',
     panel: 'Physical panel',
     panelPresent: 'Panel attached',
     panelAbsent: 'Panel detached',

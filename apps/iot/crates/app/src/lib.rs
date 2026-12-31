@@ -174,6 +174,8 @@ pub struct Wiring<C> {
     pub timezone: iot_ui_core::shared::model::UtcOffset,
     /// SNTP server loaded from the stored settings.
     pub sntp_server: iot_ui_core::shared::model::SntpServer,
+    /// PCF8591 channel meanings loaded from the stored settings.
+    pub pcf_config: iot_ui_core::shared::model::PcfConfig,
     /// The saved-recording store the link and coordinator share; `None` when the board wired
     /// no partition. Taken by the composition root before the link can be built.
     pub recording: Option<&'static runtime::feature::recording::RecordingHub>,
@@ -257,6 +259,7 @@ where
         key,
         timezone,
         sntp_server,
+        pcf_config,
         recording,
         control,
         sensors,
@@ -335,6 +338,7 @@ where
         key,
         timezone,
         sntp_server,
+        pcf_config,
     }));
     let boot = manager.boot_page();
     if boot != PageId::Input {

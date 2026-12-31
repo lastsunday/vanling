@@ -1042,12 +1042,12 @@ mod tests {
     use crate::ui::layout::PX;
     use crate::ui::{DecorationStyle, FontWeight, Length, Overflow, TextAlign};
 
-    /// A ceiling on the declaration's own size, not on a stack: `Panel::declare` boxes it. The
-    /// Attitude page's 33 reading rows are the fullest tree.
+    /// A ceiling on the declaration's own heap allocation, not a stack frame: `Panel::declare`
+    /// boxes it. Env with eight PCF8591 chips is the fullest tree at `MAX_NODES = 256`.
     #[test]
     fn a_declaration_fits_the_stack_the_panel_core_was_given() {
         let bytes = core::mem::size_of::<Ui<'static, 'static>>();
-        assert!(bytes <= 24 * 1024, "a declaration is {bytes} B");
+        assert!(bytes <= 48 * 1024, "a declaration is {bytes} B");
     }
 
     #[cfg(feature = "page-model")]

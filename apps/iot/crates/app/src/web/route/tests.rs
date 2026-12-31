@@ -847,7 +847,7 @@ fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
     assert!(text.contains(r#""groups":["media"]"#), "{text}");
     assert!(
         text.contains(
-            r#""actions":["page","settings","cert","reboot","web","web-config","clock","timezone","sntp","sntp-sync"]"#
+            r#""actions":["page","settings","cert","reboot","web","web-config","clock","timezone","sntp","sntp-sync","pcf-channel","pcf-preset"]"#
         ),
         "{text}"
     );
@@ -1061,6 +1061,54 @@ fn the_sntp_actions_validate_the_server_and_trigger_manual_sync() {
     assert_eq!(
         verb.intent,
         Some(BusinessIntent::System(SystemIntent::SyncSntp))
+    );
+}
+
+#[test]
+fn pcf_actions_validate_address_channel_kind_and_preset() {
+    let ctx = context(false, None);
+    for bad in [
+        br#"{"op":"pcf-channel","address":71,"channel":0,"kind":1}"#.as_slice(),
+        br#"{"op":"pcf-channel","address":80,"channel":0,"kind":1}"#,
+        br#"{"op":"pcf-channel","address":72,"channel":4,"kind":1}"#,
+        br#"{"op":"pcf-channel","address":72,"channel":0,"kind":5}"#,
+        br#"{"op":"pcf-channel","address":72,"channel":0}"#,
+        br#"{"op":"pcf-preset","address":71,"preset":1}"#,
+        br#"{"op":"pcf-preset","address":72,"preset":3}"#,
+        br#"{"op":"pcf-preset","address":72}"#,
+    ] {
+        let object = Object::parse(bad).expect("an object");
+        let op = object.str("op").expect("an op");
+        assert!(dispatch(op, &object, &ctx).is_err(), "{bad:?}");
+    }
+
+    let mut state = WebState::default();
+    let object =
+        Object::parse(br#"{"op":"pcf-preset","address":72,"preset":1}"#).expect("an object");
+    let verb =
+        dispatch("pcf-preset", &object, &context(false, Some(&state))).expect("a preset verb");
+    let Some(BusinessIntent::System(SystemIntent::SetPcfConfig(config))) = verb.intent else {
+        panic!("expected a PCF config intent");
+    };
+    assert_eq!(config.preset(0x48), crate::shared::model::PcfPreset::Yl40);
+    state.pcf_config = config;
+
+    let object = Object::parse(br#"{"op":"pcf-channel","address":72,"channel":2,"kind":2}"#)
+        .expect("an object");
+    let verb =
+        dispatch("pcf-channel", &object, &context(false, Some(&state))).expect("a channel verb");
+    let Some(BusinessIntent::System(SystemIntent::SetPcfConfig(config))) = verb.intent else {
+        panic!("expected a PCF config intent");
+    };
+    assert_eq!(config.preset(0x48), crate::shared::model::PcfPreset::Custom);
+    assert_eq!(
+        config.channel(0x48, 2),
+        Some(crate::shared::model::PcfChannelKind::Ldr)
+    );
+    assert_eq!(
+        config.channel(0x48, 0),
+        Some(crate::shared::model::PcfChannelKind::Ldr),
+        "the route edits the channel it names and keeps the rest"
     );
 }
 

@@ -27,8 +27,8 @@ use crate::shared::model::{
     Answer, Backed, Backlight, ButtonMark, CertificateState, Clipboard, ClockWrite, DeviceFacts,
     DiagnosticsState, Entry, EntryPending, EntryShift, FetchReport, GlassBreath, Glow, GlowPattern,
     GlowScope, Health, HttpBits, HttpPhase, HttpState, InputMark, LinkMark, MAX_RECORDINGS,
-    MonthDay, NetworkView, RecordingSummary, RemoteMark, ScrollBarMode, ServerState, SetupWait,
-    TimeOfDay, TouchMark, UtcOffset,
+    MonthDay, NetworkView, PCF_CONFIG_BYTES, PcfConfig, RecordingSummary, RemoteMark,
+    ScrollBarMode, ServerState, SetupWait, TimeOfDay, TouchMark, UtcOffset,
 };
 use crate::shared::route::PageId;
 use crate::shared::ui::foundation::selection::{Selection, Side};
@@ -43,19 +43,19 @@ use crate::ui::{MAX_SCROLL_AREAS, Rect, ThemeId};
 
 use super::{
     AdvancedSnapshot, AudioSnapshot as FrameAudioSnapshot, BreathSnapshot, ChartSnapshot,
-    ClockSnapshot, DataSnapshot, EnvSnapshot, ExtendedSnapshot, FeedbackSnapshot, FrameSnapshot,
-    HttpSnapshot, LightSnapshot, ListSnapshot, PageSnapshot, PlannerSnapshot, PlaybackSnapshot,
-    RecordingSnapshot, RecordsSnapshot, ScrollAreaViewData, ScrollDemoSnapshot, ScrollFrame,
-    ServerSnapshot, StatusSnapshot, SystemSnapshot, TextLine, TextSnapshot, ToastSnapshot,
-    TouchSnapshot, WidgetsSnapshot,
+    ClockSnapshot, DataSnapshot, EnvMenu, EnvSnapshot, ExtendedSnapshot, FeedbackSnapshot,
+    FrameSnapshot, HttpSnapshot, LightSnapshot, ListSnapshot, PageSnapshot, PlannerSnapshot,
+    PlaybackSnapshot, RecordingSnapshot, RecordsSnapshot, ScrollAreaViewData, ScrollDemoSnapshot,
+    ScrollFrame, ServerSnapshot, StatusSnapshot, SystemSnapshot, TextLine, TextSnapshot,
+    ToastSnapshot, TouchSnapshot, WidgetsSnapshot,
 };
 
 pub use super::FrameOverrides;
 
 pub const FRAME_MAGIC: [u8; 4] = *b"VSF1";
-pub const FRAME_VERSION: u8 = 10;
+pub const FRAME_VERSION: u8 = 11;
 pub const DELTA_MAGIC: [u8; 4] = *b"VSD1";
-pub const DELTA_VERSION: u8 = 10;
+pub const DELTA_VERSION: u8 = 11;
 pub const MAX_DECODED_BYTES: usize = 256 * 1024;
 
 /// Interning arena for the static strings and byte slices a decoded snapshot carries. The
@@ -2113,6 +2113,15 @@ fn encode_pages(e: &mut Enc, pages: &PageSnapshot) {
     e.bool(system.confirm);
     e.bool(system.regen);
     e.bool(pages.env.show_missing);
+    e.bool(pages.env.missing_open);
+    opt(e, pages.env.menu, |e, menu| {
+        e.u8(menu.address);
+        e.u8(match menu.channel {
+            None => 0,
+            Some(channel) => 1 + channel,
+        });
+        e.i16(menu.anchor);
+    });
     match pages.clock.draft {
         None => e.u8(0),
         Some(draft) => {
@@ -2262,6 +2271,22 @@ fn decode_pages(d: &mut Dec<'_, '_>) -> Option<PageSnapshot> {
     };
     let env = EnvSnapshot {
         show_missing: d.bool()?,
+        missing_open: d.bool()?,
+        menu: read_opt(d, |d| {
+            let address = d.u8()?;
+            let channel = match d.u8()? {
+                0 => None,
+                code if code <= 4 => Some(code - 1),
+                _ => return None,
+            };
+            let anchor = d.i16()?;
+            let menu = EnvMenu {
+                address,
+                channel,
+                anchor,
+            };
+            menu.valid().then_some(menu)
+        })?,
     };
     let clock = ClockSnapshot {
         draft: match d.u8()? {
@@ -2526,6 +2551,7 @@ fn encode_frame_with(e: &mut Enc, s: &FrameSnapshot, overrides: &FrameOverrides)
     });
     opt(e, diagnostics.cpu_load, |e, load| e.u8(load));
     encode_sensors(e, &s.sensors);
+    e.array_u8(&s.pcf_config.to_bytes());
     e.i16(s.timezone.minutes());
     e.u8(match s.clock_write {
         ClockWrite::Idle => 0,
@@ -2648,6 +2674,8 @@ fn decode_frame_body(d: &mut Dec<'_, '_>) -> Option<FrameSnapshot> {
     })?;
     let cpu_load = read_opt(d, |d| d.u8())?;
     let sensors = decode_sensors(d)?;
+    let pcf_bytes = d.array_u8::<PCF_CONFIG_BYTES>()?;
+    let pcf_config = PcfConfig::from_bytes(&pcf_bytes)?;
     let timezone = UtcOffset::from_minutes(d.i16()?)?;
     let clock_write = match d.u8()? {
         0 => ClockWrite::Idle,
@@ -2724,6 +2752,7 @@ fn decode_frame_body(d: &mut Dec<'_, '_>) -> Option<FrameSnapshot> {
             cpu_load,
         },
         sensors,
+        pcf_config,
         timezone,
         clock_write,
         sntp_server,
@@ -3366,8 +3395,8 @@ mod tests {
                     second: 59,
                 },
             ),
-            SensorEntry::pcf8591(0x48, SENSOR_READY, 127),
-            SensorEntry::pcf8591(0x49, SENSOR_ABSENT, 0),
+            SensorEntry::pcf8591(0x48, SENSOR_READY, [127; 4]),
+            SensorEntry::pcf8591(0x49, SENSOR_ABSENT, [0; 4]),
         ]);
         let bytes = encode_frame(&base);
         let mut arena = SnapshotArena::default();

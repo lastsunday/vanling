@@ -87,6 +87,16 @@ export const state: DeviceState = {
   clock_hour: 0,
   clock_minute: 0,
   clock_second: 0,
+  pcf_config: [
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+    [0, 0, 0, 0],
+  ],
   env_sensors: [],
 };
 
@@ -100,7 +110,20 @@ export const manifest: Manifest = {
       version: '1.0',
       fields: ['health', 'dropped', 'page', 'server', 'sensors'],
       groups: ['system'],
-      actions: ['page', 'settings', 'cert', 'reboot', 'web', 'web-config', 'clock', 'timezone', 'sntp', 'sntp-sync'],
+      actions: [
+        'page',
+        'settings',
+        'cert',
+        'reboot',
+        'web',
+        'web-config',
+        'clock',
+        'timezone',
+        'sntp',
+        'sntp-sync',
+        'pcf-channel',
+        'pcf-preset',
+      ],
       assets: [],
     },
     {

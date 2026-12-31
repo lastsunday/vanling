@@ -11,7 +11,7 @@ use super::{BoardError, SharedI2cBus, SharedI2cDevice};
 use crate::components::bmp180::{BMP180_I2C_ADDR, Bmp180};
 use crate::components::dht12::{DHT12_I2C_ADDR, Dht12, Error as DhtError};
 use crate::components::ds3231::{DS3231_I2C_ADDR, DateTime, Ds3231, Error as RtcError};
-use crate::components::pcf8591::{Channel, PCF8591_I2C_ADDR, Pcf8591};
+use crate::components::pcf8591::{PCF8591_I2C_ADDR, Pcf8591};
 use crate::hardware::Report;
 
 /// PCF8591 is a standard-mode part, so the product's shared bus runs at 100 kHz whenever
@@ -76,7 +76,7 @@ pub struct SensorReading {
     pub temperature_c_x10: Option<i32>,
     pub humidity_rh_x10: Option<u16>,
     pub pressure_pa: Option<i32>,
-    pub raw_adc: Option<u8>,
+    pub raw_adc: Option<[u8; 4]>,
     pub clock: Option<CivilDateTime>,
 }
 
@@ -278,7 +278,7 @@ impl SensorSet {
             let slot = PCF_BASE + index;
             let mut adc = Pcf8591::new(I2cDevice::new(bus), address);
             let mut reading = SensorReading::empty(SensorKind::Pcf8591, address);
-            match adc.read_adc(Channel::Ain0, delay) {
+            match adc.read_all(delay) {
                 Ok(value) => {
                     reading.state = SensorState::Ready;
                     reading.raw_adc = Some(value);

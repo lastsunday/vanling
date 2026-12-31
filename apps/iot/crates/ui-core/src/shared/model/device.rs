@@ -12,8 +12,8 @@ use crate::ui::ThemeId;
 use super::{
     AudioState, Backed, Backlight, CertificateState, CivilTime, Clipboard, ClockWrite,
     DiagnosticsState, DisplayState, Glow, HttpState, LightState, MAX_LIGHTS, MotionState,
-    NetworkState, Notice, NoticeKind, PlaybackState, RecordingState, SensorSnapshot, ServerState,
-    SntpServer, SntpSync, StatusBand, SurfaceRole, TouchState, UtcOffset,
+    NetworkState, Notice, NoticeKind, PcfConfig, PlaybackState, RecordingState, SensorSnapshot,
+    ServerState, SntpServer, SntpSync, StatusBand, SurfaceRole, TouchState, UtcOffset,
 };
 
 /// The fixed facts a board knows about itself: the part, the build, and the heap it booted with.
@@ -63,6 +63,8 @@ pub struct DeviceState {
     pub diagnostics: DiagnosticsState,
     /// Optional I²C sensors and the board's support for them.
     pub sensors: SensorSnapshot,
+    /// Per-chip PCF8591 channel meanings, independent of periodic sensor snapshots.
+    pub pcf_config: PcfConfig,
     /// Fixed display offset from UTC; the RTC and all stored clocks stay UTC.
     pub timezone: UtcOffset,
     /// Last RTC write outcome reported by the sensor worker.

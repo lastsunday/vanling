@@ -136,7 +136,7 @@ ESP_RTOS_CONFIG_SW_TASK_OVERFLOW_DETECTION = "true"
 - **面板度量跟着字面走**：页脚 12 行、内容底边 228、边距 10、触控最小 44 px。`panel.rs` 的 `FACE_HEIGHT == LINE` 与 `the_panel_is_measured_in_the_face_it_draws_with` 把「字号改了版面没改」挡在编译/测试里。
 - **矢量链路已移除**：24 px 矢量正文首帧 52–55 ms、加 69 KiB `GlyphCache` 后稳态 30 ms；现在 24 px 直接查同一张表放大两倍，`vector.bin`、`iot-tool outline`、`ttf-parser` 都是历史。
 - **颜色与 span**：`Color(u32)` 是 ARGB32；`Style`/`RunStyle` 只存 `ColorId`（16 槽调色板去重），`Canvas` 落墨时按覆盖率 src-over 到 RGB565。`Ui::span` 最多 8 条，只改颜色/装饰线/底色，不改行度量。
-- **静态占用**：一张表 486,881 B 在 flash；`Ui` 23,928 B（128 节点 × 160 B + 文本 2 KB + span 表，上限 24,576 B），`Style` 84 B，`Length` 4 B。
+- **静态占用**：一张表 486,881 B 在 flash；`Ui` 声明区在生产路径堆分配（`Ui::boxed_*`），由 256 节点 × 160 B + 文本 2 KB + span 表组成，`Style` 84 B，`Length` 4 B；`Ui` 自身上限由 `a_declaration_fits_the_stack_the_panel_core_was_given` 钉在 48 KiB，不占主栈。
 
 ## Text 页：两段独立滚动区
 
@@ -152,12 +152,12 @@ ESP_RTOS_CONFIG_SW_TASK_OVERFLOW_DETECTION = "true"
 
 ## 一帧的声明占用
 
-`[测试]` 布局层不保留树：`Ui` 在一次 `root` 里攒声明，布局一次、落墨一次。`MAX_NODES = 128`，每节点 160 B；最满的 Text 页仍在预算内。`Ui` 23,928 B（23.4 KiB），`a_declaration_fits_the_stack_the_panel_core_was_given` 钉在 24 KiB 内。
+`[测试]` 布局层不保留树：`Ui` 在一次 `root` 里攒声明，布局一次、落墨一次。`MAX_NODES = 256`，每节点 160 B；最满的 Env 页（8 颗 PCF8591 芯片）仍在上限内。`Ui` 生产路径用 `Ui::boxed_*` 堆分配，`a_declaration_fits_the_stack_the_panel_core_was_given` 钉在 48 KiB 内。
 
 三个「看起来该做」的重构及触发线：
 
 - **`ControlRect` 不并入 `ui::Rect`**：前者面板空间（usize、非负），后者布局空间（i32、可为负、1/64 px）。合并要加 cast 并丢掉非负不变量，重复的 `holds` 只有两行。
-- **`Style` 暂不打包**：84 B；压哨兵/flags 约省 18 B/Style，代价是页面最常写的 API 全走位操作。`Ui` 仍在 24 KiB 上限内，**需要第 4 个字时再做**。
+- **`Style` 暂不打包**：84 B；压哨兵/flags 约省 18 B/Style，代价是页面最常写的 API 全走位操作。`Ui` 声明区仍在 48 KiB 上限内，**需要第 4 个字时再做**。
 - **字模表不裁**：575,155 B 在 flash，镜像是 28.59%；墙是静态 RAM 不是 flash，只有双槽 OTA 或更小 flash 的板才需要裁。
 
 ## 数字不能带动布局

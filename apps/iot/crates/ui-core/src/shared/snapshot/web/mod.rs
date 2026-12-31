@@ -12,12 +12,13 @@ use crate::web::wire::{Bounded, Sink, push_i64, push_usize};
 
 use crate::shared::model::{
     CertInfo, CivilTime, DeviceState, GlowScope, LightState, MAX_LIGHTS, MAX_RECORDINGS,
-    MAX_SENSOR_ENTRIES, SENSOR_ABSENT, SensorEntry, SntpServer, SntpSync, SurfaceRole, UtcOffset,
+    MAX_SENSOR_ENTRIES, PCF_CHANNELS, PcfConfig, SENSOR_ABSENT, SENSOR_PCF8591, SensorEntry,
+    SntpServer, SntpSync, SurfaceRole, UtcOffset,
 };
 use crate::shared::route::PageId;
 
 /// The largest state document this build can write. A worst-case test pins the real one under it.
-pub const STATE_BYTES: usize = 3_072;
+pub const STATE_BYTES: usize = 4_096;
 
 /// One bit per top-level group, so a page can subscribe to the parts it draws.
 pub const FIELD_PAGE: u32 = 1 << 0;
@@ -224,6 +225,8 @@ pub struct WebState {
     /// Present environment slots (BMP180, DHT12, PCF8591), never the RTC.
     pub env_sensors: [SensorEntry; MAX_SENSOR_ENTRIES],
     pub env_sensor_count: u8,
+    /// Per-chip PCF8591 channel meanings, address order `0x48..=0x4F`.
+    pub pcf_config: PcfConfig,
     /// `0` unsupported, `1` no hardware, `2` present but invalid, `3` valid time.
     pub clock_availability: u8,
     /// Local wall time converted from the RTC's stored UTC with `timezone`.
@@ -401,6 +404,7 @@ impl WebState {
             },
             env_sensors,
             env_sensor_count,
+            pcf_config: state.pcf_config,
             clock_availability: if !state.sensors.supported {
                 0
             } else if state.sensors.clock().is_some() {
@@ -507,7 +511,29 @@ impl WebState {
             && push_number(out, comma, "clock_hour", i64::from(clock.hour))
             && push_number(out, comma, "clock_minute", i64::from(clock.minute))
             && push_number(out, comma, "clock_second", i64::from(clock.second))
+            && self.write_pcf_config(out, comma)
             && self.write_env_sensors(out, comma)
+    }
+
+    fn write_pcf_config(&self, out: &mut impl Sink, comma: &mut bool) -> bool {
+        push_field(out, comma, "pcf_config")
+            && out.write(b"[")
+            && {
+                let bytes = self.pcf_config.to_bytes();
+                bytes
+                    .chunks(PCF_CHANNELS)
+                    .enumerate()
+                    .all(|(row, channels)| {
+                        out.write(if row == 0 { &b""[..] } else { &b","[..] })
+                            && out.write(b"[")
+                            && channels.iter().enumerate().all(|(index, code)| {
+                                out.write(if index == 0 { &b""[..] } else { &b","[..] })
+                                    && push_usize(out, usize::from(*code))
+                            })
+                            && out.write(b"]")
+                    })
+            }
+            && out.write(b"]")
     }
 
     fn write_env_sensors(&self, out: &mut impl Sink, comma: &mut bool) -> bool {
@@ -549,6 +575,22 @@ impl WebState {
                                 }
                                 None => true,
                             }
+                            && (entry.kind() != SENSOR_PCF8591
+                                || match entry.raw_adc() {
+                                    Some(values) => {
+                                        push_field(out, &mut field, "raw_adc")
+                                            && out.write(b"[")
+                                            && values.iter().enumerate().all(|(index, value)| {
+                                                out.write(if index == 0 {
+                                                    &b""[..]
+                                                } else {
+                                                    &b","[..]
+                                                }) && push_usize(out, usize::from(*value))
+                                            })
+                                            && out.write(b"]")
+                                    }
+                                    None => true,
+                                })
                             && out.write(b"}")
                     })
             }
@@ -660,6 +702,7 @@ impl WebState {
             && (self.env_availability != prev.env_availability
                 || self.env_sensor_count != prev.env_sensor_count
                 || self.env_sensors != prev.env_sensors
+                || self.pcf_config != prev.pcf_config
                 || self.clock_availability != prev.clock_availability
                 || self.clock_time != prev.clock_time
                 || self.timezone != prev.timezone

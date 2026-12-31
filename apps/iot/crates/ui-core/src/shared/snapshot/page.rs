@@ -443,9 +443,47 @@ pub struct ListSnapshot {
     pub removed: u64,
 }
 
+/// Which PCF8591 menu the Env page has open; the anchor and target are view state only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EnvMenu {
+    pub address: u8,
+    /// `None` is the module preset menu; `Some(0..=3)` is one `AIN` channel.
+    pub channel: Option<u8>,
+    pub anchor: i16,
+}
+
+impl EnvMenu {
+    pub const fn preset(address: u8, anchor: i16) -> Self {
+        Self {
+            address,
+            channel: None,
+            anchor,
+        }
+    }
+
+    pub const fn channel(address: u8, channel: u8, anchor: i16) -> Self {
+        Self {
+            address,
+            channel: Some(channel),
+            anchor,
+        }
+    }
+
+    pub const fn valid(self) -> bool {
+        self.address >= 0x48
+            && self.address <= 0x4F
+            && match self.channel {
+                Some(channel) => channel < 4,
+                None => true,
+            }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct EnvSnapshot {
     pub show_missing: bool,
+    pub missing_open: bool,
+    pub menu: Option<EnvMenu>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

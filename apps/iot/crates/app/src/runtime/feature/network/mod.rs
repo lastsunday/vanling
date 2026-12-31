@@ -44,6 +44,7 @@ mod remote;
 mod remote;
 pub mod safe;
 mod scan;
+mod settings;
 mod setup;
 mod sntp;
 mod store;

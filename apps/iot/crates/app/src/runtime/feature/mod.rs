@@ -8,4 +8,6 @@ pub mod network;
 pub(crate) mod playback;
 pub mod recording;
 pub mod remote;
+#[cfg(any(test, feature = "wifi"))]
+pub(crate) mod settings;
 pub(crate) mod voice;

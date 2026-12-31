@@ -21,8 +21,8 @@ use crate::shared::intent::{
     PlaybackAction, RecordingIntent, SettingsIntent, SystemIntent, WebIntent,
 };
 use crate::shared::model::{
-    CertInfo, DeviceFacts, DisplayPolicy, GlowScope, MAX_LIGHTS, SntpServer, UtcOffset,
-    fingerprint_text,
+    CertInfo, DeviceFacts, DisplayPolicy, GlowScope, MAX_LIGHTS, PcfChannelKind, PcfConfig,
+    PcfPreset, SntpServer, UtcOffset, fingerprint_text,
 };
 use crate::shared::route::PageId;
 use crate::shared::snapshot::WebState;
@@ -344,6 +344,8 @@ pub(crate) fn write_manifest(out: &mut impl Sink, state: Option<&WebState>) -> b
             "timezone",
             "sntp",
             "sntp-sync",
+            "pcf-channel",
+            "pcf-preset",
         ],
         if cfg!(feature = "tls") {
             &["/ca.der"]
@@ -654,6 +656,8 @@ pub(crate) fn dispatch(
             intent: Some(BusinessIntent::System(SystemIntent::SyncSntp)),
             download: None,
         }),
+        "pcf-channel" => pcf_channel(object, context),
+        "pcf-preset" => pcf_preset(object, context),
         "system" => system(object),
         "web" => web(object, context),
         "display" => display(object),
@@ -780,6 +784,54 @@ fn sntp(object: &Object) -> Result<Verb, &'static str> {
     let server = SntpServer::from_text(text).ok_or("invalid sntp server")?;
     Ok(Verb {
         intent: Some(BusinessIntent::System(SystemIntent::SetSntpServer(server))),
+        download: None,
+    })
+}
+
+fn pcf_address(object: &Object) -> Result<u8, &'static str> {
+    let address = object
+        .int("address")
+        .and_then(|value| u8::try_from(value).ok())
+        .filter(|address| PcfConfig::address_index(*address).is_some())
+        .ok_or("pcf address is 0x48..0x4F")?;
+    Ok(address)
+}
+
+fn pcf_channel(object: &Object, context: &RequestFacts<'_>) -> Result<Verb, &'static str> {
+    let address = pcf_address(object)?;
+    let channel = object
+        .int("channel")
+        .and_then(|value| u8::try_from(value).ok())
+        .filter(|channel| usize::from(*channel) < 4)
+        .ok_or("pcf channel is 0..3")?;
+    let kind = object
+        .int("kind")
+        .and_then(|value| u8::try_from(value).ok())
+        .and_then(PcfChannelKind::from_code)
+        .ok_or("pcf kind is 0..4")?;
+    let mut config = context
+        .state
+        .map_or_else(PcfConfig::default, |state| state.pcf_config);
+    config.set_channel(address, channel, kind);
+    Ok(Verb {
+        intent: Some(BusinessIntent::System(SystemIntent::SetPcfConfig(config))),
+        download: None,
+    })
+}
+
+fn pcf_preset(object: &Object, context: &RequestFacts<'_>) -> Result<Verb, &'static str> {
+    let address = pcf_address(object)?;
+    let preset = object
+        .int("preset")
+        .and_then(|value| u8::try_from(value).ok())
+        .and_then(PcfPreset::from_code)
+        .ok_or("pcf preset is 0..2")?;
+    let mut config = context
+        .state
+        .map_or_else(PcfConfig::default, |state| state.pcf_config);
+    config.apply_preset(address, preset);
+    Ok(Verb {
+        intent: Some(BusinessIntent::System(SystemIntent::SetPcfConfig(config))),
         download: None,
     })
 }

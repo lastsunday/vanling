@@ -120,7 +120,7 @@ fn the_worst_case_state_still_fits_the_buffer() {
             entries[1] = SensorEntry::bmp180(0x77, SENSOR_READY, i16::MAX, i32::MAX);
             entries[2] = SensorEntry::dht12(0x5C, SENSOR_READY, i16::MAX, u16::MAX);
             for (offset, slot) in entries[3..MAX_SENSOR_ENTRIES - 1].iter_mut().enumerate() {
-                *slot = SensorEntry::pcf8591(0x48 + offset as u8, SENSOR_READY, u8::MAX);
+                *slot = SensorEntry::pcf8591(0x48 + offset as u8, SENSOR_READY, [u8::MAX; 4]);
             }
             entries
         },
@@ -138,6 +138,7 @@ fn the_worst_case_state_still_fits_the_buffer() {
             minute: 59,
             second: 59,
         }),
+        pcf_config: crate::shared::model::PcfConfig::default(),
     };
     // Quotes escape to two bytes each, so a hostile SSID is the widest form.
     state.ssid = [b'"'; 32];
@@ -637,12 +638,12 @@ fn sensor_availability_and_clock_fields_diff_as_one_sensor_group() {
     let text = core::str::from_utf8(&out[..len]).expect("ascii");
     assert_eq!(
         text,
-        r#"{"env_availability":1,"clock_availability":1,"timezone_minutes":480,"clock_write":0,"sntp_server":"pool.ntp.org","sntp_sync":0,"clock_year":0,"clock_month":0,"clock_date":0,"clock_hour":0,"clock_minute":0,"clock_second":0,"env_sensors":[]}"#
+        r#"{"env_availability":1,"clock_availability":1,"timezone_minutes":480,"clock_write":0,"sntp_server":"pool.ntp.org","sntp_sync":0,"clock_year":0,"clock_month":0,"clock_date":0,"clock_hour":0,"clock_minute":0,"clock_second":0,"pcf_config":[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]],"env_sensors":[]}"#
     );
 
     state
         .sensors
-        .set(&[SensorEntry::pcf8591(0x48, SENSOR_READY, 127)]);
+        .set(&[SensorEntry::pcf8591(0x48, SENSOR_READY, [127; 4])]);
     let pcf_only = WebState::snapshot(&state);
     assert_eq!(
         (pcf_only.env_availability, pcf_only.clock_availability),
@@ -655,7 +656,9 @@ fn sensor_availability_and_clock_fields_diff_as_one_sensor_group() {
     assert!(text.contains(r#""env_availability":2"#), "{text}");
     assert!(text.contains(r#""clock_availability":1"#), "{text}");
     assert!(
-        text.contains(r#""env_sensors":[{"kind":3,"address":72,"state":1}]"#),
+        text.contains(
+            r#""env_sensors":[{"kind":3,"address":72,"state":1,"raw_adc":[127,127,127,127]}]"#
+        ),
         "{text}"
     );
     let len = pcf_only
@@ -788,8 +791,8 @@ fn environment_readings_are_projected_per_slot_and_diff_without_changing_availab
                 second: 58,
             },
         ),
-        SensorEntry::pcf8591(0x48, SENSOR_READY, 132),
-        SensorEntry::pcf8591(0x49, SENSOR_ABSENT, 0),
+        SensorEntry::pcf8591(0x48, SENSOR_READY, [132; 4]),
+        SensorEntry::pcf8591(0x49, SENSOR_ABSENT, [0; 4]),
     ]);
     let snapshot = WebState::snapshot(&state);
     assert_eq!(snapshot.env_sensor_count, 3);
@@ -800,7 +803,7 @@ fn environment_readings_are_projected_per_slot_and_diff_without_changing_availab
     let text = core::str::from_utf8(&out[..len]).expect("ascii");
     assert!(
         text.contains(
-            r#""env_sensors":[{"kind":0,"address":119,"state":1,"temperature_c10":174,"pressure_pa":100672},{"kind":1,"address":92,"state":1,"temperature_c10":172,"humidity_rh_x10":442},{"kind":3,"address":72,"state":1}]"#
+            r#""env_sensors":[{"kind":0,"address":119,"state":1,"temperature_c10":174,"pressure_pa":100672},{"kind":1,"address":92,"state":1,"temperature_c10":172,"humidity_rh_x10":442},{"kind":3,"address":72,"state":1,"raw_adc":[132,132,132,132]}]"#
         ),
         "{text}"
     );

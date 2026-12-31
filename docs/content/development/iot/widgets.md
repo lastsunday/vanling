@@ -83,11 +83,11 @@ impl LocalPage for DataPage {
 | 常量 | 值 | 出处 |
 | --- | --- | --- |
 | 物理屏默认 / 虚拟屏动态 | 320×240，内容底 228 | `ui::panel` |
-| 节点 | `MAX_NODES = 128` | `ui::layout` |
+| 节点 | `MAX_NODES = 256` | `ui::layout` |
 | 文本 | `TEXT_BYTES = 2048` | `ui::declare` |
 | 颜色 | `MAX_COLORS = 16` / 声明 | `ui::color` |
 | 自绘叶子 | `PAINTS = 16` | `ui::layout` |
-| 每帧 tag | `MAX_TAGS = 32` | `ui::layout` |
+| 每帧 tag | `MAX_TAGS = 64` | `ui::layout` |
 | 滚动区 | `MAX_SCROLL_AREAS = 4` | `ui::layout` |
 | 触控下限 | `TOUCH_MIN = 44` | `ui::panel` |
 | 读数行 / 值槽 | 84 / 66 px | `shared::ui::layout::page` |
@@ -578,7 +578,7 @@ for (band, index) in list_window(top, rows, total).enumerate() {
 
 控件把角色写在声明处：`wheel::HourWheel`、`color_picker::Swatch` 在自己的 `build` 里，`picker::PickerViewData::declare` 在自己的声明里 `.interact(role, a, b)`；页面自绘的画布（表格、图表、树、时间线、热力图、翻页条、圆点、轮播）在 `root` 声明时同样标角色。`services/gesture.rs` 的 `claim` 沿 `Target::path` 取第一个带 tag 的命中，按角色用 `day_at` / `star_at` / `row_at` 换成 `Tap` 的 `value`，或把盒子与坐标写进 `Wheel` / `WheelEnd` / `Point`——`GestureIntent` 自己带 `rect`/`tag`，页面与 controller 都不必预先收盒子。角色只是不透明数字，常量在 `shared/ui/foundation/role.rs`，含义只在 `services/gesture.rs` 一处解开；无 tag 的高 z 节点是背板，`claim` 走到它即 `None`。
 
-页面在 `apply` 里要用的盒子（滚动宿主、滑轨、翻页条、列表、菜单锚点）不再逐帧量：滚动宿主仍由 `LocalPage::remeasure` 收下 `Scroll` 的矩形，其余控件的盒子随 `GestureIntent` 到达，`apply` 不碰 `Layout`，`apply_never_reads_the_layout` 钉住这一点；从画里读出的量（滑杆行程 `pct`）直接写进意图，不把坐标带进 `apply`。`PAINTS = 16` 是每页自绘叶子上限，`MAX_TAGS = 32` 是每帧能报的 tag 数（`Menu` / `Widgets` 的 24 个按钮最宽），`every_page_reports_all_its_tags` 钉住不静默截断。
+页面在 `apply` 里要用的盒子（滚动宿主、滑轨、翻页条、列表、菜单锚点）不再逐帧量：滚动宿主仍由 `LocalPage::remeasure` 收下 `Scroll` 的矩形，其余控件的盒子随 `GestureIntent` 到达，`apply` 不碰 `Layout`，`apply_never_reads_the_layout` 钉住这一点；从画里读出的量（滑杆行程 `pct`）直接写进意图，不把坐标带进 `apply`。`PAINTS = 16` 是每页自绘叶子上限，`MAX_TAGS = 64` 是每帧能报的 tag 数（Env 页 8 颗 PCF 芯片的预设/四路触发最宽），`every_page_reports_all_its_tags` 钉住不静默截断。
 
 tag 编号分两处：页面自己的控件用 fieldless `#[repr(u16)] enum Action`（`tag()` 是判别值、`ALL` 列出每个变体、默认 `from_tag` 线性扫 `ALL`），组件族的 tag 由组件模块自己的 `TAG` / `CARD` / `ROW` / `ITEM` 常量给出——`table`、`chart`、`gauge`、`heatmap`、`pager`、`carousel`、`dots`、`reorderable_list`、`keypad`、`keyboard`、`picker`、`dialog`、`popup_menu`、`sheet`、`tree_view`、`timeline` 各占一段编号。页面的 `Action` 因此只剩它自己画的按钮；跨页重号无妨（`Layout` 带页戳），同页重号由每页那份显式 `tags()` 清单的测试拦住。子格（日历的一天、一颗星、弹窗月格的日、表格的行、图表的柱、热力图的格、列表行）不再合成 tag：它们共用族基础，下标走 `GestureIntent::Tap { tag, value }` 的 `value`，页面一次 `match` 就分完。组件自己声明尺寸、tag 与指纹：`ui.add(calendar::Calendar::new(tag, year, month, day).width(w))`、`wheel::HourWheel::new(tag, view, labels)`、`rating::Stars::new(tag, count, whole)`、`color_picker::Swatch::new(tag, picker)` 各自把 painter 交给 `Ui`，页面只给数据和 tag；`PickerViewData::declare(ui, overlay, lang)` 自己声明卡片与 0..3 列，页面不再分配槽位。
 

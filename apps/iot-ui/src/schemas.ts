@@ -156,6 +156,7 @@ export const envSensorSchema = z.object({
   temperature_c10: z.optional(z.number()),
   humidity_rh_x10: z.optional(z.number()),
   pressure_pa: z.optional(z.number()),
+  raw_adc: z.optional(z.array(z.number())),
 });
 
 export const stateSchema = z.object({
@@ -191,6 +192,10 @@ export const stateSchema = z.object({
   clock_hour: z._default(z.number(), () => 0),
   clock_minute: z._default(z.number(), () => 0),
   clock_second: z._default(z.number(), () => 0),
+  pcf_config: z._default(
+    z.array(z.array(z.number())),
+    () => Array.from({ length: 8 }, () => [0, 0, 0, 0]),
+  ),
   env_sensors: z._default(z.array(envSensorSchema), () => []),
 });
 
@@ -264,6 +269,8 @@ export type Action =
   | { op: 'timezone'; minutes: number }
   | { op: 'sntp'; server: string }
   | { op: 'sntp-sync' }
+  | { op: 'pcf-channel'; address: number; channel: number; kind: number }
+  | { op: 'pcf-preset'; address: number; preset: number }
   | { op: 'web'; action: 'config'; http: boolean; https: boolean; redirect: boolean }
   | { op: 'web'; action: 'serve' | 'pause' | 'stop' }
   | {

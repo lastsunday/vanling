@@ -389,6 +389,7 @@ pub struct FrameSnapshot {
     pub certificate: CertificateState,
     pub diagnostics: DiagnosticsState,
     pub sensors: crate::shared::model::SensorSnapshot,
+    pub pcf_config: crate::shared::model::PcfConfig,
     pub timezone: UtcOffset,
     pub clock_write: ClockWrite,
     pub sntp_server: SntpServer,
@@ -453,6 +454,7 @@ impl PartialEq for FrameSnapshot {
             && self.camera == other.camera
             && self.motion_caps == other.motion_caps
             && self.clipboard == other.clipboard
+            && self.pcf_config == other.pcf_config
             && self.timezone == other.timezone
             && self.clock_write == other.clock_write
             && self.sntp_server == other.sntp_server

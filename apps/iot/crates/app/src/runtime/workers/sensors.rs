@@ -143,7 +143,7 @@ impl SensorPort for BspSensorPort {
                 _ => iot_ui_core::shared::model::SensorEntry::pcf8591(
                     reading.address,
                     state,
-                    reading.raw_adc.unwrap_or(0),
+                    reading.raw_adc.unwrap_or([0; 4]),
                 ),
             };
             len += 1;

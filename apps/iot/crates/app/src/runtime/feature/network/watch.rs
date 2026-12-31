@@ -9,10 +9,6 @@ use crate::state::PageId;
 use crate::runtime::workers::{NetworkInbox, PageWatch};
 
 impl PageWatch {
-    pub fn shows(&self, page: PageId) -> bool {
-        self.page.load(Ordering::Relaxed) == page.code()
-    }
-
     /// Waits until the panel is on `page`.
     pub async fn wait_for(&self, page: PageId) {
         while !self.shows(page) {

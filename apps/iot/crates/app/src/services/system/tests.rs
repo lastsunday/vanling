@@ -57,7 +57,7 @@ fn a_valid_clock_intent_asks_for_the_rtc_write_and_an_invalid_one_is_ignored() {
 
     let mut snapshot = SensorSnapshot::default();
     snapshot.supported = true;
-    snapshot.set(&[SensorEntry::pcf8591(0x48, SENSOR_READY, 127)]);
+    snapshot.set(&[SensorEntry::pcf8591(0x48, SENSOR_READY, [127; 4])]);
     assert_eq!(
         SystemService.apply(
             &BusinessIntent::System(SystemIntent::Sensors(snapshot)),

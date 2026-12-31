@@ -5,7 +5,7 @@ use crate::drivers::network::{
     Credentials, LinkHint, MAX_SAVED_NETWORKS, PASSWORD_BYTES, Password, SSID_BYTES, SavedNetworks,
     Ssid,
 };
-use crate::shared::model::{SNTP_SERVER_BYTES, SntpServer, UtcOffset};
+use crate::shared::model::{PCF_CONFIG_BYTES, PcfConfig, SNTP_SERVER_BYTES, SntpServer, UtcOffset};
 use crate::web::WebConfig;
 use crate::web::key::DeviceKey;
 
@@ -51,21 +51,24 @@ const TIMEZONE_AT: usize = BASE_HEADER_BYTES;
 
 const TIMEZONE_BYTES: usize = 2;
 
-/// Version 3 appends the selected SNTP server after the timezone.
+/// The selected SNTP server follows the timezone.
 const SNTP_AT: usize = TIMEZONE_AT + TIMEZONE_BYTES;
 
 const SNTP_LEN_BYTES: usize = 1;
 
 const SNTP_BYTES: usize = SNTP_LEN_BYTES + SNTP_SERVER_BYTES;
 
+/// Per-chip PCF8591 channel meanings follow the SNTP server.
+const PCF_AT: usize = SNTP_AT + SNTP_BYTES;
+
 /// The entries start right after this header.
-const HEADER_BYTES: usize = SNTP_AT + SNTP_BYTES;
+const HEADER_BYTES: usize = PCF_AT + PCF_CONFIG_BYTES;
 
 const CRC_BYTES: usize = 4;
 
 const MAGIC: [u8; 4] = *b"VLNC";
 
-const VERSION: u8 = 3;
+const VERSION: u8 = 1;
 
 /// The most a record can occupy.
 pub const RECORD_BYTES: usize = HEADER_BYTES + MAX_SAVED_NETWORKS * ENTRY_BYTES + CRC_BYTES;
@@ -214,6 +217,8 @@ pub struct Store<R> {
     timezone: UtcOffset,
     /// Selected SNTP server for manual and fallback time sync.
     sntp_server: SntpServer,
+    /// Per-chip PCF8591 channel meanings; software mapping only.
+    pcf_config: PcfConfig,
     sequence: u32,
     next: usize,
 }
@@ -245,6 +250,7 @@ impl<R: FlashRegion> Store<R> {
                     web: record.web,
                     timezone: record.timezone,
                     sntp_server: record.sntp_server,
+                    pcf_config: record.pcf_config,
                     sequence,
                     next: (slot + 1) % SLOTS,
                 },
@@ -260,6 +266,7 @@ impl<R: FlashRegion> Store<R> {
                     web: WebConfig::DEFAULT,
                     timezone: UtcOffset::default(),
                     sntp_server: SntpServer::default(),
+                    pcf_config: PcfConfig::DEFAULT,
                     sequence: 0,
                     next: 0,
                 },
@@ -367,6 +374,21 @@ impl<R: FlashRegion> Store<R> {
         Ok(true)
     }
 
+    /// The per-chip PCF8591 channel meanings.
+    pub fn pcf_config(&self) -> PcfConfig {
+        self.pcf_config
+    }
+
+    /// Keep the PCF8591 channel meanings across resets.
+    pub fn set_pcf_config(&mut self, config: PcfConfig) -> Result<bool, RegionError> {
+        if self.pcf_config == config {
+            return Ok(false);
+        }
+        self.pcf_config = config;
+        self.write_out()?;
+        Ok(true)
+    }
+
     /// Add a network and write the whole list to the slot the last save did not use.
     pub fn remember(&mut self, credentials: &Credentials) -> Result<bool, RegionError> {
         let replaced = self.networks.remember(credentials);
@@ -418,6 +440,7 @@ impl<R: FlashRegion> Store<R> {
             self.web,
             self.timezone,
             self.sntp_server,
+            self.pcf_config,
             self.sequence,
             &mut record,
         );
@@ -437,6 +460,7 @@ struct Record {
     web: WebConfig,
     timezone: UtcOffset,
     sntp_server: SntpServer,
+    pcf_config: PcfConfig,
 }
 
 fn read_slot<R: FlashRegion>(
@@ -476,6 +500,7 @@ fn encode(
     web: WebConfig,
     timezone: UtcOffset,
     sntp_server: SntpServer,
+    pcf_config: PcfConfig,
     sequence: u32,
     record: &mut [u8; RECORD_BYTES],
 ) -> usize {
@@ -503,6 +528,7 @@ fn encode(
     let server = sntp_server.as_bytes();
     record[SNTP_AT] = server.len() as u8;
     record[SNTP_AT + 1..SNTP_AT + 1 + server.len()].copy_from_slice(server);
+    record[PCF_AT..PCF_AT + PCF_CONFIG_BYTES].copy_from_slice(&pcf_config.to_bytes());
     for index in 0..networks.len() {
         let Some(credentials) = networks.get(index) else {
             continue;
@@ -579,6 +605,9 @@ fn decode(record: &[u8]) -> Option<(u32, Record)> {
         return None;
     }
     let sntp_server = SntpServer::from_octets(&record[SNTP_AT + 1..SNTP_AT + 1 + server_len])?;
+    let pcf_bytes: [u8; PCF_CONFIG_BYTES] =
+        record[PCF_AT..PCF_AT + PCF_CONFIG_BYTES].try_into().ok()?;
+    let pcf_config = PcfConfig::from_bytes(&pcf_bytes)?;
     let mut networks = SavedNetworks::empty();
     for index in 0..count {
         let entry = header_bytes + index * ENTRY_BYTES;
@@ -615,6 +644,7 @@ fn decode(record: &[u8]) -> Option<(u32, Record)> {
             web,
             timezone,
             sntp_server,
+            pcf_config,
         },
     ))
 }
@@ -778,10 +808,11 @@ mod tests {
             WebConfig::DEFAULT,
             UtcOffset::default(),
             SntpServer::default(),
+            PcfConfig::DEFAULT,
             1,
             &mut record,
         );
-        for version in [0, 1, 2, 4] {
+        for version in [0, 2, 3, 4] {
             record[4] = version;
             let end = HEADER_BYTES + networks.len() * ENTRY_BYTES;
             let checksum = crc32(&record[..end]).to_le_bytes();
@@ -842,6 +873,50 @@ mod tests {
     }
 
     #[test]
+    fn the_pcf_config_survives_a_reset_and_only_a_change_writes() {
+        let mut fake = Fake::blank();
+        let mut config = PcfConfig::DEFAULT;
+        assert!(config.apply_preset(0x48, crate::shared::model::PcfPreset::Yl40));
+        assert!(config.set_channel(0x4F, 2, crate::shared::model::PcfChannelKind::RawAdc));
+        {
+            let (mut store, _) = Store::open(&mut fake);
+            assert_eq!(store.pcf_config(), PcfConfig::DEFAULT);
+            assert_eq!(store.set_pcf_config(config), Ok(true));
+            assert_eq!(store.set_pcf_config(config), Ok(false), "no second write");
+        }
+
+        let (store, opened) = Store::open(&mut fake);
+        assert_eq!(opened, Opened::Loaded);
+        assert_eq!(store.pcf_config(), config);
+    }
+
+    #[test]
+    fn a_record_with_an_unknown_pcf_code_is_read_as_nothing() {
+        let mut fake = Fake::blank();
+        let mut record = [0u8; RECORD_BYTES];
+        let written = encode(
+            &SavedNetworks::empty(),
+            None,
+            None,
+            CertNames::EMPTY,
+            WebConfig::DEFAULT,
+            UtcOffset::default(),
+            SntpServer::default(),
+            PcfConfig::DEFAULT,
+            1,
+            &mut record,
+        );
+        record[PCF_AT + 5] = 9;
+        let checksum = crc32(&record[..HEADER_BYTES]).to_le_bytes();
+        record[HEADER_BYTES..HEADER_BYTES + CRC_BYTES].copy_from_slice(&checksum);
+        fake.bytes[..written].copy_from_slice(&record[..written]);
+
+        let (store, opened) = Store::open(&mut fake);
+        assert_eq!(opened, Opened::Blank);
+        assert_eq!(store.pcf_config(), PcfConfig::DEFAULT);
+    }
+
+    #[test]
     fn a_record_with_a_malformed_sntp_server_is_read_as_nothing() {
         let mut fake = Fake::blank();
         let network = Fake::network("neighbour", "hunter2");
@@ -856,6 +931,7 @@ mod tests {
             WebConfig::DEFAULT,
             UtcOffset::default(),
             SntpServer::default(),
+            PcfConfig::DEFAULT,
             1,
             &mut record,
         );

@@ -80,6 +80,13 @@ impl Service for SystemService {
                     Effects::NONE,
                 )
             }
+            BusinessIntent::System(SystemIntent::SetPcfConfig(config)) => {
+                _state.pcf_config = *config;
+                (
+                    Some(Command::Network(NetworkCommand::SetPcfConfig(*config))),
+                    Effects::NONE,
+                )
+            }
             BusinessIntent::System(SystemIntent::SyncSntp) => {
                 _state.sntp_sync = SntpSync::Syncing;
                 (

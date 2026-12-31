@@ -168,6 +168,10 @@ fn build_wiring(
         .as_ref()
         .map(|store| store.sntp_server())
         .unwrap_or_default();
+    let pcf_config = saved
+        .as_ref()
+        .map(|store| store.pcf_config())
+        .unwrap_or_default();
     let key = station.as_ref().map(|_| {
         saved
             .as_ref()
@@ -221,6 +225,7 @@ fn build_wiring(
         key,
         timezone,
         sntp_server,
+        pcf_config,
         recording,
         control: Some(control),
         sensors,

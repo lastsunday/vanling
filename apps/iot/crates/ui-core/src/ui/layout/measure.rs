@@ -12,9 +12,9 @@ use crate::ui::{Rect, Viewport};
 /// gallery's fourteen plus its scroll bar is the widest at fifteen; one slot stays spare.
 pub const PAINTS: usize = 16;
 
-/// The tags one declaration can report; the menu's grid and the widgets page are the widest at
-/// twenty-four.
-pub const MAX_TAGS: usize = 32;
+/// The tags one declaration can report; the widgets page is static and Env can carry a trigger
+/// for every channel on eight chips.
+pub const MAX_TAGS: usize = 64;
 
 /// The control under a panel point: `slide` says a sideways drag belongs to the box, not the
 /// scroll region it sits in, and `clip` names that region when the box hangs out of it.

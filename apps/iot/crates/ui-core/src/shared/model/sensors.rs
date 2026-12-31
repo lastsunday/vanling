@@ -224,12 +224,12 @@ impl SensorEntry {
         }
     }
 
-    pub const fn pcf8591(address: u8, state: u8, raw_adc: u8) -> Self {
+    pub const fn pcf8591(address: u8, state: u8, raw_adc: [u8; 4]) -> Self {
         Self {
             kind: SENSOR_PCF8591,
             address,
             state,
-            data: [raw_adc, 0, 0, 0, 0, 0, 0, 0],
+            data: [raw_adc[0], raw_adc[1], raw_adc[2], raw_adc[3], 0, 0, 0, 0],
         }
     }
 
@@ -277,8 +277,18 @@ impl SensorEntry {
             .then(|| i32::from_le_bytes([self.data[2], self.data[3], self.data[4], self.data[5]]))
     }
 
-    pub fn raw_adc(&self) -> Option<u8> {
-        (self.state == SENSOR_READY && self.kind == SENSOR_PCF8591).then_some(self.data[0])
+    pub fn raw_adc(&self) -> Option<[u8; 4]> {
+        (self.state == SENSOR_READY && self.kind == SENSOR_PCF8591).then_some([
+            self.data[0],
+            self.data[1],
+            self.data[2],
+            self.data[3],
+        ])
+    }
+
+    pub fn raw_adc_channel(&self, channel: u8) -> Option<u8> {
+        let values = self.raw_adc()?;
+        values.get(usize::from(channel)).copied()
     }
 
     pub fn clock(&self) -> Option<CivilTime> {
@@ -415,7 +425,7 @@ mod tests {
         let bmp_77 = SensorEntry::bmp180(0x77, SENSOR_READY, -105, 99_100);
         let dht = SensorEntry::dht12(0x5C, SENSOR_READY, 234, 456);
         let rtc = SensorEntry::ds3231(0x68, SENSOR_READY, civil());
-        let pcf = SensorEntry::pcf8591(0x48, SENSOR_READY, 127);
+        let pcf = SensorEntry::pcf8591(0x48, SENSOR_READY, [127, 64, 0, 255]);
         let mut snapshot = SensorSnapshot {
             supported: true,
             ..Default::default()
@@ -429,7 +439,8 @@ mod tests {
         assert_eq!(kept[1].pressure_pa(), Some(99_100));
         assert_eq!(kept[2].humidity_rh_x10(), Some(456));
         assert_eq!(kept[3].clock(), Some(civil()));
-        assert_eq!(kept[4].raw_adc(), Some(127));
+        assert_eq!(kept[4].raw_adc(), Some([127, 64, 0, 255]));
+        assert_eq!(kept[4].raw_adc_channel(1), Some(64));
         assert!(snapshot.environment_valid());
         assert!(snapshot.clock_present());
     }
@@ -440,7 +451,7 @@ mod tests {
             supported: true,
             ..Default::default()
         };
-        snapshot.set(&[SensorEntry::pcf8591(0x48, SENSOR_READY, 0)]);
+        snapshot.set(&[SensorEntry::pcf8591(0x48, SENSOR_READY, [0; 4])]);
         assert!(snapshot.environment_present());
         assert!(!snapshot.environment_valid());
         assert!(!snapshot.clock_present());

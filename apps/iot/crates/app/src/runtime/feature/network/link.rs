@@ -17,14 +17,11 @@ use iot_core::drivers::network::{
 
 use super::limits;
 use super::scan::round;
+use super::settings::{self, wait_for_page};
 use super::setup::{Choice, Join, SetupMode, await_network, pick, resolve_join};
-use super::store::{
-    any, first_saved, forget, remark_and_publish, remember_key, remember_sntp_server,
-    remember_timezone, remember_web, save,
-};
+use super::store::{any, first_saved, forget, remark_and_publish, save};
 use super::tls;
 use super::{LinkWatch, discard_setup, web};
-use crate::runtime::workers::NetworkInbox;
 use crate::state::env::build_credentials;
 
 const WINDOW_MS: u64 = 2_000;
@@ -45,20 +42,18 @@ pub(super) enum Origin {
 /// Nothing else is meaningful before the splash ends, except settings that need no radio; those
 /// are persisted here instead of being dropped.
 async fn splash_setup<R: FlashRegion>(
-    commands: &NetworkInbox,
+    watch: &LinkWatch,
     saved: &mut Option<Box<Store<R>>>,
 ) -> bool {
     loop {
-        match commands.receive().await {
-            NetworkCommand::SplashOver { setup } => return setup,
-            NetworkCommand::SetTimezone(timezone) => {
-                remember_timezone(saved.as_deref_mut(), timezone);
-            }
-            NetworkCommand::SetSntpServer(server) => {
-                remember_sntp_server(saved.as_deref_mut(), server);
-            }
-            other => log::debug!("[WIFI] dropping {other:?} before the splash ends"),
+        let command = watch.commands().receive().await;
+        if let NetworkCommand::SplashOver { setup } = command {
+            return setup;
         }
+        if settings::apply(watch, saved.as_deref_mut(), &command).await {
+            continue;
+        }
+        log::debug!("[WIFI] dropping {command:?} before the splash ends");
     }
 }
 
@@ -77,7 +72,7 @@ where
     let mut saved = saved;
     let entry_host = setup.host;
 
-    let setup_asked = splash_setup(watch.commands(), &mut saved).await;
+    let setup_asked = splash_setup(watch, &mut saved).await;
     setup.secure_on_entry = setup_ap_starts_secured(setup.has_screen);
     if setup_asked {
         log::info!(
@@ -230,7 +225,7 @@ where
     discard_setup(watch.commands());
     let mut history = Box::new(ScanHistory::new());
     loop {
-        watch.page().wait_for(PageId::Network).await;
+        wait_for_page(watch, PageId::Network, saved).await;
         match pick(watch, station, &mut history, saved, NetworkMode::Browsing).await {
             Choice::Network(credentials, origin) => return Some((credentials, origin)),
             Choice::SwitchHost => {
@@ -418,81 +413,61 @@ where
                 )
                 .await
                 {
-                    Either3::Second(NetworkCommand::Join(asked)) => {
-                        match resolve_join(asked, saved.as_deref()) {
-                            Join::Found(next, origin) => {
-                                if same_network(&next, credentials) {
-                                    log::debug!(
-                                        "[WIFI] a join for the network already held was ignored"
-                                    );
-                                    continue;
+                    Either3::Second(command) => {
+                        if settings::apply(watch, saved.as_deref_mut(), &command).await {
+                            if matches!(command, NetworkCommand::SetWeb(_)) {
+                                remount = true;
+                                break;
+                            }
+                            continue;
+                        }
+                        match command {
+                            NetworkCommand::Join(asked) => {
+                                match resolve_join(asked, saved.as_deref()) {
+                                    Join::Found(next, origin) => {
+                                        if same_network(&next, credentials) {
+                                            log::debug!(
+                                                "[WIFI] a join for the network already held was ignored"
+                                            );
+                                            continue;
+                                        }
+                                        log::info!(
+                                            "[WIFI] the panel named another network; leaving this one"
+                                        );
+                                        let _ = station.disconnect().await;
+                                        return Outcome::Next(Box::new(next), origin);
+                                    }
+                                    Join::Missing(ssid) => watch.request_passphrase(ssid).await,
                                 }
+                            }
+                            NetworkCommand::Leave => {
                                 log::info!(
-                                    "[WIFI] the panel named another network; leaving this one"
+                                    "[WIFI] the panel asked to leave this network; the link is down"
                                 );
                                 let _ = station.disconnect().await;
-                                return Outcome::Next(Box::new(next), origin);
+                                report(watch, station, saved.as_deref()).await;
+                                return Outcome::Left;
                             }
-                            Join::Missing(ssid) => watch.request_passphrase(ssid).await,
+                            NetworkCommand::Forget(ssid) => {
+                                forget(
+                                    watch.scan(),
+                                    saved.as_deref_mut(),
+                                    Some(&mut *history),
+                                    &ssid,
+                                );
+                                continue;
+                            }
+                            // The page asks for a list even while the link holds: a connected
+                            // station had nothing to scan, so it drew an empty band forever.
+                            NetworkCommand::ScanNow => {
+                                let marks = saved.as_deref().map(|store| store.networks());
+                                round(watch, station, history, marks, NetworkMode::Link).await;
+                                continue;
+                            }
+                            // Setup requests belong to a phase that is not running.
+                            _ => {}
                         }
                     }
-                    Either3::Second(NetworkCommand::Leave) => {
-                        log::info!(
-                            "[WIFI] the panel asked to leave this network; the link is down"
-                        );
-                        let _ = station.disconnect().await;
-                        report(watch, station, saved.as_deref()).await;
-                        return Outcome::Left;
-                    }
-                    Either3::Second(NetworkCommand::Forget(ssid)) => {
-                        forget(
-                            watch.scan(),
-                            saved.as_deref_mut(),
-                            Some(&mut *history),
-                            &ssid,
-                        );
-                        continue;
-                    }
-                    Either3::Second(NetworkCommand::SetKey(key)) => {
-                        remember_key(saved.as_deref_mut(), key);
-                        watch.note_key(key).await;
-                        continue;
-                    }
-                    Either3::Second(NetworkCommand::SetWeb(web)) => {
-                        remember_web(saved.as_deref_mut(), web);
-                        watch.note_web(web);
-                        remount = true;
-                        break;
-                    }
-                    Either3::Second(NetworkCommand::SetCertNames(names)) => {
-                        if let Some(ca) = tls::set_cert_names(saved.as_deref_mut(), names) {
-                            watch.install_ca(ca).await;
-                        }
-                        continue;
-                    }
-                    Either3::Second(NetworkCommand::RegenerateCa) => {
-                        if let Some(ca) = tls::regenerate_ca(saved.as_deref_mut()) {
-                            watch.install_ca(ca).await;
-                        }
-                        continue;
-                    }
-                    Either3::Second(NetworkCommand::SetTimezone(timezone)) => {
-                        remember_timezone(saved.as_deref_mut(), timezone);
-                        continue;
-                    }
-                    Either3::Second(NetworkCommand::SetSntpServer(server)) => {
-                        remember_sntp_server(saved.as_deref_mut(), server);
-                        continue;
-                    }
-                    // The page asks for a list even while the link holds: a connected station had
-                    // nothing to scan, so it drew an empty band forever.
-                    Either3::Second(NetworkCommand::ScanNow) => {
-                        let marks = saved.as_deref().map(|store| store.networks());
-                        round(watch, station, history, marks, NetworkMode::Link).await;
-                        continue;
-                    }
-                    // Setup requests belong to a phase that is not running.
-                    Either3::Second(_) => {}
                     Either3::First(()) => {}
                     Either3::Third(never) => match never {},
                 }
@@ -551,23 +526,8 @@ where
 /// own live config and manual trigger; this loop only persists what the command inbox carries.
 async fn park_offline<R: FlashRegion>(watch: &LinkWatch, saved: &mut Option<Box<Store<R>>>) -> ! {
     loop {
-        match watch.commands().receive().await {
-            NetworkCommand::SetTimezone(timezone) => {
-                remember_timezone(saved.as_deref_mut(), timezone);
-            }
-            NetworkCommand::SetSntpServer(server) => {
-                remember_sntp_server(saved.as_deref_mut(), server);
-            }
-            NetworkCommand::SetKey(key) => {
-                remember_key(saved.as_deref_mut(), key);
-                watch.note_key(key).await;
-            }
-            NetworkCommand::SetWeb(web) => {
-                remember_web(saved.as_deref_mut(), web);
-                watch.note_web(web);
-            }
-            _ => {}
-        }
+        let command = watch.commands().receive().await;
+        settings::apply(watch, saved.as_deref_mut(), &command).await;
     }
 }
 

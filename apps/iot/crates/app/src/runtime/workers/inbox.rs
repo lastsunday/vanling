@@ -1,6 +1,7 @@
 //! The two shapes every handle is made of: an arrival queue and a retained value. Neither
 //! knows which worker it belongs to.
 
+use alloc::vec::Vec;
 use core::cell::{Cell, RefCell};
 use core::future::Future;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -56,6 +57,27 @@ impl<T: Send, const DEPTH: usize> Inbox<T, DEPTH> {
 
     pub fn try_receive(&self) -> Option<T> {
         self.ring.try_receive().ok()
+    }
+
+    /// Takes the entries `take` accepts, leaving the rest in their original order. A publish
+    /// that lands mid-way is newer than anything here, so it may take the room a returning entry
+    /// was going into; that is this queue's policy, not a hole.
+    pub fn take_where(&self, mut take: impl FnMut(&T) -> bool) -> Vec<T> {
+        let mut taken = Vec::new();
+        let mut kept: [Option<T>; DEPTH] = core::array::from_fn(|_| None);
+        let mut held = 0;
+        while let Some(message) = self.try_receive() {
+            if take(&message) {
+                taken.push(message);
+            } else if let Some(slot) = kept.get_mut(held) {
+                *slot = Some(message);
+                held += 1;
+            }
+        }
+        for message in kept.into_iter().flatten() {
+            let _ = self.ring.try_send(message);
+        }
+        taken
     }
 
     /// Drops what `keep` refuses and puts the rest back in order. A publish that lands mid-way
@@ -248,6 +270,20 @@ mod tests {
             kept,
             [4, 5, 6, 7],
             "a burst deeper than the ring keeps the newest entries, in order"
+        );
+    }
+
+    #[test]
+    fn take_where_keeps_the_unselected_entries_in_order() {
+        let inbox = Inbox::<u8, 4>::new();
+        for value in 0..4 {
+            inbox.publish(value);
+        }
+        let taken = inbox.take_where(|value| value % 2 == 0);
+        assert_eq!(taken, [0, 2]);
+        assert_eq!(
+            core::iter::from_fn(|| inbox.try_receive()).collect::<Vec<_>>(),
+            [1, 3]
         );
     }
 

@@ -17,7 +17,7 @@ use crate::drivers::playback::Sound;
 use crate::light::Effect;
 use crate::shared::i18n::Lang;
 use crate::shared::model::{
-    ClockWrite, DisplayPolicy, GlowScope, RemoteMark, SntpServer, TimeOfDay, UtcOffset,
+    ClockWrite, DisplayPolicy, GlowScope, PcfConfig, RemoteMark, SntpServer, TimeOfDay, UtcOffset,
 };
 use crate::shared::ui::foundation::tag::Tag;
 use crate::ui::{Rect, ThemeId};
@@ -119,6 +119,8 @@ pub enum SystemIntent {
     SetTimezone(UtcOffset),
     /// Select the SNTP server; the network worker persists it and applies it immediately.
     SetSntpServer(SntpServer),
+    /// Replace the PCF8591 channel meanings; the network worker persists them.
+    SetPcfConfig(PcfConfig),
     /// Manual one-shot SNTP sync request from the Clock page or Web console.
     SyncSntp,
     /// Worker report: manual SNTP sync returned this UTC calendar time.
@@ -280,6 +282,7 @@ impl BusinessIntent {
                 | SystemIntent::SetClock(_)
                 | SystemIntent::SetTimezone(_)
                 | SystemIntent::SetSntpServer(_)
+                | SystemIntent::SetPcfConfig(_)
                 | SystemIntent::SyncSntp,
             )
             | Self::Menu(_)
@@ -332,6 +335,7 @@ impl BusinessIntent {
                 SystemIntent::SetClock(_)
                 | SystemIntent::SetTimezone(_)
                 | SystemIntent::SetSntpServer(_)
+                | SystemIntent::SetPcfConfig(_)
                 | SystemIntent::SyncSntp,
             ) => RemoteMark::Set,
             Self::System(

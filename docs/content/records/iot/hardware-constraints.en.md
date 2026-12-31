@@ -3,8 +3,8 @@ title = "Hardware Constraint Record"
 weight = 20
 sort_by = "weight"
 [extra]
-source_file_hash = "a1c3250ad74bd318e8bec03c988fe39f07cc1872"
-translated_at = "2026-12-30T09:11:39Z"
+source_file_hash = "a95b00c474f01ad013d9c44f8808d3f58eda10e9"
+translated_at = "2026-12-31T03:43:44Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -141,7 +141,7 @@ The face is in `apps/iot/crates/core/src/ui/font.rs`, the table is `crates/core/
 - **Panel metrics follow the face**: footer 12 lines, content bottom edge 228, margin 10, minimum touch 44 px. `panel.rs`'s `FACE_HEIGHT == LINE` and `the_panel_is_measured_in_the_face_it_draws_with` keep "size changed but layout didn't" out of compile/test.
 - **The vector chain has been removed**: 24 px vector body text's first frame was 52–55 ms, 30 ms steady after adding a 69 KiB `GlyphCache`; now 24 px looks up the same table magnified twice, and `vector.bin`, `iot-tool outline` and `ttf-parser` are history.
 - **Colour and span**: `Color(u32)` is ARGB32; `Style`/`RunStyle` store only `ColorId` (a 16-slot palette dedup), and `Canvas` src-over's coverage into RGB565 when inking. `Ui::span` is at most 8, and changes only colour/decoration line/background, not line metrics.
-- **Static footprint**: one table 486,881 B in flash; `Ui` 23,928 B (128 nodes × 160 B + 2 KB text + span table, capped at 24,576 B), `Style` 84 B, `Length` 4 B.
+- **Static footprint**: one table 486,881 B in flash; the `Ui` declaration arena is heap-boxed in production (`Ui::boxed_*`), made of 256 nodes × 160 B + 2 KB text + span table; `Style` 84 B, `Length` 4 B. The `Ui` size ceiling is pinned at 48 KiB by `a_declaration_fits_the_stack_the_panel_core_was_given`, off the main stack.
 
 ## The Text page: two independent scroll regions
 
@@ -157,12 +157,12 @@ The face is in `apps/iot/crates/core/src/ui/font.rs`, the table is `crates/core/
 
 ## A frame's declaration footprint
 
-`[test]` The layout layer keeps no tree: `Ui` accumulates declarations in one `root`, lays out once, inks once. `MAX_NODES = 128`, 160 B per node; the fullest Text page still fits the budget. `Ui` is 23,928 B (23.4 KiB), and `a_declaration_fits_the_stack_the_panel_core_was_given` pins it under 24 KiB.
+`[test]` The layout layer keeps no tree: `Ui` accumulates declarations in one `root`, lays out once, inks once. `MAX_NODES = 256`, 160 B per node; the fullest Env page (eight PCF8591 chips) still fits the budget. Production paths heap-box `Ui` via `Ui::boxed_*`, and `a_declaration_fits_the_stack_the_panel_core_was_given` pins it under 48 KiB.
 
 Three refactors that "look like they should be done" and their trigger lines:
 
 - **`ControlRect` is not merged into `ui::Rect`**: the former is panel space (usize, non-negative), the latter layout space (i32, can be negative, 1/64 px). Merging would add casts and lose the non-negative invariant; the duplicated `holds` is only two lines.
-- **`Style` is not packed yet**: 84 B; packing sentinels/flags saves about 18 B/Style at the cost of the page's most-written API all going through bit operations. `Ui` is still under the 24 KiB ceiling; **do it when a fourth word is needed**.
+- **`Style` is not packed yet**: 84 B; packing sentinels/flags saves about 18 B/Style at the cost of the page's most-written API all going through bit operations. The `Ui` declaration arena is still under the 48 KiB ceiling; **do it when a fourth word is needed**.
 - **The face table is not trimmed**: 575,155 B in flash, the image is 28.59%; the wall is static RAM not flash, so only dual-slot OTA or a smaller-flash board needs trimming.
 
 ## Numbers must not drive layout

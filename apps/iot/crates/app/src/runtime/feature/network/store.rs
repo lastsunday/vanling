@@ -3,11 +3,8 @@
 
 use alloc::boxed::Box;
 
-use crate::shared::model::{SntpServer, UtcOffset};
 use iot_core::drivers::credentials::{FlashRegion, Store};
 use iot_core::drivers::network::{Credentials, LinkHint, SavedNetworks, ScanHistory, Ssid};
-use iot_core::web::WebConfig;
-use iot_core::web::key::DeviceKey;
 
 use super::link::Origin;
 use crate::runtime::workers::Scan;
@@ -46,75 +43,6 @@ pub(super) fn save<R: FlashRegion>(
         Err(error) => {
             log::warn!("[WIFI] the part would not keep the network ({error:?}); this session only")
         }
-    }
-}
-
-/// Keeps the key the setup page chose. The page already switched the running key, so a part
-/// that refuses the write costs the next boot, not this one.
-pub(super) fn remember_key<R: FlashRegion>(saved: Option<&mut Store<R>>, key: DeviceKey) {
-    match saved {
-        Some(store) => match store.set_key(Some(key)) {
-            Ok(true) => log::info!("[WEB] the device key is kept across resets"),
-            Ok(false) => {}
-            Err(error) => log::warn!(
-                "[WEB] the part would not keep the device key ({error:?}); this boot only"
-            ),
-        },
-        None => log::warn!(
-            "[WEB] this board keeps no credential store, so the device key dies with the power"
-        ),
-    }
-}
-
-/// Keeps the station listeners the setup page chose for the next mount.
-pub(super) fn remember_web<R: FlashRegion>(saved: Option<&mut Store<R>>, web: WebConfig) {
-    match saved {
-        Some(store) => match store.set_web(web) {
-            Ok(true) => log::info!(
-                "[WEB] the station listeners are kept: http {}, https {}, redirect {}",
-                web.http,
-                web.https,
-                web.redirect
-            ),
-            Ok(false) => {}
-            Err(error) => log::warn!(
-                "[WEB] the part would not keep the web settings ({error:?}); this boot only"
-            ),
-        },
-        None => log::warn!(
-            "[WEB] this board keeps no credential store, so the web settings die with the power"
-        ),
-    }
-}
-
-/// Keeps the fixed local display offset for the next boot.
-pub(super) fn remember_timezone<R: FlashRegion>(saved: Option<&mut Store<R>>, timezone: UtcOffset) {
-    match saved {
-        Some(store) => match store.set_timezone(timezone) {
-            Ok(true) => log::info!("[CLOCK] timezone kept as {}", timezone.minutes()),
-            Ok(false) => {}
-            Err(error) => log::warn!(
-                "[CLOCK] the part would not keep the timezone ({error:?}); this boot only"
-            ),
-        },
-        None => log::warn!("[CLOCK] this board keeps no credential store; the timezone is lost"),
-    }
-}
-
-/// Keeps the selected SNTP server for the next boot.
-pub(super) fn remember_sntp_server<R: FlashRegion>(
-    saved: Option<&mut Store<R>>,
-    server: SntpServer,
-) {
-    match saved {
-        Some(store) => match store.set_sntp_server(server) {
-            Ok(true) => log::info!("[CLOCK] SNTP server kept as {}", server.as_str()),
-            Ok(false) => {}
-            Err(error) => log::warn!(
-                "[CLOCK] the part would not keep the SNTP server ({error:?}); this boot only"
-            ),
-        },
-        None => log::warn!("[CLOCK] this board keeps no credential store; the SNTP server is lost"),
     }
 }
 

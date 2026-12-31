@@ -15,10 +15,8 @@ use iot_core::drivers::network::{
 
 use super::link::{Origin, Outcome, hold};
 use super::scan::{Rest, round, scan, wait};
-use super::store::{
-    any, forget, remember_key, remember_sntp_server, remember_timezone, remember_web,
-};
-use super::tls;
+use super::settings;
+use super::store::{any, forget};
 use super::{LinkWatch, SETUP_SOCKETS, discard_setup, mac_of, provision, seed_from, traffic};
 
 /// One value, because a session on the panel and one on the access point are the same session.
@@ -336,57 +334,38 @@ where
             Rest::Again => {}
             Rest::Left if mode.is_browsing() => return Choice::Hidden,
             Rest::Left => {}
-            Rest::Command(command) => match command {
-                NetworkCommand::Join(asked) => match resolve_join(asked, saved.as_deref()) {
-                    Join::Found(credentials, origin) => {
-                        return Choice::Network(credentials, origin);
+            Rest::Command(command) => {
+                if settings::apply(watch, saved.as_deref_mut(), &command).await {
+                    continue;
+                }
+                match command {
+                    NetworkCommand::Join(asked) => match resolve_join(asked, saved.as_deref()) {
+                        Join::Found(credentials, origin) => {
+                            return Choice::Network(credentials, origin);
+                        }
+                        Join::Missing(ssid) => watch.request_passphrase(ssid).await,
+                    },
+                    NetworkCommand::Forget(ssid) => {
+                        forget(watch.scan(), saved.as_deref_mut(), Some(history), &ssid);
                     }
-                    Join::Missing(ssid) => watch.request_passphrase(ssid).await,
-                },
-                NetworkCommand::Forget(ssid) => {
-                    forget(watch.scan(), saved.as_deref_mut(), Some(history), &ssid);
-                }
-                NetworkCommand::SetKey(key) => {
-                    remember_key(saved.as_deref_mut(), key);
-                    watch.note_key(key).await;
-                }
-                NetworkCommand::SetWeb(web) => {
-                    remember_web(saved.as_deref_mut(), web);
-                    watch.note_web(web);
-                }
-                NetworkCommand::SetCertNames(names) => {
-                    if let Some(ca) = tls::set_cert_names(saved.as_deref_mut(), names) {
-                        watch.install_ca(ca).await;
+                    NetworkCommand::SwitchHost { from } if mode.host() == Some(from) => {
+                        return Choice::SwitchHost;
                     }
-                }
-                NetworkCommand::RegenerateCa => {
-                    if let Some(ca) = tls::regenerate_ca(saved.as_deref_mut()) {
-                        watch.install_ca(ca).await;
+                    NetworkCommand::LeaveSetup { from }
+                        if mode.is_setup() && mode.host() == Some(from) =>
+                    {
+                        return Choice::Cancel;
                     }
+                    NetworkCommand::SetupOpen { from, open }
+                        if mode.host() == Some(SetupHost::AccessPoint)
+                            && from == SetupHost::AccessPoint =>
+                    {
+                        return Choice::SetupOpen(open);
+                    }
+                    // Made on the other host, or outside the mode it belongs to.
+                    _ => {}
                 }
-                NetworkCommand::SetTimezone(timezone) => {
-                    remember_timezone(saved.as_deref_mut(), timezone);
-                }
-                NetworkCommand::SetSntpServer(server) => {
-                    remember_sntp_server(saved.as_deref_mut(), server);
-                }
-                NetworkCommand::SwitchHost { from } if mode.host() == Some(from) => {
-                    return Choice::SwitchHost;
-                }
-                NetworkCommand::LeaveSetup { from }
-                    if mode.is_setup() && mode.host() == Some(from) =>
-                {
-                    return Choice::Cancel;
-                }
-                NetworkCommand::SetupOpen { from, open }
-                    if mode.host() == Some(SetupHost::AccessPoint)
-                        && from == SetupHost::AccessPoint =>
-                {
-                    return Choice::SetupOpen(open);
-                }
-                // Made on the other host, or outside the mode it belongs to.
-                _ => {}
-            },
+            }
         }
     }
 }

@@ -24,7 +24,7 @@ pub const WHEEL: u16 = 11;
 pub const POINT: u16 = 12;
 /// `a` is the row count; a press starts a reorder drag.
 pub const HANDLE: u16 = 13;
-/// `a` is the dismiss tag and `b` the anchor row.
+/// `a` packs the row count above the dismiss tag; `b` is the anchor y.
 pub const MENU: u16 = 14;
 /// `a` is the dismiss tag; `b` is 1 for the left edge.
 pub const SHEET: u16 = 15;

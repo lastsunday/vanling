@@ -912,7 +912,7 @@ function SectionBody({
     );
   }
   if (section === 'environment') {
-    return <EnvironmentPanel state={state} />;
+    return <EnvironmentPanel state={state} send={send} />;
   }
   if (section === 'clock') {
     return <ClockPanel state={state} send={send} />;

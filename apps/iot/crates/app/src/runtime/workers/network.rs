@@ -173,6 +173,15 @@ impl PageWatch {
             self.changed.signal(());
         }
     }
+
+    pub fn shows(&self, page: PageId) -> bool {
+        self.page.load(Ordering::Relaxed) == page.code()
+    }
+
+    /// Resolves after the panel moves to another page.
+    pub async fn wait_change(&self) {
+        self.changed.wait().await;
+    }
 }
 
 #[cfg(test)]

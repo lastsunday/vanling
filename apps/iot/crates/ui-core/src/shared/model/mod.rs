@@ -31,6 +31,8 @@ mod network;
 #[cfg(feature = "page-model")]
 mod network_view;
 
+mod pcf8591;
+
 mod playback;
 
 mod recording;
@@ -97,6 +99,11 @@ pub(crate) use self::network_view::entry::{Pending as EntryPending, Shift as Ent
 pub use self::network_view::{Entry, LIST_ROWS, NetworkView, SetupWait};
 
 pub use crate::drivers::network::NetworkCommand;
+
+pub use self::pcf8591::{
+    ALL_RAW_CHANNELS, PCF_ADDRESSES, PCF_CHANNELS, PCF_CONFIG_BYTES, PcfChannelKind, PcfConfig,
+    PcfPreset, YL40_CHANNELS, ldr_percent, ntc_c_x10, percent,
+};
 
 pub use self::playback::{DEFAULT_VOLUME, PlaybackCommand, PlaybackState, PlaybackView};
 

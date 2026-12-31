@@ -38,6 +38,7 @@ async fn main(_spawner: Spawner) {
                 key: None,
                 timezone: iot_ui_core::shared::model::UtcOffset::default(),
                 sntp_server: iot_ui_core::shared::model::SntpServer::default(),
+                pcf_config: iot_ui_core::shared::model::PcfConfig::default(),
                 recording: None,
                 control: None,
                 sensors: None,
