@@ -1,0 +1,821 @@
+use super::*;
+use crate::services::{LocalPage, Service, Services, descriptor};
+use crate::shared::intent::{BusinessIntent, FileIntent, GestureIntent, InputIntent, Key};
+use crate::shared::model::{
+    Backed, DeviceState, FileCommand, FileError, FilePath, RecordingCommand, RecordingSummary,
+};
+use crate::shared::pages::files::{
+    TAG_FIELD, TAG_NEW, TAG_NEXT, TAG_PREV, TAG_REFRESH, TAG_UP, delete_tag, format_size,
+    rename_tag, row_tag,
+};
+use crate::shared::route::{Navigator, PageId};
+use crate::shared::snapshot::{FileDialog, FilesSnapshot, FrameSnapshot, PageSnapshot};
+use crate::shared::surface::{finish, headless};
+use crate::shared::ui::widgets::keyboard;
+use iot_core::drivers::input::{GestureEvent, InputEvent};
+use iot_core::ui::panel::{CONTENT_BOTTOM, PANEL_COLUMNS, TOUCH_MIN};
+use iot_core::ui::{Layout, PX, Rect};
+
+fn state(files: bool) -> DeviceState {
+    DeviceState {
+        nav: Navigator::new(PageId::Files),
+        backed: Backed {
+            files,
+            recording: true,
+            playback: true,
+            audio: true,
+            ..Backed::NONE
+        },
+        ..DeviceState::default()
+    }
+}
+
+fn row(name: &str, is_dir: bool, size: u64, playable: bool) -> FilesRow {
+    let mut row = FilesRow::default();
+    row.set_name(name);
+    row.is_dir = is_dir;
+    row.size = size;
+    row.playable = playable;
+    row
+}
+
+fn listing(path: &str, rows: &[FilesRow], cursor: u16, total: u16) -> FilesPageListing {
+    let mut listing = FilesPageListing {
+        path: FilePath::parse(path).expect("valid fixture path"),
+        cursor,
+        total,
+        has_space: true,
+        space_total: 4 * 1024 * 1024,
+        space_free: 3 * 1024 * 1024,
+        ..FilesPageListing::default()
+    };
+    listing.row_count = rows.len().min(FILE_ROWS) as u8;
+    for (out, row) in listing.rows.iter_mut().zip(rows.iter()) {
+        *out = *row;
+    }
+    listing
+}
+
+fn publish(files: &FilesService) -> FilesSnapshot {
+    let mut pages = PageSnapshot::default();
+    files.publish(&mut pages);
+    pages.files
+}
+
+fn tap_in(page: &mut FilesService, state: &DeviceState, tag: u16) -> Option<BusinessIntent> {
+    let rect = crate::services::testkit::layout(page, PageId::Files)
+        .rect(tag)
+        .unwrap_or_default();
+    page.handle_event(
+        GestureIntent::Tap {
+            id: 0,
+            tag,
+            value: 0,
+            rect,
+        },
+        state,
+    )
+}
+
+fn key(page: &mut FilesService, state: &DeviceState, key: Key) -> Option<BusinessIntent> {
+    page.handle_event(
+        GestureIntent::Key {
+            tag: keyboard::TAG,
+            key,
+            at_ms: 0,
+        },
+        state,
+    )
+}
+
+fn apply(files: &mut FilesService, state: &mut DeviceState, intent: FileIntent) -> Option<Command> {
+    files.apply(&BusinessIntent::Files(intent), state).0
+}
+
+fn name_of(name: &str) -> ([u8; FILE_NAME_BYTES], u8) {
+    let mut bytes = [0u8; FILE_NAME_BYTES];
+    let len = name.len().min(FILE_NAME_BYTES);
+    bytes[..len].copy_from_slice(&name.as_bytes()[..len]);
+    (bytes, len as u8)
+}
+
+#[test]
+fn files_are_unavailable_until_the_board_backs_them() {
+    let mut state = state(false);
+    let mut files = FilesService::default();
+    assert_eq!(apply(&mut files, &mut state, FileIntent::Refresh), None);
+    assert_eq!(tap_in(&mut files, &state, TAG_NEW), None);
+    assert_eq!(tap_in(&mut files, &state, TAG_REFRESH), None);
+    let w = publish(&files);
+    assert!(!w.focused);
+    assert_eq!(w.dialog, FileDialog::None);
+}
+
+#[test]
+fn refresh_and_folders_walk_the_tree_and_up_stops_at_root() {
+    let mut state = state(true);
+    let mut files = FilesService::default();
+    assert_eq!(
+        apply(&mut files, &mut state, FileIntent::Refresh),
+        Some(Command::Files(FileCommand::List {
+            path: FilePath::default(),
+            cursor: 0,
+        }))
+    );
+    assert!(publish(&files).busy);
+    files.apply_listing(listing(
+        "",
+        &[
+            row("recordings", true, 0, false),
+            row("note.txt", false, 12, false),
+        ],
+        0,
+        2,
+    ));
+    let w = publish(&files);
+    assert!(w.loaded);
+    assert!(!w.busy);
+    assert_eq!(w.row_count, 2);
+    assert_eq!(w.rows[0].name(), b"recordings");
+    assert!(w.rows[0].is_dir);
+    assert_eq!(w.rows[1].size, 12);
+    assert!(w.has_space);
+
+    let enter = tap_in(&mut files, &state, row_tag(0));
+    assert_eq!(enter, Some(BusinessIntent::Files(FileIntent::Enter(0))));
+    assert_eq!(
+        apply(&mut files, &mut state, FileIntent::Enter(0)),
+        Some(Command::Files(FileCommand::List {
+            path: FilePath::parse("recordings").unwrap(),
+            cursor: 0,
+        }))
+    );
+    files.apply_listing(listing(
+        "recordings",
+        &[row("recording-0.vlr", false, 64, true)],
+        0,
+        1,
+    ));
+    assert_eq!(
+        apply(&mut files, &mut state, FileIntent::Up),
+        Some(Command::Files(FileCommand::List {
+            path: FilePath::default(),
+            cursor: 0,
+        }))
+    );
+    files.apply_listing(listing("", &[], 0, 0));
+    assert_eq!(apply(&mut files, &mut state, FileIntent::Up), None);
+    assert_eq!(apply(&mut files, &mut state, FileIntent::Enter(0)), None);
+}
+
+#[test]
+fn pagination_turns_only_when_the_page_exists() {
+    let mut state = state(true);
+    let mut files = FilesService::default();
+    let rows: Vec<FilesRow> = (0..6)
+        .map(|index| row(&format!("f{index}.txt"), false, index, false))
+        .collect();
+    files.apply_listing(listing("", &rows, 0, 10));
+    let w = publish(&files);
+    assert_eq!(w.page, 0);
+    assert_eq!(w.pages, 4);
+    assert!(!w.can_prev);
+    assert!(w.can_next);
+
+    assert_eq!(
+        tap_in(&mut files, &state, crate::shared::pages::files::TAG_NEXT),
+        Some(BusinessIntent::Files(FileIntent::NextPage))
+    );
+    assert_eq!(
+        apply(&mut files, &mut state, FileIntent::NextPage),
+        Some(Command::Files(FileCommand::List {
+            path: FilePath::default(),
+            cursor: 3,
+        }))
+    );
+    let rest = listing("", &[row("g.txt", false, 1, false)], 3, 4);
+    files.apply_listing(rest);
+    let w = publish(&files);
+    assert_eq!(w.page, 1);
+    assert!(w.can_prev);
+    assert!(!w.can_next);
+    assert_eq!(apply(&mut files, &mut state, FileIntent::NextPage), None);
+    assert_eq!(
+        tap_in(&mut files, &state, TAG_PREV),
+        Some(BusinessIntent::Files(FileIntent::PrevPage))
+    );
+    assert_eq!(
+        apply(&mut files, &mut state, FileIntent::PrevPage),
+        Some(Command::Files(FileCommand::List {
+            path: FilePath::default(),
+            cursor: 0,
+        }))
+    );
+    files.apply_listing(listing("", &[], 0, 0));
+    assert_eq!(apply(&mut files, &mut state, FileIntent::PrevPage), None);
+}
+
+#[test]
+fn delete_asks_first_then_emits_the_visible_path() {
+    let mut state = state(true);
+    let mut files = FilesService::default();
+    files.apply_listing(listing("", &[row("note.txt", false, 12, false)], 0, 1));
+    assert_eq!(tap_in(&mut files, &state, delete_tag(0)), None);
+    assert_eq!(publish(&files).dialog, FileDialog::Delete(0));
+    assert_eq!(
+        tap_in(
+            &mut files,
+            &state,
+            crate::shared::ui::widgets::dialog::CANCEL
+        ),
+        None
+    );
+    assert_eq!(publish(&files).dialog, FileDialog::None);
+    assert_eq!(tap_in(&mut files, &state, delete_tag(0)), None);
+    assert_eq!(
+        tap_in(&mut files, &state, crate::shared::ui::widgets::dialog::OK),
+        Some(BusinessIntent::Files(FileIntent::Delete(0)))
+    );
+    assert_eq!(
+        apply(&mut files, &mut state, FileIntent::Delete(0)),
+        Some(Command::Files(FileCommand::Delete {
+            path: FilePath::parse("note.txt").unwrap(),
+        }))
+    );
+    let w = publish(&files);
+    assert!(w.busy);
+    assert_eq!(w.dialog, FileDialog::None);
+}
+
+#[test]
+fn active_log_delete_reports_busy_and_keeps_the_rows() {
+    let mut state = state(true);
+    let mut files = FilesService::default();
+    files.apply_listing(listing(
+        "logs",
+        &[row("system-20260101.log", false, 99, false)],
+        0,
+        1,
+    ));
+    assert_eq!(
+        apply(&mut files, &mut state, FileIntent::Delete(0)),
+        Some(Command::Files(FileCommand::Delete {
+            path: FilePath::parse("logs/system-20260101.log").unwrap(),
+        }))
+    );
+    files.apply_failure(FilesFailure::Operation(FileError::Busy));
+    let w = publish(&files);
+    assert!(!w.busy);
+    assert_eq!(w.error, Some(FileError::Busy));
+    assert_eq!(w.row_count, 1);
+    assert_eq!(w.rows[0].name(), b"system-20260101.log");
+}
+
+#[test]
+fn recording_delete_goes_through_the_recording_channel() {
+    let mut state = state(true);
+    state.recording.set_summaries(&[RecordingSummary {
+        id: 0,
+        ms: 100,
+        bytes: 64,
+    }]);
+    let mut files = FilesService::default();
+    files.apply_listing(listing(
+        "recordings",
+        &[row("recording-0.vlr", false, 64, true)],
+        0,
+        1,
+    ));
+    assert_eq!(
+        apply(&mut files, &mut state, FileIntent::Delete(0)),
+        Some(Command::Recording(RecordingCommand::Delete(0)))
+    );
+    assert!(!state.recording.contains(0));
+    assert!(publish(&files).busy);
+}
+
+#[test]
+fn play_and_stop_toggle_from_a_playable_row_and_sync_the_highlight() {
+    let mut state = state(true);
+    state.recording.set_summaries(&[RecordingSummary {
+        id: 0,
+        ms: 100,
+        bytes: 64,
+    }]);
+    let mut files = FilesService::default();
+    files.apply_listing(listing(
+        "recordings",
+        &[row("recording-0.vlr", false, 64, true)],
+        0,
+        1,
+    ));
+    assert_eq!(
+        tap_in(&mut files, &state, row_tag(0)),
+        Some(BusinessIntent::Files(FileIntent::Enter(0)))
+    );
+    assert_eq!(
+        apply(&mut files, &mut state, FileIntent::Enter(0)),
+        Some(Command::Recording(RecordingCommand::Play(0)))
+    );
+    assert_eq!(state.recording.playing, Some(0));
+    let w = publish(&files);
+    assert!(w.rows[0].playing);
+    assert_eq!(w.playing, Some(0));
+
+    assert_eq!(
+        apply(&mut files, &mut state, FileIntent::Enter(0)),
+        Some(Command::Recording(RecordingCommand::StopPlay))
+    );
+    assert_eq!(state.recording.playing, None);
+    assert!(!publish(&files).rows[0].playing);
+
+    state.recording.playing = Some(0);
+    files.sync_playing(None);
+    assert!(!publish(&files).rows[0].playing);
+    files.sync_playing(Some(0));
+    assert!(publish(&files).rows[0].playing);
+
+    state.recording.set_summaries(&[]);
+    state.recording.playing = None;
+    assert_eq!(apply(&mut files, &mut state, FileIntent::Enter(0)), None);
+    state.backed.recording = false;
+    assert_eq!(apply(&mut files, &mut state, FileIntent::Enter(0)), None);
+    files.apply_listing(listing("", &[row("plain.txt", false, 1, false)], 0, 1));
+    assert_eq!(apply(&mut files, &mut state, FileIntent::Enter(0)), None);
+}
+
+#[test]
+fn new_folder_types_cancels_and_validates_the_name() {
+    let state = state(true);
+    let mut files = FilesService::default();
+    files.apply_listing(listing("", &[], 0, 0));
+    assert_eq!(tap_in(&mut files, &state, TAG_NEW), None);
+    let w = publish(&files);
+    assert!(w.focused);
+    assert_eq!(w.dialog, FileDialog::NewFolder);
+    assert!(tap_in(&mut files, &state, TAG_FIELD).is_none());
+    assert!(w.focused);
+    assert_eq!(key(&mut files, &state, Key::Cancel), None);
+    assert!(!publish(&files).focused);
+
+    assert_eq!(tap_in(&mut files, &state, TAG_NEW), None);
+    for byte in b"new" {
+        assert_eq!(key(&mut files, &state, Key::Char(*byte)), None);
+    }
+    assert_eq!(publish(&files).text.as_bytes(), b"new");
+    assert_eq!(
+        key(&mut files, &state, Key::Cancel),
+        Some(BusinessIntent::Files(FileIntent::NewFolder {
+            name: name_of("new").0,
+            len: 3,
+        }))
+    );
+    assert!(!publish(&files).focused);
+    let mut state = state;
+    assert_eq!(
+        apply(
+            &mut files,
+            &mut state,
+            FileIntent::NewFolder {
+                name: name_of("new").0,
+                len: 3,
+            },
+        ),
+        Some(Command::Files(FileCommand::Mkdir {
+            path: FilePath::parse("new").unwrap(),
+        }))
+    );
+
+    files.apply_listing(listing("", &[], 0, 0));
+    assert_eq!(tap_in(&mut files, &state, TAG_NEW), None);
+    assert_eq!(key(&mut files, &state, Key::Char(b'/')), None);
+    assert_eq!(key(&mut files, &state, Key::Cancel), None);
+    let w = publish(&files);
+    assert!(w.focused);
+    assert!(w.invalid);
+    assert_eq!(w.dialog, FileDialog::NewFolder);
+    assert_eq!(key(&mut files, &state, Key::Backspace), None);
+    assert!(!publish(&files).invalid);
+    assert_eq!(key(&mut files, &state, Key::Char(b'x')), None);
+    assert_eq!(
+        key(&mut files, &state, Key::Cancel),
+        Some(BusinessIntent::Files(FileIntent::NewFolder {
+            name: name_of("x").0,
+            len: 1,
+        }))
+    );
+
+    assert_eq!(
+        apply(
+            &mut files,
+            &mut state,
+            FileIntent::NewFolder {
+                name: name_of("../bad").0,
+                len: 6,
+            },
+        ),
+        None
+    );
+    let w = publish(&files);
+    assert!(!w.busy);
+    assert_eq!(w.error, Some(FileError::InvalidPath));
+}
+
+#[test]
+fn rename_seeds_the_row_and_cancel_with_selection_only_edits() {
+    let mut state = state(true);
+    let mut files = FilesService::default();
+    files.apply_listing(listing("", &[row("a.txt", false, 8, false)], 0, 1));
+    assert_eq!(tap_in(&mut files, &state, rename_tag(0)), None);
+    let w = publish(&files);
+    assert!(w.focused);
+    assert_eq!(w.dialog, FileDialog::Rename(0));
+    assert_eq!(w.text.as_bytes(), b"a.txt");
+
+    let rect = crate::services::testkit::layout(&files, PageId::Files)
+        .rect(TAG_FIELD)
+        .unwrap_or(Rect::new(0, 0, 200, 24));
+    assert_eq!(
+        files.handle_event(
+            GestureIntent::Hold {
+                id: 0,
+                tag: TAG_FIELD,
+                x: 1,
+                y: 1,
+                rect,
+            },
+            &state
+        ),
+        None
+    );
+    assert_eq!(key(&mut files, &state, Key::Cancel), None);
+    assert!(publish(&files).focused);
+    assert!(publish(&files).text.selection().is_none());
+    assert_eq!(
+        key(&mut files, &state, Key::Cancel),
+        Some(BusinessIntent::Files(FileIntent::Rename {
+            index: 0,
+            name: name_of("a.txt").0,
+            len: 5,
+        }))
+    );
+    assert!(!publish(&files).focused);
+    assert_eq!(
+        apply(
+            &mut files,
+            &mut state,
+            FileIntent::Rename {
+                index: 0,
+                name: name_of("a.txt").0,
+                len: 5,
+            },
+        ),
+        None
+    );
+    assert_eq!(
+        apply(
+            &mut files,
+            &mut state,
+            FileIntent::Rename {
+                index: 0,
+                name: name_of("b.txt").0,
+                len: 5,
+            },
+        ),
+        Some(Command::Files(FileCommand::Rename {
+            from: FilePath::parse("a.txt").unwrap(),
+            to: FilePath::parse("b.txt").unwrap(),
+        }))
+    );
+    assert_eq!(
+        apply(
+            &mut files,
+            &mut state,
+            FileIntent::Rename {
+                index: 0,
+                name: name_of(".").0,
+                len: 1,
+            },
+        ),
+        None
+    );
+    assert_eq!(publish(&files).error, Some(FileError::InvalidPath));
+}
+
+#[test]
+fn failures_clear_busy_and_listing_errors_mark_loaded() {
+    let mut files = FilesService::default();
+    files.apply_listing(listing("", &[row("a", false, 1, false)], 0, 1));
+    files.apply_failure(FilesFailure::Listing(FileError::Unavailable));
+    let w = publish(&files);
+    assert!(w.loaded);
+    assert!(!w.busy);
+    assert_eq!(w.error, Some(FileError::Unavailable));
+
+    files.apply_listing(listing("", &[row("a", false, 1, false)], 0, 1));
+    files.apply_failure(FilesFailure::Operation(FileError::AlreadyExists));
+    let w = publish(&files);
+    assert_eq!(w.error, Some(FileError::AlreadyExists));
+    assert_eq!(w.row_count, 1);
+}
+
+#[test]
+fn enter_requests_a_reload_and_leave_drops_it_and_the_editor() {
+    let state = state(true);
+    let mut files = FilesService::default();
+    files.on_enter();
+    assert_eq!(files.take_reload(), Some((FilePath::default(), 0)));
+    assert!(publish(&files).busy);
+    assert_eq!(files.take_reload(), None);
+
+    files.apply_listing(listing("", &[row("a", false, 1, false)], 0, 1));
+    tap_in(&mut files, &state, TAG_NEW);
+    assert!(publish(&files).focused);
+    files.on_leave();
+    let w = publish(&files);
+    assert!(!w.focused);
+    assert_eq!(w.dialog, FileDialog::None);
+    assert!(w.text.as_bytes().is_empty());
+    assert_eq!(files.take_reload(), None);
+}
+
+#[test]
+fn sizes_are_short_and_readable() {
+    assert_eq!(&*format_size(0), b"0B");
+    assert_eq!(&*format_size(1023), b"1023B");
+    assert_eq!(&*format_size(1024), b"1K");
+    assert_eq!(&*format_size(1536), b"1.5K");
+    assert_eq!(&*format_size(2 * 1024 * 1024), b"2M");
+    assert_eq!(&*format_size(3 * 1024 * 1024 + 512 * 1024), b"3.5M");
+    assert_eq!(&*format_size(1024 * 1024 * 1024), b"1G");
+}
+
+fn layout_for(services: &Services, state: &DeviceState) -> Layout {
+    let snapshot = FrameSnapshot {
+        page: PageId::Files,
+        backed: state.backed,
+        pages: services.snapshot(PageId::Files),
+        ..FrameSnapshot::default()
+    };
+    let mut ui = headless();
+    descriptor(PageId::Files).view()(&snapshot, &mut ui);
+    finish(&mut ui);
+    let mut layout = ui.geometry();
+    layout.set_page(PageId::Files.code());
+    layout
+}
+
+fn tap_point(
+    services: &mut Services,
+    state: &DeviceState,
+    x: u16,
+    y: u16,
+) -> Option<BusinessIntent> {
+    let layout = layout_for(services, state);
+    let op = InputIntent {
+        source: 0,
+        event: InputEvent::Gesture(GestureEvent::Tap {
+            id: 0,
+            x,
+            y,
+            held_ms: 10,
+            at_ms: 1_000,
+        }),
+    };
+    services.on_input(&op, state, &layout)
+}
+
+fn tap_tag(services: &mut Services, state: &DeviceState, tag: u16) -> Option<BusinessIntent> {
+    let rect = layout_for(services, state)
+        .rect(tag)
+        .unwrap_or_else(|| panic!("tag {tag} is not declared"));
+    tap_point(
+        services,
+        state,
+        u16::try_from(rect.x + rect.w / 2).unwrap(),
+        u16::try_from(rect.y + rect.h / 2).unwrap(),
+    )
+}
+
+#[test]
+fn routed_taps_reach_rows_the_modal_answers_and_the_keyboard() {
+    let state = state(true);
+    let mut services = Services::default();
+    services.files.apply_listing(listing(
+        "",
+        &[row("dir", true, 0, false), row("note.txt", false, 4, false)],
+        0,
+        2,
+    ));
+    assert_eq!(
+        tap_tag(&mut services, &state, row_tag(0)),
+        Some(BusinessIntent::Files(FileIntent::Enter(0)))
+    );
+
+    assert_eq!(tap_tag(&mut services, &state, delete_tag(1)), None);
+    assert_eq!(publish(&services.files).dialog, FileDialog::Delete(1));
+    let layout = layout_for(&services, &state);
+    let layer = layout
+        .rect(crate::shared::pages::files::TAG_DIALOG)
+        .unwrap();
+    let card = crate::shared::ui::widgets::dialog::card(layer);
+    assert_eq!(
+        tap_point(
+            &mut services,
+            &state,
+            u16::try_from(card.x + card.w * 3 / 4).unwrap(),
+            u16::try_from(card.bottom() - 10).unwrap(),
+        ),
+        Some(BusinessIntent::Files(FileIntent::Delete(1)))
+    );
+    assert_eq!(publish(&services.files).dialog, FileDialog::None);
+
+    assert_eq!(tap_tag(&mut services, &state, TAG_NEW), None);
+    assert!(publish(&services.files).focused);
+    let layout = layout_for(&services, &state);
+    let keys = layout
+        .rect(keyboard::TAG)
+        .expect("the editor raises the keyboard");
+    let (x, y) = keyboard::key_centre(keys, 1);
+    assert_eq!(tap_point(&mut services, &state, x, y), None);
+    assert_eq!(publish(&services.files).text.as_bytes(), b"a");
+    let layout = layout_for(&services, &state);
+    let keys = layout.rect(keyboard::TAG).expect("the keyboard stays");
+    let (x, y) = keyboard::key_centre(keys, 14);
+    let intent = tap_point(&mut services, &state, x, y);
+    assert!(matches!(
+        intent,
+        Some(BusinessIntent::Files(FileIntent::NewFolder { len: 1, .. }))
+    ));
+    assert!(!publish(&services.files).focused);
+}
+
+fn assert_fits(services: &Services, state: &DeviceState, label: &str) {
+    let snapshot = FrameSnapshot {
+        page: PageId::Files,
+        backed: state.backed,
+        pages: services.snapshot(PageId::Files),
+        ..FrameSnapshot::default()
+    };
+    let mut ui = headless();
+    descriptor(PageId::Files).view()(&snapshot, &mut ui);
+    let declared = ui.tags().count();
+    finish(&mut ui);
+    let mut seen = Vec::new();
+    for (tag, _) in ui.geometry().tags() {
+        assert!(!seen.contains(&tag), "{label}: tag {tag} twice");
+        seen.push(tag);
+    }
+    assert_eq!(seen.len(), declared, "{label}: lost a declared tag");
+    for rect in ui.rects() {
+        assert!(
+            rect.x >= 0
+                && rect.y >= 0
+                && rect.x + rect.w <= PANEL_COLUMNS as i32 * PX
+                && rect.y + rect.h <= CONTENT_BOTTOM as i32 * PX,
+            "{label}: {rect:?} leaves the panel"
+        );
+    }
+}
+
+#[test]
+fn the_files_page_fits_every_browser_state_and_editor() {
+    let state = state(true);
+    let mut services = Services::default();
+    assert_fits(&services, &state, "unloaded");
+    services
+        .files
+        .apply_failure(FilesFailure::Listing(FileError::Unavailable));
+    assert_fits(&services, &state, "unavailable");
+    services.files.apply_listing(listing("", &[], 0, 0));
+    assert_fits(&services, &state, "empty");
+    let rows = [
+        row("recordings", true, 0, false),
+        row("recording-0.vlr", false, 4096, true),
+        row(
+            "a-very-long-file-name-that-must-be-clipped.txt",
+            false,
+            1_500_000,
+            false,
+        ),
+        row("c", false, 0, false),
+        row("d", false, 1024, false),
+        row("e", false, 2 * 1024 * 1024, false),
+    ];
+    let mut full = listing("", &rows, 0, 14);
+    full.playing = Some(0);
+    services.files.apply_listing(full);
+    services.files.sync_playing(Some(0));
+    assert_fits(&services, &state, "full");
+    services.files.apply_listing(listing(
+        "logs",
+        &[row("system.log", false, 99, false)],
+        0,
+        1,
+    ));
+    services
+        .files
+        .apply_failure(FilesFailure::Operation(FileError::Busy));
+    assert_fits(&services, &state, "error");
+    services.files.apply_listing(listing(
+        "logs",
+        &[row("system.log", false, 99, false)],
+        0,
+        1,
+    ));
+    tap_tag(&mut services, &state, delete_tag(0));
+    assert_fits(&services, &state, "delete dialog");
+    let dialog_rect = layout_for(&services, &state)
+        .rect(crate::shared::pages::files::TAG_DIALOG)
+        .expect("delete dialog layer");
+    let card = crate::shared::ui::widgets::dialog::card(dialog_rect);
+    tap_point(
+        &mut services,
+        &state,
+        u16::try_from(card.x + card.w / 4).unwrap(),
+        u16::try_from(card.bottom() - 10).unwrap(),
+    );
+    assert_eq!(publish(&services.files).dialog, FileDialog::None);
+    tap_tag(&mut services, &state, TAG_NEW);
+    assert_fits(&services, &state, "new editor");
+    let layout = layout_for(&services, &state);
+    let keys = layout.rect(keyboard::TAG).expect("keyboard");
+    let (x, y) = keyboard::key_centre(keys, 14);
+    tap_point(&mut services, &state, x, y);
+    tap_tag(&mut services, &state, TAG_NEW);
+    key(&mut services.files, &state, Key::Char(b'/'));
+    key(&mut services.files, &state, Key::Cancel);
+    assert!(publish(&services.files).invalid);
+    assert_fits(&services, &state, "invalid editor");
+}
+
+#[test]
+fn a_dark_and_a_light_theme_reach_the_files_browser_pixels() {
+    use iot_core::ui::ThemeId;
+
+    let state = state(true);
+    let mut services = Services::default();
+    services.files.apply_listing(listing(
+        "",
+        &[
+            row("dir", true, 0, false),
+            row("note.txt", false, 40, false),
+        ],
+        0,
+        2,
+    ));
+    let snapshot = |theme| FrameSnapshot {
+        page: PageId::Files,
+        backed: state.backed,
+        theme,
+        pages: services.snapshot(PageId::Files),
+        ..FrameSnapshot::default()
+    };
+    let dark = crate::services::tests::render_snapshot(&snapshot(ThemeId::Dark), false);
+    let light = crate::services::tests::render_snapshot(&snapshot(ThemeId::Light), false);
+    assert_ne!(dark, light);
+}
+
+#[test]
+fn the_files_page_rows_and_controls_are_touch_sized() {
+    let state = state(true);
+    let mut services = Services::default();
+    services.files.apply_listing(listing(
+        "",
+        &[
+            row("dir", true, 0, false),
+            row("note.txt", false, 4, false),
+            row("recording-0.vlr", false, 4096, true),
+        ],
+        0,
+        3,
+    ));
+    let layout = layout_for(&services, &state);
+    for tag in [TAG_REFRESH, TAG_UP, TAG_NEW, TAG_PREV, TAG_NEXT] {
+        let rect = layout.rect(tag).expect("toolbar button is laid out");
+        assert!(
+            rect.w >= TOUCH_MIN as i32 && rect.h >= TOUCH_MIN as i32,
+            "toolbar tag {tag} is {}x{}",
+            rect.w,
+            rect.h
+        );
+    }
+    for index in 0..3u8 {
+        let name = layout.rect(row_tag(index)).expect("row is laid out");
+        assert!(name.h >= TOUCH_MIN as i32, "row {index} is {} high", name.h);
+        for tag in [rename_tag(index), delete_tag(index)] {
+            let rect = layout.rect(tag).expect("row action is laid out");
+            assert!(
+                rect.w >= TOUCH_MIN as i32 && rect.h >= TOUCH_MIN as i32,
+                "row {index} action {tag} is {}x{}",
+                rect.w,
+                rect.h
+            );
+        }
+    }
+}
+
+#[test]
+fn the_files_page_declaration_fits_every_language() {
+    crate::services::testkit::assert_single_declaration::<FilesService>(PageId::Files);
+}

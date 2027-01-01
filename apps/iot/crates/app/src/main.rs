@@ -19,7 +19,9 @@ use iot_app::run;
 use iot_app::runtime::Runtime;
 use iot_app::runtime::feature::network::NetCtx;
 use iot_app::{Feed, Wifi, Wiring};
-use iot_core::drivers::board::{DeviceControl, HasControl, HasRecording, HasSurface, HasWifi};
+use iot_core::drivers::board::{
+    DeviceControl, HasControl, HasRecording, HasStorage, HasSurface, HasWifi,
+};
 use iot_core::drivers::surface::SurfaceRole;
 use iot_core::web::DeviceKey;
 
@@ -151,9 +153,13 @@ fn build_wiring(
     // The board owns the station and the store, so the worker is built here; the library's
     // frame loop never learns what the radio is.
     let station = board.take_wifi();
-    let saved = board.take_credentials();
-    let recording = <Board as HasRecording>::take_recordings(board)
-        .map(iot_app::runtime::feature::recording::RecordingHub::shared);
+    let mut saved = board.take_credentials();
+    let flash_recordings = <Board as HasRecording>::take_recordings(board);
+    let storage = iot_app::runtime::feature::storage::SharedStorage::new(board.take_storage());
+    let recording = iot_app::runtime::feature::recording::open_hub(storage, flash_recordings);
+    let files = board
+        .supports_files()
+        .then(|| iot_app::runtime::feature::files::FilesHub::shared(storage, recording));
     #[cfg(all(feature = "sensors", feature = "lckfb-szpi-esp32s3"))]
     let sensors = board
         .take_sensors()
@@ -172,10 +178,26 @@ fn build_wiring(
         .as_ref()
         .map(|store| store.pcf_config())
         .unwrap_or_default();
+    let log_config = saved
+        .as_ref()
+        .map(|store| store.log_config())
+        .unwrap_or_default();
     let key = station.as_ref().map(|_| {
         saved
-            .as_ref()
-            .and_then(|store| store.key())
+            .as_mut()
+            .map(|store| match store.key() {
+                Some(key) => key,
+                None => {
+                    let key = new_device_key();
+                    match store.set_key(Some(key)) {
+                        Ok(_) => log::info!("[WEB] first boot key stored for future boots"),
+                        Err(error) => log::warn!(
+                            "[WEB] the part would not keep the first boot key ({error:?}); this boot only"
+                        ),
+                    }
+                    key
+                }
+            })
             .unwrap_or_else(new_device_key)
     });
     if let Some(key) = key {
@@ -202,6 +224,7 @@ fn build_wiring(
                 web: &runtime.web,
                 media_wake: &runtime.media_wake,
                 recording,
+                files,
                 remote: &runtime.remote,
                 sntp_server,
             },
@@ -226,8 +249,12 @@ fn build_wiring(
         timezone,
         sntp_server,
         pcf_config,
+        log_config,
         recording,
+        storage: Some(storage),
+        files,
         control: Some(control),
+        logs: Some(iot_chip_esp::log_drain()),
         sensors,
     }
 }

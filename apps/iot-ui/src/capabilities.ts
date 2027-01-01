@@ -11,6 +11,7 @@ export type CapabilityId =
   | 'camera'
   | 'network'
   | 'recording'
+  | 'files'
   | 'server'
   | 'environment'
   | 'clock';
@@ -24,6 +25,7 @@ export const CAPABILITY_IDS: readonly CapabilityId[] = [
   'camera',
   'network',
   'recording',
+  'files',
   'server',
   'environment',
   'clock',
@@ -91,6 +93,8 @@ export function capabilityActive(
       return state.link.phase === 3;
     case 'recording':
       return recording;
+    case 'files':
+      return false;
     case 'server':
       return Boolean(state.server?.serving);
     case 'environment':

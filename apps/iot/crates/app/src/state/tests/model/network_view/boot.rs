@@ -10,6 +10,7 @@ fn a_splash_long_press_asks_for_setup_mode_on_every_board() {
     ] {
         let mut manager = DeviceManager::boot(Boot {
             backed: Backed {
+                files: false,
                 network: true,
                 ..Backed::NONE
             },
@@ -39,6 +40,7 @@ fn a_splash_long_press_asks_for_setup_mode_on_every_board() {
 fn the_splash_lands_with_the_setup_request_the_state_holds() {
     let mut manager = DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: true,
             ..Backed::NONE
         },
@@ -62,6 +64,7 @@ fn the_splash_lands_with_the_setup_request_the_state_holds() {
 fn the_splash_is_stacked_over_the_landing_page_and_pops_off_it() {
     let mut manager = DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: true,
             camera: true,
             ..Backed::NONE
@@ -87,6 +90,7 @@ fn the_splash_is_stacked_over_the_landing_page_and_pops_off_it() {
 fn the_splash_lands_on_the_page_that_offers_setup_when_it_was_asked_for() {
     let mut manager = DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: true,
             camera: true,
             ..Backed::NONE
@@ -108,6 +112,7 @@ fn the_splash_lands_on_the_page_that_offers_setup_when_it_was_asked_for() {
 fn the_splash_lands_on_the_build_page_when_nothing_was_asked() {
     let manager = landed(DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: true,
             camera: true,
             ..Backed::NONE
@@ -131,6 +136,7 @@ fn a_board_with_no_radio_lands_on_its_page_even_after_the_hold() {
 fn a_long_press_after_the_splash_goes_home_on_a_panel_less_page_build() {
     let mut manager = landed(DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: true,
             ..Backed::NONE
         },

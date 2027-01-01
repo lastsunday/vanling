@@ -48,6 +48,7 @@ mod tests {
 
     fn camera_manager() -> DeviceManager {
         let backed = Backed {
+            files: false,
             camera: true,
             ..Backed::NONE
         };

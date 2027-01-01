@@ -2,8 +2,8 @@
 title = "Cheat Sheet"
 weight = 22
 [extra]
-source_file_hash = "e6bfab9d9e382fc56757a2af867a0f264037c4a0"
-translated_at = "2026-12-30T10:16:15Z"
+source_file_hash = "38bef20e6bfd21a2a831ac648aff14b066f7d882"
+translated_at = "2026-12-31T12:57:29Z"
 +++
 
 # Cheat Sheet
@@ -128,7 +128,7 @@ IOT_PORT=<port> moon run iot:flash-probe-audio-s3
 
 Each probe image enables one peripheral only, so a fault belongs to a single path. `flash-probe-*` already builds; there is no need to run the matching `probe-*` first, which only builds and serves the no-flash case.
 
-- The full set of subjects: `aec`, `audio`, `camera`, `clock`, `demand`, `echo`, `multicore`, `wifi-s3`, `wifi-c6`.
+- The full set of subjects: `aec`, `audio`, `camera`, `clock`, `demand`, `echo`, `multicore`, `sdcard`, `wifi-s3`, `wifi-c6`.
 - Probe flash tasks pass no partition table, so the device receives espflash's default table; reflash the product image to restore product behaviour.
 
 ### 9. Without hardware {#flow-no-hardware}
@@ -281,6 +281,9 @@ Exit codes: `0` satisfied, `1` ran but the condition was false, `2` usage, `3` p
 | `moon run iot:flash-probe-demand-s3` | Build and flash the demand probe | Same |
 | `moon run iot:flash-probe-echo-s3` | Build and flash the echo-cancellation probe | Same |
 | `moon run iot:flash-probe-multicore-s3` | Build and flash the dual-core and main-stack probe | Same |
+| `moon run iot:flash-probe-sdcard-s3` | Build and flash the TF card probe | Passes no partition table; the probe only touches its own files |
+| `moon run iot:flash-probe-sdcard-format-s3` | Build and flash the destructive TF card format probe | **Erases the S3 TF card and formats it exFAT**; one-shot bench setup only |
+| `moon run iot:flash-probe-recording-s3` | Build and flash the TF recording-store probe | Passes no partition table; creates and deletes test recordings under `recordings/` |
 | `moon run iot:flash-probe-wifi-s3` | Build and flash the Wi-Fi probe (S3) | Credentials come from `IOT_WIFI_SSID` / `IOT_WIFI_PSK` |
 | `moon run iot:flash-probe-wifi-c6` | Build and flash the Wi-Fi probe (C6) | Same |
 

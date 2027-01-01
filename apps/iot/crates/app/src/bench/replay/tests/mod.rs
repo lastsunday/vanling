@@ -169,6 +169,7 @@ fn the_row_the_page_keeps_picked_is_the_band_its_own_tap_lands_on() {
 fn the_walk_asks_before_it_leaves_forgets_and_looks_around() {
     let mut manager = DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: true,
             ..Backed::NONE
         },
@@ -263,6 +264,7 @@ fn the_walk_asks_before_it_leaves_forgets_and_looks_around() {
                 | NetworkCommand::SetTimezone(_)
                 | NetworkCommand::SetSntpServer(_)
                 | NetworkCommand::SetPcfConfig(_)
+                | NetworkCommand::SetLogConfig(_)
                 | NetworkCommand::SyncSntp
                 | NetworkCommand::SplashOver { .. } => {}
             }

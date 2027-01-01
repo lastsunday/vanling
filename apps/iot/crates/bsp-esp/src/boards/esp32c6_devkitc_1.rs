@@ -14,7 +14,8 @@ use iot_chip_esp::ungate_radio;
 use iot_core::drivers::audio::CaptureSink;
 use iot_core::drivers::board::{
     Board as BoardTrait, DeviceControl, DeviceDiagnostics, HasAudio, HasCamera, HasControl,
-    HasDiagnostics, HasInput, HasMotion, HasPlayback, HasRecording, HasSurface, HasWifi,
+    HasDiagnostics, HasInput, HasMotion, HasPlayback, HasRecording, HasStorage, HasSurface,
+    HasWifi,
 };
 use iot_core::drivers::camera::FrameSource;
 use iot_core::drivers::input::PollEntry;
@@ -22,6 +23,7 @@ use iot_core::drivers::motion::MotionCapabilities;
 use iot_core::drivers::network::SetupHost;
 use iot_core::drivers::playback::UnwiredSpeaker;
 use iot_core::drivers::recording::Recordings;
+use iot_core::drivers::storage::{NoStorage, Storage};
 use iot_core::drivers::surface::WiredSurface;
 use smart_leds::RGB8;
 
@@ -176,6 +178,16 @@ impl HasCamera for Board<'static> {
 impl HasRecording for Board<'static> {
     fn take_recordings(&mut self) -> Option<Box<dyn Recordings>> {
         None
+    }
+}
+
+impl HasStorage for Board<'static> {
+    fn supports_files(&self) -> bool {
+        false
+    }
+
+    fn take_storage(&mut self) -> Box<dyn Storage> {
+        Box::new(NoStorage)
     }
 }
 

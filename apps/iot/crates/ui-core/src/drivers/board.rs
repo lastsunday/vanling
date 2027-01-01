@@ -8,6 +8,7 @@ use crate::drivers::motion::MotionCapabilities;
 use crate::drivers::network::Station;
 use crate::drivers::playback::Speaker;
 use crate::drivers::recording::Recordings;
+use crate::drivers::storage::Storage;
 use crate::drivers::surface::WiredSurface;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
@@ -27,6 +28,7 @@ pub struct Backed {
     pub camera: bool,
     pub network: bool,
     pub recording: bool,
+    pub files: bool,
 }
 
 impl Backed {
@@ -37,6 +39,7 @@ impl Backed {
         camera: false,
         network: false,
         recording: false,
+        files: false,
     };
 
     /// What the motion part declares, and nothing at all when there is no part.
@@ -115,6 +118,18 @@ pub trait HasPlayback: Board {
 /// Board providing the saved-recording partition.
 pub trait HasRecording: Board {
     fn take_recordings(&mut self) -> Option<Box<dyn Recordings>>;
+}
+
+/// Board providing the removable or persistent filesystem the app works on.
+pub trait HasStorage: Board {
+    /// Whether the board exposes its filesystem to the file-management feature.
+    fn supports_files(&self) -> bool {
+        true
+    }
+
+    /// Always returns a storage object; a board without a medium answers
+    /// [`crate::drivers::storage::StorageError::Unavailable`].
+    fn take_storage(&mut self) -> Box<dyn Storage>;
 }
 
 /// Board providing a Wi-Fi station.

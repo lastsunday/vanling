@@ -11,7 +11,7 @@ use crate::web::json::{
 use crate::web::wire::{Bounded, Sink, push_i64, push_usize};
 
 use crate::shared::model::{
-    CertInfo, CivilTime, DeviceState, GlowScope, LightState, MAX_LIGHTS, MAX_RECORDINGS,
+    CertInfo, CivilTime, DeviceState, GlowScope, LightState, LogConfig, MAX_LIGHTS, MAX_RECORDINGS,
     MAX_SENSOR_ENTRIES, PCF_CHANNELS, PcfConfig, SENSOR_ABSENT, SENSOR_PCF8591, SensorEntry,
     SntpServer, SntpSync, SurfaceRole, UtcOffset,
 };
@@ -239,6 +239,8 @@ pub struct WebState {
     pub sntp_server: SntpServer,
     /// `0` idle, `1` syncing, `2` succeeded, `3` failed.
     pub sntp_sync: u8,
+    /// System log flush interval, segment/total caps and retention.
+    pub log_config: LogConfig,
 }
 
 impl WebState {
@@ -429,6 +431,7 @@ impl WebState {
                 SntpSync::Succeeded => 2,
                 SntpSync::Failed => 3,
             },
+            log_config: state.log_config,
         }
     }
 
@@ -512,6 +515,31 @@ impl WebState {
             && push_number(out, comma, "clock_minute", i64::from(clock.minute))
             && push_number(out, comma, "clock_second", i64::from(clock.second))
             && self.write_pcf_config(out, comma)
+            && push_bool(out, comma, "log_enabled", self.log_config.enabled)
+            && push_number(
+                out,
+                comma,
+                "log_flush_secs",
+                i64::from(self.log_config.flush_interval_secs),
+            )
+            && push_number(
+                out,
+                comma,
+                "log_segment_bytes",
+                i64::from(self.log_config.segment_bytes),
+            )
+            && push_number(
+                out,
+                comma,
+                "log_total_bytes",
+                i64::from(self.log_config.total_bytes),
+            )
+            && push_number(
+                out,
+                comma,
+                "log_retention_days",
+                i64::from(self.log_config.retention_days),
+            )
             && self.write_env_sensors(out, comma)
     }
 
@@ -708,7 +736,8 @@ impl WebState {
                 || self.timezone != prev.timezone
                 || self.clock_write != prev.clock_write
                 || self.sntp_server != prev.sntp_server
-                || self.sntp_sync != prev.sntp_sync)
+                || self.sntp_sync != prev.sntp_sync
+                || self.log_config != prev.log_config)
             && !self.write_sensors(out, comma)
         {
             return false;
@@ -1088,6 +1117,7 @@ fn backed_code(state: &DeviceState) -> u8 {
         | (u8::from(backed.camera) << 3)
         | (u8::from(backed.network) << 4)
         | (u8::from(backed.recording) << 5)
+        | (u8::from(backed.files) << 6)
 }
 
 fn phase_code(phase: LinkPhase) -> u8 {

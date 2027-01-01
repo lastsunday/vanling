@@ -36,6 +36,7 @@ pub struct Boot {
     pub timezone: crate::shared::model::UtcOffset,
     pub sntp_server: crate::shared::model::SntpServer,
     pub pcf_config: crate::shared::model::PcfConfig,
+    pub log_config: crate::shared::model::LogConfig,
 }
 
 #[cfg_attr(test, derive(Clone))]
@@ -95,6 +96,7 @@ impl DeviceManager {
             timezone: boot.timezone,
             sntp_server: boot.sntp_server,
             pcf_config: boot.pcf_config,
+            log_config: boot.log_config,
             ..DeviceState::default()
         };
         let mut services = Services::default();

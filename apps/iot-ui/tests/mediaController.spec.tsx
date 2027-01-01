@@ -12,6 +12,7 @@ import {
 } from '../src/mediaController';
 import type { DeviceEntry } from '../src/devices';
 import { clearFeedback, getFeedback } from '../src/feedback';
+import { parseVlrPayload } from '../src/files';
 import type { DeviceSession, DeviceSnapshot } from '../src/session';
 import { makeEntry, state } from './fixtures';
 
@@ -687,12 +688,77 @@ describe('the resident media controller', () => {
       deliver(fake, 6, new Uint8Array([0, 9, 1]));
       await consumeDownloadedRecording(controller, scope);
       expect(downloads.at(-1)?.name).toBe('vanling-recording-6.vlr');
-      expect(urls.create.mock.calls.at(-1)?.[0].type).toBe(
-        'application/octet-stream',
+      const fallback = urls.create.mock.calls.at(-1)?.[0] as Blob;
+      expect(fallback.type).toBe('application/octet-stream');
+      expect(parseVlrPayload(new Uint8Array(await fallback.arrayBuffer()))).toEqual(
+        new Uint8Array([0, 9, 1]),
       );
       expect(getFeedback(scope)).toMatchObject({
         message: 'media.recordingDownloadRaw',
         tone: 'info',
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      urls.restore();
+    }
+  });
+
+  it('downloads a source VLR1 recording with its metadata and untouched payload', async () => {
+    const deliver = (fake: FakeSession, id: number, bytes: Uint8Array) => {
+      const header = (offset: number, data: number[]) =>
+        new Uint8Array([
+          0x16,
+          1,
+          id,
+          (bytes.length >>> 24) & 0xff,
+          (bytes.length >>> 16) & 0xff,
+          (bytes.length >>> 8) & 0xff,
+          bytes.length & 0xff,
+          (offset >>> 24) & 0xff,
+          (offset >>> 16) & 0xff,
+          (offset >>> 8) & 0xff,
+          offset & 0xff,
+          ...data,
+        ]).buffer;
+      fake.emitBinary(header(0, [...bytes]));
+      fake.emitBinary(header(bytes.length, []));
+    };
+    const payload = new Uint8Array([
+      0, 2, 0xf8, 1, 0, 2, 0xf8, 2, 0, 2, 0xf8, 3,
+    ]);
+    const downloads: Array<{ name: string; href: string }> = [];
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(
+      function (this: HTMLAnchorElement) {
+        downloads.push({ name: this.download, href: this.href });
+      },
+    );
+    const urls = stubUrlObject();
+    const { fake, device } = session();
+    fake.snapshot = {
+      ...fake.snapshot,
+      state: {
+        ...state,
+        recordings: [{ id: 7, ms: 640, bytes: payload.length }],
+      },
+    };
+    const controller = mediaControllerFor(device);
+    const scope = controller.deviceId;
+    try {
+      expect(controller.downloadRecording(7, 'vlr')).toBe(true);
+      deliver(fake, 7, payload);
+      await consumeDownloadedRecording(controller, scope);
+      expect(downloads.at(-1)?.name).toBe('vanling-recording-7.vlr');
+      const blob = urls.create.mock.calls.at(-1)?.[0] as Blob;
+      expect(blob.type).toBe('application/octet-stream');
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      expect(parseVlrPayload(bytes)).toEqual(payload);
+      const view = new DataView(bytes.buffer);
+      expect(view.getUint32(12, true)).toBe(3);
+      expect(view.getUint32(16, true)).toBe(640);
+      expect(view.getUint32(20, true)).toBe(payload.length);
+      expect(getFeedback(scope)).toMatchObject({
+        message: 'media.recordingDownloaded',
+        tone: 'ok',
       });
     } finally {
       vi.unstubAllGlobals();

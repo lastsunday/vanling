@@ -43,6 +43,9 @@ const MediaPanel = lazy(() =>
 );
 const AttitudePanel = lazy(() => import('./workspace/AttitudePanel'));
 const SystemPanel = lazy(() => import('./workspace/SystemPanel'));
+const FilesPanel = lazy(() =>
+  import('./workspace/FilesPanel').then((module) => ({ default: module.FilesPanel })),
+);
 const RemoteMirrorPage = lazy(() =>
   import('../pages/RemoteMirrorPage').then((module) => ({ default: module.RemoteMirrorPage })),
 );
@@ -89,7 +92,7 @@ function fieldsForTab(
     }
     return fields.length > 0 ? fields : [...KNOWN_FIELDS];
   }
-  if (tab === 'mirror' || tab === 'scene') {
+  if (tab === 'mirror' || tab === 'scene' || tab === 'files') {
     return fieldsForView(tab) ?? [];
   }
   const group: readonly View[] =
@@ -352,6 +355,10 @@ export function DeviceWorkspace({
               entry={entry}
               display={{ state, send, online, views: resolved.views }}
             />
+          </Suspense>
+        ) : current === 'files' ? (
+          <Suspense fallback={<PanelFallback />}>
+            <FilesPanel session={session} online={online} state={state} send={send} />
           </Suspense>
         ) : current === 'system' ? (
           <Suspense fallback={<PanelFallback />}>

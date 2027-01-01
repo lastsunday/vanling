@@ -15,6 +15,7 @@ export type SectionId =
   | 'server'
   | 'environment'
   | 'clock'
+  | 'files'
   | 'mirror'
   | 'scene';
 
@@ -25,6 +26,7 @@ export type SectionGroup =
   | 'attitude'
   | 'system'
   | 'sensor'
+  | 'files'
   | 'remote';
 
 const SECTION_GROUP: Record<SectionId, SectionGroup> = {
@@ -40,6 +42,7 @@ const SECTION_GROUP: Record<SectionId, SectionGroup> = {
   server: 'system',
   environment: 'sensor',
   clock: 'sensor',
+  files: 'files',
   mirror: 'remote',
   scene: 'remote',
 };
@@ -132,6 +135,9 @@ export function availableSections(resolved: ResolvedManifest, state: DeviceState
   if (views.has('system')) {
     sections.push('system');
   }
+  if (views.has('files') && (state.backed & BACKED.files) !== 0) {
+    sections.push('files');
+  }
   if (views.has('mirror')) {
     sections.push('mirror');
   }
@@ -158,6 +164,9 @@ export function selectionForSection(id: SectionId | null): string {
   if (id === 'system-network' || id === 'system' || id === 'server') {
     return 'system';
   }
+  if (id === 'files') {
+    return 'files';
+  }
   if (id === 'environment' || id === 'clock') {
     return 'overview';
   }
@@ -175,6 +184,7 @@ export type ConsoleTabId =
   | 'attitude'
   | 'mirror'
   | 'scene'
+  | 'files'
   | 'system'
   | 'modules';
 export type ConsoleTabGroup = 'home' | 'control' | 'system' | 'other';
@@ -194,6 +204,7 @@ const TAB_LABEL: Record<ConsoleTabId, string> = {
   attitude: 'device.tabs.attitude',
   mirror: 'device.tabs.mirror',
   scene: 'device.tabs.scene',
+  files: 'device.tabs.files',
   system: 'device.tabs.system',
   modules: 'device.tabs.modules',
 };
@@ -206,6 +217,7 @@ const TAB_GROUP: Record<ConsoleTabId, ConsoleTabGroup> = {
   attitude: 'control',
   mirror: 'control',
   scene: 'control',
+  files: 'control',
   system: 'system',
   modules: 'other',
 };
@@ -245,6 +257,9 @@ export function consoleTabs(
   if (resolved.views.includes('scene')) {
     tabs.push(tab('scene'));
   }
+  if (present.has('files')) {
+    tabs.push(tab('files'));
+  }
   if (present.has('system-network') || present.has('system')) {
     tabs.push(tab('system'));
   }
@@ -269,6 +284,7 @@ export function tabForSelection(selection: string): ConsoleTabId | null {
     case 'attitude':
     case 'mirror':
     case 'scene':
+    case 'files':
     case 'system':
     case 'modules':
       return normalized;

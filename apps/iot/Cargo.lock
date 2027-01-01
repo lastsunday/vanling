@@ -1548,6 +1548,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "exfat-embedded"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa8da8a6412a67dee9614f15b29de7f174d953de7911be0598da47cefe79f099"
+
+[[package]]
 name = "ff"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1888,19 +1894,24 @@ dependencies = [
 name = "iot-bsp-esp"
 version = "0.1.0"
 dependencies = [
+ "aligned",
+ "block-device-driver",
  "embassy-embedded-hal",
  "embassy-executor",
  "embassy-futures",
  "embassy-sync 0.8.0",
  "embedded-hal 1.0.0",
+ "embedded-hal-async",
  "esp-bootloader-esp-idf",
  "esp-hal",
  "esp-hal-smartled",
  "esp-radio",
+ "exfat-embedded",
  "iot-chip-esp",
  "iot-core",
  "log",
  "mipidsi",
+ "sdio",
  "smart-leds",
 ]
 

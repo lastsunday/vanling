@@ -40,6 +40,7 @@ CHIP_COMPONENTS=(
   "audio"
   "audio-out"
   "camera"
+  "sdcard"
   # The radio, alone. Four things make it the case rule 5 exists for: it reaches into
   # the chip layer (`iot-chip-esp?/radio`, which is the driver's heap), so a build
   # listing only `wifi` proves the component names the heap itself rather than

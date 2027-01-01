@@ -44,6 +44,7 @@ pub const SECTIONS: [Group; 3] = [
             PageId::Env,
             PageId::Clock,
             PageId::System,
+            PageId::Files,
         ],
     },
     Group {
@@ -256,6 +257,7 @@ pub fn page_name(page: PageId) -> Msg {
         PageId::Scroll => Msg::PageScroll,
         PageId::Lighting => Msg::PageLighting,
         PageId::Rgb => Msg::PageRgb,
+        PageId::Files => Msg::PageFiles,
         PageId::Headless => Msg::Brand,
     }
 }

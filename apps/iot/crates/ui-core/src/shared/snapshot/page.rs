@@ -2,7 +2,10 @@
 
 use crate::drivers::http::URL_BYTES;
 use crate::light::Rgb;
-use crate::shared::model::{MonthDay, NetworkView, SNTP_SERVER_BYTES, ScrollBarMode, TimeOfDay};
+use crate::shared::model::{
+    FILE_NAME_BYTES, FILE_ROWS, FileError, FilePath, MonthDay, NetworkView, SNTP_SERVER_BYTES,
+    ScrollBarMode, TimeOfDay,
+};
 use crate::shared::route::PageId;
 use crate::shared::ui::foundation::selection::Selection;
 use crate::shared::ui::interaction::scroll::{BAR, Scroll};
@@ -436,6 +439,67 @@ pub struct ScrollDemoSnapshot {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FileDialog {
+    #[default]
+    None,
+    Delete(u8),
+    NewFolder,
+    Rename(u8),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FileRow {
+    pub name: [u8; FILE_NAME_BYTES],
+    pub name_len: u8,
+    pub is_dir: bool,
+    pub size: u64,
+    pub playable: bool,
+    pub playing: bool,
+}
+
+impl FileRow {
+    pub fn name(&self) -> &[u8] {
+        &self.name[..usize::from(self.name_len).min(FILE_NAME_BYTES)]
+    }
+
+    pub fn set_name(&mut self, bytes: &[u8]) {
+        let len = bytes.len().min(FILE_NAME_BYTES);
+        self.name = [0; FILE_NAME_BYTES];
+        self.name[..len].copy_from_slice(&bytes[..len]);
+        self.name_len = len as u8;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FilesSnapshot {
+    pub path: FilePath,
+    pub rows: [FileRow; FILE_ROWS],
+    pub row_count: u8,
+    pub total: u16,
+    pub page: u16,
+    pub pages: u16,
+    pub can_prev: bool,
+    pub can_next: bool,
+    pub has_space: bool,
+    pub space_total: u64,
+    pub space_free: u64,
+    pub busy: bool,
+    pub loaded: bool,
+    pub error: Option<FileError>,
+    pub dialog: FileDialog,
+    pub text: Text<FILE_NAME_BYTES>,
+    pub focused: bool,
+    pub invalid: bool,
+    pub playing: Option<u8>,
+}
+
+impl FilesSnapshot {
+    pub fn rows(&self) -> &[FileRow] {
+        &self.rows[..usize::from(self.row_count).min(FILE_ROWS)]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ListSnapshot {
     pub view: list::ListViewData,
     /// The loaded prefix and the deletions, which the painter rebuilds its rows from.
@@ -519,6 +583,7 @@ pub struct PageSnapshot {
     pub records: RecordsSnapshot,
     pub list: ListSnapshot,
     pub scroll_demo: ScrollDemoSnapshot,
+    pub files: FilesSnapshot,
 }
 
 // Compare the page payloads most likely to animate first, keeping the common change to a few
@@ -544,6 +609,7 @@ impl PartialEq for PageSnapshot {
             && self.clock == other.clock
             && self.network == other.network
             && self.scroll_demo == other.scroll_demo
+            && self.files == other.files
     }
 }
 
@@ -581,6 +647,7 @@ impl PageSnapshot {
             records,
             list,
             scroll_demo,
+            files,
         } = self;
         *network == other.network
             && scroll.settled() == other.scroll.settled()
@@ -601,6 +668,7 @@ impl PageSnapshot {
             && *records == other.records
             && *list == other.list
             && *scroll_demo == other.scroll_demo
+            && *files == other.files
     }
 }
 
@@ -659,6 +727,7 @@ impl PageSnapshot {
                 PageId::Records => self.records == other.records,
                 PageId::List => self.list == other.list,
                 PageId::Scroll => self.scroll_demo == other.scroll_demo,
+                PageId::Files => self.files == other.files,
                 _ => true,
             }
     }

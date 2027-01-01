@@ -1,4 +1,5 @@
 import { wsEndpoint } from './endpoint';
+import { parseFilesEvent, type FilesEvent } from './fileProtocol';
 import { deviceIdFromMac, normalizeMac, verifyDeviceIdentity } from './identity';
 import { DEFAULT_RESOURCE_TIER, type ResourceTier } from './media';
 import {
@@ -18,6 +19,8 @@ const REBOOT_RECONNECT_MS = 600;
 /** Absorbs the firmware's one-second resume tick before redialing a known server pause. */
 const PAUSE_RESUME_GRACE_MS = 500;
 const PROBE_TIMEOUT_MS = 4_000;
+/** How long one correlated `files` request may wait before the page gives up. */
+export const REQUEST_TIMEOUT_MS = 15_000;
 
 export interface MediaOptions {
   audio?: boolean;
@@ -46,6 +49,7 @@ export interface ConnectionCallbacks {
   onDevice: (device: DeviceInfo) => void;
   onManifest: (manifest: Manifest) => void;
   onError: (message: string) => void;
+  onFiles?: (event: FilesEvent) => void;
 }
 
 /** The socket surface the media bench drives, independent of which session owns the wire. */
@@ -188,6 +192,14 @@ export class DeviceConnection {
   private ready = false;
   private fields: string[] | null = null;
   private readonly binary = new Set<(payload: ArrayBuffer) => void>();
+  private readonly pending = new Map<
+    number,
+    {
+      resolve: (body: Record<string, unknown>) => void;
+      reject: (error: Error) => void;
+      timer: number;
+    }
+  >();
 
   private video: WebSocket | null = null;
   private videoWanted = false;
@@ -280,6 +292,38 @@ export class DeviceConnection {
       return false;
     }
     return this.sendJson({ t: 'speaker', id: this.nextId++ });
+  }
+
+  /** Sends one `files` verb and resolves with the matching `ack.files` body. */
+  requestFiles(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (!this.verified) {
+      return Promise.reject(new Error('not connected'));
+    }
+    const socket = this.controlSocket();
+    if (!socket) {
+      return Promise.reject(new Error('not connected'));
+    }
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = window.setTimeout(() => {
+        this.pending.delete(id);
+        reject(new Error('request timed out'));
+      }, REQUEST_TIMEOUT_MS);
+      this.pending.set(id, { resolve, reject, timer });
+      if (!this.sendJson({ t: 'op', id, op: 'files', ...body })) {
+        window.clearTimeout(timer);
+        this.pending.delete(id);
+        reject(new Error('not connected'));
+      }
+    });
+  }
+
+  private rejectPending(reason: string): void {
+    for (const entry of this.pending.values()) {
+      window.clearTimeout(entry.timer);
+      entry.reject(new Error(reason));
+    }
+    this.pending.clear();
   }
 
   sendBinary(frame: Uint8Array): boolean {
@@ -464,6 +508,7 @@ export class DeviceConnection {
 
   close() {
     this.stopped = true;
+    this.rejectPending('connection closed');
     window.clearTimeout(this.timer);
     this.closeVideo();
     this.socket?.close();
@@ -476,6 +521,7 @@ export class DeviceConnection {
 
   /** Marks the device offline at once and redials once its reboot grace has passed. */
   private restartAfterReboot(): void {
+    this.rejectPending('connection lost');
     const socket = this.socket;
     this.socket = null;
     this.verified = false;
@@ -503,6 +549,7 @@ export class DeviceConnection {
     if (!socket) {
       return;
     }
+    this.rejectPending('device identity mismatch');
     this.socket = null;
     this.verified = false;
     this.ready = false;
@@ -569,6 +616,7 @@ export class DeviceConnection {
       if (this.socket !== socket) {
         return;
       }
+      this.rejectPending('connection lost');
       this.socket = null;
       this.verified = false;
       this.ready = false;
@@ -595,7 +643,10 @@ export class DeviceConnection {
       d?: Record<string, unknown>;
       device?: unknown;
       manifest?: unknown;
+      files?: unknown;
       msg?: string;
+      transfer?: unknown;
+      event?: unknown;
     };
     try {
       message = JSON.parse(text) as typeof message;
@@ -610,7 +661,37 @@ export class DeviceConnection {
       return;
     }
     if (message.t === 'err') {
+      const pending =
+        message.id !== undefined ? this.pending.get(message.id) : undefined;
+      if (pending) {
+        window.clearTimeout(pending.timer);
+        this.pending.delete(message.id!);
+        pending.reject(new Error(message.msg ?? 'request failed'));
+        return;
+      }
       this.callbacks.onError(message.msg ?? 'device refused the command');
+      return;
+    }
+    if (message.t === 'ack') {
+      const pending =
+        message.id !== undefined ? this.pending.get(message.id) : undefined;
+      if (pending) {
+        window.clearTimeout(pending.timer);
+        this.pending.delete(message.id!);
+        const body = message.files;
+        pending.resolve(
+          body && typeof body === 'object'
+            ? (body as Record<string, unknown>)
+            : {},
+        );
+      }
+      return;
+    }
+    if (message.t === 'files') {
+      const event = parseFilesEvent(message);
+      if (event) {
+        this.callbacks.onFiles?.(event);
+      }
       return;
     }
     if (message.t === 'describe' || message.t === 'manifest') {

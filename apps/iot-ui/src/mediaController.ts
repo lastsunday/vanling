@@ -28,6 +28,7 @@ import {
 } from './deviceActions';
 import type { DeviceState, Recording } from './schemas';
 import { flashFeedback } from './feedback';
+import { encodeVlrRecording } from './files';
 import {
   preferredServerStopMode,
   serverStopAction,
@@ -163,7 +164,7 @@ export interface RecordingDownload {
   total: number;
 }
 
-export type RecordingFormat = 'wav' | 'opus';
+export type RecordingFormat = 'wav' | 'opus' | 'vlr';
 
 export interface DownloadedRecording {
   id: number;
@@ -2332,19 +2333,33 @@ export async function consumeDownloadedRecording(
   });
   let saved: { blob: Blob; name: string } | null = null;
   let feedback = 'media.recordingDownloaded';
-  if (done.format === 'wav') {
-    try {
-      saved = make(await recordingWav(done.bytes), 'audio/wav', 'wav');
-    } catch {
-      feedback = 'media.recordingWavUnavailable';
+  const source = () => {
+    const recording = controller
+      .getSnapshot()
+      .recordings.find((item) => item.id === done.id);
+    return make(
+      encodeVlrRecording(done.id, recording?.ms ?? 0, done.bytes),
+      'application/octet-stream',
+      'vlr',
+    );
+  };
+  if (done.format === 'vlr') {
+    saved = source();
+  } else {
+    if (done.format === 'wav') {
+      try {
+        saved = make(await recordingWav(done.bytes), 'audio/wav', 'wav');
+      } catch {
+        feedback = 'media.recordingWavUnavailable';
+      }
     }
-  }
-  if (saved === null) {
-    try {
-      saved = make(recordingOgg(done.bytes), 'audio/ogg', 'opus');
-    } catch {
-      feedback = 'media.recordingDownloadRaw';
-      saved = make(done.bytes, 'application/octet-stream', 'vlr');
+    if (saved === null) {
+      try {
+        saved = make(recordingOgg(done.bytes), 'audio/ogg', 'opus');
+      } catch {
+        feedback = 'media.recordingDownloadRaw';
+        saved = source();
+      }
     }
   }
   const { blob, name } = saved;

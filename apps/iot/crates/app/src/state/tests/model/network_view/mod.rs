@@ -63,6 +63,7 @@ fn booted(boot: Boot) -> DeviceManager {
 fn on_network_page() -> DeviceManager {
     booted(Boot {
         backed: Backed {
+            files: false,
             network: true,
             ..Backed::NONE
         },
@@ -130,6 +131,7 @@ fn type_letter(manager: &mut DeviceManager, wanted: u8, at_ms: u32) {
 fn eight_rows() -> DeviceManager {
     let mut manager = landed(DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: true,
             ..Backed::NONE
         },

@@ -99,6 +99,39 @@ describe('manifest resolution', () => {
     ).toEqual(['system', 'display']);
   });
 
+  it('maps the files module and synthesizes it from the storage capability', () => {
+    expect(fieldsForView('files')).toEqual(['backed', 'sensors']);
+    const withFiles = resolveManifest(
+      {
+        ...manifest,
+        modules: [
+          ...manifest.modules,
+          {
+            type: 'files',
+            instance: 0,
+            version: '1.0',
+            fields: ['backed', 'sensors'],
+            groups: ['files'],
+            actions: ['files'],
+            assets: [],
+          },
+        ],
+      },
+      state,
+    );
+    expect(withFiles.views).toContain('files');
+    expect(withFiles.viewLabels.files).toBe('nav.files');
+    const files = withFiles.modules.find((item) => item.module.type === 'files');
+    expect(files).toMatchObject({ key: 'files:0', view: 'files', generic: false });
+
+    const synthesized = resolveManifest(null, { ...state, backed: 31 | 64 });
+    expect(synthesized.views).toContain('files');
+    const module = synthesized.modules.find((item) => item.module.type === 'files');
+    expect(module?.module.groups).toEqual(['files']);
+    expect(module?.module.actions).toEqual(['files']);
+    expect(resolveManifest(null, { ...state, backed: 31 }).views).not.toContain('files');
+  });
+
   it('exposes explicit field subscriptions per view', () => {
     expect(fieldsForView('system')).toContain('server');
     expect(fieldsForView('display')).toContain('display');

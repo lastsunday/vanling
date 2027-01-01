@@ -35,6 +35,7 @@ fn layout(page: &MenuPage) -> Layout {
 }
 
 const ALL: Backed = Backed {
+    files: false,
     motion: Some(MotionCapabilities::EMPTY),
     audio: true,
     playback: true,

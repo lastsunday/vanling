@@ -10,6 +10,7 @@ pub mod data;
 pub mod env;
 pub mod extended;
 pub mod feedback;
+pub mod files;
 pub mod gesture;
 pub mod http;
 pub mod input;

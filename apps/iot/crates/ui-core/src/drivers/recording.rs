@@ -1,9 +1,14 @@
-//! Saved microphone recordings on flash: fixed slots, framed Opus payloads, and the
-//! metadata sector that makes a finished slot listable without scanning its frames.
+//! Saved microphone recordings: framed Opus payloads behind a CRC-checked VLR1 metadata
+//! block, on the flash partition or as one file per slot on removable storage.
+
+mod tf;
+
+pub use tf::TfStore;
 
 use alloc::vec::Vec;
 
 use crate::drivers::credentials::{FlashRegion, RegionError};
+use crate::drivers::storage::StorageError;
 
 /// One flash erase sector: metadata lives here so finalizing never touches the payload.
 pub const METADATA_BYTES: u32 = 4096;
@@ -34,6 +39,7 @@ pub enum Opened {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum RecordError {
     Region(RegionError),
+    Storage(StorageError),
     InvalidFrame,
     Full,
     Busy,
@@ -43,6 +49,15 @@ pub enum RecordError {
 impl From<RegionError> for RecordError {
     fn from(error: RegionError) -> Self {
         Self::Region(error)
+    }
+}
+
+impl From<StorageError> for RecordError {
+    fn from(error: StorageError) -> Self {
+        match error {
+            StorageError::NoSpace => Self::Full,
+            other => Self::Storage(other),
+        }
     }
 }
 
@@ -61,6 +76,10 @@ pub trait Recordings: Send {
     fn slots(&self) -> usize;
     fn is_recording(&self) -> bool;
     fn active_id(&self) -> Option<u8>;
+    /// Path of the file a recording is being written to, when the store keeps files.
+    fn active_path(&self) -> Option<alloc::string::String> {
+        None
+    }
     fn recordings(&self) -> Vec<Recording>;
     fn recording(&self, id: u8) -> Option<Recording>;
     fn start(&mut self) -> Result<u8, RecordError>;
@@ -239,9 +258,7 @@ impl<R: FlashRegion> Store<R> {
             active.flush(&mut self.region, active.slot)?;
         }
         let mut frame = [0u8; MAX_FRAME_BYTES + FRAME_HEAD_BYTES + FRAME_ALIGN];
-        let len = opus.len() as u16;
-        frame[..2].copy_from_slice(&len.to_be_bytes());
-        frame[2..2 + opus.len()].copy_from_slice(opus);
+        encode_frame(&mut frame, opus);
         let active = self.active.as_mut().expect("checked above");
         active.staged.extend_from_slice(&frame[..aligned]);
         active.used += aligned as u32;
@@ -403,6 +420,14 @@ const STAGE_BYTES: usize = 4096;
 
 fn frame_bytes(len: usize) -> usize {
     (FRAME_HEAD_BYTES + len).next_multiple_of(FRAME_ALIGN)
+}
+
+fn encode_frame(frame: &mut [u8; MAX_FRAME_BYTES + FRAME_HEAD_BYTES + FRAME_ALIGN], opus: &[u8]) {
+    let len = opus.len() as u16;
+    frame[..FRAME_HEAD_BYTES].copy_from_slice(&len.to_be_bytes());
+    frame[FRAME_HEAD_BYTES..FRAME_HEAD_BYTES + opus.len()].copy_from_slice(opus);
+    let aligned = frame_bytes(opus.len());
+    frame[FRAME_HEAD_BYTES + opus.len()..aligned].fill(0);
 }
 
 struct Meta {

@@ -808,7 +808,7 @@ fn every_api_answer_head_fits_the_piece_buffer() {
 fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
     let mut state = WebState::default();
     state.roles[0] = 2;
-    state.backed = 1 | 2 | 4 | 8 | 16 | 32;
+    state.backed = 1 | 2 | 4 | 8 | 16 | 32 | 64;
     let mut out = [0u8; 2_048];
     let mut sink = Bounded::new(&mut out);
     assert!(write_manifest(&mut sink, Some(&state)));
@@ -827,6 +827,7 @@ fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
         "playback",
         "camera",
         "recording",
+        "files",
     ] {
         assert!(
             text.contains(&format!(r#""type":"{ty}""#)),
@@ -847,13 +848,19 @@ fn the_manifest_follows_the_board_capabilities_and_keeps_assets_optional() {
     assert!(text.contains(r#""groups":["media"]"#), "{text}");
     assert!(
         text.contains(
-            r#""actions":["page","settings","cert","reboot","web","web-config","clock","timezone","sntp","sntp-sync","pcf-channel","pcf-preset"]"#
+            r#""actions":["page","settings","cert","reboot","web","web-config","clock","timezone","sntp","sntp-sync","pcf-channel","pcf-preset","log-config"]"#
         ),
         "{text}"
     );
     assert!(
         text.contains(
             r#"{"type":"recording","instance":0,"version":"1.0","fields":["recordings"],"groups":["media"],"actions":["recording"]}"#
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            r#"{"type":"files","instance":0,"version":"1.0","fields":["backed","sensors"],"groups":["files"],"actions":["files"]}"#
         ),
         "{text}"
     );
@@ -1110,6 +1117,60 @@ fn pcf_actions_validate_address_channel_kind_and_preset() {
         Some(crate::shared::model::PcfChannelKind::Ldr),
         "the route edits the channel it names and keeps the rest"
     );
+}
+
+#[test]
+fn the_log_config_action_validates_ranges_and_carries_all_fields() {
+    use crate::shared::model::LogConfig;
+
+    let ctx = context(false, None);
+    let object = Object::parse(
+        br#"{"op":"log-config","enabled":false,"flush_secs":30,"segment_bytes":131072,"total_bytes":1048576,"retention_days":7}"#,
+    )
+    .expect("an object");
+    let verb = dispatch("log-config", &object, &ctx).expect("a log config verb");
+    assert_eq!(
+        verb.intent,
+        Some(BusinessIntent::System(SystemIntent::SetLogConfig(
+            LogConfig {
+                enabled: false,
+                flush_interval_secs: 30,
+                segment_bytes: 131_072,
+                total_bytes: 1_048_576,
+                retention_days: 7,
+            }
+        )))
+    );
+    let legacy = Object::parse(
+        br#"{"op":"log-config","flush_secs":30,"segment_bytes":131072,"total_bytes":1048576,"retention_days":7}"#,
+    )
+    .expect("an object");
+    assert_eq!(
+        dispatch("log-config", &legacy, &ctx)
+            .expect("legacy payload")
+            .intent,
+        Some(BusinessIntent::System(SystemIntent::SetLogConfig(
+            LogConfig {
+                enabled: true,
+                flush_interval_secs: 30,
+                segment_bytes: 131_072,
+                total_bytes: 1_048_576,
+                retention_days: 7,
+            }
+        )))
+    );
+
+    for bad in [
+        br#"{"op":"log-config","flush_secs":4,"segment_bytes":131072,"total_bytes":1048576,"retention_days":7}"#.as_slice(),
+        br#"{"op":"log-config","flush_secs":30,"segment_bytes":1024,"total_bytes":1048576,"retention_days":7}"#,
+        br#"{"op":"log-config","flush_secs":30,"segment_bytes":131072,"total_bytes":1024,"retention_days":7}"#,
+        br#"{"op":"log-config","flush_secs":30,"segment_bytes":2097152,"total_bytes":1048576,"retention_days":7}"#,
+        br#"{"op":"log-config","flush_secs":30,"segment_bytes":131072,"total_bytes":1048576,"retention_days":0}"#,
+        br#"{"op":"log-config","flush_secs":30,"segment_bytes":131072,"total_bytes":1048576}"#,
+    ] {
+        let object = Object::parse(bad).expect("an object");
+        assert!(dispatch("log-config", &object, &ctx).is_err(), "{bad:?}");
+    }
 }
 
 #[test]

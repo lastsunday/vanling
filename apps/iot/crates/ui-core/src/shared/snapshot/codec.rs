@@ -41,21 +41,23 @@ use crate::shared::ui::widgets::toast::Tone as ToastTone;
 use crate::shared::ui::widgets::wheel::WheelViewData;
 use crate::ui::{MAX_SCROLL_AREAS, Rect, ThemeId};
 
+use crate::shared::model::{FILE_NAME_BYTES, FILE_ROWS, FileError, FilePath};
+
 use super::{
     AdvancedSnapshot, AudioSnapshot as FrameAudioSnapshot, BreathSnapshot, ChartSnapshot,
     ClockSnapshot, DataSnapshot, EnvMenu, EnvSnapshot, ExtendedSnapshot, FeedbackSnapshot,
-    FrameSnapshot, HttpSnapshot, LightSnapshot, ListSnapshot, PageSnapshot, PlannerSnapshot,
-    PlaybackSnapshot, RecordingSnapshot, RecordsSnapshot, ScrollAreaViewData, ScrollDemoSnapshot,
-    ScrollFrame, ServerSnapshot, StatusSnapshot, SystemSnapshot, TextLine, TextSnapshot,
-    ToastSnapshot, TouchSnapshot, WidgetsSnapshot,
+    FileDialog, FileRow, FilesSnapshot, FrameSnapshot, HttpSnapshot, LightSnapshot, ListSnapshot,
+    PageSnapshot, PlannerSnapshot, PlaybackSnapshot, RecordingSnapshot, RecordsSnapshot,
+    ScrollAreaViewData, ScrollDemoSnapshot, ScrollFrame, ServerSnapshot, StatusSnapshot,
+    SystemSnapshot, TextLine, TextSnapshot, ToastSnapshot, TouchSnapshot, WidgetsSnapshot,
 };
 
 pub use super::FrameOverrides;
 
 pub const FRAME_MAGIC: [u8; 4] = *b"VSF1";
-pub const FRAME_VERSION: u8 = 11;
+pub const FRAME_VERSION: u8 = 12;
 pub const DELTA_MAGIC: [u8; 4] = *b"VSD1";
-pub const DELTA_VERSION: u8 = 11;
+pub const DELTA_VERSION: u8 = 12;
 pub const MAX_DECODED_BYTES: usize = 256 * 1024;
 
 /// Interning arena for the static strings and byte slices a decoded snapshot carries. The
@@ -2038,6 +2040,143 @@ fn decode_list_view(d: &mut Dec<'_, '_>) -> Option<ListViewData> {
     })
 }
 
+fn encode_file_error(e: &mut Enc, error: FileError) {
+    e.u8(match error {
+        FileError::Unavailable => 0,
+        FileError::NoSuchFile => 1,
+        FileError::AlreadyExists => 2,
+        FileError::NotADirectory => 3,
+        FileError::IsADirectory => 4,
+        FileError::DirectoryNotEmpty => 5,
+        FileError::InvalidPath => 6,
+        FileError::InvalidOffset => 7,
+        FileError::NoSpace => 8,
+        FileError::ReadOnly => 9,
+        FileError::Unsupported => 10,
+        FileError::Io => 11,
+        FileError::Busy => 12,
+        FileError::TooLarge => 13,
+        FileError::Other => 14,
+    });
+}
+
+fn decode_file_error(code: u8) -> Option<FileError> {
+    Some(match code {
+        0 => FileError::Unavailable,
+        1 => FileError::NoSuchFile,
+        2 => FileError::AlreadyExists,
+        3 => FileError::NotADirectory,
+        4 => FileError::IsADirectory,
+        5 => FileError::DirectoryNotEmpty,
+        6 => FileError::InvalidPath,
+        7 => FileError::InvalidOffset,
+        8 => FileError::NoSpace,
+        9 => FileError::ReadOnly,
+        10 => FileError::Unsupported,
+        11 => FileError::Io,
+        12 => FileError::Busy,
+        13 => FileError::TooLarge,
+        14 => FileError::Other,
+        _ => return None,
+    })
+}
+
+fn encode_files(e: &mut Enc, files: &FilesSnapshot) {
+    e.bytes(files.path.as_bytes());
+    e.u8(files.row_count);
+    for row in files.rows() {
+        e.bytes(row.name());
+        e.bool(row.is_dir);
+        e.u64(row.size);
+        e.bool(row.playable);
+        e.bool(row.playing);
+    }
+    e.u16(files.total);
+    e.u16(files.page);
+    e.u16(files.pages);
+    e.bool(files.can_prev);
+    e.bool(files.can_next);
+    e.bool(files.has_space);
+    e.u64(files.space_total);
+    e.u64(files.space_free);
+    e.bool(files.busy);
+    e.bool(files.loaded);
+    opt(e, files.error, encode_file_error);
+    e.u8(match files.dialog {
+        FileDialog::None => 0,
+        FileDialog::Delete(index) => 1 + index.min(FILE_ROWS as u8 - 1),
+        FileDialog::NewFolder => 8,
+        FileDialog::Rename(index) => 9 + index.min(FILE_ROWS as u8 - 1),
+    });
+    encode_text(e, &files.text);
+    e.bool(files.focused);
+    e.bool(files.invalid);
+    opt(e, files.playing, |e, id| e.u8(id));
+}
+
+fn decode_files(d: &mut Dec<'_, '_>) -> Option<FilesSnapshot> {
+    let path = FilePath::from_bytes(d.bytes()?)?;
+    let row_count = d.u8()?;
+    if usize::from(row_count) > FILE_ROWS {
+        return None;
+    }
+    let mut rows = [FileRow::default(); FILE_ROWS];
+    for row in &mut rows[..usize::from(row_count)] {
+        let name = d.bytes()?;
+        if name.len() > FILE_NAME_BYTES {
+            return None;
+        }
+        row.set_name(name);
+        row.is_dir = d.bool()?;
+        row.size = d.u64()?;
+        row.playable = d.bool()?;
+        row.playing = d.bool()?;
+    }
+    let total = d.u16()?;
+    let page = d.u16()?;
+    let pages = d.u16()?;
+    let can_prev = d.bool()?;
+    let can_next = d.bool()?;
+    let has_space = d.bool()?;
+    let space_total = d.u64()?;
+    let space_free = d.u64()?;
+    let busy = d.bool()?;
+    let loaded = d.bool()?;
+    let error = read_opt(d, |d| decode_file_error(d.u8()?))?;
+    let dialog = match d.u8()? {
+        0 => FileDialog::None,
+        code @ 1..=6 if usize::from(code - 1) < FILE_ROWS => FileDialog::Delete(code - 1),
+        8 => FileDialog::NewFolder,
+        code @ 9..=14 if usize::from(code - 9) < FILE_ROWS => FileDialog::Rename(code - 9),
+        _ => return None,
+    };
+    let text = decode_text(d)?;
+    let focused = d.bool()?;
+    let invalid = d.bool()?;
+    let playing = read_opt(d, |d| d.u8())?;
+    Some(FilesSnapshot {
+        path,
+        rows,
+        row_count,
+        total,
+        page,
+        pages,
+        can_prev,
+        can_next,
+        has_space,
+        space_total,
+        space_free,
+        busy,
+        loaded,
+        error,
+        dialog,
+        text,
+        focused,
+        invalid,
+        playing,
+    })
+}
+
 fn encode_pages(e: &mut Enc, pages: &PageSnapshot) {
     encode_network_view(e, &pages.network);
     encode_scroll_frame(e, &pages.scroll);
@@ -2184,6 +2323,7 @@ fn encode_pages(e: &mut Enc, pages: &PageSnapshot) {
     e.u16(pages.list.loaded);
     e.u64(pages.list.removed);
     encode_scroll_mode(e, pages.scroll_demo.mode);
+    encode_files(e, &pages.files);
 }
 fn decode_pages(d: &mut Dec<'_, '_>) -> Option<PageSnapshot> {
     let network = decode_network_view(d)?;
@@ -2366,6 +2506,7 @@ fn decode_pages(d: &mut Dec<'_, '_>) -> Option<PageSnapshot> {
     let scroll_demo = ScrollDemoSnapshot {
         mode: decode_scroll_mode(d)?,
     };
+    let files = decode_files(d)?;
     Some(PageSnapshot {
         network,
         scroll,
@@ -2386,6 +2527,7 @@ fn decode_pages(d: &mut Dec<'_, '_>) -> Option<PageSnapshot> {
         records,
         list,
         scroll_demo,
+        files,
     })
 }
 
@@ -2507,6 +2649,7 @@ fn encode_frame_with(e: &mut Enc, s: &FrameSnapshot, overrides: &FrameOverrides)
     e.bool(backed.camera);
     e.bool(backed.network);
     e.bool(backed.recording);
+    e.bool(backed.files);
     for role in s.surface_roles {
         e.u8(role_code(role));
     }
@@ -2616,6 +2759,7 @@ fn decode_frame_body(d: &mut Dec<'_, '_>) -> Option<FrameSnapshot> {
         camera: d.bool()?,
         network: d.bool()?,
         recording: d.bool()?,
+        files: d.bool()?,
     };
     let mut surface_roles = [crate::shared::model::SurfaceRole::Absent; MAX_LIGHTS];
     for slot in &mut surface_roles {
@@ -3151,6 +3295,66 @@ mod tests {
         let mut arena = SnapshotArena::default();
         let decoded = decode_frame(&bytes, &mut arena).expect("decodes");
         assert_eq!(decoded, snapshot);
+    }
+
+    #[test]
+    fn files_browser_round_trips_every_field_and_dialog() {
+        let mut snapshot = FrameSnapshot::default();
+        snapshot.backed.files = true;
+        snapshot.pages.files = FilesSnapshot {
+            path: FilePath::parse("recordings").expect("valid fixture path"),
+            row_count: 2,
+            total: 14,
+            page: 1,
+            pages: 3,
+            can_prev: true,
+            can_next: true,
+            has_space: true,
+            space_total: 4 * 1024 * 1024,
+            space_free: 1536,
+            busy: true,
+            loaded: true,
+            error: Some(FileError::Busy),
+            dialog: FileDialog::Delete(2),
+            focused: true,
+            invalid: true,
+            playing: Some(3),
+            ..FilesSnapshot::default()
+        };
+        snapshot.pages.files.rows[0] = FileRow {
+            name: [b'x'; FILE_NAME_BYTES],
+            name_len: 8,
+            is_dir: true,
+            size: 0,
+            playable: false,
+            playing: false,
+        };
+        snapshot.pages.files.rows[0].set_name(b"records");
+        snapshot.pages.files.rows[1] = FileRow {
+            name: [0; FILE_NAME_BYTES],
+            name_len: 0,
+            is_dir: false,
+            size: 4096,
+            playable: true,
+            playing: true,
+        };
+        snapshot.pages.files.rows[1].set_name(b"recording-3.vlr");
+        snapshot.pages.files.text.octets[..5].copy_from_slice(b"draft");
+        snapshot.pages.files.text.len = 5;
+        snapshot.pages.files.text.cursor = 5;
+        for dialog in [
+            FileDialog::None,
+            FileDialog::NewFolder,
+            FileDialog::Rename(2),
+            FileDialog::Delete(0),
+        ] {
+            snapshot.pages.files.dialog = dialog;
+            let bytes = encode_frame(&snapshot);
+            let mut arena = SnapshotArena::default();
+            let decoded = decode_frame(&bytes, &mut arena).expect("decodes files");
+            assert_eq!(decoded.pages.files, snapshot.pages.files);
+            assert_eq!(decoded, snapshot);
+        }
     }
 
     #[test]

@@ -29,6 +29,8 @@ pub enum PageId {
     Env,
     Clock,
     System,
+    /// The TF card's files: browse, play, rename, delete and create folders.
+    Files,
     Text,
     Widgets,
     Advanced,
@@ -324,6 +326,15 @@ static RGB: Route = Route {
     timeout_ms: None,
 };
 
+static FILES: Route = Route {
+    path: "files",
+    needs: |backed| backed.files,
+    claim: motion_background,
+    role: None,
+    bootable: true,
+    timeout_ms: None,
+};
+
 static HTTP: Route = Route {
     path: "http",
     needs: |backed| backed.network,
@@ -353,7 +364,7 @@ static HEADLESS: Route = Route {
 
 impl PageId {
     /// The menu's display order; the wire code is the index and [`Self::next_page`] walks it.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 27] = [
         Self::Menu,
         Self::Input,
         Self::Attitude,
@@ -367,6 +378,7 @@ impl PageId {
         Self::Env,
         Self::Clock,
         Self::System,
+        Self::Files,
         Self::Text,
         Self::Widgets,
         Self::Advanced,
@@ -411,6 +423,7 @@ impl PageId {
             Self::Scroll => &SCROLL,
             Self::Lighting => &LIGHTING,
             Self::Rgb => &RGB,
+            Self::Files => &FILES,
             Self::Http => &HTTP,
             Self::Server => &SERVER,
             Self::Headless => &HEADLESS,

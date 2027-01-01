@@ -15,3 +15,11 @@ pub mod clock;
 
 #[cfg(feature = "lckfb-szpi-esp32s3")]
 pub mod motion;
+
+/// The TF slot: component mount, raw block reads and storage-trait file operations.
+#[cfg(feature = "lckfb-szpi-esp32s3")]
+pub mod sdcard;
+
+/// The TF recording store: container files, batched append, playback reads and delete.
+#[cfg(feature = "lckfb-szpi-esp32s3")]
+pub mod recording;

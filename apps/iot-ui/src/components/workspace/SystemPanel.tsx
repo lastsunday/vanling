@@ -34,6 +34,7 @@ import type { Cert, DeviceInfo, DeviceState } from '../../schemas';
 import type { SectionId } from '../../sections';
 import { CopyValueButton } from '../CopyValueButton';
 import { EndpointList } from '../EndpointList';
+import { LogSettings } from './LogSettings';
 
 const PHASES_MAP = ['off', 'scanning', 'connecting', 'connected', 'failed'] as const;
 
@@ -441,6 +442,7 @@ export function SystemSectionContent({
         />
         <KeySection entry={entry} onEdit={onEdit} onRemove={onRemove} />
         <CertSection entry={entry} send={send} sameOrigin={sameOrigin} online={online} />
+        <LogSettings state={state} send={send} online={online} compact />
       </Stack>
     );
   }
@@ -500,6 +502,14 @@ function SystemPanels(props: SystemSectionProps) {
             <div className="system-grid">
               <KeySection entry={entry} onEdit={onEdit} onRemove={onRemove} />
               <CertSection entry={entry} send={send} sameOrigin={sameOrigin} online={online} />
+            </div>
+          </section>
+          <section className="system-group">
+            <Text size="xs" c="dimmed" tt="uppercase" className="eyebrow system-group-title">
+              {t('system.groupLogs')}
+            </Text>
+            <div className="system-grid">
+              <LogSettings state={state} send={send} online={online} />
             </div>
           </section>
         </>

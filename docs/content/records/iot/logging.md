@@ -71,6 +71,22 @@ sort_by = "weight"
 
 判据是**一个模块一个标签**，不是一种外设一个标签：麦克风与喇叭是同一条采集/放音路径的两端，触摸与按键是同一条输入路径的两端，PSRAM 就是堆，背光是面板的一部分，射频只服务 Wi-Fi。
 
+## 系统主日志落盘：固定行环、完整行与可调刷盘
+
+`[测试]` `log::Log` 仍在 `chip-esp/src/logging.rs` 只格式化 `[hh:mm:ss.mmm] LEVEL - msg` 并写 USB CDC；同时把每行压入静态 8 KiB 行环（`ui-core/src/drivers/log_ring.rs` 的 `LineRing<8192>`，单行上限 256 B，满时丢最旧完整行并累计丢弃字节）。环里没有 SD I/O、没有堆分配、不调用 `log::`，不会从日志回调递归回日志；启动早期在协调器运行前的行留在环里，由 `SystemLogSystem` 在 core 0 的 tick 排空。
+
+`[测试]` `SystemLogWriter` 每 tick 最多排空 1 KiB，只把完整行写入当前文件，跨 tick/切日/切段的半行留在 RAM，文件不会以半行结束。存在有效本地时钟（`DeviceState::local_clock()`）时写 `logs/system-YYYYMMDD.log`，无合法时钟时写 `logs/system-uptime.log`，时钟恢复后切到日期文件；日期文件按 `system-YYYYMMDD-01.log` 等后缀切段。缓冲满 4 KiB 或达到配置的 flush 间隔就刷盘，默认 30 s（可设 5..600 s）；含 ` WARN - ` 或 ` ERROR - ` 的完整行写后立即刷盘，不等间隔；两次刷盘之间其余日志仍可能停在缓冲里，掉电会丢掉未刷部分。
+
+`[测试]` 保留策略只处理 `logs/system-*.log`：默认删除超过 30 天的日期文件，总量超过 2 MiB 时从最旧的非活动文件删起；当前活动文件经 `FilesHub::protect_writer` 登记，切日/切段时 `unprotect_writer` 后切保护；用户文件、录音、旧的 `logs/sensors.csv` 一律不删。存储失败保留未刷批次，60 s 后重试；无卡或 C6 没有写入器，串口照常。
+
+`[测试]` 设置 `LogConfig` 存凭据 `Store` 记录 v2（v1 可读、缺省用默认值），含 `enabled` 开关（默认开）与四项数值；夹紧 flush 5..600 s、分段 64 KiB..4 MiB、总量 256 KiB..16 MiB 且不小于分段、保留 1..365 天。为不改 12 B `LOG_CONFIG_BYTES` 与记录版本，关闭标记写入序列化 flush 字段的最高位 `0x8000`，旧记录该位为 0 因而读作开启。`WebState` 的 `sensors` 组暴露 `log_enabled` 与 `log_flush_secs`/`log_segment_bytes`/`log_total_bytes`/`log_retention_days`；`log-config` 动作要求四项数值齐全并接受可选 `enabled`（缺省 true），经 `SystemIntent::SetLogConfig` 落盘；manifest `system` 动作包含 `log-config`。iot-ui 的 `LogSettings` 位于 System 面板的 `system.groupLogs`（配置页与摘要区共用），含一个 Mantine `Switch` 与四个 `NumberInput`（KiB 显示、总量 ≥ 分段、离线禁用）；关闭开关会立即阻止新行入文件。写入器每次 tick 读取最新配置，变化时先 flush 关闭活动文件，再按新参数重开并重跑保留策略；关闭时丢弃残行并排空行环（至多 16 × 1 KiB）防止重新开启后补写旧行，已有日志文件保留，重新开启从新日志开始。
+
+`[测试，2027-01-01]` 宿主测试：`LineRing` 4 项（空环、顺序排空与续排、溢出丢最旧整行并计数、超大行丢弃不破坏环），`SystemLogWriter` 13 项（间隔刷盘、4 KiB 提前刷盘、无时钟降级与恢复、切日移保护、半行不跨切日/切文件、分段滚动、30 天到期、总量淘汰、失败保留重试、无存储惰性、配置间隔、关闭流/丢弃排队行、WARN/ERROR 立即刷盘），以及 `LogConfig` 夹紧、`enabled` 高位编解码与旧记录兼容、凭据 v2/v1 兼容、`FilesHub` 写保护路径、Web 路由（含可选 `enabled` 旧载荷）与设置持久化测试。`moon run iot:test-nopage` 258 项通过；`moon run iot-ui:test` 62 文件 582 项通过（含 `logSettings.spec.tsx` 4 项）；`moon run iot:lint`、`iot:lint-host`、`iot:lint-smoke`、`iot:check-host`、`iot:check-s3`、`iot:check-c6`、`iot:check-features`、`iot-ui:typecheck` 通过。
+
+`[实测，2027-01-01]` 最新 S3 产品固件（`IOT_PORT=<s3> moon run iot:flash-s3`，应用区 6,202,448/6,291,456 B，98.59%）经 watchdog 复位启动后，串口与 `/ws` 均可读：`logs/system-20270101.log`（13,118 B、175 行）与 `logs/system-uptime.log`（1,994 B、24 行）均列出并可完整下载。该日期文件在本次烧录前已有旧内容，故文件头保留先前固件留下的半行；本次启动追加的 55 行全部以 `[hh:mm:ss.mmm] LEVEL - ` 开头且以换行结束，无半行；时钟恢复前的启动段在 `system-uptime.log` 以完整行结束，恢复后的第一行在日期文件以完整 `[AUDIO] HPF corner walk…` 行开始，串口抓到的对应启动行与文件一致。对活动日期日志 `delete`/`rename` 均返回 `busy`；旧 `logs/sensors.csv`（454,112 B）仍在且未被改写。两次刷盘之间掉电会丢未刷缓冲；跨天/分段/30 天/总量/无卡/满卡未在真机复现，由上面的宿主测试覆盖。
+
+`[实测，2027-01-01]` 后续固件再次以 ELF 方式烧录 S3（应用区 6,213,808/6,291,456 B，98.77%）：串口 `[WEB] device key` 跨烧录与 watchdog 复位保持同一把；`/ws` 状态发布默认 `log_enabled=true`、flush 30 s、分段 524,288 B、总量 2,097,152 B、保留 30 天；发送 `log-config` 置 `enabled=false` 后新连接读到 false，watchdog 复位后仍为 false，期间 `logs/system-20270101.log` 保持 31,357 B、10 s 内未增长，旧 `logs/sensors.csv` 454,112 B 未变；重新置 `enabled=true` 后新连接恢复 true。WARN/ERROR 立即刷盘、默认 30 s 间隔的实际触发计时与缺 key 首次写盘未在真机触发，由宿主测试覆盖。
+
 ## `--no-reset` 用一个被动读，不碰芯片
 
 `[实测，2026-12-15]` `iot-tool log --no-reset` 原先走 `espflash monitor --no-reset`，它仍然进 `Using flash stub`，把应用停在那里：串口再无一行，`https://<ip>/` 与 ping 也一起不通——看上去像固件挂死，实际是芯片被监视器按住了。同一时刻 `cat /dev/cu.<port>` 一个字节不打扰，网络照跑。
@@ -79,6 +95,6 @@ sort_by = "weight"
 
 ## 已知缺口
 
-- **没有 post-mortem 环形缓冲**：日志只走 USB CDC，panic 或复位后最后几行是否到达取决于主机是否还在读。要看复位前现场只能抓串口。
+- **panic/复位前最后几行没有落盘保证**：RAM 行环只由协调器 tick 排空，panic 发生在排空前或卡不可用时最后几行仍只走 USB CDC；要留复位前现场仍须抓串口。有卡时已写入并刷盘的系统日志会留在 `logs/system-*.log`。
 - **`HPF_CORNER_WALK` 在产品构建里仍是 `true`**，与[音频记录](@/records/iot/audio.md)写的「生产构建关闭」不符。它开机走 8 个 corner 码、每个 3 s，`info` 下只留一行，但**它改变音频行为**；关掉它是一次音频决定，不是日志决定。
 - 面板没有读回：`[HW] panel present (declared)` 的 `declared` 就是这一句——日志能证明驱动接受了配置，不能证明像素对。

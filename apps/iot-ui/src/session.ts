@@ -1,12 +1,14 @@
 import { useSyncExternalStore } from 'react';
 import {
   DeviceConnection,
+  REQUEST_TIMEOUT_MS,
   type ConnectionStatus,
   type MediaBus,
   type MediaOptions,
   type VideoAsk,
 } from './connection';
 import type { DeviceEntry } from './devices';
+import type { FilesEvent } from './fileProtocol';
 import {
   localPermissionFor,
   watchLocalPermission,
@@ -61,6 +63,18 @@ type ChannelMessage =
   | { type: 'op'; tab: string; action: Action }
   | { type: 'media'; tab: string; options: MediaOptions }
   | { type: 'refresh'; tab: string }
+  | { type: 'files-request'; tab: string; requestId: number; body: Record<string, unknown> }
+  | {
+      type: 'files-response';
+      tab: string;
+      to: string;
+      requestId: number;
+      ok: boolean;
+      value?: Record<string, unknown>;
+      error?: string;
+    }
+  | { type: 'files-event'; tab: string; event: FilesEvent }
+  | { type: 'files-abort'; tab: string }
   | { type: 'binary'; tab: string; data: ArrayBuffer }
   | { type: 'video-binary'; tab: string; data: ArrayBuffer }
   | { type: 'video-open'; tab: string; ask: VideoAsk }
@@ -160,6 +174,16 @@ export class DeviceSession implements MediaBus {
   private sentFields: string[] | null | undefined = undefined;
   private readonly binaryHandlers = new Set<(payload: ArrayBuffer) => void>();
   private readonly videoHandlers = new Set<(payload: ArrayBuffer) => void>();
+  private readonly filesEventHandlers = new Set<(event: FilesEvent) => void>();
+  private readonly pendingFileRequests = new Map<
+    number,
+    {
+      resolve: (body: Record<string, unknown>) => void;
+      reject: (error: Error) => void;
+      timer: number;
+    }
+  >();
+  private nextFileRequest = 1;
   private snapshot: DeviceSnapshot = {
     status: 'connecting',
     device: null,
@@ -287,6 +311,54 @@ export class DeviceSession implements MediaBus {
       return this.connection?.sendMedia(options) ?? false;
     }
     return this.post({ type: 'media', tab: this.tab, options });
+  }
+
+  /** Sends one correlated `files` request, relaying through the leader tab when needed. */
+  requestFiles(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (this.closed) {
+      return Promise.reject(new Error('session closed'));
+    }
+    if (this.leader) {
+      const connection = this.connection;
+      return connection
+        ? connection.requestFiles(body)
+        : Promise.reject(new Error('not connected'));
+    }
+    if (!this.channel) {
+      return Promise.reject(new Error('session unavailable'));
+    }
+    const requestId = this.nextFileRequest++;
+    return new Promise((resolve, reject) => {
+      const timer = window.setTimeout(() => {
+        this.pendingFileRequests.delete(requestId);
+        reject(new Error('request timed out'));
+      }, REQUEST_TIMEOUT_MS);
+      this.pendingFileRequests.set(requestId, { resolve, reject, timer });
+      const sent = this.post({
+        type: 'files-request',
+        tab: this.tab,
+        requestId,
+        body,
+      });
+      if (!sent) {
+        window.clearTimeout(timer);
+        this.pendingFileRequests.delete(requestId);
+        reject(new Error('session unavailable'));
+      }
+    });
+  }
+
+  onFilesEvent(handler: (event: FilesEvent) => void): () => void {
+    this.filesEventHandlers.add(handler);
+    return () => this.filesEventHandlers.delete(handler);
+  }
+
+  private rejectFileRequests(reason: string): void {
+    for (const request of this.pendingFileRequests.values()) {
+      window.clearTimeout(request.timer);
+      request.reject(new Error(reason));
+    }
+    this.pendingFileRequests.clear();
   }
 
   /** Requests a fresh full state snapshot; followers relay through the leader tab. */
@@ -425,6 +497,7 @@ export class DeviceSession implements MediaBus {
     }
     this.connection?.close();
     this.connection = null;
+    this.rejectFileRequests('session closed');
     const channel = this.channel;
     if (channel) {
       channel.onmessage = null;
@@ -432,6 +505,7 @@ export class DeviceSession implements MediaBus {
       window.setTimeout(() => channel.close(), 0);
     }
     this.fieldRequests.clear();
+    this.filesEventHandlers.clear();
     this.listeners.clear();
   }
 
@@ -589,6 +663,7 @@ export class DeviceSession implements MediaBus {
     }
     this.releaseLease();
     this.post({ type: 'bye', tab: this.tab });
+    this.post({ type: 'files-abort', tab: this.tab });
     this.leader = false;
     this.connection?.close();
     this.connection = null;
@@ -611,6 +686,7 @@ export class DeviceSession implements MediaBus {
     if (this.closed || this.paused || !this.canConnect()) {
       return;
     }
+    this.rejectFileRequests('leader changed');
     this.leader = true;
     this.writeLease();
     this.post({ type: 'claim', tab: this.tab });
@@ -640,6 +716,7 @@ export class DeviceSession implements MediaBus {
     this.leader = false;
     this.connection?.close();
     this.connection = null;
+    this.post({ type: 'files-abort', tab: this.tab });
     this.post({ type: 'probe', tab: this.tab });
     this.sendOwnFieldRequests();
     this.patch({ status: 'connecting' }, false);
@@ -757,6 +834,40 @@ export class DeviceSession implements MediaBus {
           this.connection?.requestState();
         }
         break;
+      case 'files-request':
+        if (this.leader) {
+          this.relayFileRequest(message.requestId, message.tab, message.body);
+        }
+        break;
+      case 'files-response': {
+        if (this.leader || message.to !== this.tab) {
+          break;
+        }
+        const pending = this.pendingFileRequests.get(message.requestId);
+        if (!pending) {
+          break;
+        }
+        window.clearTimeout(pending.timer);
+        this.pendingFileRequests.delete(message.requestId);
+        if (message.ok) {
+          pending.resolve(message.value ?? {});
+        } else {
+          pending.reject(new Error(message.error ?? 'request failed'));
+        }
+        break;
+      }
+      case 'files-event':
+        if (!this.leader) {
+          for (const handler of this.filesEventHandlers) {
+            handler(message.event);
+          }
+        }
+        break;
+      case 'files-abort':
+        if (!this.leader) {
+          this.rejectFileRequests('connection lost');
+        }
+        break;
       case 'binary':
         if (this.leader) {
           this.connection?.sendBinary(new Uint8Array(message.data));
@@ -832,6 +943,38 @@ export class DeviceSession implements MediaBus {
     }
   }
 
+  private relayFileRequest(
+    requestId: number,
+    tab: string,
+    body: Record<string, unknown>,
+  ): void {
+    const reply = (
+      ok: boolean,
+      value?: Record<string, unknown>,
+      error?: string,
+    ) => {
+      this.post({
+        type: 'files-response',
+        tab: this.tab,
+        to: tab,
+        requestId,
+        ok,
+        ...(value !== undefined ? { value } : {}),
+        ...(error !== undefined ? { error } : {}),
+      });
+    };
+    const connection = this.connection;
+    if (!connection) {
+      reply(false, undefined, 'not connected');
+      return;
+    }
+    connection.requestFiles(body).then(
+      (value) => reply(true, value),
+      (error: unknown) =>
+        reply(false, undefined, error instanceof Error ? error.message : String(error)),
+    );
+  }
+
   private setFieldRequest(tab: string, owner: string, fields: string[] | null): void {
     const key = fieldKey(tab, owner);
     if (fields === null) {
@@ -890,6 +1033,9 @@ export class DeviceSession implements MediaBus {
         if (this.connection !== connection) {
           return;
         }
+        if (status !== 'open' && this.channel) {
+          this.post({ type: 'files-abort', tab: this.tab });
+        }
         this.patch({ status, ...(status === 'open' ? { error: null } : {}) });
       },
       onState: (state) => {
@@ -915,6 +1061,17 @@ export class DeviceSession implements MediaBus {
           return;
         }
         this.patch({ error: message });
+      },
+      onFiles: (event) => {
+        if (this.connection !== connection) {
+          return;
+        }
+        for (const handler of this.filesEventHandlers) {
+          handler(event);
+        }
+        if (this.channel) {
+          this.post({ type: 'files-event', tab: this.tab, event });
+        }
       },
     });
     connection.onBinary((payload) => {
@@ -950,6 +1107,7 @@ export class DeviceSession implements MediaBus {
     this.paused = true;
     this.writePaused(true);
     window.clearTimeout(this.claimTimer);
+    this.rejectFileRequests('session paused');
     this.connection?.close();
     this.connection = null;
     if (this.leader) {

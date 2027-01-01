@@ -3,7 +3,7 @@
 
 use core::any::TypeId;
 
-use super::RecordingCommand;
+use super::{FilePath, RecordingCommand};
 use crate::drivers::network::NetworkCommand;
 
 /// A device-level action the system boundary takes to the board's control surface.
@@ -11,6 +11,15 @@ use crate::drivers::network::NetworkCommand;
 pub enum SystemCommand {
     Reboot,
     SetClock(crate::shared::model::CivilTime),
+}
+
+/// Filesystem work the coordinator carries out on the storage task, never in render.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FileCommand {
+    List { path: FilePath, cursor: u16 },
+    Delete { path: FilePath },
+    Mkdir { path: FilePath },
+    Rename { from: FilePath, to: FilePath },
 }
 
 /// The outbound half of an applied intent: everything the model cannot do itself. HTTP is not
@@ -23,6 +32,8 @@ pub enum Command {
     Recording(RecordingCommand),
     /// The system boundary has a board-level action waiting.
     System(SystemCommand),
+    /// The file store has work waiting for the coordinator's tick.
+    Files(FileCommand),
 }
 
 impl Command {
@@ -33,6 +44,7 @@ impl Command {
             Self::Network(_) => TypeId::of::<NetworkCommand>(),
             Self::Recording(_) => TypeId::of::<RecordingCommand>(),
             Self::System(_) => TypeId::of::<SystemCommand>(),
+            Self::Files(_) => TypeId::of::<FileCommand>(),
         }
     }
 }
@@ -54,6 +66,14 @@ mod tests {
         assert_eq!(
             Command::System(SystemCommand::Reboot).type_id(),
             TypeId::of::<SystemCommand>()
+        );
+        assert_eq!(
+            Command::Files(FileCommand::List {
+                path: FilePath::parse("").unwrap(),
+                cursor: 0
+            })
+            .type_id(),
+            TypeId::of::<FileCommand>()
         );
     }
 }

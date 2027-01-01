@@ -76,6 +76,7 @@ fn a_link_that_is_coming_up_is_already_one_to_leave() {
 fn a_strip_leave_on_a_board_with_no_screen_is_done_rather_than_asked_about() {
     let mut manager = booted(Boot {
         backed: Backed {
+            files: false,
             network: true,
             ..Backed::NONE
         },

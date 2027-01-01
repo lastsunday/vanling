@@ -62,7 +62,7 @@ tasks:
   test-bsp:
     command: >-
       cargo test -p iot-bsp-esp --no-default-features
-      --features qmi8658,pca9557,es7210,es8311,gc2145,ft6336,bmp180,ds3231,pcf8591,dht12
+      --features qmi8658,pca9557,es7210,es8311,gc2145,ft6336,bmp180,ds3231,pcf8591,dht12,sdcard
     deps:
       - ~:check
 
@@ -203,6 +203,12 @@ tasks:
         --target xtensa-esp32s3-none-elf \
         -Z build-std=core,alloc \
         --no-default-features --features lckfb-szpi-esp32s3,sensors,console-auto
+      # The TF probes use the S3 board aggregate; `sdcard` is one of its board components.
+      bash ../../scripts/iot-xtensa.sh check -p iot-app \
+        --bin sdcard-probe --bin sdcard-format-probe --bin recording-probe \
+        --target xtensa-esp32s3-none-elf \
+        -Z build-std=core,alloc \
+        --no-default-features --features lckfb-szpi-esp32s3,console-auto
     inputs:
       - '@group(build-inputs)'
 
@@ -524,6 +530,48 @@ tasks:
     options:
       runInCI: false
 
+  # The TF slot: component mount, raw block reads and probe-owned storage operations.
+  probe-sdcard-s3:
+    script: |
+      bash ../../scripts/iot-xtensa.sh build --release -p iot-app --bin sdcard-probe \
+        --target xtensa-esp32s3-none-elf \
+        -Z build-std=core,alloc \
+        --no-default-features --features lckfb-szpi-esp32s3,console-auto
+    inputs:
+      - '@group(build-inputs)'
+    outputs:
+      - 'target/xtensa-esp32s3-none-elf/release/sdcard-probe'
+    options:
+      runInCI: false
+
+  # The TF recording store: start, batched append, reopen, playback reads, delete.
+  probe-recording-s3:
+    script: |
+      bash ../../scripts/iot-xtensa.sh build --release -p iot-app --bin recording-probe \
+        --target xtensa-esp32s3-none-elf \
+        -Z build-std=core,alloc \
+        --no-default-features --features lckfb-szpi-esp32s3,console-auto
+    inputs:
+      - '@group(build-inputs)'
+    outputs:
+      - 'target/xtensa-esp32s3-none-elf/release/recording-probe'
+    options:
+      runInCI: false
+
+  # Destructive one-shot bench setup: erases the card in the S3's TF slot, formats exFAT.
+  probe-sdcard-format-s3:
+    script: |
+      bash ../../scripts/iot-xtensa.sh build --release -p iot-app --bin sdcard-format-probe \
+        --target xtensa-esp32s3-none-elf \
+        -Z build-std=core,alloc \
+        --no-default-features --features lckfb-szpi-esp32s3,console-auto
+    inputs:
+      - '@group(build-inputs)'
+    outputs:
+      - 'target/xtensa-esp32s3-none-elf/release/sdcard-format-probe'
+    options:
+      runInCI: false
+
   # Credentials are build-time inputs named in FORWARDED_ENV:
   #   IOT_WIFI_SSID=home IOT_WIFI_PSK=secret moon run iot:probe-wifi-s3
   # A build without them still scans and says it has nothing to connect to.
@@ -583,6 +631,36 @@ tasks:
       cargo run --quiet -p iot-tool -- flash s3 target/xtensa-esp32s3-none-elf/release/clock-probe
     deps:
       - ~:probe-clock-s3
+    options:
+      persistent: true
+      cache: false
+      runInCI: false
+
+  flash-probe-sdcard-s3:
+    script: |
+      cargo run --quiet -p iot-tool -- flash s3 target/xtensa-esp32s3-none-elf/release/sdcard-probe
+    deps:
+      - ~:probe-sdcard-s3
+    options:
+      persistent: true
+      cache: false
+      runInCI: false
+
+  flash-probe-sdcard-format-s3:
+    script: |
+      cargo run --quiet -p iot-tool -- flash s3 target/xtensa-esp32s3-none-elf/release/sdcard-format-probe
+    deps:
+      - ~:probe-sdcard-format-s3
+    options:
+      persistent: true
+      cache: false
+      runInCI: false
+
+  flash-probe-recording-s3:
+    script: |
+      cargo run --quiet -p iot-tool -- flash s3 target/xtensa-esp32s3-none-elf/release/recording-probe
+    deps:
+      - ~:probe-recording-s3
     options:
       persistent: true
       cache: false

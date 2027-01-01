@@ -2,6 +2,7 @@
 
 mod capture;
 mod demand;
+mod files;
 mod governor;
 mod http;
 mod network;
@@ -11,6 +12,7 @@ mod playback;
 mod recording;
 mod status;
 mod system;
+mod system_log;
 mod voice;
 mod web;
 
@@ -27,6 +29,7 @@ use iot_core::ui::Layout;
 
 pub(crate) use self::capture::CaptureSystem;
 pub(crate) use self::demand::DemandSystem;
+pub(crate) use self::files::FilesSystem;
 pub(crate) use self::governor::GovernorSystem;
 pub(crate) use self::http::HttpSystem;
 pub(crate) use self::network::NetworkSystem;
@@ -36,6 +39,7 @@ pub(crate) use self::playback::PlaybackSystem;
 pub(crate) use self::recording::RecordingSystem;
 pub(crate) use self::status::StatusSystem;
 pub(crate) use self::system::SystemSystem;
+pub(crate) use self::system_log::SystemLogSystem;
 pub(crate) use self::voice::VoiceSystem;
 pub(crate) use self::web::WebSystem;
 
@@ -286,6 +290,7 @@ pub(crate) mod test_support {
     pub(crate) fn recording_manager() -> DeviceManager {
         DeviceManager::boot(Boot {
             backed: Backed {
+                files: false,
                 audio: true,
                 playback: true,
                 recording: true,
@@ -356,6 +361,7 @@ mod tests {
     fn manager() -> DeviceManager {
         DeviceManager::boot(Boot {
             backed: Backed {
+                files: false,
                 network: true,
                 ..Backed::NONE
             },

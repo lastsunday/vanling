@@ -21,6 +21,16 @@ pcf8591 = ["dep:embedded-hal"]
 dht12 = ["dep:embedded-hal"]
 ws2812 = ["dep:esp-hal", "dep:esp-hal-smartled", "dep:smart-leds"]
 st7789 = ["dep:esp-hal", "dep:embedded-hal", "dep:mipidsi", "dep:embassy-futures"]
+sdcard = [
+  "dep:esp-hal",
+  "esp-hal/unstable",
+  "esp-hal/__sdmmc",
+  "dep:exfat-embedded",
+  "dep:sdio",
+  "dep:block-device-driver",
+  "dep:aligned",
+  "dep:embedded-hal-async",
+]
 # Bench sensors probed together by the S3 sensor-only entry point. The S3 product feature
 # enables this from the app side, which also drops the shared product bus to 100 kHz for
 # PCF8591; the board feature alone keeps the 400 kHz product bus.
@@ -51,10 +61,15 @@ wifi = [
 
 esp32c6-devkitc-1 = ["button", "ws2812", "wifi", "esp-radio/esp32c6", "esp-bootloader-esp-idf/esp32c6"]
 # Board features are the hardware axis, so they contribute each component's chip feature.
-lckfb-szpi-esp32s3 = ["button", "pca9557", "qmi8658", "st7789", "screen", "backlight", "ft6336", "audio", "audio-out", "camera", "wifi", "dep:embassy-embedded-hal", "esp-radio/esp32s3", "esp-bootloader-esp-idf/esp32s3"]
+lckfb-szpi-esp32s3 = ["button", "pca9557", "qmi8658", "st7789", "screen", "backlight", "ft6336", "audio", "audio-out", "camera", "wifi", "sdcard", "dep:embassy-embedded-hal", "esp-radio/esp32s3", "esp-bootloader-esp-idf/esp32s3"]
 
 [dependencies]
 embedded-hal = { workspace = true, optional = true }
+aligned = { workspace = true, optional = true }
+block-device-driver = { workspace = true, optional = true }
+embedded-hal-async = { workspace = true, optional = true }
+exfat-embedded = { workspace = true, optional = true }
+sdio = { workspace = true, optional = true }
 embassy-embedded-hal = { workspace = true, optional = true }
 embassy-sync = { workspace = true, optional = true }
 iot-core = { workspace = true }

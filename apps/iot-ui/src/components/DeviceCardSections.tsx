@@ -69,6 +69,7 @@ import {
   DragIcon,
   EyeIcon,
   EyeOffIcon,
+  FolderIcon,
   InfoIcon,
   LampIcon,
   LockIcon,
@@ -108,6 +109,9 @@ const AttitudeSectionContent = lazy(() =>
 const SystemSectionContent = lazy(() =>
   import('./workspace/SystemPanel').then((module) => ({ default: module.SystemSectionContent })),
 );
+const FilesPanel = lazy(() =>
+  import('./workspace/FilesPanel').then((module) => ({ default: module.FilesPanel })),
+);
 const RemoteMirrorPage = lazy(() =>
   import('../pages/RemoteMirrorPage').then((module) => ({ default: module.RemoteMirrorPage })),
 );
@@ -128,6 +132,7 @@ const TITLE_KEYS: Record<SectionId, string> = {
   server: 'server',
   environment: 'environment',
   clock: 'clock',
+  files: 'files',
   mirror: 'mirror',
   scene: 'scene',
 };
@@ -158,6 +163,8 @@ function SectionGlyph({ id, size = 15 }: { id: SectionId; size?: number }) {
       return <ThermometerIcon size={size} />;
     case 'clock':
       return <ClockIcon size={size} />;
+    case 'files':
+      return <FolderIcon size={size} />;
     case 'mirror':
       return <MirrorIcon size={size} />;
     case 'scene':
@@ -916,6 +923,13 @@ function SectionBody({
   }
   if (section === 'clock') {
     return <ClockPanel state={state} send={send} />;
+  }
+  if (group === 'files') {
+    return (
+      <Suspense fallback={fallback}>
+        <FilesPanel session={session} online={online} state={state} send={send} compact />
+      </Suspense>
+    );
   }
   if (section === 'mirror' || section === 'scene') {
     const RemotePage = section === 'mirror' ? RemoteMirrorPage : RemoteScenePage;

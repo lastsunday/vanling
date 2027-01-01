@@ -38,6 +38,7 @@ fn the_wiring_record_is_what_the_page_table_asks() {
 
     let wired = DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             motion: Some(MotionCapabilities::TAP),
             audio: true,
             ..Backed::NONE
@@ -56,6 +57,7 @@ fn the_wiring_record_is_what_the_page_table_asks() {
 #[test]
 fn every_present_device_claims_its_key_in_a_fixed_order() {
     let all = Backed {
+        files: false,
         motion: Some(MotionCapabilities::EMPTY),
         audio: true,
         playback: true,
@@ -87,6 +89,7 @@ fn an_absent_device_never_enters_the_demand() {
 fn the_boot_page_joins_the_cycle_it_was_asked_for() {
     let mut manager = landed(DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             motion: Some(MotionCapabilities::EMPTY),
             audio: true,
             playback: true,
@@ -175,6 +178,7 @@ fn the_boot_page_falls_back_for_every_capability_not_wired() {
     assert_eq!(
         landed(DeviceManager::boot(Boot {
             backed: Backed {
+                files: false,
                 motion: Some(MotionCapabilities::EMPTY),
                 ..Backed::NONE
             },
@@ -189,6 +193,7 @@ fn the_boot_page_falls_back_for_every_capability_not_wired() {
     assert_eq!(
         landed(DeviceManager::boot(Boot {
             backed: Backed {
+                files: false,
                 motion: Some(MotionCapabilities::EMPTY),
                 ..Backed::NONE
             },

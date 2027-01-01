@@ -5,7 +5,7 @@ use super::credentials::{Credentials, JoinRequest, LinkHint};
 use super::link::{Ipv4, LinkStatus, NetworkError, SetupHost};
 
 use crate::drivers::credentials::CertNames;
-use crate::shared::model::{PcfConfig, UtcOffset};
+use crate::shared::model::{LogConfig, PcfConfig, UtcOffset};
 use crate::web::WebConfig;
 use crate::web::key::DeviceKey;
 
@@ -82,6 +82,8 @@ pub enum NetworkCommand {
     SetSntpServer(crate::shared::model::SntpServer),
     /// The PCF8591 channel meanings changed; the worker persists them.
     SetPcfConfig(PcfConfig),
+    /// System log settings changed; the worker persists them.
+    SetLogConfig(LogConfig),
     /// A manual SNTP sync was requested; the shared trigger reaches the SNTP worker directly.
     SyncSntp,
     /// The splash is over, and this is whether the hold asked for setup mode. A boot decision

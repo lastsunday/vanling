@@ -27,6 +27,13 @@ codegen-units = 16
 critical-section = { version = "1.2.0", default-features = false }
 embedded-alloc = { version = "0.7.0", default-features = false, features = ["llff"] }
 embedded-hal = { version = "1.0.0", default-features = false }
+embedded-hal-async = { version = "1.0.0", default-features = false }
+# SD protocol over the S3's SDMMC host (`sdio` is the same crate esp-hal's `sdmmc`
+# module speaks) plus the allocation-free exFAT/FAT32 filesystem behind the TF slot.
+sdio = { version = "0.5.4", default-features = false }
+block-device-driver = "0.2.0"
+aligned = "0.4.3"
+exfat-embedded = { version = "0.2.0", default-features = false, features = ["blocking"] }
 # `compat` only: the Wi-Fi driver's prebuilt C allocates through `malloc`. The app's own
 # allocator stays `embedded-alloc`.
 esp-alloc = { version = "0.12.0", default-features = false, features = ["compat"] }

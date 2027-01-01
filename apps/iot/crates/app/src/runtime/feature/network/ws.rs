@@ -2,11 +2,14 @@
 //! carries the camera both ways, so a picture never queues in front of a sample.
 
 use alloc::boxed::Box;
+use alloc::format;
+use alloc::string::String;
+use alloc::vec::Vec;
 use embassy_futures::select::{Either, select};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use iot_core::drivers::media;
-use iot_core::web::json::Object;
-use iot_core::web::wire::{Bounded, Sink, push_i64};
+use iot_core::web::json::{Object, push_field, push_string};
+use iot_core::web::wire::{Bounded, Sink, push_i64, push_u64};
 use iot_core::web::{DeviceKey, Response, Status};
 use sha1::{Digest, Sha1};
 
@@ -14,6 +17,11 @@ use super::LinkWatch;
 use super::limits::{CONTROL_RX_BYTES, VIDEO_FRAME_BYTES, VIDEO_RX_BYTES};
 use super::tls::Stream;
 use super::{is_reboot, request_reboot};
+use crate::runtime::feature::files::{
+    FILE_CHUNK_BYTES, FILE_FLAG_FIN, FILE_HEADER, FILE_LIST_LIMIT, FILE_WINDOW_BYTES, FileInfo,
+    FileListing, FilesHub, LANE_FILES_IN, LANE_FILES_OUT, UploadStep, file_header,
+    parse_file_frame,
+};
 use crate::runtime::feature::playback;
 use crate::runtime::feature::recording::{
     RECORDING_CHUNK_BYTES, RECORDING_HEADER, RecordingHub, recording_header,
@@ -84,7 +92,18 @@ pub(super) async fn serve(
     };
     let started = Instant::now();
     let mut voice_session = None;
-    let ended = session(stream, key, watch, context, lane, &mut voice_session).await;
+    let mut file_session = FileSession::default();
+    let ended = session(
+        stream,
+        key,
+        watch,
+        context,
+        lane,
+        &mut voice_session,
+        &mut file_session,
+    )
+    .await;
+    file_session.cleanup(watch);
     if let Some(id) = voice_session
         && let Some((live, file)) = watch.voice().close(id)
         && let Some(shared) = watch.speaker()
@@ -127,6 +146,7 @@ async fn session(
     context: &RequestFacts<'_>,
     lane: Lane,
     voice_session: &mut Option<voice::SessionId>,
+    file_session: &mut FileSession,
 ) -> bool {
     let Some(key) = key else {
         let _ = write_http(stream, Response::text(Status::BadRequest, "no key")).await;
@@ -255,6 +275,7 @@ async fn session(
                             lane,
                             &mut pager,
                             &mut scratch,
+                            file_session,
                         )
                         .await
                         {
@@ -276,6 +297,7 @@ async fn session(
                         *voice_session,
                         &mut remote_rgb,
                         &mut upload,
+                        file_session,
                     );
                 }
             }
@@ -314,6 +336,9 @@ async fn session(
             };
             if !alive {
                 log::debug!("[WS] the {lane:?} lane could not write");
+                return true;
+            }
+            if lane == Lane::Control && !pump_files(stream, watch, file_session).await {
                 return true;
             }
             if lane == Lane::Control
@@ -366,6 +391,7 @@ async fn session(
 }
 
 /// One binary message on the lane it arrived on; nothing a lane does not own is accepted.
+#[allow(clippy::too_many_arguments)]
 fn handle_binary(
     watch: &LinkWatch,
     lane: Lane,
@@ -373,8 +399,61 @@ fn handle_binary(
     session: Option<voice::SessionId>,
     remote_rgb: &mut [u8],
     upload: &mut media::StreamLedger,
+    file_session: &mut FileSession,
 ) {
     match (lane, bytes) {
+        (Lane::Control, [LANE_FILES_IN, ..]) => {
+            let Some(hub) = watch.files() else {
+                return;
+            };
+            let Some(frame) = parse_file_frame(bytes) else {
+                file_session.fail_upload(hub, "invalid frame");
+                return;
+            };
+            let Some(active) = file_session.upload.as_ref() else {
+                return;
+            };
+            if active.transfer != frame.transfer || frame.total != active.total {
+                file_session.fail_upload(hub, "invalid transfer");
+                return;
+            }
+            if frame.flags & !FILE_FLAG_FIN != 0 || frame.payload.len() > FILE_CHUNK_BYTES {
+                file_session.fail_upload(hub, "invalid frame");
+                return;
+            }
+            let fin = frame.flags & FILE_FLAG_FIN != 0;
+            match hub.upload_write(frame.transfer, frame.offset, frame.payload, fin) {
+                Ok(UploadStep::Progress {
+                    transfer,
+                    received,
+                    total,
+                }) => file_session.outbox.push(FileEvent::Progress {
+                    transfer,
+                    offset: received,
+                    total,
+                }),
+                Ok(UploadStep::Done {
+                    transfer,
+                    path,
+                    size,
+                }) => {
+                    file_session.upload = None;
+                    file_session.outbox.push(FileEvent::Complete {
+                        transfer,
+                        path,
+                        size,
+                    });
+                }
+                Err(msg) => {
+                    hub.cancel_transfer(frame.transfer);
+                    file_session.upload = None;
+                    file_session.outbox.push(FileEvent::Error {
+                        transfer: frame.transfer,
+                        msg,
+                    });
+                }
+            }
+        }
         (Lane::Control, [voice::LANE_IN, opus @ ..]) => {
             if watch.speaker().is_none() {
                 return;
@@ -502,6 +581,7 @@ async fn send_pending_state(
 }
 
 /// Reads one JSON message and answers it. `false` means the connection is gone.
+#[allow(clippy::too_many_arguments)]
 async fn handle_text(
     stream: &mut Stream<'_, '_>,
     bytes: &[u8],
@@ -510,6 +590,7 @@ async fn handle_text(
     lane: Lane,
     pager: &mut Pager,
     scratch: &mut [u8],
+    file_session: &mut FileSession,
 ) -> bool {
     let Some(object) = Object::parse(bytes) else {
         return send_text(stream, b"{\"t\":\"err\",\"msg\":\"bad json\"}", watch).await;
@@ -558,6 +639,9 @@ async fn handle_text(
             let Some(op) = object.str("op") else {
                 return send_text(stream, b"{\"t\":\"err\",\"msg\":\"no op\"}", watch).await;
             };
+            if op == "files" {
+                return handle_files_text(stream, &object, id, watch, file_session).await;
+            }
             let fresh = watch.state();
             let facts = RequestFacts {
                 state: fresh.as_ref(),
@@ -698,6 +782,610 @@ async fn handle_text(
             write_ack(stream, id, watch).await
         }
         _ => send_text(stream, b"{\"t\":\"err\",\"msg\":\"unknown t\"}", watch).await,
+    }
+}
+
+struct VecSink(Vec<u8>);
+
+impl Sink for VecSink {
+    fn write(&mut self, bytes: &[u8]) -> bool {
+        self.0.extend_from_slice(bytes);
+        true
+    }
+}
+
+struct UploadSession {
+    transfer: u32,
+    total: u32,
+}
+
+struct Download {
+    transfer: u32,
+    path: String,
+    size: u32,
+    sent: u32,
+    acked: u32,
+    buffer: Vec<u8>,
+}
+
+enum FileEvent {
+    Progress {
+        transfer: u32,
+        offset: u32,
+        total: u32,
+    },
+    Complete {
+        transfer: u32,
+        path: String,
+        size: u32,
+    },
+    Error {
+        transfer: u32,
+        msg: &'static str,
+    },
+}
+
+#[derive(Default)]
+struct FileSession {
+    download: Option<Download>,
+    upload: Option<UploadSession>,
+    outbox: Vec<FileEvent>,
+}
+
+impl FileSession {
+    fn cleanup(&mut self, watch: &LinkWatch) {
+        if let Some(hub) = watch.files() {
+            if let Some(upload) = self.upload.take() {
+                hub.cancel_transfer(upload.transfer);
+            }
+            if let Some(download) = self.download.take() {
+                hub.cancel_transfer(download.transfer);
+            }
+        }
+        self.upload = None;
+        self.download = None;
+        self.outbox.clear();
+    }
+
+    fn fail_upload(&mut self, hub: &FilesHub, msg: &'static str) {
+        if let Some(upload) = self.upload.take() {
+            hub.cancel_transfer(upload.transfer);
+            self.outbox.push(FileEvent::Error {
+                transfer: upload.transfer,
+                msg,
+            });
+        }
+    }
+}
+
+fn files_action_body(action: &str) -> VecSink {
+    let mut out = VecSink(Vec::new());
+    let _ = out.write(b"{\"action\":") && push_string(&mut out, action.as_bytes());
+    out
+}
+
+fn push_file_info(out: &mut impl Sink, info: &FileInfo) -> bool {
+    let mut ok = out.write(b"{\"name\":")
+        && push_string(out, info.name.as_bytes())
+        && out.write(b",\"path\":")
+        && push_string(out, info.path.as_bytes())
+        && out.write(b",\"dir\":")
+        && out.write(if info.is_dir { b"true" } else { b"false" })
+        && out.write(b",\"size\":")
+        && push_u64(out, info.size);
+    if ok && let Some(modified) = info.modified {
+        let text = format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+            modified.year,
+            modified.month,
+            modified.day,
+            modified.hour,
+            modified.minute,
+            modified.second
+        );
+        ok = out.write(b",\"modified\":") && push_string(out, text.as_bytes());
+    }
+    ok && out.write(b"}")
+}
+
+fn list_body(path: &str, listing: &FileListing) -> VecSink {
+    let mut out = files_action_body("list");
+    let mut ok = out.write(b",\"path\":")
+        && push_string(&mut out, path.as_bytes())
+        && out.write(b",\"entries\":[");
+    if ok {
+        for (index, entry) in listing.entries.iter().enumerate() {
+            if index > 0 && !out.write(b",") {
+                ok = false;
+                break;
+            }
+            if !push_file_info(&mut out, entry) {
+                ok = false;
+                break;
+            }
+        }
+    }
+    ok = ok && out.write(b"],\"total\":") && push_u64(&mut out, listing.total as u64);
+    if ok && let Some(next) = listing.next {
+        ok = out.write(b",\"next\":") && push_u64(&mut out, next as u64);
+    }
+    if ok && let Some(space) = listing.space {
+        ok = out.write(b",\"space\":{\"total\":")
+            && push_u64(&mut out, space.total_bytes)
+            && out.write(b",\"free\":");
+        if ok {
+            match space.free_bytes {
+                Some(free) => ok = push_u64(&mut out, free),
+                None => ok = out.write(b"null"),
+            }
+        }
+        ok = ok && out.write(b"}");
+    }
+    if ok {
+        let _ = out.write(b"}");
+    }
+    out
+}
+
+fn stat_body(info: &FileInfo) -> VecSink {
+    let mut out = files_action_body("stat");
+    let _ = out.write(b",\"entry\":") && push_file_info(&mut out, info) && out.write(b"}");
+    out
+}
+
+async fn send_files_body(
+    stream: &mut Stream<'_, '_>,
+    id: Option<i64>,
+    watch: &LinkWatch,
+    body: &[u8],
+) -> bool {
+    if body.last() != Some(&b'}') {
+        return false;
+    }
+    let mut out = VecSink(Vec::new());
+    let ok = out.write(b"{\"t\":\"ack\"")
+        && push_id(&mut out, id)
+        && out.write(b",\"files\":")
+        && out.write(body)
+        && out.write(b"}");
+    ok && send_text(stream, &out.0, watch).await
+}
+
+fn arg_usize(object: &Object<'_>, key: &str, default: usize) -> Result<usize, &'static str> {
+    match object.int(key) {
+        None => Ok(default),
+        Some(value) if value >= 0 => usize::try_from(value).map_err(|_| "invalid argument"),
+        Some(_) => Err("invalid argument"),
+    }
+}
+
+fn arg_u32(object: &Object<'_>, key: &str) -> Result<u32, &'static str> {
+    match object.int(key) {
+        Some(value) if value >= 0 => u32::try_from(value).map_err(|_| "invalid argument"),
+        _ => Err("invalid argument"),
+    }
+}
+
+async fn handle_files_text(
+    stream: &mut Stream<'_, '_>,
+    object: &Object<'_>,
+    id: Option<i64>,
+    watch: &LinkWatch,
+    state: &mut FileSession,
+) -> bool {
+    let Some(hub) = watch.files() else {
+        return write_err(stream, id, "files unavailable", watch).await;
+    };
+    let Some(action) = object.str("action") else {
+        return write_err(stream, id, "no files action", watch).await;
+    };
+    match action {
+        "list" => {
+            let path = object.str("path").unwrap_or("");
+            let cursor = match arg_usize(object, "cursor", 0) {
+                Ok(value) => value,
+                Err(reason) => return write_err(stream, id, reason, watch).await,
+            };
+            let limit = match arg_usize(object, "limit", FILE_LIST_LIMIT) {
+                Ok(value) => value,
+                Err(reason) => return write_err(stream, id, reason, watch).await,
+            };
+            match hub.list(path, cursor, limit) {
+                Ok(listing) => {
+                    let body = list_body(path, &listing);
+                    send_files_body(stream, id, watch, &body.0).await
+                }
+                Err(reason) => write_err(stream, id, reason, watch).await,
+            }
+        }
+        "stat" => {
+            let Some(path) = object.str("path") else {
+                return write_err(stream, id, "no path", watch).await;
+            };
+            match hub.stat(path) {
+                Ok(info) => {
+                    let body = stat_body(&info);
+                    send_files_body(stream, id, watch, &body.0).await
+                }
+                Err(reason) => write_err(stream, id, reason, watch).await,
+            }
+        }
+        "mkdir" => {
+            let Some(path) = object.str("path") else {
+                return write_err(stream, id, "no path", watch).await;
+            };
+            match hub.mkdir(path) {
+                Ok(()) => {
+                    let mut body = files_action_body("mkdir");
+                    let _ = body.write(b",\"path\":")
+                        && push_string(&mut body, path.as_bytes())
+                        && body.write(b"}");
+                    send_files_body(stream, id, watch, &body.0).await
+                }
+                Err(reason) => write_err(stream, id, reason, watch).await,
+            }
+        }
+        "rename" => {
+            let (Some(from), Some(to)) = (object.str("from"), object.str("to")) else {
+                return write_err(stream, id, "no rename paths", watch).await;
+            };
+            match hub.rename(from, to) {
+                Ok(()) => {
+                    let mut body = files_action_body("rename");
+                    let _ = body.write(b",\"from\":")
+                        && push_string(&mut body, from.as_bytes())
+                        && body.write(b",\"to\":")
+                        && push_string(&mut body, to.as_bytes())
+                        && body.write(b"}");
+                    send_files_body(stream, id, watch, &body.0).await
+                }
+                Err(reason) => write_err(stream, id, reason, watch).await,
+            }
+        }
+        "delete" => {
+            let Some(path) = object.str("path") else {
+                return write_err(stream, id, "no path", watch).await;
+            };
+            match hub.delete(path) {
+                Ok(()) => {
+                    let mut body = files_action_body("delete");
+                    let _ = body.write(b",\"path\":")
+                        && push_string(&mut body, path.as_bytes())
+                        && body.write(b"}");
+                    send_files_body(stream, id, watch, &body.0).await
+                }
+                Err(reason) => write_err(stream, id, reason, watch).await,
+            }
+        }
+        "download" => {
+            if state.download.is_some() {
+                return write_err(stream, id, "busy", watch).await;
+            }
+            let Some(path) = object.str("path") else {
+                return write_err(stream, id, "no path", watch).await;
+            };
+            match hub.begin_download(path) {
+                Ok(start) => {
+                    let mut body = files_action_body("download");
+                    let mut comma = true;
+                    let ok = push_field(&mut body, &mut comma, "transfer")
+                        && push_u64(&mut body, u64::from(start.transfer))
+                        && push_field(&mut body, &mut comma, "path")
+                        && push_string(&mut body, start.path.as_bytes())
+                        && push_field(&mut body, &mut comma, "size")
+                        && push_u64(&mut body, u64::from(start.size))
+                        && push_field(&mut body, &mut comma, "chunk")
+                        && push_u64(&mut body, FILE_CHUNK_BYTES as u64)
+                        && push_field(&mut body, &mut comma, "window")
+                        && push_u64(&mut body, FILE_WINDOW_BYTES as u64)
+                        && body.write(b"}");
+                    if !ok {
+                        return false;
+                    }
+                    let sent = send_files_body(stream, id, watch, &body.0).await;
+                    if sent {
+                        state.download = Some(Download {
+                            transfer: start.transfer,
+                            path: start.path,
+                            size: start.size,
+                            sent: 0,
+                            acked: 0,
+                            buffer: Vec::new(),
+                        });
+                    }
+                    sent
+                }
+                Err(reason) => write_err(stream, id, reason, watch).await,
+            }
+        }
+        "upload" => {
+            if state.upload.is_some() {
+                return write_err(stream, id, "busy", watch).await;
+            }
+            let Some(name) = object.str("name") else {
+                return write_err(stream, id, "no name", watch).await;
+            };
+            let dir = object.str("dir").unwrap_or("");
+            let size = match arg_u32(object, "size") {
+                Ok(value) => value,
+                Err(reason) => return write_err(stream, id, reason, watch).await,
+            };
+            let overwrite = object.bool("overwrite").unwrap_or(false);
+            match hub.begin_upload(dir, name, size, overwrite) {
+                Ok(start) => {
+                    let mut body = files_action_body("upload");
+                    let mut comma = true;
+                    let ok = push_field(&mut body, &mut comma, "transfer")
+                        && push_u64(&mut body, u64::from(start.transfer))
+                        && push_field(&mut body, &mut comma, "path")
+                        && push_string(&mut body, start.target.as_bytes())
+                        && push_field(&mut body, &mut comma, "name")
+                        && push_string(&mut body, start.name.as_bytes())
+                        && push_field(&mut body, &mut comma, "size")
+                        && push_u64(&mut body, u64::from(start.total))
+                        && push_field(&mut body, &mut comma, "chunk")
+                        && push_u64(&mut body, FILE_CHUNK_BYTES as u64)
+                        && body.write(b"}");
+                    if !ok {
+                        hub.cancel_transfer(start.transfer);
+                        return false;
+                    }
+                    let sent = send_files_body(stream, id, watch, &body.0).await;
+                    if sent {
+                        state.upload = Some(UploadSession {
+                            transfer: start.transfer,
+                            total: start.total,
+                        });
+                    } else {
+                        hub.cancel_transfer(start.transfer);
+                    }
+                    sent
+                }
+                Err(reason) => write_err(stream, id, reason, watch).await,
+            }
+        }
+        "cancel" => {
+            let transfer = match arg_u32(object, "transfer") {
+                Ok(value) => value,
+                Err(reason) => return write_err(stream, id, reason, watch).await,
+            };
+            let mut cancelled = false;
+            if state
+                .upload
+                .as_ref()
+                .is_some_and(|upload| upload.transfer == transfer)
+            {
+                hub.cancel_transfer(transfer);
+                state.upload = None;
+                cancelled = true;
+            }
+            if state
+                .download
+                .as_ref()
+                .is_some_and(|download| download.transfer == transfer)
+            {
+                state.download = None;
+                cancelled = true;
+            }
+            if hub.cancel_transfer(transfer) {
+                cancelled = true;
+            }
+            if !cancelled {
+                return write_err(stream, id, "no such transfer", watch).await;
+            }
+            let mut body = files_action_body("cancel");
+            let _ = body.write(b",\"transfer\":")
+                && push_u64(&mut body, u64::from(transfer))
+                && body.write(b"}");
+            send_files_body(stream, id, watch, &body.0).await
+        }
+        "ack" => {
+            let transfer = match arg_u32(object, "transfer") {
+                Ok(value) => value,
+                Err(reason) => return write_err(stream, id, reason, watch).await,
+            };
+            let offset = match arg_u32(object, "offset") {
+                Ok(value) => value,
+                Err(reason) => return write_err(stream, id, reason, watch).await,
+            };
+            let Some(download) = state
+                .download
+                .as_mut()
+                .filter(|download| download.transfer == transfer)
+            else {
+                return write_err(stream, id, "no such transfer", watch).await;
+            };
+            let offset = offset.min(download.size);
+            if offset > download.acked {
+                download.acked = offset;
+            }
+            let acknowledged = download.acked;
+            let mut body = files_action_body("ack");
+            let _ = body.write(b",\"transfer\":")
+                && push_u64(&mut body, u64::from(transfer))
+                && body.write(b",\"offset\":")
+                && push_u64(&mut body, u64::from(acknowledged))
+                && body.write(b"}");
+            send_files_body(stream, id, watch, &body.0).await
+        }
+        _ => write_err(stream, id, "no files action", watch).await,
+    }
+}
+
+fn file_event_body(event: &FileEvent) -> VecSink {
+    let mut out = VecSink(Vec::new());
+    let mut comma = false;
+    let transfer = match event {
+        FileEvent::Progress { transfer, .. }
+        | FileEvent::Complete { transfer, .. }
+        | FileEvent::Error { transfer, .. } => *transfer,
+    };
+    let mut ok = out.write(b"{\"t\":\"files\",")
+        && push_field(&mut out, &mut comma, "transfer")
+        && push_u64(&mut out, u64::from(transfer));
+    match event {
+        FileEvent::Progress { offset, total, .. } => {
+            ok = ok
+                && push_field(&mut out, &mut comma, "event")
+                && push_string(&mut out, b"progress")
+                && push_field(&mut out, &mut comma, "offset")
+                && push_u64(&mut out, u64::from(*offset))
+                && push_field(&mut out, &mut comma, "total")
+                && push_u64(&mut out, u64::from(*total));
+        }
+        FileEvent::Complete { path, size, .. } => {
+            ok = ok
+                && push_field(&mut out, &mut comma, "event")
+                && push_string(&mut out, b"complete")
+                && push_field(&mut out, &mut comma, "path")
+                && push_string(&mut out, path.as_bytes())
+                && push_field(&mut out, &mut comma, "size")
+                && push_u64(&mut out, u64::from(*size));
+        }
+        FileEvent::Error { msg, .. } => {
+            ok = ok
+                && push_field(&mut out, &mut comma, "event")
+                && push_string(&mut out, b"error")
+                && push_field(&mut out, &mut comma, "msg")
+                && push_string(&mut out, msg.as_bytes());
+        }
+    }
+    let _ = ok && out.write(b"}");
+    out
+}
+
+async fn send_file_event(
+    stream: &mut Stream<'_, '_>,
+    watch: &LinkWatch,
+    event: &FileEvent,
+) -> bool {
+    let out = file_event_body(event);
+    out.0.last() == Some(&b'}') && send_text(stream, &out.0, watch).await
+}
+
+async fn pump_files(
+    stream: &mut Stream<'_, '_>,
+    watch: &LinkWatch,
+    state: &mut FileSession,
+) -> bool {
+    let events = core::mem::take(&mut state.outbox);
+    for event in &events {
+        if !send_file_event(stream, watch, event).await {
+            return false;
+        }
+    }
+    pump_download(stream, watch, state).await
+}
+
+async fn pump_download(
+    stream: &mut Stream<'_, '_>,
+    watch: &LinkWatch,
+    state: &mut FileSession,
+) -> bool {
+    let Some(hub) = watch.files() else {
+        state.download = None;
+        return true;
+    };
+    let mut chunks = 0usize;
+    loop {
+        if chunks >= 1 {
+            return true;
+        }
+        let Some(download) = state.download.as_mut() else {
+            return true;
+        };
+        if download.sent >= download.size {
+            let transfer = download.transfer;
+            let size = download.size;
+            let path = download.path.clone();
+            let mut buffer = alloc::vec![0u8; FRAME_HEAD + FILE_HEADER];
+            file_header(
+                &mut buffer[FRAME_HEAD..FRAME_HEAD + FILE_HEADER],
+                LANE_FILES_OUT,
+                FILE_FLAG_FIN,
+                transfer,
+                size,
+                size,
+            );
+            let Some(wire) = frame_in_place(&mut buffer, 0x02, FILE_HEADER) else {
+                hub.cancel_transfer(transfer);
+                state.download = None;
+                return false;
+            };
+            match send_framed(stream, wire, Some(watch), true).await {
+                Written::Sent => {
+                    hub.cancel_transfer(transfer);
+                    state.download = None;
+                    state.outbox.push(FileEvent::Complete {
+                        transfer,
+                        path,
+                        size,
+                    });
+                    return true;
+                }
+                Written::TimedOut => return true,
+                Written::Lost => return false,
+            }
+        }
+        if download.sent >= download.acked.saturating_add(FILE_WINDOW_BYTES as u32) {
+            return true;
+        }
+        let transfer = download.transfer;
+        let size = download.size;
+        let offset = download.sent;
+        let want = (size - offset).min(FILE_CHUNK_BYTES as u32) as usize;
+        if download.buffer.is_empty() {
+            download.buffer = alloc::vec![0u8; FRAME_HEAD + FILE_HEADER + FILE_CHUNK_BYTES];
+        }
+        let payload_at = FRAME_HEAD + FILE_HEADER;
+        let got = match hub.read_at(
+            &download.path,
+            offset,
+            &mut download.buffer[payload_at..payload_at + want],
+        ) {
+            Ok(0) => {
+                hub.cancel_transfer(transfer);
+                state.download = None;
+                state.outbox.push(FileEvent::Error {
+                    transfer,
+                    msg: "read failed",
+                });
+                return true;
+            }
+            Ok(got) => got,
+            Err(reason) => {
+                hub.cancel_transfer(transfer);
+                state.download = None;
+                state.outbox.push(FileEvent::Error {
+                    transfer,
+                    msg: reason,
+                });
+                return true;
+            }
+        };
+        file_header(
+            &mut download.buffer[FRAME_HEAD..payload_at],
+            LANE_FILES_OUT,
+            0,
+            transfer,
+            size,
+            offset,
+        );
+        let Some(wire) = frame_in_place(&mut download.buffer, 0x02, FILE_HEADER + got) else {
+            hub.cancel_transfer(transfer);
+            state.download = None;
+            return false;
+        };
+        match send_framed(stream, wire, Some(watch), true).await {
+            Written::Sent => {
+                if let Some(download) = state.download.as_mut() {
+                    download.sent = download.sent.saturating_add(got as u32);
+                }
+                chunks += 1;
+            }
+            Written::TimedOut => return true,
+            Written::Lost => return false,
+        }
     }
 }
 
@@ -1304,6 +1992,99 @@ mod tests {
         assert_eq!(wire[0], 0x82);
         assert_eq!(wire[1], 14);
         assert_eq!(&wire[2..5], &[0x16, 1, 7]);
+    }
+
+    #[test]
+    fn a_file_listing_body_carries_entries_pagination_and_space() {
+        use iot_core::drivers::storage::{FileTime, StorageSpace};
+        let listing = FileListing {
+            entries: alloc::vec![
+                FileInfo {
+                    name: "dir".into(),
+                    path: "dir".into(),
+                    is_dir: true,
+                    size: 0,
+                    modified: Some(FileTime {
+                        year: 2026,
+                        month: 1,
+                        day: 2,
+                        hour: 3,
+                        minute: 4,
+                        second: 5,
+                    }),
+                },
+                FileInfo {
+                    name: "a\"b.txt".into(),
+                    path: "a\"b.txt".into(),
+                    is_dir: false,
+                    size: 42,
+                    modified: None,
+                },
+            ],
+            next: Some(2),
+            total: 5,
+            space: Some(StorageSpace {
+                total_bytes: 1_000,
+                free_bytes: Some(400),
+            }),
+        };
+        let body = list_body("sub", &listing);
+        let text = core::str::from_utf8(&body.0).expect("utf8");
+        assert_eq!(
+            text,
+            r#"{"action":"list","path":"sub","entries":[{"name":"dir","path":"dir","dir":true,"size":0,"modified":"2026-01-02 03:04:05"},{"name":"a\"b.txt","path":"a\"b.txt","dir":false,"size":42}],"total":5,"next":2,"space":{"total":1000,"free":400}}"#
+        );
+        let unknown = list_body(
+            "",
+            &FileListing {
+                entries: alloc::vec::Vec::new(),
+                next: None,
+                total: 0,
+                space: Some(StorageSpace {
+                    total_bytes: 10,
+                    free_bytes: None,
+                }),
+            },
+        );
+        assert_eq!(
+            core::str::from_utf8(&unknown.0).expect("utf8"),
+            r#"{"action":"list","path":"","entries":[],"total":0,"space":{"total":10,"free":null}}"#
+        );
+        let stat = stat_body(&listing.entries[0]);
+        assert_eq!(
+            core::str::from_utf8(&stat.0).expect("utf8"),
+            r#"{"action":"stat","entry":{"name":"dir","path":"dir","dir":true,"size":0,"modified":"2026-01-02 03:04:05"}}"#
+        );
+    }
+
+    #[test]
+    fn file_events_carry_transfer_progress_completion_and_errors() {
+        let progress = file_event_body(&FileEvent::Progress {
+            transfer: 3,
+            offset: 2048,
+            total: 4096,
+        });
+        assert_eq!(
+            core::str::from_utf8(&progress.0).expect("utf8"),
+            r#"{"t":"files","transfer":3,"event":"progress","offset":2048,"total":4096}"#
+        );
+        let complete = file_event_body(&FileEvent::Complete {
+            transfer: 3,
+            path: "a/b.bin".into(),
+            size: 4096,
+        });
+        assert_eq!(
+            core::str::from_utf8(&complete.0).expect("utf8"),
+            r#"{"t":"files","transfer":3,"event":"complete","path":"a/b.bin","size":4096}"#
+        );
+        let error = file_event_body(&FileEvent::Error {
+            transfer: 3,
+            msg: "no space",
+        });
+        assert_eq!(
+            core::str::from_utf8(&error.0).expect("utf8"),
+            r#"{"t":"files","transfer":3,"event":"error","msg":"no space"}"#
+        );
     }
 
     #[test]

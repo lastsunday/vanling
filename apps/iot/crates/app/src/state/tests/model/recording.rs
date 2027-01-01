@@ -10,6 +10,7 @@ mod recording_tests {
     fn manager() -> DeviceManager {
         DeviceManager::boot(Boot {
             backed: Backed {
+                files: false,
                 recording: true,
                 ..Backed::NONE
             },

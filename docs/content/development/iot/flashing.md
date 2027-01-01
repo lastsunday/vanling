@@ -201,7 +201,7 @@ IOT_BOOT_PAGE=network bash ../../scripts/iot-xtensa.sh build --release \
 
 浏览器信任设备 CA 前可先从 `http://<ip>/ca.der`（或跳转模式下的 80 端口）取得 CA DER，也可打开 `https://<ip>/ca.der`；80 关闭时只能从 HTTPS 或预装取得。
 
-key 在配网页首次打开时就写进设备的 `creds`（也可以改成自己输的 8 位，A–Z / 2–7），重启沿用；没配过网时才每次启动随机、只存 RAM。串口开机日志始终有一行：
+`key` 是设备上的持久口令：每次启动先读 `creds`，已有 key 直接沿用且永不覆盖；记录里没有 key（包括旧固件留下的零 key）时，启动立即生成一把并写进 `creds`，所以重启与 ELF 固件更新（如 `moon run iot:flash-s3`）都保持同一把 key；只有写盘失败才退化为本次启动有效并在串口告警。配网页也可用 `POST /api/v1/key` 改成自选 8 位（A–Z / 2–7）。注意整片写 `merged.bin` 到 `0x0` 会清空 `creds`，设备下次启动会生成并保存一把新 key。串口开机日志始终有一行：
 
 ```text
 [WEB] device key ABCD2345
@@ -231,6 +231,8 @@ key 在配网页首次打开时就写进设备的 `creds`（也可以改成自�
 
 > 布局以产出 bin 时实际分区表为准；安装时整片写 `0x0` 即可，不必单个段分别写。
 
+> **整片镜像会清空设备侧凭据与数据**：`merged.bin` 从 `0x0` 覆盖整片 Flash，抹掉 `creds`（Wi-Fi、设备 key/SERVER KEY、CA 标量、日志设置）及 flash 分区（含 flash 回退录音）；TF 卡上的文件不受影响。刷完后设备会生成并保存一把新 key，浏览器里保存的旧 key 随之失效，需要重新读取并更新。日常更新用 ELF 的 `flash-*` 任务，只写应用区，保留 `creds`、现有 key 与数据分区。
+
 **分区表由本仓库提供**：`apps/iot/partitions/<board>.csv`，`flash-*` 与 `scripts/iot-image.sh`
 都显式传 `--partition-table`。两处必须指向同一张表 —— 镜像任务与烧录任务各写一份时，谁最后跑决定设备上是什么布局，而两边都编译通过。
 
@@ -239,7 +241,7 @@ key 在配网页首次打开时就写进设备的 `creds`（也可以改成自�
 
 - **factory 6 MB**（espflash 默认 1 MB）：S3 链接了 Wi-Fi 驱动的预编译 blob，固件放不进 1 MB；C6 取同样的槽位大小，给点阵表与后续页面留余量。物理容量 C6 是 8 MB、S3 是 16 MB，所以合并镜像与烧录必须分别带 `--flash-size 8mb` / `16mb` —— espflash 默认按 4 MB 算，装不下 6 MB 分区。
 - **`phy_init` 4 KB**：驱动首次启动把射频标定写在这里，两块板都保留。Xtensa 的恢复钩子实现为 `todo!()`，但实测 `esp_wifi_init` 不 panic、扫描正常，所以没有去掉它。
-- **重刷 C6 会覆盖 `nvs`/`creds`**：整片镜像写 `0x0` 会清掉已保存的网络，刷完要重新配 Wi-Fi。
+- **整片镜像重刷会覆盖 `nvs`/`creds`**：任一台板写 `merged.bin` 到 `0x0` 都会清掉已保存的网络、设备 key 与日志设置，刷完要重新配 Wi-Fi 并更新浏览器 key；ELF 更新（`flash-s3` 等）不动 `creds`。
 
 ## 浏览器安装原理
 

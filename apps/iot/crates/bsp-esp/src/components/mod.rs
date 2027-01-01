@@ -40,6 +40,13 @@ pub mod recordings;
 /// feature.
 #[cfg(any(feature = "es7210", feature = "es8311"))]
 pub mod register_seq;
+/// The S3's TF slot: SDMMC 1-bit card over exFAT/FAT32, behind the storage traits.
+#[cfg(all(feature = "sdcard", target_os = "none"))]
+pub mod sdcard;
+/// The filesystem adapter is host-testable without the SDMMC hardware path.
+#[cfg(all(feature = "sdcard", test))]
+#[path = "sdcard/fs.rs"]
+mod sdcard_fs;
 #[cfg(feature = "st7789")]
 pub mod st7789;
 #[cfg(feature = "wifi")]

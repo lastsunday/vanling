@@ -31,6 +31,21 @@ path = "src/bin/camera-probe.rs"
 required-features = ["lckfb-szpi-esp32s3"]
 
 [[bin]]
+name = "sdcard-probe"
+path = "src/bin/sdcard-probe.rs"
+required-features = ["lckfb-szpi-esp32s3"]
+
+[[bin]]
+name = "sdcard-format-probe"
+path = "src/bin/sdcard-format-probe.rs"
+required-features = ["lckfb-szpi-esp32s3"]
+
+[[bin]]
+name = "recording-probe"
+path = "src/bin/recording-probe.rs"
+required-features = ["lckfb-szpi-esp32s3"]
+
+[[bin]]
 name = "aec-probe"
 path = "src/bin/aec-probe.rs"
 required-features = ["lckfb-szpi-esp32s3"]

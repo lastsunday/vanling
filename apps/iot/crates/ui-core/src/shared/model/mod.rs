@@ -18,11 +18,15 @@ mod display;
 
 mod effects;
 
+mod files;
+
 mod health;
 
 mod http;
 
 mod light;
+
+mod log_config;
 
 mod motion;
 
@@ -57,7 +61,7 @@ pub use self::certificate::{CertInfo, CertificateState, fingerprint_text};
 
 pub use self::clipboard::Clipboard;
 
-pub use self::command::{Command, SystemCommand};
+pub use self::command::{Command, FileCommand, SystemCommand};
 
 pub use self::device::{DeviceFacts, DeviceState};
 
@@ -66,6 +70,10 @@ pub use self::display::{DisplayOutputs, DisplayPolicy, DisplayState};
 pub use self::diagnostics::DiagnosticsState;
 
 pub use self::effects::Effects;
+
+pub use self::files::{
+    FILE_NAME_BYTES, FILE_PATH_BYTES, FILE_ROWS, FileError, FilePath, recording_id_at,
+};
 
 pub use self::health::Health;
 
@@ -87,6 +95,13 @@ pub use self::time::{
 pub use self::light::{
     Backlight, Breath, COLOR_GROUPS, EFFECTS, GlassBreath, Glow, GlowPattern, GlowScope, LampLine,
     LightState, Notice, NoticeKind, PALETTE, PEAK_FLOOR, next_effect, trough,
+};
+
+pub use self::log_config::{
+    LOG_CONFIG_BYTES, LOG_FLUSH_SECS_DEFAULT, LOG_FLUSH_SECS_MAX, LOG_FLUSH_SECS_MIN,
+    LOG_RETENTION_DAYS_DEFAULT, LOG_RETENTION_DAYS_MAX, LOG_RETENTION_DAYS_MIN,
+    LOG_SEGMENT_BYTES_DEFAULT, LOG_SEGMENT_BYTES_MAX, LOG_SEGMENT_BYTES_MIN,
+    LOG_TOTAL_BYTES_DEFAULT, LOG_TOTAL_BYTES_MAX, LOG_TOTAL_BYTES_MIN, LogConfig,
 };
 
 pub use self::motion::MotionState;

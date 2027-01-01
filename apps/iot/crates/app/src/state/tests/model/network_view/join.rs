@@ -66,6 +66,7 @@ fn a_pick_is_read_only_while_there_is_a_link_to_take_down() {
 fn a_pick_of_an_open_row_is_read_only_under_a_link_too() {
     let mut manager = DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: true,
             ..Backed::NONE
         },

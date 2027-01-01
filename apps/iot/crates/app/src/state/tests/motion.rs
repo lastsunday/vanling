@@ -40,6 +40,7 @@ fn the_page_switch_skips_pages_the_board_lacks() {
 
     let mut enabled = landed(DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             motion: Some(ALL_CAPS),
             ..Backed::NONE
         },
@@ -92,6 +93,7 @@ fn motion_samples_are_kept_only_when_motion_is_enabled() {
 
     let mut enabled = DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             motion: Some(ALL_CAPS),
             ..Backed::NONE
         },
@@ -127,6 +129,7 @@ fn every_semantic_files_under_its_own_bucket() {
     for (event, bucket) in cases {
         let mut manager = DeviceManager::boot(Boot {
             backed: Backed {
+                files: false,
                 motion: Some(ALL_CAPS),
                 ..Backed::NONE
             },
@@ -148,6 +151,7 @@ fn every_semantic_files_under_its_own_bucket() {
 fn one_poll_counts_every_semantic_it_carried() {
     let mut manager = DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             motion: Some(ALL_CAPS),
             ..Backed::NONE
         },
@@ -171,6 +175,7 @@ fn one_poll_counts_every_semantic_it_carried() {
 fn repeated_polls_accumulate_and_then_saturate() {
     let mut manager = DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             motion: Some(ALL_CAPS),
             ..Backed::NONE
         },
@@ -211,6 +216,7 @@ fn a_board_without_a_motion_source_counts_nothing() {
 fn a_knock_and_a_finger_tap_are_recorded_as_separate_acts() {
     let mut manager = DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             motion: Some(ALL_CAPS),
             ..Backed::NONE
         },

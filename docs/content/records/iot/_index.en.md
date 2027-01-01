@@ -3,8 +3,8 @@ title = "IoT Implementation Records"
 weight = 10
 sort_by = "weight"
 [extra]
-source_file_hash = "d2667c40f7255eec7c3c29cda3c4ac08a4a538c1"
-translated_at = "2026-12-30T15:40:35Z"
+source_file_hash = "c8ea8ec666146943d41a918535f0ac5b7fed3913"
+translated_at = "2027-01-01T09:45:40Z"
 +++
 
 <!-- doc-audience: ai -->
@@ -150,6 +150,19 @@ Conclusions first; numbers stay only when the number is the conclusion. Basis ta
 | Periodic telemetry | Frame cost, stack level, feed cadence, link heartbeat and scan lists are all `debug`; `[PLAY] cadence` carries the window's `PCM underruns` (count and ms) and promotes to `warn` on late gaps, new underruns or cadence below 95% |
 | What removing lines bought | **Not CPU, but the reader's time** |
 | Tags | **One tag per module**, not one per peripheral |
+| System log storage | Fixed 8 KiB line ring → `logs/system-YYYYMMDD.log` (`system-uptime.log` without a clock), whole lines, default 512 KiB segments, 30 s (adjustable 5..600) or 4 KiB flush, immediate flush for complete WARN/ERROR lines, 30-day/2 MiB retention (configurable); touches only `logs/system-*.log`, active file guarded by `FilesHub::protect_writer`; `LogConfig` has an `enabled` switch (default on, off flag in the high flush bit, old records compatible), stored in creds v2 and adjusted via WebState/manifest/System panel UI; disabling flushes/closes the active file, drains the ring and keeps old logs; original phase 4/5 S3 hardware storage and `/ws` download verified; follow-up S3 ELF hardware confirmed default 30 s and switch persistence (off file unchanged for 10 s, survives reset) plus existing-key retention, WARN/ERROR immediate flush and missing-key auto-store not hardware-triggered |
+
+### Storage (TF card)
+
+| Finding | Conclusion |
+| --- | --- |
+| Raw read | SDMMC 1-bit 20 MHz multi-block 2.07 MB/s near the line limit; single block 452 µs on exFAT, 470 µs on FAT32 |
+| Filesystem backend | `exfat-embedded` 0.2.0 supports exFAT and FAT32 with long names; host tests run the same semantics, and the bench card verified FAT32 then exFAT on hardware (after the one-shot destructive `sdcard-format-probe`) |
+| File read/write | `Storage` opens/closes per call: FAT32 append 24.6 KB/s, readback 119 KB/s; exFAT append 165.5 KB/s, readback 489.7 KB/s (format, partition and capacity all changed — not a single-variable comparison); TF recording 4 KB batching appended 16.8 KB in 59.9 ms |
+| Small ops and space | FAT32 mkdir ~280 ms, small-file ~309 ms, first `space` 1.92 s; exFAT 145/174 ms, 64 ms; append to long files per writer, no file per event |
+| TF recording | Fixed 8-slot VLR1 containers `recordings/recording-0..7.vlr`; falls back to flash when unavailable; full slots/card refuse writes without deleting old takes; no migration of flash recordings; probe wrote 200 frames in 60 ms, frame reads 641 ms, payload read 54 ms |
+| File management | Device `FilesHub` over `/ws` JSON `files` verbs + binary lanes `0x18`/`0x19` (2 KiB chunks, 8 KiB window, globally ≤1 upload + 1 download), `.part` staging and explicit `overwrite`, active-recording/upload/log-writer guards and hidden-dotfile rejection; on-device `PageId::Files` (only `backed.files`, Devices menu right after System) uses `FilesService`/`FilesSystem` on coordinator ticks for list/delete/mkdir/rename/recording playback with no SD in rendering and a three-row touch layout (44 px rows/buttons, 56×44 Rename/Delete); iot-ui file page covers list/grid, multi-select, drag/drop upload, `.vlr` original and `.opus` converted downloads, preview, browser-side ZIP archiving (recording conversion option, paginated recursion, progress/cancel, ZIP32 limits) and optimistic updates, with the system-log switch and four settings moved to the System panel; host/UI tests pass, original phase 4/5 S3 hardware `/ws` end-to-end measured (list/mkdir/upload/overwrite/zero-byte/download/rename/recursive delete); follow-up S3 hardware verified log switch and state over `/ws`, touch page, source `.vlr`/ZIP downloads and log-settings UI not hardware-walked |
+| System logs | `file_log`'s `AppendFile` stays while `CsvLog`/sensor CSV are removed; chip fixed 8 KiB line ring drains on coordinator ticks to `logs/system-YYYYMMDD.log` (`system-uptime.log` without clock), whole lines, default 512 KiB segments, 30 s/4 KiB flush, immediate WARN/ERROR flush and 30-day/2 MiB retention (configurable), active file guarded by `FilesHub::protect_writer`; `LogConfig.enabled` switch defaults on, uses the high bit in creds v2 for old-record compatibility, closes the active file and drains the ring on disable while keeping existing logs; settings via WebState/manifest and the System panel Switch + four NumberInputs; original phase 4/5 S3 bench card listed and downloaded 13,118 B / 175-line dated log and 1,994 B / 24-line uptime log, active delete/rename returned `busy`, old `sensors.csv` kept; no-card/full-card/cross-day/30-day and immediate flush covered by host tests; follow-up S3 hardware confirmed `log-config` off persists across reset with the log file unchanged for 10 s, default 30 s, and re-enabling restores true |
 
 ## Probes
 
@@ -167,6 +180,9 @@ The product firmware **cannot produce** the inputs a probe can: all five pages a
 | `clock-probe` | What a runtime CPU clock switch costs, what stays true afterwards, and what core 1 makes of it |
 | `wifi-probe` | Whether the radio and the IP stack come up, and whether this board's DRAM budget holds them |
 | `sensor-probe` | Whether the four bench I²C sensors scan, self-check and keep producing readings on the 100 kHz bus; the product shares the same bus |
+| `sdcard-probe` | Whether the TF card comes up on SDMMC 1-bit, mounts exFAT/FAT32, and what raw/file I/O and metadata scans cost |
+| `recording-probe` | TF recording container start/batched append/reopen/frame and payload reads/delete timings and data checks on the S3 exFAT card |
+| `sdcard-format-probe` | **Destructive one-shot bench setup**: erase the card in the S3 TF slot, format exFAT, then run the verification |
 
 ```sh
 moon run iot:probe-demand-s3 && moon run iot:flash-probe-demand-s3
@@ -203,13 +219,14 @@ Without those two variables it still runs, it just says "this build was not told
 | [Input and touch record](@/records/iot/input.en.md) | Page cycle, four polled sources, touch coordinate transform, pointers and scrolling |
 | [Scroll bar modes, fade and overscroll shrink record](@/records/iot/scroll-bar.en.md) | Three modes, the 600 ms hold + 300 ms fade, overscroll shrink, the Scroll demo page |
 | [HTTP client and HTTP test page record](@/records/iot/http.en.md) | Vocabulary in core, fixed-size URL, four lanes in parallel and the socket budget, header badge |
-| [Device page implementation record](@/records/iot/webui.en.md) | Multi-device console and manifest navigation, lazy chunks and gzip budget, per-boot key, AP/STA serving, static stack and route table |
+| [Device page implementation record](@/records/iot/webui.en.md) | Multi-device console and manifest navigation, lazy chunks and gzip budget, persisted boot key, AP/STA serving, static stack and route table |
 | [HTTPS, WebSocket and live media record](@/records/iot/https-ws.en.md) | Certificates and mDNS, rustls unbuffered, `describe`/manifest and state diffs, media frames, volume mapping |
 | [Echo cancellation record](@/records/iot/aec.en.md) | Acceptance reference, delay search, CPU budget, rejected approaches |
 | [Runtime CPU clock record](@/records/iot/clock.en.md) | Out-of-range register writes, switch cost, the table following the chip |
+| [TF card (SD card) probe record](@/records/iot/sdcard.en.md) | 1-bit raw read, exFAT/FAT32 backend and measurements, long names, space scan, TF recording store, file management, system logs and on-device Files page, unmeasured items |
 | [Advanced widgets and Feed](@/records/iot/widgets.en.md) | Component/page layering, `LocalPage`, gestures and scrolling, rejected abstractions |
 | [Footer clock and SNTP record](@/records/iot/time.en.md) | Time source fallback, 3-second transient news, footer layout, SNTP wire format and measurements |
 | [Check tasks and caching record](@/records/iot/tasks.en.md) | moon's cache key, `check-features`, the C6 check moving to the host |
-| [Logging record](@/records/iot/logging.en.md) | Default `info`, a single holder, the event/telemetry/crossed-bound split |
+| [Logging record](@/records/iot/logging.en.md) | Default `info`, a single holder, the event/telemetry/crossed-bound split, fixed line ring, system log rotation/retention/settings and measurements |
 | [Remote screen implementation and measurement record](@/records/iot/remote.en.md) | Mirror/scene isolation, shared view/lease, host scene/mirror measurements, 2026-12-28 semantic removal and page-model rename, unmeasured items and deferred scope |
 | [I²C sensor drivers, Env page, Clock page and RTC setting](@/records/iot/sensors.en.md) | Four drivers on the shared product 100 kHz bus, 12-slot polling, fixed UTC offsets with local time, Env missing-slot toggle, Clock-page write results, full DS3231 date/time validation, bench readings and unverified items |

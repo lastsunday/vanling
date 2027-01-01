@@ -2516,6 +2516,25 @@ function RecordingsList({
                                 return;
                               }
                               if (
+                                controller.downloadRecording(item.id, 'vlr')
+                              ) {
+                                flashFeedback(
+                                  scope,
+                                  'media.recordingDownloading',
+                                  'info',
+                                );
+                              }
+                            }}
+                          >
+                            {t('media.recordingDownloadSource')}
+                          </Menu.Item>
+                          <Menu.Item
+                            disabled={localDisabled}
+                            onClick={() => {
+                              if (localDisabled) {
+                                return;
+                              }
+                              if (
                                 controller.downloadRecording(item.id, 'wav')
                               ) {
                                 flashFeedback(

@@ -81,6 +81,7 @@ fn lap(board: Backed) -> Vec<PageId> {
 #[test]
 fn one_lap_visits_exactly_the_pages_the_board_backs() {
     let board = |motion: bool, audio: bool, playback: bool, camera: bool, network: bool| Backed {
+        files: false,
         motion: motion.then_some(MotionCapabilities::EMPTY),
         audio,
         playback,
@@ -295,6 +296,7 @@ fn every_page_the_board_can_back_is_shown_on_the_way_round() {
         (true, true, true, true, false),
     ] {
         let wired = Backed {
+            files: false,
             motion: motion.then_some(MotionCapabilities::EMPTY),
             audio,
             playback,

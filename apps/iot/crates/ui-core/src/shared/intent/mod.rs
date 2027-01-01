@@ -17,7 +17,8 @@ use crate::drivers::playback::Sound;
 use crate::light::Effect;
 use crate::shared::i18n::Lang;
 use crate::shared::model::{
-    ClockWrite, DisplayPolicy, GlowScope, PcfConfig, RemoteMark, SntpServer, TimeOfDay, UtcOffset,
+    ClockWrite, DisplayPolicy, GlowScope, LogConfig, PcfConfig, RemoteMark, SntpServer, TimeOfDay,
+    UtcOffset,
 };
 use crate::shared::ui::foundation::tag::Tag;
 use crate::ui::{Rect, ThemeId};
@@ -84,6 +85,7 @@ pub enum BusinessIntent {
     Audio(AudioIntent),
     Playback(PlaybackAction),
     Recording(RecordingIntent),
+    Files(FileIntent),
     System(SystemIntent),
     Menu(MenuIntent),
     Settings(SettingsIntent),
@@ -121,6 +123,9 @@ pub enum SystemIntent {
     SetSntpServer(SntpServer),
     /// Replace the PCF8591 channel meanings; the network worker persists them.
     SetPcfConfig(PcfConfig),
+    /// Change system log flush interval, segment/total caps or retention; the network worker
+    /// persists them.
+    SetLogConfig(LogConfig),
     /// Manual one-shot SNTP sync request from the Clock page or Web console.
     SyncSntp,
     /// Worker report: manual SNTP sync returned this UTC calendar time.
@@ -246,6 +251,28 @@ pub enum RecordingIntent {
     SessionStopPlay,
 }
 
+/// What the file page asks the file store to do. Row indexes are positions in the visible page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileIntent {
+    Refresh,
+    Enter(u8),
+    Up,
+    PrevPage,
+    NextPage,
+    Delete(u8),
+    NewFolder {
+        name: [u8; crate::shared::model::FILE_NAME_BYTES],
+        len: u8,
+    },
+    Rename {
+        index: u8,
+        name: [u8; crate::shared::model::FILE_NAME_BYTES],
+        len: u8,
+    },
+    Play(u8),
+    StopPlay,
+}
+
 impl BusinessIntent {
     /// Whether this intent is a user, page or web action rather than a worker report or
     /// session cleanup; the health counter only advances for these.
@@ -277,12 +304,14 @@ impl BusinessIntent {
                 intent,
                 RecordingIntent::SessionStop | RecordingIntent::SessionStopPlay
             ),
+            Self::Files(_) => true,
             Self::System(
                 SystemIntent::Reboot
                 | SystemIntent::SetClock(_)
                 | SystemIntent::SetTimezone(_)
                 | SystemIntent::SetSntpServer(_)
                 | SystemIntent::SetPcfConfig(_)
+                | SystemIntent::SetLogConfig(_)
                 | SystemIntent::SyncSntp,
             )
             | Self::Menu(_)
@@ -323,6 +352,8 @@ impl BusinessIntent {
                 RemoteMark::Play
             }
             Self::Recording(_) => RemoteMark::Rec,
+            Self::Files(FileIntent::Play(_) | FileIntent::StopPlay) => RemoteMark::Play,
+            Self::Files(_) => RemoteMark::Set,
             Self::Network(_) | Self::Http(_) => RemoteMark::Net,
             Self::Web(_)
             | Self::Settings(_)
@@ -336,6 +367,7 @@ impl BusinessIntent {
                 | SystemIntent::SetTimezone(_)
                 | SystemIntent::SetSntpServer(_)
                 | SystemIntent::SetPcfConfig(_)
+                | SystemIntent::SetLogConfig(_)
                 | SystemIntent::SyncSntp,
             ) => RemoteMark::Set,
             Self::System(
@@ -705,6 +737,14 @@ mod tests {
         assert_eq!(
             BusinessIntent::Recording(RecordingIntent::Play(1)).remote_mark(),
             Some(RemoteMark::Play)
+        );
+        assert_eq!(
+            BusinessIntent::Files(FileIntent::Play(0)).remote_mark(),
+            Some(RemoteMark::Play)
+        );
+        assert_eq!(
+            BusinessIntent::Files(FileIntent::Refresh).remote_mark(),
+            Some(RemoteMark::Set)
         );
         assert_eq!(
             BusinessIntent::Recording(RecordingIntent::SessionStop).remote_mark(),

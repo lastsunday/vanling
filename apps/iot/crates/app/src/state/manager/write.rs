@@ -3,9 +3,11 @@
 //! Systems write, renderers read.
 
 use super::DeviceManager;
+use crate::services::files::{FilesFailure, FilesPageListing};
 use crate::shared::intent::{BusinessIntent, InputIntent, Intent, LinkIntent};
 use crate::shared::model::{
-    ButtonMark, Command, Dispatch, Effects, RecordingSummary, Report, TimeOfDay, TouchMark,
+    ButtonMark, Command, Dispatch, Effects, FilePath, RecordingSummary, Report, TimeOfDay,
+    TouchMark,
 };
 use iot_core::drivers::audio::AudioSample;
 use iot_core::drivers::input::clicks;
@@ -77,6 +79,8 @@ impl DeviceManager {
         }
         let leaving = self.state.page();
         let (command, effects) = self.services.apply(&intent, &mut self.state);
+        self.services
+            .files_sync_playing(self.state.recording.playing);
         self.apply_effects(effects);
         let landed = self.state.page();
         if landed != leaving {
@@ -135,6 +139,31 @@ impl DeviceManager {
     /// The store's completed list, newest first, as the runtime reports it after a command.
     pub fn apply_recordings(&mut self, recordings: &[RecordingSummary]) {
         self.state.recording.set_summaries(recordings);
+        self.services
+            .files_sync_playing(self.state.recording.playing);
+        if self.state.page() == crate::state::PageId::Files {
+            self.services.files_request_reload();
+        }
+    }
+
+    pub(crate) fn files_listing_target(&self) -> Option<(FilePath, u16)> {
+        self.services.files_listing_target()
+    }
+
+    pub(crate) fn take_files_reload(&mut self) -> Option<(FilePath, u16)> {
+        self.services.files_take_reload()
+    }
+
+    pub(crate) fn apply_files_listing(&mut self, listing: FilesPageListing) {
+        self.services.files_apply_listing(listing);
+    }
+
+    pub(crate) fn apply_files_failure(&mut self, failure: FilesFailure) {
+        self.services.files_apply_failure(failure);
+    }
+
+    pub(crate) fn sync_files_playing(&mut self, playing: Option<u8>) {
+        self.services.files_sync_playing(playing);
     }
 
     /// The store refused to open a slot; the page may ask again.
@@ -150,6 +179,7 @@ impl DeviceManager {
     /// The saved recording reached its end on the fail-free path; clear the play latch.
     pub fn recording_playback_finished(&mut self) {
         self.state.recording.playing = None;
+        self.services.files_sync_playing(None);
     }
 
     pub fn tick_notice(&mut self, now_ms: u32) {

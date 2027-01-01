@@ -37,6 +37,7 @@ fn render(page: PageId, debug: bool) -> Vec<u8> {
 fn page_snapshot(page: PageId) -> FrameSnapshot {
     let backed = if page == PageId::Menu {
         Backed {
+            files: false,
             motion: Some(MotionCapabilities::EMPTY),
             audio: true,
             playback: true,
@@ -143,9 +144,9 @@ fn fingerprint(frame: &[u8]) -> u32 {
 }
 
 /// One line per page and debug state. Regenerate with `PAGE_GOLDEN_UPDATE=1`.
-const GOLDEN: [(&str, bool, u32); 52] = [
-    ("menu", false, 0xc0e8526a),
-    ("menu", true, 0x51f73564),
+const GOLDEN: [(&str, bool, u32); 54] = [
+    ("menu", false, 0xe484513a),
+    ("menu", true, 0xb114eff4),
     ("input", false, 0x2621b925),
     ("input", true, 0x259d5aa1),
     ("attitude", false, 0x8f384fef),
@@ -196,6 +197,8 @@ const GOLDEN: [(&str, bool, u32); 52] = [
     ("lighting", true, 0xd1c0e0cb),
     ("rgb", false, 0x72a700c5),
     ("rgb", true, 0xeb02454f),
+    ("files", false, 0x126c453d),
+    ("files", true, 0xdc903307),
 ];
 
 #[test]
@@ -434,6 +437,7 @@ fn a_language_switch_reaches_the_pixels() {
         PageId::List,
         PageId::Scroll,
         PageId::Lighting,
+        PageId::Files,
         PageId::Server,
         PageId::System,
     ];

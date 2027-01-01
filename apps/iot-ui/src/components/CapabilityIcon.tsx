@@ -2,6 +2,7 @@ import type { CapabilityId } from '../capabilities';
 import {
   CameraIcon,
   ClockIcon,
+  FolderIcon,
   LampIcon,
   MicIcon,
   MotionIcon,
@@ -32,6 +33,8 @@ export function CapabilityIcon({ id, size = 15 }: { id: CapabilityId; size?: num
       return <SignalIcon size={size} />;
     case 'recording':
       return <RecordIcon size={size} />;
+    case 'files':
+      return <FolderIcon size={size} />;
     case 'server':
       return <ServerIcon size={size} />;
     case 'environment':

@@ -54,6 +54,7 @@ mod tests {
         let bits = MediaBits::grant(0);
         let mut manager = DeviceManager::boot(Boot {
             backed: Backed {
+                files: false,
                 audio: true,
                 ..Backed::NONE
             },

@@ -139,6 +139,13 @@ fn the_worst_case_state_still_fits_the_buffer() {
             second: 59,
         }),
         pcf_config: crate::shared::model::PcfConfig::default(),
+        log_config: crate::shared::model::LogConfig {
+            enabled: false,
+            flush_interval_secs: 600,
+            segment_bytes: 4 * 1024 * 1024,
+            total_bytes: 16 * 1024 * 1024,
+            retention_days: 365,
+        },
     };
     // Quotes escape to two bytes each, so a hostile SSID is the widest form.
     state.ssid = [b'"'; 32];
@@ -156,6 +163,7 @@ fn the_snapshot_shows_the_lamp_the_device_actually_renders() {
         lights: [LightState::boot(), LightState::Off],
         surface_roles: [SurfaceRole::Lamp, SurfaceRole::Absent],
         backed: Backed {
+            files: false,
             network: true,
             ..Backed::NONE
         },
@@ -638,7 +646,7 @@ fn sensor_availability_and_clock_fields_diff_as_one_sensor_group() {
     let text = core::str::from_utf8(&out[..len]).expect("ascii");
     assert_eq!(
         text,
-        r#"{"env_availability":1,"clock_availability":1,"timezone_minutes":480,"clock_write":0,"sntp_server":"pool.ntp.org","sntp_sync":0,"clock_year":0,"clock_month":0,"clock_date":0,"clock_hour":0,"clock_minute":0,"clock_second":0,"pcf_config":[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]],"env_sensors":[]}"#
+        r#"{"env_availability":1,"clock_availability":1,"timezone_minutes":480,"clock_write":0,"sntp_server":"pool.ntp.org","sntp_sync":0,"clock_year":0,"clock_month":0,"clock_date":0,"clock_hour":0,"clock_minute":0,"clock_second":0,"pcf_config":[[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0],[0,0,0,0]],"log_enabled":true,"log_flush_secs":30,"log_segment_bytes":524288,"log_total_bytes":2097152,"log_retention_days":30,"env_sensors":[]}"#
     );
 
     state

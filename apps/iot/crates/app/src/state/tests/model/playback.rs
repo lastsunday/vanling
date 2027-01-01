@@ -8,6 +8,7 @@ use iot_core::drivers::playback::Sound;
 fn on_speaker() -> DeviceManager {
     let mut manager = landed(DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             motion: Some(MotionCapabilities::EMPTY),
             audio: true,
             playback: true,

@@ -16,6 +16,7 @@ fn board(backed: Backed) -> DeviceManager {
 #[test]
 fn the_page_switch_reaches_the_audio_page_and_back() {
     let mut manager = board(Backed {
+        files: false,
         audio: true,
         ..Backed::NONE
     });
@@ -68,6 +69,7 @@ fn the_camera_page_cycles_from_the_board_and_back() {
         "not declared until a board declares it"
     );
     let mut manager = board(Backed {
+        files: false,
         camera: true,
         ..Backed::NONE
     });
@@ -113,6 +115,7 @@ fn the_camera_page_cycles_from_the_board_and_back() {
 #[test]
 fn a_board_without_a_camera_never_lands_on_its_page() {
     let mut manager = board(Backed {
+        files: false,
         audio: true,
         playback: true,
         ..Backed::NONE
@@ -130,6 +133,7 @@ fn a_board_without_a_camera_never_lands_on_its_page() {
 #[test]
 fn a_full_lap_walks_every_page_and_returns_home() {
     let mut manager = board(Backed {
+        files: false,
         motion: Some(MotionCapabilities::EMPTY),
         audio: true,
         playback: true,
@@ -166,6 +170,7 @@ fn a_full_lap_walks_every_page_and_returns_home() {
 fn a_menu_button_opens_its_page_from_a_tap() {
     let mut manager = landed(DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             motion: Some(MotionCapabilities::EMPTY),
             audio: true,
             playback: true,

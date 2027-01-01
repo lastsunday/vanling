@@ -28,6 +28,7 @@ fn main() -> std::io::Result<()> {
     let scan = scan_list();
     let mut manager = DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             audio: true,
             playback: true,
             network: true,

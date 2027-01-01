@@ -4,6 +4,7 @@ use iot_core::ui::Layout;
 fn landing() -> DeviceManager {
     DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: true,
             ..Backed::NONE
         },
@@ -76,6 +77,7 @@ fn a_scan_list_is_kept_only_when_a_link_is_wired() {
         scanned(
             list,
             Backed {
+                files: false,
                 network: true,
                 ..Backed::NONE
             }
@@ -88,6 +90,7 @@ fn a_scan_list_is_kept_only_when_a_link_is_wired() {
 fn an_empty_scan_is_a_reading_not_an_absence() {
     let mut manager = DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: true,
             ..Backed::NONE
         },

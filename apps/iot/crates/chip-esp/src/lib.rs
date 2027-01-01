@@ -21,6 +21,7 @@ pub use boot::{
 };
 pub use diagnostics::{ChipDiagnosticsSampler, sampler as diagnostics_sampler};
 pub use heap::{HeapError, PRODUCT_HEAP_BYTES, heap_free, heap_window, init_heap, try_init_heap};
+pub use logging::log_drain;
 pub use watchdog::{arm_boot_watchdog, start_watchdog};
 
 /// The part this image was built for, as the page names it.

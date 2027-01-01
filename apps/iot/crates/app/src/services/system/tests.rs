@@ -87,6 +87,48 @@ fn timezone_intent_updates_state_and_asks_the_store_to_persist_it() {
 }
 
 #[test]
+fn log_config_intent_updates_state_clamps_and_asks_the_store_to_persist_it() {
+    use crate::shared::model::{LOG_FLUSH_SECS_MIN, LogConfig, NetworkCommand};
+
+    let mut state = DeviceState::default();
+    let config = LogConfig {
+        enabled: false,
+        flush_interval_secs: 30,
+        segment_bytes: 128 * 1024,
+        total_bytes: 1024 * 1024,
+        retention_days: 7,
+    };
+    let (command, effects) = SystemService.apply(
+        &BusinessIntent::System(SystemIntent::SetLogConfig(config)),
+        &mut state,
+    );
+    assert_eq!(state.log_config, config);
+    assert_eq!(
+        command,
+        Some(Command::Network(NetworkCommand::SetLogConfig(config)))
+    );
+    assert_eq!(effects, Effects::NONE);
+
+    let out_of_range = LogConfig {
+        flush_interval_secs: 0,
+        ..config
+    };
+    let clamped = LogConfig {
+        flush_interval_secs: LOG_FLUSH_SECS_MIN,
+        ..config
+    };
+    let (command, _) = SystemService.apply(
+        &BusinessIntent::System(SystemIntent::SetLogConfig(out_of_range)),
+        &mut state,
+    );
+    assert_eq!(state.log_config, clamped);
+    assert_eq!(
+        command,
+        Some(Command::Network(NetworkCommand::SetLogConfig(clamped)))
+    );
+}
+
+#[test]
 fn sntp_only_sets_wall_time_without_a_valid_rtc_or_a_pending_write() {
     use crate::shared::model::{CivilTime, ClockWrite, SENSOR_READY, SensorEntry, TimeOfDay};
 

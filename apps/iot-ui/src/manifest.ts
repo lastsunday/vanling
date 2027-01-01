@@ -11,6 +11,7 @@ export const VIEWS = [
   'rgb',
   'network',
   'system',
+  'files',
   'mirror',
   'scene',
 ] as const;
@@ -79,6 +80,7 @@ const MODULE_VIEW: Record<string, View> = {
   playback: 'audio',
   camera: 'camera',
   recording: 'audio',
+  files: 'files',
   'remote-mirror': 'mirror',
   'remote-scene': 'scene',
 };
@@ -92,6 +94,7 @@ export const VIEW_LABEL: Record<View, string> = {
   rgb: 'nav.rgb',
   network: 'nav.network',
   system: 'nav.system',
+  files: 'nav.files',
   mirror: 'nav.mirror',
   scene: 'nav.scene',
 };
@@ -107,6 +110,7 @@ export const VIEW_FIELDS: Record<View, string[] | null> = {
   rgb: ['roles', 'lights'],
   network: ['link'],
   system: ['health', 'dropped', 'page', 'server', 'roles', 'backed'],
+  files: ['backed', 'sensors'],
   mirror: [...REMOTE_FIELDS],
   scene: [...REMOTE_FIELDS],
 };
@@ -234,6 +238,17 @@ function syntheticModules(state: DeviceState | null): ManifestModule[] {
       fields: ['recordings'],
       groups: ['media'],
       actions: ['recording'],
+      assets: [],
+    });
+  }
+  if ((state.backed & BACKED.files) !== 0) {
+    modules.push({
+      type: 'files',
+      instance: 0,
+      version: '1.0',
+      fields: ['backed', 'sensors'],
+      groups: ['files'],
+      actions: ['files'],
       assets: [],
     });
   }

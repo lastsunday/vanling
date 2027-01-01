@@ -53,6 +53,7 @@ fn the_strip_trades_a_link_for_setup_mode_and_closes_it_again() {
 fn an_offline_page_keeps_its_ap_cell_but_a_hold_does_not_raise_one() {
     let mut manager = landed(DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: true,
             ..Backed::NONE
         },
@@ -83,6 +84,7 @@ fn an_offline_page_keeps_its_ap_cell_but_a_hold_does_not_raise_one() {
 fn a_board_with_no_display_has_no_front_to_switch_to() {
     let mut manager = DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: true,
             ..Backed::NONE
         },
@@ -362,6 +364,7 @@ fn a_refused_setup_change_stops_waiting() {
 fn the_radio_s_three_moments_are_heard() {
     let mut manager = booted(Boot {
         backed: Backed {
+            files: false,
             network: true,
             playback: true,
             ..Backed::NONE

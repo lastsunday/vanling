@@ -8,6 +8,7 @@ fn fully_wired() -> DeviceManager {
 fn fully_wired_on(boot_page: PageId) -> DeviceManager {
     DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             motion: Some(MotionCapabilities::EMPTY),
             audio: true,
             playback: true,
@@ -167,6 +168,7 @@ fn every_write_that_feeds_a_proposal_reaches_the_held_demand() {
     for manager in [
         DeviceManager::boot(Boot {
             backed: Backed {
+                files: false,
                 camera: true,
                 ..Backed::NONE
             },
@@ -174,6 +176,7 @@ fn every_write_that_feeds_a_proposal_reaches_the_held_demand() {
         }),
         DeviceManager::boot(Boot {
             backed: Backed {
+                files: false,
                 audio: true,
                 ..Backed::NONE
             },
@@ -181,6 +184,7 @@ fn every_write_that_feeds_a_proposal_reaches_the_held_demand() {
         }),
         DeviceManager::boot(Boot {
             backed: Backed {
+                files: false,
                 playback: true,
                 ..Backed::NONE
             },
@@ -188,6 +192,7 @@ fn every_write_that_feeds_a_proposal_reaches_the_held_demand() {
         }),
         DeviceManager::boot(Boot {
             backed: Backed {
+                files: false,
                 motion: Some(MotionCapabilities::EMPTY),
                 ..Backed::NONE
             },

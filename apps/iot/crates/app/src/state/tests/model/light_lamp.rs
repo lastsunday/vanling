@@ -9,6 +9,7 @@ use iot_core::ui::Layout;
 fn lamp_only() -> DeviceManager {
     DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: true,
             ..Backed::NONE
         },
@@ -90,6 +91,7 @@ fn the_link_notice_belongs_to_a_board_with_a_radio_and_a_lamp() {
 
     let mut screened = DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: true,
             ..Backed::NONE
         },
@@ -105,6 +107,7 @@ fn the_link_notice_belongs_to_a_board_with_a_radio_and_a_lamp() {
 
     let mut both = DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: true,
             ..Backed::NONE
         },
@@ -120,6 +123,7 @@ fn the_link_notice_belongs_to_a_board_with_a_radio_and_a_lamp() {
 
     let mut no_radio = DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: false,
             ..Backed::NONE
         },
@@ -307,6 +311,7 @@ fn a_boot_with_nothing_saved_flashes_amber_and_then_shows_the_page() {
 fn a_board_with_a_display_and_a_lamp_still_announces_on_the_lamp() {
     let mut manager = DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: true,
             ..Backed::NONE
         },

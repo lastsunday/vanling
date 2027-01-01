@@ -15,9 +15,10 @@ use iot_core::config::Configurator;
 use iot_core::demand::ClockSink;
 use iot_core::drivers::board::{
     DeviceControl, HasAudio, HasCamera, HasDiagnostics, HasInput, HasMotion, HasPlayback,
-    HasRecording,
+    HasRecording, HasStorage,
 };
 use iot_core::drivers::input::PollEntry;
+use iot_core::drivers::log_ring::LogDrain;
 use iot_core::drivers::playback::Speaker;
 use iot_core::drivers::surface::WiredSurface;
 use iot_core::web::DeviceKey;
@@ -37,9 +38,9 @@ use render::wire;
 use runtime::Runtime;
 use runtime::coordinator::VoiceSystem;
 use runtime::coordinator::{
-    CaptureSystem, DemandSystem, GovernorSystem, HttpSystem, NetworkSystem, NoticeSystem,
-    PageSystem, PlaybackSystem, RecordingSystem, Schedule, StatusSystem, SystemSystem, WebSystem,
-    run_loop,
+    CaptureSystem, DemandSystem, FilesSystem, GovernorSystem, HttpSystem, NetworkSystem,
+    NoticeSystem, PageSystem, PlaybackSystem, RecordingSystem, Schedule, StatusSystem,
+    SystemLogSystem, SystemSystem, WebSystem, run_loop,
 };
 use runtime::feature::input::{IntentBus, input_task};
 use runtime::feature::playback::{playback_tasks, share};
@@ -176,11 +177,19 @@ pub struct Wiring<C> {
     pub sntp_server: iot_ui_core::shared::model::SntpServer,
     /// PCF8591 channel meanings loaded from the stored settings.
     pub pcf_config: iot_ui_core::shared::model::PcfConfig,
+    /// System log flush interval, segment/total caps and retention loaded from storage.
+    pub log_config: iot_ui_core::shared::model::LogConfig,
     /// The saved-recording store the link and coordinator share; `None` when the board wired
     /// no partition. Taken by the composition root before the link can be built.
     pub recording: Option<&'static runtime::feature::recording::RecordingHub>,
+    /// The shared card handle, when the composition root took it before the link was built.
+    pub storage: Option<runtime::feature::storage::SharedStorage>,
+    /// The file-management service shared by every `/ws` control session.
+    pub files: Option<&'static runtime::feature::files::FilesHub>,
     /// The board's reset control; `None` on a host board without reset hardware.
     pub control: Option<&'static dyn DeviceControl>,
+    /// Drain handle for the chip's system log ring; `None` on hosts with no ring.
+    pub logs: Option<LogDrain>,
     pub sensors: Option<Box<dyn SensorPort>>,
 }
 
@@ -230,7 +239,14 @@ pub async fn run_io_from(queue: &'static IoQueue) {
 /// The coordinator half with no extra system.
 pub async fn run<B, C>(board: B, wiring: Wiring<C>) -> !
 where
-    B: HasInput + HasMotion + HasAudio + HasPlayback + HasCamera + HasRecording + HasDiagnostics,
+    B: HasInput
+        + HasMotion
+        + HasAudio
+        + HasPlayback
+        + HasCamera
+        + HasRecording
+        + HasStorage
+        + HasDiagnostics,
     C: ClockSink,
 {
     run_with(board, wiring, None).await
@@ -243,7 +259,14 @@ pub(crate) async fn run_with<B, C>(
     extra: Option<Box<dyn System>>,
 ) -> !
 where
-    B: HasInput + HasMotion + HasAudio + HasPlayback + HasCamera + HasRecording + HasDiagnostics,
+    B: HasInput
+        + HasMotion
+        + HasAudio
+        + HasPlayback
+        + HasCamera
+        + HasRecording
+        + HasStorage
+        + HasDiagnostics,
     C: ClockSink,
 {
     let Wiring {
@@ -260,8 +283,12 @@ where
         timezone,
         sntp_server,
         pcf_config,
+        log_config,
         recording,
+        storage,
+        files,
         control,
+        logs,
         sensors,
     } = wiring;
     let bus = &runtime.bus;
@@ -282,13 +309,26 @@ where
     let speaker = board.take_playback();
     let camera = board.take_camera();
     let diagnostics = board.take_diagnostics();
+    let mut storage = storage;
     let recording = recording.or_else(|| {
-        board
-            .take_recordings()
-            .map(runtime::feature::recording::RecordingHub::shared)
+        let flash = board.take_recordings();
+        let shared = storage
+            .unwrap_or_else(|| runtime::feature::storage::SharedStorage::new(board.take_storage()));
+        storage = Some(shared);
+        runtime::feature::recording::open_hub(shared, flash)
+    });
+    let files = files.or_else(|| {
+        board.supports_files().then(|| {
+            let shared = storage.unwrap_or_else(|| {
+                runtime::feature::storage::SharedStorage::new(board.take_storage())
+            });
+            storage = Some(shared);
+            runtime::feature::files::FilesHub::shared(shared, recording)
+        })
     });
     let motion_caps = board.motion_capabilities();
     let backed = Backed {
+        files: files.is_some(),
         motion: motion.is_some().then_some(motion_caps),
         audio: audio.is_some(),
         playback: speaker.is_some(),
@@ -339,6 +379,7 @@ where
         timezone,
         sntp_server,
         pcf_config,
+        log_config,
     }));
     let boot = manager.boot_page();
     if boot != PageId::Input {
@@ -392,8 +433,14 @@ where
     schedule.register(HttpSystem::new(http));
     schedule.register(StatusSystem);
     schedule.register(WebSystem::new(web, diagnostics));
+    if let (Some(source), Some(storage), Some(files)) = (logs, storage, files) {
+        schedule.register(SystemLogSystem::new(source, storage, files));
+    }
     schedule.register(PlaybackSystem::new(state.playback, playback, shared));
     schedule.register(RecordingSystem::new(recording, shared));
+    if let Some(files) = files {
+        schedule.register(FilesSystem::new(files));
+    }
     if backed.audio || backed.playback || recording.is_some() {
         // A board with none has no voice path to run; registering it would only add dead heap
         // to the C6's page server.

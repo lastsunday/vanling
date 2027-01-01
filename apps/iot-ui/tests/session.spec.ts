@@ -292,6 +292,53 @@ describe('a device session', () => {
     leader.close();
   });
 
+  it('relays files requests and events between leader and follower tabs', async () => {
+    vi.stubGlobal('BroadcastChannel', FakeChannel);
+    const leader = new DeviceSession(entry);
+    const follower = new DeviceSession(entry);
+    const socket = FakeSocket.sockets[0]!;
+    socket.open();
+    socket.receive({ t: 'ready' });
+    socket.receive({ t: 'describe', id: 1, device: info, manifest });
+
+    const listed = follower.requestFiles({ action: 'list', path: '' });
+    const listFrame = sent(socket).at(-1)!;
+    expect(listFrame).toMatchObject({ t: 'op', op: 'files', action: 'list', path: '' });
+    socket.receive({
+      t: 'ack',
+      id: listFrame.id,
+      files: { action: 'list', path: '', entries: [], total: 0 },
+    });
+    await expect(listed).resolves.toEqual({
+      action: 'list',
+      path: '',
+      entries: [],
+      total: 0,
+    });
+
+    const failed = follower.requestFiles({ action: 'stat', path: 'missing' });
+    const statFrame = sent(socket).at(-1)!;
+    socket.receive({ t: 'err', id: statFrame.id, msg: 'no such file' });
+    await expect(failed).rejects.toThrow('no such file');
+
+    const direct = leader.requestFiles({ action: 'mkdir', path: 'new' });
+    const mkdirFrame = sent(socket).at(-1)!;
+    socket.receive({ t: 'ack', id: mkdirFrame.id, files: { action: 'mkdir', path: 'new' } });
+    await expect(direct).resolves.toEqual({ action: 'mkdir', path: 'new' });
+
+    const events: unknown[] = [];
+    follower.onFilesEvent((event) => events.push(event));
+    socket.receive({ t: 'files', transfer: 3, event: 'progress', offset: 2048, total: 4096 });
+    expect(events).toEqual([{ event: 'progress', transfer: 3, offset: 2048, total: 4096 }]);
+
+    const aborted = follower.requestFiles({ action: 'list', path: 'later' });
+    leader.disconnect();
+    await expect(aborted).rejects.toThrow('session paused');
+
+    follower.close();
+    leader.close();
+  });
+
   it('marks every tab lost on reboot and reconnects them', () => {
     vi.stubGlobal('BroadcastChannel', FakeChannel);
     vi.useFakeTimers();

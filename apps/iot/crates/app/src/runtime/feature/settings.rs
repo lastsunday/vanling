@@ -11,7 +11,7 @@ use iot_core::web::WebConfig;
 use iot_core::web::key::DeviceKey;
 
 use crate::runtime::workers::{NetworkInbox, PageWatch};
-use crate::shared::model::{NetworkCommand, PcfConfig, SntpServer, UtcOffset};
+use crate::shared::model::{LogConfig, NetworkCommand, PcfConfig, SntpServer, UtcOffset};
 use crate::state::PageId;
 
 /// Stores a settings command that needs no live session; returns whether the command was one.
@@ -38,6 +38,10 @@ pub(crate) fn remember<R: FlashRegion>(
         }
         NetworkCommand::SetPcfConfig(config) => {
             remember_pcf_config(saved, *config);
+            true
+        }
+        NetworkCommand::SetLogConfig(config) => {
+            remember_log_config(saved, *config);
             true
         }
         _ => false,
@@ -160,6 +164,28 @@ fn remember_pcf_config<R: FlashRegion>(saved: Option<&mut Store<R>>, config: Pcf
     }
 }
 
+/// Keeps the system log flush/retention settings for the next boot.
+fn remember_log_config<R: FlashRegion>(saved: Option<&mut Store<R>>, config: LogConfig) {
+    match saved {
+        Some(store) => match store.set_log_config(config) {
+            Ok(true) => log::info!(
+                "[LOG] system log settings kept: flush {}s, segment {} B, total {} B, retention {} d",
+                config.flush_interval_secs,
+                config.segment_bytes,
+                config.total_bytes,
+                config.retention_days
+            ),
+            Ok(false) => {}
+            Err(error) => log::warn!(
+                "[LOG] the part would not keep the system log settings ({error:?}); this boot only"
+            ),
+        },
+        None => log::warn!(
+            "[LOG] this board keeps no credential store; the system log settings die with the power"
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,5 +283,24 @@ mod tests {
         assert_eq!(commands.try_receive(), Some(NetworkCommand::Leave));
         assert_eq!(commands.try_receive(), Some(NetworkCommand::ScanNow));
         assert!(commands.try_receive().is_none());
+    }
+
+    #[test]
+    fn a_log_config_command_is_written_to_the_store_and_survives_reopen() {
+        let flash = SharedFlash::new();
+        let (mut store, _) = Store::open(flash.clone());
+        let config = LogConfig {
+            enabled: false,
+            flush_interval_secs: 45,
+            segment_bytes: 256 * 1024,
+            total_bytes: 4 * 1024 * 1024,
+            retention_days: 14,
+        };
+        let command = NetworkCommand::SetLogConfig(config);
+        assert!(remember(Some(&mut store), &command));
+        drop(store);
+
+        let (reopened, _) = Store::open(flash);
+        assert_eq!(reopened.log_config(), config);
     }
 }

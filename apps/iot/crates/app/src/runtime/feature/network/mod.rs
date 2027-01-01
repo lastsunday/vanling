@@ -23,6 +23,7 @@ use iot_core::web::WebConfig;
 use iot_core::web::cert::Ca;
 
 use crate::NetworkWorker;
+use crate::runtime::feature::files::FilesHub;
 use crate::runtime::feature::input::IntentBus;
 use crate::runtime::feature::playback::Shared;
 use crate::runtime::feature::recording::RecordingHub;
@@ -84,6 +85,8 @@ pub struct NetCtx {
     pub media_wake: &'static MediaWake,
     /// The saved-recording store the link lists, downloads and plays from.
     pub recording: Option<&'static RecordingHub>,
+    /// The shared-storage file service, when the board exposes files.
+    pub files: Option<&'static FilesHub>,
     /// The shared remote-screen sessions; each channel routes through its own view.
     pub remote: &'static crate::runtime::feature::remote::RemoteHub,
     /// The SNTP server loaded from the stored settings.
@@ -285,6 +288,8 @@ pub(super) struct LinkWatch {
     voice: &'static VoiceHub,
     /// The saved-recording store the link serves.
     recording: Option<&'static RecordingHub>,
+    /// The file-management service the control lane serves.
+    files: Option<&'static FilesHub>,
     last: Cell<Option<LinkStatus>>,
     mac: Cell<Option<[u8; 6]>>,
     /// Kept after the panel was told once: the hello answer needs it on every request.
@@ -333,6 +338,7 @@ impl LinkWatch {
             speaker,
             voice,
             recording: ctx.recording,
+            files: ctx.files,
             last: Cell::new(None),
             mac: Cell::new(None),
             hardware: Cell::new([0; 6]),
@@ -360,6 +366,11 @@ impl LinkWatch {
     /// The saved-recording store, when the board wired one.
     pub(super) fn recording(&self) -> Option<&'static RecordingHub> {
         self.recording
+    }
+
+    /// The file-management service, when the board exposes shared storage.
+    pub(super) fn files(&self) -> Option<&'static FilesHub> {
+        self.files
     }
 
     /// A media request changed a lane: start the frame loop drawing it.

@@ -125,7 +125,7 @@ IOT_PORT=<port> moon run iot:flash-probe-audio-s3
 
 每块探针镜像只启用一路外设，故障归属明确。`flash-probe-*` 已包含编译，无需先行运行对应的 `probe-*`；后者仅编译，供不烧录的场景使用。
 
-- 主题全集：`aec`、`audio`、`camera`、`clock`、`demand`、`echo`、`multicore`、`wifi-s3`、`wifi-c6`。
+- 主题全集：`aec`、`audio`、`camera`、`clock`、`demand`、`echo`、`multicore`、`sdcard`、`wifi-s3`、`wifi-c6`。
 - 探针烧录不指定分区表，设备上会写入 espflash 的默认表；恢复产品行为须重烧产品镜像。
 
 ### 9. 无硬件环境 {#flow-no-hardware}
@@ -278,6 +278,9 @@ cd apps/server && cargo run -p vanling-server --features cuda -- \
 | `moon run iot:flash-probe-demand-s3` | 编译并烧录数据面探针 | 同上 |
 | `moon run iot:flash-probe-echo-s3` | 编译并烧录回声消除探针 | 同上 |
 | `moon run iot:flash-probe-multicore-s3` | 编译并烧录双核与主栈探针 | 同上 |
+| `moon run iot:flash-probe-sdcard-s3` | 编译并烧录 TF 卡探针 | 不指定分区表；探针只读写自己的文件 |
+| `moon run iot:flash-probe-sdcard-format-s3` | 编译并烧录 TF 卡破坏性格式化探针 | **会擦除 S3 TF 卡并格式化为 exFAT**；仅台架一次性准备 |
+| `moon run iot:flash-probe-recording-s3` | 编译并烧录 TF 录音存储探针 | 不指定分区表；在 `recordings/` 下创建并删除测试录音 |
 | `moon run iot:flash-probe-wifi-s3` | 编译并烧录 Wi-Fi 探针（S3） | 凭据取自 `IOT_WIFI_SSID` / `IOT_WIFI_PSK` |
 | `moon run iot:flash-probe-wifi-c6` | 编译并烧录 Wi-Fi 探针（C6） | 同上 |
 

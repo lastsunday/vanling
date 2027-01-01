@@ -58,6 +58,7 @@ pub mod widgets;
 
 use super::Services;
 use super::audio::AudioPage;
+use super::files::FilesService;
 use super::headless::HeadlessService;
 use super::http::HttpPage;
 use super::lighting::LightingPage;
@@ -131,6 +132,7 @@ pub fn descriptor(page: PageId) -> PageDescriptor {
         PageId::Scroll => ScrollDemoPage::descriptor(),
         PageId::Lighting => LightingPage::descriptor(),
         PageId::Rgb => RgbPage::descriptor(),
+        PageId::Files => FilesService::descriptor(),
         PageId::Http => HttpPage::descriptor(),
         PageId::Server => ServerPage::descriptor(),
         PageId::Headless => HeadlessService::descriptor(),
@@ -242,6 +244,7 @@ impl Services {
             PageId::Scroll => &self.pages.scroll_demo,
             PageId::Lighting => &self.pages.lighting,
             PageId::Rgb => &self.pages.rgb,
+            PageId::Files => &self.files,
             PageId::Http => &self.pages.http,
             PageId::Server => &self.pages.server,
             PageId::Headless => &self.headless,
@@ -274,6 +277,7 @@ impl Services {
             PageId::Scroll => &mut self.pages.scroll_demo,
             PageId::Lighting => &mut self.pages.lighting,
             PageId::Rgb => &mut self.pages.rgb,
+            PageId::Files => &mut self.files,
             PageId::Http => &mut self.pages.http,
             PageId::Server => &mut self.pages.server,
             PageId::Headless => &mut self.headless,

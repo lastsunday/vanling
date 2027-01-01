@@ -480,6 +480,7 @@ fn carry_out(manager: &mut DeviceManager, command: NetworkCommand) {
         | NetworkCommand::SetTimezone(_)
         | NetworkCommand::SetSntpServer(_)
         | NetworkCommand::SetPcfConfig(_)
+        | NetworkCommand::SetLogConfig(_)
         | NetworkCommand::SyncSntp
         | NetworkCommand::SplashOver { .. } => {}
     }
@@ -636,6 +637,7 @@ fn every_state_the_page_can_reach_keeps_its_invariants() {
     let moves = alphabet();
     let start = DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: true,
             ..Backed::NONE
         },

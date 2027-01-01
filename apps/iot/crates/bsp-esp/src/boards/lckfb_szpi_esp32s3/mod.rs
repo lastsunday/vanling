@@ -36,7 +36,7 @@ use iot_core::drivers::audio::{AudioInput, CAPTURE_MS, CaptureSink};
 use iot_core::drivers::board::Board as BoardTrait;
 use iot_core::drivers::board::{
     DeviceControl, DeviceDiagnostics, HasAudio, HasCamera, HasControl, HasDiagnostics, HasInput,
-    HasMotion, HasPlayback, HasRecording, HasSurface, HasWifi,
+    HasMotion, HasPlayback, HasRecording, HasStorage, HasSurface, HasWifi,
 };
 use iot_core::drivers::camera::FrameSource;
 use iot_core::drivers::input::{PassThrough, PollEntry, TOUCH_SCAN_MS};
@@ -45,6 +45,7 @@ use iot_core::drivers::motion::{MOTION_SCAN_MS, MotionCapabilities, MotionInput}
 use iot_core::drivers::network::SetupHost;
 use iot_core::drivers::playback::SilentOutput;
 use iot_core::drivers::recording::Recordings;
+use iot_core::drivers::storage::{NoStorage, Storage};
 use iot_core::drivers::surface::WiredSurface;
 use iot_core::ui::panel::{PANEL_COLUMNS, PANEL_ROWS};
 
@@ -60,6 +61,7 @@ use crate::components::qmi8658::{
     MOTION_CAPABILITIES, QMI8658_I2C_ADDR, Qmi8658, RecoverableQmi, SUPPORTED_CONFIGS,
 };
 use crate::components::recordings::{self, RecordingStore};
+use crate::components::sdcard::SdCard;
 use crate::components::st7789::{SPI_FREQ_HZ, SPI_MODE, St7789, St7789Error};
 use crate::components::wifi;
 use crate::virtual_components::EchoCapture;
@@ -468,6 +470,7 @@ pub struct Board<'d> {
     radio: Option<WIFI<'static>>,
     credentials: Option<Box<CredentialStore>>,
     recordings: Option<Box<RecordingStore>>,
+    storage: Option<Box<dyn Storage>>,
     diagnostics: Option<Box<dyn DeviceDiagnostics>>,
     #[cfg(feature = "sensors")]
     sensors: Option<SensorSet>,
@@ -532,6 +535,10 @@ impl Board<'static> {
             WIFI,
             FLASH,
             TSENS,
+            SDHOST,
+            GPIO47,
+            GPIO48,
+            GPIO21,
             ..
         } = peripherals;
 
@@ -618,6 +625,7 @@ impl Board<'static> {
                 radio: Some(WIFI),
                 credentials,
                 recordings,
+                storage: Some(Box::new(SdCard::new(SDHOST, GPIO47, GPIO48, GPIO21))),
                 diagnostics: Some(Box::new(iot_chip_esp::diagnostics_sampler(TSENS))),
                 #[cfg(feature = "sensors")]
                 sensors: Some(sensors::attach(bus)),
@@ -659,6 +667,7 @@ impl Board<'static> {
                 radio: None,
                 credentials: None,
                 recordings: None,
+                storage: None,
                 diagnostics: Some(Box::new(iot_chip_esp::diagnostics_sampler(TSENS))),
                 #[cfg(feature = "sensors")]
                 sensors: None,
@@ -719,6 +728,7 @@ impl Board<'static> {
                 radio: None,
                 credentials: None,
                 recordings: None,
+                storage: None,
                 diagnostics: Some(Box::new(iot_chip_esp::diagnostics_sampler(TSENS))),
                 #[cfg(feature = "sensors")]
                 sensors: None,
@@ -758,6 +768,7 @@ impl Board<'static> {
                 radio: None,
                 credentials: None,
                 recordings: None,
+                storage: None,
                 diagnostics: Some(Box::new(iot_chip_esp::diagnostics_sampler(TSENS))),
                 sensors: Some(sensors),
             },
@@ -899,6 +910,12 @@ impl HasRecording for Board<'static> {
         self.recordings
             .take()
             .map(|store| store as Box<dyn Recordings>)
+    }
+}
+
+impl HasStorage for Board<'static> {
+    fn take_storage(&mut self) -> Box<dyn Storage> {
+        self.storage.take().unwrap_or_else(|| Box::new(NoStorage))
     }
 }
 

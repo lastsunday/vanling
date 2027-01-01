@@ -186,6 +186,11 @@ export const stateSchema = z.object({
   sntp_server: z._default(z.string(), () => 'pool.ntp.org'),
   sntp_sync: z._default(z.number(), () => 0),
   timezone_minutes: z._default(z.number(), () => 480),
+  log_enabled: z._default(z.boolean(), () => true),
+  log_flush_secs: z._default(z.number(), () => 30),
+  log_segment_bytes: z._default(z.number(), () => 512 * 1024),
+  log_total_bytes: z._default(z.number(), () => 2 * 1024 * 1024),
+  log_retention_days: z._default(z.number(), () => 30),
   clock_year: z._default(z.number(), () => 0),
   clock_month: z._default(z.number(), () => 0),
   clock_date: z._default(z.number(), () => 0),
@@ -271,6 +276,14 @@ export type Action =
   | { op: 'sntp-sync' }
   | { op: 'pcf-channel'; address: number; channel: number; kind: number }
   | { op: 'pcf-preset'; address: number; preset: number }
+  | {
+      op: 'log-config';
+      enabled: boolean;
+      flush_secs: number;
+      segment_bytes: number;
+      total_bytes: number;
+      retention_days: number;
+    }
   | { op: 'web'; action: 'config'; http: boolean; https: boolean; redirect: boolean }
   | { op: 'web'; action: 'serve' | 'pause' | 'stop' }
   | {
@@ -349,4 +362,5 @@ export const BACKED = {
   camera: 8,
   network: 16,
   recording: 32,
+  files: 64,
 } as const;

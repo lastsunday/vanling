@@ -87,6 +87,14 @@ impl Service for SystemService {
                     Effects::NONE,
                 )
             }
+            BusinessIntent::System(SystemIntent::SetLogConfig(config)) => {
+                let config = config.clamped();
+                _state.log_config = config;
+                (
+                    Some(Command::Network(NetworkCommand::SetLogConfig(config))),
+                    Effects::NONE,
+                )
+            }
             BusinessIntent::System(SystemIntent::SyncSntp) => {
                 _state.sntp_sync = SntpSync::Syncing;
                 (

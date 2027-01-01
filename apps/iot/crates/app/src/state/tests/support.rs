@@ -214,6 +214,7 @@ pub(crate) fn state_on(page: PageId, light: LightState) -> DeviceState {
         },
         nav: Navigator::new(page),
         backed: Backed {
+            files: false,
             motion: Some(MotionCapabilities::EMPTY),
             audio: true,
             playback: true,

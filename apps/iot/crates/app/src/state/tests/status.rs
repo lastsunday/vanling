@@ -10,6 +10,7 @@ use iot_core::ui::Layout;
 fn networked() -> DeviceManager {
     DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: true,
             ..Backed::NONE
         },

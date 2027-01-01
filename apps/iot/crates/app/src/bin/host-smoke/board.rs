@@ -16,7 +16,7 @@ use iot_core::drivers::audio::{
 };
 use iot_core::drivers::board::{
     Board as BoardTrait, DeviceDiagnostics, HasAudio, HasCamera, HasDiagnostics, HasInput,
-    HasMotion, HasPlayback, HasRecording, HasSurface,
+    HasMotion, HasPlayback, HasRecording, HasStorage, HasSurface,
 };
 use iot_core::drivers::camera::{
     CameraCounters, CameraTarget, FrameAdvance, FrameOwner, FrameSource, WindowGeometry,
@@ -32,6 +32,7 @@ use iot_core::drivers::motion::{
 };
 use iot_core::drivers::playback::{Recovery, SampleSource, Speaker, SpeakerFault};
 use iot_core::drivers::recording::{Recordings, SLOT_BYTES, Store};
+use iot_core::drivers::storage::{MemoryStorage, Storage};
 use iot_core::drivers::surface::{
     RgbLight, ScreenContext, ScreenPainter, ScreenSurface, ScreenTarget, WiredSurface,
 };
@@ -579,6 +580,12 @@ impl HasCamera for HostBoard {
 impl HasRecording for HostBoard {
     fn take_recordings(&mut self) -> Option<Box<dyn Recordings>> {
         self.recordings.take()
+    }
+}
+
+impl HasStorage for HostBoard {
+    fn take_storage(&mut self) -> Box<dyn Storage> {
+        Box::new(MemoryStorage::new(64 * 1024 * 1024))
     }
 }
 

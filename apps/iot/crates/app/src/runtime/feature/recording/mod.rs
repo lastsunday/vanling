@@ -2,15 +2,15 @@
 
 //! One shared handle to the saved-recording store. The codec writes frames from the
 //! coordinator while the page lists, downloads and plays them from the network task, so every
-//! call crosses one critical-section lock around the single owner.
+//! call crosses one spin lock around the single owner; SDMMC needs interrupts enabled.
 
 use alloc::boxed::Box;
+use alloc::string::String;
 use alloc::vec::Vec;
-use core::cell::RefCell;
 
-use embassy_sync::blocking_mutex::Mutex;
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use iot_core::drivers::recording::{RecordError, Recording, Recordings};
+use iot_core::drivers::recording::{RecordError, Recording, Recordings, TfStore};
+
+use crate::runtime::feature::storage::{SharedStorage, SpinCell};
 
 /// Downloaded recording chunks: `[lane, version, id, total u32 BE, offset u32 BE, payload]`.
 pub const LANE_RECORDING: u8 = 0x16;
@@ -27,14 +27,39 @@ pub fn recording_header(out: &mut [u8], id: u8, total: u32, offset: u32) {
     out[7..11].copy_from_slice(&offset.to_be_bytes());
 }
 
+/// Picks the TF-card store when the card mounts, otherwise falls back to the flash partition.
+pub fn open_hub(
+    storage: SharedStorage,
+    flash: Option<Box<dyn Recordings>>,
+) -> Option<&'static RecordingHub> {
+    match TfStore::open(storage) {
+        Ok(store) => {
+            let count = store.recordings().len();
+            log::info!(
+                "[REC] {count} saved recording{} on the TF card",
+                if count == 1 { "" } else { "s" }
+            );
+            Some(RecordingHub::shared(Box::new(store)))
+        }
+        Err(error) => {
+            if flash.is_some() {
+                log::warn!("[REC] TF card unavailable ({error:?}); using the flash recordings");
+            } else {
+                log::warn!("[REC] no recording store: TF card unavailable ({error:?})");
+            }
+            flash.map(RecordingHub::shared)
+        }
+    }
+}
+
 pub struct RecordingHub {
-    store: Mutex<CriticalSectionRawMutex, RefCell<Box<dyn Recordings>>>,
+    store: SpinCell<Box<dyn Recordings>>,
 }
 
 impl RecordingHub {
     pub fn new(store: Box<dyn Recordings>) -> Self {
         Self {
-            store: Mutex::new(RefCell::new(store)),
+            store: SpinCell::new(store),
         }
     }
 
@@ -43,45 +68,49 @@ impl RecordingHub {
     }
 
     pub fn slots(&self) -> usize {
-        self.store.lock(|store| store.borrow().slots())
+        self.store.with(|store| store.slots())
     }
 
     pub fn is_recording(&self) -> bool {
-        self.store.lock(|store| store.borrow().is_recording())
+        self.store.with(|store| store.is_recording())
     }
 
     pub fn active_id(&self) -> Option<u8> {
-        self.store.lock(|store| store.borrow().active_id())
+        self.store.with(|store| store.active_id())
+    }
+
+    /// File path a TF recording is writing, so file management can refuse to remove it.
+    pub fn active_path(&self) -> Option<String> {
+        self.store.with(|store| store.active_path())
     }
 
     pub fn recordings(&self) -> Vec<Recording> {
-        self.store.lock(|store| store.borrow().recordings())
+        self.store.with(|store| store.recordings())
     }
 
     pub fn recording(&self, id: u8) -> Option<Recording> {
-        self.store.lock(|store| store.borrow().recording(id))
+        self.store.with(|store| store.recording(id))
     }
 
     pub fn start(&self) -> Result<u8, RecordError> {
-        self.store.lock(|store| store.borrow_mut().start())
+        self.store.with(|store| store.start())
     }
 
     pub fn append(&self, opus: &[u8], frame_ms: u32) -> Result<(), RecordError> {
-        self.store
-            .lock(|store| store.borrow_mut().append(opus, frame_ms))
+        self.store.with(|store| store.append(opus, frame_ms))
     }
 
     pub fn stop(&self) -> Result<Option<Recording>, RecordError> {
-        self.store.lock(|store| store.borrow_mut().stop())
+        self.store.with(|store| store.stop())
     }
 
     pub fn delete(&self, id: u8) -> Result<bool, RecordError> {
-        self.store.lock(|store| store.borrow_mut().delete(id))
+        self.store.with(|store| store.delete(id))
     }
 
     pub fn read_payload(&self, id: u8, offset: u32, into: &mut [u8]) -> Result<usize, RecordError> {
         self.store
-            .lock(|store| store.borrow_mut().read_payload(id, offset, into))
+            .with(|store| store.read_payload(id, offset, into))
     }
 
     pub fn read_frame(
@@ -90,8 +119,7 @@ impl RecordingHub {
         offset: u32,
         out: &mut [u8],
     ) -> Result<Option<(u32, usize)>, RecordError> {
-        self.store
-            .lock(|store| store.borrow_mut().read_frame(id, offset, out))
+        self.store.with(|store| store.read_frame(id, offset, out))
     }
 }
 
@@ -180,5 +208,35 @@ mod tests {
         assert_eq!(hub.append(&[1], 20), Ok(()));
         assert_eq!(hub.stop(), Ok(None));
         assert!(!hub.is_recording());
+    }
+
+    #[test]
+    fn open_hub_prefers_the_tf_store_and_falls_back_to_flash() {
+        use crate::runtime::feature::storage::SharedStorage;
+        use iot_core::drivers::storage::{MemoryStorage, NoStorage};
+
+        let tf = open_hub(
+            SharedStorage::new(Box::new(MemoryStorage::new(1024 * 1024))),
+            Some(Box::new(Fake {
+                recording: false,
+                id: 3,
+            })),
+        )
+        .expect("a working storage opens the TF store");
+        assert_eq!(tf.slots(), 8);
+        assert_eq!(tf.start(), Ok(0));
+
+        let flash = open_hub(
+            SharedStorage::new(Box::new(NoStorage)),
+            Some(Box::new(Fake {
+                recording: false,
+                id: 3,
+            })),
+        )
+        .expect("an unavailable card falls back to flash");
+        assert_eq!(flash.slots(), 1);
+        assert_eq!(flash.start(), Ok(3));
+
+        assert!(open_hub(SharedStorage::new(Box::new(NoStorage)), None).is_none());
     }
 }

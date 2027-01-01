@@ -179,6 +179,7 @@ mod tests {
         let worker = Box::leak(Box::new(Playback::new()));
         let mut manager = DeviceManager::boot(Boot {
             backed: Backed {
+                files: false,
                 playback: true,
                 ..Backed::NONE
             },

@@ -30,6 +30,7 @@ fn a_band_the_list_has_nothing_in_is_not_a_selection() {
 fn the_list_slides_a_row_at_a_time_and_a_band_means_the_row_it_shows() {
     let mut manager = landed(DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: true,
             ..Backed::NONE
         },
@@ -120,6 +121,7 @@ fn a_slide_under_the_join_box_does_not_move_the_list() {
 fn a_scan_that_shrank_pulls_the_list_back_to_its_own_end() {
     let mut manager = landed(DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             network: true,
             ..Backed::NONE
         },

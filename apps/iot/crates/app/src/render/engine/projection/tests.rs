@@ -32,6 +32,7 @@ fn the_board_address_reaches_the_screen_with_the_rest_of_the_header() {
 fn the_audio_page_draws_the_capture_the_phase_points_at() {
     let mut manager = DeviceManager::boot(Boot {
         backed: Backed {
+            files: false,
             audio: true,
             ..Backed::NONE
         },
@@ -116,6 +117,7 @@ fn the_frame_projection_owns_every_state_domain() {
             sntp_server: _,
             sntp_sync: _,
             pcf_config: _,
+            log_config: _,
             clock_mhz: _,
             touch: _,
             dropped_intents: _,
@@ -393,6 +395,7 @@ fn the_link_notice_lands_on_every_lamp_and_no_screen() {
             lights: [LightState::Off, LightState::Off],
             surface_roles: kinds,
             backed: Backed {
+                files: false,
                 network: true,
                 ..Backed::NONE
             },
@@ -427,6 +430,7 @@ mod page_tests {
     fn the_snapshot_carries_the_demand_in_force_not_the_pages_own() {
         let setup = Boot {
             backed: Backed {
+                files: false,
                 motion: Some(MotionCapabilities::EMPTY),
                 audio: true,
                 camera: true,

@@ -31,6 +31,7 @@ mod audio_tests {
     fn on_audio_page() -> DeviceManager {
         let manager = landed(DeviceManager::boot(Boot {
             backed: Backed {
+                files: false,
                 motion: Some(ALL_CAPS),
                 audio: true,
                 ..Backed::NONE
@@ -170,6 +171,7 @@ mod audio_tests {
 
         let mut enabled = DeviceManager::boot(Boot {
             backed: Backed {
+                files: false,
                 audio: true,
                 ..Backed::NONE
             },

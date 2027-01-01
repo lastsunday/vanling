@@ -21,8 +21,8 @@ use crate::shared::intent::{
     PlaybackAction, RecordingIntent, SettingsIntent, SystemIntent, WebIntent,
 };
 use crate::shared::model::{
-    CertInfo, DeviceFacts, DisplayPolicy, GlowScope, MAX_LIGHTS, PcfChannelKind, PcfConfig,
-    PcfPreset, SntpServer, UtcOffset, fingerprint_text,
+    CertInfo, DeviceFacts, DisplayPolicy, GlowScope, LogConfig, MAX_LIGHTS, PcfChannelKind,
+    PcfConfig, PcfPreset, SntpServer, UtcOffset, fingerprint_text,
 };
 use crate::shared::route::PageId;
 use crate::shared::snapshot::WebState;
@@ -317,6 +317,7 @@ pub(crate) fn write_manifest(out: &mut impl Sink, state: Option<&WebState>) -> b
     let playback = backed & 4 != 0;
     let camera = backed & 8 != 0;
     let recording = backed & 32 != 0;
+    let files = backed & 64 != 0;
 
     let mut modules = 0usize;
     let mut sink = ManifestSink::new(out);
@@ -346,6 +347,7 @@ pub(crate) fn write_manifest(out: &mut impl Sink, state: Option<&WebState>) -> b
             "sntp-sync",
             "pcf-channel",
             "pcf-preset",
+            "log-config",
         ],
         if cfg!(feature = "tls") {
             &["/ca.der"]
@@ -402,6 +404,7 @@ pub(crate) fn write_manifest(out: &mut impl Sink, state: Option<&WebState>) -> b
                 &["recording"],
                 &[],
             ))
+        && (!files || emit("files", &["backed", "sensors"], &["files"], &["files"], &[]))
         && (!cfg!(feature = "remote")
             || ((!cfg!(feature = "raster")
                 || emit(
@@ -658,6 +661,7 @@ pub(crate) fn dispatch(
         }),
         "pcf-channel" => pcf_channel(object, context),
         "pcf-preset" => pcf_preset(object, context),
+        "log-config" => log_config(object),
         "system" => system(object),
         "web" => web(object, context),
         "display" => display(object),
@@ -832,6 +836,38 @@ fn pcf_preset(object: &Object, context: &RequestFacts<'_>) -> Result<Verb, &'sta
     config.apply_preset(address, preset);
     Ok(Verb {
         intent: Some(BusinessIntent::System(SystemIntent::SetPcfConfig(config))),
+        download: None,
+    })
+}
+
+fn log_config(object: &Object) -> Result<Verb, &'static str> {
+    let enabled = object.bool("enabled").unwrap_or(true);
+    let flush_interval_secs = object
+        .int("flush_secs")
+        .and_then(|value| u16::try_from(value).ok())
+        .ok_or("log flush seconds are required")?;
+    let segment_bytes = object
+        .int("segment_bytes")
+        .and_then(|value| u32::try_from(value).ok())
+        .ok_or("log segment bytes are required")?;
+    let total_bytes = object
+        .int("total_bytes")
+        .and_then(|value| u32::try_from(value).ok())
+        .ok_or("log total bytes are required")?;
+    let retention_days = object
+        .int("retention_days")
+        .and_then(|value| u16::try_from(value).ok())
+        .ok_or("log retention days are required")?;
+    let config = LogConfig {
+        enabled,
+        flush_interval_secs,
+        segment_bytes,
+        total_bytes,
+        retention_days,
+    }
+    .validate()?;
+    Ok(Verb {
+        intent: Some(BusinessIntent::System(SystemIntent::SetLogConfig(config))),
         download: None,
     })
 }

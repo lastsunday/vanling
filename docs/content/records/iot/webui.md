@@ -85,7 +85,9 @@ sort_by = "weight"
 
 配网 join 走 `POST /api/v1/action`：`web.rs` 先写完答复并 `close::settle`，再投 `NetworkCommand::Join`，等 2 s 后 park。命令若在答复前投，`select` 立刻解析、AP 栈与页面 future 一起消失，socket 里还没上介质的字节随之丢失，手机只看到半截 200。
 
-未授权的 `/api` 一律 `401`，静态文件从不校验；只有 gzip 副本的构建对不接受 gzip 的客户端答 `406`，不发送不可用的页面。key 是 8 个 base32 字符，比较按字符常量时间。开机先读 `creds` 里配网页存的那把，没有才用 5 字节硬件随机数；两种都打 `[WEB] device key …`。配网页用 `POST /api/v1/key` 换一把（仅 setup 主机、要带当前 key），写盘失败只影响下次开机。`[测试]` `web::key` 与 `web::asset` 各自覆盖编码、比较、gzip 选择与 404/406。
+未授权的 `/api` 一律 `401`，静态文件从不校验；只有 gzip 副本的构建对不接受 gzip 的客户端答 `406`，不发送不可用的页面。key 是 8 个 base32 字符，比较按字符常量时间。启动先读 `creds` 里保存的 key；已有则沿用且永不被开机流程覆盖，缺失时（包括旧固件留下的零 key 记录）立即用 5 字节硬件随机数生成一把并写回 `creds`，成功打 `[WEB] first boot key stored for future boots`，写盘失败只告警并让该 key 本次启动有效；两种路径都打 `[WEB] device key …`。配网页用 `POST /api/v1/key` 换一把（仅 setup 主机、要带当前 key），写盘失败只影响下次开机。`[测试]` `web::key` 与 `web::asset` 各自覆盖编码、比较、gzip 选择与 404/406。
+
+`[测试，2027-01-01]` 开机自动持久化：`Store::key()` 为 `Some` 时原样沿用；为 `None`（含旧固件留下的全零 key）时生成并 `Store::set_key(Some(key))`，因此重启与 ELF 更新（`flash-s3` 等）保持同一把 key；整片 `merged.bin` 写 `0x0` 清空 `creds` 后，下次启动重新生成并保存新 key。`Store` 的持久化与值未变不重写由既有凭据测试覆盖。`[实测，2027-01-01]` S3 真机以 ELF 烧录并 watchdog 复位后，串口 `[WEB] device key` 前后一致且无 `first boot key stored` 行，确认已有 key 跨 ELF 更新/复位保持；缺 key 首次生成并写回的分支尚未在真机触发（需清空 `creds`，由宿主测试覆盖）。
 
 `/api/v1/state` 的契约（网页与固件之间的内部接口，字段改动要两边一起改）：
 
@@ -192,7 +194,7 @@ iot-ui: setup entry 4,026 B gzip (budget 8,192 B)
 `PageId::Server`（`ALL[8]`，菜单 Devices 组、`Http` 之后；`ALL` 现在与菜单展示顺序一致，`Splash` 仍是跳过的瞬态）是本机服务的状态面板，走 `ScrollPage<ServerBody, 1>`，内容在 `Scroller` 里纵向滚动（`[测试]` `the_rows_scroll_past_the_viewport` 钉住内容超出一屏且偏移随拖动更新）。`ScrollPage` 的默认描述符用 `Repaint::PageOrOverlay`，而 `page_moved` 不比较 `server`/`link`，统计和地址变了不会重绘，所以 `LocalPage::scroll_descriptor` 让服务页改用 `PageDescriptor::scrolling(Self::view).with_repaints(Repaint::When(server_moved))`，判据是 `page` / `lang` / `theme` / `server` / `link` / `pages.server_page`。
 
 - 行：`IP`、`PORT`（实际生效的端口）、`MODE`（`STA` / `AP` / `OFF`）、`MAC`、`KEY`、`REQ`、`HEAP`、`WEB`、`TLS`、`REDIR`。没有地址或 MAC 时打 `-`。
-- `KEY` 与串口打印的是同一把：开机先用 `Store::key()`，没有再 `new_device_key()`；`Wiring.key` → `Boot.key` → `DeviceState.server.key`。配网页换 key 后 worker 发 `WebIntent::Key`，这一行当场改。`PasswordField` 默认 8 颗弹点，框宽 24 个字符，点一下显形，离开页面复位；显形开关是页面私有状态，经 `PageSnapshot.server_page.revealed` 给绘制层。
+- `KEY` 与串口打印的是同一把：启动先读 `Store::key()`；已有则沿用，没有则生成并立即 `Store::set_key(Some(key))` 写回 `creds`；`Wiring.key` → `Boot.key` → `DeviceState.server.key`。配网页换 key 后 worker 发 `WebIntent::Key`，这一行当场改。`PasswordField` 默认 8 颗弹点，框宽 24 个字符，点一下显形，离开页面复位；显形开关是页面私有状态，经 `PageSnapshot.server_page.revealed` 给绘制层。
 - `PORT` 显示实际生效的端口（`80/443`、`80`、`443`，无效为 `-`）；`TLS` 与 `REDIR` 是 `Switch`：翻 `TLS` 走 `WebConfig::with_https`（关 TLS 同时转纯 HTTP），翻 `REDIR` 走 `with_redirect`（只有 HTTP 与 HTTPS 都在时可用），经 `WebIntent::SetWeb` → `NetworkCommand::SetWeb` 让 worker 持久化并重挂载端口监听，`Stats.web` 回写 `state.server.web`。无 TLS 构建禁掉 `TLS`/`REDIR`。
 - `WEB` 是开/关加一个按钮：`WebIntent::SetServing(!serving)` → `DeviceState.server.serving` → 协调器每帧发布的 `WebState.serving`。worker 在 `serve_socket` 循环顶读到关，就 abort 非 `Closed` 的 socket 并每 250 ms 轮询；正在回答的那一题会先答完；`/ws` 会话在 `!watch.serving()` 时立即以 1001 关闭，HTTP keep-alive 也不再续请求。无屏设备上 `SetServing(false)`（本机页或旧路径）由 `ServerService` 转成 60 秒定时暂停，带屏设备保持停止。重新打开后恢复 listen，不需要重启。
 - `REQ` 是自开机累计的已答请求数（一条请求一条：keep-alive 下同一连接可有多条，含 malformed 的 `400`）；`HEAP` 是**上次回答或上次链路报告时**的空闲堆字节，STA 关联存续时链路每 2 s 报告一次，所以空闲时它也会刷新。worker 用 `WebIntent::Stats { served, heap_free }` 发绝对值，满总线丢一条只会让面板老一帧。

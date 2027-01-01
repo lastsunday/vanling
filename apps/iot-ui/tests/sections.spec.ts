@@ -181,6 +181,26 @@ describe('card sections', () => {
     expect(sections).toContain('display-lamps');
   });
 
+  it('offers the files section and console tab only with the files view and capability', () => {
+    const withFiles = resolveManifest(null, { ...state, backed: 31 | 64 });
+    expect(availableSections(withFiles, { ...state, backed: 31 | 64 })).toContain('files');
+    const tabs = consoleTabs(withFiles, { ...state, backed: 31 | 64 }).map((tab) => tab.id);
+    expect(tabs.indexOf('files')).toBeLessThan(tabs.indexOf('system'));
+    expect(tabs).toContain('files');
+    expect(migrateSectionId('files')).toBe('files');
+    expect(selectionForSection('files')).toBe('files');
+
+    expect(availableSections(withFiles, state)).not.toContain('files');
+    expect(consoleTabs(withFiles, state).map((tab) => tab.id)).not.toContain('files');
+
+    const manifestWithoutFiles = resolveManifest(manifest, { ...state, backed: 31 | 64 });
+    expect(availableSections(manifestWithoutFiles, { ...state, backed: 31 | 64 })).not.toContain(
+      'files',
+    );
+    const unsupported = resolveManifest({ ...manifest, version: 9 }, { ...state, backed: 31 | 64 });
+    expect(availableSections(unsupported, { ...state, backed: 31 | 64 })).not.toContain('files');
+  });
+
   it('gates merged media sections by backed capabilities', () => {
     const resolved = resolveManifest(manifest, state);
     const media = (backed: number) =>

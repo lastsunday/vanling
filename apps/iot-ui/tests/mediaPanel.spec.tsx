@@ -831,7 +831,16 @@ describe('device card media sections', () => {
     ).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Play locally' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Play on device' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Download' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Download' }));
+    expect(
+      await screen.findByRole('menuitem', { name: 'Source (.vlr)' }),
+    ).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'WAV' })).toBeTruthy();
+    expect(screen.getByRole('menuitem', { name: 'Opus' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Source (.vlr)' }));
+    expect(
+      (device as unknown as { actions: unknown[] }).actions,
+    ).toContainEqual({ op: 'recording', action: 'download', id: 2 });
     expect(screen.getByRole('button', { name: 'Delete' })).toBeTruthy();
     expect(document.querySelector('.mic-meter')).toBeNull();
     expect(

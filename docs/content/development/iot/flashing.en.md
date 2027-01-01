@@ -2,8 +2,8 @@
 title = "Firmware Installation"
 weight = 30
 [extra]
-source_file_hash = "f87f66459200f44aaf5a270d22d347f75a97f056"
-translated_at = "2026-12-28T02:47:11Z"
+source_file_hash = "fd5e39b8e3cf78e426158b0bc76c6d2e1236e5c1"
+translated_at = "2027-01-01T09:34:01Z"
 +++
 
 # Firmware Installation
@@ -244,7 +244,7 @@ Web access after joining a network is set on the setup page (`GET/POST /api/v1/w
 
 Before trusting the device CA, fetch its DER from `http://<ip>/ca.der` (or from port 80 in redirect mode) or open `https://<ip>/ca.der`; with port 80 off it can only come from HTTPS or be installed out of band.
 
-The key is written to the device's `creds` the first time the setup page opens (you may replace it with your own eight characters, A–Z / 2–7) and survives a reset; only a never-provisioned device still draws a random key per boot, RAM only. The boot log always has one line:
+The key is a persisted device secret: each boot first reads `creds` and keeps an existing key without ever overwriting it; when the record has no key (including the zero-key record left by older firmware), boot immediately generates one and writes it to `creds`, so resets and ELF firmware updates (such as `moon run iot:flash-s3`) keep the same key; only a failed storage write falls back to this boot only with a serial warning. The setup page may still replace it via `POST /api/v1/key` with a chosen eight characters (A–Z / 2–7). Note that writing a whole `merged.bin` at `0x0` clears `creds`; the next boot generates and stores a new key. The boot log always has one line:
 
 ```text
 [WEB] device key ABCD2345
@@ -274,6 +274,8 @@ Release `merged.bin` (`save-image --merge`) is a whole-flash image:
 
 > The layout follows the partition table used when producing the bin; flash the whole image at `0x0`, no need to write each segment separately.
 
+> **A whole image clears device-side credentials and data**: `merged.bin` overwrites the whole flash from `0x0`, wiping `creds` (Wi-Fi, device key/SERVER KEY, CA scalar, log settings) and the flash partitions (including flash-fallback recordings); files on the TF card are unaffected. After flashing, the device generates and stores a new key, so the old key saved in browsers stops working and must be read and updated. Routine updates should use the ELF `flash-*` tasks, which write only the app partition and keep `creds`, the existing key and the data partitions.
+
 **The partition table comes from this repository**: `apps/iot/partitions/<board>.csv`, passed
 explicitly as `--partition-table` by both `flash-*` and `scripts/iot-image.sh`. Both must name
 the same file — with a table written down in two places, whichever task ran last decides what
@@ -290,8 +292,9 @@ Neither table is the default layout; each reason is spelled out in its own CSV a
 - **`phy_init` 4 KB**: the driver writes its radio calibration there on first boot, and both
   boards keep it. The Xtensa restore hook is `todo!()`, but measured `esp_wifi_init` does not
   panic and scans normally, so the partition stays.
-- **Reflashing the C6 overwrites `nvs`/`creds`**: writing the whole image at `0x0` clears the
-  saved networks, so Wi-Fi has to be set up again afterwards.
+- **Reflashing a whole image overwrites `nvs`/`creds`**: writing `merged.bin` at `0x0` on either
+  board clears the saved networks, device key and log settings, so Wi-Fi has to be set up again
+  and the browser key updated afterwards; ELF updates (`flash-s3`, etc.) leave `creds` intact.
 
 ## How browser flashing works
 

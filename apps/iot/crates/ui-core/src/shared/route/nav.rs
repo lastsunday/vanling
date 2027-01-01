@@ -96,6 +96,7 @@ mod tests {
     use crate::drivers::motion::MotionCapabilities;
 
     const ALL_BACKED: Backed = Backed {
+        files: false,
         motion: Some(MotionCapabilities::EMPTY),
         audio: true,
         playback: true,

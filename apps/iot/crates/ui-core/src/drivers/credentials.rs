@@ -5,7 +5,10 @@ use crate::drivers::network::{
     Credentials, LinkHint, MAX_SAVED_NETWORKS, PASSWORD_BYTES, Password, SSID_BYTES, SavedNetworks,
     Ssid,
 };
-use crate::shared::model::{PCF_CONFIG_BYTES, PcfConfig, SNTP_SERVER_BYTES, SntpServer, UtcOffset};
+use crate::shared::model::{
+    LOG_CONFIG_BYTES, LogConfig, PCF_CONFIG_BYTES, PcfConfig, SNTP_SERVER_BYTES, SntpServer,
+    UtcOffset,
+};
 use crate::web::WebConfig;
 use crate::web::key::DeviceKey;
 
@@ -61,14 +64,21 @@ const SNTP_BYTES: usize = SNTP_LEN_BYTES + SNTP_SERVER_BYTES;
 /// Per-chip PCF8591 channel meanings follow the SNTP server.
 const PCF_AT: usize = SNTP_AT + SNTP_BYTES;
 
+/// Version 1 stopped after the PCF8591 mapping; old parts still hold such records.
+const LEGACY_HEADER_BYTES: usize = PCF_AT + PCF_CONFIG_BYTES;
+
+/// System log flush/retention settings follow the PCF8591 mapping.
+const LOG_CONFIG_AT: usize = LEGACY_HEADER_BYTES;
+
 /// The entries start right after this header.
-const HEADER_BYTES: usize = PCF_AT + PCF_CONFIG_BYTES;
+const HEADER_BYTES: usize = LOG_CONFIG_AT + LOG_CONFIG_BYTES;
 
 const CRC_BYTES: usize = 4;
 
 const MAGIC: [u8; 4] = *b"VLNC";
 
-const VERSION: u8 = 1;
+const VERSION_V1: u8 = 1;
+const VERSION: u8 = 2;
 
 /// The most a record can occupy.
 pub const RECORD_BYTES: usize = HEADER_BYTES + MAX_SAVED_NETWORKS * ENTRY_BYTES + CRC_BYTES;
@@ -219,6 +229,8 @@ pub struct Store<R> {
     sntp_server: SntpServer,
     /// Per-chip PCF8591 channel meanings; software mapping only.
     pcf_config: PcfConfig,
+    /// System log flush interval, segment/total caps and retention.
+    log_config: LogConfig,
     sequence: u32,
     next: usize,
 }
@@ -251,6 +263,7 @@ impl<R: FlashRegion> Store<R> {
                     timezone: record.timezone,
                     sntp_server: record.sntp_server,
                     pcf_config: record.pcf_config,
+                    log_config: record.log_config,
                     sequence,
                     next: (slot + 1) % SLOTS,
                 },
@@ -267,6 +280,7 @@ impl<R: FlashRegion> Store<R> {
                     timezone: UtcOffset::default(),
                     sntp_server: SntpServer::default(),
                     pcf_config: PcfConfig::DEFAULT,
+                    log_config: LogConfig::DEFAULT,
                     sequence: 0,
                     next: 0,
                 },
@@ -389,6 +403,22 @@ impl<R: FlashRegion> Store<R> {
         Ok(true)
     }
 
+    /// The system log flush and retention settings.
+    pub fn log_config(&self) -> LogConfig {
+        self.log_config
+    }
+
+    /// Keep the system log settings across resets.
+    pub fn set_log_config(&mut self, config: LogConfig) -> Result<bool, RegionError> {
+        let config = config.clamped();
+        if self.log_config == config {
+            return Ok(false);
+        }
+        self.log_config = config;
+        self.write_out()?;
+        Ok(true)
+    }
+
     /// Add a network and write the whole list to the slot the last save did not use.
     pub fn remember(&mut self, credentials: &Credentials) -> Result<bool, RegionError> {
         let replaced = self.networks.remember(credentials);
@@ -441,6 +471,7 @@ impl<R: FlashRegion> Store<R> {
             self.timezone,
             self.sntp_server,
             self.pcf_config,
+            self.log_config,
             self.sequence,
             &mut record,
         );
@@ -461,6 +492,7 @@ struct Record {
     timezone: UtcOffset,
     sntp_server: SntpServer,
     pcf_config: PcfConfig,
+    log_config: LogConfig,
 }
 
 fn read_slot<R: FlashRegion>(
@@ -473,10 +505,12 @@ fn read_slot<R: FlashRegion>(
     if prefix[..MAGIC.len()] != MAGIC {
         return Ok(None);
     }
-    if prefix[4] != VERSION {
-        return Ok(None);
-    }
-    let header_bytes = HEADER_BYTES;
+    let version = prefix[4];
+    let header_bytes = match version {
+        VERSION => HEADER_BYTES,
+        VERSION_V1 => LEGACY_HEADER_BYTES,
+        _ => return Ok(None),
+    };
     let count = prefix[5] as usize;
     let body = u16::from_le_bytes([prefix[6], prefix[7]]) as usize;
     if count > MAX_SAVED_NETWORKS || body != count * ENTRY_BYTES {
@@ -488,7 +522,7 @@ fn read_slot<R: FlashRegion>(
     }
     let mut record = [0u8; RECORD_BYTES];
     region.read(at, &mut record[..total])?;
-    Ok(decode(&record[..total]))
+    Ok(decode(&record[..total], version))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -501,6 +535,7 @@ fn encode(
     timezone: UtcOffset,
     sntp_server: SntpServer,
     pcf_config: PcfConfig,
+    log_config: LogConfig,
     sequence: u32,
     record: &mut [u8; RECORD_BYTES],
 ) -> usize {
@@ -529,6 +564,7 @@ fn encode(
     record[SNTP_AT] = server.len() as u8;
     record[SNTP_AT + 1..SNTP_AT + 1 + server.len()].copy_from_slice(server);
     record[PCF_AT..PCF_AT + PCF_CONFIG_BYTES].copy_from_slice(&pcf_config.to_bytes());
+    record[LOG_CONFIG_AT..LOG_CONFIG_AT + LOG_CONFIG_BYTES].copy_from_slice(&log_config.to_bytes());
     for index in 0..networks.len() {
         let Some(credentials) = networks.get(index) else {
             continue;
@@ -552,15 +588,16 @@ fn encode(
     end + CRC_BYTES
 }
 
-fn decode(record: &[u8]) -> Option<(u32, Record)> {
+fn decode(record: &[u8], version: u8) -> Option<(u32, Record)> {
     if record.len() < BASE_HEADER_BYTES + CRC_BYTES || record[..MAGIC.len()] != MAGIC {
         return None;
     }
-    if record[4] != VERSION {
-        return None;
-    }
-    let header_bytes = HEADER_BYTES;
-    if record.len() < header_bytes + CRC_BYTES {
+    let header_bytes = match version {
+        VERSION => HEADER_BYTES,
+        VERSION_V1 => LEGACY_HEADER_BYTES,
+        _ => return None,
+    };
+    if record[4] != version || record.len() < header_bytes + CRC_BYTES {
         return None;
     }
     let count = record[5] as usize;
@@ -608,6 +645,14 @@ fn decode(record: &[u8]) -> Option<(u32, Record)> {
     let pcf_bytes: [u8; PCF_CONFIG_BYTES] =
         record[PCF_AT..PCF_AT + PCF_CONFIG_BYTES].try_into().ok()?;
     let pcf_config = PcfConfig::from_bytes(&pcf_bytes)?;
+    let log_config = if version == VERSION {
+        let bytes: [u8; LOG_CONFIG_BYTES] = record[LOG_CONFIG_AT..LOG_CONFIG_AT + LOG_CONFIG_BYTES]
+            .try_into()
+            .ok()?;
+        LogConfig::from_bytes(&bytes)?
+    } else {
+        LogConfig::DEFAULT
+    };
     let mut networks = SavedNetworks::empty();
     for index in 0..count {
         let entry = header_bytes + index * ENTRY_BYTES;
@@ -645,6 +690,7 @@ fn decode(record: &[u8]) -> Option<(u32, Record)> {
             timezone,
             sntp_server,
             pcf_config,
+            log_config,
         },
     ))
 }
@@ -809,10 +855,11 @@ mod tests {
             UtcOffset::default(),
             SntpServer::default(),
             PcfConfig::DEFAULT,
+            LogConfig::DEFAULT,
             1,
             &mut record,
         );
-        for version in [0, 2, 3, 4] {
+        for version in [0, 3, 4] {
             record[4] = version;
             let end = HEADER_BYTES + networks.len() * ENTRY_BYTES;
             let checksum = crc32(&record[..end]).to_le_bytes();
@@ -891,6 +938,67 @@ mod tests {
     }
 
     #[test]
+    fn the_log_config_survives_a_reset_and_only_a_change_writes() {
+        let mut fake = Fake::blank();
+        let config = LogConfig {
+            enabled: false,
+            flush_interval_secs: 30,
+            segment_bytes: 128 * 1024,
+            total_bytes: 1024 * 1024,
+            retention_days: 7,
+        };
+        {
+            let (mut store, _) = Store::open(&mut fake);
+            assert_eq!(store.log_config(), LogConfig::DEFAULT);
+            assert_eq!(store.set_log_config(config), Ok(true));
+            assert_eq!(store.set_log_config(config), Ok(false), "no second write");
+        }
+
+        let (store, opened) = Store::open(&mut fake);
+        assert_eq!(opened, Opened::Loaded);
+        assert_eq!(store.log_config(), config);
+    }
+
+    #[test]
+    fn a_version_one_record_loads_its_saved_networks_with_default_log_settings() {
+        let mut fake = Fake::blank();
+        let network = Fake::network("neighbour", "hunter2");
+        let timezone = UtcOffset::from_minutes(120).expect("valid offset");
+        let mut networks = SavedNetworks::empty();
+        networks.remember(&network);
+        let mut current = [0u8; RECORD_BYTES];
+        encode(
+            &networks,
+            None,
+            None,
+            CertNames::EMPTY,
+            WebConfig::DEFAULT,
+            timezone,
+            SntpServer::default(),
+            PcfConfig::DEFAULT,
+            LogConfig::DEFAULT,
+            1,
+            &mut current,
+        );
+        let body = networks.len() * ENTRY_BYTES;
+        let mut legacy = [0u8; RECORD_BYTES];
+        legacy[..LEGACY_HEADER_BYTES].copy_from_slice(&current[..LEGACY_HEADER_BYTES]);
+        legacy[4] = VERSION_V1;
+        legacy[LEGACY_HEADER_BYTES..LEGACY_HEADER_BYTES + body]
+            .copy_from_slice(&current[HEADER_BYTES..HEADER_BYTES + body]);
+        let end = LEGACY_HEADER_BYTES + body;
+        let checksum = crc32(&legacy[..end]).to_le_bytes();
+        legacy[end..end + CRC_BYTES].copy_from_slice(&checksum);
+        fake.bytes[..end + CRC_BYTES].copy_from_slice(&legacy[..end + CRC_BYTES]);
+
+        let (store, opened) = Store::open(&mut fake);
+        assert_eq!(opened, Opened::Loaded);
+        assert_eq!(store.networks().get(0), Some(network));
+        assert_eq!(store.timezone(), timezone);
+        assert_eq!(store.log_config(), LogConfig::DEFAULT);
+    }
+
+    #[test]
     fn a_record_with_an_unknown_pcf_code_is_read_as_nothing() {
         let mut fake = Fake::blank();
         let mut record = [0u8; RECORD_BYTES];
@@ -903,6 +1011,7 @@ mod tests {
             UtcOffset::default(),
             SntpServer::default(),
             PcfConfig::DEFAULT,
+            LogConfig::DEFAULT,
             1,
             &mut record,
         );
@@ -932,6 +1041,7 @@ mod tests {
             UtcOffset::default(),
             SntpServer::default(),
             PcfConfig::DEFAULT,
+            LogConfig::DEFAULT,
             1,
             &mut record,
         );

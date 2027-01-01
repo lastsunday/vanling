@@ -147,6 +147,19 @@ Vanling 自有 ESP32 固件（`apps/iot`）的当前约束、陷阱与被否方�
 | 周期遥测 | 帧成本、栈水位、feed 节奏、链路心跳、扫描列表全在 `debug`；`[PLAY] cadence` 带窗口内 `PCM underruns`（次数与 ms），晚到 gap/新欠载/节奏 <95% 时升为 `warn` |
 | 删行买到什么 | **不是 CPU，是读的人的时间** |
 | 标签 | **一个模块一个标签**，不是一种外设一个 |
+| 系统日志落盘 | 固定 8 KiB 行环 → `logs/system-YYYYMMDD.log`（无时钟 `system-uptime.log`），完整行、默认 512 KiB 分段、30 s（5..600 可调）或 4 KiB 刷盘、WARN/ERROR 完整行立即刷盘、30 天/2 MiB 保留（可调）；只处理 `logs/system-*.log`，活动文件经 `FilesHub::protect_writer` 保护；`LogConfig` 含 `enabled` 开关（默认开，关闭标志存 flush 高位，旧记录兼容），设置存 creds v2 并经 WebState/manifest/System 面板 UI 调整；关闭会 flush/关闭活动文件并排空行环、保留旧日志；阶段 4/5 原版 S3 真机落盘与 `/ws` 下载已测；后续 S3 ELF 真机确认默认 30 s/开关持久化（关闭后文件 10 s 不增长、跨复位保持）与既有 key 保持，WARN/ERROR 立即刷盘与缺 key 自动写盘未真机触发 |
+
+### 存储（TF 卡）
+
+| 发现 | 结论 |
+| --- | --- |
+| 裸读 | SDMMC 1-bit 20 MHz 多块 2.07 MB/s 贴近线速；单块 exFAT 452 µs/块、FAT32 470 µs/块 |
+| 文件后端 | `exfat-embedded` 0.2.0 支持 exFAT 与 FAT32、长文件名；宿主测试同一套语义，真机台架卡先后验证 FAT32 与 exFAT（经一次性破坏性 `sdcard-format-probe` 格式化后复测） |
+| 文件读写 | `Storage` 逐次 open/close：FAT32 追加 24.6 KB/s、读回 119 KB/s；exFAT 追加 165.5 KB/s、读回 489.7 KB/s（格式/分区/容量同时变化，非单变量对比）；TF 录音 4 KB 批量追加 16.8 KB 用 59.9 ms |
+| 小操作与容量 | FAT32 建目录约 280 ms、小文件约 309 ms、首次 `space` 1.92 s；exFAT 145/174 ms、64 ms；按写入者追加长文件，不按事件建文件 |
+| TF 录音 | 固定 8 槽 VLR1 容器 `recordings/recording-0..7.vlr`；卡不可用回退 flash；满槽/满卡拒写且不删旧；不迁移 flash 旧录音；探针 200 帧写 60 ms、逐帧读 641 ms、载荷读 54 ms |
+| 文件管理 | 设备侧 `FilesHub` 经 `/ws` JSON `files` verbs + 二进制 lane `0x18`/`0x19`（2 KiB 块、8 KiB 窗口、全局 ≤1 上传 + 1 下载），上传 `.part` 暂存与显式 `overwrite`、活动录音/上传/日志写入者保护和隐藏点文件拒绝；设备端 `PageId::Files`（仅 `backed.files`，Devices 菜单紧邻 System）经 `FilesService`/`FilesSystem` 在协调器 tick 做列表/删除/新建目录/重命名/录音播放，渲染不碰 SD，3 行触控布局（44 px 行与按钮、56×44 重命名/删除）；iot-ui 文件页覆盖列表/网格、多选、拖放上传、`.vlr` 原件与 `.opus` 转换下载、预览、浏览器侧 ZIP 归档（可转换录音、分页递归、进度/取消、ZIP32 限制）与乐观更新，系统日志开关与四项设置移入 System 面板；宿主/前端测试通过，阶段 4/5 原版 S3 真机 `/ws` 端到端已测（列表/mkdir/上传/覆盖/零字节/下载/rename/递归删除）；后续 S3 真机通过 `/ws` 验证日志开关与状态读取，触控页、源 `.vlr`/ZIP 下载与日志设置 UI 未真机走查 |
+| 系统日志 | 保留 `file_log` 的 `AppendFile`，删除 `CsvLog`/传感器 CSV；芯片固定 8 KiB 行环由协调器 tick 排空到 `logs/system-YYYYMMDD.log`（无时钟 `system-uptime.log`），完整行、默认 512 KiB 分段、30 s/4 KiB 刷盘、WARN/ERROR 立即刷盘、30 天/2 MiB 保留（可调），活动文件经 `FilesHub::protect_writer` 保护；`LogConfig.enabled` 开关默认开、存 creds v2 高位兼容旧记录，关闭时关闭活动文件并排空行环且保留已有日志；设置走 WebState/manifest 与 System 面板 Switch+四个 NumberInput；阶段 4/5 原版 S3 台架卡列出并下载 13,118 B/175 行日期日志与 1,994 B/24 行 uptime 日志，活动删除/重命名返回 `busy`，旧 `sensors.csv` 保留；无卡/满卡/跨天/30 天及立即刷盘为宿主测试；后续 S3 真机确认 `log-config` 关闭持久化到复位且日志文件 10 s 不增长、默认 30 s、重新开启恢复 |
 
 ## 探针
 
@@ -164,6 +177,9 @@ Vanling 自有 ESP32 固件（`apps/iot`）的当前约束、陷阱与被否方�
 | `clock-probe` | 运行期切 CPU 频率要多少、切完谁还准、切完核 1 怎么样 |
 | `wifi-probe` | 射频与 IP 栈能不能立起来，这块板的 DRAM 预算够不够 |
 | `sensor-probe` | 四个台架 I²C 传感器在 100 kHz 总线上能否扫描、自检并连续出数；产品共用同一总线 |
+| `sdcard-probe` | TF 卡在 SDMMC 1-bit 下能否识别、挂载 exFAT/FAT32，块/文件读写与元数据扫描代价多少 |
+| `recording-probe` | TF 录音容器在 S3 exFAT 上的 start/批量 append/reopen/逐帧与载荷读/delete 耗时与数据校验 |
+| `sdcard-format-probe` | **破坏性一次性台架准备**：擦除 S3 TF 槽的卡、格式化为 exFAT 后再跑验证 |
 
 ```sh
 moon run iot:probe-demand-s3 && moon run iot:flash-probe-demand-s3
@@ -200,13 +216,14 @@ IOT_PORT=/dev/cu.usbmodem1422301 moon run iot:flash-probe-wifi-s3
 | [输入与触摸实现记录](@/records/iot/input.md) | 页面循环、四路轮询、触摸坐标变换、指针与滚动 |
 | [滚动条三态、淡出与越界缩短记录](@/records/iot/scroll-bar.md) | 三态、600 ms 保持 + 300 ms 淡出、越界缩短、Scroll 演示页 |
 | [HTTP 客户端与 HTTP 测试页记录](@/records/iot/http.md) | 词汇在 core、定长 URL、4 路并行与 socket 预算、标题行徽标 |
-| [设备网页实现记录](@/records/iot/webui.md) | 多设备控制台与 manifest 导航、懒加载与 gzip 预算、动态 key、AP/STA 服务、静态栈与路由表 |
+| [设备网页实现记录](@/records/iot/webui.md) | 多设备控制台与 manifest 导航、懒加载与 gzip 预算、开机持久化设备 key、AP/STA 服务、静态栈与路由表 |
 | [HTTPS、WebSocket 与实时媒体记录](@/records/iot/https-ws.md) | 证书与 mDNS、rustls unbuffered、`describe`/manifest 与状态 diff、媒体帧、音量映射 |
 | [回声消除实现记录](@/records/iot/aec.md) | 验收基准、延迟搜索、CPU 预算、被否方案 |
 | [运行期改 CPU 频率记录](@/records/iot/clock.md) | 越界写寄存器、切频代价、表跟着芯片走 |
+| [TF 卡（SD 卡）探针记录](@/records/iot/sdcard.md) | 1-bit 裸读、exFAT/FAT32 后端与实测、长文件名、空间扫描、TF 录音存储、文件管理、系统日志与设备 Files 页、未测项 |
 | [高级组件与 Feed](@/records/iot/widgets.md) | 组件/页面分层、`LocalPage`、手势与滚动、被否抽象 |
 | [页脚时钟与 SNTP 记录](@/records/iot/time.md) | 时间来源降级、3 秒瞬时提示、页脚布局、SNTP 报文与实测 |
 | [检查任务与缓存记录](@/records/iot/tasks.md) | moon 缓存键、`check-features`、C6 检查改宿主 |
-| [日志实现记录](@/records/iot/logging.md) | 默认 `info`、单点持有、事件/遥测/越界三档 |
+| [日志实现记录](@/records/iot/logging.md) | 默认 `info`、单点持有、事件/遥测/越界三档、固定行环、系统日志轮转/保留/设置与实测 |
 | [远程屏实现与测量记录](@/records/iot/remote.md) | 镜像/场景双通道隔离、共享 view/lease、Host 场景/镜像测量、2026-12-28 语义控件移除与 page-model 重命名、未实测项与延后项 |
 | [I²C 传感器驱动、Env 页、Clock 页与 RTC 校时](@/records/iot/sensors.md) | 四个驱动与产品共享 100 kHz 总线、12 槽轮询、固定 UTC 偏移与本地时间、Env 缺失槽开关、Clock 页写入结果、DS3231 完整日期时间校验、台架读数与未验证项 |

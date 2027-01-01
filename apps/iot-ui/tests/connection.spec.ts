@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DeviceConnection, probeDevice } from '../src/connection';
+import type { FilesEvent } from '../src/fileProtocol';
 import { deviceId, info, manifest, state } from './fixtures';
 
 class FakeSocket {
@@ -185,6 +186,59 @@ describe('the device WebSocket connection', () => {
     expect(typeof sent(socket).at(-1)?.id).toBe('number');
     expect(socket.sent.at(-1)).toBe('binary:3');
     connection.close();
+  });
+
+  it('correlates files requests, forwards events and rejects pending work on close', async () => {
+    const events: FilesEvent[] = [];
+    const connection = new DeviceConnection('192.168.1.20', 'ABCD2345', deviceId, {
+      onStatus: () => undefined,
+      onState: () => undefined,
+      onDevice: () => undefined,
+      onManifest: () => undefined,
+      onError: () => undefined,
+      onFiles: (event) => events.push(event),
+    });
+    await expect(connection.requestFiles({ action: 'list', path: '' })).rejects.toThrow(
+      'not connected',
+    );
+    connection.connect();
+    const socket = FakeSocket.sockets[0]!;
+    socket.open();
+    socket.receive({ t: 'ready' });
+    socket.receive({ t: 'describe', id: 1, device: info, manifest });
+
+    const listed = connection.requestFiles({ action: 'list', path: '' });
+    const listRequest = sent(socket).at(-1)!;
+    expect(listRequest).toMatchObject({ t: 'op', op: 'files', action: 'list', path: '' });
+    socket.receive({
+      t: 'ack',
+      id: listRequest.id,
+      files: { action: 'list', path: '', entries: [], total: 0 },
+    });
+    await expect(listed).resolves.toEqual({
+      action: 'list',
+      path: '',
+      entries: [],
+      total: 0,
+    });
+
+    const failed = connection.requestFiles({ action: 'stat', path: 'missing' });
+    const statRequest = sent(socket).at(-1)!;
+    socket.receive({ t: 'err', id: statRequest.id, msg: 'no such file' });
+    await expect(failed).rejects.toThrow('no such file');
+
+    socket.receive({ t: 'files', transfer: 4, event: 'progress', offset: 2048, total: 4096 });
+    socket.receive({ t: 'files', transfer: 4, event: 'complete', path: 'a.txt', size: 4096 });
+    socket.receive({ t: 'files', transfer: 4, event: 'mystery' });
+    expect(events).toEqual([
+      { event: 'progress', transfer: 4, offset: 2048, total: 4096 },
+      { event: 'complete', transfer: 4, path: 'a.txt', size: 4096 },
+    ]);
+
+    const closing = connection.requestFiles({ action: 'list', path: '' });
+    const rejection = expect(closing).rejects.toThrow('connection closed');
+    connection.close();
+    await rejection;
   });
 
   it('reconnects after a drop and stops on a refused key', () => {

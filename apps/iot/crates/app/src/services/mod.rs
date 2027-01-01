@@ -13,6 +13,7 @@ pub use self::localpage::*;
 pub mod audio;
 pub mod certificate;
 pub mod display;
+pub mod files;
 pub mod headless;
 pub mod http;
 pub mod light;
@@ -32,7 +33,7 @@ pub(crate) mod testkit;
 mod tests;
 
 use crate::shared::intent::{BusinessIntent, MenuIntent, NavigationIntent};
-use crate::shared::model::{Command, DeviceState, Effects};
+use crate::shared::model::{Command, DeviceState, Effects, FilePath};
 #[cfg(feature = "page-model")]
 pub use iot_ui_core::shared::pages::layer::{LocalPage, PageDescriptor, Repaint, ScrollPage};
 pub use iot_ui_core::shared::service::Service;
@@ -40,6 +41,7 @@ pub use iot_ui_core::shared::service::Service;
 use self::audio::AudioService;
 use self::certificate::CertificateService;
 use self::display::DisplayService;
+use self::files::{FilesFailure, FilesPageListing, FilesService};
 use self::headless::HeadlessService;
 use self::http::HttpService;
 use self::light::LightService;
@@ -64,6 +66,7 @@ pub struct Services {
     audio: AudioService,
     certificate: CertificateService,
     display: DisplayService,
+    files: FilesService,
     speaker: SpeakerService,
     recording: RecordingService,
     network: NetworkService,
@@ -106,6 +109,31 @@ impl Services {
             BusinessIntent::Settings(_) | BusinessIntent::Clipboard(_) => {
                 self.settings.apply(intent, state)
             }
+            BusinessIntent::Files(_) => self.files.apply(intent, state),
         }
+    }
+
+    pub(crate) fn files_apply_listing(&mut self, listing: FilesPageListing) {
+        self.files.apply_listing(listing);
+    }
+
+    pub(crate) fn files_apply_failure(&mut self, failure: FilesFailure) {
+        self.files.apply_failure(failure);
+    }
+
+    pub(crate) fn files_listing_target(&self) -> Option<(FilePath, u16)> {
+        self.files.listing_target()
+    }
+
+    pub(crate) fn files_take_reload(&mut self) -> Option<(FilePath, u16)> {
+        self.files.take_reload()
+    }
+
+    pub(crate) fn files_sync_playing(&mut self, playing: Option<u8>) {
+        self.files.sync_playing(playing);
+    }
+
+    pub(crate) fn files_request_reload(&mut self) {
+        self.files.request_reload();
     }
 }
